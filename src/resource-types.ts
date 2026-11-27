@@ -112,14 +112,16 @@ export interface ResourceState {
     layout?: { pdfArtifact: string; pageCount: number; warnings: string[]; fingerprint: string } };
 }
 export interface BoundResource { state: ResourceState; source: Source; args: ServiceArgs }
-export interface ExtractedObject { prov?: Provenance[]; sourceObject?: string; description?: string }
+export interface ExtractedObject { prov?: Provenance[]; self_ref?: string; sourceObject?: string; description?: string; sourceOrdinal?: number }
+export interface ExtractedTable extends TableIR { sourceOrdinal?: number; labelSources?: string[]; formulaSources?: string[] }
 export interface ExtractedStructure extends Partial<WorkbookIR>, TableIR {
-  tables?: TableIR[]; pictures?: ExtractedObject[]; texts?: ExtractedObject[]; pages?: Record<string, unknown>;
+  tables?: ExtractedTable[]; pictures?: ExtractedObject[]; texts?: ExtractedObject[]; pages?: Record<string, unknown>;
 }
 interface PictureEvidence {
   pictureIndex: number; image?: Buffer; imageHash?: string;
   artifact?: string; width?: number; height?: number; reason?: string;
   ebookSource?: ImageResource['ebookSource'];
+  sourceImage?: Record<string, unknown>;
 }
 export type PreparedPicture = PictureEvidence & (
   { evidenceKind: 'embedded-asset'; width: number; height: number } |

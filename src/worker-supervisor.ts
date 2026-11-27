@@ -10,7 +10,7 @@ import type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOpt
 export type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOptions, WorkerResult } from './worker-types.js';
 interface WorkerConfig { workerThreads?: number }
 interface SupervisorOptions extends WorkerConfig { root: string; pythonPath?: string; maxQueuedJobs?: number; idleMs?: number }
-interface WorkerLaunch { executable?: string; args?: string[]; cwd?: string; startupMessage?: string }
+interface WorkerLaunch { windowsProcessTree?: boolean; executable?: string; args?: string[]; cwd?: string; startupMessage?: string }
 interface QueueItem {
   op: WorkerOperation; data: WorkerRequestData; signal?: AbortSignal;
   resolve: (value: WorkerResult) => void; reject: (reason: unknown) => void; id: string;
@@ -257,7 +257,9 @@ export class WorkerSupervisor implements WorkerClient {
       if (!child.pid) return;
       const alreadyExited = child.exitCode !== null || child.signalCode !== null;
       const exited = alreadyExited ? Promise.resolve() : once(child, 'exit').catch(() => {});
-      if (process.platform === 'win32') {
+      if (process.platform === 'win32' && this.launch.windowsProcessTree === false) {
+        if (!alreadyExited) child.kill();
+      } else if (process.platform === 'win32') {
         if (alreadyExited) return;
         await new Promise<void>(resolveKill => {
           const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });

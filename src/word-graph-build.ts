@@ -1,14 +1,11 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { integer, WordContext } from './word-context.js';
 import { WordDrawings } from './word-drawings.js';
 import { WordGraphBuilder } from './word-graph-builder.js';
 import type { Attributes, BuildIssue, BuildRepresentation, Locator, StoryState, WalkContext } from './word-graph-builder.js';
 import { planWordImage } from './word-images.js';
 import type { WordImageLimits, WordImagePlan } from './word-images.js';
-import { EmbeddedMathJobs, materializeWordEquations } from './word-math-jobs.js';
-import type { MathConverter } from './word-math-jobs.js';
+import { materializeEmbeddedObjects, materializeWordEquations } from './word-math-jobs.js';
 import { restoreOriginalFields } from './word-original-fields.js';
 import type { OriginalDocument } from './word-original-fields.js';
 import { isWord, WordPackage, wordFailures } from './word-package.js';
@@ -27,8 +24,6 @@ export interface WordBuildOptions {
   origin: 'original' | 'normalized';
   limits: WordBuildLimits;
   metafileRenderer: boolean;
-  workDirectory: string;
-  convertMath: MathConverter;
   original?: OriginalDocument;
 }
 
@@ -341,19 +336,14 @@ async function readContext(pkg: WordPackage, builder: WordGraphBuilder): Promise
 }
 
 async function materializeReading(pkg: WordPackage, builder: WordGraphBuilder, drawings: WordDrawings, extra: Materialized,
-  sourceSha256: string, options: Pick<WordBuildOptions, 'workDirectory' | 'convertMath'>): Promise<void> {
+  sourceSha256: string): Promise<void> {
   for (const object of builder.objects) {
     if (object.attributes.excludedFromDefault) continue;
     if (object.kind === 'text') materializeText(extra, object);
     else if (object.kind === 'symbol') materializeSymbol(extra, object);
   }
   materializeWordEquations(builder, extra);
-  if (!drawings.embeddedJobs.length) return;
-  const embedded = new EmbeddedMathJobs(builder, drawings.embeddedJobs, pkg, sourceSha256);
-  const directory = await mkdtemp(join(options.workDirectory, 'embedded-'));
-  const request = await embedded.write(directory);
-  await embedded.apply(await options.convertMath(request));
-  await rm(directory, { recursive: true, force: true });
+  if (drawings.embeddedJobs.length) await materializeEmbeddedObjects(builder, drawings.embeddedJobs, pkg, sourceSha256);
 }
 
 const BODY_BATCH_OBJECTS = 8192;
@@ -427,7 +417,7 @@ export async function readWordBodyBatches(pkg: WordPackage, options: Omit<WordBu
     resolveNotes(builder);
     await planImages(pkg, builder, drawings, options, plans);
     const extra: Materialized = { issues: [], representations: [] };
-    await materializeReading(pkg, builder, drawings, extra, sourceSha256, options);
+    await materializeReading(pkg, builder, drawings, extra, sourceSha256);
     project(finishGraph(pkg, builder, extra, sourceSha256, undefined, false), { lines: plain, paragraphs, texts, hasText });
     builder.drainReadingBatch(stream.story);
     drawings.imageJobs.length = drawings.embeddedJobs.length = 0;
@@ -477,6 +467,6 @@ export async function buildWordGraph(bytes: Buffer, options: WordBuildOptions, s
       for (let at = builder.equationJobs.length - 1; at >= 0; at--) if (bound.has(builder.equationJobs[at]!.object)) builder.equationJobs.splice(at, 1);
     }
   }
-  await materializeReading(pkg, builder, drawings, extra, sourceSha256, options);
+  await materializeReading(pkg, builder, drawings, extra, sourceSha256);
   return finishGraph(pkg, builder, extra, sourceSha256, original);
 }

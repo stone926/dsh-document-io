@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { Context, Service } from '@deepseek-ai/cordis';
@@ -14,6 +14,8 @@ import { TypertGatewayService } from '@deepseek-ai/dsh-api-gateway';
 import * as fsPlugin from '@deepseek-ai/dsh-tool-fs';
 import * as observations from '@deepseek-ai/dsh-fs-observation-policy';
 import { pdfDocumentBytes, pdfRenderCalibration } from './pdf-native-fixture.js';
+import { compoundFile, END, ROOT, rootWith } from './cfb-fixture.js';
+import { blueEmf, redWmf } from './office-image-fixtures.js';
 import { apply, Config } from 'dsh-document-io';
 
 const workspace = join(process.cwd(), 'workspace');
@@ -56,7 +58,7 @@ try {
   const information = await gateway.invoke({ namespace: 'docioSetup', method: 'inspect', args: { request: {} }, peer });
   assert.equal(information.profile, 'package-profile');
   assert.equal(information.environment.state, 'missing');
-  assert.deepEqual(Object.keys(information.capabilities).sort(), ['structured', 'word', 'workbook']);
+  assert.deepEqual(Object.keys(information.capabilities), ['word']);
   assert.ok(Object.values(information.capabilities).every(capability => !capability.ready));
   assert.equal(information.binding, undefined);
   for (const name of ['read', 'read_image', 'export']) assert.ok(ctx.tools.get(name, agent), `Missing installed Host tool ${name}`);
@@ -100,8 +102,9 @@ try {
   assert.match(await readFile(join(workspace, 'ebook-export/reading.txt'), 'utf8'), /complete tail/);
   const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   const relationshipRoot = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const windowsMetafile = process.platform === 'win32' && (process.arch === 'x64' || process.arch === 'arm64');
   const parts = {
-    '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="bmp" ContentType="image/bmp"/><Default Extension="png" ContentType="image/png"/><Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="bmp" ContentType="image/bmp"/><Default Extension="png" ContentType="image/png"/><Default Extension="wmf" ContentType="image/wmf"/><Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
     '_rels/.rels': `<Relationships xmlns="${relationshipRoot}"><Relationship Id="main" Type="${relationships}/officeDocument" Target="word/document.xml"/></Relationships>`,
   };
   const writeDocx = (name, body, targets = [], extras = {}) => {
@@ -142,14 +145,30 @@ try {
   assert.equal(mathExport.isError, false, JSON.stringify(mathExport));
   expectMath(await readFile(mathExport.value.bundle.mainFile, 'utf8'));
 
+  const nativeEquation = Buffer.alloc(4096);
+  const mtef = Buffer.from('050100060044534d54360000010003000b000001000200837800000100020083320000000000', 'hex');
+  nativeEquation.writeUInt16LE(28);
+  nativeEquation.writeUInt32LE(0x20000, 2);
+  nativeEquation.writeUInt16LE(0xc1, 6);
+  nativeEquation.writeUInt32LE(mtef.length, 8);
+  mtef.copy(nativeEquation, 28);
+  const ole = compoundFile(rootWith({ name: 'Equation Native', start: 2, streamSize: nativeEquation.length })
+    .map(entry => entry.type === ROOT ? { ...entry, start: END } : entry), { change: (file, { table }) => {
+    for (let id = 2; id < 10; id++) file.writeUInt32LE(id === 9 ? END : id + 1, table + id * 4);
+    return Buffer.concat([file, nativeEquation]);
+  } });
   await writeDocx('word-ole.docx', wordText + '<w:p><w:r><w:object><o:OLEObject ProgID="Equation.3" r:id="object"/></w:object></w:r></w:p>',
-    [['object', 'oleObject', 'embeddings/math.bin']], { 'word/embeddings/math.bin': Buffer.from('Equation storage fixture') });
+    [['object', 'oleObject', 'embeddings/math.bin']], { 'word/embeddings/math.bin': ole });
+  const oleReading = await call('read', { file_path: 'word-ole.docx' });
+  assert.equal(oleReading.isError, false, JSON.stringify(oleReading));
+  assert.match(oleReading.value.lines.map(line => line.text).join('\n'), /\\frac\{x\}\{2\}/);
   const expectedSetup = result => {
     assert.equal(result.isError, true, JSON.stringify(result));
     assert.equal(result.error.info.code, 'DOCUMENT_SETUP_REQUIRED');
     assert.match(result.error.message, /dsh-document-io plugin details/);
   };
-  expectedSetup(await call('read', { file_path: 'word-ole.docx' }));
+  await copyFile(join(process.cwd(), 'legacy-word.doc'), join(workspace, 'legacy-word.doc'));
+  expectedSetup(await call('read', { file_path: 'legacy-word.doc' }));
 
   const bitmap = Buffer.alloc(58);
   bitmap.write('BM'); bitmap.writeUInt32LE(58, 2); bitmap.writeUInt32LE(54, 10);
@@ -171,7 +190,57 @@ try {
     const pixels = await sharp((await attachments.readImage(image)).data).removeAlpha().raw().toBuffer();
     assert.deepEqual([...pixels], [160, 80, 144]);
   }
-  expectedSetup(await call('read_image', { file_path: pictureUri(2) }));
+  const bitmapPreview = await call('read_image', { file_path: pictureUri(2) });
+  assert.equal(bitmapPreview.isError, false, JSON.stringify(bitmapPreview));
+  const bitmapImage = bitmapPreview.content.find(block => block.type === 'image')?.attachment;
+  assert.ok(bitmapImage);
+  const bitmapPixels = await sharp((await attachments.readImage(bitmapImage)).data).removeAlpha().raw().toBuffer();
+  assert.deepEqual([...bitmapPixels], [0, 0, 0]);
+
+  const metafileCenter = async file_path => {
+    const rendered = await call('read_image', { file_path });
+    assert.equal(rendered.isError, false, JSON.stringify(rendered));
+    const found = rendered.content.find(block => block.type === 'image')?.attachment;
+    assert.ok(found);
+    const image = sharp((await attachments.readImage(found)).data);
+    const { width, height } = await image.metadata();
+    return [...await image.ensureAlpha().extract({ left: width >> 1, top: height >> 1, width: 1, height: 1 }).raw().toBuffer()];
+  };
+  if (windowsMetafile) {
+    const binding = `@koromix/koffi-win32-${process.arch}`;
+    assert.ok(pluginRequire.resolve(binding));
+    await writeDocx('word-vector.docx', picture('wmf'), [['wmf', 'image', 'media/image.wmf']], { 'word/media/image.wmf': redWmf() });
+    const vectorReading = await call('read', { file_path: 'word-vector.docx' });
+    assert.equal(vectorReading.isError, false, JSON.stringify(vectorReading));
+    assert.deepEqual(await metafileCenter('docio://word-vector.docx/body/pictures/1/preview.png'), [255, 0, 0, 255]);
+  }
+
+  const presentation = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+  const drawing = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+  const pptxMime = 'application/vnd.openxmlformats-officedocument.presentationml';
+  const slides = {
+    '[Content_Types].xml': `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/ppt/presentation.xml" ContentType="${pptxMime}.presentation.main+xml"/><Override PartName="/ppt/slides/slide1.xml" ContentType="${pptxMime}.slide+xml"/></Types>`,
+    '_rels/.rels': `<Relationships xmlns="${relationshipRoot}"><Relationship Id="main" Type="${relationships}/officeDocument" Target="ppt/presentation.xml"/></Relationships>`,
+    'ppt/presentation.xml': `<p:presentation xmlns:p="${presentation}" xmlns:r="${relationships}"><p:sldIdLst><p:sldId id="256" r:id="slide"/></p:sldIdLst></p:presentation>`,
+    'ppt/_rels/presentation.xml.rels': `<Relationships xmlns="${relationshipRoot}"><Relationship Id="slide" Type="${relationships}/slide" Target="slides/slide1.xml"/></Relationships>`,
+    'ppt/slides/slide1.xml': `<p:sld xmlns:p="${presentation}" xmlns:a="${drawing}"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Installed slide title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Installed native slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+  };
+  if (windowsMetafile) {
+    slides['[Content_Types].xml'] = slides['[Content_Types].xml'].replace('</Types>', '<Default Extension="emf" ContentType="image/emf"/></Types>');
+    slides['ppt/slides/slide1.xml'] = slides['ppt/slides/slide1.xml'].replace('</p:spTree>',
+      `<p:pic xmlns:r="${relationships}"><p:nvPicPr><p:cNvPr id="3" name="Saved EMF"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="art"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="2000"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr></p:pic></p:spTree>`);
+    slides['ppt/slides/_rels/slide1.xml.rels'] = `<Relationships xmlns="${relationshipRoot}"><Relationship Id="art" Type="${relationships}/image" Target="../media/art.emf"/></Relationships>`;
+    slides['ppt/media/art.emf'] = blueEmf();
+  }
+  await writeFile(join(workspace, 'installed.pptx'), zipSync(Object.fromEntries(Object.entries(slides).map(([name, value]) =>
+    [name, typeof value === 'string' ? strToU8(value) : value]))));
+  const slideshow = await call('read', { file_path: 'installed.pptx' });
+  assert.equal(slideshow.isError, false, JSON.stringify(slideshow));
+  assert.match(slideshow.value.lines.map(line => line.text).join('\n'), /Installed native slide/);
+  if (windowsMetafile) assert.deepEqual(await metafileCenter('docio://installed.pptx/slides/1/figures/1/image.png'), [0, 0, 255, 255]);
+  const slideExport = await call('export', { file_path: 'installed.pptx', format: 'text', output_dir: 'slide-export' });
+  assert.equal(slideExport.isError, false, JSON.stringify(slideExport));
+  assert.match(await readFile(join(workspace, 'slide-export/reading.txt'), 'utf8'), /Installed native slide/);
   const invalidSelection = await call('read', { file_path: 'missing.pdf', sheet: 'Sheet1', range: 'A:A' });
   assert.equal(invalidSelection.isError, true);
   assert.match(invalidSelection.error.message, /range must be one A1 cell or a closed A1/);
@@ -224,5 +293,5 @@ try {
     assert.ok(yellow > 1000 && purple > 1000 && red === 0, JSON.stringify({ yellow, purple, red }));
     assert.deepEqual(await readFile(join(workspace, 'range-styled.xlsx')), bytes);
   }
-  console.log(JSON.stringify({ publicApply: true, setupInformationWithoutEnvironment: true, toolRegistration: true, stepAdmissionStable: true, agentLifecycleDuringStep: true, textDelegation: true, ebookReadingAndExport: true, wordReadingAndExportWithoutPython: true, wordMathReadingAndExportWithoutPython: true, wordPreviewWithoutPython: true, wordOleAndBitmapRequireSetup: true, selectionContract: true, pdfImageWithoutPython: true, pdfExportWithoutPython: true, ...(rangeFixture && { worksheetRangeWithoutPython: true }) }));
+  console.log(JSON.stringify({ publicApply: true, setupInformationWithoutEnvironment: true, toolRegistration: true, stepAdmissionStable: true, agentLifecycleDuringStep: true, textDelegation: true, ebookReadingAndExport: true, wordReadingAndExportWithoutPython: true, wordMathReadingAndExportWithoutPython: true, wordPreviewWithoutPython: true, wordOleAndBitmapWithoutPython: true, pptxReadingAndExportWithoutPython: true, originalDocRequiresSetup: true, selectionContract: true, pdfImageWithoutPython: true, pdfExportWithoutPython: true, ...(windowsMetafile && { nativeWindowsMetafilePixels: true }), ...(rangeFixture && { worksheetRangeWithoutPython: true }) }));
 } finally { toolSet?.dispose(); await ctx.fiber.dispose(); }

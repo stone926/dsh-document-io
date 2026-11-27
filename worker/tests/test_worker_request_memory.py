@@ -9,7 +9,7 @@ import pytest
 from dsh_document_worker import __main__ as worker
 
 
-@pytest.mark.parametrize('op', ['word_math', 'word_image', 'word_binary', 'word_prepare_doc', 'word_legacy'])
+@pytest.mark.parametrize('op', ['word_binary', 'word_prepare_doc', 'word_legacy'])
 def test_successful_word_request_runs_full_collection(monkeypatch, op):
     calls = []
     monkeypatch.setattr(worker.gc, 'collect', lambda: calls.append(True))
@@ -20,8 +20,8 @@ def test_successful_word_request_runs_full_collection(monkeypatch, op):
 
 
 @pytest.mark.parametrize('frame,response', [
-    ({'op': 'word_math'}, {'ok': False}),
-    ({'op': 'word_image'}, {'ok': None}),
+    ({'op': 'word_legacy'}, {'ok': False}),
+    ({'op': 'word_binary'}, {'ok': None}),
     ({'op': 'inspect'}, {'ok': True}),
     ({'op': 'health'}, {'ok': True}),
     (None, {'ok': False}),
@@ -36,14 +36,14 @@ def test_collection_failure_preserves_completed_response(monkeypatch):
         raise RuntimeError('collection unavailable')
     monkeypatch.setattr(worker.gc, 'collect', failed_collection)
     response = dict(ok=True, result={'artifact': 'unchanged'})
-    worker._release_request_memory({'op': 'word_math'}, response)
+    worker._release_request_memory({'op': 'word_legacy'}, response)
     assert response == dict(ok=True, result={'artifact': 'unchanged'})
 
 
 @pytest.mark.parametrize('op,fail,expected_alive', [
-    ('word_math', False, False),
-    ('word_image', False, False),
-    ('word_math', True, True),
+    ('word_legacy', False, False),
+    ('word_binary', False, False),
+    ('word_legacy', True, True),
     ('inspect', False, True),
 ])
 def test_protocol_releases_cycles_before_processing_next_frame(tmp_path, op, fail, expected_alive):
@@ -57,7 +57,7 @@ class Payload:
     def __init__(self):
         self.cycle = self
         self.bytes = bytearray(1024 * 1024)
-def dispatch(backend, request, root):
+def dispatch(request, root):
     if request['op'] == 'health':
         return {'alive': references[-1]() is not None}
     payload = Payload()

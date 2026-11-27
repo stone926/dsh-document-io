@@ -326,9 +326,9 @@ function presentationFixture() {
     block(1, 1, 'slide:1:marker', 1, marker),
     block(2, 2, '#/texts/0', 1),
     block(3, 3, 'slide:2:marker', 2, marker),
-    block(4, 5, '#/tables/0', 2),
+    block(4, 5, '#/tables/0', 2, { label: 'table' }),
     block(6, 6, 'slide:3:marker', 3, marker),
-    block(7, 7, '#/pictures/0', 3),
+    block(7, 7, '#/pictures/0', 3, { label: 'picture' }),
     block(8, 8, 'slide:4:marker', 4, marker),
     block(9, 9, 'slide:4:no-extracted-text', 4, { label: 'slide_notice', generated: true }),
   ];

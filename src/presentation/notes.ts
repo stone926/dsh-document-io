@@ -183,6 +183,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
   wordMaterial),
   DOC_FIELD_MATH_PARTIAL: wordMathGap,
   AXMATH_LATEX_PARTIAL: wordMathGap,
+  EMBEDDED_MATH_PARTIAL: wordMathGap,
   OMML_SOURCE_UNSUPPORTED: wordMathGap,
   MATH_SOURCE_UNSUPPORTED: mathGap,
   MATH_SOURCE_INVALID: mathUnread,

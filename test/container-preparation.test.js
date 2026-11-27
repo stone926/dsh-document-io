@@ -29,12 +29,13 @@ async function setup(t, mode = 'valid') {
     preparations++;
     const source = await readFile(data.source);
     const prepared = Buffer.concat([source, Buffer.alloc(1)]);
+    if (mode === 'changed-source') await writeFile(data.source, Buffer.alloc(source.length));
     if (mode === 'mutated') prepared[600] = 1;
     if (mode === 'nonzero-tail') prepared[prepared.length - 1] = 1;
     await writeFile(join(data.outputDir, 'prepared.xls'), prepared);
     return { format: data.format, modified: true, paddingBytes: 1, sourceSha256: sha(source), preparedSha256: sha(prepared), artifacts: { source: 'prepared.xls' } };
   }, async dispose() {} };
-  const service = new DocumentService({}, { workspace, worker, workbookWorker: worker });
+  const service = new DocumentService({}, { workspace, worker, officeWorker: worker, workbookWorker: worker });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   return { service, preparations: () => preparations };
 }
@@ -73,7 +74,7 @@ test('prepared containers have a distinct hash and preserve original source and 
   assert.equal(preparations(), 1, 'aligned input does not call the compatibility prover');
 });
 
-for (const mode of ['mutated', 'nonzero-tail']) test(`host rejects a preparation artifact with ${mode} bytes`, async t => {
+for (const mode of ['mutated', 'nonzero-tail', 'changed-source']) test(`host rejects a preparation artifact with ${mode} bytes`, async t => {
   const { service } = await setup(t, mode);
   const snapshot = await service.snapshot(input(shortHeader()), 'xls');
   await assert.rejects(service.prepareLegacySnapshot(snapshot, 'xls'), { code: 'DOCUMENT_WORKER_PROTOCOL' });

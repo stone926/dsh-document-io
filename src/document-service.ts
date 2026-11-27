@@ -25,9 +25,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, rm, writeFile, copyFile, readFile, link, lstat } from 'node:fs/promises';
 import { join, resolve, relative, sep } from 'node:path';
 import { defaultPaths, workspacePaths, prepareWorkspaceCache } from './paths.js';
-import { ArtifactCache, SingleFlight, readArtifact, readArtifactsWithin } from './cache.js';
+import { ArtifactCache, SingleFlight, hashArtifact, readArtifact, readArtifactsWithin } from './cache.js';
 import { PdfWorker } from './pdf-worker-client.js';
 import { pdfProjectionPolicy } from './pdf-native-policy.js';
+import { OfficeWorker } from './office-worker-client.js';
 import { WorkerSupervisor } from './worker-supervisor.js';
 import { ProfileWordWorker } from './profile-worker.js';
 import { DocumentError, aborted, abortError } from './errors.js';
@@ -77,7 +78,7 @@ const PDF_HEADER = Buffer.from('%PDF-');
 
 export class DocumentService {
   config: DocumentConfig; cacheRoot: string; workspace: string; root: string; ready: Promise<unknown>;
-  cache: ArtifactCache<ParseMetadata>; worker: WorkerClient; workbookWorker: WorkerClient; rendererWorker: WorkerClient; resources: DocumentResources;
+  cache: ArtifactCache<ParseMetadata>; worker: WorkerClient; officeWorker: WorkerClient; workbookWorker: WorkerClient; rendererWorker: WorkerClient; resources: DocumentResources;
   wordReader: WordReaderClient;
   readonly officeHost: OfficeHost;
   officeFiles: HostOfficeFiles; normalizer: OfficeNormalizer; rangeRenderer: OfficeRangeRenderer; officePdf: OfficePdfAdapter;
@@ -107,11 +108,12 @@ export class DocumentService {
     this.ready.catch(() => {});
     this.cache = new ArtifactCache<ParseMetadata>(join(this.root, 'cache'), this.config.cacheMaxBytes);
     this.workbookWorker = dependencies.workbookWorker ?? new XlsxReader(this.config);
+    this.officeWorker = dependencies.officeWorker ?? new OfficeWorker(this.config, this.root);
     const workerConfig = { ...this.config, root: this.root };
     this.worker = dependencies.setup
       ? new ProfileWordWorker(dependencies.setup, pythonPath => new WorkerSupervisor({ ...workerConfig, pythonPath }), this.config.maxQueuedJobs)
       : dependencies.worker ?? new WorkerSupervisor(workerConfig);
-    this.wordReader = dependencies.wordReader ?? new WordReader(this.config, () => this.worker);
+    this.wordReader = dependencies.wordReader ?? new WordReader(this.config);
     this.nativeWorker = dependencies.pdfTextWorker;
     this.rendererWorker = dependencies.rendererWorker ?? new PdfWorker(this.config, this.root);
     this.resources = new DocumentResources(this, dependencies.decodedStates);
@@ -154,25 +156,25 @@ export class DocumentService {
       const outputDir = join(directory, 'output');
       await mkdir(outputDir, { mode: 0o700 });
       const staged = routedSnapshots.get(source);
-      const { hash, size } = staged && staged.version === before.version && await this.linkStaged(staged, file)
+      const { hash, size, cfb } = staged && staged.version === before.version && await this.linkStaged(staged, file)
         || await this.copySource(source, file, signal);
       aborted(signal);
       const after = await source.stat(signal);
       if (!after || before.version !== after.version || (before.size !== undefined && before.size !== size)) {
         throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Source changed while taking its snapshot; read it again.', { retryable: true });
       }
-      return { directory, file, outputDir, hash, version: before.version };
+      return { directory, file, outputDir, hash, cfb, version: before.version };
     } catch (error) {
       await rm(directory, { recursive: true, force: true });
       throw error;
     } finally { this.activeSnapshots--; }
   }
 
-  private async copySource(source: Source, file: string, signal?: AbortSignal): Promise<{ hash: string; size: number }> {
+  private async copySource(source: Source, file: string, signal?: AbortSignal): Promise<{ hash: string; size: number; cfb?: boolean }> {
     const handle = await open(file, 'wx', 0o600);
     let size = 0;
     const hash = createHash('sha256');
-    const header = Buffer.alloc(PDF_HEADER.length);
+    const header = Buffer.alloc(8);
     try {
       for await (const chunk of await source.open(signal)) {
         aborted(signal);
@@ -190,14 +192,14 @@ export class DocumentService {
       }
     } finally { await handle.close(); }
     const digest = hash.digest('hex');
-    if (header.equals(PDF_HEADER) && !this.detectedFormats.has(digest)) this.rememberFormat(digest, { format: 'pdf' });
-    return { hash: digest, size };
+    if (header.subarray(0, PDF_HEADER.length).equals(PDF_HEADER) && !this.detectedFormats.has(digest)) this.rememberFormat(digest, { format: 'pdf' });
+    return { hash: digest, size, cfb: hasCfbSignature(header) };
   }
 
-  private async linkStaged(staged: SourceSnapshot, file: string): Promise<{ hash: string; size: number } | undefined> {
+  private async linkStaged(staged: SourceSnapshot, file: string): Promise<{ hash: string; size: number; cfb?: boolean } | undefined> {
     try {
       await link(staged.file, file);
-      return { hash: staged.hash, size: (await lstat(file)).size };
+      return { hash: staged.hash, cfb: staged.cfb, size: (await lstat(file)).size };
     } catch {
       await rm(file, { force: true });
       return undefined;
@@ -218,11 +220,18 @@ export class DocumentService {
   async detectSnapshotFormat(snapshot: SourceSnapshot, hint: string, signal?: AbortSignal, content?: Buffer | (() => Promise<Buffer>)): Promise<string> {
     const cached = this.detectedFormats.get(snapshot.hash);
     if (cached) return cached.format;
+    if (snapshot.cfb) {
+      aborted(signal);
+      const format = detectCfbDocument(snapshot.file, this.config);
+      this.rememberFormat(snapshot.hash, { format });
+      return format;
+    }
     const bytes = typeof content === 'function' ? await content() : content ?? await readFile(snapshot.file);
     const format = await this.contentFormat(bytes, signal);
     if (format) this.rememberFormat(snapshot.hash, format);
     return format?.format ?? hint;
   }
+  shareInputSnapshot(source: Source, snapshot: SourceSnapshot) { routedSnapshots.set(source, snapshot); }
   routedSnapshot(source: Source) { return routedSnapshots.get(source); }
 
   withInputSnapshot<T>(args: ServiceArgs, action: (args: ServiceArgs) => Promise<T>): Promise<T> {
@@ -283,15 +292,24 @@ export class DocumentService {
     if (![9, 12].includes(shift) || size % (2 ** shift) === 0) return snapshot;
     const outputDir = join(snapshot.directory, 'prepared-container');
     await mkdir(outputDir, { mode: 0o700 });
-    const result = await this.worker.request('prepare_legacy', { source: snapshot.file, outputDir, format, config: this.config }, { signal, timeoutMs: this.config.metadataTimeoutMs });
+    const result = await this.officeWorker.request('prepare_legacy', { source: snapshot.file, outputDir, format, config: this.config }, { signal, timeoutMs: this.config.metadataTimeoutMs });
     if (result.modified !== true || result.format !== format || result.sourceSha256 !== snapshot.hash ||
         typeof result.paddingBytes !== 'number' || !Number.isSafeInteger(result.paddingBytes) || result.paddingBytes < 1 || result.paddingBytes >= 512) {
       throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid legacy container preparation proof.');
     }
-    const original = await readArtifact(snapshot.directory, relative(snapshot.directory, snapshot.file).split(sep).join('/'), this.config.maxInputBytes);
-    const bytes = await readArtifact(outputDir, result.artifacts?.source, this.config.maxInputBytes);
-    if (bytes.length !== size + result.paddingBytes || !bytes.subarray(0, size).equals(original) || bytes.subarray(size).some(byte => byte !== 0) ||
-        digest(bytes) !== result.preparedSha256 || digest(original) !== snapshot.hash) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Legacy container preparation changed source data.');
+    let offset = 0;
+    const prefix = createHash('sha256');
+    const invalid = () => new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Legacy container preparation changed source data.');
+    const preparedHash = await hashArtifact(outputDir, result.artifacts?.source, this.config.maxInputBytes, chunk => {
+      aborted(signal);
+      const sourceBytes = Math.min(chunk.length, Math.max(0, size - offset));
+      prefix.update(chunk.subarray(0, sourceBytes));
+      if (chunk.subarray(sourceBytes).some(byte => byte !== 0)) throw invalid();
+      offset += chunk.length;
+    });
+    if (offset !== size + result.paddingBytes || prefix.digest('hex') !== snapshot.hash || preparedHash !== result.preparedSha256) throw invalid();
+    const originalName = relative(snapshot.directory, snapshot.file).split(sep).join('/');
+    if (await hashArtifact(snapshot.directory, originalName, this.config.maxInputBytes, () => aborted(signal)) !== snapshot.hash) throw invalid();
     const artifactName = result.artifacts?.source;
     protocol(typeof artifactName === 'string' && typeof result.preparedSha256 === 'string');
     const preparation = { schema: 'cfb-tail-padding-1', paddingBytes: result.paddingBytes, sourceSha256: snapshot.hash, preparedSha256: result.preparedSha256 };
@@ -304,7 +322,7 @@ export class DocumentService {
 
   inspectWorker(format: string) {
     if (format === 'pdf') return this.rendererWorker;
-    return ['docx', 'pptx', 'xlsx'].includes(format) ? this.workbookWorker : this.worker;
+    return ['docx', 'pptx', 'xlsx'].includes(format) ? this.workbookWorker : this.officeWorker;
   }
 
   async inspectOfficeBytes(bytes: Uint8Array, format: string, signal?: AbortSignal, sourceSlides = false) {
@@ -334,7 +352,7 @@ export class DocumentService {
       return { ...metadata, preparedBytes,
         ...(prepared.containerPreparation && { containerPreparation: prepared.containerPreparation,
           warnings: [...(metadata.warnings ?? []), ...this.preparationWarnings(prepared.containerPreparation)] }) };
-    } finally { if (!this.worker.cleanupFailure) await rm(directory, { recursive: true, force: true }); }
+    } finally { if (!this.officeWorker.cleanupFailure) await rm(directory, { recursive: true, force: true }); }
   }
 
   async normalize(snapshot: SourceSnapshot, source: Source, format: string, signal?: AbortSignal,
@@ -344,7 +362,7 @@ export class DocumentService {
       await assertOfficeFileSource(source, snapshot.version, 'normalize', activeSignal);
       await this.officeFiles.assertGeneration('normalize', health.generation, activeSignal);
     };
-    const key = fingerprint({ protocol: 2, op: 'normalize', inputPolicy: 'source-content-1', security: this.securityIdentity(source), source: snapshot.hash, format, health });
+    const key = fingerprint({ protocol: 2, op: 'normalize', inputPolicy: 'native-cfb-1', security: this.securityIdentity(source), source: snapshot.hash, format, health });
     const hit = await this.cache.get(key, ['normalized.bin']);
     if (hit) {
       await verify(signal);
@@ -355,7 +373,7 @@ export class DocumentService {
     const file = join(directory, `source.${format}`);
     let owned = false;
     try {
-      await copyFile(snapshot.file, file);
+      if (!await this.linkStaged(snapshot, file)) await copyFile(snapshot.file, file);
       const pending = this.normalizationFlights.run(key, async sharedSignal => {
         owned = true;
         try {
@@ -377,7 +395,7 @@ export class DocumentService {
           await verify(sharedSignal);
           await this.cache.put(key, metadata, artifacts);
           return { metadata, artifacts };
-        } finally { if (!this.worker.cleanupFailure) await rm(directory, { recursive: true, force: true }); }
+        } finally { if (!this.officeWorker.cleanupFailure) await rm(directory, { recursive: true, force: true }); }
       }, signal);
       const result = await pending;
       await verify(signal);
@@ -542,13 +560,16 @@ export class DocumentService {
     const combined = this.combinedSignal(signal);
     return this.ebookJobs.run(() => renderEbookImage(image, dependencies, this.config, combined), combined);
   }
-  derive(op: 'parse', args: ServiceArgs): Promise<DerivedArtifact>;
+  derive(op: 'parse', args: ServiceArgs, options?: { forPublication: boolean }): Promise<DerivedArtifact>;
   derive(op: 'render_page', args: ServiceArgs): Promise<PageRenderResult>;
-  async derive(op: 'parse' | 'render_page', args: ServiceArgs): Promise<DerivedArtifact | PageRenderResult> {
-    const { source, format, page } = args;
+  async derive(op: 'parse' | 'render_page', args: ServiceArgs, options?: { forPublication: boolean }): Promise<DerivedArtifact | PageRenderResult> {
+    const { source, format, page, slidePages } = args;
+    if (slidePages !== undefined && (op !== 'parse' || !isPresentation(format) || page !== undefined)) {
+      throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'A selected slide set requires a presentation parse.', { stage: 'parse' });
+    }
     if (isEbook(format) && (op !== 'parse' || page !== undefined)) throw new DocumentError('DOCUMENT_PAGE_TEXT_UNAVAILABLE', 'Ebooks use reading order and line windows, without fixed physical pages. Omit page and continue with offset/limit.');
     const signal = this.combinedSignal(args.signal);
-    const worker = op === 'render_page' ? this.rendererWorker : isWorkbook(format) ? this.workbookWorker : this.worker;
+    const worker = op === 'render_page' ? this.rendererWorker : isWorkbook(format) ? this.workbookWorker : this.officeWorker;
     await this.ready;
     const selection = op === 'parse' ? normalizeSelection(format, args.selection ?? args, this.config) : undefined;
     if (op === 'render_page' && page !== undefined && (!Number.isSafeInteger(page) || page < 1)) throw new DocumentError('DOCUMENT_PAGE_OUT_OF_RANGE', 'page must be a positive integer.');
@@ -568,7 +589,7 @@ export class DocumentService {
       }
       const semanticOptions = op === 'parse'
         ? { ...(isWorkbook(format) ? { workbookSchema: 1, selection } : {}), maxLineChars: jobConfig.maxLineChars,
-          ...(isPresentation(format) ? { maxDocumentPages: jobConfig.maxDocumentPages, maxViewBytes: jobConfig.maxViewBytes, maxArtifactBytes: jobConfig.maxArtifactBytes,
+          ...(isPresentation(format) ? { ...(slidePages && { slidePages }), maxDocumentPages: jobConfig.maxDocumentPages, maxViewBytes: jobConfig.maxViewBytes, maxArtifactBytes: jobConfig.maxArtifactBytes,
             maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels, maxImageDimension: jobConfig.maxImageDimension ?? 8192 } : {}) }
         : { renderDpi: jobConfig.renderDpi, maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels, maxImageDimension: jobConfig.maxImageDimension ?? 8192 };
       const normalization = op === 'parse' && LEGACY[format] ? await this.officeFiles.health('normalize', signal) : undefined;
@@ -577,7 +598,7 @@ export class DocumentService {
         ...(normalization && { officeGeneration: normalization.generation }),
         ...(args.expectedPageCount !== undefined && { expectedPageCount: args.expectedPageCount }),
         ...(args.derivation ? { derivation: args.derivation } : {}) };
-      const pending = this.flights.run(fingerprint(identity), async sharedSignal => {
+      const pending = this.flights.run(fingerprint({ ...identity, forPublication: options?.forPublication === true }), async sharedSignal => {
         owned = true;
         try {
           const normalized = normalization ? await this.normalize(snapshot, source, format, sharedSignal, normalization) : null;
@@ -588,7 +609,7 @@ export class DocumentService {
           const backendFingerprint = op === 'parse' ? effectiveFormat === 'xlsx' ? health.workbookFingerprint : health.parseFingerprint : health.renderFingerprint;
           if (typeof backendFingerprint !== 'string' || !backendFingerprint) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker did not report a backend fingerprint.');
           const key = fingerprint({ ...identity, backendFingerprint, ...(normalized ? { normalizedSha256: normalized.hash, normalizerFingerprint: normalized.manifest.normalizerFingerprint } : {}) });
-          const hit = await this.cache.get(key, op === 'parse' ? undefined : ['page.png']);
+          const hit = !options?.forPublication && await this.cache.get(key, op === 'parse' ? undefined : ['page.png']);
           aborted(sharedSignal);
           if (hit) return hit;
           const timeoutMs = op === 'parse' ? this.config.parseTimeoutMs : format === 'pdf' ? this.config.pdfPageRenderTimeoutMs : this.config.officeRenderTimeoutMs;
@@ -597,7 +618,7 @@ export class DocumentService {
             : await worker.request(op, {
             source: normalized?.file ?? snapshot.file, outputDir: snapshot.outputDir, format: effectiveFormat,
             ...(selection ? { selection } : {}), ...(effectiveFormat === 'xlsx' ? { valueOrigin: normalized ? 'normalized-file' : 'source-file' } : {}),
-            ...(page === undefined ? {} : { page }), config: jobConfig,
+            ...(page === undefined ? {} : { page }), ...(slidePages && { slidePages }), config: jobConfig,
             ...(op === 'parse' && args.parserFingerprint ? { parserFingerprint: args.parserFingerprint } : {}),
             ...(op === 'render_page' ? { renderFingerprint: backendFingerprint, crop: args.crop, expectedPageCount: args.expectedPageCount } : {}),
           }, { signal: sharedSignal, timeoutMs });
@@ -625,7 +646,7 @@ export class DocumentService {
                 { size, format: effectiveFormat }));
             }
           } else artifacts['page.png'] = await readArtifact(snapshot.outputDir, result.artifacts?.image, this.config.maxImageBytes);
-          const { document, pictures: pictureCount } = validateResult(op, result, artifacts, jobConfig, effectiveFormat, page);
+          const { document, pictures: pictureCount } = validateResult(op, result, artifacts, jobConfig, effectiveFormat, page, slidePages);
           if (document !== undefined) keepDecodedStructure(artifacts['document.json']!, document);
           let pictureWarnings: string[] = [];
           if (effectiveFormat === 'pptx' && op === 'parse') {
@@ -642,7 +663,7 @@ export class DocumentService {
             ...(selection ? { selection } : {}), ...(normalized ? { normalization: normalized.manifest } : {}) };
           if (pictureWarnings.length || normalized?.manifest.containerPreparation) metadata.warnings = [...(metadata.warnings ?? []), ...pictureWarnings, ...this.preparationWarnings(normalized?.manifest.containerPreparation)];
           delete metadata.artifacts;
-          await this.cache.put(key, metadata, artifacts);
+          if (!options?.forPublication) await this.cache.put(key, metadata, artifacts);
           return { metadata, artifacts };
         } finally {
           if (!worker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true });
@@ -729,7 +750,7 @@ export class DocumentService {
           aborted(sharedSignal);
           await this.cache.put(key, value.metadata, value.artifacts);
           return value;
-        } finally { if (!this.worker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true }); }
+        } finally { if (!this.officeWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true }); }
       }, signal);
       pending.catch(() => {});
       if (!owned) await rm(snapshot.directory, { recursive: true, force: true });
@@ -753,7 +774,7 @@ export class DocumentService {
       await this.nativeHealthFlights.close();
       await this.officePdf.dispose?.();
       await this.wordReader.dispose();
-      for (const worker of new Set([this.worker, this.workbookWorker, this.rendererWorker, this.nativeWorker].filter((value): value is WorkerClient => !!value))) await worker.dispose();
+      for (const worker of new Set([this.worker, this.officeWorker, this.workbookWorker, this.rendererWorker, this.nativeWorker].filter((value): value is WorkerClient => !!value))) await worker.dispose();
       await Promise.allSettled([...this.operations]);
       await this.ready;
       await rm(this.root, { recursive: true, force: true });

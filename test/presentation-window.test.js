@@ -307,17 +307,13 @@ test('all literal read alert producers and worker warning families have note pol
     if (entry.name === 'pdf-native-diagnostics.ts') {
       for (const [, code] of body.matchAll(/['"]((?:PDF|SYMBOL)_[A-Z_]+)['"]/gu)) codes.add(code);
     }
+    if (/^pptx-/u.test(entry.name)) {
+      for (const [, code] of body.matchAll(/['"`]((?:MATH|SYMBOL|TABLE|READING_ORDER)_[A-Z_]+)(?=[:'"`])/gu)) codes.add(code);
+    }
     if (/^ebook-(parser|worker|styles)/u.test(entry.name)) {
       for (const [warning] of body.matchAll(/\bEBOOK_[A-Z_]+(?=:)/gu)) {
         codes.add(warning);
       }
-    }
-  }
-  const worker = new URL('../worker/dsh_document_worker/', import.meta.url);
-  for (const filename of ['pptx_compat.py', 'pptx_geometry.py', 'pptx_tables.py']) {
-    const body = readFileSync(new URL(filename, worker), 'utf8');
-    for (const [, code] of body.matchAll(/['"]((?:PDF|MATH|SYMBOL|TABLE|READING_ORDER)_[A-Z_]+)(?=[:'"])/gu)) {
-      codes.add(code);
     }
   }
   assert.deepEqual([...codes].filter(code => !hasNotePolicy(code)).sort(), []);

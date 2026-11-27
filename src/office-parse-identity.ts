@@ -1,0 +1,36 @@
+import { createHash } from 'node:crypto';
+import { readdir, readFile } from 'node:fs/promises';
+import { SYMBOL_MAPS_FILE } from './symbol-maps.js';
+import { createRequire } from 'node:module';
+import type { DocumentConfig } from './service-types.js';
+
+const require = createRequire(import.meta.url);
+const root = new URL('./', import.meta.url);
+const semanticKeys = ['maxInputBytes', 'maxDocumentPages', 'maxImagePixels', 'maxImageBytes', 'maxImageDimension', 'maxArtifactBytes',
+  'maxLineChars', 'maxViewBytes', 'maxXmlBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlDepth', 'maxXmlNodes',
+  'maxXmlTextChars', 'maxWorkbookSheets'] as const;
+
+export function officeParseConfig(config: Partial<DocumentConfig>) {
+  return Object.fromEntries(semanticKeys.flatMap(key => config[key] === undefined ? [] : [[key, config[key]]]));
+}
+
+let implementation: Promise<string> | undefined;
+async function digestModules(): Promise<string> {
+  const hash = createHash('sha256');
+  const names = (await readdir(root)).filter(name => /^(office-worker|office-parse-identity|pptx-.+|legacy-.+|cfb-.+|office-math-.+|office-(image-.+|static-.+|bitmap|gdiplus|metafile)|png-animation|xlsx-(zip.*|xml.*|budget|opc.*)|word-(xml.*|context|package|images|preview|text-space)|symbol-maps|table-(semantics|records)|grid|merge-sweep|line-escape|cell-records|picture-resources|config|zip-inflate|xml-feed|opc-paths)\.js$/.test(name)).sort();
+  for (let at = 0; at < names.length; at += 12) {
+    const batch = names.slice(at, at + 12);
+    const buffers = await Promise.all(batch.map(name => readFile(new URL(name, root))));
+    batch.forEach((name, index) => hash.update(name).update(buffers[index]!));
+  }
+  hash.update(await readFile(SYMBOL_MAPS_FILE));
+  const { staticImageIdentity } = await import('./office-static-image.js');
+  hash.update(JSON.stringify(staticImageIdentity));
+  for (const name of ['fflate', 'saxes', 'iconv-lite', 'string-width']) hash.update(name).update(require(name + '/package.json').version);
+  hash.update(process.versions.unicode ?? '').update(process.platform).update(process.arch);
+  return hash.digest('hex');
+}
+export async function officeParseFingerprint(config: Partial<DocumentConfig>): Promise<string> {
+  const code = await (implementation ??= digestModules().catch(error => { implementation = undefined; throw error; }));
+  return createHash('sha256').update(code).update(JSON.stringify(officeParseConfig(config))).digest('hex');
+}

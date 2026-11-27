@@ -179,20 +179,6 @@ def test_prepare_does_not_overwrite_original_or_existing_artifact(tmp_path):
     assert existing.read_bytes() == b"existing"
 
 
-def test_prepare_dispatch_uses_controlled_paths(tmp_path):
-    from dsh_document_worker.__main__ import dispatch
-    from dsh_document_worker import PROTOCOL_VERSION
-    source = tmp_path / "source.xls"
-    source.write_bytes(container())
-    request = dict(protocolVersion=PROTOCOL_VERSION, op="prepare_legacy", source=str(source.resolve()), outputDir=str((tmp_path / "output").resolve()), format="xls")
-    result = dispatch(object(), request, tmp_path.resolve())
-    assert result["modified"] and result["artifacts"]["source"] == "prepared.xls"
-    request["outputDir"] = str(tmp_path.parent / "outside")
-    with pytest.raises(DocumentError) as error:
-        dispatch(object(), request, tmp_path.resolve())
-    assert error.value.code == "DOCUMENT_INVALID_ARGUMENT"
-
-
 def difat_container():
     sector_count = 109 * 128 + 1
     last = sector_count - 1

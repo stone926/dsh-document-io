@@ -17,8 +17,15 @@ const development = args.includes('--dev');
 const compiler = join(dirname(require.resolve('typescript/package.json')), 'bin/tsc');
 const production = join(root, '.local/production');
 const output = development ? join(root, 'dist') : join(production, 'package/dist');
-const nodeEntries = ['index', 'cli', 'setup-remote', 'ebook-worker', 'xlsx-worker', 'word-worker', 'pdf-worker'];
+const nodeEntries = ['index', 'cli', 'setup-remote', 'ebook-worker', 'xlsx-worker', 'word-worker', 'pdf-worker', 'office-worker'];
 const bundles = [...nodeEntries, 'client'];
+const pythonWorkerFiles = [
+  '__init__.py', '__main__.py', 'errors.py', 'exhaustion.py', 'latex_readability.py', 'omml_latex.py',
+  'process_owner.py', 'symbol_maps.py', 'symbol_maps.json', 'worker_input.py',
+  'word_artifacts.py', 'word_axmath.py', 'word_binary.py', 'word_binary_bookmarks.py', 'word_binary_eq.py',
+  'word_binary_fields.py', 'word_binary_pictures.py', 'word_binary_styles.py', 'word_context.py', 'word_eq.py',
+  'word_field_pictures.py', 'word_materializers.py', 'word_mtef.py', 'word_mtef_v3.py', 'word_protocol.py',
+];
 const slash = value => value.replaceAll('\\', '/');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = async file => JSON.parse(await readFile(file, 'utf8'));
@@ -102,7 +109,7 @@ try {
       sourcemap: 'external', sourcesContent: true, metafile: true, legalComments: 'inline' });
     Object.assign(result.metafile.inputs, client.metafile.inputs);
     Object.assign(result.metafile.outputs, client.metafile.outputs);
-    const declared = { ...manifest.dependencies, ...manifest.peerDependencies };
+    const declared = { ...manifest.dependencies, ...manifest.optionalDependencies, ...manifest.peerDependencies };
     for (const input of Object.keys(result.metafile.inputs)) {
       if (!input.startsWith('src/') || input.split('/').includes('node_modules')) throw new Error(`Third-party or non-source input bundled: ${input}`);
       const resolvedInput = await realpath(join(root, input));
@@ -123,11 +130,10 @@ try {
       await mkdir(dirname(join(packageRoot, name)), { recursive: true });
       await cp(join(root, name), join(packageRoot, name));
     }
-    for (const name of await readdir(join(root, 'worker/dsh_document_worker'))) {
-      if (!name.endsWith('.py') && !name.endsWith('.json')) continue;
+    await mkdir(join(packageRoot, 'worker/dsh_document_worker'), { recursive: true });
+    for (const name of pythonWorkerFiles) {
       const source = join(root, 'worker/dsh_document_worker', name);
       if (!(await lstat(source)).isFile()) throw new Error(`Invalid worker resource: ${name}`);
-      await mkdir(join(packageRoot, 'worker/dsh_document_worker'), { recursive: true });
       await cp(source, join(packageRoot, 'worker/dsh_document_worker', name));
     }
     const shipped = { ...manifest };
@@ -160,7 +166,8 @@ try {
       tools: { node: process.version, typescript: typescriptVersion, esbuild: esbuildVersion },
       locks: Object.fromEntries(await Promise.all(['package-lock.json', 'worker/uv.lock'].map(async file => [file, hash(await readFile(join(root, file)))]))),
       files: await inventory(production, (await filesIn(packageRoot)).map(name => `package/${name}`)),
-      externalDependencies: { dependencies: manifest.dependencies, peerDependencies: manifest.peerDependencies, peerDependenciesMeta: manifest.peerDependenciesMeta },
+      externalDependencies: { dependencies: manifest.dependencies, optionalDependencies: manifest.optionalDependencies,
+        peerDependencies: manifest.peerDependencies, peerDependenciesMeta: manifest.peerDependenciesMeta },
       hostPeers,
       bundles: Object.fromEntries(Object.entries(normalizedOutputs).filter(([name]) => !name.endsWith('.map'))),
       sourceMaps: await inventory(production, bundles.map(name => `maps/${name}.js.map`)),

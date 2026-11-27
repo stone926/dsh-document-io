@@ -1,6 +1,3 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { zipSync, strToU8 } from 'fflate';
 import { DEFAULTS } from '../dist/document-service.js';
 import { buildWordGraph } from '../dist/word-graph-build.js';
@@ -57,31 +54,8 @@ export function buildLimits(config = {}) {
   return wordWorkerConfig({ ...DEFAULTS, ...config }).limits;
 }
 
-export function mathStandIn() {
-  const requests = [];
-  const convert = async file => {
-    const request = JSON.parse(await readFile(file, 'utf8'));
-    requests.push(request);
-    const result = {
-      schema: 'word-embedded-results-v1',
-      embedded: request.embedded.map(job => ({ isEquation: false, formula: '\\text{[EMBEDDED_OBJECT_UNINTERPRETED]}', incomplete: true,
-        result: { part: job.target, progId: job.progId, status: 'unavailable', code: 'EMBEDDED_OBJECT_UNINTERPRETED', message: 'not interpreted in this test' },
-        issue: { code: 'EMBEDDED_OBJECT_UNINTERPRETED', message: 'not interpreted in this test', details: {} } })),
-    };
-    const output = join(file, '..', 'math-results.json');
-    await writeFile(output, JSON.stringify(result));
-    return output;
-  };
-  convert.requests = requests;
-  return convert;
-}
-
-export async function buildGraph(bytes, { limits = {}, convertMath = mathStandIn(), origin = 'original', metafileRenderer = true, original, signal } = {}) {
-  const workDirectory = await mkdtemp(join(tmpdir(), 'word-graph-fixture-'));
-  try {
-    return await buildWordGraph(Buffer.from(bytes), { origin, limits: buildLimits(limits), metafileRenderer, workDirectory, convertMath,
-      ...(original && { original }) }, signal);
-  } finally { await rm(workDirectory, { recursive: true, force: true }); }
+export async function buildGraph(bytes, { limits = {}, origin = 'original', metafileRenderer = true, original, signal } = {}) {
+  return buildWordGraph(Buffer.from(bytes), { origin, limits: buildLimits(limits), metafileRenderer, original }, signal);
 }
 
 export function build(body, options = {}) {

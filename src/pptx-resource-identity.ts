@@ -1,0 +1,91 @@
+import type { TableCell } from './grid-types.js';
+import type { ExtractedObject, ExtractedStructure, ExtractedTable } from './resource-types.js';
+
+const KINDS = ['texts', 'tables', 'pictures'] as const;
+type Kind = typeof KINDS[number];
+type SlideRecord = { kind: Kind; item: ExtractedObject | ExtractedTable };
+
+export class SlideObjects {
+  private readonly ids = new Map<string, string>();
+  private readonly ordinals = new Map<string, number>();
+  private readonly mappedTables = new WeakMap<ExtractedTable, ExtractedTable>();
+  private recordsByPage?: Map<number, SlideRecord[]>;
+  constructor(raw: ExtractedStructure) {
+    for (const kind of KINDS) {
+      const counts = new Map<number, number>();
+      for (const [index, item] of (raw[kind] ?? []).entries()) {
+        const slide = item.prov?.[0]?.page_no;
+        if (slide === undefined) continue;
+        const ordinal = (counts.get(slide) ?? 0) + 1;
+        counts.set(slide, ordinal);
+        const key = item.self_ref ?? `#/${kind}/${index}`;
+        const sourceOrdinal = item.sourceOrdinal ?? ordinal;
+        this.ids.set(key, `slide:${slide}:${kind}:${sourceOrdinal}`);
+        if (item.sourceOrdinal !== undefined) this.ordinals.set(key, item.sourceOrdinal);
+      }
+    }
+  }
+
+  id(key: string): string { return this.ids.get(key) ?? key; }
+
+  ordinal(key: string, fallback: number): number { return this.ordinals.get(key) ?? fallback; }
+
+  private cell(source: TableCell & { textSource?: string }): TableCell {
+    const result = { ...source };
+    if (result.sourceObject) result.sourceObject = this.id(result.sourceObject);
+    if (result.textSource) result.textSource = this.id(result.textSource);
+    if (result.formulaSource) result.formulaSource = this.id(result.formulaSource);
+    return result;
+  }
+
+  table(table: ExtractedTable): ExtractedTable {
+    const previous = this.mappedTables.get(table);
+    if (previous) return previous;
+    const result = { ...table,
+      ...(table.self_ref && { self_ref: this.id(table.self_ref) }),
+      ...(table.labelSources && { labelSources: table.labelSources.map(source => this.id(source)) }),
+      ...(table.formulaSources && { formulaSources: table.formulaSources.map(source => this.id(source)) }),
+      ...(table.data?.table_cells && { data: { ...table.data, table_cells: table.data.table_cells.map(cell => this.cell(cell)) } }),
+      ...(table.imageCells && { imageCells: table.imageCells.map(cell => ({ ...cell,
+        ...(cell.sourceObject && { sourceObject: this.id(cell.sourceObject) }) })) }),
+    };
+    this.mappedTables.set(table, result);
+    this.mappedTables.set(result, result);
+    return result;
+  }
+
+  private object(item: ExtractedObject): ExtractedObject {
+    return item.self_ref ? { ...item, self_ref: this.id(item.self_ref) } : item;
+  }
+
+  structure(raw: ExtractedStructure): ExtractedStructure {
+    return { ...raw,
+      ...(raw.texts && { texts: raw.texts.map(item => this.object(item)) }),
+      ...(raw.pictures && { pictures: raw.pictures.map(item => this.object(item)) }),
+      ...(raw.tables && { tables: raw.tables.map(item => this.table(item)) }),
+    };
+  }
+
+  records(raw: ExtractedStructure, page: number): SlideRecord[] {
+    if (!this.recordsByPage) {
+      const byPage = this.recordsByPage = new Map();
+      for (const kind of KINDS) for (const item of raw[kind] ?? []) {
+        const pages = new Set(item.prov?.map(location => location.page_no));
+        for (const index of pages) {
+          if (index === undefined) continue;
+          let records = byPage.get(index);
+          if (!records) byPage.set(index, records = []);
+          records.push({ kind, item });
+        }
+      }
+    }
+    return (this.recordsByPage.get(page) ?? []).map(({ kind, item }) => ({
+      kind, item: kind === 'tables' ? this.table(item as ExtractedTable)
+        : this.object(item),
+    }));
+  }
+}
+
+export function sourceSlideRecord(raw: ExtractedStructure, objects: SlideObjects, page: number) {
+  return { schemaVersion: 4, representation: 'source-slide-records', slide: page, sourcePage: raw.pages?.[page], records: objects.records(raw, page) };
+}

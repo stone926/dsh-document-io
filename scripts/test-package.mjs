@@ -84,14 +84,15 @@ try {
     return files.sort();
   }
   const files = await inventory(installed);
-  assert.deepEqual(files.filter(name => name.endsWith('.js')), ['dist/cli.js', 'dist/client.js', 'dist/ebook-worker.js', 'dist/index.js', 'dist/pdf-worker.js', 'dist/setup-remote.js', 'dist/word-worker.js', 'dist/xlsx-worker.js']);
-  const workerModules = ['__main__',
-    'pptx_document', 'pptx_reader', 'pptx_diagrams', 'pptx_pictures', 'pptx_shape_grid', 'pptx_text', 'reading_order',
-    'symbol_maps', 'word_jobs', 'word_protocol', 'word_materializers'];
+  assert.deepEqual(files.filter(name => name.endsWith('.js')), ['dist/cli.js', 'dist/client.js', 'dist/ebook-worker.js', 'dist/index.js', 'dist/office-worker.js', 'dist/pdf-worker.js', 'dist/setup-remote.js', 'dist/word-worker.js', 'dist/xlsx-worker.js']);
+  const workerModules = ['__main__', 'symbol_maps', 'word_protocol', 'word_materializers', 'word_binary',
+    'word_binary_bookmarks', 'word_binary_fields', 'worker_input'];
   for (const needed of ['dist/index.d.ts', 'dist/cli.d.ts', 'dist/setup-remote.d.ts',
     ...workerModules.map(name => `worker/dsh_document_worker/${name}.py`), 'worker/dsh_document_worker/symbol_maps.json',
     'worker/pyproject.toml', 'worker/uv.lock', 'worker/setup-policy.json', 'worker/verify-environment.py',
     'scripts/setup.py', 'LICENSE', 'THIRD_PARTY_NOTICES.md']) assert.ok(files.includes(needed), `Missing package file: ${needed}`);
+  assert.equal(files.some(name => /^worker\/dsh_document_worker\/(?:backend|validation|legacy_.*|pptx_.*|word_jobs)\.py$/.test(name)), false,
+    'Reference parser modules entered the production package');
   assert.deepEqual(files.filter(name => name.startsWith('dist/contracts/')), [
     'error', 'export-arguments', 'export', 'grid', 'read-arguments', 'read',
   ].map(name => `dist/contracts/${name}-v5.schema.json`));
@@ -160,6 +161,9 @@ void provider;
   await writeFile(join(consumer, 'tsconfig.json'), JSON.stringify(consumerConfig));
   node([compiler, '-p', join(consumer, 'tsconfig.json')], consumer);
   await copyFile(join(root, 'test/pdf-native-fixture.js'), join(consumer, 'pdf-native-fixture.js'));
+  await copyFile(join(root, 'test/cfb-fixture.js'), join(consumer, 'cfb-fixture.js'));
+  await copyFile(join(root, 'test/office-image-fixtures.js'), join(consumer, 'office-image-fixtures.js'));
+  await copyFile(join(root, 'test/fixtures/office/simple.doc'), join(consumer, 'legacy-word.doc'));
   await copyFile(join(root, 'test/package-host-smoke.mjs'), join(consumer, 'host-smoke.mjs'));
   const hostResult = JSON.parse(node(['host-smoke.mjs'], consumer).trim().split(/\r?\n/).at(-1));
   const help = node([join(installed, manifest.bin.docio), '--help'], consumer, { ...process.env, DSH_HOME: join(consumer, 'empty-home'), DSH_DOCUMENT_PYTHON: join(consumer, 'missing-python') });

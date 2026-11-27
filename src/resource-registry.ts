@@ -1,6 +1,7 @@
 import type { ResourceState, ResourceSource, ReadingRecipe, PublishedResource, ImageResource } from './resource-types.js';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, open, readFile, writeFile, rename, rm, link, lstat, realpath } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { copyFile, mkdir, open, readFile, writeFile, rename, rm, link, lstat, realpath } from 'node:fs/promises';
 import { join, resolve, basename, dirname } from 'node:path';
 import { DocumentError, aborted } from './errors.js';
 import { retryLockOpen } from './lock-file.js';
@@ -119,7 +120,7 @@ export class ResourceRegistry {
     aborted(signal);
     return record?.version === 6 && record.mount === known.mount && record.payload === known.payload ? { ...known.source } : undefined;
   }
-  constructor(workspace: string, maxBytes = 256 * 1024 * 1024, waitMs = 120000, private readonly decoded = new DecodedStates()) {
+  constructor(workspace: string, maxBytes = 256 * 1024 * 1024, waitMs = 120000, private readonly decoded = new DecodedStates(), private readonly maxInputBytes = maxBytes) {
     this.workspace = resolve(workspace);
     this.root = join(this.workspace, ...NAMESPACE_PARTS);
     this.maxBytes = maxBytes;
@@ -214,7 +215,7 @@ export class ResourceRegistry {
   async publishEbookImage(state: ResourceState, recipe: ImageResource, fingerprint: string, image: Buffer, validateSource: () => Promise<void>, maxImageBytes = this.maxBytes, signal?: AbortSignal) {
     return publishEbookImageResult(await this.directory(state.mount), recipe, state.source.sourceHash, fingerprint, image, Math.min(this.maxBytes, maxImageBytes), validateSource, signal);
   }
-  async findOrCreate(key: string, source: ResourceSource, format: string, recipe: ReadingRecipe, snapshot: Buffer | (() => Promise<Buffer>), textRoute?: string): Promise<ResourceState> {
+  async findOrCreate(key: string, source: ResourceSource, format: string, recipe: ReadingRecipe, snapshot: Buffer | { file: string } | (() => Promise<Buffer>), textRoute?: string): Promise<ResourceState> {
     await this.ready;
     const index = join(this.root, `key-${key}.json`);
     try {
@@ -229,17 +230,24 @@ export class ResourceRegistry {
     const directory = join(this.root, mount);
     await mkdir(directory, { mode: 0o700 });
     const state: ResourceState = { version: 6, mount, key, source, format, recipe, resources: {}, pages: {}, journal: { lines: [], blocks: [], references: [], alerts: [], processedUnits: 0, totalUnits: null, sealed: false }, failures: {} };
-    await writeFile(join(directory, 'source.bin'), typeof snapshot === 'function' ? await snapshot() : snapshot, { flag: 'wx', mode: 0o600 });
-    await writeRegistryState(directory, state, this.maxBytes);
-    const indexStaging = join(directory, 'index.json');
-    await writeFile(indexStaging, JSON.stringify({ mount }), { flag: 'wx', mode: 0o600 });
-    try { await link(indexStaging, index); }
-    catch (e) {
-      if (errorCode(e) !== 'EEXIST') throw e;
+    try {
+      const target = join(directory, 'source.bin');
+      if (typeof snapshot === 'object' && 'file' in snapshot) await copyFile(snapshot.file, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+      else await writeFile(target, typeof snapshot === 'function' ? await snapshot() : snapshot, { flag: 'wx', mode: 0o600 });
+      await writeRegistryState(directory, state, this.maxBytes);
+      const indexStaging = join(directory, 'index.json');
+      await writeFile(indexStaging, JSON.stringify({ mount }), { flag: 'wx', mode: 0o600 });
+      try { await link(indexStaging, index); }
+      catch (e) {
+        if (errorCode(e) !== 'EEXIST') throw e;
+        await rm(directory, { recursive: true, force: true });
+        return this.load((JSON.parse(await readFile(index, 'utf8')) as { mount: string }).mount);
+      }
+      return state;
+    } catch (error) {
       await rm(directory, { recursive: true, force: true });
-      return this.load((JSON.parse(await readFile(index, 'utf8')) as { mount: string }).mount);
+      throw error;
     }
-    return state;
   }
   private aliasIdentity(state: ResourceState): string {
     const word = ['doc', 'docx'].includes(state.format);
@@ -421,13 +429,13 @@ export class ResourceRegistry {
     return name === 'source.bin' ? state.source.sourceHash : addressedDigest(name);
   }
   async bytes(state: ResourceState, name: string) {
-    const bytes=await readArtifact(await this.directory(state.mount),name,this.maxBytes);
+    const bytes=await readArtifact(await this.directory(state.mount),name,name === 'source.bin' ? this.maxInputBytes : this.maxBytes);
     const expected=this.expectedDigest(state,name);
     if(expected&&hash(bytes)!==expected)throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH','Stored source evidence failed its content digest check.');
     return bytes;
   }
   async verifyBytes(state: ResourceState, name: string, observe?: (chunk: Buffer) => void) {
-    const digest = await hashArtifact(await this.directory(state.mount), name, this.maxBytes, observe);
+    const digest = await hashArtifact(await this.directory(state.mount), name, name === 'source.bin' ? this.maxInputBytes : this.maxBytes, observe);
     const expected = this.expectedDigest(state, name);
     if (expected && digest !== expected) throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'Stored source evidence failed its content digest check.');
   }

@@ -1,0 +1,110 @@
+import { escapeLine } from './line-escape.js';
+import type { PptxBounds, PptxItem } from './pptx-types.js';
+
+export const PPTX_SERIALIZER_VERSION = 'presentation-view-v1';
+const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|figure|media|textbox|labels|drawing|chart|diagram|comment|footnote|endnote|note|small|code|continued|no extracted text)\b/gim;
+const LINE_PREFIX_RESERVE = 22;
+const CONTINUATION_PREFIX = '[continued] ';
+const MAX_LIST_INDENT = 12;
+
+interface LineLocation {
+  page: number;
+  bbox?: PptxBounds;
+  unit?: 'emu';
+  coordinateOrigin?: 'TOPLEFT';
+}
+
+export interface PptxViewBlock {
+  blockId: string;
+  locations: LineLocation[];
+  label: PptxItem['label'] | 'slide_marker' | 'slide_notice';
+  contentLayer: PptxItem['content_layer'];
+  generated?: true;
+  sourceFurniture?: Record<string, unknown>;
+}
+
+interface ViewEntry { text: string; block: PptxViewBlock }
+
+function expandTabs(line: string): string {
+  if (!line.includes('\t')) return line;
+  let result = '', column = 0;
+  for (const scalar of line) {
+    if (scalar === '\t') {
+      const width = 4 - column % 4;
+      result += ' '.repeat(width);
+      column += width;
+    } else {
+      result += scalar;
+      column++;
+    }
+  }
+  return result;
+}
+
+function escapeMultiline(text: string): string {
+  return text.replace(/\r\n?/g, '\n').split('\n').map(line => escapeLine(expandTabs(line), { embedded: true })).join('\n');
+}
+
+function itemEntry(item: PptxItem): ViewEntry | undefined {
+  if (!item.self_ref) return;
+  const block: PptxViewBlock = { blockId: item.self_ref, label: item.label, contentLayer: item.content_layer,
+    locations: item.prov.map(source => ({ page: source.page_no,
+      ...(source.bbox && { bbox: source.bbox, unit: 'emu', coordinateOrigin: 'TOPLEFT' }) })) };
+  if (item.label === 'table') return { text: `[Table ${item.self_ref}]`, block };
+  if (item.label === 'picture') return { text: `[Figure ${item.self_ref}]`, block };
+  if (item.generated) return { text: escapeMultiline(item.text), block: { ...block, generated: true } };
+  const furniture = item.furniture;
+  let text = furniture?.role === 'slide-number' ? String(furniture.slideNumber) : escapeMultiline(item.text);
+  if (!text.trim()) return;
+  if (item.content_layer !== 'notes' && item.label !== 'list_item' && !text.includes('\n')) text = text.trim();
+  text = text.replace(RESERVED_MARKER, match => '\\' + match);
+  if (item.label === 'title') text = '# ' + text;
+  if (item.label === 'list_item') {
+    const depth = Math.max(0, Math.min(MAX_LIST_INDENT, (item.depth ?? 1) - 1));
+    text = '  '.repeat(depth) + escapeMultiline(item.marker || '-') + ' ' + text;
+  }
+  if (item.label === 'comment') text = '[comment] ' + (item.author ? escapeMultiline(item.author) + ': ' : '') + text;
+  else if (item.content_layer === 'notes') text = '[notes] ' + text;
+  if (furniture) {
+    text = `[furniture: ${String(furniture.role)}] ${text}`;
+    block.sourceFurniture = furniture;
+  }
+  return { text, block };
+}
+
+function slideEntry(page: number, label: 'slide_marker' | 'slide_notice', suffix: string, text: string): ViewEntry {
+  return { text, block: { blockId: `slide:${page}:${suffix}`, locations: [{ page }], label, contentLayer: 'body', generated: true } };
+}
+
+export function* slideView(page: number, items: readonly PptxItem[], suppressed: ReadonlySet<string>): IterableIterator<ViewEntry> {
+  yield slideEntry(page, 'slide_marker', 'marker', `[Slide ${page}]`);
+  let announced = false;
+  for (const item of items) {
+    if (item.self_ref && suppressed.has(item.self_ref)) continue;
+    const entry = itemEntry(item);
+    if (!entry) continue;
+    announced = true;
+    yield entry;
+  }
+  if (!announced) yield slideEntry(page, 'slide_notice', 'no-extracted-text', `[no extracted text; view="image" page=${page}]`);
+}
+
+export function* viewLines(text: string, maxLineChars: number): IterableIterator<string> {
+  const continued = maxLineChars > CONTINUATION_PREFIX.length + 2 ? CONTINUATION_PREFIX : '';
+  const chunkUnits = Math.max(2, maxLineChars > LINE_PREFIX_RESERVE + 2
+    ? maxLineChars - LINE_PREFIX_RESERVE : maxLineChars - continued.length);
+  for (const original of text.split('\n')) {
+    if (original.length <= maxLineChars) {
+      yield original;
+      continue;
+    }
+    let start = 0;
+    do {
+      let end = Math.min(start + chunkUnits, original.length);
+      const unit = original.charCodeAt(end - 1);
+      if (end < original.length && unit >= 0xd800 && unit <= 0xdbff) end--;
+      yield (start ? continued : '') + original.slice(start, end);
+      start = end;
+    } while (start < original.length);
+  }
+}

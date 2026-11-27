@@ -7,6 +7,7 @@ import { DocumentService } from '../dist/document-service.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
 import { parsePages } from '../dist/export-options.js';
 import { defaultPaths } from '../dist/paths.js';
+import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-fixture.js';
 
 function source(text = '%PDF-synthetic', path = 'report.pdf') {
   const bytes = Buffer.from(text);
@@ -50,7 +51,7 @@ function backend() {
 async function setup(t, config = {}, dependencies = {}) {
   const workspace = await mkdtemp(join(tmpdir(), 'document-export-'));
   const worker = backend();
-  const service = new DocumentService(config, { workspace, worker, workbookWorker: worker, rendererWorker: worker, ...dependencies });
+  const service = new DocumentService(config, { workspace, worker, officeWorker: worker, workbookWorker: worker, rendererWorker: worker, ...dependencies });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   return { service, worker, workspace };
 }
@@ -121,7 +122,17 @@ test('workbook exports preserve exact selection, formula caches and source value
 
 test('workspace routing is lazy and isolated, with no user cache fallback', async t => {
   const workspace = await mkdtemp(join(tmpdir(), 'document-workspaces-'));
-  const services = new WorkspaceServices({}, { worker: backend() });
+  let parses = 0;
+  const pdfTextWorker = {
+    async request(op, data) {
+      if (op === 'health') return nativePdfHealth(data.config);
+      assert.equal(op, 'pdf_text_document');
+      parses++;
+      return writePdfNativeFixture(data);
+    },
+    async dispose() {},
+  };
+  const services = new WorkspaceServices({}, { pdfTextWorker });
   t.after(async () => { await services.close(); await rm(workspace, { recursive: true, force: true }); });
   assert.equal(services.services.size, 0);
   assert.equal(defaultPaths().cacheDir, undefined);
@@ -131,8 +142,10 @@ test('workspace routing is lazy and isolated, with no user cache fallback', asyn
   assert.notEqual(a, b);
   assert.notEqual(a.cache.root, b.cache.root);
   assert.equal(services.forWorkspace(join(workspace, 'a')), a);
-  await a.derive('parse', { source: source(), format: 'pdf' });
-  await b.derive('parse', { source: source(), format: 'pdf' });
+  await a.derivePdfDocumentText({ source: source(), format: 'pdf' });
+  assert.equal(b.cache.entries.size, 0);
+  await b.derivePdfDocumentText({ source: source(), format: 'pdf' });
+  assert.equal(parses, 2);
   assert.equal(a.cache.entries.size, 1);
   assert.equal(b.cache.entries.size, 1);
 });

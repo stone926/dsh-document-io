@@ -344,7 +344,7 @@ def test_workbook_main_and_related_parts_are_resolved_from_relationships(workboo
 def test_protocol_negotiation(backend, tmp_path):
     from dsh_document_worker.__main__ import dispatch
     with pytest.raises(DocumentError) as error:
-        dispatch(backend, dict(protocolVersion=1, op="health"), tmp_path)
+        dispatch(dict(protocolVersion=1, op="health"), tmp_path)
     assert error.value.code == "DOCUMENT_PROTOCOL_ERROR"
 
 

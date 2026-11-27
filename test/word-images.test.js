@@ -3,28 +3,17 @@ import test from 'node:test';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { planWordImage } from '../dist/word-images.js';
+import { rasterWordPreview } from '../dist/word-preview.js';
+import { bitmap24, blueEmf, redWmf, standardWmf as std } from './office-image-fixtures.js';
 import { buildLimits } from './word-docx-fixture.js';
 
-function std(records, inside = 0, outside = 0) {
-  const parts = records.map(([type, ...args]) => {
-    const record = Buffer.alloc(6 + args.length * 2);
-    record.writeUInt32LE(record.length / 2); record.writeUInt16LE(type, 4);
-    args.forEach((value, i) => record.writeInt16LE(value, 6 + i * 2));
-    return record;
-  });
-  const header = Buffer.alloc(18);
-  header.writeUInt16LE(1); header.writeUInt16LE(9, 2); header.writeUInt16LE(0x300, 4);
-  header.writeUInt32LE(9 + (parts.reduce((n, p) => n + p.length, 0) + inside) / 2, 6);
-  header.writeUInt32LE(Math.max(...parts.map(p => p.length / 2)), 12);
-  return Buffer.concat([header, ...parts, Buffer.alloc(inside + outside)]);
-}
 const extent = [0x020c, 150, 300], draw = [0x041b, 150, 300, 0, 0], eof = [0];
 const plan = (data, config = {}, canRender = true) => planWordImage(data, buildLimits(config), canRender);
 const digest = data => createHash('sha256').update(data).digest('hex');
 
 test('标准 WMF 的逻辑尺寸、原点和 padding 来源独立于输出分辨率', async () => {
   const bytes = std([[0x020b, 1, 2], extent, draw, eof], 4, 8), result = await plan(bytes);
-  assert.deepEqual([result.status, result.backend, result.width, result.height], ['ready', 'pillow', 1024, 512]);
+  assert.deepEqual([result.status, result.backend, result.width, result.height], ['ready', 'windows-gdiplus', 1024, 512]);
   const proof = result.provenance;
   assert.equal(proof.sourceSha256, digest(bytes)); assert.equal(proof.sourceBytes, bytes.length);
   assert.equal(proof.sourceDpi, undefined); assert.deepEqual(proof.rasterization.logicalBounds, [2, 1, 302, 151]);
@@ -51,11 +40,40 @@ for (const format of ['png', 'jpeg', 'gif', 'webp', 'tiff']) test(`${format} 预
   assert.equal((await plan(bytes, { maxImageDimension: 20 })).status, 'too-large');
 });
 
-test('BMP 的顶向下像素网格按正高度交给 Pillow', async () => {
-  const bytes = Buffer.alloc(62); bytes.write('BM'); bytes.writeUInt32LE(40, 14); bytes.writeInt32LE(3, 18); bytes.writeInt32LE(-2, 22);
-  bytes.writeInt32LE(3780, 38); bytes.writeInt32LE(3780, 42);
-  const result = await plan(bytes);
-  assert.deepEqual([result.backend, result.width, result.height], ['pillow', 3, 2]);
-  assert.ok(Math.abs(result.provenance.sourceDpi[0] - 96) < 0.1);
+test('BMP 两种行序生成相同像素并检查像素区边界', async () => {
+  for (const topDown of [true, false]) {
+    const bytes = bitmap24(topDown), result = await plan(bytes, {}, false);
+    assert.deepEqual([result.backend, result.width, result.height], ['bmp', 3, 2]);
+    assert.ok(Math.abs(result.provenance.sourceDpi[0] - 96) < 0.1);
+    const png = await rasterWordPreview(bytes, { ...result, maxImageBytes: 1024, maxImagePixels: 6 });
+    const pixels = await sharp(png).ensureAlpha().raw().toBuffer();
+    assert.deepEqual([...pixels.subarray(0, 12)], [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]);
+    assert.equal((await plan(bytes.subarray(0, bytes.length - 1))).status, 'unavailable');
+  }
   assert.equal((await plan(Buffer.from('<svg/>'))).status, 'unavailable');
+});
+
+test('EMF 记录数量、边界及设备 escape 在调用原生渲染前核对', async () => {
+  const bytes = blueEmf();
+  const ready = await plan(bytes);
+  assert.equal(ready.backend, 'windows-gdiplus');
+  const disabled = await plan(bytes, {}, false);
+  assert.equal(disabled.details.failureReason, 'metafile-renderer-unavailable');
+  assert.equal(disabled.details.sourceSha256, digest(bytes));
+  for (const corrupt of [data => data.writeUInt32LE(3, 52), data => data.writeUInt32LE(106, 108), data => data.writeUInt32LE(3, 112)]) {
+    const modified = Buffer.from(bytes);
+    corrupt(modified);
+    assert.equal((await plan(modified)).status, 'unavailable');
+  }
+});
+
+test('Windows WMF 和 EMF 原生播放产生有内容的像素及透明背景', { skip: process.platform !== 'win32' }, async () => {
+  for (const [bytes, color] of [[redWmf(), [255, 0, 0, 255]], [blueEmf(), [0, 0, 255, 255]]]) {
+    const result = await plan(bytes, { maxImageDimension: 96 }), maxImagePixels = 96 ** 2;
+    const png = await rasterWordPreview(bytes, { ...result, maxImageBytes: 1024 ** 2, maxImagePixels, maxImageDimension: 96 });
+    const { data, info: { width, height } } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const center = ((height >> 1) * width + (width >> 1)) * 4;
+    assert.deepEqual([...data.subarray(center, center + 4)], color);
+    assert.equal(data[3], 0);
+  }
 });

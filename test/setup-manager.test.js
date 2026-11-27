@@ -57,7 +57,7 @@ async function fixture(t, options = {}) {
     };
   };
   const goodVerification = venv => ({
-    capabilities: Object.fromEntries(['word', 'workbook', 'structured'].map(name => [name, { ready: true }])),
+    capabilities: { word: { ready: true } },
     distributions: [{ name: 'olefile', version: '0.47', location: join(venv, 'site-packages') }],
   });
   const backend = {
@@ -242,7 +242,7 @@ test('cancelling a shared owner preserves the installer while another profile st
   assert.equal((await cancelling).phase, 'cancelled');
   assert.equal((await completed(second, b.id)).phase, 'succeeded');
   await assert.rejects(first.resolveBinding(), hasCode('SETUP_REQUIRED'));
-  assert.equal((await second.resolveBinding()).capabilities.structured.ready, true);
+  assert.equal((await second.resolveBinding()).capabilities.word.ready, true);
   assert.equal(f.state.calls.filter(call => call.args[0] === 'sync').length, 1);
 });
 
@@ -286,8 +286,8 @@ test('a verified binding is reused while its files are unchanged, and any change
   for (let round = 0; round < 3; round++) assert.deepEqual(await manager.resolveBinding(), first);
   assert.equal(probes(), before + 1);
   assert.notEqual(first, second);
-  first.capabilities.workbook.ready = false;
-  assert.equal((await manager.resolveBinding()).capabilities.workbook.ready, true);
+  first.capabilities.word.ready = false;
+  assert.equal((await manager.resolveBinding()).capabilities.word.ready, true);
 
   const other = f.managerFor();
   before = probes();
@@ -427,7 +427,7 @@ test('reuse must reject verification returning ready false before binding anothe
   assert.equal(initial.phase, 'succeeded', JSON.stringify(initial));
   f.state.verify = ({ venv }) => {
     const result = f.goodVerification(venv);
-    result.capabilities.structured = { ready: false, reason: 'presentation parsing failed' };
+    result.capabilities.word = { ready: false, reason: 'Original DOC text extraction could not be verified.' };
     return result;
   };
   const second = f.managerFor('reuse');
@@ -448,14 +448,13 @@ test('verification failure remains repair-required on later inspection and after
   assert.equal(initial.phase, 'succeeded', JSON.stringify(initial));
   f.state.verify = ({ venv }) => {
     const result = f.goodVerification(venv);
-    result.capabilities.workbook = { ready: false, reason: 'Legacy XLS inspection verification failed' };
+    result.capabilities.word = { ready: false, reason: 'Original DOC text extraction could not be verified.' };
     return result;
   };
   const inspection = await manager.verify();
   assert.equal(inspection.environment.state, 'repair-required');
-  assert.match(inspection.environment.reason, /workbook/);
-  assert.equal(inspection.capabilities.workbook.ready, false);
-  assert.equal(inspection.capabilities.structured.ready, true);
+  assert.match(inspection.environment.reason, /binary Word documents/);
+  assert.deepEqual(inspection.capabilities, { word: { ready: false, reason: 'Original DOC text extraction could not be verified.' } });
   assert.equal((await manager.inspect()).environment.state, 'repair-required');
   const restarted = f.managerFor();
   assert.equal((await restarted.inspect()).environment.state, 'repair-required');

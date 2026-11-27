@@ -223,7 +223,7 @@ async function harness(t, config = {}) {
     await writeFile(path, bytes);
     return { path, bytes: Buffer.byteLength(bytes), missingFonts: [] };
   }
-  const service = new DocumentService({ ...config }, { workspace, worker, workbookWorker: worker, rendererWorker: worker, provider });
+  const service = new DocumentService({ ...config }, { workspace, worker, officeWorker: worker, workbookWorker: worker, rendererWorker: worker, provider });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   return { service, source, provider, worker, calls, input, save, workspace };
 }

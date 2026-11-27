@@ -1,29 +1,12 @@
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 import struct
 import zipfile
 from .errors import DocumentError
 from .exhaustion import handling_memory_exhaustion
+from .worker_input import cfb_recovery_warnings
 
 OFFICE_INPUT_LIMITS = dict(maxInputBytes=100 * 1024**2, maxArchiveEntries=50000,
                            maxUncompressedBytes=1024**3, maxXmlBytes=512 * 1024**2)
-
-
-def positive_int(value, name, default, maximum):
-    value = default if value is None else value
-    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
-        raise DocumentError("DOCUMENT_INVALID_ARGUMENT", f"{name} must be an integer between 1 and {maximum}.")
-    return value
-
-
-def controlled_path(value, root, *, exists=False):
-    if not isinstance(value, str) or not Path(value).is_absolute():
-        raise DocumentError("DOCUMENT_INVALID_ARGUMENT", "Worker paths must be absolute controlled paths.")
-    path = Path(value).resolve()
-    if path == root or not path.is_relative_to(root):
-        raise DocumentError("DOCUMENT_INVALID_ARGUMENT", "Worker path is outside its private root.")
-    if exists and (not path.is_file() or path.is_symlink()):
-        raise DocumentError("DOCUMENT_CORRUPT", "Input snapshot is unavailable.")
-    return path
 
 
 def inspect_source(source, expected, config, page_limit=True, sheet=None):
@@ -40,13 +23,6 @@ def inspect_source(source, expected, config, page_limit=True, sheet=None):
     if expected and inspection["format"] != expected:
         raise DocumentError("DOCUMENT_TYPE_MISMATCH", "Document signature does not match the requested format.")
     return inspection
-
-
-def cfb_recovery_warnings(ole):
-    warnings = []
-    for _exception_type, message in getattr(ole, "parsing_issues", ()):
-        warnings.append(f"CFB parser recovered from a metadata defect: {message}.")
-    return warnings
 
 
 def inspect_zip(source, config, page_limit=True):

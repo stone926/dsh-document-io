@@ -2,7 +2,7 @@ export const NONE = 0xffffffff, END = 0xfffffffe;
 export const ROOT = 5, STORAGE = 1, STREAM = 2;
 const FAT_SECTOR = 0xfffffffd;
 
-function entry({ name = '', type = STREAM, left = NONE, right = NONE, child = NONE, nameBytes }) {
+function entry({ name = '', type = STREAM, left = NONE, right = NONE, child = NONE, nameBytes, start = 0, streamSize = 0 }) {
   const record = Buffer.alloc(128);
   const encoded = Buffer.from(name, 'utf16le');
   encoded.copy(record, 0, 0, 62);
@@ -12,6 +12,8 @@ function entry({ name = '', type = STREAM, left = NONE, right = NONE, child = NO
   record.writeUInt32LE(left, 68);
   record.writeUInt32LE(right, 72);
   record.writeUInt32LE(child, 76);
+  record.writeUInt32LE(start, 116);
+  record.writeUInt32LE(streamSize, 120);
   return record;
 }
 

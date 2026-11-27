@@ -23,7 +23,8 @@ import { normalizeSelection } from '../dist/selection.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
 import { epubFixture, mobiFixture } from './ebook-fixtures.js';
 import { nativeOfficeTest } from './native-office-scratch.js';
-import { DocumentResources, READING_VERSION } from '../dist/document-resources.js';
+import { readingVersion } from '../dist/resource-binding.js';
+import { DocumentResources } from '../dist/document-resources.js';
 import { hash, jsonBytes } from '../dist/resource-registry.js';
 import { officeError } from '../dist/office-errors.js';
 import { Session, SessionId } from '@deepseek-ai/dsh-session';
@@ -325,9 +326,8 @@ test('Host workbook read, navigation and text exports use source content without
   const legacy = 'legacy-disguised.xlsx';
   await writeFile(join(h.directory, legacy), await readFile(new URL('./fixtures/office/SimpleWithFormula.xls', import.meta.url)));
   const old = await h.call('read', { file_path: legacy });
-  assert.equal(old.error.info.code, 'DOCUMENT_SETUP_REQUIRED');
-  assert.match(JSON.stringify(old.error), /workbook capability/);
-  assert.equal(setupCalls, 1);
+  assert.equal(old.error.info.code, 'DOCUMENT_BACKEND_UNAVAILABLE');
+  assert.equal(setupCalls, 0);
   assert.deepEqual(workerCalls, []);
 });
 
@@ -519,7 +519,7 @@ test('a continuation URI is resolved by the persistent registry and reauthorized
   const { source } = await resolveSource(h.ctx, sourceExec, filePath, 1024, config.resourceNamespace);
   const worker = { async request(op, _args) { assert.equal(op, 'health'); return { parseFingerprint: 'fixture-parser' }; } };
   const resourceService = {
-    workspace: h.directory, config, worker,
+    workspace: h.directory, config, officeWorker: worker,
     async detectSnapshotFormat(_snapshot, hint) { return hint; },
     async snapshot(input, _format, signal) {
       const dir = await mkdtemp(join(h.directory, 'resource-snapshot-'));
@@ -532,7 +532,7 @@ test('a continuation URI is resolved by the persistent registry and reauthorized
   };
   const resources = new DocumentResources(resourceService);
   const sourceRecord = { sourcePath: source.path, sourceIdentity: source.identity, sourceHash: hash(Buffer.from('PK fixture source')), scope: source.scope, world: source.world };
-  const recipe = { version: READING_VERSION, selection: null, lineWidth: config.maxLineChars,
+  const recipe = { version: readingVersion('pptx'), selection: null, lineWidth: config.maxLineChars,
     renderDpi: config.renderDpi, officeInputPolicy: 'source-content-1',
     grid: config.grid, backend: await resources.backendIdentity('pptx'), intent: 'text' };
   const key = hash(jsonBytes({ source: sourceRecord, recipe }));

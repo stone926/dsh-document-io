@@ -13,20 +13,33 @@ import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.
 import type { EbookDocument } from './ebook-parser.js';
 import type { EbookImageManifest } from './ebook-images.js';
 import { exportEbookEvidence, readEbookRaw } from './ebook-evidence.js';
-import { alert, asText, escapeHtml, fail, label, linesBytes, positive } from './resource-projection-utils.js';
+import { alert, asText, escapeHtml, fail, label, linesBytes } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { slideReadingIndex } from './resource-binding.js';
 import { workbookDetail, workbookDetailRoute } from './workbook-resources.js';
-import { publishSlide, tableHtml } from './resource-projection.js';
+import { tableHtml } from './resource-projection.js';
+import { prepareSlideExport, slideExportImage } from './pptx-export.js';
 
 type PortableExport = Pick<DocumentResources,
-  'bind' | 'config' | 'ensureUnit' | 'materializeEbookText' | 'pdf'
+  'bind' | 'config' | 'ensureSlide' | 'ensureUnit' | 'materializeEbookText' | 'pdf'
   | 'portable' | 'registry' | 'render' | 'service' | 'sourceDto' | 'word'>;
 
 const escapeMarkdown = (value: unknown) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 const DELIMITED_SOURCE = 'CSV/TSV export applies to a workbook, a worksheet or cell range, or one table resource '
   + '(a tables/N/grid.txt path of a presentation or book); export this selection as text, markdown, html or json.';
+
+function exportImageReferences(references: readonly ResourceReference[], preserveUnavailable: boolean): ResourceReference[] {
+  const seen = new Set<string>();
+  return references.filter(reference => {
+    if (reference.kind !== 'image') return false;
+    if (preserveUnavailable && reference.status !== 'available') return true;
+    const key = reference.uri ?? reference.label;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 export async function prepareBundleExport(owner: PortableExport, args: ServiceArgs): Promise<PreparedBundleExport> {
   if (args.resourceUri && parseResourceUri(args.resourceUri).recalculate) fail('INVALID_ARGUMENT', 'Read the recalculation URI first, then export the returned frozen result URI.');
@@ -80,19 +93,17 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
     representation = 'rendered-images-v4';
   } else {
     if (resource?.type === 'image') fail('RESOURCE_TYPE_MISMATCH', 'An image leaf can only be exported as png.');
-    if (!resource) {
-      state = await owner.ensureUnit(bound, args.signal);
-      const slidePage = slideReadingIndex(state.format, route);
-      if (slidePage !== undefined) state = await publishSlide(owner, state, positive(slidePage, 'page'), args.signal);
-      resource = state.resources[route];
-    }
+    let slideImages: ReadonlyMap<string, Buffer> | undefined;
     if (args.pages !== undefined) {
       if (!isPresentation(state.format)) fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no physical page text mapping; select structural resources or PNG pages.');
-      const pages = args.pages === 'all' ? Array.from({ length: state.sourcePageCount ?? 0 }, (_, i) => i + 1) : parsePages(args.pages, owner.config.maxDocumentPages)!;
-      const units = [];
-      for (const page of pages) { state = await publishSlide(owner, state, page, args.signal); units.push(asText(state.resources[`slides/${page}/reading.txt`])); }
-      resource = { lines: units.flatMap(unit => unit.lines), raw: { schemaVersion: 4, representation: 'selected-slide-records', slides: units.map(unit => unit.raw) }, references: units.flatMap(unit => unit.references), alerts: units.flatMap(unit => unit.alerts), representation: 'source-slide-reading-v4' };
-      selection = `source slides ${pages.join(',')}`;
+      const selected = await prepareSlideExport(owner, bound);
+      ({ state, resource, images: slideImages } = selected);
+      selection = `source slides ${selected.pages.join(',')}`;
+    } else if (!resource) {
+      const slidePage = slideReadingIndex(state.format, route);
+      state = slidePage === undefined ? await owner.ensureUnit(bound, args.signal) : await owner.ensureSlide(bound, slidePage, args.signal);
+      resource = state.resources[route];
+      owner.registry.verify(resource);
     }
     if (!resource || resource.type === 'image') fail('RESOURCE_TYPE_MISMATCH', 'The selected resource has no text representation.');
     const ebookSourceHtml = format === 'html' && isEbook(state.format)
@@ -118,6 +129,13 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
     selection = resource.selection ?? selection; representation = resource.representation ?? representation;
     alerts = resource.alerts ?? [];
     const presentation = isPresentation(state.format);
+    const exportImage = async (reference: ResourceReference) => {
+      if (presentation && reference.uri) {
+        const embedded = await slideExportImage(owner, state, reference.uri, slideImages, args.signal);
+        if (embedded) return embedded;
+      }
+      return owner.render({ ...args, resourceUri: reference.uri ?? undefined, selection: undefined });
+    };
     if (delimited) {
       const raw = resource.raw;
       if (!isDelimitedSource(raw)) fail('INVALID_ARGUMENT', DELIMITED_SOURCE);
@@ -131,7 +149,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
       const data = format === 'text' ? linesBytes(resource.lines) : frozenJson ?? (resource.raw !== undefined ? jsonBytes(resource.raw) : linesBytes(resource.lines));
       files = [{ name: main, data }];
       {
-        const images = [...new Map((resource.references ?? []).filter(item => item.kind === 'image').map(item => [item.uri ?? item.label, item])).values()];
+        const images = exportImageReferences(resource.references ?? [], presentation);
         assets = images.length ? args.include_assets ? 'complete' : 'not-requested' : 'not-applicable';
         if (args.include_assets && images.length) {
           payloadBytes = data.length;
@@ -139,7 +157,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
           for (const [index, reference] of images.entries()) {
             if (reference.status !== 'available') { assets = 'partial'; mappings.push({ ...reference, relativePath: null }); continue; }
             try {
-              const result = await owner.render({ ...args, resourceUri: reference.uri ?? undefined, selection: undefined });
+              const result = await exportImage(reference);
               const name = presentation ? parseResourceUri(reference.uri).route : `assets/image-${index}.png`;
               addFile({ name, data: result.image });
               if (format === 'text' && !presentation) {
@@ -189,7 +207,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
       const imageReferences = [...new Map((resource.references ?? []).filter(r => r.kind === 'image' && r.status === 'available').map(r => [r.uri, r])).values()];
       if (includeAssets) for (const [index, reference] of imageReferences.entries()) {
         try {
-          const result = await owner.render({ ...args, resourceUri: reference.uri ?? undefined, selection: undefined });
+          const result = await exportImage(reference);
           const name = presentation ? parseResourceUri(reference.uri).route : `assets/image-${index}.png`;
           addFile({ name, data: result.image });
           body += format === 'html' ? `\n<figure><img src="${name}" alt="${escapeHtml(reference.label)}"><figcaption>${escapeHtml(reference.label)}</figcaption></figure>` : `\n\n![${reference.label.replaceAll('[', '').replaceAll(']', '')}](${name})\n`;
@@ -224,7 +242,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
 function* tableMarkerFiles(owner: Pick<DocumentResources, 'registry'>, state: ResourceState, references: ResourceReference[]): Iterable<ExportFile> {
   const paths = new Set<string>();
   for (const reference of references) {
-    if (reference.kind !== 'grid' || reference.status !== 'available' || !reference.inline) continue;
+    if (reference.kind !== 'grid' || reference.status !== 'available' || !reference.inline && reference.role !== undefined) continue;
     const route = parseResourceUri(reference.uri).route;
     if (!route.endsWith('/grid.txt') || paths.has(route)) continue;
     const grid = asText(state.resources[route]);

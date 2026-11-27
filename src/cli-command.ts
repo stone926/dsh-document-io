@@ -27,7 +27,7 @@ const terminal = new Set(['succeeded', 'cancelled', 'failed', 'interrupted']);
 export function cliUsage(command?: string): string {
   if (command === 'doctor') return `Usage: docio doctor [--profile NAME] [--home PATH] [options]
 
-Checks Node readers and PDF page rendering directly. Python checks use the selected DSH profile's verified private environment.
+Checks Node readers and PDF page rendering directly. Original DOC checks use the selected DSH profile's verified Python environment.
 Office conversion, recalculation and rendering require the target DSH Host's Office service.
   --help, -h             Show help without inspecting the environment
   --version              Show package version`;

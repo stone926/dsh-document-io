@@ -10,6 +10,10 @@ source maps and bundler input inventory are kept in the release archive.
 The mapping tables described below are third-party derived data actually
 distributed inside the worker, regardless of external dependency settings.
 
+The optional Windows metafile bindings `@koromix/koffi-win32-arm64` and
+`@koromix/koffi-win32-x64` are separately installed MIT-licensed Koffi prebuilds.
+Their upstream project is https://koffi.dev/.
+
 ## Spreadsheet parsing
 
 The Node workbook reader uses the separately installed XML parser `saxes` (ISC)

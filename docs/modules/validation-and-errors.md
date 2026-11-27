@@ -6,9 +6,9 @@
 |---|---|---|
 | 模型参数/来源 | [host/read-tool.ts](../../src/host/read-tool.ts)、[host/image-tool.ts](../../src/host/image-tool.ts)、[host/export-tool.ts](../../src/host/export-tool.ts)、[host/source.ts](../../src/host/source.ts)、[host/mutation-guard.ts](../../src/host/mutation-guard.ts)、[selection.ts](../../src/selection.ts) | 类型、组合、范围和 provider 访问；docio 修改拒绝 |
 | 资源/存储 | [resource-uri.ts](../../src/resource-uri.ts)、[resource-registry.ts](../../src/resource-registry.ts)、[cache.ts](../../src/cache.ts)、[paths.ts](../../src/paths.ts) | 原始 URI 白名单、登记、identity/hash、路径包含关系、真实目录和大小 |
-| worker 输入 | [validation.py](../../worker/dsh_document_worker/validation.py)、[__main__.py](../../worker/dsh_document_worker/__main__.py) | 私有路径、签名/格式、ZIP/CFB 元数据、必要结构与资源预算 |
+| worker 输入 | [office-worker.ts](../../src/office-worker.ts)、[worker_input.py](../../worker/dsh_document_worker/worker_input.py)、[__main__.py](../../worker/dsh_document_worker/__main__.py) | 私有路径、签名/格式、ZIP/CFB 元数据、必要结构与资源预算 |
 | worker 输出 | [validate-result.ts](../../src/validate-result.ts) | 元数据、页号、文本/索引一致性、JSON 和 PNG 形状/预算 |
-| 原生图片 | [pptx_pictures.py](../../worker/dsh_document_worker/pptx_pictures.py)、[backend.py](../../worker/dsh_document_worker/backend.py) | raster 解码、像素限制与可证明坐标 |
+| 原生图片 | [pptx-pictures.ts](../../src/pptx-pictures.ts)、[office-static-image.ts](../../src/office-static-image.ts) | raster 解码、像素限制与可证明坐标 |
 
 `validateResult` 对结构化解析返回它为校验而解码的 `document.json` 结构与图片条目数。`DocumentService.derive` 把这份结构按产物字节缓冲区登记到 [decoded-structure.ts](../../src/decoded-structure.ts)，同一缓冲区的阅读投影取走它而不再解码一次；投影会在结构上写入标注，所以一份结构只交出一次，并入同一次解析的其他调用方与缓存命中各自解码。工作簿重算直接使用 `validateResult` 返回的结构。
 
@@ -20,12 +20,12 @@ Office 输入不做内容安全判定。OLE、控件、宏与外部资源不构�
 
 原生文档入口先按内容选择格式：PDF 签名、OOXML 的 OPC 主关系/内容类型、CFB 主流决定实际解析器；文件扩展名只是初始提示。`.doc` 内为 DOCX 时直接读取原 OOXML，不经过 DOC 归一化；声明格式与实际格式不同时正文返回信息提示。资源保存实际格式和原始路径，原件导出保留逐字节内容。格式探测只读取容器元数据，不执行 Office，也不代替后续内容检查。探测在宿主进程完成：`DocumentService.contentFormat` 依次识别 PDF 签名、ZIP 包主部件、电子书容器和复合文件；[cfb-directory.ts](../../src/cfb-directory.ts) 读取复合文件的头部、扇区分配表和目录流，按根存储下的主流名称（`WordDocument`、`Workbook`/`Book`、`PowerPoint Document`，不区分大小写）判定 DOC、XLS、PPT；目录无法读取时为 `DOCUMENT_CORRUPT`，只有加密流时为 `DOCUMENT_ENCRYPTED`，主流不唯一时为 `DOCUMENT_TYPE_MISMATCH`，流与存储总数超过 `maxArchiveEntries` 时为 `DOCUMENT_TOO_LARGE`。由内容判定的格式按来源摘要保留在服务内，同一内容的后续调用不再读取快照做探测。
 
-CFB 使用 `olefile.DEFECT_FATAL` 阈值：无法解析的缺陷仍失败；可恢复的非零 header CLSID 等问题记录为显式 warning，不阻断可读正文。DOC 原始盘点、归一化报告和阅读视图保留这些诊断。
+宿主用快照的前八个字节识别 CFB 签名，再按文件偏移读取分配表和目录。子进程校验各个流的字节边界。可恢复的非零 header CLSID 等问题记录为显式 warning，不阻断可读正文。DOC 原始盘点、归一化报告和阅读视图保留这些诊断。
 
-- [legacy_container.py](../../worker/dsh_document_worker/legacy_container.py)：证明 FAT/DIFAT/MiniFAT、目录和 stream 分配关系；仅在满足条件时给转换副本补齐不属于有效 stream 的尾部 padding，原件不变。
-- [legacy_ppt.py](../../worker/dsh_document_worker/legacy_ppt.py)：检查 live persist/slide 顺序等结构，为旧 PPT 映射提供依据。live slide 数超过 `maxDocumentPages` 时按源顺序记录前 N 张，`pageMapping` 标为 `truncated` 并给出 `liveSlideCount`、`truncatedSlideCount` 与 `knownLosses` 告警；被省略的 slide 引用仍做结构校验但不读取其 persist 记录与隐藏态。
-- [validation.py](../../worker/dsh_document_worker/validation.py)：旧 PPT 的检查遍历 `PowerPoint Document` 流的记录，核对每个记录头与长度落在其所属容器之内，记录版本为 0xF 的记录按容器递归；`RT_RoundTripCustomTableStyles12Atom`（0x0428）的记录体是 OOXML 包，两种记录版本下都按原子记录处理（`PPT_PACKAGE_ATOMS`）。
-- [pdf-native-extraction.ts](../../src/pdf-native-extraction.ts) 对 PDF 全文应用 `maxDocumentPages`，并校验显式单页在文档物理页范围内。Python 的 [validation.py](../../worker/dsh_document_worker/validation.py) 为 `render_page` 校验选定的物理页，为 PPTX 结构读取应用幻灯片数预算。PPTX 超出预算时按来源顺序记录前缀，并报告 `liveSlideCount`、`truncatedSlideCount` 与 `pageMapping=truncated`。
+- [legacy-container.ts](../../src/legacy-container.ts)：证明 FAT/DIFAT/MiniFAT、目录和 stream 分配关系；仅在满足条件时给转换副本补齐不属于有效 stream 的尾部 padding，原件不变。
+- [legacy-ppt.ts](../../src/legacy-ppt.ts)：检查 live persist/slide 顺序等结构，为旧 PPT 映射提供依据。live slide 数超过 `maxDocumentPages` 时按源顺序记录前 N 张，`pageMapping` 标为 `truncated` 并给出 `liveSlideCount`、`truncatedSlideCount` 与 `knownLosses` 告警；被省略的 slide 引用仍做结构校验但不读取其 persist 记录与隐藏态。
+- [legacy-ppt.ts](../../src/legacy-ppt.ts)：旧 PPT 的检查遍历 `PowerPoint Document` 流的记录，核对每个记录头与长度落在其所属容器之内，记录版本为 0xF 的记录按容器递归；`RT_RoundTripCustomTableStyles12Atom`（0x0428）的记录体是 OOXML 包，两种记录版本下都按原子记录处理（`PPT_PACKAGE_ATOMS`）。
+- [pdf-native-extraction.ts](../../src/pdf-native-extraction.ts) 对 PDF 全文应用 `maxDocumentPages`，并校验显式单页在文档物理页范围内。[pptx-package.ts](../../src/pptx-package.ts) 根据幻灯片目录和阅读页数预算确定可读前缀。PPTX 超出预算时按来源顺序记录前缀，并报告 `liveSlideCount`、`truncatedSlideCount` 与 `pageMapping=truncated`。
 
 DOC 容器检查提取 WordDocument 主流标识与加密状态，XLS/PPT 保留必要的记录界限、加密和源页序信息。文档内容的可解释性由实际解析器与渲染引擎决定。DOC 归一化失败时仍可使用原始主 story 文本兜底，失败原因显示在阅读投影中，未恢复的结构与对象保留诊断位置。
 
@@ -35,7 +35,7 @@ DOC 容器检查提取 WordDocument 主流标识与加密状态，XLS/PPT 保留
 
 电子书 worker 线程的 `error` 事件使用固定句子 `Electronic book worker failed.` / `Electronic book image worker failed.`，事件对象保存在不可枚举的 `cause`。[ebook-worker-failure.ts](../../src/ebook-worker-failure.ts) 的 `failurePayload` 生成 worker 线程回传的失败：`DocumentError` 保留 code、句子和 details；其他异常按操作使用固定句子——解析为 `DOCUMENT_CORRUPT` 与 `Electronic book parsing failed.`，图片归一化为 `DOCUMENT_RENDER_FAILED` 与 `Electronic book image rendering failed.`——异常名与文本（至多 512 个字符）保存在 `details.exception`。解析与图片两条路径的主线程都把回传的 details 交给 `DocumentError`。
 
-[worker-supervisor.ts](../../src/worker-supervisor.ts) 只在 Python worker 回传的错误 message 是不超过 300 个字符、不含控制字符（C0、DEL、C1、U+2028/2029）的非空单行时把它用作句子；否则句子为 `Document worker reported a failure.`，原字符串保存在 `details.workerMessage`。code、stage、retryable 与其余字段照常传递。
+[worker-supervisor.ts](../../src/worker-supervisor.ts) 只在子进程回传的错误 message 是不超过 300 个字符、不含控制字符（C0、DEL、C1、U+2028/2029）的非空单行时把它用作句子；否则句子为 `Document worker reported a failure.`，原字符串保存在 `details.workerMessage`。code、stage、retryable 与其余字段照常传递。
 
 结构化阅读解析与 PDF 原生文本提取只把描述来源本身的失败记录到资源状态：`errors.ts` 的 `isSourceFailure` 列出这些 code（损坏、加密、类型不符、格式不支持、超出预算、解析或输出协议失败、页号与参数错误）。超时、容量、后端不可用、存储不可用和 worker 崩溃不记录，下一次读取重新解析。reason 为 `memory-exhausted` 的 `DOCUMENT_TOO_LARGE` 表示 PDFium 或 Python worker 内存分配失败。`isSourceFailure(code, reason)` 对它返回 false，错误标为可重试，状态里早先留下的这类记录在读取时被忽略。结构化阅读的记录带有服务配置的摘要，配置改变后同一来源重新解析；PDF 的记录只对冻结 URI 重放，原文件路径每次重新提取。捕获值没有字符串 code 时保存 code `DOCUMENT_PARSE_FAILED` 与固定句子 `Document parsing failed unexpectedly.`。PDF 路径对非对象的抛出值同样保存这条固定记录，并原样重新抛出该值。Word 路径记录的失败在捕获值没有字符串 code 时使用固定句子：DOC 归一化为 `DOCUMENT_CONVERSION_FAILED` 与 `Document normalization failed unexpectedly.`，文档布局为 `DOCUMENT_RENDER_FAILED` 与 `Document layout rendering failed unexpectedly.`，布局页文本提取为 `DOCUMENT_PARSE_FAILED` 与 `Document parsing failed unexpectedly.`；`layout/recovery.txt`、`diagnostics.txt` 和布局页阅读正文打印的是这些记录。
 

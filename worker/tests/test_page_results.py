@@ -8,7 +8,7 @@ def test_poisoned_worker_flags_retirement_and_exits_before_next_frame(tmp_path):
     from pathlib import Path
     script = '''
 import dsh_document_worker.__main__ as worker
-def fail(backend, request, root):
+def fail(request, root):
     raise MemoryError
 worker.dispatch = fail
 worker.main()

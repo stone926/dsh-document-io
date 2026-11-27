@@ -30,7 +30,7 @@ import {
 import {
   freezeWorkbook, recalculateResourceWorkbook, workbookDetail, workbookDetailRoute, workbookRoute,
 } from './workbook-resources.js';
-import { materializeReadingText, projectReading, publishSlide } from './resource-projection.js';
+import { materializeReadingText, projectReading, projectSlideReading } from './resource-projection.js';
 import { readingSummary, windowCandidate } from './resource-window.js';
 import { portableResource, prepareBundleExport } from './portable-export.js';
 import { WORKSHEET_REVEAL_SCHEMA } from './worksheet-reveal.js';
@@ -89,7 +89,7 @@ export class DocumentResources {
   constructor(service: DocumentService, decodedStates?: import('./decoded-states.js').DecodedStates) {
     this.service = service;
     this.config = service.config;
-    this.registry = new ResourceRegistry(service.workspace, this.config.maxArtifactBytes, this.config.lockTimeoutMs, decodedStates);
+    this.registry = new ResourceRegistry(service.workspace, this.config.maxArtifactBytes, this.config.lockTimeoutMs, decodedStates, this.config.maxInputBytes);
     this.flights = new SingleFlight(this.config.maxQueuedJobs + 1);
     this.health = new Map();
     this.word = new WordResources(this);
@@ -110,14 +110,61 @@ export class DocumentResources {
   project(state: ResourceState, parsed: DerivedArtifact, pictureResources: PreparedPicture[] = [], prefix = '') {
     return projectReading(this, state, parsed, pictureResources, prefix);
   }
+  private async preparePresentationPictures(state: ResourceState, parsed: DerivedArtifact): Promise<PreparedPicture[]> {
+    const pictureResources = preparedPictures(parsed.artifacts);
+    const stored = new Map<Buffer, { artifact: string; imageHash: string }>();
+    for (const item of pictureResources) if (item.image) {
+      let entry = stored.get(item.image);
+      if (!entry) {
+        entry = { artifact: await this.registry.putBytes(state, item.image, 'png'), imageHash: hash(item.image) };
+        stored.set(item.image, entry);
+      }
+      item.imageHash = entry.imageHash;
+      item.artifact = entry.artifact;
+      delete item.image;
+    }
+    return pictureResources;
+  }
+  private assertReadingPolicy(state: ResourceState) {
+    if (state.recipe.lineWidth !== this.config.maxLineChars || JSON.stringify(state.recipe.grid) !== JSON.stringify(this.config.grid ?? {})) {
+      fail('RESOURCE_RECIPE_CHANGED', 'The frozen reading policy differs from this deployment. Read the native path to establish a new representation.');
+    }
+  }
+  private recordPresentationIdentity(state: ResourceState, parsed: DerivedArtifact) {
+    const fingerprint = parsed.metadata.parserFingerprint, count = parsed.metadata.pageCount ?? null;
+    if (state.parserFingerprint && state.parserFingerprint !== fingerprint) fail('BACKEND_CHANGED', 'Parser identity changed; read the source again.');
+    if (state.sourcePageCount !== undefined && state.sourcePageCount !== count) fail('PAGE_MAPPING_UNAVAILABLE', 'The recorded presentation slide count changed.');
+    state.parserFingerprint = fingerprint;
+    state.sourcePageCount = count;
+  }
+  async ensureSlide(bound: BoundResource, page: number, signal?: AbortSignal): Promise<ResourceState> {
+    const { mount } = bound.state, route = `slides/${page}/reading.txt`;
+    return this.flights.run(`${mount}:slide:${page}`, async sharedSignal => {
+      const state = await this.registry.load(mount);
+      if (state.resources[route]) return state;
+      this.assertReadingPolicy(state);
+      if (state.sourcePageCount !== undefined && state.sourcePageCount !== null && page > state.sourcePageCount) {
+        fail('PAGE_OUT_OF_RANGE', `Slide must be from 1 to ${state.sourcePageCount}.`);
+      }
+      const parsed = await this.service.derive('parse', { ...bound.args, page, parserFingerprint: state.recipe.backend ?? undefined, signal: sharedSignal },
+        { forPublication: true });
+      const pictures = await this.preparePresentationPictures(state, parsed);
+      const projection = projectSlideReading(this, state, page, parsed, pictures);
+      return this.registry.locked(mount, current => {
+        if (current.resources[route]) return current;
+        this.recordPresentationIdentity(current, parsed);
+        for (const [path, resource] of projection.resources) this.registry.publish(current, path, resource);
+        return current;
+      }, sharedSignal);
+    }, signal);
+  }
   async ensureUnit(bound: BoundResource, signal?: AbortSignal) {
     const { mount } = bound.state;
     return this.flights.run(`${mount}:structural-reading`, async sharedSignal => {
       const state = await this.registry.load(mount);
       const route = 'reading.txt';
       if (state.resources[route]) return state;
-      if (state.recipe.lineWidth !== this.config.maxLineChars ||
-          JSON.stringify(state.recipe.grid) !== JSON.stringify(this.config.grid ?? {})) fail('RESOURCE_RECIPE_CHANGED', 'The frozen reading policy differs from this deployment. Read the native path to establish a new representation.');
+      this.assertReadingPolicy(state);
       const priorFailure = state.failures?.all;
       const configuration = hash(jsonBytes(this.config));
       if (priorFailure && isSourceFailure(priorFailure.code) && priorFailure.configuration === configuration) {
@@ -125,20 +172,13 @@ export class DocumentResources {
       }
       let parsed: DerivedArtifact, pictureResources: PreparedPicture[] = [];
       try {
-        parsed = await this.service.derive('parse', { ...bound.args, page: undefined, parserFingerprint: state.recipe.backend ?? undefined, selection: state.recipe.selection ?? undefined, signal: sharedSignal });
+        parsed = await this.service.derive('parse', { ...bound.args, page: undefined, parserFingerprint: state.recipe.backend ?? undefined,
+          selection: state.recipe.selection ?? undefined, signal: sharedSignal }, { forPublication: isWorkbook(state.format) || isPresentation(state.format) });
         if (isEbook(state.format)) {
           const manifest = JSON.parse(parsed.artifacts['ebook-images.json']!.toString('utf8')) as EbookImageManifest;
           pictureResources = await prepareEbookPictures(manifest, parsed.artifacts, (bytes, suffix) => this.registry.putBytes(state, bytes, suffix));
         }
-        if (isPresentation(state.format)) {
-          pictureResources = preparedPictures(parsed.artifacts);
-          const stored = new Map<Buffer, { artifact: string; imageHash: string }>();
-          for (const item of pictureResources) if (item.image) {
-            let entry = stored.get(item.image);
-            if (!entry) { entry = { artifact: await this.registry.putBytes(state, item.image, 'png'), imageHash: hash(item.image) }; stored.set(item.image, entry); }
-            item.imageHash = entry.imageHash; item.artifact = entry.artifact; delete item.image;
-          }
-        }
+        if (isPresentation(state.format)) pictureResources = await this.preparePresentationPictures(state, parsed);
       } catch (caught) {
         const e = caught as DocumentError;
         const code = typeof e?.code === 'string' ? e.code : 'DOCUMENT_PARSE_FAILED';
@@ -162,9 +202,12 @@ export class DocumentResources {
       }
       return this.registry.locked(mount, async current => {
         if (current.resources[route]) return current;
-        if (current.parserFingerprint && current.parserFingerprint !== parsed.metadata.parserFingerprint) fail('BACKEND_CHANGED', 'Parser identity changed; read the source again.');
-        current.parserFingerprint = parsed.metadata.parserFingerprint;
-        current.sourcePageCount = parsed.metadata.pageCount ?? null;
+        if (isPresentation(current.format)) this.recordPresentationIdentity(current, parsed);
+        else {
+          if (current.parserFingerprint && current.parserFingerprint !== parsed.metadata.parserFingerprint) fail('BACKEND_CHANGED', 'Parser identity changed; read the source again.');
+          current.parserFingerprint = parsed.metadata.parserFingerprint;
+          current.sourcePageCount = parsed.metadata.pageCount ?? null;
+        }
         if (!current.resources['index.txt'] && !isEbook(current.format)) this.registry.publish(current, 'index.txt', { type: 'text', lines: [`Source: ${current.source.sourcePath}`, `Source pages: ${current.sourcePageCount ?? 'unknown'}`, 'Figure and table totals: not inventoried globally.'], selection: 'initial inventory', representation: 'source-inventory-v4', references: [], alerts: [], processedUnits: 0, totalUnits: 0 });
         const projection = this.project(current, parsed, pictureResources);
         const projectedRaw = projection.view.raw;
@@ -252,7 +295,8 @@ export class DocumentResources {
     if (isEbook(args.format) && args.page !== undefined) fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks use reading order and line windows, without fixed physical pages. Omit page and continue with offset/limit.');
     if (args.page !== undefined && args.format !== 'pdf' && !isPresentation(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no reliable physical page text mapping; use view=image with page.');
     let state = bound.state;
-    let route = args.resourceUri ? parseResourceUri(args.resourceUri).route : args.page ? `${args.format === 'pdf' ? 'pages' : 'slides'}/${args.page}/reading.txt` : 'reading.txt';
+    let route = args.resourceUri ? parseResourceUri(args.resourceUri).route : args.page === undefined ? 'reading.txt'
+      : `${args.format === 'pdf' ? 'pages' : 'slides'}/${positive(args.page, 'page')}/reading.txt`;
     if (isWord(args.format)) return this.word.read(bound, route, makeResult,
       windowed ? { offset, limit, maxBytes: this.config.maxOutputBytes } : undefined);
     if (args.format === 'pdf') return this.pdf.read(bound, route, makeResult);
@@ -267,8 +311,7 @@ export class DocumentResources {
       if (!route.startsWith('recalculated/')) route = `recalculated/${route}`;
     }
     if (!state.resources[route] && !detail) {
-      state = await this.ensureUnit(bound, args.signal);
-      if (slidePage !== undefined) state = await publishSlide(this, state, positive(slidePage, 'page'), args.signal);
+      state = slidePage === undefined ? await this.ensureUnit(bound, args.signal) : await this.ensureSlide(bound, slidePage, args.signal);
     }
     const resource = route === 'reading.txt' && !isEbook(state.format) && !isWorkbook(state.format)
       ? { ...state.journal, selection: label(state.format, undefined, state.recipe.selection) }

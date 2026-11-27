@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { parse, serializeOuter, type DefaultTreeAdapterMap } from 'parse5';
 import sharp from 'sharp';
+import { pngAnimation } from './png-animation.js';
 import { inspectEbookZip } from './ebook-format.js';
 import { readEbookZipEntry } from './ebook-archive.js';
 import { inspectKindleResourceRecords } from './ebook-kindle-resources.js';
@@ -150,14 +151,7 @@ async function imageMetadata(raw: Buffer, maxPixels: number, maxDimension: numbe
   if (!width || !height) error('EBOOK_IMAGE_DECODE_FAILED', 'Image dimensions are unavailable.');
   if (width > maxDimension || height > maxDimension || width * height > maxPixels) error('DOCUMENT_TOO_LARGE', 'Image dimensions exceed their pixel budget.');
   let frames = metadata.pages ?? 1;
-  if (ebookImageType(raw)?.extension === 'png') {
-    for (let at = 8; at + 12 <= raw.length;) {
-      const length = raw.readUInt32BE(at), end = at + 12 + length;
-      if (end > raw.length) break;
-      if (length === 8 && raw.toString('ascii', at + 4, at + 8) === 'acTL') frames = Math.max(frames, raw.readUInt32BE(at + 8));
-      at = end;
-    }
-  }
+  if (ebookImageType(raw)?.extension === 'png') frames = Math.max(frames, pngAnimation(raw)?.frames ?? 1);
   return { width, height, frames, orientation: metadata.orientation ?? 1 };
 }
 

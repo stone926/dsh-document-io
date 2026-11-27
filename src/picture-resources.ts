@@ -5,11 +5,12 @@ import { DocumentError, aborted } from './errors.js';
 import { readArtifact } from './cache.js';
 
 export const PICTURE_MANIFEST = 'picture-resources.json';
-const MANIFEST_BYTES = 8 * 1024 * 1024;
-const MAX_PICTURES = 10000;
+export const PICTURE_MANIFEST_BYTES = 8 * 1024 * 1024;
+export const MAX_PICTURES = 10000;
 const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
-type Embedded = { pictureIndex: number; evidenceKind: 'embedded-asset'; artifact: string; width: number; height: number };
-type Unavailable = { pictureIndex: number; reason: string };
+type PictureSource = { sourceImage?: Record<string, unknown> };
+type Embedded = PictureSource & { pictureIndex: number; evidenceKind: 'embedded-asset'; artifact: string; width: number; height: number };
+type Unavailable = PictureSource & { pictureIndex: number; reason: string };
 type Entry = Embedded | Unavailable;
 
 function protocol(condition: unknown): asserts condition {
@@ -25,19 +26,23 @@ function pictureManifest(bytes: Buffer): Entry[] {
   const seen = new Set<number>();
   return entries.map((entry: Record<string, unknown>) => {
     protocol(entry && typeof entry === 'object' && !Array.isArray(entry));
-    const { pictureIndex, evidenceKind, artifact, width, height, reason } = entry;
+    const { pictureIndex, evidenceKind, artifact, width, height, reason, sourceImage } = entry;
     protocol(typeof pictureIndex === 'number' && Number.isSafeInteger(pictureIndex) && pictureIndex >= 0 && pictureIndex < entries.length && !seen.has(pictureIndex));
+    protocol(sourceImage === undefined || sourceImage && typeof sourceImage === 'object' && !Array.isArray(sourceImage));
+    const source = sourceImage === undefined ? {} : { sourceImage: sourceImage as Record<string, unknown> };
     seen.add(pictureIndex);
     if (evidenceKind === undefined) {
       protocol(typeof reason === 'string' && /^[a-z0-9-]{1,80}$/.test(reason) && artifact === undefined && width === undefined && height === undefined);
-      return { pictureIndex, reason };
+      return { pictureIndex, reason, ...source };
     }
     protocol(evidenceKind === 'embedded-asset' && reason === undefined && typeof artifact === 'string' && /^picture-\d{5}\.png$/.test(artifact) && dimension(width) && dimension(height));
-    return { pictureIndex, evidenceKind, artifact, width, height };
+    return { pictureIndex, evidenceKind, artifact, width, height, ...source };
   });
 }
 
-function pngSize(bytes: Buffer, config: DocumentConfig): { width: number; height: number } | undefined {
+type PngLimits = Pick<DocumentConfig, 'maxImageBytes' | 'maxImagePixels' | 'maxImageDimension'>;
+
+function pngSize(bytes: Buffer, config: PngLimits, staticOnly = false): { width: number; height: number } | undefined {
   if (bytes.length < 45 || bytes.length > config.maxImageBytes || !bytes.subarray(0, 8).equals(PNG_SIGNATURE) ||
       bytes.readUInt32BE(8) !== 13 || bytes.toString('ascii', 12, 16) !== 'IHDR') return;
   const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20);
@@ -47,15 +52,18 @@ function pngSize(bytes: Buffer, config: DocumentConfig): { width: number; height
     const length = bytes.readUInt32BE(start), end = start + 8 + length;
     if (end + 4 > bytes.length || crc32(bytes.subarray(start + 4, end)) !== bytes.readUInt32BE(end)) return;
     const type = bytes.toString('ascii', start + 4, start + 8);
+    if (staticOnly && (type === 'acTL' || type === 'fcTL' || type === 'fdAT')) return;
     if (type === 'IDAT' && length) data = true;
     if (type === 'IEND') return !length && data && end + 4 === bytes.length ? { width, height } : undefined;
     start = end + 4;
   }
 }
 
+export function isStaticPng(bytes: Buffer, config: PngLimits) { return pngSize(bytes, config, true) !== undefined; }
+
 export async function loadPictureArtifacts(outputDir: string, manifestName: unknown, pictureCount: number, remaining: number, config: DocumentConfig, signal: AbortSignal) {
   protocol(manifestName === PICTURE_MANIFEST);
-  const manifest = await readArtifact(outputDir, manifestName, Math.min(MANIFEST_BYTES, remaining)).catch((error: NodeJS.ErrnoException) => {
+  const manifest = await readArtifact(outputDir, manifestName, Math.min(PICTURE_MANIFEST_BYTES, remaining)).catch((error: NodeJS.ErrnoException) => {
     protocol(error.code !== 'ENOENT');
     throw error;
   });
@@ -88,7 +96,7 @@ export async function loadPictureArtifacts(outputDir: string, manifestName: unkn
       accepted.push(entry);
     } else {
       const reason = 'reason' in result ? result.reason : 'picture-artifact-invalid';
-      accepted.push({ pictureIndex: entry.pictureIndex, reason });
+      accepted.push({ pictureIndex: entry.pictureIndex, reason, ...(entry.sourceImage && { sourceImage: entry.sourceImage }) });
       discarded.set(reason, (discarded.get(reason) ?? 0) + 1);
     }
   }
@@ -105,6 +113,7 @@ export function preparedPictures(artifacts: Record<string, Buffer>): PreparedPic
     if ('reason' in entry) return entry;
     const image = artifacts[entry.artifact];
     protocol(Buffer.isBuffer(image));
-    return { pictureIndex: entry.pictureIndex, evidenceKind: entry.evidenceKind, width: entry.width, height: entry.height, image };
+    return { pictureIndex: entry.pictureIndex, evidenceKind: entry.evidenceKind, width: entry.width, height: entry.height, image,
+      ...(entry.sourceImage && { sourceImage: entry.sourceImage }) };
   });
 }

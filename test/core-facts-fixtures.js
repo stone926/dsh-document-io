@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DocumentService } from '../dist/document-service.js';
 import { hash } from '../dist/resource-registry.js';
 import { fixtureWordReader } from './word-fixture-reader.js';
+import { selectedSlideFixture } from './pptx-structured-fixture.js';
 
 
 export const CURSOR = /^c_[0-9a-f]{16}$/;
@@ -43,7 +44,7 @@ export function memorySource(path, initial) {
 
 export async function serviceFor(t, worker, config = {}) {
   const workspace = await mkdtemp(join(tmpdir(), 'docio-core-facts-'));
-  const service = new DocumentService(config, { workspace, worker, workbookWorker: worker, pdfTextWorker: worker,
+  const service = new DocumentService(config, { workspace, worker, officeWorker: worker, workbookWorker: worker, pdfTextWorker: worker,
     ...(worker.wordReader && { wordReader: worker.wordReader }) });
   t.after(async () => {
     await service.close();
@@ -64,18 +65,25 @@ export function structuredWorker({ raw, format, lines, blocks, pictureManifest, 
       if (op !== 'parse') {
         throw Object.assign(new Error('unsupported in this fixture'), { code: 'DOCUMENT_UNSUPPORTED_REPRESENTATION' });
       }
+      const page = format === 'pptx' ? data.page : undefined;
+      const fixture = page === undefined ? { raw, lines, blocks } : selectedSlideFixture(raw, lines, blocks, page);
       const artifacts = { document: 'document.json', view: 'view.txt', index: 'line-index.json' };
-      await writeFile(join(data.outputDir, artifacts.document), JSON.stringify(raw));
-      await writeFile(join(data.outputDir, 'view.txt'), `${lines.join('\n')}\n`);
-      await writeFile(join(data.outputDir, artifacts.index), JSON.stringify({ totalLines: lines.length, blocks }));
+      await writeFile(join(data.outputDir, artifacts.document), JSON.stringify(fixture.raw));
+      await writeFile(join(data.outputDir, 'view.txt'), fixture.lines.length ? `${fixture.lines.join('\n')}\n` : '');
+      await writeFile(join(data.outputDir, artifacts.index), JSON.stringify({ totalLines: fixture.lines.length, blocks: fixture.blocks }));
       if (pictureManifest) {
+        const manifest = page === undefined ? pictureManifest : pictureManifest.flatMap(item => {
+          const pictureIndex = fixture.pictureIndexes.get(item.pictureIndex);
+          return pictureIndex === undefined ? [] : [{ ...item, pictureIndex }];
+        });
         artifacts.pictures = 'picture-resources.json';
-        await writeFile(join(data.outputDir, artifacts.pictures), JSON.stringify(pictureManifest));
+        await writeFile(join(data.outputDir, artifacts.pictures), JSON.stringify(manifest));
       }
       return {
         format,
         pageCount,
-        totalLines: lines.length,
+        totalLines: fixture.lines.length,
+        ...(page !== undefined && { page, pageKind: 'slide' }),
         selection: data.selection ?? {},
         locationKind: format === 'xlsx' ? 'worksheet-cell' : 'structural',
         coverage: {},

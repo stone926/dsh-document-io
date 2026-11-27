@@ -1,0 +1,57 @@
+import { plainAttr } from './word-xml.js';
+import type { XmlNode } from './word-xml.js';
+
+export const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+export const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+export const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+export const C = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+export const DGM = 'http://schemas.openxmlformats.org/drawingml/2006/diagram';
+export const M = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
+export const MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
+export const A14 = 'http://schemas.microsoft.com/office/drawing/2010/main';
+
+const STRICT = new Map([
+  [A, 'http://purl.oclc.org/ooxml/drawingml/main'], [P, 'http://purl.oclc.org/ooxml/presentationml/main'],
+  [R, 'http://purl.oclc.org/ooxml/officeDocument/relationships'], [M, 'http://purl.oclc.org/ooxml/officeDocument/math'],
+  [C, 'http://purl.oclc.org/ooxml/drawingml/chart'], [DGM, 'http://purl.oclc.org/ooxml/drawingml/diagram'],
+]);
+
+export function isNamespace(actual: string | undefined, expected: string): boolean {
+  return actual !== undefined && (actual === expected || actual === STRICT.get(expected));
+}
+
+export function isXml<T extends string>(node: XmlNode | undefined, ns: string, local: T): node is XmlNode & { readonly local: T } {
+  return !!node && node.local === local && isNamespace(node.ns, ns);
+}
+
+export function child(node: XmlNode | undefined, ns: string, local: string): XmlNode | undefined {
+  return node?.children.find(node => isXml(node, ns, local));
+}
+
+export function children(node: XmlNode | undefined, ns: string, local: string): XmlNode[] {
+  return node?.children.filter(node => isXml(node, ns, local)) ?? [];
+}
+
+export function* descendants(node: XmlNode, ns?: string, local?: string): IterableIterator<XmlNode> {
+  if ((ns === undefined || isNamespace(node.ns, ns)) && (local === undefined || node.local === local)) yield node;
+  for (const next of node.children) yield* descendants(next, ns, local);
+}
+
+export function get(node: XmlNode | undefined, name: string): string | undefined {
+  return node && plainAttr(node, name);
+}
+
+export function qattr(node: XmlNode | undefined, ns: string, local: string): string | undefined {
+  if (!node) return undefined;
+  for (let i = 0; i < node.attrs.length; i += 2) {
+    const name = node.attrs[i]!, colon = name.indexOf(':');
+    if (colon > 0 && name.slice(colon + 1) === local && isNamespace(node.scope.get(name.slice(0, colon)), ns)) return node.attrs[i + 1];
+  }
+  return undefined;
+}
+
+export function xmlInteger(value: string | undefined): number | undefined {
+  if (value === undefined || !/^[+-]?\d+$/.test(value.trim())) return undefined;
+  const number = Number(value);
+  return Number.isSafeInteger(number) ? number : undefined;
+}

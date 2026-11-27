@@ -17,6 +17,7 @@ import {DocumentService} from '../dist/document-service.js';
 import {PdfWorker} from '../dist/pdf-worker-client.js';
 import {hash,jsonBytes,parseResourceUri} from '../dist/resource-registry.js';
 import {DocumentError} from '../dist/errors.js';
+import {redWmf} from './office-image-fixtures.js';
 import {nativePdfHealth,pdfDocumentBytes,writePdfNativeFixture} from './pdf-native-fixture.js';
 import {binaryGraphBytes,fixtureGraphBytes,fixtureWordReader,storedOnlyWordReader} from './word-fixture-reader.js';
 const putGraph=(registry,state,value)=>registry.putBytes(state,fixtureGraphBytes(value),'jsonl');
@@ -33,7 +34,7 @@ function source(name='a #%.docx') {
  stat:async()=>({kind:'file',version:value,size:Buffer.byteLength(content)}),open:async function*(){yield Buffer.from(content)}};
 }
 const fixtureOffice = () => ({ generation: 'word-layout-test', convert: () => assert.fail('Unexpected Host conversion') });
-async function setup(t,pdfTextWorker,getOfficeProvider) {
+async function setup(t,pdfTextWorker,getOfficeProvider,{nativeOffice=false}={}) {
  const workspace=await mkdtemp(join(tmpdir(),'word-graph-test-'));
  const calls=[];
  const worker={async request(op){calls.push(op); if(op==='health')return{parseFingerprint:'word-unit'};
@@ -41,8 +42,8 @@ async function setup(t,pdfTextWorker,getOfficeProvider) {
  const evidence={xml:new Map(),parts:new Map()};
  const wordReader=fixtureWordReader(input=>{const value=graph(input.toString());value.source.sha256=hash(input);return value;},
   {calls,sourceXml:target=>evidence.xml.get(place(target)),part:name=>evidence.parts.get(name)});
- const service=new DocumentService({}, {workspace,worker,rendererWorker:worker,pdfTextWorker,wordReader,getOfficeProvider});
- t.after(async()=>{await service.close();await rm(workspace,{recursive:true,force:true})});return{service,workspace,worker,wordReader,calls,evidence};
+ const service=new DocumentService({}, {workspace,worker,...(!nativeOffice&&{officeWorker:worker}),rendererWorker:worker,pdfTextWorker,wordReader,getOfficeProvider});
+ t.after(async()=>{await service.close();await rm(workspace,{recursive:true,force:true})});return{service,workspace,worker,officeWorker:worker,wordReader,calls,evidence};
 }
 function reopened(t,workspace,request=async op=>assert.fail(`A stored Word resource requested ${op}`)) {
  const service=new DocumentService({}, {workspace,worker:{request,async dispose(){}},wordReader:storedOnlyWordReader(assert.fail)});
@@ -276,7 +277,7 @@ test('a planned preview is made once from the saved image and stored for every o
  assert.deepEqual(first.image,nativePicturePng);assert.equal(first.evidenceKind,'saved-preview');assert.equal(first.width,1);assert.equal(first.height,1);
  const state=await registry.load(bound.state.mount);
  assert.deepEqual(requests,[{image:{package:{file:join(await registry.directory(state.mount),'source.bin'),sha256:state.source.sourceHash},part:'word/media/image1.bin'},
-  bytes:savedImage.length,sha256:hash(savedImage),width:1,height:1}]);
+  bytes:savedImage.length,sha256:hash(savedImage),width:1,height:1,backend:'sharp'}]);
  assert.deepEqual(Object.values(state.word.previews),[`${hash(nativePicturePng)}.png`]);
  assert.deepEqual((await render(service,2)).image,nativePicturePng);
  assert.equal(calls.filter(op=>op==='word_preview').length,1,'objects that show one saved image share its pixels');
@@ -299,31 +300,24 @@ test('concurrent readers of one planned preview make its pixels once',async t=>{
  assert.equal(calls.filter(op=>op==='word_preview').length,1);
 });
 
-test('a planned preview of a metafile is rendered by the image worker from the verified part',async t=>{
- const {service,worker,calls,evidence}=await setup(t),input=source(),request=worker.request.bind(worker);
- let dimensions={width:1,height:1},rendered=[];
- worker.request=async(op,args)=>{
-  if(op!=='word_image')return request(op,args);
-  calls.push(op);
-  const {readFile}=await import('node:fs/promises');rendered.push(await readFile(args.source));
-  await writeFile(join(args.outputDir,'preview.png'),nativePicturePng);
-  return{artifacts:{image:'preview.png'},...dimensions};
- };
- const bound=await changedGraph(service,input,g=>plannedPictures(g,'pillow',3,{}));
+test('a planned metafile preview uses the verified package part and shares its native PNG', {skip:process.platform!=='win32'}, async t=>{
+ const {service,calls,evidence}=await setup(t,undefined,undefined,{nativeOffice:true}),input=source(),bytes=redWmf();
+ const planned={sourceBytes:bytes.length,sourceSha256:hash(bytes),width:1024,height:512};
+ const bound=await changedGraph(service,input,g=>{
+  plannedPictures(g,'windows-gdiplus',2,planned);
+  g.representations[2].artifact.height=64;
+ });
  const render=index=>service.renderResource({source:input,format:'docx',resourceUri:service.resources.registry.uri(bound.state.mount,`body/pictures/${index}/preview.png`)});
  await assert.rejects(render(1),{code:'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH'},'a part the package no longer yields is not rendered');
- evidence.parts.set('word/media/image1.bin',Buffer.from('other bytes of an image'));
+ evidence.parts.set('word/media/image1.bin',Buffer.alloc(bytes.length));
  await assert.rejects(render(1),{code:'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH'});
- assert.equal(rendered.length,0);
- evidence.parts.set('word/media/image1.bin',savedImage);
- dimensions={width:2,height:1};
- await assert.rejects(render(1),{code:'DOCUMENT_RENDER_FAILED'},'pixels of other dimensions than the graph states are refused');
+ evidence.parts.set('word/media/image1.bin',bytes);
+ await assert.rejects(render(2),{code:'DOCUMENT_RENDER_FAILED'},'dimensions must match the graph');
  assert.equal((await service.resources.registry.load(bound.state.mount)).word.previews,undefined);
- dimensions={width:1,height:1};
- assert.deepEqual((await render(1)).image,nativePicturePng);
- assert.deepEqual(rendered,[savedImage,savedImage]);
- assert.deepEqual((await render(3)).image,nativePicturePng);
- assert.equal(calls.filter(op=>op==='word_image').length,2);
+ const first=await render(1);
+ assert.deepEqual([first.width,first.height],[1024,512]);
+ assert.deepEqual((await render(1)).image,first.image);
+ assert.equal(calls.filter(op=>op==='word_parts').length,4);
  assert.ok(!calls.includes('word_preview'));
 });
 
@@ -338,7 +332,7 @@ test('a planned preview of an original field picture reads the picture from the 
  });
  const render=index=>service.renderResource({source:input,format:'docx',resourceUri:service.resources.registry.uri(bound.state.mount,`body/pictures/${index}/preview.png`)});
  assert.deepEqual((await render(1)).image,nativePicturePng);
- assert.deepEqual(requests,[{image:{bytes:savedImage},bytes:savedImage.length,sha256:hash(savedImage),width:1,height:1}]);
+ assert.deepEqual(requests,[{image:{bytes:savedImage},bytes:savedImage.length,sha256:hash(savedImage),width:1,height:1,backend:'sharp'}]);
  await assert.rejects(render(2),{code:'DOCUMENT_RESOURCE_UNAVAILABLE'});
 });
 

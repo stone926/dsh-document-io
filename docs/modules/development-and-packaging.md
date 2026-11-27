@@ -4,9 +4,9 @@
 
 - [package.json](../../package.json)：Node 包、宿主 peers、grid 依赖、电子书依赖兼容范围和发布白名单。
 - [config.ts](../../src/config.ts) 的 `Config` 与 `DEFAULT_CONFIG`：宿主可配置字段及其默认值，adapter 上限默认取自同一对象；[document-service.ts](../../src/document-service.ts) 的 `DEFAULTS`：服务内部默认；宿主 grid 默认直接引用 `GRID_DEFAULTS`，边界和单位见 [表格模块](workbooks-and-grids.md)。
-- [pyproject.toml](../../worker/pyproject.toml)、[uv.lock](../../worker/uv.lock)：Python 项目和冻结的依赖版本。
+- [pyproject.toml](../../worker/pyproject.toml)、[uv.lock](../../worker/uv.lock) 保存 DOC 运行依赖与开发对照解析所用的依赖版本。
 - [cli.ts](../../src/cli.ts) 与 [setup-manager.ts](../../src/setup-manager.ts)：setup/status/doctor 共用初始化核心；[setup.py](../../scripts/setup.py) 输出迁移说明。详见 [初始化与 CLI](initialization.md)。
-- [doctor.ts](../../src/doctor.ts) 分别检查 Node PDFium 的 `pdfText` 和 `pdfRender`，以及结构和工作簿依赖、Kit 能力和合成自检。未准备 Python 时仍执行 Node 检查，并报告 Python 设置状态。共享 provider 的挂载状态由目标宿主确认。
+- [doctor.ts](../../src/doctor.ts) 检查 Node PDFium 的 `pdfText` 和 `pdfRender`，以及 XLSX 和 PPTX 的合成自检。原始 DOC 的 `legacyDoc` 条目使用私有 Python 绑定。共享 provider 的挂载状态由目标宿主确认。
 
 ## TypeScript 与构建产物
 
@@ -14,7 +14,7 @@ Node 源码位于 `src/**/*.ts`，编译设置见 [tsconfig.json](../../tsconfig
 
 [build.mjs](../../scripts/build.mjs) 提供 `build:dev` 和 `build:prod`。开发构建由 tsc 生成模块化 ESM、声明、source map 和 JSON 合同到 `dist/`；`dev` 同时监听 TypeScript 与 JSON 合同。生产构建先做严格检查及声明生成，再以锁定的 esbuild 0.28.2 合并、压缩 Host 与 CLI，保留函数/类名及协议字段，第三方包保持 external。`build` 是生产构建别名。
 
-生产包根为 `.local/production/package`，包含 `dist/index.js`、`dist/cli.js`、`dist/setup-remote.js`、`dist/client.js`、`dist/ebook-worker.js`、`dist/xlsx-worker.js`、`dist/word-worker.js`、`dist/pdf-worker.js`、声明闭包、JSON 合同及 Python worker 资源。包管理器通过锁定的 `@embedpdf/engine-runtime` 安装插件使用的 PDFium 运行时及平台资产。`@deepseek-ai/dsh-office-kit` 是可选宿主 peer，其运行时由共享服务管理。生产构建只清理自己的暂存目录，开发 `dist` 独立保留。`package-root.ts` 以入口所在的 `dist/` 定位包根，schema 与 worker 由包根定位，doctor 在临时目录生成工作簿。源码与暂存 manifest 分离，暂存 manifest 不含开发依赖、构建脚本或 `docioBuild` 元数据；`bin.docio` 指向 CLI。
+生产包根为 `.local/production/package`，包含 `dist/index.js`、`dist/cli.js`、`dist/setup-remote.js`、`dist/client.js`、`dist/ebook-worker.js`、`dist/xlsx-worker.js`、`dist/word-worker.js`、`dist/pdf-worker.js`、`dist/office-worker.js`、声明闭包、JSON 合同及原始 DOC 的 Python 模块和资产。Python 生产资源由 `build.mjs` 的文件清单确定。包管理器通过锁定的 `@embedpdf/engine-runtime` 安装插件使用的 PDFium 运行时及平台资产。`@deepseek-ai/dsh-office-kit` 是可选宿主 peer，其运行时由共享服务管理。生产构建只清理自己的暂存目录，开发 `dist` 独立保留。`package-root.ts` 以入口所在的 `dist/` 定位包根，schema 与 worker 由包根定位。源码与暂存 manifest 分离，暂存 manifest 不含开发依赖、构建脚本或 `docioBuild` 元数据，`bin.docio` 指向 CLI。
 
 `build-manifest.json` 记录生产模式、Node/tsc/esbuild 版本、两份依赖锁 SHA-256、文件大小/哈希、external 声明、锁定 host peers 和 bundle outputs。构建检查 metafile 的输入均来自 `src/`、输出 external 均有声明。source map 含 sourcesContent，单独保存在 `maps/`；map 和 metafile 随发布档案归档，默认不进入 tarball。构建的目录锁阻止重叠写入；输出路径和删除目标检查拒绝 symlink/junction。
 
@@ -43,9 +43,9 @@ Node 源码位于 `src/**/*.ts`，编译设置见 [tsconfig.json](../../tsconfig
 
 保留清单按插件相对路径、注释原文及其前后最近的非空文本逐条匹配解释器指令、编译器指令和第三方归属说明。未匹配、重复或已失效的条目会令检查失败。Windows CI 对已有保留清单的 PR 目标提交比较路径和原文，拒绝扩充条目。[保留清单](../../scripts/comment-lint-baseline.json)
 
-Python 套件中的 Word 包集成用例以合成 DOCX 驱动已编译的 TS 读取线程，用 Node 解释 OMML 和 EQ，通过运行 pytest 的解释器处理嵌入 OLE 对象；断言分别检查行式图和按定位重建的 XML。
+Python 套件中的 Word 包集成用例以合成 DOCX 驱动已编译的 Node 读取线程，覆盖 OMML、EQ、嵌入 OLE 及相关行式图和带位置的 XML 证据。
 
-`test:package` 的 `DSH_DOCUMENT_TEST_NPM_CACHE` 可指定复用下载缓存。安装仍在仓库外新建空 consumer，npm 校验缓存 tarball 的完整性。默认使用测试私有缓存。安装后的宿主冒烟在没有 Python binding 时执行 PDF 读取、EPUB 读取与导出、包含公式的 DOCX 读取与文本导出，并验证 OLE 和 Pillow 图片预览的初始化错误，覆盖单独打包的 Node 后端与公开输出 schema。安装验收也从 consumer 启动包内 Word 线程，以含 Symbol 字符的 DOCX 检查模块寻址、字表、正文及其源图摘要。
+`test:package` 的 `DSH_DOCUMENT_TEST_NPM_CACHE` 可指定复用下载缓存。安装仍在仓库外新建空 consumer，npm 校验缓存 tarball 的完整性。默认使用测试私有缓存。安装后的宿主冒烟在没有 Python binding 时检查 PDF、EPUB、PPTX 及含 Symbol、OMML、EQ、OLE 公式和 BMP 图片的 DOCX，并验证原始 DOC 请求的初始化提示。
 
 | 范围 | 代表测试 |
 |---|---|

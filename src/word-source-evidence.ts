@@ -1,9 +1,8 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { addressedDigest } from './addressed-files.js';
 import { readArtifact } from './cache.js';
-import { DocumentError } from './errors.js';
+import { DocumentError, aborted } from './errors.js';
 import { hash } from './resource-registry.js';
 import type { BoundResource, ImageResource, ResourceState } from './resource-types.js';
 import { isPngOf } from './word-preview.js';
@@ -85,31 +84,40 @@ export class WordSourceEvidence {
       if (!stored) return unavailable('The package of the saved image is not stored.', 'word-preview-source-missing');
       image = { package: stored, part: plan.part };
     } else image = { bytes: this.fieldPicture(graph, plan.field!) };
-    const reader = this.service.wordReader;
-    if (plan.backend === 'sharp') return reader.preview({ image, bytes: plan.bytes, sha256: plan.sha256, width, height }, signal);
-    const bytes = 'bytes' in image ? Buffer.from(image.bytes) : (await reader.parts(image.package, [image.part], signal))[0];
-    if (!bytes || bytes.length !== plan.bytes || hash(bytes) !== plan.sha256) {
+    const { wordReader: reader } = this.service;
+    const target = { bytes: plan.bytes, sha256: plan.sha256, backend: plan.backend, width, height };
+    if (plan.backend !== 'windows-gdiplus') return reader.preview({ image, ...target }, signal);
+    const bytes = 'bytes' in image ? Buffer.from(image.bytes.buffer, image.bytes.byteOffset, image.bytes.byteLength)
+      : (await reader.parts(image.package, [image.part], signal))[0];
+    if (!bytes) {
       throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'The saved image differs from the one its source graph records.', { stage: 'render' });
     }
-    return this.rendered(bytes, width, height, signal);
+    return this.renderMetafile(bytes, target, signal);
   }
 
-  private async rendered(image: Buffer, width: number, height: number, signal: AbortSignal): Promise<Buffer> {
-    const { service } = this;
-    await service.ready;
-    const directory = join(service.root, 'jobs', randomUUID());
-    await mkdir(directory, { mode: 0o700 });
+  private async renderMetafile(bytes: Buffer, imagePlan: { bytes: number; sha256: string; width: number; height: number }, signal: AbortSignal): Promise<Buffer> {
+    const { officeWorker, config, ready, root } = this.service;
+    await ready;
+    aborted(signal);
+    const jobs = join(root, 'jobs');
+    await mkdir(jobs, { recursive: true, mode: 0o700 });
+    const directory = await mkdtemp(join(jobs, 'metafile-'));
     try {
       const source = join(directory, 'image.bin'), outputDir = join(directory, 'output');
       await mkdir(outputDir, { mode: 0o700 });
-      await writeFile(source, image, { flag: 'wx', mode: 0o600 });
-      const result = await service.worker.request('word_image', { source, format: 'docx', outputDir, config: service.config },
-        { signal, timeoutMs: service.config.parseTimeoutMs });
-      const png = await readArtifact(outputDir, result.artifacts?.image, service.config.maxImageBytes);
-      if (result.width !== width || result.height !== height || !isPngOf(png, width, height)) {
-        throw new DocumentError('DOCUMENT_RENDER_FAILED', 'The rendered preview does not have the dimensions its source graph states.', { stage: 'render', reason: 'word-preview-plan-mismatch' });
+      await writeFile(source, bytes, { flag: 'wx', mode: 0o600, signal });
+      const result = await officeWorker.request('render_static_image', { source, outputDir, imagePlan, format: 'docx' },
+        { signal, timeoutMs: config.parseTimeoutMs });
+      const { width, height } = imagePlan;
+      if (result.artifacts?.image !== 'image.png' || result.width !== width || result.height !== height) {
+        throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Office static image result does not match its source plan.', { stage: 'render' });
       }
+      const png = await readArtifact(outputDir, result.artifacts.image, config.maxImageBytes);
+      if (!isPngOf(png, width, height)) throw new DocumentError('DOCUMENT_RENDER_FAILED', 'Office static image pixels do not match their plan.', { stage: 'render' });
       return png;
-    } finally { if (!service.worker.cleanupFailure) await rm(directory, { recursive: true, force: true }); }
+    } catch (error) {
+      aborted(signal);
+      throw error;
+    } finally { if (!officeWorker.cleanupFailure) await rm(directory, { recursive: true, force: true }); }
   }
 }

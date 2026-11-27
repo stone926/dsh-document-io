@@ -210,7 +210,6 @@ for (const [body, expected] of [
 
 test('Word graph materializes OMML representations and diagnostics without a mathematics worker', async () => {
   const graph = await build(`<x:p>${equation(run('a'))}outside${equation(`<m:future>${run('b')}</m:future>`)}</x:p>`, {
-    convertMath: () => assert.fail('native OMML must not dispatch a Python job'),
   });
   const [complete, partial] = objectsOf(graph, 'equation');
   assert.equal(complete.attributes.disposition, 'represented');

@@ -26,10 +26,12 @@ import {
 } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { projectWorkbookResources } from './workbook-resources.js';
+import { SlideObjects, sourceSlideRecord } from './pptx-resource-identity.js';
 
 const tableAlert = (message: string, facts: Partial<ResourceAlert> = {}): ResourceAlert => message.startsWith('TABLE_SPAN_OVERLAP_REPAIRED') ? alert('TABLE_SPAN_OVERLAP_REPAIRED', message, 'warning', facts)
   : /^(TABLE_STRUCTURE_UNVERIFIED|TABLE_VISUAL_ONLY|TABLE_IMAGE_CELLS):/.test(message) ? alert(message.split(':')[0]!, message, 'warning', facts) : alert('TABLE_STRUCTURE', message, 'warning', facts);
 const ALERT_LINE_RANGE_CAP = 64;
+const TABLE_RECORD_OVERHEAD = 64;
 const TABLE_IMAGE_CODES = ['TABLE_VISUAL_ONLY', 'TABLE_IMAGE_CELLS'];
 const TABLE_LOSS_CODES = ['TABLE_SPAN_OVERLAP_REPAIRED', 'TABLE_STRUCTURE_UNVERIFIED', 'TABLE_FORMULA_CELLS_ATTACHED'];
 const INLINE_KNOWN_LOSS = 'Inline source objects were not fully extracted; local markers identify the affected source blocks.';
@@ -117,18 +119,27 @@ function sourceSlideCount(alerts: readonly ResourceAlert[], recorded: number): n
   return typeof listed === 'number' && listed > recorded ? listed : recorded;
 }
 function distinctReferences(references: ResourceReference[]): ResourceReference[] {
-  const result = new Map<string, ResourceReference>();
+  const result: ResourceReference[] = [];
+  const positions = new Map<string, number>();
   for (const reference of references) {
-    const key = reference.uri ?? reference.label, previous = result.get(key);
-    const lines = [...(previous?.lines ?? []), ...(reference.lines ?? [])];
-    result.set(key, { ...reference, ...(lines.length ? { lines: mergeRanges(lines) } : {}) });
+    const position = reference.status === 'available' ? positions.get(reference.uri) : undefined;
+    if (position === undefined) {
+      if (reference.status === 'available') positions.set(reference.uri, result.length);
+      result.push(reference);
+    } else {
+      const lines = [...(result[position]?.lines ?? []), ...(reference.lines ?? [])];
+      result[position] = { ...reference, ...(lines.length ? { lines: mergeRanges(lines) } : {}) };
+    }
   }
-  return [...result.values()];
+  return result;
 }
 
-export function projectReading(owner: Pick<DocumentResources, 'config' | 'registry'>, state: ResourceState, parsed: DerivedArtifact, pictureResources: PreparedPicture[] = [], prefix = '') {
+export function projectReading(owner: Pick<DocumentResources, 'config' | 'registry'>, state: ResourceState, parsed: DerivedArtifact, pictureResources: PreparedPicture[] = [], prefix = '', slidePage?: number) {
   const raw = takeDecodedStructure(parsed.artifacts['document.json']!) as ExtractedStructure;
   const metadata = parsed.metadata;
+  const presentation = isPresentation(state.format);
+  const slideObjects = presentation ? new SlideObjects(raw) : undefined;
+  const maxLineChars = owner.config.maxLineChars;
   const references: ResourceReference[] = [];
   const alerts = (metadata.warnings ?? []).map(extractionAlert);
   if (metadata.normalization) alerts.unshift(alert('LEGACY_NORMALIZATION', 'This reading view comes from a normalized Office artifact. Imported formatting and saved formula caches may differ from the original binary file; no explicit recalculation was requested.'));
@@ -136,8 +147,9 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   const uri = (route: string) => owner.registry.uri(state.mount, prefix + route);
   if (parsed.artifacts['compatibility-audit.json']) {
     const audit = JSON.parse(parsed.artifacts['compatibility-audit.json'].toString('utf8'));
-    resources.push(['compatibility-audit.json', {type: 'text', lines: Array.from(jsonLines(audit)), raw: audit, representation: 'source-compatibility-audit-v1', selection: 'symbol and equation source evidence', references: [], alerts: [], processedUnits: 1, totalUnits: 1}]);
-    references.push({ ...ref(uri('compatibility-audit.json'), 'Symbol and equation source evidence', 'data'), inline: false });
+    const auditRoute = slidePage === undefined ? 'compatibility-audit.json' : `slides/${slidePage}/compatibility-audit.json`;
+    resources.push([auditRoute, {type: 'text', lines: Array.from(jsonLines(audit)), raw: audit, representation: 'source-compatibility-audit-v1', selection: 'symbol and equation source evidence', references: [], alerts: [], processedUnits: 1, totalUnits: 1}]);
+    references.push({ ...ref(uri(auditRoute), 'Symbol and equation source evidence', 'data'), inline: false });
   }
   let lines: string[], blocks: LineBlock[], workbookCoverage: Record<string, unknown> | undefined;
   let workbookSheetFacts: WorksheetReading[] | undefined;
@@ -172,13 +184,17 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       const first = original[entry.startLine - 1] ?? '';
       const tableMatch = /^#\/tables\/(\d+)$/.exec(entry.blockId ?? '');
       const pictureMatch = /^#\/pictures\/(\d+)$/.exec(entry.blockId ?? '');
-      if (tableMatch && /^\[Table /.test(first)) {
-        const id = String(Number(tableMatch[1]) + 1), table = raw.tables?.[Number(tableMatch[1])];
-        if (!table) continue;
+      if (tableMatch && (presentation ? entry.label === 'table' : /^\[Table /.test(first))) {
+        const source = raw.tables?.[Number(tableMatch[1])];
+        if (!source) continue;
+        const table = slideObjects?.table(source) ?? source;
+        const fallbackId = Number(tableMatch[1]) + 1;
+        const id = String(slideObjects?.ordinal(tableMatch[0], fallbackId) ?? fallbackId);
         const route = `${base}/tables/${id}/grid.txt`;
         const dataRoute = `${base}/tables/${id}/data.json`;
         const grid = projectTable(table, { ...owner.config.grid, tableId: id, maxViewBytes: owner.config.maxViewBytes,
-          maxLineChars: owner.config.maxLineChars, cellPath: () => dataRoute });
+          maxLineChars: presentation ? Math.max(maxLineChars, dataRoute.length + TABLE_RECORD_OVERHEAD) : maxLineChars,
+          cellPath: () => dataRoute });
         const nestedTableData: TableIR[] = [];
         if (isEbook(state.format)) {
           const visited = new Set<string>(), pending = [table];
@@ -213,17 +229,21 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         const html = tableHtml(table, raw.tables);
         resources.push([`${base}/tables/${id}/table.html`, { type: 'text', lines: split(html), selection: `table ${id} HTML`, representation: 'table-html-v4', raw: tableEvidence, references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
         const { marker, body, hasPath } = tableReadingMarker(table, grid, route, tableLoss);
+        const compact = presentation && marker.length > maxLineChars;
+        const { rows, columns } = grid.preview;
         const generated = {
-          end: entry.endLine, lines: [marker],
+          end: entry.endLine, lines: [compact ? `[table ${id}; ${rows}x${columns}]` : marker],
           markerOffset: 0, tableFormat: grid.format,
         };
         replacement.set(entry.startLine, generated);
         const tableReference = ref(uri(route), `Table ${id} full grid`, 'grid');
-        if (hasPath) bind(tableReference, entry.startLine);
+        if (compact) bind({ ...tableReference, inline: false }, entry.startLine);
+        else if (hasPath) bind(tableReference, entry.startLine);
         else bind({ ...tableReference, inline: false, role: 'evidence' }, entry.startLine);
         for (const line of body) generated.lines.push(line);
-      } else if (pictureMatch && /^\[Figure /.test(first)) {
-        const pictureIndex = Number(pictureMatch[1]), id = pictureIndex + 1;
+      } else if (pictureMatch && (presentation ? entry.label === 'picture' : /^\[Figure /.test(first))) {
+        const pictureIndex = Number(pictureMatch[1]), fallbackId = pictureIndex + 1;
+        const id = slideObjects?.ordinal(pictureMatch[0], fallbackId) ?? fallbackId;
         const picture = raw.pictures?.[pictureIndex], prepared = preparedByIndex.get(pictureIndex);
         const imageRoute = prepared?.evidenceKind === 'embedded-asset' ? `${base}/figures/${id}/image.png` : undefined;
         if (imageRoute && prepared?.evidenceKind === 'embedded-asset') {
@@ -231,14 +251,19 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
             metadata: { width: prepared.width, height: prepared.height, renderer: 'embedded-asset', warnings: [], pageKind: 'embedded-asset' } }]);
         }
         const reason = imageRoute ? undefined : prepared?.reason ?? 'embedded-image-unavailable';
-        const metaRoute = `${base}/figures/${id}/meta.json`;
+        const documentBudget = presentation && slidePage === undefined && !!metadata.mappingVersion
+          && (reason === 'embedded-image-total-byte-budget' || !prepared?.sourceImage);
+        const metaRoute = `${base}/figures/${id}/${documentBudget ? 'document-meta.json' : 'meta.json'}`;
         const meta = { sourcePage: slide ?? null, sourceObject: picture?.sourceObject, description: picture?.description, provenance: picture?.prov ?? [],
+          ...(prepared?.sourceImage && { sourceImage: prepared.sourceImage }),
           evidence: imageRoute ? 'embedded-asset' : 'unavailable', ...(reason ? { limitation: reason } : {}) };
         resources.push([metaRoute, { type: 'text', lines: Array.from(jsonLines(meta)), raw: meta, selection: `figure ${id} provenance`, representation: 'figure-metadata-v4', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
         const text = imageRoute ? `[figure ${imageRoute}]`
           : `[figure: not extracted${slide ? `; view="image" page=${slide}` : ''}]`;
-        replacement.set(entry.startLine, { end: entry.endLine, lines: [text], markerOffset: 0 });
-        if (imageRoute) bind(ref(uri(imageRoute), `Figure ${id} embedded-asset`, 'image'), entry.startLine);
+        const compact = presentation && text.length > maxLineChars;
+        const marker = imageRoute ? `[figure ${id}]` : '[figure not read]';
+        replacement.set(entry.startLine, { end: entry.endLine, lines: [compact ? marker : text], markerOffset: 0 });
+        if (imageRoute) bind({ ...ref(uri(imageRoute), `Figure ${id} embedded-asset`, 'image'), inline: !compact }, entry.startLine);
         else bind({ label: `Figure ${id}`, uri: null, kind: 'image', status: 'unavailable', reason: reason!, inline: true }, entry.startLine);
       }
     }
@@ -252,7 +277,9 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       const start = lines.length + 1;
       if (replacementBlock) {
         generatedStart.set(i, start);
-        atomicLines.add(start + replacementBlock.markerOffset);
+        if (!presentation || replacementBlock.lines[replacementBlock.markerOffset]!.length <= maxLineChars) {
+          atomicLines.add(start + replacementBlock.markerOffset);
+        }
         for (const line of replacementBlock.lines) lines.push(line);
         const tableFacts = tableAlertsBySourceLine.get(i);
         if (tableFacts?.length) {
@@ -270,7 +297,10 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         startLine: start, endLine: lines.length, label: sourceBlock?.label ?? 'document block', mapping: replacementBlock?.tableFormat ? `source-table-${replacementBlock.tableFormat}`
             : sourceBlock ? 'source-block' : 'unavailable' });
     }
-    blocks = blocks.map(({ _sourceIndex, ...entry }) => entry);
+    blocks = blocks.map(({ _sourceIndex, ...entry }) => {
+      if (slideObjects && entry.blockId) entry.blockId = slideObjects.id(entry.blockId);
+      return entry;
+    });
     const emitted = new Set<ResourceReference>();
     for (const item of bound) {
       const start = generatedStart.get(item.sourceLine);
@@ -315,7 +345,8 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   if (wrapped.unsplittable.length) alerts.push(alert('PROVENANCE_WRAPPED', `A wrapped source line splits ${wrapped.unsplittable.length} resource URI(s) across lines; those references are no longer resolvable from the text and the complete source structure remains available through the recorded data resources.`, 'warning', { count: wrapped.unsplittable.length }));
   const view: TextResource = { type: 'text', lines, blocks, selection, representation: isWorkbook(state.format) ? 'worksheet-cell-records-v1' : 'structural-reading-v4', ...(workbookCoverage ? { coverage: workbookCoverage } : {}),
     ...(workbookSheetFacts ? { workbookSheets: workbookSheetFacts } : {}),
-    references: distinctReferences(references), alerts, ...(units ? { units } : {}), processedUnits: 1, totalUnits: 1, raw };
+    references: distinctReferences(references), alerts, ...(units ? { units } : {}), processedUnits: 1, totalUnits: 1,
+    raw: slideObjects?.structure(raw) ?? raw };
   if (isEbook(state.format)) {
     view.representation = EBOOK_READING_REPRESENTATION;
     view.coverage = { ...view.coverage, ...metadata.coverage };
@@ -349,7 +380,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     view.representation = `recalculated-${view.representation}`;
     for (const entry of resources) { entry[0] = prefix + entry[0]; if (entry[1].type === 'text') entry[1].representation = `recalculated-${entry[1].representation}`; }
   }
-  return { view, resources, metadata };
+  return { view, resources, metadata, slideObjects };
 }
 
 export function tableHtml(table: TableIR, tables: TableIR[] = (table as TableIR & { nestedTableData?: TableIR[] }).nestedTableData ?? [], active = new Set<string>()): string {
@@ -373,13 +404,16 @@ export function tableHtml(table: TableIR, tables: TableIR[] = (table as TableIR 
   return `<table>\n${rows.join('\n')}\n</table>\n`;
 }
 
-export async function publishSlide(owner: Pick<DocumentResources, 'config' | 'registry'>, state: ResourceState, page: number, signal?: AbortSignal) {
-  const original = asText(state.resources['reading.txt']);
+export function projectSlideReading(owner: Pick<DocumentResources, 'config' | 'registry'>, state: ResourceState,
+  page: number, parsed: DerivedArtifact, pictureResources: PreparedPicture[]) {
+  const projection = projectReading(owner, state, parsed, pictureResources, '', page);
+  const { metadata, view: original } = projection;
   const raw = original.raw as ExtractedStructure;
-  const max = state.sourcePageCount ?? Math.max(0, ...Object.keys(raw.pages ?? {}).map(Number));
+  const max = metadata.pageCount ?? Math.max(0, ...Object.keys(raw.pages ?? {}).map(Number));
   if (page > max) fail('PAGE_OUT_OF_RANGE', `Slide must be from 1 to ${max}.`);
   const selectedLines: string[] = [], selectedBlocks: LineBlock[] = [];
   const copied: CopiedLines[] = [];
+  const slideObjects = projection.slideObjects!;
   for (const block of original.blocks ?? []) {
     if (!block.locations?.some(location => location.page === page)) continue;
     const startLine = selectedLines.length + 1;
@@ -395,16 +429,26 @@ export async function publishSlide(owner: Pick<DocumentResources, 'config' | 're
   });
   const slideUnit: AlertUnit = { kind: 'slide', index: page };
   const selectedAlerts = slideLeafAlerts(original.alerts, copied, selectedBlocks, slideUnit);
-  const selectedRaw = { schemaVersion: 4, representation: 'source-slide-records', slide: page, referenceScope: 'Source object references retain their original identifiers; enclosing objects may lie outside this selection.',
-    records: (['texts', 'tables', 'pictures'] as const).flatMap(kind => (raw[kind] ?? []).filter(item => item.prov?.some(location => location.page_no === page)).map(item => ({ kind, item }))) };
-  return owner.registry.locked(state.mount, current => {
-    owner.registry.publish(current, `slides/${page}/reading.txt`, { type: 'text', lines: selectedLines, raw: selectedRaw, representation: 'source-slide-reading-v4', references: selectedReferences, alerts: selectedAlerts, blocks: selectedBlocks, selection: label(current.format, page), units: singleUnit('slide', page, original.units?.total ?? max, selectedLines.length), processedUnits: 1, totalUnits: 1,
-      sourceAccounting: extractionAccounting(selectedAlerts,
-        (raw.pictures ?? []).filter(item => item.prov?.some(prov => prov.page_no === page)).length
-        + (raw.tables ?? []).filter(item => item.prov?.some(prov => prov.page_no === page)).reduce((count, item) => count + (item.imageCells?.length ?? 0), 0),
-        `source slide ${page}`, owner.registry.uri(state.mount, 'diagnostics.txt'), owner.registry.uri(state.mount, 'source-map.json')) });
-    return current;
-  }, signal);
+  const base = `slides/${page}`;
+  const selectedRaw = sourceSlideRecord(raw, slideObjects, page);
+  const view: TextResource = { type: 'text', lines: selectedLines, raw: selectedRaw, representation: 'source-slide-reading-v4',
+    references: selectedReferences, alerts: selectedAlerts, blocks: selectedBlocks, selection: label(state.format, page),
+    units: singleUnit('slide', page, original.units?.total ?? max, selectedLines.length), processedUnits: 1, totalUnits: 1,
+    sourceAccounting: extractionAccounting(selectedAlerts,
+      (raw.pictures ?? []).filter(item => item.prov?.some(prov => prov.page_no === page)).length
+      + (raw.tables ?? []).filter(item => item.prov?.some(prov => prov.page_no === page)).reduce((count, item) => count + (item.imageCells?.length ?? 0), 0),
+      `source slide ${page}`, owner.registry.uri(state.mount, `${base}/diagnostics.txt`), owner.registry.uri(state.mount, `${base}/source-map.json`)) };
+  const resources = projection.resources.filter(([route]) => route.startsWith(`${base}/`));
+  const evidence = (name: string, value: unknown, representation: string) => {
+    resources.push([`${base}/${name}`, { type: 'text', lines: Array.from(jsonLines(value)), raw: value, selection: view.selection,
+      representation, references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
+  };
+  evidence('data.json', selectedRaw, 'source-slide-records-v4');
+  evidence('source-map.json', { serializerVersion: 'source-slide-reading-v4', totalLines: selectedLines.length, blocks: selectedBlocks }, 'source-map-v4');
+  resources.push([`${base}/diagnostics.txt`, { type: 'text', lines: [...(metadata.warnings ?? []), JSON.stringify(metadata.coverage ?? {})],
+    selection: view.selection, representation: 'diagnostics-v4', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
+  resources.push([`${base}/reading.txt`, view]);
+  return { view, resources, metadata };
 }
 
 export async function materializeReadingText(

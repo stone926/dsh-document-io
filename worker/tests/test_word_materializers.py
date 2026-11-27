@@ -14,8 +14,13 @@ from dsh_document_worker import word_materializers as wm, symbol_maps
 
 def metafile_bytes(width=1000, height=500, *, emf=False):
     if emf:
-        return struct.pack("<II8i4s", 1, 88, 0, 0, width, height,
-                           0, 0, width * 2540 // 100, height * 2540 // 100, b" EMF") + bytes(44)
+        header = bytearray(88)
+        rectangle = struct.pack("<II4i", 43, 24, 0, 0, width, height)
+        end = struct.pack("<IIIII", 14, 20, 0, 16, 20)
+        struct.pack_into("<II8i4sIII", header, 0, 1, len(header), 0, 0, width, height,
+                         0, 0, width * 2540 // 100, height * 2540 // 100, b" EMF",
+                         0x10000, len(header) + len(rectangle) + len(end), 3)
+        return bytes(header) + rectangle + end
     header = struct.pack("<IHhhhhHI", 0x9AC6CDD7, 0, 0, 0, width, height, 1000, 0)
     checksum = 0
     for word in struct.unpack("<10H", header):
@@ -116,7 +121,11 @@ def test_metafile_plan_matches_node_with_public_decoder_interface(
     assert metafile_renderer[0]["size"] == expected
     with Image.open(BytesIO(result["data"])) as output:
         assert output.size == expected
-    assert result["provenance"]["rasterization"] == plan["provenance"]["rasterization"]
+    pillow = dict(result["provenance"]["rasterization"])
+    node = dict(plan["provenance"]["rasterization"])
+    assert pillow.pop("backend") == "pillow-wmf"
+    assert node.pop("backend") == "windows-gdiplus"
+    assert pillow == node
 
 
 def test_tiny_ole_metafile_preview_renders_minimum_long_edge(metafile_renderer):

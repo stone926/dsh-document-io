@@ -18,7 +18,7 @@ Ctrl+C 将当前作业显式交给 `cancel(jobId)`，等待取消完成及作业
 
 [doctor.ts](../../src/doctor.ts) 导出 `runDoctor`。CLI 通过 `resolveBinding()` 取得可用的已验证 profile 环境并将绑定传给诊断。绑定无法解析时仍执行 Node 检查，输出 `pythonEnvironment` 设置状态，将依赖 Python 的能力标为不可用并返回非零退出码。help/version 在创建 manager 之前返回。
 
-诊断分别请求 Node PDFium 的文本与页图健康状态，以及工作簿和结构化读取的健康状态。合成工作簿用于验证公式与保存缓存语义，合成 PDF 用于验证文字和页图能力。各项独立记录检查结果。Office 转换、重算和渲染需要在目标 DSH Host 内通过其 Office 服务验证，独立 CLI 将 Office 状态标为 `requires-target-host`。
+诊断检查 Node PDFium 文本和页图、XLSX 工作簿与 PPTX 结构读取。合成工作簿校验公式与保存值，合成演示稿校验幻灯片文字和页数，合成 PDF 校验文字与 PNG 尺寸。CLI 在解析到已验证的 Python 绑定后请求原始 DOC 的健康状态，结果列在 `legacyDoc`。Office 转换、重算和渲染依赖目标 DSH Host 的 Office 服务，CLI 报告 `requires-target-host`。
 
 独立 CLI 的 Node 是执行该命令的进程；其检查不能证明另一个 DSH Host 的共享 provider 已挂载，也不能证明真实文档的视觉保真。合成诊断只使用临时生成的文件。
 
@@ -28,7 +28,7 @@ Ctrl+C 将当前作业显式交给 `cancel(jobId)`，等待取消完成及作业
 
 环境身份由 base 解释器身份、`pyproject.toml`、`uv.lock`、setup policy 和 worker protocol 共同确定。相同身份且验证仍有效的私有代次可以复用；新建代次完成安装和验证后才写入 profile binding。失败的候选代次不能替换已有 binding。绑定解析还会复核 owner 状态、项目锁哈希、隔离配置、venv 可执行文件指纹、base 解释器身份及当前代码要求。
 
-DOCX 的 Node 读取、源证据和原生预览直接使用工作区服务。执行 Python `word_math` 或 `word_image` 请求前才解析当前 profile binding，并核对 `word` 能力。每次请求使用已绑定代次的绝对解释器路径，排队和绑定检查共用该请求的时限。缺少可用绑定或能力时，请求返回 `DOCUMENT_SETUP_REQUIRED`。下一次 Python Word 请求发现解绑、能力失效或代次切换时，原 worker 停止接收新请求，已接收的任务结束后关闭。
+原始 DOC 的盘点、转换副本中的字段标记与二进制正文读取在发出 `word_legacy`、`word_prepare_doc` 或 `word_binary` 请求时解析当前 profile binding，并核对 `word` 能力。每次请求使用已绑定代次的绝对解释器路径，排队和绑定检查共用该请求的时限。缺少可用绑定或能力时，请求返回 `DOCUMENT_SETUP_REQUIRED`。下一次请求发现解绑、能力失效或代次切换时，原 worker 停止接收新请求，已接收的任务结束后关闭。
 
 并发锁以 `<DSH home>/document-io/locks/` 下的进程声明文件实现，profile 作业、管理运行时和环境身份分别加锁。Windows 上打开其他参与者的声明遇到 `EPERM` 时，申请者在加锁时限内短暂重试同一文件。读到的票号参与排序，路径消失后才跳过该声明。持续的打开错误、等待超时和取消会结束本次申请。
 
@@ -38,7 +38,7 @@ DOCX 的 Node 读取、源证据和原生预览直接使用工作区服务。执
 
 Desktop 专属运行时仅在可信 Host bridge 提供载荷事实时参与发现。当前 Host 接入未提供该 bridge，因此 deployment 保持 `unknown`，不会仅凭 profile 名推断为 Desktop，也不会宣称已发现 Desktop 捆绑 Python 或 uv。PATH 候选需要在具体选择后重新探测。
 
-Python 初始化能力状态包含 Word、旧式工作簿和结构化演示稿。Node PDF 原生文字和页图的状态由 doctor 检查。
+初始化验证核对原始 DOC 所用的锁定依赖，生成一份二进制 DOC，并通过私有 worker 验证正文文字与原件 SHA-256 绑定。能力状态的 `word` 字段记录这项检查。
 
 ## 脚本入口
 

@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { isObjectMarker, PptxCompatibility } from '../dist/pptx-compat.js';
+import { shapeTree } from '../dist/pptx-geometry.js';
+import { detectShapeGrid } from '../dist/pptx-shape-grid.js';
+import { fillPptxTableCells } from '../dist/pptx-table-fill.js';
+import { nativeTable, tableRecord } from '../dist/pptx-tables.js';
+import { furnitureEvidence, ListStyles, shapeParagraphs } from '../dist/pptx-text.js';
+import { pptxProvenance } from '../dist/pptx-types.js';
+import { A, A14, M, MC, P, R } from '../dist/pptx-xml.js';
+import { readXmlTree, XmlBudget } from '../dist/word-xml.js';
+
+const SLIDE = 'ppt/slides/slide7.xml';
+const fail = message => { throw new Error(message); };
+
+function xml(tag, body, extras = '') {
+  return `<p:${tag} xmlns:p="${P}" xmlns:a="${A}" xmlns:r="${R}" xmlns:mc="${MC}" xmlns:d="${A14}" xmlns:m="${M}" ${extras}>${body}</p:${tag}>`;
+}
+
+async function parse(source) {
+  async function* bytes() { yield Buffer.from(source); }
+  return readXmlTree(bytes(), new XmlBudget({ corrupt: fail, tooLarge: fail }, 100_000, 100, 100_000));
+}
+
+const transform = (tag, [x, y, w, h], extra = '', inner = '') =>
+  `<${tag} ${extra}><a:off x="${x}" y="${y}"/><a:ext cx="${w}" cy="${h}"/>${inner}</${tag}>`;
+const textbox = (id, paragraphs, xfrm = '', placeholder = '', list = '') => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Box"/>
+  <p:cNvSpPr/><p:nvPr>${placeholder}</p:nvPr></p:nvSpPr><p:spPr>${xfrm}</p:spPr><p:txBody><a:lstStyle>${list}</a:lstStyle>${paragraphs}</p:txBody></p:sp>`;
+const paragraph = (text, properties = '') => `<a:p>${properties}<a:r><a:t>${text}</a:t></a:r></a:p>`;
+const slide = body => parse(xml('sld', `<p:cSld><p:spTree>${body}</p:spTree></p:cSld>`));
+const group = (shapes, extra = '') => `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="8"/></p:nvGrpSpPr><p:grpSpPr>${transform('a:xfrm', [1000, 2000, 800000, 400000], extra,
+  '<a:chOff x="0" y="0"/><a:chExt cx="400000" cy="200000"/>')}</p:grpSpPr>${shapes}</p:grpSp>`;
+
+test('PPTX compatibility chooses namespace URIs and audits symbol scalars before projecting OMML', async () => {
+  const properties = '<a:pPr><a:defRPr><a:sym typeface="Symbol"/></a:defRPr></a:pPr>';
+  const math = '<d:m><m:oMath><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>x</m:t></m:r></m:den></m:f></m:oMath></d:m>';
+  const first = textbox(2, '<a:p>' + properties + '<a:r><a:rPr><a:latin typeface="Arial"/></a:rPr><a:t>😀A&#xF0AE;B</a:t></a:r>' + math + '</a:p>');
+  const unknown = textbox(3, paragraph('前😀&#xE076;后'));
+  const root = await slide(`<mc:AlternateContent><mc:Choice Requires="d" xmlns:d="urn:unsupported">${textbox(9, paragraph('ignored'))}</mc:Choice>
+  <mc:Choice Requires="d m">${first}</mc:Choice><mc:Fallback>${textbox(5, paragraph('fallback'))}</mc:Fallback></mc:AlternateContent>${unknown}`);
+  const compatibility = new PptxCompatibility();
+  await compatibility.normalize(root, SLIDE, 2);
+  const styles = new ListStyles(root);
+  assert.deepEqual(shapeTree(root).map(shape => shapeParagraphs(shape.element, styles)[0]?.text), ['😀A→B $\\frac{1}{x}$', '前😀[U+E076]后']);
+  assert.deepEqual([compatibility.alternateCount, compatibility.mathCount, compatibility.mathPartial], [1, 1, 0]);
+  assert.deepEqual(compatibility.audit.alerts.map(({ code, slide, sourceIds }) => [code, slide, sourceIds]), [
+    ['SYMBOL_PUA_DECODED', 2, [`${SLIDE}:text:0`]], ['SYMBOL_PUA_UNMAPPED', 2, [`${SLIDE}:text:3`]],
+  ]);
+  assert.equal(compatibility.audit.mappings[0].scalarIndex, 2);
+  assert.match(compatibility.audit.mappings[0].mapSha256, /^[a-f0-9]{64}$/);
+  assert.equal(compatibility.audit.unmapped[0].scalarIndex, 2);
+});
+
+const preview = (id, relId) => `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Preview" descr="Formula preview"/></p:nvPicPr>
+  <p:blipFill><a:blip r:embed="${relId}"/></p:blipFill><p:spPr>${transform('a:xfrm', [10, 10, 20, 20])}</p:spPr></p:pic>`;
+const ole = (id, program, inner = '') => `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Equation"/></p:nvGraphicFramePr>
+  ${transform('p:xfrm', [100, 300, 100, 200])}<a:graphic><a:graphicData><p:oleObj progId="${program}">${inner}</p:oleObj></a:graphicData></a:graphic></p:graphicFrame>`;
+
+test('PPTX OLE previews use frame identity and mapped group bounds and preserve selected marker positions', async () => {
+  const root = await slide(`<mc:AlternateContent><mc:Choice Requires="d">${group(ole(4, 'Equation.DSMT4'))}</mc:Choice>
+  <mc:Fallback>${preview(5, 'available')}${ole(6, 'Equation.DSMT4')}</mc:Fallback></mc:AlternateContent>
+  ${ole(7, 'Equation.DSMT4', preview(9, 'unavailable'))}`);
+  const compatibility = new PptxCompatibility();
+  await compatibility.normalize(root, SLIDE, 1, async id => id === 'available');
+  const shapes = shapeTree(root);
+  assert.deepEqual(shapes.map(node => [node.shapeId, node.element.local, node.box]), [
+    [4, 'pic', [1200, 2600, 1400, 3000]], [7, 'sp', [100, 300, 200, 500]],
+  ]);
+  assert.equal(isObjectMarker(shapes[1].element), true);
+  assert.equal(shapeParagraphs(shapes[1].element, new ListStyles(root))[0].text, '[equation object not decoded]');
+  assert.deepEqual(compatibility.audit.oleObjects.map(({ sourceId, disposition }) => [sourceId, disposition]), [
+    [`${SLIDE}:oleObject:0`, 'fallback-picture'], [`${SLIDE}:oleObject:2`, 'text-marker'],
+  ]);
+  assert.equal(compatibility.audit.alerts[0].objectCount, 1);
+});
+
+for (const available of [true, false]) test(`PPTX empty Office Math gives ${available ? 'a verified image fill' : 'a located empty-source marker'}`, async () => {
+  const choice = textbox(4, '<a:p><d:m><m:oMath/></d:m></a:p>');
+  const fallback = '<p:sp><p:nvSpPr><p:cNvPr id="4"/></p:nvSpPr><p:spPr>'
+    + transform('a:xfrm', [10, 20, 30, 40]) + '<a:blipFill><a:blip r:embed="formula"/></a:blipFill></p:spPr></p:sp>';
+  const root = await slide(`<mc:AlternateContent><mc:Choice Requires="d">${choice}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>`);
+  const compatibility = new PptxCompatibility();
+  await compatibility.normalize(root, SLIDE, 3, async id => available && id === 'formula');
+  const [shape] = shapeTree(root);
+  assert.equal(compatibility.mathCount, 1);
+  assert.equal(compatibility.audit.alerts[0].fallback, available ? 'embedded-image' : 'image-part-empty-or-unavailable');
+  if (available) assert.deepEqual([shape.shapeId, shape.element.local, shape.box], [4, 'pic', [10, 20, 40, 60]]);
+  else assert.equal(shapeParagraphs(shape.element, new ListStyles(root))[0].text, '[equation unavailable: source empty]');
+});
+
+test('PPTX preserves placeholder dimensions, list hierarchy and inherited slide furniture', async () => {
+  const source = await slide(textbox(1, [
+    paragraph('start', '<a:pPr><a:buAutoNum startAt="7"/></a:pPr>'),
+    paragraph('nested', '<a:pPr lvl="3"/>'), paragraph('continue'), paragraph('body', '<a:pPr><a:buNone/></a:pPr>'),
+  ].join(''), '', '<p:ph idx="2"/>') + textbox(2, '<a:p><a:fld type="slidenum"><a:t>9</a:t></a:fld></a:p>', '', '<p:ph idx="5"/>'));
+  const layout = await parse(xml('sldLayout', `<p:cSld><p:spTree>${textbox(8, '', '', '<p:ph type="obj" idx="2"/>', '<a:lvl1pPr><a:buAutoNum/></a:lvl1pPr>')}
+    ${textbox(9, '', '', '<p:ph type="sldNum" idx="5"/>')}</p:spTree></p:cSld>`));
+  const master = await parse(xml('sldMaster', `<p:cSld><p:spTree>${textbox(11, '', transform('a:xfrm', [50, 60, 800, 400]), '<p:ph type="body"/>')}</p:spTree></p:cSld>`));
+  const [first, second] = shapeTree(source, [layout, master]);
+  assert.deepEqual(first.box, [50, 60, 850, 460]);
+  const part = 'ppt/slideLayouts/layout.xml', styles = new ListStyles(source, layout, master, part);
+  assert.deepEqual(shapeParagraphs(first.element, styles).map(({ text, marker, depth }) => [text, marker, depth]), [
+    ['start', '7.', 1], ['nested', '-', 2], ['continue', '8.', 1], ['body', undefined, undefined],
+  ]);
+  assert.deepEqual(furnitureEvidence(second.element, shapeParagraphs(second.element, styles)[0].element, styles),
+    { kind: 'placeholder', role: 'slide-number', placeholderType: 'SLIDE_NUMBER', inheritedFrom: part });
+});
+
+test('PPTX native table merge, image and uniquely positioned text retain independent source references', async () => {
+  const frame = await parse(xml('graphicFrame', `<a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol w="70"/><a:gridCol w="30"/></a:tblGrid>
+    <a:tr h="50"><a:tc gridSpan="2"><a:txBody>${paragraph('Merged')}</a:txBody></a:tc><a:tc hMerge="1"/></a:tr>
+    <a:tr h="50"><a:tc><a:tcPr><a:blipFill><a:blip r:embed="image"/></a:blipFill></a:tcPr></a:tc><a:tc/></a:tr>
+    </a:tbl></a:graphicData></a:graphic>`));
+  const part = 'ppt/media/first.png', source = `${SLIDE}#shape-4/table`;
+  const table = nativeTable(frame, 1, [0, 0, 100, 100], source, true, new Map([['image', { part, external: false }]]));
+  assert.deepEqual(table.data.table_cells.map(({ text, col_span }) => [text, col_span]), [['Merged', 2], ['[image cell]', 1], ['', 1]]);
+  const item = (id, text, box) => ({ self_ref: `#/texts/${id}`, content_layer: 'body', label: 'paragraph', text, prov: [pptxProvenance(1, box)] });
+  const texts = [item(0, '$x$', [35, 40, 50, 105]), item(1, '$y$', [75, 65, 95, 85]), item(2, '$z$', [75, 65, 95, 85]), item(3, 'inside merge', [80, 12, 90, 18])];
+  assert.deepEqual(fillPptxTableCells({ tables: [table], texts }), { filled: 1, sources: ['#/texts/0'] });
+  const [, formula, empty] = table.data.table_cells;
+  assert.deepEqual([formula.text, formula.sourceObject, formula.formulaSource, formula.associationConfidence, formula.visualOnly],
+    ['$x$', `${source}/r2c1`, '#/texts/0', 'geometry-center-unique', false]);
+  assert.equal(table.imageCells[0].imageSources[0].part, part);
+  assert.equal(empty.text, '');
+  const sparse = tableRecord(1, [0, 0, 20000000, 20000000], 100_000, 100_000, [], 'sparse');
+  assert.deepEqual(fillPptxTableCells({ tables: [sparse], texts: [item(4, 'located', [410, 610, 450, 650])] }), { filled: 1, sources: ['#/texts/4'] });
+  assert.deepEqual(sparse.data.table_cells.map(({ start_row_offset_idx: row, start_col_offset_idx: column }) => [row, column]), [[3, 2]]);
+});
+
+test('PPTX group grid requires verified geometry and does not consume object markers', async () => {
+  const boxes = [0, 1, 2, 3].map(i => textbox(10 + i, paragraph(`cell ${i}`), transform('a:xfrm', [i % 2 * 200000, Math.floor(i / 2) * 100000, 200000, 100000]))).join('');
+  const source = await slide(group(boxes) + group(boxes, 'rot="5400000"') + group(boxes + ole(9, 'Equation.DSMT4')));
+  await new PptxCompatibility().normalize(source, SLIDE, 1);
+  const [first, second, third] = shapeTree(source);
+  const grid = detectShapeGrid(first);
+  assert.deepEqual(grid.box, [1000, 2000, 801000, 402000]);
+  assert.deepEqual(grid.cells.map(({ row, column, shapeId }) => [row, column, shapeId]), [[0, 0, 10], [0, 1, 11], [1, 0, 12], [1, 1, 13]]);
+  assert.equal(detectShapeGrid(second), null);
+  assert.equal(detectShapeGrid(third), null);
+});

@@ -34,7 +34,7 @@ export async function ebookHealth(config: DocumentConfig): Promise<{ parseFinger
     const modules = [
       'document-formats', 'ebook-parser', 'ebook-reading', 'ebook-format', 'ebook-mobi', 'ebook-kf8-text', 'ebook-archive',
       'ebook-styles', 'ebook-images', 'ebook-package', 'ebook-xml', 'ebook-fonts', 'ebook-media',
-      'ebook-kindle-resources', 'ebook-css-resources', 'ebook-warning-policy',
+      'ebook-kindle-resources', 'ebook-css-resources', 'ebook-warning-policy', 'png-animation',
     ];
     for (const module of modules) {
       try {

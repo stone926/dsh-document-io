@@ -1,4 +1,5 @@
 import { DocumentError } from './errors.js';
+import { isStaticImageBackend } from './office-static-image.js';
 import { jsonLines } from './resource-payloads.js';
 import { JsonArray } from './virtual-json-lines.js';
 import { escapeLine } from './line-escape.js';
@@ -184,7 +185,7 @@ function storedPreview(artifact: Record<string, unknown>): Pick<ImageResource, '
 }
 function plannedPreview(artifact: Record<string, unknown>): WordPreviewPlan | undefined {
   const source = artifact.source, bytes = artifact.sourceBytes, sha256 = artifact.sourceSha256;
-  if (!record(source) || source.backend !== 'sharp' && source.backend !== 'pillow' || !integer(bytes) || typeof sha256 !== 'string') return undefined;
+  if (!record(source) || !isStaticImageBackend(source.backend) || !integer(bytes) || typeof sha256 !== 'string') return undefined;
   if (typeof source.part === 'string') return { part: source.part, backend: source.backend, bytes, sha256 };
   return typeof source.field === 'string' ? { field: source.field, backend: source.backend, bytes, sha256 } : undefined;
 }

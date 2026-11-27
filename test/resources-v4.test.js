@@ -9,6 +9,7 @@ import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-fixture.js'
 import { extractionAccounting, extractionAlert } from '../dist/reading-semantics.js';
 import { keepDecodedStructure, takeDecodedStructure } from '../dist/decoded-structure.js';
 import { noteText, resultNotes } from '../dist/presentation/notes.js';
+import { selectedSlideFixture } from './pptx-structured-fixture.js';
 
 test('symbol audit routes resolve and structured accounting controls header quality', async t=>{
   const {service}=await setup(t);
@@ -67,7 +68,7 @@ function backend({ failPage, delay = 0 } = {}) {
 }
 async function setup(t, options) {
   const workspace = await mkdtemp(join(tmpdir(), 'docio-v4-'));
-  const worker = backend(options), service = new DocumentService({}, { workspace, worker, pdfTextWorker: worker, rendererWorker: worker });
+  const worker = backend(options), service = new DocumentService({}, { workspace, worker, officeWorker: worker, pdfTextWorker: worker, rendererWorker: worker });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   return { workspace, worker, service, args: { source: source(), format: 'pdf', workspace } };
 }
@@ -248,7 +249,7 @@ test('presentation pictures use their slide and object positions even when their
   const raw = { pictures: [{ prov: [{ page_no: 1 }] }, { prov: [{ page_no: 2 }] }], tables: [] };
   const parsed = { metadata: { warnings: [] }, artifacts: {
     'document.json': Buffer.from(JSON.stringify(raw)), 'view.txt': Buffer.from('[Figure #/pictures/0]\n[Figure #/pictures/1]\n'),
-    'line-index.json': Buffer.from(JSON.stringify({ blocks: [1, 2].map((page, index) => ({ blockId: `#/pictures/${index}`, startLine: page, endLine: page, locations: [{ page }] })) })),
+    'line-index.json': Buffer.from(JSON.stringify({ blocks: [1, 2].map((page, index) => ({ blockId: `#/pictures/${index}`, label: 'picture', startLine: page, endLine: page, locations: [{ page }] })) })),
   } };
   const projection = service.resources.project({ format: 'pptx', mount: '演示.pptx', source: {}, recipe: {} }, parsed,
     [0, 1].map(pictureIndex => ({ pictureIndex, evidenceKind: 'embedded-asset', imageHash: 'a'.repeat(64), artifact: 'private.png', width: 1, height: 1 })));
@@ -284,6 +285,7 @@ test('slide resources and portable exports follow the relative markers without r
   const ids = ['slide:1:marker', '#/texts/0', '#/pictures/0', '#/pictures/1', '#/tables/0', 'slide:2:marker', 'slide:2:no-extracted-text'];
   const blocks = ids.map((blockId, index) => ({
     blockId, startLine: index + 1, endLine: index + 1, locations: [{ page: index < 5 ? 1 : 2 }],
+    ...(blockId.startsWith('#/pictures/') ? { label: 'picture' } : blockId.startsWith('#/tables/') ? { label: 'table' } : {}),
     ...(blockId.startsWith('slide:') ? { generated: true } : {}),
   }));
   const worker = structuredBackend(raw, 'pptx', lines, blocks);
@@ -292,7 +294,7 @@ test('slide resources and portable exports follow the relative markers without r
   let parses = 0;
   worker.request = async (op, args) => {
     const result = await request(op, args);
-    if (op !== 'parse') return result;
+    if (op !== 'parse' || args.page === 2) return result;
     parses++;
     await writeFile(join(args.outputDir, 'picture-00000.png'), picture);
     await writeFile(join(args.outputDir, 'picture-resources.json'), JSON.stringify([0, 1].map(pictureIndex => ({
@@ -300,7 +302,7 @@ test('slide resources and portable exports follow the relative markers without r
     }))));
     return { ...result, artifacts: { ...result.artifacts, pictures: 'picture-resources.json' } };
   };
-  const service = new DocumentService({}, { workspace, worker });
+  const service = new DocumentService({}, { workspace, officeWorker: worker });
   t.after(() => service.close());
   const args = { workspace, source: { ...source('presentation'), path: 'deck.pptx' }, format: 'pptx' };
   const derived = await service.derive('parse', args);
@@ -355,7 +357,7 @@ test('a source beyond the whole-document page budget fails atomically, while exp
     const result = await backend().request.call(this, op, data);
     return op === 'parse' ? { ...result, pageCount: 2 } : result;
   };
-  const service = new DocumentService({ maxDocumentPages: 1 }, { workspace, worker, pdfTextWorker: worker, rendererWorker: worker });
+  const service = new DocumentService({ maxDocumentPages: 1 }, { workspace, worker, officeWorker: worker, pdfTextWorker: worker, rendererWorker: worker });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   const args = { source: source(), format: 'pdf', workspace };
   await assert.rejects(service.readResource({ ...args, limit: 1 }), { code: 'DOCUMENT_TOO_LARGE' });
@@ -421,7 +423,7 @@ test('whole-document failure never publishes a prefix; an explicit retry and ima
 
 test('a root byte cap cannot make an independently selected page inaccessible', async t => {
   const { worker, workspace, args } = await setup(t);
-  const bounded = new DocumentService({ maxViewBytes: 45 }, { workspace, worker, pdfTextWorker: worker, rendererWorker: worker }); t.after(() => bounded.close());
+  const bounded = new DocumentService({ maxViewBytes: 45 }, { workspace, worker, officeWorker: worker, pdfTextWorker: worker, rendererWorker: worker }); t.after(() => bounded.close());
   await assert.rejects(bounded.readResource(args));
   const second = await bounded.readResource({ ...args, page: 2 });
   assert.ok(second.lines.some(line => line.text.includes('Source page 2')));
@@ -456,10 +458,13 @@ function structuredBackend(raw, format, lines, blocks = []) {
   return { async request(op, data) {
     if (op === 'health') return { parseFingerprint: 'structured-test', workbookFingerprint: 'structured-test', renderFingerprint: 'raster-test' };
     assert.equal(op, 'parse');
-    await writeFile(join(data.outputDir, 'doc.json'), JSON.stringify(raw));
-    await writeFile(join(data.outputDir, 'view.txt'), lines.join('\n') + '\n');
-    await writeFile(join(data.outputDir, 'index.json'), JSON.stringify({ totalLines: lines.length, blocks }));
-    return { format, pageCount: ['docx', 'xlsx'].includes(format) ? null : 2, totalLines: lines.length,
+    const page = format === 'pptx' ? data.page : undefined;
+    const fixture = page === undefined ? { raw, lines, blocks } : selectedSlideFixture(raw, lines, blocks, page);
+    await writeFile(join(data.outputDir, 'doc.json'), JSON.stringify(fixture.raw));
+    await writeFile(join(data.outputDir, 'view.txt'), fixture.lines.length ? fixture.lines.join('\n') + '\n' : '');
+    await writeFile(join(data.outputDir, 'index.json'), JSON.stringify({ totalLines: fixture.lines.length, blocks: fixture.blocks }));
+    return { format, pageCount: ['docx', 'xlsx'].includes(format) ? null : 2, totalLines: fixture.lines.length,
+      ...(page !== undefined && { page, pageKind: 'slide' }),
       selection: data.selection ?? {}, locationKind: format === 'xlsx' ? 'worksheet-cell' : 'structural', coverage: {}, warnings: [],
       parserFingerprint: 'structured-test', serializerVersion: 'test', artifacts: { document: 'doc.json', view: 'view.txt', index: 'index.json' } };
   }, async dispose() {} };
@@ -528,11 +533,11 @@ test('a selected slide JSON/portable export cannot include another slide table',
   ];
   const blocks = [
     { startLine: 1, endLine: 1, blockId: 'slide:1:marker', locations: [{ page: 1 }] },
-    { startLine: 2, endLine: 3, blockId: '#/tables/0', locations: [{ page: 1 }] },
-    { startLine: 4, endLine: 4, blockId: '#/tables/1', locations: [{ page: 1 }] },
+    { startLine: 2, endLine: 3, blockId: '#/tables/0', label: 'table', locations: [{ page: 1 }] },
+    { startLine: 4, endLine: 4, blockId: '#/tables/1', label: 'table', locations: [{ page: 1 }] },
     { startLine: 5, endLine: 6, blockId: '#/texts/0', locations: [{ page: 2 }] },
   ];
-  const service = new DocumentService({}, { workspace, worker: structuredBackend(raw, 'pptx', lines, blocks) }); t.after(() => service.close());
+  const service = new DocumentService({}, { workspace, officeWorker: structuredBackend(raw, 'pptx', lines, blocks) }); t.after(() => service.close());
   const input = { ...args, source: source('mock presentation bytes'), format: 'pptx' };
   const selected = await service.readResource({ ...input, page: 2 });
   for (const exportFormat of ['text', 'json', 'markdown', 'html']) {
@@ -560,7 +565,7 @@ test('PPTX source furniture evidence survives the reading source-map projection'
     { startLine: 2, endLine: 2, blockId: '#/texts/0', locations: [{ page: 1 }], contentLayer: 'furniture', sourceFurniture },
     { startLine: 3, endLine: 3, blockId: '#/texts/0', locations: [{ page: 1 }] },
     { startLine: 4, endLine: 4, blockId: '#/texts/1', locations: [{ page: 1 }], contentLayer: 'body' }];
-  const service = new DocumentService({}, { workspace, worker: structuredBackend(raw, 'pptx', lines, blocks) }); t.after(() => service.close());
+  const service = new DocumentService({}, { workspace, officeWorker: structuredBackend(raw, 'pptx', lines, blocks) }); t.after(() => service.close());
   const input = { ...args, source: source('mock presentation bytes'), format: 'pptx' };
   const reading = await service.readResource(input);
   assert.ok(reading.lines.some(line => line.text === '[furniture] 7'));
@@ -584,7 +589,7 @@ test('literal slide/table/figure markers remain source text and cannot select or
   const raw = { pages: { 1: {}, 2: {} }, tables: [], pictures: [], texts: lines.map((text, index) => ({
     self_ref: `#/texts/${index}`, text, content_layer: 'body', prov: [{ page_no: index < 6 ? 1 : 2 }],
   })) };
-  const service = new DocumentService({}, { workspace, worker: structuredBackend(raw, 'pptx', lines, blocks) }); t.after(() => service.close());
+  const service = new DocumentService({}, { workspace, officeWorker: structuredBackend(raw, 'pptx', lines, blocks) }); t.after(() => service.close());
   const input = { ...args, source: source('mock presentation bytes'), format: 'pptx' };
   const objects = { ...raw, tables: [{ self_ref: '#/tables/0', data: { num_rows: 1, num_cols: 1,
     table_cells: [{ start_row_offset_idx: 0, start_col_offset_idx: 0, row_span: 1, col_span: 1, text: 'UNRELATED_TABLE' }] } }],
@@ -614,7 +619,7 @@ test('literal slide/table/figure markers remain source text and cannot select or
 
 test('slide selection refuses marker-only content without source block page mapping', async t => {
   const { workspace, args } = await setup(t);
-  const service = new DocumentService({}, { workspace, worker: structuredBackend({ pages: { 1: {}, 2: {} }, texts: [], pictures: [], tables: [] },
+  const service = new DocumentService({}, { workspace, officeWorker: structuredBackend({ pages: { 1: {}, 2: {} }, texts: [], pictures: [], tables: [] },
     'pptx', ['[Slide 2]', 'Unmapped source body']) }); t.after(() => service.close());
   await assert.rejects(service.readResource({ ...args, source: source('mock presentation bytes'), format: 'pptx', page: 2 }), { code: 'DOCUMENT_PAGE_TEXT_UNAVAILABLE' });
 });
@@ -645,7 +650,7 @@ test('wide row records split at cell boundaries and shift later source blocks', 
     { startLine: 2, endLine: 2, blockId: '#/tables/0', label: 'table', locations: [{ page: 1 }] },
     { startLine: 3, endLine: 4, blockId: '#/texts/0', contentLayer: 'body', locations: [{ page: 2 }] }];
   const service = new DocumentService({ maxLineChars: 200, grid: { maxOutputColumns: 400 } },
-    { workspace, worker: structuredBackend(raw, 'pptx', lines, blocks) }); t.after(() => service.close());
+    { workspace, officeWorker: structuredBackend(raw, 'pptx', lines, blocks) }); t.after(() => service.close());
   const input = { ...args, source: source('mock presentation bytes'), format: 'pptx' };
   const whole = await service.readResource(input);
   assert.ok(whole.lines.filter(line => /^r1c\d+=/.test(line.text)).length > 1);
@@ -684,8 +689,8 @@ test('a structurally unreliable table reaches the reading alert and uses explici
   const raw = { pages: { 1: {} }, tables: [table], texts: [], pictures: [] };
   const lines = ['[Slide 1]', '[Table #/tables/0]', '(r=1,c=1) placeholder'];
   const blocks = [{ startLine: 1, endLine: 1, blockId: '#/texts/0', locations: [{ page: 1 }] },
-    { startLine: 2, endLine: 2, blockId: '#/tables/0', locations: [{ page: 1 }] }];
-  const service = new DocumentService({}, { workspace, worker: structuredBackend(raw, 'pptx', lines, blocks) }); t.after(() => service.close());
+    { startLine: 2, endLine: 2, blockId: '#/tables/0', label: 'table', locations: [{ page: 1 }] }];
+  const service = new DocumentService({}, { workspace, officeWorker: structuredBackend(raw, 'pptx', lines, blocks) }); t.after(() => service.close());
   const read = await service.readResource({ ...args, source: source('mock presentation bytes'), format: 'pptx' });
   assert.ok(read.alerts.some(item => item.code === 'TABLE_STRUCTURE_UNVERIFIED' && item.message.includes('share one cell')));
   assert.ok(read.lines.some(line => /^r1c1=/.test(line.text)));
@@ -740,7 +745,7 @@ test('large reading payloads do not consume the registry size budget', async t =
   const { workspace, args } = await setup(t);
   const raw = { pages: { 1: {} }, texts: [], tables: [], pictures: [] };
   const lines = Array.from({ length: 4000 }, (_, index) => `line ${index} ${'x'.repeat(180)}`);
-  const service = new DocumentService({ maxArtifactBytes: 1024 * 1024 }, { workspace, worker: structuredBackend(raw, 'pptx', lines) });
+  const service = new DocumentService({ maxArtifactBytes: 1024 * 1024 }, { workspace, officeWorker: structuredBackend(raw, 'pptx', lines) });
   t.after(() => service.close());
   const first = await service.readResource({ ...args, source: source('mock presentation bytes'), format: 'pptx' });
   const state = await service.resources.registry.load(first.source.mount);
@@ -754,7 +759,7 @@ test('streamed registry commits a multi-chunk journal and reloads it with a veri
   const { workspace, args } = await setup(t);
   const raw = { pages: { 1: {} }, texts: [], tables: [], pictures: [] };
   const lines = Array.from({ length: 12000 }, (_, index) => `line ${index} ${'x'.repeat(150)}`);
-  const service = new DocumentService({}, { workspace, worker: structuredBackend(raw, 'pptx', lines) });
+  const service = new DocumentService({}, { workspace, officeWorker: structuredBackend(raw, 'pptx', lines) });
   t.after(() => service.close());
   const input = { ...args, source: source('mock presentation bytes'), format: 'pptx' };
   const first = await service.readResource({ ...input, limit: 2 });

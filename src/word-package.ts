@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
 import { relationshipOwner, resolvePart } from './opc-paths.js';
@@ -121,6 +122,12 @@ export class WordPackage {
   related(owner: string, kind: string): WordRelationship[] {
     const relations = this.relationships.get(owner);
     return relations ? [...relations.values()].filter(relation => OFFICE_RELATIONSHIPS.some(prefix => relation.type === prefix + kind)) : [];
+  }
+
+  async hashPart(name: string): Promise<string> {
+    const digest = createHash('sha256');
+    for await (const chunk of this.archive.read(name, this.limits.maxArtifactBytes)) digest.update(chunk);
+    return digest.digest('hex');
   }
 
   async bytes(name: string): Promise<Buffer> {

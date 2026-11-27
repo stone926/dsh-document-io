@@ -10,16 +10,15 @@ import { DocumentError } from '../dist/errors.js';
 import { hash } from '../dist/resource-registry.js';
 import { decodeWordGraphStore } from '../dist/word-graph-store.js';
 import { WordReader } from '../dist/word-reader.js';
-import { R, docx, mathStandIn, packageParts, zip } from './word-docx-fixture.js';
+import { R, docx, packageParts, zip } from './word-docx-fixture.js';
 
 
 const limits = { lineWidth: 2000, maxOutputBytes: 1024 * 1024, maxTableRowBytes: 64 * 1024, grid: {} };
 const reading = { alias: 'reader fixture.docx', format: 'docx', limits };
-const noPython = () => assert.fail('This request does not need the Python worker.');
 
-async function setup(t, { config = {}, python = noPython } = {}) {
+async function setup(t, { config = {} } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'word-reader-test-'));
-  const reader = new WordReader({ ...DEFAULTS, ...config }, () => typeof python === 'function' ? python() : python);
+  const reader = new WordReader({ ...DEFAULTS, ...config });
   t.after(async () => { await reader.dispose(); await rm(directory, { recursive: true, force: true }); });
   let jobs = 0;
   return {
@@ -42,25 +41,8 @@ const inlineMath = '<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>';
 const embeddedObject = '<x:r><x:object><o:OLEObject ProgID="Equation.3" Type="Embed"/></x:object></x:r>';
 const oleDocument = () => docx('<x:p>' + embeddedObject + '</x:p>');
 
-function waitForCancellation(entered, release = async () => {}) {
-  return { request(_op, _data, { signal }) {
-    entered();
-    return new Promise((_, reject) => signal.addEventListener('abort',
-      () => { release().then(() => reject(signal.reason), reject); }, { once: true }));
-  } };
-}
-
-function mathWorker(calls = []) {
-  const convert = mathStandIn();
-  return {
-    calls, requests: convert.requests,
-    async request(op, data) {
-      calls.push({ op, data });
-      assert.equal(op, 'word_math');
-      await convert(data.source);
-      return { artifacts: { results: 'math-results.json' } };
-    },
-  };
+async function threadStarted(reader) {
+  while (!reader.live) await new Promise(resolve => setImmediate(resolve));
 }
 
 const png = (width, height) => sharp({ create: { width, height, channels: 3, background: { r: 200, g: 20, b: 20 } } }).png().toBuffer();
@@ -127,29 +109,13 @@ test('ordinary OMML and EQ fields are read in the Word worker without a Python r
   assert.match(reading.lines.join('\n'), /\\frac\{1\}\{2\}/);
 });
 
-test('a mixed document sends only its embedded object to the Python worker', async t => {
-  const python = mathWorker(), { reader, request } = await setup(t, { python });
+test('native OMML and an unavailable embedded equation keep separate source evidence', async t => {
+  const { reader, request } = await setup(t);
   const job = await request(docx('<x:p>' + inlineMath + embeddedObject + '</x:p>'));
   const built = await reader.build(job);
-  assert.equal(python.calls.length, 1);
-  assert.equal(python.calls[0].data.format, 'docx');
-  assert.deepEqual(python.requests, [{ schema: 'word-embedded-jobs-v1', embedded: [{ progId: 'Equation.3', target: null }] }]);
   const graph = decodeWordGraphStore(await readFile(join(job.outputDir, built.graph.file)));
   assert.ok(graph.representations.some(rep => rep.kind === 'latex' && rep.role === 'reading' && rep.text === 'x'));
-});
-
-test('a failure of the mathematics backend fails the build with its code and leaves the reader usable', async t => {
-  let failure = new DocumentError('DOCUMENT_TIMEOUT', 'Mathematics timed out', { stage: 'parse', retryable: true });
-  const python = { async request() { if (failure) throw failure; return { artifacts: { results: 'other.json' } }; } };
-  const { reader, request } = await setup(t, { python });
-  const equation = oleDocument();
-  await assert.rejects(reader.build(await request(equation)), { code: 'DOCUMENT_TIMEOUT', message: 'Mathematics timed out', retryable: true });
-  failure = new Error('private failure text');
-  await assert.rejects(reader.build(await request(equation)), { code: 'DOCUMENT_OPERATION_FAILED', message: 'Word mathematics conversion failed.' });
-  failure = undefined;
-  await assert.rejects(reader.build(await request(equation)), { code: 'DOCUMENT_WORKER_PROTOCOL' });
-  const built = await reader.build(await request(docx('<x:p><x:r><x:t>plain</x:t></x:r></x:p>')));
-  assert.ok(built.reading);
+  assert.ok(graph.issues.some(issue => issue.code === 'EMBEDDED_MATH_DECODE_FAILED' && issue.details.code === 'MTEF_SOURCE_UNAVAILABLE'));
 });
 
 test('a package that is not a Word document fails with the code of its defect', async t => {
@@ -217,52 +183,33 @@ test('a cancelled request stops its thread and the next request is answered', as
   const before = new AbortController();
   before.abort();
   await assert.rejects(reader.build(await request(bytes), before.signal), { code: 'FS_ABORTED' });
-  let entered;
-  const started = new Promise(resolve => { entered = resolve; }), during = new AbortController();
-  let release;
-  const stopped = new Promise(resolve => { release = resolve; });
-  const blocked = await setup(t, { python: waitForCancellation(entered, () => stopped) });
-  const pending = blocked.reader.build(await blocked.request(oleDocument()), during.signal);
-  const rejection = assert.rejects(pending, { code: 'FS_ABORTED' });
-  await started;
+  const during = new AbortController();
+  const pending = assert.rejects(reader.build(await request(oleDocument()), during.signal), { code: 'FS_ABORTED' });
+  await threadStarted(reader);
   during.abort();
-  let finished = false;
-  void rejection.then(() => { finished = true; });
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(finished, false);
-  release();
-  await rejection;
-  assert.ok((await blocked.reader.build(await blocked.request(bytes))).reading);
+  await pending;
+  assert.equal(reader.live, undefined);
+  assert.ok((await reader.build(await request(bytes))).reading);
   const source = await stored('package.docx', bytes);
   assert.equal((await reader.parts(source, ['word/document.xml']))[0].length > 0, true);
 });
 
 test('a request that exceeds its deadline fails as retryable and does not block the next one', async t => {
-  let begin, stopped;
-  const started = new Promise(resolve => { begin = resolve; });
-  const aborted = new Promise(resolve => { stopped = resolve; });
-  const python = { request(_op, _data, { signal }) {
-    begin();
-    return new Promise((_, reject) => signal.addEventListener('abort', () => { stopped(); reject(signal.reason); }, { once: true }));
-  } };
-  const { reader, request } = await setup(t, { config: { parseTimeoutMs: 30000 }, python });
+  const { reader, request } = await setup(t, { config: { parseTimeoutMs: 30000 } });
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const timeout = assert.rejects(reader.build(await request(oleDocument())),
     { code: 'DOCUMENT_TIMEOUT', retryable: true });
-  await started;
+  await threadStarted(reader);
   t.mock.timers.tick(30000);
   await timeout;
-  await aborted;
   t.mock.timers.reset();
   assert.ok((await reader.build(await request(docx('<x:p><x:r><x:t>after the deadline</x:t></x:r></x:p>')))).reading);
 });
 
 test('disposing a reader rejects its running and later requests', async t => {
-  let entered;
-  const started = new Promise(resolve => { entered = resolve; });
-  const { reader, request } = await setup(t, { python: waitForCancellation(entered) });
+  const { reader, request } = await setup(t);
   const rejection = assert.rejects(reader.build(await request(oleDocument())), { code: 'FS_ABORTED' });
-  await started;
+  await threadStarted(reader);
   await reader.dispose();
   await rejection;
   await assert.rejects(reader.build(await request(docx('<x:p/>'))), { code: 'FS_ABORTED' });

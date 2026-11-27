@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MC, W_STRICT, W, R, R_STRICT, build, buildGraph, docx, issueCodes, mathStandIn, objectsOf, sourceXmlOf, textOf } from './word-docx-fixture.js';
+import { MC, W_STRICT, W, R, R_STRICT, build, buildGraph, docx, issueCodes, objectsOf, sourceXmlOf, textOf } from './word-docx-fixture.js';
 
 
 test('相同的段落和 run 格式共享不可变样式，编号计数属于各自出现位置', async () => {
@@ -16,13 +16,12 @@ test('相同的段落和 run 格式共享不可变样式，编号计数属于各
 });
 
 test('正文、隐藏和附属 story 的原生公式保留各自的阅读位置', async () => {
-  const math = label => `<m:oMath><m:r><m:t>${label}</m:t></m:r></m:oMath>`, converter = mathStandIn();
+  const math = label => `<m:oMath><m:r><m:t>${label}</m:t></m:r></m:oMath>`;
   const g = await build(`<x:p>${math('x')}<x:r><x:rPr><x:vanish/></x:rPr>${math('h')}</x:r></x:p>`, {
     extra: { 'word/header.xml': `<x:hdr xmlns:x="${W}" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><x:p>${math('d')}</x:p></x:hdr>` },
-    rels: [['h', R + 'header', 'header.xml', false]], convertMath: converter,
+    rels: [['h', R + 'header', 'header.xml', false]],
   });
   const eq = objectsOf(g, 'equation');
-  assert.equal(converter.requests.length, 0);
   assert.deepEqual(eq.map(o => g.representations.find(rep => rep.sourceId === o.sourceId && rep.role === 'reading').text), ['x', 'h', 'd']);
   assert.equal(eq[1].attributes.disposition, 'excluded'); assert.ok(eq[2].route.startsWith('headers/'));
   assert.ok(eq.every(o => o.representationIds.length));

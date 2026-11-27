@@ -30,7 +30,7 @@ export class XmlNode {
     readonly attrs: readonly string[],
     readonly declared: readonly string[],
     readonly scope: XmlScope,
-    readonly parent: XmlNode | undefined,
+    public parent: XmlNode | undefined,
     readonly index: number,
   ) {}
 }

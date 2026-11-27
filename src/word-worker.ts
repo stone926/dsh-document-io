@@ -32,23 +32,10 @@ export type WordTask =
   | { op: 'sourceXml'; package: WordStoredFile; targets: WordXmlTarget[] };
 
 export interface WireError { code: string; message: string; details: Record<string, unknown> }
-export type WordWorkerInput = { task: WordTask; config: WordWorkerConfig } | { math: { result: string } | { error: WireError } };
-export type WordWorkerOutput = { math: string } | { graphReady: WordBuiltGraph } | { result: unknown; reusable: boolean } | { error: WireError };
+export type WordWorkerInput = { task: WordTask; config: WordWorkerConfig };
+export type WordWorkerOutput = { graphReady: WordBuiltGraph } | { result: unknown; reusable: boolean } | { error: WireError };
 
 const port = parentPort!;
-let mathAnswer: ((answer: { result: string } | { error: WireError }) => void) | undefined;
-
-function convertMath(request: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    mathAnswer = answer => {
-      mathAnswer = undefined;
-      if ('result' in answer) resolve(answer.result);
-      else reject(new DocumentError(answer.error.code, answer.error.message, answer.error.details));
-    };
-    port.postMessage({ math: request } satisfies WordWorkerOutput);
-  });
-}
-
 async function fileBytes(file: string, maxBytes: number, subject: string): Promise<Buffer> {
   if ((await stat(file)).size > maxBytes) throw new DocumentError('DOCUMENT_TOO_LARGE', `${subject} exceeds its byte limit.`, { stage: 'parse' });
   return readFile(file);
@@ -80,7 +67,7 @@ async function build(request: WordBuildRequest, config: WordWorkerConfig): Promi
     ...(request.original.preparation && { preparation: request.original.preparation }),
   };
   const graph = await buildWordGraph(bytes, { origin: request.origin, limits, metafileRenderer: config.metafileRenderer,
-    workDirectory: request.outputDir, convertMath, ...(original && { original }) });
+    ...(original && { original }) });
   const result = writeWordBuild(graph, request, limits.maxArtifactBytes);
   if (request.evidence) {
     port.postMessage({ graphReady: result } satisfies WordWorkerOutput);
@@ -102,13 +89,14 @@ async function evidence({ graph: stored, sourceHash, route, reading, outputDir }
 }
 
 async function preview(request: WordPreviewRequest, config: WordWorkerConfig): Promise<Uint8Array> {
+  if (request.backend === 'windows-gdiplus') throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Windows metafile preview requires the host renderer.', { stage: 'render' });
   const source = request.image;
   const image = 'bytes' in source ? receivedBytes(source.bytes) : (await openPackage(source.package, config)).bytesSync(source.part);
-  if (!image || image.length !== request.bytes || createHash('sha256').update(image).digest('hex') !== request.sha256) {
+  if (!image) {
     throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'The saved image differs from the one its source graph records.', { stage: 'render' });
   }
-  return rasterWordPreview(image, { width: request.width, height: request.height,
-    maxImagePixels: config.limits.maxImagePixels, maxImageBytes: config.maxImageBytes });
+  return rasterWordPreview(image, { ...request, backend: request.backend ?? 'sharp',
+    maxImagePixels: config.limits.maxImagePixels, maxImageDimension: config.limits.maxImageDimension, maxImageBytes: config.maxImageBytes });
 }
 
 async function parts(stored: WordStoredFile, names: readonly string[], config: WordWorkerConfig): Promise<(Uint8Array | null)[]> {
@@ -134,14 +122,14 @@ async function sourceXml(stored: WordStoredFile, targets: readonly WordXmlTarget
 
 async function run(task: WordTask, config: WordWorkerConfig): Promise<{ result: unknown; transfer: ArrayBuffer[] }> {
   if (task.op === 'body') {
-    const { source, outputDir } = task.request;
+    const { source } = task.request;
     const bytes = await readArtifact(dirname(source.file), basename(source.file), config.limits.maxInputBytes);
     if (createHash('sha256').update(bytes).digest('hex') !== source.sha256) {
       throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'Stored Word package failed its content digest check.');
     }
     const pkg = await WordPackage.open(bytes, config.limits);
     return { result: await writeWordBody(pkg, task.request, { sourceSha256: source.sha256, limits: config.limits,
-      metafileRenderer: config.metafileRenderer, workDirectory: outputDir, convertMath }), transfer: [] };
+      metafileRenderer: config.metafileRenderer }), transfer: [] };
   }
   if (task.op === 'build') return { result: await build(task.request, config), transfer: [] };
   if (task.op === 'evidence') return { result: await evidence(task.request, config), transfer: [] };
@@ -157,10 +145,6 @@ async function run(task: WordTask, config: WordWorkerConfig): Promise<{ result: 
 }
 
 port.on('message', (input: WordWorkerInput) => {
-  if ('math' in input) {
-    mathAnswer?.(input.math);
-    return;
-  }
   run(input.task, input.config).then(({ result, transfer }) => {
     port.postMessage({ result, reusable: process.memoryUsage().heapUsed < 64 * 1024 ** 2 } satisfies WordWorkerOutput, transfer);
   }, (error: unknown) => {

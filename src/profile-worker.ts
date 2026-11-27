@@ -68,7 +68,7 @@ export class ProfileWordWorker implements WorkerClient {
   async request(op: WorkerOperation, data?: WorkerRequestData, options?: WorkerRequestOptions): Promise<WorkerResult> {
     aborted(options?.signal);
     aborted(this.lifetime.signal);
-    if (op !== 'word_math' && op !== 'word_image') {
+    if (op !== 'word_binary' && op !== 'word_legacy' && op !== 'word_prepare_doc') {
       throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Unexpected Python operation in the native document service.');
     }
     const budget = options?.timeoutMs ?? WORKER_REQUEST_TIMEOUT_MS;

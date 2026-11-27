@@ -1,3 +1,4 @@
+import { compoundFile, rootWith } from './cfb-fixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
@@ -65,4 +66,12 @@ test('PDF recognition uses the authorized stream prefix even when it spans multi
   } }, 'docx');
   assert.equal(await service.detectSnapshotFormat(staged, 'docx', undefined, () =>
     assert.fail('PDF format detection reread the complete staged file')), 'pdf');
+});
+
+test('CFB identification reads its staged directory without loading the source as one buffer', async t => {
+  const { service, source } = await setup(t);
+  const bytes = compoundFile(rootWith({ name: 'Workbook' }));
+  const staged = await service.snapshot({ ...source, stat: async () => ({ kind: 'file', version: source.version, size: bytes.length }),
+    open: async function* () { yield bytes.subarray(0, 3); yield bytes.subarray(3); } }, 'doc');
+  assert.equal(await service.detectSnapshotFormat(staged, 'doc', undefined, () => assert.fail('CFB input was read twice')), 'xls');
 });

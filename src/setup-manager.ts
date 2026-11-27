@@ -31,11 +31,9 @@ async function fileIdentity(path: string): Promise<string> {
 const fileIdentities = (paths: readonly string[]) => Promise.all(paths.map(fileIdentity));
 const sameIdentities = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
 interface VerifiedBinding { binding: BoundEnvironment; paths: string[]; identities: string[] }
-const capabilityNames: SetupCapability[] = ['word', 'workbook', 'structured'];
-const capabilities = (reason: string): Record<SetupCapability, CapabilityStatus> => Object.fromEntries(capabilityNames.map(name => [name, { ready: false, reason }])) as Record<SetupCapability, CapabilityStatus>;
+const capabilities = (reason: string): Record<SetupCapability, CapabilityStatus> => ({ word: { ready: false, reason } });
 function capabilityFailure(status: Verification['capabilities']): string | undefined {
-  const failed = capabilityNames.filter(name => status[name]?.ready !== true);
-  if (failed.length) return `Python capability verification failed for ${failed.join(', ')}.`;
+  if (status.word?.ready !== true) return 'Python capability verification failed for binary Word documents.';
 }
 const now = () => new Date().toISOString();
 const uuid = (value: string) => /^[a-f0-9-]{36}$/.test(value);
@@ -96,7 +94,7 @@ export class SetupManager {
     if (!config.includes('include-system-site-packages=false')) throw new SetupError('SETUP_ISOLATION_INVALID', 'The private environment no longer has isolated site packages.');
     const health = await this.storage.read<HealthRecord>(`setup-state/health/${generation}.json`);
     if (health && health.manifestHash === setupHash(await readFile(await this.storage.path(`environments/${generation}/manifest.json`)))) {
-      if (capabilityNames.some(name => !isRecord(health.capabilities?.[name]) || typeof health.capabilities[name].ready !== 'boolean')) throw new SetupError('SETUP_BINDING_INVALID', 'Capability verification state is invalid.');
+      if (!isRecord(health.capabilities?.word) || typeof health.capabilities.word.ready !== 'boolean') throw new SetupError('SETUP_BINDING_INVALID', 'Capability verification state is invalid.');
       return { ...manifest, capabilities: health.capabilities };
     }
     return manifest;
@@ -214,7 +212,7 @@ export class SetupManager {
     if (!python) actions.push({ kind: 'download-python', description: 'Download the pinned Python runtime into docio storage without shell, PATH, or registry changes.' });
     actions.push({ kind: 'create-environment', description: 'Create a versioned private venv; existing interpreters and environments remain read-only.' },
       { kind: 'install-dependencies', description: 'Install the locked production Python wheels from the URLs in uv.lock.' },
-      { kind: 'verify', description: 'Verify isolation, Word, binary XLS, and presentation reading before binding this profile.' });
+      { kind: 'verify', description: 'Verify the isolated dependencies and original DOC text extraction before binding this profile.' });
     const plan: SetupPlan = { id: randomUUID(), profile: this.profile!, createdAt: now(), expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(), selection: structuredClone(selection), python, uv, actions,
       writes: [this.storage.root], sources: { pythonPackages: 'The pinned package URLs in worker/uv.lock (PyPI).', tools: 'Pinned official Astral uv and Python build-standalone releases.' }, downloadBytes: null,
       lockHash: inputs.lockHash, projectHash: inputs.projectHash, policyHash: inputs.policyHash };
@@ -319,7 +317,7 @@ export class SetupManager {
     if (this.backend.verify) return this.backend.verify(manifest.pythonExecutable, venv, project, signal);
     const temporaryName = `tmp/verify-${randomUUID()}`;
     const temporary = await this.storage.directory(temporaryName);
-    const source = join(temporary, 'presentation.pptx');
+    const source = join(temporary, 'binary-word.doc');
     let worker: WorkerSupervisor | undefined;
     try {
       const result = await this.backend.run(manifest.pythonExecutable, ['-I', '-B', packagePath('worker', 'verify-environment.py'), venv, project, source], {
@@ -327,18 +325,26 @@ export class SetupManager {
       });
       if (result.exitCode !== 0) throw new SetupError('SETUP_VERIFICATION_FAILED', 'The private environment failed dependency or isolation verification. Retry preparation with a supported base interpreter.');
       const data: unknown = JSON.parse(result.stdout);
-      if (!isRecord(data) || !isRecord(data.capabilities) || !Array.isArray(data.distributions) || capabilityNames.some(name => !isRecord(data.capabilities) || !isRecord(data.capabilities[name]) || typeof data.capabilities[name].ready !== 'boolean')) throw new SetupError('SETUP_VERIFICATION_FAILED', 'The environment verifier returned invalid evidence.');
+      if (!isRecord(data) || !isRecord(data.capabilities) || !Array.isArray(data.distributions) ||
+          !isRecord(data.capabilities.word) || typeof data.capabilities.word.ready !== 'boolean') {
+        throw new SetupError('SETUP_VERIFICATION_FAILED', 'The environment verifier returned invalid evidence.');
+      }
       const verified = data as unknown as Verification;
-      if (verified.capabilities.structured.ready) {
+      if (verified.capabilities.word.ready) {
         worker = new WorkerSupervisor({ root: temporary, pythonPath: manifest.pythonExecutable });
         try {
           const outputDir = join(temporary, 'output');
-          const parsed = await worker.request('parse', { source, outputDir, format: 'pptx' }, { signal, timeoutMs: 90_000 });
-          const reading = await readFile(join(outputDir, 'view.txt'), 'utf8');
-          if (parsed.pageCount !== 1 || !reading.split(/\r?\n/).includes('# docio isolated presentation')) throw new Error('Missing synthetic presentation title');
+          const parsed = await worker.request('word_binary', { source, outputDir, format: 'doc' }, { signal, timeoutMs: 90_000 });
+          const graph: unknown = JSON.parse(await readFile(join(outputDir, 'word-graph.json'), 'utf8'));
+          const sourceSha256 = setupHash(await readFile(source));
+          if (parsed.format !== 'doc' || !isRecord(graph) || !isRecord(graph.source) ||
+              graph.source.originalSha256 !== sourceSha256 || !Array.isArray(graph.representations) ||
+              !graph.representations.some(value => isRecord(value) && value.text === 'docio isolated binary Word')) {
+            throw new Error('Synthetic DOC text or source binding is missing.');
+          }
         } catch {
           checkSignal(signal);
-          verified.capabilities.structured = { ready: false, reason: 'Native presentation parsing could not be verified.' };
+          verified.capabilities.word = { ready: false, reason: 'Original DOC text extraction could not be verified.' };
         }
       }
       return verified;

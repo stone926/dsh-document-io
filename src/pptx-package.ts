@@ -1,0 +1,142 @@
+import { open } from 'node:fs/promises';
+import { DocumentError } from './errors.js';
+import { P, isNamespace, xmlInteger } from './pptx-xml.js';
+import type { DocumentConfig } from './service-types.js';
+import { readXml, XmlBudget } from './word-xml.js';
+import type { XmlNode } from './word-xml.js';
+import { WorkbookBudget } from './xlsx-budget.js';
+import { identifyOfficePackage, readOfficeXml, readRelationships, relationshipId, relationshipKind } from './xlsx-opc.js';
+import type { XlsxRelationship } from './xlsx-opc.js';
+import { attr } from './xlsx-xml.js';
+import { XlsxZip } from './xlsx-zip.js';
+
+const RELATIONSHIP_NAMESPACES = new Set([
+  'http://schemas.microsoft.com/office/2018/10/relationships',
+  'http://schemas.microsoft.com/office/2014/relationships',
+]);
+const MAX_SLIDE_DIRECTORY_OBJECTS = 100_000;
+export const PPTX_MAPPING_VERSION = 'pptx-source-order-1';
+
+const parseDiagnostic = { stage: 'parse', backend: 'native-pptx' };
+export const pptxFailures = {
+  corrupt(message: string): never {
+    throw new DocumentError('DOCUMENT_CORRUPT', message, parseDiagnostic);
+  },
+  tooLarge(message: string): never {
+    throw new DocumentError('DOCUMENT_TOO_LARGE', message, parseDiagnostic);
+  },
+  encrypted(message: string): never {
+    throw new DocumentError('DOCUMENT_ENCRYPTED', message, parseDiagnostic);
+  },
+};
+
+export function slideMappingUnavailable() {
+  return new DocumentError('DOCUMENT_PAGE_MAPPING_UNAVAILABLE', 'The source presentation does not identify an unambiguous ordered slide list.',
+    { stage: 'inspect', reason: 'page-mapping-unavailable' });
+}
+
+export function hiddenSlide(ns: string, local: string, show: string | undefined): boolean {
+  if (!isNamespace(ns, P) || local !== 'sld') throw slideMappingUnavailable();
+  if (show === '0' || show === 'false') return true;
+  if (show === undefined || show === '1' || show === 'true') return false;
+  throw slideMappingUnavailable();
+}
+
+export interface SlideDirectory {
+  slides: string[];
+  liveSlideCount: number;
+  firstSlideNumber: number;
+  size?: { width: number; height: number };
+  relations: Map<string, XlsxRelationship>;
+}
+
+export async function readSlideDirectory(archive: XlsxZip, main: string, budget: WorkbookBudget,
+  limit: number, signal?: AbortSignal): Promise<SlideDirectory> {
+  const relations = await readRelationships(archive, main, budget, signal);
+  const slides: string[] = [], seen = new Set<string>(), identifiers = new Set<string>();
+  const path: string[] = [];
+  let listFound = false, firstSlideNumber = 1, size: SlideDirectory['size'];
+  await readOfficeXml(archive, main, budget, {
+    open(tag) {
+      path.push(isNamespace(tag.uri, P) ? tag.local : '');
+      if (path[0] !== 'presentation') throw slideMappingUnavailable();
+      if (path.length === 1) firstSlideNumber = xmlInteger(attr(tag, 'firstSlideNum')) ?? 1;
+      if (path.length === 2 && path[1] === 'sldSz') {
+        const width = xmlInteger(attr(tag, 'cx')), height = xmlInteger(attr(tag, 'cy'));
+        if (width && height && width > 0 && height > 0) size = { width, height };
+      }
+      if (path.length === 2 && path[1] === 'sldIdLst') {
+        if (listFound) throw slideMappingUnavailable();
+        listFound = true;
+      } else if (path.length === 3 && path[1] === 'sldIdLst' && path[2] === 'sldId') {
+        const ref = relations.get(relationshipId(tag) ?? '');
+        const part = ref?.part && archive.physicalName(ref.part), id = attr(tag, 'id');
+        if (!ref || relationshipKind(ref) !== 'slide' || !part || seen.has(part) || id !== undefined && identifiers.has(id)) {
+          throw slideMappingUnavailable();
+        }
+        seen.add(part);
+        if (id !== undefined) identifiers.add(id);
+        if (slides.length < limit) slides.push(part);
+      }
+    },
+    close() { path.pop(); },
+  }, signal);
+  return { slides, liveSlideCount: seen.size, firstSlideNumber, size, relations };
+}
+
+export function pptxRelationshipKind(relation: XlsxRelationship): string | undefined {
+  const separator = relation.type.lastIndexOf('/');
+  return relationshipKind(relation) ?? (RELATIONSHIP_NAMESPACES.has(relation.type.slice(0, separator))
+    ? relation.type.slice(separator + 1) : undefined);
+}
+
+export class PptxPackage {
+  private constructor(readonly archive: XlsxZip, readonly directory: SlideDirectory, private readonly budget: WorkbookBudget,
+    private readonly signal?: AbortSignal) {}
+
+  static async open(source: string, config: DocumentConfig, signal?: AbortSignal): Promise<PptxPackage> {
+    const file = await open(source, 'r');
+    let bytes: Buffer;
+    try {
+      const info = await file.stat();
+      if (info.size > config.maxInputBytes) pptxFailures.tooLarge('Presentation exceeds its input byte budget.');
+      bytes = await file.readFile({ signal });
+    } finally { await file.close(); }
+    const archive = await XlsxZip.open(bytes, config, signal, false, pptxFailures);
+    const budget = new WorkbookBudget({ ...config, maxWorkbookObjects: MAX_SLIDE_DIRECTORY_OBJECTS }, signal);
+    const pkg = await identifyOfficePackage(archive, budget, signal);
+    if (pkg?.format !== 'pptx') {
+      throw new DocumentError('DOCUMENT_TYPE_MISMATCH', 'The Office package has a different main document type.', parseDiagnostic);
+    }
+    const directory = await readSlideDirectory(archive, pkg.part, budget, config.maxDocumentPages, signal);
+    if (!directory.slides.length) throw slideMappingUnavailable();
+    return new PptxPackage(archive, directory, budget, signal);
+  }
+
+  check(): void { this.budget.check(); }
+
+  relations(part: string) { return readRelationships(this.archive, part, this.budget, this.signal); }
+
+  target(relation: XlsxRelationship | undefined): string | undefined {
+    if (!relation?.part || relation.external) return;
+    return this.archive.physicalName(relation.part);
+  }
+
+  async xml(part: string, rootName?: string): Promise<XmlNode> {
+    const budget = new XmlBudget(pptxFailures, this.budget.remaining('xmlNodes'), this.budget.maxDepth, this.budget.maxTextChars);
+    let root: XmlNode | undefined;
+    try {
+      await readXml(this.archive.read(part, this.budget.remaining('xmlBytes')), budget, {
+        open(node) {
+          if (!rootName || !node.parent && node.local === rootName && isNamespace(node.ns, P)) return 'keep';
+          return pptxFailures.corrupt('A presentation part has an invalid root element.');
+        },
+        element(node) { root = node; },
+      }, count => {
+        this.check();
+        this.budget.add('xmlBytes', count);
+      });
+    } finally { this.budget.add('xmlNodes', Math.min(budget.nodes, budget.maxNodes)); }
+    return root ?? pptxFailures.corrupt('A presentation part is missing its root element.');
+  }
+}

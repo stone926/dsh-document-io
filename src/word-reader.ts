@@ -6,16 +6,15 @@ import { Worker } from 'node:worker_threads';
 import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError, aborted, abortError } from './errors.js';
 import { NodeDocumentJobs } from './node-document-jobs.js';
+import { staticImageIdentity } from './office-static-image.js';
 import { packagePath } from './package-root.js';
 import type { DocumentConfig } from './service-types.js';
 import { ownBytes, receivedBytes } from './thread-bytes.js';
 import { isPngOf } from './word-preview.js';
 import type { WordBodyRequest, WordBodyResult, WordBuildRequest, WordBuildResult, WordBuiltFile, WordBuiltGraph, WordEvidenceRequest, WordEvidenceResult, WordStoredFile, WordPreviewRequest, WordReaderClient, WordXmlTarget } from './word-reader-types.js';
-import type { WireError, WordTask, WordWorkerConfig, WordWorkerInput, WordWorkerOutput } from './word-worker.js';
-import type { WorkerClient } from './worker-types.js';
+import type { WordTask, WordWorkerConfig, WordWorkerInput, WordWorkerOutput } from './word-worker.js';
 
 const workerUrl = new URL('./word-worker.js', import.meta.url);
-const MATH_RESULTS = 'math-results.json';
 const PYTHON_MODULES = ['omml_latex.py', 'latex_readability.py', 'symbol_maps.py', 'symbol_maps.json'];
 
 async function implementationDigest(): Promise<string> {
@@ -24,7 +23,7 @@ async function implementationDigest(): Promise<string> {
     for (const name of names.sort()) hash.update(`${name}\0`).update(await readFile(join(directory, name)));
   };
   const modules = fileURLToPath(new URL('./', workerUrl));
-  await add(modules, (await readdir(modules)).filter(name => /^(word-.*|office-math-.*|xlsx-zip|zip-inflate|xml-feed|opc-paths|symbol-maps|value-interner)\.js$/.test(name)));
+  await add(modules, (await readdir(modules)).filter(name => /^(word-.*|office-math-.*|cfb-.*|office-image-.*|office-static-.*|office-bitmap|office-gdiplus|office-metafile|png-animation|xlsx-zip|zip-inflate|xml-feed|opc-paths|symbol-maps|value-interner)\.js$/.test(name)));
   const python = packagePath('worker', 'dsh_document_worker');
   await add(python, (await readdir(python)).filter(name => /^word_.*\.py$/.test(name) || PYTHON_MODULES.includes(name)));
   await add(packagePath('worker'), ['uv.lock']);
@@ -46,14 +45,8 @@ export function wordWorkerConfig(config: DocumentConfig): WordWorkerConfig {
       maxWordObjects: config.maxWordObjects ?? DEFAULT_CONFIG.maxWordObjects,
     },
     maxImageBytes: config.maxImageBytes,
-    metafileRenderer: process.platform === 'win32',
+    metafileRenderer: !!staticImageIdentity.windowsMetafile,
   };
-}
-
-function wireError(error: unknown): WireError {
-  const failure = error instanceof DocumentError ? error
-    : new DocumentError('DOCUMENT_OPERATION_FAILED', 'Word mathematics conversion failed.', { stage: 'parse' });
-  return { code: failure.code, message: failure.message, details: { ...failure.details, stage: failure.stage, retryable: failure.retryable } };
 }
 
 function protocol(): never {
@@ -89,7 +82,7 @@ export class WordReader implements WordReaderClient {
   private readonly jobs: NodeDocumentJobs;
   private readonly settings: WordWorkerConfig;
 
-  constructor(private readonly config: DocumentConfig, private readonly python: () => WorkerClient) {
+  constructor(private readonly config: DocumentConfig) {
     this.jobs = new NodeDocumentJobs(config.maxQueuedJobs);
     this.settings = wordWorkerConfig(config);
   }
@@ -98,7 +91,7 @@ export class WordReader implements WordReaderClient {
     aborted(signal);
     const implementation = await (this.implementation ??= implementationDigest().catch(error => { this.implementation = undefined; throw error; }));
     aborted(signal);
-    return createHash('sha256').update(JSON.stringify({ implementation, unicode: process.versions.unicode, settings: this.settings })).digest('hex');
+    return createHash('sha256').update(JSON.stringify({ implementation, unicode: process.versions.unicode, settings: this.settings, staticImageIdentity })).digest('hex');
   }
 
   async build(request: WordBuildRequest, signal?: AbortSignal): Promise<WordBuildResult> {
@@ -155,14 +148,6 @@ export class WordReader implements WordReaderClient {
     return found.map(xml => typeof xml === 'string' ? xml : undefined);
   }
 
-  private async convertMath(request: string, signal: AbortSignal): Promise<string> {
-    const directory = dirname(request);
-    const result = await this.python().request('word_math', { source: request, outputDir: directory, format: 'docx', config: this.config },
-      { signal, timeoutMs: this.config.parseTimeoutMs });
-    if (result.artifacts?.results !== MATH_RESULTS) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Word mathematics backend returned an unexpected artifact.');
-    return join(directory, MATH_RESULTS);
-  }
-
   private run(task: WordTask, caller: AbortSignal | undefined, transfer: ArrayBuffer[] = [],
     graphReady?: (graph: WordBuiltGraph) => void): Promise<unknown> {
     const signal = caller ? AbortSignal.any([caller, this.controller.signal]) : this.controller.signal;
@@ -181,9 +166,6 @@ export class WordReader implements WordReaderClient {
         worker.once('exit', () => { if (this.live === worker) this.live = undefined; });
       }
       worker.ref();
-      const mathLifetime = new AbortController();
-      const mathSignal = AbortSignal.any([signal, mathLifetime.signal]);
-      let embeddedRequest: Promise<DocumentError | void> | undefined;
       let reusable = false;
       try {
         return await new Promise<unknown>((resolve, reject) => {
@@ -201,12 +183,7 @@ export class WordReader implements WordReaderClient {
           const exited = () => finish(new DocumentError('DOCUMENT_OPERATION_FAILED', 'Word reader exited before returning its result.', { stage: task.op }));
           let reportedGraph = false;
           const message = (reply: WordWorkerOutput) => {
-            if ('math' in reply) {
-              embeddedRequest = this.convertMath(reply.math, mathSignal).then(result => post({ math: { result } }), error => {
-                if (!settled) post({ math: { error: wireError(error) } });
-                if (error instanceof DocumentError && error.code === 'DOCUMENT_PROCESS_CLEANUP_FAILED') return error;
-              });
-            } else if ('graphReady' in reply) {
+            if ('graphReady' in reply) {
               try {
                 if (!graphReady || reportedGraph) protocol();
                 graphReady(reply.graphReady);
@@ -235,14 +212,11 @@ export class WordReader implements WordReaderClient {
           else post({ task, config: this.settings }, transfer);
         });
       } finally {
-        mathLifetime.abort();
         if (reusable && !signal.aborted && this.live === worker) {
           this.idle = setTimeout(() => { void this.retire(worker); }, 2000);
           this.idle.unref();
           worker.unref();
         } else await this.retire(worker);
-        const cleanupFailure = await embeddedRequest;
-        if (cleanupFailure) throw cleanupFailure;
       }
     }, signal);
   }

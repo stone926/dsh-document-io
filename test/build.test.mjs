@@ -32,7 +32,7 @@ async function copyPythonFiles(source, target) {
     const from = join(source, entry.name);
     const to = join(target, entry.name);
     if (entry.isDirectory()) await copyPythonFiles(from, to);
-    else if (entry.isFile() && entry.name.endsWith('.py')) await copyFile(from, to);
+    else if (entry.isFile() && /\.(?:py|json)$/.test(entry.name)) await copyFile(from, to);
     else if (!entry.isFile()) throw new Error(`Unexpected type dependency entry: ${from}`);
   }
 }
@@ -106,7 +106,8 @@ test('production build is independent of dist, emits a closed package, and prote
     const dist = join(packageRoot, 'dist');
     const shippedFiles = await treeHashes(packageRoot);
     const jsFiles = [...shippedFiles.keys()].filter(name => name.endsWith('.js'));
-    assert.deepEqual(jsFiles.sort(), ['dist/cli.js', 'dist/client.js', 'dist/ebook-worker.js', 'dist/index.js', 'dist/pdf-worker.js', 'dist/setup-remote.js', 'dist/word-worker.js', 'dist/xlsx-worker.js']);
+    const entryNames = ['cli', 'client', 'ebook-worker', 'index', 'office-worker', 'pdf-worker', 'setup-remote', 'word-worker', 'xlsx-worker'];
+    assert.deepEqual(jsFiles.sort(), entryNames.map(name => `dist/${name}.js`));
     assert.ok(shippedFiles.has('dist/index.d.ts'));
     assert.ok(shippedFiles.has('dist/cli.d.ts'));
     assert.ok(shippedFiles.has('dist/setup-remote.d.ts'));
@@ -117,6 +118,9 @@ test('production build is independent of dist, emits a closed package, and prote
     assert.equal(shippedManifest.exports['./client'], './dist/client.js');
     assert.ok([...shippedFiles.keys()].some(name => name.startsWith('dist/contracts/') && name.endsWith('.json')));
     assert.ok([...shippedFiles.keys()].some(name => name.startsWith('worker/dsh_document_worker/') && name.endsWith('.py')));
+    assert.ok(shippedFiles.has('worker/dsh_document_worker/worker_input.py'));
+    assert.ok(shippedFiles.has('worker/dsh_document_worker/word_binary.py'));
+    assert.ok(![...shippedFiles.keys()].some(name => /^worker\/dsh_document_worker\/(?:backend|validation|legacy_.*|pptx_.*|word_jobs)\.py$/.test(name)));
     assert.ok(shippedFiles.has('scripts/setup.py'));
     assert.ok(shippedFiles.has('dist/xlsx-worker.js'));
     assert.ok(![...shippedFiles.keys()].some(name => /(^|\/)(node_modules|maps|devDependencies)(\/|$)/i.test(name)));
@@ -129,16 +133,15 @@ test('production build is independent of dist, emits a closed package, and prote
     assert.deepEqual(Object.keys(metafile.inputs).sort(), Object.keys(metafile.inputs).filter(name => name.startsWith('src/')).sort());
     assert.ok(Object.keys(metafile.inputs).length > 0);
     for (const [name, info] of Object.entries(metafile.outputs)) {
-      if (name.endsWith('.js')) assert.ok(['package/dist/index.js', 'package/dist/cli.js', 'package/dist/client.js', 'package/dist/ebook-worker.js', 'package/dist/pdf-worker.js', 'package/dist/setup-remote.js', 'package/dist/word-worker.js', 'package/dist/xlsx-worker.js'].includes(name), name);
+      if (name.endsWith('.js')) assert.ok(jsFiles.includes(name.replace(/^package\//, '')), name);
       for (const imported of info.imports) {
         assert.equal(imported.external, true, `${name}: ${imported.path}`);
         assert.doesNotMatch(imported.path, /^@deepseek-ai\/libreoffice-kit(?:$|[-/])/);
       }
     }
     const packageBundleNames = Object.keys(manifest.bundles).filter(name => name.endsWith('.js')).sort();
-    assert.deepEqual(packageBundleNames, ['package/dist/cli.js', 'package/dist/client.js', 'package/dist/ebook-worker.js', 'package/dist/index.js', 'package/dist/pdf-worker.js', 'package/dist/setup-remote.js', 'package/dist/word-worker.js', 'package/dist/xlsx-worker.js']);
-    const actualMapFiles = ['maps/index.js.map', 'maps/cli.js.map', 'maps/client.js.map', 'maps/setup-remote.js.map', 'maps/ebook-worker.js.map', 'maps/xlsx-worker.js.map', 'maps/word-worker.js.map', 'maps/pdf-worker.js.map'];
-    assert.deepEqual(manifest.sourceMaps.map(item => item.path).sort(), actualMapFiles.sort());
+    assert.deepEqual(packageBundleNames, jsFiles.map(name => `package/${name}`));
+    assert.deepEqual(manifest.sourceMaps.map(item => item.path).sort(), entryNames.map(name => `maps/${name}.js.map`));
     for (const entry of manifest.sourceMaps) {
       const bytes = await readFile(join(production, entry.path));
       assert.equal(sha256(bytes), entry.sha256, `${entry.path} hash`);

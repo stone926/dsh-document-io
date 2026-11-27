@@ -168,25 +168,30 @@ test('a Python environment generation change leaves native PDF text reads on the
   };
   const structural = { async request() { throw new Error('Unexpected structural worker request'); }, async dispose() {}, cleanupFailure: null };
   let generation = 'generation-one';
-  const setup = { resolveBinding: async () => ({ generation, pythonExecutable: 'unused-python', capabilities: { word: { ready: true } } }) };
+  let bindingChecks = 0;
+  const setup = { resolveBinding: async () => {
+    bindingChecks++;
+    return { generation, pythonExecutable: 'unused-python', capabilities: { word: { ready: true } } };
+  } };
   const services = new WorkspaceServices({}, { worker: structural, pdfTextWorker: native }, setup);
   t.after(async () => { await services.close(); await rm(workspace, { recursive: true, force: true }); });
-  const bound = () => [...services.services.keys()].filter(key => key.includes('\0')).map(key => key.split('\0')[1]);
   const read = extra => services.readResource({ workspace, source: source(), format: 'pdf', ...extra });
 
   const inFlight = read();
   for (let round = 0; round < 1000 && !held; round++) await pause(10);
   assert.ok(held);
-  assert.deepEqual(bound(), []);
+  const service = services.forWorkspace(workspace);
+  assert.equal(bindingChecks, 0);
   generation = 'generation-two';
   const nextPage = read({ page: 3 });
   release();
   assert.equal((await inFlight).lines[0].text, '[page 1]');
   assert.deepEqual((await nextPage).lines.map(line => line.text), ['[page 3]', 'three']);
-  assert.equal(services.retiring.size, 0);
+  assert.equal(services.services.size, 1);
+  assert.equal(services.forWorkspace(workspace), service);
   assert.equal(native.disposed, 0);
   assert.deepEqual((await read({ page: 1 })).lines.map(line => line.text), ['[page 1]', 'one']);
-  assert.deepEqual(bound(), []);
+  assert.equal(bindingChecks, 0);
 });
 
 test('direct text/Markdown/HTML/JSON export shares the native representation without a structural serialization worker', async t => {

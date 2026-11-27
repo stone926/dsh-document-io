@@ -23,7 +23,7 @@ test('each Python Word request checks the binding and retires the previous gener
   } }, executable => ({
     async request(op) {
       operations.push([op, executable]);
-      if (op === 'word_math' && executable === binding('one').pythonExecutable) {
+      if (op === 'word_legacy' && executable === binding('one').pythonExecutable) {
         firstStarted.resolve();
         return firstResponse.promise;
       }
@@ -38,11 +38,11 @@ test('each Python Word request checks the binding and retires the previous gener
 
   await assert.rejects(worker.request('health'), { code: 'DOCUMENT_WORKER_PROTOCOL' });
   assert.equal(checks, 0);
-  const first = worker.request('word_math');
+  const first = worker.request('word_legacy');
   await firstStarted.promise;
-  assert.deepEqual(await worker.request('word_image'), { executable: binding('one').pythonExecutable });
+  assert.deepEqual(await worker.request('word_binary'), { executable: binding('one').pythonExecutable });
   current = binding('two');
-  assert.deepEqual(await worker.request('word_image'), { executable: current.pythonExecutable });
+  assert.deepEqual(await worker.request('word_binary'), { executable: current.pythonExecutable });
   assert.deepEqual(stopped, []);
   firstResponse.resolve({ formulas: 1 });
   assert.deepEqual(await first, { formulas: 1 });
@@ -50,21 +50,21 @@ test('each Python Word request checks the binding and retires the previous gener
   assert.deepEqual(stopped, [binding('one').pythonExecutable]);
 
   current = binding('two', false);
-  await assert.rejects(worker.request('word_math'), setupError('capability-not-ready'));
+  await assert.rejects(worker.request('word_legacy'), setupError('capability-not-ready'));
   assert.deepEqual(stopped, [binding('one').pythonExecutable, binding('two').pythonExecutable]);
   current = new SetupError('SETUP_REQUIRED', 'An unbound profile');
-  await assert.rejects(worker.request('word_image'), setupError('setup-required'));
+  await assert.rejects(worker.request('word_binary'), setupError('setup-required'));
   current = { ...binding('two'), pythonExecutable: 'python' };
-  await assert.rejects(worker.request('word_image'), setupError('setup-binding-invalid'));
+  await assert.rejects(worker.request('word_binary'), setupError('setup-binding-invalid'));
   current = binding('two');
-  assert.deepEqual(await worker.request('word_math'), { executable: current.pythonExecutable });
+  assert.deepEqual(await worker.request('word_legacy'), { executable: current.pythonExecutable });
   await worker.dispose();
   assert.deepEqual(stopped, [binding('one').pythonExecutable, binding('two').pythonExecutable, binding('two').pythonExecutable]);
-  await assert.rejects(worker.request('word_image'), { code: 'FS_ABORTED' });
+  await assert.rejects(worker.request('word_binary'), { code: 'FS_ABORTED' });
   assert.equal(checks, 7);
   assert.deepEqual(operations, [
-    ['word_math', binding('one').pythonExecutable], ['word_image', binding('one').pythonExecutable],
-    ['word_image', binding('two').pythonExecutable], ['word_math', binding('two').pythonExecutable],
+    ['word_legacy', binding('one').pythonExecutable], ['word_binary', binding('one').pythonExecutable],
+    ['word_binary', binding('two').pythonExecutable], ['word_legacy', binding('two').pythonExecutable],
   ]);
 });
 
@@ -78,11 +78,11 @@ test('cancellation and shutdown discard pending binding checks before launching 
   } }, () => { launches++; throw new Error('Unexpected worker launch'); }, 8);
   t.after(() => worker.dispose());
   const caller = new AbortController();
-  const first = assert.rejects(worker.request('word_math', {}, { signal: caller.signal }), { code: 'FS_ABORTED' });
+  const first = assert.rejects(worker.request('word_legacy', {}, { signal: caller.signal }), { code: 'FS_ABORTED' });
   await checks[0].started.promise;
   caller.abort();
   await first;
-  const second = assert.rejects(worker.request('word_image'), { code: 'FS_ABORTED' });
+  const second = assert.rejects(worker.request('word_binary'), { code: 'FS_ABORTED' });
   await checks[1].started.promise;
   await worker.dispose();
   await second;
@@ -96,7 +96,7 @@ test('a deadline during binding resolution rejects without launching a Word work
   const worker = new ProfileWordWorker({ async resolveBinding() { checks++; return check.promise; } },
     () => { launches++; throw new Error('Unexpected worker launch'); }, 8);
   t.after(() => { check.resolve(binding('late')); return worker.dispose(); });
-  await assert.rejects(worker.request('word_image', {}, { timeoutMs: 60 }), { code: 'DOCUMENT_TIMEOUT', retryable: true });
+  await assert.rejects(worker.request('word_binary', {}, { timeoutMs: 60 }), { code: 'DOCUMENT_TIMEOUT', retryable: true });
   assert.equal(checks, 1);
   check.resolve(binding('late'));
   await worker.dispose();
@@ -121,15 +121,15 @@ test('queued Word requests time out before checking setup and active workers rec
   }), 8);
   t.after(() => { release.resolve(); return worker.dispose(); });
   const budget = 10_000;
-  const first = worker.request('word_math', {}, { timeoutMs: budget });
+  const first = worker.request('word_legacy', {}, { timeoutMs: budget });
   await checking.promise;
-  await assert.rejects(worker.request('word_image', {}, { timeoutMs: 40 }), { code: 'DOCUMENT_TIMEOUT', retryable: true });
+  await assert.rejects(worker.request('word_binary', {}, { timeoutMs: 40 }), { code: 'DOCUMENT_TIMEOUT', retryable: true });
   assert.equal(checks, 1);
   assert.deepEqual(operations, []);
   release.resolve();
   const result = await first;
   assert.ok(result.timeoutMs > 0 && result.timeoutMs <= budget - 30, `Remaining budget: ${result.timeoutMs}`);
-  assert.deepEqual(operations, ['word_math']);
+  assert.deepEqual(operations, ['word_legacy']);
 });
 
 test('a process cleanup failure takes precedence over the deadline or caller cancellation', async t => {
@@ -148,7 +148,7 @@ test('a process cleanup failure takes precedence over the deadline or caller can
       async dispose() {},
     }), 8);
     t.after(() => worker.dispose());
-    const response = assert.rejects(worker.request('word_image', {}, { timeoutMs, signal: caller.signal }), error => error === failure);
+    const response = assert.rejects(worker.request('word_binary', {}, { timeoutMs, signal: caller.signal }), error => error === failure);
     await started.promise;
     if (timeoutMs === 10_000) caller.abort();
     await response;
@@ -170,9 +170,9 @@ test('disposal reports a retired worker cleanup failure after closing the curren
   }), 8);
   const close = () => assert.rejects(worker.dispose(), error => error === failure);
   t.after(close);
-  await worker.request('word_math');
+  await worker.request('word_legacy');
   generation = 'two';
-  await worker.request('word_image');
+  await worker.request('word_binary');
   await close();
   assert.equal(worker.cleanupFailure, failure);
   assert.deepEqual(stopped, [binding('one').pythonExecutable, binding('two').pythonExecutable]);

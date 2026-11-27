@@ -1,5 +1,6 @@
 import type { LineBlock, GridOptions } from './grid-types.js';
 import type { PublishedResource, ResourceAlert, ResourceReference, TextResource } from './resource-types.js';
+import type { StaticImageBackend } from './office-static-image.js';
 
 export interface WordObject {
   sourceId: string; kind: string; storyId: string; parentId: string | null; route: string;
@@ -55,7 +56,7 @@ export interface WordProjectionOptions {
 export interface WordPreviewPlan {
   part?: string;
   field?: string;
-  backend: 'sharp' | 'pillow';
+  backend: StaticImageBackend;
   bytes: number; sha256: string;
 }
 export interface WordProjection extends TextResource {

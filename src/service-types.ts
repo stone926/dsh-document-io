@@ -15,7 +15,7 @@ export interface Source {
   open(signal?: AbortSignal, maxBytes?: number): AsyncIterable<Uint8Array> | Promise<AsyncIterable<Uint8Array>>;
 }
 export interface ContainerPreparation { schema: string; paddingBytes: number; sourceSha256: string; preparedSha256: string }
-export interface SourceSnapshot { file: string; directory: string; hash: string; outputDir?: string; version?: string; containerPreparation?: ContainerPreparation }
+export interface SourceSnapshot { file: string; directory: string; hash: string; cfb?: boolean; outputDir?: string; version?: string; containerPreparation?: ContainerPreparation }
 export interface ImageLimits { maxImageBytes?: number; maxMessageImageBytes?: number; maxImagePixels?: number; maxImageDimension?: number; acceptedMimeTypes?: string[] }
 export interface GridConfig { maxCellCharacters?: number }
 export interface DocumentConfig {
@@ -37,7 +37,7 @@ export interface DocumentConfig {
 }
 export interface ServiceArgs {
   source: Source; format: string; workspace?: string; signal?: AbortSignal;
-  page?: number; selection?: Selection; sheet?: string; range?: string;
+  page?: number; slidePages?: readonly number[]; selection?: Selection; sheet?: string; range?: string;
   offset?: number; limit?: number; cursor?: string; parserFingerprint?: string;
   resourceUri?: string; intent?: 'image' | 'text'; exportFormat?: string;
   pages?: string | number[]; include_assets?: boolean; dpi?: number; imageLimits?: ImageLimits;
@@ -59,7 +59,7 @@ export interface RenderResult extends ParseMetadata {
 export interface PageRenderResult extends RenderResult { pageCount: number; page: number; renderer: string; renderFingerprint: string }
 export interface ServiceDependencies {
   decodedStates?: import('./decoded-states.js').DecodedStates;
-  workspace: string; worker?: WorkerClient; workbookWorker?: WorkerClient; rendererWorker?: WorkerClient; pdfTextWorker?: WorkerClient;
+  workspace: string; officeWorker?: WorkerClient; worker?: WorkerClient; workbookWorker?: WorkerClient; rendererWorker?: WorkerClient; pdfTextWorker?: WorkerClient;
   setup?: Pick<SetupManager, 'resolveBinding'>;
   wordReader?: WordReaderClient;
   normalizer?: OfficeNormalizer; rangeRenderer?: OfficeRangeRenderer;

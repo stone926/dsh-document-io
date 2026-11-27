@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import site
+import struct
 import sys
 import tomllib
 from packaging.requirements import Requirement
@@ -55,6 +56,41 @@ def inside(path, root):
     return Path(path).resolve().is_relative_to(root)
 
 
+def write_binary_document(path):
+    def directory_entry(name, kind, start, size, right=0xFFFFFFFF, child=0xFFFFFFFF):
+        data = bytearray(128)
+        label = (name + "\0").encode("utf-16le")
+        data[:len(label)] = label
+        struct.pack_into("<HBBIII", data, 64, len(label), kind, 1, 0xFFFFFFFF, right, child)
+        struct.pack_into("<IQ", data, 116, start, size)
+        return data
+
+    text = "docio isolated binary Word"
+    document, table = bytearray(4096), bytearray(4096)
+    struct.pack_into("<HH", document, 0, 0xA5EC, 0x00C1)
+    struct.pack_into("<H", document, 32, 14)
+    struct.pack_into("<H", document, 62, 22)
+    struct.pack_into("<I", document, 76, len(text) + 1)
+    struct.pack_into("<H", document, 152, 93)
+    body = (text + "\r").encode("utf-16le")
+    document[2048:2048 + len(body)] = body
+    clx = struct.pack("<BIIIHIH", 2, 16, 0, len(text) + 1, 0, 2048, 0)
+    table[:len(clx)] = clx
+    struct.pack_into("<II", document, 154 + 33 * 8, 0, len(clx))
+
+    end, free = 0xFFFFFFFE, 0xFFFFFFFF
+    header = bytearray(512)
+    header[:8] = bytes.fromhex("d0cf11e0a1b11ae1")
+    struct.pack_into("<HHHHH", header, 24, 0x3E, 3, 0xFFFE, 9, 6)
+    struct.pack_into("<IIIIIIII", header, 44, 1, 1, 0, 4096, end, 0, end, 0)
+    struct.pack_into("<109I", header, 76, 0, *([free] * 108))
+    fat = struct.pack("<128I", 0xFFFFFFFD, end, *range(3, 10), end, *range(11, 18), end, *([free] * 110))
+    directory = directory_entry("Root Entry", 5, end, 0, child=1)
+    directory += directory_entry("WordDocument", 2, 2, len(document), right=2)
+    directory += directory_entry("0Table", 2, 10, len(table)) + bytes(128)
+    path.write_bytes(header + fat + directory + document + table)
+
+
 def main():
     venv = Path(sys.argv[1]).resolve()
     project = Path(sys.argv[2]).resolve()
@@ -96,20 +132,22 @@ def main():
         except Exception:
             capabilities[name] = {"ready": False, "reason": "Synthetic capability verification failed."}
 
-    def binary_workbook(olefile):
-        assert callable(olefile.OleFileIO)
-        assert not olefile.isOleFile(io.BytesIO(b"not a compound file"))
-
-    def presentation(pptx):
+    def binary_word(olefile, etree, image):
         source = Path(sys.argv[3])
-        document = pptx.Presentation()
-        slide = document.slides.add_slide(document.slide_layouts[1])
-        slide.shapes.title.text = "docio isolated presentation"
-        document.save(source)
+        write_binary_document(source)
+        with olefile.OleFileIO(source) as directory:
+            if directory.openstream("WordDocument").read(2) != b"\xec\xa5":
+                raise RuntimeError("Synthetic DOC stream is unreadable")
+        if etree.fromstring(b"<document>docio</document>").text != "docio":
+            raise RuntimeError("XML dependency is unreadable")
+        encoded = io.BytesIO()
+        image.new("RGB", (1, 1), (48, 96, 144)).save(encoded, "PNG")
+        encoded.seek(0)
+        with image.open(encoded) as decoded:
+            if decoded.getpixel((0, 0)) != (48, 96, 144):
+                raise RuntimeError("Cached image decoding could not be verified")
 
-    check("workbook", ["olefile"], binary_workbook)
-    check("word", ["lxml.etree", "olefile", "defusedxml"], lambda etree, *_: etree.fromstring(b"<document>docio</document>"))
-    check("structured", ["pptx"], presentation)
+    check("word", ["olefile", "defusedxml.ElementTree", "PIL.Image"], binary_word)
     print(json.dumps({"capabilities": capabilities, "distributions": sorted(distributions, key=lambda item: item["name"])}))
 
 

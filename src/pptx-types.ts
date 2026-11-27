@@ -1,0 +1,108 @@
+import type { TableCell, TableIR } from './grid-types.js';
+import type { XmlNode } from './word-xml.js';
+
+export type PptxBox = readonly [left: number, top: number, right: number, bottom: number];
+
+export interface PptxShapeNode {
+  element: XmlNode;
+  shapeId: number;
+  box: PptxBox | null;
+  gridTrusted: boolean;
+  isGroup: boolean;
+  children: PptxShapeNode[];
+}
+
+export interface PptxBounds {
+  l: number;
+  t: number;
+  r: number;
+  b: number;
+  coord_origin: 'TOPLEFT';
+}
+
+export interface PptxProvenance {
+  page_no: number;
+  bbox?: PptxBounds;
+  [key: string]: unknown;
+}
+
+export function pptxProvenance(page: number, box?: PptxBox | null): PptxProvenance {
+  return { page_no: page, ...(box && { bbox: { l: box[0], t: box[1], r: box[2], b: box[3], coord_origin: 'TOPLEFT' } }) };
+}
+
+export interface PptxText {
+  self_ref: string;
+  label: 'title' | 'paragraph' | 'list_item' | 'text' | 'comment' | 'object_marker';
+  content_layer: 'body' | 'notes' | 'furniture';
+  text: string;
+  prov: PptxProvenance[];
+  sourceObject?: string;
+  generated?: boolean;
+  marker?: string;
+  depth?: number;
+  furniture?: Record<string, unknown>;
+  author?: string;
+  created?: string;
+}
+
+export interface PptxPicture {
+  self_ref: string;
+  label: 'picture';
+  content_layer: 'body';
+  prov: PptxProvenance[];
+  sourceObject: string;
+  sourceOrdinal?: number;
+  description?: string;
+  sourceImage?: Record<string, unknown>;
+}
+
+export interface PptxTableCell extends TableCell {
+  row_span: number;
+  col_span: number;
+  start_row_offset_idx: number;
+  end_row_offset_idx: number;
+  start_col_offset_idx: number;
+  end_col_offset_idx: number;
+  rawText: string;
+  column_header: boolean;
+  row_header: boolean;
+  row_section: boolean;
+  fillable?: boolean;
+  textSource?: string;
+}
+
+export interface PptxTable extends TableIR {
+  self_ref?: string;
+  label: 'table';
+  content_layer: 'body';
+  prov: PptxProvenance[];
+  data: { num_rows: number; num_cols: number; table_cells: PptxTableCell[] };
+  sourceObject: string;
+  sourceOrdinal?: number;
+  relatedPart?: string;
+  columnWidths?: number[];
+  rowHeights?: number[];
+  geometryTrusted?: boolean;
+  reconstruction?: { method: string; cells?: number };
+  labelSources?: string[];
+  formulaSources?: string[];
+  labelCells?: number;
+}
+
+export interface PptxPage {
+  page_no: number;
+  size?: { width: number; height: number };
+  sourcePart: string;
+  sourceSlide: number;
+  hidden?: true;
+}
+
+export interface PptxStructure {
+  schema: 'presentation-structure-v1';
+  pages: Record<string, PptxPage>;
+  texts: PptxText[];
+  tables: PptxTable[];
+  pictures: PptxPicture[];
+}
+
+export type PptxItem = PptxText | PptxTable | PptxPicture;

@@ -163,8 +163,8 @@ test('two image-cell tables of one slide keep their own alert facts', async t =>
   const lines = ['[Slide 1]', '[Table #/tables/0]', '[Table #/tables/1]'];
   const blocks = [
     block(1, 1, 'slide:1:marker', 1, SLIDE_MARKER),
-    block(2, 2, '#/tables/0', 1),
-    block(3, 3, '#/tables/1', 1),
+    block(2, 2, '#/tables/0', 1, { label: 'table' }),
+    block(3, 3, '#/tables/1', 1, { label: 'table' }),
   ];
   const worker = structuredWorker({ raw, format: 'pptx', lines, blocks, pageCount: 1 });
   const { service } = await serviceFor(t, worker);
@@ -174,7 +174,7 @@ test('two image-cell tables of one slide keep their own alert facts', async t =>
   const slide = await service.readResource({ ...args, page: 1 });
   for (const window of [whole, slide]) {
     const facts = window.alerts.filter(alert => alert.code === 'TABLE_VISUAL_ONLY');
-    assert.deepEqual(facts.map(alert => alert.source), ['#/tables/0', '#/tables/1']);
+    assert.deepEqual(facts.map(alert => alert.source), ['slide:1:tables:1', 'slide:1:tables:2']);
     assert.deepEqual(facts.map(alert => alert.unit), Array(2).fill({ kind: 'slide', index: 1 }));
     const blocks = window.lines.filter(line => /^\[table slides\/1\/tables\/[12]\/grid\.txt; /u.test(line.text));
     assert.equal(blocks.length, 2);
@@ -586,7 +586,7 @@ test('a recorded source failure is parsed again under another service configurat
   failure = undefined;
   await assert.rejects(first.service.readResource(args), { code: 'DOCUMENT_TOO_LARGE' });
   await first.service.close();
-  const raised = new DocumentService({ maxArtifactBytes: 512 * 1024 * 1024 }, { workspace: first.workspace, worker, workbookWorker: worker, pdfTextWorker: worker });
+  const raised = new DocumentService({ maxArtifactBytes: 512 * 1024 * 1024 }, { workspace: first.workspace, worker, officeWorker: worker, workbookWorker: worker, pdfTextWorker: worker });
   t.after(() => raised.close());
   assert.deepEqual((await raised.readResource(args)).lines.map(line => line.text), ['[Slide 1]', 'one']);
 });

@@ -10,7 +10,29 @@ export function markdownTableCell(text: string, alreadyFormatted = false): strin
 
 export function markdownTableRow(cells: readonly string[]): string { return `| ${cells.join(' | ')} |`; }
 export function markdownTableSeparator(columns: number): string { return markdownTableRow(Array(columns).fill('---')); }
-export function tableCellText(cell: TableCell): string { return cell.visualOnly && !cell.text.trim() ? '[image cell]' : cell.text; }
+export const IMAGE_CELL_MARKER = '[image cell]';
+
+export function tableCellText(cell: TableCell): string { return cell.visualOnly && !cell.text.trim() ? IMAGE_CELL_MARKER : cell.text; }
+
+export function annotateTableSemantics(table: TableIR & {
+  data: { table_cells: (TableCell & { start_row_offset_idx: number; start_col_offset_idx: number })[] };
+}): void {
+  const images: NonNullable<TableIR['imageCells']> = [];
+  let semanticText = false;
+  for (const cell of table.data.table_cells) {
+    const text = cell.rawText ??= cell.text === IMAGE_CELL_MARKER ? '' : cell.text;
+    const hasText = Boolean(text.trim()), sources = cell.imageSources;
+    semanticText ||= hasText;
+    cell.visualOnly = Boolean(sources?.length) && !hasText;
+    if (sources?.length) {
+      images.push({ row: cell.start_row_offset_idx, column: cell.start_col_offset_idx,
+        sourceObject: cell.sourceObject, imageSources: sources });
+      if (!hasText) cell.text = IMAGE_CELL_MARKER;
+    }
+  }
+  table.imageCells = images;
+  table.visualOnly = images.length > 0 && !semanticText;
+}
 export function publicTableId(table: TableIR, explicit?: string): string {
   if (explicit) return explicit;
   const index = /^#\/tables\/(\d+)$/.exec(table.self_ref ?? '');

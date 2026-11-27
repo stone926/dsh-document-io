@@ -1,6 +1,7 @@
 import hashlib
 import importlib.metadata
 import json
+import platform
 import struct
 from base64 import b64encode
 from pathlib import Path
@@ -10,9 +11,14 @@ from .exhaustion import handling_memory_exhaustion
 
 def health():
     from . import PROTOCOL_VERSION
-    files = [p for p in Path(__file__).parent.glob('word_*.py')] + [Path(__file__).with_name(name) for name in ('omml_latex.py', 'latex_readability.py', 'symbol_maps.py', 'symbol_maps.json')]
+    extra_files = ('omml_latex.py', 'latex_readability.py', 'symbol_maps.py', 'symbol_maps.json', 'worker_input.py')
+    binary_files = ['word_artifacts.py', 'word_axmath.py', 'word_context.py', 'word_eq.py', 'word_field_pictures.py',
+                    'word_materializers.py', 'word_mtef.py', 'word_mtef_v3.py', 'word_protocol.py']
+    files = [Path(__file__).with_name(name) for name in (*extra_files, *binary_files)]
+    files.extend(Path(__file__).parent.glob('word_binary*.py'))
+    versions = {name: importlib.metadata.version(name) for name in ('defusedxml', 'olefile', 'Pillow')}
     recipe = dict(schema='word-graph-v1', modules={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)},
-                  python=importlib.metadata.version('lxml'))
+                  python=platform.python_version(), versions=versions)
     return dict(protocolVersion=PROTOCOL_VERSION, parseFingerprint=hashlib.sha256(json.dumps(recipe, sort_keys=True).encode()).hexdigest(),
                 serializerVersion='word-projector-v1', word=recipe, modelsRequired=False)
 
@@ -28,7 +34,7 @@ def legacy_inventory(source, config):
 
 def _legacy_inventory(source, config):
     import olefile
-    from .validation import cfb_recovery_warnings
+    from .worker_input import cfb_recovery_warnings
     records = []
     if source.stat().st_size > config.get('maxInputBytes', 100 * 1024**2):
         raise DocumentError('DOCUMENT_TOO_LARGE', 'Original DOC exceeds its inventory byte budget.')

@@ -36,9 +36,9 @@ XML part 分块送入 `xml-feed.ts` 的读取器：声明 DTD 的 part 被拒绝
 
 `word-symbols.ts` 用 `symbol_maps.json` 的固定字表解释 Symbol、Wingdings、Wingdings 2、Wingdings 3 四种符号字体的字节编码；字表由 `symbol-maps.ts` 载入并核对摘要，Python worker 的 `symbol_maps.py` 读取同一份数据。每张字表按来源映射锁定，逐条携带 mapVersion、mapSha256、source 与 verificationScope 证据。高位普通 Unicode 保留码点；F000–F0FF 私用区按字体降字节后查表。普通文字 run 经字符字体槽解析得到上述四种字体名之一时，该 run 的非 PUA 字符按同一字表重映射（evidence 的 basis 为 `run-font-reduction`），其他任何字体名的字符原样保留；PUA 字符同样按字体槽查表，未知字符保留可见原位标记并计 `SYMBOL_PUA_UNMAPPED`。转换前文字和未采用表示可在诊断数据中读取。
 
-Word 线程直接从当前 XML 子树解释 OMML，从字段指令及其字符区间解释 EQ。遇到可见嵌入 OLE 对象时，`EmbeddedMathJobs` 将本批对象元数据写入 `word-embedded-jobs-v1` 请求，并将有界本地部件（单个至多 8 MiB）写入 `math-payloads.bin`。Python worker 按请求顺序返回嵌入对象结果，构建器将它们绑定到预留的源位置。内置 OMML 转换器同时保存结构化 LaTeX 和递归源文本。遇到未解释的结构时，结果保留对象级诊断和来源证据。
+Word 线程在当前 XML 子树上解释 OMML，从字段指令和字符区间解释 EQ。可见 OLE 对象经本地 OPC 关系定位部件，`word-math-jobs.ts` 按部件及对象类型复用本批解码结果。每个嵌入对象限 8 MiB。正文、诊断、预览引用和来源摘要绑定到该对象的源位置。
 
-`word_jobs.py` 从请求的载荷文件取得 OLE 关系指向的本地包部件，使用 `olefile` 静态取得 `Equation Native` 流，`word_mtef.py` / `word_mtef_v3.py` 解码 MTEF v5/v3 的字符、模板、嵌套槽、矩阵、修饰及格式记录。已确认的 Equation.3、Equation.DSMT4、Equation.AxMath 按数学对象处理；其他或缺失 ProgID 的对象先做有界 CFB 盘点，只有实际 Equation Native 流才构成 MTEF 解码依据。类型证据保留流存在性、根 CLSID 和结构化 CompObj ProgID；Excel、PBrush 等无公式流对象不因流缺失而报告公式转换失败。阅读表示为 `kind=latex`；对象保留原 `object` 身份、来源 XML、嵌入 part、stream 偏移、源摘要和解析诊断，保存预览仍可读取。自带显式长度的未知记录按该长度跳过并继续解码，跳过的负载在 `uninterpretedRanges` 中单独保留为 `recordStatus=skipped-record` 的范围；跳过后一字节既不是终止符、也不是 1–19 记录类型、也不属于 ≥100 的未来记录族时，该长度不构成可用边界，解码在该记录自身偏移停止并把其余字节记为未解释范围。两种情况都保留可见标记作为 partial LaTeX。未知模板/变体、字体编码、无法解释的尾部字节和空公式保留诊断，职责为 unresolved；非公式 OLE 保留预览、原件及类型诊断，任何嵌入内容均不执行。
+`word-embedded-object.ts` 读取 CFB 根目录的 `Equation Native` 或 `Contents` 流。`word-mtef-reader.ts` 和 `word-mtef-render.ts` 解码 MTEF v3/v5 字符、模板、嵌套槽、矩阵和修饰，`word-axmath.ts` 读取 AxMath 字符和可验证的布局记录。部分可解释的对象保留局部公式、未解释区间及流摘要。
 
 MTEF provenance 分别记录 `mathematicalContent`、`sourceFullyParsed` 和 `fallbackRequired`。全部记录已解析但没有数学内容的源以 `empty-source` 区别于解码失败；未知尾部通过 `uninterpretedRanges` 保存偏移、长度、摘要和有界十六进制预览；按显式长度跳过的未知记录以同一结构保存其负载范围，并附 `recordStatus=skipped-record` 与 `recordTag`，其诊断另带 `payloadOffset` 与 `payloadByteLength`。跳过记录不写入 `failure_start`，`sourceFullyParsed` 由解码是否停止及是否读完全部声明字节决定。纯零尾部保留为 `ignoredZeroTailRange`，不据此宣称全部字节已经解析。诊断的 `offset` 相对 MTEF 起点，`streamOffset` 相对 Equation Native 流；partial 在正文、问题账本和覆盖统计中保持 unresolved。
 
@@ -132,7 +132,7 @@ DrawingML/VML drawing 内的图片和文本框分别保留为来源对象或 sto
 
 瞬时归一化失败生成的 fallback 保留失败类型并在登记中置 `retryNormalization`，省略 cursor 的原路径首窗口读取会重试，显式资源及续读继续使用已有表示。规范化图、原始二进制图和 legacy 盘点分别以 `graphArtifact`、`binaryGraphArtifact`、`legacyArtifact` 保存。原始二进制图的预览核对字节数和摘要后写入持久资源库，`binary/` 图片读取及便携导出使用原始二进制图的资产身份。
 
-DOCX 与归一化包的源图把预览保存为计划：`planWordImage` 只读取图片头部，`artifact.source` 指明包内 part 或原始字段以及生成像素的后端，并记录源字节数、SHA-256 和 PNG 尺寸。PNG、JPEG、GIF、TIFF、WebP 的后端为 `sharp`，在读取线程内解码首帧并重编码为 PNG；WMF/EMF 与 BMP 的后端为 `pillow`，由 Python worker 的 `word_image` 渲染。首次读取 `preview.png` 时，`WordSourceEvidence.preview` 核对源字节的大小与摘要，生成像素，校验 PNG 头的尺寸与计划一致，再把结果存为内容寻址产物，并以源摘要、字节数、后端和尺寸组成的键记入 `state.word.previews`。同一图片被多个对象或多份源图引用时共用该产物，并发读取合并为一次生成。
+DOCX 与归一化包的源图把预览保存为计划。`planWordImage` 检查图片文件头和图元记录边界，`artifact.source` 指明包内 part 或原始字段以及生成像素的后端，并记录源字节数、SHA-256 和 PNG 尺寸。PNG、JPEG、GIF、TIFF、WebP 在读取线程以 `sharp` 解码首帧，BMP 由同一线程的 TypeScript 解码器读取。Windows x64 和 ARM64 上，WMF/EMF 的源字节经私有任务目录交给受监督的 Office 子进程，在 `render_static_image` 操作中核对来源并调用系统 GDI+。首次读取 `preview.png` 时，`WordSourceEvidence.preview` 校验生成的 PNG 尺寸，把结果存为内容寻址产物，并以源摘要、字节数、后端和尺寸组成的键记入 `state.word.previews`。同一图片被多个对象或多份源图引用时共用该产物，并发读取合并为一次生成。
 
 `WordLeaf.revision` 标识叶的修订，服务将它与登记 key 和资源路由一同用于计算窗口的 cursor。持久化叶采用内容寻址的产物名，`binary/body/reading.txt` 等按需投影采用源图身份及投影选项摘要，动态元数据采用其所呈现的依赖和状态摘要。规范化图重试期间，原始二进制和字段盘点继续使用各自的产物身份。规范化源图刷新清空其派生投影并更新 generation。投影发布前核对来源图，拒绝写入旧图的计算结果。`WordResources.current` 在发布前核对来源版本，失败诊断包含检查阶段、版本短摘要、版本相等状态及大小对比。
 

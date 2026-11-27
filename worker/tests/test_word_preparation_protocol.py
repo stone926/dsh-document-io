@@ -26,7 +26,7 @@ def test_preparation_protocol_only_returns_prepared_hash_for_a_copy(tmp_path, mo
 
     monkeypatch.setattr(word_binary_bookmarks, 'prepare_field_bookmarks', prepare)
     output = tmp_path / 'output'
-    result = dispatch(object(), dict(protocolVersion=3, op='word_prepare_doc', format='doc',
+    result = dispatch(dict(protocolVersion=3, op='word_prepare_doc', format='doc',
                       source=str(source), outputDir=str(output)), tmp_path)
     assert result['sourceSha256'] == source_hash
     assert result['modified'] is changed

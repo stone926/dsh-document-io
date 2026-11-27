@@ -1,0 +1,148 @@
+import { aborted } from './errors.js';
+import { rasterizeWindowsMetafile } from './office-gdiplus.js';
+
+const MAX_RECORDS = 100_000;
+const MAX_PADDING = 1024 * 1024;
+
+export function isStandardWmf(data: Buffer, at = 0): boolean {
+  return data.length >= at + 4 && (data[at] === 1 || data[at] === 2) && data[at + 1] === 0 && data.readUInt16LE(at + 2) === 9;
+}
+
+export function visitWmf(data: Buffer, start: number, fail: (message: string) => never,
+  visit?: (position: number, type: number, words: number) => void): { end: number; padding: number } {
+  if (data.length < start + 18 || !isStandardWmf(data, start)) return fail('WMF header is truncated or invalid.');
+  const version = data.readUInt16LE(start + 4), words = data.readUInt32LE(start + 6);
+  const maxRecord = data.readUInt32LE(start + 12), parameters = data.readUInt16LE(start + 16);
+  const declaredEnd = start + words * 2;
+  if (version !== 0x100 && version !== 0x300 || words < 12 || declaredEnd > data.length || parameters || maxRecord < 3) {
+    return fail('WMF header is inconsistent.');
+  }
+  let position = start + 18, records = 0, actualMax = 0;
+  while (position + 6 <= declaredEnd) {
+    const size = data.readUInt32LE(position), type = data.readUInt16LE(position + 4), opcode = type & 0xff;
+    if (++records > MAX_RECORDS || size < 3 || size > maxRecord || position + size * 2 > declaredEnd) {
+      return fail('WMF record bounds are invalid.');
+    }
+    if (opcode === 0x26) {
+      if (type !== 0x0626 || size < 5) return fail('WMF escape record is truncated or noncanonical.');
+      const escape = data.readUInt16LE(position + 6), count = data.readUInt16LE(position + 8);
+      if (escape !== 15 || 10 + count > size * 2 || size * 2 - (10 + count) > 1) return fail('WMF escape record is not a bounded comment.');
+      if (count >= 4 && data.readUInt32LE(position + 10) === 0x43464d57) return fail('WMF comment contains an embedded enhanced metafile.');
+    }
+    visit?.(position, type, size);
+    actualMax = Math.max(actualMax, size);
+    position += size * 2;
+    if (opcode !== 0) continue;
+    const padding = data.length - position;
+    if (type || size !== 3 || actualMax !== maxRecord || padding > MAX_PADDING) return fail('WMF end record is invalid.');
+    for (let at = position; at < data.length; at++) if (data[at]) return fail('WMF contains unverified trailing data.');
+    return { end: position, padding };
+  }
+  return fail('WMF end record is missing.');
+}
+
+function wmfChecksum(data: Buffer): number {
+  let checksum = 0;
+  for (let at = 0; at < 20; at += 2) checksum ^= data.readUInt16LE(at);
+  return checksum;
+}
+
+export function placeableWmf(data: Buffer, bounds: readonly number[]): Buffer {
+  const wrapped = Buffer.allocUnsafe(data.length + 22);
+  wrapped.fill(0, 0, 22);
+  wrapped.writeUInt32LE(0x9ac6cdd7);
+  bounds.forEach((coordinate, index) => wrapped.writeInt16LE(coordinate, 6 + index * 2));
+  wrapped.writeUInt16LE(1000, 14);
+  wrapped.writeUInt16LE(wmfChecksum(wrapped), 20);
+  data.copy(wrapped, 22);
+  wrapped.writeUInt32LE(data.length / 2, 28);
+  return wrapped;
+}
+
+export function validatePlaceableWmf(data: Buffer, fail: (message: string) => never): number {
+  if (data.length < 44 || data.readUInt16LE(4) || data.readUInt32LE(16) || wmfChecksum(data) !== data.readUInt16LE(20)) {
+    return fail('Placeable WMF header or checksum is invalid.');
+  }
+  return visitWmf(data, 22, fail).end;
+}
+
+export function validateEmf(data: Buffer, fail: (message: string) => never): number {
+  if (data.length < 108) return fail('EMF header is truncated.');
+  const header = data.readUInt32LE(4), end = data.readUInt32LE(48), count = data.readUInt32LE(52);
+  if (header < 88 || header % 4 || header > end - 20 || end > data.length || count < 2 || count > MAX_RECORDS ||
+    data.readUInt32LE(44) !== 0x10000 || data.readUInt16LE(58)) return fail('EMF header is inconsistent.');
+  if (data.length - end > MAX_PADDING) return fail('EMF trailing data exceeds its budget.');
+  for (let at = end; at < data.length; at++) if (data[at]) return fail('EMF contains unverified trailing data.');
+  let position = header;
+  for (let index = 1; index < count; index++) {
+    if (position + 8 > end) return fail('EMF record header is truncated.');
+    const type = data.readUInt32LE(position), size = data.readUInt32LE(position + 4);
+    if (type < 2 || type > 122 || size < 8 || size % 4 || position + size > end) return fail('EMF record bounds are invalid.');
+    if (type === 105 || type === 106 || type === 110) return fail('EMF contains a device escape or driver comment.');
+    if (type === 70) validateEmfComment(data, position, size, fail);
+    if (type === 14) {
+      if (index + 1 !== count || position + size !== end || size < 20 || data.readUInt32LE(end - 4) !== size) {
+        return fail('EMF end record is inconsistent.');
+      }
+      const palette = data.readUInt32LE(position + 8), offset = data.readUInt32LE(position + 12);
+      if (palette && (offset < 16 || offset + palette * 4 + 4 > size)) return fail('EMF end record palette is invalid.');
+      return end;
+    }
+    position += size;
+  }
+  return fail('EMF end record is missing.');
+}
+
+function validateEmfComment(data: Buffer, at: number, size: number, fail: (message: string) => never) {
+  if (size < 16) return fail('EMF comment is truncated.');
+  const bytes = data.readUInt32LE(at + 8), kind = data.readUInt32LE(at + 12);
+  if (bytes < 4 || bytes > size - 12 || size - 12 - bytes > 3) return fail('EMF comment bounds are invalid.');
+  if (kind === 0x2b464d45) {
+    const end = at + 12 + bytes;
+    let position = at + 16, records = 0;
+    while (position < end) {
+      if (position + 12 > end || ++records > MAX_RECORDS) return fail('EMF+ comment record header is invalid.');
+      const type = data.readUInt16LE(position), length = data.readUInt32LE(position + 4), payload = data.readUInt32LE(position + 8);
+      if (type < 0x4001 || type > 0x403a || length % 4 || length < 12 || length > end - position || payload > length - 12) {
+        return fail('EMF+ comment record bounds are invalid.');
+      }
+      position += length;
+    }
+  } else if (kind === 0x43494447) {
+    if (bytes < 8 || ![2, 3].includes(data.readUInt32LE(at + 16))) return fail('EMF public comment contains unsupported embedded data.');
+  } else if (kind === 0) return fail('EMF spool data is unsupported.');
+}
+
+export class WindowsMetafileRenderer {
+  private readonly cache = new Map<string, Buffer>();
+  private cachedBytes = 0;
+
+  constructor(private readonly signal?: AbortSignal, private readonly cacheBytes = 0) {}
+
+  dispose() {
+    this.cache.clear();
+    this.cachedBytes = 0;
+  }
+
+  render(source: () => Buffer, width: number, height: number, maxBytes: number, sourceSha256: string): Buffer {
+    aborted(this.signal);
+    const key = `${sourceSha256}:${width}:${height}:${maxBytes}`, cached = this.cache.get(key);
+    if (cached) {
+      this.cache.delete(key);
+      this.cache.set(key, cached);
+      return cached;
+    }
+    const png = rasterizeWindowsMetafile(source(), width, height, maxBytes);
+    aborted(this.signal);
+    if (png.length <= this.cacheBytes) {
+      while (this.cachedBytes + png.length > this.cacheBytes || this.cache.size >= 128) {
+        const oldest = this.cache.keys().next().value!;
+        this.cachedBytes -= this.cache.get(oldest)!.length;
+        this.cache.delete(oldest);
+      }
+      this.cache.set(key, png);
+      this.cachedBytes += png.length;
+    }
+    return png;
+  }
+}

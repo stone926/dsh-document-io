@@ -10,8 +10,8 @@ import { workerEnvironment, WorkerSupervisor } from '../dist/worker-supervisor.j
 import { DocumentError } from '../dist/errors.js';
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-function source(bytes = Buffer.from('%PDF-fake fixture'), extra = {}) {
-  return { path: 'fixture.pdf', identity: 'opaque:fixture', version: 'v1',
+function source(bytes = Buffer.from('synthetic presentation'), extra = {}) {
+  return { path: 'fixture.pptx', identity: 'opaque:fixture', version: 'v1',
     stat: async () => ({ version: 'v1', kind: 'file', size: bytes.length }),
     open: async function* () { yield bytes; }, ...extra };
 }
@@ -31,7 +31,7 @@ function fakeBackend(delay = 0) {
         await writeFile(join(data.outputDir, 'document.json'), '{}');
         await writeFile(join(data.outputDir, 'view.txt'), 'one\ntwo\nthree\n');
         await writeFile(join(data.outputDir, 'line-index.json'), JSON.stringify({ totalLines: 3, blocks: [{ startLine: 1, endLine: 3, blockId: 'b1', locations: [{ page: 1 }] }] }));
-        return { format: data.format, pageCount: data.format === 'docx' ? null : 1, locationKind: 'physical-page', warnings: [], coverage: {}, totalLines: 3, parserFingerprint: 'test-parser-1', serializerVersion: 'test',
+        return { format: data.format, pageCount: 1, locationKind: 'slide', warnings: [], coverage: {}, totalLines: 3, parserFingerprint: 'test-parser-1', serializerVersion: 'test',
           artifacts: { document: 'document.json', view: 'view.txt', index: 'line-index.json' } };
       }
       this.renders++;
@@ -65,36 +65,38 @@ test('shared jobs survive one cancelled waiter and abort only after all waiters 
 test('same content coalesces, repeat reads authorize and snapshot again, render leaves view stable', async t => {
   const cacheDir = await temporary(t);
   const worker = fakeBackend(40);
-  const service = new DocumentService({}, { worker, rendererWorker: worker, workspace: cacheDir });
+  const service = new DocumentService({}, { officeWorker: worker, rendererWorker: worker, workspace: cacheDir });
   t.after(() => service.close());
   let reads = 0;
-  const input = source(Buffer.from('%PDF-fixture'), { open: async function* () { reads++; yield Buffer.from('%PDF-fixture'); } });
-  const [a, b] = await Promise.all([service.derive('parse', { source: input, format: 'pdf' }), service.derive('parse', { source: input, format: 'pdf' })]);
+  const bytes = Buffer.from('synthetic presentation');
+  const input = source(bytes, { open: async function* () { reads++; yield bytes; } });
+  const parse = () => service.derive('parse', { source: input, format: 'pptx' });
+  const [a, b] = await Promise.all([parse(), parse()]);
   assert.equal(worker.parses, 1);
   assert.equal(reads, 2);
   assert.equal(a.metadata.derivedId, b.metadata.derivedId);
   assert.equal(a.artifacts['view.txt'].toString(), 'one\ntwo\nthree\n');
   assert.equal(JSON.parse(a.artifacts['line-index.json']).blocks[0].blockId, 'b1');
   assert.deepEqual(a.artifacts, b.artifacts);
-  await service.render({ source: input, format: 'pdf', page: 1 });
-  const again = await service.derive('parse', { source: input, format: 'pdf' });
+  await service.render({ source: source(Buffer.from('%PDF-fixture'), { path: 'fixture.pdf' }), format: 'pdf', page: 1 });
+  const again = await parse();
   assert.equal(again.metadata.derivedId, a.metadata.derivedId);
   assert.equal(worker.parses, 1);
-  await assert.rejects(service.derive('parse', { source: source(undefined, { stat: async () => { throw Object.assign(new Error('access denied'), { code: 'FS_PERMISSION_DENIED' }); } }), format: 'pdf' }), { code: 'FS_PERMISSION_DENIED' });
+  await assert.rejects(service.derive('parse', { source: source(undefined, { stat: async () => { throw Object.assign(new Error('access denied'), { code: 'FS_PERMISSION_DENIED' }); } }), format: 'pptx' }), { code: 'FS_PERMISSION_DENIED' });
   assert.deepEqual(await readdir(join(service.root, 'jobs')), []);
 });
 
 test('snapshot detects drift, unknown-size oversized inputs, and malformed worker artifacts', async t => {
   const cacheDir = await temporary(t);
   const worker = fakeBackend();
-  const service = new DocumentService({ maxInputBytes: 32 }, { worker, workspace: cacheDir });
+  const service = new DocumentService({ maxInputBytes: 32 }, { officeWorker: worker, workspace: cacheDir });
   t.after(() => service.close());
   let stats = 0;
-  await assert.rejects(service.derive('parse', { source: source(undefined, { stat: async () => ({ version: ++stats === 1 ? 'v1' : 'v2', kind: 'file' }) }), format: 'pdf' }), { code: 'DOCUMENT_SOURCE_CHANGED' });
-  await assert.rejects(service.derive('parse', { source: source(Buffer.alloc(33), { stat: async () => ({ version: 'v1', kind: 'file' }) }), format: 'pdf' }), { code: 'DOCUMENT_TOO_LARGE' });
+  await assert.rejects(service.derive('parse', { source: source(undefined, { stat: async () => ({ version: ++stats === 1 ? 'v1' : 'v2', kind: 'file' }) }), format: 'pptx' }), { code: 'DOCUMENT_SOURCE_CHANGED' });
+  await assert.rejects(service.derive('parse', { source: source(Buffer.alloc(33), { stat: async () => ({ version: 'v1', kind: 'file' }) }), format: 'pptx' }), { code: 'DOCUMENT_TOO_LARGE' });
   assert.equal(worker.parses, 0);
   worker.request = async op => op === 'health' ? { parseFingerprint: 'malicious' } : { parserFingerprint: 'malicious', artifacts: { document: '../secret' } };
-  await assert.rejects(service.derive('parse', { source: source(), format: 'pdf' }), { code: 'DOCUMENT_WORKER_PROTOCOL' });
+  await assert.rejects(service.derive('parse', { source: source(), format: 'pptx' }), { code: 'DOCUMENT_WORKER_PROTOCOL' });
   assert.equal(service.cache.entries.size, 0);
   assert.deepEqual(await readdir(join(service.root, 'jobs')), []);
 });
@@ -108,7 +110,7 @@ test('page rendering intersects attachment, plugin and worker dimension budgets 
     observed.push([op, data.config.maxImageDimension]);
     return request(op, data, options);
   };
-  const service = new DocumentService({}, { workspace, worker, rendererWorker: worker });
+  const service = new DocumentService({}, { workspace, rendererWorker: worker });
   t.after(() => service.close());
   const args = { source: source(), format: 'pdf', page: 1, derivation: { wordLayout: 'fixture-layout' } };
   await service.derive('render_page', { ...args, imageLimits: { maxImageDimension: 100000 } });
@@ -121,7 +123,7 @@ test('page rendering intersects attachment, plugin and worker dimension budgets 
   assert.deepEqual(observed, [['health', 1024], ['render_page', 1024]]);
 
   for (const [configured, expected] of [[512, 512], [32768, 16384]]) {
-    const scoped = new DocumentService({ maxImageDimension: configured }, { workspace, worker, rendererWorker: worker });
+    const scoped = new DocumentService({ maxImageDimension: configured }, { workspace, rendererWorker: worker });
     t.after(() => scoped.close());
     observed.length = 0;
     await scoped.derive('render_page', { ...args, imageLimits: { maxImageDimension: 65536 } });
@@ -145,11 +147,11 @@ for (const snapshotDelay of [0, 60]) test(`cancelled initiating caller preserves
       snapshotFile = data.source;
       parsing.resolve();
       await releaseParse.promise;
-      assert.equal((await readFile(snapshotFile)).toString(), '%PDF-fake fixture');
+      assert.equal((await readFile(snapshotFile)).toString(), 'synthetic presentation');
     }
     return request(op, data, options);
   };
-  const service = new DocumentService({}, { worker, workspace: cacheDir });
+  const service = new DocumentService({}, { officeWorker: worker, workspace: cacheDir });
   t.after(() => service.close());
   const run = service.flights.run.bind(service.flights);
   service.flights.run = (key, ...args) => {
@@ -158,18 +160,18 @@ for (const snapshotDelay of [0, 60]) test(`cancelled initiating caller preserves
     return result;
   };
   const cancel = new AbortController();
-  const first = service.derive('parse', { source: source(), format: 'pdf', signal: cancel.signal });
+  const first = service.derive('parse', { source: source(), format: 'pptx', signal: cancel.signal });
   const outcome = first.catch(error => error);
-  await parsing.promise;
+  await Promise.race([parsing.promise, first]);
   const second = service.derive('parse', { source: source(undefined, {
-    open: async function* () { await pause(snapshotDelay); yield Buffer.from('%PDF-fake fixture'); },
-  }), format: 'pdf' });
+    open: async function* () { await pause(snapshotDelay); yield Buffer.from('synthetic presentation'); },
+  }), format: 'pptx' });
   second.catch(() => {});
-  await joined.promise;
+  await Promise.race([joined.promise, second]);
   cancel.abort();
   assert.equal((await outcome).code, 'FS_ABORTED');
   assert.equal(parseSignal.aborted, false);
-  assert.equal((await readFile(snapshotFile)).toString(), '%PDF-fake fixture');
+  assert.equal((await readFile(snapshotFile)).toString(), 'synthetic presentation');
   releaseParse.resolve();
   assert.equal((await second).artifacts['view.txt'].toString(), 'one\ntwo\nthree\n');
   assert.equal(worker.parses, 1);
@@ -251,25 +253,25 @@ test('duplicates join before worker health and discard unused snapshots while th
   const cacheDir = await temporary(t);
   const worker = fakeBackend();
   const original = worker.request.bind(worker);
-  let releaseParse;
-  const barrier = new Promise(resolve => { releaseParse = resolve; });
-  t.after(() => releaseParse());
+  const barrier = Promise.withResolvers();
+  const parseStarted = Promise.withResolvers();
+  t.after(() => barrier.resolve());
   let parsing = false;
   let healthCalls = 0;
   worker.request = async (op, ...args) => {
-    if (op === 'health') { healthCalls++; if (parsing) await barrier; }
-    if (op === 'parse') { parsing = true; await barrier; }
+    if (op === 'health') { healthCalls++; if (parsing) await barrier.promise; }
+    if (op === 'parse') { parsing = true; parseStarted.resolve(); await barrier.promise; }
     return original(op, ...args);
   };
-  const service = new DocumentService({}, { worker, workspace: cacheDir });
+  const service = new DocumentService({}, { officeWorker: worker, workspace: cacheDir });
   t.after(() => service.close());
   const cancel = new AbortController();
-  const first = service.derive('parse', { source: source(), format: 'pdf', signal: cancel.signal });
+  const first = service.derive('parse', { source: source(), format: 'pptx', signal: cancel.signal });
   const outcome = first.catch(error => error);
-  while (!parsing) await pause(5);
+  await Promise.race([parseStarted.promise, first]);
   const duplicates = [];
   for (let i = 0; i < 5; i++) {
-    duplicates.push(service.derive('parse', { source: source(), format: 'pdf' }));
+    duplicates.push(service.derive('parse', { source: source(), format: 'pptx' }));
     await pause(15);
   }
   const joinedBy = Date.now() + 5000;
@@ -278,7 +280,7 @@ test('duplicates join before worker health and discard unused snapshots while th
   assert.equal(healthCalls, 1, 'Joining a flight cannot queue a health check behind it');
   cancel.abort();
   assert.equal((await outcome).code, 'FS_ABORTED');
-  releaseParse();
+  barrier.resolve();
   assert.equal((await Promise.all(duplicates)).length, 5);
   assert.equal(worker.parses, 1);
 });
@@ -296,12 +298,12 @@ test('valid JSON with invalid indexes and changed backend versions never commits
     }
     return result;
   };
-  const service = new DocumentService({}, { worker, workspace: cacheDir });
+  const service = new DocumentService({}, { officeWorker: worker, workspace: cacheDir });
   t.after(() => service.close());
-  await assert.rejects(service.derive('parse', { source: source(), format: 'pdf' }), { code: 'DOCUMENT_WORKER_PROTOCOL' });
+  await assert.rejects(service.derive('parse', { source: source(), format: 'pptx' }), { code: 'DOCUMENT_WORKER_PROTOCOL' });
   assert.equal(service.cache.entries.size, 0);
   invalid = 'fingerprint';
-  await assert.rejects(service.derive('parse', { source: source(), format: 'pdf' }), { code: 'DOCUMENT_BACKEND_CHANGED' });
+  await assert.rejects(service.derive('parse', { source: source(), format: 'pptx' }), { code: 'DOCUMENT_BACKEND_CHANGED' });
   assert.equal(service.cache.entries.size, 0);
 });
 
@@ -314,8 +316,8 @@ test('failed process termination retains private artifacts and close reports fai
     throw worker.cleanupFailure;
   };
   worker.dispose = async () => { throw worker.cleanupFailure; };
-  const service = new DocumentService({}, { worker, workspace: cacheDir });
-  await assert.rejects(service.derive('parse', { source: source(), format: 'pdf' }), { code: 'DOCUMENT_PROCESS_CLEANUP_FAILED' });
+  const service = new DocumentService({}, { officeWorker: worker, workspace: cacheDir });
+  await assert.rejects(service.derive('parse', { source: source(), format: 'pptx' }), { code: 'DOCUMENT_PROCESS_CLEANUP_FAILED' });
   assert.equal((await readdir(join(service.root, 'jobs'))).length, 1);
   await assert.rejects(service.close(), { code: 'DOCUMENT_PROCESS_CLEANUP_FAILED' });
   assert.equal((await readdir(join(service.root, 'jobs'))).length, 1);
@@ -323,10 +325,10 @@ test('failed process termination retains private artifacts and close reports fai
 
 test('view identity depends on semantic parsing settings, not installation paths or rendering budgets', async t => {
   const cacheDir = await temporary(t);
-  const a = new DocumentService({ renderDpi: 72 }, { worker: fakeBackend(), workspace: join(cacheDir, 'a') });
-  const b = new DocumentService({ renderDpi: 144, parseTimeoutMs: 300000 }, { worker: fakeBackend(), workspace: join(cacheDir, 'b') });
+  const a = new DocumentService({ renderDpi: 72 }, { officeWorker: fakeBackend(), workspace: join(cacheDir, 'a') });
+  const b = new DocumentService({ renderDpi: 144, parseTimeoutMs: 300000 }, { officeWorker: fakeBackend(), workspace: join(cacheDir, 'b') });
   t.after(() => Promise.all([a.close(), b.close()]));
-  const [first, second] = await Promise.all([a.derive('parse', { source: source(), format: 'pdf' }), b.derive('parse', { source: source(), format: 'pdf' })]);
+  const [first, second] = await Promise.all([a.derive('parse', { source: source(), format: 'pptx' }), b.derive('parse', { source: source(), format: 'pptx' })]);
   assert.equal(first.metadata.derivedId, second.metadata.derivedId);
   assert.deepEqual(first.artifacts['view.txt'], second.artifacts['view.txt']);
 });

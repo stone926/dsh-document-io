@@ -16,7 +16,7 @@ import { isPdfDocumentLeaf, pdfPageTextLeaf } from './pdf-routes.js';
 
 export const READING_VERSION = 'reading-v5.5.0-native';
 export const WORD_READING_VERSION = 'word-source-graph-v28-indexed-windows';
-export const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v1' : isWord(format) ? WORD_READING_VERSION : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
+export const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v1' : isWord(format) ? WORD_READING_VERSION : format === 'xls' ? 'workbook-biff-v1' : isPresentation(format) ? 'presentation-node-v1' : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
 
 const locationKind = (format: string) => format === 'pdf' ? 'pdf-page' : isEbook(format) ? 'ebook-section' : isWorkbook(format) ? 'worksheet' : isPresentation(format) ? 'slide' : 'structural';
 
@@ -127,7 +127,7 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
       }
       const {scope: _scope,...wordSource}=source;
       const key = hash(jsonBytes({ source: isWord(args.format)?wordSource:source, recipe }));
-      state = await owner.registry.findOrCreate(key, source, args.format, recipe, snapshotBytes,
+      state = await owner.registry.findOrCreate(key, source, args.format, recipe, { file: snapshot.file },
         selectedText && isEbook(args.format) ? 'reading.txt' : undefined);
       state = await owner.registry.assignAlias(state, async () => {
         const current = await args.source.stat(args.signal);
@@ -139,6 +139,7 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
     const frozen = { ...original, version: snapshot.version, open: async function* (signal?: AbortSignal) {
       aborted(signal); bytes ??= await registry.bytes(registered, 'source.bin'); aborted(signal); yield bytes;
     } };
+    if (borrowed) owner.service.shareInputSnapshot(frozen, borrowed);
     return { state, source: frozen, args: { ...args, source: frozen } };
   } finally { if (!borrowed) await rm(snapshot.directory, { recursive: true, force: true }); }
 }
@@ -158,7 +159,7 @@ export async function backendIdentity(owner: BackendIdentity, format: string, si
     let fingerprint: unknown;
     if (effectiveFormat === 'docx') fingerprint = await owner.service.wordReader.fingerprint(sharedSignal);
     else {
-      const health = await (effectiveFormat === 'xlsx' ? owner.service.workbookWorker : owner.service.worker).request('health', { config: owner.config, format: effectiveFormat }, { signal: sharedSignal, timeoutMs: owner.config.metadataTimeoutMs });
+      const health = await (effectiveFormat === 'xlsx' ? owner.service.workbookWorker : owner.service.officeWorker).request('health', { config: owner.config, format: effectiveFormat }, { signal: sharedSignal, timeoutMs: owner.config.metadataTimeoutMs });
       fingerprint = effectiveFormat === 'xlsx' ? health.workbookFingerprint : health.parseFingerprint;
     }
     if (typeof fingerprint !== 'string' || !fingerprint) fail('WORKER_PROTOCOL', 'Worker did not supply a parser identity.');

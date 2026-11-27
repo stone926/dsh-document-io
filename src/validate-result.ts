@@ -24,7 +24,8 @@ function parseJson(bytes: Buffer | undefined): unknown {
   try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
   catch { throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker produced malformed JSON.'); }
 }
-export function validateResult(op: string, metadata: WorkerResult, artifacts: Record<string, Buffer>, config: DocumentConfig, format: string, requestedPage?: number): { document?: unknown; pictures?: number } {
+export function validateResult(op: string, metadata: WorkerResult, artifacts: Record<string, Buffer>, config: DocumentConfig,
+  format: string, requestedPage?: number, requestedSlides?: readonly number[]): { document?: unknown; pictures?: number } {
   requireProtocol(object(metadata) && Array.isArray(metadata.warnings) && metadata.warnings.every(w => typeof w === 'string'));
   if (op === 'pdf_text_document' || op === 'pdf_text_page') {
     validatePdfText(op, metadata, artifacts, config, requestedPage);
@@ -37,6 +38,16 @@ export function validateResult(op: string, metadata: WorkerResult, artifacts: Re
     requireProtocol(['docx', 'xlsx'].includes(format) || isEbook(format) ? metadata.pageCount === null : Number.isSafeInteger(metadata.pageCount) && typeof metadata.pageCount === 'number' && metadata.pageCount > 0);
     const document = parseJson(artifacts['document.json']);
     requireProtocol(object(document));
+    const slides = format === 'pptx' ? requestedSlides ?? (requestedPage === undefined ? undefined : [requestedPage]) : undefined;
+    const selected = slides && new Set(slides);
+    if (slides) {
+      requireProtocol(slides.length > 0 && (slides.length === 1 ? metadata.page === slides[0] && metadata.pageKind === 'slide' : metadata.page === null));
+      const pages = document.pages;
+      requireProtocol(object(pages) && Object.keys(pages).length === slides.length
+        && slides.every(slide => slide >= 1 && slide <= (metadata.pageCount ?? 0) && Object.hasOwn(pages, String(slide))));
+      if (requestedSlides) requireProtocol(Array.isArray(metadata.selectedSlides) && metadata.selectedSlides.length === slides.length
+        && metadata.selectedSlides.every((slide, index) => slide === slides[index]));
+    }
     const pictures = format === 'pptx' ? document.pictures : undefined;
     requireProtocol(pictures === undefined || Array.isArray(pictures));
     if (isEbook(format)) {
@@ -99,7 +110,9 @@ export function validateResult(op: string, metadata: WorkerResult, artifacts: Re
           const section: unknown = (document.sections as unknown[])[location.section - 1];
           requireProtocol(object(section) && section.href === location.href && location.coordinateSpace === (section.supplemental === true ? 'ebook-linked-resource' : 'ebook-spine'));
         }
-        else requireProtocol(object(location) && Number.isSafeInteger(location.page) && typeof location.page === 'number' && location.page >= 1 && location.page <= (metadata.pageCount ?? 0) && (requestedPage === undefined || format !== 'pdf' || location.page === requestedPage));
+        else requireProtocol(object(location) && Number.isSafeInteger(location.page) && typeof location.page === 'number' && location.page >= 1
+          && location.page <= (metadata.pageCount ?? 0) && (!selected || selected.has(location.page))
+          && (requestedPage === undefined || format !== 'pdf' || location.page === requestedPage));
       }
     }
     return { document, ...(Array.isArray(pictures) ? { pictures: pictures.length } : {}) };

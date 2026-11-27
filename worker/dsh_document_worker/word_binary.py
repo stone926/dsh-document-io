@@ -95,7 +95,7 @@ def read_pieces(document, table, config):
 
 def scan_binary(source, output, config, failure=None, *, field_evidence=None):
     import olefile
-    from .validation import cfb_recovery_warnings
+    from .worker_input import cfb_recovery_warnings
 
     source = Path(source)
     if source.stat().st_size > config.get('maxInputBytes', 100 * 1024**2):

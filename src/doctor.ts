@@ -1,13 +1,17 @@
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeDoctorWorkbook } from './doctor-workbook.js';
+import { DOCTOR_SLIDE_TEXT, writeDoctorPresentation } from './doctor-presentation.js';
 import { XlsxReader } from './xlsx-reader.js';
 import { PdfWorker } from './pdf-worker-client.js';
+import { OfficeWorker } from './office-worker-client.js';
 import { DEFAULTS } from './document-service.js';
 import { WorkerSupervisor } from './worker-supervisor.js';
 import { packagePath } from './package-root.js';
+import { windowsMetafileBackend } from './office-gdiplus.js';
 import type { BoundEnvironment } from './setup-types.js';
 
 type JsonRecord = Record<string, unknown>;
@@ -47,13 +51,15 @@ export async function runDoctor(environment: DoctorEnvironment): Promise<void> {
   const pythonEnvironment = environment.setupFailure ? { ok: false, ...environment.setupFailure } : { ok: true };
   const nativePdf = new PdfWorker(DEFAULTS, root);
   const nativeWorkbook = new XlsxReader(DEFAULTS);
+  const nativeOffice = new OfficeWorker(DEFAULTS, root);
   try {
     const pythonCheck = (action: (worker: WorkerSupervisor) => Promise<unknown>) =>
       worker ? diagnostic(() => action(worker)) : pythonEnvironment;
     const pdfText = await diagnostic(() => nativePdf.request('health', { format: 'pdf', backend: 'pdf-text' }, { timeoutMs: 30000 }));
     const pdfRender = await diagnostic(() => nativePdf.request('health', { format: 'pdf', backend: 'rasterize' }, { timeoutMs: 30000 }));
     const workbook = await diagnostic(() => nativeWorkbook.request('health'));
-    const structured = await pythonCheck(worker => worker.request('health', { format: 'pptx' }, { timeoutMs: 30000 }));
+    const structured = await diagnostic(() => nativeOffice.request('health', { format: 'pptx' }, { timeoutMs: 30000 }));
+    const legacyDoc = await pythonCheck(worker => worker.request('health', { format: 'doc' }, { timeoutMs: 30000 }));
     const selftest: JsonRecord = {};
     selftest.savedFormulaAndCache = await diagnostic(async () => {
       await writeDoctorWorkbook(join(root, 'doctor.xlsx'));
@@ -69,6 +75,38 @@ export async function runDoctor(environment: DoctorEnvironment): Promise<void> {
       if (!isRecord(cell) || cell.formula !== '=B2*2' || cached?.value !== '246' || cached.numericEncoding !== 'decimal-lexeme') throw new Error('Workbook cache diagnostic failed');
       return { passed: true, inspectedCells: cells.length, recalculated: false };
     });
+    selftest.generatedPresentation = await diagnostic(async () => {
+      const source = join(root, 'doctor.pptx');
+      const outputDir = join(root, 'presentation');
+      await writeDoctorPresentation(source);
+      const result = await nativeOffice.request('parse', { format: 'pptx', source, outputDir }, { timeoutMs: 30000 });
+      const reading = await readFile(join(outputDir, 'view.txt'), 'utf8');
+      if (result.pageCount !== 1 || !reading.split(/\r?\n/).includes(DOCTOR_SLIDE_TEXT)) throw new Error('Presentation text diagnostic failed');
+      return { passed: true, pageCount: result.pageCount };
+    });
+    const supportsMetafiles = process.platform === 'win32' && (process.arch === 'x64' || process.arch === 'arm64');
+    if (supportsMetafiles && !windowsMetafileBackend) {
+      process.exitCode = 1;
+      selftest.generatedWindowsMetafile = { ok: false, code: 'DOCUMENT_BACKEND_UNAVAILABLE',
+        dependency: `@koromix/koffi-win32-${process.arch}`, message: 'Reinstall the plugin with optional dependencies enabled.' };
+    } else if (supportsMetafiles) {
+      selftest.generatedWindowsMetafile = await diagnostic(async () => {
+        const source = join(root, 'doctor.wmf'), outputDir = join(root, 'metafile');
+        const wmf = Buffer.from('010009000003280000000100070000000000050000000b0200000000050000000c0296002c0107000000fc020000ff0000000000040000002d010000070000001b047800f0001e003c00030000000000', 'hex');
+        const imagePlan = { bytes: wmf.length, sha256: createHash('sha256').update(wmf).digest('hex'), width: 64, height: 32 };
+        await writeFile(source, wmf);
+        const result = await nativeOffice.request('render_static_image', { format: 'docx', source, outputDir, imagePlan,
+          config: { maxImageDimension: 64 } }, { timeoutMs: 30000 });
+        if (result.artifacts?.image !== 'image.png' || result.width !== imagePlan.width || result.height !== imagePlan.height) {
+          throw new Error('Windows metafile diagnostic dimensions failed');
+        }
+        const { default: sharp } = await import('sharp');
+        const pixels = await sharp(await readFile(join(outputDir, result.artifacts.image))).ensureAlpha()
+          .extract({ left: 32, top: 16, width: 1, height: 1 }).raw().toBuffer();
+        if (!pixels.equals(Buffer.from([255, 0, 0, 255]))) throw new Error('Windows metafile diagnostic pixels failed');
+        return { passed: true, width: result.width, height: result.height };
+      });
+    }
     const expectedText = 'docio PDF text';
     const stream = `BT /F1 10 Tf 10 60 Td (${expectedText}) Tj ET\n`;
     const objects = [
@@ -114,13 +152,14 @@ export async function runDoctor(environment: DoctorEnvironment): Promise<void> {
       plugin: `${manifest.name}@${manifest.version}`, node: process.version, os: process.platform, arch: process.arch,
       runtimeRole: 'standalone-cli', generation: binding?.generation ?? null,
       capabilities: binding?.capabilities ?? null, pythonEnvironment,
-      hostPeers, hostReady, pdfText, pdfRender, structured, workbook, office, selftest,
+      hostPeers, hostReady, pdfText, pdfRender, structured, legacyDoc, workbook, office, selftest,
       temporaryDirectoryWritable: true, cache: { isolatedPerHost: true, maxBytes: 2147483648 },
     }, null, 2)}\n`);
     if (!hostReady || !binding) process.exitCode = 1;
   } finally {
     await nativeWorkbook.dispose();
     await nativePdf.dispose();
+    await nativeOffice.dispose();
     await worker?.dispose();
     await rm(root, { recursive: true, force: true });
   }

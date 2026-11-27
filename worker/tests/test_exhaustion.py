@@ -155,7 +155,7 @@ def _run_worker(tmp_path, body, frames):
     script = f"""
 import dsh_document_worker.__main__ as worker
 from dsh_document_worker.errors import DocumentError
-def fail(backend, request, root):
+def fail(request, root):
 {body}
 worker.dispatch = fail
 worker.main()

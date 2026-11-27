@@ -55,6 +55,7 @@ class SetupBuildPolicyTests(unittest.TestCase):
             }
             with patch("packaging.markers.default_environment", return_value=environment):
                 dependencies = production_closure(self.lock)
+            self.assertEqual(set(dependencies), {"defusedxml", "olefile", "packaging", "pillow"})
             for name, version in dependencies.items():
                 with self.subTest(python=minor, package=name):
                     compatible = []

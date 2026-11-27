@@ -1,6 +1,6 @@
 import type { RuntimeEvidence } from './setup-runtime.js';
 
-export type SetupCapability = 'word' | 'workbook' | 'structured';
+export type SetupCapability = 'word';
 export type RuntimeSelection = { kind: 'candidate'; id: string } | { kind: 'explicit'; path: string } | { kind: 'managed' };
 export interface SetupSelection {
   python: RuntimeSelection;

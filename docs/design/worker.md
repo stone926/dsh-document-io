@@ -1,4 +1,4 @@
-# Python worker 设计决策
+# 文档 worker 设计决策
 
 操作、输入预算与产物合同见 [Worker 与解析](../modules/worker-and-parsing.md)。
 
@@ -13,9 +13,9 @@
 
 - 准备旧 CFB 副本时，只有分配图能证明最后缺少的字节属于未使用的扇区填充，才补齐这些字节。分配表和目录项必须在完整、无别名的可达图中各有所有者，准备过程拒绝冗余分配表；副本仍进入常规检查。规范依据为 [MS-CFB §2.2–2.6、§4.3](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb/965e60b4-0a45-4bc9-8a3d-56495a0187ca)。
 - PPT 增量保存会留下不再引用的旧幻灯片。沿编辑链从最新版本向前建立 persist 映射，同一 ID 取最新记录，再以活动 DocumentContainer 的幻灯片列表确定源序。页预算以内核对页结构和隐藏状态，后续活动引用只计数，使预算内的已核对映射仍可用于读取。规范依据为 MS-PPT §2.1.2、§2.3.2–2.3.5、§2.4.14.3、§2.4.14.5、§2.6.6，参见 [MS-PPT 格式规范](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ppt/1fc22d56-28f9-4818-bd45-67c2bf721ccf) 和 [MS-PPT 记录说明](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ppt/10dc4455-c5d8-4720-8646-8cde8644a040)。
-- PPTX 使用源关系解析有序幻灯片，绕开 `python-pptx` 的 `Presentation.slides` 对部件名的重编号，使输出仍指向原 OPC 部件。包复制为输出写入独立的 ZIP 条目元数据，保留源条目的 header offset 供后续读取。实现见 [pptx_reader.py](../../worker/dsh_document_worker/pptx_reader.py) 和 [pptx_compat.py](../../worker/dsh_document_worker/pptx_compat.py)。
-- `python-pptx` 的形状遍历不会深入 `mc:AlternateContent`，因此在私有副本上展开兼容分支，让可读形状进入正常的提取路径。`Requires` 按分支作用域解析命名空间 URI，保证同一 URI 的不同前缀得到一致选择，避免未知扩展抢占可读分支。OLE 预览在排除未选 Choice 后、分支展开前替换，保留适用的 Fallback 预览；生成标记在展开后写入，使诊断文字不影响分支取舍。一个已脱离 lxml 树的元素仍可能关联原文档，因此只有其祖先链仍连到幻灯片根时才登记替换。参见 [pptx_compat.py](../../worker/dsh_document_worker/pptx_compat.py) 和 [Open XML 兼容标记](https://learn.microsoft.com/en-us/office/open-xml/general/introduction-to-markup-compatibility)。
-- 嵌套组的预览坐标保留中间结果的小数部分，变换到最终空间后才量化为整数 EMU。中间坐标过早舍入可能把最终可见的宽度或高度压到零。阅读排序在物体边缘轻微接触或交叠时保留分栏能力，跨版心形状分隔上下区域并分别重算列。表格采用完整边界判断普通文本是否属于某个空格；对于带不可见留白的公式框，还有受尺寸限制的中心点规则。全页先计算候选关系再合并，避免处理顺序决定重叠表格和多候选单元格的取舍。实现见 [pptx_compat.py](../../worker/dsh_document_worker/pptx_compat.py)、[reading_order.py](../../worker/dsh_document_worker/reading_order.py) 和 [pptx_table_fill.py](../../worker/dsh_document_worker/pptx_table_fill.py)。
+- PPTX 按主部件的关系列表定位所选幻灯片，保留原 OPC 部件名和源页号。单页请求可以独立读取其版式、媒体和图表。实现见 [pptx-package.ts](../../src/pptx-package.ts) 和 [pptx-parser.ts](../../src/pptx-parser.ts)。
+- 兼容分支按作用域内的命名空间 URI 和内容选择。空公式、OLE 预览和可读原生形状分别保留可用表示和诊断。实现见 [pptx-compat.ts](../../src/pptx-compat.ts)。
+- 嵌套组的预览坐标保留中间结果的小数部分，变换到最终空间后才量化为整数 EMU。中间坐标过早舍入可能把最终可见的宽度或高度压到零。阅读排序在物体边缘轻微接触或交叠时保留分栏能力，跨版心形状分隔上下区域并分别重算列。表格采用完整边界判断普通文本是否属于某个空格；对于带不可见留白的公式框，还有受尺寸限制的中心点规则。全页先计算候选关系再合并，避免处理顺序决定重叠表格和多候选单元格的取舍。实现见 [pptx-compat.ts](../../src/pptx-compat.ts)、[pptx-reading-order.ts](../../src/pptx-reading-order.ts) 和 [pptx-table-fill.ts](../../src/pptx-table-fill.ts)。
 
 ## Word 字段与图片证据
 

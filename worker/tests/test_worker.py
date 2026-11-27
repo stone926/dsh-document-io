@@ -6,7 +6,8 @@ import sys
 import zipfile
 import pytest
 from dsh_document_worker.errors import DocumentError
-from dsh_document_worker.validation import inspect_source, controlled_path
+from dsh_document_worker.validation import inspect_source
+from dsh_document_worker.worker_input import controlled_path
 
 
 def test_signatures_and_limits(documents, config):
@@ -168,7 +169,7 @@ def test_structural_parse_rejects_formats_with_their_own_reading_operations(docu
 
 
 def test_jsonl_protocol_is_bounded_private_and_persistent(tmp_path):
-    requests = [dict(protocolVersion=3, id=n, op="health", format="pptx") for n in (1, 2)]
+    requests = [dict(protocolVersion=3, id=n, op="health", format="doc") for n in (1, 2)]
     process = subprocess.run([sys.executable, "-m", "dsh_document_worker"],
                              cwd=Path(__file__).resolve().parents[1], env=dict(os.environ, DSH_DOCUMENT_WORKER_ROOT=str(tmp_path)),
                              input="\n".join(json.dumps(request) for request in requests) + "\n", capture_output=True, text=True, timeout=30)

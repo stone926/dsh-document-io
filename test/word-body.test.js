@@ -23,7 +23,6 @@ async function project(bytes, { config, request = REQUEST, append = () => {} } =
     const pkg = await WordPackage.open(bytes, limits);
     return await projectDocxBody(pkg, request, {
       workDirectory, sourceSha256: createHash('sha256').update(bytes).digest('hex'), limits, metafileRenderer: true,
-      convertMath: () => assert.fail('Native formulas in a body batch must not call Python.'),
     }, append);
   } finally {
     await rm(workDirectory, { recursive: true, force: true });
