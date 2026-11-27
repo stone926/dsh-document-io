@@ -12,7 +12,7 @@
 
 [请求循环](../../worker/dsh_document_worker/__main__.py)把一次操作的失败归为三类：[exhaustion.py](../../worker/dsh_document_worker/exhaustion.py) 的 `memory_exhausted` 判定为内存耗尽时回传 `DOCUMENT_TOO_LARGE`（reason `memory-exhausted`，retryable，句子 `The document worker ran out of memory.`），响应带 `retireWorker` 并在写出后以退出码 3 结束进程，supervisor 停掉该进程，下一个请求启动新进程；其余 `DocumentError` 回传自身的 code、stage 与 reason；其他异常回传 `DOCUMENT_OPERATION_FAILED` 与异常类型名。
 
-`memory_exhausted` 沿异常的 `__cause__`/`__context__` 链查找一次失败的分配，解析器把库的失败包装成损坏、类型不符或后端不可用时，原始失败仍在链上。链上的一环按以下形式之一计入：`MemoryError`；Pillow 编解码器报告的 `out of memory[ error] when reading/writing image file`（无 errno）；errno 为 `ENOMEM` 或 Windows 错误码为 1455（提交上限）的 `OSError`；消息含操作系统内存不足文本的 `ImportError`（原生模块无法映射）；libxml2 错误类型为 `XML_ERR_NO_MEMORY` 的 lxml 错误（消息为 libxml2 自身尺寸上限的除外，例如 `huge text node`），以及内部错误类型且没有消息的 lxml 解析失败；expat 的 `XML_ERROR_NO_MEMORY`。捕获宽泛异常或 XML 解析错误后带着部分结果继续执行的处理器（ZIP 目录预检、演示稿的兼容标记展开与图表/图示/备注/批注读取、Word 源图与公式物化的可选环节）先调用 `handling_memory_exhaustion()`，是内存耗尽就原样重新抛出。
+`memory_exhausted` 沿异常的 `__cause__`/`__context__` 链查找一次失败的分配，解析器把库的失败包装成损坏、类型不符或后端不可用时，原始失败仍在链上。链上的一环按以下形式之一计入：`MemoryError`；Pillow 编解码器报告的 `out of memory[ error] when reading/writing image file`（无 errno）；errno 为 `ENOMEM` 或 Windows 错误码为 1455（提交上限）的 `OSError`；消息含操作系统内存不足文本的 `ImportError`（原生模块无法映射）；libxml2 错误类型为 `XML_ERR_NO_MEMORY` 的 lxml 错误（消息为 libxml2 自身尺寸上限的除外，例如 `huge text node`），以及内部错误类型且没有消息的 lxml 解析失败；expat 的 `XML_ERROR_NO_MEMORY`。捕获宽泛异常或 XML 解析错误后带着部分结果继续执行的处理器（ZIP 目录预检、演示稿的兼容标记展开与图表/图示/备注/批注读取、原始 DOC 字段与嵌入对象的可选解析环节）先调用 `handling_memory_exhaustion()`，是内存耗尽就原样重新抛出。
 
 请求同时携带宿主容量配置。Python worker 在每次调用前校验正整数容量字段，包括 `maxDocumentPages`（上限 5000）、`maxImagePixels`（上限 67108864）、`maxImageBytes`（上限 33554432）、`maxLineChars`（上限 2000）、`maxImageDimension`（上限 16384）、`parseTimeoutMs` 与 `officeRenderTimeoutMs`（上限 600000）。超出上限返回 `DOCUMENT_INVALID_ARGUMENT`。`pageLimit` 控制演示文稿 `inspect` 是否应用阅读页数预算。Word XML 预算 `maxXmlBytes`（默认 512 MiB）、`maxXmlDepth`、`maxXmlNodes`（默认 10000000）和 `maxXmlTextChars`（默认 16777216）都是宿主 `Config` 字段，从同一配置到达源图读取。容器预算 `maxArchiveEntries`（默认 50000）与 `maxUncompressedBytes`（默认 1 GiB）同样由宿主下发，约束 ZIP/CFB 条目数与解压总量。
 
@@ -21,7 +21,7 @@
 | `health` | Python 依赖版本及演示文稿或 Word 解析指纹 |
 | `inspect` / `prepare_legacy` | 容器检查 / 经证明的旧 CFB 尾部 padding 副本 |
 | `parse` | 解析已验证的 PPTX。幻灯片选择使用宿主的块索引 |
-| `word_math` / `word_image` | Node 读取线程提交的 OMML、EQ、OLE 数学作业以及需要 Pillow 的保存图像。数学输入和结果通过任务目录传递；图像返回 PNG 及其尺寸。 |
+| `word_math` / `word_image` | Node 读取线程提交嵌入 OLE 对象作业，按需请求 Pillow 生成保存图像的预览。OLE 元数据、载荷和结果通过私有任务目录传递。图像返回 PNG 及其尺寸。 |
 | `word_legacy` / `word_binary` / `word_prepare_doc` | 原 DOC ObjectPool/字段盘点、原始二进制主 story 图及归一化前字段书签副本。二进制图通过带摘要 manifest 返回，legacy/preparation metadata 通过独立 artifact 返回。 |
 
 ## 解析事实
@@ -38,7 +38,7 @@ PPTX 元数据根据包根关系定位主部件，以 `sldIdLst` 及主部件关
 
 DOCX 与归一化包的 `word-graph.jsonl` 及正文投影由 Node 线程生成，宿主验证并登记摘要。原始 DOC 二进制读取仍由 `word_protocol.publish()` 写出普通 `word-graph.json` 和资产清单；宿主校验其合计字节数、各文件摘要与图引用后转存为同一行式格式。
 
-DOCX 的默认读取指纹由 `WordReader.fingerprint()` 根据 Node 读取实现、Python 数学与原始 DOC 模块、锁文件和有效预算生成。显式配置数学转换器时另含其健康身份。字段、准入和恢复见 [Word 模块](word-source-graph.md)。
+DOCX 的默认读取指纹由 `WordReader.fingerprint()` 根据 Node 读取和公式转换实现、Node 的 Unicode 数据版本、Python 嵌入对象与原始 DOC 模块、锁文件和有效预算生成。字段、准入和恢复见 [Word 模块](word-source-graph.md)。
 
 ## 演示稿结构与阅读顺序
 
@@ -50,11 +50,11 @@ DOCX 的默认读取指纹由 `WordReader.fingerprint()` 根据 Node 读取实�
 
 `pptx_document.py` 生成 `document.json`、`view.txt` 和 `line-index.json`，按来源附加兼容性审计与图片清单。图片数据独立保存为 PNG，结构 JSON 通过对象序号与图片清单对应。[图片与 Office 路径](images-and-office.md)
 
-Word 公式按 sourceId 物化。默认内置 [omml_latex.py](../../worker/dsh_document_worker/omml_latex.py) 的 `omml-latex-v4` 将单个 OMML 节点转为 `kind=latex` 阅读表示，覆盖四类分数、前后上下标、根式、定界符、多重积分/求和等运算符及上下限、函数、矩阵、公式数组、重音、上下横线、常见组括号与数学字体样式。根式次数和 n-ary 上下限遵循源隐藏属性；n-ary 上下限以运算符的下标/上标输出，`limLoc` 的取值作为排版偏好记入 layoutNotes，输出中没有 `\limits` / `\nolimits`。Unicode 数学字母数字符号按字体族输出：普通衬线斜体码位输出其基字符（希腊字母为对应命令），粗斜体为 `\boldsymbol{…}`，U+210E 为 `h`，其余字体族保留各自的字体命令，规则见 [数学公式阅读表示](math-readability.md)。矩阵行和单元格对应 LaTeX 的行列分隔。转换使用 OMML 的 transitional/strict namespace，Unicode 符号映射和 TeX 字符转义；中文保存为 UTF-8 `\text{…}`，provenance 列出 amsmath、amssymb 和 Unicode/CJK 字体环境要求。
+Word 公式按 sourceId 物化。Word 线程内置 [office-math-omml.ts](../../src/office-math-omml.ts) 的 `omml-latex-v4` 将单个 OMML 节点转为 `kind=latex` 阅读表示，覆盖四类分数、前后上下标、根式、定界符、多重积分/求和等运算符及上下限、函数、矩阵、公式数组、重音、上下横线、常见组括号与数学字体样式。根式次数和 n-ary 上下限遵循源隐藏属性；n-ary 上下限以运算符的下标/上标输出，`limLoc` 的取值作为排版偏好记入 layoutNotes，输出中没有 `\limits` / `\nolimits`。Unicode 数学字母数字符号按字体族输出：普通衬线斜体码位输出其基字符（希腊字母为对应命令），粗斜体为 `\boldsymbol{…}`，U+210E 为 `h`，其余字体族保留各自的字体命令，规则见 [数学公式阅读表示](math-readability.md)。矩阵行和单元格对应 LaTeX 的行列分隔。转换使用 OMML 的 transitional/strict namespace，Unicode 符号映射和 TeX 字符转义；中文保存为 UTF-8 `\text{…}`，provenance 列出 amsmath、amssymb 和 Unicode/CJK 字体环境要求。
 
 `convert_omml(source_xml)` 返回 LaTeX、sourceCoverage、limitations、provenance 和节点诊断；诊断含相对节点路径、源 XML、代码与消息。未知结构/属性值、缺少或重复必需参数、意外 XML 文本和尾文本有可见 `\text{[OMML …]}` 标记；未解码 PUA 使用 `\text{[U+XXXX]}`，后代内容保留。此时 `sourceCoverage=partial`，职责保持 unresolved；issue 记录 sourceId、源 locator 和 reading/source XML/layout 恢复入口。run 的 Word 字体上下文、OMML 间距/对齐/尺寸偏好保存在 source XML 和 layoutNotes。`m:r` 或 `m:ctrlPr` 的 `w:rPr` 中，已识别的 Word 2010 `textFill/solidFill/schemeClr` 与 `srgbClr` 作为外观元数据处理；合法颜色值及空填充默认值保留在 source XML，`provenance.wordRunAppearance` 对相同填充 XML 去重并记录全部节点路径，颜色变换、其他填充结构及异常属性/内容仍生成源诊断。全角括号 FF08/FF09 映射为 LaTeX 括号并在 layoutNotes 记录宽度限制，U+0305 重音按源参数范围生成 `\overline{…}`。provenance 明确记录颜色、字体排版未精确重建，correctness 保持未经独立验证。形状特殊的定界符、组字符、边框隐藏/划线及 phantom 尺寸有源诊断和占位。
 
-内置 `omml-recursive-text-v1` 同时提供单独 `source-text` 表示，递归表示分数、上下标、根式、函数、定界符、矩阵、公式数组与运算符；未知结构带 `[OMML …]` 标记保留后代文本，缺少必需子节点与未解码 PUA 也有可见标记。该表示的 `kind=text`，provenance 记录其线性结构近似和未重建字体/排版；转换错误或已标记的数学错误使用同源文本恢复。
+内置 `omml-recursive-text-v2` 同时提供单独 `source-text` 表示，递归表示分数、上下标、根式、函数、定界符、矩阵、公式数组与运算符；未知结构带 `[OMML …]` 标记保留后代文本，缺少必需子节点与未解码 PUA 也有可见标记。该表示的 `kind=text`，provenance 记录其线性结构近似和未重建字体/排版；转换错误或已标记的数学错误使用同源文本恢复。
 
 Word 公式转换器按来源对象保存 LaTeX、递归文本和诊断。图内 OLE 保留静态预览与对象盘点，包含的文本框仍提取为独立 story。
 

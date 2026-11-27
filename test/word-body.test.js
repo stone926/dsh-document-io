@@ -10,19 +10,20 @@ import { wordAccounting } from '../dist/word-export.js';
 import { WordPackage } from '../dist/word-package.js';
 import { projectWordReading } from '../dist/word-projector.js';
 import { addWordSourceAlerts } from '../dist/word-reading-view.js';
-import { buildGraph, buildLimits, docx, mathStandIn, R, W } from './word-docx-fixture.js';
+import { buildGraph, buildLimits, docx, R, W } from './word-docx-fixture.js';
 
 const REQUEST = { alias: '分批.docx', format: 'docx', limits: { lineWidth: 120, maxOutputBytes: 1024 ** 2, maxTableRowBytes: 65536, grid: {} } };
 const uri = route => resourceUri(REQUEST.alias, route);
 const paragraph = text => `<x:p><x:r><x:t>${text}</x:t></x:r></x:p>`;
 
-async function project(bytes, { config, request = REQUEST, append = () => {}, convertMath = mathStandIn() } = {}) {
+async function project(bytes, { config, request = REQUEST, append = () => {} } = {}) {
   const workDirectory = await mkdtemp(join(tmpdir(), 'word-body-fixture-'));
   const limits = buildLimits(config);
   try {
     const pkg = await WordPackage.open(bytes, limits);
     return await projectDocxBody(pkg, request, {
-      workDirectory, sourceSha256: createHash('sha256').update(bytes).digest('hex'), limits, metafileRenderer: true, convertMath,
+      workDirectory, sourceSha256: createHash('sha256').update(bytes).digest('hex'), limits, metafileRenderer: true,
+      convertMath: () => assert.fail('Native formulas in a body batch must not call Python.'),
     }, append);
   } finally {
     await rm(workDirectory, { recursive: true, force: true });

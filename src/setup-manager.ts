@@ -106,13 +106,19 @@ export class SetupManager {
     if (this.options.legacyPythonPath) throw new SetupError('SETUP_LEGACY_CONFIGURATION', 'Remove the legacy pythonPath setting and select a base interpreter in Document environment settings.');
     const verified = this.verified;
     if (verified) {
-      if (sameIdentities(await fileIdentities(verified.paths), verified.identities)) return structuredClone(verified.binding);
-      this.verified = undefined;
+      const unchanged = sameIdentities(await fileIdentities(verified.paths), verified.identities);
+      this.ensureOpen();
+      if (this.verified === verified) {
+        if (unchanged) return structuredClone(verified.binding);
+        this.verified = undefined;
+      }
     }
     this.verifying ??= this.verifyBinding().finally(() => { this.verifying = undefined; });
     return structuredClone(await this.verifying);
   }
-  private async verifyBinding(): Promise<BoundEnvironment> {
+  private async verifyBinding(retry = true): Promise<BoundEnvironment> {
+    this.ensureOpen();
+    const signal = this.lifetime.signal;
     const stored = (name: string) => join(this.storage.root, ...name.split('/'));
     const paths = [stored(`bindings/${this.scope()}.json`)];
     const before = await fileIdentities(paths);
@@ -130,15 +136,20 @@ export class SetupManager {
     if (binding.manifestHash !== setupHash(raw)) throw new SetupError('SETUP_BINDING_INVALID', 'The environment verification record changed.');
     const inputs = await this.inputs();
     if (manifest.lockHash !== inputs.lockHash || manifest.projectHash !== inputs.projectHash || manifest.policyHash !== inputs.policyHash || manifest.workerProtocol !== WORKER_PROTOCOL_VERSION) throw new SetupError('SETUP_REPAIR_REQUIRED', 'The installed code requires environment verification or repair.');
-    const base = await this.backend.python(manifest.base.executable, { explicit: true, managed: manifest.base.origin === 'docio-managed-upstream' });
+    const base = await this.backend.python(manifest.base.executable, { explicit: true, managed: manifest.base.origin === 'docio-managed-upstream', signal });
     if (!base.compatible || JSON.stringify(baseIdentity(base)) !== JSON.stringify(baseIdentity(manifest.base))) throw new SetupError('SETUP_SOURCE_CHANGED', 'The selected base interpreter changed or was removed. Select and prepare a compatible base.');
     if (this.options.pythonSource) {
-      const selected = await this.backend.python(resolveUserPath(this.options.pythonSource), { explicit: true });
+      const selected = await this.backend.python(resolveUserPath(this.options.pythonSource), { explicit: true, signal });
       if (JSON.stringify(baseIdentity(selected)) !== JSON.stringify(baseIdentity(manifest.base))) throw new SetupError('SETUP_SELECTION_CHANGED', 'The requested Python source differs from the bound environment. Prepare the new selection.');
     }
     if (manifest.venvFingerprint && await executableFingerprint(manifest.pythonExecutable) !== manifest.venvFingerprint) throw new SetupError('SETUP_REPAIR_REQUIRED', 'The private interpreter changed. Prepare a new environment.');
     const after = await fileIdentities(paths);
-    if (sameIdentities(before, after)) this.verified = { binding: manifest, paths, identities: after };
+    this.ensureOpen();
+    if (!sameIdentities(before, after)) {
+      if (retry) return this.verifyBinding(false);
+      throw new SetupError('SETUP_BINDING_CHANGED', 'The profile environment changed during verification. Check the active environment in the plugin details.', true);
+    }
+    this.verified = { binding: manifest, paths, identities: after };
     return manifest;
   }
   async inspect(): Promise<SetupInspection> {
@@ -483,7 +494,7 @@ export class SetupManager {
     this.lifetime.abort();
     for (const task of this.tasks.values()) task.controller.abort();
     await Promise.allSettled([...this.accepting]);
-    await Promise.allSettled([...this.verifications]);
+    await Promise.allSettled([this.verifying, ...this.verifications]);
     await Promise.allSettled([...this.tasks.values()].map(task => task.promise));
   }
 }

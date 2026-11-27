@@ -3,36 +3,32 @@ import { resolve } from 'node:path';
 import { DocumentService } from './document-service.js';
 import { DecodedStates } from './decoded-states.js';
 import { workspacePaths } from './paths.js';
-import { DocumentError } from './errors.js';
+import { DocumentError, aborted } from './errors.js';
 import type { SetupManager } from './setup-manager.js';
 import type { BoundEnvironment, SetupCapability } from './setup-types.js';
-import { SetupError } from './setup-storage.js';
-import { isEbook, isPresentation, isWord } from './document-formats.js';
+import { isPresentation } from './document-formats.js';
 import { parseResourceUri } from './resource-uri.js';
+import { resolvePythonBinding } from './profile-worker.js';
 
 type WorkspaceArgs = ServiceArgs & { workspace: string };
-
-function setupRequired(reason: string, message: string) {
-  return new DocumentError('DOCUMENT_SETUP_REQUIRED', message,
-    { stage: 'setup', reason, requiresUserAction: true, setup: { bundle: 'dsh-document-io', action: 'open-bundle' } });
-}
+type WorkspaceDependencies = Omit<ServiceDependencies, 'workspace' | 'setup'>;
 
 function capability(args: ServiceArgs, image: boolean): SetupCapability | undefined {
-  if (isEbook(args.format) || args.format === 'pdf' || args.format === 'xlsx') return;
-  if (image || args.intent === 'image' || args.exportFormat === 'png') {
-    const route = args.resourceUri && parseResourceUri(args.resourceUri).route;
-    if (args.format === 'pptx' && (!route || /^slides\/[1-9]\d*\/(?:renders\/[1-9]\d*\/)?image\.png$/.test(route))) return;
-    if (args.format === 'docx' && (!route || route.startsWith('layout/'))) return;
-  }
-  if (isWord(args.format)) return 'word';
+  if (args.format === 'doc') return 'word';
   if (args.format === 'xls') return 'workbook';
-  if (isPresentation(args.format)) return 'structured';
+  if (!isPresentation(args.format)) return;
+  if (args.format === 'pptx' && (image || args.intent === 'image' || args.exportFormat === 'png')) {
+    const route = args.resourceUri && parseResourceUri(args.resourceUri).route;
+    if (!route || /^slides\/[1-9]\d*\/(?:renders\/[1-9]\d*\/)?image\.png$/.test(route)) return;
+  }
+  return 'structured';
 }
 
 export class WorkspaceServices {
-  config: Partial<DocumentConfig>; dependencies: Omit<ServiceDependencies, 'workspace'>; services: Map<string, DocumentService>; closed: boolean;
+  config: Partial<DocumentConfig>; dependencies: WorkspaceDependencies; services: Map<string, DocumentService>; closed: boolean;
   readonly retiring = new Set<DocumentService>();
-  constructor(config: Partial<DocumentConfig>, dependencies: Omit<ServiceDependencies, 'workspace'> = {}, private readonly setup?: SetupManager) {
+  private readonly lifetime = new AbortController();
+  constructor(config: Partial<DocumentConfig>, dependencies: WorkspaceDependencies = {}, private readonly setup?: Pick<SetupManager, 'resolveBinding'>) {
     this.config = config;
     this.dependencies = { ...dependencies, decodedStates: dependencies.decodedStates ?? new DecodedStates() };
     this.services = new Map();
@@ -42,25 +38,11 @@ export class WorkspaceServices {
     if (this.closed) throw new DocumentError('FS_ABORTED', 'Document service is closed.');
     workspacePaths(workspace);
     const key = resolve(workspace);
-    if (!this.services.has(key)) this.services.set(key, new DocumentService(this.config, { ...this.dependencies, workspace: key }));
+    if (!this.services.has(key)) this.services.set(key, new DocumentService(this.config, { ...this.dependencies, workspace: key, setup: this.setup }));
     return this.services.get(key)!;
   }
-  private async binding(setup: SetupManager): Promise<BoundEnvironment> {
+  private bound(workspace: string, binding: BoundEnvironment): DocumentService {
     if (this.closed) throw new DocumentError('FS_ABORTED', 'Document service is closed.');
-    let binding;
-    try { binding = await setup.resolveBinding(); }
-    catch (error) {
-      if (this.closed) throw new DocumentError('FS_ABORTED', 'Document service is closed.');
-      throw setupRequired(error instanceof SetupError ? error.code.toLowerCase().replaceAll('_', '-') : 'setup-unavailable',
-        'Prepare or repair the document environment in the dsh-document-io plugin details before reading this document.');
-    }
-    if (this.closed) throw new DocumentError('FS_ABORTED', 'Document service is closed.');
-    return binding;
-  }
-  private bound(workspace: string, binding: BoundEnvironment, capability?: SetupCapability): DocumentService {
-    if (this.closed) throw new DocumentError('FS_ABORTED', 'Document service is closed.');
-    if (capability && !binding.capabilities[capability].ready) throw setupRequired('capability-not-ready',
-      `The ${capability} capability needs environment verification in the dsh-document-io plugin details.`);
     const generations = `${resolve(workspace)}\0`, key = generations + binding.generation;
     if (!this.services.has(key)) {
       for (const [other, service] of this.services) {
@@ -81,7 +63,10 @@ export class WorkspaceServices {
     const run = async (args: ServiceArgs) => {
       const required = capability(args, image);
       if (!required) return work(native, args);
-      return work(this.bound(workspace, await this.binding(setup), required), args);
+      const signal = args.signal ? AbortSignal.any([args.signal, this.lifetime.signal]) : this.lifetime.signal;
+      const binding = await resolvePythonBinding(setup, required, signal);
+      aborted(signal);
+      return work(this.bound(workspace, binding), args);
     };
     return input.resourceUri ? run(input) : native.withInputSnapshot(input, run);
   }
@@ -102,6 +87,7 @@ export class WorkspaceServices {
   }
   close() {
     this.closed = true;
+    this.lifetime.abort();
     return Promise.all([...this.services.values(), ...this.retiring].map(service => service.close()));
   }
 }

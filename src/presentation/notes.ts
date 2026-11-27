@@ -194,6 +194,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
   MATH_KNOWN_ERROR: reader('located', note =>
     `${counted(note, 'source equation is', 'source equations are')} marked with a mathematical error.`),
   EQ_FIELD_PARTIAL: wordMathGap,
+  EQ_FIELD_STRUCTURE_UNRESOLVED: diagnostics,
   SYMBOL_PUA_UNMAPPED: fontGap,
 
   TABLE_GEOMETRY_UNVERIFIED: reader('unit', () => onImage("the table's position on the slide could not be verified")),

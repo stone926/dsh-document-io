@@ -24,7 +24,7 @@ async function implementationDigest(): Promise<string> {
     for (const name of names.sort()) hash.update(`${name}\0`).update(await readFile(join(directory, name)));
   };
   const modules = fileURLToPath(new URL('./', workerUrl));
-  await add(modules, (await readdir(modules)).filter(name => /^(word-.*|xlsx-zip|zip-inflate|xml-feed|opc-paths|symbol-maps|value-interner)\.js$/.test(name)));
+  await add(modules, (await readdir(modules)).filter(name => /^(word-.*|office-math-.*|xlsx-zip|zip-inflate|xml-feed|opc-paths|symbol-maps|value-interner)\.js$/.test(name)));
   const python = packagePath('worker', 'dsh_document_worker');
   await add(python, (await readdir(python)).filter(name => /^word_.*\.py$/.test(name) || PYTHON_MODULES.includes(name)));
   await add(packagePath('worker'), ['uv.lock']);
@@ -98,7 +98,7 @@ export class WordReader implements WordReaderClient {
     aborted(signal);
     const implementation = await (this.implementation ??= implementationDigest().catch(error => { this.implementation = undefined; throw error; }));
     aborted(signal);
-    return createHash('sha256').update(JSON.stringify({ implementation, settings: this.settings })).digest('hex');
+    return createHash('sha256').update(JSON.stringify({ implementation, unicode: process.versions.unicode, settings: this.settings })).digest('hex');
   }
 
   async build(request: WordBuildRequest, signal?: AbortSignal): Promise<WordBuildResult> {
@@ -109,6 +109,7 @@ export class WordReader implements WordReaderClient {
       const graph = builtGraph(result);
       return { ...graph, ...(result.evidence && { evidence: builtEvidence(result.evidence) }) };
     } catch (error) {
+      if (error instanceof DocumentError && error.code === 'DOCUMENT_PROCESS_CLEANUP_FAILED') throw error;
       aborted(signal);
       aborted(this.controller.signal);
       if (!completed || !(error instanceof DocumentError) || error.code === 'FS_ABORTED') throw error;
@@ -182,6 +183,7 @@ export class WordReader implements WordReaderClient {
       worker.ref();
       const mathLifetime = new AbortController();
       const mathSignal = AbortSignal.any([signal, mathLifetime.signal]);
+      let embeddedRequest: Promise<DocumentError | void> | undefined;
       let reusable = false;
       try {
         return await new Promise<unknown>((resolve, reject) => {
@@ -200,7 +202,10 @@ export class WordReader implements WordReaderClient {
           let reportedGraph = false;
           const message = (reply: WordWorkerOutput) => {
             if ('math' in reply) {
-              this.convertMath(reply.math, mathSignal).then(result => post({ math: { result } }), error => { if (!settled) post({ math: { error: wireError(error) } }); });
+              embeddedRequest = this.convertMath(reply.math, mathSignal).then(result => post({ math: { result } }), error => {
+                if (!settled) post({ math: { error: wireError(error) } });
+                if (error instanceof DocumentError && error.code === 'DOCUMENT_PROCESS_CLEANUP_FAILED') return error;
+              });
             } else if ('graphReady' in reply) {
               try {
                 if (!graphReady || reportedGraph) protocol();
@@ -236,6 +241,8 @@ export class WordReader implements WordReaderClient {
           this.idle.unref();
           worker.unref();
         } else await this.retire(worker);
+        const cleanupFailure = await embeddedRequest;
+        if (cleanupFailure) throw cleanupFailure;
       }
     }, signal);
   }

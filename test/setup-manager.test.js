@@ -69,7 +69,12 @@ async function fixture(t, options = {}) {
         desktopAvailability: 'not-applicable', diagnostics: [],
       };
     },
-    python: path => { state.probes.push(path); return evidence(path, 'python'); },
+    async python(path, options) {
+      state.probes.push(path);
+      const result = await evidence(path, 'python');
+      await state.probe?.(path, options);
+      return result;
+    },
     uv: path => evidence(path, 'uv'),
     async acquireUv() { assert.fail('explicit runtime selection must not download uv'); },
     async acquirePython() { assert.fail('explicit runtime selection must not download Python'); },
@@ -316,6 +321,38 @@ test('changes to a bound private interpreter require repair before worker use', 
   await writeFile(binding.pythonExecutable, 'replaced private interpreter');
   await assert.rejects(manager.resolveBinding(), hasCode('SETUP_REPAIR_REQUIRED'));
   assert.equal((await manager.inspect()).environment.state, 'repair-required');
+});
+
+test('verification observes a concurrent binding replacement and fails after unbinding', async t => {
+  const f = await fixture(t);
+  const manager = f.managerFor(), successor = f.managerFor('successor');
+  const original = await f.prepare(manager);
+  assert.equal(original.phase, 'succeeded');
+  const alternate = join(f.scratch, process.platform === 'win32' ? 'alternate.exe' : 'alternate');
+  await writeFile(alternate, 'another base interpreter');
+  const updated = await f.prepare(successor, { ...f.selection, python: { kind: 'explicit', path: alternate } });
+  assert.equal(updated.phase, 'succeeded');
+  assert.notEqual(updated.generation, original.generation);
+  const replacement = await successor.storage.read(`bindings/${setupHash(successor.profile)}.json`);
+  const bindingPath = `bindings/${setupHash(manager.profile)}.json`;
+
+  for (const present of [true, false]) {
+    const probing = deferred(), finish = deferred();
+    f.state.cleanup = () => finish.resolve();
+    f.state.probe = () => { f.state.probe = undefined; probing.resolve(); return finish.promise; };
+    const cold = f.managerFor();
+    const result = cold.resolveBinding();
+    const verified = present ? result : assert.rejects(result, hasCode('SETUP_REQUIRED'));
+    await probing.promise;
+    if (present) await manager.storage.write(bindingPath, { ...replacement, profile: manager.profile });
+    else await manager.storage.remove(bindingPath);
+    finish.resolve();
+    const value = await verified;
+    if (present) {
+      assert.equal(value.generation, updated.generation);
+      assert.equal((await cold.resolveBinding()).generation, updated.generation);
+    }
+  }
 });
 
 test('changes to generation lock inputs prevent binding reuse and require a fresh generation', async t => {

@@ -43,9 +43,9 @@ Node 源码位于 `src/**/*.ts`，编译设置见 [tsconfig.json](../../tsconfig
 
 保留清单按插件相对路径、注释原文及其前后最近的非空文本逐条匹配解释器指令、编译器指令和第三方归属说明。未匹配、重复或已失效的条目会令检查失败。Windows CI 对已有保留清单的 PR 目标提交比较路径和原文，拒绝扩充条目。[保留清单](../../scripts/comment-lint-baseline.json)
 
-Python 套件中的 Word 包集成用例以合成 DOCX 驱动已编译的 TS 读取线程，使用运行 pytest 的解释器处理数学作业；断言分别检查行式图和按定位重建的 XML。
+Python 套件中的 Word 包集成用例以合成 DOCX 驱动已编译的 TS 读取线程，用 Node 解释 OMML 和 EQ，通过运行 pytest 的解释器处理嵌入 OLE 对象；断言分别检查行式图和按定位重建的 XML。
 
-`test:package` 的 `DSH_DOCUMENT_TEST_NPM_CACHE` 可指定复用下载缓存。安装仍在仓库外新建空 consumer，npm 校验缓存 tarball 的完整性。默认使用测试私有缓存。安装后的宿主冒烟在没有 Python binding 时执行 PDF `read` 和 EPUB `read`/`export`，覆盖单独打包的 Node 后端与公开输出 schema。安装验收也从 consumer 启动包内 Word 线程，以含 Symbol 字符的 DOCX 检查模块寻址、字表、正文及其源图摘要。
+`test:package` 的 `DSH_DOCUMENT_TEST_NPM_CACHE` 可指定复用下载缓存。安装仍在仓库外新建空 consumer，npm 校验缓存 tarball 的完整性。默认使用测试私有缓存。安装后的宿主冒烟在没有 Python binding 时执行 PDF 读取、EPUB 读取与导出、包含公式的 DOCX 读取与文本导出，并验证 OLE 和 Pillow 图片预览的初始化错误，覆盖单独打包的 Node 后端与公开输出 schema。安装验收也从 consumer 启动包内 Word 线程，以含 Symbol 字符的 DOCX 检查模块寻址、字表、正文及其源图摘要。
 
 | 范围 | 代表测试 |
 |---|---|

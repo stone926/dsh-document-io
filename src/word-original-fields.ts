@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { DocumentError } from './errors.js';
-import { MATH_NAMESPACES, strip } from './word-graph-builder.js';
+import { OMML_NAMESPACES } from './office-math-omml-properties.js';
 import type { Attributes, BuildIssue, BuildObject, BuildRepresentation, WordGraphBuilder } from './word-graph-builder.js';
 import { planWordImage } from './word-images.js';
 import type { WordImageLimits } from './word-images.js';
 import { isWord } from './word-package.js';
 import type { WordPackage } from './word-package.js';
 import type { Materialized } from './word-symbols.js';
+import { stripWordSpace } from './word-text-space.js';
 import { attrLocal, comparePaths, eachNode, nodePath } from './word-xml.js';
 import type { XmlNode } from './word-xml.js';
 
@@ -60,7 +61,7 @@ function sameValue(left: unknown, right: unknown): boolean {
 }
 
 function blank(text: string): boolean {
-  return !strip(text);
+  return !stripWordSpace(text);
 }
 
 function ownAttribute(node: XmlNode, name: string): string | undefined {
@@ -544,7 +545,7 @@ export async function restoreOriginalFields(pkg: WordPackage, builder: WordGraph
       continue;
     }
 
-    const maths = enclosed.filter(node => MATH_NAMESPACES.has(node.ns) && node.local === 'oMath');
+    const maths = enclosed.filter(node => OMML_NAMESPACES.has(node.ns) && node.local === 'oMath');
     if (enclosed.some(node => !maths.includes(node) && !emptyRun(node)) || enclosed.some(node => !blank(node.tail))
       || maths.length !== (originalEq && !maths.length ? 0 : 1)) {
       reject(binding, 'bookmark-range-is-not-one-equation');

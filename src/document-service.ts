@@ -29,6 +29,7 @@ import { ArtifactCache, SingleFlight, readArtifact, readArtifactsWithin } from '
 import { PdfWorker } from './pdf-worker-client.js';
 import { pdfProjectionPolicy } from './pdf-native-policy.js';
 import { WorkerSupervisor } from './worker-supervisor.js';
+import { ProfileWordWorker } from './profile-worker.js';
 import { DocumentError, aborted, abortError } from './errors.js';
 import { validateResult } from './validate-result.js';
 import { loadPictureArtifacts } from './picture-resources.js';
@@ -106,7 +107,10 @@ export class DocumentService {
     this.ready.catch(() => {});
     this.cache = new ArtifactCache<ParseMetadata>(join(this.root, 'cache'), this.config.cacheMaxBytes);
     this.workbookWorker = dependencies.workbookWorker ?? new XlsxReader(this.config);
-    this.worker = dependencies.worker || new WorkerSupervisor({ ...this.config, root: this.root });
+    const workerConfig = { ...this.config, root: this.root };
+    this.worker = dependencies.setup
+      ? new ProfileWordWorker(dependencies.setup, pythonPath => new WorkerSupervisor({ ...workerConfig, pythonPath }), this.config.maxQueuedJobs)
+      : dependencies.worker ?? new WorkerSupervisor(workerConfig);
     this.wordReader = dependencies.wordReader ?? new WordReader(this.config, () => this.worker);
     this.nativeWorker = dependencies.pdfTextWorker;
     this.rendererWorker = dependencies.rendererWorker ?? new PdfWorker(this.config, this.root);

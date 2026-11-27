@@ -313,27 +313,45 @@ export async function readXmlTree(source: AsyncIterable<Uint8Array>, budget: Xml
 const TEXT_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '\r': '&#13;' };
 const ATTRIBUTE_ESCAPES: Record<string, string> = { ...TEXT_ESCAPES, '"': '&quot;', '\n': '&#10;', '\t': '&#9;' };
 
-function escapeText(value: string): string {
-  return value.replace(/[&<>\r]/g, character => TEXT_ESCAPES[character]!);
+interface XmlOutput {
+  push(...parts: string[]): void;
+  escaped?(value: string, attribute: boolean): void;
+  declarationPrefixes?: ReadonlySet<string>;
 }
 
-function escapeAttribute(value: string): string {
-  return value.replace(/[&<>"\r\n\t]/g, character => ATTRIBUTE_ESCAPES[character]!);
+function escapePattern(attribute: boolean): RegExp {
+  return attribute ? /[&<>"\r\n\t]/g : /[&<>\r]/g;
 }
 
-function writeDeclaration(prefix: string, uri: string, seen: Set<string> | undefined, out: string[]): void {
+function writeEscaped(value: string, attribute: boolean, out: XmlOutput): void {
+  if (out.escaped) {
+    out.escaped(value, attribute);
+    return;
+  }
+  const table = attribute ? ATTRIBUTE_ESCAPES : TEXT_ESCAPES;
+  out.push(value.replace(escapePattern(attribute), character => table[character]!));
+}
+
+function writeAttribute(name: string, value: string, out: XmlOutput): void {
+  out.push(' ', name, '="');
+  writeEscaped(value, true, out);
+  out.push('"');
+}
+
+function writeDeclaration(prefix: string, uri: string, seen: Set<string> | undefined, out: XmlOutput): void {
+  if (out.declarationPrefixes && !out.declarationPrefixes.has(prefix)) return;
   if (seen) {
     if (seen.has(prefix)) return;
     seen.add(prefix);
   }
-  out.push(prefix ? ` xmlns:${prefix}="` : ' xmlns="', escapeAttribute(uri), '"');
+  writeAttribute(prefix ? `xmlns:${prefix}` : 'xmlns', uri, out);
 }
 
-function writeDeclarations(declared: readonly string[], seen: Set<string> | undefined, out: string[]): void {
+function writeDeclarations(declared: readonly string[], seen: Set<string> | undefined, out: XmlOutput): void {
   for (let at = 0; at < declared.length; at += 2) writeDeclaration(declared[at]!, declared[at + 1]!, seen, out);
 }
 
-function writeScope(node: XmlNode, out: string[]): void {
+function writeScope(node: XmlNode, out: XmlOutput): void {
   const seen = new Set<string>(['xml']);
   writeDeclarations(node.declared, seen, out);
   const colon = node.qname.indexOf(':');
@@ -349,30 +367,91 @@ function writeScope(node: XmlNode, out: string[]): void {
   for (let at = node.parent; at; at = at.parent) writeDeclarations(at.declared, seen, out);
 }
 
-function writeNode(node: XmlNode, inherit: boolean, out: string[]): void {
+function writeStart(node: XmlNode, inherit: boolean, out: XmlOutput): void {
   out.push('<', node.qname);
   if (inherit) writeScope(node, out);
   else writeDeclarations(node.declared, undefined, out);
   const { attrs } = node;
-  for (let at = 0; at < attrs.length; at += 2) out.push(' ', attrs[at]!, '="', escapeAttribute(attrs[at + 1]!), '"');
-  if (!node.children.length && !node.text) {
-    out.push('/>');
-    return;
-  }
-  out.push('>');
-  if (node.text) out.push(escapeText(node.text));
-  for (const child of node.children) {
-    writeNode(child, false, out);
-    if (child.tail) out.push(escapeText(child.tail));
-  }
-  out.push('</', node.qname, '>');
+  for (let at = 0; at < attrs.length; at += 2) writeAttribute(attrs[at]!, attrs[at + 1]!, out);
 }
 
-export function serializeXmlFragment(node: XmlNode): string {
-  const out: string[] = [];
+function writeOpen(node: XmlNode, inherit: boolean, out: XmlOutput): boolean {
+  writeStart(node, inherit, out);
+  if (!node.children.length && !node.text) {
+    out.push('/>');
+    return false;
+  }
+  out.push('>');
+  if (node.text) writeEscaped(node.text, false, out);
+  return true;
+}
+
+function writeNode(node: XmlNode, inherit: boolean, out: XmlOutput): void {
+  if (!writeOpen(node, inherit, out)) return;
+  const stack = [{ node, next: 0 }];
+  while (stack.length) {
+    const frame = stack[stack.length - 1]!, child = frame.node.children[frame.next++];
+    if (child) {
+      if (writeOpen(child, false, out)) stack.push({ node: child, next: 0 });
+      else if (child.tail) writeEscaped(child.tail, false, out);
+    } else {
+      out.push('</', frame.node.qname, '>');
+      stack.pop();
+      if (stack.length && frame.node.tail) writeEscaped(frame.node.tail, false, out);
+    }
+  }
+}
+
+function writeFragment(node: XmlNode, includeTail: boolean, out: XmlOutput): void {
   writeNode(node, true, out);
-  if (node.tail) out.push(escapeText(node.tail));
+  if (includeTail && node.tail) writeEscaped(node.tail, false, out);
+}
+
+function qnamePrefixes(root: XmlNode): Set<string> {
+  const prefixes = new Set<string>();
+  eachNode(root, node => {
+    const separator = node.qname.indexOf(':');
+    prefixes.add(separator < 0 ? '' : node.qname.slice(0, separator));
+    for (let at = 0; at < node.attrs.length; at += 2) {
+      const name = node.attrs[at]!, colon = name.indexOf(':');
+      if (colon > 0) prefixes.add(name.slice(0, colon));
+    }
+  });
+  return prefixes;
+}
+
+export function serializeXmlFragment(node: XmlNode, includeTail = true, namespaces: 'complete' | 'qnames' = 'complete'): string {
+  const out: string[] = [];
+  const output: XmlOutput = namespaces === 'qnames'
+    ? { push(...parts) { out.push(...parts); }, declarationPrefixes: qnamePrefixes(node) }
+    : out;
+  writeFragment(node, includeTail, output);
   return out.join('');
+}
+
+const BYTE_LIMIT = Symbol('XML byte limit');
+
+export function xmlFragmentExceedsByteLimit(node: XmlNode, maxBytes: number, includeTail = true): boolean {
+  let bytes = 0;
+  function add(count: number): void {
+    bytes += count;
+    if (bytes > maxBytes) throw BYTE_LIMIT;
+  }
+  const out: XmlOutput = {
+    push(...parts) { for (const part of parts) add(Buffer.byteLength(part)); },
+    escaped(value, attribute) {
+      add(Buffer.byteLength(value));
+      const table = attribute ? ATTRIBUTE_ESCAPES : TEXT_ESCAPES;
+      for (const [character] of value.matchAll(escapePattern(attribute))) add(table[character!]!.length - 1);
+    },
+  };
+  try {
+    writeFragment(node, includeTail, out);
+  } catch (error) {
+    if (error !== BYTE_LIMIT) throw error;
+    return true;
+  }
+  return false;
 }
 
 export function comparePaths(a: readonly number[], b: readonly number[]): number {
@@ -393,20 +472,16 @@ function writeRange(node: XmlNode, path: number[], top: boolean, start: readonly
     writeNode(node, false, out);
     return;
   }
-  out.push('<', node.qname);
-  if (top) writeScope(node, out);
-  else writeDeclarations(node.declared, undefined, out);
-  const { attrs } = node;
-  for (let at = 0; at < attrs.length; at += 2) out.push(' ', attrs[at]!, '="', escapeAttribute(attrs[at + 1]!), '"');
+  writeStart(node, top, out);
   const mark = out.length;
   out.push('>');
-  if (inside && node.text) out.push(escapeText(node.text));
+  if (inside && node.text) writeEscaped(node.text, false, out);
   for (const child of node.children) {
     path.push(child.index);
     const within = comparePaths(start, path) <= 0 && (comparePaths(path, finish) <= 0 || isPathPrefix(finish, path));
     if (within || isPathPrefix(path, start) || isPathPrefix(path, finish)) {
       writeRange(child, path, false, start, finish, out);
-      if (within && child.tail && comparePaths(path, finish) < 0) out.push(escapeText(child.tail));
+      if (within && child.tail && comparePaths(path, finish) < 0) writeEscaped(child.tail, false, out);
     }
     path.pop();
   }

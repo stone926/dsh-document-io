@@ -1,0 +1,221 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import test from 'node:test';
+import { LATEX_READABILITY_VERSION, latexText, mathFence, normalizeLatex, rootIndex, scriptBase } from '../dist/office-math-latex.js';
+import { convertOmml, OMML_MAX_DEPTH, OMML_NAMESPACES, OmmlSourceError, renderOmml } from '../dist/office-math-omml.js';
+import { readXmlTree, serializeXmlFragment, XmlBudget, xmlFragmentExceedsByteLimit } from '../dist/word-xml.js';
+
+const [M, M_STRICT] = OMML_NAMESPACES;
+const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const W14 = 'http://schemas.microsoft.com/office/word/2010/wordml';
+const raw = String.raw;
+const element = (tag, body) => '<m:' + tag + '>' + body + '</m:' + tag + '>';
+const run = text => element('r', element('t', text));
+const wrap = (body, namespace = M, tag = 'oMath') => '<m:' + tag + ' xmlns:m="' + namespace + '" xmlns:w="' + W + '" xmlns:fill="' + W14 + '">' + body + '</m:' + tag + '>';
+const slot = (tag, value) => element(tag, run(value));
+const properties = (tag, body) => element(tag + 'Pr', body);
+const value = (tag, attribute) => '<m:' + tag + ' m:val="' + attribute + '"/>';
+
+async function xmlTree(xml) {
+  const fail = message => { throw new Error(message); };
+  async function* source() { yield Buffer.from(xml); }
+  return readXmlTree(source(), new XmlBudget({ corrupt: fail, tooLarge: fail }, 1_000, 256, 1_000_000));
+}
+
+test('LaTeX cleanup preserves style and script binding, and records the changes', () => {
+  const source = raw`\frac{\mathrm{a}\mathrm{b}}{\text{长}\text{度}}+x_{{1}}\pm{}z+\mathrm{\pi{}}^{2}`;
+  const expected = raw`\frac{\mathrm{ab}}{\text{长度}}+x_1\pm z+\mathrm{\pi}^2`;
+  const result = normalizeLatex(source);
+  assert.equal(result.text, expected);
+  assert.deepEqual(result.provenance, {
+    version: LATEX_READABILITY_VERSION,
+    inputSha256: createHash('sha256').update(source).digest('hex'),
+    changes: {
+      'merge-mathrm': 1, 'merge-text': 1, 'remove-single-script-braces': 3,
+      'replace-infix-terminator': 1, 'remove-symbol-terminator': 1,
+    },
+    status: 'applied',
+  });
+  assert.deepEqual(normalizeLatex(expected).provenance.changes, {});
+  for (const unchanged of [
+    raw`\mathrm{a}\mathrm{b}'`, raw`x_{i}9+x_{12}+x^{2}.5`, 'x_{i}\u0301',
+    raw`\alpha{}E+\alpha{}汉+\alpha{}'`, raw`\text{[OMML unknown]}\text{汉字}`,
+    raw`\operatorname* {x_{1}}`, raw`\begin {array}[t]{c@{$x_{1}$}}y_{2}\end{array}`,
+  ]) assert.equal(normalizeLatex(unchanged).text, unchanged);
+});
+
+test('LaTeX lexical and resource limits leave source text intact', () => {
+  for (const [source, reason] of [
+    [raw`\custom{a}{\text{甲}\text{乙}}`, 'unknown-command'],
+    [raw`\begin{verbatim}x_{1}\end{verbatim}`, 'unsupported-environment'],
+    [raw`\alpha{}%comment`, 'unsupported-comment'],
+    [raw`\verb|{x}|`, 'unsupported-lexical-command'],
+    [raw`\text{甲}\text{乙`, 'unbalanced-braces'],
+    ['x\\', 'unfinished-escape'],
+    ['{'.repeat(129) + 'x' + '}'.repeat(129), 'nesting-budget'],
+    ['{}'.repeat(100_001), 'token-budget'],
+    ['α'.repeat(1_000_001), 'text-budget'],
+  ]) {
+    const result = normalizeLatex(source);
+    assert.equal(result.text, source);
+    assert.equal(result.provenance.status, 'skipped');
+    assert.equal(result.provenance.reason, reason);
+  }
+});
+
+test('LaTeX text escapes literal input and preserves mathematical alphabets', () => {
+  assert.equal(latexText(raw`\input{bad}_%&#$`), raw`\backslash{}input\{bad\}\_\%\&\#\$`);
+  assert.equal(latexText('ℱ⊆ℝ'), raw`\mathcal{F}\subseteq{}\mathbb{R}`);
+  assert.equal(latexText('𝐀+𝑥+𝜶+𝘼+ℎ+°+中文'), raw`\mathbf{A}+x+\boldsymbol{\alpha{}}+\boldsymbol{\mathsf{A}}+h+°+\text{中文}`);
+  assert.equal(latexText('\u{f0000}'), raw`\text{[U+F0000]}`);
+  assert.equal(latexText('5Ω+ᵝᵟᵡᶿ+\u0374+Ω'), raw`5\text{Ω}+\text{ᵝᵟᵡᶿ}+ʹ+\Omega{}`);
+  assert.equal(scriptBase('x'), 'x');
+  assert.equal(scriptBase("x'"), "{x'}");
+  assert.equal(rootIndex('3'), '[3]');
+  assert.equal(rootIndex('n]'), '[{n]}]');
+  assert.equal(mathFence(raw`\langle`, 'x', raw`\rangle`) + 'y', raw`\left\langle x\right\rangle y`);
+});
+
+test('transitional and strict OMML preserve nested formula structure', async () => {
+  const script = element('sSup', slot('e', 'xy') + slot('sup', '2'));
+  const radical = element('rad', slot('deg', 'n+1') + slot('e', 'y'));
+  const source = element('f', element('num', script) + element('den', radical));
+  for (const namespace of [M, M_STRICT]) {
+    const result = await convertOmml(wrap(source, namespace));
+    assert.equal(result.text, raw`\frac{{xy}^2}{\sqrt[{n+1}]{y}}`);
+    assert.equal(result.sourceCoverage, 'accounted');
+    assert.deepEqual(result.diagnostics, []);
+  }
+  const para = await convertOmml(wrap(element('oMath', run('α+β')), M_STRICT, 'oMathPara'));
+  assert.equal(para.text, raw`\alpha+\beta`);
+});
+
+test('OMML honors fractions, script visibility, limit placement and structural functions', async () => {
+  for (const [type, expected] of [
+    ['bar', raw`\frac{n}{k}`], ['noBar', raw`\genfrac{}{}{0pt}{}{n}{k}`], ['lin', '{n}/{k}'], ['skw', raw`{}^n\! / \!{}_k`],
+  ]) {
+    const result = await convertOmml(wrap(element('f', properties('f', value('type', type)) + slot('num', 'n') + slot('den', 'k'))));
+    assert.equal(result.text, expected);
+    assert.deepEqual(result.diagnostics, []);
+  }
+  const hidden = element('sSub', properties('sSub', '<m:subHide/>') + slot('e', 'A') + slot('sub', 'hidden'));
+  const nary = element('nary', properties('nary', value('chr', '∑') + value('limLoc', 'undOvr') + '<m:supHide/>') + slot('sub', 'i=1') + slot('sup', 'hidden') + slot('e', 'x'));
+  const upward = [...'sin'].map(char => element('r', properties('r', value('sty', 'p')) + element('t', char))).join('');
+  const func = element('func', element('fName', upward) + slot('e', 'x'));
+  const result = await convertOmml(wrap(hidden + nary + func));
+  assert.equal(result.text, raw`A\sum_{i=1} {x}\sin {x}`);
+  assert.deepEqual(result.provenance.layoutNotes, ['naryPr/limLoc=undOvr: placement/typography not exactly reconstructed']);
+});
+
+test('OMML represents delimiters, matrix cells, equation arrays and decorations', async () => {
+  const matrix = element('m', element('mr', slot('e', 'a') + slot('e', 'b')) + element('mr', slot('e', 'c') + slot('e', 'd')));
+  const delimiters = element('d', properties('d', value('begChr', '[') + value('endChr', ']')) + element('e', matrix));
+  const array = element('eqArr', slot('e', 'a=b') + slot('e', 'c=d'));
+  const result = await convertOmml(wrap(delimiters + array));
+  assert.equal(result.text, raw`\left[\begin{matrix}a & b \\ c & d\end{matrix}\right]\begin{gathered}a=b \\ c=d\end{gathered}`);
+  for (const [source, expected] of [
+    [element('acc', properties('acc', value('chr', '\u0305')) + slot('e', 'x')), raw`\overline{x}`],
+    [element('bar', '<m:barPr/>' + slot('e', 'x')), raw`\underline{x}`],
+    [element('groupChr', slot('e', 'x+y')), raw`\underbrace{x+y}`],
+    [element('sPre', slot('sub', 'i') + slot('sup', 'j') + slot('e', 'x')), raw`{}_i^j{x}`],
+    [element('limUpp', slot('e', 'lim') + slot('lim', 'n→∞')), raw`\overset{n\to\infty}{lim}`],
+    [element('borderBox', slot('e', 'x')), raw`\boxed{x}`],
+    [element('phant', properties('phant', value('show', '0')) + slot('e', 'x')), raw`\phantom{x}`],
+  ]) {
+    const decorated = await convertOmml(wrap(source));
+    assert.equal(decorated.text, expected);
+    assert.deepEqual(decorated.diagnostics, []);
+  }
+});
+
+test('OMML retains namespace-aware appearance and declared symbol font evidence', async () => {
+  const fill = '<fill:textFill><fill:solidFill><fill:schemeClr fill:val="tx1"/></fill:solidFill></fill:textFill>';
+  const font = '<w:rFonts w:ascii="SymbolMT" w:hAnsi="SymbolMT"/>';
+  const styled = (text, props) => element('r', '<w:rPr>' + props + '</w:rPr>' + element('t', text));
+  const result = await convertOmml(wrap(styled('x', fill) + styled('y', fill) + styled('\uf0ce\uf0cd\uf0ec', font)));
+  assert.equal(result.text, raw`xy\in\subseteq{}⎧`);
+  assert.equal(result.sourceCoverage, 'accounted');
+  assert.deepEqual(result.provenance.wordRunAppearance.map(record => record.paths), [[[0, 0, 0], [1, 0, 0]]]);
+  assert.match(result.provenance.wordRunAppearance[0].sourceXml, /xmlns:fill=/);
+  const mappings = result.provenance.symbolMappings;
+  assert.deepEqual(mappings.map(item => [item.path, item.scalarIndex, item.decoded]), [
+    [[2, 1], 0, '∈'], [[2, 1], 1, '⊆'], [[2, 1], 2, '⎧'],
+  ]);
+  assert.equal(mappings[2].component, true);
+  assert.match(mappings[2].mapSha256, /^[a-f0-9]{64}$/);
+});
+
+test('OMML keeps required prefix declarations in validated appearance and complete scope for unknown markup', async () => {
+  const runWithFill = color => '<m:r xmlns:shade="' + W14 + '" xmlns:alias="urn:qname-value"><w:rPr>'
+    + '<fill:textFill xmlns:unused="urn:unused"><shade:solidFill>' + color + '</shade:solidFill></fill:textFill></w:rPr><m:t>x</m:t></m:r>';
+  const supported = await convertOmml(wrap(runWithFill('<shade:schemeClr fill:val="tx1"/>')));
+  assert.equal(supported.sourceCoverage, 'accounted');
+  assert.equal(supported.provenance.wordRunAppearance[0].sourceXml,
+    '<fill:textFill xmlns:fill="' + W14 + '" xmlns:shade="' + W14 + '"><shade:solidFill><shade:schemeClr fill:val="tx1"/></shade:solidFill></fill:textFill>');
+  const unknown = await convertOmml(wrap(runWithFill('<shade:schemeClr fill:val="tx1" fill:future="alias:item"/>')));
+  assert.equal(unknown.sourceCoverage, 'partial');
+  for (const evidence of [unknown.provenance.wordRunAppearance[0], unknown.diagnostics[0]]) {
+    assert.match(evidence.sourceXml, /xmlns:alias="urn:qname-value"/);
+    assert.match(evidence.sourceXml, /fill:future="alias:item"/);
+  }
+});
+
+test('OMML reports literal XML, unknown namespaces, and invalid properties with paths', async () => {
+  const body = element('f', slot('num', 'x'))
+    + element('rad', properties('rad', '<m:ctrlPr/>PROPERTY_TAIL' + value('degHide', 'maybe')) + slot('e', 'y'))
+    + '<f xmlns="urn:foreign">visible</f>' + run('\uf779');
+  const result = await convertOmml(wrap(body));
+  assert.equal(result.sourceCoverage, 'partial');
+  assert.match(result.text, /PROPERTY\\_TAIL/);
+  assert.match(result.text, /visible/);
+  assert.deepEqual(result.diagnostics.map(item => [item.path, item.message]), [
+    [[0], 'missing den'],
+    [[1, 0, 0], 'unexpected XML tail text'],
+    [[1, 0, 1], 'unsupported property degHide'],
+    [[2], 'uninterpreted f'],
+    [[3, 0], 'unresolved U+F779'],
+  ]);
+  assert.match(result.diagnostics[3].sourceXml, /xmlns="urn:foreign"/);
+  assert.equal(result.diagnostics[4].code, 'SYMBOL_PUA_UNMAPPED');
+  assert.equal((await convertOmml(wrap(''))).diagnostics[0].code, 'MATH_SOURCE_EMPTY');
+});
+
+test('OMML direct XML tree conversion binds paths to the formula subtree', async () => {
+  const document = await xmlTree('<wrapper xmlns:m="' + M + '"><before/>' + element('oMath', element('future', run('x'))) + 'foreign tail</wrapper>');
+  const result = renderOmml(document.children[1]);
+  assert.deepEqual(result.diagnostics[0].path, [0]);
+  assert.match(result.diagnostics[0].sourceXml, /xmlns:m=/);
+  assert.doesNotMatch(result.text, /foreign/);
+  assert.doesNotMatch(JSON.stringify(result.diagnostics), /foreign tail/);
+});
+
+test('OMML rejects unsafe parse input and bounds native tree conversion', async () => {
+  await assert.rejects(convertOmml('<!DOCTYPE x [<!ENTITY y "x">]>' + wrap('&y;')), OmmlSourceError);
+  await assert.rejects(convertOmml(wrap(run('中'.repeat(333_334)))), OmmlSourceError);
+  await assert.rejects(convertOmml('<not-math/>'), RangeError);
+  const nesting = OMML_MAX_DEPTH + 1;
+  const tree = await xmlTree(wrap('<m:e>'.repeat(nesting) + 'x' + '</m:e>'.repeat(nesting)));
+  assert.throws(() => renderOmml(tree), /OMML nesting exceeds the conversion budget/);
+});
+
+test('OMML applies the escaped UTF-8 fragment budget before the conversion depth limit', async () => {
+  const nesting = OMML_MAX_DEPTH + 1;
+  const tree = await xmlTree(wrap('<m:e>'.repeat(nesting) + '>'.repeat(250_000) + '</m:e>'.repeat(nesting)));
+  assert.throws(() => renderOmml(tree), OmmlSourceError);
+});
+
+test('fragment byte measurement includes inherited declarations and escapes, with optional root tail', async () => {
+  const tree = await xmlTree('<root xmlns:m="' + M + '" xmlns:other="urn:example?x&amp;y"><m:oMath other:val="💡&#9;&quot;">&lt;测试&gt;&#13;<m:t/>follow &amp; tail</m:oMath>外部&amp;</root>');
+  const math = tree.children[0];
+  const xml = serializeXmlFragment(math, false);
+  assert.match(xml, /xmlns:other="urn:example\?x&amp;y"/);
+  assert.match(xml, /other:val="💡&#9;&quot;"/);
+  assert.match(xml, /&lt;测试&gt;&#13;<m:t\/>follow &amp; tail/);
+  for (const includeTail of [false, true]) {
+    const byteLength = Buffer.byteLength(serializeXmlFragment(math, includeTail));
+    assert.equal(xmlFragmentExceedsByteLimit(math, byteLength, includeTail), false);
+    assert.equal(xmlFragmentExceedsByteLimit(math, byteLength - 1, includeTail), true);
+  }
+  math.tail = '外'.repeat(333_334);
+  assert.equal(renderOmml(math).sourceCoverage, 'partial');
+});

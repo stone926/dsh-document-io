@@ -126,8 +126,6 @@ def test_word_fingerprint_hashes_the_readability_module_and_the_math_converters(
     import dsh_document_worker.latex_readability as readability
     from dsh_document_worker.word_protocol import health
     word = health()["word"]
-    assert word["mathHealth"]["backend"] == "omml-latex"
-    assert word["mathHealth"]["state"] == word["mathHealth"]["textFallback"]["state"] == "ready"
     modules = word["modules"]
     assert {"latex_readability.py", "omml_latex.py", "symbol_maps.py", "word_mtef.py", "word_eq.py",
             "word_axmath.py"} <= set(modules)

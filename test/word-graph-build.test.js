@@ -15,14 +15,15 @@ test('相同的段落和 run 格式共享不可变样式，编号计数属于各
   assert.deepEqual(paragraphs.slice(2).map(p => p.attributes.resolvedMarker), ['1.', '2.']);
 });
 
-test('同一数学作业包含正文、隐藏和附属 story 的公式；正文不会混入隐藏公式', async () => {
+test('正文、隐藏和附属 story 的原生公式保留各自的阅读位置', async () => {
   const math = label => `<m:oMath><m:r><m:t>${label}</m:t></m:r></m:oMath>`, converter = mathStandIn();
   const g = await build(`<x:p>${math('x')}<x:r><x:rPr><x:vanish/></x:rPr>${math('h')}</x:r></x:p>`, {
     extra: { 'word/header.xml': `<x:hdr xmlns:x="${W}" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><x:p>${math('d')}</x:p></x:hdr>` },
     rels: [['h', R + 'header', 'header.xml', false]], convertMath: converter,
   });
   const eq = objectsOf(g, 'equation');
-  assert.equal(converter.requests.length, 1); assert.deepEqual(converter.requests[0].equations.map(j => j.sourceId), eq.map(o => o.sourceId));
+  assert.equal(converter.requests.length, 0);
+  assert.deepEqual(eq.map(o => g.representations.find(rep => rep.sourceId === o.sourceId && rep.role === 'reading').text), ['x', 'h', 'd']);
   assert.equal(eq[1].attributes.disposition, 'excluded'); assert.ok(eq[2].route.startsWith('headers/'));
   assert.ok(eq.every(o => o.representationIds.length));
 });

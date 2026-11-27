@@ -10,4 +10,6 @@
 
 用户先选择来源并生成计划。计划显示资源来源、动作、下载量可用性、写入目录和有效期。点击确认后调用 `start`。同一计划的启动重试保留相同 requestId。页面显示 Host 对 Word、旧式 XLS 和演示文稿逐项验证的 Python 能力。创建和复用环境时，通过全部能力验证后提交绑定。Docio doctor 用 Node PDFium 检查 [PDF 原生文字](resources-and-reading.md#pdf-原生文字)和页图，分别核对合成 PDF 的文字、页数与 PNG 尺寸。未解析到已验证的 Python 绑定时，doctor 仍报告 Node 检查结果，并给出 Python 环境处理提示和非零退出码。
 
+Word 的 Python 能力状态用于实际调用 OLE 内容提取或 Python 静态图片渲染的 DOCX 请求。普通 DOCX 的读取、纯文本导出和通过 Node 解码的图片预览可在页面显示环境尚未准备时运行。需要 Python 的请求在工具错误中附上插件详情的环境准备入口。
+
 作业状态每次间隔至少 1.5 秒轮询，连续失败三次或观察达到两小时后停止并提示刷新。面板卸载只中止观察，不调用取消。显式取消调用 Host 的 `cancel`；提交阶段禁用取消按钮。终态作业会重新读取环境事实。当前实现范围包括 Host 侧 `docioSetup` 管理端点及临时 DSH Web profile 上的 activation/status/plan 路径；Desktop 安装与启用旅程、UI 中 start/reload 操作尚未验证。

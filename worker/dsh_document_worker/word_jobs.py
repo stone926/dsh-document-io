@@ -7,8 +7,8 @@ import re
 from .errors import DocumentError
 from .exhaustion import handling_memory_exhaustion
 
-JOB_SCHEMA = "word-math-jobs-v1"
-RESULT_SCHEMA = "word-math-results-v1"
+JOB_SCHEMA = "word-embedded-jobs-v1"
+RESULT_SCHEMA = "word-embedded-results-v1"
 PAYLOAD_FILE = "math-payloads.bin"
 EQUATION_PROG_IDS = {"equation.3", "equation.dsmt4", "equation.axmath"}
 
@@ -31,33 +31,6 @@ def embedded_object_type(payload):
         if handling_memory_exhaustion():
             raise
         return dict(probeStatus="cfb-metadata-unavailable", errorType=type(error).__name__)
-
-
-def _equation(job):
-    from .word_materializers import _materialize_math
-    attributes = {}
-    if job.get("knownError"):
-        attributes["knownError"] = True
-    obj = dict(sourceId=job["sourceId"], kind="equation", route=job.get("route"), locator=job.get("locator") or {},
-               attributes=attributes, sourceXml=job["sourceXml"],
-               issueIds=[f"@{index}" for index in range(job.get("issueCount", 0))], representationIds=[])
-    graph = dict(issues=[], representations=[])
-    _materialize_math(graph, obj)
-    return dict(issues=graph["issues"], representations=graph["representations"], issueIds=obj["issueIds"],
-                attributes={key: attributes[key] for key in ("mathProfile", "disposition") if key in attributes})
-
-
-def _eq_field(job):
-    from .word_eq import convert_eq
-    converted = convert_eq(job["instruction"], job.get("runs"))
-    if job.get("structureUnresolved"):
-        converted.update(status="partial")
-        converted.pop("text", None)
-        converted["diagnostics"].append(dict(
-            code="EQ_FIELD_STRUCTURE_UNRESOLVED",
-            message="Nontext instruction content, nested fields or uncertain field boundaries remain source evidence; the assembled text is incomplete.",
-            offset=0))
-    return converted
 
 
 def _embedded(job, payloads):
@@ -125,14 +98,11 @@ def run_math(source, output, config):
         raise DocumentError("DOCUMENT_TOO_LARGE", "Word mathematics request exceeds its byte budget.")
     with source.open(encoding="utf8") as stream:
         job = json.load(stream)
-    if not isinstance(job, dict) or job.get("schema") != JOB_SCHEMA:
+    if not isinstance(job, dict) or job.get("schema") != JOB_SCHEMA or not isinstance(job.get("embedded"), list):
         raise DocumentError("DOCUMENT_WORKER_PROTOCOL", "Invalid Word mathematics request.")
-    result = dict(schema=RESULT_SCHEMA,
-                  equations=[_equation(item) for item in job.get("equations", [])],
-                  eqFields=[_eq_field(item) for item in job.get("eqFields", [])])
     payload_file = source.with_name(PAYLOAD_FILE)
     with (payload_file.open("rb") if payload_file.is_file() else nullcontext()) as payloads:
-        result["embedded"] = [_embedded(item, payloads) for item in job.get("embedded", [])]
+        result = dict(schema=RESULT_SCHEMA, embedded=[_embedded(item, payloads) for item in job["embedded"]])
     output.mkdir(parents=True, exist_ok=True)
     (output / "math-results.json").write_text(json.dumps(result, ensure_ascii=False, separators=(",", ":")), encoding="utf8")
     return dict(artifacts=dict(results="math-results.json"))

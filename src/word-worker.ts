@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, stat } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { readFile, stat } from 'node:fs/promises';
+import { basename, dirname } from 'node:path';
 import { parentPort } from 'node:worker_threads';
 import { DocumentError } from './errors.js';
 import { readArtifact } from './cache.js';
@@ -75,14 +75,12 @@ async function openPackage(stored: WordStoredFile, config: WordWorkerConfig): Pr
 async function build(request: WordBuildRequest, config: WordWorkerConfig): Promise<WordBuildResult> {
   const { limits } = config;
   const bytes = await fileBytes(request.source, limits.maxInputBytes, 'Word document');
-  const workDirectory = join(request.outputDir, 'math');
-  await mkdir(workDirectory, { mode: 0o700 });
   const original = request.original && {
     legacy: JSON.parse((await storedBytes(request.original.legacy, limits.maxArtifactBytes, 'Original document inventory')).toString('utf8')) as Record<string, unknown>,
     ...(request.original.preparation && { preparation: request.original.preparation }),
   };
   const graph = await buildWordGraph(bytes, { origin: request.origin, limits, metafileRenderer: config.metafileRenderer,
-    workDirectory, convertMath, ...(original && { original }) });
+    workDirectory: request.outputDir, convertMath, ...(original && { original }) });
   const result = writeWordBuild(graph, request, limits.maxArtifactBytes);
   if (request.evidence) {
     port.postMessage({ graphReady: result } satisfies WordWorkerOutput);

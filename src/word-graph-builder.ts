@@ -1,18 +1,18 @@
 import { hash } from 'node:crypto';
 import { DocumentError } from './errors.js';
+import { OMML_NAMESPACES } from './office-math-omml-properties.js';
 import { canonicalSymbolFont, decodeSymbol, isPua } from './symbol-maps.js';
 import { Interner } from './value-interner.js';
 import { integer, WordContext } from './word-context.js';
 import type { WordStyle } from './word-context.js';
 import { isWord, wordChild, wordFailures, WORD_NAMESPACES } from './word-package.js';
 import type { WordPackage } from './word-package.js';
-import { attr, clarkName, eachNode, nodePath, serializeXmlFragment, someNode } from './word-xml.js';
+import { hasNonspace, stripWordSpace, wordTokens } from './word-text-space.js';
+import { attr, clarkName, eachNode, nodePath, someNode } from './word-xml.js';
+import { interpretWordOmml, type WordOmmlResult } from './word-omml.js';
 import type { XmlNode } from './word-xml.js';
 
 export const MARKUP_COMPATIBILITY = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
-export const MATH_NAMESPACES: ReadonlySet<string> = new Set([
-  'http://schemas.openxmlformats.org/officeDocument/2006/math', 'http://purl.oclc.org/ooxml/officeDocument/math',
-]);
 export const VML_NAMESPACE = 'urn:schemas-microsoft-com:vml';
 export const DRAWING_NAMESPACES: ReadonlySet<string> = new Set([
   'http://schemas.openxmlformats.org/drawingml/2006/main', 'http://purl.oclc.org/ooxml/drawingml/main',
@@ -20,7 +20,7 @@ export const DRAWING_NAMESPACES: ReadonlySet<string> = new Set([
   'http://schemas.openxmlformats.org/drawingml/2006/picture', 'http://purl.oclc.org/ooxml/drawingml/picture',
   VML_NAMESPACE, 'urn:schemas-microsoft-com:office:office',
 ]);
-const SUPPORTED_NAMESPACES: ReadonlySet<string> = new Set([...WORD_NAMESPACES, ...MATH_NAMESPACES, ...DRAWING_NAMESPACES, MARKUP_COMPATIBILITY]);
+const SUPPORTED_NAMESPACES: ReadonlySet<string> = new Set([...WORD_NAMESPACES, ...OMML_NAMESPACES, ...DRAWING_NAMESPACES, MARKUP_COMPATIBILITY]);
 
 export type Attributes = Record<string, unknown>;
 export interface Locator {
@@ -98,19 +98,7 @@ const FIELD_CLASSES: Record<string, string> = {
   DATABASE: 'external', RD: 'external', DATE: 'date', TIME: 'date', CREATEDATE: 'date', SAVEDATE: 'date', PRINTDATE: 'date',
   QUOTE: 'literal',
 };
-const SPACE = '\\t\\n\\x0b\\x0c\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000';
-const NON_SPACE = new RegExp(`[^${SPACE}]`);
-const OUTER_SPACE = new RegExp(`^[${SPACE}]+|[${SPACE}]+$`, 'g');
-const SPACE_RUN = new RegExp(`[${SPACE}]+`);
 const HIDDEN_CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f؜‎‏‪-‮⁦-⁩]/g;
-
-export function strip(text: string): string {
-  return text.replace(OUTER_SPACE, '');
-}
-
-function words(text: string | undefined): string[] {
-  return text ? text.split(SPACE_RUN).filter(Boolean) : [];
-}
 
 export function visibleControls(text: string): string {
   HIDDEN_CONTROLS.lastIndex = 0;
@@ -159,7 +147,7 @@ export class WordGraphBuilder {
   readonly byId = new Map<string, BuildObject>();
   readonly usedParts = new Set<string>();
   readonly eqJobs: EqJob[] = [];
-  readonly equationJobs: { object: BuildObject; sourceXml: string }[] = [];
+  readonly equationJobs: { object: BuildObject; omml: WordOmmlResult }[] = [];
   readonly notes: BuildObject[] = [];
   readonly dropped = new Set<object>();
   part = '';
@@ -218,7 +206,7 @@ export class WordGraphBuilder {
 
   unsupportedMustUnderstand(element: XmlNode): boolean {
     const required = attr(element, 'MustUnderstand');
-    return required !== undefined && words(required).some(prefix => !SUPPORTED_NAMESPACES.has(element.scope.get(prefix) ?? ''));
+    return required !== undefined && wordTokens(required).some(prefix => !SUPPORTED_NAMESPACES.has(element.scope.get(prefix) ?? ''));
   }
 
   issue(object: BuildObject | null, code: string, message: string,
@@ -374,7 +362,7 @@ export class WordGraphBuilder {
     let selected: XmlNode | null = null, reason = 'unsupported-choice';
     for (const child of element.children) {
       if (child.ns !== MARKUP_COMPATIBILITY || child.local !== 'Choice') continue;
-      const required = words(attr(child, 'Requires'));
+      const required = wordTokens(attr(child, 'Requires'));
       if (required.length && required.every(prefix => SUPPORTED_NAMESPACES.has(child.scope.get(prefix) ?? ''))) {
         selected = child;
         reason = 'supported-requires';
@@ -480,7 +468,7 @@ export class WordGraphBuilder {
     const structureUnresolved = attributes.resultStatus !== 'missing' || Boolean(nested)
       || Boolean((attributes.uninterpretedInstructionSourceIds as unknown[] | undefined)?.length);
     attributes.eqConversion = null;
-    const source = this.representation(object, visibleControls(strip(instruction)));
+    const source = this.representation(object, visibleControls(stripWordSpace(instruction)));
     Object.assign(source, { role: 'diagnostic', origin: 'source-copy', provenance: { backend: 'word-eq-source-instruction', activation: 'none' } });
     const latex = this.representation(object);
     const issue = this.issue(object, 'EQ_FIELD_PARTIAL',
@@ -706,16 +694,16 @@ export class WordGraphBuilder {
       else this.opaque(element, story, parent, ctx, 'COMPATIBILITY_UNRESOLVED', 'No supported AlternateContent branch.');
       return;
     }
-    if (MATH_NAMESPACES.has(namespace)) {
+    if (OMML_NAMESPACES.has(namespace)) {
       if (tag === 'oMathPara') {
         const display: WalkContext = { ...ctx, displayMath: true };
         for (const child of element.children) if (child.local !== 'oMathParaPr') this.walk(child, story, parent, display);
       } else if (tag === 'oMath') {
         let sourceText = '';
-        eachNode(element, node => { if (node.local === 't' && MATH_NAMESPACES.has(node.ns)) sourceText += node.text; });
+        eachNode(element, node => { if (node.local === 't' && OMML_NAMESPACES.has(node.ns)) sourceText += node.text; });
         const object = this.object(element, 'equation', story, this.fieldParent(story, parent), { display: ctx.displayMath ?? false, sourceText,
           disposition: ctx.excluded ? 'excluded' : 'unresolved', excludedFromDefault: ctx.excluded, style: ctx.style }, true);
-        this.equationJobs.push({ object, sourceXml: serializeXmlFragment(element) });
+        this.equationJobs.push({ object, omml: interpretWordOmml(element) });
       } else this.opaque(element, story, parent, ctx);
       return;
     }
@@ -868,7 +856,7 @@ function scriptStyle(style: WordStyle): WordStyle {
 }
 
 function hexInteger(code: string): number | undefined {
-  const text = strip(code).replace(/^([+-]?)0[xX]/, '$1');
+  const text = stripWordSpace(code).replace(/^([+-]?)0[xX]/, '$1');
   if (!/^[+-]?[0-9a-fA-F]+(?:_[0-9a-fA-F]+)*$/.test(text)) return undefined;
   const value = Number.parseInt(text.replace(/_/g, ''), 16);
   return Number.isSafeInteger(value) ? value : undefined;
@@ -877,7 +865,7 @@ function hexInteger(code: string): number | undefined {
 export function contentBearing(node: XmlNode, parent?: XmlNode): boolean {
   const word = isWord(node);
   if (word && CONTENT_ELEMENTS.has(node.local) && !(node.local === 'tab' && isWord(parent, 'tabs'))
-    || node.local === 'oMath' && MATH_NAMESPACES.has(node.ns) || NON_SPACE.test(node.text)) return true;
+    || node.local === 'oMath' && OMML_NAMESPACES.has(node.ns) || hasNonspace(node.text)) return true;
   for (const child of node.children) if (contentBearing(child, node)) return true;
   return false;
 }

@@ -28,6 +28,8 @@ Ctrl+C 将当前作业显式交给 `cancel(jobId)`，等待取消完成及作业
 
 环境身份由 base 解释器身份、`pyproject.toml`、`uv.lock`、setup policy 和 worker protocol 共同确定。相同身份且验证仍有效的私有代次可以复用；新建代次完成安装和验证后才写入 profile binding。失败的候选代次不能替换已有 binding。绑定解析还会复核 owner 状态、项目锁哈希、隔离配置、venv 可执行文件指纹、base 解释器身份及当前代码要求。
 
+DOCX 的 Node 读取、源证据和原生预览直接使用工作区服务。执行 Python `word_math` 或 `word_image` 请求前才解析当前 profile binding，并核对 `word` 能力。每次请求使用已绑定代次的绝对解释器路径，排队和绑定检查共用该请求的时限。缺少可用绑定或能力时，请求返回 `DOCUMENT_SETUP_REQUIRED`。下一次 Python Word 请求发现解绑、能力失效或代次切换时，原 worker 停止接收新请求，已接收的任务结束后关闭。
+
 并发锁以 `<DSH home>/document-io/locks/` 下的进程声明文件实现，profile 作业、管理运行时和环境身份分别加锁。Windows 上打开其他参与者的声明遇到 `EPERM` 时，申请者在加锁时限内短暂重试同一文件。读到的票号参与排序，路径消失后才跳过该声明。持续的打开错误、等待超时和取消会结束本次申请。
 
 共享环境用 claims 记录活跃使用者。作业记录按阶段持久化；Host 进程退出后仍处于非终态的作业报告为 interrupted。显式 `cancel(jobId)` 请求取消并等待终态；提交 binding 的 committing 阶段不可取消。取消共享准备时，仅在没有其他活跃 claim 时中止底层计算。关闭服务会停止 Host 持有的作业；GUI 面板关闭只停止状态观察。

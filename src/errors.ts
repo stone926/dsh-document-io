@@ -42,3 +42,7 @@ export function aborted(signal?: AbortSignal) {
 export function abortError(): DocumentError {
   return new DocumentError('FS_ABORTED', 'Document operation cancelled.', { retryable: true });
 }
+
+export function workerTimeoutError(): DocumentError {
+  return new DocumentError('DOCUMENT_TIMEOUT', 'Document processing exceeded its time budget.', { retryable: true });
+}

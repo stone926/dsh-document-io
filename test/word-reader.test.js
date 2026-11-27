@@ -38,6 +38,18 @@ async function setup(t, { config = {}, python = noPython } = {}) {
   };
 }
 
+const inlineMath = '<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>';
+const embeddedObject = '<x:r><x:object><o:OLEObject ProgID="Equation.3" Type="Embed"/></x:object></x:r>';
+const oleDocument = () => docx('<x:p>' + embeddedObject + '</x:p>');
+
+function waitForCancellation(entered, release = async () => {}) {
+  return { request(_op, _data, { signal }) {
+    entered();
+    return new Promise((_, reject) => signal.addEventListener('abort',
+      () => { release().then(() => reject(signal.reason), reject); }, { once: true }));
+  } };
+}
+
 function mathWorker(calls = []) {
   const convert = mathStandIn();
   return {
@@ -94,30 +106,43 @@ test('an evidence deadline retains a completed build result, but cancellation an
   await assert.rejects(reader.build(job, cancel.signal), { code: 'FS_ABORTED' });
   reader.run = async () => { throw deadline; };
   await assert.rejects(reader.build(job), { code: 'DOCUMENT_TIMEOUT', stage: 'build' });
+  const stopped = new AbortController();
+  const cleanupFailure = new DocumentError('DOCUMENT_PROCESS_CLEANUP_FAILED', 'Worker still owns the source.');
+  reader.run = async (_task, _signal, _transfer, graphReady) => { graphReady(completed); stopped.abort(); throw cleanupFailure; };
+  await assert.rejects(reader.build(job, stopped.signal), error => error === cleanupFailure);
 });
 
-test('the mathematics of a build is converted by the Python worker beside the build', async t => {
-  const python = mathWorker(), { reader, request } = await setup(t, { python });
-  const bytes = docx('<x:p><x:r><x:t>area </x:t></x:r><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></x:p>');
-  const job = await request(bytes), built = await reader.build(job);
-  assert.equal(python.calls.length, 1);
-  const { data } = python.calls[0];
-  assert.equal(data.source, join(job.outputDir, 'math', 'math-jobs.json'));
-  assert.equal(data.outputDir, join(job.outputDir, 'math'));
-  assert.equal(data.format, 'docx');
-  assert.equal(python.requests[0].equations.length, 1);
-  assert.match(python.requests[0].equations[0].sourceXml, /<m:t>x<\/m:t>/);
+test('ordinary OMML and EQ fields are read in the Word worker without a Python request', async t => {
+  const { reader, request } = await setup(t);
+  const job = await request(docx('<x:p><x:r><x:t>area </x:t></x:r>' + inlineMath
+    + '<x:fldSimple x:instr=" EQ \\f(1,2) "/></x:p>'));
+  const built = await reader.build(job);
   const graph = decodeWordGraphStore(await readFile(join(job.outputDir, built.graph.file)));
   const equation = graph.objects.find(object => object.kind === 'equation');
-  assert.deepEqual(equation.representationIds, [`${equation.sourceId}:representation:reading`]);
-  assert.match(JSON.parse(await readFile(join(job.outputDir, built.reading.file))).lines[0], /^area \$\\mathrm\{.+\}\$$/);
+  for (const role of ['source-text', 'reading']) {
+    assert.ok(equation.representationIds.includes(equation.sourceId + ':representation:' + role));
+  }
+  const reading = JSON.parse(await readFile(join(job.outputDir, built.reading.file)));
+  assert.match(reading.lines.join('\n'), /area \$x\$/);
+  assert.match(reading.lines.join('\n'), /\\frac\{1\}\{2\}/);
+});
+
+test('a mixed document sends only its embedded object to the Python worker', async t => {
+  const python = mathWorker(), { reader, request } = await setup(t, { python });
+  const job = await request(docx('<x:p>' + inlineMath + embeddedObject + '</x:p>'));
+  const built = await reader.build(job);
+  assert.equal(python.calls.length, 1);
+  assert.equal(python.calls[0].data.format, 'docx');
+  assert.deepEqual(python.requests, [{ schema: 'word-embedded-jobs-v1', embedded: [{ progId: 'Equation.3', target: null }] }]);
+  const graph = decodeWordGraphStore(await readFile(join(job.outputDir, built.graph.file)));
+  assert.ok(graph.representations.some(rep => rep.kind === 'latex' && rep.role === 'reading' && rep.text === 'x'));
 });
 
 test('a failure of the mathematics backend fails the build with its code and leaves the reader usable', async t => {
   let failure = new DocumentError('DOCUMENT_TIMEOUT', 'Mathematics timed out', { stage: 'parse', retryable: true });
   const python = { async request() { if (failure) throw failure; return { artifacts: { results: 'other.json' } }; } };
   const { reader, request } = await setup(t, { python });
-  const equation = docx('<x:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></x:p>');
+  const equation = oleDocument();
   await assert.rejects(reader.build(await request(equation)), { code: 'DOCUMENT_TIMEOUT', message: 'Mathematics timed out', retryable: true });
   failure = new Error('private failure text');
   await assert.rejects(reader.build(await request(equation)), { code: 'DOCUMENT_OPERATION_FAILED', message: 'Word mathematics conversion failed.' });
@@ -194,12 +219,18 @@ test('a cancelled request stops its thread and the next request is answered', as
   await assert.rejects(reader.build(await request(bytes), before.signal), { code: 'FS_ABORTED' });
   let entered;
   const started = new Promise(resolve => { entered = resolve; }), during = new AbortController();
-  const waiting = setup(t, { python: { request: () => { entered(); return new Promise(() => {}); } } });
-  const blocked = await waiting;
-  const pending = blocked.reader.build(await blocked.request(docx('<x:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></x:p>')), during.signal);
+  let release;
+  const stopped = new Promise(resolve => { release = resolve; });
+  const blocked = await setup(t, { python: waitForCancellation(entered, () => stopped) });
+  const pending = blocked.reader.build(await blocked.request(oleDocument()), during.signal);
   const rejection = assert.rejects(pending, { code: 'FS_ABORTED' });
   await started;
   during.abort();
+  let finished = false;
+  void rejection.then(() => { finished = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(finished, false);
+  release();
   await rejection;
   assert.ok((await blocked.reader.build(await blocked.request(bytes))).reading);
   const source = await stored('package.docx', bytes);
@@ -216,7 +247,7 @@ test('a request that exceeds its deadline fails as retryable and does not block 
   } };
   const { reader, request } = await setup(t, { config: { parseTimeoutMs: 30000 }, python });
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const timeout = assert.rejects(reader.build(await request(docx('<x:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></x:p>'))),
+  const timeout = assert.rejects(reader.build(await request(oleDocument())),
     { code: 'DOCUMENT_TIMEOUT', retryable: true });
   await started;
   t.mock.timers.tick(30000);
@@ -229,8 +260,8 @@ test('a request that exceeds its deadline fails as retryable and does not block 
 test('disposing a reader rejects its running and later requests', async t => {
   let entered;
   const started = new Promise(resolve => { entered = resolve; });
-  const { reader, request } = await setup(t, { python: { request: () => { entered(); return new Promise(() => {}); } } });
-  const rejection = assert.rejects(reader.build(await request(docx('<x:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></x:p>'))), { code: 'FS_ABORTED' });
+  const { reader, request } = await setup(t, { python: waitForCancellation(entered) });
+  const rejection = assert.rejects(reader.build(await request(oleDocument())), { code: 'FS_ABORTED' });
   await started;
   await reader.dispose();
   await rejection;

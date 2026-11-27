@@ -5,6 +5,7 @@ export type { Crop } from './resource-types.js';
 import type { WorkerResult, WorkerClient } from './worker-types.js';
 import type { OfficeNormalizer, OfficePdfAdapter, OfficeRangeRenderer } from './office-adapter.js';
 import type { WordReaderClient } from './word-reader-types.js';
+import type { SetupManager } from './setup-manager.js';
 
 export type { DocumentFormat } from './document-formats.js';
 export interface SourceInfo { kind: string; version?: string; size?: number }
@@ -59,6 +60,7 @@ export interface PageRenderResult extends RenderResult { pageCount: number; page
 export interface ServiceDependencies {
   decodedStates?: import('./decoded-states.js').DecodedStates;
   workspace: string; worker?: WorkerClient; workbookWorker?: WorkerClient; rendererWorker?: WorkerClient; pdfTextWorker?: WorkerClient;
+  setup?: Pick<SetupManager, 'resolveBinding'>;
   wordReader?: WordReaderClient;
   normalizer?: OfficeNormalizer; rangeRenderer?: OfficeRangeRenderer;
   officePdf?: OfficePdfAdapter; provider?: unknown; getOfficeProvider?: () => unknown;

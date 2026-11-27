@@ -6,9 +6,9 @@
 
 `WorkspaceServices` 懒创建每个绝对 session workspace 的 `DocumentService`，不退回插件安装目录或进程 cwd。模型主入口走 `readResource/readNavigation/renderResource/exportResource/resolveResource`，委托给 `DocumentResources`；服务的 `derive/render` 提供底层计算。
 
-原文件调用先由 Node 识别授权来源的实际格式，包括 PDF、电子书、OOXML 和 CFB。源快照提供识别和后续处理所用的字节，发布前继续复查原 provider 的版本。PDF 原生文字、XLSX 与电子书使用工作区服务。依赖 Python 的操作按实际格式与操作验证对应能力，并按工作区和环境代次缓存服务。绑定换到新代次时，旧代次的服务从缓存移除，等在途操作结束后经 `DocumentService.retire()` 关闭并停掉自己的 worker。停止失败的服务留在 `retiring` 中，在 `WorkspaceServices.close()` 时一并报告。
+原文件调用先由 Node 识别授权来源的实际格式，包括 PDF、电子书、OOXML 和 CFB。源快照提供识别和后续处理所用的字节，发布前继续复查原 provider 的版本。PDF 原生文字、XLSX、电子书与 DOCX 使用工作区服务。DOCX 通过 [profile-worker.ts](../../src/profile-worker.ts) 在实际执行 Python 子任务前解析 `word` 能力，保留工作区服务和已发布资源；绑定换代时，旧 worker 完成已接纳的请求后关闭。DOC、XLS、PPT 与依赖 Python 的 PPTX 路径在分派时验证对应能力，并按工作区和环境代次缓存服务。绑定换到新代次时，旧代次的服务从缓存移除，等在途操作结束后经 `DocumentService.retire()` 关闭并停掉自己的 worker。停止失败的服务或 worker 在 `WorkspaceServices.close()` 时一并报告。
 
-环境绑定由 `SetupManager.resolveBinding` 验证。完整验证读取并哈希绑定、代次清单、锁文件与环境配置，并运行基础解释器核对其身份；验证成功且期间这些文件没有变化时，结果连同每个文件的身份（文件号、大小、修改与状态变更时间）保留在管理器中。之后的调用只重新取这些文件的身份，全部未变时直接返回上次结果的副本；任何一个文件被改写、删除或新出现（例如能力验证写入了健康记录、基础解释器被更新）都会重新做完整验证，失败的验证不保留。同时到达的调用共用一次完整验证。资源 URI 解析只读取注册表，后续使用记录格式选择后端并校验源摘要和权限。
+环境绑定由 `SetupManager.resolveBinding` 验证。完整验证读取并哈希绑定、代次清单、锁文件与环境配置，并运行基础解释器核对其身份；验证成功且期间这些文件没有变化时，结果连同每个文件的身份（文件号、大小、修改与状态变更时间）保留在管理器中。之后的调用只重新取这些文件的身份，全部未变时直接返回上次结果的副本。文件改写、删除或新出现都会重新做完整验证，例如能力验证写入了健康记录或基础解释器被更新。完整验证期间的文件变化触发一次重试。同时到达的调用共用完整验证。资源 URI 解析只读取注册表，后续使用记录格式选择后端并校验源摘要和权限。
 
 ## 三类 workspace 存储
 

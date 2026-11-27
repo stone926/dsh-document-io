@@ -10,10 +10,9 @@ from .exhaustion import handling_memory_exhaustion
 
 def health():
     from . import PROTOCOL_VERSION
-    from .word_materializers import word_math_health
     files = [p for p in Path(__file__).parent.glob('word_*.py')] + [Path(__file__).with_name(name) for name in ('omml_latex.py', 'latex_readability.py', 'symbol_maps.py', 'symbol_maps.json')]
     recipe = dict(schema='word-graph-v1', modules={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)},
-                  python=importlib.metadata.version('lxml'), mathHealth=word_math_health())
+                  python=importlib.metadata.version('lxml'))
     return dict(protocolVersion=PROTOCOL_VERSION, parseFingerprint=hashlib.sha256(json.dumps(recipe, sort_keys=True).encode()).hexdigest(),
                 serializerVersion='word-projector-v1', word=recipe, modelsRequired=False)
 

@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { Worker } from 'node:worker_threads';
-import { once } from 'node:events';
+import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { Context, Service } from '@deepseek-ai/cordis';
 import { ToolRuntime } from '@deepseek-ai/dsh-tools';
@@ -25,6 +23,10 @@ process.env.DSH_HOME = join(process.cwd(), 'test-home');
 const ctx = new Context();
 let toolSet;
 try {
+  ctx.provide('dshHomePath', () => process.env.DSH_HOME);
+  const packages = new Service(ctx, 'pluginPackages');
+  const profilesDir = join(process.env.DSH_HOME, 'profiles');
+  packages.resolution = { profilesDir, profileDir: join(profilesDir, 'package-profile') };
   new SystemPrompt(ctx, {}); new ToolRuntime(ctx); applyNativeExecutor(ctx);
   new TypertRegistry(ctx);
   const gateway = new TypertGatewayService(ctx, TypertGatewayService.Config({}));
@@ -52,8 +54,8 @@ try {
   await owner.await();
   const peer = { id: 'package-owner', ctx, principal: { kind: 'owner' }, signal: new AbortController().signal, interactions: 'none', dispose: async () => {} };
   const information = await gateway.invoke({ namespace: 'docioSetup', method: 'inspect', args: { request: {} }, peer });
-  assert.equal(information.profile, '(unselected)');
-  assert.equal(information.environment.state, 'needs-choice');
+  assert.equal(information.profile, 'package-profile');
+  assert.equal(information.environment.state, 'missing');
   assert.deepEqual(Object.keys(information.capabilities).sort(), ['structured', 'word', 'workbook']);
   assert.ok(Object.values(information.capabilities).every(capability => !capability.ready));
   assert.equal(information.binding, undefined);
@@ -96,28 +98,80 @@ try {
   const ebookExport = await call('export', { file_path: 'installed.epub', format: 'text', output_dir: 'ebook-export' });
   assert.equal(ebookExport.isError, false, JSON.stringify(ebookExport));
   assert.match(await readFile(join(workspace, 'ebook-export/reading.txt'), 'utf8'), /complete tail/);
-  const document = join(workspace, 'installed.docx'), outputDir = join(workspace, 'word-artifacts');
-  await mkdir(outputDir);
+  const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const relationshipRoot = 'http://schemas.openxmlformats.org/package/2006/relationships';
   const parts = {
-    '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
-    '_rels/.rels': '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="main" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
-    'word/document.xml': '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Installed Word </w:t><w:sym w:font="Symbol" w:char="F0CD"/></w:r></w:p></w:body></w:document>',
+    '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="bmp" ContentType="image/bmp"/><Default Extension="png" ContentType="image/png"/><Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    '_rels/.rels': `<Relationships xmlns="${relationshipRoot}"><Relationship Id="main" Type="${relationships}/officeDocument" Target="word/document.xml"/></Relationships>`,
   };
-  await writeFile(document, zipSync(Object.fromEntries(Object.entries(parts).map(([name, source]) => [name, strToU8(source)]))));
-  const thread = new Worker(join(dirname(pluginRequire.resolve('dsh-document-io/package.json')), 'dist', 'word-worker.js'));
-  try {
-    const reply = once(thread, 'message', { signal: AbortSignal.timeout(20000) });
-    thread.postMessage({ task: { op: 'build', request: { source: document, outputDir, origin: 'original', reading: { alias: 'installed.docx', format: 'docx',
-      limits: { lineWidth: 120, maxOutputBytes: 65536, maxTableRowBytes: 1024, grid: {} } } } },
-      config: { limits: { maxInputBytes: 65536, maxArtifactBytes: 65536, maxXmlBytes: 65536, maxXmlDepth: 64, maxWordObjects: 1000,
-        maxArchiveEntries: 100, maxUncompressedBytes: 65536, maxXmlNodes: 1000, maxXmlTextChars: 1000, maxImagePixels: 1000, maxImageDimension: 100 },
-        maxImageBytes: 65536, metafileRenderer: false } });
-    const [answer] = await reply;
-    assert.ok(answer.result?.reading, JSON.stringify(answer));
-    const view = JSON.parse(await readFile(join(outputDir, answer.result.reading.file), 'utf8'));
-    assert.deepEqual(view.lines, ['Installed Word ⊆']);
-    assert.equal(view.wordReadSummary.graphArtifact, answer.result.graph.sha256 + '.jsonl');
-  } finally { await thread.terminate(); }
+  const writeDocx = (name, body, targets = [], extras = {}) => {
+    const pkg = { ...parts, ...extras,
+      'word/document.xml': `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:r="${relationships}" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><w:body>${body}</w:body></w:document>`,
+      'word/_rels/document.xml.rels': `<Relationships xmlns="${relationshipRoot}">${targets.map(([id, type, path]) =>
+        `<Relationship Id="${id}" Type="${relationships}/${type}" Target="${path}"/>`).join('')}</Relationships>`,
+    };
+    return writeFile(join(workspace, name), zipSync(Object.fromEntries(Object.entries(pkg).map(([part, bytes]) =>
+      [part, typeof bytes === 'string' ? strToU8(bytes) : bytes]))));
+  };
+  const wordText = '<w:p><w:r><w:t xml:space="preserve">Installed Word </w:t><w:sym w:font="Symbol" w:char="F0CD"/></w:r></w:p>';
+  const wordTable = '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Packaged table cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
+  await writeDocx('installed.docx', wordText + wordTable);
+  const wordRead = await call('read', { file_path: 'installed.docx' });
+  assert.equal(wordRead.isError, false, JSON.stringify(wordRead));
+  const wordLines = wordRead.value.lines.map(line => line.text);
+  assert.match(wordLines.join('\n'), /Installed Word ⊆[\s\S]*Packaged table cell/);
+  const wordCached = await call('read', { file_path: wordRead.value.resourceUri });
+  assert.equal(wordCached.isError, false, JSON.stringify(wordCached));
+  assert.deepEqual(wordCached.value.lines, wordRead.value.lines);
+  await writeDocx('word-export.docx', wordText + wordTable);
+  const wordExport = await call('export', { file_path: 'word-export.docx', format: 'text', output_dir: 'word-export' });
+  assert.equal(wordExport.isError, false, JSON.stringify(wordExport));
+  assert.match(await readFile(wordExport.value.bundle.mainFile, 'utf8'), /Installed Word ⊆[\s\S]*Packaged table cell/);
+
+  const nativeMath = '<w:p><m:oMath><m:f><m:num><m:r><m:t>x</m:t></m:r></m:num><m:den><m:r><m:t>y</m:t></m:r></m:den></m:f></m:oMath></w:p>'
+    + String.raw`<w:p><w:fldSimple w:instr=" EQ \r(z) "/></w:p>`;
+  const expectMath = text => {
+    assert.match(text, /\\frac\{x\}\{y\}[\s\S]*\\sqrt\{z\}/);
+  };
+  await writeDocx('word-math.docx', nativeMath);
+  const mathRead = await call('read', { file_path: 'word-math.docx' });
+  assert.equal(mathRead.isError, false, JSON.stringify(mathRead));
+  expectMath(mathRead.value.lines.map(line => line.text).join('\n'));
+  await writeDocx('word-math-export.docx', nativeMath);
+  const mathExport = await call('export', { file_path: 'word-math-export.docx', format: 'text', output_dir: 'word-math-export' });
+  assert.equal(mathExport.isError, false, JSON.stringify(mathExport));
+  expectMath(await readFile(mathExport.value.bundle.mainFile, 'utf8'));
+
+  await writeDocx('word-ole.docx', wordText + '<w:p><w:r><w:object><o:OLEObject ProgID="Equation.3" r:id="object"/></w:object></w:r></w:p>',
+    [['object', 'oleObject', 'embeddings/math.bin']], { 'word/embeddings/math.bin': Buffer.from('Equation storage fixture') });
+  const expectedSetup = result => {
+    assert.equal(result.isError, true, JSON.stringify(result));
+    assert.equal(result.error.info.code, 'DOCUMENT_SETUP_REQUIRED');
+    assert.match(result.error.message, /dsh-document-io plugin details/);
+  };
+  expectedSetup(await call('read', { file_path: 'word-ole.docx' }));
+
+  const bitmap = Buffer.alloc(58);
+  bitmap.write('BM'); bitmap.writeUInt32LE(58, 2); bitmap.writeUInt32LE(54, 10);
+  bitmap.writeUInt32LE(40, 14); bitmap.writeInt32LE(1, 18); bitmap.writeInt32LE(1, 22);
+  bitmap.writeUInt16LE(1, 26); bitmap.writeUInt16LE(24, 28); bitmap.writeUInt32LE(4, 34);
+  const sharp = pluginRequire('sharp');
+  const png = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#a05090' } }).png().toBuffer();
+  const picture = id => `<w:p><w:r><w:pict><v:shape><v:imagedata r:id="${id}"/></v:shape></w:pict></w:r></w:p>`;
+  await writeDocx('word-images.docx', wordText + picture('png') + picture('bmp'),
+    [['png', 'image', 'media/image.png'], ['bmp', 'image', 'media/image.bmp']], { 'word/media/image.png': png, 'word/media/image.bmp': bitmap });
+  const pictureReading = await call('read', { file_path: 'word-images.docx' });
+  assert.equal(pictureReading.isError, false, JSON.stringify(pictureReading));
+  const pictureUri = index => `docio://word-images.docx/body/pictures/${index}/preview.png`;
+  for (let round = 0; round < 2; round++) {
+    const nativeImage = await call('read_image', { file_path: pictureUri(1) });
+    assert.equal(nativeImage.isError, false, JSON.stringify(nativeImage));
+    const image = nativeImage.content.find(block => block.type === 'image')?.attachment;
+    assert.ok(image);
+    const pixels = await sharp((await attachments.readImage(image)).data).removeAlpha().raw().toBuffer();
+    assert.deepEqual([...pixels], [160, 80, 144]);
+  }
+  expectedSetup(await call('read_image', { file_path: pictureUri(2) }));
   const invalidSelection = await call('read', { file_path: 'missing.pdf', sheet: 'Sheet1', range: 'A:A' });
   assert.equal(invalidSelection.isError, true);
   assert.match(invalidSelection.error.message, /range must be one A1 cell or a closed A1/);
@@ -128,7 +182,6 @@ try {
   assert.match(JSON.stringify(pdfRead.value), /Installed PDFium text/);
   assert.deepEqual(await readFile(join(workspace, 'installed.pdf')), pdf);
 
-  const sharp = pluginRequire('sharp');
   const calibration = pdfRenderCalibration();
   await writeFile(join(workspace, 'calibration.pdf'), calibration.bytes);
   const pdfImage = await call('read', { file_path: 'calibration.pdf', view: 'image', page: 1 });
@@ -171,5 +224,5 @@ try {
     assert.ok(yellow > 1000 && purple > 1000 && red === 0, JSON.stringify({ yellow, purple, red }));
     assert.deepEqual(await readFile(join(workspace, 'range-styled.xlsx')), bytes);
   }
-  console.log(JSON.stringify({ publicApply: true, setupInformationWithoutEnvironment: true, toolRegistration: true, stepAdmissionStable: true, agentLifecycleDuringStep: true, textDelegation: true, ebookReadingAndExport: true, selectionContract: true, pdfImageWithoutPython: true, pdfExportWithoutPython: true, ...(rangeFixture && { worksheetRangeWithoutPython: true }) }));
+  console.log(JSON.stringify({ publicApply: true, setupInformationWithoutEnvironment: true, toolRegistration: true, stepAdmissionStable: true, agentLifecycleDuringStep: true, textDelegation: true, ebookReadingAndExport: true, wordReadingAndExportWithoutPython: true, wordMathReadingAndExportWithoutPython: true, wordPreviewWithoutPython: true, wordOleAndBitmapRequireSetup: true, selectionContract: true, pdfImageWithoutPython: true, pdfExportWithoutPython: true, ...(rangeFixture && { worksheetRangeWithoutPython: true }) }));
 } finally { toolSet?.dispose(); await ctx.fiber.dispose(); }

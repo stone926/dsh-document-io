@@ -1,0 +1,76 @@
+import { WORD_NAMESPACES } from './word-package.js';
+import { hasNonspace } from './word-text-space.js';
+import type { XmlNode } from './word-xml.js';
+
+export const OMML_NAMESPACES: ReadonlySet<string> = new Set([
+  'http://schemas.openxmlformats.org/officeDocument/2006/math', 'http://purl.oclc.org/ooxml/officeDocument/math',
+]);
+
+export const WORD_2010_NAMESPACE = 'http://schemas.microsoft.com/office/word/2010/wordml';
+
+function childSets(entries: Record<string, string>): ReadonlyMap<string, ReadonlySet<string>> {
+  return new Map(Object.entries(entries).map(([name, children]) => [name, new Set(children ? children.split(' ') : [])]));
+}
+
+export const OMML_PROPERTIES = childSets({
+  oMathParaPr: 'jc', rPr: 'sty scr nor lit aln brk', argPr: 'argSz', fPr: 'type',
+  sSubPr: 'subHide', sSupPr: 'supHide', sSubSupPr: 'alnScr subHide supHide', sPrePr: 'subHide supHide', radPr: 'degHide',
+  dPr: 'begChr endChr sepChr grow shp', naryPr: 'chr limLoc grow subHide supHide',
+  limLowPr: '', limUppPr: '', funcPr: '', accPr: 'chr', barPr: 'pos', groupChrPr: 'chr pos vertJc',
+  boxPr: 'opEmu noBreak diff brk aln', borderBoxPr: 'hideTop hideBot hideLeft hideRight strikeH strikeV strikeBLTR strikeTLBR',
+  mPr: 'baseJc plcHide rSp rSpRule cGp cGpRule cSp mcs', mcPr: 'count mcJc',
+  eqArrPr: 'baseJc maxDist objDist rSp rSpRule', phantPr: 'show transp zeroAsc zeroDesc zeroWid', ctrlPr: '',
+});
+
+export const OMML_SLOTS = childSets({
+  f: 'num den', sSub: 'e sub', sSup: 'e sup', sSubSup: 'e sub sup', sPre: 'e sub sup', rad: 'e deg',
+  d: 'e', nary: 'e sub sup', limLow: 'e lim', limUpp: 'e lim', func: 'fName e', acc: 'e', bar: 'e',
+  groupChr: 'e', box: 'e', borderBox: 'e', phant: 'e', m: 'mr', mr: 'e', eqArr: 'e',
+});
+
+export const OMML_BOOLEAN_PROPERTIES: ReadonlySet<string> = new Set('nor lit aln alnScr degHide grow subHide supHide opEmu noBreak diff plcHide maxDist objDist hideTop hideBot hideLeft hideRight strikeH strikeV strikeBLTR strikeTLBR show transp zeroAsc zeroDesc zeroWid'.split(' '));
+export const OMML_PROPERTY_VALUES = childSets({
+  sty: 'p b i bi', scr: 'roman script fraktur double-struck sans-serif monospace', type: 'bar skw lin noBar',
+  pos: 'top bot', vertJc: 'top bot', limLoc: 'subSup undOvr', shp: 'centered match',
+});
+export const OMML_LAYOUT_PROPERTIES: ReadonlySet<string> = new Set('jc argSz alnScr grow shp vertJc limLoc baseJc plcHide rSp rSpRule cGp cGpRule cSp count mcJc maxDist objDist opEmu noBreak diff lit brk aln transp zeroAsc zeroDesc zeroWid'.split(' '));
+export const OMML_WORD_PROPERTIES: ReadonlySet<string> = new Set('rPr rFonts b bCs i iCs color sz szCs lang spacing position kern highlight vertAlign u shd'.split(' '));
+const WORD_FILL_CHILDREN = childSets({ textFill: 'solidFill', solidFill: 'schemeClr srgbClr', schemeClr: '', srgbClr: '' });
+const WORD_SCHEME_COLORS: ReadonlySet<string> = new Set('bg1 tx1 bg2 tx2 accent1 accent2 accent3 accent4 accent5 accent6 hlink folHlink dk1 lt1 dk2 lt2 phClr'.split(' '));
+
+export function isWordRunTextFill(node: XmlNode): boolean {
+  const properties = node.parent, run = properties?.parent;
+  return node.ns === WORD_2010_NAMESPACE && node.local === 'textFill' && properties !== undefined
+    && WORD_NAMESPACES.has(properties.ns) && properties.local === 'rPr' && run !== undefined
+    && OMML_NAMESPACES.has(run.ns) && (run.local === 'r' || run.local === 'ctrlPr');
+}
+
+export function wordFillAttributes(node: XmlNode): { kind: 'fill'; supported: boolean }
+  | { kind: 'color'; supported: boolean; value: string | undefined } {
+  const tag = node.local;
+  if (tag !== 'schemeClr' && tag !== 'srgbClr') return { kind: 'fill', supported: !node.attrs.length };
+  let value: string | undefined;
+  for (let at = 0; at < node.attrs.length; at += 2) {
+    const written = node.attrs[at]!;
+    if (written.endsWith(':val') && node.scope.get(written.slice(0, -4)) === WORD_2010_NAMESPACE) {
+      value = node.attrs[at + 1];
+      break;
+    }
+  }
+  const supported = node.attrs.length === 2 && value !== undefined
+    && (tag === 'schemeClr' ? WORD_SCHEME_COLORS.has(value) : /^[0-9a-fA-F]{6}$/.test(value));
+  return { kind: 'color', value, supported };
+}
+
+export function hasDuplicateWordFillChoice(node: XmlNode): boolean {
+  return node.children.length > 1 && !!WORD_FILL_CHILDREN.get(node.local)?.size;
+}
+
+export function isWordFillChild(parent: XmlNode, node: XmlNode): boolean {
+  return node.ns === WORD_2010_NAMESPACE && WORD_FILL_CHILDREN.get(parent.local)?.has(node.local) === true;
+}
+
+export function isSupportedWordFill(node: XmlNode): boolean {
+  return !hasNonspace(node.text) && wordFillAttributes(node).supported && !hasDuplicateWordFillChoice(node)
+    && node.children.every(child => isWordFillChild(node, child) && !hasNonspace(child.tail) && isSupportedWordFill(child));
+}

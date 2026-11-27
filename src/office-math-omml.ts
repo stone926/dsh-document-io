@@ -1,0 +1,518 @@
+import { escapeLatexText, isUnsupportedLatexScalar, latexSymbolCommand, latexText, MATH_FUNCTIONS, mathFence, normalizeLatex, rootIndex, scriptBase } from './office-math-latex.js';
+import type { LatexReadability } from './office-math-latex.js';
+import { hasDuplicateWordFillChoice, isSupportedWordFill, isWordFillChild, isWordRunTextFill, OMML_BOOLEAN_PROPERTIES, OMML_LAYOUT_PROPERTIES, OMML_NAMESPACES, OMML_PROPERTIES, OMML_PROPERTY_VALUES, OMML_SLOTS, OMML_WORD_PROPERTIES, wordFillAttributes } from './office-math-omml-properties.js';
+import { canonicalSymbolFont, decodeSymbol, isPuaCode, symbolMarker } from './symbol-maps.js';
+import { properties as wordProperties, resolveCharacterFont } from './word-context.js';
+import { WORD_NAMESPACES } from './word-package.js';
+import { hasNonspace } from './word-text-space.js';
+import { attrLocal, clarkName, readXmlTree, serializeXmlFragment, XML_NAMESPACE, XmlBudget, xmlFragmentExceedsByteLimit } from './word-xml.js';
+import type { XmlNode } from './word-xml.js';
+
+export { OMML_NAMESPACES, OMML_PROPERTIES, OMML_SLOTS, OMML_WORD_PROPERTIES } from './office-math-omml-properties.js';
+
+export const OMML_LATEX_VERSION = 'omml-latex-v4';
+export const OMML_MAX_DEPTH = 128;
+const MAX_SOURCE_BYTES = 1_000_000;
+
+const BOOLEAN_VALUES = new Set(['0', '1', 'true', 'false', 'on', 'off']);
+const ENABLED_VALUES = new Set(['1', 'true', 'on']);
+const CHARACTER_PROPERTIES = new Set(['chr', 'begChr', 'endChr', 'sepChr']);
+const CONTAINERS = new Set('oMath oMathPara e num den sub sup deg lim fName'.split(' '));
+const NESTED_PROPERTIES = new Set(['ctrlPr', 'mcs', 'mc', 'mcPr']);
+const FUNCTION_NAME_ELEMENTS = new Set(['fName', 'r', 't', 'rPr', 'scr', 'sty', 'nor', 'ctrlPr']);
+const ACCENTS = new Map(Object.entries({
+  '\u0302': 'widehat', '^': 'widehat', '\u0303': 'widetilde', '~': 'widetilde', '\u0304': 'overline', '¯': 'overline',
+  '\u0305': 'overline', '\u20d7': 'vec', '→': 'overrightarrow', '\u20d6': 'overleftarrow', '\u20e1': 'overleftrightarrow',
+  '\u0307': 'dot', '\u0308': 'ddot', '\u0306': 'breve', '\u030c': 'check', '\u0301': 'acute', '\u0300': 'grave',
+}));
+const NARY = new Map([
+  ...Array.from('∑∏∐∫∬∭∮⋃⋂⋁⋀⨁⨂', glyph => [glyph, latexSymbolCommand(glyph)!] as const),
+  ['∪', 'bigcup'], ['∩', 'bigcap'], ['∧', 'bigwedge'], ['∨', 'bigvee'],
+]);
+const DELIMITERS = new Map(Object.entries({
+  '': '.', '(': '(', ')': ')', '[': '[', ']': ']', '{': '\\{', '}': '\\}', '|': '|', '∣': '|',
+  '‖': '\\Vert', '∥': '\\Vert', '⟨': '\\langle', '⟩': '\\rangle', '〈': '\\langle', '〉': '\\rangle',
+  '⌊': '\\lfloor', '⌋': '\\rfloor', '⌈': '\\lceil', '⌉': '\\rceil', '（': '(', '）': ')',
+}));
+const GROUP_CHARACTERS = new Map(Object.entries({
+  '⏟:bot': 'underbrace', '⏞:top': 'overbrace', '︸:bot': 'underbrace', '︷:top': 'overbrace',
+  '→:top': 'overrightarrow', '←:top': 'overleftarrow',
+}));
+const RUN_SCRIPT = new Map(Object.entries({
+  script: 'mathcal', fraktur: 'mathfrak', 'double-struck': 'mathbb', 'sans-serif': 'mathsf', monospace: 'mathtt',
+}));
+const PHANTOM_DIMENSIONS = ['zeroAsc', 'zeroDesc', 'zeroWid'];
+
+export class OmmlSourceError extends Error {
+  override name = 'OmmlSourceError';
+}
+
+export interface OmmlDiagnostic extends Record<string, unknown> {
+  code: string;
+  path: number[];
+  element: string;
+  message: string;
+  sourceXml: string;
+  marker?: string;
+}
+
+interface OmmlAppearance {
+  sourceXml: string;
+  paths: number[][];
+  scope: string;
+}
+
+interface OmmlSymbolMapping extends Record<string, unknown> {
+  path: number[];
+  scalarIndex: number;
+  decoded: string;
+  fontResolution: Record<string, unknown>;
+}
+
+export interface OmmlConversion {
+  text: string;
+  diagnostics: OmmlDiagnostic[];
+  limitations: string[];
+  sourceCoverage: 'accounted' | 'partial';
+  provenance: {
+    backend: 'omml-latex';
+    version: typeof OMML_LATEX_VERSION;
+    readability: LatexReadability;
+    scope: string;
+    latexRequirements: string[];
+    typographyAndPlacement: string;
+    symbolMappings: OmmlSymbolMapping[];
+    wordRunAppearance: OmmlAppearance[];
+    layoutNotes: string[];
+    limitations: string[];
+  };
+}
+
+function sourceInvalid(message: string): never {
+  throw new OmmlSourceError(message);
+}
+
+function sourceBudgetExceeded(): never {
+  throw new OmmlSourceError('Source OMML exceeds the byte budget.');
+}
+
+export async function parseOmml(sourceXml: string): Promise<XmlNode> {
+  if (typeof sourceXml !== 'string') return sourceInvalid('Source OMML must be XML text.');
+  if (Buffer.byteLength(sourceXml) > MAX_SOURCE_BYTES) return sourceBudgetExceeded();
+  async function* bytes() { yield Buffer.from(sourceXml); }
+  return readXmlTree(bytes(), new XmlBudget({ corrupt: sourceInvalid, tooLarge: sourceInvalid },
+    MAX_SOURCE_BYTES, OMML_MAX_DEPTH + 1, MAX_SOURCE_BYTES));
+}
+
+export async function convertOmml(sourceXml: string): Promise<OmmlConversion> {
+  return renderOmml(await parseOmml(sourceXml));
+}
+
+function validateSource(root: XmlNode): void {
+  if (xmlFragmentExceedsByteLimit(root, MAX_SOURCE_BYTES, false)) sourceBudgetExceeded();
+  if (!OMML_NAMESPACES.has(root.ns) || root.local !== 'oMath' && root.local !== 'oMathPara') {
+    throw new RangeError('Source root is not an OMML equation');
+  }
+  function visit(node: XmlNode, depth: number): void {
+    if (depth > OMML_MAX_DEPTH) throw new RangeError('OMML nesting exceeds the conversion budget');
+    for (const child of node.children) visit(child, depth + 1);
+  }
+  visit(root, 0);
+}
+
+function children(node: XmlNode, local: string): XmlNode[] {
+  return node.children.filter(child => child.local === local && OMML_NAMESPACES.has(child.ns));
+}
+
+function attributes(node: XmlNode): [ns: string, name: string, value: string][] {
+  const result: [string, string, string][] = [];
+  for (let index = 0; index < node.attrs.length; index += 2) {
+    const qname = node.attrs[index]!, colon = qname.indexOf(':');
+    const ns = colon < 0 ? '' : node.scope.get(qname.slice(0, colon)) ?? (qname.startsWith('xml:') ? XML_NAMESPACE : '');
+    result.push([ns, attrLocal(qname), node.attrs[index + 1]!]);
+  }
+  return result;
+}
+
+function attributeRecord(node: XmlNode): Record<string, string> {
+  return Object.fromEntries(attributes(node).map(([ns, name, value]) => [ns ? `{${ns}}${name}` : name, value]));
+}
+
+function property(node: XmlNode, key: string, fallback: string): string {
+  for (const child of node.children) {
+    if (!OMML_NAMESPACES.has(child.ns) || !OMML_PROPERTIES.has(child.local)) continue;
+    const valueNode = children(child, key)[0];
+    if (!valueNode) continue;
+    const value = attributes(valueNode).find(([ns, name]) => OMML_NAMESPACES.has(ns) && name === 'val')?.[2];
+    if (value !== undefined) return value;
+    if (OMML_BOOLEAN_PROPERTIES.has(key)) return '1';
+    if (CHARACTER_PROPERTIES.has(key)) return '';
+    return key === 'limLoc' ? 'undOvr' : fallback;
+  }
+  return fallback;
+}
+
+function enabled(node: XmlNode, key: string, fallback = false): boolean {
+  return ENABLED_VALUES.has(property(node, key, fallback ? '1' : '0'));
+}
+
+function* descendants(node: XmlNode): IterableIterator<XmlNode> {
+  yield node;
+  for (const child of node.children) yield* descendants(child);
+}
+
+function allText(node: XmlNode): string {
+  let result = node.text;
+  for (const child of node.children) result += allText(child) + child.tail;
+  return result;
+}
+
+function placeholder(label: string): string {
+  return `\\text{[OMML ${escapeLatexText(label)}]}`;
+}
+
+class OmmlRenderer {
+  private readonly diagnostics: OmmlDiagnostic[] = [];
+  private readonly seenIssues = new WeakMap<XmlNode, Set<string>>();
+  private readonly fragments = new WeakMap<XmlNode, string>();
+  private readonly layoutNotes = new Set<string>();
+  private readonly appearance = new Map<string, number[][]>();
+  private readonly symbolMappings: OmmlSymbolMapping[] = [];
+  private readonly transformedText = new WeakMap<XmlNode, string>();
+
+  constructor(private readonly root: XmlNode) {}
+
+  convert(): OmmlConversion {
+    let text = this.render(this.root);
+    for (const diagnostic of this.diagnostics) {
+      const marker = diagnostic.marker ?? placeholder(diagnostic.message);
+      if (!text.includes(marker)) text += marker;
+    }
+    if (!hasNonspace(text)) text = this.issue(this.root, 'source empty', 'MATH_SOURCE_EMPTY', { reason: 'source-has-no-equation-content' });
+    const readable = normalizeLatex(text), diagnostics = this.diagnostics;
+    const limitations = [...new Set(diagnostics.map(diagnostic => diagnostic.message))].sort();
+    return {
+      text: readable.text, diagnostics, limitations, sourceCoverage: diagnostics.length ? 'partial' : 'accounted',
+      provenance: {
+        backend: 'omml-latex', version: OMML_LATEX_VERSION, readability: readable.provenance,
+        scope: 'single source OMML structural conversion',
+        latexRequirements: ['amsmath', 'amssymb', 'unicode-math', 'Unicode TeX engine with a Unicode math font and source-language text fonts'],
+        typographyAndPlacement: 'not-exactly-reconstructed', symbolMappings: this.symbolMappings,
+        wordRunAppearance: Array.from(this.appearance, ([sourceXml, paths]) => ({ sourceXml, paths, scope: 'Word run text fill; color not exactly reconstructed' })),
+        layoutNotes: [...this.layoutNotes].sort(), limitations,
+      },
+    };
+  }
+
+  private path(node: XmlNode): number[] {
+    const result: number[] = [];
+    for (let at: XmlNode | undefined = node; at && at !== this.root; at = at.parent) result.push(at.index);
+    return result.reverse();
+  }
+
+  private fragment(node: XmlNode): string {
+    let xml = this.fragments.get(node);
+    if (xml === undefined) {
+      xml = serializeXmlFragment(node, node !== this.root);
+      this.fragments.set(node, xml);
+    }
+    return xml;
+  }
+
+  private issue(node: XmlNode, message: string, code = 'MATH_SOURCE_UNSUPPORTED', details: Record<string, unknown> = {}): string {
+    let seen = this.seenIssues.get(node);
+    if (!seen) this.seenIssues.set(node, seen = new Set());
+    const key = JSON.stringify([code, message, details]);
+    if (!seen.has(key)) {
+      this.diagnostics.push({ ...details, code, path: this.path(node), element: node.local, message, sourceXml: this.fragment(node) });
+      seen.add(key);
+    }
+    return placeholder(message);
+  }
+
+  private literal(node: XmlNode, value: string): string {
+    if (!value) return '';
+    let run: XmlNode | undefined = node;
+    while (run && run.local !== 'r') run = run === this.root ? undefined : run.parent;
+    let fontProps: XmlNode | undefined;
+    for (const child of run?.children ?? []) {
+      if (child.local === 'rPr' && WORD_NAMESPACES.has(child.ns)) fontProps = child;
+    }
+    const fontStyle = wordProperties(fontProps);
+    const projected: string[] = [];
+    let scalarIndex = 0;
+    for (const scalar of value) {
+      const code = scalar.codePointAt(0)!, pua = isPuaCode(code);
+      const fontResolution = pua || fontProps && code >= 32 && code <= 255 ? resolveCharacterFont(fontStyle, code) : undefined;
+      const font = fontResolution?.status === 'resolved' ? fontResolution.name : undefined;
+      const symbolFont = canonicalSymbolFont(font);
+      let decodedScalar = scalar;
+      if (fontResolution && (pua || symbolFont)) {
+        const marker = symbolMarker(code), codePoint = marker.slice(1, -1);
+        const [decoded, proof] = decodeSymbol(font, codePoint.slice(2));
+        if (decoded !== undefined) {
+          if (decoded !== scalar) this.symbolMappings.push({ ...proof, path: this.path(node), scalarIndex, decoded, fontResolution });
+          decodedScalar = decoded;
+        } else if (symbolFont && !pua) {
+          this.issue(node, `unresolved ${codePoint}`, 'SYMBOL_PUA_UNMAPPED', { marker, codePoint, fontResolution });
+          decodedScalar = marker;
+        }
+      }
+      if (isPuaCode(decodedScalar.codePointAt(0)!)) {
+        const marker = symbolMarker(code), codePoint = marker.slice(1, -1);
+        this.issue(node, `unresolved ${codePoint}`, 'SYMBOL_PUA_UNMAPPED', { marker: `\\text{${marker}}`, codePoint });
+      } else if (isUnsupportedLatexScalar(decodedScalar)) this.issue(node, `unresolved ${symbolMarker(code).slice(1, -1)}`);
+      projected.push(decodedScalar);
+      scalarIndex++;
+    }
+    const text = projected.join('');
+    this.transformedText.set(node, text);
+    return latexText(text);
+  }
+
+  private unexpectedTail(node: XmlNode): string {
+    return hasNonspace(node.tail) ? this.issue(node, 'unexpected XML tail text') + this.literal(node, node.tail) : '';
+  }
+
+  private content(node: XmlNode, allowed?: ReadonlySet<string>, renderer = (child: XmlNode) => this.render(child)): string {
+    let result = hasNonspace(node.text) ? this.issue(node, 'unexpected XML text') + this.literal(node, node.text) : '';
+    for (const child of node.children) {
+      if (!OMML_NAMESPACES.has(child.ns) || !allowed?.has(child.local)) result += renderer(child);
+      result += this.unexpectedTail(child);
+    }
+    return result;
+  }
+
+  private slot(node: XmlNode, name: string, optional = false): string {
+    const found = children(node, name);
+    if (found.length === 1) return this.render(found[0]!);
+    if (!found.length) return optional ? '' : this.issue(node, `missing ${name}`);
+    return this.issue(node, `duplicate ${name}`) + found.map(child => this.render(child)).join('');
+  }
+
+  private wordFill(node: XmlNode): string {
+    const tag = node.local, attrs = wordFillAttributes(node);
+    let result = '';
+    if (attrs.kind === 'color') {
+      if (!attrs.supported) result += this.issue(node, `unsupported Word fill color ${tag}`, 'MATH_SOURCE_UNSUPPORTED', { attributes: attributeRecord(node) });
+      this.layoutNotes.add(`Word 2010 text fill: ${tag}=${attrs.value ?? 'None'}: color not exactly reconstructed`);
+    } else if (!attrs.supported) {
+      result += this.issue(node, `unsupported attributes on Word fill ${tag}`, 'MATH_SOURCE_UNSUPPORTED', { attributes: attributeRecord(node) });
+    }
+    if (hasDuplicateWordFillChoice(node)) result += this.issue(node, `duplicate Word fill choice ${tag}`);
+    result += this.content(node, undefined, child => {
+      if (isWordFillChild(node, child)) return this.wordFill(child);
+      return this.issue(child, `unsupported Word fill ${tag}/${child.local}`) + this.render(child);
+    });
+    this.layoutNotes.add(`Word 2010 text fill: ${tag}: appearance retained in source XML`);
+    return result;
+  }
+
+  private wordRunFill(node: XmlNode): string {
+    const sourceXml = isSupportedWordFill(node) && !hasNonspace(node.tail) ? serializeXmlFragment(node, true, 'qnames') : this.fragment(node);
+    const paths = this.appearance.get(sourceXml);
+    if (paths) paths.push(this.path(node));
+    else this.appearance.set(sourceXml, [this.path(node)]);
+    return this.wordFill(node);
+  }
+
+  private propertyContent(node: XmlNode, allowed: ReadonlySet<string>): string {
+    const tag = node.local, seen = new Set<string>();
+    let result = node.attrs.length ? this.issue(node, `unsupported attributes on ${tag}`) : '';
+    for (const child of node.children) {
+      const key = child.local, name = clarkName(child);
+      if (seen.has(name)) result += this.issue(child, `duplicate property ${key}`);
+      seen.add(name);
+      const math = OMML_NAMESPACES.has(child.ns);
+      if (math && NESTED_PROPERTIES.has(key) || WORD_NAMESPACES.has(child.ns) && (tag === 'rPr' || tag === 'ctrlPr')) {
+        result += this.render(child);
+      } else if (!math || !allowed.has(key)) {
+        result += this.issue(child, `unsupported ${tag}/${key}`) + this.literal(child, allText(child));
+      } else {
+        result += this.propertyValue(child, tag);
+      }
+      result += this.unexpectedTail(child);
+    }
+    if (hasNonspace(node.text)) result += this.issue(node, 'unexpected property text') + this.literal(node, node.text);
+    return result;
+  }
+
+  private propertyValue(node: XmlNode, parentTag: string): string {
+    const key = node.local, attrs = attributes(node);
+    const value = attrs.find(([ns, name]) => OMML_NAMESPACES.has(ns) && name === 'val')?.[2];
+    const unexpected = attrs.some(([ns, name]) => !OMML_NAMESPACES.has(ns) || name !== 'val' && !(key === 'brk' && name === 'alnAt'));
+    const values = OMML_PROPERTY_VALUES.get(key);
+    const invalid = value !== undefined && (OMML_BOOLEAN_PROPERTIES.has(key) && !BOOLEAN_VALUES.has(value) || values && !values.has(value));
+    let result = unexpected || invalid
+      ? this.issue(node, `unsupported property ${key}`, 'MATH_SOURCE_UNSUPPORTED', { attributes: attributeRecord(node) }) : '';
+    if (node.children.length || hasNonspace(node.text)) result += this.issue(node, 'unexpected property content') + this.content(node);
+    if (OMML_LAYOUT_PROPERTIES.has(key)) this.layoutNotes.add(`${parentTag}/${key}=${value ?? 'None'}: placement/typography not exactly reconstructed`);
+    if (key === 'argSz' || key === 'aln' && (value === undefined || ENABLED_VALUES.has(value))) {
+      this.layoutNotes.add(`${parentTag}/${key}: source XML retains layout preference`);
+    }
+    return result;
+  }
+
+  private render(node: XmlNode): string {
+    const tag = node.local, math = OMML_NAMESPACES.has(node.ns);
+    if (isWordRunTextFill(node)) return this.wordRunFill(node);
+    if (WORD_NAMESPACES.has(node.ns) && OMML_WORD_PROPERTIES.has(tag)) {
+      this.layoutNotes.add(`Word run property: ${tag}`);
+      return this.content(node);
+    }
+    if (!math) return this.unknown(node);
+    const props = OMML_PROPERTIES.get(tag);
+    if (props) return this.propertyContent(node, props);
+    if (tag === 'mcs' || tag === 'mc') return this.content(node);
+    const attrs = node.attrs.length && !(tag === 't' && attributes(node).every(([ns, name]) => ns === XML_NAMESPACE && name === 'space'))
+      ? this.issue(node, `unsupported attributes on ${tag}`, 'MATH_SOURCE_UNSUPPORTED', { attributes: attributeRecord(node) }) : '';
+    if (tag === 't') {
+      return attrs + this.literal(node, node.text) + node.children.map(child =>
+        this.issue(child, 'child inside math text') + this.render(child) + this.unexpectedTail(child)).join('');
+    }
+    if (CONTAINERS.has(tag)) return attrs + this.content(node);
+    if (tag === 'r') return attrs + this.run(node, Boolean(attrs));
+    const slots = OMML_SLOTS.get(tag);
+    if (!slots) return attrs + this.unknown(node);
+    const extra = attrs + this.content(node, slots);
+    const value = this.structure(node, slots);
+    return value + extra + (tag === 'm' && new Set(children(node, 'mr').map(row => children(row, 'e').length)).size > 1
+      ? this.issue(node, 'ragged matrix rows') : '');
+  }
+
+  private unknown(node: XmlNode): string {
+    return this.issue(node, `uninterpreted ${node.local}`) + this.literal(node, node.text) + node.children.map(child =>
+      this.render(child) + (hasNonspace(child.tail) ? this.literal(child, child.tail) : '')).join('');
+  }
+
+  private run(node: XmlNode, hasUnexpectedAttributes: boolean): string {
+    const prior = this.diagnostics.length;
+    let value = this.content(node);
+    const textOnly = node.children.every(child => OMML_NAMESPACES.has(child.ns) && (child.local === 't' || child.local === 'rPr')
+      || WORD_NAMESPACES.has(child.ns) && child.local === 'rPr');
+    if (enabled(node, 'nor') && textOnly && prior === this.diagnostics.length && !hasUnexpectedAttributes) {
+      const source = children(node, 't').map(child => this.transformedText.get(child) ?? child.text).join('');
+      return `\\text{${escapeLatexText(source)}}`;
+    }
+    const command = RUN_SCRIPT.get(property(node, 'scr', 'roman')), style = property(node, 'sty', 'i');
+    if (command) value = `\\${command}{${value}}`;
+    if (style === 'b' || style === 'bi') return `\\${style === 'bi' || command ? 'boldsymbol' : 'mathbf'}{${value}}`;
+    return style === 'p' && !command ? `\\mathrm{${value}}` : value;
+  }
+
+  private structure(node: XmlNode, slots: ReadonlySet<string>): string {
+    const tag = node.local;
+    const body = () => this.slot(node, 'e');
+    switch (tag) {
+      case 'f': {
+        const num = this.slot(node, 'num'), den = this.slot(node, 'den');
+        switch (property(node, 'type', 'bar')) {
+          case 'noBar': return `\\genfrac{}{}{0pt}{}{${num}}{${den}}`;
+          case 'lin': return `{${num}}/{${den}}`;
+          case 'skw': return `{}^{${num}}\\! / \\!{}_{${den}}`;
+          default: return `\\frac{${num}}{${den}}`;
+        }
+      }
+      case 'sSub':
+      case 'sSup':
+      case 'sSubSup':
+      case 'sPre': {
+        const sub = slots.has('sub') && !enabled(node, 'subHide') ? `_{${this.slot(node, 'sub')}}` : '';
+        const sup = slots.has('sup') && !enabled(node, 'supHide') ? `^{${this.slot(node, 'sup')}}` : '';
+        return tag === 'sPre' ? `{}${sub}${sup}{${body()}}` : `${scriptBase(body())}${sub}${sup}`;
+      }
+      case 'rad': {
+        const degree = enabled(node, 'degHide') ? '' : this.slot(node, 'deg', true);
+        return `\\sqrt${degree ? rootIndex(degree) : ''}{${body()}}`;
+      }
+      case 'd': return this.delimiter(node);
+      case 'nary': return this.nary(node);
+      case 'limLow':
+      case 'limUpp': return `\\${tag === 'limLow' ? 'underset' : 'overset'}{${this.slot(node, 'lim')}}{${body()}}`;
+      case 'func': return `${this.functionName(node)} {${body()}}`;
+      case 'm':
+      case 'mr':
+      case 'eqArr': return this.matrix(node);
+      case 'acc': {
+        const character = property(node, 'chr', '\u0302'), command = ACCENTS.get(character);
+        return command ? `\\${command}{${body()}}` : this.issue(node, 'unsupported accent', 'MATH_SOURCE_UNSUPPORTED', { character })
+          + `\\overset{${this.literal(node, character)}}{${body()}}`;
+      }
+      case 'bar': {
+        const fallback = children(node, 'barPr').length ? 'bot' : 'top';
+        return `\\${property(node, 'pos', fallback) === 'bot' ? 'underline' : 'overline'}{${body()}}`;
+      }
+      case 'groupChr': {
+        const character = property(node, 'chr', '⏟'), position = property(node, 'pos', 'bot');
+        const command = GROUP_CHARACTERS.get(`${character}:${position}`);
+        if (command) return `\\${command}{${body()}}`;
+        return this.issue(node, 'unsupported group character', 'MATH_SOURCE_UNSUPPORTED', { character, position })
+          + `\\${position === 'bot' ? 'underset' : 'overset'}{${this.literal(node, character)}}{${body()}}`;
+      }
+      case 'box': return `{${body()}}`;
+      case 'borderBox': {
+        const changed = [...OMML_PROPERTIES.get('borderBoxPr')!].some(key => enabled(node, key));
+        return `${changed ? this.issue(node, 'border box edge/strike properties') : ''}\\boxed{${body()}}`;
+      }
+      case 'phant': {
+        const value = `${enabled(node, 'show', true) ? '' : '\\phantom'}{${body()}}`;
+        return PHANTOM_DIMENSIONS.some(key => enabled(node, key)) ? this.issue(node, 'unsupported phantom dimensions') + value : value;
+      }
+      default: throw new TypeError(`OMML structure renderer is missing for ${tag}.`);
+    }
+  }
+
+  private delimiter(node: XmlNode): string {
+    const begin = property(node, 'begChr', '('), end = property(node, 'endChr', ')');
+    const args = children(node, 'e');
+    let body: string;
+    if (args.length) {
+      const separator = this.literal(node, property(node, 'sepChr', '|'));
+      body = args.map(child => this.render(child)).join(separator);
+    } else body = this.slot(node, 'e');
+    const left = DELIMITERS.get(begin), right = DELIMITERS.get(end);
+    if (left === undefined || right === undefined) {
+      return this.issue(node, 'unsupported delimiter', 'MATH_SOURCE_UNSUPPORTED', { begin, end })
+        + this.literal(node, begin) + body + this.literal(node, end);
+    }
+    if (/[（）]/.test(begin + end)) this.layoutNotes.add('Fullwidth delimiter: width not exactly reconstructed; source XML retains the glyph');
+    return mathFence(left, body, right);
+  }
+
+  private nary(node: XmlNode): string {
+    const character = property(node, 'chr', '∫'), command = NARY.get(character);
+    const operator = command ? `\\${command}` : this.issue(node, 'unsupported nary character', 'MATH_SOURCE_UNSUPPORTED', { character }) + this.literal(node, character);
+    const sub = this.slot(node, 'sub', true), sup = this.slot(node, 'sup', true);
+    return operator + (sub && !enabled(node, 'subHide') ? `_{${sub}}` : '') + (sup && !enabled(node, 'supHide') ? `^{${sup}}` : '')
+      + ` {${this.slot(node, 'e')}}`;
+  }
+
+  private functionName(node: XmlNode): string {
+    const name = this.slot(node, 'fName'), names = children(node, 'fName');
+    if (names.length !== 1) return name;
+    let rawName = '';
+    for (const child of descendants(names[0]!)) {
+      if (!FUNCTION_NAME_ELEMENTS.has(child.local)) return name;
+      if (child.local === 't') rawName += child.text;
+    }
+    if (!/^[A-Za-z]+$/.test(rawName)) return name;
+    const readable = normalizeLatex(name).text;
+    if (readable !== rawName && readable !== `\\mathrm{${rawName}}` && readable !== `\\text{${rawName}}`) return name;
+    return MATH_FUNCTIONS.has(rawName) ? `\\${rawName}` : `\\operatorname{${rawName}}`;
+  }
+
+  private matrix(node: XmlNode): string {
+    const tag = node.local, slot = tag === 'm' ? 'mr' : 'e';
+    const values = children(node, slot);
+    if (!values.length) return this.issue(node, `missing ${slot}`);
+    const rows = values.map(child => this.render(child));
+    if (tag === 'mr') return rows.join(' & ');
+    const env = tag === 'm' ? 'matrix' : 'gathered';
+    return `\\begin{${env}}${rows.join(' \\\\ ')}\\end{${env}}`;
+  }
+}
+
+export function renderOmml(root: XmlNode): OmmlConversion {
+  validateSource(root);
+  return new OmmlRenderer(root).convert();
+}

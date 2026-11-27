@@ -2,7 +2,7 @@
 
 构建 DOCX 或归一化 DOC 的完整源图时，包由 `WordResources` 经 `scanWord` 交给 `WordReader`。`WordReader` 在一个可终止、托管堆有上限的 Node 线程（`word-worker.ts`）中运行 `buildWordGraph`：`WordPackage` 校验 ZIP 目录、内容类型和全部 OPC 关系，由根关系定位主 part；`WordGraphBuilder` 以元素子节点路径为每个来源对象定位。Strict 与 Transitional 命名空间、选定的 AlternateContent、正文和独立 story 进入 `word-graph-v1`。原位对象包含来源、所属 story、有序子对象、属性、表示 ID 与 issue ID；未知可见子树成为 opaque 责任单元。
 
-XML part 分块送入 `xml-feed.ts` 的读取器：声明 DTD 的 part 被拒绝，元素深度、节点数、单个文本节点的字符数及未结束 token 的字符数各有上限。`word-xml.ts` 的访问器为每个元素选择 `keep`、`stream`、`select` 或 `skip`。主文档、页眉和页脚按 story 根的直接子元素流式读取：一个块（段落、表格等）建成 `XmlNode` 子树，遍历后不再保留，工作集随最大的块和已建成的源图增长。样式、编号、内容类型和关系 part 整棵读入；脚注、尾注和批注 part 的每个容器子元素是一个 story。已解析的段落/run 样式经有界不可变池共享，字体槽按 run 汇总。遍历结束后依次规划图片预览、绑定原始 DOC 字段、经锁定字表物化文字与符号，最后把全部公式作为一次请求交给 Python worker 的 `word_math`。
+XML part 分块送入 `xml-feed.ts` 的读取器：声明 DTD 的 part 被拒绝，元素深度、节点数、单个文本节点的字符数及未结束 token 的字符数各有上限。`word-xml.ts` 的访问器为每个元素选择 `keep`、`stream`、`select` 或 `skip`。主文档、页眉和页脚按 story 根的直接子元素流式读取：一个块（段落、表格等）建成 `XmlNode` 子树，遍历后不再保留，工作集随最大的块和已建成的源图增长。样式、编号、内容类型和关系 part 整棵读入；脚注、尾注和批注 part 的每个容器子元素是一个 story。已解析的段落/run 样式经有界不可变池共享，字体槽按 run 汇总。遍历时解释 OMML 节点并保留结果。完整图在绑定原始 DOC 字段后发布相应的公式表示。源图和分批正文共用字符、公式与嵌入对象的物化步骤。
 
 首次打开原始 DOCX 的正文时，读取线程按主 XML 部件的解压大小选择投影方式。达到 1 MiB 的主部件可由 `word-body.ts` 分批投影。`WordPackage` 在一次顺序读取中核对 ZIP 校验和、XML、样式、正文及附属故事。直接存储、样式可确定且可在一行内显示的普通段落复用文字转义规则，并推进来源编号。其余段落、表格、文本框、图片及公式交给共享的对象构建器和投影器，批次结束后释放对象。脚注、尾注和批注部件仅含空定义或分隔符时可继续分批。存在普通注释内容、需要解析已定义的注释锚点、相关部件超过 128 KiB，或单批对象超出上限时，读取器使用完整源图。在大型 XML 部件中，已通过 SAX 校验的重复平面格式段可在相同命名空间内复用。每个出现位置都保留独立的父节点、子序号及 XML 预算计数。
 
@@ -20,7 +20,7 @@ XML part 分块送入 `xml-feed.ts` 的读取器：声明 DTD 的 part 被拒绝
 
 跨段复杂字段的内容归属于实际来源段落；后续段落使用 `field-fragment`，原字段以非拥有的 `continuationSourceIds` 索引这些片段。正文按物理段落投影；字段局部读取和导出按来源顺序汇集相应范围，并裁去首尾字段外文字。片段记录真实拥有节点或 separate/end 分隔符位置；纯空片段保留段落定位。字段局部 JSON 使用裁剪后的段落壳，完整段落语义另存为 `sourceParagraphAttributes`，避免局部重投影合成额外编号。来源映射同时保留字段、物理段落和叶对象身份。跨单元格或来源容器的字段标记 partial；对象数与投影工作量各受预算约束，JS 投影的对象预算 `maxObjects` 默认为 1000000，行数与字节预算 `maxLines`/`maxOutputBytes` 默认为 1000000 和 128 MiB。
 
-`word_eq.py` 静态解析缺少保存结果的 EQ 显示指令，使用 `word-eq-static-v2` 有界 profile。完整准入结构包含分数、根号、上边框、居中上移箭头叠印，以及 `\a` 数组和 `\b` 括号。数组支持 al/ac/ar 对齐、1–127 列和完整非空行；vs/hs 的 0–127 点间距保留为来源证据，文字投影不重建点间距。括号支持无选项默认形式、bc 双边形式或完整 lc+rc 指定的圆、方、花括号、竖线和空白隐形边；仅单边选项的另一侧默认值未核验，保留 partial。数组标签中的平衡普通括号按字面内容处理。指令解释上限为 65536 字符、32 层嵌套和 4096 个开关；参数分隔符接受逗号或分号，同一参数组混用会产生诊断。
+`word-eq.ts` 静态解析 DOCX 中缺少保存结果的 EQ 显示指令，使用 `word-eq-static-v2` 有界 profile。完整准入结构包含分数、根号、上边框、居中上移箭头叠印，以及 `\a` 数组和 `\b` 括号。数组支持 al/ac/ar 对齐、1–127 列和完整非空行；vs/hs 的 0–127 点间距保留为来源证据，文字投影不重建点间距。括号支持无选项默认形式、bc 双边形式或完整 lc+rc 指定的圆、方、花括号、竖线和空白隐形边；仅单边选项的另一侧默认值未核验，保留 partial。数组标签中的平衡普通括号按字面内容处理。指令解释上限为 65536 字符、32 层嵌套和 4096 个开关；参数分隔符接受逗号或分号，同一参数组混用会产生诊断。
 
 `instructionRuns` 保留指令字符范围、sourceId、vertAlign 和 position。`\o\al` 只有在两个纯文字参数的源样式明确分别是上标和下标、且没有额外点位移时才形成上下标；不由参数顺序推断位置。已验证的 Symbol 字符可参与独立的 `eqInstruction`，括号、逗号等保留为 EQ 字面字符，映射来源及字表摘要存入 `instructionSymbolMappings`；每个来源 run 只产生一段替换文本，`eqInstructionRuns` 无间隙、无重叠地覆盖 `eqInstruction`。字表未产生单一可准入标量的 Symbol 在指令中保留可见的 `\text{[symbol]}` 占位，其 sourceId 记入 `uninterpretedInstructionSourceIds`。原 `instruction`、XML 和对象身份保持原样。未知字符、未知结构、嵌套字段、未解释非文字节点或不完整边界保留诊断；原始指令始终为 `role=diagnostic`，不混入阅读公式流。已有缓存结果时以缓存结果为正文。域求值与外部目标访问不执行，数学正确性为 `not-independently-verified`。开关语义参考 [Microsoft 的 EQ 实现说明](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/1ed1a602-444f-40a4-a056-47f49f911a0a)。
 
@@ -36,7 +36,7 @@ XML part 分块送入 `xml-feed.ts` 的读取器：声明 DTD 的 part 被拒绝
 
 `word-symbols.ts` 用 `symbol_maps.json` 的固定字表解释 Symbol、Wingdings、Wingdings 2、Wingdings 3 四种符号字体的字节编码；字表由 `symbol-maps.ts` 载入并核对摘要，Python worker 的 `symbol_maps.py` 读取同一份数据。每张字表按来源映射锁定，逐条携带 mapVersion、mapSha256、source 与 verificationScope 证据。高位普通 Unicode 保留码点；F000–F0FF 私用区按字体降字节后查表。普通文字 run 经字符字体槽解析得到上述四种字体名之一时，该 run 的非 PUA 字符按同一字表重映射（evidence 的 basis 为 `run-font-reduction`），其他任何字体名的字符原样保留；PUA 字符同样按字体槽查表，未知字符保留可见原位标记并计 `SYMBOL_PUA_UNMAPPED`。转换前文字和未采用表示可在诊断数据中读取。
 
-公式由 `WordMathJobs` 汇成一份 `word-math-jobs-v1` 请求。OMML 公式携带单节点 XML，EQ 字段携带指令与指令 run，嵌入对象的字节（单个至多 8 MiB）写入 `math-payloads.bin`。Python worker 按请求顺序返回结果，构建器将其放回预留的源位置。内置 OMML 转换器同时保存结构化 LaTeX 和递归源文本。遇到未解释的结构时，结果保留对象级诊断和来源证据。
+Word 线程直接从当前 XML 子树解释 OMML，从字段指令及其字符区间解释 EQ。遇到可见嵌入 OLE 对象时，`EmbeddedMathJobs` 将本批对象元数据写入 `word-embedded-jobs-v1` 请求，并将有界本地部件（单个至多 8 MiB）写入 `math-payloads.bin`。Python worker 按请求顺序返回嵌入对象结果，构建器将它们绑定到预留的源位置。内置 OMML 转换器同时保存结构化 LaTeX 和递归源文本。遇到未解释的结构时，结果保留对象级诊断和来源证据。
 
 `word_jobs.py` 从请求的载荷文件取得 OLE 关系指向的本地包部件，使用 `olefile` 静态取得 `Equation Native` 流，`word_mtef.py` / `word_mtef_v3.py` 解码 MTEF v5/v3 的字符、模板、嵌套槽、矩阵、修饰及格式记录。已确认的 Equation.3、Equation.DSMT4、Equation.AxMath 按数学对象处理；其他或缺失 ProgID 的对象先做有界 CFB 盘点，只有实际 Equation Native 流才构成 MTEF 解码依据。类型证据保留流存在性、根 CLSID 和结构化 CompObj ProgID；Excel、PBrush 等无公式流对象不因流缺失而报告公式转换失败。阅读表示为 `kind=latex`；对象保留原 `object` 身份、来源 XML、嵌入 part、stream 偏移、源摘要和解析诊断，保存预览仍可读取。自带显式长度的未知记录按该长度跳过并继续解码，跳过的负载在 `uninterpretedRanges` 中单独保留为 `recordStatus=skipped-record` 的范围；跳过后一字节既不是终止符、也不是 1–19 记录类型、也不属于 ≥100 的未来记录族时，该长度不构成可用边界，解码在该记录自身偏移停止并把其余字节记为未解释范围。两种情况都保留可见标记作为 partial LaTeX。未知模板/变体、字体编码、无法解释的尾部字节和空公式保留诊断，职责为 unresolved；非公式 OLE 保留预览、原件及类型诊断，任何嵌入内容均不执行。
 

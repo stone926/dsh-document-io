@@ -1,5 +1,7 @@
 import type { DocumentConfig, ContainerPreparation } from './service-types.js';
 
+export const WORKER_REQUEST_TIMEOUT_MS = 180_000;
+
 export type WorkerOperation = 'health' | 'inspect' | 'prepare_legacy' | 'prepare_slide_pdf' | 'prepare_range'
   | 'parse' | 'pdf_text_document' | 'pdf_text_page' | 'render_page'
   | 'word_binary' | 'word_legacy' | 'word_prepare_doc' | 'word_math' | 'word_image';

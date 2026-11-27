@@ -57,26 +57,19 @@ export function buildLimits(config = {}) {
   return wordWorkerConfig({ ...DEFAULTS, ...config }).limits;
 }
 
-export function mathStandIn({ requests = [], results } = {}) {
+export function mathStandIn() {
+  const requests = [];
   const convert = async file => {
     const request = JSON.parse(await readFile(file, 'utf8'));
     requests.push(request);
-    const defaults = {
-      schema: 'word-math-results-v1',
-      equations: request.equations.map(job => ({
-        issues: [], issueIds: Array.from({ length: job.issueCount }, (_, index) => `@${index}`), attributes: { disposition: 'represented' },
-        representations: [{ id: `${job.sourceId}:representation:reading`, ownerId: job.sourceId, sourceId: job.sourceId, role: 'reading', kind: 'latex',
-          status: 'ready', origin: 'deterministic-transform', execution: 'ready', admission: 'accepted', sourceCoverage: 'accounted',
-          correctness: 'not-independently-verified', visualMatch: 'not-verified',
-          issueIds: Array.from({ length: job.issueCount }, (_, index) => `@${index}`), text: `\\mathrm{${job.sourceId}}` }],
-      })),
-      eqFields: request.eqFields.map(job => ({ status: 'converted', text: `\\text{${job.instruction.trim()}}`, diagnostics: [], provenance: { backend: 'test-eq' } })),
+    const result = {
+      schema: 'word-embedded-results-v1',
       embedded: request.embedded.map(job => ({ isEquation: false, formula: '\\text{[EMBEDDED_OBJECT_UNINTERPRETED]}', incomplete: true,
         result: { part: job.target, progId: job.progId, status: 'unavailable', code: 'EMBEDDED_OBJECT_UNINTERPRETED', message: 'not interpreted in this test' },
         issue: { code: 'EMBEDDED_OBJECT_UNINTERPRETED', message: 'not interpreted in this test', details: {} } })),
     };
     const output = join(file, '..', 'math-results.json');
-    await writeFile(output, JSON.stringify(results ? await results(request, defaults) : defaults));
+    await writeFile(output, JSON.stringify(result));
     return output;
   };
   convert.requests = requests;

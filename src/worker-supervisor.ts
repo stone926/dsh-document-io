@@ -2,9 +2,10 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
-import { DocumentError, aborted, abortError } from './errors.js';
+import { DocumentError, aborted, abortError, workerTimeoutError } from './errors.js';
 import { resolveUserPath } from './paths.js';
 import { packagePath } from './package-root.js';
+import { WORKER_REQUEST_TIMEOUT_MS } from './worker-types.js';
 import type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOptions, WorkerResult } from './worker-types.js';
 export type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOptions, WorkerResult } from './worker-types.js';
 interface WorkerConfig { workerThreads?: number }
@@ -107,7 +108,7 @@ export class WorkerSupervisor implements WorkerClient {
     this.cleanupFailure = null;
   }
 
-  request(op: WorkerOperation, data: WorkerRequestData = {}, { signal, timeoutMs = 180000 }: WorkerRequestOptions = {}): Promise<WorkerResult> {
+  request(op: WorkerOperation, data: WorkerRequestData = {}, { signal, timeoutMs = WORKER_REQUEST_TIMEOUT_MS }: WorkerRequestOptions = {}): Promise<WorkerResult> {
     try {
       aborted(signal);
       if (this.cleanupFailure) throw this.cleanupFailure;
@@ -128,7 +129,7 @@ export class WorkerSupervisor implements WorkerClient {
         reject(error);
       };
       item.cancel = () => interrupt(abortError());
-      item.timer = setTimeout(() => interrupt(new DocumentError('DOCUMENT_TIMEOUT', 'Document processing exceeded its time budget.', { retryable: true })), timeoutMs);
+      item.timer = setTimeout(() => interrupt(workerTimeoutError()), timeoutMs);
       signal?.addEventListener('abort', item.cancel, { once: true });
       this.queue.push(item);
       void this.drain();

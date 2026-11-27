@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
       succeeded: '准备完成', cancelling: '正在取消', cancelled: '已取消', failed: '准备失败', interrupted: '作业中断',
     }
     const stateLabels = { missing: '尚未准备', 'needs-choice': '需要选择来源', preparing: '正在准备', ready: '已就绪', 'repair-required': '需要修复' }
-    const capabilities = { word: 'Word', workbook: '旧式 XLS 工作簿', structured: '演示文稿' }
+    const capabilities = { word: '旧式 DOC、Word 嵌入对象和 BMP/WMF/EMF 预览', workbook: '旧式 XLS 工作簿', structured: '演示文稿结构与旧式 PPT' }
     function active(job) { return Boolean(job && !terminal.has(job.phase)) }
     function bytes(value) { return Number.isFinite(value) ? `${(value / 1048576).toFixed(1)} MiB` : '总下载量由上游安装器确定' }
     function selectionFromDraft(kind, id, path) {
@@ -169,8 +169,8 @@ window.__ModuleLoader__.load({
         return () => controller.abort()
       }, [])
       if (!inspection && !error) return null
-      return h('section', { className: 'docio-setup', 'data-docio': 'activation' }, h('h3', null, '文档功能需要准备'),
-        h('p', null, '先选择 Host 上的运行时并查看计划，再确认开始准备。'),
+      return h('section', { className: 'docio-setup', 'data-docio': 'activation' }, h('h3', null, '准备文档的 Python 扩展功能'),
+        h('p', null, 'DOCX 正文、Office Math 公式和 EQ 域可直接读取。旧式 Office 文件、演示稿结构、Word 嵌入对象及部分图片预览需要准备 Python 环境。'),
         error && h('p', { role: 'alert' }, error), h('div', { className: 'docio-actions' },
           h('button', { type: 'button', onClick: onOpenDetails }, '准备文档功能 / 选择现有解释器'), h('button', { type: 'button', onClick: onDismiss }, '稍后')))
     }

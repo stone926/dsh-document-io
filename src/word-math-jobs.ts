@@ -4,40 +4,57 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DocumentError } from './errors.js';
 import type { EmbeddedJob } from './word-drawings.js';
-import { strip } from './word-graph-builder.js';
-import type { Attributes, BuildIssue, BuildObject, BuildRepresentation, WordGraphBuilder } from './word-graph-builder.js';
+import { convertEqField } from './word-eq.js';
+import { applyWordOmml } from './word-omml.js';
+import type { Attributes, WordGraphBuilder } from './word-graph-builder.js';
 import type { WordPackage } from './word-package.js';
 import type { Materialized } from './word-symbols.js';
+import { stripWordSpace } from './word-text-space.js';
 
-const JOB_SCHEMA = 'word-math-jobs-v1';
-const RESULT_SCHEMA = 'word-math-results-v1';
+const JOB_SCHEMA = 'word-embedded-jobs-v1';
+const RESULT_SCHEMA = 'word-embedded-results-v1';
 const PAYLOAD_FILE = 'math-payloads.bin';
 const EMBEDDED_OBJECT_LIMIT = 8 * 1024 * 1024;
 
 export type MathConverter = (request: string) => Promise<string>;
 
 interface Payload { bytes: number; sha256: string; offset?: number }
-type ReturnedRepresentation = { [Key in keyof BuildRepresentation]: Key extends 'issueIds' ? string[] : BuildRepresentation[Key] };
-interface EquationResult { issues: BuildIssue[]; representations: ReturnedRepresentation[]; issueIds: string[]; attributes: Attributes }
 interface EmbeddedResult { result: Attributes; isEquation: boolean; formula: string; incomplete: boolean; issue: { code: string; message: string; details: Attributes } | null }
-interface MathResults { schema: string; equations: EquationResult[]; eqFields: Attributes[]; embedded: EmbeddedResult[] }
+interface MathResults { schema: string; embedded: EmbeddedResult[] }
 
 function protocol(message: string): never {
   throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', message, { stage: 'parse' });
 }
 
-export class WordMathJobs {
+export function materializeWordEquations(builder: WordGraphBuilder, extra: Materialized): void {
+  for (const job of builder.eqJobs) {
+    const converted = convertEqField(job), attributes = job.object.attributes;
+    const { provenance, diagnostics } = converted;
+    converted.sourceText = stripWordSpace(attributes.instruction as string);
+    const mappings = attributes.instructionSymbolMappings as unknown[] | undefined;
+    if (mappings?.length) provenance.instructionSymbolMappings = mappings;
+    attributes.eqConversion = converted;
+    if (converted.status === 'converted') {
+      Object.assign(job.latex, { kind: 'latex', provenance, text: converted.text });
+      attributes.disposition = 'represented';
+      builder.dropped.add(job.issue);
+    } else {
+      job.source.sourceCoverage = 'partial';
+      job.source.issueIds = [job.issue];
+      job.issue.details = { diagnostics, provenance };
+      builder.dropped.add(job.latex);
+    }
+  }
+  for (const job of builder.equationJobs) applyWordOmml(job, extra);
+}
+
+export class EmbeddedMathJobs {
   private readonly payloads = new Map<string, Payload | undefined>();
 
   constructor(private readonly builder: WordGraphBuilder, private readonly embedded: readonly EmbeddedJob[],
     private readonly pkg: WordPackage, private readonly packageSha256: string) {}
 
-  get empty(): boolean {
-    return !this.builder.equationJobs.length && !this.builder.eqJobs.length && !this.embedded.length;
-  }
-
   async write(directory: string): Promise<string> {
-    const { builder } = this;
     let file: number | undefined, offset = 0;
     const embedded: Attributes[] = [];
     try {
@@ -60,13 +77,7 @@ export class WordMathJobs {
         }
       }
     } finally { if (file !== undefined) closeSync(file); }
-    const request = {
-      schema: JOB_SCHEMA,
-      equations: builder.equationJobs.map(({ object, sourceXml }) => ({ sourceId: object.sourceId, route: object.route,
-        locator: object.locator, sourceXml, issueCount: object.issueIds.length })),
-      eqFields: builder.eqJobs.map(({ instruction, runs, structureUnresolved }) => ({ instruction, runs, structureUnresolved })),
-      embedded,
-    };
+    const request = { schema: JOB_SCHEMA, embedded };
     const path = join(directory, 'math-jobs.json');
     await writeFile(path, JSON.stringify(request), { flag: 'wx', mode: 0o600 });
     return path;
@@ -85,42 +96,12 @@ export class WordMathJobs {
     return payload;
   }
 
-  async apply(resultFile: string, extra: Materialized): Promise<void> {
+  async apply(resultFile: string): Promise<void> {
     const results = JSON.parse(await readFile(resultFile, 'utf8')) as MathResults;
-    const { builder } = this;
     const embeddedCount = this.embedded.reduce((count, job) => count + job.evidence.length, 0);
-    if (results?.schema !== RESULT_SCHEMA || results.equations?.length !== builder.equationJobs.length
-      || results.eqFields?.length !== builder.eqJobs.length || results.embedded?.length !== embeddedCount) {
-      protocol('Word mathematics result does not match its request.');
+    if (results?.schema !== RESULT_SCHEMA || !Array.isArray(results.embedded) || results.embedded.length !== embeddedCount) {
+      protocol('Word embedded object results do not match the request.');
     }
-    this.applyEqFields(results.eqFields);
-    this.applyEmbedded(results.embedded);
-    for (const [index, job] of builder.equationJobs.entries()) this.applyEquation(job.object, results.equations[index]!, extra);
-  }
-
-  private applyEqFields(results: Attributes[]): void {
-    const { builder } = this;
-    for (const [index, job] of builder.eqJobs.entries()) {
-      const converted = results[index]!, attributes = job.object.attributes;
-      const provenance = converted.provenance as Attributes, diagnostics = converted.diagnostics as Attributes[];
-      converted.sourceText = strip(attributes.instruction as string);
-      const mappings = attributes.instructionSymbolMappings as unknown[] | undefined;
-      if (mappings?.length) provenance.instructionSymbolMappings = mappings;
-      attributes.eqConversion = converted;
-      if (converted.status === 'converted') {
-        Object.assign(job.latex, { kind: 'latex', provenance, text: converted.text });
-        attributes.disposition = 'represented';
-        builder.dropped.add(job.issue);
-      } else {
-        job.source.sourceCoverage = 'partial';
-        job.source.issueIds = [job.issue];
-        job.issue.details = { diagnostics, provenance };
-        builder.dropped.add(job.latex);
-      }
-    }
-  }
-
-  private applyEmbedded(results: EmbeddedResult[]): void {
     const { builder } = this;
     let at = 0;
     for (const job of this.embedded) {
@@ -128,7 +109,7 @@ export class WordMathJobs {
       const all: Attributes[] = [], math: Attributes[] = [], other: Attributes[] = [], sources: Attributes[] = [], formulas: string[] = [];
       let incomplete = false;
       for (const evidence of job.evidence) {
-        const item = results[at++]!, result = item.result;
+        const item = results.embedded[at++]!, result = item.result;
         if (item.issue) Object.assign(evidence.issue, item.issue);
         else builder.dropped.add(evidence.issue);
         incomplete ||= item.incomplete;
@@ -158,20 +139,5 @@ export class WordMathJobs {
         text: formulas.join('\\quad ') });
       attributes.disposition = incomplete ? 'unresolved' : 'represented';
     }
-  }
-
-  private applyEquation(object: BuildObject, result: EquationResult, extra: Materialized): void {
-    const prior = object.issueIds, created = new Map(result.issues.map(issue => [issue.id, issue]));
-    const resolve = (reference: string): BuildIssue => {
-      const issue = reference.startsWith('@') ? prior[Number(reference.slice(1))] : created.get(reference);
-      return issue ?? protocol('Word mathematics result names an unknown issue.');
-    };
-    for (const issue of result.issues) extra.issues.push(issue);
-    const representations = result.representations.map((item): BuildRepresentation => ({ ...item, issueIds: item.issueIds.map(resolve) }));
-    for (const representation of representations) extra.representations.push(representation);
-    object.issueIds = result.issueIds.map(resolve);
-    object.representationIds = [...object.representationIds, ...representations];
-    Object.assign(object.attributes, result.attributes);
-    if (object.attributes.excludedFromDefault) object.attributes.disposition = 'excluded';
   }
 }
