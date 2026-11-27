@@ -1,0 +1,144 @@
+import { createHash } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { basename, dirname, join } from 'node:path';
+import type { PdfRuntimeModule, Ptr, RuntimeTarget } from '@embedpdf/engine-runtime';
+import { DocumentError, MEMORY_EXHAUSTED, type DocumentErrorOptions } from './errors.js';
+import { installPdfiumWasmFonts } from './pdfium-wasm-fonts.js';
+import { initializeLinuxPdfium } from './pdfium-linux-fonts.js';
+import type { fontFaceIdentity } from './pdfium-system-font-files.js';
+
+const PACKAGE = '@embedpdf/engine-runtime';
+const VERSION = '3.4.0';
+
+export interface PdfiumIdentity {
+  package: string;
+  version: string;
+  buildId: string;
+  kind: PdfRuntimeModule['kind'];
+  platform: string;
+  wrapperSha256: string;
+  binarySha256: Record<string, string>;
+}
+
+export interface PdfiumFontPolicy {
+  policy: string;
+  faces?: ReturnType<typeof fontFaceIdentity>[];
+  missing?: string[];
+}
+
+export const pdfTextStage = { stage: 'pdf-text', backend: 'pdf-text' } as const;
+export const pdfRasterStage = { stage: 'render', backend: 'pdf-renderer' } as const;
+
+export function addPointer(pointer: Ptr, bytes: number): Ptr {
+  return (pointer + BigInt(bytes)) as Ptr;
+}
+
+interface PdfiumFontSizeFunctions<Size> {
+  FPDFFont_GetBaseFontName(font: Ptr, buffer: Ptr, size: Size): Size;
+  FPDFFont_GetFamilyName(font: Ptr, buffer: Ptr, size: Size): Size;
+  FPDFFont_GetFontData(font: Ptr, buffer: Ptr, size: Size, resultSize: Ptr): boolean;
+}
+
+function fontSizeCalls<Size extends number | bigint>(api: PdfiumFontSizeFunctions<Size>, toAbiSize: (size: number) => Size) {
+  return {
+    baseName: (font: Ptr, buffer: Ptr, size: number) => Number(api.FPDFFont_GetBaseFontName(font, buffer, toAbiSize(size))),
+    familyName: (font: Ptr, buffer: Ptr, size: number) => Number(api.FPDFFont_GetFamilyName(font, buffer, toAbiSize(size))),
+    data: (font: Ptr, buffer: Ptr, size: number, resultSize: Ptr) => api.FPDFFont_GetFontData(font, buffer, toAbiSize(size), resultSize),
+  };
+}
+
+export class PdfiumRuntime {
+  readonly api: Omit<PdfRuntimeModule['fn'], keyof PdfiumFontSizeFunctions<number>>;
+  readonly mem: PdfRuntimeModule['mem'];
+  readonly fontSizes: ReturnType<typeof fontSizeCalls>;
+
+  constructor(private readonly module: PdfRuntimeModule, readonly nullPointer: Ptr, readonly identity: PdfiumIdentity,
+    readonly fontPolicy: PdfiumFontPolicy,
+    readonly wasmFonts?: Awaited<ReturnType<typeof installPdfiumWasmFonts>>) {
+    this.api = module.fn;
+    this.mem = module.mem;
+    this.fontSizes = module.kind === 'native' && module.platform.startsWith('win32-')
+      ? fontSizeCalls(module.fn as unknown as PdfiumFontSizeFunctions<bigint>, BigInt)
+      : fontSizeCalls(module.fn, size => size);
+  }
+
+  view(pointer: Ptr, size: number) {
+    const { buffer, byteOffset } = this.mem.readBytes(pointer, size);
+    return new DataView(buffer, byteOffset, size);
+  }
+
+  alloc(size: number, stage: DocumentErrorOptions = pdfTextStage) {
+    const pointer = this.mem.alloc(size);
+    if (!pointer) throw new DocumentError('DOCUMENT_TOO_LARGE', 'PDFium has insufficient memory for this operation.', {
+      ...stage, reason: MEMORY_EXHAUSTED, retryable: true,
+    });
+    return pointer;
+  }
+
+  free(pointer: Ptr) { this.mem.free(pointer); }
+
+  readSize(pointer: Ptr): number {
+    return this.module.kind === 'native' ? Number(this.mem.peek(pointer, 'i64')) : Number(this.mem.peek(pointer, 'i32')) >>> 0;
+  }
+}
+
+let runtime: Promise<PdfiumRuntime> | undefined;
+
+export function pdfiumRuntime(stage: DocumentErrorOptions = pdfTextStage): Promise<PdfiumRuntime> {
+  runtime ??= initialize().catch(error => {
+    runtime = undefined;
+    throw error;
+  });
+  return runtime.catch(error => {
+    throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'PDFium could not start. Reinstall the document plugin and its dependencies.', {
+      ...stage, stage: 'health', retryable: true, reason: error instanceof Error ? error.message : String(error),
+    });
+  });
+}
+
+async function fileHash(path: string | URL) {
+  return createHash('sha256').update(await readFile(path)).digest('hex');
+}
+
+async function runtimeFiles(loader: URL, packageName: string, kind: PdfRuntimeModule['kind']) {
+  const require = createRequire(loader);
+  const entry = require.resolve(kind === 'native' ? packageName : `${packageName}/embedpdf.wasm`);
+  const directory = dirname(entry);
+  const payloads = kind === 'native'
+    ? (await readdir(directory, { withFileTypes: true })).filter(file => file.isFile() && /\.(?:node|dll|so|dylib)$/.test(file.name)).map(file => file.name).sort()
+    : [basename(entry)];
+  const { version } = JSON.parse(await readFile(join(directory, '..', 'package.json'), 'utf8')) as { version: unknown };
+  if (version !== VERSION || !payloads.includes(basename(entry))) throw new Error('Unexpected PDFium payload release.');
+  return Object.fromEntries(await Promise.all(payloads.map(async name => [name, await fileHash(join(directory, name))])));
+}
+
+async function initialize() {
+  const { createPdfRuntime, NULL_PTR, packageNameForTarget } = await import('@embedpdf/engine-runtime');
+  const { ENGINE_RUNTIME_VERSION } = await import('@embedpdf/engine-runtime/build-id');
+  if (ENGINE_RUNTIME_VERSION !== VERSION) throw new Error(`Unexpected PDFium runtime release ${ENGINE_RUNTIME_VERSION}.`);
+  const module = await createPdfRuntime();
+  let initialized = false;
+  try {
+    const loader = new URL(import.meta.resolve('@embedpdf/engine-runtime'));
+    const packageName = packageNameForTarget(module.platform as RuntimeTarget);
+    const [wrapperSha256, binarySha256] = await Promise.all([fileHash(loader), runtimeFiles(loader, packageName, module.kind)]);
+    let fontPolicy: PdfiumFontPolicy = { policy: 'platform-default' };
+    if (module.kind === 'native' && process.platform === 'linux') fontPolicy = await initializeLinuxPdfium(module);
+    else module.fn.FPDF_InitLibrary();
+    initialized = true;
+    const wasmFonts = module.kind === 'wasm' ? await installPdfiumWasmFonts(module) : undefined;
+    if (wasmFonts) fontPolicy = { policy: wasmFonts.policy, faces: wasmFonts.faces, missing: wasmFonts.missing };
+    const identity = { package: PACKAGE, version: VERSION, buildId: `${VERSION}:${module.platform}`,
+      kind: module.kind, platform: module.platform, wrapperSha256, binarySha256 };
+    return new PdfiumRuntime(module, NULL_PTR, identity, fontPolicy, wasmFonts);
+  } catch (error) {
+    try { if (initialized) module.fn.FPDF_DestroyLibrary(); }
+    finally { await module.destroy(); }
+    throw error;
+  }
+}
+
+export async function pdfiumEngineIdentity() {
+  return (await pdfiumRuntime()).identity;
+}

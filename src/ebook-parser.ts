@@ -1,0 +1,932 @@
+import { createHash } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
+import { posix } from 'node:path';
+import { readEbookZipEntry } from './ebook-archive.js';
+import { prepareEbookMetadataXml } from './ebook-xml.js';
+import { EbookStyles, inlineScript, isSmallerInlineStyle, styleHeading, styleIndented, type EbookStyle, type EbookStylesheet } from './ebook-styles.js';
+import {
+  EBOOK_ATOMIC_LINE_LIMIT, ebookMarker, ebookParagraph, ebookTableCell, wrapEbookPieces, wrapEbookReading,
+  type EbookCellPiece, type EbookReadingPiece,
+} from './ebook-reading.js';
+import { parse, serializeOuter, type DefaultTreeAdapterMap } from 'parse5';
+import { parseMobi } from './ebook-mobi.js';
+import type { DocumentConfig } from './service-types.js';
+import type { TableIR, TableCell } from './grid-types.js';
+import { DocumentError } from './errors.js';
+import { ebookWarningHasKnownLoss } from './ebook-warning-policy.js';
+
+export const EBOOK_SERIALIZER_VERSION = 'ebook-reading-v6';
+export const EBOOK_PARSER_VERSION = 'ebook-parser-v6';
+import { isEbook } from './document-formats.js';
+import { inspectEbookZip } from './ebook-format.js';
+export { detectEbookFormat } from './ebook-format.js';
+type Node = DefaultTreeAdapterMap['node'];
+type Element = DefaultTreeAdapterMap['element'];
+export interface EbookLocation { section: number; href: string; coordinateSpace: 'ebook-spine' | 'ebook-linked-resource' }
+export interface EbookBlock { blockId: string; label: string; text: string; locations: EbookLocation[] }
+export interface EbookPosition { kind: 'before' | 'after' | 'section' | 'omitted'; blockId?: string }
+export interface EbookTarget { kind: 'internal' | 'external' | 'unresolved'; section?: number; href?: string; blockId?: string; position?: EbookPosition; reason?: string }
+export interface EbookRuby { source: string; base: string; readings: string[]; groups: { base: string; readings: string[] }[]; blockId?: string }
+export interface EbookStyledContent { sourceId: number; tag: string; attributes: Record<string, string>; styleId: number; blockId?: string; position?: EbookPosition }
+export interface EbookSectionIssues { issueCodes?: string[]; omittedElements?: Record<string, number> }
+export interface EbookSection extends EbookSectionIssues { sourceHtml?: string; sourcePositions?: { offset: number; blockId?: string; position?: EbookPosition }[]; spineOrdinal?: number; supplemental?: true; linkedFrom?: { href: string; reference: string }; stylesheets?: EbookStylesheet[]; styles?: EbookStyle[]; styledContent?: EbookStyledContent[]; ruby?: EbookRuby[]; id: string; href: string; title: string; order: number; blocks: string[]; anchors: { id: string; tag: string; blockId?: string; position?: EbookPosition }[]; links: { href: string; text: string; blockId?: string; position?: EbookPosition; target?: EbookTarget }[]; formulas: { source: string; text: string }[] }
+export type EbookTable = TableIR & { nestedTables?: { self_ref: string; row: number; column: number }[]; parentTable?: { self_ref: string; row: number; column: number } };
+export type EbookTableCell = TableCell & { contentParts?: ({ text: string } | { table: string })[] };
+export interface EbookDocument {
+  schema: 'ebook-document-v1'; navigation?: { href: string; text: string; depth: number; sourceHref: string; target?: EbookTarget }[]; metadata: Record<string, unknown>; sections: EbookSection[];
+  linkTargets?: Record<string, { href?: string; attribute?: string; value?: string; sourceOffset?: number; reason?: string }>;
+  texts: EbookBlock[]; tables: EbookTable[]; pictures: Record<string, unknown>[];
+}
+export interface EbookParseResult {
+  document: EbookDocument; view: string;
+  index: { serializerVersion: string; totalLines: number; blocks: { blockId: string; label: string; startLine: number; endLine: number; locations: EbookLocation[] }[] };
+  warnings: string[]; coverage: Record<string, unknown>;
+}
+function fail(message: string): never { throw new DocumentError('DOCUMENT_CORRUPT', message, { backend: 'node-ebook' }); }
+function budget(message: string): never { throw new DocumentError('DOCUMENT_TOO_LARGE', message, { backend: 'node-ebook' }); }
+function positive(value: number | undefined, fallback: number, ceiling: number) { return Number.isSafeInteger(value) && value! > 0 ? Math.min(value!, ceiling) : fallback; }
+function limits(config: DocumentConfig) {
+  return { entries: positive(config.maxArchiveEntries, 20_000, 100_000), expanded: positive(config.maxUncompressedBytes, 256 << 20, 512 << 20),
+    xml: positive(config.maxXmlBytes, 16 << 20, 64 << 20), depth: positive(config.maxXmlDepth, 256, 512),
+    objects: Math.max(10_000, Math.floor(positive(config.maxArtifactBytes, 256 << 20, 1024 << 20) / 256)), cells: positive(config.maxRangeCells, 100_000, 1_000_000),
+    text: positive(config.maxArtifactBytes, 64 << 20, 256 << 20), view: positive(config.maxViewBytes, 16 << 20, 128 << 20),
+    lines: 1_000_000, width: positive(config.maxLineChars, 4096, 16_384) };
+}
+type Limits = ReturnType<typeof limits>;
+const unsafeControls = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufffe\uffff]/u;
+function clean(text: string) { return text.replace(new RegExp(unsafeControls.source, 'gu'), '').replace(/\r\n?/g, '\n'); }
+function normalized(text: string) { return clean(text).replace(/\s+/gu, ' ').trim(); }
+function decodeXml(bytes: Uint8Array): string {
+  try {
+    let encoding = 'utf-8';
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) encoding = 'utf-16le';
+    else if (bytes[0] === 0xfe && bytes[1] === 0xff) encoding = 'utf-16be';
+    const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+    const declared = /^\s*<\?xml[^>]*encoding\s*=\s*['"]([^'"]+)/i.exec(text)?.[1]?.toLowerCase();
+    if (declared && !['utf-8', 'utf8', 'utf-16', 'utf-16le', 'utf-16be', 'us-ascii'].includes(declared)) fail(`Unsupported EPUB XML encoding: ${declared}.`);
+    return text;
+  } catch (error) { if (error instanceof DocumentError) throw error; fail('Invalid EPUB text encoding.'); }
+}
+function xmlEntities(text: string) {
+  return text.replace(/&([^;\s]+);/g, (_match, name: string) => {
+    const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+    if (named[name]) return named[name];
+    const code = /^#x[\da-f]+$/i.test(name) ? Number.parseInt(name.slice(2), 16) : /^#\d+$/.test(name) ? Number(name.slice(1)) : NaN;
+    if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff || code >= 0xd800 && code <= 0xdfff) fail('Unsupported or invalid XML entity.');
+    return String.fromCodePoint(code);
+  });
+}
+interface Xml { name: string; attrs: Record<string, string>; children: Xml[]; text: string }
+function xmlDocument(text: string, lim: Limits): Xml {
+  if (Buffer.byteLength(text) > lim.xml) budget('EPUB XML exceeds its byte budget.');
+  text = prepareEbookMetadataXml(text);
+  const root: Xml = { name: '#document', attrs: {}, children: [], text: '' }, stack = [root];
+  let cursor = 0, count = 0;
+  const token = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<[^>]*>|[^<]+/g;
+  for (const match of text.matchAll(token)) {
+    if (match.index !== cursor) fail('Malformed EPUB XML.');
+    cursor += match[0].length;
+    const value = match[0], parent = stack[stack.length - 1]!;
+    if (value.startsWith('<!--') || value.startsWith('<?')) continue;
+    if (value.startsWith('<![CDATA[')) { parent.text += value.slice(9, -3); continue; }
+    if (value.startsWith('<!')) fail('EPUB metadata DTDs and declarations are unsupported.');
+    if (value.startsWith('</')) {
+      const end = /^<\/\s*([\w:.-]+)\s*>$/.exec(value)?.[1];
+      if (stack.length === 1 || parent.name !== end) fail('Mismatched EPUB XML element.');
+      stack.pop(); continue;
+    }
+    if (value.startsWith('<')) {
+      const start = /^<([\w:.-]+)([\s\S]*?)(\/?)>$/.exec(value);
+      if (!start) fail('Malformed EPUB XML element.');
+      const attrs: Record<string, string> = Object.create(null), attrText = start[2]!;
+      const attr = /\s+([\w:.-]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/g;
+      let consumed = 0;
+      for (const a of attrText.matchAll(attr)) {
+        if (a.index !== consumed || Object.hasOwn(attrs, a[1]!)) fail('Malformed or duplicate EPUB XML attribute.');
+        consumed += a[0].length; attrs[a[1]!] = xmlEntities(a[2] ?? a[3] ?? '');
+      }
+      if (attrText.slice(consumed).trim()) fail('Malformed EPUB XML attributes.');
+      const node: Xml = { name: start[1]!, attrs, children: [], text: '' };
+      if (++count > lim.objects) budget('EPUB XML object budget exceeded.');
+      parent.children.push(node);
+      if (!start[3]) { stack.push(node); if (stack.length > lim.depth) budget('EPUB XML nesting budget exceeded.'); }
+    } else { parent.text += xmlEntities(value); }
+  }
+  if (cursor !== text.length || stack.length !== 1 || root.children.length !== 1 || root.text.trim()) fail('Incomplete EPUB XML document.');
+  return root.children[0]!;
+}
+function local(node: Xml) { return node.name.split(':').pop(); }
+function children(node: Xml, name: string) { return node.children.filter(child => local(child) === name); }
+function descendants(node: Xml, name: string): Xml[] { const found: Xml[] = []; const pending = [node]; while (pending.length) { const next = pending.pop()!; if (local(next) === name) found.push(next); pending.push(...[...next.children].reverse()); } return found; }
+function xmlText(node: Xml): string { return normalized(node.text + node.children.map(xmlText).join(' ')); }
+
+function archivePath(base: string, href: string) {
+  if (/^[a-z][a-z\d+.-]*:|^\/|^\\/i.test(href) || href.includes('\\')) fail('External or absolute EPUB content reference.');
+  let decoded: string;
+  try { decoded = decodeURIComponent(href.split('#')[0]!.split('?')[0]!); } catch { fail('Invalid EPUB resource URI encoding.'); }
+  if (!decoded || decoded.includes('\0') || decoded.includes('\\') || decoded.startsWith('/')) fail('Invalid EPUB content reference.');
+  const path = posix.normalize(posix.join(posix.dirname(base), decoded));
+  if (path === '..' || path.startsWith('../')) fail('EPUB resource reference escapes the archive.');
+  return path;
+}
+export function resolveEbookTarget(document: EbookDocument, from: string, reference: string): EbookTarget {
+  if (/^(?:kindle|filepos):/i.test(reference)) {
+    const mapped = document.linkTargets?.[reference];
+    if (mapped?.href && mapped.sourceOffset !== undefined) {
+      const section = document.sections.find(item => item.href === mapped.href), position = section?.sourcePositions?.find(item => item.offset === mapped.sourceOffset);
+      if (!section || !position || !position.blockId && !position.position) return { kind: 'unresolved', href: reference, reason: 'MOBI file position has no represented source node or reading boundary.' };
+      return { kind: 'internal', section: section.order, href: section.href, ...(position.blockId ? { blockId: position.blockId } : {}), ...(position.position ? { position: position.position } : {}) };
+    }
+    if (!mapped?.href || !mapped.attribute || mapped.value === undefined) return { kind: 'unresolved', href: reference, reason: mapped?.reason ?? 'Source-internal Kindle position has no verified target mapping.' };
+    const section = document.sections.find(item => item.href === mapped.href);
+    const content = section?.styledContent?.find(item => item.attributes[mapped.attribute!] === mapped.value);
+    const anchorId = ['id', 'name'].includes(mapped.attribute) ? mapped.value : content?.attributes.id || (content?.tag === 'a' ? content.attributes.name : undefined);
+    const anchor = anchorId ? section?.anchors.find(item => item.id === anchorId) : undefined;
+    const blockId = content?.blockId ?? anchor?.blockId;
+    const position = content?.position ?? anchor?.position;
+    if (!section || !content || !blockId && !position) return { kind: 'unresolved', href: reference, reason: 'Verified Kindle selector has no represented reading target.' };
+    return { kind: 'internal', section: section.order, href: section.href, ...(blockId ? { blockId } : {}), ...(position ? { position } : {}) };
+  }
+  if (/^[a-z][a-z\d+.-]*:/i.test(reference) || reference.startsWith('//')) return { kind: 'external', href: reference };
+  let href: string, fragment: string;
+  try {
+    const separator = reference.indexOf('#'), path = (separator < 0 ? reference : reference.slice(0, separator)).split('?')[0]!;
+    href = path ? archivePath(from, path) : from;
+    fragment = separator < 0 ? '' : decodeURIComponent(reference.slice(separator + 1));
+  } catch { return { kind: 'unresolved', href: reference, reason: 'Invalid internal resource reference.' }; }
+  const section = document.sections.find(item => item.href === href);
+  if (!section) return { kind: 'unresolved', href, reason: 'Target is outside the loaded spine/text sections and linked manifest HTML resources.' };
+  if (!fragment) return { kind: 'internal', section: section.order, href, ...(section.blocks[0] ? { blockId: section.blocks[0] } : { position: { kind: 'section' } }) };
+  const anchor = section.anchors.find(item => item.id === fragment);
+  if (!anchor) return { kind: 'unresolved', href: `${href}#${fragment}`, reason: 'Fragment is absent from the target section.' };
+  return { kind: 'internal', section: section.order, href: `${href}#${fragment}`, ...(anchor.blockId ? { blockId: anchor.blockId } : {}), ...(anchor.position ? { position: anchor.position } : {}) };
+}
+function element(node: Node): node is Element { return 'tagName' in node; }
+function attr(node: Element, name: string) { return node.attrs.find(item => item.name === name)?.value ?? ''; }
+function nodeChildren(node: Node): Node[] { return 'childNodes' in node ? node.childNodes : []; }
+const ignored = new Set(['head', 'script', 'style', 'template', 'iframe', 'object', 'embed']);
+const htmlVoid = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+function xhtmlForHtml(text: string, lim: Limits): string {
+  const pieces: string[] = []; let at = 0, tokens = 0;
+  while (at < text.length) {
+    const start = text.indexOf('<', at);
+    if (start < 0) { pieces.push(text.slice(at)); break; }
+    pieces.push(text.slice(at, start));
+    let end: number;
+    if (text.startsWith('<!--', start)) { end = text.indexOf('-->', start + 4); if (end < 0) fail('Incomplete XHTML comment.'); end += 3; }
+    else if (text.startsWith('<![CDATA[', start)) {
+      end = text.indexOf(']]>', start + 9); if (end < 0) fail('Incomplete XHTML CDATA.');
+      pieces.push(text.slice(start + 9, end).replace(/&/g, '&amp;').replace(/</g, '&lt;')); at = end + 3; continue;
+    } else {
+      let quote = ''; end = start + 1;
+      for (; end < text.length; end++) { const char = text[end]!; if (quote) { if (char === quote) quote = ''; } else if (char === '"' || char === "'") quote = char; else if (char === '>') break; }
+      if (end === text.length) fail('Incomplete XHTML tag.'); end++;
+    }
+    if (++tokens > lim.objects) budget('XHTML token budget exceeded.');
+    const token = text.slice(start, end), empty = /^<([\w:.-]+)([\s\S]*?)\/\s*>$/.exec(token);
+    if (/^<!DOCTYPE/i.test(token) && token.includes('[') || /^<!ENTITY/i.test(token)) fail('XHTML entity declarations are unsupported.');
+    if (empty && !htmlVoid.has(empty[1]!.toLowerCase())) pieces.push(`<${empty[1]}${empty[2]}></${empty[1]}>`);
+    else pieces.push(token);
+    at = end;
+  }
+  return pieces.join('');
+}
+function annotation(node: Node): boolean {
+  if (!element(node)) return false;
+  const semantic = `${attr(node, 'epub:type')} ${attr(node, 'role')}`;
+  if (/(?:^|\s)(?:footnote|endnote|rearnote|annotation|doc-footnote|doc-endnote)(?:\s|$)/.test(semantic)) return true;
+  if (node.tagName !== 'span') return false;
+  for (const child of nodeChildren(node)) {
+    if ('value' in child && child.nodeName === '#text' && !child.value.trim()) continue;
+    if (!element(child) || !['img', 'image'].includes(child.tagName)) break;
+    if (/(?:側批|侧批|夾批|夹批|眉批|回前批|回後批|回后批)/u.test(attr(child, 'alt'))) return true;
+  }
+  return false;
+}
+function visualReferences(node: Element): string[] {
+  const direct = attr(node, 'src') || attr(node, 'href') || attr(node, 'xlink:href') || attr(node, 'recindex');
+  const result = direct ? [direct] : [];
+  if (node.tagName === 'audio' || node.tagName === 'video') {
+    for (const child of nodeChildren(node)) if (element(child) && child.tagName === 'source') {
+      const source = attr(child, 'src'); if (source) result.push(source);
+    }
+  }
+  if (node.tagName === 'svg') {
+    const pending = [...nodeChildren(node)].reverse();
+    while (pending.length) { const child = pending.pop()!; if (element(child) && child.tagName === 'image') { const href = attr(child, 'href') || attr(child, 'xlink:href'); if (href) result.push(href); } pending.push(...[...nodeChildren(child)].reverse()); }
+  }
+  return [...new Set(result)];
+}
+function visualAlternative(node: Element): string {
+  const explicit = attr(node, 'alt') || attr(node, 'aria-label');
+  if (explicit) return explicit;
+  if (['img', 'image'].includes(node.tagName)) return '';
+  if (node.tagName === 'svg') return normalized(nodeChildren(node).filter(child => element(child) && ['title', 'desc'].includes(child.tagName)).map(child => nodeText(child)).join(' '));
+  return normalized(nodeText(node));
+}
+function nodeText(node: Node, omitAnnotations = false): string {
+  if ('value' in node && node.nodeName === '#text') return node.value;
+  if (element(node) && ignored.has(node.tagName)) return '';
+  if (element(node) && ['rt', 'rp', 'rtc'].includes(node.tagName)) return '';
+  if (element(node) && node.tagName === 'ruby') return rubyData(node).groups.map(group => group.base + (group.readings.length ? `(${group.readings.join(' / ')})` : '')).join('');
+  if (omitAnnotations && annotation(node)) return '';
+  if (element(node) && node.tagName === 'math') return mathText(node);
+  if (element(node) && node.tagName === 'br') return '\n';
+  if (element(node) && ['sup', 'sub'].includes(node.tagName)) return `${node.tagName === 'sup' ? '^' : '_'}{${nodeChildren(node).map(child => nodeText(child, omitAnnotations)).join('')}}`;
+  if (element(node) && ['img', 'image'].includes(node.tagName)) return visualAlternative(node);
+  const text = nodeChildren(node).map(child => nodeText(child, omitAnnotations)).join('');
+  return element(node) && ['p', 'div', 'tr', 'td', 'th', 'table'].includes(node.tagName) ? ` ${text} ` : text;
+}
+function rubyData(node: Element): EbookRuby {
+  const groups: EbookRuby['groups'] = []; let base = '', readings: string[] = [];
+  const flush = () => { if (base || readings.length) groups.push({ base: normalized(base), readings }); base = ''; readings = []; };
+  for (const child of nodeChildren(node)) {
+    if (element(child) && child.tagName === 'rp') continue;
+    if (element(child) && ['rt', 'rtc'].includes(child.tagName)) {
+      const reading = normalized(nodeChildren(child).map(value => nodeText(value)).join(''));
+      if (reading) readings.push(reading);
+    } else { const text = nodeText(child); if (readings.length && text.trim()) flush(); base += text; }
+  }
+  flush();
+  return { source: serializeOuter(node), base: groups.map(group => group.base).join(''), readings: groups.flatMap(group => group.readings), groups };
+}
+function mathText(node: Node): string {
+  if (!element(node)) return 'value' in node && node.nodeName === '#text' ? node.value.trim() : '';
+  const parts = nodeChildren(node).filter(item => element(item) || 'value' in item && item.nodeName === '#text' && item.value.trim()).map(mathText);
+  if (node.tagName === 'mfrac' && parts.length === 2) return `(${parts[0]})/(${parts[1]})`;
+  if (node.tagName === 'msup' && parts.length === 2) return `(${parts[0]})^{${parts[1]}}`;
+  if (node.tagName === 'msub' && parts.length === 2) return `(${parts[0]})_{${parts[1]}}`;
+  if (node.tagName === 'msubsup' && parts.length === 3) return `(${parts[0]})_{${parts[1]}}^{${parts[2]}}`;
+  if (node.tagName === 'msqrt') return `sqrt(${parts.join('')})`;
+  if (node.tagName === 'mroot' && parts.length === 2) return `root(${parts[0]},${parts[1]})`;
+  if (node.tagName === 'annotation' || node.tagName === 'annotation-xml') return '';
+  return parts.join('');
+}
+
+const visualTags = new Set(['img', 'image', 'svg', 'audio', 'video']);
+const blockTags = new Set([
+  'p', 'div', 'section', 'article', 'main', 'header', 'footer', 'aside', 'blockquote', 'pre',
+  'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'figure', 'figcaption', 'hr', 'table', 'br', 'math',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+]);
+
+function formulaMarkers(node: Element): EbookReadingPiece[] {
+  const text = normalized(attr(node, 'alttext')) || normalized(mathText(node)) || '(no text alternative)';
+  return wrapEbookReading([{ text }], EBOOK_ATOMIC_LINE_LIMIT - '[formula: ]'.length, '')
+    .map(part => ebookMarker(`[formula: ${part}]`));
+}
+
+function visualMarker(tag: string, index: number, alt: string): EbookReadingPiece {
+  const kind = tag === 'audio' || tag === 'video' ? 'media' : 'image';
+  const chars: string[] = [];
+  for (const character of normalized(alt)) {
+    if (chars.length === 160) { chars[159] = '…'; break; }
+    chars.push(character);
+  }
+  const label = chars.join('');
+  return ebookMarker(`[${kind} ${index}${label ? ` ${JSON.stringify(label)}` : ''}]`, [index]);
+}
+
+function inlineMarker(kind: 'note' | 'small', pieces: EbookReadingPiece[]): EbookReadingPiece {
+  const body = ebookParagraph(pieces).map(piece => piece.marker ? piece.text : piece.text.replace(/\]/gu, '\\]'))
+    .join('').replaceAll('\n', ' ');
+  return ebookMarker(`[${kind}: ${body}]`, pieces.flatMap(piece => piece.pictures ?? []));
+}
+
+function framedNote(parts: EbookReadingPiece[]): EbookReadingPiece[] {
+  return [
+    { text: '\n' }, ebookMarker('[note]'), { text: '\n' },
+    ...parts,
+    { text: '\n' }, ebookMarker('[/note]'), { text: '\n' },
+  ];
+}
+export function sectionIssue(section: EbookSectionIssues, code: string, omittedElement?: string): void {
+  const codes = section.issueCodes ??= [];
+  if (!codes.includes(code)) {
+    codes.push(code);
+  }
+  if (omittedElement) {
+    const omitted = section.omittedElements ??= {};
+    omitted[omittedElement] = (omitted[omittedElement] ?? 0) + 1;
+  }
+}
+class Builder {
+  readonly document: EbookDocument = { schema: 'ebook-document-v1', metadata: {}, sections: [], texts: [], tables: [], pictures: [] };
+  readonly warnings = new Set<string>(); readonly lines: string[] = [];
+  readonly blocks: EbookParseResult['index']['blocks'] = [];
+  textBytes = 0; viewBytes = 0; nodes = 0; cells = 0;
+  constructor(readonly lim: Limits) {}
+  add(section: EbookSection, label: string, input: string | EbookReadingPiece[], blockId = `ebook:/sections/${section.order}/blocks/${section.blocks.length + 1}`) {
+    const parts = (typeof input === 'string' ? [{ text: input }] : input)
+      .map(part => ({ ...part, text: clean(part.text) }));
+    const text = parts.map(part => part.text).join('');
+    if (!text.trim()) return;
+    this.textBytes += Buffer.byteLength(text);
+    if (this.textBytes > this.lim.text || this.blocks.length >= this.lim.objects) budget('Electronic book text/object budget exceeded.');
+    const locations: EbookLocation[] = [{ section: section.order, href: section.href, coordinateSpace: section.supplemental ? 'ebook-linked-resource' : 'ebook-spine' }];
+    const startLine = this.lines.length + 1;
+    for (const line of wrapEbookReading(parts, this.lim.width)) {
+      this.viewBytes += Buffer.byteLength(line) + 1;
+      if (this.viewBytes > this.lim.view || this.lines.length >= this.lim.lines) budget('Electronic book reading view exceeds its budget.');
+      this.lines.push(line);
+    }
+    this.blocks.push({ blockId, label, startLine, endLine: this.lines.length, locations });
+    section.blocks.push(blockId); this.document.texts.push({ blockId, label, text, locations });
+    return blockId;
+  }
+  section(id: string, href: string, html: string, options: { xhtml?: boolean; stylesheet?: (href: string) => string | undefined; sourceOffsets?: number[]; spineOrdinal?: number; supplemental?: true; linkedFrom?: { href: string; reference: string } } = {}) {
+    if (Buffer.byteLength(html) > this.lim.xml) budget('Electronic book chapter exceeds its byte budget.');
+    if (unsafeControls.test(html)) this.warnings.add('EBOOK_CONTROL_CHARACTERS_REMOVED: Unsafe control and bidirectional formatting characters were removed from the reading text.');
+    const tree = parse(options.xhtml ? xhtmlForHtml(html, this.lim) : html, { scriptingEnabled: false, sourceCodeLocationInfo: !!options.sourceOffsets?.length });
+    const pending: { node: Node; depth: number }[] = [{ node: tree, depth: 0 }];
+    while (pending.length) {
+      const { node, depth } = pending.pop()!;
+      if (++this.nodes > this.lim.objects || depth > this.lim.depth) budget('Electronic book HTML structure exceeds its budget.');
+      for (const child of nodeChildren(node)) pending.push({ node: child, depth: depth + 1 });
+    }
+    const section: EbookSection = { id, href, title: '', order: this.document.sections.length + 1, blocks: [], anchors: [], links: [], formulas: [], ...(options.spineOrdinal !== undefined ? { spineOrdinal: options.spineOrdinal } : {}), ...(options.supplemental ? { supplemental: true, linkedFrom: options.linkedFrom } : {}) };
+    this.document.sections.push(section);
+    if (unsafeControls.test(html)) sectionIssue(section, 'EBOOK_CONTROL_CHARACTERS_REMOVED');
+    const sourceNodes = [tree as Node], visualNodes: Element[] = [];
+    const references: { node: Node; value: { blockId?: string; position?: EbookPosition } }[] = [], pictureNodes = new Map<Element, Record<string, unknown>>();
+    const styles = new EbookStyles(this.lim.objects, () => budget('Electronic book stylesheet rule budget exceeded.'));
+    const navigationDepth = new Map<string, number>();
+    for (const entry of this.document.navigation ?? []) {
+      const separator = entry.href.indexOf('#'); if (separator < 0) continue;
+      try {
+        if (archivePath(entry.sourceHref, entry.href.slice(0, separator)) === href) navigationDepth.set(decodeURIComponent(entry.href.slice(separator + 1)), entry.depth);
+      } catch {}
+    }
+    const sourceOrder = new Map<Node, number>(), rubyNodes = new Map<Element, EbookRuby>();
+    const styledNodes = new Map<Element, EbookStyledContent>();
+    section.sourceHtml = html; section.ruby = []; section.styledContent = []; section.styles = [];
+    const styleIds = new Map<string, number>();
+    this.textBytes += Buffer.byteLength(html);
+    if (this.textBytes > this.lim.text) budget('Electronic book retained source exceeds its byte budget.');
+    while (sourceNodes.length) {
+      const node = sourceNodes.pop()!; sourceOrder.set(node, sourceOrder.size);
+      if (element(node)) {
+        if (node.tagName === 'style') styles.add(`${href}#style-${styles.stylesheets.length + 1}`, nodeChildren(node).map(child => 'value' in child ? child.value : '').join(''));
+        if (node.tagName === 'link' && attr(node, 'rel').split(/\s+/).includes('stylesheet')) {
+          const css = options.stylesheet?.(attr(node, 'href')); if (css) styles.add(attr(node, 'href'), css);
+        }
+        const id = attr(node, 'id') || (node.tagName === 'a' ? attr(node, 'name') : '');
+        if (id) { const value: EbookSection['anchors'][number] = { id, tag: node.tagName }; section.anchors.push(value); references.push({ node, value }); }
+        if (node.tagName === 'a') {
+          const filepos = attr(node, 'filepos'), href = attr(node, 'href') || (filepos ? `filepos:${/^\d+$/.test(filepos) && Number.isSafeInteger(Number(filepos)) ? Number(filepos) : `invalid:${filepos}`}` : '');
+          if (href) { const value: EbookSection['links'][number] = { href, text: normalized(nodeText(node)) }; section.links.push(value); references.push({ node, value }); }
+        }
+        if (node.tagName === 'math') { section.formulas.push({ source: serializeOuter(node), text: mathText(node) }); sectionIssue(section, 'EBOOK_FORMULA_UNVERIFIED'); this.warnings.add('EBOOK_FORMULA_UNVERIFIED: Formula text is retained without verified mathematical structure.'); }
+        if (node.tagName === 'ruby') { const value = rubyData(node); rubyNodes.set(node, value); section.ruby.push(value); }
+        if (ignored.has(node.tagName) && !['head', 'style'].includes(node.tagName)) { sectionIssue(section, 'EBOOK_ACTIVE_CONTENT_OMITTED', node.tagName); this.warnings.add('EBOOK_ACTIVE_CONTENT_OMITTED: Active and embedded content was omitted; scripts and external resources were not executed or fetched.'); }
+        if (visualTags.has(node.tagName)) {
+          let parent = node.parentNode, nestedSvg = false;
+          while (parent && element(parent)) { if (parent.tagName === 'svg') { nestedSvg = true; break; } parent = parent.parentNode; }
+          if (!nestedSvg) visualNodes.push(node);
+        }
+      }
+      sourceNodes.push(...[...nodeChildren(node)].reverse());
+    }
+    const imageMarkers = new Map<Element, { piece: EbookReadingPiece; index: number }>();
+    for (const node of visualNodes) {
+      const sources = visualReferences(node), alt = visualAlternative(node), kind = node.tagName;
+      const picture = {
+        source: sources[0] ?? '', ...(sources.length > 1 ? { sources } : {}), alt, kind,
+        ...(kind === 'svg' ? { inlineSvg: serializeOuter(node) } : {}),
+        section: section.order, href: section.href, pixelsIncluded: false,
+      };
+      const index = this.document.pictures.length;
+      this.document.pictures.push(picture);
+      pictureNodes.set(node, picture);
+      imageMarkers.set(node, { index, piece: visualMarker(kind, index + 1, alt) });
+    }
+    if (visualNodes.length) {
+      this.warnings.add('EBOOK_VISUAL_CONTENT_OMITTED: Images and media use markers linked to source occurrences.');
+    }
+    if (options.sourceOffsets?.length) {
+      const starts = new Map<number, Node>(), textRanges: { start: number; end: number; node: Node }[] = [];
+      for (const node of sourceOrder.keys()) {
+        const location = node.sourceCodeLocation; if (!location) continue;
+        if (element(node)) starts.set(location.startOffset, node);
+        else if (node.nodeName === '#text') textRanges.push({ start: location.startOffset, end: location.endOffset, node });
+      }
+      textRanges.sort((a, b) => a.start - b.start); section.sourcePositions = [];
+      for (const offset of new Set(options.sourceOffsets)) {
+        let node = starts.get(offset);
+        if (!node) {
+          let low = 0, high = textRanges.length;
+          while (low < high) { const middle = low + high >>> 1; if (textRanges[middle]!.start <= offset) low = middle + 1; else high = middle; }
+          const range = textRanges[low - 1];
+          if (range && offset < range.end) node = range.node;
+        }
+        if (!node) continue;
+        const value: NonNullable<EbookSection['sourcePositions']>[number] = { offset }; section.sourcePositions.push(value); references.push({ node, value });
+      }
+    }
+    section.stylesheets = styles.stylesheets;
+    for (const [node, sourceId] of sourceOrder) if (element(node) && !ignored.has(node.tagName) && (node.attrs.length || Object.keys(styles.style(node).own).length)) {
+      const style = styles.style(node), styleKey = JSON.stringify(style);
+      let styleId = styleIds.get(styleKey);
+      if (styleId === undefined) { styleId = section.styles.length; styleIds.set(styleKey, styleId); section.styles.push(style); }
+      const value: EbookStyledContent = { sourceId, tag: node.tagName, attributes: Object.fromEntries(node.attrs.map(item => [item.prefix ? `${item.prefix}:${item.name}` : item.name, item.value])), styleId };
+      styledNodes.set(node, value); section.styledContent.push(value);
+      if (attr(node, 'aid')) references.push({ node, value });
+    }
+    const body = nodeChildren(nodeChildren(tree).find(node => element(node) && node.tagName === 'html') ?? tree).find(node => element(node) && node.tagName === 'body') ?? tree;
+    let buffer: EbookReadingPiece[] = [], bufferLabel = 'paragraph';
+    let indent = '';
+    const listCounters = new Map<Element, number>();
+    const nodeBlocks = new Map<Node, string>(), contributors = new Set<Node>();
+    const bind = (node: Node, blockId: string | undefined) => {
+      if (!blockId) return;
+      let current: Node | null = node;
+      while (current) { if (!nodeBlocks.has(current)) nodeBlocks.set(current, blockId); current = 'parentNode' in current ? current.parentNode : null; }
+    };
+    const bindRendered = (node: Node, blockId: string | undefined, skipCaption = false) => {
+      if (!blockId) return;
+      const pending = [node];
+      while (pending.length) {
+        const current = pending.pop()!;
+        if (element(current)) {
+          if (ignored.has(current.tagName) || ['rt', 'rp', 'rtc'].includes(current.tagName) || skipCaption && current.tagName === 'caption' || current !== node && current.tagName === 'table') continue;
+          if (visualTags.has(current.tagName) || ['br', 'math', 'sup', 'sub', 'ruby', 'rt', 'rp'].includes(current.tagName)
+            || annotation(current)) bind(current, blockId);
+          if (current.tagName === 'math') continue;
+        } else if ('value' in current && current.nodeName === '#text' && current.value.trim()) bind(current, blockId);
+        pending.push(...nodeChildren(current));
+      }
+    };
+    const flush = () => {
+      const blockId = this.add(section, bufferLabel, ebookParagraph(buffer, indent));
+      if (blockId) for (const node of contributors) {
+        bind(node, blockId);
+        if (element(node) && node.tagName === 'ruby') bindRendered(node, blockId);
+      }
+      contributors.clear();
+      buffer = [];
+      bufferLabel = 'paragraph';
+      indent = '';
+    };
+    const hasBlockChild = new Set<Node>();
+    for (const node of [...sourceOrder.keys()].reverse()) {
+      if (nodeChildren(node).some(child => hasBlockChild.has(child) || element(child) && blockTags.has(child.tagName))) {
+        hasBlockChild.add(node);
+      }
+    }
+    const sourcePiece = (node: Node, text: string, collect: boolean): EbookReadingPiece[] => {
+      if (collect && text.trim()) contributors.add(node);
+      return text ? [{ text }] : [];
+    };
+    const hasUnstyledChild = new WeakMap<Element, boolean>();
+    const smaller = (node: Element, style: EbookStyle) => {
+      const parent = node.parentNode;
+      if (!parent || !element(parent)) return false;
+      if (!isSmallerInlineStyle(style, styles.style(parent))) return false;
+      const cached = hasUnstyledChild.get(parent);
+      if (cached !== undefined) return cached;
+      const unstyled = nodeChildren(parent).some(sibling => {
+        if (!element(sibling)) return 'value' in sibling && sibling.nodeName === '#text' && sibling.value.trim();
+        const siblingStyle = styles.style(sibling);
+        return !siblingStyle.own['font-size'] && !inlineScript(sibling.tagName, siblingStyle)
+          && !annotation(sibling) && !visualTags.has(sibling.tagName) && normalized(nodeText(sibling));
+      });
+      hasUnstyledChild.set(parent, unstyled);
+      return unstyled;
+    };
+    const inline = (node: Node, inNote: boolean, inScript = false, collect = true): EbookReadingPiece[] => {
+      if (!element(node)) {
+        return 'value' in node && node.nodeName === '#text'
+          ? sourcePiece(node, clean(node.value).replace(/\s+/gu, ' '), collect) : [];
+      }
+      const tag = node.tagName;
+      if (ignored.has(tag) || ['rt', 'rp', 'rtc'].includes(tag)) return [];
+      const visual = imageMarkers.get(node);
+      if (visual) {
+        if (collect) contributors.add(node);
+        return [visual.piece];
+      }
+      if (tag === 'ruby') return sourcePiece(node, nodeText(node), collect);
+      if (tag === 'br') return [{ text: '\n' }];
+      if (tag === 'math') {
+        if (collect) contributors.add(node);
+        return formulaMarkers(node);
+      }
+      const isNote = annotation(node);
+      const style = styles.style(node), script = inlineScript(tag, style);
+      let parts = nodeChildren(node).flatMap(child => inline(child, inNote || isNote, inScript || !!script, collect));
+      if (!parts.some(part => part.text.trim())) return parts;
+      if (script) {
+        const scriptBody = ebookParagraph(parts).map(part => ({ ...part, text: part.text.replaceAll('\n', ' ') }));
+        const values = wrapEbookPieces(scriptBody, EBOOK_ATOMIC_LINE_LIMIT - 3, '');
+        parts = values.map(value => ebookMarker(`${script === 'super' ? '^' : '_'}{${value.text}}`, value.pictures));
+      } else if (!inNote && !isNote && !inScript && !blockTags.has(tag) && !parts.some(part => part.text.includes('\n'))
+        && smaller(node, style)) {
+        const small = inlineMarker('small', parts);
+        if (small.text.length <= EBOOK_ATOMIC_LINE_LIMIT) parts = [small];
+        else parts = wrapEbookPieces(ebookParagraph(parts), EBOOK_ATOMIC_LINE_LIMIT - 16, '')
+          .map(value => ebookMarker(`[small: ${value.text}]`, value.pictures));
+      }
+      if (isNote) {
+        const note = inlineMarker('note', parts);
+        parts = note.text.length > EBOOK_ATOMIC_LINE_LIMIT ? framedNote(parts) : [note];
+      }
+      if (collect && (script || isNote)) contributors.add(node);
+      return blockTags.has(tag) ? [{ text: ' ' }, ...parts, { text: ' ' }] : parts;
+    };
+    const standalone = (node: Node, label: string, piece: EbookReadingPiece) => {
+      flush();
+      const blockId = this.add(section, label, [piece]);
+      bind(node, blockId);
+    };
+    const append = (parts: EbookReadingPiece[]) => {
+      for (const piece of parts) buffer.push(piece);
+    };
+    const walk = (node: Node, listDepth = 0, inNote = false) => {
+      if (!element(node)) {
+        append(inline(node, inNote));
+        return;
+      }
+      const tag = node.tagName;
+      if (ignored.has(tag)) { if (!['head', 'style'].includes(tag)) this.warnings.add('EBOOK_ACTIVE_CONTENT_OMITTED: Active and embedded content was omitted; scripts and external resources were not executed or fetched.'); return; }
+      if (tag === 'rt' || tag === 'rp' || tag === 'rtc') return;
+      const isNote = annotation(node);
+      const visual = imageMarkers.get(node);
+      if (visual) {
+        const parent = node.parentNode;
+        const inlineImage = ['img', 'image'].includes(tag) && parent && element(parent)
+          && !['body', 'figure', 'div', 'section', 'article', 'main'].includes(parent.tagName);
+        if (inlineImage) append(inline(node, inNote));
+        else {
+          flush();
+          bind(node, this.add(section, 'picture', [visual.piece], `ebook:/pictures/${visual.index}`));
+        }
+        return;
+      }
+      if (tag === 'br') { contributors.add(node); buffer.push({ text: '\n' }); return; }
+      if (tag === 'math') {
+        flush();
+        bind(node, this.add(section, 'formula', formulaMarkers(node)));
+        return;
+      }
+      if (tag === 'table') {
+        flush();
+        if (isNote) standalone(node, 'note_start', ebookMarker('[note]'));
+        const blockId = this.table(section, node, (source, blockId) => {
+          if (blockId && element(source) && source.tagName === 'table') nodeBlocks.set(source, blockId);
+          bind(source, blockId); bindRendered(source, blockId, element(source) && source.tagName === 'table');
+        }, source => inline(source, inNote || isNote, false, false));
+        if (blockId) nodeBlocks.set(node, blockId);
+        if (isNote) standalone(node, 'note_end', ebookMarker('[/note]'));
+        return;
+      }
+      if (/^h[1-6]$/.test(tag)) {
+        flush();
+        const title = normalized(nodeText(node, true));
+        if (!section.title && title) section.title = title;
+        const body = ebookParagraph(inline(node, inNote, false, false));
+        if (!body.length) return;
+        const blockId = this.add(section, 'section_header', [{ text: `${'#'.repeat(Number(tag[1]))} ` }, ...body]);
+        bind(node, blockId);
+        bindRendered(node, blockId);
+        return;
+      }
+      if (tag === 'li') {
+        flush(); contributors.add(node); let marker = '- ';
+        if (node.parentNode && element(node.parentNode) && node.parentNode.tagName === 'ol') {
+          const parent = node.parentNode, value = attr(node, 'value');
+          const current = /^-?\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : listCounters.get(parent) ?? 1;
+          marker = `${current}. `; listCounters.set(parent, current + (parent.attrs.some(item => item.name === 'reversed') ? -1 : 1));
+        }
+        if (styles.style(node).values['list-style-type'] === 'none') marker = '';
+        const blockNote = isNote && hasBlockChild.has(node);
+        if (blockNote) standalone(node, 'note_start', ebookMarker('[note]'));
+        indent = '  '.repeat(Math.min(listDepth, 12));
+        bufferLabel = 'list_item';
+        buffer.push({ text: marker });
+        if (isNote && !blockNote) append(inline(node, inNote));
+        else for (const child of nodeChildren(node)) walk(child, listDepth + 1, inNote || isNote);
+        flush();
+        if (blockNote) standalone(node, 'note_end', ebookMarker('[/note]'));
+        return;
+      }
+      const block = blockTags.has(tag) && !(tag === 'p' && node.parentNode && element(node.parentNode)
+        && node.parentNode.tagName === 'li');
+      if (!block && !hasBlockChild.has(node)) {
+        append(inline(node, inNote));
+        return;
+      }
+      const style = styles.style(node);
+      let heading = tag === 'p' && normalized(nodeText(node)) ? styleHeading(style) : undefined;
+      if (heading && navigationDepth.size) {
+        const pending = [node as Node];
+        while (pending.length) {
+          const current = pending.pop()!;
+          if (element(current)) {
+            const depth = navigationDepth.get(attr(current, 'id') || attr(current, 'name'));
+            if (depth !== undefined) { heading = Math.min(6, depth + 1); break; }
+          }
+          pending.push(...nodeChildren(current));
+        }
+      }
+      const indented = tag === 'blockquote' || tag === 'p' && styleIndented(style);
+      if (block) flush();
+      if (tag === 'ol') {
+        const start = attr(node, 'start'), reversed = node.attrs.some(item => item.name === 'reversed');
+        listCounters.set(node, /^-?\d+$/.test(start) && Number.isSafeInteger(Number(start)) ? Number(start) : reversed ? nodeChildren(node).filter(child => element(child) && child.tagName === 'li').length : 1);
+      }
+      const blockNote = isNote && (hasBlockChild.has(node) || tag === 'pre');
+      if (blockNote) standalone(node, 'note_start', ebookMarker('[note]'));
+      if (tag === 'pre') {
+        const blockId = this.add(section, 'code', clean(nodeText(node)));
+        bind(node, blockId);
+        bindRendered(node, blockId);
+        contributors.clear();
+        if (blockNote) standalone(node, 'note_end', ebookMarker('[/note]'));
+        return;
+      }
+      if (heading) {
+        bufferLabel = 'section_header'; buffer.push({ text: `${'#'.repeat(heading)} ` });
+        const title = normalized(nodeText(node, true));
+        if (!section.title) section.title = title;
+        else if (/^\d+$/.test(section.title) && title) section.title += `. ${title}`;
+      }
+      else if (indented) { bufferLabel = 'indented_block'; buffer.push({ text: '> ' }); }
+      if ((isNote && !blockNote) || (inlineScript(tag, style) && !hasBlockChild.has(node))) append(inline(node, inNote));
+      else for (const child of nodeChildren(node)) walk(child, listDepth, inNote || isNote);
+      if (block) flush();
+      if (blockNote) standalone(node, 'note_end', ebookMarker('[/note]'));
+    };
+    for (const node of nodeChildren(body)) walk(node);
+    flush();
+    const orderedNodes = [...sourceOrder.keys()], nextBlocks = new Map<Node, string>(), previousBlocks = new Map<Node, string>();
+    let nearby: string | undefined;
+    for (const node of orderedNodes) { if (nearby) previousBlocks.set(node, nearby); nearby = nodeBlocks.get(node) ?? nearby; }
+    nearby = undefined;
+    for (const node of orderedNodes.reverse()) { if (nearby) nextBlocks.set(node, nearby); nearby = nodeBlocks.get(node) ?? nearby; }
+    for (const reference of references) {
+      const blockId = nodeBlocks.get(reference.node);
+      let ancestor: Node | null = reference.node, omitted = false;
+      while (ancestor) { if (element(ancestor) && ignored.has(ancestor.tagName)) { omitted = true; break; } ancestor = 'parentNode' in ancestor ? ancestor.parentNode : null; }
+      if (blockId) reference.value.blockId = blockId;
+      else if (omitted) reference.value.position = { kind: 'omitted' };
+      else {
+        const next = nextBlocks.get(reference.node), nearby = next ?? previousBlocks.get(reference.node);
+        reference.value.position = nearby ? { kind: next ? 'before' : 'after', blockId: nearby } : { kind: 'section' };
+        if (nearby) reference.value.blockId = nearby;
+      }
+    }
+    for (const [node, value] of [...styledNodes, ...rubyNodes] as [Element, EbookStyledContent | EbookRuby][]) { const blockId = nodeBlocks.get(node); if (blockId) value.blockId = blockId; }
+    for (const [node, picture] of pictureNodes) { const blockId = nodeBlocks.get(node); if (blockId) picture.blockId = blockId; }
+    if (!section.title) {
+      const head = nodeChildren(nodeChildren(tree).find(node => element(node) && node.tagName === 'html') ?? tree).find(node => element(node) && node.tagName === 'head');
+      const title = head && nodeChildren(head).find(node => element(node) && node.tagName === 'title');
+      section.title = title ? normalized(nodeText(title)) : `Section ${section.order}`;
+    }
+    if (!section.blocks.length) { sectionIssue(section, 'EBOOK_EMPTY_SECTION'); this.warnings.add('EBOOK_EMPTY_SECTION: A spine/text section produced no reading blocks; source completeness is unverified.'); }
+    return section;
+  }
+  table(section: EbookSection, table: Element, bind: (node: Node, blockId: string | undefined) => void,
+    render: (node: Node) => EbookReadingPiece[], depth = 0, parentTable?: EbookTable['parentTable']): string | undefined {
+    if (depth > this.lim.depth || this.document.tables.length >= this.lim.objects) budget('Electronic book nested table structure exceeds its budget.');
+    const index = this.document.tables.length, self_ref = `#/tables/${index}`;
+    const data: EbookTableCell[] = [];
+    const result: EbookTable = { self_ref, data: { num_rows: 0, num_cols: 0, table_cells: data }, ...(parentTable ? { parentTable } : {}) };
+    this.document.tables.push(result);
+    const caption = nodeChildren(table).find(node => element(node) && node.tagName === 'caption');
+    if (caption) bind(caption, this.add(section, 'caption', ebookParagraph(render(caption))));
+    const rows: Element[] = [];
+    const findRows = (node: Node) => { for (const child of nodeChildren(node)) { if (!element(child)) continue; if (child.tagName === 'table') continue; if (child.tagName === 'tr') rows.push(child); else findRows(child); } };
+    findRows(table);
+    const cells: { node: Element; data: EbookTableCell; row: number; column: number }[] = [], occupied = new Set<string>(); let columns = 0;
+    for (const [r, row] of rows.entries()) {
+      let column = 0;
+      for (const cell of nodeChildren(row).filter((node): node is Element => element(node) && ['td', 'th'].includes(node.tagName))) {
+        while (occupied.has(`${r}:${column}`)) column++;
+        const span = (name: string) => { const value = attr(cell, name); if (!value) return 1; if (!/^\d+$/.test(value)) fail('Invalid electronic book table span.'); const number = Number(value); if (!Number.isSafeInteger(number) || number < 1 || number > this.lim.cells) fail('Unsupported electronic book table span.'); return number; };
+        const rowSpan = span('rowspan'), colSpan = span('colspan');
+        if (r + rowSpan > rows.length) fail('Electronic book table row span exceeds its rows.');
+        this.cells += rowSpan * colSpan;
+        if (this.cells > this.lim.cells) budget('Electronic book table cell budget exceeded.');
+        for (let rr = r; rr < r + rowSpan; rr++) for (let cc = column; cc < column + colSpan; cc++) { const key = `${rr}:${cc}`; if (occupied.has(key)) fail('Overlapping electronic book table cells.'); occupied.add(key); }
+        const value: EbookTableCell = { text: '', start_row_offset_idx: r, start_col_offset_idx: column, row_span: rowSpan, col_span: colSpan };
+        data.push(value); cells.push({ node: cell, data: value, row: r, column });
+        column += colSpan; columns = Math.max(columns, column);
+      }
+    }
+    result.data!.num_rows = rows.length; result.data!.num_cols = columns;
+    const marker = `[Table ${index + 1}; ${rows.length} rows x ${columns} columns]`;
+    const blockId = this.add(section, 'table', [ebookMarker(marker)], self_ref);
+    bind(table, blockId);
+    for (const cell of cells) {
+      const nestedAncestors = new Set<Node>(), pending = [cell.node as Node];
+      while (pending.length) {
+        const current = pending.pop()!;
+        if (element(current) && ignored.has(current.tagName)) continue;
+        if (element(current) && current.tagName === 'table') {
+          let parent: Node | null = current;
+          while (parent && parent !== cell.node) { nestedAncestors.add(parent); parent = 'parentNode' in parent ? parent.parentNode : null; }
+          nestedAncestors.add(cell.node); continue;
+        }
+        pending.push(...nodeChildren(current));
+      }
+      const content = (node: Node): EbookCellPiece[] => {
+        if (element(node) && node.tagName === 'table') {
+          const childIndex = this.document.tables.length, childRef = `#/tables/${childIndex}`;
+          (result.nestedTables ??= []).push({ self_ref: childRef, row: cell.row, column: cell.column });
+          const isNote = annotation(node);
+          if (isNote) this.add(section, 'note_start', [ebookMarker('[note]')]);
+          this.table(section, node, bind, render, depth + 1, { self_ref, row: cell.row, column: cell.column });
+          if (isNote) this.add(section, 'note_end', [ebookMarker('[/note]')]);
+          return [{ text: `[Nested table ${childIndex + 1}]`, marker: true, table: childRef }];
+        }
+        if (!nestedAncestors.has(node)) return render(node);
+        let parts = nodeChildren(node).flatMap(content);
+        if (element(node)) {
+          if (['sup', 'sub'].includes(node.tagName)) {
+            parts = [{ text: node.tagName === 'sup' ? '^{' : '_{', marker: true, boundary: 'open' },
+              ...parts, { text: '}', marker: true, boundary: 'close' }];
+          }
+          if (annotation(node)) {
+            parts = [{ text: '[note: ', marker: true, boundary: 'open' },
+              ...parts, { text: ']', marker: true, boundary: 'close' }];
+          }
+          if (['p', 'div', 'tr', 'td', 'th'].includes(node.tagName)) parts = [{ text: ' ' }, ...parts, { text: ' ' }];
+        }
+        return parts;
+      };
+      const pieces = content(cell.node).map(piece => ({ ...piece, text: clean(piece.text) }));
+      Object.assign(cell.data, ebookTableCell(pieces));
+      this.textBytes += Buffer.byteLength(cell.data.text);
+      if (this.textBytes > this.lim.text) budget('Electronic book table text exceeds its byte budget.');
+    }
+    return blockId;
+  }
+  finish(): EbookParseResult {
+    const count = this.document.sections.length;
+    for (const section of this.document.sections) for (const link of section.links) link.target = resolveEbookTarget(this.document, section.href, link.href);
+    for (const item of this.document.navigation ?? []) item.target = resolveEbookTarget(this.document, item.sourceHref, item.href);
+    if (!this.document.texts.length && !this.document.pictures.length) this.warnings.add('EBOOK_NO_READABLE_CONTENT: The selected book content produced no reading text or image placeholders; source completeness is unverified.');
+    const coverage = { processing: 'complete', unit: 'ebook-section', processedUnits: count, totalUnits: count, sourceCompleteness: 'not-verified', semanticQuality: [...this.warnings].some(ebookWarningHasKnownLoss) ? 'known-loss' : 'not-verified', visualPixelsIncluded: false,
+      ...(this.document.sections.some(section => section.spineOrdinal !== undefined) ? { originalSpineSections: this.document.sections.filter(section => section.spineOrdinal !== undefined).length, linkedResourceSections: this.document.sections.filter(section => section.supplemental).length } : {}),
+      scope: 'EPUB package spine and actually linked manifest HTML resources, or MOBI/KF8 text sections; static HTML text and tables', limitations: ['Static type/class/id child/descendant CSS cascades preserve semantic styles; full CSS layout, conditional rules, pseudo-selectors and visibility are retained in source without rendering.', 'Fixed page numbers are not available.', 'External resources and active content are not fetched or executed.'] };
+    return { document: this.document, view: this.lines.length ? this.lines.join('\n') + '\n' : '', index: { serializerVersion: EBOOK_SERIALIZER_VERSION, totalLines: this.lines.length, blocks: this.blocks }, warnings: [...this.warnings], coverage };
+  }
+}
+
+function parseEpub(bytes: Buffer, builder: Builder) {
+  const entries = inspectEbookZip(bytes, { maxArchiveEntries: builder.lim.entries, maxUncompressedBytes: builder.lim.expanded });
+  const entryMap = new Map(entries.flatMap(entry => [entry.name, ...(entry.aliases ?? [])].map(name => [name, entry] as const)));
+  const read = (name: string) => {
+    const entry = entryMap.get(name); if (!entry) fail(`Missing EPUB resource: ${name}.`);
+    if (entry.size > builder.lim.xml) budget('EPUB content entry exceeds its byte budget.');
+    const value = readEbookZipEntry(bytes, entry, builder.lim.xml);
+    const text = decodeXml(value);
+    if (unsafeControls.test(text)) builder.warnings.add('EBOOK_CONTROL_CHARACTERS_REMOVED: Unsafe control and bidirectional formatting characters were removed from the reading text.');
+    return text;
+  };
+  if (entryMap.has('mimetype')) { if (read('mimetype').trim() !== 'application/epub+zip') fail('ZIP mimetype is not EPUB.'); }
+  else builder.warnings.add('EBOOK_MIMETYPE_MISSING: EPUB mimetype entry is absent; the container/package provide format identification.');
+  const container = xmlDocument(read('META-INF/container.xml'), builder.lim);
+  if (local(container) !== 'container') fail('Invalid EPUB container root.');
+  const rootfiles = descendants(container, 'rootfile');
+  const rootfile = rootfiles.find(node => node.attrs['media-type'] === 'application/oebps-package+xml') ?? rootfiles[0];
+  if (!rootfile?.attrs['full-path']) fail('EPUB package path is missing.');
+  const opfPath = archivePath('_container', rootfile.attrs['full-path']);
+  const opf = xmlDocument(read(opfPath), builder.lim);
+  if (local(opf) !== 'package') fail('EPUB rootfile is not a package document.');
+  const metadata = children(opf, 'metadata')[0], manifest = children(opf, 'manifest')[0], spine = children(opf, 'spine')[0];
+  if (!manifest || !spine) fail('EPUB package manifest/spine is missing.');
+  const bookMetadata: Record<string, unknown> = { packagePath: opfPath, version: opf.attrs.version ?? '' };
+  if (metadata) for (const name of ['title', 'creator', 'language', 'identifier', 'publisher', 'date', 'description', 'subject', 'rights', 'contributor']) {
+    const values = children(metadata, name).map(xmlText).filter(Boolean); if (values.length) bookMetadata[name] = values.length === 1 ? values[0] : values;
+  }
+  if (metadata) {
+    const identifiers = children(metadata, 'identifier'), uniqueId = opf.attrs['unique-identifier'];
+    const selected = uniqueId ? identifiers.filter(node => node.attrs.id === uniqueId) : [];
+    if (selected.length === 1 && !selected[0]!.children.length) bookMetadata.uniqueIdentifier = selected[0]!.text;
+    const adobe = identifiers.find(node => !node.children.length && /^urn:uuid:/i.test(node.text.trim()));
+    if (adobe) bookMetadata.adobeFontIdentifier = adobe.text.trim();
+  }
+  builder.document.metadata = bookMetadata;
+  const items = new Map<string, Xml>();
+  for (const item of children(manifest, 'item')) {
+    if (!item.attrs.id || !item.attrs.href) fail('Invalid EPUB manifest item.');
+    const previous = items.get(item.attrs.id);
+    if (previous) {
+      const keys = Object.keys(item.attrs);
+      if (keys.length !== Object.keys(previous.attrs).length || keys.some(key => previous.attrs[key] !== item.attrs[key])
+          || item.children.length || previous.children.length || item.text.trim() || previous.text.trim()) fail('Conflicting duplicate EPUB manifest item.');
+      builder.warnings.add('EBOOK_DUPLICATE_MANIFEST_ITEM_IGNORED: Identical repeated EPUB manifest items were deduplicated.');
+      continue;
+    }
+    items.set(item.attrs.id, item);
+  }
+  if (entryMap.has('META-INF/encryption.xml')) {
+    const encrypted = xmlDocument(read('META-INF/encryption.xml'), builder.lim);
+    const data = descendants(encrypted, 'EncryptedData'), methods = descendants(encrypted, 'EncryptionMethod'), refs = descendants(encrypted, 'CipherReference');
+    const fontMethods = new Set(['http://www.idpf.org/2008/embedding', 'http://ns.adobe.com/pdf/enc#RC']);
+    const fonts = new Set([...items.values()].filter(item => /^(?:font\/|application\/(?:vnd\.ms-opentype|font-|x-font-))/.test(item.attrs['media-type'] ?? '')).map(item => archivePath(opfPath, item.attrs.href!)));
+    if (!data.length || methods.length !== data.length || refs.length !== data.length) throw new DocumentError('DOCUMENT_ENCRYPTED', 'EPUB encrypted content is unsupported.');
+    bookMetadata.fontObfuscation = data.map(item => {
+      const method = descendants(item, 'EncryptionMethod'), references = descendants(item, 'CipherReference');
+      if (method.length !== 1 || references.length !== 1 || !fontMethods.has(method[0]!.attrs.Algorithm ?? '')) throw new DocumentError('DOCUMENT_ENCRYPTED', 'EPUB encrypted content is unsupported.');
+      const href = archivePath('_container', references[0]!.attrs.URI ?? '');
+      if (!fonts.has(href)) throw new DocumentError('DOCUMENT_ENCRYPTED', 'EPUB encrypted content is unsupported.');
+      return { href, algorithm: method[0]!.attrs.Algorithm! };
+    });
+  }
+  const refs = children(spine, 'itemref');
+  const stylesheetPaths = new Set([...items.values()].filter(item => item.attrs['media-type'] === 'text/css').map(item => archivePath(opfPath, item.attrs.href!)));
+  const stylesheetCache = new Map<string, string>();
+  builder.document.navigation = [];
+  const ncx = items.get(spine.attrs.toc ?? '') ?? [...items.values()].find(item => item.attrs['media-type'] === 'application/x-dtbncx+xml');
+  if (ncx) {
+    const sourceHref = archivePath(opfPath, ncx.attrs.href!), navigation = xmlDocument(read(sourceHref), builder.lim);
+    const visit = (node: Xml, depth: number) => {
+      for (const child of node.children) {
+        if (local(child) === 'navPoint') {
+          const href = children(child, 'content')[0]?.attrs.src, label = children(child, 'navLabel')[0];
+          if (href) builder.document.navigation!.push({ href, text: label ? xmlText(label) : '', depth: depth + 1, sourceHref });
+          visit(child, depth + 1);
+        } else visit(child, depth);
+      }
+    };
+    visit(navigation, 0);
+  } else {
+    const nav = [...items.values()].find(item => (item.attrs.properties ?? '').split(/\s+/).includes('nav'));
+    if (nav) {
+      const sourceHref = archivePath(opfPath, nav.attrs.href!), tree = parse(xhtmlForHtml(read(sourceHref), builder.lim), { scriptingEnabled: false });
+      const pending: { node: Node; depth: number; listDepth: number; toc: boolean }[] = [{ node: tree, depth: 0, listDepth: 0, toc: false }];
+      let count = 0;
+      while (pending.length) {
+        const { node, depth, listDepth, toc } = pending.pop()!;
+        if (++count > builder.lim.objects || depth > builder.lim.depth) budget('EPUB navigation exceeds its structure budget.');
+        const selected = toc || element(node) && node.tagName === 'nav' && /(?:^|\s)toc(?:\s|$)/.test(attr(node, 'epub:type'));
+        if (selected && element(node) && node.tagName === 'a' && attr(node, 'href')) builder.document.navigation.push({ href: attr(node, 'href'), text: normalized(nodeText(node)), depth: Math.max(1, listDepth), sourceHref });
+        const nextDepth = listDepth + (element(node) && node.tagName === 'ol' ? 1 : 0);
+        for (const child of [...nodeChildren(node)].reverse()) pending.push({ node: child, depth: depth + 1, listDepth: nextDepth, toc: selected });
+      }
+    }
+  }
+  if (!refs.length) fail('EPUB spine is empty.');
+  if (refs.length > builder.lim.entries) budget('EPUB spine section budget exceeded.');
+  const htmlTypes = new Set(['application/xhtml+xml', 'text/html']);
+  const htmlItems = new Map<string, Xml>();
+  for (const item of items.values()) if (htmlTypes.has(item.attrs['media-type'] ?? '')) {
+    try { htmlItems.set(archivePath(opfPath, item.attrs.href!), item); } catch {}
+  }
+  const addHtmlSection = (id: string, item: Xml, href: string, options: { spineOrdinal?: number; supplemental?: true; linkedFrom?: { href: string; reference: string } }) => builder.section(id, href, read(href), {
+    ...options, xhtml: item.attrs['media-type'] === 'application/xhtml+xml',
+    stylesheet: reference => {
+      if (!reference || /^[a-z][a-z\d+.-]*:|^\/|^\\/i.test(reference)) return undefined;
+      const path = archivePath(href, reference); if (!stylesheetPaths.has(path) || !entryMap.has(path)) return undefined;
+      if (!stylesheetCache.has(path)) stylesheetCache.set(path, read(path));
+      return stylesheetCache.get(path);
+    },
+  });
+  for (const [index, ref] of refs.entries()) {
+    let item = items.get(ref.attrs.idref ?? ''), visited = new Set<string>();
+    while (item && !htmlTypes.has(item.attrs['media-type'] ?? '')) {
+      if (!item.attrs.fallback || visited.has(item.attrs.id!)) fail('EPUB spine content has no supported HTML fallback.');
+      visited.add(item.attrs.id!); item = items.get(item.attrs.fallback);
+    }
+    if (!item) fail('EPUB spine references a missing manifest item.');
+    const href = archivePath(opfPath, item.attrs.href!);
+    addHtmlSection(`spine-${index + 1}:${item.attrs.id}`, item, href, { spineOrdinal: index + 1 });
+    if (ref.attrs.linear === 'no') builder.warnings.add('EBOOK_NONLINEAR_SPINE_INCLUDED: Nonlinear spine sections are included in package order.');
+  }
+  const loaded = new Set(builder.document.sections.map(section => section.href));
+  const pending: { href: string; item: Xml; linkedFrom: { href: string; reference: string } }[] = [];
+  const follow = (from: string, reference: string) => {
+    if (!reference || /^[a-z][a-z\d+.-]*:|^\/|^\\/i.test(reference)) return;
+    const path = reference.split('#')[0]!.split('?')[0]!;
+    let href: string; try { href = path ? archivePath(from, path) : from; } catch { return; }
+    const item = htmlItems.get(href);
+    if (!item || !entryMap.has(href) || loaded.has(href)) return;
+    if (refs.length + pending.length >= builder.lim.entries) budget('EPUB linked resource section budget exceeded.');
+    loaded.add(href); pending.push({ href, item, linkedFrom: { href: from, reference } });
+  };
+  for (const section of builder.document.sections) for (const link of section.links) if (link.position?.kind !== 'omitted') follow(section.href, link.href);
+  for (const entry of builder.document.navigation) follow(entry.sourceHref, entry.href);
+  for (let index = 0; index < pending.length; index++) {
+    const { href, item, linkedFrom } = pending[index]!;
+    const section = addHtmlSection(`linked-${index + 1}:${item.attrs.id}`, item, href, { supplemental: true, linkedFrom });
+    for (const link of section.links) if (link.position?.kind !== 'omitted') follow(href, link.href);
+  }
+  if (pending.length) builder.warnings.add(`EBOOK_LINKED_RESOURCE_INCLUDED: ${pending.length} actually linked manifest HTML resource(s) are included after the original spine, with separate source coordinates.`);
+  if (rootfiles.length > 1) builder.warnings.add('EBOOK_MULTIPLE_RENDITIONS: Only the selected package rendition is read.');
+}
+
+export async function parseEbook(source: string, format: string, config: DocumentConfig, resourceDir: string): Promise<EbookParseResult> {
+  if (!isEbook(format)) throw new DocumentError('DOCUMENT_UNSUPPORTED_FORMAT', `Unsupported electronic book format: ${format}.`);
+  const info = await stat(source);
+  if (!info.isFile() || info.size <= 0) fail('Electronic book input is not a nonempty regular file.');
+  if (info.size > config.maxInputBytes) budget('Electronic book input exceeds its byte budget.');
+  const bytes = await readFile(source);
+  if (bytes.length !== info.size || bytes.length > config.maxInputBytes) fail('Electronic book input changed during reading.');
+  const builder = new Builder(limits(config));
+  if (format === 'epub') parseEpub(bytes, builder); else await parseMobi(bytes, format, builder, resourceDir);
+  const result = builder.finish();
+  result.document.metadata.sourceSha256 = createHash('sha256').update(bytes).digest('hex');
+  return result;
+}

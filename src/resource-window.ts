@@ -1,0 +1,206 @@
+import type { ResourceState, TextResource, TextUnits } from './resource-types.js';
+import type {
+  ReadingContext, ReadingFacts, ReadingLine, ReadingPart, WindowCandidate,
+} from './read-window-types.js';
+import type { FrozenReadingSummary } from './reading-navigation.js';
+import type { WorkbookIR } from './grid-types.js';
+import { extname } from 'node:path';
+import { clipUnits, distinctLeafAlerts, lineRange, numberedLineBytes, pdfUnits, referenceInWindow } from './reading-facts.js';
+import { isPresentation, isWord, isWorkbook } from './document-formats.js';
+import { alert, fail, ref } from './resource-projection-utils.js';
+import type { DocumentResources } from './document-resources.js';
+
+type ReadingWindow = Pick<DocumentResources, 'config' | 'registry' | 'sourceDto'>;
+
+export function tableContextNumbers(resource: TextResource, offset: number, total: number): number[] {
+  if (offset <= 1 || offset > total) return [];
+  let first = resource.tableFormat ? 1 : 0;
+  let end = total;
+  let includeHeader = false;
+  for (const block of resource.blocks ?? []) {
+    if (block.startLine >= offset || block.endLine < offset || !block.mapping?.startsWith('source-table-')) continue;
+    if (block.startLine >= first && block.endLine <= end) {
+      first = block.startLine;
+      end = block.endLine;
+      includeHeader = block.mapping === 'source-table-pipe';
+    }
+  }
+  if (!first) return [];
+  return includeHeader && first + 1 < offset ? [first, first + 1] : [first];
+}
+
+function readingContext(resource: TextResource, offset: number): ReadingContext | undefined {
+  const sheet = resource.workbookSheets?.find(item => item.startLine < offset && item.endLine >= offset);
+  if (!sheet) {
+    const lines = resource.lineWindow ? resource.lineWindow.context
+      : tableContextNumbers(resource, offset, resource.lines.length).map(number => ({ number, text: resource.lines[number - 1]! }));
+    return lines?.length ? { lines } : undefined;
+  }
+  const lines = [{ number: sheet.startLine, text: resource.lines[sheet.startLine - 1]! }];
+  if (sheet.header && sheet.header.endLine < offset) {
+    const header = resource.lines.slice(sheet.header.startLine - 1, sheet.header.endLine);
+    let bytes = 0;
+    for (const [index, text] of header.entries()) bytes += Buffer.byteLength(`${sheet.header.startLine + index}: ${text}\n`);
+    if (bytes <= 1024 - Buffer.byteLength(`${sheet.startLine}: ${lines[0]!.text}\n`)) {
+      for (const [index, text] of header.entries()) lines.push({ number: sheet.header.startLine + index, text });
+    }
+  }
+  let left = 0, right = sheet.rows.length;
+  while (left < right) {
+    const middle = Math.floor((left + right) / 2);
+    if (sheet.rows[middle]!.startLine <= offset) left = middle + 1;
+    else right = middle;
+  }
+  const run = sheet.rows[left - 1];
+  const row = run && run.firstRow + Math.floor((offset - run.startLine) / run.linesPerRow);
+  const merges: string[] = [];
+  if (row !== undefined) for (const item of sheet.merges) {
+    if (item.firstRow >= row || merges.length >= 8) break;
+    if (item.lastRow >= row) merges.push(item.token);
+  }
+  return { lines, ...(merges.length ? { merges } : {}) };
+}
+
+function diagnosticsRoute(format: string, route: string): string {
+  if (isWord(format)) {
+    if (route.startsWith('binary/')) return 'binary/issues.txt';
+    if (route.startsWith('legacy/fields/')) return 'legacy/fields/data.json';
+    if (route.startsWith('legacy/')) return 'normalization/report.json';
+    return 'issues.txt';
+  }
+  const page = format === 'pdf' && /^pages\/(\d+)\/.+/.exec(route);
+  return page ? `pages/${page[1]}/diagnostics.txt` : 'diagnostics.txt';
+}
+
+function readingHeaderFacts(
+  state: ResourceState,
+  route: string,
+  resource: TextResource,
+  units: TextUnits | undefined,
+): ReadingFacts {
+  const publishedRoot = state.resources['reading.txt'];
+  const root = publishedRoot?.type === 'text' ? publishedRoot : state.journal;
+  const isRoot = route === 'reading.txt';
+  const accounting = isRoot ? resource.sourceAccounting ?? root.sourceAccounting : resource.sourceAccounting;
+  const visualObjects = state.format !== 'pdf' ? accounting?.visualOnlyObjectCount : undefined;
+  const pagesWithoutText = state.format === 'pdf' && (isRoot || /^pages\/\d+\/reading\.txt$/.test(route)) ? new Set(
+    resource.alerts.flatMap(alert =>
+      alert.code === 'PDF_NO_NATIVE_TEXT' && alert.unit?.kind === 'page' ? [alert.unit.index] : []),
+  ).size : 0;
+  const converted = resource.alerts.some(alert => alert.code === 'WORD_NORMALIZED_SOURCE') ? 'docx'
+    : [...root.alerts, ...resource.alerts].some(alert => alert.code === 'LEGACY_NORMALIZATION')
+      ? state.format === 'ppt' ? 'pptx' : state.format === 'xls' ? 'xlsx' : undefined
+      : undefined;
+  const unitTotal = units?.total ?? root.units?.total
+    ?? (state.format === 'pdf' || isPresentation(state.format) ? state.sourcePageCount : undefined);
+  const quality = resource.semanticQuality ?? resource.sourceAccounting?.semanticQuality;
+  const knownLoss = quality === 'known-loss' || resource.alerts.some(alert => alert.code === 'KNOWN_LOSS');
+  return {
+    quality: knownLoss ? 'known-loss' : 'not-verified',
+    ...(unitTotal ? { unitTotal } : {}),
+    ...(converted ? { converted } : {}),
+    ...(visualObjects ? { visualOnlyObjectCount: visualObjects } : {}),
+    ...(pagesWithoutText ? { pagesWithoutText } : {}),
+    ...(route.startsWith('recalculated/') ? { recalculated: true } : {}),
+  };
+}
+
+export function windowCandidate(
+  owner: ReadingWindow,
+  state: ResourceState,
+  route: string,
+  resource: TextResource,
+  offset: number,
+  limit: number,
+  cursor: string,
+): WindowCandidate {
+  const { units: fullUnits, ...summary } = readingSummary(owner, state, route, resource, cursor);
+  const { totalLines } = summary;
+  if (offset > totalLines + 1) fail('OFFSET_OUT_OF_RANGE', `Offset is beyond the ${totalLines}-line selected view.`);
+  const lines: ReadingLine[] = [];
+  let bytes = 0;
+  const available = resource.lineWindow ? Math.min(limit, resource.lines.length) : limit;
+  for (let number = offset; number <= totalLines && lines.length < available; number++) {
+    const text = resource.lines[number - (resource.lineWindow?.start ?? 1)]!;
+    bytes += numberedLineBytes({ number, text });
+    if (lines.length && bytes > owner.config.maxOutputBytes) break;
+    lines.push({ number, text });
+  }
+  const last = offset + lines.length - 1;
+  const units = fullUnits && { ...clipUnits(fullUnits, offset, last), exact: fullUnits.exact };
+  const references = structuredClone(resource.references.filter(reference => referenceInWindow(reference, offset, last)));
+  if (units?.exact && route === 'reading.txt') {
+    const seen = new Set(references.map(reference => reference.uri));
+    for (const span of units.spans) {
+      const path = `pages/${span.unit}/image.png`;
+      const uri = owner.registry.uri(state.mount, path);
+      if (!state.resources[path] || seen.has(uri)) continue;
+      references.push({
+        ...ref(uri, `Physical page ${span.unit} image`, 'image'),
+        lines: [lineRange(span.startLine, span.endLine)],
+      });
+      seen.add(uri);
+    }
+  }
+  const context = readingContext(resource, offset);
+  return {
+    ...summary, offset, lines, references,
+    ...(units ? { units } : {}),
+    ...(context ? { context } : {}),
+  };
+}
+
+export function readingSummary(
+  owner: Pick<ReadingWindow, 'registry' | 'sourceDto'>,
+  state: ResourceState, route: string, resource: TextResource, cursor: string,
+): FrozenReadingSummary {
+  const pdf = resource.pageSpans
+    ? pdfUnits(resource.pageSpans, state.sourcePageCount ?? resource.pageSpans.length)
+    : undefined;
+  const leafUnits = pdf ?? resource.units;
+  const alerts = structuredClone(distinctLeafAlerts(resource.alerts));
+  const declaredFormat = extname(state.source.sourcePath).slice(1).toLowerCase();
+  if (declaredFormat && declaredFormat !== state.format) {
+    alerts.unshift(alert('DOCUMENT_FORMAT_DETECTED', 'The filename suffix differs from the detected format.', 'info',
+      { params: { declaredFormat, detectedFormat: state.format } }));
+  }
+  const part = readingPart(state, route, resource, leafUnits);
+  return {
+    resourceUri: owner.registry.uri(state.mount, route),
+    root: owner.registry.uri(state.mount, ''),
+    route,
+    source: owner.sourceDto(state),
+    totalLines: resource.lineWindow?.total ?? resource.lines.length,
+    cursor,
+    alerts,
+    facts: readingHeaderFacts(state, route, resource, leafUnits),
+    ...(part ? { part } : {}),
+    ...(leafUnits ? { units: { ...leafUnits, exact: pdf !== undefined } } : {}),
+    diagnosticsRoute: diagnosticsRoute(state.format, route),
+  };
+}
+
+function readingPart(
+  state: ResourceState,
+  route: string,
+  resource: TextResource,
+  units: TextUnits | undefined,
+): ReadingPart | undefined {
+  const span = units?.spans[0];
+  if (!units || !span) return undefined;
+  const path = route.replace(/^recalculated\//, '');
+  const sheetSelection = isWorkbook(state.format) && path === 'reading.txt' && state.recipe.selection?.sheet;
+  const unitLeaf = /^(?:pages|slides|sections)\/\d+\/reading\.txt$/.test(path)
+    || /^sheets\/s\d+\/(?:reading\.txt|ranges\/[^/]+\/grid\.txt)$/.test(path);
+  if (!sheetSelection && !unitLeaf) return undefined;
+  const range = units.kind === 'sheet'
+    ? (resource.raw as WorkbookIR | undefined)?.selection?.range ?? state.recipe.selection?.range
+    : undefined;
+  return {
+    kind: units.kind,
+    index: span.unit,
+    total: units.total,
+    ...(span.label === undefined ? {} : { label: span.label }),
+    ...(range ? { range } : {}),
+  };
+}

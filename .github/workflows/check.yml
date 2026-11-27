@@ -1,0 +1,158 @@
+name: Validate Document IO
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      run_real_backends:
+        description: Require PDFium and shared Host Office integration evidence
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Enforce the plugin source comment policy
+        env:
+          DOCIO_COMMENT_BASE: ${{ github.event.pull_request.base.sha }}
+        run: npm run lint:comments
+      - name: Test the source comment policy
+        run: npm run test:comments
+      - name: Typecheck plugin source and public declarations
+        run: npm run typecheck
+      - name: Verify isolated production and development builds
+        run: npm run test:build
+      - name: Test standalone emitted runtime
+        run: npm run test:unit
+      - name: Validate packed plugin and declarations
+        run: npm run test:package
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --ignore-scripts
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+          enable-cache: true
+          cache-dependency-glob: worker/uv.lock
+      - name: Install frozen Python production and development dependencies
+        run: uv sync --project worker --frozen --group dev
+      - name: Test the native Python worker
+        run: npm run test:python
+
+  real-pdf:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_real_backends
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run build:dev
+      - name: Require public PDFium text and image tests without Python setup
+        run: |
+          node --test --test-reporter=spec --test-reporter=junit --test-reporter-destination=stdout --test-reporter-destination=real-pdf.xml test/pdfium-public-reading.test.js
+          node --input-type=module -e 'import { readFileSync } from "node:fs"; const xml = readFileSync("real-pdf.xml", "utf8"); if (!/<testcase\b/.test(xml) || /<skipped\b/.test(xml)) throw new Error("PDFium integration tests did not all run");'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-pdf-test-results
+          path: real-pdf.xml
+
+  native-office:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_real_backends
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        node: ['24.15.0', '24', '26']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run build:dev
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+          enable-cache: true
+          cache-dependency-glob: worker/uv.lock
+      - name: Install frozen fixture-generation dependencies
+        run: uv sync --project worker --frozen --group dev
+      - name: Require shared Host Office integration with the native engine
+        shell: pwsh
+        run: |
+          $env:DSH_DOCUMENT_PYTHON = (uv run --project worker --frozen --group dev python -c "import sys; print(sys.executable)").Trim()
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $env:DSH_DOCUMENT_PYTHON)) { throw 'Locked Python interpreter is required' }
+          $env:DSH_DOCUMENT_OFFICE_REAL = '1'
+          $env:DSH_DOCUMENT_RANGE_REAL = '1'
+          node --test --test-reporter=spec --test-reporter=junit --test-reporter-destination=stdout --test-reporter-destination=native-office.xml test/real-office.test.js test/office-range.test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:DSH_DOCUMENT_PYTHON -c "import xml.etree.ElementTree as ET; root = ET.parse('native-office.xml').getroot(); cases = root.findall('.//testcase'); assert len(cases) >= 6 and not root.findall('.//skipped'), 'Shared Host Office prerequisites missing or native integration tests skipped'"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-office-test-results-node-${{ matrix.node }}
+          path: native-office.xml
+
+  wasm-office:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_real_backends
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run build:dev
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+          enable-cache: true
+          cache-dependency-glob: worker/uv.lock
+      - name: Require shared Host worksheet range integration with the WASM engine
+        run: |
+          uv sync --project worker --frozen --group dev
+          export DSH_DOCUMENT_PYTHON="$(uv run --project worker --frozen --group dev python -c 'import sys; print(sys.executable)')"
+          export DSH_DOCUMENT_RANGE_REAL=1
+          node --test --test-reporter=spec --test-reporter=junit --test-reporter-destination=stdout --test-reporter-destination=wasm-office.xml test/office-range.test.js
+          "$DSH_DOCUMENT_PYTHON" -c 'import xml.etree.ElementTree as ET; root = ET.parse("wasm-office.xml").getroot(); assert len(root.findall(".//testcase")) >= 6 and not root.findall(".//skipped"), "Shared Host Office prerequisites missing or WASM integration tests skipped"'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wasm-office-test-results
+          path: wasm-office.xml

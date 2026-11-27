@@ -1,0 +1,428 @@
+import { jsonLines } from './resource-payloads.js';
+import type { DerivedArtifact } from './service-types.js';
+import { takeDecodedStructure } from './decoded-structure.js';
+import type {
+  ResourceState, TextResource, PublishedResource, ResourceReference, ResourceAlert,
+  ExtractedStructure, PreparedPicture, AlertUnit, TextUnits, UnitSpan, LineRange,
+} from './resource-types.js';
+import type { WorkbookIR, TableIR, LineBlock, WorksheetReading } from './grid-types.js';
+import { projectTable } from './grid.js';
+import { tableCellText } from './table-semantics.js';
+import { extractionAccounting, extractionAlert } from './reading-semantics.js';
+import {
+  foldUnitSpans, lineRange, mergeRanges, rebaseOverParts, singleUnit, type CopiedLines, type LineExtent,
+} from './reading-facts.js';
+import { isEbook, isPresentation, isWorkbook } from './document-formats.js';
+import {
+  ebookSectionAlerts, ebookSectionLeafAlerts, ebookSectionUnit, projectEbookResources,
+} from './ebook-projection.js';
+import type { EbookDocument } from './ebook-parser.js';
+import { EBOOK_READING_REPRESENTATION } from './ebook-image-cache.js';
+import { materializeEbookBody } from './ebook-body-storage.js';
+import { materializeEbookEvidence } from './ebook-evidence.js';
+import type { EvidenceWindow } from './ebook-evidence-store.js';
+import {
+  alert, asText, escapeHtml, fail, label, linesBytes, ref, safeLines, split,
+} from './resource-projection-utils.js';
+import type { DocumentResources } from './document-resources.js';
+import { projectWorkbookResources } from './workbook-resources.js';
+
+const tableAlert = (message: string, facts: Partial<ResourceAlert> = {}): ResourceAlert => message.startsWith('TABLE_SPAN_OVERLAP_REPAIRED') ? alert('TABLE_SPAN_OVERLAP_REPAIRED', message, 'warning', facts)
+  : /^(TABLE_STRUCTURE_UNVERIFIED|TABLE_VISUAL_ONLY|TABLE_IMAGE_CELLS):/.test(message) ? alert(message.split(':')[0]!, message, 'warning', facts) : alert('TABLE_STRUCTURE', message, 'warning', facts);
+const ALERT_LINE_RANGE_CAP = 64;
+const TABLE_IMAGE_CODES = ['TABLE_VISUAL_ONLY', 'TABLE_IMAGE_CELLS'];
+const TABLE_LOSS_CODES = ['TABLE_SPAN_OVERLAP_REPAIRED', 'TABLE_STRUCTURE_UNVERIFIED', 'TABLE_FORMULA_CELLS_ATTACHED'];
+const INLINE_KNOWN_LOSS = 'Inline source objects were not fully extracted; local markers identify the affected source blocks.';
+function tableReadingMarker(table: TableIR, grid: ReturnType<typeof projectTable>, route: string, unverified: boolean) {
+  const { rows, columns, shownRows, lines: body } = grid.preview;
+  const dimensions = `${rows}x${columns}`;
+  const imageCells = table.imageCells?.length ?? 0;
+  const shortened = shownRows < rows;
+  if (grid.format === 'pipe' && !shortened && !unverified && !table.visualOnly && !imageCells && !grid.cuts) {
+    return { marker: `[table ${dimensions}]`, body, hasPath: false };
+  }
+  const attributes = [dimensions];
+  if (shortened) attributes.push(shownRows ? `rows 1-${shownRows} of ${rows} shown` : `0 of ${rows} rows shown`);
+  if (unverified) attributes.push('structure unverified');
+  if (table.visualOnly) attributes.push('visual only');
+  if (imageCells) attributes.push(`${imageCells} image cell${imageCells === 1 ? '' : 's'}`);
+  return { marker: `[table ${route}; ${attributes.join('; ')}]`, body, hasPath: true };
+}
+
+function tableProjectionAlerts(
+  table: TableIR,
+  warnings: string[],
+  source: string,
+  unit: AlertUnit | undefined,
+): ResourceAlert[] {
+  const located: Partial<ResourceAlert> = { source, ...(unit ? { unit } : {}) };
+  const imageCells = table.imageCells?.length ?? 0;
+  const alerts = warnings.map(message => {
+    const item = tableAlert(message, located);
+    return TABLE_IMAGE_CODES.includes(item.code) && imageCells ? { ...item, count: imageCells } : item;
+  });
+  const { formulaCells } = table;
+  if (formulaCells) {
+    alerts.push(alert('TABLE_FORMULA_CELLS_ATTACHED', `${formulaCells} empty table cell(s) were filled from positioned PPTX formulas; verify cell association against the slide image.`, 'warning', { ...located, count: formulaCells }));
+  }
+  return alerts;
+}
+
+function inlineLossLines(blocks: readonly LineBlock[]): LineRange[] | undefined {
+  const lossy = blocks.filter(block => block.knownLoss);
+  const lines = mergeRanges(lossy.map(block => lineRange(block.startLine, block.endLine)));
+  return lines.length && lines.length <= ALERT_LINE_RANGE_CAP ? lines : undefined;
+}
+
+function isInlineLoss(item: ResourceAlert): boolean {
+  return item.code === 'KNOWN_LOSS' && item.params?.condition === 'inline';
+}
+
+function slideInlineLoss(item: ResourceAlert, blocks: readonly LineBlock[], unit: AlertUnit): ResourceAlert[] {
+  if (!blocks.some(block => block.knownLoss)) {
+    return [];
+  }
+  const { lines: _deckLines, ...fact } = item;
+  const lines = inlineLossLines(blocks);
+  return [{ ...fact, unit, ...(lines ? { lines } : {}) }];
+}
+
+function slideLeafAlerts(
+  deckAlerts: readonly ResourceAlert[],
+  copied: readonly CopiedLines[],
+  blocks: readonly LineBlock[],
+  unit: AlertUnit,
+): ResourceAlert[] {
+  const result: ResourceAlert[] = [];
+  for (const item of deckAlerts) {
+    if (item.unit?.kind === 'slide' && item.unit.index !== unit.index) {
+      continue;
+    }
+    if (isInlineLoss(item) && !item.lines) {
+      result.push(...slideInlineLoss(item, blocks, unit));
+    } else if (!item.lines) {
+      result.push(item);
+    } else {
+      const lines = rebaseOverParts(item.lines, copied);
+      if (lines.length) {
+        result.push({ ...item, lines, ...(isInlineLoss(item) ? { unit } : {}) });
+      }
+    }
+  }
+  return result;
+}
+
+function sourceSlideCount(alerts: readonly ResourceAlert[], recorded: number): number {
+  const listed = alerts.find(item => item.code === 'PRESENTATION_SLIDES_TRUNCATED')?.params?.sourceSlides;
+  return typeof listed === 'number' && listed > recorded ? listed : recorded;
+}
+function distinctReferences(references: ResourceReference[]): ResourceReference[] {
+  const result = new Map<string, ResourceReference>();
+  for (const reference of references) {
+    const key = reference.uri ?? reference.label, previous = result.get(key);
+    const lines = [...(previous?.lines ?? []), ...(reference.lines ?? [])];
+    result.set(key, { ...reference, ...(lines.length ? { lines: mergeRanges(lines) } : {}) });
+  }
+  return [...result.values()];
+}
+
+export function projectReading(owner: Pick<DocumentResources, 'config' | 'registry'>, state: ResourceState, parsed: DerivedArtifact, pictureResources: PreparedPicture[] = [], prefix = '') {
+  const raw = takeDecodedStructure(parsed.artifacts['document.json']!) as ExtractedStructure;
+  const metadata = parsed.metadata;
+  const references: ResourceReference[] = [];
+  const alerts = (metadata.warnings ?? []).map(extractionAlert);
+  if (metadata.normalization) alerts.unshift(alert('LEGACY_NORMALIZATION', 'This reading view comes from a normalized Office artifact. Imported formatting and saved formula caches may differ from the original binary file; no explicit recalculation was requested.'));
+  const resources: [string, PublishedResource][] = [];
+  const uri = (route: string) => owner.registry.uri(state.mount, prefix + route);
+  if (parsed.artifacts['compatibility-audit.json']) {
+    const audit = JSON.parse(parsed.artifacts['compatibility-audit.json'].toString('utf8'));
+    resources.push(['compatibility-audit.json', {type: 'text', lines: Array.from(jsonLines(audit)), raw: audit, representation: 'source-compatibility-audit-v1', selection: 'symbol and equation source evidence', references: [], alerts: [], processedUnits: 1, totalUnits: 1}]);
+    references.push({ ...ref(uri('compatibility-audit.json'), 'Symbol and equation source evidence', 'data'), inline: false });
+  }
+  let lines: string[], blocks: LineBlock[], workbookCoverage: Record<string, unknown> | undefined;
+  let workbookSheetFacts: WorksheetReading[] | undefined;
+  let inlineLoss: ResourceAlert | undefined;
+  let sheetSpans: UnitSpan[] = [];
+  const tableAlertExtents: { facts: ResourceAlert[]; extent: LineExtent }[] = [];
+  const atomicLines = new Set<number>();
+  let units: TextUnits | undefined;
+  if (isWorkbook(state.format)) {
+    const workbook = projectWorkbookResources(owner.config, state, raw as WorkbookIR, prefix, alerts, resources);
+    ({ lines, blocks, coverage: workbookCoverage, sheets: workbookSheetFacts, sheetSpans } = workbook);
+  } else {
+    const original = split(parsed.artifacts['view.txt']!.toString('utf8'));
+    const index = JSON.parse(parsed.artifacts['line-index.json']!.toString('utf8')) as { blocks?: LineBlock[]; layout?: unknown };
+    workbookCoverage = {layout: index.layout};
+    const entries = index.blocks ?? [];
+    if (entries.some(entry => entry.knownLoss)) {
+      inlineLoss = alert('KNOWN_LOSS', INLINE_KNOWN_LOSS, 'warning', { params: { condition: 'inline' } });
+      alerts.unshift(inlineLoss);
+    }
+    const replacement = new Map<number, { end: number; lines: string[]; markerOffset: number; tableFormat?: TextResource['tableFormat'] }>();
+    const tableAlertsBySourceLine = new Map<number, ResourceAlert[]>();
+    const preparedByIndex = new Map(pictureResources.map(item => [item.pictureIndex, item]));
+    const bound: { reference: ResourceReference; sourceLine: number; offset: number }[] = [];
+    const bind = (reference: ResourceReference, sourceLine: number) => {
+      bound.push({ reference, sourceLine, offset: replacement.get(sourceLine)!.lines.length - 1 });
+      references.push(reference);
+    };
+    for (const entry of entries) {
+      const slide = entry.locations?.[0]?.page;
+      const base = isPresentation(state.format) && slide ? `slides/${slide}` : 'body';
+      const first = original[entry.startLine - 1] ?? '';
+      const tableMatch = /^#\/tables\/(\d+)$/.exec(entry.blockId ?? '');
+      const pictureMatch = /^#\/pictures\/(\d+)$/.exec(entry.blockId ?? '');
+      if (tableMatch && /^\[Table /.test(first)) {
+        const id = String(Number(tableMatch[1]) + 1), table = raw.tables?.[Number(tableMatch[1])];
+        if (!table) continue;
+        const route = `${base}/tables/${id}/grid.txt`;
+        const dataRoute = `${base}/tables/${id}/data.json`;
+        const grid = projectTable(table, { ...owner.config.grid, tableId: id, maxViewBytes: owner.config.maxViewBytes,
+          maxLineChars: owner.config.maxLineChars, cellPath: () => dataRoute });
+        const nestedTableData: TableIR[] = [];
+        if (isEbook(state.format)) {
+          const visited = new Set<string>(), pending = [table];
+          while (pending.length) for (const child of (pending.pop()! as TableIR & { nestedTables?: { self_ref: string }[] }).nestedTables ?? []) {
+            if (visited.has(child.self_ref)) continue; visited.add(child.self_ref);
+            const found = raw.tables?.find(value => value.self_ref === child.self_ref);
+            if (found) { nestedTableData.push(found); pending.push(found); }
+          }
+        }
+        const tableEvidence = nestedTableData.length ? { ...table, nestedTableData } : table;
+        const tableDataView = { ...tableEvidence, projection: grid.coverage };
+        const ownerUnit: AlertUnit | undefined = isPresentation(state.format) && slide ? { kind: 'slide', index: slide }
+          : isEbook(state.format) ? ebookSectionUnit(raw as unknown as EbookDocument, entry.locations?.[0]?.section) : undefined;
+        const tableAlerts = tableProjectionAlerts(table, grid.warnings ?? [], table.self_ref || tableMatch[0], ownerUnit);
+        const rootTableAlerts = tableAlerts.filter(item => item.code !== 'TABLE_STRUCTURE').map(item => ({ ...item }));
+        alerts.push(...rootTableAlerts);
+        if (isPresentation(state.format)) tableAlertsBySourceLine.set(entry.startLine, rootTableAlerts);
+        const tableLoss = tableAlerts.some(item => TABLE_LOSS_CODES.includes(item.code));
+        const children = isEbook(state.format) ? ((table as TableIR & { nestedTables?: { self_ref: string; row: number; column: number }[] }).nestedTables ?? []).flatMap(child => {
+          const match = /^#\/tables\/(\d+)$/.exec(child.self_ref);
+          if (!match) return [];
+          const childId = Number(match[1]) + 1;
+          const nestedRoute = `${base}/tables/${childId}/grid.txt`;
+          return [{
+            reference: ref(uri(nestedRoute), `Nested table ${childId}`, 'grid'),
+            line: `[table ${nestedRoute}; nested in r${child.row + 1}c${child.column + 1}]`,
+          }];
+        }) : [];
+        for (const [index, child] of children.entries()) child.reference.lines = [lineRange(grid.lines.length + index + 1)];
+        resources.push([route, { type: 'text', lines: [...grid.lines, ...children.map(child => child.line)], blocks: grid.index.blocks, tableFormat: grid.format, selection: `table ${id}`, representation: 'table-cell-records-v1', raw: tableEvidence, references: children.map(child => child.reference), alerts: tableAlerts, processedUnits: 1, totalUnits: 1 }]);
+        resources.push([dataRoute, { type: 'text', lines: isEbook(state.format) ? [] : Array.from(jsonLines(tableDataView)), selection: `table ${id} data`, representation: 'table-ir-v4', raw: tableDataView, references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
+        const html = tableHtml(table, raw.tables);
+        resources.push([`${base}/tables/${id}/table.html`, { type: 'text', lines: split(html), selection: `table ${id} HTML`, representation: 'table-html-v4', raw: tableEvidence, references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
+        const { marker, body, hasPath } = tableReadingMarker(table, grid, route, tableLoss);
+        const generated = {
+          end: entry.endLine, lines: [marker],
+          markerOffset: 0, tableFormat: grid.format,
+        };
+        replacement.set(entry.startLine, generated);
+        const tableReference = ref(uri(route), `Table ${id} full grid`, 'grid');
+        if (hasPath) bind(tableReference, entry.startLine);
+        else bind({ ...tableReference, inline: false, role: 'evidence' }, entry.startLine);
+        for (const line of body) generated.lines.push(line);
+      } else if (pictureMatch && /^\[Figure /.test(first)) {
+        const pictureIndex = Number(pictureMatch[1]), id = pictureIndex + 1;
+        const picture = raw.pictures?.[pictureIndex], prepared = preparedByIndex.get(pictureIndex);
+        const imageRoute = prepared?.evidenceKind === 'embedded-asset' ? `${base}/figures/${id}/image.png` : undefined;
+        if (imageRoute && prepared?.evidenceKind === 'embedded-asset') {
+          resources.push([imageRoute, { type: 'image', artifact: prepared.artifact, imageHash: prepared.imageHash, evidenceKind: 'embedded-asset', selection: 'embedded image asset',
+            metadata: { width: prepared.width, height: prepared.height, renderer: 'embedded-asset', warnings: [], pageKind: 'embedded-asset' } }]);
+        }
+        const reason = imageRoute ? undefined : prepared?.reason ?? 'embedded-image-unavailable';
+        const metaRoute = `${base}/figures/${id}/meta.json`;
+        const meta = { sourcePage: slide ?? null, sourceObject: picture?.sourceObject, description: picture?.description, provenance: picture?.prov ?? [],
+          evidence: imageRoute ? 'embedded-asset' : 'unavailable', ...(reason ? { limitation: reason } : {}) };
+        resources.push([metaRoute, { type: 'text', lines: Array.from(jsonLines(meta)), raw: meta, selection: `figure ${id} provenance`, representation: 'figure-metadata-v4', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
+        const text = imageRoute ? `[figure ${imageRoute}]`
+          : `[figure: not extracted${slide ? `; view="image" page=${slide}` : ''}]`;
+        replacement.set(entry.startLine, { end: entry.endLine, lines: [text], markerOffset: 0 });
+        if (imageRoute) bind(ref(uri(imageRoute), `Figure ${id} embedded-asset`, 'image'), entry.startLine);
+        else bind({ label: `Figure ${id}`, uri: null, kind: 'image', status: 'unavailable', reason: reason!, inline: true }, entry.startLine);
+      }
+    }
+    lines = []; blocks = [];
+    const generatedStart = new Map<number, number>();
+    let sourceIndex = 0;
+    for (let i = 1; i <= original.length; i++) {
+      while (sourceIndex < entries.length && entries[sourceIndex]!.endLine < i) sourceIndex++;
+      const sourceBlock = (entries[sourceIndex]?.startLine ?? Infinity) <= i ? entries[sourceIndex] : null;
+      const replacementBlock = replacement.get(i);
+      const start = lines.length + 1;
+      if (replacementBlock) {
+        generatedStart.set(i, start);
+        atomicLines.add(start + replacementBlock.markerOffset);
+        for (const line of replacementBlock.lines) lines.push(line);
+        const tableFacts = tableAlertsBySourceLine.get(i);
+        if (tableFacts?.length) {
+          tableAlertExtents.push({ facts: tableFacts, extent: { startLine: start, endLine: lines.length } });
+        }
+        i = replacementBlock.end;
+      } else lines.push(original[i - 1]!);
+      const previous = blocks.at(-1);
+      if (previous?._sourceIndex === sourceIndex && previous.endLine === start - 1) previous.endLine = lines.length;
+      else blocks.push({ _sourceIndex: sourceIndex, blockId: sourceBlock?.blockId ?? 'unmapped', locations: sourceBlock?.locations ?? [],
+        ...(sourceBlock?.generated ? { generated: true } : {}),
+        ...(sourceBlock?.contentLayer ? { contentLayer: sourceBlock.contentLayer } : {}),
+        ...(sourceBlock?.sourceFurniture ? { sourceFurniture: sourceBlock.sourceFurniture } : {}),
+        ...(sourceBlock?.knownLoss ? { knownLoss: true } : {}),
+        startLine: start, endLine: lines.length, label: sourceBlock?.label ?? 'document block', mapping: replacementBlock?.tableFormat ? `source-table-${replacementBlock.tableFormat}`
+            : sourceBlock ? 'source-block' : 'unavailable' });
+    }
+    blocks = blocks.map(({ _sourceIndex, ...entry }) => entry);
+    const emitted = new Set<ResourceReference>();
+    for (const item of bound) {
+      const start = generatedStart.get(item.sourceLine);
+      if (start === undefined) continue;
+      item.reference.lines = [lineRange(start + item.offset)];
+      emitted.add(item.reference);
+    }
+    const generatedReferences = new Set(bound.map(item => item.reference));
+    for (let index = references.length - 1; index >= 0; index--) {
+      if (generatedReferences.has(references[index]!) && !emitted.has(references[index]!)) references.splice(index, 1);
+    }
+  }
+  const tableMessages = new Set(tableAlertExtents.flatMap(({ facts }) => facts.map(item => item.message)));
+  for (let index = alerts.length - 1; index >= 0; index--) {
+    const item = alerts[index]!;
+    if (!item.unit && !item.source && !item.lines && tableMessages.has(item.message)) alerts.splice(index, 1);
+  }
+  const extents = [...sheetSpans, ...tableAlertExtents.map(({ extent }) => extent)];
+  const wrapped = safeLines(lines, isEbook(state.format) ? Number.MAX_SAFE_INTEGER : owner.config.maxLineChars,
+    blocks, { extents, references, atomicLines });
+  lines = wrapped.lines;
+  for (const { facts, extent } of tableAlertExtents) {
+    for (const item of facts) item.lines = [lineRange(extent.startLine, extent.endLine)];
+  }
+  if (inlineLoss) {
+    const lossLines = inlineLossLines(blocks);
+    if (lossLines) inlineLoss.lines = lossLines;
+  }
+  for (const [, resource] of resources) if (resource.type === 'text' && resource.blocks?.length) {
+    resource.lines = safeLines(resource.lines, owner.config.maxLineChars, resource.blocks, { extents: resource.units?.spans, references: resource.references }).lines;
+  }
+  if (isWorkbook(state.format)) {
+    if (sheetSpans.length) units = { kind: 'sheet', total: raw.sheets!.length, spans: sheetSpans };
+  } else if (isPresentation(state.format)) {
+    const spans = foldUnitSpans(blocks.map(block => ({ unit: block.locations?.[0]?.page, startLine: block.startLine, endLine: block.endLine })));
+    const recorded = metadata.pageCount ?? Math.max(0, ...Object.keys(raw.pages ?? {}).map(Number), ...spans.map(span => span.unit));
+    const total = sourceSlideCount(alerts, recorded);
+    if (total > 0) units = { kind: 'slide', total, spans };
+  }
+  if (linesBytes(lines).length > owner.config.maxViewBytes) fail('TOO_LARGE', 'Reading projection exceeds its budget.');
+  const selection = label(state.format, undefined, state.recipe.selection);
+  if (wrapped.unsplittable.length) alerts.push(alert('PROVENANCE_WRAPPED', `A wrapped source line splits ${wrapped.unsplittable.length} resource URI(s) across lines; those references are no longer resolvable from the text and the complete source structure remains available through the recorded data resources.`, 'warning', { count: wrapped.unsplittable.length }));
+  const view: TextResource = { type: 'text', lines, blocks, selection, representation: isWorkbook(state.format) ? 'worksheet-cell-records-v1' : 'structural-reading-v4', ...(workbookCoverage ? { coverage: workbookCoverage } : {}),
+    ...(workbookSheetFacts ? { workbookSheets: workbookSheetFacts } : {}),
+    references: distinctReferences(references), alerts, ...(units ? { units } : {}), processedUnits: 1, totalUnits: 1, raw };
+  if (isEbook(state.format)) {
+    view.representation = EBOOK_READING_REPRESENTATION;
+    view.coverage = { ...view.coverage, ...metadata.coverage };
+    view.semanticQuality = metadata.coverage?.semanticQuality === 'known-loss' ? 'known-loss' : 'not-verified';
+    resources.push(...projectEbookResources(raw as unknown as EbookDocument, view, pictureResources, uri, resources));
+    for (const [route, resource] of resources) {
+      if (resource.type !== 'text' || /^sections\/\d+\/reading\.txt$/.test(route)) continue;
+      resource.lines = safeLines(resource.lines, owner.config.maxLineChars, resource.blocks ?? [], {
+        extents: resource.units?.spans, references: resource.references,
+      }).lines;
+    }
+  }
+  if (!isWorkbook(state.format)) view.sourceAccounting = extractionAccounting(alerts,
+    (raw.pictures?.length ?? 0) + (raw.tables ?? []).reduce((count, table) => count + (table.imageCells?.length ?? 0), 0),
+    selection, uri('diagnostics.txt'), uri('diagnostics.txt'));
+  if (isEbook(state.format) && view.sourceAccounting) {
+    const quality = view.semanticQuality === 'known-loss' || view.sourceAccounting.semanticQuality === 'known-loss' ? 'known-loss' : 'not-verified';
+    view.semanticQuality = quality; view.sourceAccounting.semanticQuality = quality;
+    view.sourceAccounting.savedPreviewAvailableCount = pictureResources.filter(picture => picture.evidenceKind === 'embedded-asset').length;
+  }
+  if (isEbook(state.format)) {
+    const book = raw as unknown as EbookDocument, parserAlerts = [...alerts];
+    const leafAlerts = ebookSectionLeafAlerts(book, parserAlerts);
+    for (const [route, resource] of resources) {
+      const section = /^sections\/([1-9]\d*)\/reading\.txt$/.exec(route);
+      if (section && resource.type === 'text') resource.alerts = leafAlerts(Number(section[1]), resource.lines.length);
+    }
+    alerts.splice(0, alerts.length, ...ebookSectionAlerts(book, parserAlerts, view.blocks ?? []));
+  }
+  if (prefix) {
+    view.representation = `recalculated-${view.representation}`;
+    for (const entry of resources) { entry[0] = prefix + entry[0]; if (entry[1].type === 'text') entry[1].representation = `recalculated-${entry[1].representation}`; }
+  }
+  return { view, resources, metadata };
+}
+
+export function tableHtml(table: TableIR, tables: TableIR[] = (table as TableIR & { nestedTableData?: TableIR[] }).nestedTableData ?? [], active = new Set<string>()): string {
+  if (table.self_ref && active.has(table.self_ref)) fail('INVALID_OUTPUT', 'Nested table evidence contains a cycle.');
+  const next = new Set(active); if (table.self_ref) next.add(table.self_ref);
+  const data = table.data ?? table;
+  const rows = [];
+  for (let r = 0; r < (data.num_rows ?? 0); r++) {
+    const cells = (data.table_cells ?? []).filter(cell => cell.start_row_offset_idx === r).sort((a, b) => (a.start_col_offset_idx ?? 0) - (b.start_col_offset_idx ?? 0));
+    rows.push(`<tr>${cells.map(cell => {
+      const parts = (cell as typeof cell & { contentParts?: ({ text: string } | { table: string })[] }).contentParts;
+      const content = parts ? parts.map(part => {
+        if ('text' in part) return escapeHtml(part.text);
+        const child = tables.find(value => value.self_ref === part.table);
+        if (!child) fail('INVALID_OUTPUT', 'Nested table evidence is missing its referenced child.');
+        return tableHtml(child, tables, next);
+      }).join('') : escapeHtml(tableCellText(cell));
+      return `<td rowspan="${cell.row_span}" colspan="${cell.col_span}">${content}</td>`;
+    }).join('')}</tr>`);
+  }
+  return `<table>\n${rows.join('\n')}\n</table>\n`;
+}
+
+export async function publishSlide(owner: Pick<DocumentResources, 'config' | 'registry'>, state: ResourceState, page: number, signal?: AbortSignal) {
+  const original = asText(state.resources['reading.txt']);
+  const raw = original.raw as ExtractedStructure;
+  const max = state.sourcePageCount ?? Math.max(0, ...Object.keys(raw.pages ?? {}).map(Number));
+  if (page > max) fail('PAGE_OUT_OF_RANGE', `Slide must be from 1 to ${max}.`);
+  const selectedLines: string[] = [], selectedBlocks: LineBlock[] = [];
+  const copied: CopiedLines[] = [];
+  for (const block of original.blocks ?? []) {
+    if (!block.locations?.some(location => location.page === page)) continue;
+    const startLine = selectedLines.length + 1;
+    for (let number = block.startLine; number <= block.endLine; number++) selectedLines.push(original.lines[number - 1]!);
+    selectedBlocks.push({ ...block, startLine, endLine: selectedLines.length });
+    copied.push({ parentStart: block.startLine, parentEnd: block.endLine, childStart: startLine });
+  }
+  if (!selectedLines.length) fail('PAGE_TEXT_UNAVAILABLE', 'No reliable text projection was established for this source slide.');
+  const selectedReferences = original.references.flatMap((reference): ResourceReference[] => {
+    if (!reference.lines) return reference.scope ? [] : [{ ...reference }];
+    const lines = rebaseOverParts(reference.lines, copied);
+    return lines.length ? [{ ...reference, lines }] : [];
+  });
+  const slideUnit: AlertUnit = { kind: 'slide', index: page };
+  const selectedAlerts = slideLeafAlerts(original.alerts, copied, selectedBlocks, slideUnit);
+  const selectedRaw = { schemaVersion: 4, representation: 'source-slide-records', slide: page, referenceScope: 'Source object references retain their original identifiers; enclosing objects may lie outside this selection.',
+    records: (['texts', 'tables', 'pictures'] as const).flatMap(kind => (raw[kind] ?? []).filter(item => item.prov?.some(location => location.page_no === page)).map(item => ({ kind, item }))) };
+  return owner.registry.locked(state.mount, current => {
+    owner.registry.publish(current, `slides/${page}/reading.txt`, { type: 'text', lines: selectedLines, raw: selectedRaw, representation: 'source-slide-reading-v4', references: selectedReferences, alerts: selectedAlerts, blocks: selectedBlocks, selection: label(current.format, page), units: singleUnit('slide', page, original.units?.total ?? max, selectedLines.length), processedUnits: 1, totalUnits: 1,
+      sourceAccounting: extractionAccounting(selectedAlerts,
+        (raw.pictures ?? []).filter(item => item.prov?.some(prov => prov.page_no === page)).length
+        + (raw.tables ?? []).filter(item => item.prov?.some(prov => prov.page_no === page)).reduce((count, item) => count + (item.imageCells?.length ?? 0), 0),
+        `source slide ${page}`, owner.registry.uri(state.mount, 'diagnostics.txt'), owner.registry.uri(state.mount, 'source-map.json')) });
+    return current;
+  }, signal);
+}
+
+export async function materializeReadingText(
+  owner: Pick<DocumentResources, 'registry'>, state: ResourceState, resource: TextResource, raw: boolean, window?: EvidenceWindow, signal?: AbortSignal,
+): Promise<TextResource> {
+  if (isEbook(state.format)) {
+    resource = await materializeEbookBody(owner.registry, state, resource, window, signal);
+    if (resource.ebookEvidence) return materializeEbookEvidence(owner.registry, state, resource, raw, window, signal);
+  }
+  if ((!isEbook(state.format) && !isWorkbook(state.format)) || !resource.rawArtifact && !resource.artifactText) return resource;
+  const output = { ...resource };
+  const loaded = new Map<string, Buffer>();
+  const bytes = async (name: string) => { let value = loaded.get(name); if (!value) { value = await owner.registry.bytes(state, name); loaded.set(name, value); } return value; };
+  let decoded: unknown;
+  if (resource.artifactText && resource.artifactText === resource.rawArtifact) {
+    decoded = JSON.parse((await bytes(resource.artifactText)).toString('utf8'));
+    output.lines = safeLines(Array.from(jsonLines(decoded)), state.recipe.lineWidth).lines;
+  } else if (resource.artifactText) output.lines = safeLines(split((await bytes(resource.artifactText)).toString('utf8')), state.recipe.lineWidth).lines;
+  if (raw && resource.rawArtifact) output.raw = decoded ?? JSON.parse((await bytes(resource.rawArtifact)).toString('utf8'));
+  return output;
+}

@@ -1,0 +1,58 @@
+# 导出与文件提交
+
+[portable-export.ts](../../src/portable-export.ts) 根据选定资源准备内容。[export 工具](../../src/host/export-tool.ts) 重新核对来源并调用 [saveExport](../../src/host/export-files.ts) 写文件，结果文本由 [presentation/export.ts](../../src/presentation/export.ts) 生成。
+
+## 公开选择和格式
+
+参数为 `file_path`、`format`、可选 `output_dir/pages/sheet/range/include_assets`；不要求先 read。docio 叶已经选定内容，不能再叠加页或 worksheet selector。没有公开的 per-call `dpi`、`overwrite` 或执行策略开关。
+
+| 格式 | 当前输出含义 |
+|---|---|
+| `text` | 完整选定 reading body，不含宿主 envelope、展示行号和 Next；保留正文内资源链接 |
+| `markdown/html` | 从相同 IR 展开完整表格，按策略复制资产；HTML 保留 span，源文本转义 |
+| `json` | Word 阅读选择为含 `text/blocks` 的 `word-reading-v1`；显式 JSON 叶保留所选对象；其他来源为原生提取 IR，PDF 为 `pdf-native-text-v1`，pages 中的 text 为不含生成 marker 的原始提取字符串 |
+| `csv/tsv` | 唯一 table/sheet/range 的值与 `semantics.json`，不重算 |
+| `png` | 指定页、图像叶或已验证 worksheet range 的图像字节 |
+
+工作簿的 HTML 和 Markdown 按冻结工作表生成完整的结构表，保留跨行跨列及原公式。CSV/TSV 接受一张表或一个选区，保留保存值、来源公式和 `semantics.json`，合并覆盖位置为空。单格及区域 JSON URI 按需从冻结 IR 解析，选区超出该绑定覆盖时返回资源错误。
+
+PDF 根 Text/Markdown/HTML/JSON 导出先完整提取并校验全部物理页；显式 pages 只完成所选页集合并明确 selection。Text 保留生成的 `[page n]`，Markdown 使用安全文字围栏，HTML 使用转义 `<pre>`；reading.txt、page-index.json 和 source-map.json 区分原始文字与 generated marker。它们复用同一原生配方。PDF 原生文字没有可用结构表供 CSV/TSV 猜造表格。PDF/PPT 可用 pages 选择；DOCX/工作簿没有可靠原生页文本映射。PNG 文档必须显式 pages（如 `1,3-5` 或 `all`）；图片叶/区域图不能再混 pages。
+
+PNG 的 `pages` 对 PDF 指物理页，对 Word 指布局页，对演示稿指包含隐藏幻灯片的源顺序，对工作簿指打印 PDF 页。`maxDocumentPages` 限制一次导出的页数。整份文档超限时，可用页号或页段单独导出。导出逐张累计图像字节，达到总字节上限后无法再加入下一张图。工作簿的精确 `sheet` 与 `range` 可另选保存网格，范围内的隐藏内容可见。图像叶按部署的图像预算保存，附件服务按当前会话的限制处理交付给模型的副本。[图片与 Office 路径](images-and-office.md)
+
+`include_assets` 用于 Text/Markdown/HTML/JSON。PDF 默认 false，显式 true 将选中页的 PDFium 图像作为 page-image 附属证据，图像提取与全文文字独立，不称为 figure 识别。Word 的 Text/Markdown/HTML 默认 true，JSON 默认 false；其他来源的 Text/JSON 默认 false。`assets.json` 记录源 URI、相对文件名和失败原因。Word 预览保留在源位置，正文引用替换为包内图片及 `evidence/` 证据文件；失败的图片引用指向可读诊断文件，错误同时进入正文、alerts 和 issues。关闭资产复制时，正文明确提示图片仍依赖原 DSH 来源。
+
+Word 相同字节的预览只写一份图片，`assets.json` 为每个来源 URI 保留独立条目，允许多个条目引用同一文件。嵌入载荷先校验声明的字节数与 SHA-256，再按摘要共享 binary 文件；`embedded-sources.json` 保留每个对象的来源身份、part 与复制结果。导出文件的内部 `encoding` 区分 `binary` 与 `utf8`；宿主直接写入 binary 字节，文本文件使用严格 UTF-8 解码。
+
+Word 各格式均有 `issues.json` 和 `coverage.json`。源文件路径可直接执行 `source` 导出；原件按字节保存，`source.xml` 为重序列化子树。PNG 以第一张图片为 `main`，selection 记录实际图像路径；渲染审计的对象到页映射为 unknown。普通 JSON 主文件不重复内嵌源 XML。`source-map.json` 为 `word-source-map-v2`，来源定位集中在 `sources`，`spans` 使用 `spanColumns` 声明的列序引用来源索引，同源连续区间合并。局部导出保留自身范围的来源与问题。
+
+本地引用通过投影 URI 回调生成，正文和 source-map 同时重算。映射的 `textFile/textField` 指明坐标载体；HTML/Markdown 随包附 `reading.txt`，普通 JSON 映射其 `text` 字段，字符偏移以该文本的 Unicode scalar 计数。XML 证据文件只含 XML 子树；证据生成失败时保留对应格式的诊断内容和显式告警。
+
+嵌入公式的部分转换和不可解释对象在正文原位显示原因、字节偏移及源 part，保存的预览随后显示。DOCX 与归一化包的对象 `embeddedSources` 以 `encoding=package-part` 记录来源包摘要、part、字节数和对象摘要，原字节留在已存的包内；原始 DOC 盘点中的载荷使用 base64。Text/Markdown/HTML/JSON 导出从已存包读取或解码这些字节，核对包摘要、字节数与 SHA-256 后写为 `evidence/<对象路径>/embedded-N.bin`，相同内容只写一份；`embedded-sources.json` 记录位置、来源和校验结果。被选对象的重序列化 XML 写为 `evidence/<对象路径>/source.xml`，同目录 `data.json` 的 `sourceEvidence.relativePath` 指向它。原始 DOC 数学流超过单流/总内联证据预算时仍明确指向原始 DOC 的存储路径及摘要。字节校验或复制失败写入正文、告警和 issues，其他可读内容继续导出。
+
+包内 JSON 中，已写入并校验的 `embeddedSources` base64 载荷以 `encoding=bundle-file` 和 `relativePath` 引用 binary 文件，其他元数据保留。复制失败、摘要不符或无本地文件的 base64 保留原值。`relativePath` 相对于 bundle 根目录；重序列化 XML 的边界由源对象元数据记录。
+
+完整 DOC 正文导出另附 `legacy-storage-evidence.json`，保存原始 ObjectPool 的数学表示、诊断及存储身份；流原字节进入独立 binary 文件与 `embedded-sources.json`。该证据标记 `liveUsage=unverified`、`bodyMapping=unknown`，不作为正文公式追加。局部段落/对象导出不携带整份原始存储盘点；显式 legacy 资源导出只携带选定存储。
+
+## Bundle 提交
+
+省略目录时，在 workspace `.agents/docio/export` 分配唯一目录；显式目录必须不存在。当前 binary writer 限定已测试的 DSH LocalFileSystem；来源文件、内部 cache/resources 和符号链接越界目标不可作为覆盖对象。
+
+1. 通过 provider 解析目标，检查 sandbox/write-intent，并排他创建目录。
+2. 写入本任务的 ownership marker。二进制载荷在同目录暂存并同步，通过排他硬链接发布。它与本地文件服务的受保护创建共享文件系统的排他语义，先创建者保留目标。发布后记录文件身份，回滚时核对身份、字节并按观测版本删除。
+3. 最后写 `manifest.json`。这是完成记录，不声称整个目录一次性原子可见。
+4. 返回 `docio-export`，含 `bundle`、selection、representation、coverage 和 alerts。
+
+bundle 内的文件名是以 `/` 分段的相对路径，清单的 `files[].relativePath` 和结果的 `bundle.files[].relativePath` 在各平台都使用这一形式，与导出的 HTML、Markdown 内的引用一致；写入磁盘时才换成平台路径。提交时直接使用服务给出的字节缓冲区，不再复制。`payloadBytes` 与 `files` 统计 manifest 之外的载荷；`totalBytes` 和 `fileCount` 包含 manifest，宿主文本分别显示两类大小。
+
+必需产物失败不返回 complete。未提交时只清理仍可识别为本任务所写的文件；保留被改动/无法证明归属的内容，无法清完时报告残留。manifest 已落盘，即使后置 stat/observer 或调用者随后报错，也不能删除已提交 bundle。
+
+`selectedProcessingComplete`、`projectionComplete`、assets 状态、semanticQuality 分别表达不同保证；完整阅读投影仍可能含图片链接或表格 preview。
+
+## 导出结果与诊断
+
+导出结果的 v5 值保留目标目录、文件摘要、字节数及 manifest 路径。存在主文件时，`bundle.mainFile` 保存它的显示路径。模型文本列出目标、主文件、最多八个载荷文件路径、其余数量及 manifest 路径。可见损失由结构化 `notes` 的模板生成，详细诊断保存在导出记录里面。
+
+导出参数和后端能力错误使用宿主文档错误。文件系统错误使用 provider 的 `FsErrorCode`，受限文件系统缺少策略服务时返回独立的宿主错误 `FS_SANDBOX_UNAVAILABLE`。
+
+宿主提交 bundle 后依据原始告警的位置、影响和计数生成导出提示。清单把诊断保存为代码、消息及严重程度。

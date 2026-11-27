@@ -1,0 +1,115 @@
+import { Worker } from 'node:worker_threads';
+import { createHash } from 'node:crypto';
+import { readFile, mkdtemp, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import type { DocumentConfig } from './service-types.js';
+import type { WorkerResult } from './worker-types.js';
+import { aborted, abortError, DocumentError } from './errors.js';
+export { detectEbookFormat } from './ebook-format.js';
+
+const workerUrl = new URL('./ebook-worker.js', import.meta.url);
+export function workerFailure(message: string, cause: unknown, backend?: string): DocumentError {
+  const failure = new DocumentError('DOCUMENT_OPERATION_FAILED', message, backend ? { backend } : {});
+  Object.defineProperty(failure, 'cause', { value: cause, configurable: true, writable: true });
+  return failure;
+}
+async function implementationIdentity(name: string) {
+  const entry = fileURLToPath(import.meta.resolve(name)); let directory = dirname(entry);
+  for (let step = 0; step < 8; step++) {
+    try {
+      const pkg = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8')) as { name?: string; version?: string };
+      if (pkg.name === name && pkg.version) return { name, version: pkg.version, sha256: createHash('sha256').update(await readFile(entry)).digest('hex') };
+    } catch {}
+    directory = dirname(directory);
+  }
+  throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', `Electronic book dependency identity is unavailable: ${name}.`);
+}
+export async function ebookHealth(config: DocumentConfig): Promise<{ parseFingerprint: string }> {
+  try {
+    const dependencies = await Promise.all(['@lingo-reader/mobi-parser', 'fflate', 'parse5', 'sharp', 'iconv-lite'].map(implementationIdentity));
+    const worker = await readFile(fileURLToPath(workerUrl));
+    const implementation = createHash('sha256').update(worker);
+    const modules = [
+      'document-formats', 'ebook-parser', 'ebook-reading', 'ebook-format', 'ebook-mobi', 'ebook-kf8-text', 'ebook-archive',
+      'ebook-styles', 'ebook-images', 'ebook-package', 'ebook-xml', 'ebook-fonts', 'ebook-media',
+      'ebook-kindle-resources', 'ebook-css-resources', 'ebook-warning-policy',
+    ];
+    for (const module of modules) {
+      try {
+        implementation.update(await readFile(new URL(`./${module}.js`, import.meta.url)));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+    const policy = Object.fromEntries(['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlBytes', 'maxXmlDepth', 'maxWorkbookObjects', 'maxRangeCells', 'maxArtifactBytes', 'maxViewBytes', 'maxLines', 'maxLineChars', 'maxImageBytes', 'maxImagePixels', 'maxImageDimension'].map(key => [key, config[key as keyof DocumentConfig] ?? null]));
+    return { parseFingerprint: `node-ebook-v5:${implementation.update(JSON.stringify({ dependencies, policy })).digest('hex')}` };
+  } catch (error) {
+    if (error instanceof DocumentError) throw error;
+    throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'Electronic book Node worker or dependencies are unavailable.');
+  }
+}
+
+export async function readEbook(source: string, outputDir: string, format: string, config: DocumentConfig, signal?: AbortSignal, expectedFingerprint?: string): Promise<WorkerResult> {
+  aborted(signal);
+  const { parseFingerprint } = await ebookHealth(config);
+  if (expectedFingerprint !== undefined && expectedFingerprint !== parseFingerprint) throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'Electronic book parser fingerprint changed before parsing.');
+  const resourceDir = await mkdtemp(join(tmpdir(), 'dsh-ebook-'));
+  let worker: Worker | undefined;
+  try {
+    aborted(signal);
+    worker = new Worker(workerUrl, { workerData: { source, outputDir, format, config, fingerprint: parseFingerprint, resourceDir },
+      resourceLimits: { maxOldGenerationSizeMb: Math.min(2048, Math.max(192, Math.ceil(config.maxArtifactBytes / 524288))), maxYoungGenerationSizeMb: 32, stackSizeMb: 4 },
+      execArgv: [] });
+    const active = worker;
+    return await new Promise<WorkerResult>((resolve, reject) => {
+      let settled = false;
+      const done = (error?: Error, result?: WorkerResult) => {
+        if (settled) return; settled = true;
+        clearTimeout(timer); signal?.removeEventListener('abort', cancel);
+        if (error) reject(error); else resolve(result!);
+      };
+      const cancel = () => done(abortError());
+      const timer = setTimeout(() => done(new DocumentError('DOCUMENT_TIMEOUT', 'Electronic book parsing timed out.', { retryable: true, backend: 'node-ebook' })), Math.max(1, config.parseTimeoutMs));
+      signal?.addEventListener('abort', cancel, { once: true });
+      active.once('error', error => done(workerFailure('Electronic book worker failed.', error, 'node-ebook')));
+      active.once('exit', code => { if (!settled) done(new DocumentError('DOCUMENT_OPERATION_FAILED', `Electronic book worker exited before its result (${code}).`, { backend: 'node-ebook' })); });
+      active.once('message', (message: { ok?: boolean; result?: WorkerResult; error?: { code?: string; message?: string; details?: Record<string, unknown> } }) => {
+        if (message.ok && message.result?.parserFingerprint === parseFingerprint) done(undefined, message.result);
+        else done(new DocumentError(message.error?.code ?? 'DOCUMENT_WORKER_PROTOCOL', message.error?.message ?? 'Invalid electronic book worker result.', message.error?.details));
+      });
+      if (signal?.aborted) cancel();
+    });
+  } finally {
+    if (worker) await worker.terminate();
+    await rm(resourceDir, { recursive: true, force: true });
+  }
+}
+
+export interface EbookRaster { image: Buffer; width: number; height: number; frames: number; orientation: number }
+export async function renderEbookImage(image: Buffer, dependencies: Record<string, Buffer>, config: DocumentConfig, signal?: AbortSignal): Promise<EbookRaster> {
+  aborted(signal);
+  if (image.length > config.maxImageBytes || Object.values(dependencies).reduce((n, value) => n + value.length, image.length) > config.maxArtifactBytes) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Electronic book image input exceeds its byte budget.');
+  const worker = new Worker(workerUrl, { workerData: { operation: 'image', image, dependencies, config }, resourceLimits: { maxOldGenerationSizeMb: 192, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 }, execArgv: [] });
+  try {
+    return await new Promise<EbookRaster>((resolve, reject) => {
+      let settled = false;
+      const done = (error?: Error, result?: EbookRaster) => { if (settled) return; settled = true; clearTimeout(timer); signal?.removeEventListener('abort', cancel); if (error) reject(error); else resolve(result!); };
+      const cancel = () => done(abortError());
+      const timer = setTimeout(() => done(new DocumentError('DOCUMENT_TIMEOUT', 'Electronic book image rendering timed out.', { retryable: true })), Math.max(1, config.parseTimeoutMs));
+      signal?.addEventListener('abort', cancel, { once: true });
+      worker.once('error', error => done(workerFailure('Electronic book image worker failed.', error)));
+      worker.once('exit', code => { if (!settled) done(new DocumentError('DOCUMENT_OPERATION_FAILED', `Electronic book image worker exited before its result (${code}).`)); });
+      worker.once('message', message => {
+        if (!message?.ok) { done(new DocumentError(message?.error?.code ?? 'DOCUMENT_WORKER_PROTOCOL', message?.error?.message ?? 'Invalid electronic book image response.', message?.error?.details)); return; }
+        const result = message.result;
+        if (!(result?.image instanceof Uint8Array)) { done(new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Image worker did not return image bytes.')); return; }
+        const png = Buffer.from(result.image);
+        if (png.length < 24 || png.length > config.maxImageBytes || png.toString('hex', 0, 8) !== '89504e470d0a1a0a' || png.readUInt32BE(16) !== result.width || png.readUInt32BE(20) !== result.height || result.width * result.height > config.maxImagePixels) { done(new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Image worker returned an invalid PNG.')); return; }
+        done(undefined, { ...result, image: png });
+      });
+      if (signal?.aborted) cancel();
+    });
+  } finally { await worker.terminate(); }
+}

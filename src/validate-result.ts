@@ -1,0 +1,280 @@
+import type { DocumentConfig } from './service-types.js';
+import type { WorkerResult } from './worker-types.js';
+import type { LineBlock } from './grid-types.js';
+import { DocumentError } from './errors.js';
+import { createHash } from 'node:crypto';
+import { isEbook } from './document-formats.js';
+import { EBOOK_READING_LINE_LIMIT } from './ebook-reading.js';
+import { posix } from 'node:path';
+import { sourceScalars } from './pdf-native-source.js';
+import { hasUnescapedPdfControls } from './pdf-native-diagnostics.js';
+import { pdfProjectionPolicy } from './pdf-native-policy.js';
+import { isPuaCode } from './symbol-maps.js';
+
+const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+function canonicalValue(value: unknown): unknown {
+  return value && typeof value === 'object' ? Array.isArray(value) ? value.map(canonicalValue)
+    : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonicalValue((value as Record<string, unknown>)[key])])) : value;
+}
+const canonicalJson = (value: unknown): string => JSON.stringify(canonicalValue(value));
+function requireProtocol(condition: unknown): asserts condition {
+  if (!condition) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker produced an invalid or inconsistent document artifact.');
+}
+function parseJson(bytes: Buffer | undefined): unknown {
+  try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
+  catch { throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker produced malformed JSON.'); }
+}
+export function validateResult(op: string, metadata: WorkerResult, artifacts: Record<string, Buffer>, config: DocumentConfig, format: string, requestedPage?: number): { document?: unknown; pictures?: number } {
+  requireProtocol(object(metadata) && Array.isArray(metadata.warnings) && metadata.warnings.every(w => typeof w === 'string'));
+  if (op === 'pdf_text_document' || op === 'pdf_text_page') {
+    validatePdfText(op, metadata, artifacts, config, requestedPage);
+    return {};
+  }
+  if (op === 'parse') {
+    requireProtocol(metadata.format === format && typeof metadata.parserFingerprint === 'string' && typeof metadata.serializerVersion === 'string');
+    requireProtocol(typeof metadata.locationKind === 'string' && object(metadata.coverage));
+    if (format === 'pdf' && requestedPage !== undefined) requireProtocol(metadata.page === requestedPage && metadata.processing === 'complete');
+    requireProtocol(['docx', 'xlsx'].includes(format) || isEbook(format) ? metadata.pageCount === null : Number.isSafeInteger(metadata.pageCount) && typeof metadata.pageCount === 'number' && metadata.pageCount > 0);
+    const document = parseJson(artifacts['document.json']);
+    requireProtocol(object(document));
+    const pictures = format === 'pptx' ? document.pictures : undefined;
+    requireProtocol(pictures === undefined || Array.isArray(pictures));
+    if (isEbook(format)) {
+      requireProtocol(document.schema === 'ebook-document-v1' && Array.isArray(document.sections) && document.sections.length > 0);
+      requireProtocol(metadata.locationKind === 'ebook-section');
+      requireProtocol(metadata.sectionCount === document.sections.length && metadata.processing === 'complete');
+      requireProtocol(document.sections.every((section, index) => object(section) && typeof section.href === 'string' && section.href.length > 0 && section.order === index + 1));
+      const targets = new Map<string, Set<string>>();
+      const target = (from: unknown, reference: unknown) => {
+        if (typeof from !== 'string' || typeof reference !== 'string') return;
+        let links = targets.get(from); if (!links) targets.set(from, links = new Set()); links.add(reference);
+      };
+      const targetPath = (from: string, reference: string) => {
+        if (/^[a-z][a-z\d+.-]*:|^\/|^\\/i.test(reference) || reference.includes('\\')) return;
+        try {
+          const path = reference.split('#')[0]!.split('?')[0]!; if (!path) return from;
+          const decoded = decodeURIComponent(path); if (!decoded || decoded.includes('\0') || decoded.includes('\\') || decoded.startsWith('/')) return;
+          const href = posix.normalize(posix.join(posix.dirname(from), decoded)); return href === '..' || href.startsWith('../') ? undefined : href;
+        } catch { return; }
+      };
+      if (format === 'epub') {
+        if (Array.isArray(document.navigation)) for (const entry of document.navigation) if (object(entry)) target(entry.sourceHref, entry.href);
+      }
+      let spineOrdinal = 0, linked = false;
+      for (const section of document.sections) {
+        requireProtocol(object(section));
+        if (format === 'epub' && section.supplemental === true) {
+          linked = true;
+          requireProtocol(section.spineOrdinal === undefined && object(section.linkedFrom) && typeof section.linkedFrom.href === 'string' && typeof section.linkedFrom.reference === 'string' &&
+            targets.get(section.linkedFrom.href)?.has(section.linkedFrom.reference) && targetPath(section.linkedFrom.href, section.linkedFrom.reference) === section.href);
+        } else if (format === 'epub') {
+          requireProtocol(!linked && section.supplemental === undefined && section.linkedFrom === undefined && section.spineOrdinal === ++spineOrdinal);
+        } else requireProtocol(section.supplemental === undefined && section.linkedFrom === undefined && section.spineOrdinal === undefined);
+        if (format === 'epub' && Array.isArray(section.links)) for (const link of section.links) if (object(link) && (!object(link.position) || link.position.kind !== 'omitted')) target(section.href, link.href);
+      }
+      if (format === 'epub') requireProtocol(spineOrdinal > 0);
+      requireProtocol(Object.values(artifacts).reduce((total, bytes) => total + bytes.length, 0) <= config.maxArtifactBytes);
+    }
+    if (format === 'xlsx') {
+      requireProtocol(Array.isArray(document.sheets) && object(metadata.selection) && metadata.locationKind === 'worksheet-cell');
+      return { document };
+    }
+    let text = '';
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(artifacts['view.txt']); }
+    catch { requireProtocol(false); }
+    requireProtocol(!text.includes('\r'));
+    const lines = text ? text.replace(/\n$/, '').split('\n') : [];
+    const readingLineLimit = isEbook(format) ? EBOOK_READING_LINE_LIMIT : config.maxLineChars;
+    requireProtocol(lines.every(line => line.length <= readingLineLimit));
+    const index = parseJson(artifacts['line-index.json']) as { blocks: (LineBlock & { blockId: string; locations: import('./grid-types.js').GridLocation[] })[]; totalLines: number };
+    requireProtocol(object(index) && Array.isArray(index.blocks) && index.totalLines === lines.length && metadata.totalLines === lines.length);
+    for (const entry of index.blocks) {
+      requireProtocol(object(entry) && typeof entry.blockId === 'string' && Array.isArray(entry.locations));
+      requireProtocol(Number.isSafeInteger(entry.startLine) && Number.isSafeInteger(entry.endLine) && entry.startLine >= 1 && entry.startLine <= entry.endLine && entry.endLine <= lines.length);
+      requireProtocol(format !== 'docx' || entry.locations.length === 0);
+      for (const location of entry.locations) {
+        if (isEbook(format)) {
+          requireProtocol(object(location) && Number.isSafeInteger(location.section) && typeof location.section === 'number' && location.section > 0 &&
+            Array.isArray(document.sections) && location.section <= document.sections.length && typeof location.href === 'string' && location.href.length > 0 && location.page === undefined);
+          const section: unknown = (document.sections as unknown[])[location.section - 1];
+          requireProtocol(object(section) && section.href === location.href && location.coordinateSpace === (section.supplemental === true ? 'ebook-linked-resource' : 'ebook-spine'));
+        }
+        else requireProtocol(object(location) && Number.isSafeInteger(location.page) && typeof location.page === 'number' && location.page >= 1 && location.page <= (metadata.pageCount ?? 0) && (requestedPage === undefined || format !== 'pdf' || location.page === requestedPage));
+      }
+    }
+    return { document, ...(Array.isArray(pictures) ? { pictures: pictures.length } : {}) };
+  }
+  requireProtocol(Number.isSafeInteger(metadata.pageCount) && typeof metadata.pageCount === 'number' && metadata.pageCount >= 1);
+  requireProtocol(Number.isSafeInteger(metadata.page) && typeof metadata.page === 'number' && metadata.page >= 1 && metadata.page <= metadata.pageCount && (requestedPage === undefined ? metadata.pageCount === 1 : metadata.page === requestedPage));
+  requireProtocol(typeof metadata.renderer === 'string' && typeof metadata.renderFingerprint === 'string');
+  const bytes = artifacts['page.png'];
+  requireProtocol(bytes);
+  requireProtocol(bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) && bytes.subarray(12, 16).toString() === 'IHDR');
+  const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20);
+  requireProtocol(width === metadata.width && height === metadata.height && width > 0 && height > 0 && width * height <= config.maxImagePixels);
+  requireProtocol(!config.maxImageDimension || Math.max(width, height) <= config.maxImageDimension);
+  requireProtocol(bytes.length <= config.maxImageBytes);
+  return {};
+}
+
+function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<string, Buffer>, config: DocumentConfig, requestedPage?: number) {
+  const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+  const pageCount = metadata.pageCount;
+  requireProtocol(metadata.format === 'pdf' && metadata.representation === 'pdf-document-text-v1' && metadata.sealed === true && metadata.processing === 'complete');
+  requireProtocol(typeof pageCount === 'number' && Number.isSafeInteger(pageCount) && pageCount > 0);
+  requireProtocol(op === 'pdf_text_page' ? requestedPage !== undefined && metadata.page === requestedPage && requestedPage <= pageCount : requestedPage === undefined && pageCount <= config.maxDocumentPages);
+  requireProtocol(typeof metadata.parserFingerprint === 'string' && metadata.parserFingerprint.length > 0 && typeof metadata.serializerVersion === 'string');
+  requireProtocol(typeof metadata.sourceSha256 === 'string' && /^[a-f0-9]{64}$/.test(metadata.sourceSha256));
+  const selection = metadata.selection;
+  requireProtocol(object(selection));
+  const selected = requestedPage === undefined ? Array.from({ length: pageCount }, (_, index) => index + 1) : [requestedPage];
+  const validSelection = (value: unknown) => object(value) && (requestedPage === undefined ? value.kind === 'all' && value.pages === undefined
+    : value.kind === 'pages' && Array.isArray(value.pages) && value.pages.length === 1 && value.pages[0] === requestedPage);
+  requireProtocol(validSelection(selection));
+  requireProtocol(object(metadata.coverage) && metadata.coverage.processing === 'complete' && metadata.coverage.processedUnits === selected.length && metadata.coverage.totalUnits === selected.length && ['not-verified', 'known-loss'].includes(String(metadata.coverage.semanticQuality)));
+  const policy = metadata.projectionPolicy;
+  const expectedPolicy = pdfProjectionPolicy(config);
+  requireProtocol(object(policy) && Object.entries(expectedPolicy).every(([key, value]) => policy[key] === value));
+  let text: string;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(artifacts['reading.txt']); } catch { requireProtocol(false); }
+  requireProtocol(text!.length > 0 && text!.endsWith('\n') && !text!.includes('\r'));
+  requireProtocol(!hasUnescapedPdfControls(text!));
+  const lines = text!.slice(0, -1).split('\n');
+  requireProtocol(lines.every(line => line.length <= Math.min(expectedPolicy.lineWidth, expectedPolicy.maxLineChars)) && metadata.totalLines === lines.length);
+  requireProtocol(artifacts['reading.txt']!.length <= config.maxViewBytes);
+  requireProtocol(Object.values(artifacts).reduce((sum, bytes) => sum + bytes.length, 0) <= config.maxArtifactBytes);
+  const manifest = parseJson(artifacts['manifest.json']);
+  requireProtocol(object(manifest) && manifest.schema === 'pdf-native-manifest-v1' && manifest.representation === metadata.representation && manifest.sealed === true && manifest.processing === 'complete');
+  requireProtocol(manifest.pageCount === pageCount && manifest.totalLines === lines.length && manifest.parserFingerprint === metadata.parserFingerprint && manifest.sourceSha256 === metadata.sourceSha256 && validSelection(manifest.selection));
+  requireProtocol(object(manifest.projectionPolicy));
+  const manifestPolicy = manifest.projectionPolicy;
+  requireProtocol(Object.entries(policy).every(([key, value]) => manifestPolicy[key] === value));
+  requireProtocol(object(manifest.coverage));
+  const manifestCoverage = manifest.coverage;
+  requireProtocol(Object.entries(metadata.coverage).every(([key, value]) => manifestCoverage[key] === value));
+  requireProtocol(canonicalJson(manifest.textPolicy ?? null) === canonicalJson(metadata.textPolicy ?? null));
+  requireProtocol(object(manifest.artifacts));
+  const roles: Record<string, string> = { view: 'reading.txt', raw: 'raw.json', pageIndex: 'page-index.json', sourceMap: 'source-map.json', diagnostics: 'diagnostics.json' };
+  requireProtocol(Object.keys(manifest.artifacts).length === Object.keys(roles).length);
+  for (const [role, name] of Object.entries(roles)) {
+    const entry = manifest.artifacts[role];
+    requireProtocol(object(entry) && entry.path === name && entry.bytes === artifacts[name]!.length && entry.sha256 === sha256(artifacts[name]!));
+  }
+  const index = parseJson(artifacts['page-index.json']);
+  const raw = parseJson(artifacts['raw.json']);
+  const sourceMap = parseJson(artifacts['source-map.json']);
+  const diagnostics = parseJson(artifacts['diagnostics.json']);
+  requireProtocol(object(index) && index.schema === 'pdf-page-index-v1' && index.pageCount === pageCount && index.totalLines === lines.length && Array.isArray(index.pages) && index.pages.length === selected.length);
+  requireProtocol(object(raw) && raw.schema === 'pdf-native-text-v1' && raw.pageCount === pageCount && validSelection(raw.selection) && Array.isArray(raw.pages) && raw.pages.length === selected.length);
+  requireProtocol(object(sourceMap) && sourceMap.schema === 'pdf-source-map-v1' && sourceMap.totalLines === lines.length && Array.isArray(sourceMap.lines) && sourceMap.lines.length === lines.length);
+  requireProtocol(object(diagnostics) && diagnostics.schema === 'pdf-text-diagnostics-v1' && diagnostics.semanticQuality === metadata.coverage.semanticQuality && Array.isArray(diagnostics.pages) && diagnostics.pages.length === selected.length && Array.isArray(diagnostics.alerts));
+  let next = 1;
+  for (let position = 0; position < selected.length; position++) {
+    const page = selected[position], entry = index.pages[position], source = raw.pages[position], pageDiagnostics = diagnostics.pages[position];
+    requireProtocol(object(entry) && entry.page === page && entry.startLine === next && entry.markerLine === next && Number.isSafeInteger(entry.endLine) && typeof entry.endLine === 'number' && entry.endLine >= next && entry.endLine <= lines.length);
+    requireProtocol(object(entry.readingRange) && entry.readingRange.startLine === next && entry.readingRange.endLine === entry.endLine && entry.mapping === 'physical-page-only' && entry.sourceTextArtifact === 'raw.json' && entry.sourceTextPointer === `/pages/${position}/text`);
+    requireProtocol(lines[next - 1] === `[page ${page}]`);
+    requireProtocol(object(source) && source.page === page && typeof source.text === 'string' && object(source.diagnostics));
+    requireProtocol(object(pageDiagnostics) && pageDiagnostics.page === page && ['known-loss', 'not-verified'].includes(String(pageDiagnostics.semanticQuality)) && Array.isArray(pageDiagnostics.alerts));
+    const puaPolicy = object(metadata.textPolicy) ? metadata.textPolicy.puaPolicy : undefined;
+    if (puaPolicy !== undefined) validatePuaEvidence(puaPolicy, source.text, source.diagnostics, pageDiagnostics, sourceMap.lines.slice(next - 1, entry.endLine));
+    let rawLines: string[] | undefined;
+    for (let line = next; line <= entry.endLine; line++) {
+      const mapping = sourceMap.lines[line - 1];
+      requireProtocol(object(mapping) && mapping.line === line && mapping.page === page);
+      if (line === next) requireProtocol(mapping.origin === 'generated' && mapping.reason === 'page-marker' && mapping.bbox === undefined && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
+      else if (mapping.origin === 'generated') requireProtocol((mapping.reason === 'layout-region-marker' && ['page-note', 'page-margin', 'page-metadata'].includes(String(mapping.contentLayer)) || mapping.reason === 'visual-only-page' && lines[line - 1] === '[visual-only page; image read required]') && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
+      else {
+        const bounds = mapping.bbox;
+        requireProtocol(mapping.origin === 'source' && mapping.mapping === 'physical-page-only' && (bounds === null || Array.isArray(bounds) && bounds.length === 4 && bounds.every(value => typeof value === 'number' && Number.isFinite(value)) && bounds[0] <= bounds[2] && bounds[1] <= bounds[3] && mapping.coordinateOrigin === 'TOPLEFT' && mapping.unit === 'pdf-point') && Array.isArray(mapping.rules) && mapping.rules.every(rule => typeof rule === 'string'));
+        if (mapping.inlineSourceRangesUtf16 !== undefined || mapping.rules.includes('horizontal-glyph-order') && !mapping.rules.includes('generated-continuation-prefix')) {
+          requireProtocol(typeof mapping.sourceLine === 'number' && Number.isSafeInteger(mapping.sourceLine) && mapping.sourceLine > 0);
+          rawLines ??= source.text.split(/\r\n?|\n/);
+          verifyInlineOrder(rawLines[mapping.sourceLine - 1], mapping.inlineSourceRangesUtf16);
+        }
+      }
+      if (line !== next) requireProtocol(!/^\s*\[page [1-9]\d*\]\s*$/.test(lines[line - 1]!));
+    }
+    next = entry.endLine + 1;
+  }
+  requireProtocol(next === lines.length + 1);
+  requireProtocol(diagnostics.semanticQuality === (diagnostics.pages.some(page => object(page) && page.semanticQuality === 'known-loss') ? 'known-loss' : 'not-verified'));
+  if (object(metadata.textPolicy) && metadata.textPolicy.puaPolicy !== undefined) {
+    requireProtocol(object(diagnostics.counts));
+    for (const key of ['privateUseCharacters', 'decodedPrivateUseCharacters', 'unresolvedPrivateUseCharacters']) {
+      requireProtocol(diagnostics.counts[key] === diagnostics.pages.reduce((sum: number, page: unknown) => {
+        requireProtocol(object(page) && object(page.counts) && typeof page.counts[key] === 'number');
+        return sum + page.counts[key];
+      }, 0));
+    }
+  }
+}
+
+function verifyInlineOrder(raw: string | undefined, ranges: unknown) {
+  requireProtocol(typeof raw === 'string' && Array.isArray(ranges) && ranges.length > 0 && ranges.length <= raw.length);
+  const ordered: [number, number][] = [];
+  for (const range of ranges) {
+    requireProtocol(Array.isArray(range) && range.length === 2);
+    const [start, end] = range;
+    requireProtocol(Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && start < end && end <= raw.length);
+    requireProtocol(!/[\udc00-\udfff]/u.test(raw[start]!) && !/[\ud800-\udbff]/u.test(raw[end - 1]!));
+    ordered.push([start, end]);
+  }
+  let offset = 0;
+  for (const [start, end] of ordered.sort((a, b) => a[0] - b[0])) {
+    requireProtocol(start >= offset && /^ *$/.test(raw.slice(offset, start)));
+    offset = end;
+  }
+  requireProtocol(/^ *$/.test(raw.slice(offset)));
+}
+
+function validatePuaEvidence(policy: unknown, rawText: string, rawDiagnostics: Record<string, unknown>, diagnostics: Record<string, unknown>, lines: unknown[]) {
+  const hex = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  requireProtocol(object(policy) && policy.version === 'pdf-font-pua-v2' && typeof policy.mappingScope === 'string' && object(policy.maps));
+  requireProtocol(typeof policy.maxAuditCharacters === 'number' && Number.isSafeInteger(policy.maxAuditCharacters) && policy.maxAuditCharacters > 0 && policy.maxAuditCharacters <= 100000);
+  for (const locked of Object.values(policy.maps)) requireProtocol(object(locked) && typeof locked.version === 'string' && locked.version.length > 0 && hex(locked.sha256));
+  requireProtocol(object(diagnostics.counts) && object(diagnostics.pua) && object(rawDiagnostics.pua));
+  requireProtocol(rawDiagnostics.page === diagnostics.page && rawDiagnostics.semanticQuality === diagnostics.semanticQuality && canonicalJson(rawDiagnostics.counts) === canonicalJson(diagnostics.counts) && canonicalJson(rawDiagnostics.alerts) === canonicalJson(diagnostics.alerts));
+  const counts = diagnostics.counts, audit = diagnostics.pua;
+  requireProtocol(audit.policy === policy.version && audit.mappingScope === policy.mappingScope && Array.isArray(audit.mappings) && audit.mappings.length <= policy.maxAuditCharacters);
+  const rawAudit = rawDiagnostics.pua;
+  for (const key of ['policy', 'mappingScope', 'rawPrivateUseCharacters', 'decodedPrivateUseCharacters', 'unresolvedPrivateUseCharacters', 'reason']) requireProtocol(rawAudit[key] === audit[key]);
+  requireProtocol(Array.isArray(rawAudit.mappings) && rawAudit.mappings.length === audit.mappings.length);
+  let total = 0;
+  const positions = new Map<number, { point: number; line: number }>();
+  for (const { character, offset, line } of sourceScalars(rawText)) {
+    const point = character.codePointAt(0)!;
+    if (isPuaCode(point)) { total++; if (audit.mappings.length) positions.set(offset, { point, line }); }
+  }
+  const validCount = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  requireProtocol(counts.privateUseCharacters === total && audit.rawPrivateUseCharacters === total && validCount(counts.decodedPrivateUseCharacters) && validCount(counts.unresolvedPrivateUseCharacters));
+  requireProtocol(counts.decodedPrivateUseCharacters === audit.mappings.length && counts.unresolvedPrivateUseCharacters === total - audit.mappings.length && audit.decodedPrivateUseCharacters === counts.decodedPrivateUseCharacters && audit.unresolvedPrivateUseCharacters === counts.unresolvedPrivateUseCharacters);
+  if (total > policy.maxAuditCharacters) requireProtocol(audit.mappings.length === 0);
+  const evidence = new Map<number, string>();
+  for (const [ordinal, mapping] of audit.mappings.entries()) {
+    requireProtocol(canonicalJson(rawAudit.mappings[ordinal]) === canonicalJson(mapping));
+    requireProtocol(object(mapping) && typeof mapping.sourceOffsetUtf16 === 'number' && Number.isSafeInteger(mapping.sourceOffsetUtf16) && !evidence.has(mapping.sourceOffsetUtf16));
+    const original = positions.get(mapping.sourceOffsetUtf16);
+    requireProtocol(original && mapping.sourceCodepoint === `U+${original.point.toString(16).toUpperCase().padStart(4, '0')}` && mapping.sourceLine === original.line);
+    requireProtocol(typeof mapping.decoded === 'string' && mapping.decoded.length > 0 && mapping.decoded.length <= 64 && !/[\p{Cc}\p{Cf}\p{Cs}\ufffe\uffff]/u.test(mapping.decoded) && [...mapping.decoded].every(character => !isPuaCode(character.codePointAt(0)!)));
+    requireProtocol(typeof mapping.canonicalFont === 'string' && typeof mapping.sourceFont === 'string' && mapping.sourceFont.length > 0 && typeof mapping.baseFont === 'string' && mapping.baseFont.length > 0);
+    const locked = policy.maps[mapping.canonicalFont.toLowerCase()];
+    requireProtocol(object(locked) && mapping.mapVersion === locked.version && hex(mapping.mapSha256) && mapping.mapSha256 === locked.sha256);
+    requireProtocol(typeof mapping.pageTextObjectId === 'number' && Number.isSafeInteger(mapping.pageTextObjectId) && mapping.pageTextObjectId > 0 && typeof mapping.embedded === 'boolean');
+    requireProtocol(mapping.embedded ? hex(mapping.embeddedFontSha256) && typeof mapping.embeddedFontName === 'string' && mapping.embeddedFontName.length > 0 : mapping.embeddedFontSha256 === undefined && mapping.embeddedFontName === undefined);
+    requireProtocol(mapping.mappingScope === policy.mappingScope && typeof mapping.basis === 'string' && mapping.basis.length > 0 && typeof mapping.encodingReduction === 'string' && mapping.encodingReduction.length > 0);
+    requireProtocol(typeof mapping.mappedByte === 'number' && Number.isSafeInteger(mapping.mappedByte) && mapping.mappedByte >= 0 && mapping.mappedByte <= 255 && original.point === 0xf000 + mapping.mappedByte);
+    evidence.set(mapping.sourceOffsetUtf16, canonicalJson(mapping));
+  }
+  const seen = new Set<number>();
+  for (const line of lines) {
+    requireProtocol(object(line));
+    if (line.puaMappings === undefined) continue;
+    requireProtocol(line.origin === 'source' && Array.isArray(line.rules) && line.rules.includes('font-pua-decode') && line.transformationScope === 'source-line-before-wrap' && Array.isArray(line.puaMappings) && line.puaMappings.length > 0);
+    for (const mapping of line.puaMappings) {
+      requireProtocol(object(mapping) && typeof mapping.sourceOffsetUtf16 === 'number' && !seen.has(mapping.sourceOffsetUtf16) && mapping.sourceLine === line.sourceLine && evidence.get(mapping.sourceOffsetUtf16) === canonicalJson(mapping));
+      seen.add(mapping.sourceOffsetUtf16);
+    }
+  }
+  requireProtocol(seen.size === evidence.size);
+}

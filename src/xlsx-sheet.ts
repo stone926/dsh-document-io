@@ -1,0 +1,390 @@
+import type { Rectangle, Selection, WorksheetIR } from './grid-types.js';
+import { columnName, parseAddress, parseRange } from './grid.js';
+import { xlsxCorrupt, xlsxTooLarge } from './xlsx-budget.js';
+import type { WorkbookBudget } from './xlsx-budget.js';
+import { compileSharedFormula, MAX_SHARED_FORMULA_LENGTH } from './xlsx-cell-formula.js';
+import type { FormulaTranslation } from './xlsx-cell-formula.js';
+import { worksheetCellReader, xmlInteger } from './xlsx-cell.js';
+import type { XlsxCell, XlsxCellRecord } from './xlsx-cell.js';
+import { relationshipId, relationshipKind } from './xlsx-opc.js';
+import type { XlsxRelationship } from './xlsx-opc.js';
+import { attr, attributeRecord, isSpreadsheetNamespace, parseXlsxXml, SpreadsheetRichText } from './xlsx-xml.js';
+import type { XlsxXmlTag } from './xlsx-xml.js';
+
+const MAX_ROW = 1048576, MAX_COLUMN = 16384;
+const MAX_INTERSECTIONS = 2_000_000;
+const OBJECT_TYPES = new Set(['drawing', 'legacyDrawing', 'oleObject', 'pivotTablePart', 'tablePart', 'ext']);
+
+export interface WorksheetInput {
+  xml: AsyncIterable<Uint8Array>;
+  name: string;
+  selection?: Selection;
+  sharedStrings: readonly string[];
+  numberFormats: readonly (string | undefined)[];
+  dateSystem: '1900' | '1904';
+  origin: 'source-file' | 'normalized-file';
+  relationships: ReadonlyMap<string, XlsxRelationship>;
+  budget: WorkbookBudget;
+  signal?: AbortSignal;
+}
+
+interface LocatedCell { row: number; col: number; cell: XlsxCell }
+interface Coordinate { row: number; col: number }
+interface Span<T> { area: Rectangle; record: T }
+interface MergeRecord { range: string; anchor: string; anchorOutsideSelection: boolean }
+interface FormulaRange extends MergeRecord { type: string; expansion: string }
+interface SharedAnchor extends Coordinate {
+  address: string;
+  range?: string;
+  area?: Rectangle;
+  formula?: string;
+  translator?: FormulaTranslation | null;
+}
+interface Hyperlink { target?: string; external?: boolean; location?: string; display?: string; tooltip?: string }
+interface ObjectRecord { type: string; relationship: string | null; coverage: string }
+interface SavedFilter { range: string | null; savedCriteriaPresent: boolean; applied: string }
+interface WorksheetEvidence extends Partial<WorksheetIR> { coverage: string }
+
+function sheetAddress(value: string | undefined): Coordinate {
+  try { return parseAddress(value); }
+  catch { return xlsxCorrupt('Worksheet cell coordinate is invalid.'); }
+}
+
+function sheetRange(value: string | undefined): Rectangle {
+  try { return parseRange(value); }
+  catch { return xlsxCorrupt('Worksheet metadata range is invalid.'); }
+}
+
+function rangeName(area: Rectangle): string {
+  const first = `${columnName(area.firstCol)}${area.firstRow}`;
+  const last = `${columnName(area.lastCol)}${area.lastRow}`;
+  return first === last ? first : `${first}:${last}`;
+}
+
+function contains(area: Rectangle, row: number, col: number): boolean {
+  return area.firstRow <= row && row <= area.lastRow && area.firstCol <= col && col <= area.lastCol;
+}
+
+function intersects(a: Rectangle, b: Rectangle): boolean {
+  return a.firstRow <= b.lastRow && a.lastRow >= b.firstRow && a.firstCol <= b.lastCol && a.lastCol >= b.firstCol;
+}
+
+function includePoint(area: Rectangle | undefined, row: number, col: number): Rectangle {
+  if (!area) return { firstRow: row, firstCol: col, lastRow: row, lastCol: col };
+  area.firstRow = Math.min(area.firstRow, row);
+  area.firstCol = Math.min(area.firstCol, col);
+  area.lastRow = Math.max(area.lastRow, row);
+  area.lastCol = Math.max(area.lastCol, col);
+  return area;
+}
+
+function sweep<T>(spans: Span<T>[], label: string) {
+  if (!spans.length) return () => undefined;
+  spans.sort((a, b) => a.area.firstRow - b.area.firstRow);
+  let active: Span<T>[] = [], next = 0, currentRow = 0, checks = 0;
+  return (row: number, col: number): T | undefined => {
+    if (row !== currentRow) {
+      currentRow = row;
+      active = active.filter(span => span.area.lastRow >= row);
+      while (spans[next] && spans[next]!.area.firstRow <= row) {
+        const span = spans[next++]!;
+        if (span.area.lastRow >= row) active.push(span);
+      }
+    }
+    checks += active.length;
+    if (checks > MAX_INTERSECTIONS) {
+      xlsxTooLarge(`${label} intersections exceed their processing budget; choose a smaller range.`);
+    }
+    let match: T | undefined;
+    for (const { area, record } of active) if (area.firstCol <= col && col <= area.lastCol) match = record;
+    return match;
+  };
+}
+
+function savedHyperlink(tag: XlsxXmlTag, relations: WorksheetInput['relationships']): Hyperlink {
+  const link: Hyperlink = {};
+  const relation = relations.get(relationshipId(tag) ?? '');
+  if (relation && relationshipKind(relation) === 'hyperlink') {
+    link.target = relation.target;
+    link.external = relation.external;
+  }
+  for (const key of ['location', 'display', 'tooltip'] as const) {
+    const value = attr(tag, key);
+    if (value) link[key] = value;
+  }
+  return link;
+}
+
+function expandFormula(entry: LocatedCell, anchors: Map<string, SharedAnchor>, expanded: Set<string>, budget: WorkbookBudget) {
+  const { cell, row, col } = entry;
+  if (cell.formulaKind !== 'shared') return;
+  const anchor = anchors.get(cell.formulaMetadata?.si ?? '');
+  if (!anchor) {
+    cell.formulaCoverage = 'shared-anchor-unavailable; expansion-not-performed';
+    return;
+  }
+  cell.formulaAnchor = anchor.address;
+  cell.formulaRange = anchor.range;
+  if (!anchor.area || !contains(anchor.area, row, col)) {
+    cell.formulaCoverage = 'shared-anchor-range-does-not-cover-cell; expansion-not-performed';
+  } else if (cell.address === anchor.address) {
+    cell.formulaCoverage = 'shared-anchor-expression-stored';
+  } else {
+    if (anchor.translator === undefined) anchor.translator = anchor.formula ? compileSharedFormula(anchor.formula) ?? null : null;
+    const formula = anchor.translator?.(row - anchor.row, col - anchor.col);
+    if (formula === undefined) {
+      cell.formulaCoverage = 'shared-formula-translation-unsupported; expansion-not-performed';
+      return;
+    }
+    budget.add('expandedFormulaBytes', Buffer.byteLength(formula));
+    cell.formula = formula;
+    cell.formulaCoverage = 'expanded-from-shared-anchor';
+    expanded.add(anchor.address);
+  }
+}
+
+interface OpenCell extends Coordinate {
+  address: string;
+  record: XlsxCellRecord;
+  selected: boolean;
+  nodes: number;
+  text?: { element: 'v' | 'f'; chunks: string[] };
+  rich?: SpreadsheetRichText;
+}
+
+export async function parseWorksheet(input: WorksheetInput): Promise<Partial<WorksheetIR>> {
+  const { budget, name, sharedStrings, numberFormats, dateSystem, origin } = input;
+  const selection = input.selection?.range;
+  const selected = selection ? sheetRange(selection) : undefined;
+  const cells: LocatedCell[] = [], merged: Span<MergeRecord>[] = [], links: Span<Hyperlink>[] = [];
+  const formulaRanges: FormulaRange[] = [], objects: ObjectRecord[] = [];
+  const anchors = new Map<string, SharedAnchor>(), anchorIds = new Set<string>();
+  const hiddenRows: number[] = [], hiddenColumns: { first: number; last: number }[] = [];
+  const columnDeltas = new Int32Array(MAX_COLUMN + 2);
+  const seenColumns = new Uint32Array(MAX_COLUMN + 1);
+  const readCell = worksheetCellReader(sharedStrings, numberFormats, dateSystem, name, origin);
+  const stack: XlsxXmlTag[] = [];
+  let namespace = '', stored: Rectangle | undefined, content: Rectangle | undefined;
+  let retainedUnits = 0, anchorUnits = 0;
+  let row = 0, lastColumn = 0, hiddenRow = false, dataSeen = false, inData = false;
+  let current: OpenCell | undefined, autoFilter: SavedFilter | undefined;
+  const { maxObjects } = budget;
+  const charge = (value: unknown) => budget.add('artifactBytes', Buffer.byteLength(JSON.stringify(value)) + 1);
+  const together = (tag: XlsxXmlTag | undefined, local: string) => tag?.uri === namespace && tag.local === local;
+
+  const storeFormulaRange = (pending: OpenCell) => {
+    const formula = pending.record.formula;
+    if (!formula) return;
+    const { attributes: { t: type, ref: declared, si }, text } = formula;
+    if (type !== 'shared' && type !== 'array' && type !== 'dataTable') return;
+    const { address, row, col } = pending;
+    const area = declared === undefined ? undefined : sheetRange(declared);
+    const relevant = !selected || !area || intersects(selected, area);
+    if (type === 'shared' && text !== undefined) {
+      if (!si || anchorIds.has(si)) xlsxCorrupt('Shared formula anchor identity is missing or duplicated.');
+      anchorIds.add(si);
+      if (anchorIds.size > maxObjects) xlsxTooLarge('Shared formula anchors exceed their object budget.');
+      if (relevant) {
+        const formula = text.length < MAX_SHARED_FORMULA_LENGTH ? `=${text}` : undefined;
+        if (formula) {
+          anchorUnits += formula.length;
+          if (anchorUnits > 64 * 1024 * 1024) xlsxTooLarge('Shared formula anchor expressions exceed their storage budget.');
+        }
+        anchors.set(si, { address, row, col, range: declared, area, formula });
+      }
+    }
+    if (area && relevant) {
+      const record = { type, anchor: address, range: rangeName(area), anchorOutsideSelection: !pending.selected,
+        expansion: 'not-performed' };
+      formulaRanges.push(record);
+      charge(record);
+    }
+    if (formulaRanges.length + anchors.size > maxObjects) xlsxTooLarge('Special formula metadata exceeds its object budget.');
+  };
+
+  const storeCell = (pending: OpenCell) => {
+    storeFormulaRange(pending);
+    if (!pending.selected) return;
+    const { row, col, address, record } = pending;
+    const cell = readCell(address, hiddenRow, record);
+    if (record.formula || record.cache || attr(record.tag, 't') === 'inlineStr') {
+      content = includePoint(content, row, col);
+      retainedUnits += 72 + (cell.formula?.length ?? 0) + (cell.numberFormat?.length ?? 0);
+      for (const value of [cell.value, cell.cached?.value, cell.rawNumericText]) {
+        if (typeof value === 'string') retainedUnits += value.length;
+      }
+      if (retainedUnits > budget.remaining('artifactBytes')) {
+        xlsxTooLarge('Workbook IR exceeds its artifact budget; choose a smaller selection.');
+      }
+    }
+    cells.push({ cell, row, col });
+  };
+
+  await parseXlsxXml(input.xml, budget, {
+    open(tag) {
+      const parent = stack.at(-1);
+      stack.push(tag);
+      const depth = stack.length;
+      if (depth === 1) {
+        if (tag.local !== 'worksheet' || !isSpreadsheetNamespace(tag.uri)) {
+          xlsxCorrupt('Workbook XML part has an invalid worksheet root element.');
+        }
+        namespace = tag.uri;
+      }
+      if (current) {
+        if (++current.nodes > maxObjects) xlsxTooLarge('Workbook cell XML nodes exceed the per-record object budget.');
+        if (current.text && depth > 5) xlsxCorrupt('Workbook cell value or formula contains a nested element.');
+        if (current.rich) current.rich.open(tag);
+        else if (depth === 5 && tag.uri === namespace) {
+          if (tag.local === 'f' && !current.record.formula) {
+            const attributes = attributeRecord(tag);
+            current.record.formula = { attributes };
+            if (current.selected || attributes.t === 'shared') current.text = { element: 'f', chunks: [] };
+          } else if (current.selected && tag.local === 'v' && !current.record.cache) {
+            current.record.cache = {};
+            current.text = { element: 'v', chunks: [] };
+          } else if (current.selected && tag.local === 'is' && current.record.inline === undefined
+            && attr(current.record.tag, 't') === 'inlineStr') {
+            current.rich = new SpreadsheetRichText(budget.maxTextChars, Math.max(0, budget.remaining('artifactBytes') - retainedUnits),
+              'Workbook IR exceeds its artifact budget; choose a smaller selection.');
+          }
+        }
+        return;
+      }
+      if (inData && depth === 3 && together(tag, 'row')) {
+        const declared = attr(tag, 'r');
+        const nextRow = declared === undefined ? row + 1 : xmlInteger(declared);
+        if (!(nextRow > row && nextRow <= MAX_ROW)) xlsxCorrupt('Worksheet row order or coordinate is invalid.');
+        row = nextRow;
+        lastColumn = 0;
+        hiddenRow = ['1', 'true'].includes(attr(tag, 'hidden') ?? '');
+        if (hiddenRow) { hiddenRows.push(row); charge(row); }
+        return;
+      }
+      if (inData && depth === 4 && together(parent, 'row') && together(tag, 'c')) {
+        budget.add('storedCells');
+        const declared = attr(tag, 'r');
+        const coordinate = declared === undefined ? { row, col: lastColumn + 1 } : sheetAddress(declared);
+        if (coordinate.col > MAX_COLUMN) xlsxCorrupt('Worksheet cell coordinate is invalid.');
+        const address = `${columnName(coordinate.col)}${coordinate.row}`;
+        if (declared !== undefined && declared !== address) {
+          xlsxCorrupt('Worksheet cell coordinates must be canonical A1 addresses.');
+        }
+        if (coordinate.row !== row || seenColumns[coordinate.col] === row) {
+          xlsxCorrupt('Worksheet cell records are duplicated or outside their row.');
+        }
+        seenColumns[coordinate.col] = row;
+        lastColumn = coordinate.col;
+        stored = includePoint(stored, row, coordinate.col);
+        const inSelection = !selected || contains(selected, row, coordinate.col);
+        if (inSelection) budget.add('selectedCells');
+        current = { ...coordinate, address, record: { tag }, selected: inSelection, nodes: 1 };
+        return;
+      }
+      budget.add('objects');
+      if (depth === 3 && together(parent, 'autoFilter') && autoFilter) autoFilter.savedCriteriaPresent = true;
+      if (tag.uri !== namespace || inData) return;
+      const type = tag.local;
+      if (depth === 2 && type === 'sheetData') {
+        if (dataSeen) xlsxCorrupt('Worksheet contains duplicate cell-data sections.');
+        dataSeen = inData = true;
+      } else if (depth === 2 && type === 'autoFilter') {
+        autoFilter = { range: attr(tag, 'ref') ?? null, savedCriteriaPresent: false, applied: 'not-reexecuted' };
+      } else if (depth === 3 && type === 'col' && together(parent, 'cols')) {
+        const first = xmlInteger(attr(tag, 'min') ?? '0'), last = xmlInteger(attr(tag, 'max') ?? '0');
+        if (!(first >= 1 && first <= last && last <= MAX_COLUMN)) {
+          xlsxCorrupt('Column metadata exceeds worksheet bounds.');
+        }
+        if (['1', 'true'].includes(attr(tag, 'hidden') ?? '')) {
+          columnDeltas[first] = columnDeltas[first]! + 1;
+          columnDeltas[last + 1] = columnDeltas[last + 1]! - 1;
+          const span = { first, last };
+          hiddenColumns.push(span);
+          charge(span);
+        }
+      } else if (depth === 3 && type === 'mergeCell' && together(parent, 'mergeCells')) {
+        const area = sheetRange(attr(tag, 'ref'));
+        if (!selected || intersects(selected, area)) {
+          const anchor = `${columnName(area.firstCol)}${area.firstRow}`;
+          const record = { anchor, range: rangeName(area), anchorOutsideSelection: Boolean(selected && !contains(selected, area.firstRow, area.firstCol)) };
+          merged.push({ area, record });
+          charge(record);
+        }
+      } else if (depth === 3 && type === 'hyperlink' && together(parent, 'hyperlinks')) {
+        const area = sheetRange(attr(tag, 'ref'));
+        const hyperlink = savedHyperlink(tag, input.relationships);
+        links.push({ area, record: hyperlink });
+        charge({ range: rangeName(area), ...hyperlink });
+      } else if (OBJECT_TYPES.has(type)) {
+        const object = { type, relationship: relationshipId(tag) ?? null, coverage: 'not-interpreted' };
+        objects.push(object);
+        charge(object);
+      }
+    },
+    text(value) {
+      if (current?.rich) current.rich.text(value);
+      else if (current?.text && stack.length === 5 && value) current.text.chunks.push(value);
+    },
+    close(tag) {
+      const depth = stack.length;
+      if (current?.rich) {
+        if (depth === 5) {
+          current.record.inline = current.rich.finish().value;
+          current.rich = undefined;
+        } else current.rich.close(tag);
+      } else if (current?.text && depth === 5) {
+        const { element, chunks } = current.text;
+        if (chunks.length) {
+          const field = element === 'f' ? current.record.formula! : current.record.cache!;
+          field.text = chunks.join('');
+        }
+        current.text = undefined;
+      } else if (current && depth === 4) {
+        storeCell(current);
+        current = undefined;
+      } else if (inData && depth === 2) inData = false;
+      stack.pop();
+    },
+  }, input.signal);
+
+  for (const { area } of merged) content = includePoint(content, area.firstRow, area.firstCol);
+  const trimmedCount = cells.length;
+  const retained = selected ? cells : cells.filter(({ row, col }) => content && row <= content.lastRow && col <= content.lastCol);
+  const trimmed = trimmedCount - retained.length;
+  retained.sort((a, b) => a.row - b.row || a.col - b.col);
+  const mergeAt = sweep(merged.slice(), 'Merge'), linkAt = sweep(links.slice(), 'Hyperlink');
+  let columnDepth = 0;
+  const hiddenColumn = columnDeltas.map(delta => (columnDepth += delta) > 0 ? 1 : 0);
+  const expanded = new Set<string>();
+  for (const entry of retained) {
+    budget.check();
+    const { row, col, cell } = entry;
+    cell.hiddenColumn = hiddenColumn[col] === 1;
+    const link = linkAt(row, col), merge = mergeAt(row, col);
+    if (link) cell.hyperlink = { ...link };
+    if (merge) {
+      cell.mergeAnchor = merge.anchor;
+      if (cell.address !== merge.anchor && (cell.value !== undefined || cell.kind === 'formula')) {
+        cell.mergeWarning = 'Stored follower content retained; not an independent logical merged value';
+      }
+    }
+    expandFormula(entry, anchors, expanded, budget);
+    charge(cell);
+  }
+  for (const record of formulaRanges) {
+    if (record.type === 'shared') {
+      record.expansion = expanded.has(record.anchor) ? 'selected-followers-expanded' : 'no-selected-follower-expanded';
+      budget.add('artifactBytes', record.expansion.length - 'not-performed'.length);
+    }
+  }
+  const metadata: WorksheetEvidence = { coverage: 'stored-cell-records', selectedRange: selection,
+    contentRange: content ? rangeName(content) : undefined, autoFilter };
+  if (trimmed && stored) {
+    metadata.storedRange = rangeName(stored);
+    metadata.trimmedStyleOnlyBlankCells = trimmed;
+    metadata.extentCoverage = 'style-only-blank-records-outside-content-range-excluded';
+  }
+  charge(metadata);
+  return Object.assign(metadata, { cells: retained.map(entry => entry.cell), merges: merged.map(entry => entry.record),
+    hiddenRows, hiddenColumns, objects, formulaRanges, hyperlinks: links.map(({ area, record }) => ({ range: rangeName(area), ...record })) });
+}

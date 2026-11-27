@@ -1,0 +1,485 @@
+import { createHash } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { integer, WordContext } from './word-context.js';
+import { WordDrawings } from './word-drawings.js';
+import { WordGraphBuilder } from './word-graph-builder.js';
+import type { Attributes, BuildIssue, BuildRepresentation, Locator, StoryState, WalkContext } from './word-graph-builder.js';
+import { planWordImage } from './word-images.js';
+import type { WordImageLimits, WordImagePlan } from './word-images.js';
+import { WordMathJobs } from './word-math-jobs.js';
+import type { MathConverter } from './word-math-jobs.js';
+import { restoreOriginalFields } from './word-original-fields.js';
+import type { OriginalDocument } from './word-original-fields.js';
+import { isWord, WordPackage, wordFailures } from './word-package.js';
+import type { WordPackageLimits } from './word-package.js';
+import { readPlainWordParagraph } from './word-plain-paragraph.js';
+import { materializeSymbol, materializeText } from './word-symbols.js';
+import type { Materialized } from './word-symbols.js';
+import type { WordGraph, WordIssue, WordObject, WordRepresentation, WordStory } from './word-types.js';
+import { attr, lastDescendant } from './word-xml.js';
+import type { XmlNode, XmlVisit } from './word-xml.js';
+import { DocumentError } from './errors.js';
+
+export type WordBuildLimits = WordPackageLimits & WordImageLimits & { maxWordObjects: number };
+
+export interface WordBuildOptions {
+  origin: 'original' | 'normalized';
+  limits: WordBuildLimits;
+  metafileRenderer: boolean;
+  workDirectory: string;
+  convertMath: MathConverter;
+  original?: OriginalDocument;
+}
+
+class StoryStream {
+  story?: StoryState;
+  private root?: XmlNode;
+  private ctx?: WalkContext;
+  private last?: XmlNode;
+
+  constructor(private readonly builder: WordGraphBuilder,
+    private readonly plain?: (node: XmlNode, story: StoryState) => boolean) {}
+
+  begin(node: XmlNode, kind: string, route?: string, attributes?: Attributes): XmlVisit {
+    const { story, created } = this.builder.beginStory(node, kind, route, attributes);
+    if (!created || !story.walked) return 'skip';
+    this.story = story;
+    this.root = node;
+    this.ctx = this.builder.storyContext(story);
+    this.last = undefined;
+    return 'stream';
+  }
+
+  owns(node: XmlNode): boolean {
+    return this.root !== undefined && node.parent === this.root;
+  }
+
+  block(node: XmlNode): void {
+    if (!this.plain?.(node, this.story!)) this.builder.walk(node, this.story!, null, this.ctx!);
+    this.last = node;
+  }
+
+  end(node: XmlNode): void {
+    if (node !== this.root) return;
+    this.builder.endStory(this.story!, this.builder.locator(this.last ? lastDescendant(this.last) : node));
+    this.story = this.root = this.ctx = this.last = undefined;
+  }
+}
+
+function sameRecord(left: Attributes, right: Attributes): boolean {
+  return left === right || JSON.stringify(left) === JSON.stringify(right);
+}
+
+async function contextPart(pkg: WordPackage, builder: WordGraphBuilder, name: string, read: boolean): Promise<XmlNode | undefined> {
+  const relations = pkg.related(pkg.main, name);
+  if (relations.length > 1) {
+    builder.issue(null, 'CONTEXT_RELATIONSHIP_AMBIGUOUS', `Multiple ${name} relationship definitions; context is unresolved.`, { scope: 'package' });
+    return undefined;
+  }
+  const relation = relations[0];
+  if (!relation || relation.external) return undefined;
+  builder.usedParts.add(relation.part!);
+  return read && pkg.isXml(relation.part!) ? pkg.tree(relation.part!) : undefined;
+}
+
+async function readBody(pkg: WordPackage, builder: WordGraphBuilder, stream: StoryStream,
+  afterChunk?: () => Promise<void> | undefined): Promise<void> {
+  if (!pkg.isXml(pkg.main)) wordFailures.mismatch('OPC main part is not a supported Word document.');
+  builder.enterPart(pkg.main);
+  let root: XmlNode | undefined, hasBody = false, rootIsStory = false;
+  const strays: Locator[] = [];
+  await pkg.stream(pkg.main, {
+    open(node) {
+      if (!node.parent) {
+        if (!isWord(node, 'document')) wordFailures.mismatch('OPC main part is not a supported Word document.');
+        root = node;
+        rootIsStory = builder.unsupportedMustUnderstand(node);
+        return 'stream';
+      }
+      if (node.parent !== root) return 'keep';
+      const body = !hasBody && isWord(node, 'body');
+      if (body) hasBody = true;
+      if (rootIsStory) return 'skip';
+      if (body) return stream.begin(node, 'body', 'body');
+      strays.push(builder.locator(node));
+      return 'skip';
+    },
+    element(node) { stream.block(node); },
+    close(node) {
+      if (node !== root) return stream.end(node);
+      if (!hasBody) wordFailures.corrupt('Word main document has no body.');
+      if (rootIsStory) builder.beginStory(node, 'body', 'body');
+    },
+  }, afterChunk);
+  if (!hasBody) wordFailures.corrupt('Word main document has no body.');
+  for (const locator of strays) {
+    builder.issue(null, 'DOCUMENT_ROOT_CONTENT_UNSUPPORTED', 'Non-body document root content is retained as unprocessed source evidence.',
+      { scope: 'package' }).source = locator;
+  }
+}
+
+async function readHeadersAndFooters(pkg: WordPackage, builder: WordGraphBuilder, stream: StoryStream,
+  afterChunk?: () => Promise<void> | undefined): Promise<void> {
+  const usages = new Map<string, Attributes[]>();
+  const effective = { header: new Map<unknown, Attributes>(), footer: new Map<unknown, Attributes>() };
+  for (const section of (builder.stories[0]?.attributes.sections as Attributes[] | undefined) ?? []) {
+    const references = section.references as Attributes[];
+    for (const reference of references) {
+      if (reference.kind === 'header' || reference.kind === 'footer') effective[reference.kind].set(reference.type, reference);
+    }
+    for (const kind of ['header', 'footer'] as const) {
+      for (const [type, reference] of effective[kind]) {
+        if (typeof reference.target !== 'string') continue;
+        const key = `${kind}\u0000${reference.target}`;
+        let list = usages.get(key);
+        if (!list) usages.set(key, list = []);
+        list.push({ section: section.index, type, inherited: !references.some(item => sameRecord(item, reference)) });
+      }
+    }
+  }
+  for (const kind of ['header', 'footer'] as const) {
+    for (const relation of pkg.related(pkg.main, kind)) {
+      if (relation.external) {
+        builder.issue(null, 'STORY_EXTERNAL', 'External story definition is not fetched.', { scope: 'package' });
+        continue;
+      }
+      const part = relation.part!;
+      const unsupported = () => builder.issue(null, 'STORY_XML_UNSUPPORTED', 'Related story has no supported Word root.', { scope: 'package' });
+      if (!pkg.isXml(part)) {
+        unsupported();
+        continue;
+      }
+      builder.enterPart(part);
+      await pkg.stream(part, {
+        open(node) {
+          if (node.parent) return 'keep';
+          if (isWord(node, kind === 'header' ? 'hdr' : 'ftr')) {
+            return stream.begin(node, kind, undefined, { relationshipId: relation.id, usages: usages.get(`${kind}\u0000${part}`) ?? [] });
+          }
+          unsupported();
+          return 'skip';
+        },
+        element(node) { stream.block(node); },
+        close(node) { stream.end(node); },
+      }, afterChunk);
+    }
+  }
+}
+
+const NOTE_KINDS = ['footnote', 'endnote', 'comment'] as const;
+type NoteKind = (typeof NOTE_KINDS)[number];
+
+function noteDefinition(node: XmlNode, kind: NoteKind) {
+  const id = attr(node, 'id'), type = attr(node, 'type');
+  const separator = kind !== 'comment'
+    && (type === 'separator' || type === 'continuationSeparator' || type === 'continuationNotice' || integer(id) < 0);
+  return { id, type, separator };
+}
+
+async function readNotes(pkg: WordPackage, builder: WordGraphBuilder,
+  prepared?: ReadonlyMap<string, XmlNode>): Promise<void> {
+  for (const kind of NOTE_KINDS) {
+    for (const relation of pkg.related(pkg.main, `${kind}s`)) {
+      if (relation.external) {
+        builder.issue(null, 'STORY_EXTERNAL', 'External note/comment part is not fetched.', { scope: 'package' });
+        continue;
+      }
+      const part = relation.part!;
+      if (!pkg.isXml(part)) continue;
+      builder.usedParts.add(part);
+      builder.enterPart(part);
+      const element = (node: XmlNode) => {
+        if (!isWord(node, kind)) {
+          builder.issue(null, 'STORY_CONTAINER_UNSUPPORTED', 'Unknown note/comment container child is retained by the part inventory.', { scope: 'package' });
+          return;
+        }
+        const { id, type, separator } = noteDefinition(node, kind);
+        builder.story(node, kind, id === undefined ? undefined : `${kind}s/${id}`, { noteId: id ?? null, noteType: type ?? null,
+          author: attr(node, 'author') ?? null, date: attr(node, 'date') ?? null, excludedFromDefault: separator });
+      };
+      const saved = prepared?.get(part);
+      if (saved) for (const child of saved.children) element(child);
+      else await pkg.stream(part, { open: node => node.parent ? 'keep' : 'stream', element });
+    }
+  }
+}
+
+function noteKey(kind: unknown, id: unknown): string {
+  return `${String(kind)}\u0000${id === null || id === undefined ? '' : `=${String(id)}`}`;
+}
+
+function resolveNotes(builder: WordGraphBuilder): void {
+  const stories = new Map<string, string>();
+  for (const story of builder.stories) {
+    const name = noteKey(story.kind, story.attributes.noteId);
+    if (!stories.has(name)) stories.set(name, story.id);
+  }
+  for (const note of builder.notes) {
+    const target = stories.get(noteKey(note.attributes.noteKind, note.attributes.noteId));
+    if (target !== undefined) note.attributes.storyRef = target;
+    else builder.issue(note, 'NOTE_REFERENCE_UNRESOLVED', 'Note/comment anchor has no matching story definition.');
+  }
+}
+
+function classifyParts(pkg: WordPackage, builder: WordGraphBuilder): void {
+  for (const part of pkg.parts) {
+    const name = part.name.toLowerCase(), type = (part.contentType ?? '').toLowerCase();
+    if (builder.usedParts.has(part.name)) part.disposition = part.storyIds.length ? 'story' : 'context-or-asset';
+    else if ((part.contentType ?? '').startsWith('image/')) part.disposition = part.referencedBy.length ? 'media-evidence' : 'unreferenced-media';
+    else if (['core-properties', 'extended-properties', 'custom-properties', 'fonttable', 'theme'].some(token => type.includes(token))) {
+      part.disposition = 'metadata-evidence';
+    } else if (type.includes('oleobject') || name.includes('/embeddings/')) part.disposition = 'embedded-evidence';
+    else {
+      builder.issue(null, 'PACKAGE_PART_UNEXPLAINED', `Package part ${part.name} is inventoried but not semantically interpreted.`, { scope: 'package' }).part = part.name;
+    }
+    const relations = pkg.relationships.get(part.name);
+    part.activeOrExternal = name.includes('activex') || type.includes('oleobject')
+      || (relations !== undefined && [...relations.values()].some(relation => relation.external));
+  }
+}
+
+async function planImages(pkg: WordPackage, builder: WordGraphBuilder, drawings: WordDrawings, options: WordBuildOptions,
+  plans = new Map<string, WordImagePlan>()): Promise<void> {
+  for (const job of drawings.imageJobs) {
+    let plan = plans.get(job.part);
+    if (!plan) {
+      try { plan = await planWordImage(pkg.bytesSync(job.part), options.limits, options.metafileRenderer); }
+      catch (error) {
+        if (!(error instanceof DocumentError) || error.code === 'FS_ABORTED') throw error;
+        plan = { status: 'unavailable', details: { backend: 'word-image-reader', sourceFormat: null, failureStage: 'read',
+          failureReason: 'package-part-unreadable', message: error.message } };
+      }
+      plans.set(job.part, plan);
+    }
+    const attributes = job.object.attributes;
+    if (plan.status === 'ready') {
+      const artifact = { mediaType: 'image/png', width: plan.width, height: plan.height,
+        source: { part: job.part, backend: plan.backend }, ...plan.provenance };
+      attributes[job.key] = artifact;
+      job.representation.artifact = artifact;
+      Object.assign(job.representation.provenance, plan.provenance);
+      if (plan.provenance.isVector) job.representation.origin = 'deterministic-transform';
+      if (job.key === 'image' && !attributes.excludedFromDefault) attributes.disposition = 'represented';
+      builder.dropped.add(job.issue);
+      continue;
+    }
+    delete attributes[job.key];
+    builder.dropped.add(job.representation);
+    if (plan.status === 'too-large') {
+      attributes.disposition = attributes.excludedFromDefault ? 'excluded' : 'unresolved';
+      Object.assign(job.issue, { code: 'IMAGE_BUDGET_EXCEEDED', message: plan.message });
+    } else job.issue.details = { target: job.part, sourceMediaType: pkg.partMap.get(job.part)?.contentType ?? null, ...plan.details };
+  }
+}
+
+interface OriginalFacts { legacy: Attributes; bindings?: Attributes }
+
+function finishGraph(pkg: WordPackage, builder: WordGraphBuilder, extra: Materialized, sourceSha256: string,
+  original?: OriginalFacts, includeInventory = true): WordGraph {
+  const { dropped } = builder;
+  const issues = builder.issues.filter(issue => !dropped.has(issue));
+  for (const [index, issue] of issues.entries()) issue.id = `issue-${index + 1}`;
+  const representations = builder.representations.filter(representation => !dropped.has(representation));
+  for (const [index, representation] of representations.entries()) representation.id = `rep-${index + 1}`;
+  for (const issue of extra.issues) issues.push(issue);
+  for (const representation of extra.representations) representations.push(representation);
+  const issueIds = (list: readonly BuildIssue[]) => {
+    const ids: string[] = [];
+    for (const issue of list) if (!dropped.has(issue)) ids.push(issue.id);
+    return ids;
+  };
+  for (const representation of representations) {
+    if (representation.issueIds) (representation as { issueIds: unknown }).issueIds = issueIds(representation.issueIds);
+  }
+  const dispositions: Record<string, number> = {};
+  let responsibility = 0;
+  for (const object of builder.objects) {
+    const ids: string[] = [];
+    for (const representation of object.representationIds as BuildRepresentation[]) {
+      if (!dropped.has(representation)) ids.push(representation.id);
+    }
+    const built = object as unknown as WordObject;
+    built.issueIds = issueIds(object.issueIds);
+    built.representationIds = ids;
+    if (object.childIds.length === 0) built.childIds = [];
+    if ('disposition' in object.attributes) {
+      const disposition = String(object.attributes.disposition);
+      dispositions[disposition] = (dispositions[disposition] ?? 0) + 1;
+      responsibility++;
+    }
+  }
+  const inventory: Attributes | undefined = includeInventory ? {
+    parts: pkg.parts, relationships: [...pkg.relationships.values()].flatMap(table => [...table.values()]),
+    branches: builder.branches, complete: true,
+    ...(builder.metadata.length && { metadata: builder.metadata }),
+  } : undefined;
+  return {
+    schemaVersion: 'word-graph-v1',
+    source: { format: 'docx', origin: builder.origin, sha256: sourceSha256, mainPart: pkg.main,
+      ...(original && { originalFormat: 'doc', originalSha256: original.legacy.originalSha256 }) },
+    stories: builder.stories as unknown as WordStory[],
+    objects: builder.objects as unknown as WordObject[],
+    representations: representations as unknown as WordRepresentation[],
+    issues: issues as unknown as WordIssue[],
+    ...(inventory && { inventory }),
+    coverage: { status: 'accounted-with-limitations', responsibilityCount: responsibility, dispositions,
+      unexplainedPartCount: includeInventory ? pkg.parts.filter(part => part.disposition === 'unexplained').length : 0,
+      sourceCoverage: 'accounted', semanticFidelity: 'not-proven' },
+    ...(original && { legacy: original.legacy }),
+    ...(original?.bindings && { originalFieldBindings: original.bindings }),
+  };
+}
+
+async function readContext(pkg: WordPackage, builder: WordGraphBuilder): Promise<void> {
+  builder.usedParts.add('[Content_Types].xml');
+  for (const part of pkg.parts) if (part.name.endsWith('.rels')) builder.usedParts.add(part.name);
+  const styles = await contextPart(pkg, builder, 'styles', true);
+  const numbering = await contextPart(pkg, builder, 'numbering', true);
+  await contextPart(pkg, builder, 'settings', false);
+  builder.context = new WordContext(styles, numbering);
+}
+
+function materializeCharacters(builder: WordGraphBuilder, extra: Materialized): void {
+  for (const object of builder.objects) {
+    if (object.attributes.excludedFromDefault) continue;
+    if (object.kind === 'text') materializeText(extra, object);
+    else if (object.kind === 'symbol') materializeSymbol(extra, object);
+  }
+}
+
+const BODY_BATCH_OBJECTS = 8192;
+const BODY_BATCH_LIMIT = 4 * BODY_BATCH_OBJECTS;
+const BODY_BATCH_FALLBACK = Symbol('Word reading needs the persistent graph');
+const BODY_NOTE_BYTES = 128 * 1024;
+
+async function prepareBatchNotes(pkg: WordPackage) {
+  const parts = new Map<string, XmlNode>(), targets = new Set<string>();
+  let bytes = 0;
+  for (const kind of NOTE_KINDS) {
+    for (const relation of pkg.related(pkg.main, `${kind}s`)) {
+      const part = relation.part;
+      if (!part || !pkg.isXml(part)) continue;
+      let root = parts.get(part);
+      if (!root) {
+        bytes += pkg.partMap.get(part)!.bytes;
+        if (bytes > BODY_NOTE_BYTES) return undefined;
+        root = await pkg.tree(part);
+        parts.set(part, root);
+      }
+      for (const node of root.children) {
+        if (!isWord(node, kind)) continue;
+        const { id, separator } = noteDefinition(node, kind);
+        if (!separator && (node.children.length || node.text.trim())) return undefined;
+        targets.add(noteKey(kind, id));
+      }
+    }
+  }
+  return { parts, targets };
+}
+
+export interface PlainWordBodyBatch {
+  lines: ReadonlyMap<number, readonly string[]>;
+  paragraphs: number;
+  texts: number;
+  hasText: boolean;
+}
+
+export async function readWordBodyBatches(pkg: WordPackage, options: Omit<WordBuildOptions, 'origin' | 'original'> & { origin: 'original' },
+  sourceSha256: string, lineWidth: number,
+  project: (graph: WordGraph, plain: PlainWordBodyBatch) => void): Promise<number | undefined> {
+  const drawings = new WordDrawings(), plans = new Map<string, WordImagePlan>();
+  const builder = new WordGraphBuilder(pkg, options.origin, options.limits.maxWordObjects, drawings, false);
+  const plain = new Map<number, string[]>();
+  let paragraphs = 0, texts = 0, hasText = false;
+  const stream = new StoryStream(builder, (node, story) => {
+    if (story.value.kind !== 'body' || story.fields.length) return false;
+    const read = readPlainWordParagraph(node, builder, lineWidth);
+    if (!read) return false;
+    builder.recordPlainParagraph(story, read.texts);
+    paragraphs++;
+    texts += read.texts;
+    hasText ||= read.hasText;
+    if (read.line) {
+      const boundary = story.value.rootIds.length;
+      const lines = plain.get(boundary);
+      if (lines) lines.push(read.line);
+      else plain.set(boundary, [read.line]);
+    }
+    return true;
+  });
+  await readContext(pkg, builder);
+  const preparedNotes = await prepareBatchNotes(pkg);
+  if (!preparedNotes) return undefined;
+  const { parts: noteParts, targets: noteTargets } = preparedNotes;
+  async function flush() {
+    if (builder.notes.some(note => noteTargets.has(noteKey(note.attributes.noteKind, note.attributes.noteId)))) {
+      throw BODY_BATCH_FALLBACK;
+    }
+    resolveNotes(builder);
+    await planImages(pkg, builder, drawings, options, plans);
+    const extra: Materialized = { issues: [], representations: [] };
+    materializeCharacters(builder, extra);
+    const math = new WordMathJobs(builder, drawings.embeddedJobs, pkg, sourceSha256);
+    if (!math.empty) {
+      const directory = await mkdtemp(join(options.workDirectory, 'body-'));
+      try { await math.apply(await options.convertMath(await math.write(directory)), extra); }
+      finally { await rm(directory, { recursive: true, force: true }); }
+    }
+    project(finishGraph(pkg, builder, extra, sourceSha256, undefined, false), { lines: plain, paragraphs, texts, hasText });
+    builder.drainReadingBatch(stream.story);
+    drawings.imageJobs.length = drawings.embeddedJobs.length = 0;
+    plain.clear();
+    paragraphs = texts = 0;
+    hasText = false;
+  }
+  function afterChunk() {
+    if (builder.objects.length > BODY_BATCH_LIMIT) throw BODY_BATCH_FALLBACK;
+    if (!stream.story?.fields.length && builder.objects.length + paragraphs + texts >= BODY_BATCH_OBJECTS) return flush();
+    return undefined;
+  }
+  try {
+    await readBody(pkg, builder, stream, afterChunk);
+    await flush();
+    await readHeadersAndFooters(pkg, builder, stream, afterChunk);
+    await readNotes(pkg, builder, noteParts);
+    classifyParts(pkg, builder);
+    await flush();
+    return pkg.parts.filter(part => part.disposition === 'unexplained').length;
+  } catch (error) {
+    if (error !== BODY_BATCH_FALLBACK) throw error;
+    return undefined;
+  }
+}
+
+export async function buildWordGraph(bytes: Buffer, options: WordBuildOptions, signal?: AbortSignal): Promise<WordGraph> {
+  const pkg = await WordPackage.open(bytes, options.limits, signal);
+  const sourceSha256 = createHash('sha256').update(bytes).digest('hex');
+  const drawings = new WordDrawings();
+  const builder = new WordGraphBuilder(pkg, options.origin, options.limits.maxWordObjects, drawings);
+  await readContext(pkg, builder);
+  const stream = new StoryStream(builder);
+  await readBody(pkg, builder, stream);
+  await readHeadersAndFooters(pkg, builder, stream);
+  await readNotes(pkg, builder);
+  resolveNotes(builder);
+  classifyParts(pkg, builder);
+  await planImages(pkg, builder, drawings, options);
+  const extra: Materialized = { issues: [], representations: [] };
+  let original: OriginalFacts | undefined;
+  if (options.original) {
+    original = { legacy: options.original.legacy };
+    if (options.original.preparation) {
+      const { report, bound } = await restoreOriginalFields(pkg, builder, options.original, sourceSha256, options.limits, options.metafileRenderer, extra);
+      original.bindings = report;
+      for (let at = builder.equationJobs.length - 1; at >= 0; at--) if (bound.has(builder.equationJobs[at]!.object)) builder.equationJobs.splice(at, 1);
+    }
+  }
+  materializeCharacters(builder, extra);
+  const math = new WordMathJobs(builder, drawings.embeddedJobs, pkg, sourceSha256);
+  if (!math.empty) {
+    const request = await math.write(options.workDirectory);
+    await math.apply(await options.convertMath(request), extra);
+  }
+  return finishGraph(pkg, builder, extra, sourceSha256, original);
+}

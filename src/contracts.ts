@@ -1,0 +1,141 @@
+import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools';
+import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
+import type { DocioNavigationValue, DocioTextValue } from './read-window-types.js';
+import type { ImageReadResult } from './resource-types.js';
+import { createRequire } from 'node:module';
+import { packagePath } from './package-root.js';
+import { parseResourceUri } from './resource-uri.js';
+
+const require = createRequire(packagePath('dist', 'index.js'));
+export const readV5Schema: typeof import('./contracts/read-v5.schema.json') =
+  require('./contracts/read-v5.schema.json');
+export const readArgumentsV5Schema: typeof import('./contracts/read-arguments-v5.schema.json') =
+  require('./contracts/read-arguments-v5.schema.json');
+export const exportV5Schema: typeof import('./contracts/export-v5.schema.json') =
+  require('./contracts/export-v5.schema.json');
+export const exportArgumentsV5Schema: typeof import('./contracts/export-arguments-v5.schema.json') =
+  require('./contracts/export-arguments-v5.schema.json');
+export const errorV5Schema: typeof import('./contracts/error-v5.schema.json') =
+  require('./contracts/error-v5.schema.json');
+export const gridV5Schema: typeof import('./contracts/grid-v5.schema.json') =
+  require('./contracts/grid-v5.schema.json');
+type PublicRead = DocioTextValue | DocioNavigationValue | ImageReadResult;
+
+function requireValue(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new TypeError(message);
+}
+
+function positive(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 1;
+}
+
+function count(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function assertSparseNavigation(value: DocioNavigationValue): void {
+  const { from, to } = value.scanned;
+  requireValue(positive(from) && from <= value.totalLines + 1 && Number.isSafeInteger(to)
+    && to >= from - 1 && to <= value.totalLines, 'Invalid navigation scan bounds.');
+  if (value.kind === 'docio-search') {
+    const pattern = value.pattern;
+    requireValue(pattern === pattern.trim() && pattern.length > 0 && [...pattern].length <= 200,
+      'Invalid document search pattern.');
+  }
+  let previous = from - 1;
+  for (const line of value.lines) {
+    requireValue(positive(line.number) && line.number > previous && line.number <= to
+      && (!line.unit || positive(line.unit.index)), 'Invalid sparse navigation lines.');
+    previous = line.number;
+  }
+  if (to === value.totalLines) {
+    requireValue(value.more === null, 'Invalid end of document navigation.');
+  } else {
+    requireValue(value.more?.offset === to + 1 && value.lines.length > 0 && previous === to,
+      'Invalid document navigation continuation.');
+  }
+}
+
+const READ_BRANCHES = new Map<unknown, JsonSchemaNode>(
+  (readV5Schema.oneOf as unknown as (JsonSchemaNode & { properties: { kind: { const: string } } })[])
+    .map(branch => [branch.properties.kind.const, branch]));
+
+function assertReadShape(input: unknown): PublicRead {
+  const branch = input !== null && typeof input === 'object' ? READ_BRANCHES.get((input as { kind?: unknown }).kind) : undefined;
+  requireValue(branch && !validateJsonSchemaValue(branch, input).length,
+    'Document service returned an invalid v5 read value.');
+  return input as PublicRead;
+}
+
+export function assertDocioRead(input: unknown): PublicRead {
+  return assertDocioInvariants(assertReadShape(input));
+}
+
+export function assertDocioInvariants(value: PublicRead): PublicRead {
+  const { mount, route } = parseResourceUri(value.resourceUri);
+  requireValue(value.source.mount === mount, 'Document source and resource mount do not match.');
+  for (const note of value.notes) {
+    requireValue((note.count === undefined || count(note.count))
+      && (!note.unit || (note.scope === 'unit' && positive(note.unit.index))), 'Invalid document note count or unit.');
+  }
+  if (value.kind === 'docio-image') {
+    requireValue(value.label.format === value.source.format && (value.label.index === undefined || positive(value.label.index))
+      && (value.label.total === undefined || (positive(value.label.total) && (value.label.index ?? 1) <= value.label.total)),
+    'Invalid document image label.');
+    requireValue(positive(value.image.bytes) && positive(value.image.width) && positive(value.image.height),
+      'Document image dimensions or byte length are invalid.');
+    return value;
+  }
+  requireValue(value.route === route && value.root === value.resourceUri.slice(0, value.resourceUri.indexOf('/', 8) + 1),
+    'Document root and route do not identify the reading.');
+  requireValue(/^c_[0-9a-f]{16}$/.test(value.cursor), 'Invalid document revision token.');
+  requireValue(Number.isSafeInteger(value.totalLines) && value.totalLines >= 0, 'Invalid document line total.');
+  requireValue([value.omitted.notes, value.omitted.related, value.omitted.diagnostics].every(count),
+    'Invalid omitted entry count.');
+  const { visualOnlyObjectCount, drawingsNotExtracted, pagesWithoutText, unitTotal, documentNotesAtStart } = value.facts;
+  requireValue([visualOnlyObjectCount, drawingsNotExtracted, pagesWithoutText, unitTotal, documentNotesAtStart]
+    .every(item => item === undefined || count(item)), 'Invalid reading fact count.');
+  if (value.part) {
+    requireValue(positive(value.part.index) && (value.part.total === undefined || (positive(value.part.total) && value.part.index <= value.part.total)),
+      'Invalid document selection.');
+  }
+  if (value.kind !== 'docio-text') {
+    assertSparseNavigation(value);
+    return value;
+  }
+  requireValue(positive(value.offset) && value.offset <= value.totalLines + 1, 'Invalid document line bounds.');
+  const next = value.offset + value.lines.length;
+  requireValue(next <= value.totalLines + 1 && (value.lines.length > 0 || value.offset > value.totalLines),
+    'Document text window does not make progress.');
+  for (const [i, line] of value.lines.entries()) {
+    requireValue(line.number === value.offset + i, 'Document text lines must be contiguous.');
+  }
+  if (value.units) {
+    const units = value.units;
+    requireValue(Number.isSafeInteger(units.total) && units.total >= 0, 'Invalid reading unit count.');
+    let end = value.offset - 1;
+    for (const span of units.spans) {
+      requireValue(positive(span.unit) && span.unit <= units.total && span.startLine > end
+        && span.endLine >= span.startLine && span.endLine < next
+        && (!units.exact || span.startLine === end + 1), 'Invalid reading unit spans.');
+      end = span.endLine;
+    }
+    requireValue(!units.exact || end === next - 1, 'Exact reading units must cover the full window.');
+  }
+  const following = value.window.next;
+  if (next > value.totalLines) {
+    requireValue(value.window.stop === 'end' && following === null, 'Invalid end of reading.');
+  } else {
+    requireValue(value.window.stop !== 'end' && following && following.offset === next
+      && following.file_path === value.resourceUri && following.cursor === value.cursor,
+    'Invalid document continuation.');
+  }
+  let previous = 0;
+  for (const line of value.context?.lines ?? []) {
+    requireValue(positive(line.number) && line.number > previous && line.number < value.offset,
+      'Context lines must precede the current window.');
+    previous = line.number;
+  }
+  for (const reference of value.related) parseResourceUri(reference.uri);
+  return value;
+}

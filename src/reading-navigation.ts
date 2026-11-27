@@ -1,0 +1,32 @@
+import type { DocioNavigationValue, WindowCandidate } from './read-window-types.js';
+import type { ReadingLandmark, ResourceState, TextResource } from './resource-types.js';
+import type { LineBlock } from './grid-types.js';
+
+export type FrozenReadingSummary = Omit<WindowCandidate, 'offset' | 'lines' | 'context' | 'references'>;
+
+export interface FrozenReading extends FrozenReadingSummary {
+  lines: readonly string[];
+  headingStarts: ReadonlySet<number>;
+  outlineLandmarks?: readonly ReadingLandmark[];
+}
+
+export type ReadingProjection<Value extends FrozenReading | WindowCandidate> =
+  (state: ResourceState, route: string, resource: TextResource, cursor: string) => Value;
+
+export type NavigationLine = DocioNavigationValue['lines'][number];
+
+const HEADING_LABELS = new Set(['title', 'section_header']);
+export function isReadingHeading(block: LineBlock): boolean {
+  return !!block.heading || !!block.label && HEADING_LABELS.has(block.label);
+}
+
+export function headingStarts(resource: TextResource): ReadonlySet<number> {
+  const lines = new Set<number>();
+  for (const block of resource.blocks ?? []) {
+    if (isReadingHeading(block) && block.startLine >= 1
+      && block.startLine <= resource.lines.length) {
+      lines.add(block.startLine);
+    }
+  }
+  return lines;
+}

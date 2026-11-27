@@ -1,0 +1,167 @@
+import { DocumentError } from './errors.js';
+import type { CellValue, WorkbookCell } from './grid-types.js';
+
+const segmentation = new Intl.Segmenter('und', { granularity: 'grapheme' });
+const unsupported = /[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\uFEFF\uFFF9-\uFFFB\u{E0000}-\u{E007F}]/gu;
+const errorCode = /^#[A-Z0-9\/_]+[!?]?$/u;
+const numberLexeme = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u;
+const isoDate = /^(?:\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)?|\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/u;
+
+export function quoteCell(raw: string): string {
+  return JSON.stringify(raw).replace(unsupported, character =>
+    character.split('').map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
+}
+
+export interface AtomicTextRange { start: number; end: number }
+interface VariablePiece { raw: string; render(raw: string): string; atomic?: readonly AtomicTextRange[] }
+type TokenPiece = string | VariablePiece;
+interface TokenGroup { whole: readonly TokenPiece[]; elided: string }
+type TokenPart = TokenPiece | TokenGroup;
+const piece = (raw: string, render: (raw: string) => string, atomic?: readonly AtomicTextRange[]): VariablePiece =>
+  ({ raw, render, atomic });
+const group = (elided: string, ...whole: TokenPiece[]): TokenGroup => ({ whole, elided });
+const isGroup = (part: TokenPart): part is TokenGroup => typeof part === 'object' && 'whole' in part;
+const printable = (parts: readonly TokenPiece[]) =>
+  parts.map(part => typeof part === 'string' ? part : part.render(part.raw)).join('');
+const rawLength = (parts: readonly TokenPiece[]) =>
+  parts.reduce((total, part) => total + (typeof part === 'string' ? 0 : part.raw.length), 0);
+
+function cutOffsets(part: VariablePiece, max: number) {
+  const offsets: number[] = [];
+  let atomic = 0;
+  for (const { index, segment } of segmentation.segment(part.raw)) {
+    const end = index + segment.length;
+    if (end > max) break;
+    while (part.atomic?.[atomic] && part.atomic[atomic]!.end <= end) atomic++;
+    const range = part.atomic?.[atomic];
+    if (!range || range.start >= end) offsets.push(end);
+  }
+  return offsets;
+}
+
+function boundedToken(parts: readonly TokenPart[], max: number, path: string) {
+  const full = parts.map(part => printable(isGroup(part) ? part.whole : [part])).join('');
+  if (full.length <= max) return { text: full, cut: false, omitted: 0 };
+  const kept = new Map<VariablePiece, number>();
+  const whole = new Set<TokenGroup>();
+  const compose = () => {
+    let omitted = 0;
+    const body = parts.map(part => {
+      if (typeof part === 'string') return part;
+      if (isGroup(part)) {
+        if (whole.has(part)) return printable(part.whole);
+        omitted += rawLength(part.whole);
+        return part.elided;
+      }
+      const length = kept.get(part) ?? 0;
+      omitted += part.raw.length - length;
+      return length === part.raw.length ? part.render(part.raw) : `${part.render(part.raw.slice(0, length))}…`;
+    }).join('');
+    return { text: `${body}[+${omitted} chars ${path}]`, omitted };
+  };
+  const fits = () => compose().text.length <= max;
+  for (const part of parts) {
+    if (!isGroup(part)) continue;
+    whole.add(part);
+    if (!fits()) whole.delete(part);
+  }
+  for (const part of parts) {
+    if (typeof part === 'string' || isGroup(part)) continue;
+    const offsets = cutOffsets(part, max);
+    let low = 0, high = offsets.length;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      kept.set(part, offsets[middle - 1]!);
+      if (fits()) low = middle;
+      else high = middle - 1;
+    }
+    kept.set(part, low ? offsets[low - 1]! : 0);
+    if (kept.get(part)! < part.raw.length) break;
+  }
+  const { text, omitted } = compose();
+  if (text.length > max) {
+    throw new DocumentError('DOCUMENT_TOO_LARGE', 'A cell record and its full-value path exceed the cell budget.',
+      { stage: 'project-grid', reason: 'grid-budget-exceeded' });
+  }
+  return { text, cut: true, omitted };
+}
+
+const rawValue = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value) ?? '';
+
+function formatHasTime(format: unknown): boolean {
+  if (typeof format !== 'string') return true;
+  const tokens = format.replace(/"[^"]*"|\\.|_.|\*.|\[(?![hms]+\])[^\]]*\]/gi, '');
+  return /[hs]|am\/pm|a\/p/i.test(tokens);
+}
+
+function typedValue(cell: CellValue, numberFormat?: string): TokenPiece {
+  const value = rawValue(cell.value);
+  if (cell.kind === 'string') return piece(value, quoteCell);
+  if (cell.kind === 'number') {
+    return piece(cell.rawNumericText ?? value, raw => numberLexeme.test(raw) ? raw : `number(${quoteCell(raw)})`);
+  }
+  if (cell.kind === 'boolean') return cell.value === true ? 'TRUE' : 'FALSE';
+  if (cell.kind === 'error') return piece(value, raw => errorCode.test(raw) ? raw : `error(${quoteCell(raw)})`);
+  if (cell.kind === 'date') {
+    const normalized = cell.normalizedValue ?? (cell.rawNumericText === undefined ? value : undefined);
+    if (normalized === undefined) {
+      return piece(cell.rawNumericText ?? value, raw => `date(${numberLexeme.test(raw) ? raw : quoteCell(raw)})`);
+    }
+    const date = !formatHasTime(numberFormat) ? normalized.replace(/T00:00:00(?:\.0+)?$/u, '') : normalized;
+    return piece(date, raw => isoDate.test(raw) ? raw : `date(${quoteCell(raw)})`);
+  }
+  const kind = /^[a-z][a-z0-9_-]*$/u.test(cell.kind ?? '') ? cell.kind : 'unknown';
+  return piece(value, raw => `${kind}(${quoteCell(raw)})`);
+}
+
+function cachedValue(cell: CellValue | undefined, numberFormat: string | undefined, recalculated = false): TokenPiece {
+  switch (cell?.status) {
+    case 'missing': return recalculated ? '?' : '';
+    case 'empty-result': return '""';
+    case 'error': return typedValue({ ...cell, kind: 'error' }, numberFormat);
+    case 'present': return typedValue(cell, numberFormat);
+    default: return '?';
+  }
+}
+
+function formulaValue(raw: string) {
+  const expression = `=${raw.replace(/^=/u, '') || '?'}`;
+  const quoted = quoteCell(expression);
+  return `{${quoted === `"${expression}"` && !/[\s}]/u.test(expression) ? expression : quoted}}`;
+}
+
+export function hasStoredValue(cell: WorkbookCell | undefined): cell is WorkbookCell {
+  return !!cell && (cell.kind === 'formula' || cell.kind !== 'blank' && Object.hasOwn(cell, 'value')
+    || typeof (cell.hyperlink?.target ?? cell.hyperlink?.location) === 'string');
+}
+
+export function worksheetCellRecord(ref: string, cell: WorkbookCell, max: number, path: string) {
+  const parts: TokenPart[] = [`${ref}=`];
+  if (cell.kind === 'formula') {
+    const cached = cachedValue(cell.cached ?? { status: 'missing' }, cell.numberFormat);
+    const current = cell.recalculated ? cachedValue(cell.recalculated, cell.numberFormat, true) : cached;
+    const kind = cell.formulaKind === 'array' && /^[A-Z0-9:$]+$/u.test(cell.formulaRange ?? '')
+      ? `[array ${cell.formulaRange}]` : cell.formulaKind === 'data-table' ? '[data-table]' : '';
+    parts.push(current, group(`{=…}${kind}`, piece(cell.formula ?? '', formulaValue), kind));
+    if (cell.recalculated && printable([current]) !== printable([cached])) {
+      parts.push(group('[saved …]', '[saved ', cached || 'missing', ']'));
+    }
+  } else {
+    parts.push(cell.kind === 'blank' ? '""' : typedValue(cell, cell.numberFormat));
+  }
+  const target = cell.hyperlink?.target ?? cell.hyperlink?.location;
+  if (typeof target === 'string') parts.push(group('[link …]', '[link ', piece(target, quoteCell), ']'));
+  return boundedToken(parts, max, path);
+}
+
+export function tableCellRecord(ref: string, value: string, max: number, path: string, atomic?: readonly AtomicTextRange[]) {
+  return boundedToken([`${ref}=`, piece(value, quoteCell, atomic)], max, path);
+}
+
+export function worksheetPortableValue(cell: WorkbookCell | undefined): string {
+  if (!hasStoredValue(cell)) return '';
+  if (cell.kind === 'formula') return cell.formula === undefined
+    ? rawValue((cell.recalculated ?? cell.cached)?.value) : `=${cell.formula.replace(/^=/u, '')}`;
+  if (cell.kind === 'date' && cell.normalizedValue !== undefined) return cell.normalizedValue;
+  return cell.rawNumericText ?? rawValue(cell.value);
+}

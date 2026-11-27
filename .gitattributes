@@ -1,0 +1,4 @@
+* text=auto eol=lf
+test/fixtures/office/*.doc binary
+test/fixtures/office/*.ppt binary
+test/fixtures/office/*.xls binary

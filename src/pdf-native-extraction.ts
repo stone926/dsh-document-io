@@ -1,0 +1,165 @@
+import { createHash } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import { DocumentError } from './errors.js';
+import { PDF_NATIVE_ARTIFACTS as names, PdfNativeArtifacts } from './pdf-native-artifacts.js';
+import { hasInvalidUtf16, pdfPageDiagnostics } from './pdf-native-diagnostics.js';
+import type { PdfCharacterCounts, PdfDiagnosticAlert, PdfSemanticQuality } from './pdf-native-diagnostics.js';
+import { layoutNativePdfPage } from './pdf-native-layout.js';
+import { pdfProjectionPolicy } from './pdf-native-policy.js';
+import type { PdfNativeConfig } from './pdf-native-policy.js';
+import { projectNativePdfPage } from './pdf-native-projection.js';
+import type { PdfLineMapping } from './pdf-native-projection.js';
+import { decodePdfPua, pdfPuaPolicy } from './pdf-native-pua.js';
+import { exactPageCharacters, pdfSourceLines } from './pdf-native-source.js';
+import { openPdfiumDocument } from './pdfium-engine.js';
+import type { PdfiumDocument } from './pdfium-engine.js';
+import { readPdfiumSource } from './pdfium-engine-document.js';
+import { pdfiumRuntime, pdfTextStage } from './pdfium-engine-runtime.js';
+import { SYMBOL_MAPS_FILE } from './symbol-maps.js';
+
+export type { PdfNativeConfig } from './pdf-native-policy.js';
+
+const representation = 'pdf-document-text-v1';
+const pdfTextError = (code: string, message: string) => new DocumentError(`DOCUMENT_${code}`, message, { stage: 'pdf-text' });
+const outputBatchCharacters = 32 * 1024;
+const TEXT_SCHEMA = 'pdf-native-text-v1';
+const bufferSha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+async function implementationDigest() {
+  const directory = new URL('./', import.meta.url);
+  const modules = (await readdir(directory)).filter(name => /^(?:pdf-worker|pdf-native-.+|pdfium-engine(?:-.+)?|pdfium-(?:wasm|linux)-fonts|pdfium-system-font-files|symbol-maps)\.js$/.test(name)).sort();
+  const hash = createHash('sha256');
+  for (const name of modules) hash.update(`${name}\0`).update(await readFile(new URL(name, directory)));
+  hash.update('symbol_maps.json\0').update(await readFile(SYMBOL_MAPS_FILE));
+  return hash.digest('hex');
+}
+
+let implementation: Promise<string> | undefined;
+
+export async function nativePdfHealth(config: PdfNativeConfig = {}) {
+  const projectionPolicy = pdfProjectionPolicy(config);
+  const [runtime, code] = await Promise.all([pdfiumRuntime(), implementation ??= implementationDigest().catch(error => {
+    implementation = undefined;
+    throw error;
+  })]);
+  const textPolicy = { version: TEXT_SCHEMA, extractor: 'pdfium', method: 'FPDFText_GetText', sort: false,
+    missingRangeGlyphs: 'recover indexed Unicode or mark unknown', clip: 'page and graphics-state bounds, including rotated pages',
+    order: 'native-body-then-evidenced-marginal-lines', puaPolicy: pdfPuaPolicy(),
+    layout: 'body lines in native order; evidenced horizontal Chinese glyph order; evidenced marginal metadata separated' };
+  const versions = { node: process.versions.node, pdfium: runtime.identity };
+  const fingerprint = createHash('sha256').update(JSON.stringify({ versions, runtime: { platform: process.platform, machine: process.arch,
+    fontPolicy: runtime.fontPolicy },
+    code, textPolicy, projectionPolicy })).digest('hex');
+  return { versions, pdfTextFingerprint: fingerprint, parseFingerprint: fingerprint, serializerVersion: projectionPolicy.version,
+    textPolicy, projectionPolicy, backend: 'pdf-text', representation };
+}
+
+interface PageIndexEntry {
+  page: number; markerLine: number; startLine: number; endLine: number;
+  readingRange: { startLine: number; endLine: number }; marker: { text: string; origin: 'generated'; reason: 'page-marker' };
+  sourceTextArtifact: typeof names.raw; sourceTextPointer: string; mapping: 'physical-page-only';
+}
+
+async function appendReading(files: PdfNativeArtifacts, rows: Iterable<[string, PdfLineMapping]>, lineCount: number) {
+  let view = '', mappings = '';
+  for (const [line, mapping] of rows) {
+    view += `${line}\n`;
+    mappings += `${lineCount ? ',' : ''}${JSON.stringify({ line: ++lineCount, ...mapping })}`;
+    if (view.length + mappings.length >= outputBatchCharacters) {
+      await files.append(names.view, view);
+      await files.append(names.sourceMap, mappings);
+      view = mappings = '';
+    }
+  }
+  await files.append(names.view, view);
+  await files.append(names.sourceMap, mappings);
+  return lineCount;
+}
+
+export async function extractNativePdf(source: string, outputDir: string, config: PdfNativeConfig = {}, page?: number, expectedFingerprint?: string) {
+  let document: PdfiumDocument | undefined, files: PdfNativeArtifacts | undefined, failedPage: number | null = null, checkedPages = 0;
+  try {
+    const { maxInputBytes = 100 * 1024 ** 2, maxArtifactBytes = 256 * 1024 ** 2,
+      maxViewBytes = 128 * 1024 ** 2, maxDocumentPages = 2000 } = config;
+    const bytes = await readPdfiumSource(source, maxInputBytes, pdfTextStage);
+    const backend = await nativePdfHealth(config);
+    if (expectedFingerprint !== undefined && backend.pdfTextFingerprint !== expectedFingerprint) {
+      throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'Native PDF text backend changed before extraction.', { stage: 'pdf-text', retryable: true });
+    }
+    const sourceSha256 = bufferSha256(bytes);
+    document = await openPdfiumDocument(bytes);
+    const pageCount = document.pageCount;
+    if (!Number.isSafeInteger(pageCount) || pageCount < 1) throw pdfTextError('CORRUPT', 'PDF has no physical pages.');
+    if (page === undefined && pageCount > maxDocumentPages) {
+      throw pdfTextError('TOO_LARGE', 'Whole PDF exceeds the document page budget. Select a page or page image.');
+    }
+    if (page !== undefined && (!Number.isSafeInteger(page) || page < 1 || page > pageCount)) {
+      throw pdfTextError('PAGE_OUT_OF_RANGE', `Page must be from 1 to ${pageCount}.`);
+    }
+    const selection = page === undefined ? { kind: 'all' } : { kind: 'pages', pages: [page] };
+    files = await PdfNativeArtifacts.create(outputDir, maxArtifactBytes, maxViewBytes);
+    const rawPrefix = JSON.stringify({ schema: TEXT_SCHEMA, pageCount, selection }).slice(0, -1);
+    await files.append(names.raw, `${rawPrefix},"pages":[`);
+    await files.append(names.sourceMap, '{"schema":"pdf-source-map-v1","lines":[');
+    await files.append(names.diagnostics, '{"schema":"pdf-text-diagnostics-v1","pages":[');
+
+    const entries: PageIndexEntry[] = [];
+    const alerts: (PdfDiagnosticAlert & { page: number })[] = [];
+    let semanticQuality: PdfSemanticQuality = 'not-verified';
+    let counts: PdfCharacterCounts | undefined;
+    let totalLines = 0;
+    for (let number = page ?? 1; number <= (page ?? pageCount); number++) {
+      failedPage = number;
+      const native = await document.readPage(number);
+      if (typeof native.text !== 'string') throw pdfTextError('PARSE_FAILED', 'Native PDF text extraction returned invalid text.');
+      const characters = exactPageCharacters(native);
+      const pua = decodePdfPua(native.text, characters);
+      const { layout, audit } = layoutNativePdfPage(native, pdfSourceLines(native.text), characters);
+      const mappingErrors = native.characters.reduce((total, character) => total + Number(character.unicodeMapError && !hasInvalidUtf16(character.text)), 0);
+      const diagnostics = pdfPageDiagnostics(native.text, number, pua.audit, audit, mappingErrors);
+      if (!counts) counts = { ...diagnostics.counts };
+      else for (const key of Object.keys(counts) as (keyof PdfCharacterCounts)[]) counts[key] += diagnostics.counts[key];
+      if (diagnostics.semanticQuality === 'known-loss') semanticQuality = 'known-loss';
+      for (const alert of diagnostics.alerts) alerts.push({ page: number, ...alert });
+
+      const delimiter = checkedPages ? ',' : '';
+      await files.append(names.raw, `${delimiter}${JSON.stringify({ page: number, text: native.text, diagnostics })}`);
+      await files.append(names.diagnostics, `${delimiter}${JSON.stringify(diagnostics)}`);
+      const startLine = totalLines + 1;
+      totalLines = await appendReading(files, projectNativePdfPage(pua.text, number, backend.projectionPolicy, pua.audit, layout), totalLines);
+      entries.push({ page: number, markerLine: startLine, startLine, endLine: totalLines, readingRange: { startLine, endLine: totalLines },
+        marker: { text: `[page ${number}]`, origin: 'generated', reason: 'page-marker' }, sourceTextArtifact: names.raw,
+        sourceTextPointer: `/pages/${checkedPages}/text`, mapping: 'physical-page-only' });
+      checkedPages++;
+    }
+    document.close();
+    document = undefined;
+    await files.append(names.raw, ']}');
+    await files.append(names.sourceMap, `],"totalLines":${totalLines}}`);
+    const summary = JSON.stringify({ semanticQuality, counts, alerts }).slice(1);
+    await files.append(names.diagnostics, `],${summary}`);
+    await files.append(names.pageIndex, JSON.stringify({ schema: 'pdf-page-index-v1', pageCount, totalLines, selection, pages: entries }));
+
+    const metadata = { format: 'pdf', representation, sealed: true, processing: 'complete', sourceSha256,
+      parserFingerprint: backend.pdfTextFingerprint, pdfTextFingerprint: backend.pdfTextFingerprint, serializerVersion: backend.serializerVersion,
+      pageCount, page: page ?? null, selection, totalLines, warnings: [] as string[], locationKind: 'physical-page',
+      projectionPolicy: backend.projectionPolicy, textPolicy: backend.textPolicy,
+      coverage: { processedUnits: entries.length, totalUnits: entries.length, processing: 'complete', semanticQuality } };
+    await files.append(names.manifest, JSON.stringify({ schema: 'pdf-native-manifest-v1', ...metadata, artifacts: files.inventory() }));
+    await files.publish();
+    return { ...metadata, artifacts: names };
+  } catch (error) {
+    const original = error instanceof DocumentError ? error
+      : pdfTextError('PARSE_FAILED', 'Native PDF text extraction failed before publishing a complete reading.');
+    const failure = new DocumentError(original.code, original.message, { stage: original.stage, retryable: original.retryable,
+      ...original.details, failedPage, checkedPages });
+    failure.cause = error;
+    throw failure;
+  } finally {
+    try {
+      document?.close();
+    } finally {
+      await files?.dispose();
+    }
+  }
+}

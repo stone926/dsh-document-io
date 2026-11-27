@@ -1,0 +1,79 @@
+[
+  {
+    "file": "scripts/doctor.mjs",
+    "text": "#!/usr/bin/env node",
+    "before": "",
+    "after": "if (process.argv[2] !== 'doctor') process.argv.splice(2, 0, 'doctor');",
+    "reason": "Node executable interpreter directive."
+  },
+  {
+    "file": "src/cli.ts",
+    "text": "#!/usr/bin/env node",
+    "before": "",
+    "after": "import { readFile } from 'node:fs/promises';",
+    "reason": "Node executable interpreter directive."
+  },
+  {
+    "file": "src/ebook-mobi.ts",
+    "text": "/** HUFF/CDIC bit-table format also used by foliate-js and @lingo-reader/mobi-parser (MIT). */",
+    "before": "}",
+    "after": "function huffDecoder(bytes: Buffer, header: MobiHeader, lim: Limits, recordSize: number) {",
+    "reason": "Source attribution for third-party HUFF/CDIC decoding. See THIRD_PARTY_NOTICES.md."
+  },
+  {
+    "file": "test/types/domain-contracts.ts",
+    "text": "// @ts-expect-error Text windows cannot claim delivered image attachments.",
+    "before": "read.window.next?.offset;",
+    "after": "read.image;",
+    "reason": "TypeScript compiler directive that asserts the following contract violation fails to compile."
+  },
+  {
+    "file": "test/types/domain-contracts.ts",
+    "text": "// @ts-expect-error Image results cannot expose text continuation windows.",
+    "before": "read.image.attachmentRef;",
+    "after": "read.window;",
+    "reason": "TypeScript compiler directive that asserts the following contract violation fails to compile."
+  },
+  {
+    "file": "test/types/domain-contracts.ts",
+    "text": "// @ts-expect-error Image recipes cannot carry text resource lines.",
+    "before": "void recipe;",
+    "after": "const mixedResource: PublishedResource = { type: 'image', selection: 'image', lines: [] };",
+    "reason": "TypeScript compiler directive that asserts the following contract violation fails to compile."
+  },
+  {
+    "file": "test/types/domain-contracts.ts",
+    "text": "// @ts-expect-error Available references must carry an actionable resource URI.",
+    "before": "const mixedResource: PublishedResource = { type: 'image', selection: 'image', lines: [] };",
+    "after": "const unavailableUri: ResourceReference = { label: 'image', kind: 'image', status: 'available', uri: null, reason: null };",
+    "reason": "TypeScript compiler directive that asserts the following contract violation fails to compile."
+  },
+  {
+    "file": "test/types/domain-contracts.ts",
+    "text": "// @ts-expect-error Unavailable references cannot claim an available URI.",
+    "before": "const unavailableUri: ResourceReference = { label: 'image', kind: 'image', status: 'available', uri: null, reason: null };",
+    "after": "const availableUri: ResourceReference = { label: 'image', kind: 'image', status: 'unavailable', uri: 'docio://r_000000000000000000000000/reading.txt', reason: 'unavailable' };",
+    "reason": "TypeScript compiler directive that asserts the following contract violation fails to compile."
+  },
+  {
+    "file": "test/types/domain-contracts.ts",
+    "text": "// @ts-expect-error Embedded evidence must include verified image dimensions.",
+    "before": "const availableUri: ResourceReference = { label: 'image', kind: 'image', status: 'unavailable', uri: 'docio://r_000000000000000000000000/reading.txt', reason: 'unavailable' };",
+    "after": "const missingDimensions: PreparedPicture = { pictureIndex: 0, evidenceKind: 'embedded-asset', image: Buffer.alloc(0) };",
+    "reason": "TypeScript compiler directive that asserts the following contract violation fails to compile."
+  },
+  {
+    "file": "test/types/domain-contracts.ts",
+    "text": "// @ts-expect-error A delivered image attachment must include observed dimensions and bytes.",
+    "before": "const missingDimensions: PreparedPicture = { pictureIndex: 0, evidenceKind: 'embedded-asset', image: Buffer.alloc(0) };",
+    "after": "const incompleteAttachment: ImageReadResult['image'] = { attachmentRef: 'image-1', mimeType: 'image/png' };",
+    "reason": "TypeScript compiler directive that asserts the following contract violation fails to compile."
+  },
+  {
+    "file": "test/types/host-config.ts",
+    "text": "// @ts-expect-error The Office provider's options are configured on the Host service.",
+    "before": "void [supplied, complete];",
+    "after": "apply(ctx, { kitOptions: { fontFallbacks: [['missing', 'fallback']] } });",
+    "reason": "TypeScript compiler directive that asserts the following contract violation fails to compile."
+  }
+]

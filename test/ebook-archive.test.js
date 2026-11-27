@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { crc32, deflateRawSync } from 'node:zlib';
+import { zipSync, strToU8 } from 'fflate';
+import { readEbookZipEntry } from '../dist/ebook-archive.js';
+import { inspectEbookZip } from '../dist/ebook-format.js';
+
+const LIMITS = { maxArchiveEntries: 100, maxUncompressedBytes: 64 * 1024 * 1024 };
+
+function member(content, { method = 8, size = content.length, crc = crc32(content), packed } = {}) {
+  const data = packed ?? (method === 8 ? deflateRawSync(content) : Buffer.from(content));
+  const bytes = Buffer.concat([Buffer.from('leading bytes of the archive'), data, Buffer.from('trailing')]);
+  return { bytes, entry: { name: 'OPS/member.bin', size, crc, dataOffset: 28, compressedSize: data.length, method } };
+}
+
+test('a stored and a deflated member are returned with their declared size and checksum', () => {
+  const text = Buffer.from('chapter text '.repeat(4000));
+  for (const method of [0, 8]) {
+    const { bytes, entry } = member(text, { method });
+    assert.ok(readEbookZipEntry(bytes, entry, 1 << 20).equals(text));
+  }
+  const empty = member(Buffer.alloc(0));
+  assert.equal(readEbookZipEntry(empty.bytes, empty.entry, 1).length, 0);
+  const noise = Buffer.concat(Array.from({ length: 9400 }, (_, index) => createHash('sha256').update(String(index)).digest()));
+  const packed = member(noise);
+  assert.ok(packed.entry.compressedSize > 100000);
+  assert.ok(readEbookZipEntry(packed.bytes, packed.entry, 1 << 20).equals(noise));
+});
+
+test('a real archive member is read through its inspected entry', () => {
+  const page = 'Body text of the first chapter. '.repeat(500);
+  const archive = Buffer.from(zipSync({ mimetype: [strToU8('application/epub+zip'), { level: 0 }], 'OPS/1.xhtml': strToU8(page) }));
+  const entries = inspectEbookZip(archive, LIMITS);
+  const chapter = entries.find(entry => entry.name === 'OPS/1.xhtml');
+  assert.equal(chapter.method, 8);
+  assert.equal(readEbookZipEntry(archive, chapter, 1 << 20).toString('utf8'), page);
+  assert.equal(readEbookZipEntry(archive, entries.find(entry => entry.name === 'mimetype'), 64).toString('ascii'), 'application/epub+zip');
+});
+
+test('a member that expands past its declared size is refused as corrupt', () => {
+  const content = Buffer.alloc(200000, 0x61);
+  for (const declared of [0, 1, 4096, content.length - 1]) {
+    const { bytes, entry } = member(content, { size: declared });
+    assert.throws(() => readEbookZipEntry(bytes, entry, 1 << 20),
+      error => error.code === 'DOCUMENT_CORRUPT' && /expanded beyond its declared size: OPS\/member\.bin/.test(error.message), String(declared));
+  }
+});
+
+test('a damaged member is corrupt and a member over its budget is too large', () => {
+  const content = Buffer.from('chapter text '.repeat(4000));
+  const corrupt = (options, pattern, limit = 1 << 20) => {
+    const { bytes, entry } = member(content, options);
+    assert.throws(() => readEbookZipEntry(bytes, entry, limit), error => error.code === 'DOCUMENT_CORRUPT' && pattern.test(error.message), String(pattern));
+  };
+  const packed = deflateRawSync(content);
+  corrupt({ packed: packed.subarray(0, packed.length - 8) }, /decompression failed/);
+  corrupt({ packed: Buffer.alloc(0) }, /decompression failed/);
+  corrupt({ packed: Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff, 0xff]) }, /decompression failed/);
+  corrupt({ crc: (crc32(content) ^ 1) >>> 0 }, /checksum\/size mismatch/);
+  corrupt({ size: content.length + 1 }, /checksum\/size mismatch/);
+  corrupt({ method: 0, crc: 0 }, /checksum\/size mismatch/);
+  corrupt({ method: 12 }, /Unsupported EPUB compression/);
+  const { bytes, entry } = member(content);
+  assert.throws(() => readEbookZipEntry(bytes, entry, content.length - 1), error => error.code === 'DOCUMENT_TOO_LARGE');
+  assert.throws(() => readEbookZipEntry(bytes, { ...entry, dataOffset: bytes.length }, 1 << 20), error => error.code === 'DOCUMENT_CORRUPT' && /byte range is invalid/.test(error.message));
+});

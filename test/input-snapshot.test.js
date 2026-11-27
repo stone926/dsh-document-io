@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
+import { DocumentService } from '../dist/document-service.js';
+
+async function setup(t) {
+  const workspace = await mkdtemp(join(tmpdir(), 'docio-input-snapshot-'));
+  const worker = { request: async () => { throw new Error('This test starts no worker.'); }, dispose: async () => {} };
+  const service = new DocumentService({}, { workspace, worker });
+  t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
+  const bytes = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(300000, 0x61)]);
+  const state = { opened: 0, version: 'v1' };
+  const source = { path: 'staged.pdf', identity: 'staged.pdf', version: 'v1', world: 'input-snapshot', scope: 'test',
+    stat: async () => ({ kind: 'file', version: state.version, size: bytes.length }),
+    open: async function* () { state.opened += 1; yield bytes.subarray(0, 100000); yield bytes.subarray(100000); } };
+  return { service, workspace, bytes, state, source, sha256: createHash('sha256').update(bytes).digest('hex') };
+}
+
+test('a job takes the bytes its call staged under a second name and keeps them after the call ends', async t => {
+  const { service, workspace, bytes, state, source, sha256 } = await setup(t);
+  const jobs = [];
+  await service.withInputSnapshot({ source, format: 'pdf', workspace }, async routed => {
+    const staged = service.routedSnapshot(routed.source);
+    assert.equal(staged.hash, sha256);
+    for (const format of ['pdf', 'pdf']) {
+      const job = await service.snapshot(routed.source, format);
+      jobs.push(job);
+      assert.deepEqual([job.hash, job.version], [sha256, 'v1']);
+      assert.notEqual(job.directory, staged.directory);
+      const [stagedFile, jobFile] = await Promise.all([stat(staged.file, { bigint: true }), stat(job.file, { bigint: true })]);
+      assert.equal(jobFile.ino, stagedFile.ino);
+      assert.equal(jobFile.size, BigInt(bytes.length));
+    }
+    assert.notEqual(jobs[0].directory, jobs[1].directory);
+  });
+  assert.equal(state.opened, 1);
+  for (const job of jobs) {
+    assert.ok((await readFile(job.file)).equals(bytes));
+    await rm(job.directory, { recursive: true });
+  }
+});
+
+test('a source outside a staged call is copied and digested, and a changed source is refused', async t => {
+  const { service, workspace, bytes, state, source, sha256 } = await setup(t);
+  const job = await service.snapshot(source, 'pdf');
+  assert.equal(state.opened, 1);
+  assert.equal(job.hash, sha256);
+  assert.ok((await readFile(job.file)).equals(bytes));
+  assert.equal((await stat(job.file)).nlink, 1);
+  await rm(job.directory, { recursive: true });
+  await service.withInputSnapshot({ source, format: 'pdf', workspace }, async routed => {
+    state.version = 'v2';
+    await assert.rejects(service.snapshot(routed.source, 'pdf'), error => error.code === 'DOCUMENT_SOURCE_CHANGED');
+    state.version = 'v1';
+  });
+});
+
+test('PDF recognition uses the authorized stream prefix even when it spans multiple chunks', async t => {
+  const { service, bytes, source } = await setup(t);
+  const staged = await service.snapshot({ ...source, open: async function* () {
+    yield bytes.subarray(0, 2); yield bytes.subarray(2);
+  } }, 'docx');
+  assert.equal(await service.detectSnapshotFormat(staged, 'docx', undefined, () =>
+    assert.fail('PDF format detection reread the complete staged file')), 'pdf');
+});

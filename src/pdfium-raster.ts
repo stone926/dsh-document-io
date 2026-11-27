@@ -1,0 +1,138 @@
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import sharp from 'sharp';
+import { DocumentError, type DocumentErrorOptions } from './errors.js';
+import { openPdfiumDocumentHandle, readPdfiumSource } from './pdfium-engine-document.js';
+import { pdfiumRuntime, pdfRasterStage } from './pdfium-engine-runtime.js';
+import { rasterizePdfiumPage } from './pdfium-raster-bitmap.js';
+import type { PdfRasterCrop } from './pdfium-raster-geometry.js';
+import type { DocumentConfig } from './service-types.js';
+
+export type { PdfRasterCrop } from './pdfium-raster-geometry.js';
+export type PdfRasterConfig = Partial<Pick<DocumentConfig,
+  'maxInputBytes' | 'maxDocumentPages' | 'renderDpi' | 'maxImagePixels' | 'maxImageDimension' | 'maxImageBytes'>>;
+
+const inspectStage = { ...pdfRasterStage, stage: 'inspect' };
+const image = 'page.png';
+const MiB = 1024 * 1024;
+
+function positive(value: number | undefined, key: string, fallback: number, maximum: number, stage: DocumentErrorOptions = pdfRasterStage) {
+  if (value === undefined) return fallback;
+  if (!Number.isSafeInteger(value) || value < 1 || value > maximum) {
+    throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', `${key} must be a positive integer no greater than ${maximum}.`, stage);
+  }
+  return value;
+}
+
+function rasterLimits(config: PdfRasterConfig) {
+  return {
+    dpi: positive(config.renderDpi, 'renderDpi', 144, 600),
+    pixels: positive(config.maxImagePixels, 'maxImagePixels', 16_777_216, 67_108_864),
+    dimension: positive(config.maxImageDimension, 'maxImageDimension', 8192, 16384),
+    bytes: positive(config.maxImageBytes, 'maxImageBytes', 32 * MiB, 32 * MiB),
+  };
+}
+
+async function implementationDigest() {
+  const directory = new URL('./', import.meta.url);
+  const modules = (await readdir(directory)).filter(name => /^(?:pdf-worker|pdfium-(?:engine|raster)(?:-.+)?|pdfium-(?:wasm|linux)-fonts|pdfium-system-font-files)\.js$/.test(name)).sort();
+  const hash = createHash('sha256');
+  for (const name of modules) hash.update(`${name}\0`).update(await readFile(new URL(name, directory)));
+  return hash.digest('hex');
+}
+
+let implementation: Promise<string> | undefined;
+
+async function rasterHealth(limits: ReturnType<typeof rasterLimits>) {
+  const [runtime, code] = await Promise.all([pdfiumRuntime(pdfRasterStage), implementation ??= implementationDigest().catch(error => {
+    implementation = undefined;
+    throw error;
+  })]);
+  const versions = { node: process.versions.node, pdfium: runtime.identity, sharp: sharp.versions };
+  const { fontPolicy } = runtime;
+  const renderFingerprint = createHash('sha256').update(JSON.stringify({ versions, os: process.platform, arch: process.arch,
+    code, fontPolicy, limits })).digest('hex');
+  const warnings = fontPolicy.missing?.length ?
+    [`PDFium could not discover installed system fallback fonts for ${fontPolicy.missing.join(', ')}.`] : [];
+  return { versions, renderFingerprint, fontPolicy, warnings, backend: pdfRasterStage.backend };
+}
+
+export async function nativePdfRasterHealth(config: PdfRasterConfig = {}) {
+  return rasterHealth(rasterLimits(config));
+}
+
+export async function inspectNativePdf(source: string, config: PdfRasterConfig = {}, pageLimit = true) {
+  if (typeof pageLimit !== 'boolean') throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'pageLimit must be a boolean.', inspectStage);
+  const maxInputBytes = positive(config.maxInputBytes, 'maxInputBytes', 100 * MiB, Number.MAX_SAFE_INTEGER, inspectStage);
+  const maxPages = positive(config.maxDocumentPages, 'maxDocumentPages', 2000, 5000, inspectStage);
+  const bytes = await readPdfiumSource(source, maxInputBytes, inspectStage);
+  const document = await openPdfiumDocumentHandle(bytes, inspectStage);
+  try {
+    if (pageLimit && document.pageCount > maxPages) {
+      throw new DocumentError('DOCUMENT_TOO_LARGE', 'Document exceeds the page limit.', inspectStage);
+    }
+    return { format: 'pdf', pageCount: document.pageCount, locationKind: 'physical-page', warnings: [] };
+  } finally { document.close(); }
+}
+
+async function encodePng(bitmap: ReturnType<typeof rasterizePdfiumPage>, limits: ReturnType<typeof rasterLimits>) {
+  const { pixels, channels } = bitmap;
+  let { width, height } = bitmap;
+  const raw = { width, height, channels };
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const pipeline = sharp(pixels, { raw, limitInputPixels: limits.pixels }).removeAlpha();
+    if (width !== raw.width || height !== raw.height) pipeline.resize({ width, height, fit: 'fill' });
+    const png = await pipeline.png({ compressionLevel: 6 }).toBuffer();
+    if (png.byteLength <= limits.bytes) return { png, width, height };
+    if (width === 1 && height === 1) break;
+    const scale = Math.min(0.8, Math.sqrt(limits.bytes / png.byteLength) * 0.95);
+    width = Math.max(1, Math.floor(width * scale));
+    height = Math.max(1, Math.floor(height * scale));
+  }
+  throw new DocumentError('DOCUMENT_TOO_LARGE', 'Page image cannot fit the attachment byte budget.', pdfRasterStage);
+}
+
+export async function renderNativePdfPage(source: string, outputDir: string, config: PdfRasterConfig = {},
+  requestedPage?: number, crop?: PdfRasterCrop, expectedFingerprint?: string, expectedPageCount?: number) {
+  if (requestedPage !== undefined) positive(requestedPage, 'page', 1, 100_000);
+  if (expectedPageCount !== undefined) positive(expectedPageCount, 'expectedPageCount', 1, 100_000);
+  const maxInputBytes = positive(config.maxInputBytes, 'maxInputBytes', 100 * MiB, Number.MAX_SAFE_INTEGER);
+  const limits = rasterLimits(config);
+  const { renderFingerprint } = await rasterHealth(limits);
+  if (expectedFingerprint !== undefined && expectedFingerprint !== renderFingerprint) {
+    throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'PDF renderer identity changed before rendering.', { ...pdfRasterStage, retryable: true });
+  }
+  try {
+    const bytes = await readPdfiumSource(source, maxInputBytes, pdfRasterStage);
+    const sourceSha256 = createHash('sha256').update(bytes).digest('hex');
+    const document = await openPdfiumDocumentHandle(bytes, pdfRasterStage);
+    const { pageCount } = document;
+    const page = requestedPage ?? 1;
+    let bitmap: ReturnType<typeof rasterizePdfiumPage>;
+    let warnings: string[];
+    try {
+      if (expectedPageCount !== undefined && pageCount !== expectedPageCount) {
+        throw new DocumentError('DOCUMENT_PAGE_MAPPING_UNAVAILABLE', 'Provider PDF page count does not match the source slides.',
+          { ...pdfRasterStage, stage: 'export-pdf', reason: 'page-mapping-unavailable', pageCount, expectedPageCount });
+      }
+      if (requestedPage === undefined && pageCount !== 1) {
+        throw new DocumentError('DOCUMENT_PAGE_REQUIRED', `Document has ${pageCount} pages; specify page from 1 to ${pageCount}.`, pdfRasterStage);
+      }
+      if (page > pageCount) {
+        throw new DocumentError('DOCUMENT_PAGE_OUT_OF_RANGE', `Page must be from 1 to ${pageCount}.`, pdfRasterStage);
+      }
+      const draw = () => rasterizePdfiumPage(document, page, crop, limits);
+      const painted = document.runtime.wasmFonts?.track(draw) ?? { value: draw(), warnings: [] };
+      ({ value: bitmap, warnings } = painted);
+    } finally { document.close(); }
+    const { width, height, png } = await encodePng(bitmap, limits);
+    await mkdir(outputDir, { recursive: true });
+    await writeFile(join(outputDir, image), png, { flag: 'wx', mode: 0o600 });
+    return { artifacts: { image }, page, pageCount, width, height, crop: bitmap.crop, renderer: 'PDFium',
+      warnings: [...bitmap.warnings, ...warnings], renderFingerprint, sourceSha256, pageKind: 'physical-page' };
+  } catch (error) {
+    if (error instanceof DocumentError) throw error;
+    throw new DocumentError('DOCUMENT_RENDER_FAILED', 'PDF page rendering failed.', pdfRasterStage);
+  }
+}

@@ -1,0 +1,528 @@
+import type { ReadingNote, ReadingPart, ReadingUnits, ReadingOmissions } from '../read-window-types.js';
+import type { ResourceAlert } from '../resource-types.js';
+import { mergeRanges, rangeInWindow } from '../reading-facts.js';
+import { readingAlertPriority } from '../reading-semantics.js';
+import { codePointLength, quote } from './escape.js';
+import { resourceRoute } from './header.js';
+import { isPresentation, isWord } from '../document-formats.js';
+
+const NOTES_LIMIT = 6;
+const NOTES_CHARACTERS = 900;
+
+export interface NoteContext {
+  format: string;
+  part?: ReadingPart;
+  unitTotal?: number;
+}
+
+interface ImageNote { verify: string }
+type NoteText = (note: ReadingNote) => string | ImageNote;
+const onImage = (verify: string): ImageNote => ({ verify });
+
+interface Policy {
+  audience: 'reader' | 'diagnostics' | 'header';
+  scope: 'document' | 'unit' | 'located';
+  text?: NoteText;
+  applies?: (alert: ResourceAlert, context: NoteContext) => boolean;
+}
+
+const diagnostics: Policy = { audience: 'diagnostics', scope: 'document' };
+const header: Policy = { audience: 'header', scope: 'document' };
+
+function reader(scope: Policy['scope'], text: NoteText, applies?: Policy['applies']): Policy {
+  return { audience: 'reader', scope, text, applies };
+}
+
+function textParam(note: ReadingNote, parameter: string): string | undefined {
+  const value = note.params?.[parameter];
+  return typeof value === 'string' ? value : undefined;
+}
+
+function numberParam(note: ReadingNote, parameter: string): number | undefined {
+  const value = note.params?.[parameter];
+  return Number.isSafeInteger(value) && typeof value === 'number' && value >= 0 ? value : undefined;
+}
+
+function counted(note: ReadingNote, singular: string, plural: string): string {
+  return note.count === undefined ? `Some ${plural}` : `${note.count} ${note.count === 1 ? singular : plural}`;
+}
+
+function formulasPartial(note: ReadingNote): string {
+  const count = note.count ?? numberParam(note, 'partialMath');
+  return count === 1 ? '1 formula was converted only partially.'
+    : `${count ?? 'Some'} formulas were converted only partially.`;
+}
+
+function formulasUnread(note: ReadingNote): string {
+  return note.count === 1 ? '1 formula has no readable source and was not converted.'
+    : `${note.count ?? 'Some'} formulas have no readable source and were not converted.`;
+}
+
+function worksheetRevealed(note: ReadingNote): string {
+  const visibility = textParam(note, 'visibility');
+  const rows = numberParam(note, 'rows'), columns = numberParam(note, 'columns');
+  const { defaultRowsHidden, defaultColumnsHidden, worksheetFilterRemoved } = note.params ?? {};
+  const sentences: string[] = [];
+  if (visibility === 'hidden' || visibility === 'veryHidden') {
+    sentences.push(`The selected worksheet is ${visibility === 'hidden' ? 'hidden' : 'very hidden'} in the source workbook.`);
+  }
+  const dimensions: string[] = [];
+  if (rows) dimensions.push(`${rows} hidden ${rows === 1 ? 'row' : 'rows'}`);
+  if (columns) dimensions.push(`${columns} hidden column ${columns === 1 ? 'span' : 'spans'}`);
+  if (dimensions.length) sentences.push(`The image reveals ${dimensions.join(' and ')}.`);
+  if (defaultRowsHidden === true || defaultColumnsHidden === true) {
+    const axes = defaultRowsHidden === true && defaultColumnsHidden === true ? 'rows and columns' : defaultRowsHidden === true ? 'rows' : 'columns';
+    sentences.push(`The image shows ${axes} hidden by default.`);
+  }
+  if (worksheetFilterRemoved === true) sentences.push('The image includes rows affected by the saved worksheet filter.');
+  return sentences.join(' ') || 'The worksheet image includes saved hidden content.';
+}
+
+function pageRanges(pages: readonly number[]): string {
+  const ranges: { start: number; end: number }[] = [];
+  for (const page of pages) {
+    const last = ranges.at(-1);
+    if (last && page === last.end + 1) {
+      last.end = page;
+    } else {
+      ranges.push({ start: page, end: page });
+    }
+  }
+  const visible = ranges.slice(0, 8).map(({ start, end }) => start === end ? String(start) : `${start}-${end}`);
+  return visible.join(', ') + (ranges.length > 8 ? ` +${ranges.length - 8} more` : '');
+}
+
+function outsideTableMarker(alert: ResourceAlert, context: NoteContext): boolean {
+  return !(isPresentation(context.format) && alert.source?.startsWith('#/tables/') && alert.lines?.length);
+}
+
+const wordMaterial = (alert: ResourceAlert) => alert.impact === 'blocking' || alert.impact === 'degraded';
+const mathGap = reader('located', formulasPartial);
+const mathUnread = reader('located', formulasUnread);
+const wordMathGap = reader('document', formulasPartial, wordMaterial);
+const fontGap = reader('located', note =>
+  `${counted(note, 'symbol-font character appears', 'symbol-font characters appear')} as [U+XXXX] because no Unicode mapping is available.`);
+const glyphCodes = reader('located', note => onImage(`${counted(note,
+  'character has no usable Unicode value in the PDF text and appears',
+  'characters have no usable Unicode value in the PDF text and appear')} as \\uXXXX; verify the page image`));
+
+const POLICY: Readonly<Record<string, Policy>> = {
+  COVERAGE_LAYERS: diagnostics,
+  OFFICE_SUBPROCESS_DISABLED: diagnostics,
+  LEGACY_NORMALIZATION: header,
+  WORD_NORMALIZED_SOURCE: header,
+
+  PDF_NO_NATIVE_TEXT: reader('document', note => {
+    if (note.unit?.kind === 'page') {
+      return onImage('no extractable text; read the page image');
+    }
+    const pages = textParam(note, 'pages');
+    const total = numberParam(note, 'pageTotal');
+    const count = note.count !== undefined && total !== undefined ? ` (${note.count} of ${total})` : '';
+    const where = pages ? `page${note.count === 1 ? '' : 's'} ${quote(pages, 120).slice(1, -1)}` : 'some pages';
+    return `No extractable text on ${where}${count}; read with view="image", page=N.`;
+  }),
+  PDF_REPLACEMENT_CHARACTERS: reader('located', note => onImage(`${counted(note,
+    'character could not be decoded and appears', 'characters could not be decoded and appear')} as U+FFFD; `
+    + 'verify the page image')),
+  PDF_UNICODE_MAPPING_ERRORS: reader('located', note => onImage(`${counted(note,
+    'character has an uncertain Unicode mapping', 'characters have uncertain Unicode mappings')}; verify the page image`)),
+  PDF_PUA_UNMAPPED: fontGap,
+  TEXT_PUA_UNDECODED: fontGap,
+  PDF_NONCHARACTERS: glyphCodes,
+  PDF_CONTROL_CHARACTERS: glyphCodes,
+  PDF_DIRECTION_CONTROLS: diagnostics,
+
+  DOCUMENT_FORMAT_DETECTED: reader('document', note => {
+    const declared = textParam(note, 'declaredFormat');
+    const detected = textParam(note, 'detectedFormat');
+    return declared && detected
+      ? `The file name ends in ${quote('.' + declared, 60)} but the content is ${quote(detected.toUpperCase(), 60)}.`
+      : 'The file name extension differs from the detected content format.';
+  }),
+  PARTIAL_DOCUMENT: reader('document', () =>
+    'This reading covers part of the source; read or export explicit pages for the remainder.'),
+  KNOWN_LOSS: reader('located', (note) => textParam(note, 'condition') === 'table'
+    ? onImage('Table cells or spans are unverified; inspect the source image')
+    : 'Some source content is missing or only partially represented.'),
+  PPTX_COMPAT_NORMALIZED: reader('document', formulasPartial, alert => Number(alert.params?.partialMath) > 0),
+  PPTX_COMPAT_FAILED: reader('document', () =>
+    'Some source tables or equations could not be normalized; inspect the slide image when needed.'),
+  PRESENTATION_SLIDES_TRUNCATED: reader('document', note => {
+    const omitted = numberParam(note, 'omittedSlides');
+    return omitted ? `${omitted} source slides are outside this reading.`
+      : 'Some source slides are outside this reading.';
+  }),
+  PRESENTATION_SLIDE_MAP_UNAVAILABLE: reader('document', () =>
+    'Source slide order or hidden-slide metadata is unverified.'),
+  SOURCE_SLIDE_HIDDEN: reader('document', note => {
+    const slide = numberParam(note, 'slide');
+    return slide ? `Slide ${slide} is hidden in the source presentation.` : 'The slide is hidden in the source presentation.';
+  }),
+  WORKSHEET_HIDDEN_CONTENT: reader('document', worksheetRevealed),
+  PICTURES_DISCARDED: diagnostics,
+
+  WORD_BINARY_FALLBACK: reader('document', () =>
+    'Reading uses original DOC text and selected fields; source layout and unbound inline objects remain unresolved. '
+    + 'See normalization/report.json.'),
+  WORD_ORIGINAL_BINARY_SOURCE: reader('document', () =>
+    'Reading uses original DOC main-story text, selected fields and saved previews; see index.txt for other stories.'),
+  WORD_IMAGE_ONLY_TEXT: reader('document', () =>
+    'No usable source text was extracted; rendered pages and derived reading are listed in layout/index.txt.'),
+  WORD_EXTERNAL_STORIES: reader('document', note => {
+    const characters = numberParam(note, 'characters');
+    const amount = characters === undefined ? '' : ` (${characters} reading characters)`;
+    return `${counted(note, 'story is', 'stories are')} outside the body reading${amount}; see index.txt.`;
+  }),
+  DRAWING_CONTENT_UNSUPPORTED: reader('document', () =>
+    'Some drawing content requires the rendered pages in layout/index.txt. Text boxes and available picture previews are listed separately.', wordMaterial),
+  DOC_BINARY_OTHER_STORIES: reader('document', () =>
+    'Text outside the original DOC main-story range remains in the source streams; see index.txt.', wordMaterial),
+  DOC_INLINE_OBJECT_UNMAPPED: reader('document', note =>
+    `${counted(note, 'inline object was', 'inline objects were')} retained as source evidence; see index.txt.`,
+  wordMaterial),
+  DOC_FIELD_MATH_PARTIAL: wordMathGap,
+  AXMATH_LATEX_PARTIAL: wordMathGap,
+  OMML_SOURCE_UNSUPPORTED: wordMathGap,
+  MATH_SOURCE_UNSUPPORTED: mathGap,
+  MATH_SOURCE_INVALID: mathUnread,
+  MATH_SOURCE_EMPTY: mathUnread,
+  MATH_SOURCE_UNRESOLVED: mathUnread,
+  MATH_CONVERSION_FAILED: wordMathGap,
+  MATH_OBJECT_NOT_DECODED: reader('located', note =>
+    onImage(`${counted(note, 'equation object was', 'equation objects were')} not decoded`)),
+  MATH_KNOWN_ERROR: reader('located', note =>
+    `${counted(note, 'source equation is', 'source equations are')} marked with a mathematical error.`),
+  EQ_FIELD_PARTIAL: wordMathGap,
+  SYMBOL_PUA_UNMAPPED: fontGap,
+
+  TABLE_GEOMETRY_UNVERIFIED: reader('unit', () => onImage("the table's position on the slide could not be verified")),
+  TABLE_STRUCTURE_UNVERIFIED: reader('located', () => onImage('table structure is unverified'), outsideTableMarker),
+  TABLE_IMAGE_CELLS: reader('located', note =>
+    onImage(`${counted(note, 'image cell has', 'image cells have')} no reading text`), outsideTableMarker),
+  TABLE_VISUAL_ONLY: reader('located', () =>
+    onImage('table interpretation requires the source image'), outsideTableMarker),
+  TABLE_NATIVE_RECONSTRUCTION: reader('located', () =>
+    onImage('table rows were reconstructed from native characters; verify the page image')),
+  TABLE_SPAN_OVERLAP_REPAIRED: reader('located', () =>
+    onImage('overlapping table spans were repaired; verify the source layout')),
+
+  EBOOK_ACTIVE_CONTENT_OMITTED: reader('located', note => {
+    const elements = textParam(note, 'elements');
+    return elements ? `embedded elements were omitted (${quote(elements, 60)}).`
+      : 'active or embedded content was omitted.';
+  }, alert => alert.params?.scriptOnly !== true),
+  WORD_EMBEDDED_SOURCE_EXPORT_FAILED: reader('document', () => 'An embedded source could not be exported; see issues.txt.'),
+  WORD_EVIDENCE_EXPORT_FAILED: reader('document', () => 'Some source evidence could not be exported; see issues.txt.'),
+  WORD_PREVIEW_EXPORT_FAILED: reader('document', () => 'Some picture previews could not be exported; see assets.json.'),
+  OPTIONAL_ASSET_UNAVAILABLE: reader('document', () => 'Some assets could not be exported; see assets.json.'),
+  EBOOK_EXPORT_SOURCE_HTML_UNAVAILABLE: reader('document', () =>
+    'The original HTML of a selected chapter is missing; its exported file contains a diagnostic.'),
+  EBOOK_EXPORT_RESOURCE_UNAVAILABLE: reader('document', () =>
+    'A referenced resource is missing from the offline book; see export-manifest.json.'),
+  EBOOK_EXPORT_SOURCE_RESOURCE_MISSING: reader('document', () =>
+    'The source archive is missing a referenced stylesheet; chapter styling is incomplete.'),
+  EBOOK_EXPORT_STYLESHEET_UNAVAILABLE: reader('document', () => 'A stylesheet could not be retained in the export.'),
+  EBOOK_EXPORT_LINK_TARGET_OMITTED: reader('document', () => 'An exported link points outside the selected chapters.'),
+  EBOOK_EXPORT_LINK_TARGET_UNAVAILABLE: reader('document', () => 'A source anchor is missing from the exported HTML.'),
+  EBOOK_EXPORT_LINK_UNRESOLVED: reader('document', () => 'An internal link has no verified destination in the export.'),
+  EBOOK_EXPORT_IMAGE_UNAVAILABLE: reader('document', () => 'An embedded picture is unavailable in the export.'),
+  EBOOK_EMPTY_SECTION: reader('located', () => 'this section produced no reading text; it may be image-only.'),
+  EBOOK_FORMULA_UNVERIFIED: reader('located', () => 'formula text has unverified mathematical structure.'),
+  EBOOK_NESTED_TABLE_FLATTENED: reader('located', () => 'nested tables were flattened into the reading.'),
+  EBOOK_TABLE_IMAGES_OMITTED: reader('located', () => 'images in table cells were omitted from the reading.'),
+  EBOOK_CONTROL_CHARACTERS_REMOVED: reader('located', () =>
+    'invisible or direction-changing source controls were removed.'),
+  EBOOK_NO_READABLE_CONTENT: reader('document', () => 'The selected book content produced no readable text.'),
+  EBOOK_IMAGE_UNAVAILABLE: reader('located', () => 'Some embedded images are unavailable; see data.json.'),
+  EBOOK_MEDIA_STATIC_PLACEHOLDER: reader('document', () => 'Embedded media appear as text placeholders.'),
+  EBOOK_MULTIPLE_RENDITIONS: reader('document', () =>
+    'Only the selected package rendition is included in this reading.'),
+};
+
+const DIAGNOSTIC_CODES = [
+  'CFB_METADATA_RECOVERED', 'CFB_TAIL_PADDED', 'CONDITIONAL_TABLE_STYLE_UNRESOLVED', 'DOCX_INLINE_AUDIT',
+  'DOC_BINARY_READING_LIMITATIONS', 'DOC_BINARY_TEXT_UNAVAILABLE', 'DOC_CFB_RECOVERY',
+  'DOC_COMPRESSED_ENCODING_UNVERIFIED', 'DOC_FIELD_BINDING_UNAVAILABLE', 'DOC_FIELD_CONTROL_INVALID',
+  'DOC_FIELD_PICTURE_UNAVAILABLE', 'DOC_FIELD_SOURCE_EVIDENCE',
+  'DOC_NORMALIZATION_UNAVAILABLE', 'DOC_STORAGE_MATH_EVIDENCE', 'DOC_STORAGE_MATH_PARTIAL', 'DOC_UTF16_INVALID',
+  'DRAWING_COMPOSITION_UNRESOLVED', 'DRAWING_LAYOUT_NOT_RECONSTRUCTED', 'EMBEDDED_OBJECTS_UNINTERPRETED',
+  'EXTRACTION_COVERAGE', 'FONT_COVERAGE_UNVERIFIED', 'GRID_CELL_PREVIEWS', 'GRID_COVERAGE', 'GRID_MERGED_FOLLOWERS',
+  'GRID_CELL_BUDGET', 'IMAGE_BUDGET_EXCEEDED', 'LEGACY_IMPORT_UNVERIFIED', 'MATH_EXCLUDED_SOURCE',
+  'NATIVE_TEXT_ONLY', 'NORMALIZED_STYLE_BLANKS', 'NO_STRUCTURAL_TEXT', 'OCR_DISABLED',
+  'PACKAGE_PART_UNEXPLAINED', 'PDF_FORMULA_TEXT_ONLY', 'PDF_TABLE_REBUILT', 'PROVENANCE_WRAPPED',
+  'READING_ORDER_ANCHORED', 'RENDER_WARNING', 'SPREADSHEET_FORMULAS', 'SYMBOL_PUA_DECODED',
+  'TABLE_ASSOCIATION_UNAVAILABLE', 'TABLE_FORMULA_CELLS_ATTACHED', 'TABLE_MERGED_CELLS_EXPLICIT', 'TABLE_STRUCTURE',
+  'THEME_FONT_UNRESOLVED', 'WORD_CELL_PREVIEW', 'WORD_CONTAINER_RECOVERED',
+  'WORD_CURRENT_CONTENT_VIEW',
+  'WORD_REPRINT_IMAGE', 'WORD_RESERIALIZED_SOURCE', 'WORD_RUBY_UNSUPPORTED',
+  'WORD_SOURCE_PREVIEW_UNAVAILABLE', 'WORD_VISUAL_LIMITATION', 'WORKBOOK_CACHE_UNVERIFIED',
+  'WORKBOOK_OBJECTS_UNINTERPRETED',
+  'EBOOK_EXPORT_ACTIVE_CONTENT_DISABLED', 'EBOOK_EXPORT_ACTIVE_CSS_DISABLED', 'EBOOK_EXPORT_CSS_IMPORT_UNAVAILABLE',
+  'EBOOK_EXPORT_CSS_RESOURCE_FUNCTION_UNAVAILABLE', 'EBOOK_EXPORT_EXTERNAL_RESOURCE_DISABLED',
+  'EBOOK_EXPORT_RESOURCE_ATTRIBUTE_UNAVAILABLE', 'EBOOK_EXPORT_STYLESHEET_ENCODING_INVALID',
+  'EBOOK_EXPORT_STYLESHEET_TYPE_UNAVAILABLE',
+  'EBOOK_DUPLICATE_MANIFEST_ITEM_IGNORED', 'EBOOK_FONT_RESOURCE', 'EBOOK_IMAGE_EXTRACTION',
+  'EBOOK_FONT_DEOBFUSCATION_FAILED', 'EBOOK_FONT_RESOURCE_MISSING',
+  'EBOOK_IMAGE_PIXELS_DEFERRED', 'EBOOK_LINKED_RESOURCE_INCLUDED', 'EBOOK_MEDIA_RESOURCE', 'EBOOK_MIMETYPE_MISSING',
+  'EBOOK_MEDIA_RESOURCE_MISSING', 'EBOOK_MEDIA_TYPE_UNAVAILABLE',
+  'EBOOK_NONLINEAR_SPINE_INCLUDED', 'EBOOK_VISUAL_CONTENT_OMITTED',
+] as const;
+
+const POLICIES = new Map<string, Policy>([
+  ...DIAGNOSTIC_CODES.map(code => [code, diagnostics] as const),
+  ...Object.entries(POLICY),
+]);
+
+export function hasNotePolicy(code: string): boolean {
+  return POLICIES.has(code);
+}
+
+const NOTE_PARAMETERS: Readonly<Record<string, readonly string[]>> = {
+  DOCUMENT_FORMAT_DETECTED: ['declaredFormat', 'detectedFormat'],
+  EBOOK_ACTIVE_CONTENT_OMITTED: ['elements', 'scriptOnly'],
+  KNOWN_LOSS: ['condition'],
+  PDF_NO_NATIVE_TEXT: ['pages', 'pageTotal'],
+  PPTX_COMPAT_NORMALIZED: ['partialMath'],
+  PRESENTATION_SLIDES_TRUNCATED: ['omittedSlides'],
+  SOURCE_SLIDE_HIDDEN: ['slide'],
+  WORKSHEET_HIDDEN_CONTENT: ['visibility', 'rows', 'columns', 'defaultRowsHidden', 'defaultColumnsHidden', 'worksheetFilterRemoved'],
+  WORD_EXTERNAL_STORIES: ['characters'],
+};
+
+function asNote(alert: ResourceAlert, scope: ReadingNote['scope']): ReadingNote {
+  const needed = NOTE_PARAMETERS[alert.code] ?? [];
+  const params = Object.fromEntries(Object.entries(alert.params ?? {}).filter(([key]) => needed.includes(key)));
+  return {
+    code: alert.code, severity: alert.severity, scope,
+    ...(scope === 'unit' && alert.unit ? { unit: { ...alert.unit } } : {}),
+    ...(alert.impact ? { impact: alert.impact } : {}),
+    ...(alert.count !== undefined ? { count: alert.count } : {}),
+    ...(Object.keys(params).length ? { params } : {}),
+  };
+}
+
+export function noteText(note: ReadingNote): string | undefined {
+  const text = POLICIES.get(note.code)?.text?.(note);
+  if (!text) {
+    return undefined;
+  }
+  const located = note.unit ? `${note.unit.kind} ${note.unit.index}: ` : '';
+  if (typeof text === 'string') {
+    return located + text;
+  }
+  return note.unit?.kind === 'slide' || note.unit?.kind === 'page'
+    ? `${text.verify} - view="image", page=${note.unit.index}.`
+    : `${located}${text.verify}.`;
+}
+
+export interface NoteWindows {
+  first: number;
+  last: number;
+  units?: ReadingUnits;
+  part?: ReadingPart;
+  showDocument: boolean;
+}
+
+function matchesWindow(alert: ResourceAlert, window: NoteWindows, visibleUnits: ReadonlySet<number>): boolean {
+  const { part, units } = window;
+  if (part && alert.unit) {
+    return part.kind === alert.unit.kind && part.index === alert.unit.index;
+  }
+  if (alert.lines?.some(range => rangeInWindow(range, window.first, window.last))) {
+    return true;
+  }
+  return !!alert.unit && alert.unit.kind === units?.kind && visibleUnits.has(alert.unit.index);
+}
+
+function located(alert: ResourceAlert): boolean {
+  return Boolean(alert.unit || alert.lines?.length);
+}
+
+function condition(alert: ResourceAlert): string {
+  const identity = [alert.code, alert.impact ?? null, alert.params?.condition ?? null];
+  return alert.code.startsWith('EBOOK_')
+    ? JSON.stringify([...identity, alert.source ?? null, alert.params?.elements ?? null])
+    : JSON.stringify(identity);
+}
+
+function groupKey(alert: ResourceAlert): string {
+  if (alert.unit) {
+    return JSON.stringify([condition(alert), alert.unit.kind, alert.unit.index]);
+  }
+  return JSON.stringify([condition(alert), alert.lines ?? null, alert.params ?? null]);
+}
+
+function mergeAlerts(first: ResourceAlert, next: ResourceAlert): ResourceAlert {
+  const count = first.count !== undefined || next.count !== undefined
+    ? (first.count ?? 0) + (next.count ?? 0)
+    : undefined;
+  const lines = mergeRanges([...(first.lines ?? []), ...(next.lines ?? [])]);
+  const severity = [first.severity, next.severity].includes('error') ? 'error'
+    : [first.severity, next.severity].includes('warning') ? 'warning'
+    : first.severity;
+  return {
+    ...first, severity,
+    ...(count !== undefined ? { count } : {}),
+    ...(lines.length ? { lines } : {}),
+  };
+}
+
+function pageNote(alerts: readonly ResourceAlert[], context: NoteContext): ResourceAlert | undefined {
+  const pages = [...new Set(alerts.flatMap(alert => alert.unit?.kind === 'page' ? [alert.unit.index] : []))];
+  pages.sort((a, b) => a - b);
+  const first = alerts[0];
+  if (!first) {
+    return undefined;
+  }
+  if (context.part?.kind === 'page') {
+    return alerts.find(alert => alert.unit?.index === context.part!.index);
+  }
+  return {
+    ...first,
+    unit: undefined,
+    count: pages.length || undefined,
+    params: {
+      ...(pages.length ? { pages: pageRanges(pages) } : {}),
+      ...(context.unitTotal !== undefined ? { pageTotal: context.unitTotal } : {}),
+    },
+  };
+}
+
+interface ScopedAlert {
+  alert: ResourceAlert;
+  scope: ReadingNote['scope'];
+}
+
+export interface NotePool {
+  groups: ScopedAlert[];
+  diagnostics: number;
+  documentCount: number;
+}
+
+export function prepareNotes(alerts: readonly ResourceAlert[], context: NoteContext): NotePool {
+  const groups = new Map<string, ScopedAlert>();
+  const noTextPages: ResourceAlert[] = [];
+  const word = isWord(context.format);
+  const applicable = (alert: ResourceAlert) => {
+    const policy = POLICIES.get(alert.code);
+    return policy?.audience === 'reader' && (!policy.applies || policy.applies(alert, context))
+      && !(word && alert.impact === 'none') ? policy : undefined;
+  };
+  const withLocation = new Set(alerts.filter(alert => located(alert) && applicable(alert)).map(condition));
+  let diagnosticsCount = 0;
+  for (const alert of alerts) {
+    if (alert.code === 'PDF_NO_NATIVE_TEXT') {
+      noTextPages.push(alert);
+      continue;
+    }
+    const hasLocation = located(alert);
+    if (POLICIES.get(alert.code)?.audience === 'header') {
+      continue;
+    }
+    const policy = applicable(alert);
+    if (!policy || (!hasLocation && (policy.scope === 'unit' || withLocation.has(condition(alert))))) {
+      diagnosticsCount += 1;
+      continue;
+    }
+    const key = groupKey(alert);
+    const existing = groups.get(key);
+    if (existing) {
+      existing.alert = mergeAlerts(existing.alert, alert);
+      continue;
+    }
+    const wordGroup = word && wordMaterial(alert) && !alert.unit && !!alert.count;
+    const scope = policy.scope === 'unit' || (policy.scope === 'located' && hasLocation && !wordGroup)
+      ? 'unit' : 'document';
+    groups.set(key, { alert, scope });
+  }
+  const aggregated = pageNote(noTextPages, context);
+  if (aggregated) {
+    groups.set('PDF_NO_NATIVE_TEXT', { alert: aggregated, scope: context.part?.kind === 'page' ? 'unit' : 'document' });
+  }
+  const entries = [...groups.values()].sort((a, b) => readingAlertPriority(a.alert) - readingAlertPriority(b.alert));
+  return {
+    groups: entries,
+    diagnostics: diagnosticsCount,
+    documentCount: entries.filter(entry => entry.scope === 'document').length,
+  };
+}
+
+export function notesInWindow(pool: NotePool, window: NoteWindows): ReadingNote[] {
+  const visibleUnits = new Set(window.units?.spans.map(span => span.unit));
+  return pool.groups.flatMap(({ alert, scope }) => {
+    const visible = scope === 'document' ? window.showDocument
+      : matchesWindow(alert, window, visibleUnits);
+    return visible ? [asNote(alert, scope)] : [];
+  });
+}
+
+type OmittedNotes = Pick<ReadingOmissions, 'notes' | 'diagnostics' | 'diagnosticsRoute'>;
+
+function noteLine(note: ReadingNote): string | undefined {
+  const text = noteText(note);
+  return text ? `(Note: ${text})` : undefined;
+}
+
+function omittedLine(omitted: OmittedNotes, includeDiagnostics: boolean): string | undefined {
+  const counts = [];
+  if (omitted.notes) counts.push(`${omitted.notes} more note${omitted.notes === 1 ? '' : 's'}`);
+  if (includeDiagnostics && omitted.diagnosticsRoute && omitted.diagnostics) {
+    counts.push(`${omitted.diagnostics} diagnostic${omitted.diagnostics === 1 ? '' : 's'}`);
+  }
+  if (!counts.length) {
+    return undefined;
+  }
+  const route = omitted.diagnosticsRoute ? `: ${resourceRoute(omitted.diagnosticsRoute)}` : '';
+  return `(+${counts.join(', ')}${route})`;
+}
+
+export function renderNotes(notes: readonly ReadingNote[], omitted: OmittedNotes, includeDiagnostics = true): string[] {
+  const result = notes.flatMap(note => noteLine(note) ?? []);
+  const rest = omittedLine(omitted, includeDiagnostics);
+  return rest ? [...result, rest] : result;
+}
+
+export function selectNotes(
+  eligible: readonly ReadingNote[],
+  diagnosticsCount: number,
+  diagnosticsRoute: string | undefined,
+  characters: number = NOTES_CHARACTERS,
+  includeDiagnostics = true,
+): { notes: ReadingNote[]; omitted: Omit<ReadingOmissions, 'related'> } {
+  const cap = Math.min(characters, NOTES_CHARACTERS);
+  const notes: ReadingNote[] = [];
+  const omitted = { notes: eligible.length, diagnostics: diagnosticsCount,
+    ...(diagnosticsRoute ? { diagnosticsRoute } : {}) };
+  let used = 0;
+  let shown = 0;
+  for (const note of eligible) {
+    if (notes.length === NOTES_LIMIT) {
+      break;
+    }
+    const line = noteLine(note);
+    const rest = omittedLine({ ...omitted, notes: omitted.notes - 1 }, includeDiagnostics);
+    const lines = shown + (line ? 1 : 0) + (rest ? 1 : 0);
+    const total = used + (line ? codePointLength(line) : 0) + (rest ? codePointLength(rest) : 0)
+      + Math.max(0, lines - 1);
+    if (total <= cap) {
+      notes.push(note);
+      omitted.notes -= 1;
+      if (line) {
+        used += codePointLength(line);
+        shown += 1;
+      }
+    }
+  }
+  return { notes, omitted };
+}
+
+
+export function resultNotes(
+  alerts: readonly ResourceAlert[],
+  format: string,
+): ReadingNote[] {
+  const pool = prepareNotes(alerts, { format });
+  const notes = pool.groups.map(({ alert, scope }) => asNote(alert, scope));
+  return selectNotes(notes, 0, undefined).notes;
+}

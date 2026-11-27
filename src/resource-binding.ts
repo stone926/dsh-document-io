@@ -1,0 +1,169 @@
+import type { ServiceArgs, SourceSnapshot } from './service-types.js';
+import type { ResourceState, ReadingRecipe, BoundResource } from './resource-types.js';
+import { readFile, rm } from 'node:fs/promises';
+import { basename } from 'node:path';
+import { parseResourceUri, hash, jsonBytes } from './resource-registry.js';
+import { DocumentError, aborted } from './errors.js';
+import { normalizeSelection } from './selection.js';
+import { cursorSupplied, staleCursorMessage } from './reading-facts.js';
+import { ebookHealth } from './ebook-reader.js';
+import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.js';
+import { ebookImageRoute, EBOOK_TEXT_BINDING_VERSION } from './ebook-image-cache.js';
+import { fail } from './resource-projection-utils.js';
+import type { DocumentResources } from './document-resources.js';
+import { workbookDetailRoute, workbookRoute } from './workbook-resources.js';
+import { isPdfDocumentLeaf, pdfPageTextLeaf } from './pdf-routes.js';
+
+export const READING_VERSION = 'reading-v5.5.0-native';
+export const WORD_READING_VERSION = 'word-source-graph-v28-indexed-windows';
+export const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v1' : isWord(format) ? WORD_READING_VERSION : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
+
+const locationKind = (format: string) => format === 'pdf' ? 'pdf-page' : isEbook(format) ? 'ebook-section' : isWorkbook(format) ? 'worksheet' : isPresentation(format) ? 'slide' : 'structural';
+
+export function slideReadingIndex(format: string, route: string): number | undefined {
+  const match = isPresentation(format) && /^slides\/([1-9]\d*)\/reading\.txt$/.exec(route);
+  const index = match ? Number(match[1]) : undefined;
+  return Number.isSafeInteger(index) ? index : undefined;
+}
+
+type ResourceBinding = Pick<DocumentResources, 'service' | 'config' | 'registry' | 'bind' | 'backendIdentity'>;
+type BackendIdentity = Pick<DocumentResources, 'service' | 'config' | 'flights' | 'health'>;
+
+export function sourceDto(state: ResourceState) { return { displayPath: state.source.sourcePath, format: state.format, mount: state.alias ?? state.mount, locationKind: locationKind(state.format) }; }
+
+export function materializesOnRead(format: string, route: string): boolean {
+  if (format === 'pdf') return isPdfDocumentLeaf(route) || pdfPageTextLeaf(route) !== undefined;
+  return slideReadingIndex(format, route) !== undefined || isWorkbook(format) && workbookDetailRoute.test(route);
+}
+
+export async function resolveResource(owner: Pick<DocumentResources, 'registry'>, { uri, signal }: { uri: string; signal?: AbortSignal }) {
+  const { mount, route, recalculate } = parseResourceUri(uri);
+  if (route === 'reading.txt') {
+    const source = await owner.registry.workbookRootSource(mount, signal);
+    if (source) return { ...source, format: 'xlsx', mount, route, resourceType: 'text' };
+  }
+  const state = ebookImageRoute(route) ? await owner.registry.loadImage(mount, route, signal) : await owner.registry.loadText(mount, route, signal);
+  aborted(signal);
+  if (mount !== state.alias) fail('INVALID_URI', 'Resources require their document alias.');
+  if (isWord(state.format)) {
+    if (recalculate) fail('INVALID_ARGUMENT', 'Word resources do not support recalculation.');
+    return {...state.source, format: state.format, mount, route, resourceType: route.endsWith('.png') ? 'image' : 'text'};
+  }
+  if (recalculate && (state.format !== 'xlsx' || !workbookRoute(route))) fail('INVALID_ARGUMENT', 'Recalculation requires an XLSX reading, worksheet, range, or cell resource.');
+  if (route !== 'reading.txt' && !state.resources[route] && !materializesOnRead(state.format, route)) {
+    fail('RESOURCE_NOT_FOUND', 'The resource was not registered; use a returned reference.');
+  }
+  return { ...state.source, format: state.format, mount, route, resourceType: state.resources[route]?.type === 'image' ? 'image' : 'text' };
+}
+
+async function rebindWord(owner: ResourceBinding, args: ServiceArgs, route: string): Promise<BoundResource | undefined> {
+  if (!isWord(args.format) || cursorSupplied(args.cursor)) return undefined;
+  const fresh = await owner.bind({ ...args, resourceUri: undefined });
+  fresh.args.resourceUri = owner.registry.uri(fresh.state.mount, route);
+  return fresh;
+}
+
+export async function bindResource(owner: ResourceBinding, args: ServiceArgs, selectedText = false): Promise<BoundResource> {
+  aborted(args.signal);
+  const borrowed = owner.service.routedSnapshot?.(args.source);
+  const snapshot = borrowed ?? await owner.service.snapshot(args.source, args.format, args.signal);
+  try {
+    let bytes: Buffer | undefined;
+    const snapshotBytes = async () => bytes ??= await readFile(snapshot.file);
+    const source = { sourcePath: args.source.path, sourceIdentity: args.source.identity, sourceHash: snapshot.hash,
+      scope: args.source.scope ?? 'host-private', world: args.source.world ?? 'host-private' };
+    let state;
+    if (args.resourceUri) {
+      const parsed = parseResourceUri(args.resourceUri);
+      try {
+        state = args.intent === 'image' ? await owner.registry.loadImage(parsed.mount, parsed.route, args.signal)
+          : selectedText ? await owner.registry.loadText(parsed.mount, parsed.route, args.signal) : await owner.registry.load(parsed.mount, args.signal);
+      } catch (caught) {
+        const code = (caught as { code?: string })?.code;
+        const aliasMissing = code === 'ENOENT'
+          || code === 'DOCUMENT_RESOURCE_NOT_FOUND' && (caught as { reason?: string }).reason === 'alias-not-registered';
+        const rebound = aliasMissing || code === 'DOCUMENT_RESOURCE_EXPIRED' ? await rebindWord(owner, args, parsed.route) : undefined;
+        if (rebound) return rebound;
+        if (code === 'ENOENT') {
+          throw new DocumentError('DOCUMENT_RESOURCE_EXPIRED', 'The resource alias is no longer registered; read the source to establish a new reading.', { stage: 'resource' });
+        }
+        throw caught;
+      }
+      if (parsed.mount !== state.alias) fail('INVALID_URI', 'Resources require their document alias.');
+      if (state.source.sourceIdentity !== source.sourceIdentity || state.source.world !== source.world || state.format === 'pdf' && state.source.scope !== source.scope) fail('RESOURCE_ACCESS_DENIED', 'The resource belongs to a different filesystem source.');
+      if (state.source.sourceHash !== snapshot.hash) {
+        const rebound = await rebindWord(owner, args, parsed.route);
+        if (rebound) return rebound;
+        fail('RESOURCE_SOURCE_CHANGED', cursorSupplied(args.cursor) ? staleCursorMessage(basename(args.source.path.replaceAll('\\', '/')))
+          : 'The source has changed; read its native path to establish a new revision.', { retryClass: 'changed-request' });
+      }
+      if (state.format !== args.format) fail('RESOURCE_ACCESS_DENIED', 'The resource source format does not match.');
+      const officeInputChanged = args.format !== 'pdf' && state.recipe.officeInputPolicy !== 'source-content-1';
+      if (officeInputChanged || args.intent !== 'image' && state.recipe.version !== readingVersion(args.format)) {
+        const rebound = await rebindWord(owner, args, parsed.route);
+        if (rebound) return rebound;
+        fail('RESOURCE_RECIPE_CHANGED', officeInputChanged
+          ? 'The frozen Office representation uses an older input policy. Read the native path to establish a new representation.'
+          : 'The frozen reading encoding differs from this deployment. Read the native path to establish a new representation.');
+      }
+    } else {
+      args = {...args, format:await owner.service.detectSnapshotFormat(snapshot,args.format,args.signal,snapshotBytes)};
+      const backend = args.intent === 'image' && !isWord(args.format) ? null : await owner.backendIdentity(args.format, args.signal);
+      const recipe: ReadingRecipe = { version: readingVersion(args.format), selection: normalizeSelection(args.format, args.selection ?? {}, owner.config) ?? null,
+        lineWidth: owner.config.maxLineChars,
+        renderDpi: owner.config.renderDpi, officeInputPolicy: 'source-content-1',
+        grid: owner.config.grid ?? {}, backend, intent: isWord(args.format) ? 'text' : args.intent ?? 'text' };
+      if (isWord(args.format)) {
+        const binding = await owner.service.officeHost.bind('convert', args.signal).catch(error => {
+          aborted(args.signal);
+          if (error instanceof DocumentError && error.code === 'DOCUMENT_BACKEND_UNAVAILABLE') return undefined;
+          throw error;
+        });
+        recipe.officeGeneration = binding?.generation ?? null;
+      }
+      if (args.format === 'pdf' && args.intent !== 'image') {
+        recipe.lineWidth = owner.config.lineWidth ?? owner.config.maxLineChars;
+        recipe.renderDpi = 0; recipe.officeInputPolicy = ''; recipe.grid = {};
+      }
+      const {scope: _scope,...wordSource}=source;
+      const key = hash(jsonBytes({ source: isWord(args.format)?wordSource:source, recipe }));
+      state = await owner.registry.findOrCreate(key, source, args.format, recipe, snapshotBytes,
+        selectedText && isEbook(args.format) ? 'reading.txt' : undefined);
+      state = await owner.registry.assignAlias(state, async () => {
+        const current = await args.source.stat(args.signal);
+        if (!current || current.version !== snapshot.version) fail('SOURCE_CHANGED', 'Source changed before its alias could be registered.');
+      }, args.signal);
+    }
+    const original = args.source;
+    const registry = owner.registry, registered = state;
+    const frozen = { ...original, version: snapshot.version, open: async function* (signal?: AbortSignal) {
+      aborted(signal); bytes ??= await registry.bytes(registered, 'source.bin'); aborted(signal); yield bytes;
+    } };
+    return { state, source: frozen, args: { ...args, source: frozen } };
+  } finally { if (!borrowed) await rm(snapshot.directory, { recursive: true, force: true }); }
+}
+
+export async function backendIdentity(owner: BackendIdentity, format: string, signal?: AbortSignal) {
+  if (isEbook(format)) return (await ebookHealth(owner.config)).parseFingerprint;
+  if (format === 'pdf') {
+    const health = await owner.service.pdfTextHealth(signal);
+    const fingerprint = health.pdfTextFingerprint ?? health.parseFingerprint;
+    if (typeof fingerprint !== 'string' || !fingerprint) fail('WORKER_PROTOCOL', 'PDF native backend did not supply its identity.');
+    return fingerprint;
+  }
+  const effectiveFormat = ({ doc: 'docx', ppt: 'pptx', xls: 'xlsx' } as Record<string, string>)[format] ?? format;
+  const cached = owner.health.get(effectiveFormat);
+  if (cached) return cached.fingerprint;
+  return owner.flights.run(`backend-health:${effectiveFormat}`, async sharedSignal => {
+    let fingerprint: unknown;
+    if (effectiveFormat === 'docx') fingerprint = await owner.service.wordReader.fingerprint(sharedSignal);
+    else {
+      const health = await (effectiveFormat === 'xlsx' ? owner.service.workbookWorker : owner.service.worker).request('health', { config: owner.config, format: effectiveFormat }, { signal: sharedSignal, timeoutMs: owner.config.metadataTimeoutMs });
+      fingerprint = effectiveFormat === 'xlsx' ? health.workbookFingerprint : health.parseFingerprint;
+    }
+    if (typeof fingerprint !== 'string' || !fingerprint) fail('WORKER_PROTOCOL', 'Worker did not supply a parser identity.');
+    owner.health.set(effectiveFormat, { fingerprint });
+    return fingerprint;
+  }, signal);
+}
+

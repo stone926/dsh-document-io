@@ -1,0 +1,176 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "code": {
+      "type": "string"
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "input",
+        "permission",
+        "policy",
+        "capability",
+        "conversion",
+        "resource",
+        "busy",
+        "cancelled",
+        "write"
+      ]
+    },
+    "stage": {
+      "type": "string"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "message": {
+      "type": "string"
+    },
+    "retryClass": {
+      "type": "string",
+      "enum": [
+        "none",
+        "after-capacity",
+        "resume-with-cache",
+        "changed-request"
+      ]
+    },
+    "requiresUserAction": {
+      "type": "boolean"
+    },
+    "progress": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "committedUnits": {
+              "type": "integer"
+            },
+            "lastStage": {
+              "type": "string"
+            },
+            "failedPage": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "committedUnits",
+            "lastStage",
+            "failedPage"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "recovery": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "call": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "file_path": {
+                  "type": "string"
+                },
+                "offset": {
+                  "type": "integer"
+                },
+                "limit": {
+                  "type": "integer"
+                },
+                "view": {
+                  "type": "string",
+                  "enum": [
+                    "auto",
+                    "text",
+                    "image"
+                  ]
+                },
+                "page": {
+                  "type": "integer"
+                },
+                "sheet": {
+                  "type": "string"
+                },
+                "range": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "file_path"
+              ]
+            }
+          },
+          "required": [
+            "label",
+            "call"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "residualPath": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "diagnostic": {
+      "type": "string"
+    },
+    "setup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bundle": {
+          "type": "string",
+          "const": "dsh-document-io"
+        },
+        "action": {
+          "type": "string",
+          "const": "open-bundle"
+        }
+      },
+      "required": [
+        "bundle",
+        "action"
+      ]
+    }
+  },
+  "required": [
+    "code",
+    "category",
+    "stage",
+    "reason",
+    "message",
+    "retryClass",
+    "requiresUserAction",
+    "progress",
+    "recovery",
+    "residualPath"
+  ]
+}

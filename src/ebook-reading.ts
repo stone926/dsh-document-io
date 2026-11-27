@@ -1,0 +1,150 @@
+import type { TableReadingAtom } from './grid-types.js';
+
+export interface EbookReadingPiece {
+  text: string;
+  marker?: true;
+  pictures?: number[];
+}
+
+export interface EbookCellPiece extends EbookReadingPiece {
+  table?: string;
+  boundary?: 'open' | 'close';
+}
+
+export function ebookMarker(text: string, pictures?: number[]): EbookReadingPiece {
+  return { text, marker: true, ...(pictures?.length ? { pictures } : {}) };
+}
+
+const RESERVED_START = new RegExp(
+  '^\\s*\\[(?:page|slide|sheet|workbook|formula|table|image|figure|media|textbox|labels|drawing|comment|footnote|endnote'
+  + '|note|small|code|continued)\\b', 'iu',
+);
+const CONTINUED = '[continued] ';
+export const EBOOK_ATOMIC_LINE_LIMIT = 16_384;
+export const EBOOK_READING_LINE_LIMIT = EBOOK_ATOMIC_LINE_LIMIT + CONTINUED.length + 1;
+
+function normalizedLines(parts: readonly EbookCellPiece[]): EbookCellPiece[][] {
+  const lines: EbookCellPiece[][] = [[]];
+  for (const piece of parts) {
+    if (piece.marker) {
+      lines.at(-1)!.push(piece);
+      continue;
+    }
+    for (const [index, fragment] of piece.text.split('\n').entries()) {
+      if (index) lines.push([]);
+      if (!fragment) continue;
+      const line = lines.at(-1)!;
+      const previous = line.at(-1);
+      const text = fragment.replace(/\s+/gu, ' ');
+      if (previous && !previous.marker) previous.text += previous.text.endsWith(' ') && text.startsWith(' ')
+        ? text.slice(1) : text;
+      else line.push({ text });
+    }
+  }
+  return lines.map(line => {
+    const first = line[0], last = line.at(-1);
+    if (first && !first.marker) first.text = first.text.trimStart();
+    if (last && !last.marker) last.text = last.text.trimEnd();
+    return line.filter(piece => piece.text);
+  });
+}
+
+function joinLines(lines: EbookCellPiece[][]): EbookCellPiece[] {
+  return lines.flatMap((line, index) => index ? [{ text: '\n' }, ...line] : line);
+}
+
+export function ebookParagraph(parts: readonly EbookReadingPiece[], indent: string = ''): EbookReadingPiece[] {
+  const trimmed = normalizedLines(parts);
+  const first = trimmed.findIndex(line => line.length);
+  if (first < 0) return [];
+  let last = trimmed.length - 1;
+  while (!trimmed[last]!.length) last--;
+  return [{ text: indent }, ...joinLines(trimmed.slice(first, last + 1))];
+}
+
+export function ebookTableCell(parts: readonly EbookCellPiece[]) {
+  const pieces = joinLines(normalizedLines(parts));
+  const readingAtoms: TableReadingAtom[] = [];
+  const nested = pieces.some(piece => piece.table);
+  const contentParts: ({ text: string } | { table: string })[] = [];
+  let offset = 0, depth = 0;
+  let group: TableReadingAtom | undefined;
+  for (const piece of pieces) {
+    const start = offset;
+    offset += piece.text.length;
+    if (piece.boundary === 'open') {
+      if (depth++ === 0) group = { start, end: offset };
+    } else if (piece.boundary === 'close') {
+      if (--depth === 0 && group) {
+        group.end = offset;
+        readingAtoms.push(group);
+        group = undefined;
+      }
+    } else if (piece.marker) {
+      if (!group) readingAtoms.push({ start, end: offset, ...(piece.pictures ? { pictures: piece.pictures } : {}) });
+      else for (const occurrence of piece.pictures ?? []) (group.pictures ??= []).push(occurrence);
+    }
+    if (nested) {
+      const previous = contentParts.at(-1);
+      if (piece.table) contentParts.push({ table: piece.table });
+      else if (previous && 'text' in previous) previous.text += piece.text;
+      else contentParts.push({ text: piece.text });
+    }
+  }
+  return {
+    text: pieces.map(piece => piece.text).join(''),
+    ...(readingAtoms.length ? { readingAtoms } : {}),
+    ...(nested ? { contentParts } : {}),
+  };
+}
+
+export function wrapEbookPieces(parts: readonly EbookReadingPiece[], width: number, continuation: string): EbookReadingPiece[] {
+  const lines: EbookReadingPiece[] = [];
+  let line = '', continued = false, startsWithMarker = false, hasVisible = false;
+  let pictures: number[] = [];
+  const finish = (nextContinued: boolean) => {
+    const escaped = !continuation || startsWithMarker || !RESERVED_START.test(line) ? line : `\\${line}`;
+    lines.push({ text: `${continued ? continuation : ''}${escaped}`, ...(pictures.length ? { pictures } : {}) });
+    pictures = [];
+    line = '';
+    continued = nextContinued;
+    startsWithMarker = false;
+    hasVisible = false;
+  };
+  const append = (text: string, marker: boolean) => {
+    if (!hasVisible && text.trim()) {
+      hasVisible = true;
+      startsWithMarker = marker;
+    }
+    line += text;
+  };
+  const limit = () => Math.max(2, width - (continued ? continuation.length : 0));
+  for (const part of parts) {
+    if (part.marker) {
+      if (line && line.length + part.text.length > limit()) finish(true);
+      append(part.text, true);
+      for (const occurrence of part.pictures ?? []) pictures.push(occurrence);
+      continue;
+    }
+    for (const [index, text] of part.text.split('\n').entries()) {
+      if (index) finish(false);
+      for (let start = 0; start < text.length;) {
+        if (line.length >= limit()) finish(true);
+        let end = Math.min(text.length, start + limit() - line.length);
+        if (end < text.length && /[\ud800-\udbff]/u.test(text[end - 1]!)) end--;
+        if (end === start) {
+          finish(true);
+          continue;
+        }
+        append(text.slice(start, end), false);
+        start = end;
+      }
+    }
+  }
+  finish(false);
+  return lines;
+}
+
+export function wrapEbookReading(parts: readonly EbookReadingPiece[], width: number, continuation = CONTINUED): string[] {
+  return wrapEbookPieces(parts, width, continuation).map(piece => piece.text);
+}

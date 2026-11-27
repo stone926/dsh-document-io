@@ -1,0 +1,174 @@
+import type { DefaultTreeAdapterMap } from 'parse5';
+
+type Element = DefaultTreeAdapterMap['element'];
+export interface EbookStylesheet { href: string; source: string; unevaluated: string[] }
+export interface StyleEvidence { property: string; value: string; selector: string; href: string; important: boolean; inherited?: boolean }
+export interface EbookStyle { values: Record<string, string>; evidence: StyleEvidence[]; own: Record<string, string> }
+interface Declaration { property: string; value: string; important: boolean }
+interface Rule { selector: string; parts: string[]; relations: string[]; specificity: number; declarations: Declaration[]; href: string }
+const inherited = new Set(['color', 'font-size', 'font-family', 'font-style', 'font-weight', 'line-height', 'text-align', 'text-indent', 'visibility', 'writing-mode', '-webkit-writing-mode', 'list-style-type']);
+const properties = new Set([...inherited, 'display', 'text-decoration', 'vertical-align', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left']);
+const attribute = (node: Element, name: string) => node.attrs.find(item => item.name === name)?.value ?? '';
+
+function withoutComments(source: string) {
+  let result = '', quote = '';
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i]!;
+    if (char === '\\') { result += source.slice(i, i + 2); i++; continue; }
+    if (quote) { result += char; if (char === quote) quote = ''; continue; }
+    if (char === '"' || char === "'") { quote = char; result += char; }
+    else if (char === '/' && source[i + 1] === '*') { const end = source.indexOf('*/', i + 2); if (end < 0) break; i = end + 1; }
+    else result += char;
+  }
+  return result;
+}
+
+function split(source: string, separator: string): string[] {
+  const result: string[] = []; let start = 0, quote = '', depth = 0;
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i]!;
+    if (char === '\\') { i++; continue; }
+    if (quote) { if (char === quote) quote = ''; continue; }
+    if (char === '"' || char === "'") { quote = char; continue; }
+    if (char === '(' || char === '[') depth++;
+    else if (char === ')' || char === ']') depth--;
+    else if (!depth && char === separator) { result.push(source.slice(start, i)); start = i + 1; }
+  }
+  result.push(source.slice(start)); return result;
+}
+function declarations(source: string): Declaration[] {
+  const result: Declaration[] = [];
+  for (const item of split(withoutComments(source), ';')) {
+    const match = /^\s*([\w-]+)\s*:\s*([\s\S]*?)\s*$/.exec(item); if (!match) continue;
+    const property = match[1]!.toLowerCase(), important = /!\s*important\s*$/i.test(match[2]!);
+    const value = match[2]!.replace(/!\s*important\s*$/i, '').trim(); if (!value) continue;
+    if (property === 'margin' || property === 'padding') {
+      const parts = value.split(/\s+/); if (parts.length > 4 || parts.some(part => /[()]/.test(part))) continue;
+      for (const [index, side] of ['top', 'right', 'bottom', 'left'].entries()) result.push({ property: `${property}-${side}`, value: parts[index] ?? parts[index === 2 ? 0 : 1] ?? parts[0]!, important });
+    } else if (property === 'list-style') {
+      const type = value.split(/\s+/).find(part => /^(?:none|disc|circle|square|decimal|lower-alpha|upper-alpha|lower-roman|upper-roman)$/.test(part));
+      if (type) result.push({ property: 'list-style-type', value: type, important });
+    } else if (properties.has(property)) result.push({ property, value, important });
+  }
+  return result;
+}
+function selector(value: string): Pick<Rule, 'parts' | 'relations' | 'specificity'> | undefined {
+  if (value.length > 4096 || !/^[\w.*#\s>\-]+$/.test(value)) return;
+  const parts = value.trim().split(/\s*(>)\s*|\s+/).filter(Boolean), compounds: string[] = [], relations: string[] = [];
+  let relation = ' ';
+  for (const part of parts) {
+    if (part === '>') { if (!compounds.length || relation === '>') return; relation = '>'; continue; }
+    if (!/^(?:[a-z][\w-]*|\*)?(?:[.#][\w-]+)*$/i.test(part) || !part) return;
+    if (compounds.length) relations.push(relation); compounds.push(part); relation = ' ';
+  }
+  if (!compounds.length || compounds.length > 64 || relation === '>') return;
+  const specificity = compounds.reduce((sum, part) => sum + (part.match(/#/g)?.length ?? 0) * 1e9 + (part.match(/\./g)?.length ?? 0) * 1e5 + (/^[a-z]/i.test(part) ? 1 : 0), 0);
+  return { parts: compounds, relations, specificity };
+}
+function compound(node: Element, value: string) {
+  const type = /^[\w-]+/.exec(value)?.[0]; if (type && node.tagName !== type.toLowerCase()) return false;
+  for (const match of value.matchAll(/([.#])([\w-]+)/g)) if (match[1] === '#' ? attribute(node, 'id') !== match[2] : !attribute(node, 'class').split(/\s+/).includes(match[2]!)) return false;
+  return true;
+}
+function matches(node: Element, rule: Rule, index = rule.parts.length - 1, memo = new WeakMap<Element, Map<number, boolean>>()): boolean {
+  const stored = memo.get(node)?.get(index); if (stored !== undefined) return stored;
+  const remember = (value: boolean) => { const entries = memo.get(node) ?? new Map<number, boolean>(); entries.set(index, value); memo.set(node, entries); return value; };
+  if (!compound(node, rule.parts[index]!)) return remember(false);
+  if (!index) return remember(true);
+  let parent = node.parentNode;
+  while (parent && 'tagName' in parent) {
+    if (matches(parent, rule, index - 1, memo)) return remember(true);
+    if (rule.relations[index - 1] === '>') return remember(false);
+    parent = parent.parentNode;
+  }
+  return remember(false);
+}
+
+export class EbookStyles {
+  readonly stylesheets: EbookStylesheet[] = [];
+  private readonly rules: Rule[] = [];
+  private readonly candidates = new Map<string, number[]>();
+  private readonly cache = new WeakMap<Element, EbookStyle>();
+  constructor(private readonly maxRules: number, private readonly exceeded: () => never) {}
+  add(href: string, source: string) {
+    const sheet: EbookStylesheet = { href, source, unevaluated: [] }; this.stylesheets.push(sheet);
+    const css = withoutComments(source), ranges: { selector: string; body: string; nested: boolean }[] = [];
+    let start = 0, body = 0, depth = 0, quote = '', nested = false, head = '';
+    for (let i = 0; i < css.length; i++) {
+      const char = css[i]!; if (char === '\\') { i++; continue; }
+      if (quote) { if (char === quote) quote = ''; continue; }
+      if (char === '"' || char === "'") { quote = char; continue; }
+      if (!depth && char === ';') { const statement = css.slice(start, i + 1).trim(); if (statement) sheet.unevaluated.push(statement); start = i + 1; }
+      else if (char === '{') { if (!depth) { head = css.slice(start, i).trim(); body = i + 1; nested = false; } else nested = true; depth++; }
+      else if (char === '}' && depth && !--depth) { ranges.push({ selector: head, body: css.slice(body, i), nested }); start = i + 1; }
+    }
+    if (css.slice(start).trim()) sheet.unevaluated.push(css.slice(start).trim());
+    for (const range of ranges) {
+      if (range.nested || range.selector.startsWith('@')) { sheet.unevaluated.push(range.selector); continue; }
+      const values = declarations(range.body);
+      for (const value of split(range.selector, ',').map(item => item.trim())) {
+        const parsed = selector(value); if (!parsed) { sheet.unevaluated.push(value); continue; }
+        if (this.rules.length >= this.maxRules) this.exceeded();
+        const last = parsed.parts.at(-1)!, id = /#([\w-]+)/.exec(last)?.[1], cls = /\.([\w-]+)/.exec(last)?.[1], type = /^[a-z][\w-]*/i.exec(last)?.[0];
+        const key = id ? `#${id}` : cls ? `.${cls}` : type ? type.toLowerCase() : '*';
+        const indexes = this.candidates.get(key) ?? []; indexes.push(this.rules.length); this.candidates.set(key, indexes);
+        this.rules.push({ selector: value, ...parsed, declarations: values, href });
+      }
+    }
+  }
+  style(node: Element): EbookStyle {
+    const cached = this.cache.get(node); if (cached) return cached;
+    const parent = node.parentNode && 'tagName' in node.parentNode ? this.style(node.parentNode) : undefined;
+    const values: Record<string, string> = {}, own: Record<string, string> = {}, evidence = new Map<string, StyleEvidence>(), ranks = new Map<string, number>();
+    if (parent) for (const [property, value] of Object.entries(parent.values)) if (inherited.has(property)) {
+      values[property] = value;
+      const from = parent.evidence.find(item => item.property === property); if (from) evidence.set(property, { ...from, inherited: true });
+    }
+    const apply = (items: Declaration[], specificity: number, rule: string, href: string) => {
+      for (const item of items) {
+        const rank = (item.important ? 1e15 : 0) + specificity; if (rank < (ranks.get(item.property) ?? -1)) continue;
+        ranks.set(item.property, rank); own[item.property] = item.value;
+        const value = item.value === 'inherit' || item.value === 'unset' && inherited.has(item.property) ? parent?.values[item.property] : /^(?:initial|unset)$/.test(item.value) ? undefined : item.value;
+        if (value === undefined) delete values[item.property]; else values[item.property] = value;
+        evidence.set(item.property, { property: item.property, value: item.value, selector: rule, href, important: item.important });
+      }
+    };
+    const indexes = new Set<number>();
+    for (const key of ['*', node.tagName, `#${attribute(node, 'id')}`, ...attribute(node, 'class').split(/\s+/).filter(Boolean).map(value => `.${value}`)]) for (const index of this.candidates.get(key) ?? []) indexes.add(index);
+    for (const index of [...indexes].sort((a, b) => a - b)) { const rule = this.rules[index]!; if (matches(node, rule)) apply(rule.declarations, rule.specificity, rule.selector, rule.href); }
+    apply(declarations(attribute(node, 'style')), 1e13, '[style]', '#inline');
+    const result = { values, own, evidence: [...evidence.values()] }; this.cache.set(node, result); return result;
+  }
+}
+
+function em(value: string | undefined) { return value && /^-?(?:\d*\.)?\d+(?:em)?$/.test(value) ? Number.parseFloat(value) : undefined; }
+export function styleHeading(style: EbookStyle): number | undefined {
+  const size = em(style.own['font-size']);
+  if (size !== undefined && size >= 1.2 && (style.values['text-align'] === 'center' || /^(?:bold|[6-9]00)$/.test(style.values['font-weight'] ?? ''))) return size >= 1.7 ? 1 : 2;
+  if (style.values['text-align'] === 'center' && (em(style.own['margin-top']) ?? 0) >= 1 && (em(style.own['margin-bottom']) ?? 0) >= 0.5) return 3;
+  return undefined;
+}
+export function styleIndented(style: EbookStyle) { return (em(style.own['margin-left']) ?? 0) >= 1 && (em(style.own['margin-right']) ?? 0) >= 1; }
+export function inlineScript(tag: string, style: EbookStyle): 'sub' | 'super' | undefined {
+  const alignment = style.values['vertical-align'];
+  if (alignment === 'sub' || alignment === 'super') return alignment;
+  if (alignment !== undefined) return undefined;
+  return tag === 'sub' ? 'sub' : tag === 'sup' ? 'super' : undefined;
+}
+
+export function isSmallerInlineStyle(style: EbookStyle, parent?: EbookStyle): boolean {
+  const value = style.own['font-size'];
+  if (!value) return false;
+  if (value === 'smaller') return true;
+  const length = /^((?:\d*\.)?\d+)(em|%|rem|px|pt)$/u.exec(value);
+  if (!length) return false;
+  const amount = Number(length[1]), unit = length[2];
+  if (unit === '%') return amount < 100;
+  if (unit === 'em') return amount < 1;
+  const parentValue = /^((?:\d*\.)?\d+)(rem|px|pt)$/u.exec(parent?.values['font-size'] ?? '');
+  if (!parentValue) return false;
+  const parentAmount = Number(parentValue[1]), parentUnit = parentValue[2];
+  if (unit === parentUnit) return amount < parentAmount;
+  if (unit === 'rem' || parentUnit === 'rem') return false;
+  return amount * (unit === 'pt' ? 4 / 3 : 1) < parentAmount * (parentUnit === 'pt' ? 4 / 3 : 1);
+}

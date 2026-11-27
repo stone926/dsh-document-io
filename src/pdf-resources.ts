@@ -1,0 +1,272 @@
+import type { DocumentResources } from './document-resources.js';
+import type { BoundResource, ResourceState, TextResource, PdfTextSelection, PdfPageIndexEntry, ResourceAlert, ResourceReference, PreparedBundleExport, ExportFile } from './resource-types.js';
+import type { DerivedArtifact } from './service-types.js';
+import type { WindowCandidate } from './read-window-types.js';
+import type { FrozenReading, ReadingProjection } from './reading-navigation.js';
+import { DocumentError, aborted, isSourceFailure } from './errors.js';
+import { jsonBytes, hash } from './resource-registry.js';
+import { extractionAccounting, withCodeImpact } from './reading-semantics.js';
+import { distinctLeafAlerts, lineRange } from './reading-facts.js';
+import { isPdfDocumentLeaf, PDF_DOCUMENT_SIDECARS, PDF_PAGE_SIDECARS, pdfPageTextLeaf } from './pdf-routes.js';
+
+const representation = 'pdf-document-text-v1';
+const NO_PAGE_IMAGE_CODES = ['DOCUMENT_PAGE_OUT_OF_RANGE', 'DOCUMENT_INVALID_ARGUMENT', 'DOCUMENT_TYPE_MISMATCH'];
+const split = (bytes: Buffer) => bytes.toString('utf8').replace(/\n$/, '').split('\n');
+const bytes = (lines: string[]) => Buffer.from(lines.join('\n') + (lines.length ? '\n' : ''));
+const fail = (code: string, message: string): never => { throw new DocumentError(`DOCUMENT_${code}`, message, { stage: 'pdf-text' }); };
+interface PdfTextAlert { code: string; message: string; severity?: string; count?: number }
+export interface PdfTextDiagnostics { semanticQuality: 'known-loss' | 'not-verified'; alerts: (PdfTextAlert & { page?: number })[]; pages: { page: number; semanticQuality: 'known-loss' | 'not-verified'; alerts: PdfTextAlert[] }[] }
+interface Raw { schema: string; pageCount: number; selection: unknown; pages: { page: number; text: string; diagnostics: unknown }[] }
+export const pdfPageAlerts = (values: PdfTextDiagnostics['alerts'], page?: number): ResourceAlert[] => values.map(value => {
+  const index = value.page ?? page;
+  return withCodeImpact({ code: value.code, message: `${value.page ? `Physical page ${value.page}: ` : ''}${value.message}`, severity: value.severity ?? 'warning',
+    ...(index ? { unit: { kind: 'page' as const, index } } : {}),
+    ...(Number.isSafeInteger(value.count) && value.count! > 0 ? { count: value.count } : {}) });
+});
+function selectedPages(value: string | number[], maximum: number) {
+  const ranges = Array.isArray(value) ? value.map(page => [page, page]) : value.length <= 4096 ? value.split(',').map(part => {
+    const match = /^\s*([1-9]\d*)(?:\s*-\s*([1-9]\d*))?\s*$/.exec(part);
+    if (!match) fail('INVALID_ARGUMENT', 'pages requires physical page numbers or closed ranges.');
+    return [Number(match![1]), Number(match![2] ?? match![1])];
+  }) : [];
+  const result = new Set<number>();
+  for (const [start, end] of ranges) {
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start! < 1 || end! < start! || end! - start! + 1 > maximum) fail('INVALID_ARGUMENT', 'The PDF page selection exceeds its page budget.');
+    for (let page = start!; page <= end!; page++) result.add(page);
+    if (result.size > maximum) fail('TOO_LARGE', 'The PDF page selection exceeds its page budget.');
+  }
+  if (!result.size) fail('INVALID_ARGUMENT', 'pages requires at least one physical page.');
+  return [...result].sort((a, b) => a - b);
+}
+
+export class PdfResources {
+  constructor(readonly owner: DocumentResources) {}
+  get registry() { return this.owner.registry; }
+  async checkSource(bound: BoundResource) {
+    aborted(bound.args.signal);
+    const current = await bound.source.stat(bound.args.signal);
+    if (!current || current.version !== bound.source.version) fail('SOURCE_CHANGED', 'The PDF source changed during this read; read its native path again.');
+  }
+  async ensure(bound: BoundResource, page?: number): Promise<ResourceState> {
+    const key = page ?? 'all';
+    const published = (state: ResourceState) => Boolean(page ? state.resources[`pages/${page}/reading.txt`] : state.journal.sealed);
+    if (published(bound.state)) {
+      await this.checkSource(bound);
+      return bound.state;
+    }
+    const flight = hash(jsonBytes({ mount: bound.state.mount, selection: key, sourceVersion: bound.source.version }));
+    const state = await this.owner.flights.run(`pdf:${flight}`, async signal => {
+      let current = await this.registry.load(bound.state.mount);
+      if (published(current)) return current;
+      const previousFailure = current.failures[key];
+      if (bound.args.resourceUri && previousFailure && isSourceFailure(previousFailure.code)) {
+        throw new DocumentError(previousFailure.code, previousFailure.message, { ...previousFailure, retryClass: 'changed-request' });
+      }
+      if (current.recipe.lineWidth !== (this.owner.config.lineWidth ?? this.owner.config.maxLineChars)) fail('RESOURCE_RECIPE_CHANGED', 'The PDF projection policy changed; read its native path again.');
+      let parsed: DerivedArtifact;
+      try {
+        parsed = await this.owner.service.derivePdfDocumentText({ ...bound.args, page, signal, parserFingerprint: current.recipe.backend ?? undefined });
+      } catch (caught) {
+        const error: Partial<DocumentError> = caught && typeof caught === 'object' ? caught as DocumentError : {};
+        const code = typeof error.code === 'string' ? error.code : undefined;
+        if (!signal.aborted && !(code && ['FS_ABORTED', 'DOCUMENT_BUSY', 'DOCUMENT_SOURCE_CHANGED'].includes(code))) {
+          const failedPage = typeof error.details?.failedPage === 'number' ? error.details.failedPage : page;
+          const noPageImage = !!code && NO_PAGE_IMAGE_CODES.includes(code);
+          const recovery = noPageImage ? null : failedPage ? { file_path: current.source.sourcePath, view: 'image', page: failedPage } : { file_path: current.source.sourcePath };
+          if (error === caught) error.details = { ...error.details, recovery, committedUnits: 0, retryClass: 'changed-request' };
+          if (!code || isSourceFailure(code, error.reason)) await this.registry.locked(current.mount, state => {
+            state.failures[key] = { unit: key, code: code ?? 'DOCUMENT_PARSE_FAILED', message: code && typeof error.message === 'string' ? error.message : 'Document parsing failed unexpectedly.', stage: error.stage ?? 'pdf-text', committedUnits: 0, recovery,
+              budget: { maxDocumentPages: this.owner.config.maxDocumentPages, maxViewBytes: this.owner.config.maxViewBytes, maxArtifactBytes: this.owner.config.maxArtifactBytes, pdfTextTimeoutMs: this.owner.config.pdfTextTimeoutMs }, backend: state.recipe.backend ?? undefined };
+          });
+        }
+        throw caught;
+      }
+      const artifact = (name: string) => {
+        const value = parsed.artifacts[name];
+        if (!value) fail('WORKER_PROTOCOL', `Missing PDF text artifact ${name}.`);
+        return value!;
+      };
+      const index = JSON.parse(artifact('page-index.json').toString()) as { pageCount: number; totalLines: number; pages: PdfPageIndexEntry[] };
+      const diagnostic = JSON.parse(artifact('diagnostics.json').toString()) as PdfTextDiagnostics;
+      const allLines = split(artifact('reading.txt'));
+      const stored: Record<string, string> = {};
+      for (const [name, value] of Object.entries(parsed.artifacts)) stored[name] = await this.registry.putBytes(current, value, name.endsWith('.json') ? 'json' : 'txt');
+      const navigationIndex = { ...index, pages: index.pages.map(item => ({ ...item, imageRead: { file_path: current.source.sourcePath, view: 'image', page: item.page }, imageUri: this.registry.uri(current.mount, `pages/${item.page}/image.png`) })) };
+      const navigationBytes = jsonBytes(navigationIndex);
+      stored['page-index.json'] = await this.registry.putBytes(current, navigationBytes, 'json');
+      const publicManifest = JSON.parse(artifact('manifest.json').toString());
+      publicManifest.artifacts.pageIndex = { path: 'page-index.json', bytes: navigationBytes.length, sha256: hash(navigationBytes) };
+      publicManifest.navigationPolicy = 'physical-page-image-read-v1';
+      stored['manifest.json'] = await this.registry.putBytes(current, jsonBytes(publicManifest), 'json');
+      const selection: PdfTextSelection = { ...index, artifacts: stored, semanticQuality: diagnostic.semanticQuality };
+      current = await this.registry.locked(current.mount, state => {
+        if (published(state)) return state;
+        state.pdf ??= { selections: {} };
+        state.pdf.selections[key] = selection;
+        state.sourcePageCount = index.pageCount;
+        const uri = (route: string) => this.registry.uri(state.mount, route);
+        const reference = (route: string, label: string, kind = 'data'): ResourceReference => ({ label, kind, status: 'available', uri: uri(route), reason: null, inline: false, scope: 'document' });
+        const pageImage = (page: number, length: number): ResourceReference => ({ label: `Physical page ${page} image`, kind: 'image', status: 'available', uri: uri(`pages/${page}/image.png`), reason: null, inline: true, lines: [lineRange(1, Math.max(1, length))] });
+        const sidecar = (route: string, filename: string, title: string) => this.registry.publish(state, route, {
+          type: 'text', lines: [], artifactText: stored[filename], representation: 'pdf-native-sidecar-v1', selection: title,
+          references: [], alerts: [], processedUnits: 1, totalUnits: 1, sealed: true,
+        });
+        for (const item of index.pages) {
+          const prefix = `pages/${item.page}/`;
+          if (state.resources[`${prefix}reading.txt`]) continue;
+          const detail = diagnostic.pages.find(value => value.page === item.page)!;
+          const length = item.endLine - item.startLine + 1;
+          const references = [pageImage(item.page, length), reference(`${prefix}data.json`, 'Original native page text'), reference(`${prefix}source-map.json`, 'Page source map'), reference(`${prefix}diagnostics.txt`, 'Page text diagnostics', 'text')];
+          this.registry.publish(state, `${prefix}reading.txt`, {
+            type: 'text', lines: [], pdfSlice: { artifact: stored['reading.txt']!, startLine: item.startLine, endLine: item.endLine },
+            pageSpans: [{ page: item.page, startLine: 1, endLine: length }], representation, selection: `physical PDF page ${item.page}`,
+            references, alerts: pdfPageAlerts(detail.alerts, item.page), processedUnits: 1, totalUnits: 1, sealed: true, semanticQuality: detail.semanticQuality,
+            sourceAccounting: extractionAccounting(pdfPageAlerts(detail.alerts, item.page), detail.alerts.some(item => item.code === 'PDF_NO_NATIVE_TEXT') ? 1 : 0,
+              `physical PDF page ${item.page}`, uri(`${prefix}diagnostics.txt`), uri(`${prefix}data.json`)),
+          });
+          this.registry.publish(state, `${prefix}image.png`, { type: 'image', page: item.page, expectedPageCount: index.pageCount, selection: `physical PDF page ${item.page}`, evidenceKind: 'rendered-page' });
+          for (const route of PDF_PAGE_SIDECARS) this.registry.publish(state, `${prefix}${route}`, {
+            type: 'text', lines: [], selection: `physical PDF page ${item.page} ${route}`, representation: 'pdf-native-sidecar-v1', references: [], alerts: [], processedUnits: 1, totalUnits: 1,
+          });
+          state.pages[item.page] = `${prefix}reading.txt`;
+        }
+        if (page === undefined) {
+          const references = [reference('page-index.json', 'Physical page index'), reference('source-map.json', 'Reading source map'), reference('data.json', 'Original native text'), reference('diagnostics.txt', 'Whole PDF text diagnostics', 'text')];
+          state.journal = { lines: allLines, representation, selection: 'all physical PDF pages', references, alerts: pdfPageAlerts(diagnostic.alerts),
+            pageSpans: index.pages.map(({ page, startLine, endLine }) => ({ page, startLine, endLine })),
+            processedUnits: index.pageCount, totalUnits: index.pageCount, sealed: true, semanticQuality: diagnostic.semanticQuality };
+          state.journal.sourceAccounting = extractionAccounting(pdfPageAlerts(diagnostic.alerts), diagnostic.pages.filter(item => item.alerts.some(value => value.code === 'PDF_NO_NATIVE_TEXT')).length,
+            'all physical PDF pages', uri('diagnostics.txt'), uri('data.json'));
+          for (const [route, file] of PDF_DOCUMENT_SIDECARS) sidecar(route, file, route);
+        }
+        delete state.failures[key];
+        return state;
+      }, signal);
+      return current;
+    }, bound.args.signal);
+    await this.checkSource(bound);
+    bound.state = state;
+    return state;
+  }
+  selection(state: ResourceState, page?: number): PdfTextSelection {
+    const selected = page === undefined ? state.pdf?.selections.all : state.pdf?.selections[page] ?? state.pdf?.selections.all;
+    if (!selected) fail('RESOURCE_NOT_FOUND', 'The requested PDF text selection has not been published.');
+    return selected!;
+  }
+  async json(state: ResourceState, selection: PdfTextSelection, name: string) { return JSON.parse((await this.registry.bytes(state, selection.artifacts[name]!)).toString('utf8')); }
+  async resource(state: ResourceState, route: string): Promise<TextResource> {
+    if (route === 'reading.txt') return state.journal;
+    const resource = state.resources[route];
+    if (!resource || resource.type !== 'text') fail('RESOURCE_TYPE_MISMATCH', 'This PDF resource is not text.');
+    const value = resource as TextResource;
+    this.registry.verify(value);
+    if (value.pdfSlice) {
+      const all = split(await this.registry.bytes(state, value.pdfSlice.artifact));
+      return { ...value, lines: all.slice(value.pdfSlice.startLine - 1, value.pdfSlice.endLine) };
+    }
+    if (value.artifactText) {
+      const data = await this.registry.bytes(state, value.artifactText);
+      const raw = JSON.parse(data.toString('utf8'));
+      return { ...value, lines: split(jsonBytes(raw)), raw };
+    }
+    const leaf = pdfPageTextLeaf(route);
+    if (leaf && leaf.name !== 'reading.txt') {
+      const page = leaf.page, selection = this.selection(state, page);
+      let data;
+      if (leaf.name === 'data.json') {
+        const raw = await this.json(state, selection, 'raw.json') as Raw;
+        data = { ...raw, selection: { kind: 'pages', pages: [page] }, pages: raw.pages.filter(item => item.page === page) };
+      } else if (leaf.name === 'diagnostics.txt') {
+        const diagnostics = await this.json(state, selection, 'diagnostics.json') as PdfTextDiagnostics;
+        data = diagnostics.pages.find(item => item.page === page);
+      } else {
+        const map = await this.json(state, selection, 'source-map.json');
+        const entry = selection.pages.find(item => item.page === page)!;
+        data = { ...map, totalLines: entry.endLine - entry.startLine + 1, lines: map.lines.filter((line: { page: number }) => line.page === page).map((line: { line: number }) => ({ ...line, line: line.line - entry.startLine + 1 })) };
+      }
+      return { ...value, lines: split(jsonBytes(data)), raw: data };
+    }
+    return value;
+  }
+  private async ensureLeaf(bound: BoundResource, route: string) {
+    const leaf = pdfPageTextLeaf(route);
+    if (isPdfDocumentLeaf(route)) await this.ensure(bound);
+    else if (leaf && !bound.state.resources[route]) await this.ensure(bound, leaf.page);
+    else if (!bound.state.resources[route]) fail('RESOURCE_NOT_FOUND', 'The resource has not been registered.');
+  }
+  async read<Value extends FrozenReading | WindowCandidate>(
+    bound: BoundResource, route: string, project: ReadingProjection<Value>,
+  ): Promise<Value> {
+    await this.ensureLeaf(bound, route);
+    const resource = await this.resource(bound.state, route);
+    await this.checkSource(bound);
+    const cursor = this.owner.cursor(bound.state, route, resource.digest, bound.args.cursor);
+    return project(bound.state, route, resource, cursor);
+  }
+  async export(bound: BoundResource, route: string): Promise<PreparedBundleExport> {
+    const args = bound.args, format = args.exportFormat!;
+    if (!['text', 'markdown', 'html', 'json'].includes(format)) fail('INVALID_ARGUMENT', 'PDF native text exports support text, markdown, html and json; PNG requires explicit pages.');
+    const pageRoute = /^pages\/(\d+)\/reading\.txt$/.exec(route);
+    let selected: number[] | undefined;
+    if (pageRoute) selected = [Number(pageRoute[1])];
+    else if (route !== 'reading.txt') {
+      await this.ensureLeaf(bound, route);
+      const resource = await this.resource(bound.state, route);
+      const main = format === 'json' ? 'data.json' : 'reading.txt';
+      if (!['text','json'].includes(format)) fail('RESOURCE_TYPE_MISMATCH', 'PDF sidecars export as text or JSON.');
+      const data = bytes(resource.lines);
+      if (format === 'json') JSON.parse(data.toString());
+      return { format, main, files: [{ name: main, data }], source: this.owner.sourceDto(bound.state), representation: resource.representation!, selection: resource.selection!, alerts: [], coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: 'not-applicable', semanticQuality: 'not-verified' } };
+    } else if (args.pages !== undefined && args.pages !== 'all') selected = selectedPages(args.pages, this.owner.config.maxDocumentPages);
+    if (!selected) { await this.ensure(bound); selected = this.selection(bound.state).pages.map(page => page.page); }
+    else for (const page of selected) await this.ensure(bound, page);
+    const state = bound.state, rawPages: Raw['pages'] = [], lines: string[] = [], mapLines: Record<string, unknown>[] = [], indexPages: PdfPageIndexEntry[] = [], allAlerts: ResourceAlert[] = [];
+    const loaded = new Map<PdfTextSelection, { raw: Raw; map: { lines: { line: number; page: number }[] }; view: string[] }>();
+    let quality: 'known-loss' | 'not-verified' = 'not-verified';
+    for (const page of selected) {
+      const selection = this.selection(state, page), entry = selection.pages.find(item => item.page === page)!;
+      const resource = state.resources[`pages/${page}/reading.txt`] as TextResource;
+      this.registry.verify(resource);
+      let content = loaded.get(selection);
+      if (!content) { content = { raw: await this.json(state, selection, 'raw.json') as Raw, map: await this.json(state, selection, 'source-map.json'), view: split(await this.registry.bytes(state, selection.artifacts['reading.txt']!)) }; loaded.set(selection, content); }
+      const raw = content.raw;
+      rawPages.push(raw.pages.find(item => item.page === page)!);
+      const map = content.map;
+      const base = lines.length;
+      for (const line of map.lines) if (line.page === page) mapLines.push({ ...line, line: line.line - entry.startLine + base + 1 });
+      for (let index = entry.startLine - 1; index < entry.endLine; index++) lines.push(content.view[index]!);
+      indexPages.push({ ...entry, startLine: base + 1, markerLine: base + 1, endLine: lines.length, readingRange: { startLine: base + 1, endLine: lines.length }, sourceTextArtifact: format === 'json' ? 'data.json' : 'raw.json', sourceTextPointer: `/pages/${rawPages.length - 1}/text` });
+      allAlerts.push(...resource.alerts);
+      if (resource.semanticQuality === 'known-loss') quality = 'known-loss';
+    }
+    const selection = { kind: args.pages === undefined && !pageRoute ? 'all' : 'pages', pages: selected };
+    const raw = { schema: 'pdf-native-text-v1', pageCount: state.sourcePageCount, selection, pages: rawPages };
+    const reading = bytes(lines), files: ExportFile[] = [];
+    const main = ({ text: 'reading.txt', markdown: 'document.md', html: 'document.html', json: 'data.json' } as Record<string, string>)[format]!;
+    if (format === 'text') files.push({ name: main, data: reading });
+    else if (format === 'json') files.push({ name: main, data: jsonBytes(raw) }, { name: 'reading.txt', data: reading });
+    else if (format === 'html') files.push({ name: main, data: Buffer.from(`<!doctype html><meta charset="utf-8"><title>PDF native text</title>\n<pre>${reading.toString().replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</pre>\n`) });
+    else {
+      let fenceLength = 3;
+      for (const match of reading.toString().matchAll(/`+/g)) fenceLength = Math.max(fenceLength, match[0].length + 1);
+      const fence = '`'.repeat(fenceLength);
+      files.push({ name: main, data: Buffer.from(`${fence}text\n${reading.toString()}${fence}\n`) });
+    }
+    files.push({ name: 'source-map.json', data: jsonBytes({ schema: 'pdf-source-map-v1', totalLines: lines.length, lines: mapLines }) }, { name: 'page-index.json', data: jsonBytes({ schema: 'pdf-page-index-v1', pageCount: state.sourcePageCount, totalLines: lines.length, pages: indexPages }) }, { name: 'text-manifest.json', data: jsonBytes({ schema: 'pdf-native-export-v1', representation, sourceSha256: state.source.sourceHash, selection, sealed: true, semanticQuality: quality, markers: { origin: 'generated', meaning: '1-based physical PDF page' } }) });
+    const assets = args.include_assets ? 'complete' : 'not-requested';
+    if (format !== 'json') files.push({ name: 'raw.json', data: jsonBytes(raw) });
+    if (format === 'markdown' || format === 'html') files.push({ name: 'reading.txt', data: reading });
+    files.push({ name: 'diagnostics.json', data: jsonBytes({ semanticQuality: quality, pages: rawPages.map(item => ({ page: item.page, diagnostics: item.diagnostics })) }) });
+    const assetMappings = [];
+    if (args.include_assets) for (const page of selected) {
+      const rendered = await this.owner.render({ ...args, resourceUri: this.registry.uri(state.mount, `pages/${page}/image.png`), page: undefined, pages: undefined, selection: undefined, include_assets: undefined });
+      files.push({ name: `assets/page-${String(page).padStart(4, '0')}.png`, data: rendered.image, page, width: rendered.width, height: rendered.height });
+      assetMappings.push({ page, relativePath: files.at(-1)!.name, evidenceKind: 'page-image', sourceSha256: state.source.sourceHash });
+      if (files.reduce((total, item) => total + item.data.length, 0) > this.owner.config.maxArtifactBytes) fail('TOO_LARGE', 'PDF export exceeds its artifact budget.');
+    }
+    if (args.include_assets) files.push({ name: 'assets.json', data: jsonBytes({ resources: assetMappings }) });
+    if (files.reduce((total, item) => total + item.data.length, 0) > this.owner.config.maxArtifactBytes) fail('TOO_LARGE', 'PDF export exceeds its artifact budget.');
+    await this.checkSource(bound);
+    return { format, main, files, source: this.owner.sourceDto(state), representation, selection: selection.kind === 'all' ? 'all physical PDF pages' : `physical PDF pages ${selected.join(',')}`, alerts: distinctLeafAlerts(allAlerts), coverage: { selectedProcessingComplete: true, projectionComplete: true, assets, semanticQuality: quality } };
+  }
+}

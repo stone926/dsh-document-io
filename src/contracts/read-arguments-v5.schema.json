@@ -1,0 +1,42 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "file_path": {
+      "type": "string"
+    },
+    "offset": {
+      "type": "integer"
+    },
+    "limit": {
+      "type": "integer"
+    },
+    "cursor": {
+      "type": "string"
+    },
+    "view": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "text",
+        "image",
+        "outline"
+      ]
+    },
+    "pattern": {
+      "type": "string"
+    },
+    "page": {
+      "type": "integer"
+    },
+    "sheet": {
+      "type": "string"
+    },
+    "range": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "file_path"
+  ]
+}

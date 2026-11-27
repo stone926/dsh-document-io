@@ -1,0 +1,59 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "rowCount": {
+      "type": "integer"
+    },
+    "colCount": {
+      "type": "integer"
+    },
+    "coordinateKind": {
+      "type": "string",
+      "enum": [
+        "worksheet",
+        "table-local"
+      ]
+    },
+    "cells": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "row": {
+            "type": "integer"
+          },
+          "col": {
+            "type": "integer"
+          },
+          "rowSpan": {
+            "type": "integer"
+          },
+          "colSpan": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          },
+          "sourceRef": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "row",
+          "col",
+          "rowSpan",
+          "colSpan",
+          "text"
+        ]
+      }
+    }
+  },
+  "required": [
+    "rowCount",
+    "colCount",
+    "coordinateKind",
+    "cells"
+  ]
+}

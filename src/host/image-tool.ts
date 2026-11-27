@@ -1,0 +1,198 @@
+import { basename } from 'node:path';
+import type { Context } from '@deepseek-ai/cordis';
+import type { JsonSchemaNode, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools';
+import type { FsVersion } from '@deepseek-ai/dsh-fs';
+import type { JsonValue } from '@deepseek-ai/dsh-util-values';
+import type {} from '@deepseek-ai/dsh-agent';
+import type {} from '@deepseek-ai/dsh-attachment';
+import type {} from '@deepseek-ai/dsh-llm';
+import type { AdapterCaps } from '../config.js';
+import type { WorkspaceServices } from '../workspace-services.js';
+import type { ImageReadResult } from '../resource-types.js';
+import type { Selection } from '../service-types.js';
+import { assertDocioInvariants, assertDocioRead } from '../contracts.js';
+import { presentationMeta } from '../presentation/meta.js';
+import { resultNotes } from '../presentation/notes.js';
+import { docioImageContent } from '../presentation/image.js';
+import { IMAGE_PARAMETER_DESCRIPTIONS, imageToolDescription } from '../presentation/guidance.js';
+import { HostDocumentError, toHostError } from './errors.js';
+import type { ToolArgs } from './request.js';
+import { parseReadRequest, requireArguments, validatePath } from './request.js';
+import { readV5Schema } from './schemas.js';
+import {
+  assertSourceVersion,
+  callingWorkspace,
+  deadline,
+  documentFormat,
+  isDocioPath,
+  resolveReadSource,
+  looksLikeDocioPath,
+} from './source.js';
+import { isRecord } from './values.js';
+
+
+export async function assertImageRoute(ctx: Context, exec: ToolRunContext, path: string): Promise<void> {
+  const routed = exec.agent?.session.requestHeader()?.config;
+  const provider = routed?.provider ?? exec.agent?.options.provider;
+  const model = routed?.model ?? exec.agent?.options.model;
+  const llm = ctx.get('llm');
+  if (!provider || !model || !llm) {
+    throw new HostDocumentError(
+      'DOCUMENT_BACKEND_UNAVAILABLE',
+      `cannot read "${path}" as an image: the current model route could not be resolved`,
+    );
+  }
+  const active = await llm.resolveModelInfo(provider, model, exec.signal);
+  if (!active.inputModalities?.includes('image')) {
+    throw new HostDocumentError(
+      'DOCUMENT_BACKEND_UNAVAILABLE',
+      `Model "${model}" does not declare image input; choose an image-capable route`,
+    );
+  }
+}
+
+function requireAttachments(ctx: Context) {
+  const attachments = ctx.get('attachments');
+  if (!attachments) {
+    throw new HostDocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'No durable attachment service is mounted');
+  }
+  if (!attachments.imageLimits.mediaTypes.includes('image/png')) {
+    throw new HostDocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'Deployment does not accept PNG page images');
+  }
+  return attachments;
+}
+
+export async function renderDocumentImage(
+  ctx: Context,
+  exec: ToolRunContext,
+  service: WorkspaceServices,
+  protectedTargets: Set<string>,
+  caps: AdapterCaps,
+  args: ToolArgs,
+  selection?: Selection,
+): Promise<ImageReadResult> {
+  const path = args.file_path;
+  const format = documentFormat(path);
+  const operation = deadline(exec, caps.totalTimeoutMs);
+  let sourcePath: string | undefined;
+  let sourceFormat = format;
+  try {
+    const attachments = requireAttachments(ctx);
+    await assertImageRoute(ctx, operation.exec, path);
+    const { source, target, resource } = await resolveReadSource(ctx, operation.exec, path, caps, service);
+    sourcePath = source.path;
+    sourceFormat = resource?.format ?? format;
+    operation.stage('render');
+    const rendered = await service.renderResource({
+      source,
+      format: sourceFormat ?? '',
+      workspace: callingWorkspace(exec),
+      signal: operation.signal,
+      page: args.page,
+      selection,
+      imageLimits: attachments.imageLimits,
+      resourceUri: resource?.uri ?? (isDocioPath(path) ? path : undefined),
+    });
+    if (rendered.source.displayPath !== source.path) {
+      throw new HostDocumentError('DOCUMENT_WORKER_PROTOCOL', 'Image source did not match the authorized path');
+    }
+    await assertSourceVersion(source, operation.signal);
+    operation.stage('attach');
+    const ref = await attachments.saveImage({
+      data: rendered.image,
+      mediaType: 'image/png',
+      name: `${basename(source.path)}.${rendered.selectionLabel ?? `page-${rendered.page ?? 1}`}.png`,
+    });
+    await assertSourceVersion(source, operation.signal);
+    protectedTargets.add(target.targetKey);
+    ctx.emit('fs/observed', target, { kind: 'present', version: source.version as FsVersion }, operation.exec);
+    return {
+      kind: 'docio-image',
+      schemaVersion: 5,
+      resourceUri: rendered.resourceUri,
+      source: rendered.source,
+      label: rendered.label,
+      image: {
+        attachmentRef: String(ref.attachmentId),
+        mimeType: ref.mediaType,
+        width: ref.width,
+        height: ref.height,
+        bytes: ref.bytes,
+        ...(ref.name ? { name: ref.name } : {}),
+        ...(ref.originalDimensions ? { originalDimensions: ref.originalDimensions } : {}),
+        observation: 'attachment-normalized',
+      },
+      notes: resultNotes(rendered.alerts ?? [], rendered.source.format),
+    };
+  } catch (error) {
+    throw toHostError(operation.error(error), { args, sourcePath, format: sourceFormat });
+  } finally {
+    operation.close();
+  }
+}
+
+export function createImageDefinition(
+  ctx: Context,
+  original: ToolDefinition,
+  service: WorkspaceServices,
+  protectedTargets: Set<string>,
+  caps: AdapterCaps,
+): ToolDefinition {
+  const parameters = {
+    ...original.parameters,
+    properties: {
+      ...(original.parameters.properties as Record<string, JsonSchemaNode>),
+      page: { type: 'integer', description: IMAGE_PARAMETER_DESCRIPTIONS.page },
+      ...(caps.enableWorksheetRangeImages ? {
+        sheet: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.sheet },
+        range: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.range },
+      } : {}),
+    },
+  };
+  return {
+    ...original,
+    description: imageToolDescription(original.description, Boolean(caps.enableWorksheetRangeImages)),
+    parameters,
+    output: {
+      ...original.output,
+      schema: { oneOf: [original.output.schema, readV5Schema.oneOf[1]!] },
+      render: (args, value) => {
+        if (isRecord(value) && value.kind === 'docio-image') {
+          const image = assertDocioRead(value);
+          if (image.kind === 'docio-image') return docioImageContent(image);
+        }
+        return original.output.render(args, value);
+      },
+      presentationMeta: (args, value) => {
+        if (isRecord(value) && value.kind === 'docio-image') {
+          return presentationMeta(assertDocioInvariants(value as unknown as ImageReadResult)) as unknown as JsonValue;
+        }
+        return original.output.presentationMeta?.(args, value) ?? null;
+      },
+    },
+    presentResult: (args, result) => {
+      if (isRecord(result.meta) && isRecord(result.meta.docio)) return undefined;
+      return original.presentResult?.(args, result);
+    },
+    async execute(input, exec) {
+      const args = requireArguments(input);
+      validatePath(args.file_path);
+      if (!documentFormat(args.file_path) && !looksLikeDocioPath(args.file_path)) {
+        requireArguments(input, parameters.properties);
+        if (args.page !== undefined && args.page !== 1 || args.sheet !== undefined || args.range !== undefined) {
+          throw new HostDocumentError('INVALID_ARGS', 'ordinary images accept only page=1');
+        }
+        const { page: _page, ...nativeArgs } = args;
+        return original.execute(nativeArgs, exec);
+      }
+      try {
+        if (Object.hasOwn(args, 'view')) throw new HostDocumentError('INVALID_ARGS', 'view is not a declared argument');
+        const request = parseReadRequest({ ...args, view: 'image' }, caps);
+        if (request.kind !== 'document-image') throw new HostDocumentError('INVALID_ARGS', 'expected a document image');
+        return await renderDocumentImage(ctx, exec, service, protectedTargets, caps, request.args, request.selection);
+      } catch (error) {
+        throw toHostError(error, { args });
+      }
+    },
+  };
+}

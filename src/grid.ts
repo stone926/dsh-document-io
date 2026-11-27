@@ -1,0 +1,642 @@
+import type { WorkbookCell, WorkbookIR, WorksheetIR, TableIR, TableCell, Rectangle, GridLimits, GridOptions,
+  GridLocation, LineBlock, WorksheetReading } from './grid-types.js';
+import { DocumentError } from './errors.js';
+import { hasStoredValue, quoteCell, worksheetCellRecord, worksheetPortableValue } from './cell-records.js';
+import { mergeSweep } from './merge-sweep.js';
+import { renderTableRecords } from './table-records.js';
+import { publicTableId, tableCellText, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
+
+interface GridRecord { row: number; col: number; cell: WorkbookCell | TableCell; text?: string }
+interface GridMerge extends Rectangle { anchor: string; range: string; raw: import('./grid-types.js').WorkbookMerge | TableCell }
+interface ProjectedSheet { name: string; id: string; index: number; sheet?: WorksheetIR; table?: TableIR; box: Rectangle | null;
+  records: Map<string, GridRecord>; merges: GridMerge[]; auditCells: (WorkbookCell | TableCell)[]; expanded: boolean; deferredAfter?: number }
+
+export const CELL_RECORDS_VERSION = 'source-cell-records-v1';
+export const GRID_DEFAULTS = Object.freeze({ maxCellCharacters: 1024,
+  maxViewBytes: 128 * 1024 * 1024, maxRangeCells: 2000000, maxSelectedCells: 1000000,
+  maxMergeChecks: 2000000, maxAuditBytes: 64 * 1024 * 1024 });
+const own = (object: object, key: PropertyKey) => Object.prototype.hasOwnProperty.call(object, key);
+const positive = (n: unknown): n is number => Number.isSafeInteger(n) && typeof n === 'number' && n > 0;
+function failure(message: string, large = false): never {
+  throw new DocumentError(large ? 'DOCUMENT_TOO_LARGE' : 'DOCUMENT_WORKER_PROTOCOL', message,
+    { stage: 'project-grid', reason: large ? 'grid-budget-exceeded' : 'grid-invalid' });
+}
+function policy(options: GridOptions): GridLimits & GridOptions {
+  const result = { ...GRID_DEFAULTS, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) };
+  for (const key of Object.keys(GRID_DEFAULTS)) if (!positive(result[key as keyof GridLimits])) throw new TypeError(`${key} must be a positive integer`);
+  if (result.maxCellCharacters < 64 || options.maxLineChars !== undefined && !positive(options.maxLineChars)) {
+    throw new TypeError('Cell preview and line limits must be positive safe integers.');
+  }
+  return result;
+}
+
+export function columnName(number: number) {
+  if (!positive(number) || number > 16384) failure('Invalid worksheet column.');
+  let name = '';
+  while (number) { number--; name = String.fromCharCode(65 + number % 26) + name; number = Math.floor(number / 26); }
+  return name;
+}
+export function parseAddress(address: unknown) {
+  const match = typeof address === 'string' && /^\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})$/.exec(address);
+  if (!match) failure('Invalid worksheet address.');
+  let col = 0;
+  for (const ch of match[1]!.toUpperCase()) col = col * 26 + ch.charCodeAt(0) - 64;
+  const row = Number(match[2]);
+  if (col > 16384 || row > 1048576) failure('Worksheet address exceeds Excel bounds.');
+  return { col, row };
+}
+export function parseRange(range: unknown) {
+  if (typeof range !== 'string' || range.length > 40) failure('Use a closed worksheet rectangle.');
+  const parts = range.split(':');
+  if (parts.length > 2) failure('Use a single worksheet rectangle.');
+  const first = parseAddress(parts[0]), last = parseAddress(parts.at(-1));
+  if (first.row > last.row || first.col > last.col) failure('Worksheet rectangle endpoints are reversed.');
+  return { firstRow: first.row, firstCol: first.col, lastRow: last.row, lastCol: last.col };
+}
+function address(row: number, col: number) { return `${columnName(col)}${row}`; }
+function rangeName(box: Rectangle, worksheet = true) {
+  return worksheet ? `${address(box.firstRow, box.firstCol)}:${address(box.lastRow, box.lastCol)}`
+    : `r${box.firstRow}c${box.firstCol}:r${box.lastRow}c${box.lastCol}`;
+}
+function contains(box: Rectangle, row: number, col: number) { return box.firstRow <= row && row <= box.lastRow && box.firstCol <= col && col <= box.lastCol; }
+function intersect(a: Rectangle, b: Rectangle) {
+  const box = { firstRow: Math.max(a.firstRow, b.firstRow), firstCol: Math.max(a.firstCol, b.firstCol),
+    lastRow: Math.min(a.lastRow, b.lastRow), lastCol: Math.min(a.lastCol, b.lastCol) };
+  return box.firstRow <= box.lastRow && box.firstCol <= box.lastCol ? box : null;
+}
+function checkArea(box: Rectangle | null, limit: number) {
+  if (box && box.lastRow - box.firstRow + 1 > Math.floor(limit / (box.lastCol - box.firstCol + 1))) failure('Selection area exceeds the grid budget; choose a smaller closed range.', true);
+}
+function union(box: Rectangle | null, other: Rectangle) {
+  return box ? { firstRow: Math.min(box.firstRow, other.firstRow), firstCol: Math.min(box.firstCol, other.firstCol),
+    lastRow: Math.max(box.lastRow, other.lastRow), lastCol: Math.max(box.lastCol, other.lastCol) } : { ...other };
+}
+function withinSelectedBudget(rows: number[], areas: Rectangle[], limit: number) {
+  const totalRecords = rows.length + areas.length;
+  if (totalRecords <= limit) return { keptRows: Number.MAX_SAFE_INTEGER, deferred: false };
+  for (const area of areas) rows.push(area.firstRow);
+  rows.sort((a, b) => a - b);
+  const keptRows = rows[limit - 1]!;
+  return { keptRows, deferred: keptRows < rows.at(-1)! };
+}
+
+function workbookSheets(raw: WorkbookIR, options: GridLimits & GridOptions): { sheets: ProjectedSheet[]; selection: import('./grid-types.js').Selection; deferred: string[]; trimmed: { name: string; count: number; contentRange?: string; storedRange?: string }[] } {
+  if (!raw || !Array.isArray(raw.sheets)) failure('Expected canonical workbook IR.');
+  const selected = options.selection ?? raw.selection ?? {};
+  if (!selected || typeof selected !== 'object' || Array.isArray(selected) || Object.keys(selected).some(key => !['sheet', 'range'].includes(key))) throw new TypeError('Invalid workbook selection.');
+  if (selected.range !== undefined && !selected.sheet) throw new TypeError('A range requires a sheet.');
+  if (selected.sheet !== undefined && (typeof selected.sheet !== 'string' || !selected.sheet)) throw new TypeError('Sheet must be an exact nonempty name.');
+  if (selected.sheet !== undefined && !raw.sheets.some(sheet => sheet.name === selected.sheet)) throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Worksheet not found.', { reason: 'sheet-not-found' });
+  const sheets: ProjectedSheet[] = [], names = new Set<string>();
+  const windowed: string[] = [], trimmed: { name: string; count: number; contentRange?: string; storedRange?: string }[] = [];
+  for (const [sheetPosition, sheet] of raw.sheets.entries()) {
+    if (!sheet || typeof sheet.name !== 'string' || names.has(sheet.name)) failure('Invalid or duplicate worksheet identity.');
+    names.add(sheet.name);
+    if (selected.sheet !== undefined && sheet.name !== selected.sheet) continue;
+    if (!Array.isArray(sheet.cells ?? [])) failure('Invalid worksheet cells.');
+    if (!Array.isArray(sheet.merges ?? [])) failure('Invalid or excessive worksheet merges.');
+    const sheetIndex = sheetPosition + 1;
+    const requested = selected.range ? parseRange(selected.range) : sheet.selectedRange ? parseRange(sheet.selectedRange) : null;
+    if (requested && sheet.selectedRange) {
+      const available = parseRange(sheet.selectedRange);
+      if (!contains(available, requested.firstRow, requested.firstCol) || !contains(available, requested.lastRow, requested.lastCol)) {
+        failure('Requested range exceeds the canonical selection; parse this selection first.');
+      }
+    }
+    const cells = sheet.cells ?? [], mergeRecords = sheet.merges ?? [];
+    const coordinates = cells.map(cell => ({ cell, ...parseAddress(cell.address) }))
+      .filter(entry => !requested || contains(requested, entry.row, entry.col));
+    const selectedMerges = mergeRecords.map(merge => ({ merge, area: parseRange(merge.range) }))
+      .filter(({ area }) => !requested || intersect(requested, area));
+    const classified = withinSelectedBudget(coordinates.map(entry => entry.row),
+      selectedMerges.map(({ area }) => area), options.maxSelectedCells);
+    const records = new Map<string, GridRecord>(), merges: GridMerge[] = [], auditCells: WorkbookCell[] = [];
+    let extent: Rectangle | null = null;
+    for (const entry of coordinates) {
+      if (entry.row > classified.keptRows) continue;
+      const key = `${entry.row}:${entry.col}`;
+      if (records.has(key)) failure('Duplicate stored cell address.');
+      records.set(key, { row: entry.row, col: entry.col, cell: entry.cell });
+      extent = union(extent, { firstRow: entry.row, lastRow: entry.row, firstCol: entry.col, lastCol: entry.col });
+    }
+    for (const { merge, area } of selectedMerges) {
+      if (area.firstRow > classified.keptRows) continue;
+      const anchor = parseAddress(merge.anchor ?? address(area.firstRow, area.firstCol));
+      if (anchor.row !== area.firstRow || anchor.col !== area.firstCol) failure('Merge anchor is not its top left cell.');
+      merges.push({ ...area, anchor: address(anchor.row, anchor.col), range: merge.range, raw: merge });
+      extent = union(extent, { firstRow: anchor.row, lastRow: anchor.row, firstCol: anchor.col, lastCol: anchor.col });
+    }
+    if (!selected.range && extent && sheet.contentRange) {
+      const content = parseRange(sheet.contentRange);
+      extent = { ...extent, lastRow: Math.min(extent.lastRow, content.lastRow), lastCol: Math.min(extent.lastCol, content.lastCol) };
+    }
+    if (Number.isSafeInteger(sheet.trimmedStyleOnlyBlankCells) && sheet.trimmedStyleOnlyBlankCells! > 0) trimmed.push({ name: sheet.name,
+      count: sheet.trimmedStyleOnlyBlankCells!, contentRange: sheet.contentRange, storedRange: sheet.storedRange });
+    if (classified.deferred) {
+      windowed.push(sheet.name);
+      if (extent) extent = { ...extent, lastRow: Math.min(extent.lastRow, classified.keptRows) };
+      if (requested && extent) extent = intersect(extent, requested) ?? extent;
+    }
+    const box = requested ?? extent;
+    checkArea(requested, options.maxRangeCells);
+    if (box) for (const entry of records.values()) if (contains(box, entry.row, entry.col)) auditCells.push(entry.cell as WorkbookCell);
+    sheets.push({ name: sheet.name, sheet, box, records, merges, auditCells, index: sheetIndex,
+      id: `sheet:${sheetIndex}`, expanded: sheet.expanded !== false,
+      ...(classified.deferred ? { deferredAfter: classified.keptRows } : {}) });
+  }
+  return { sheets, selection: selected, deferred: windowed, trimmed };
+}
+
+function repairTableSpans(records: Map<string, GridRecord>, merges: GridMerge[], name: string): string[] {
+  const accepted: GridMerge[] = [];
+  const sorted = [...merges].sort((a, b) => (b.lastRow - b.firstRow + 1) * (b.lastCol - b.firstCol + 1)
+    - (a.lastRow - a.firstRow + 1) * (a.lastCol - a.firstCol + 1) || a.firstRow - b.firstRow || a.firstCol - b.firstCol);
+  let folded = 0, empty = 0, duplicates = 0, demoted = 0;
+  const fold = (owner: GridMerge, follower: GridRecord) => {
+    const text = follower.text ?? '';
+    if (!text.trim()) { empty++; return; }
+    const anchor = records.get(`${owner.firstRow}:${owner.firstCol}`)!;
+    const original = anchor.cell as TableCell, covered = follower.cell as TableCell;
+    if (covered.sourceObject && covered.sourceObject === original.sourceObject
+      && covered.text === original.text && covered.rawText === original.rawText && covered.formulaSource === original.formulaSource
+      && !covered.visualOnly && !covered.imageSources?.length && !covered.readingAtoms?.length) {
+      duplicates++;
+      return;
+    }
+    anchor.text = anchor.text ? `${anchor.text}\n${text}` : text;
+    folded++;
+  };
+  for (const merge of sorted) {
+    const key = `${merge.firstRow}:${merge.firstCol}`;
+    const owner = accepted.find(item => contains(item, merge.firstRow, merge.firstCol));
+    if (owner) {
+      fold(owner, records.get(key)!);
+      records.delete(key);
+      continue;
+    }
+    if (accepted.some(item => Boolean(intersect(item, merge)))) { demoted++; continue; }
+    accepted.push(merge);
+  }
+  for (const [key, record] of [...records]) {
+    const owner = accepted.find(item => contains(item, record.row, record.col));
+    if (!owner) continue;
+    const anchorKey = `${owner.firstRow}:${owner.firstCol}`;
+    if (key === anchorKey) continue;
+    fold(owner, record);
+    records.delete(key);
+  }
+  merges.length = 0; merges.push(...accepted);
+  if (!folded && !empty && !duplicates && !demoted) return [];
+  return [`TABLE_SPAN_OVERLAP_REPAIRED: ${name} reported overlapping table span anchors; ${folded} covered cell text(s) were folded into the enclosing anchor, ${empty} empty and ${duplicates} proven duplicate covered cell(s) were skipped, and ${demoted} conflicting span(s) were demoted to single cells. Table-local coordinates are a best-effort repair; verify against the page image.`];
+}
+
+function tableCellPosition(cell: TableCell) {
+  return { row: cell.row ?? (cell.start_row_offset_idx ?? NaN) + 1, col: cell.col ?? (cell.start_col_offset_idx ?? NaN) + 1,
+    rowSpan: cell.rowSpan ?? cell.row_span ?? 1, colSpan: cell.colSpan ?? cell.col_span ?? 1 };
+}
+
+function tableStructureIssues(table: TableIR): string[] {
+  const data = table.data ?? table;
+  const rows = data.num_rows ?? data.rowCount, cols = data.num_cols ?? data.colCount;
+  if (!positive(rows) || !positive(cols) || rows < 2 || cols < 2 || rows * cols > 500_000) return [];
+  const cells = data.table_cells ?? data.cells ?? [], indexed = new Map<string, TableCell>();
+  for (const cell of cells) {
+    const { row, col } = tableCellPosition(cell);
+    indexed.set(`${row}:${col}`, cell);
+  }
+  const value = (row: number, col: number) => indexed.get(`${row}:${col}`)?.text.trim() ?? '';
+  if (!/^(序号|编号|no\.?|serial(?: number)?|#)$/i.test(value(1, 1))) return [];
+  const textLines = (text: string) => text.split(/\r\n?|\n/).map(line => line.trim()).filter(Boolean);
+  const completeColumn = (row: number, col: number, count: number) => {
+    for (let offset = 0; offset < count; offset++) if (!value(row + offset, col)) return false;
+    return true;
+  };
+  const affected: number[] = [];
+  for (let row = 2; row <= rows; row++) {
+    const serial = indexed.get(`${row}:1`);
+    if (!serial) continue;
+    const lines = textLines(serial.text);
+    if (lines.length < 2 || !lines.every(line => /^\d+(?:[-./]\d+)*$/.test(line))) continue;
+    const { rowSpan } = tableCellPosition(serial);
+    for (let col = 2; col <= cols; col++) {
+      const alignedLines = textLines(value(row, col)).length === lines.length;
+      const alignedRows = rowSpan === lines.length && completeColumn(row, col, rowSpan);
+      if (alignedLines || alignedRows) {
+        affected.push(row);
+        break;
+      }
+    }
+  }
+  if (!affected.length) return [];
+  const shown = affected.slice(0, 12).join(', '), remaining = affected.length - 12;
+  return [`serials for multiple source rows may share one cell at row(s) ${shown}${remaining > 0 ? ` … (+${remaining} more)` : ''}`];
+}
+
+function tableSheet(table: TableIR, options: GridLimits & GridOptions, warnings: string[] = []): ProjectedSheet {
+  const data = table?.data ?? table;
+  const rows = data?.num_rows ?? data?.rowCount, cols = data?.num_cols ?? data?.colCount;
+  if (!positive(rows) || !positive(cols)) failure('Invalid Document table dimensions.');
+  const cells = data.table_cells ?? data.cells;
+  if (!Array.isArray(cells) || cells.length > options.maxSelectedCells) failure('Invalid or excessive Document table cells.');
+  const records = new Map<string, GridRecord>(), merges: GridMerge[] = [];
+  const box = { firstRow: 1, firstCol: 1, lastRow: rows, lastCol: cols };
+  checkArea(box, options.maxRangeCells);
+  for (const cell of cells) {
+    const { row, col, rowSpan, colSpan } = tableCellPosition(cell);
+    if (![row, col, rowSpan, colSpan].every(positive) || row + rowSpan - 1 > rows || col + colSpan - 1 > cols || typeof cell.text !== 'string') failure('Invalid Document table anchor or span.');
+    const key = `${row}:${col}`;
+    if (records.has(key)) failure('Duplicate Document table anchor.');
+    records.set(key, { row, col, cell, text: tableCellText(cell) });
+    if (rowSpan > 1 || colSpan > 1) {
+      const area = { firstRow: row, firstCol: col, lastRow: row + rowSpan - 1, lastCol: col + colSpan - 1 };
+      merges.push({ ...area, anchor: `r${row}c${col}`, range: rangeName(area, false), raw: cell });
+    }
+  }
+  warnings.push(...repairTableSpans(records, merges, publicTableId(table, options.tableId)));
+  return { name: publicTableId(table, options.tableId), id: publicTableId(table, options.tableId),
+    table, box, records, merges, auditCells: cells, index: 1, expanded: true };
+}
+
+function cellRecordLimit(options: GridLimits & GridOptions) {
+  const width = options.maxLineChars ?? 2000;
+  return Math.min(options.maxCellCharacters, width > 64 ? width - 64 : width);
+}
+
+export function formulaLegend(raw: WorkbookIR, format: GridOptions['workbookFormat'], route: string) {
+  if (raw.recalculation) return '[Formula cells: value{=formula}; values recalculated by the Office engine]';
+  const prefix = '[Formula cells: value{=formula}; values are saved results, not recalculated';
+  return format === 'xls' || String(raw.valueOrigin ?? '').startsWith('normalized')
+    ? `${prefix}]` : `${prefix}; recalculated view: ${route}?recalculate=true]`;
+}
+
+function hiddenRuns(items: readonly unknown[], render: (value: number) => string, path: string) {
+  const ranges: [number, number][] = [];
+  for (const item of items) {
+    if (positive(item)) ranges.push([item, item]);
+    else if (item && typeof item === 'object' && 'first' in item && 'last' in item
+      && positive(item.first) && positive(item.last) && item.first <= item.last) {
+      ranges.push([item.first, item.last]);
+    }
+  }
+  ranges.sort((a, b) => a[0] - b[0]);
+  const runs: [number, number][] = [];
+  for (const range of ranges) {
+    const previous = runs.at(-1);
+    if (previous && previous[1] + 1 >= range[0]) previous[1] = Math.max(previous[1], range[1]);
+    else runs.push(range);
+  }
+  const shown = runs.slice(0, 12).map(([first, last]) => first === last
+    ? render(first) : `${render(first)}-${render(last)}`);
+  return shown.join(',') + (runs.length > 12 ? ` +${runs.length - 12} more (${path})` : '');
+}
+
+function markerAttributes(projected: ProjectedSheet, selection: import('./grid-types.js').Selection, prefix: string) {
+  const { sheet, index, deferredAfter } = projected;
+  const attributes: string[] = [];
+  if (sheet?.state && sheet.state !== 'visible') attributes.push(sheet.state);
+  if (selection.range) attributes.push(`range ${selection.range} selected`);
+  const path = `${prefix}sheets/s${index}/data.json`;
+  const rows = hiddenRuns(sheet?.hiddenRows ?? [], String, path);
+  const columns = hiddenRuns(sheet?.hiddenColumns ?? [], columnName, path);
+  if (rows) attributes.push(`hidden rows ${rows}`);
+  if (columns) attributes.push(`hidden columns ${columns}`);
+  if (sheet?.objects?.length) {
+    const counts = new Map<string, number>();
+    for (const item of sheet.objects) {
+      const value = item && typeof item === 'object' && 'type' in item ? item.type : '';
+      const kind = typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_-]*$/u.test(value) ? value : 'object';
+      counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    }
+    attributes.push(`objects not interpreted: ${[...counts].map(([kind, count]) => `${count} ${kind}`).join(', ')}`);
+  }
+  if (deferredAfter !== undefined) attributes.push(`rows after ${deferredAfter} not loaded`);
+  return attributes;
+}
+
+type AppendRecord = (line: string, id?: string, locations?: GridLocation[]) => number;
+
+function worksheetRecords(
+  projected: ProjectedSheet,
+  selection: import('./grid-types.js').Selection,
+  total: number,
+  options: GridLimits & GridOptions,
+  prefix: string,
+  append: AppendRecord,
+) {
+  const { sheet, box, index, name } = projected;
+  const attributes = markerAttributes(projected, selection, prefix);
+  const range = box ? rangeName(box) : undefined;
+  const marker = `[Sheet ${index}/${total} ${quoteCell(name)} ${range ?? 'empty'}`
+    + (attributes.length ? `; ${attributes.join('; ')}]` : ']');
+  const startLine = append(marker, `sheet:${index}:summary`, [{ sheet: name, range, coordinateSpace: 'worksheet-cell' }]);
+  const reading: WorksheetReading = { index, name, startLine, endLine: startLine, range, rows: [], merges: [], hasFormulas: false };
+  if (!box) return { reading, cuts: 0, followers: 0 };
+  const byRow = new Map<number, Set<number>>();
+  const anchors = new Map<string, GridMerge>();
+  const add = (row: number, col: number) => {
+    const columns = byRow.get(row) ?? new Set<number>();
+    columns.add(col);
+    byRow.set(row, columns);
+  };
+  for (const cell of projected.records.values()) if (contains(box, cell.row, cell.col)) add(cell.row, cell.col);
+  for (const merge of projected.merges) {
+    if (contains(box, merge.firstRow, merge.firstCol)) {
+      anchors.set(`${merge.firstRow}:${merge.firstCol}`, merge);
+      add(merge.firstRow, merge.firstCol);
+    } else if (intersect(box, merge)) {
+      reading.endLine = append(`[Merged ${merge.range} reaches into this range; its anchor ${merge.anchor} is outside the selection]`);
+    }
+  }
+
+  const maxLine = options.maxLineChars ?? 2000;
+  const maxCell = cellRecordLimit(options);
+  const sweep = mergeSweep(projected.merges, options.maxMergeChecks);
+  const filter = sheet?.autoFilter;
+  const filterRow = filter && typeof filter === 'object' && 'range' in filter && typeof filter.range === 'string'
+    ? parseRange(filter.range).firstRow : undefined;
+  const usedColumns = box.lastCol - box.firstCol + 1;
+  let cuts = 0, followers = 0, storedRows = 0;
+  for (const [row, columns] of [...byRow].sort((a, b) => a[0] - b[0])) {
+    const firstLine = reading.endLine + 1;
+    let line = '', strings = 0, values = 0;
+    sweep.advance(row);
+    for (const col of [...columns].sort((a, b) => a - b)) {
+      const key = `${row}:${col}`;
+      const merge = anchors.get(key);
+      const cell = projected.records.get(key)?.cell as WorkbookCell | undefined;
+      if (!merge && sweep.covers(col)) {
+        if (hasStoredValue(cell)) followers++;
+        continue;
+      }
+      if (!merge && !hasStoredValue(cell)) continue;
+      const addr = address(row, col);
+      const ref = merge?.range ?? addr;
+      let token = ref;
+      if (hasStoredValue(cell)) {
+        values++;
+        if (cell.kind === 'string') strings++;
+        if (cell.kind === 'formula') reading.hasFormulas = true;
+        const path = `${prefix}sheets/s${index}/cells/${addr}.json`;
+        const record = worksheetCellRecord(ref, cell, maxCell, path);
+        cuts += Number(record.cut);
+        token = record.text;
+        if (merge && merge.lastRow > row) {
+          const mergeValue = worksheetPortableValue(cell);
+          if (Buffer.byteLength(mergeValue) <= 480) {
+            reading.merges.push({ firstRow: row, lastRow: merge.lastRow, token: `${ref}=${quoteCell(mergeValue)}` });
+          }
+        }
+      }
+      if (line && line.length + 1 + token.length > maxLine) {
+        reading.endLine = append(line);
+        line = '';
+      }
+      line += line ? ` ${token}` : token;
+    }
+    if (line) reading.endLine = append(line);
+    if (reading.endLine < firstLine) continue;
+    if (values) storedRows++;
+    const linesPerRow = reading.endLine - firstLine + 1;
+    const previous = reading.rows.at(-1);
+    if (previous && previous.linesPerRow === linesPerRow && previous.firstRow + previous.rowCount === row) {
+      previous.rowCount++;
+    } else {
+      reading.rows.push({ startLine: firstLine, firstRow: row, rowCount: 1, linesPerRow });
+    }
+    if (!reading.header && (filterRow === row
+      || filterRow === undefined && storedRows <= 10 && strings * 2 >= usedColumns)) {
+      reading.header = { startLine: firstLine, endLine: reading.endLine };
+    }
+  }
+  return { reading, cuts, followers };
+}
+
+export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
+  const config = policy(options);
+  const { sheets, selection, deferred, trimmed } = workbookSheets(raw, config);
+  const lines: string[] = [], blocks: LineBlock[] = [];
+  const warnings: string[] = [];
+  const projected: WorksheetReading[] = [];
+  const route = options.route ?? 'reading.txt';
+  const prefix = raw.recalculation ? 'recalculated/' : '';
+  const width = config.maxLineChars ?? 2000;
+  let bytes = 0, cutCount = 0, followerCount = 0;
+  const append: AppendRecord = (line, id, locations) => {
+    bytes += Buffer.byteLength(line) + 1;
+    if (line.length > width || bytes > config.maxViewBytes) {
+      failure('Workbook reading exceeds its line or view budget; choose a smaller selection.', true);
+    }
+    const number = lines.push(line);
+    if (id) blocks.push({ blockId: id, startLine: number, endLine: number, locations });
+    return number;
+  };
+  const unavailable = raw.sheets.flatMap((sheet, i) => sheet.expanded === false || selection.sheet && selection.sheet !== sheet.name
+    ? [`${i + 1} ${quoteCell(sheet.name)}${sheet.state && sheet.state !== 'visible' ? ` ${sheet.state}` : ''}`] : []);
+  if (unavailable.length && (route === 'reading.txt' || route === 'recalculated/reading.txt')) {
+    const names = unavailable.slice(0, 8);
+    const inventory = () => `[Workbook: ${raw.sheets.length} sheets; not read: ${names.join(', ')}`
+      + (unavailable.length > names.length ? ` (+${unavailable.length - names.length} more)` : '')
+      + '; read one with sheet="name"]';
+    while (names.length && inventory().length > width) names.pop();
+    append(inventory(), 'workbook:inventory');
+  }
+  const hasFormulas = sheets.some(sheet => sheet.expanded && sheet.auditCells.some(cell =>
+    'kind' in cell && cell.kind === 'formula'));
+  if (hasFormulas) append(formulaLegend(raw, options.workbookFormat, route), 'workbook:formula-legend');
+  if (deferred.length) {
+    warnings.push(`The selected cell budget retained the leading stored records of ${deferred.map(quoteCell).join(', ')}; their remaining stored rows are deferred to the canonical selection.`);
+  }
+  if (trimmed.length) {
+    const details = trimmed.slice(0, 8).map(item => `${quoteCell(item.name)}: ${item.count} record(s)`
+      + ` ${item.storedRange ?? 'unknown'} -> ${item.contentRange ?? 'unknown'}`);
+    warnings.push(`Normalization stored style-only blank cell records outside the content extent; they are excluded from the grid extent: ${details.join('; ')}.`);
+  }
+  for (const sheet of sheets) {
+    if (!sheet.expanded) continue;
+    const { reading, cuts, followers } = worksheetRecords(sheet, selection, raw.sheets.length, config, prefix, append);
+    projected.push(reading);
+    cutCount += cuts;
+    followerCount += followers;
+    for (const run of reading.rows) {
+      blocks.push({ blockId: `sheet:${sheet.index}:rows:${run.firstRow}`, startLine: run.startLine,
+        endLine: run.startLine + run.rowCount * run.linesPerRow - 1, locations: [{ sheet: sheet.name, range: reading.range,
+          rows: [run.firstRow, run.firstRow + run.rowCount - 1], coordinateSpace: 'worksheet-cell' }] });
+    }
+  }
+  if (cutCount) warnings.push('Long cells have explicitly marked previews; full original values are available in cell resources and JSON audit.');
+  if (followerCount) warnings.push(`Stored merged follower content remains in cell audit; ${followerCount} stored values are omitted from the reading.`);
+  return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', sheets: projected,
+    index: { serializerVersion: CELL_RECORDS_VERSION, totalLines: lines.length, blocks },
+    serializerVersion: CELL_RECORDS_VERSION, warnings, coverage: { ...raw.coverage, projection: 'worksheet-cell-records',
+      displayEscaping: true, ...(deferred.length ? { selectedCellBudget: 'leading-records-retained; remaining stored rows deferred' } : {}),
+      ...(trimmed.length ? { normalizedExtent: 'trailing style-only blank records excluded from the content extent' } : {}),
+      missingCells: 'implicit-blank-not-materialized-in-audit', cacheFreshness: 'unverified',
+      formulaEvaluation: raw.recalculation ? 'office-engine' : 'not-performed' } };
+}
+
+export function workbookAudit(raw: WorkbookIR, options: GridOptions = {}) {
+  const config = policy(options);
+  const { sheets, selection } = workbookSheets(raw, { ...config, maxSelectedCells: Number.MAX_SAFE_INTEGER });
+  return { ...raw, selection, sheets: sheets.map(item => ({ ...item.sheet!, cells: item.auditCells,
+    merges: (item.sheet!.merges ?? []).filter(merge => item.box && intersect(item.box, parseRange(merge.range))) })) };
+}
+
+function analyzedTable(table: TableIR, config: GridLimits & GridOptions) {
+  const warnings: string[] = [];
+  const sheet = tableSheet(table, config, warnings);
+  const repaired = warnings.length > 0;
+  warnings.push(...tableVisualWarnings(table));
+  const issues = tableStructureIssues(table);
+  if (issues.length) {
+    warnings.push(`TABLE_STRUCTURE_UNVERIFIED: ${issues.join('; ')}. The table is projected with explicit table-local row and column coordinates; verify the rows against the page image or native text.`);
+  }
+  return { sheet, warnings, issues, repaired };
+}
+
+export function projectTable(table: TableIR, options: GridOptions = {}) {
+  const config = policy(options);
+  const { sheet, warnings, issues, repaired } = analyzedTable(table, config);
+  const { lastRow: rows, lastCol: columns } = sheet.box!;
+  const cellRecords = new Map([...sheet.records].map(([key, record]) => {
+    const cell = record.cell as TableCell;
+    return [key, { row: record.row, col: record.col, text: record.text ?? '',
+      atomic: record.text === cell.text ? cell.readingAtoms : undefined }];
+  }));
+  const result = renderTableRecords({ rows, columns, cells: cellRecords, merges: sheet.merges,
+    forceRecords: repaired || issues.length > 0, maxLineChars: config.maxLineChars ?? 2000,
+    maxCellCharacters: config.maxCellCharacters, maxViewBytes: config.maxViewBytes, maxMergeChecks: config.maxMergeChecks,
+    cellPath: options.cellPath });
+  const { lines, attribution, format, cuts } = result;
+  if (cuts) warnings.push('Long cells have explicitly marked previews; full original values are available in cell resources and JSON audit.');
+  const contract = format === 'pipe' ? TABLE_MARKDOWN_CONTRACT : format === 'records' ? TABLE_GRID_CONTRACT
+    : { format: 'text', syntheticHeader: false, sourceHeader: false, coordinates: 'table-data-and-source-map' };
+  const blocks: LineBlock[] = [];
+  let previewEnd = lines.length, shownRows = rows, bytes = 0;
+  for (const { line, row, columns: cols, pictures } of attribution) {
+    if (row > 0) blocks.push({ blockId: `${sheet.id}:row:${row}`, startLine: line, endLine: line,
+      ...(pictures ? { tablePictures: pictures } : {}),
+      locations: [{ table: sheet.name, rows: [row, row], columns: cols, coordinateSpace: 'table-local' }] });
+    bytes += Buffer.byteLength(lines[line - 1]!) + 1;
+    if (!repaired && !issues.length && (row > 40 || bytes > 8192) && previewEnd === lines.length) {
+      let previous = line - 1;
+      while (previous > 0 && attribution[previous - 1]?.row === row) previous--;
+      previewEnd = Math.max(previous, line === 1 ? 1 : 0);
+      shownRows = attribution[previewEnd - 1]?.row || (previewEnd > 1 ? 1 : 0);
+    }
+  }
+  return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', format, warnings,
+    preview: { lines: lines.slice(0, previewEnd), shownRows, rows, columns },
+    index: { serializerVersion: CELL_RECORDS_VERSION, totalLines: lines.length, blocks },
+    serializerVersion: CELL_RECORDS_VERSION, tableRows: attribution, cuts,
+    coverage: { ...contract, projection: `table-${format}`, displayEscaping: true,
+      source: 'document-table-IR', recognitionAccuracy: 'unverified',
+      merges: repaired ? 'anchor-spans-repaired' : sheet.merges.length ? 'anchor-spans' : 'none',
+      ...(issues.length ? { tableStructure: 'unverified', tableStructureIssues: issues.length } : {}) } };
+}
+
+function delimitedValue(entry: GridRecord | undefined, worksheet: boolean) {
+  if (!entry) return '';
+  if (!worksheet) return entry.text ?? '';
+  const cell = entry.cell as WorkbookCell;
+  if (cell.kind === 'formula') return cell.formula ?? '';
+  if (!own(cell, 'value')) return '';
+  if (cell.kind === 'number' || cell.kind === 'date') return String(cell.rawNumericText ?? cell.value);
+  return String(cell.value);
+}
+function quote(value: string, delimiter: string) {
+  return value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+export function isDelimitedSource(raw: unknown): raw is WorkbookIR | TableIR {
+  if (!raw || typeof raw !== 'object') return false;
+  const value = raw as { sheets?: unknown; data?: unknown; table_cells?: unknown; cells?: unknown };
+  const table = value.data && typeof value.data === 'object' ? value.data as { table_cells?: unknown; cells?: unknown } : value;
+  return Array.isArray(value.sheets) || Array.isArray(table.table_cells) || Array.isArray(table.cells);
+}
+
+export function exportDelimited(raw: WorkbookIR | TableIR, delimiter = ',', options: GridOptions = {}) {
+  if (delimiter !== ',' && delimiter !== '\t') throw new TypeError('Delimiter must be comma or tab.');
+  if (options.maxExportBytes !== undefined && !positive(options.maxExportBytes)) throw new TypeError('maxExportBytes must be a positive integer');
+  const config = policy(options), workbook = Array.isArray('sheets' in raw ? raw.sheets : undefined);
+  const resolved = workbook ? workbookSheets(raw as WorkbookIR, config) : { sheets: [tableSheet(raw as TableIR, config)], selection: {} };
+  if (resolved.sheets.length !== 1 || !resolved.sheets[0]!.expanded) throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'CSV/TSV requires exactly one available worksheet or table.', { reason: 'table-selection-required' });
+  const sheet = resolved.sheets[0]!, box = sheet.box, chunks = [];
+  let bytes = 0;
+  checkArea(box, config.maxRangeCells);
+  const sweep = mergeSweep(sheet.merges, config.maxMergeChecks);
+  const anchors = new Set(sheet.merges.map(merge => `${merge.firstRow}:${merge.firstCol}`));
+  if (box) for (let row = box.firstRow; row <= box.lastRow; row++) {
+    sweep.advance(row);
+    const values = [];
+    for (let col = box.firstCol; col <= box.lastCol; col++) {
+      const key = `${row}:${col}`;
+      const isFollower = !anchors.has(key) && sweep.covers(col);
+      if (!workbook && isFollower && sheet.records.has(key)) failure('Document table anchor overlaps another span.');
+      values.push(quote(isFollower ? '' : delimitedValue(sheet.records.get(key), workbook), delimiter));
+    }
+    const line = values.join(delimiter) + '\r\n';
+    bytes += Buffer.byteLength(line);
+    if (bytes > (options.maxExportBytes ?? config.maxAuditBytes)) failure('Delimited export exceeds its byte budget; choose a smaller selection.', true);
+    chunks.push(line);
+  }
+  const metadata = { schema: 'delimited-semantics-1', delimiter, encoding: 'utf-8', lineEnding: 'CRLF',
+    sourceKind: workbook ? 'workbook' : 'document-table', selection: resolved.selection,
+    sheet: workbook ? sheet.name : undefined, table: workbook ? undefined : sheet.name,
+    sourceRange: box ? rangeName(box, workbook) : null, dateSystem: raw.dateSystem, valueOrigin: raw.valueOrigin,
+    formulaPolicy: 'recalculation' in raw && raw.recalculation ? 'source expressions; recalculated results retained in cells' : 'stored expressions; no evaluation or recalculation', cacheFreshness: 'unverified',
+    ...('recalculation' in raw && raw.recalculation ? { recalculation: raw.recalculation } : {}),
+    missingCells: 'implicit blank; absent from cells', mergedFollowers: 'empty fields; anchors identified by merges',
+    cells: sheet.auditCells, merges: sheet.merges.filter(merge => box && intersect(box, merge)).map(merge => workbook
+      ? { ...merge.raw, anchorOutsideSelection: !contains(box!, merge.firstRow, merge.firstCol) } : merge.raw),
+    hiddenRows: sheet.sheet?.hiddenRows ?? [], hiddenColumns: sheet.sheet?.hiddenColumns ?? [],
+    sheetState: sheet.sheet?.state, formulaRanges: sheet.sheet?.formulaRanges ?? [],
+    objects: sheet.sheet?.objects ?? [], coverage: raw.coverage ?? { recognitionAccuracy: 'unverified' },
+    calculationSettings: raw.calculationSettings, definedNames: raw.definedNames, autoFilter: sheet.sheet?.autoFilter,
+    tableProvenance: sheet.table?.prov,
+    caveat: 'Delimited fields cannot distinguish missing cells, empty strings, exact types, merged coverage, or formula cache states; consult this sidecar. Formula text is not sanitized or evaluated.' };
+  const semanticsBytes = Buffer.from(JSON.stringify(metadata));
+  if (semanticsBytes.length > config.maxAuditBytes) failure('Delimited semantics sidecar exceeds its artifact byte budget.', true);
+  return { bytes: Buffer.from(chunks.join('')), metadata, semanticsBytes, extension: delimiter === ',' ? 'csv' : 'tsv',
+    mime: delimiter === ',' ? 'text/csv' : 'text/tab-separated-values' };
+}
+
+export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {}): string {
+  const config = policy(options);
+  const { sheets } = workbookSheets(raw, { ...config, maxSelectedCells: Number.MAX_SAFE_INTEGER });
+  const html = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const output: string[] = [];
+  let bytes = 0;
+  const append = (line: string) => {
+    bytes += Buffer.byteLength(line) + 1;
+    if (bytes > (options.maxExportBytes ?? config.maxAuditBytes)) failure('Workbook export exceeds its byte budget.', true);
+    output.push(line);
+  };
+  for (const sheet of sheets) {
+    if (!sheet.expanded) continue;
+    const box = sheet.box;
+    checkArea(box, config.maxRangeCells);
+    append(`<section><h2>${html(sheet.name)}</h2><table>`);
+    if (box) {
+      const spans = sheet.merges.filter(merge => contains(box, merge.firstRow, merge.firstCol));
+      const anchors = new Map(spans.map(merge => [`${merge.firstRow}:${merge.firstCol}`, merge]));
+      const sweep = mergeSweep(spans, config.maxMergeChecks);
+      const outside = mergeSweep(sheet.merges.filter(merge => !contains(box, merge.firstRow, merge.firstCol)),
+        config.maxMergeChecks);
+      for (let row = box.firstRow; row <= box.lastRow; row++) {
+        sweep.advance(row);
+        outside.advance(row);
+        const cells = [];
+        for (let col = box.firstCol; col <= box.lastCol; col++) {
+          const key = `${row}:${col}`, anchor = anchors.get(key);
+          if (!anchor && sweep.covers(col)) continue;
+          const value = outside.covers(col) ? '' : worksheetPortableValue(sheet.records.get(key)?.cell as WorkbookCell);
+          const attrs = anchor
+            ? ` rowspan="${Math.min(anchor.lastRow, box.lastRow) - row + 1}" colspan="${Math.min(anchor.lastCol, box.lastCol) - col + 1}"` : '';
+          cells.push(`<td data-cell="${address(row, col)}"${attrs}>${html(value)}</td>`);
+        }
+        append(`<tr>${cells.join('')}</tr>`);
+      }
+    }
+    append('</table></section>');
+  }
+  return output.join('\n');
+}

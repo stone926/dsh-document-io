@@ -1,0 +1,180 @@
+import type { Ptr } from '@embedpdf/engine-runtime';
+import { DocumentError } from './errors.js';
+import { isPua } from './symbol-maps.js';
+import { pdfiumBaseFont, pdfiumFontEvidence } from './pdfium-engine-font.js';
+import type { PdfiumFontEvidence } from './pdfium-engine-font.js';
+import { addPointer, pdfTextStage } from './pdfium-engine-runtime.js';
+import type { PdfiumRuntime } from './pdfium-engine-runtime.js';
+import { displayBox, intersectsBox, pageClipBoxes, retainPageCharacters } from './pdfium-engine-clip.js';
+import { openPdfiumDocumentHandle, pdfiumPageGeometry, type PdfiumBox } from './pdfium-engine-document.js';
+
+export { pdfiumEngineIdentity } from './pdfium-engine-runtime.js';
+export type { PdfiumIdentity } from './pdfium-engine-runtime.js';
+export type { PdfiumFontEvidence } from './pdfium-engine-font.js';
+
+export type { PdfiumBox } from './pdfium-engine-document.js';
+
+export interface PdfiumCharacter {
+  text: string;
+  bbox: PdfiumBox | null;
+  fontName: string | undefined;
+  fontSize: number;
+  horizontalBaseline?: number;
+  generated: boolean;
+  unicodeMapError: boolean;
+  textObjectIndex?: number;
+  font?: PdfiumFontEvidence;
+}
+
+export interface PdfiumPage {
+  width: number;
+  height: number;
+  rotation: number;
+  text: string;
+  characters: PdfiumCharacter[];
+}
+
+export interface PdfiumDocument {
+  pageCount: number;
+  readPage(page: number, maxCharacters?: number): PdfiumPage;
+  close(): void;
+}
+
+const MAX_PAGE_CHARACTERS = 500_000;
+
+function corrupt(message: string, details?: { page?: number; pdfiumError?: number }) {
+  return new DocumentError('DOCUMENT_CORRUPT', message, { ...pdfTextStage, ...details });
+}
+
+export async function openPdfiumDocument(bytes: Uint8Array, password?: string): Promise<PdfiumDocument> {
+  const document = await openPdfiumDocumentHandle(bytes, pdfTextStage, password);
+  return {
+    pageCount: document.pageCount,
+    readPage(page, maxCharacters) {
+      return document.withPage(page, handle =>
+        readPage(document.runtime, handle, page, Math.min(MAX_PAGE_CHARACTERS, maxCharacters ?? MAX_PAGE_CHARACTERS)));
+    },
+    close: () => document.close(),
+  };
+}
+
+function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacters: number): PdfiumPage {
+  const { api } = runtime;
+  const textPage = api.FPDFText_LoadPage(page);
+  if (!textPage) throw corrupt('PDFium could not read the selected page text.', { page: number });
+  try {
+    const count = api.FPDFText_CountChars(textPage);
+    if (count < 0) throw corrupt('PDFium could not count the selected page text.', { page: number });
+    if (count > maxCharacters) throw new DocumentError('DOCUMENT_TOO_LARGE', 'PDF page exceeds the native text character limit.', {
+      ...pdfTextStage, page: number, actual: count, limit: maxCharacters, unit: 'characters',
+    });
+    const scratch = runtime.alloc(32);
+    try {
+      const { width, height, rotation, box: crop } = pdfiumPageGeometry(runtime, page, scratch, number, pdfTextStage);
+      const rangeText = readText(runtime, textPage, count);
+      const visiblePage: PdfiumBox = [0, 0, width, height];
+      const clips = count ? pageClipBoxes(runtime, page, scratch, crop, rotation) : new Map<Ptr, PdfiumBox>();
+      const characters = readCharacters(runtime, textPage, scratch, crop, rotation, rangeText, count, visiblePage, clips);
+      return { width, height, rotation, text: characters.map(character => character.text).join(''), characters };
+    } finally { runtime.free(scratch); }
+  } finally { api.FPDFText_ClosePage(textPage); }
+}
+
+function readText(runtime: PdfiumRuntime, textPage: Ptr, count: number): string {
+  if (count === 0) return '';
+  const buffer = runtime.alloc(2 * (count + 1));
+  try {
+    const units = runtime.api.FPDFText_GetText(textPage, 0, count, buffer);
+    if (units < 1 || units > count + 1) throw corrupt('PDFium returned invalid native page text.');
+    return Buffer.from(runtime.mem.readBytes(buffer, 2 * (units - 1))).toString('utf16le');
+  } finally { runtime.free(buffer); }
+}
+
+function characterBox(runtime: PdfiumRuntime, textPage: Ptr, index: number, pointer: Ptr,
+  crop: PdfiumBox, rotation: number): PdfiumBox | null {
+  if (!runtime.api.FPDFText_GetCharBox(textPage, index, pointer, addPointer(pointer, 8), addPointer(pointer, 16), addPointer(pointer, 24))) return null;
+  const box = runtime.view(pointer, 32);
+  const left = box.getFloat64(0, true), right = box.getFloat64(8, true);
+  const bottom = box.getFloat64(16, true), top = box.getFloat64(24, true);
+  if (![left, right, bottom, top].every(Number.isFinite) || left > right || bottom > top) return null;
+  return displayBox(left, bottom, right, top, crop, rotation);
+}
+
+function readCharacterMetrics(runtime: PdfiumRuntime, textPage: Ptr, index: number, pointer: Ptr, item: PdfiumCharacter): void {
+  const size = runtime.api.FPDFText_GetFontSize(textPage, index);
+  if (Number.isFinite(size) && size > 0) item.fontSize = size;
+  if (!runtime.api.FPDFText_GetMatrix(textPage, index, pointer)) return;
+  const matrix = runtime.view(pointer, 24);
+  const a = matrix.getFloat32(0, true), b = matrix.getFloat32(4, true);
+  const c = matrix.getFloat32(8, true), d = matrix.getFloat32(12, true);
+  const baseline = matrix.getFloat32(20, true);
+  const scaled = item.fontSize * Math.hypot(c, d);
+  if (Number.isFinite(scaled) && scaled > 0) item.fontSize = scaled;
+  if (a > 0 && d > 0 && Math.abs(b) <= 1e-5 * a && Math.abs(c) <= 1e-5 * d && Number.isFinite(baseline)) {
+    item.horizontalBaseline = baseline;
+  }
+}
+
+interface IndexedCharacter { text: string; index: number; missingRangeMapping?: boolean }
+
+function* indexedCharacters(runtime: PdfiumRuntime, textPage: Ptr, text: string, count: number): Generator<IndexedCharacter> {
+  const { api } = runtime;
+  let nativeIndex = 0, offset = 0;
+  function* missingBefore(end: number): Generator<IndexedCharacter> {
+    while (nativeIndex < end) {
+      const index = nativeIndex++;
+      if (api.FPDFText_GetTextIndexFromCharIndex(textPage, index) >= 0 || api.FPDFText_IsGenerated(textPage, index) === 1) continue;
+      const point = api.FPDFText_GetUnicode(textPage, index);
+      yield { text: point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : '\ufffd', index, missingRangeMapping: true };
+    }
+  }
+  for (const scalar of text) {
+    const index = api.FPDFText_GetCharIndexFromTextIndex(textPage, offset);
+    if (index > nativeIndex) yield* missingBefore(index);
+    if (index >= nativeIndex) nativeIndex = index + 1;
+    if (scalar.length === 2) {
+      const tail = api.FPDFText_GetCharIndexFromTextIndex(textPage, offset + 1);
+      if (tail === nativeIndex && api.FPDFText_GetUnicode(textPage, tail) === scalar.charCodeAt(1)) nativeIndex++;
+    }
+    yield { text: scalar, index };
+    offset += scalar.length;
+  }
+  yield* missingBefore(count);
+}
+
+function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, crop: PdfiumBox, rotation: number,
+  text: string, count: number, visiblePage: PdfiumBox, clips: ReadonlyMap<Ptr, PdfiumBox>) {
+  const { api } = runtime;
+  const characters: PdfiumCharacter[] = [];
+  const objectIndices = new Map<Ptr, number>();
+  const names = new Map<Ptr, string | undefined>();
+  const fontEvidence = new Map<Ptr, PdfiumFontEvidence | undefined>();
+  const clipped = new Set<PdfiumCharacter>();
+  for (const { text: char, index, missingRangeMapping } of indexedCharacters(runtime, textPage, text, count)) {
+    const item: PdfiumCharacter = { text: char, bbox: null, fontName: undefined, fontSize: 0,
+      generated: index >= 0 && api.FPDFText_IsGenerated(textPage, index) === 1,
+      unicodeMapError: !!missingRangeMapping || index < 0 || api.FPDFText_HasUnicodeMapError(textPage, index) === 1 };
+    characters.push(item);
+    if (index < 0 || item.generated) continue;
+    item.bbox = characterBox(runtime, textPage, index, scratch, crop, rotation);
+    const object = api.FPDFText_GetTextObject(textPage, index);
+    const clip = clips.get(object);
+    if (item.bbox && (!intersectsBox(item.bbox, visiblePage) || clip && !intersectsBox(item.bbox, clip))) {
+      clipped.add(item);
+      continue;
+    }
+    readCharacterMetrics(runtime, textPage, index, scratch, item);
+    if (!object) continue;
+    if (!objectIndices.has(object)) objectIndices.set(object, objectIndices.size + 1);
+    item.textObjectIndex = objectIndices.get(object);
+    const font = api.FPDFTextObj_GetFont(object);
+    if (!font) continue;
+    if (!names.has(font)) names.set(font, pdfiumBaseFont(runtime, font));
+    const name = names.get(font);
+    item.fontName = name;
+    if (!name || item.unicodeMapError || !isPua(char) || api.FPDFText_GetUnicode(textPage, index) !== char.codePointAt(0)) continue;
+    if (!fontEvidence.has(font)) fontEvidence.set(font, pdfiumFontEvidence(runtime, textPage, index, font, name));
+    item.font = fontEvidence.get(font);
+  }
+  return retainPageCharacters(characters, clipped);
+}

@@ -1,0 +1,89 @@
+import { parentPort, workerData } from 'node:worker_threads';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { parseEbook, EBOOK_SERIALIZER_VERSION, sectionIssue } from './ebook-parser.js';
+import { DocumentError } from './errors.js';
+import type { DocumentConfig } from './service-types.js';
+import { extractEbookImages, normalizeEbookImage, type EbookImageManifest } from './ebook-images.js';
+import { extractEbookPackage } from './ebook-package.js';
+import { collectEbookCssReferences } from './ebook-css-resources.js';
+import { extractKindleFontResources } from './ebook-kindle-resources.js';
+import { ebookWarningHasKnownLoss } from './ebook-warning-policy.js';
+import { failurePayload, type EbookWorkerOperation } from './ebook-worker-failure.js';
+
+async function run() {
+  if (workerData.operation === 'image') {
+    const dependencies = Object.fromEntries(Object.entries(workerData.dependencies as Record<string, Uint8Array>).map(([key, value]) => [key, Buffer.from(value)]));
+    const result = await normalizeEbookImage(Buffer.from(workerData.image), workerData.config, { dependencies });
+    parentPort!.postMessage({ ok: true, result: { image: result.bytes, width: result.width, height: result.height, frames: result.frames, orientation: result.orientation } }); return;
+  }
+  const { source, outputDir, format, config, fingerprint, resourceDir } = workerData as { source: string; outputDir: string; format: string; config: DocumentConfig; fingerprint: string; resourceDir: string };
+  const parsed = await parseEbook(source, format, config, resourceDir);
+  await mkdir(outputDir, { recursive: true, mode: 0o700 });
+  const sourceBytes = await readFile(source);
+  const packageAssets: EbookImageManifest = { schema: 'ebook-images-v1', assets: [], files: [], issues: [], bytes: 0 };
+  if (format === 'epub') await extractEbookPackage(sourceBytes, outputDir, packageAssets, config, parsed.document.metadata);
+  const packageStyles = new Map<string, string>(), cssByFile = new Map<string, string>();
+  for (const resource of packageAssets.resources ?? []) if (resource.mimeType === 'text/css') {
+    let css = cssByFile.get(resource.path);
+    if (css === undefined) {
+      const bytes = await readFile(join(outputDir, resource.path));
+      css = new TextDecoder(bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8', { fatal: true }).decode(bytes); cssByFile.set(resource.path, css);
+    }
+    packageStyles.set(resource.href, css);
+  }
+  const css = collectEbookCssReferences(parsed.document, packageStyles);
+  const fonts = format === 'epub' ? undefined : await extractKindleFontResources(sourceBytes, outputDir, [...new Set(css.map(reference => reference.source).filter(source => /^kindle:embed:/i.test(source)))], config);
+  const fontSources = new Set(fonts?.resources.map(resource => resource.href) ?? []);
+  const declaredImages = css.filter(reference => !fontSources.has(reference.source) && /^(?:kindle:embed:|data:image\/)|\.(?:png|jpe?g|gif|webp|svg|tiff?|bmp)(?:[?#]|$)/i.test(reference.source));
+  for (const reference of declaredImages) parsed.document.pictures.push({ ...reference, kind: 'img', usage: 'stylesheet', alt: 'Stylesheet image resource' });
+  for (const section of parsed.document.sections) for (const node of section.styledContent ?? []) if (node.tag === 'video' && node.attributes.poster) {
+    parsed.document.pictures.push({ source: node.attributes.poster, href: section.href, section: section.order, kind: 'img', usage: 'poster', alt: 'Video poster', ...(node.blockId ? { blockId: node.blockId } : {}) });
+  }
+  const images = await extractEbookImages({ bytes: sourceBytes, format, assetDir: outputDir, config,
+    references: parsed.document.pictures.flatMap((picture, index) => ['img', 'image', 'svg'].includes(String(picture.kind)) ? [{ key: String(index), source: String(picture.source ?? ''), href: String(picture.href ?? ''), section: Number(picture.section), alt: String(picture.alt ?? ''), ...(typeof picture.inlineSvg === 'string' ? { inlineSvg: picture.inlineSvg } : {}) }] : []) });
+  const packageFiles = new Set(images.files.map(file => file.path));
+  for (const file of packageAssets.files) if (!packageFiles.has(file.path)) { images.files.push(file); images.bytes += file.bytes; packageFiles.add(file.path); }
+  images.issues.push(...packageAssets.issues);
+  images.resources = packageAssets.resources; images.packageEntries = packageAssets.packageEntries;
+  if (fonts) {
+    const names = new Set(images.files.map(file => file.path));
+    for (const file of fonts.files) if (!names.has(file.path)) { images.files.push(file); images.bytes += file.bytes; names.add(file.path); }
+    images.resources = fonts.resources;
+    for (const issue of fonts.issues) parsed.warnings.push(`EBOOK_FONT_RESOURCE: ${issue.source}: ${issue.code}: ${issue.message}`);
+  }
+  for (const asset of images.assets) parsed.document.pictures[Number(asset.key)]!.asset = asset;
+  for (const issue of images.issues) {
+    const picture = parsed.document.pictures[Number(issue.key)];
+    if (picture) ((picture.imageIssues ??= []) as unknown[]).push(issue);
+  }
+  parsed.warnings = parsed.warnings.filter(warning => !warning.startsWith('EBOOK_VISUAL_CONTENT_OMITTED:'));
+  const available = images.assets.filter(asset => asset.pngPath || asset.normalizationDeferred).length;
+  const unavailable = parsed.document.pictures.filter(picture => ['img', 'image', 'svg'].includes(String(picture.kind))).length - available;
+  const mediaCount = parsed.document.pictures.filter(picture => ['audio', 'video'].includes(String(picture.kind))).length;
+  if (available) parsed.warnings.push('EBOOK_IMAGE_PIXELS_DEFERRED: Embedded image pixels are linked as separate resources; read their image URI to inspect them.');
+  if (unavailable) {
+    parsed.warnings.push(`EBOOK_IMAGE_UNAVAILABLE: Image resources are unavailable for ${unavailable} occurrences; source evidence records the affected objects.`);
+    const availableKeys = new Set(images.assets.filter(asset => asset.pngPath || asset.normalizationDeferred).map(asset => Number(asset.key)));
+    for (const [index, picture] of parsed.document.pictures.entries()) {
+      if (availableKeys.has(index) || !['img', 'image', 'svg'].includes(String(picture.kind)) || !picture.blockId) continue;
+      const section = parsed.document.sections[Number(picture.section) - 1];
+      if (section) sectionIssue(section, 'EBOOK_IMAGE_UNAVAILABLE');
+    }
+  }
+  if (mediaCount) parsed.warnings.push(`EBOOK_MEDIA_STATIC_PLACEHOLDER: ${mediaCount} audio/video occurrence(s) retain static placeholders; offline HTML uses verified package media when available.`);
+  parsed.coverage.imageAssets = { occurrences: images.assets.length, available, issues: images.issues.length };
+  const imageIssues = images.issues.filter(issue => !/^(?:font|media):/.test(issue.key));
+  if (imageIssues.length) parsed.warnings.push(`EBOOK_IMAGE_EXTRACTION: ${imageIssues.length} image occurrence(s) need attention; see ebook image evidence.`);
+  for (const issue of images.issues.filter(issue => issue.key.startsWith('font:'))) parsed.warnings.push(`EBOOK_FONT_RESOURCE: ${issue.source}: ${issue.code}: ${issue.message}`);
+  for (const issue of images.issues.filter(issue => issue.key.startsWith('media:'))) parsed.warnings.push(`EBOOK_MEDIA_RESOURCE: ${issue.source}: ${issue.code}: ${issue.message}`);
+  parsed.coverage.semanticQuality = parsed.warnings.some(ebookWarningHasKnownLoss) ? 'known-loss' : 'not-verified';
+  const files: Record<string, Buffer> = { 'ebook.json': Buffer.from(JSON.stringify(parsed.document)), 'view.txt': Buffer.from(parsed.view), 'line-index.json': Buffer.from(JSON.stringify(parsed.index)), 'ebook-images.json': Buffer.from(JSON.stringify(images)) };
+  if (images.bytes + Object.values(files).reduce((sum, value) => sum + value.length, 0) > config.maxArtifactBytes) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Electronic book artifact set exceeds its byte budget.');
+  for (const [name, value] of Object.entries(files)) await writeFile(join(outputDir, name), value, { mode: 0o600, flag: 'wx' });
+  parentPort!.postMessage({ ok: true, result: { artifacts: { document: 'ebook.json', view: 'view.txt', index: 'line-index.json', images: 'ebook-images.json' }, format, parserFingerprint: fingerprint,
+    serializerVersion: EBOOK_SERIALIZER_VERSION, totalLines: parsed.index.totalLines, pageCount: null, locationKind: 'ebook-section', processing: 'complete',
+    sectionCount: parsed.document.sections.length, sourceSha256: parsed.document.metadata.sourceSha256, coverage: parsed.coverage, warnings: parsed.warnings } });
+}
+const operation: EbookWorkerOperation = workerData.operation === 'image' ? 'image' : 'parse';
+run().catch(error => parentPort!.postMessage({ ok: false, error: failurePayload(error, operation) })).finally(() => parentPort!.close());

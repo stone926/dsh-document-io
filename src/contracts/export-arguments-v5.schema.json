@@ -1,0 +1,41 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "file_path": {
+      "type": "string"
+    },
+    "format": {
+      "type": "string",
+      "enum": [
+        "text",
+        "markdown",
+        "html",
+        "json",
+        "csv",
+        "tsv",
+        "png",
+        "source"
+      ]
+    },
+    "output_dir": {
+      "type": "string"
+    },
+    "pages": {
+      "type": "string"
+    },
+    "sheet": {
+      "type": "string"
+    },
+    "range": {
+      "type": "string"
+    },
+    "include_assets": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "file_path",
+    "format"
+  ]
+}

@@ -1,0 +1,86 @@
+import type { PdfiumPage } from './pdfium-engine.js';
+import { chineseInlineOrder, type InlineSourceRanges } from './pdf-native-inline-order.js';
+import { isPdfWhitespace } from './pdf-native-source.js';
+
+const VERSION = 'page-block-layout-v1';
+const MAX_LAYOUT_LINES = 20_000;
+const NOTES = /^\s*(?:收稿日期|作者简介|基金项目|通讯作者|Received\s*:|Accepted\s*:)/iu;
+const DOI = /^\s*DOI\s*:/iu;
+
+type Bounds = NonNullable<PdfiumPage['characters'][number]['bbox']>;
+type Layer = 'body' | 'page-note' | 'page-metadata';
+interface SourceLine { text: string; sourceLine: number; bbox?: Bounds; fontSize: number; contentLayer: Layer; layoutEvidence?: string }
+export interface PdfLineLocation {
+  bbox: Bounds | null; contentLayer: Layer; coordinateOrigin?: 'TOPLEFT'; unit?: 'pdf-point';
+  bboxScope?: 'source-native-line'; layoutEvidence?: string;
+  inlineSourceRangesUtf16?: InlineSourceRanges;
+}
+export interface PdfLayout { order: number[]; lines: Map<number, PdfLineLocation> }
+export interface PdfLayoutAudit { version: string; order: string; admitted: boolean; separatedLines?: number; boundary: string; reason?: string }
+
+function withBounds(line: SourceLine, bounds: Bounds, size: number) {
+  const bbox = line.bbox;
+  line.bbox = bbox ? [Math.min(bbox[0], bounds[0]), Math.min(bbox[1], bounds[1]), Math.max(bbox[2], bounds[2]), Math.max(bbox[3], bounds[3])] : bounds;
+  if (Number.isFinite(size) && size > line.fontSize) line.fontSize = size;
+}
+
+function hasBounds(line: SourceLine): line is SourceLine & { bbox: Bounds } {
+  return line.bbox !== undefined;
+}
+
+export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], characters: PdfiumPage['characters'] | undefined): { layout?: PdfLayout; audit: PdfLayoutAudit } {
+  const fallback = (reason: string): { audit: PdfLayoutAudit } => ({ audit: { version: VERSION, order: 'native-source-lines', admitted: false, reason,
+    boundary: 'Native content order retained; page furniture, columns and figure/caption relationships are unverified.' } });
+  if (page.rotation) return fallback('rotated-page-geometry-unverified');
+  if (!characters) return fallback('character-text-does-not-exactly-match-native-text');
+  if (sourceLines.length > MAX_LAYOUT_LINES) return fallback('layout-line-budget');
+  if (!Number.isFinite(page.width) || !Number.isFinite(page.height) || page.width <= 0 || page.height <= 0) return fallback('page-bounds-unavailable');
+
+  const lines: SourceLine[] = sourceLines.map((text, index) => ({ text, sourceLine: index + 1, fontSize: 0, contentLayer: 'body' }));
+  const chineseLines = sourceLines.map(text => /\p{Script=Han}/u.test(text) ? [] as typeof page.characters : undefined);
+  let lineIndex = 0, previousCr = false;
+  for (const character of characters) {
+    for (const scalar of character.text) {
+      if (scalar === '\r' || scalar === '\n' && !previousCr) lineIndex++;
+      previousCr = scalar === '\r';
+      if (scalar !== '\r' && scalar !== '\n') chineseLines[lineIndex]?.push(character);
+      const bounds = character.bbox;
+      if (!character.generated && !isPdfWhitespace(scalar) && bounds?.every(Number.isFinite) && bounds[0] <= bounds[2] && bounds[1] <= bounds[3]) {
+        withBounds(lines[lineIndex]!, bounds, character.fontSize ?? 0);
+      }
+    }
+  }
+  const positioned = lines.filter(hasBounds).sort((left, right) => left.bbox[1] - right.bbox[1] || left.bbox[0] - right.bbox[0]);
+  const notes: typeof positioned = [];
+  for (const line of positioned) {
+    const [left, top, right, bottom] = line.bbox;
+    if (bottom <= page.height * .15 && DOI.test(line.text)) {
+      line.contentLayer = 'page-metadata';
+      line.layoutEvidence = 'explicit-doi-label-and-upper-margin';
+    } else if (top >= page.height * .8) {
+      const evidence = NOTES.test(line.text) ? 'explicit-metadata-label-and-lower-margin'
+        : line.fontSize > 0 && notes.slice(-16).some(note => top - note.bbox[3] >= 0 && top - note.bbox[3] <= Math.max(3, note.fontSize)
+          && Math.abs(line.fontSize - note.fontSize) < .2 && left < note.bbox[2] && right > note.bbox[0])
+          ? 'adjacent-lower-margin-metadata-continuation' : undefined;
+      if (evidence) {
+        line.contentLayer = 'page-note';
+        line.layoutEvidence = evidence;
+        notes.push(line);
+      }
+    }
+  }
+  const body = lines.filter(line => line.contentLayer === 'body');
+  const separated = lines.filter(line => line.contentLayer !== 'body');
+  const ordered = body.concat(separated);
+  const locations = new Map<number, PdfLineLocation>();
+  for (const { sourceLine, bbox, contentLayer, layoutEvidence } of ordered) {
+    const glyphs = chineseLines[sourceLine - 1];
+    const inlineOrder = glyphs && chineseInlineOrder(sourceLines[sourceLine - 1]!, glyphs);
+    locations.set(sourceLine, { bbox: bbox ?? null, contentLayer,
+      ...(bbox ? { coordinateOrigin: 'TOPLEFT', unit: 'pdf-point', bboxScope: 'source-native-line' } : {}),
+      ...(layoutEvidence ? { layoutEvidence } : {}), ...(inlineOrder && { inlineSourceRangesUtf16: inlineOrder }) });
+  }
+  return { layout: { order: ordered.map(line => line.sourceLine), lines: locations },
+    audit: { version: VERSION, order: 'native-body-then-marginal-lines', admitted: true, separatedLines: separated.length,
+      boundary: 'Body lines retain native order. Horizontal Chinese runs with a shared baseline and unambiguous positions follow their glyph coordinates. Marginal metadata is separated where evidenced.' } };
+}

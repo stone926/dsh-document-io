@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { decodeSymbol, symbolFontTable } from '../dist/symbol-maps.js';
+import { materializeSymbol, materializeText } from '../dist/word-symbols.js';
+import { build, objectsOf } from './word-docx-fixture.js';
+
+for (const [font, byte, expected] of [
+  ['Symbol', 'F0CD', '⊆'], ['Symbol', 'F0E6', '⎛'], ['Symbol', '6EB6', '溶'], ['Wingdings', 'F043', '👍'], ['Wingdings 2', 'F043', '👉'],
+  ['Wingdings', 'F0FC', '✓'], ['Wingdings', '00FC', '✓'], ['Wingdings', 'F0FE', '🗹'], ['wingdings 3', 'F021', '⭠'], ['Wingdings 2', 'F050', '🗸'],
+  ['Wingdings', 'F0FF'], ['Wingdings', 'F07F'], ['Symbol', 'D800'], ['Webdings', 'F079'], ['My Symbol', 'F0CD'],
+]) test(`${font} 的 ${byte} 保留字表的映射边界`, () => {
+  const [text, proof] = decodeSymbol(font, byte);
+  assert.equal(text, expected);
+  if (byte === '6EB6') assert.equal(proof.basis, 'source-unicode-codepoint');
+  else if (expected) {
+    assert.equal(proof.mappedByte, Number.parseInt(byte.slice(-2), 16));
+    assert.equal(proof.mapSha256, symbolFontTable(font).evidence.mapSha256);
+  }
+});
+
+const ledger = () => ({ issues: [], representations: [] });
+const owner = (kind, id, attributes) => ({ kind, sourceId: id, route: `body/${kind}s/1`, locator: { part: 'word/document.xml', nodePath: [0] },
+  attributes, issueIds: [], representationIds: [] });
+
+for (const [text, style, expected, disposition] of [
+  ['5m', { fonts: { ascii: 'Symbol', hAnsi: 'Symbol' } }, '5µ', 'represented'],
+  ['对ü错', { fonts: { ascii: 'Wingdings', hAnsi: 'Wingdings', eastAsia: '宋体' } }, '对✓错', 'represented'],
+  ['AB', { effectiveFont: { status: 'resolved', name: 'Symbol' } }, 'Α⊆Β', 'represented'],
+  ['前后', { fonts: { eastAsia: '楷体', hint: 'eastAsia' } }, '前[U+E076]后', 'unresolved'],
+  ...[0xf0043, 0x100043].map(code => [`字😀${String.fromCodePoint(code)}尾`, {}, `字😀[U+${code.toString(16).toUpperCase()}]尾`, 'unresolved']),
+]) test(`文字 ${text} 的源副本和准入表示分别保留`, () => {
+  const obj = owner('text', 't', { text, style }), out = ledger(), copy = { id: 'copy', kind: 'text', admission: 'accepted', text };
+  obj.representationIds.push(copy);
+  materializeText(out, obj);
+  assert.equal(copy.admission, 'rejected');
+  assert.equal(obj.attributes.text, text);
+  assert.equal(obj.attributes.disposition, disposition);
+  const [reading] = out.representations;
+  assert.equal(reading.text, expected);
+  assert.equal(reading.admission, 'accepted');
+  if (expected.includes('😀')) assert.equal(reading.provenance.unresolvedCharacters[0].scalarIndex, 2);
+  else if (disposition === 'represented') assert.match(reading.provenance.mappings[0].mapSha256, /^[0-9a-f]{64}$/);
+});
+
+test('普通字体不触发替换；重复符号的来源身份和顺序不会合并', async () => {
+  const obj = owner('text', 't', { text: 'm5µ', style: { fonts: { ascii: '宋体', hAnsi: '宋体' } } }), out = ledger();
+  materializeText(out, obj);
+  assert.deepEqual(out, ledger());
+  const symbols = [0, 1, 2].map(i => owner('symbol', `s${i}`, { font: 'Symbol', char: 'F0CD' }));
+  for (let i = 0; i < 2; i++) for (const symbol of symbols) materializeSymbol(out, symbol);
+  assert.deepEqual(out.representations.map(({ sourceId, text }) => [sourceId, text]), [['s0', '⊆'], ['s1', '⊆'], ['s2', '⊆']]);
+  assert.equal(out.issues.length, 3);
+  const graph = await build('<x:p><x:r><x:t>前后</x:t><x:sym x:font="Symbol" x:char="F0CD"/></x:r></x:p>');
+  const read = obj => graph.representations.filter(rep => obj.representationIds.includes(rep.id) && rep.admission === 'accepted').map(rep => rep.text);
+  assert.deepEqual(read(objectsOf(graph, 'text')[0]), ['前[U+F076]后']);
+  assert.deepEqual(read(objectsOf(graph, 'symbol')[0]), ['⊆']);
+  assert.equal(graph.coverage.dispositions.unresolved, 1);
+});

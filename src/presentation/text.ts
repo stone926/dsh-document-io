@@ -1,0 +1,170 @@
+import { DocumentError } from '../errors.js';
+import { numberedLineBytes } from '../reading-facts.js';
+export { numberedLineBytes } from '../reading-facts.js';
+import type { DocioTextValue, ReadingContext, ReadingLine } from '../read-window-types.js';
+import { codePointLength, escapeLine, quote } from './escape.js';
+import { FOOTER_LIMIT, renderFooter, type ReadSelectors } from './footer.js';
+import { isDocumentReading, renderHeader } from './header.js';
+import { renderNotes } from './notes.js';
+import { renderRelated } from './related.js';
+
+export const PREAMBLE_LIMIT = 1024;
+const MERGE_LIMIT = 8;
+const MERGE_BYTES = 512;
+const MERGE_RECORD = /^[A-Z]+[1-9]\d*(?::[A-Z]+[1-9]\d*)?="(?:[^"\\\r\n]|\\.)*"$/u;
+const TAGS = ['<type>file</type>', '<content>'] as const;
+const END = '</content>';
+
+export function escapeReadingLine(line: ReadingLine): ReadingLine {
+  return { number: line.number, text: escapeLine(line.text, { keepTab: true, embedded: true }) };
+}
+
+export function numberedLine(line: ReadingLine): string {
+  return `${line.number}: ${escapeLine(line.text, { keepTab: true, embedded: true })}`;
+}
+
+export function linePrefixBytes(lines: readonly ReadingLine[]): number[] {
+  const prefix = [0];
+  for (const line of lines) {
+    prefix.push(prefix.at(-1)! + numberedLineBytes(line));
+  }
+  return prefix;
+}
+
+export function fitPrefix(prefix: readonly number[], bytes: number): number {
+  let first = 0;
+  let last = prefix.length - 1;
+  while (first < last) {
+    const middle = Math.ceil((first + last) / 2);
+    if (prefix[middle]! <= bytes) {
+      first = middle;
+    } else {
+      last = middle - 1;
+    }
+  }
+  return first;
+}
+
+export function contextIntro(context: ReadingContext | undefined): string | undefined {
+  const first = context?.lines[0]?.number;
+  const last = context?.lines.at(-1)?.number;
+  if (first === undefined || last === undefined) {
+    return undefined;
+  }
+  return `(Context from lines ${first}-${last}:)`;
+}
+
+function mergeRecord(merge: string): string {
+  const safe = escapeLine(merge);
+  return MERGE_RECORD.test(safe) ? safe : quote(merge, 60);
+}
+
+export function selectMerges(merges: readonly string[] | undefined): string[] {
+  const selected: string[] = [];
+  let width = Buffer.byteLength('(Merged from above: )');
+  for (const merge of merges?.slice(0, MERGE_LIMIT) ?? []) {
+    const recordWidth = Buffer.byteLength(mergeRecord(merge)) + (selected.length ? 1 : 0);
+    if (width + recordWidth > MERGE_BYTES) {
+      break;
+    }
+    selected.push(merge);
+    width += recordWidth;
+  }
+  return selected;
+}
+
+function renderMerges(merges: readonly string[] | undefined): string | undefined {
+  const records = selectMerges(merges).map(mergeRecord);
+  return records.length ? `(Merged from above: ${records.join(' ')})` : undefined;
+}
+
+export interface Envelope {
+  path: string;
+  preamble: string[];
+  context: string[];
+  footer: string;
+}
+
+export function textEnvelope(args: ReadSelectors, value: DocioTextValue): Envelope {
+  const notes = renderNotes(value.notes, value.omitted, isDocumentReading(value) && value.offset === 1);
+  const related = renderRelated(value.root, value.related, value.omitted.related);
+  const introduction = contextIntro(value.context);
+  const merges = renderMerges(value.context?.merges);
+  return {
+    path: value.source.displayPath,
+    preamble: [renderHeader(value, value.notes.length > 0), ...notes, ...(related ? [related] : []),
+      ...(introduction ? [introduction] : [])],
+    context: [...(value.context?.lines.map(numberedLine) ?? []), ...(merges ? [merges] : [])],
+    footer: renderFooter(args, value),
+  };
+}
+
+export function envelopeLines(envelope: Envelope, hasBody: boolean) {
+  const before = [
+    `<path>${escapeLine(envelope.path, { embedded: true })}</path>`, ...TAGS, ...envelope.preamble, ...envelope.context,
+  ];
+  const after = [...(hasBody ? [''] : []), envelope.footer, END];
+  return { before, after };
+}
+
+export function envelopeBytes(envelope: Envelope, hasBody: boolean): number {
+  const { before, after } = envelopeLines(envelope, hasBody);
+  return Buffer.byteLength([...before, ...after].join('\n'));
+}
+
+function invalid(): never {
+  throw new DocumentError('DOCUMENT_INTERNAL', 'Document reading produced an invalid text envelope.');
+}
+
+function pluginLine(line: string): boolean {
+  return line.startsWith('(') && line.endsWith(')') && escapeLine(line) === line;
+}
+
+function lineNumber(line: string): number | undefined {
+  const match = /^([1-9]\d*): /u.exec(line);
+  if (match && escapeLine(line, { keepTab: true }) === line) {
+    return Number(match[1]);
+  }
+  return undefined;
+}
+
+function assertNumbered(lines: readonly string[], first: number, last: number): void {
+  let prior = first - 1;
+  for (const line of lines) {
+    const number = lineNumber(line);
+    if (number === undefined || number <= prior || number > last) {
+      invalid();
+    }
+    prior = number;
+  }
+}
+
+export function assertEnvelope(envelope: Envelope, offset: number): void {
+  const path = `<path>${escapeLine(envelope.path, { embedded: true })}</path>`;
+  if (!envelope.preamble.length || !envelope.preamble.every(pluginLine)
+    || codePointLength(envelope.preamble.join('\n')) > PREAMBLE_LIMIT
+    || !pluginLine(envelope.footer) || codePointLength(envelope.footer) > FOOTER_LIMIT
+    || escapeLine(path) !== path) {
+    invalid();
+  }
+  const context = envelope.context.at(-1)?.startsWith('(Merged from above:') ? envelope.context.slice(0, -1)
+    : envelope.context;
+  if (context !== envelope.context && !pluginLine(envelope.context.at(-1)!)) {
+    invalid();
+  }
+  assertNumbered(context, 1, offset - 1);
+}
+
+export function renderEnvelope(
+  envelope: Envelope, lines: readonly ReadingLine[], offset: number, total: number,
+): string {
+  assertEnvelope(envelope, offset);
+  const { before, after } = envelopeLines(envelope, lines.length > 0);
+  const numbered = lines.map(numberedLine);
+  assertNumbered(numbered, offset, total);
+  return [...before, ...numbered, ...after].join('\n');
+}
+
+export function renderText(args: ReadSelectors, value: DocioTextValue): string {
+  return renderEnvelope(textEnvelope(args, value), value.lines, value.offset, value.totalLines);
+}

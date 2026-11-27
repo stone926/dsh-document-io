@@ -1,0 +1,59 @@
+# 存储、服务与生命周期
+
+源码：[workspace-services.ts](../../src/workspace-services.ts)、[document-service.ts](../../src/document-service.ts)、[paths.ts](../../src/paths.ts)、[cache.ts](../../src/cache.ts)、[resource-registry.ts](../../src/resource-registry.ts)。
+
+## 服务边界
+
+`WorkspaceServices` 懒创建每个绝对 session workspace 的 `DocumentService`，不退回插件安装目录或进程 cwd。模型主入口走 `readResource/readNavigation/renderResource/exportResource/resolveResource`，委托给 `DocumentResources`；服务的 `derive/render` 提供底层计算。
+
+原文件调用先由 Node 识别授权来源的实际格式，包括 PDF、电子书、OOXML 和 CFB。源快照提供识别和后续处理所用的字节，发布前继续复查原 provider 的版本。PDF 原生文字、XLSX 与电子书使用工作区服务。依赖 Python 的操作按实际格式与操作验证对应能力，并按工作区和环境代次缓存服务。绑定换到新代次时，旧代次的服务从缓存移除，等在途操作结束后经 `DocumentService.retire()` 关闭并停掉自己的 worker。停止失败的服务留在 `retiring` 中，在 `WorkspaceServices.close()` 时一并报告。
+
+环境绑定由 `SetupManager.resolveBinding` 验证。完整验证读取并哈希绑定、代次清单、锁文件与环境配置，并运行基础解释器核对其身份；验证成功且期间这些文件没有变化时，结果连同每个文件的身份（文件号、大小、修改与状态变更时间）保留在管理器中。之后的调用只重新取这些文件的身份，全部未变时直接返回上次结果的副本；任何一个文件被改写、删除或新出现（例如能力验证写入了健康记录、基础解释器被更新）都会重新做完整验证，失败的验证不保留。同时到达的调用共用一次完整验证。资源 URI 解析只读取注册表，后续使用记录格式选择后端并校验源摘要和权限。
+
+## 三类 workspace 存储
+
+| 位置（相对 workspace） | 所有者和用途 | 正常卸载 |
+|---|---|---|
+| `.agents/docio/cache/host-<pid>-<random>/` | 本服务的 jobs、输入快照和有界解析与渲染缓存 | 等待清理后移除自己命名空间 |
+| `.agents/docio/resources-v7/` | 文档别名索引、内部 mount、源快照、注册表、已发布文本与图片 | 保留，不受解析 LRU 淘汰 |
+| `.agents/docio/export/` | 默认实体 bundle；也可写用户指定新目录 | 保留 |
+
+附件由 DSH attachment store 持久化；插件的隔离 Python 环境位于 DSH home。
+
+## 快照、缓存与共享计算
+
+`snapshot` 检查文件类型、版本及大小，有界读取实际字节并计算 SHA-256，再复查版本/大小；这是竞争检测，不声称 FS 事务快照。worker 只读取这个私有输入。经原始路径的一次调用由 `withInputSnapshot` 暂存来源一次：绑定直接使用这份暂存；调用内各作业的 `snapshot` 在来源版本与暂存一致时以硬链接取得同一份字节并沿用其摘要，硬链接不可用时复制来源并重新计算摘要。目录和 artifact 读取检查符号链接、路径包含关系与大小预算。
+
+`derive` 的缓存身份区分来源安全身份、快照、操作/选择、后端指纹、解析或渲染选项、crop 和归一化来源。格式转换后的 hash 与原件 hash 分开保存。
+
+Office 资源 recipe 包含 `officeInputPolicy=source-content-1`。已有 Word 别名在无冻结 cursor 时可按当前策略重新绑定并保留选择路由；旧策略的冻结续读与其他 Office 资源返回表示已变更诊断，要求从原文件建立新表示。该检查同时覆盖文本和图片入口。
+
+PDF 全文的共享身份包含授权来源 identity/scope/world、source hash、来源版本、后端指纹、实际 lineWidth/maxLineChars 投影策略和 selection；offset/limit 不参与全文身份。页图渲染使用独立的缓存身份。相同字节来自不同授权来源或不同来源版本不会共享活动任务的取消及失败所有权。全部产物校验后一次提交 ready/sealed；每个读者仍复查来源版本和权限。
+
+`ArtifactCache` 是本进程命名空间的 LRU，超大单项可以返回但不进入缓存。`get` 的 `admit` 回调在读取任何产物之前取得条目的元数据和各产物的记录大小，它抛出的错误即为调用结果；PDF 全文命中缓存时据此核对页数、产物总字节和阅读文本字节预算。PDF 文本提取的各产物由 `readArtifactsWithin` 按顺序读取并共用 `maxArtifactBytes`：每份产物在读取前以文件大小核对自身上限与此前产物用剩的预算。`SingleFlight` 为相同计算聚合 waiter；单个取消只退出自己的等待，最后一个 waiter 离开才取消共同计算。
+
+读取者完成格式检测与输入快照后才加入共享计算。仍在准备快照的请求不计入 waiter；已有 waiter 全部取消后，后续请求会建立新的计算。取消测试通过解析屏障和 waiter 加入事件控制顺序，并覆盖慢速快照，检查保留的共享输入及完成后的清理。
+
+## 注册表提交
+
+`findOrCreate` 用私有 key 索引找到内部随机 mount；`assignAlias` 为文档和电子书分配公开文件名别名，保存别名到 mount 的索引。登记已带别名且已提交的别名记录把同一身份指向同一 mount 时，`assignAlias` 只执行来源复查并返回该登记，不取工作区别名锁、不写注册表；首次分配、别名被其他身份占用或 Word 别名需要指向新版本时走锁内发布流程。非 Word 别名按固定表示 key 隔离，Word 别名按 provider identity/world 指向当前版本。同名候选依次使用文件名、父目录和数字序号，最多尝试 10000 个候选。`publish` 对同一路由进行 digest 一致性检查；读取已发布叶、journal 和图片时核验对应内容。图片的内部 `renderIdentity` 保存渲染器、代次与尺寸的摘要，对外使用位置路径和渲染序号。
+
+Word 读取线程把行式源图和正文投影分别写到任务目录。`ResourceRegistry.putFile` 分块验证产物的 SHA-256 后按内容寻址保存，在 mount 锁内一起登记图与其正文。读取对象证据时，在同一次调用内复用生成该叶时已经核对的图；下次调用重新校验文件。
+
+`locked` 在跨进程锁内加载和修改 registry，通过暂存文件替换提交；等待上限来自宿主 `lockTimeoutMs`（默认 120000 ms，与 `totalTimeoutMs` 同量级），超时返回 retryable 的 `DOCUMENT_BUSY`，调用方信号与总超时仍然生效。死锁恢复用独立 reaper 锁，重新核对 owner 代次后只清理退休锁，不能依据过期观察删除另一个进程的新锁。
+
+`locked` 对 `journal.lines` 逐行增量计算 SHA-256；发布资源摘要按 `jsonBytes` 的缩进、属性顺序和字节语义分块计算：16K 字符以内的值、大数组中连续的这类元素各由一次原生序列化得到一块，更大的对象和数组逐成员展开；普通 JSON 数据以外的值（非普通对象、函数、symbol）始终逐成员展开。摘要计算不生成整份 JSON 字符串。`registry.json` 只保存 version、mount 和状态树的 payload 引用。状态中的正文、结构化数据、来源映射、资源目录和元数据由 `resource-payloads.ts` 编码为内容寻址的 JSON 树，每个节点按 SHA-256 命名为 `<digest>.payload`。数组、对象、长字符串和引用列表按逻辑边界分块，目标节点大小为 `min(64 KiB, maxArtifactBytes)`，每个实际节点仍受 `maxArtifactBytes` 约束。
+
+同一 mount 内的相同大块正文和 IR 复用相同节点。文本资源的 `lines` 若逐行等于 `raw` 的缩进 JSON 表示，就保存从 `raw` 生成文本行的配方；包含额外内容或不同格式的行仍独立保存。读取按引用恢复数据并逐节点校验摘要，属性顺序、Unicode、空值和公开资源摘要保持一致。单次 JSON 序列化和解析只处理有界节点。
+
+一次 `ResourcePayloads.load` 按引用顺序深度优先解码：解码一个节点引用的子节点时，其后至多 7 个兄弟节点同时在读取并校验摘要（`FILE_TASKS` 为 8），子节点齐备后节点自身的解码不等待 I/O。已完成的节点解码在本次 `load` 内缓存，重复引用通过 `structuredClone` 得到独立可变值；解码路径上的节点被再次引用时判为无效树。`ResourcePayloads` 自身没有跨调用的缓存。
+
+`ResourceRegistry` 按 mount 的绝对目录保留最近解码的状态（[decoded-states.ts](../../src/decoded-states.ts)）。保留项的键是 `registry.json` 指向的 payload 根名，也就是整棵状态树的摘要；保留的内容是已读取并逐节点校验过的状态的紧凑 JSON 文本，每次 `load` 从文本解析出一份独立的可变状态。指针未变时 `load` 只读取 `registry.json`，不再读取和校验节点文件；指针变化（本进程或其他进程提交了新状态）时重新读取整棵树并逐节点校验。`locked` 提交成功后以刚写入的状态更新保留项，提交失败时保留项仍对应未变的指针。同一插件实例的各工作区、基础服务和已绑定环境共享 16 × 1024² 个 UTF-16 码元的预算，超出时淘汰最久未使用的 mount，单个状态超过上限时不保留。payload 树解码得到的值与所存状态的 JSON 值一致，是文本可以代替解码的前提。
+
+节点以其字节的 SHA-256 命名。`save` 的编码器取得名称后继续编码，节点文件由 [addressed-files.ts](../../src/addressed-files.ts) 的 `storeAddressed` 写入，同时在写的节点至多 8 个（[bounded-tasks.ts](../../src/bounded-tasks.ts)）；`save` 在全部节点写完后返回根节点名，任一节点失败时不再开始新的写入，等待在写的节点结束后抛出首个错误。`storeAddressed` 校验已有的同名普通文件。缺失或字节不符时先写入同目录的独占暂存文件，再原子重命名为摘要文件。同名的非普通文件会触发存储错误。同一进程内对同一文件的并发保存合并为一次写入。`putBytes` 的 artifact 与电子书图片 recipe、绑定索引、规范化 PNG 经同一函数保存。全部 payload 写完后才原子替换注册表指针。取消、预算超限或写入失败保留上一次注册表；未被引用的完整 payload 可能保留在 mount 目录，后续相同内容可复用。暂存文件在异常路径清理。
+
+持久资源命名空间为 `resources-v7`（`RESOURCE_NAMESPACE`），其他命名空间目录中的别名和 cursor 需要从原文件重新建立。`load` 恢复完整内存状态，进程内对同一棵状态树的第二次及以后的 `load` 由保留的文本解析得到；电子书的文本叶与图片叶经绑定索引只装载选定叶（见 [ebooks.md](ebooks.md)），其余窗口读取装载完整状态；分块存储消除注册表聚合字节限制，但不消除解析、投影和完整状态恢复的内存占用。单个节点、源文件、worker 产物、阅读投影及导出仍各自受原有预算限制；持久 payload 没有自动垃圾回收。
+
+已保存叶可恢复，不代表旧来源改变或旧 renderer 不可重现时还能继续计算。PDF 固定文字、页索引和惰性页图绑定同一 source hash；实际首次渲染时冻结图片指纹，并核对实际 page/pageCount 与文本索引。改变来源或阅读规则会建立新表示，不覆盖旧行。旧 PDF 流式配方不能作为新完整表示使用。持久资源当前没有自动全局保留期限/LRU。
+
+测试入口：[service.test.js](../../test/service.test.js)、[resources-v4.test.js](../../test/resources-v4.test.js)、[supervisor.test.js](../../test/supervisor.test.js)。
