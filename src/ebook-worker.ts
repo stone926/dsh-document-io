@@ -10,6 +10,7 @@ import { collectEbookCssReferences } from './ebook-css-resources.js';
 import { extractKindleFontResources } from './ebook-kindle-resources.js';
 import { ebookWarningHasKnownLoss } from './ebook-warning-policy.js';
 import { failurePayload, type EbookWorkerOperation } from './ebook-worker-failure.js';
+import { withSharpOperation } from './sharp-runtime.js';
 
 async function run() {
   if (workerData.operation === 'image') {
@@ -86,4 +87,4 @@ async function run() {
     sectionCount: parsed.document.sections.length, sourceSha256: parsed.document.metadata.sourceSha256, coverage: parsed.coverage, warnings: parsed.warnings } });
 }
 const operation: EbookWorkerOperation = workerData.operation === 'image' ? 'image' : 'parse';
-run().catch(error => parentPort!.postMessage({ ok: false, error: failurePayload(error, operation) })).finally(() => parentPort!.close());
+withSharpOperation(run).catch(error => parentPort!.postMessage({ ok: false, error: failurePayload(error, operation) })).finally(() => parentPort!.close());

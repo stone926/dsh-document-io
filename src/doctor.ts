@@ -12,6 +12,8 @@ import { OfficeWorker } from './office-worker-client.js';
 import { DEFAULTS } from './document-service.js';
 import { packagePath } from './package-root.js';
 import { windowsMetafileBackend } from './office-gdiplus.js';
+import { DocumentError } from './errors.js';
+import { requireSharp, SHARP_UNAVAILABLE } from './sharp-runtime.js';
 
 type JsonRecord = Record<string, unknown>;
 function isRecord(value: unknown): value is JsonRecord {
@@ -19,7 +21,8 @@ function isRecord(value: unknown): value is JsonRecord {
 }
 function failure(error: unknown): JsonRecord {
   const code = isRecord(error) ? error.code : undefined;
-  return { ok: false, code: typeof code === 'string' && /^(DOCUMENT_|FS_)/.test(code) ? code : 'DOCUMENT_DIAGNOSTIC_FAILED' };
+  return { ok: false, code: typeof code === 'string' && /^(DOCUMENT_|FS_)/.test(code) ? code : 'DOCUMENT_DIAGNOSTIC_FAILED',
+    ...(error instanceof DocumentError && error.reason === SHARP_UNAVAILABLE && { reason: error.reason, message: error.message, retryable: error.retryable }) };
 }
 async function diagnostic(action: () => Promise<unknown>): Promise<unknown> {
   try { return await action(); }
@@ -103,7 +106,7 @@ export async function runDoctor(): Promise<void> {
         if (result.artifacts?.image !== 'image.png' || result.width !== imagePlan.width || result.height !== imagePlan.height) {
           throw new Error('Windows metafile diagnostic dimensions failed');
         }
-        const { default: sharp } = await import('sharp');
+        const sharp = requireSharp({ stage: 'doctor' });
         const pixels = await sharp(await readFile(join(outputDir, result.artifacts.image))).ensureAlpha()
           .extract({ left: 32, top: 16, width: 1, height: 1 }).raw().toBuffer();
         if (!pixels.equals(Buffer.from([255, 0, 0, 255]))) throw new Error('Windows metafile diagnostic pixels failed');

@@ -64,7 +64,7 @@ const MAX_XML_BYTES_DESCRIPTION =
 export const Config = Schema.object({
   resourceNamespace: Schema.string().default(DEFAULT_CONFIG.resourceNamespace),
   enableWorksheetRangeImages: Schema.boolean().default(DEFAULT_CONFIG.enableWorksheetRangeImages)
-    .description('Allow exact worksheet range images through the DSH Host Office service on supported runtimes.'),
+    .description('Allow exact worksheet range images through the shared DSH Office Kit service.'),
   documentReadBytes: Schema.number().default(DEFAULT_CONFIG.documentReadBytes),
   maxInputBytes: Schema.number().default(DEFAULT_CONFIG.maxInputBytes),
   maxDocumentPages: Schema.number().default(DEFAULT_CONFIG.maxDocumentPages),

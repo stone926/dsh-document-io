@@ -4,7 +4,6 @@ import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError, aborted } from './errors.js';
 import { officeError } from './office-errors.js';
 import { officeFingerprint, type OfficeHost } from './office-host.js';
-import { checkRangeRuntime } from './office-range-compatibility.js';
 import { normalizeSelection } from './selection.js';
 import type { ImageLimits } from './service-types.js';
 import type { OfficeSnapshot } from './office-types.js';
@@ -68,16 +67,12 @@ export class OfficeRangeRenderer {
     if (!this.enabled) throw failure('worksheet-render-unavailable', 'Worksheet range images are disabled in this profile.', 'DOCUMENT_BACKEND_UNAVAILABLE');
     const host = this.host;
     if (!host) throw failure('worksheet-render-unavailable', 'Worksheet range images require the shared DSH Office Kit service.', 'DOCUMENT_BACKEND_UNAVAILABLE');
-    const compatibility = checkRangeRuntime();
-    if (!compatibility.supported) throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE',
-      `Worksheet range runtime is incompatible with the supported policy (${compatibility.mismatches.join(', ')}).`,
-      { backend, stage, reason: 'worksheet-render-unavailable', compatibility });
     const binding = await host.bind('renderImages', signal);
     if (expectedGeneration !== undefined && binding.generation !== expectedGeneration) throw new DocumentError(
       'DOCUMENT_BACKEND_CHANGED', 'The shared DSH Office Kit service changed during worksheet rendering. Retry the request.',
       { backend, stage, reason: 'backend-changed', retryable: true });
-    const health = { backend, generation: binding.generation, worksheetRangeImages: 'supported', compatibility,
-      fingerprint: officeFingerprint([binding.fingerprint, 'office-range-4', compatibility.policy, compatibility.actual]) };
+    const health = { backend, generation: binding.generation,
+      fingerprint: officeFingerprint([binding.fingerprint, 'office-range-5']) };
     return { host, binding, health };
   }
 

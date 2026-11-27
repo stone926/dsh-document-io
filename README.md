@@ -9,6 +9,8 @@ Node handles PDF, XLSX, ebooks, DOCX and PPTX. A single-slide text read opens th
 ## Install in a DSH profile
 
 Enable the profile's shared `office-kit` service for Office layout conversion, worksheet grids, formula recalculation and legacy Office normalization. Native XLSX, DOCX and PPTX text reads use the structured readers.
+
+Install the same plugin package through DSH on each target machine. The package manager selects the matching Sharp and PDFium dependencies, and the host supplies OfficeKit. Sharp is loaded when an operation needs to inspect or encode an image. If its native library is unavailable, the plugin can still read document text, including PDF text through PDFium.
 Build and verify the local package from a clean source checkout. The pack command prints the tarball path. Use that path with the native DSH plugin manager for the intended profile.
 
 ```powershell
@@ -81,7 +83,7 @@ Returned `docio://` leaves may be read or exported directly without another open
 
 DOCX structural locations have unknown page count. PPT/PPTX image reads and PNG exports select source slides, including hidden slides. The converter receives a private copy when hidden slides need to be included in the layout PDF. The renderer verifies the page count against the source slide order. XLSX/XLS print-view calls require `page`, meaning the physical page of the generated print PDF. Engine-rendered values can differ from saved caches. The engine follows the workbook's saved print and visibility settings. Image calls save durable attachments and require an image-capable route. Worksheet region images are enabled by default on compatible runtimes. Set `enableWorksheetRangeImages: false` to disable them. An exact `sheet` and `range` can inspect a hidden or very hidden sheet and reveal hidden rows and columns inside the selection. The returned evidence records the source visibility.
 
-Worksheet range images require the shared Office provider's image capability and a Windows or Linux x64 DSH Host running stable Node 24.15.0 or later. Both exact `sheet` and closed `range` are required and exclude `page`. Evidence identifies the selected A1 range, PNG dimensions and render resolution. Each request is limited to one image. Reduce the range if it exceeds that budget.
+Worksheet range images use the active DSH OfficeKit provider's `renderImages` capability when `enableWorksheetRangeImages` is enabled. The provider selects its platform engine. Both exact `sheet` and closed `range` are required and exclude `page`. Evidence identifies the selected A1 range, PNG dimensions and render resolution. Each request is limited to one image. Reduce the range if it exceeds that budget.
 
 PDF native text has a single public representation, `pdf-document-text-v1`; there is no `detail` or `detailed` parameter. PPTX reads slide text, native tables, grouped text grids, supported charts and SmartArt directly from the package. Speaker notes, comments and slide furniture retain their own content layers. Word layout page readings use the text layer of the rendered PDF. Word reads use a source-anchored WordGraph and a shared projector for reading, local objects and exports. Symbols are decoded with explicit font evidence; formulas are admitted per source object. Uninterpreted content remains at its source position with issue and recovery resources. Views do not summarize, describe images, or edit Office files. Ordinary text mutation tools reject document extensions and binary-document aliases.
 

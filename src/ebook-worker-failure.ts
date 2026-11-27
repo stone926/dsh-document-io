@@ -30,7 +30,8 @@ function exceptionText(error: unknown): string {
 
 export function failurePayload(error: unknown, operation: EbookWorkerOperation): EbookWorkerFailure {
   if (error instanceof DocumentError) {
-    return { code: error.code, message: error.message, details: error.details };
+    return { code: error.code, message: error.message, details: { ...error.details,
+      ...(error.stage !== 'document' && { stage: error.stage }), ...(error.retryable && { retryable: true }) } };
   }
   const fixed = FIXED_FAILURES[operation];
   return {

@@ -1,12 +1,14 @@
 import { Worker } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import type { DocumentConfig } from './service-types.js';
 import type { WorkerResult } from './worker-types.js';
-import { aborted, abortError, DocumentError } from './errors.js';
+import { aborted, abortError, DocumentError, memoryFailure } from './errors.js';
+import { packageEntryIdentity, resolvedPackage } from './package-identity.js';
+import { sharpInstallationIdentity } from './sharp-installation.js';
 export { detectEbookFormat } from './ebook-format.js';
 
 const workerUrl = new URL('./ebook-worker.js', import.meta.url);
@@ -16,25 +18,23 @@ export function workerFailure(message: string, cause: unknown, backend?: string)
   return failure;
 }
 async function implementationIdentity(name: string) {
-  const entry = fileURLToPath(import.meta.resolve(name)); let directory = dirname(entry);
-  for (let step = 0; step < 8; step++) {
-    try {
-      const pkg = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8')) as { name?: string; version?: string };
-      if (pkg.name === name && pkg.version) return { name, version: pkg.version, sha256: createHash('sha256').update(await readFile(entry)).digest('hex') };
-    } catch {}
-    directory = dirname(directory);
-  }
+  const pkg = await resolvedPackage(name, fileURLToPath(import.meta.resolve(name)));
+  if (pkg) return { name, version: pkg.version, sha256: await packageEntryIdentity(pkg.entry) };
   throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', `Electronic book dependency identity is unavailable: ${name}.`);
 }
 export async function ebookHealth(config: DocumentConfig): Promise<{ parseFingerprint: string }> {
   try {
-    const dependencies = await Promise.all(['@lingo-reader/mobi-parser', 'fflate', 'parse5', 'sharp', 'iconv-lite'].map(implementationIdentity));
+    const [dependencies, sharp] = await Promise.all([
+      Promise.all(['@lingo-reader/mobi-parser', 'fflate', 'parse5', 'iconv-lite'].map(implementationIdentity)),
+      sharpInstallationIdentity(),
+    ]);
     const worker = await readFile(fileURLToPath(workerUrl));
     const implementation = createHash('sha256').update(worker);
     const modules = [
       'document-formats', 'ebook-parser', 'ebook-reading', 'ebook-format', 'ebook-mobi', 'ebook-kf8-text', 'ebook-archive',
       'ebook-styles', 'ebook-images', 'ebook-package', 'ebook-xml', 'ebook-fonts', 'ebook-media',
       'ebook-kindle-resources', 'ebook-css-resources', 'ebook-warning-policy', 'png-animation',
+      'sharp-installation', 'sharp-runtime', 'package-identity',
     ];
     for (const module of modules) {
       try {
@@ -44,8 +44,10 @@ export async function ebookHealth(config: DocumentConfig): Promise<{ parseFinger
       }
     }
     const policy = Object.fromEntries(['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlBytes', 'maxXmlDepth', 'maxWorkbookObjects', 'maxRangeCells', 'maxArtifactBytes', 'maxViewBytes', 'maxLines', 'maxLineChars', 'maxImageBytes', 'maxImagePixels', 'maxImageDimension'].map(key => [key, config[key as keyof DocumentConfig] ?? null]));
-    return { parseFingerprint: `node-ebook-v5:${implementation.update(JSON.stringify({ dependencies, policy })).digest('hex')}` };
+    return { parseFingerprint: `node-ebook-v5:${implementation.update(JSON.stringify({ dependencies, sharp, policy })).digest('hex')}` };
   } catch (error) {
+    const exhausted = memoryFailure(error);
+    if (exhausted) throw exhausted;
     if (error instanceof DocumentError) throw error;
     throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'Electronic book Node worker or dependencies are unavailable.');
   }

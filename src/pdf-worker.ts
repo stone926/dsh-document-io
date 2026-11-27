@@ -1,8 +1,9 @@
 import { DocumentError } from './errors.js';
 import { serveWorker, ownedPath } from './node-worker-server.js';
 import { extractNativePdf, nativePdfHealth, type PdfNativeConfig } from './pdf-native-extraction.js';
-import { inspectNativePdf, nativePdfRasterHealth, renderNativePdfPage, type PdfRasterConfig } from './pdfium-raster.js';
+import { inspectNativePdf, nativePdfInspectHealth, nativePdfRasterHealth, renderNativePdfPage, type PdfRasterConfig } from './pdfium-raster.js';
 import type { Crop } from './resource-types.js';
+import { withSharpOperation } from './sharp-runtime.js';
 
 interface Request {
   id: string; protocolVersion: number; op: string; format?: string; config: PdfNativeConfig & PdfRasterConfig;
@@ -15,7 +16,8 @@ const protocolError = () => new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Invali
 async function run(task: Request, root: string) {
   if (task.format !== 'pdf') throw protocolError();
   if (task.op === 'health') {
-    if (task.backend === 'rasterize' || task.backend === 'inspect') return nativePdfRasterHealth(task.config);
+    if (task.backend === 'rasterize') return nativePdfRasterHealth(task.config);
+    if (task.backend === 'inspect') return nativePdfInspectHealth();
     if (task.backend === 'pdf-text') return nativePdfHealth(task.config);
     throw protocolError();
   }
@@ -28,4 +30,4 @@ async function run(task: Request, root: string) {
   return extractNativePdf(source, output, task.config, task.page, task.parserFingerprint);
 }
 
-await serveWorker('PDF', run);
+await serveWorker<Request>('PDF', (task, root) => withSharpOperation(() => run(task, root)));

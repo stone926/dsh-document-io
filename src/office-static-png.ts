@@ -1,8 +1,9 @@
-import sharp, { type Sharp, type SharpOptions } from 'sharp';
+import type { Sharp, SharpOptions } from 'sharp';
 import { DocumentError, aborted, memoryFailure } from './errors.js';
 import { decodeBitmap } from './office-bitmap.js';
 import { placeableWmf, WindowsMetafileRenderer } from './office-metafile.js';
 import type { StaticImageReady } from './office-static-image.js';
+import { requireSharp } from './sharp-runtime.js';
 
 export function isPngOf(bytes: Buffer, width: number, height: number): boolean {
   return bytes.length >= 24 && bytes.readUInt32BE(0) === 0x89504e47 && bytes.readUInt32BE(4) === 0x0d0a1a0a
@@ -19,8 +20,10 @@ export async function staticImageInput(data: Buffer, plan: StaticImageReady, max
   signal?: AbortSignal, renderer?: WindowsMetafileRenderer): Promise<{ open: () => Sharp; nativePng?: Buffer }> {
   aborted(signal);
   const options: SharpOptions = { limitInputPixels: maxPixels, failOn: 'warning', pages: 1, animated: false };
+  const load = () => requireSharp({ stage: 'render' }, signal);
   try {
     if (plan.backend === 'bmp') {
+      const sharp = load();
       const { pixels, width, height } = decodeBitmap(data, maxPixels);
       return { open: () => sharp(pixels, { ...options, raw: { width, height, channels: 4 } }).timeout({ seconds: 15 }) };
     }
@@ -33,8 +36,9 @@ export async function staticImageInput(data: Buffer, plan: StaticImageReady, max
       try { png = backend.render(input, plan.width, plan.height, maxNativeBytes, String(plan.provenance.sourceSha256)); }
       finally { if (!renderer) backend.dispose(); }
       if (!isPngOf(png, plan.width, plan.height)) return undecodable();
-      return { open: () => sharp(png, options).timeout({ seconds: 15 }), nativePng: png };
+      return { open: () => load()(png, options).timeout({ seconds: 15 }), nativePng: png };
     }
+    const sharp = load();
     return { open: () => {
       const input = sharp(data, options).timeout({ seconds: 15 });
       return orient ? input.autoOrient() : input;

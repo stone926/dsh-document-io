@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { SHARP_UNAVAILABLE } from './sharp-runtime.js';
 import { integer, WordContext } from './word-context.js';
 import { WordDrawings } from './word-drawings.js';
 import { WordGraphBuilder } from './word-graph-builder.js';
@@ -264,7 +265,10 @@ async function planImages(pkg: WordPackage, builder: WordGraphBuilder, drawings:
     if (plan.status === 'too-large') {
       attributes.disposition = attributes.excludedFromDefault ? 'excluded' : 'unresolved';
       Object.assign(job.issue, { code: 'IMAGE_BUDGET_EXCEEDED', message: plan.message });
-    } else job.issue.details = { target: job.part, sourceMediaType: pkg.partMap.get(job.part)?.contentType ?? null, ...plan.details };
+    } else {
+      job.issue.details = { target: job.part, sourceMediaType: pkg.partMap.get(job.part)?.contentType ?? null, ...plan.details };
+      if (plan.details.failureReason === SHARP_UNAVAILABLE && typeof plan.details.message === 'string') job.issue.message = plan.details.message;
+    }
   }
 }
 

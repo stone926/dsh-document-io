@@ -728,7 +728,7 @@ export class DocumentService {
     try {
       const health = await this.rangeRenderer.health(signal);
       const key = fingerprint({ protocol: 3, op: WORKSHEET_REVEAL_SCHEMA, inputPolicy: 'source-content-1', security: this.securityIdentity(args.source), source: snapshot.hash, format: args.format,
-        selection, runtime: health.fingerprint, generation: health.generation, dpi: args.dpi ?? this.config.renderDpi, imageLimits: args.imageLimits ?? {},
+        selection, renderer: health.fingerprint, generation: health.generation, dpi: args.dpi ?? this.config.renderDpi, imageLimits: args.imageLimits ?? {},
         maxImageBytes: this.config.maxImageBytes, maxImagePixels: this.config.maxImagePixels, maxImageDimension: this.config.maxImageDimension });
       const pending = this.flights.run(key, async sharedSignal => {
         owned = true;

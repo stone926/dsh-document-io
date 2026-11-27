@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import sharp from 'sharp';
 import { DocumentError, type DocumentErrorOptions } from './errors.js';
 import { openPdfiumDocumentHandle, readPdfiumSource } from './pdfium-engine-document.js';
-import { pdfiumRuntime, pdfRasterStage } from './pdfium-engine-runtime.js';
+import { pdfiumRuntime, pdfRasterStage, type PdfiumRuntime } from './pdfium-engine-runtime.js';
 import { rasterizePdfiumPage } from './pdfium-raster-bitmap.js';
 import type { PdfRasterCrop } from './pdfium-raster-geometry.js';
 import type { DocumentConfig } from './service-types.js';
+import { requireSharp } from './sharp-runtime.js';
 
 export type { PdfRasterCrop } from './pdfium-raster-geometry.js';
 export type PdfRasterConfig = Partial<Pick<DocumentConfig,
@@ -36,7 +36,7 @@ function rasterLimits(config: PdfRasterConfig) {
 
 async function implementationDigest() {
   const directory = new URL('./', import.meta.url);
-  const modules = (await readdir(directory)).filter(name => /^(?:pdf-worker|pdfium-(?:engine|raster)(?:-.+)?|pdfium-(?:wasm|linux)-fonts|pdfium-system-font-files)\.js$/.test(name)).sort();
+  const modules = (await readdir(directory)).filter(name => /^(?:pdf-worker|pdfium-(?:engine|raster)(?:-.+)?|pdfium-(?:wasm|linux)-fonts|pdfium-system-font-files|sharp-runtime)\.js$/.test(name)).sort();
   const hash = createHash('sha256');
   for (const name of modules) hash.update(`${name}\0`).update(await readFile(new URL(name, directory)));
   return hash.digest('hex');
@@ -44,22 +44,32 @@ async function implementationDigest() {
 
 let implementation: Promise<string> | undefined;
 
-async function rasterHealth(limits: ReturnType<typeof rasterLimits>) {
-  const [runtime, code] = await Promise.all([pdfiumRuntime(pdfRasterStage), implementation ??= implementationDigest().catch(error => {
-    implementation = undefined;
-    throw error;
-  })]);
-  const versions = { node: process.versions.node, pdfium: runtime.identity, sharp: sharp.versions };
+function pdfiumHealth(runtime: PdfiumRuntime) {
   const { fontPolicy } = runtime;
-  const renderFingerprint = createHash('sha256').update(JSON.stringify({ versions, os: process.platform, arch: process.arch,
-    code, fontPolicy, limits })).digest('hex');
   const warnings = fontPolicy.missing?.length ?
     [`PDFium could not discover installed system fallback fonts for ${fontPolicy.missing.join(', ')}.`] : [];
-  return { versions, renderFingerprint, fontPolicy, warnings, backend: pdfRasterStage.backend };
+  return { versions: { node: process.versions.node, pdfium: runtime.identity }, fontPolicy, warnings };
+}
+
+async function rasterBackend(limits: ReturnType<typeof rasterLimits>, stage: 'health' | 'render') {
+  const sharp = requireSharp({ ...pdfRasterStage, stage });
+  const [runtime, code] = await Promise.all([
+    pdfiumRuntime(pdfRasterStage),
+    implementation ??= implementationDigest().catch(error => { implementation = undefined; throw error; }),
+  ]);
+  const { versions: pdfiumVersions, fontPolicy, warnings } = pdfiumHealth(runtime);
+  const versions = { ...pdfiumVersions, sharp: sharp.versions };
+  const renderFingerprint = createHash('sha256').update(JSON.stringify({ versions, os: process.platform, arch: process.arch,
+    code, fontPolicy, limits })).digest('hex');
+  return { sharp, health: { versions, renderFingerprint, fontPolicy, warnings, backend: pdfRasterStage.backend } };
 }
 
 export async function nativePdfRasterHealth(config: PdfRasterConfig = {}) {
-  return rasterHealth(rasterLimits(config));
+  return (await rasterBackend(rasterLimits(config), 'health')).health;
+}
+
+export async function nativePdfInspectHealth() {
+  return { ...pdfiumHealth(await pdfiumRuntime(inspectStage)), backend: inspectStage.backend };
 }
 
 export async function inspectNativePdf(source: string, config: PdfRasterConfig = {}, pageLimit = true) {
@@ -76,7 +86,8 @@ export async function inspectNativePdf(source: string, config: PdfRasterConfig =
   } finally { document.close(); }
 }
 
-async function encodePng(bitmap: ReturnType<typeof rasterizePdfiumPage>, limits: ReturnType<typeof rasterLimits>) {
+async function encodePng(sharp: ReturnType<typeof requireSharp>,
+  bitmap: ReturnType<typeof rasterizePdfiumPage>, limits: ReturnType<typeof rasterLimits>) {
   const { pixels, channels } = bitmap;
   let { width, height } = bitmap;
   const raw = { width, height, channels };
@@ -99,7 +110,7 @@ export async function renderNativePdfPage(source: string, outputDir: string, con
   if (expectedPageCount !== undefined) positive(expectedPageCount, 'expectedPageCount', 1, 100_000);
   const maxInputBytes = positive(config.maxInputBytes, 'maxInputBytes', 100 * MiB, Number.MAX_SAFE_INTEGER);
   const limits = rasterLimits(config);
-  const { renderFingerprint } = await rasterHealth(limits);
+  const { sharp, health: { renderFingerprint } } = await rasterBackend(limits, 'render');
   if (expectedFingerprint !== undefined && expectedFingerprint !== renderFingerprint) {
     throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'PDF renderer identity changed before rendering.', { ...pdfRasterStage, retryable: true });
   }
@@ -126,7 +137,7 @@ export async function renderNativePdfPage(source: string, outputDir: string, con
       const painted = document.runtime.wasmFonts?.track(draw) ?? { value: draw(), warnings: [] };
       ({ value: bitmap, warnings } = painted);
     } finally { document.close(); }
-    const { width, height, png } = await encodePng(bitmap, limits);
+    const { width, height, png } = await encodePng(sharp, bitmap, limits);
     await mkdir(outputDir, { recursive: true });
     await writeFile(join(outputDir, image), png, { flag: 'wx', mode: 0o600 });
     return { artifacts: { image }, page, pageCount, width, height, crop: bitmap.crop, renderer: 'PDFium',

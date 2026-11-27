@@ -16,6 +16,7 @@ import { WordPackage } from './word-package.js';
 import { rasterWordPreview } from './word-preview.js';
 import type { WordBodyRequest, WordBuildRequest, WordBuildResult, WordBuiltGraph, WordEvidenceRequest, WordEvidenceResult, WordStoredFile, WordPreviewRequest, WordXmlTarget } from './word-reader-types.js';
 import { readSourceXml } from './word-source-xml.js';
+import { withSharpOperation } from './sharp-runtime.js';
 
 export interface WordWorkerConfig {
   limits: WordBuildLimits;
@@ -145,7 +146,7 @@ async function run(task: WordTask, config: WordWorkerConfig): Promise<{ result: 
 }
 
 port.on('message', (input: WordWorkerInput) => {
-  run(input.task, input.config).then(({ result, transfer }) => {
+  withSharpOperation(() => run(input.task, input.config)).then(({ result, transfer }) => {
     port.postMessage({ result, reusable: process.memoryUsage().heapUsed < 64 * 1024 ** 2 } satisfies WordWorkerOutput, transfer);
   }, (error: unknown) => {
     const failure = error instanceof DocumentError ? error

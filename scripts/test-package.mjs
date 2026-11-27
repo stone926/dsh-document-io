@@ -3,9 +3,10 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { copyFile, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fixtureWorkbook } from './fixture-workbook.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const scratch = resolve(tmpdir());
 const npmCli = process.env.npm_execpath;
@@ -149,6 +150,23 @@ void provider;
   await copyFile(join(root, 'test/fixtures/office/simple.doc'), join(consumer, 'legacy-word.doc'));
   await copyFile(join(root, 'test/package-host-smoke.mjs'), join(consumer, 'host-smoke.mjs'));
   const hostResult = JSON.parse(node(['host-smoke.mjs'], consumer, { ...process.env, PATH: dirname(process.execPath) }).trim().split(/\r?\n/).at(-1));
+  await writeFile(join(consumer, 'workspace', 'installed.xlsx'), fixtureWorkbook([{ name: 'Budget', rows: [
+    { cells: ['Item', 'Amount', 'Tax'] }, { cells: ['Equipment', 1000, { formula: 'B2*0.13', cache: 130 }] },
+  ] }]));
+  const nativeBinding = JSON.parse(node(['-e', `require('sharp'); console.log(JSON.stringify(Object.keys(require.cache).find(file => file.endsWith('.node')) ?? null))`], consumer));
+  const sharpCases = { 'missing-package': join(consumer, 'node_modules', 'sharp') };
+  if (nativeBinding) sharpCases['missing-binding'] = nativeBinding;
+  const textWithoutSharp = [];
+  for (const [failure, path] of Object.entries(sharpCases)) {
+    const inside = relative(join(consumer, 'node_modules'), path);
+    assert.ok(inside && !inside.startsWith('..') && !isAbsolute(inside), 'Expected Sharp inside the test installation');
+    const held = join(directory, failure);
+    await rename(path, held);
+    try {
+      const output = node(['host-smoke.mjs', failure], consumer, { ...process.env, PATH: dirname(process.execPath) });
+      textWithoutSharp.push(JSON.parse(output.trim().split(/\r?\n/).at(-1)));
+    } finally { await rename(held, path); }
+  }
   const help = node([join(installed, manifest.bin.docio), '--help'], consumer, { ...process.env, DSH_HOME: join(consumer, 'empty-home') });
   assert.match(help, /Usage: docio doctor/);
   assert.match(help, /--help/);
@@ -159,7 +177,7 @@ void provider;
   assert.equal(hash(await readFile(candidate)), sha256, 'The installed candidate changed during acceptance');
   assert.equal(hash(await readFile(tarball)), sha256, 'The supplied tarball changed during acceptance');
   const evidence = { schemaVersion: 1, mode: 'installed-package', tarball: { path: tarball, sha256, bytes: original.length }, package: { name: manifest.name, version: manifest.version },
-    completedAt: new Date().toISOString(), checks: { cleanPublicImport: true, publicDeclarations: true, officialProviderCoexistence: true, hostTools: hostResult, cliHelp: true, doctorHelp: true, resourceFiles: true } };
+    completedAt: new Date().toISOString(), checks: { cleanPublicImport: true, publicDeclarations: true, officialProviderCoexistence: true, hostTools: hostResult, textWithoutSharp, cliHelp: true, doctorHelp: true, resourceFiles: true } };
   await mkdir(dirname(evidencePath), { recursive: true });
   await writeFile(evidencePath, JSON.stringify(evidence, null, 2) + '\n');
   console.log(`Package check: ${manifest.name}@${manifest.version}; SHA-256 ${sha256}; ${files.length} files; public entry, installed declarations, Host tools and CLI passed.`);

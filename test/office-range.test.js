@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { Context } from '@deepseek-ai/cordis';
+import { OfficeKitError } from '@deepseek-ai/dsh-office-kit';
 import { OfficeHost } from '../dist/office-host.js';
-import { OfficeRangeRenderer, RANGE_RUNTIME_POLICY, checkRangeRuntime } from '../dist/office-adapter.js';
+import { OfficeRangeRenderer } from '../dist/office-adapter.js';
 import { Config, resolveAdapterCaps } from '../dist/config.js';
 import { DocumentService } from '../dist/document-service.js';
 import { generateRangeFixtures } from '../scripts/generate-office-range.mjs';
@@ -67,40 +68,43 @@ test('R refuses disabled or missing shared service and invalid selection before 
   await assert.rejects(f.renderer.health(), { code: 'DOCUMENT_BACKEND_UNAVAILABLE' });
 });
 
-test('R supports Windows and Linux x64 from the stable Node minimum without a major ceiling', () => {
-  assert.equal(RANGE_RUNTIME_POLICY.schemaVersion, 4);
-  assert.deepEqual(RANGE_RUNTIME_POLICY.node, { minimum: { major: 24, minor: 15, patch: 0 } });
-  for (const platform of ['win32', 'linux']) {
-    for (const node of ['v24.15.0', 'v24.15.1', 'v24.21.0', 'v25.0.0', 'v26.12.1', 'v27.0.0']) {
-      const compatibility = checkRangeRuntime({ node, platform, arch: 'x64' });
-      assert.equal(compatibility.supported, true);
-      assert.deepEqual(compatibility.actual, { node, platform, arch: 'x64' });
-      assert.equal(compatibility.policy, RANGE_RUNTIME_POLICY);
-    }
-  }
+test('R uses the provider generation lookup and invokes the mounted image capability', async t => {
+  const f = await fixture(t);
+  delete f.provider.generation;
+  await assert.rejects(f.renderer.health(), { code: 'DOCUMENT_BACKEND_UNAVAILABLE' });
+  const { signal } = new AbortController();
+  f.provider.getGeneration = requestSignal => {
+    assert.equal(requestSignal, signal);
+    return 'remote-generation';
+  };
+  assert.equal((await f.renderer.health(signal)).generation, 'remote-generation');
+  assert.equal(f.provider.calls.length, 0);
+  const rendered = await f.renderer.render(f.snapshot, { sheet: '预算 表', range: 'A1:D6', signal });
+  assert.equal(rendered.range, 'A1:D6');
+  assert.equal(f.provider.calls.length, 1);
 });
 
-test('R diagnoses unsupported or incomplete Host runtime identities', () => {
-  const observed = { node: 'v24.15.0', platform: 'win32', arch: 'x64' };
-  const changes = [
-    ...['v22.19.0', 'v23.99.99', 'v24.0.99', 'v24.14.99', 'v24.21.0-rc.1', 'v26.12.1-rc.1', 'v24.21.0+custom',
-      '24.21.0', 'v24.21', 'v024.21.0', 'v24.21.0junk', 'v24.21.0\n', 'v24.9007199254740992.0', undefined].map(node => ({ node })),
-    { platform: 'darwin' }, { arch: 'arm64' }, { platform: undefined }, { arch: undefined },
-  ];
-  for (const change of changes) {
-    const [key] = Object.keys(change);
-    const compatibility = checkRangeRuntime({ ...observed, ...change });
-    assert.equal(compatibility.supported, false);
-    assert.deepEqual(compatibility.mismatches, [key]);
-    assert.equal(compatibility.actual[key], change[key]);
-  }
+test('R reports provider engine unavailability and rejects output from a cancelled request', async t => {
+  const selection = { sheet: '预算 表', range: 'A1:D6' };
+  const unavailable = await fixture(t, () => { throw new OfficeKitError('unavailable', 'No engine installed'); });
+  await assert.rejects(unavailable.renderer.render(unavailable.snapshot, selection),
+    { code: 'DOCUMENT_BACKEND_UNAVAILABLE', stage: 'rasterize', reason: 'unavailable' });
+  assert.equal(unavailable.provider.calls.length, 1);
+  const providerCancellation = await fixture(t, () => { throw new DOMException('Office Kit stopped', 'AbortError'); });
+  await assert.rejects(providerCancellation.renderer.render(providerCancellation.snapshot, selection), { code: 'FS_ABORTED' });
+  const controller = new AbortController();
+  const callerCancellation = await fixture(t, result => {
+    controller.abort();
+    return result;
+  });
+  await assert.rejects(callerCancellation.renderer.render(callerCancellation.snapshot, { ...selection, signal: controller.signal }),
+    { code: 'FS_ABORTED' });
 });
 
 test('R keys image identity to the mounted provider generation and rejects a stale preflight generation', async t => {
   const f = await fixture(t);
   const health = await f.renderer.health();
-  assert.equal(health.worksheetRangeImages, 'supported');
-  assert.equal(health.compatibility.actual.node, process.version);
+  assert.equal(health.generation, 'provider-one');
   const selection = { sheet: '预算 表', range: 'A1:D6' };
   const before = await f.renderer.render(f.snapshot, { ...selection, expectedGeneration: health.generation });
   assert.equal((await f.renderer.render(f.snapshot, selection)).renderFingerprint, before.renderFingerprint);

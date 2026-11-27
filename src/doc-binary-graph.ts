@@ -154,7 +154,10 @@ async function addResultPicture(body: BinaryBody, parent: WordObject, unit: Text
       || !(error instanceof CachedWordPictureError || error instanceof DocumentError)) throw error;
     marker.attributes.disposition = 'unresolved';
     body.issue('DOC_FIELD_PICTURE_UNAVAILABLE', 'Verified original cached picture could not be published as source pixels.', marker,
-      { errorType: error.code === 'DOCUMENT_TOO_LARGE' ? 'DocumentError' : 'ValueError', failureCode: error.code ?? null });
+      { errorType: error.code === 'DOCUMENT_TOO_LARGE' || error.code === 'DOCUMENT_BACKEND_UNAVAILABLE' ? 'DocumentError' : 'ValueError',
+        failureCode: error.code ?? null, ...(error.code === 'DOCUMENT_BACKEND_UNAVAILABLE' && {
+          failureReason: error instanceof CachedWordPictureError ? error.detail : error.reason, retryable: true,
+        }) });
   }
 }
 

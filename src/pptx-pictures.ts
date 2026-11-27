@@ -11,6 +11,7 @@ import type { PptxPicture } from './pptx-types.js';
 import { pptxPicturePng, type PptxCrop } from './pptx-picture-pixels.js';
 import { A, P, R, child, get, qattr, xmlInteger } from './pptx-xml.js';
 import type { DocumentConfig } from './service-types.js';
+import { SHARP_UNAVAILABLE } from './sharp-runtime.js';
 import type { XmlNode } from './word-xml.js';
 import { relationshipKind, type XlsxRelationship } from './xlsx-opc.js';
 import type { XlsxZip } from './xlsx-zip.js';
@@ -22,6 +23,7 @@ const METAFILE_CACHE_BYTES = 4 * 1024 ** 2;
 const TOTAL_BUDGET = 'embedded-image-total-byte-budget';
 const INVALID = 'embedded-image-invalid';
 const UNAVAILABLE = 'embedded-image-unavailable';
+const RENDERER_UNAVAILABLE = 'embedded-image-renderer-unavailable';
 
 interface Source {
   owner: string; object: string; page?: number; relationship?: string; part?: string; crop?: PptxCrop;
@@ -50,6 +52,7 @@ function readError(error: unknown, signal?: AbortSignal): string {
   const exhausted = memoryFailure(error);
   if (exhausted) throw exhausted;
   if (!(error instanceof DocumentError) || error.code === 'FS_ABORTED') throw error;
+  if (error.reason === SHARP_UNAVAILABLE) return RENDERER_UNAVAILABLE;
   if (error.code === 'DOCUMENT_TOO_LARGE') return 'embedded-image-byte-budget';
   if (error.code === 'DOCUMENT_RENDER_FAILED' || isSourceFailure(error.code, error.reason)) return INVALID;
   throw error;
@@ -94,7 +97,7 @@ export class PptxPictures {
     if (!size || size > COMPATIBILITY_BYTES) return false;
     try {
       const data = this.archive.readSync(part, COMPATIBILITY_BYTES);
-      const plan = await planStaticImage(data, COMPATIBILITY_LIMITS, { metafileRenderer: this.metafileRenderer });
+      const plan = await planStaticImage(data, COMPATIBILITY_LIMITS, { metafileRenderer: this.metafileRenderer, signal: this.signal });
       if (plan.status !== 'ready' || plan.width > COMPATIBILITY_LIMITS.maxImageDimension || plan.height > COMPATIBILITY_LIMITS.maxImageDimension) return false;
       const input = await staticImageInput(data, plan, COMPATIBILITY_LIMITS.maxImagePixels, true, this.signal, this.renderer);
       if (!input.nativePng) await input.open().stats();
@@ -163,9 +166,10 @@ export class PptxPictures {
       const cacheKey = key(hash);
       result = results.get(cacheKey);
       if (result) { saved(result); continue; }
-      const plan = await planStaticImage(data, this.limits, { metafileRenderer: this.metafileRenderer, allowResizeRaster: true, sourceSha256: hash });
+      const plan = await planStaticImage(data, this.limits, { metafileRenderer: this.metafileRenderer, allowResizeRaster: true, sourceSha256: hash, signal: this.signal });
       if (plan.status !== 'ready') {
         const reason = plan.status === 'too-large' ? 'embedded-image-pixel-budget' :
+          plan.details.failureReason === SHARP_UNAVAILABLE ? RENDERER_UNAVAILABLE :
           plan.details.failureReason === 'metafile-renderer-unavailable' ? 'embedded-image-metafile-renderer-unavailable' :
           plan.details.sourceFormat === null ? 'embedded-image-format-not-supported' : INVALID;
         result = { reason, evidence: plan.status === 'unavailable' ? plan.details : { sourceBytes: size, sourceSha256: hash } };

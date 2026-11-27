@@ -2,14 +2,14 @@ import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { parse, serializeOuter, type DefaultTreeAdapterMap } from 'parse5';
-import sharp from 'sharp';
 import { pngAnimation } from './png-animation.js';
 import { inspectEbookZip } from './ebook-format.js';
 import { readEbookZipEntry } from './ebook-archive.js';
 import { inspectKindleResourceRecords } from './ebook-kindle-resources.js';
 import type { EbookImageSourceRange } from './ebook-image-source.js';
-import { DocumentError } from './errors.js';
+import { DocumentError, memoryFailure } from './errors.js';
 import type { DocumentConfig } from './service-types.js';
+import { requireSharp } from './sharp-runtime.js';
 
 export interface EbookImageReference {
   key: string; source: string; href: string; section: number; alt?: string; inlineSvg?: string;
@@ -139,7 +139,8 @@ export function createMobiImageReader(bytes: Buffer, core?: MobiImageCore): (sou
 }
 
 type EbookImageNormalizationConfig = Pick<DocumentConfig, 'maxImageBytes' | 'maxImagePixels' | 'maxImageDimension'>;
-async function imageMetadata(raw: Buffer, maxPixels: number, maxDimension: number) {
+async function imageMetadata(raw: Buffer, maxPixels: number, maxDimension: number, stage: 'decode' | 'render' = 'decode') {
+  const sharp = requireSharp({ stage });
   const input = { limitInputPixels: maxPixels, failOn: 'warning' as const, pages: 1, animated: false, density: 72 };
   const metadata = await sharp(raw, input).metadata().catch(cause => {
     if (cause instanceof Error && /exceeds pixel limit/i.test(cause.message)) error('DOCUMENT_TOO_LARGE', 'Image dimensions exceed their pixel budget.');
@@ -156,8 +157,9 @@ async function imageMetadata(raw: Buffer, maxPixels: number, maxDimension: numbe
 }
 
 async function pngBytes(raw: Buffer, maxBytes: number, maxPixels: number, maxDimension: number) {
-  const metadata = await imageMetadata(raw, maxPixels, maxDimension);
+  const metadata = await imageMetadata(raw, maxPixels, maxDimension, 'render');
   if (maxBytes < 1) error('DOCUMENT_TOO_LARGE', 'Normalized image has no remaining artifact byte budget.');
+  const sharp = requireSharp({ stage: 'render' });
   const stream = sharp(raw, { limitInputPixels: maxPixels, failOn: 'warning', pages: 1, animated: false, density: 72 }).timeout({ seconds: 15 }).autoOrient().png();
   const chunks: Buffer[] = []; let total = 0;
   try {
@@ -187,7 +189,7 @@ export async function normalizeEbookImage(raw: Buffer, config: EbookImageNormali
         if (dependent.length > maxBytes) error('DOCUMENT_TOO_LARGE', 'SVG image dependency exceeds its byte budget.');
         const dependentType = ebookImageType(dependent);
         if (!dependentType || dependentType.extension === 'svg') error('EBOOK_IMAGE_UNSUPPORTED', 'SVG dependencies must be recognized raster images.');
-        const metadata = await imageMetadata(dependent, maxPixels, maxDimension);
+        const metadata = await imageMetadata(dependent, maxPixels, maxDimension, 'render');
         const needsSnapshot = metadata.orientation !== 1 || metadata.frames > 1 || !['png', 'jpg'].includes(dependentType.extension);
         const raster = needsSnapshot ? await pngBytes(dependent, maxBytes, maxPixels, maxDimension) : undefined;
         return { data: raster?.bytes ?? dependent, dependency: { source: reference, reference, sourceSha256: hash(dependent), sourceMimeType: raster ? 'image/png' : dependentType.mime, originalPath: '', originalBytes: dependent.length, sourceFrames: metadata.frames, firstFrameOnly: metadata.frames > 1 } };
@@ -197,6 +199,8 @@ export async function normalizeEbookImage(raw: Buffer, config: EbookImageNormali
     return await pngBytes(renderBytes, maxBytes, maxPixels, maxDimension);
   }
   catch (cause) {
+    const exhausted = memoryFailure(cause);
+    if (exhausted) throw exhausted;
     if (cause instanceof DocumentError) throw cause;
     error('EBOOK_IMAGE_DECODE_FAILED', 'Embedded image could not be normalized.');
   }
@@ -344,6 +348,8 @@ export async function extractEbookImages(options: ExtractEbookImagesOptions): Pr
         const metadata = await imageMetadata(renderBytes, maxPixels, maxDimension);
         Object.assign(asset, { width: metadata.width, height: metadata.height, sourceFrames: metadata.frames, firstFrameOnly: metadata.frames > 1, sourceOrientation: metadata.orientation, normalizationDeferred: true });
       } catch (cause) {
+        const exhausted = memoryFailure(cause);
+        if (exhausted) throw exhausted;
         const code = cause instanceof DocumentError ? cause.code : 'EBOOK_IMAGE_DECODE_FAILED';
         asset.issue = code;
         result.issues.push({ key: reference.key, source: reference.source, code, message: cause instanceof DocumentError ? cause.message : 'Embedded image could not be normalized; original bytes remain available.' });
@@ -353,6 +359,8 @@ export async function extractEbookImages(options: ExtractEbookImagesOptions): Pr
       cached.set(cacheKey, cache);
       if (resourceKey !== undefined) resources.set(resourceKey, cache);
     } catch (cause) {
+      const exhausted = memoryFailure(cause);
+      if (exhausted) throw exhausted;
       if (!(cause instanceof DocumentError)) throw cause;
       result.issues.push({ key: reference.key, source: reference.source, code: cause.code, message: cause.message });
     }

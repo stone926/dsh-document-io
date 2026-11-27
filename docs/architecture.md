@@ -1,5 +1,7 @@
 # 架构导航
 
+DSH 的包管理器为目标环境安装插件及平台依赖。PDF 正文由 PDFium 读取，使用 Sharp 的图像操作通过[按需加载入口](../src/sharp-runtime.ts)取得解码器或 PNG 编码器。工作表选区图调用当前 OfficeKit 提供的渲染能力；引擎由宿主管理。
+
 先读 [设计原则](design.md)，具体行为按下列模块查阅。Node 源码为严格 TypeScript；开发构建输出模块化 ESM，生产构建分别打包 Host、CLI 及各格式的 Node worker，第三方依赖保持 external。JSON 合同、声明闭包和符号表 随包分开分发；source map 与构建审计清单保存于发布档案。
 
 - [宿主接入与工具合同](modules/host-contracts.md)：按底层注册身份增量协调 agent scope 下的工具扩展，处理参数、FS 来源访问、canonical value、模型内容和持久附件；[只读注册视图](../src/tool-registry.ts) 集中适配固定宿主的 scoped layers。主要入口为 `src/index.ts`、`src/config.ts`、`src/host/`、`src/presentation/`、`src/resource-uri.ts`、`src/contracts*`。

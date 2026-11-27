@@ -5,6 +5,7 @@ import { legacyOfficeOperation } from './legacy-office.js';
 import { ownedPath, serveWorker, type WorkerFrame } from './node-worker-server.js';
 import { packOfficeResult } from './office-result.js';
 import { officeParseFingerprint } from './office-parse-identity.js';
+import { disableSharpCache, withSharpOperation } from './sharp-runtime.js';
 import type { DocumentConfig, Selection } from './service-types.js';
 import type { WorkerRequestData } from './worker-types.js';
 
@@ -14,15 +15,9 @@ interface Request extends WorkerFrame {
   imagePlan?: WorkerRequestData['imagePlan']; failure?: WorkerRequestData['failure'];
 }
 
-let imagesConfigured = false;
-async function configureImages(): Promise<void> {
-  if (imagesConfigured) return;
-  const { default: sharp } = await import('sharp');
-  sharp.cache(false);
-  imagesConfigured = true;
-}
+disableSharpCache();
 
-await serveWorker('Office', async (task: Request, root) => {
+await serveWorker('Office', (task: Request, root) => withSharpOperation(async () => {
   const { format, config, op, page, slidePages } = task;
   const source = await ownedPath(root, task.source, false);
   const input = await stat(source);
@@ -34,7 +29,6 @@ await serveWorker('Office', async (task: Request, root) => {
     return packOfficeResult(await legacyOfficeOperation(op, source, format, output, config, task.pageLimit !== false, task.selection), source);
   }
   if (format === 'doc' && output && (op === 'word_binary' || op === 'word_legacy' || op === 'word_prepare_doc')) {
-    if (op === 'word_binary') await configureImages();
     const { docBinaryOperation } = await import('./doc-binary-operations.js');
     return packOfficeResult(await docBinaryOperation(op, source, output, config, task.failure), source);
   }
@@ -44,7 +38,6 @@ await serveWorker('Office', async (task: Request, root) => {
       throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Invalid Office static image plan.', { stage: 'ipc' });
     }
     if (input.size !== plan.bytes) throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'The saved image byte count differs from its source plan.', { stage: 'render' });
-    await configureImages();
     const { rasterWordPreview } = await import('./word-preview.js');
     const png = await rasterWordPreview(await readFile(source), { ...config, ...plan, backend: 'windows-gdiplus' });
     const image = 'image.png';
@@ -56,9 +49,8 @@ await serveWorker('Office', async (task: Request, root) => {
   if (page !== undefined && slidePages !== undefined) throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Select a slide or a set of slides.', { stage: 'ipc' });
   const fingerprint = await officeParseFingerprint(config);
   if (task.parserFingerprint && fingerprint !== task.parserFingerprint) throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'Presentation parser changed before reading.', { retryable: true });
-  await configureImages();
   const { parsePresentation } = await import('./pptx-parser.js');
   const result = await parsePresentation(source, output, config, fingerprint,
     slidePages ? { pages: slidePages } : page === undefined ? undefined : { start: page, end: page });
   return packOfficeResult(result, source);
-});
+}));

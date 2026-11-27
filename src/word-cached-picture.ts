@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { planWordImage, type WordImageLimits } from './word-images.js';
+import { SHARP_UNAVAILABLE } from './sharp-runtime.js';
 
 interface PictureMetadata {
   status?: unknown; mediaType?: unknown; sha256?: unknown; width?: unknown; height?: unknown;
@@ -23,7 +24,10 @@ export async function planCachedWordPicture(picture: PictureMetadata, maxPicture
     || createHash('sha256').update(payload).digest('hex') !== sha256) throw new CachedWordPictureError('picture-identity-mismatch');
   const plan = await planWordImage(payload, limits, metafileRenderer);
   if (plan.status === 'too-large') throw budgetError();
-  if (plan.status !== 'ready') throw new CachedWordPictureError('picture-undecodable');
+  if (plan.status !== 'ready') {
+    if (plan.details.failureReason === SHARP_UNAVAILABLE) throw new CachedWordPictureError(SHARP_UNAVAILABLE, 'DOCUMENT_BACKEND_UNAVAILABLE');
+    throw new CachedWordPictureError('picture-undecodable');
+  }
   if (plan.width !== width || plan.height !== height) throw new CachedWordPictureError('picture-dimensions-mismatch');
   return { plan, payload };
 }

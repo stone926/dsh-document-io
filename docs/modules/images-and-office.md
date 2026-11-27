@@ -63,8 +63,6 @@ PPT/PPTX 图像按源幻灯片顺序选择。插件在私有副本中恢复隐�
 
 工作表区域图使用共享 provider 渲染显式选择的保存网格。需要显示隐藏内容时，插件在私有 XLSX 副本中准备该工作表及选区内的行、列，保留原工作簿。区域可以覆盖源打印范围外的单元格。渲染证据记录原工作表可见状态、恢复显示的行记录和列跨度、默认隐藏状态、筛选器处理和源文件及渲染副本摘要。原工作簿的物理打印页遵循保存的可见状态和打印设置。
 
-区域图在兼容的 DSH Host 默认启用，可由 `enableWorksheetRangeImages: false` 关闭。请求使用精确 `sheet` 和闭合 A1 `range`，与 `page` 互斥。证据记录 A1 单元格坐标、PNG 的实际像素尺寸、有效请求 DPI 和图像摘要。超出单图预算的区域返回错误。[office-range-compatibility.ts](../../src/office-range-compatibility.ts) 检查实际运行的 Host，要求 Windows 或 Linux x64 且运行稳定版 Node `>=24.15.0`。
-
-区域图指纹包含共享 provider 的 generation、兼容策略和执行进程的 Node 版本、平台及架构。运行时不兼容时，错误附带实际值、策略和不匹配字段。
+区域图默认启用，可由 `enableWorksheetRangeImages: false` 关闭。请求使用精确 `sheet` 和闭合 A1 `range`，与 `page` 互斥。插件查询当前 OfficeKit 的 `renderImages` 方法和 generation。OfficeKit 按需加载渲染引擎，插件校验返回的选区、PNG 和单图预算。引擎不可用时返回后端错误，取消的请求停止发布。证据记录 A1 单元格坐标、PNG 实际像素尺寸、有效请求 DPI 和图像摘要。缓存和渲染指纹绑定 provider 的 generation 及插件渲染器版本。[区域图渲染器](../../src/office-range-renderer.ts)
 
 测试入口见 [pdfium-public-reading.test.js](../../test/pdfium-public-reading.test.js)、[picture-resources.test.js](../../test/picture-resources.test.js)、[office.test.js](../../test/office.test.js)、[office-range.test.js](../../test/office-range.test.js) 和 [real-office.test.js](../../test/real-office.test.js)。

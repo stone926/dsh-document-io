@@ -16,13 +16,14 @@ import { compoundFile, END, ROOT, rootWith } from './cfb-fixture.js';
 import { blueEmf, redWmf } from './office-image-fixtures.js';
 import { apply, Config } from 'dsh-document-io';
 
-const workspace = join(process.cwd(), 'workspace');
+const sharpFailure = process.argv[2];
+const workspace = join(process.cwd(), sharpFailure ? `workspace-${sharpFailure}` : 'workspace');
 const rangeFixture = process.env.DSH_DOCUMENT_PACKAGED_RANGE_FIXTURE;
 await mkdir(workspace);
 process.env.DSH_HOME = join(process.cwd(), 'test-home');
 const ctx = new Context();
 let toolSet;
-try {
+async function runHostChecks() {
   new SystemPrompt(ctx, {}); new ToolRuntime(ctx); applyNativeExecutor(ctx);
   if (rangeFixture) {
     const { OfficeKit } = await import('@deepseek-ai/dsh-office-kit');
@@ -65,6 +66,31 @@ try {
     });
     return batch.results[0].result;
   };
+  if (sharpFailure) {
+    const cases = [
+      ['word-images.docx', /Installed Word ⊆/],
+      ['word-math.docx', /\\frac\{x\}\{y\}/],
+      ['legacy-word.doc', /This is a simple file created with Word 97-SR2/],
+      ['installed.epub', /Packaged worker reads the complete tail/],
+      ['installed.pptx', /Installed native slide/],
+      ['installed.pdf', /Installed PDFium text/],
+      ['installed.xlsx', /130\{=B2\*0\.13\}/],
+    ];
+    for (const [name, expected] of cases) {
+      await copyFile(join(process.cwd(), 'workspace', name), join(workspace, name));
+      const read = await call('read', { file_path: name });
+      assert.equal(read.isError, false, JSON.stringify(read));
+      assert.match(read.value.lines.map(line => line.text).join('\n'), expected, name);
+    }
+    const preview = await call('read', { file_path: 'installed.pdf', view: 'image', page: 1 });
+    assert.equal(preview.isError, true, 'Missing Sharp should be reported for PDF image encoding');
+    assert.match(JSON.stringify(preview), /DOCUMENT_BACKEND_UNAVAILABLE/);
+    const text = await call('read', { file_path: 'installed.pdf' });
+    assert.equal(text.isError, false, JSON.stringify(text));
+    assert.match(JSON.stringify(text.value), /Installed PDFium text/);
+    console.log(JSON.stringify({ sharpFailure, textReads: cases.length, imageFailureIsolated: true }));
+    return;
+  }
   await writeFile(join(workspace, 'hello.txt'), 'installed package ordinary text fixture\n');
   const ordinary = await call('read', { file_path: 'hello.txt' });
   assert.equal(ordinary.isError, false, JSON.stringify(ordinary));
@@ -74,8 +100,9 @@ try {
   const epub = zipSync({
     mimetype: [strToU8('application/epub+zip'), { level: 0 }],
     'META-INF/container.xml': strToU8('<container><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
-    'book.opf': strToU8('<package><metadata><title>Installed ebook</title></metadata><manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>'),
-    'c1.xhtml': strToU8('<html><body><h1>Installed EPUB chapter</h1><p>Packaged worker reads the complete tail.</p></body></html>'),
+    'book.opf': strToU8('<package><metadata><title>Installed ebook</title></metadata><manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/><item id="diagram" href="diagram.svg" media-type="image/svg+xml"/></manifest><spine><itemref idref="c1"/></spine></package>'),
+    'c1.xhtml': strToU8('<html><body><h1>Installed EPUB chapter</h1><img src="diagram.svg" alt="Diagram"/><p>Packaged worker reads the complete tail.</p></body></html>'),
+    'diagram.svg': strToU8('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="green"/></svg>'),
   });
   await writeFile(join(workspace, 'installed.epub'), epub);
   const ebook = await call('read', { file_path: 'installed.epub' });
@@ -206,13 +233,12 @@ try {
     'ppt/_rels/presentation.xml.rels': `<Relationships xmlns="${relationshipRoot}"><Relationship Id="slide" Type="${relationships}/slide" Target="slides/slide1.xml"/></Relationships>`,
     'ppt/slides/slide1.xml': `<p:sld xmlns:p="${presentation}" xmlns:a="${drawing}"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Installed slide title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Installed native slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
   };
-  if (windowsMetafile) {
-    slides['[Content_Types].xml'] = slides['[Content_Types].xml'].replace('</Types>', '<Default Extension="emf" ContentType="image/emf"/></Types>');
-    slides['ppt/slides/slide1.xml'] = slides['ppt/slides/slide1.xml'].replace('</p:spTree>',
-      `<p:pic xmlns:r="${relationships}"><p:nvPicPr><p:cNvPr id="3" name="Saved EMF"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="art"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="2000"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr></p:pic></p:spTree>`);
-    slides['ppt/slides/_rels/slide1.xml.rels'] = `<Relationships xmlns="${relationshipRoot}"><Relationship Id="art" Type="${relationships}/image" Target="../media/art.emf"/></Relationships>`;
-    slides['ppt/media/art.emf'] = blueEmf();
-  }
+  const imageType = windowsMetafile ? 'emf' : 'png';
+  slides['[Content_Types].xml'] = slides['[Content_Types].xml'].replace('</Types>', `<Default Extension="${imageType}" ContentType="image/${imageType}"/></Types>`);
+  slides['ppt/slides/slide1.xml'] = slides['ppt/slides/slide1.xml'].replace('</p:spTree>',
+    `<p:pic xmlns:r="${relationships}"><p:nvPicPr><p:cNvPr id="3" name="Saved artwork"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="art"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="2000"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr></p:pic></p:spTree>`);
+  slides['ppt/slides/_rels/slide1.xml.rels'] = `<Relationships xmlns="${relationshipRoot}"><Relationship Id="art" Type="${relationships}/image" Target="../media/art.${imageType}"/></Relationships>`;
+  slides[`ppt/media/art.${imageType}`] = windowsMetafile ? blueEmf() : png;
   await writeFile(join(workspace, 'installed.pptx'), zipSync(Object.fromEntries(Object.entries(slides).map(([name, value]) =>
     [name, typeof value === 'string' ? strToU8(value) : value]))));
   const slideshow = await call('read', { file_path: 'installed.pptx' });
@@ -275,4 +301,5 @@ try {
     assert.deepEqual(await readFile(join(workspace, 'range-styled.xlsx')), bytes);
   }
   console.log(JSON.stringify({ publicApply: true, toolRegistration: true, stepAdmissionStable: true, agentLifecycleDuringStep: true, textDelegation: true, ebookReadingAndExport: true, wordReadingAndExport: true, wordMathReadingAndExport: true, wordPreview: true, wordOleAndBitmap: true, pptxReadingAndExport: true, binaryDocReading: true, selectionContract: true, pdfImage: true, pdfExport: true, ...(windowsMetafile && { nativeWindowsMetafilePixels: true }), ...(rangeFixture && { worksheetRange: true }) }));
-} finally { toolSet?.dispose(); await ctx.fiber.dispose(); }
+}
+try { await runHostChecks(); } finally { toolSet?.dispose(); await ctx.fiber.dispose(); }

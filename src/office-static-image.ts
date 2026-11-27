@@ -1,16 +1,14 @@
 import { createHash } from 'node:crypto';
-import sharp from 'sharp';
-import { memoryFailure } from './errors.js';
+import { DocumentError, aborted, memoryFailure } from './errors.js';
 import { inspectBitmap } from './office-bitmap.js';
-import { windowsMetafileBackend } from './office-gdiplus.js';
 import { isStandardWmf, validateEmf, validatePlaceableWmf, visitWmf } from './office-metafile.js';
 import { pngAnimation } from './png-animation.js';
+import { requireSharp, SHARP_UNAVAILABLE } from './sharp-runtime.js';
 
 export interface StaticImageLimits { maxImagePixels: number; maxImageDimension: number }
 
 export type StaticImageBackend = 'sharp' | 'bmp' | 'windows-gdiplus';
 export const isStaticImageBackend = (value: unknown): value is StaticImageBackend => value === 'sharp' || value === 'bmp' || value === 'windows-gdiplus';
-export const staticImageIdentity = { sharp: sharp.versions, windowsMetafile: windowsMetafileBackend ?? null };
 
 export interface StaticImageReady {
   status: 'ready'; backend: StaticImageBackend; width: number; height: number; provenance: Record<string, unknown>;
@@ -235,9 +233,10 @@ function signatureFormat(data: Buffer): string | null {
   return RASTER_SIGNATURES.find(([, , matches]) => matches(data))?.[0] ?? null;
 }
 
-interface PlanOptions { metafileRenderer: boolean; allowResizeRaster?: boolean; sourceSha256?: string }
+interface PlanOptions { metafileRenderer: boolean; allowResizeRaster?: boolean; sourceSha256?: string; signal?: AbortSignal }
 
 export async function planStaticImage(data: Buffer, limits: StaticImageLimits, options: PlanOptions): Promise<StaticImagePlan> {
+  aborted(options.signal);
   const sourceBytes = data.length, sourceSha256 = options.sourceSha256 ?? createHash('sha256').update(data).digest('hex');
   const format = signatureFormat(data);
   const mediaType = format ? `image/${format.toLowerCase()}` : undefined;
@@ -268,11 +267,13 @@ export async function planStaticImage(data: Buffer, limits: StaticImageLimits, o
       }
       const { width, height, dpi } = bitmap;
       checkBudget(width, height, rasterLimits);
+      requireSharp({ stage: 'decode' }, options.signal);
       return { status: 'ready', backend: 'bmp', width, height,
         provenance: { ...evidence('BMP', 'image/bmp', false, width, height, 'decoded-pixels'), ...(dpi && { sourceDpi: dpi }) } };
     }
     const raster = RASTER_SIGNATURES.find(([name]) => name === format);
     if (!raster) return invalid('Image signature is not recognized.');
+    const sharp = requireSharp({ stage: 'decode' }, options.signal);
     let metadata;
     try { metadata = await sharp(data, { limitInputPixels: false, pages: 1, animated: false }).metadata(); }
     catch (error) {
@@ -280,6 +281,7 @@ export async function planStaticImage(data: Buffer, limits: StaticImageLimits, o
       if (exhausted) throw exhausted;
       return invalid('Image header cannot be read.');
     }
+    aborted(options.signal);
     const width = metadata.width ?? 0, height = metadata.pageHeight ?? metadata.height ?? 0;
     if (!width || !height) return invalid('Image dimensions are unavailable.');
     checkBudget(width, height, rasterLimits);
@@ -290,9 +292,12 @@ export async function planStaticImage(data: Buffer, limits: StaticImageLimits, o
       ...(animation && !animation.defaultIsFirstFrame && { standaloneDefaultImage: true }),
       provenance: { ...evidence(raster[0], raster[1], false, width, height, 'decoded-pixels'), ...(dpi && { sourceDpi: dpi }) } };
   } catch (error) {
+    aborted(options.signal);
     if (error instanceof OverBudget) return { status: 'too-large', message: error.message };
-    if (!(error instanceof Unreadable)) throw error;
+    const backendUnavailable = error instanceof DocumentError && error.reason === SHARP_UNAVAILABLE;
+    if (!(error instanceof Unreadable) && !backendUnavailable) throw error;
     return { status: 'unavailable', details: { backend: 'office-static-image', sourceFormat: format, ...(mediaType && { sourceMediaType: mediaType }), sourceBytes, sourceSha256,
-      failureStage: error.stage, failureReason: error.reason, message: error.message } };
+      failureStage: error.stage, failureReason: error.reason, message: error.message,
+      ...(backendUnavailable && { failureCode: error.code, retryable: error.retryable }) } };
   }
 }
