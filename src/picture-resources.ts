@@ -7,6 +7,7 @@ import { readArtifact } from './cache.js';
 export const PICTURE_MANIFEST = 'picture-resources.json';
 export const PICTURE_MANIFEST_BYTES = 8 * 1024 * 1024;
 export const MAX_PICTURES = 10000;
+export const EMBEDDED_IMAGE_RENDERER_UNAVAILABLE = 'embedded-image-renderer-unavailable';
 const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
 type PictureSource = { sourceImage?: Record<string, unknown> };
 type Embedded = PictureSource & { pictureIndex: number; evidenceKind: 'embedded-asset'; artifact: string; width: number; height: number };

@@ -6,7 +6,7 @@ import { windowsMetafileBackend } from './office-gdiplus.js';
 import { WindowsMetafileRenderer } from './office-metafile.js';
 import { planStaticImage } from './office-static-image.js';
 import { staticImageInput } from './office-static-png.js';
-import { MAX_PICTURES, PICTURE_MANIFEST, PICTURE_MANIFEST_BYTES } from './picture-resources.js';
+import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE, MAX_PICTURES, PICTURE_MANIFEST, PICTURE_MANIFEST_BYTES } from './picture-resources.js';
 import type { PptxPicture } from './pptx-types.js';
 import { pptxPicturePng, type PptxCrop } from './pptx-picture-pixels.js';
 import { A, P, R, child, get, qattr, xmlInteger } from './pptx-xml.js';
@@ -23,7 +23,6 @@ const METAFILE_CACHE_BYTES = 4 * 1024 ** 2;
 const TOTAL_BUDGET = 'embedded-image-total-byte-budget';
 const INVALID = 'embedded-image-invalid';
 const UNAVAILABLE = 'embedded-image-unavailable';
-const RENDERER_UNAVAILABLE = 'embedded-image-renderer-unavailable';
 
 interface Source {
   owner: string; object: string; page?: number; relationship?: string; part?: string; crop?: PptxCrop;
@@ -52,7 +51,7 @@ function readError(error: unknown, signal?: AbortSignal): string {
   const exhausted = memoryFailure(error);
   if (exhausted) throw exhausted;
   if (!(error instanceof DocumentError) || error.code === 'FS_ABORTED') throw error;
-  if (error.reason === SHARP_UNAVAILABLE) return RENDERER_UNAVAILABLE;
+  if (error.reason === SHARP_UNAVAILABLE) return EMBEDDED_IMAGE_RENDERER_UNAVAILABLE;
   if (error.code === 'DOCUMENT_TOO_LARGE') return 'embedded-image-byte-budget';
   if (error.code === 'DOCUMENT_RENDER_FAILED' || isSourceFailure(error.code, error.reason)) return INVALID;
   throw error;
@@ -169,7 +168,7 @@ export class PptxPictures {
       const plan = await planStaticImage(data, this.limits, { metafileRenderer: this.metafileRenderer, allowResizeRaster: true, sourceSha256: hash, signal: this.signal });
       if (plan.status !== 'ready') {
         const reason = plan.status === 'too-large' ? 'embedded-image-pixel-budget' :
-          plan.details.failureReason === SHARP_UNAVAILABLE ? RENDERER_UNAVAILABLE :
+          plan.details.failureReason === SHARP_UNAVAILABLE ? EMBEDDED_IMAGE_RENDERER_UNAVAILABLE :
           plan.details.failureReason === 'metafile-renderer-unavailable' ? 'embedded-image-metafile-renderer-unavailable' :
           plan.details.sourceFormat === null ? 'embedded-image-format-not-supported' : INVALID;
         result = { reason, evidence: plan.status === 'unavailable' ? plan.details : { sourceBytes: size, sourceSha256: hash } };

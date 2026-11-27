@@ -18,6 +18,7 @@ import {
 } from './ebook-projection.js';
 import type { EbookDocument } from './ebook-parser.js';
 import { EBOOK_READING_REPRESENTATION } from './ebook-image-cache.js';
+import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE } from './picture-resources.js';
 import { materializeEbookBody } from './ebook-body-storage.js';
 import { materializeEbookEvidence } from './ebook-evidence.js';
 import type { EvidenceWindow } from './ebook-evidence-store.js';
@@ -258,7 +259,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
           ...(prepared?.sourceImage && { sourceImage: prepared.sourceImage }),
           evidence: imageRoute ? 'embedded-asset' : 'unavailable', ...(reason ? { limitation: reason } : {}) };
         resources.push([metaRoute, { type: 'text', lines: Array.from(jsonLines(meta)), raw: meta, selection: `figure ${id} provenance`, representation: 'figure-metadata-v4', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
-        const text = imageRoute ? `[figure ${imageRoute}]`
+        const text = imageRoute ? `[figure ${imageRoute}]` : reason === EMBEDDED_IMAGE_RENDERER_UNAVAILABLE ? '[figure: Sharp unavailable]'
           : `[figure: not extracted${slide ? `; view="image" page=${slide}` : ''}]`;
         const compact = presentation && text.length > maxLineChars;
         const marker = imageRoute ? `[figure ${id}]` : '[figure not read]';

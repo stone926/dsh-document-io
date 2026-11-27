@@ -80,7 +80,15 @@ async function runHostChecks() {
       await copyFile(join(process.cwd(), 'workspace', name), join(workspace, name));
       const read = await call('read', { file_path: name });
       assert.equal(read.isError, false, JSON.stringify(read));
-      assert.match(read.value.lines.map(line => line.text).join('\n'), expected, name);
+      const body = read.value.lines.map(line => line.text).join('\n');
+      assert.match(body, expected, name);
+      if (name === 'installed.pptx') {
+        assert.match(body, /\[figure: Sharp unavailable\]/);
+        assert.doesNotMatch(body, /view="image"/);
+        const provenance = await call('read', { file_path: `${read.value.root}slides/1/figures/1/meta.json` });
+        assert.equal(provenance.isError, false, JSON.stringify(provenance));
+        assert.match(provenance.value.lines.map(line => line.text).join('\n'), /embedded-image-renderer-unavailable/);
+      }
     }
     const preview = await call('read', { file_path: 'installed.pdf', view: 'image', page: 1 });
     assert.equal(preview.isError, true, 'Missing Sharp should be reported for PDF image encoding');
@@ -233,18 +241,27 @@ async function runHostChecks() {
     'ppt/_rels/presentation.xml.rels': `<Relationships xmlns="${relationshipRoot}"><Relationship Id="slide" Type="${relationships}/slide" Target="slides/slide1.xml"/></Relationships>`,
     'ppt/slides/slide1.xml': `<p:sld xmlns:p="${presentation}" xmlns:a="${drawing}"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Installed slide title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Installed native slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
   };
-  const imageType = windowsMetafile ? 'emf' : 'png';
-  slides['[Content_Types].xml'] = slides['[Content_Types].xml'].replace('</Types>', `<Default Extension="${imageType}" ContentType="image/${imageType}"/></Types>`);
-  slides['ppt/slides/slide1.xml'] = slides['ppt/slides/slide1.xml'].replace('</p:spTree>',
-    `<p:pic xmlns:r="${relationships}"><p:nvPicPr><p:cNvPr id="3" name="Saved artwork"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="art"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="2000"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr></p:pic></p:spTree>`);
-  slides['ppt/slides/_rels/slide1.xml.rels'] = `<Relationships xmlns="${relationshipRoot}"><Relationship Id="art" Type="${relationships}/image" Target="../media/art.${imageType}"/></Relationships>`;
-  slides[`ppt/media/art.${imageType}`] = windowsMetafile ? blueEmf() : png;
-  await writeFile(join(workspace, 'installed.pptx'), zipSync(Object.fromEntries(Object.entries(slides).map(([name, value]) =>
-    [name, typeof value === 'string' ? strToU8(value) : value]))));
+  async function writeSlideDeck(file, imageType, image) {
+    const parts = { ...slides,
+      '[Content_Types].xml': slides['[Content_Types].xml'].replace('</Types>', `<Default Extension="${imageType}" ContentType="image/${imageType}"/></Types>`),
+      'ppt/slides/slide1.xml': slides['ppt/slides/slide1.xml'].replace('</p:spTree>',
+        `<p:pic xmlns:r="${relationships}"><p:nvPicPr><p:cNvPr id="3" name="Saved artwork"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="art"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="2000"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr></p:pic></p:spTree>`),
+      'ppt/slides/_rels/slide1.xml.rels': `<Relationships xmlns="${relationshipRoot}"><Relationship Id="art" Type="${relationships}/image" Target="../media/art.${imageType}"/></Relationships>`,
+      [`ppt/media/art.${imageType}`]: image,
+    };
+    await writeFile(join(workspace, file), zipSync(Object.fromEntries(Object.entries(parts).map(([name, value]) =>
+      [name, typeof value === 'string' ? strToU8(value) : value]))));
+  }
+  await writeSlideDeck('installed.pptx', 'png', png);
   const slideshow = await call('read', { file_path: 'installed.pptx' });
   assert.equal(slideshow.isError, false, JSON.stringify(slideshow));
   assert.match(slideshow.value.lines.map(line => line.text).join('\n'), /Installed native slide/);
-  if (windowsMetafile) assert.deepEqual(await metafileCenter('docio://installed.pptx/slides/1/figures/1/image.png'), [0, 0, 255, 255]);
+  if (windowsMetafile) {
+    await writeSlideDeck('presentation-metafile.pptx', 'emf', blueEmf());
+    const metafileReading = await call('read', { file_path: 'presentation-metafile.pptx' });
+    assert.equal(metafileReading.isError, false, JSON.stringify(metafileReading));
+    assert.deepEqual(await metafileCenter('docio://presentation-metafile.pptx/slides/1/figures/1/image.png'), [0, 0, 255, 255]);
+  }
   const slideExport = await call('export', { file_path: 'installed.pptx', format: 'text', output_dir: 'slide-export' });
   assert.equal(slideExport.isError, false, JSON.stringify(slideExport));
   assert.match(await readFile(join(workspace, 'slide-export/reading.txt'), 'utf8'), /Installed native slide/);
