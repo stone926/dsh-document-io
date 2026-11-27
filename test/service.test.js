@@ -231,7 +231,7 @@ test('worker environment excludes arbitrary credentials and spawn failure is act
   process.env.DOCUMENT_TEST_SECRET = 'must-not-reach-worker';
   try { assert.equal(workerEnvironment(directory).DOCUMENT_TEST_SECRET, undefined); }
   finally { delete process.env.DOCUMENT_TEST_SECRET; }
-  const supervisor = new WorkerSupervisor({ root: directory, pythonPath: join(directory, 'missing-python') });
+  const supervisor = new WorkerSupervisor({ root: directory }, { executable: join(directory, 'missing-node'), args: [], cwd: directory });
   t.after(() => supervisor.dispose());
   await assert.rejects(supervisor.request('health', {}, { timeoutMs: 1000 }), { code: 'DOCUMENT_BACKEND_UNAVAILABLE' });
 });

@@ -583,7 +583,7 @@ async function ebookFixture() {
 test('a book reading stores section units, section alerts and occurrence-bound references', async t => {
   const worker = {
     request: async () => {
-      throw new Error('an ebook read must not start the Python worker');
+      throw new Error('Unexpected Office worker request from ebook reading');
     },
     dispose: async () => {},
   };

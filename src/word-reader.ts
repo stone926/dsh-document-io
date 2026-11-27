@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError, aborted, abortError } from './errors.js';
 import { NodeDocumentJobs } from './node-document-jobs.js';
 import { staticImageIdentity } from './office-static-image.js';
-import { packagePath } from './package-root.js';
+import { SYMBOL_MAPS_FILE } from './symbol-maps.js';
 import type { DocumentConfig } from './service-types.js';
 import { ownBytes, receivedBytes } from './thread-bytes.js';
 import { isPngOf } from './word-preview.js';
@@ -15,7 +15,6 @@ import type { WordBodyRequest, WordBodyResult, WordBuildRequest, WordBuildResult
 import type { WordTask, WordWorkerConfig, WordWorkerInput, WordWorkerOutput } from './word-worker.js';
 
 const workerUrl = new URL('./word-worker.js', import.meta.url);
-const PYTHON_MODULES = ['omml_latex.py', 'latex_readability.py', 'symbol_maps.py', 'symbol_maps.json'];
 
 async function implementationDigest(): Promise<string> {
   const hash = createHash('sha256');
@@ -23,10 +22,8 @@ async function implementationDigest(): Promise<string> {
     for (const name of names.sort()) hash.update(`${name}\0`).update(await readFile(join(directory, name)));
   };
   const modules = fileURLToPath(new URL('./', workerUrl));
-  await add(modules, (await readdir(modules)).filter(name => /^(word-.*|office-math-.*|cfb-.*|office-image-.*|office-static-.*|office-bitmap|office-gdiplus|office-metafile|png-animation|xlsx-zip|zip-inflate|xml-feed|opc-paths|symbol-maps|value-interner)\.js$/.test(name)));
-  const python = packagePath('worker', 'dsh_document_worker');
-  await add(python, (await readdir(python)).filter(name => /^word_.*\.py$/.test(name) || PYTHON_MODULES.includes(name)));
-  await add(packagePath('worker'), ['uv.lock']);
+  await add(modules, (await readdir(modules)).filter(name => /^(word-.*|doc-.*|office-worker|office-math-.*|cfb-.*|office-image-.*|office-static-.*|office-bitmap|office-gdiplus|office-metafile|png-animation|xlsx-zip|zip-inflate|xml-feed|opc-paths|symbol-maps|value-interner)\.js$/.test(name)));
+  hash.update(await readFile(SYMBOL_MAPS_FILE));
   return hash.digest('hex');
 }
 

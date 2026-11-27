@@ -18,7 +18,7 @@ function withSource<T>(file: string, maximum: number, fn: (source: CfbSource) =>
   }
 }
 
-function digestSource(source: CfbSource, copy?: DigestFile): string {
+export function digestCfbSource(source: CfbSource, copy?: DigestFile): string {
   const hash = createHash('sha256');
   for (let offset = 0; offset < source.size;) {
     const data = source.read(offset, Math.min(source.size - offset, 1 << 16));
@@ -30,7 +30,7 @@ function digestSource(source: CfbSource, copy?: DigestFile): string {
 }
 
 export function digestLegacyFile(file: string, maximum: number): string {
-  return withSource(file, maximum, digestSource);
+  return withSource(file, maximum, digestCfbSource);
 }
 
 export function prepareLegacyContainer(source: string, format: CfbDocumentFormat, outputDir: string | undefined,
@@ -43,7 +43,7 @@ export function prepareLegacyContainer(source: string, format: CfbDocumentFormat
     const shift = header.readUInt16LE(30);
     if (shift !== 9 && shift !== 12) cfbError('CFB sector size is invalid.', 'padding');
     if (size % (1 << shift) === 0) {
-      const sourceSha256 = digestSource(input);
+      const sourceSha256 = digestCfbSource(input);
       return { format, modified: false, paddingBytes: 0, sourceSha256, preparedSha256: sourceSha256, artifacts: {} };
     }
     const file = new CfbFile(input, { mode: 'padding', maxEntries: config.maxArchiveEntries,
@@ -62,7 +62,7 @@ export function prepareLegacyContainer(source: string, format: CfbDocumentFormat
     mkdirSync(outputDir, { recursive: true, mode: 0o700 });
     let sourceSha256: string | undefined;
     const prepared = writeDigestFile(target, maxInputBytes, exceedsPreparationLimit, output => {
-      sourceSha256 = digestSource(input, output);
+      sourceSha256 = digestCfbSource(input, output);
       output.write(Buffer.alloc(paddingBytes));
     });
     return { format, modified: true, paddingBytes, sourceSha256, preparedSha256: prepared.sha256, artifacts: { source: name } };

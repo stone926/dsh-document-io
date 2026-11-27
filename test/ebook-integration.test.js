@@ -50,8 +50,8 @@ async function directory(t) {
 
 async function setup(t, chapters, assets, config = {}) {
   const workspace = await mkdtemp(join(tmpdir(), 'docio-ebook-integration-')), bytes = book(chapters, assets);
-  const worker = { request: async () => { throw new Error('Ebook must not start Python/Office'); }, dispose: async () => {} };
-  const service = new DocumentService({ parseTimeoutMs: 30000, ...config }, { workspace, worker });
+  const worker = { request: async () => { throw new Error('Unexpected Office worker request from ebook reading'); }, dispose: async () => {} };
+  const service = new DocumentService({ parseTimeoutMs: 30000, ...config }, { workspace, officeWorker: worker });
   const services = [service];
   t.after(async () => { for (const current of services) await current.close(); await rm(workspace, { recursive: true, force: true }); });
   const source = { path: 'integration.epub', identity: 'integration.epub', version: 'v1', world: 'ebook-integration', scope: 'test',
@@ -446,7 +446,7 @@ test('tampered lazy evidence is rejected when selected and does not force unrela
 test('lazy metadata continuation keeps its published line width when the service configuration changes', async t => {
   const { services, workspace, worker, args, route, read } = await setup(t, [`<p>${'long source text '.repeat(40)}</p>`]);
   const metadataUri = route('sections/1/meta.json'), before = await read(metadataUri);
-  const reopened = new DocumentService({ parseTimeoutMs: 30000, maxLineChars: 128 }, { workspace, worker });
+  const reopened = new DocumentService({ parseTimeoutMs: 30000, maxLineChars: 128 }, { workspace, officeWorker: worker });
   services.push(reopened);
   const after = await reopened.readResource({ ...args, resourceUri: metadataUri, limit: 2000 });
   assert.equal(after.totalLines, before.totalLines);

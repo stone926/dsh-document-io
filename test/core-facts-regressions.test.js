@@ -212,7 +212,7 @@ function linkedResourceBook() {
 test('a linked book resource keeps its own omitted-content fact beside the spine section fact', async t => {
   const worker = {
     request: async () => {
-      throw new Error('an ebook read must not start the Python worker');
+      throw new Error('Unexpected Office worker request from ebook reading');
     },
     dispose: async () => {},
   };
@@ -586,7 +586,7 @@ test('a recorded source failure is parsed again under another service configurat
   failure = undefined;
   await assert.rejects(first.service.readResource(args), { code: 'DOCUMENT_TOO_LARGE' });
   await first.service.close();
-  const raised = new DocumentService({ maxArtifactBytes: 512 * 1024 * 1024 }, { workspace: first.workspace, worker, officeWorker: worker, workbookWorker: worker, pdfTextWorker: worker });
+  const raised = new DocumentService({ maxArtifactBytes: 512 * 1024 * 1024 }, { workspace: first.workspace, officeWorker: worker, workbookWorker: worker, pdfTextWorker: worker });
   t.after(() => raised.close());
   assert.deepEqual((await raised.readResource(args)).lines.map(line => line.text), ['[Slide 1]', 'one']);
 });

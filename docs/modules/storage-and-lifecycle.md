@@ -6,9 +6,9 @@
 
 `WorkspaceServices` 懒创建每个绝对 session workspace 的 `DocumentService`，不退回插件安装目录或进程 cwd。模型主入口走 `readResource/readNavigation/renderResource/exportResource/resolveResource`，委托给 `DocumentResources`；服务的 `derive/render` 提供底层计算。
 
-原文件调用先由 Node 识别授权来源的实际格式。解析和发布在同一来源版本上进行。在同一工作区中，独立任务可为已授权快照建立硬链接。只有原始二进制 DOC 操作在分派时向 [profile-worker.ts](../../src/profile-worker.ts) 获取已验证的 Python 绑定。绑定换代后旧进程在完成已接纳请求时退出。公开的工作簿和演示稿读取直接把结果登记到资源库，转换副本按来源和 Office 代次缓存。
+原文件调用先由 Node 识别授权来源的实际格式。解析和发布在同一来源版本上进行。在同一工作区中，独立任务可为已授权快照建立硬链接。原始 DOC 的字段、书签准备和源图请求通过工作区的 Office 子进程执行。DOC 的固定阅读分别记录 Office 布局和归一化能力的代次。归一化服务缺席时重复读取可复用原始正文图；服务出现后，原件路径绑定到新的阅读。公开的工作簿和演示稿读取直接把结果登记到资源库，转换副本按来源和 Office 代次缓存。
 
-环境绑定由 `SetupManager.resolveBinding` 验证。完整验证读取并哈希绑定、代次清单、锁文件与环境配置，并运行基础解释器核对其身份；验证成功且期间这些文件没有变化时，结果连同每个文件的身份（文件号、大小、修改与状态变更时间）保留在管理器中。之后的调用只重新取这些文件的身份，全部未变时直接返回上次结果的副本。文件改写、删除或新出现都会重新做完整验证，例如能力验证写入了健康记录或基础解释器被更新。完整验证期间的文件变化触发一次重试。同时到达的调用共用完整验证。资源 URI 解析只读取注册表，后续使用记录格式选择后端并校验源摘要和权限。
+资源 URI 解析只读取注册表，后续使用记录格式选择后端并校验源摘要和权限。
 
 ## 三类 workspace 存储
 
@@ -18,7 +18,7 @@
 | `.agents/docio/resources-v7/` | 文档别名索引、内部 mount、源快照、注册表、已发布文本与图片 | 保留，不受解析 LRU 淘汰 |
 | `.agents/docio/export/` | 默认实体 bundle；也可写用户指定新目录 | 保留 |
 
-附件由 DSH attachment store 持久化；插件的隔离 Python 环境位于 DSH home。
+附件由 DSH attachment store 持久化。
 
 ## 快照、缓存与共享计算
 

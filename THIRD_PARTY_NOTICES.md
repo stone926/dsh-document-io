@@ -1,14 +1,12 @@
 # Third-party notices
 
-The npm tarball distributes docio Host/doctor code, declarations, JSON contracts,
-Python worker source and dependency locks. JavaScript dependencies
-(including string-width), DSH host peers, Python distributions,
-and interpreters are acquired separately and retain their own
+The npm tarball distributes docio Host and diagnostic code, declarations, JSON contracts and symbol tables. JavaScript dependencies
+(including string-width) and DSH host peers are acquired separately and retain their own
 licenses. esbuild is a development tool; its generated name-preservation helper
 is emitted under esbuild's MIT license (Copyright (c) 2020 Evan Wallace). The
 source maps and bundler input inventory are kept in the release archive.
 The mapping tables described below are third-party derived data actually
-distributed inside the worker, regardless of external dependency settings.
+distributed in the plugin, regardless of external dependency settings.
 
 The optional Windows metafile bindings `@koromix/koffi-win32-arm64` and
 `@koromix/koffi-win32-x64` are separately installed MIT-licensed Koffi prebuilds.
@@ -54,7 +52,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-`symbol_maps.py`, shared by Word, PPTX and PDF font-bound decoding, contains a fixed Symbol byte-to-Unicode table derived
+`src/assets/symbol-maps.json`, shared by Word, PPTX and PDF font-bound decoding, contains a fixed Symbol byte-to-Unicode table derived
 from ReportLab 4.4.10 `SymbolEncoding` and the Adobe Glyph List mapping shipped
 with that version. Named technical bracket and integral fragments use their
 Unicode U+239B–U+23AE character assignments; unassigned private-use glyphs remain unresolved. It also contains
@@ -133,7 +131,7 @@ OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Unicode Wingdings mapping data
 
-The Wingdings-family byte tables in `word_materializers.py` transcribe mapping
+The Wingdings-family byte tables in `src/assets/symbol-maps.json` transcribe mapping
 data published by the Unicode Consortium in L2/2011/11247 (WG2 N4115,
 "Proposal to add Wingdings and Webdings Symbols", Michel Suignard) and the
 section 7 source-reference mapping of L2/12-368 (WG2 N4384, "Status of encoding

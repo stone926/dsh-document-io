@@ -26,17 +26,6 @@ async function copyTree(source, target) {
   }
 }
 
-async function copyPythonFiles(source, target) {
-  await mkdir(target, { recursive: true });
-  for (const entry of await readdir(source, { withFileTypes: true })) {
-    const from = join(source, entry.name);
-    const to = join(target, entry.name);
-    if (entry.isDirectory()) await copyPythonFiles(from, to);
-    else if (entry.isFile() && /\.(?:py|json)$/.test(entry.name)) await copyFile(from, to);
-    else if (!entry.isFile()) throw new Error(`Unexpected type dependency entry: ${from}`);
-  }
-}
-
 async function treeHashes(directory) {
   const result = new Map();
   async function visit(current, prefix = '') {
@@ -67,12 +56,10 @@ function run(node, args, cwd) {
 async function assertRequiredFiles(root) {
   const names = [
     'package.json', 'package-lock.json', 'tsconfig.json', 'scripts/build.mjs',
-    'scripts/setup.py', 'worker/pyproject.toml',
-    'worker/uv.lock', 'worker/setup-policy.json', 'worker/verify-environment.py', 'README.md', 'LICENSE',
+    'README.md', 'LICENSE',
     'THIRD_PARTY_NOTICES.md', 'cordis.patch.yml',
   ];
   for (const name of names) assert.equal((await lstat(join(root, name))).isFile(), true, name);
-  assert.ok((await readdir(join(root, 'worker/dsh_document_worker'))).some(name => name.endsWith('.py')));
 }
 
 test('production build is independent of dist, emits a closed package, and protects redirected output', { timeout: 300000 }, async t => {
@@ -86,9 +73,7 @@ test('production build is independent of dist, emits a closed package, and prote
     await mkdir(checkout);
     await mkdir(external);
     await copyTree(join(sourceRoot, 'src'), join(checkout, 'src'));
-    await copyPythonFiles(join(sourceRoot, 'worker/dsh_document_worker'), join(checkout, 'worker/dsh_document_worker'));
-    for (const name of ['build.mjs', 'setup.py']) await copyFile(join(sourceRoot, 'scripts', name), join(checkout, 'scripts', name));
-    for (const name of ['pyproject.toml', 'uv.lock', 'setup-policy.json', 'verify-environment.py']) await copyFile(join(sourceRoot, 'worker', name), join(checkout, 'worker', name));
+    await copyFile(join(sourceRoot, 'scripts/build.mjs'), join(checkout, 'scripts/build.mjs'));
     for (const name of ['package.json', 'package-lock.json', 'tsconfig.json', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'cordis.patch.yml']) {
       await copyFile(join(sourceRoot, name), join(checkout, name));
     }
@@ -106,27 +91,19 @@ test('production build is independent of dist, emits a closed package, and prote
     const dist = join(packageRoot, 'dist');
     const shippedFiles = await treeHashes(packageRoot);
     const jsFiles = [...shippedFiles.keys()].filter(name => name.endsWith('.js'));
-    const entryNames = ['cli', 'client', 'ebook-worker', 'index', 'office-worker', 'pdf-worker', 'setup-remote', 'word-worker', 'xlsx-worker'];
+    const entryNames = ['cli', 'ebook-worker', 'index', 'office-worker', 'pdf-worker', 'word-worker', 'xlsx-worker'];
     assert.deepEqual(jsFiles.sort(), entryNames.map(name => `dist/${name}.js`));
     assert.ok(shippedFiles.has('dist/index.d.ts'));
     assert.ok(shippedFiles.has('dist/cli.d.ts'));
-    assert.ok(shippedFiles.has('dist/setup-remote.d.ts'));
-    assert.ok(shippedFiles.has('worker/setup-policy.json'));
-    assert.ok(shippedFiles.has('worker/verify-environment.py'));
     const shippedManifest = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
     assert.equal(shippedManifest.bin.docio, 'dist/cli.js');
-    assert.equal(shippedManifest.exports['./client'], './dist/client.js');
+    assert.deepEqual(Object.keys(shippedManifest.exports).sort(), ['.', './package.json']);
     assert.ok([...shippedFiles.keys()].some(name => name.startsWith('dist/contracts/') && name.endsWith('.json')));
-    assert.ok([...shippedFiles.keys()].some(name => name.startsWith('worker/dsh_document_worker/') && name.endsWith('.py')));
-    assert.ok(shippedFiles.has('worker/dsh_document_worker/worker_input.py'));
-    assert.ok(shippedFiles.has('worker/dsh_document_worker/word_binary.py'));
-    assert.ok(![...shippedFiles.keys()].some(name => /^worker\/dsh_document_worker\/(?:backend|validation|legacy_.*|pptx_.*|word_jobs)\.py$/.test(name)));
-    assert.ok(shippedFiles.has('scripts/setup.py'));
+    assert.ok(shippedFiles.has('dist/assets/symbol-maps.json'));
+    assert.ok(![...shippedFiles.keys()].some(name => name.startsWith('worker/') || /(?:\.py[co]?$|(?:pyproject\.toml|uv\.lock)$)/.test(name)));
     assert.ok(shippedFiles.has('dist/xlsx-worker.js'));
     assert.ok(![...shippedFiles.keys()].some(name => /(^|\/)(node_modules|maps|devDependencies)(\/|$)/i.test(name)));
-    assert.deepEqual([...shippedFiles.keys()].filter(name => name.startsWith('scripts/')).sort(), [
-      'scripts/setup.py',
-    ]);
+    assert.ok(![...shippedFiles.keys()].some(name => name.startsWith('scripts/')));
 
     const manifest = JSON.parse(await readFile(join(production, 'build-manifest.json'), 'utf8'));
     const metafile = JSON.parse(await readFile(join(production, 'bundle-metafile.json'), 'utf8'));
@@ -157,8 +134,7 @@ test('production build is independent of dist, emits a closed package, and prote
     await mkdir(arbitraryCwd);
     const help = await run(process.execPath, [join(dist, 'cli.js'), '--help'], arbitraryCwd);
     assert.equal(help.code, 0, `${help.stdout}\n${help.stderr}`);
-    assert.match(help.stdout, /Usage: docio status/);
-    assert.match(help.stdout, /docio setup/);
+    assert.match(help.stdout, /Usage: docio doctor/);
     const doctorHelp = await run(process.execPath, [join(dist, 'cli.js'), 'doctor', '--help'], arbitraryCwd);
     assert.equal(doctorHelp.code, 0, `${doctorHelp.stdout}\n${doctorHelp.stderr}`);
     assert.match(doctorHelp.stdout, /Usage: docio doctor/);

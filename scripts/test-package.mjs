@@ -67,10 +67,7 @@ try {
   assert.equal(manifest.peerDependenciesMeta?.['@deepseek-ai/dsh-office-kit']?.optional, true);
   assert.equal(manifest.main, 'dist/index.js');
   assert.equal(manifest.bin?.docio, 'dist/cli.js');
-  assert.deepEqual(Object.keys(manifest.exports).sort(), ['.', './client', './package.json']);
-  assert.equal(manifest.exports['./client'], './dist/client.js');
-  assert.equal(manifest.dsh.client.platform, 'web');
-  assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-plugin-manager'));
+  assert.deepEqual(Object.keys(manifest.exports).sort(), ['.', './package.json']);
   for (const name of ['prepare', 'prepack', 'install', 'postinstall']) assert.equal(manifest.scripts?.[name], undefined, `${name} lifecycle is forbidden`);
   async function inventory(path, prefix = '') {
     const files = [];
@@ -84,15 +81,9 @@ try {
     return files.sort();
   }
   const files = await inventory(installed);
-  assert.deepEqual(files.filter(name => name.endsWith('.js')), ['dist/cli.js', 'dist/client.js', 'dist/ebook-worker.js', 'dist/index.js', 'dist/office-worker.js', 'dist/pdf-worker.js', 'dist/setup-remote.js', 'dist/word-worker.js', 'dist/xlsx-worker.js']);
-  const workerModules = ['__main__', 'symbol_maps', 'word_protocol', 'word_materializers', 'word_binary',
-    'word_binary_bookmarks', 'word_binary_fields', 'worker_input'];
-  for (const needed of ['dist/index.d.ts', 'dist/cli.d.ts', 'dist/setup-remote.d.ts',
-    ...workerModules.map(name => `worker/dsh_document_worker/${name}.py`), 'worker/dsh_document_worker/symbol_maps.json',
-    'worker/pyproject.toml', 'worker/uv.lock', 'worker/setup-policy.json', 'worker/verify-environment.py',
-    'scripts/setup.py', 'LICENSE', 'THIRD_PARTY_NOTICES.md']) assert.ok(files.includes(needed), `Missing package file: ${needed}`);
-  assert.equal(files.some(name => /^worker\/dsh_document_worker\/(?:backend|validation|legacy_.*|pptx_.*|word_jobs)\.py$/.test(name)), false,
-    'Reference parser modules entered the production package');
+  assert.deepEqual(files.filter(name => name.endsWith('.js')), ['dist/cli.js', 'dist/ebook-worker.js', 'dist/index.js', 'dist/office-worker.js', 'dist/pdf-worker.js', 'dist/word-worker.js', 'dist/xlsx-worker.js']);
+  for (const needed of ['dist/index.d.ts', 'dist/cli.d.ts', 'dist/assets/symbol-maps.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md']) assert.ok(files.includes(needed), `Missing package file: ${needed}`);
+  assert.ok(!files.some(name => name.startsWith('worker/') || /(?:\.py[co]?$|(?:pyproject\.toml|uv\.lock)$)/.test(name)));
   assert.deepEqual(files.filter(name => name.startsWith('dist/contracts/')), [
     'error', 'export-arguments', 'export', 'grid', 'read-arguments', 'read',
   ].map(name => `dist/contracts/${name}-v5.schema.json`));
@@ -103,7 +94,6 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, isAbsolute } from 'node:path';
 import { readFile } from 'node:fs/promises';
-import vm from 'node:vm';
 import * as plugin from 'dsh-document-io';
 const require = createRequire(import.meta.url);
 const root = dirname(require.resolve('dsh-document-io/package.json'));
@@ -120,13 +110,6 @@ const { maxCellCharacters } = plugin.Config({}).grid;
 assert.ok(Number.isSafeInteger(maxCellCharacters) && maxCellCharacters >= 64);
 assert.equal(plugin.Config({ grid: { maxCellCharacters: 128 } }).grid.maxCellCharacters, 128);
 assert.equal(typeof plugin.apply, 'function');
-let registration;
-vm.runInNewContext(await readFile(require.resolve('dsh-document-io/client'), 'utf8'), {
-  window: { __ModuleLoader__: { load: value => { registration = value; } } },
-});
-assert.equal(registration.id, manifest.name);
-assert.equal(typeof registration.factory, 'function');
-assert.equal(typeof registration.factory(() => ({})).apply, 'function');
 `);
   node(['smoke.mjs'], consumer);
   await writeFile(join(consumer, 'smoke.ts'), `
@@ -141,7 +124,7 @@ apply(context, Config({ enableWorksheetRangeImages: false }));
   }, include: ['smoke.ts'] }));
   const compiler = join(dirname(require.resolve('typescript/package.json')), 'bin/tsc');
   node([compiler, '-p', join(consumer, 'tsconfig.json')], consumer);
-  const hostFixtures = ['@deepseek-ai/dsh-tool-executor-native', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-fs-local', '@deepseek-ai/dsh-attachment-local', '@deepseek-ai/dsh-fs-observation-policy', '@deepseek-ai/dsh-office-kit', '@deepseek-ai/dsh-package-manifest', '@deepseek-ai/dsh-api-workspace-files', '@deepseek-ai/dsh-typert-registry', '@deepseek-ai/dsh-api-gateway'];
+  const hostFixtures = ['@deepseek-ai/dsh-tool-executor-native', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-fs-local', '@deepseek-ai/dsh-attachment-local', '@deepseek-ai/dsh-fs-observation-policy', '@deepseek-ai/dsh-office-kit', '@deepseek-ai/dsh-package-manifest', '@deepseek-ai/dsh-api-workspace-files'];
   npm(['install', '--ignore-scripts', '--no-audit', '--no-fund', ...hostFixtures.map(name => {
     const version = manifest.peerDependencies?.[name] ?? sourceManifest.devDependencies?.[name];
     assert.ok(version, `Missing test host fixture version: ${name}`);
@@ -165,10 +148,9 @@ void provider;
   await copyFile(join(root, 'test/office-image-fixtures.js'), join(consumer, 'office-image-fixtures.js'));
   await copyFile(join(root, 'test/fixtures/office/simple.doc'), join(consumer, 'legacy-word.doc'));
   await copyFile(join(root, 'test/package-host-smoke.mjs'), join(consumer, 'host-smoke.mjs'));
-  const hostResult = JSON.parse(node(['host-smoke.mjs'], consumer).trim().split(/\r?\n/).at(-1));
-  const help = node([join(installed, manifest.bin.docio), '--help'], consumer, { ...process.env, DSH_HOME: join(consumer, 'empty-home'), DSH_DOCUMENT_PYTHON: join(consumer, 'missing-python') });
-  assert.match(help, /Usage: docio status/);
-  assert.match(help, /docio setup/);
+  const hostResult = JSON.parse(node(['host-smoke.mjs'], consumer, { ...process.env, PATH: dirname(process.execPath) }).trim().split(/\r?\n/).at(-1));
+  const help = node([join(installed, manifest.bin.docio), '--help'], consumer, { ...process.env, DSH_HOME: join(consumer, 'empty-home') });
+  assert.match(help, /Usage: docio doctor/);
   assert.match(help, /--help/);
   const doctorHelp = node([join(installed, manifest.bin.docio), 'doctor', '--help'], consumer, { ...process.env, DSH_HOME: join(consumer, 'empty-home') });
   assert.match(doctorHelp, /Usage: docio doctor/);
@@ -177,10 +159,10 @@ void provider;
   assert.equal(hash(await readFile(candidate)), sha256, 'The installed candidate changed during acceptance');
   assert.equal(hash(await readFile(tarball)), sha256, 'The supplied tarball changed during acceptance');
   const evidence = { schemaVersion: 1, mode: 'installed-package', tarball: { path: tarball, sha256, bytes: original.length }, package: { name: manifest.name, version: manifest.version },
-    completedAt: new Date().toISOString(), checks: { cleanPublicImport: true, clientModuleRegistration: true, publicDeclarations: true, officialProviderCoexistence: true, hostTools: hostResult, cliHelpWithoutPython: true, doctorHelpWithoutPython: true, resourceFiles: true } };
+    completedAt: new Date().toISOString(), checks: { cleanPublicImport: true, publicDeclarations: true, officialProviderCoexistence: true, hostTools: hostResult, cliHelp: true, doctorHelp: true, resourceFiles: true } };
   await mkdir(dirname(evidencePath), { recursive: true });
   await writeFile(evidencePath, JSON.stringify(evidence, null, 2) + '\n');
-  console.log(`Package check: ${manifest.name}@${manifest.version}; SHA-256 ${sha256}; ${files.length} files; public entry, GUI module, installed declarations, Host tools and CLI passed.`);
+  console.log(`Package check: ${manifest.name}@${manifest.version}; SHA-256 ${sha256}; ${files.length} files; public entry, installed declarations, Host tools and CLI passed.`);
 } finally {
   const inside = relative(scratch, directory);
   if (!inside || inside.startsWith('..') || isAbsolute(inside) || !inside.startsWith('docio-package-test-')) throw new Error('Refusing unsafe package-test cleanup');

@@ -47,14 +47,11 @@ function commentOccurrence(file, source, { start, end, kind = 'comment' }) {
 
 export function scanPluginComments(root) {
   const sources = pluginSources(root);
-  const groups = Object.groupBy(sources, entry => entry.language);
-  const external = new Map();
-  for (const language of ['python', 'powershell']) {
-    if (groups[language]) external.set(language, externalComments(language, root, groups[language]));
-  }
+  const powerShell = sources.filter(entry => entry.language === 'powershell');
+  const powerShellComments = powerShell.length ? externalComments('powershell', root, powerShell) : new Map();
   return sources.flatMap(({ file, language, source }) => {
     try {
-      const ranges = external.has(language) ? external.get(language).get(file) : sourceComments(language, file, source);
+      const ranges = language === 'powershell' ? powerShellComments.get(file) : sourceComments(language, file, source);
       return ranges.sort((a, b) => a.start - b.start).map(range => commentOccurrence(file, source, range));
     } catch (error) {
       throw new Error(`${file}: comment parser failed: ${error.message}`, { cause: error });

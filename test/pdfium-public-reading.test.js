@@ -10,7 +10,7 @@ import { pdfDocumentBytes, pdfRenderCalibration } from './pdf-native-fixture.js'
 async function setup(t, bytes, config = {}, workspaceSuffix = '') {
   const root = await mkdtemp(join(tmpdir(), 'dsh-pdfium-reading-'));
   const workspace = join(root, workspaceSuffix);
-  const service = new DocumentService({ ...config, pythonPath: join(workspace, 'unavailable-python') }, { workspace });
+  const service = new DocumentService(config, { workspace });
   const source = {
     identity: 'pdfium-public-reading', path: 'fixture.pdf', version: 'v1', scope: 'scope', world: 'world',
     stat: async () => ({ kind: 'file', version: 'v1', size: bytes.length }),
@@ -35,7 +35,7 @@ async function rgbImage(bytes) {
   } };
 }
 
-test('PDFium publishes correct rotated page pixels without Python through image reads and PNG exports', async t => {
+test('PDFium publishes correct rotated page pixels through image reads and PNG exports', async t => {
   const { bytes, size, samples } = pdfRenderCalibration();
   const { service, args } = await setup(t, bytes);
   const reading = await service.readResource({ ...args, page: 1 });
@@ -73,7 +73,7 @@ test('PDFium reduces a large full page to its pixel budget and draws a small upr
   assert.deepEqual(image.pixel(10, 100), [255, 255, 255]);
 });
 
-test('PDFium publishes complete text and page maps without Python in a deep workspace', async t => {
+test('PDFium publishes complete text and page maps in a deep workspace', async t => {
   const bytes = pdfDocumentBytes([['AB', '[page 99]'], [], ['last page']]);
   const segment = 'nested-project-'.repeat(5);
   const { service, args } = await setup(t, bytes, {}, join(segment, segment, segment, segment));

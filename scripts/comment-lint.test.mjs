@@ -58,36 +58,6 @@ test('distinguishes string, regular expression and template text from JS and TS 
   ]);
 });
 
-test('detects Python comments and actual docstrings and preserves string data', t => {
-  const { root, write } = fixture(t);
-  write('fixture.py', [
-    '"""Module docstring"""',
-    'data = """first line',
-    '# data line',
-    '"""',
-    'class Example:',
-    '    "Class docstring"',
-    '    def function(self):',
-    '        "Function docstring"',
-    '        return f"{(',
-    '            1 # nested comment',
-    '        )}"',
-    'async def run(): "Async docstring"',
-    'emoji = "📘 # literal"  # inline comment',
-    '',
-  ].join('\r\n'));
-  const comments = scanPluginComments(root);
-  assert.deepEqual(comments.map(({ kind, text }) => [kind, text]), [
-    ['Python docstring', '"""Module docstring"""'],
-    ['Python docstring', '"Class docstring"'],
-    ['Python docstring', '"Function docstring"'],
-    ['comment', '# nested comment'],
-    ['Python docstring', '"Async docstring"'],
-    ['comment', '# inline comment'],
-  ]);
-  assert.equal(comments.at(-1).before, 'emoji = "📘 # literal"');
-});
-
 test('recognizes PowerShell line and block comments and ignores here-string data', t => {
   const { root, write } = fixture(t);
   write('fixture.ps1', [
@@ -121,13 +91,13 @@ test('recognizes comments in config and ignores quoted markers, block data and e
     '  # literal',
     '',
   ]);
-  write('uv.lock', ["value = '''", '# literal', "''' # TOML line", '']);
+  write('fixture.toml', ["value = '''", '# literal', "''' # TOML line", '']);
   assert.deepEqual(findComments(root), [
     ['.gitignore', '# ignore file comment'],
     ['fixture.json', '/* JSON block */'],
     ['fixture.json', '// JSON line'],
+    ['fixture.toml', '# TOML line'],
     ['fixture.yaml', '# YAML line'],
-    ['uv.lock', '# TOML line'],
   ]);
 });
 

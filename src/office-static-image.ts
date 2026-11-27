@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
+import { memoryFailure } from './errors.js';
 import { inspectBitmap } from './office-bitmap.js';
 import { windowsMetafileBackend } from './office-gdiplus.js';
 import { isStandardWmf, validateEmf, validatePlaceableWmf, visitWmf } from './office-metafile.js';
@@ -260,7 +261,11 @@ export async function planStaticImage(data: Buffer, limits: StaticImageLimits, o
     if (format === 'BMP') {
       let bitmap;
       try { bitmap = inspectBitmap(data); }
-      catch { return invalid('Bitmap header or pixel data is invalid or unsupported.'); }
+      catch (error) {
+        const exhausted = memoryFailure(error);
+        if (exhausted) throw exhausted;
+        return invalid('Bitmap header or pixel data is invalid or unsupported.');
+      }
       const { width, height, dpi } = bitmap;
       checkBudget(width, height, rasterLimits);
       return { status: 'ready', backend: 'bmp', width, height,
@@ -270,7 +275,11 @@ export async function planStaticImage(data: Buffer, limits: StaticImageLimits, o
     if (!raster) return invalid('Image signature is not recognized.');
     let metadata;
     try { metadata = await sharp(data, { limitInputPixels: false, pages: 1, animated: false }).metadata(); }
-    catch { return invalid('Image header cannot be read.'); }
+    catch (error) {
+      const exhausted = memoryFailure(error);
+      if (exhausted) throw exhausted;
+      return invalid('Image header cannot be read.');
+    }
     const width = metadata.width ?? 0, height = metadata.pageHeight ?? metadata.height ?? 0;
     if (!width || !height) return invalid('Image dimensions are unavailable.');
     checkBudget(width, height, rasterLimits);

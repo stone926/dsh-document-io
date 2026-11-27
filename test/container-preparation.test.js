@@ -35,7 +35,7 @@ async function setup(t, mode = 'valid') {
     await writeFile(join(data.outputDir, 'prepared.xls'), prepared);
     return { format: data.format, modified: true, paddingBytes: 1, sourceSha256: sha(source), preparedSha256: sha(prepared), artifacts: { source: 'prepared.xls' } };
   }, async dispose() {} };
-  const service = new DocumentService({}, { workspace, worker, officeWorker: worker, workbookWorker: worker });
+  const service = new DocumentService({}, { workspace, officeWorker: worker, workbookWorker: worker });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   return { service, preparations: () => preparations };
 }

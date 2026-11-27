@@ -34,7 +34,7 @@ function worker() {
 async function service(t, config = {}, dependencies = {}) {
   const cacheDir = await mkdtemp(join(tmpdir(), 'document-phase2-service-'));
   const backend = worker();
-  const value = new DocumentService(config, { worker: backend, officeWorker: backend, rendererWorker: backend, workbookWorker: backend, workspace: cacheDir, ...dependencies });
+  const value = new DocumentService(config, { officeWorker: backend, rendererWorker: backend, workbookWorker: backend, workspace: cacheDir, ...dependencies });
   t.after(async () => { await value.close(); await rm(cacheDir, { recursive: true, force: true }); });
   return { value, backend };
 }

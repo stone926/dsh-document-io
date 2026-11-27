@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
-import { DEFAULTS } from '../dist/document-service.js';
+import { DocumentService, DEFAULTS } from '../dist/document-service.js';
 import { writeDoctorPresentation } from '../dist/doctor-presentation.js';
 import { OfficeWorker } from '../dist/office-worker-client.js';
 import { packOfficeResult, unpackOfficeResult } from '../dist/office-result.js';
@@ -53,4 +54,64 @@ test('single slides reuse the Office child and a completed deck releases it befo
   assert.equal(worker.generation, generation);
   assert.equal((await worker.request('parse', { ...data, outputDir: join(root, 'all') })).pageCount, 1);
   assert.equal(worker.child, null);
+});
+
+
+test('a native allocation failure retires the worker before processing the queued frame', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'docio-office-memory-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const server = new URL('../dist/node-worker-server.js', import.meta.url).href;
+  const script = "import { serveWorker } from " + JSON.stringify(server) +
+    "; await serveWorker('Office', async () => { throw new Error('reading failed', {cause: Object.assign(new Error('allocation'), {code:'ENOMEM'})}); });";
+  const frames = ['first', 'second'].map(id => JSON.stringify({ id, protocolVersion: 3, op: 'inspect' })).join('\n') + '\n';
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    env: { ...process.env, DSH_DOCUMENT_WORKER_ROOT: root }, input: frames, encoding: 'utf8', timeout: 10000, windowsHide: true,
+  });
+  assert.equal(child.status, 0, child.stderr);
+  const reply = JSON.parse(child.stdout.trim());
+  assert.equal(reply.id, 'first');
+  assert.equal(reply.retireWorker, true);
+  assert.deepEqual([reply.error.code, reply.error.reason, reply.error.retryable], ['DOCUMENT_TOO_LARGE', 'memory-exhausted', true]);
+});
+
+
+test('binary reading reuses a verified fallback until a normalization provider becomes available', async t => {
+  const workspace = await mkdtemp(join(tmpdir(), 'docio-doc-fallback-'));
+  let provider;
+  const service = new DocumentService({}, { workspace, getOfficeProvider: () => provider });
+  t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
+  const bytes = await readFile(new URL('./fixtures/office/simple.doc', import.meta.url));
+  const source = { path: 'sample.doc', identity: 'sample.doc', version: '1', scope: 'test', world: 'test',
+    stat: async () => ({ kind: 'file', version: '1', size: bytes.length }), open: async function* () { yield bytes; } };
+  const args = { source, format: 'doc', limit: 10 };
+  const requests = [], native = service.officeWorker.request.bind(service.officeWorker);
+  service.officeWorker.request = (op, ...data) => { requests.push(op); return native(op, ...data); };
+  await service.readResource(args);
+  const before = await service.resources.bind(args);
+  await service.readResource(args);
+  assert.equal(requests.filter(op => op === 'word_binary').length, 1);
+  assert.equal(requests.includes('word_prepare_doc'), false);
+  assert.equal(before.state.recipe.normalizationGeneration, null);
+  provider = { generation: 'new-converter', convertTo() { throw new Error('Binding does not start conversion'); } };
+  const after = await service.resources.bind(args);
+  assert.equal(after.state.recipe.normalizationGeneration, 'new-converter');
+  assert.notEqual(after.state.mount, before.state.mount);
+});
+
+
+test('DOC field budgets cross the worker boundary and participate in its reading recipe', async t => {
+  const { docBookmarkFixture } = await import('./doc-bookmark-fixture.js');
+  const workspace = await mkdtemp(join(tmpdir(), 'docio-doc-budget-'));
+  const bounded = new DocumentService({ maxWordBookmarkFieldCandidates: 1 }, { workspace });
+  const normal = new DocumentService({}, { workspace });
+  t.after(async () => { await Promise.all([normal.close(), bounded.close()]); await rm(workspace, { recursive: true, force: true }); });
+  await bounded.ready;
+  const source = join(bounded.root, 'fixture.doc'), outputDir = join(bounded.root, 'prepared');
+  await writeFile(source, docBookmarkFixture({ occurrences: 2 }).bytes);
+  const result = await bounded.officeWorker.request('word_prepare_doc', { format: 'doc', source, outputDir });
+  const preparation = JSON.parse(await readFile(join(outputDir, result.artifacts.preparation)));
+  assert.equal(preparation.candidateAccounting.candidateLimit, 1);
+  assert.equal(preparation.candidateAccounting.omittedCandidateCount, 1);
+  assert.equal(await normal.resources.backendIdentity('docx'), await bounded.resources.backendIdentity('docx'));
+  assert.notEqual(await normal.resources.backendIdentity('doc'), await bounded.resources.backendIdentity('doc'));
 });

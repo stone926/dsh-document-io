@@ -17,15 +17,7 @@ const development = args.includes('--dev');
 const compiler = join(dirname(require.resolve('typescript/package.json')), 'bin/tsc');
 const production = join(root, '.local/production');
 const output = development ? join(root, 'dist') : join(production, 'package/dist');
-const nodeEntries = ['index', 'cli', 'setup-remote', 'ebook-worker', 'xlsx-worker', 'word-worker', 'pdf-worker', 'office-worker'];
-const bundles = [...nodeEntries, 'client'];
-const pythonWorkerFiles = [
-  '__init__.py', '__main__.py', 'errors.py', 'exhaustion.py', 'latex_readability.py', 'omml_latex.py',
-  'process_owner.py', 'symbol_maps.py', 'symbol_maps.json', 'worker_input.py',
-  'word_artifacts.py', 'word_axmath.py', 'word_binary.py', 'word_binary_bookmarks.py', 'word_binary_eq.py',
-  'word_binary_fields.py', 'word_binary_pictures.py', 'word_binary_styles.py', 'word_context.py', 'word_eq.py',
-  'word_field_pictures.py', 'word_materializers.py', 'word_mtef.py', 'word_mtef_v3.py', 'word_protocol.py',
-];
+const nodeEntries = ['index', 'cli', 'ebook-worker', 'xlsx-worker', 'word-worker', 'pdf-worker', 'office-worker'];
 const slash = value => value.replaceAll('\\', '/');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = async file => JSON.parse(await readFile(file, 'utf8'));
@@ -86,7 +78,7 @@ try {
   tsc(['--noEmit']);
   tsc(development ? [] : ['--emitDeclarationOnly', '--sourceMap', 'false', '--outDir', output]);
   await contracts();
-  if (development) await cp(join(root, 'src/client.js'), join(output, 'client.js'));
+  await cp(join(root, 'src/assets'), join(output, 'assets'), { recursive: true });
   if (!development) {
     const { build, version: esbuildVersion } = await import('esbuild');
     const manifest = await json(join(root, 'package.json'));
@@ -100,15 +92,10 @@ try {
     const result = await build({
       absWorkingDir: root, entryPoints: Object.fromEntries(nodeEntries.map(name => [name, `src/${name}.ts`])),
       outdir: output, bundle: true, minify: true, keepNames: true, packages: 'external',
-      external: ['./setup-remote.js'],
+
       platform: 'node', format: 'esm', target: 'node22.19', charset: 'utf8',
       sourcemap: 'external', sourcesContent: true, metafile: true, legalComments: 'inline',
     });
-    const client = await build({ absWorkingDir: root, entryPoints: { client: 'src/client.js' }, outdir: output,
-      bundle: true, minify: true, keepNames: true, packages: 'external', platform: 'browser', format: 'iife', target: 'es2022',
-      sourcemap: 'external', sourcesContent: true, metafile: true, legalComments: 'inline' });
-    Object.assign(result.metafile.inputs, client.metafile.inputs);
-    Object.assign(result.metafile.outputs, client.metafile.outputs);
     const declared = { ...manifest.dependencies, ...manifest.optionalDependencies, ...manifest.peerDependencies };
     for (const input of Object.keys(result.metafile.inputs)) {
       if (!input.startsWith('src/') || input.split('/').includes('node_modules')) throw new Error(`Third-party or non-source input bundled: ${input}`);
@@ -120,27 +107,20 @@ try {
       for (const imported of info.imports) {
         if (!imported.external) throw new Error(`Unexpected bundle import: ${imported.path}`);
         const name = imported.path.startsWith('@') ? imported.path.split('/').slice(0, 2).join('/') : imported.path.split('/')[0];
-        if (!isBuiltin(imported.path) && !declared[name] && imported.path !== './setup-remote.js') throw new Error(`Undeclared external: ${imported.path}`);
+        if (!isBuiltin(imported.path) && !declared[name]) throw new Error(`Undeclared external: ${imported.path}`);
       }
     }
     const packageRoot = join(production, 'package');
-    for (const name of ['cordis.patch.yml', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
-      'worker/pyproject.toml', 'worker/uv.lock', 'worker/setup-policy.json', 'worker/verify-environment.py', 'scripts/setup.py']) {
+    for (const name of ['cordis.patch.yml', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md']) {
       if (!(await lstat(join(root, name))).isFile()) throw new Error(`Invalid package resource: ${name}`);
       await mkdir(dirname(join(packageRoot, name)), { recursive: true });
       await cp(join(root, name), join(packageRoot, name));
-    }
-    await mkdir(join(packageRoot, 'worker/dsh_document_worker'), { recursive: true });
-    for (const name of pythonWorkerFiles) {
-      const source = join(root, 'worker/dsh_document_worker', name);
-      if (!(await lstat(source)).isFile()) throw new Error(`Invalid worker resource: ${name}`);
-      await cp(source, join(packageRoot, 'worker/dsh_document_worker', name));
     }
     const shipped = { ...manifest };
     for (const field of ['scripts', 'devDependencies', 'docioBuild']) delete shipped[field];
     await writeFile(join(packageRoot, 'package.json'), JSON.stringify(shipped, null, 2) + '\n');
     await mkdir(join(production, 'maps'));
-    for (const entry of bundles) {
+    for (const entry of nodeEntries) {
       const file = join(output, `${entry}.js.map`);
       const map = await json(file);
       map.sources = map.sources.map(source => slash(relative(root, resolve(output, source))));
@@ -164,13 +144,13 @@ try {
     const metadata = {
       schemaVersion: 1, mode: 'production', package: { name: manifest.name, version: manifest.version },
       tools: { node: process.version, typescript: typescriptVersion, esbuild: esbuildVersion },
-      locks: Object.fromEntries(await Promise.all(['package-lock.json', 'worker/uv.lock'].map(async file => [file, hash(await readFile(join(root, file)))]))),
+      locks: Object.fromEntries(await Promise.all(['package-lock.json'].map(async file => [file, hash(await readFile(join(root, file)))]))),
       files: await inventory(production, (await filesIn(packageRoot)).map(name => `package/${name}`)),
       externalDependencies: { dependencies: manifest.dependencies, optionalDependencies: manifest.optionalDependencies,
         peerDependencies: manifest.peerDependencies, peerDependenciesMeta: manifest.peerDependenciesMeta },
       hostPeers,
       bundles: Object.fromEntries(Object.entries(normalizedOutputs).filter(([name]) => !name.endsWith('.map'))),
-      sourceMaps: await inventory(production, bundles.map(name => `maps/${name}.js.map`)),
+      sourceMaps: await inventory(production, nodeEntries.map(name => `maps/${name}.js.map`)),
       audits: await inventory(production, ['bundle-metafile.json']),
     };
     await writeFile(join(production, 'build-manifest.json'), JSON.stringify(metadata, null, 2) + '\n');
@@ -178,12 +158,12 @@ try {
   } else console.log('Development modules: dist/');
   if (args.includes('--watch')) {
     const watcher = watch(join(root, 'src/contracts'), () => { contracts().catch(error => { console.error(error); process.exitCode = 1; }); });
-    const clientWatcher = watch(join(root, 'src/client.js'), () => { cp(join(root, 'src/client.js'), join(output, 'client.js')).catch(error => { console.error(error); process.exitCode = 1; }); });
+    const assetsWatcher = watch(join(root, 'src/assets'), () => { cp(join(root, 'src/assets'), join(output, 'assets'), { recursive: true }).catch(error => { console.error(error); process.exitCode = 1; }); });
     const child = spawn(process.execPath, [compiler, '--watch', '--preserveWatchOutput'], { cwd: root, stdio: 'inherit', windowsHide: true });
     const stop = () => child.kill();
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
     try { await new Promise((resolveDone, reject) => { child.once('error', reject); child.once('exit', code => { process.exitCode = code ?? 0; resolveDone(); }); }); }
-    finally { watcher.close(); clientWatcher.close(); process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); }
+    finally { watcher.close(); assetsWatcher.close(); process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); }
   }
 } finally {
   await rmdir(lock);

@@ -6,16 +6,13 @@ export async function assertAuditedRuntime(runtime, pluginSource) {
     JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))));
   const expected = plugin.peerDependencies['@deepseek-ai/dsh-tools'];
   if (host.version !== expected) throw new Error(`Audit requires the reviewed DSH ${expected} runtime; found ${host.version}.`);
+  return host;
 }
 
-export async function copyDevelopmentAudit(source, target, entry) {
-  const required = ['package.json', 'dist', 'src', 'worker/dsh_document_worker', 'worker/pyproject.toml', 'worker/uv.lock',
-    'worker/setup-policy.json', 'worker/verify-environment.py', 'test/audit-contracts.js', `test/${entry}`];
+export async function copyDevelopmentAudit(source, target, entries) {
+  const required = ['package.json', 'dist', 'src', 'test/audit-contracts.js', ...entries.map(name => `test/${name}`)];
   for (const name of required) {
-    await cp(join(source, name), join(target, name), {
-      recursive: true,
-      filter: path => !path.split(/[\\/]/).includes('__pycache__'),
-    });
+    await cp(join(source, name), join(target, name), { recursive: true });
   }
 }
 

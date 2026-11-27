@@ -68,7 +68,7 @@ function backend({ failPage, delay = 0 } = {}) {
 }
 async function setup(t, options) {
   const workspace = await mkdtemp(join(tmpdir(), 'docio-v4-'));
-  const worker = backend(options), service = new DocumentService({}, { workspace, worker, officeWorker: worker, pdfTextWorker: worker, rendererWorker: worker });
+  const worker = backend(options), service = new DocumentService({}, { workspace, officeWorker: worker, pdfTextWorker: worker, rendererWorker: worker });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   return { workspace, worker, service, args: { source: source(), format: 'pdf', workspace } };
 }
@@ -165,7 +165,7 @@ test('PDF filenames and page evidence stay semantic, distinct, and resolvable af
   const state = await service.resources.registry.load(first.source.mount);
   await assert.rejects(service.resolveResource({ uri: `docio://${state.mount}/reading.txt` }), { code: 'DOCUMENT_INVALID_URI' });
   await service.close();
-  const restarted = new DocumentService({}, { workspace, worker: backend(), pdfTextWorker: backend(), rendererWorker: backend() });
+  const restarted = new DocumentService({}, { workspace, officeWorker: backend(), pdfTextWorker: backend(), rendererWorker: backend() });
   t.after(() => restarted.close());
   for (const reference of all) {
     const resolved = await restarted.resolveResource({ uri: reference.uri });
@@ -185,8 +185,8 @@ test('a cached worksheet selection uses the current range image setting for read
   const { workspace, args, worker } = await setup(t);
   const input = { ...args, source: { ...source('mock worksheet bytes'), path: 'book.xlsx' }, format: 'xlsx' };
   const selection = { sheet: 'Budget', range: 'A1:B2' };
-  const enabled = new DocumentService({ enableWorksheetRangeImages: true }, { workspace, worker });
-  const disabled = new DocumentService({ enableWorksheetRangeImages: false }, { workspace, worker });
+  const enabled = new DocumentService({ enableWorksheetRangeImages: true }, { workspace, officeWorker: worker });
+  const disabled = new DocumentService({ enableWorksheetRangeImages: false }, { workspace, officeWorker: worker });
   t.after(() => Promise.all([enabled.close(), disabled.close()]));
   enabled.render = async () => ({
     image: Buffer.from('range pixels'), width: 20, height: 10, selection, pageKind: 'worksheet-range',
@@ -357,7 +357,7 @@ test('a source beyond the whole-document page budget fails atomically, while exp
     const result = await backend().request.call(this, op, data);
     return op === 'parse' ? { ...result, pageCount: 2 } : result;
   };
-  const service = new DocumentService({ maxDocumentPages: 1 }, { workspace, worker, officeWorker: worker, pdfTextWorker: worker, rendererWorker: worker });
+  const service = new DocumentService({ maxDocumentPages: 1 }, { workspace, officeWorker: worker, pdfTextWorker: worker, rendererWorker: worker });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   const args = { source: source(), format: 'pdf', workspace };
   await assert.rejects(service.readResource({ ...args, limit: 1 }), { code: 'DOCUMENT_TOO_LARGE' });
@@ -375,7 +375,7 @@ test('published URI survives service restart, validates bytes/identity, and refu
   assert.deepEqual(worker.pages, [1, 2, 3]);
   await service.close();
   const otherWorker = backend();
-  const restored = new DocumentService({}, { workspace, worker: otherWorker, pdfTextWorker: otherWorker }); t.after(() => restored.close());
+  const restored = new DocumentService({}, { workspace, officeWorker: otherWorker, pdfTextWorker: otherWorker }); t.after(() => restored.close());
   const replay = await restored.readResource({ ...args, resourceUri: first.resourceUri });
   assert.deepEqual(replay.lines, first.lines); assert.deepEqual(otherWorker.pages, []);
   await assert.rejects(restored.readResource({ ...args, source: source('%PDF-changed'), resourceUri: first.resourceUri }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
@@ -394,7 +394,7 @@ test('published leaves reject altered persistence, and a changed projection cann
   await assert.rejects(service.readResource({ ...args, resourceUri: `docio://${first.source.mount}/pages/1/reading.txt` }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
   await writeFile(file, original);
   await service.close();
-  const changed = new DocumentService({ grid: { maxOutputColumns: 80 }, renderDpi: 200 }, { workspace, worker: backend(), pdfTextWorker: backend() }); t.after(() => changed.close());
+  const changed = new DocumentService({ grid: { maxOutputColumns: 80 }, renderDpi: 200 }, { workspace, officeWorker: backend(), pdfTextWorker: backend() }); t.after(() => changed.close());
   assert.deepEqual((await changed.readResource({ ...args, resourceUri: first.resourceUri })).lines, first.lines);
   assert.equal((await changed.readResource(args)).resourceUri, first.resourceUri);
 });
@@ -423,7 +423,7 @@ test('whole-document failure never publishes a prefix; an explicit retry and ima
 
 test('a root byte cap cannot make an independently selected page inaccessible', async t => {
   const { worker, workspace, args } = await setup(t);
-  const bounded = new DocumentService({ maxViewBytes: 45 }, { workspace, worker, officeWorker: worker, pdfTextWorker: worker, rendererWorker: worker }); t.after(() => bounded.close());
+  const bounded = new DocumentService({ maxViewBytes: 45 }, { workspace, officeWorker: worker, pdfTextWorker: worker, rendererWorker: worker }); t.after(() => bounded.close());
   await assert.rejects(bounded.readResource(args));
   const second = await bounded.readResource({ ...args, page: 2 });
   assert.ok(second.lines.some(line => line.text.includes('Source page 2')));

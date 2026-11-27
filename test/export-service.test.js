@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { DocumentService } from '../dist/document-service.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
 import { parsePages } from '../dist/export-options.js';
-import { defaultPaths } from '../dist/paths.js';
 import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-fixture.js';
 
 function source(text = '%PDF-synthetic', path = 'report.pdf') {
@@ -51,7 +50,7 @@ function backend() {
 async function setup(t, config = {}, dependencies = {}) {
   const workspace = await mkdtemp(join(tmpdir(), 'document-export-'));
   const worker = backend();
-  const service = new DocumentService(config, { workspace, worker, officeWorker: worker, workbookWorker: worker, rendererWorker: worker, ...dependencies });
+  const service = new DocumentService(config, { workspace, officeWorker: worker, workbookWorker: worker, rendererWorker: worker, ...dependencies });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   return { service, worker, workspace };
 }
@@ -135,7 +134,6 @@ test('workspace routing is lazy and isolated, with no user cache fallback', asyn
   const services = new WorkspaceServices({}, { pdfTextWorker });
   t.after(async () => { await services.close(); await rm(workspace, { recursive: true, force: true }); });
   assert.equal(services.services.size, 0);
-  assert.equal(defaultPaths().cacheDir, undefined);
   assert.throws(() => services.forWorkspace(undefined), { code: 'DOCUMENT_WORKSPACE_REQUIRED' });
   assert.throws(() => services.forWorkspace('relative'), { code: 'DOCUMENT_WORKSPACE_REQUIRED' });
   const a = services.forWorkspace(join(workspace, 'a')), b = services.forWorkspace(join(workspace, 'b'));
@@ -170,7 +168,7 @@ test('workspace cache refuses a junction instead of storing source snapshots out
   await mkdir(join(workspace, '.agents', 'docio'), { recursive: true });
   await mkdir(outside);
   await symlink(outside, join(workspace, '.agents', 'docio', 'cache'), process.platform === 'win32' ? 'junction' : 'dir');
-  const service = new DocumentService({}, { workspace, worker: backend() });
+  const service = new DocumentService({}, { workspace, officeWorker: backend() });
   await assert.rejects(service.readResource({ source: source(), format: 'pdf' }), { code: 'DOCUMENT_STORAGE_UNAVAILABLE' });
   await assert.rejects(service.close(), { code: 'DOCUMENT_STORAGE_UNAVAILABLE' });
   assert.deepEqual(await readdir(outside), []);

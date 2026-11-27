@@ -52,7 +52,12 @@ export function decodeEquationNative(stream: Buffer): DecodedEquation {
   if (stream.length < 28) throw new EquationError('MTEF_INVALID_DATA', 'Equation Native header is truncated');
   const offset = stream.readUInt16LE(0), size = stream.readUInt32LE(8);
   if (offset < 28 || offset > stream.length || size > stream.length - offset) throw new EquationError('MTEF_INVALID_DATA', 'Equation Native header range exceeds the stored stream');
-  const result = parseMtef(stream.subarray(offset, offset + size));
+  let result: DecodedEquation;
+  try { result = parseMtef(stream.subarray(offset, offset + size)); }
+  catch (error) {
+    if (error instanceof EquationError) error.streamOffset = offset + error.offset;
+    throw error;
+  }
   Object.assign(result.provenance, { stream: 'Equation Native', streamOffset: offset, streamBytes: stream.length, declaredMtefBytes: size, streamSha256: equationHash(stream) });
   for (const entry of [...result.diagnostics, ...result.provenance.uninterpretedRanges]) entry.streamOffset = offset + entry.offset;
   const tail = result.provenance.ignoredZeroTailRange;

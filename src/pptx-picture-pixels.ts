@@ -1,4 +1,4 @@
-import { DocumentError, aborted } from './errors.js';
+import { DocumentError, MEMORY_EXHAUSTED, aborted } from './errors.js';
 import { isStaticPng } from './picture-resources.js';
 import type { StaticImageLimits, StaticImageReady } from './office-static-image.js';
 import type { WindowsMetafileRenderer } from './office-metafile.js';
@@ -51,7 +51,7 @@ export async function pptxPicturePng(bytes: Buffer, plan: StaticImageReady, crop
       bottom: padBottom, background: { r: 0, g: 0, b: 0, alpha: 0 } });
     try { return { png: await encodeStaticPng(source, w, h, limits.maxImageBytes, signal), width: w, height: h }; }
     catch (error) {
-      if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_TOO_LARGE') throw error;
+      if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_TOO_LARGE' || error.reason === MEMORY_EXHAUSTED) throw error;
       if (Math.min(w, h) <= MIN_SHRUNK_EDGE) break;
       w = Math.max(1, Math.floor(w * 0.8));
       h = Math.max(1, Math.floor(h * 0.8));

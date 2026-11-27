@@ -17,7 +17,7 @@ async function setup(t) {
     'b.xhtml': strToU8('<p id="target">Second chapter</p>') }));
   let bytes = book('Stable reading');
   const source = { path: 'text.epub', identity: 'text', world: 'test', scope: 'test', stat: async () => ({ kind: 'file', version: hash(bytes), size: bytes.length }), open: async function* () { yield bytes; } };
-  const service = new DocumentService({}, { workspace, worker: { request: async () => { throw Error('Unexpected Python'); }, dispose: async () => {} } });
+  const service = new DocumentService({}, { workspace, officeWorker: { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} } });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   const args = { source, format: 'epub', workspace }, root = await service.readResource(args), registry = service.resources.registry;
   const uri = route => root.resourceUri.replace(/reading\.txt$/, route), state = await registry.load(root.source.mount), directory = await registry.directory(state.mount);

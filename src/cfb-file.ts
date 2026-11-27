@@ -1,5 +1,6 @@
-import { CfbAllocation, CFB_END, CFB_FREE, CFB_MINI_SIZE } from './cfb-allocation.js';
-import { CfbSource, cfbBudget, type CfbMode } from './cfb-source.js';
+import { CfbAllocation, CFB_END, CFB_FREE, CFB_MINI_SIZE, type CfbProofLimits } from './cfb-allocation.js';
+import { extendCfbAllocation, type CfbAppendLimits, type CfbExtension } from './cfb-append.js';
+import { CfbProofError, CfbSource, cfbBudget, type CfbMode } from './cfb-source.js';
 import { CfbTree, type CfbEntry } from './cfb-tree.js';
 
 export type { CfbEntry } from './cfb-tree.js';
@@ -14,6 +15,7 @@ interface CfbOptions {
   maxStreamBytes?: number;
   maxTotalStreamBytes?: number;
   writable?: boolean;
+  proof?: CfbProofLimits;
 }
 
 interface CfbLayout {
@@ -59,6 +61,12 @@ export class CfbStream {
       this.source.write(physical, data.subarray(position, position + count));
     });
   }
+
+  writeInto(target: Buffer, offset: number, bytes: Buffer): void {
+    this.spans(offset, bytes.length, (physical, count, cursor) => {
+      bytes.copy(target, physical, cursor, cursor + count);
+    });
+  }
 }
 
 export class CfbFile {
@@ -68,11 +76,13 @@ export class CfbFile {
   readonly tailPaddingBytes: number;
   private readonly tree: CfbTree;
   private readonly streams = new Map<number, CfbStream>();
+  private readonly regularChains = new Map<number, readonly number[]>();
+  private readonly allocation: CfbAllocation;
 
   constructor(private readonly source: CfbSource, options: CfbOptions) {
     const mode = options.mode ?? 'streams';
-    const allocation = new CfbAllocation(source, mode);
-    this.tree = new CfbTree(allocation, options.maxEntries ?? 50000);
+    const allocation = this.allocation = new CfbAllocation(source, mode, options.proof);
+    this.tree = new CfbTree(allocation, options.maxEntries ?? (mode === 'append-proof' ? 20000 : 50000));
     this.entries = Array.from(this.tree.entries.values());
     this.warnings = allocation.warnings;
     this.rootClsid = this.tree.rootClsid;
@@ -109,12 +119,13 @@ export class CfbFile {
       if (entry.type !== 'stream') continue;
       actual += entry.size;
       if (entry.size > (options.maxStreamBytes ?? 64 * MIB) || actual > (options.maxTotalStreamBytes ?? 100 * MIB)) {
-        cfbBudget('CFB streams exceed their byte budget.');
+        cfbBudget('CFB streams exceed their byte budget.', mode);
       }
       let layout: CfbLayout;
       if (!entry.size || entry.size >= cutoff) {
         const ids = allocation.chain(entry.start, { count: Math.ceil(entry.size / sectorSize), size: entry.size });
         layout = { origins: index => allocation.position(ids[index]!), block: sectorSize };
+        if (mode === 'append-proof' && entry.size) this.regularChains.set(entry.id, ids);
       } else {
         const ids: number[] = [];
         let next = entry.start;
@@ -148,6 +159,26 @@ export class CfbFile {
   stream(entryOrPath: CfbEntry | string | readonly string[]): CfbStream | undefined {
     const entry = typeof entryOrPath === 'object' && 'id' in entryOrPath ? entryOrPath : this.entry(entryOrPath);
     return entry && this.tree.entries.get(entry.id) === entry ? this.streams.get(entry.id) : undefined;
+  }
+
+  appendStream(
+    entry: CfbEntry, appendix: Buffer, patch: { entry: CfbEntry; changes: readonly { offset: number; bytes: Buffer }[] },
+    limits: CfbAppendLimits,
+  ): CfbExtension {
+    const chain = this.regularChains.get(entry.id);
+    const patchedStream = this.stream(patch.entry);
+    if (this.tree.entries.get(entry.id) !== entry || !chain || !patchedStream || !this.regularChains.has(patch.entry.id) || patch.entry === entry) {
+      throw new CfbProofError('DOC_BOOKMARK_CFB_UNSUPPORTED', 'WordDocument and Table must be distinct regular CFB streams.');
+    }
+    const extendedChain = [...chain];
+    const size = entry.size + appendix.length;
+    const output = extendCfbAllocation(this.allocation, extendedChain, size, limits);
+    const block = this.allocation.sectorSize;
+    const extendedStream = new CfbStream(size, this.source, { block, origins: index => (extendedChain[index]! + 1) * block });
+    extendedStream.writeInto(output.bytes, entry.size, appendix);
+    output.bytes.writeBigUInt64LE(BigInt(size), this.tree.position(entry.id) + 120);
+    for (const { offset, bytes } of patch.changes) patchedStream.writeInto(output.bytes, offset, bytes);
+    return output;
   }
 
   close(): void {

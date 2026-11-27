@@ -42,7 +42,7 @@ async function fixture(t, graph, config = {}) {
   const workspace = await mkdtemp(join(tmpdir(), 'word-evidence-windows-'));
   const worker = { async request(op) { assert.fail(`Unexpected worker operation ${op}`); }, async dispose() {} };
   const wordReader = fixtureWordReader(() => graph);
-  const service = new DocumentService(config, { workspace, worker, wordReader });
+  const service = new DocumentService(config, { workspace, officeWorker: worker, wordReader });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   const args = { source, format: 'docx' };
   const bound = await service.resources.bind({ ...args, intent: 'text' });
@@ -166,7 +166,7 @@ test('Word evidence line generation matches the full projector with escaped scal
 async function nativeEvidenceFixture(t) {
   const workspace = await mkdtemp(join(tmpdir(), 'word-eager-evidence-'));
   const worker = { async request(op) { assert.fail(`Unexpected worker operation ${op}`); }, async dispose() {} };
-  const service = new DocumentService({}, { workspace, worker });
+  const service = new DocumentService({}, { workspace, officeWorker: worker });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   const document = docx('<w:p><w:r><w:t>Native evidence first 🧭</w:t></w:r></w:p>');
   const input = { ...source, stat: async () => ({ kind: 'file', version: '1', size: document.length }),

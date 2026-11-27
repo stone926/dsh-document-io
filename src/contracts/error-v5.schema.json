@@ -141,24 +141,6 @@
     },
     "diagnostic": {
       "type": "string"
-    },
-    "setup": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "bundle": {
-          "type": "string",
-          "const": "dsh-document-io"
-        },
-        "action": {
-          "type": "string",
-          "const": "open-bundle"
-        }
-      },
-      "required": [
-        "bundle",
-        "action"
-      ]
     }
   },
   "required": [

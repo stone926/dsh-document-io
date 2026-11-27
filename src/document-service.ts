@@ -24,13 +24,11 @@ function record(value: unknown): value is Record<string, unknown> { return !!val
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, rm, writeFile, copyFile, readFile, link, lstat } from 'node:fs/promises';
 import { join, resolve, relative, sep } from 'node:path';
-import { defaultPaths, workspacePaths, prepareWorkspaceCache } from './paths.js';
+import { workspacePaths, prepareWorkspaceCache } from './paths.js';
 import { ArtifactCache, SingleFlight, hashArtifact, readArtifact, readArtifactsWithin } from './cache.js';
 import { PdfWorker } from './pdf-worker-client.js';
 import { pdfProjectionPolicy } from './pdf-native-policy.js';
 import { OfficeWorker } from './office-worker-client.js';
-import { WorkerSupervisor } from './worker-supervisor.js';
-import { ProfileWordWorker } from './profile-worker.js';
 import { DocumentError, aborted, abortError } from './errors.js';
 import { validateResult } from './validate-result.js';
 import { loadPictureArtifacts } from './picture-resources.js';
@@ -78,7 +76,7 @@ const PDF_HEADER = Buffer.from('%PDF-');
 
 export class DocumentService {
   config: DocumentConfig; cacheRoot: string; workspace: string; root: string; ready: Promise<unknown>;
-  cache: ArtifactCache<ParseMetadata>; worker: WorkerClient; officeWorker: WorkerClient; workbookWorker: WorkerClient; rendererWorker: WorkerClient; resources: DocumentResources;
+  cache: ArtifactCache<ParseMetadata>; officeWorker: WorkerClient; workbookWorker: WorkerClient; rendererWorker: WorkerClient; resources: DocumentResources;
   wordReader: WordReaderClient;
   readonly officeHost: OfficeHost;
   officeFiles: HostOfficeFiles; normalizer: OfficeNormalizer; rangeRenderer: OfficeRangeRenderer; officePdf: OfficePdfAdapter;
@@ -94,7 +92,7 @@ export class DocumentService {
     return this.nativeWorker ??= new PdfWorker(this.config, this.root);
   }
   constructor(config: Partial<DocumentConfig> = {}, dependencies: ServiceDependencies = {} as ServiceDependencies) {
-    this.config = { ...DEFAULTS, ...defaultPaths(), ...Object.fromEntries(Object.entries(config).filter(([, value]) => value !== undefined)) };
+    this.config = { ...DEFAULTS, ...Object.fromEntries(Object.entries(config).filter(([, value]) => value !== undefined)) };
     this.ebookJobs = new NodeDocumentJobs(this.config.maxQueuedJobs);
     this.formatJobs = new NodeDocumentJobs(this.config.maxQueuedJobs);
     for (const key of (Object.keys(DEFAULTS) as (keyof DocumentConfig)[]).filter(key => typeof DEFAULTS[key] === 'number')) {
@@ -109,10 +107,6 @@ export class DocumentService {
     this.cache = new ArtifactCache<ParseMetadata>(join(this.root, 'cache'), this.config.cacheMaxBytes);
     this.workbookWorker = dependencies.workbookWorker ?? new XlsxReader(this.config);
     this.officeWorker = dependencies.officeWorker ?? new OfficeWorker(this.config, this.root);
-    const workerConfig = { ...this.config, root: this.root };
-    this.worker = dependencies.setup
-      ? new ProfileWordWorker(dependencies.setup, pythonPath => new WorkerSupervisor({ ...workerConfig, pythonPath }), this.config.maxQueuedJobs)
-      : dependencies.worker ?? new WorkerSupervisor(workerConfig);
     this.wordReader = dependencies.wordReader ?? new WordReader(this.config);
     this.nativeWorker = dependencies.pdfTextWorker;
     this.rendererWorker = dependencies.rendererWorker ?? new PdfWorker(this.config, this.root);
@@ -774,7 +768,7 @@ export class DocumentService {
       await this.nativeHealthFlights.close();
       await this.officePdf.dispose?.();
       await this.wordReader.dispose();
-      for (const worker of new Set([this.worker, this.officeWorker, this.workbookWorker, this.rendererWorker, this.nativeWorker].filter((value): value is WorkerClient => !!value))) await worker.dispose();
+      for (const worker of new Set([this.officeWorker, this.workbookWorker, this.rendererWorker, this.nativeWorker].filter((value): value is WorkerClient => !!value))) await worker.dispose();
       await Promise.allSettled([...this.operations]);
       await this.ready;
       await rm(this.root, { recursive: true, force: true });

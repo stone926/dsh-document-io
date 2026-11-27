@@ -26,6 +26,23 @@ const SOURCE_FAILURES = new Set([
 
 export const MEMORY_EXHAUSTED = 'memory-exhausted';
 
+const allocationCodes = new Set(['ENOMEM', 'Z_MEM_ERROR', 'ERR_MEMORY_ALLOCATION_FAILED', 'ERR_WORKER_OUT_OF_MEMORY']);
+
+export function memoryFailure(error: unknown): DocumentError | undefined {
+  const seen = new Set<Error>();
+  for (let cause = error; cause instanceof Error && !seen.has(cause); cause = cause.cause) {
+    seen.add(cause);
+    if (cause instanceof DocumentError && cause.reason === MEMORY_EXHAUSTED) return cause;
+    const system = cause as NodeJS.ErrnoException;
+    if (allocationCodes.has(system.code ?? '') || system.errno === -12 ||
+      cause instanceof RangeError && /^Array buffer allocation failed$/i.test(cause.message) ||
+      /^(?:std::bad_alloc|out of memory)$/i.test(cause.message)) {
+      return new DocumentError('DOCUMENT_TOO_LARGE', 'The document worker ran out of memory.', { stage: 'worker', reason: MEMORY_EXHAUSTED, retryable: true });
+    }
+  }
+  return undefined;
+}
+
 export function isSourceFailure(code: unknown, reason?: unknown): boolean {
   return typeof code === 'string' && SOURCE_FAILURES.has(code) && reason !== MEMORY_EXHAUSTED;
 }

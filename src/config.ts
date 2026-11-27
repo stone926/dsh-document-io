@@ -7,7 +7,6 @@ const GIBIBYTE = 1024 * MEBIBYTE;
 
 export const DEFAULT_CONFIG = Object.freeze({
   resourceNamespace: 'dsh-local-v4',
-  runtime: Object.freeze({ offline: false }),
   enableWorksheetRangeImages: true,
   documentReadBytes: 16384,
   maxInputBytes: 100 * MEBIBYTE,
@@ -45,15 +44,6 @@ export const DEFAULT_CONFIG = Object.freeze({
   readMaxBytes: 51200,
 } as const);
 
-const runtimeSchema = Schema.object({
-  pythonSource: Schema.string()
-    .description('Explicit base interpreter on the Host; dependencies are installed into a separate private venv.'),
-  uvPath: Schema.string(),
-  proxyUrl: Schema.string().role('secret'),
-  caFile: Schema.string(),
-  offline: Schema.boolean().default(DEFAULT_CONFIG.runtime.offline),
-});
-
 const gridSchema = Schema.object({
   maxCellCharacters: Schema.number().step(1).min(64).max(Number.MAX_SAFE_INTEGER)
     .default(DEFAULT_CONFIG.grid.maxCellCharacters),
@@ -73,9 +63,6 @@ const MAX_XML_BYTES_DESCRIPTION =
 
 export const Config = Schema.object({
   resourceNamespace: Schema.string().default(DEFAULT_CONFIG.resourceNamespace),
-  pythonPath: Schema.string()
-    .description('Legacy worker path; remove this setting and select a base interpreter in Document environment.'),
-  runtime: runtimeSchema,
   enableWorksheetRangeImages: Schema.boolean().default(DEFAULT_CONFIG.enableWorksheetRangeImages)
     .description('Allow exact worksheet range images through the DSH Host Office service on supported runtimes.'),
   documentReadBytes: Schema.number().default(DEFAULT_CONFIG.documentReadBytes),

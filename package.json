@@ -9,24 +9,16 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./package.json": "./package.json",
-    "./client": "./dist/client.js"
+    "./package.json": "./package.json"
   },
   "files": [
     "dist/**/*.js",
     "dist/**/*.d.ts",
     "dist/**/*.json",
-    "worker/dsh_document_worker/*.py",
-    "worker/dsh_document_worker/*.json",
-    "worker/pyproject.toml",
-    "worker/uv.lock",
-    "scripts/setup.py",
     "cordis.patch.yml",
     "README.md",
     "THIRD_PARTY_NOTICES.md",
-    "LICENSE",
-    "worker/setup-policy.json",
-    "worker/verify-environment.py"
+    "LICENSE"
   ],
   "scripts": {
     "test": "npm run build:dev && node scripts/test-runner.mjs --test test/*.test.js",
@@ -36,7 +28,6 @@
     "typecheck": "tsc --noEmit && tsc -p test/types/tsconfig.json",
     "dev": "node scripts/build.mjs --dev --watch",
     "test:unit": "npm run build:dev && node scripts/test-runner.mjs --test test/*.test.js",
-    "test:python": "npm run build:dev && node scripts/test-python.mjs",
     "test:package": "node scripts/test-package.mjs",
     "test:install": "node scripts/test-release-install.mjs",
     "release": "node scripts/release.mjs",
@@ -50,13 +41,6 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
-    },
-    "client": {
-      "platform": "web",
-      "inject": [
-        "@deepseek-ai/dsh-client-connection",
-        "@deepseek-ai/dsh-client-ui-plugin-manager"
-      ]
     }
   },
   "peerDependencies": {
@@ -72,7 +56,6 @@
     "@deepseek-ai/dsh-system-prompt": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tool-fs": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.5",
     "@deepseek-ai/dsh-util-values": "0.2.2-rc.5",
     "@deepseek-ai/schemastery": "~3.19.0"
   },
@@ -85,14 +68,10 @@
     },
     "@deepseek-ai/dsh-sandbox-policy": {
       "optional": true
-    },
-    "@deepseek-ai/dsh-typert-protocol": {
-      "optional": true
     }
   },
   "devDependencies": {
     "@babel/parser": "7.29.15",
-    "@deepseek-ai/dsh-api-gateway": "0.2.2-rc.5",
     "@deepseek-ai/dsh-api-workspace-files": "0.2.2-rc.5",
     "@deepseek-ai/dsh-attachment-local": "0.2.2-rc.5",
     "@deepseek-ai/dsh-fs-local": "0.2.2-rc.5",
@@ -105,7 +84,6 @@
     "@deepseek-ai/dsh-tool-executor-native": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tool-str-replace-editor": "0.2.2-rc.5",
     "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-typert-registry": "0.2.2-rc.5",
     "@earendil-works/pi-ai": "1.6.0",
     "@types/node": "22.20.5",
     "esbuild": "0.28.2",

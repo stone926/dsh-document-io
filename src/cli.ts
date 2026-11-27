@@ -1,20 +1,18 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
-import { SetupManager } from './setup-manager.js';
 import { runDoctor } from './doctor.js';
-import { runCli } from './cli-command.js';
 import { packagePath } from './package-root.js';
 
-void runCli(process.argv.slice(2), {
-  createManager: options => new SetupManager(options),
-  runDoctor,
-  version: async () => {
-    const manifest = JSON.parse(await readFile(packagePath('package.json'), 'utf8')) as { version: string };
-    return manifest.version;
-  },
-  output: text => process.stdout.write(`${text}\n`),
-  error: text => process.stderr.write(`${text}\n`),
-}).then(code => { process.exitCode = code; }).catch(() => {
-  process.stderr.write('SETUP_COMMAND_FAILED: unable to close the setup service.\n');
-  process.exitCode = 1;
-});
+const help = 'Usage: docio doctor\n\nChecks native document readers and PDF rendering. Check Office conversion in the target DSH Host\'s Office service.\n  --help, -h    Show help\n  --version     Show package version';
+const args = process.argv.slice(2);
+if (args[0] === 'doctor' && args.length === 1) {
+  await runDoctor();
+} else if (!args.length || (args.length === 1 || args.length === 2 && args[0] === 'doctor') && ['-h', '--help'].includes(args.at(-1)!)) {
+  console.log(help);
+} else if (args.length === 1 && args[0] === '--version') {
+  const manifest = JSON.parse(await readFile(packagePath('package.json'), 'utf8')) as { version: string };
+  console.log(manifest.version);
+} else {
+  console.error(help);
+  process.exitCode = 2;
+}

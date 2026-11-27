@@ -14,7 +14,7 @@ const legacyArtifact=`${'a'.repeat(64)}.json`;
 const emptyGraph=source=>({schemaVersion:'word-graph-v1',source,objects:[],stories:[],representations:[],issues:[]});
 
 function mount(directory,format,word){
- const stored=new Map(),state={mount:`r_${'0'.repeat(24)}`,format,word};
+ const stored=new Map(),state={mount:`r_${'0'.repeat(24)}`,format,word,recipe:{}};
  const registry={
   async putBytes(_state,bytes,extension='bin'){const name=`${hash(bytes)}.${extension}`;stored.set(name,Buffer.from(bytes));return name;},
   async putFile(_state,from,filename,sha256,extension){
@@ -36,9 +36,9 @@ async function workspace(t,prefix,name,input){
 async function binaryFixture(t,error){
  const input=Buffer.from('test-owned original bytes'),{directory,file,output,source,snapshot}=await workspace(t,'doc-binary-fallback-','source.doc',input);
  const calls=[];
- const service={snapshot,normalize:async()=>{throw error;},kit:{},config:{maxArtifactBytes:1024*1024,parseTimeoutMs:5000},
+ const service={snapshot,normalize:async()=>{throw error;},officeFiles:{health:async()=>({generation:"fixture"})},config:{maxArtifactBytes:1024*1024,parseTimeoutMs:5000},
   wordReader:fixtureWordReader(()=>assert.fail('The Word reader does not build a binary reading')),
-  worker:{request:async(op,args)=>{
+  officeWorker:{request:async(op,args)=>{
    calls.push({op,args});assert.equal(op,'word_binary');assert.equal(args.source,file);
    const data=binaryGraphBytes({...emptyGraph({format:'doc',origin:'original-binary',sha256:hash(input),originalSha256:hash(input)}),coverage:{sourceCoverage:'partial'}});
    await writeFile(join(output,'word-graph.json'),data);
@@ -77,7 +77,7 @@ async function preparedFixture(t,mode='prepared'){
  const original=Buffer.concat([Buffer.from('d0cf11e0a1b11ae1','hex'),Buffer.alloc(504)]),prepared=Buffer.concat([original,Buffer.from('synthetic annotation')]);
  const {directory,file,source,snapshot}=await workspace(t,'doc-field-bridge-','source.doc',original);
  const calls=[],inputs=[],builds=[];
- const service={snapshot,kit:{},config:{maxArtifactBytes:1024*1024,maxInputBytes:1024*1024,parseTimeoutMs:5000},
+ const service={snapshot,officeFiles:{health:async()=>({generation:"fixture"})},config:{maxArtifactBytes:1024*1024,maxInputBytes:1024*1024,parseTimeoutMs:5000},
   normalize:async input=>{
    inputs.push({file:input.file,hash:input.hash});
    assert.equal(hash(await readFile(input.file)),input.hash);
@@ -89,7 +89,7 @@ async function preparedFixture(t,mode='prepared'){
    builds.push(request);
    return emptyGraph({format:'docx',origin:'normalized',sha256:mode==='foreign-graph'?'e'.repeat(64):hash(input),originalSha256:hash(original)});
   }),
-  worker:{request:async(op,args)=>{
+  officeWorker:{request:async(op,args)=>{
    calls.push({op,args});assert.equal(op,'word_prepare_doc');
    if(mode==='preparation-oom')throw new DocumentError('DOCUMENT_TOO_LARGE','Preparation ran out of memory',{reason:'memory-exhausted',retryable:true});
    if(mode==='preparation-budget')throw new DocumentError('DOCUMENT_TOO_LARGE','Preparation budget');
@@ -163,8 +163,8 @@ test('预处理的内存耗尽不按字段预算降级，也不启动 Office 或
 async function packageFixture(t,graphOf){
  const input=Buffer.from('package bytes'),{directory,file,output,source,snapshot}=await workspace(t,'docx-scan-','source.docx',input);
  const builds=[];
- const service={snapshot,normalize:async()=>assert.fail('A package is not normalized'),kit:{},config:{maxArtifactBytes:1024*1024,parseTimeoutMs:5000},
-  worker:{request:async op=>assert.fail(`A package scan requested ${op}`)},
+ const service={snapshot,normalize:async()=>assert.fail('A package is not normalized'),officeFiles:{health:async()=>({generation:"fixture"})},config:{maxArtifactBytes:1024*1024,parseTimeoutMs:5000},
+  officeWorker:{request:async op=>assert.fail(`A package scan requested ${op}`)},
   wordReader:fixtureWordReader((bytes,request)=>{builds.push(request);return graphOf(bytes);})};
  return{service,source,builds,file,output,input,mount:mount(directory,'docx')};
 }

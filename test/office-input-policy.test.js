@@ -12,7 +12,7 @@ async function legacyMount(t, format) {
   const source={path:`sample.${format}`,identity:`sample.${format}`,version:'v1',scope:'unit',world:'unit',
     stat:async()=>({kind:'file',version:'v1',size:bytes.length}),open:async function*(){yield bytes;}};
   const worker={request:async op=>{assert.equal(op,'health');return{parseFingerprint:'unit'};},dispose:async()=>{}};
-  const service=new DocumentService({}, {workspace,worker});
+  const service=new DocumentService({}, {workspace, officeWorker: worker});
   t.after(async()=>{await service.close();await rm(workspace,{recursive:true,force:true});});
   const args={source,format}, initial=await service.resources.bind(args), registry=service.resources.registry;
   const recipe={...initial.state.recipe};delete recipe.officeInputPolicy;

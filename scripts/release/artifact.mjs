@@ -99,7 +99,7 @@ export function verifyProductionArchive(directory, tarball, provenance) {
     if (!stored || stored.sha256 !== record.sha256 || stored.size !== record.size) throw new Error(`Missing archived build evidence: ${record.path}`);
   }
   const locks = {};
-  for (const lock of ['package-lock.json', 'worker/uv.lock']) {
+  for (const lock of ['package-lock.json']) {
     const stored = evidence.get(`${archiveRoot}/locks/${lock}`);
     if (!stored || stored.sha256 !== manifest.locks?.[lock]) throw new Error(`Missing archived build lock: ${lock}`);
     locks[lock] = stored.data;

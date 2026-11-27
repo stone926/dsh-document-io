@@ -1,5 +1,4 @@
 import { resolve, join, isAbsolute } from 'node:path';
-import { homedir } from 'node:os';
 import { mkdir, lstat, realpath } from 'node:fs/promises';
 import { DocumentError } from './errors.js';
 
@@ -26,18 +25,4 @@ export async function prepareWorkspaceCache(workspace: string, namespace: string
   if (canonical(await realpath(directory)) !== canonical(expected)) throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Workspace document cache escaped its workspace.');
   await mkdir(namespace, { mode: 0o700 });
   await mkdir(join(namespace, 'jobs'), { mode: 0o700 });
-}
-
-export function resolveUserPath(value: string) {
-  if (value === '~') return homedir();
-  if (/^~[/\\]/.test(value)) return resolve(homedir(), value.slice(2));
-  return resolve(value);
-}
-
-export function defaultPaths() {
-  const home = resolveUserPath(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'));
-  const data = join(home, 'document-io');
-  return {
-    pythonPath: join(data, 'venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
-  };
 }

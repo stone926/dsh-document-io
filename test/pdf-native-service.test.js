@@ -28,7 +28,7 @@ function backend(texts = ['one\n', '\n', 'three\n']) {
 async function setup(t, config = {}, native = backend(), extra = {}) {
   const workspace = await mkdtemp(join(tmpdir(), 'pdf-native-service-'));
   const structural = { calls: [], async request(op) { this.calls.push(op); throw new Error('Unexpected structural worker request'); }, async dispose() {}, cleanupFailure: null };
-  const service = new DocumentService(config, { workspace, worker: structural, pdfTextWorker: native, ...extra });
+  const service = new DocumentService(config, { workspace, officeWorker: structural, pdfTextWorker: native, ...extra });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   return { service, native, structural };
 }
@@ -156,7 +156,7 @@ test('after one page was read, the leaves named under the resource root are extr
   assert.deepEqual(operations(), ['pdf_text_page', 'pdf_text_page', 'pdf_text_document']);
 });
 
-test('a Python environment generation change leaves native PDF text reads on the shared Node service', async t => {
+test('concurrent page and whole-document PDF reads retain the same workspace service', async t => {
   const workspace = await mkdtemp(join(tmpdir(), 'pdf-native-generations-'));
   const native = backend();
   let release, held = false;
@@ -167,13 +167,7 @@ test('a Python environment generation change leaves native PDF text reads on the
     return request(op, data, options);
   };
   const structural = { async request() { throw new Error('Unexpected structural worker request'); }, async dispose() {}, cleanupFailure: null };
-  let generation = 'generation-one';
-  let bindingChecks = 0;
-  const setup = { resolveBinding: async () => {
-    bindingChecks++;
-    return { generation, pythonExecutable: 'unused-python', capabilities: { word: { ready: true } } };
-  } };
-  const services = new WorkspaceServices({}, { worker: structural, pdfTextWorker: native }, setup);
+  const services = new WorkspaceServices({}, { officeWorker: structural, pdfTextWorker: native });
   t.after(async () => { await services.close(); await rm(workspace, { recursive: true, force: true }); });
   const read = extra => services.readResource({ workspace, source: source(), format: 'pdf', ...extra });
 
@@ -181,8 +175,6 @@ test('a Python environment generation change leaves native PDF text reads on the
   for (let round = 0; round < 1000 && !held; round++) await pause(10);
   assert.ok(held);
   const service = services.forWorkspace(workspace);
-  assert.equal(bindingChecks, 0);
-  generation = 'generation-two';
   const nextPage = read({ page: 3 });
   release();
   assert.equal((await inFlight).lines[0].text, '[page 1]');
@@ -191,7 +183,6 @@ test('a Python environment generation change leaves native PDF text reads on the
   assert.equal(services.forWorkspace(workspace), service);
   assert.equal(native.disposed, 0);
   assert.deepEqual((await read({ page: 1 })).lines.map(line => line.text), ['[page 1]', 'one']);
-  assert.equal(bindingChecks, 0);
 });
 
 test('direct text/Markdown/HTML/JSON export shares the native representation without a structural serialization worker', async t => {
@@ -284,7 +275,7 @@ test('source drift and a later-page worker failure never publish a complete cach
 
 test('dispose closes the actual injected worker exactly once even when it fills all three roles', async t => {
   const native = backend();
-  const { service } = await setup(t, {}, native, { worker: native, rendererWorker: native });
+  const { service } = await setup(t, {}, native, { officeWorker: native, rendererWorker: native });
   await service.close();
   assert.equal(native.disposed, 1);
 });

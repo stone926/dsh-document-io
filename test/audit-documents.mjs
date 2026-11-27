@@ -1,7 +1,7 @@
 import { cp, mkdir, mkdtemp, readdir, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { dirname, extname, join, relative, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -11,27 +11,17 @@ import { assertAuditedRuntime, ContinuationTracker, readSummary, bundleSummary, 
 const pluginSource = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const types = ['pdf', 'docx', 'pptx', 'xlsx', 'doc', 'xls', 'ppt'];
 const { values } = parseArgs({ options: { input: { type: 'string' }, workspace: { type: 'string' }, output: { type: 'string' },
-  only: { type: 'string' }, selection: { type: 'string' }, python: { type: 'string' }, 'image-pages': { type: 'string' },
-  mode: { type: 'string', default: 'development' }, tarball: { type: 'string' }, home: { type: 'string' }, profile: { type: 'string' },
+  only: { type: 'string' }, selection: { type: 'string' }, 'image-pages': { type: 'string' },
+  mode: { type: 'string', default: 'development' }, tarball: { type: 'string' },
   resume: { type: 'boolean', default: false }, smoke: { type: 'boolean', default: false } } });
 if (!values.input) throw new Error('--input is required.');
 if (values.only && values.selection) throw new Error('--only and --selection are mutually exclusive.');
 if (!['development', 'installed'].includes(values.mode)) throw new Error('--mode must be development or installed.');
 if (values.mode === 'installed' && !values.tarball) throw new Error('--mode installed requires --tarball; release evidence must bind the consumed artifact.');
 if (values.mode === 'development' && values.tarball) throw new Error('--tarball requires --mode installed.');
-if (values.mode === 'installed' && (!values.home?.trim() || !values.profile?.trim())) throw new Error('--mode installed requires explicit --home and --profile for the prepared Host profile binding.');
-if (values.mode === 'installed' && values.python !== undefined) throw new Error('--python is development-only; installed audits use the prepared Host profile binding.');
-if (values.mode === 'development' && (values.home !== undefined || values.profile !== undefined)) throw new Error('--home and --profile require --mode installed.');
-if (values.profile && (values.profile.length > 128 || /[\\/\u0000-\u001f\u007f]/.test(values.profile) || ['.', '..'].includes(values.profile))) throw new Error('--profile must be one valid Host profile directory name.');
 const workspace = resolve(values.workspace ?? process.cwd());
 const input = resolve(values.input);
 const cacheRoot = join(workspace, '.agents', 'docio', 'cache');
-const requestedHome = values.home ?? (process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'));
-const expandedHome = requestedHome === '~' ? homedir() : /^~[/\\]/.test(requestedHome) ? resolve(homedir(), requestedHome.slice(2)) : resolve(requestedHome);
-const hostSelection = values.mode === 'installed' ? { home: expandedHome, profile: values.profile } : null;
-const dataHome = join(expandedHome, 'document-io');
-const defaultPython = join(dataHome, 'venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
-const python = values.python ?? process.env.DSH_DOCUMENT_PYTHON ?? defaultPython;
 const output = resolve(process.env.DSH_DOCUMENT_AUDIT_OUTPUT ?? values.output ?? join(workspace, '.agents', 'docio', 'export', `corpus-audit-${randomUUID()}`));
 const digest = data => createHash('sha256').update(data).digest('hex');
 const tarball = values.tarball ? resolve(values.tarball) : null;
@@ -45,7 +35,7 @@ async function enumerate(root) {
   const entries = [];
   for (const entry of await readdir(root, { withFileTypes: true })) {
     const path = join(root, entry.name);
-    if (entry.isDirectory() && !entry.isSymbolicLink() && !['.agents', '.git', 'node_modules', '.venv'].includes(entry.name)) entries.push(...await enumerate(path));
+    if (entry.isDirectory() && !entry.isSymbolicLink() && !['.agents', '.git', 'node_modules'].includes(entry.name)) entries.push(...await enumerate(path));
     else if (entry.isFile() && types.includes(extname(entry.name).slice(1).toLowerCase())) entries.push(path);
   }
   return entries.sort();
@@ -54,14 +44,12 @@ async function codeFingerprint() {
   const hash = createHash('sha256');
   async function visit(directory) {
     for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-      if (entry.name.startsWith('__') && entry.isDirectory()) continue;
       const path = join(directory, entry.name);
       if (entry.isDirectory()) await visit(path);
-      else if (/\.(ts|js|py)$/.test(entry.name)) { hash.update(relative(pluginSource, path)); hash.update(await readFile(path)); }
+      else if (/\.(ts|js|json)$/.test(entry.name)) { hash.update(relative(pluginSource, path)); hash.update(await readFile(path)); }
     }
   }
   await visit(join(pluginSource, 'src'));
-  await visit(join(pluginSource, 'worker', 'dsh_document_worker'));
   return hash.digest('hex');
 }
 async function bootstrap() {
@@ -78,11 +66,10 @@ async function bootstrap() {
   const fixture = await mkdtemp(join(cacheRoot, 'audit-runtime-'));
   try {
     const copied = join(fixture, 'plugin');
-    await copyDevelopmentAudit(pluginSource, copied, 'audit-documents.mjs');
+    await copyDevelopmentAudit(pluginSource, copied, ['audit-documents.mjs']);
     await linkIsolatedPeers({ runtimeModules: modules, pluginSource, target: copied });
     console.log(JSON.stringify({ event: 'audit-start', input, output, smoke: values.smoke, officeInputPolicy: 'source-content-1' }));
     const childArgs = ['--mode', 'development', '--input', input, '--workspace', workspace, '--output', output,
-      '--python', /[/\\]/.test(python) ? resolve(python) : python,
       ...(values.only ? ['--only', values.only] : []), ...(values.selection ? ['--selection', resolve(values.selection)] : []),
       ...(values['image-pages'] ? ['--image-pages', values['image-pages']] : []),
       ...['resume', 'smoke'].filter(key => values[key]).map(key => `--${key}`)];
@@ -120,13 +107,12 @@ async function bootstrapInstalled() {
     await mkdir(join(fixture, 'test'));
     for (const name of ['audit-documents.mjs', 'audit-contracts.js']) await cp(join(pluginSource, 'test', name), join(fixture, 'test', name));
     const childArgs = ['--mode', 'installed', '--tarball', candidate, '--input', input, '--workspace', workspace, '--output', output,
-      '--home', hostSelection.home, '--profile', hostSelection.profile,
       ...(values.only ? ['--only', values.only] : []), ...(values.selection ? ['--selection', resolve(values.selection)] : []),
       ...(values['image-pages'] ? ['--image-pages', values['image-pages']] : []),
       ...['resume', 'smoke'].filter(key => values[key]).map(key => `--${key}`)];
-    console.log(JSON.stringify({ event: 'audit-start', mode: 'installed', tarballSha256: sha256, hostSelection, input, output, smoke: values.smoke }));
+    console.log(JSON.stringify({ event: 'audit-start', mode: 'installed', tarballSha256: sha256, input, output, smoke: values.smoke }));
     const result = spawnSync(process.execPath, [join(fixture, 'test', 'audit-documents.mjs'), ...childArgs], {
-      cwd: workspace, stdio: 'inherit', windowsHide: true, env: { ...process.env, DSH_HOME: hostSelection.home, DSH_DOCUMENT_AUDIT_CHILD: '1', DSH_DOCUMENT_AUDIT_OUTPUT: output, DSH_DOCUMENT_AUDIT_TARBALL_SHA256: sha256, DSH_DOCUMENT_AUDIT_ORIGINAL_TARBALL: tarball },
+      cwd: workspace, stdio: 'inherit', windowsHide: true, env: { ...process.env, DSH_DOCUMENT_AUDIT_CHILD: '1', DSH_DOCUMENT_AUDIT_OUTPUT: output, DSH_DOCUMENT_AUDIT_TARBALL_SHA256: sha256, DSH_DOCUMENT_AUDIT_ORIGINAL_TARBALL: tarball },
     });
     if (result.error) throw result.error;
     if (digest(await readFile(tarball)) !== sha256 || digest(await readFile(candidate)) !== sha256) throw new Error('Audit tarball changed while being consumed.');
@@ -162,14 +148,13 @@ async function run() {
   const reportFile = join(output, 'audit.json');
   const fingerprint = values.mode === 'installed' ? digest(await readFile(tarball)) : await codeFingerprint();
   if (values.mode === 'installed' && fingerprint !== process.env.DSH_DOCUMENT_AUDIT_TARBALL_SHA256) throw new Error('Installed audit candidate SHA-256 does not match the frozen artifact.');
-  const report = values.resume ? JSON.parse(await readFile(reportFile, 'utf8')) : { schema: 'docio-corpus-audit-3', mode: values.mode, ...(hostSelection ? { hostSelection } : {}), input, workspace, output, documents: [], runs: [] };
-  if (report.schema !== 'docio-corpus-audit-3') throw new Error('Resume requires a v5 corpus audit; use a new output directory for older reports.');
+  const report = values.resume ? JSON.parse(await readFile(reportFile, 'utf8')) : { schema: 'docio-corpus-audit-4', mode: values.mode, input, workspace, output, documents: [], runs: [] };
+  if (report.schema !== 'docio-corpus-audit-4') throw new Error('Resume requires a v4 corpus audit; use a new output directory for older reports.');
   if (report.input !== input || report.workspace !== workspace) throw new Error('Resume must use the original input/workspace');
   if ((report.mode ?? 'development') !== values.mode) throw new Error('Resume cannot mix development-module evidence with installed-package evidence.');
-  if (hostSelection && (report.hostSelection?.home !== hostSelection.home || report.hostSelection?.profile !== hostSelection.profile)) throw new Error('Resume must use the original explicitly selected Host home/profile; older installed reports require a new output directory.');
   const runRecord = { codeFingerprint: fingerprint, mode: values.mode, releaseEvidence: false,
-    ...(values.mode === 'installed' ? { tarballSha256: fingerprint, hostSelection } : {}), startedAt: new Date().toISOString(), smoke: values.smoke,
-    boundaries: values.mode === 'installed' ? ['Public read/export tools with a simulated Host boot context and an existing profile binding; environment initialization and the GUI journey are outside this audit.', 'Public read/export tools only; private worker inspect preflight is unavailable through the package API.'] : ['Development modules are used; this run is not release evidence.'],
+    ...(values.mode === 'installed' ? { tarballSha256: fingerprint } : {}), startedAt: new Date().toISOString(), smoke: values.smoke,
+    boundaries: values.mode === 'installed' ? ['Public read/export tools with a simulated Host boot context.'] : ['Development modules and private worker inspection.'],
     officeInputPolicy: 'source-content-1', imagePages: values['image-pages'] ?? (values.smoke ? '1' : 'all'), completed: false };
   report.runs.push(runRecord);
   const save = async () => { await writeFile(reportFile + '.partial', JSON.stringify(report, null, 2)); await rename(reportFile + '.partial', reportFile); };
@@ -177,18 +162,13 @@ async function run() {
   await mkdir(attachmentsParent, { recursive: true });
   const attachmentRoot = await mkdtemp(join(attachmentsParent, 'corpus-'));
   const ctx = new Context();
-  const config = Config({ ...(values.mode === 'development' ? { pythonPath: python } : {}), enableWorksheetRangeImages: true });
+  const config = Config({ enableWorksheetRangeImages: true });
   const services = values.mode === 'development' ? new WorkspaceServices(config, { getOfficeProvider: () => ctx.officeKit }) : null;
   const service = services?.forWorkspace(workspace);
   const limits = service?.config ?? config;
   const attachmentChecks = [];
   let serial = 0;
   try {
-    if (hostSelection) {
-      ctx.provide('dshHomePath', () => hostSelection.home);
-      const packages = new Service(ctx, 'pluginPackages');
-      packages.resolution = { profilesDir: join(hostSelection.home, 'profiles'), profileDir: join(hostSelection.home, 'profiles', hostSelection.profile) };
-    }
     new SystemPrompt(ctx, {}); new ToolRuntime(ctx); applyNativeExecutor(ctx);
     new LocalFileSystem(ctx, LocalFileSystem.Config({ cwd: workspace }));
     const attachments = new LocalAttachmentStore(ctx, LocalAttachmentStore.Config({ dshHome: attachmentRoot }));

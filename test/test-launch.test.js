@@ -84,7 +84,7 @@ test('bad native scratch or denied engine writes give an actionable diagnostic w
   const invalidRoot = await run(fixtureSource, marker);
   assert.equal(invalidRoot.status, 1, invalidRoot.output);
   assert.match(invalidRoot.output, /DSH_DOCUMENT_TEST_TEMP_ROOT/);
-  assert.match(invalidRoot.output, /writable by Node, Python and the Office engine/);
+  assert.match(invalidRoot.output, /writable by Node and the Office engine/);
   assert.doesNotMatch(invalidRoot.output, /engine cannot create its file/);
   const deniedEngine = await run(fixtureSource, scratch);
   assert.equal(deniedEngine.status, 1, deniedEngine.output);

@@ -274,12 +274,12 @@ export class WordResources {
       if(state.word?.legacyArtifact)return state;
       const snapshot=await this.service.snapshot(bound.source,'doc',signal);
       try {
-        const result=await this.service.worker.request('word_legacy',{source:snapshot.file,format:'doc',outputDir:snapshot.outputDir,config:this.service.config},{signal,timeoutMs:this.service.config.metadataTimeoutMs});
+        const result=await this.service.officeWorker.request('word_legacy',{source:snapshot.file,format:'doc',outputDir:snapshot.outputDir,config:this.service.config},{signal,timeoutMs:this.service.config.metadataTimeoutMs});
         if(result.sourceSha256!==snapshot.hash)fail('WORKER_PROTOCOL','Original DOC inventory identity mismatch.');
         const bytes=await readArtifact(snapshot.outputDir!,result.artifacts?.inventory,this.service.config.maxArtifactBytes);
         const artifact=await this.registry.putBytes(state,bytes,'json');await this.current(bound,'legacy-inventory-publish',signal);
         return this.registry.locked(state.mount,current=>{current.word??={generation:hash(current.key),projections:{}};current.word.legacyArtifact??=artifact;return current;},signal);
-      } finally {if(!this.service.worker.cleanupFailure)await rm(snapshot.directory,{recursive:true,force:true});}
+      } finally {if(!this.service.officeWorker.cleanupFailure)await rm(snapshot.directory,{recursive:true,force:true});}
     },bound.args.signal);
   }
   async resource(bound: BoundResource, route: string): Promise<WordLeaf> {

@@ -10,7 +10,7 @@ import { DocumentService } from '../dist/document-service.js';
 async function setup(t) {
   const workspace = await mkdtemp(join(tmpdir(), 'docio-input-snapshot-'));
   const worker = { request: async () => { throw new Error('This test starts no worker.'); }, dispose: async () => {} };
-  const service = new DocumentService({}, { workspace, worker });
+  const service = new DocumentService({}, { workspace, officeWorker: worker });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   const bytes = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(300000, 0x61)]);
   const state = { opened: 0, version: 'v1' };

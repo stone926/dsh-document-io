@@ -57,7 +57,7 @@ test('public preview accepts an older stored-original recipe and rechecks its or
   await registry.publishEbookImage(state, recipe, state.recipe.backend, image, async () => {});
   const source = { path: state.source.sourcePath, identity: state.source.sourceIdentity, world: state.source.world, scope: state.source.scope,
     stat: async () => ({ kind: 'file', version: hash(sourceBytes), size: sourceBytes.length }), open: async function* () { yield sourceBytes; } };
-  const service = new DocumentService({}, { workspace, worker: { request: async () => { throw Error('Unexpected Python'); }, dispose: async () => {} } });
+  const service = new DocumentService({}, { workspace, officeWorker: { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} } });
   t.after(() => service.close());
   const args = { source, format: 'epub', workspace, resourceUri: registry.uri(state.mount, route) };
   service.resources.backendIdentity = async () => { throw Error('Saved PNG unexpectedly required the original backend'); };
@@ -82,7 +82,7 @@ function book(image, text = 'Reading body', secondImage, extra = '') {
 test('public image reads reuse normalized bytes and recheck source/original evidence without any whole-state load or save', async t => {
   const workspace = await mkdtemp(join(tmpdir(), 'ebook-public-image-cache-')); const image = await png(); let bytes = book(image, 'Reading body', await png('red'));
   const source = { path: 'book.epub', identity: 'public-image-cache', scope: 'test', world: 'test', stat: async () => ({ kind: 'file', version: hash(bytes), size: bytes.length }), open: async function* () { yield bytes; } };
-  const service = new DocumentService({}, { workspace, worker: { request: async () => { throw Error('Unexpected Python'); }, dispose: async () => {} } });
+  const service = new DocumentService({}, { workspace, officeWorker: { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} } });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   const args = { source, format: 'epub', workspace }, root = await service.readResource(args), uri = root.resourceUri.replace(/reading\.txt$/, route), registry = service.resources.registry;
   const originalRender = service.renderEbookAsset.bind(service); let renders = 0;
@@ -121,7 +121,7 @@ test('inline SVG and data-URI images preserve exact original evidence with nativ
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><image href="image.png" width="3" height="2"></image></svg>';
   const bytes = book(image, 'Reading body', undefined, `<img src="data:image/png;base64,${inline.toString('base64')}">${svg}`);
   const source = { path: 'inline.epub', identity: 'inline-image-cache', world: 'test', scope: 'test', stat: async () => ({ kind: 'file', version: hash(bytes), size: bytes.length }), open: async function* () { yield bytes; } };
-  const service = new DocumentService({}, { workspace, worker: { request: async () => { throw Error('Unexpected Python'); }, dispose: async () => {} } });
+  const service = new DocumentService({}, { workspace, officeWorker: { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} } });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   const args = { source, format: 'epub', workspace }, root = await service.readResource(args), registry = service.resources.registry;
   const inlineRoute = route.replace('/1/', '/2/'), svgRoute = route.replace('/1/', '/3/');
@@ -151,7 +151,7 @@ test('inline SVG and data-URI images preserve exact original evidence with nativ
 test('a source changed during public image normalization is rejected before a result pointer is published', async t => {
   const workspace = await mkdtemp(join(tmpdir(), 'ebook-image-source-race-')), image = await png(); let bytes = book(image);
   const source = { path: 'race.epub', identity: 'source-race', world: 'test', scope: 'test', stat: async () => ({ kind: 'file', version: hash(bytes), size: bytes.length }), open: async function* () { yield bytes; } };
-  const service = new DocumentService({}, { workspace, worker: { request: async () => { throw Error('Unexpected Python'); }, dispose: async () => {} } }); t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
+  const service = new DocumentService({}, { workspace, officeWorker: { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} } }); t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   const args = { source, format: 'epub', workspace }, root = await service.readResource(args), uri = root.resourceUri.replace(/reading\.txt$/, route), render = service.renderEbookAsset.bind(service);
   service.renderEbookAsset = async (...args) => { const result = await render(...args); bytes = book(image, 'Changed while normalizing'); return result; };
   await assert.rejects(service.renderResource({ ...args, resourceUri: uri }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });

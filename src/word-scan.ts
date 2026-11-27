@@ -91,44 +91,48 @@ export async function scanWord(service: DocumentService, target: WordScanTarget,
     let normalized:Awaited<ReturnType<DocumentService['normalize']>>|null=null, failure:Record<string,unknown>|undefined;
     let fieldPreparation: {path:string;metadata:Record<string,unknown>;snapshot:SourceSnapshot}|undefined;
     let preparationFailure:Record<string,unknown>|undefined;
-    if(args.format==='doc' && !originalBinary) {
-      try { fieldPreparation=await prepareOriginalFields(service,snapshot,args.signal); }
-      catch(caught) {
+    if (args.format === 'doc' && !originalBinary) {
+      try {
+        const engine = await service.officeFiles.health('normalize', args.signal);
+        if (state.recipe.normalizationGeneration !== undefined && engine.generation !== state.recipe.normalizationGeneration) {
+          throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'The Office converter changed after the source was bound. Read it again.', { stage: 'normalize', retryable: true });
+        }
+        try { fieldPreparation = await prepareOriginalFields(service, snapshot, args.signal); }
+        catch (caught) {
+          aborted(args.signal);
+          const error = caught as DocumentError;
+          if (error.reason === MEMORY_EXHAUSTED || !normalizationFallback(error) && !['DOCUMENT_TOO_LARGE','DOCUMENT_TYPE_MISMATCH'].includes(error.code)) throw error;
+          preparationFailure = { status: 'preparation-failed', originalSha256: snapshot.hash, code: error.code, message: error.message };
+        }
+        try { normalized = await service.normalize(fieldPreparation?.snapshot ?? snapshot, args.source, args.format, args.signal, engine); }
+        catch (caught) {
+          aborted(args.signal);
+          const error = caught as DocumentError;
+          if (!fieldPreparation?.metadata.changed || !normalizationFallback(error)) throw error;
+          preparationFailure = { status: 'normalization-failed', originalSha256: snapshot.hash, code: error.code, message: error.message };
+          fieldPreparation = undefined;
+          normalized = await service.normalize(snapshot, args.source, args.format, args.signal, engine);
+        }
+      } catch (caught) {
         aborted(args.signal);
-        const error=caught as DocumentError;
-        if (error.reason === MEMORY_EXHAUSTED || !normalizationFallback(error) && !['DOCUMENT_TOO_LARGE','DOCUMENT_TYPE_MISMATCH'].includes(error.code)) throw error;
-        preparationFailure={status:'preparation-failed',originalSha256:snapshot.hash,code:error.code,message:error.message};
+        const error = caught as DocumentError;
+        if (error.reason === MEMORY_EXHAUSTED || !normalizationFallback(error)) throw error;
+        failure = { code: error.code, message: error.message, stage: error.stage, details: error.details,
+          retryable: /^DOCUMENT_(?:BACKEND_UNAVAILABLE|TIMEOUT|CONVERSION_FAILED|INVALID_OUTPUT|RENDER_FAILED|OPERATION_FAILED)$/.test(error.code) };
       }
-    }
-    if(args.format==='doc' && !originalBinary) try {
-      try { normalized=await service.normalize(fieldPreparation?.snapshot ?? snapshot,args.source,args.format,args.signal); }
-      catch(caught) {
-        aborted(args.signal);
-        const error=caught as DocumentError;
-        if (!fieldPreparation?.metadata.changed || !normalizationFallback(error)) throw error;
-        preparationFailure={status:'normalization-failed',originalSha256:snapshot.hash,code:error.code,message:error.message};
-        fieldPreparation=undefined;
-        normalized=await service.normalize(snapshot,args.source,args.format,args.signal);
-      }
-    }
-    catch(caught) {
-      aborted(args.signal);
-      const error=caught as DocumentError;
-      if(!normalizationFallback(error))throw error;
-      failure={code:error.code,message:error.message,stage:error.stage,details:error.details,
-        retryable:/^DOCUMENT_(?:BACKEND_UNAVAILABLE|TIMEOUT|CONVERSION_FAILED|INVALID_OUTPUT|RENDER_FAILED|OPERATION_FAILED)$/.test(error.code)};
     }
     const mismatch = () => new DocumentError('DOCUMENT_WORKER_PROTOCOL','Word source graph does not belong to its verified input snapshot.');
     let scan: WordScan;
     if (failure || originalBinary) {
-      const result = await service.worker.request('word_binary', { source: snapshot.file, format: 'doc', outputDir: snapshot.outputDir,
+      const result = await service.officeWorker.request('word_binary', { source: snapshot.file, format: 'doc', outputDir: snapshot.outputDir,
         ...(failure ? {failure} : {}), config: service.config }, { signal: args.signal, timeoutMs: service.config.parseTimeoutMs });
       const { graph, artifacts } = await collectBinary(service, snapshot.outputDir!, result.artifacts?.manifest);
       if (graph.source?.sha256 !== snapshot.hash || graph.source.originalSha256 !== snapshot.hash) throw mismatch();
       if (failure) graph.normalization = {execution:'blocked-or-failed',failure,fallback:'original-binary-static',mapping:'unknown'};
       await publishBinaryAssets(target, graph, artifacts);
+      const retry = failure?.retryable === true && (failure.code !== 'DOCUMENT_BACKEND_UNAVAILABLE' || state.recipe.normalizationGeneration !== null);
       scan = { graphArtifact: await registry.putBytes(state, encodeWordGraphStore(graph, service.config.maxArtifactBytes), WORD_GRAPH_SUFFIX),
-        origin: String(graph.source?.origin), ...(failure?.retryable === true && { retryNormalization: true }) };
+        origin: String(graph.source?.origin), ...(retry && { retryNormalization: true }) };
     } else {
       let normalization: Record<string, unknown> | undefined, converted: Buffer | undefined;
       if (normalized) {
@@ -174,7 +178,7 @@ export async function scanWord(service: DocumentService, target: WordScanTarget,
     const current = await args.source.stat(args.signal);
     if (!current || current.version !== snapshot.version) throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Word source changed during inventory.');
     return scan;
-  } finally { if (!service.worker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true }); }
+  } finally { if (!service.officeWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true }); }
 }
 
 function normalizationFallback(error: DocumentError) {
@@ -188,7 +192,7 @@ async function prepareOriginalFields(service: DocumentService, snapshot: SourceS
   if (!header.equals(Buffer.from('d0cf11e0a1b11ae1','hex'))) return undefined;
   const directory=join(snapshot.directory,'field-preparation');
   await mkdir(directory,{mode:0o700});
-  const result=await service.worker.request('word_prepare_doc',{source:snapshot.file,format:'doc',outputDir:directory,config:service.config},
+  const result=await service.officeWorker.request('word_prepare_doc',{source:snapshot.file,format:'doc',outputDir:directory,config:service.config},
     {signal,timeoutMs:service.config.parseTimeoutMs});
   const bytes=await readArtifact(directory,result.artifacts?.preparation,service.config.maxArtifactBytes);
   const {preparedPath:_preparedPath,normalizationPath:_normalizationPath,...metadata}=JSON.parse(bytes.toString()) as Record<string,unknown>;

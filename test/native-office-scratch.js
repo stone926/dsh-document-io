@@ -20,7 +20,7 @@ function hasScratchAccessError(error) {
 
 function scratchError(path, cause) {
   const location = `Native Office test could not use scratch storage at ${JSON.stringify(path)}.`;
-  const configuration = 'Set DSH_DOCUMENT_TEST_TEMP_ROOT to a private directory writable by Node, Python and the Office engine.';
+  const configuration = 'Set DSH_DOCUMENT_TEST_TEMP_ROOT to a private directory writable by Node and the Office engine.';
   const windows = process.platform === 'win32'
     ? ' On Windows, run the test from a normal Medium-integrity terminal and use an Office engine installation accessible from that terminal.'
     : '';

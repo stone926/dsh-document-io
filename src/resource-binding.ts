@@ -1,3 +1,4 @@
+import { docReadingLimits } from './doc-reading-limits.js';
 import type { ServiceArgs, SourceSnapshot } from './service-types.js';
 import type { ResourceState, ReadingRecipe, BoundResource } from './resource-types.js';
 import { readFile, rm } from 'node:fs/promises';
@@ -114,12 +115,16 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
         renderDpi: owner.config.renderDpi, officeInputPolicy: 'source-content-1',
         grid: owner.config.grid ?? {}, backend, intent: isWord(args.format) ? 'text' : args.intent ?? 'text' };
       if (isWord(args.format)) {
-        const binding = await owner.service.officeHost.bind('convert', args.signal).catch(error => {
-          aborted(args.signal);
-          if (error instanceof DocumentError && error.code === 'DOCUMENT_BACKEND_UNAVAILABLE') return undefined;
-          throw error;
-        });
-        recipe.officeGeneration = binding?.generation ?? null;
+        const generation = async (capability: 'convert' | 'convertTo') => {
+          try { return (await owner.service.officeHost.bind(capability, args.signal)).generation; }
+          catch (error) {
+            aborted(args.signal);
+            if (error instanceof DocumentError && error.code === 'DOCUMENT_BACKEND_UNAVAILABLE') return null;
+            throw error;
+          }
+        };
+        recipe.officeGeneration = await generation('convert');
+        if (args.format === 'doc') recipe.normalizationGeneration = await generation('convertTo');
       }
       if (args.format === 'pdf' && args.intent !== 'image') {
         recipe.lineWidth = owner.config.lineWidth ?? owner.config.maxLineChars;
@@ -153,18 +158,21 @@ export async function backendIdentity(owner: BackendIdentity, format: string, si
     return fingerprint;
   }
   const effectiveFormat = ({ doc: 'docx', ppt: 'pptx', xls: 'xlsx' } as Record<string, string>)[format] ?? format;
-  const cached = owner.health.get(effectiveFormat);
+  const healthKey = format === 'doc' ? 'doc' : effectiveFormat;
+  const cached = owner.health.get(healthKey);
   if (cached) return cached.fingerprint;
-  return owner.flights.run(`backend-health:${effectiveFormat}`, async sharedSignal => {
+  return owner.flights.run(`backend-health:${healthKey}`, async sharedSignal => {
     let fingerprint: unknown;
-    if (effectiveFormat === 'docx') fingerprint = await owner.service.wordReader.fingerprint(sharedSignal);
+    if (effectiveFormat === 'docx') {
+      const word = await owner.service.wordReader.fingerprint(sharedSignal);
+      fingerprint = format === 'doc' ? hash(jsonBytes([word, docReadingLimits(owner.config)])) : word;
+    }
     else {
       const health = await (effectiveFormat === 'xlsx' ? owner.service.workbookWorker : owner.service.officeWorker).request('health', { config: owner.config, format: effectiveFormat }, { signal: sharedSignal, timeoutMs: owner.config.metadataTimeoutMs });
       fingerprint = effectiveFormat === 'xlsx' ? health.workbookFingerprint : health.parseFingerprint;
     }
     if (typeof fingerprint !== 'string' || !fingerprint) fail('WORKER_PROTOCOL', 'Worker did not supply a parser identity.');
-    owner.health.set(effectiveFormat, { fingerprint });
+    owner.health.set(healthKey, { fingerprint });
     return fingerprint;
   }, signal);
 }
-

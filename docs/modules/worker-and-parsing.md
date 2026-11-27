@@ -1,24 +1,22 @@
 # Office 结构提取与子进程
 
-源码入口为 [进程监督器](../../src/worker-supervisor.ts)、[Office 操作分派](../../src/office-worker.ts)、[PPTX 解析器](../../src/pptx-parser.ts) 和 [二进制 DOC 分派](../../worker/dsh_document_worker/__main__.py)。
+源码入口为 [进程监督器](../../src/worker-supervisor.ts)、[Office 操作分派](../../src/office-worker.ts)、[PPTX 解析器](../../src/pptx-parser.ts) 和 [二进制 DOC 分派](../../src/doc-binary-operations.ts)。
 
 ## 私有协议
 
-Office、PDFium 和二进制 DOC 各有独立的串行子进程与有界队列。请求时限从入队开始。排队超时移除该请求，执行超时终止在途进程，后续请求等进程停止后开始。`maxQueuedJobs` 默认为 32。完成整篇或批量解析、旧容器检查或导出准备时，若队列已空，Office 进程立即释放。连续单页和图片请求可在 2.5 秒内复用空闲进程。PDFium 与 Python 采用监督器的 120 秒默认值。
+Office 与 PDFium 各有独立的串行子进程与有界队列。请求时限从入队开始。排队超时移除该请求，执行超时终止在途进程，后续请求等进程停止后开始。`maxQueuedJobs` 默认为 32。完成整篇或批量解析、旧容器检查或导出准备时，若队列已空，Office 进程立即释放。连续单页和图片请求可在 2.5 秒内复用空闲进程。PDFium 采用监督器的 120 秒默认值。
 
-[Node 进程启动器](../../src/node-worker-launch.ts) 在 Node 宿主使用 `process.execPath`，在 Electron 桌面宿主使用 `DSH_PRIMARY_RUNTIME` 下独立的 Node 可执行文件。原始 DOC 进程使用 profile 中验证过的解释器。
+[Node 进程启动器](../../src/node-worker-launch.ts) 在 Node 宿主使用 `process.execPath`，在 Electron 桌面宿主使用 `DSH_PRIMARY_RUNTIME` 下独立的 Node 可执行文件。
 
 协议当前为 `protocolVersion=3` 的 JSONL，请求/响应 frame 上限 64 KiB。响应只携 metadata/私有相对 artifact 名，大型 IR、图片和输入通过私有目录传递。Office 响应超过 60 KiB 时通过有界私有 JSON 文件传输元数据，宿主读取后删除。ID、协议版本、返回形状及 artifact 内容还要经 Node 校验。`word_prepare_doc` 仅在生成副本时返回可选字符串摘要 `preparedSha256`；`unavailable`、`not-needed` 的响应省略该字段，完整 preparation artifact 仍记录状态及诊断。
 
-[请求循环](../../worker/dsh_document_worker/__main__.py)把一次操作的失败归为三类：[exhaustion.py](../../worker/dsh_document_worker/exhaustion.py) 的 `memory_exhausted` 判定为内存耗尽时回传 `DOCUMENT_TOO_LARGE`（reason `memory-exhausted`，retryable，句子 `The document worker ran out of memory.`），响应带 `retireWorker` 并在写出后以退出码 3 结束进程，supervisor 停掉该进程，下一个请求启动新进程；其余 `DocumentError` 回传自身的 code、stage 与 reason；其他异常回传 `DOCUMENT_OPERATION_FAILED` 与异常类型名。
+Node JSONL 响应由 [node-worker-server.ts](../../src/node-worker-server.ts) 写入。宿主跟踪子进程身份、在途请求和文件产物，在取消及超时时结束子进程。
 
-`memory_exhausted` 沿 Python 异常的 cause/context 链识别内存分配失败。原始 DOC 的可选字段及图像解码通过同一机制上报内存耗尽。
-
-请求同时携带宿主容量配置。Python worker 在每次调用前校验正整数容量字段，包括 `maxDocumentPages`（上限 5000）、`maxImagePixels`（上限 67108864）、`maxImageBytes`（上限 33554432）、`maxLineChars`（上限 2000）、`maxImageDimension`（上限 16384）、`parseTimeoutMs` 与 `officeRenderTimeoutMs`（上限 600000）。超出上限返回 `DOCUMENT_INVALID_ARGUMENT`。`pageLimit` 控制演示文稿 `inspect` 是否应用阅读页数预算。Word XML 预算 `maxXmlBytes`（默认 512 MiB）、`maxXmlDepth`、`maxXmlNodes`（默认 10000000）和 `maxXmlTextChars`（默认 16777216）都是宿主 `Config` 字段，从同一配置到达源图读取。容器预算 `maxArchiveEntries`（默认 50000）与 `maxUncompressedBytes`（默认 1 GiB）同样由宿主下发，约束 ZIP/CFB 条目数与解压总量。
+请求同时携带宿主容量配置。`pageLimit` 控制演示文稿 `inspect` 是否应用阅读页数预算。Word XML 预算 `maxXmlBytes`（默认 512 MiB）、`maxXmlDepth`、`maxXmlNodes`（默认 10000000）和 `maxXmlTextChars`（默认 16777216）都是宿主 `Config` 字段，从同一配置到达源图读取。容器预算 `maxArchiveEntries`（默认 50000）与 `maxUncompressedBytes`（默认 1 GiB）同样由宿主下发，约束 ZIP/CFB 条目数与解压总量。
 
 | 操作 | 工作范围 |
 |---|---|
-| `health` | Office 解析代码、符号表、依赖和有效预算的指纹，或原始 DOC 的运行能力 |
+| `health` | Office 解析代码、符号表、依赖和有效预算的指纹 |
 | `inspect` / `prepare_legacy` / `prepare_slide_pdf` | Node 检查 CFB、BIFF 和 PPT 活动编辑链，证明尾部补齐及隐藏幻灯片导出副本的字节范围 |
 | `parse` | Node 读取 PPTX 全文或指定页，保留源页号和对象与行的对应关系 |
 | `render_static_image` | Office 子进程通过系统 GDI+ 生成 Word 源图所引用的 WMF/EMF 静态预览 |
@@ -36,9 +34,9 @@ PPTX 根据包根关系定位主部件，用 `sldIdLst` 和主部件关系确定
 
 宿主向结构解析请求传入已绑定的 `parserFingerprint`。解析器用当前依赖、版本和配置重新计算身份，身份不同会终止该次读取。
 
-DOCX 与归一化包的 `word-graph.jsonl` 及正文投影由 Node 线程生成，宿主验证并登记摘要。原始 DOC 二进制读取仍由 `word_protocol.publish()` 写出普通 `word-graph.json` 和资产清单；宿主校验其合计字节数、各文件摘要与图引用后转存为同一行式格式。
+DOCX 与归一化包的 `word-graph.jsonl` 及正文投影由 Node 线程生成，宿主验证并登记摘要。原始 DOC 二进制读取仍由 `DocBinaryArtifacts.publish()` 写出普通 `word-graph.json` 和资产清单；宿主校验其合计字节数、各文件摘要与图引用后转存为同一行式格式。
 
-DOCX 的默认读取指纹由 `WordReader.fingerprint()` 根据 Node 读取和公式转换实现、Node 的 Unicode 数据版本、原始 DOC 模块、锁文件和有效预算生成。字段、准入和恢复见 [Word 模块](word-source-graph.md)。
+DOCX 的默认读取指纹由 `WordReader.fingerprint()` 根据 Node 读取和公式转换实现、Node 的 Unicode 数据版本、二进制 DOC 解码器、符号映射和有效预算生成。字段、准入和恢复见 [Word 模块](word-source-graph.md)。
 
 ## 演示稿结构与阅读顺序
 
@@ -64,17 +62,17 @@ DOCX 嵌入公式由 `word-mtef-reader.ts` 和 `word-mtef-render.ts` 静态读�
 
 Word 与 PPTX 的标准 WMF 预览验证 header、声明长度、最多 100000 条有界 record、最大 record 长度和 EOF。EOF 后位于声明长度内外的全零 padding 合计至多 1 MiB，字节数记录于 provenance，源摘要覆盖原字节。具有单一正逻辑 window extent 的 WMF 加上确定性 placeable wrapper，由 Windows GDI+ 光栅化，长边请求为 1024 像素并受图片像素和尺寸预算约束。显式或隐式原点在首次绘制后固定，敏感操作按低字节识别，窗口、escape 与 EOF 要求规范函数号。窗口切换、viewport/map-mode 改写、恢复/翻转映射、无法证明的 frame、非 comment escape 和矛盾 record 保留对象级诊断。`wmf-window-logical-units` 与 `logicalBounds` 记录逻辑边界。图片解码失败详情记录可识别格式、内容类型、源字节数与摘要，以及失败阶段。详见 [图片与 Office 路径](images-and-office.md)。
 
-`word_axmath.py` 解码受测 AxMath Contents 私有记录；递归槽位中途失败时保留已解析行和缺槽标记。`word_legacy` 盘点 CFB 的 ObjectPool 存储与数据流，静态读取 Equation Native 及由结构化 CompObj ProgID 确认的 AxMath Contents，并通过 `read_pieces`、`word_binary_fields.py` 和 `word_binary_styles.py` 建立原始主 story 字段证据。字段映射按 PlcfldMom CP、活动 CLX/PCD、CHPX BTE/FKP 与已识别直接 SPRM 逐层验证，再由 `sprmCPicLocation` 关联 ObjectPool 存储；零 PCD.PRM、控制符完整性、边界和预算均参与映射准入。字段数、CHPX 页缓存与累计 Equation Native 字节预算按条目生效：超出预算的字段保留结构、来源证据与诊断但不绑定，预算内的字段（含已解码公式）保持绑定；主 story 控制符扫描按已证明的字符前缀分段生效，起点在该前缀之后的字段同样只失去自身绑定，而前缀内出现未列出的控制符、嵌套深度、PlcfldMom 记录数与 CLX 结构错误仍使整份文档的字段候选全部不绑定。`maxWordFieldRecords` 取字段预算的 3 倍，`maxWordFieldPieceVisits` 与字段样式的 `maxWordFieldVisibilityWork` 按活主 story 字符数派生，样式格式页缓存缺省 20000；这些预算按条（按需新页）降级，不使已绑定字段失效。有效范围内的 `sprmCHpsBi`、段落右/左/首行缩进属性不改变对象身份并纳入解析 profile；`sprmPDyaLineSpacing` 的 4 字节操作数经共享 `parse_lspd_operand` 校验 dyaLine 与 fMultLinespace 边界并记录行距模式，EQ 显示 profile 与保存结果准入共用该校验。字段样式分析有界读取 STSH、PAPX 和 CHPX，只接受 profile 覆盖的属性及无冲突的样式/直接可见性状态；dirty/edited/locked 作为保存结果状态记录，不作 freshness 或 pixel visibility 证明；超出范围、结构不明或预算耗尽的字段保持 `not-established` 并带诊断。
+`word-axmath.ts` 解码受测 AxMath Contents 私有记录；递归槽位中途失败时保留已解析行和缺槽标记。`word_legacy` 盘点 CFB 的 ObjectPool 存储与数据流，静态读取 Equation Native 及由结构化 CompObj ProgID 确认的 AxMath Contents，并通过 `readDocPieces()`、`doc-fields.ts` 和 `doc-styles.ts` 建立原始主 story 字段证据。字段映射按 PlcfldMom CP、活动 CLX/PCD、CHPX BTE/FKP 与已识别直接 SPRM 逐层验证，再由 `sprmCPicLocation` 关联 ObjectPool 存储；零 PCD.PRM、控制符完整性、边界和预算均参与映射准入。字段数、CHPX 页缓存与累计 Equation Native 字节预算按条目生效：超出预算的字段保留结构、来源证据与诊断但不绑定，预算内的字段（含已解码公式）保持绑定；主 story 控制符扫描按已证明的字符前缀分段生效，起点在该前缀之后的字段同样只失去自身绑定，而前缀内出现未列出的控制符、嵌套深度、PlcfldMom 记录数与 CLX 结构错误仍使整份文档的字段候选全部不绑定。`maxWordFieldRecords` 取字段预算的 3 倍，`maxWordFieldPieceVisits` 与字段样式的 `maxWordFieldVisibilityWork` 按活主 story 字符数派生，样式格式页缓存缺省 20000；这些预算按条（按需新页）降级，不使已绑定字段失效。有效范围内的 `sprmCHpsBi`、段落右/左/首行缩进属性不改变对象身份并纳入解析 profile；`sprmPDyaLineSpacing` 的 4 字节操作数经共享 `parseDocLineSpacing()` 校验 dyaLine 与 fMultLinespace 边界并记录行距模式，EQ 显示 profile 与保存结果准入共用该校验。字段样式分析有界读取 STSH、PAPX 和 CHPX，只接受 profile 覆盖的属性及无冲突的样式/直接可见性状态；dirty/edited/locked 作为保存结果状态记录，不作 freshness 或 pixel visibility 证明；超出范围、结构不明或预算耗尽的字段保持 `not-established` 并带诊断。
 
 `word_prepare_doc` 先重新核对原始字段映射和准入。OLE 字段核对完整 Equation Native；EQ 字段核对从原 CP、字体和字符格式重新生成的指令及样式摘要，语法 partial 的已准入 EQ 也可保存位置书签。该副本写入器仅接受 CFB v3 regular WordDocument/Table streams，把 `SttbfBkmk`、`PlcfBkf`、`PlcfBkl` 追加到 Table 并更新 bookmark FIB 项；FAT 不足时按需追加 FAT 扇区并在头部 DIFAT 数组或 DIFAT 扇区中登记，必要时追加 DIFAT 扇区并更新头部 FAT/DIFAT 计数字段，逐流验证除允许的 Table/FIB 改动外内容保持一致；原 DOC 不被修改。旧书签端点与候选边界 tie 时逐字段跳过；其它格式或结构无法安全扩展时返回 unavailable metadata，由主机使用原件进行归一化。
 
-`word_binary` 操作可在 DOC 归一化不可用时生成原始 DOC 图，也可由 `binary/` 路线独立触发，`word_binary.py` 从 FIB/CLX 读取原始主 story 文本。OLE 字段公式在 source hash 匹配、字段映射为 `mapped`、准入为 `accepted`，且分隔符后的缓存范围恰为一个 U+0001 时进入该图正文。无缓存分隔符的顶层 EQ 以原 CP、指令及字符格式证据单独准入，完整静态解释生成公式，partial 语法保留未解析标记；嵌套子字段不重复投影。域指令不执行，未映射/未准入对象保持未解析。CP 和 WordDocument 流字节来源进入 locator，保存结果按正文范围输出。其它格式、隐藏/删除文本和其它 story 不由此静态读取路径解析，压缩非 ASCII 字节及未解释控制字符保留显式标记。该图使用 Word graph manifest；主机另存其 artifact 身份，与归一化图和 legacy inventory 分开。
+`word_binary` 操作可在 DOC 归一化不可用时生成原始 DOC 图，也可由 `binary/` 路线独立触发，`doc-binary-graph.ts` 从 FIB/CLX 读取原始主 story 文本。OLE 字段公式在 source hash 匹配、字段映射为 `mapped`、准入为 `accepted`，且分隔符后的缓存范围恰为一个 U+0001 时进入该图正文。无缓存分隔符的顶层 EQ 以原 CP、指令及字符格式证据单独准入，完整静态解释生成公式，partial 语法保留未解析标记；嵌套子字段不重复投影。域指令不执行，未映射/未准入对象保持未解析。CP 和 WordDocument 流字节来源进入 locator，保存结果按正文范围输出。其它格式、隐藏/删除文本和其它 story 不由此静态读取路径解析，压缩非 ASCII 字节及未解释控制字符保留显式标记。该图使用 Word graph manifest；主机另存其 artifact 身份，与归一化图和 legacy inventory 分开。
 
 归一化后的 DOCX 与原始盘点及 preparation metadata 交给 Node 读取线程时，`word-original-fields.ts` 按唯一书签名/id 对，在 main-document body 的同一直接段落子节点范围内绑定单个直接 `oMath`。EQ 还可在明确空范围内创建来源字段对象，保留静态公式或 unresolved 责任；可忽略的空格式 run 限于已识别格式属性。空范围新增 EQ 对象时，通过独立索引检查已有字段的跨节点区间，并拒绝嵌于其它字段的位置；新对象按 XML 位置并入段落，索引、查询和合并计入工作预算。`oMathPara`、额外实质节点、非 body 段落、重复边界或不唯一原字段不会被替换，对应 normalized 内容维持原来的 reading 表示。成功对象保留 normalized locator 并附原字段 locator；provenance 记录原字段、原/副本/归一化摘要、公式流或 EQ 指令摘要以及验证书签信息。阅读仍不证明公式 freshness、像素可见性或全篇语义等价。
 
-原始 DOC 的 QUOTE 单字符图片结果由 `word_binary_pictures.py` 验证 PICF、OfficeArt、主显示 pib 和内嵌 PNG；原始字段盘点保留 Data 流范围、源像素摘要与有界载荷。`word_field_pictures.py` 复核字节身份和准入状态后发布静态预览。准备副本的 `dshPic_` 书签保留原始图片身份；归一化绑定只接受唯一可见零字节媒体对象，保留完整 QUOTE 保存结果结构时还验证 separate/drawing/end 与父字段的一致性。原始图片、normalized XML 和输出资产分别保留，媒体空文件诊断不被删除；未建立来源可见性的图片不进入正文。像素不被解释为文字或公式。
+原始 DOC 的 QUOTE 单字符图片结果由 `doc-picf.ts` 验证 PICF、OfficeArt、主显示 pib 和内嵌 PNG；原始字段盘点保留 Data 流范围、源像素摘要与有界载荷。`doc-field-picture.ts` 复核字节身份和准入状态后发布静态预览。准备副本的 `dshPic_` 书签保留原始图片身份；归一化绑定只接受唯一可见零字节媒体对象，保留完整 QUOTE 保存结果结构时还验证 separate/drawing/end 与父字段的一致性。原始图片、normalized XML 和输出资产分别保留，媒体空文件诊断不被删除；未建立来源可见性的图片不进入正文。像素不被解释为文字或公式。
 
-Word health 指纹包含上述解码器、OMML 转换器、`latex_readability.py`、`symbol_maps.py` 及原有 Word 模块内容摘要。内置转换器的 `sourceCoverage=accounted` 表示结构记录已处理，正确性和视觉匹配仍未独立核验。MTEF 模板槽位以实际格式记录和公共 MathType 样本校验；版本3/5的选择器、参数位与字符空间分别解释。
+Word health 指纹包含上述解码器、OMML 转换器、`office-math-latex.ts`、`symbol-maps.ts` 及原有 Word 模块内容摘要。内置转换器的 `sourceCoverage=accounted` 表示结构记录已处理，正确性和视觉匹配仍未独立核验。MTEF 模板槽位以实际格式记录和公共 MathType 样本校验；版本3/5的选择器、参数位与字符空间分别解释。
 
 ## 阅读序列化
 

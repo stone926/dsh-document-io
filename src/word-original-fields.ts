@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { DocumentError } from './errors.js';
 import { OMML_NAMESPACES } from './office-math-omml-properties.js';
 import type { Attributes, BuildIssue, BuildObject, BuildRepresentation, WordGraphBuilder } from './word-graph-builder.js';
-import { planWordImage } from './word-images.js';
+import { CachedWordPictureError, planCachedWordPicture } from './word-cached-picture.js';
 import type { WordImageLimits } from './word-images.js';
 import { isWord } from './word-package.js';
 import type { WordPackage } from './word-package.js';
@@ -313,10 +313,6 @@ class Work {
   }
 }
 
-class Unpublished extends Error {
-  constructor(readonly detail: string, readonly code?: string) { super(detail); }
-}
-
 function digestKey(kind: unknown): string {
   return kind === 'eq-instruction' ? 'instructionSha256' : kind === 'cached-picture' ? 'pictureSha256' : 'streamSha256';
 }
@@ -333,21 +329,7 @@ function validMappings(mappings: unknown, limit: number): mappings is Attributes
 }
 
 async function planFieldPicture(field: Attributes, limits: OriginalFieldLimits, imageLimits: WordImageLimits, metafileRenderer: boolean) {
-  const picture = record(field.picture);
-  if (picture.status !== 'ready' || picture.mediaType !== 'image/png' || typeof picture.sha256 !== 'string' || !SHA256.test(picture.sha256)
-    || [picture.width, picture.height, picture.byteLength].some(value => !Number.isInteger(value) || (value as number) < 1)
-    || typeof picture.payloadBase64 !== 'string') throw new Unpublished('picture-metadata-invalid');
-  const limit = limits.maxPictureBytes;
-  if ((picture.byteLength as number) > limit || picture.payloadBase64.length > 4 * Math.floor((limit + 2) / 3)) {
-    throw new Unpublished('picture-budget-exceeded', 'DOCUMENT_TOO_LARGE');
-  }
-  const payload = Buffer.from(picture.payloadBase64, 'base64');
-  if (payload.toString('base64') !== picture.payloadBase64 || payload.length !== picture.byteLength
-    || createHash('sha256').update(payload).digest('hex') !== picture.sha256) throw new Unpublished('picture-identity-mismatch');
-  const plan = await planWordImage(payload, imageLimits, metafileRenderer);
-  if (plan.status === 'too-large') throw new Unpublished('picture-budget-exceeded', 'DOCUMENT_TOO_LARGE');
-  if (plan.status !== 'ready') throw new Unpublished('picture-undecodable');
-  if (plan.width !== picture.width || plan.height !== picture.height) throw new Unpublished('picture-dimensions-mismatch');
+  const { plan } = await planCachedWordPicture(record(field.picture), limits.maxPictureBytes, imageLimits, metafileRenderer);
   return plan;
 }
 
@@ -534,7 +516,7 @@ export async function restoreOriginalFields(pkg: WordPackage, builder: WordGraph
         object.locator.originalField = structuredClone(field.locator ?? null);
         object.attributes.normalizedFieldBinding = structuredClone(evidence);
       } catch (error) {
-        if (!(error instanceof Unpublished)) throw error;
+        if (!(error instanceof CachedWordPictureError)) throw error;
         const entry = reject(binding, 'original-picture-publication-unavailable');
         entry.detail = error.detail;
         if (error.code) entry.code = error.code;

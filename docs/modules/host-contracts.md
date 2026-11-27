@@ -2,7 +2,7 @@
 
 ## 源码与职责
 
-- [index.ts](../../src/index.ts)：`name`、`inject`、`apply`，创建初始化服务与 workspace 服务，动态加载 `setup-remote.js`，并转出 `Config` 与 `mountAdapters`。
+- [index.ts](../../src/index.ts)：`name`、`inject`、`apply`，创建 workspace 服务，并转出 `Config` 与 `mountAdapters`。
 - [config.ts](../../src/config.ts)：`Config` schema、`DEFAULT_CONFIG`（`Config` 默认值与 adapter 上限默认值共用的对象）以及 `resolveAdapterCaps`（合并 adapter 上限并校验正整数）。
 - [host/mount.ts](../../src/host/mount.ts)：`mountAdapters`，作用域注册、修改保护钩子、系统提示段和生命周期钩子。
 - [host/source.ts](../../src/host/source.ts)：`resolveSource`、`resolveReadSource`、`assertSourceVersion`、调用总时限 `deadline`、session/workspace 取值和 docio 路径判定。

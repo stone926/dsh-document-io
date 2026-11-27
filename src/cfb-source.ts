@@ -9,16 +9,24 @@ export function hasCfbSignature(bytes: Uint8Array): boolean {
   return SIGNATURE.every((byte, position) => bytes[position] === byte);
 }
 
-export type CfbMode = 'directory' | 'streams' | 'padding';
+export type CfbMode = 'directory' | 'streams' | 'padding' | 'append-proof';
+
+export class CfbProofError extends Error {
+  constructor(readonly code: string, message: string, readonly details: Record<string, unknown> = {}) {
+    super(message);
+  }
+}
 
 export function cfbError(message: string, mode: CfbMode, reason = 'legacy-container-invalid'): never {
+  if (mode === 'append-proof') throw new CfbProofError('DOC_BOOKMARK_CFB_INVALID', message);
   if (mode === 'directory') throw new DocumentError('DOCUMENT_CORRUPT', 'Document container cannot be read to identify its format.');
   throw new DocumentError('DOCUMENT_CORRUPT', message, {
     stage: 'inspect', backend: 'legacy-container', reason: mode === 'padding' ? 'legacy-container-padding-unproven' : reason,
   });
 }
 
-export function cfbBudget(message: string): never {
+export function cfbBudget(message: string, mode?: CfbMode): never {
+  if (mode === 'append-proof') throw new CfbProofError('DOC_BOOKMARK_BUDGET_EXCEEDED', message);
   throw new DocumentError('DOCUMENT_TOO_LARGE', message, {
     stage: 'inspect', backend: 'legacy-container', reason: 'legacy-budget-exceeded',
   });

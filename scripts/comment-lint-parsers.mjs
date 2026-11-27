@@ -9,17 +9,15 @@ import { parseYAML } from 'yaml-eslint-parser';
 const scriptPath = name => fileURLToPath(new URL(name, import.meta.url));
 const javaScript = new Set(['.js', '.mjs', '.cjs', '.jsx']);
 const typeScript = new Set(['.ts', '.mts', '.cts', '.tsx']);
-const python = new Set(['.py', '.pyi', '.pyw']);
 const powerShell = new Set(['.ps1', '.psm1', '.psd1']);
 
 export function commentLanguage(file) {
   const extension = extname(file).toLowerCase();
   if (javaScript.has(extension) || typeScript.has(extension)) return 'javascript';
-  if (python.has(extension)) return 'python';
   if (powerShell.has(extension)) return 'powershell';
   if (extension === '.json' || extension === '.jsonc') return 'json';
   if (extension === '.yaml' || extension === '.yml') return 'yaml';
-  if (extension === '.toml' || basename(file) === 'uv.lock') return 'toml';
+  if (extension === '.toml') return 'toml';
   if (['.gitignore', '.npmignore'].includes(basename(file))) return 'ignore';
 }
 
@@ -71,12 +69,6 @@ function runParser(commands, file, cwd, input, missing) {
 }
 
 export function externalComments(language, cwd, files) {
-  if (language === 'python') {
-    const commands = process.env.DSH_DOCUMENT_PYTHON
-      ? [[process.env.DSH_DOCUMENT_PYTHON, '-I']]
-      : [['python', '-I'], ['python3', '-I'], ...(process.platform === 'win32' ? [['py', '-3', '-I']] : [])];
-    return runParser(commands, './comment-lint-python.py', cwd, files, 'Install Python 3.12+ or set DSH_DOCUMENT_PYTHON to its executable.');
-  }
   if (language === 'powershell') {
     const executables = process.platform === 'win32' ? ['pwsh', 'powershell.exe'] : ['pwsh'];
     const commands = executables.map(executable => [executable, '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File']);

@@ -42,7 +42,7 @@ async function setup(t, options = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-document-process-'));
   const file = join(directory, 'worker.mjs');
   await writeFile(file, fixture);
-  const supervisor = new WorkerSupervisor({ root: directory, pythonPath: process.execPath, ...options }, { args: [file], cwd: directory });
+  const supervisor = new WorkerSupervisor({ root: directory, ...options }, { executable: process.execPath, args: [file], cwd: directory });
   t.after(async () => { await supervisor.dispose(); await rm(directory, { recursive: true, force: true }); });
   return { directory, supervisor };
 }
@@ -56,7 +56,7 @@ async function waitForPids(directory) {
 function exited(pid) { try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } }
 
 test('PDF workers select the Desktop bundled Node only when hosted by Electron', async t => {
-  const { directory, supervisor: python } = await setup(t);
+  const { directory, supervisor: fixture } = await setup(t);
   const electron = Object.getOwnPropertyDescriptor(process.versions, 'electron');
   const runtime = process.env.DSH_PRIMARY_RUNTIME;
   try {
@@ -68,8 +68,8 @@ test('PDF workers select the Desktop bundled Node only when hosted by Electron',
     const desktop = new PdfWorker(DEFAULTS, directory);
     t.after(() => desktop.dispose());
     assert.equal(desktop.launch.executable, join(directory, 'dependencies', 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node'));
-    assert.equal(python.launch.executable, undefined);
-    assert.equal((await python.request('health')).healthy, true);
+    assert.equal(fixture.launch.executable, process.execPath);
+    assert.equal((await fixture.request('health')).healthy, true);
     await assert.rejects(desktop.request('health'), { code: 'DOCUMENT_BACKEND_UNAVAILABLE', stage: 'startup' });
     process.env.DSH_PRIMARY_RUNTIME = 'relative';
     await assert.rejects(desktop.request('health'), { code: 'DOCUMENT_BACKEND_UNAVAILABLE', stage: 'startup' });

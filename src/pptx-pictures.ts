@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DocumentError, aborted, isSourceFailure } from './errors.js';
+import { DocumentError, aborted, isSourceFailure, memoryFailure } from './errors.js';
 import { windowsMetafileBackend } from './office-gdiplus.js';
 import { WindowsMetafileRenderer } from './office-metafile.js';
 import { planStaticImage } from './office-static-image.js';
@@ -47,6 +47,8 @@ function sourceCrop(fill: XmlNode | undefined): PptxCrop | undefined | null {
 
 function readError(error: unknown, signal?: AbortSignal): string {
   aborted(signal);
+  const exhausted = memoryFailure(error);
+  if (exhausted) throw exhausted;
   if (!(error instanceof DocumentError) || error.code === 'FS_ABORTED') throw error;
   if (error.code === 'DOCUMENT_TOO_LARGE') return 'embedded-image-byte-budget';
   if (error.code === 'DOCUMENT_RENDER_FAILED' || isSourceFailure(error.code, error.reason)) return INVALID;
@@ -100,6 +102,8 @@ export class PptxPictures {
       return true;
     } catch (error) {
       aborted(this.signal);
+      const exhausted = memoryFailure(error);
+      if (exhausted) throw exhausted;
       if (error instanceof DocumentError) readError(error, this.signal);
       return false;
     }
@@ -171,7 +175,11 @@ export class PptxPictures {
             ...(plan.standaloneDefaultImage ? { renderedImage: 'default' } : { renderedFrame: 1 }) }) };
         let image;
         try { image = await pptxPicturePng(data, plan, source.crop, this.limits, this.renderer, this.signal); }
-        catch (error) { image = { reason: error instanceof DocumentError ? readError(error, this.signal) : INVALID }; }
+        catch (error) {
+          const exhausted = memoryFailure(error);
+          if (exhausted) throw exhausted;
+          image = { reason: error instanceof DocumentError ? readError(error, this.signal) : INVALID };
+        }
         if ('reason' in image) result = { reason: image.reason, evidence };
         else {
           const pngHash = digest(image.png), previous = pngs.get(pngHash);

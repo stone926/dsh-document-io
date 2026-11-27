@@ -36,7 +36,7 @@ export function inspectProductionBuild(directory, source) {
   const manifest = JSON.parse(bytes);
   if (manifest.schemaVersion !== 1 || manifest.mode !== 'production' || manifest.package?.name !== source.name || manifest.package?.version !== source.version) throw new Error('Invalid production build manifest identity or mode');
   for (const tool of ['node', 'typescript', 'esbuild']) if (typeof manifest.tools?.[tool] !== 'string' || !manifest.tools[tool]) throw new Error(`Missing build tool version: ${tool}`);
-  for (const lock of ['package-lock.json', 'worker/uv.lock']) {
+  for (const lock of ['package-lock.json']) {
     if (!/^[a-f0-9]{64}$/.test(manifest.locks?.[lock] ?? '') || sha256(fs.readFileSync(trustedFile(directory, lock))) !== manifest.locks[lock]) throw new Error(`Build lock hash mismatch: ${lock}`);
   }
   const lock = JSON.parse(fs.readFileSync(trustedFile(directory, 'package-lock.json'), 'utf8'));
@@ -57,7 +57,6 @@ export function inspectProductionBuild(directory, source) {
   const actual = inventory(packageDirectory, 'package');
   const expected = [...manifest.files].sort((a, b) => a.path.localeCompare(b.path));
   if (!isDeepStrictEqual(actual, expected)) throw new Error('Production package differs from build file inventory');
-  if (manifest.files.find(file => file.path === 'package/worker/uv.lock')?.sha256 !== manifest.locks['worker/uv.lock']) throw new Error('Packaged worker lock differs from source lock');
   if (fs.existsSync(path.join(buildRoot, 'maps')) && !isDeepStrictEqual(inventory(path.join(buildRoot, 'maps'), 'maps'), [...manifest.sourceMaps].sort((a, b) => a.path.localeCompare(b.path)))) throw new Error('Production source maps differ from build file inventory');
   const packaged = JSON.parse(fs.readFileSync(path.join(packageDirectory, 'package.json'), 'utf8'));
   if (packaged.name !== source.name || packaged.version !== source.version || packaged.devDependencies && Object.keys(packaged.devDependencies).length) throw new Error('Invalid production package identity or development dependencies');

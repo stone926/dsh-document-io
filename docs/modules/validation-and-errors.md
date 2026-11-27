@@ -6,7 +6,7 @@
 |---|---|---|
 | 模型参数/来源 | [host/read-tool.ts](../../src/host/read-tool.ts)、[host/image-tool.ts](../../src/host/image-tool.ts)、[host/export-tool.ts](../../src/host/export-tool.ts)、[host/source.ts](../../src/host/source.ts)、[host/mutation-guard.ts](../../src/host/mutation-guard.ts)、[selection.ts](../../src/selection.ts) | 类型、组合、范围和 provider 访问；docio 修改拒绝 |
 | 资源/存储 | [resource-uri.ts](../../src/resource-uri.ts)、[resource-registry.ts](../../src/resource-registry.ts)、[cache.ts](../../src/cache.ts)、[paths.ts](../../src/paths.ts) | 原始 URI 白名单、登记、identity/hash、路径包含关系、真实目录和大小 |
-| worker 输入 | [office-worker.ts](../../src/office-worker.ts)、[worker_input.py](../../worker/dsh_document_worker/worker_input.py)、[__main__.py](../../worker/dsh_document_worker/__main__.py) | 私有路径、签名/格式、ZIP/CFB 元数据、必要结构与资源预算 |
+| worker 输入 | [office-worker.ts](../../src/office-worker.ts)、[node-worker-server.ts](../../src/node-worker-server.ts) | 私有路径、签名/格式、ZIP/CFB 元数据、必要结构与资源预算 |
 | worker 输出 | [validate-result.ts](../../src/validate-result.ts) | 元数据、页号、文本/索引一致性、JSON 和 PNG 形状/预算 |
 | 原生图片 | [pptx-pictures.ts](../../src/pptx-pictures.ts)、[office-static-image.ts](../../src/office-static-image.ts) | raster 解码、像素限制与可证明坐标 |
 
@@ -31,13 +31,13 @@ DOC 容器检查提取 WordDocument 主流标识与加密状态，XLS/PPT 保留
 
 ## 错误与恢复
 
-[errors.ts](../../src/errors.ts) 和 worker [errors.py](../../worker/dsh_document_worker/errors.py) 传递 code、stage、retryable/details；[office-errors.ts](../../src/office-errors.ts) 将已知 native 诊断映射为受控说明，未知 native 文本不直接外泄。
+[errors.ts](../../src/errors.ts) 传递 code、stage、retryable/details；[office-errors.ts](../../src/office-errors.ts) 将已知 native 诊断映射为受控说明，未知 native 文本不直接外泄。
 
 电子书 worker 线程的 `error` 事件使用固定句子 `Electronic book worker failed.` / `Electronic book image worker failed.`，事件对象保存在不可枚举的 `cause`。[ebook-worker-failure.ts](../../src/ebook-worker-failure.ts) 的 `failurePayload` 生成 worker 线程回传的失败：`DocumentError` 保留 code、句子和 details；其他异常按操作使用固定句子——解析为 `DOCUMENT_CORRUPT` 与 `Electronic book parsing failed.`，图片归一化为 `DOCUMENT_RENDER_FAILED` 与 `Electronic book image rendering failed.`——异常名与文本（至多 512 个字符）保存在 `details.exception`。解析与图片两条路径的主线程都把回传的 details 交给 `DocumentError`。
 
 [worker-supervisor.ts](../../src/worker-supervisor.ts) 只在子进程回传的错误 message 是不超过 300 个字符、不含控制字符（C0、DEL、C1、U+2028/2029）的非空单行时把它用作句子；否则句子为 `Document worker reported a failure.`，原字符串保存在 `details.workerMessage`。code、stage、retryable 与其余字段照常传递。
 
-结构化阅读解析与 PDF 原生文本提取只把描述来源本身的失败记录到资源状态：`errors.ts` 的 `isSourceFailure` 列出这些 code（损坏、加密、类型不符、格式不支持、超出预算、解析或输出协议失败、页号与参数错误）。超时、容量、后端不可用、存储不可用和 worker 崩溃不记录，下一次读取重新解析。reason 为 `memory-exhausted` 的 `DOCUMENT_TOO_LARGE` 表示 PDFium 或 Python worker 内存分配失败。`isSourceFailure(code, reason)` 对它返回 false，错误标为可重试，状态里早先留下的这类记录在读取时被忽略。结构化阅读的记录带有服务配置的摘要，配置改变后同一来源重新解析；PDF 的记录只对冻结 URI 重放，原文件路径每次重新提取。捕获值没有字符串 code 时保存 code `DOCUMENT_PARSE_FAILED` 与固定句子 `Document parsing failed unexpectedly.`。PDF 路径对非对象的抛出值同样保存这条固定记录，并原样重新抛出该值。Word 路径记录的失败在捕获值没有字符串 code 时使用固定句子：DOC 归一化为 `DOCUMENT_CONVERSION_FAILED` 与 `Document normalization failed unexpectedly.`，文档布局为 `DOCUMENT_RENDER_FAILED` 与 `Document layout rendering failed unexpectedly.`，布局页文本提取为 `DOCUMENT_PARSE_FAILED` 与 `Document parsing failed unexpectedly.`；`layout/recovery.txt`、`diagnostics.txt` 和布局页阅读正文打印的是这些记录。
+结构化阅读解析与 PDF 原生文本提取只把描述来源本身的失败记录到资源状态：`errors.ts` 的 `isSourceFailure` 列出这些 code（损坏、加密、类型不符、格式不支持、超出预算、解析或输出协议失败、页号与参数错误）。超时、容量、后端不可用、存储不可用和 worker 崩溃不记录，下一次读取重新解析。reason 为 `memory-exhausted` 的 `DOCUMENT_TOO_LARGE` 表示 文档进程 内存分配失败。`isSourceFailure(code, reason)` 对它返回 false，错误标为可重试，状态里早先留下的这类记录在读取时被忽略。结构化阅读的记录带有服务配置的摘要，配置改变后同一来源重新解析；PDF 的记录只对冻结 URI 重放，原文件路径每次重新提取。捕获值没有字符串 code 时保存 code `DOCUMENT_PARSE_FAILED` 与固定句子 `Document parsing failed unexpectedly.`。PDF 路径对非对象的抛出值同样保存这条固定记录，并原样重新抛出该值。Word 路径记录的失败在捕获值没有字符串 code 时使用固定句子：DOC 归一化为 `DOCUMENT_CONVERSION_FAILED` 与 `Document normalization failed unexpectedly.`，文档布局为 `DOCUMENT_RENDER_FAILED` 与 `Document layout rendering failed unexpectedly.`，布局页文本提取为 `DOCUMENT_PARSE_FAILED` 与 `Document parsing failed unexpectedly.`；`layout/recovery.txt`、`diagnostics.txt` 和布局页阅读正文打印的是这些记录。
 
 Word 字段预处理把 `memory-exhausted` 原样传回调用方，不启动归一化或原始二进制兜底；字段证据本身超过配置预算时，原件仍可归一化。Word 读取线程超过 V8 托管堆上限则报告 `DOCUMENT_TOO_LARGE`；该上限不等于整个进程的 RSS 上限。
 
@@ -74,10 +74,10 @@ read 的文档与 docio 分支（含 `view=image`）、`renderDocumentImage`、`
 
 1. recovery 调用 ` Try read {JSON}.`：调用已通过 `safeRecovery` 校验，错误类别不是 `input`（参数与范围错误），并且至少有一个参数值与失败调用不同。`file_path` 与失败调用的路径参数比较，失败调用使用 provider 路径时还与它解析到的显示路径比较；`view=auto` 与缺省 view 等同。转义后超过 320 个 code point 的 recovery 提示不使用。
 2. 重试：retryClass 为 `after-capacity` 或类别为 `busy` 时为 ` Retry the same call shortly.`；`DOCUMENT_TIMEOUT` 与 reason 为 `memory-exhausted` 的错误按失败调用解析到的格式取词：`document-formats.ts` 的 `narrowingSelectors` 给出能让该格式解析器少做工作的选择器（PDF 为 page，工作簿为 sheet 与 range），去掉失败调用已使用的选择器后还有剩余时为 ` Retry, or select a smaller part with <选择器>.`，否则（Word、演示文稿、电子书、docio URI、图片视图或格式未知）为 ` Retry the same call.`；`resume-with-cache` 且已提交单元数大于 0 时为 ` Retry the same call; {n} completed units are cached.`。
-3. 用户操作：`requiresUserAction` 或 `DOCUMENT_SETUP_REQUIRED` 时为 ` Ask the user to open the dsh-document-io plugin details; retrying will not help.`。
+3. 用户操作：`requiresUserAction` 时为 ` Resolve the reported condition before retrying.`。
 4. 以上都不适用时没有提示。
 
-category、stage、reason、retryClass、requiresUserAction、progress、recovery、residualPath、诊断 slug 和 setup 入口由 `errorDiagnostic` 组成 DTO，保存在错误对象的 `diagnosticDTO`/`details` 上，错误对象另有 `stage/retryable/backend/reason/diagnostic` 属性；这些字段不写入 message。DTO 的形状由 [error-v5.schema.json](../../src/contracts/error-v5.schema.json) 描述，测试用宿主的 schema 校验器核对。
+category、stage、reason、retryClass、requiresUserAction、progress、recovery、residualPath、诊断 slug由 `errorDiagnostic` 组成 DTO，保存在错误对象的 `diagnosticDTO`/`details` 上，错误对象另有 `stage/retryable/backend/reason/diagnostic` 属性；这些字段不写入 message。DTO 的形状由 [error-v5.schema.json](../../src/contracts/error-v5.schema.json) 描述，测试用宿主的 schema 校验器核对。
 
 导出包发布失败且输出目录无法清空时，[host/export-files.ts](../../src/host/export-files.ts) 调用 `noteResidualExport(error, directory)`：错误句子后接 `An incomplete export remains in the output directory; choose a new directory for retry.`（由 `joinSentences` 连接，前一句没有结束标点时补句点），目录路径只保存在错误对象的 `residualPath` 与 DTO 的 `residualPath` 上。`HostDocumentError` 据此重新组成 message，仍受单行与 600 个 code point 的约束；其他 Error 的 message 原地追加该提示。
 
@@ -94,7 +94,7 @@ PDF 原生 manifest 校验实际 artifact bytes/hash、严格 UTF-8/LF、完整�
 
 调用者取消保留 `FS_ABORTED` 语义，不返回迟到 partial。未建立 offset、源变化、旧 recipe/renderer 变化要给资源/输入错误；已识别 inline loss 则是正文中的 warning/marker，不能一概变成文件不可读。
 
-worker 限制 Python 的网络与 DNS 调用，并使用环境变量白名单。原生代码运行在当前进程的操作系统权限下。
+worker 使用环境变量白名单。原生代码运行在当前进程的操作系统权限下。
 
 测试入口：[host-errors.test.js](../../test/host-errors.test.js)、[presentation-escape.test.js](../../test/presentation-escape.test.js)、[office-errors.test.js](../../test/office-errors.test.js)、[container-preparation.test.js](../../test/container-preparation.test.js)、[worker/tests/](../../worker/tests/)。
 

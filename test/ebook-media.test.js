@@ -27,7 +27,7 @@ test('public EPUB export retains audio above image limits and video poster pixel
     'book.opf': Buffer.from('<package><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/><item id="m" href="sound.mp3" media-type="audio/mpeg"/><item id="p" href="poster.png" media-type="image/png"/></manifest><spine><itemref idref="c"/></spine></package>'),
     'c.xhtml': Buffer.from('<html><body><p>Static explanation</p><audio src="sound.mp3" autoplay=""/><video poster="poster.png"/></body></html>'), 'sound.mp3': sound, 'poster.png': poster }));
   const source = { path: 'media.epub', identity: 'media', world: 'test', scope: 'test', stat: async () => ({ kind: 'file', version: 'v1', size: bytes.length }), open: async function* () { yield bytes; } };
-  const service = new DocumentService({ maxImageBytes: 1024 }, { workspace, worker: { request: async () => { throw Error('Unexpected Python'); }, dispose: async () => {} } });
+  const service = new DocumentService({ maxImageBytes: 1024 }, { workspace, officeWorker: { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} } });
   t.after(() => service.close()); const args = { source, format: 'epub', workspace };
   const reading = await service.readResource(args); assert.ok(reading.lines.some(line => line.text.includes('Static explanation')));
   const exported = await service.exportResource({ ...args, exportFormat: 'html' }), html = exported.files.find(file => file.name.startsWith('chapters/')).data.toString();

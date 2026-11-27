@@ -13,6 +13,7 @@ export interface DecodedEquation {
 }
 
 export class EquationError extends Error {
+  streamOffset?: number;
   constructor(readonly code: string, message: string, readonly offset = 0) { super(message); }
 }
 export const equationHash = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');

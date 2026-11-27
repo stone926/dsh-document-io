@@ -21,7 +21,7 @@ import { composeErrorMessage, ERROR_MESSAGE_CAP, errorHint, joinSentences } from
 import { escapeLine } from '../dist/presentation/escape.js';
 import { ResourceRegistry } from '../dist/resource-registry.js';
 
-const USER_ACTION = ' Ask the user to open the dsh-document-io plugin details; retrying will not help.';
+const USER_ACTION = ' Resolve the reported condition before retrying.';
 const RETRY_SHORTLY = ' Retry the same call shortly.';
 const RETRY_SAME = ' Retry the same call.';
 const RESIDUAL_NOTICE = 'An incomplete export remains in the output directory; choose a new directory for retry.';
@@ -134,7 +134,6 @@ test('hint selection takes the first applicable class: recovery, retry, user act
   assert.equal(errorHint(facts({ retryClass: 'resume-with-cache', committedUnits: 0 })), '');
   assert.equal(errorHint(facts({ retryClass: 'resume-with-cache' })), '');
   assert.equal(errorHint(facts({ requiresUserAction: true })), USER_ACTION);
-  assert.equal(errorHint(facts({ code: 'DOCUMENT_SETUP_REQUIRED', category: 'capability' })), USER_ACTION);
   assert.equal(errorHint(facts({ retryClass: 'after-capacity', requiresUserAction: true })), RETRY_SHORTLY);
   assert.match(errorHint(facts({ recovery, retryClass: 'after-capacity', requiresUserAction: true })), /^ Try read /);
   const unusable = { file_path: `docio://a.pdf/${'x'.repeat(400)}` };
@@ -385,12 +384,8 @@ test('service errors with a document code keep their structure and lose it from 
   });
   const outOfRange = toHostError(range, { args: { file_path: 'C:/work/a.pdf', page: 99 } });
   assert.equal(outOfRange.message, 'Page must be from 1 to 2.');
-  const setup = toHostError(new DocumentError('DOCUMENT_SETUP_REQUIRED', 'Prepare the document environment.', {
-    stage: 'setup',
-    requiresUserAction: true,
-  }));
-  assert.equal(setup.message, `Prepare the document environment.${USER_ACTION}`);
-  assert.deepEqual(setup.diagnosticDTO.setup, { bundle: 'dsh-document-io', action: 'open-bundle' });
+  const action = toHostError(new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'Restore the configured provider.', { requiresUserAction: true }));
+  assert.equal(action.message, `Restore the configured provider.${USER_ACTION}`);
   const residual = new DocumentError('DOCUMENT_EXPORT_FAILED', 'Export failed.');
   residual.residualPath = 'C:/work/out';
   assert.equal(toHostError(residual).diagnosticDTO.residualPath, 'C:/work/out');

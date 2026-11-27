@@ -10,7 +10,7 @@ export interface EmbeddedResult {
   issue: { code: string; message: string; details: EquationFacts } | null;
 }
 
-function compObjProgId(data: Buffer): string | undefined {
+export function compObjProgId(data: Buffer): string | undefined {
   if (data.length < 32 || data.readUInt32LE() !== 0xfffe0001) return;
   let offset = 28;
   function string(): Buffer | undefined {

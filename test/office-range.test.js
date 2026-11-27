@@ -5,17 +5,16 @@ import { mkdtemp, writeFile, rm, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { Context } from '@deepseek-ai/cordis';
 import { OfficeHost } from '../dist/office-host.js';
 import { OfficeRangeRenderer, RANGE_RUNTIME_POLICY, checkRangeRuntime } from '../dist/office-adapter.js';
 import { Config, resolveAdapterCaps } from '../dist/config.js';
-import { workerEnvironment } from '../dist/worker-supervisor.js';
 import { DocumentService } from '../dist/document-service.js';
+import { generateRangeFixtures } from '../scripts/generate-office-range.mjs';
+import { rangePixelCounts } from './image-pixels.js';
+import { hideLegacyFixtureSheet } from './legacy-xls-fixture.js';
 import { nativeOfficeTest } from './native-office-scratch.js';
 
-const execute = promisify(execFile);
 const hash = value => createHash('sha256').update(value).digest('hex');
 async function temporary(t) {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-range-test-'));
@@ -158,7 +157,7 @@ test('R refuses changed input, bad raster metadata, wrong sheet/range, and multi
   await assert.rejects(changed.renderer.render(changed.snapshot, { sheet: '预算 表', range: 'A1:D6' }), { code: 'DOCUMENT_SOURCE_CHANGED' });
 });
 
-const real = process.env.DSH_DOCUMENT_RANGE_REAL === '1' && Boolean(process.env.DSH_DOCUMENT_PYTHON);
+const real = process.env.DSH_DOCUMENT_RANGE_REAL === '1';
 async function realProvider(t, root) {
   const { default: OfficeKit } = await import('@deepseek-ai/dsh-office-kit');
   const ctx = new Context();
@@ -183,17 +182,13 @@ test('R encoded attachment limits give a recoverable range budget error and miss
   assert.ok(result.warnings.some(warning => warning.includes('missing fonts')));
 });
 
-nativeOfficeTest('real Host R preserves styled Chinese sheet selection, legitimate blank range, and rejects multi-tile area', { skip: !real && 'Set DSH_DOCUMENT_RANGE_REAL=1 and the existing DSH_DOCUMENT_PYTHON', timeout: 240000 }, async (t, root) => {
-  const generator = fileURLToPath(new URL('../scripts/generate-office-range.py', import.meta.url));
-  const env = workerEnvironment(root);
-  await execute(process.env.DSH_DOCUMENT_PYTHON, [generator, 'generate', root], { env, windowsHide: true, maxBuffer: 4096, timeout: 60000 });
+nativeOfficeTest('real Host R preserves styled Chinese sheet selection, legitimate blank range, and rejects multi-tile area', { skip: !real && 'Set DSH_DOCUMENT_RANGE_REAL=1 with the pinned Host provider', timeout: 240000 }, async (t, root) => {
+  await generateRangeFixtures(root);
   const provider = await realProvider(t, root);
   const renderer = new OfficeRangeRenderer({ host: new OfficeHost(() => provider), enabled: true });
   const snapshot = { directory: root, file: join(root, 'range-styled.xlsx'), hash: hash(await readFile(join(root, 'range-styled.xlsx'))) };
   const result = await renderer.render(snapshot, { sheet: '预算 表', range: 'A1:D6' });
-  const imagePath = join(root, 'pixel-probe.png'); await writeFile(imagePath, result.image);
-  const pixelOutput = await execute(process.env.DSH_DOCUMENT_PYTHON, [generator, 'pixels', imagePath], { env, windowsHide: true, maxBuffer: 4096, timeout: 10000 });
-  const pixels = JSON.parse(pixelOutput.stdout);
+  const pixels = await rangePixelCounts(result.image);
   assert.ok(pixels.opaque > pixels.pixels * 0.95); assert.ok(pixels.yellow > 1000); assert.ok(pixels.purple > 1000); assert.ok(pixels.black > 500); assert.equal(pixels.red, 0);
   const blank = await renderer.render(snapshot, { sheet: '预算 表', range: 'Z100:AA101' });
   assert.ok(blank.image.length > 33); assert.equal(blank.range, 'Z100:AA101');
@@ -201,8 +196,7 @@ nativeOfficeTest('real Host R preserves styled Chinese sheet selection, legitima
   const legacy = { directory: root, file: join(root, 'legacy.xls'), hash: hash(legacyBytes) };
   await writeFile(legacy.file, legacyBytes);
   const oldGrid = await renderer.render(legacy, { format: 'xls', sheet: 'Sheet1', range: 'A1:A3' });
-  await writeFile(imagePath, oldGrid.image);
-  const oldPixels = JSON.parse((await execute(process.env.DSH_DOCUMENT_PYTHON, [generator, 'pixels', imagePath], { env, windowsHide: true, maxBuffer: 4096, timeout: 10000 })).stdout);
+  const oldPixels = await rangePixelCounts(oldGrid.image);
   assert.ok(oldPixels.black > 100); assert.equal(oldGrid.sourceSha256, legacy.hash);
   const large = { directory: root, file: join(root, 'cancel-large.xlsx'), hash: hash(await readFile(join(root, 'cancel-large.xlsx'))) };
   await assert.rejects(renderer.render(large, { sheet: 'Cancellation synthetic', range: 'A1:D60000' }), error => error.details.reason === 'range-too-large');
@@ -211,14 +205,11 @@ nativeOfficeTest('real Host R preserves styled Chinese sheet selection, legitima
   assert.equal(hash(await readFile(legacy.file)), legacy.hash);
 });
 
-nativeOfficeTest('real shared range service renders the exact saved hidden worksheet, row and column with original provenance', { skip: !real && 'Requires the pinned Host provider and Python fixture builder', timeout: 240000 }, async (t, root) => {
-  const generator = fileURLToPath(new URL('../scripts/generate-office-range.py', import.meta.url));
-  const python = process.env.DSH_DOCUMENT_PYTHON, env = workerEnvironment(root);
-  const command = args => execute(python, [generator, ...args], { env, windowsHide: true, maxBuffer: 4096, timeout: 60000 });
+nativeOfficeTest('real shared range service renders the exact saved hidden worksheet, row and column with original provenance', { skip: !real && 'Set DSH_DOCUMENT_RANGE_REAL=1 with the pinned Host provider', timeout: 240000 }, async (t, root) => {
   const provider = await realProvider(t, root);
-  const service = new DocumentService({ pythonPath: python, enableWorksheetRangeImages: true }, { workspace: root, getOfficeProvider: () => provider });
+  const service = new DocumentService({ enableWorksheetRangeImages: true }, { workspace: root, getOfficeProvider: () => provider });
   t.after(() => service.close());
-  await command(['generate', root]);
+  await generateRangeFixtures(root);
   async function source(file) {
     const bytes = await readFile(file), version = hash(bytes);
     return { path: file, identity: file, size: bytes.length, version,
@@ -241,9 +232,7 @@ nativeOfficeTest('real shared range service renders the exact saved hidden works
     assert.equal(proof.revealedColumnSpans, columns);
     assert.equal(proof.defaultRowsHidden, zeroHeight);
     assert.notEqual(proof.renderedSha256, proof.inputSha256);
-    const image = join(root, 'hidden.png');
-    await writeFile(image, result.image);
-    const pixel = JSON.parse((await command(['pixels', image])).stdout);
+    const pixel = await rangePixelCounts(result.image);
     assert.ok(pixel[color] > 100, 'expected selected cells after revealing saved dimensions');
     assert.equal(pixel.red, 0, 'a visible distractor sheet must never supply pixels');
   }
@@ -252,7 +241,7 @@ nativeOfficeTest('real shared range service renders the exact saved hidden works
 
   const fixture = fileURLToPath(new URL('./fixtures/office/SimpleWithFormula.xls', import.meta.url));
   const legacyFile = join(root, 'hidden-legacy.xls');
-  await command(['hide-legacy-sheet', fixture, legacyFile]);
+  await hideLegacyFixtureSheet(fixture, legacyFile);
   const before = await source(fixture), hidden = await source(legacyFile);
   const selection = { sheet: 'Sheet1', range: 'A1:D6' };
   const visibleResult = await service.render({ source: before, format: 'xls', selection });

@@ -42,11 +42,11 @@ async function setup(t,pdfTextWorker,getOfficeProvider,{nativeOffice=false}={}) 
  const evidence={xml:new Map(),parts:new Map()};
  const wordReader=fixtureWordReader(input=>{const value=graph(input.toString());value.source.sha256=hash(input);return value;},
   {calls,sourceXml:target=>evidence.xml.get(place(target)),part:name=>evidence.parts.get(name)});
- const service=new DocumentService({}, {workspace,worker,...(!nativeOffice&&{officeWorker:worker}),rendererWorker:worker,pdfTextWorker,wordReader,getOfficeProvider});
+ const service=new DocumentService({}, {workspace,...(!nativeOffice&&{officeWorker:worker}),rendererWorker:worker,pdfTextWorker,wordReader,getOfficeProvider});
  t.after(async()=>{await service.close();await rm(workspace,{recursive:true,force:true})});return{service,workspace,worker,officeWorker:worker,wordReader,calls,evidence};
 }
 function reopened(t,workspace,request=async op=>assert.fail(`A stored Word resource requested ${op}`)) {
- const service=new DocumentService({}, {workspace,worker:{request,async dispose(){}},wordReader:storedOnlyWordReader(assert.fail)});
+ const service=new DocumentService({}, {workspace,officeWorker:{request,async dispose(){}},wordReader:storedOnlyWordReader(assert.fail)});
  t.after(()=>service.close());return service;
 }
 test('Word semantic aliases resolve local objects before full reading, source mapping and export share admitted text',async t=>{

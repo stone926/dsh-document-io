@@ -9,7 +9,7 @@ const ARGUMENT_PREFIX = 'invalid arguments: ';
 const EMPTY_SENTENCE = 'Document operation failed.';
 const RETRY_SHORTLY = ' Retry the same call shortly.';
 const RETRY_SAME = ' Retry the same call.';
-const USER_ACTION = ' Ask the user to open the dsh-document-io plugin details; retrying will not help.';
+const USER_ACTION = ' Resolve the reported condition before retrying.';
 const SENTENCE_END = /[.!?。！？…]$/u;
 
 export type RecoveryArguments = Readonly<Record<string, string | number>>;
@@ -99,7 +99,7 @@ function retryHint(facts: ErrorMessageFacts): string {
 }
 
 function userActionHint(facts: ErrorMessageFacts): string {
-  return facts.requiresUserAction || facts.code === 'DOCUMENT_SETUP_REQUIRED' ? USER_ACTION : '';
+  return facts.requiresUserAction ? USER_ACTION : '';
 }
 
 export function errorHint(facts: ErrorMessageFacts): string {

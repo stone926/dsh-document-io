@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import { dirname, basename, isAbsolute, join, relative, sep } from 'node:path';
 import { createInterface } from 'node:readline';
-import { DocumentError, MEMORY_EXHAUSTED } from './errors.js';
+import { DocumentError, memoryFailure, MEMORY_EXHAUSTED } from './errors.js';
 import { WORKER_PROTOCOL_VERSION } from './worker-supervisor.js';
 
 export async function ownedPath(root: string, path: string | undefined, allowMissing: boolean): Promise<string> {
@@ -29,11 +29,12 @@ export async function serveWorker<Request extends WorkerFrame>(name: string, run
       const result = await run(task, root);
       process.stdout.write(JSON.stringify({ id, protocolVersion: WORKER_PROTOCOL_VERSION, ok: true, result }) + '\n');
     } catch (error) {
-      const failure = error instanceof DocumentError ? error
-        : new DocumentError('DOCUMENT_OPERATION_FAILED', name + ' worker operation failed.', { stage: 'document' });
+      const failure = memoryFailure(error) ?? (error instanceof DocumentError ? error
+        : new DocumentError('DOCUMENT_OPERATION_FAILED', name + ' worker operation failed.', { stage: 'document' }));
       process.stdout.write(JSON.stringify({ id, protocolVersion: WORKER_PROTOCOL_VERSION, ok: false,
         retireWorker: failure.reason === MEMORY_EXHAUSTED,
         error: { ...failure.details, stage: failure.stage, retryable: failure.retryable, code: failure.code, message: failure.message } }) + '\n');
+      if (failure.reason === MEMORY_EXHAUSTED) return;
     }
   }
 }

@@ -1,6 +1,6 @@
 # 数学公式阅读表示
 
-Node 的 Word OMML 与 DOCX EQ 使用 [office-math-latex.ts](../../src/office-math-latex.ts) 进行 `latex-readability-v2` 整理。PPTX OMML、MTEF v3/v5、AxMath 和原始 DOC EQ 使用 [latex_readability.py](../../worker/dsh_document_worker/latex_readability.py)。两端提供源结构明确的脚标基底、根号索引、定界符生成和 LaTeX 片段整理。EQ 的准入与来源绑定见 [Word 源图](word-source-graph.md)。
+Node 的 Word OMML 与 DOCX EQ 使用 [office-math-latex.ts](../../src/office-math-latex.ts) 进行 `latex-readability-v2` 整理。PPTX OMML、MTEF v3/v5、AxMath 和原始 DOC EQ 使用 [office-math-latex.ts](../../src/office-math-latex.ts)。两端提供源结构明确的脚标基底、根号索引、定界符生成和 LaTeX 片段整理。EQ 的准入与来源绑定见 [Word 源图](word-source-graph.md)。
 
 Node 的字母分类和 Unicode 规范化使用运行时的 Unicode 数据。Word 读取指纹记录该数据版本。
 
@@ -48,10 +48,10 @@ PPTX 公式由 `pptx-compat.ts` 取转换结果的文本，以 `$…$` 写入当
 
 整理只改变已界定的 LaTeX 表达冗余。代数等价化、变量乘积转为函数、间距删除、箭头方向/位置改写和缺失内容补全均没有整理规则；斜体字母数字符号、n-ary 上下限位置与 EF08 字距的处理位于上述转换器生成阶段，整理器不对完成的字符串做对应改写。结果继续受源转换器的有限语法、Unicode TeX 字体与数学包要求以及未知内容的局部解释范围约束。
 
-Word 图物化的测试覆盖原生 OMML 和嵌入 CFB 对象。[OMML 测试](../../test/word-omml.test.js) · [MTEF 与 AxMath 测试](../../test/word-embedded-math.test.js)。Python 转换测试见 [test_latex_readability.py](../../worker/tests/test_latex_readability.py)、[test_omml_latex.py](../../worker/tests/test_omml_latex.py)、[test_word_mtef.py](../../worker/tests/test_word_mtef.py)、[test_word_mtef_v3.py](../../worker/tests/test_word_mtef_v3.py) 和 [test_word_axmath.py](../../worker/tests/test_word_axmath.py)。
+Word 图物化的测试覆盖原生 OMML 和嵌入 CFB 对象。[OMML 测试](../../test/word-omml.test.js) · [MTEF 与 AxMath 测试](../../test/word-embedded-math.test.js)。
 
 ## 字体绑定符号
 
-Node 的 [symbol-maps.ts](../../src/symbol-maps.ts) 与 Python 的 [symbol_maps.py](../../worker/dsh_document_worker/symbol_maps.py) 从同一份 `symbol_maps.json` 读取固定字体编码表及精确字体别名。Symbol 映射结合 ReportLab 4.4.10 SymbolEncoding/AGL 与 Unicode U+239B–U+23AE 具名技术部件；部件记录 `component=true` 和源 glyphName，不将多个源部件拼为完整括号。只有 F000–F0FF 私用字符按字节偏移还原；其他 PUA 不取低字节。未映射字符显示 `[U+XXXX]`，诊断码为 `SYMBOL_PUA_UNMAPPED`；已映射记录使用 `SYMBOL_PUA_DECODED`。
+Node 的 [symbol-maps.ts](../../src/symbol-maps.ts) 从同一份 `symbol-maps.json` 读取固定字体编码表及精确字体别名。Symbol 映射结合 ReportLab 4.4.10 SymbolEncoding/AGL 与 Unicode U+239B–U+23AE 具名技术部件；部件记录 `component=true` 和源 glyphName，不将多个源部件拼为完整括号。只有 F000–F0FF 私用字符按字节偏移还原；其他 PUA 不取低字节。未映射字符显示 `[U+XXXX]`，诊断码为 `SYMBOL_PUA_UNMAPPED`；已映射记录使用 `SYMBOL_PUA_DECODED`。
 
 OMML 通过源 `m:r/w:rPr/w:rFonts` 的逐字符字体槽声明解释 run 字符，转换证据保存在 `provenance.symbolMappings`。未知 PUA 在 LaTeX 中显示 `\text{[U+XXXX]}`，空 OMML 源以 `MATH_SOURCE_EMPTY` 和 `source-has-no-equation-content` 区分。PPTX 读取器在无内容的空数学节点位置生成 `[equation unavailable: source empty]`，并保留带 part/math ID 的诊断；可用的 AlternateContent 图片 fallback 保留为图片对象；没有文字的 OLE 公式对象（ProgID 以 `Equation.` 开头）在预览图片可用时成为图片对象，否则在 AlternateContent 展开后留在幻灯片中的对象于其 frame 位置显示 `[equation object not decoded]` 并记录 `MATH_OBJECT_NOT_DECODED`，见 [Worker 与解析](worker-and-parsing.md)；缺失源 glyph、未知字体和未声明字体继承没有可用字形证据时仍保持局部未解释范围。

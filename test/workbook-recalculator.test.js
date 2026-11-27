@@ -158,7 +158,7 @@ test('formula legend and lazy details freeze recalculated root/cell/range with s
   assert.equal(following.lines[0].number, 2);
   assert.equal(h.calls.filter(([op]) => op === 'recalculate').length, 1);
   await h.service.close();
-  const reopened = new DocumentService({}, { workspace: h.service.workspace, worker: { request() { throw new Error('No engine/worker on replay'); }, async dispose() {} } });
+  const reopened = new DocumentService({}, { workspace: h.service.workspace, officeWorker: { request() { throw new Error('No engine/worker on replay'); }, async dispose() {} } });
   t.after(() => reopened.close());
   const replay = await reopened.readResource({ ...args, resourceUri: cell.resourceUri });
   assert.deepEqual(replay.lines, cell.lines);
@@ -223,7 +223,7 @@ async function harness(t, config = {}) {
     await writeFile(path, bytes);
     return { path, bytes: Buffer.byteLength(bytes), missingFonts: [] };
   }
-  const service = new DocumentService({ ...config }, { workspace, worker, officeWorker: worker, workbookWorker: worker, rendererWorker: worker, provider });
+  const service = new DocumentService({ ...config }, { workspace, officeWorker: worker, workbookWorker: worker, rendererWorker: worker, provider });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   return { service, source, provider, worker, calls, input, save, workspace };
 }

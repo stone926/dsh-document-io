@@ -38,6 +38,7 @@ export interface ReadingRecipe {
   version: string; selection: Selection | null; lineWidth: number;
   renderDpi: number; officeInputPolicy: string;
   officeGeneration?: string | null;
+  normalizationGeneration?: string | null;
   grid: GridOptions; backend: string | null; intent: string;
 }
 export interface TextResource {

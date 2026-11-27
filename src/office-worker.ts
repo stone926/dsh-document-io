@@ -11,7 +11,7 @@ import type { WorkerRequestData } from './worker-types.js';
 interface Request extends WorkerFrame {
   format: string; config: DocumentConfig; source: string; outputDir?: string; page?: number; pageLimit?: boolean;
   parserFingerprint?: string; selection?: Selection; slidePages?: readonly number[];
-  imagePlan?: WorkerRequestData['imagePlan'];
+  imagePlan?: WorkerRequestData['imagePlan']; failure?: WorkerRequestData['failure'];
 }
 
 let imagesConfigured = false;
@@ -32,6 +32,11 @@ await serveWorker('Office', async (task: Request, root) => {
   if (output === source) throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Office artifacts require a separate directory.');
   if ((format === 'doc' || format === 'xls' || format === 'ppt') && (op === 'inspect' || op === 'prepare_legacy' || op === 'prepare_slide_pdf')) {
     return packOfficeResult(await legacyOfficeOperation(op, source, format, output, config, task.pageLimit !== false, task.selection), source);
+  }
+  if (format === 'doc' && output && (op === 'word_binary' || op === 'word_legacy' || op === 'word_prepare_doc')) {
+    if (op === 'word_binary') await configureImages();
+    const { docBinaryOperation } = await import('./doc-binary-operations.js');
+    return packOfficeResult(await docBinaryOperation(op, source, output, config, task.failure), source);
   }
   if (op === 'render_static_image' && format === 'docx' && output) {
     const plan = task.imagePlan;

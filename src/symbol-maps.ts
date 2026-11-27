@@ -16,7 +16,7 @@ interface StoredTable {
   bytes: Record<string, string>; technicalGlyphNames?: Record<string, string>;
 }
 
-export const SYMBOL_MAPS_FILE = packagePath('worker', 'dsh_document_worker', 'symbol_maps.json');
+export const SYMBOL_MAPS_FILE = packagePath('dist', 'assets', 'symbol-maps.json');
 
 let loaded: { tables: Map<string, SymbolFontTable>; aliases: Map<string, string> } | undefined;
 

@@ -37,7 +37,7 @@ async function setup(t,makeGraph=plain,config={}) {
     assert.fail(`Unexpected worker operation ${op}`);
   },async dispose(){}};
   const wordReader=fixtureWordReader(input=>{const g=makeGraph(input.toString());g.source={...(g.source??{}),sha256:hash(input)};return g;},{calls});
-  const service=new DocumentService(config, {workspace,worker,officeWorker:worker,wordReader});
+  const service=new DocumentService(config, {workspace,officeWorker:worker,wordReader});
   t.after(async()=>{await service.close();const rel=relative(resolve(tmpdir()),resolve(workspace));assert.ok(rel && !rel.startsWith('..'));await rm(workspace,{recursive:true,force:true});});
   return {service,calls,wordReader};
 }
@@ -178,7 +178,7 @@ async function envelopeSetup(t,pictures,config={}) {
     assert.fail(`Unexpected worker operation ${op}`);
   },async dispose(){}};
   const wordReader=fixtureWordReader(input=>{const g=makeGraph();g.source={...(g.source??{}),sha256:hash(input)};return g;});
-  const service=new DocumentService(config,{workspace,worker,officeWorker:worker,wordReader});
+  const service=new DocumentService(config,{workspace,officeWorker:worker,wordReader});
   t.after(async()=>{await service.close();const rel=relative(resolve(tmpdir()),resolve(workspace));assert.ok(rel&&!rel.startsWith('..'));await rm(workspace,{recursive:true,force:true});});
   return{service};
 }

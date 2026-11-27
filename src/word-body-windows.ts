@@ -55,7 +55,7 @@ export class WordBodyWindows {
           return current;
         }, signal);
       } finally {
-        if (!service.worker.cleanupFailure) await rm(directory, { recursive: true, force: true });
+        await rm(directory, { recursive: true, force: true });
       }
     }, bound.args.signal);
   }

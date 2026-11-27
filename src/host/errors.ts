@@ -158,7 +158,6 @@ export function errorDiagnostic(code: string, message: string, details: Diagnost
     recovery: safeRecovery(details.recovery ?? details.diagnosticDTO?.recovery?.call),
     residualPath,
     ...(diagnostic ? { diagnostic } : {}),
-    ...(code === 'DOCUMENT_SETUP_REQUIRED' ? { setup: { bundle: 'dsh-document-io', action: 'open-bundle' } } : {}),
   };
 }
 

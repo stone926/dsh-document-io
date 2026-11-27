@@ -1,3 +1,4 @@
+import { docReadingLimits } from './doc-reading-limits.js';
 import type { DocumentConfig } from './service-types.js';
 import { aborted } from './errors.js';
 import { nodeWorkerLaunch } from './node-worker-launch.js';
@@ -13,7 +14,7 @@ export class OfficeWorker extends WorkerSupervisor {
   }
   override async request(op: WorkerOperation, data: WorkerRequestData = {}, options: WorkerRequestOptions = {}) {
     const limits = { ...this.limits, ...data.config };
-    const config = { ...officeParseConfig(limits), parseTimeoutMs: limits.parseTimeoutMs, metadataTimeoutMs: limits.metadataTimeoutMs };
+    const config = { ...officeParseConfig(limits), ...(data.format === 'doc' && docReadingLimits(limits)), parseTimeoutMs: limits.parseTimeoutMs, metadataTimeoutMs: limits.metadataTimeoutMs };
     if (op === 'health') {
       aborted(options.signal);
       const parseFingerprint = await officeParseFingerprint(config);

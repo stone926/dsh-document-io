@@ -27,13 +27,13 @@ function source(bytes, path = 'book.epub') {
 
 async function setup(t, config = {}) {
   const workspace = await mkdtemp(join(tmpdir(), 'docio-ebook-test-'));
-  const worker = { request: async () => { throw new Error('Ebook must not start Python/Office'); }, dispose: async () => {} };
-  const service = new DocumentService({ ...config, parseTimeoutMs: 30000 }, { workspace, worker });
+  const worker = { request: async () => { throw new Error('Unexpected Office worker request from ebook reading'); }, dispose: async () => {} };
+  const service = new DocumentService({ ...config, parseTimeoutMs: 30000 }, { workspace, officeWorker: worker });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   return { service, workspace, args: { source: source(book()), format: 'epub', workspace } };
 }
 
-test('EPUB public reading preserves spine order, source map and frozen continuation without Python', async t => {
+test('EPUB public reading preserves spine order, source map and frozen continuation', async t => {
   const { service, args } = await setup(t);
   const limit = 4;
   let result = await service.readResource({ ...args, limit });
@@ -97,9 +97,9 @@ test('EPUB content is identified behind an Office extension', async t => {
   assert.equal(result.source.format, 'epub');
 });
 
-test('Node ebook reads and resource continuation work without a Python setup binding', async t => {
+test('workspace ebook reading resolves a registered continuation', async t => {
   const { workspace, args } = await setup(t);
-  const services = new WorkspaceServices({}, {}, { resolveBinding: async () => { throw new Error('No Python setup'); } });
+  const services = new WorkspaceServices({});
   t.after(() => services.close());
   const first = await services.readResource({ ...args, workspace, limit: 2 });
   const resolved = await services.resolveResource({ uri: first.resourceUri, workspace });

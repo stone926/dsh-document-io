@@ -1,5 +1,5 @@
 import sharp, { type Sharp, type SharpOptions } from 'sharp';
-import { DocumentError, aborted } from './errors.js';
+import { DocumentError, aborted, memoryFailure } from './errors.js';
 import { decodeBitmap } from './office-bitmap.js';
 import { placeableWmf, WindowsMetafileRenderer } from './office-metafile.js';
 import type { StaticImageReady } from './office-static-image.js';
@@ -41,6 +41,8 @@ export async function staticImageInput(data: Buffer, plan: StaticImageReady, max
     } };
   } catch (error) {
     aborted(signal);
+    const exhausted = memoryFailure(error);
+    if (exhausted) throw exhausted;
     if (error instanceof DocumentError) throw error;
     return undecodable();
   }
@@ -59,6 +61,8 @@ export async function encodeStaticPng(input: Sharp, width: number, height: numbe
       chunks.push(chunk);
     }
   } catch (error) {
+    const exhausted = memoryFailure(error);
+    if (exhausted) throw exhausted;
     if (error instanceof DocumentError) throw error;
     return undecodable();
   } finally { stream.destroy(); }

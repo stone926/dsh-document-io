@@ -3,20 +3,17 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DOCTOR_DOC_TEXT, doctorBinaryDocument } from './doctor-binary-doc.js';
 import { writeDoctorWorkbook } from './doctor-workbook.js';
 import { DOCTOR_SLIDE_TEXT, writeDoctorPresentation } from './doctor-presentation.js';
 import { XlsxReader } from './xlsx-reader.js';
 import { PdfWorker } from './pdf-worker-client.js';
 import { OfficeWorker } from './office-worker-client.js';
 import { DEFAULTS } from './document-service.js';
-import { WorkerSupervisor } from './worker-supervisor.js';
 import { packagePath } from './package-root.js';
 import { windowsMetafileBackend } from './office-gdiplus.js';
-import type { BoundEnvironment } from './setup-types.js';
 
 type JsonRecord = Record<string, unknown>;
-export type DoctorEnvironment = { binding: BoundEnvironment; setupFailure?: never } |
-  { binding?: never; setupFailure: { code: string; message: string } };
 function isRecord(value: unknown): value is JsonRecord {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -29,7 +26,7 @@ async function diagnostic(action: () => Promise<unknown>): Promise<unknown> {
   catch (error) { process.exitCode = 1; return failure(error); }
 }
 
-export async function runDoctor(environment: DoctorEnvironment): Promise<void> {
+export async function runDoctor(): Promise<void> {
   const require = createRequire(packagePath('package.json'));
   const manifestValue: unknown = JSON.parse(await readFile(packagePath('package.json'), 'utf8'));
   if (!isRecord(manifestValue) || typeof manifestValue.name !== 'string' || typeof manifestValue.version !== 'string' || !isRecord(manifestValue.peerDependencies)) throw new Error('Invalid package manifest');
@@ -46,21 +43,27 @@ export async function runDoctor(environment: DoctorEnvironment): Promise<void> {
     } catch { hostPeers[name] = { installed: null, optional }; }
   }
   const root = await mkdtemp(join(tmpdir(), 'dsh-document-doctor-'));
-  const binding = environment.binding;
-  const worker = binding && new WorkerSupervisor({ root, pythonPath: binding.pythonExecutable });
-  const pythonEnvironment = environment.setupFailure ? { ok: false, ...environment.setupFailure } : { ok: true };
   const nativePdf = new PdfWorker(DEFAULTS, root);
   const nativeWorkbook = new XlsxReader(DEFAULTS);
   const nativeOffice = new OfficeWorker(DEFAULTS, root);
   try {
-    const pythonCheck = (action: (worker: WorkerSupervisor) => Promise<unknown>) =>
-      worker ? diagnostic(() => action(worker)) : pythonEnvironment;
     const pdfText = await diagnostic(() => nativePdf.request('health', { format: 'pdf', backend: 'pdf-text' }, { timeoutMs: 30000 }));
     const pdfRender = await diagnostic(() => nativePdf.request('health', { format: 'pdf', backend: 'rasterize' }, { timeoutMs: 30000 }));
     const workbook = await diagnostic(() => nativeWorkbook.request('health'));
     const structured = await diagnostic(() => nativeOffice.request('health', { format: 'pptx' }, { timeoutMs: 30000 }));
-    const legacyDoc = await pythonCheck(worker => worker.request('health', { format: 'doc' }, { timeoutMs: 30000 }));
+    const legacyDoc = await diagnostic(() => nativeOffice.request('health', { format: 'doc' }));
     const selftest: JsonRecord = {};
+    selftest.generatedBinaryDoc = await diagnostic(async () => {
+      const source = join(root, 'doctor.doc'), outputDir = join(root, 'binary-doc');
+      await writeFile(source, doctorBinaryDocument());
+      const result = await nativeOffice.request('word_binary', { source, outputDir, format: 'doc' }, { timeoutMs: 30000 });
+      if (!result.artifacts?.manifest) throw new Error('Binary DOC diagnostic manifest missing');
+      const graph = JSON.parse(await readFile(join(outputDir, 'word-graph.json'), 'utf8'));
+      if (!graph.objects.some((object: {kind?: string; attributes?: JsonRecord}) => object.kind === 'text' && object.attributes?.text === DOCTOR_DOC_TEXT)) {
+        throw new Error('Binary DOC diagnostic text mismatch');
+      }
+      return { passed: true };
+    });
     selftest.savedFormulaAndCache = await diagnostic(async () => {
       await writeDoctorWorkbook(join(root, 'doctor.xlsx'));
       await nativeWorkbook.request('parse', {
@@ -150,17 +153,15 @@ export async function runDoctor(environment: DoctorEnvironment): Promise<void> {
     const hostReady = Object.values(hostPeers).every(peer => peer.optional || peer.installed !== null);
     process.stdout.write(`${JSON.stringify({
       plugin: `${manifest.name}@${manifest.version}`, node: process.version, os: process.platform, arch: process.arch,
-      runtimeRole: 'standalone-cli', generation: binding?.generation ?? null,
-      capabilities: binding?.capabilities ?? null, pythonEnvironment,
+      runtimeRole: 'standalone-cli',
       hostPeers, hostReady, pdfText, pdfRender, structured, legacyDoc, workbook, office, selftest,
       temporaryDirectoryWritable: true, cache: { isolatedPerHost: true, maxBytes: 2147483648 },
     }, null, 2)}\n`);
-    if (!hostReady || !binding) process.exitCode = 1;
+    if (!hostReady) process.exitCode = 1;
   } finally {
     await nativeWorkbook.dispose();
     await nativePdf.dispose();
     await nativeOffice.dispose();
-    await worker?.dispose();
     await rm(root, { recursive: true, force: true });
   }
 }

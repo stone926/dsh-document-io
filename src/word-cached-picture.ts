@@ -1,0 +1,29 @@
+import { createHash } from 'node:crypto';
+import { planWordImage, type WordImageLimits } from './word-images.js';
+
+interface PictureMetadata {
+  status?: unknown; mediaType?: unknown; sha256?: unknown; width?: unknown; height?: unknown;
+  byteLength?: unknown; payloadBase64?: unknown;
+}
+
+export class CachedWordPictureError extends Error {
+  constructor(readonly detail: string, readonly code?: string) { super(detail); }
+}
+
+export async function planCachedWordPicture(picture: PictureMetadata, maxPictureBytes: number,
+  limits: WordImageLimits, metafileRenderer: boolean) {
+  const { status, mediaType, sha256, width, height, byteLength, payloadBase64 } = picture;
+  if (status !== 'ready' || mediaType !== 'image/png' || typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)
+    || [width, height, byteLength].some(value => !Number.isSafeInteger(value) || (value as number) < 1)
+    || typeof payloadBase64 !== 'string') throw new CachedWordPictureError('picture-metadata-invalid');
+  const budgetError = () => new CachedWordPictureError('picture-budget-exceeded', 'DOCUMENT_TOO_LARGE');
+  if ((byteLength as number) > maxPictureBytes || payloadBase64.length > 4 * Math.floor((maxPictureBytes + 2) / 3)) throw budgetError();
+  const payload = Buffer.from(payloadBase64, 'base64');
+  if (payload.toString('base64') !== payloadBase64 || payload.length !== byteLength
+    || createHash('sha256').update(payload).digest('hex') !== sha256) throw new CachedWordPictureError('picture-identity-mismatch');
+  const plan = await planWordImage(payload, limits, metafileRenderer);
+  if (plan.status === 'too-large') throw budgetError();
+  if (plan.status !== 'ready') throw new CachedWordPictureError('picture-undecodable');
+  if (plan.width !== width || plan.height !== height) throw new CachedWordPictureError('picture-dimensions-mismatch');
+  return { plan, payload };
+}

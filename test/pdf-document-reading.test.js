@@ -23,7 +23,7 @@ async function setup(t, texts, config = {}) {
     }
     throw new Error(`Unexpected operation ${op}`);
   }, async dispose() {} };
-  const service = new DocumentService(config, { workspace, worker, pdfTextWorker: worker, rendererWorker: worker });
+  const service = new DocumentService(config, { workspace, officeWorker: worker, pdfTextWorker: worker, rendererWorker: worker });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   return { service, args: { source, format: 'pdf', workspace }, calls, worker, workspace };
 }

@@ -17,7 +17,7 @@
 | 如何解释源格式并限制转换损失 | [源格式与保真](design/source-fidelity.md) |
 | PDF 字形、平台字体和 Office 转换输入依据什么证据 | [PDF 与 Office 的读取边界](design/pdf-and-office.md) |
 | Word 的编号、XML 片段和字段结果如何保留来源 | [Word 的源位置、编号与投影](design/word.md) |
-| Python worker 如何处理二进制、兼容分支和数学证据 | [Worker 解析](design/worker.md) |
-| 如何验证宿主合同、隔离安装、取消及私有语料 | [验证边界](design/verification.md) |
+| 文档子进程 如何处理二进制、兼容分支和数学证据 | [Worker 解析](design/worker.md) |
+| 如何验证宿主合同、部署、取消及私有语料 | [验证边界](design/verification.md) |
 
 设计理由按上表归档。当前实现、字段及源码入口见 [架构与模块导航](architecture.md)。

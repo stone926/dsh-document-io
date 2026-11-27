@@ -1,13 +1,20 @@
-import { cfbBudget, cfbError, hasCfbSignature, type CfbMode, type CfbSource } from './cfb-source.js';
+import { cfbBudget, cfbError, CfbProofError, hasCfbSignature, type CfbMode, type CfbSource } from './cfb-source.js';
 
 export const CFB_HEADER_BYTES = 512;
 export const CFB_MINI_SHIFT = 6;
 export const CFB_MINI_SIZE = 1 << CFB_MINI_SHIFT;
 export const CFB_FREE = 0xffffffff;
 export const CFB_END = 0xfffffffe;
-const FAT_SECTOR = 0xfffffffd;
-const DIFAT_SECTOR = 0xfffffffc;
-const HEADER_FAT_SLOTS = 109;
+export const FAT_SECTOR = 0xfffffffd;
+export const DIFAT_SECTOR = 0xfffffffc;
+export const HEADER_FAT_SLOTS = 109;
+
+export interface CfbProofLimits {
+  maxSectors?: number;
+  maxChainSectors?: number;
+  maxDirectoryDepth?: number;
+  maxPathCharacters?: number;
+}
 
 export class CfbAllocation {
   readonly header: Buffer;
@@ -16,17 +23,28 @@ export class CfbAllocation {
   readonly remainder: number;
   readonly major: number;
   readonly cutoff: number;
+  readonly fatIds: number[] = [];
+  readonly difatIds: number[] = [];
   private readonly owners: Uint8Array;
   private readonly fat: Uint32Array;
   private partialClaimed = false;
   readonly warnings: string[] = [];
 
-  constructor(readonly source: CfbSource, readonly mode: CfbMode) {
+  constructor(readonly source: CfbSource, readonly mode: CfbMode, readonly proof: CfbProofLimits = {}) {
+    if (mode === 'append-proof' && (source.size < CFB_HEADER_BYTES || source.size % CFB_HEADER_BYTES)) {
+      throw new CfbProofError('DOC_BOOKMARK_CFB_UNSUPPORTED', 'Preparation requires a complete sector-aligned CFB container.');
+    }
     if (source.size < CFB_HEADER_BYTES) this.fail('CFB header is truncated.');
     this.header = source.read(0, CFB_HEADER_BYTES);
+    if (mode === 'append-proof' && !hasCfbSignature(this.header)) {
+      throw new CfbProofError('DOC_BOOKMARK_CFB_UNSUPPORTED', 'Preparation requires a complete sector-aligned CFB container.');
+    }
     if (!hasCfbSignature(this.header)) this.fail('Legacy container header is unavailable or invalid.');
     this.major = this.header.readUInt16LE(26);
     const shift = this.header.readUInt16LE(30);
+    if (mode === 'append-proof' && (this.major !== 3 || shift !== 9)) {
+      throw new CfbProofError('DOC_BOOKMARK_CFB_UNSUPPORTED', 'Only verified CFB v3 sector and mini-stream headers are supported.');
+    }
     if (mode === 'padding' && (this.major !== 3 || shift !== 9)) this.fail('Tail padding preparation supports only CFB version 3.');
     if (mode === 'streams' && ((this.major !== 3 || shift !== 9) && (this.major !== 4 || shift !== 12))) this.alignmentError();
     if (shift !== 9 && shift !== 12) this.fail('CFB sector size is invalid.');
@@ -37,6 +55,9 @@ export class CfbAllocation {
     this.cutoff = this.header.readUInt32LE(56);
     if (mode !== 'directory') this.checkHeader();
     if (this.sectorCount < 1) this.fail('CFB allocation table is empty.');
+    if (mode === 'append-proof' && this.sectorCount > (proof.maxSectors ?? 200000)) {
+      cfbBudget('CFB sector count exceeds its budget.', mode);
+    }
     this.owners = new Uint8Array(this.sectorCount);
     this.fat = this.loadFat();
   }
@@ -46,6 +67,7 @@ export class CfbAllocation {
   }
 
   recover(message: string): void {
+    if (this.mode === 'append-proof') this.fail(message);
     if (this.mode === 'padding') this.fail(message);
     if (this.mode === 'streams' && this.warnings.length < 32) {
       const warning = `CFB parser recovered from a metadata defect: ${message}.`;
@@ -59,6 +81,11 @@ export class CfbAllocation {
 
   private checkHeader(): void {
     const header = this.header;
+    if (this.mode === 'append-proof' && (header.subarray(8, 24).some(Boolean)
+        || header.readUInt16LE(28) !== 0xfffe || header.readUInt16LE(32) !== CFB_MINI_SHIFT
+        || header.subarray(34, 40).some(Boolean) || header.readUInt32LE(40) !== 0 || this.cutoff !== 4096)) {
+      throw new CfbProofError('DOC_BOOKMARK_CFB_UNSUPPORTED', 'Only verified CFB v3 sector and mini-stream headers are supported.');
+    }
     if (header.subarray(8, 24).some(Boolean)) this.recover('incorrect CLSID in OLE header');
     if (header.readUInt16LE(28) !== 0xfffe || header.readUInt16LE(32) !== CFB_MINI_SHIFT) {
       this.recover('incorrect byte order or mini sector size in OLE header');
@@ -97,22 +124,22 @@ export class CfbAllocation {
       this.fail('CFB allocation tables exceed the minimal proof coverage.');
     }
     const slots = valuesPerSector - 1;
-    if (difatCount !== Math.max(0, Math.ceil((fatCount - HEADER_FAT_SLOTS) / slots))) {
+    const minimumDifat = Math.max(0, Math.ceil((fatCount - HEADER_FAT_SLOTS) / slots));
+    if (this.mode === 'append-proof' ? difatCount < minimumDifat : difatCount !== minimumDifat) {
       this.fail('CFB DIFAT count does not cover the declared FAT.');
     }
     const fat = new Uint32Array(Math.min(this.sectorCount, fatCount * valuesPerSector)).fill(CFB_FREE);
-    const fatIds: number[] = [];
-    const difatIds: number[] = [];
+    const { fatIds, difatIds } = this;
     let coverage = 0;
     const loadSlots = (bytes: Buffer, count: number, offset = 0) => {
       for (let index = 0; index < count; index++) {
         const sid = bytes.readUInt32LE(offset + index * 4);
         if (fatIds.length === fatCount) {
-          if (this.mode === 'padding' && sid !== CFB_FREE) this.fail('CFB DIFAT lists undeclared FAT sectors.');
+          if ((this.mode === 'padding' || this.mode === 'append-proof') && sid !== CFB_FREE) this.fail('CFB DIFAT lists undeclared FAT sectors.');
           continue;
         }
         if (sid === CFB_FREE || sid === CFB_END) {
-          if (this.mode === 'padding') this.fail('CFB DIFAT lists undeclared FAT sectors.');
+          if (this.mode === 'padding' || this.mode === 'append-proof') this.fail('CFB DIFAT lists undeclared FAT sectors.');
           break;
         }
         this.claim(sid);
@@ -121,7 +148,7 @@ export class CfbAllocation {
         for (let offset = 0; offset < sector.length; offset += 4, coverage++) {
           const value = sector.readUInt32LE(offset);
           if (coverage < fat.length) fat[coverage] = value;
-          else if (this.mode === 'padding' && value !== CFB_FREE) this.fail('CFB FAT contains allocations beyond the existing file.');
+          else if ((this.mode === 'padding' || this.mode === 'append-proof') && value !== CFB_FREE) this.fail('CFB FAT contains allocations beyond the existing file.');
         }
       }
     };
@@ -134,11 +161,12 @@ export class CfbAllocation {
       loadSlots(sector, slots);
       next = sector.readUInt32LE(slots * 4);
     }
-    if ((difatCount || this.mode === 'padding') && next !== CFB_END && (this.mode === 'padding' || next !== CFB_FREE)) {
+    if ((difatCount || this.mode === 'padding' || this.mode === 'append-proof') && next !== CFB_END
+        && (this.mode === 'padding' || this.mode === 'append-proof' || next !== CFB_FREE)) {
       this.fail('CFB DIFAT chain does not end at its declared length.');
     }
     if (fatIds.length !== fatCount) this.fail('CFB DIFAT omits declared FAT sectors.');
-    if (this.mode === 'padding' && fat.length < this.sectorCount) this.fail('CFB FAT does not cover the existing file.');
+    if ((this.mode === 'padding' || this.mode === 'append-proof') && fat.length < this.sectorCount) this.fail('CFB FAT does not cover the existing file.');
     if (this.mode !== 'directory') {
       if (fatIds.some(id => fat[id] !== FAT_SECTOR) || difatIds.some(id => fat[id] !== DIFAT_SECTOR)) {
         this.recover('incorrect CFB FAT metadata sector markers');
@@ -156,6 +184,9 @@ export class CfbAllocation {
       return ids;
     }
     while (next !== CFB_END) {
+      if (this.mode === 'append-proof' && ids.length >= (this.proof.maxChainSectors ?? 200000)) {
+        this.fail('CFB sector chain exceeds its preparation bound.');
+      }
       if (next >= this.fat.length || this.owners[next]) {
         if (this.mode === 'directory') break;
         this.fail('CFB allocation chains overlap, contain a cycle or reference missing data.');
@@ -163,7 +194,7 @@ export class CfbAllocation {
       if (count !== undefined && ids.length >= count) this.fail('CFB stream chain exceeds its declared length.');
       if (slotBudget !== undefined && ids.length >= slotBudget) {
         if (this.mode === 'padding') this.fail('CFB directory exceeds its proof budget.');
-        cfbBudget('CFB directory exceeds its entry budget.');
+        cfbBudget('CFB directory exceeds its entry budget.', this.mode);
       }
       this.claim(next);
       if (metadata) this.sector(next, this.mode !== 'directory');

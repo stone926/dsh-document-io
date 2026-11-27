@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { assertAuditedRuntime, ContinuationTracker, copyDevelopmentAudit, linkIsolatedPeers } from './audit-contracts.js';
+import { imageHasVariation } from './image-pixels.js';
 
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const supported = new Set(['.pdf', '.docx', '.pptx', '.xlsx', '.doc', '.xls', '.ppt']);
@@ -33,13 +34,14 @@ function runtimeRoot() {
   return join(result.stdout.trim(), '@deepseek-ai/dsh');
 }
 function errorCode(error) { return error?.error?.info?.code ?? error?.code ?? 'UNCLASSIFIED_ERROR'; }
-async function pdfLanguage(worker, snapshot, pageCount) {
+async function pdfLanguage(worker, snapshot, pageCount, config) {
   try {
     let text = '';
     for (let page = 1; page <= Math.min(2, pageCount); page++) {
       const outputDir = join(snapshot.directory, `language-page-${page}`);
+      await mkdir(outputDir);
       await worker.request('pdf_text_page', { source: snapshot.file, outputDir, format: 'pdf', page,
-        config: { maxArtifactBytes: 16 * 1024 ** 2, maxViewBytes: 1024 ** 2 } }, { timeoutMs: 10000 });
+        config: { ...config, maxArtifactBytes: 16 * 1024 ** 2, maxViewBytes: 1024 ** 2 } }, { timeoutMs: 10000 });
       text += (await readFile(join(outputDir, 'reading.txt'), 'utf8')).slice(0, 20000);
     }
     if ((text.match(/[\u4e00-\u9fff]/g)?.length ?? 0) >= 20) return 'Chinese-text-present';
@@ -47,26 +49,18 @@ async function pdfLanguage(worker, snapshot, pageCount) {
   } catch {}
   return 'unavailable';
 }
-function pixelVariation(python, data, env) {
-  const program = 'import sys,io,json\nfrom PIL import Image\nim=Image.open(io.BytesIO(sys.stdin.buffer.read(8388609))).convert("RGB")\nprint(json.dumps(dict(nonuniform=any(lo!=hi for lo,hi in im.getextrema()))))';
-  const result = spawnSync(python, ['-c', program], { input: data, encoding: 'utf8', timeout: 10000, windowsHide: true, maxBuffer: 1024, env });
-  if (result.error || result.status !== 0) throw new Error('Private pixel variation probe failed');
-  return JSON.parse(result.stdout).nonuniform === true;
-}
-
 async function run() {
   const input = process.env.DSH_DOCUMENT_SOURCE_DIR;
-  const pythonPath = process.env.DSH_DOCUMENT_PYTHON;
-  if (!input || !pythonPath) throw new Error('Set DSH_DOCUMENT_SOURCE_DIR and DSH_DOCUMENT_PYTHON');
+  if (!input) throw new Error('Set DSH_DOCUMENT_SOURCE_DIR');
   const runtime = runtimeRoot();
-  await assertAuditedRuntime(runtime, sourceRoot);
+  const runtimeManifest = await assertAuditedRuntime(runtime, sourceRoot);
   if (process.env.DSH_DOCUMENT_MANUAL_CHILD !== '1') {
     const fixture = await mkdtemp(join(tmpdir(), 'dsh-document-manual-runtime-'));
     try {
       const requireRuntime = createRequire(join(runtime, 'package.json'));
       const modules = resolve(dirname(requireRuntime.resolve('@deepseek-ai/cordis/package.json')), '..', '..');
       const copied = join(fixture, 'plugin');
-      await copyDevelopmentAudit(sourceRoot, copied, 'manual-documents.mjs');
+      await copyDevelopmentAudit(sourceRoot, copied, ['manual-documents.mjs', 'image-pixels.js']);
       await linkIsolatedPeers({ runtimeModules: modules, pluginSource: sourceRoot, target: copied });
       const result = spawnSync(process.execPath, [join(copied, 'test/manual-documents.mjs')], { stdio: 'inherit', windowsHide: true, env: { ...process.env, DSH_DOCUMENT_MANUAL_CHILD: '1', DSH_RUNTIME_ROOT: runtime } });
       process.exitCode = result.status ?? 1;
@@ -75,14 +69,16 @@ async function run() {
   }
   const requireHost = createRequire(join(sourceRoot, 'package.json'));
   const host = async name => import(pathToFileURL(requireHost.resolve(name)).href);
-  const [{ Context, Service }, { ToolRuntime }, { apply: applyNativeExecutor }, { SystemPrompt }, { LocalFileSystem }, { LocalAttachmentStore }, fsPlugin, { createScope }, { Session, SessionId }, { createToolResultMessage }, { DocumentService }, { mountAdapters }, { resolveSource }, { workerEnvironment }] = await Promise.all([
-    host('@deepseek-ai/cordis'), host('@deepseek-ai/dsh-tools'), host('@deepseek-ai/dsh-tool-executor-native'), host('@deepseek-ai/dsh-system-prompt'), host('@deepseek-ai/dsh-fs-local'), host('@deepseek-ai/dsh-attachment-local'), host('@deepseek-ai/dsh-tool-fs'), host('@deepseek-ai/dsh-scope'), host('@deepseek-ai/dsh-session'), host('@deepseek-ai/dsh-llm'), import('../dist/document-service.js'), import('../dist/index.js'), import('../dist/host/index.js'), import('../dist/worker-supervisor.js'),
+  const [{ Context, Service }, { ToolRuntime }, { apply: applyNativeExecutor }, { SystemPrompt }, { LocalFileSystem }, { LocalAttachmentStore }, fsPlugin, { createScope }, { Session, SessionId }, { createToolResultMessage }, { WorkspaceServices }, { mountAdapters }, { resolveSource }, observations] = await Promise.all([
+    host('@deepseek-ai/cordis'), host('@deepseek-ai/dsh-tools'), host('@deepseek-ai/dsh-tool-executor-native'), host('@deepseek-ai/dsh-system-prompt'), host('@deepseek-ai/dsh-fs-local'), host('@deepseek-ai/dsh-attachment-local'), host('@deepseek-ai/dsh-tool-fs'), host('@deepseek-ai/dsh-scope'), host('@deepseek-ai/dsh-session'), host('@deepseek-ai/dsh-llm'), import('../dist/workspace-services.js'), import('../dist/index.js'), import('../dist/host/index.js'), host('@deepseek-ai/dsh-fs-observation-policy'),
   ]);
   const { OfficeKit } = await host('@deepseek-ai/dsh-office-kit');
   const privateRoot = await mkdtemp(join(tmpdir(), 'dsh-document-manual-data-'));
   const ctx = new Context();
   const enableWorksheetRangeImages = process.env.DSH_DOCUMENT_RANGE_SAMPLE === '1';
-  const service = new DocumentService({ pythonPath, enableWorksheetRangeImages }, { getOfficeProvider: () => ctx.officeKit, workspace: resolve(input) });
+  const config = { enableWorksheetRangeImages };
+  const services = new WorkspaceServices(config, { getOfficeProvider: () => ctx.officeKit });
+  const service = services.forWorkspace(resolve(input));
   const cases = [];
   try {
     new SystemPrompt(ctx, {}); new ToolRuntime(ctx); applyNativeExecutor(ctx);
@@ -90,12 +86,16 @@ async function run() {
     const attachments = new LocalAttachmentStore(ctx, LocalAttachmentStore.Config({ dshHome: join(privateRoot, 'attachments') }));
     const llm = new Service(ctx, 'llm'); llm.resolveModelInfo = async () => ({ inputModalities: ['text', 'image'] });
     const agents = new Service(ctx, 'agents');
+    const workingDirectory = new Service(ctx, 'workingDirectory');
+    workingDirectory.ensure = async agent => agent.session.header.cwd;
+    workingDirectory.get = session => session.header.cwd;
     const agent = { session: { header: { id: SessionId('docio-manual'), cwd: resolve(input) }, requestHeader: () => ({ config: { provider: 'manual-contract', model: 'declared-vision' } }) }, options: {} };
     agents.list = () => [agent];
-    const preset = createScope(ctx, {}); createScope(ctx, agent, { parent: (await host('@deepseek-ai/dsh-scope')).scopeOf(preset.ctx) });
-    fsPlugin.apply(preset.ctx, fsPlugin.Config({}));
+    const presetKey = {}, preset = createScope(ctx, presetKey);
+    agent.ctx = createScope(ctx, agent, { parent: presetKey }).ctx;
+    fsPlugin.apply(preset.ctx, fsPlugin.Config({})); observations.apply(ctx);
     await ctx.fiber.await();
-    const owner = ctx.plugin({ name: 'manual-document-adapters', apply: scoped => mountAdapters(scoped, service, { enableWorksheetRangeImages }) });
+    const owner = ctx.plugin({ name: 'manual-document-adapters', apply: scoped => mountAdapters(scoped, services, config) });
     await owner.await();
     new OfficeKit(ctx, OfficeKit.Config({ outputDirectory: join(privateRoot, 'office-output'), maxConcurrentConversions: 1,
       maxInputBytes: service.config.maxInputBytes, maxOutputBytes: service.config.maxInputBytes }));
@@ -128,7 +128,7 @@ async function run() {
         item.sourceHash = snapshot.hash;
         const inspector = service.inspectWorker(format);
         item.info = await inspector.request('inspect', { source: snapshot.file, format, config: service.config }, { timeoutMs: 30000 });
-        if (format === 'pdf') item.metrics.language = await pdfLanguage(inspector, snapshot, item.info.pageCount);
+        if (format === 'pdf') item.metrics.language = await pdfLanguage(service.pdfTextWorker, snapshot, item.info.pageCount, service.config);
         item.metrics.inspect = 'ok'; item.metrics.pages = item.info.pageCount;
         item.metrics.externalRelationshipCount = item.info.externalRelationships?.length ?? 0; item.metrics.embeddedObjects = item.info.embeddedObjects ?? false;
         item.metrics.hiddenSlideCount = item.info.hiddenSlides?.length ?? 0;
@@ -182,7 +182,7 @@ async function run() {
             const hash = createHash('sha256').update(stored.data).digest('hex');
             const previous = item.imageRefs.at(-1);
             item.imageRefs.push({ page, ref, hash });
-            Object.assign(imageMetric, { width: ref.width, height: ref.height, bytes: ref.bytes, nonuniformPixels: pixelVariation(pythonPath, stored.data, workerEnvironment(service.root, service.config)), differentFromPreviousPage: previous ? previous.hash !== hash : null });
+            Object.assign(imageMetric, { width: ref.width, height: ref.height, bytes: ref.bytes, nonuniformPixels: await imageHasVariation(stored.data), differentFromPreviousPage: previous ? previous.hash !== hash : null });
             const session = Session.create(SessionId(`manual-replay-${item.id}-${page}`));
             const event = session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({ callId: `manual-image-${item.id}-${page}`, content: result.content, isError: false }), meta: result.meta }, { surfaceOp: 'append' });
             const restored = Session.create(session.id, JSON.parse(JSON.stringify([event])), session.header);
@@ -227,7 +227,7 @@ async function run() {
             const restored = Session.create(session.id, JSON.parse(JSON.stringify([event])), session.header);
             const replayRef = restored.deriveMessages()[0].content.find(block => block.type === 'image')?.attachment;
             metric.nativeAttachmentReplay = Boolean(replayRef && (await attachments.readImage(replayRef)).data.length);
-            metric.nonuniformPixels = pixelVariation(pythonPath, (await attachments.readImage(replayRef)).data, workerEnvironment(service.root, service.config));
+            metric.nonuniformPixels = await imageHasVariation((await attachments.readImage(replayRef)).data);
             item.imageRef = replayRef;
           }
         }
@@ -251,7 +251,7 @@ async function run() {
             const ref = region.content.find(block => block.type === 'image').attachment;
             metric.rangeImageEvidenceKind = region.value.label.evidence;
             metric.rangeSelection = { sheet: region.value.label.sheet, range: region.value.label.range };
-            metric.rangeNonuniformPixels = pixelVariation(pythonPath, (await attachments.readImage(ref)).data, workerEnvironment(service.root, service.config));
+            metric.rangeNonuniformPixels = await imageHasVariation((await attachments.readImage(ref)).data);
             item.rangeRef = ref;
           }
           console.log(JSON.stringify({ event: 'range-check', id: item.id, outcome: metric.rangeImage, milliseconds: metric.rangeImageMs, nonuniformPixels: metric.rangeNonuniformPixels }));
@@ -270,7 +270,7 @@ async function run() {
       item.metrics.safetyProbeAttachmentCount = result.content.filter(block => block.type === 'image').length;
       console.log(JSON.stringify({ event: 'safety-probe', id: item.id, outcome: item.metrics.safetyProbe, milliseconds: item.metrics.safetyProbeMs, attachments: item.metrics.safetyProbeAttachmentCount }));
     }
-    await service.close();
+    await services.close();
     for (const item of cases) {
       item.metrics.sourceUnchanged = (await ctx.fs.stat(item.target))?.version === item.version;
       if (item.sourceHash) {
@@ -287,7 +287,7 @@ async function run() {
     const crossDocumentImages = imageCases.length === 2 ? imageCases[0].imageRefs.map(image => ({ page: image.page, differentBetweenSamples: image.hash !== imageCases[1].imageRefs.find(other => other.page === image.page)?.hash })) : [];
     console.log(JSON.stringify({ event: 'report', dshVersion: runtimeManifest.version, supportedCount: cases.length, unsupportedCounts, officeInputPolicy: 'source-content-1', maxInputBytes: service.config.maxInputBytes, maxDocumentPages: service.config.maxDocumentPages, liveExternalModel: false, actualWebUi: false, durationMs: Math.round(performance.now() - started), crossDocumentImages, documents: cases.map(item => item.metrics) }));
   } finally {
-    await service.close(); await ctx.fiber.dispose();
+    await services.close(); await ctx.fiber.dispose();
     await removePrivate(privateRoot, 'dsh-document-manual-data-');
   }
 }

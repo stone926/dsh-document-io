@@ -84,7 +84,7 @@ test('supplemental source coordinates, provenance and spine ordinals are validat
 test('public supplementary cover links resolve to readable sections, image resources and local HTML chapter files', async t => {
   const workspace = await mkdtemp(join(tmpdir(), 'ebook-linked-public-')), image = await sharp({ create: { width: 3, height: 2, channels: 3, background: '#123456' } }).png().toBuffer(), bytes = book({ image });
   const source = { path: 'linked.epub', identity: 'linked-public', world: 'linked-test', scope: 'test', stat: async () => ({ kind: 'file', version: 'v1', size: bytes.length }), open: async function* () { yield bytes; } };
-  const service = new DocumentService({}, { workspace, worker: { request: async () => { throw Error('Unexpected Python'); }, dispose: async () => {} } }); t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
+  const service = new DocumentService({}, { workspace, officeWorker: { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} } }); t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   const args = { source, format: 'epub', workspace }, root = await service.readResource(args), route = name => root.resourceUri.replace(/reading\.txt$/, name);
   const rawExport = await service.exportResource({ ...args, resourceUri: route('data.json'), exportFormat: 'json' }), raw = JSON.parse(rawExport.files.find(file => file.name === rawExport.main).data.toString());
   const cover = raw.sections.find(section => section.supplemental && section.href.endsWith('/cover.xhtml')), link = raw.sections[1].links.find(link => link.href === 'cover.xhtml#front');

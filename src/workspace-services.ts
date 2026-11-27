@@ -4,14 +4,13 @@ import { DocumentService } from './document-service.js';
 import { DecodedStates } from './decoded-states.js';
 import { workspacePaths } from './paths.js';
 import { DocumentError } from './errors.js';
-import type { SetupManager } from './setup-manager.js';
 
 type WorkspaceArgs = ServiceArgs & { workspace: string };
-type WorkspaceDependencies = Omit<ServiceDependencies, 'workspace' | 'setup'>;
+type WorkspaceDependencies = Omit<ServiceDependencies, 'workspace'>;
 
 export class WorkspaceServices {
   config: Partial<DocumentConfig>; dependencies: WorkspaceDependencies; services: Map<string, DocumentService>; closed: boolean;
-  constructor(config: Partial<DocumentConfig>, dependencies: WorkspaceDependencies = {}, private readonly setup?: Pick<SetupManager, 'resolveBinding'>) {
+  constructor(config: Partial<DocumentConfig>, dependencies: WorkspaceDependencies = {}) {
     this.config = config;
     this.dependencies = { ...dependencies, decodedStates: dependencies.decodedStates ?? new DecodedStates() };
     this.services = new Map();
@@ -21,7 +20,7 @@ export class WorkspaceServices {
     if (this.closed) throw new DocumentError('FS_ABORTED', 'Document service is closed.');
     workspacePaths(workspace);
     const key = resolve(workspace);
-    if (!this.services.has(key)) this.services.set(key, new DocumentService(this.config, { ...this.dependencies, workspace: key, setup: this.setup }));
+    if (!this.services.has(key)) this.services.set(key, new DocumentService(this.config, { ...this.dependencies, workspace: key }));
     return this.services.get(key)!;
   }
   private dispatch<T>(input: WorkspaceArgs, work: (service: DocumentService, args: ServiceArgs) => Promise<T>): Promise<T> {

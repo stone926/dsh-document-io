@@ -94,7 +94,7 @@ test('an evidence deadline retains a completed build result, but cancellation an
   await assert.rejects(reader.build(job, stopped.signal), error => error === cleanupFailure);
 });
 
-test('ordinary OMML and EQ fields are read in the Word worker without a Python request', async t => {
+test('the Word worker reads OMML and EQ fields together', async t => {
   const { reader, request } = await setup(t);
   const job = await request(docx('<x:p><x:r><x:t>area </x:t></x:r>' + inlineMath
     + '<x:fldSimple x:instr=" EQ \\f(1,2) "/></x:p>'));
@@ -225,7 +225,7 @@ test('a document that exhausts the heap of its thread is refused as too large wi
   assert.ok((await reader.build(await request(docx('<x:p><x:r><x:t>after exhaustion</x:t></x:r></x:p>')))).reading);
 });
 
-test('the reader fingerprints its code and limits without starting a Python worker', async t => {
+test('the reader fingerprints the code and settings it uses', async t => {
   const fingerprint = async config => (await setup(t, { config })).reader.fingerprint();
   const base = await fingerprint({});
   assert.match(base, /^[0-9a-f]{64}$/);

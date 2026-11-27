@@ -44,7 +44,7 @@ export function memorySource(path, initial) {
 
 export async function serviceFor(t, worker, config = {}) {
   const workspace = await mkdtemp(join(tmpdir(), 'docio-core-facts-'));
-  const service = new DocumentService(config, { workspace, worker, officeWorker: worker, workbookWorker: worker, pdfTextWorker: worker,
+  const service = new DocumentService(config, { workspace, officeWorker: worker, workbookWorker: worker, pdfTextWorker: worker,
     ...(worker.wordReader && { wordReader: worker.wordReader }) });
   t.after(async () => {
     await service.close();

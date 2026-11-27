@@ -9,8 +9,6 @@ import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt';
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
 import { LocalAttachmentStore } from '@deepseek-ai/dsh-attachment-local';
 import { createScope } from '@deepseek-ai/dsh-scope';
-import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry';
-import { TypertGatewayService } from '@deepseek-ai/dsh-api-gateway';
 import * as fsPlugin from '@deepseek-ai/dsh-tool-fs';
 import * as observations from '@deepseek-ai/dsh-fs-observation-policy';
 import { pdfDocumentBytes, pdfRenderCalibration } from './pdf-native-fixture.js';
@@ -25,13 +23,7 @@ process.env.DSH_HOME = join(process.cwd(), 'test-home');
 const ctx = new Context();
 let toolSet;
 try {
-  ctx.provide('dshHomePath', () => process.env.DSH_HOME);
-  const packages = new Service(ctx, 'pluginPackages');
-  const profilesDir = join(process.env.DSH_HOME, 'profiles');
-  packages.resolution = { profilesDir, profileDir: join(profilesDir, 'package-profile') };
   new SystemPrompt(ctx, {}); new ToolRuntime(ctx); applyNativeExecutor(ctx);
-  new TypertRegistry(ctx);
-  const gateway = new TypertGatewayService(ctx, TypertGatewayService.Config({}));
   if (rangeFixture) {
     const { OfficeKit } = await import('@deepseek-ai/dsh-office-kit');
     new OfficeKit(ctx, OfficeKit.Config({ outputDirectory: join(process.cwd(), 'office-output') }));
@@ -54,14 +46,6 @@ try {
   if (rangeFixture) assert.equal(typeof ctx.officeKit?.renderImages, 'function');
   const owner = ctx.plugin({ name: 'installed-docio-acceptance', apply: scope => apply(scope, Config({})) });
   await owner.await();
-  const peer = { id: 'package-owner', ctx, principal: { kind: 'owner' }, signal: new AbortController().signal, interactions: 'none', dispose: async () => {} };
-  const information = await gateway.invoke({ namespace: 'docioSetup', method: 'inspect', args: { request: {} }, peer });
-  assert.equal(information.profile, 'package-profile');
-  assert.equal(information.environment.state, 'missing');
-  assert.deepEqual(Object.keys(information.capabilities), ['word']);
-  assert.ok(Object.values(information.capabilities).every(capability => !capability.ready));
-  assert.equal(information.binding, undefined);
-  for (const name of ['read', 'read_image', 'export']) assert.ok(ctx.tools.get(name, agent), `Missing installed Host tool ${name}`);
   toolSet = await ctx.tools.resolve({ agent, modelSelection: { provider: 'package-test', model: 'vision' }, signal: new AbortController().signal });
   const admittedRead = toolSet.view(agent).get('read');
   const removeProbe = ctx.tools.register({ ...ctx.tools.get('read', presetKey), name: 'package-admission-probe' });
@@ -162,13 +146,10 @@ try {
   const oleReading = await call('read', { file_path: 'word-ole.docx' });
   assert.equal(oleReading.isError, false, JSON.stringify(oleReading));
   assert.match(oleReading.value.lines.map(line => line.text).join('\n'), /\\frac\{x\}\{2\}/);
-  const expectedSetup = result => {
-    assert.equal(result.isError, true, JSON.stringify(result));
-    assert.equal(result.error.info.code, 'DOCUMENT_SETUP_REQUIRED');
-    assert.match(result.error.message, /dsh-document-io plugin details/);
-  };
   await copyFile(join(process.cwd(), 'legacy-word.doc'), join(workspace, 'legacy-word.doc'));
-  expectedSetup(await call('read', { file_path: 'legacy-word.doc' }));
+  const originalDoc = await call('read', { file_path: 'legacy-word.doc' });
+  assert.equal(originalDoc.isError, false, JSON.stringify(originalDoc));
+  assert.match(originalDoc.value.lines.map(line => line.text).join('\n'), /This is a simple file created with Word 97-SR2/);
 
   const bitmap = Buffer.alloc(58);
   bitmap.write('BM'); bitmap.writeUInt32LE(58, 2); bitmap.writeUInt32LE(54, 10);
@@ -293,5 +274,5 @@ try {
     assert.ok(yellow > 1000 && purple > 1000 && red === 0, JSON.stringify({ yellow, purple, red }));
     assert.deepEqual(await readFile(join(workspace, 'range-styled.xlsx')), bytes);
   }
-  console.log(JSON.stringify({ publicApply: true, setupInformationWithoutEnvironment: true, toolRegistration: true, stepAdmissionStable: true, agentLifecycleDuringStep: true, textDelegation: true, ebookReadingAndExport: true, wordReadingAndExportWithoutPython: true, wordMathReadingAndExportWithoutPython: true, wordPreviewWithoutPython: true, wordOleAndBitmapWithoutPython: true, pptxReadingAndExportWithoutPython: true, originalDocRequiresSetup: true, selectionContract: true, pdfImageWithoutPython: true, pdfExportWithoutPython: true, ...(windowsMetafile && { nativeWindowsMetafilePixels: true }), ...(rangeFixture && { worksheetRangeWithoutPython: true }) }));
+  console.log(JSON.stringify({ publicApply: true, toolRegistration: true, stepAdmissionStable: true, agentLifecycleDuringStep: true, textDelegation: true, ebookReadingAndExport: true, wordReadingAndExport: true, wordMathReadingAndExport: true, wordPreview: true, wordOleAndBitmap: true, pptxReadingAndExport: true, binaryDocReading: true, selectionContract: true, pdfImage: true, pdfExport: true, ...(windowsMetafile && { nativeWindowsMetafilePixels: true }), ...(rangeFixture && { worksheetRange: true }) }));
 } finally { toolSet?.dispose(); await ctx.fiber.dispose(); }

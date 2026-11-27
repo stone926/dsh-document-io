@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile, mkdir, readdir, symlink } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
-import { spawnSync } from 'node:child_process';
+import { imageHasVariation } from './image-pixels.js';
 import { strToU8, zipSync } from 'fflate';
 import { Context, Service } from '@deepseek-ai/cordis';
 import { createScope } from '@deepseek-ai/dsh-scope';
@@ -81,11 +81,8 @@ async function captureModelImage(result, attachments, toolName = 'read') {
   assert.ok(Buffer.from(image.data, 'base64').length > 0);
   return image;
 }
-function assertRealImagePixels(image) {
-  const probe = spawnSync(process.env.DSH_DOCUMENT_PYTHON, ['-c', 'import sys,json,io; from PIL import Image,ImageStat; im=Image.open(io.BytesIO(sys.stdin.buffer.read())).convert("RGB"); print(json.dumps({"width":im.width,"height":im.height,"variance":max(ImageStat.Stat(im).var)}))'], { input: Buffer.from(image.data, 'base64'), encoding: 'utf8' });
-  assert.equal(probe.status, 0, probe.stderr);
-  const pixels = JSON.parse(probe.stdout);
-  assert.ok(pixels.width > 1 && pixels.height > 1 && pixels.variance > 0, 'fixture image delivered to model adapter must have visible, nonuniform pixels');
+async function assertRealImagePixels(image) {
+  assert.ok(await imageHasVariation(Buffer.from(image.data, 'base64')), 'fixture image delivered to model adapter must have visible, nonuniform pixels');
 }
 async function harness(t, overrides = {}, config = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-document-adapter-'));
@@ -216,8 +213,8 @@ async function harness(t, overrides = {}, config = {}) {
   return { ctx, directory, attachments, call, main, agent, owner, backend, preset, presetKey, calls: () => calls, closeCalls: () => closeCalls, original: name => ctx.tools.get(name, presetKey) };
 }
 
-test('real ebook Node output satisfies Host read/export schemas without a Python binding', async t => {
-  const service = new WorkspaceServices({}, {}, { resolveBinding: async () => { throw new Error('Python binding must not be needed'); } });
+test('real ebook Node output satisfies Host read/export schemas', async t => {
+  const service = new WorkspaceServices({});
   t.after(() => service.close());
   const h = await harness(t, {
     readResource: args => service.readResource(args),
@@ -248,19 +245,13 @@ test('real ebook Node output satisfies Host read/export schemas without a Python
   }
 });
 
-test('Host workbook read, navigation and text exports use source content without a Python binding', async t => {
-  let setupCalls = 0;
+test('Host workbook read, navigation and text exports use source content', async t => {
   const workerCalls = [];
   const worker = { async request(op) {
     workerCalls.push(op);
     throw new Error(`Unexpected worker request ${op}`);
   }, async dispose() {} };
-  const service = new WorkspaceServices({}, { worker }, { async resolveBinding() {
-    setupCalls++;
-    return { generation: 'host-route-test', pythonExecutable: 'unused-python', capabilities: {
-      workbook: { ready: false },
-    } };
-  } });
+  const service = new WorkspaceServices({}, { officeWorker: worker });
   t.after(() => service.close());
   const h = await harness(t, {
     readResource: args => service.readResource(args),
@@ -305,29 +296,24 @@ test('Host workbook read, navigation and text exports use source content without
       assert.equal(String(sidecar.cells.find(cell => cell.address === 'B2').cached.value), '42');
     }
   }
-  assert.equal(setupCalls, 0);
   assert.deepEqual(workerCalls, []);
 
   await writeFile(join(h.directory, file), '%PDF-replaced-workbook');
   const stale = await h.call('read', first.value.window.next);
   assert.equal(stale.error.info.code, 'DOCUMENT_RESOURCE_SOURCE_CHANGED');
-  assert.equal(setupCalls, 0);
 
   const pdf = 'pdf-disguised.xlsx';
   await writeFile(join(h.directory, pdf), '%PDF-synthetic');
   const malformed = await h.call('read', { file_path: pdf });
   assert.equal(malformed.error.info.code, 'DOCUMENT_CORRUPT');
-  assert.equal(setupCalls, 0);
   const raster = await h.call('read', { file_path: pdf, view: 'image', page: 1 });
   assert.equal(raster.error.info.code, 'DOCUMENT_CORRUPT');
   const withImages = await h.call('export', { file_path: pdf, format: 'json', include_assets: true, output_dir: 'pdf-pages' });
   assert.equal(withImages.error.info.code, 'DOCUMENT_CORRUPT');
-  assert.equal(setupCalls, 0);
   const legacy = 'legacy-disguised.xlsx';
   await writeFile(join(h.directory, legacy), await readFile(new URL('./fixtures/office/SimpleWithFormula.xls', import.meta.url)));
   const old = await h.call('read', { file_path: legacy });
   assert.equal(old.error.info.code, 'DOCUMENT_BACKEND_UNAVAILABLE');
-  assert.equal(setupCalls, 0);
   assert.deepEqual(workerCalls, []);
 });
 
@@ -1111,7 +1097,7 @@ test('ancestor tool unload/rebind removes revoked closures in root and descendan
   }
 });
 
-const realBackendEnabled = Boolean(process.env.DSH_DOCUMENT_PYTHON && process.env.DSH_DOCUMENT_TEST_FIXTURES);
+const realBackendEnabled = Boolean(process.env.DSH_DOCUMENT_TEST_FIXTURES);
 test('optional range selector has a distinct native result and rejects mixed or incomplete selectors before backend work', async t => {
   let renders = 0;
   const h = await harness(t, { async render({ selection, page }) {
@@ -1164,16 +1150,13 @@ test('workbook continuation exposes sheet and worksheet coordinate space to the 
   assert.equal(result.value.source.locationKind, 'worksheet');
 });
 
-nativeOfficeTest('real Host XLSX images and PNG bundles work without Python setup', {
+nativeOfficeTest('real Host XLSX images and PNG bundles work', {
   skip: !process.env.DSH_DOCUMENT_TEST_FIXTURES && 'Set DSH_DOCUMENT_TEST_FIXTURES for native image integration', timeout: 240000,
 }, async (t, root) => {
   const { default: sharp } = await import('sharp');
   const enableWorksheetRangeImages = process.env.DSH_DOCUMENT_RANGE_REAL === '1';
-  const worker = { request: async op => assert.fail(`Unexpected Python operation ${op}`), dispose: async () => {} };
   let provider;
-  const service = new WorkspaceServices({ enableWorksheetRangeImages }, { worker, getOfficeProvider: () => provider }, {
-    resolveBinding: async () => assert.fail('XLSX images must not require a Python setup binding'),
-  });
+  const service = new WorkspaceServices({ enableWorksheetRangeImages }, { getOfficeProvider: () => provider });
   t.after(() => service.close());
   const h = await harness(t, { renderResource: args => service.renderResource(args),
     exportResource: args => service.exportResource(args), resolveResource: args => service.resolveResource(args) },
@@ -1207,13 +1190,13 @@ nativeOfficeTest('real Host XLSX images and PNG bundles work without Python setu
   }
 });
 
-nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> scoped tools -> durable images -> Session -> model adapter', { skip: !realBackendEnabled && 'Set DSH_DOCUMENT_PYTHON and DSH_DOCUMENT_TEST_FIXTURES for real-backend integration', timeout: 900000 }, async (t, root) => {
+nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> scoped tools -> durable images -> Session -> model adapter', { skip: !realBackendEnabled && 'Set DSH_DOCUMENT_TEST_FIXTURES for real-backend integration', timeout: 900000 }, async (t, root) => {
   const fixtures = process.env.DSH_DOCUMENT_TEST_FIXTURES;
   const manifest = JSON.parse(await readFile(join(fixtures, 'fixture-manifest.json'), 'utf8'));
   assert.equal(manifest.generatedBy, 'dsh-document-io synthetic fixtures v2', 'Native integration checks use repository synthetic and pinned licensed fixtures');
   let provider;
   const enableWorksheetRangeImages = process.env.DSH_DOCUMENT_RANGE_REAL === '1';
-  const service = new WorkspaceServices({ pythonPath: process.env.DSH_DOCUMENT_PYTHON, enableWorksheetRangeImages }, { getOfficeProvider: () => provider });
+  const service = new WorkspaceServices({ enableWorksheetRangeImages }, { getOfficeProvider: () => provider });
   t.after(() => service.close());
   const h = await harness(t, { readResource: args => service.readResource(args), renderResource: args => service.renderResource(args),
     exportResource: args => service.exportResource(args), resolveResource: args => service.resolveResource(args), close: () => service.close() }, { enableWorksheetRangeImages });
@@ -1240,7 +1223,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
     const replay = replayResult(image);
     assert.deepEqual(replay.message.content, image.content);
     assert.ok((await h.attachments.readImage(replay.message.content[1].attachment)).data.length);
-    assertRealImagePixels(await captureModelImage(image, h.attachments));
+    await assertRealImagePixels(await captureModelImage(image, h.attachments));
     const reread = await h.call('read', { file_path: path });
     assert.deepEqual(reread.value.lines, text.value.lines);
     assert.equal(reread.meta.docio.resourceUri, text.meta.docio.resourceUri);
@@ -1300,13 +1283,13 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
     assert.equal(image.meta.docio.kind, 'docio-image');
     assert.equal(image.value.source.format, file.split('.').at(-1));
     if (file.endsWith('.ppt')) assert.match(image.value.resourceUri, /\/slides\/1\/image\.png$/);
-    assertRealImagePixels(await captureModelImage(image, h.attachments));
+    await assertRealImagePixels(await captureModelImage(image, h.attachments));
   }
   const workbookImage = await h.call('read', { file_path: join(fixtures, 'sample.xlsx'), view: 'image', page: 1 });
   assert.equal(workbookImage.isError, false, JSON.stringify(workbookImage.error));
   assert.equal(workbookImage.value.source.format, 'xlsx');
   assert.match(workbookImage.value.resourceUri, /\/pages\/1\/image\.png$/);
-  assertRealImagePixels(await captureModelImage(workbookImage, h.attachments));
+  await assertRealImagePixels(await captureModelImage(workbookImage, h.attachments));
   assert.deepEqual(await readFile(join(fixtures, 'sample.xlsx')), workbookSource);
   if (enableWorksheetRangeImages) {
     for (const args of [{ file_path: join(fixtures, 'sample.xlsx'), sheet: '预算 Sheet', range: 'A1:E5' },
@@ -1318,7 +1301,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
       assert.equal(image.value.label.sheet, args.sheet);
       assert.equal(image.value.label.range, args.range);
       assert.doesNotMatch(image.content[0].text, /Page: undefined/);
-      assertRealImagePixels(await captureModelImage(image, h.attachments));
+      await assertRealImagePixels(await captureModelImage(image, h.attachments));
       const repeated = await h.call('read', { ...args, view: 'image' });
       assert.equal(repeated.value.resourceUri, image.value.resourceUri);
       assert.equal(repeated.value.image.width, image.value.image.width);

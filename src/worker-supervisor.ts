@@ -3,14 +3,12 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { DocumentError, aborted, abortError, workerTimeoutError } from './errors.js';
-import { resolveUserPath } from './paths.js';
-import { packagePath } from './package-root.js';
 import { WORKER_REQUEST_TIMEOUT_MS } from './worker-types.js';
 import type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOptions, WorkerResult } from './worker-types.js';
 export type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOptions, WorkerResult } from './worker-types.js';
 interface WorkerConfig { workerThreads?: number }
-interface SupervisorOptions extends WorkerConfig { root: string; pythonPath?: string; maxQueuedJobs?: number; idleMs?: number }
-interface WorkerLaunch { windowsProcessTree?: boolean; executable?: string; args?: string[]; cwd?: string; startupMessage?: string }
+interface SupervisorOptions extends WorkerConfig { root: string; maxQueuedJobs?: number; idleMs?: number }
+interface WorkerLaunch { windowsProcessTree?: boolean; executable: string; args: string[]; cwd: string; startupMessage?: string }
 interface QueueItem {
   op: WorkerOperation; data: WorkerRequestData; signal?: AbortSignal;
   resolve: (value: WorkerResult) => void; reject: (reason: unknown) => void; id: string;
@@ -58,7 +56,6 @@ function readResult(value: unknown): WorkerResult {
 }
 
 
-const workerDirectory = packagePath('worker');
 const MAX_MESSAGE_BYTES = 64 * 1024;
 const IDLE_MS = 120_000;
 export const WORKER_PROTOCOL_VERSION = 3;
@@ -69,7 +66,6 @@ export function workerEnvironment(root: string, config: WorkerConfig = {}) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
   return Object.assign(env, {
-    PYTHONUNBUFFERED: '1', PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONNOUSERSITE: '1',
     DO_NOT_TRACK: '1', OMP_NUM_THREADS: String(config.workerThreads ?? 2),
     DSH_DOCUMENT_WORKER_ROOT: resolve(root),
     TEMP: resolve(root), TMP: resolve(root), TMPDIR: resolve(root),
@@ -79,7 +75,6 @@ export function workerEnvironment(root: string, config: WorkerConfig = {}) {
 export class WorkerSupervisor implements WorkerClient {
   generation = 0;
   root: string;
-  pythonPath: string;
   config: WorkerConfig;
   launch: WorkerLaunch;
   maxQueuedJobs: number;
@@ -92,9 +87,8 @@ export class WorkerSupervisor implements WorkerClient {
   failure: Promise<void> | null = null;
   cleanupFailure: unknown = null;
   private idle?: ReturnType<typeof setTimeout>;
-  constructor({ root, pythonPath = 'python', maxQueuedJobs = 32, idleMs = IDLE_MS, ...config }: SupervisorOptions, launch: WorkerLaunch = {}) {
+  constructor({ root, maxQueuedJobs = 32, idleMs = IDLE_MS, ...config }: SupervisorOptions, launch: WorkerLaunch) {
     this.root = root;
-    this.pythonPath = /[/\\]/.test(pythonPath) ? resolveUserPath(pythonPath) : pythonPath;
     this.config = config;
     this.launch = launch;
     this.maxQueuedJobs = maxQueuedJobs;
@@ -139,8 +133,8 @@ export class WorkerSupervisor implements WorkerClient {
   async start() {
     if (this.stopping) await this.stopping;
     if (this.child) return;
-    const child = spawn(this.launch.executable ?? this.pythonPath, this.launch.args ?? ['-I', '-B', '-c', "import runpy,sys;sys.path.insert(0,sys.argv.pop(1));runpy.run_module('dsh_document_worker',run_name='__main__')", workerDirectory], {
-      cwd: this.launch.cwd ?? workerDirectory, env: workerEnvironment(this.root, this.config),
+    const child = spawn(this.launch.executable, this.launch.args, {
+      cwd: this.launch.cwd, env: workerEnvironment(this.root, this.config),
       windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.child = child;
@@ -177,7 +171,7 @@ export class WorkerSupervisor implements WorkerClient {
         }
       }
     });
-    child.on('error', () => { if (owned()) void this.failCurrent(new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', this.launch.startupMessage ?? 'Python worker could not start. Run document-io setup and doctor.', { stage: 'startup' })); });
+    child.on('error', () => { if (owned()) void this.failCurrent(new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', this.launch.startupMessage ?? 'Document worker could not start. Run docio doctor.', { stage: 'startup' })); });
     child.on('exit', () => {
       if (!owned()) return;
       if (this.current && !this.current.settling) void this.failCurrent(new DocumentError('DOCUMENT_WORKER_CRASH', 'Document worker exited before completing its job.', { retryable: true }));
@@ -212,7 +206,7 @@ export class WorkerSupervisor implements WorkerClient {
       if (!this.child) throw new Error('Worker missing after start');
       this.child.stdin.write(message + '\n');
     } catch (error) {
-      if (item === this.current && !item.settling) await this.failCurrent(error instanceof DocumentError ? error : new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', this.launch.startupMessage ?? 'Python worker could not start; run setup and doctor.'));
+      if (item === this.current && !item.settling) await this.failCurrent(error instanceof DocumentError ? error : new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', this.launch.startupMessage ?? 'Document worker could not start. Run docio doctor.'));
     }
   }
 

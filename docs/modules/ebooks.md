@@ -50,7 +50,7 @@ EPUB 原 spine 项按包顺序保留，`spineOrdinal` 保存原序号。解析�
 
 正文 read 的顶层质量、sourceAccounting 与相同正文的 export 质量使用相同已知损失状态。图片延迟信息说明图像通过独立资源读取，保存可用预览数量；实际失败的图片保留逐项原因。来源映射或诊断资源自身的质量描述只针对所选元数据资源。
 
-本机 `.epub/.azw3/.mobi` 来源选择 Node 服务，不要求 Python profile binding。资源 URI 先从注册表恢复实际格式，再选择服务。使用 Office 扩展名的来源先做对应环境检查，之后才进入内容识别。
+本机 EPUB、AZW3 和 MOBI 来源由 Node 服务读取。资源 URI 从注册表恢复已识别的格式。
 
 原书 `page` 和整书 PNG 导出被拒绝；图片 URI 支持 `view="image"` 和 PNG 导出。文字、Markdown、HTML、JSON 导出使用共享 bundle；已注册表格资源可导出 CSV/TSV。`ebook-export.ts` 为每章生成独立 HTML，保留源 DOM、ruby、竖排与 CSS 原位置，目录和内部链接连接本地章节锚点；本包 CSS import、字体与图片改写为包内资源。原始栅格图在浏览器支持时直接复制，SVG 或需转换的类型使用已验证 PNG。脚本、事件、网络加载与主动嵌入受清理及 CSP 限制；`export-manifest.json` 记录源章节哈希、资源缺失及清理说明。
 

@@ -16,7 +16,7 @@ import type { Materialized } from './word-symbols.js';
 import type { WordGraph, WordIssue, WordObject, WordRepresentation, WordStory } from './word-types.js';
 import { attr, lastDescendant } from './word-xml.js';
 import type { XmlNode, XmlVisit } from './word-xml.js';
-import { DocumentError } from './errors.js';
+import { DocumentError, MEMORY_EXHAUSTED } from './errors.js';
 
 export type WordBuildLimits = WordPackageLimits & WordImageLimits & { maxWordObjects: number };
 
@@ -241,7 +241,7 @@ async function planImages(pkg: WordPackage, builder: WordGraphBuilder, drawings:
     if (!plan) {
       try { plan = await planWordImage(pkg.bytesSync(job.part), options.limits, options.metafileRenderer); }
       catch (error) {
-        if (!(error instanceof DocumentError) || error.code === 'FS_ABORTED') throw error;
+        if (!(error instanceof DocumentError) || error.code === 'FS_ABORTED' || error.reason === MEMORY_EXHAUSTED) throw error;
         plan = { status: 'unavailable', details: { backend: 'word-image-reader', sourceFormat: null, failureStage: 'read',
           failureReason: 'package-part-unreadable', message: error.message } };
       }
