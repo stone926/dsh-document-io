@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { DocumentError } from './errors.js';
 import { OMML_NAMESPACES } from './office-math-omml-properties.js';
 import type { Attributes, BuildIssue, BuildObject, BuildRepresentation, WordGraphBuilder } from './word-graph-builder.js';
-import { CachedWordPictureError, planCachedWordPicture } from './word-cached-picture.js';
+import { CachedWordPictureError, cachedWordPictureArtifact } from './word-cached-picture.js';
 import type { WordImageLimits } from './word-images.js';
 import { isWord } from './word-package.js';
 import type { WordPackage } from './word-package.js';
@@ -328,13 +328,8 @@ function validMappings(mappings: unknown, limit: number): mappings is Attributes
   });
 }
 
-async function planFieldPicture(field: Attributes, limits: OriginalFieldLimits, imageLimits: WordImageLimits, metafileRenderer: boolean) {
-  const { plan } = await planCachedWordPicture(record(field.picture), limits.maxPictureBytes, imageLimits, metafileRenderer);
-  return plan;
-}
-
 export async function restoreOriginalFields(pkg: WordPackage, builder: WordGraphBuilder, original: OriginalDocument, sourceSha256: string,
-  imageLimits: WordImageLimits, metafileRenderer: boolean, extra: Materialized): Promise<{ report: Attributes; bound: Set<BuildObject> }> {
+  imageLimits: WordImageLimits, extra: Materialized): Promise<{ report: Attributes; bound: Set<BuildObject> }> {
   const limits = { ...DEFAULT_LIMITS, ...original.limits }, { legacy } = original, preparation = original.preparation ?? {};
   const fields = new Map<unknown, Attributes>();
   for (const field of (record(legacy.fieldEvidence).entries as unknown[] | undefined) ?? []) if (isRecord(field)) fields.set(field.sourceId, field);
@@ -500,16 +495,14 @@ export async function restoreOriginalFields(pkg: WordPackage, builder: WordGraph
       }
       const evidence = proof(object, { sourceKind: 'cached-picture', pictureSha256: binding.pictureSha256, picLocation: binding.picLocation });
       try {
-        const plan = await planFieldPicture(field, limits, imageLimits, metafileRenderer);
         const picture = record(field.picture);
-        const artifact: Attributes = { mediaType: 'image/png', width: plan.width, height: plan.height,
-          source: { field: field.sourceId, backend: plan.backend }, ...plan.provenance };
+        const { artifact, provenance } = await cachedWordPictureArtifact(picture, field.sourceId, limits.maxPictureBytes, imageLimits);
         const preview = { id: `${object.sourceId}:original-field-preview`, sourceId: object.sourceId, ownerId: object.sourceId, kind: 'static-image',
           role: 'preview', origin: 'deterministic-transform', status: 'ready', execution: 'ready', admission: 'accepted', sourceCoverage: 'accounted',
           correctness: 'not-independently-verified', visualMatch: 'not-verified', artifact,
           provenance: { backend: 'original-doc-cached-picture', activation: 'none', sourceKind: 'cached-picture', originalSha256: field.originalSha256 ?? null,
             sourceField: structuredClone(field.locator ?? null), pictureSha256: picture.sha256, pictureSource: structuredClone(picture.provenance ?? {}),
-            ...plan.provenance, normalizedCorrespondence: 'explicit-bookmark-bound', normalizationBinding: structuredClone(evidence) } };
+            ...provenance, normalizedCorrespondence: 'explicit-bookmark-bound', normalizationBinding: structuredClone(evidence) } };
         extra.representations.push(preview as unknown as BuildRepresentation);
         object.representationIds = [preview as unknown as BuildRepresentation, ...object.representationIds];
         Object.assign(object.attributes, { disposition: 'represented', image: artifact, originalField: structuredClone(field) });

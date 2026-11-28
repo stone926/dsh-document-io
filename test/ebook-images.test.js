@@ -4,6 +4,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
+import { registerHooks } from 'node:module';
 import sharp from 'sharp';
 import { zipSync } from 'fflate';
 import { extractEbookImages, normalizeEbookImage, createMobiImageReader, assertSafeEbookSvg } from '../dist/ebook-images.js';
@@ -29,6 +30,31 @@ async function normalizedAsset(assetDir, asset, overrides = {}) {
   const dependencies = Object.fromEntries(await Promise.all((asset.dependencies ?? []).map(async dependency => [dependency.reference, await readFile(join(assetDir, dependency.originalPath))])));
   return (await normalizeEbookImage(await readFile(join(assetDir, asset.originalPath)), { ...config, ...overrides }, { dependencies })).bytes;
 }
+
+test('supported ebook rasters register original media types and dimensions when Sharp cannot load', async t => {
+  const input = sharp({ create: { width: 3, height: 5, channels: 3, background: '#123456' } });
+  const images = await Promise.all(['png', 'jpeg', 'webp', 'gif'].map(async format => [format, await input.clone().toFormat(format).toBuffer()]));
+  let sharpLoads = 0;
+  const hook = registerHooks({ resolve(specifier, context, next) {
+    if (specifier === 'sharp' && context.parentURL?.endsWith('/sharp-runtime.js')) {
+      sharpLoads++;
+      throw new Error('Sharp is unavailable');
+    }
+    return next(specifier, context);
+  } });
+  try {
+    for (const [format, bytes] of images) {
+      const { result } = await extract(t, zip(bytes));
+      assert.deepEqual(result.issues, []);
+      assert.equal(result.assets[0].originalMediaType, `image/${format}`);
+      assert.deepEqual([result.assets[0].width, result.assets[0].height], [3, 5]);
+    }
+    assert.equal(sharpLoads, 0);
+    await assert.rejects(normalizeEbookImage(images[0][1], config), { code: 'DOCUMENT_BACKEND_UNAVAILABLE' });
+    assert.equal(sharpLoads, 1);
+  } finally { hook.deregister(); }
+});
+
 function mobiImages(raw, version = 6) {
   const fixture = mobiFixture({ version });
   const count = fixture.readUInt16BE(76), offsets = Array.from({ length: count }, (_, i) => fixture.readUInt32BE(78 + i * 8));
@@ -47,7 +73,8 @@ test('EPUB image extraction preserves original bytes and occurrence mapping with
   const [first, second] = result.assets;
   assert.equal(first.sourceSha256, createHash('sha256').update(raw).digest('hex'));
   assert.deepEqual(await readFile(join(assetDir, first.originalPath)), raw);
-  assert.equal(first.sourceMimeType, 'image/png'); assert.equal(first.width, 3); assert.equal(first.height, 5);
+  assert.equal(first.sourceMimeType, 'image/png'); assert.equal(first.originalMediaType, 'image/png');
+  assert.equal(first.width, 3); assert.equal(first.height, 5);
   assert.equal(second.key, 'ebook:/pictures/1'); assert.equal(second.section, 2); assert.equal(second.alt, 'source alternative');
   assert.equal(first.pngPath, undefined); assert.equal(first.normalizationDeferred, true);
   assert.equal(second.originalPath, first.originalPath); assert.equal((await readdir(assetDir)).length, 1);
@@ -98,6 +125,7 @@ test('MOBI and AZW3 decimal/base32 resource references identify the original emb
     assert.deepEqual(file.sourceRange, { kind: 'mobi', offset: bytes.length - raw.length, length: raw.length });
     const unused = async () => assert.fail('Native record should never require a separate artifact');
     const [picture] = await prepareEbookPictures(result, { [file.path]: artifact }, unused);
+    assert.equal(picture.ebookSource.mediaType, 'image/png');
     await writeFile(join(assetDir, 'source.bin'), bytes);
     const limits = { ...config, maxInputBytes: 1 << 20 };
     const actual = await readEbookImageInputs(assetDir, picture.ebookSource, format, limits);
@@ -154,6 +182,7 @@ test('safe inline SVG defers PNG rendering without serializing SVG bytes into th
   const { result } = await extract(t, zip(await png()), [{ ...reference, source: '', inlineSvg }]);
   assert.deepEqual(result.issues, []); assert.equal(result.assets[0].width, 6); assert.equal(result.assets[0].height, 8);
   assert.equal(result.assets[0].sourceMimeType, 'image/svg+xml'); assert.equal('inlineSvg' in result.assets[0], false);
+  assert.equal(result.assets[0].originalMediaType, undefined);
   assert.equal(result.assets[0].normalizationDeferred, true); assert.equal(result.assets[0].pngPath, undefined);
 });
 
@@ -281,6 +310,7 @@ test('animated GIF defers normalization while preserving its first-frame limitat
   const raw = await sharp(Buffer.from([255, 0, 0, 0, 0, 255]), { raw: { width: 1, height: 2, channels: 3, pageHeight: 1 } }).gif({ delay: [100, 100], loop: 0 }).toBuffer();
   const { result, assetDir } = await extract(t, zip(raw));
   assert.deepEqual(result.issues, []); assert.equal(result.assets[0].sourceFrames, 2); assert.equal(result.assets[0].firstFrameOnly, true);
+  assert.equal(result.assets[0].originalMediaType, 'image/gif');
   assert.equal(result.assets[0].height, 1);
   assert.equal(result.assets[0].normalizationDeferred, true);
   const pixels = await sharp((await normalizeEbookImage(await readFile(join(assetDir, result.assets[0].originalPath)), config)).bytes).removeAlpha().raw().toBuffer();
@@ -291,6 +321,7 @@ test('JPEG normalization applies source EXIF orientation before removing metadat
   const raw = await sharp({ create: { width: 3, height: 5, channels: 3, background: '#123456' } }).jpeg().withMetadata({ orientation: 6 }).toBuffer();
   const { result, assetDir } = await extract(t, zip(raw));
   assert.deepEqual(result.issues, []); assert.equal(result.assets[0].width, 5); assert.equal(result.assets[0].height, 3);
+  assert.equal(result.assets[0].originalMediaType, 'image/jpeg');
   assert.equal(result.assets[0].sourceOrientation, 6); assert.equal(result.assets[0].normalizationDeferred, true);
   const metadata = await sharp((await normalizeEbookImage(await readFile(join(assetDir, result.assets[0].originalPath)), config)).bytes).metadata();
   assert.equal(metadata.width, 5); assert.equal(metadata.height, 3);

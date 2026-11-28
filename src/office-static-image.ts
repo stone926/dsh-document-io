@@ -15,6 +15,10 @@ export interface StaticImageReady {
   orientation?: number; pages?: number; standaloneDefaultImage?: boolean; metafileEnd?: number; wmfBounds?: readonly number[];
 }
 
+export function orientedStaticImageDimensions({ width, height, orientation }: Pick<StaticImageReady, 'width' | 'height' | 'orientation'>) {
+  return (orientation ?? 1) >= 5 ? { width: height, height: width } : { width, height };
+}
+
 export type StaticImagePlan =
   | StaticImageReady
   | { status: 'too-large'; message: string }
@@ -226,6 +230,13 @@ function rasterDpi(format: string, data: Buffer): [number, number] | undefined {
   return dpi && dpi[0] > 0 && dpi[1] > 0 ? dpi : undefined;
 }
 
+export function rasterImageProvenance(data: Buffer, format: string, mediaType: string, width: number, height: number, sourceSha256: string,
+  sourceDimensionsBasis = 'decoded-pixels') {
+  const dpi = rasterDpi(format, data);
+  return { sourceFormat: format, sourceMediaType: mediaType, sourceBytes: data.length, sourceSha256, isVector: false, sourceWidth: width,
+    sourceHeight: height, sourceDimensionsBasis, ...(dpi && { sourceDpi: dpi }) };
+}
+
 function signatureFormat(data: Buffer): string | null {
   if (data.length >= 44 && data.readUInt32LE(0) === 1 && data.toString('latin1', 40, 44) === ' EMF') return 'EMF';
   if (data.length >= 4 && data.readUInt32LE(0) === 0x9ac6cdd7 || isStandardWmf(data)) return 'WMF';
@@ -285,12 +296,11 @@ export async function planStaticImage(data: Buffer, limits: StaticImageLimits, o
     const width = metadata.width ?? 0, height = metadata.pageHeight ?? metadata.height ?? 0;
     if (!width || !height) return invalid('Image dimensions are unavailable.');
     checkBudget(width, height, rasterLimits);
-    const dpi = rasterDpi(raster[0], data);
     const animation = format === 'PNG' ? pngAnimation(data) : undefined;
     const pages = animation ? Math.max(animation.frames, metadata.pages ?? 1) : metadata.pages;
     return { status: 'ready', backend: 'sharp', width, height, orientation: metadata.orientation, pages,
       ...(animation && !animation.defaultIsFirstFrame && { standaloneDefaultImage: true }),
-      provenance: { ...evidence(raster[0], raster[1], false, width, height, 'decoded-pixels'), ...(dpi && { sourceDpi: dpi }) } };
+      provenance: rasterImageProvenance(data, raster[0], raster[1], width, height, sourceSha256) };
   } catch (error) {
     aborted(options.signal);
     if (error instanceof OverBudget) return { status: 'too-large', message: error.message };

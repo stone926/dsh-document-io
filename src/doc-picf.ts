@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { docByteRange, docPictureBudget, DocPictureError, verifyDocPicfPng } from './doc-picf-png.js';
 import type { DocByteRange, DocFieldConfig, DocPictureProperty } from './doc-fields-types.js';
+import { OFFICE_CROP_UNITS, officeImageCrop } from './office-image-crop.js';
 
 export { DocPictureError } from './doc-picf-png.js';
 
@@ -51,6 +52,21 @@ export function docPicfDisplayProperties(data: Buffer, shape: { children: readon
     }
   }
   return properties;
+}
+
+function docPicfCrop(data: Buffer, children: readonly ArtRecord[]) {
+  const sides = new Map<number, number>();
+  for (const child of children) {
+    if (child.recType !== 0xF00B && child.recType !== 0xF122) continue;
+    for (let index = 0; index < child.recInstance; index++) {
+      const at = child.offset + 8 + index * 6, opid = data.readUInt16LE(at), property = opid & 0x3fff;
+      if (property < 0x0100 || property > 0x0103) continue;
+      const value = data.readInt32LE(at + 2);
+      if (opid !== property || sides.has(property) && sides.get(property) !== value) return null;
+      sides.set(property, value);
+    }
+  }
+  return officeImageCrop([0x0102, 0x0100, 0x0103, 0x0101].map(property => (sides.get(property) ?? 0) * OFFICE_CROP_UNITS / 65_536));
 }
 
 export function decodeDocPicfPng(data: Buffer, offset: number, config: DocFieldConfig = {}) {
@@ -144,7 +160,7 @@ export function decodeDocPicfPng(data: Buffer, offset: number, config: DocFieldC
   requireRange(blip.offset + 8, uidLength + 1, end);
   const png = verifyDocPicfPng(data, payloadStart, end, limits), payload = data.subarray(payloadStart, end);
   return { payload, sha256: createHash('sha256').update(payload).digest('hex'), width: png.width, height: png.height,
-    mediaType: 'image/png' as const, profile: 'picf-mm-shape-single-fbse-png-rgb8-v1',
+    mediaType: 'image/png' as const, profile: 'picf-mm-shape-single-fbse-png-rgb8-v1', crop: docPicfCrop(data, children),
     ranges: { picf: docByteRange(offset, end), picfHeader: docByteRange(offset, offset + 68),
       officeArt: docByteRange(offset + 68, end), shape: docByteRange(shape.offset, shape.endExclusive),
       fbse: docByteRange(fbse.offset, end), blip: docByteRange(blip.offset, end), png: docByteRange(payloadStart, end) },

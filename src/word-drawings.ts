@@ -3,6 +3,8 @@ import { DRAWING_NAMESPACES, MARKUP_COMPATIBILITY, VML_NAMESPACE } from './word-
 import type { Attributes, BuildIssue, BuildObject, BuildRepresentation, DrawingReader, StoryState, WalkContext, WordGraphBuilder } from './word-graph-builder.js';
 import { attr, clarkName, plainAttr } from './word-xml.js';
 import type { XmlNode } from './word-xml.js';
+import { wordPictureCrop, wordPictureCropContext } from './word-picture-crop.js';
+import type { WordPictureTransform } from './word-types.js';
 
 const SHAPE_NAMESPACES: ReadonlySet<string> = new Set([
   'http://schemas.microsoft.com/office/word/2010/wordprocessingShape',
@@ -18,7 +20,7 @@ const VML_SHAPES = new Set(['shape', 'line', 'arc', 'curve', 'polyline', 'oval',
 const DRAWING_SHAPES = new Set(['wsp', 'sp', 'cxnSp']);
 const ABSOLUTE_POSITION = /(?:^|;)\s*position\s*:\s*absolute\s*(?:;|$)/i;
 
-export interface ImageJob {
+export interface ImageJob extends WordPictureTransform {
   object: BuildObject; part: string;
   key: 'preview' | 'image';
   representation: BuildRepresentation; issue: BuildIssue;
@@ -48,15 +50,21 @@ export class WordDrawings implements DrawingReader {
     for (const child of element.children) this.selected(builder, child, out);
   }
 
-  private imageAsset(builder: WordGraphBuilder, object: BuildObject, element: XmlNode, key: 'preview' | 'image'): void {
+  private imageAsset(builder: WordGraphBuilder, object: BuildObject, element: XmlNode, key: 'preview' | 'image',
+    crops: ReadonlyMap<XmlNode, XmlNode[]>): void {
     const info = builder.targetInfo(element), target = info.target;
     if (info.external || !target || info.relationshipStatus === 'missing') {
       builder.issue(object, 'IMAGE_EXTERNAL_OR_MISSING', 'Image relationship cannot provide safe local pixels; no external target was fetched.');
       return;
     }
     builder.usedParts.add(target as string);
+    const transform = wordPictureCrop(element, crops);
+    if (transform === null) {
+      builder.issue(object, 'STATIC_IMAGE_UNAVAILABLE', 'Saved image has an invalid source crop.').details = { failureReason: 'word-image-crop-invalid' };
+      return;
+    }
     object.attributes[key] = null;
-    this.imageJobs.push({ object, part: target as string, key, representation: builder.representation(object, undefined, {}),
+    this.imageJobs.push({ object, part: target as string, key, ...transform, representation: builder.representation(object, undefined, {}),
       issue: builder.issue(object, 'STATIC_IMAGE_UNAVAILABLE', 'Saved image is not safely decodable by the static image backend.') });
   }
 
@@ -92,13 +100,14 @@ export class WordDrawings implements DrawingReader {
     const boxes = elements.filter(node => isWord(node, 'txbxContent'));
     const images = elements.filter(node => (node.local === 'blip' || node.local === 'imagedata') && DRAWING_NAMESPACES.has(node.ns));
     const embedded = elements.filter(node => node.local === 'OLEObject' && DRAWING_NAMESPACES.has(node.ns));
+    const crops = wordPictureCropContext(elements);
     const disposition = ctx.excluded ? 'excluded' : 'unresolved';
     if (embedded.length) {
       const records = embedded.map(node => ({ ...builder.targetInfo(node), progId: attr(node, 'ProgID') ?? null,
         objectId: attr(node, 'ObjectID') ?? null, type: attr(node, 'Type') ?? null }));
       const object = builder.object(element, 'object', story, builder.fieldParent(story, parent),
         { disposition, excludedFromDefault: ctx.excluded, style: ctx.style, objects: records }, true);
-      if (images.length) this.imageAsset(builder, object, images[0]!, 'preview');
+      if (images.length) this.imageAsset(builder, object, images[0]!, 'preview', crops);
       if (!ctx.excluded) this.embedded(builder, object, records);
       for (const box of boxes) builder.textboxAnchor(box, story, parent, ctx);
       this.remainder(builder, element, elements, [...boxes, ...images], story, parent, ctx);
@@ -110,9 +119,9 @@ export class WordDrawings implements DrawingReader {
       for (const image of images) {
         const object = builder.object(image, 'picture', story, builder.fieldParent(story, parent),
           { ...builder.targetInfo(image), disposition, excludedFromDefault: ctx.excluded, altText, drawingLocator: builder.locator(element) }, true);
-        this.imageAsset(builder, object, image, 'image');
+        this.imageAsset(builder, object, image, 'image', crops);
         builder.issue(object, 'DRAWING_LAYOUT_NOT_RECONSTRUCTED',
-          'Static source pixels are available independently of source crop, effects and drawing placement; visual layout is not reconstructed.');
+          'Saved previews retain source pixels and crop. Effects and drawing placement remain in the drawing evidence.');
       }
     }
     if (boxes.length) {

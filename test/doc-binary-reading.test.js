@@ -4,7 +4,6 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { DocBinaryArtifacts } from '../dist/doc-binary-artifacts.js';
 import { docBinaryOperation } from '../dist/doc-binary-operations.js';
 import { openOriginalDoc } from '../dist/doc-binary-source.js';
 import { publishDocFieldPicture } from '../dist/doc-field-picture.js';
@@ -187,28 +186,26 @@ test('Office worker inventories and bookmarks an equation under its CFB director
   assert.deepEqual(await readFile(source), bytes);
 });
 
-test('original cached picture publication checks identity and keeps source provenance with its pixels', async t => {
-  const { directory } = await workspace(t);
+test('original cached picture publication checks identity and records its original field source', async () => {
   const pixels = Buffer.from([255, 0, 0, 255, 0, 255, 0, 127]);
   const png = await sharp(pixels, { raw: { width: 2, height: 1, channels: 4 } }).png().toBuffer();
-  const output = new DocBinaryArtifacts(directory, 1024 * 1024);
   const field = {
-    sourceKind: 'cached-picture', mappingStatus: 'mapped', currentViewAdmission: 'accepted', diagnostics: [],
+    sourceId: 'field-1', sourceKind: 'cached-picture', mappingStatus: 'mapped', currentViewAdmission: 'accepted', diagnostics: [],
     originalSha256: '1'.repeat(64), locator: { stream: 'WordDocument', cpStart: 4, cpEnd: 10 },
     picture: { status: 'ready', mediaType: 'image/png', width: 2, height: 1, byteLength: png.length, sha256: hash(png),
       payloadBase64: png.toString('base64'), provenance: { stream: 'Data', displayRole: { status: 'verified', role: 'primary-display-pib' } } },
   };
   const graph = { schemaVersion: 'word-graph-v1', representations: [], objects: [], stories: [], issues: [] };
   const object = { sourceId: 'picture', representationIds: [], attributes: {}, locator: {} };
-  await assert.rejects(publishDocFieldPicture(graph, object, { ...field, currentViewAdmission: 'excluded' }, output, {}));
-  await assert.rejects(publishDocFieldPicture(graph, object, { ...field, picture: { ...field.picture, sha256: '0'.repeat(64) } }, output, {}));
-  assert.deepEqual(await readdir(directory), []);
-  await publishDocFieldPicture(graph, object, field, output, {});
+  await assert.rejects(publishDocFieldPicture(graph, object, { ...field, currentViewAdmission: 'excluded' }, {}));
+  await assert.rejects(publishDocFieldPicture(graph, object, { ...field, picture: { ...field.picture, sha256: '0'.repeat(64) } }, {}));
+  assert.deepEqual(graph.representations, []);
+  await publishDocFieldPicture(graph, object, field, {});
   const [representation] = graph.representations;
   assert.equal(representation.provenance.originalSha256, field.originalSha256);
   assert.deepEqual(representation.provenance.sourceField, field.locator);
   assert.equal(representation.provenance.pictureSha256, hash(png));
-  const data = await readFile(join(directory, representation.artifact.path));
-  assert.deepEqual(await sharp(data).ensureAlpha().raw().toBuffer(), pixels);
-  assert.equal(representation.artifact.sha256, hash(data));
+  assert.deepEqual(representation.artifact.source, { field: field.sourceId, backend: 'sharp' });
+  assert.equal(representation.artifact.originalMediaType, 'image/png');
+  assert.equal(representation.artifact.sourceSha256, hash(png));
 });

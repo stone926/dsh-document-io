@@ -20,6 +20,8 @@ import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.
 import type { EbookImageManifest } from './ebook-images.js';
 import { prepareEbookPictures } from './ebook-assets.js';
 import { readEbookImageInputs } from './ebook-image-source.js';
+import { inspectOriginalImage } from './original-image.js';
+import { attachmentMediaType, imageExtension } from './image-delivery.js';
 import { freezeEbookBody } from './ebook-body-storage.js';
 import { EBOOK_SOURCE_MAP_SERIALIZER_VERSION, freezeEbookEvidence } from './ebook-evidence.js';
 import { alert, asText, fail, label, positive } from './resource-projection-utils.js';
@@ -116,7 +118,7 @@ export class DocumentResources {
     for (const item of pictureResources) if (item.image) {
       let entry = stored.get(item.image);
       if (!entry) {
-        entry = { artifact: await this.registry.putBytes(state, item.image, 'png'), imageHash: hash(item.image) };
+        entry = { artifact: await this.registry.putBytes(state, item.image, imageExtension(item.mimeType ?? 'image/png')), imageHash: hash(item.image) };
         stored.set(item.image, entry);
       }
       item.imageHash = entry.imageHash;
@@ -337,6 +339,21 @@ export class DocumentResources {
     return windowCandidate(this, state, route, resource, offset, limit, cursor);
   }
   async render(args: ServiceArgs): Promise<ResourceRenderResult> {
+    const result = await this.renderImageResource(args);
+    const sourceType = result.mimeType ?? 'image/png';
+    const accepted = args.imageLimits?.mediaTypes;
+    const target = args.imageOutput === 'attachment' ? attachmentMediaType(sourceType, accepted) : 'image/png';
+    if (!target) throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'The attachment service accepts no supported image format.');
+    if (target === sourceType) {
+      if (args.imageOutput === 'attachment' || result.mimeType !== 'image/png' || result.evidenceKind !== 'embedded-asset') return result;
+      const info = inspectOriginalImage(result.image, this.config, 'image/png');
+      if (!info) fail('WORKER_PROTOCOL', 'Stored PNG has an invalid container.');
+      if (info.frames === 1 && info.defaultIsFirstFrame === undefined && (info.orientation ?? 1) === 1) return result;
+    }
+    const encoded = await this.service.encodeAttachmentImage(result.image, target, args.signal);
+    return { ...result, image: encoded.image, width: encoded.width, height: encoded.height, mimeType: target };
+  }
+  private async renderImageResource(args: ServiceArgs): Promise<ResourceRenderResult> {
     if (args.resourceUri && parseResourceUri(args.resourceUri).recalculate) fail('INVALID_ARGUMENT', 'Recalculation applies only to XLSX text reads.');
     const originalSource = args.source;
     const bound = await this.bind({ ...args, intent: 'image' });
@@ -362,10 +379,19 @@ export class DocumentResources {
         const fingerprint = state.recipe.backend ?? state.parserFingerprint;
         if (!fingerprint || state.parserFingerprint && state.parserFingerprint !== fingerprint) fail('RESOURCE_RECIPE_CHANGED', 'The electronic book image recipe has no consistent implementation identity; read the source again.');
         const sourceRecipe = recipe;
-        const rendered = await this.flights.run(`${state.mount}:ebook-image:${sourceRecipe.digest}:${fingerprint}`, async signal => {
+        const sourceType = sourceRecipe.ebookSource?.mediaType;
+        const accepted = args.imageLimits?.mediaTypes;
+        const originalType = args.imageOutput === 'attachment' && sourceType
+          && (!accepted || accepted.includes(sourceType) || !accepted.includes('image/png')) ? sourceType : undefined;
+        const rendered = await this.flights.run(`${state.mount}:ebook-image:${sourceRecipe.digest}:${fingerprint}:${originalType ?? 'normalized'}`, async signal => {
           this.registry.verify(sourceRecipe);
           const directory = await this.registry.directory(state.mount);
           const { original, dependencies } = await readEbookImageInputs(directory, sourceRecipe.ebookSource!, state.format, this.config, signal);
+          if (originalType) {
+            const info = inspectOriginalImage(original, this.config, originalType);
+            if (!info || info.width !== sourceRecipe.metadata?.width || info.height !== sourceRecipe.metadata?.height) fail('RESOURCE_REPRODUCTION_MISMATCH', 'The original electronic book image differs from its registered dimensions or format.');
+            return { image: original };
+          }
           const saved = await this.registry.loadEbookImage(state, sourceRecipe, fingerprint, this.config.maxImageBytes, signal);
           if (saved) return saved;
           if (await this.backendIdentity(state.format, signal) !== fingerprint) fail('RESOURCE_RECIPE_CHANGED', 'The electronic book image implementation changed before materialization; read the source again.');
@@ -382,6 +408,7 @@ export class DocumentResources {
         return {
           ...sourceRecipe.metadata!,
           image: rendered.image,
+          mimeType: originalType ?? 'image/png',
           label: { format: state.format, evidence: 'embedded image' },
           evidenceKind: sourceRecipe.evidenceKind ?? 'embedded-asset',
           resourceUri: args.resourceUri,
@@ -389,7 +416,7 @@ export class DocumentResources {
           mount: state.mount,
           selectionLabel: sourceRecipe.selection,
           representation: 'page-image-v4',
-          alerts: imageAlerts(sourceRecipe.metadata),
+          alerts: originalType ? [] : imageAlerts(sourceRecipe.metadata),
         };
       }
       if (recipe.artifact) {

@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { parse, serializeOuter, type DefaultTreeAdapterMap } from 'parse5';
+import type { ImageMediaType } from '@deepseek-ai/dsh-attachment';
+import { imageExtension } from './image-delivery.js';
+import { inspectOriginalImage, sniffOriginalImageMediaType } from './original-image.js';
 import { pngAnimation } from './png-animation.js';
 import { inspectEbookZip } from './ebook-format.js';
 import { readEbookZipEntry } from './ebook-archive.js';
@@ -16,6 +19,7 @@ export interface EbookImageReference {
 }
 export interface EbookImageAsset extends Omit<EbookImageReference, 'inlineSvg'> {
   sourceSha256: string; sourceMimeType: string; originalPath: string; originalBytes: number;
+  originalMediaType?: ImageMediaType;
   pngPath?: string; pngSha256?: string; pngBytes?: number; width?: number; height?: number;
   sourceFrames?: number; firstFrameOnly?: boolean; sourceOrientation?: number; normalizationDeferred?: boolean; issue?: string;
   dependencies?: EbookImageDependency[];
@@ -50,10 +54,8 @@ function hash(bytes: Uint8Array) { return createHash('sha256').update(bytes).dig
 
 export function ebookImageType(bytes: Uint8Array): { mime: string; extension: string } | undefined {
   const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return { mime: 'image/png', extension: 'png' };
-  if (b.length >= 3 && b[0] === 255 && b[1] === 216 && b[2] === 255) return { mime: 'image/jpeg', extension: 'jpg' };
-  if (/^GIF8[79]a$/.test(b.toString('ascii', 0, 6))) return { mime: 'image/gif', extension: 'gif' };
-  if (b.length >= 12 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP') return { mime: 'image/webp', extension: 'webp' };
+  const mediaType = sniffOriginalImageMediaType(b);
+  if (mediaType) return { mime: mediaType, extension: imageExtension(mediaType) };
   if (b.length >= 4 && (b.subarray(0, 4).equals(Buffer.from([73, 73, 42, 0])) || b.subarray(0, 4).equals(Buffer.from([77, 77, 0, 42])))) return { mime: 'image/tiff', extension: 'tiff' };
   if (b.length >= 2 && b.toString('ascii', 0, 2) === 'BM') return { mime: 'image/bmp', extension: 'bmp' };
   if (/^\s*(?:<\?xml[^?]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|>)/i.test(b.toString('utf8', 0, Math.min(b.length, 4096)).replace(/^\ufeff/, ''))) return { mime: 'image/svg+xml', extension: 'svg' };
@@ -139,6 +141,12 @@ export function createMobiImageReader(bytes: Buffer, core?: MobiImageCore): (sou
 }
 
 type EbookImageNormalizationConfig = Pick<DocumentConfig, 'maxImageBytes' | 'maxImagePixels' | 'maxImageDimension'>;
+async function inspectEbookRaster(raw: Buffer, mime: string, limits: Required<EbookImageNormalizationConfig>) {
+  const original = inspectOriginalImage(raw, limits, mime);
+  if (original) return { ...original, orientation: original.orientation ?? 1 };
+  return { ...await imageMetadata(raw, limits.maxImagePixels, limits.maxImageDimension), mediaType: undefined };
+}
+
 async function imageMetadata(raw: Buffer, maxPixels: number, maxDimension: number, stage: 'decode' | 'render' = 'decode') {
   const sharp = requireSharp({ stage });
   const input = { limitInputPixels: maxPixels, failOn: 'warning' as const, pages: 1, animated: false, density: 72 };
@@ -260,6 +268,7 @@ export async function extractEbookImages(options: ExtractEbookImagesOptions): Pr
   const { bytes, format, references, assetDir, config, mobiCore } = options;
   const maxBytes = positive(config.maxImageBytes, 16 << 20, 64 << 20), maxTotal = positive(config.maxArtifactBytes, 64 << 20, 256 << 20);
   const maxPixels = positive(config.maxImagePixels, 16_000_000, 64_000_000), maxDimension = positive(config.maxImageDimension, 16_384, 32_768);
+  const limits = { maxImageBytes: maxBytes, maxImagePixels: maxPixels, maxImageDimension: maxDimension };
   const maxCount = positive(config.maxArchiveEntries, 20_000, 100_000);
   if (references.length > maxCount) error('DOCUMENT_TOO_LARGE', 'Electronic book image occurrence count exceeds its budget.');
   const entries = format === 'epub' ? new Map(inspectEbookZip(bytes, config).flatMap(entry => [entry.name, ...(entry.aliases ?? [])].map(name => [name, entry] as const))) : undefined;
@@ -338,15 +347,16 @@ export async function extractEbookImages(options: ExtractEbookImagesOptions): Pr
             if (dependent.length > maxBytes) error('DOCUMENT_TOO_LARGE', 'SVG image dependency exceeds its byte budget.');
             const dependentSha = hash(dependent), dependentOriginal = `${dependentSha}.original.${dependentType.extension}`;
             await persist(dependentOriginal, dependent, dependentSha, range);
-            const raster = await imageMetadata(dependent, maxPixels, maxDimension);
+            const raster = await inspectEbookRaster(dependent, dependentType.mime, limits);
             const value = { data: dependent, dependency: { source: resolved, reference: source, sourceSha256: dependentSha, sourceMimeType: dependentType.mime, originalPath: dependentOriginal, originalBytes: dependent.length, sourceFrames: raster.frames, firstFrameOnly: raster.frames > 1 } };
             rasterResources.set(resolved, value); return value;
           }, true);
           renderBytes = embedded.output;
           if (embedded.dependencies.length) asset.dependencies = embedded.dependencies;
         }
-        const metadata = await imageMetadata(renderBytes, maxPixels, maxDimension);
+        const metadata = await inspectEbookRaster(renderBytes, type.mime, limits);
         Object.assign(asset, { width: metadata.width, height: metadata.height, sourceFrames: metadata.frames, firstFrameOnly: metadata.frames > 1, sourceOrientation: metadata.orientation, normalizationDeferred: true });
+        if (metadata.mediaType) asset.originalMediaType = metadata.mediaType;
       } catch (cause) {
         const exhausted = memoryFailure(cause);
         if (exhausted) throw exhausted;

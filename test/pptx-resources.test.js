@@ -230,7 +230,7 @@ test('unavailable figure references retain their own reasons and lines on each s
 
 test('whole-presentation picture budget and selected-page pixels retain their own frozen evidence', async t => {
   async function image(seed) {
-    const width = 100, height = 80, channels = 3, pixels = Buffer.alloc(width * height * channels);
+    const width = 250, height = 160, channels = 3, pixels = Buffer.alloc(width * height * channels);
     let value = seed;
     for (let i = 0; i < pixels.length; i++) {
       value ^= value << 13;
@@ -240,16 +240,17 @@ test('whole-presentation picture budget and selected-page pixels retain their ow
     }
     return sharp(pixels, { raw: { width, height, channels } }).jpeg().toBuffer();
   }
-  const bytes = file(false, await Promise.all([image(522), image(963)]));
+  const jpeg = await Promise.all([image(522), image(963)]);
+  const bytes = file(false, jpeg);
   const first = await service(t, bytes, { maxArtifactBytes: 45 * 1024 });
   const second = await service(t, bytes, { maxArtifactBytes: 45 * 1024 });
   const whole = await first.app.readResource({ ...first.args, limit: 200 });
   assert.ok(whole.references.some(item => item.kind === 'image' && item.status === 'unavailable' && item.reason === 'embedded-image-total-byte-budget'));
   const group = await first.app.exportResource({ ...first.args, exportFormat: 'text', pages: 'all', include_assets: true });
   assert.equal(group.coverage.assets, 'partial');
-  assert.ok(!group.files.some(file => file.name === 'slides/2/figures/1/image.png'));
+  assert.ok(!group.files.some(file => file.name === 'slides/2/figures/1/image.jpg'));
   const selectedExport = await first.app.exportResource({ ...first.args, exportFormat: 'text', pages: '2', include_assets: true });
-  assert.ok(selectedExport.files.some(file => file.name === 'slides/2/figures/1/image.png'));
+  assert.deepEqual(selectedExport.files.find(file => file.name === 'slides/2/figures/1/image.jpg')?.data, jpeg[1]);
   const page = await first.app.readResource({ ...first.args, page: 2, limit: 200 });
   const early = await second.app.readResource({ ...second.args, page: 2, limit: 200 });
   const wholeAfterPage = await second.app.readResource({ ...second.args, limit: 200 });
@@ -261,6 +262,14 @@ test('whole-presentation picture budget and selected-page pixels retain their ow
   const base = 'slides/2/figures/1';
   assert.equal(state.resources[`${base}/document-meta.json`].raw.limitation, 'embedded-image-total-byte-budget');
   assert.equal(state.resources[`${base}/meta.json`].raw.evidence, 'embedded-asset');
-  const read = await first.app.renderResource({ ...first.args, resourceUri: page.root + `${base}/image.png` });
-  assert.deepEqual([read.width, read.height], [100, 80]);
+  const resourceUri = page.root + `${base}/image.jpg`;
+  const read = await first.app.renderResource({ ...first.args, resourceUri, imageOutput: 'attachment' });
+  assert.deepEqual([read.width, read.height, read.mimeType], [250, 160, 'image/jpeg']);
+  assert.deepEqual(read.image, jpeg[1]);
+  const standard = await service(t, bytes);
+  const standardPage = await standard.app.readResource({ ...standard.args, page: 2 });
+  const explicit = await standard.app.exportResource({ ...standard.args, resourceUri: standardPage.root + `${base}/image.jpg`, exportFormat: 'png' });
+  const png = explicit.files.find(file => file.name === 'image.png').data;
+  assert.equal((await sharp(png).metadata()).format, 'png');
+  assert.deepEqual(await sharp(png).raw().toBuffer(), await sharp(jpeg[1]).raw().toBuffer());
 });

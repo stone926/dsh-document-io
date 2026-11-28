@@ -4,6 +4,7 @@ import type { EbookImageManifest } from './ebook-images.js';
 import type { DocumentConfig } from './service-types.js';
 import { ebookMediaByteBudget, ebookMediaType } from './ebook-media.js';
 import { ebookImageRangeSize, type EbookImageOriginal } from './ebook-image-source.js';
+import { inspectOriginalImage, type OriginalImageInfo } from './original-image.js';
 import type { PreparedPicture } from './resource-types.js';
 
 export const ebookAssetByteLimit = (name: string, config: DocumentConfig) => name.endsWith('.css') ? config.maxXmlBytes : /\.original\.(?:mp3|mp4|m4a|ogg|ogv|webm|wav)$/.test(name) ? ebookMediaByteBudget(config) : config.maxImageBytes;
@@ -46,10 +47,19 @@ export async function loadEbookAssets(manifestBytes: Buffer, read: (name: string
     if (resource.originalPath) { verify(resource.originalPath); await load(resource.originalPath, resource.sourceSha256!, resource.sourceBytes); }
     if (resource.decodedSha256) await load(resource.path, resource.decodedSha256, resource.decodedBytes);
   }
+  const originalImages = new Map<string, OriginalImageInfo>();
   for (const asset of manifest.assets) {
     verify(asset.originalPath);
-    await load(asset.originalPath, asset.sourceSha256, asset.originalBytes);
+    const original = await load(asset.originalPath, asset.sourceSha256, asset.originalBytes);
     if (asset.normalizationDeferred && (!Number.isSafeInteger(asset.width) || !Number.isSafeInteger(asset.height) || !asset.width || !asset.height || asset.width * asset.height > config.maxImagePixels || Math.max(asset.width, asset.height) > Math.min(config.maxImageDimension ?? 16_384, 32_768))) fail();
+    if (asset.originalMediaType !== undefined) {
+      if (asset.originalMediaType !== asset.sourceMimeType || !asset.normalizationDeferred || asset.dependencies?.length) fail();
+      const image = originalImages.get(asset.originalPath) ?? inspectOriginalImage(original, config, asset.originalMediaType);
+      if (!image || image.mediaType !== asset.originalMediaType || image.width !== asset.width || image.height !== asset.height ||
+          image.frames !== asset.sourceFrames || (image.orientation ?? 1) !== asset.sourceOrientation ||
+          (image.frames > 1) !== asset.firstFrameOnly) return fail();
+      originalImages.set(asset.originalPath, image);
+    }
     if (asset.pngPath) {
       verify(asset.pngPath);
       const png = await load(asset.pngPath, asset.pngSha256!, asset.pngBytes);
@@ -91,7 +101,7 @@ export async function prepareEbookPictures(
         dependencies.push({ reference: dependency.reference ?? dependency.source, ...await original(dependency.originalPath, dependency.sourceSha256) });
       }
       pictures.push({ pictureIndex, evidenceKind: 'embedded-asset', width, height, ebookSource: {
-        ...await original(asset.originalPath, asset.sourceSha256), dependencies,
+        ...await original(asset.originalPath, asset.sourceSha256), dependencies, ...(asset.originalMediaType && { mediaType: asset.originalMediaType }),
       } });
     } else if (asset.pngPath) {
       pictures.push({ pictureIndex, evidenceKind: 'embedded-asset', artifact: await store(asset.pngPath, 'png'), imageHash: asset.pngSha256, width, height });

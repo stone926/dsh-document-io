@@ -12,6 +12,7 @@ import type { ImageReadResult } from '../resource-types.js';
 import type { Selection } from '../service-types.js';
 import { assertDocioInvariants, assertDocioRead } from '../contracts.js';
 import { presentationMeta } from '../presentation/meta.js';
+import { imageExtension } from '../image-delivery.js';
 import { resultNotes } from '../presentation/notes.js';
 import { docioImageContent } from '../presentation/image.js';
 import { IMAGE_PARAMETER_DESCRIPTIONS, imageToolDescription } from '../presentation/guidance.js';
@@ -56,9 +57,6 @@ function requireAttachments(ctx: Context) {
   if (!attachments) {
     throw new HostDocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'No durable attachment service is mounted');
   }
-  if (!attachments.imageLimits.mediaTypes.includes('image/png')) {
-    throw new HostDocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'Deployment does not accept PNG page images');
-  }
   return attachments;
 }
 
@@ -91,6 +89,7 @@ export async function renderDocumentImage(
       page: args.page,
       selection,
       imageLimits: attachments.imageLimits,
+      imageOutput: 'attachment',
       resourceUri: resource?.uri ?? (isDocioPath(path) ? path : undefined),
     });
     if (rendered.source.displayPath !== source.path) {
@@ -98,10 +97,18 @@ export async function renderDocumentImage(
     }
     await assertSourceVersion(source, operation.signal);
     operation.stage('attach');
+    const mediaType = rendered.mimeType ?? 'image/png';
+    if (!attachments.imageLimits.mediaTypes.includes(mediaType)) throw new HostDocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'The attachment service does not accept the rendered image format.');
+    const limits = attachments.imageLimits;
+    if (rendered.image.length > Math.min(limits.maxImageBytes, limits.maxMessageImageBytes) ||
+        Math.max(rendered.width, rendered.height) > limits.maxImageDimension || rendered.width * rendered.height > limits.maxImagePixels) {
+      throw new HostDocumentError('DOCUMENT_TOO_LARGE', 'The selected image exceeds the attachment service’s input limits.');
+    }
+    const selectionName = (rendered.selectionLabel ?? `page-${rendered.page ?? 1}`).replace(/[\\/]/g, '-');
     const ref = await attachments.saveImage({
       data: rendered.image,
-      mediaType: 'image/png',
-      name: `${basename(source.path)}.${rendered.selectionLabel ?? `page-${rendered.page ?? 1}`}.png`,
+      mediaType,
+      name: `${basename(source.path)}.${selectionName}.${imageExtension(mediaType)}`,
     });
     await assertSourceVersion(source, operation.signal);
     protectedTargets.add(target.targetKey);

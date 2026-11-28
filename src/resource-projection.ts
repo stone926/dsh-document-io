@@ -13,6 +13,7 @@ import {
   foldUnitSpans, lineRange, mergeRanges, rebaseOverParts, singleUnit, type CopiedLines, type LineExtent,
 } from './reading-facts.js';
 import { isEbook, isPresentation, isWorkbook } from './document-formats.js';
+import { imageExtension } from './image-delivery.js';
 import {
   ebookSectionAlerts, ebookSectionLeafAlerts, ebookSectionUnit, projectEbookResources,
 } from './ebook-projection.js';
@@ -246,10 +247,11 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         const pictureIndex = Number(pictureMatch[1]), fallbackId = pictureIndex + 1;
         const id = slideObjects?.ordinal(pictureMatch[0], fallbackId) ?? fallbackId;
         const picture = raw.pictures?.[pictureIndex], prepared = preparedByIndex.get(pictureIndex);
-        const imageRoute = prepared?.evidenceKind === 'embedded-asset' ? `${base}/figures/${id}/image.png` : undefined;
+        const mimeType = prepared?.mimeType ?? 'image/png';
+        const imageRoute = prepared?.evidenceKind === 'embedded-asset' ? `${base}/figures/${id}/image.${imageExtension(mimeType)}` : undefined;
         if (imageRoute && prepared?.evidenceKind === 'embedded-asset') {
           resources.push([imageRoute, { type: 'image', artifact: prepared.artifact, imageHash: prepared.imageHash, evidenceKind: 'embedded-asset', selection: 'embedded image asset',
-            metadata: { width: prepared.width, height: prepared.height, renderer: 'embedded-asset', warnings: [], pageKind: 'embedded-asset' } }]);
+            metadata: { width: prepared.width, height: prepared.height, mimeType, renderer: 'embedded-asset', warnings: [], pageKind: 'embedded-asset' } }]);
         }
         const reason = imageRoute ? undefined : prepared?.reason ?? 'embedded-image-unavailable';
         const documentBudget = presentation && slidePage === undefined && !!metadata.mappingVersion
@@ -257,7 +259,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         const metaRoute = `${base}/figures/${id}/${documentBudget ? 'document-meta.json' : 'meta.json'}`;
         const meta = { sourcePage: slide ?? null, sourceObject: picture?.sourceObject, description: picture?.description, provenance: picture?.prov ?? [],
           ...(prepared?.sourceImage && { sourceImage: prepared.sourceImage }),
-          evidence: imageRoute ? 'embedded-asset' : 'unavailable', ...(reason ? { limitation: reason } : {}) };
+          evidence: imageRoute ? 'embedded-asset' : 'unavailable', ...(imageRoute && { mimeType }), ...(reason ? { limitation: reason } : {}) };
         resources.push([metaRoute, { type: 'text', lines: Array.from(jsonLines(meta)), raw: meta, selection: `figure ${id} provenance`, representation: 'figure-metadata-v4', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
         const text = imageRoute ? `[figure ${imageRoute}]` : reason === EMBEDDED_IMAGE_RENDERER_UNAVAILABLE ? '[figure: Sharp unavailable]'
           : `[figure: not extracted${slide ? `; view="image" page=${slide}` : ''}]`;

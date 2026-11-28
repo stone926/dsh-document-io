@@ -61,7 +61,7 @@ for (const [label, change] of [
   change(objectsOf(graph, 'field')[0]);
   const before = structuredClone(graph.objects), added = { issues: [], representations: [] };
   const { report } = await restoreOriginalFields(await WordPackage.open(bytes, buildLimits()), { objects: graph.objects, byId: new Map(graph.objects.map(o => [o.sourceId, o])) },
-    original, graph.source.sha256, buildLimits(), true, added);
+    original, graph.source.sha256, buildLimits(), added);
   assert.equal(report.rejected[0].reason, 'picture-result-field-is-not-uniquely-bound'); assert.deepEqual(report.bindings, []);
   assert.deepEqual(graph.objects, before); assert.deepEqual(added.representations, []);
 });

@@ -1,7 +1,8 @@
-import { addressedName } from './addressed-files.js';
+import { addressedDigest, addressedName } from './addressed-files.js';
 import type { DocumentResources } from './document-resources.js';
 import { aborted } from './errors.js';
 import { parsePages } from './export-options.js';
+import { imageExtension } from './image-delivery.js';
 import { preparedPictures } from './picture-resources.js';
 import { SlideObjects, sourceSlideRecord } from './pptx-resource-identity.js';
 import { hash, parseResourceUri } from './resource-registry.js';
@@ -57,12 +58,12 @@ export async function prepareSlideExport(owner: PresentationResources, bound: Bo
   for (const picture of pictures) if (picture.image) {
     let name = names.get(picture.image);
     if (!name) {
-      name = addressedName(picture.image, 'png');
+      name = addressedName(picture.image, imageExtension(picture.mimeType ?? 'image/png'));
       names.set(picture.image, name);
       images.set(name, picture.image);
     }
     picture.artifact = name;
-    picture.imageHash = name.slice(0, -4);
+    picture.imageHash = addressedDigest(name);
   }
   const projection = projectReading(owner, bound.state, parsed, pictures);
   const state = { ...bound.state, resources: Object.fromEntries(projection.resources) };
@@ -80,5 +81,5 @@ export async function slideExportImage(owner: Pick<DocumentResources, 'registry'
   const image = images?.get(source.artifact) ?? await owner.registry.bytes(state, source.artifact);
   aborted(signal);
   if (hash(image) !== source.imageHash) fail('RESOURCE_REPRODUCTION_MISMATCH', 'Published image bytes do not match their digest.');
-  return { image, evidenceKind: source.evidenceKind };
+  return { image, mimeType: source.metadata?.mimeType ?? 'image/png', evidenceKind: source.evidenceKind };
 }

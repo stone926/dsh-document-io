@@ -22,6 +22,8 @@ PNG 的 `pages` 对 PDF 指物理页，对 Word 指布局页，对演示稿指�
 
 `include_assets` 用于 Text/Markdown/HTML/JSON。PDF 默认 false，显式 true 将选中页的 PDFium 图像作为 page-image 附属证据，图像提取与全文文字独立，不称为 figure 识别。Word 的 Text/Markdown/HTML 默认 true，JSON 默认 false；其他来源的 Text/JSON 默认 false。`assets.json` 记录源 URI、相对文件名和失败原因。Word 预览保留在源位置，正文引用替换为包内图片及 `evidence/` 证据文件；失败的图片引用指向可读诊断文件，错误同时进入正文、alerts 和 issues。关闭资产复制时，正文明确提示图片仍依赖原 DSH 来源。
 
+演示稿随正文复制的图片沿用对应资源的 PNG、JPEG、GIF 或 WebP 字节及扩展名。对指定图片资源执行 `format=png` 时，JPEG、GIF、WebP、动画 PNG 或需要应用 EXIF 朝向的 PNG 按需生成单帧 PNG，裁剪图沿用已经生成的 PNG。
+
 演示稿显式选一张幻灯片时复用对应页叶，`pages="all"` 复用整篇冻结阅读。多张显式页由同一个 OPC 解析请求按源序读取，衍生缓存按页集合区分。该组页的投影使用所选内容共享的总图片和产物预算。独立页叶及其来源证据在单页读取或导出时按该页预算发布。选页 JSON 使用 `selected-slide-records`，每张幻灯片保留源页号与对象来源。便携导出按已绑定的嵌入图片字节生成资产，经内容摘要验证后写入 bundle。
 
 Word 相同字节的预览只写一份图片，`assets.json` 为每个来源 URI 保留独立条目，允许多个条目引用同一文件。嵌入载荷先校验声明的字节数与 SHA-256，再按摘要共享 binary 文件；`embedded-sources.json` 保留每个对象的来源身份、part 与复制结果。导出文件的内部 `encoding` 区分 `binary` 与 `utf8`；宿主直接写入 binary 字节，文本文件使用严格 UTF-8 解码。

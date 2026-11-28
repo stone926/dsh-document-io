@@ -3,13 +3,15 @@ import { join } from 'node:path';
 import { addressedDigest } from './addressed-files.js';
 import { readArtifact } from './cache.js';
 import { DocumentError, aborted } from './errors.js';
+import { inspectOriginalImage } from './original-image.js';
 import { hash } from './resource-registry.js';
 import type { BoundResource, ImageResource, ResourceState } from './resource-types.js';
-import { isPngOf } from './word-preview.js';
+import { isPngOf, verifyWordImageSource } from './word-preview.js';
 import type { WordImageSource, WordStoredFile } from './word-reader-types.js';
 import type { WordResources } from './word-resources.js';
 import { hasSourceXml } from './word-source-xml.js';
 import type { WordGraph, WordObject, WordPreviewPlan } from './word-types.js';
+import type { WorkerRequestData } from './worker-types.js';
 
 function unavailable(message: string, reason: string): never {
   throw new DocumentError('DOCUMENT_RESOURCE_UNAVAILABLE', message, { stage: 'render', reason });
@@ -56,7 +58,7 @@ export class WordSourceEvidence {
   async preview(bound: BoundResource, state: ResourceState, graph: WordGraph, asset: ImageResource): Promise<ImageResource> {
     const plan = asset.wordPreview, width = asset.metadata?.width, height = asset.metadata?.height;
     if (!plan || !width || !height) return unavailable('A verified static preview is unavailable; read the object recovery resource.', 'word-preview-unavailable');
-    const key = hash(JSON.stringify([plan.sha256, plan.bytes, plan.backend, width, height]));
+    const key = hash(JSON.stringify([plan.sha256, plan.bytes, plan.backend, width, height, plan.crop ?? null, plan.fillRect ?? null]));
     const artifact = state.word?.previews?.[key] ?? await this.owner.owner.flights.run(`${state.mount}:word-preview:${key}`, async signal => {
       const png = await this.pixels(state, graph, plan, width, height, signal);
       const stored = await this.registry.putBytes(state, png, 'png');
@@ -70,6 +72,20 @@ export class WordSourceEvidence {
     return { ...asset, artifact, imageHash: addressedDigest(artifact) };
   }
 
+  async original(state: ResourceState, graph: WordGraph, asset: ImageResource, signal?: AbortSignal) {
+    const plan = asset.wordPreview, mimeType = plan?.originalMediaType;
+    const { config } = this.service;
+    if (!plan || !mimeType || plan.crop || plan.fillRect || plan.bytes > config.maxImageBytes) return undefined;
+    const source = await this.previewSource(state, graph, plan);
+    const image = await this.sourceBytes(source, signal);
+    verifyWordImageSource(image, plan);
+    const original = inspectOriginalImage(image, config, mimeType);
+    if (!original || original.width !== asset.metadata?.width || original.height !== asset.metadata.height) {
+      throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'The saved image format or dimensions differ from its source plan.', { stage: 'render' });
+    }
+    return { image, mimeType, width: original.width, height: original.height };
+  }
+
   private fieldPicture(graph: WordGraph, fieldId: string): Buffer {
     const entries = (graph.legacy as { fieldEvidence?: { entries?: { sourceId?: unknown; picture?: { payloadBase64?: unknown } }[] } } | undefined)?.fieldEvidence?.entries;
     const payload = entries?.find(entry => entry.sourceId === fieldId)?.picture?.payloadBase64;
@@ -77,25 +93,33 @@ export class WordSourceEvidence {
     return Buffer.from(payload, 'base64');
   }
 
-  private async pixels(state: ResourceState, graph: WordGraph, plan: WordPreviewPlan, width: number, height: number, signal: AbortSignal): Promise<Buffer> {
-    let image: WordImageSource;
+  private async previewSource(state: ResourceState, graph: WordGraph, plan: WordPreviewPlan): Promise<WordImageSource> {
     if (plan.part !== undefined) {
       const stored = await this.package(state, graph);
       if (!stored) return unavailable('The package of the saved image is not stored.', 'word-preview-source-missing');
-      image = { package: stored, part: plan.part };
-    } else image = { bytes: this.fieldPicture(graph, plan.field!) };
-    const { wordReader: reader } = this.service;
-    const target = { bytes: plan.bytes, sha256: plan.sha256, backend: plan.backend, width, height };
-    if (plan.backend !== 'windows-gdiplus') return reader.preview({ image, ...target }, signal);
+      return { package: stored, part: plan.part };
+    }
+    return { bytes: this.fieldPicture(graph, plan.field!) };
+  }
+
+  private async sourceBytes(image: WordImageSource, signal?: AbortSignal): Promise<Buffer> {
     const bytes = 'bytes' in image ? Buffer.from(image.bytes.buffer, image.bytes.byteOffset, image.bytes.byteLength)
-      : (await reader.parts(image.package, [image.part], signal))[0];
+      : (await this.service.wordReader.parts(image.package, [image.part], signal))[0];
     if (!bytes) {
       throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'The saved image differs from the one its source graph records.', { stage: 'render' });
     }
-    return this.renderMetafile(bytes, target, signal);
+    return bytes;
   }
 
-  private async renderMetafile(bytes: Buffer, imagePlan: { bytes: number; sha256: string; width: number; height: number }, signal: AbortSignal): Promise<Buffer> {
+  private async pixels(state: ResourceState, graph: WordGraph, plan: WordPreviewPlan, width: number, height: number, signal: AbortSignal): Promise<Buffer> {
+    const image = await this.previewSource(state, graph, plan);
+    const target = { bytes: plan.bytes, sha256: plan.sha256, backend: plan.backend, width, height,
+      ...(plan.crop && { crop: plan.crop }), ...(plan.fillRect && { fillRect: plan.fillRect }) };
+    if (plan.backend !== 'windows-gdiplus') return this.service.wordReader.preview({ image, ...target }, signal);
+    return this.renderMetafile(await this.sourceBytes(image, signal), target, signal);
+  }
+
+  private async renderMetafile(bytes: Buffer, imagePlan: NonNullable<WorkerRequestData['imagePlan']>, signal: AbortSignal): Promise<Buffer> {
     const { officeWorker, config, ready, root } = this.service;
     await ready;
     aborted(signal);

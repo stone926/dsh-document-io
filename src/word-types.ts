@@ -1,6 +1,8 @@
 import type { LineBlock, GridOptions } from './grid-types.js';
 import type { PublishedResource, ResourceAlert, ResourceReference, TextResource } from './resource-types.js';
 import type { StaticImageBackend } from './office-static-image.js';
+import type { OfficeImageCrop } from './office-image-crop.js';
+import type { ImageMediaType } from './image-delivery.js';
 
 export interface WordObject {
   sourceId: string; kind: string; storyId: string; parentId: string | null; route: string;
@@ -53,11 +55,16 @@ export interface WordProjectionOptions {
   resources?: [string, PublishedResource][];
   sourceXml?: ReadonlyMap<string, string>;
 }
-export interface WordPreviewPlan {
+export interface WordPictureTransform {
+  crop?: OfficeImageCrop;
+  fillRect?: OfficeImageCrop;
+}
+export interface WordPreviewPlan extends WordPictureTransform {
   part?: string;
   field?: string;
   backend: StaticImageBackend;
   bytes: number; sha256: string;
+  originalMediaType?: ImageMediaType;
 }
 export interface WordProjection extends TextResource {
   blocks: LineBlock[]; references: ResourceReference[]; alerts: ResourceAlert[];

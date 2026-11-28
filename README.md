@@ -105,7 +105,7 @@ Text, Markdown, HTML and JSON exports that include restored original DOC equatio
 
 The Word reading thread converts Office Math (OMML) into LaTeX and exposes the source XML and a recursive text reading. It interprets supported EQ fields directly from their instructions and character styles. The same thread decodes MathType and Equation Editor objects from Equation Native streams and AxMath objects from Contents streams. Equation resources expose `latex.txt` for supported formulas. Partial readings mark unsupported structures and retain source diagnostics and any saved preview. The LaTeX fragments target amsmath, amssymb and unicode-math with a Unicode TeX engine. [Word equation resources](docs/modules/word-source-graph.md)
 
-Presentation figures use the slide's embedded image part and cropping information. The parser writes PNG files and a manifest that identifies each occurrence, including repeated images. The host validates each image before publishing its resource. If the picture cannot be extracted within the configured budgets, its reading marker points to the slide image when available.
+For model image reads, DocIO submits verified, uncropped PNG, JPEG, WebP and GIF objects to the DSH attachment service with their original bytes and MIME type when the service accepts the format. DSH validates and normalizes the attachment and prepares the image for the selected model. The stored attachment and the provider request can consequently have a different format, size or frame count. A slide or Word picture with a document crop is rendered to its visible area. Rendered PDF pages and worksheet views are delivered as encoded images. An explicit PNG export writes PNG bytes independently of the model route.
 
 ### Export files
 

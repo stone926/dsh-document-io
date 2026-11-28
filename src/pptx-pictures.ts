@@ -2,14 +2,17 @@ import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DocumentError, aborted, isSourceFailure, memoryFailure } from './errors.js';
+import { imageExtension } from './image-delivery.js';
 import { windowsMetafileBackend } from './office-gdiplus.js';
+import { parseDrawingImageCrop } from './office-image-crop.js';
 import { WindowsMetafileRenderer } from './office-metafile.js';
-import { planStaticImage } from './office-static-image.js';
+import { planStaticImage, rasterImageProvenance } from './office-static-image.js';
 import { staticImageInput } from './office-static-png.js';
+import { inspectOriginalImage, type OriginalImageInfo } from './original-image.js';
 import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE, MAX_PICTURES, PICTURE_MANIFEST, PICTURE_MANIFEST_BYTES } from './picture-resources.js';
 import type { PptxPicture } from './pptx-types.js';
 import { pptxPicturePng, type PptxCrop } from './pptx-picture-pixels.js';
-import { A, P, R, child, get, qattr, xmlInteger } from './pptx-xml.js';
+import { A, P, R, child, get, qattr } from './pptx-xml.js';
 import type { DocumentConfig } from './service-types.js';
 import { SHARP_UNAVAILABLE } from './sharp-runtime.js';
 import type { XmlNode } from './word-xml.js';
@@ -24,26 +27,17 @@ const TOTAL_BUDGET = 'embedded-image-total-byte-budget';
 const INVALID = 'embedded-image-invalid';
 const UNAVAILABLE = 'embedded-image-unavailable';
 
-interface Source {
-  owner: string; object: string; page?: number; relationship?: string; part?: string; crop?: PptxCrop;
-}
+interface PictureGeometry { crop?: PptxCrop; fillRect?: PptxCrop }
+interface Source extends PictureGeometry { owner: string; object: string; page?: number; relationship?: string; part?: string }
 interface Appearance { pictureIndex: number; source: Source; reason?: string }
-interface Output { artifact: string; width: number; height: number }
+interface Dimensions { mimeType: OriginalImageInfo['mediaType']; width: number; height: number }
+interface Output extends Dimensions { artifact: string }
+type Picture = { output: Dimensions; bytes: Buffer; evidence: Record<string, unknown> };
 type Result = { output: Output; evidence: Record<string, unknown> } | { reason: string; evidence?: Record<string, unknown> };
 type Relations = ReadonlyMap<string, XlsxRelationship>;
 
-function sourceCrop(fill: XmlNode | undefined): PptxCrop | undefined | null {
-  const rect = child(fill, A, 'srcRect');
-  if (!rect) return;
-  const tiled = !!child(fill, A, 'tile');
-  const sides = ['l', 't', 'r', 'b'].map(name => {
-    const written = get(rect, name)?.trim() ?? '0';
-    const value = /^[+-]?(?:\d*\.)?\d+%$/.test(written) ? Number(written.slice(0, -1)) * 1000 : xmlInteger(written);
-    return Math.max(tiled ? 0 : -Infinity, value ?? NaN);
-  }) as [number, number, number, number];
-  if (!sides.every(value => Number.isFinite(value) && value >= -0x80000000 && value <= 0x7fffffff) ||
-    sides[0] + sides[2] >= 100_000 || sides[1] + sides[3] >= 100_000) return null;
-  return sides.some(Boolean) ? sides : undefined;
+function relativeRectangle(rect: XmlNode | undefined, tiled = false): PptxCrop | undefined | null {
+  if (rect) return parseDrawingImageCrop(['l', 't', 'r', 'b'].map(name => get(rect, name)), tiled);
 }
 
 function readError(error: unknown, signal?: AbortSignal): string {
@@ -59,6 +53,23 @@ function readError(error: unknown, signal?: AbortSignal): string {
 
 const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 const compact = (pictureIndex: number, reason: string) => JSON.stringify({ pictureIndex, reason });
+
+function originalWithinBudget(data: Buffer, limits: Parameters<typeof inspectOriginalImage>[1]) {
+  try { return inspectOriginalImage(data, limits); }
+  catch (error) {
+    if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_TOO_LARGE') throw error;
+  }
+}
+
+function originalPicture(data: Buffer, hash: string, image: OriginalImageInfo): Picture {
+  const { mediaType, width, height, sourceWidth, sourceHeight, frames, orientation, defaultIsFirstFrame } = image;
+  const sourceFormat = mediaType.slice('image/'.length).toUpperCase();
+  return { output: { mimeType: mediaType, width, height }, bytes: data, evidence: {
+    ...rasterImageProvenance(data, sourceFormat, mediaType, sourceWidth, sourceHeight, hash, 'validated-container'),
+    imageKind: 'source', ...(orientation && { exifOrientation: orientation }),
+    ...((frames > 1 || defaultIsFirstFrame !== undefined) && { frameCount: frames }),
+  } };
+}
 
 export class PptxPictures {
   private readonly entries: Appearance[] = [];
@@ -96,6 +107,7 @@ export class PptxPictures {
     if (!size || size > COMPATIBILITY_BYTES) return false;
     try {
       const data = this.archive.readSync(part, COMPATIBILITY_BYTES);
+      if (inspectOriginalImage(data, COMPATIBILITY_LIMITS)) return true;
       const plan = await planStaticImage(data, COMPATIBILITY_LIMITS, { metafileRenderer: this.metafileRenderer, signal: this.signal });
       if (plan.status !== 'ready' || plan.width > COMPATIBILITY_LIMITS.maxImageDimension || plan.height > COMPATIBILITY_LIMITS.maxImageDimension) return false;
       const input = await staticImageInput(data, plan, COMPATIBILITY_LIMITS.maxImagePixels, true, this.signal, this.renderer);
@@ -117,23 +129,52 @@ export class PptxPictures {
     const fill = child(node, P, 'blipFill'), blip = child(fill, A, 'blip');
     const embed = qattr(blip, R, 'embed'), link = qattr(blip, R, 'link'), relationship = embed ?? link;
     const relation = relationship === undefined ? undefined : relations.get(relationship);
-    const part = embed === undefined ? undefined : this.part(relation), crop = sourceCrop(fill);
-    const source = { owner, object: picture.sourceObject, page: picture.prov[0]?.page_no, relationship, part, ...(crop && { crop }) };
-    const reason = relation?.external || link && !embed ? 'embedded-image-external' : !part ? UNAVAILABLE : crop === null ? 'embedded-image-crop-invalid' : undefined;
+    const part = embed === undefined ? undefined : this.part(relation);
+    const crop = relativeRectangle(child(fill, A, 'srcRect'), !!child(fill, A, 'tile'));
+    const fillRect = relativeRectangle(child(child(fill, A, 'stretch'), A, 'fillRect'));
+    const source = { owner, object: picture.sourceObject, page: picture.prov[0]?.page_no, relationship, part, ...(crop && { crop }), ...(fillRect && { fillRect }) };
+    const reason = relation?.external || link && !embed ? 'embedded-image-external' : !part ? UNAVAILABLE
+      : crop === null ? 'embedded-image-crop-invalid' : fillRect === null ? 'embedded-image-fill-invalid' : undefined;
     this.entries.push({ pictureIndex, source, reason });
+  }
+
+  private async prepare(data: Buffer, hash: string, { crop, fillRect }: PictureGeometry): Promise<Picture | Extract<Result, { reason: string }>> {
+    const original = crop || fillRect ? undefined : originalWithinBudget(data, this.limits);
+    if (original) return originalPicture(data, hash, original);
+    const plan = await planStaticImage(data, this.limits, { metafileRenderer: this.metafileRenderer, allowResizeRaster: true, sourceSha256: hash, signal: this.signal });
+    if (plan.status !== 'ready') {
+      if (plan.status === 'too-large') return { reason: 'embedded-image-pixel-budget', evidence: { sourceBytes: data.length, sourceSha256: hash } };
+      const reason = plan.details.failureReason === SHARP_UNAVAILABLE ? EMBEDDED_IMAGE_RENDERER_UNAVAILABLE :
+        plan.details.failureReason === 'metafile-renderer-unavailable' ? 'embedded-image-metafile-renderer-unavailable' :
+        plan.details.sourceFormat === null ? 'embedded-image-format-not-supported' : INVALID;
+      return { reason, evidence: plan.details };
+    }
+    const evidence: Record<string, unknown> = { ...plan.provenance, imageKind: 'static-png', backend: plan.backend, ...(plan.orientation && { exifOrientation: plan.orientation }),
+      ...(((plan.pages ?? 1) > 1 || plan.standaloneDefaultImage) && { frameCount: plan.pages,
+        ...(plan.standaloneDefaultImage ? { renderedImage: 'default' } : { renderedFrame: 1 }) }) };
+    let image;
+    try { image = await pptxPicturePng(data, plan, crop, fillRect, this.limits, this.renderer, this.signal); }
+    catch (error) {
+      const exhausted = memoryFailure(error);
+      if (exhausted) throw exhausted;
+      return { reason: error instanceof DocumentError ? readError(error, this.signal) : INVALID, evidence };
+    }
+    if ('reason' in image) return { reason: image.reason, evidence };
+    const { png, width, height } = image;
+    return { bytes: png, output: { mimeType: 'image/png', width, height }, evidence };
   }
 
   async write(outputDir: string, maxBytes: number): Promise<string | undefined> {
     if (!this.entries.length) return;
     const encoded = this.entries.map(({ pictureIndex }) => compact(pictureIndex, TOTAL_BUDGET));
     let manifestSize = encoded.reduce((size, entry) => size + Buffer.byteLength(entry), encoded.length + 1);
-    let pngSize = 0;
+    let assetBytes = 0;
     const maxManifest = Math.min(maxBytes, PICTURE_MANIFEST_BYTES);
     if (manifestSize > maxManifest) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Picture inventory exceeds its remaining artifact byte budget.', { stage: 'parse' });
-    const results = new Map<string, Result>(), hashes = new Map<string, string>(), pngs = new Map<string, Output>();
+    const results = new Map<string, Result>(), hashes = new Map<string, string>(), outputs = new Map<string, Output>();
     const store = (index: number, entry: object, bytes = 0) => {
       const value = JSON.stringify(entry), extra = Buffer.byteLength(value) - Buffer.byteLength(encoded[index]!);
-      if (manifestSize + extra > maxManifest || manifestSize + extra + pngSize + bytes > maxBytes) return false;
+      if (manifestSize + extra > maxManifest || manifestSize + extra + assetBytes + bytes > maxBytes) return false;
       encoded[index] = value;
       manifestSize += extra;
       return true;
@@ -150,11 +191,10 @@ export class PptxPictures {
         else store(pictureIndex, { pictureIndex, evidenceKind: 'embedded-asset', ...result.output, sourceImage: savedEvidence(result.evidence) });
       };
       if (entry.reason || !part) { failed({ reason: entry.reason ?? UNAVAILABLE }); continue; }
-      const key = (hash: string) => `${hash}:${source.crop?.join(',') ?? ''}`;
+      const key = (hash: string) => `${hash}:${source.crop?.join(',') ?? ''}:${source.fillRect?.join(',') ?? ''}`;
       const known = hashes.get(part);
       let result = known ? results.get(key(known)) : undefined;
       if (result) { saved(result); continue; }
-      if (maxBytes - manifestSize - pngSize < 45) { failed({ reason: TOTAL_BUDGET }); continue; }
       const size = this.archive.size(part);
       if (!size || size > this.sourceLimit) { failed({ reason: size ? 'embedded-image-byte-budget' : INVALID, evidence: { sourceBytes: size } }); continue; }
       let data: Buffer;
@@ -165,42 +205,26 @@ export class PptxPictures {
       const cacheKey = key(hash);
       result = results.get(cacheKey);
       if (result) { saved(result); continue; }
-      const plan = await planStaticImage(data, this.limits, { metafileRenderer: this.metafileRenderer, allowResizeRaster: true, sourceSha256: hash, signal: this.signal });
-      if (plan.status !== 'ready') {
-        const reason = plan.status === 'too-large' ? 'embedded-image-pixel-budget' :
-          plan.details.failureReason === SHARP_UNAVAILABLE ? EMBEDDED_IMAGE_RENDERER_UNAVAILABLE :
-          plan.details.failureReason === 'metafile-renderer-unavailable' ? 'embedded-image-metafile-renderer-unavailable' :
-          plan.details.sourceFormat === null ? 'embedded-image-format-not-supported' : INVALID;
-        result = { reason, evidence: plan.status === 'unavailable' ? plan.details : { sourceBytes: size, sourceSha256: hash } };
-      } else {
-        const evidence: Record<string, unknown> = { ...plan.provenance, backend: plan.backend, ...(plan.orientation && { exifOrientation: plan.orientation }),
-          ...(((plan.pages ?? 1) > 1 || plan.standaloneDefaultImage) && { frameCount: plan.pages,
-            ...(plan.standaloneDefaultImage ? { renderedImage: 'default' } : { renderedFrame: 1 }) }) };
-        let image;
-        try { image = await pptxPicturePng(data, plan, source.crop, this.limits, this.renderer, this.signal); }
-        catch (error) {
-          const exhausted = memoryFailure(error);
-          if (exhausted) throw exhausted;
-          image = { reason: error instanceof DocumentError ? readError(error, this.signal) : INVALID };
-        }
-        if ('reason' in image) result = { reason: image.reason, evidence };
-        else {
-          const pngHash = digest(image.png), previous = pngs.get(pngHash);
-          const { width, height } = image;
-          const output = previous ?? { artifact: `picture-${String(pictureIndex).padStart(5, '0')}.png`, width, height };
-          evidence.pngSha256 = pngHash;
-          const additional = previous ? 0 : image.png.length;
-          if (store(pictureIndex, { pictureIndex, evidenceKind: 'embedded-asset', ...output, sourceImage: savedEvidence(evidence) }, additional)) {
-            if (!previous) {
-              await writeFile(join(outputDir, output.artifact), image.png, { flag: 'wx', mode: 0o600 });
-              pngs.set(pngHash, output);
-              pngSize += additional;
-            }
-            results.set(cacheKey, { output, evidence });
-            continue;
+      const picture = await this.prepare(data, hash, source);
+      if ('reason' in picture) result = picture;
+      else {
+        const { bytes, evidence } = picture;
+        const imageHash = bytes === data ? hash : digest(bytes);
+        const previous = outputs.get(imageHash);
+        const extension = imageExtension(picture.output.mimeType);
+        const output = previous ?? { artifact: `picture-${String(pictureIndex).padStart(5, '0')}.${extension}`, ...picture.output };
+        evidence.imageSha256 = imageHash;
+        const additional = previous ? 0 : bytes.length;
+        if (store(pictureIndex, { pictureIndex, evidenceKind: 'embedded-asset', ...output, sourceImage: savedEvidence(evidence) }, additional)) {
+          if (!previous) {
+            await writeFile(join(outputDir, output.artifact), bytes, { flag: 'wx', mode: 0o600 });
+            outputs.set(imageHash, output);
+            assetBytes += additional;
           }
-          result = { reason: TOTAL_BUDGET, evidence };
+          results.set(cacheKey, { output, evidence });
+          continue;
         }
+        result = { reason: TOTAL_BUDGET, evidence };
       }
       results.set(cacheKey, result);
       failed(result);

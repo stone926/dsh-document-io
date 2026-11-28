@@ -338,7 +338,7 @@ function presentationFixture() {
     'TABLE_GEOMETRY_UNVERIFIED: slide 2 shape 4 matches multiple parser tables; association was deferred.',
     `MATH_OBJECT_NOT_DECODED: ${JSON.stringify(equations)}`,
   ];
-  const pictureManifest = [{ pictureIndex: 0, evidenceKind: 'embedded-asset', artifact: 'picture-00000.png', width: 1, height: 1 }];
+  const pictureManifest = [{ pictureIndex: 0, evidenceKind: 'embedded-asset', artifact: 'picture-00000.png', mimeType: 'image/png', width: 1, height: 1 }];
   return { raw, lines, blocks, warnings, pictureManifest };
 }
 

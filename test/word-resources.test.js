@@ -20,6 +20,9 @@ import {DocumentError} from '../dist/errors.js';
 import {redWmf} from './office-image-fixtures.js';
 import {nativePdfHealth,pdfDocumentBytes,writePdfNativeFixture} from './pdf-native-fixture.js';
 import {binaryGraphBytes,fixtureGraphBytes,fixtureWordReader,storedOnlyWordReader} from './word-fixture-reader.js';
+import {docx, R} from './word-docx-fixture.js';
+import {docCachedPictureFixture,docPicfPngFixture} from './doc-fields-fixture.js';
+import sharp from 'sharp';
 const putGraph=(registry,state,value)=>registry.putBytes(state,fixtureGraphBytes(value),'jsonl');
 const place=object=>JSON.stringify(object.locator);
 
@@ -33,6 +36,71 @@ function source(name='a #%.docx') {
  return {path:name,identity:name,world:'unit',scope:'test',get version(){return value},set(value_,text){value=value_;content=text},
  stat:async()=>({kind:'file',version:value,size:Buffer.byteLength(content)}),open:async function*(){yield Buffer.from(content)}};
 }
+
+test('Word serves the original JPEG and materializes separate PNGs for cropped occurrences and PNG export', async t => {
+ const workspace=await mkdtemp(join(tmpdir(),'word-preview-delivery-'));
+ const service=new DocumentService({}, {workspace});
+ t.after(async()=>{await service.close(); await rm(workspace,{recursive:true,force:true});});
+ const pixels=Buffer.from(Array.from({length:12*8}, (_, at)=>at%12<6?[230,10,20]:[5,20,240]).flat());
+ const jpeg=await sharp(pixels,{raw:{width:12,height:8,channels:3}}).jpeg({chromaSubsampling:'4:4:4',quality:100}).withMetadata({orientation:6}).toBuffer();
+ const png=await sharp(pixels,{raw:{width:12,height:8,channels:3}}).png().toBuffer();
+ const drawing=(id,rect='')=>`<w:r><w:drawing><a:blipFill><a:blip r:embed="${id}"/>${rect}</a:blipFill></w:drawing></w:r>`;
+ const vml='<w:r><w:pict><v:shape><v:imagedata r:id="jpeg" cropbottom="32768f"/></v:shape></w:pict></w:r>';
+ const stretch='<a:stretch><mc:AlternateContent><mc:Choice Requires="a"><a:fillRect t="-100000"/></mc:Choice>'
+  +'<mc:Fallback><a:fillRect b="-100000"/></mc:Fallback></mc:AlternateContent></a:stretch>';
+ const part='word/media/source.jpg', pngPart='word/media/source.png';
+ const bytes=docx(`<w:p>${drawing('jpeg')}${drawing('jpeg','<a:srcRect t="50%"/>')}${vml}${drawing('png','<a:srcRect l="0"/>')}${drawing('jpeg',stretch)}</w:p>`,
+  {extra:{[part]:jpeg,[pngPart]:png},contentTypes:{[part]:'image/jpeg'},rels:[['jpeg',R+'image','media/source.jpg'],['png',R+'image','media/source.png']]});
+ const input={path:'source.docx',identity:'source.docx',world:'unit',scope:'test',version:'1',
+  stat:async()=>({kind:'file',version:'1',size:bytes.length}),open:async function*(){yield bytes;}};
+ const args={source:input,format:'docx'}, reading=await service.readResource(args);
+ const routes=reading.references.filter(ref=>ref.kind==='image').map(ref=>ref.uri);
+ assert.equal(routes.length,5);
+ const readImage=(index,extra={})=>service.renderResource({...args,resourceUri:routes[index],imageOutput:'attachment',...extra});
+ const original=await readImage(0), warm=await readImage(0), originalPng=await readImage(3);
+ assert.equal(original.mimeType,'image/jpeg');
+ assert.deepEqual([original.width,original.height],[8,12]);
+ assert.deepEqual(original.image,jpeg);
+ assert.deepEqual(warm.image,jpeg);
+ assert.deepEqual(originalPng.image,png);
+ const state=await service.resources.registry.load(original.mount);
+ assert.equal(state.word.previews,undefined,'original attachments only materialize source bytes');
+ const { files }=await service.exportResource({...args,resourceUri:routes[0],exportFormat:'png'});
+ const pngInfo=await sharp(files[0].data).metadata();
+ assert.deepEqual([pngInfo.format,pngInfo.width,pngInfo.height],['png',8,12]);
+ const oriented=await sharp(jpeg).autoOrient().toColourspace('srgb').png().toBuffer();
+ assert.deepEqual(await sharp(files[0].data).raw().toBuffer(),await sharp(oriented).raw().toBuffer());
+ for(const [index,top] of [[1,6],[2,0],[4,6]]) {
+  const crop=await readImage(index);
+  assert.equal(crop.mimeType,'image/png');
+  assert.deepEqual([crop.width,crop.height],[8,6]);
+  assert.deepEqual(await sharp(crop.image).raw().toBuffer(),
+   await sharp(oriented).extract({left:0,top,width:8,height:6}).raw().toBuffer());
+ }
+ const portable=await service.exportResource({...args,exportFormat:'html'});
+ assert.deepEqual(portable.files.find(file=>file.name==='assets/image-1.jpg').data,jpeg);
+ assert.match(portable.files.find(file=>file.name==='document.html').data.toString(),/assets\/image-1\.jpg/);
+});
+
+test('DOC serves the original admitted PICF image and applies a source crop recorded in OfficeArt', async t => {
+ const workspace=await mkdtemp(join(tmpdir(),'doc-picf-delivery-'));
+ const service=new DocumentService({}, {workspace});
+ t.after(async()=>{await service.close(); await rm(workspace,{recursive:true,force:true});});
+ for(const cropped of [false,true]) {
+  const raw=Buffer.from([0,255,0,0,0,0,255]);
+  const picture=docPicfPngFixture({width:2,height:1,raw,blipProperties:cropped?[[0x102,32768],0x104]:[0x104]});
+  const {bytes}=docCachedPictureFixture({picture}),path=`source-${cropped}.doc`;
+  const source={path,identity:path,world:'unit',scope:'test',version:'1',
+   stat:async()=>({kind:'file',version:'1',size:bytes.length}),open:async function*(){yield bytes;}};
+  const args={source,format:'doc'},bound=await service.resources.bind(args);
+  const resourceUri=service.resources.registry.uri(bound.state.mount,'binary/body/pictures/1/preview.png');
+  const result=await service.renderResource({...args,resourceUri,imageOutput:'attachment'});
+  assert.equal(result.mimeType,'image/png');
+  assert.deepEqual([result.width,result.height],[cropped?1:2,1]);
+  if(cropped) assert.deepEqual(await sharp(result.image).raw().toBuffer(),Buffer.from([0,0,255]));
+  else assert.deepEqual(result.image,picture.payload);
+ }
+});
 const fixtureOffice = () => ({ generation: 'word-layout-test', convert: () => assert.fail('Unexpected Host conversion') });
 async function setup(t,pdfTextWorker,getOfficeProvider,{nativeOffice=false}={}) {
  const workspace=await mkdtemp(join(tmpdir(),'word-graph-test-'));
@@ -128,6 +196,7 @@ test('original DOC body and field resources work independently of Office normali
 });
 
 const nativePicturePng=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPgEpEDAABoAD1UCKP3AAAAAElFTkSuQmCC','base64');
+const fixturePng=(width=20,height=10)=>sharp({create:{width,height,channels:3,background:'#234567'}}).png().toBuffer();
 async function setupNativePicture(t,mutate=()=>{}) {
  const context=await setup(t),{worker,calls}=context,input=source('native-picture.doc'),request=worker.request.bind(worker);
  worker.request=async(op,args)=>{
@@ -234,7 +303,7 @@ test('native publication checks source version after importing its assets',async
 test('native rendering selects its own graph beside normalized previews and rejects an incorrect binary graph pointer',async t=>{
  const {service,input,bound,uri}=await setupNativePicture(t),registry=service.resources.registry;
  await service.resources.word.ensureBinaryGraph(bound);
- let state=await registry.load(bound.state.mount),normalized=graph('NORMALIZED '),normalizedPixels=Buffer.from('distinct normalized image');
+ let state=await registry.load(bound.state.mount),normalized=graph('NORMALIZED '),normalizedPixels=await fixturePng(1,1);
  normalized.source={format:'docx',origin:'normalized',sha256:'c'.repeat(64),originalSha256:state.source.sourceHash};
  const artifact=await registry.putBytes(state,normalizedPixels,'png');
  normalized.objects[0].childIds.push('normalized-picture');
@@ -713,7 +782,7 @@ test('the XML of a source object is read from the stored package for its leaf, i
 
 test('Word text and semantic exports keep preview positions and local evidence, including preview failures',async t=>{
  const {service,evidence}=await setup(t),input=source("John's document.docx");
- const png=Buffer.from('synthetic png bytes');
+ const png=await fixturePng();
  await changedGraph(service,input,async(g,state)=>{
   const artifact=await service.resources.registry.putBytes(state,png,'png');
   const obj={sourceId:'image1',kind:'object',storyId:'body',parentId:'p',route:'body/objects/1',locator:{part:'word/document.xml',nodePath:[0,1]},childIds:[],attributes:{sourceXmlKind:'reserialized-fragment'},representationIds:['preview'],issueIds:[]};
@@ -748,7 +817,7 @@ test('Word text and semantic exports keep preview positions and local evidence, 
 });
 
 test('Word bundles share identical previews and embedded parts while preserving each source identity',async t=>{
- const {service,calls,evidence}=await setup(t),input=source(),payload=Buffer.from([0xff,0xfe,0,0x80]),preview=Buffer.from('identical preview bytes');
+ const {service,calls,evidence}=await setup(t),input=source(),payload=Buffer.from([0xff,0xfe,0,0x80]),preview=await fixturePng();
  const sourceXml='<object>'+('source evidence '.repeat(1000))+'</object>';
  await changedGraph(service,input,async(g,state)=>{
   const artifact=await service.resources.registry.putBytes(state,preview,'png');

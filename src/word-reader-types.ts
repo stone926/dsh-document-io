@@ -1,6 +1,6 @@
 import type { GridOptions } from './grid-types.js';
 import type { DocumentError } from './errors.js';
-import type { WordEvidenceRoute } from './word-types.js';
+import type { WordEvidenceRoute, WordPictureTransform } from './word-types.js';
 import type { StaticImageBackend } from './office-static-image.js';
 
 export interface WordStoredFile { file: string; sha256: string }
@@ -52,7 +52,7 @@ export interface WordBuildResult extends WordBuiltGraph {
 
 export type WordImageSource = { package: WordStoredFile; part: string } | { bytes: Uint8Array };
 
-export interface WordPreviewRequest {
+export interface WordPreviewRequest extends WordPictureTransform {
   image: WordImageSource;
   bytes: number; sha256: string;
   width: number; height: number; backend?: StaticImageBackend;

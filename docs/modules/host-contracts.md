@@ -1,5 +1,7 @@
 # 宿主接入与工具合同
 
+图片查看先从当前模型路由查询 `inputModalities`，再向附件服务的 `saveImage` 提交编码字节及实际 MIME。DSH 0.2.2-rc.5 的默认图片附件服务在代码中列出 PNG、JPEG、WebP、GIF，配置项控制输入和归一化预算。部分 Word 与电子书资源使用以 `.png` 结尾的预览 URI；模型读取这类 URI 时，工具结果记录附件服务返回的 MIME、字节数和尺寸。显式 PNG 导出独立生成 PNG 文件。模型适配器按请求预算选择附件版本。
+
 ## 源码与职责
 
 - [index.ts](../../src/index.ts)：`name`、`inject`、`apply`，创建 workspace 服务，并转出 `Config` 与 `mountAdapters`。

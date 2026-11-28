@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
+import { registerHooks } from 'node:module';
 import sharp from 'sharp';
 import { planWordImage } from '../dist/word-images.js';
 import { rasterWordPreview } from '../dist/word-preview.js';
@@ -10,6 +11,26 @@ import { buildLimits } from './word-docx-fixture.js';
 const extent = [0x020c, 150, 300], draw = [0x041b, 150, 300, 0, 0], eof = [0];
 const plan = (data, config = {}, canRender = true) => planWordImage(data, buildLimits(config), canRender);
 const digest = data => createHash('sha256').update(data).digest('hex');
+
+test('Word plans admitted original rasters without loading the PNG conversion backend', async () => {
+  const raster = sharp({ create: { width: 21, height: 11, channels: 3, background: 'white' } });
+  const source = await Promise.all(['png', 'jpeg', 'gif', 'webp'].map(format => raster.clone().toFormat(format).toBuffer()));
+  let loads = 0;
+  const hook = registerHooks({ resolve(specifier, context, next) {
+    if (specifier === 'sharp' && context.parentURL?.endsWith('/sharp-runtime.js')) {
+      loads++;
+      throw new Error('Sharp is unavailable');
+    }
+    return next(specifier, context);
+  } });
+  try {
+    for (const bytes of source) assert.ok((await plan(bytes)).original);
+    assert.equal(loads, 0);
+    await assert.rejects(rasterWordPreview(source[1], { width: 21, height: 11, maxImageBytes: 1024, maxImagePixels: 231 }),
+      { code: 'DOCUMENT_BACKEND_UNAVAILABLE' });
+    assert.equal(loads, 1);
+  } finally { hook.deregister(); }
+});
 
 test('标准 WMF 的逻辑尺寸、原点和 padding 来源独立于输出分辨率', async () => {
   const bytes = std([[0x020b, 1, 2], extent, draw, eof], 4, 8), result = await plan(bytes);

@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DocArtifactBudgetError, DocBinaryArtifacts, writeDocJson } from './doc-binary-artifacts.js';
+import { DocArtifactBudgetError, publishDocBinaryGraph, writeDocJson } from './doc-binary-artifacts.js';
 import { scanBinaryDoc } from './doc-binary-graph.js';
 import { inventoryOriginalDoc } from './doc-binary-inventory.js';
 import { DocBinaryTextError, readDocPieces } from './doc-binary-pieces.js';
@@ -40,9 +40,8 @@ export async function docBinaryOperation(operation: 'word_binary' | 'word_legacy
         sourceSha256: value.originalSha256 ?? undefined,
         ...(value.changed && value.preparedSha256 && { preparedSha256: value.preparedSha256 }) };
     }
-    const artifacts = new DocBinaryArtifacts(output, limit);
-    const graph = await scanBinaryDoc(original, pieces, legacy, artifacts, config, failure);
-    return artifacts.publish(graph);
+    const graph = await scanBinaryDoc(original, pieces, legacy, config, failure);
+    return publishDocBinaryGraph(output, limit, graph);
   } catch (error) {
     throw memoryFailure(error) ?? error;
   } finally { original.file.close(); }

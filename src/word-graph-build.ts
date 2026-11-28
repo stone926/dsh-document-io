@@ -4,7 +4,7 @@ import { integer, WordContext } from './word-context.js';
 import { WordDrawings } from './word-drawings.js';
 import { WordGraphBuilder } from './word-graph-builder.js';
 import type { Attributes, BuildIssue, BuildRepresentation, Locator, StoryState, WalkContext } from './word-graph-builder.js';
-import { planWordImage } from './word-images.js';
+import { planWordImage, wordImageArtifact } from './word-images.js';
 import type { WordImageLimits, WordImagePlan } from './word-images.js';
 import { materializeEmbeddedObjects, materializeWordEquations } from './word-math-jobs.js';
 import { restoreOriginalFields } from './word-original-fields.js';
@@ -240,7 +240,7 @@ async function planImages(pkg: WordPackage, builder: WordGraphBuilder, drawings:
   for (const job of drawings.imageJobs) {
     let plan = plans.get(job.part);
     if (!plan) {
-      try { plan = await planWordImage(pkg.bytesSync(job.part), options.limits, options.metafileRenderer); }
+      try { plan = await planWordImage(pkg.bytesSync(job.part), options.limits, options.metafileRenderer, pkg.partMap.get(job.part)?.contentType ?? undefined); }
       catch (error) {
         if (!(error instanceof DocumentError) || error.code === 'FS_ABORTED' || error.reason === MEMORY_EXHAUSTED) throw error;
         plan = { status: 'unavailable', details: { backend: 'word-image-reader', sourceFormat: null, failureStage: 'read',
@@ -249,13 +249,12 @@ async function planImages(pkg: WordPackage, builder: WordGraphBuilder, drawings:
       plans.set(job.part, plan);
     }
     const attributes = job.object.attributes;
-    if (plan.status === 'ready') {
-      const artifact = { mediaType: 'image/png', width: plan.width, height: plan.height,
-        source: { part: job.part, backend: plan.backend }, ...plan.provenance };
+    const artifact = plan.status === 'ready' ? wordImageArtifact(plan, { part: job.part }, options.limits, job) : undefined;
+    if (plan.status === 'ready' && artifact) {
       attributes[job.key] = artifact;
       job.representation.artifact = artifact;
-      Object.assign(job.representation.provenance, plan.provenance);
-      if (plan.provenance.isVector) job.representation.origin = 'deterministic-transform';
+      Object.assign(job.representation.provenance, plan.provenance, job.crop && { crop: job.crop }, job.fillRect && { fillRect: job.fillRect });
+      if (plan.provenance.isVector || job.crop || job.fillRect) job.representation.origin = 'deterministic-transform';
       if (job.key === 'image' && !attributes.excludedFromDefault) attributes.disposition = 'represented';
       builder.dropped.add(job.issue);
       continue;
@@ -265,9 +264,12 @@ async function planImages(pkg: WordPackage, builder: WordGraphBuilder, drawings:
     if (plan.status === 'too-large') {
       attributes.disposition = attributes.excludedFromDefault ? 'excluded' : 'unresolved';
       Object.assign(job.issue, { code: 'IMAGE_BUDGET_EXCEEDED', message: plan.message });
-    } else {
+    } else if (plan.status === 'unavailable') {
       job.issue.details = { target: job.part, sourceMediaType: pkg.partMap.get(job.part)?.contentType ?? null, ...plan.details };
       if (plan.details.failureReason === SHARP_UNAVAILABLE && typeof plan.details.message === 'string') job.issue.message = plan.details.message;
+    } else {
+      job.issue.message = 'Saved image has an empty source crop after pixel rounding.';
+      job.issue.details = { target: job.part, crop: job.crop, fillRect: job.fillRect, failureReason: 'word-image-crop-invalid' };
     }
   }
 }
@@ -466,7 +468,7 @@ export async function buildWordGraph(bytes: Buffer, options: WordBuildOptions, s
   if (options.original) {
     original = { legacy: options.original.legacy };
     if (options.original.preparation) {
-      const { report, bound } = await restoreOriginalFields(pkg, builder, options.original, sourceSha256, options.limits, options.metafileRenderer, extra);
+      const { report, bound } = await restoreOriginalFields(pkg, builder, options.original, sourceSha256, options.limits, extra);
       original.bindings = report;
       for (let at = builder.equationJobs.length - 1; at >= 0; at--) if (bound.has(builder.equationJobs[at]!.object)) builder.equationJobs.splice(at, 1);
     }

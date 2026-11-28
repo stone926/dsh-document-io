@@ -81,6 +81,7 @@ export interface WorksheetRenderPreparation {
   renderedSha256: string;
 }
 export interface ImageMetadata {
+  mimeType?: ImageReadResult['image']['mimeType'];
   width: number; height: number; renderer?: string; warnings?: string[]; pageKind?: string | null; page?: number; pageCount?: number;
   renderFingerprint?: string; selection?: Selection; sourceSlideHidden?: boolean; sourceWorksheetOrder?: number;
   worksheetVisibility?: WorksheetVisibility; worksheetRenderPreparation?: WorksheetRenderPreparation;
@@ -119,6 +120,7 @@ export interface ExtractedStructure extends Partial<WorkbookIR>, TableIR {
   tables?: ExtractedTable[]; pictures?: ExtractedObject[]; texts?: ExtractedObject[]; pages?: Record<string, unknown>;
 }
 interface PictureEvidence {
+  mimeType?: ImageReadResult['image']['mimeType'];
   pictureIndex: number; image?: Buffer; imageHash?: string;
   artifact?: string; width?: number; height?: number; reason?: string;
   ebookSource?: ImageResource['ebookSource'];

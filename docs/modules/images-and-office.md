@@ -7,7 +7,7 @@
 | PDF 物理页 | [pdf-worker-client.ts](../../src/pdf-worker-client.ts)、[pdf-worker.ts](../../src/pdf-worker.ts) | Node PDFium 渲染原 PDF、Word 布局 PDF、演示稿布局 PDF 和工作簿打印 PDF |
 | Office→PDF | [office-pdf-adapter.ts](../../src/office-pdf-adapter.ts) | 通过共享 Office 服务转换布局 PDF |
 | 源幻灯片图 | [document-service.ts](../../src/document-service.ts) | 按源幻灯片顺序映射到 Office 布局 PDF 并渲染对应物理页 |
-| 演示稿内嵌图 | [pptx-pictures.ts](../../src/pptx-pictures.ts)、[picture-resources.ts](../../src/picture-resources.ts) | 按保存图像和裁剪证据生成 PNG |
+| 演示稿内嵌图 | [pptx-pictures.ts](../../src/pptx-pictures.ts)、[picture-resources.ts](../../src/picture-resources.ts) | 保存可直传的原始图片或按裁剪和转换证据生成 PNG |
 | 共享 Office 服务 | [office-host.ts](../../src/office-host.ts) | 按能力查找 `ctx.officeKit` 并校验 provider 的 generation |
 | DOC/XLS/PPT→OOXML | [office-normalizer.ts](../../src/office-normalizer.ts) | 归一化产物与来源链 |
 | XLSX 重算 | [workbook-recalculator.ts](../../src/workbook-recalculator.ts) | 原公式和保存缓存与重算结果的共同证据 |
@@ -21,7 +21,7 @@
 
 PDF 原生文本的 `[page n]` 使用同一物理页顺序，包括封面与空提取页。文字页索引的惰性图像配方绑定来源摘要，首次渲染时核对实际页号和总页数与原生索引一致后冻结图像指纹。原文件路径的图像请求读取当前来源。PDFium 个别字体字形差异仍须结合图像诊断判断。
 
-图像 artifact 与 attachment 归一化是两步：资源保存固定图像字节，当前 route 可再按附件能力归一化；结果只报告可观察到的实际尺寸。
+模型图片读取先校验当前路由声明的图片输入能力，再按附件服务的 MIME 名单和来源表示选择输出。无需裁剪的受支持内嵌图保留文件字节、实际 MIME、原有帧和元数据。宿主接收图像后会校验、归一化并记录附件；模型适配器按请求尺寸、字节预算取该附件的请求版本。工具结果使用宿主返回的 MIME 和尺寸。[附件提交](../../src/host/image-tool.ts) · [图像资源](../../src/document-resources.ts)
 
 ## PDF 物理页图
 
@@ -31,13 +31,13 @@ Node worker 用屏幕显示语义绘制有效 CropBox、旋转、可见普通注
 
 ## 演示稿内嵌图片
 
-`pptx-slide-reader.ts` 把每个源图片的对象 ID、源位置及可用的说明写入演示稿结构。`pptx-pictures.ts` 通过图片关系按需读取包内媒体，按源 SHA-256 和裁剪区域复用编解码结果，并按 PNG SHA-256 复用产物。通过像素解码和 PNG 校验且符合预算的原静态 PNG 可保留原字节。动画使用首帧并记录帧数。APNG 帧数从校验过的 `acTL` 读取，`fcTL` 指示默认图是否为动画首帧，独立默认图以 `renderedImage=default` 记录。变换先应用 EXIF 朝向，再应用 DrawingML `srcRect` 裁剪，未平铺图片的负边距在画布中填充透明像素。重新编码使用 PNG 自适应行过滤并受尺寸、像素量和字节预算约束。结构与图片清单通过图片序号关联，清单记录每次出现的来源或失败原因，像素文件使用结构产物写入后剩余的预算。
+演示稿图片通过源对象和包内关系定位。未裁剪的 PNG、JPEG、WebP、GIF 通过源格式、画框和预算检查后，按原字节及实际扩展名登记。读取动画原图保留编码帧。需要还原 DrawingML 选区时，渲染器应用 EXIF 朝向、srcRect 源选区与 stretch/fillRect 的目标边界，必要时补透明边距并限制输出尺寸。转换后的图片以 PNG 登记。每一处出现有独立的来源记录，内容相同的产物按摘要复用。
 
-宿主核对清单、产物及资源预算，再为可读图片登记叶路径。`figures/<n>/meta.json` 包含可用的媒体 part、关系、源摘要、源格式、裁剪参数和 PNG 摘要。Sharp 加载失败时，图片标记说明后端不可用，来源证据记录 `embedded-image-renderer-unavailable`。其他不可用图片的标记可带源幻灯片页图提示。整张幻灯片图来自单独生成的布局 PDF。
+宿主校验清单中的格式、尺寸、产物和预算。图片的 meta.json 记录源 part、关系、摘要及可用的裁剪证据。显式 PNG 导出从绑定的图片生成 PNG。幻灯片整页预览来自呈现布局的 PDF。
 
 ## Word 保存图像
 
-[word-images.ts](../../src/word-images.ts) 使用共享图片检查规划 DrawingML 图片和 OLE 保存预览，保留每次出现的独立源对象。首次读取时，[word-preview.ts](../../src/word-preview.ts) 核对源字节和计划，再生成 PNG。共享的 [office-static-png.ts](../../src/office-static-png.ts) 使用 sharp 解码 PNG、JPEG、GIF、TIFF 或 WebP 的首帧、使用 TypeScript 解码 BMP，并在 Windows 上通过系统 GDI+ 栅格化 WMF/EMF。Word 保存预览保留原像素方向，像素产物按来源摘要和规划尺寸复用。
+[word-images.ts](../../src/word-images.ts) 记录图片和 OLE 保存预览的来源、尺寸与裁剪。模型查看无裁剪的受支持源图时，Word 读取路径核对源定位、长度与哈希，返回原始媒体和 MIME。显式 PNG、需要裁剪或源类型需要转换时，[word-preview.ts](../../src/word-preview.ts) 按计划生成预览。BMP 由 TypeScript 解码，Windows 图元的像素由 GDI+ 绘制。
 
 位图保留解码后的原像素尺寸，调色板透明色与 alpha 转为 RGBA。解码前检查 `maxImagePixels` 像素量和 `maxImageDimension` 最大边长，重编码后按 `maxImageBytes` 检查 PNG 字节量（宿主 `DEFAULTS` 与 worker 回退值默认 32 MiB，worker 上限同为 32 MiB，宿主 attachment 能力可再压低）；超预算以 `IMAGE_BUDGET_EXCEEDED` 记录到对应对象。PDF 页渲染产物、内嵌图准备与 Word 静态图共用该键。
 

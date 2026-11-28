@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { ImageMediaType } from '@deepseek-ai/dsh-attachment';
 import { readArtifact, readArtifactRange } from './cache.js';
 import { decodeEbookZipMember } from './ebook-archive.js';
 import { aborted, DocumentError } from './errors.js';
@@ -13,7 +14,7 @@ export type EbookImageOriginal = { sha256: string } & (
   { range: EbookImageSourceRange; artifact?: never } |
   { artifact: string; range?: never }
 );
-export type EbookImageInputs = EbookImageOriginal & { dependencies: ({ reference: string } & EbookImageOriginal)[] };
+export type EbookImageInputs = EbookImageOriginal & { mediaType?: ImageMediaType; dependencies: ({ reference: string } & EbookImageOriginal)[] };
 
 export function ebookImageRangeSize(range: EbookImageSourceRange, maxInputBytes: number, format: string): number | undefined {
   if (!range || !Number.isSafeInteger(range.offset) || range.offset < 0 || !Number.isSafeInteger(range.length)

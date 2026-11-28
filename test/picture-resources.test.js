@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +9,7 @@ import { loadPictureArtifacts, preparedPictures } from '../dist/picture-resource
 
 const manifestName = 'picture-resources.json';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
-const embedded = (pictureIndex, artifact = 'picture-00000.png') => ({ pictureIndex, artifact, evidenceKind: 'embedded-asset', width: 1, height: 1 });
+const embedded = (pictureIndex, artifact = 'picture-00000.png') => ({ pictureIndex, artifact, mimeType: 'image/png', evidenceKind: 'embedded-asset', width: 1, height: 1 });
 
 async function fixture(t, entries) {
   const dir = await mkdtemp(join(tmpdir(), 'docio-pictures-'));
@@ -48,8 +49,28 @@ test('optional PNG failures preserve the other admitted evidence', async t => {
   assert.equal(wrongSize.reason, 'picture-artifact-invalid');
 });
 
+test('shared artifact admission validates each occurrence digest and preserved source identity', async t => {
+  const imageSha256 = createHash('sha256').update(png).digest('hex'), wrongHash = '0'.repeat(64);
+  const source = { imageKind: 'source', imageSha256, sourceSha256: imageSha256, sourceBytes: png.length, sourceMediaType: 'image/png' };
+  const { dir, manifest, signal } = await fixture(t, [
+    { ...embedded(0), sourceImage: { ...source, imageSha256: wrongHash } },
+    { ...embedded(1), sourceImage: { ...source, sourceSha256: wrongHash } },
+    { ...embedded(2), sourceImage: source },
+    { ...embedded(3), sourceImage: { imageKind: 'static-png', imageSha256, sourceSha256: wrongHash } },
+  ]);
+  await writeFile(join(dir, 'picture-00000.png'), png);
+  const { files, warnings } = await loadPictureArtifacts(dir, manifestName, 4, manifest.length + png.length, DEFAULTS, signal);
+  const [wrongArtifact, wrongSource, original, converted] = preparedPictures(files);
+  assert.equal(wrongArtifact.reason, 'picture-artifact-invalid');
+  assert.equal(wrongSource.reason, 'picture-artifact-invalid');
+  assert.deepEqual(original.image, png);
+  assert.equal(converted.image, original.image);
+  assert.match(warnings[0], /Discarded 2 of 4.*picture-artifact-invalid=2/);
+});
+
 test('invalid or incomplete picture identity and unsafe artifact names are protocol errors', async t => {
-  for (const [entries, length] of [[[embedded(0), embedded(0)], 2], [[embedded(0, '../example.png')], 1], [[embedded(0)], 2]]) {
+  for (const [entries, length] of [[[embedded(0), embedded(0)], 2], [[embedded(0, '../example.png')], 1],
+    [[embedded(0, 'picture-00000.jpg')], 1], [[embedded(0)], 2]]) {
     const { dir, signal } = await fixture(t, entries);
     await assert.rejects(loadPictureArtifacts(dir, manifestName, length, 8192, DEFAULTS, signal), { code: 'DOCUMENT_WORKER_PROTOCOL' });
   }

@@ -83,11 +83,10 @@ async function runHostChecks() {
       const body = read.value.lines.map(line => line.text).join('\n');
       assert.match(body, expected, name);
       if (name === 'installed.pptx') {
-        assert.match(body, /\[figure: Sharp unavailable\]/);
-        assert.doesNotMatch(body, /view="image"/);
+        assert.match(body, /slides\/1\/figures\/1\/image\.png/);
         const provenance = await call('read', { file_path: `${read.value.root}slides/1/figures/1/meta.json` });
         assert.equal(provenance.isError, false, JSON.stringify(provenance));
-        assert.match(provenance.value.lines.map(line => line.text).join('\n'), /embedded-image-renderer-unavailable/);
+        assert.match(provenance.value.lines.map(line => line.text).join('\n'), /embedded-asset/);
       }
     }
     const preview = await call('read', { file_path: 'installed.pdf', view: 'image', page: 1 });
@@ -256,6 +255,35 @@ async function runHostChecks() {
   const slideshow = await call('read', { file_path: 'installed.pptx' });
   assert.equal(slideshow.isError, false, JSON.stringify(slideshow));
   assert.match(slideshow.value.lines.map(line => line.text).join('\n'), /Installed native slide/);
+  for (const [format, extension] of [['jpeg', 'jpg'], ['gif', 'gif'], ['webp', 'webp'], ['png', 'png']]) {
+    const photo = await sharp({ create: { width: 18, height: 12, channels: 3, background: '#ab6840' } })[format]().toBuffer();
+    const deck = `photo-${format}.pptx`;
+    await writeSlideDeck(deck, format, photo);
+    const reading = await call('read', { file_path: deck });
+    assert.equal(reading.isError, false, JSON.stringify(reading));
+    const uri = reading.value.root + 'slides/1/figures/1/image.' + extension;
+    const saveImage = attachments.saveImage.bind(attachments);
+    const imageLimits = attachments.imageLimits;
+    let submitted;
+    try {
+      attachments.imageLimits = { ...imageLimits, mediaTypes: ['image/' + format] };
+      attachments.saveImage = input => { submitted = input; return saveImage(input); };
+      const shown = await call('read', { file_path: uri });
+      assert.equal(shown.isError, false, JSON.stringify(shown));
+      assert.equal(submitted.mediaType, 'image/' + format);
+      assert.ok(submitted.name.endsWith('.' + extension));
+      assert.deepEqual(Buffer.from(submitted.data), photo);
+      assert.ok(shown.content.some(block => block.type === 'image'));
+    } finally {
+      attachments.imageLimits = imageLimits;
+      attachments.saveImage = saveImage;
+    }
+    const output = `export-${format}-as-png`;
+    const exported = await call('export', { file_path: uri, format: 'png', output_dir: output });
+    assert.equal(exported.isError, false, JSON.stringify(exported));
+    const metadata = await sharp(await readFile(join(workspace, output, 'image.png'))).metadata();
+    assert.deepEqual([metadata.format, metadata.width, metadata.height], ['png', 18, 12]);
+  }
   if (windowsMetafile) {
     await writeSlideDeck('presentation-metafile.pptx', 'emf', blueEmf());
     const metafileReading = await call('read', { file_path: 'presentation-metafile.pptx' });

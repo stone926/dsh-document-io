@@ -62,7 +62,7 @@ async function bindTo(graph, { bytes, legacy, preparation }, { limits, objects =
   const added = { issues: [], representations: [] };
   const builder = { objects, byId: new Map(graph.objects.map(object => [object.sourceId, object])) };
   const { report } = await restoreOriginalFields(await WordPackage.open(bytes, buildLimits()), builder, { legacy, preparation, limits }, graph.source.sha256,
-    buildLimits(), true, added);
+    buildLimits(), added);
   return { report, ...added };
 }
 

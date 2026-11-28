@@ -554,6 +554,10 @@ export class DocumentService {
     const combined = this.combinedSignal(signal);
     return this.ebookJobs.run(() => renderEbookImage(image, dependencies, this.config, combined), combined);
   }
+  async encodeAttachmentImage(image: Buffer, mediaType: import('@deepseek-ai/dsh-attachment').ImageMediaType, signal?: AbortSignal) {
+    const combined = this.combinedSignal(signal);
+    return this.ebookJobs.run(() => renderEbookImage(image, {}, this.config, combined, mediaType), combined);
+  }
   derive(op: 'parse', args: ServiceArgs, options?: { forPublication: boolean }): Promise<DerivedArtifact>;
   derive(op: 'render_page', args: ServiceArgs): Promise<PageRenderResult>;
   async derive(op: 'parse' | 'render_page', args: ServiceArgs, options?: { forPublication: boolean }): Promise<DerivedArtifact | PageRenderResult> {

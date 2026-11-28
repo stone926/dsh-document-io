@@ -55,9 +55,9 @@ export class DocFieldAssets {
     const { payload, ...decoded } = decodeDocPicfPng(this.pictureData, location, this.config);
     const properties = docPicfDisplayProperties(this.pictureData, decoded.shape);
     const primary = properties.length === 1 && properties[0]!.propertyId === 0x0104;
-    const { mediaType, sha256, width, height } = decoded;
+    const { mediaType, sha256, width, height, crop } = decoded;
     const value: DocFieldPicture = { status: 'ready', mediaType, sha256, width, height, payloadBase64: payload.toString('base64'),
-      byteLength: payload.length, provenance: { stream: 'Data', picLocation: location, identity: 'source-field-cached-picture-structural-binding',
+      byteLength: payload.length, ...(crop !== undefined && { crop }), provenance: { stream: 'Data', picLocation: location, identity: 'source-field-cached-picture-structural-binding',
         displayRole: { status: primary ? 'verified' : 'unverified', role: primary ? 'primary-display-pib' : 'unresolved', properties }, ...decoded } };
     return { value, bytes: docEvidenceBytes(value) };
   }

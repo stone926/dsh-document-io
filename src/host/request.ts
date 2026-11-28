@@ -87,7 +87,7 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
   if (isResource) {
     try {
       const parsed = parseResourceUri(args.file_path);
-      imageRoute = parsed.route.endsWith('.png');
+      imageRoute = IMAGE_EXTENSIONS.has(extname(parsed.route).toLowerCase());
       recalculate = parsed.recalculate === true;
     } catch {
       throw new HostDocumentError('INVALID_ARGS', 'file_path is not a valid absolute docio resource URI');

@@ -60,7 +60,7 @@ export const RESOURCE_ROUTES: readonly RegExp[] = [
   /^pages\/[1-9]\d*\/(reading|native|structured)\.txt$/,
   /^(pages\/[1-9]\d*|slides\/[1-9]\d*|body)\/tables\/[1-9]\d*\/(grid\.txt|data\.json|table\.html)$/,
   /^(pages\/[1-9]\d*|slides\/[1-9]\d*|body)\/figures\/[1-9]\d*\/(text\.txt|meta\.json|image\.png)$/,
-  /^slides\/[1-9]\d*\/figures\/[1-9]\d*\/document-meta\.json$/,
+  /^slides\/[1-9]\d*\/figures\/[1-9]\d*\/(document-meta\.json|image\.(jpg|gif|webp))$/,
   /^slides\/[1-9]\d*\/(reading|notes|diagnostics)\.txt$/,
   /^slides\/[1-9]\d*\/(data|source-map|compatibility-audit)\.json$/,
   routePattern(SHEET),

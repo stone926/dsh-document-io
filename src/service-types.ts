@@ -16,7 +16,7 @@ export interface Source {
 }
 export interface ContainerPreparation { schema: string; paddingBytes: number; sourceSha256: string; preparedSha256: string }
 export interface SourceSnapshot { file: string; directory: string; hash: string; cfb?: boolean; outputDir?: string; version?: string; containerPreparation?: ContainerPreparation }
-export interface ImageLimits { maxImageBytes?: number; maxMessageImageBytes?: number; maxImagePixels?: number; maxImageDimension?: number; acceptedMimeTypes?: string[] }
+export interface ImageLimits { maxImageBytes?: number; maxMessageImageBytes?: number; maxImagePixels?: number; maxImageDimension?: number; mediaTypes?: readonly import('@deepseek-ai/dsh-attachment').ImageMediaType[] }
 export interface GridConfig { maxCellCharacters?: number }
 export interface DocumentConfig extends DocBookmarkConfig {
   maxInputBytes: number; maxDocumentPages: number; maxQueuedJobs: number;
@@ -38,7 +38,7 @@ export interface ServiceArgs {
   source: Source; format: string; workspace?: string; signal?: AbortSignal;
   page?: number; slidePages?: readonly number[]; selection?: Selection; sheet?: string; range?: string;
   offset?: number; limit?: number; cursor?: string; parserFingerprint?: string;
-  resourceUri?: string; intent?: 'image' | 'text'; exportFormat?: string;
+  resourceUri?: string; intent?: 'image' | 'text'; exportFormat?: string; imageOutput?: 'attachment' | 'png';
   pages?: string | number[]; include_assets?: boolean; dpi?: number; imageLimits?: ImageLimits;
   crop?: Crop; expectedPageCount?: number; derivation?: Record<string, unknown>;
 }

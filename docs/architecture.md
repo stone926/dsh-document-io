@@ -1,6 +1,6 @@
 # 架构导航
 
-DSH 的包管理器为目标环境安装插件及平台依赖。PDF 正文由 PDFium 读取，使用 Sharp 的图像操作通过[按需加载入口](../src/sharp-runtime.ts)取得解码器或 PNG 编码器。工作表选区图调用当前 OfficeKit 提供的渲染能力；引擎由宿主管理。
+DSH 的包管理器为目标环境安装插件及平台依赖。模型读取内嵌图时，[宿主工具](../src/host/image-tool.ts)按附件服务接受的 MIME 提交图像。无需裁剪的受支持源图保留原始字节。裁剪、格式转换、PDFium 页像素编码和显式 PNG 导出按需使用[图像后端](../src/sharp-runtime.ts)。工作表选区图由当前 OfficeKit 渲染。
 
 先读 [设计原则](design.md)，具体行为按下列模块查阅。Node 源码为严格 TypeScript；开发构建输出模块化 ESM，生产构建分别打包 Host、CLI 及各格式的 Node worker，第三方依赖保持 external。JSON 合同、声明闭包和符号表 随包分开分发；source map 与构建审计清单保存于发布档案。
 

@@ -1,3 +1,5 @@
+import type { OfficeImageCrop } from './office-image-crop.js';
+
 export interface DocFieldPiece {
   cpStart: number;
   cpEnd: number;
@@ -63,6 +65,7 @@ export interface DocFieldPicture {
   width: number;
   height: number;
   byteLength: number;
+  crop?: OfficeImageCrop | null;
   provenance: Record<string, unknown> & {
     stream: 'Data';
     picLocation: number;

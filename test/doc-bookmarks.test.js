@@ -11,7 +11,7 @@ import { readBookmarkTables } from '../dist/doc-bookmark-tables.js';
 import { readDocFields } from '../dist/doc-fields.js';
 import { applyDocFieldVisibility } from '../dist/doc-styles.js';
 import { docBookmarkFixture } from './doc-bookmark-fixture.js';
-import { docCachedPictureFixture, docEqFieldFixture, docSprm } from './doc-fields-fixture.js';
+import { docCachedPictureFixture, docEqFieldFixture, docPicfPngFixture, docSprm } from './doc-fields-fixture.js';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -230,6 +230,25 @@ test('picture marker preparation rechecks the PNG identity and fresh visibility'
   assert.equal(forged.status, 'unavailable');
   assert.equal(forged.diagnostics.at(-1).code, 'DOC_BOOKMARK_FIELD_MISMATCH');
   await assert.rejects(lstat(hiddenPaths.output), { code: 'ENOENT' });
+});
+
+test('picture marker preparation verifies crop evidence even when the PNG bytes match', async t => {
+  const fixture = docCachedPictureFixture({ picture: docPicfPngFixture({ blipProperties: [[0x0102, 32768], 0x0104] }) });
+  const { source, output, directory } = await temporary(t, fixture);
+  const [field] = freshFields(fixture);
+  assert.deepEqual(field.picture.crop, [50000, 0, 0, 0]);
+  assert.equal((await prepareDocBookmarks(source, output, [field])).status, 'prepared');
+  for (const [kind, alter] of [
+    ['omitted', picture => { delete picture.crop; }],
+    ['swapped', picture => { picture.crop = [0, 0, 50000, 0]; }],
+    ['provenance', picture => { delete picture.provenance.crop; }],
+  ]) {
+    const tampered = structuredClone(field);
+    alter(tampered.picture);
+    const result = await prepareDocBookmarks(source, join(directory, kind + '.doc'), [tampered]);
+    assert.equal(result.status, 'unavailable');
+    assert.equal(result.diagnostics.at(-1).code, 'DOC_BOOKMARK_PICTURE_MISMATCH');
+  }
 });
 
 test('CFB bookmark proof resolves MS-CFB simple uppercase names and rejects ambiguous siblings', async t => {

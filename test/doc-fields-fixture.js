@@ -141,9 +141,10 @@ export function docPicfPngFixture({ raw, compressed, filters = [], width = 2, he
     return Buffer.concat([header, body]);
   };
   const options = Buffer.alloc(blipProperties.length * 6);
-  for (const [index, id] of blipProperties.entries()) {
+  for (const [index, property] of blipProperties.entries()) {
+    const [id, value] = Array.isArray(property) ? property : [property, 1];
     options.writeUInt16LE(id, index * 6);
-    options.writeUInt32LE(1, index * 6 + 2);
+    options.writeInt32LE(value, index * 6 + 2);
   }
   const shape = record(0xf004, 15, 0, Buffer.concat([record(0xf00a, 2, 75, u32(1025, 0xa00)),
     record(0xf00b, 3, blipProperties.length, options)]));

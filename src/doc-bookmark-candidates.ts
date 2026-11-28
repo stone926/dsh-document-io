@@ -68,8 +68,8 @@ function verifiedPicture(field: SourceField, current: DocFieldEntry, config: Doc
   const mismatch = () => declineBookmark('DOC_BOOKMARK_PICTURE_MISMATCH', 'Cached picture identity does not match independently verified source bytes.', { beginCp: field.beginCp });
   if (current.sourceKind !== 'cached-picture' || current.fieldType !== 35 || field.fieldType !== 35 || current.depth !== 0
       || current.diagnostics.length || !fresh) return mismatch();
-  if (!sameKeys(picture, { ...fresh }, ['status', 'mediaType', 'sha256', 'payloadBase64', 'width', 'height', 'byteLength'])
-      || !sameKeys(facts(picture.provenance), fresh.provenance, ['stream', 'picLocation', 'ranges', 'picf', 'shape', 'fbse', 'blip', 'png', 'identity', 'displayRole'])) {
+  if (!sameKeys(picture, { ...fresh }, ['status', 'mediaType', 'sha256', 'payloadBase64', 'width', 'height', 'byteLength', 'crop'])
+      || !sameKeys(facts(picture.provenance), fresh.provenance, ['stream', 'picLocation', 'ranges', 'picf', 'shape', 'fbse', 'blip', 'png', 'identity', 'displayRole', 'crop'])) {
     return mismatch();
   }
   const limit = config.maxWordPictureBytes ?? 16 * 1024 ** 2;

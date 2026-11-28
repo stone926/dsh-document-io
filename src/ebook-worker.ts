@@ -11,9 +11,15 @@ import { extractKindleFontResources } from './ebook-kindle-resources.js';
 import { ebookWarningHasKnownLoss } from './ebook-warning-policy.js';
 import { failurePayload, type EbookWorkerOperation } from './ebook-worker-failure.js';
 import { withSharpOperation } from './sharp-runtime.js';
+import { encodeAttachmentImage } from './attachment-image-encoder.js';
 
 async function run() {
   if (workerData.operation === 'image') {
+    if (workerData.targetMediaType) {
+      const result = await encodeAttachmentImage(Buffer.from(workerData.image), workerData.targetMediaType, workerData.config);
+      parentPort!.postMessage({ ok: true, result });
+      return;
+    }
     const dependencies = Object.fromEntries(Object.entries(workerData.dependencies as Record<string, Uint8Array>).map(([key, value]) => [key, Buffer.from(value)]));
     const result = await normalizeEbookImage(Buffer.from(workerData.image), workerData.config, { dependencies });
     parentPort!.postMessage({ ok: true, result: { image: result.bytes, width: result.width, height: result.height, frames: result.frames, orientation: result.orientation } }); return;

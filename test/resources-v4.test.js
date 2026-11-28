@@ -252,7 +252,7 @@ test('presentation pictures use their slide and object positions even when their
     'line-index.json': Buffer.from(JSON.stringify({ blocks: [1, 2].map((page, index) => ({ blockId: `#/pictures/${index}`, label: 'picture', startLine: page, endLine: page, locations: [{ page }] })) })),
   } };
   const projection = service.resources.project({ format: 'pptx', mount: '演示.pptx', source: {}, recipe: {} }, parsed,
-    [0, 1].map(pictureIndex => ({ pictureIndex, evidenceKind: 'embedded-asset', imageHash: 'a'.repeat(64), artifact: 'private.png', width: 1, height: 1 })));
+    [0, 1].map(pictureIndex => ({ pictureIndex, evidenceKind: 'embedded-asset', imageHash: 'a'.repeat(64), artifact: 'private.png', mimeType: 'image/png', width: 1, height: 1 })));
   assert.deepEqual(projection.view.references.filter(reference => reference.kind === 'image').map(reference => reference.uri),
     ['docio://演示.pptx/slides/1/figures/1/image.png', 'docio://演示.pptx/slides/2/figures/2/image.png']);
   for (const [route] of projection.resources) assert.doesNotMatch(route, /(?:a_|g_|m_)[0-9a-f]|[0-9a-f]{16}/);
@@ -298,7 +298,7 @@ test('slide resources and portable exports follow the relative markers without r
     parses++;
     await writeFile(join(args.outputDir, 'picture-00000.png'), picture);
     await writeFile(join(args.outputDir, 'picture-resources.json'), JSON.stringify([0, 1].map(pictureIndex => ({
-      pictureIndex, evidenceKind: 'embedded-asset', artifact: `picture-0000${pictureIndex}.png`, width: 1, height: 1,
+      pictureIndex, evidenceKind: 'embedded-asset', artifact: `picture-0000${pictureIndex}.png`, mimeType: 'image/png', width: 1, height: 1,
     }))));
     return { ...result, artifacts: { ...result.artifacts, pictures: 'picture-resources.json' } };
   };

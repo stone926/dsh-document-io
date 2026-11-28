@@ -1,4 +1,5 @@
 import type { ServiceArgs } from './service-types.js';
+import { imageExtension } from './image-delivery.js';
 import type {
   ResourceState, TextResource, PublishedResource, ResourceReference, ResourceAlert, ExtractedStructure,
   ExportFile, PreparedBundleExport, BundleCoverage,
@@ -134,7 +135,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
         const embedded = await slideExportImage(owner, state, reference.uri, slideImages, args.signal);
         if (embedded) return embedded;
       }
-      return owner.render({ ...args, resourceUri: reference.uri ?? undefined, selection: undefined });
+      return owner.render({ ...args, imageOutput: 'attachment', resourceUri: reference.uri ?? undefined, selection: undefined });
     };
     if (delimited) {
       const raw = resource.raw;
@@ -158,7 +159,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
             if (reference.status !== 'available') { assets = 'partial'; mappings.push({ ...reference, relativePath: null }); continue; }
             try {
               const result = await exportImage(reference);
-              const name = presentation ? parseResourceUri(reference.uri).route : `assets/image-${index}.png`;
+              const name = presentation ? parseResourceUri(reference.uri).route : `assets/image-${index}.${imageExtension(result.mimeType ?? 'image/png')}`;
               addFile({ name, data: result.image });
               if (format === 'text' && !presentation) {
                 files[0]!.data = Buffer.from(files[0]!.data.toString().replaceAll(reference.uri, name));
@@ -208,7 +209,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
       if (includeAssets) for (const [index, reference] of imageReferences.entries()) {
         try {
           const result = await exportImage(reference);
-          const name = presentation ? parseResourceUri(reference.uri).route : `assets/image-${index}.png`;
+          const name = presentation ? parseResourceUri(reference.uri).route : `assets/image-${index}.${imageExtension(result.mimeType ?? 'image/png')}`;
           addFile({ name, data: result.image });
           body += format === 'html' ? `\n<figure><img src="${name}" alt="${escapeHtml(reference.label)}"><figcaption>${escapeHtml(reference.label)}</figcaption></figure>` : `\n\n![${reference.label.replaceAll('[', '').replaceAll(']', '')}](${name})\n`;
           if (!presentation) body = body.replaceAll(reference.uri!, name);

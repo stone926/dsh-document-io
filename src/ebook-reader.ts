@@ -1,4 +1,6 @@
 import { Worker } from 'node:worker_threads';
+import type { ImageMediaType } from '@deepseek-ai/dsh-attachment';
+import { inspectOriginalImage } from './original-image.js';
 import { createHash } from 'node:crypto';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -34,6 +36,7 @@ export async function ebookHealth(config: DocumentConfig): Promise<{ parseFinger
       'document-formats', 'ebook-parser', 'ebook-reading', 'ebook-format', 'ebook-mobi', 'ebook-kf8-text', 'ebook-archive',
       'ebook-styles', 'ebook-images', 'ebook-package', 'ebook-xml', 'ebook-fonts', 'ebook-media',
       'ebook-kindle-resources', 'ebook-css-resources', 'ebook-warning-policy', 'png-animation',
+      'image-delivery', 'original-image', 'gif-image', 'image-exif', 'jpeg-image', 'png-image', 'webp-image',
       'sharp-installation', 'sharp-runtime', 'package-identity',
     ];
     for (const module of modules) {
@@ -90,10 +93,10 @@ export async function readEbook(source: string, outputDir: string, format: strin
 }
 
 export interface EbookRaster { image: Buffer; width: number; height: number; frames: number; orientation: number }
-export async function renderEbookImage(image: Buffer, dependencies: Record<string, Buffer>, config: DocumentConfig, signal?: AbortSignal): Promise<EbookRaster> {
+export async function renderEbookImage(image: Buffer, dependencies: Record<string, Buffer>, config: DocumentConfig, signal?: AbortSignal, targetMediaType?: ImageMediaType): Promise<EbookRaster> {
   aborted(signal);
   if (image.length > config.maxImageBytes || Object.values(dependencies).reduce((n, value) => n + value.length, image.length) > config.maxArtifactBytes) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Electronic book image input exceeds its byte budget.');
-  const worker = new Worker(workerUrl, { workerData: { operation: 'image', image, dependencies, config }, resourceLimits: { maxOldGenerationSizeMb: 192, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 }, execArgv: [] });
+  const worker = new Worker(workerUrl, { workerData: { operation: 'image', image, dependencies, config, targetMediaType }, resourceLimits: { maxOldGenerationSizeMb: 192, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 }, execArgv: [] });
   try {
     return await new Promise<EbookRaster>((resolve, reject) => {
       let settled = false;
@@ -107,9 +110,12 @@ export async function renderEbookImage(image: Buffer, dependencies: Record<strin
         if (!message?.ok) { done(new DocumentError(message?.error?.code ?? 'DOCUMENT_WORKER_PROTOCOL', message?.error?.message ?? 'Invalid electronic book image response.', message?.error?.details)); return; }
         const result = message.result;
         if (!(result?.image instanceof Uint8Array)) { done(new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Image worker did not return image bytes.')); return; }
-        const png = Buffer.from(result.image);
-        if (png.length < 24 || png.length > config.maxImageBytes || png.toString('hex', 0, 8) !== '89504e470d0a1a0a' || png.readUInt32BE(16) !== result.width || png.readUInt32BE(20) !== result.height || result.width * result.height > config.maxImagePixels) { done(new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Image worker returned an invalid PNG.')); return; }
-        done(undefined, { ...result, image: png });
+        const bytes = Buffer.from(result.image);
+        try {
+          const info = inspectOriginalImage(bytes, config, targetMediaType ?? 'image/png');
+          if (!info || info.width !== result.width || info.height !== result.height) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Image worker returned unexpected bytes or dimensions.');
+          done(undefined, { ...result, image: bytes });
+        } catch (error) { done(error as Error); }
       });
       if (signal?.aborted) cancel();
     });

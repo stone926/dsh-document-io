@@ -51,11 +51,11 @@ test('transparency, grey, sixteen-bit and CMYK images keep their pixels in sRGB'
   assert.ok(red > 200 && green < 80 && blue < 80, `cmyk red ${[red, green, blue]}`);
 });
 
-test('pixels keep their stored orientation and only the first frame of an animation is read', async () => {
+test('pixels apply source orientation and only the first frame of an animation is read', async () => {
   const tagged = await solid(6, 2).jpeg().withMetadata({ orientation: 6 }).toBuffer();
   assert.equal((await sharp(tagged).metadata()).orientation, 6);
-  assert.equal(isPngOf(await rasterWordPreview(tagged, { width: 6, height: 2, ...limits }), 6, 2), true);
-  await assert.rejects(rasterWordPreview(tagged, { width: 2, height: 6, ...limits }), { code: 'DOCUMENT_RENDER_FAILED' });
+  assert.equal(isPngOf(await rasterWordPreview(tagged, { width: 2, height: 6, ...limits }), 2, 6), true);
+  await assert.rejects(rasterWordPreview(tagged, { width: 6, height: 2, ...limits }), { code: 'DOCUMENT_RENDER_FAILED' });
   const frames = Buffer.concat([await solid(3, 3, 3, { r: 255, g: 0, b: 0 }).raw().toBuffer(), await solid(3, 3, 3, { r: 0, g: 0, b: 255 }).raw().toBuffer()]);
   const animated = await sharp(frames, { raw: { width: 3, height: 6, channels: 3, pageHeight: 3 } }).gif({ loop: 0, delay: [100, 100] }).toBuffer();
   assert.equal((await sharp(animated).metadata()).pages, 2);

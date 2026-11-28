@@ -11,6 +11,8 @@ import { markdownTableCell, markdownTableRow, markdownTableSeparator, tableVisua
 import { codeImpact, emptyReadingImpact } from './reading-semantics.js';
 import { lineRange, mergeRanges } from './reading-facts.js';
 import type { AlertImpact, ImageResource, LineRange, PublishedResource, ReferenceDto, ResourceAlert, ResourceReference, TextResource } from './resource-types.js';
+import { isImageMediaType } from './image-delivery.js';
+import { officeImageCrop } from './office-image-crop.js';
 import { hasSourceXml } from './word-source-xml.js';
 import type { WordEvidenceRoute, WordGraph, WordMetadataHead, WordObject, WordRepresentation, WordIssue, WordPreviewPlan, WordProjectionOptions, WordProjection, WordSourceMap, WordSourceSpan, WordPortableProjection, WordStory } from './word-types.js';
 
@@ -186,8 +188,13 @@ function storedPreview(artifact: Record<string, unknown>): Pick<ImageResource, '
 function plannedPreview(artifact: Record<string, unknown>): WordPreviewPlan | undefined {
   const source = artifact.source, bytes = artifact.sourceBytes, sha256 = artifact.sourceSha256;
   if (!record(source) || !isStaticImageBackend(source.backend) || !integer(bytes) || typeof sha256 !== 'string') return undefined;
-  if (typeof source.part === 'string') return { part: source.part, backend: source.backend, bytes, sha256 };
-  return typeof source.field === 'string' ? { field: source.field, backend: source.backend, bytes, sha256 } : undefined;
+  const crop = artifact.crop === undefined ? undefined : Array.isArray(artifact.crop) ? officeImageCrop(artifact.crop) : null;
+  const fillRect = artifact.fillRect === undefined ? undefined : Array.isArray(artifact.fillRect) ? officeImageCrop(artifact.fillRect) : null;
+  if (crop === null || fillRect === null) return undefined;
+  const plan = { backend: source.backend, bytes, sha256, ...(crop && { crop }), ...(fillRect && { fillRect }),
+    ...(!crop && !fillRect && isImageMediaType(artifact.originalMediaType) && { originalMediaType: artifact.originalMediaType }) };
+  if (typeof source.part === 'string') return { ...plan, part: source.part };
+  return typeof source.field === 'string' ? { ...plan, field: source.field } : undefined;
 }
 function previewAsset(object: WordObject, ctx: Context): PublishedResource | undefined {
   const route = `${object.route}/preview.png`, existing = ctx.assets.get(route);

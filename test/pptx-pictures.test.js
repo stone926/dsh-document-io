@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import Module from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
@@ -16,13 +17,18 @@ import { XlsxZip } from '../dist/xlsx-zip.js';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const slide = 'custom/slides/source.xml';
-const sourceImage = (kind, id, crop) => {
+const sourceImage = (kind, id, crop, fillRect) => {
   const scope = new Map([['a', A], ['p', P], ['xrel', R]]);
   const pic = new XmlNode(P, 'pic', 'p:pic', [], [], scope, undefined, 0);
   const fill = new XmlNode(P, 'blipFill', 'p:blipFill', [], [], scope, pic, 0);
   pic.children = [fill];
   fill.children = [new XmlNode(A, 'blip', 'a:blip', [`xrel:${kind}`, id], [], scope, fill, 0)];
   if (crop) fill.children.push(new XmlNode(A, 'srcRect', 'a:srcRect', Object.entries(crop).flat(), [], scope, fill, 1));
+  if (fillRect) {
+    const stretch = new XmlNode(A, 'stretch', 'a:stretch', [], [], scope, fill, fill.children.length);
+    stretch.children = [new XmlNode(A, 'fillRect', 'a:fillRect', Object.entries(fillRect).flat(), [], scope, stretch, 0)];
+    fill.children.push(stretch);
+  }
   return pic;
 };
 
@@ -34,11 +40,45 @@ async function inventory(t, parts, overrides = {}) {
   const pictures = new PptxPictures(archive, config);
   t.after(async () => { pictures.dispose(); await rm(output, { recursive: true, force: true }); });
   let index = 0;
-  const add = (id, crop, kind = 'embed') => {
-    pictures.add(sourceImage(kind, id, crop), relationships, slide, { sourceObject: `${slide}#shape-${++index}`, prov: [{ page_no: 1 }] });
+  const add = (id, crop, kind = 'embed', fillRect) => {
+    pictures.add(sourceImage(kind, id, crop, fillRect), relationships, slide, { sourceObject: `${slide}#shape-${++index}`, prov: [{ page_no: 1 }] });
   };
   return { output, pictures, relationships, config, add };
 }
+
+test('picture inventory preserves PNG, oriented JPEG and animated GIF and WebP without loading Sharp', async t => {
+  const source = () => sharp({ create: { width: 5, height: 3, channels: 3, background: 'red' } });
+  const frames = () => sharp(Buffer.from([255, 0, 0, 0, 0, 255]), { raw: { width: 1, height: 2, channels: 3, pageHeight: 1 } });
+  const [png, jpeg, gif, webp] = await Promise.all([source().png().toBuffer(),
+    source().jpeg().withMetadata({ orientation: 6 }).toBuffer(),
+    frames().gif({ delay: [100, 200] }).toBuffer(), frames().webp({ lossless: true, delay: [100, 200] }).toBuffer()]);
+  const parts = { 'source.png': png, 'oriented.bin': jpeg, 'source.gif': gif, 'source.webp': webp };
+  const { output, pictures, add, relationships, config } = await inventory(t, parts);
+  const load = Module._load;
+  const sharpRequests = [];
+  t.mock.method(Module, '_load', function (name, ...args) {
+    if (name === 'sharp') {
+      sharpRequests.push(name);
+      throw new Error('Sharp unavailable for original image test');
+    }
+    return Reflect.apply(load, this, [name, ...args]);
+  });
+  for (const name of Object.keys(parts)) {
+    assert.equal(await pictures.available(name, relationships), true);
+    add(name);
+  }
+  const manifest = await pictures.write(output, 1024 ** 2);
+  const { files, warnings } = await loadPictureArtifacts(output, manifest, 4, 1024 ** 2, config, new AbortController().signal);
+  const assets = preparedPictures(files);
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(sharpRequests, []);
+  assert.deepEqual((await readdir(output)).sort(), ['picture-00000.png', 'picture-00001.jpg', 'picture-00002.gif', 'picture-00003.webp', manifest]);
+  assert.deepEqual(assets.map(asset => asset.image), [png, jpeg, gif, webp]);
+  assert.deepEqual(assets.map(asset => [asset.mimeType, asset.width, asset.height, asset.sourceImage.frameCount]), [
+    ['image/png', 5, 3, undefined], ['image/jpeg', 3, 5, undefined], ['image/gif', 1, 1, 2], ['image/webp', 1, 1, 2],
+  ]);
+  assert.deepEqual(assets.map(asset => asset.sourceImage.imageSha256), [png, jpeg, gif, webp].map(digest));
+});
 
 test('picture inventory verifies package sources, deduplicates the unchanged PNG and preserves per-appearance evidence', async t => {
   const png = await sharp({ create: { width: 4, height: 3, channels: 4, background: { r: 10, g: 70, b: 30, alpha: 0.5 } } }).png().toBuffer();
@@ -80,8 +120,34 @@ test('PPTX applies JPEG EXIF before cropping and records an unclipped transparen
   assert.ok(data[8] < 8 && data[9] < 8 && data[10] > 240 && data[11] === 255);
 });
 
-test('PPTX emits a static first frame from APNG and records the declared animation', async t => {
-  const frame = background => sharp({ create: { width: 1, height: 1, channels: 3, background } }).png().toBuffer();
+test('PPTX inverts stretch fill geometry without restoring pixels excluded by the source crop', async t => {
+  const pixel = (x, y) => [10 * x, 20 * y + 1, 115, 255];
+  const rows = selection => [0, 1].flatMap(y => selection.flatMap(x => x === null ? [0, 0, 0, 0] : pixel(x, y)));
+  const source = await sharp(Buffer.from(rows([0, 1, 2, 3, 4, 5, 6, 7])), { raw: { width: 8, height: 2, channels: 4 } }).png().toBuffer();
+  const { output, pictures, add, config } = await inventory(t, { 'asymmetric.png': source });
+  add('asymmetric.png', undefined, 'embed', { l: '-100000' });
+  add('asymmetric.png', { l: '25%', r: '25%' }, 'embed', { l: '50%' });
+  add('asymmetric.png', { r: '25%' }, 'embed', { l: '-100%' });
+  add('asymmetric.png', undefined, 'embed', { l: '0' });
+  add('asymmetric.png', undefined, 'embed', { l: '100000' });
+  const manifest = await pictures.write(output, 1024 ** 2);
+  const { files, warnings } = await loadPictureArtifacts(output, manifest, 5, 1024 ** 2, config, new AbortController().signal);
+  const [outset, inset, combined, unchanged, invalid] = preparedPictures(files);
+  assert.deepEqual(warnings, []);
+  for (const [asset, selected] of [[outset, [4, 5, 6, 7]], [inset, [null, null, null, null, 2, 3, 4, 5]], [combined, [3, 4, 5]]]) {
+    assert.deepEqual([asset.width, asset.height, asset.mimeType], [selected.length, 2, 'image/png']);
+    assert.deepEqual([...(await sharp(asset.image).ensureAlpha().raw().toBuffer())], rows(selected));
+    assert.equal(asset.sourceImage.imageKind, 'static-png');
+  }
+  assert.deepEqual(inset.sourceImage.crop, [25000, 0, 25000, 0]);
+  assert.deepEqual(inset.sourceImage.fillRect, [50000, 0, 0, 0]);
+  assert.deepEqual(unchanged.image, source);
+  assert.equal(unchanged.sourceImage.imageKind, 'source');
+  assert.equal(invalid.reason, 'embedded-image-fill-invalid');
+});
+
+test('PPTX preserves APNG source bytes and uses its default image for static crops', async t => {
+  const frame = background => sharp({ create: { width: 2, height: 1, channels: 3, background } }).png().toBuffer();
   const [red, blue] = await Promise.all([frame('red'), frame('blue')]);
   const chunk = (name, bytes) => {
     const result = Buffer.alloc(12 + bytes.length);
@@ -94,7 +160,7 @@ test('PPTX emits a static first frame from APNG and records the declared animati
   const control = seq => {
     const fields = Buffer.alloc(26);
     fields.writeUInt32BE(seq);
-    fields.writeUInt32BE(1, 4);
+    fields.writeUInt32BE(2, 4);
     fields.writeUInt32BE(1, 8);
     fields.writeUInt16BE(1, 20);
     fields.writeUInt16BE(60, 22);
@@ -118,14 +184,18 @@ test('PPTX emits a static first frame from APNG and records the declared animati
   const poster = Buffer.concat([red.subarray(0, 33), chunk('acTL', frames), ...defaultData,
     control(0), ...frameData(blue, 1), control(2), ...frameData(red, 3), red.subarray(-12)]);
   const { output, pictures, add } = await inventory(t, { 'animated.png': animated, 'poster.png': poster });
-  add('animated.png'); add('poster.png');
+  add('animated.png'); add('poster.png'); add('animated.png', { l: '50%' }); add('poster.png', { l: '50%' });
   const manifest = await pictures.write(output, 1024 ** 2);
-  const [item, separate] = JSON.parse(await readFile(join(output, manifest)));
-  assert.deepEqual([item.sourceImage.frameCount, item.sourceImage.renderedFrame], [2, 1]);
-  assert.equal(item.sourceImage.sourceSha256, digest(animated));
-  assert.deepEqual([separate.sourceImage.frameCount, separate.sourceImage.renderedImage, separate.sourceImage.renderedFrame], [2, 'default', undefined]);
-  assert.equal(separate.artifact, item.artifact);
-  const png = await readFile(join(output, item.artifact));
+  const [item, separate, cropped, croppedPoster] = JSON.parse(await readFile(join(output, manifest)));
+  assert.equal(item.sourceImage.frameCount, 2);
+  assert.equal(separate.sourceImage.frameCount, 2);
+  assert.deepEqual(await readFile(join(output, item.artifact)), animated);
+  assert.deepEqual(await readFile(join(output, separate.artifact)), poster);
+  assert.deepEqual([cropped.sourceImage.frameCount, cropped.sourceImage.renderedFrame], [2, 1]);
+  assert.equal(cropped.sourceImage.sourceSha256, digest(animated));
+  assert.deepEqual([croppedPoster.sourceImage.frameCount, croppedPoster.sourceImage.renderedImage, croppedPoster.sourceImage.renderedFrame], [2, 'default', undefined]);
+  assert.equal(croppedPoster.artifact, cropped.artifact);
+  const png = await readFile(join(output, cropped.artifact));
   assert.equal(png.includes(Buffer.from('acTL')), false);
   assert.deepEqual([...(await sharp(png).raw().toBuffer())], [255, 0, 0]);
 });

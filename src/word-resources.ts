@@ -13,6 +13,7 @@ import { addWordSourceAlerts, hasOriginalFieldEquations, isBodyReading, isStored
 import type { StoredWordResource } from './word-reading-view.js';
 import { isWordEvidenceRoute, WordEvidenceWindows } from './word-evidence-windows.js';
 import { WordSourceEvidence } from './word-source-evidence.js';
+import { isPngOf } from './office-static-png.js';
 import { WordBodyWindows } from './word-body-windows.js';
 import { WordInventoryWindows, wordInventoryRoute } from './word-inventory-windows.js';
 import { hasSourceXml } from './word-source-xml.js';
@@ -26,6 +27,7 @@ import { legacyFieldResource, type LegacyFieldInventory, type LegacyFieldEvidenc
 import { cursorSupplied, distinctLeafAlerts, lineRange, publicAlerts } from './reading-facts.js';
 import { pdfPageAlerts, type PdfTextDiagnostics } from './pdf-resources.js';
 import { safeLines, split } from './resource-projection-utils.js';
+import { imageExtension } from './image-delivery.js';
 
 function fail(code: string, message: string): never { throw new DocumentError(`DOCUMENT_${code}`, message); }
 const alert = (message: string): ResourceAlert => ({ code: 'WORD_VISUAL_LIMITATION', message, severity: 'warning' });
@@ -568,13 +570,13 @@ export class WordResources {
         references: [printedReference(`Rendered page ${page}`, 'image', imageUri, 3)] }, layout.pdfArtifact, state.source.sourcePath, page, failure);
     }
   }
-  async render(bound: BoundResource, route?: string): Promise<ResourceRenderResult> {
+  async render(bound: BoundResource, route?: string, output = bound.args.imageOutput ?? 'png'): Promise<ResourceRenderResult> {
     let state = bound.state;
     if (route && !route.startsWith('layout/')) {
       const binary = route.startsWith('binary/');
       const selected = binary ? await this.ensureBinaryGraph(bound) : await this.loadGraph(bound); state = selected.state;
       const recipe = projectWordResource(selected.graph, binary ? this.binaryRoute(route) : route, binary ? this.binaryOptions(state) : this.options(state));
-      return this.savedPreview(bound,state,selected.graph,route,recipe);
+      return this.savedPreview(bound,state,selected.graph,route,recipe,output);
     }
     state = await this.ensureLayout(bound);
     const layout = state.word!.layout!;
@@ -614,28 +616,33 @@ export class WordResources {
       alerts: (recipe.metadata?.warnings ?? []).map(alert),
     };
   }
-  private async savedPreview(bound: BoundResource, state: ResourceState, graph: WordGraph, route: string, projected: ReturnType<typeof projectWordResource>): Promise<ResourceRenderResult> {
+  private async savedPreview(bound: BoundResource, state: ResourceState, graph: WordGraph, route: string, projected: ReturnType<typeof projectWordResource>,
+    output: 'attachment' | 'png'): Promise<ResourceRenderResult> {
     if (!projected || projected.type !== 'image' || !projected.artifact && !projected.wordPreview) fail('UNSUPPORTED_REPRESENTATION', 'A verified static preview is unavailable; read the object recovery resource.');
-    const recipe: ImageResource = projected.artifact ? projected : await this.evidence.preview(bound, state, graph, projected);
-    const bytes = await this.registry.bytes(state, recipe.artifact!);
-    if (hash(bytes) !== recipe.imageHash) fail('RESOURCE_REPRODUCTION_MISMATCH', 'Word preview bytes failed integrity verification.');
-    const width = recipe.metadata?.width, height = recipe.metadata?.height;
-    if (!width || !height) fail('WORKER_PROTOCOL', 'Word preview dimensions are missing.');
+    const original = output === 'attachment' ? await this.evidence.original(state, graph, projected, bound.args.signal) : undefined;
+    const pixels = original ?? await this.savedPng(bound, state, graph, projected);
     await this.current(bound, 'saved-preview-return');
     return {
-      ...recipe.metadata!,
-      width,
-      height,
-      image: bytes,
+      ...projected.metadata,
+      ...pixels,
       source: this.owner.sourceDto(state),
       mount: state.mount,
       resourceUri: this.registry.uri(state.mount, route),
       representation: 'word-static-preview-v1',
       evidenceKind: 'saved-preview',
       label: { format: state.format, evidence: 'saved preview' },
-      selectionLabel: recipe.selection,
+      selectionLabel: projected.selection,
       alerts: [alert('Saved media/preview; object content and original page appearance are not independently verified.')],
     };
+  }
+  private async savedPng(bound: BoundResource, state: ResourceState, graph: WordGraph, projected: ImageResource) {
+    const recipe: ImageResource = projected.artifact ? projected : await this.evidence.preview(bound, state, graph, projected);
+    const bytes = await this.registry.bytes(state, recipe.artifact!);
+    if (hash(bytes) !== recipe.imageHash) fail('RESOURCE_REPRODUCTION_MISMATCH', 'Word preview bytes failed integrity verification.');
+    const width = recipe.metadata?.width, height = recipe.metadata?.height;
+    if (!width || !height) fail('WORKER_PROTOCOL', 'Word preview dimensions are missing.');
+    if (!isPngOf(bytes, width, height)) fail('RESOURCE_REPRODUCTION_MISMATCH', 'Word preview PNG differs from its recorded dimensions.');
+    return { image: bytes, mimeType: 'image/png' as const, width, height };
   }
   async export(bound: BoundResource, route: string): Promise<PreparedBundleExport> {
     const format = bound.args.exportFormat!;
@@ -679,7 +686,7 @@ export class WordResources {
         if (imageBytes === this.service.config.maxArtifactBytes) {
           fail('TOO_LARGE', 'The export byte budget is already full before the next Word image.');
         }
-        const image = await this.render(bound, path);
+        const image = await this.render(bound, path, 'png');
         imageBytes = checkedExportBytes(imageBytes + image.image.length, this.service.config.maxArtifactBytes);
         files.push({name: `image-${String(index+1).padStart(4, '0')}.png`, data: image.image, width: image.width, height: image.height, page: image.page});
         alerts.push(...(image.alerts ?? []));
@@ -805,12 +812,12 @@ export class WordResources {
         try {
           const imageRoute = parseResourceUri(ref.uri).route;
           const rendered = localEvidence && !imageRoute.startsWith('layout/')
-            ? await this.savedPreview(bound,state,graph!,imageRoute,localEvidence(originalBinary ? this.binaryRoute(imageRoute) : imageRoute))
-            : await this.render(bound, imageRoute);
+            ? await this.savedPreview(bound,state,graph!,imageRoute,localEvidence(originalBinary ? this.binaryRoute(imageRoute) : imageRoute), 'attachment')
+            : await this.render(bound, imageRoute, 'attachment');
           const digest = hash(rendered.image);
           let name = previewPayloads.get(digest);
           if (!name) {
-            name = `assets/image-${i+1}.png`;
+            name = `assets/image-${i+1}.${imageExtension(rendered.mimeType ?? 'image/png')}`;
             files.push({name, data: rendered.image, encoding:'binary'});
             previewPayloads.set(digest, name);
           }

@@ -23,7 +23,7 @@ async function implementationDigest(): Promise<string> {
     for (const name of names.sort()) hash.update(`${name}\0`).update(await readFile(join(directory, name)));
   };
   const modules = fileURLToPath(new URL('./', workerUrl));
-  await add(modules, (await readdir(modules)).filter(name => /^(word-.*|doc-.*|office-worker|office-math-.*|cfb-.*|office-image-.*|office-static-.*|office-bitmap|office-gdiplus|office-metafile|sharp-(installation|runtime)|package-identity|png-animation|xlsx-zip|zip-inflate|xml-feed|opc-paths|symbol-maps|value-interner)\.js$/.test(name)));
+  await add(modules, (await readdir(modules)).filter(name => /^(word-.*|doc-.*|office-worker|office-math-.*|cfb-.*|office-image-.*|office-static-.*|office-bitmap|office-gdiplus|office-metafile|(?:original|gif|jpeg|png|webp)-image|image-(?:delivery|exif)|sharp-(installation|runtime)|package-identity|png-animation|xlsx-zip|zip-inflate|xml-feed|opc-paths|symbol-maps|value-interner)\.js$/.test(name)));
   hash.update(await readFile(SYMBOL_MAPS_FILE));
   return hash.digest('hex');
 }

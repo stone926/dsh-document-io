@@ -88,7 +88,7 @@ Word URI 使用 `docio://<文档别名>/<类型化资源路径>`，例如 `docio
 | `body/objects/N/latex.txt` | 嵌入公式的 LaTeX；未知部分的诊断位于 data/recovery 资源 |
 | 对象的 `data.json`、`source.xml`、`recovery.txt` | 对象结构、保留命名空间绑定的重序列化片段（复杂字段为分隔符范围）、恢复步骤 |
 | `body/field-fragments/N/data.json` | 跨段复杂字段在后续段落中的片段 |
-| 图片/对象的 `preview.png` | 保存媒体/预览的 PNG；像素在首次读取时生成并核对规划尺寸 |
+| 图片/对象的 `preview.png` | 保存媒体或对象预览的资源地址。看图可返回经验证的源图格式，显式 PNG 导出返回 PNG |
 | `headers/N`、`footers/N`、`textboxes/N` | 独立 story 的资源族 |
 | `footnotes/ID`、`endnotes/ID`、`comments/ID` | 源 w:id 对应的 story；ID 不代表显示注号 |
 | `review/reading.txt`、`review/changes.json` | 显式审阅与来源修订 |
@@ -114,7 +114,7 @@ OLE 保存结果的可见性与当前正文准入由 `doc-styles.ts` 的有界 p
 
 原始 `QUOTE` 的单个 U+0001 保存结果还可绑定 `Data` 流中的 PICF 缓存图片。`doc-picf.ts` 和 `doc-picf-png.ts` 从直接 CHPX 的 `CPicLocation` 验证 PICF、OfficeArt 容器、FBSE、BlipPNG 和 PNG 范围；默认限制单图 16 MiB、16777216 像素、64 MiB 解压位图、128 个 OfficeArt 记录与 1024 个 PNG chunk。当前 profile 处理 MM_SHAPE 平面图片、一个内嵌 PNG、非隔行 RGB8 及受限 chunk 类型，验证 CRC 与精确解压长度。内联 BLIP 属性的 fComplex/op 按该记录语义忽略；只有唯一主显示 `pib` 属性才准入正文图片，其他资产保留证据和未确认角色。多字段复用图片按 PICF 缓存解码，唯一载荷及序列化结果分别受 16/32 MiB 总量预算约束。
 
-图片可见性使用保存结果的同一有界样式检查；未知状态保持 `not-established`。原始二进制图由 `doc-field-picture.ts` 在发布前重新核对 PNG 字节、SHA-256、尺寸、主显示角色和准入状态，再通过 `office-static-png.ts` 生成通过解码校验的 PNG。`word-cached-picture.ts` 在原始图和归一化图之间共用载荷身份、图像预算和尺寸检查。归一化包的源图由 `word-original-fields.ts` 做同样的身份核对，并依据 PNG 头规划预览：声明尺寸须与盘点记录一致，像素在预览首次被读取时从盘点中的载荷生成。原始图片摘要、PICF/OfficeArt/PNG 字节范围与发布资产摘要分别保留。原始正文中的已准入图片使用静态预览；像素中的文字或公式没有自动转写，裁剪、效果、字体外观和页面位置不由缓存图片恢复。
+图片可见性使用保存结果的同一有界样式检查，未知状态记为 `not-established`。`doc-field-picture.ts` 核对主显示角色和准入状态。`word-cached-picture.ts` 为原始图和书签绑定的归一化图共用载荷身份、字节和像素预算、尺寸检查，生成由原字段标识和 PNG 摘要定位的按需预览。`doc-picf.ts` 同时读取 OfficeArt 图片裁剪属性，保留定点裁剪所表示的四边比例。原始二进制图保留 PICF、OfficeArt 和 PNG 字节范围，预览使用已准入的字段图片作为来源。
 
 `doc-eq.ts` 为无缓存分隔符的原 DOC EQ 建立独立的显示准入。它保留原 CP、FFN 字体表、样式链及逐字符 CHPX，按有效字体槽、显式 Symbol 字符、上下标和位移生成指令及覆盖完整指令的样式范围；符号生成的分隔符作为 EQ 字面字符转义。指令与样式的规范 JSON 摘要参与副本复核和导出证据。未知格式、字体、大小写转换、非零 PRM 或混合隐藏/删除状态不会生成准入公式；显式位移及未支持语法保留 partial。原始二进制正文只显示顶层已准入 EQ，嵌套子字段保留证据而不重复输出。
 
@@ -130,13 +130,15 @@ DOC 归一化失败或请求原始二进制资源时，Node Office 子进程执�
 
 DrawingML/VML drawing 内的图片和文本框分别保留为来源对象或 story。若同一 drawing 还含独立 shape、connector、chart、diagram，或没有可选 fallback 的未解析 AlternateContent，则额外登记一个 opaque 残留责任对象；其 `drawingResiduals` 记录各未解析实体的标签和 locator；所属 opaque 对象的 `source.xml` 可从包内重建，残留图形整体至多生成一个额外正文 marker。图片自身的裁剪/效果和承载文本框的边框几何归属已表示载体，不作为独立残留实体；其余图形语义未重建。
 
-瞬时归一化失败生成的 fallback 保留失败类型并在登记中置 `retryNormalization`，省略 cursor 的原路径首窗口读取会重试，显式资源及续读继续使用已有表示。规范化图、原始二进制图和 legacy 盘点分别以 `graphArtifact`、`binaryGraphArtifact`、`legacyArtifact` 保存。原始二进制图的预览核对字节数和摘要后写入持久资源库，`binary/` 图片读取及便携导出使用原始二进制图的资产身份。
+瞬时归一化失败生成的 fallback 保留失败类型并在登记中置 `retryNormalization`，省略 cursor 的原路径首窗口读取会重试，显式资源及续读继续使用已有表示。规范化图、原始二进制图和 legacy 盘点分别以 `graphArtifact`、`binaryGraphArtifact`、`legacyArtifact` 保存。`binary/` 图片读取及便携导出使用原始二进制图的字段和图像身份。
 
-DOCX 与归一化包的源图把预览保存为计划。`planWordImage` 检查图片文件头和图元记录边界，`artifact.source` 指明包内 part 或原始字段以及生成像素的后端，并记录源字节数、SHA-256 和 PNG 尺寸。PNG、JPEG、GIF、TIFF、WebP 在读取线程以 `sharp` 解码首帧，BMP 由同一线程的 TypeScript 解码器读取。Windows x64 和 ARM64 上，WMF/EMF 的源字节经私有任务目录交给受监督的 Office 子进程，在 `render_static_image` 操作中核对来源并调用系统 GDI+。首次读取 `preview.png` 时，`WordSourceEvidence.preview` 校验生成的 PNG 尺寸，把结果存为内容寻址产物，并以源摘要、字节数、后端和尺寸组成的键记入 `state.word.previews`。同一图片被多个对象或多份源图引用时共用该产物，并发读取合并为一次生成。
+Word 源图把预览保存为计划。`artifact.source` 记录包内 part 或 DOC 原字段及转码后端，图像证据保留源格式、字节数、SHA-256、源尺寸和预览尺寸。DrawingML 的 `srcRect` 和同一填充中的 `stretch/fillRect`、VML 图片裁剪和原始 DOC 的 OfficeArt 裁剪按图片实例分别记录。PNG、JPEG、GIF 和 WebP 的原图检查读取容器结构和尺寸。`WordSourceEvidence.original` 在交付无裁剪原图时重新核对源字节数、摘要、媒体类型和显示尺寸。便携导出为这些资产使用实际格式的文件后缀。
+
+显式 PNG 导出和需要裁剪或转码的预览按需生成 PNG。读取线程使用 Sharp 解码位图首帧并应用方向元数据，再按实例裁剪；BMP 的位图解码使用 TypeScript。Windows x64 和 ARM64 上的 WMF/EMF 由 Office 子进程的 `render_static_image` 核对来源并调用 GDI+。`WordSourceEvidence.preview` 校验生成的 PNG 尺寸，以源摘要、字节数、后端、尺寸和裁剪组成的键登记内容寻址产物。同一预览计划的并发读取共用一次生成。
 
 `WordLeaf.revision` 标识叶的修订，服务将它与登记 key 和资源路由一同用于计算窗口的 cursor。持久化叶采用内容寻址的产物名，`binary/body/reading.txt` 等按需投影采用源图身份及投影选项摘要，动态元数据采用其所呈现的依赖和状态摘要。规范化图重试期间，原始二进制和字段盘点继续使用各自的产物身份。规范化源图刷新清空其派生投影并更新 generation。投影发布前核对来源图，拒绝写入旧图的计算结果。`WordResources.current` 在发布前核对来源版本，失败诊断包含检查阶段、版本短摘要、版本相等状态及大小对比。
 
-资源根目录为 `.agents/docio/resources-v7`。registry 保存正文索引、源图、证据索引、图像和投影的内容地址。需要完整源图时，线程写出 `word-graph.jsonl` 和本次请求所需的投影文件。宿主通过 `registry.putFile` 校验并安装文件，再在 mount 的锁内登记指针。完整正文投影使用 `reading.json`，超出其预算时保留源图。`doc-binary-artifacts.ts` 在子进程的私有任务目录分批写入 `word-graph.json`，并用 `word-manifest-v1` 记录图及 PNG 资产的路径、大小和摘要。宿主验证产物与图引用，再将图转存为行式存储。别名更新在跨进程锁内完成来源复查，先提交私有状态，最后替换公开指针。`window.next` 携带 cursor；宿主再次缩小窗口时保留该 token，即使服务原结果已到 EOF。
+资源根目录为 `.agents/docio/resources-v7`。registry 保存正文索引、源图、证据索引、图像和投影的内容地址。需要完整源图时，线程写出 `word-graph.jsonl` 和本次请求所需的投影文件。宿主通过 `registry.putFile` 校验并安装文件，再在 mount 的锁内登记指针。完整正文投影使用 `reading.json`，超出其预算时保留源图。`doc-binary-artifacts.ts` 在子进程的私有任务目录分批写入 `word-graph.json`，并用 `word-manifest-v1` 记录图的路径、大小和摘要。宿主验证产物，再将图转存为行式存储。别名更新在跨进程锁内完成来源复查，先提交私有状态，最后替换公开指针。`window.next` 携带 cursor；宿主再次缩小窗口时保留该 token，即使服务原结果已到 EOF。
 
 每个服务实例按 mount 和内容寻址 artifact 复用已解析且深度冻结的 Word 源图、持久文字投影；LRU 至多保存 8 项，累计计费上限为 64 MiB、`cacheMaxBytes` 与 `maxArtifactBytes` 的最小值。计费采用产物字节与遍历后的保守对象/字符串估算中较大者，超过上限的图仅在当前请求中持有；实际引擎堆占用随结构变化。每次复用仍重新读取文件并验证路径、大小和 SHA-256，源图同时复核来源摘要。持久叶的 `wordReadSummary` 绑定源摘要和 graph artifact，并携带责任统计与原始字段标志，使暖读可验证图身份而无需展开全图；cursor 由投影产物名直接得出，不对全部行重新计算摘要。窗口只复制返回的引用、告警和统计元数据，服务关闭释放缓存。资源绑定继续对来源做授权、快照及版本校验；已有注册按需读取经过摘要验证的 `source.bin`，首次创建注册时取得源快照字节。
 

@@ -79,6 +79,51 @@ test('cancelled and changed-source image jobs cannot publish a materialization p
 function book(image, text = 'Reading body', secondImage, extra = '') {
   return Buffer.from(zipSync({ mimetype: strToU8('application/epub+zip'), 'META-INF/container.xml': strToU8('<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>'), 'book.opf': strToU8('<package><metadata><title>Image cache fixture</title></metadata><manifest><item id="body" href="body.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="body"/></spine></package>'), 'body.xhtml': strToU8(`<html><body><p>${text}</p><img src="image.png"/>${secondImage ? '<img src="second.png"/>' : ''}${extra}</body></html>`), 'image.png': [image, { level: 6 }], ...(secondImage ? { 'second.png': [secondImage, { level: 0 }] } : {}) }));
 }
+
+test('ebook attachment reads reproduce source JPEG bytes after restart while PNG export converts the same reference', async t => {
+  const workspace = await mkdtemp(join(tmpdir(), 'ebook-original-attachment-'));
+  const jpeg = await sharp({ create: { width: 3, height: 5, channels: 3, background: '#123456' } }).jpeg().withMetadata({ orientation: 6 }).toBuffer();
+  const bytes = book(jpeg), source = {
+    path: 'book.epub', identity: 'ebook-original-attachment', scope: 'test', world: 'test',
+    stat: async () => ({ kind: 'file', version: hash(bytes), size: bytes.length }), open: async function* () { yield bytes; },
+  };
+  const worker = { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} };
+  let service = new DocumentService({}, { workspace, officeWorker: worker });
+  t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
+  const args = { source, format: 'epub', workspace }, root = await service.readResource(args);
+  const resourceUri = root.references.find(reference => reference.kind === 'image' && reference.status === 'available')?.uri;
+  assert.ok(resourceUri);
+  await service.close();
+  service = new DocumentService({}, { workspace, officeWorker: worker });
+  let conversions = 0;
+  const normalize = service.renderEbookAsset.bind(service);
+  service.renderEbookAsset = (...params) => { conversions++; return normalize(...params); };
+  const resource = { ...args, resourceUri };
+  const first = await service.renderResource({ ...resource, imageOutput: 'attachment' });
+  assert.equal(first.mimeType, 'image/jpeg');
+  assert.deepEqual([first.width, first.height], [5, 3]);
+  assert.deepEqual(first.image, jpeg);
+  assert.equal(conversions, 0);
+  const output = await service.exportResource({ ...resource, exportFormat: 'png' });
+  const file = output.files.find(file => file.name === 'image.png');
+  assert.deepEqual(file.data.subarray(0, 8), Buffer.from('89504e470d0a1a0a', 'hex'));
+  assert.deepEqual([file.width, file.height], [5, 3]);
+  assert.equal(conversions, 1);
+  const second = await service.renderResource({ ...resource, imageOutput: 'attachment' });
+  assert.equal(second.mimeType, 'image/jpeg');
+  assert.deepEqual(second.image, jpeg);
+  assert.equal(conversions, 1);
+  const pngOnly = await service.renderResource({ ...resource, imageOutput: 'attachment', imageLimits: { mediaTypes: ['image/png'] } });
+  assert.equal(pngOnly.mimeType, 'image/png');
+  assert.deepEqual(pngOnly.image, file.data);
+  assert.equal(conversions, 1);
+  const registry = service.resources.registry, binding = await registry.loadImage(root.source.mount, route);
+  const snapshot = join(await registry.directory(binding.mount), 'source.bin'), corrupt = await readFile(snapshot);
+  corrupt[binding.resources[route].ebookSource.range.offset] ^= 1;
+  await writeFile(snapshot, corrupt);
+  await assert.rejects(service.renderResource({ ...resource, imageOutput: 'attachment' }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
+});
+
 test('public image reads reuse normalized bytes and recheck source/original evidence without any whole-state load or save', async t => {
   const workspace = await mkdtemp(join(tmpdir(), 'ebook-public-image-cache-')); const image = await png(); let bytes = book(image, 'Reading body', await png('red'));
   const source = { path: 'book.epub', identity: 'public-image-cache', scope: 'test', world: 'test', stat: async () => ({ kind: 'file', version: hash(bytes), size: bytes.length }), open: async function* () { yield bytes; } };
@@ -135,7 +180,7 @@ test('inline SVG and data-URI images preserve exact original evidence with nativ
   const directory = await registry.directory(svgState.mount);
   assert.deepEqual((await readdir(directory)).filter(name => name.endsWith('.bin')).sort(), [inlineInput.artifact, svgInput.artifact, 'source.bin'].sort());
   const uri = root.root + svgRoute;
-  const preview = await service.renderResource({ ...args, resourceUri: uri });
+  const preview = await service.renderResource({ ...args, resourceUri: uri, imageOutput: 'attachment' });
   assert.deepEqual(await sharp(preview.image).removeAlpha().raw().toBuffer(), await sharp(image).raw().toBuffer());
   assert.deepEqual((await service.renderResource({ ...args, resourceUri: uri })).image, preview.image);
   const html = await service.exportResource({ ...args, exportFormat: 'html' });

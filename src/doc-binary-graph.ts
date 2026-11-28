@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { DocArtifactBudgetError, type DocBinaryArtifacts } from './doc-binary-artifacts.js';
+import { DocArtifactBudgetError } from './doc-binary-artifacts.js';
 import type { OriginalDocInventory } from './doc-binary-inventory.js';
 import { DocBinaryTextError, type DocTextPieces } from './doc-binary-pieces.js';
 import { DOC_ARTIFACT_LIMIT, type DocBinaryConfig, type OriginalDocSource } from './doc-binary-source.js';
@@ -140,13 +140,13 @@ function addResultEquation(body: BinaryBody, parent: WordObject, unit: TextUnit,
 }
 
 async function addResultPicture(body: BinaryBody, parent: WordObject, unit: TextUnit, field: DocFieldEntry,
-  output: DocBinaryArtifacts, config: DocBinaryConfig) {
+  config: DocBinaryConfig) {
   const marker = body.object('picture', undefined, [unit.range], unit.cp, unit.cp + 1, parent);
   marker.attributes.originalField = field;
   try {
-    await publishDocFieldPicture(body.graph, marker, field, output, config);
+    await publishDocFieldPicture(body.graph, marker, field, config);
     body.issue('DRAWING_LAYOUT_NOT_RECONSTRUCTED',
-      'Original cached pixels are retained; PICF crop, effects and page placement are not reconstructed.', marker, {}, false);
+      'The saved preview retains cached pixels and the OfficeArt source crop. Drawing effects and page placement remain in the source evidence.', marker, {}, false);
   } catch (error) {
     const exhausted = memoryFailure(error);
     if (exhausted) throw exhausted;
@@ -162,7 +162,7 @@ async function addResultPicture(body: BinaryBody, parent: WordObject, unit: Text
 }
 
 async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readonly DocFieldEntry[],
-  output: DocBinaryArtifacts, config: DocBinaryConfig): Promise<void> {
+  config: DocBinaryConfig): Promise<void> {
   let paragraph = body.object('paragraph', undefined, [], 0, 0);
   let buffered: string[] = [], ranges: StreamRange[] = [], groupStart = 0, groupEnd = 0, groupExcluded = false, groupPartial = false;
   const fields: boolean[] = [], { mappedResults, mappedEq } = admittedFields(entries, body.source.sha256);
@@ -240,7 +240,7 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
         const marker = body.object('object', undefined, [range], cp, cp + 1, paragraph, { excluded: true });
         marker.attributes.originalField = field;
       } else if (field?.sourceKind === 'cached-picture') {
-        await addResultPicture(body, paragraph, unit, field, output, config);
+        await addResultPicture(body, paragraph, unit, field, config);
       } else if (field && equation?.text && equation.status !== 'unavailable') {
         addResultEquation(body, paragraph, unit, field, equation, equation.text);
       } else {
@@ -273,7 +273,7 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
 }
 
 export async function scanBinaryDoc(source: OriginalDocSource, parsed: DocTextPieces | DocBinaryTextError | DocumentError,
-  legacy: OriginalDocInventory, output: DocBinaryArtifacts, config: DocBinaryConfig, failure?: Record<string, unknown>): Promise<WordGraph> {
+  legacy: OriginalDocInventory, config: DocBinaryConfig, failure?: Record<string, unknown>): Promise<WordGraph> {
   if (source.document.length < 12) throw new DocumentError('DOCUMENT_CORRUPT', 'Original DOC FIB is truncated.');
   if (source.encrypted) throw new DocumentError('DOCUMENT_ENCRYPTED', 'Encrypted binary Word text is unavailable.');
   if (parsed instanceof DocumentError) throw parsed;
@@ -300,7 +300,7 @@ export async function scanBinaryDoc(source: OriginalDocSource, parsed: DocTextPi
     Object.assign(body.graph.inventory as object, { textPieces: pieces });
     if (parsed.mainChars < parsed.totalChars) body.issue('DOC_BINARY_OTHER_STORIES',
       'Text outside the main-story CP range remains in the original streams.', undefined, { mainChars: parsed.mainChars, totalChars: parsed.totalChars });
-    await readBody(body, parsed, legacy.fieldEvidence.entries, output, config);
+    await readBody(body, parsed, legacy.fieldEvidence.entries, config);
   }
   return body.finish();
 }
