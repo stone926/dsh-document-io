@@ -16,7 +16,7 @@ import { workbookDetailRoute, workbookRoute } from './workbook-resources.js';
 import { isPdfDocumentLeaf, pdfPageTextLeaf } from './pdf-routes.js';
 
 export const READING_VERSION = 'reading-v5.5.0-native';
-export const WORD_READING_VERSION = 'word-source-graph-v28-indexed-windows';
+export const WORD_READING_VERSION = 'word-source-graph-v29-heading-decoration';
 export const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v1' : isWord(format) ? WORD_READING_VERSION : format === 'xls' ? 'workbook-biff-v1' : isPresentation(format) ? 'presentation-node-v1' : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
 
 const locationKind = (format: string) => format === 'pdf' ? 'pdf-page' : isEbook(format) ? 'ebook-section' : isWorkbook(format) ? 'worksheet' : isPresentation(format) ? 'slide' : 'structural';

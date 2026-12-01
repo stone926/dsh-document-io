@@ -1,4 +1,4 @@
-import type { Rectangle, Selection, WorksheetIR } from './grid-types.js';
+import type { Rectangle, Selection, WorkbookComment, WorksheetIR } from './grid-types.js';
 import { columnName, parseAddress, parseRange } from './grid.js';
 import { xlsxCorrupt, xlsxTooLarge } from './xlsx-budget.js';
 import type { WorkbookBudget } from './xlsx-budget.js';
@@ -24,6 +24,7 @@ export interface WorksheetInput {
   dateSystem: '1900' | '1904';
   origin: 'source-file' | 'normalized-file';
   relationships: ReadonlyMap<string, XlsxRelationship>;
+  comments?: Map<string, WorkbookComment[]>;
   budget: WorkbookBudget;
   signal?: AbortSignal;
 }
@@ -153,7 +154,7 @@ interface OpenCell extends Coordinate {
 }
 
 export async function parseWorksheet(input: WorksheetInput): Promise<Partial<WorksheetIR>> {
-  const { budget, name, sharedStrings, numberFormats, dateSystem, origin } = input;
+  const { budget, name, sharedStrings, numberFormats, dateSystem, origin, comments } = input;
   const selection = input.selection?.range;
   const selected = selection ? sheetRange(selection) : undefined;
   const cells: LocatedCell[] = [], merged: Span<MergeRecord>[] = [], links: Span<Hyperlink>[] = [];
@@ -207,7 +208,12 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
     if (!pending.selected) return;
     const { row, col, address, record } = pending;
     const cell = readCell(address, hiddenRow, record);
-    if (record.formula || record.cache || attr(record.tag, 't') === 'inlineStr') {
+    const annotations = comments?.get(address);
+    if (annotations) {
+      cell.comments = annotations;
+      comments!.delete(address);
+    }
+    if (annotations || record.formula || record.cache || attr(record.tag, 't') === 'inlineStr') {
       content = includePoint(content, row, col);
       retainedUnits += 72 + (cell.formula?.length ?? 0) + (cell.numberFormat?.length ?? 0);
       for (const value of [cell.value, cell.cached?.value, cell.rawNumericText]) {
@@ -347,6 +353,17 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
     },
   }, input.signal);
 
+  if (comments?.size) {
+    const hidden = new Set(hiddenRows);
+    for (const [address, annotations] of comments) {
+      const { row, col } = sheetAddress(address);
+      if (selected && !contains(selected, row, col)) continue;
+      budget.add('selectedCells');
+      content = includePoint(content, row, col);
+      cells.push({ row, col, cell: { sheet: name, address, kind: 'missing',
+        hiddenRow: hidden.has(row), hiddenColumn: false, comments: annotations } });
+    }
+  }
   for (const { area } of merged) content = includePoint(content, area.firstRow, area.firstCol);
   const trimmedCount = cells.length;
   const retained = selected ? cells : cells.filter(({ row, col }) => content && row <= content.lastRow && col <= content.lastCol);
@@ -377,7 +394,7 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
       budget.add('artifactBytes', record.expansion.length - 'not-performed'.length);
     }
   }
-  const metadata: WorksheetEvidence = { coverage: 'stored-cell-records', selectedRange: selection,
+  const metadata: WorksheetEvidence = { coverage: 'stored-cell-records-and-comment-anchors', selectedRange: selection,
     contentRange: content ? rangeName(content) : undefined, autoFilter };
   if (trimmed && stored) {
     metadata.storedRange = rangeName(stored);

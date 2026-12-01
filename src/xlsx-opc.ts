@@ -31,6 +31,19 @@ export function relationshipKind(relation: XlsxRelationship): string | undefined
   return DOCUMENT_RELS.includes(relation.type.slice(0, delimiter)) ? relation.type.slice(delimiter + 1) : undefined;
 }
 
+export function relatedPart(archive: XlsxZip, relations: ReadonlyMap<string, XlsxRelationship>, type: string): string | undefined {
+  const qualified = type.includes(':');
+  let part: string | undefined;
+  for (const relation of relations.values()) {
+    if ((qualified ? relation.type : relationshipKind(relation)) !== type) continue;
+    if (part || !relation.part || !archive.has(relation.part)) {
+      xlsxCorrupt('Workbook has a missing, external or duplicate metadata relationship.');
+    }
+    part = relation.part;
+  }
+  return part;
+}
+
 export function readOfficeXml(archive: XlsxZip, name: string, budget: WorkbookBudget, handlers: XlsxXmlHandlers, signal?: AbortSignal) {
   return parseXlsxXml(archive.read(name, budget.remaining('xmlBytes')), budget, handlers, signal);
 }

@@ -6,8 +6,9 @@ import type { DocumentConfig } from './service-types.js';
 import type { WorkerResult } from './worker-types.js';
 import { boundedWorkbookLimit, WorkbookBudget, xlsxCorrupt, xlsxTooLarge } from './xlsx-budget.js';
 import { relationshipPart } from './opc-paths.js';
-import { CONTENT_TYPES, identifyOfficePackage, readOfficeXml, readRelationships, relationshipId, relationshipKind } from './xlsx-opc.js';
-import type { OfficeZipFormat, XlsxRelationship } from './xlsx-opc.js';
+import { CONTENT_TYPES, identifyOfficePackage, readOfficeXml, readRelationships, relatedPart, relationshipId, relationshipKind } from './xlsx-opc.js';
+import type { OfficeZipFormat } from './xlsx-opc.js';
+import { COMMENT_PERSON_REL, readCommentAuthors, readWorksheetComments } from './xlsx-comments.js';
 import { parseWorksheet } from './xlsx-sheet.js';
 import { readNumberFormats } from './xlsx-styles.js';
 import { attr, attributeRecord, decodeSpreadsheetText, isSpreadsheetNamespace, SpreadsheetRichText } from './xlsx-xml.js';
@@ -102,16 +103,6 @@ async function openWorkbook(bytes: Buffer, config: DocumentConfig, budget: Workb
   return { archive, mainPart, declaresXml: identified.declaresXml, relations, sheets, definedNames, calculationSettings, dateSystem };
 }
 
-function relatedPart(archive: XlsxZip, relations: ReadonlyMap<string, XlsxRelationship>, type: 'sharedStrings' | 'styles'): string | undefined {
-  let part: string | undefined;
-  for (const relation of relations.values()) {
-    if (relationshipKind(relation) !== type) continue;
-    if (part || !relation.part || !archive.has(relation.part)) xlsxCorrupt('Workbook has a missing, external or duplicate metadata relationship.');
-    part = relation.part;
-  }
-  return part;
-}
-
 async function readSharedStrings(archive: XlsxZip, part: string | undefined, budget: WorkbookBudget, signal?: AbortSignal): Promise<string[]> {
   if (!part) return [];
   const strings: string[] = [];
@@ -148,7 +139,7 @@ async function readSharedStrings(archive: XlsxZip, part: string | undefined, bud
 async function validateWorkbookArchive(book: Awaited<ReturnType<typeof openWorkbook>>, budget: WorkbookBudget, signal?: AbortSignal) {
   const { archive, mainPart, declaresXml, relations, sheets } = book;
   const sheetXml = new Set(sheets.map(sheet => archive.physicalName(sheet.part)));
-  for (const kind of ['sharedStrings', 'styles'] as const) {
+  for (const kind of ['sharedStrings', 'styles', COMMENT_PERSON_REL]) {
     const part = relatedPart(archive, relations, kind);
     if (part) sheetXml.add(archive.physicalName(part));
   }
@@ -205,6 +196,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
   }
   const sharedStrings = await readSharedStrings(archive, relatedPart(archive, relations, 'sharedStrings'), budget, signal);
   const numberFormats = await readNumberFormats(archive, relatedPart(archive, relations, 'styles'), budget, signal);
+  const persons = await readCommentAuthors(archive, relatedPart(archive, relations, COMMENT_PERSON_REL), budget, signal);
   const records: SheetRecord[] = [];
   for (const { part, ...sheet } of sheets) {
     budget.check();
@@ -215,8 +207,9 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
       continue;
     }
     const relationships = await readRelationships(archive, part, budget, signal);
+    const comments = await readWorksheetComments(archive, relationships, persons, chosen.range, budget, signal);
     const parsed = await parseWorksheet({ xml: archive.read(part, budget.remaining('xmlBytes')),
-      name: sheet.name, selection: chosen, sharedStrings, numberFormats, dateSystem, origin: valueOrigin, relationships, budget, signal });
+      name: sheet.name, selection: chosen, sharedStrings, numberFormats, dateSystem, origin: valueOrigin, relationships, comments, budget, signal });
     records.push({ ...sheet, expanded, coverage: 'stored-cell-records', ...parsed });
   }
   const source = valueOrigin === 'source-file';
@@ -226,15 +219,16 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
       : 'stored expressions and cached results of normalized artifact; no explicit recalculation request; import/export may change caches',
     valueOrigin, sheets: records,
     coverage: {
-      cells: 'selected-stored-records', missingCells: 'implicit-blank-not-materialized',
+      cells: 'selected-stored-records-and-comment-anchors', missingCells: 'implicit-blank-unless-annotated',
       formulaExpansion: 'shared-formula-expressions-expanded-for-selected-cells; arrays-and-data-tables-not-expanded',
       cacheFreshness: 'unverified', displayFormatting: 'raw-values-plus-format; not-Excel-display-text',
-      hyperlinks: 'saved-targets-and-locations; not-followed', phoneticGuides: 'not-interpreted; excluded-from-primary-values',
+      hyperlinks: 'saved-targets-and-locations; not-followed', comments: 'cell-notes-and-threaded-messages',
+      phoneticGuides: 'not-interpreted; excluded-from-primary-values',
       charts: 'not-interpreted', images: 'not-interpreted', pivots: 'not-interpreted',
     },
   };
   const warnings = [source ? 'Formula caches are saved results with unverified freshness; no recalculation was performed.'
     : 'Normalized artifact caches have unverified freshness; no explicit recalculation was requested, but import/export may change caches.',
-  'Charts, images, pivots and exact display formatting are not interpreted; missing cells are implicit blanks.'];
+  'Charts, images, pivots and exact display formatting are not interpreted; coordinates without stored values are blank.'];
   return { book, warnings };
 }

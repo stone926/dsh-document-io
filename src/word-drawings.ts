@@ -1,7 +1,7 @@
 import { isWord } from './word-package.js';
 import { DRAWING_NAMESPACES, MARKUP_COMPATIBILITY, VML_NAMESPACE } from './word-graph-builder.js';
 import type { Attributes, BuildIssue, BuildObject, BuildRepresentation, DrawingReader, StoryState, WalkContext, WordGraphBuilder } from './word-graph-builder.js';
-import { attr, clarkName, plainAttr } from './word-xml.js';
+import { attr, clarkName, plainAttr, someNode } from './word-xml.js';
 import type { XmlNode } from './word-xml.js';
 import { wordPictureCrop, wordPictureCropContext } from './word-picture-crop.js';
 import type { WordPictureTransform } from './word-types.js';
@@ -16,9 +16,65 @@ const CHART_NAMESPACES: ReadonlySet<string> = new Set([
 const DIAGRAM_NAMESPACES: ReadonlySet<string> = new Set([
   'http://schemas.openxmlformats.org/drawingml/2006/diagram', 'http://purl.oclc.org/ooxml/drawingml/diagram',
 ]);
+const WORD_DRAWING_NAMESPACES: ReadonlySet<string> = new Set([
+  'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing', 'http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing',
+]);
+const DECORATIVE_NAMESPACE = 'http://schemas.microsoft.com/office/drawing/2017/decorative';
 const VML_SHAPES = new Set(['shape', 'line', 'arc', 'curve', 'polyline', 'oval', 'rect', 'roundrect']);
 const DRAWING_SHAPES = new Set(['wsp', 'sp', 'cxnSp']);
 const ABSOLUTE_POSITION = /(?:^|;)\s*position\s*:\s*absolute\s*(?:;|$)/i;
+const EMU_PER_POINT = 12700;
+
+function isHorizontalRule(widthPoints: number, heightPoints: number): boolean {
+  return Number.isFinite(widthPoints) && widthPoints >= 72 && heightPoints > 0 && heightPoints <= 1;
+}
+
+function isVmlRule(drawing: XmlNode): boolean {
+  const rectangle = drawing.children.find(node => node.ns === VML_NAMESPACE && node.local === 'rect');
+  if (!rectangle) return false;
+  const style = plainAttr(rectangle, 'style') ?? '';
+  const properties = new Map(Array.from(style.matchAll(/(?:^|;)\s*([\w-]+)\s*:\s*([^;]*)/g),
+    ([, key, value]) => [key!.toLowerCase(), value!.trim().toLowerCase()]));
+  const points = (key: string) => Number(/^(\d+(?:\.\d+)?|\.\d+)pt$/u.exec(properties.get(key) ?? '')?.[1]);
+  const zIndex = Number(properties.get('z-index'));
+  return properties.get('position') === 'absolute' && Number.isSafeInteger(zIndex) && zIndex < 0
+    && Number(properties.get('rotation') ?? 0) === 0
+    && Number(properties.get('mso-width-percent') ?? 0) === 0 && Number(properties.get('mso-height-percent') ?? 0) === 0
+    && isHorizontalRule(points('width'), points('height'));
+}
+
+function carriesDrawingContent(node: XmlNode): boolean {
+  return Boolean(attr(node, 'title')?.trim() || attr(node, 'descr')?.trim() || attr(node, 'alt')?.trim()
+    || attr(node, 'href')?.trim() || node.local === 'textpath' || node.local === 'hlinkClick' || node.local === 'hlinkHover'
+    || node.local === 't' && node.text.trim());
+}
+
+function drawingDecoration(drawing: XmlNode, elements: readonly XmlNode[]): 'source-flag' | 'behind-text-rule' | undefined {
+  if (elements.some(carriesDrawingContent)) return;
+  const fallback = drawing.parent;
+  if (fallback?.ns === MARKUP_COMPATIBILITY && fallback.local === 'Fallback') {
+    if (fallback.children.length !== 1 || fallback.parent?.children.some(branch =>
+      branch !== fallback && someNode(branch, carriesDrawingContent))) return;
+  }
+
+  const flag = elements.find(node => node.ns === DECORATIVE_NAMESPACE && node.local === 'decorative'
+    && ['docPr', 'cNvPr'].includes(node.parent?.parent?.parent?.local ?? ''));
+  if (flag) return /^(?:1|true)$/u.test(plainAttr(flag, 'val') ?? '') ? 'source-flag' : undefined;
+  if (isVmlRule(drawing)) return 'behind-text-rule';
+
+  const anchor = elements.find(node => WORD_DRAWING_NAMESPACES.has(node.ns) && node.local === 'anchor');
+  if (!anchor || !/^(?:1|true)$/u.test(plainAttr(anchor, 'behindDoc') ?? '')) return;
+  const anchorChild = (local: string) => anchor.children.find(node => node.ns === anchor.ns && node.local === local);
+  const extent = anchorChild('extent');
+  if (!extent || !anchorChild('wrapNone')) return;
+  const width = Number(plainAttr(extent, 'cx')), height = Number(plainAttr(extent, 'cy'));
+  const geometry = elements.find(node => SHAPE_NAMESPACES.has(node.ns) && node.local === 'prstGeom');
+  const transform = elements.find(node => SHAPE_NAMESPACES.has(node.ns) && node.local === 'xfrm');
+  if (geometry && plainAttr(geometry, 'prst') === 'rect' && (!transform || Number(plainAttr(transform, 'rot') ?? 0) === 0)
+    && Number.isSafeInteger(width) && Number.isSafeInteger(height) && isHorizontalRule(width / EMU_PER_POINT, height / EMU_PER_POINT)) {
+    return 'behind-text-rule';
+  }
+}
 
 export interface ImageJob extends WordPictureTransform {
   object: BuildObject; part: string;
@@ -90,7 +146,11 @@ export class WordDrawings implements DrawingReader {
     if (!residuals.length) return false;
     const object = builder.opaque(element, story, builder.fieldParent(story, parent), ctx, 'DRAWING_CONTENT_UNSUPPORTED',
       'Independent drawing shapes, connectors, chart/diagram content or unresolved compatibility content have no reading representation; supported pictures and textbox text are retained separately.');
-    Object.assign(object.attributes, { drawingResiduals: residuals, drawingLocator: builder.locator(element) });
+    const decoration = carried.length === 0 && residuals.length === 1 && residuals[0]!.kind === 'vector-shape'
+      && !elements.some(node => node.local === 'OLEObject') ? drawingDecoration(element, elements) : undefined;
+    Object.assign(object.attributes, {
+      drawingResiduals: residuals, drawingLocator: builder.locator(element), ...(decoration && { drawingDecoration: decoration }),
+    });
     return true;
   }
 

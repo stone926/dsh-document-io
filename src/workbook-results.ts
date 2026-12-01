@@ -1,5 +1,23 @@
-import type { WorkbookIR, WorkbookCell } from './grid-types.js';
+import type { WorkbookIR, WorkbookCell, Rectangle } from './grid-types.js';
 import { DocumentError } from './errors.js';
+import { columnName, parseAddress, parseRange } from './grid.js';
+
+function commentExtent(range: string | undefined, cells: WorkbookCell[]) {
+  if (!range) return range;
+  let extent: Rectangle | undefined;
+  for (const cell of cells) {
+    if (!cell.comments?.length) continue;
+    const { row, col } = parseAddress(cell.address);
+    extent ??= parseRange(range);
+    extent.firstRow = Math.min(extent.firstRow, row);
+    extent.lastRow = Math.max(extent.lastRow, row);
+    extent.firstCol = Math.min(extent.firstCol, col);
+    extent.lastCol = Math.max(extent.lastCol, col);
+  }
+  if (!extent) return range;
+  const first = `${columnName(extent.firstCol)}${extent.firstRow}`, last = `${columnName(extent.lastCol)}${extent.lastRow}`;
+  return first === last ? first : `${first}:${last}`;
+}
 
 export function mergeRecalculatedWorkbook(source: WorkbookIR, output: WorkbookIR, metadata: Record<string, unknown>): WorkbookIR {
   const invalid = (): never => { throw new DocumentError('DOCUMENT_INVALID_OUTPUT', 'Recalculated workbook cannot be mapped to the source worksheets and formulas.', { stage: 'recalculate', reason: 'workbook-mapping-changed' }); };
@@ -17,13 +35,18 @@ export function mergeRecalculatedWorkbook(source: WorkbookIR, output: WorkbookIR
       for (const cell of originals.values()) if (cell.kind === 'formula' && calculated.get(cell.address)?.kind !== 'formula') invalid();
       const cells: WorkbookCell[] = (next.cells ?? []).map(cell => {
         const original = originals.get(cell.address);
-        if (cell.kind !== 'formula') return structuredClone(cell);
-        const result = { ...structuredClone(cell.cached ?? { status: 'missing' }), origin: 'recalculated-file', freshness: 'at-calculation' };
-        if (original?.kind === 'formula') return { ...structuredClone(original), recalculated: result };
-        return { ...structuredClone(cell), recalculated: result };
+        const copy = structuredClone(original?.kind === 'formula' ? original : cell);
+        if (cell.kind === 'formula') {
+          copy.recalculated = { ...structuredClone(cell.cached ?? { status: 'missing' }), origin: 'recalculated-file', freshness: 'at-calculation' };
+        }
+        if (original?.comments?.length) copy.comments = structuredClone(original.comments);
+        else delete copy.comments;
+        return copy;
       });
-      for (const cell of originals.values()) if (!calculated.has(cell.address) && cell.kind === 'blank') cells.push(structuredClone(cell));
-      return { ...structuredClone(next), order: sheet.order, cells };
+      for (const cell of originals.values()) {
+        if (!calculated.has(cell.address) && (cell.kind === 'blank' || cell.comments?.length)) cells.push(structuredClone(cell));
+      }
+      return { ...structuredClone(next), order: sheet.order, cells, contentRange: commentExtent(next.contentRange, cells) };
     }),
     coverage: { ...source.coverage, formulaEvaluation: 'office-engine', cacheFreshness: 'source-cache-unverified', resultOrigin: 'recalculated-file' },
   };

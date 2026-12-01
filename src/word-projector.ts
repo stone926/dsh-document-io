@@ -310,6 +310,10 @@ function excluded(object: WordObject) { return object.attributes.excludedFromDef
 function paragraphSemantics(object: WordObject) {
   return wordParagraphSemantics(object.attributes);
 }
+function hasHeading(parts: readonly Segment[], object: WordObject): boolean {
+  return parts.some(part => part.structural === 'heading' && part.ids.at(-1) === object.sourceId);
+}
+
 export function wordParagraphSemantics(attr: Record<string, unknown>) {
   const style = record(attr.style) ? attr.style : attr;
   const outlineValue = attr.outlineLvl ?? style.outlineLvl;
@@ -566,11 +570,24 @@ function segments(object: WordObject, ctx: Context, stack = new Set<string>()): 
       result.splice(0, result.length, ...body, ...anchored.map(({anchoredTo, ...part}) => part));
     }
   }
-  if (object.kind === 'paragraph' && (result.some(part => part.text.trim()) || paragraphSemantics(object).numbering?.status === 'unresolved'
-    || typeof attr.resolvedMarker === 'string' && attr.resolvedMarker.length > 0)) {
+  if (object.kind === 'paragraph') {
     const { heading, numbering, level } = paragraphSemantics(object);
+    const originalLength = result.length;
+    if (heading) {
+      let retained = 0;
+      for (const part of result) {
+        const source = part.resourceLink?.kind === 'unresolved' ? ctx.objects.get(part.ids.at(-1)!) : undefined;
+        if (source?.storyId === object.storyId && source.attributes.drawingDecoration) continue;
+        result[retained++] = part;
+      }
+      result.length = retained;
+    }
+    const hasText = result.some(part => part.text.trim());
+    const hasNumbering = numbering?.status === 'unresolved' || typeof attr.resolvedMarker === 'string' && attr.resolvedMarker.length > 0;
     const prefix: Segment[] = [];
-    if (heading) prefix.push({ text: `${'#'.repeat(heading)} `, ids: [object.sourceId], generated: true, structural: 'heading' });
+    if (heading && (hasText || result.length === originalLength && hasNumbering)) {
+      prefix.push({ text: `${'#'.repeat(heading)} `, ids: [object.sourceId], generated: true, structural: 'heading' });
+    }
     if (numbering?.status === 'unresolved') {
       if (level) prefix.push({ text: '  '.repeat(level), ids: [object.sourceId], generated: true, structural: 'list' });
       if (ctx.portable) {
@@ -582,7 +599,7 @@ function segments(object: WordObject, ctx: Context, stack = new Set<string>()): 
       prefix.push({ text: ' ', ids: [object.sourceId], generated: true });
     }
     else if (typeof attr.resolvedMarker === 'string' && attr.resolvedMarker) prefix.push({ text: `${'  '.repeat(level)}${escapeWordText(attr.resolvedMarker)} `, ids: [object.sourceId], generated: true, structural: 'list' });
-    else if (numbering && numbering.status !== 'resolved') prefix.push({ text: `${'  '.repeat(level)}- `, ids: [object.sourceId], generated: true, structural: 'list' });
+    else if (hasText && numbering && numbering.status !== 'resolved') prefix.push({ text: `${'  '.repeat(level)}- `, ids: [object.sourceId], generated: true, structural: 'list' });
     result.unshift(...prefix);
   }
   if (ctx.options.review && attr.revision) {
@@ -1062,7 +1079,7 @@ function emitObject(object: WordObject, ctx: Context, flow: Flow, stack = new Se
     const parts = segments(object, ctx, stack);
     appendSegments(flow, parts, ctx);
     if (!flow.mapOnly && flow.lineCount >= startLine) {
-      const heading = parts.some(part => part.structural === 'heading' && part.ids.includes(object.sourceId));
+      const heading = hasHeading(parts, object);
       flow.blocks.push({
         blockId: object.sourceId, startLine, endLine: flow.lineCount, label: object.route,
         ...(heading ? { heading: true } : {}), mapping: 'source-order',
@@ -1813,7 +1830,7 @@ function portableHtml(object: WordObject, ctx: Context, stack = new Set<string>(
   if (object.sourceId === ctx.fieldScope) return scopedFieldParts(object,ctx,stack).map(parts => `<p>${generatedHtml(parts,ctx)}</p>`).join('');
   if (excluded(object) && !ctx.options.review) return generatedHtml(segments(object, ctx, stack), ctx);
   if (object.kind === 'paragraph') {
-    const parts=segments(object,ctx,stack), { heading } = paragraphSemantics(object), tag=heading?`h${heading}`:'p';
+    const parts=segments(object,ctx,stack), { heading } = paragraphSemantics(object), tag=heading && hasHeading(parts, object)?`h${heading}`:'p';
     let result='', inline:Segment[]=[];
     const flush=()=>{const content=generatedHtml(inline,ctx);if(content.trim())result+=`<${tag}>${content}</${tag}>`;inline=[];};
     for(const part of parts) {
@@ -1898,7 +1915,8 @@ function portableMarkdown(object: WordObject, ctx: Context, stack = new Set<stri
   if (object.sourceId === ctx.fieldScope) return scopedFieldParts(object,ctx,stack).map(parts => generatedMarkdown(parts,ctx)).join('\n\n');
   if (excluded(object) && !ctx.options.review) return generatedMarkdown(segments(object, ctx, stack), ctx);
   if (object.kind === 'paragraph') {
-    const parts=segments(object,ctx,stack), { heading, numbering, level } = paragraphSemantics(object);
+    const parts = segments(object, ctx, stack), { heading: sourceHeading, numbering, level } = paragraphSemantics(object);
+    const heading = hasHeading(parts, object) ? sourceHeading : undefined;
     const value = generatedMarkdown(parts, ctx, !heading && numbering ? object.sourceId : undefined);
     const marker = numbering?.status !== 'unresolved' && typeof object.attributes.resolvedMarker === 'string' ? object.attributes.resolvedMarker : '';
     if (!value.trim() && !marker) return '';

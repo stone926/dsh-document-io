@@ -363,24 +363,27 @@ function worksheetRecords(
     for (const col of [...columns].sort((a, b) => a - b)) {
       const key = `${row}:${col}`;
       const merge = anchors.get(key);
-      const cell = projected.records.get(key)?.cell as WorkbookCell | undefined;
+      let cell = projected.records.get(key)?.cell as WorkbookCell | undefined;
       if (!merge && sweep.covers(col)) {
         if (hasStoredValue(cell)) followers++;
-        continue;
+        if (!cell?.comments?.length) continue;
+        cell = { address: cell.address, kind: 'missing', comments: cell.comments };
       }
-      if (!merge && !hasStoredValue(cell)) continue;
+      if (!merge && !cell?.comments?.length && !hasStoredValue(cell)) continue;
       const addr = address(row, col);
       const ref = merge?.range ?? addr;
       let token = ref;
-      if (hasStoredValue(cell)) {
-        values++;
-        if (cell.kind === 'string') strings++;
+      if (cell?.comments?.length || hasStoredValue(cell)) {
+        if (hasStoredValue(cell)) {
+          values++;
+          if (cell.kind === 'string') strings++;
+        }
         if (cell.kind === 'formula') reading.hasFormulas = true;
         const path = `${prefix}sheets/s${index}/cells/${addr}.json`;
         const record = worksheetCellRecord(ref, cell, maxCell, path);
         cuts += Number(record.cut);
         token = record.text;
-        if (merge && merge.lastRow > row) {
+        if (merge && merge.lastRow > row && hasStoredValue(cell)) {
           const mergeValue = worksheetPortableValue(cell);
           if (Buffer.byteLength(mergeValue) <= 480) {
             reading.merges.push({ firstRow: row, lastRow: merge.lastRow, token: `${ref}=${quoteCell(mergeValue)}` });
@@ -463,14 +466,14 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
           rows: [run.firstRow, run.firstRow + run.rowCount - 1], coordinateSpace: 'worksheet-cell' }] });
     }
   }
-  if (cutCount) warnings.push('Long cells have explicitly marked previews; full original values are available in cell resources and JSON audit.');
+  if (cutCount) warnings.push('Long cells have explicitly marked previews. Full values and comments are available in the cell JSON resources.');
   if (followerCount) warnings.push(`Stored merged follower content remains in cell audit; ${followerCount} stored values are omitted from the reading.`);
   return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', sheets: projected,
     index: { serializerVersion: CELL_RECORDS_VERSION, totalLines: lines.length, blocks },
     serializerVersion: CELL_RECORDS_VERSION, warnings, coverage: { ...raw.coverage, projection: 'worksheet-cell-records',
       displayEscaping: true, ...(deferred.length ? { selectedCellBudget: 'leading-records-retained; remaining stored rows deferred' } : {}),
       ...(trimmed.length ? { normalizedExtent: 'trailing style-only blank records excluded from the content extent' } : {}),
-      missingCells: 'implicit-blank-not-materialized-in-audit', cacheFreshness: 'unverified',
+      missingCells: 'implicit-blank-unless-annotated', cacheFreshness: 'unverified',
       formulaEvaluation: raw.recalculation ? 'office-engine' : 'not-performed' } };
 }
 
@@ -584,7 +587,8 @@ export function exportDelimited(raw: WorkbookIR | TableIR, delimiter = ',', opti
     sourceRange: box ? rangeName(box, workbook) : null, dateSystem: raw.dateSystem, valueOrigin: raw.valueOrigin,
     formulaPolicy: 'recalculation' in raw && raw.recalculation ? 'source expressions; recalculated results retained in cells' : 'stored expressions; no evaluation or recalculation', cacheFreshness: 'unverified',
     ...('recalculation' in raw && raw.recalculation ? { recalculation: raw.recalculation } : {}),
-    missingCells: 'implicit blank; absent from cells', mergedFollowers: 'empty fields; anchors identified by merges',
+    missingCells: workbook ? 'implicit blank; annotated coordinates have kind missing' : 'implicit blank; absent from cells',
+    mergedFollowers: 'empty fields; anchors identified by merges',
     cells: sheet.auditCells, merges: sheet.merges.filter(merge => box && intersect(box, merge)).map(merge => workbook
       ? { ...merge.raw, anchorOutsideSelection: !contains(box!, merge.firstRow, merge.firstCol) } : merge.raw),
     hiddenRows: sheet.sheet?.hiddenRows ?? [], hiddenColumns: sheet.sheet?.hiddenColumns ?? [],

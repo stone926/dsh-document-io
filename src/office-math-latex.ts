@@ -24,9 +24,9 @@ export function latexSymbolCommand(scalar: string): string | undefined {
   return mathSymbols.get(scalar);
 }
 
-const letterlikeSymbols = new Map([
-  ...Array.from('ℂℍℕℙℚℝℤ', (scalar, index) => [scalar, `\\mathbb{${'CHNPQRZ'[index]}}`] as const),
-  ...Array.from('ℬℰℱℋℐℒℳℛ', (scalar, index) => [scalar, `\\mathcal{${'BEFHILMR'[index]}}`] as const),
+const letterlikeSymbols = new Map<string, { base: string; command: 'mathbb' | 'mathcal' }>([
+  ...Array.from('ℂℍℕℙℚℝℤ', (scalar, index) => [scalar, { base: 'CHNPQRZ'[index]!, command: 'mathbb' }] as const),
+  ...Array.from('ℬℰℱℋℐℒℳℛ', (scalar, index) => [scalar, { base: 'BEFHILMR'[index]!, command: 'mathcal' }] as const),
 ]);
 const mathEscapes = new Map(Object.entries({
   '\\': '\\backslash{}', '{': '\\{', '}': '\\}', '#': '\\#', '$': '\\$', '%': '\\%', '&': '\\&', '_': '\\_', '^': '\\hat{}', '~': '\\sim ',
@@ -67,7 +67,10 @@ const mathStyles: readonly (readonly [first: number, last: number, commands: rea
   [0x1d7f6, 0x1d7ff, ['mathtt']],
 ];
 
-function styledMathScalar(scalar: string, code: number): string | undefined {
+function styledMathScalar(scalar: string, code: number, enclosingAlphabet?: 'mathcal'): string | undefined {
+  const letterlike = letterlikeSymbols.get(scalar);
+  if (letterlike) return letterlike.command === enclosingAlphabet ? letterlike.base : `\\${letterlike.command}{${letterlike.base}}`;
+  if (scalar === 'ℎ') return 'h';
   if (code >= 0x27cb && code <= 0x27cd && code !== 0x27cc || code >= 0x27e6 && code <= 0x27ef) {
     return `\\mathbf{${scalar}}`;
   }
@@ -75,7 +78,8 @@ function styledMathScalar(scalar: string, code: number): string | undefined {
   const style = mathStyles.find(([first, last]) => code >= first && code <= last);
   if (!style) return undefined;
   const base = scalar.normalize('NFKD');
-  return style[2].reduceRight((value, command) => `\\${command}{${value}}`, base === scalar ? scalar : latexText(base));
+  const commands = enclosingAlphabet && style[2][0] === enclosingAlphabet ? style[2].slice(1) : style[2];
+  return commands.reduceRight((value, command) => `\\${command}{${value}}`, base === scalar ? scalar : latexText(base));
 }
 
 function isTextLetter(scalar: string): boolean {
@@ -83,13 +87,13 @@ function isTextLetter(scalar: string): boolean {
     && (!/\p{Script=Greek}/u.test(scalar) || /[ᵝᵟᵡᶿΩ]/u.test(scalar));
 }
 
-export function latexText(value: string): string {
+export function latexText(value: string, enclosingAlphabet?: 'mathcal'): string {
   const result: string[] = [];
   let prose = '';
   for (const scalar of value) {
     const code = scalar.codePointAt(0)!;
     const symbol = latexSymbolCommand(scalar);
-    const styled = letterlikeSymbols.get(scalar) ?? (scalar === 'ℎ' ? 'h' : styledMathScalar(scalar, code));
+    const styled = styledMathScalar(scalar, code, enclosingAlphabet);
     const isPua = isPuaCode(code);
     const projected = isPua ? `\\text{${symbolMarker(code)}}`
       : isUnsupportedLatexScalar(scalar) ? `\\text{[OMML unresolved ${symbolMarker(code).slice(1, -1)}]}`

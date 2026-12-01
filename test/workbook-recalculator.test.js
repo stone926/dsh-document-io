@@ -119,6 +119,19 @@ test('formula mapping preserves source expressions and saved caches, and exposes
   assert.throws(() => mergeRecalculatedWorkbook(source, output, {}), { code: 'DOCUMENT_INVALID_OUTPUT' });
 });
 
+test('recalculation preserves source cell comments and the extent of annotation-only coordinates', () => {
+  const source = book(), output = book('20');
+  const note = { kind: 'note', text: 'Source comment' };
+  source.sheets[0].cells[0].comments = [note];
+  source.sheets[0].cells.push({ address: 'D4', kind: 'missing', comments: [note] });
+  output.sheets[0].cells[0].comments = [{ kind: 'note', text: 'Engine comment' }];
+  output.sheets[0].contentRange = 'A1:B1';
+  const { sheets: [sheet] } = mergeRecalculatedWorkbook(source, output, {});
+  assert.deepEqual(sheet.cells[0].comments, [note]);
+  assert.deepEqual(sheet.cells.at(-1), { address: 'D4', kind: 'missing', comments: [note] });
+  assert.equal(sheet.contentRange, 'A1:D4');
+});
+
 test('formula legend and lazy details freeze recalculated root/cell/range with source intact', async t => {
   const h = await harness(t);
   const request = h.worker.request;

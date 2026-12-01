@@ -20,7 +20,7 @@ Node 的字母分类和 Unicode 规范化使用运行时的 Unicode 数据。Wor
 
 ## 转换器输出约定
 
-Word 和 PPTX 的 OMML 均通过 [office-math-latex.ts](../../src/office-math-latex.ts) 解释 Unicode 数学字母数字符号。普通衬线族的 MATHEMATICAL ITALIC 码位输出其 NFKD 基字符，不加字体命令：`𝑆` 为 `S`，希腊斜体为对应命令并带控制词终结分组，例如 `𝛼` 为 `\alpha{}`、`𝛼𝑥` 为 `\alpha{}x`。MATHEMATICAL BOLD ITALIC 输出 `\boldsymbol{x}`，U+210E（PLANCK CONSTANT，斜体 h）输出 `h`。其余字体族保留命令：粗体 `\mathbf`，双线 `\mathbb`，花体 `\mathcal`，哥特体 `\mathfrak`，等宽 `\mathtt`，无衬线（含其斜体）`\mathsf`，这些字体族的粗体形式外加 `\boldsymbol`。`m:sty`/`m:scr` 运行属性生成的 `\mathrm`、`\mathbf`、`\boldsymbol`、`\mathbb`、`\mathcal`、`\mathfrak`、`\mathsf`、`\mathtt` 与 `m:nor` 的 `\text` 按源属性输出。由此基底为 `𝑆`、下标为 `𝐴` 的 `m:sSub` 阅读文本为 `S_A`。
+Word 和 PPTX 的 OMML 均通过 [office-math-latex.ts](../../src/office-math-latex.ts) 解释 Unicode 数学字母数字符号。普通衬线族的 MATHEMATICAL ITALIC 码位输出其 NFKD 基字符，不加字体命令：`𝑆` 为 `S`，希腊斜体为对应命令并带控制词终结分组，例如 `𝛼` 为 `\alpha{}`、`𝛼𝑥` 为 `\alpha{}x`。MATHEMATICAL BOLD ITALIC 输出 `\boldsymbol{x}`，U+210E（PLANCK CONSTANT，斜体 h）输出 `h`。其余字体族保留命令：粗体 `\mathbf`，双线 `\mathbb`，花体 `\mathcal`，哥特体 `\mathfrak`，等宽 `\mathtt`，无衬线（含其斜体）`\mathsf`，这些字体族的粗体形式外加 `\boldsymbol`。`m:sty`/`m:scr` 运行属性生成的 `\mathrm`、`\mathbf`、`\boldsymbol`、`\mathbb`、`\mathcal`、`\mathfrak`、`\mathsf`、`\mathtt` 与 `m:nor` 的 `\text` 按源属性输出。带有 `m:scr=script` 的数学 run 统一应用 `\mathcal`，其中最外层字符命令同为 `\mathcal` 的花体字符使用基字母，例如 `ℱ` 输出为 `\mathcal{F}`。由此基底为 `𝑆`、下标为 `𝐴` 的 `m:sSub` 阅读文本为 `S_A`。
 
 OMML n-ary 运算符输出运算符命令及其下标/上标形式的上下限，例如 `\sum_{i=1}^n {x}`；`m:limLoc` 的对象取值记入 `provenance.layoutNotes`，输出文本不含 `\limits` 与 `\nolimits`，同一结构在行内与 `oMathPara` 中文本相同。
 
@@ -40,11 +40,11 @@ Word 的线性源文本为函数参数添加括号。`m:func/m:e` 的可见内�
 
 ## 输出证据与边界
 
-各静态转换器的 `provenance.readability` 包含版本、整理输入 SHA-256、实际规则次数和状态。MTEF 另含 `sourceFunctions`。OMML 转换器版本为 `omml-latex-v4`，MTEF 为 `mtef-static-latex-v4`，AxMath 为 `axmath-static-latex-v2`。
+各静态转换器的 `provenance.readability` 包含版本、整理输入 SHA-256、实际规则次数和状态。MTEF 另含 `sourceFunctions`。OMML 转换器版本为 `omml-latex-v5`，MTEF 为 `mtef-static-latex-v4`，AxMath 为 `axmath-static-latex-v2`。
 
 Word 源图构建在访问已解析的 OMML 节点时调用 [office-math-omml.ts](../../src/office-math-omml.ts)。[word-omml.ts](../../src/word-omml.ts) 将转换结果、诊断与 [word-omml-text.ts](../../src/word-omml-text.ts) 生成的 `omml-recursive-text-v2` 线性源文本绑定到同一公式对象。通过验证的 Word 2010 run 文字填充保留在源 XML 和 `provenance.wordRunAppearance`，其中记录 XML 片段和公式内路径。线性表示显示数学结构与未解释内容。`mathProfile` 保存转换版本、诊断与排版说明。诊断记录相对于公式根的节点路径及源 XML 片段。LaTeX 转换失败时读取线性源文本。超过单公式源片段的 1,000,000 UTF-8 字节预算时，阅读表示标为 `blocked`。
 
-PPTX 公式由 `pptx-compat.ts` 取转换结果的文本，以 `$…$` 写入当前幻灯片的段落，并以诊断是否为空区分完整与部分转换。PPTX parse 指纹由 `SERIALIZER_VERSION` 标识这些转换规则。源 XML、二进制摘要、未解释字节区间与可见局部解释标记由对应转换器保存。
+PPTX 公式由 `pptx-compat.ts` 取转换结果的文本，以 `$…$` 写入当前幻灯片的段落，并以诊断是否为空区分完整与部分转换。PPTX parse 指纹纳入 OMML 转换器和共享 LaTeX 模块的内容摘要。源 XML、二进制摘要、未解释字节区间与可见局部解释标记由对应转换器保存。
 
 整理只改变已界定的 LaTeX 表达冗余。代数等价化、变量乘积转为函数、间距删除、箭头方向/位置改写和缺失内容补全均没有整理规则；斜体字母数字符号、n-ary 上下限位置与 EF08 字距的处理位于上述转换器生成阶段，整理器不对完成的字符串做对应改写。结果继续受源转换器的有限语法、Unicode TeX 字体与数学包要求以及未知内容的局部解释范围约束。
 

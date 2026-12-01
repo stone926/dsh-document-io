@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MC, W_STRICT, W, R, R_STRICT, build, buildGraph, docx, issueCodes, objectsOf, sourceXmlOf, textOf } from './word-docx-fixture.js';
+import { exportWordPortable, projectWord } from '../dist/word-projector.js';
 
 
 test('相同的段落和 run 格式共享不可变样式，编号计数属于各自出现位置', async () => {
@@ -101,4 +102,42 @@ test('a grouped plot keeps one residual responsibility and every textbox', async
   assert.equal(object.attributes.disposition, 'unresolved');
   assert.equal(graph.coverage.dispositions.unresolved, 1);
   assert.deepEqual(graph.issues.filter(issue => issue.sourceId === object.sourceId).map(issue => issue.code), ['DRAWING_CONTENT_UNSUPPORTED']);
+});
+
+test('unlabelled title decoration stays in Word evidence outside the heading', async () => {
+  const wp = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+  const wps = 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape';
+  const decorative = '<a:extLst><a:ext><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="true"/></a:ext></a:extLst>';
+  const rule = (attrs = '', height = '9525', flag = '') => `<x:drawing xmlns:wp="${wp}" xmlns:wps="${wps}">
+    <wp:anchor behindDoc="1"><wp:extent cx="5650865" cy="${height}"/><wp:wrapNone/><wp:docPr ${attrs}>${flag}</wp:docPr>
+    <a:graphic><a:graphicData uri="${wps}"><wps:wsp><wps:spPr><a:prstGeom prst="rect"/></wps:spPr></wps:wsp></a:graphicData></a:graphic>
+    </wp:anchor></x:drawing>`;
+  const heading = (drawing, title = '') => `<x:p><x:pPr><x:outlineLvl x:val="0"/></x:pPr><x:r>${drawing}<x:t>${title}</x:t></x:r></x:p>`;
+  const vmlRule = `<mc:AlternateContent><mc:Choice xmlns:wps="${wps}" Requires="wps">${rule()}</mc:Choice>
+    <mc:Fallback><x:pict><v:rect style="position:absolute;width:444.95pt;height:.75pt;z-index:-15924736"/></x:pict></mc:Fallback></mc:AlternateContent>`;
+  const bytes = docx(heading(rule(), 'Readable title') + heading(rule()) + heading(rule('descr="Meaningful shape"'), 'Diagram')
+    + '<x:p><x:r>' + rule() + '<x:t>Body</x:t></x:r></x:p>' + heading(rule('', '127000', decorative), 'Explicit decoration')
+    + heading(vmlRule, 'VML fallback')
+    + heading(vmlRule.replace('<v:rect ', '<v:rect href="#legend" '), 'Linked rule')
+    + heading(vmlRule.replace('<wp:docPr ', '<wp:docPr descr="Scale" '), 'Scale'));
+  const graph = await buildGraph(bytes), drawings = objectsOf(graph, 'opaque');
+  assert.deepEqual(drawings.map(drawing => drawing.attributes.drawingDecoration),
+    ['behind-text-rule', 'behind-text-rule', undefined, 'behind-text-rule', 'source-flag', 'behind-text-rule', undefined, undefined]);
+  assert.match(drawings[5].attributes.drawingResiduals[0].tag, /vml\}rect$/u);
+
+  const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
+  const result = projectWord(graph, options);
+  const marker = index => `[drawing not rendered ${drawings[index].route}/recovery.txt]`;
+  assert.deepEqual(result.lines, [
+    '# Readable title', `# ${marker(2)}Diagram`, `${marker(3)}Body`, '# Explicit decoration', '# VML fallback',
+    `# ${marker(6)}Linked rule`, `# ${marker(7)}Scale`,
+  ]);
+  assert.deepEqual(result.blocks.filter(block => block.heading).map(block => block.startLine), [1, 2, 4, 5, 6, 7]);
+  assert.ok(result.references.some(ref => ref.uri === options.uri(`${drawings[0].route}/recovery.txt`) && !ref.inline));
+  assert.ok(result.sourceMap.sources.some(source => source.sourceId === drawings[0].sourceId));
+  assert.match((await sourceXmlOf(bytes, [drawings[0]])).get(drawings[0]), /prst="rect"/u);
+
+  const portable = exportWordPortable(graph, 'reading.txt', options);
+  assert.match(portable.html, /<h1>Readable title<\/h1>/u);
+  assert.match(portable.markdown, /^# Readable title\n/u);
 });

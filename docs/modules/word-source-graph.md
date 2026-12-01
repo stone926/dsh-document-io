@@ -64,7 +64,7 @@ MTEF provenance 分别记录 `mathematicalContent`、`sourceFullyParsed` 和 `fa
 
 相邻独立公式的定界符之间插入一个生成空格，避免 inline 公式的结束 `$` 与下一公式的起始 `$` 拼成 display 标记；各自 inline/display 类型和公式内容保留。该空格不归属任何来源字符，source-map 将其所在行标为含生成内容。源标点、空白和普通文字中的美元符号保持原有文本身份。
 
-Word 阅读配方标识为 `word-source-graph-v27-row-store`。配方版本参与资源绑定和缓存身份检查，旧配方的原路径读取会重新建立源图及投影。
+Word 阅读配方标识为 `word-source-graph-v29-heading-decoration`。配方版本参与资源绑定和缓存身份检查，旧配方的原路径读取会重新建立源图及投影。
 
 自动编号的生成标记属于独立来源责任，段落文字仍分别计数。已解析的非空标记在空正文、空白答题行及带下划线空格前仍保留；已解析的空标记不生成替代符号。HTML/Markdown 仅移除由当前段落列表结构重新生成的前缀，保留表格单元格、标题及嵌套文本框的来源编号。字母编号采用重复同一字母的序列（26=Z、27=AA、28=BB）。确定型序号在格式范围内解析：`decimalZero`、upper/lowerLetter、upper/lowerRoman、`decimalFullWidth`（U+FF10-U+FF19）、`decimalEnclosedCircle`（1-20 用 U+2460-U+2473，21-35 用 U+3251-U+325F，36-50 用 U+32B1-U+32BF）与 `decimalEnclosedParen`（U+2474-U+2487）；`chineseCounting`、`chineseCountingThousand` 与 `japaneseCounting` 共用同一分组实现，零位记 `〇`，十位 10-19 写出前导 `一`，值限于 1-99999999。上述选择随每个生成的标记记入 `numbering.provenance.levelFormats`；超出这些边界的值（圈号 50 以上、括号号 20 以上、拼写格式超出范围）保持 unresolved。不认识 `%N` 的格式、越界引用（如 `%10`）或缺失等级保留其余等级的替换结果，仅把该 `%N` 写成可见占位 `[#N?]`，记入 `unresolvedLevels` 并使 `status=partial`；只有当前等级自身的 `isLgl`、`lvlPicBulletId` 或样式链接缺陷才清空标记（`markerFatalCodes`、`status=unresolved`），参与标记的其它等级出错不再影响该标记。`bullet` 的 `lvlText` 私用区码位在等级 `rPr` 的 rFonts 解析为已锁定符号字体时按同一锁定字表与字节降位解码，解码结果写入 `resolvedMarker`，字体、mappedByte、mapVersion 与 mapSha256 记入 `numbering.provenance.symbols`；字体无法确认或字节无映射时保留 `NUMBERING_SYMBOL_UNRESOLVED`，并在标记内以 `[U+xxxx]` 占位而不是清空。无法解释的编号仍保留计数状态及 `NUMBERING_*` 问题；有序列表结构和未知原标记分别保留。
 
@@ -129,6 +129,8 @@ OLE 保存结果的可见性与当前正文准入由 `doc-styles.ts` 的有界 p
 DOC 归一化失败或请求原始二进制资源时，Node Office 子进程执行 `word_binary`。`doc-binary-pieces.ts` 从原 CFB 的 FIB/CLX 验证文本片段的版本、CP 和字节界限，`doc-binary-graph.ts` 读取活动主 story。字段控制符及指令不作为普通正文，保存结果中的普通文字按字段栈保留，对象公式按上述来源映射和准入规则处理。CP 与 WordDocument 流字节范围记录于 locator。对象占位、表格边界、未解释控制字符及压缩非 ASCII 字节显式标记；未映射 ObjectPool 存储不会被推定为当前位置公式。生成诊断在 source-map 标为 generated。未知 FIB/损坏文本片段产生来源诊断。该路径只提供有界主 story 静态读取：其它文本的隐藏/删除状态、格式、表格语义及其它 story 不随字段局部准入而解析，布局和分页由独立路径提供。
 
 DrawingML/VML drawing 内的图片和文本框分别保留为来源对象或 story。若同一 drawing 还含独立 shape、connector、chart、diagram，或没有可选 fallback 的未解析 AlternateContent，则额外登记一个 opaque 残留责任对象；其 `drawingResiduals` 记录各未解析实体的标签和 locator；所属 opaque 对象的 `source.xml` 可从包内重建，残留图形整体至多生成一个额外正文 marker。图片自身的裁剪/效果和承载文本框的边框几何归属已表示载体，不作为独立残留实体；其余图形语义未重建。
+
+源图在单一无文字、替代说明和超链接的矢量残留上记录 `drawingDecoration`。其依据为显式装饰标记，或置于文字后方的水平细矩形。细矩形检测要求宽度至少 72 pt 且高度至多 1 pt，采用 DrawingML 的 `behindDoc` 与 `wrapNone`，或 VML 的绝对定位与负 `z-index`。标题投影过滤这些残留的标记，只含装饰的标题段按空标题处理。对应的源对象、恢复入口及问题账本记录仍可访问。
 
 瞬时归一化失败生成的 fallback 保留失败类型并在登记中置 `retryNormalization`，省略 cursor 的原路径首窗口读取会重试，显式资源及续读继续使用已有表示。规范化图、原始二进制图和 legacy 盘点分别以 `graphArtifact`、`binaryGraphArtifact`、`legacyArtifact` 保存。`binary/` 图片读取及便携导出使用原始二进制图的字段和图像身份。
 

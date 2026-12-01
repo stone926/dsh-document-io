@@ -136,7 +136,7 @@ export function hasStoredValue(cell: WorkbookCell | undefined): cell is Workbook
 }
 
 export function worksheetCellRecord(ref: string, cell: WorkbookCell, max: number, path: string) {
-  const parts: TokenPart[] = [`${ref}=`];
+  const parts: TokenPart[] = [cell.kind === 'missing' ? ref : `${ref}=`];
   if (cell.kind === 'formula') {
     const cached = cachedValue(cell.cached ?? { status: 'missing' }, cell.numberFormat);
     const current = cell.recalculated ? cachedValue(cell.recalculated, cell.numberFormat, true) : cached;
@@ -146,11 +146,16 @@ export function worksheetCellRecord(ref: string, cell: WorkbookCell, max: number
     if (cell.recalculated && printable([current]) !== printable([cached])) {
       parts.push(group('[saved …]', '[saved ', cached || 'missing', ']'));
     }
-  } else {
+  } else if (cell.kind !== 'missing') {
     parts.push(cell.kind === 'blank' ? '""' : typedValue(cell, cell.numberFormat));
   }
   const target = cell.hyperlink?.target ?? cell.hyperlink?.location;
   if (typeof target === 'string') parts.push(group('[link …]', '[link ', piece(target, quoteCell), ']'));
+  if (cell.comments?.length) {
+    const text = cell.comments.map(comment => comment.author ? `${comment.author}: ${comment.text}` : comment.text).join('\n');
+    const label = cell.comments.length === 1 ? 'comment' : 'comments';
+    parts.push(piece(text, raw => `[${label} ${quoteCell(raw)}]`));
+  }
   return boundedToken(parts, max, path);
 }
 

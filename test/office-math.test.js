@@ -128,6 +128,23 @@ test('OMML represents delimiters, matrix cells, equation arrays and decorations'
   }
 });
 
+test('OMML applies a shared calligraphic alphabet once per run', async () => {
+  const alphabetRun = (text, alphabet = 'script', style = 'i') => element('r',
+    properties('r', value('scr', alphabet) + value('sty', style)) + element('t', text));
+  for (const [source, expected] of [
+    [alphabetRun('ℱ'), raw`\mathcal{F}`],
+    [alphabetRun('ℱ𝒜B'), raw`\mathcal{FAB}`],
+    [alphabetRun('ℱ', 'script', 'b'), raw`\boldsymbol{\mathcal{F}}`],
+    [alphabetRun('ℱ𝓕'), raw`\mathcal{F\boldsymbol{\mathcal{F}}}`],
+    [alphabetRun('ℝ', 'double-struck'), raw`\mathbb{\mathbb{R}}`],
+    [run('ℱ+B'), raw`\mathcal{F}+B`],
+  ]) {
+    const result = await convertOmml(wrap(source));
+    assert.equal(result.text, expected);
+    assert.deepEqual(result.diagnostics, []);
+  }
+});
+
 test('OMML retains namespace-aware appearance and declared symbol font evidence', async () => {
   const fill = '<fill:textFill><fill:solidFill><fill:schemeClr fill:val="tx1"/></fill:solidFill></fill:textFill>';
   const font = '<w:rFonts w:ascii="SymbolMT" w:hAnsi="SymbolMT"/>';

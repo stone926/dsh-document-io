@@ -9,8 +9,11 @@ export interface CellValue {
 }
 export interface WorkbookCell extends CellValue {
   address: string; formula?: string; cached?: CellValue; recalculated?: CellValue;
-  numberFormat?: string; formulaKind?: string; formulaRange?: string;
+  numberFormat?: string; formulaKind?: string; formulaRange?: string; comments?: WorkbookComment[];
 }
+export type WorkbookComment = { text: string; author?: string } & (
+  { kind: 'note' } | { kind: 'threaded'; id: string; personId: string; parentId?: string; createdAt?: string; resolved?: boolean }
+);
 export interface WorkbookMerge { range: string; anchor?: string }
 export interface WorksheetIR {
   name: string; order?: number; expanded?: boolean; state?: string; selectedRange?: string;
