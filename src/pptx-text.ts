@@ -42,14 +42,60 @@ function textNodes(node: XmlNode): string {
   return text;
 }
 
+type ScriptTag = 'sub' | 'sup';
+const paragraphFormulas = new WeakSet<XmlNode>();
+const scriptMarkup = /<\/?(?:sub|sup)(?=[\s/>])[^<>]*>/gi;
+export const SCRIPT_READING_TOKENS = /<\/?(?:sub|sup)>|&(?:amp|lt|gt);/g;
+
+export function markParagraphFormula(run: XmlNode): void {
+  paragraphFormulas.add(run);
+}
+
+function scriptTag(value: string | undefined): ScriptTag | undefined {
+  const lexical = value?.trim() ?? '';
+  const baseline = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)%$/.test(lexical)
+    ? Number(lexical.slice(0, -1)) : xmlInteger(lexical) ?? 0;
+  if (Number.isFinite(baseline) && baseline !== 0) return baseline < 0 ? 'sub' : 'sup';
+}
+
+function escapeScriptText(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
 export function paragraphText(paragraph: XmlNode, lineBreak = ' '): string {
-  let text = '';
+  const defaults = get(child(child(paragraph, A, 'pPr'), A, 'defRPr'), 'baseline');
+  const output: string[] = [], pending: string[] = [];
+  let tag: ScriptTag | undefined;
+  const flush = () => {
+    if (!pending.length) return;
+    const text = pending.join('');
+    output.push(tag ? `<${tag}>${escapeScriptText(text)}</${tag}>` : text.replace(scriptMarkup, escapeScriptText));
+    pending.length = 0;
+    tag = undefined;
+  };
+  const append = (text: string, nextTag?: ScriptTag) => {
+    if (tag !== nextTag) flush();
+    tag = nextTag;
+    if (text) pending.push(text);
+  };
+
   for (const run of paragraph.children) {
-    if (!isNamespace(run.ns, A)) continue;
-    if (run.local === 'br') text += lineBreak;
-    else if (run.local === 'r' || run.local === 'fld') text += textNodes(run);
+    if (isXml(run, A, 'br')) { append(lineBreak); continue; }
+    if (paragraphFormulas.has(run)) { flush(); output.push(textNodes(run)); continue; }
+    const field = isXml(run, A, 'fld');
+    if (!field && !isXml(run, A, 'r')) { if (tag) flush(); continue; }
+    const text = textNodes(run);
+    const script = scriptTag(get(child(run, A, 'rPr'), 'baseline') ?? defaults);
+    if (field && tag) flush();
+    if (!script) { if (text) append(text); continue; }
+
+    for (const line of text.split(/(\r\n?|\n)/)) {
+      if (line) append(line, /^[\r\n]/.test(line) ? undefined : script);
+    }
+    if (field && tag) flush();
   }
-  return text;
+  flush();
+  return output.join('');
 }
 
 export function joinedParagraphs(body: XmlNode | undefined): string {

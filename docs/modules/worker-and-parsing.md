@@ -44,13 +44,13 @@ DOCX 的默认读取指纹由 `WordReader.fingerprint()` 根据 Node 读取和�
 
 `pptx-compat.ts` 在当前幻灯片 XML 树中解析 AlternateContent 的命名空间和可读 Choice/Fallback，保留 OMML、OLE 预览、符号字体证据和审计记录。`pptx-geometry.ts` 将嵌套组的定位变换到源幻灯片坐标。
 
-`pptx-text.ts` 从段落、占位符和版式中读取标题、列表样式及页码等角色。讲者备注保留段落内的缩进和空行。`pptx-reading-order.ts` 按可分离的横带或列递归排序，标题占位符优先，同一形状内的段落保持源顺序。演讲者备注、批注及页脚等版式字段在该页正文后输出。
+`pptx-text.ts` 从段落、占位符和版式中读取标题、列表样式及页码等角色。段落投影读取 DrawingML 运行的 `baseline`，并采用段落 `defRPr` 的缺省值。正值和负值分别用 `<sup>` 和 `<sub>` 表示，连续同方向文字共用一对标签。标签保留运行中的空白与基线偏移，换行和字段保留来源边界。公式继续使用自身的 LaTeX 定界符。脚标标签内的文字和原文中的同名标签经过转义。行宽允许时，`pptx-serializer.ts` 保持上下标标签和转义实体完整。形状正文、表格单元格和讲者备注共用段落投影。讲者备注保留段落内的缩进和空行。`pptx-reading-order.ts` 按可分离的横带或列递归排序，标题占位符优先，同一形状内的段落保持源顺序。演讲者备注、批注及页脚等版式字段在该页正文后输出。
 
-`pptx-tables.ts` 读取原生表格的锚点、跨度、单元格文字及图片格信息。`pptx-charts.ts` 按系列读取有界的图表缓存，散点图保留各系列的 X、Y，气泡图另保留大小。超出预算或缓存数据不足时，阅读标记指向页图。`pptx-shape-grid.ts` 从分组文本框的位置寻找格网，可识别对齐的完整矩形，或由单元格边界拼成且带合并跨度的网格。没有格网证据的组继续按形状读取。SmartArt 通过 `pptx-diagrams.ts` 读取关联数据部件的文本层级。图表、SmartArt 的视觉关系可从相应页图核对。
+`pptx-tables.ts` 读取原生表格的锚点、跨度、单元格文字及图片格信息。表格单元格记录上下标标签和转义实体的字符范围，缩略预览按完整范围截取。`pptx-charts.ts` 按系列读取有界的图表缓存，散点图保留各系列的 X、Y，气泡图另保留大小。超出预算或缓存数据不足时，阅读标记指向页图。`pptx-shape-grid.ts` 从分组文本框的位置寻找格网，可识别对齐的完整矩形，或由单元格边界拼成且带合并跨度的网格。没有格网证据的组继续按形状读取。SmartArt 通过 `pptx-diagrams.ts` 读取关联数据部件的文本层级。图表、SmartArt 的视觉关系可从相应页图核对。
 
 `pptx-artifacts.ts` 按页写出正文、结构、图片和表格记录及行索引。合并 JSON 片段后释放临时文件。图片另存为 PNG，同一来源及裁剪共享输出。公开资源保存正文、页级阅读和有摘要的图像。
 
-Word 公式按 sourceId 物化。Word 线程内置 [office-math-omml.ts](../../src/office-math-omml.ts) 的 `omml-latex-v5` 将单个 OMML 节点转为 `kind=latex` 阅读表示，覆盖四类分数、前后上下标、根式、定界符、多重积分/求和等运算符及上下限、函数、矩阵、公式数组、重音、上下横线、常见组括号与数学字体样式。根式次数和 n-ary 上下限遵循源隐藏属性；n-ary 上下限以运算符的下标/上标输出，`limLoc` 的取值作为排版偏好记入 layoutNotes，输出中没有 `\limits` / `\nolimits`。Unicode 数学字母数字符号按字体族输出：普通衬线斜体码位输出其基字符（希腊字母为对应命令），粗斜体为 `\boldsymbol{…}`，U+210E 为 `h`，其余字体族保留各自的字体命令，规则见 [数学公式阅读表示](math-readability.md)。矩阵行和单元格对应 LaTeX 的行列分隔。转换使用 OMML 的 transitional/strict namespace，Unicode 符号映射和 TeX 字符转义；中文保存为 UTF-8 `\text{…}`，provenance 列出 amsmath、amssymb 和 Unicode/CJK 字体环境要求。
+Word 公式按 sourceId 物化。Word 线程内置 [office-math-omml.ts](../../src/office-math-omml.ts) 的 `omml-latex-v6` 将单个 OMML 节点转为 `kind=latex` 阅读表示，覆盖四类分数、前后上下标、根式、定界符、多重积分/求和等运算符及上下限、函数、矩阵、公式数组、重音、上下横线、常见组括号与数学字体样式。根式次数和 n-ary 上下限遵循源隐藏属性；n-ary 上下限以运算符的下标/上标输出，`limLoc` 的取值作为排版偏好记入 layoutNotes，输出中没有 `\limits` / `\nolimits`。Unicode 数学字母数字符号按字体族输出：普通衬线斜体码位输出其基字符（希腊字母为对应命令），粗斜体为 `\boldsymbol{…}`，U+210E 为 `h`，其余字体族保留各自的字体命令，规则见 [数学公式阅读表示](math-readability.md)。矩阵行和单元格对应 LaTeX 的行列分隔。转换使用 OMML 的 transitional/strict namespace，Unicode 符号映射和 TeX 字符转义；中文保存为 UTF-8 `\text{…}`，provenance 列出 amsmath、amssymb 和 Unicode/CJK 字体环境要求。
 
 OMML 转换器 返回 LaTeX、sourceCoverage、limitations、provenance 和节点诊断；诊断含相对节点路径、源 XML、代码与消息。未知结构/属性值、缺少或重复必需参数、意外 XML 文本和尾文本有可见 `\text{[OMML …]}` 标记；未解码 PUA 使用 `\text{[U+XXXX]}`，后代内容保留。此时 `sourceCoverage=partial`，职责保持 unresolved；issue 记录 sourceId、源 locator 和 reading/source XML/layout 恢复入口。run 的 Word 字体上下文、OMML 间距/对齐/尺寸偏好保存在 source XML 和 layoutNotes。`m:r` 或 `m:ctrlPr` 的 `w:rPr` 中，已识别的 Word 2010 `textFill/solidFill/schemeClr` 与 `srgbClr` 作为外观元数据处理；合法颜色值及空填充默认值保留在 source XML，`provenance.wordRunAppearance` 对相同填充 XML 去重并记录全部节点路径，颜色变换、其他填充结构及异常属性/内容仍生成源诊断。全角括号 FF08/FF09 映射为 LaTeX 括号并在 layoutNotes 记录宽度限制，U+0305 重音按源参数范围生成 `\overline{…}`。provenance 明确记录颜色、字体排版未精确重建，correctness 保持未经独立验证。形状特殊的定界符、组字符、边框隐藏/划线及 phantom 尺寸有源诊断和占位。
 

@@ -1,4 +1,4 @@
-import { isTableFormula, tableCell } from './pptx-tables.js';
+import { isTableFormula, tableCell, tableCellReading } from './pptx-tables.js';
 import { annotateTableSemantics, IMAGE_CELL_MARKER } from './table-semantics.js';
 import type { PptxBounds, PptxStructure, PptxTable, PptxTableCell, PptxText } from './pptx-types.js';
 
@@ -128,7 +128,7 @@ export function fillPptxTableCells(structure: Pick<PptxStructure, 'texts' | 'tab
     const { table, row, column, rect } = slot;
     const cell = slot.cell ?? tableCell(row, column, '', 1, 1, { column_header: false, fillable: false });
     if (!slot.cell) table.data.table_cells.push(cell);
-    Object.assign(cell, { text, rawText: text, associationConfidence: fits(box, rect) ? 'geometry-contained-unique' : 'geometry-center-unique' });
+    Object.assign(cell, tableCellReading(text), { associationConfidence: fits(box, rect) ? 'geometry-contained-unique' : 'geometry-center-unique' });
     const source = item.self_ref;
     if (source) {
       cell.sourceObject ??= source;

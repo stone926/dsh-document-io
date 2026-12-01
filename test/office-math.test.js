@@ -76,6 +76,31 @@ test('LaTeX text escapes literal input and preserves mathematical alphabets', ()
   assert.equal(mathFence(raw`\langle`, 'x', raw`\rangle`) + 'y', raw`\left\langle x\right\rangle y`);
 });
 
+test('mathematical Greek font bases preserve variant identity in every alphabet', () => {
+  const variants = [
+    [17, 7, 'ϴ', raw`\Theta`],
+    [52, 30, raw`\epsilon`, raw`\varepsilon`],
+    [53, 33, raw`\vartheta`, raw`\theta`],
+    [54, 35, raw`\varkappa`, raw`\kappa`],
+    [55, 47, raw`\phi`, raw`\varphi`],
+    [56, 42, raw`\varrho`, raw`\rho`],
+    [57, 41, raw`\varpi`, raw`\pi`],
+  ];
+  for (const [start, style] of [
+    [0x1d6a8, body => raw`\mathbf{${body}}`],
+    [0x1d6e2, body => body],
+    [0x1d71c, body => raw`\boldsymbol{${body}}`],
+    [0x1d756, body => raw`\boldsymbol{\mathsf{${body}}}`],
+    [0x1d790, body => raw`\boldsymbol{\mathsf{${body}}}`],
+  ]) {
+    for (const [variant, regular, variantLatex, regularLatex] of variants) {
+      const project = offset => normalizeLatex(latexText(String.fromCodePoint(start + offset))).text;
+      assert.equal(project(variant), style(variantLatex));
+      assert.equal(project(regular), style(regularLatex));
+    }
+  }
+});
+
 test('transitional and strict OMML preserve nested formula structure', async () => {
   const script = element('sSup', slot('e', 'xy') + slot('sup', '2'));
   const radical = element('rad', slot('deg', 'n+1') + slot('e', 'y'));
@@ -107,6 +132,29 @@ test('OMML honors fractions, script visibility, limit placement and structural f
   assert.deepEqual(result.provenance.layoutNotes, ['naryPr/limLoc=undOvr: placement/typography not exactly reconstructed']);
 });
 
+test('OMML recognizes a function with Word appearance properties and a split parenthesis', async () => {
+  const fill = '<fill:textFill><fill:solidFill><fill:schemeClr fill:val="tx1"/></fill:solidFill></fill:textFill>';
+  const appearance = '<w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/>'
+    + '<w:color w:val="000000"/>' + fill + '</w:rPr>';
+  const name = element('fName', element('r', properties('r', value('sty', 'p')) + appearance + element('t', 'exp'))
+    + element('ctrlPr', appearance.replace('</w:rPr>', '<w:i/></w:rPr>')));
+  const split = element('func', name + slot('e', '(')) + run('ilθ)');
+  const result = await convertOmml(wrap(split));
+  assert.equal(result.text, raw`\exp(il\theta)`);
+  assert.deepEqual(result.diagnostics, []);
+  assert.ok(result.provenance.layoutNotes.includes('Word run property: rFonts'));
+  assert.ok(result.provenance.layoutNotes.includes('Word run property: color'));
+  assert.ok(result.provenance.layoutNotes.includes('Word run property: i'));
+  assert.deepEqual(result.provenance.wordRunAppearance.map(record => record.paths), [[[0, 0, 0, 1, 2], [0, 0, 1, 0, 2]]]);
+
+  const full = await convertOmml(wrap(element('func', name + slot('e', 'x+y'))));
+  assert.equal(full.text, raw`\exp {x+y}`);
+
+  const styled = element('fName', element('r', properties('r', value('sty', 'b')) + appearance + element('t', 'exp')));
+  const bold = await convertOmml(wrap(element('func', styled + slot('e', 'x'))));
+  assert.equal(bold.text, raw`\mathbf{exp} {x}`);
+});
+
 test('OMML represents delimiters, matrix cells, equation arrays and decorations', async () => {
   const matrix = element('m', element('mr', slot('e', 'a') + slot('e', 'b')) + element('mr', slot('e', 'c') + slot('e', 'd')));
   const delimiters = element('d', properties('d', value('begChr', '[') + value('endChr', ']')) + element('e', matrix));
@@ -128,7 +176,35 @@ test('OMML represents delimiters, matrix cells, equation arrays and decorations'
   }
 });
 
-test('OMML applies a shared calligraphic alphabet once per run', async () => {
+test('OMML flattens one equation row and retains array placement evidence', async () => {
+  const array = element('eqArr', properties('eqArr', value('maxDist', '1') + value('baseJc', 'top')) + slot('e', 'x=1'));
+  for (const source of [wrap(array), wrap(element('oMath', array), M, 'oMathPara')]) {
+    const single = await convertOmml(source);
+    assert.equal(single.text, 'x=1');
+    assert.deepEqual(single.provenance.layoutNotes, [
+      'eqArrPr/baseJc=top: placement/typography not exactly reconstructed',
+      'eqArrPr/maxDist=1: placement/typography not exactly reconstructed',
+    ]);
+    assert.deepEqual(single.diagnostics, []);
+  }
+
+  for (const property of ['<m:aln/>', '<m:brk m:alnAt="1"/>']) {
+    const alignedRun = element('r', properties('r', property) + element('t', '=1'));
+    const aligned = await convertOmml(wrap(element('eqArr', element('e', run('x') + alignedRun))));
+    assert.equal(aligned.text, raw`\begin{gathered}x=1\end{gathered}`);
+    assert.deepEqual(aligned.diagnostics, []);
+  }
+
+  const matrix = await convertOmml(wrap(element('m', element('mr', slot('e', 'a') + slot('e', 'b')))));
+  assert.equal(matrix.text, raw`\begin{matrix}a & b\end{matrix}`);
+
+  const operand = await convertOmml(wrap(run('z-') + array));
+  assert.equal(operand.text, raw`z-\begin{gathered}x=1\end{gathered}`);
+  const subscript = await convertOmml(wrap(element('sSub', element('e', array) + slot('sub', 'i'))));
+  assert.equal(subscript.text, raw`{\begin{gathered}x=1\end{gathered}}_i`);
+});
+
+test('OMML applies matching run and character font layers once', async () => {
   const alphabetRun = (text, alphabet = 'script', style = 'i') => element('r',
     properties('r', value('scr', alphabet) + value('sty', style)) + element('t', text));
   for (const [source, expected] of [
@@ -136,13 +212,31 @@ test('OMML applies a shared calligraphic alphabet once per run', async () => {
     [alphabetRun('ℱ𝒜B'), raw`\mathcal{FAB}`],
     [alphabetRun('ℱ', 'script', 'b'), raw`\boldsymbol{\mathcal{F}}`],
     [alphabetRun('ℱ𝓕'), raw`\mathcal{F\boldsymbol{\mathcal{F}}}`],
-    [alphabetRun('ℝ', 'double-struck'), raw`\mathbb{\mathbb{R}}`],
+    [alphabetRun('ℝ', 'double-struck'), raw`\mathbb{R}`],
+    [alphabetRun('A', 'double-struck'), raw`\mathbb{A}`],
+    [alphabetRun('𝔄', 'fraktur'), raw`\mathfrak{A}`],
+    [alphabetRun('𝚡', 'monospace'), raw`\mathtt{x}`],
+    [alphabetRun('𝖠', 'sans-serif'), raw`\mathsf{A}`],
+    [alphabetRun('𝐀', 'roman', 'b'), raw`\mathbf{A}`],
+    [alphabetRun('𝑨', 'roman', 'bi'), raw`\boldsymbol{A}`],
+    [alphabetRun('𝓕ℱAℝ', 'script', 'b'), raw`\boldsymbol{\mathcal{FFA\mathbb{R}}}`],
+    [alphabetRun('𝝕+𝝅', 'roman', 'bi'), raw`\boldsymbol{\varpi+\pi}`],
     [run('ℱ+B'), raw`\mathcal{F}+B`],
   ]) {
     const result = await convertOmml(wrap(source));
     assert.equal(result.text, expected);
     assert.deepEqual(result.diagnostics, []);
   }
+});
+
+test('OMML leaves default upright math atoms bare and keeps meaningful run styles', async () => {
+  const upright = (text, extra = '') => element('r', properties('r', value('sty', 'p') + extra) + element('t', text));
+  const power = element('sSup', element('e', upright('12')) + slot('sup', '3'));
+  const source = upright('0') + upright('=') + upright('⋯') + upright('+') + power
+    + upright('x=0') + upright('π') + upright('0', '<m:nor/>') + upright('≤∞·2');
+  const result = await convertOmml(wrap(source));
+  assert.equal(result.text, raw`0=\cdots+{12}^3\mathrm{x=0}\mathrm{\pi}\text{0}\leq\infty\cdot2`);
+  assert.deepEqual(result.diagnostics, []);
 });
 
 test('OMML retains namespace-aware appearance and declared symbol font evidence', async () => {

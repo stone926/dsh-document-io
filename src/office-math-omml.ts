@@ -1,5 +1,5 @@
-import { escapeLatexText, isUnsupportedLatexScalar, latexSymbolCommand, latexText, MATH_FUNCTIONS, mathFence, normalizeLatex, rootIndex, scriptBase } from './office-math-latex.js';
-import type { LatexReadability } from './office-math-latex.js';
+import { escapeLatexText, hasDefaultUprightGlyphs, isUnsupportedLatexScalar, latexSymbolCommand, latexText, MATH_FUNCTIONS, mathFence, normalizeLatex, rootIndex, scriptBase, wrapMathFont } from './office-math-latex.js';
+import type { LatexReadability, MathFontCommand } from './office-math-latex.js';
 import { hasDuplicateWordFillChoice, isSupportedWordFill, isWordFillChild, isWordRunTextFill, OMML_BOOLEAN_PROPERTIES, OMML_LAYOUT_PROPERTIES, OMML_NAMESPACES, OMML_PROPERTIES, OMML_PROPERTY_VALUES, OMML_SLOTS, OMML_WORD_PROPERTIES, wordFillAttributes } from './office-math-omml-properties.js';
 import { canonicalSymbolFont, decodeSymbol, isPuaCode, symbolMarker } from './symbol-maps.js';
 import { properties as wordProperties, resolveCharacterFont } from './word-context.js';
@@ -10,7 +10,7 @@ import type { XmlNode } from './word-xml.js';
 
 export { OMML_NAMESPACES, OMML_PROPERTIES, OMML_SLOTS, OMML_WORD_PROPERTIES } from './office-math-omml-properties.js';
 
-export const OMML_LATEX_VERSION = 'omml-latex-v5';
+export const OMML_LATEX_VERSION = 'omml-latex-v6';
 export const OMML_MAX_DEPTH = 128;
 const MAX_SOURCE_BYTES = 1_000_000;
 
@@ -19,7 +19,7 @@ const ENABLED_VALUES = new Set(['1', 'true', 'on']);
 const CHARACTER_PROPERTIES = new Set(['chr', 'begChr', 'endChr', 'sepChr']);
 const CONTAINERS = new Set('oMath oMathPara e num den sub sup deg lim fName'.split(' '));
 const NESTED_PROPERTIES = new Set(['ctrlPr', 'mcs', 'mc', 'mcPr']);
-const FUNCTION_NAME_ELEMENTS = new Set(['fName', 'r', 't', 'rPr', 'scr', 'sty', 'nor', 'ctrlPr']);
+const RUN_CONTAINER_CHILDREN = new Set(['r', 'argPr', 'ctrlPr']);
 const ACCENTS = new Map(Object.entries({
   '\u0302': 'widehat', '^': 'widehat', '\u0303': 'widetilde', '~': 'widetilde', '\u0304': 'overline', '¯': 'overline',
   '\u0305': 'overline', '\u20d7': 'vec', '→': 'overrightarrow', '\u20d6': 'overleftarrow', '\u20e1': 'overleftrightarrow',
@@ -38,7 +38,7 @@ const GROUP_CHARACTERS = new Map(Object.entries({
   '⏟:bot': 'underbrace', '⏞:top': 'overbrace', '︸:bot': 'underbrace', '︷:top': 'overbrace',
   '→:top': 'overrightarrow', '←:top': 'overleftarrow',
 }));
-const RUN_SCRIPT = new Map(Object.entries({
+const RUN_SCRIPT = new Map<string, MathFontCommand>(Object.entries({
   script: 'mathcal', fraktur: 'mathfrak', 'double-struck': 'mathbb', 'sans-serif': 'mathsf', monospace: 'mathtt',
 }));
 const PHANTOM_DIMENSIONS = ['zeroAsc', 'zeroDesc', 'zeroWid'];
@@ -124,6 +124,11 @@ function children(node: XmlNode, local: string): XmlNode[] {
   return node.children.filter(child => child.local === local && OMML_NAMESPACES.has(child.ns));
 }
 
+function hasOnlyRunPropertiesAndText(node: XmlNode): boolean {
+  return node.children.every(child => OMML_NAMESPACES.has(child.ns) && (child.local === 't' || child.local === 'rPr')
+    || WORD_NAMESPACES.has(child.ns) && child.local === 'rPr');
+}
+
 function attributes(node: XmlNode): [ns: string, name: string, value: string][] {
   const result: [string, string, string][] = [];
   for (let index = 0; index < node.attrs.length; index += 2) {
@@ -159,6 +164,21 @@ function enabled(node: XmlNode, key: string, fallback = false): boolean {
 function* descendants(node: XmlNode): IterableIterator<XmlNode> {
   yield node;
   for (const child of node.children) yield* descendants(child);
+}
+
+function hasEquationRowAlignment(row: XmlNode): boolean {
+  for (const node of descendants(row)) {
+    if (!OMML_NAMESPACES.has(node.ns) || node.local !== 'r' && node.local !== 'box') continue;
+    if (enabled(node, 'aln') || children(node, `${node.local}Pr`).some(props => children(props, 'brk').length > 0)) return true;
+  }
+  return false;
+}
+
+function plainMathArgumentText(node: XmlNode): string | undefined {
+  if (node.children.some(child => !OMML_NAMESPACES.has(child.ns) || !RUN_CONTAINER_CHILDREN.has(child.local))) return undefined;
+  const runs = children(node, 'r');
+  if (!runs.every(hasOnlyRunPropertiesAndText)) return undefined;
+  return runs.flatMap(run => children(run, 't')).map(text => text.text).join('');
 }
 
 function allText(node: XmlNode): string {
@@ -230,7 +250,7 @@ class OmmlRenderer {
     return placeholder(message);
   }
 
-  private literal(node: XmlNode, value: string, enclosingAlphabet?: 'mathcal'): string {
+  private literal(node: XmlNode, value: string, enclosingFonts?: readonly MathFontCommand[]): string {
     if (!value) return '';
     let run: XmlNode | undefined = node;
     while (run && run.local !== 'r') run = run === this.root ? undefined : run.parent;
@@ -267,7 +287,7 @@ class OmmlRenderer {
     }
     const text = projected.join('');
     this.transformedText.set(node, text);
-    return latexText(text, enclosingAlphabet);
+    return latexText(text, enclosingFonts);
   }
 
   private unexpectedTail(node: XmlNode): string {
@@ -353,7 +373,7 @@ class OmmlRenderer {
     return result;
   }
 
-  private render(node: XmlNode, enclosingAlphabet?: 'mathcal'): string {
+  private render(node: XmlNode, enclosingFonts?: readonly MathFontCommand[]): string {
     const tag = node.local, math = OMML_NAMESPACES.has(node.ns);
     if (isWordRunTextFill(node)) return this.wordRunFill(node);
     if (WORD_NAMESPACES.has(node.ns) && OMML_WORD_PROPERTIES.has(tag)) {
@@ -367,7 +387,7 @@ class OmmlRenderer {
     const attrs = node.attrs.length && !(tag === 't' && attributes(node).every(([ns, name]) => ns === XML_NAMESPACE && name === 'space'))
       ? this.issue(node, `unsupported attributes on ${tag}`, 'MATH_SOURCE_UNSUPPORTED', { attributes: attributeRecord(node) }) : '';
     if (tag === 't') {
-      return attrs + this.literal(node, node.text, enclosingAlphabet) + node.children.map(child =>
+      return attrs + this.literal(node, node.text, enclosingFonts) + node.children.map(child =>
         this.issue(child, 'child inside math text') + this.render(child) + this.unexpectedTail(child)).join('');
     }
     if (CONTAINERS.has(tag)) return attrs + this.content(node);
@@ -387,19 +407,18 @@ class OmmlRenderer {
 
   private run(node: XmlNode, hasUnexpectedAttributes: boolean): string {
     const prior = this.diagnostics.length;
-    const command = RUN_SCRIPT.get(property(node, 'scr', 'roman'));
-    const enclosingAlphabet = command === 'mathcal' ? command : undefined;
-    let value = this.content(node, undefined, child => this.render(child, enclosingAlphabet));
-    const textOnly = node.children.every(child => OMML_NAMESPACES.has(child.ns) && (child.local === 't' || child.local === 'rPr')
-      || WORD_NAMESPACES.has(child.ns) && child.local === 'rPr');
-    if (enabled(node, 'nor') && textOnly && prior === this.diagnostics.length && !hasUnexpectedAttributes) {
+    const script = RUN_SCRIPT.get(property(node, 'scr', 'roman')), style = property(node, 'sty', 'i');
+    const fonts: MathFontCommand[] = [];
+    if (style === 'b' || style === 'bi') fonts.push(style === 'bi' || script ? 'boldsymbol' : 'mathbf');
+    if (script) fonts.push(script);
+    const value = this.content(node, undefined, child => this.render(child, fonts));
+    const upright = style === 'p' && !script, normal = enabled(node, 'nor');
+    if ((normal || upright) && prior === this.diagnostics.length && !hasUnexpectedAttributes && hasOnlyRunPropertiesAndText(node)) {
       const source = children(node, 't').map(child => this.transformedText.get(child) ?? child.text).join('');
-      return `\\text{${escapeLatexText(source)}}`;
+      if (normal) return `\\text{${escapeLatexText(source)}}`;
+      if (hasDefaultUprightGlyphs(source)) return value;
     }
-    const style = property(node, 'sty', 'i');
-    if (command) value = `\\${command}{${value}}`;
-    if (style === 'b' || style === 'bi') return `\\${style === 'bi' || command ? 'boldsymbol' : 'mathbf'}{${value}}`;
-    return style === 'p' && !command ? `\\mathrm{${value}}` : value;
+    return upright ? `\\mathrm{${value}}` : wrapMathFont(value, fonts);
   }
 
   private structure(node: XmlNode, slots: ReadonlySet<string>): string {
@@ -431,7 +450,11 @@ class OmmlRenderer {
       case 'nary': return this.nary(node);
       case 'limLow':
       case 'limUpp': return `\\${tag === 'limLow' ? 'underset' : 'overset'}{${this.slot(node, 'lim')}}{${body()}}`;
-      case 'func': return `${this.functionName(node)} {${body()}}`;
+      case 'func': {
+        const name = this.functionName(node), argument = body();
+        if (argument === '(' && plainMathArgumentText(children(node, 'e')[0]!) === '(') return `${name}(`;
+        return `${name} {${argument}}`;
+      }
       case 'm':
       case 'mr':
       case 'eqArr': return this.matrix(node);
@@ -492,15 +515,21 @@ class OmmlRenderer {
   private functionName(node: XmlNode): string {
     const name = this.slot(node, 'fName'), names = children(node, 'fName');
     if (names.length !== 1) return name;
-    let rawName = '';
-    for (const child of descendants(names[0]!)) {
-      if (!FUNCTION_NAME_ELEMENTS.has(child.local)) return name;
-      if (child.local === 't') rawName += child.text;
-    }
-    if (!/^[A-Za-z]+$/.test(rawName)) return name;
+    const rawName = plainMathArgumentText(names[0]!);
+    if (!rawName || !/^[A-Za-z]+$/.test(rawName)) return name;
     const readable = normalizeLatex(name).text;
     if (readable !== rawName && readable !== `\\mathrm{${rawName}}` && readable !== `\\text{${rawName}}`) return name;
     return MATH_FUNCTIONS.has(rawName) ? `\\${rawName}` : `\\operatorname{${rawName}}`;
+  }
+
+  private isWholeEquation(node: XmlNode): boolean {
+    const equation = node.parent;
+    if (!equation || equation.local !== 'oMath' || !OMML_NAMESPACES.has(equation.ns) || equation.children.length !== 1
+      || hasNonspace(equation.text) || hasNonspace(node.tail)) return false;
+    if (equation === this.root) return true;
+    return this.root.local === 'oMathPara' && equation.parent === this.root && !hasNonspace(this.root.text)
+      && this.root.children.every(child => !hasNonspace(child.tail)
+        && (child === equation || child.local === 'oMathParaPr' && OMML_NAMESPACES.has(child.ns)));
   }
 
   private matrix(node: XmlNode): string {
@@ -509,6 +538,7 @@ class OmmlRenderer {
     if (!values.length) return this.issue(node, `missing ${slot}`);
     const rows = values.map(child => this.render(child));
     if (tag === 'mr') return rows.join(' & ');
+    if (tag === 'eqArr' && rows.length === 1 && this.isWholeEquation(node) && !hasEquationRowAlignment(values[0]!)) return rows[0]!;
     const env = tag === 'm' ? 'matrix' : 'gathered';
     return `\\begin{${env}}${rows.join(' \\\\ ')}\\end{${env}}`;
   }

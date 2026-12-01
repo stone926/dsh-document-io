@@ -1,7 +1,8 @@
 import { escapeLine } from './line-escape.js';
+import { SCRIPT_READING_TOKENS } from './pptx-text.js';
 import type { PptxBounds, PptxItem } from './pptx-types.js';
 
-export const PPTX_SERIALIZER_VERSION = 'presentation-view-v1';
+export const PPTX_SERIALIZER_VERSION = 'presentation-view-v2';
 const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|figure|media|textbox|labels|drawing|chart|diagram|comment|footnote|endnote|note|small|code|continued|no extracted text)\b/gim;
 const LINE_PREFIX_RESERVE = 22;
 const CONTINUATION_PREFIX = '[continued] ';
@@ -98,13 +99,23 @@ export function* viewLines(text: string, maxLineChars: number): IterableIterator
       yield original;
       continue;
     }
-    let start = 0;
-    do {
+    const atoms = original.matchAll(SCRIPT_READING_TOKENS);
+    let atom = atoms.next().value;
+    for (let start = 0; start < original.length;) {
+      let prefix = start ? continued : '';
       let end = Math.min(start + chunkUnits, original.length);
+      while (atom && atom.index! + atom[0].length <= end) atom = atoms.next().value;
+      if (atom && atom.index! >= start && atom.index! < end && atom[0].length <= maxLineChars) {
+        if (atom.index! > start) end = atom.index!;
+        else {
+          end = start + atom[0].length;
+          if (prefix.length + atom[0].length > maxLineChars) prefix = '';
+        }
+      }
       const unit = original.charCodeAt(end - 1);
       if (end < original.length && unit >= 0xd800 && unit <= 0xdbff) end--;
-      yield (start ? continued : '') + original.slice(start, end);
+      yield prefix + original.slice(start, end);
       start = end;
-    } while (start < original.length);
+    }
   }
 }

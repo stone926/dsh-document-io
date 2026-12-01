@@ -41,7 +41,11 @@ function file(poison = false, images, thirdSlide = false, unavailablePictures = 
       : slide(shape(2, paragraph('First slide only'), 100, 100) + table(3, 200) + picture(4, 400)),
     'ppt/slides/second.xml': poison === 2 ? invalid : slide(shape(5, paragraph('Second slide only &#xE044;'), 100, 100) + table(7, 200)
       + shape(8, '<a:p><d:m><m:oMath><m:r><m:t>x+1</m:t></m:r></m:oMath></d:m></a:p>', 130, 240) + picture(9, 400)
-      + shape(10, paragraph('[Table carried literally]'), 100, 550)),
+      + shape(10, paragraph('[Table carried literally]'), 100, 550)
+      + shape(11, '<a:p><d:m><m:oMath><m:r><m:t>x+1</m:t></m:r></m:oMath></d:m>'
+        + '<a:r><a:rPr baseline="30000"/><a:t>2</a:t></a:r></a:p>'
+        + '<a:p><a:r><a:t>Start</a:t></a:r><a:r><a:rPr baseline="-25000"/>'
+        + '<a:t>&lt;&amp;&gt;</a:t></a:r><a:r><a:t> Complete</a:t></a:r></a:p>', 100, 600)),
     'ppt/slides/_rels/first.xml.rels': unavailablePictures ? rels(['image', 'image', 'https://example.invalid/image.png', 'External'])
       : rels(['image', 'image', `../media/${firstImage}`]),
     'ppt/slides/_rels/second.xml.rels': rels(['image', 'image', `../media/${unavailablePictures ? 'missing.png' : images ? 'second.jpg' : firstImage}`]),
@@ -77,7 +81,7 @@ test('public PPTX single-slide reads skip corrupt unselected slides and publish 
   assert.deepEqual(calls, [2]);
   const contents = selected.lines.map(line => line.text).join('\n');
   assert.match(contents, /^\[Slide 2\]\nSecond slide only \[U\+E044\]/);
-  assert.match(contents, /\$x\+1\$/);
+  assert.match(contents, /\$x\+1\$<sup>2<\/sup>/);
   assert.doesNotMatch(contents, /First slide only/);
   const { resources, journal, failures } = await app.resources.registry.load(selected.source.mount);
   assert.equal(journal.sealed, false);
@@ -129,12 +133,14 @@ test('cold text and JSON PPTX exports materialize their selected slide without a
   assert.deepEqual(calls, [2]);
   const files = new Map(selected.files.map(file => [file.name, file.data]));
   assert.match(files.get('reading.txt').toString(), /^\[Slide 2\]/);
+  assert.match(files.get('reading.txt').toString(), /\$x\+1\$<sup>2<\/sup>/);
   assert.doesNotMatch(files.get('reading.txt').toString(), /First slide only/);
   assert.ok(files.has('slides/2/figures/1/image.png'));
   const structured = await app.exportResource({ ...args, exportFormat: 'json', pages: '2' });
   const raw = JSON.parse(structured.files[0].data);
   assert.deepEqual(raw.slides.map(slide => slide.slide), [2]);
   assert.ok(raw.slides[0].records.some(({ kind, item }) => kind === 'tables' && item.self_ref === 'slide:2:tables:1'));
+  assert.ok(raw.slides[0].records.some(({ kind, item }) => kind === 'texts' && item.text === '$x+1$<sup>2</sup>'));
   assert.deepEqual(calls, [2]);
 });
 
@@ -182,6 +188,9 @@ for (const maxLineChars of [18, 26]) test(`narrow PPTX readings keep tables and 
     assert.ok(lines.some(line => line.text === '[table 1; 2x2]'));
     assert.ok(lines.some(line => line.text === '[figure 1]'));
     assert.ok(lines.map(line => line.text.replace(/^\[continued\] /u, '')).join('').includes('\\[Table carried literally]'));
+    for (const token of ['<sub>', '</sub>', '&lt;', '&amp;', '&gt;']) {
+      assert.ok(lines.some(line => line.text.includes(token)), `complete ${token} at width ${maxLineChars}`);
+    }
     for (const name of [table, figure]) {
       const ref = read.references.find(item => item.uri === read.root + name);
       assert.equal(ref?.status, 'available');

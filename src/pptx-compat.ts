@@ -5,6 +5,7 @@ import { fallbackImagesAvailable, markOleObjects, oleFrames, replaceOlePictures,
 import type { OleEntry, PreviewAvailability } from './pptx-compat-objects.js';
 import { projectSymbols } from './pptx-compat-symbols.js';
 import type { CompatibilityAlert, CompatibilityAudit } from './pptx-compat-symbols.js';
+import { markParagraphFormula } from './pptx-text.js';
 import type { XmlNode } from './word-xml.js';
 
 export { isObjectMarker } from './pptx-compat-objects.js';
@@ -74,6 +75,7 @@ function mathRun(math: XmlNode, text: string, properties?: XmlNode): boolean {
   const run = createNode(parent, A, 'r', {}, math.index);
   if (properties) run.children = [cloneNode(properties, run)];
   appendNode(run, A, 't').text = text;
+  markParagraphFormula(run);
   return replaceNode(math, [run]);
 }
 

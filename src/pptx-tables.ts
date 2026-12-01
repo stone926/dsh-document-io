@@ -1,15 +1,20 @@
 import { A, R, child, children, descendants, get, isXml, qattr, xmlInteger } from './pptx-xml.js';
-import { joinedParagraphs } from './pptx-text.js';
+import { joinedParagraphs, SCRIPT_READING_TOKENS } from './pptx-text.js';
 import { pptxProvenance } from './pptx-types.js';
 import type { PptxBox, PptxTable, PptxTableCell } from './pptx-types.js';
 import { annotateTableSemantics } from './table-semantics.js';
 import type { XmlNode } from './word-xml.js';
 import type { XlsxRelationship } from './xlsx-opc.js';
 
+export function tableCellReading(text: string): Pick<PptxTableCell, 'text' | 'rawText' | 'readingAtoms'> {
+  const readingAtoms = Array.from(text.matchAll(SCRIPT_READING_TOKENS), match => ({ start: match.index!, end: match.index! + match[0].length }));
+  return { text, rawText: text, ...(readingAtoms.length && { readingAtoms }) };
+}
+
 export function tableCell(row: number, column: number, text: string, rowSpan = 1, colSpan = 1,
   facts: Partial<PptxTableCell> = {}): PptxTableCell {
   return { row_span: rowSpan, col_span: colSpan, start_row_offset_idx: row, end_row_offset_idx: row + rowSpan,
-    start_col_offset_idx: column, end_col_offset_idx: column + colSpan, text, rawText: text,
+    start_col_offset_idx: column, end_col_offset_idx: column + colSpan, ...tableCellReading(text),
     column_header: row === 0, row_header: false, row_section: false, ...facts };
 }
 

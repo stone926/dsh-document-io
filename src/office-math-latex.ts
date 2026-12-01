@@ -7,7 +7,7 @@ export const MATH_FUNCTIONS: ReadonlySet<string> = new Set('sin cos tan cot sec 
 const mathSymbols = new Map(Object.entries({
   α: 'alpha', β: 'beta', γ: 'gamma', δ: 'delta', ε: 'varepsilon', ζ: 'zeta', η: 'eta', θ: 'theta', ι: 'iota', κ: 'kappa', λ: 'lambda', μ: 'mu', ν: 'nu', ξ: 'xi', π: 'pi', ρ: 'rho', σ: 'sigma', τ: 'tau', υ: 'upsilon', φ: 'varphi', χ: 'chi', ψ: 'psi', ω: 'omega',
   Γ: 'Gamma', Δ: 'Delta', Θ: 'Theta', Λ: 'Lambda', Ξ: 'Xi', Π: 'Pi', Σ: 'Sigma', Υ: 'Upsilon', Φ: 'Phi', Ψ: 'Psi', Ω: 'Omega',
-  'ϵ': 'epsilon', 'ϑ': 'vartheta', 'ϕ': 'phi', 'ϖ': 'varpi', 'ϱ': 'varrho', ς: 'varsigma',
+  'ϵ': 'epsilon', 'ϑ': 'vartheta', 'ϰ': 'varkappa', 'ϕ': 'phi', 'ϖ': 'varpi', 'ϱ': 'varrho', ς: 'varsigma',
   '∑': 'sum', '∏': 'prod', '∐': 'coprod', '∫': 'int', '∬': 'iint', '∭': 'iiint', '∮': 'oint',
   '⋃': 'bigcup', '⋂': 'bigcap', '⋁': 'bigvee', '⋀': 'bigwedge', '⨁': 'bigoplus', '⨂': 'bigotimes',
   '±': 'pm', '∓': 'mp', '×': 'times', '÷': 'div', '⋅': 'cdot', '·': 'cdot', '∗': 'ast',
@@ -24,7 +24,9 @@ export function latexSymbolCommand(scalar: string): string | undefined {
   return mathSymbols.get(scalar);
 }
 
-const letterlikeSymbols = new Map<string, { base: string; command: 'mathbb' | 'mathcal' }>([
+export type MathFontCommand = 'mathbf' | 'boldsymbol' | 'mathcal' | 'mathfrak' | 'mathbb' | 'mathsf' | 'mathtt';
+
+const letterlikeSymbols = new Map<string, { base: string; command: MathFontCommand }>([
   ...Array.from('ℂℍℕℙℚℝℤ', (scalar, index) => [scalar, { base: 'CHNPQRZ'[index]!, command: 'mathbb' }] as const),
   ...Array.from('ℬℰℱℋℐℒℳℛ', (scalar, index) => [scalar, { base: 'BEFHILMR'[index]!, command: 'mathcal' }] as const),
 ]);
@@ -41,45 +43,53 @@ export function isUnsupportedLatexScalar(scalar: string): boolean {
   return /[\p{Cc}\p{Cs}]/u.test(scalar) && scalar !== '\n' && scalar !== '\r' && scalar !== '\t';
 }
 
-const mathStyles: readonly (readonly [first: number, last: number, commands: readonly string[]])[] = [
-  [0x1d400, 0x1d433, ['mathbf']],
-  [0x1d434, 0x1d467, []],
-  [0x1d468, 0x1d49b, ['boldsymbol']],
-  [0x1d49c, 0x1d4cf, ['mathcal']],
-  [0x1d4d0, 0x1d503, ['boldsymbol', 'mathcal']],
-  [0x1d504, 0x1d537, ['mathfrak']],
-  [0x1d538, 0x1d56b, ['mathbb']],
-  [0x1d56c, 0x1d59f, ['boldsymbol', 'mathfrak']],
-  [0x1d5a0, 0x1d5d3, ['mathsf']],
-  [0x1d5d4, 0x1d607, ['boldsymbol', 'mathsf']],
-  [0x1d608, 0x1d63b, ['mathsf']],
-  [0x1d63c, 0x1d66f, ['boldsymbol', 'mathsf']],
-  [0x1d670, 0x1d6a3, ['mathtt']],
-  [0x1d6a4, 0x1d6a5, []],
-  [0x1d6a8, 0x1d6e1, ['mathbf']],
-  [0x1d6e2, 0x1d71b, []],
-  [0x1d71c, 0x1d755, ['boldsymbol']],
-  [0x1d756, 0x1d7c9, ['boldsymbol', 'mathsf']],
-  [0x1d7ca, 0x1d7d7, ['mathbf']],
-  [0x1d7d8, 0x1d7e1, ['mathbb']],
-  [0x1d7e2, 0x1d7eb, ['mathsf']],
-  [0x1d7ec, 0x1d7f5, ['boldsymbol', 'mathsf']],
-  [0x1d7f6, 0x1d7ff, ['mathtt']],
+const latinFontBases = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+const greekFontBases = 'ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡϴΣΤΥΦΧΨΩ∇αβγδεζηθικλμνξοπρςστυφχψω∂ϵϑϰϕϱϖ';
+const digitFontBases = '0123456789';
+const mathStyles: readonly (readonly [first: number, bases: string, commands: readonly MathFontCommand[]])[] = [
+  [0x1d400, latinFontBases, ['mathbf']],
+  [0x1d434, latinFontBases, []],
+  [0x1d468, latinFontBases, ['boldsymbol']],
+  [0x1d49c, latinFontBases, ['mathcal']],
+  [0x1d4d0, latinFontBases, ['boldsymbol', 'mathcal']],
+  [0x1d504, latinFontBases, ['mathfrak']],
+  [0x1d538, latinFontBases, ['mathbb']],
+  [0x1d56c, latinFontBases, ['boldsymbol', 'mathfrak']],
+  [0x1d5a0, latinFontBases, ['mathsf']],
+  [0x1d5d4, latinFontBases, ['boldsymbol', 'mathsf']],
+  [0x1d608, latinFontBases, ['mathsf']],
+  [0x1d63c, latinFontBases, ['boldsymbol', 'mathsf']],
+  [0x1d670, latinFontBases, ['mathtt']],
+  [0x1d6a4, 'ıȷ', []],
+  [0x1d6a8, greekFontBases, ['mathbf']],
+  [0x1d6e2, greekFontBases, []],
+  [0x1d71c, greekFontBases, ['boldsymbol']],
+  [0x1d756, greekFontBases, ['boldsymbol', 'mathsf']],
+  [0x1d790, greekFontBases, ['boldsymbol', 'mathsf']],
+  [0x1d7ca, 'Ϝϝ', ['mathbf']],
+  [0x1d7ce, digitFontBases, ['mathbf']],
+  [0x1d7d8, digitFontBases, ['mathbb']],
+  [0x1d7e2, digitFontBases, ['mathsf']],
+  [0x1d7ec, digitFontBases, ['boldsymbol', 'mathsf']],
+  [0x1d7f6, digitFontBases, ['mathtt']],
 ];
 
-function styledMathScalar(scalar: string, code: number, enclosingAlphabet?: 'mathcal'): string | undefined {
+export function wrapMathFont(value: string, commands: readonly MathFontCommand[], enclosing: readonly MathFontCommand[] = []): string {
+  let shared = Math.min(commands.length, enclosing.length);
+  while (shared && !commands.slice(0, shared).every((command, index) => command === enclosing[enclosing.length - shared + index])) shared--;
+  return commands.slice(shared).reduceRight((body, command) => `\\${command}{${body}}`, value);
+}
+
+function styledMathScalar(scalar: string, code: number, enclosing: readonly MathFontCommand[]): string | undefined {
   const letterlike = letterlikeSymbols.get(scalar);
-  if (letterlike) return letterlike.command === enclosingAlphabet ? letterlike.base : `\\${letterlike.command}{${letterlike.base}}`;
+  if (letterlike) return wrapMathFont(letterlike.base, [letterlike.command], enclosing);
   if (scalar === 'ℎ') return 'h';
   if (code >= 0x27cb && code <= 0x27cd && code !== 0x27cc || code >= 0x27e6 && code <= 0x27ef) {
-    return `\\mathbf{${scalar}}`;
+    return wrapMathFont(scalar, ['mathbf'], enclosing);
   }
   if (code < 0x1d400 || code > 0x1d7ff || !/\p{Assigned}/u.test(scalar)) return undefined;
-  const style = mathStyles.find(([first, last]) => code >= first && code <= last);
-  if (!style) return undefined;
-  const base = scalar.normalize('NFKD');
-  const commands = enclosingAlphabet && style[2][0] === enclosingAlphabet ? style[2].slice(1) : style[2];
-  return commands.reduceRight((value, command) => `\\${command}{${value}}`, base === scalar ? scalar : latexText(base));
+  const style = mathStyles.find(([first, bases]) => code >= first && code < first + bases.length);
+  return style && wrapMathFont(latexText(style[1][code - style[0]]!), style[2], enclosing);
 }
 
 function isTextLetter(scalar: string): boolean {
@@ -87,13 +97,13 @@ function isTextLetter(scalar: string): boolean {
     && (!/\p{Script=Greek}/u.test(scalar) || /[ᵝᵟᵡᶿΩ]/u.test(scalar));
 }
 
-export function latexText(value: string, enclosingAlphabet?: 'mathcal'): string {
+export function latexText(value: string, enclosing: readonly MathFontCommand[] = []): string {
   const result: string[] = [];
   let prose = '';
   for (const scalar of value) {
     const code = scalar.codePointAt(0)!;
     const symbol = latexSymbolCommand(scalar);
-    const styled = styledMathScalar(scalar, code, enclosingAlphabet);
+    const styled = styledMathScalar(scalar, code, enclosing);
     const isPua = isPuaCode(code);
     const projected = isPua ? `\\text{${symbolMarker(code)}}`
       : isUnsupportedLatexScalar(scalar) ? `\\text{[OMML unresolved ${symbolMarker(code).slice(1, -1)}]}`
@@ -116,6 +126,15 @@ function isScriptAtom(text: string): boolean {
   return text.length === 1 && /^[A-Za-z0-9]/.test(text);
 }
 
+export function hasDefaultUprightGlyphs(text: string): boolean {
+  for (const glyph of text) {
+    if (/^[0-9+\-−*/=<>()[\]|.,:;!?…⋯⋮⋱∞ \t\r\n]$/u.test(glyph)) continue;
+    const command = mathSymbols.get(glyph);
+    if (!command || !infixSymbols.has(command)) return false;
+  }
+  return text.length > 0;
+}
+
 export function scriptBase(text: string): string {
   return isScriptAtom(text) ? text : `{${text}}`;
 }
@@ -131,10 +150,13 @@ export function mathFence(left: string, body: string, right: string): string {
   return `\\left${left}${separator(left)}${body}\\right${right}${separator(right)}`;
 }
 
-const symbolTerminators = new Set([...MATH_FUNCTIONS, ...'alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi varpi rho varrho sigma varsigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega leq geq neq approx cong equiv propto in notin ni subset supset subseteq supseteq cup cap emptyset forall exists neg wedge vee oplus otimes perp parallel mid infty partial nabla to leftarrow leftrightarrow Rightarrow Leftarrow Leftrightarrow mapsto uparrow downarrow ldots cdots vdots ddots aleph hbar ell Re Im angle times cdot pm mp div ast ll gg'.split(' ')]);
+const largeOperators = new Set('sum prod coprod int iint iiint oint bigcup bigcap bigvee bigwedge bigoplus bigotimes'.split(' '));
+const symbolTerminators = new Set([
+  ...MATH_FUNCTIONS, ...[...mathSymbols.values()].filter(command => !largeOperators.has(command)), 'll', 'gg',
+]);
 const infixSymbols = new Set('leq geq neq approx cong equiv propto in notin ni subset supset subseteq supseteq cup cap wedge vee oplus otimes perp parallel mid to leftarrow leftrightarrow Rightarrow Leftarrow Leftrightarrow mapsto times cdot pm mp div ast ll gg'.split(' '));
 const mathArguments = new Set('frac sqrt overset underset overline underline overbrace underbrace widehat widetilde hat tilde dot ddot dddot ddddot vec overrightarrow overleftarrow overleftrightarrow underrightarrow underleftarrow underleftrightarrow boxed phantom mathbf mathit mathbb mathcal mathfrak mathtt mathsf boldsymbol'.split(' '));
-const knownCommands = new Set([...symbolTerminators, ...mathArguments, ...'text mathrm operatorname begin end left right middle limits nolimits sum prod coprod int iint iiint oint bigcup bigcap bigvee bigwedge bigoplus bigotimes prime frown leftharpoonup rightharpoonup rightleftarrows leftrightarrows rightleftharpoons leftrightharpoons lvert rvert Vert langle rangle lfloor rfloor lceil rceil lbrack rbrack quad qquad mspace hspace not backslash textbackslash textasciicircum textasciitilde sim'.split(' ')]);
+const knownCommands = new Set([...symbolTerminators, ...mathArguments, ...largeOperators, ...'text mathrm operatorname begin end left right middle limits nolimits prime frown leftharpoonup rightharpoonup rightleftarrows leftrightarrows rightleftharpoons leftrightharpoons lvert rvert Vert langle rangle lfloor rfloor lceil rceil lbrack rbrack quad qquad mspace hspace not backslash textbackslash textasciicircum textasciitilde sim'.split(' ')]);
 const mathEnvironments = new Set('matrix gathered aligned alignedat array split cases pmatrix bmatrix Bmatrix vmatrix Vmatrix smallmatrix equation equation* eqnarray eqnarray* align align* gather gather* multline multline*'.split(' '));
 const forbiddenCommands = new Set(['verb', 'def', 'newcommand', 'catcode', 'csname']);
 const safeTextEscapes = new Set(['\\{', '\\}', '\\_', '\\%', '\\&', '\\#', '\\$']);

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { projectTable } from '../dist/grid.js';
 import { isObjectMarker, PptxCompatibility } from '../dist/pptx-compat.js';
 import { shapeTree } from '../dist/pptx-geometry.js';
 import { detectShapeGrid } from '../dist/pptx-shape-grid.js';
@@ -27,6 +28,10 @@ const transform = (tag, [x, y, w, h], extra = '', inner = '') =>
 const textbox = (id, paragraphs, xfrm = '', placeholder = '', list = '') => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Box"/>
   <p:cNvSpPr/><p:nvPr>${placeholder}</p:nvPr></p:nvSpPr><p:spPr>${xfrm}</p:spPr><p:txBody><a:lstStyle>${list}</a:lstStyle>${paragraphs}</p:txBody></p:sp>`;
 const paragraph = (text, properties = '') => `<a:p>${properties}<a:r><a:t>${text}</a:t></a:r></a:p>`;
+const drawingRun = (text, baseline, style = '') => `<a:r>${baseline === undefined ? ''
+  : `<a:rPr baseline="${baseline}" ${style}/>`}<a:t>${text}</a:t></a:r>`;
+const mathRun = text => `<m:r><m:t>${text}</m:t></m:r>`;
+const drawingMath = body => `<d:m><m:oMath>${body}</m:oMath></d:m>`;
 const slide = body => parse(xml('sld', `<p:cSld><p:spTree>${body}</p:spTree></p:cSld>`));
 const group = (shapes, extra = '') => `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="8"/></p:nvGrpSpPr><p:grpSpPr>${transform('a:xfrm', [1000, 2000, 800000, 400000], extra,
   '<a:chOff x="0" y="0"/><a:chExt cx="400000" cy="200000"/>')}</p:grpSpPr>${shapes}</p:grpSp>`;
@@ -49,6 +54,40 @@ test('PPTX compatibility chooses namespace URIs and audits symbol scalars before
   assert.equal(compatibility.audit.mappings[0].scalarIndex, 2);
   assert.match(compatibility.audit.mappings[0].mapSha256, /^[a-f0-9]{64}$/);
   assert.equal(compatibility.audit.unmapped[0].scalarIndex, 2);
+});
+
+test('PPTX DrawingML baselines preserve typography and source boundaries', async () => {
+  const x = drawingMath(mathRun('x')), sub = drawingRun('1', '-25000'), sup = drawingRun('2', '+30.0%');
+  const scripted = drawingMath(`<m:sSub><m:e>${mathRun('x')}</m:e><m:sub>${mathRun('i')}</m:sub></m:sSub>`);
+  const paragraphs = [
+    drawingMath(mathRun('𝝕')) + sub + drawingRun(':', 0),
+    x + sub + drawingRun('2', '-25%', 'b="1"') + sup + drawingRun('3'),
+    x + drawingRun('1') + sup,
+    x + drawingRun(' 1', -25000),
+    x + '<a:br/>' + sub,
+    x + sub + '<a:fld type="slidenum"><a:rPr baseline="-25000"/><a:t>5</a:t></a:fld>' + sub,
+    drawingRun('$x$') + sub,
+    drawingMath('') + sub,
+    scripted + sub,
+    x + drawingRun(String.raw`{a}\b^$&lt;sup&gt;&amp;µ`, -25000),
+    drawingRun('H') + drawingRun('2', -25000) + drawingRun('O'),
+    '<a:pPr><a:defRPr baseline="30000"/></a:pPr>' + x + drawingRun('b', 0) + drawingRun('c'),
+    x + drawingRun('，  ', -25000) + drawingRun('结果'),
+    drawingRun('&lt;su') + drawingRun('b&gt;literal&lt;/sub&gt; 1 &lt; 2'),
+    drawingRun('a&#xA;b', 30000),
+  ];
+  const root = await slide(textbox(3, paragraphs.map(contents => `<a:p>${contents}</a:p>`).join('')));
+  const compatibility = new PptxCompatibility();
+  await compatibility.normalize(root, SLIDE, 13);
+  const [shape] = shapeTree(root);
+  assert.deepEqual(shapeParagraphs(shape.element, new ListStyles(root)).map(({ text }) => text), [
+    '$\\boldsymbol{\\varpi}$<sub>1</sub>:', '$x$<sub>12</sub><sup>2</sup>3', '$x$1<sup>2</sup>',
+    '$x$<sub> 1</sub>', '$x$\n<sub>1</sub>', '$x$<sub>1</sub><sub>5</sub><sub>1</sub>',
+    '$x$<sub>1</sub>', '[equation unavailable: source empty]<sub>1</sub>', '$x_i$<sub>1</sub>',
+    String.raw`$x$<sub>{a}\b^$&lt;sup&gt;&amp;µ</sub>`, 'H<sub>2</sub>O', '$x$b<sup>c</sup>',
+    '$x$<sub>，  </sub>结果', '&lt;sub&gt;literal&lt;/sub&gt; 1 < 2', '<sup>a</sup>\n<sup>b</sup>',
+  ]);
+  assert.equal(compatibility.audit.alerts[0].code, 'MATH_SOURCE_EMPTY');
 });
 
 const preview = (id, relId) => `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Preview" descr="Formula preview"/></p:nvPicPr>
@@ -108,12 +147,12 @@ test('PPTX preserves placeholder dimensions, list hierarchy and inherited slide 
 
 test('PPTX native table merge, image and uniquely positioned text retain independent source references', async () => {
   const frame = await parse(xml('graphicFrame', `<a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol w="70"/><a:gridCol w="30"/></a:tblGrid>
-    <a:tr h="50"><a:tc gridSpan="2"><a:txBody>${paragraph('Merged')}</a:txBody></a:tc><a:tc hMerge="1"/></a:tr>
+    <a:tr h="50"><a:tc gridSpan="2"><a:txBody><a:p>${drawingRun('H')}${drawingRun('2', -25000)}${drawingRun('O')}</a:p></a:txBody></a:tc><a:tc hMerge="1"/></a:tr>
     <a:tr h="50"><a:tc><a:tcPr><a:blipFill><a:blip r:embed="image"/></a:blipFill></a:tcPr></a:tc><a:tc/></a:tr>
     </a:tbl></a:graphicData></a:graphic>`));
   const part = 'ppt/media/first.png', source = `${SLIDE}#shape-4/table`;
   const table = nativeTable(frame, 1, [0, 0, 100, 100], source, true, new Map([['image', { part, external: false }]]));
-  assert.deepEqual(table.data.table_cells.map(({ text, col_span }) => [text, col_span]), [['Merged', 2], ['[image cell]', 1], ['', 1]]);
+  assert.deepEqual(table.data.table_cells.map(({ text, col_span }) => [text, col_span]), [['H<sub>2</sub>O', 2], ['[image cell]', 1], ['', 1]]);
   const item = (id, text, box) => ({ self_ref: `#/texts/${id}`, content_layer: 'body', label: 'paragraph', text, prov: [pptxProvenance(1, box)] });
   const texts = [item(0, '$x$', [35, 40, 50, 105]), item(1, '$y$', [75, 65, 95, 85]), item(2, '$z$', [75, 65, 95, 85]), item(3, 'inside merge', [80, 12, 90, 18])];
   assert.deepEqual(fillPptxTableCells({ tables: [table], texts }), { filled: 1, sources: ['#/texts/0'] });
@@ -125,6 +164,24 @@ test('PPTX native table merge, image and uniquely positioned text retain indepen
   const sparse = tableRecord(1, [0, 0, 20000000, 20000000], 100_000, 100_000, [], 'sparse');
   assert.deepEqual(fillPptxTableCells({ tables: [sparse], texts: [item(4, 'located', [410, 610, 450, 650])] }), { filled: 1, sources: ['#/texts/4'] });
   assert.deepEqual(sparse.data.table_cells.map(({ start_row_offset_idx: row, start_col_offset_idx: column }) => [row, column]), [[3, 2]]);
+});
+
+test('PPTX table previews truncate between complete script tokens in native and filled cells', async () => {
+  const contents = drawingRun('tags &lt;sub&gt;') + drawingRun('shift', -25000) + drawingRun('x'.repeat(70));
+  const frame = await parse(xml('graphicFrame', `<a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol w="50"/><a:gridCol w="50"/></a:tblGrid>
+    <a:tr h="100"><a:tc><a:txBody><a:p>${contents}</a:p></a:txBody></a:tc><a:tc/></a:tr></a:tbl></a:graphicData></a:graphic>`));
+  const table = nativeTable(frame, 1, [0, 0, 100, 100], `${SLIDE}#shape-4/table`, true);
+  const [native, filled] = table.data.table_cells;
+  const source = { self_ref: '#/texts/0', content_layer: 'body', label: 'paragraph', text: native.text,
+    prov: [pptxProvenance(1, [55, 5, 95, 95])] };
+  assert.deepEqual(fillPptxTableCells({ tables: [table], texts: [source] }), { filled: 1, sources: ['#/texts/0'] });
+  assert.deepEqual(filled.readingAtoms, native.readingAtoms);
+  assert.deepEqual(native.readingAtoms.map(({ start, end }) => native.text.slice(start, end)), ['&lt;', '&gt;', '<sub>', '</sub>']);
+
+  const path = 'slides/1/tables/1/data.json';
+  const { cuts, lines } = projectTable(table, { maxLineChars: path.length + 64, cellPath: () => path });
+  assert.equal(cuts, 2);
+  assert.deepEqual(lines.map(line => line.split('…')[0]), ['r1c1="tags "', 'r1c2="tags "']);
 });
 
 test('PPTX group grid requires verified geometry and does not consume object markers', async () => {

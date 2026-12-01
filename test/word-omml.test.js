@@ -199,8 +199,8 @@ for (const [description, body, expected] of [
 
 for (const [body, expected] of [
   [run('ℱ'), '\\mathcal{F}'],
-  [func(run('exp'), run('(')) + run('ilθ)'), '\\exp {(}il\\theta)'],
-  [func(run('exp'), run('(')) + run('-ilθ)'), '\\exp {(}-il\\theta)'],
+  [func(run('exp'), run('(')) + run('ilθ)'), '\\exp(il\\theta)'],
+  [func(run('exp'), run('(')) + run('-ilθ)'), '\\exp(-il\\theta)'],
 ]) test(`Word OMML faithfully reads ${expected}`, async () => {
   const { object } = await materialize(body);
   const reading = textByRole(object, 'reading');
