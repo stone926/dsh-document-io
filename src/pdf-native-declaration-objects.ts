@@ -1,0 +1,161 @@
+import { inflateSync } from 'node:zlib';
+import { decodePDFRawStream, PDFArray, PDFDict, PDFHexString, PDFName, PDFNull, PDFNumber, PDFRawStream, PDFRef,
+  PDFString, pdfDocEncodingDecode } from '@cantoo/pdf-lib';
+import type { PDFContext, PDFObject } from '@cantoo/pdf-lib';
+import { DocumentError, memoryFailure } from './errors.js';
+import { PDF_CMAP_MAX_BYTES } from './pdf-native-cmap.js';
+import type { PdfCMapDeclaration } from './pdf-native-cmap.js';
+import { readPdfByteString, unusablePdfSource } from './pdf-native-declaration-lex.js';
+
+export const exactName = (name: string) => PDFName.of(name.replaceAll('#', '#23'));
+export const readObject = (dict: PDFDict, key: string) => dict.get(exactName(key), true);
+export const resolveObject = (dict: PDFDict, key: string) => dict.context.lookup(readObject(dict, key));
+export const pdfName = (value: PDFObject | undefined) => value instanceof PDFName
+  ? Buffer.from(value.asBytes()).toString('latin1') : undefined;
+export const pdfInteger = (value: PDFObject | undefined) => value instanceof PDFNumber && Number.isSafeInteger(value.asNumber())
+  ? value.asNumber() : undefined;
+
+export const maxDecodedPage = 64 * 1024 ** 2;
+const maxTextBytes = 1024 * 1024;
+
+export function preservePdfSourceFailure(error: unknown): void {
+  const memory = memoryFailure(error);
+  if (memory) throw memory;
+  if (error instanceof Error && (error.name === 'AbortError' || error instanceof DocumentError && error.code === 'FS_ABORTED')) {
+    throw error;
+  }
+}
+
+const filters = new Map([
+  ['Fl', 'FlateDecode'], ['FlateDecode', 'FlateDecode'],
+  ['LZW', 'LZWDecode'], ['LZWDecode', 'LZWDecode'],
+  ['AHx', 'ASCIIHexDecode'], ['ASCIIHexDecode', 'ASCIIHexDecode'],
+  ['A85', 'ASCII85Decode'], ['ASCII85Decode', 'ASCII85Decode'],
+  ['RL', 'RunLengthDecode'], ['RunLengthDecode', 'RunLengthDecode'],
+]);
+
+export function decodedDeclarationStream(stream: PDFRawStream, limit: number,
+  predict?: (bytes: Uint8Array, params: PDFDict, predictor: number) => Uint8Array): Uint8Array {
+  if (limit < 1 || stream.transform || readObject(stream.dict, 'F')) unusablePdfSource();
+  const filterSource = readObject(stream.dict, 'Filter');
+  const parameterSource = readObject(stream.dict, 'DecodeParms');
+  const filter = stream.dict.context.lookup(filterSource);
+  const params = stream.dict.context.lookup(parameterSource);
+  if (filterSource !== undefined && filter === undefined || parameterSource !== undefined && params === undefined) unusablePdfSource();
+  const stages = filter instanceof PDFArray ? filter.size() : filter === undefined || filter === PDFNull ? 0 : 1;
+  if (stages > 8 || params instanceof PDFArray && params.size() !== stages ||
+      stages > 1 && params !== undefined && params !== PDFNull && !(params instanceof PDFArray)) unusablePdfSource();
+  let contents = stream.getContents();
+  for (let i = 0; i < stages; i++) {
+    const name = filters.get(pdfName(filter instanceof PDFArray ? filter.lookup(i) : filter) ?? '');
+    const paramsAtStage = params instanceof PDFArray ? params.lookup(i) : params;
+    if (!name || paramsAtStage !== undefined && paramsAtStage !== PDFNull && !(paramsAtStage instanceof PDFDict)) unusablePdfSource();
+    const parameters = paramsAtStage instanceof PDFDict ? paramsAtStage : undefined;
+    const prediction = parameters && readObject(parameters, 'Predictor');
+    const predictor = prediction === undefined ? 1 : pdfInteger(stream.dict.context.lookup(prediction));
+    if (predictor === undefined || predictor !== 1 && (!predict || name !== 'FlateDecode' && name !== 'LZWDecode')) unusablePdfSource();
+    if (name === 'FlateDecode') {
+      contents = inflateSync(contents, { maxOutputLength: limit });
+    } else {
+      contents = boundedFilteredBytes(stream, contents, name, parameters, limit);
+    }
+    if (predictor !== 1) contents = predict!(contents, parameters!, predictor);
+  }
+  if (contents.length > limit) unusablePdfSource();
+  return contents;
+}
+
+function boundedFilteredBytes(source: PDFRawStream, contents: Uint8Array, filter: string, params: PDFDict | undefined, limit: number): Uint8Array {
+  const dictionary = PDFDict.withContext(source.dict.context);
+  dictionary.set(PDFName.of('Filter'), PDFName.of(filter));
+  if (params) dictionary.set(PDFName.of('DecodeParms'), params);
+  const decoder = decodePDFRawStream(PDFRawStream.of(dictionary, contents));
+  for (let length = Math.min(4096, limit + 1); ; length = Math.min(length * 2, limit + 1)) {
+    const bytes = decoder.peekBytes(length);
+    if (bytes.length > limit) unusablePdfSource();
+    if (bytes.length < length) return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  }
+}
+
+const utf16 = new TextDecoder('utf-16be', { fatal: true, ignoreBOM: true });
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+export function decodePdfActualText(bytes: Uint8Array): string | undefined {
+  if (bytes.length > maxTextBytes || bytes[0] === 0xff && bytes[1] === 0xfe) return;
+  try {
+    let output = '';
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+      output = utf16.decode(bytes.subarray(2));
+    } else if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+      output = utf8.decode(bytes.subarray(3));
+    } else {
+      for (let offset = 0; offset < bytes.length; offset += 4096) {
+        output += pdfDocEncodingDecode(bytes.subarray(offset, offset + 4096));
+      }
+    }
+    if (!/[\u0000\u001b\ufffd]/u.test(output)) return output;
+  } catch (error) {
+    preservePdfSourceFailure(error);
+  }
+}
+
+export function readPdfActualText(value: PDFObject | undefined): string | undefined {
+  if (!(value instanceof PDFString || value instanceof PDFHexString)) return;
+  const raw = value.asString();
+  if (raw.length > maxTextBytes * 4) return;
+  const enclosing = value instanceof PDFString ? `(${raw})` : `<${raw}>`;
+  return decodePdfActualText(readPdfByteString(Buffer.from(enclosing, 'latin1'), 0)!.bytes);
+}
+
+export interface PdfDeclarationFont {
+  id: string;
+  subtype?: string;
+  baseFont?: string;
+  encoding?: PdfCMapDeclaration;
+  toUnicode?: PdfCMapDeclaration;
+  toUnicodeId?: string;
+}
+
+export class PdfDeclarationFonts {
+  private readonly fonts = new Map<string, PdfDeclarationFont>();
+  private readonly cmaps = new WeakMap<PDFRawStream, PdfCMapDeclaration>();
+  private remaining = 32 * 1024 ** 2;
+
+  read(context: PDFContext, raw: PDFObject | undefined, identity: string): PdfDeclarationFont | undefined {
+    const font = context.lookup(raw);
+    if (!(font instanceof PDFDict)) return;
+    const id = raw instanceof PDFRef ? raw.toString() : identity;
+    const previous = this.fonts.get(id);
+    if (previous) return previous;
+    const toUnicode = readObject(font, 'ToUnicode');
+    const result = { id, subtype: pdfName(resolveObject(font, 'Subtype')), baseFont: pdfName(resolveObject(font, 'BaseFont')),
+      encoding: this.readCMap(font, 'Encoding'), toUnicode: this.readCMap(font, 'ToUnicode'),
+      toUnicodeId: toUnicode instanceof PDFRef ? toUnicode.toString() : toUnicode === undefined ? undefined : `${id}/ToUnicode` };
+    this.fonts.set(id, result);
+    return result;
+  }
+
+  private readCMap(font: PDFDict, key: string): PdfCMapDeclaration | undefined {
+    const raw = readObject(font, key);
+    if (raw === undefined) return;
+    const object = font.context.lookup(raw);
+    if (object instanceof PDFName) return { name: pdfName(object)! };
+    if (!(object instanceof PDFRawStream)) return { unsupported: true };
+    const cached = this.cmaps.get(object);
+    if (cached) return cached;
+    let result: PdfCMapDeclaration = { unsupported: true };
+    try {
+      const inherited = readObject(object.dict, 'UseCMap');
+      const useCMap = pdfName(object.dict.context.lookup(inherited));
+      if (inherited === undefined || useCMap) {
+        const stream = decodedDeclarationStream(object, Math.min(this.remaining, PDF_CMAP_MAX_BYTES));
+        this.remaining -= stream.length;
+        result = { stream, useCMap };
+      }
+    } catch (error) {
+      preservePdfSourceFailure(error);
+    }
+    this.cmaps.set(object, result);
+    return result;
+  }
+}

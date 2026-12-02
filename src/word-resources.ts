@@ -546,8 +546,8 @@ export class WordResources {
       const result = await this.service.derivePdfDocumentText({ source, format: 'pdf', page, signal: bound.args.signal });
       if (result.metadata.pageCount !== layout.pageCount) fail('PAGE_MAPPING_UNAVAILABLE', 'The extracted PDF page count differs from the frozen Word layout.');
       const native = match[2] === 'native';
-      const raw = native ? (JSON.parse(result.artifacts['raw.json']!.toString('utf8')) as { pages: { page: number; text: string }[] }).pages[0] : undefined;
-      const body = raw ? safeLines(split(raw.text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufffe\uffff]/gu, character =>
+      const raw = native ? (JSON.parse(result.artifacts['raw.json']!.toString('utf8')) as { pages: { page: number; text: string; nativeText?: string }[] }).pages[0] : undefined;
+      const body = raw ? safeLines(split((raw.nativeText ?? raw.text).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufffe\uffff]/gu, character =>
         `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)), this.service.config.maxLineChars).lines
         : split(result.artifacts['reading.txt']!.toString('utf8')).slice(1);
       const diagnostics = JSON.parse(result.artifacts['diagnostics.json']!.toString('utf8')) as PdfTextDiagnostics;

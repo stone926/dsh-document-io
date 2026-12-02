@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PDFDocument, PDFName, PDFString } from '@cantoo/pdf-lib';
 import sharp from 'sharp';
 import { DocumentService } from '../dist/document-service.js';
+import { planSearch } from '../dist/presentation/search.js';
 import { pdfDocumentBytes, pdfRenderCalibration } from './pdf-native-fixture.js';
 
 async function setup(t, bytes, config = {}, workspaceSuffix = '') {
@@ -24,6 +26,27 @@ function artifact(bundle, name) {
   const file = bundle.files.find(file => file.name === name);
   assert.ok(file, name);
   return Buffer.from(file.data).toString('utf8');
+}
+
+function placedText(...commands) {
+  return [{ commands: ['BT /F1 16 Tf 50 740 Td', ...commands, 'ET'].join('\n') }];
+}
+
+function actualText(value) {
+  return `<< /ActualText <FEFF${Buffer.from(value, 'utf16le').swap16().toString('hex')}> >>`;
+}
+
+async function readJson(service, args, resourceUri) {
+  const result = await service.readResource({ ...args, resourceUri, limit: 500 });
+  return JSON.parse(result.lines.map(line => line.text).join('\n'));
+}
+
+function declarationSpans(page) {
+  return (page.declarations ?? []).map(({ kind, nativeRange, logicalRange }) => ({
+    kind, nativeRange, logicalRange,
+    native: (page.nativeText ?? page.text).slice(...nativeRange),
+    logical: page.text.slice(...logicalRange),
+  }));
 }
 
 async function rgbImage(bytes) {
@@ -110,6 +133,140 @@ test('PDFium publishes complete text and page maps in a deep workspace', async t
   assert.ok(map.lines[2].rules.includes('reserved-page-marker'));
 });
 
+test('declared ActualText replaces text objects in a nested marked span once', async t => {
+  const replacement = 'Logical\nReplacement';
+  const nativeReplacement = 'Logical ReplacementLogical Replacement';
+  const namedReplacement = 'Named 𝑥';
+  const bytes = pdfDocumentBytes([
+    placedText('([) Tj', `/Span ${actualText(replacement)} BDC`, '/Span BMC', '(X) Tj', 'EMC', '(Y) Tj', 'EMC', '(]) Tj'),
+    placedText('([) Tj', '/Span /Named BDC', '(Z) Tj', 'EMC', '(]) Tj'),
+    ['plain end'],
+  ], { font: 'Courier', markedContentProperties: { Named: actualText(namedReplacement) } });
+  const { service, args } = await setup(t, bytes);
+  const page = await service.readResource({ ...args, page: 1, offset: 2 });
+  assert.deepEqual(page.lines, [{ number: 2, text: '[Logical' }, { number: 3, text: 'Replacement]' }]);
+  assert.deepEqual(page.part, { kind: 'page', index: 1, total: 3 });
+  const entry = (await readJson(service, args, `${page.root}pages/1/data.json`)).pages[0];
+  assert.equal(entry.text, `[${replacement}]`);
+  assert.equal(entry.nativeText, `[${nativeReplacement}]`);
+  assert.deepEqual(declarationSpans(entry), [{
+    kind: 'ActualText', nativeRange: [1, 1 + nativeReplacement.length], logicalRange: [1, 1 + replacement.length],
+    native: nativeReplacement, logical: replacement,
+  }]);
+  const evidence = entry.declarations[0].source;
+  assert.equal(evidence.type, 'marked-content');
+  assert.equal(evidence.objectPaths.length, 2);
+  assert.equal(evidence.showRange[1] - evidence.showRange[0], 2);
+  const pageMap = await readJson(service, args, `${page.root}pages/1/source-map.json`);
+  assert.deepEqual(pageMap.lines.map(line => line.declarationRange), [undefined, [0, 1], [0, 1]]);
+
+  const reading = await service.readResource(args);
+  assert.deepEqual(reading.lines.map(line => line.text), [
+    '[page 1]', '[Logical', 'Replacement]', '[page 2]', `[${namedReplacement}]`, '[page 3]', 'plain end',
+  ]);
+  const frozen = await service.readNavigation(args);
+  const search = pattern => planSearch(frozen, { pattern, offset: 1, targetBytes: 4096, maxBytes: 8192, args: {} });
+  assert.deepEqual((await search('Logical Replacement')).lines.map(line => line.number), [2]);
+  assert.deepEqual((await search('ReplacementLogical')).lines, []);
+  const bundle = await service.exportResource({ ...args, exportFormat: 'json', pages: '1-2' });
+  assert.equal(artifact(bundle, 'reading.txt'), `[page 1]\n[${replacement}]\n[page 2]\n[${namedReplacement}]\n`);
+  const raw = JSON.parse(artifact(bundle, 'data.json'));
+  assert.deepEqual(raw.selection, { kind: 'pages', pages: [1, 2] });
+  assert.deepEqual(raw.pages[0], entry);
+  assert.deepEqual(declarationSpans(raw.pages[1]), [{
+    kind: 'ActualText', nativeRange: [1, 1 + namedReplacement.length], logicalRange: [1, 1 + namedReplacement.length],
+    native: namedReplacement, logical: namedReplacement,
+  }]);
+  const map = JSON.parse(artifact(bundle, 'source-map.json'));
+  assert.deepEqual(map.lines.map(line => [line.page, line.line, line.declarationRange]), [
+    [1, 1, undefined], [1, 2, [0, 1]], [1, 3, [0, 1]], [2, 4, undefined], [2, 5, [0, 1]],
+  ]);
+});
+
+test('unchanged ActualText retains the native bounds of a fully covered line', async t => {
+  const text = 'Unchanged line';
+  const bytes = pdfDocumentBytes([
+    placedText(`/Span ${actualText(text)} BDC`, `(${text}) Tj`, 'EMC'),
+    placedText(`(${text}) Tj`),
+  ], { font: 'Courier' });
+  const { service, args } = await setup(t, bytes);
+  const bundle = await service.exportResource({ ...args, exportFormat: 'json' });
+  const raw = JSON.parse(artifact(bundle, 'data.json'));
+  assert.deepEqual(declarationSpans(raw.pages[0]), [{
+    kind: 'ActualText', nativeRange: [0, text.length], logicalRange: [0, text.length], native: text, logical: text,
+  }]);
+  const [{ bbox, bboxScope, declarationRange }, nativeLine] = JSON.parse(artifact(bundle, 'source-map.json')).lines
+    .filter(line => line.origin === 'source');
+  assert.ok(bbox);
+  assert.equal(bboxScope, 'source-native-line');
+  assert.ok(bbox.every((coordinate, index) => Math.abs(coordinate - nativeLine.bbox[index]) < 0.001));
+  assert.deepEqual(declarationRange, [0, 1]);
+});
+
+test('one ToUnicode character code records its whole sequence beside independently drawn text', async t => {
+  const math = '𝑥̂';
+  const bytes = pdfDocumentBytes([
+    placedText('<5B015D205B66695D> Tj'),
+    placedText('<5B585D> Tj'),
+    placedText('([fi]) Tj'),
+  ], { font: 'Times-Roman', fontEncoding: '<< /Type /Encoding /BaseEncoding /StandardEncoding /Differences [1 /fi] >>',
+    unicode: { '01': 'fi', '58': math } });
+  const { service, args } = await setup(t, bytes);
+  const reading = await service.readResource(args);
+  assert.deepEqual(reading.lines.map(line => line.text), ['[page 1]', '[fi] [fi]', '[page 2]', `[${math}]`, '[page 3]', '[fi]']);
+  const bundle = await service.exportResource({ ...args, exportFormat: 'text' });
+  assert.equal(artifact(bundle, 'reading.txt'), `[page 1]\n[fi] [fi]\n[page 2]\n[${math}]\n[page 3]\n[fi]\n`);
+  const raw = JSON.parse(artifact(bundle, 'raw.json'));
+  assert.deepEqual(raw.pages.map(declarationSpans), [[{
+    kind: 'ToUnicode', nativeRange: [1, 3], logicalRange: [1, 3], native: 'fi', logical: 'fi',
+  }], [{
+    kind: 'ToUnicode', nativeRange: [1, 4], logicalRange: [1, 4], native: math, logical: math,
+  }], []]);
+  assert.deepEqual(raw.pages.slice(0, 2).map(page => {
+    const { source } = page.declarations[0];
+    return { operator: source.operator, byteRange: source.byteRange, sourceCode: source.sourceCode, codeCount: source.codeCount };
+  }), [
+    { operator: 'Tj', byteRange: [1, 2], sourceCode: '01', codeCount: 1 },
+    { operator: 'Tj', byteRange: [1, 2], sourceCode: '58', codeCount: 1 },
+  ]);
+  const map = JSON.parse(artifact(bundle, 'source-map.json'));
+  assert.deepEqual(map.lines.map(line => line.declarationRange), [undefined, [0, 1], undefined, [0, 1], undefined, undefined]);
+});
+
+test('an empty ActualText declaration explicitly omits painted text', async t => {
+  const bytes = pdfDocumentBytes([placedText('/Span << /ActualText () >> BDC', '(XY) Tj', 'EMC')]);
+  const { service, args } = await setup(t, bytes);
+  const reading = await service.readResource(args);
+  assert.deepEqual(reading.lines, [
+    { number: 1, text: '[page 1]' },
+    { number: 2, text: '[no reading text; page contains a blank text alternative]' },
+  ]);
+  assert.ok(!reading.alerts.some(alert => alert.code === 'PDF_NO_NATIVE_TEXT'));
+  const entry = (await readJson(service, args, `${reading.root}data.json`)).pages[0];
+  assert.equal(entry.text, '');
+  assert.equal(entry.nativeText, 'XY');
+  assert.deepEqual(declarationSpans(entry), [{
+    kind: 'ActualText', nativeRange: [0, 2], logicalRange: [0, 0], native: 'XY', logical: '',
+  }]);
+});
+
+test('a declared wrap hyphen and a declared noncharacter retain their distinct source values', async t => {
+  const bytes = pdfDocumentBytes([['recom-', 'mendation'], ['AXB']], { unicode: { '2D': '-', '58': '\ufffe' } });
+  const { service, args } = await setup(t, bytes);
+  const bundle = await service.exportResource({ ...args, exportFormat: 'json' });
+  const raw = JSON.parse(artifact(bundle, 'data.json'));
+  assert.equal(raw.pages[0].nativeText, 'recom\ufffemendation');
+  assert.equal(raw.pages[0].text, 'recom-mendation');
+  assert.deepEqual(declarationSpans(raw.pages[0]), [{
+    kind: 'ToUnicode', nativeRange: [5, 6], logicalRange: [5, 6], native: '\ufffe', logical: '-',
+  }]);
+  assert.deepEqual(declarationSpans(raw.pages[1]), [{
+    kind: 'ToUnicode', nativeRange: [1, 2], logicalRange: [1, 2], native: '\ufffe', logical: '\ufffe',
+  }]);
+  assert.equal(artifact(bundle, 'reading.txt'), '[page 1]\nrecom-mendation\n[page 2]\nA\\ufffeB\n');
+  assert.deepEqual(bundle.alerts.filter(alert => alert.code === 'PDF_NONCHARACTERS').map(alert => alert.unit.index), [2]);
+});
+
 test('native Chinese text and unsupported private-use code points retain source evidence', async t => {
   const bytes = pdfDocumentBytes([['ABC']], { unicode: { '41': '中', '42': '文', '43': '\uf0b3' } });
   const { service, args } = await setup(t, bytes);
@@ -184,4 +341,27 @@ test('page and artifact budgets bound real extraction before a reading window is
 test('corrupt PDFs surface a source error through the normal text entry point', async t => {
   const { service, args } = await setup(t, Buffer.from('%PDF-1.4\n%%EOF\n'));
   await assert.rejects(service.readResource(args), { code: 'DOCUMENT_CORRUPT', stage: 'pdf-text' });
+});
+
+test('unlocated structure claims retain their diagnostics on pages with no eligible declarations', async t => {
+  const document = await PDFDocument.create({ updateMetadata: false });
+  const page = document.addPage();
+  page.drawText('Visible text', { x: 50, y: 500 });
+  const { context } = document;
+  const root = context.register(context.obj({ Type: 'StructTreeRoot', K: [
+    { Type: 'StructElem', S: 'Span', Pg: page.ref, K: 0, ActualText: PDFString.of('missing marked content') },
+    { Type: 'StructElem', S: 'Span', K: 0, ActualText: PDFString.of('missing page and content') },
+  ] }));
+  document.catalog.set(PDFName.of('StructTreeRoot'), root);
+  const { service, args } = await setup(t, await document.save());
+  const result = await service.readResource(args);
+  assert.deepEqual(result.lines.map(line => line.text), ['[page 1]', 'Visible text']);
+  const json = await service.exportResource({ ...args, exportFormat: 'json' });
+  const [raw] = JSON.parse(artifact(json, 'data.json')).pages;
+  assert.equal(raw.text, 'Visible text');
+  assert.equal(raw.declarations, undefined);
+  assert.deepEqual(raw.diagnostics.declarationIssues, {
+    unboundActualText: 1, unboundTextShows: 0, structureInspectionUnavailable: true,
+  });
+  assert.ok(raw.diagnostics.alerts.some(alert => alert.code === 'PDF_DECLARATION_COVERAGE'));
 });

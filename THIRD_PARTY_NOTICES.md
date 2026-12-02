@@ -63,6 +63,9 @@ Database before locking.
 
 ## PDFium
 
+PDF source declaration parsing uses the separately installed MIT-licensed
+`@cantoo/pdf-lib` package to read PDF objects and references.
+
 PDF text extraction and physical page rendering use the separately installed
 `@embedpdf/engine-runtime` 3.4.0 loader and its native platform or WebAssembly
 runtime package. EmbedPDF licenses these packages under Apache-2.0 and ships

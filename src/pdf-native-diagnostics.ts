@@ -24,7 +24,13 @@ export interface PdfCharacterCounts {
 export interface PdfDiagnosticAlert { code: string; message: string; count?: number; severity?: 'info' }
 export type PdfSemanticQuality = 'known-loss' | 'not-verified';
 
-export function pdfPageDiagnostics(text: string, page: number, pua: PdfPuaAudit, layout: PdfLayoutAudit, unicodeMappingErrors: number) {
+export interface PdfDeclarationIssues {
+  unboundActualText: number; unboundTextShows: number; budgetExceeded?: true;
+  sourceInspectionUnavailable?: true; structureInspectionUnavailable?: true;
+}
+
+export function pdfPageDiagnostics(text: string, page: number, pua: PdfPuaAudit, layout: PdfLayoutAudit, unicodeMappingErrors: number,
+  declarationIssues?: PdfDeclarationIssues, declaredEmpty = false) {
   const counts: PdfCharacterCounts = { characters: 0, nonWhitespaceCharacters: 0, replacementCharacters: 0,
     privateUseCharacters: pua.rawPrivateUseCharacters, controlCharacters: 0, directionControls: 0, noncharacters: 0,
     unicodeMappingErrors, decodedPrivateUseCharacters: pua.decodedPrivateUseCharacters, unresolvedPrivateUseCharacters: pua.unresolvedPrivateUseCharacters };
@@ -38,20 +44,24 @@ export function pdfPageDiagnostics(text: string, page: number, pua: PdfPuaAudit,
     else if (SURROGATE.test(character)) counts.unicodeMappingErrors++;
   }
   const alerts: PdfDiagnosticAlert[] = [];
-  if (!counts.nonWhitespaceCharacters) alerts.push({ code: 'PDF_NO_NATIVE_TEXT',
+  if (!counts.nonWhitespaceCharacters && !declaredEmpty) alerts.push({ code: 'PDF_NO_NATIVE_TEXT',
     message: 'The native text layer is empty. Inspect the page image for visual content.' });
   const losses: [number, string, string][] = [
-    [counts.replacementCharacters, 'PDF_REPLACEMENT_CHARACTERS', 'Replacement characters are present in the native text. Verify the page image.'],
+    [counts.replacementCharacters, 'PDF_REPLACEMENT_CHARACTERS', 'Replacement characters are present in the page reading. Verify the page image.'],
     [counts.unresolvedPrivateUseCharacters, 'SYMBOL_PUA_UNMAPPED', 'Private-use characters without admitted font mappings appear as code-point markers. Verify the page image.'],
-    [counts.controlCharacters, 'PDF_CONTROL_CHARACTERS', 'Control codes for glyphs with no usable Unicode value appear as \\uXXXX escapes. Verify the page image.'],
-    [counts.noncharacters, 'PDF_NONCHARACTERS', 'Unicode noncharacters in the native text appear as \\uXXXX escapes. Verify the page image.'],
+    [counts.controlCharacters, 'PDF_CONTROL_CHARACTERS', 'Control characters in the page reading appear as \\uXXXX escapes. Inspect the page image and available source declarations.'],
+    [counts.noncharacters, 'PDF_NONCHARACTERS', 'Unicode noncharacters in the page reading appear as \\uXXXX escapes. Verify the page image.'],
     [counts.unicodeMappingErrors, 'PDF_UNICODE_MAPPING_ERRORS', 'The native text backend encountered invalid or missing Unicode mappings. Verify the page image.'],
   ];
   for (const [count, code, message] of losses) if (count) alerts.push({ count, code, message });
   const semanticQuality: PdfSemanticQuality = alerts.length ? 'known-loss' : 'not-verified';
   if (counts.directionControls) alerts.push({ code: 'PDF_DIRECTION_CONTROLS', severity: 'info', count: counts.directionControls,
-    message: 'Direction controls in the native text appear as \\uXXXX escapes.' });
+    message: 'Direction controls in the page reading appear as \\uXXXX escapes.' });
   if (counts.decodedPrivateUseCharacters) alerts.push({ code: 'SYMBOL_PUA_DECODED', severity: 'info',
     message: 'Private-use characters were decoded using declared source fonts and locked symbol tables. The raw text and mapping evidence are retained.' });
-  return { page, semanticQuality, counts, alerts, pua, layout };
+  if (declarationIssues) alerts.push({ code: 'PDF_DECLARATION_COVERAGE', severity: 'info',
+    message: declarationIssues.sourceInspectionUnavailable
+      ? 'Source declaration inspection was unavailable for this page. The reading uses the native extraction.'
+      : 'Some text declarations could not be independently located. The page diagnostics give the extent of declaration coverage.' });
+  return { page, semanticQuality, counts, alerts, pua, layout, ...(declarationIssues && { declarationIssues }) };
 }

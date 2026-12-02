@@ -44,7 +44,11 @@ Word 阅读配方为 `word-source-graph-v29-heading-decoration`。没有 cursor 
 
 ## PDF 原生文字
 
-[pdf-worker-client.ts](../../src/pdf-worker-client.ts) 通过 `WorkerSupervisor` 调度 [pdf-worker.ts](../../src/pdf-worker.ts) Node 子进程，执行超时或取消时终止该进程。[pdfium-engine.ts](../../src/pdfium-engine.ts) 调用 `@embedpdf/engine-runtime` 提供的平台 PDFium，运行时也提供 WASM 变体。后端身份包含实际加载的运行时和二进制摘要。`raw.json` 按物理页保存 PDFium 的文本顺序、换行、空白和私用区码位。字符索引补回范围接口遗漏的源字形，映射不确定时记入诊断。物理页和图形状态的裁切边界参与筛选。[pdf-native-extraction.ts](../../src/pdf-native-extraction.ts) 生成阅读与诊断产物。原 PDF 和 Word 布局 PDF 使用同一提取器，图像在同一 Node worker 中独立于正文提取执行。
+[pdf-worker-client.ts](../../src/pdf-worker-client.ts) 通过 `WorkerSupervisor` 调度 [pdf-worker.ts](../../src/pdf-worker.ts) Node 子进程，执行超时或取消时终止该进程。[pdfium-engine.ts](../../src/pdfium-engine.ts) 调用 `@embedpdf/engine-runtime` 提供的平台 PDFium，运行时也提供 WASM 变体。后端身份包含实际加载的运行时和二进制摘要。`raw.json` 的每个物理页以 `text` 保存用于阅读的逻辑文字。源声明改变 PDFium 提取结果时，`nativeText` 保存替换前的提取文字。字符索引补回范围接口遗漏的源字形，映射不确定时记入诊断。物理页和图形状态的裁切边界参与筛选。[pdf-native-extraction.ts](../../src/pdf-native-extraction.ts) 生成阅读与诊断产物。原 PDF 和 Word 布局 PDF 使用同一提取器，图像在同一 Node worker 中独立于正文提取执行。
+
+PDF 文字 worker 从源快照的末次交叉引用开始，沿增量修订链定位生效的页、内容流、Form 和字体对象。来源明确的 `/ActualText` 按其覆盖范围替代一次。结构元素通过物理页和标记内容编号（MCID）关联到相应内容。替代文本与原生文字一致时保留原生行的位置。文字显示操作使用当前字体的 Encoding 确定字符码边界，再按该字体的 `/ToUnicode` 解码。一个源字符码可对应多个 Unicode 字符。阅读、搜索和文字导出使用同一份逻辑文字。
+
+`data.json` 和导出的页记录以 `declarations` 保存已核对的声明。每项的 `nativeRange`、`logicalRange` 分别定位到本页原生提取文字与逻辑文字，单位为 UTF-16，区间左闭右开。范围长度允许为零。源证据包括页对象、调用位置、对象路径，以及标记范围或字体、CMap、操作数和实际字符码。`source-map.json` 中的 `declarationRange` 是当前逻辑源行对应的页内声明索引区间，续行沿用折行前的源行范围。无法定位的声明沿用 PDFium 文字。页诊断的 `declarationIssues` 分别记录未绑定的替代文本、未完全绑定的文字显示操作，以及源文件或结构树检查是否可用。跨页结构声明按涉及的物理页计数。
 
 阅读投影保留正文的行顺序，规范化换行、按四列制表位展开 TAB、转义指定控制符和保留页标记，并按 UTF-16 行宽折行。字符证据能够逐字复原整页文本时，投影才使用其字形位置和字体证据。对字形共用基线且位置连续的横排中文行，投影根据字形横坐标恢复行内次序。`source-map.json` 的 `horizontal-glyph-order` 规则和值 `inlineSourceRangesUtf16` 记录重排前文本的范围及其呈现顺序。有明确标签且有位置证据的页边信息移到页末。私用区码位按来源字体与锁定字表解码，未解析的码位在正文以可见标记呈现。`source-map.json` 区分源文字与生成内容，文字定位粒度为 `physical-page-only`。完整处理表示已处理所请求的物理页，诊断记录已知的文字层损失。
 

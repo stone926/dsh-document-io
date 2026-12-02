@@ -16,7 +16,7 @@
 
 工作簿的 HTML 和 Markdown 按冻结工作表生成完整的结构表，保留跨行跨列及原公式。CSV/TSV 接受一张表或一个选区，保留保存值、来源公式和 `semantics.json`，合并覆盖位置为空。单格及区域 JSON URI 按需从冻结 IR 解析，选区超出该绑定覆盖时返回资源错误。
 
-PDF 根 Text/Markdown/HTML/JSON 导出先完整提取并校验全部物理页；显式 pages 只完成所选页集合并明确 selection。Text 保留生成的 `[page n]`，Markdown 使用安全文字围栏，HTML 使用转义 `<pre>`；reading.txt、page-index.json 和 source-map.json 区分原始文字与 generated marker。它们复用同一原生配方。PDF 原生文字没有可用结构表供 CSV/TSV 猜造表格。PDF/PPT 可用 pages 选择；DOCX/工作簿没有可靠原生页文本映射。PNG 文档必须显式 pages（如 `1,3-5` 或 `all`）；图片叶/区域图不能再混 pages。
+PDF 根 Text/Markdown/HTML/JSON 导出先完整提取并校验全部物理页；显式 pages 只完成所选页集合并明确 selection。Text 保留生成的 `[page n]`，Markdown 使用安全文字围栏，HTML 使用转义 `<pre>`；reading.txt、page-index.json 和 source-map.json 区分原始文字与 generated marker。页记录携带已绑定的逻辑文字声明和源范围。选页导出保留原物理页号和页内声明编号。PDF 原生文字没有可用结构表供 CSV/TSV 猜造表格。PDF/PPT 可用 pages 选择；DOCX/工作簿没有可靠原生页文本映射。PNG 文档必须显式 pages（如 `1,3-5` 或 `all`）；图片叶/区域图不能再混 pages。
 
 PNG 的 `pages` 对 PDF 指物理页，对 Word 指布局页，对演示稿指包含隐藏幻灯片的源顺序，对工作簿指打印 PDF 页。`maxDocumentPages` 限制一次导出的页数。整份文档超限时，可用页号或页段单独导出。导出逐张累计图像字节，达到总字节上限后无法再加入下一张图。工作簿的精确 `sheet` 与 `range` 可另选保存网格，范围内的隐藏内容可见。图像叶按部署的图像预算保存，附件服务按当前会话的限制处理交付给模型的副本。[图片与 Office 路径](images-and-office.md)
 

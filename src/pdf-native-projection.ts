@@ -3,12 +3,14 @@ import type { PdfLayout, PdfLineLocation } from './pdf-native-layout.js';
 import type { PdfProjectionPolicy } from './pdf-native-policy.js';
 import type { PdfPuaAudit, PuaMapping, PuaMarker } from './pdf-native-pua.js';
 import { pdfSourceLines, pdfWhitespaceOnly } from './pdf-native-source.js';
+import type { PdfOffsetRange } from './pdf-native-source.js';
 
-type GeneratedReason = 'page-marker' | 'visual-only-page' | 'layout-region-marker';
+type GeneratedReason = 'page-marker' | 'visual-only-page' | 'declared-empty-page' | 'layout-region-marker';
 type SourceMapping = Partial<PdfLineLocation> & {
   page: number; origin: 'source'; mapping: 'physical-page-only'; sourceLine: number; rules: string[];
   bbox: PdfLineLocation['bbox']; puaMappings?: PuaMapping[]; unmappedPuaMarkers?: PuaMarker[];
   transformationScope?: 'source-line-before-wrap';
+  declarationRange?: PdfOffsetRange;
 };
 export type PdfLineMapping = SourceMapping | { page: number; origin: 'generated'; reason: GeneratedReason; contentLayer?: string };
 
@@ -54,9 +56,14 @@ function bySourceLine<T extends { sourceLine: number }>(records: readonly T[]): 
   return result;
 }
 
-export function* projectNativePdfPage(text: string, page: number, policy: PdfProjectionPolicy, pua: PdfPuaAudit, layout?: PdfLayout): Generator<[string, PdfLineMapping]> {
+export function* projectNativePdfPage(text: string, page: number, policy: PdfProjectionPolicy, pua: PdfPuaAudit, layout?: PdfLayout,
+  declarationLines?: ReadonlyMap<number, PdfOffsetRange>, declaredEmpty = false): Generator<[string, PdfLineMapping]> {
   yield [`[page ${page}]`, { page, origin: 'generated', reason: 'page-marker' }];
   if (!pua.rawPrivateUseCharacters && pdfWhitespaceOnly(text)) {
+    if (declaredEmpty) {
+      yield ['[no reading text; page contains a blank text alternative]', { page, origin: 'generated', reason: 'declared-empty-page' }];
+      return;
+    }
     yield ['[visual-only page; image read required]', { page, origin: 'generated', reason: 'visual-only-page', contentLayer: 'visual-only' }];
   }
   if (!text) return;
@@ -80,6 +87,8 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
     }
     const puaMappings = mappings.get(sourceLine), unmappedPuaMarkers = markers.get(sourceLine);
     const rules: string[] = [];
+    const declarationRange = declarationLines?.get(sourceLine);
+    if (declarationRange) rules.push('source-declared-text');
     if (inlineSourceRangesUtf16) rules.push('horizontal-glyph-order');
     if (normalized) rules.push('normalize-newlines');
     if (puaMappings) rules.push('font-pua-decode');
@@ -104,7 +113,8 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
       const evidence = part ? {} : { ...(inlineSourceRangesUtf16 && { inlineSourceRangesUtf16, transformationScope: 'source-line-before-wrap' as const }),
         ...(puaMappings ? { puaMappings, transformationScope: 'source-line-before-wrap' as const } : {}),
         ...(unmappedPuaMarkers ? { unmappedPuaMarkers, transformationScope: 'source-line-before-wrap' as const } : {}) };
-      yield [value, { page, origin: 'source', mapping: 'physical-page-only', sourceLine, rules: partRules, bbox: null, ...position, ...evidence }];
+      yield [value, { page, origin: 'source', mapping: 'physical-page-only', sourceLine, rules: partRules, bbox: null, ...position, ...evidence,
+        ...(declarationRange && { declarationRange, transformationScope: 'source-line-before-wrap' }) }];
       part++;
     }
   }

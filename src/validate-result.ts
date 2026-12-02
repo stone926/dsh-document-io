@@ -6,9 +6,10 @@ import { createHash } from 'node:crypto';
 import { isEbook } from './document-formats.js';
 import { EBOOK_READING_LINE_LIMIT } from './ebook-reading.js';
 import { posix } from 'node:path';
-import { sourceScalars } from './pdf-native-source.js';
+import { pdfWhitespaceOnly, sourceScalars } from './pdf-native-source.js';
 import { hasUnescapedPdfControls } from './pdf-native-diagnostics.js';
 import { pdfProjectionPolicy } from './pdf-native-policy.js';
+import { validatePdfDeclarationCoverage, validatePdfDeclarations } from './pdf-declaration-validation.js';
 import { isPuaCode } from './symbol-maps.js';
 
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -188,15 +189,32 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
     requireProtocol(object(entry.readingRange) && entry.readingRange.startLine === next && entry.readingRange.endLine === entry.endLine && entry.mapping === 'physical-page-only' && entry.sourceTextArtifact === 'raw.json' && entry.sourceTextPointer === `/pages/${position}/text`);
     requireProtocol(lines[next - 1] === `[page ${page}]`);
     requireProtocol(object(source) && source.page === page && typeof source.text === 'string' && object(source.diagnostics));
+    const declarationLines = validatePdfDeclarations(source.text, source.nativeText, source.declarations);
+    const declaredEmpty = declarationLines !== undefined && pdfWhitespaceOnly(source.text)
+      && Array.isArray(source.declarations) && source.declarations.some((item: unknown) => object(item) && item.kind === 'ActualText');
+    const seenDeclarationLines = new Set<number>();
     requireProtocol(object(pageDiagnostics) && pageDiagnostics.page === page && ['known-loss', 'not-verified'].includes(String(pageDiagnostics.semanticQuality)) && Array.isArray(pageDiagnostics.alerts));
+    validatePdfDeclarationCoverage(pageDiagnostics.declarationIssues, pageDiagnostics.alerts);
+    requireProtocol(canonicalJson(pageDiagnostics.declarationIssues) === canonicalJson(source.diagnostics.declarationIssues));
     const puaPolicy = object(metadata.textPolicy) ? metadata.textPolicy.puaPolicy : undefined;
     if (puaPolicy !== undefined) validatePuaEvidence(puaPolicy, source.text, source.diagnostics, pageDiagnostics, sourceMap.lines.slice(next - 1, entry.endLine));
     let rawLines: string[] | undefined;
     for (let line = next; line <= entry.endLine; line++) {
       const mapping = sourceMap.lines[line - 1];
       requireProtocol(object(mapping) && mapping.line === line && mapping.page === page);
+      const sourceLine = mapping.origin === 'source' && typeof mapping.sourceLine === 'number' ? mapping.sourceLine : undefined;
+      const expected = sourceLine !== undefined ? declarationLines?.get(sourceLine) : undefined;
+      if (expected && sourceLine !== undefined) seenDeclarationLines.add(sourceLine);
+      requireProtocol(expected ? Array.isArray(mapping.declarationRange) && mapping.declarationRange.length === 2
+        && mapping.declarationRange[0] === expected[0] && mapping.declarationRange[1] === expected[1]
+        && Array.isArray(mapping.rules) && mapping.rules.includes('source-declared-text')
+        && mapping.transformationScope === 'source-line-before-wrap' : mapping.declarationRange === undefined
+        && !(Array.isArray(mapping.rules) && mapping.rules.includes('source-declared-text')));
       if (line === next) requireProtocol(mapping.origin === 'generated' && mapping.reason === 'page-marker' && mapping.bbox === undefined && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
-      else if (mapping.origin === 'generated') requireProtocol((mapping.reason === 'layout-region-marker' && ['page-note', 'page-margin', 'page-metadata'].includes(String(mapping.contentLayer)) || mapping.reason === 'visual-only-page' && lines[line - 1] === '[visual-only page; image read required]') && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
+      else if (mapping.origin === 'generated') requireProtocol((mapping.reason === 'layout-region-marker' && ['page-note', 'page-margin', 'page-metadata'].includes(String(mapping.contentLayer))
+        || mapping.reason === 'visual-only-page' && lines[line - 1] === '[visual-only page; image read required]'
+        || mapping.reason === 'declared-empty-page' && declaredEmpty && lines[line - 1] === '[no reading text; page contains a blank text alternative]')
+        && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
       else {
         const bounds = mapping.bbox;
         requireProtocol(mapping.origin === 'source' && mapping.mapping === 'physical-page-only' && (bounds === null || Array.isArray(bounds) && bounds.length === 4 && bounds.every(value => typeof value === 'number' && Number.isFinite(value)) && bounds[0] <= bounds[2] && bounds[1] <= bounds[3] && mapping.coordinateOrigin === 'TOPLEFT' && mapping.unit === 'pdf-point') && Array.isArray(mapping.rules) && mapping.rules.every(rule => typeof rule === 'string'));
@@ -208,6 +226,7 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
       }
       if (line !== next) requireProtocol(!/^\s*\[page [1-9]\d*\]\s*$/.test(lines[line - 1]!));
     }
+    requireProtocol(declaredEmpty || seenDeclarationLines.size === (declarationLines?.size ?? 0));
     next = entry.endLine + 1;
   }
   requireProtocol(next === lines.length + 1);

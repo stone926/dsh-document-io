@@ -7,6 +7,10 @@ import { addPointer, pdfTextStage } from './pdfium-engine-runtime.js';
 import type { PdfiumRuntime } from './pdfium-engine-runtime.js';
 import { displayBox, intersectsBox, pageClipBoxes, retainPageCharacters } from './pdfium-engine-clip.js';
 import { openPdfiumDocumentHandle, pdfiumPageGeometry, type PdfiumBox } from './pdfium-engine-document.js';
+import type { PdfDeclarationPage } from './pdf-native-declaration-source.js';
+import { bindPdfDeclarations } from './pdf-native-declaration-bind.js';
+import { structureDeclarationIssues, type PdfLogicalReading } from './pdf-native-declaration-reading.js';
+import { PdfiumDeclarationObjects } from './pdfium-engine-objects.js';
 
 export { pdfiumEngineIdentity } from './pdfium-engine-runtime.js';
 export type { PdfiumIdentity } from './pdfium-engine-runtime.js';
@@ -26,7 +30,7 @@ export interface PdfiumCharacter {
   font?: PdfiumFontEvidence;
 }
 
-export interface PdfiumPage {
+export interface PdfiumPage extends PdfLogicalReading {
   width: number;
   height: number;
   rotation: number;
@@ -48,18 +52,28 @@ function corrupt(message: string, details?: { page?: number; pdfiumError?: numbe
 
 export async function openPdfiumDocument(bytes: Uint8Array, password?: string): Promise<PdfiumDocument> {
   const document = await openPdfiumDocumentHandle(bytes, pdfTextStage, password);
-  return {
-    pageCount: document.pageCount,
-    readPage(page, maxCharacters) {
-      return document.withPage(page, handle =>
-        readPage(document.runtime, handle, page, Math.min(MAX_PAGE_CHARACTERS, maxCharacters ?? MAX_PAGE_CHARACTERS)));
-    },
-    close: () => document.close(),
-  };
+  try {
+    const { openPdfDeclarationSource } = await import('./pdf-native-declaration-source.js');
+    const source = await openPdfDeclarationSource(bytes);
+    return {
+      pageCount: document.pageCount,
+      readPage(page, maxCharacters) {
+        return document.withPage(page, handle => readPage(document.runtime, handle, page,
+          Math.min(MAX_PAGE_CHARACTERS, maxCharacters ?? MAX_PAGE_CHARACTERS),
+          source?.pageCount === document.pageCount ? source.readPage(page) : undefined));
+      },
+      close: () => document.close(),
+    };
+  } catch (error) {
+    document.close();
+    throw error;
+  }
 }
 
-function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacters: number): PdfiumPage {
+function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacters: number, declarationSource?: PdfDeclarationPage): PdfiumPage {
   const { api } = runtime;
+  const source = declarationSource && String(api.EPDFPage_GetObjectNumber(page)) === declarationSource.pageId.split(' ')[0]
+    ? declarationSource : undefined;
   const textPage = api.FPDFText_LoadPage(page);
   if (!textPage) throw corrupt('PDFium could not read the selected page text.', { page: number });
   try {
@@ -73,9 +87,21 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
       const { width, height, rotation, box: crop } = pdfiumPageGeometry(runtime, page, scratch, number, pdfTextStage);
       const rangeText = readText(runtime, textPage, count);
       const visiblePage: PdfiumBox = [0, 0, width, height];
-      const clips = count ? pageClipBoxes(runtime, page, scratch, crop, rotation) : new Map<Ptr, PdfiumBox>();
-      const characters = readCharacters(runtime, textPage, scratch, crop, rotation, rangeText, count, visiblePage, clips);
-      return { width, height, rotation, text: characters.map(character => character.text).join(''), characters };
+      const objects = source && (source.actualText.length || source.shows.some(show => show.font?.toUnicode))
+        ? new PdfiumDeclarationObjects(runtime, textPage, scratch, source) : undefined;
+      const clips = count || objects ? pageClipBoxes(runtime, page, scratch, crop, rotation, objects) : new Map<Ptr, PdfiumBox>();
+      objects?.bind(page);
+      const characters = readCharacters(runtime, textPage, scratch, crop, rotation, rangeText, count, visiblePage, clips, objects);
+      const text = characters.map(character => character.text).join('');
+      let reading: PdfLogicalReading;
+      if (objects) {
+        reading = bindPdfDeclarations(objects, characters, text, maxCharacters);
+      } else {
+        const declarationIssues = source ? structureDeclarationIssues(source)
+          : { unboundActualText: 0, unboundTextShows: 0, sourceInspectionUnavailable: true as const };
+        reading = declarationIssues ? { declarationIssues } : {};
+      }
+      return { width, height, rotation, text, characters, ...reading };
     } finally { runtime.free(scratch); }
   } finally { api.FPDFText_ClosePage(textPage); }
 }
@@ -143,7 +169,7 @@ function* indexedCharacters(runtime: PdfiumRuntime, textPage: Ptr, text: string,
 }
 
 function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, crop: PdfiumBox, rotation: number,
-  text: string, count: number, visiblePage: PdfiumBox, clips: ReadonlyMap<Ptr, PdfiumBox>) {
+  text: string, count: number, visiblePage: PdfiumBox, clips: ReadonlyMap<Ptr, PdfiumBox>, objects?: PdfiumDeclarationObjects) {
   const { api } = runtime;
   const characters: PdfiumCharacter[] = [];
   const objectIndices = new Map<Ptr, number>();
@@ -158,6 +184,7 @@ function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, cro
     if (index < 0 || item.generated) continue;
     item.bbox = characterBox(runtime, textPage, index, scratch, crop, rotation);
     const object = api.FPDFText_GetTextObject(textPage, index);
+    if (object) objects?.observe(object, item, index);
     const clip = clips.get(object);
     if (item.bbox && (!intersectsBox(item.bbox, visiblePage) || clip && !intersectsBox(item.bbox, clip))) {
       clipped.add(item);

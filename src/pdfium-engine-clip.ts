@@ -5,7 +5,7 @@ import { addPointer, pdfTextStage, type PdfiumRuntime } from './pdfium-engine-ru
 
 type Matrix = [number, number, number, number, number, number];
 const identity: Matrix = [1, 0, 0, 1, 0, 0];
-const textObject = 1, formObject = 5;
+const textObject = 1, pathObject = 2, formObject = 5;
 const maxGeometryEntries = 1_000_000;
 
 export function displayBox(left: number, bottom: number, right: number, top: number,
@@ -37,7 +37,13 @@ function formTransform(runtime: PdfiumRuntime, form: Ptr, scratch: Ptr, outer: M
     xx * e + xy * f + tx, yx * e + yy * f + ty];
 }
 
-export function pageClipBoxes(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr, crop: PdfiumBox, rotation: number) {
+export interface PdfiumPaintVisitor {
+  needsBounds: boolean;
+  object(holder: Ptr, index: number, handle: Ptr, type: number, fullyVisible: boolean): void;
+}
+
+export function pageClipBoxes(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr, crop: PdfiumBox, rotation: number,
+  visitor?: PdfiumPaintVisitor) {
   const { api } = runtime;
   const clips = new Map<Ptr, PdfiumBox>();
   let remaining = maxGeometryEntries;
@@ -45,18 +51,22 @@ export function pageClipBoxes(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr, c
     remaining -= Math.max(0, entries);
     if (remaining < 0) throw new DocumentError('DOCUMENT_TOO_LARGE', 'PDF page clipping geometry exceeds the native text budget.', pdfTextStage);
   }
-  function objectClip(object: Ptr, matrix: Matrix, inherited?: PdfiumBox) {
+  type Clip = { box?: PdfiumBox; rectangular: boolean };
+  function objectClip(object: Ptr, matrix: Matrix, inherited: Clip): Clip {
     const clip = api.FPDFPageObj_GetClipPath(object);
     if (!clip) return inherited;
     const paths = api.FPDFClipPath_CountPaths(clip);
+    if (paths === -1) return inherited;
     budget(paths);
-    let bounds = inherited;
+    let bounds = inherited.box, rectangular = inherited.rectangular && paths > 0;
     const [a, b, c, d, e, f] = matrix;
     for (let path = 0; path < paths; path++) {
       const count = api.FPDFClipPath_CountPathSegments(clip, path);
       budget(count);
-      if (count < 0) continue;
+      if (count < 0) { rectangular = false; continue; }
       let left = Infinity, bottom = Infinity, right = -Infinity, top = -Infinity;
+      const points: [number, number][] = [];
+      const checkRectangle = visitor?.needsBounds && rectangular && (count === 4 || count === 5);
       for (let index = 0; index < count; index++) {
         const segment = api.FPDFClipPath_GetPathSegment(clip, path, index);
         if (!segment || !api.FPDFPathSegment_GetPoint(segment, scratch, addPointer(scratch, 4))) {
@@ -66,15 +76,46 @@ export function pageClipBoxes(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr, c
         const point = runtime.view(scratch, 8);
         const x = point.getFloat32(0, true), y = point.getFloat32(4, true);
         const px = a * x + c * y + e, py = b * x + d * y + f;
+        if (checkRectangle && api.FPDFPathSegment_GetType(segment) === (index === 0 ? 2 : 0)) points.push([px, py]);
         left = Math.min(left, px); right = Math.max(right, px);
         bottom = Math.min(bottom, py); top = Math.max(top, py);
       }
       const next: PdfiumBox = count === 0 ? [0, 0, 0, 0] : displayBox(left, bottom, right, top, crop, rotation);
       if (next.every(Number.isFinite)) bounds = bounds ? intersection(bounds, next) : next;
+      if (visitor?.needsBounds) {
+        rectangular &&= points.length === count && (count === 4 || count === 5) &&
+          (count === 4 || points[4]![0] === points[0]![0] && points[4]![1] === points[0]![1]) &&
+          points.slice(0, 4).every(([x, y], i) => {
+            const next = points[(i + 1) % 4]!;
+            return (x === left || x === right) && (y === bottom || y === top) && (x === next[0]) !== (y === next[1]);
+          }) && new Set(points.slice(0, 4).map(point => point.join(','))).size === 4;
+      }
     }
-    return bounds;
+    return { box: bounds, rectangular };
   }
-  const stack: { holder: Ptr; isPage: boolean; matrix: Matrix; clip?: PdfiumBox }[] = [{ holder: page, isPage: true, matrix: identity }];
+  function fullyVisible(object: Ptr, matrix: Matrix, clip: Clip): boolean {
+    if (!clip.rectangular || !api.FPDFPageObj_GetBounds(object, scratch, addPointer(scratch, 4), addPointer(scratch, 8), addPointer(scratch, 12))) return false;
+    const values = runtime.view(scratch, 16);
+    const l = values.getFloat32(0, true), b = values.getFloat32(4, true), r = values.getFloat32(8, true), t = values.getFloat32(12, true);
+    const [xx, yx, xy, yy, tx, ty] = matrix;
+    const x = [xx * l + xy * b, xx * r + xy * b, xx * l + xy * t, xx * r + xy * t];
+    const y = [yx * l + yy * b, yx * r + yy * b, yx * l + yy * t, yx * r + yy * t];
+    const box = displayBox(Math.min(...x) + tx, Math.min(...y) + ty, Math.max(...x) + tx, Math.max(...y) + ty, crop, rotation);
+    const page = displayBox(crop[0], crop[3], crop[2], crop[1], crop, rotation);
+    const visible = clip.box ? intersection(page, clip.box) : page;
+    return box[0] >= visible[0] && box[1] >= visible[1] && box[2] <= visible[2] && box[3] <= visible[3] &&
+      box[0] < box[2] && box[1] < box[3];
+  }
+  function pathPaints(object: Ptr): boolean {
+    const second = addPointer(scratch, 4), third = addPointer(scratch, 8), fourth = addPointer(scratch, 12);
+    if (!api.FPDFPath_GetDrawMode(object, scratch, second)) return false;
+    const mode = runtime.view(scratch, 8);
+    const fill = mode.getInt32(0, true) !== 0, stroke = mode.getInt32(4, true) !== 0;
+    return (fill && api.FPDFPageObj_GetFillColor(object, scratch, second, third, fourth) && runtime.view(fourth, 4).getUint32(0, true) > 0) ||
+      (stroke && api.FPDFPageObj_GetStrokeColor(object, scratch, second, third, fourth) && runtime.view(fourth, 4).getUint32(0, true) > 0);
+  }
+  const stack: { holder: Ptr; isPage: boolean; matrix: Matrix; clip: Clip }[] =
+    [{ holder: page, isPage: true, matrix: identity, clip: { rectangular: true } }];
   while (stack.length) {
     const { holder, isPage, matrix, clip } = stack.pop()!;
     const count = isPage ? api.FPDFPage_CountObjects(holder) : api.FPDFFormObj_CountObjects(holder);
@@ -82,11 +123,13 @@ export function pageClipBoxes(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr, c
     for (let index = 0; index < count; index++) {
       const object = isPage ? api.FPDFPage_GetObject(holder, index) : api.FPDFFormObj_GetObject(holder, index);
       const type = api.FPDFPageObj_GetType(object);
-      if (type !== textObject && type !== formObject) continue;
-      const bounds = objectClip(object, matrix, clip);
+      const relevant = type === textObject || type === formObject;
+      const bounds = relevant || visitor?.needsBounds ? objectClip(object, matrix, clip) : clip;
+      visitor?.object(holder, index, object, type, visitor.needsBounds && fullyVisible(object, matrix, bounds) &&
+        (type !== pathObject || pathPaints(object)));
       if (type === textObject) {
-        if (bounds) clips.set(object, bounds);
-      } else {
+        if (bounds.box) clips.set(object, bounds.box);
+      } else if (type === formObject) {
         const next = formTransform(runtime, object, scratch, matrix);
         if (next) stack.push({ holder: object, isPage: false, matrix: next, clip: bounds });
       }

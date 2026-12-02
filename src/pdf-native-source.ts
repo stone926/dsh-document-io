@@ -29,3 +29,31 @@ export function* sourceScalars(text: string) {
     previousCr = character === '\r';
   }
 }
+
+export type PdfOffsetRange = [number, number];
+
+export function pdfDeclarationLines(text: string, lines: readonly string[],
+  declarations: readonly { logicalRange: PdfOffsetRange }[]): Map<number, PdfOffsetRange> {
+  const references = new Map<number, PdfOffsetRange>();
+  if (!declarations.length) return references;
+  let start = 0, first = 0;
+  for (const [ordinal, line] of lines.entries()) {
+    let end = start + line.length;
+    if (text[end] === '\r') end++;
+    if (text[end] === '\n') end++;
+    while (first < declarations.length) {
+      const [a, b] = declarations[first]!.logicalRange;
+      if (b > start || a === b && a === start) break;
+      first++;
+    }
+    let after = first;
+    while (after < declarations.length) {
+      const [a, b] = declarations[after]!.logicalRange;
+      if (a >= end && !(a === b && a === end && ordinal + 1 === lines.length)) break;
+      after++;
+    }
+    if (after > first) references.set(ordinal + 1, [first, after]);
+    start = end;
+  }
+  return references;
+}

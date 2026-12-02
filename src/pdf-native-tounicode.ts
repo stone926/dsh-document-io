@@ -1,0 +1,158 @@
+import { cmapCodeValue, parsePdfCMap } from './pdf-native-cmap.js';
+import type { CMapCodespace, CMapRule, PdfCMapDeclaration } from './pdf-native-cmap.js';
+
+interface FontDeclaration {
+  subtype?: string;
+  encoding?: PdfCMapDeclaration;
+  toUnicode?: PdfCMapDeclaration;
+}
+
+interface SourceCode { byteOffset: number; byteLength: number; sourceCode: string }
+export type PdfToUnicodeCode = SourceCode & (
+  { status: 'mapped'; text: string } | { status: 'unmapped' | 'invalid' | 'ambiguous' | 'unavailable' }
+);
+export type PdfToUnicodeDecoder = (bytes: Uint8Array) => PdfToUnicodeCode[] | undefined;
+
+const MAX_OPERAND_BYTES = 100_000;
+const MAX_OPERAND_UTF16 = 100_000;
+const simpleFonts = new Set(['Type1', 'MMType1', 'TrueType', 'Type3']);
+const utf16 = new TextDecoder('utf-16be', { fatal: true, ignoreBOM: true });
+
+type CodeWidth = (bytes: Uint8Array, offset: number) => number;
+const encodingWidths = new WeakMap<PdfCMapDeclaration, CodeWidth | null>();
+
+function codeWidth(codespaces: CMapCodespace[]): CodeWidth {
+  const byFirstByte = Array.from({ length: 256 }, (): CMapCodespace[] => []);
+  for (const range of codespaces) {
+    for (let first = range.low[0]!; first <= range.high[0]!; first++) byFirstByte[first]!.push(range);
+  }
+  return (bytes, offset) => {
+    let length = 0, incomplete = false;
+    for (const { low, high } of byFirstByte[bytes[offset]!]!) {
+      const available = Math.min(low.length, bytes.length - offset);
+      let index = 1;
+      while (index < available && low[index]! <= bytes[offset + index]! && bytes[offset + index]! <= high[index]!) index++;
+      if (index !== available) continue;
+      if (available < low.length) incomplete = true;
+      else if (length) return -1;
+      else length = available;
+    }
+    return length && incomplete ? -1 : length;
+  };
+}
+
+function encodingWidth(font: FontDeclaration): CodeWidth | undefined {
+  if (font.subtype && simpleFonts.has(font.subtype)) return () => 1;
+  if (font.subtype !== 'Type0') return;
+  const { encoding } = font;
+  if (!encoding) return;
+  if ('name' in encoding && (encoding.name === 'Identity-H' || encoding.name === 'Identity-V')) {
+    return (bytes, offset) => bytes.length - offset >= 2 ? 2 : 0;
+  }
+  const cached = encodingWidths.get(encoding);
+  if (cached !== undefined) return cached ?? undefined;
+  const cmap = parsePdfCMap(encoding, false);
+  const width = cmap && codeWidth(cmap.codespaces);
+  encodingWidths.set(encoding, width ?? null);
+  return width;
+}
+
+interface RuleSegment { low: number; high: number; rule?: CMapRule }
+
+function ruleSegments(rules: CMapRule[]): RuleSegment[] {
+  const events = rules.flatMap(rule => [{ position: rule.low, start: true, rule }, { position: rule.high + 1, start: false, rule }]);
+  events.sort((left, right) => left.position - right.position);
+  const active = new Set<CMapRule>();
+  const segments: RuleSegment[] = [];
+  let previous = 0;
+  for (const { position, start, rule } of events) {
+    if (position !== previous && active.size) {
+      segments.push({ low: previous, high: position - 1, rule: active.size === 1 ? active.values().next().value : undefined });
+    }
+    if (start) active.add(rule);
+    else active.delete(rule);
+    previous = position;
+  }
+  return segments;
+}
+
+function ruleFor(segments: RuleSegment[], value: number): RuleSegment | undefined {
+  let start = 0, end = segments.length;
+  while (start < end) {
+    const middle = start + Math.floor((end - start) / 2);
+    const segment = segments[middle]!;
+    if (value < segment.low) end = middle;
+    else if (value > segment.high) start = middle + 1;
+    else return segment;
+  }
+}
+
+function decodeRule(rule: CMapRule, code: number): string | undefined {
+  const { destination } = rule;
+  if (!destination) return;
+  const offset = code - rule.low;
+  let bytes = 'array' in destination ? destination.array[offset] : destination.base;
+  if (!bytes) return;
+  if ('base' in destination && offset) {
+    bytes = Uint8Array.from(bytes);
+    const last = bytes.length - 1;
+    bytes[last] = bytes[last]! + offset;
+  }
+  try {
+    return utf16.decode(bytes);
+  } catch (error) {
+    if (error instanceof TypeError && (error as NodeJS.ErrnoException).code === 'ERR_ENCODING_INVALID_ENCODED_DATA') return undefined;
+    throw error;
+  }
+}
+
+interface UnicodeMap { width: CodeWidth; segments: RuleSegment[][] }
+const unicodeMaps = new WeakMap<PdfCMapDeclaration, UnicodeMap | null>();
+
+function compiledUnicodeMap(declaration: PdfCMapDeclaration | undefined): UnicodeMap | undefined {
+  if (!declaration) return;
+  const cached = unicodeMaps.get(declaration);
+  if (cached !== undefined) return cached ?? undefined;
+  const map = parsePdfCMap(declaration, true);
+  const compiled = map && { width: codeWidth(map.codespaces), segments: Array.from({ length: 4 },
+    (_, index) => ruleSegments(map.rules.filter(rule => rule.byteLength === index + 1))) };
+  unicodeMaps.set(declaration, compiled ?? null);
+  return compiled;
+}
+
+export function pdfToUnicodeDecoder(font: FontDeclaration): PdfToUnicodeDecoder | undefined {
+  const encoding = encodingWidth(font);
+  if (!encoding) return;
+  const map = compiledUnicodeMap(font.toUnicode);
+  const unavailable = font.toUnicode ? 'unavailable' : 'unmapped';
+  return bytes => {
+    if (bytes.length > MAX_OPERAND_BYTES) return;
+    const result: PdfToUnicodeCode[] = [];
+    let outputLength = 0;
+    for (let byteOffset = 0; byteOffset < bytes.length;) {
+      const byteLength = encoding(bytes, byteOffset);
+      if (byteLength <= 0) return;
+      const value = cmapCodeValue(bytes, byteOffset, byteOffset + byteLength);
+      const source = { byteOffset, byteLength, sourceCode: value.toString(16).toUpperCase().padStart(byteLength * 2, '0') };
+      if (!map) result.push({ ...source, status: unavailable });
+      else {
+        const width = map.width(bytes, byteOffset);
+        const segment = width === byteLength ? ruleFor(map.segments[byteLength - 1]!, value) : undefined;
+        if (width !== byteLength) result.push({ ...source, status: width === -1 ? 'ambiguous' : 'invalid' });
+        else if (!segment) result.push({ ...source, status: 'unmapped' });
+        else if (!segment.rule) result.push({ ...source, status: 'ambiguous' });
+        else {
+          const text = decodeRule(segment.rule, value);
+          if (text === undefined) result.push({ ...source, status: 'invalid' });
+          else {
+            outputLength += text.length;
+            if (outputLength > MAX_OPERAND_UTF16) return;
+            result.push({ ...source, status: 'mapped', text });
+          }
+        }
+      }
+      byteOffset += byteLength;
+    }
+    return result;
+  };
+}

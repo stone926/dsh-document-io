@@ -61,7 +61,7 @@ export async function writePdfNativeFixture(data, options = {}) {
 }
 
 export function pdfDocumentBytes(pages, { unicode = {}, font = 'Helvetica', fallbackFont, embeddedFont, type3 = false,
-  mediaBox = [0, 0, 612, 792], cropBox, rotation = 0, form } = {}) {
+  fontEncoding, markedContentProperties = {}, mediaBox = [0, 0, 612, 792], cropBox, rotation = 0, form } = {}) {
   const objects = ['', ''];
   const append = value => objects.push(value);
   const stream = (data, attributes = '') => `<< /Length ${Buffer.byteLength(data, 'latin1')}${attributes} >>\nstream\n${data}\nendstream`;
@@ -86,7 +86,7 @@ export function pdfDocumentBytes(pages, { unicode = {}, font = 'Helvetica', fall
       /FontBBox [0 0 600 900] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /custom ${glyph} 0 R >>
       /Encoding << /Type /Encoding /Differences [97 /custom] >> /FirstChar 97 /LastChar 97 /Widths [600] /Resources << >> >>`);
   } else {
-    let descriptor = '';
+    let descriptor = fontEncoding ? ` /Encoding ${fontEncoding}` : '';
     if (embeddedFont) {
       const { data, format, lengths } = embeddedFont;
       const streamAttributes = format === 'cff' ? ' /Subtype /Type1C' : ` /Length1 ${lengths[0]} /Length2 ${lengths[1]} /Length3 ${lengths[2]}`;
@@ -101,6 +101,8 @@ export function pdfDocumentBytes(pages, { unicode = {}, font = 'Helvetica', fall
   }
   const fallback = fallbackFont ? ` /F2 ${appendFont(fallbackFont)} 0 R` : '';
   const fonts = `/Font << /F1 ${primary} 0 R${fallback} >>`;
+  const properties = Object.entries(markedContentProperties).map(([name, value]) => `/${name} ${append(value)} 0 R`);
+  const resources = `${fonts}${properties.length ? ` /Properties << ${properties.join(' ')} >>` : ''}`;
   const xobject = form ? append(stream(form.commands, ` /Type /XObject /Subtype /Form /BBox [${form.box.join(' ')}] /Matrix [${form.matrix.join(' ')}] /Resources << ${fonts} >>`)) : undefined;
   const kids = pages.map(lines => {
     const commands = lines.map((line, index) => {
@@ -110,7 +112,7 @@ export function pdfDocumentBytes(pages, { unicode = {}, font = 'Helvetica', fall
     });
     const content = append(stream(commands.join('\n')));
     const boxes = `/MediaBox [${mediaBox.join(' ')}]${cropBox ? ` /CropBox [${cropBox.join(' ')}]` : ''}`;
-    return append(`<< /Type /Page /Parent 2 0 R ${boxes} /Rotate ${rotation} /Resources << ${fonts}${xobject ? ` /XObject << /Fm ${xobject} 0 R >>` : ''} >> /Contents ${content} 0 R >>`);
+    return append(`<< /Type /Page /Parent 2 0 R ${boxes} /Rotate ${rotation} /Resources << ${resources}${xobject ? ` /XObject << /Fm ${xobject} 0 R >>` : ''} >> /Contents ${content} 0 R >>`);
   });
   objects[0] = '<< /Type /Catalog /Pages 2 0 R >>';
   objects[1] = `<< /Type /Pages /Count ${pages.length} /Kids [${kids.map(id => `${id} 0 R`).join(' ')}] >>`;

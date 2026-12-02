@@ -102,9 +102,6 @@ const mathUnread = reader('located', formulasUnread);
 const wordMathGap = reader('document', formulasPartial, wordMaterial);
 const fontGap = reader('located', note =>
   `${counted(note, 'symbol-font character appears', 'symbol-font characters appear')} as [U+XXXX] because no Unicode mapping is available.`);
-const glyphCodes = reader('located', note => onImage(`${counted(note,
-  'character has no usable Unicode value in the PDF text and appears',
-  'characters have no usable Unicode value in the PDF text and appear')} as \\uXXXX; verify the page image`));
 
 const POLICY: Readonly<Record<string, Policy>> = {
   COVERAGE_LAYERS: diagnostics,
@@ -129,9 +126,12 @@ const POLICY: Readonly<Record<string, Policy>> = {
     'character has an uncertain Unicode mapping', 'characters have uncertain Unicode mappings')}; verify the page image`)),
   PDF_PUA_UNMAPPED: fontGap,
   TEXT_PUA_UNDECODED: fontGap,
-  PDF_NONCHARACTERS: glyphCodes,
-  PDF_CONTROL_CHARACTERS: glyphCodes,
+  PDF_NONCHARACTERS: reader('located', note => onImage(`${counted(note,
+    'Unicode noncharacter appears', 'Unicode noncharacters appear')} as \\uXXXX; verify the page image`)),
+  PDF_CONTROL_CHARACTERS: reader('located', note => onImage(`${counted(note,
+    'control character appears', 'control characters appear')} as \\uXXXX; verify the page image`)),
   PDF_DIRECTION_CONTROLS: diagnostics,
+  PDF_DECLARATION_COVERAGE: diagnostics,
 
   DOCUMENT_FORMAT_DETECTED: reader('document', note => {
     const declared = textParam(note, 'declaredFormat');
