@@ -9,8 +9,9 @@ import { posix } from 'node:path';
 import { pdfSourceLines, pdfWhitespaceOnly, sourceScalars } from './pdf-native-source.js';
 import { hasUnescapedPdfControls } from './pdf-native-diagnostics.js';
 import { pdfProjectionPolicy } from './pdf-native-policy.js';
+import { PdfPanelValidation } from './pdf-native-panel-validation.js';
 import { pdfRasterRegionNote } from './pdf-native-raster-regions.js';
-import { renderPdfTableRow, tableCoversSource, type PdfTableCells } from './pdf-native-ruled-table.js';
+import { renderPdfTableRow, tableCoversSource, type PdfTableCells, type PdfTableCellSpans } from './pdf-native-ruled-table.js';
 import { validatePdfDeclarationCoverage, validatePdfDeclarations } from './pdf-declaration-validation.js';
 import { isPuaCode } from './symbol-maps.js';
 
@@ -219,26 +220,32 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
     const declaredEmpty = declarationLines !== undefined && pdfWhitespaceOnly(source.text)
       && Array.isArray(source.declarations) && source.declarations.some((item: unknown) => object(item) && item.kind === 'ActualText');
     const seenDeclarationLines = new Set<number>();
-    const sourceLineKinds = new Map<number, 'line' | 'table'>();
+    const ordinarySourceLines = new Set<number>();
     requireProtocol(object(pageDiagnostics) && pageDiagnostics.page === page && ['known-loss', 'not-verified'].includes(String(pageDiagnostics.semanticQuality)) && Array.isArray(pageDiagnostics.alerts));
     validatePdfDeclarationCoverage(pageDiagnostics.declarationIssues, pageDiagnostics.alerts);
     requireProtocol(canonicalJson(pageDiagnostics.declarationIssues) === canonicalJson(source.diagnostics.declarationIssues));
     const puaPolicy = object(metadata.textPolicy) ? metadata.textPolicy.puaPolicy : undefined;
     if (puaPolicy !== undefined) validatePuaEvidence(puaPolicy, source.text, source.diagnostics, pageDiagnostics, sourceMap.lines.slice(next - 1, entry.endLine));
+    const panelCount = object(pageDiagnostics.layout) ? pageDiagnostics.layout.panelCount : undefined;
+    requireProtocol(panelCount === (object(source.diagnostics.layout) ? source.diagnostics.layout.panelCount : undefined));
+    requireProtocol(panelCount === undefined || typeof panelCount === 'number');
+    let panelValidation: PdfPanelValidation | undefined;
+    if (panelCount !== undefined) {
+      requireProtocol(puaPolicy !== undefined && object(pageDiagnostics.pua) && Array.isArray(pageDiagnostics.pua.mappings));
+      const decoded = new Map<number, string>(pageDiagnostics.pua.mappings.map(mapping => [mapping.sourceOffsetUtf16, mapping.decoded]));
+      panelValidation = new PdfPanelValidation(source.text, panelCount, expectedPolicy, decoded);
+    }
     let rawLines: string[] | undefined;
     let tableRows = 0;
-    let tableStart: number | undefined;
+    let tableStart = Infinity, tableEnd = 0;
     const tableCells: PdfTableCells = [];
-    let previousTableRow: { line: number; nativeEnd: number; lastOffset: number; columns: number; bbox: number[] } | undefined;
+    let previousTableRow: { line: number; remaining: number[]; bbox: number[] } | undefined;
     for (let line = next; line <= entry.endLine; line++) {
       const mapping = sourceMap.lines[line - 1];
       requireProtocol(object(mapping) && mapping.line === line && mapping.page === page);
       const sourceLine = mapping.origin === 'source' && typeof mapping.sourceLine === 'number' ? mapping.sourceLine : undefined;
       const expected = sourceLine !== undefined ? declarationLines?.get(sourceLine) : undefined;
-      if (sourceLine !== undefined) {
-        requireProtocol(sourceLineKinds.get(sourceLine) !== 'table');
-        sourceLineKinds.set(sourceLine, 'line');
-      }
+      if (sourceLine !== undefined) ordinarySourceLines.add(sourceLine);
       if (expected && sourceLine !== undefined) seenDeclarationLines.add(sourceLine);
       requireProtocol(expected ? Array.isArray(mapping.declarationRange) && mapping.declarationRange.length === 2
         && mapping.declarationRange[0] === expected[0] && mapping.declarationRange[1] === expected[1]
@@ -248,6 +255,10 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
       if (line === next) requireProtocol(mapping.origin === 'generated' && mapping.reason === 'page-marker' && mapping.bbox === undefined && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
       else if (line === next + 1 && rasterNote !== undefined) requireProtocol(mapping.origin === 'generated' && mapping.reason === 'masked-raster-regions'
         && lines[line - 1] === rasterNote && mapping.bbox === undefined && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
+      else if (mapping.origin === 'generated' && mapping.reason === 'panel-marker') {
+        requireProtocol(panelValidation);
+        panelValidation.marker(mapping, lines[line - 1]!);
+      }
       else if (mapping.origin === 'generated') requireProtocol((mapping.reason === 'layout-region-marker' && ['page-note', 'page-margin', 'page-metadata'].includes(String(mapping.contentLayer))
         || mapping.reason === 'visual-only-page' && lines[line - 1] === '[visual-only page; image read required]'
         || mapping.reason === 'declared-empty-page' && declaredEmpty && lines[line - 1] === '[no reading text; page contains a blank text alternative]')
@@ -259,34 +270,45 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
           requireProtocol(sourceLine === undefined && Array.isArray(bounds) && bounds[0] < bounds[2] && bounds[1] < bounds[3]
             && mapping.bboxScope === 'source-table-row' && mapping.contentLayer === 'body');
           rawLines ??= pdfSourceLines(source.text);
-          const { first, end, firstOffset, lastOffset, cells } = verifyTableRow(rawLines, lines[line - 1]!, mapping);
+          const { first, end, cells, remaining } = verifyTableRow(rawLines, lines[line - 1]!, mapping, previousTableRow?.remaining);
+          requireProtocol(mapping.openTop === undefined || mapping.openTop === true && !previousTableRow);
           if (previousTableRow) {
-            requireProtocol(previousTableRow.line + 1 === line && previousTableRow.columns === cells.length
-              && previousTableRow.bbox[0] === bounds[0] && previousTableRow.bbox[2] === bounds[2] && previousTableRow.bbox[3] === bounds[1]);
-            requireProtocol(first === previousTableRow.nativeEnd
-              || first === previousTableRow.nativeEnd - 1 && firstOffset >= previousTableRow.lastOffset);
-          }
-          for (let native = previousTableRow?.nativeEnd ?? first; native < end; native++) {
-            requireProtocol(!sourceLineKinds.has(native));
-            sourceLineKinds.set(native, 'table');
-            if (declarationLines?.has(native)) seenDeclarationLines.add(native);
-          }
-          tableStart ??= first;
+            requireProtocol(previousTableRow.line + 1 === line && previousTableRow.remaining.length === cells.length
+              && previousTableRow.bbox[0] === bounds[0] && previousTableRow.bbox[2] === bounds[2]);
+            const gap = bounds[1] - previousTableRow.bbox[3]!;
+            const empty = mapping.emptyRowsBefore;
+            requireProtocol(empty === undefined ? gap === 0 : typeof empty === 'number' && Number.isSafeInteger(empty)
+              && empty >= 1 && empty <= 254 && gap >= 4 * empty && previousTableRow.remaining.every(count => count === 0));
+          } else requireProtocol(mapping.emptyRowsBefore === undefined);
+          tableStart = Math.min(tableStart, first);
+          tableEnd = Math.max(tableEnd, end);
           for (const cell of cells) tableCells.push(cell);
-          previousTableRow = { line, nativeEnd: end, lastOffset, columns: cells.length, bbox: bounds };
+          previousTableRow = { line, remaining, bbox: bounds };
           tableRows++;
-        } else requireProtocol(mapping.cells === undefined && mapping.sourceLineRange === undefined);
+        } else requireProtocol(mapping.cells === undefined && mapping.sourceLineRange === undefined && mapping.cellSpans === undefined
+          && mapping.cellLineContinuations === undefined && mapping.emptyRowsBefore === undefined && mapping.openTop === undefined);
         if (mapping.inlineSourceRangesUtf16 !== undefined || mapping.rules.includes('horizontal-glyph-order') && !mapping.rules.includes('generated-continuation-prefix')) {
           requireProtocol(typeof mapping.sourceLine === 'number' && Number.isSafeInteger(mapping.sourceLine) && mapping.sourceLine > 0);
           rawLines ??= pdfSourceLines(source.text);
           verifyInlineOrder(rawLines[mapping.sourceLine - 1], mapping.inlineSourceRangesUtf16);
         }
+        if (panelValidation) {
+          requireProtocol(mapping.rules.includes('framed-panel-fragment'));
+          panelValidation.fragment(mapping, sourceLine, mapping.rules.includes('generated-continuation-prefix'), lines[line - 1]!);
+        } else requireProtocol(mapping.sourceRangeUtf16 === undefined && mapping.panel === undefined);
       }
       if (line !== next) requireProtocol(!/^\s*\[page [1-9]\d*\]\s*$/.test(lines[line - 1]!));
     }
-    if (previousTableRow) requireProtocol(tableCoversSource(tableCells, [tableStart!, previousTableRow.nativeEnd], rawLines!));
+    if (previousTableRow) {
+      requireProtocol(previousTableRow.remaining.every(count => count === 0) && tableCoversSource(tableCells, [tableStart, tableEnd], rawLines!));
+      for (let native = tableStart; native < tableEnd; native++) {
+        requireProtocol(!ordinarySourceLines.has(native));
+        if (declarationLines?.has(native)) seenDeclarationLines.add(native);
+      }
+    }
     requireProtocol(tableRows === (object(pageDiagnostics.layout) ? pageDiagnostics.layout.tableRows ?? 0 : 0));
     requireProtocol(tableRows === (object(source.diagnostics.layout) ? source.diagnostics.layout.tableRows ?? 0 : 0));
+    panelValidation?.finish();
     requireProtocol(declaredEmpty || seenDeclarationLines.size === (declarationLines?.size ?? 0));
     next = entry.endLine + 1;
   }
@@ -303,8 +325,8 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
   }
 }
 
-function verifyTableRow(raw: readonly string[], reading: string, mapping: Record<string, unknown>) {
-  const { sourceLineRange, cells } = mapping;
+function verifyTableRow(raw: readonly string[], reading: string, mapping: Record<string, unknown>, occupied?: readonly number[]) {
+  const { sourceLineRange, cells, cellSpans, cellLineContinuations } = mapping;
   requireProtocol(Array.isArray(sourceLineRange) && sourceLineRange.length === 2);
   const [first, end] = sourceLineRange;
   requireProtocol(Number.isSafeInteger(first) && Number.isSafeInteger(end) && first >= 1 && first < end && end <= raw.length + 1);
@@ -312,14 +334,43 @@ function verifyTableRow(raw: readonly string[], reading: string, mapping: Record
   requireProtocol(cells.every(cell => Array.isArray(cell) && cell.every(span =>
     Array.isArray(span) && span.length === 3 && span.every(Number.isSafeInteger))));
   const spans: PdfTableCells = cells;
-  let firstOffset = Infinity, lastOffset = -Infinity;
+  const remaining = verifyTableCellSpans(spans, cellSpans, occupied);
+  requireProtocol(cellLineContinuations === undefined || Array.isArray(cellLineContinuations) && cellLineContinuations.length === spans.length
+    && cellLineContinuations.every((indices, column) => Array.isArray(indices) && indices.every((index, i) =>
+      Number.isSafeInteger(index) && index > (indices[i - 1] ?? 0) && index < spans[column]!.length)));
+  let hasFirst = false, hasLast = false;
   for (const cell of spans) for (const [line, start, stop] of cell) {
     requireProtocol(line >= first && line < end && start >= 0 && start < stop && stop <= raw[line - 1]!.length);
-    if (line === first) firstOffset = Math.min(start, firstOffset);
-    if (line === end - 1) lastOffset = Math.max(stop, lastOffset);
+    hasFirst ||= line === first;
+    hasLast ||= line === end - 1;
   }
-  requireProtocol(Number.isFinite(firstOffset) && Number.isFinite(lastOffset) && renderPdfTableRow(spans, raw) === reading);
-  return { first, end, firstOffset, lastOffset, cells: spans };
+  requireProtocol(hasFirst && hasLast && renderPdfTableRow({ cells: spans, cellSpans: cellSpans as PdfTableCellSpans | undefined,
+    cellLineContinuations }, raw) === reading);
+  return { first, end, cells: spans, remaining };
+}
+
+function verifyTableCellSpans(cells: PdfTableCells, spans: unknown, occupied?: readonly number[]): number[] {
+  requireProtocol(spans === undefined || Array.isArray(spans) && spans.length === cells.length);
+  const remaining = Array<number>(cells.length).fill(0);
+  for (let column = 0; column < cells.length;) {
+    const span = spans?.[column];
+    const fromPrior = occupied?.[column] ?? 0;
+    if (fromPrior) {
+      requireProtocol(span === null && !cells[column]!.length);
+      remaining[column++] = fromPrior - 1;
+      continue;
+    }
+    requireProtocol(spans === undefined || Array.isArray(span) && span.length === 2 && span.every(Number.isSafeInteger));
+    const [rows, columns] = span ?? [1, 1];
+    requireProtocol(rows >= 1 && rows <= 256 && columns >= 1 && column + columns <= cells.length);
+    remaining[column] = rows - 1;
+    for (let next = column + 1; next < column + columns; next++) {
+      requireProtocol(!occupied?.[next] && spans?.[next] === null && !cells[next]!.length);
+      remaining[next] = rows - 1;
+    }
+    column += columns;
+  }
+  return remaining;
 }
 
 function verifyInlineOrder(raw: string | undefined, ranges: unknown) {

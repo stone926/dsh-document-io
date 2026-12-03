@@ -4,8 +4,9 @@ import { join } from 'node:path';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 export function nativePdfHealth(config = {}, fingerprint = 'native-test-1') {
-  return { pdfTextFingerprint: fingerprint, parseFingerprint: fingerprint, serializerVersion: 'pdf-native-projection-v2',
-    textPolicy: { extractor: 'pdfium', method: 'FPDFText_GetText', sort: false }, projectionPolicy: { version: 'pdf-native-projection-v2',
+  const version = 'pdf-native-projection-v3';
+  return { pdfTextFingerprint: fingerprint, parseFingerprint: fingerprint, serializerVersion: version,
+    textPolicy: { extractor: 'pdfium', method: 'FPDFText_GetText', sort: false }, projectionPolicy: { version,
       lineWidth: config.lineWidth ?? config.maxLineChars ?? 2000, maxLineChars: config.maxLineChars ?? 2000,
       counting: 'utf16-code-units', continuationPrefix: '[continued] ' } };
 }

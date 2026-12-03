@@ -13,7 +13,7 @@ import { projectNativePdfPage } from './pdf-native-projection.js';
 import type { PdfLineMapping } from './pdf-native-projection.js';
 import { decodePdfPua, pdfPuaPolicy } from './pdf-native-pua.js';
 import { pdfRasterRegions } from './pdf-native-raster-regions.js';
-import { pdfRuledTable } from './pdf-native-ruled-table.js';
+import { pdfRuledTable, pdfTableSourceRange } from './pdf-native-ruled-table.js';
 import { exactPageCharacters, pdfDeclarationLines, pdfSourceLines, pdfWhitespaceOnly } from './pdf-native-source.js';
 import { openPdfiumDocument } from './pdfium-engine.js';
 import type { PdfiumDocument } from './pdfium-engine.js';
@@ -52,8 +52,8 @@ export async function nativePdfHealth(config: PdfNativeConfig = {}) {
   const textPolicy = { version: TEXT_SCHEMA, extractor: 'pdfium', method: 'FPDFText_GetText', sort: false,
     declarations: 'pdf-source-declarations-v1', rasterRegions: 'bounded soft-mask geometry near native text',
     missingRangeGlyphs: 'recover indexed Unicode or mark unknown', clip: 'page and graphics-state bounds, including rotated pages',
-    order: 'evidenced-horizontal-flow-numbered-list-or-native-body-then-evidenced-marginal-lines', puaPolicy: pdfPuaPolicy(),
-    layout: 'evidenced single horizontal flow or aligned numbered list in vertical order; evidenced horizontal Chinese glyph order; complete filled-rule table grid; evidenced marginal metadata separated' };
+    order: 'evidenced-framed-panels-horizontal-flow-numbered-list-or-native-body-with-evidenced-marginal-lines', puaPolicy: pdfPuaPolicy(),
+    layout: 'independently framed panels in row-major order; evidenced single horizontal flow or aligned numbered list in vertical order; evidenced horizontal Chinese glyph order; filled-rule table grid; evidenced marginal metadata separated' };
   const versions = { node: process.versions.node, pdfium: runtime.identity };
   const fingerprint = createHash('sha256').update(JSON.stringify({ versions, runtime: { platform: process.platform, machine: process.arch,
     fontPolicy: runtime.fontPolicy },
@@ -129,13 +129,13 @@ export async function extractNativePdf(source: string, outputDir: string, config
         && declarations.some(declaration => declaration.kind === 'ActualText');
       const declarationLines = pdfDeclarationLines(projectedPage.text, logicalLines, declarations);
       const pua = decodePdfPua(projectedPage.text, characters);
-      const { layout, audit } = layoutNativePdfPage(projectedPage, logicalLines, characters);
+      const { layout, audit } = layoutNativePdfPage(projectedPage, logicalLines, characters, declarationLines);
       const rasterRegions = pdfRasterRegions(native, characters, layout);
-      let table = layout && characters && native.filledRules
+      let table = layout && !layout.panels && characters && native.filledRules
         ? pdfRuledTable(native.filledRules, characters, logicalLines, Math.min(backend.projectionPolicy.lineWidth, backend.projectionPolicy.maxLineChars))
         : undefined;
       if (table && layout) {
-        const start = table[0]!.sourceLineRange[0], end = table.at(-1)!.sourceLineRange[1];
+        const [start, end] = pdfTableSourceRange(table);
         const slot = layout.order.indexOf(start);
         if (slot < 0 || layout.order.slice(slot, slot + end - start).some((line, index) =>
           line !== start + index || layout.lines.get(line)?.contentLayer !== 'body')) table = undefined;

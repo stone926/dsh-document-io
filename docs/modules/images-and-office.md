@@ -52,7 +52,9 @@ Windows x64 和 ARM64 使用包管理器安装对应的可选 Koffi 预构建绑
 
 非 Windows 平台（或显式指定 `metafile-svg` 时）由 [office-metafile-svg.ts](../../src/office-metafile-svg.ts)（[office-metafile-wmf-svg.ts](../../src/office-metafile-wmf-svg.ts)、[office-metafile-emf-svg.ts](../../src/office-metafile-emf-svg.ts)、[office-metafile-svg-shared.ts](../../src/office-metafile-svg-shared.ts)）将 WMF/EMF/EMF+ 绘图与文本记录（含 `TA_UPDATECP`、`lpDx` 逐字符 `<tspan>` 定位、内嵌 DIB 以及经 `symbol-maps.ts` 解码的符号字体和 `font-catalog.ts` 解析的跨平台字体栈）翻译为有界 SVG 并由 Sharp 栅格化为透明 PNG。`doctor` 用同一 Office 进程运行 `generatedWindowsMetafile`（Windows x64/ARM64）和 `generatedMetafileSvg`（全平台）自检，验证合成 WMF 的颜色、透明边角和尺寸。[Microsoft GDI+ 说明](https://learn.microsoft.com/en-us/windows/win32/gdiplus/-gdiplus-loading-and-displaying-metafiles-use)
 
-标准 WMF 没有物理 frame。`word-standard-wmf-window-1024-v1` 验证有界记录及单一正逻辑窗口，生成供原生解码器使用的 placeable wrapper；wrapper 的 inch 字段不作为源物理证据。该路径按逻辑宽高比请求最长边 1024 px，渲染前应用相同像素/尺寸预算。首次绘制后原点冻结；窗口、viewport、map mode、恢复/翻转映射及非 comment escape 均拒绝。敏感操作按低字节识别，窗口、escape 和 EOF 另要求规范函数号。EOF 后位于声明长度内外的全零 padding 合计至多 1 MiB，记录忽略字节数。源字节与摘要保持原件，provenance 使用 `wmf-window-logical-units` 和 `logicalBounds`，不生成源 DPI 或物理宽高。
+标准 WMF 没有物理 frame。`word-standard-wmf-window-1024-v2` 验证有界记录及单一正逻辑窗口，生成供原生解码器使用的 placeable wrapper。该路径按逻辑宽高比请求最长边 1024 px，渲染前应用相同像素/尺寸预算。绘图状态的保存必须发生在逻辑画框确定后。恢复记录的正或负索引须指向该画框内已保存的状态。窗口、viewport、map mode 和其他映射变更及非 comment escape 均拒绝。敏感操作按低字节识别，窗口、状态保存和恢复、escape、EOF 另要求规范函数号。EOF 后位于声明长度内外的全零 padding 合计至多 1 MiB，记录忽略字节数。源字节与摘要保持原件，provenance 使用 `wmf-window-logical-units` 和 `logicalBounds` 表示逻辑坐标。
+
+`metafile-svg/v2` 对 WMF 保存和恢复完整绘图状态，根据相交的矩形剪裁计算有效区域。无压缩的 1bpp RGB DIB 图案画刷在尺寸至多 8×8 时转换为重复图案，`PATCOPY` 按当前画刷填充。超出支持范围的画刷和光栅运算计入未解释记录。
 
 源证据包含 `sourceFormat`、`sourceMediaType`、`sourceBytes`、`sourceSha256`、`isVector`、`sourceWidth/Height`、`sourceDimensionsBasis` 和可取得的 `sourceDpi`。Placeable WMF 按源 frame 和 72 dpi 计算默认栅格尺寸，EMF 从源头部读取原始设备边界，两者使用 `sourceDimensionsBasis=metafile-native-raster`。标准 WMF 使用逻辑窗口尺寸，位图使用 `decoded-pixels`。带物理 frame 的 `rasterization` 记录策略、目标 dpi、最小长边、目标与实际像素尺寸、实际 `dpiX/Y`、源物理宽高以及 `budgetLimited`，标准 WMF 记录逻辑边界、请求和实际像素尺寸以及预算限制。
 

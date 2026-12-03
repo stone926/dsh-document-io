@@ -1,4 +1,5 @@
 import { decodeGdiFaceName, decodeGdiText, GDI_CHARSET_DEFAULT } from './font-charset.js';
+import { restoredWmfStateIndex } from './office-metafile-wmf-state.js';
 import { canonicalSymbolFont } from './symbol-maps.js';
 
 export interface MetafileFontUsage {
@@ -131,15 +132,13 @@ function inspectWmf(data: Buffer): MetafileFontSummary {
       const idx = data.readUInt16LE(pos + 6);
       const slot = idx < slots.length ? slots[idx] : undefined;
       if (slot?.kind === 'font') activeFont = slot.usage;
-    } else if (opcode === 0x1e) {
+    } else if (type === 0x001e && size === 3) {
       stack.push(activeFont);
-    } else if (opcode === 0x27) {
-      const saved = pos + 8 <= pos + byteLen ? data.readInt16LE(pos + 6) : -1;
-      if (saved < 0) {
-        for (let i = 0; i < -saved && stack.length; i++) activeFont = stack.pop();
-      } else if (saved > 0 && saved <= stack.length) {
-        activeFont = stack[saved - 1];
-        stack.length = saved - 1;
+    } else if (type === 0x0127 && size === 4) {
+      const index = restoredWmfStateIndex(data.readInt16LE(pos + 6), stack.length);
+      if (index >= 0) {
+        activeFont = stack[index];
+        stack.length = index;
       }
     } else if (opcode === 0x32 && pos + 14 <= pos + byteLen) {
       const count = data.readUInt16LE(pos + 10);

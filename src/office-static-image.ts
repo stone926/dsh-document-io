@@ -3,6 +3,7 @@ import { DocumentError, aborted, memoryFailure } from './errors.js';
 import { inspectBitmap } from './office-bitmap.js';
 import { windowsMetafileBackend } from './office-gdiplus.js';
 import { isStandardWmf, validateEmf, validatePlaceableWmf, visitWmf } from './office-metafile.js';
+import { restoredWmfStateIndex } from './office-metafile-wmf-state.js';
 import { pngAnimation } from './png-animation.js';
 import { requireSharp, SHARP_UNAVAILABLE } from './sharp-runtime.js';
 
@@ -30,7 +31,7 @@ export type StaticImagePlan =
 const WORD_METAFILE_POLICY = 'word-metafile-300dpi-min256-v1';
 const WORD_METAFILE_DPI = 300;
 const WORD_METAFILE_MIN_LONG_EDGE = 256;
-const WORD_STANDARD_WMF_POLICY = 'word-standard-wmf-window-1024-v1';
+const WORD_STANDARD_WMF_POLICY = 'word-standard-wmf-window-1024-v2';
 const BUDGET_MESSAGE = 'Static image pixel or dimension budget exceeded.';
 
 class Unreadable extends Error {
@@ -68,13 +69,14 @@ function fitBudget(requested: readonly [number, number], limits: StaticImageLimi
 
 function standardWmf(data: Buffer, limits: StaticImageLimits, backend: 'windows-gdiplus' | 'metafile-svg') {
   const unverified = (message: string) => invalid(message, 'identify', 'standard-wmf-frame-or-records-unverified');
-  const mapping = new Set([0x03, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x27, 0x49]);
+  const mapping = new Set([0x03, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x49]);
   const preamble = new Set([0x02, 0x06, 0x01, 0x2e, 0xfc, 0x2d, 0x26, 0x0b, 0x0c]);
   let origin: [number, number] | undefined, extent: [number, number] | undefined;
+  let savedStates = 0;
   const { end, padding } = visitWmf(data, 0, unverified, (position, type, size) => {
     const opcode = type & 0xff;
     if (mapping.has(opcode)) unverified('Standard WMF mapping changes have no verified frame.');
-    if (!extent && !preamble.has(opcode)) unverified('Standard WMF drawing precedes its verified frame.');
+    if (!extent && !preamble.has(opcode)) unverified('Standard WMF playback precedes its verified frame.');
     if (extent && !origin && !preamble.has(opcode)) origin = [0, 0];
     if (opcode === 0x0b || opcode === 0x0c) {
       if (type !== (0x0200 | opcode) || size !== 5) unverified('Standard WMF window record is invalid.');
@@ -86,6 +88,13 @@ function standardWmf(data: Buffer, limits: StaticImageLimits, backend: 'windows-
         if (extent) unverified('Standard WMF window extent changes have no verified frame.');
         extent = value;
       }
+    } else if (opcode === 0x1e) {
+      if (type !== 0x001e || size !== 3) unverified('Standard WMF save record is invalid.');
+      savedStates++;
+    } else if (opcode === 0x27) {
+      if (type !== 0x0127 || size !== 4) unverified('Standard WMF restore record is invalid.');
+      savedStates = restoredWmfStateIndex(data.readInt16LE(position + 6), savedStates);
+      if (savedStates < 0) unverified('Standard WMF restore references a state outside its verified frame.');
     }
   });
   if (!extent || Math.min(...extent) <= 0) {

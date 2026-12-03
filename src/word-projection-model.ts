@@ -1,7 +1,7 @@
 import type { TableIR } from './grid-types.js';
 import {
   alert, containers, content, conversionReasons, escapeWordText, excluded, fail, fieldContainsSource, fieldPieces,
-  hasHeading, hasUnsupportedTableChild, html, integer, isMergeContinuation, leaves, marker, markerRef, nontext, omitWordSoftHyphens,
+  hasHeading, hasUnsupportedTableChild, html, integer, isFormulaIssue, isMergeContinuation, leaves, marker, markerRef, nontext, omitWordSoftHyphens,
   paragraphSemantics, previewAsset, previewMarker, reading, record, ref, reps, tableCells, visualOnly,
   wordRunDecorations, wordRunScript,
   type Context, type Decoration, type ResourceLink, type Segment, type WordListMarker, type WordProjectedBlock,
@@ -253,7 +253,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       const diagnostic = `partial mathematical conversion; ${conversionReasons(object, ctx).join(' | ') || 'inspect source diagnostics'}`;
       const asset = previewAsset(object, ctx);
       const label = ` [equation source incomplete ${object.route}/recovery.txt]`;
-      result.push(...(asset?.type === 'image' ? [previewMarker(object, ctx, diagnostic)] : marker(object, ctx, diagnostic, label)));
+      result.push(...(asset?.type === 'image' ? [previewMarker(object, ctx, { message: diagnostic, formula: true })] : marker(object, ctx, diagnostic, label)));
     }
     if (!math && admitted.sourceCoverage === 'partial' && attr.binaryTextOnly === true && attr.generatedDiagnostic !== true) {
       const reasons = (ctx.issuesByOwner.get(object.sourceId) ?? []).map(issue => `${issue.code}: ${issue.message}`);
@@ -271,7 +271,10 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
   if (object.kind === 'picture' || object.kind === 'ole' || object.kind === 'object') {
     const asset = previewAsset(object, ctx);
     const reasons = conversionReasons(object, ctx);
-    if (asset) return [previewMarker(object, ctx, reasons.length ? reasons.join(' | ') : undefined)];
+    if (asset) {
+      const formula = reasons.some(isFormulaIssue) || Array.isArray(attr.embeddedMath) && attr.embeddedMath.length > 0;
+      return [previewMarker(object, ctx, reasons.length ? { message: reasons.join(' | '), formula } : undefined)];
+    }
     if (reasons.length) return marker(object, ctx, reasons.join(' | '));
   }
   if (object.kind === 'equation' || object.kind === 'symbol') {

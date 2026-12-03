@@ -1,6 +1,7 @@
 import { decodeGdiFaceName, GDI_CHARSET_DEFAULT } from './font-charset.js';
 import type { FontCatalog } from './font-catalog.js';
 import type { MetafileFontReport } from './office-gdi-fonts.js';
+import { restoredWmfStateIndex } from './office-metafile-wmf-state.js';
 import {
   collapseDxForRun,
   colorRefToCss,
@@ -19,6 +20,8 @@ import {
   type SvgPen,
 } from './office-metafile-svg-shared.js';
 
+type ClipRect = readonly [left: number, top: number, right: number, bottom: number];
+
 interface WmfState {
   winOrgX: number;
   winOrgY: number;
@@ -28,6 +31,8 @@ interface WmfState {
   vpOrgY: number;
   vpExtX: number;
   vpExtY: number;
+  hasWindowExt: boolean;
+  hasViewportExt: boolean;
   curX: number;
   curY: number;
   pen: SvgPen;
@@ -38,7 +43,7 @@ interface WmfState {
   bkMode: number;
   textAlign: number;
   polyFillMode: number;
-  clipId?: string;
+  clip?: { bounds: ClipRect; id: string };
 }
 
 type WmfObject =
@@ -49,12 +54,39 @@ type WmfObject =
 
 const DEFAULT_PEN: SvgPen = { style: 0, width: 1, color: 'rgb(0,0,0)' };
 const DEFAULT_BRUSH: SvgBrush = { style: 0, color: 'rgb(255,255,255)' };
+const NULL_BRUSH: SvgBrush = { style: 1, color: 'none' };
 const DEFAULT_FONT: SvgFont = {
   height: 12, weight: 400, italic: false, underline: false, strikeOut: false,
   escapement: 0, charset: GDI_CHARSET_DEFAULT, pitchAndFamily: 0, faceName: 'Arial',
 };
 
 const WMF_UNSUPPORTED_IGNORE = new Set([0x0000, 0x0626, 0x0104, 0x0107, 0x0103, 0x00f7, 0x0231, 0x0234, 0x0035, 0x0108, 0x0139, 0x020a, 0x012c]);
+
+async function dibPatternBrush(svg: SvgDocumentBuilder, record: Buffer, signal?: AbortSignal): Promise<SvgBrush> {
+  const dib = record.subarray(10);
+  if (svg.embeddedDibs >= MAX_EMBEDDED_DIBS || dib.length < 40 ||
+    record.readUInt16LE(6) === 3 || record.readUInt16LE(8) !== 0 || dib.readUInt32LE(0) !== 40 ||
+    dib.readUInt16LE(14) !== 1 || dib.readUInt32LE(16) !== 0) {
+    svg.unsupportedRecords++;
+    return NULL_BRUSH;
+  }
+  const width = dib.readInt32LE(4), height = Math.abs(dib.readInt32LE(8));
+  if (width < 1 || width > 8 || height < 1 || height > 8) {
+    svg.unsupportedRecords++;
+    return NULL_BRUSH;
+  }
+  const uri = await dibToPngDataUri(dib.subarray(0, 48 + 4 * height), signal);
+  if (!uri) {
+    svg.unsupportedRecords++;
+    return NULL_BRUSH;
+  }
+  const id = `p${++svg.embeddedDibs}`;
+  const [x, y, vw, vh] = svg.viewBox;
+  const devicePixel = Math.max(vw / svg.width, vh / svg.height);
+  const tileWidth = formatNum(width * devicePixel), tileHeight = formatNum(height * devicePixel);
+  svg.addDef(`<pattern id="${id}" x="${formatNum(x)}" y="${formatNum(y)}" width="${tileWidth}" height="${tileHeight}" patternUnits="userSpaceOnUse" viewBox="0 0 ${width} ${height}"><image width="${width}" height="${height}" href="${uri}"/></pattern>`);
+  return { style: 5, color: `url(#${id})` };
+}
 
 export async function wmfToSvg(
   data: Buffer,
@@ -78,9 +110,10 @@ export async function wmfToSvg(
   const svg = new SvgDocumentBuilder(width, height, [vx, vy, vw, vh]);
   const fontResolver = new SvgFontResolver(options.catalog);
 
-  const state: WmfState = {
+  let state: WmfState = {
     winOrgX: vx, winOrgY: vy, winExtX: vw, winExtY: vh,
     vpOrgX: vx, vpOrgY: vy, vpExtX: vw, vpExtY: vh,
+    hasWindowExt: false, hasViewportExt: false,
     curX: 0, curY: 0,
     pen: { ...DEFAULT_PEN },
     brush: { ...DEFAULT_BRUSH },
@@ -91,8 +124,6 @@ export async function wmfToSvg(
     textAlign: 0,
     polyFillMode: 1,
   };
-  let hasWindowExt = false;
-  let hasViewportExt = false;
   const stack: WmfState[] = [];
   const objects: (WmfObject | null)[] = [];
 
@@ -103,16 +134,25 @@ export async function wmfToSvg(
   };
 
   const mapX = (x: number) => {
-    if (!hasWindowExt || !hasViewportExt || !state.winExtX) return x;
+    if (!state.hasWindowExt || !state.hasViewportExt || !state.winExtX) return x;
     return (x - state.winOrgX) * (state.vpExtX / state.winExtX) + state.vpOrgX;
   };
   const mapY = (y: number) => {
-    if (!hasWindowExt || !hasViewportExt || !state.winExtY) return y;
+    if (!state.hasWindowExt || !state.hasViewportExt || !state.winExtY) return y;
     return (y - state.winOrgY) * (state.vpExtY / state.winExtY) + state.vpOrgY;
   };
-  const scaleX = (dx: number) => (hasWindowExt && hasViewportExt && state.winExtX ? dx * (state.vpExtX / state.winExtX) : dx);
-  const scaleY = (dy: number) => (hasWindowExt && hasViewportExt && state.winExtY ? dy * (state.vpExtY / state.winExtY) : dy);
-  const clipAttr = () => (state.clipId ? ` clip-path="url(#${state.clipId})"` : '');
+  const scaleX = (dx: number) => (state.hasWindowExt && state.hasViewportExt && state.winExtX ? dx * (state.vpExtX / state.winExtX) : dx);
+  const scaleY = (dy: number) => (state.hasWindowExt && state.hasViewportExt && state.winExtY ? dy * (state.vpExtY / state.winExtY) : dy);
+  const clipAttr = (id = state.clip?.id) => (id ? ` clip-path="url(#${id})"` : '');
+  const intersectClip = (rect: ClipRect) => {
+    const old = state.clip?.bounds;
+    const bounds: ClipRect = old ? [Math.max(old[0], rect[0]), Math.max(old[1], rect[1]),
+      Math.min(old[2], rect[2]), Math.min(old[3], rect[3])] : rect;
+    const [left, top, right, bottom] = bounds;
+    const id = svg.nextClipId();
+    svg.addDef(`<clipPath id="${id}"><rect x="${formatNum(left)}" y="${formatNum(top)}" width="${formatNum(Math.max(0, right - left))}" height="${formatNum(Math.max(0, bottom - top))}"/></clipPath>`);
+    return { bounds, id };
+  };
 
   let pos = start + 18;
   while (pos + 6 <= end) {
@@ -132,7 +172,7 @@ export async function wmfToSvg(
     } else if (type === 0x020c && byteLen >= 10) {
       state.winExtY = data.readInt16LE(pos + 6);
       state.winExtX = data.readInt16LE(pos + 8);
-      hasWindowExt = true;
+      state.hasWindowExt = true;
       if (!placeable && !options.bounds && state.winExtX > 0 && state.winExtY > 0) {
         svg.viewBox[2] = state.winExtX;
         svg.viewBox[3] = state.winExtY;
@@ -143,7 +183,7 @@ export async function wmfToSvg(
     } else if (type === 0x020e && byteLen >= 10) {
       state.vpExtY = data.readInt16LE(pos + 6);
       state.vpExtX = data.readInt16LE(pos + 8);
-      hasViewportExt = true;
+      state.hasViewportExt = true;
     } else if (type === 0x0412 && byteLen >= 14) {
       const yDen = data.readInt16LE(pos + 6), yNum = data.readInt16LE(pos + 8);
       const xDen = data.readInt16LE(pos + 10), xNum = data.readInt16LE(pos + 12);
@@ -161,24 +201,18 @@ export async function wmfToSvg(
       state.textAlign = data.readUInt16LE(pos + 6);
     } else if (type === 0x0106 && byteLen >= 8) {
       state.polyFillMode = data.readUInt16LE(pos + 6);
-    } else if (type === 0x001e) {
-      stack.push({ ...state, pen: { ...state.pen }, brush: { ...state.brush }, font: { ...state.font } });
-    } else if (type === 0x0127 && byteLen >= 8) {
-      const n = data.readInt16LE(pos + 6);
-      let restored: WmfState | undefined;
-      if (n < 0) {
-        for (let i = 0; i < -n && stack.length; i++) restored = stack.pop();
-      } else if (n > 0 && n <= stack.length) {
-        restored = stack[n - 1];
-        stack.length = n - 1;
+    } else if (type === 0x001e && words === 3) {
+      stack.push({ ...state });
+    } else if (type === 0x0127 && words === 4) {
+      const index = restoredWmfStateIndex(data.readInt16LE(pos + 6), stack.length);
+      if (index >= 0) {
+        state = stack[index]!;
+        stack.length = index;
       }
-      if (restored) Object.assign(state, restored);
     } else if (type === 0x0416 && byteLen >= 14) {
       const b = mapY(data.readInt16LE(pos + 6)), r = mapX(data.readInt16LE(pos + 8));
       const t = mapY(data.readInt16LE(pos + 10)), l = mapX(data.readInt16LE(pos + 12));
-      const id = svg.nextClipId();
-      svg.addDef(`<clipPath id="${id}"><rect x="${formatNum(Math.min(l, r))}" y="${formatNum(Math.min(t, b))}" width="${formatNum(Math.abs(r - l))}" height="${formatNum(Math.abs(b - t))}"/></clipPath>`);
-      state.clipId = id;
+      state.clip = intersectClip([Math.min(l, r), Math.min(t, b), Math.max(l, r), Math.max(t, b)]);
     } else if (type === 0x02fa && byteLen >= 16) {
       const style = data.readUInt16LE(pos + 6);
       const penW = Math.abs(data.readInt16LE(pos + 8));
@@ -206,7 +240,9 @@ export async function wmfToSvg(
           faceName, canonicalSymbol: normalizeCanonicalFont(faceName),
         },
       });
-    } else if (type === 0x0142 || type === 0x0940 || type === 0x01f9 || type === 0x06ff) {
+    } else if (type === 0x0142) {
+      allocObject({ kind: 'brush', value: await dibPatternBrush(svg, data.subarray(pos, pos + byteLen), options.signal) });
+    } else if (type === 0x0940 || type === 0x01f9 || type === 0x06ff) {
       allocObject({ kind: 'other' });
     } else if (type === 0x012d && byteLen >= 8) {
       const idx = data.readUInt16LE(pos + 6);
@@ -287,8 +323,10 @@ export async function wmfToSvg(
       const rop = data.readUInt32LE(pos + 6);
       const h = scaleY(data.readInt16LE(pos + 10)), w = scaleX(data.readInt16LE(pos + 12));
       const y = mapY(data.readInt16LE(pos + 14)), x = mapX(data.readInt16LE(pos + 16));
-      const fill = rop === 0x00ff0062 ? 'rgb(255,255,255)' : rop === 0x00000042 ? 'rgb(0,0,0)' : state.brush.style === 1 ? 'none' : state.brush.color;
-      if (fill !== 'none') {
+      const fill = rop === 0x00ff0062 ? 'rgb(255,255,255)' : rop === 0x00000042 ? 'rgb(0,0,0)' :
+        rop === 0x00f00021 ? state.brush.color : undefined;
+      if (fill === undefined) svg.unsupportedRecords++;
+      else if (rop !== 0x00f00021 || state.brush.style !== 1) {
         svg.addElement(`<rect x="${formatNum(Math.min(x, x + w))}" y="${formatNum(Math.min(y, y + h))}" width="${formatNum(Math.abs(w))}" height="${formatNum(Math.abs(h))}" fill="${fill}" stroke="none"${clipAttr()}/>`);
       }
     } else if ((type === 0x0f43 || type === 0x0b41) && svg.embeddedDibs < MAX_EMBEDDED_DIBS) {

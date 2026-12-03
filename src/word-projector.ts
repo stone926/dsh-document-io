@@ -10,7 +10,7 @@ import { hasSourceXml } from './word-source-xml.js';
 import type { WordEvidenceRoute, WordGraph, WordMetadataHead, WordObject, WordRepresentation, WordProjectionOptions, WordProjection, WordSourceMap, WordSourceSpan, WordPortableProjection } from './word-types.js';
 import {
   alert, buildContext, content, conversionReasons, DEFAULT_MAX_BYTES, escapeWordText, excluded, fail,
-  fieldContainsSource, isAdmittedWordRepresentation, newFlow, nontext, paragraphSemantics, previewAsset,
+  fieldContainsSource, isAdmittedWordRepresentation, isFormulaIssue, newFlow, nontext, paragraphSemantics, previewAsset,
   reading, record, ref, reps, rootIds, scopeIds, singlePlainWordLine, visualOnly, WORD_ALERT_LINE_RANGE_CAP,
   WORD_PROJECTION_VERSION, WORD_VIEW_MAX_LINES, wordParagraphSemantics, wordRunDecorations, wordRunScript,
   type Context, type Flow, type UriResolver, type WordProjectedDocument,
@@ -317,7 +317,7 @@ function readingImpact(object: WordObject, ctx: Context): 'blocking' | 'degraded
     if (!previewAsset(object, ctx)) return 'blocking';
     const mathDeclared = Array.isArray(object.attributes.objects) && object.attributes.objects.some(entry => record(entry)
       && typeof entry.progId === 'string' && /equation|mathtype/i.test(entry.progId));
-    const mathCode = (code: string, declared = mathDeclared) => /^(?:MTEF_|OMML_|AXMATH_|MATH_|EQ_FIELD_)/.test(code)
+    const mathCode = (code: string, declared = mathDeclared) => isFormulaIssue(code)
       && (!['MTEF_STREAM_MISSING', 'MTEF_SOURCE_UNAVAILABLE'].includes(code) || declared);
     const failed = (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.knownLoss || mathCode(issue.code))
       || reps(object, ctx).some(rep => rep.correctness === 'known-error' || rep.sourceCoverage === 'partial')

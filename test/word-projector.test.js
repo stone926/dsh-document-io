@@ -1212,6 +1212,18 @@ test('embedded MathType LaTeX enters reading and retains source and saved-previe
   for(const leaf of ['data.json','recovery.txt','preview.png']) assert.ok(out.references.find(ref=>ref.uri===uri('body/objects/1/'+leaf)).lines.length > 0);
 });
 
+test('generic embedded preview reports interpretation separately from formula conversion', () => {
+  const graph = fixture();
+  const drawing = object(graph, 'diagram', 'object', null, { disposition: 'unresolved', embeddedMath: [] }, 'body/objects/1');
+  drawing.representationIds = ['diagram-preview'];
+  graph.representations.push({ id: 'diagram-preview', sourceId: drawing.sourceId, kind: 'static-image', role: 'preview', admission: 'accepted',
+    status: 'ready', artifact: { path: 'a'.repeat(64) + '.png', width: 3, height: 3 } });
+  graph.issues.push({ id: 'unknown-object', sourceId: drawing.sourceId, code: 'EMBEDDED_OBJECT_UNINTERPRETED', message: 'Unsupported object type.' });
+  const out = projectWord(graph, options);
+  assert.equal(out.lines.join('\n'), '[image body/objects/1/preview.png; embedded object interpretation incomplete]');
+  assert.ok(out.references.some(ref => ref.uri === uri('body/objects/1/recovery.txt')));
+});
+
 test('unconverted embedded math exposes its reason beside the preview in every projection',()=>{
   const g=fixture(), o=object(g,'o','object',null,{disposition:'unresolved',embeddedMath:[{part:'word/embeddings/ole1.bin',code:'AXMATH_UNKNOWN_RECORD',message:'Unknown record 77',offset:31}],embeddedSources:[{part:'word/embeddings/ole1.bin',bytes:3,sha256:'a'.repeat(64),encoding:'base64',data:'YWJj'}]},'body/objects/1');
   o.representationIds=['preview'];g.representations.push({id:'preview',sourceId:'o',kind:'static-image',role:'preview',admission:'accepted',status:'ready',artifact:{path:'a'.repeat(64)+'.png',width:3,height:3}});

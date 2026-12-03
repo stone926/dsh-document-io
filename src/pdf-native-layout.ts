@@ -1,26 +1,27 @@
 import type { PdfiumPage } from './pdfium-engine.js';
 import { horizontalFlowOrder, numberedFlowOrder } from './pdf-native-flow-order.js';
 import { chineseInlineOrder, type InlineSourceRanges } from './pdf-native-inline-order.js';
-import { isPdfWhitespace } from './pdf-native-source.js';
+import { pdfPanelReading, type PdfPanelReading } from './pdf-native-panels.js';
+import { isPdfWhitespace, type PdfOffsetRange } from './pdf-native-source.js';
 
-const VERSION = 'page-block-layout-v3';
+const VERSION = 'page-block-layout-v4';
 const MAX_LAYOUT_LINES = 20_000;
 const NOTES = /^\s*(?:收稿日期|作者简介|基金项目|通讯作者|Received\s*:|Accepted\s*:)/iu;
 const DOI = /^\s*DOI\s*:/iu;
 
 type Bounds = NonNullable<PdfiumPage['characters'][number]['bbox']>;
-type Layer = 'body' | 'page-note' | 'page-metadata';
+type Layer = 'body' | 'page-note' | 'page-metadata' | 'page-margin';
 interface SourceLine {
   text: string; sourceLine: number; bbox?: Bounds; fontSize: number; contentLayer: Layer; layoutEvidence?: string;
   baseline?: { low: number; high: number }; incompleteGeometry?: boolean;
 }
 export interface PdfLineLocation {
   bbox: Bounds | null; contentLayer: Layer; coordinateOrigin?: 'TOPLEFT'; unit?: 'pdf-point';
-  bboxScope?: 'source-native-line'; layoutEvidence?: string;
+  bboxScope?: 'source-native-line' | 'source-native-line-fragment'; layoutEvidence?: string;
   inlineSourceRangesUtf16?: InlineSourceRanges;
 }
-export interface PdfLayout { order: number[]; lines: Map<number, PdfLineLocation> }
-export interface PdfLayoutAudit { version: string; order: string; admitted: boolean; separatedLines?: number; tableRows?: number; boundary: string; reason?: string }
+export interface PdfLayout { order: number[]; lines: Map<number, PdfLineLocation>; panels?: PdfPanelReading }
+export interface PdfLayoutAudit { version: string; order: string; admitted: boolean; separatedLines?: number; tableRows?: number; panelCount?: number; boundary: string; reason?: string }
 
 function withBounds(line: SourceLine, bounds: Bounds, size: number) {
   const bbox = line.bbox;
@@ -32,7 +33,8 @@ function hasBounds(line: SourceLine): line is SourceLine & { bbox: Bounds } {
   return line.bbox !== undefined;
 }
 
-export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], characters: PdfiumPage['characters'] | undefined): { layout?: PdfLayout; audit: PdfLayoutAudit } {
+export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], characters: PdfiumPage['characters'] | undefined,
+  declarationLines?: ReadonlyMap<number, PdfOffsetRange>): { layout?: PdfLayout; audit: PdfLayoutAudit } {
   const fallback = (reason: string): { audit: PdfLayoutAudit } => ({ audit: { version: VERSION, order: 'native-source-lines', admitted: false, reason,
     boundary: 'Native content order retained; page furniture, columns and figure/caption relationships are unverified.' } });
   if (page.rotation) return fallback('rotated-page-geometry-unverified');
@@ -97,7 +99,21 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
       ...(bbox ? { coordinateOrigin: 'TOPLEFT', unit: 'pdf-point', bboxScope: 'source-native-line' } : {}),
       ...(layoutEvidence ? { layoutEvidence } : {}), ...(inlineOrder && { inlineSourceRangesUtf16: inlineOrder }) });
   }
-  return { layout: { order: ordered.map(line => line.sourceLine), lines: locations },
+  let panels = pdfPanelReading(page, sourceLines, characters, declarationLines);
+  if (panels) {
+    const covered = new Set<number>(), intact = new Set<number>();
+    for (const { sourceLine, sourceRangeUtf16: [start, end] } of panels.lines) {
+      covered.add(sourceLine);
+      if (start === 0 && end === sourceLines[sourceLine - 1]!.length) intact.add(sourceLine);
+    }
+    if ([...(declarationLines?.keys() ?? [])].some(line => !covered.has(line))
+      || [...locations].some(([line, location]) => location.inlineSourceRangesUtf16 && !intact.has(line))) panels = undefined;
+  }
+  const layout = { order: ordered.map(line => line.sourceLine), lines: locations, panels };
+  if (panels) return { layout,
+    audit: { version: VERSION, order: 'framed-panels-row-major', admitted: true, panelCount: panels.frames.length,
+      boundary: 'Independent drawn frames establish panel reading order. Glyph positions separate native line fragments. Repeated footers follow the content of their panel.' } };
+  return { layout,
     audit: { version: VERSION, order: flow ? 'horizontal-flow-then-marginal-lines' : numbered ? 'numbered-list-then-marginal-lines' : 'native-body-then-marginal-lines', admitted: true, separatedLines: separated.length,
       boundary: `${flow ? 'A single horizontal flow follows vertical row order.' : numbered ? 'Aligned list numbers and labels follow vertical row order.' : 'Body lines retain native order.'} Horizontal Chinese runs with a shared baseline and unambiguous positions follow their glyph coordinates. Marginal metadata is separated where evidenced.` } };
 }

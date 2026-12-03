@@ -28,6 +28,15 @@ export interface PdfPuaAudit {
   mappings: PuaMapping[]; unmapped: PuaMarker[]; unmappedMarkers: PuaMarker[]; reason?: string;
 }
 
+export function decodePdfPuaFragment(text: string, sourceOffset: number, decoded: ReadonlyMap<number, string>): string {
+  if (!hasPua(text)) return text;
+  const output: string[] = [];
+  for (const { character, offset } of sourceScalars(text)) {
+    output.push(isPua(character) ? decoded.get(sourceOffset + offset) ?? symbolMarker(character.codePointAt(0)!) : character);
+  }
+  return output.join('');
+}
+
 function mappingEvidence(character: PdfiumPage['characters'][number], point: number): Omit<PuaMapping, keyof PuaPosition> | undefined {
   const { font, textObjectIndex, generated, unicodeMapError } = character;
   if (!font || generated || unicodeMapError || textObjectIndex === undefined || !Number.isSafeInteger(textObjectIndex) || textObjectIndex <= 0) return;

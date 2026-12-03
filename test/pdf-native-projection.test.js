@@ -14,14 +14,35 @@ function native(text, properties = () => ({})) {
   })) };
 }
 
-function project(page, config = {}) {
+function project(page, config = {}, declarations) {
   const characters = exactPageCharacters(page);
   const { text, audit: pua } = decodePdfPua(page.text, characters);
-  const { layout, audit } = layoutNativePdfPage(page, pdfSourceLines(page.text), characters);
+  const { layout, audit } = layoutNativePdfPage(page, pdfSourceLines(page.text), characters, declarations);
   const diagnostics = pdfPageDiagnostics(page.text, 1, pua, audit, 0);
-  const rows = [...projectNativePdfPage(text, 1, pdfProjectionPolicy(config), pua, layout)];
+  const rows = [...projectNativePdfPage(text, 1, pdfProjectionPolicy(config), pua, layout, declarations)];
   return { rows, diagnostics, pua, view: rows.map(([line]) => line) };
 }
+
+test('retains a declared blank line when its source glyph establishes one panel', () => {
+  const lines = ['Title 1', ' ', 'Body 1', 'Title 2', 'Body 2', 'Title 3', 'Body 3'];
+  const positions = [[50, 85], [50, 100], [50, 118], [340, 85], [340, 118], [50, 300], [50, 330]];
+  let line = 0;
+  const page = native(lines.join('\n'), value => {
+    if (value === '\n') { line++; return { generated: true }; }
+    const [x, y] = positions[line];
+    return { bbox: [x, y, x + 30, y + 7], fontSize: 9, horizontalBaseline: y + 5 };
+  });
+  page.strokedFrames = [[30, 70, 280, 250], [320, 70, 570, 250], [30, 290, 280, 470]];
+  const declarations = new Map([[2, [0, 1]]]);
+  const framed = project(page, {}, declarations);
+  assert.deepEqual(framed.view, ['[page 1]', '[panel 1]', 'Title 1', ' ', 'Body 1',
+    '[panel 2]', 'Title 2', 'Body 2', '[panel 3]', 'Title 3', 'Body 3']);
+  assert.deepEqual(framed.rows[3][1].sourceRangeUtf16, [0, 1]);
+  assert.deepEqual(framed.rows[3][1].declarationRange, [0, 1]);
+  assert.equal(framed.rows[3][1].panel, 1);
+  page.characters[lines[0].length + 1].bbox = null;
+  assert.deepEqual(project(page, {}, declarations).view, ['[page 1]', ...lines]);
+});
 
 test('a complete grid projects multiple physical rows from one native source line', () => {
   const rules = [10, 30, 50, 70].map(y => [10, y, 110, y + 0.5])

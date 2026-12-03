@@ -424,21 +424,22 @@ export function marker(object: WordObject, ctx: Context, message: string, label?
   return [segment];
 }
 
-export function previewMarker(object: WordObject, ctx: Context, diagnostic?: string): Segment {
+export function previewMarker(object: WordObject, ctx: Context, diagnostic?: { message: string; formula: boolean }): Segment {
   const route = `${object.route}/preview.png`;
   const dataRoute = `${object.route}/data.json`;
   const recoveryRoute = diagnostic ? `${object.route}/recovery.txt` : undefined;
   const uri = markerRef(ctx, object, route, 'Saved source preview', 'image');
   const data = markerRef(ctx, object, dataRoute, 'Object details', 'data');
-  const recovery = recoveryRoute ? markerRef(ctx, object, recoveryRoute, 'Formula recovery', 'text') : undefined;
+  const recovery = recoveryRoute ? markerRef(ctx, object, recoveryRoute, diagnostic?.formula ? 'Formula recovery' : 'Object recovery', 'text') : undefined;
+  const notice = diagnostic ? diagnostic.formula ? '; formula conversion incomplete' : '; embedded object interpretation incomplete' : '';
   if (diagnostic) ctx.requests.add(object.sourceId);
   const segment: Segment = {
-    text: `[image ${route}${diagnostic ? '; formula conversion incomplete' : ''}]`,
+    text: `[image ${route}${notice}]`,
     ids: [object.sourceId],
     generated: true,
     resourceLink: {
       kind: 'preview', route, dataRoute, uri, data, title: `${object.kind} ${object.sourceId}`,
-      ...(diagnostic ? { diagnostic: escapeWordText(diagnostic), recovery, recoveryRoute } : {}),
+      ...(diagnostic ? { diagnostic: escapeWordText(diagnostic.message), recovery, recoveryRoute } : {}),
     },
   };
   ctx.resourceMarkers.set(route, segment);
@@ -471,6 +472,10 @@ export function resolveSegmentText(segment: Segment, ctx: Context, uri?: UriReso
   return segment.text;
 }
 
+export function isFormulaIssue(code: string): boolean {
+  return /^(?:MTEF_|OMML_|AXMATH_|MATH_|EQ_FIELD_|DOC_(?:FIELD|STORAGE)_MATH_|EMBEDDED_MATH_)/u.test(code);
+}
+
 export function conversionReasons(object: WordObject, ctx: Context): string[] {
   const embedded = object.attributes.embeddedMath;
   const reasons: string[] = [];
@@ -486,7 +491,9 @@ export function conversionReasons(object: WordObject, ctx: Context): string[] {
       reasons.push(`${String(diagnostic.code ?? 'CONVERSION_PARTIAL')}: ${String(diagnostic.message ?? 'Uninterpreted source')}${offset || streamOffset ? ` (${[offset, streamOffset].filter(Boolean).join('; ')})` : ''}${location ? `; source: ${location}` : ''}`);
     }
   }
-  if (!reasons.length) for (const issue of ctx.issuesByOwner.get(object.sourceId) ?? []) if (/MATH|MTEF|OMML|AXMATH|EMBEDDED|EQ_FIELD/.test(issue.code)) reasons.push(`${issue.code}: ${issue.message}`);
+  if (!reasons.length) for (const issue of ctx.issuesByOwner.get(object.sourceId) ?? []) {
+    if (isFormulaIssue(issue.code) || issue.code.includes('EMBEDDED_')) reasons.push(`${issue.code}: ${issue.message}`);
+  }
   if (!reasons.length && reps(object, ctx).some(rep => rep.correctness === 'known-error')) {
     reasons.push('Known-error conversion retained as source evidence.');
   }

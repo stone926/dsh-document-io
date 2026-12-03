@@ -38,6 +38,7 @@ export interface PdfiumPage extends PdfLogicalReading {
   text: string;
   characters: PdfiumCharacter[];
   filledRules?: PdfiumBox[];
+  strokedFrames?: PdfiumBox[];
   maskedPaints?: PdfiumMaskedPaint[];
 }
 
@@ -105,8 +106,10 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
         reading = declarationIssues ? { declarationIssues } : {};
       }
       const filledRules = geometry?.rules;
+      const strokedFrames = geometry?.frames;
       const maskedPaints = objects?.maskedPaints();
       return { width, height, rotation, text, characters, ...(filledRules?.length && { filledRules }),
+        ...(strokedFrames?.length && { strokedFrames }),
         ...(maskedPaints?.length && { maskedPaints }), ...reading };
     } finally { runtime.free(scratch); }
   } finally { api.FPDFText_ClosePage(textPage); }

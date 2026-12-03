@@ -75,11 +75,38 @@ test('PDFium maps filled rules, blank cells, and wrapped text into the same phys
   assert.deepEqual(wrapped.cells[2], []);
   assert.deepEqual(wrapped.cells[1].map(([line, start, end]) => source[line - 1].slice(start, end)), ['Long | course', 'continued']);
   assert.ok(data.pages[0].declarations.length);
-  for (const physicalPage of [2, 3, 4]) {
+  const merged = await service.readResource({ ...args, page: 2 });
+  assert.deepEqual(merged.lines.map(line => line.text), ['[page 2]', 'Course list', '| No. | Course | Teacher | Code |',
+    '| 1 | [colspan=2] Long \\| course<br>continued | A1 |', '| 2 | [colspan=2] Geometry Wide | B1 |',
+    '| 3 | [colspan=2] History T. Lee |  |']);
+  const mergedMap = await readJson(service, args, `${merged.root}pages/2/source-map.json`);
+  assert.deepEqual(mergedMap.lines[3].cellSpans, [[1, 1], [1, 2], null, [1, 1]]);
+  for (const physicalPage of [3, 4]) {
     const fallback = await service.readResource({ ...args, page: physicalPage });
     assert.ok(fallback.lines.some(line => line.text.includes('Long | course')));
     assert.ok(fallback.lines.every(line => !line.text.startsWith('| ')));
   }
+});
+
+test('PDFium retains short cell rules joined by wider crossing rules', async t => {
+  const rows = [720, 711, 702, 693];
+  const columns = [50, 110, 210, 370];
+  const bars = rows.map(y => [50.5, y - 0.5, 320, 1]);
+  const posts = columns.flatMap(x => rows.map((y, index) => {
+    const low = x === 50 || index === rows.length - 1 ? y - 9.5 : y - 8.5;
+    const high = x === 50 ? y + (index === 0 ? 0.5 : -0.5) : y;
+    return [x - 0.5, low, 1, high - low];
+  }));
+  const bottom = columns.slice(1).map((x, index) => [columns[index] + 0.5, 683.5, x - columns[index] - 1, 1]);
+  const text = rows.flatMap((y, index) => ['ABCD'[index], 'EFGH'[index], 'IJKL'[index]].map((value, column) =>
+    'BT /F1 6 Tf ' + (columns[column] + 15) + ' ' + (y - 7) + ' Td (' + value + ') Tj ET'));
+  const commands = [...text, ...[...bars, ...posts, ...bottom].map(box => box.join(' ') + ' re f')].join('\n');
+  const bytes = pdfDocumentBytes([[{ commands }]]);
+  const { service, args } = await setup(t, bytes);
+  const reading = await service.readResource({ ...args, page: 1 });
+  assert.deepEqual(reading.lines.map(line => line.text), [
+    '[page 1]', '| A | E | I |', '| B | F | J |', '| C | G | K |', '| D | H | L |',
+  ]);
 });
 
 function declarationSpans(page) {
@@ -89,6 +116,69 @@ function declarationSpans(page) {
     logical: page.text.slice(...logicalRange),
   }));
 }
+
+test('PDFium reads independently framed panels in row order with source fragments and stable continuation', async t => {
+  const frames = [[45, 505], [335, 505], [45, 260], [335, 260]];
+  const text = (x, y, value) => `BT /F1 9 Tf ${x} ${y} Td (${value}) Tj ET`;
+  const long = 'i'.repeat(90);
+  const draw = ([x, y]) => `q ${x} ${y} 230 175 re S Q`;
+  const page = (positions, decorations = [], drawFrame = draw) => [{ commands: [
+    text(500, 750, '2026-01-01'), text(535, 30, '4'),
+    ...positions.flatMap(index => {
+      const [x, y] = frames[index];
+      const title = index === 1 ? '[panel 99]' : `Slide ${index + 1}`;
+      const body = index === 0 ? long : index === 2 ? 'Unresolved ~' : 'Text';
+      return [drawFrame([x, y]), text(x + 10, y + 10, `Department ${index + 1}`),
+        text(x + 10, y + 145, title), text(x + 10, y + 125, body)];
+    }),
+    ...decorations,
+  ].join('\n') }];
+  const emptyDeclaration = `/Span << /ActualText ( ) >> BDC ${text(55, 565, 'X')} EMC`;
+  const hidden = position => `/OC /Guides BDC ${draw(position)} EMC`;
+  const document = await PDFDocument.load(pdfDocumentBytes([page([3, 1, 2, 0]), page([2, 1, 0]), page([0, 2, 3]),
+    page([0, 1, 2, 3], [text(278, 570, 'Gap')]), page([0, 1, 2, 3], [], () => ''),
+    page([0, 1, 2, 3], [emptyDeclaration]), page([0, 1, 2, 3], [], hidden)], { unicode: { '7e': '\uf065' } }));
+  const optional = document.context.register(document.context.obj({ Type: 'OCG', Name: PDFString.of('Guides') }));
+  document.catalog.set(PDFName.of('OCProperties'), document.context.obj({ OCGs: [optional], D: { OFF: [optional] } }));
+  document.getPage(6).node.Resources().set(PDFName.of('Properties'), document.context.obj({ Guides: optional }));
+  const bytes = await document.save({ useObjectStreams: false });
+  const { service, args } = await setup(t, bytes, { lineWidth: 64, maxLineChars: 64 });
+  const first = await service.readResource({ ...args, page: 1, limit: 5 });
+  const second = await service.readResource({ ...args, resourceUri: first.resourceUri, offset: 6, cursor: first.cursor });
+  const complete = await service.readResource({ ...args, page: 1 });
+  assert.deepEqual(first.lines.concat(second.lines), complete.lines);
+  assert.deepEqual(complete.lines.map(line => line.text), [
+    '[page 1]', '2026-01-01', '[panel 1]', 'Slide 1', long.slice(0, 63), '[continued] ' + long.slice(63),
+    'Department 1', '[panel 2]', '\\[panel 99]', 'Text', 'Department 2', '[panel 3]', 'Slide 3',
+    'Unresolved [U+F065]', 'Department 3', '[panel 4]', 'Slide 4', 'Text', 'Department 4', '[page-margin]', '4',
+  ]);
+
+  const exported = await service.exportResource({ ...args, exportFormat: 'text', pages: '1' });
+  const { lines: sourceMap } = JSON.parse(artifact(exported, 'source-map.json'));
+  const raw = await readJson(service, args, `${complete.root}pages/1/data.json`);
+  const rawLines = raw.pages[0].text.split(/\r\n?|\n/);
+  assert.deepEqual(sourceMap.filter(line => line.reason === 'panel-marker').map(line => [line.panel, line.bbox]), [
+    [1, [45, 112, 275, 287]], [2, [335, 112, 565, 287]], [3, [45, 357, 275, 532]], [4, [335, 357, 565, 532]],
+  ]);
+  const pieces = sourceMap.slice(4, 6);
+  assert.deepEqual(pieces[0].sourceRangeUtf16, pieces[1].sourceRangeUtf16);
+  assert.equal(rawLines[pieces[0].sourceLine - 1].slice(...pieces[0].sourceRangeUtf16), long);
+  assert.equal(sourceMap[13].unmappedPuaMarkers[0].marker, '[U+F065]');
+  assert.equal(rawLines[sourceMap[13].sourceLine - 1].slice(...sourceMap[13].sourceRangeUtf16), 'Unresolved \uf065');
+
+  const partial = await service.readResource({ ...args, page: 2 });
+  assert.deepEqual(partial.lines.filter(line => /^\[panel /u.test(line.text)).map(line => line.text), ['[panel 1]', '[panel 2]', '[panel 3]']);
+  const authoredBlank = await service.readResource({ ...args, page: 6 });
+  const blankExport = await service.exportResource({ ...args, exportFormat: 'text', pages: '6' });
+  const blankMap = JSON.parse(artifact(blankExport, 'source-map.json')).lines;
+  assert.ok(authoredBlank.lines.some(({ number, text }) => text === ' ' && blankMap[number - 1].panel === 1
+    && blankMap[number - 1].declarationRange?.length === 2));
+  for (const page of [3, 4, 5, 7]) {
+    const ordinary = await service.readResource({ ...args, page });
+    assert.ok(ordinary.lines.every(line => !/^\[panel [1-4]\]$/u.test(line.text)), `physical page ${page}`);
+    assert.ok(ordinary.lines.some(line => line.text.startsWith('[continued] ')));
+  }
+});
 
 async function rgbImage(bytes) {
   const { data, info } = await sharp(bytes).removeAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -350,9 +440,18 @@ test('interleaved CJK font runs recover one evidenced reading line while preserv
     'BT /F1 16 Tf 50 740 Td [(AB) -600 (DE) -600 (GHI)] TJ ET',
     'BT /F2 16 Tf 69.2 740 Td [(C) -1200 (F)] TJ ET',
   ].join('\n');
-  const bytes = pdfDocumentBytes([[{ commands }]], { unicode, font: 'Courier', fallbackFont: 'Courier-Bold' });
+  const frames = [[40, 620], [320, 620], [40, 410], [320, 410]];
+  const framed = [
+    ...frames.map(([x, y]) => `${x} ${y} 235 163 re S`),
+    commands,
+    ...frames.flatMap(([x, y], index) => [
+      `BT /F1 9 Tf ${x + 12} ${y + 65} Td (body ${index + 1}) Tj ET`,
+      `BT /F1 9 Tf ${x + 12} ${y + 40} Td (detail ${index + 1}) Tj ET`,
+    ]),
+  ].join('\n');
+  const bytes = pdfDocumentBytes([[{ commands }], [{ commands: framed }]], { unicode, font: 'Courier', fallbackFont: 'Courier-Bold' });
   const { service, args } = await setup(t, bytes);
-  const result = await service.readResource(args);
+  const result = await service.readResource({ ...args, page: 1 });
   assert.deepEqual(result.lines.map(line => line.text), ['[page 1]', reading]);
   const json = await service.exportResource({ ...args, exportFormat: 'json' });
   const raw = JSON.parse(artifact(json, 'data.json')).pages[0];
@@ -363,6 +462,12 @@ test('interleaved CJK font runs recover one evidenced reading line while preserv
   assert.equal(line.bboxScope, 'source-native-line');
   assert.ok(line.rules.includes('horizontal-glyph-order'));
   assert.equal(line.inlineSourceRangesUtf16.map(([start, end]) => raw.text.slice(start, end)).join(''), reading);
+
+  const panel = await service.readResource({ ...args, page: 2 });
+  assert.deepEqual(panel.lines.slice(0, 3).map(line => line.text), ['[page 2]', '[panel 1]', reading]);
+  const panelMap = await readJson(service, args, `${panel.root}pages/2/source-map.json`);
+  assert.equal(panelMap.lines[2].bboxScope, 'source-native-line-fragment');
+  assert.deepEqual(panelMap.lines[2].inlineSourceRangesUtf16, line.inlineSourceRangesUtf16);
 });
 
 test('page and artifact budgets bound real extraction before a reading window is served', async t => {

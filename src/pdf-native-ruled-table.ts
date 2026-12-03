@@ -1,69 +1,23 @@
 import type { PdfiumBox, PdfiumCharacter } from './pdfium-engine.js';
 import { escapePdfControls } from './pdf-native-diagnostics.js';
+import { findRuledGrid, overlaps, ruleTolerance as tolerance, type GridCell, type RuledGrid } from './pdf-native-ruled-geometry.js';
 import { expandPdfTabs, pdfWhitespaceOnly } from './pdf-native-source.js';
 import { isPua } from './symbol-maps.js';
 
-const tolerance = 0.25;
-const maxGridCells = 4096;
 type Segment = [sourceLine: number, start: number, end: number];
 export type PdfTableCells = Segment[][];
-export interface PdfTableRow { bbox: PdfiumBox; sourceLineRange: [number, number]; cells: PdfTableCells }
-
-interface Grid { x: number[]; y: number[]; bbox: PdfiumBox }
-interface Rule { coordinate: number; start: number; end: number; box: PdfiumBox }
-
-function near(a: number, b: number): boolean {
-  return Math.abs(a - b) <= tolerance;
+export type PdfTableCellSpans = ([rows: number, columns: number] | null)[];
+export interface PdfTableRow {
+  bbox: PdfiumBox;
+  sourceLineRange: [number, number];
+  cells: PdfTableCells;
+  cellSpans?: PdfTableCellSpans;
+  cellLineContinuations?: number[][];
+  emptyRowsBefore?: number;
+  openTop?: true;
 }
 
-function edges(rules: Rule[]): number[] {
-  const sorted = rules.map(rule => rule.coordinate).sort((a, b) => a - b);
-  return sorted.filter((point, index) => index === 0 || !near(point, sorted[index - 1]!));
-}
-
-function overlaps(a: PdfiumBox, b: PdfiumBox): boolean {
-  return a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
-}
-
-function findGrid(boxes: readonly PdfiumBox[]): Grid | undefined {
-  if (boxes.length < 7) return;
-  const horizontal: Rule[] = [], vertical: Rule[] = [];
-  for (const box of boxes) {
-    const [left, top, right, bottom] = box;
-    if (right - left > bottom - top) horizontal.push({ coordinate: (top + bottom) / 2, start: left, end: right, box });
-    else vertical.push({ coordinate: (left + right) / 2, start: top, end: bottom, box });
-  }
-  const groups: Rule[][] = [];
-  for (const rule of horizontal) {
-    const group = groups.find(([first]) => near(first!.start, rule.start) && near(first!.end, rule.end));
-    if (group) group.push(rule);
-    else groups.push([rule]);
-  }
-  let grid: Grid | undefined;
-  for (const group of groups) {
-    if (group.length < 4) continue;
-    const y = edges(group), top = y[0]!, bottom = y.at(-1)!;
-    if (y.length < 4 || y.length > 257) continue;
-    const { start, end } = group[0]!;
-    const posts = vertical.filter(rule => near(rule.coordinate, start) || near(rule.coordinate, end)
-      || rule.coordinate > start && rule.coordinate < end)
-      .filter(rule => rule.start <= top + tolerance && rule.end >= bottom - tolerance
-        && top - rule.start <= 2 && rule.end - bottom <= 2);
-    const x = edges(posts), left = x[0]!, right = x.at(-1)!;
-    if (x.length < 3 || x.length > 49 || (x.length - 1) * (y.length - 1) > maxGridCells
-      || Math.abs(start - left) > 1 || Math.abs(end - right) > 1
-      || [x, y].some(points => points.some((point, index) => index > 0 && point - points[index - 1]! < 4))) continue;
-    const bbox: PdfiumBox = [left, top, right, bottom];
-    const members = new Set([...group, ...posts].map(rule => rule.box));
-    const interior: PdfiumBox = [left + 1, top + 1, right - 1, bottom - 1];
-    if (boxes.some(box => !members.has(box) && overlaps(box, interior))) continue;
-    if (grid) return;
-    grid = { x, y, bbox };
-  }
-  return grid;
-}
-
-function cellIndex(start: number, end: number, edges: readonly number[]): number | undefined {
+function bandIndex(start: number, end: number, edges: readonly number[]): number {
   const center = (start + end) / 2;
   let low = 0, high = edges.length - 1;
   while (low + 1 < high) {
@@ -71,30 +25,48 @@ function cellIndex(start: number, end: number, edges: readonly number[]): number
     if (center < edges[middle]!) high = middle;
     else low = middle;
   }
-  if (start >= edges[low]! - tolerance && end <= edges[high]! + tolerance) return low;
+  return low;
 }
 
-interface CellPart { span: Segment; baseline: number; left: number; em: number }
+function covers(box: PdfiumBox, left: number, top: number, right: number, bottom: number): boolean {
+  return box[0] >= left - tolerance && box[1] >= top - tolerance && box[2] <= right + tolerance && box[3] <= bottom + tolerance;
+}
+
+function gridCell(grid: RuledGrid, visible: PdfiumBox, position: PdfiumBox, clip?: PdfiumBox): { cell: GridCell; clipped: boolean } | undefined {
+  const { x, y, xPaint, yPaint, cells } = grid;
+  if (clip && visible.some((coordinate, index) => coordinate !== position[index])) {
+    const clipped = cells[bandIndex(clip[1], clip[3], y)]![bandIndex(clip[0], clip[2], x)]!;
+    const { row, column, bottom, right } = clipped;
+    if (covers(clip, xPaint[column]![0], yPaint[row]![0], xPaint[right]![1], yPaint[bottom]![1])) return { cell: clipped, clipped: true };
+  }
+  const nominal = cells[bandIndex(visible[1], visible[3], y)]![bandIndex(visible[0], visible[2], x)]!;
+  const { row, column, bottom, right } = nominal;
+  if (covers(visible, x[column]!, y[row]!, x[right]!, y[bottom]!)) return { cell: nominal, clipped: false };
+}
+
+interface CellPart { spans: Segment[]; baseline: number; left: number; em: number }
 interface Row { cells: CellPart[][]; sourceStart: number; sourceEnd: number }
 
-function addGlyph(part: CellPart[], line: number, start: number, end: number, glyph: PdfiumCharacter): boolean {
+function addGlyph(part: CellPart[], span: Segment, glyph: PdfiumCharacter, sourceLine: string): boolean {
   const { horizontalBaseline: baseline, fontSize: em } = glyph;
   if (baseline === undefined || !Number.isFinite(baseline) || !Number.isFinite(em) || em <= 0 || glyph.generated || glyph.unicodeMapError) return false;
   const left = glyph.bbox![0], previous = part.at(-1);
   if (previous && Math.abs(previous.baseline - baseline) <= Math.min(previous.em, em) * 0.15) {
-    if (left < previous.left - tolerance || previous.span[0] !== line) return false;
-    previous.span[2] = end;
+    if (left < previous.left - tolerance) return false;
+    const priorSpan = previous.spans.at(-1)!;
+    if (priorSpan[0] === span[0] && pdfWhitespaceOnly(sourceLine.slice(priorSpan[2], span[1]))) priorSpan[2] = span[2];
+    else previous.spans.push(span);
     previous.left = left;
   } else {
     if (previous && previous.baseline - baseline < Math.min(previous.em, em) * 0.5) return false;
-    part.push({ span: [line, start, end], baseline, left, em });
+    part.push({ spans: [span], baseline, left, em });
   }
   return true;
 }
 
 export function pdfRuledTable(rules: readonly PdfiumBox[], characters: readonly PdfiumCharacter[], sourceLines: readonly string[],
   width: number): PdfTableRow[] | undefined {
-  const grid = findGrid(rules);
+  const grid = findRuledGrid(rules);
   if (!grid) return;
   const { x, y, bbox } = grid;
   const rows: Row[] = Array.from({ length: y.length - 1 }, () => ({
@@ -123,35 +95,61 @@ export function pdfRuledTable(rules: readonly PdfiumBox[], characters: readonly 
     const visible: PdfiumBox = clip
       ? [Math.max(position[0], clip[0]), Math.max(position[1], clip[1]), Math.min(position[2], clip[2]), Math.min(position[3], clip[3])]
       : position;
-    if (!overlaps(visible, bbox)) {
+    const placement = gridCell(grid, visible, position, clip);
+    if (!placement && !overlaps(visible, bbox)) {
       if (containsCellText) return;
       external = true;
       if (previousRow >= 0) tableEnded = true;
       continue;
     }
     if (tableEnded || external || isPua(scalar)) return;
-    const rowIndex = cellIndex(visible[1], visible[3], y), column = cellIndex(visible[0], visible[2], x);
-    if (rowIndex === undefined || column === undefined || rowIndex < previousRow) return;
+    if (!placement || placement.cell.row < previousRow && !placement.clipped) return;
+    const { row: rowIndex, column } = placement.cell;
     const row = rows[rowIndex]!;
     row.sourceStart ||= line;
-    if (row.sourceEnd && line > row.sourceEnd + 1) return;
     row.sourceEnd = line;
-    if (!addGlyph(row.cells[column]!, line, start, offset, glyph)) return;
-    previousRow = rowIndex;
+    if (!addGlyph(row.cells[column]!, [line, start, offset], glyph, sourceLines[line - 1]!)) return;
+    previousRow = Math.max(previousRow, rowIndex);
     containsCellText = true;
   }
-  if (rows.some(row => !row.sourceStart) || rows.filter(row => row.cells.filter(parts => parts.length).length >= 2).length < 3) return;
+  if (!rows[0]!.sourceStart || !rows.at(-1)!.sourceStart
+    || rows.filter(row => row.cells.filter(parts => parts.length).length >= 2).length < 3) return;
   const result: PdfTableRow[] = [];
+  let emptyRowsBefore = 0;
   for (const [index, row] of rows.entries()) {
-    const cells = row.cells.map(parts => parts.map(({ span }) => span));
+    const topology = grid.cells[index]!;
+    if (!row.sourceStart) {
+      if (topology.some(cell => cell.row !== index || cell.bottom !== index + 1)) return;
+      emptyRowsBefore++;
+      continue;
+    }
+    const cells = row.cells.map(parts => parts.flatMap(({ spans }) => spans));
+    const continuations = row.cells.map(parts => {
+      const joined: number[] = [];
+      let offset = 0;
+      for (const { spans } of parts) {
+        for (let i = 1; i < spans.length; i++) joined.push(offset + i);
+        offset += spans.length;
+      }
+      return joined;
+    });
+    const cellLineContinuations = continuations.some(indices => indices.length) ? continuations : undefined;
+    const cellSpans = topology.map(({ row, column, bottom, right }, indexInRow): PdfTableCellSpans[number] =>
+      row === index && column === indexInRow ? [bottom - row, right - column] : null);
+    const merged = cellSpans.some(span => !span || span[0] !== 1 || span[1] !== 1) ? cellSpans : undefined;
     const sourceLineRange: [number, number] = [row.sourceStart, row.sourceEnd + 1];
-    const previous = result.at(-1);
-    if (previous && previous.sourceLineRange[1] < sourceLineRange[0]
-      || renderPdfTableRow(cells, sourceLines).length > width) return;
-    result.push({ bbox: [x[0]!, y[index]!, x.at(-1)!, y[index + 1]!], sourceLineRange, cells });
+    const projected: PdfTableRow = { bbox: [x[0]!, y[index]!, x.at(-1)!, y[index + 1]!], sourceLineRange, cells,
+      ...(merged && { cellSpans: merged }), ...(cellLineContinuations && { cellLineContinuations }),
+      ...(emptyRowsBefore && { emptyRowsBefore }), ...(index === 0 && grid.openTop && { openTop: true }) };
+    if (renderPdfTableRow(projected, sourceLines).length > width) return;
+    result.push(projected);
+    emptyRowsBefore = 0;
   }
-  const sourceRange: [number, number] = [result[0]!.sourceLineRange[0], result.at(-1)!.sourceLineRange[1]];
-  if (tableCoversSource(result.flatMap(row => row.cells), sourceRange, sourceLines)) return result;
+  if (tableCoversSource(result.flatMap(row => row.cells), pdfTableSourceRange(result), sourceLines)) return result;
+}
+
+export function pdfTableSourceRange(rows: readonly PdfTableRow[]): [number, number] {
+  return [Math.min(...rows.map(row => row.sourceLineRange[0])), Math.max(...rows.map(row => row.sourceLineRange[1]))];
 }
 
 export function tableCoversSource(cells: PdfTableCells, [first, end]: [number, number], lines: readonly string[]): boolean {
@@ -173,8 +171,25 @@ export function tableCoversSource(cells: PdfTableCells, [first, end]: [number, n
   return range === spans.length;
 }
 
-export function renderPdfTableRow(cells: PdfTableCells, lines: readonly string[]): string {
-  const values = cells.map(parts => parts.map(([line, start, end]) => escapePdfControls(expandPdfTabs(lines[line - 1]!.slice(start, end))
-    .replaceAll('\\', '\\\\').replaceAll('|', '\\|').replaceAll('<br>', '&lt;br&gt;'))).join('<br>'));
+type TableRowText = Pick<PdfTableRow, 'cells' | 'cellSpans' | 'cellLineContinuations'>;
+
+export function renderPdfTableRow({ cells, cellSpans, cellLineContinuations }: TableRowText, lines: readonly string[]): string {
+  const values: string[] = [];
+  for (const [index, parts] of cells.entries()) {
+    const span = cellSpans?.[index];
+    if (span === null) continue;
+    const [rows, columns] = span ?? [1, 1];
+    const marks = [...(rows > 1 ? [`rowspan=${rows}`] : []), ...(columns > 1 ? [`colspan=${columns}`] : [])];
+    const joined = cellLineContinuations?.[index];
+    let continuation = 0;
+    const value = parts.map(([line, start, end], part) => {
+      const continues = joined?.[continuation] === part;
+      if (continues) continuation++;
+      const prefix = part > 0 && !continues ? '<br>' : '';
+      return prefix + escapePdfControls(expandPdfTabs(lines[line - 1]!.slice(start, end))
+        .replaceAll('\\', '\\\\').replaceAll('|', '\\|').replaceAll('<br>', '&lt;br&gt;'));
+    }).join('').replace(/^\[(?:rowspan=[1-9]\d*(?: colspan=[1-9]\d*)?|colspan=[1-9]\d*)\]/u, '\\$&');
+    values.push(marks.length ? `[${marks.join(' ')}]${value ? ` ${value}` : ''}` : value);
+  }
   return `| ${values.join(' | ')} |`;
 }
