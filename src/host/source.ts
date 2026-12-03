@@ -20,7 +20,7 @@ export const DOCUMENT_EXTENSIONS: ReadonlySet<string> = new Set([
 export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 
 const DOCIO_URI = /^docio:\/\/([^/]+)\/(.+)$/;
-const READ_CHUNK_BYTES = 1024 * 1024;
+const READ_CHUNK_BYTES = 4 * 1024 * 1024;
 
 type HostSource = Source & { version: string | undefined; size: number | undefined };
 
