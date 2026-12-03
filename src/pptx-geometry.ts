@@ -1,5 +1,5 @@
 import { A, P, child, get, isNamespace, xmlInteger } from './pptx-xml.js';
-import { SHAPE_TAGS, matchingPlaceholder, placeholderOf, placeholderType, shapeNonvisual, shapeTreeElement } from './pptx-text.js';
+import { SHAPE_TAGS, masterPlaceholder, matchingPlaceholder, placeholderOf, shapeNonvisual, shapeTreeElement } from './pptx-placeholders.js';
 import type { PptxBox, PptxShapeNode } from './pptx-types.js';
 import type { XmlNode } from './word-xml.js';
 
@@ -8,10 +8,6 @@ type Dimensions = readonly [number, number, number, number];
 type Frame = readonly [...Dimensions, rotation: number, flipH: boolean, flipV: boolean];
 const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
 const TURN = 360 * 60_000;
-const MASTER_TYPES = new Map([
-  ...['body', 'chart', 'clipArt', 'dgm', 'media', 'obj', 'pic', 'subTitle', 'tbl'].map(type => [type, 'body'] as const),
-  ['ctrTitle', 'title'], ['title', 'title'], ['dt', 'dt'], ['ftr', 'ftr'], ['sldNum', 'sldNum'],
-]);
 
 function translation(x: number, y: number): Matrix {
   return [1, 0, 0, 1, x, y];
@@ -94,8 +90,7 @@ function inheritedFrame(shape: XmlNode, layout: XmlNode | undefined, master: Xml
   const effective = sourceDimensions(transform(layoutShape));
   if (effective.some(value => value === undefined)) {
     const layoutPlaceholder = placeholderOf(layoutShape)!;
-    const masterType = MASTER_TYPES.get(placeholderType(layoutPlaceholder));
-    const masterShape = masterType && matchingPlaceholder(master, layoutPlaceholder, 'type', masterType);
+    const masterShape = masterPlaceholder(master, layoutPlaceholder);
     if (masterShape) {
       const values = sourceDimensions(transform(masterShape));
       for (let i = 0; i < effective.length; i++) effective[i] ??= values[i];

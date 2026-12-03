@@ -63,7 +63,10 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
     if (node.tag === 'char') {
       const code = node.code;
       let value: string;
-      if (node.medium) value = '\\:';
+      if (node.legacySpace === 'small') {
+        value = '\\,';
+        reader.sourceSpacing.push({ start: node.start, end: node.end, typeface: node.face, basis: 'MTEF v3 EB02' });
+      } else if (node.legacySpace === 'medium') value = '\\:';
       else if (code === 0xec07 || code === 0xec08) value = '|';
       else if (code !== null && spaces[code] !== undefined) value = spaces[code]!;
       else if (code === null || code >= 0xd800 && code <= 0xf8ff || code < 32) value = unknown('MTEF character ' + (code ?? ('font-position ' + node.fontPosition)), node);

@@ -1,6 +1,6 @@
 import type { DocBookmarkConfig } from './doc-bookmark-types.js';
 import type { Selection } from './grid-types.js';
-import type { Crop, WorksheetRenderPreparation, WorksheetVisibility } from './resource-types.js';
+import type { Crop, EmbeddedOfficeOrigin, WorksheetRenderPreparation, WorksheetVisibility } from './resource-types.js';
 export type { Selection } from './grid-types.js';
 export type { Crop } from './resource-types.js';
 import type { WorkerResult, WorkerClient } from './worker-types.js';
@@ -11,6 +11,7 @@ export type { DocumentFormat } from './document-formats.js';
 export interface SourceInfo { kind: string; version?: string; size?: number }
 export interface Source {
   identity: string; path: string; version?: string; size?: number; scope?: string; world?: string;
+  embedding?: EmbeddedOfficeOrigin;
   stat(signal?: AbortSignal): Promise<SourceInfo | undefined | null>;
   open(signal?: AbortSignal, maxBytes?: number): AsyncIterable<Uint8Array> | Promise<AsyncIterable<Uint8Array>>;
 }

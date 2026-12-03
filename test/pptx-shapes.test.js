@@ -6,9 +6,10 @@ import { shapeTree } from '../dist/pptx-geometry.js';
 import { detectShapeGrid } from '../dist/pptx-shape-grid.js';
 import { fillPptxTableCells } from '../dist/pptx-table-fill.js';
 import { nativeTable, tableRecord } from '../dist/pptx-tables.js';
-import { furnitureEvidence, ListStyles, shapeParagraphs } from '../dist/pptx-text.js';
+import { furnitureEvidence, shapeParagraphs } from '../dist/pptx-text.js';
+import { DrawingTextStyles } from '../dist/pptx-text-styles.js';
 import { pptxProvenance } from '../dist/pptx-types.js';
-import { A, A14, M, MC, P, R } from '../dist/pptx-xml.js';
+import { A, A14, M, MC, P, R, descendants } from '../dist/pptx-xml.js';
 import { readXmlTree, XmlBudget } from '../dist/word-xml.js';
 
 const SLIDE = 'ppt/slides/slide7.xml';
@@ -45,7 +46,7 @@ test('PPTX compatibility chooses namespace URIs and audits symbol scalars before
   <mc:Choice Requires="d m">${first}</mc:Choice><mc:Fallback>${textbox(5, paragraph('fallback'))}</mc:Fallback></mc:AlternateContent>${unknown}`);
   const compatibility = new PptxCompatibility();
   await compatibility.normalize(root, SLIDE, 2);
-  const styles = new ListStyles(root);
+  const styles = new DrawingTextStyles(SLIDE);
   assert.deepEqual(shapeTree(root).map(shape => shapeParagraphs(shape.element, styles)[0]?.text), ['😀A→B $\\frac{1}{x}$', '前😀[U+E076]后']);
   assert.deepEqual([compatibility.alternateCount, compatibility.mathCount, compatibility.mathPartial], [1, 1, 0]);
   assert.deepEqual(compatibility.audit.alerts.map(({ code, slide, sourceIds }) => [code, slide, sourceIds]), [
@@ -54,6 +55,42 @@ test('PPTX compatibility chooses namespace URIs and audits symbol scalars before
   assert.equal(compatibility.audit.mappings[0].scalarIndex, 2);
   assert.match(compatibility.audit.mappings[0].mapSha256, /^[a-f0-9]{64}$/);
   assert.equal(compatibility.audit.unmapped[0].scalarIndex, 2);
+});
+
+test('PPTX projects intact OMML using Word and DrawingML font declarations and records original evidence', async () => {
+  const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const wordRun = `<m:r xmlns:q="${word}"><q:rPr><q:rFonts q:ascii="Arial" q:hAnsi="Symbol"/></q:rPr><m:t>A&#xF0AE;</m:t></m:r>`;
+  const drawingRun = '<m:r><a:rPr lang="en-US"><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill>'
+    + '<a:latin typeface="Arial"/><a:sym typeface="Symbol"/></a:rPr><m:t>B&#xF0AE;</m:t></m:r>';
+  const unknown = '<future:future xmlns:future="urn:future"><m:r><m:t>&#xE076;x&#xE076;</m:t></m:r></future:future>';
+  const wrongAttribute = `<m:r xmlns:q="${word}" xmlns:future="urn:future"><q:rPr><q:rFonts future:hAnsi="Symbol"/></q:rPr><m:t>&#xF0AE;</m:t></m:r>`;
+  const root = await slide(textbox(2, [wordRun, drawingRun, unknown, wrongAttribute].map(run => '<a:p>' + drawingMath(run) + '</a:p>').join('')));
+  const source = [...descendants(root, M, 't')];
+  const compatibility = new PptxCompatibility();
+  await compatibility.normalize(root, SLIDE, 7);
+  const [shape] = shapeTree(root);
+  const output = shapeParagraphs(shape.element, new DrawingTextStyles(SLIDE)).map(({ text }) => text);
+  assert.deepEqual(output.slice(0, 2), ['$A\\to$', '$B\\to$']);
+  assert.match(output[2], /\[OMML uninterpreted future\].*\[U\+E076\].*x.*\[U\+E076\]/);
+  assert.match(output[3], /\[OMML unsupported Word run fonts\].*\[U\+F0AE\]/);
+  assert.deepEqual(source.map(node => node.text), ['A\uF0AE', 'B\uF0AE', '\uE076x\uE076', '\uF0AE']);
+  assert.deepEqual([compatibility.mathCount, compatibility.mathPartial], [4, 2]);
+
+  const audit = compatibility.orderedAudit([SLIDE]);
+  assert.deepEqual(audit.mappings.map(({ sourceId, sourceCodepoint, path, scalarIndex, decoded }) =>
+    [sourceId, sourceCodepoint, path, scalarIndex, decoded]), [0, 1].map(index => [`${SLIDE}:math:${index}`, 'U+F0AE', [0, 1], 1, '→']));
+  assert.deepEqual(audit.mappings[0].fontResolution, { status: 'resolved', slot: 'hAnsi', name: 'Symbol' });
+  assert.deepEqual(audit.mappings[1].fontResolution.fontSource,
+    { part: SLIDE, scope: 'run', property: 'rPr', slot: 'sym', declaredTypeface: 'Symbol', themePart: undefined });
+  assert.ok(audit.mappings.every(entry => /^[a-f0-9]{64}$/.test(entry.mapSha256)));
+  assert.deepEqual(audit.unmapped.map(({ sourceId, sourceCodepoint, path, scalarIndex, marker }) =>
+    [sourceId, sourceCodepoint, path, scalarIndex, marker]), [
+    [`${SLIDE}:math:2`, 'U+E076', [0, 0, 0], 0, '[U+E076]'], [`${SLIDE}:math:2`, 'U+E076', [0, 0, 0], 2, '[U+E076]'],
+    [`${SLIDE}:math:3`, 'U+F0AE', [0, 1], 0, '[U+F0AE]'],
+  ]);
+  assert.deepEqual(audit.alerts.filter(entry => entry.code.startsWith('SYMBOL')).map(({ code, characterCount }) => [code, characterCount]),
+    [['SYMBOL_PUA_DECODED', 2], ['SYMBOL_PUA_UNMAPPED', 3]]);
+  assert.match(audit.mathDiagnostics[0].diagnostics[0].sourceXml, /xmlns:future="urn:future"/);
 });
 
 test('PPTX DrawingML baselines preserve typography and source boundaries', async () => {
@@ -80,7 +117,7 @@ test('PPTX DrawingML baselines preserve typography and source boundaries', async
   const compatibility = new PptxCompatibility();
   await compatibility.normalize(root, SLIDE, 13);
   const [shape] = shapeTree(root);
-  assert.deepEqual(shapeParagraphs(shape.element, new ListStyles(root)).map(({ text }) => text), [
+  assert.deepEqual(shapeParagraphs(shape.element, new DrawingTextStyles(SLIDE)).map(({ text }) => text), [
     '$\\boldsymbol{\\varpi}$<sub>1</sub>:', '$x$<sub>12</sub><sup>2</sup>3', '$x$1<sup>2</sup>',
     '$x$<sub> 1</sub>', '$x$\n<sub>1</sub>', '$x$<sub>1</sub><sub>5</sub><sub>1</sub>',
     '$x$<sub>1</sub>', '[equation unavailable: source empty]<sub>1</sub>', '$x_i$<sub>1</sub>',
@@ -106,7 +143,7 @@ test('PPTX OLE previews use frame identity and mapped group bounds and preserve 
     [4, 'pic', [1200, 2600, 1400, 3000]], [7, 'sp', [100, 300, 200, 500]],
   ]);
   assert.equal(isObjectMarker(shapes[1].element), true);
-  assert.equal(shapeParagraphs(shapes[1].element, new ListStyles(root))[0].text, '[equation object not decoded]');
+  assert.equal(shapeParagraphs(shapes[1].element, new DrawingTextStyles(SLIDE))[0].text, '[equation object not decoded]');
   assert.deepEqual(compatibility.audit.oleObjects.map(({ sourceId, disposition }) => [sourceId, disposition]), [
     [`${SLIDE}:oleObject:0`, 'fallback-picture'], [`${SLIDE}:oleObject:2`, 'text-marker'],
   ]);
@@ -124,7 +161,7 @@ for (const available of [true, false]) test(`PPTX empty Office Math gives ${avai
   assert.equal(compatibility.mathCount, 1);
   assert.equal(compatibility.audit.alerts[0].fallback, available ? 'embedded-image' : 'image-part-empty-or-unavailable');
   if (available) assert.deepEqual([shape.shapeId, shape.element.local, shape.box], [4, 'pic', [10, 20, 40, 60]]);
-  else assert.equal(shapeParagraphs(shape.element, new ListStyles(root))[0].text, '[equation unavailable: source empty]');
+  else assert.equal(shapeParagraphs(shape.element, new DrawingTextStyles(SLIDE))[0].text, '[equation unavailable: source empty]');
 });
 
 test('PPTX preserves placeholder dimensions, list hierarchy and inherited slide furniture', async () => {
@@ -137,7 +174,9 @@ test('PPTX preserves placeholder dimensions, list hierarchy and inherited slide 
   const master = await parse(xml('sldMaster', `<p:cSld><p:spTree>${textbox(11, '', transform('a:xfrm', [50, 60, 800, 400]), '<p:ph type="body"/>')}</p:spTree></p:cSld>`));
   const [first, second] = shapeTree(source, [layout, master]);
   assert.deepEqual(first.box, [50, 60, 850, 460]);
-  const part = 'ppt/slideLayouts/layout.xml', styles = new ListStyles(source, layout, master, part);
+  const part = 'ppt/slideLayouts/layout.xml', styles = new DrawingTextStyles(SLIDE, {
+    layout: { root: layout, part }, master: { root: master, part: 'ppt/slideMasters/master.xml' },
+  });
   assert.deepEqual(shapeParagraphs(first.element, styles).map(({ text, marker, depth }) => [text, marker, depth]), [
     ['start', '7.', 1], ['nested', '-', 2], ['continue', '8.', 1], ['body', undefined, undefined],
   ]);

@@ -4,6 +4,16 @@ import type { DecodedEquation } from './word-equation-stream.js';
 import { MtefReader } from './word-mtef-reader.js';
 import { renderMtef } from './word-mtef-render.js';
 
+function emptyV3Tail(bytes: Buffer): boolean {
+  if (bytes.length > 64) return false;
+  for (let offset = 0; offset < bytes.length;) {
+    const tag = bytes[offset++];
+    if (tag === 0x00 || tag === 0x11) continue;
+    if (tag !== 0x01 || bytes[offset++] !== 0x00) return false;
+  }
+  return true;
+}
+
 export function parseMtef(data: Buffer): DecodedEquation {
   if (data.length > 1_000_000) throw new EquationError('MTEF_BUDGET_EXCEEDED', 'MTEF exceeds the 1 MB object budget');
   const reader = new MtefReader(data);
@@ -19,11 +29,15 @@ export function parseMtef(data: Buffer): DecodedEquation {
     nodes.push({ tag: 'unknown', text: 'MTEF equation option bits ' + bits });
   }
   let zeroTail = null;
+  let trailingEmptyRecords = false;
   if (reader.failureStart === undefined && reader.pos < data.length) {
     const tail = equationRange(data, reader.pos);
-    if (data.subarray(reader.pos).some(Boolean)) {
+    const bytes = data.subarray(reader.pos);
+    if (bytes.some(Boolean)) {
+      trailingEmptyRecords = version === 3 && header[2] === 1 && emptyV3Tail(bytes);
       reader.ranges.push(tail);
-      reader.warn('MTEF_TRAILING_DATA', `${tail.byteLength} trailing bytes remain uninterpreted`, reader.pos, tail);
+      reader.warn('MTEF_TRAILING_DATA', `${tail.byteLength} trailing bytes remain uninterpreted`, reader.pos,
+        { ...tail, ...(trailingEmptyRecords && { trailingEmptyRecords: true }) });
       nodes.push({ tag: 'unknown', text: 'MTEF trailing data' });
     } else zeroTail = tail;
   }
@@ -44,6 +58,7 @@ export function parseMtef(data: Buffer): DecodedEquation {
       productVersion: `${header[3]}.${header[4]}`, application,
       inline: version === 5 ? Boolean(options & 1) : null, bytes: data.length, sha256: equationHash(data), consumedBytes: reader.pos,
       records: reader.records, mathematicalContent, sourceFullyParsed, uninterpretedRanges: reader.ranges, ignoredZeroTailRange: zeroTail,
+      ...(trailingEmptyRecords && reader.diagnostics.length === 1 && { equationContentAccounted: true }),
       fallbackRequired: partial, layoutNotes: ['Font appearance, colors, point sizes and nudges remain source layout evidence.', ...reader.layoutNotes],
       fonts: reader.fonts, styles: reader.styles } };
 }

@@ -104,6 +104,12 @@ export class PptxArtifacts {
     if (this.artifactBytes > this.config.maxArtifactBytes) pptxFailures.tooLarge('Presentation artifacts exceed the total artifact byte budget.');
   }
 
+  reserveEmbedded(bytes: number): boolean {
+    if (bytes > this.config.maxArtifactBytes - this.artifactBytes) return false;
+    this.charge(bytes);
+    return true;
+  }
+
   async append(page: PptxPage, structure: PptxStructure, items: PptxItem[], suppressed: ReadonlySet<string>): Promise<void> {
     this.pages[page.page_no] = page;
     for (const text of structure.texts) {

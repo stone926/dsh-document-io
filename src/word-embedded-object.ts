@@ -30,7 +30,8 @@ export function compObjProgId(data: Buffer): string | undefined {
 
 export const EMBEDDED_OBJECT_LIMIT = 8 * 1024 * 1024;
 export function readEmbeddedObject(progId: unknown, target: unknown, size: number | undefined, payload: Buffer | undefined, sha256?: string): EmbeddedResult {
-  const name = typeof progId === 'string' ? progId.toLowerCase() : '', axmath = name === 'equation.axmath';
+  const name = typeof progId === 'string' ? progId.toLowerCase() : '';
+  let axmath = name === 'equation.axmath';
   let equation = axmath || name === 'equation.3' || name === 'equation.dsmt4';
   let typeEvidence: EquationFacts | undefined, file: CfbFile | undefined;
   try {
@@ -45,11 +46,13 @@ export function readEmbeddedObject(progId: unknown, target: unknown, size: numbe
     }
     if (!equation) {
       if (file) {
-        equation = !!file.stream('Equation Native');
-        typeEvidence = { probeStatus: 'cfb-metadata', hasEquationNative: equation, rootClsid: file.rootClsid };
+        const hasEquationNative = !!file.stream('Equation Native');
+        typeEvidence = { probeStatus: 'cfb-metadata', hasEquationNative, rootClsid: file.rootClsid };
         const comp = file.stream('\x01CompObj');
         const id = comp && comp.size <= 16384 && compObjProgId(comp.read(0, comp.size));
         if (id) typeEvidence.compObjProgId = id;
+        axmath = !hasEquationNative && !name && !!id && id.toLowerCase() === 'equation.axmath';
+        equation = hasEquationNative || axmath;
       } else typeEvidence ??= { probeStatus: 'metadata-budget-exceeded' };
       if (!equation) throw new EquationError('EMBEDDED_OBJECT_UNINTERPRETED', 'No static semantic decoder is registered for this embedded object type');
     }
@@ -73,7 +76,8 @@ export function readEmbeddedObject(progId: unknown, target: unknown, size: numbe
     if (!(error instanceof EquationError)) throw error;
     const errorType = error.code === 'EMBEDDED_OBJECT_UNINTERPRETED' || error.code.endsWith('SOURCE_UNAVAILABLE') ? 'DocumentError' : axmath ? 'AxMathError' : 'MtefError';
     const result = { part: target, progId, status: 'unavailable', code: error.code, errorType, message: error.message.slice(0, 500),
-      offset: errorType === 'DocumentError' ? null : error.offset, ...(axmath && { format: 'AxMath Contents' }), ...(typeEvidence && { typeEvidence }) };
+      offset: errorType === 'DocumentError' ? null : error.offset, ...(error.streamOffset !== undefined && { streamOffset: error.streamOffset }),
+      ...(axmath && { format: 'AxMath Contents' }), ...(typeEvidence && { typeEvidence }) };
     return { result, isEquation: equation, formula: '\\text{[' + latexText(error.code) + ']}', incomplete: true,
       issue: { code: !equation || error.code === 'MTEF_STREAM_MISSING' ? 'EMBEDDED_OBJECT_UNINTERPRETED' : 'EMBEDDED_MATH_DECODE_FAILED',
         message: `Embedded object ${progId || 'unknown type'}: ${error.code}: ${error.message.slice(0,300)}. Saved preview and original package remain available.`, details: result } };

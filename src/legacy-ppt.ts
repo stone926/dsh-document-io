@@ -13,7 +13,7 @@ export function pptMappingUnavailable(): never {
     'DOCUMENT_PAGE_MAPPING_UNAVAILABLE');
 }
 
-interface PptRecord {
+export interface PptRecord {
   flags: number;
   kind: number;
   body: number;
@@ -53,7 +53,7 @@ export function inspectPptRecords(stream: CfbStream, current?: CfbStream): void 
   if (!count) corruptLegacy('PowerPoint record stream is empty.');
 }
 
-interface SlideIdentity {
+export interface SlideIdentity {
   order: number;
   slideId: number;
   persistId: number;
@@ -70,6 +70,15 @@ export interface PptSlideMapping {
   pageMapping: 'truncated' | 'source-order-verified';
   sourceSlideOrder?: SlideIdentity[];
   knownLosses?: { code: string; knownLoss: true; severity: 'warning'; message: string; details: Record<string, number> }[];
+}
+
+export type PptRecordRange = Pick<PptRecord, 'body' | 'end'>;
+export type PptChildren = (parent: PptRecordRange) => Iterable<PptRecord>;
+export type PptPersistLookup = (id: number) => PptRecord | undefined;
+
+export interface PptLiveSlideReader {
+  document(document: PptRecord, children: PptChildren, persisted: PptPersistLookup): void;
+  slide(identity: SlideIdentity, slide: PptRecord, outline: PptRecordRange, children: PptChildren): void;
 }
 
 function livePersistDirectory(
@@ -123,6 +132,7 @@ function livePersistDirectory(
 
 export function readPptSlideMapping(
   stream: CfbStream, current: CfbStream | undefined, maxSlides: number, includeOrder: boolean, hiddenOffsets?: number[],
+  live?: PptLiveSlideReader,
 ): PptSlideMapping {
   if (!current) pptMappingUnavailable();
   let readCount = 0;
@@ -130,7 +140,7 @@ export function readPptSlideMapping(
     if (++readCount > MAX_RECORDS) pptMappingUnavailable();
     return record(stream, offset, end, pptMappingUnavailable, expected);
   };
-  const children = function* (parent: PptRecord) {
+  const children = function* (parent: PptRecordRange) {
     for (let offset = parent.body; offset < parent.end;) {
       const child = read(offset, parent.end);
       yield child;
@@ -150,22 +160,35 @@ export function readPptSlideMapping(
     }
   }
   if (!list) pptMappingUnavailable();
+  live?.document(document, children, id => {
+    const offset = directory.get(id);
+    if (offset !== undefined) return read(offset, stream.size);
+  });
 
   const ids = new Set<number>();
   const persisted = new Set<number>();
+  const slideOffsets = new Set<number>();
   const hiddenSlides: number[] = [];
   const sourceSlideOrder: SlideIdentity[] = [];
   let slideCount = 0;
+  let previous: { identity: SlideIdentity; slide: PptRecord; start: number } | undefined;
+  const emit = (end: number) => {
+    if (!previous) return;
+    live?.slide(previous.identity, previous.slide, { body: previous.start, end }, children);
+  };
   for (const atom of children(list)) {
     if (atom.kind !== 0x03f3) continue;
+    emit(atom.body - 8);
+    previous = undefined;
     if (atom.flags || atom.end - atom.body !== 20) pptMappingUnavailable();
     const reference = stream.read(atom.body, 16);
     const persistId = reference.readUInt32LE(0);
     const slideId = reference.readUInt32LE(12);
     const offset = directory.get(persistId);
-    if (offset === undefined || ids.has(slideId) || persisted.has(persistId)) pptMappingUnavailable();
+    if (offset === undefined || ids.has(slideId) || persisted.has(persistId) || slideOffsets.has(offset)) pptMappingUnavailable();
     ids.add(slideId);
     persisted.add(persistId);
+    slideOffsets.add(offset);
     if (slideCount >= maxSlides) continue;
     const slide = read(offset, stream.size, 0x03ee);
     if (slide.flags !== 0xf) pptMappingUnavailable();
@@ -178,12 +201,15 @@ export function readPptSlideMapping(
     }
     ++slideCount;
     const hidden = info !== undefined && Boolean(stream.read(info.body + 10, 2).readUInt16LE(0) & 4);
-    if (includeOrder) sourceSlideOrder.push({ order: slideCount, slideId, persistId, hidden });
+    const identity = { order: slideCount, slideId, persistId, hidden };
+    if (includeOrder) sourceSlideOrder.push(identity);
+    if (live) previous = { identity, slide, start: atom.end };
     if (hidden && info) {
       hiddenSlides.push(slideCount);
       hiddenOffsets?.push(info.body + 10);
     }
   }
+  emit(list.end);
   if (!slideCount) pptMappingUnavailable();
   const liveSlideCount = ids.size;
   const truncatedSlideCount = liveSlideCount - slideCount;

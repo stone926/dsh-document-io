@@ -1,4 +1,5 @@
 import type { TableCell, TableIR } from './grid-types.js';
+import type { PptxFragmentContainer } from './pptx-xml-fragments.js';
 import type { XmlNode } from './word-xml.js';
 
 export type PptxBox = readonly [left: number, top: number, right: number, bottom: number];
@@ -26,6 +27,10 @@ export interface PptxProvenance {
   [key: string]: unknown;
 }
 
+export interface PptxXmlFragmentEvidence {
+  part: string; nodePath: number[]; relationshipId?: string; sha256?: string; container?: PptxFragmentContainer; chartSheet?: string;
+}
+
 export function pptxProvenance(page: number, box?: PptxBox | null): PptxProvenance {
   return { page_no: page, ...(box && { bbox: { l: box[0], t: box[1], r: box[2], b: box[3], coord_origin: 'TOPLEFT' } }) };
 }
@@ -43,6 +48,7 @@ export interface PptxText {
   furniture?: Record<string, unknown>;
   author?: string;
   created?: string;
+  xmlFragment?: PptxXmlFragmentEvidence;
 }
 
 export interface PptxPicture {
@@ -80,7 +86,8 @@ export interface PptxTable extends TableIR {
   sourceObject: string;
   sourceOrdinal?: number;
   relatedPart?: string;
-  embeddedWord?: { relationshipId: string; sourceObject: string; partial?: true };
+  xmlFragment?: PptxXmlFragmentEvidence;
+  embeddedWord?: { relationshipId?: string; sourceObject: string; fragment?: true; partial?: true };
   columnWidths?: number[];
   rowHeights?: number[];
   geometryTrusted?: boolean;

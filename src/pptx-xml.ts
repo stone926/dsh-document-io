@@ -5,6 +5,7 @@ export const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 export const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 export const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 export const C = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+export const CX = 'http://schemas.microsoft.com/office/drawing/2014/chartex';
 export const DGM = 'http://schemas.openxmlformats.org/drawingml/2006/diagram';
 export const M = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
 export const MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006';

@@ -5,9 +5,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { deflateSync } from 'node:zlib';
 import { openCfb } from '../dist/cfb-file.js';
-import { legacyOfficeOperation } from '../dist/legacy-office.js';
+import { DEFAULTS } from '../dist/document-service.js';
+import { legacyOfficeOperation, readOriginalPptTextEvidence } from '../dist/legacy-office.js';
+import { projectSymbols } from '../dist/pptx-compat-symbols.js';
+import { pptxFailures } from '../dist/pptx-package.js';
+import { matchOriginalPptText } from '../dist/pptx-ppt-source-text.js';
+import { parsePresentation } from '../dist/pptx-parser.js';
+import { A, A14, M, P, R } from '../dist/pptx-xml.js';
+import { readXmlTree, XmlBudget } from '../dist/word-xml.js';
 import { compoundFile, END, ROOT, rootWith } from './cfb-fixture.js';
+import { relationships, zip } from './word-docx-fixture.js';
 
 const config = { maxInputBytes: 100 * 1024 ** 2, maxWorkbookSheets: 256, maxDocumentPages: 200 };
 const hash = data => createHash('sha256').update(data).digest('hex');
@@ -232,4 +241,186 @@ test('PPT render prep changes only the latest live hidden-slide flag and keeps s
   assert.deepEqual(await readFile(source), bytes);
   const after = await legacyOfficeOperation('inspect', preparedPath, 'ppt', undefined, config, true);
   assert.deepEqual(after.sourceSlideOrder, [{ order: 1, slideId: 102, persistId: 3, hidden: false }]);
+});
+
+const sourceSymbolText = 'x 😀\uf0ce\ue0ce y';
+
+function pptTextEvidenceFixture({ brokenRuns = false } = {}) {
+  const container = (type, ...atoms) => ppt(type, Buffer.concat(atoms), 0xf);
+  const fontTable = name => {
+    const bytes = Buffer.alloc(68);
+    Buffer.from(name, 'utf16le').copy(bytes);
+    bytes[64] = 2;
+    return container(0x03f2, container(0x07d5, ppt(0x0fb7, bytes)));
+  };
+  const shape = (id, ref) => container(0xf004,
+    ppt(0xf00a, ints(id, 0x200), 2),
+    ppt(0xf010, words(100, 200, 600, 700)),
+    ref ? container(0xf00d, ppt(0x0f9e, ints(0))) :
+      container(0xf00d, ppt(0x0f9f, ints(4)), ppt(0x0fa8, Buffer.from([0x41, 0x8e, 0xff]))));
+  const slide = id => container(0x03ee, container(0x040c, container(0xf002, container(0xf003,
+    shape(id, true), shape(id + 1, false)))));
+  const paragraph = Buffer.concat([ints(sourceSymbolText.length + 1), words(0), ints(0x4aa1),
+    words(1, 0x2022), ints(0), words(0, 0)]);
+  const characters = Buffer.concat([ints(4, 0), ints(2, 0x00800000), words(0),
+    ints(sourceSymbolText.length - 5 + Number(brokenRuns), 0)]);
+  const document = (font, text, id) => container(0x03e8, fontTable(font),
+    container(0x0ff0, ppt(0x03f3, ints(2, 0, 1, id, 0)), ppt(0x0f9f, ints(1)),
+      ppt(0x0fa0, Buffer.from(text, 'utf16le')), ppt(0x0fa1, Buffer.concat([paragraph, characters]))),
+    ppt(0x0ff0, ppt(0x0fa0, Buffer.from('\uf056', 'utf16le')), 0x2f));
+  const records = [];
+  let cursor = 0;
+  const add = atom => { const offset = cursor; records.push(atom); cursor += atom.length; return offset; };
+  const save = (previous, font, text, id) => {
+    const slideOffset = add(slide(1026));
+    const docOffset = add(document(font, text, id));
+    const directory = add(ppt(0x1772, ints(0x200001, docOffset, slideOffset)));
+    return add(ppt(0x0ff5, ints(0, 0, previous, directory, 1, 0, 0)));
+  };
+  const first = save(0, 'Wingdings', sourceSymbolText.replace('\uf0ce', '\uf0ab'), 301);
+  const latest = save(first, 'Symbol', sourceSymbolText, 302);
+  return miniContainer([['PowerPoint Document', Buffer.concat(records)],
+    ['Current User', ppt(0x0ff6, ints(20, 0xe391c05f, latest, 0, 0))]]);
+}
+
+test('binary PPT proves character-run fonts in the current edit and retains unsupported original codes', async t => {
+  const { source } = await temp(t, pptTextEvidenceFixture(), 'symbol.ppt');
+  const evidence = readOriginalPptTextEvidence(source, config, [1]);
+  assert.equal(evidence.status, 'complete');
+  assert.equal(evidence.liveSlideCount, 1);
+  assert.deepEqual(evidence.fonts.map(({ index, name, charset }) => [index, name, charset]), [[0, 'Symbol', 2]]);
+  const [slide] = evidence.slides;
+  assert.equal(slide.slideId, 302);
+  assert.equal(slide.persistId, 2);
+  const [outline, direct] = slide.bodies;
+  assert.equal(outline.text, sourceSymbolText);
+  assert.equal(outline.shape.id, 1026);
+  assert.deepEqual(outline.shape.anchor.bounds, [200, 100, 600, 700]);
+  assert.deepEqual(outline.runs.map(({ start, end, fonts }) => [start, end, fonts]), [
+    [0, 4, {}], [4, 6, { symbolFontRef: 0 }], [6, sourceSymbolText.length, {}],
+  ]);
+  assert.equal(direct.storage, 'TextBytesAtom');
+  assert.equal(direct.text, 'A\u008eÿ');
+  const inspected = await legacyOfficeOperation('inspect', source, 'ppt', undefined, config, true, undefined, 1);
+  assert.deepEqual(inspected.pptTextEvidence.findings.map(({ codePoint, fontIndex, decoded }) => [codePoint, fontIndex, decoded]),
+    [['U+F0CE', 0, '∈'], ['U+E0CE', 0, undefined]]);
+});
+
+test('binary PPT font restoration requires a unique positioned normalized shape and the same character', async t => {
+  const { source } = await temp(t, pptTextEvidenceFixture(), 'positioned.ppt');
+  const { fonts, slides: [slide] } = readOriginalPptTextEvidence(source, config, [1]);
+  const shape = (id, text, x = 317520, properties = '') => `<p:sp><p:nvSpPr><p:cNvPr id="${id}"/></p:nvSpPr>
+    <p:spPr><a:xfrm><a:off x="${x}" y="158760"/><a:ext cx="635040" cy="952560"/></a:xfrm></p:spPr>
+    <p:txBody><a:p><a:r><a:t>x 😀</a:t></a:r><a:r>${properties}<a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`;
+  const xml = async shapes => {
+    const text = `<p:sld xmlns:p="${P}" xmlns:a="${A}"><p:cSld><p:spTree>${shapes}</p:spTree></p:cSld></p:sld>`;
+    return readXmlTree((async function* () { yield Buffer.from(text); })(), new XmlBudget(pptxFailures, 500, 64, 500));
+  };
+  const suffix = sourceSymbolText.slice(4);
+  const root = await xml(shape(37, suffix));
+  const matches = matchOriginalPptText(root, slide, fonts);
+  assert.equal(matches.size, 1);
+  const [[text, symbols]] = [...matches];
+  assert.equal(text.text, suffix);
+  assert.deepEqual([...symbols.keys()], [0]);
+  assert.equal(symbols.get(0).font, 'Symbol');
+  assert.equal(symbols.get(0).evidence.correspondence, 'client-anchor');
+  const sourceAudit = {};
+  projectSymbols(root, 'slides/slide1.xml', sourceAudit, 1, undefined, matches);
+  assert.equal(text.text, '∈[U+E0CE] y');
+  assert.equal(sourceAudit.mappings[0].originalPptText.shape.id, 1026);
+  assert.equal(sourceAudit.unmapped[0].sourceCodepoint, 'U+E0CE');
+  const conflicting = await xml(shape(37, suffix, 317520, '<a:rPr><a:sym typeface="Wingdings"/></a:rPr>'));
+  const conflictingAudit = {};
+  projectSymbols(conflicting, 'slides/slide1.xml', conflictingAudit, 1, undefined, matchOriginalPptText(conflicting, slide, fonts));
+  assert.equal(conflictingAudit.mappings[0].font, 'Wingdings');
+  assert.equal(conflictingAudit.mappings[0].originalPptText, undefined);
+  assert.equal(matchOriginalPptText(await xml(shape(37, suffix) + shape(38, suffix)), slide, fonts).size, 0);
+  assert.equal(matchOriginalPptText(await xml(shape(37, suffix, 1000)), slide, fonts).size, 0);
+  assert.equal(matchOriginalPptText(await xml(shape(37, suffix.replace('\uf0ce', '\uf06d'))), slide, fonts).size, 0);
+  const malformed = await temp(t, pptTextEvidenceFixture({ brokenRuns: true }), 'invalid-style.ppt');
+  const invalid = readOriginalPptTextEvidence(malformed.source, config, [1]);
+  assert.equal(invalid.status, 'partial');
+  assert.deepEqual(invalid.issues, ['unverified-style-runs']);
+  assert.equal(matchOriginalPptText(await xml(shape(37, suffix)), invalid.slides[0], invalid.fonts).size, 0);
+});
+
+const originalEquationAnchor = 'Independent source heading';
+
+function pptOriginalEquation(mtefTail) {
+  const container = (type, ...atoms) => ppt(type, Buffer.concat(atoms), 0xf);
+  const box = (id, flags, anchor, kind, body) => container(0xf004, ppt(0xf00a, ints(id, flags), 2),
+    ppt(0xf010, words(...anchor)), container(kind, ...body));
+  const text = box(1026, 512, [100, 200, 600, 700], 0xf00d,
+    [ppt(0x0f9f, ints(4)), ppt(0x0fa8, Buffer.from(originalEquationAnchor))]);
+  const equation = box(1027, 528, [400, 700, 1100, 750], 0xf011, [ppt(0x0bc1, ints(1))]);
+  const slide = container(0x03ee, container(0x040c, container(0xf002, container(0xf003, text, equation))));
+  const doc = container(0x03e8, container(0x0ff0, ppt(0x03f3, ints(2, 0, 0, 300, 0))),
+    container(0x0409, container(0x0fcc, ppt(0x0fcd, Buffer.alloc(8)),
+      ppt(0x0fc3, ints(1, 0, 1, 6, 3, 0), 1), ppt(0x0fba, Buffer.from('Equation.3', 'utf16le'), 0x20))));
+  const mtef = Buffer.from(`03010103010a0122827c00060a000000${mtefTail}`, 'hex');
+  const stream = Buffer.alloc(28 + mtef.length);
+  stream.writeUInt16LE(28); stream.writeUInt32LE(0x20000, 2); stream.writeUInt32LE(mtef.length, 8);
+  mtef.copy(stream, 28);
+  const cfb = miniContainer([['Equation Native', stream]]);
+  const storage = ppt(0x1011, Buffer.concat([ints(cfb.length), deflateSync(cfb)]), 0x10);
+  const persistOffset = slide.length + doc.length + storage.length;
+  const persist = ppt(0x1772, ints(0x300001, slide.length, 0, slide.length + doc.length));
+  const edit = ppt(0x0ff5, ints(0, 0, 0, persistOffset, 1, 0, 0));
+  return miniContainer([['PowerPoint Document', Buffer.concat([slide, doc, storage, persist, edit])],
+    ['Current User', ppt(0x0ff6, ints(20, 0xe391c05f, persistOffset + persist.length, 0, 0))]]);
+}
+
+function pptNormalizedEquation(text, equation = '<m:r><m:t>|</m:t></m:r>') {
+  const ns = `xmlns:p="${P}" xmlns:r="${R}" xmlns:a="${A}" xmlns:a14="${A14}" xmlns:m="${M}"`;
+  const shape = (id, x, y, w, h, content) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}"/></p:nvSpPr>
+    <p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${w}" cy="${h}"/></a:xfrm></p:spPr>
+    <p:txBody><a:p>${content}</a:p></p:txBody></p:sp>`;
+  const body = shape(10, 317500, 158750, 635000, 952500, `<a:r><a:t>${text}</a:t></a:r>`)
+    + shape(11, 1111250, 635000, 635000, 555625, `<a14:m><m:oMath>${equation}</m:oMath></a14:m>`);
+  return zip({
+    '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/deck.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/></Types>',
+    '_rels/.rels': relationships([['deck', R + '/officeDocument', 'deck.xml']]),
+    'deck.xml': `<p:presentation ${ns}><p:sldIdLst><p:sldId id="256" r:id="slide"/></p:sldIdLst></p:presentation>`,
+    '_rels/deck.xml.rels': relationships([['slide', R + '/slide', 'slide.xml']]),
+    'slide.xml': `<p:sld ${ns}><p:cSld><p:spTree>${body}</p:spTree></p:cSld></p:sld>`,
+  });
+}
+
+test('binary PPT recovers a source-proven negated bar once and records normalized comparison and its empty tail', async t => {
+  const { root, source } = await temp(t, pptOriginalEquation('00010000'), 'equation.ppt');
+  const original = { file: source, sha256: hash(await readFile(source)) };
+  const normalized = join(root, 'normalized.pptx');
+  await writeFile(normalized, pptNormalizedEquation(originalEquationAnchor));
+  const output = join(root, 'decoded');
+  const result = await parsePresentation(normalized, output, DEFAULTS, 'native-PPT-OLE-regression', { start: 1 }, undefined, original);
+  const view = await readFile(join(output, 'view.txt'), 'utf8');
+  assert.equal(view.split('$\\not{|}$').length - 1, 1);
+  assert.doesNotMatch(view, /\$\|\$/u);
+  const audit = JSON.parse(await readFile(join(output, result.artifacts.compatibilityAudit), 'utf8'));
+  const [entry] = audit.originalPptOle.placements;
+  assert.equal(entry.source.shapeId, 1027);
+  assert.equal(entry.source.persistId, 3);
+  assert.equal(entry.normalizedShape, 'slide.xml#shape-11');
+  assert.equal(entry.normalizedText, '|');
+  assert.equal(entry.resolution, 'recovered-at-normalized-shape');
+  assert.equal(entry.math.decoder.provenance.equationContentAccounted, true);
+  assert.equal(entry.math.decoder.provenance.sourceFullyParsed, false);
+  assert.equal(entry.math.decoder.diagnostics[0].previewHex, '00010000');
+  assert.ok(result.warnings.some(message => message.startsWith('MATH_OBJECT_PARTIAL:')));
+
+  const unpaired = join(root, 'unpaired.pptx');
+  await writeFile(unpaired, pptNormalizedEquation('Different normalized slide'));
+  const unpairedOutput = join(root, 'unpaired');
+  await parsePresentation(unpaired, unpairedOutput, DEFAULTS, 'native-PPT-OLE-regression', { start: 1 }, undefined, original);
+  assert.match(await readFile(join(unpairedOutput, 'view.txt'), 'utf8'), /\$\|\$/u);
+
+  const empty = join(root, 'empty.pptx');
+  await writeFile(empty, pptNormalizedEquation(originalEquationAnchor, '<m:r><m:t/></m:r>'));
+  const emptyOutput = join(root, 'empty');
+  const recovered = await parsePresentation(empty, emptyOutput, DEFAULTS, 'native-PPT-OLE-regression', { start: 1 }, undefined, original);
+  assert.match(await readFile(join(emptyOutput, 'view.txt'), 'utf8'), /\$\\not\{\|\}\$/u);
+  assert.ok(recovered.warnings.every(message => !message.startsWith('MATH_SOURCE_EMPTY:')));
+  const emptyAudit = JSON.parse(await readFile(join(emptyOutput, recovered.artifacts.compatibilityAudit), 'utf8'));
+  assert.ok(emptyAudit.alerts.some(alert => alert.code === 'MATH_SOURCE_EMPTY'));
 });

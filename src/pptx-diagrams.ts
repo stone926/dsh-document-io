@@ -1,3 +1,4 @@
+import { paragraphText } from './pptx-text.js';
 import { A, DGM, R, descendants, get, qattr, xmlInteger } from './pptx-xml.js';
 import type { XmlNode } from './word-xml.js';
 
@@ -15,8 +16,7 @@ interface PointSource { node: XmlNode; ordinal: number }
 interface Connection { target: string; order: number }
 
 function pointText(point: XmlNode): string {
-  return Array.from(descendants(point, A, 'p'), paragraph =>
-    Array.from(descendants(paragraph, A, 't'), run => run.text).join('').trim()).filter(Boolean).join(' ');
+  return Array.from(descendants(point, A, 'p'), paragraph => paragraphText(paragraph).trim()).filter(Boolean).join(' ');
 }
 
 export function diagramOutline(root: XmlNode): { points: DiagramPoint[]; truncated: boolean } {

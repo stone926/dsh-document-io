@@ -34,6 +34,12 @@ Node 文字进程把字形边界换算到旋转后的物理页。字形边界与
 
 PPTX 根据包根关系定位主部件，用 `sldIdLst` 和主部件关系确定来源顺序。`maxDocumentPages` 限制可读前缀。包条目数、解压尺寸及 XML 预算约束来源包和入选部件。单页按真实源页号定位，只展开选定幻灯片及关联部件。
 
+原始 PPT 文本证据从 Current User 指向的活动编辑和 persist 目录读取。字体表来自活动 DocumentContainer 的 DocumentTextInfoContainer，记录字体索引、名称、字符集及原流字节范围。每个入选幻灯片读取自己的 SlideListWithText 和 OfficeArtClientTextbox，OutlineTextRef 将占位符文本关联到形状。`TextCharsAtom` 保存 UTF-16LE，`TextBytesAtom` 每字节扩展为一个 UTF-16 码元。`StyleTextPropAtom` 的段落和字符 run 都以含隐式末尾段落标记的长度核对，字符 run 的显式字体字段和原流字节范围随证据保存。预算、证据状态和原件 SHA-256 记录于审计。
+
+归一化 PPTX 与原 PPT 的活动幻灯片数量一致时，正文符号证据进一步核对形状及完整文本。形状对应由唯一的 RoundTripShapeId 或源 ClientAnchor 与转换后形状四边坐标证明。坐标从 1/576 英寸换算为 EMU，并允许转换器的百之一毫米舍入。相同字符在两个文本体内的 UTF-16 偏移确定 run。符号候选要求原字符在 `U+F000–U+F0FF` 区间内且存在经验证的直接字体映射。阅读审计保留原始码点、源字符及格式记录位置，并通过计数报告超出诊断预算的条目。参见 [MS-PPT 的文本头记录](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ppt/08d31a66-0750-4009-b416-49f2871cd178)、[字符格式示例](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ppt/d88c020e-6702-4be6-9f54-220106a971d6)和[形状锚点示例](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ppt/d959807b-3d30-41dd-a5c4-c914f4f5098c)。
+
+原 PPT 的 OLE 对象沿活跃幻灯片形状的 ExObjRef、文档外部对象表与当前 persist 目录关联到 ExOleObjStg。压缩存储核对声明的展开长度和实际消耗的压缩字节，再将 CFB 交给共享的公式、Office 包和 XML 片段逻辑。原幻灯片与转换后幻灯片通过页数和正文形状配对，对应的 OLE 形状逐边核对坐标。原始公式与转换后独立公式都可读时，审计记录二者的比较。原始公式可完整解释且转换后内容有差异时，投影在匹配的形状位置使用原始读法。Equation Editor v3 顶层终止标记后的空记录可证明公式内容完整，同时保留未完全解析的结构诊断。原位置上缺少转换后对象时，有独立原始锚点的结果作为单独的阅读块进入排序。源形状、对象引用及存储字节范围与对照结果在 `originalPptOle` 中记录。参见 [MS-PPT 的 OLE 对象示例](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ppt/ff524da9-1f4d-4df5-91e8-7a734530ad11)和 [MTEF v3 的记录定义](https://rtf2latex2e.sourceforge.net/MTEF3.html#END_record)。
+
 宿主向结构解析请求传入已绑定的 `parserFingerprint`。解析器用当前依赖、版本和配置重新计算身份，身份不同会终止该次读取。
 
 DOCX 与归一化包的 `word-graph.jsonl` 及正文投影由 Node 线程生成，宿主验证并登记摘要。原始 DOC 二进制读取仍由 `DocBinaryArtifacts.publish()` 写出普通 `word-graph.json` 和资产清单；宿主校验其合计字节数、各文件摘要与图引用后转存为同一行式格式。
@@ -44,11 +50,21 @@ DOCX 的默认读取指纹由 `WordReader.fingerprint()` 根据 Node 读取和�
 
 `pptx-compat.ts` 在当前幻灯片 XML 树中解析 AlternateContent 的命名空间和可读 Choice/Fallback，保留 OMML、OLE 预览、符号字体证据和审计记录。`pptx-geometry.ts` 将嵌套组的定位变换到源幻灯片坐标。
 
+`pptx-text-styles.ts` 从运行、段落、列表级别、形状字体引用、对应版式及母版占位符、母版文字样式和演示文稿默认样式确定 DrawingML 字体。`font-theme.ts` 读取 DrawingML 主题的 major/minor 字族、字体槽和文字系统替换项，供 PowerPoint、Word 共用。版式或关联图表、SmartArt 部件声明的主题覆盖参与解析。符号映射在审计中保存字符范围、选择的字体槽、字体声明所在部件和作用域，以及适用的主题部件。图表标题、SmartArt 文本、表格文本和讲者备注采用各自部件的字体上下文。
+
 `pptx-text.ts` 从段落、占位符、版式、母版及演示文稿 `txStyles` 的继承链中读取标题、列表样式（含 `a:buFont` 与 `a:buChar` 符号项目符号经 `symbol-maps.ts` 的锁定解码）及页码等角色。`pptx-compat-symbols.ts` 同时考虑 `a:latin`、`a:sym`、`a:ea` 与 `a:cs` 字体声明。段落投影用源页序和演示文稿的 `firstSlideNum` 计算每个 `slidenum` 域，混合域段落中的日期缓存和普通文字沿用其保存内容。没有显式域且只含数字或 `<number>` 的页码占位符也使用计算值。段落投影读取 DrawingML 运行的 `baseline`，并采用段落 `defRPr` 的缺省值。正值和负值分别用 `<sup>` 和 `<sub>` 表示，连续同方向文字共用一对标签。标签保留运行中的空白与基线偏移，换行和字段保留来源边界。公式继续使用自身的 LaTeX 定界符。脚标标签内的文字和原文中的同名标签经过转义。行宽允许时，`pptx-serializer.ts` 保持上下标标签和转义实体完整。形状正文、表格单元格和讲者备注共用段落投影。讲者备注保留段落内的缩进和空行。`pptx-reading-order.ts` 按可分离的横带或列递归排序，标题占位符优先，同一形状内的段落保持源顺序。演讲者备注、批注及页脚等版式字段在该页正文后输出。
 
 `pptx-tables.ts` 读取原生表格的锚点、跨度、单元格文字及图片格信息。表格单元格记录上下标标签和转义实体的字符范围，缩略预览按完整范围截取。`pptx-charts.ts` 按系列读取有界的图表缓存，散点图保留各系列的 X、Y，气泡图另保留大小。超出预算或缓存数据不足时，阅读标记指向页图。`pptx-shape-grid.ts` 从分组文本框的位置寻找格网，可识别对齐的完整矩形，或由单元格边界拼成且带合并跨度的网格。没有格网证据的组继续按形状读取。SmartArt 通过 `pptx-diagrams.ts` 读取关联数据部件的文本层级。图表、SmartArt 的视觉关系可从相应页图核对。
 
 以内容方式显示的 Word OLE 表格由 `pptx-embedded-word.ts` 通过幻灯片的包内关系读取。内联投影要求单一可见的正文顶层表格。存在分页、分节或行列结构修订证据时，保留诊断和视觉入口。Word 源图与表格投影提供单元格坐标、合并跨度及包部件和 XML 位置，结果在所属形状处加入幻灯片阅读，并保留保存的预览或页图入口。部分可读的表格保留可确认的单元格，并附对应幻灯片的诊断。每个包的输入上限为 8 MiB，展开上限为 16 MiB，源对象上限为 10 万。整份演示文稿最多尝试 256 个对象，累计包输入上限为 32 MiB，并共享配置的 Word 对象预算。单表最多 20 万个网格位置。
+
+`pptx-ole-documents.ts` 检查选中幻灯片中 `p:embed` 的内部 `package` 或 `oleObject` 关系。OOXML 按包根关系、主部件和内容类型识别，旧版 Office 按 CFB 根目录和相应流识别。CFB 的 `Package` 或可验证的 `Ole10Native` 流可以提供内层文档字节。已确认的 PPTX、PPT、DOCX、DOC、XLSX 和 XLS 以清单及源字节交给宿主，并保留源幻灯片、对象、关系和内外载荷摘要。单个载荷上限为 16 MiB，整份演示文稿的探测和产物受累计预算约束。
+
+`pptx-xml-fragments.ts` 识别图形框或包内嵌入关系指向的标准 `c:chartSpace`、`w:tbl`、OMML 根，包括经复合容器封装的 XML 片段。图表使用保存的系列缓存生成表格，Word 表格使用共享的 Word 源图及跨行跨列投影，公式使用共享 OMML 转换器。结果位于来源形状处，记录来源部件、关系及节点。保存的预览继续提供源图，图表读数受缓存内容约束。
+
+嵌入 XLSX 中的图表页经工作簿、图表页、绘图和标准图表关系定位，缓存投影复用 `pptx-charts.ts`。单独的旧式 BIFF Chart 子流可识别为图表对象，阅读位置提供保存的预览或页图，并记录缓存不可读诊断。
+
+`pptx-ole-math.ts` 从选定的包内复合对象复用 Word 的 Equation Native 与 AxMath Contents 读取和 LaTeX 转换。公式源证据包括对象与关系位置、内部流、载荷摘要、支持状态和可用的预览。已识别的公式保留部分解码诊断，缺失或无法解析的公式提供可用预览或文字标记。
 
 `pptx-artifacts.ts` 按页写出正文、结构、图片和表格记录及行索引。合并 JSON 片段后释放临时文件。图片另存为 PNG，同一来源及裁剪共享输出。公开资源保存正文、页级阅读和有摘要的图像。
 

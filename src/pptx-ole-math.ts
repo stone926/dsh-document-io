@@ -1,0 +1,136 @@
+import { hasCfbSignature, openCfb } from './cfb-file.js';
+import { DocumentError, isSourceFailure, memoryFailure } from './errors.js';
+import { compoundPackagePayload } from './pptx-ole-native.js';
+import { pptxRelationshipKind, type PptxPackage } from './pptx-package.js';
+import { readPptxXmlFragment, type PptxFragmentContainer, type PptxXmlFragment } from './pptx-xml-fragments.js';
+import type { DocumentConfig } from './service-types.js';
+import { EMBEDDED_OBJECT_LIMIT, readEmbeddedObject } from './word-embedded-object.js';
+import { equationHash, type EquationFacts } from './word-equation-stream.js';
+import type { XlsxRelationship } from './xlsx-opc.js';
+
+const MAX_TOTAL_BYTES = 32 * 1024 ** 2;
+const MAX_OBJECTS = 4096;
+
+export interface OleMathSource { program: string; relationshipId: string }
+interface OleMathPayload { program: string; data: Buffer; relatedPart: string; evidence: EquationFacts }
+export interface BoundPptxXmlFragment { fragment: PptxXmlFragment; relatedPart: string }
+
+export interface OleMathResult {
+  equation: boolean;
+  text?: string;
+  formulaFragment?: BoundPptxXmlFragment;
+  status: 'decoded' | 'partial' | 'xml-fragment' | 'unavailable' | 'unrecognized';
+  evidence: EquationFacts;
+}
+
+export type OleMathReader = (source: OleMathSource) => Promise<OleMathResult | undefined>;
+
+export function isEquationProgram(program: string): boolean {
+  return program.toLowerCase().startsWith('equation.');
+}
+
+export class PptxOleMath {
+  private attempts = 0;
+  private bytes = 0;
+
+  constructor(private readonly pkg: PptxPackage, private readonly config: DocumentConfig) {}
+
+  async read({ program, relationshipId }: OleMathSource, relationships: ReadonlyMap<string, XlsxRelationship>): Promise<OleMathResult | undefined> {
+    const equation = isEquationProgram(program);
+    if (program && !equation) return;
+
+    const { pkg } = this;
+    const relation = relationships.get(relationshipId);
+    const kind = relation && pptxRelationshipKind(relation);
+    const internal = kind === 'oleObject' || equation && kind === 'package';
+    if (!equation && !internal) return;
+    const part = internal ? pkg.target(relation) : undefined;
+    const size = part ? pkg.archive.size(part) : undefined;
+    const evidence = { relationshipId, ...(kind && { relationshipKind: kind }),
+      ...(part && { relatedPart: part }), ...(size !== undefined && { objectBytes: size }) };
+    const unavailable = (reason: string): OleMathResult => ({ equation, status: 'unavailable', evidence: { ...evidence, reason } });
+    if (relation?.external) return unavailable('external-relationship');
+    if (relation?.target.includes('#')) return unavailable('relationship-fragment');
+    if (!internal) return unavailable('missing-ole-relationship');
+    if (!part || !size) return unavailable('missing-or-empty-ole-part');
+
+    const budget = this.admission(size);
+    if (budget) return unavailable(budget);
+    pkg.check();
+    try {
+      const data = pkg.archive.readSync(part, this.objectLimit());
+      return await this.decode({ program, data, relatedPart: part, evidence }, kind === 'oleObject');
+    } catch (error) {
+      const exhausted = memoryFailure(error);
+      if (exhausted) throw exhausted;
+      if (!(error instanceof DocumentError) || !isSourceFailure(error.code, error.reason)) throw error;
+      return unavailable(error.code);
+    }
+  }
+
+  async readPayload(payload: OleMathPayload): Promise<OleMathResult | undefined> {
+    const { program, data, evidence, relatedPart } = payload;
+    const equation = isEquationProgram(program);
+    if (program && !equation) return;
+    const reason = this.admission(data.length);
+    if (reason) return { equation, status: 'unavailable', evidence: { ...evidence, relatedPart, objectBytes: data.length, reason } };
+    return this.decode({ ...payload, evidence: { ...evidence, relatedPart, objectBytes: data.length } }, true);
+  }
+
+  private objectLimit(): number {
+    return Math.min(this.config.maxInputBytes, this.config.maxArtifactBytes, EMBEDDED_OBJECT_LIMIT);
+  }
+
+  private admission(size: number): string | undefined {
+    if (!size || size > this.objectLimit()) return 'ole-object-byte-budget';
+    if (this.attempts >= MAX_OBJECTS || this.bytes + size > Math.min(this.config.maxInputBytes, MAX_TOTAL_BYTES)) {
+      return 'presentation-ole-budget';
+    }
+    this.attempts++;
+    this.bytes += size;
+  }
+
+  private async decode({ program, data, relatedPart, evidence }: OleMathPayload, compoundAllowed: boolean): Promise<OleMathResult> {
+    const equation = isEquationProgram(program), objectSha256 = equationHash(data);
+    const source = { ...evidence, objectSha256 };
+    const unavailable = (reason: string): OleMathResult => ({ equation, status: 'unavailable', evidence: { ...source, reason } });
+    const omml = async (bytes: Buffer, container?: PptxFragmentContainer): Promise<OleMathResult | undefined> => {
+      const fragment = await readPptxXmlFragment(bytes, this.config);
+      this.pkg.check();
+      if (fragment?.kind !== 'omml') return;
+      if (container) fragment.container = container;
+      return { equation, status: 'xml-fragment', formulaFragment: { fragment, relatedPart },
+        evidence: { ...source, fragmentKind: fragment.kind, ...(container && { container }) } };
+    };
+    try {
+      const compound = hasCfbSignature(data);
+      if (equation && !compound) {
+        const fragment = await omml(data);
+        if (fragment) return fragment;
+      }
+      if (!compoundAllowed) return unavailable('missing-ole-relationship');
+      const decoded = readEmbeddedObject(program, relatedPart, data.length, data, objectSha256);
+      const { result } = decoded;
+      if (equation && compound && (result.code === 'MTEF_STREAM_MISSING' || result.code === 'AXMATH_STREAM_MISSING')) {
+        const file = openCfb(data, { maxInputBytes: this.objectLimit(), maxEntries: 50_000 });
+        try {
+          const payload = compoundPackagePayload(file);
+          if (payload) {
+            const fragment = await omml(payload.data, { wrapper: payload.wrapper, packageSha256: objectSha256, packageBytes: data.length });
+            if (fragment) return fragment;
+          }
+        } finally { file.close(); }
+      }
+      const text = typeof result.text === 'string' && result.text.replace(/\\text\{\[(?:MTEF|AxMath|AXMATH_)[^{}]*\]\}|[\s{};]/g, '')
+        ? result.text : undefined;
+      return { equation: equation || decoded.isEquation, text, status: text ? decoded.incomplete ? 'partial' : 'decoded'
+        : equation || decoded.isEquation ? 'unavailable' : 'unrecognized',
+        evidence: { ...source, decoder: result } };
+    } catch (error) {
+      const exhausted = memoryFailure(error);
+      if (exhausted) throw exhausted;
+      if (!(error instanceof DocumentError) || !isSourceFailure(error.code, error.reason)) throw error;
+      return unavailable(error.code);
+    }
+  }
+}

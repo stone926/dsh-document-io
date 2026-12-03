@@ -161,7 +161,7 @@ export class WordGraphBuilder {
   private drainedObjects = 0;
   private idPrefix = '';
 
-  constructor(readonly pkg: WordPackage, readonly origin: string, private readonly maxObjects: number,
+  constructor(readonly pkg: Pick<WordPackage, 'partMap' | 'relationships'>, readonly origin: string, private readonly maxObjects: number,
     private readonly drawings: DrawingReader, private readonly retainStoryEvidence = true) {}
 
   drainReadingBatch(active: StoryState | undefined): void {

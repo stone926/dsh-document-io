@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { strToU8, zipSync } from 'fflate';
+import { strToU8, unzipSync, zipSync } from 'fflate';
 import sharp from 'sharp';
 import { DocumentService } from '../dist/document-service.js';
 
@@ -73,6 +73,60 @@ async function service(t, input, config = {}) {
     stat: async () => ({ kind: 'file', version: 'v1', size: input.byteLength }), open: async function* () { yield input; } };
   return { app, args: { source, format: 'pptx' }, calls };
 }
+
+test('embedded Office aliases expose native reading and are bound to the verified containing file', async t => {
+  const child = file();
+  const parts = unzipSync(file());
+  const page = 'ppt/slides/first.xml', relationships = 'ppt/slides/_rels/first.xml.rels';
+  const ole = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="14" name="Embedded deck"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+    <p:xfrm>${bounds(100, 650, 800, 200)}</p:xfrm><a:graphic><a:graphicData uri="${P}/ole">
+    <p:oleObj progId="PowerPoint.Show.12" r:id="object" showAsIcon="1"><p:embed/>${picture(15, 650)}</p:oleObj>
+    </a:graphicData></a:graphic></p:graphicFrame>`;
+  const duplicateOle = ole.replace('id="14"', 'id="16"').replace('y="650"', 'y="900"');
+  parts[page] = strToU8(Buffer.from(parts[page]).toString().replace('</p:spTree>', ole + duplicateOle + '</p:spTree>'));
+  parts[relationships] = strToU8(rels(['image', 'image', '../media/picture.png'], ['object', 'package', '../embeddings/object.bin']));
+  parts['ppt/embeddings/object.bin'] = child;
+  const { app, args } = await service(t, Buffer.from(zipSync(parts)));
+  const parsed = await app.derive('parse', { ...args, page: 1 });
+  assert.equal(Object.keys(parsed.artifacts).filter(name => /^embedded-documents-.*\.pptx$/.test(name)).length, 1);
+  assert.equal((await app.derive('parse', { ...args, page: 1 })).metadata.derivedId, parsed.metadata.derivedId);
+  const parent = await app.readResource({ ...args, page: 1, limit: 200 });
+  const reading = parent.lines.map(line => line.text).join('\n');
+  const [, uri] = /\[embedded PPTX (docio:\/\/[^\]]+)\]/.exec(reading) ?? [];
+  assert.ok(uri, reading);
+  assert.ok(parent.references.some(reference => reference.uri === uri && reference.inline));
+  const index = await app.readResource({ ...args, resourceUri: parent.root + 'slides/1/embedded-documents/index.txt' });
+  assert.match(index.lines[0].text, /PPTX/);
+  const evidence = await app.readResource({ ...args, resourceUri: parent.root + 'slides/1/embedded-documents/data.json', limit: 200 });
+  const [placement, duplicate] = JSON.parse(evidence.lines.map(line => line.text).join('\n'));
+  assert.equal(placement.relationshipId, 'object');
+  assert.equal(placement.relatedPart, 'ppt/embeddings/object.bin');
+  assert.equal(placement.uri, uri);
+  assert.equal(duplicate.uri, uri);
+  assert.notEqual(placement.sourceObject, duplicate.sourceObject);
+  assert.equal(placement.file, undefined);
+  assert.equal((await app.resolveResource({ uri })).sourcePath, args.source.path);
+  const selected = await app.exportResource({ ...args, pages: '1,2', exportFormat: 'text' });
+  assert.ok(selected.files[0].data.toString().includes(`[embedded PPTX ${uri}]`));
+
+  const nested = await app.readResource({ ...args, resourceUri: uri, limit: 200 });
+  assert.equal(nested.source.displayPath, args.source.path);
+  assert.notEqual(nested.source.mount, parent.source.mount);
+  assert.match(nested.lines.map(line => line.text).join('\n'), /Second slide only/);
+  const imageUri = nested.root + 'slides/1/figures/1/image.png';
+  const image = await app.renderResource({ ...args, resourceUri: imageUri });
+  assert.equal(image.width, 1);
+  const imageExport = await app.exportResource({ ...args, resourceUri: imageUri, exportFormat: 'png' });
+  assert.deepEqual(imageExport.files[0].data, image.image);
+
+  await assert.rejects(app.readResource({ ...args, resourceUri: uri, source: { ...args.source, identity: 'other-source' } }),
+    { code: 'DOCUMENT_RESOURCE_ACCESS_DENIED' });
+  await assert.rejects(app.readResource({ ...args, format: 'docx', resourceUri: 'docio://expired-embedded.docx/reading.txt' }),
+    { code: 'DOCUMENT_RESOURCE_NOT_FOUND' });
+  const replaced = { ...args.source, stat: async () => ({ kind: 'file', version: 'v2', size: child.byteLength }),
+    open: async function* () { yield child; } };
+  await assert.rejects(app.readResource({ ...args, resourceUri: uri, source: replaced }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
+});
 
 test('public PPTX single-slide reads skip corrupt unselected slides and publish only scoped evidence', async t => {
   const bytes = file(true), before = Buffer.from(bytes);

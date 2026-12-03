@@ -12,6 +12,14 @@ const FILEPASS = 0x002f;
 const UTF16 = new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true });
 const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
+export function standaloneBiffChart(stream: CfbStream): boolean {
+  if (stream.size < 8) return false;
+  const header = stream.read(0, 8);
+  const length = header.readUInt16LE(2), version = header.readUInt16LE(4);
+  return header.readUInt16LE(0) === BOF && length >= 4 && length + 4 <= stream.size
+    && (version === 0x0500 || version === 0x0600) && header.readUInt16LE(6) === 0x0020;
+}
+
 function unavailable(): never {
   return rejectLegacy('worksheet-mapping-unavailable', 'Legacy worksheet name, kind, or visibility could not be verified.',
     'DOCUMENT_PAGE_MAPPING_UNAVAILABLE');

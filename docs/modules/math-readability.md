@@ -30,6 +30,8 @@ OMML n-ary 运算符输出运算符命令及其下标/上标形式的上下限�
 
 [word-mtef-render.ts](../../src/word-mtef-render.ts) 将 MTCode 间距字符 EF02、EF03、EF04、EF05、EF06、EF22 分别投影为 `\,`、`\:`、`\mspace{6mu}`、`\quad `、`\qquad `、`\!`。EF08 表示 1/72 英寸的显式间距。位于同一序列内容之间且后续不是附着式上下标的连续多个无修饰 EF08 合并为按记录数量计量的 `\hspace{Nbp}`，并记录字节区间及宽度。单个 EF08、序列边缘的 EF08 和紧邻附着式上下标之前的 EF08 计入已解析记录。连接可见片段时，TeX 控制词与后续字母之间保留词法边界，例如 `→`、EF08、`x` 投影为 `\to x`，箭头模板后接字母为 `\rightarrow{}b`。上下标模板绑定前一个可见基底，`x`、EF08、上标 `2` 投影为 `x^2`。只含 EF08 的公式按空源处理并显示 `\text{[MTEF empty equation]}`。
 
+MTEF v3 中字体类型为 24、标志位为零的 EB02 字符记录投影为细间距 `\,`。`provenance.readability.sourceSpacing` 记录该字符的字节区间、字体类型和映射依据。[LibreOffice MTEF v3 解析器](https://github.com/LibreOffice/core/blob/22ff0b69813dc0358de5d6280ac3ef30cbd3a25b/starmath/source/mathtype.cxx#L481-L492)
+
 ## 函数源证据
 
 [word-mtef-render.ts](../../src/word-mtef-render.ts) 的共享渲染器将 MTEF `fnFUNCTION=2` 的连续、无修饰字母数字记录视为候选函数名称；v5 的 `CHAR_FUNC_START` 是候选边界。仅当完整名称等于当前内建函数白名单时，才生成 `\sin`、`\cos`、`\tan`、`\exp` 等命令。函数类型的未知名称、`cosο` 和 `log10` 不按前缀或后缀拆成已知函数。v3 通过 [word-mtef-reader.ts](../../src/word-mtef-reader.ts) 进入同一渲染器。命中的函数记录名称、源字节起止位置及 `MTEF fnFUNCTION=2` 依据。
@@ -58,4 +60,6 @@ Word 图物化的测试覆盖原生 OMML 和嵌入 CFB 对象。[OMML 测试](..
 
 Node 的 [symbol-maps.ts](../../src/symbol-maps.ts) 从同一份 `symbol-maps.json` 读取固定字体编码表及精确字体别名。Symbol 映射结合 ReportLab 4.4.10 SymbolEncoding/AGL 与 Unicode U+239B–U+23AE 具名技术部件；部件记录 `component=true` 和源 glyphName，不将多个源部件拼为完整括号。只有 F000–F0FF 私用字符按字节偏移还原；其他 PUA 不取低字节。未映射字符显示 `[U+XXXX]`，诊断码为 `SYMBOL_PUA_UNMAPPED`；已映射记录使用 `SYMBOL_PUA_DECODED`。
 
-OMML 通过源 `m:r/w:rPr/w:rFonts` 的逐字符字体槽声明解释 run 字符，转换证据保存在 `provenance.symbolMappings`。未知 PUA 在 LaTeX 中显示 `\text{[U+XXXX]}`，空 OMML 源以 `MATH_SOURCE_EMPTY` 和 `source-has-no-equation-content` 区分。PPTX 读取器在无内容的空数学节点位置生成 `[equation unavailable: source empty]`，并保留带 part/math ID 的诊断；可用的 AlternateContent 图片 fallback 保留为图片对象；没有文字的 OLE 公式对象（ProgID 以 `Equation.` 开头）在预览图片可用时成为图片对象，否则在 AlternateContent 展开后留在幻灯片中的对象于其 frame 位置显示 `[equation object not decoded]` 并记录 `MATH_OBJECT_NOT_DECODED`，见 [Worker 与解析](worker-and-parsing.md)；缺失源 glyph、未知字体和未声明字体继承没有可用字形证据时仍保持局部未解释范围。
+OMML 使用来源 `m:r/w:rPr/w:rFonts` 的逐字符字体槽。PowerPoint 的 OMML 投影由 `pptx-compat-math.ts` 保留作用域内的 Word 与 DrawingML 运行属性，并把可验证的 DrawingML 字体上下文交给共享转换器。转换证据保存于 `provenance.symbolMappings` 及幻灯片审计中的 `mathDiagnostics` 和符号映射。未知 PUA 在 LaTeX 中显示 `\text{[U+XXXX]}`。空 OMML 记录 `MATH_SOURCE_EMPTY`，在幻灯片的源位置显示 `[equation unavailable: source empty]`。可用的 AlternateContent 图片继续提供视觉来源。
+
+PowerPoint 的内部 OLE 公式通过共享的 CFB 公式读链解释 Equation Native、MathType MTEF 和 AxMath Contents。源流、载荷摘要和诊断关联到原对象，保存的预览仍可读取。载荷部分解码时，阅读保留已解码内容以及局部未解码标记。无法解码的对象记录 `MATH_OBJECT_NOT_DECODED`，并在没有可用预览时显示 `[equation object not decoded]`。详见 [Worker 与解析](worker-and-parsing.md)。

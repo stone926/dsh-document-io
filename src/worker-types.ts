@@ -7,6 +7,7 @@ export const WORKER_REQUEST_TIMEOUT_MS = 180_000;
 export type WorkerOperation = 'health' | 'inspect' | 'prepare_legacy' | 'prepare_slide_pdf' | 'prepare_range'
   | 'parse' | 'pdf_text_document' | 'pdf_text_page' | 'render_page' | 'render_static_image'
   | 'word_binary' | 'word_legacy' | 'word_prepare_doc' | 'prepare_doc_field_visibility';
+export interface OriginalPptSource { file: string; sha256: string }
 export interface WorkerRequestData {
   source?: string;
   outputDir?: string;
@@ -14,6 +15,8 @@ export interface WorkerRequestData {
   backend?: string;
   page?: number;
   slidePages?: readonly number[];
+  originalPpt?: OriginalPptSource;
+  embeddedDepth?: number;
   pageLimit?: boolean;
   expectedPageCount?: number;
   selection?: object | null;

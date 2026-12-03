@@ -151,6 +151,8 @@ const POLICY: Readonly<Record<string, Policy>> = {
   PPTX_EMBEDDED_WORD_LIMIT: reader('document', () => 'Embedded Word objects reached the reading budget.'),
   PPTX_EMBEDDED_WORD_PARTIAL: reader('unit', () => onImage('embedded Word table content requires visual evidence')),
   PPTX_EMBEDDED_WORD_UNAVAILABLE: reader('unit', () => onImage('an embedded Word package could not be read')),
+  PPTX_EMBEDDED_DOCUMENT_LIMIT: reader('document', () => 'Some embedded Office objects exceed the extraction budget.'),
+  PPTX_EMBEDDED_DOCUMENT_UNAVAILABLE: reader('unit', () => onImage('an embedded Office object could not be read as structured content')),
   PRESENTATION_SLIDES_TRUNCATED: reader('document', note => {
     const omitted = numberParam(note, 'omittedSlides');
     return omitted ? `${omitted} source slides are outside this reading.`
@@ -193,6 +195,8 @@ const POLICY: Readonly<Record<string, Policy>> = {
   MATH_SOURCE_EMPTY: mathUnread,
   MATH_SOURCE_UNRESOLVED: mathUnread,
   MATH_CONVERSION_FAILED: wordMathGap,
+  MATH_OBJECT_PARTIAL: reader('located', note =>
+    onImage(`${counted(note, 'equation object was', 'equation objects were')} partially decoded`)),
   MATH_OBJECT_NOT_DECODED: reader('located', note =>
     onImage(`${counted(note, 'equation object was', 'equation objects were')} not decoded`)),
   MATH_KNOWN_ERROR: reader('located', note =>

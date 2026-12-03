@@ -280,7 +280,7 @@ async function planImages(pkg: WordPackage, builder: WordGraphBuilder, drawings:
 
 interface OriginalFacts { legacy: Attributes; bindings?: Attributes }
 
-function finishGraph(pkg: WordPackage, builder: WordGraphBuilder, extra: Materialized, sourceSha256: string,
+function finishGraph(pkg: Pick<WordPackage, 'main' | 'parts' | 'relationships'>, builder: WordGraphBuilder, extra: Materialized, sourceSha256: string,
   original?: OriginalFacts, includeInventory = true): WordGraph {
   const { dropped } = builder;
   const issues = builder.issues.filter(issue => !dropped.has(issue));
@@ -347,14 +347,18 @@ async function readContext(pkg: WordPackage, builder: WordGraphBuilder): Promise
   builder.context = new WordContext(styles, numbering, theme);
 }
 
-async function materializeReading(pkg: WordPackage, builder: WordGraphBuilder, drawings: WordDrawings, extra: Materialized,
-  sourceSha256: string): Promise<void> {
+function materializeGraphText(builder: WordGraphBuilder, extra: Materialized): void {
   for (const object of builder.objects) {
     if (object.attributes.excludedFromDefault) continue;
     if (object.kind === 'text') materializeText(extra, object, builder.context.themeFonts);
     else if (object.kind === 'symbol') materializeSymbol(extra, object);
   }
   materializeWordEquations(builder, extra);
+}
+
+async function materializeReading(pkg: WordPackage, builder: WordGraphBuilder, drawings: WordDrawings, extra: Materialized,
+  sourceSha256: string): Promise<void> {
+  materializeGraphText(builder, extra);
   if (drawings.embeddedJobs.length) await materializeEmbeddedObjects(builder, drawings.embeddedJobs, pkg, sourceSha256);
 }
 
@@ -454,6 +458,24 @@ export async function readWordBodyBatches(pkg: WordPackage, options: Omit<WordBu
     if (error !== BODY_BATCH_FALLBACK) throw error;
     return undefined;
   }
+}
+
+export function buildWordTableFragment(table: XmlNode, part: string, maxObjects: number, sourceSha256: string): WordGraph {
+  const partRecord = { name: part, bytes: 0, contentType: null, referencedBy: [], parseStatus: 'safe-xml' as const,
+    disposition: 'body', storyIds: [] };
+  const source: Pick<WordPackage, 'main' | 'parts' | 'partMap' | 'relationships'> = {
+    main: part, parts: [partRecord], partMap: new Map([[part, partRecord]]), relationships: new Map(),
+  };
+  const builder = new WordGraphBuilder(source, 'original', maxObjects, new WordDrawings());
+  builder.enterPart(part);
+  const stream = new StoryStream(builder);
+  if (stream.begin(table, 'body', 'body') === 'stream') {
+    stream.block(table);
+    stream.end(table);
+  }
+  const extra: Materialized = { issues: [], representations: [] };
+  materializeGraphText(builder, extra);
+  return finishGraph(source, builder, extra, sourceSha256, undefined, false);
 }
 
 export async function buildWordGraph(bytes: Buffer, options: WordBuildOptions, signal?: AbortSignal): Promise<WordGraph> {

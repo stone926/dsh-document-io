@@ -1,5 +1,6 @@
 import { decodeSymbol } from './symbol-maps.js';
-import { isWord, wordChild } from './word-package.js';
+import { readDrawingThemeFonts } from './font-theme.js';
+import { isWord, WORD_NAMESPACES, wordChild } from './word-package.js';
 import { attr, attrLocal, someNode } from './word-xml.js';
 import type { XmlNode } from './word-xml.js';
 
@@ -23,9 +24,13 @@ function nonEmpty(value: unknown): value is Record<string, unknown> {
   return isRecord(value) && Object.keys(value).length > 0;
 }
 
-function attributeRecord(node: XmlNode): Record<string, string> {
+function attributeRecord(node: XmlNode, namespaces?: ReadonlySet<string>): Record<string, string> {
   const result: Record<string, string> = {};
-  for (let at = 0; at < node.attrs.length; at += 2) result[attrLocal(node.attrs[at]!)] = node.attrs[at + 1]!;
+  for (let at = 0; at < node.attrs.length; at += 2) {
+    const written = node.attrs[at]!, colon = written.indexOf(':');
+    if (namespaces && (colon < 0 || !namespaces.has(node.scope.get(written.slice(0, colon)) ?? ''))) continue;
+    result[attrLocal(written)] = node.attrs[at + 1]!;
+  }
   return result;
 }
 
@@ -37,7 +42,11 @@ export function properties(element: XmlNode | undefined): WordStyle {
   if (!element) return result;
   for (const item of element.children) {
     const key = item.local;
-    if (key === 'rFonts') result.fonts = attributeRecord(item);
+    if (key === 'rFonts' && isWord(item)) {
+      const fonts = attributeRecord(item, WORD_NAMESPACES);
+      if (fonts.cstheme !== undefined) fonts.csTheme = fonts.cstheme;
+      result.fonts = fonts;
+    }
     else if (key === 'u' || key === 'em') {
       const value = attr(item, 'val') ?? (key === 'u' ? 'single' : 'unknown');
       result[key === 'u' ? 'underline' : 'emphasisMark'] = value === 'none' ? false : value;
@@ -147,23 +156,12 @@ function slotFont(style: WordStyle, slot: string | undefined, themeFonts?: Reado
 
 function parseThemeFonts(theme?: XmlNode): Map<string, string> {
   const map = new Map<string, string>();
-  if (!theme) return map;
-  const elements = theme.children.find(node => node.local === 'themeElements');
-  const scheme = elements?.children.find(node => node.local === 'fontScheme');
-  if (!scheme) return map;
-  for (const [kind, prefix] of [['majorFont', 'major'], ['minorFont', 'minor']] as const) {
-    const group = scheme.children.find(node => node.local === kind);
+  const fonts = readDrawingThemeFonts(theme);
+  for (const prefix of ['major', 'minor'] as const) {
+    const group = fonts[prefix];
     if (!group) continue;
-    const latin = attr(group.children.find(node => node.local === 'latin'), 'typeface')?.trim();
-    const cs = attr(group.children.find(node => node.local === 'cs'), 'typeface')?.trim();
-    let ea = attr(group.children.find(node => node.local === 'ea'), 'typeface')?.trim();
-    if (!ea) {
-      for (const script of ['Hans', 'Hant', 'Jpan', 'Hang']) {
-        const font = group.children.find(node => node.local === 'font' && attr(node, 'script') === script);
-        const face = attr(font, 'typeface')?.trim();
-        if (face) { ea = face; break; }
-      }
-    }
+    const { latin, cs, scripts } = group;
+    const ea = group.ea ?? scripts.get('Hans') ?? scripts.get('Hant') ?? scripts.get('Jpan') ?? scripts.get('Hang');
     if (latin) {
       map.set(`${prefix}Ascii`, latin);
       map.set(`${prefix}HAnsi`, latin);

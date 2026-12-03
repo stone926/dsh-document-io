@@ -1,29 +1,38 @@
 import { chartTable, chartTitle } from './pptx-charts.js';
+import { pptxMathFallbackText, pptxMathLatex, renderPptxOmml } from './pptx-compat-math.js';
+import { sourceXmlPath } from './pptx-compat-tree.js';
+import { projectSymbols } from './pptx-compat-symbols.js';
 import { isObjectMarker, PptxCompatibility } from './pptx-compat.js';
 import { diagramOutline, diagramRelationship } from './pptx-diagrams.js';
 import { DocumentError } from './errors.js';
 import { PptxEmbeddedWords } from './pptx-embedded-word.js';
 import { shapeTree, union } from './pptx-geometry.js';
+import type { PptxEmbeddedDocumentReading, PptxOleDocuments } from './pptx-ole-documents.js';
+import type { PptxOleMath } from './pptx-ole-math.js';
 import { hiddenSlide, PptxPackage, pptxRelationshipKind } from './pptx-package.js';
 import { PptxPictures } from './pptx-pictures.js';
+import { originalPptOleEvidence, originalPptOleMathText, positionOriginalPptOle, similarPptxObjectBounds,
+  standalonePptxEquation } from './pptx-ppt-source-ole.js';
+import { matchOriginalPptSlide, matchOriginalPptText, type OriginalPptSlide } from './pptx-ppt-source-text.js';
+import { placeholderOf, placeholderType, shapeNonvisual, shapeTreeElement } from './pptx-placeholders.js';
 import { readingOrder } from './pptx-reading-order.js';
 import { detectShapeGrid } from './pptx-shape-grid.js';
+import { PptxStyleParts } from './pptx-style-parts.js';
 import { nativeTable, tableCell, tableRecord } from './pptx-tables.js';
-import { furnitureEvidence, isTitle, ListStyles, paragraphText, placeholderOf, placeholderType,
-  shapeNonvisual, shapeParagraphs, shapeTreeElement } from './pptx-text.js';
+import { furnitureEvidence, isTitle, paragraphText, shapeParagraphs } from './pptx-text.js';
+import type { DrawingFontTheme, DrawingTextStyles } from './pptx-text-styles.js';
 import { pptxProvenance } from './pptx-types.js';
 import type { PptxBox, PptxItem, PptxPage, PptxPicture, PptxShapeNode, PptxStructure, PptxTable, PptxText } from './pptx-types.js';
-import { A, C, P, R, child, children, descendants, get, isXml, qattr } from './pptx-xml.js';
+import { A, C, CX, DGM, P, R, child, children, descendants, get, isXml, qattr } from './pptx-xml.js';
+import { inlinePptxXmlFragment, type PptxXmlFragment } from './pptx-xml-fragments.js';
 import type { XmlNode } from './word-xml.js';
 import type { XlsxRelationship } from './xlsx-opc.js';
 
 const MAX_MARKER_TITLE_CHARS = 120;
-const SHARED_XML_BYTES = 2 * 1024 ** 2;
-const CHART_EX = 'http://schemas.microsoft.com/office/drawing/2014/chartex';
 const OPTIONAL_COMMENT_NAMES = new Set(['cm', 'comment', 'reply']);
 const AUTHOR_NAMES = new Set(['cmAuthor', 'author']);
 type Grid = NonNullable<ReturnType<typeof detectShapeGrid>>;
-type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created'>>;
+type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'xmlFragment'>>;
 
 interface Block { box: PptxBox | null; items?: PptxItem[]; children?: Block[]; title?: boolean }
 interface Slide {
@@ -32,7 +41,8 @@ interface Slide {
   part: string;
   relationships: ReadonlyMap<string, XlsxRelationship>;
   embeddedWords: ReadonlyMap<XmlNode, string>;
-  styles: ListStyles;
+  styles: DrawingTextStyles;
+  theme?: DrawingFontTheme;
   furniture: PptxText[];
   structure: PptxStructure;
 }
@@ -71,6 +81,7 @@ function compactChartTitle(root: XmlNode): string {
 }
 
 export class PptxSlideReader {
+  readonly originalOleAudit: Record<string, unknown>[] = [];
   readonly compatibility = new PptxCompatibility();
   readonly warnings = new Set<string>();
   readonly layers = new Set<PptxText['content_layer']>();
@@ -79,11 +90,13 @@ export class PptxSlideReader {
   private tableCount = 0;
   private pictureCount = 0;
   private authors?: Map<string, string>;
-  private sharedBytes = 0;
-  private readonly shared = new Map<string, { root: XmlNode; bytes: number; master?: XlsxRelationship }>();
+  private readonly styleParts: PptxStyleParts;
 
   constructor(private readonly pkg: PptxPackage, private readonly pictures: PptxPictures,
-    private readonly embeddedWords: PptxEmbeddedWords) {}
+    private readonly embeddedWords: PptxEmbeddedWords, private readonly embeddedMath: PptxOleMath,
+    private readonly embeddedDocuments: PptxOleDocuments) {
+    this.styleParts = new PptxStyleParts(pkg, (page, kind, part) => this.optionalUnavailable(page, kind, part));
+  }
 
   private text(slide: Slide, label: PptxText['label'], text: string, box: PptxBox | null, sourceObject: string,
     layer: PptxText['content_layer'] = 'body', facts: TextFacts = {}): PptxText {
@@ -110,46 +123,23 @@ export class PptxSlideReader {
     this.warnings.add(`PPTX_PART_UNAVAILABLE: slide ${page} could not read ${kind} part ${part}.`);
   }
 
-  private async optionalXml(page: number, relation: XlsxRelationship, kind: string, rootName?: string): Promise<XmlNode | undefined> {
+  private async optionalXml(page: number, relation: XlsxRelationship, kind: string, rootName?: string,
+    rootNamespace = P): Promise<XmlNode | undefined> {
     const part = this.pkg.target(relation);
     if (!part) {
       this.optionalUnavailable(page, kind, relation.target);
       return;
     }
-    try { return await this.pkg.xml(part, rootName); }
+    try { return await this.pkg.xml(part, rootName, rootNamespace); }
     catch (error) {
       if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_CORRUPT') throw error;
       this.optionalUnavailable(page, kind, part);
     }
   }
 
-  private async sharedXml(page: number, relation: XlsxRelationship, name: 'sldLayout' | 'sldMaster') {
-    const part = this.pkg.target(relation);
-    if (!part) {
-      this.optionalUnavailable(page, name, relation.target);
-      return;
-    }
-    const cached = this.shared.get(part);
-    if (cached) {
-      this.shared.delete(part);
-      this.shared.set(part, cached);
-      return cached;
-    }
-    const root = await this.optionalXml(page, relation, name, name);
-    if (!root) return;
-    const bytes = this.pkg.archive.size(part) ?? SHARED_XML_BYTES;
-    const result = { root, bytes, master: name === 'sldLayout'
-      ? firstRelationship(await this.pkg.relations(part), 'slideMaster') : undefined };
-    if (bytes <= SHARED_XML_BYTES) {
-      while (this.sharedBytes + bytes > SHARED_XML_BYTES) {
-        const oldest = this.shared.entries().next().value!;
-        this.shared.delete(oldest[0]);
-        this.sharedBytes -= oldest[1].bytes;
-      }
-      this.shared.set(part, result);
-      this.sharedBytes += bytes;
-    }
-    return result;
+  private async relatedSymbols(slide: Slide, root: XmlNode, part: string): Promise<void> {
+    const styles = await this.styleParts.related(slide.page, part, slide.theme);
+    projectSymbols(root, part, this.compatibility.audit, slide.page, styles);
   }
 
   private textBlock(slide: Slide, node: PptxShapeNode): Block | undefined {
@@ -203,39 +193,98 @@ export class PptxSlideReader {
     return { box: grid.box, items: [this.table(slide, table)] };
   }
 
+  private async fragmentBlock(slide: Slide, node: PptxShapeNode, fragment: PptxXmlFragment,
+    source: { part: string; relationshipId?: string; locator?: string; chartSheet?: string }, prior?: Block): Promise<Block> {
+    const { kind, root, sha256, container } = fragment, path = sourceXmlPath(root);
+    const { part, relationshipId, locator = shapeLocator(slide, node), chartSheet } = source;
+    const xmlFragment = { part, nodePath: path, ...(relationshipId && { relationshipId }), ...(sha256 && { sha256 }),
+      ...(container && { container }), ...(chartSheet && { chartSheet }) };
+    const sourceObject = `${part}#${path.length ? 'node-' + path.join('.') : 'root'}`;
+    const previews = prior?.items?.filter(item => item.label === 'picture') ?? [];
+    const marker = (title: string) => this.text(slide, 'object_marker', `[${title}; view="image" page=${slide.page}]`,
+      node.box, sourceObject, 'body', { generated: true, xmlFragment });
+    if (kind === 'chart') {
+      if (relationshipId && this.pkg.archive.size(part) !== undefined) await this.relatedSymbols(slide, root, part);
+      else if (relationshipId) projectSymbols(root, part, this.compatibility.audit, slide.page);
+      const title = compactChartTitle(root);
+      const table = chartTable(root, slide.page, node.box, locator + '/chart');
+      if (!table && chartSheet) this.warnings.add(`PPTX_EMBEDDED_DOCUMENT_UNAVAILABLE: slide ${slide.page} ${sourceObject} (chart cache has no readable values).`);
+      else if (!table) this.optionalUnavailable(slide.page, 'chart cache', sourceObject);
+      else Object.assign(table, { relatedPart: part, xmlFragment });
+      return { box: node.box, items: [marker(title ? 'chart: ' + title : 'chart'), ...(table ? [this.table(slide, table)] : []), ...previews] };
+    }
+    if (kind === 'word-table') {
+      const table = await this.embeddedWords.fragment(root, source, sha256, slide.page, node.box, locator, this.warnings);
+      if (!table) return { box: node.box, items: [marker('embedded Word table'), ...previews] };
+      table.xmlFragment = xmlFragment;
+      return { box: node.box, items: [this.table(slide, table), ...(previews.length ? previews : [marker('embedded Word layout')])] };
+    }
+    const styles = relationshipId ? await this.styleParts.related(slide.page, part, slide.theme) : slide.styles;
+    const conversion = renderPptxOmml(root, styles), latex = pptxMathLatex(conversion);
+    this.compatibility.recordMathFragment(conversion, part, slide.page, sourceObject);
+    const text = latex ? `$${latex}$` : pptxMathFallbackText(root);
+    const reading = text.trim() ? this.text(slide, 'paragraph', text, node.box, sourceObject, 'body', { xmlFragment })
+      : marker('equation unavailable');
+    return { box: node.box, items: [reading, ...previews] };
+  }
+
+  private async embeddedDocumentBlock(slide: Slide, node: PptxShapeNode, reading: PptxEmbeddedDocumentReading, prior?: Block): Promise<Block | undefined> {
+    const { document, charts, relatedPart } = reading;
+    if (!document && !charts.length) return prior;
+    const items: PptxItem[] = [];
+    const locator = document?.sourceId ?? shapeLocator(slide, node);
+    for (const [index, chart] of charts.entries()) {
+      const chartBlock = await this.fragmentBlock(slide, node, chart.fragment, { part: `${relatedPart}!/${chart.part}`,
+        chartSheet: chart.sheet, locator: `${locator}/workbook-charts/${index + 1}` });
+      items.push(...chartBlock.items ?? []);
+    }
+    if (prior?.items?.some(item => item.label === 'picture' || item.label === 'table')) items.push(...prior.items);
+    if (document) {
+      const label = `[embedded ${document.format.toUpperCase()} document]`;
+      items.push(this.text(slide, 'object_marker', label, node.box, document.sourceId, 'body', { generated: true }));
+    }
+    return { box: node.box, items };
+  }
+
   private async frameBlock(slide: Slide, node: PptxShapeNode): Promise<Block> {
     const element = node.element, locator = shapeLocator(slide, node);
     const graphic = child(child(element, A, 'graphic'), A, 'graphicData');
+    const fragment = inlinePptxXmlFragment(graphic);
+    if (fragment) return this.fragmentBlock(slide, node, fragment, { part: slide.part });
     if (child(graphic, A, 'tbl')) {
       const source = locator + '/table';
       if (!node.gridTrusted) this.warnings.add(`TABLE_GEOMETRY_UNVERIFIED: slide ${slide.page} ${source} has no verified axis-aligned cell coordinates for positioned text association.`);
       return { box: node.box, items: [this.table(slide,
         nativeTable(element, slide.page, node.box, source, node.gridTrusted, slide.relationships, slide.slideNumber))] };
     }
-    const chart = child(graphic, C, 'chart') ?? child(graphic, CHART_EX, 'chart');
+    const chart = child(graphic, C, 'chart') ?? child(graphic, CX, 'chart');
     if (chart) {
       const reference = slide.relationships.get(qattr(chart, R, 'id') ?? '');
       const kind = reference && pptxRelationshipKind(reference);
       const relation = kind === 'chart' || kind === 'chartEx' ? reference : undefined;
-      const root = relation && await this.optionalXml(slide.page, relation, 'chart');
+      const root = relation && await this.optionalXml(slide.page, relation, 'chart', 'chartSpace', kind === 'chartEx' ? CX : C);
+      const part = this.pkg.target(relation);
+      if (root && part) await this.relatedSymbols(slide, root, part);
       if (!root && !relation) this.optionalUnavailable(slide.page, 'chart', locator);
       const title = root && compactChartTitle(root);
       const marker = this.marker(slide, node, 'chart', `[chart${title ? ': ' + title : ''}; view="image" page=${slide.page}]`);
       const table = root && chartTable(root, slide.page, node.box, locator + '/chart');
-      if (table) table.relatedPart = this.pkg.target(relation);
+      if (table) table.relatedPart = part;
       return { box: node.box, items: table ? [marker, this.table(slide, table)] : [marker] };
     }
     const diagramId = diagramRelationship(element);
     if (diagramId) {
       const reference = slide.relationships.get(diagramId);
       const relation = reference && pptxRelationshipKind(reference) === 'diagramData' ? reference : undefined;
-      const root = relation && await this.optionalXml(slide.page, relation, 'diagram data');
+      const root = relation && await this.optionalXml(slide.page, relation, 'diagram data', 'dataModel', DGM);
+      const part = this.pkg.target(relation);
+      if (root && part) await this.relatedSymbols(slide, root, part);
       if (!root && !relation) this.optionalUnavailable(slide.page, 'diagram data', locator);
       const outline = root && diagramOutline(root);
       if (outline?.truncated) this.warnings.add(`PPTX_DIAGRAM_LIMIT: slide ${slide.page} ${locator} exceeds the SmartArt reading budget.`);
       const items: PptxItem[] = [this.marker(slide, node, 'diagram',
         `[diagram${outline?.points.length ? ': text only' : ''}; view="image" page=${slide.page}]`)];
-      const source = this.pkg.target(relation) ?? locator + '/diagram';
+      const source = part ?? locator + '/diagram';
       for (const point of outline?.points ?? []) items.push(this.text(slide, 'list_item', point.text, node.box,
         `${source}#point-${point.ordinal}`, 'body', { marker: '-', depth: point.depth }));
       return { box: node.box, items };
@@ -247,7 +296,12 @@ export class PptxSlideReader {
     const blocks: Block[] = [];
     for (const node of nodes) {
       let block: Block | undefined;
-      if (node.isGroup) {
+      const math = this.compatibility.mathObject(node.element);
+      if (math) {
+        const formula = this.text(slide, 'paragraph', '$' + math.text + '$', node.box, math.sourceId);
+        const preview = isXml(node.element, P, 'pic') ? this.pictureBlock(slide, node).items ?? [] : [];
+        block = { box: node.box, items: [formula, ...preview] };
+      } else if (node.isGroup) {
         const grid = node.gridTrusted && detectShapeGrid(node, slide.slideNumber);
         if (grid) block = this.gridBlock(slide, node, grid);
         else {
@@ -257,8 +311,12 @@ export class PptxSlideReader {
       } else if (isXml(node.element, P, 'graphicFrame')) block = await this.frameBlock(slide, node);
       else if (isXml(node.element, P, 'pic')) block = this.pictureBlock(slide, node);
       else block = this.textBlock(slide, node);
+      const binding = this.compatibility.embeddedObject(node.element);
+      const embedded = binding && await this.embeddedDocuments.read(binding, slide.relationships, slide.page,
+        shapeLocator(slide, node), this.warnings);
       const relationship = slide.embeddedWords.get(node.element);
-      if (relationship) {
+      const document = embedded?.document;
+      if (relationship && !embedded?.fragment && (!document || document.format === 'docx' && !document.wrapper)) {
         const table = await this.embeddedWords.table(relationship, slide.relationships.get(relationship), slide.page,
           node.box, shapeLocator(slide, node), this.warnings);
         if (table) {
@@ -266,6 +324,19 @@ export class PptxSlideReader {
             `[embedded Word layout; view="image" page=${slide.page}]`);
           block = { box: node.box, items: [this.table(slide, table), preview] };
         }
+      }
+      if (embedded?.charts && (document || embedded.charts.length)) {
+        block = await this.embeddedDocumentBlock(slide, node, embedded, block);
+      } else if (embedded?.fragment && binding) {
+        block = await this.fragmentBlock(slide, node, embedded.fragment, {
+          part: embedded.relatedPart, relationshipId: binding.relationshipId,
+        }, block);
+      } else if (binding && (embedded?.unsupportedChart || /^Excel\.Chart(?:\.\d+)?$/i.test(binding.program))) {
+        const preview = block?.items?.filter(item => item.label === 'picture') ?? [];
+        const marker = this.text(slide, 'object_marker', `[embedded Excel chart; view="image" page=${slide.page}]`,
+          node.box, binding.sourceId, 'body', { generated: true });
+        this.optionalUnavailable(slide.page, 'embedded Excel chart data', embedded?.relatedPart ?? shapeLocator(slide, node));
+        block = { box: node.box, items: [marker, ...preview] };
       }
       if (block) blocks.push(block);
     }
@@ -279,7 +350,8 @@ export class PptxSlideReader {
     const part = this.pkg.target(relation);
     if (!root || !part) return;
     const relationships = await this.pkg.relations(part);
-    await this.compatibility.normalize(root, part, slide.page, id => this.pictures.available(id, relationships));
+    const styles = await this.styleParts.notes(slide.page, part, relationships);
+    await this.compatibility.normalize(root, part, slide.page, id => this.pictures.available(id, relationships), undefined, styles);
     const body = children(shapeTreeElement(root), P, 'sp')
       .find(shape => placeholderType(placeholderOf(shape)) === 'body');
     const text = children(child(body, P, 'txBody'), A, 'p').map(paragraph => paragraphText(paragraph, '\n', slide.slideNumber)).join('\n');
@@ -308,6 +380,7 @@ export class PptxSlideReader {
       const root = await this.optionalXml(slide.page, relation, 'comments');
       const part = this.pkg.target(relation);
       if (!root || !part) continue;
+      projectSymbols(root, part, this.compatibility.audit, slide.page);
       let number = 0;
       for (const comment of descendants(root)) {
         if (!OPTIONAL_COMMENT_NAMES.has(comment.local)) continue;
@@ -324,23 +397,104 @@ export class PptxSlideReader {
     }
   }
 
-  async read(page: number, part: string): Promise<{ page: PptxPage; structure: PptxStructure; items: PptxItem[] }> {
+  private async originalOleBlocks(slide: Slide, root: XmlNode, shapes: readonly PptxShapeNode[], original: OriginalPptSlide,
+    pairing: ReturnType<typeof matchOriginalPptSlide>): Promise<Block[]> {
+    const blocks: Block[] = [];
+    for (const { placement, bounds, target, issue } of positionOriginalPptOle(shapes, original.ole ?? [])) {
+      this.pkg.check();
+      const source = originalPptOleEvidence(placement);
+      const targetLocator = target && shapeLocator(slide, target);
+      const audit: Record<string, unknown> = { source, ...(pairing && { pairing }), ...(targetLocator && { normalizedShape: targetLocator }) };
+      this.originalOleAudit.push(audit);
+      if (!pairing || !bounds || issue || !placement.data) {
+        audit.resolution = issue ?? placement.issue ?? 'slide-correspondence-unverified';
+        continue;
+      }
+      if (!target && shapes.some(shape => shape.box && similarPptxObjectBounds(bounds, shape.box) &&
+        (isXml(shape.element, P, 'pic') || standalonePptxEquation(shape) || this.compatibility.mathObject(shape.element)
+          || this.compatibility.embeddedObject(shape.element)))) {
+        audit.resolution = 'normalized-position-unverified';
+        continue;
+      }
+      const { data, program, sourceId } = placement;
+      const relationshipId = `exOleObj:${placement.id}:${placement.persistId}`;
+      const node: PptxShapeNode = target ?? { element: root, shapeId: placement.shapeId, box: bounds, gridTrusted: true,
+        isGroup: false, children: [] };
+      const normalizedOle = target && this.compatibility.mathObject(target.element);
+      const normalized = normalizedOle ? { text: normalizedOle.text, empty: false, run: undefined } : target && standalonePptxEquation(target);
+      const normalizedObject = target && this.compatibility.embeddedObject(target.element);
+      const normalizedEquation = normalizedObject && normalizedObject.equation && !normalizedObject.formulaFragment;
+      const occupied = target && !isXml(target.element, P, 'pic') && !normalized && !normalizedEquation;
+      const math = await this.embeddedMath.readPayload({ data, program, relatedPart: 'PowerPoint Document', evidence: { sourceId } });
+      if (math?.equation) {
+        const { text, verifiedEquation } = originalPptOleMathText(math);
+        audit.math = { status: math.status, ...math.evidence };
+        if (normalized) audit.normalizedText = normalized.text;
+        if (text) audit.sourceText = text;
+        if (text && normalized?.text === text) {
+          audit.resolution = 'agreed';
+        } else if (text && (normalized ? normalized.empty || verifiedEquation : !occupied)) {
+          audit.resolution = target ? 'recovered-at-normalized-shape' : 'recovered-at-source-position';
+          if (target) this.compatibility.originalEquation(target.element, sourceId, text, normalized?.run);
+          else blocks.push({ box: bounds, items: [this.text(slide, 'paragraph', `$${text}$`, bounds, sourceId)] });
+        } else if (math.formulaFragment && (!normalized || normalized.empty) && !occupied) {
+          const { fragment, relatedPart } = math.formulaFragment;
+          audit.resolution = 'recovered-source-fragment';
+          blocks.push(await this.fragmentBlock(slide, node, fragment, { part: relatedPart, relationshipId }));
+        } else {
+          audit.resolution = normalized ? 'retained-normalized-equation' : 'source-equation-unavailable';
+        }
+        if (math.status === 'partial') this.warnings.add(`MATH_OBJECT_PARTIAL: slide ${slide.page} ${sourceId} has unresolved original equation evidence.`);
+        continue;
+      }
+      if (target && (occupied || normalizedObject || normalized)) {
+        audit.resolution = 'retained-normalized-object';
+        continue;
+      }
+      const part = `PowerPoint Document#storage-${placement.storage?.offset ?? placement.persistId}`;
+      const embedded = await this.embeddedDocuments.readOriginal({ data, program, sourceId, relationshipId, relatedPart: part },
+        slide.page, sourceId, this.warnings);
+      if (embedded?.charts && (embedded.document || embedded.charts.length)) {
+        audit.resolution = embedded.document ? 'recovered-source-document' : 'recovered-source-charts';
+        const block = await this.embeddedDocumentBlock(slide, node, embedded);
+        if (block) blocks.push(block);
+      } else if (embedded?.fragment) {
+        audit.resolution = 'recovered-source-fragment';
+        blocks.push(await this.fragmentBlock(slide, node, embedded.fragment, { part: embedded.relatedPart, relationshipId }));
+      } else if (embedded?.unsupportedChart) {
+        audit.resolution = 'recovered-source-chart-marker';
+        const marker = this.text(slide, 'object_marker', `[embedded chart; view="image" page=${slide.page}]`, bounds,
+          sourceId, 'body', { generated: true });
+        blocks.push({ box: bounds, items: [marker] });
+      } else audit.resolution = 'source-object-uninterpreted';
+    }
+    return blocks;
+  }
+
+  async read(page: number, part: string, original?: OriginalPptSlide):
+    Promise<{ page: PptxPage; structure: PptxStructure; items: PptxItem[] }> {
     const root = await this.pkg.xml(part, 'sld');
     const hidden = hiddenSlide(root.ns, root.local, get(root, 'show'));
     const relationships = await this.pkg.relations(part);
-    const embeddedWords = await this.compatibility.normalize(root, part, page, id => this.pictures.available(id, relationships));
-    const layoutRelation = firstRelationship(relationships, 'slideLayout');
-    const layout = layoutRelation && await this.sharedXml(page, layoutRelation, 'sldLayout');
-    const master = layout?.master && await this.sharedXml(page, layout.master, 'sldMaster');
-    const styles = new ListStyles(root, layout?.root, master?.root, this.pkg.target(layoutRelation));
+    const { styles, theme, layout, master } = await this.styleParts.slide(page, part, relationships);
+    let originalPairing: ReturnType<typeof matchOriginalPptSlide>;
+    const embeddedWords = await this.compatibility.normalize(root, part, page, id => this.pictures.available(id, relationships),
+      binding => this.embeddedMath.read(binding, relationships), styles, original && (selected => {
+        if (original.ole?.length) originalPairing = matchOriginalPptSlide(selected, original.slide);
+        return matchOriginalPptText(selected, original.slide, original.fonts);
+      }));
     const record: PptxPage = { page_no: page, ...(this.pkg.directory.size && { size: this.pkg.directory.size }),
       sourcePart: part, sourceSlide: page, ...(hidden && { hidden }) };
     const structure: PptxStructure = { schema: 'presentation-structure-v1', pages: { [page]: record }, texts: [], tables: [], pictures: [] };
     const slide: Slide = { page, slideNumber: page + this.pkg.directory.firstSlideNumber - 1,
-      part, relationships, embeddedWords, styles, furniture: [], structure };
+      part, relationships, embeddedWords, styles, theme, furniture: [], structure };
     const tree = shapeTreeElement(root);
     const items: PptxItem[] = [];
-    if (tree) appendOrdered(await this.blocks(slide, shapeTree(tree, [layout?.root, master?.root])), items, true);
+    if (tree) {
+      const shapes = shapeTree(tree, [layout?.root, master?.root]);
+      const recovered = original?.ole?.length ? await this.originalOleBlocks(slide, root, shapes, original, originalPairing) : [];
+      appendOrdered([...(await this.blocks(slide, shapes)), ...recovered], items, true);
+    }
     const notes = await this.notes(slide);
     if (notes) items.push(notes);
     await this.comments(slide, items);

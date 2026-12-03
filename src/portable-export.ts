@@ -58,8 +58,10 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
   if (args.resourceUri && (args.pages !== undefined || args.selection?.sheet || args.selection?.range)) fail('INVALID_ARGUMENT', 'A resource URI already selects its content.');
   if (args.include_assets !== undefined && !['text', 'markdown', 'html', 'json'].includes(format)) fail('INVALID_ARGUMENT', 'include_assets applies only to text, markdown, html and json.');
   if (args.pages !== undefined && args.selection?.sheet) fail('INVALID_ARGUMENT', 'pages and sheet/range are mutually exclusive.');
+  const authorizedSource = args.source;
   const bound = await owner.bind({ ...args, intent: format === 'png' ? 'image' : 'text' });
   args = bound.args;
+  const imageArgs = bound.state.source.embedding ? { ...args, source: authorizedSource } : args;
   if (isEbook(args.format) && (args.pages !== undefined || format === 'png' && !args.resourceUri)) fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks have no fixed physical page numbers. Export without pages, or export an embedded image URI as PNG.');
   if (args.pages !== undefined && format !== 'png' && args.format !== 'pdf' && !isPresentation(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no physical page text mapping; use PNG print pages or structural selection.');
   const delimited = format === 'csv' || format === 'tsv';
@@ -83,17 +85,17 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
   let assets: BundleCoverage['assets'] = 'not-applicable';
   if (format === 'png') {
     if (args.resourceUri || args.selection?.range) {
-      const result = await owner.render(args);
+      const result = await owner.render(imageArgs);
       alerts.push(...(result.alerts ?? []));
       addFile({ name: 'image.png', data: result.image, width: result.width, height: result.height });
     } else {
       if (args.pages === undefined) fail('PAGE_REQUIRED', 'PNG document export requires an explicit pages selection.');
       const selected = args.pages === 'all' ? null : parsePages(args.pages, owner.config.maxDocumentPages);
-      const first = await owner.render({ ...args, page: selected?.[0] ?? 1 });
+      const first = await owner.render({ ...imageArgs, page: selected?.[0] ?? 1 });
       const pages = selected ?? allImagePages(first.pageCount, owner.config.maxDocumentPages);
       if (pages.some(page => page > (first.pageCount ?? 0))) fail('PAGE_OUT_OF_RANGE', 'The export selects an unavailable page.');
       for (const page of pages) {
-        const result = page === first.page ? first : await owner.render({ ...args, page });
+        const result = page === first.page ? first : await owner.render({ ...imageArgs, page });
         alerts.push(...(result.alerts ?? []));
         addFile({ name: `page-${String(page).padStart(4, '0')}.png`, data: result.image, page, width: result.width, height: result.height });
       }
@@ -143,7 +145,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
         const embedded = await slideExportImage(owner, state, reference.uri, slideImages, args.signal);
         if (embedded) return embedded;
       }
-      return owner.render({ ...args, imageOutput: 'attachment', resourceUri: reference.uri ?? undefined, selection: undefined });
+      return owner.render({ ...imageArgs, imageOutput: 'attachment', resourceUri: reference.uri ?? undefined, selection: undefined });
     };
     if (delimited) {
       const raw = resource.raw;

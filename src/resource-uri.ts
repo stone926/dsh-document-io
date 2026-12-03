@@ -63,6 +63,7 @@ export const RESOURCE_ROUTES: readonly RegExp[] = [
   /^slides\/[1-9]\d*\/figures\/[1-9]\d*\/(document-meta\.json|image\.(jpg|gif|webp))$/,
   /^slides\/[1-9]\d*\/(reading|notes|diagnostics)\.txt$/,
   /^slides\/[1-9]\d*\/(data|source-map|compatibility-audit)\.json$/,
+  /^(?:slides\/[1-9]\d*\/)?embedded-documents\/(?:index\.txt|data\.json)$/,
   routePattern(SHEET),
   routePattern(String.raw`${IMAGE_OWNER}\/(?:renders\/${INDEX}\/)?image\.png`),
   /^pages\/[1-9]\d*\/(source-map|data|diagnostics|page-index|manifest)\.json$/,

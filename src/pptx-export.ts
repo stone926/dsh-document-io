@@ -1,5 +1,6 @@
 import { addressedDigest, addressedName } from './addressed-files.js';
 import type { DocumentResources } from './document-resources.js';
+import { prepareEmbeddedOfficeReferences } from './embedded-office-resources.js';
 import { aborted } from './errors.js';
 import { parsePages } from './export-options.js';
 import { imageExtension } from './image-delivery.js';
@@ -10,7 +11,7 @@ import { asText, fail } from './resource-projection-utils.js';
 import { projectReading } from './resource-projection.js';
 import type { BoundResource, ExtractedStructure, ResourceState, TextResource } from './resource-types.js';
 
-type PresentationResources = Pick<DocumentResources, 'config' | 'ensureSlide' | 'ensureUnit' | 'registry' | 'service'>;
+type PresentationResources = Pick<DocumentResources, 'bind' | 'config' | 'ensureSlide' | 'ensureUnit' | 'registry' | 'service'>;
 
 interface SlideExport {
   state: ResourceState;
@@ -65,7 +66,8 @@ export async function prepareSlideExport(owner: PresentationResources, bound: Bo
     picture.artifact = name;
     picture.imageHash = addressedDigest(name);
   }
-  const projection = projectReading(owner, bound.state, parsed, pictures);
+  const embedded = await prepareEmbeddedOfficeReferences(owner, bound, parsed, args.signal);
+  const projection = projectReading(owner, bound.state, parsed, pictures, '', undefined, embedded);
   const state = { ...bound.state, resources: Object.fromEntries(projection.resources) };
   return { state, pages, images, resource: selectedView(projection.view,
     needsRecords ? records(projection.view, pages, projection.slideObjects) : undefined) };

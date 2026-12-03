@@ -1,10 +1,13 @@
 import { tableCell, tableRecord } from './pptx-tables.js';
+import { paragraphText } from './pptx-text.js';
 import type { PptxBox, PptxTable, PptxTableCell } from './pptx-types.js';
-import { A, C, child, children, descendants, get, isNamespace, xmlInteger } from './pptx-xml.js';
+import { A, C, CX, child, children, get, isNamespace, xmlInteger } from './pptx-xml.js';
 import type { XmlNode } from './word-xml.js';
 
 const MAX_CHART_CELLS = 20_000;
 const POINT_CHARTS = new Set(['scatterChart', 'bubbleChart']);
+const SERIES_CHARTS = new Set(['areaChart', 'area3DChart', 'barChart', 'bar3DChart', 'doughnutChart', 'lineChart', 'line3DChart',
+  'ofPieChart', 'pieChart', 'pie3DChart', 'radarChart', 'stockChart', 'surfaceChart', 'surface3DChart', ...POINT_CHARTS]);
 
 interface Points { count: number; values: Map<number, string> }
 interface Series { node: XmlNode; axis?: string }
@@ -97,20 +100,20 @@ function chartColumns(series: Series[]): Column[] | undefined {
 }
 
 export function chartTitle(root: XmlNode): string {
-  const title = child(child(root, C, 'chart'), C, 'title'), tx = child(title, C, 'tx');
-  const rich = child(tx, C, 'rich');
+  const ns = root.ns === CX ? CX : C;
+  const title = child(child(root, ns, 'chart'), ns, 'title'), tx = child(title, ns, 'tx');
+  const rich = child(tx, ns, 'rich');
   if (rich) {
-    return children(rich, A, 'p').map(paragraph => Array.from(descendants(paragraph, A, 't'), node => node.text).join(''))
-      .join(' ').trim();
+    return children(rich, A, 'p').map(paragraph => paragraphText(paragraph)).join(' ').trim();
   }
-  return cachedPoints(tx)?.values.get(0)?.trim() ?? '';
+  return (ns === CX ? child(child(tx, CX, 'txData'), CX, 'v')?.text : cachedPoints(tx)?.values.get(0))?.trim() ?? '';
 }
 
 export function chartTable(root: XmlNode, page: number, box: PptxBox | null, sourceObject: string): PptxTable | undefined {
   const plot = child(child(root, C, 'chart'), C, 'plotArea');
   const series: Series[] = [];
   for (const chart of plot?.children ?? []) {
-    if (!isNamespace(chart.ns, C)) continue;
+    if (!isNamespace(chart.ns, C) || !SERIES_CHARTS.has(chart.local)) continue;
     for (const node of children(chart, C, 'ser')) {
       if (series.length >= MAX_CHART_CELLS) return;
       series.push({ node, axis: POINT_CHARTS.has(chart.local) ? chart.local : undefined });

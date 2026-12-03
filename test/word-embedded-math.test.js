@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { parseAxmathContents } from '../dist/word-axmath.js';
 import { readEmbeddedObject } from '../dist/word-embedded-object.js';
 import { parseMtef } from '../dist/word-mtef.js';
-import { compoundFile, END, rootWith } from './cfb-fixture.js';
+import { axChar, axmath, embeddedStream, mathTypeOle } from './embedded-equation-fixture.js';
 import { build, issueCodes, objectsOf, R } from './word-docx-fixture.js';
 
 const digest = data => createHash('sha256').update(data).digest('hex');
@@ -17,46 +17,6 @@ const v5Line = (...parts) => packet(bytes(1, 0), ...parts, bytes(0));
 const v3Char = char => bytes(2, 131, char.charCodeAt(0), 0);
 const v3Line = (...parts) => packet(bytes(1), ...parts, bytes(0));
 const v5Fraction = v5(v5Line(packet(bytes(3, 0, 11, 0, 0), v5Line(v5Char('x')), v5Line(v5Char('2')), bytes(0))));
-
-function boxedString(text) {
-  const spelling = Buffer.from(text, 'utf16le'), units = spelling.length / 2;
-  if (units < 255) return packet(bytes(0xff, 0xfe, 0xff, units), spelling);
-  const count = Buffer.alloc(2);
-  count.writeUInt16LE(units);
-  return packet(bytes(0xff, 0xfe, 0xff, 0xff), count, spelling);
-}
-
-function axmath(body = Buffer.alloc(0), font = 'Times New Roman') {
-  const dimensions = Buffer.alloc(8);
-  dimensions.writeFloatLE(40); dimensions.writeFloatLE(20, 4);
-  return packet(boxedString(font), boxedString('公式字体'), Buffer.alloc(392), bytes(1), Buffer.alloc(22), body, bytes(0, 0), dimensions);
-}
-
-function axChar(char) {
-  const node = Buffer.alloc(20);
-  node[0] = 1;
-  node.writeUInt32LE(2, 1);
-  node.writeUInt16LE(char.charCodeAt(0), 6);
-  return node;
-}
-
-function embeddedStream(name, data) {
-  assert.ok(data.length >= 4096);
-  const entries = rootWith({ name, start: 2, streamSize: data.length });
-  entries[0].start = END;
-  const sectors = Math.ceil(data.length / 512);
-  const shell = compoundFile(entries, { change(buffer, { table }) {
-    for (let index = 0; index < sectors; index++) buffer.writeUInt32LE(index + 1 === sectors ? END : 3 + index, table + (2 + index) * 4);
-  } });
-  return packet(shell, data, Buffer.alloc(sectors * 512 - data.length));
-}
-
-function mathTypeOle(data) {
-  const stream = Buffer.alloc(4096);
-  stream.writeUInt16LE(28); stream.writeUInt32LE(0x20000, 2); stream.writeUInt16LE(0xc1, 6); stream.writeUInt32LE(data.length, 8);
-  data.copy(stream, 28);
-  return embeddedStream('Equation Native', stream);
-}
 
 test('native MTEF decodes v3 template slots and preserves v5 future-record evidence', () => {
   const fraction = parseMtef(packet(bytes(3, 1, 1, 3, 0), v3Line(packet(bytes(3, 14, 0, 0), v3Line(v3Char('p')), v3Line(v3Char('q')), bytes(0))), bytes(0)));
@@ -96,6 +56,25 @@ test('MTEF retains repeated one-point gaps that separate material inside a pile'
     { start: starts[1], end: starts[1] + second.length, widthBp: 3, basis: 'MTCode EF08' },
   ]);
   assert.deepEqual(result.diagnostics, []);
+});
+
+test('MTEF v3 translates EB02 small spaces only for unflagged typeface 24 records', () => {
+  const smallSpace = bytes(2, 152, 2, 235);
+  const legacy = (...parts) => packet(bytes(3, 1, 1, 3, 10), v3Line(v3Char('x'), ...parts, v3Char(';')), bytes(0));
+  const source = legacy(smallSpace, smallSpace);
+  const result = parseMtef(source);
+  const start = source.indexOf(smallSpace);
+  assert.equal(result.text, 'x\\,\\,;');
+  assert.equal(result.sourceCoverage, 'accounted');
+  assert.deepEqual(result.diagnostics, []);
+  assert.deepEqual(result.provenance.readability.sourceSpacing, [
+    { start, end: start + 4, typeface: 24, basis: 'MTEF v3 EB02' },
+    { start: start + 4, end: start + 8, typeface: 24, basis: 'MTEF v3 EB02' },
+  ]);
+  for (const unrelated of [legacy(bytes(2, 134, 2, 235)), legacy(bytes(0x12, 152, 2, 235)),
+    v5(v5Line(v5Char('x'), bytes(2, 0, 152, 2, 235), v5Char(';')))]) {
+    assert.equal(parseMtef(unrelated).sourceCoverage, 'partial');
+  }
 });
 
 test('MTEF keeps edge spacing and gaps before attached scripts out of the reading', () => {

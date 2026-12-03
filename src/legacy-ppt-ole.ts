@@ -1,0 +1,208 @@
+import { inflateSync } from 'node:zlib';
+import { hasCfbSignature, type CfbStream } from './cfb-file.js';
+import { fixedPptAtom, pptDrawingShapes, pptSingletonRecord, pptSlideDrawing, pptSmallShapeAnchor, pptSourceRange } from './legacy-ppt-text.js';
+import type { PptBounds, PptSourceByteRange } from './legacy-ppt-text.js';
+import type { PptChildren, PptLiveSlideReader, PptPersistLookup, PptRecord, PptRecordRange, SlideIdentity } from './legacy-ppt.js';
+
+const OBJECT_LIMIT = 512;
+const OBJECT_TABLE_LIMIT = 4096;
+const OBJECT_BYTES = 8 * 1024 ** 2;
+const TOTAL_BYTES = 32 * 1024 ** 2;
+const RT_EX_OBJECT_LIST = 0x0409;
+const RT_EX_OBJECT_REF = 0x0bc1;
+const RT_EX_OLE_OBJECT = 0x0fc3;
+const RT_EX_OLE_EMBED = 0x0fcc;
+const RT_EX_OLE_STORAGE = 0x1011;
+const RT_CSTRING = 0x0fba;
+const ART_SHAPE_PROPERTIES = 0xf00a;
+const ART_CLIENT_DATA = 0xf011;
+const UTF16 = new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true });
+
+interface ObjectRecord {
+  id: number;
+  persistId: number;
+  program: string;
+  subtype: number;
+  record: PptSourceByteRange;
+}
+
+export interface OriginalPptOlePlacement extends ObjectRecord {
+  sourceId: string;
+  slide: SlideIdentity;
+  shapeId: number;
+  shapeRecord: PptSourceByteRange;
+  reference: PptSourceByteRange;
+  bounds?: PptBounds;
+  anchor?: PptSourceByteRange;
+  storage?: PptSourceByteRange;
+  data?: Buffer;
+  issue?: string;
+}
+
+interface ObjectBinding {
+  shape: PptRecord;
+  shapeId: number;
+  flags: number;
+  ref: PptRecord;
+  record: ObjectRecord | null;
+}
+
+export class PptOleEvidenceReader implements PptLiveSlideReader {
+  readonly placements: OriginalPptOlePlacement[] = [];
+  readonly issues = new Set<string>();
+  private readonly objects = new Map<number, ObjectRecord | null>();
+  private readonly selected?: ReadonlySet<number>;
+  private used = 0;
+  private persist?: PptPersistLookup;
+
+  constructor(private readonly stream: CfbStream, private readonly maxBytes: number, pages?: readonly number[]) {
+    if (pages !== undefined) this.selected = new Set(pages);
+  }
+
+  document(document: PptRecord, children: PptChildren, persisted: PptPersistLookup): void {
+    this.persist = persisted;
+    const list = pptSingletonRecord(children(document), RT_EX_OBJECT_LIST);
+    if (list === undefined) return;
+    if (!list || list.flags !== 0xf) {
+      this.issues.add('invalid-external-object-list');
+      return;
+    }
+    let count = 0;
+    for (const object of children(list)) {
+      if (object.kind !== RT_EX_OLE_EMBED) continue;
+      if (++count > OBJECT_TABLE_LIMIT) {
+        this.objects.clear();
+        this.issues.add('external-object-list-budget');
+        return;
+      }
+      const atom = object.flags === 0xf ? pptSingletonRecord(children(object), RT_EX_OLE_OBJECT) : null;
+      if (!atom || atom.flags !== 1 || !fixedPptAtom(atom, 24, 1)) {
+        this.issues.add('invalid-external-ole-object');
+        continue;
+      }
+      const data = this.stream.read(atom.body, 24);
+      if (data.readUInt32LE(4) !== 0) continue;
+      const id = data.readUInt32LE(8), persistId = data.readUInt32LE(16);
+      if (!id || !persistId) continue;
+      if (this.objects.has(id)) {
+        this.issues.add('ambiguous-ole-object-id');
+        this.objects.set(id, null);
+      } else {
+        this.objects.set(id, { id, persistId, program: this.program(object, children), subtype: data.readUInt32LE(12),
+          record: pptSourceRange(atom) });
+      }
+    }
+  }
+
+  private program(object: PptRecord, children: PptChildren): string {
+    let program: PptRecord | undefined;
+    for (const atom of children(object)) {
+      if (atom.kind !== RT_CSTRING || atom.flags !== 0x20) continue;
+      if (program || atom.end - atom.body > 256 || (atom.end - atom.body) % 2) return '';
+      program = atom;
+    }
+    if (!program) return '';
+    try {
+      const name = UTF16.decode(this.stream.read(program.body, program.end - program.body)).replace(/\u0000+$/u, '');
+      return /^[\w.]+$/u.test(name) ? name : '';
+    } catch { return ''; }
+  }
+
+  private storage(placement: OriginalPptOlePlacement): void {
+    const atom = this.persist?.(placement.persistId);
+    if (!atom || atom.kind !== RT_EX_OLE_STORAGE || atom.flags !== 0 && atom.flags !== 0x10) {
+      placement.issue = 'ole-storage-unavailable';
+      return;
+    }
+    placement.storage = pptSourceRange(atom);
+    const compressed = atom.flags === 0x10;
+    const packedBytes = atom.end - atom.body;
+    if (packedBytes < (compressed ? 5 : 8) || packedBytes > OBJECT_BYTES) {
+      placement.issue = 'ole-storage-byte-budget';
+      return;
+    }
+    const size = compressed ? this.stream.read(atom.body, 4).readUInt32LE() : packedBytes;
+    const outputLimit = Math.min(TOTAL_BYTES, this.maxBytes);
+    if (size < 8 || size > OBJECT_BYTES || Math.max(packedBytes, size) > outputLimit - this.used) {
+      placement.issue = 'ole-storage-byte-budget';
+      return;
+    }
+    this.used += Math.max(packedBytes, size);
+    try {
+      let data: Buffer;
+      if (compressed) {
+        const input = this.stream.read(atom.body + 4, packedBytes - 4);
+        const inflated = inflateSync(input, { maxOutputLength: size, info: true }) as unknown as {
+          buffer: Buffer; engine: { bytesWritten: number };
+        };
+        if (inflated.engine.bytesWritten !== input.length) {
+          placement.issue = 'invalid-ole-storage';
+          return;
+        }
+        data = inflated.buffer;
+      } else data = this.stream.read(atom.body, packedBytes);
+      if (data.length !== size || !hasCfbSignature(data)) {
+        placement.issue = 'invalid-ole-storage';
+        return;
+      }
+      placement.data = data;
+    } catch (error) {
+      if (!(error instanceof Error) || !/^Z_|^ERR_BUFFER_TOO_LARGE$/u.test(String((error as NodeJS.ErrnoException).code))) throw error;
+      placement.issue = 'invalid-ole-storage';
+    }
+  }
+
+  private binding(shape: PptRecord, children: PptChildren, seen: Set<number>, duplicates: Set<number>): ObjectBinding | undefined {
+    const fsp = pptSingletonRecord(children(shape), ART_SHAPE_PROPERTIES);
+    if (!fsp || !fixedPptAtom(fsp, 8, 2)) return;
+    const prop = this.stream.read(fsp.body, 8);
+    const shapeId = prop.readUInt32LE(0), flags = prop.readUInt32LE(4);
+    if (!shapeId || flags & 8) return;
+    if (seen.has(shapeId)) duplicates.add(shapeId);
+    seen.add(shapeId);
+    if (!(flags & 0x10)) return;
+    const client = pptSingletonRecord(children(shape), ART_CLIENT_DATA);
+    const ref = client?.flags === 0xf ? pptSingletonRecord(children(client), RT_EX_OBJECT_REF) : undefined;
+    if (!ref || ref.flags || !fixedPptAtom(ref, 4)) {
+      this.issues.add('invalid-ole-shape-reference');
+      return;
+    }
+    const record = this.objects.get(this.stream.read(ref.body, 4).readUInt32LE());
+    if (record) return { shape, shapeId, flags, ref, record };
+  }
+
+  slide(identity: SlideIdentity, slide: PptRecord, _outline: PptRecordRange, children: PptChildren): void {
+    if (!this.objects.size || this.selected && !this.selected.has(identity.order)) return;
+    if (this.placements.length >= OBJECT_LIMIT) {
+      this.issues.add('ole-placement-budget');
+      return;
+    }
+    const drawing = pptSlideDrawing(slide, children);
+    if (!drawing) return;
+    const seen = new Set<number>(), duplicates = new Set<number>(), byObject = new Map<number, ObjectBinding | null>();
+    for (const shape of pptDrawingShapes(drawing, children, () => this.issues.add('ole-drawing-depth-budget'))) {
+      const binding = this.binding(shape, children, seen, duplicates);
+      if (!binding?.record) continue;
+      const { id } = binding.record;
+      if (byObject.has(id)) this.issues.add('ambiguous-ole-shape-reference');
+      if (byObject.size < OBJECT_LIMIT || byObject.has(id)) byObject.set(id, byObject.has(id) ? null : binding);
+      else this.issues.add('ole-placement-budget');
+    }
+    for (const binding of byObject.values()) {
+      if (!binding?.record || duplicates.has(binding.shapeId)) continue;
+      if (this.placements.length >= OBJECT_LIMIT) {
+        this.issues.add('ole-placement-budget');
+        break;
+      }
+      const { shape, shapeId, flags, ref, record } = binding;
+      const anchor = pptSmallShapeAnchor(this.stream, shape, children, flags);
+      const placement: OriginalPptOlePlacement = {
+        ...record, slide: identity, shapeId, shapeRecord: pptSourceRange(shape), reference: pptSourceRange(ref),
+        sourceId: `PowerPoint Document#slide-${identity.slideId}/shape-${shapeId}/object-${record.id}`,
+        ...(anchor && { bounds: anchor.bounds, anchor: anchor.record }),
+      };
+      this.storage(placement);
+      this.placements.push(placement);
+    }
+  }
+}

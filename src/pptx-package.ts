@@ -1,9 +1,9 @@
 import { open } from 'node:fs/promises';
 import { DocumentError } from './errors.js';
-import { P, isNamespace, xmlInteger } from './pptx-xml.js';
+import { P, isNamespace, isXml, xmlInteger } from './pptx-xml.js';
 import type { DocumentConfig } from './service-types.js';
 import { readXml, XmlBudget } from './word-xml.js';
-import type { XmlNode } from './word-xml.js';
+import type { XmlNode, XmlVisitor } from './word-xml.js';
 import { WorkbookBudget } from './xlsx-budget.js';
 import { identifyOfficePackage, readOfficeXml, readRelationships, relationshipId, relationshipKind } from './xlsx-opc.js';
 import type { XlsxRelationship } from './xlsx-opc.js';
@@ -91,7 +91,7 @@ export function pptxRelationshipKind(relation: XlsxRelationship): string | undef
 }
 
 export class PptxPackage {
-  private constructor(readonly archive: XlsxZip, readonly directory: SlideDirectory, private readonly budget: WorkbookBudget,
+  private constructor(readonly archive: XlsxZip, readonly directory: SlideDirectory, private readonly main: string, private readonly budget: WorkbookBudget,
     private readonly signal?: AbortSignal) {}
 
   static async open(source: string, config: DocumentConfig, signal?: AbortSignal): Promise<PptxPackage> {
@@ -110,7 +110,7 @@ export class PptxPackage {
     }
     const directory = await readSlideDirectory(archive, pkg.part, budget, config.maxDocumentPages, signal);
     if (!directory.slides.length) throw slideMappingUnavailable();
-    return new PptxPackage(archive, directory, budget, signal);
+    return new PptxPackage(archive, directory, pkg.part, budget, signal);
   }
 
   check(): void { this.budget.check(); }
@@ -122,21 +122,36 @@ export class PptxPackage {
     return this.archive.physicalName(relation.part);
   }
 
-  async xml(part: string, rootName?: string): Promise<XmlNode> {
+  private async visitXml(part: string, visitor: XmlVisitor): Promise<void> {
     const budget = new XmlBudget(pptxFailures, this.budget.remaining('xmlNodes'), this.budget.maxDepth, this.budget.maxTextChars);
-    let root: XmlNode | undefined;
     try {
-      await readXml(this.archive.read(part, this.budget.remaining('xmlBytes')), budget, {
-        open(node) {
-          if (!rootName || !node.parent && node.local === rootName && isNamespace(node.ns, P)) return 'keep';
-          return pptxFailures.corrupt('A presentation part has an invalid root element.');
-        },
-        element(node) { root = node; },
-      }, count => {
+      await readXml(this.archive.read(part, this.budget.remaining('xmlBytes')), budget, visitor, count => {
         this.check();
         this.budget.add('xmlBytes', count);
       });
     } finally { this.budget.add('xmlNodes', Math.min(budget.nodes, budget.maxNodes)); }
+  }
+
+  async xml(part: string, rootName?: string, rootNamespace = P): Promise<XmlNode> {
+    let root: XmlNode | undefined;
+    await this.visitXml(part, {
+      open(node) {
+        if (!rootName || !node.parent && isXml(node, rootNamespace, rootName)) return 'keep';
+        return pptxFailures.corrupt('A presentation part has an invalid root element.');
+      },
+      element(node) { root = node; },
+    });
     return root ?? pptxFailures.corrupt('A presentation part is missing its root element.');
+  }
+
+  async defaultTextStyle(): Promise<{ root: XmlNode; part: string } | undefined> {
+    let root: XmlNode | undefined, repeated = false;
+    await this.visitXml(this.main, {
+      open(node) {
+        return !node.parent ? 'stream' : isXml(node, P, 'defaultTextStyle') ? 'keep' : 'skip';
+      },
+      element(node) { repeated ||= root !== undefined; root = node; },
+    });
+    return root && !repeated ? { root, part: this.main } : undefined;
   }
 }

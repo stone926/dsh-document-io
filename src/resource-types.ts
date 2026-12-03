@@ -4,7 +4,12 @@ import type { ContainerPreparation, DocFieldVisibilityPreparation, ServiceArgs, 
 import type { WordEvidenceRoute, WordPreviewPlan } from './word-types.js';
 import type { EbookImageInputs } from './ebook-image-source.js';
 
-export interface ResourceSource { sourcePath: string; sourceIdentity: string; sourceHash: string; scope: string; world: string }
+export interface EmbeddedOfficeOrigin {
+  root: { sourcePath: string; sourceIdentity: string; sourceHash: string; world: string };
+  depth: number;
+  bytes: number;
+}
+export interface ResourceSource { sourcePath: string; sourceIdentity: string; sourceHash: string; scope: string; world: string; embedding?: EmbeddedOfficeOrigin }
 export interface SourceDto { displayPath: string; format: string; mount: string; locationKind: string }
 export interface LineRange { start: number; end: number }
 export type ReferenceTarget =

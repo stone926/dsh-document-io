@@ -7,11 +7,14 @@ import { digestLegacyFile, prepareLegacyContainer } from './legacy-container.js'
 import { DocumentError } from './errors.js';
 import { corruptLegacy, encryptedLegacy, rejectLegacy } from './legacy-office-errors.js';
 import { inspectPptRecords, PPT_COMPLETE_SLIDE_BUDGET, pptMappingUnavailable, readPptSlideMapping } from './legacy-ppt.js';
+import { PptOleEvidenceReader, type OriginalPptOlePlacement } from './legacy-ppt-ole.js';
+import { PPT_TEXT_EVIDENCE_VERSION, PptTextEvidenceReader, summarizeOriginalPptTextEvidence,
+  type PptTextEvidence } from './legacy-ppt-text.js';
 import { inspectBiff } from './legacy-xls.js';
 import type { DocumentConfig, Selection } from './service-types.js';
 import type { WorkerResult } from './worker-types.js';
 
-function inspectDoc(file: CfbFile): void {
+export function inspectDoc(file: CfbFile): void {
   const doc = file.stream('WordDocument');
   if (!doc || doc.size < 32) corruptLegacy('Word binary header is invalid.');
   const header = doc.read(0, 32);
@@ -74,6 +77,49 @@ function openLegacy(file: string, config: DocumentConfig, writable = false): Cfb
   }
 }
 
+export interface OriginalPptEvidence extends PptTextEvidence {
+  ole?: { placements: OriginalPptOlePlacement[]; issues: string[] };
+}
+
+export function readOriginalPptTextEvidence(
+  source: string, config: DocumentConfig, selectedPages?: readonly number[], includeOle = false,
+): OriginalPptEvidence | undefined {
+  const file = openLegacy(source, config);
+  try {
+    const stream = file.stream('PowerPoint Document');
+    if (!stream) return;
+    const current = file.stream('Current User');
+    inspectPptRecords(stream, current);
+    const reader = new PptTextEvidenceReader(stream, selectedPages);
+    const ole = includeOle ? new PptOleEvidenceReader(stream,
+      Math.min(config.maxArtifactBytes ?? config.maxInputBytes, config.maxInputBytes), selectedPages) : undefined;
+    const mapping = readPptSlideMapping(stream, current, config.maxDocumentPages, false, undefined, {
+      document(document, children, persisted) {
+        reader.document(document, children);
+        ole?.document(document, children, persisted);
+      },
+      slide(identity, slide, outline, children) {
+        reader.slide(identity, slide, outline, children);
+        ole?.slide(identity, slide, outline, children);
+      },
+    });
+    if (mapping.truncatedSlideCount && !selectedPages) reader.issues.add('slide-mapping-budget');
+    if (selectedPages?.some(page => page > mapping.slideCount)) reader.issues.add('selected-slide-unavailable');
+    return {
+      version: PPT_TEXT_EVIDENCE_VERSION, stream: 'PowerPoint Document', document: reader.documentRecord!,
+      sourceSha256: digestLegacyFile(source, config.maxInputBytes),
+      status: reader.issues.size ? 'partial' : 'complete', issues: [...reader.issues].sort(),
+      liveSlideCount: mapping.liveSlideCount, fonts: reader.fonts, slides: reader.slides,
+      ...(ole && { ole: { placements: ole.placements, issues: [...ole.issues].sort() } }),
+    };
+  } catch (error) {
+    if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_PAGE_MAPPING_UNAVAILABLE') throw error;
+    return;
+  } finally {
+    file.close();
+  }
+}
+
 function prepareSlidePdf(source: string, outputDir: string | undefined, config: DocumentConfig, inspection: WorkerResult): WorkerResult {
   if (inspection.pageMapping !== 'source-order-verified') pptMappingUnavailable();
   const sourceSha256 = digestLegacyFile(source, config.maxInputBytes);
@@ -116,7 +162,7 @@ function prepareSlidePdf(source: string, outputDir: string | undefined, config: 
 
 export async function legacyOfficeOperation(
   op: 'inspect' | 'prepare_legacy' | 'prepare_slide_pdf', source: string, format: CfbDocumentFormat,
-  outputDir: string | undefined, config: DocumentConfig, pageLimit: boolean, selection?: Selection,
+  outputDir: string | undefined, config: DocumentConfig, pageLimit: boolean, selection?: Selection, page?: number,
 ): Promise<WorkerResult> {
   if (op === 'prepare_legacy') return prepareLegacyContainer(source, format, outputDir, config);
   const file = openLegacy(source, config);
@@ -126,5 +172,16 @@ export async function legacyOfficeOperation(
   } finally {
     file.close();
   }
-  return op === 'prepare_slide_pdf' ? prepareSlidePdf(source, outputDir, config, inspection) : inspection;
+  if (op === 'prepare_slide_pdf') return prepareSlidePdf(source, outputDir, config, inspection);
+  if (format === 'ppt' && inspection.format === 'ppt' && page !== undefined) {
+    if (!Number.isSafeInteger(page) || page < 1) throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Select a positive slide number.');
+    const evidence = readOriginalPptTextEvidence(source, config, [page], true);
+    if (evidence) {
+      const { ole, ...text } = evidence;
+      inspection.pptTextEvidence = summarizeOriginalPptTextEvidence(text);
+      if (ole) inspection.pptOleEvidence = { issues: ole.issues,
+        placements: ole.placements.map(({ data, ...placement }) => ({ ...placement, ...(data && { bytes: data.length }) })) };
+    }
+  }
+  return inspection;
 }

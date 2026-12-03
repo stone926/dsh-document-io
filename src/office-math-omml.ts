@@ -20,6 +20,7 @@ const CHARACTER_PROPERTIES = new Set(['chr', 'begChr', 'endChr', 'sepChr']);
 const CONTAINERS = new Set('oMath oMathPara e num den sub sup deg lim fName'.split(' '));
 const NESTED_PROPERTIES = new Set(['ctrlPr', 'mcs', 'mc', 'mcPr']);
 const RUN_CONTAINER_CHILDREN = new Set(['r', 'argPr', 'ctrlPr']);
+const WORD_FONT_ATTRIBUTES = new Set(['ascii', 'asciiTheme', 'hAnsi', 'hAnsiTheme', 'eastAsia', 'eastAsiaTheme', 'cs', 'cstheme', 'hint']);
 const ACCENTS = new Map(Object.entries({
   '\u0302': 'widehat', '^': 'widehat', '\u0303': 'widetilde', '~': 'widetilde', '\u0304': 'overline', '¯': 'overline',
   '\u0305': 'overline', '\u20d7': 'vec', '→': 'overrightarrow', '\u20d6': 'overleftarrow', '\u20e1': 'overleftrightarrow',
@@ -62,11 +63,17 @@ interface OmmlAppearance {
   scope: string;
 }
 
-interface OmmlSymbolMapping extends Record<string, unknown> {
+interface OmmlSymbolEvidence extends Record<string, unknown> {
   path: number[];
   scalarIndex: number;
-  decoded: string;
+  sourceCodepoint: string;
   fontResolution: Record<string, unknown>;
+}
+
+export interface OmmlRunContext {
+  isRunProperties(node: XmlNode): boolean;
+  isAppearance(node: XmlNode): boolean;
+  resolveFont(run: XmlNode, code: number): Record<string, unknown> | undefined;
 }
 
 export interface OmmlConversion {
@@ -81,7 +88,8 @@ export interface OmmlConversion {
     scope: string;
     latexRequirements: string[];
     typographyAndPlacement: string;
-    symbolMappings: OmmlSymbolMapping[];
+    symbolMappings: (OmmlSymbolEvidence & { decoded: string })[];
+    symbolUnmapped: (OmmlSymbolEvidence & { marker: string })[];
     wordRunAppearance: OmmlAppearance[];
     layoutNotes: string[];
     limitations: string[];
@@ -124,9 +132,9 @@ function children(node: XmlNode, local: string): XmlNode[] {
   return node.children.filter(child => child.local === local && OMML_NAMESPACES.has(child.ns));
 }
 
-function hasOnlyRunPropertiesAndText(node: XmlNode): boolean {
+function hasOnlyRunPropertiesAndText(node: XmlNode, context?: OmmlRunContext): boolean {
   return node.children.every(child => OMML_NAMESPACES.has(child.ns) && (child.local === 't' || child.local === 'rPr')
-    || WORD_NAMESPACES.has(child.ns) && child.local === 'rPr');
+    || WORD_NAMESPACES.has(child.ns) && child.local === 'rPr' || context?.isRunProperties(child));
 }
 
 function attributes(node: XmlNode): [ns: string, name: string, value: string][] {
@@ -174,10 +182,10 @@ function hasEquationRowAlignment(row: XmlNode): boolean {
   return false;
 }
 
-function plainMathArgumentText(node: XmlNode): string | undefined {
+function plainMathArgumentText(node: XmlNode, context?: OmmlRunContext): string | undefined {
   if (node.children.some(child => !OMML_NAMESPACES.has(child.ns) || !RUN_CONTAINER_CHILDREN.has(child.local))) return undefined;
   const runs = children(node, 'r');
-  if (!runs.every(hasOnlyRunPropertiesAndText)) return undefined;
+  if (!runs.every(run => hasOnlyRunPropertiesAndText(run, context))) return undefined;
   return runs.flatMap(run => children(run, 't')).map(text => text.text).join('');
 }
 
@@ -197,10 +205,11 @@ class OmmlRenderer {
   private readonly fragments = new WeakMap<XmlNode, string>();
   private readonly layoutNotes = new Set<string>();
   private readonly appearance = new Map<string, number[][]>();
-  private readonly symbolMappings: OmmlSymbolMapping[] = [];
+  private readonly symbolMappings: OmmlConversion['provenance']['symbolMappings'] = [];
+  private readonly symbolUnmapped: OmmlConversion['provenance']['symbolUnmapped'] = [];
   private readonly transformedText = new WeakMap<XmlNode, string>();
 
-  constructor(private readonly root: XmlNode) {}
+  constructor(private readonly root: XmlNode, private readonly runContext?: OmmlRunContext) {}
 
   convert(): OmmlConversion {
     let text = this.render(this.root);
@@ -217,7 +226,7 @@ class OmmlRenderer {
         backend: 'omml-latex', version: OMML_LATEX_VERSION, readability: readable.provenance,
         scope: 'single source OMML structural conversion',
         latexRequirements: ['amsmath', 'amssymb', 'unicode-math', 'Unicode TeX engine with a Unicode math font and source-language text fonts'],
-        typographyAndPlacement: 'not-exactly-reconstructed', symbolMappings: this.symbolMappings,
+        typographyAndPlacement: 'not-exactly-reconstructed', symbolMappings: this.symbolMappings, symbolUnmapped: this.symbolUnmapped,
         wordRunAppearance: Array.from(this.appearance, ([sourceXml, paths]) => ({ sourceXml, paths, scope: 'Word run text fill; color not exactly reconstructed' })),
         layoutNotes: [...this.layoutNotes].sort(), limitations,
       },
@@ -253,35 +262,34 @@ class OmmlRenderer {
   private literal(node: XmlNode, value: string, enclosingFonts?: readonly MathFontCommand[]): string {
     if (!value) return '';
     let run: XmlNode | undefined = node;
-    while (run && run.local !== 'r') run = run === this.root ? undefined : run.parent;
-    let fontProps: XmlNode | undefined;
-    for (const child of run?.children ?? []) {
-      if (child.local === 'rPr' && WORD_NAMESPACES.has(child.ns)) fontProps = child;
-    }
+    while (run && (run.local !== 'r' || !OMML_NAMESPACES.has(run.ns))) run = run === this.root ? undefined : run.parent;
+    const fontProps = run?.children.find(child => child.local === 'rPr' && WORD_NAMESPACES.has(child.ns));
     const fontStyle = wordProperties(fontProps);
     const projected: string[] = [];
     let scalarIndex = 0;
     for (const scalar of value) {
       const code = scalar.codePointAt(0)!, pua = isPuaCode(code);
-      const fontResolution = pua || fontProps && code >= 32 && code <= 255 ? resolveCharacterFont(fontStyle, code) : undefined;
+      const fontResolution = pua || (fontProps || this.runContext) && code >= 32 && code <= 255
+        ? (run && !fontStyle.fonts ? this.runContext?.resolveFont(run, code) : undefined) ?? resolveCharacterFont(fontStyle, code)
+        : undefined;
       const font = fontResolution?.status === 'resolved' ? fontResolution.name : undefined;
       const symbolFont = canonicalSymbolFont(font);
       let decodedScalar = scalar;
       if (fontResolution && (pua || symbolFont)) {
-        const marker = symbolMarker(code), codePoint = marker.slice(1, -1);
-        const [decoded, proof] = decodeSymbol(font, codePoint.slice(2));
+        const marker = symbolMarker(code), sourceCodepoint = marker.slice(1, -1);
+        const [decoded, proof] = decodeSymbol(font, sourceCodepoint.slice(2));
+        const evidence = { ...proof, path: this.path(node), scalarIndex, sourceCodepoint, fontResolution };
         if (decoded !== undefined) {
-          if (decoded !== scalar) this.symbolMappings.push({ ...proof, path: this.path(node), scalarIndex, decoded, fontResolution });
-          decodedScalar = decoded;
-        } else if (symbolFont && !pua) {
-          this.issue(node, `unresolved ${codePoint}`, 'SYMBOL_PUA_UNMAPPED', { marker, codePoint, fontResolution });
-          decodedScalar = marker;
+          if (decoded !== scalar) this.symbolMappings.push({ ...evidence, decoded });
+        } else {
+          this.symbolUnmapped.push({ ...evidence, marker });
+          this.issue(node, `unresolved ${sourceCodepoint}`, 'SYMBOL_PUA_UNMAPPED', {
+            marker: pua ? `\\text{${marker}}` : marker, codePoint: sourceCodepoint, fontResolution,
+          });
         }
+        decodedScalar = decoded ?? (pua ? scalar : marker);
       }
-      if (isPuaCode(decodedScalar.codePointAt(0)!)) {
-        const marker = symbolMarker(code), codePoint = marker.slice(1, -1);
-        this.issue(node, `unresolved ${codePoint}`, 'SYMBOL_PUA_UNMAPPED', { marker: `\\text{${marker}}`, codePoint });
-      } else if (isUnsupportedLatexScalar(decodedScalar)) this.issue(node, `unresolved ${symbolMarker(code).slice(1, -1)}`);
+      if (isUnsupportedLatexScalar(decodedScalar)) this.issue(node, `unresolved ${symbolMarker(code).slice(1, -1)}`);
       projected.push(decodedScalar);
       scalarIndex++;
     }
@@ -344,7 +352,8 @@ class OmmlRenderer {
       if (seen.has(name)) result += this.issue(child, `duplicate property ${key}`);
       seen.add(name);
       const math = OMML_NAMESPACES.has(child.ns);
-      if (math && NESTED_PROPERTIES.has(key) || WORD_NAMESPACES.has(child.ns) && (tag === 'rPr' || tag === 'ctrlPr')) {
+      if (math && NESTED_PROPERTIES.has(key) || WORD_NAMESPACES.has(child.ns) && (tag === 'rPr' || tag === 'ctrlPr')
+        || this.runContext?.isRunProperties(child)) {
         result += this.render(child);
       } else if (!math || !allowed.has(key)) {
         result += this.issue(child, `unsupported ${tag}/${key}`) + this.literal(child, allText(child));
@@ -378,7 +387,13 @@ class OmmlRenderer {
     if (isWordRunTextFill(node)) return this.wordRunFill(node);
     if (WORD_NAMESPACES.has(node.ns) && OMML_WORD_PROPERTIES.has(tag)) {
       this.layoutNotes.add(`Word run property: ${tag}`);
-      return this.content(node);
+      const invalidFonts = tag === 'rFonts' && (node.parent?.local !== 'rPr' || !WORD_NAMESPACES.has(node.parent.ns)
+        || node.children.length > 0 || attributes(node).some(([ns, name]) => !WORD_NAMESPACES.has(ns) || !WORD_FONT_ATTRIBUTES.has(name)));
+      return (invalidFonts ? this.issue(node, 'unsupported Word run fonts') : '') + this.content(node);
+    }
+    if (this.runContext?.isRunProperties(node)) {
+      this.layoutNotes.add('DrawingML run properties: typography/placement retained in source XML');
+      return this.hostAppearance(node);
     }
     if (!math) return this.unknown(node);
     const props = OMML_PROPERTIES.get(tag);
@@ -405,6 +420,10 @@ class OmmlRenderer {
       this.render(child) + (hasNonspace(child.tail) ? this.literal(child, child.tail) : '')).join('');
   }
 
+  private hostAppearance(node: XmlNode): string {
+    return this.content(node, undefined, child => this.runContext?.isAppearance(child) ? this.hostAppearance(child) : this.render(child));
+  }
+
   private run(node: XmlNode, hasUnexpectedAttributes: boolean): string {
     const prior = this.diagnostics.length;
     const script = RUN_SCRIPT.get(property(node, 'scr', 'roman')), style = property(node, 'sty', 'i');
@@ -413,7 +432,7 @@ class OmmlRenderer {
     if (script) fonts.push(script);
     const value = this.content(node, undefined, child => this.render(child, fonts));
     const upright = style === 'p' && !script, normal = enabled(node, 'nor');
-    if ((normal || upright) && prior === this.diagnostics.length && !hasUnexpectedAttributes && hasOnlyRunPropertiesAndText(node)) {
+    if ((normal || upright) && prior === this.diagnostics.length && !hasUnexpectedAttributes && hasOnlyRunPropertiesAndText(node, this.runContext)) {
       const source = children(node, 't').map(child => this.transformedText.get(child) ?? child.text).join('');
       if (normal) return `\\text{${escapeLatexText(source)}}`;
       if (hasDefaultUprightGlyphs(source)) return value;
@@ -452,7 +471,7 @@ class OmmlRenderer {
       case 'limUpp': return `\\${tag === 'limLow' ? 'underset' : 'overset'}{${this.slot(node, 'lim')}}{${body()}}`;
       case 'func': {
         const name = this.functionName(node), argument = body();
-        if (argument === '(' && plainMathArgumentText(children(node, 'e')[0]!) === '(') return `${name}(`;
+        if (argument === '(' && plainMathArgumentText(children(node, 'e')[0]!, this.runContext) === '(') return `${name}(`;
         return `${name} {${argument}}`;
       }
       case 'm':
@@ -515,7 +534,7 @@ class OmmlRenderer {
   private functionName(node: XmlNode): string {
     const name = this.slot(node, 'fName'), names = children(node, 'fName');
     if (names.length !== 1) return name;
-    const rawName = plainMathArgumentText(names[0]!);
+    const rawName = plainMathArgumentText(names[0]!, this.runContext);
     if (!rawName || !/^[A-Za-z]+$/.test(rawName)) return name;
     const readable = normalizeLatex(name).text;
     if (readable !== rawName && readable !== `\\mathrm{${rawName}}` && readable !== `\\text{${rawName}}`) return name;
@@ -544,7 +563,7 @@ class OmmlRenderer {
   }
 }
 
-export function renderOmml(root: XmlNode): OmmlConversion {
+export function renderOmml(root: XmlNode, runContext?: OmmlRunContext): OmmlConversion {
   validateSource(root);
-  return new OmmlRenderer(root).convert();
+  return new OmmlRenderer(root, runContext).convert();
 }

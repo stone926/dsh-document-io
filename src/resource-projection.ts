@@ -29,6 +29,7 @@ import {
 import type { DocumentResources } from './document-resources.js';
 import { projectWorkbookResources } from './workbook-resources.js';
 import { SlideObjects, sourceSlideRecord } from './pptx-resource-identity.js';
+import type { EmbeddedOfficeReference } from './embedded-office-resources.js';
 
 const tableAlert = (message: string, facts: Partial<ResourceAlert> = {}): ResourceAlert => message.startsWith('TABLE_SPAN_OVERLAP_REPAIRED') ? alert('TABLE_SPAN_OVERLAP_REPAIRED', message, 'warning', facts)
   : /^(TABLE_STRUCTURE_UNVERIFIED|TABLE_VISUAL_ONLY|TABLE_IMAGE_CELLS):/.test(message) ? alert(message.split(':')[0]!, message, 'warning', facts) : alert('TABLE_STRUCTURE', message, 'warning', facts);
@@ -136,7 +137,8 @@ function distinctReferences(references: ResourceReference[]): ResourceReference[
   return result;
 }
 
-export function projectReading(owner: Pick<DocumentResources, 'config' | 'registry'>, state: ResourceState, parsed: DerivedArtifact, pictureResources: PreparedPicture[] = [], prefix = '', slidePage?: number) {
+export function projectReading(owner: Pick<DocumentResources, 'config' | 'registry'>, state: ResourceState, parsed: DerivedArtifact,
+  pictureResources: PreparedPicture[] = [], prefix = '', slidePage?: number, embedded: EmbeddedOfficeReference[] = []) {
   const raw = takeDecodedStructure(parsed.artifacts['document.json']!) as ExtractedStructure;
   const metadata = parsed.metadata;
   const presentation = isPresentation(state.format);
@@ -147,6 +149,25 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   if (metadata.normalization) alerts.unshift(alert('LEGACY_NORMALIZATION', 'This reading view comes from a normalized Office artifact. Imported formatting and saved formula caches may differ from the original binary file; no explicit recalculation was requested.'));
   const resources: [string, PublishedResource][] = [];
   const uri = (route: string) => owner.registry.uri(state.mount, prefix + route);
+  const embeddedById = new Map(embedded.map(item => [item.sourceId, item]));
+  if (embedded.length) {
+    const inventory = (directory: string, items: EmbeddedOfficeReference[]) => {
+      const facts = items.map(({ file: _file, ...source }) => source);
+      const evidence = directory + '/data.json';
+      resources.push([evidence, { type: 'text', lines: Array.from(jsonLines(facts)), raw: facts, selection: 'embedded Office source evidence',
+        representation: 'embedded-office-evidence-v1', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
+      resources.push([directory + '/index.txt', { type: 'text',
+        lines: items.map(item => `Slide ${item.page} object ${item.ordinal} (${item.format.toUpperCase()}) ${item.uri}`),
+        selection: 'embedded Office documents', representation: 'embedded-office-index-v1',
+        references: [...items.map((item, index) => ({ ...ref(item.uri, `${item.format.toUpperCase()} document`, 'text'), lines: [lineRange(index + 1)] })),
+          { ...ref(uri(evidence), 'Embedded Office source evidence', 'data'), scope: 'document' }],
+        alerts: [], processedUnits: 1, totalUnits: 1 }]);
+    };
+    const directory = slidePage === undefined ? 'embedded-documents' : `slides/${slidePage}/embedded-documents`;
+    inventory(directory, embedded);
+    references.push({ ...ref(uri(directory + '/index.txt'), 'Embedded Office documents', 'data'),
+      ...(slidePage === undefined ? { scope: 'document' } : { lines: [lineRange(1)] }) });
+  }
   if (parsed.artifacts['compatibility-audit.json']) {
     const audit = JSON.parse(parsed.artifacts['compatibility-audit.json'].toString('utf8'));
     const auditRoute = slidePage === undefined ? 'compatibility-audit.json' : `slides/${slidePage}/compatibility-audit.json`;
@@ -186,7 +207,15 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       const first = original[entry.startLine - 1] ?? '';
       const tableMatch = /^#\/tables\/(\d+)$/.exec(entry.blockId ?? '');
       const pictureMatch = /^#\/pictures\/(\d+)$/.exec(entry.blockId ?? '');
-      if (tableMatch && (presentation ? entry.label === 'table' : /^\[Table /.test(first))) {
+      const textMatch = embeddedById.size ? /^#\/texts\/(\d+)$/.exec(entry.blockId ?? '') : null;
+      const embeddedDocument = textMatch && embeddedById.get(raw.texts?.[Number(textMatch[1])]?.sourceObject ?? '');
+      if (embeddedDocument) {
+        const type = embeddedDocument.format.toUpperCase();
+        const full = `[embedded ${type} ${embeddedDocument.uri}]`;
+        const inline = full.length <= maxLineChars;
+        replacement.set(entry.startLine, { end: entry.endLine, lines: [inline ? full : `[embedded ${type}]`], markerOffset: 0 });
+        bind({ ...ref(embeddedDocument.uri, `Embedded ${type} document`, 'text'), inline }, entry.startLine);
+      } else if (tableMatch && (presentation ? entry.label === 'table' : /^\[Table /.test(first))) {
         const source = raw.tables?.[Number(tableMatch[1])];
         if (!source) continue;
         const table = slideObjects?.table(source) ?? source;
@@ -408,8 +437,8 @@ export function tableHtml(table: TableIR, tables: TableIR[] = (table as TableIR 
 }
 
 export function projectSlideReading(owner: Pick<DocumentResources, 'config' | 'registry'>, state: ResourceState,
-  page: number, parsed: DerivedArtifact, pictureResources: PreparedPicture[]) {
-  const projection = projectReading(owner, state, parsed, pictureResources, '', page);
+  page: number, parsed: DerivedArtifact, pictureResources: PreparedPicture[], embedded?: EmbeddedOfficeReference[]) {
+  const projection = projectReading(owner, state, parsed, pictureResources, '', page, embedded);
   const { metadata, view: original } = projection;
   const raw = original.raw as ExtractedStructure;
   const max = metadata.pageCount ?? Math.max(0, ...Object.keys(raw.pages ?? {}).map(Number));

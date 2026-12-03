@@ -1,14 +1,19 @@
 import { mkdir } from 'node:fs/promises';
-import { DocumentError } from './errors.js';
+import { DocumentError, isSourceFailure } from './errors.js';
+import { readOriginalPptTextEvidence } from './legacy-office.js';
+import type { OriginalPptOlePlacement } from './legacy-ppt-ole.js';
+import { summarizeOriginalPptTextEvidence } from './legacy-ppt-text.js';
 import { PptxArtifacts } from './pptx-artifacts.js';
 import { PptxEmbeddedWords } from './pptx-embedded-word.js';
+import { PptxOleDocuments } from './pptx-ole-documents.js';
+import { PptxOleMath } from './pptx-ole-math.js';
 import { PPTX_MAPPING_VERSION, PptxPackage } from './pptx-package.js';
 import { PptxPictures } from './pptx-pictures.js';
 import { PPTX_SERIALIZER_VERSION } from './pptx-serializer.js';
 import { PptxSlideReader } from './pptx-slide-reader.js';
 import { fillPptxTableCells } from './pptx-table-fill.js';
 import type { DocumentConfig } from './service-types.js';
-import type { WorkerResult } from './worker-types.js';
+import type { OriginalPptSource, WorkerResult } from './worker-types.js';
 
 export type PptxSelection = { start?: number; end?: number } | { pages: readonly number[] };
 
@@ -27,8 +32,17 @@ function selectedSlides(count: number, selection?: PptxSelection): number[] {
     { stage: 'parse', backend: 'native-pptx' });
 }
 
+function inspectOriginalPpt(original: OriginalPptSource, config: DocumentConfig, pages: readonly number[]) {
+  try {
+    return { evidence: readOriginalPptTextEvidence(original.file, config, pages, true) };
+  } catch (error) {
+    if (!(error instanceof DocumentError) || !isSourceFailure(error.code, error.reason)) throw error;
+    return { failure: error.code };
+  }
+}
+
 export async function parsePresentation(source: string, outputDir: string, config: DocumentConfig, fingerprint: string,
-  selection?: PptxSelection, signal?: AbortSignal): Promise<WorkerResult> {
+  selection?: PptxSelection, signal?: AbortSignal, original?: OriginalPptSource, embeddedDepth = 0): Promise<WorkerResult> {
   if (!Number.isSafeInteger(config.maxLineChars) || config.maxLineChars < 2) {
     throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Presentation line limit must be an integer of at least 2 characters.',
       { stage: 'parse', backend: 'native-pptx' });
@@ -37,15 +51,32 @@ export async function parsePresentation(source: string, outputDir: string, confi
   const { slides, liveSlideCount } = pkg.directory, pageCount = slides.length;
   const truncatedSlideCount = liveSlideCount - pageCount;
   const pages = selectedSlides(pageCount, selection);
+  const originalResult = original && inspectOriginalPpt(original, config, pages);
+  const originalText = originalResult?.evidence;
+  if (original && originalText && originalText.sourceSha256 !== original.sha256) {
+    throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'Original presentation snapshot failed its source identity check.', { stage: 'inspect' });
+  }
+  const matchingSlideCounts = originalText?.liveSlideCount === liveSlideCount;
+  const originalSlides = new Map(matchingSlideCounts ? originalText!.slides.map(slide => [slide.order, slide]) : []);
+  const originalOle = new Map<number, OriginalPptOlePlacement[]>();
+  if (matchingSlideCounts) for (const placement of originalText?.ole?.placements ?? []) {
+    const placements = originalOle.get(placement.slide.order) ?? [];
+    placements.push(placement);
+    originalOle.set(placement.slide.order, placements);
+  }
   const hiddenSlides: number[] = [];
   await mkdir(outputDir, { recursive: true });
   const output = await PptxArtifacts.open(outputDir, config);
   const pictures = new PptxPictures(pkg.archive, config, signal);
   try {
-    const reader = new PptxSlideReader(pkg, pictures, new PptxEmbeddedWords(pkg, config, signal));
+    const embeddedDocuments = new PptxOleDocuments(pkg, config, outputDir, bytes => output.reserveEmbedded(bytes), embeddedDepth, signal);
+    const reader = new PptxSlideReader(pkg, pictures, new PptxEmbeddedWords(pkg, config, signal), new PptxOleMath(pkg, config),
+      embeddedDocuments);
     for (const number of pages) {
       pkg.check();
-      const { page, structure, items } = await reader.read(number, slides[number - 1]!);
+      const originalSlide = originalSlides.get(number);
+      const { page, structure, items } = await reader.read(number, slides[number - 1]!,
+        originalSlide && { slide: originalSlide, fonts: originalText!.fonts, ole: originalOle.get(number) });
       if (page.hidden) hiddenSlides.push(number);
       const { sources } = fillPptxTableCells(structure);
       await output.append(page, structure, items, new Set(sources));
@@ -54,13 +85,22 @@ export async function parsePresentation(source: string, outputDir: string, confi
       `Presentation lists ${liveSlideCount} source slides; the first ${pageCount} are recorded in source order and ${truncatedSlideCount} are omitted by the slide budget.`);
     const { alternateCount, mathCount, mathPartial } = reader.compatibility;
     const audit = reader.compatibility.orderedAudit(pkg.archive.physicalNames);
-    for (const entry of audit.alerts ?? []) reader.warnings.add(`${entry.code}: ${JSON.stringify(entry)}`);
+    const ole = originalText?.ole;
+    const originalPptText = original && (originalText
+      ? { ...summarizeOriginalPptTextEvidence(originalText), normalizedSlideCount: liveSlideCount, matchingSlideCounts }
+      : { status: 'unavailable', sourceSha256: original.sha256, reason: originalResult?.failure ?? 'live-slide-evidence-unavailable' });
+    const originalPptOle = ole && (ole.placements.length || ole.issues.length) ? {
+      originalObjectCount: ole.placements.length, issues: ole.issues, placements: reader.originalOleAudit,
+    } : undefined;
+    for (const entry of reader.compatibility.readingAlerts()) reader.warnings.add(`${entry.code}: ${JSON.stringify(entry)}`);
     if (alternateCount || mathCount || mathPartial || reader.shapeGrids) reader.warnings.add(
       `PPTX reading normalized ${alternateCount} AlternateContent branch(es) and ${mathCount} Office Math object(s) (${mathPartial} partial math conversion(s)), and detected ${reader.shapeGrids} grouped text table(s).`);
     if (!output.hasSourceReadings) reader.warnings.add('No structural text was extracted. Slide image evidence can help confirm the source content.');
-    const remaining = await output.finish(audit);
+    const remaining = await output.finish({ ...audit, ...(originalPptText && { originalPptText }), ...(originalPptOle && { originalPptOle }) });
     const manifest = await pictures.write(outputDir, remaining);
     if (manifest) output.names.pictures = manifest;
+    const embeddedManifest = await embeddedDocuments.write();
+    if (embeddedManifest) output.names.embeddedDocuments = embeddedManifest;
     pkg.check();
     return { artifacts: output.names, format: 'pptx', pageCount, slideCount: pageCount, liveSlideCount, truncatedSlideCount,
       mappingVersion: PPTX_MAPPING_VERSION, pageMapping: truncatedSlideCount ? 'truncated' : 'source-order-verified', hiddenSlides,

@@ -3,25 +3,28 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { strToU8, zipSync } from 'fflate';
+import { strToU8, unzipSync, zipSync } from 'fflate';
 import { DEFAULTS } from '../dist/document-service.js';
 import { inspectOfficeImageInput } from '../dist/office-image-inspection.js';
 import { parsePresentation } from '../dist/pptx-parser.js';
 import { validateResult } from '../dist/validate-result.js';
+import { readXmlTree, XmlBudget } from '../dist/word-xml.js';
 
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const C = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
 const D = 'http://schemas.openxmlformats.org/drawingml/2006/diagram';
-const XMLNS = `xmlns:p="${P}" xmlns:r="${R}" xmlns:a="${A}" xmlns:c="${C}" xmlns:d="${D}"`;
+const CX = 'http://schemas.microsoft.com/office/drawing/2014/chartex';
+const XMLNS = `xmlns:p="${P}" xmlns:r="${R}" xmlns:a="${A}" xmlns:c="${C}" xmlns:d="${D}" xmlns:cx="${CX}"`;
 const relationships = (...entries) =>
   `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${entries.map(([id, kind, target]) =>
     `<Relationship Id="${id}" Type="${R}/${kind}" Target="${target}"/>`).join('')}</Relationships>`;
 const paragraph = text => `<a:p><a:r><a:t>${text}</a:t></a:r></a:p>`;
 const frame = (x, y, cx, cy) => `<a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/>`;
-const textShape = (id, paragraphs, bounds, placeholder) =>
-  `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Text ${id}"/><p:cNvSpPr/><p:nvPr>${placeholder ? `<p:ph type="${placeholder}"/>` : ''}</p:nvPr></p:nvSpPr>
+const textShape = (id, paragraphs, bounds, placeholder, index) =>
+  `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Text ${id}"/><p:cNvSpPr/><p:nvPr>${placeholder
+    ? `<p:ph type="${placeholder}"${index === undefined ? '' : ` idx="${index}"`}/>` : ''}</p:nvPr></p:nvSpPr>
     <p:spPr>${bounds ? `<a:xfrm>${frame(...bounds)}</a:xfrm>` : ''}</p:spPr><p:txBody>${paragraphs}</p:txBody></p:sp>`;
 const shape = (id, text, bounds, placeholder) => textShape(id, paragraph(text), bounds, placeholder);
 const graphic = (id, y, payload) =>
@@ -31,10 +34,10 @@ const shapeTree = content => `<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" nam
 const slide = (content, hidden = false) => `<p:sld ${XMLNS}${hidden ? ' show="false"' : ''}>${shapeTree(content)}</p:sld>`;
 const longText = '🚀'.repeat(90);
 
-function slideFixture({ poison = false, selectedContent = '' } = {}) {
+function slideFixture({ poison = false, selectedContent = '', presentationDefaults = '', extraRelationships = [], extraParts = {} } = {}) {
   const presentation = `<p:presentation ${XMLNS} firstSlideNum="12">
     <p:sldIdLst><p:sldId id="256" r:id="last-looking"/><p:sldId id="257" r:id="first-looking"/><p:sldId id="258" r:id="other"/></p:sldIdLst>
-    <p:sldSz cx="9144000" cy="6858000"/></p:presentation>`;
+    <p:sldSz cx="9144000" cy="6858000"/>${presentationDefaults}</p:presentation>`;
   const chart = `<c:chartSpace ${XMLNS}><c:chart><c:title><c:tx><c:rich>${paragraph('Quarterly results')}</c:rich></c:tx></c:title><c:plotArea><c:barChart>
     <c:ser><c:tx><c:v>Revenue</c:v></c:tx><c:cat><c:strLit><c:ptCount val="2"/><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt></c:strLit></c:cat>
       <c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>1.250</c:v></c:pt><c:pt idx="1"><c:v>41</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>`;
@@ -54,12 +57,13 @@ function slideFixture({ poison = false, selectedContent = '' } = {}) {
       + graphic(5, 600000, '<d:relIds r:dm="diagram"/>') + shape(6, longText, [100000, 900000, 500000, 100000]) + selectedContent, true),
     'deck/slides/skipped.xml': poison ? '<!DOCTYPE p:sld [<!ENTITY x "not readable">]>' + slide('') : slide(''),
     'deck/slides/_rels/First.xml.rels': relationships(['layout', 'slideLayout', '../layout.xml'], ['notes', 'notesSlide', '../notes.xml'],
-      ['comments', 'comments', '../comments/page.xml'], ['chart', 'chart', '../chart.xml'], ['diagram', 'diagramData', '../diagram.xml']),
+      ['comments', 'comments', '../comments/page.xml'], ['chart', 'chart', '../chart.xml'], ['diagram', 'diagramData', '../diagram.xml'],
+      ...extraRelationships),
     'deck/layout.xml': `<p:sldLayout ${XMLNS}>${shapeTree(shape(2, 'Inherited prompt', [100, 200, 100000, 300000], 'title'))}</p:sldLayout>`,
     'deck/notes.xml': `<p:notes ${XMLNS}>${shapeTree(shape(2, 'Speaker text', null, 'body') + shape(3, 'Not a note', null, 'sldImg'))}</p:notes>`,
     'deck/comments/authors.xml': `<p:cmAuthorLst ${XMLNS}><p:cmAuthor id="7" name="Editor"/></p:cmAuthorLst>`,
     'deck/comments/page.xml': `<p:cmLst ${XMLNS}><p:cm authorId="7" dt="2025-01-04T06:15:00Z"><p:text>Comment text</p:text></p:cm></p:cmLst>`,
-    'deck/chart.xml': chart, 'deck/diagram.xml': diagram,
+    'deck/chart.xml': chart, 'deck/diagram.xml': diagram, ...extraParts,
   };
   return Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([path, xml]) => [path, strToU8(xml)]))));
 }
@@ -127,6 +131,131 @@ test('PPTX source order and slide limit are shared with image inspection', async
   assert.deepEqual(inspected.metadata.hiddenSlides, [2]);
   const revealed = await inspectOfficeImageInput(inspected.prepared, 'pptx', config, false);
   assert.deepEqual(revealed.metadata.hiddenSlides, []);
+});
+
+test('live PPTX frames project exact inline and related chart, table and math XML roots', async t => {
+  const chart = `<c:chartSpace ${XMLNS}><c:chart><c:title><c:tx><c:rich>${paragraph('Local cache')}</c:rich></c:tx></c:title>
+    <c:plotArea><c:barChart><c:ser><c:tx><c:v>Costs</c:v></c:tx>
+    <c:cat><c:strLit><c:ptCount val="1"/><c:pt idx="0"><c:v>March</c:v></c:pt></c:strLit></c:cat>
+    <c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>21.50</c:v></c:pt></c:numLit></c:val>
+    </c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>`;
+  const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const math = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
+  const xmlFrame = (id, namespace, payload) => graphic(id, id * 100000, payload)
+    .replace('<a:graphicData>', `<a:graphicData uri="${namespace}">`);
+  const embedded = id => `<p:oleObj progId="Excel.Chart.8" r:id="${id}"><p:embed/></p:oleObj>`;
+  const inlineWord = xmlFrame(33, word, `<w:tbl xmlns:w="${word}"><w:tblGrid><w:gridCol w:w="500"/></w:tblGrid>
+    <w:tr><w:tc><w:p><w:r><w:t>Inline Word cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`);
+  const selectedContent = graphic(30, 1300000, embedded('raw-chart'))
+    + xmlFrame(31, C, chart)
+    + graphic(32, 1500000, `<a:tbl><a:tblGrid><a:gridCol w="500000"/></a:tblGrid>
+      <a:tr h="100000"><a:tc><a:txBody>${paragraph('Native cell')}</a:txBody></a:tc></a:tr></a:tbl>`)
+    + `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="a">${inlineWord}</mc:Choice></mc:AlternateContent>`
+    + xmlFrame(34, math, `<m:oMath xmlns:m="${math}"><m:r><m:t>f+1</m:t></m:r></m:oMath>`)
+    + xmlFrame(35, 'urn:wrong-declared-type', chart)
+    + graphic(36, 3600000, embedded('wrong-kind'))
+    + graphic(37, 3700000, embedded('invalid'));
+  const bytes = slideFixture({ selectedContent, extraRelationships: [
+    ['raw-chart', 'oleObject', '../cache.bin'], ['wrong-kind', 'image', '../cache.bin'], ['invalid', 'oleObject', '../invalid.xml'],
+  ], extraParts: { 'deck/cache.bin': chart, 'deck/invalid.xml': `<!DOCTYPE c:chartSpace>${chart}` } });
+  const { dir, source } = await workspace(t, bytes);
+  const { metadata, document, view } = await parse(source, join(dir, 'fragments'), DEFAULTS, { start: 2 });
+  assert.match(view, /\[chart: Quarterly results;/);
+  assert.equal(document.tables.length, 5);
+  const [nativeChart, related, inline, nativeTable, wordTable] = document.tables;
+  assert.equal(nativeChart.relatedPart, 'deck/chart.xml');
+  assert.equal(nativeChart.xmlFragment, undefined);
+  assert.match(related.sourceObject, /#shape-30\/chart$/u);
+  assert.equal(related.relatedPart, 'deck/cache.bin');
+  assert.deepEqual(related.xmlFragment, { part: 'deck/cache.bin', relationshipId: 'raw-chart', nodePath: [], sha256: related.xmlFragment.sha256 });
+  assert.match(related.xmlFragment.sha256, /^[a-f0-9]{64}$/u);
+  assert.match(inline.sourceObject, /#shape-31\/chart$/u);
+  assert.ok(inline.xmlFragment.nodePath.length > 0);
+  assert.deepEqual(related.data.table_cells.map(cell => cell.text), ['', 'Costs', 'March', '21.50']);
+  assert.deepEqual(inline.data.table_cells.map(cell => cell.text), ['', 'Costs', 'March', '21.50']);
+  assert.deepEqual(nativeTable.data.table_cells.map(cell => cell.text), ['Native cell']);
+  assert.deepEqual(wordTable.data.table_cells.map(cell => cell.text), ['Inline Word cell']);
+  assert.deepEqual(wordTable.xmlFragment.nodePath, wordTable.embeddedWord.sourceObject.split('#node-')[1].split('.').map(Number));
+  async function* originalBytes() { yield unzipSync(bytes)['deck/slides/First.xml']; }
+  const fail = message => { throw new Error(message); };
+  const original = await readXmlTree(originalBytes(), new XmlBudget({ corrupt: fail, tooLarge: fail }, 50_000, 100, 50_000));
+  const atPath = path => path.reduce((parent, index) => parent.children[index], original);
+  assert.equal(atPath(wordTable.xmlFragment.nodePath).local, 'tbl');
+  const cellPath = wordTable.data.table_cells[0].sourceObject.split('#node-')[1].split('.').map(Number);
+  assert.equal(atPath(cellPath).local, 'tc');
+  assert.match(view, /\$f\+1\$/u);
+  assert.equal(document.texts.find(item => item.text === '$f+1$').xmlFragment.part, 'deck/slides/First.xml');
+  assert.equal(document.texts.filter(item => item.text.startsWith('[embedded Excel chart;')).length, 2);
+  assert.ok(metadata.warnings.some(value => value.includes('could not read embedded Excel chart data')));
+  assert.equal(metadata.artifacts.embeddedDocuments, undefined);
+});
+
+test('PPTX resolves DrawingML symbol fonts through list, layout, master, theme and related text styles', async t => {
+  const symbol = '&#xF0AE;', sym = typeface => `<a:sym typeface="${typeface}"/>`;
+  const defaults = face => `<a:defRPr>${sym(face)}</a:defRPr>`;
+  const level = (number, contents) => `<a:lvl${number}pPr>${contents}</a:lvl${number}pPr>`;
+  const list = contents => `<a:lstStyle>${contents}</a:lstStyle>`;
+  const run = (text, properties) => `<a:r><a:rPr>${properties}</a:rPr><a:t>${text}</a:t></a:r>`;
+  const placeholder = (id, label, idx) => textShape(id, paragraph(label + symbol), null, 'obj', idx);
+  const theme = (major, minor) => `<a:fontScheme name="Evidence">
+    <a:majorFont><a:latin typeface="${major}"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont>
+    <a:minorFont><a:latin typeface="${minor}"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont>
+  </a:fontScheme>`;
+  const selectedContent = textShape(20, list(level(1, defaults('Wingdings'))
+    + level(2, '<a:buFont typeface="+mj-lt"/><a:buChar char="&#xF0AE;"/>' + defaults('Symbol')))
+    + `<a:p><a:pPr lvl="1"/><a:r><a:t>list ${symbol}</a:t></a:r>${run(symbol, sym('Arial'))}</a:p>`)
+    + placeholder(21, 'layout ', 4) + placeholder(22, 'master ', 5)
+    + textShape(23, paragraph('theme ' + symbol), null, 'title', 8)
+    + textShape(24, `<a:p><a:pPr lvl="2"/><a:r><a:t>presentation ${symbol}</a:t></a:r></a:p>`)
+    + textShape(25, paragraph(symbol)).replace('<p:txBody>', '<p:style><a:fontRef idx="major"/></p:style><p:txBody>')
+    + graphic(26, 800000, '<cx:chart r:id="extended-chart"/>');
+  const layout = textShape(30, list(level(1, defaults('Symbol'))), null, 'obj', 4)
+    + textShape(31, '<a:p/>', null, 'obj', 5) + textShape(32, '<a:p/>', null, 'title', 8);
+  const master = textShape(33, list(level(1, defaults('Wingdings'))), null, 'body', 0);
+  const extraParts = {
+    'deck/layout.xml': `<p:sldLayout ${XMLNS}>${shapeTree(layout)}</p:sldLayout>`,
+    'deck/_rels/layout.xml.rels': relationships(['master', 'slideMaster', 'styles/master.xml'],
+      ['color', 'themeOverride', 'styles/color.xml']),
+    'deck/styles/master.xml': `<p:sldMaster ${XMLNS}>${shapeTree(master)}<p:txStyles>
+      <p:titleStyle>${level(1, defaults('+mj-lt'))}</p:titleStyle>
+    </p:txStyles></p:sldMaster>`,
+    'deck/styles/_rels/master.xml.rels': relationships(['theme', 'theme', 'used.xml']),
+    'deck/styles/used.xml': `<a:theme ${XMLNS}><a:themeElements>${theme('Symbol', 'Arial')}</a:themeElements></a:theme>`,
+    'deck/styles/color.xml': `<a:themeOverride ${XMLNS}><a:clrScheme name="Color only"/></a:themeOverride>`,
+    'deck/chart.xml': `<c:chartSpace ${XMLNS}><c:chart><c:title>
+      <c:tx><c:rich>${paragraph('chart ' + symbol)}</c:rich></c:tx>
+      <c:txPr><a:p><a:pPr>${defaults('+mj-lt')}</a:pPr></a:p></c:txPr>
+    </c:title></c:chart></c:chartSpace>`,
+    'deck/_rels/chart.xml.rels': relationships(['override', 'themeOverride', 'styles/chart-theme.xml']),
+    'deck/styles/chart-theme.xml': `<a:themeOverride ${XMLNS}>${theme('Wingdings', 'Arial')}</a:themeOverride>`,
+    'deck/extended-chart.xml': `<cx:chartSpace ${XMLNS}><cx:chart><cx:title>
+      <cx:tx><cx:rich>${paragraph('extended chart ' + symbol)}</cx:rich></cx:tx>
+    </cx:title></cx:chart><cx:txPr><a:p><a:pPr>${defaults('+mj-lt')}</a:pPr></a:p></cx:txPr></cx:chartSpace>`,
+    'deck/diagram.xml': `<d:dataModel ${XMLNS}><d:ptLst>
+      <d:pt modelId="x"><d:t>${list(`<a:defPPr>${defaults('+mj-lt')}</a:defPPr>`)}${paragraph('diagram ' + symbol)}</d:t></d:pt>
+      <d:pt modelId="y"><d:t><a:p>${run('unknown ' + symbol, '<a:ea typeface="Symbol"/>')}</a:p></d:t></d:pt>
+    </d:ptLst></d:dataModel>`,
+  };
+  const presentationDefaults = `<p:defaultTextStyle>${level(3, defaults('Symbol'))}</p:defaultTextStyle>`;
+  const extraRelationships = [['extended-chart', 'chartEx', '../extended-chart.xml']];
+  const { dir, source } = await workspace(t, slideFixture({ selectedContent, presentationDefaults, extraRelationships, extraParts }));
+  const { view, files, document } = await parse(source, join(dir, 'font-output'), DEFAULTS, { start: 2 });
+  assert.equal(document.texts.find(text => text.sourceObject === 'deck/slides/First.xml#shape-25/paragraph-1').text, '→');
+  for (const reading of ['theme →', '→ list →[U+F0AE]', 'layout →', 'master 🟓', 'presentation →',
+    '[chart: chart 🟓;', '[chart: extended chart →;', 'diagram →', 'unknown [U+F0AE]']) assert.ok(view.includes(reading), reading);
+  const { mappings, unmapped } = JSON.parse(files['compatibility-audit.json']);
+  assert.deepEqual(mappings.map(({ part, decoded, fontSource }) => [part, decoded, fontSource.scope, fontSource.part, fontSource.themePart]), [
+    ['deck/slides/First.xml', '→', 'list-style', 'deck/slides/First.xml', undefined],
+    ['deck/slides/First.xml', '→', 'layout-placeholder', 'deck/layout.xml', undefined],
+    ['deck/slides/First.xml', '🟓', 'master-placeholder', 'deck/styles/master.xml', undefined],
+    ['deck/slides/First.xml', '→', 'master-text-style', 'deck/styles/master.xml', 'deck/styles/used.xml'],
+    ['deck/slides/First.xml', '→', 'presentation-default', 'deck/source.xml', undefined],
+    ['deck/slides/First.xml', '→', 'shape-style', 'deck/slides/First.xml', 'deck/styles/used.xml'],
+    ['deck/chart.xml', '🟓', 'chart-text-style', 'deck/chart.xml', 'deck/styles/chart-theme.xml'],
+    ['deck/diagram.xml', '→', 'list-style', 'deck/diagram.xml', 'deck/styles/used.xml'],
+    ['deck/extended-chart.xml', '→', 'chart-text-style', 'deck/extended-chart.xml', 'deck/styles/used.xml'],
+  ]);
+  assert.deepEqual(unmapped.map(({ font, marker }) => [font, marker]), [['Arial', '[U+F0AE]'], [null, '[U+F0AE]']]);
 });
 
 test('PPTX replaces slide-number fields inline without replacing cached dates or ordinary runs', async t => {

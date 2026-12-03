@@ -1,6 +1,18 @@
 import { isNamespace } from './pptx-xml.js';
 import { XmlNode } from './word-xml.js';
 
+const reparentedPaths = new WeakMap<XmlNode, number[]>();
+
+export function sourceXmlPath(node: XmlNode): number[] {
+  const suffix: number[] = [];
+  for (let current: XmlNode | undefined = node; current; current = current.parent) {
+    const prefix = reparentedPaths.get(current);
+    if (prefix) return [...prefix, ...suffix.reverse()];
+    if (current.parent) suffix.push(current.index);
+  }
+  return suffix.reverse();
+}
+
 export function appendNode(parent: XmlNode, ns: string, local: string, attributes: Record<string, string> = {}): XmlNode {
   const node = createNode(parent, ns, local, attributes, parent.children.length);
   if (parent.children.length) parent.children.push(node);
@@ -30,7 +42,10 @@ export function replaceNode(original: XmlNode, replacements: readonly XmlNode[],
   if (!parent) return false;
   const at = parent.children.indexOf(original);
   if (at < 0) return false;
-  for (const node of replacements) node.parent = parent;
+  for (const node of replacements) {
+    if (node.parent && node.parent !== parent && !reparentedPaths.has(node)) reparentedPaths.set(node, sourceXmlPath(node));
+    node.parent = parent;
+  }
   if (keepTail && replacements.length === 1) replacements[0]!.tail = original.tail;
   if (!replacements.length) parent.children.splice(at, 1);
   else if (replacements.length === 1) parent.children[at] = replacements[0]!;

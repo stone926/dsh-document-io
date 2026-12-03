@@ -36,6 +36,7 @@ import { materializeReadingText, projectReading, projectSlideReading } from './r
 import { readingSummary, windowCandidate } from './resource-window.js';
 import { portableResource, prepareBundleExport, type PortableImageAsset } from './portable-export.js';
 import { WORKSHEET_REVEAL_SCHEMA } from './worksheet-reveal.js';
+import { prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from './embedded-office-resources.js';
 
 export { READING_VERSION, WORD_READING_VERSION } from './resource-binding.js';
 function imageLabel(format: string, metadata: ImageMetadata, recipe?: ImageResource): ImageLabel {
@@ -109,8 +110,8 @@ export class DocumentResources {
   async backendIdentity(format: string, signal?: AbortSignal) {
     return backendIdentity(this, format, signal);
   }
-  project(state: ResourceState, parsed: DerivedArtifact, pictureResources: PreparedPicture[] = [], prefix = '') {
-    return projectReading(this, state, parsed, pictureResources, prefix);
+  project(state: ResourceState, parsed: DerivedArtifact, pictureResources: PreparedPicture[] = [], prefix = '', embedded?: EmbeddedOfficeReference[]) {
+    return projectReading(this, state, parsed, pictureResources, prefix, undefined, embedded);
   }
   private async preparePresentationPictures(state: ResourceState, parsed: DerivedArtifact): Promise<PreparedPicture[]> {
     const pictureResources = preparedPictures(parsed.artifacts);
@@ -151,7 +152,8 @@ export class DocumentResources {
       const parsed = await this.service.derive('parse', { ...bound.args, page, parserFingerprint: state.recipe.backend ?? undefined, signal: sharedSignal },
         { forPublication: true });
       const pictures = await this.preparePresentationPictures(state, parsed);
-      const projection = projectSlideReading(this, state, page, parsed, pictures);
+      const embedded = await prepareEmbeddedOfficeReferences(this, bound, parsed, sharedSignal);
+      const projection = projectSlideReading(this, state, page, parsed, pictures, embedded);
       return this.registry.locked(mount, current => {
         if (current.resources[route]) return current;
         this.recordPresentationIdentity(current, parsed);
@@ -172,7 +174,7 @@ export class DocumentResources {
       if (priorFailure && isSourceFailure(priorFailure.code) && priorFailure.configuration === configuration) {
         throw new DocumentError(priorFailure.code, priorFailure.message, { ...priorFailure, retryClass: 'changed-request' });
       }
-      let parsed: DerivedArtifact, pictureResources: PreparedPicture[] = [];
+      let parsed: DerivedArtifact, pictureResources: PreparedPicture[] = [], embedded: EmbeddedOfficeReference[] = [];
       try {
         parsed = await this.service.derive('parse', { ...bound.args, page: undefined, parserFingerprint: state.recipe.backend ?? undefined,
           selection: state.recipe.selection ?? undefined, signal: sharedSignal }, { forPublication: isWorkbook(state.format) || isPresentation(state.format) });
@@ -180,7 +182,10 @@ export class DocumentResources {
           const manifest = JSON.parse(parsed.artifacts['ebook-images.json']!.toString('utf8')) as EbookImageManifest;
           pictureResources = await prepareEbookPictures(manifest, parsed.artifacts, (bytes, suffix) => this.registry.putBytes(state, bytes, suffix));
         }
-        if (isPresentation(state.format)) pictureResources = await this.preparePresentationPictures(state, parsed);
+        if (isPresentation(state.format)) {
+          pictureResources = await this.preparePresentationPictures(state, parsed);
+          embedded = await prepareEmbeddedOfficeReferences(this, bound, parsed, sharedSignal);
+        }
       } catch (caught) {
         const e = caught as DocumentError;
         const code = typeof e?.code === 'string' ? e.code : 'DOCUMENT_PARSE_FAILED';
@@ -211,7 +216,7 @@ export class DocumentResources {
           current.sourcePageCount = parsed.metadata.pageCount ?? null;
         }
         if (!current.resources['index.txt'] && !isEbook(current.format)) this.registry.publish(current, 'index.txt', { type: 'text', lines: [`Source: ${current.source.sourcePath}`, `Source pages: ${current.sourcePageCount ?? 'unknown'}`, 'Figure and table totals: not inventoried globally.'], selection: 'initial inventory', representation: 'source-inventory-v4', references: [], alerts: [], processedUnits: 0, totalUnits: 0 });
-        const projection = this.project(current, parsed, pictureResources);
+        const projection = this.project(current, parsed, pictureResources, '', embedded);
         const projectedRaw = projection.view.raw;
         const sourceMap = { serializerVersion: isEbook(current.format) ? EBOOK_SOURCE_MAP_SERIALIZER_VERSION : READING_VERSION,
           totalLines: projection.view.lines.length, blocks: projection.view.blocks };

@@ -6,13 +6,14 @@ import { ownedPath, serveWorker, type WorkerFrame } from './node-worker-server.j
 import { packOfficeResult } from './office-result.js';
 import { officeParseFingerprint } from './office-parse-identity.js';
 import { disableSharpCache, withSharpOperation } from './sharp-runtime.js';
+import { MAX_EMBEDDED_OFFICE_DEPTH } from './embedded-office-artifacts.js';
 import type { DocumentConfig, Selection } from './service-types.js';
 import type { WorkerRequestData } from './worker-types.js';
 
 interface Request extends WorkerFrame {
   format: string; config: DocumentConfig; source: string; outputDir?: string; page?: number; pageLimit?: boolean;
   parserFingerprint?: string; selection?: Selection; slidePages?: readonly number[];
-  imagePlan?: WorkerRequestData['imagePlan']; failure?: WorkerRequestData['failure'];
+  imagePlan?: WorkerRequestData['imagePlan']; failure?: WorkerRequestData['failure']; originalPpt?: WorkerRequestData['originalPpt']; embeddedDepth?: number;
 }
 
 disableSharpCache();
@@ -26,7 +27,7 @@ await serveWorker('Office', (task: Request, root) => withSharpOperation(async ()
   const output = task.outputDir ? await ownedPath(root, task.outputDir, true) : undefined;
   if (output === source) throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Office artifacts require a separate directory.');
   if ((format === 'doc' || format === 'xls' || format === 'ppt') && (op === 'inspect' || op === 'prepare_legacy' || op === 'prepare_slide_pdf')) {
-    return packOfficeResult(await legacyOfficeOperation(op, source, format, output, config, task.pageLimit !== false, task.selection), source);
+    return packOfficeResult(await legacyOfficeOperation(op, source, format, output, config, task.pageLimit !== false, task.selection, task.page), source);
   }
   if (format === 'doc' && output && op === 'prepare_doc_field_visibility') {
     const { prepareDocFieldVisibility } = await import('./doc-field-visibility-preparation.js');
@@ -52,10 +53,24 @@ await serveWorker('Office', (task: Request, root) => withSharpOperation(async ()
   }
   if (format !== 'pptx' || op !== 'parse' || !output) throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Unsupported native Office worker operation.', { stage: 'ipc' });
   if (page !== undefined && slidePages !== undefined) throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Select a slide or a set of slides.', { stage: 'ipc' });
+  const embeddedDepth = task.embeddedDepth ?? 0;
+  if (!Number.isSafeInteger(embeddedDepth) || embeddedDepth < 0 || embeddedDepth > MAX_EMBEDDED_OFFICE_DEPTH) {
+    throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Invalid embedded presentation depth.', { stage: 'ipc' });
+  }
   const fingerprint = await officeParseFingerprint(config);
   if (task.parserFingerprint && fingerprint !== task.parserFingerprint) throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'Presentation parser changed before reading.', { retryable: true });
+  let originalPpt: WorkerRequestData['originalPpt'];
+  if (task.originalPpt !== undefined) {
+    if (!task.originalPpt || typeof task.originalPpt.file !== 'string' || typeof task.originalPpt.sha256 !== 'string'
+      || !/^[a-f0-9]{64}$/.test(task.originalPpt.sha256)) {
+      throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Invalid original presentation snapshot.', { stage: 'ipc' });
+    }
+    const file = await ownedPath(root, task.originalPpt.file, false);
+    if (file === source) throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Presentation snapshots must be distinct.', { stage: 'ipc' });
+    originalPpt = { file, sha256: task.originalPpt.sha256 };
+  }
   const { parsePresentation } = await import('./pptx-parser.js');
   const result = await parsePresentation(source, output, config, fingerprint,
-    slidePages ? { pages: slidePages } : page === undefined ? undefined : { start: page, end: page });
+    slidePages ? { pages: slidePages } : page === undefined ? undefined : { start: page, end: page }, undefined, originalPpt, embeddedDepth);
   return packOfficeResult(result, source);
 }));

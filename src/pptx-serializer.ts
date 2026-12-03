@@ -2,7 +2,7 @@ import { escapeLine } from './line-escape.js';
 import { SCRIPT_READING_TOKENS } from './pptx-text.js';
 import type { PptxBounds, PptxItem } from './pptx-types.js';
 
-export const PPTX_SERIALIZER_VERSION = 'presentation-view-v3';
+export const PPTX_SERIALIZER_VERSION = 'presentation-view-v4';
 const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|figure|media|textbox|labels|drawing|chart|diagram|embedded Word layout|comment|footnote|endnote|note|small|code|continued|no extracted text)\b/gim;
 const LINE_PREFIX_RESERVE = 22;
 const CONTINUATION_PREFIX = '[continued] ';

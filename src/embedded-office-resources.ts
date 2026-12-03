@@ -1,0 +1,68 @@
+import { hash, jsonBytes } from './resource-registry.js';
+import { aborted, DocumentError } from './errors.js';
+import { EMBEDDED_OFFICE_MANIFEST, MAX_EMBEDDED_OFFICE_DEPTH, embeddedOfficeArtifactKey,
+  parseEmbeddedOfficeManifest } from './embedded-office-artifacts.js';
+import type { EmbeddedOfficePlacement } from './embedded-office-artifacts.js';
+import type { DocumentResources } from './document-resources.js';
+import type { BoundResource, ResourceSource } from './resource-types.js';
+import type { DerivedArtifact, Source } from './service-types.js';
+
+export interface EmbeddedOfficeReference extends EmbeddedOfficePlacement { uri: string; ordinal: number }
+
+export function embeddedOfficeSource(parent: Source, source: ResourceSource, read: () => Promise<Buffer>): Source {
+  const { bytes } = source.embedding!;
+  return {
+    identity: source.sourceIdentity, path: source.sourcePath, version: parent.version, size: bytes,
+    world: parent.world, scope: parent.scope, embedding: source.embedding,
+    stat: async signal => {
+      const current = await parent.stat(signal);
+      return current && { kind: current.kind, version: current.version, size: bytes };
+    },
+    async *open(signal, maximum) {
+      aborted(signal);
+      if (maximum !== undefined && maximum < bytes) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Embedded Office input exceeds its byte limit.');
+      const payload = await read();
+      if (payload.byteLength !== bytes) throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'Embedded Office document has a different size.');
+      aborted(signal);
+      yield payload;
+    },
+  };
+}
+
+export async function prepareEmbeddedOfficeReferences(owner: Pick<DocumentResources, 'bind' | 'registry'>,
+  bound: BoundResource, parsed: DerivedArtifact, signal?: AbortSignal): Promise<EmbeddedOfficeReference[]> {
+  const manifest = parsed.artifacts[EMBEDDED_OFFICE_MANIFEST];
+  const parent = bound.state.source;
+  const depth = (parent.embedding?.depth ?? 0) + 1;
+  if (!manifest || depth > MAX_EMBEDDED_OFFICE_DEPTH) return [];
+  const { sourcePath, sourceIdentity, sourceHash, world } = parent.embedding?.root ?? parent;
+  const ordinals = new Map<number, number>();
+  const aliases = new Map<string, string>();
+  const references: EmbeddedOfficeReference[] = [];
+  for (const placement of parseEmbeddedOfficeManifest(manifest)) {
+    aborted(signal);
+    const { page, format, sha256, bytes } = placement;
+    const key = embeddedOfficeArtifactKey(placement);
+    let uri = aliases.get(key);
+    if (!uri) {
+      const payload = parsed.artifacts[key];
+      if (!Buffer.isBuffer(payload)) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Embedded Office source artifact is missing.');
+      const source: ResourceSource = {
+        sourcePath: `${parent.sourcePath} — embedded ${sha256.slice(0, 12)}.${format}`,
+        sourceIdentity: hash(jsonBytes([parent.sourceIdentity, parent.sourceHash, format, sha256])),
+        sourceHash: sha256, world: parent.world, scope: parent.scope,
+        embedding: { root: { sourcePath, sourceIdentity, sourceHash, world }, depth, bytes },
+      };
+      const registered = await owner.bind({ source: embeddedOfficeSource(bound.source, source, async () => payload), format, signal });
+      if (registered.state.format !== format || registered.state.source.sourceHash !== sha256) {
+        throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Embedded Office source identity does not match its manifest.');
+      }
+      uri = owner.registry.uri(registered.state.mount, 'reading.txt');
+      aliases.set(key, uri);
+    }
+    const ordinal = (ordinals.get(page) ?? 0) + 1;
+    ordinals.set(page, ordinal);
+    references.push({ ...placement, ordinal, uri });
+  }
+  return references;
+}

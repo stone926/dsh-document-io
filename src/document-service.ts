@@ -51,6 +51,7 @@ import { detectCfbDocument, hasCfbSignature } from './cfb-directory.js';
 import { NodeDocumentJobs } from './node-document-jobs.js';
 import { DEFAULT_CONFIG } from './config.js';
 import { keepDecodedStructure } from './decoded-structure.js';
+import { loadEmbeddedOfficeArtifacts } from './embedded-office-artifacts.js';
 
 const {
   maxInputBytes, maxDocumentPages, maxQueuedJobs, parseTimeoutMs, pdfTextTimeoutMs, officeRenderTimeoutMs,
@@ -616,7 +617,8 @@ export class DocumentService {
       }
       const semanticOptions = op === 'parse'
         ? { ...(isWorkbook(format) ? { workbookSchema: 1, selection } : {}), maxLineChars: jobConfig.maxLineChars,
-          ...(isPresentation(format) ? { ...(slidePages && { slidePages }), maxDocumentPages: jobConfig.maxDocumentPages, maxViewBytes: jobConfig.maxViewBytes, maxArtifactBytes: jobConfig.maxArtifactBytes,
+          ...(isPresentation(format) ? { ...(slidePages && { slidePages }), embeddedDepth: source.embedding?.depth ?? 0,
+            maxDocumentPages: jobConfig.maxDocumentPages, maxViewBytes: jobConfig.maxViewBytes, maxArtifactBytes: jobConfig.maxArtifactBytes,
             maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels, maxImageDimension: jobConfig.maxImageDimension ?? 8192 } : {}) }
         : { renderDpi: jobConfig.renderDpi, maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels, maxImageDimension: jobConfig.maxImageDimension ?? 8192 };
       const normalization = op === 'parse' && LEGACY[format] ? await this.officeFiles.health('normalize', signal) : undefined;
@@ -645,6 +647,8 @@ export class DocumentService {
             : await worker.request(op, {
             source: normalized?.file ?? snapshot.file, outputDir: snapshot.outputDir, format: effectiveFormat,
             ...(selection ? { selection } : {}), ...(effectiveFormat === 'xlsx' ? { valueOrigin: normalized ? 'normalized-file' : 'source-file' } : {}),
+            ...(format === 'ppt' && normalized && { originalPpt: { file: snapshot.file, sha256: snapshot.hash } }),
+            ...(effectiveFormat === 'pptx' && source.embedding && { embeddedDepth: source.embedding.depth }),
             ...(page === undefined ? {} : { page }), ...(slidePages && { slidePages }), config: jobConfig,
             ...(op === 'parse' && args.parserFingerprint ? { parserFingerprint: args.parserFingerprint } : {}),
             ...(op === 'render_page' ? { renderFingerprint: backendFingerprint, crop: args.crop, expectedPageCount: args.expectedPageCount } : {}),
@@ -677,8 +681,14 @@ export class DocumentService {
           if (document !== undefined) keepDecodedStructure(artifacts['document.json']!, document);
           let pictureWarnings: string[] = [];
           if (effectiveFormat === 'pptx' && op === 'parse') {
-            const remaining = jobConfig.maxArtifactBytes - Object.values(artifacts).reduce((sum, bytes) => sum + bytes.length, 0);
+            let remaining = jobConfig.maxArtifactBytes - Object.values(artifacts).reduce((sum, bytes) => sum + bytes.length, 0);
             if (remaining < 0) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Presentation text and source artifacts exceed their total byte budget.');
+            if (result.artifacts?.embeddedDocuments !== undefined) {
+              const embedded = await loadEmbeddedOfficeArtifacts(snapshot.outputDir!, result.artifacts.embeddedDocuments, remaining,
+                result.pageCount!, result.selectedSlides, sharedSignal);
+              Object.assign(artifacts, embedded);
+              remaining -= Object.values(embedded).reduce((sum, bytes) => sum + bytes.length, 0);
+            }
             if (pictureCount || result.artifacts?.pictures !== undefined) {
               const pictures = await loadPictureArtifacts(snapshot.outputDir, result.artifacts?.pictures, pictureCount ?? 0, remaining, jobConfig, sharedSignal);
               Object.assign(artifacts, pictures.files);

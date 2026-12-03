@@ -1,5 +1,6 @@
 import { drawingCoordinate, groupTransform } from './pptx-geometry.js';
-import { A, MC, P, R, child, descendants, get, isNamespace, isXml, qattr, xmlInteger } from './pptx-xml.js';
+import { isEquationProgram, type BoundPptxXmlFragment, type OleMathResult } from './pptx-ole-math.js';
+import { A, MC, P, R, child, children, descendants, get, isNamespace, isXml, qattr, xmlInteger } from './pptx-xml.js';
 import { appendNode, attached, cloneNode, createNode, replaceNode, xmlText } from './pptx-compat-tree.js';
 import { XmlNode } from './word-xml.js';
 
@@ -7,10 +8,18 @@ const OBJECT_MARKER_URI = 'urn:dsh-document-io:generated-object-marker';
 const GROUP_PROPERTIES = new Set(['nvGrpSpPr', 'grpSpPr', 'extLst']);
 
 export type PreviewAvailability = (relationshipId: string) => Promise<boolean>;
-export type OleDisposition = 'preview-picture' | 'fallback-picture' | 'text-marker' | 'not-shown-marker';
+export type OleDisposition = 'preview-picture' | 'fallback-picture' | 'decoded-text' | 'xml-fragment' | 'text-marker' | 'not-shown-marker';
 export interface OleEntry {
   ordinal: number; frame: XmlNode; data: XmlNode; program: string; wrapped: boolean;
-  replacement?: XmlNode; disposition?: OleDisposition;
+  object?: XmlNode; replacement?: XmlNode; disposition?: OleDisposition; previewRelationshipId?: string;
+  math?: OleMathResult;
+}
+export interface PptxEmbeddedBinding {
+  sourceId: string;
+  relationshipId: string;
+  program: string;
+  equation: boolean;
+  formulaFragment?: BoundPptxXmlFragment;
 }
 
 export async function fallbackImagesAvailable(branch: XmlNode, available: PreviewAvailability): Promise<boolean> {
@@ -37,12 +46,33 @@ function soleGroupWrapper(frame: XmlNode): { groups: XmlNode[]; alternate?: XmlN
     && choice!.children.length === 1 ? { groups, alternate, fallback: child(alternate, MC, 'Fallback') } : { groups };
 }
 
+function pictureRelationship(picture: XmlNode): string | undefined {
+  return qattr(child(child(picture, P, 'blipFill'), A, 'blip'), R, 'embed');
+}
+
 function previewPicture(node: XmlNode): XmlNode | undefined {
   for (const picture of descendants(node, P, 'pic')) {
-    const image = child(child(picture, P, 'blipFill'), A, 'blip');
-    if (qattr(image, R, 'embed') && child(child(picture, P, 'nvPicPr'), P, 'cNvPr')) return picture;
+    if (pictureRelationship(picture) && child(child(picture, P, 'nvPicPr'), P, 'cNvPr')) return picture;
   }
   return undefined;
+}
+
+function embeddedPreview(entry: OleEntry): XmlNode | undefined {
+  const { object, data } = entry;
+  if (!object) return previewPicture(data);
+  const own = previewPicture(object);
+  if (own) return own;
+  const relationshipId = qattr(object, R, 'id');
+  if (!relationshipId) return;
+  for (let branch = object.parent; branch && branch !== data; branch = branch.parent) {
+    if (!isXml(branch, MC, 'Choice') || !isXml(branch.parent, MC, 'AlternateContent')) continue;
+    const fallback = child(branch.parent, MC, 'Fallback');
+    const alternate = fallback && selectedOleObject(fallback);
+    if (alternate && qattr(alternate, R, 'id') === relationshipId && oleDisplayMode(alternate) === oleDisplayMode(object)) {
+      const picture = previewPicture(alternate);
+      if (picture) return picture;
+    }
+  }
 }
 
 function withAttributes(source: XmlNode, parent: XmlNode, attrs: Record<string, string>): XmlNode {
@@ -152,14 +182,31 @@ export function oleFrames(root: XmlNode): { ordinal: number; frame: XmlNode; dat
   return frames;
 }
 
-export function wordOleRelationship(data: XmlNode): string | undefined {
-  const object = data.children[0];
-  if (data.children.length !== 1 || !isXml(object, P, 'oleObj')) return;
-  const program = get(object, 'progId')?.toLowerCase();
+function selectedOleObject(data: XmlNode): XmlNode | undefined {
+  for (let branch: XmlNode | undefined = data; branch?.children.length === 1;) {
+    const node: XmlNode = branch.children[0]!;
+    if (isXml(node, P, 'oleObj')) return node;
+    if (!isXml(node, MC, 'AlternateContent')) return;
+    branch = child(node, MC, 'Choice') ?? child(node, MC, 'Fallback');
+  }
+}
+
+export function oleDisplayMode(object: XmlNode | undefined): 'icon' | 'link' | undefined {
   const icon = get(object, 'showAsIcon')?.trim();
-  if ((program === 'word.document.12' || program === 'word.documentmacroenabled.12')
-    && (icon === undefined || icon === 'false' || icon === '0')
-    && child(object, P, 'embed') && !child(object, P, 'link')) return qattr(object, R, 'id');
+  if (icon !== undefined && icon !== 'false' && icon !== '0') return 'icon';
+  if (child(object, P, 'link')) return 'link';
+}
+
+export function embeddedOleRelationship(object: XmlNode | undefined): string | undefined {
+  if (!child(object, P, 'link') && children(object, P, 'embed').length === 1) return qattr(object, R, 'id');
+}
+
+export function wordOleRelationship(data: XmlNode): string | undefined {
+  const object = selectedOleObject(data);
+  const program = get(object, 'progId')?.toLowerCase();
+  if ((program === 'word.document.12' || program === 'word.documentmacroenabled.12') && !oleDisplayMode(object)) {
+    return embeddedOleRelationship(object);
+  }
 }
 
 export function textlessOleObjects(frames: ReturnType<typeof oleFrames>, root: XmlNode): OleEntry[] {
@@ -168,12 +215,13 @@ export function textlessOleObjects(frames: ReturnType<typeof oleFrames>, root: X
     if (!attached(entry.frame, root) || xmlText(entry.frame).trim()) continue;
     const objects = [...descendants(entry.data, P, 'oleObj')];
     if (!objects.length) continue;
-    const program = objects.map(node => get(node, 'progId')).find(Boolean) ?? '';
+    const object = selectedOleObject(entry.data);
+    const program = (object ? get(object, 'progId') : objects.map(node => get(node, 'progId')).find(Boolean)) ?? '';
     let wrapped = false;
     for (let parent = entry.frame.parent; parent; parent = parent.parent) {
       if (isNamespace(parent.ns, MC) && (parent.local === 'Choice' || parent.local === 'Fallback')) { wrapped = true; break; }
     }
-    found.push({ ...entry, program, wrapped });
+    found.push({ ...entry, object, program, wrapped });
   }
   return found;
 }
@@ -184,6 +232,7 @@ function replaceObject(entry: OleEntry, target: XmlNode, replacement: XmlNode, d
   if (!replaceNode(target, [replacement], true)) return 0;
   entry.replacement = replacement;
   entry.disposition = disposition;
+  if (isXml(replacement, P, 'pic')) entry.previewRelationshipId = pictureRelationship(replacement);
   return removed;
 }
 
@@ -191,7 +240,7 @@ export async function replaceOlePictures(objects: OleEntry[], root: XmlNode, ava
   let removed = 0;
   for (const entry of objects) {
     if (!attached(entry.frame, root)) continue;
-    const preview = previewPicture(entry.data);
+    const preview = embeddedPreview(entry);
     if (preview && await fallbackImagesAvailable(preview, available)) {
       removed += replaceObject(entry, entry.frame, pictureReplacement(entry.frame, preview, entry.data), 'preview-picture');
       continue;
@@ -210,7 +259,11 @@ export function markOleObjects(objects: OleEntry[], root: XmlNode): number {
   let removed = 0;
   for (const entry of objects) {
     if (entry.replacement || !attached(entry.frame, root)) continue;
-    if (entry.program.toLowerCase().startsWith('equation.')) {
+    if (entry.math?.text) {
+      entry.disposition = 'decoded-text';
+    } else if (entry.math?.formulaFragment) {
+      entry.disposition = 'xml-fragment';
+    } else if (!oleDisplayMode(entry.object) && (entry.math?.equation || isEquationProgram(entry.program))) {
       removed += replaceObject(entry, entry.frame, markerShape(entry.frame, '[equation object not decoded]'), 'text-marker');
     } else if (entry.wrapped) {
       removed += replaceObject(entry, entry.frame, markerShape(entry.frame, '[embedded object not shown]'), 'not-shown-marker');

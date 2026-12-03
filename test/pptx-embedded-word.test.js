@@ -77,7 +77,7 @@ async function fixture(t, { relation = 'package', external = false, bytes = tabl
 test('PPTX projects embedded Word grids at the live frame, preserving available previews and source cells', async t => {
   const read = await fixture(t, { second: true });
   const { metadata, view, document } = await read();
-  assert.match(view, /^\[Slide 1\]\nBefore\n\[Table #\/tables\/0\]\n\[Figure #\/pictures\/0\]\nAfter\n\[Table #\/tables\/1\]\n\[embedded Word layout; view="image" page=1\]/m);
+  assert.match(view, /^\[Slide 1\]\nBefore\n\[Table #\/tables\/0\]\n\[Figure #\/pictures\/0\]\n\[embedded DOCX document\]\nAfter\n\[Table #\/tables\/1\]\n\[embedded Word layout; view="image" page=1\]\n\[embedded DOCX document\]/m);
   assert.ok(metadata.artifacts.pictures);
   assert.equal(document.pictures[0].sourceObject, `${SLIDE}#shape-4`);
   assert.equal(document.tables.length, 2);
@@ -101,7 +101,7 @@ test('PPTX projects embedded Word grids at the live frame, preserving available 
 test('PPTX retains the displayed icon for embedded Word packages marked to show as an icon', async t => {
   const read = await fixture(t, { icon: true });
   const { metadata, view, document } = await read();
-  assert.match(view, /Before\n\[Figure #\/pictures\/0\]\nAfter/);
+  assert.match(view, /Before\n\[Figure #\/pictures\/0\]\n\[embedded DOCX document\]\nAfter/);
   assert.ok(metadata.artifacts.pictures);
   assert.equal(document.tables.length, 0);
   assert.doesNotMatch(metadata.warnings.join('\n'), /PPTX_EMBEDDED_WORD_/);
@@ -135,7 +135,7 @@ test('PPTX retains the preview when Word table visibility or tracked table struc
   ]) await t.test(label, async t => {
     const read = await fixture(t, { bytes: tablePackage(body) });
     const { metadata, view, document } = await read();
-    assert.match(view, /Before\n\[Figure #\/pictures\/0\]\nAfter/);
+    assert.match(view, /Before\n\[Figure #\/pictures\/0\]\n\[embedded DOCX document\]\nAfter/);
     assert.equal(document.tables.length, 0);
     assert.ok(metadata.warnings.some(value => value.startsWith('PPTX_EMBEDDED_WORD_PARTIAL:')));
   });
@@ -150,7 +150,9 @@ test('PPTX keeps the preview when a Word target is malformed, external, or outsi
   ]) await t.test(label, async t => {
     const read = await fixture(t, { ...options, second: label === 'object limit' });
     const { metadata, view, document } = await read({ ...DEFAULTS, ...overrides });
-    assert.match(view, /Before\n\[Figure #\/pictures\/0\]\nAfter/);
+    const expected = label === 'object limit' ? /Before\n\[Figure #\/pictures\/0\]\n\[embedded DOCX document\]\nAfter/
+      : /Before\n\[Figure #\/pictures\/0\]\nAfter/;
+    assert.match(view, expected);
     assert.equal(document.tables.length, 0);
     const warning = metadata.warnings.find(value => value.startsWith('PPTX_EMBEDDED_WORD_UNAVAILABLE:'));
     assert.match(warning, reason);
@@ -159,4 +161,25 @@ test('PPTX keeps the preview when a Word target is malformed, external, or outsi
       assert.ok(metadata.warnings.some(value => value.startsWith('PPTX_EMBEDDED_WORD_LIMIT:')));
     }
   });
+});
+
+test('PPTX projects related Word table XML through the same merged-cell and formula reader', async t => {
+  const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const math = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
+  const bytes = Buffer.from(tableXml().replace('<w:tbl>', `<w:tbl xmlns:w="${word}" xmlns:m="${math}">`));
+  const read = await fixture(t, { bytes });
+  const { metadata, view, document } = await read();
+  assert.match(view, /Before\n\[Table #\/tables\/0\]\n\[Figure #\/pictures\/0\]\nAfter/);
+  assert.equal(document.tables.length, 1);
+  const [table] = document.tables;
+  assert.deepEqual(table.embeddedWord, { relationshipId: 'object', sourceObject: `${EMBEDDED}#root`, fragment: true });
+  assert.deepEqual({ ...table.xmlFragment, sha256: Boolean(table.xmlFragment.sha256) },
+    { part: EMBEDDED, relationshipId: 'object', nodePath: [], sha256: true });
+  assert.match(table.xmlFragment.sha256, /^[a-f0-9]{64}$/u);
+  assert.equal(table.prov[0].bbox.t, 500);
+  assert.deepEqual(table.data.table_cells.map(cell => cell.text), ['阶段', '成本', '$x$', 's_{2}', '12', '321']);
+  assert.deepEqual([table.data.table_cells[0].row_span, table.data.table_cells[0].col_span], [2, 2]);
+  assert.match(table.data.table_cells[2].formulaSource, /object\.package#node-/u);
+  assert.equal(metadata.artifacts.embeddedDocuments, undefined);
+  assert.doesNotMatch(metadata.warnings.join('\n'), /PPTX_EMBEDDED_WORD_UNAVAILABLE/);
 });
