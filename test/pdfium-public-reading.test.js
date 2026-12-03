@@ -41,6 +41,47 @@ async function readJson(service, args, resourceUri) {
   return JSON.parse(result.lines.map(line => line.text).join('\n'));
 }
 
+test('PDFium maps filled rules, blank cells, and wrapped text into the same physical table row', async t => {
+  const text = (x, y, value) => `BT /F1 10 Tf ${x} ${y} Td (${value}) Tj ET`;
+  const heading = text(50, 750, 'Course list');
+  const columns = [50, 110, 270, 370, 550];
+  const rows = [720, 690, 650, 620, 590];
+  const horizontal = rows.map(y => `50 ${y} 500 0.5 re f`);
+  const vertical = columns.map(x => `${x} 590 0.5 130.5 re f`);
+  const cellClip = 'q 270.5 620.5 99.5 29.5 re W n';
+  const cellOverflow = text(267, 633, 'Wide');
+  const cells = [text(60, 706, 'No.'), text(125, 706, 'Course'), text(290, 706, 'Teacher'),
+    text(390, 706, 'Code'), text(60, 670, '1'), text(125, 679, 'Long | course'),
+    text(125, 665, 'continued'), text(390, 670, 'A1'), text(60, 633, '2'),
+    text(125, 633, 'Geometry'), `${cellClip}\n${cellOverflow}\nQ`, text(390, 633, 'B1'),
+    text(60, 603, '3'), text(125, 603, 'History'), text(290, 603, 'T. Lee')];
+  const page = (...commands) => [{ commands: commands.join('\n') }];
+  const partial = vertical.map((rule, index) => index === 2 ? '270 690 0.5 30.5 re f' : rule);
+  const unclipped = cells.map(command => command.includes(cellClip) ? cellOverflow : command);
+  const bytes = pdfDocumentBytes([page(heading, ...cells, ...horizontal, ...vertical),
+    page(heading, ...cells, ...horizontal, ...partial), page(heading, ...cells), page(heading, ...unclipped, ...horizontal, ...vertical)],
+    { unicode: { '31': '1', '32': '2', '33': '3' } });
+  const { service, args } = await setup(t, bytes);
+  const reading = await service.readResource({ ...args, page: 1 });
+  assert.deepEqual(reading.lines.map(line => line.text), ['[page 1]', 'Course list', '| No. | Course | Teacher | Code |',
+    '| 1 | Long \\| course<br>continued |  | A1 |', '| 2 | Geometry | Wide | B1 |', '| 3 | History | T. Lee |  |']);
+
+  const map = await readJson(service, args, `${reading.root}pages/1/source-map.json`);
+  const data = await readJson(service, args, `${reading.root}pages/1/data.json`);
+  const source = data.pages[0].text.split(/\r\n?|\n/);
+  const wrapped = map.lines[3];
+  assert.equal(wrapped.bboxScope, 'source-table-row');
+  assert.equal(wrapped.cells.length, 4);
+  assert.deepEqual(wrapped.cells[2], []);
+  assert.deepEqual(wrapped.cells[1].map(([line, start, end]) => source[line - 1].slice(start, end)), ['Long | course', 'continued']);
+  assert.ok(data.pages[0].declarations.length);
+  for (const physicalPage of [2, 3, 4]) {
+    const fallback = await service.readResource({ ...args, page: physicalPage });
+    assert.ok(fallback.lines.some(line => line.text.includes('Long | course')));
+    assert.ok(fallback.lines.every(line => !line.text.startsWith('| ')));
+  }
+});
+
 function declarationSpans(page) {
   return (page.declarations ?? []).map(({ kind, nativeRange, logicalRange }) => ({
     kind, nativeRange, logicalRange,

@@ -5,8 +5,8 @@ import { isObjectMarker, PptxCompatibility } from '../dist/pptx-compat.js';
 import { shapeTree } from '../dist/pptx-geometry.js';
 import { detectShapeGrid } from '../dist/pptx-shape-grid.js';
 import { fillPptxTableCells } from '../dist/pptx-table-fill.js';
-import { nativeTable, tableRecord } from '../dist/pptx-tables.js';
-import { furnitureEvidence, shapeParagraphs } from '../dist/pptx-text.js';
+import { nativeTable, tableCell, tableRecord } from '../dist/pptx-tables.js';
+import { furnitureEvidence, paragraphFormulaColumn, shapeParagraphs } from '../dist/pptx-text.js';
 import { DrawingTextStyles } from '../dist/pptx-text-styles.js';
 import { pptxProvenance } from '../dist/pptx-types.js';
 import { A, A14, M, MC, P, R, descendants } from '../dist/pptx-xml.js';
@@ -36,6 +36,74 @@ const drawingMath = body => `<d:m><m:oMath>${body}</m:oMath></d:m>`;
 const slide = body => parse(xml('sld', `<p:cSld><p:spTree>${body}</p:spTree></p:cSld>`));
 const group = (shapes, extra = '') => `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="8"/></p:nvGrpSpPr><p:grpSpPr>${transform('a:xfrm', [1000, 2000, 800000, 400000], extra,
   '<a:chOff x="0" y="0"/><a:chExt cx="400000" cy="200000"/>')}</p:grpSpPr>${shapes}</p:grpSp>`;
+
+test('PPTX OMML retains row evidence for a whole single-column formula', async () => {
+  const matrix = rows => `<m:m>${rows.map(row => `<m:mr>${row.map(value => `<m:e>${mathRun(value)}</m:e>`).join('')}</m:mr>`).join('')}</m:m>`;
+  const column = matrix([['1,02'], ['a+b']]);
+  const paragraphs = [column, matrix([['1', '2'], ['3', '4']]), `<m:d><m:e>${column}</m:e></m:d>`]
+    .map(source => `<a:p>${drawingMath(source)}</a:p>`).join('')
+    + `<a:p>${drawingRun('label', 0)}${drawingMath(column)}</a:p>`;
+  const root = await slide(textbox(2, paragraphs));
+  await new PptxCompatibility().normalize(root, SLIDE, 2);
+  const [shape] = shapeTree(root);
+  const result = shapeParagraphs(shape.element, new DrawingTextStyles(SLIDE));
+  assert.deepEqual(result.map(({ element }) => paragraphFormulaColumn(element)), [['1,02', 'a+b'], undefined, undefined, undefined]);
+  assert.match(result[0].text, /begin\{matrix\}/u);
+});
+
+function legacyOverlayFixture({ incomplete = false } = {}) {
+  const cells = Array.from({ length: 12 }, (_, index) => tableCell(Math.floor(index / 4), index % 4, '', 1, 1,
+    { sourceObject: `native-${index}` }));
+  const table = tableRecord(1, [0, 0, 400, 300], 3, 4, cells, 'table',
+    { columnWidths: [100, 100, 100, 100], rowHeights: [60, 140, 100], geometryTrusted: true });
+  const texts = [];
+  function add(text, column, top, bottom, formulaColumnRows) {
+    const left = column * 100 + 25;
+    const item = { self_ref: `#/texts/${texts.length}`, label: 'paragraph', content_layer: 'body', text,
+      prov: [pptxProvenance(1, [left, top, left + 50, bottom])], formulaColumnRows };
+    texts.push(item);
+    return item;
+  }
+  for (let column = 0; column < 4; column++) {
+    add(`Header ${column}`, column, 5, 15);
+    add(`$H_${column}$`, column, 20, 30);
+    const rows = incomplete && column === 3 ? ['1'] : ['1', '\\text{009,}'];
+    add('$\\begin{matrix}' + rows.join(' \\\\ ') + '\\end{matrix}$', column, 66, 112, rows);
+    add('$\\begin{matrix}3 \\\\ 4\\end{matrix}$', column, 120, 166, ['3', '4']);
+    add('$5$', column, 174, 188);
+    if (column === 3) add('$T=9$', column, 248, 258);
+    else for (const center of [220, 242, 264, 286]) add(`$S_{${center}}$`, column, center - 5, center + 5);
+  }
+  return { table, texts };
+}
+
+test('legacy overlay tables retain positional row spans and formula source cells', () => {
+  const { table, texts } = legacyOverlayFixture();
+  const measured = fillPptxTableCells({ tables: [table], texts }, new Map([[texts[2], '#/pictures/0']]), true);
+  assert.equal(new Set(measured.sources).size, texts.length);
+  assert.equal(table.formulaOverlaySources, undefined);
+  assert.equal(table.data.num_rows, 10);
+  assert.equal(table.geometryTrusted, false);
+  assert.deepEqual(table.reconstruction.nativeRows, [{ height: 60, projectedRows: 1 }, { height: 140, projectedRows: 5 }, { height: 100, projectedRows: 4 }]);
+  const cell = (row, col) => table.data.table_cells.find(value => value.start_row_offset_idx === row && value.start_col_offset_idx === col);
+  assert.deepEqual(cell(0, 0).textSources, ['#/texts/0', '#/texts/1']);
+  assert.equal(cell(0, 0).text, 'Header 0\n$H_0$');
+  assert.equal(cell(2, 0).text, '$\\text{009,}$');
+  assert.equal(cell(2, 0).formulaRow, 2);
+  assert.equal(cell(2, 0).formulaSource, '#/texts/2');
+  assert.equal(cell(2, 0).sourceObject, 'native-4');
+  assert.equal(cell(6, 3).row_span, 4);
+  assert.deepEqual(table.formulaPreviews, [{ row: 1, column: 0, picture: '#/pictures/0' }]);
+  assert.match(projectTable(table).lines[6], /r7c4:r10c4="\$T=9\$"/u);
+});
+
+test('legacy overlay row inference retains the original grid on conflicting matrix evidence', () => {
+  const { table, texts } = legacyOverlayFixture({ incomplete: true });
+  fillPptxTableCells({ tables: [table], texts }, undefined, true);
+  assert.equal(table.reconstruction, undefined);
+  assert.equal(table.data.num_rows, 3);
+  assert.ok(table.formulaOverlaySources.includes('#/texts/2'));
+});
 
 test('PPTX compatibility chooses namespace URIs and audits symbol scalars before projecting OMML', async () => {
   const properties = '<a:pPr><a:defRPr><a:sym typeface="Symbol"/></a:defRPr></a:pPr>';

@@ -3,6 +3,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { crc32, deflateSync } from 'node:zlib';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { DEFAULTS } from '../dist/document-service.js';
 import { inspectOfficeImageInput } from '../dist/office-image-inspection.js';
@@ -65,7 +66,31 @@ function slideFixture({ poison = false, selectedContent = '', presentationDefaul
     'deck/comments/page.xml': `<p:cmLst ${XMLNS}><p:cm authorId="7" dt="2025-01-04T06:15:00Z"><p:text>Comment text</p:text></p:cm></p:cmLst>`,
     'deck/chart.xml': chart, 'deck/diagram.xml': diagram, ...extraParts,
   };
-  return Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([path, xml]) => [path, strToU8(xml)]))));
+  return Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([path, value]) => [path,
+    typeof value === 'string' ? strToU8(value) : value]))));
+}
+
+function paragraphPreviewPng(bands) {
+  const chunk = (type, data) => {
+    const bytes = Buffer.alloc(data.length + 12);
+    bytes.writeUInt32BE(data.length);
+    bytes.write(type, 4);
+    data.copy(bytes, 8);
+    bytes.writeUInt32BE(crc32(bytes.subarray(4, -4)), bytes.length - 4);
+    return bytes;
+  };
+  const width = 20, height = 20;
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 6], 8);
+  const stride = 1 + 4 * width, pixels = Buffer.alloc(stride * height);
+  for (let row = 0; row < height; row++) {
+    const ink = bands.some(([top, bottom]) => row >= top && row < bottom);
+    if (ink) for (let x = 2; x < 18; x++) pixels[row * stride + (x + 1) * 4] = 255;
+  }
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header),
+    chunk('IDAT', deflateSync(pixels)), chunk('IEND', Buffer.alloc(0))]);
 }
 
 async function workspace(t, bytes) {
@@ -84,6 +109,51 @@ async function parse(source, output, config, selection) {
   return { metadata, files, view: files['view.txt'].toString(),
     document: JSON.parse(files['document.json']), index: JSON.parse(files['line-index.json']) };
 }
+
+test('PPTX orders blank-separated placeholder paragraphs around sibling tables with matching fallback evidence', async t => {
+  const mc = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
+  const first = 'First heading', second = 'Second heading';
+  const contents = textShape(30, `${paragraph(first)}<a:p/>${paragraph(second)}`, null, 'obj', 5);
+  const placeholder = textShape(30, '<a:p/>', null, 'obj', 5);
+  const fill = rect => `<a:blipFill><a:blip r:embed="preview"/><a:stretch><a:fillRect ${rect}/></a:stretch></a:blipFill>`;
+  const table = (id, y, text) => graphic(id, y, `<a:tbl><a:tblGrid><a:gridCol w="500000"/></a:tblGrid>
+    <a:tr h="100000"><a:tc><a:txBody>${paragraph(text)}</a:txBody></a:tc></a:tr></a:tbl>`);
+  const cases = [
+    { name: 'aligned', interleave: true },
+    { name: 'unlocked', unlocked: true },
+    { name: 'ambiguous', bands: [[1, 3], [8, 10], [14, 16]] },
+    { name: 'substantial stretch', rect: 't="15000"' },
+    { name: 'no sibling in the gap', y: 1_400_000 },
+  ];
+  for (const { name, interleave, unlocked, rect = 't="-4" b="5"', bands = [[1, 3], [14, 16]], y = 1_550_000 } of cases) await t.test(name, async t => {
+    const fallback = placeholder.replace('<p:spPr></p:spPr>', `<p:spPr>${fill(rect)}</p:spPr>`)
+      .replace('<p:cNvSpPr/>', unlocked ? '<p:cNvSpPr/>' : '<p:cNvSpPr><a:spLocks noMove="1" noResize="1" noTextEdit="1"/></p:cNvSpPr>');
+    const selectedContent = `<mc:AlternateContent xmlns:mc="${mc}"><mc:Choice Requires="a">${contents}</mc:Choice>
+      <mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>` + table(31, 1_900_000, 'Second table') + table(32, y, 'First table');
+    const layout = textShape(33, '<a:p/>', null, 'obj', 5);
+    const master = textShape(34, '<a:p/>', [100_000, 1_350_000, 600_000, 600_000], 'body', 5);
+    const bytes = slideFixture({ selectedContent, extraRelationships: [['preview', 'image', '../image.png']], extraParts: {
+      'deck/layout.xml': `<p:sldLayout ${XMLNS}>${shapeTree(layout)}</p:sldLayout>`,
+      'deck/_rels/layout.xml.rels': relationships(['master', 'slideMaster', 'master.xml']),
+      'deck/master.xml': `<p:sldMaster ${XMLNS}>${shapeTree(master)}</p:sldMaster>`,
+      'deck/image.png': paragraphPreviewPng(bands),
+    } });
+    const { dir, source } = await workspace(t, bytes);
+    const { view, document } = await parse(source, join(dir, 'positioned'), DEFAULTS, { start: 2 });
+    const tableIndices = Object.fromEntries(document.tables.filter(table => table.data.num_rows === 1)
+      .map(table => [table.data.table_cells[0].text, `[Table ${table.self_ref}]`]));
+    const between = tableIndices['First table'];
+    const sequence = [first, second, between, tableIndices['Second table']].map(text => view.indexOf(text));
+    assert.ok(sequence.every(index => index >= 0));
+    assert.ok(interleave ? sequence[0] < sequence[2] && sequence[2] < sequence[1] && sequence[1] < sequence[3]
+      : sequence[1] > sequence[0] && !view.slice(sequence[0], sequence[1]).includes(between));
+    const paragraphs = document.texts.filter(item => item.sourceObject?.includes('#shape-30/paragraph-'));
+    assert.deepEqual(paragraphs.map(item => item.sourceObject.split('/').at(-1)), ['paragraph-1', 'paragraph-3']);
+    assert.deepEqual(paragraphs.map(item => item.prov[0].readingPosition?.rows), interleave ? bands : [undefined, undefined]);
+    assert.ok(paragraphs.every(item => item.prov[0].bbox.t === 1_350_000));
+    assert.deepEqual(document.pictures, []);
+  });
+});
 
 test('selected PPTX slide preserves source numbering and follows only its related structural parts', async t => {
   const { dir, source } = await workspace(t, slideFixture({ poison: true })), out = join(dir, 'selected');

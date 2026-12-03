@@ -4,7 +4,7 @@ import { DocumentError } from './errors.js';
 import { hasStoredValue, quoteCell, quotedTextRecord, worksheetCellPortable, worksheetCellRecord, worksheetPortableValue } from './cell-records.js';
 import { mergeSweep } from './merge-sweep.js';
 import { renderTableRecords } from './table-records.js';
-import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
+import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
 
 interface GridRecord { row: number; col: number; cell: WorkbookCell | TableCell; text?: string }
 interface GridMerge extends Rectangle { anchor: string; range: string; raw: import('./grid-types.js').WorkbookMerge | TableCell }
@@ -539,19 +539,28 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
   const config = policy(options);
   const { sheet, warnings, issues, repaired } = analyzedTable(table, config);
   const { lastRow: rows, lastCol: columns } = sheet.box!;
+  const headerLayout = tableHeaderLayout(table);
+  const headerRequiresRecords = columns === 1 ? headerLayout === 'first-row' || headerLayout === 'other'
+    : headerLayout === 'none' || headerLayout === 'other';
   const cellRecords = new Map([...sheet.records].map(([key, record]) => {
     const cell = record.cell as TableCell;
     return [key, { row: record.row, col: record.col, text: record.text ?? '',
+      headerScope: cell.headerScope,
       atomic: record.text === cell.text ? cell.readingAtoms : undefined }];
   }));
   const result = renderTableRecords({ rows, columns, cells: cellRecords, merges: sheet.merges,
-    forceRecords: repaired || issues.length > 0, maxLineChars: config.maxLineChars ?? 2000,
+    forceRecords: headerRequiresRecords || repaired || issues.length > 0, maxLineChars: config.maxLineChars ?? 2000,
     maxCellCharacters: config.maxCellCharacters, maxViewBytes: config.maxViewBytes, maxMergeChecks: config.maxMergeChecks,
     cellPath: options.cellPath });
   const { lines, attribution, format, cuts } = result;
   if (cuts) warnings.push('Long cells have explicitly marked previews; full original values are available in cell resources and JSON audit.');
   const contract = format === 'pipe' ? TABLE_MARKDOWN_CONTRACT : format === 'records' ? TABLE_GRID_CONTRACT
     : { format: 'text', syntheticHeader: false, sourceHeader: false, coordinates: 'table-data-and-source-map' };
+  const headerCoverage = headerLayout === 'unknown' ? {} : {
+    sourceHeader: headerLayout !== 'none',
+    headerPolicy: headerLayout === 'none' ? 'no-source-header'
+      : format === 'pipe' ? 'first-source-row; explicit-column-headers' : 'explicit-cell-roles',
+  };
   const blocks: LineBlock[] = [];
   let previewEnd = lines.length, shownRows = rows, bytes = 0;
   for (const { line, row, columns: cols, pictures } of attribution) {
@@ -570,7 +579,7 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
     preview: { lines: lines.slice(0, previewEnd), shownRows, rows, columns },
     index: { serializerVersion: CELL_RECORDS_VERSION, totalLines: lines.length, blocks },
     serializerVersion: CELL_RECORDS_VERSION, tableRows: attribution, cuts,
-    coverage: { ...contract, projection: `table-${format}`, displayEscaping: true,
+    coverage: { ...contract, ...headerCoverage, projection: `table-${format}`, displayEscaping: true,
       source: 'document-table-IR', recognitionAccuracy: 'unverified',
       merges: repaired ? 'anchor-spans-repaired' : sheet.merges.length ? 'anchor-spans' : 'none',
       ...(issues.length ? { tableStructure: 'unverified', tableStructureIssues: issues.length } : {}) } };

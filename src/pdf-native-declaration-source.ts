@@ -7,6 +7,7 @@ import { decodedDeclarationStream, decodePdfActualText, maxDecodedPage, PdfDecla
 import type { PdfDeclarationFont } from './pdf-native-declaration-objects.js';
 import { parsePdfDeclarationObjects } from './pdf-native-declaration-xref.js';
 import { indexPdfStructureText } from './pdf-native-declaration-structure.js';
+import { PdfRasterMasks, type PdfRasterMask } from './pdf-native-raster-mask.js';
 
 export type { PdfDeclarationFont } from './pdf-native-declaration-objects.js';
 
@@ -25,7 +26,8 @@ export interface PdfDeclarationShow extends PdfStreamLocation {
 
 export type PdfDeclarationPaint = { kind: 'text'; showIndex: number }
   | { kind: 'form'; childInvocation: string }
-  | { kind: 'path' | 'shading' | 'image' };
+  | { kind: 'image'; mask?: PdfRasterMask & { objectId: string; location: PdfStreamLocation } }
+  | { kind: 'path' | 'shading' };
 
 interface PaintRange { invocation: string; start: number; end: number }
 interface ShowRange { showStart: number; showEnd: number; nonTextPaint: boolean; ambiguous: boolean }
@@ -52,6 +54,7 @@ export interface PdfDeclarationPage {
   holders: Map<string, PdfDeclarationPaint[]>;
   shows: PdfDeclarationShow[];
   actualText: PdfActualTextSpan[];
+  hasRasterMasks?: true;
   unboundStructureActualText?: number;
   structureInspectionUnavailable?: true;
 }
@@ -73,6 +76,7 @@ interface ActiveMark extends MarkProperties {
   paintStart: number;
   nonTextStart: number;
   ambiguous: boolean;
+  artifact: boolean;
 }
 
 const pathStart = new Set(['m', 'l', 'c', 'v', 'y', 'h', 're']);
@@ -162,6 +166,7 @@ class DeclarationScan {
   private readonly marks: ActiveMark[] = [];
   private readonly forms = new Set<PDFRawStream>();
   private readonly decoded = new WeakMap<PDFRawStream, Uint8Array>();
+  private readonly rasterMasks = new PdfRasterMasks();
   private readonly namedProperties = new WeakMap<PDFDict, MarkProperties>();
   private readonly context: PDFContext;
   private remainingBytes = maxDecodedPage;
@@ -169,6 +174,7 @@ class DeclarationScan {
   private remainingActualText = maximumActualTextUnits;
   private nonTextCount = 0;
   private conditionalDepth = 0;
+  private hasRasterMasks = false;
 
   constructor(private readonly page: SourcePage, private readonly fonts: PdfDeclarationFonts) {
     this.context = page.dictionary.context;
@@ -181,6 +187,7 @@ class DeclarationScan {
     const { spans, unbound, unavailable } = structure(pageId, this.markedRanges);
     for (const span of spans) this.recordActualText(span);
     return { pageId, rootInvocation, holders: this.holders, shows: this.shows, actualText: this.actualText,
+      ...(this.hasRasterMasks && { hasRasterMasks: true }),
       ...(unbound && { unboundStructureActualText: unbound }), ...(unavailable && { structureInspectionUnavailable: unavailable }) };
   }
 
@@ -317,7 +324,13 @@ class DeclarationScan {
     const subtype = pdfName(resolveObject(object.dict, 'Subtype'));
     const conditional = !!readObject(object.dict, 'OC');
     if (subtype === 'Image') {
-      this.paint(paints, 'image', conditional);
+      const mask = !conditional && !this.conditionalDepth && !this.marks.some(mark => mark.actual || mark.artifact)
+        ? this.rasterMasks.read(object) : undefined;
+      if (mask && raw instanceof PDFRef) {
+        this.hasRasterMasks = true;
+        this.nonTextCount++;
+        paints.push({ kind: 'image', mask: { ...mask, objectId: raw.toString(), location } });
+      } else this.paint(paints, 'image', conditional);
     } else if (subtype === 'Form') {
       if (this.forms.size >= 32 || this.forms.has(object) || readObject(object.dict, 'Ref')) unusablePdfSource();
       const childInvocation = `${parent}/${paints.length}`;
@@ -386,7 +399,7 @@ class DeclarationScan {
         ambiguous = true;
       }
     }
-    this.marks.push({ ...data, conditional, location, showStart: this.shows.length, paintStart,
+    this.marks.push({ ...data, conditional, artifact: tag.value === 'Artifact', location, showStart: this.shows.length, paintStart,
       nonTextStart: this.nonTextCount, ambiguous });
     if (conditional) this.conditionalDepth++;
   }

@@ -12,7 +12,7 @@ const encoded = (value: unknown) => Buffer.from(JSON.stringify(value));
 const mismatch = (message = 'Electronic book image evidence failed its content digest check.'): never => { throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', message); };
 const enoent = (error: unknown) => (error as { code?: string })?.code === 'ENOENT';
 const ebook = (format: string) => ['epub', 'azw3', 'mobi'].includes(format);
-export const EBOOK_TEXT_BINDING_VERSION = 'ebook-reading-v15';
+export const EBOOK_TEXT_BINDING_VERSION = 'ebook-reading-v16';
 export const EBOOK_READING_REPRESENTATION = 'ebook-reading-v6';
 export const ebookImageRoute = (route: string) => /^body\/figures\/[1-9]\d*\/image\.png$/.test(route);
 export function verifyEbookImageRecipe(recipe: ImageResource) {

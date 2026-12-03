@@ -1236,7 +1236,7 @@ test('partial math carries byte diagnostics and stays unresolved in coverage',()
   const out=projectWord(g,options);
   assert.match(projectWordResource(g, 'body/equations/e/recovery.txt', options).lines.join('\n'),
     /MTEF_TRAILING_DATA.*MTEF byte 37; Equation Native byte 65/);
-  assert.match(out.lines.join('\n'),/\[equation unreadable body\/equations\/e\/recovery\.txt\]/);
+  assert.match(out.lines.join('\n'),/\[equation source incomplete body\/equations\/e\/recovery\.txt\]/);
   assert.equal(out.coverage.projectionDispositions.unresolved,1);
   assert.equal(out.coverage.projectionDispositions.represented,undefined);
 });

@@ -48,6 +48,7 @@ export interface PptxText {
   furniture?: Record<string, unknown>;
   author?: string;
   created?: string;
+  formulaColumnRows?: string[];
   xmlFragment?: PptxXmlFragmentEvidence;
 }
 
@@ -75,6 +76,8 @@ export interface PptxTableCell extends TableCell {
   row_section: boolean;
   fillable?: boolean;
   textSource?: string;
+  textSources?: string[];
+  formulaRow?: number;
 }
 
 export interface PptxTable extends TableIR {
@@ -91,7 +94,6 @@ export interface PptxTable extends TableIR {
   columnWidths?: number[];
   rowHeights?: number[];
   geometryTrusted?: boolean;
-  reconstruction?: { method: string; cells?: number };
   labelSources?: string[];
   formulaSources?: string[];
   labelCells?: number;

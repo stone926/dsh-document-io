@@ -11,6 +11,23 @@ export function pdfSourceLines(text: string): string[] {
   return lines;
 }
 
+export function expandPdfTabs(text: string): string {
+  if (!text.includes('\t')) return text;
+  let column = 0;
+  const segments = text.split('\t');
+  let value = '';
+  for (const [index, segment] of segments.entries()) {
+    if (index) {
+      const spaces = 4 - column % 4;
+      value += ' '.repeat(spaces);
+      column += spaces;
+    }
+    value += segment;
+    for (const _ of segment) column++;
+  }
+  return value;
+}
+
 export function exactPageCharacters(page: PdfiumPage): PdfiumPage['characters'] | undefined {
   let offset = 0;
   for (const character of page.characters) {

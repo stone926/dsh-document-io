@@ -97,6 +97,19 @@ test('QUOTE preserves the cached PICF payload, absolute offsets and visibility p
   assert.equal(visibilityEvidence.paragraph.papx.properties[0].lineSpacing.mode, 'multiple');
 });
 
+test('East Asian paragraph layout settings preserve the field visibility proof with valid operands', () => {
+  const layout = [[0x2447, [0], [2]], [0x2448, [1], [2]], [0x4439, [4, 0], [5, 0]]];
+  const paragraph = Buffer.concat(layout.map(([opcode, valid]) => docSprm(opcode, Buffer.from(valid))));
+  const admitted = fields(docCachedPictureFixture({ paragraph }));
+  assert.deepEqual(admitted.issues, []);
+  assert.equal(admitted.entries[0].currentViewAdmission, 'accepted');
+  for (const [opcode, , invalid] of layout) {
+    const rejected = fields(docCachedPictureFixture({ paragraph: docSprm(opcode, Buffer.from(invalid)) }));
+    assert.equal(rejected.entries[0].currentViewAdmission, 'not-established');
+    assert.equal(rejected.issues[0].code, 'DOC_FIELD_VISIBILITY_SPRM_INVALID');
+  }
+});
+
 test('saved PNG asset evidence survives mixed field visibility and an ambiguous display role', () => {
   const hidden = fields(docCachedPictureFixture({ cachedExtra: docSprm(0x083c, Buffer.from([1])) }));
   assert.equal(hidden.entries[0].picture.status, 'ready');

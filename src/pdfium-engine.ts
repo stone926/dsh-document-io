@@ -5,12 +5,12 @@ import { pdfiumBaseFont, pdfiumFontEvidence } from './pdfium-engine-font.js';
 import type { PdfiumFontEvidence } from './pdfium-engine-font.js';
 import { addPointer, pdfTextStage } from './pdfium-engine-runtime.js';
 import type { PdfiumRuntime } from './pdfium-engine-runtime.js';
-import { displayBox, intersectsBox, pageClipBoxes, retainPageCharacters } from './pdfium-engine-clip.js';
+import { displayBox, intersectsBox, pageTextGeometry, retainPageCharacters, type PdfiumClip } from './pdfium-engine-clip.js';
 import { openPdfiumDocumentHandle, pdfiumPageGeometry, type PdfiumBox } from './pdfium-engine-document.js';
 import type { PdfDeclarationPage } from './pdf-native-declaration-source.js';
-import { bindPdfDeclarations } from './pdf-native-declaration-bind.js';
+import { bindPdfDeclarations, hasGlyphDeclaration } from './pdf-native-declaration-bind.js';
 import { structureDeclarationIssues, type PdfLogicalReading } from './pdf-native-declaration-reading.js';
-import { PdfiumDeclarationObjects } from './pdfium-engine-objects.js';
+import { PdfiumDeclarationObjects, type PdfiumMaskedPaint } from './pdfium-engine-objects.js';
 
 export { pdfiumEngineIdentity } from './pdfium-engine-runtime.js';
 export type { PdfiumIdentity } from './pdfium-engine-runtime.js';
@@ -21,6 +21,7 @@ export type { PdfiumBox } from './pdfium-engine-document.js';
 export interface PdfiumCharacter {
   text: string;
   bbox: PdfiumBox | null;
+  rectangularClip?: PdfiumBox;
   fontName: string | undefined;
   fontSize: number;
   horizontalBaseline?: number;
@@ -36,6 +37,8 @@ export interface PdfiumPage extends PdfLogicalReading {
   rotation: number;
   text: string;
   characters: PdfiumCharacter[];
+  filledRules?: PdfiumBox[];
+  maskedPaints?: PdfiumMaskedPaint[];
 }
 
 export interface PdfiumDocument {
@@ -87,11 +90,11 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
       const { width, height, rotation, box: crop } = pdfiumPageGeometry(runtime, page, scratch, number, pdfTextStage);
       const rangeText = readText(runtime, textPage, count);
       const visiblePage: PdfiumBox = [0, 0, width, height];
-      const objects = source && (source.actualText.length || source.shows.some(show => show.font?.toUnicode))
+      const objects = source && (source.hasRasterMasks || source.actualText.length || source.shows.some(show => hasGlyphDeclaration(show.font)))
         ? new PdfiumDeclarationObjects(runtime, textPage, scratch, source) : undefined;
-      const clips = count || objects ? pageClipBoxes(runtime, page, scratch, crop, rotation, objects) : new Map<Ptr, PdfiumBox>();
+      const geometry = count || objects ? pageTextGeometry(runtime, page, scratch, crop, rotation, count > 0 && rotation === 0, objects) : undefined;
       objects?.bind(page);
-      const characters = readCharacters(runtime, textPage, scratch, crop, rotation, rangeText, count, visiblePage, clips, objects);
+      const characters = readCharacters(runtime, textPage, scratch, crop, rotation, rangeText, count, visiblePage, geometry?.clips, objects);
       const text = characters.map(character => character.text).join('');
       let reading: PdfLogicalReading;
       if (objects) {
@@ -101,7 +104,10 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
           : { unboundActualText: 0, unboundTextShows: 0, sourceInspectionUnavailable: true as const };
         reading = declarationIssues ? { declarationIssues } : {};
       }
-      return { width, height, rotation, text, characters, ...reading };
+      const filledRules = geometry?.rules;
+      const maskedPaints = objects?.maskedPaints();
+      return { width, height, rotation, text, characters, ...(filledRules?.length && { filledRules }),
+        ...(maskedPaints?.length && { maskedPaints }), ...reading };
     } finally { runtime.free(scratch); }
   } finally { api.FPDFText_ClosePage(textPage); }
 }
@@ -169,7 +175,7 @@ function* indexedCharacters(runtime: PdfiumRuntime, textPage: Ptr, text: string,
 }
 
 function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, crop: PdfiumBox, rotation: number,
-  text: string, count: number, visiblePage: PdfiumBox, clips: ReadonlyMap<Ptr, PdfiumBox>, objects?: PdfiumDeclarationObjects) {
+  text: string, count: number, visiblePage: PdfiumBox, clips?: ReadonlyMap<Ptr, PdfiumClip>, objects?: PdfiumDeclarationObjects) {
   const { api } = runtime;
   const characters: PdfiumCharacter[] = [];
   const objectIndices = new Map<Ptr, number>();
@@ -185,11 +191,12 @@ function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, cro
     item.bbox = characterBox(runtime, textPage, index, scratch, crop, rotation);
     const object = api.FPDFText_GetTextObject(textPage, index);
     if (object) objects?.observe(object, item, index);
-    const clip = clips.get(object);
-    if (item.bbox && (!intersectsBox(item.bbox, visiblePage) || clip && !intersectsBox(item.bbox, clip))) {
+    const clip = clips?.get(object);
+    if (item.bbox && (!intersectsBox(item.bbox, visiblePage) || clip?.box && !intersectsBox(item.bbox, clip.box))) {
       clipped.add(item);
       continue;
     }
+    if (clip?.rectangular && clip.box) item.rectangularClip = clip.box;
     readCharacterMetrics(runtime, textPage, index, scratch, item);
     if (!object) continue;
     if (!objectIndices.has(object)) objectIndices.set(object, objectIndices.size + 1);

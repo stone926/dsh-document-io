@@ -19,7 +19,13 @@ const CHAR_INERT = new Set([
   0x4A4F, 0x4A50, 0x4A51, 0x4852, 0x2A53, 0x0854, 0x0858, 0x085A, 0x085C, 0x085D, 0x4A5E, 0x485F, 0x4A60, 0x4A61,
   0x0868, 0x486D, 0x486E, 0x286F, 0x6870, 0x4873, 0x4874, 0x0875, 0x2A86,
 ]);
-const PARA_INERT = new Set([0x2403, 0x2431, 0x2461, 0x6467, 0x840E, 0x840F, 0x8411, 0x845D, 0x845E, 0x8460]);
+const PARA_USE_DOCUMENT_GRID = 0x2447;
+const PARA_ADJUST_RIGHT = 0x2448;
+const PARA_FONT_ALIGNMENT = 0x4439;
+const PARA_INERT = new Set([
+  0x2403, 0x2431, PARA_USE_DOCUMENT_GRID, PARA_ADJUST_RIGHT, 0x2461, PARA_FONT_ALIGNMENT,
+  0x6467, 0x840E, 0x840F, 0x8411, 0x845D, 0x845E, 0x8460,
+]);
 const STYLE_CHAR_INERT = new Set([
   0x4A43, 0x484B, 0x485F, 0x4A61, 0x486D, 0x486E, 0x4873, 0x4874, 0x4A4F, 0x4A50, 0x4A51, 0x0835, 0x0836, 0x0837,
   0x0838, 0x0839, 0x083A, 0x083B, 0x2A3E, 0x8840, 0x4845, 0x2A48, 0x4852, 0x2A53, 0x0854, 0x0858, 0x085C, 0x085D, 0x4A5E,
@@ -69,6 +75,12 @@ export function docStylePrls(raw: Buffer, offset: number, kind: DocPropertyKind,
     }
     const operand = raw.subarray(cursor + 2, cursor + 2 + size), property = docPrl(opcode, operand, offset + cursor);
     const { value } = property;
+    if ((opcode === PARA_USE_DOCUMENT_GRID || opcode === PARA_ADJUST_RIGHT) && value > 1) {
+      throw visibilityError('SPRM_INVALID', 'Paragraph layout flag is outside its Bool8 range.', details);
+    }
+    if (opcode === PARA_FONT_ALIGNMENT && value > 4) {
+      throw visibilityError('SPRM_INVALID', 'Paragraph font alignment is outside its specified range.', details);
+    }
     if (docViewFlag(opcode) && value > 1) {
       if (eq) throw eqError('VISIBILITY_TOGGLE_UNSUPPORTED', 'Style-relative EQ visibility is not admitted.', { opcode: details.opcode, value });
       throw visibilityError('TOGGLE_UNSUPPORTED', 'Style-relative visibility toggle cannot be proved.', { opcode: details.opcode, value });

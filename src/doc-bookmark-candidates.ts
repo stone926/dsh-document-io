@@ -5,10 +5,12 @@ import type { DocTextPieces } from './doc-binary-pieces.js';
 import { declineBookmark } from './doc-bookmark-types.js';
 import type { DocBookmarkCandidateAccounting, DocBookmarkConfig, DocBookmarkDiagnostic, DocBookmarkMarker } from './doc-bookmark-types.js';
 import { DOC_EQ_HASH_ALGORITHM, docEqInstructionSha256 } from './doc-eq.js';
+import { bookmarkEquationReading } from './doc-field-equation.js';
 import { DEFAULT_MAX_BINARY_FIELDS, readDocFields } from './doc-fields.js';
 import { docUpperBound } from './doc-fields-structures.js';
 import type { DocFieldEntry, DocFieldPicture, DocFieldResult } from './doc-fields-types.js';
 import { applyDocFieldVisibility } from './doc-styles.js';
+import type { DecodedEquation } from './word-equation-stream.js';
 import { decodeEquationNative } from './word-mtef.js';
 
 type Facts = Record<string, unknown>;
@@ -36,7 +38,7 @@ function isEligible(field: Facts): boolean {
   if (field.sourceKind === 'eq-instruction') {
     return field.depth === 0 && field.separatorCp == null && (equation.status === 'ready' || equation.status === 'partial');
   }
-  return equation.sourceCoverage === 'accounted' && !nonempty(equation.diagnostics) && typeof equation.text === 'string' && Boolean(equation.text.trim());
+  return bookmarkEquationReading(equation) !== null;
 }
 
 function candidate(field: Facts): Candidate {
@@ -117,7 +119,7 @@ export function prepareBookmarkCandidates(
   const byCp = new Map(verified.entries.map(entry => [entry.beginCp, entry]));
   const ids = new Set<string>(), cps = new Set<number>();
   const reasons = new Map<string, number>();
-  const cache = new Map<string, { digest: string; complete: boolean }>();
+  const cache = new Map<string, { digest: string; equation: Pick<DecodedEquation, 'text' | 'sourceCoverage' | 'diagnostics'> }>();
   const starts = parsed.pieces.map(piece => piece.cpStart);
   let equationBytes = 0;
 
@@ -217,13 +219,13 @@ export function prepareBookmarkCandidates(
       }
       equationBytes += native.size;
       const payload = native.read(0, native.size);
-      const decoded = decodeEquationNative(payload);
-      checked = { digest: hashBookmarkBytes(payload),
-        complete: decoded.sourceCoverage === 'accounted' && !decoded.diagnostics.length && Boolean(decoded.text.trim()) };
+      const { text, sourceCoverage, diagnostics } = decodeEquationNative(payload);
+      checked = { digest: hashBookmarkBytes(payload), equation: { text, sourceCoverage, diagnostics } };
       cache.set(requested, checked);
     }
-    if (checked.digest !== declaredHash || !checked.complete) {
-      declineBookmark('DOC_BOOKMARK_EQUATION_MISMATCH', 'Candidate equation hash or complete interpretation is not independently verified.', { beginCp });
+    if (checked.digest !== declaredHash || bookmarkEquationReading(checked.equation) === null
+      || !sameKeys(checked.equation, equation, ['text', 'sourceCoverage', 'diagnostics'])) {
+      declineBookmark('DOC_BOOKMARK_EQUATION_MISMATCH', 'Candidate native-stream digest or decoded equation body does not match the fresh source interpretation.', { beginCp });
     }
     mapping.push(marker('dshEq_', originalHash, field, { streamSha256: checked.digest, storagePath: storage }));
   }

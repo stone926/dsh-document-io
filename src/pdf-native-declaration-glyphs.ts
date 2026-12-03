@@ -1,6 +1,6 @@
 import type { PdfDeclarationFont, PdfDeclarationShow } from './pdf-native-declaration-source.js';
 import { pdfToUnicodeDecoder, type PdfToUnicodeCode, type PdfToUnicodeDecoder } from './pdf-native-tounicode.js';
-import { PdfDeclarationPageBudget, PdfNativeRanges, type BoundDeclaration, type ToUnicodeSource } from './pdf-native-declaration-reading.js';
+import { PdfDeclarationPageBudget, PdfNativeRanges, type BoundDeclaration, type PdfGlyphSource, type ToUnicodeSource } from './pdf-native-declaration-reading.js';
 import type { ObjectCharacter, PdfiumDeclarationObjects, PdfiumPaint } from './pdfium-engine-objects.js';
 
 const decoders = new WeakMap<PdfDeclarationFont, PdfToUnicodeDecoder | undefined>();
@@ -26,10 +26,13 @@ function glyphGroups(objects: PdfiumDeclarationObjects, object: PdfiumPaint, cou
   if (groups.length === count) return groups;
 }
 
-export function bindToUnicode(objects: PdfiumDeclarationObjects, show: PdfDeclarationShow, native: PdfNativeRanges,
+export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDeclarationShow, native: PdfNativeRanges,
   records: BoundDeclaration[], budget: PdfDeclarationPageBudget): boolean {
   const object = objects.shows[show.index], font = show.font;
-  if (show.conditional || !object || !font?.toUnicode || !font.toUnicodeId) return false;
+  if (show.conditional || !object || !font) return false;
+  const type1 = font.type1 && object.glyphs.some(glyph => glyph.character.unicodeMapError) && objects.usesEmbeddedFont(object)
+    ? font.type1.glyphs() : undefined;
+  if (!font.toUnicode && !type1) return true;
   if (!decoders.has(font)) decoders.set(font, pdfToUnicodeDecoder(font));
   const decode = decoders.get(font);
   if (!decode) return false;
@@ -41,7 +44,7 @@ export function bindToUnicode(objects: PdfiumDeclarationObjects, show: PdfDeclar
     if (!codes) return false;
     strings.push(codes);
     count += codes.length;
-    if (codes.some(code => code.status === 'mapped')) mapped = true;
+    if (codes.some(code => code.status === 'mapped' || code.status === 'unmapped' && type1?.has(string.bytes[code.byteOffset]!))) mapped = true;
     if (codes.some(code => code.status !== 'mapped' && code.status !== 'unmapped')) complete = false;
   }
   if (!mapped) return complete;
@@ -56,7 +59,9 @@ export function bindToUnicode(objects: PdfiumDeclarationObjects, show: PdfDeclar
     let run: (BoundDeclaration & { kind: 'ToUnicode'; source: ToUnicodeSource }) | undefined;
     for (const code of codes) {
       const group = groups[index++]!;
-      if (code.status !== 'mapped') continue;
+      const glyph = code.status === 'unmapped' && code.byteLength === 1 && group.length === 1 && group[0]!.character.unicodeMapError
+        ? type1?.get(string.bytes[code.byteOffset]!) : undefined;
+      if (code.status !== 'mapped' && !glyph) continue;
       const start = native.positions.get(group[0]!.character), last = native.positions.get(group.at(-1)!.character);
       if (start === undefined && last === undefined) continue;
       if (start === undefined || last === undefined || last - start + 1 !== group.length ||
@@ -65,8 +70,8 @@ export function bindToUnicode(objects: PdfiumDeclarationObjects, show: PdfDeclar
         continue;
       }
       const end = last + 1;
-      const ordinary = group.length === 1 && code.text === group[0]!.character.text;
-      if (ordinary && run && run.end === start && run.source.byteRange[1] === code.byteOffset) {
+      const ordinary = code.status === 'mapped' && group.length === 1 && code.text === group[0]!.character.text;
+      if (code.status === 'mapped' && ordinary && run && run.end === start && run.source.byteRange[1] === code.byteOffset) {
         run.end = end;
         run.text += code.text;
         run.source.byteRange[1] += code.byteLength;
@@ -76,14 +81,20 @@ export function bindToUnicode(objects: PdfiumDeclarationObjects, show: PdfDeclar
         continue;
       }
       if (run) { budget.add(records, run); run = undefined; }
-      const next: BoundDeclaration & { kind: 'ToUnicode' } = { kind: 'ToUnicode', text: code.text, start, end,
-        source: { pageId: objects.source.pageId, streamId: show.streamId, invocation: show.invocation, offset: show.offset,
-          operator: show.operator, fontName: show.fontName, fontId: font.id, cmapId: font.toUnicodeId,
-          objectPath: object.path, stringIndex, ...(string.streamId && string.streamId !== show.streamId && { operandStreamId: string.streamId }),
-          operandRange: [string.range.start, string.range.end], byteRange: [code.byteOffset, code.byteOffset + code.byteLength],
-          sourceCode: code.sourceCode, codeCount: 1 } };
-      if (ordinary) run = next;
-      else budget.add(records, next);
+      const source: PdfGlyphSource = { pageId: objects.source.pageId, streamId: show.streamId, invocation: show.invocation, offset: show.offset,
+        operator: show.operator, fontName: show.fontName, fontId: font.id, objectPath: object.path, stringIndex,
+        ...(string.streamId && string.streamId !== show.streamId && { operandStreamId: string.streamId }),
+        operandRange: [string.range.start, string.range.end], byteRange: [code.byteOffset, code.byteOffset + code.byteLength],
+        sourceCode: code.sourceCode, codeCount: 1 };
+      if (code.status === 'mapped') {
+        const next: BoundDeclaration & { kind: 'ToUnicode' } = { kind: 'ToUnicode', text: code.text, start, end,
+          source: { ...source, cmapId: font.toUnicodeId! } };
+        if (ordinary) run = next;
+        else budget.add(records, next);
+      } else if (glyph) {
+        budget.add(records, { kind: 'Type1Encoding', text: glyph.text, start, end, source: { ...source,
+          fontProgramId: font.type1!.programId, programOffset: glyph.programOffset, glyphName: glyph.name } });
+      }
     }
     if (run) budget.add(records, run);
   }

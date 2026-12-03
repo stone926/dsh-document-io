@@ -2,36 +2,25 @@ import { escapePdfControls } from './pdf-native-diagnostics.js';
 import type { PdfLayout, PdfLineLocation } from './pdf-native-layout.js';
 import type { PdfProjectionPolicy } from './pdf-native-policy.js';
 import type { PdfPuaAudit, PuaMapping, PuaMarker } from './pdf-native-pua.js';
-import { pdfSourceLines, pdfWhitespaceOnly } from './pdf-native-source.js';
+import { expandPdfTabs, pdfSourceLines, pdfWhitespaceOnly } from './pdf-native-source.js';
 import type { PdfOffsetRange } from './pdf-native-source.js';
+import { renderPdfTableRow, type PdfTableRow } from './pdf-native-ruled-table.js';
+import { pdfRasterRegionNote, type PdfRasterRegion } from './pdf-native-raster-regions.js';
 
-type GeneratedReason = 'page-marker' | 'visual-only-page' | 'declared-empty-page' | 'layout-region-marker';
+type GeneratedReason = 'page-marker' | 'visual-only-page' | 'declared-empty-page' | 'layout-region-marker' | 'masked-raster-regions';
 type SourceMapping = Partial<PdfLineLocation> & {
   page: number; origin: 'source'; mapping: 'physical-page-only'; sourceLine: number; rules: string[];
   bbox: PdfLineLocation['bbox']; puaMappings?: PuaMapping[]; unmappedPuaMarkers?: PuaMarker[];
   transformationScope?: 'source-line-before-wrap';
   declarationRange?: PdfOffsetRange;
 };
-export type PdfLineMapping = SourceMapping | { page: number; origin: 'generated'; reason: GeneratedReason; contentLayer?: string };
+type TableMapping = PdfTableRow & {
+  page: number; origin: 'source'; mapping: 'physical-page-only'; rules: ['ruled-table-row']; contentLayer: 'body';
+  coordinateOrigin: 'TOPLEFT'; unit: 'pdf-point'; bboxScope: 'source-table-row';
+};
+export type PdfLineMapping = SourceMapping | TableMapping | { page: number; origin: 'generated'; reason: GeneratedReason; contentLayer?: string };
 
 const reservedMarker = /^[\s\u0085\u001c-\u001f]*\[page [0-9]+\][\s\u0085\u001c-\u001f]*$/u;
-
-function expandTabs(text: string): string {
-  if (!text.includes('\t')) return text;
-  let column = 0;
-  const segments = text.split('\t');
-  let value = '';
-  for (const [index, segment] of segments.entries()) {
-    if (index) {
-      const spaces = 4 - column % 4;
-      value += ' '.repeat(spaces);
-      column += spaces;
-    }
-    value += segment;
-    for (const _ of segment) column++;
-  }
-  return value;
-}
 
 function* wrap(text: string, width: number, continuationPrefix: string): Generator<string> {
   let capacity = width - 1, start = 0, end = 0;
@@ -57,8 +46,13 @@ function bySourceLine<T extends { sourceLine: number }>(records: readonly T[]): 
 }
 
 export function* projectNativePdfPage(text: string, page: number, policy: PdfProjectionPolicy, pua: PdfPuaAudit, layout?: PdfLayout,
-  declarationLines?: ReadonlyMap<number, PdfOffsetRange>, declaredEmpty = false): Generator<[string, PdfLineMapping]> {
+  declarationLines?: ReadonlyMap<number, PdfOffsetRange>, declaredEmpty = false,
+  table?: readonly PdfTableRow[], rasterRegions?: readonly PdfRasterRegion[]): Generator<[string, PdfLineMapping]> {
   yield [`[page ${page}]`, { page, origin: 'generated', reason: 'page-marker' }];
+  if (rasterRegions?.length) {
+    const above = rasterRegions.filter(region => region.placement === 'above-text').length;
+    yield [pdfRasterRegionNote(page, above, rasterRegions.length - above), { page, origin: 'generated', reason: 'masked-raster-regions' }];
+  }
   if (!pua.rawPrivateUseCharacters && pdfWhitespaceOnly(text)) {
     if (declaredEmpty) {
       yield ['[no reading text; page contains a blank text alternative]', { page, origin: 'generated', reason: 'declared-empty-page' }];
@@ -85,6 +79,14 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
       current = contentLayer;
       yield [`[${current}]`, { page, origin: 'generated', reason: 'layout-region-marker', contentLayer }];
     }
+    if (table && sourceLine === table[0]?.sourceLineRange[0]) {
+      for (const row of table) yield [renderPdfTableRow(row.cells, lines), {
+        page, origin: 'source', mapping: 'physical-page-only', rules: ['ruled-table-row'], contentLayer: 'body',
+        coordinateOrigin: 'TOPLEFT', unit: 'pdf-point', bboxScope: 'source-table-row', ...row,
+      }];
+      ordinal += table.at(-1)!.sourceLineRange[1] - sourceLine - 1;
+      continue;
+    }
     const puaMappings = mappings.get(sourceLine), unmappedPuaMarkers = markers.get(sourceLine);
     const rules: string[] = [];
     const declarationRange = declarationLines?.get(sourceLine);
@@ -93,7 +95,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
     if (normalized) rules.push('normalize-newlines');
     if (puaMappings) rules.push('font-pua-decode');
     if (unmappedPuaMarkers) rules.push('font-pua-marker');
-    const expanded = expandTabs(line);
+    const expanded = expandPdfTabs(line);
     if (expanded !== line) rules.push('expand-tabs');
     const escaped = escapePdfControls(expanded);
     if (escaped !== expanded) rules.push('visible-control-escape');

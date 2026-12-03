@@ -1,6 +1,7 @@
 import { isTableFormula, tableCell, tableCellReading } from './pptx-tables.js';
+import { reconstructTableOverlays, type PositionedTableText } from './pptx-table-overlays.js';
 import { annotateTableSemantics, IMAGE_CELL_MARKER } from './table-semantics.js';
-import type { PptxBounds, PptxStructure, PptxTable, PptxTableCell, PptxText } from './pptx-types.js';
+import type { PptxBounds, PptxProvenance, PptxStructure, PptxTable, PptxTableCell, PptxText } from './pptx-types.js';
 
 type Rect = Omit<PptxBounds, 'coord_origin'>;
 interface Slot { table: PptxTable; key: string; cell?: PptxTableCell; row: number; column: number; rect: Rect }
@@ -94,8 +95,8 @@ function* matchingSlots(slots: TableSlots, box: Rect, formula: boolean): Iterabl
 }
 
 export function fillPptxTableCells(structure: Pick<PptxStructure, 'texts' | 'tables'>,
-  equationPreviews?: ReadonlyMap<PptxText, string>): { filled: number; sources: string[] } {
-  const candidates = [], pageSlots = new Map<number, TableSlots[]>();
+  equationPreviews?: ReadonlyMap<PptxText, string>, reconstructLegacyRows = false): { filled: number; sources: string[] } {
+  const candidates: (PositionedTableText & { prov: PptxProvenance })[] = [], pageSlots = new Map<number, TableSlots[]>();
   for (const item of structure.texts) {
     const text = item.text.trim(), prov = item.prov[0], box = prov?.bbox;
     if (!text || [...text].length > 500 || item.prov.length !== 1 || !box || box.coord_origin !== 'TOPLEFT'
@@ -111,10 +112,34 @@ export function fillPptxTableCells(structure: Pick<PptxStructure, 'texts' | 'tab
     const indexed = tableSlots(table, bounds, ordinal);
     if (indexed) slots.push(indexed);
   }
+  let filled = 0;
+  const sources: string[] = [], assigned = new Set<PptxText>();
+  if (reconstructLegacyRows && candidates.some(({ item }) => item.formulaColumnRows)) {
+    const owned = new Map<TableSlots, PositionedTableText[]>(), ambiguous = new Set<TableSlots>();
+    for (const candidate of candidates) {
+      const { box, prov } = candidate, x = (box.l + box.r) / 2, y = (box.t + box.b) / 2;
+      const owners = pageSlots.get(prov.page_no)!.filter(({ bounds }) =>
+        x >= bounds.l && x <= bounds.r && y >= bounds.t && y <= bounds.b);
+      if (owners.length > 1) for (const owner of owners) ambiguous.add(owner);
+      if (owners.length !== 1) continue;
+      const owner = owners[0]!, list = owned.get(owner) ?? [];
+      if (!list.length) owned.set(owner, list);
+      list.push(candidate);
+    }
+    for (const [slots, texts] of owned) {
+      if (ambiguous.has(slots) || !texts.some(({ item }) => item.formulaColumnRows)) continue;
+      const result = reconstructTableOverlays(slots.table, slots.x, slots.y, texts, equationPreviews);
+      if (!result) continue;
+      filled += (slots.table.formulaCells ?? 0) + (slots.table.labelCells ?? 0);
+      for (const item of result) { assigned.add(item); sources.push(item.self_ref); }
+    }
+  }
   const associations = new Map<string, { slot: Slot; item: PptxText; text: string; box: Rect; formula: boolean } | null>();
   for (const candidate of candidates) {
+    if (assigned.has(candidate.item)) continue;
     let match: Slot | undefined, ambiguous = false;
     findMatch: for (const table of pageSlots.get(candidate.prov.page_no)!) {
+      if (table.table.geometryTrusted === false) continue;
       for (const slot of matchingSlots(table, candidate.box, candidate.formula)) {
         if (match) { ambiguous = true; break findMatch; }
         match = slot;
@@ -122,9 +147,6 @@ export function fillPptxTableCells(structure: Pick<PptxStructure, 'texts' | 'tab
     }
     if (match && !ambiguous) associations.set(match.key, associations.has(match.key) ? null : { slot: match, ...candidate });
   }
-  let filled = 0;
-  const sources: string[] = [];
-  const assigned = new Set<PptxText>();
   for (const entry of associations.values()) {
     if (!entry) continue;
     const { slot, item, text, box, formula } = entry;

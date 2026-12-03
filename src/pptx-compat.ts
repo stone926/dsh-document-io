@@ -11,6 +11,7 @@ import type { OriginalPptSymbol } from './pptx-ppt-source-text.js';
 import { PptxSymbolAudit } from './pptx-symbol-audit.js';
 import { DrawingTextStyles } from './pptx-text-styles.js';
 import { isEquationProgram, type OleMathReader } from './pptx-ole-math.js';
+import { matchingParagraphFallback, type ParagraphFallback } from './pptx-paragraph-order.js';
 import { shapeTreeElement } from './pptx-placeholders.js';
 import { markParagraphFormula } from './pptx-text.js';
 import type { XmlNode } from './word-xml.js';
@@ -81,13 +82,13 @@ function imageFillPictures(branch: XmlNode, sourceId: string): number {
   return converted;
 }
 
-function mathRun(math: XmlNode, text: string, sourceId: string, properties?: XmlNode): boolean {
+function mathRun(math: XmlNode, text: string, sourceId: string, properties?: XmlNode, columnRows?: string[]): boolean {
   const parent = math.parent;
   if (!parent) return false;
   const run = createNode(parent, A, 'r', {}, math.index);
   if (properties) run.children = [cloneNode(properties, run)];
   appendNode(run, A, 't').text = text;
-  markParagraphFormula(run);
+  markParagraphFormula(run, columnRows);
   normalizedMathSourceIds.set(run, sourceId);
   return replaceNode(math, [run]);
 }
@@ -102,6 +103,7 @@ export class PptxCompatibility {
   readonly audit: PptxCompatibilityAudit = {};
   private readonly equationObjects = new WeakMap<XmlNode, { sourceId: string; text: string; complete: boolean }>();
   private readonly embeddedObjects = new WeakMap<XmlNode, PptxEmbeddedBinding>();
+  private readonly paragraphFallbacks = new WeakMap<XmlNode, ParagraphFallback>();
   private readonly recoveredEquationSources = new Set<string>();
   alternateCount = 0;
   mathCount = 0;
@@ -135,6 +137,7 @@ export class PptxCompatibility {
     });
   }
   embeddedObject(anchor: XmlNode) { return this.embeddedObjects.get(anchor); }
+  paragraphFallback(shape: XmlNode) { return this.paragraphFallbacks.get(shape); }
 
   private async selectObjectBranches(root: XmlNode, context: CompatibilityContext, imageAvailable: PreviewAvailability, inventory = false) {
     const priorBranches = this.alternateCount;
@@ -169,6 +172,13 @@ export class PptxCompatibility {
           }
         }
         if (fallback && !visual && !xmlText(branch).trim() && xmlText(fallback).trim()) branch = fallback;
+        if (fallback && fallback !== branch && !inventory) {
+          const match = matchingParagraphFallback(branch, fallback);
+          if (match) {
+            const { shape, ...evidence } = match;
+            this.paragraphFallbacks.set(shape, evidence);
+          }
+        }
       } else branch = fallback;
       if (replaceNode(alternate, branch?.children ?? [])) this.alternateCount++;
     }
@@ -305,7 +315,7 @@ export class PptxCompatibility {
       if (!text || !isXml(parent, A, 'p')) continue;
       const position = parent.children.indexOf(math), previous = position > 0 ? xmlText(parent.children[position - 1]!) : '';
       const prefix = previous && !/[ \n]$/.test(previous) ? ' ' : '';
-      if (mathRun(math, prefix + text, sourceId, descendants(math, A, 'rPr').next().value)) this.mathCount++;
+      if (mathRun(math, prefix + text, sourceId, descendants(math, A, 'rPr').next().value, converted?.columnRows)) this.mathCount++;
     }
     symbols.finish();
   }

@@ -1,6 +1,6 @@
 import { normalizeLatex } from './office-math-latex.js';
 import { EquationError, equationHash, equationRange } from './word-equation-stream.js';
-import type { DecodedEquation } from './word-equation-stream.js';
+import type { DecodedEquation, EquationDiagnostic } from './word-equation-stream.js';
 import { MtefReader } from './word-mtef-reader.js';
 import { renderMtef } from './word-mtef-render.js';
 
@@ -30,6 +30,7 @@ export function parseMtef(data: Buffer): DecodedEquation {
   }
   let zeroTail = null;
   let trailingEmptyRecords = false;
+  let trailingDiagnostic: EquationDiagnostic | undefined;
   if (reader.failureStart === undefined && reader.pos < data.length) {
     const tail = equationRange(data, reader.pos);
     const bytes = data.subarray(reader.pos);
@@ -38,10 +39,14 @@ export function parseMtef(data: Buffer): DecodedEquation {
       reader.ranges.push(tail);
       reader.warn('MTEF_TRAILING_DATA', `${tail.byteLength} trailing bytes remain uninterpreted`, reader.pos,
         { ...tail, ...(trailingEmptyRecords && { trailingEmptyRecords: true }) });
-      nodes.push({ tag: 'unknown', text: 'MTEF trailing data' });
+      trailingDiagnostic = reader.diagnostics.at(-1);
     } else zeroTail = tail;
   }
   let text = renderMtef(nodes, reader);
+  const trailingMarker = trailingDiagnostic ? renderMtef([{ tag: 'unknown', text: 'MTEF trailing data' }], reader) : '';
+  const decodedBodyWithTail = trailingDiagnostic && version === 3 && header[2] === 1 && nodes.length === 1
+    && (nodes[0]?.tag === 'line' || nodes[0]?.tag === 'pile') && text.trim() && reader.diagnostics.length === 1;
+  text += trailingMarker;
   const sourceFullyParsed = reader.failureStart === undefined && data.length === reader.pos;
   let mathematicalContent = reader.diagnostics.length ? 'partial' : 'decoded';
   if (!text.trim()) {
@@ -52,6 +57,9 @@ export function parseMtef(data: Buffer): DecodedEquation {
     text = '\\text{[MTEF empty equation]}';
   }
   const readable = normalizeLatex(text), partial = reader.diagnostics.length > 0;
+  if (trailingDiagnostic && decodedBodyWithTail && readable.text.endsWith(trailingMarker)) {
+    trailingDiagnostic.equationBodyTextEnd = readable.text.length - trailingMarker.length;
+  }
   return { text: readable.text, diagnostics: reader.diagnostics, sourceCoverage: partial ? 'partial' : 'accounted',
     provenance: { backend: 'mtef-static-latex', version: 'mtef-static-latex-v5', mtefVersion: version, platform: header[1], product: header[2],
       readability: { ...readable.provenance, sourceFunctions: reader.sourceFunctions, sourceSpacing: reader.sourceSpacing },

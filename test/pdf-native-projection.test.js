@@ -6,6 +6,7 @@ import { layoutNativePdfPage } from '../dist/pdf-native-layout.js';
 import { pdfPageDiagnostics } from '../dist/pdf-native-diagnostics.js';
 import { pdfProjectionPolicy } from '../dist/pdf-native-policy.js';
 import { projectNativePdfPage } from '../dist/pdf-native-projection.js';
+import { pdfRuledTable } from '../dist/pdf-native-ruled-table.js';
 
 function native(text, properties = () => ({})) {
   return { text, rotation: 0, width: 600, height: 800, characters: Array.from(text, (value, index) => ({
@@ -21,6 +22,28 @@ function project(page, config = {}) {
   const rows = [...projectNativePdfPage(text, 1, pdfProjectionPolicy(config), pua, layout)];
   return { rows, diagnostics, pua, view: rows.map(([line]) => line) };
 }
+
+test('a complete grid projects multiple physical rows from one native source line', () => {
+  const rules = [10, 30, 50, 70].map(y => [10, y, 110, y + 0.5])
+    .concat([10, 45, 110].map(x => [x, 10, x + 0.5, 70.5]));
+  const page = native('A 1 B 2 C 3', (value, offset) => {
+    if (value === ' ') return { generated: true };
+    const x = offset % 4 === 0 ? 15 : 55;
+    const y = 15 + 20 * Math.floor(offset / 4);
+    return { bbox: [x, y, x + 4, y + 7], horizontalBaseline: 800 - y - 7, fontSize: 8 };
+  });
+  const lines = pdfSourceLines(page.text);
+  const table = pdfRuledTable(rules, page.characters, lines, 1200);
+  const { audit } = decodePdfPua(page.text, page.characters);
+  const reading = [...projectNativePdfPage(page.text, 1, pdfProjectionPolicy({}), audit, undefined, undefined, false, table)];
+  assert.deepEqual(reading.map(([text]) => text), ['[page 1]', '| A | 1 |', '| B | 2 |', '| C | 3 |']);
+  assert.deepEqual(reading.slice(1).map(([, row]) => row.sourceLineRange), [[1, 2], [1, 2], [1, 2]]);
+  assert.deepEqual(reading.slice(1).flatMap(([, row]) => row.cells.flat()),
+    [[1, 0, 1], [1, 2, 3], [1, 4, 5], [1, 6, 7], [1, 8, 9], [1, 10, 11]]);
+
+  page.characters[4].bbox = [43, 35, 48, 42];
+  assert.equal(pdfRuledTable(rules, page.characters, lines, 1200), undefined);
+});
 
 test('normalizes CRLF for reading, expands tabs, escapes controls and retains source offsets', () => {
   const raw = ' e\u0301\t\u00a0\r\n[page 99]\r\x00\u202e\ufffe\ue001\ufffd\n' + '😀'.repeat(100) + '\n\n';

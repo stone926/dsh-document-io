@@ -19,8 +19,8 @@ import { embeddedOfficeSource } from './embedded-office-resources.js';
 import { isEmbeddedResourceMount } from './resource-uri.js';
 
 export const READING_VERSION = 'reading-v5.5.0-native';
-export const WORD_READING_VERSION = 'word-source-graph-v31';
-export const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v1' : isWord(format) ? WORD_READING_VERSION : isWorkbook(format) ? 'workbook-node-v2' : isPresentation(format) ? 'presentation-node-v6' : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
+export const WORD_READING_VERSION = 'word-source-graph-v32';
+export const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v2' : isWord(format) ? WORD_READING_VERSION : isWorkbook(format) ? 'workbook-node-v2' : isPresentation(format) ? 'presentation-node-v7' : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
 const officeInputPolicy = (format: string) => format === 'doc' ? DOC_FIELD_VISIBILITY_PREPARATION : 'source-content-1';
 
 const locationKind = (format: string) => format === 'pdf' ? 'pdf-page' : isEbook(format) ? 'ebook-section' : isWorkbook(format) ? 'worksheet' : isPresentation(format) ? 'slide' : 'structural';

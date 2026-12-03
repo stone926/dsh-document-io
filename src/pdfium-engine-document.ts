@@ -5,6 +5,15 @@ import { pdfiumRuntime, type PdfiumRuntime } from './pdfium-engine-runtime.js';
 
 export type PdfiumBox = [left: number, top: number, right: number, bottom: number];
 
+export function isAxisAlignedRectangle(points: readonly [number, number][]): boolean {
+  const [a, b, c, d, close] = points;
+  if (!a || !b || !c || !d || points.length > 5 || points.some(point => !point.every(Number.isFinite))) return false;
+  if (close && (close[0] !== a[0] || close[1] !== a[1])) return false;
+  if (a[0] === c[0] || a[1] === c[1]) return false;
+  return a[0] === b[0] && b[1] === c[1] && c[0] === d[0] && d[1] === a[1]
+    || a[1] === b[1] && b[0] === c[0] && c[1] === d[1] && d[0] === a[0];
+}
+
 export interface PdfiumPageGeometry {
   width: number;
   height: number;

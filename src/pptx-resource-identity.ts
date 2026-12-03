@@ -30,10 +30,11 @@ export class SlideObjects {
 
   ordinal(key: string, fallback: number): number { return this.ordinals.get(key) ?? fallback; }
 
-  private cell(source: TableCell & { textSource?: string }): TableCell {
+  private cell(source: TableCell & { textSource?: string; textSources?: string[] }): TableCell {
     const result = { ...source };
     if (result.sourceObject) result.sourceObject = this.id(result.sourceObject);
     if (result.textSource) result.textSource = this.id(result.textSource);
+    if (result.textSources) result.textSources = result.textSources.map(source => this.id(source));
     if (result.formulaSource) result.formulaSource = this.id(result.formulaSource);
     return result;
   }

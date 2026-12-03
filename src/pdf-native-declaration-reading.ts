@@ -9,13 +9,15 @@ interface ActualTextSource {
   mcids?: PdfActualTextSpan['mcids'];
 }
 
-export interface ToUnicodeSource {
+export interface PdfGlyphSource {
   pageId: string; streamId: string; invocation: string; offset: number; operator: PdfDeclarationShow['operator'];
-  fontName?: string; fontId: string; cmapId: string; objectPath: number[]; stringIndex: number; operandStreamId?: string;
+  fontName?: string; fontId: string; objectPath: number[]; stringIndex: number; operandStreamId?: string;
   operandRange: PdfOffsetRange; byteRange: PdfOffsetRange; sourceCode: string; codeCount: number;
 }
+export type ToUnicodeSource = PdfGlyphSource & { cmapId: string };
 
-type Declaration = { kind: 'ActualText'; source: ActualTextSource } | { kind: 'ToUnicode'; source: ToUnicodeSource };
+type Declaration = { kind: 'ActualText'; source: ActualTextSource } | { kind: 'ToUnicode'; source: ToUnicodeSource }
+  | { kind: 'Type1Encoding'; source: PdfGlyphSource & { fontProgramId: string; programOffset: number; glyphName: string } };
 export type PdfLogicalDeclaration = Declaration & { text: string; nativeRange: PdfOffsetRange; logicalRange: PdfOffsetRange };
 export type BoundDeclaration = Declaration & { text: string; start: number; end: number; paintOrder?: number };
 export interface PdfLogicalReading {
@@ -78,7 +80,9 @@ export function logicalReading(records: BoundDeclaration[], native: PdfNativeRan
     declarations.push({ ...declaration, text, nativeRange: [a, b], logicalRange: [offset, offset + text.length] });
     offset += text.length;
     if (offset > maxCharacters) throw declarationBudgetExceeded;
-    if (text === native.slice(start, end)) {
+    if (declaration.kind === 'Type1Encoding') {
+      characters.push({ ...native.characters[cursor++]!, text, unicodeMapError: false });
+    } else if (text === native.slice(start, end)) {
       while (cursor < end) {
         const original = native.characters[cursor++]!;
         characters.push(declaration.kind === 'ActualText' ? { ...original, textObjectIndex: undefined, font: undefined } : original);

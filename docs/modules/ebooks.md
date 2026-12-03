@@ -14,6 +14,8 @@ KF8 的 FDST 流范围必须从零开始、连续无重叠并精确覆盖所有�
 
 HTML 使用 parse5 静态处理。EPUB XHTML 先按有界、识别引号及注释的标记扫描展开非 HTML void 元素的自闭合写法，使自闭合 `script` 等元素保有 XML 的闭合边界；内部实体声明被拒绝。标题、段落、有序/无序列表、上下标、预格式文字、表格单元格及跨度形成阅读块；显式 `br` 保留行界，源文件排版换行归为空格。表格交共享 `projectTable` 生成完整资源。嵌套表格分别保留 TableIR 与阅读块，父单元格原位置以 `[Nested table n]` 引用内表，`contentParts` 按原序保存文字和内表 self_ref，避免把源字面的同名文字误当引用；父表 `nestedTables` 与子表 `parentTable` 记录父格坐标和双向关联。内表锚点、图片及 caption 绑定自身阅读位置，嵌套结构共享整本表格对象、深度与单元格预算。章节按源顺序保存锚点、链接与公式源；内容锚点和链接记录 `blockId`，一般容器锚点使用首个内容块，表格锚点使用表格标记块，caption 及其中链接使用独立标题块。空锚点以 `position.kind=before/after` 记录相邻阅读块边界，整节无内容时记录 `section`；略去的活动内容记录 `omitted`。内部链接按来源路径和 fragment 解析到 `target.section/blockId/position`，缺失目标保留 unresolved 原因。OPF 指定或 manifest 声明的 NCX，以及无 NCX 时 EPUB3 的 toc nav，保存有序导航文字、深度、来源和目标。`source-map.json` 的位置为 `{section, href, coordinateSpace:"ebook-spine"}`，不声明物理页或原字符串逐字符映射。
 
+表格的 `<th>` 及其有效 `scope` 保存在单元格数据和表格 HTML 中。首行完整声明列标题的简单多列表格显示为 Markdown。纯数据多列表格以及含混合标题、行标题或合并跨度的表格使用表内行列坐标，坐标上的 `[th]` 或 `[th:row]` 等标记保留标题角色及作用域。纯数据单列表格可按行显示。
+
 图片及媒体在正文和表格中按来源顺序标明出现序号。图片以 `[image 1 "替代文字"]` 或 `[image 1]` 投影，音视频以 `[media 2 "替代文字"]` 或 `[media 2]` 投影。引号中的值经过 JSON 字符串转义，正文替代文字最多 160 个码点，完整替代文字、源引用及所属阅读块保存在图片数据中。章节标题元信息和链接标签使用普通替代文字。`body/figures/<n>/image.png` 选择该序号的图片。模型查看按实际媒体类型提交图片，PNG 导出使用 PNG 文件。同一图像的原始及规范化字节按内容去重。音视频的正文标记表示静态出现，验证通过的包内媒体由离线 HTML 导出保留。
 
 `span` 以开头连续图片的明确「側批／夾批／眉批／回前批／回後批」alt 标签建立批语范围，EPUB footnote/endnote/annotation 语义也建立注释范围。正文中的内联批语和脚注使用 `[note: 内容]`，含独立段落、换行或表格的注释使用独立的 `[note]` 和 `[/note]` 边界。章节标题元信息剥离明确注释范围。注释正文中的图片标记仍保留自身序号。相邻小字根据字号证据独立投影，批语归属取自明确的语义标记。
@@ -32,7 +34,7 @@ MOBI6 的 `a[filepos]` 以解压记录流的原始字节位置解析，UTF-8 目
 
 EPUB 原 spine 项按包顺序保留，`spineOrdinal` 保存原序号。解析器仅追加正文链接或已读取导航实际指向、同时在 manifest 与 ZIP 中存在的 HTML，再跟随追加 HTML 的实际链接；路径去重避免循环，未链接 manifest 项不进入阅读。追加项的 `supplemental=true`、`linkedFrom` 和 `ebook-linked-resource` 坐标说明其来源关系，不声明原 spine 序号；`order` 仅为当前阅读资源索引。整组章节共享条目、XML、深度、文本及产物预算。校验器同时核对原 spine 顺序、补充来源链接、节 href 及坐标空间。
 
-解析器序列化配方为 `ebook-reading-v6`。根阅读先完成整本选定结构，再发布表示标识为 `ebook-reading-v6` 的根阅读和 `offset`/`limit` 窗口，存储配方为 `ebook-reading-v15`（`EBOOK_TEXT_BINDING_VERSION`）。`maxLines` 仅约束单次窗口，整本受字节预算约束。来源变化后，旧资源续读按共享机制失效。公开 `data.json` 保存 `ebook-document-v1`，诊断保存在 `diagnostics.txt`。`index.txt` 和 `sections/<n>/reading.txt` 提供目录与章节阅读，章节 `meta.json` 保留 HTML、CSS、ruby、锚点与样式证据，内部链接的 `reading` 指定资源 URI 与章节内 offset。补充 HTML 在目录和章节选择描述中标记为 linked resource。无阅读块的章节仍发布来源证据和明确的空投影说明。
+解析器序列化配方为 `ebook-reading-v6`。根阅读先完成整本选定结构，再发布表示标识为 `ebook-reading-v6` 的根阅读和 `offset`/`limit` 窗口，存储配方为 `ebook-reading-v16`（`EBOOK_TEXT_BINDING_VERSION`）。`maxLines` 仅约束单次窗口，整本受字节预算约束。来源变化后，旧资源续读按共享机制失效。公开 `data.json` 保存 `ebook-document-v1`，诊断保存在 `diagnostics.txt`。`index.txt` 和 `sections/<n>/reading.txt` 提供目录与章节阅读，章节 `meta.json` 保留 HTML、CSS、ruby、锚点与样式证据，内部链接的 `reading` 指定资源 URI 与章节内 offset。补充 HTML 在目录和章节选择描述中标记为 linked resource。无阅读块的章节仍发布来源证据和明确的空投影说明。
 
 较长的正文按行写入带 SHA-256 摘要的文本块，章节只登记它在这些块中的起点与行数。正文窗口只载入覆盖所选行和表头上下文的块，检索和整篇文本导出可重建完整行序。完整块定位在 `source-map.json` 中，阅读叶只保留标题和表格边界。
 

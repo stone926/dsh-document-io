@@ -2,12 +2,13 @@ import { DocumentError } from './errors.js';
 import { tableCellRecord } from './cell-records.js';
 import { mergeSweep } from './merge-sweep.js';
 import { markdownTableRow, markdownTableSeparator } from './table-semantics.js';
-import type { Rectangle, TablePictureFact, TableReadingAtom, TableReadingLine } from './grid-types.js';
+import type { Rectangle, TableHeaderScope, TablePictureFact, TableReadingAtom, TableReadingLine } from './grid-types.js';
 
 export interface TableRecordCell {
   row: number;
   col: number;
   text: string;
+  headerScope?: TableHeaderScope;
   verbatim?: boolean;
   pipeText?: string;
   atomic?: TableReadingAtom[];
@@ -55,9 +56,11 @@ export function renderTableRecords(options: TableRecordOptions) {
   };
   const simple = !merges.length && !options.forceRecords;
   const recordCell = (ref: string, row: number, col: number, cell?: TableRecordCell) => {
+    const scope = cell?.headerScope;
+    const label = scope ? `${ref}[th${scope === 'auto' ? '' : ':' + scope}]` : ref;
     const path = options.cellPath?.(row, col) ?? 'data.json';
-    const limit = Math.min(maxLineChars, Math.max(maxCell, ref.length + path.length + 24));
-    return tableCellRecord(ref, cell?.text ?? '', limit, path, cell?.atomic);
+    const limit = Math.min(maxLineChars, Math.max(maxCell, label.length + path.length + 24));
+    return tableCellRecord(label, cell?.text ?? '', limit, path, cell?.atomic);
   };
   if (simple && columns >= 2) {
     const separator = columns * 6 + 1 <= maxLineChars ? markdownTableSeparator(columns) : '';
@@ -128,7 +131,7 @@ export function renderTableRecords(options: TableRecordOptions) {
       const first = coordinate(row, col);
       const ref = anchor ? `${first}:${coordinate(anchor.lastRow, anchor.lastCol)}` : first;
       const cell = cells.get(key);
-      if (!anchor && !cell?.text) {
+      if (!anchor && !cell?.text && !cell?.headerScope) {
         firstEmpty ??= col;
         if (cell) lineColumns.push(col);
         continue;

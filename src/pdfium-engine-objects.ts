@@ -1,7 +1,8 @@
 import type { Ptr } from '@embedpdf/engine-runtime';
 import type { PdfDeclarationPage, PdfDeclarationPaint } from './pdf-native-declaration-source.js';
 import type { PdfiumCharacter } from './pdfium-engine.js';
-import type { PdfiumPaintVisitor } from './pdfium-engine-clip.js';
+import { rasterAlphaBounds, type PdfiumPaintVisitor, type PdfiumRasterPlacement } from './pdfium-engine-clip.js';
+import type { PdfiumBox } from './pdfium-engine.js';
 import { pdfiumBaseFont } from './pdfium-engine-font.js';
 import { addPointer, type PdfiumRuntime } from './pdfium-engine-runtime.js';
 
@@ -13,6 +14,16 @@ export interface PdfiumPaint {
   path: number[];
   fullyVisible: boolean;
   glyphs: ObjectCharacter[];
+  raster?: PdfiumRasterPlacement;
+}
+
+export interface PdfiumMaskedPaint {
+  bbox: PdfiumBox;
+  objectPath: number[];
+  objectId: string;
+  streamId: string;
+  offset: number;
+  maskPixels: [number, number];
 }
 
 const paintTypes = { text: 1, path: 2, image: 3, shading: 4, form: 5 };
@@ -21,6 +32,7 @@ const structural = (type: number) => type === paintTypes.text || type === paintT
 
 export class PdfiumDeclarationObjects implements PdfiumPaintVisitor {
   readonly needsBounds: boolean;
+  readonly needsRasterBounds: boolean;
   readonly shows: (PdfiumPaint | undefined)[] = [];
   readonly paintHolders = new Map<string, PdfiumPaint[]>();
   private readonly holders = new Map<Ptr, PdfiumPaint[]>();
@@ -28,14 +40,31 @@ export class PdfiumDeclarationObjects implements PdfiumPaintVisitor {
 
   constructor(readonly runtime: PdfiumRuntime, readonly textPage: Ptr, readonly scratch: Ptr, readonly source: PdfDeclarationPage) {
     this.needsBounds = source.actualText.length > 0;
+    this.needsRasterBounds = source.hasRasterMasks === true;
   }
 
-  object(holder: Ptr, index: number, handle: Ptr, type: number, fullyVisible: boolean) {
+  object(holder: Ptr, index: number, handle: Ptr, type: number, fullyVisible: boolean, raster?: PdfiumRasterPlacement) {
     let paints = this.holders.get(holder);
     if (!paints) this.holders.set(holder, paints = []);
-    const record: PdfiumPaint = { handle, ordinal: index + 1, type, fullyVisible, path: [], glyphs: [] };
+    const record: PdfiumPaint = { handle, ordinal: index + 1, type, fullyVisible, path: [], glyphs: [], ...(raster && { raster }) };
     paints.push(record);
     this.byHandle.set(handle, this.byHandle.has(handle) ? undefined : record);
+  }
+
+  maskedPaints(): PdfiumMaskedPaint[] {
+    const regions: PdfiumMaskedPaint[] = [];
+    for (const [invocation, paints] of this.paintHolders) {
+      const declarations = this.source.holders.get(invocation)!;
+      for (const [index, paint] of paints.entries()) {
+        const declaration = declarations[index];
+        if (!paint.raster || declaration?.kind !== 'image' || !declaration.mask) continue;
+        const { alphaBox, maskPixels, objectId, location: { streamId, offset } } = declaration.mask;
+        const bbox = rasterAlphaBounds(alphaBox, paint.raster);
+        if (bbox) regions.push({ bbox, objectPath: paint.path, objectId, streamId, offset, maskPixels });
+        if (regions.length > 64) return [];
+      }
+    }
+    return regions;
   }
 
   bind(page: Ptr) {
@@ -82,6 +111,12 @@ export class PdfiumDeclarationObjects implements PdfiumPaintVisitor {
 
   observe(handle: Ptr, character: PdfiumCharacter, index: number) {
     this.byHandle.get(handle)?.glyphs.push({ character, index });
+  }
+
+  usesEmbeddedFont(object: PdfiumPaint) {
+    const { api } = this.runtime;
+    const font = api.FPDFTextObj_GetFont(object.handle);
+    return !!font && api.FPDFFont_GetIsEmbedded(font) === 1;
   }
 
   origin(index: number): [number, number] | undefined {

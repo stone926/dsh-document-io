@@ -14,6 +14,20 @@ export const IMAGE_CELL_MARKER = '[image cell]';
 
 export function tableCellText(cell: TableCell): string { return cell.visualOnly && !cell.text.trim() ? IMAGE_CELL_MARKER : cell.text; }
 
+export function tableHeaderLayout(table: TableIR): 'unknown' | 'none' | 'first-row' | 'other' {
+  if (table.cellHeaderPolicy !== 'explicit') return 'unknown';
+  const data = table.data ?? table;
+  let firstRow = 0;
+  for (const cell of data.table_cells ?? data.cells ?? []) {
+    if (!cell.headerScope) continue;
+    const row = cell.row ?? (cell.start_row_offset_idx ?? -1) + 1;
+    if (row !== 1 || cell.headerScope !== 'auto' && cell.headerScope !== 'col') return 'other';
+    firstRow++;
+  }
+  if (!firstRow) return 'none';
+  return firstRow === (data.num_cols ?? data.colCount) ? 'first-row' : 'other';
+}
+
 export function annotateTableSemantics(table: TableIR & {
   data: { table_cells: (TableCell & { start_row_offset_idx: number; start_col_offset_idx: number })[] };
 }): void {

@@ -293,6 +293,34 @@ test('table grid references remain discoverable in root and section readings aft
   assert.ok(section.references.some(reference => reference.uri === route('body/tables/1/grid.txt')));
 });
 
+test('ebook tables use coordinate records for data rows and preserve declared header roles', async t => {
+  const contents = '<table><tbody><tr><td>One</td><td>September</td></tr><tr><td>Two</td><td>Blue</td></tr></tbody></table>';
+  const columns = '<table><thead><tr><th scope="col">Key</th><th>Value</th></tr></thead><tbody><tr><td>A</td><td>B</td></tr></tbody></table>';
+  const mixed = '<table><tr><td>Row</td><th scope="col">Amount</th></tr><tr><th scope="row">Second</th><td>22</td></tr></table>';
+  const { args, root, route, read, service } = await setup(t, [contents + columns + mixed]);
+  const grid = number => route(`body/tables/${number}/grid.txt`);
+  const dataLines = ['r1c1="One" r1c2="September"', 'r2c1="Two" r2c2="Blue"'];
+  assert.deepEqual((await read(grid(1))).lines.map(line => line.text), dataLines);
+  assert.deepEqual((await read(grid(2))).lines.map(line => line.text), ['| Key | Value |', '| --- | --- |', '| A | B |']);
+  assert.deepEqual((await read(grid(3))).lines.map(line => line.text),
+    ['r1c1="Row" r1c2[th:col]="Amount"', 'r2c1[th:row]="Second" r2c2="22"']);
+  const section = await read(route('sections/1/reading.txt'));
+  for (const view of [root, section]) {
+    assert.ok(dataLines.every(text => view.lines.some(line => line.text === text)));
+    assert.ok(view.references.some(ref => ref.uri === grid(1)));
+  }
+  const markdown = await service.exportResource({ ...args, resourceUri: grid(1), exportFormat: 'markdown' });
+  const body = markdown.files.find(file => file.name === markdown.main).data.toString('utf8');
+  assert.match(body, /<td[^>]+>One<\/td>/u);
+  assert.doesNotMatch(body, /<th|\| --- \|/u);
+  const html = await read(route('body/tables/3/table.html'));
+  assert.match(html.lines.map(line => line.text).join('\n'), /<th scope="row"[^>]+>Second<\/th>/u);
+  const evidence = await service.exportResource({ ...args, resourceUri: route('body/tables/3/data.json'), exportFormat: 'json' });
+  const table = JSON.parse(evidence.files.find(file => file.name === evidence.main).data);
+  assert.equal(table.projection.sourceHeader, true);
+  assert.deepEqual(table.data.table_cells.map(cell => cell.headerScope), [undefined, 'col', 'row', undefined]);
+});
+
 test('semantic annotation tables expose their cell text and table resource in public reading', async t => {
   const { root, route, read } = await setup(t, ['<p>Body</p><table epub:type="footnote"><tr><td>Footnote table content</td></tr></table>']);
   assert.ok(root.lines.some(line => line.text.includes('Footnote table content')));
@@ -312,7 +340,7 @@ test('ebook table rows preserve explicit breaks and cut whole picture and annota
     + '<span role="doc-footnote">seasonal pattern in the wings</span> trailing text</td><td>Note</td></tr></table>';
   const { root, route, read, args, service } = await setup(t, [chapter]);
   const grid = await read(route('body/tables/2/grid.txt'));
-  const simple = '| North<br>South<br> | A \\<br> B |';
+  const simple = 'r1c1="North\\nSouth\\n" r1c2="A <br> B"';
   assert.ok(root.lines.some(line => line.text === simple));
   assert.equal((await read(route('body/tables/1/grid.txt'))).lines[0].text, simple);
   for (const line of grid.lines) {

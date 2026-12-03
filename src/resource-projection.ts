@@ -44,13 +44,15 @@ function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof proje
   const dimensions = `${rows}x${columns}`;
   const imageCells = table.imageCells?.length ?? 0;
   const formulaOverlay = table.formulaOverlaySources?.length ?? 0;
+  const reconstructed = table.reconstruction?.method === 'positioned-overlay-grid';
   const shortened = shownRows < rows;
   if (grid.format === 'pipe' && !shortened && !unverified && !table.visualOnly && !imageCells && !grid.cuts) {
     return { marker: `[table ${dimensions}]`, body, hasPath: false };
   }
   const attributes = [dimensions];
   if (shortened) attributes.push(shownRows ? `rows 1-${shownRows} of ${rows} shown` : `0 of ${rows} rows shown`);
-  if (unverified) attributes.push('structure unverified');
+  if (reconstructed) attributes.push('rows inferred from positioned content', ...(slide ? [`view="image" page=${slide}`] : []));
+  else if (unverified) attributes.push('structure unverified');
   if (formulaOverlay && slide) attributes.push(formulaOverlay + ' positioned ' + (formulaOverlay === 1 ? 'formula outside' : 'formulas outside') + ' the grid', 'view="image" page=' + slide);
   if (table.visualOnly) attributes.push('visual only');
   if (imageCells) attributes.push(`${imageCells} image cell${imageCells === 1 ? '' : 's'}`);
@@ -70,7 +72,9 @@ function tableProjectionAlerts(
     return TABLE_IMAGE_CODES.includes(item.code) && imageCells ? { ...item, count: imageCells } : item;
   });
   const { formulaCells } = table;
-  if (formulaCells) {
+  if (table.reconstruction?.method === 'positioned-overlay-grid') {
+    alerts.push(alert('TABLE_STRUCTURE_UNVERIFIED', 'Rows are inferred from positioned formula and text shapes. Cell source references are available in the table data.', 'warning', located));
+  } else if (formulaCells) {
     alerts.push(alert('TABLE_FORMULA_CELLS_ATTACHED', `${formulaCells} empty table cell(s) were filled from positioned PPTX formulas; verify cell association against the slide image.`, 'warning', { ...located, count: formulaCells }));
   }
   const formulaOverlay = table.formulaOverlaySources?.length;
@@ -311,10 +315,15 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
           tableReferences.push(...previews);
         }
         let gridAlerts = tableAlerts;
+        if (table.reconstruction?.method === 'positioned-overlay-grid') {
+          const lines = [lineRange(1, grid.lines.length)];
+          tableReferences.push({ ...ref(uri(dataRoute), 'Table row and cell source evidence', 'data'), inline: false, lines });
+          gridAlerts = tableAlerts.map(item => item.code === 'TABLE_STRUCTURE_UNVERIFIED' ? { ...item, lines } : item);
+        }
         if (table.formulaOverlaySources?.length && slide) {
           const lines = [lineRange(1, grid.lines.length)];
           tableReferences.push({ ...ref(uri(base + '/reading.txt'), 'Slide text with positioned formulas'), inline: false, lines });
-          gridAlerts = tableAlerts.map(item => item.params?.positionedFormulaOverlay ? { ...item, lines } : item);
+          gridAlerts = gridAlerts.map(item => item.params?.positionedFormulaOverlay ? { ...item, lines } : item);
         }
         resources.push([route, { type: 'text', lines: [...grid.lines, ...children.map(child => child.line)], blocks: grid.index.blocks, tableFormat: grid.format, selection: `table ${id}`, representation: 'table-cell-records-v1', raw: tableEvidence, references: tableReferences, alerts: gridAlerts, processedUnits: 1, totalUnits: 1 }]);
         resources.push([dataRoute, { type: 'text', lines: isEbook(state.format) ? [] : Array.from(jsonLines(tableDataView)), selection: `table ${id} data`, representation: 'table-ir-v4', raw: tableDataView, references: previews, alerts: [], processedUnits: 1, totalUnits: 1 }]);
@@ -482,7 +491,9 @@ export function tableHtml(table: TableIR, tables: TableIR[] = (table as TableIR 
         if (!child) fail('INVALID_OUTPUT', 'Nested table evidence is missing its referenced child.');
         return tableHtml(child, tables, next);
       }).join('') : escapeHtml(tableCellText(cell));
-      return `<td rowspan="${cell.row_span}" colspan="${cell.col_span}">${content}</td>`;
+      const tag = cell.headerScope ? 'th' : 'td';
+      const scope = cell.headerScope && cell.headerScope !== 'auto' ? ` scope="${escapeHtml(cell.headerScope)}"` : '';
+      return `<${tag}${scope} rowspan="${cell.row_span}" colspan="${cell.col_span}">${content}</${tag}>`;
     }).join('')}</tr>`);
   }
   return `<table>\n${rows.join('\n')}\n</table>\n`;

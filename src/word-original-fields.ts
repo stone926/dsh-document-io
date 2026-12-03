@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { bookmarkEquationReading } from './doc-field-equation.js';
 import { DocumentError } from './errors.js';
 import { OMML_NAMESPACES } from './office-math-omml-properties.js';
 import type { Attributes, BuildIssue, BuildObject, BuildRepresentation, WordGraphBuilder } from './word-graph-builder.js';
@@ -389,6 +390,8 @@ export async function restoreOriginalFields(pkg: WordPackage, builder: WordGraph
     const equation = record(field?.equation), span = field && 'cachedResultCpRange' in field ? field.cachedResultCpRange : [];
     const originalEq = binding.sourceKind === 'eq-instruction', originalPicture = binding.sourceKind === 'cached-picture';
     const complete = stated(equation.text) && equation.status === 'ready' && equation.sourceCoverage === 'accounted' && !stated(equation.diagnostics);
+    const nativeReading = !originalEq && !originalPicture && equation.status === 'partial' ? bookmarkEquationReading(equation) : null;
+    const partialNative = nativeReading?.sourceCoverage === 'partial';
     const cachedResult = (separator: unknown) => Array.isArray(span) && span.length === 2 && span[1] === (span[0] as number) + 1
       && typeof separator === 'number' && span[0] === separator + 1 && span[1] === field?.endCp;
     if (!field || !stated(field) || field.mappingStatus !== 'mapped' || field.currentViewAdmission !== 'accepted'
@@ -413,7 +416,7 @@ export async function restoreOriginalFields(pkg: WordPackage, builder: WordGraph
         reject(binding, 'original-picture-identity-mismatch');
         continue;
       }
-    } else if (!complete || (binding.storagePath ?? null) !== (field.storagePath ?? null)
+    } else if (!(complete || partialNative) || (binding.storagePath ?? null) !== (field.storagePath ?? null)
       || binding.streamSha256 !== record(equation.provenance).streamSha256 || !cachedResult('separatorCp' in field ? field.separatorCp : -2)) {
       reject(binding, 'original-field-not-admitted-or-identity-mismatch');
       continue;
@@ -544,7 +547,7 @@ export async function restoreOriginalFields(pkg: WordPackage, builder: WordGraph
       object = placed;
     } else {
       object = equations.get(pathKey(part, nodePath(maths[0]!)));
-      if (!complete || !object || bound.has(object) || stated(object.attributes.excludedFromDefault) || !object.route.startsWith('body/equations/')) {
+      if (!(complete || partialNative) || !object || bound.has(object) || stated(object.attributes.excludedFromDefault) || !object.route.startsWith('body/equations/')) {
         reject(binding, 'equation-not-a-unique-visible-body-object');
         continue;
       }
@@ -556,15 +559,18 @@ export async function restoreOriginalFields(pkg: WordPackage, builder: WordGraph
     Object.assign(object.attributes, { disposition: complete ? 'represented' : 'unresolved', originalField: structuredClone(field),
       normalizedFieldBinding: evidence, embeddedMath: [restored] });
     object.locator.originalField = structuredClone(field.locator ?? null);
-    if (complete) {
+    if (complete || partialNative) {
       const reading = { id: `${object.sourceId}:original-field-reading`, sourceId: object.sourceId, ownerId: object.sourceId, kind: 'latex', role: 'reading',
-        status: 'ready', execution: 'ready', admission: 'accepted', sourceCoverage: 'accounted', correctness: 'not-independently-verified',
-        text: equation.text, provenance: structuredClone(restored.provenance) } as unknown as BuildRepresentation;
+        status: 'ready', execution: 'ready', admission: 'accepted', sourceCoverage: complete ? 'accounted' : 'partial', correctness: 'not-independently-verified',
+        text: partialNative ? nativeReading.text : equation.text, provenance: structuredClone(restored.provenance) } as unknown as BuildRepresentation;
       extra.representations.push(reading);
       object.representationIds = [reading, ...object.representationIds];
-    } else {
-      const partial = { id: `${object.sourceId}:original-eq-partial`, sourceId: object.sourceId, code: 'EQ_FIELD_PARTIAL', severity: 'warning',
-        message: 'Original EQ source has no complete static interpretation; its explicit source position and instruction are retained.',
+    }
+    if (!complete) {
+      const partial = { id: `${object.sourceId}:original-eq-partial`, sourceId: object.sourceId,
+        code: partialNative ? 'DOC_FIELD_MATH_PARTIAL' : 'EQ_FIELD_PARTIAL', severity: 'warning',
+        message: partialNative ? 'Original equation body is decoded through its end record. Trailing source bytes remain uninterpreted.'
+          : 'Original EQ source has no complete static interpretation; its explicit source position and instruction are retained.',
         knownLoss: true, details: { diagnostics: structuredClone(equation.diagnostics ?? []) } } as unknown as BuildIssue;
       extra.issues.push(partial);
       object.issueIds = [...object.issueIds, partial];

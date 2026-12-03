@@ -2,6 +2,7 @@ import { PDFArray, PDFDict, PDFName, PDFNumber, PDFObjectStreamParser, PDFParser
 import type { PDFContext, PDFObject } from '@cantoo/pdf-lib';
 import { decodePdfSourceName, unusablePdfSource } from './pdf-native-declaration-lex.js';
 import { decodedDeclarationStream, exactName, pdfInteger, pdfName, readObject } from './pdf-native-declaration-objects.js';
+import { pngPredictor } from './png-image.js';
 
 const maxParserBytes = 64 * 1024 ** 2;
 const maxParserObjects = 1_000_000;
@@ -30,19 +31,10 @@ function predictCrossReferenceRows(bytes: Uint8Array, params: PDFDict, predictor
       const left = column ? bytes[output - 1]! : 0;
       const above = output >= columns ? bytes[output - columns]! : 0;
       const diagonal = column && output >= columns ? bytes[output - columns - 1]! : 0;
-      const base = filter === 0 ? 0 : filter === 1 ? left : filter === 2 ? above
-        : filter === 3 ? (left + above) >>> 1 : paethPredictor(left, above, diagonal);
-      bytes[output] = bytes[offset++]! + base;
+      bytes[output] = bytes[offset++]! + pngPredictor(filter, left, above, diagonal);
     }
   }
   return bytes.subarray(0, output);
-}
-
-function paethPredictor(left: number, above: number, diagonal: number): number {
-  const leftDistance = Math.abs(above - diagonal), aboveDistance = Math.abs(left - diagonal);
-  const diagonalDistance = Math.abs(left + above - 2 * diagonal);
-  return leftDistance <= aboveDistance && leftDistance <= diagonalDistance ? left
-    : aboveDistance <= diagonalDistance ? above : diagonal;
 }
 
 class DeclarationParser extends PDFParser {

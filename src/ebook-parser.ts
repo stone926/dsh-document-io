@@ -690,7 +690,8 @@ class Builder {
     if (depth > this.lim.depth || this.document.tables.length >= this.lim.objects) budget('Electronic book nested table structure exceeds its budget.');
     const index = this.document.tables.length, self_ref = `#/tables/${index}`;
     const data: EbookTableCell[] = [];
-    const result: EbookTable = { self_ref, data: { num_rows: 0, num_cols: 0, table_cells: data }, ...(parentTable ? { parentTable } : {}) };
+    const result: EbookTable = { self_ref, cellHeaderPolicy: 'explicit', data: { num_rows: 0, num_cols: 0, table_cells: data },
+      ...(parentTable ? { parentTable } : {}) };
     this.document.tables.push(result);
     const caption = nodeChildren(table).find(node => element(node) && node.tagName === 'caption');
     if (caption) bind(caption, this.add(section, 'caption', ebookParagraph(render(caption))));
@@ -709,6 +710,10 @@ class Builder {
         if (this.cells > this.lim.cells) budget('Electronic book table cell budget exceeded.');
         for (let rr = r; rr < r + rowSpan; rr++) for (let cc = column; cc < column + colSpan; cc++) { const key = `${rr}:${cc}`; if (occupied.has(key)) fail('Overlapping electronic book table cells.'); occupied.add(key); }
         const value: EbookTableCell = { text: '', start_row_offset_idx: r, start_col_offset_idx: column, row_span: rowSpan, col_span: colSpan };
+        if (cell.tagName === 'th') {
+          const scope = attr(cell, 'scope')?.toLowerCase();
+          value.headerScope = scope === 'row' || scope === 'col' || scope === 'rowgroup' || scope === 'colgroup' ? scope : 'auto';
+        }
         data.push(value); cells.push({ node: cell, data: value, row: r, column });
         column += colSpan; columns = Math.max(columns, column);
       }

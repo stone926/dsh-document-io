@@ -11,6 +11,7 @@ import { shapeTree, union } from './pptx-geometry.js';
 import type { PptxEmbeddedDocumentReading, PptxOleDocuments } from './pptx-ole-documents.js';
 import type { PptxOleMath } from './pptx-ole-math.js';
 import { hiddenSlide, PptxPackage, pptxRelationshipKind } from './pptx-package.js';
+import { paragraphSections, type ParagraphFallback } from './pptx-paragraph-order.js';
 import { PptxPictures } from './pptx-pictures.js';
 import { originalPptOleEvidence, originalPptOleMathText, positionOriginalPptOle, similarPptxObjectBounds,
   standalonePptxEquation } from './pptx-ppt-source-ole.js';
@@ -20,7 +21,7 @@ import { readingOrder } from './pptx-reading-order.js';
 import { detectShapeGrid } from './pptx-shape-grid.js';
 import { PptxStyleParts } from './pptx-style-parts.js';
 import { nativeTable, tableCell, tableRecord } from './pptx-tables.js';
-import { furnitureEvidence, isTitle, paragraphText, shapeParagraphs } from './pptx-text.js';
+import { furnitureEvidence, isTitle, paragraphFormulaColumn, paragraphText, shapeParagraphs } from './pptx-text.js';
 import type { DrawingFontTheme, DrawingTextStyles } from './pptx-text-styles.js';
 import { pptxProvenance } from './pptx-types.js';
 import type { PptxBox, PptxItem, PptxPage, PptxPicture, PptxShapeNode, PptxStructure, PptxTable, PptxText } from './pptx-types.js';
@@ -30,12 +31,20 @@ import type { XmlNode } from './word-xml.js';
 import type { XlsxRelationship } from './xlsx-opc.js';
 
 const MAX_MARKER_TITLE_CHARS = 120;
+const MAX_PARAGRAPH_PREVIEWS_PER_SLIDE = 8;
 const OPTIONAL_COMMENT_NAMES = new Set(['cm', 'comment', 'reply']);
 const AUTHOR_NAMES = new Set(['cmAuthor', 'author']);
 type Grid = NonNullable<ReturnType<typeof detectShapeGrid>>;
-type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'xmlFragment'>>;
+type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'xmlFragment' | 'formulaColumnRows'>>;
 
-interface Block { box: PptxBox | null; items?: PptxItem[]; children?: Block[]; title?: boolean }
+interface Block {
+  box: PptxBox | null;
+  items?: PptxItem[];
+  children?: Block[];
+  title?: boolean;
+  paragraphPreview?: { fallback: ParagraphFallback; items: PptxText[] };
+}
+interface ParagraphSplit { sections: Block[]; saveEvidence: () => void }
 interface Slide {
   page: number;
   slideNumber: number;
@@ -46,25 +55,12 @@ interface Slide {
   theme?: DrawingFontTheme;
   furniture: PptxText[];
   equationPreviews: Map<PptxText, string>;
+  paragraphPreviews: number;
   structure: PptxStructure;
 }
 
 function localChild(node: XmlNode, name: string): XmlNode | undefined {
   return node.children.find(item => item.local === name);
-}
-
-function appendOrdered(blocks: Block[], items: PptxItem[], top = false): void {
-  const placed: Block[] = [];
-  for (const block of blocks) {
-    if (top && block.title) {
-      for (const item of block.items ?? []) items.push(item);
-    } else placed.push(block);
-  }
-  for (const index of readingOrder(placed.map(block => block.box))) {
-    const block = placed[index]!;
-    if (block.children) appendOrdered(block.children, items);
-    else for (const item of block.items ?? []) items.push(item);
-  }
 }
 
 function firstRelationship(relationships: ReadonlyMap<string, XlsxRelationship>, kind: string): XlsxRelationship | undefined {
@@ -145,6 +141,57 @@ export class PptxSlideReader {
     projectSymbols(root, part, this.compatibility.audit, slide.page, styles);
   }
 
+  private splitParagraphs(slide: Slide, block: Block, siblings: readonly Block[]): ParagraphSplit | undefined {
+    const { paragraphPreview, box } = block;
+    if (!paragraphPreview || !box || slide.paragraphPreviews >= MAX_PARAGRAPH_PREVIEWS_PER_SLIDE) return;
+    const peers = siblings.flatMap(({ box: peer }) => peer && peer[1] > box[1] && peer[3] < box[3]
+      && peer[1] < peer[3] && peer[0] < peer[2]
+      && Math.min(peer[2], box[2]) - Math.max(peer[0], box[0]) >= (peer[2] - peer[0]) / 2 ? [peer] : []);
+    if (!peers.length) return;
+    const { fallback, items } = paragraphPreview;
+    slide.paragraphPreviews++;
+    const raster = this.pictures.paragraphRows(fallback.relationshipId, slide.relationships);
+    const layout = raster && paragraphSections(box, items.length, raster, peers, fallback.fillRect);
+    if (!layout || !raster) return;
+    const { part, sha256, width, height } = raster;
+    return {
+      sections: layout.sections.map(section => ({ box: section.box, items: items.slice(section.start, section.end) })),
+      saveEvidence: () => {
+        for (const [index, item] of items.entries()) {
+          item.prov[0]!.readingPosition = { method: 'alternate-content-preview', ...fallback, part, sha256, width, height, rows: layout.bands[index] };
+        }
+      },
+    };
+  }
+
+  private appendOrdered(slide: Slide, blocks: Block[], items: PptxItem[], top = false): void {
+    const placed: Block[] = [];
+    for (const block of blocks) {
+      if (top && block.title) {
+        for (const item of block.items ?? []) items.push(item);
+      } else placed.push(block);
+    }
+    const splits: ParagraphSplit[] = [];
+    const sections = placed.flatMap(block => {
+      const split = this.splitParagraphs(slide, block, placed);
+      if (!split) return [block];
+      splits.push(split);
+      return split.sections;
+    });
+    const order = (blocks: Block[]) => readingOrder(blocks.map(block => block.box)).map(index => blocks[index]!);
+    let ordered = order(sections);
+    if (splits.length) {
+      const positions = new Map(ordered.map((block, index) => [block, index]));
+      if (splits.some(split => split.sections.some((section, index) => index > 0
+        && positions.get(section)! < positions.get(split.sections[index - 1]!)!))) ordered = order(placed);
+      else for (const split of splits) split.saveEvidence();
+    }
+    for (const block of ordered) {
+      if (block.children) this.appendOrdered(slide, block.children, items);
+      else for (const item of block.items ?? []) items.push(item);
+    }
+  }
+
   private textBlock(slide: Slide, node: PptxShapeNode): Block | undefined {
     const paragraphs = shapeParagraphs(node.element, slide.styles, slide.slideNumber);
     if (!paragraphs.length) return;
@@ -164,11 +211,18 @@ export class PptxSlideReader {
       } else if (title && !paragraph.isList) heading.push(paragraph);
       else if (paragraph.isList) items.push(this.text(slide, 'list_item', paragraph.text, node.box, source, 'body',
         { marker: paragraph.marker, depth: paragraph.depth }));
-      else items.push(this.text(slide, 'paragraph', paragraph.text, node.box, source));
+      else {
+        const formulaColumnRows = node.gridTrusted ? paragraphFormulaColumn(paragraph.element) : undefined;
+        items.push(this.text(slide, 'paragraph', paragraph.text, node.box, source, 'body', { ...(formulaColumnRows && { formulaColumnRows }) }));
+      }
     }
     if (heading.length) items.unshift(this.text(slide, 'title', heading.map(value => value.text.trim()).join(' '), node.box,
       `${locator}/paragraph-${heading[0]!.number}`));
-    if (items.length) return { box: node.box, items, title };
+    if (!items.length) return;
+    const separated = items.length > 1 && items.length === paragraphs.length && paragraphs.every((paragraph, index) =>
+      !paragraph.text.includes('\n') && (!index || paragraph.number > paragraphs[index - 1]!.number + 1));
+    const fallback = node.gridTrusted && !title && separated ? this.compatibility.paragraphFallback(node.element) : undefined;
+    return { box: node.box, items, title, ...(fallback && { paragraphPreview: { fallback, items } }) };
   }
 
   private pictureBlock(slide: Slide, node: PptxShapeNode): Block {
@@ -493,13 +547,13 @@ export class PptxSlideReader {
       sourcePart: part, sourceSlide: page, ...(hidden && { hidden }) };
     const structure: PptxStructure = { schema: 'presentation-structure-v1', pages: { [page]: record }, texts: [], tables: [], pictures: [] };
     const slide: Slide = { page, slideNumber: page + this.pkg.directory.firstSlideNumber - 1,
-      part, relationships, embeddedWords, styles, theme, furniture: [], equationPreviews: new Map(), structure };
+      part, relationships, embeddedWords, styles, theme, furniture: [], equationPreviews: new Map(), paragraphPreviews: 0, structure };
     const tree = shapeTreeElement(root);
     const items: PptxItem[] = [];
     if (tree) {
       const shapes = shapeTree(tree, [layout?.root, master?.root]);
       const recovered = original?.ole?.length ? await this.originalOleBlocks(slide, root, shapes, original, originalPairing) : [];
-      appendOrdered([...(await this.blocks(slide, shapes)), ...recovered], items, true);
+      this.appendOrdered(slide, [...(await this.blocks(slide, shapes)), ...recovered], items, true);
     }
     const notes = await this.notes(slide);
     if (notes) items.push(notes);

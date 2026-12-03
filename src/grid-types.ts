@@ -46,8 +46,10 @@ export interface TableReadingAtom {
   pictures?: number[];
 }
 export interface TablePictureFact { occurrence: number; inline: boolean }
+export type TableHeaderScope = 'auto' | 'col' | 'colgroup' | 'row' | 'rowgroup';
 export interface TableCell {
   text: string; row?: number; col?: number; rowSpan?: number; colSpan?: number;
+  headerScope?: TableHeaderScope;
   backgroundColor?: string;
   readingAtoms?: TableReadingAtom[];
   rawText?: string; visualOnly?: boolean; imageSources?: Record<string, unknown>[];
@@ -55,10 +57,14 @@ export interface TableCell {
   start_row_offset_idx?: number; start_col_offset_idx?: number; row_span?: number; col_span?: number;
 }
 export interface TableData { num_rows?: number; num_cols?: number; rowCount?: number; colCount?: number; table_cells?: TableCell[]; cells?: TableCell[] }
+export type TableReconstruction = { method: 'shape-grid'; cells: number } | { method: 'chart-series-data' }
+  | { method: 'positioned-overlay-grid'; nativeRows: { height: number; projectedRows: number }[] };
 export interface TableIR extends TableData {
+  cellHeaderPolicy?: 'explicit';
   formulaCells?: number;
   formulaPreviews?: { row: number; column: number; picture: string }[];
   formulaOverlaySources?: string[];
+  reconstruction?: TableReconstruction;
   data?: TableData; self_ref?: string; prov?: Provenance[];
   visualOnly?: boolean; imageCells?: { row: number; column: number; sourceObject?: string; imageSources?: Record<string, unknown>[] }[];
   sourceObject?: string; projection?: Record<string, unknown>;

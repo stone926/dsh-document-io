@@ -1,11 +1,14 @@
 import { actualTextClaims, PdfActualTextRanges } from './pdf-native-declaration-actual.js';
-import { bindToUnicode } from './pdf-native-declaration-glyphs.js';
+import { bindFontGlyphs } from './pdf-native-declaration-glyphs.js';
+import type { PdfDeclarationFont } from './pdf-native-declaration-objects.js';
 import { declarationBudgetExceeded, logicalReading, PdfDeclarationPageBudget, PdfNativeRanges, structureDeclarationIssues,
   type BoundDeclaration, type PdfLogicalReading } from './pdf-native-declaration-reading.js';
 import type { PdfiumCharacter } from './pdfium-engine.js';
 import type { PdfiumDeclarationObjects } from './pdfium-engine-objects.js';
 
 export type { PdfLogicalDeclaration, PdfLogicalReading } from './pdf-native-declaration-reading.js';
+
+export const hasGlyphDeclaration = (font: PdfDeclarationFont | undefined) => !!(font?.toUnicode || font?.type1);
 
 export function bindPdfDeclarations(objects: PdfiumDeclarationObjects, characters: PdfiumCharacter[], text: string,
   maxCharacters: number): PdfLogicalReading {
@@ -32,7 +35,7 @@ export function bindPdfDeclarations(objects: PdfiumDeclarationObjects, character
     let active = 0;
     for (const show of source.shows) {
       active += marked[show.index]!;
-      if (!active && show.font?.toUnicode && !bindToUnicode(objects, show, native, records, budget)) issues.unboundTextShows++;
+      if (!active && hasGlyphDeclaration(show.font) && !bindFontGlyphs(objects, show, native, records, budget)) issues.unboundTextShows++;
     }
     const logical = logicalReading(records, native, maxCharacters);
     return { ...(logical && { logical }),
@@ -40,6 +43,6 @@ export function bindPdfDeclarations(objects: PdfiumDeclarationObjects, character
   } catch (error) {
     if (error !== declarationBudgetExceeded) throw error;
     return { declarationIssues: { ...structureIssues, unboundActualText: (structureIssues?.unboundActualText ?? 0) + source.actualText.length,
-      unboundTextShows: source.shows.filter(show => show.font?.toUnicode).length, budgetExceeded: true } };
+      unboundTextShows: source.shows.filter(show => hasGlyphDeclaration(show.font)).length, budgetExceeded: true } };
   }
 }

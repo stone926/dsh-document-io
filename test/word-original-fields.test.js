@@ -104,6 +104,26 @@ test('a complete original formula is bound through its bookmark and not by the s
   assert.equal(reading.provenance.normalizedCorrespondence, 'explicit-bookmark-bound');
 });
 
+test('a source equation body can replace converted math while retaining post-END loss evidence', async () => {
+  const fixture = equationCase();
+  const text = '\\begin{gathered}x\\\\0\\end{gathered}';
+  const diagnostic = { code: 'MTEF_TRAILING_DATA', offset: 25, byteLength: 3, previewHex: '0000f0', equationBodyTextEnd: text.length };
+  Object.assign(fixture.field.equation, { text: text + '\\text{[MTEF\\ trailing\\ data]}', status: 'partial',
+    sourceCoverage: 'partial', diagnostics: [diagnostic] });
+  const graph = await bound(fixture);
+  assert.equal(graph.originalFieldBindings.bindings.length, 1);
+  const [equation] = objectsOf(graph, 'equation');
+  const reading = graph.representations.find(representation => representation.id === equation.representationIds[0]);
+  assert.equal(reading.text, text);
+  assert.equal(reading.sourceCoverage, 'partial');
+  assert.equal(equation.attributes.disposition, 'unresolved');
+  assert.deepEqual(equation.attributes.embeddedMath[0].diagnostics, [diagnostic]);
+  assert.equal(graph.issues.find(issue => issue.sourceId === equation.sourceId).code, 'DOC_FIELD_MATH_PARTIAL');
+
+  fixture.field.equation.diagnostics.push({ code: 'MTEF_LATEX_PARTIAL', offset: 14 });
+  assertNothingBound((await bound(fixture)).originalFieldBindings);
+});
+
 for (const [name, body] of [
   ['an equation without a bookmark', `<w:p>${MATH}</w:p>`],
   ['a bookmark that starts twice', `<w:p>${START}${START}${MATH}${END}</w:p>`],

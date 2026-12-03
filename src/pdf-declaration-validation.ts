@@ -1,5 +1,6 @@
 import { DocumentError } from './errors.js';
 import { pdfDeclarationLines, pdfSourceLines, type PdfOffsetRange } from './pdf-native-source.js';
+import { type1GlyphText } from './pdf-native-type1-encoding.js';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -18,7 +19,7 @@ function boundary(text: string, offset: number) {
     && offset < text.length && /[\udc00-\udfff]/u.test(text[offset]!));
 }
 
-function validateSource(kind: unknown, source: unknown) {
+function validateSource(kind: unknown, source: unknown, text: string) {
   requireEvidence(record(source) && identifier(source.pageId));
   if (kind === 'ActualText') {
     requireEvidence(record(source.location) && range(source.showRange) && Array.isArray(source.objectPaths)
@@ -32,14 +33,18 @@ function validateSource(kind: unknown, source: unknown) {
     if (source.mcids !== undefined) requireEvidence(Array.isArray(source.mcids) && source.mcids.every((item: unknown) =>
       record(item) && natural(item.id) && identifier(item.streamId) && identifier(item.invocation)));
   } else {
-    requireEvidence(kind === 'ToUnicode' && objectPath(source.objectPath) && identifier(source.streamId)
+    requireEvidence(objectPath(source.objectPath) && identifier(source.streamId)
       && identifier(source.invocation) && natural(source.offset) && natural(source.stringIndex)
       && ['Tj', 'TJ', "'", '"'].includes(String(source.operator)) && identifier(source.fontId)
-      && identifier(source.cmapId) && range(source.operandRange) && source.operandRange[0] < source.operandRange[1] && range(source.byteRange)
+      && range(source.operandRange) && source.operandRange[0] < source.operandRange[1] && range(source.byteRange)
       && (source.operandStreamId === undefined || identifier(source.operandStreamId))
       && typeof source.sourceCode === 'string' && /^(?:[\da-f]{2})+$/i.test(source.sourceCode)
       && source.byteRange[1] - source.byteRange[0] === source.sourceCode.length / 2 && natural(source.codeCount)
       && source.codeCount > 0 && source.codeCount <= source.sourceCode.length / 2);
+    if (kind === 'Type1Encoding') {
+      requireEvidence(source.codeCount === 1 && source.sourceCode.length === 2 && natural(source.programOffset)
+        && identifier(source.fontProgramId) && type1GlyphText(source.glyphName) === text);
+    } else requireEvidence(kind === 'ToUnicode' && identifier(source.cmapId));
   }
 }
 
@@ -71,7 +76,8 @@ export function validatePdfDeclarations(text: string, nativeText: unknown, decla
     requireEvidence(previousNative <= a && previousLogical <= c && boundary(native, a) && boundary(native, b)
       && boundary(text, c) && boundary(text, d) && typeof declaration.text === 'string' && d - c === declaration.text.length
       && text.startsWith(declaration.text, c) && native.slice(previousNative, a) === text.slice(previousLogical, c));
-    validateSource(declaration.kind, declaration.source);
+    validateSource(declaration.kind, declaration.source, declaration.text);
+    if (declaration.kind === 'Type1Encoding') requireEvidence([...native.slice(a, b)].length === 1);
     previousNative = b;
     previousLogical = d;
     spans.push({ logicalRange: declaration.logicalRange });

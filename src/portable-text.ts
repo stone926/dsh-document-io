@@ -1,6 +1,6 @@
 import { escapeHtml } from './resource-projection-utils.js';
 import type { TableIR } from './grid-types.js';
-import { markdownTableCell, markdownTableRow, markdownTableSeparator, tableCellText } from './table-semantics.js';
+import { markdownTableCell, markdownTableRow, markdownTableSeparator, tableCellText, tableHeaderLayout } from './table-semantics.js';
 
 export function renderPlainHtmlDocument(text: string, title = 'Document export'): string {
   return `<!doctype html>\n<html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body>\n<pre>${escapeHtml(text)}</pre>\n</body></html>\n`;
@@ -48,6 +48,8 @@ export function canRenderTableAsMarkdown(table: TableIR): boolean {
   const cols = data.num_cols ?? 0;
   const cells = data.table_cells ?? data.cells ?? [];
   if (rows <= 0 || cols <= 0 || cols > 256 || !cells.length) return false;
+  const layout = tableHeaderLayout(table);
+  if (layout === 'none' || layout === 'other') return false;
   const seen = new Set<string>();
   for (const cell of cells) {
     const row = cell.start_row_offset_idx;

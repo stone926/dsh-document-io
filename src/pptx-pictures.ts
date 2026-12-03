@@ -9,6 +9,7 @@ import { planStaticImage, rasterImageProvenance } from './office-static-image.js
 import { staticImageInput } from './office-static-png.js';
 import { inspectOriginalImage, type OriginalImageInfo } from './original-image.js';
 import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE, MAX_PICTURES, PICTURE_MANIFEST, PICTURE_MANIFEST_BYTES } from './picture-resources.js';
+import { pngAlphaRows } from './png-image.js';
 import type { PptxPicture } from './pptx-types.js';
 import { pptxPicturePng, type PptxCrop } from './pptx-picture-pixels.js';
 import { A, P, R, child, get, qattr } from './pptx-xml.js';
@@ -22,6 +23,8 @@ const MAX_SOURCE_BYTES = 32 * 1024 ** 2;
 const COMPATIBILITY_BYTES = 16 * 1024 ** 2;
 const COMPATIBILITY_LIMITS = { maxImagePixels: 40_000_000, maxImageDimension: 8192 };
 const METAFILE_CACHE_BYTES = 4 * 1024 ** 2;
+const PARAGRAPH_PREVIEW_BYTES = 1024 ** 2;
+const PARAGRAPH_PREVIEW_PIXELS = 2_000_000;
 const TOTAL_BUDGET = 'embedded-image-total-byte-budget';
 const INVALID = 'embedded-image-invalid';
 const UNAVAILABLE = 'embedded-image-unavailable';
@@ -99,6 +102,18 @@ export class PptxPictures {
       this.compatibility.set(part, verified);
     }
     return verified;
+  }
+
+  paragraphRows(relationshipId: string, relations: Relations) {
+    const part = this.part(relations.get(relationshipId));
+    if (!part) return;
+    const size = this.archive.size(part);
+    if (!size || size > PARAGRAPH_PREVIEW_BYTES) return;
+    let data: Buffer;
+    try { data = this.archive.readSync(part, PARAGRAPH_PREVIEW_BYTES); }
+    catch (error) { readError(error, this.signal); return; }
+    const raster = pngAlphaRows(data, PARAGRAPH_PREVIEW_PIXELS);
+    if (raster) return { ...raster, part, sha256: digest(data) };
   }
 
   private async verify(part: string): Promise<boolean> {

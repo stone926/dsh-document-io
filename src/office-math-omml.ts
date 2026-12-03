@@ -78,6 +78,7 @@ export interface OmmlRunContext {
 
 export interface OmmlConversion {
   text: string;
+  columnRows?: string[];
   diagnostics: OmmlDiagnostic[];
   limitations: string[];
   sourceCoverage: 'accounted' | 'partial';
@@ -201,6 +202,7 @@ function placeholder(label: string): string {
 }
 
 class OmmlRenderer {
+  private columnRows?: string[];
   private readonly diagnostics: OmmlDiagnostic[] = [];
   private readonly seenIssues = new WeakMap<XmlNode, Set<string>>();
   private readonly fragments = new WeakMap<XmlNode, string>();
@@ -221,8 +223,10 @@ class OmmlRenderer {
     if (!hasNonspace(text)) text = this.issue(this.root, 'source empty', 'MATH_SOURCE_EMPTY', { reason: 'source-has-no-equation-content' });
     const readable = normalizeLatex(text), diagnostics = this.diagnostics;
     const limitations = [...new Set(diagnostics.map(diagnostic => diagnostic.message))].sort();
+    const columnRows = !diagnostics.length && this.columnRows?.map(row => normalizeLatex(row).text.trim());
     return {
       text: readable.text, diagnostics, limitations, sourceCoverage: diagnostics.length ? 'partial' : 'accounted',
+      ...(columnRows && { columnRows }),
       provenance: {
         backend: 'omml-latex', version: OMML_LATEX_VERSION, readability: readable.provenance,
         scope: 'single source OMML structural conversion',
@@ -564,6 +568,8 @@ class OmmlRenderer {
     const rows = values.map(child => this.render(child));
     if (tag === 'mr') return rows.join(' & ');
     if (tag === 'eqArr' && rows.length === 1 && this.isWholeEquation(node) && !hasEquationRowAlignment(values[0]!)) return rows[0]!;
+    if (tag === 'm' && values.length >= 2 && values.length <= 32 && this.isWholeEquation(node)
+      && values.every(row => children(row, 'e').length === 1)) this.columnRows = rows;
     const env = tag === 'm' ? 'matrix' : 'gathered';
     return `\\begin{${env}}${rows.join(' \\\\ ')}\\end{${env}}`;
   }

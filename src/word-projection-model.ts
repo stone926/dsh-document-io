@@ -252,7 +252,8 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     if (math && admitted.sourceCoverage === 'partial') {
       const diagnostic = `partial mathematical conversion; ${conversionReasons(object, ctx).join(' | ') || 'inspect source diagnostics'}`;
       const asset = previewAsset(object, ctx);
-      result.push(...(asset?.type === 'image' ? [previewMarker(object, ctx, diagnostic)] : marker(object, ctx, diagnostic)));
+      const label = ` [equation source incomplete ${object.route}/recovery.txt]`;
+      result.push(...(asset?.type === 'image' ? [previewMarker(object, ctx, diagnostic)] : marker(object, ctx, diagnostic, label)));
     }
     if (!math && admitted.sourceCoverage === 'partial' && attr.binaryTextOnly === true && attr.generatedDiagnostic !== true) {
       const reasons = (ctx.issuesByOwner.get(object.sourceId) ?? []).map(issue => `${issue.code}: ${issue.message}`);

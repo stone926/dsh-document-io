@@ -20,7 +20,7 @@ export interface PdfLineLocation {
   inlineSourceRangesUtf16?: InlineSourceRanges;
 }
 export interface PdfLayout { order: number[]; lines: Map<number, PdfLineLocation> }
-export interface PdfLayoutAudit { version: string; order: string; admitted: boolean; separatedLines?: number; boundary: string; reason?: string }
+export interface PdfLayoutAudit { version: string; order: string; admitted: boolean; separatedLines?: number; tableRows?: number; boundary: string; reason?: string }
 
 function withBounds(line: SourceLine, bounds: Bounds, size: number) {
   const bbox = line.bbox;

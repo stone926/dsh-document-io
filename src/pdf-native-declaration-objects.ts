@@ -6,6 +6,8 @@ import { DocumentError, memoryFailure } from './errors.js';
 import { PDF_CMAP_MAX_BYTES } from './pdf-native-cmap.js';
 import type { PdfCMapDeclaration } from './pdf-native-cmap.js';
 import { readPdfByteString, unusablePdfSource } from './pdf-native-declaration-lex.js';
+import { readType1Encoding, type1GlyphText, type Type1Encoding, type Type1Glyph } from './pdf-native-type1-encoding.js';
+import { PDFIUM_MAX_EMBEDDED_FONT_BYTES } from './pdfium-engine-font.js';
 
 export const exactName = (name: string) => PDFName.of(name.replaceAll('#', '#23'));
 export const readObject = (dict: PDFDict, key: string) => dict.get(exactName(key), true);
@@ -114,12 +116,14 @@ export interface PdfDeclarationFont {
   encoding?: PdfCMapDeclaration;
   toUnicode?: PdfCMapDeclaration;
   toUnicodeId?: string;
+  type1?: Type1Encoding;
 }
 
 export class PdfDeclarationFonts {
   private readonly fonts = new Map<string, PdfDeclarationFont>();
   private readonly cmaps = new WeakMap<PDFRawStream, PdfCMapDeclaration>();
   private remaining = 32 * 1024 ** 2;
+  private remainingFontBytes = 16 * 1024 ** 2;
 
   read(context: PDFContext, raw: PDFObject | undefined, identity: string): PdfDeclarationFont | undefined {
     const font = context.lookup(raw);
@@ -128,11 +132,40 @@ export class PdfDeclarationFonts {
     const previous = this.fonts.get(id);
     if (previous) return previous;
     const toUnicode = readObject(font, 'ToUnicode');
-    const result = { id, subtype: pdfName(resolveObject(font, 'Subtype')), baseFont: pdfName(resolveObject(font, 'BaseFont')),
+    const subtype = pdfName(resolveObject(font, 'Subtype')), baseFont = pdfName(resolveObject(font, 'BaseFont'));
+    const result = { id, subtype, baseFont,
       encoding: this.readCMap(font, 'Encoding'), toUnicode: this.readCMap(font, 'ToUnicode'),
-      toUnicodeId: toUnicode instanceof PDFRef ? toUnicode.toString() : toUnicode === undefined ? undefined : `${id}/ToUnicode` };
+      toUnicodeId: toUnicode instanceof PDFRef ? toUnicode.toString() : toUnicode === undefined ? undefined : `${id}/ToUnicode`,
+      type1: subtype === 'Type1' && baseFont && !readObject(font, 'Encoding') ? this.type1Encoding(font, baseFont) : undefined };
     this.fonts.set(id, result);
     return result;
+  }
+
+  private type1Encoding(font: PDFDict, name: string): Type1Encoding | undefined {
+    const descriptor = resolveObject(font, 'FontDescriptor');
+    if (!(descriptor instanceof PDFDict) || pdfName(resolveObject(descriptor, 'FontName')) !== name) return;
+    const flags = pdfInteger(resolveObject(descriptor, 'Flags'));
+    if (flags === undefined || !(flags & 4) || (flags & 32)) return;
+    const charSet = new Set(readPdfActualText(resolveObject(descriptor, 'CharSet'))?.split(/[/\s]+/).filter(type1GlyphText));
+    if (!charSet.size) return;
+    const file = readObject(descriptor, 'FontFile'), stream = descriptor.context.lookup(file);
+    if (!(file instanceof PDFRef) || !(stream instanceof PDFRawStream) || readObject(descriptor, 'FontFile2') || readObject(descriptor, 'FontFile3')) return;
+    const headerSize = pdfInteger(resolveObject(stream.dict, 'Length1'));
+    if (!headerSize || headerSize < 0 || headerSize > 64 * 1024) return;
+    let cached: ReadonlyMap<number, Type1Glyph> | null | undefined;
+    return { programId: file.toString(), glyphs: () => {
+      if (cached === undefined) {
+        cached = null;
+        try {
+          const bytes = decodedDeclarationStream(stream, Math.min(PDFIUM_MAX_EMBEDDED_FONT_BYTES, this.remainingFontBytes));
+          this.remainingFontBytes -= bytes.length;
+          if (headerSize < bytes.length) cached = readType1Encoding(bytes.subarray(0, headerSize), name, charSet) ?? null;
+        } catch (error) {
+          preservePdfSourceFailure(error);
+        }
+      }
+      return cached ?? undefined;
+    } };
   }
 
   private readCMap(font: PDFDict, key: string): PdfCMapDeclaration | undefined {

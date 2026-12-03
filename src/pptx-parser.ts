@@ -80,7 +80,7 @@ export async function parsePresentation(source: string, outputDir: string, confi
       const { page, structure, items, equationPreviews } = await reader.read(number, slides[number - 1]!,
         originalSlide && { slide: originalSlide, fonts: originalText!.fonts, ole: originalOle.get(number), oleNames: originalNames?.placements });
       if (page.hidden) hiddenSlides.push(number);
-      const { sources } = fillPptxTableCells(structure, equationPreviews);
+      const { sources } = fillPptxTableCells(structure, equationPreviews, Boolean(originalSlide));
       const suppressed = new Set(sources);
       for (const table of structure.tables) for (const { picture } of table.formulaPreviews ?? []) suppressed.add(picture);
       await output.append(page, structure, items, suppressed);

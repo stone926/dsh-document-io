@@ -23,15 +23,24 @@ function fieldType(field: XmlNode): string {
 
 type ScriptTag = 'sub' | 'sup';
 const paragraphFormulas = new WeakSet<XmlNode>();
+const formulaColumns = new WeakMap<XmlNode, string[]>();
 const scriptMarkup = /<\/?(?:sub|sup)(?=[\s/>])[^<>]*>/gi;
 export const SCRIPT_READING_TOKENS = /<\/?(?:sub|sup)>|&(?:amp|lt|gt);/g;
 
-export function markParagraphFormula(run: XmlNode): void {
+export function markParagraphFormula(run: XmlNode, columnRows?: string[]): void {
   paragraphFormulas.add(run);
+  if (columnRows) formulaColumns.set(run, columnRows);
 }
 
 export function isParagraphFormula(run: XmlNode): boolean {
   return paragraphFormulas.has(run);
+}
+
+export function paragraphFormulaColumn(paragraph: XmlNode): string[] | undefined {
+  const run = paragraph.children.find(child => formulaColumns.has(child));
+  if (run && paragraph.children.every(child => child === run || !isXml(child, A, 'br') && !textNodes(child).trim())) {
+    return formulaColumns.get(run);
+  }
 }
 
 function scriptTag(value: string | undefined): ScriptTag | undefined {

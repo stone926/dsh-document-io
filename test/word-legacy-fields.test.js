@@ -14,7 +14,7 @@ test('original field reads keep the complete equation, source identity and indep
   const reading=legacyFieldResource(input,'legacy/fields/reading.txt',uri);
   assert.ok(reading.lines.some(line=>line.includes('1\\leq x_i\\leq9')));
   assert.ok(reading.lines.some(line=>line.includes('CP 1117–1139')&&line.includes('admission=accepted')));
-  assert.ok(reading.alerts.some(alert=>alert.message.includes('correspondence to the normalized body is unverified')));
+  assert.ok(reading.alerts.some(alert=>alert.message.includes('Verified source-position mappings are recorded with normalized objects')));
   assert.doesNotMatch(reading.lines.join('\n'),/docio:\/\//);
   assert.ok(reading.lines.includes('Resources: legacy/fields/1/data.json; legacy/fields/1/latex.txt'));
   const equationLine=reading.lines.indexOf(`$${input.entries[0].equation.text}$`)+1;

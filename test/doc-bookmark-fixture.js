@@ -32,7 +32,7 @@ function oldBookmark(name, start, end, sentinel, flags) {
   return [Buffer.concat([header, Buffer.from(name, 'utf16le')]), bkf, payloads(end, sentinel)];
 }
 
-export function buildDocStreams({ occurrences = 1, tableSize = 4096, tie = false, existingBookmark = false } = {}) {
+export function buildDocStreams({ occurrences = 1, tableSize = 4096, tie = false, existingBookmark = false, equationData } = {}) {
   const text = '\x13 EMBED Equation.3 \x14\x01\x15'.repeat(occurrences) + '\r';
   const word = Buffer.alloc(4096);
   const table = Buffer.alloc(tableSize);
@@ -96,7 +96,7 @@ export function buildDocStreams({ occurrences = 1, tableSize = 4096, tie = false
     parts.forEach((part, partIndex) => pair(21 + partIndex, part));
   }
   const native = Buffer.alloc(4096);
-  const data = Buffer.from([5, 1, 0, 6, 0, 0x44, 0x53, 0x4d, 0x54, 0x36, 0, 0, 1, 0, 2, 0, 0x82, 0x78, 0, 0, 0]);
+  const data = equationData ?? Buffer.from([5, 1, 0, 6, 0, 0x44, 0x53, 0x4d, 0x54, 0x36, 0, 0, 1, 0, 2, 0, 0x82, 0x78, 0, 0, 0]);
   native.writeUInt16LE(28);
   native.writeUInt32LE(data.length, 8);
   data.copy(native, 28);

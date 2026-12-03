@@ -14,7 +14,7 @@ export interface LegacyFieldInventory {
   entries: LegacyFieldEvidence[]; issues?: FieldDiagnostic[];
   currentViewVisibility?: string; boundaries?: string[]; [key: string]: unknown;
 }
-const boundary = 'Original DOC fields are ordered by source character position. Visibility/admission is recorded per field; correspondence to the normalized body is unverified. Field instructions and OLE objects are not executed.';
+const boundary = 'Original DOC fields are ordered by source character position. This inventory records visibility and admission from saved source content. Verified source-position mappings are recorded with normalized objects.';
 const clean = (value: string) => value.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4,'0')}`);
 
 export function legacyFieldResource(inventory: LegacyFieldInventory | undefined, route: string, uri: (route: string) => string,
