@@ -80,6 +80,32 @@ test('native MTEF decodes v3 template slots and preserves v5 future-record evide
   assert.equal(result.issue.code, 'EMBEDDED_MATH_PARTIAL');
 });
 
+test('MTEF retains repeated one-point gaps that separate material inside a pile', () => {
+  const point = bytes(2, 0, 152, 8, 239);
+  const first = packet(...Array(7).fill(point));
+  const second = packet(...Array(3).fill(point));
+  const source = v5(v5Line(packet(bytes(4, 0, 1, 1),
+    v5Line(v5Char('1'), first, v5Char('n'), v5Char('='), v5Char('1')),
+    v5Line(v5Char('T'), second, v5Char('n'), v5Char('>'), v5Char('1')),
+    bytes(0))));
+  const result = parseMtef(source);
+  const starts = [source.indexOf(first), source.lastIndexOf(second)];
+  assert.equal(result.text, '\\begin{gathered}1\\hspace{7bp}n=1\\\\T\\hspace{3bp}n>1\\end{gathered}');
+  assert.deepEqual(result.provenance.readability.sourceSpacing, [
+    { start: starts[0], end: starts[0] + first.length, widthBp: 7, basis: 'MTCode EF08' },
+    { start: starts[1], end: starts[1] + second.length, widthBp: 3, basis: 'MTCode EF08' },
+  ]);
+  assert.deepEqual(result.diagnostics, []);
+});
+
+test('MTEF keeps edge spacing and gaps before attached scripts out of the reading', () => {
+  const point = bytes(2, 0, 152, 8, 239);
+  const script = packet(bytes(3, 0, 28, 0, 0), v5Line(), v5Line(v5Char('2')), bytes(0));
+  const result = parseMtef(v5(v5Line(point, point, v5Char('x'), point, point, script, point, point)));
+  assert.equal(result.text, 'x^2');
+  assert.deepEqual(result.provenance.readability.sourceSpacing, []);
+});
+
 test('empty AxMath retains its literal marker and its distinct source-completeness and fallback evidence', () => {
   const source = axmath();
   const decoded = parseAxmathContents(source);

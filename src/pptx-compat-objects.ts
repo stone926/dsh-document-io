@@ -152,6 +152,16 @@ export function oleFrames(root: XmlNode): { ordinal: number; frame: XmlNode; dat
   return frames;
 }
 
+export function wordOleRelationship(data: XmlNode): string | undefined {
+  const object = data.children[0];
+  if (data.children.length !== 1 || !isXml(object, P, 'oleObj')) return;
+  const program = get(object, 'progId')?.toLowerCase();
+  const icon = get(object, 'showAsIcon')?.trim();
+  if ((program === 'word.document.12' || program === 'word.documentmacroenabled.12')
+    && (icon === undefined || icon === 'false' || icon === '0')
+    && child(object, P, 'embed') && !child(object, P, 'link')) return qattr(object, R, 'id');
+}
+
 export function textlessOleObjects(frames: ReturnType<typeof oleFrames>, root: XmlNode): OleEntry[] {
   const found: OleEntry[] = [];
   for (const entry of frames) {

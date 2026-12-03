@@ -43,6 +43,10 @@ function textNodes(node: XmlNode): string {
   return text;
 }
 
+function fieldType(field: XmlNode): string {
+  return (get(field, 'type') ?? '').toLowerCase();
+}
+
 type ScriptTag = 'sub' | 'sup';
 const paragraphFormulas = new WeakSet<XmlNode>();
 const scriptMarkup = /<\/?(?:sub|sup)(?=[\s/>])[^<>]*>/gi;
@@ -63,7 +67,7 @@ function escapeScriptText(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 
-export function paragraphText(paragraph: XmlNode, lineBreak = ' '): string {
+export function paragraphText(paragraph: XmlNode, lineBreak = ' ', slideNumber?: number): string {
   const defaults = get(child(child(paragraph, A, 'pPr'), A, 'defRPr'), 'baseline');
   const output: string[] = [], pending: string[] = [];
   let tag: ScriptTag | undefined;
@@ -85,7 +89,7 @@ export function paragraphText(paragraph: XmlNode, lineBreak = ' '): string {
     if (paragraphFormulas.has(run)) { flush(); output.push(textNodes(run)); continue; }
     const field = isXml(run, A, 'fld');
     if (!field && !isXml(run, A, 'r')) { if (tag) flush(); continue; }
-    const text = textNodes(run);
+    const text = field && slideNumber !== undefined && fieldType(run) === 'slidenum' ? String(slideNumber) : textNodes(run);
     const script = scriptTag(get(child(run, A, 'rPr'), 'baseline') ?? defaults);
     if (field && tag) flush();
     if (!script) { if (text) append(text); continue; }
@@ -99,8 +103,8 @@ export function paragraphText(paragraph: XmlNode, lineBreak = ' '): string {
   return output.join('');
 }
 
-export function joinedParagraphs(body: XmlNode | undefined): string {
-  return children(body, A, 'p').map(paragraph => paragraphText(paragraph).trim()).filter(Boolean).join('\n');
+export function joinedParagraphs(body: XmlNode | undefined, slideNumber?: number): string {
+  return children(body, A, 'p').map(paragraph => paragraphText(paragraph, ' ', slideNumber).trim()).filter(Boolean).join('\n');
 }
 
 function levelOf(paragraph: XmlNode): number {
@@ -192,10 +196,10 @@ export interface PptxParagraph {
   depth?: number;
 }
 
-export function shapeParagraphs(shape: XmlNode, styles: ListStyles): PptxParagraph[] {
+export function shapeParagraphs(shape: XmlNode, styles: ListStyles, slideNumber?: number): PptxParagraph[] {
   const result: PptxParagraph[] = [], openLists: { level: number; counter: bigint }[] = [];
   for (const [index, element] of children(child(shape, P, 'txBody'), A, 'p').entries()) {
-    const text = paragraphText(element, '\n');
+    const text = paragraphText(element, '\n', slideNumber);
     if (!text.trim()) continue;
     const marker = styles.marker(shape, element);
     const record = { number: index + 1, element, text, isList: Boolean(marker) };
@@ -243,7 +247,7 @@ export function furnitureEvidence(shape: XmlNode, paragraph: XmlNode, styles: Li
     ...(inherited && styles.layoutPart ? { inheritedFrom: styles.layoutPart } : {}) };
   const fields = children(paragraph, A, 'fld');
   if (!fields.length || paragraph.children.some(run => isNamespace(run.ns, A) && (run.local === 'r' || run.local === 'br') && textNodes(run).trim())) return undefined;
-  const fieldTypes = fields.map(field => (get(field, 'type') ?? '').toLowerCase());
+  const fieldTypes = fields.map(fieldType);
   if (fieldTypes.every(type => type === 'slidenum')) return { kind: 'field', role: 'slide-number', fieldTypes };
   if (fieldTypes.every(type => DATE_FIELDS.test(type))) return { kind: 'field', role: 'date', fieldTypes };
   return undefined;

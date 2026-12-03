@@ -52,15 +52,27 @@ export class DocFkp {
     return { ends, pointers, chunks };
   }
 
-  format(kind: DocFkpKind, pageNumber: number, cp: number, fc: number, width: number) {
-    const vis = this.mode === 'visibility', fail = vis ? visibilityError : fieldError;
+  private page(kind: DocFkpKind, pageNumber: number): FkpPage {
     const key = kind + ':' + pageNumber;
     let page = this.pages.get(key);
     if (!page) {
       page = this.load(kind, pageNumber);
       this.pages.set(key, page);
     }
-    const { ends, pointers, chunks } = page, runIndex = docUpperBound(ends, fc) - 1;
+    return page;
+  }
+
+  *characterRuns(pageNumber: number) {
+    const { ends, pointers, chunks } = this.load('chpx', pageNumber);
+    for (const [index, pointer] of pointers.entries()) {
+      const chunk = chunks.get(pointer);
+      if (chunk) yield { start: ends[index]!, end: ends[index + 1]!, ...chunk };
+    }
+  }
+
+  format(kind: DocFkpKind, pageNumber: number, cp: number, fc: number, width: number) {
+    const vis = this.mode === 'visibility', fail = vis ? visibilityError : fieldError;
+    const { ends, pointers, chunks } = this.page(kind, pageNumber), runIndex = docUpperBound(ends, fc) - 1;
     if (runIndex < 0 || runIndex >= pointers.length || fc + width > ends[runIndex + 1]!) {
       if (vis) throw fail('FKP_INVALID', 'Character does not fit a formatting run.', { cp });
       throw fail('CHPX_INVALID', 'Character does not fit one CHPX run.', { cp, fc });

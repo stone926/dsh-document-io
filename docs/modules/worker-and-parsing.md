@@ -44,9 +44,11 @@ DOCX 的默认读取指纹由 `WordReader.fingerprint()` 根据 Node 读取和�
 
 `pptx-compat.ts` 在当前幻灯片 XML 树中解析 AlternateContent 的命名空间和可读 Choice/Fallback，保留 OMML、OLE 预览、符号字体证据和审计记录。`pptx-geometry.ts` 将嵌套组的定位变换到源幻灯片坐标。
 
-`pptx-text.ts` 从段落、占位符、版式、母版及演示文稿 `txStyles` 的继承链中读取标题、列表样式（含 `a:buFont` 与 `a:buChar` 符号项目符号经 `symbol-maps.ts` 的锁定解码）及页码等角色。`pptx-compat-symbols.ts` 同时考虑 `a:latin`、`a:sym`、`a:ea` 与 `a:cs` 字体声明。段落投影读取 DrawingML 运行的 `baseline`，并采用段落 `defRPr` 的缺省值。正值和负值分别用 `<sup>` 和 `<sub>` 表示，连续同方向文字共用一对标签。标签保留运行中的空白与基线偏移，换行和字段保留来源边界。公式继续使用自身的 LaTeX 定界符。脚标标签内的文字和原文中的同名标签经过转义。行宽允许时，`pptx-serializer.ts` 保持上下标标签和转义实体完整。形状正文、表格单元格和讲者备注共用段落投影。讲者备注保留段落内的缩进和空行。`pptx-reading-order.ts` 按可分离的横带或列递归排序，标题占位符优先，同一形状内的段落保持源顺序。演讲者备注、批注及页脚等版式字段在该页正文后输出。
+`pptx-text.ts` 从段落、占位符、版式、母版及演示文稿 `txStyles` 的继承链中读取标题、列表样式（含 `a:buFont` 与 `a:buChar` 符号项目符号经 `symbol-maps.ts` 的锁定解码）及页码等角色。`pptx-compat-symbols.ts` 同时考虑 `a:latin`、`a:sym`、`a:ea` 与 `a:cs` 字体声明。段落投影用源页序和演示文稿的 `firstSlideNum` 计算每个 `slidenum` 域，混合域段落中的日期缓存和普通文字沿用其保存内容。没有显式域且只含数字或 `<number>` 的页码占位符也使用计算值。段落投影读取 DrawingML 运行的 `baseline`，并采用段落 `defRPr` 的缺省值。正值和负值分别用 `<sup>` 和 `<sub>` 表示，连续同方向文字共用一对标签。标签保留运行中的空白与基线偏移，换行和字段保留来源边界。公式继续使用自身的 LaTeX 定界符。脚标标签内的文字和原文中的同名标签经过转义。行宽允许时，`pptx-serializer.ts` 保持上下标标签和转义实体完整。形状正文、表格单元格和讲者备注共用段落投影。讲者备注保留段落内的缩进和空行。`pptx-reading-order.ts` 按可分离的横带或列递归排序，标题占位符优先，同一形状内的段落保持源顺序。演讲者备注、批注及页脚等版式字段在该页正文后输出。
 
 `pptx-tables.ts` 读取原生表格的锚点、跨度、单元格文字及图片格信息。表格单元格记录上下标标签和转义实体的字符范围，缩略预览按完整范围截取。`pptx-charts.ts` 按系列读取有界的图表缓存，散点图保留各系列的 X、Y，气泡图另保留大小。超出预算或缓存数据不足时，阅读标记指向页图。`pptx-shape-grid.ts` 从分组文本框的位置寻找格网，可识别对齐的完整矩形，或由单元格边界拼成且带合并跨度的网格。没有格网证据的组继续按形状读取。SmartArt 通过 `pptx-diagrams.ts` 读取关联数据部件的文本层级。图表、SmartArt 的视觉关系可从相应页图核对。
+
+以内容方式显示的 Word OLE 表格由 `pptx-embedded-word.ts` 通过幻灯片的包内关系读取。内联投影要求单一可见的正文顶层表格。存在分页、分节或行列结构修订证据时，保留诊断和视觉入口。Word 源图与表格投影提供单元格坐标、合并跨度及包部件和 XML 位置，结果在所属形状处加入幻灯片阅读，并保留保存的预览或页图入口。部分可读的表格保留可确认的单元格，并附对应幻灯片的诊断。每个包的输入上限为 8 MiB，展开上限为 16 MiB，源对象上限为 10 万。整份演示文稿最多尝试 256 个对象，累计包输入上限为 32 MiB，并共享配置的 Word 对象预算。单表最多 20 万个网格位置。
 
 `pptx-artifacts.ts` 按页写出正文、结构、图片和表格记录及行索引。合并 JSON 片段后释放临时文件。图片另存为 PNG，同一来源及裁剪共享输出。公开资源保存正文、页级阅读和有摘要的图像。
 
@@ -59,6 +61,8 @@ OMML 转换器 返回 LaTeX、sourceCoverage、limitations、provenance 和节�
 Word 公式转换器按来源对象保存 LaTeX、递归文本和诊断。图内 OLE 保留静态预览与对象盘点，包含的文本框仍提取为独立 story。
 
 ## Word 公式与二进制源证据
+
+DOC 归一化和布局 PDF 转换共用 `doc-field-visibility-preparation.ts` 的转换副本。它根据活动 CLX 的正文字符范围、原字段边界和 CHPX 格式页，确认 `sprmCFFldVanish=0` 只作用于正文普通文本后，从副本的格式记录移除该操作。源文件和字段内的格式数据保持原样。`docFieldVisibilityPreparation` 记录转换输入摘要、副本摘要和修改的格式记录数。
 
 DOCX 嵌入公式由 `word-mtef-reader.ts` 和 `word-mtef-render.ts` 静态读取 CFB 的 Equation Native 流。v5 独立 options byte 与 v3 tag 高位 options 使用不同解码器，统一为有界结构记录后生成 LaTeX。未知记录、模板、专用参数、字符编码及未解释尾部都有 byte offset 诊断；源包 part、stream 起始位置、MTEF/对象摘要和字体元数据记录于 `embeddedMath` / provenance。缺省或未识别的 ProgID 通过有界 CFB metadata 盘点实际 Equation Native 流、root CLSID 和结构化 CompObj ProgID；存在 Equation Native 才进入数学解码，无数学证据的对象以 `embeddedObjects` 和 `EMBEDDED_OBJECT_UNINTERPRETED` 保留类型事实及预览，原始载荷仍进入 `embeddedSources`。部分 LaTeX 的源位置携带 data/recovery 和已有 preview 引用。
 

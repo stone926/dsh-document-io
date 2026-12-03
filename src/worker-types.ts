@@ -6,7 +6,7 @@ export const WORKER_REQUEST_TIMEOUT_MS = 180_000;
 
 export type WorkerOperation = 'health' | 'inspect' | 'prepare_legacy' | 'prepare_slide_pdf' | 'prepare_range'
   | 'parse' | 'pdf_text_document' | 'pdf_text_page' | 'render_page' | 'render_static_image'
-  | 'word_binary' | 'word_legacy' | 'word_prepare_doc';
+  | 'word_binary' | 'word_legacy' | 'word_prepare_doc' | 'prepare_doc_field_visibility';
 export interface WorkerRequestData {
   source?: string;
   outputDir?: string;
@@ -53,6 +53,7 @@ export interface WorkerResult {
   selection?: object;
   modified?: boolean;
   paddingBytes?: number;
+  fieldVisibilityEdits?: number;
   sourceSha256?: string;
   preparedSha256?: string;
   payloadBytes?: number;

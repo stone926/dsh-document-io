@@ -194,6 +194,10 @@ export function escapeWordText(value: string) {
   return value.split(/\r\n?|\n/u).map(line => escapeLine(line, { keepTab: true, embedded: true })).join('\n');
 }
 
+export function omitWordSoftHyphens(text: string): string {
+  return text.replace(/\u00ad/g, '');
+}
+
 export const RESERVED_START = new RegExp(
   '^\\s*\\[(?:page|slide|sheet|workbook|formula|table|image|figure|media|textbox|labels|drawing|comment|footnote|endnote'
   + '|note|small|code|continued|equation|field|list|unresolved|hidden|revision)\\b', 'iu',
@@ -201,7 +205,7 @@ export const RESERVED_START = new RegExp(
 
 export function singlePlainWordLine(text: string, width: number): string | undefined {
   if (/[\r\n]/.test(text)) return undefined;
-  const line = escapeWordText(text);
+  const line = escapeWordText(omitWordSoftHyphens(text));
   const escaped = RESERVED_START.test(line) ? `\\${line}` : line;
   if (line.length * 2 > width) return undefined;
   return /\S|\u3000/u.test(line) ? escaped : '';

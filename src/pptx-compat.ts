@@ -1,7 +1,7 @@
 import { OmmlSourceError, renderOmml } from './office-math-omml.js';
 import { A, A14, C, DGM, M, MC, P, R, child, children, descendants, get, isNamespace, isXml } from './pptx-xml.js';
 import { appendNode, attached, cloneNode, createNode, replaceNode, xmlText } from './pptx-compat-tree.js';
-import { fallbackImagesAvailable, markOleObjects, oleFrames, replaceOlePictures, textlessOleObjects } from './pptx-compat-objects.js';
+import { fallbackImagesAvailable, markOleObjects, oleFrames, replaceOlePictures, textlessOleObjects, wordOleRelationship } from './pptx-compat-objects.js';
 import type { OleEntry, PreviewAvailability } from './pptx-compat-objects.js';
 import { projectSymbols } from './pptx-compat-symbols.js';
 import type { CompatibilityAlert, CompatibilityAudit } from './pptx-compat-symbols.js';
@@ -109,7 +109,7 @@ export class PptxCompatibility {
       ...(unmapped && { unmapped: [...unmapped].sort(byPart) }), ...(oleObjects && { oleObjects: [...oleObjects].sort(byPart) }) };
   }
 
-  async normalize(root: XmlNode, part: string, slideNumber?: number, imageAvailable: PreviewAvailability = async () => false): Promise<void> {
+  async normalize(root: XmlNode, part: string, slideNumber?: number, imageAvailable: PreviewAvailability = async () => false): Promise<ReadonlyMap<XmlNode, string>> {
     const priorBranches = this.alternateCount;
     const context = { format: 'pptx', part, ...(slideNumber !== undefined && { slide: slideNumber }) };
     const frames = oleFrames(root);
@@ -150,6 +150,15 @@ export class PptxCompatibility {
     this.recordObjects(objects, root, context);
     projectSymbols(root, part, this.audit, slideNumber);
     this.convertMath(root, context);
+    const replacements = new Map(objects.map(entry => [entry.frame, entry.replacement]));
+    const embeddedWords = new Map<XmlNode, string>();
+    for (const { frame, data } of frames) {
+      const anchor = replacements.get(frame) ?? frame;
+      if (!attached(anchor, root)) continue;
+      const relationship = wordOleRelationship(data);
+      if (relationship) embeddedWords.set(anchor, relationship);
+    }
+    return embeddedWords;
   }
 
   private alert(entry: CompatibilityAlert): void {

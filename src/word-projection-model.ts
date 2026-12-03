@@ -1,7 +1,7 @@
 import type { TableIR } from './grid-types.js';
 import {
   alert, containers, content, conversionReasons, escapeWordText, excluded, fail, fieldContainsSource, fieldPieces,
-  hasHeading, hasUnsupportedTableChild, html, integer, isMergeContinuation, leaves, marker, markerRef, nontext,
+  hasHeading, hasUnsupportedTableChild, html, integer, isMergeContinuation, leaves, marker, markerRef, nontext, omitWordSoftHyphens,
   paragraphSemantics, previewAsset, previewMarker, reading, record, ref, reps, tableCells, visualOnly,
   wordRunDecorations, wordRunScript,
   type Context, type Decoration, type ResourceLink, type Segment, type WordListMarker, type WordProjectedBlock,
@@ -110,6 +110,11 @@ function tableSegment(object: WordObject, ctx: Context, stack: Set<string>): Seg
   return { text: '', ids: [object.sourceId], tableBlock: { sourceId: object.sourceId, ancestors: [...stack], table } };
 }
 
+function floatingAnchor(object: WordObject): string | undefined {
+  const layout = object.attributes.layout;
+  if (record(layout) && layout.kind === 'floating' && typeof layout.anchorParagraphId === 'string') return layout.anchorParagraphId;
+}
+
 function textboxSegments(owner: WordObject, story: WordStory, ctx: Context, stack: Set<string>): Segment[] {
   const blocks = story.rootIds.map(id => {
     const root = ctx.objects.get(id)!;
@@ -143,11 +148,10 @@ function textboxSegments(owner: WordObject, story: WordStory, ctx: Context, stac
     }
     if (!ctx.portable) result.push({ text: '[/textbox]', ids: [owner.sourceId], generated: true }, newline);
   }
-  const layout = owner.attributes.layout;
-  if (record(layout) && layout.kind === 'floating' && typeof layout.anchorParagraphId === 'string') {
+  const anchorParagraphId = floatingAnchor(owner);
+  if (anchorParagraphId) {
     alert(ctx, 'READING_ORDER_ANCHORED',
       'Floating textbox content follows its source anchor paragraph; absolute placement remains unverified.', 'info');
-    const anchorParagraphId = layout.anchorParagraphId;
     return result.map(part => ({ ...part, anchoredTo: anchorParagraphId }));
   }
   return result;
@@ -218,21 +222,24 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
   }
   if (object.kind === 'note') return marker(object, ctx, 'referenced note story is unavailable');
   if (admitted) {
-    let text = escapeWordText(content(admitted)!);
+    const math = admitted.kind === 'latex' || typeof admitted.latex === 'string';
+    const sourceText = content(admitted)!;
+    const displayText = math ? sourceText : omitWordSoftHyphens(sourceText);
+    let text = escapeWordText(displayText);
     const style = record(attr.style) ? attr.style : {};
     const script = wordRunScript(style), decorations = wordRunDecorations(style);
-    const math = admitted.kind === 'latex' || typeof admitted.latex === 'string';
     const mathDelimiter = math && !script ? attr.display === true ? '$$' : '$' : undefined;
     if (mathDelimiter) text = `${mathDelimiter}${text}${mathDelimiter}`;
     if (ctx.options.review && excluded(object)) text = `[Excluded source: ${text}]`;
-    const result: Segment[] = [{
+    const result: Segment[] = [];
+    if (!sourceText || displayText) result.push({
       text, ids: [object.sourceId],
       ...(decorations.length ? { decorations } : {}),
       ...(attr.generatedDiagnostic === true ? { generated: true } : {}),
       ...(math ? { math: true } : {}),
       ...(mathDelimiter ? { mathDelimiter } : {}),
       ...(script ? { script } : {}),
-    }];
+    });
     if (math && admitted.sourceCoverage === 'partial') {
       const diagnostic = `partial mathematical conversion; ${conversionReasons(object, ctx).join(' | ') || 'inspect source diagnostics'}`;
       const asset = previewAsset(object, ctx);
@@ -250,7 +257,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
   if (object.kind === 'tab') return [{ text: '\t', ids: [object.sourceId] }];
   if (['break', 'line-break'].includes(object.kind)) return [{ text: '\n', ids: [object.sourceId] }];
   if (object.kind === 'no-break-hyphen') return [{ text: '‑', ids: [object.sourceId] }];
-  if (object.kind === 'soft-hyphen') return [{ text: '\\u00ad', ids: [object.sourceId] }];
+  if (object.kind === 'soft-hyphen') return [];
   if (object.kind === 'picture' || object.kind === 'ole' || object.kind === 'object') {
     const asset = previewAsset(object, ctx);
     const reasons = conversionReasons(object, ctx);
@@ -263,7 +270,11 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
   }
   if (object.kind === 'field' && attr.resultStatus === 'missing') return marker(object, ctx, `${typeof attr.fieldClass === 'string' ? attr.fieldClass + ' field; ' : ''}saved field result unavailable; instruction not executed`);
   if (leaves.has(object.kind)) return marker(object, ctx, 'source text has no admitted representation');
-  if (nontext.has(object.kind) || attr.disposition === 'unresolved' && !object.childIds.length) return marker(object, ctx, 'source content is unresolved or unsupported');
+  if (nontext.has(object.kind) || attr.disposition === 'unresolved' && !object.childIds.length) {
+    const parts = marker(object, ctx, 'source content is unresolved or unsupported');
+    const anchoredTo = object.kind === 'opaque' && floatingAnchor(object);
+    return anchoredTo ? parts.map(part => ({ ...part, anchoredTo })) : parts;
+  }
   if (!object.childIds.length && !['paragraph', 'table', 'row', 'cell', 'body', 'story'].includes(object.kind) && !containers.has(object.kind)) return marker(object, ctx, 'source kind is unsupported');
   const result: Segment[] = [];
   if (object.kind === 'paragraph' && ctx.structuralRevisionSourceIds.has(object.sourceId)) {
@@ -296,11 +307,6 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     }
   }
   if (object.kind === 'paragraph') {
-    const anchored = result.filter(part => part.anchoredTo === object.sourceId);
-    if (anchored.length) {
-      const body = result.filter(part => part.anchoredTo !== object.sourceId);
-      result.splice(0, result.length, ...body, ...anchored.map(({ anchoredTo, ...part }) => part));
-    }
     const { heading, numbering, level } = paragraphSemantics(object);
     const originalLength = result.length;
     if (heading) {
@@ -311,6 +317,17 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
         result[retained++] = part;
       }
       result.length = retained;
+    }
+    const anchored = result.filter(part => part.anchoredTo === object.sourceId);
+    if (anchored.length) {
+      const body = result.filter(part => part.anchoredTo !== object.sourceId);
+      for (const { anchoredTo, ...part } of anchored) {
+        if (part.resourceLink?.kind === 'unresolved' && body.length && !body.at(-1)!.text.endsWith('\n')) {
+          body.push({ text: '\n', ids: part.ids, generated: true });
+        }
+        body.push(part);
+      }
+      result.splice(0, result.length, ...body);
     }
     const hasText = result.some(part => part.text.trim());
     const hasNumbering = numbering?.status === 'unresolved' || typeof attr.resolvedMarker === 'string' && attr.resolvedMarker.length > 0;

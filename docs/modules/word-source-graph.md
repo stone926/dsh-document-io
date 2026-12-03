@@ -44,9 +44,11 @@ MTEF provenance 分别记录 `mathematicalContent`、`sourceFullyParsed` 和 `fa
 
 `word-axmath.ts` 静态读取 Equation.AxMath 的 CFB Contents。当前语法按 Unicode CString、392 字节设置、23 字节根记录和递归行记录定位；字符、分数、根号、上下标、左侧上下标、圆括号、绝对值及受测运算符生成 LaTeX。路径字形使用存储的显式 Unicode 字段。未知结构、变体、控制字符和截断槽位保留已解码内容、可见 partial 标记及 Contents 偏移。未知记录类型在声明零子记录且其后一字节为记录标记或终止符时，按已读取的记录头跳过并继续，并以 `recordStatus=skipped-record` 的诊断与独立的 `uninterpretedRanges` 范围保存该记录头字节；其余未知记录在该记录自身偏移停止。AxMath 对象始终保存有界原二进制证据；私有语法的字节处理完成与数学等价性分别记录，字体、颜色、路径外形和精确排版未重建。
 
-`WordProjector` 根据同一源图生成正文、局部段落、表格和单元格、公式、来源映射及便携导出。责任叶保留唯一 disposition。正式阅读使用准入的文字或 LaTeX 表示。已发布静态预览以 `[image body/pictures/1/preview.png]` 原位引用，公式转换有损时附 `formula conversion incomplete`。图片缺失、绘图残留、公式不可读或字段缺少保存结果时，标记含对应的 `recovery.txt` 路径。编号未解析时显示 `[list number unresolved]`，编号规则及源上下文通过 `index.txt`、问题账本和段落数据访问。标记路径相对于标题中的资源根，详情通过同目录的 `data.json` 访问。
+`WordProjector` 根据同一源图生成正文、局部段落、表格和单元格、公式、来源映射及便携导出。责任叶保留唯一 disposition。正式阅读使用准入的文字或 LaTeX 表示。文字投影省略作为断行提示的软连字符 `U+00AD`，源图保留原字符。只含软连字符的 run 也随之省略，因此不会生成空脚标。已发布静态预览以 `[image body/pictures/1/preview.png]` 原位引用，公式转换有损时附 `formula conversion incomplete`。图片缺失、绘图残留、公式不可读或字段缺少保存结果时，标记含对应的 `recovery.txt` 路径。编号未解析时显示 `[list number unresolved]`，编号规则及源上下文通过 `index.txt`、问题账本和段落数据访问。标记路径相对于标题中的资源根，详情通过同目录的 `data.json` 访问。
 
 原始 DOCX 的 `index.txt`、`issues.txt`、`coverage.json` 在首次窗口请求时依据完整源图分别生成。registry 记录各自的显示行块和对应图摘要。后续窗口验证图文件和所选块，按需读取显示行。
+
+DOC 的 `normalization/report.json` 在原始二进制盘点之前列出归一化状态、转换证据和页图恢复入口。
 
 默认 `data.json` 和 `source-map.json` 的文本窗口以源图摘要、阅读配方和资源路径绑定行索引。首次请求证据时，Word 线程在构建源图的同一任务内生成请求的索引，或从已存源图生成该索引。源图写入完成后，索引的生成或安装失败只影响请求该索引的读取，已校验的源图仍可供其他读取使用。正文来源映射复用正文布局，累计全局行号并按正文根对象输出来源跨度。存储将紧凑 JSON 记录分块并顺序写入内容寻址文件，按 JSON 结构计算各块在格式化视图中的行范围。窗口读取核对源图摘要和所选块的摘要，再按 Word 资源的 JSON 顺序、缩进和控制字符转义规则排版选定行。完整叶和导出仍各自应用投影和产物预算。
 
@@ -64,7 +66,7 @@ MTEF provenance 分别记录 `mathematicalContent`、`sourceFullyParsed` 和 `fa
 
 相邻独立公式的定界符之间插入一个生成空格，避免 inline 公式的结束 `$` 与下一公式的起始 `$` 拼成 display 标记；各自 inline/display 类型和公式内容保留。该空格不归属任何来源字符，source-map 将其所在行标为含生成内容。源标点、空白和普通文字中的美元符号保持原有文本身份。
 
-Word 阅读配方标识为 `word-source-graph-v29-heading-decoration`。配方版本参与资源绑定和缓存身份检查，旧配方的原路径读取会重新建立源图及投影。
+Word 阅读配方标识为 `word-source-graph-v30`。配方版本参与资源绑定和缓存身份检查，旧配方的原路径读取会重新建立源图及投影。
 
 自动编号的生成标记属于独立来源责任，段落文字仍分别计数。已解析的非空标记在空正文、空白答题行及带下划线空格前仍保留；已解析的空标记不生成替代符号。HTML/Markdown 仅移除由当前段落列表结构重新生成的前缀，保留表格单元格、标题及嵌套文本框的来源编号。字母编号采用重复同一字母的序列（26=Z、27=AA、28=BB）。确定型序号在格式范围内解析：`decimalZero`、upper/lowerLetter、upper/lowerRoman、`decimalFullWidth`（U+FF10-U+FF19）、`decimalEnclosedCircle`（1-20 用 U+2460-U+2473，21-35 用 U+3251-U+325F，36-50 用 U+32B1-U+32BF）与 `decimalEnclosedParen`（U+2474-U+2487）；`chineseCounting`、`chineseCountingThousand` 与 `japaneseCounting` 共用同一分组实现，零位记 `〇`，十位 10-19 写出前导 `一`，值限于 1-99999999。上述选择随每个生成的标记记入 `numbering.provenance.levelFormats`；超出这些边界的值（圈号 50 以上、括号号 20 以上、拼写格式超出范围）保持 unresolved。不认识 `%N` 的格式、越界引用（如 `%10`）或缺失等级保留其余等级的替换结果，仅把该 `%N` 写成可见占位 `[#N?]`，记入 `unresolvedLevels` 并使 `status=partial`；只有当前等级自身的 `isLgl`、`lvlPicBulletId` 或样式链接缺陷才清空标记（`markerFatalCodes`、`status=unresolved`），参与标记的其它等级出错不再影响该标记。`bullet` 的 `lvlText` 私用区码位在等级 `rPr` 的 rFonts 解析为已锁定符号字体时按同一锁定字表与字节降位解码，解码结果写入 `resolvedMarker`，字体、mappedByte、mapVersion 与 mapSha256 记入 `numbering.provenance.symbols`；字体无法确认或字节无映射时保留 `NUMBERING_SYMBOL_UNRESOLVED`，并在标记内以 `[U+xxxx]` 占位而不是清空。无法解释的编号仍保留计数状态及 `NUMBERING_*` 问题；有序列表结构和未知原标记分别保留。
 
@@ -131,6 +133,8 @@ DOC 归一化失败或请求原始二进制资源时，Node Office 子进程执�
 DrawingML/VML drawing 内的图片和文本框分别保留为来源对象或 story。若同一 drawing 还含独立 shape、connector、chart、diagram，或没有可选 fallback 的未解析 AlternateContent，则额外登记一个 opaque 残留责任对象；其 `drawingResiduals` 记录各未解析实体的标签和 locator；所属 opaque 对象的 `source.xml` 可从包内重建，残留图形整体至多生成一个额外正文 marker。图片自身的裁剪/效果和承载文本框的边框几何归属已表示载体，不作为独立残留实体；其余图形语义未重建。
 
 源图在单一无文字、替代说明和超链接的矢量残留上记录 `drawingDecoration`。其依据为显式装饰标记，或置于文字后方的水平细矩形。细矩形检测要求宽度至少 72 pt 且高度至多 1 pt，采用 DrawingML 的 `behindDoc` 与 `wrapNone`，或 VML 的绝对定位与负 `z-index`。标题投影过滤这些残留的标记，只含装饰的标题段按空标题处理。对应的源对象、恢复入口及问题账本记录仍可访问。
+
+非环绕的浮动绘图残留在 `layout` 中记录锚点段落及依据。DrawingML 使用直接的 `wp:anchor` 与 `wp:wrapNone`，VML 使用单个绝对定位形状及 `w10:wrap type="none"`，样式的环绕声明需与其一致。阅读和导出将残留标记按源顺序排列在锚点段落正文之后，源对象位置、恢复 URI 与源映射继续指向原始绘图。
 
 瞬时归一化失败生成的 fallback 保留失败类型并在登记中置 `retryNormalization`，省略 cursor 的原路径首窗口读取会重试，显式资源及续读继续使用已有表示。规范化图、原始二进制图和 legacy 盘点分别以 `graphArtifact`、`binaryGraphArtifact`、`legacyArtifact` 保存。`binary/` 图片读取及便携导出使用原始二进制图的字段和图像身份。
 

@@ -20,9 +20,10 @@ const relationships = (...entries) =>
     `<Relationship Id="${id}" Type="${R}/${kind}" Target="${target}"/>`).join('')}</Relationships>`;
 const paragraph = text => `<a:p><a:r><a:t>${text}</a:t></a:r></a:p>`;
 const frame = (x, y, cx, cy) => `<a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/>`;
-const shape = (id, text, bounds, placeholder) =>
+const textShape = (id, paragraphs, bounds, placeholder) =>
   `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Text ${id}"/><p:cNvSpPr/><p:nvPr>${placeholder ? `<p:ph type="${placeholder}"/>` : ''}</p:nvPr></p:nvSpPr>
-    <p:spPr>${bounds ? `<a:xfrm>${frame(...bounds)}</a:xfrm>` : ''}</p:spPr><p:txBody>${paragraph(text)}</p:txBody></p:sp>`;
+    <p:spPr>${bounds ? `<a:xfrm>${frame(...bounds)}</a:xfrm>` : ''}</p:spPr><p:txBody>${paragraphs}</p:txBody></p:sp>`;
+const shape = (id, text, bounds, placeholder) => textShape(id, paragraph(text), bounds, placeholder);
 const graphic = (id, y, payload) =>
   `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Drawing ${id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
     <p:xfrm>${frame(100000, y, 500000, 100000)}</p:xfrm><a:graphic><a:graphicData>${payload}</a:graphicData></a:graphic></p:graphicFrame>`;
@@ -30,7 +31,7 @@ const shapeTree = content => `<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" nam
 const slide = (content, hidden = false) => `<p:sld ${XMLNS}${hidden ? ' show="false"' : ''}>${shapeTree(content)}</p:sld>`;
 const longText = '🚀'.repeat(90);
 
-function slideFixture({ poison = false } = {}) {
+function slideFixture({ poison = false, selectedContent = '' } = {}) {
   const presentation = `<p:presentation ${XMLNS} firstSlideNum="12">
     <p:sldIdLst><p:sldId id="256" r:id="last-looking"/><p:sldId id="257" r:id="first-looking"/><p:sldId id="258" r:id="other"/></p:sldIdLst>
     <p:sldSz cx="9144000" cy="6858000"/></p:presentation>`;
@@ -50,7 +51,7 @@ function slideFixture({ poison = false } = {}) {
     'deck/slides/Last.xml': slide(shape(2, 'First source slide', [100000, 100000, 400000, 100000]) + shape(3, '[Slide 99]', [100000, 400000, 400000, 100000])),
     'deck/slides/First.xml': slide(shape(9, 'Geometric lower', [100000, 1100000, 400000, 100000])
       + shape(3, 'Hidden title', null, 'title') + graphic(4, 300000, '<c:chart r:id="chart"/>')
-      + graphic(5, 600000, '<d:relIds r:dm="diagram"/>') + shape(6, longText, [100000, 900000, 500000, 100000]), true),
+      + graphic(5, 600000, '<d:relIds r:dm="diagram"/>') + shape(6, longText, [100000, 900000, 500000, 100000]) + selectedContent, true),
     'deck/slides/skipped.xml': poison ? '<!DOCTYPE p:sld [<!ENTITY x "not readable">]>' + slide('') : slide(''),
     'deck/slides/_rels/First.xml.rels': relationships(['layout', 'slideLayout', '../layout.xml'], ['notes', 'notesSlide', '../notes.xml'],
       ['comments', 'comments', '../comments/page.xml'], ['chart', 'chart', '../chart.xml'], ['diagram', 'diagramData', '../diagram.xml']),
@@ -126,4 +127,23 @@ test('PPTX source order and slide limit are shared with image inspection', async
   assert.deepEqual(inspected.metadata.hiddenSlides, [2]);
   const revealed = await inspectOfficeImageInput(inspected.prepared, 'pptx', config, false);
   assert.deepEqual(revealed.metadata.hiddenSlides, []);
+});
+
+test('PPTX replaces slide-number fields inline without replacing cached dates or ordinary runs', async t => {
+  const date = '<a:fld type="datetime2"><a:t>2011年12月3日 星期六</a:t></a:fld>';
+  const number = '<a:fld type="slidenum"><a:t>&lt;number&gt;</a:t></a:fld>';
+  const mixed = `<a:p>${date}<a:r><a:t>  page  </a:t></a:r>${number}<a:r><a:t> / &lt;number&gt; </a:t></a:r>
+    <a:fld type="SLIDENUM"><a:rPr baseline="30000"/></a:fld></a:p>`;
+  const selectedContent = textShape(20, mixed) + textShape(21, mixed, null, 'sldNum')
+    + textShape(22, `<a:p>${number}</a:p>`) + shape(23, '99', null, 'sldNum');
+  const { dir, source } = await workspace(t, slideFixture({ selectedContent }));
+  const { document, index, view } = await parse(source, join(dir, 'fields'), DEFAULTS, { start: 2 });
+  const expected = '2011年12月3日 星期六  page  13 / <number> <sup>13</sup>';
+  assert.ok(view.split('\n').includes(expected));
+  assert.ok(view.split('\n').includes(`[furniture: slide-number] ${expected}`));
+  assert.equal(view.split('\n').filter(line => line === '[furniture: slide-number] 13').length, 2);
+  const sourceObject = 'deck/slides/First.xml#shape-20/paragraph-1';
+  const mixedParagraph = document.texts.find(item => item.sourceObject === sourceObject);
+  assert.equal(mixedParagraph.text, expected);
+  assert.deepEqual(index.blocks.find(block => block.blockId === mixedParagraph.self_ref).locations, [{ page: 2 }]);
 });

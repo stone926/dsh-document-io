@@ -1,6 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { DocumentError } from './errors.js';
 import { PptxArtifacts } from './pptx-artifacts.js';
+import { PptxEmbeddedWords } from './pptx-embedded-word.js';
 import { PPTX_MAPPING_VERSION, PptxPackage } from './pptx-package.js';
 import { PptxPictures } from './pptx-pictures.js';
 import { PPTX_SERIALIZER_VERSION } from './pptx-serializer.js';
@@ -41,7 +42,7 @@ export async function parsePresentation(source: string, outputDir: string, confi
   const output = await PptxArtifacts.open(outputDir, config);
   const pictures = new PptxPictures(pkg.archive, config, signal);
   try {
-    const reader = new PptxSlideReader(pkg, pictures);
+    const reader = new PptxSlideReader(pkg, pictures, new PptxEmbeddedWords(pkg, config, signal));
     for (const number of pages) {
       pkg.check();
       const { page, structure, items } = await reader.read(number, slides[number - 1]!);

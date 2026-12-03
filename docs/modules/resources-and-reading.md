@@ -38,7 +38,7 @@
 
 读取文本窗口时，服务生成 `cursor`，取 `c_` 加 `sha256(JSON([state.key, route, 叶内容标识]))` 的前 16 个十六进制字符。Word 的持久化投影使用内容寻址的产物名，按需投影的叶使用源图身份、投影选项或它所呈现的状态摘要。其他格式使用叶或 journal 的 digest。同一修订的路径和 URI 窗口返回同一令牌。参数存在即参与续读校验，空字符串也算已提供；来源已变更或令牌不匹配时返回 `DOCUMENT_RESOURCE_SOURCE_CHANGED`。`DocumentResources` 按阅读地址（来源身份、world、选择和路由）在进程内记住最近签发的令牌：冻结 URI 的来源哈希已变，或令牌是同一地址此前签发的旧令牌时，消息为 `<文件名> changed after the earlier lines were read, so their line numbers no longer apply. Read it again from offset=1 without cursor.`；其余不匹配的令牌无法判定来历，消息同时说明两种可能：`The cursor does not belong to the current reading of <文件名>. Either <文件名> changed after the earlier lines were read, or the cursor comes from another document, page, sheet or resource. Read again from offset=1 without cursor.`。宿主适配层先核对令牌形状，不是 `c_` 加 16 个十六进制字符的值以 `INVALID_ARGS` 拒绝。
 
-Word 阅读配方为 `word-source-graph-v29-heading-decoration`。没有 cursor 的旧阅读配方别名会自动重建当前表示并保留所选资源路径；携 cursor 的读取明确报告配方变化。Word 的 `meta.json` 按记录排版较长的书签和分节清单；对象键、值、来源定位和顺序与源图一致。Word 的 `coverage.json` 保存源职责数、已表示与未解决的计数、未解释部件数及可读故事边界，`issues.txt` 保存逐项问题。窗口标题使用结构化的绘图残留数与纯视觉对象数。正文内联短文本框、脚注、尾注和批注，文档注记引导读取 `index.txt` 中的其它故事。
+Word 阅读配方为 `word-source-graph-v30`。没有 cursor 的旧阅读配方别名会自动重建当前表示并保留所选资源路径；携 cursor 的读取明确报告配方变化。Word 的 `meta.json` 按记录排版较长的书签和分节清单；对象键、值、来源定位和顺序与源图一致。Word 的 `coverage.json` 保存源职责数、已表示与未解决的计数、未解释部件数及可读故事边界，`issues.txt` 保存逐项问题。窗口标题使用结构化的绘图残留数与纯视觉对象数。正文内联短文本框、脚注、尾注和批注，文档注记引导读取 `index.txt` 中的其它故事。
 
 解析健康身份按有效格式缓存在服务内。Word 核对源图与数学配方，演示稿核对解析器和影响提取的预算，PDF 原生文字与页图分别取得后端身份。
 
@@ -112,7 +112,7 @@ PPT/工作簿等结构表示的 `project` 按 worker 的块顺序替换表格/�
 
 含公式的 XLSX 在正文图例中提供当前叶的重算链接。`?recalculate=true` 一次发布受持久锁保护的 `recalculated/` 资源集。区间及单格详情按需从冻结 IR 生成，继续使用源坐标。 已经发布的重算资源可直接按行续读。
 
-PDF 使用 `pdf-document-text-v1` 原生阅读配方；PPT/PPTX、XLS/XLSX 使用 `reading-v5.5.0-native`（`READING_VERSION`）标识阅读文本、存储的告警/引用/单元形状与语义资源路径规则；电子书的存储配方为 `EBOOK_TEXT_BINDING_VERSION`。
+原生阅读配方按格式标识：PDF 为 `pdf-document-text-v1`，PPT/PPTX 为 `presentation-node-v2`，XLS 为 `workbook-biff-v1`，XLSX 为 `reading-v5.5.0-native`（`READING_VERSION`），电子书为 `EBOOK_TEXT_BINDING_VERSION`。配方参与阅读文本、告警、引用、单元及语义资源路径的绑定。
 
 DOCX 不虚构物理页号；PPTX 的 slide 叶筛选自身正文、引用及 IR records，不携带整套演示文稿的表格。工作簿子资源限定具体 sheet/range。大表预览与完整表资源来自同一 IR，不通过“缓存更热”改写已发布行。
 

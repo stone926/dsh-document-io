@@ -28,6 +28,10 @@ await serveWorker('Office', (task: Request, root) => withSharpOperation(async ()
   if ((format === 'doc' || format === 'xls' || format === 'ppt') && (op === 'inspect' || op === 'prepare_legacy' || op === 'prepare_slide_pdf')) {
     return packOfficeResult(await legacyOfficeOperation(op, source, format, output, config, task.pageLimit !== false, task.selection), source);
   }
+  if (format === 'doc' && output && op === 'prepare_doc_field_visibility') {
+    const { prepareDocFieldVisibility } = await import('./doc-field-visibility-preparation.js');
+    return prepareDocFieldVisibility(source, output, config);
+  }
   if (format === 'doc' && output && (op === 'word_binary' || op === 'word_legacy' || op === 'word_prepare_doc')) {
     const { docBinaryOperation } = await import('./doc-binary-operations.js');
     return packOfficeResult(await docBinaryOperation(op, source, output, config, task.failure), source);

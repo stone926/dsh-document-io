@@ -33,7 +33,7 @@ function localPair(word, table, index) {
   return table.subarray(offset, offset + size);
 }
 
-function fieldFixture(text, { types, flags, direct = new Map(), paragraph = Buffer.alloc(0), compressed = false, picture } = {}) {
+export function fieldFixture(text, { types, flags, direct = new Map(), paragraph = Buffer.alloc(0), compressed = false, picture } = {}) {
   const file = docBookmarkFixture(), { word, table } = file;
   const style = Buffer.from(localPair(word, table, 1));
   const width = compressed ? 1 : 2, fcEnd = WORD_OFFSET + text.length * width;

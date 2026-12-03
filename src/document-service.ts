@@ -1,4 +1,5 @@
 import type { DocumentConfig, Source, SourceSnapshot, ServiceArgs, ServiceDependencies, ParseMetadata, DerivedArtifact, RenderResult, ContainerPreparation, PageRenderResult } from './service-types.js';
+import { DOC_FIELD_VISIBILITY_PREPARATION } from './service-types.js';
 import type { WorkerClient, WorkerResult } from './worker-types.js';
 import { OfficeHost, officeFingerprint as fingerprint } from './office-host.js';
 import { assertOfficeFileSource, HostOfficeFiles } from './host-office-files.js';
@@ -314,6 +315,29 @@ export class DocumentService {
     return preparation ? [`The conversion copy adds ${preparation.paddingBytes} proven-unused CFB tail padding byte(s); every declared stream and the original file remain unchanged.`] : [];
   }
 
+  private async prepareOfficeConversion(snapshot: SourceSnapshot, format: string, signal?: AbortSignal): Promise<SourceSnapshot> {
+    const prepared = await this.prepareLegacySnapshot(snapshot, format, signal);
+    if (format !== 'doc') return prepared;
+    const outputDir = join(snapshot.directory, 'prepared-field-visibility');
+    await mkdir(outputDir, { mode: 0o700 });
+    const result = await this.officeWorker.request('prepare_doc_field_visibility', { source: prepared.file, outputDir, format, config: this.config },
+      { signal, timeoutMs: this.config.metadataTimeoutMs });
+    if (result.modified === false) {
+      protocol(!result.artifacts?.source);
+      return prepared;
+    }
+    const { preparedSha256, sourceSha256, fieldVisibilityEdits: recordCount } = result;
+    const artifactName = result.artifacts?.source;
+    protocol(result.modified === true && sourceSha256 === prepared.hash && typeof artifactName === 'string' &&
+      typeof preparedSha256 === 'string' && /^[0-9a-f]{64}$/.test(preparedSha256) && preparedSha256 !== sourceSha256 &&
+      typeof recordCount === 'number' && Number.isSafeInteger(recordCount) && recordCount > 0);
+    const digest = await hashArtifact(outputDir, artifactName, this.config.maxInputBytes, () => aborted(signal));
+    protocol(digest === preparedSha256);
+    return { ...prepared, file: join(outputDir, artifactName), hash: preparedSha256, docFieldVisibilityPreparation: {
+      schema: DOC_FIELD_VISIBILITY_PREPARATION, sourceSha256, preparedSha256, recordCount,
+    } };
+  }
+
   inspectWorker(format: string) {
     if (format === 'pdf') return this.rendererWorker;
     return ['docx', 'pptx', 'xlsx'].includes(format) ? this.workbookWorker : this.officeWorker;
@@ -326,7 +350,7 @@ export class DocumentService {
     try {
       const file = join(directory, `source.${format}`);
       await writeFile(file, bytes, { flag: 'wx', mode: 0o600 });
-      const prepared = await this.prepareLegacySnapshot({ file, directory, hash: digest(bytes) }, format, signal);
+      const prepared = await this.prepareOfficeConversion({ file, directory, hash: digest(bytes) }, format, signal);
       const worker = this.inspectWorker(format);
       const outputDir = join(directory, 'slide-view');
       const inspection = await worker.request(sourceSlides ? 'prepare_slide_pdf' : 'inspect', {
@@ -342,8 +366,11 @@ export class DocumentService {
           protocol(digest(preparedBytes) === inspection.preparedSha256);
         } else protocol(!artifacts?.source);
       }
-      if (!preparedBytes && prepared.containerPreparation) preparedBytes = await readArtifact(directory, relative(directory, prepared.file).split(sep).join('/'), this.config.maxInputBytes);
+      if (!preparedBytes && (prepared.containerPreparation || prepared.docFieldVisibilityPreparation)) {
+        preparedBytes = await readArtifact(directory, relative(directory, prepared.file).split(sep).join('/'), this.config.maxInputBytes);
+      }
       return { ...metadata, preparedBytes,
+        ...(prepared.docFieldVisibilityPreparation && { docFieldVisibilityPreparation: prepared.docFieldVisibilityPreparation }),
         ...(prepared.containerPreparation && { containerPreparation: prepared.containerPreparation,
           warnings: [...(metadata.warnings ?? []), ...this.preparationWarnings(prepared.containerPreparation)] }) };
     } finally { if (!this.officeWorker.cleanupFailure) await rm(directory, { recursive: true, force: true }); }
@@ -356,7 +383,8 @@ export class DocumentService {
       await assertOfficeFileSource(source, snapshot.version, 'normalize', activeSignal);
       await this.officeFiles.assertGeneration('normalize', health.generation, activeSignal);
     };
-    const key = fingerprint({ protocol: 2, op: 'normalize', inputPolicy: 'native-cfb-1', security: this.securityIdentity(source), source: snapshot.hash, format, health });
+    const key = fingerprint({ protocol: 2, op: 'normalize', inputPolicy: format === 'doc' ? DOC_FIELD_VISIBILITY_PREPARATION : 'native-cfb-1',
+      security: this.securityIdentity(source), source: snapshot.hash, format, health });
     const hit = await this.cache.get(key, ['normalized.bin']);
     if (hit) {
       await verify(signal);
@@ -373,7 +401,7 @@ export class DocumentService {
         try {
           const found = await this.cache.get(key, ['normalized.bin']);
           if (found) return found;
-          const prepared = await this.prepareLegacySnapshot({ ...snapshot, file, directory, outputDir: join(directory, 'output') }, format, sharedSignal);
+          const prepared = await this.prepareOfficeConversion({ ...snapshot, file, directory, outputDir: join(directory, 'output') }, format, sharedSignal);
           const inspection = await this.inspectWorker(format).request('inspect', { source: prepared.file, format, config: this.config }, { signal: sharedSignal, timeoutMs: this.config.metadataTimeoutMs });
           const normalized = await this.normalizer.normalize(prepared, format, { source, expectedGeneration: health.generation, sourceIdentity: fingerprint(this.securityIdentity(source)), signal: sharedSignal });
           const expected = LEGACY[format];
@@ -384,7 +412,8 @@ export class DocumentService {
           const metadata = { ...normalized.manifest, sourceFormat: format, normalizedFormat: expected, sourceSha256: snapshot.hash, sourceVersion: snapshot.version,
             normalizedSha256: digest(bytes), normalizerFingerprint: normalized.fingerprint, explicitRecalculation: false,
             warnings: [...new Set([...(inspection.warnings ?? []), ...(inspected.warnings ?? []), ...(normalized.manifest?.warnings ?? []), ...this.preparationWarnings(prepared.containerPreparation)])],
-            ...(prepared.containerPreparation ? { containerPreparation: prepared.containerPreparation } : {}) };
+            ...(prepared.containerPreparation && { containerPreparation: prepared.containerPreparation }),
+            ...(prepared.docFieldVisibilityPreparation && { docFieldVisibilityPreparation: prepared.docFieldVisibilityPreparation }) };
           const artifacts = { 'normalized.bin': bytes };
           await verify(sharedSignal);
           await this.cache.put(key, metadata, artifacts);
@@ -721,7 +750,8 @@ export class DocumentService {
       generation: pdf.generation, backend: pdf.backend,
       pageKind: slides ? 'slide' : isWorkbook(format) ? 'printed-page' : 'rendered-page',
       mapping: slides ? 'source-order-and-export-count-verified' : isWorkbook(format) ? 'unavailable' : 'rendered-pages',
-      ...(slides && { sourceSlideHidden: slides.hidden.includes(rendered.page) }), warnings };
+      ...(slides && { sourceSlideHidden: slides.hidden.includes(rendered.page) }),
+      ...(pdf.inspection?.docFieldVisibilityPreparation && { docFieldVisibilityPreparation: pdf.inspection.docFieldVisibilityPreparation }), warnings };
   }
 
   async renderRange(args: ServiceArgs): Promise<RenderResult> {

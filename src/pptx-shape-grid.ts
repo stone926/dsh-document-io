@@ -17,16 +17,16 @@ function* leaves(node: PptxShapeNode): IterableIterator<PptxShapeNode> {
   for (const child of node.children) yield* leaves(child);
 }
 
-function gridCandidates(group: PptxShapeNode): Candidate[] | null {
+function gridCandidates(group: PptxShapeNode, slideNumber?: number): Candidate[] | null {
   const found: Candidate[] = [];
   for (const childNode of group.children) {
     const shapes = [...leaves(childNode)];
     if (shapes.some(({ element }) => isNamespace(element.ns, P) && BLOCKING_TAGS.has(element.local) || isObjectMarker(element))) return null;
-    const texts = shapes.map(node => ({ node, text: joinedParagraphs(child(node.element, P, 'txBody')) })).filter(({ text }) => text);
+    const texts = shapes.map(node => ({ node, text: joinedParagraphs(child(node.element, P, 'txBody'), slideNumber) })).filter(({ text }) => text);
     if (!texts.length) continue;
     if (texts.some(({ node }) => !node.gridTrusted || !node.box)) return null;
     if (childNode.isGroup && texts.length > 1) {
-      const nested = gridCandidates(childNode);
+      const nested = gridCandidates(childNode, slideNumber);
       if (!nested) return null;
       for (const candidate of nested) found.push(candidate);
     } else {
@@ -112,9 +112,9 @@ function aligned(candidates: Candidate[], boxes: PptxBox[]): ShapeGrid | null {
   return { rows, columns, cells, box, columnEdges: [...columnEdges, box[2]], rowEdges: [...rowEdges, box[3]] };
 }
 
-export function detectShapeGrid(group: PptxShapeNode): ShapeGrid | null {
+export function detectShapeGrid(group: PptxShapeNode, slideNumber?: number): ShapeGrid | null {
   if (!group.gridTrusted) return null;
-  const candidates = gridCandidates(group);
+  const candidates = gridCandidates(group, slideNumber);
   if (!candidates || candidates.length < 4) return null;
   const inner = candidates.map(candidate => candidate.inner);
   if (candidates.every(candidate => candidate.outer)) {

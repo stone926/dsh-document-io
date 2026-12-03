@@ -19,6 +19,7 @@ const DIAGRAM_NAMESPACES: ReadonlySet<string> = new Set([
 const WORD_DRAWING_NAMESPACES: ReadonlySet<string> = new Set([
   'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing', 'http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing',
 ]);
+const VML_WORD_NAMESPACE = 'urn:schemas-microsoft-com:office:word';
 const DECORATIVE_NAMESPACE = 'http://schemas.microsoft.com/office/drawing/2017/decorative';
 const VML_SHAPES = new Set(['shape', 'line', 'arc', 'curve', 'polyline', 'oval', 'rect', 'roundrect']);
 const DRAWING_SHAPES = new Set(['wsp', 'sp', 'cxnSp']);
@@ -29,18 +30,46 @@ function isHorizontalRule(widthPoints: number, heightPoints: number): boolean {
   return Number.isFinite(widthPoints) && widthPoints >= 72 && heightPoints > 0 && heightPoints <= 1;
 }
 
+function vmlStyle(shape: XmlNode): Map<string, string> {
+  const style = plainAttr(shape, 'style') ?? '';
+  return new Map(Array.from(style.matchAll(/(?:^|;)\s*([\w-]+)\s*:\s*([^;]*)/g),
+    ([, key, value]) => [key!.toLowerCase(), value!.trim().toLowerCase()]));
+}
+
 function isVmlRule(drawing: XmlNode): boolean {
   const rectangle = drawing.children.find(node => node.ns === VML_NAMESPACE && node.local === 'rect');
   if (!rectangle) return false;
-  const style = plainAttr(rectangle, 'style') ?? '';
-  const properties = new Map(Array.from(style.matchAll(/(?:^|;)\s*([\w-]+)\s*:\s*([^;]*)/g),
-    ([, key, value]) => [key!.toLowerCase(), value!.trim().toLowerCase()]));
+  const properties = vmlStyle(rectangle);
   const points = (key: string) => Number(/^(\d+(?:\.\d+)?|\.\d+)pt$/u.exec(properties.get(key) ?? '')?.[1]);
   const zIndex = Number(properties.get('z-index'));
   return properties.get('position') === 'absolute' && Number.isSafeInteger(zIndex) && zIndex < 0
     && Number(properties.get('rotation') ?? 0) === 0
     && Number(properties.get('mso-width-percent') ?? 0) === 0 && Number(properties.get('mso-height-percent') ?? 0) === 0
     && isHorizontalRule(points('width'), points('height'));
+}
+
+function nonWrappingAnchor(drawing: XmlNode): 'drawingml-wrap-none' | 'vml-wrap-none' | undefined {
+  if (isWord(drawing, 'drawing')) {
+    const frames = drawing.children.filter(node => WORD_DRAWING_NAMESPACES.has(node.ns) && ['anchor', 'inline'].includes(node.local));
+    const frame = frames[0];
+    if (frames.length !== 1 || frame?.local !== 'anchor') return;
+    const wraps = frame.children.filter(node => node.ns === frame.ns && node.local.startsWith('wrap'));
+    if (wraps.length === 1 && wraps[0]!.local === 'wrapNone') return 'drawingml-wrap-none';
+  } else if (isWord(drawing, 'pict')) {
+    const shapes = drawing.children.filter(node => node.ns === VML_NAMESPACE && (VML_SHAPES.has(node.local) || node.local === 'group'));
+    const shape = shapes[0];
+    if (shapes.length !== 1 || !shape || !VML_SHAPES.has(shape.local)) return;
+    const style = vmlStyle(shape), wrapStyle = style.get('mso-wrap-style');
+    if (style.get('position') !== 'absolute' || (wrapStyle !== undefined && wrapStyle !== 'none')) return;
+    const wraps = shape.children.filter(node => node.ns === VML_WORD_NAMESPACE && node.local === 'wrap');
+    if (wraps.length === 1 && plainAttr(wraps[0]!, 'type') === 'none') return 'vml-wrap-none';
+  }
+}
+
+function floatingLayout(builder: WordGraphBuilder, parent: BuildObject | null) {
+  let owner: BuildObject | null | undefined = parent;
+  while (owner && owner.kind !== 'paragraph') owner = owner.parentId === null ? undefined : builder.byId.get(owner.parentId);
+  if (owner) return { kind: 'floating', anchorParagraphId: owner.sourceId, mapping: 'source-paragraph-anchor', absolutePosition: 'unverified' };
 }
 
 function carriesDrawingContent(node: XmlNode): boolean {
@@ -148,10 +177,17 @@ export class WordDrawings implements DrawingReader {
       'Independent drawing shapes, connectors, chart/diagram content or unresolved compatibility content have no reading representation; supported pictures and textbox text are retained separately.');
     const decoration = carried.length === 0 && residuals.length === 1 && residuals[0]!.kind === 'vector-shape'
       && !elements.some(node => node.local === 'OLEObject') ? drawingDecoration(element, elements) : undefined;
+    this.opaquePlacement(builder, object, element, parent);
     Object.assign(object.attributes, {
       drawingResiduals: residuals, drawingLocator: builder.locator(element), ...(decoration && { drawingDecoration: decoration }),
     });
     return true;
+  }
+
+  private opaquePlacement(builder: WordGraphBuilder, object: BuildObject, element: XmlNode, parent: BuildObject | null): void {
+    const basis = nonWrappingAnchor(element);
+    const layout = basis && floatingLayout(builder, parent);
+    if (layout) object.attributes.layout = { ...layout, wrapping: 'none', basis };
   }
 
   drawing(builder: WordGraphBuilder, element: XmlNode, story: StoryState, parent: BuildObject | null, ctx: WalkContext): void {
@@ -187,14 +223,11 @@ export class WordDrawings implements DrawingReader {
     if (boxes.length) {
       const floating = elements.some(node => node.local === 'anchor' && DRAWING_NAMESPACES.has(node.ns)
         || node.ns === VML_NAMESPACE && ABSOLUTE_POSITION.test(plainAttr(node, 'style') ?? ''));
-      let owner: BuildObject | null | undefined = parent;
-      while (owner && owner.kind !== 'paragraph') owner = owner.parentId === null ? undefined : builder.byId.get(owner.parentId);
+      const layout = floating && floatingLayout(builder, parent);
       for (const box of boxes) {
         const anchor = builder.textboxAnchor(box, story, parent, ctx);
         anchor.attributes.drawingLocator = builder.locator(element);
-        if (floating && owner) {
-          anchor.attributes.layout = { kind: 'floating', anchorParagraphId: owner.sourceId, mapping: 'source-paragraph-anchor', absolutePosition: 'unverified' };
-        }
+        if (layout) anchor.attributes.layout = layout;
         builder.issue(anchor, 'DRAWING_LAYOUT_NOT_RECONSTRUCTED',
           'Textbox content is retained as a story; surrounding shape and absolute placement are not reconstructed.');
       }
@@ -205,7 +238,8 @@ export class WordDrawings implements DrawingReader {
     }
     const residual = this.remainder(builder, element, elements, [...boxes, ...images], story, parent, ctx);
     if (!images.length && !boxes.length && !residual) {
-      builder.opaque(element, story, parent, ctx, 'DRAWING_UNSUPPORTED', 'Drawing has no supported static image or textbox representation.');
+      const object = builder.opaque(element, story, parent, ctx, 'DRAWING_UNSUPPORTED', 'Drawing has no supported static image or textbox representation.');
+      this.opaquePlacement(builder, object, element, parent);
     }
   }
 

@@ -2,8 +2,8 @@ import { escapeLine } from './line-escape.js';
 import { SCRIPT_READING_TOKENS } from './pptx-text.js';
 import type { PptxBounds, PptxItem } from './pptx-types.js';
 
-export const PPTX_SERIALIZER_VERSION = 'presentation-view-v2';
-const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|figure|media|textbox|labels|drawing|chart|diagram|comment|footnote|endnote|note|small|code|continued|no extracted text)\b/gim;
+export const PPTX_SERIALIZER_VERSION = 'presentation-view-v3';
+const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|figure|media|textbox|labels|drawing|chart|diagram|embedded Word layout|comment|footnote|endnote|note|small|code|continued|no extracted text)\b/gim;
 const LINE_PREFIX_RESERVE = 22;
 const CONTINUATION_PREFIX = '[continued] ';
 const MAX_LIST_INDENT = 12;
@@ -55,7 +55,7 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
   if (item.label === 'picture') return { text: `[Figure ${item.self_ref}]`, block };
   if (item.generated) return { text: escapeMultiline(item.text), block: { ...block, generated: true } };
   const furniture = item.furniture;
-  let text = furniture?.role === 'slide-number' ? String(furniture.slideNumber) : escapeMultiline(item.text);
+  let text = escapeMultiline(item.text);
   if (!text.trim()) return;
   if (item.content_layer !== 'notes' && item.label !== 'list_item' && !text.includes('\n')) text = text.trim();
   text = text.replace(RESERVED_MARKER, match => '\\' + match);

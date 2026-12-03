@@ -313,8 +313,8 @@ export class WordResources {
       }
       if(route==='meta.json'||route==='normalization/report.json'){
         const graph=state.word?.graphArtifact?await this.graph(state):undefined;
-        const value={source:state.source,legacy,normalization:graph?.normalization??{execution:state.failures.normalization?'blocked-or-failed':'not-requested',failure:state.failures.normalization??null},mapping:'unknown',
-          recovery:{call:{file_path:this.registry.uri(state.mount,'layout/index.txt')},scope:'document',mapping:'unknown',state:state.failures.layout?'failed':state.word?.layout?'ready':'not-requested'},original:this.registry.uri(state.mount,'original.doc')};
+        const value={source:state.source,normalization:graph?.normalization??{execution:state.failures.normalization?'blocked-or-failed':'not-requested',failure:state.failures.normalization??null},mapping:'unknown',
+          recovery:{call:{file_path:this.registry.uri(state.mount,'layout/index.txt')},scope:'document',mapping:'unknown',state:state.failures.layout?'failed':state.word?.layout?'ready':'not-requested'},original:this.registry.uri(state.mount,'original.doc'),legacy};
         return this.derivedLeaf(state,text(JSON.stringify(value,null,2).split('\n'),value),legacyArtifact,graphArtifact,state.source,state.failures.normalization??null,state.failures.layout??null,!!state.word?.layout);
       }
       const match=/^legacy\/objects\/([1-9]\d*)\/(data\.json|latex\.txt|recovery\.txt)$/.exec(route),item=match?legacy.objects[Number(match[1])-1]:undefined;
@@ -482,10 +482,12 @@ export class WordResources {
         'Field evaluation is renderer-dependent; Word reading preserves stored results independently.',
         ...(state.format === 'doc' ? ['Original binary Word font coverage and normalization fidelity are unverified.'] : [])])];
       const pdfArtifact = await this.registry.putBytes(state, bytes, 'pdf');
+      const { containerPreparation, docFieldVisibilityPreparation } = pdf.inspection ?? {};
       await this.current(bound, 'layout-publish', signal);
       return this.registry.locked(state.mount, current => {
         current.word ??= { generation: hash(current.key), projections: {} };
-        current.word.layout ??= { pdfArtifact, pageCount: count, warnings, fingerprint: hash(bytes) };
+        current.word.layout ??= { pdfArtifact, pageCount: count, warnings, fingerprint: hash(bytes),
+          ...(containerPreparation && { containerPreparation }), ...(docFieldVisibilityPreparation && { docFieldVisibilityPreparation }) };
         delete current.failures.layout;
         return current;
       }, signal);
@@ -534,7 +536,12 @@ export class WordResources {
       const refs = Array.from({length: layout.pageCount}, (_, i) => printedReference(`Rendered page ${i+1}`, 'image', this.registry.uri(state.mount, `layout/pages/${i+1}/image.png`), layout.warnings.length + 2 + 2 * i));
       return this.derivedLeaf(state, {...text([`Layout: ${layout.pageCount} rendered pages. Object-to-page mapping: unknown.`, ...layout.warnings, ...refs.flatMap((r,i) => [`${r.label}: ${r.uri}`, `Derived page reading: ${this.registry.uri(state.mount,`layout/pages/${i+1}/reading.txt`)}`])], undefined, alerts), references: refs}, ...layoutFacts);
     }
-    if (route === 'layout/meta.json') return this.derivedLeaf(state, text(JSON.stringify({pageCount: layout.pageCount, warnings: layout.warnings, fieldEvaluation: state.format === 'docx' ? 'saved-results' : 'renderer-dependent', mapping: 'unknown', visualMatch: 'not-verified'}, null, 2).split('\n'), layout, alerts), ...layoutFacts);
+    if (route === 'layout/meta.json') {
+      const { pageCount, warnings, containerPreparation, docFieldVisibilityPreparation } = layout;
+      const metadata = { pageCount, warnings, fieldEvaluation: state.format === 'docx' ? 'saved-results' : 'renderer-dependent',
+        mapping: 'unknown', visualMatch: 'not-verified', containerPreparation, docFieldVisibilityPreparation };
+      return this.derivedLeaf(state, text(JSON.stringify(metadata, null, 2).split('\n'), layout, alerts), ...layoutFacts);
+    }
     const match = /^layout\/pages\/([1-9]\d*)\/(native|reading)\.txt$/.exec(route);
     if (!match) fail('RESOURCE_TYPE_MISMATCH', 'This layout resource is an image.');
     const page = Number(match[1]);
@@ -612,6 +619,7 @@ export class WordResources {
       resourceUri: this.registry.uri(state.mount, route),
       representation: 'word-layout-image-v1',
       selectionLabel: recipe.selection,
+      ...(layout.docFieldVisibilityPreparation && { docFieldVisibilityPreparation: layout.docFieldVisibilityPreparation }),
       evidenceKind: 'rendered-page',
       label: { format: state.format, unitKind: 'page', index: page, total: layout.pageCount, evidence: 'rendered page' },
       alerts: (recipe.metadata?.warnings ?? []).map(alert),

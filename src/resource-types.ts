@@ -1,6 +1,6 @@
 import type { ReadingNote } from './read-window-types.js';
 import type { GridOptions, Selection, LineBlock, WorksheetReading, WorkbookIR, TableIR, Provenance } from './grid-types.js';
-import type { ServiceArgs, Source } from './service-types.js';
+import type { ContainerPreparation, DocFieldVisibilityPreparation, ServiceArgs, Source } from './service-types.js';
 import type { WordEvidenceRoute, WordPreviewPlan } from './word-types.js';
 import type { EbookImageInputs } from './ebook-image-source.js';
 
@@ -111,7 +111,8 @@ export interface ResourceState {
     metadataQuality?: { graphArtifact: string; knownLoss: boolean };
     previews?: Record<string, string>;
     retryNormalization?: boolean;
-    layout?: { pdfArtifact: string; pageCount: number; warnings: string[]; fingerprint: string } };
+    layout?: { pdfArtifact: string; pageCount: number; warnings: string[]; fingerprint: string;
+      containerPreparation?: ContainerPreparation; docFieldVisibilityPreparation?: DocFieldVisibilityPreparation } };
 }
 export interface BoundResource { state: ResourceState; source: Source; args: ServiceArgs }
 export interface ExtractedObject { prov?: Provenance[]; self_ref?: string; sourceObject?: string; description?: string; sourceOrdinal?: number }

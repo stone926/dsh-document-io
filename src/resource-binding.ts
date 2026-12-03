@@ -1,5 +1,6 @@
 import { docReadingLimits } from './doc-reading-limits.js';
 import type { ServiceArgs, SourceSnapshot } from './service-types.js';
+import { DOC_FIELD_VISIBILITY_PREPARATION } from './service-types.js';
 import type { ResourceState, ReadingRecipe, BoundResource } from './resource-types.js';
 import { readFile, rm } from 'node:fs/promises';
 import { basename } from 'node:path';
@@ -16,8 +17,9 @@ import { workbookDetailRoute, workbookRoute } from './workbook-resources.js';
 import { isPdfDocumentLeaf, pdfPageTextLeaf } from './pdf-routes.js';
 
 export const READING_VERSION = 'reading-v5.5.0-native';
-export const WORD_READING_VERSION = 'word-source-graph-v29-heading-decoration';
-export const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v1' : isWord(format) ? WORD_READING_VERSION : format === 'xls' ? 'workbook-biff-v1' : isPresentation(format) ? 'presentation-node-v1' : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
+export const WORD_READING_VERSION = 'word-source-graph-v30';
+export const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v1' : isWord(format) ? WORD_READING_VERSION : format === 'xls' ? 'workbook-biff-v1' : isPresentation(format) ? 'presentation-node-v2' : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
+const officeInputPolicy = (format: string) => format === 'doc' ? DOC_FIELD_VISIBILITY_PREPARATION : 'source-content-1';
 
 const locationKind = (format: string) => format === 'pdf' ? 'pdf-page' : isEbook(format) ? 'ebook-section' : isWorkbook(format) ? 'worksheet' : isPresentation(format) ? 'slide' : 'structural';
 
@@ -99,7 +101,7 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
           : 'The source has changed; read its native path to establish a new revision.', { retryClass: 'changed-request' });
       }
       if (state.format !== args.format) fail('RESOURCE_ACCESS_DENIED', 'The resource source format does not match.');
-      const officeInputChanged = args.format !== 'pdf' && state.recipe.officeInputPolicy !== 'source-content-1';
+      const officeInputChanged = args.format !== 'pdf' && state.recipe.officeInputPolicy !== officeInputPolicy(args.format);
       if (officeInputChanged || args.intent !== 'image' && state.recipe.version !== readingVersion(args.format)) {
         const rebound = await rebindWord(owner, args, parsed.route);
         if (rebound) return rebound;
@@ -112,7 +114,7 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
       const backend = args.intent === 'image' && !isWord(args.format) ? null : await owner.backendIdentity(args.format, args.signal);
       const recipe: ReadingRecipe = { version: readingVersion(args.format), selection: normalizeSelection(args.format, args.selection ?? {}, owner.config) ?? null,
         lineWidth: owner.config.maxLineChars,
-        renderDpi: owner.config.renderDpi, officeInputPolicy: 'source-content-1',
+        renderDpi: owner.config.renderDpi, officeInputPolicy: officeInputPolicy(args.format),
         grid: owner.config.grid ?? {}, backend, intent: isWord(args.format) ? 'text' : args.intent ?? 'text' };
       if (isWord(args.format)) {
         const generation = async (capability: 'convert' | 'convertTo') => {

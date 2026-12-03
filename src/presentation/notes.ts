@@ -101,7 +101,7 @@ const mathGap = reader('located', formulasPartial);
 const mathUnread = reader('located', formulasUnread);
 const wordMathGap = reader('document', formulasPartial, wordMaterial);
 const fontGap = reader('located', note =>
-  `${counted(note, 'symbol-font character appears', 'symbol-font characters appear')} as [U+XXXX] because no Unicode mapping is available.`);
+  `${counted(note, 'character appears', 'characters appear')} as [U+XXXX] because no verified Unicode mapping is available.`);
 
 const POLICY: Readonly<Record<string, Policy>> = {
   COVERAGE_LAYERS: diagnostics,
@@ -148,6 +148,9 @@ const POLICY: Readonly<Record<string, Policy>> = {
   PPTX_COMPAT_NORMALIZED: reader('document', formulasPartial, alert => Number(alert.params?.partialMath) > 0),
   PPTX_COMPAT_FAILED: reader('document', () =>
     'Some source tables or equations could not be normalized; inspect the slide image when needed.'),
+  PPTX_EMBEDDED_WORD_LIMIT: reader('document', () => 'Embedded Word objects reached the reading budget.'),
+  PPTX_EMBEDDED_WORD_PARTIAL: reader('unit', () => onImage('embedded Word table content requires visual evidence')),
+  PPTX_EMBEDDED_WORD_UNAVAILABLE: reader('unit', () => onImage('an embedded Word package could not be read')),
   PRESENTATION_SLIDES_TRUNCATED: reader('document', note => {
     const omitted = numberParam(note, 'omittedSlides');
     return omitted ? `${omitted} source slides are outside this reading.`
@@ -201,7 +204,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
   TABLE_GEOMETRY_UNVERIFIED: reader('unit', () => onImage("the table's position on the slide could not be verified")),
   TABLE_STRUCTURE_UNVERIFIED: reader('located', () => onImage('table structure is unverified'), outsideTableMarker),
   TABLE_IMAGE_CELLS: reader('located', note =>
-    onImage(`${counted(note, 'image cell has', 'image cells have')} no reading text`), outsideTableMarker),
+    onImage(`${counted(note, 'table cell contains', 'table cells contain')} visual content`), outsideTableMarker),
   TABLE_VISUAL_ONLY: reader('located', () =>
     onImage('table interpretation requires the source image'), outsideTableMarker),
   TABLE_NATIVE_RECONSTRUCTION: reader('located', () =>
@@ -256,7 +259,8 @@ const DIAGNOSTIC_CODES = [
   'NATIVE_TEXT_ONLY', 'NORMALIZED_STYLE_BLANKS', 'NO_STRUCTURAL_TEXT', 'OCR_DISABLED',
   'PACKAGE_PART_UNEXPLAINED', 'PDF_FORMULA_TEXT_ONLY', 'PDF_TABLE_REBUILT', 'PROVENANCE_WRAPPED',
   'READING_ORDER_ANCHORED', 'RENDER_WARNING', 'SPREADSHEET_FORMULAS', 'SYMBOL_PUA_DECODED',
-  'TABLE_ASSOCIATION_UNAVAILABLE', 'TABLE_FORMULA_CELLS_ATTACHED', 'TABLE_MERGED_CELLS_EXPLICIT', 'TABLE_STRUCTURE',
+  'TABLE_ASSOCIATION_UNAVAILABLE', 'TABLE_FORMULA_CELLS_ATTACHED', 'TABLE_HMERGE_UNSUPPORTED',
+  'TABLE_MERGED_CELLS_EXPLICIT', 'TABLE_MERGE_ORPHAN', 'TABLE_STRUCTURE',
   'THEME_FONT_UNRESOLVED', 'WORD_CELL_PREVIEW', 'WORD_CONTAINER_RECOVERED',
   'WORD_CURRENT_CONTENT_VIEW',
   'WORD_REPRINT_IMAGE', 'WORD_RESERIALIZED_SOURCE', 'WORD_RUBY_UNSUPPORTED',

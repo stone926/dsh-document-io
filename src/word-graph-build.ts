@@ -26,6 +26,7 @@ export interface WordBuildOptions {
   limits: WordBuildLimits;
   metafileRenderer: boolean;
   original?: OriginalDocument;
+  inspectBodyBlock?: (node: XmlNode) => void;
 }
 
 class StoryStream {
@@ -80,7 +81,7 @@ async function contextPart(pkg: WordPackage, builder: WordGraphBuilder, name: st
 }
 
 async function readBody(pkg: WordPackage, builder: WordGraphBuilder, stream: StoryStream,
-  afterChunk?: () => Promise<void> | undefined): Promise<void> {
+  afterChunk?: () => Promise<void> | undefined, inspectBlock?: (node: XmlNode) => void): Promise<void> {
   if (!pkg.isXml(pkg.main)) wordFailures.mismatch('OPC main part is not a supported Word document.');
   builder.enterPart(pkg.main);
   let root: XmlNode | undefined, hasBody = false, rootIsStory = false;
@@ -101,7 +102,10 @@ async function readBody(pkg: WordPackage, builder: WordGraphBuilder, stream: Sto
       strays.push(builder.locator(node));
       return 'skip';
     },
-    element(node) { stream.block(node); },
+    element(node) {
+      inspectBlock?.(node);
+      stream.block(node);
+    },
     close(node) {
       if (node !== root) return stream.end(node);
       if (!hasBody) wordFailures.corrupt('Word main document has no body.');
@@ -459,7 +463,7 @@ export async function buildWordGraph(bytes: Buffer, options: WordBuildOptions, s
   const builder = new WordGraphBuilder(pkg, options.origin, options.limits.maxWordObjects, drawings);
   await readContext(pkg, builder);
   const stream = new StoryStream(builder);
-  await readBody(pkg, builder, stream);
+  await readBody(pkg, builder, stream, undefined, options.inspectBodyBlock);
   await readHeadersAndFooters(pkg, builder, stream);
   await readNotes(pkg, builder);
   resolveNotes(builder);

@@ -8,6 +8,7 @@ import { planWindow } from '../dist/presentation/window.js';
 import { renderExportText } from '../dist/presentation/export.js';
 import { docioImageContent } from '../dist/presentation/image.js';
 import { exportV5Schema, readV5Schema } from '../dist/contracts.js';
+import { DocumentError } from '../dist/errors.js';
 
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const caps = { readLimit: 40, readMaxLineLength: 2000, readMaxBytes: 51200, totalTimeoutMs: 1000, maxRangeCells: 1000, maxSourceBytes: 1024, resourceNamespace: 'test-fs-v4' };
@@ -140,6 +141,67 @@ test('mounted navigation rejects unauthorized candidate paths and source changes
   } });
   changed.ctx.fs.stat = async () => ({ type: 'file', size: 4, version });
   await assert.rejects(changed.definition.execute(args, { agent: changed.agent }), { code: 'DOCUMENT_SOURCE_CHANGED' });
+});
+
+for (const checkpoint of ['normalize', 'publish']) {
+  test(`a native first window restarts after a source change at ${checkpoint}`, async () => {
+    let version = 'v1';
+    const resolutions = [];
+    const observations = [];
+    const h = harness({ readResource(args) {
+      if (args.source.version === 'v1') {
+        version = 'v2';
+        if (checkpoint === 'normalize') {
+          throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'The Office source changed during processing.',
+            { stage: 'normalize', retryable: true });
+        }
+      }
+      const value = textValue(args.source.path);
+      value.source = { ...value.source, format: 'doc', locationKind: 'structural' };
+      value.lines = [{ number: 1, text: args.source.version }];
+      value.cursor = args.source.version === 'v1' ? 'c_0000000000000001' : 'c_0000000000000002';
+      return value;
+    } });
+    const resolve = h.ctx.fs.resolve;
+    h.ctx.fs.resolve = (path, options) => {
+      resolutions.push({ path, ...options });
+      return resolve(path, options);
+    };
+    h.ctx.fs.stat = async () => ({ type: 'file', size: 4, version });
+    h.ctx.emit = (event, target, fact) => observations.push([event, target.targetKey, fact]);
+    const file_path = 'C:/work/a.doc';
+    const result = await h.definition.execute({ file_path, offset: 1, limit: 1 }, { agent: h.agent });
+    const reads = h.calls.map(([, args]) => args);
+
+    assert.deepEqual(reads.map(({ source, offset, limit }) => [source.version, offset, limit]),
+      [['v1', 1, 1], ['v2', 1, 1]]);
+    assert.deepEqual(resolutions, Array.from({ length: 2 }, () => ({
+      path: file_path, cwd: 'C:/work', signal: reads[0].signal,
+    })));
+    assert.equal(reads[1].signal, reads[0].signal);
+    assert.deepEqual(result.lines, [{ number: 1, text: 'v2' }]);
+    assert.equal(result.cursor, 'c_0000000000000002');
+    assert.deepEqual(observations, [['fs/observed', 'provider-target-1', { kind: 'present', version: 'v2' }]]);
+  });
+}
+
+test('source-change recovery is bounded and preserves fixed window requests', async () => {
+  const native = { file_path: 'C:/work/a.pdf' };
+  const cases = [
+    [native, 2, 'DOCUMENT_SOURCE_CHANGED'],
+    [{ ...native, offset: 2 }, 1, 'DOCUMENT_SOURCE_CHANGED'],
+    [{ ...native, cursor: 'c_0000000000000001' }, 1, 'DOCUMENT_SOURCE_CHANGED'],
+    [{ file_path: 'docio://r_0123456789abcdef01234567/reading.txt' }, 1, 'DOCUMENT_SOURCE_CHANGED'],
+    [native, 1, 'DOCUMENT_RESOURCE_SOURCE_CHANGED'],
+  ];
+  for (const [args, attempts, code] of cases) {
+    const h = harness({ readResource() {
+      throw new DocumentError(code, 'Source has changed.');
+    } });
+    h.ctx.emit = () => assert.fail('A failed attempt published an observation');
+    await assert.rejects(h.definition.execute(args, { agent: h.agent }), { code });
+    assert.equal(h.calls.filter(([kind]) => kind === 'read').length, attempts);
+  }
 });
 
 test('docio URI is re-resolved through provider and identity mismatch fails closed', async () => {

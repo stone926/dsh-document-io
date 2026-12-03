@@ -2,6 +2,7 @@ import { chartTable, chartTitle } from './pptx-charts.js';
 import { isObjectMarker, PptxCompatibility } from './pptx-compat.js';
 import { diagramOutline, diagramRelationship } from './pptx-diagrams.js';
 import { DocumentError } from './errors.js';
+import { PptxEmbeddedWords } from './pptx-embedded-word.js';
 import { shapeTree, union } from './pptx-geometry.js';
 import { hiddenSlide, PptxPackage, pptxRelationshipKind } from './pptx-package.js';
 import { PptxPictures } from './pptx-pictures.js';
@@ -27,8 +28,10 @@ type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'auth
 interface Block { box: PptxBox | null; items?: PptxItem[]; children?: Block[]; title?: boolean }
 interface Slide {
   page: number;
+  slideNumber: number;
   part: string;
   relationships: ReadonlyMap<string, XlsxRelationship>;
+  embeddedWords: ReadonlyMap<XmlNode, string>;
   styles: ListStyles;
   furniture: PptxText[];
   structure: PptxStructure;
@@ -79,7 +82,8 @@ export class PptxSlideReader {
   private sharedBytes = 0;
   private readonly shared = new Map<string, { root: XmlNode; bytes: number; master?: XlsxRelationship }>();
 
-  constructor(private readonly pkg: PptxPackage, private readonly pictures: PptxPictures) {}
+  constructor(private readonly pkg: PptxPackage, private readonly pictures: PptxPictures,
+    private readonly embeddedWords: PptxEmbeddedWords) {}
 
   private text(slide: Slide, label: PptxText['label'], text: string, box: PptxBox | null, sourceObject: string,
     layer: PptxText['content_layer'] = 'body', facts: TextFacts = {}): PptxText {
@@ -149,7 +153,7 @@ export class PptxSlideReader {
   }
 
   private textBlock(slide: Slide, node: PptxShapeNode): Block | undefined {
-    const paragraphs = shapeParagraphs(node.element, slide.styles);
+    const paragraphs = shapeParagraphs(node.element, slide.styles, slide.slideNumber);
     if (!paragraphs.length) return;
     if (isObjectMarker(node.element)) return { box: node.box, items: [this.marker(slide, node, 'embedded-object', paragraphs[0]!.text)] };
     const locator = shapeLocator(slide, node), title = isTitle(node.element);
@@ -157,10 +161,14 @@ export class PptxSlideReader {
     for (const paragraph of paragraphs) {
       const source = `${locator}/paragraph-${paragraph.number}`;
       const evidence = furnitureEvidence(node.element, paragraph.element, slide.styles);
-      if (evidence) slide.furniture.push(this.text(slide, 'paragraph', paragraph.text, node.box, source, 'furniture', {
-        furniture: { ...evidence, contentLayer: 'furniture', sourceObject: source, slideNumber: slide.page + this.pkg.directory.firstSlideNumber - 1 },
-      }));
-      else if (title && !paragraph.isList) heading.push(paragraph);
+      if (evidence) {
+        const bareNumber = evidence.kind === 'placeholder' && evidence.role === 'slide-number'
+          && !child(paragraph.element, A, 'fld') && /^(?:[+-]?\d+|<number>)$/u.test(paragraph.text.trim());
+        const text = bareNumber ? String(slide.slideNumber) : paragraph.text;
+        slide.furniture.push(this.text(slide, 'paragraph', text, node.box, source, 'furniture', {
+          furniture: { ...evidence, contentLayer: 'furniture', sourceObject: source, slideNumber: slide.slideNumber },
+        }));
+      } else if (title && !paragraph.isList) heading.push(paragraph);
       else if (paragraph.isList) items.push(this.text(slide, 'list_item', paragraph.text, node.box, source, 'body',
         { marker: paragraph.marker, depth: paragraph.depth }));
       else items.push(this.text(slide, 'paragraph', paragraph.text, node.box, source));
@@ -201,7 +209,8 @@ export class PptxSlideReader {
     if (child(graphic, A, 'tbl')) {
       const source = locator + '/table';
       if (!node.gridTrusted) this.warnings.add(`TABLE_GEOMETRY_UNVERIFIED: slide ${slide.page} ${source} has no verified axis-aligned cell coordinates for positioned text association.`);
-      return { box: node.box, items: [this.table(slide, nativeTable(element, slide.page, node.box, source, node.gridTrusted, slide.relationships))] };
+      return { box: node.box, items: [this.table(slide,
+        nativeTable(element, slide.page, node.box, source, node.gridTrusted, slide.relationships, slide.slideNumber))] };
     }
     const chart = child(graphic, C, 'chart') ?? child(graphic, CHART_EX, 'chart');
     if (chart) {
@@ -239,7 +248,7 @@ export class PptxSlideReader {
     for (const node of nodes) {
       let block: Block | undefined;
       if (node.isGroup) {
-        const grid = node.gridTrusted && detectShapeGrid(node);
+        const grid = node.gridTrusted && detectShapeGrid(node, slide.slideNumber);
         if (grid) block = this.gridBlock(slide, node, grid);
         else {
           const children = await this.blocks(slide, node.children);
@@ -248,6 +257,16 @@ export class PptxSlideReader {
       } else if (isXml(node.element, P, 'graphicFrame')) block = await this.frameBlock(slide, node);
       else if (isXml(node.element, P, 'pic')) block = this.pictureBlock(slide, node);
       else block = this.textBlock(slide, node);
+      const relationship = slide.embeddedWords.get(node.element);
+      if (relationship) {
+        const table = await this.embeddedWords.table(relationship, slide.relationships.get(relationship), slide.page,
+          node.box, shapeLocator(slide, node), this.warnings);
+        if (table) {
+          const preview = block?.items?.find(item => item.label === 'picture') ?? this.marker(slide, node, 'embedded-word',
+            `[embedded Word layout; view="image" page=${slide.page}]`);
+          block = { box: node.box, items: [this.table(slide, table), preview] };
+        }
+      }
       if (block) blocks.push(block);
     }
     return blocks;
@@ -263,7 +282,7 @@ export class PptxSlideReader {
     await this.compatibility.normalize(root, part, slide.page, id => this.pictures.available(id, relationships));
     const body = children(shapeTreeElement(root), P, 'sp')
       .find(shape => placeholderType(placeholderOf(shape)) === 'body');
-    const text = children(child(body, P, 'txBody'), A, 'p').map(paragraph => paragraphText(paragraph, '\n')).join('\n');
+    const text = children(child(body, P, 'txBody'), A, 'p').map(paragraph => paragraphText(paragraph, '\n', slide.slideNumber)).join('\n');
     if (text.trim()) return this.text(slide, 'text', text, null, part + '#notes', 'notes');
   }
 
@@ -309,7 +328,7 @@ export class PptxSlideReader {
     const root = await this.pkg.xml(part, 'sld');
     const hidden = hiddenSlide(root.ns, root.local, get(root, 'show'));
     const relationships = await this.pkg.relations(part);
-    await this.compatibility.normalize(root, part, page, id => this.pictures.available(id, relationships));
+    const embeddedWords = await this.compatibility.normalize(root, part, page, id => this.pictures.available(id, relationships));
     const layoutRelation = firstRelationship(relationships, 'slideLayout');
     const layout = layoutRelation && await this.sharedXml(page, layoutRelation, 'sldLayout');
     const master = layout?.master && await this.sharedXml(page, layout.master, 'sldMaster');
@@ -317,7 +336,8 @@ export class PptxSlideReader {
     const record: PptxPage = { page_no: page, ...(this.pkg.directory.size && { size: this.pkg.directory.size }),
       sourcePart: part, sourceSlide: page, ...(hidden && { hidden }) };
     const structure: PptxStructure = { schema: 'presentation-structure-v1', pages: { [page]: record }, texts: [], tables: [], pictures: [] };
-    const slide: Slide = { page, part, relationships, styles, furniture: [], structure };
+    const slide: Slide = { page, slideNumber: page + this.pkg.directory.firstSlideNumber - 1,
+      part, relationships, embeddedWords, styles, furniture: [], structure };
     const tree = shapeTreeElement(root);
     const items: PptxItem[] = [];
     if (tree) appendOrdered(await this.blocks(slide, shapeTree(tree, [layout?.root, master?.root])), items, true);

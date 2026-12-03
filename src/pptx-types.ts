@@ -80,6 +80,7 @@ export interface PptxTable extends TableIR {
   sourceObject: string;
   sourceOrdinal?: number;
   relatedPart?: string;
+  embeddedWord?: { relationshipId: string; sourceObject: string; partial?: true };
   columnWidths?: number[];
   rowHeights?: number[];
   geometryTrusted?: boolean;

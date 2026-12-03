@@ -64,6 +64,8 @@ read、`read_image` 和 export 先确认参数是对象；read 与 export 再拒
 
 `resolveSource` 使用 `ctx.fs.resolve/stat/readByteRange` 提供有界 source 对象。`targetKey` 是 opaque identity，不是宿主文件路径。`resourceNamespace`/provider 配置用于 world 身份，session ID 用于来源 namespace；具体绑定见 [资源模块](resources-and-reading.md)。
 
+原文件路径的普通文本读取从第 1 行开始且未提供 `cursor` 时，发布前遇到 `DOCUMENT_SOURCE_CHANGED` 会在同一总时限内重新解析并授权来源，再完整读取一次。绑定资源 URI、续读、搜索和大纲各自只尝试读取一次。
+
 工具返回 `schemaVersion=5` 的 `docio-text`、`docio-search`、`docio-outline`、`docio-image` 或 `docio-export`。普通文本和图片继续由其宿主 provider 处理。
 
 文本输出依次包含路径、类型、内容区域。内容区域包含一行资源根与文档事实、当前窗口适用的提示和相关资源、带编号的正文及一行页尾。源文本的换行与控制字符在单个编号行内转义。Word 附属 story 可从根下的 `index.txt` 找到，PDF 物理页索引在 `page-index.json`。

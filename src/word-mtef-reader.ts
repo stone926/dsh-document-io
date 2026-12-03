@@ -33,6 +33,7 @@ export class MtefReader extends EquationReader {
   readonly ranges: EquationRange[] = [];
   readonly layoutNotes: string[] = [];
   readonly sourceFunctions: EquationFacts[] = [];
+  readonly sourceSpacing: EquationFacts[] = [];
   private fontCount = 0;
   private styleCount = 0;
   constructor(data: Buffer) { super(data, 'MTEF', 'MTEF_INVALID_DATA'); }

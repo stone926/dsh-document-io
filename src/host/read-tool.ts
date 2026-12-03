@@ -72,9 +72,14 @@ async function readText(
   const { args, format, selection } = request;
   const { ctx, service, caps } = tool;
   const operation = deadline(exec, caps.totalTimeoutMs);
+  const canRestart = request.kind === 'document-text' && !request.isResource
+    && args.cursor === undefined && (args.offset ?? 1) === 1;
   let sourcePath: string | undefined;
   let sourceFormat = format;
-  try {
+  const prepare = async () => {
+    sourcePath = undefined;
+    sourceFormat = format;
+    operation.stage('authorize');
     const { source, target, resource } = await resolveReadSource(ctx, operation.exec, args.file_path, caps, service);
     sourcePath = source.path;
     sourceFormat = resource?.format ?? format;
@@ -106,6 +111,15 @@ async function readText(
     }
     assertDocioRead(value);
     await assertSourceVersion(source, operation.signal);
+    return { source, target, value };
+  };
+  try {
+    const { source, target, value } = await prepare().catch(error => {
+      if (canRestart && !operation.signal.aborted && isRecord(error) && error.code === 'DOCUMENT_SOURCE_CHANGED') {
+        return prepare();
+      }
+      throw error;
+    });
     tool.protectedTargets.add(target.targetKey);
     ctx.emit('fs/observed', target, { kind: 'present', version: source.version as FsVersion }, operation.exec);
     return value;

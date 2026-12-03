@@ -28,6 +28,9 @@ const DEGRADED_CODES = new Set([
   'TABLE_STRUCTURE_UNVERIFIED',
   'TABLE_SPAN_OVERLAP_REPAIRED',
   'TABLE_FORMULA_CELLS_ATTACHED',
+  'PPTX_EMBEDDED_WORD_LIMIT',
+  'PPTX_EMBEDDED_WORD_PARTIAL',
+  'PPTX_EMBEDDED_WORD_UNAVAILABLE',
   'EBOOK_FORMULA_UNVERIFIED',
   'EBOOK_NESTED_TABLE_FLATTENED',
   'EBOOK_TABLE_IMAGES_OMITTED',
@@ -65,9 +68,10 @@ const EBOOK_CODE = /^(EBOOK_[A-Z_]+):\s*/;
 const EVIDENCE_CODE = new RegExp(
   '^(SYMBOL_PUA_(?:DECODED|UNMAPPED)'
   + '|TABLE_(?:VISUAL_ONLY|IMAGE_CELLS|GEOMETRY_UNVERIFIED|ASSOCIATION_UNAVAILABLE)'
+  + '|PPTX_EMBEDDED_WORD_(?:LIMIT|PARTIAL|UNAVAILABLE)'
   + '|MATH_[A-Z_]+|READING_ORDER_[A-Z_]+):',
 );
-const GEOMETRY_SLIDE_PREFIX = /^TABLE_GEOMETRY_UNVERIFIED: slide (\d+) /;
+const CODED_SLIDE_PREFIX = /^(?:TABLE_GEOMETRY_UNVERIFIED|PPTX_EMBEDDED_WORD_(?:PARTIAL|UNAVAILABLE)): slide (\d+) /;
 const SLIDE_PREFIX = /^Slide ([1-9]\d*): /;
 const PAGE_PREFIX = /^Physical page ([1-9]\d*): /;
 
@@ -239,9 +243,9 @@ function codedAlert(code: string, message: string): ResourceAlert {
   if (evidence) {
     return evidenceAlert(code, evidence);
   }
-  const geometry = code === 'TABLE_GEOMETRY_UNVERIFIED' ? GEOMETRY_SLIDE_PREFIX.exec(message) : null;
-  const text = geometry ? message.replace(GEOMETRY_SLIDE_PREFIX, 'Slide $1: ') : message;
-  const unit = geometry ? unitOf('slide', geometry[1]) : undefined;
+  const located = CODED_SLIDE_PREFIX.exec(message);
+  const text = located ? message.replace(CODED_SLIDE_PREFIX, 'Slide $1: ') : message;
+  const unit = located ? unitOf('slide', located[1]) : undefined;
   return { code, message: text, severity: defaultSeverity(code), ...(unit ? { unit } : {}) };
 }
 

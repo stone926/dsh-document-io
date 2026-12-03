@@ -15,6 +15,8 @@
 
 宿主保存 attachment 的过程见 [工具合同](host-contracts.md)。
 
+DOC 布局 PDF 与 DOCX 归一化先通过同一转换输入准备流程。采用字段可见性修正时，`normalization/report.json` 和 `layout/meta.json` 的 `docFieldVisibilityPreparation` 分别记录各自转换输入及副本摘要与修改记录数。准备流程修改私有副本，输入策略标识参与 DOC 资源绑定。[转换副本](worker-and-parsing.md#word-公式与二进制源证据)
+
 ## 文本与视觉互不冒充
 
 已知页的 `view=image` 直接独立渲染，不等待全文文本。一次 read 只返回一个实际 image block，由调用模型使用自身多模态能力理解；export PNG 不需要模型有 image 输入能力。caption、OCR 文本、URI 都不代表像素已经送入模型。

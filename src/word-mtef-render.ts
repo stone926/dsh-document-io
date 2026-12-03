@@ -1,7 +1,8 @@
 import { latexText, MATH_FUNCTIONS, mathFence, rootIndex, scriptBase } from './office-math-latex.js';
 import type { MtefReader, Node } from './word-mtef-reader.js';
 
-const spaces: Record<number, string> = { 0xef02: '\\,', 0xef03: '\\:', 0xef04: '\\mspace{6mu}', 0xef05: '\\quad ', 0xef06: '\\qquad ', 0xef08: '', 0xef22: '\\!' };
+const pointSpaceCode = 0xef08;
+const spaces: Record<number, string> = { 0xef02: '\\,', 0xef03: '\\:', 0xef04: '\\mspace{6mu}', 0xef05: '\\quad ', 0xef06: '\\qquad ', [pointSpaceCode]: '', 0xef22: '\\!' };
 const accents: Record<number, string> = { 2: 'dot', 3: 'ddot', 4: 'dddot', 8: 'tilde', 9: 'hat', 10: 'not', 11: 'overrightarrow', 12: 'overleftarrow',
   13: 'overleftrightarrow', 17: 'overline', 24: 'ddddot', 29: 'underline' };
 const masks: Record<number, number> = { 9: 0x33, 10: 1, 11: 7, 12: 1, 13: 1, 14: 63, 15: 0x17f, 23: 0x71, 24: 1, 25: 1, 27: 1, 28: 1, 29: 1, 31: 15, 32: 0, 33: 0, 34: 0, 37: 31 };
@@ -10,6 +11,8 @@ const marker = (label: string) => '\\text{[' + latexText(label) + ']}';
 const suffix = (value: string, script: string) => value ? script + '{' + value + '}' : '';
 const wrap = (macro: string, value: string) => '\\' + macro + '{' + value + '}';
 const isFunctionChar = (n: Node): n is Extract<Node, { tag: 'char' }> & { code: number } => n.tag === 'char' && n.face === 2 && !n.embellishments.length && n.code !== null && /[\p{L}\p{N}]/u.test(String.fromCharCode(n.code));
+const isPointSpace = (node: Node | undefined) => node?.tag === 'char' && node.code === pointSpaceCode && !node.embellishments.length;
+const isAttachedScript = (node: Node) => node.tag === 'template' && [27, 28, 29].includes(node.selector) && !(node.variation & 1);
 const pairedArrows: Record<string, string> = { '8594,8592': '\\rightleftarrows', '8592,8594': '\\leftrightarrows', '8640,8637': '\\rightleftharpoons', '8636,8641': '\\leftrightharpoons' };
 
 export function renderMtef(nodes: Node[], reader: MtefReader): string {
@@ -18,7 +21,16 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
     const pieces: string[] = [];
     for (let i = 0; i < items.length; i++) {
       const item = items[i]!;
-      if (isFunctionChar(item)) {
+      if (isPointSpace(item)) {
+        let end = i + 1;
+        while (isPointSpace(items[end])) end++;
+        const next = items[end], width = end - i;
+        if (width > 1 && pieces.at(-1) && next && !isAttachedScript(next)) {
+          pieces.push(`\\hspace{${width}bp}`);
+          reader.sourceSpacing.push({ start: item.start, end: items[end - 1]!.end, widthBp: width, basis: 'MTCode EF08' });
+        }
+        i = end - 1;
+      } else if (isFunctionChar(item)) {
         let end = i + 1, name = String.fromCharCode(item.code);
         for (; end < items.length; end++) {
           const next = items[end]!;
@@ -30,7 +42,7 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
           reader.sourceFunctions.push({ name, start: item.start, end: items[end - 1]!.end, basis: 'MTEF fnFUNCTION=2' });
         } else for (let j = i; j < end; j++) pieces.push(render(items[j]!));
         i = end - 1;
-      } else if (item.tag === 'template' && [27, 28, 29].includes(item.selector) && !(item.variation & 1)) {
+      } else if (isAttachedScript(item)) {
         while (pieces.length && !pieces.at(-1)) pieces.pop();
         pieces.push(scriptBase(pieces.pop() ?? '') + render(item));
       } else pieces.push(render(item));

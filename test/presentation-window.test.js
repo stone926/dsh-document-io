@@ -179,6 +179,7 @@ test('document notes, located duplicates, diagnostics and related resources foll
   assert.equal(first.omitted.diagnostics, 6);
   assert.deepEqual(first.related.map(item => item.uri), [references[0].uri, references[2].uri]);
   const printed = renderText({}, first);
+  assert.match(printed, /6 table cells contain visual content/u);
   assert.match(printed, /\(\+6 diagnostics: diagnostics\.txt\)/u);
   assert.doesNotMatch(printed, /SmartArt|page=N|more notes/u);
   assert.match(printed, /"Exhibit" body\/figures\/1\/image\.png; "Exhibit" docio:\/\/external\/slides\/1\/image\.png/u);
@@ -214,7 +215,7 @@ test('PDF missing text notes merge physical page ranges and word notes preserve 
   const planned = planWindow(word, options);
   assert.deepEqual(planned.notes.find(note => note.code === 'WORD_EXTERNAL_STORIES').params, { characters: 103 });
   assert.equal(planned.notes[0].code, 'DRAWING_CONTENT_UNSUPPORTED');
-  assert.match(renderText({}, planned), /2 symbol-font characters appear as \[U\+XXXX\]/u);
+  assert.match(renderText({}, planned), /2 characters appear as \[U\+XXXX\] because no verified Unicode mapping is available/u);
   assert.match(renderText({}, planned), /1 story is outside the body reading \(103 reading characters\); see index\.txt/u);
   assert.match(renderText({}, planned), /rendered pages in layout\/index\.txt/u);
 });

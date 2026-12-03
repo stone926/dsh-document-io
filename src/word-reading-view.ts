@@ -3,6 +3,7 @@ import { DocumentError } from './errors.js';
 import type { TextResource } from './resource-types.js';
 import type { WordGraph } from './word-types.js';
 import { wordAccounting } from './word-export.js';
+import { omitWordSoftHyphens } from './word-projection-core.js';
 import type { LegacyFieldInventory } from './word-legacy-fields.js';
 
 export interface WordReadSummary {
@@ -27,7 +28,7 @@ export function hasOriginalFieldEquations(graph: WordGraph): boolean {
 }
 
 export function wordReadingHasText(graph: WordGraph): boolean {
-  return graph.representations.some(rep => typeof rep.text === 'string' && !!rep.text.trim()
+  return graph.representations.some(rep => typeof rep.text === 'string' && !!omitWordSoftHyphens(rep.text).trim()
     && rep.role !== 'candidate' && rep.admission === 'accepted');
 }
 

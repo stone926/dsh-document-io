@@ -45,7 +45,7 @@ function isSpanned(source: XmlNode): boolean {
 }
 
 export function nativeTable(element: XmlNode, page: number, box: PptxBox | null, source: string, geometryTrusted: boolean,
-  relationships: ReadonlyMap<string, XlsxRelationship> = new Map()): PptxTable {
+  relationships: ReadonlyMap<string, XlsxRelationship> = new Map(), slideNumber?: number): PptxTable {
   const data = child(child(element, A, 'graphic'), A, 'graphicData');
   const native = isXml(element, A, 'tbl') ? element : child(data, A, 'tbl');
   const cols = children(child(native, A, 'tblGrid'), A, 'gridCol'), rows = children(native, A, 'tr');
@@ -55,7 +55,7 @@ export function nativeTable(element: XmlNode, page: number, box: PptxBox | null,
     for (const [column, sourceCell] of rowCells.entries()) {
       if (column >= cols.length) break;
       if (isSpanned(sourceCell)) continue;
-      const text = joinedParagraphs(child(sourceCell, A, 'txBody'));
+      const text = joinedParagraphs(child(sourceCell, A, 'txBody'), slideNumber);
       const sourceObject = `${source}/r${row + 1}c${column + 1}`;
       const imageSources = cellImages(sourceCell, relationships);
       const rowSpan = xmlInteger(get(sourceCell, 'rowSpan')) ?? 1, colSpan = xmlInteger(get(sourceCell, 'gridSpan')) ?? 1;

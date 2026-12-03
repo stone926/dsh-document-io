@@ -98,7 +98,10 @@ export class OfficePdfAdapter {
         const { preparedBytes, ...inspection } = checked;
         entry!.inspection = inspection;
         if (preparedBytes !== undefined) {
-          if (!(preparedBytes instanceof Uint8Array) || !inspection.containerPreparation && !(sourceSlides && inspection.preparedSha256)) throw Object.assign(new Error('Missing conversion preparation evidence'), { code: 'invalid-output' });
+          if (!(preparedBytes instanceof Uint8Array) || !inspection.containerPreparation &&
+            !(sourceSlides && inspection.preparedSha256) && !(format === 'doc' && inspection.docFieldVisibilityPreparation)) {
+            throw Object.assign(new Error('Missing conversion preparation evidence'), { code: 'invalid-output' });
+          }
           if (preparedBytes.length > Math.min(providerLimit, this.maxInputBytes)) throw Object.assign(new Error('Prepared input exceeds the input budget'), { code: 'input-too-large' });
           result.bytes = preparedBytes;
         }

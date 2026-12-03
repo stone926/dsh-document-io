@@ -168,6 +168,8 @@ test('original DOC body and field resources work independently of Office normali
  assert.equal(field.facts.converted,undefined);
  assert.ok(field.references.some(ref=>ref.uri===uri('legacy/fields/data.json')));
  assert.ok(!field.references.some(ref=>ref.uri===uri('issues.txt')||ref.uri===uri('source-map.json')));
+ const report=await service.readResource({source:input,format:'doc',resourceUri:uri('normalization/report.json'),limit:18});
+ assert.ok(report.lines.some(line=>line.text.includes('"execution": "not-requested"')));
  const fieldWindow=await service.readResource({source:input,format:'doc',resourceUri:uri('legacy/fields/reading.txt'),offset:5,limit:1});
  assert.ok(fieldWindow.lines[0].text.includes('1\\leq x_i\\leq9'));
  assert.ok(fieldWindow.references.some(ref=>ref.uri===uri('legacy/fields/1/data.json')));
@@ -987,6 +989,28 @@ test('concurrent Word layout images return the bytes published under their share
  assert.deepEqual(first.image,second.image);
  const replay=await service.renderResource({...args,page:undefined,resourceUri:first.resourceUri});
  assert.deepEqual(replay.image,first.image);
+});
+
+test('DOC layout exposes conversion preparation from the frozen PDF', async t => {
+ const {service,worker}=await setup(t,undefined,fixtureOffice);
+ const input=source('prepared.doc'), {bytes}=docCachedPictureFixture({picture:docPicfPngFixture()});
+ input.set('doc',bytes);
+ const preparation={schema:'doc-field-visibility-1',sourceSha256:hash(bytes),preparedSha256:'f'.repeat(64),recordCount:2};
+ let conversions=0;
+ service.officePdf.convert=async()=>{
+  conversions++;
+  return {pdf:Buffer.from('%PDF-prepared'),inspection:{docFieldVisibilityPreparation:preparation}};
+ };
+ const request=worker.request.bind(worker);
+ worker.request=async op=>op==='inspect'?{pageCount:1}:request(op);
+ service.derive=async()=>({image:Buffer.from('prepared page'),page:1,pageCount:1,width:20,height:20});
+ const args={source:input,format:'doc'};
+ const first=await service.renderResource({...args,page:1});
+ const metadataUri=service.resources.registry.uri(first.mount,'layout/meta.json');
+ const metadata=await service.readResource({...args,resourceUri:metadataUri});
+ assert.deepEqual(first.docFieldVisibilityPreparation,preparation);
+ assert.deepEqual(JSON.parse(metadata.lines.map(line=>line.text).join('\n')).docFieldVisibilityPreparation,preparation);
+ assert.equal(conversions,1);
 });
 
 test('Word layout reading and original native text share PDF page extraction and image recovery',async t=>{

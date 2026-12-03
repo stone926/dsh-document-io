@@ -28,7 +28,7 @@ Word 和 PPTX 的 OMML 共用 [office-math-latex.ts](../../src/office-math-latex
 
 OMML n-ary 运算符输出运算符命令及其下标/上标形式的上下限，例如 `\sum_{i=1}^n {x}`；`m:limLoc` 的对象取值记入 `provenance.layoutNotes`，输出文本不含 `\limits` 与 `\nolimits`，同一结构在行内与 `oMathPara` 中文本相同。
 
-[word-mtef-render.ts](../../src/word-mtef-render.ts) 的 MTCode 非标记间距字符按码位输出：EF02 为 `\,`，EF03 为 `\:`，EF04 为 `\mspace{6mu}`，EF05 为 `\quad `，EF06 为 `\qquad `，EF22 为 `\!`；EF08（一个 printer's point 的字距）不输出任何内容，其记录仍计入已解析记录。行内片段由 `join_pieces` 连接：空片段被跳过，前一片段以 TeX 控制词结尾且后一片段以字母或非 ASCII 字符开头时插入空分组 `{}`，因此 `→`、EF08、`x` 的序列为 `\to x`（经整理器把 `\to{}x` 的终结分组换成空格），箭头模板后接字母为 `\rightarrow{}b`。上下标模板以其前最近的非空片段为基底，`x`、EF08、上标 `2` 的序列为 `x^2`。只含 EF08 的公式没有数学内容，按空源处理并显示 `\text{[MTEF empty equation]}`。
+[word-mtef-render.ts](../../src/word-mtef-render.ts) 将 MTCode 间距字符 EF02、EF03、EF04、EF05、EF06、EF22 分别投影为 `\,`、`\:`、`\mspace{6mu}`、`\quad `、`\qquad `、`\!`。EF08 表示 1/72 英寸的显式间距。位于同一序列内容之间且后续不是附着式上下标的连续多个无修饰 EF08 合并为按记录数量计量的 `\hspace{Nbp}`，并记录字节区间及宽度。单个 EF08、序列边缘的 EF08 和紧邻附着式上下标之前的 EF08 计入已解析记录。连接可见片段时，TeX 控制词与后续字母之间保留词法边界，例如 `→`、EF08、`x` 投影为 `\to x`，箭头模板后接字母为 `\rightarrow{}b`。上下标模板绑定前一个可见基底，`x`、EF08、上标 `2` 投影为 `x^2`。只含 EF08 的公式按空源处理并显示 `\text{[MTEF empty equation]}`。
 
 ## 函数源证据
 
@@ -44,7 +44,7 @@ Word 的线性源文本为函数参数添加括号。`m:func/m:e` 的可见内�
 
 ## 输出证据与边界
 
-各静态转换器的 `provenance.readability` 包含版本、整理输入 SHA-256、实际规则次数和状态。MTEF 另含 `sourceFunctions`。OMML 转换器版本为 `omml-latex-v6`，MTEF 为 `mtef-static-latex-v4`，AxMath 为 `axmath-static-latex-v2`。
+各静态转换器的 `provenance.readability` 包含版本、整理输入 SHA-256、实际规则次数和状态。MTEF 另含 `sourceFunctions` 和 `sourceSpacing`，其中间距的字节范围相对于 MTEF 负载起始位置。OMML 转换器版本为 `omml-latex-v6`，MTEF 为 `mtef-static-latex-v5`，AxMath 为 `axmath-static-latex-v2`。
 
 Word 源图构建在访问已解析的 OMML 节点时调用 [office-math-omml.ts](../../src/office-math-omml.ts)。[word-omml.ts](../../src/word-omml.ts) 将转换结果、诊断与 [word-omml-text.ts](../../src/word-omml-text.ts) 生成的 `omml-recursive-text-v2` 线性源文本绑定到同一公式对象。通过验证的 Word 2010 run 文字填充保留在源 XML 和 `provenance.wordRunAppearance`，其中记录 XML 片段和公式内路径。线性表示显示数学结构与未解释内容。`mathProfile` 保存转换版本、诊断与排版说明。诊断记录相对于公式根的节点路径及源 XML 片段。LaTeX 转换失败时读取线性源文本。超过单公式源片段的 1,000,000 UTF-8 字节预算时，阅读表示标为 `blocked`。
 

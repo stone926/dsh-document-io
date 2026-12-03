@@ -113,7 +113,8 @@ export function classifyField(instruction: string): { fieldType: string; fieldCl
 }
 
 function tooLarge(label: string, actual: number, limit: number, unit: string): never {
-  return wordFailures.tooLarge(`${label} budget exceeded (actual=${actual} ${unit}; limit=${limit} ${unit}).`);
+  throw new DocumentError('DOCUMENT_TOO_LARGE', `${label} budget exceeded (actual=${actual} ${unit}; limit=${limit} ${unit}).`,
+    { stage: 'inspect', actual, limit, unit });
 }
 
 class StylePool {

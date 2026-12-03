@@ -129,10 +129,10 @@ test('unlabelled title decoration stays in Word evidence outside the heading', a
   const result = projectWord(graph, options);
   const marker = index => `[drawing not rendered ${drawings[index].route}/recovery.txt]`;
   assert.deepEqual(result.lines, [
-    '# Readable title', `# ${marker(2)}Diagram`, `${marker(3)}Body`, '# Explicit decoration', '# VML fallback',
+    '# Readable title', '# Diagram', marker(2), 'Body', marker(3), '# Explicit decoration', '# VML fallback',
     `# ${marker(6)}Linked rule`, `# ${marker(7)}Scale`,
   ]);
-  assert.deepEqual(result.blocks.filter(block => block.heading).map(block => block.startLine), [1, 2, 4, 5, 6, 7]);
+  assert.deepEqual(result.blocks.filter(block => block.heading).map(block => block.startLine), [1, 2, 6, 7, 8, 9]);
   assert.ok(result.references.some(ref => ref.uri === options.uri(`${drawings[0].route}/recovery.txt`) && !ref.inline));
   assert.ok(result.sourceMap.sources.some(source => source.sourceId === drawings[0].sourceId));
   assert.match((await sourceXmlOf(bytes, [drawings[0]])).get(drawings[0]), /prst="rect"/u);
@@ -140,4 +140,41 @@ test('unlabelled title decoration stays in Word evidence outside the heading', a
   const portable = exportWordPortable(graph, 'reading.txt', options);
   assert.match(portable.html, /<h1>Readable title<\/h1>/u);
   assert.match(portable.markdown, /^# Readable title\n/u);
+});
+
+test('verified nonwrapping opaque drawings follow the paragraph without splitting decorated text', async () => {
+  const wp = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+  const wps = 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape';
+  const wordVml = 'urn:schemas-microsoft-com:office:word';
+  const modern = (position, wrap) => `<x:drawing xmlns:wp="${wp}" xmlns:wps="${wps}"><wp:${position}>${wrap}
+    <a:graphic><a:graphicData uri="${wps}"><wps:wsp/></a:graphicData></a:graphic>
+    </wp:${position}></x:drawing>`;
+  const vml = (type, style = '') => `<x:pict xmlns:w10="${wordVml}">
+    <v:rect style="position:absolute;${style}"><w10:wrap type="${type}"/></v:rect></x:pict>`;
+  const paragraph = drawing => `<x:p><x:r><x:rPr><x:u x:val="single"/></x:rPr><x:t>1234</x:t>
+    ${drawing}<x:t>5678</x:t></x:r></x:p>`;
+  const bytes = docx(paragraph(vml('none', 'mso-wrap-style:none') + modern('anchor', '<wp:wrapNone/>'))
+    + paragraph(modern('inline', '')) + paragraph(modern('anchor', '<wp:wrapSquare/>'))
+    + paragraph(vml('square')) + paragraph(vml('none', 'mso-wrap-style:square')));
+  const graph = await buildGraph(bytes), drawings = objectsOf(graph, 'opaque');
+  const anchorParagraphId = objectsOf(graph, 'paragraph')[0].sourceId;
+  assert.deepEqual(drawings.map(drawing => drawing.attributes.layout?.basis),
+    ['vml-wrap-none', 'drawingml-wrap-none', undefined, undefined, undefined, undefined]);
+  assert.deepEqual(drawings.slice(0, 2).map(drawing => drawing.attributes.layout?.anchorParagraphId), [anchorParagraphId, anchorParagraphId]);
+  const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
+  const result = projectWord(graph, options);
+  const marker = drawing => `[drawing not rendered ${drawing.route}/recovery.txt]`;
+  assert.deepEqual(result.lines, ['<u>12345678</u>', ...drawings.slice(0, 2).map(marker),
+    ...drawings.slice(2).map(drawing => `<u>1234</u>${marker(drawing)}<u>5678</u>`)]);
+  assert.equal(graph.objects.filter(object => object.kind === 'text' && object.attributes.text === '1234').length, 5);
+  for (const [index, drawing] of drawings.slice(0, 2).entries()) {
+    assert.ok(result.references.some(ref => ref.uri === options.uri(`${drawing.route}/recovery.txt`)));
+    assert.ok(result.sourceMap.spans.some(span => span.sourceId === drawing.sourceId && span.startLine === index + 2 && span.generated));
+  }
+  const sources = await sourceXmlOf(bytes, drawings.slice(0, 2));
+  assert.match(sources.get(drawings[0]), /position:absolute/u);
+  assert.match(sources.get(drawings[1]), /wrapNone/u);
+  const portable = exportWordPortable(graph, 'reading.txt', options);
+  assert.match(portable.markdown, /^<u>12345678<\/u>/u);
+  assert.match(portable.html, /<u>12345678<\/u><br>/u);
 });

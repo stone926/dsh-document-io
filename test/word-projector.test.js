@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { projectWord, projectWordReading, projectWordResource, wordResourceProjector, exportWordGraph, exportWordPortable } from '../dist/word-projector.js';
+import { projectWord, projectWordReading, projectWordResource, wordResourceProjector, exportWordGraph, exportWordPortable, singlePlainWordLine } from '../dist/word-projector.js';
 
 const uri = route => `docio://fixture.docx/${route}`;
 const options = { uri, lineWidth: 120 };
@@ -1048,6 +1048,26 @@ test('adjacent script runs form one trimmed group while TAB remains a source cha
   assert.equal(portable.text, '10^{-5}\tH_{2}'); assert.ok(!portable.text.includes('\\u0009')); assert.ok(!portable.text.includes('^{ }'));
   assert.match(portable.html, /10<sup>-5<\/sup>\tH<sub>2<\/sub>/);
   const spans = projectWord(g, options).sourceMap.spans; assert.ok(spans.some(span => span.sourceId === 'minus')); assert.ok(spans.some(span => span.sourceId === 'five'));
+});
+
+test('discretionary hyphens do not add text or empty scripts to Word reading', () => {
+  const g = fixture(); object(g, 'p', 'paragraph');
+  text(g, 'base', 'p', 'R');
+  const softHyphen = '\u00ad';
+  const soft = text(g, 'soft', 'p', softHyphen, { text: softHyphen, nodeKind: 'softHyphen', style: { vertAlign: 'subscript' } });
+  text(g, 'power', 'p', '2', { style: { vertAlign: 'superscript' } });
+  object(g, 'dash', 'soft-hyphen', 'p');
+  text(g, 'suffix', 'p', ` = R, dis${softHyphen}cretionary, A‑B, C-D`);
+
+  const expected = 'R^{2} = R, discretionary, A‑B, C-D';
+  const reading = projectWord(g, options), portable = exportWordPortable(g, 'reading.txt', options);
+  assert.deepEqual(reading.lines, [expected]);
+  assert.equal(portable.text, expected);
+  assert.equal(portable.markdown, `${expected}\n`);
+  assert.match(portable.html, /R<sup>2<\/sup> = R, discretionary, A‑B, C-D/);
+  assert.ok(reading.sourceMap.spans.some(span => span.sourceId === 'power'));
+  assert.equal(g.objects.find(item => item.sourceId === soft.sourceId).attributes.text, softHyphen);
+  assert.equal(singlePlainWordLine(`dis${softHyphen}cretionary`, 120), 'discretionary');
 });
 
 test('generated source markers and long URI tokens remain intact at a narrow preferred width', () => {

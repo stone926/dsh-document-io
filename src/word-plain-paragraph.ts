@@ -45,5 +45,5 @@ export function readPlainWordParagraph(node: XmlNode, builder: WordGraphBuilder,
     }
   }
   const line = text === visibleControls(text) ? singlePlainWordLine(text, width) : undefined;
-  return line === undefined ? undefined : { line, texts, hasText: !!text.trim() };
+  return line === undefined ? undefined : { line, texts, hasText: !!line.trim() };
 }

@@ -95,6 +95,17 @@ function scanControls(document: Buffer, source: DocFieldSource, listed: Readonly
   return source.mainChars;
 }
 
+export function readMainDocFieldControls(structures: DocFieldStructures, [raw, fieldMeta]: [Buffer, DocFieldPair],
+  config: DocFieldConfig, entries: DocFieldEntry[], codeAt: (cp: number) => number, scanWhenEmpty = false) {
+  const maxFields = config.maxWordBinaryFields ?? DEFAULT_MAX_BINARY_FIELDS;
+  const [cps, records] = raw.length ? readDocPlc(raw, 2, config.maxWordFieldRecords ?? maxFields * 3, fieldError, 'PlcfldMom') : [[], []];
+  readControls(entries, cps, records, fieldMeta, config.maxWordFieldDepth ?? 64, codeAt);
+  const listed = new Set(cps.slice(0, -1));
+  const provedChars = records.length || scanWhenEmpty ? scanControls(structures.document, structures.source, listed,
+    config.maxWordFieldControlScanCharacters ?? DEFAULT_FIELD_CONTROL_SCAN_CHARACTERS) : 0;
+  return { listed, provedChars };
+}
+
 type CharacterProperties = ReturnType<DocFieldIdentity['properties']>;
 type CompleteField = DocFieldEntry & { endCp: number; separatorCp: number; endFlags: number; cachedResultCpRange: [number, number] };
 
@@ -184,14 +195,10 @@ export function readDocFields(ole: CfbFile, document: Buffer, table: Buffer, par
     }
     const structures = new DocFieldStructures(document, table, parsed, fieldError, flags);
     const codeAt = (cp: number) => { visit(); return structures.code(cp); };
-    const [raw, fieldMeta] = structures.pair(16);
-    result.fieldTable = fieldMeta;
-    if (!raw.length) return result;
-    const [cps, records] = readDocPlc(raw, 2, config.maxWordFieldRecords ?? maxFields * 3, fieldError, 'PlcfldMom');
-    if (!records.length) return result;
-    const listed = new Set(cps.slice(0, -1));
-    readControls(entries, cps, records, fieldMeta, config.maxWordFieldDepth ?? 64, codeAt);
-    const provedChars = scanControls(document, parsed, listed, config.maxWordFieldControlScanCharacters ?? DEFAULT_FIELD_CONTROL_SCAN_CHARACTERS);
+    const fieldTable = structures.pair(16);
+    result.fieldTable = fieldTable[1];
+    const { listed, provedChars } = readMainDocFieldControls(structures, fieldTable, config, entries, codeAt);
+    if (!listed.size) return result;
     let prcCount = 0;
     const descriptors = structures.pieceProperties(() => {
       if (++prcCount > (config.maxWordFieldPrcRecords ?? 10_000)) throw fieldError('BUDGET_EXCEEDED', 'CLX PRC record budget exceeded.');
