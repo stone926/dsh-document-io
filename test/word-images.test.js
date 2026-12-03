@@ -4,9 +4,12 @@ import { createHash } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import sharp from 'sharp';
 import { planWordImage } from '../dist/word-images.js';
+import { windowsMetafileBackend } from '../dist/office-gdiplus.js';
 import { rasterWordPreview } from '../dist/word-preview.js';
 import { bitmap24, blueEmf, redWmf, standardWmf as std } from './office-image-fixtures.js';
 import { buildLimits } from './word-docx-fixture.js';
+
+const expectedMetafileBackend = windowsMetafileBackend ? 'windows-gdiplus' : 'metafile-svg';
 
 const extent = [0x020c, 150, 300], draw = [0x041b, 150, 300, 0, 0], eof = [0];
 const plan = (data, config = {}, canRender = true) => planWordImage(data, buildLimits(config), canRender);
@@ -34,7 +37,7 @@ test('Word plans admitted original rasters without loading the PNG conversion ba
 
 test('标准 WMF 的逻辑尺寸、原点和 padding 来源独立于输出分辨率', async () => {
   const bytes = std([[0x020b, 1, 2], extent, draw, eof], 4, 8), result = await plan(bytes);
-  assert.deepEqual([result.status, result.backend, result.width, result.height], ['ready', 'windows-gdiplus', 1024, 512]);
+  assert.deepEqual([result.status, result.backend, result.width, result.height], ['ready', expectedMetafileBackend, 1024, 512]);
   const proof = result.provenance;
   assert.equal(proof.sourceSha256, digest(bytes)); assert.equal(proof.sourceBytes, bytes.length);
   assert.equal(proof.sourceDpi, undefined); assert.deepEqual(proof.rasterization.logicalBounds, [2, 1, 302, 151]);
@@ -77,7 +80,7 @@ test('BMP 两种行序生成相同像素并检查像素区边界', async () => {
 test('EMF 记录数量、边界及设备 escape 在调用原生渲染前核对', async () => {
   const bytes = blueEmf();
   const ready = await plan(bytes);
-  assert.equal(ready.backend, 'windows-gdiplus');
+  assert.equal(ready.backend, expectedMetafileBackend);
   const disabled = await plan(bytes, {}, false);
   assert.equal(disabled.details.failureReason, 'metafile-renderer-unavailable');
   assert.equal(disabled.details.sourceSha256, digest(bytes));

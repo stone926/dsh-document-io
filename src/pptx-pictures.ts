@@ -3,7 +3,6 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DocumentError, aborted, isSourceFailure, memoryFailure } from './errors.js';
 import { imageExtension } from './image-delivery.js';
-import { windowsMetafileBackend } from './office-gdiplus.js';
 import { parseDrawingImageCrop } from './office-image-crop.js';
 import { WindowsMetafileRenderer } from './office-metafile.js';
 import { planStaticImage, rasterImageProvenance } from './office-static-image.js';
@@ -75,7 +74,7 @@ export class PptxPictures {
   private readonly entries: Appearance[] = [];
   private readonly compatibility = new Map<string, Promise<boolean>>();
   private readonly renderer: WindowsMetafileRenderer;
-  private readonly metafileRenderer = !!windowsMetafileBackend;
+  private readonly metafileRenderer = true;
   private readonly sourceLimit: number;
   private readonly limits;
 
@@ -160,7 +159,8 @@ export class PptxPictures {
       return { reason: error instanceof DocumentError ? readError(error, this.signal) : INVALID, evidence };
     }
     if ('reason' in image) return { reason: image.reason, evidence };
-    const { png, width, height } = image;
+    const { png, width, height, fontReport } = image;
+    if (fontReport) evidence.fontReport = fontReport;
     return { bytes: png, output: { mimeType: 'image/png', width, height }, evidence };
   }
 

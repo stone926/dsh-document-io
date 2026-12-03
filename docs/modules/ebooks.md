@@ -46,7 +46,7 @@ EPUB 原 spine 项按包顺序保留，`spineOrdinal` 保存原序号。解析�
 
 图片注册配方在挂载内复用 `source.bin` 中的 EPUB 成员和 MOBI/AZW3 原始记录，SVG 的本包图像依赖也使用这些区间。预览在校验已授权来源的身份与摘要后，从快照读取配方指向的区间。EPUB 压缩成员按原始长度有界解压并校验 CRC，所有图像输入再校验 SHA-256，包括已有 PNG 缓存的读取。用于补齐四字节边界的 GIF 尾部零字节随原始记录保留。独有的 data URI、内联 SVG 和解压后的 Kindle SVG flow 等图像字节存为内容寻址文件。HTML 导出从有界的解析产物保留可用的原始栅格图。
 
-`ebook-fonts.ts` 为 EPUB IDPF 与 Adobe 字体声明执行有界解混淆。IDPF 密钥取 OPF `unique-identifier` 指向的 identifier 原文，去除 XML 定义的四种空白后生成 SHA-1，对前 1040 字节逐字节循环 XOR；Adobe 取 OPF 中首个 UUID URN 的 16 字节大端表示，对前 1024 字节循环 XOR。解码结果检查 SFNT/WOFF 头及表目录范围；原始混淆字节和解码字节分别保留 SHA-256、长度与文件路径，离线资源映射指向解码字体。解码失败保留原字节与逐项原因，不发布混淆字节为可用字体。两种表示均纳入产物预算；字体表校验不等同于浏览器排版验证，不修复源字体表或补全缺失字形。
+`ebook-fonts.ts` 为 EPUB IDPF 与 Adobe 字体声明执行有界解混淆。IDPF 密钥取 OPF `unique-identifier` 指向的 identifier 原文，去除 XML 定义的四种空白后生成 SHA-1，对前 1040 字节逐字节循环 XOR；Adobe 取 OPF 中首个 UUID URN 的 16 字节大端表示，对前 1024 字节循环 XOR。解码结果通过共享 [font-sfnt.ts](../../src/font-sfnt.ts) 检查 SFNT/TTC/WOFF/WOFF2 头、表目录范围及 `families`/`fsType`/`embeddingPermission` 元数据；原始混淆字节和解码字节分别保留 SHA-256、长度与文件路径，离线资源映射指向解码字体。解码失败保留原字节与逐项原因，不发布混淆字节为可用字体。两种表示均纳入产物预算；字体表校验不等同于浏览器排版验证，不修复源字体表或补全缺失字形。
 
 正文 read 的顶层质量、sourceAccounting 与相同正文的 export 质量使用相同已知损失状态。图片延迟信息说明图像通过独立资源读取，保存可用预览数量；实际失败的图片保留逐项原因。来源映射或诊断资源自身的质量描述只针对所选元数据资源。
 

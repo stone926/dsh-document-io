@@ -2,9 +2,9 @@
  "fonts": {
   "symbol": {
    "name": "Symbol",
-   "mapVersion": "reportlab-symbol-4.4.10-unicode-v2",
-   "mapSha256": "0fe524a2915bc6d2a42b282797ce1387a4f7950e906f7aa1fb3c02f007e24e96",
-   "source": "ReportLab 4.4.10 SymbolEncoding + AGL + Unicode named technical components U+239B-U+23AE",
+   "mapVersion": "reportlab-symbol-4.4.10-unicode-v3",
+   "mapSha256": "b99b3a158525736b8df88a2243bd8d0e495aad1a5fa92747d89a7f6c4922449e",
+   "source": "ReportLab 4.4.10 SymbolEncoding + AGL + Unicode named technical components U+239B-U+23AF, U+23D0",
    "verificationScope": "SymbolEncoding AGL mappings and exact named technical glyph components; not arbitrary font glyphs",
    "bytes": {
     "32": " ",
@@ -130,6 +130,8 @@
     "186": "≡",
     "187": "≈",
     "188": "…",
+    "189": "⏐",
+    "190": "⎯",
     "191": "↵",
     "192": "ℵ",
     "193": "ℑ",
@@ -189,6 +191,8 @@
     "254": "⎭"
    },
    "technicalGlyphNames": {
+    "189": "arrowvertex",
+    "190": "arrowhorizex",
     "230": "parenlefttp",
     "231": "parenleftex",
     "232": "parenleftbt",
@@ -884,6 +888,57 @@
     "239": "🢕",
     "240": "🢗"
    }
+  },
+  "mt extra": {
+   "name": "MT Extra",
+   "mapVersion": "mathtype-mtextra-unicode-v1",
+   "mapSha256": "7f6d02b3b703667ff902714b17c8dd9a70a7327e42e4cac7970b826990c634c2",
+   "source": "Design Science MT Extra encoding + Mozilla MathML mtextra.properties, visually verified against MTEXTRA.TTF",
+   "verificationScope": "Standalone MT Extra math symbols, ellipses, arrows, accents and named horizontal line extensions; horizontal brace corner/mid segments 31-33 and 36-38 carry no single Unicode character",
+   "bytes": {
+    "32": " ",
+    "35": "ˋ",
+    "36": "ˆ",
+    "37": "˜",
+    "38": "˙",
+    "40": "⌣",
+    "41": "⌢",
+    "52": "⎯",
+    "60": "◃",
+    "62": "▹",
+    "67": "∐",
+    "68": "ƛ",
+    "73": "⋂",
+    "75": "…",
+    "76": "⋯",
+    "77": "⋮",
+    "78": "⋰",
+    "79": "⋱",
+    "81": "∵",
+    "85": "⋃",
+    "96": "‵",
+    "97": "↦",
+    "98": "↕",
+    "99": "⇕",
+    "102": "≻",
+    "104": "ℏ",
+    "108": "ℓ",
+    "109": "∓",
+    "111": "∘",
+    "112": "≺",
+    "114": "→",
+    "115": "←",
+    "116": "↔",
+    "117": "⎯",
+    "118": "⇀",
+    "119": "↼",
+    "123": "⏟",
+    "125": "⏞"
+   },
+   "technicalGlyphNames": {
+    "52": "hbraceext",
+    "117": "arrowext"
+   }
   }
  },
  "aliases": {
@@ -901,6 +956,12 @@
   "wingdings3": "wingdings 3",
   "wingdings 3": "wingdings 3",
   "wingdings3-regular": "wingdings 3",
-  "wingdings 3 regular": "wingdings 3"
+  "wingdings 3 regular": "wingdings 3",
+  "mt extra": "mt extra",
+  "mtextra": "mt extra",
+  "mt-extra": "mt extra",
+  "mt extra plain": "mt extra",
+  "mt extra regular": "mt extra",
+  "mt extra tiger": "mt extra"
  }
 }

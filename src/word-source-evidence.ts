@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { addressedDigest } from './addressed-files.js';
 import { readArtifact } from './cache.js';
 import { DocumentError, aborted } from './errors.js';
+import { windowsMetafileBackend } from './office-gdiplus.js';
+import { crossPlatformMetafileBackend } from './office-metafile-svg.js';
 import { inspectOriginalImage } from './original-image.js';
 import { hash } from './resource-registry.js';
 import type { BoundResource, ImageResource, ResourceState } from './resource-types.js';
@@ -58,7 +60,9 @@ export class WordSourceEvidence {
   async preview(bound: BoundResource, state: ResourceState, graph: WordGraph, asset: ImageResource): Promise<ImageResource> {
     const plan = asset.wordPreview, width = asset.metadata?.width, height = asset.metadata?.height;
     if (!plan || !width || !height) return unavailable('A verified static preview is unavailable; read the object recovery resource.', 'word-preview-unavailable');
-    const key = hash(JSON.stringify([plan.sha256, plan.bytes, plan.backend, width, height, plan.crop ?? null, plan.fillRect ?? null]));
+    const backendVersion = plan.backend === 'windows-gdiplus' ? (windowsMetafileBackend ?? null)
+      : plan.backend === 'metafile-svg' ? crossPlatformMetafileBackend : null;
+    const key = hash(JSON.stringify([plan.sha256, plan.bytes, plan.backend, backendVersion, width, height, plan.crop ?? null, plan.fillRect ?? null]));
     const artifact = state.word?.previews?.[key] ?? await this.owner.owner.flights.run(`${state.mount}:word-preview:${key}`, async signal => {
       const png = await this.pixels(state, graph, plan, width, height, signal);
       const stored = await this.registry.putBytes(state, png, 'png');

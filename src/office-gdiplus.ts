@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { isAbsolute, join } from 'node:path';
 import { DocumentError } from './errors.js';
+import { prepareWindowsMetafile, type MetafileFontReport, type WindowsMetafileFontOptions } from './office-gdi-fonts.js';
 
 const require = createRequire(import.meta.url);
 const prebuild = process.platform === 'win32' && (process.arch === 'x64' || process.arch === 'arm64')
@@ -12,7 +13,7 @@ export const windowsMetafileBackend = (() => {
   try {
     const { version } = require(`${prebuild}/package.json`) as { version: string };
     require.resolve(prebuild);
-    return `windows-gdiplus/${prebuild}/${version}`;
+    return `windows-gdiplus/${prebuild}/${version}/fonts-v1`;
   } catch { return undefined; }
 })();
 
@@ -118,4 +119,11 @@ export function rasterizeWindowsMetafile(data: Buffer, width: number, height: nu
     if (error instanceof DocumentError) throw error;
     return failed('metafile-renderer-initialization-failed');
   }
+}
+
+export async function rasterizeWindowsMetafileWithFonts(data: Buffer, width: number, height: number, maxBytes: number,
+  options?: WindowsMetafileFontOptions): Promise<{ png: Buffer; fontReport: MetafileFontReport }> {
+  const prepared = await prepareWindowsMetafile(data, options);
+  const png = rasterizeWindowsMetafile(prepared.data, width, height, maxBytes);
+  return { png, fontReport: prepared.report };
 }

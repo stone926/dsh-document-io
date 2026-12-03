@@ -2,14 +2,14 @@ import { createHash } from 'node:crypto';
 import { DocumentError } from './errors.js';
 import { inspectOriginalImage, type OriginalImageInfo } from './original-image.js';
 import { planOfficeImageCrop } from './office-image-crop.js';
-import { orientedStaticImageDimensions, planStaticImage, rasterImageProvenance, type StaticImageLimits, type StaticImagePlan, type StaticImageReady } from './office-static-image.js';
+import { orientedStaticImageDimensions, planStaticImage, rasterImageProvenance, type MetafileRendererOption, type StaticImageLimits, type StaticImagePlan, type StaticImageReady } from './office-static-image.js';
 import type { WordPictureTransform } from './word-types.js';
 
 export type WordImageLimits = StaticImageLimits;
 type WordImageReady = StaticImageReady & { original?: OriginalImageInfo };
 export type WordImagePlan = Exclude<StaticImagePlan, StaticImageReady> | WordImageReady;
 
-export async function planWordImage(data: Buffer, limits: WordImageLimits, metafileRenderer: boolean, declaredMediaType?: string): Promise<WordImagePlan> {
+export async function planWordImage(data: Buffer, limits: WordImageLimits, metafileRenderer: MetafileRendererOption, declaredMediaType?: string): Promise<WordImagePlan> {
   let original;
   try { original = inspectOriginalImage(data, limits, declaredMediaType); }
   catch (error) {

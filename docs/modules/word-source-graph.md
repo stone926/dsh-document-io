@@ -16,7 +16,7 @@ XML part 分块送入 `xml-feed.ts` 的读取器：声明 DTD 的 part 被拒绝
 
 包与 XML 读取的容量键取自宿主 config，`maxArchiveEntries`、`maxUncompressedBytes`、`maxXmlNodes`、`maxXmlTextChars` 和 `maxWordObjects` 缺失时取 `DEFAULT_CONFIG` 的值：`maxArchiveEntries` 50000、`maxArtifactBytes` 256 MiB（服务默认的单成员与产物上限）、`maxUncompressedBytes` 1 GiB（聚合展开量）、`maxXmlBytes` 512 MiB（单个 part）、`maxXmlNodes` 10000000、`maxXmlTextChars` 16777216（单个文本或尾文本节点的字符数）、`maxWordObjects` 400000；`maxXmlDepth` 为结构边界，默认 64。超限以 `DOCUMENT_TOO_LARGE` 报出实际值、上限与单位。
 
-`word-context.ts` 解析样式、字体槽、编号和上下标。复杂字段使用 story 字段栈，正文采用保存结果；任何外层字段的指令区都排除默认正文。字段属性记录 `fieldType` 与 `fieldClass`，分类为数学、编号、交叉引用、外部、日期、字面内容或未知。复杂字段的 `source.xml` 是起止分隔符之间的最小共同祖先范围，包含指令、保存结果和嵌套字段，裁剪范围外的兄弟节点；`sourceSpan` 保存起止 locator，`sourceXmlCompleteness` 区分 `full-span`、`unterminated-span` 和简单字段的 `full-subtree`。未终止字段保持 `resultStatus=unknown`。插入/moveTo 进入当前视图，删除/moveFrom 和隐藏内容留在审阅/证据资源中。结构修订、条件表样式、未解析主题字体和图形组合有明确 issue。脚注、尾注、批注及文本框具有独立 story；分隔用 note definition 排除默认目录。
+`word-context.ts` 解析样式、关联 `word/theme/theme1.xml` 主题字体方案（`majorFont`/`minorFont` 的 `latin`、`ea`、`cs`）、字体槽、编号和上下标。复杂字段使用 story 字段栈，正文采用保存结果；任何外层字段的指令区都排除默认正文。字段属性记录 `fieldType` 与 `fieldClass`，分类为数学、编号、交叉引用、外部、日期、字面内容或未知。复杂字段的 `source.xml` 是起止分隔符之间的最小共同祖先范围，包含指令、保存结果和嵌套字段，裁剪范围外的兄弟节点；`sourceSpan` 保存起止 locator，`sourceXmlCompleteness` 区分 `full-span`、`unterminated-span` 和简单字段的 `full-subtree`。未终止字段保持 `resultStatus=unknown`。插入/moveTo 进入当前视图，删除/moveFrom 和隐藏内容留在审阅/证据资源中。结构修订、条件表样式、未解析主题字体和图形组合有明确 issue。脚注、尾注、批注及文本框具有独立 story；分隔用 note definition 排除默认目录。
 
 跨段复杂字段的内容归属于实际来源段落；后续段落使用 `field-fragment`，原字段以非拥有的 `continuationSourceIds` 索引这些片段。正文按物理段落投影；字段局部读取和导出按来源顺序汇集相应范围，并裁去首尾字段外文字。片段记录真实拥有节点或 separate/end 分隔符位置；纯空片段保留段落定位。字段局部 JSON 使用裁剪后的段落壳，完整段落语义另存为 `sourceParagraphAttributes`，避免局部重投影合成额外编号。来源映射同时保留字段、物理段落和叶对象身份。跨单元格或来源容器的字段标记 partial；对象数与投影工作量各受预算约束，JS 投影的对象预算 `maxObjects` 默认为 1000000，行数与字节预算 `maxLines`/`maxOutputBytes` 默认为 1000000 和 128 MiB。
 
@@ -34,7 +34,7 @@ XML part 分块送入 `xml-feed.ts` 的读取器：声明 DTD 的 part 被拒绝
 
 下划线、着重号和单双删除线保留默认/样式链继承及显式关闭值。正文读取分别使用 `<u>…</u>`、`<span data-emphasis="dot">…</span>` 和 `<s>…</s>`；非默认线型带 `data-style` 属性。先形成上下标组，再合并连续同装饰范围，因此相同下划线可包住完整 `z_{2}＋z_{1}`；样式或相关语言属性变化时保留局部标签。空白下划线保留原空格，字面 `_` 不改写成格式。Markdown/HTML 导出使用相同的 HTML 语义标签：没有空白的默认下划线直接使用 `<u>`，有空白的范围增加 `white-space:pre-wrap`，非默认线型保留样式。着重号根据源样式及东亚语言生成受限 CSS；未知样式保留属性，不猜测外形。具体字体、线形和像素排版不保证重建。正文字符保留来源跨度，生成边界单独标注。普通上下标去除首尾无格式空白；有装饰的空白保留。TAB 保留真实字符。段落标记属性不作为正文 run 格式继承，段落/单元格边框也不被推断为填空线。
 
-`word-symbols.ts` 用 `symbol_maps.json` 的固定字表解释 Symbol、Wingdings、Wingdings 2、Wingdings 3 四种符号字体的字节编码；字表由 `symbol-maps.ts` 载入并核对摘要。每张字表按来源映射锁定，逐条携带 mapVersion、mapSha256、source 与 verificationScope 证据。高位普通 Unicode 保留码点；F000–F0FF 私用区按字体降字节后查表。普通文字 run 经字符字体槽解析得到上述四种字体名之一时，该 run 的非 PUA 字符按同一字表重映射（evidence 的 basis 为 `run-font-reduction`），其他任何字体名的字符原样保留；PUA 字符同样按字体槽查表，未知字符保留可见原位标记并计 `SYMBOL_PUA_UNMAPPED`。转换前文字和未采用表示可在诊断数据中读取。
+`word-symbols.ts` 用 `symbol-maps.json` 的固定字表解释 Symbol、Wingdings、Wingdings 2、Wingdings 3 和 MT Extra 五种符号字体的字节编码；字表由 `symbol-maps.ts` 载入并核对摘要。每张字表按来源映射锁定，逐条携带 mapVersion、mapSha256、source 与 verificationScope 证据。高位普通 Unicode 保留码点；F000–F0FF 私用区按字体降字节后查表。普通文字 run 经字符字体槽解析得到上述五种字体名之一时，该 run 的非 PUA 字符按同一字表重映射（evidence 的 basis 为 `run-font-reduction`），其他任何字体名的字符原样保留；PUA 字符同样按字体槽查表，未知字符保留可见原位标记并计 `SYMBOL_PUA_UNMAPPED`。转换前文字和未采用表示可在诊断数据中读取。
 
 Word 线程在当前 XML 子树上解释 OMML，从字段指令和字符区间解释 EQ。可见 OLE 对象经本地 OPC 关系定位部件，`word-math-jobs.ts` 按部件及对象类型复用本批解码结果。每个嵌入对象限 8 MiB。正文、诊断、预览引用和来源摘要绑定到该对象的源位置。
 
@@ -126,7 +126,7 @@ OLE 保存结果的可见性与当前正文准入由 `doc-styles.ts` 的有界 p
 
 缓存图片的归一化绑定同样限定 main body 直接段落和唯一书签范围，要求一个可见图片对象指向已解析的本地零字节媒体。范围可为单 drawing run，或精确的 separate、drawing、end 三项；后者还核对同段完整 QUOTE 字段的起止范围、分隔符、唯一结果对象与可见性，拒绝额外内容、嵌套字段和未核验的标记样式。原正常媒体不被替换。绑定后的图片对象保留 normalized locator、媒体空文件诊断和对象身份，另附原 DOC 图片及书签对应证据；`original-field-bindings.json` 携图片摘要和 PICF 偏移。图片送达仍与语义理解、视觉核验分开。
 
-DOC 归一化失败或请求原始二进制资源时，Node Office 子进程执行 `word_binary`。`doc-binary-pieces.ts` 从原 CFB 的 FIB/CLX 验证文本片段的版本、CP 和字节界限，`doc-binary-graph.ts` 读取活动主 story。字段控制符及指令不作为普通正文，保存结果中的普通文字按字段栈保留，对象公式按上述来源映射和准入规则处理。CP 与 WordDocument 流字节范围记录于 locator。对象占位、表格边界、未解释控制字符及压缩非 ASCII 字节显式标记；未映射 ObjectPool 存储不会被推定为当前位置公式。生成诊断在 source-map 标为 generated。未知 FIB/损坏文本片段产生来源诊断。该路径只提供有界主 story 静态读取：其它文本的隐藏/删除状态、格式、表格语义及其它 story 不随字段局部准入而解析，布局和分页由独立路径提供。
+DOC 归一化失败或请求原始二进制资源时，Node Office 子进程执行 `word_binary`。`doc-binary-pieces.ts` 从原 CFB 的 FIB/CLX 验证文本片段的版本、CP 和字节界限，`doc-binary-graph.ts` 读取活动主 story。字段控制符及指令不作为普通正文，保存结果中的普通文字按字段栈保留，对象公式按上述来源映射和准入规则处理。CP 与 WordDocument 流字节范围记录于 locator。压缩文本按 `[MS-DOC] 2.9.73 FcCompressed` 解码 `0xA0–0xFF` 及 `0x82–0x9F` 的 24 个已定义字节；`doc-binary-symbols.ts` 经 `SttbfFfn` 和 `PlcfBteChpx` 解码 `U+0028` 上的 `sprmCSymbol`（`0x6A09`）以及符号字体 PUA 字符（`U+F020–U+F0FF`），无锁定映射的符号保留显式占位并记 `DOC_BINARY_SYMBOL_UNMAPPED`；对象占位、表格边界、未解释控制字符及 `0x80–0x9F` 中 8 个未定义字节显式标记；未映射 ObjectPool 存储不会被推定为当前位置公式。生成诊断在 source-map 标为 generated。未知 FIB/损坏文本片段产生来源诊断。该路径只提供有界主 story 静态读取：其它文本的隐藏/删除状态、格式、表格语义及其它 story 不随字段局部准入而解析，布局和分页由独立路径提供。
 
 DrawingML/VML drawing 内的图片和文本框分别保留为来源对象或 story。若同一 drawing 还含独立 shape、connector、chart、diagram，或没有可选 fallback 的未解析 AlternateContent，则额外登记一个 opaque 残留责任对象；其 `drawingResiduals` 记录各未解析实体的标签和 locator；所属 opaque 对象的 `source.xml` 可从包内重建，残留图形整体至多生成一个额外正文 marker。图片自身的裁剪/效果和承载文本框的边框几何归属已表示载体，不作为独立残留实体；其余图形语义未重建。
 
@@ -136,7 +136,7 @@ DrawingML/VML drawing 内的图片和文本框分别保留为来源对象或 sto
 
 Word 源图把预览保存为计划。`artifact.source` 记录包内 part 或 DOC 原字段及转码后端，图像证据保留源格式、字节数、SHA-256、源尺寸和预览尺寸。DrawingML 的 `srcRect` 和同一填充中的 `stretch/fillRect`、VML 图片裁剪和原始 DOC 的 OfficeArt 裁剪按图片实例分别记录。PNG、JPEG、GIF 和 WebP 的原图检查读取容器结构和尺寸。`WordSourceEvidence.original` 在交付无裁剪原图时重新核对源字节数、摘要、媒体类型和显示尺寸。便携导出为这些资产使用实际格式的文件后缀。
 
-显式 PNG 导出和需要裁剪或转码的预览按需生成 PNG。读取线程使用 Sharp 解码位图首帧并应用方向元数据，再按实例裁剪；BMP 的位图解码使用 TypeScript。Windows x64 和 ARM64 上的 WMF/EMF 由 Office 子进程的 `render_static_image` 核对来源并调用 GDI+。`WordSourceEvidence.preview` 校验生成的 PNG 尺寸，以源摘要、字节数、后端、尺寸和裁剪组成的键登记内容寻址产物。同一预览计划的并发读取共用一次生成。
+显式 PNG 导出和需要裁剪或转码的预览按需生成 PNG。读取线程使用 Sharp 解码位图首帧并应用方向元数据，再按实例裁剪；BMP 的位图解码使用 TypeScript。Windows x64 和 ARM64 上的 WMF/EMF 由 Office 子进程的 `render_static_image` 核对来源并调用带字体检查与进程私有注册的 GDI+；其他平台的 WMF/EMF 在读取线程内由 `metafile-svg` 转为 SVG 后经 Sharp 栅格化。`WordSourceEvidence.preview` 校验生成的 PNG 尺寸，以源摘要、字节数、后端及其版本标识、尺寸和裁剪组成的键登记内容寻址产物。同一预览计划的并发读取共用一次生成。
 
 `WordLeaf.revision` 标识叶的修订，服务将它与登记 key 和资源路由一同用于计算窗口的 cursor。持久化叶采用内容寻址的产物名，`binary/body/reading.txt` 等按需投影采用源图身份及投影选项摘要，动态元数据采用其所呈现的依赖和状态摘要。规范化图重试期间，原始二进制和字段盘点继续使用各自的产物身份。规范化源图刷新清空其派生投影并更新 generation。投影发布前核对来源图，拒绝写入旧图的计算结果。`WordResources.current` 在发布前核对来源版本，失败诊断包含检查阶段、版本短摘要、版本相等状态及大小对比。
 

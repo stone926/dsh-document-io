@@ -27,7 +27,9 @@ PDF 原生文本的 `[page n]` 使用同一物理页顺序，包括封面与空�
 
 Node worker 用屏幕显示语义绘制有效 CropBox、旋转、可见普通注释及静态表单外观，输出白底 PNG。完整页以部署 DPI 为目标，必要时在分配位图前按边长和像素预算缩小，编码超出 PNG 字节预算时继续缩小重试。受支持的页内裁剪只分配该选区的目标位图。裁剪使用 PDF 点坐标，偏移页框和旋转页的任意区域请求返回页映射错误。
 
-原 PDF、Word 布局 PDF、演示稿布局 PDF 和工作簿打印 PDF 的物理页图使用同一套渲染参数、页号与页总数校验、超时、取消及图片产物检查。渲染缓存包含来源与 PDF 摘要、页号、有效预算、渲染身份，以及适用的 Office 转换身份。文本索引的图像叶、图像读取和 PNG 导出使用同一渲染入口。
+原 PDF、Word 布局 PDF、演示稿布局 PDF 和工作簿打印 PDF 的物理页图使用同一套渲染参数、页号与页总数校验、超时、取消及图片产物检查。渲染缓存包含来源与 PDF 摘要、页号、有效预算、渲染身份（含当前 PDFium 字体回退策略 `fontPolicy`），以及适用的 Office 转换身份。文本索引的图像叶、图像读取和 PNG 导出使用同一渲染入口。
+
+PDFium 字体回退与诊断跨平台运行：[pdfium-engine-font.ts](../../src/pdfium-engine-font.ts) 使用 [font-charset.ts](../../src/font-charset.ts) 的 `decodePdfFontNameBytes` 解码 PDF 字体名（涵盖 UTF-8 与原始 GB18030/Big5/Shift-JIS/EUC-KR 字节）；[pdfium-system-font-files.ts](../../src/pdfium-system-font-files.ts) 通过共享 [font-catalog.ts](../../src/font-catalog.ts) 和 [font-sfnt.ts](../../src/font-sfnt.ts)（含 `extractTtcFace` 单面提取）在 Windows、macOS、Linux（Fontconfig 与直接目录扫描，含用户字体目录）和 WASM 上发现经 cmap 验证的 CJK（`zh-cn`、`zh-tw`、`ja`、`ko`）及 Unicode 数学/符号回退字体。[pdfium-engine-runtime.ts](../../src/pdfium-engine-runtime.ts) 通过 `EPDFFont_RegisterMemFont` 与 `EPDFFont_AddFallbackFont` 注册受 64 MiB 预算约束的独立 TTF/OTF 回退字体，Linux 原生路径同时经 [pdfium-linux-fonts.ts](../../src/pdfium-linux-fonts.ts) 附加额外与用户字体目录，WASM 路径经 [pdfium-wasm-fonts.ts](../../src/pdfium-wasm-fonts.ts) 在 `FPDF_SYSFONTINFO` 中按家族名/别名与字符集匹配字体。[pdfium-raster-bitmap.ts](../../src/pdfium-raster-bitmap.ts) 与 [pdfium-raster-font-warnings.ts](../../src/pdfium-raster-font-warnings.ts) 在逐页渲染前后检查 `EPDFDoc_CountMissingCharacters`，并遍历页面及表单文字对象，在全部平台上报告缺失语言包的非嵌入 CJK 字体以及非嵌入的非 Base-14 符号字体。
 
 ## 演示稿内嵌图片
 
@@ -37,23 +39,27 @@ Node worker 用屏幕显示语义绘制有效 CropBox、旋转、可见普通注
 
 ## Word 保存图像
 
-[word-images.ts](../../src/word-images.ts) 记录图片和 OLE 保存预览的来源、尺寸与裁剪。模型查看无裁剪的受支持源图时，Word 读取路径核对源定位、长度与哈希，返回原始媒体和 MIME。显式 PNG、需要裁剪或源类型需要转换时，[word-preview.ts](../../src/word-preview.ts) 按计划生成预览。BMP 由 TypeScript 解码，Windows 图元的像素由 GDI+ 绘制。
+[word-images.ts](../../src/word-images.ts) 记录图片和 OLE 保存预览的来源、尺寸与裁剪。模型查看无裁剪的受支持源图时，Word 读取路径核对源定位、长度与哈希，返回原始媒体和 MIME。显式 PNG、需要裁剪或源类型需要转换时，[word-preview.ts](../../src/word-preview.ts) 按计划生成预览。BMP 由 TypeScript 解码；WMF/EMF 在 Windows x64/ARM64 上由 GDI+ 绘制，在其他平台或显式选择 `metafile-svg` 时转为有界 SVG 并经 Sharp 栅格化。
 
 位图保留解码后的原像素尺寸，调色板透明色与 alpha 转为 RGBA。解码前检查 `maxImagePixels` 像素量和 `maxImageDimension` 最大边长，重编码后按 `maxImageBytes` 检查 PNG 字节量（宿主 `DEFAULTS` 与 worker 回退值默认 32 MiB，worker 上限同为 32 MiB，宿主 attachment 能力可再压低）；超预算以 `IMAGE_BUDGET_EXCEEDED` 记录到对应对象。PDF 页渲染产物、内嵌图准备与 Word 静态图共用该键。
 
-带物理 frame 的 placeable WMF/EMF 从源标头读取边界和物理尺度。Placeable WMF 使用每英寸逻辑单位，EMF 使用以百分之一毫米记录的物理 frame。策略 `word-metafile-300dpi-min256-v1` 的目标为 300 dpi，极小预览的最小长边为 256 px。实际分配画布之前，目标受 `maxImageDimension` 和 `maxImagePixels` 限制。Windows x64 和 ARM64 使用包管理器安装对应的可选 Koffi 预构建绑定。受监督的 Node Office 进程调用 Windows `gdiplus.dll` 和 `shlwapi.dll`，在确定尺寸的透明位图上播放经过记录边界检查的图元并生成 PNG。未裁剪且符合预算的输出直接复用原生 PNG。Office 进程仅在涉及图片的分支加载 sharp 并禁用其操作缓存，PPTX 单次解析暂存至多 4 MiB 原生 PNG 以复用兼容分支校验及图片出现位置的栅格结果。`doctor` 用同一 Office 进程渲染合成 WMF 并检查颜色和尺寸。[Microsoft GDI+ 说明](https://learn.microsoft.com/en-us/windows/win32/gdiplus/-gdiplus-loading-and-displaying-metafiles-use)
+带物理 frame 的 placeable WMF/EMF 从源标头读取边界和物理尺度。Placeable WMF 使用每英寸逻辑单位，EMF 使用以百分之一毫米记录的物理 frame。策略 `word-metafile-300dpi-min256-v1` 的目标为 300 dpi，极小预览的最小长边为 256 px。实际分配画布之前，目标受 `maxImageDimension` 和 `maxImagePixels` 限制。两类图元后端共享 [office-metafile-inspect.ts](../../src/office-metafile-inspect.ts) 对实际使用字体、字符集、符号字节和 `ETO_GLYPH_INDEX`/`DrawDriverString` 的静态盘点，并输出 `fontReport`（PPTX 内嵌图证据按需记录）。
+
+Windows x64 和 ARM64 使用包管理器安装对应的可选 Koffi 预构建绑定（后端标识 `windows-gdiplus/.../fonts-v1`）。受监督的 Node Office 进程先经 [office-gdi-fonts.ts](../../src/office-gdi-fonts.ts) 核验 GDI 实际选中的字体与字形（`GetTextFaceW`、`GetGlyphIndicesW`），对磁盘可见但未在会话注册的系统/用户/Office 私有字体按需调用 `AddFontResourceExW(..., FR_PRIVATE)` 进行进程私有注册，为仅含 Symbol cmap 的字体修补 `lfCharSet`（`0→2`），在系统 ACP 与 CJK WMF 字体名编码不一致时替换为跨区域 ASCII 别名；当已锁定符号字体（如 `MT Extra`、`Symbol`、`Wingdings`）在主机完全缺失且未使用原始字形索引时，经 `SetWinMetaFileBits`（附显式 `METAFILEPICT` HIMETRIC 范围）转为 EMF 并仅将该缺失符号字体的文本记录重写为经 `symbol-maps.ts` 映射的 Unicode 与已验证字形的安装字体。随后调用 `gdiplus.dll` 和 `shlwapi.dll` 在透明位图上播放图元并生成 PNG，进程字体环境摘要参与缓存键。未裁剪且符合预算的输出直接复用原生 PNG。Office 进程仅在涉及像素转换或 `metafile-svg` 的分支加载 sharp 并禁用其操作缓存，PPTX 单次解析暂存至多 4 MiB 原生 PNG 以复用兼容分支校验及图片出现位置的栅格结果。
+
+非 Windows 平台（或显式指定 `metafile-svg` 时）由 [office-metafile-svg.ts](../../src/office-metafile-svg.ts)（[office-metafile-wmf-svg.ts](../../src/office-metafile-wmf-svg.ts)、[office-metafile-emf-svg.ts](../../src/office-metafile-emf-svg.ts)、[office-metafile-svg-shared.ts](../../src/office-metafile-svg-shared.ts)）将 WMF/EMF/EMF+ 绘图与文本记录（含 `TA_UPDATECP`、`lpDx` 逐字符 `<tspan>` 定位、内嵌 DIB 以及经 `symbol-maps.ts` 解码的符号字体和 `font-catalog.ts` 解析的跨平台字体栈）翻译为有界 SVG 并由 Sharp 栅格化为透明 PNG。`doctor` 用同一 Office 进程运行 `generatedWindowsMetafile`（Windows x64/ARM64）和 `generatedMetafileSvg`（全平台）自检，验证合成 WMF 的颜色、透明边角和尺寸。[Microsoft GDI+ 说明](https://learn.microsoft.com/en-us/windows/win32/gdiplus/-gdiplus-loading-and-displaying-metafiles-use)
 
 标准 WMF 没有物理 frame。`word-standard-wmf-window-1024-v1` 验证有界记录及单一正逻辑窗口，生成供原生解码器使用的 placeable wrapper；wrapper 的 inch 字段不作为源物理证据。该路径按逻辑宽高比请求最长边 1024 px，渲染前应用相同像素/尺寸预算。首次绘制后原点冻结；窗口、viewport、map mode、恢复/翻转映射及非 comment escape 均拒绝。敏感操作按低字节识别，窗口、escape 和 EOF 另要求规范函数号。EOF 后位于声明长度内外的全零 padding 合计至多 1 MiB，记录忽略字节数。源字节与摘要保持原件，provenance 使用 `wmf-window-logical-units` 和 `logicalBounds`，不生成源 DPI 或物理宽高。
 
 源证据包含 `sourceFormat`、`sourceMediaType`、`sourceBytes`、`sourceSha256`、`isVector`、`sourceWidth/Height`、`sourceDimensionsBasis` 和可取得的 `sourceDpi`。Placeable WMF 按源 frame 和 72 dpi 计算默认栅格尺寸，EMF 从源头部读取原始设备边界，两者使用 `sourceDimensionsBasis=metafile-native-raster`。标准 WMF 使用逻辑窗口尺寸，位图使用 `decoded-pixels`。带物理 frame 的 `rasterization` 记录策略、目标 dpi、最小长边、目标与实际像素尺寸、实际 `dpiX/Y`、源物理宽高以及 `budgetLimited`，标准 WMF 记录逻辑边界、请求和实际像素尺寸以及预算限制。
 
-`dpiX/Y` 以媒体自身物理 frame 计算，Word 声明的显示尺寸是另一份源信息。保存预览的字体和图形由当前 Windows 图形环境渲染；提高输出分辨率仍受字体可用性、原件中内嵌位图质量及原生解码器的实际支持范围约束。图像表达继续标记 `correctness=not-independently-verified` 与 `visualMatch=not-verified`。缺少原生 WMF/EMF 处理器或媒体解码失败时，该对象记录 `STATIC_IMAGE_UNAVAILABLE`，详情保留可识别格式、源摘要与大小、identify/decode 阶段及有界原因代码。
+`dpiX/Y` 以媒体自身物理 frame 计算，Word 声明的显示尺寸是另一份源信息。保存预览的字体和图形受宿主字体环境、原件中内嵌位图质量及图元解码器的实际支持范围约束。图像表达继续标记 `correctness=not-independently-verified` 与 `visualMatch=not-verified`。缺少可用 WMF/EMF 处理器或媒体解码失败时，该对象记录 `STATIC_IMAGE_UNAVAILABLE`，详情保留可识别格式、源摘要与大小、identify/decode 阶段及有界原因代码。
 
 ## Office 约束
 
 Office 视觉路径从授权的只读快照读取输入，保留 OLE、ActiveX、宏部件、外部关系及保存的域结果。容器格式识别、资源预算、源版本、取消、访问权限和产物一致性继续校验，实际转换失败以错误和恢复入口展示。
 
-Office 使用宿主 `office-kit` 服务（`ctx.officeKit`）。布局转换调用 `convert`，DOC/XLS/PPT 归一化调用 `convertTo`，显式工作簿重算调用 `recalculate`，区域图调用 `renderImages`。provider 掌管引擎、队列和按调用会话归属的临时输出。插件校验归一化及重算结果并保存有界私有副本，保留原件摘要。缺少 provider 或方法时，依赖该能力的操作返回相应的后端错误。原 PDF 的文字提取与页图直接由 Node PDFium 处理。
+Office 使用宿主 `office-kit` 服务（`ctx.officeKit`）。布局转换调用 `convert`，DOC/XLS/PPT 归一化调用 `convertTo`，显式工作簿重算调用 `recalculate`，区域图调用 `renderImages`。provider 掌管引擎、队列和按调用会话归属的临时输出。插件校验归一化及重算结果并保存有界私有副本，保留原件摘要；布局 PDF 与工作表区域图告警会附带 provider 返回的缺失字体名摘要（至多列出 12 项及余数）。缺少 provider 或方法时，依赖该能力的操作返回相应的后端错误。原 PDF 的文字提取与页图直接由 Node PDFium 处理。
 
 通过原文件路径打开 Word 时，资源登记使用当前 Office 服务公开的 generation。宿主更换转换器或字体配置后，再打开原文件会建立对应版本的布局。直接打开已登记的资源 URI 时，仍能读取该登记中已经保存的页图。
 

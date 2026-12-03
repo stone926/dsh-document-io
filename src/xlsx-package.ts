@@ -9,13 +9,14 @@ import { relationshipPart } from './opc-paths.js';
 import { CONTENT_TYPES, identifyOfficePackage, readOfficeXml, readRelationships, relatedPart, relationshipId, relationshipKind } from './xlsx-opc.js';
 import type { OfficeZipFormat } from './xlsx-opc.js';
 import { COMMENT_PERSON_REL, readCommentAuthors, readWorksheetComments } from './xlsx-comments.js';
+import type { SharedStringEntry } from './xlsx-cell.js';
 import { parseWorksheet } from './xlsx-sheet.js';
-import { readNumberFormats } from './xlsx-styles.js';
+import { readWorkbookStyles } from './xlsx-styles.js';
 import { attr, attributeRecord, decodeSpreadsheetText, isSpreadsheetNamespace, SpreadsheetRichText } from './xlsx-xml.js';
 import { hasZipSignature, XlsxZip } from './xlsx-zip.js';
 import { revealWorksheet } from './worksheet-reveal.js';
 
-export const XLSX_PARSER_FINGERPRINT = 'node-xlsx-sparse-opc-2-saxes-6.0.0';
+export const XLSX_PARSER_FINGERPRINT = 'node-xlsx-sparse-opc-3-saxes-6.0.0';
 
 type DateSystem = '1900' | '1904';
 type Origin = 'source-file' | 'normalized-file';
@@ -103,9 +104,9 @@ async function openWorkbook(bytes: Buffer, config: DocumentConfig, budget: Workb
   return { archive, mainPart, declaresXml: identified.declaresXml, relations, sheets, definedNames, calculationSettings, dateSystem };
 }
 
-async function readSharedStrings(archive: XlsxZip, part: string | undefined, budget: WorkbookBudget, signal?: AbortSignal): Promise<string[]> {
+async function readSharedStrings(archive: XlsxZip, part: string | undefined, budget: WorkbookBudget, signal?: AbortSignal): Promise<SharedStringEntry[]> {
   if (!part) return [];
-  const strings: string[] = [];
+  const strings: SharedStringEntry[] = [];
   let depth = 0, recordNodes = 0, rich: SpreadsheetRichText | undefined;
   await readOfficeXml(archive, part, budget, {
     open(tag) {
@@ -124,9 +125,9 @@ async function readSharedStrings(archive: XlsxZip, part: string | undefined, bud
     },
     close(tag) {
       if (depth === 2 && rich) {
-        const { value, bytes } = rich.finish();
+        const { value, bytes, runs } = rich.finish();
         budget.add('sharedStringBytes', bytes);
-        strings.push(value);
+        strings.push(runs ? { value, runs } : value);
         rich = undefined;
       } else if (depth > 2) rich?.close(tag);
       depth--;
@@ -195,7 +196,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
     });
   }
   const sharedStrings = await readSharedStrings(archive, relatedPart(archive, relations, 'sharedStrings'), budget, signal);
-  const numberFormats = await readNumberFormats(archive, relatedPart(archive, relations, 'styles'), budget, signal);
+  const { numberFormats, fontNames } = await readWorkbookStyles(archive, relatedPart(archive, relations, 'styles'), budget, signal);
   const persons = await readCommentAuthors(archive, relatedPart(archive, relations, COMMENT_PERSON_REL), budget, signal);
   const records: SheetRecord[] = [];
   for (const { part, ...sheet } of sheets) {
@@ -209,7 +210,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
     const relationships = await readRelationships(archive, part, budget, signal);
     const comments = await readWorksheetComments(archive, relationships, persons, chosen.range, budget, signal);
     const parsed = await parseWorksheet({ xml: archive.read(part, budget.remaining('xmlBytes')),
-      name: sheet.name, selection: chosen, sharedStrings, numberFormats, dateSystem, origin: valueOrigin, relationships, comments, budget, signal });
+      name: sheet.name, selection: chosen, sharedStrings, numberFormats, fontNames, dateSystem, origin: valueOrigin, relationships, comments, budget, signal });
     records.push({ ...sheet, expanded, coverage: 'stored-cell-records', ...parsed });
   }
   const source = valueOrigin === 'source-file';

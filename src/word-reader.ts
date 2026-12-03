@@ -7,6 +7,7 @@ import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError, aborted, abortError } from './errors.js';
 import { NodeDocumentJobs } from './node-document-jobs.js';
 import { windowsMetafileBackend } from './office-gdiplus.js';
+import { crossPlatformMetafileBackend } from './office-metafile-svg.js';
 import { sharpInstallationIdentity } from './sharp-installation.js';
 import { SYMBOL_MAPS_FILE } from './symbol-maps.js';
 import type { DocumentConfig } from './service-types.js';
@@ -23,7 +24,7 @@ async function implementationDigest(): Promise<string> {
     for (const name of names.sort()) hash.update(`${name}\0`).update(await readFile(join(directory, name)));
   };
   const modules = fileURLToPath(new URL('./', workerUrl));
-  await add(modules, (await readdir(modules)).filter(name => /^(word-.*|doc-.*|office-worker|office-math-.*|cfb-.*|office-image-.*|office-static-.*|office-bitmap|office-gdiplus|office-metafile|(?:original|gif|jpeg|png|webp)-image|image-(?:delivery|exif)|sharp-(installation|runtime)|package-identity|png-animation|xlsx-zip|zip-inflate|xml-feed|opc-paths|symbol-maps|value-interner)\.js$/.test(name)));
+  await add(modules, (await readdir(modules)).filter(name => /^(word-.*|doc-.*|font-.*|office-worker|office-math-.*|cfb-.*|office-image-.*|office-static-.*|office-bitmap|office-gdiplus|office-gdi-fonts|office-metafile(?:-[^/]+)?|(?:original|gif|jpeg|png|webp)-image|image-(?:delivery|exif)|sharp-(installation|runtime)|package-identity|png-animation|xlsx-zip|zip-inflate|xml-feed|opc-paths|symbol-maps|value-interner)\.js$/.test(name)));
   hash.update(await readFile(SYMBOL_MAPS_FILE));
   return hash.digest('hex');
 }
@@ -43,7 +44,7 @@ export function wordWorkerConfig(config: DocumentConfig): WordWorkerConfig {
       maxWordObjects: config.maxWordObjects ?? DEFAULT_CONFIG.maxWordObjects,
     },
     maxImageBytes: config.maxImageBytes,
-    metafileRenderer: !!windowsMetafileBackend,
+    metafileRenderer: true,
   };
 }
 
@@ -93,7 +94,7 @@ export class WordReader implements WordReaderClient {
     ]);
     aborted(signal);
     return createHash('sha256').update(JSON.stringify({ implementation, unicode: process.versions.unicode,
-      settings: this.settings, sharp, windowsMetafile: windowsMetafileBackend ?? null })).digest('hex');
+      settings: this.settings, sharp, windowsMetafile: windowsMetafileBackend ?? null, crossPlatformMetafile: crossPlatformMetafileBackend })).digest('hex');
   }
 
   async build(request: WordBuildRequest, signal?: AbortSignal): Promise<WordBuildResult> {

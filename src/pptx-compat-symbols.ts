@@ -39,6 +39,8 @@ function declaredFont(node: XmlNode, symbol: boolean): string | undefined {
         if (!symbol) return get(latin, 'typeface');
         fallback ??= get(latin, 'typeface');
       }
+      const ea = child(property, A, 'ea') ?? child(property, A, 'cs');
+      if (ea && !fallback) fallback = get(ea, 'typeface');
     }
     if (isXml(parent, A, 'p')) {
       const defaults = child(child(parent, A, 'pPr'), A, 'defRPr');

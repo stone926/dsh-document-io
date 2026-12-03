@@ -337,15 +337,17 @@ async function readContext(pkg: WordPackage, builder: WordGraphBuilder): Promise
   for (const part of pkg.parts) if (part.name.endsWith('.rels')) builder.usedParts.add(part.name);
   const styles = await contextPart(pkg, builder, 'styles', true);
   const numbering = await contextPart(pkg, builder, 'numbering', true);
+  let theme: XmlNode | undefined;
+  try { theme = await contextPart(pkg, builder, 'theme', true); } catch { theme = undefined; }
   await contextPart(pkg, builder, 'settings', false);
-  builder.context = new WordContext(styles, numbering);
+  builder.context = new WordContext(styles, numbering, theme);
 }
 
 async function materializeReading(pkg: WordPackage, builder: WordGraphBuilder, drawings: WordDrawings, extra: Materialized,
   sourceSha256: string): Promise<void> {
   for (const object of builder.objects) {
     if (object.attributes.excludedFromDefault) continue;
-    if (object.kind === 'text') materializeText(extra, object);
+    if (object.kind === 'text') materializeText(extra, object, builder.context.themeFonts);
     else if (object.kind === 'symbol') materializeSymbol(extra, object);
   }
   materializeWordEquations(builder, extra);

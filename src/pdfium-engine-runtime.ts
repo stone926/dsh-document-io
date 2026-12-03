@@ -6,7 +6,10 @@ import type { PdfRuntimeModule, Ptr, RuntimeTarget } from '@embedpdf/engine-runt
 import { DocumentError, MEMORY_EXHAUSTED, type DocumentErrorOptions } from './errors.js';
 import { installPdfiumWasmFonts } from './pdfium-wasm-fonts.js';
 import { initializeLinuxPdfium } from './pdfium-linux-fonts.js';
-import type { fontFaceIdentity } from './pdfium-system-font-files.js';
+import { sharedFontCatalog } from './font-catalog.js';
+import { discoverPdfiumFallbackFaces, fontFaceIdentity, type PdfiumSystemFace } from './pdfium-system-font-files.js';
+
+const MAX_FALLBACK_MEMORY_BYTES = 64 * 1024 * 1024;
 
 const PACKAGE = '@embedpdf/engine-runtime';
 const VERSION = '3.4.0';
@@ -24,6 +27,8 @@ export interface PdfiumIdentity {
 export interface PdfiumFontPolicy {
   policy: string;
   faces?: ReturnType<typeof fontFaceIdentity>[];
+  symbolFallback?: ReturnType<typeof fontFaceIdentity>;
+  registeredFallbacks?: number;
   missing?: string[];
 }
 
@@ -113,6 +118,40 @@ async function runtimeFiles(loader: URL, packageName: string, kind: PdfRuntimeMo
   return Object.fromEntries(await Promise.all(payloads.map(async name => [name, await fileHash(join(directory, name))])));
 }
 
+function registerPdfiumFallbackFonts(
+  module: PdfRuntimeModule,
+  faces: readonly PdfiumSystemFace[],
+  symbolFallback?: PdfiumSystemFace,
+): number {
+  const { fn, mem } = module;
+  if (typeof fn.EPDFFont_RegisterMemFont !== 'function' || typeof fn.EPDFFont_AddFallbackFont !== 'function') return 0;
+  const candidates = symbolFallback ? [...faces, symbolFallback] : [...faces];
+  const seen = new Set<string>();
+  let totalBytes = 0;
+  let registered = 0;
+  for (const face of candidates) {
+    const key = `${face.sha256}#${face.faceIndex}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const payload = face.standaloneTtf;
+    if (!payload || payload.byteLength < 12) continue;
+    if (totalBytes + payload.byteLength > MAX_FALLBACK_MEMORY_BYTES) continue;
+    const pointer = mem.alloc(payload.byteLength);
+    if (!pointer) continue;
+    try {
+      mem.writeBytes(pointer, payload);
+      const id = fn.EPDFFont_RegisterMemFont(face.family, face.weight || 400, face.italic ? 1 : 0, pointer, payload.byteLength);
+      if (id > 0 && fn.EPDFFont_AddFallbackFont(id, 0)) {
+        totalBytes += payload.byteLength;
+        registered++;
+      }
+    } catch {} finally {
+      mem.free(pointer);
+    }
+  }
+  return registered;
+}
+
 async function initialize() {
   const { createPdfRuntime, NULL_PTR, packageNameForTarget } = await import('@embedpdf/engine-runtime');
   const { ENGINE_RUNTIME_VERSION } = await import('@embedpdf/engine-runtime/build-id');
@@ -122,13 +161,42 @@ async function initialize() {
   try {
     const loader = new URL(import.meta.resolve('@embedpdf/engine-runtime'));
     const packageName = packageNameForTarget(module.platform as RuntimeTarget);
-    const [wrapperSha256, binarySha256] = await Promise.all([fileHash(loader), runtimeFiles(loader, packageName, module.kind)]);
-    let fontPolicy: PdfiumFontPolicy = { policy: 'platform-default' };
-    if (module.kind === 'native' && process.platform === 'linux') fontPolicy = await initializeLinuxPdfium(module);
-    else module.fn.FPDF_InitLibrary();
+    const [wrapperSha256, binarySha256, discovered] = await Promise.all([
+      fileHash(loader),
+      runtimeFiles(loader, packageName, module.kind),
+      discoverPdfiumFallbackFaces(),
+    ]);
+    let fontPolicy: PdfiumFontPolicy = {
+      policy: 'platform-default+epdf-fallback-v1',
+      faces: discovered.faces.map(fontFaceIdentity),
+      ...(discovered.symbolFallback && { symbolFallback: fontFaceIdentity(discovered.symbolFallback) }),
+      missing: discovered.missing,
+    };
+    if (module.kind === 'native' && process.platform === 'linux') {
+      const linuxPolicy = await initializeLinuxPdfium(module, discovered);
+      fontPolicy = {
+        ...linuxPolicy,
+        policy: 'linux-fontconfig+epdf-fallback-v1',
+        ...(discovered.symbolFallback && { symbolFallback: fontFaceIdentity(discovered.symbolFallback) }),
+      };
+    } else {
+      module.fn.FPDF_InitLibrary();
+    }
     initialized = true;
-    const wasmFonts = module.kind === 'wasm' ? await installPdfiumWasmFonts(module) : undefined;
-    if (wasmFonts) fontPolicy = { policy: wasmFonts.policy, faces: wasmFonts.faces, missing: wasmFonts.missing };
+    const registeredFallbacks = registerPdfiumFallbackFonts(module, discovered.faces, discovered.symbolFallback);
+    fontPolicy = { ...fontPolicy, registeredFallbacks };
+    const wasmFonts = module.kind === 'wasm' ? await installPdfiumWasmFonts(module, discovered) : undefined;
+    if (wasmFonts) {
+      fontPolicy = {
+        policy: `${wasmFonts.policy}+epdf-fallback-v1`,
+        faces: wasmFonts.faces,
+        ...(wasmFonts.symbolFallback && { symbolFallback: wasmFonts.symbolFallback }),
+        registeredFallbacks,
+        missing: wasmFonts.missing,
+      };
+    } else {
+      sharedFontCatalog().clearBytesCache();
+    }
     const identity = { package: PACKAGE, version: VERSION, buildId: `${VERSION}:${module.platform}`,
       kind: module.kind, platform: module.platform, wrapperSha256, binarySha256 };
     return new PdfiumRuntime(module, NULL_PTR, identity, fontPolicy, wasmFonts);

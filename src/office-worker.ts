@@ -39,7 +39,8 @@ await serveWorker('Office', (task: Request, root) => withSharpOperation(async ()
     }
     if (input.size !== plan.bytes) throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'The saved image byte count differs from its source plan.', { stage: 'render' });
     const { rasterWordPreview } = await import('./word-preview.js');
-    const png = await rasterWordPreview(await readFile(source), { ...config, ...plan, backend: 'windows-gdiplus' });
+    const backend = plan.backend === 'metafile-svg' ? 'metafile-svg' : 'windows-gdiplus';
+    const png = await rasterWordPreview(await readFile(source), { ...config, ...plan, backend });
     const image = 'image.png';
     await mkdir(output, { recursive: true, mode: 0o700 });
     await writeFile(join(output, image), png, { flag: 'wx', mode: 0o600 });

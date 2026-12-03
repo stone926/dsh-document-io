@@ -1,5 +1,6 @@
 import { aborted } from './errors.js';
-import { rasterizeWindowsMetafile } from './office-gdiplus.js';
+import { currentWindowsFontEnvironmentDigest, type MetafileFontReport } from './office-gdi-fonts.js';
+import { rasterizeWindowsMetafileWithFonts } from './office-gdiplus.js';
 
 const MAX_RECORDS = 100_000;
 const MAX_PADDING = 1024 * 1024;
@@ -114,7 +115,7 @@ function validateEmfComment(data: Buffer, at: number, size: number, fail: (messa
 }
 
 export class WindowsMetafileRenderer {
-  private readonly cache = new Map<string, Buffer>();
+  private readonly cache = new Map<string, { png: Buffer; fontReport: MetafileFontReport }>();
   private cachedBytes = 0;
 
   constructor(private readonly signal?: AbortSignal, private readonly cacheBytes = 0) {}
@@ -124,25 +125,28 @@ export class WindowsMetafileRenderer {
     this.cachedBytes = 0;
   }
 
-  render(source: () => Buffer, width: number, height: number, maxBytes: number, sourceSha256: string): Buffer {
+  async render(source: () => Buffer, width: number, height: number, maxBytes: number, sourceSha256: string): Promise<{ png: Buffer; fontReport: MetafileFontReport }> {
     aborted(this.signal);
-    const key = `${sourceSha256}:${width}:${height}:${maxBytes}`, cached = this.cache.get(key);
+    const envBefore = currentWindowsFontEnvironmentDigest();
+    const keyBefore = `${sourceSha256}:${width}:${height}:${maxBytes}:${envBefore}`;
+    const cached = this.cache.get(keyBefore);
     if (cached) {
-      this.cache.delete(key);
-      this.cache.set(key, cached);
+      this.cache.delete(keyBefore);
+      this.cache.set(keyBefore, cached);
       return cached;
     }
-    const png = rasterizeWindowsMetafile(source(), width, height, maxBytes);
+    const result = await rasterizeWindowsMetafileWithFonts(source(), width, height, maxBytes);
     aborted(this.signal);
-    if (png.length <= this.cacheBytes) {
-      while (this.cachedBytes + png.length > this.cacheBytes || this.cache.size >= 128) {
+    const keyAfter = `${sourceSha256}:${width}:${height}:${maxBytes}:${result.fontReport.fontEnvironmentDigest}`;
+    if (result.png.length <= this.cacheBytes) {
+      while (this.cachedBytes + result.png.length > this.cacheBytes || this.cache.size >= 128) {
         const oldest = this.cache.keys().next().value!;
-        this.cachedBytes -= this.cache.get(oldest)!.length;
+        this.cachedBytes -= this.cache.get(oldest)!.png.length;
         this.cache.delete(oldest);
       }
-      this.cache.set(key, png);
-      this.cachedBytes += png.length;
+      this.cache.set(keyAfter, result);
+      this.cachedBytes += result.png.length;
     }
-    return png;
+    return result;
   }
 }

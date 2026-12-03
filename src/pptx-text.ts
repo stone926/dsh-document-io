@@ -1,4 +1,5 @@
 import { A, P, child, children, descendants, get, isNamespace, isXml, xmlInteger } from './pptx-xml.js';
+import { canonicalSymbolFont, decodeSymbol, isPuaCode } from './symbol-maps.js';
 import type { XmlNode } from './word-xml.js';
 
 export const SHAPE_TAGS = new Set(['sp', 'pic', 'graphicFrame', 'grpSp', 'cxnSp', 'contentPart']);
@@ -106,14 +107,42 @@ function levelOf(paragraph: XmlNode): number {
   return Math.max(0, Math.min(8, xmlInteger(get(child(paragraph, A, 'pPr'), 'lvl')) ?? 0));
 }
 
-type Marker = 'bullet' | 'number' | false;
+type Marker = { kind: 'bullet'; label: string } | { kind: 'number' } | false;
 
-function markerOf(properties: XmlNode | undefined): Marker | undefined {
+function decodeBulletChar(char: string | undefined, font: string | undefined): string {
+  if (!char) return '-';
+  const isSymbol = canonicalSymbolFont(font) !== undefined;
+  let out = '';
+  for (const scalar of char) {
+    const code = scalar.codePointAt(0)!;
+    if (isSymbol && (code >= 0x20 && code <= 0xff || code >= 0xf000 && code <= 0xf0ff)) {
+      const [decoded] = decodeSymbol(font, code.toString(16).toUpperCase().padStart(4, '0'));
+      if (decoded === undefined) return '-';
+      out += decoded;
+    } else if (isPuaCode(code) || code < 0x20) {
+      return '-';
+    } else {
+      out += scalar;
+    }
+  }
+  const trimmed = out.trim();
+  return trimmed || '-';
+}
+
+function markerOf(properties: XmlNode | undefined, fallbackFont?: string): Marker | undefined {
   if (child(properties, A, 'buNone')) return false;
-  if (child(properties, A, 'buChar')) return 'bullet';
-  if (child(properties, A, 'buAutoNum')) return 'number';
-  if (child(properties, A, 'buBlip')) return 'bullet';
+  const buChar = child(properties, A, 'buChar');
+  if (buChar) {
+    const font = get(child(properties, A, 'buFont'), 'typeface') ?? fallbackFont;
+    return { kind: 'bullet', label: decodeBulletChar(get(buChar, 'char'), font) };
+  }
+  if (child(properties, A, 'buAutoNum')) return { kind: 'number' };
+  if (child(properties, A, 'buBlip')) return { kind: 'bullet', label: '-' };
   return undefined;
+}
+
+function bulletFontOf(properties: XmlNode | undefined): string | undefined {
+  return get(child(properties, A, 'buFont'), 'typeface');
 }
 
 function listStyle(shape: XmlNode | undefined): XmlNode | undefined {
@@ -125,18 +154,32 @@ export class ListStyles {
 
   marker(shape: XmlNode, paragraph: XmlNode): Marker {
     const level = levelOf(paragraph), key = `lvl${level + 1}pPr`;
-    const direct = markerOf(child(paragraph, A, 'pPr')) ?? markerOf(child(listStyle(shape), A, key));
-    if (direct !== undefined) return direct;
+    const pPr = child(paragraph, A, 'pPr');
+    const shapeLvl = child(listStyle(shape), A, key);
     const placeholder = placeholderOf(shape);
     const layout = placeholder && matchingPlaceholder(this.layout, placeholder, 'idx');
+    const chain: (XmlNode | undefined)[] = [pPr, shapeLvl];
     if (placeholder && layout) {
       const kind = placeholderType(placeholder), master = matchingPlaceholder(this.master, placeholder, 'type');
       const name = kind === 'body' || kind === 'obj' ? 'bodyStyle' : TITLE_TYPES.has(kind) ? 'titleStyle' : 'otherStyle';
       const style = child(child(this.master, P, 'txStyles'), P, name);
-      return markerOf(child(listStyle(layout), A, key)) ?? markerOf(child(listStyle(master), A, key))
-        ?? markerOf(child(style, A, key)) ?? (level > 0 && 'bullet');
+      chain.push(child(listStyle(layout), A, key), child(listStyle(master), A, key), child(style, A, key));
     }
-    return level > 0 && 'bullet';
+    let inheritedFont: string | undefined;
+    for (let index = chain.length - 1; index >= 0; index--) {
+      const font = bulletFontOf(chain[index]);
+      if (font) inheritedFont = font;
+    }
+    for (let index = 0; index < chain.length; index++) {
+      let nextFont = inheritedFont;
+      for (let after = index + 1; after < chain.length; after++) {
+        const font = bulletFontOf(chain[after]);
+        if (font) { nextFont = font; break; }
+      }
+      const found = markerOf(chain[index], nextFont);
+      if (found !== undefined) return found;
+    }
+    return level > 0 ? { kind: 'bullet', label: '-' } : false;
   }
 }
 
@@ -166,14 +209,17 @@ export function shapeParagraphs(shape: XmlNode, styles: ListStyles): PptxParagra
     if (!openLists.length || openLists.at(-1)!.level < level) openLists.push({ level, counter: 0n });
     const current = openLists.at(-1)!;
     let label = '-';
-    if (marker === 'number') {
+    if (marker.kind === 'number') {
       if (!current.counter) {
         const value = get(child(child(element, A, 'pPr'), A, 'buAutoNum'), 'startAt')?.trim() ?? '';
         const start = /^[+-]?\d{1,18}$/.test(value) ? BigInt(value) : 1n;
         current.counter = start > 0n ? start - 1n : 0n;
       }
       label = `${++current.counter}.`;
-    } else current.counter = 0n;
+    } else {
+      current.counter = 0n;
+      label = marker.label;
+    }
     result.push({ ...record, marker: label, depth: openLists.length });
   }
   return result;

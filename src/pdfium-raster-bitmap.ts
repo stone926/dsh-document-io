@@ -26,7 +26,7 @@ function withStaticForms<T>(document: PdfiumDocumentHandle, use: (form: Ptr) => 
   } finally { document.runtime.free(pointer); }
 }
 
-function paintPage(runtime: PdfiumRuntime, page: Ptr, form: Ptr, plan: ReturnType<typeof planPdfRaster>) {
+function paintPage(runtime: PdfiumRuntime, document: Ptr, page: Ptr, form: Ptr, plan: ReturnType<typeof planPdfRaster>) {
   const { api } = runtime;
   const { width, height, viewport } = plan;
   const bitmap = api.FPDFBitmap_Create(width, height, 0);
@@ -37,6 +37,7 @@ function paintPage(runtime: PdfiumRuntime, page: Ptr, form: Ptr, plan: ReturnTyp
     if (!api.FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0xffffffff)) {
       throw new DocumentError('DOCUMENT_RENDER_FAILED', 'PDFium could not fill the page bitmap.', pdfRasterStage);
     }
+    if (typeof api.EPDFDoc_ClearMissingCharacters === 'function') api.EPDFDoc_ClearMissingCharacters(document);
     api.FPDF_RenderPageBitmap(bitmap, page, viewport.x, viewport.y, viewport.width, viewport.height, 0, PAINT_FLAGS);
     if (form) api.FPDF_FFLDraw(form, bitmap, page, viewport.x, viewport.y, viewport.width, viewport.height, 0, PAINT_FLAGS);
     const pixels = api.FPDFBitmap_GetBuffer(bitmap);
@@ -58,8 +59,8 @@ export function rasterizePdfiumPage(document: PdfiumDocumentHandle, pageNumber: 
       const plan = planPdfRaster(geometry, crop, limits);
       if (form) api.FORM_OnAfterLoadPage(page, form);
       try {
-        const bitmap = paintPage(runtime, page, form, plan);
-        return { ...bitmap, warnings: nativeRasterFontWarnings(runtime, page) };
+        const bitmap = paintPage(runtime, document.handle, page, form, plan);
+        return { ...bitmap, warnings: nativeRasterFontWarnings(runtime, page, document.handle) };
       }
       finally { if (form) api.FORM_OnBeforeClosePage(page, form); }
     } finally { runtime.free(scratch); }

@@ -1,19 +1,24 @@
 import type { CellValue, WorkbookCell } from './grid-types.js';
+import { canonicalSymbolFont, decodeSymbol, hasPua, isPuaCode, symbolMarker, type SymbolEvidence } from './symbol-maps.js';
 import { xlsxCorrupt } from './xlsx-budget.js';
 import { excelDateFormat, normalizeExcelDate, validIsoDate } from './xlsx-cell-date.js';
 import type { ExcelDateSystem } from './xlsx-cell-date.js';
 import { attr, decodeSpreadsheetText } from './xlsx-xml.js';
-import type { XlsxXmlTag } from './xlsx-xml.js';
+import type { SpreadsheetTextRun, XlsxXmlTag } from './xlsx-xml.js';
 
+export type SharedStringEntry = string | { value: string; runs: readonly SpreadsheetTextRun[] };
 type ValueKind = 'blank' | 'string' | 'boolean' | 'date' | 'error' | 'number';
-interface ParsedValue { kind: ValueKind; value?: string | boolean }
-interface CellCache extends CellValue { numericEncoding?: 'decimal-lexeme' }
+interface ParsedValue { kind: ValueKind; value?: string | boolean; runs?: readonly SpreadsheetTextRun[] }
+interface CellCache extends CellValue { numericEncoding?: 'decimal-lexeme'; rawValue?: string }
 
 export interface XlsxCell extends WorkbookCell {
   sheet: string;
   hiddenRow: boolean;
   hiddenColumn: boolean;
   cached?: CellCache;
+  rawValue?: string;
+  symbolMappings?: SymbolEvidence[];
+  unresolvedSymbols?: SymbolEvidence[];
   formulaMetadata?: Record<string, string>;
   formulaAnchor?: string;
   formulaCoverage?: string;
@@ -29,7 +34,49 @@ export interface XlsxCellRecord {
   tag: XlsxXmlTag;
   cache?: { text?: string };
   inline?: string;
+  inlineRuns?: readonly SpreadsheetTextRun[];
   formula?: { text?: string; attributes: Record<string, string> };
+}
+
+function decodeWorkbookString(value: string, runs: readonly SpreadsheetTextRun[] | undefined, cellFont: string | undefined): {
+  text: string; mappings: SymbolEvidence[]; unresolved: SymbolEvidence[];
+} | undefined {
+  const segments = runs ?? [{ text: value, font: cellFont }];
+  const hasSymbol = segments.some(segment => canonicalSymbolFont(segment.font ?? cellFont) !== undefined);
+  if (!hasSymbol && !hasPua(value)) return undefined;
+  const pieces: string[] = [];
+  const mappings: SymbolEvidence[] = [];
+  const unresolved: SymbolEvidence[] = [];
+  let scalarIndex = 0;
+  let changed = false;
+  for (const segment of segments) {
+    const font = segment.font ?? cellFont;
+    const isSymbolFont = canonicalSymbolFont(font) !== undefined;
+    for (const scalar of segment.text) {
+      const code = scalar.codePointAt(0)!;
+      const pua = isPuaCode(code);
+      if (pua || (isSymbolFont && code >= 0x20 && code <= 0xff)) {
+        const marker = symbolMarker(code);
+        const sourceCodepoint = marker.slice(1, -1);
+        const [decoded, evidence] = decodeSymbol(font, sourceCodepoint.slice(2));
+        if (decoded === undefined) {
+          changed = true;
+          pieces.push(marker);
+          unresolved.push({ scalarIndex, sourceCodepoint, marker, ...evidence });
+        } else if (decoded !== scalar) {
+          changed = true;
+          pieces.push(decoded);
+          mappings.push({ scalarIndex, sourceCodepoint, decoded, ...evidence });
+        } else {
+          pieces.push(scalar);
+        }
+      } else {
+        pieces.push(scalar);
+      }
+      scalarIndex++;
+    }
+  }
+  return changed ? { text: pieces.join(''), mappings, unresolved } : undefined;
 }
 
 export function xmlInteger(value: string): number {
@@ -39,8 +86,9 @@ export function xmlInteger(value: string): number {
   return Number.isSafeInteger(number) ? number : NaN;
 }
 
-function parseValue(type: string, text: string | undefined, strings: readonly string[], formula: boolean): ParsedValue {
-  if (type === 'str' || type === 'inlineStr') return { kind: 'string', value: text ?? '' };
+function parseValue(type: string, text: string | undefined, inlineRuns: readonly SpreadsheetTextRun[] | undefined,
+  strings: readonly SharedStringEntry[], formula: boolean): ParsedValue {
+  if (type === 'str' || type === 'inlineStr') return { kind: 'string', value: text ?? '', ...(inlineRuns && { runs: inlineRuns }) };
   const raw = text?.trim();
   if (type !== 's' && type !== 'b' && type !== 'e' && type !== 'd' && type !== 'n') {
     xlsxCorrupt('Unsupported cell type in workbook XML.');
@@ -51,7 +99,8 @@ function parseValue(type: string, text: string | undefined, strings: readonly st
     case 'string': {
       const index = xmlInteger(raw);
       if (!(index >= 0 && index < strings.length)) xlsxCorrupt('Shared string index is invalid.');
-      return { kind, value: strings[index]! };
+      const entry = strings[index]!;
+      return typeof entry === 'string' ? { kind, value: entry } : { kind, value: entry.value, runs: entry.runs };
     }
     case 'boolean':
       if (raw !== '0' && raw !== '1') xlsxCorrupt('Boolean cell representation is invalid.');
@@ -76,19 +125,26 @@ function formulaKind(type: string): string {
   }
 }
 
-export function worksheetCellReader(strings: readonly string[], formats: readonly (string | undefined)[],
-  system: ExcelDateSystem, sheet: string, origin: string) {
+export function worksheetCellReader(strings: readonly SharedStringEntry[], formats: readonly (string | undefined)[],
+  system: ExcelDateSystem, sheet: string, origin: string, fontNames: readonly (string | undefined)[] = []) {
   const dateFormats = new Map<string, ReturnType<typeof excelDateFormat>>();
   return (address: string, hidden: boolean, record: XlsxCellRecord): XlsxCell => {
     const { tag, cache, formula } = record;
     const type = attr(tag, 't') ?? 'n';
     const raw = type === 'inlineStr' ? record.inline ?? ''
       : type === 'str' && cache?.text !== undefined ? decodeSpreadsheetText(cache.text) : cache?.text;
-    const { kind, value } = parseValue(type, raw, strings, Boolean(formula));
+    const { kind, value: parsedValue, runs } = parseValue(type, raw, record.inlineRuns, strings, Boolean(formula));
     const style = xmlInteger(attr(tag, 's') ?? '0');
     if (!(style === 0 || style > 0 && style < formats.length)) xlsxCorrupt('Cell style index is invalid.');
     const numberFormat = formats[style] ?? 'General';
+    const cellFont = fontNames[style];
+    const decoded = kind === 'string' && typeof parsedValue === 'string' ? decodeWorkbookString(parsedValue, runs, cellFont) : undefined;
+    const value = decoded ? decoded.text : parsedValue;
     const cell: XlsxCell = { sheet, address, kind, numberFormat, hiddenRow: hidden, hiddenColumn: false };
+    if (decoded) {
+      if (decoded.mappings.length) cell.symbolMappings = decoded.mappings;
+      if (decoded.unresolved.length) cell.unresolvedSymbols = decoded.unresolved;
+    }
     const cm = attr(tag, 'cm'), vm = attr(tag, 'vm');
     if (cm !== undefined || vm !== undefined) {
       cell.metadataReferences = { ...(cm !== undefined && { cm }), ...(vm !== undefined && { vm }) };
@@ -114,6 +170,7 @@ export function worksheetCellReader(strings: readonly string[], formats: readonl
     }
     if (!formula) {
       if (value !== undefined) cell.value = value;
+      if (decoded && typeof parsedValue === 'string') cell.rawValue = parsedValue;
       return cell;
     }
     const resultKind = cell.kind;
@@ -126,7 +183,10 @@ export function worksheetCellReader(strings: readonly string[], formats: readonl
     const status = !cache ? 'missing' : raw === undefined ? type === 'str' ? 'empty-result' : 'unknown'
       : type === 'e' ? 'error' : 'present';
     cell.cached = { status, origin, freshness: 'unverified', kind: resultKind };
-    if (status === 'present' || status === 'error' || status === 'empty-result') cell.cached.value = value ?? '';
+    if (status === 'present' || status === 'error' || status === 'empty-result') {
+      cell.cached.value = value ?? '';
+      if (decoded && typeof parsedValue === 'string') cell.cached.rawValue = parsedValue;
+    }
     if (cell.normalizedValue !== undefined) cell.cached.normalizedValue = cell.normalizedValue;
     if (cell.rawNumericText !== undefined) {
       cell.cached.rawNumericText = cell.rawNumericText;

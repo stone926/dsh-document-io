@@ -5,7 +5,7 @@ import type { WorkbookBudget } from './xlsx-budget.js';
 import { compileSharedFormula, MAX_SHARED_FORMULA_LENGTH } from './xlsx-cell-formula.js';
 import type { FormulaTranslation } from './xlsx-cell-formula.js';
 import { worksheetCellReader, xmlInteger } from './xlsx-cell.js';
-import type { XlsxCell, XlsxCellRecord } from './xlsx-cell.js';
+import type { SharedStringEntry, XlsxCell, XlsxCellRecord } from './xlsx-cell.js';
 import { relationshipId, relationshipKind } from './xlsx-opc.js';
 import type { XlsxRelationship } from './xlsx-opc.js';
 import { attr, attributeRecord, isSpreadsheetNamespace, parseXlsxXml, SpreadsheetRichText } from './xlsx-xml.js';
@@ -19,8 +19,9 @@ export interface WorksheetInput {
   xml: AsyncIterable<Uint8Array>;
   name: string;
   selection?: Selection;
-  sharedStrings: readonly string[];
+  sharedStrings: readonly SharedStringEntry[];
   numberFormats: readonly (string | undefined)[];
+  fontNames?: readonly (string | undefined)[];
   dateSystem: '1900' | '1904';
   origin: 'source-file' | 'normalized-file';
   relationships: ReadonlyMap<string, XlsxRelationship>;
@@ -154,7 +155,7 @@ interface OpenCell extends Coordinate {
 }
 
 export async function parseWorksheet(input: WorksheetInput): Promise<Partial<WorksheetIR>> {
-  const { budget, name, sharedStrings, numberFormats, dateSystem, origin, comments } = input;
+  const { budget, name, sharedStrings, numberFormats, fontNames, dateSystem, origin, comments } = input;
   const selection = input.selection?.range;
   const selected = selection ? sheetRange(selection) : undefined;
   const cells: LocatedCell[] = [], merged: Span<MergeRecord>[] = [], links: Span<Hyperlink>[] = [];
@@ -163,7 +164,7 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
   const hiddenRows: number[] = [], hiddenColumns: { first: number; last: number }[] = [];
   const columnDeltas = new Int32Array(MAX_COLUMN + 2);
   const seenColumns = new Uint32Array(MAX_COLUMN + 1);
-  const readCell = worksheetCellReader(sharedStrings, numberFormats, dateSystem, name, origin);
+  const readCell = worksheetCellReader(sharedStrings, numberFormats, dateSystem, name, origin, fontNames);
   const stack: XlsxXmlTag[] = [];
   let namespace = '', stored: Rectangle | undefined, content: Rectangle | undefined;
   let retainedUnits = 0, anchorUnits = 0;
@@ -335,7 +336,9 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
       const depth = stack.length;
       if (current?.rich) {
         if (depth === 5) {
-          current.record.inline = current.rich.finish().value;
+          const finished = current.rich.finish();
+          current.record.inline = finished.value;
+          if (finished.runs) current.record.inlineRuns = finished.runs;
           current.rich = undefined;
         } else current.rich.close(tag);
       } else if (current?.text && depth === 5) {

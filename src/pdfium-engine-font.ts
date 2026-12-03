@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Ptr } from '@embedpdf/engine-runtime';
+import { decodePdfFontNameBytes } from './font-charset.js';
 import type { PdfiumRuntime } from './pdfium-engine-runtime.js';
 import { symbolFontTable } from './symbol-maps.js';
 
@@ -23,7 +24,7 @@ function pdfiumName(runtime: PdfiumRuntime, read: (pointer: Ptr, size: number) =
     if (Number(read(pointer, size)) !== size) return;
     const data = runtime.mem.readBytes(pointer, size);
     if (data.indexOf(0) !== size - 1) return;
-    return Buffer.from(data.subarray(0, size - 1)).toString('utf8');
+    return decodePdfFontNameBytes(Buffer.from(data.subarray(0, size - 1)));
   } finally {
     runtime.free(pointer);
   }

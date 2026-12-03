@@ -1,14 +1,17 @@
 import { createHash } from 'node:crypto';
 import { DocumentError, aborted, memoryFailure } from './errors.js';
 import { inspectBitmap } from './office-bitmap.js';
+import { windowsMetafileBackend } from './office-gdiplus.js';
 import { isStandardWmf, validateEmf, validatePlaceableWmf, visitWmf } from './office-metafile.js';
 import { pngAnimation } from './png-animation.js';
 import { requireSharp, SHARP_UNAVAILABLE } from './sharp-runtime.js';
 
 export interface StaticImageLimits { maxImagePixels: number; maxImageDimension: number }
 
-export type StaticImageBackend = 'sharp' | 'bmp' | 'windows-gdiplus';
-export const isStaticImageBackend = (value: unknown): value is StaticImageBackend => value === 'sharp' || value === 'bmp' || value === 'windows-gdiplus';
+export type StaticImageBackend = 'sharp' | 'bmp' | 'windows-gdiplus' | 'metafile-svg';
+export type MetafileRendererOption = boolean | 'windows-gdiplus' | 'metafile-svg';
+export const isStaticImageBackend = (value: unknown): value is StaticImageBackend =>
+  value === 'sharp' || value === 'bmp' || value === 'windows-gdiplus' || value === 'metafile-svg';
 
 export interface StaticImageReady {
   status: 'ready'; backend: StaticImageBackend; width: number; height: number; provenance: Record<string, unknown>;
@@ -63,7 +66,7 @@ function fitBudget(requested: readonly [number, number], limits: StaticImageLimi
   return size;
 }
 
-function standardWmf(data: Buffer, limits: StaticImageLimits) {
+function standardWmf(data: Buffer, limits: StaticImageLimits, backend: 'windows-gdiplus' | 'metafile-svg') {
   const unverified = (message: string) => invalid(message, 'identify', 'standard-wmf-frame-or-records-unverified');
   const mapping = new Set([0x03, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x27, 0x49]);
   const preamble = new Set([0x02, 0x06, 0x01, 0x2e, 0xfc, 0x2d, 0x26, 0x0b, 0x0c]);
@@ -100,7 +103,7 @@ function standardWmf(data: Buffer, limits: StaticImageLimits) {
   const requested: [number, number] = [Math.max(1, roundHalfEven(extent[0] * 1024 / longest)), Math.max(1, roundHalfEven(extent[1] * 1024 / longest))];
   const size = fitBudget(requested, limits);
   return { width: size[0], height: size[1], extent, end, bounds, rasterization: {
-    policy: WORD_STANDARD_WMF_POLICY, backend: 'windows-gdiplus', logicalBounds: bounds, requestedLongEdge: 1024,
+    policy: WORD_STANDARD_WMF_POLICY, backend, logicalBounds: bounds, requestedLongEdge: 1024,
     requestedWidth: requested[0], requestedHeight: requested[1], budgetLimited: size[0] !== requested[0] || size[1] !== requested[1],
     width: size[0], height: size[1], ignoredTrailingZeroPaddingBytes: padding } };
 }
@@ -129,7 +132,7 @@ function metafileHeader(data: Buffer) {
   return { spans, inch, size, dpi, end };
 }
 
-function metafile(data: Buffer, limits: StaticImageLimits) {
+function metafile(data: Buffer, limits: StaticImageLimits, backend: 'windows-gdiplus' | 'metafile-svg') {
   const header = metafileHeader(data);
   const physical: [number, number] = [header.spans[0] / header.inch[0], header.spans[1] / header.inch[1]];
   if (physical.some(value => !Number.isFinite(value) || value <= 0)) {
@@ -141,7 +144,7 @@ function metafile(data: Buffer, limits: StaticImageLimits) {
   requested[longAxis] = Math.max(WORD_METAFILE_MIN_LONG_EDGE, requested[longAxis]!);
   const size = fitBudget(requested, limits);
   return { ...header, width: size[0], height: size[1], rasterization: {
-    policy: WORD_METAFILE_POLICY, backend: 'windows-gdiplus', requestedDpi: WORD_METAFILE_DPI, minimumLongEdge: WORD_METAFILE_MIN_LONG_EDGE,
+    policy: WORD_METAFILE_POLICY, backend, requestedDpi: WORD_METAFILE_DPI, minimumLongEdge: WORD_METAFILE_MIN_LONG_EDGE,
     requestedWidth: requested[0], requestedHeight: requested[1], budgetLimited: size[0] !== requested[0] || size[1] !== requested[1],
     width: size[0], height: size[1], dpiX: size[0] / physical[0], dpiY: size[1] / physical[1],
     physicalWidthInches: physical[0], physicalHeightInches: physical[1] } };
@@ -244,7 +247,13 @@ function signatureFormat(data: Buffer): string | null {
   return RASTER_SIGNATURES.find(([, , matches]) => matches(data))?.[0] ?? null;
 }
 
-interface PlanOptions { metafileRenderer: boolean; allowResizeRaster?: boolean; sourceSha256?: string; signal?: AbortSignal }
+interface PlanOptions { metafileRenderer: MetafileRendererOption; allowResizeRaster?: boolean; sourceSha256?: string; signal?: AbortSignal }
+
+function selectedMetafileBackend(option: MetafileRendererOption): 'windows-gdiplus' | 'metafile-svg' | undefined {
+  if (option === false) return undefined;
+  if (option === 'windows-gdiplus' || option === 'metafile-svg') return option;
+  return windowsMetafileBackend ? 'windows-gdiplus' : 'metafile-svg';
+}
 
 export async function planStaticImage(data: Buffer, limits: StaticImageLimits, options: PlanOptions): Promise<StaticImagePlan> {
   aborted(options.signal);
@@ -255,16 +264,19 @@ export async function planStaticImage(data: Buffer, limits: StaticImageLimits, o
     const evidence = (sourceFormat: string, sourceMediaType: string, isVector: boolean, width: number, height: number, basis: string) =>
       ({ sourceFormat, sourceMediaType, sourceBytes, sourceSha256, isVector, sourceWidth: width, sourceHeight: height, sourceDimensionsBasis: basis });
     if (format === 'WMF' || format === 'EMF') {
+      const chosenBackend = selectedMetafileBackend(options.metafileRenderer);
+      const plannedBackend = chosenBackend ?? 'windows-gdiplus';
       const standard = isStandardWmf(data);
-      const plan = standard ? standardWmf(data, limits) : metafile(data, limits);
+      const plan = standard ? standardWmf(data, limits, plannedBackend) : metafile(data, limits, plannedBackend);
       const provenance: Record<string, unknown> = 'extent' in plan
         ? { ...evidence('WMF', 'image/wmf', true, plan.extent[0], plan.extent[1], 'wmf-window-logical-units'), sourceContainer: 'standard-wmf' }
         : { ...evidence(format, format === 'EMF' ? 'image/emf' : 'image/wmf', true, plan.size[0], plan.size[1], 'metafile-native-raster'),
           ...(typeof plan.dpi === 'number' ? plan.dpi > 0 && Number.isFinite(plan.dpi) : plan.dpi.every(value => value > 0 && Number.isFinite(value))) && { sourceDpi: plan.dpi } };
       provenance.rasterization = plan.rasterization;
-      if (!options.metafileRenderer) return { status: 'unavailable', details: { ...provenance, backend: 'office-static-image',
-        failureStage: 'decode', failureReason: 'metafile-renderer-unavailable', message: 'The Windows metafile renderer is unavailable.' } };
-      return { status: 'ready', backend: 'windows-gdiplus', width: plan.width, height: plan.height, provenance, metafileEnd: plan.end,
+      if (!chosenBackend) return { status: 'unavailable', details: { ...provenance, backend: 'office-static-image',
+        failureStage: 'decode', failureReason: 'metafile-renderer-unavailable', message: 'The metafile renderer is unavailable.' } };
+      if (chosenBackend === 'metafile-svg') requireSharp({ stage: 'decode' }, options.signal);
+      return { status: 'ready', backend: chosenBackend, width: plan.width, height: plan.height, provenance, metafileEnd: plan.end,
         ...('bounds' in plan && { wmfBounds: plan.bounds }) };
     }
     const rasterLimits = options.allowResizeRaster ? { ...limits, maxImageDimension: Number.MAX_SAFE_INTEGER } : limits;

@@ -4,7 +4,7 @@ import { DocFieldStyles } from './doc-styles.js';
 import type { DocParagraphFormat } from './doc-styles.js';
 import { docDefaultViewFlags, docViewFlag } from './doc-styles-properties.js';
 import { memoryFailure } from './errors.js';
-import { decodeSymbol } from './symbol-maps.js';
+import { canonicalSymbolFont, decodeSymbol } from './symbol-maps.js';
 import { resolveCharacterFont } from './word-context.js';
 
 const UTF16 = new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true });
@@ -13,7 +13,7 @@ const FONT_SLOTS = new Map<number, FontSlot>([[0x4A4F, 'ascii'], [0x4A50, 'eastA
 const HINTS = new Map([[0, 'default'], [1, 'eastAsia'], [2, 'cs'], [255, 'none']]);
 const LANGUAGES = new Map([[0x0409, 'en-US'], [0x0404, 'zh-TW'], [0x0804, 'zh-CN'], [0x0C04, 'zh-HK'],
   [0x1004, 'zh-SG'], [0x1404, 'zh-MO'], [0x0411, 'ja-JP'], [0x0412, 'ko-KR']]);
-const SYMBOL_FONTS = new Set(['symbol', 'wingdings', 'wingdings 2', 'wingdings 3', 'webdings']);
+const SYMBOL_FONTS = new Set(['symbol', 'wingdings', 'wingdings 2', 'wingdings 3', 'mt extra', 'webdings']);
 const SCRIPTS = ['baseline', 'superscript', 'subscript'];
 
 interface Font {
@@ -182,7 +182,7 @@ export class DocEqSource extends DocFieldStyles {
     const effectiveFont = resolveCharacterFont(style, code);
     if (effectiveFont.status !== 'resolved') throw eqError('FONT_UNRESOLVED', 'Effective instruction font is unknown.', { cp, reason: effectiveFont.reason });
     const index = state.fontIndices[effectiveFont.slot as FontSlot];
-    if (SYMBOL_FONTS.has(String(effectiveFont.name).toLowerCase()) || index === undefined || fonts[index]!.charset === 2) {
+    if (canonicalSymbolFont(effectiveFont.name) || SYMBOL_FONTS.has(String(effectiveFont.name).toLowerCase()) || index === undefined || fonts[index]!.charset === 2) {
       throw eqError('FONT_ENCODING_UNSUPPORTED', 'A symbol font without explicit source symbol identity needs additional decoding.', { cp });
     }
     return { text: String.fromCharCode(code), style: { ...style, effectiveFont }, symbol: null };

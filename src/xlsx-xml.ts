@@ -87,9 +87,18 @@ function decodeTextChunk(value: string, partial?: (suffix: string) => void): str
   });
 }
 
+export interface SpreadsheetTextRun {
+  text: string;
+  font?: string;
+}
+
 export class SpreadsheetRichText {
   private readonly path: string[] = [];
   private readonly parts: string[] = [];
+  private readonly runs: SpreadsheetTextRun[] = [];
+  private runParts: string[] = [];
+  private runFont?: string;
+  private hasRunFonts = false;
   private textDepth?: number;
   private escapeTail = '';
   private trailingHighSurrogate = false;
@@ -101,7 +110,16 @@ export class SpreadsheetRichText {
   open(tag: XlsxXmlTag): void {
     const name = isSpreadsheetNamespace(tag.uri) ? tag.local : '';
     this.path.push(name);
-    if (name === 't' && (this.path.length === 1 || this.path.length === 2 && this.path[0] === 'r')) {
+    if (this.path.length === 1 && name === 'r') {
+      this.runParts = [];
+      this.runFont = undefined;
+    } else if (this.path.length === 3 && this.path[0] === 'r' && this.path[1] === 'rPr' && name === 'rFont') {
+      const val = attr(tag, 'val');
+      if (val) {
+        this.runFont = decodeSpreadsheetText(val);
+        this.hasRunFonts = true;
+      }
+    } else if (name === 't' && (this.path.length === 1 || this.path.length === 2 && this.path[0] === 'r')) {
       this.textDepth = this.path.length;
     }
   }
@@ -111,6 +129,13 @@ export class SpreadsheetRichText {
       this.append(this.escapeTail);
       this.escapeTail = '';
       this.textDepth = undefined;
+    }
+    if (this.path.length === 1 && this.path[0] === 'r') {
+      if (this.runParts.length) {
+        this.runs.push({ text: this.runParts.join(''), ...(this.runFont ? { font: this.runFont } : {}) });
+        this.runParts = [];
+      }
+      this.runFont = undefined;
     }
     this.path.pop();
   }
@@ -134,13 +159,16 @@ export class SpreadsheetRichText {
     this.bytes += Buffer.byteLength(start === 0 && end === value.length ? value : value.slice(start, end));
     if (this.byteLength() > this.maxBytes) xlsxTooLarge(this.sizeMessage);
     this.parts.push(value);
+    if (this.path[0] === 'r') this.runParts.push(value);
   }
 
   private byteLength(): number {
     return this.bytes + (this.trailingHighSurrogate ? 3 : 0);
   }
 
-  finish(): { value: string; bytes: number } {
-    return { value: this.parts.join(''), bytes: this.byteLength() };
+  finish(): { value: string; bytes: number; runs?: SpreadsheetTextRun[] } {
+    const value = this.parts.join('');
+    const bytes = this.byteLength();
+    return this.hasRunFonts && this.runs.length ? { value, bytes, runs: this.runs } : { value, bytes };
   }
 }

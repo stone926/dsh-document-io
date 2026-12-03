@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { DocumentError, aborted, abortError } from './errors.js';
+import { SYMBOL_MAPS_FILE } from './symbol-maps.js';
 import { NodeDocumentJobs } from './node-document-jobs.js';
 import type { DocumentConfig } from './service-types.js';
 import type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOptions, WorkerResult } from './worker-types.js';
@@ -15,9 +16,10 @@ const limitKeys = ['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes',
 
 async function implementationDigest() {
   const dir = new URL('./', workerUrl);
-  const files = (await readdir(fileURLToPath(dir))).filter(name => /^(xlsx-.*|zip-inflate|xml-feed|opc-paths)\.js$/.test(name)).sort();
+  const files = (await readdir(fileURLToPath(dir))).filter(name => /^(xlsx-.*|zip-inflate|xml-feed|opc-paths|symbol-maps)\.js$/.test(name)).sort();
   const hash = createHash('sha256').update(XLSX_PARSER_FINGERPRINT);
   for (const name of files) hash.update(await readFile(new URL(name, dir)));
+  hash.update(await readFile(SYMBOL_MAPS_FILE));
   return hash.digest('hex');
 }
 

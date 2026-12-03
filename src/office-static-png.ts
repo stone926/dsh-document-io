@@ -1,7 +1,9 @@
 import type { Sharp, SharpOptions } from 'sharp';
 import { DocumentError, aborted, memoryFailure } from './errors.js';
 import { decodeBitmap } from './office-bitmap.js';
+import type { MetafileFontReport } from './office-gdi-fonts.js';
 import { placeableWmf, WindowsMetafileRenderer } from './office-metafile.js';
+import { rasterizeMetafileSvg } from './office-metafile-svg.js';
 import type { StaticImageReady } from './office-static-image.js';
 import { requireSharp } from './sharp-runtime.js';
 
@@ -17,7 +19,7 @@ export function undecodable(): never {
 }
 
 export async function staticImageInput(data: Buffer, plan: StaticImageReady, maxPixels: number, orient: boolean,
-  signal?: AbortSignal, renderer?: WindowsMetafileRenderer): Promise<{ open: () => Sharp; nativePng?: Buffer }> {
+  signal?: AbortSignal, renderer?: WindowsMetafileRenderer): Promise<{ open: () => Sharp; nativePng?: Buffer; fontReport?: MetafileFontReport }> {
   aborted(signal);
   const options: SharpOptions = { limitInputPixels: maxPixels, failOn: 'warning', pages: 1, animated: false };
   const load = () => requireSharp({ stage: 'render' }, signal);
@@ -33,10 +35,21 @@ export async function staticImageInput(data: Buffer, plan: StaticImageReady, max
       const maxNativeBytes = 5 * plan.width * plan.height + 256 * 1024;
       const backend = renderer ?? new WindowsMetafileRenderer(signal);
       let png: Buffer;
-      try { png = backend.render(input, plan.width, plan.height, maxNativeBytes, String(plan.provenance.sourceSha256)); }
+      let fontReport: MetafileFontReport;
+      try { ({ png, fontReport } = await backend.render(input, plan.width, plan.height, maxNativeBytes, String(plan.provenance.sourceSha256))); }
       finally { if (!renderer) backend.dispose(); }
       if (!isPngOf(png, plan.width, plan.height)) return undecodable();
-      return { open: () => load()(png, options).timeout({ seconds: 15 }), nativePng: png };
+      return { open: () => load()(png, options).timeout({ seconds: 15 }), nativePng: png, fontReport };
+    }
+    if (plan.backend === 'metafile-svg') {
+      const source = data.subarray(0, plan.metafileEnd);
+      const maxNativeBytes = 5 * plan.width * plan.height + 256 * 1024;
+      const { png, fontReport } = await rasterizeMetafileSvg(source, plan.width, plan.height, maxNativeBytes, {
+        bounds: plan.wmfBounds,
+        signal,
+      });
+      if (!isPngOf(png, plan.width, plan.height)) return undecodable();
+      return { open: () => load()(png, options).timeout({ seconds: 15 }), nativePng: png, fontReport };
     }
     const sharp = load();
     return { open: () => {

@@ -51,7 +51,7 @@ test('DOC fallback retains field controls and byte ranges while reading saved re
   const input = docWithPieces([
     { data: Buffer.from([0x3d, 0xd8]) },
     { data: Buffer.concat([Buffer.from([0x00, 0xde]), Buffer.from(' before \x13 IF \x13 DDEAUTO source\x14nested\x15 \x14visible\x15 ', 'utf16le')]) },
-    { data: Buffer.from('café\r', 'latin1'), compressed: true },
+    { data: Buffer.concat([Buffer.from('café', 'latin1'), Buffer.from([0x97, 0xd7, 0x81, 0x0d])]), compressed: true },
   ]);
   await writeFile(source, input);
   const result = await docBinaryOperation('word_binary', source, output, {}, { code: 'DOCUMENT_CONVERSION_FAILED', message: 'Failed\nagain' });
@@ -63,7 +63,7 @@ test('DOC fallback retains field controls and byte ranges while reading saved re
   }
   const graph = await readJson(join(output, 'word-graph.json'));
   const projected = projectWordReading(graph, { uri: route => 'docio://test/' + route });
-  assert.match(projected.lines.join('\n'), /😀 before.*visible.*caf\[DOC byte 0xE9\]/s);
+  assert.match(projected.lines.join('\n'), /😀 before.*visible.*café—×\[DOC byte 0x81\]/s);
   assert.doesNotMatch(projected.lines.join('\n'), /DDEAUTO|nested/);
   assert.match(projected.lines.join('\n'), /Failed\\u000Aagain/);
   const firstRun = graph.objects.find(object => object.attributes.text?.startsWith('😀 before'));

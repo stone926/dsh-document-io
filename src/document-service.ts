@@ -710,7 +710,11 @@ export class DocumentService {
     if (!current || current.kind !== 'file' || current.version !== sourceVersion || (source.size !== undefined && current.size !== source.size)) {
       throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Office source changed during page rendering.', { stage: 'rasterize', retryable: true });
     }
-    const warnings = [...(rendered.warnings ?? []), ...(pdf.inspection?.warnings ?? []), ...(pdf.missingFonts?.length ? ['Office export reports missing fonts; layout may differ.'] : []),
+    const missingSummary = pdf.missingFonts?.length
+      ? `${pdf.missingFonts.slice(0, 12).join(', ')}${pdf.missingFonts.length > 12 ? ` (+${pdf.missingFonts.length - 12} more)` : ''}`
+      : '';
+    const warnings = [...(rendered.warnings ?? []), ...(pdf.inspection?.warnings ?? []),
+      ...(missingSummary ? [`Office export reports missing fonts (${missingSummary}); layout may differ.`] : []),
       ...(LEGACY[format] ? ['Binary Office font coverage is unknown, including when missingFonts is empty.'] : []),
       ...(isWorkbook(format) ? ['Print/export view may omit non-printing cells. Formula rendering is engine-loaded and may differ from saved cached values. Cell/sheet-to-page mapping is unavailable.'] : [])];
     return { ...rendered, sourceFormat: format, sourceVersion, renderer: `${pdf.backend} + ${rendered.renderer}`,

@@ -22,7 +22,8 @@ export function verifyWordImageSource(image: Buffer, plan: Pick<WordPreviewPlan,
 export async function rasterWordPreview(image: Buffer, plan: WordPreviewPlan, signal?: AbortSignal): Promise<Buffer> {
   verifyWordImageSource(image, plan);
   const limits = { maxImagePixels: plan.maxImagePixels, maxImageDimension: plan.maxImageDimension ?? 8192 };
-  const source = await planStaticImage(image, limits, { metafileRenderer: plan.backend === 'windows-gdiplus', sourceSha256: plan.sha256, signal });
+  const metafileRenderer = plan.backend === 'windows-gdiplus' || plan.backend === 'metafile-svg' ? plan.backend : false;
+  const source = await planStaticImage(image, limits, { metafileRenderer, sourceSha256: plan.sha256, signal });
   if (source.status === 'unavailable' && source.details.failureReason === SHARP_UNAVAILABLE) throw sharpUnavailable({ stage: 'render' });
   const failed = () => new DocumentError('DOCUMENT_RENDER_FAILED', 'Saved image is not safely decodable by the static image backend.',
     { stage: 'render', reason: 'word-image-undecodable' });

@@ -6,7 +6,7 @@ import { readEbookZipEntry } from './ebook-archive.js';
 import type { EbookImageManifest } from './ebook-images.js';
 import type { DocumentConfig } from './service-types.js';
 import { DocumentError } from './errors.js';
-import { decodeEpubFont, epubFontObfuscation, type EpubFontResource } from './ebook-fonts.js';
+import { decodeEpubFont, epubFontObfuscation, inspectEbookFontMetadata, type EpubFontResource } from './ebook-fonts.js';
 import { declaredEbookMediaType, decodeEpubPackageText, ebookMediaByteBudget, ebookMediaType, epubMediaDeclarations } from './ebook-media.js';
 
 export async function extractEbookPackage(bytes: Buffer, outputDir: string, manifest: EbookImageManifest, config: DocumentConfig, metadata: Record<string, unknown> = {}) {
@@ -58,7 +58,10 @@ export async function extractEbookPackage(bytes: Buffer, outputDir: string, mani
         const font = decodeEpubFont(content, encrypted.algorithm, metadata, config.maxImageBytes), decoded = await save(font.bytes, font.extension, font.mimeType);
         for (const href of new Set([entry.name, ...(entry.aliases ?? []), ...encrypted.hrefs])) {
           const resource: EpubFontResource = { href, path: decoded.path, mimeType: font.mimeType, originalPath: source.path,
-            sourceSha256: source.sha256, sourceBytes: content.length, decodedSha256: decoded.sha256, decodedBytes: font.bytes.length, obfuscationAlgorithm: encrypted.algorithm };
+            sourceSha256: source.sha256, sourceBytes: content.length, decodedSha256: decoded.sha256, decodedBytes: font.bytes.length, obfuscationAlgorithm: encrypted.algorithm,
+            ...(font.embeddingPermission && { embeddingPermission: font.embeddingPermission }),
+            ...(font.fsType !== undefined && { fsType: font.fsType }),
+            ...(font.families && { families: font.families }) };
           manifest.resources.push(resource);
         }
       } catch (error) {
@@ -75,6 +78,7 @@ export async function extractEbookPackage(bytes: Buffer, outputDir: string, mani
     }
     const mimeType = ({ css: 'text/css', ttf: 'font/ttf', otf: 'font/otf', woff: 'font/woff', woff2: 'font/woff2' } as Record<string, string>)[extension!]!;
     const { path } = await save(content, extension!, mimeType);
-    for (const href of [entry.name, ...(entry.aliases ?? [])]) manifest.resources.push({ href, path, mimeType });
+    const fontInfo = extension === 'ttf' || extension === 'otf' ? inspectEbookFontMetadata(content) : {};
+    for (const href of [entry.name, ...(entry.aliases ?? [])]) manifest.resources.push({ href, path, mimeType, ...fontInfo });
   }
 }

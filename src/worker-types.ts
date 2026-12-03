@@ -1,4 +1,5 @@
 import type { DocumentConfig, ContainerPreparation } from './service-types.js';
+import type { StaticImageBackend } from './office-static-image.js';
 import type { WordPictureTransform } from './word-types.js';
 
 export const WORKER_REQUEST_TIMEOUT_MS = 180_000;
@@ -20,7 +21,7 @@ export interface WorkerRequestData {
   parserFingerprint?: string;
   renderFingerprint?: string;
   crop?: object;
-  imagePlan?: { bytes: number; sha256: string; width: number; height: number } & WordPictureTransform;
+  imagePlan?: { bytes: number; sha256: string; width: number; height: number; backend?: StaticImageBackend } & WordPictureTransform;
   config?: Partial<DocumentConfig>;
   failure?: Record<string,unknown>;
 }

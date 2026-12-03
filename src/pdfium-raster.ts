@@ -36,7 +36,7 @@ function rasterLimits(config: PdfRasterConfig) {
 
 async function implementationDigest() {
   const directory = new URL('./', import.meta.url);
-  const modules = (await readdir(directory)).filter(name => /^(?:pdf-worker|pdfium-(?:engine|raster)(?:-.+)?|pdfium-(?:wasm|linux)-fonts|pdfium-system-font-files|sharp-runtime)\.js$/.test(name)).sort();
+  const modules = (await readdir(directory)).filter(name => /^(?:pdf-worker|pdfium-(?:engine|raster)(?:-.+)?|pdfium-(?:wasm|linux)-fonts|pdfium-system-font-files|font-(?:sfnt|charset|catalog)|symbol-maps|sharp-runtime)\.js$/.test(name)).sort();
   const hash = createHash('sha256');
   for (const name of modules) hash.update(`${name}\0`).update(await readFile(new URL(name, directory)));
   return hash.digest('hex');
@@ -141,7 +141,7 @@ export async function renderNativePdfPage(source: string, outputDir: string, con
     await mkdir(outputDir, { recursive: true });
     await writeFile(join(outputDir, image), png, { flag: 'wx', mode: 0o600 });
     return { artifacts: { image }, page, pageCount, width, height, crop: bitmap.crop, renderer: 'PDFium',
-      warnings: [...bitmap.warnings, ...warnings], renderFingerprint, sourceSha256, pageKind: 'physical-page' };
+      warnings: [...new Set([...bitmap.warnings, ...warnings])], renderFingerprint, sourceSha256, pageKind: 'physical-page' };
   } catch (error) {
     if (error instanceof DocumentError) throw error;
     throw new DocumentError('DOCUMENT_RENDER_FAILED', 'PDF page rendering failed.', pdfRasterStage);

@@ -1,11 +1,23 @@
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type { PdfRuntimeModule, Ptr } from '@embedpdf/engine-runtime';
-import { discoverPdfiumCjkFaces, fontFaceIdentity } from './pdfium-system-font-files.js';
+import { discoverPdfiumCjkFaces, fontFaceIdentity, type PdfiumSystemFace } from './pdfium-system-font-files.js';
 
 const defaultDirectories = ['/usr/share/fonts', '/usr/share/X11/fonts/Type1', '/usr/share/X11/fonts/TTF', '/usr/local/share/fonts'];
 
-export async function initializeLinuxPdfium(module: PdfRuntimeModule) {
-  const { faces, missing } = await discoverPdfiumCjkFaces();
-  const extras = [...new Set(faces.map(face => face.directory))]
+function userFontDirectories(): string[] {
+  const home = homedir();
+  if (!home) return [];
+  return [join(home, '.local', 'share', 'fonts'), join(home, '.fonts')].filter(dir => existsSync(dir));
+}
+
+export async function initializeLinuxPdfium(
+  module: PdfRuntimeModule,
+  discovered?: { faces: PdfiumSystemFace[]; missing: string[] },
+) {
+  const { faces, missing } = discovered ?? await discoverPdfiumCjkFaces();
+  const extras = [...new Set([...faces.map(face => face.directory), ...userFontDirectories()])]
     .filter(path => !defaultDirectories.some(directory => path === directory || path.startsWith(`${directory}/`)));
   const policy = { policy: 'platform-default', faces: faces.map(fontFaceIdentity), missing };
   if (!extras.length) {

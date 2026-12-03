@@ -82,7 +82,7 @@ export function needsWordTextDecoding(text: string, style: WordStyle): boolean {
   return hasPua(text) || declaresSymbolFont(style);
 }
 
-export function materializeText(out: Materialized, object: BuildObject): void {
+export function materializeText(out: Materialized, object: BuildObject, themeFonts?: ReadonlyMap<string, string>): void {
   const attributes = object.attributes, text = (attributes.text as string | undefined) ?? '';
   const style = (attributes.style as WordStyle | undefined) ?? {};
   if (!needsWordTextDecoding(text, style)) return;
@@ -90,7 +90,7 @@ export function materializeText(out: Materialized, object: BuildObject): void {
   let decoded = '', materialized = false, index = 0;
   for (const character of text) {
     const code = character.codePointAt(0)!;
-    const resolution = resolveCharacterFont(style, code);
+    const resolution = resolveCharacterFont(style, code, themeFonts);
     const font = resolution.status === 'resolved' ? resolution.name as string | undefined : undefined;
     const table = font ? symbolFontTable(font) : undefined;
     if (isPuaCode(code)) {

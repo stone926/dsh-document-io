@@ -90,6 +90,8 @@ export async function runDoctor(): Promise<void> {
       if (result.pageCount !== 1 || !reading.split(/\r?\n/).includes(DOCTOR_SLIDE_TEXT)) throw new Error('Presentation text diagnostic failed');
       return { passed: true, pageCount: result.pageCount };
     });
+    const doctorWmf = Buffer.from('010009000003280000000100070000000000050000000b0200000000050000000c0296002c0107000000fc020000ff0000000000040000002d010000070000001b047800f0001e003c00030000000000', 'hex');
+    const doctorWmfSha = createHash('sha256').update(doctorWmf).digest('hex');
     const supportsMetafiles = process.platform === 'win32' && (process.arch === 'x64' || process.arch === 'arm64');
     if (supportsMetafiles && !windowsMetafileBackend) {
       process.exitCode = 1;
@@ -98,9 +100,8 @@ export async function runDoctor(): Promise<void> {
     } else if (supportsMetafiles) {
       selftest.generatedWindowsMetafile = await diagnostic(async () => {
         const source = join(root, 'doctor.wmf'), outputDir = join(root, 'metafile');
-        const wmf = Buffer.from('010009000003280000000100070000000000050000000b0200000000050000000c0296002c0107000000fc020000ff0000000000040000002d010000070000001b047800f0001e003c00030000000000', 'hex');
-        const imagePlan = { bytes: wmf.length, sha256: createHash('sha256').update(wmf).digest('hex'), width: 64, height: 32 };
-        await writeFile(source, wmf);
+        const imagePlan = { bytes: doctorWmf.length, sha256: doctorWmfSha, width: 64, height: 32 };
+        await writeFile(source, doctorWmf);
         const result = await nativeOffice.request('render_static_image', { format: 'docx', source, outputDir, imagePlan,
           config: { maxImageDimension: 64 } }, { timeoutMs: 30000 });
         if (result.artifacts?.image !== 'image.png' || result.width !== imagePlan.width || result.height !== imagePlan.height) {
@@ -113,6 +114,23 @@ export async function runDoctor(): Promise<void> {
         return { passed: true, width: result.width, height: result.height };
       });
     }
+    selftest.generatedMetafileSvg = await diagnostic(async () => {
+      const source = join(root, 'doctor-svg.wmf'), outputDir = join(root, 'metafile-svg');
+      const imagePlan = { bytes: doctorWmf.length, sha256: doctorWmfSha, width: 64, height: 32, backend: 'metafile-svg' as const };
+      await writeFile(source, doctorWmf);
+      const result = await nativeOffice.request('render_static_image', { format: 'docx', source, outputDir, imagePlan,
+        config: { maxImageDimension: 64 } }, { timeoutMs: 30000 });
+      if (result.artifacts?.image !== 'image.png' || result.width !== imagePlan.width || result.height !== imagePlan.height) {
+        throw new Error('Cross-platform metafile SVG diagnostic dimensions failed');
+      }
+      const sharp = requireSharp({ stage: 'doctor' });
+      const raw = await sharp(await readFile(join(outputDir, result.artifacts.image))).ensureAlpha().raw().toBuffer();
+      const center = (16 * 64 + 32) * 4;
+      if (!raw.subarray(center, center + 4).equals(Buffer.from([255, 0, 0, 255])) || raw[3] !== 0) {
+        throw new Error('Cross-platform metafile SVG diagnostic pixels failed');
+      }
+      return { passed: true, width: result.width, height: result.height };
+    });
     const expectedText = 'docio PDF text';
     const stream = `BT /F1 10 Tf 10 60 Td (${expectedText}) Tj ET\n`;
     const objects = [

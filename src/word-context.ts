@@ -122,22 +122,56 @@ export function characterFontSlot(code: number, style: WordStyle): string | unde
   return 'hAnsi';
 }
 
-export function resolveCharacterFont(style: WordStyle, code: number): Record<string, unknown> {
+export function resolveCharacterFont(style: WordStyle, code: number, themeFonts?: ReadonlyMap<string, string>): Record<string, unknown> {
   if (!nonEmpty(style.fonts)) {
     const info = isRecord(style.effectiveFont) ? style.effectiveFont : {};
     return info.status === 'resolved' ? { ...info } : { status: 'unknown', reason: 'font-unspecified' };
   }
   if (style.conditionalTableStyle) return { status: 'unknown', reason: 'conditional-table-style' };
-  return slotFont(style, characterFontSlot(code, style));
+  return slotFont(style, characterFontSlot(code, style), themeFonts);
 }
 
-function slotFont(style: WordStyle, slot: string | undefined): Record<string, unknown> {
+function slotFont(style: WordStyle, slot: string | undefined, themeFonts?: ReadonlyMap<string, string>): Record<string, unknown> {
   if (slot === undefined) return { status: 'unknown', reason: 'font-slot-unverified' };
   const fonts = style.fonts as Fonts;
-  if (fonts[`${slot}Theme`]) return { status: 'unknown', slot, reason: 'theme-font' };
+  const themeKey = fonts[`${slot}Theme`];
+  if (themeKey) {
+    const resolved = themeFonts?.get(themeKey);
+    if (resolved) return { status: 'resolved', slot, name: resolved, theme: themeKey };
+    return { status: 'unknown', slot, reason: 'theme-font' };
+  }
   const font = fonts[slot];
   if (!font) return { status: 'unknown', slot, reason: 'font-slot-unspecified' };
   return { status: 'resolved', slot, name: font };
+}
+
+function parseThemeFonts(theme?: XmlNode): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!theme) return map;
+  const elements = theme.children.find(node => node.local === 'themeElements');
+  const scheme = elements?.children.find(node => node.local === 'fontScheme');
+  if (!scheme) return map;
+  for (const [kind, prefix] of [['majorFont', 'major'], ['minorFont', 'minor']] as const) {
+    const group = scheme.children.find(node => node.local === kind);
+    if (!group) continue;
+    const latin = attr(group.children.find(node => node.local === 'latin'), 'typeface')?.trim();
+    const cs = attr(group.children.find(node => node.local === 'cs'), 'typeface')?.trim();
+    let ea = attr(group.children.find(node => node.local === 'ea'), 'typeface')?.trim();
+    if (!ea) {
+      for (const script of ['Hans', 'Hant', 'Jpan', 'Hang']) {
+        const font = group.children.find(node => node.local === 'font' && attr(node, 'script') === script);
+        const face = attr(font, 'typeface')?.trim();
+        if (face) { ea = face; break; }
+      }
+    }
+    if (latin) {
+      map.set(`${prefix}Ascii`, latin);
+      map.set(`${prefix}HAnsi`, latin);
+    }
+    if (ea) map.set(`${prefix}EastAsia`, ea);
+    if (cs) map.set(`${prefix}Bidi`, cs);
+  }
+  return map;
 }
 
 function roman(number: number): string | undefined {
@@ -272,6 +306,7 @@ const NO_CHAIN: unknown[] = [];
 
 export class WordContext {
   readonly defaults: WordStyle;
+  readonly themeFonts: ReadonlyMap<string, string>;
   private readonly styles = new Map<string | undefined, XmlNode>();
   private readonly defaultStyles = new Map<string | undefined, string | undefined>();
   private readonly abstractLevels = new Map<string | undefined, Map<number, XmlNode>>();
@@ -285,8 +320,9 @@ export class WordContext {
   private templateRuns = new WeakMap<XmlNode, { paragraph: WordStyle; base: RunBase }>();
   private readonly styleLinks = new Map<XmlNode, boolean>();
 
-  constructor(styles?: XmlNode, numbering?: XmlNode) {
+  constructor(styles?: XmlNode, numbering?: XmlNode, theme?: XmlNode) {
     this.defaults = styles ? properties(wordChild(wordChild(wordChild(styles, 'docDefaults'), 'rPrDefault'), 'rPr')) : {};
+    this.themeFonts = parseThemeFonts(theme);
     for (const style of styles?.children ?? []) {
       if (style.local !== 'style') continue;
       const id = attr(style, 'styleId'), isDefault = attr(style, 'default');
@@ -454,7 +490,7 @@ export class WordContext {
       const names = new Set<unknown>();
       let known = true, theme = false, unknownReason: unknown, hasUnknown = false;
       for (const slot of slots) {
-        const info = base.constant ? resolveCharacterFont(style, 0) : slotFont(style, slot);
+        const info = base.constant ? resolveCharacterFont(style, 0, this.themeFonts) : slotFont(style, slot, this.themeFonts);
         if (info.status === 'resolved') names.add(info.name);
         else {
           known = false;
@@ -609,7 +645,7 @@ export class WordContext {
         out += character;
         continue;
       }
-      const resolution = resolveCharacterFont(style, code);
+      const resolution = resolveCharacterFont(style, code, this.themeFonts);
       const font = resolution.status === 'resolved' ? resolution.name as string | undefined : undefined;
       const [text, detail] = font === undefined ? [undefined, {}] : decodeSymbol(font, hex4(code));
       if (text === undefined) {

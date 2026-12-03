@@ -124,7 +124,7 @@ export class OfficeRangeRenderer {
         imageSha256: createHash('sha256').update(image).digest('hex'), renderer: 'dsh-office-kit-range',
         renderFingerprint: officeFingerprint([health.fingerprint, sourceSha256, extension, selection, dpi, maxPixels, maxDimension, maxBytes]),
         representation: 'saved-workbook-grid', missingFonts: [...result.missingFonts], warnings: [
-          ...(result.missingFonts.length ? ['Office range renderer reports missing fonts; glyphs and layout may differ.'] : []),
+          ...(result.missingFonts.length ? [`Office range renderer reports missing fonts (${result.missingFonts.slice(0, 12).join(', ')}${result.missingFonts.length > 12 ? ` (+${result.missingFonts.length - 12} more)` : ''}); glyphs and layout may differ.`] : []),
           'Saved workbook grid view; imported formula display may differ from stored cached values.',
           ...(extension === 'xls' ? ['Binary missingFonts does not establish font completeness.'] : [])] };
     } catch (error) {

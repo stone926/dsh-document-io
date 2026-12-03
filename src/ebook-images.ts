@@ -36,7 +36,7 @@ export interface EbookAssetFile {
 export interface EbookImageManifest {
   schema: 'ebook-images-v1'; assets: EbookImageAsset[]; issues: EbookImageIssue[]; bytes: number;
   files: EbookAssetFile[];
-  resources?: { href: string; path: string; mimeType: string; originalPath?: string; sourceSha256?: string; sourceBytes?: number; decodedSha256?: string; decodedBytes?: number; obfuscationAlgorithm?: string }[];
+  resources?: { href: string; path: string; mimeType: string; originalPath?: string; sourceSha256?: string; sourceBytes?: number; decodedSha256?: string; decodedBytes?: number; obfuscationAlgorithm?: string; embeddingPermission?: string; fsType?: number; families?: string[] }[];
   packageEntries?: string[];
 }
 export interface MobiImageCore {
