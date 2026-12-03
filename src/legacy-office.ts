@@ -7,7 +7,7 @@ import { digestLegacyFile, prepareLegacyContainer } from './legacy-container.js'
 import { DocumentError } from './errors.js';
 import { corruptLegacy, encryptedLegacy, rejectLegacy } from './legacy-office-errors.js';
 import { inspectPptRecords, PPT_COMPLETE_SLIDE_BUDGET, pptMappingUnavailable, readPptSlideMapping } from './legacy-ppt.js';
-import { PptOleEvidenceReader, type OriginalPptOlePlacement } from './legacy-ppt-ole.js';
+import { PptOleEvidenceReader, type OriginalPptOleNames, type OriginalPptOlePlacement } from './legacy-ppt-ole.js';
 import { PPT_TEXT_EVIDENCE_VERSION, PptTextEvidenceReader, summarizeOriginalPptTextEvidence,
   type PptTextEvidence } from './legacy-ppt-text.js';
 import { inspectBiff } from './legacy-xls.js';
@@ -78,11 +78,11 @@ function openLegacy(file: string, config: DocumentConfig, writable = false): Cfb
 }
 
 export interface OriginalPptEvidence extends PptTextEvidence {
-  ole?: { placements: OriginalPptOlePlacement[]; issues: string[] };
+  ole?: { placements: OriginalPptOlePlacement[]; issues: string[]; names?: OriginalPptOleNames };
 }
 
 export function readOriginalPptTextEvidence(
-  source: string, config: DocumentConfig, selectedPages?: readonly number[], includeOle = false,
+  source: string, config: DocumentConfig, selectedPages?: readonly number[], includeOle = false, discoverOleNames = false,
 ): OriginalPptEvidence | undefined {
   const file = openLegacy(source, config);
   try {
@@ -92,7 +92,7 @@ export function readOriginalPptTextEvidence(
     inspectPptRecords(stream, current);
     const reader = new PptTextEvidenceReader(stream, selectedPages);
     const ole = includeOle ? new PptOleEvidenceReader(stream,
-      Math.min(config.maxArtifactBytes ?? config.maxInputBytes, config.maxInputBytes), selectedPages) : undefined;
+      Math.min(config.maxArtifactBytes ?? config.maxInputBytes, config.maxInputBytes), selectedPages, discoverOleNames) : undefined;
     const mapping = readPptSlideMapping(stream, current, config.maxDocumentPages, false, undefined, {
       document(document, children, persisted) {
         reader.document(document, children);
@@ -110,7 +110,8 @@ export function readOriginalPptTextEvidence(
       sourceSha256: digestLegacyFile(source, config.maxInputBytes),
       status: reader.issues.size ? 'partial' : 'complete', issues: [...reader.issues].sort(),
       liveSlideCount: mapping.liveSlideCount, fonts: reader.fonts, slides: reader.slides,
-      ...(ole && { ole: { placements: ole.placements, issues: [...ole.issues].sort() } }),
+      ...(ole && { ole: { placements: ole.placements, issues: [...ole.issues].sort(),
+        ...(discoverOleNames && { names: ole.names(mapping.truncatedSlideCount === 0) }) } }),
     };
   } catch (error) {
     if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_PAGE_MAPPING_UNAVAILABLE') throw error;

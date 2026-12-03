@@ -3,9 +3,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import sharp from 'sharp';
 import { DocumentService } from '../dist/document-service.js';
+import { namedOlePackage } from './pptx-ole-fixture.js';
+import { docx } from './word-docx-fixture.js';
 
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -71,10 +74,10 @@ async function service(t, input, config = {}) {
   t.after(async () => { await app.close(); await rm(workspace, { recursive: true, force: true }); });
   const source = { path: 'deck.pptx', identity: 'presentation-fixture', world: 'test', scope: 'test',
     stat: async () => ({ kind: 'file', version: 'v1', size: input.byteLength }), open: async function* () { yield input; } };
-  return { app, args: { source, format: 'pptx' }, calls };
+  return { app, args: { source, format: 'pptx' }, calls, workspace };
 }
 
-test('embedded Office aliases expose native reading and are bound to the verified containing file', async t => {
+test('embedded Office routes expose native reading and are bound to the verified containing file', async t => {
   const child = file();
   const parts = unzipSync(file());
   const page = 'ppt/slides/first.xml', relationships = 'ppt/slides/_rels/first.xml.rels';
@@ -86,14 +89,16 @@ test('embedded Office aliases expose native reading and are bound to the verifie
   parts[page] = strToU8(Buffer.from(parts[page]).toString().replace('</p:spTree>', ole + duplicateOle + '</p:spTree>'));
   parts[relationships] = strToU8(rels(['image', 'image', '../media/picture.png'], ['object', 'package', '../embeddings/object.bin']));
   parts['ppt/embeddings/object.bin'] = child;
-  const { app, args } = await service(t, Buffer.from(zipSync(parts)));
+  const { app, args, workspace } = await service(t, Buffer.from(zipSync(parts)));
   const parsed = await app.derive('parse', { ...args, page: 1 });
   assert.equal(Object.keys(parsed.artifacts).filter(name => /^embedded-documents-.*\.pptx$/.test(name)).length, 1);
   assert.equal((await app.derive('parse', { ...args, page: 1 })).metadata.derivedId, parsed.metadata.derivedId);
   const parent = await app.readResource({ ...args, page: 1, limit: 200 });
   const reading = parent.lines.map(line => line.text).join('\n');
-  const [, uri] = /\[embedded PPTX (docio:\/\/[^\]]+)\]/.exec(reading) ?? [];
-  assert.ok(uri, reading);
+  const digest = createHash('sha256').update(child).digest('hex').slice(0, 12);
+  const route = `embedded/${digest}.pptx/reading.txt`;
+  const uri = parent.root + route;
+  assert.ok(reading.includes(`[embedded PPTX ${route}]`), reading);
   assert.ok(parent.references.some(reference => reference.uri === uri && reference.inline));
   const index = await app.readResource({ ...args, resourceUri: parent.root + 'slides/1/embedded-documents/index.txt' });
   assert.match(index.lines[0].text, /PPTX/);
@@ -107,17 +112,24 @@ test('embedded Office aliases expose native reading and are bound to the verifie
   assert.equal(placement.file, undefined);
   assert.equal((await app.resolveResource({ uri })).sourcePath, args.source.path);
   const selected = await app.exportResource({ ...args, pages: '1,2', exportFormat: 'text' });
-  assert.ok(selected.files[0].data.toString().includes(`[embedded PPTX ${uri}]`));
+  assert.ok(selected.files[0].data.toString().includes(`[embedded PPTX ${route}]`));
 
   const nested = await app.readResource({ ...args, resourceUri: uri, limit: 200 });
   assert.equal(nested.source.displayPath, args.source.path);
-  assert.notEqual(nested.source.mount, parent.source.mount);
+  assert.equal(nested.source.mount, `${parent.source.mount}/embedded/${digest}.pptx`);
+  assert.equal(nested.root, uri.slice(0, -'reading.txt'.length));
   assert.match(nested.lines.map(line => line.text).join('\n'), /Second slide only/);
   const imageUri = nested.root + 'slides/1/figures/1/image.png';
   const image = await app.renderResource({ ...args, resourceUri: imageUri });
   assert.equal(image.width, 1);
   const imageExport = await app.exportResource({ ...args, resourceUri: imageUri, exportFormat: 'png' });
   assert.deepEqual(imageExport.files[0].data, image.image);
+  const reopened = new DocumentService({}, { workspace });
+  try {
+    assert.deepEqual((await reopened.readResource({ ...args, resourceUri: uri, limit: 200 })).lines, nested.lines);
+  } finally {
+    await reopened.close();
+  }
 
   await assert.rejects(app.readResource({ ...args, resourceUri: uri, source: { ...args.source, identity: 'other-source' } }),
     { code: 'DOCUMENT_RESOURCE_ACCESS_DENIED' });
@@ -126,6 +138,56 @@ test('embedded Office aliases expose native reading and are bound to the verifie
   const replaced = { ...args.source, stat: async () => ({ kind: 'file', version: 'v2', size: child.byteLength }),
     open: async function* () { yield child; } };
   await assert.rejects(app.readResource({ ...args, resourceUri: uri, source: replaced }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
+});
+
+test('embedded filenames preserve a unique original and use payload hashes for duplicates across slides', async t => {
+  const first = docx('<w:p><w:r><w:t>First embedded paragraph</w:t></w:r></w:p>'
+    + '<w:p><w:r><w:t>Second embedded paragraph</w:t></w:r></w:p>');
+  const second = docx('<w:p><w:r><w:t>Different embedded document</w:t></w:r></w:p>');
+  const preserved = '客户 预算 #1.DOCX';
+  const names = {
+    unique: [first, preserved],
+    firstDuplicate: [first, 'duplicate.docx'],
+    secondDuplicate: [second, 'DUPLICATE.DOCX'],
+  };
+  const parts = unzipSync(file());
+  function addObjects(slideName, ids) {
+    const path = `ppt/slides/${slideName}.xml`;
+    const objects = ids.map((id, index) => `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${18 + index}" name="Document icon"/>
+      </p:nvGraphicFramePr><p:xfrm>${bounds(160, 950 + index * 250, 800, 200)}</p:xfrm><a:graphic><a:graphicData uri="${P}/ole">
+      <p:oleObj r:id="${id}" progId="Package" showAsIcon="1"><p:embed/></p:oleObj></a:graphicData></a:graphic></p:graphicFrame>`).join('');
+    parts[path] = strToU8(Buffer.from(parts[path]).toString().replace('</p:spTree>', objects + '</p:spTree>'));
+    parts[`ppt/slides/_rels/${slideName}.xml.rels`] = strToU8(rels(['image', 'image', '../media/picture.png'],
+      ...ids.map(id => [id, 'oleObject', `../embeddings/${id}.bin`])));
+  }
+  addObjects('first', ['unique', 'firstDuplicate']);
+  addObjects('second', ['secondDuplicate']);
+  for (const [id, [payload, name]] of Object.entries(names)) {
+    parts[`ppt/embeddings/${id}.bin`] = namedOlePackage(payload, name);
+  }
+  const { app, args } = await service(t, Buffer.from(zipSync(parts)));
+  const selected = await app.readResource({ ...args, page: 1, limit: 100 });
+  const whole = await app.readResource({ ...args, limit: 200 });
+  const hashRoute = payload => `embedded/${createHash('sha256').update(payload).digest('hex').slice(0, 12)}.docx/reading.txt`;
+  const originalRoute = 'embedded/客户%20预算%20%231.DOCX/reading.txt';
+  const selectedText = selected.lines.map(line => line.text).join('\n');
+  const wholeText = whole.lines.map(line => line.text).join('\n');
+  for (const route of [originalRoute, hashRoute(first)]) {
+    assert.ok(selectedText.includes(`[embedded DOCX ${route}]`), selectedText);
+    assert.ok(wholeText.includes(`[embedded DOCX ${route}]`), wholeText);
+  }
+  assert.ok(wholeText.includes(`[embedded DOCX ${hashRoute(second)}]`), wholeText);
+  assert.doesNotMatch(wholeText, /embedded\/duplicate\.docx/i);
+  const uri = selected.root + originalRoute;
+  const canonical = await app.resolveResource({ uri });
+  assert.equal(canonical.sourcePath, args.source.path);
+  assert.equal(canonical.format, 'docx');
+  const childArgs = { ...args, format: 'docx', resourceUri: uri };
+  const child = await app.readResource({ ...childArgs, limit: 1 });
+  assert.equal(child.lines[0].text, 'First embedded paragraph');
+  assert.equal(child.root, uri.slice(0, -'reading.txt'.length));
+  const next = await app.readResource({ ...childArgs, offset: 2, cursor: child.cursor, limit: 1 });
+  assert.equal(next.lines[0].text, 'Second embedded paragraph');
 });
 
 test('public PPTX single-slide reads skip corrupt unselected slides and publish only scoped evidence', async t => {

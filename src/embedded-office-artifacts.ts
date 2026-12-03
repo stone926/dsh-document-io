@@ -23,6 +23,14 @@ export interface EmbeddedOfficePlacement {
   bytes: number;
   file: string;
   wrapper?: string;
+  originalFilename?: string;
+  uniqueOriginalFilename?: true;
+}
+
+export interface EmbeddedOfficeNameOccurrence {
+  sourceId: string;
+  originalFilename: string;
+  sha256: string;
 }
 
 function invalid(): never {
@@ -33,6 +41,15 @@ const digest = /^[a-f0-9]{64}$/;
 const positive = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0
   && value.length <= max && !/[\u0000-\u001f\u007f]/u.test(value);
+
+export function isEmbeddedOfficeFilename(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 255 && value.trim().length > 0 && value !== '.' && value !== '..'
+    && !/[<>:"/\\|?*\p{Cc}\p{Cs}]/u.test(value);
+}
+
+export function embeddedOfficeFilenameKey(name: string): string {
+  return name.normalize('NFC').toLowerCase().normalize('NFC');
+}
 
 export function isEmbeddedOfficeFormat(value: unknown): value is EmbeddedOfficeFormat {
   return typeof value === 'string' && (EMBEDDED_OFFICE_FORMATS as readonly string[]).includes(value);
@@ -45,6 +62,8 @@ export function isEmbeddedOfficePlacement(value: unknown): value is EmbeddedOffi
     && item.bytes <= item.packageBytes && item.packageBytes <= MAX_EMBEDDED_OFFICE_PART_BYTES && isEmbeddedOfficeFormat(item.format)
     && text(item.sourceId, 1024) && text(item.sourceObject, 1024) && text(item.relationshipId, 256) && text(item.relatedPart, 1024)
     && (item.wrapper === undefined || text(item.wrapper, 64)) && typeof item.sha256 === 'string' && digest.test(item.sha256)
+    && (item.originalFilename === undefined || isEmbeddedOfficeFilename(item.originalFilename))
+    && (item.uniqueOriginalFilename === undefined || item.uniqueOriginalFilename === true && item.originalFilename !== undefined)
     && typeof item.packageSha256 === 'string' && digest.test(item.packageSha256)
     && item.file === `${EMBEDDED_OFFICE_DIRECTORY}/${item.sha256}.${item.format}`;
 }

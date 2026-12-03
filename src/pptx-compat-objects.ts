@@ -1,8 +1,10 @@
 import { drawingCoordinate, groupTransform } from './pptx-geometry.js';
+import { pptxRelationshipKind, type PptxPackage } from './pptx-package.js';
 import { isEquationProgram, type BoundPptxXmlFragment, type OleMathResult } from './pptx-ole-math.js';
 import { A, MC, P, R, child, children, descendants, get, isNamespace, isXml, qattr, xmlInteger } from './pptx-xml.js';
 import { appendNode, attached, cloneNode, createNode, replaceNode, xmlText } from './pptx-compat-tree.js';
 import { XmlNode } from './word-xml.js';
+import type { XlsxRelationship } from './xlsx-opc.js';
 
 const OBJECT_MARKER_URI = 'urn:dsh-document-io:generated-object-marker';
 const GROUP_PROPERTIES = new Set(['nvGrpSpPr', 'grpSpPr', 'extLst']);
@@ -20,6 +22,11 @@ export interface PptxEmbeddedBinding {
   program: string;
   equation: boolean;
   formulaFragment?: BoundPptxXmlFragment;
+}
+
+export function embeddedOleTarget(pkg: PptxPackage, relationship: XlsxRelationship | undefined): string | undefined {
+  const kind = relationship && pptxRelationshipKind(relationship);
+  if ((kind === 'package' || kind === 'oleObject') && !relationship!.target.includes('#')) return pkg.target(relationship);
 }
 
 export async function fallbackImagesAvailable(branch: XmlNode, available: PreviewAvailability): Promise<boolean> {

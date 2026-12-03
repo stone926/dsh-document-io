@@ -1,4 +1,5 @@
 import { A, C, MC, P, R } from '../dist/pptx-xml.js';
+import { embeddedStream } from './embedded-equation-fixture.js';
 import { relationships, zip } from './word-docx-fixture.js';
 
 const MAIN = 'deck/source.xml';
@@ -16,17 +17,47 @@ const title = '<p:sp><p:nvSpPr><p:cNvPr id="1" name="Text"/><p:cNvSpPr/><p:nvPr/
   + `<p:spPr><a:xfrm>${pos(1)}</a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>Before</a:t></a:r></a:p></p:txBody></p:sp>`;
 
 export function olePresentation(slide, relations, embeddings) {
+  return oleDeck([{ content: slide, relations }], embeddings);
+}
+
+export function oleDeck(slides, embeddings) {
+  const parts = Object.create(null), slideIds = [], slideRelations = [];
+  for (const [index, slide] of slides.entries()) {
+    const name = index === 0 ? 'first' : `slide${index + 1}`;
+    const id = `s${index + 1}`;
+    slideIds.push(`<p:sldId id="${256 + index}" r:id="${id}"/>`);
+    slideRelations.push([id, `${R}/slide`, `slides/${name}.xml`]);
+    parts[`deck/slides/${name}.xml`] = slide.raw
+      ?? `<p:sld ${NS}><p:cSld><p:spTree>${slide.content}${title}</p:spTree></p:cSld></p:sld>`;
+    parts[`deck/slides/_rels/${name}.xml.rels`] = relationships([...slide.relations, ['image', `${R}/image`, '../media/saved.png']]);
+  }
   return zip({
     '[Content_Types].xml': `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
       <Override PartName="/${MAIN}" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/></Types>`,
     '_rels/.rels': relationships([['main', `${R}/officeDocument`, MAIN]]),
-    [MAIN]: `<p:presentation ${NS}><p:sldIdLst><p:sldId id="256" r:id="slide"/></p:sldIdLst></p:presentation>`,
-    'deck/_rels/source.xml.rels': relationships([['slide', `${R}/slide`, 'slides/first.xml']]),
-    [SLIDE]: `<p:sld ${NS}><p:cSld><p:spTree>${slide}${title}</p:spTree></p:cSld></p:sld>`,
-    'deck/slides/_rels/first.xml.rels': relationships([...relations, ['image', `${R}/image`, '../media/saved.png']]),
+    [MAIN]: `<p:presentation ${NS}><p:sldIdLst>${slideIds.join('')}</p:sldIdLst></p:presentation>`,
+    'deck/_rels/source.xml.rels': relationships(slideRelations),
+    ...parts,
     'deck/media/saved.png': PNG,
     ...Object.fromEntries(Object.entries(embeddings).map(([id, data]) => [`deck/embeddings/${id}.bin`, data])),
   });
+}
+
+function uint(value) {
+  const bytes = Buffer.alloc(4);
+  bytes.writeUInt32LE(value);
+  return bytes;
+}
+
+export function namedOlePackage(payload, originalFilename, { unicode = true, ansiPath = 'C:\\source files\\legacy-name.docx',
+  label = 'Custom caption', tempPath = 'C:\\temp\\saved.tmp', sizeDelta = 0 } = {}) {
+  const ansi = value => Buffer.concat([Buffer.from(value, 'latin1'), Buffer.alloc(1)]);
+  const ansiTemp = ansi(tempPath);
+  const wide = value => Buffer.concat([uint(value.length), Buffer.from(value, 'utf16le')]);
+  const names = unicode ? Buffer.concat([wide(tempPath), wide(label), wide(`C:\\source files\\${originalFilename}`)]) : Buffer.alloc(2);
+  const native = Buffer.concat([Buffer.from([2, 0]), ansi(label), ansi(ansiPath), Buffer.from([0, 0, 3, 0]),
+    uint(ansiTemp.length), ansiTemp, uint(payload.length), payload, names]);
+  return embeddedStream('\x01Ole10Native', Buffer.concat([uint(native.length + sizeDelta), native]));
 }
 
 export function ooxml(part, contentType, xml, extra = {}) {

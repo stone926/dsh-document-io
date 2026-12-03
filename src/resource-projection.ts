@@ -149,6 +149,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   if (metadata.normalization) alerts.unshift(alert('LEGACY_NORMALIZATION', 'This reading view comes from a normalized Office artifact. Imported formatting and saved formula caches may differ from the original binary file; no explicit recalculation was requested.'));
   const resources: [string, PublishedResource][] = [];
   const uri = (route: string) => owner.registry.uri(state.mount, prefix + route);
+  const embeddedPath = (item: EmbeddedOfficeReference) => item.uri.slice(uri('').length);
   const embeddedById = new Map(embedded.map(item => [item.sourceId, item]));
   if (embedded.length) {
     const inventory = (directory: string, items: EmbeddedOfficeReference[]) => {
@@ -157,7 +158,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       resources.push([evidence, { type: 'text', lines: Array.from(jsonLines(facts)), raw: facts, selection: 'embedded Office source evidence',
         representation: 'embedded-office-evidence-v1', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
       resources.push([directory + '/index.txt', { type: 'text',
-        lines: items.map(item => `Slide ${item.page} object ${item.ordinal} (${item.format.toUpperCase()}) ${item.uri}`),
+        lines: items.map(item => `Slide ${item.page} object ${item.ordinal} (${item.format.toUpperCase()}) ${embeddedPath(item)}`),
         selection: 'embedded Office documents', representation: 'embedded-office-index-v1',
         references: [...items.map((item, index) => ({ ...ref(item.uri, `${item.format.toUpperCase()} document`, 'text'), lines: [lineRange(index + 1)] })),
           { ...ref(uri(evidence), 'Embedded Office source evidence', 'data'), scope: 'document' }],
@@ -211,7 +212,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       const embeddedDocument = textMatch && embeddedById.get(raw.texts?.[Number(textMatch[1])]?.sourceObject ?? '');
       if (embeddedDocument) {
         const type = embeddedDocument.format.toUpperCase();
-        const full = `[embedded ${type} ${embeddedDocument.uri}]`;
+        const full = `[embedded ${type} ${embeddedPath(embeddedDocument)}]`;
         const inline = full.length <= maxLineChars;
         replacement.set(entry.startLine, { end: entry.endLine, lines: [inline ? full : `[embedded ${type}]`], markerOffset: 0 });
         bind({ ...ref(embeddedDocument.uri, `Embedded ${type} document`, 'text'), inline }, entry.startLine);

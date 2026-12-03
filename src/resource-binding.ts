@@ -16,10 +16,11 @@ import type { DocumentResources } from './document-resources.js';
 import { workbookDetailRoute, workbookRoute } from './workbook-resources.js';
 import { isPdfDocumentLeaf, pdfPageTextLeaf } from './pdf-routes.js';
 import { embeddedOfficeSource } from './embedded-office-resources.js';
+import { isEmbeddedResourceMount } from './resource-uri.js';
 
 export const READING_VERSION = 'reading-v5.5.0-native';
 export const WORD_READING_VERSION = 'word-source-graph-v30';
-export const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v1' : isWord(format) ? WORD_READING_VERSION : format === 'xls' ? 'workbook-biff-v1' : isPresentation(format) ? 'presentation-node-v3' : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
+export const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v1' : isWord(format) ? WORD_READING_VERSION : format === 'xls' ? 'workbook-biff-v1' : isPresentation(format) ? 'presentation-node-v4' : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
 const officeInputPolicy = (format: string) => format === 'doc' ? DOC_FIELD_VISIBILITY_PREPARATION : 'source-content-1';
 
 const locationKind = (format: string) => format === 'pdf' ? 'pdf-page' : isEbook(format) ? 'ebook-section' : isWorkbook(format) ? 'worksheet' : isPresentation(format) ? 'slide' : 'structural';
@@ -64,8 +65,10 @@ export async function resolveResource(owner: Pick<DocumentResources, 'registry'>
 
 async function rebindWord(owner: ResourceBinding, args: ServiceArgs, route: string): Promise<BoundResource | undefined> {
   if (!args.resourceUri || !isWord(args.format) || cursorSupplied(args.cursor)) return undefined;
+  const { mount } = parseResourceUri(args.resourceUri);
+  if (isEmbeddedResourceMount(mount)) return undefined;
   const fresh = await owner.bind({ ...args, resourceUri: undefined });
-  if (!isWord(fresh.state.format) || fresh.state.alias !== parseResourceUri(args.resourceUri).mount) return undefined;
+  if (!isWord(fresh.state.format) || fresh.state.alias !== mount) return undefined;
   fresh.args.resourceUri = owner.registry.uri(fresh.state.mount, route);
   return fresh;
 }

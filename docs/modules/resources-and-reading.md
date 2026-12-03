@@ -36,7 +36,9 @@
 
 资源 URI 找回原来源后检查 identity、world、format 与实际 source hash。非 Word 别名绑定固定表示，不同选择、scope、配方或来源版本保有独立别名，冻结资源在来源改变时返回 `DOCUMENT_RESOURCE_SOURCE_CHANGED`；Word 裸别名刷新到当前来源。别名发布使用跨进程锁与发布前来源复查；key 对应的登记已带别名且别名记录把同一身份指向同一 mount 时，绑定只复查来源，不取别名锁也不重写注册表。来源授权属于每次宿主调用。
 
-PowerPoint 的 `embedded-documents/index.txt` 和 `slides/N/embedded-documents/index.txt` 列出各自阅读范围内可独立打开的嵌入文档。同目录的 `data.json` 保存每处形状、包内关系和载荷摘要。正文中的引用绑定到对应幻灯片对象及阅读行，保存的对象预览仍是独立图像资源。同一父文档快照中，字节和格式相同的载荷共用一个别名，首次读取时通过对应的 Office 阅读器生成正文和子资源。使用子文档别名时，宿主重新授权最外层演示稿，并核对其来源身份和摘要。演示稿中的完整子文档最多展开两层。
+PowerPoint 的 `embedded-documents/index.txt` 和 `slides/N/embedded-documents/index.txt` 列出各自阅读范围内可独立打开的嵌入文档。同目录的 `data.json` 保存每处形状、包内关系、载荷摘要及可取得的原文件名。正文在相应对象处给出相对于父阅读根的 `embedded/<文件名>/reading.txt`，规范 URI 可直接用于宿主调用。保存的对象预览仍是独立图像资源。
+
+子文档的公开路径使用 OLE 保存且在父演示稿内可验证为唯一的原文件名。无名、重名或无法确认唯一性的对象使用载荷 SHA-256 前缀和实际格式后缀。摘要路径从 12 位前缀开始，地址冲突时使用更长的前缀。子路径登记随父文档快照持久化，同一摘要路径可供多个放置位置引用。首次读取时由相应 Office 阅读器生成正文和子资源。使用子文档路径时，宿主重新授权最外层演示稿，并核对其来源身份和摘要。演示稿中的完整子文档最多展开两层。
 
 读取文本窗口时，服务生成 `cursor`，取 `c_` 加 `sha256(JSON([state.key, route, 叶内容标识]))` 的前 16 个十六进制字符。Word 的持久化投影使用内容寻址的产物名，按需投影的叶使用源图身份、投影选项或它所呈现的状态摘要。其他格式使用叶或 journal 的 digest。同一修订的路径和 URI 窗口返回同一令牌。参数存在即参与续读校验，空字符串也算已提供；来源已变更或令牌不匹配时返回 `DOCUMENT_RESOURCE_SOURCE_CHANGED`。`DocumentResources` 按阅读地址（来源身份、world、选择和路由）在进程内记住最近签发的令牌：冻结 URI 的来源哈希已变，或令牌是同一地址此前签发的旧令牌时，消息为 `<文件名> changed after the earlier lines were read, so their line numbers no longer apply. Read it again from offset=1 without cursor.`；其余不匹配的令牌无法判定来历，消息同时说明两种可能：`The cursor does not belong to the current reading of <文件名>. Either <文件名> changed after the earlier lines were read, or the cursor comes from another document, page, sheet or resource. Read again from offset=1 without cursor.`。宿主适配层先核对令牌形状，不是 `c_` 加 16 个十六进制字符的值以 `INVALID_ARGS` 拒绝。
 
@@ -114,7 +116,7 @@ PPT/工作簿等结构表示的 `project` 按 worker 的块顺序替换表格/�
 
 含公式的 XLSX 在正文图例中提供当前叶的重算链接。`?recalculate=true` 一次发布受持久锁保护的 `recalculated/` 资源集。区间及单格详情按需从冻结 IR 生成，继续使用源坐标。 已经发布的重算资源可直接按行续读。
 
-原生阅读配方中，PDF 使用 `pdf-document-text-v1`，PPT/PPTX 使用 `presentation-node-v3`，XLS 使用 `workbook-biff-v1`，XLSX 使用 `reading-v5.5.0-native`（`READING_VERSION`），电子书使用 `EBOOK_TEXT_BINDING_VERSION`。配方参与阅读文本、告警、引用、单元及语义资源路径的绑定。
+原生阅读配方中，PDF 使用 `pdf-document-text-v1`，PPT/PPTX 使用 `presentation-node-v4`，XLS 使用 `workbook-biff-v1`，XLSX 使用 `reading-v5.5.0-native`（`READING_VERSION`），电子书使用 `EBOOK_TEXT_BINDING_VERSION`。配方参与阅读文本、告警、引用、单元及语义资源路径的绑定。
 
 DOCX 不虚构物理页号；PPTX 的 slide 叶筛选自身正文、引用及 IR records，不携带整套演示文稿的表格。工作簿子资源限定具体 sheet/range。大表预览与完整表资源来自同一 IR，不通过“缓存更热”改写已发布行。
 

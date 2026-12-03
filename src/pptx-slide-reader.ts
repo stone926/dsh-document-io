@@ -5,6 +5,7 @@ import { projectSymbols } from './pptx-compat-symbols.js';
 import { isObjectMarker, PptxCompatibility } from './pptx-compat.js';
 import { diagramOutline, diagramRelationship } from './pptx-diagrams.js';
 import { DocumentError } from './errors.js';
+import type { OriginalPptOleName } from './legacy-ppt-ole.js';
 import { PptxEmbeddedWords } from './pptx-embedded-word.js';
 import { shapeTree, union } from './pptx-geometry.js';
 import type { PptxEmbeddedDocumentReading, PptxOleDocuments } from './pptx-ole-documents.js';
@@ -91,6 +92,7 @@ export class PptxSlideReader {
   private pictureCount = 0;
   private authors?: Map<string, string>;
   private readonly styleParts: PptxStyleParts;
+  private readonly originalNameHints = new WeakMap<XmlNode, OriginalPptOleName>();
 
   constructor(private readonly pkg: PptxPackage, private readonly pictures: PptxPictures,
     private readonly embeddedWords: PptxEmbeddedWords, private readonly embeddedMath: PptxOleMath,
@@ -313,7 +315,7 @@ export class PptxSlideReader {
       else block = this.textBlock(slide, node);
       const binding = this.compatibility.embeddedObject(node.element);
       const embedded = binding && await this.embeddedDocuments.read(binding, slide.relationships, slide.page,
-        shapeLocator(slide, node), this.warnings);
+        shapeLocator(slide, node), this.warnings, this.originalNameHints.get(node.element));
       const relationship = slide.embeddedWords.get(node.element);
       const document = embedded?.document;
       if (relationship && !embedded?.fragment && (!document || document.format === 'docx' && !document.wrapper)) {
@@ -423,6 +425,8 @@ export class PptxSlideReader {
       const normalizedOle = target && this.compatibility.mathObject(target.element);
       const normalized = normalizedOle ? { text: normalizedOle.text, empty: false, run: undefined } : target && standalonePptxEquation(target);
       const normalizedObject = target && this.compatibility.embeddedObject(target.element);
+      const nameHint = target && normalizedObject && original.oleNames?.get(sourceId);
+      if (nameHint) this.originalNameHints.set(target.element, nameHint);
       const normalizedEquation = normalizedObject && normalizedObject.equation && !normalizedObject.formulaFragment;
       const occupied = target && !isXml(target.element, P, 'pic') && !normalized && !normalizedEquation;
       const math = await this.embeddedMath.readPayload({ data, program, relatedPart: 'PowerPoint Document', evidence: { sourceId } });

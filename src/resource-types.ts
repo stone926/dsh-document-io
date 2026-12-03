@@ -8,6 +8,8 @@ export interface EmbeddedOfficeOrigin {
   root: { sourcePath: string; sourceIdentity: string; sourceHash: string; world: string };
   depth: number;
   bytes: number;
+  parentAlias: string;
+  filename?: string;
 }
 export interface ResourceSource { sourcePath: string; sourceIdentity: string; sourceHash: string; scope: string; world: string; embedding?: EmbeddedOfficeOrigin }
 export interface SourceDto { displayPath: string; format: string; mount: string; locationKind: string }

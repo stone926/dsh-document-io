@@ -115,6 +115,10 @@ export class PptxPackage {
 
   check(): void { this.budget.check(); }
 
+  forkInventory(config: DocumentConfig): PptxPackage {
+    return new PptxPackage(this.archive, this.directory, this.main, new WorkbookBudget(config, this.signal), this.signal);
+  }
+
   relations(part: string) { return readRelationships(this.archive, part, this.budget, this.signal); }
 
   target(relation: XlsxRelationship | undefined): string | undefined {

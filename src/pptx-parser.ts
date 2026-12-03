@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { DocumentError, isSourceFailure } from './errors.js';
+import { MAX_EMBEDDED_OFFICE_DEPTH } from './embedded-office-artifacts.js';
 import { readOriginalPptTextEvidence } from './legacy-office.js';
 import type { OriginalPptOlePlacement } from './legacy-ppt-ole.js';
 import { summarizeOriginalPptTextEvidence } from './legacy-ppt-text.js';
@@ -32,9 +33,9 @@ function selectedSlides(count: number, selection?: PptxSelection): number[] {
     { stage: 'parse', backend: 'native-pptx' });
 }
 
-function inspectOriginalPpt(original: OriginalPptSource, config: DocumentConfig, pages: readonly number[]) {
+function inspectOriginalPpt(original: OriginalPptSource, config: DocumentConfig, pages: readonly number[], names: boolean) {
   try {
-    return { evidence: readOriginalPptTextEvidence(original.file, config, pages, true) };
+    return { evidence: readOriginalPptTextEvidence(original.file, config, pages, true, names) };
   } catch (error) {
     if (!(error instanceof DocumentError) || !isSourceFailure(error.code, error.reason)) throw error;
     return { failure: error.code };
@@ -51,12 +52,13 @@ export async function parsePresentation(source: string, outputDir: string, confi
   const { slides, liveSlideCount } = pkg.directory, pageCount = slides.length;
   const truncatedSlideCount = liveSlideCount - pageCount;
   const pages = selectedSlides(pageCount, selection);
-  const originalResult = original && inspectOriginalPpt(original, config, pages);
+  const originalResult = original && inspectOriginalPpt(original, config, pages, embeddedDepth < MAX_EMBEDDED_OFFICE_DEPTH);
   const originalText = originalResult?.evidence;
   if (original && originalText && originalText.sourceSha256 !== original.sha256) {
     throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'Original presentation snapshot failed its source identity check.', { stage: 'inspect' });
   }
   const matchingSlideCounts = originalText?.liveSlideCount === liveSlideCount;
+  const originalNames = matchingSlideCounts ? originalText?.ole?.names : undefined;
   const originalSlides = new Map(matchingSlideCounts ? originalText!.slides.map(slide => [slide.order, slide]) : []);
   const originalOle = new Map<number, OriginalPptOlePlacement[]>();
   if (matchingSlideCounts) for (const placement of originalText?.ole?.placements ?? []) {
@@ -76,7 +78,7 @@ export async function parsePresentation(source: string, outputDir: string, confi
       pkg.check();
       const originalSlide = originalSlides.get(number);
       const { page, structure, items } = await reader.read(number, slides[number - 1]!,
-        originalSlide && { slide: originalSlide, fonts: originalText!.fonts, ole: originalOle.get(number) });
+        originalSlide && { slide: originalSlide, fonts: originalText!.fonts, ole: originalOle.get(number), oleNames: originalNames?.placements });
       if (page.hidden) hiddenSlides.push(number);
       const { sources } = fillPptxTableCells(structure);
       await output.append(page, structure, items, new Set(sources));
@@ -99,7 +101,8 @@ export async function parsePresentation(source: string, outputDir: string, confi
     const remaining = await output.finish({ ...audit, ...(originalPptText && { originalPptText }), ...(originalPptOle && { originalPptOle }) });
     const manifest = await pictures.write(outputDir, remaining);
     if (manifest) output.names.pictures = manifest;
-    const embeddedManifest = await embeddedDocuments.write();
+    const embeddedManifest = await embeddedDocuments.write(original && (async () =>
+      originalNames?.complete ? [...originalNames.placements.values()] : undefined));
     if (embeddedManifest) output.names.embeddedDocuments = embeddedManifest;
     pkg.check();
     return { artifacts: output.names, format: 'pptx', pageCount, slideCount: pageCount, liveSlideCount, truncatedSlideCount,

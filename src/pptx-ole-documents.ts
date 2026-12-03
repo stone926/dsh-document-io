@@ -4,15 +4,17 @@ import { join } from 'node:path';
 import { identifyCfbDocument } from './cfb-directory.js';
 import { hasCfbSignature, openCfb, type CfbFile } from './cfb-file.js';
 import { EMBEDDED_OFFICE_DIRECTORY, EMBEDDED_OFFICE_MANIFEST, EMBEDDED_OFFICE_SCHEMA, MAX_EMBEDDED_OFFICE_DEPTH,
-  MAX_EMBEDDED_OFFICE_PART_BYTES, isEmbeddedOfficePlacement, type EmbeddedOfficeFormat, type EmbeddedOfficePlacement } from './embedded-office-artifacts.js';
+  MAX_EMBEDDED_OFFICE_PART_BYTES, embeddedOfficeFilenameKey, isEmbeddedOfficeFilename, isEmbeddedOfficePlacement,
+  type EmbeddedOfficeFormat, type EmbeddedOfficeNameOccurrence, type EmbeddedOfficePlacement } from './embedded-office-artifacts.js';
 import { DocumentError, isSourceFailure, memoryFailure } from './errors.js';
 import { inspectDoc } from './legacy-office.js';
 import { inspectPptRecords } from './legacy-ppt.js';
 import { inspectBiff, standaloneBiffChart } from './legacy-xls.js';
-import type { PptxEmbeddedBinding } from './pptx-compat-objects.js';
+import { embeddedOleTarget, type PptxEmbeddedBinding } from './pptx-compat-objects.js';
 import { readEmbeddedWorkbookCharts, type EmbeddedWorkbookChart, type EmbeddedWorkbookCharts } from './pptx-embedded-workbook-charts.js';
 import { compoundPackagePayload, type OlePackageWrapper } from './pptx-ole-native.js';
-import { pptxFailures, pptxRelationshipKind, type PptxPackage } from './pptx-package.js';
+import { readPptxOleNameInventory } from './pptx-ole-name-inventory.js';
+import { pptxFailures, type PptxPackage } from './pptx-package.js';
 import type { BoundPptxXmlFragment } from './pptx-ole-math.js';
 import { readPptxXmlFragment } from './pptx-xml-fragments.js';
 import { isXml, P } from './pptx-xml.js';
@@ -33,7 +35,9 @@ const MAX_CHART_XML_BYTES = 8 * MIB;
 const MANIFEST_OVERHEAD = Buffer.byteLength(JSON.stringify({ schema: EMBEDDED_OFFICE_SCHEMA, documents: [] }));
 
 interface ZipPayload { format: OfficeZipFormat; workbook?: { archive: XlsxZip; part: string } }
-interface Payload { format?: EmbeddedOfficeFormat; data: Buffer; wrapper?: OlePackageWrapper; workbook?: ZipPayload['workbook'] }
+interface Payload {
+  format?: EmbeddedOfficeFormat; data: Buffer; wrapper?: OlePackageWrapper; workbook?: ZipPayload['workbook']; originalFilename?: string;
+}
 type StoredPayload = Omit<EmbeddedOfficePlacement, 'page' | 'sourceId' | 'sourceObject' | 'relationshipId'>;
 type Placement = Pick<EmbeddedOfficePlacement, 'page' | 'sourceId' | 'sourceObject' | 'relationshipId' | 'relatedPart'>;
 type OriginalOleDocument = Pick<Placement, 'sourceId' | 'relationshipId' | 'relatedPart'> & { program: string; data: Buffer };
@@ -110,25 +114,28 @@ async function officePayload(data: Buffer, config: DocumentConfig, signal?: Abor
     }
     const content = compoundPackagePayload(compound);
     if (!content?.data.length) return;
-    const { data: payload, wrapper } = content;
+    const { data: payload } = content;
     if (hasCfbSignature(payload)) {
       const nested = openCfb(payload, { maxInputBytes: config.maxInputBytes, maxEntries: config.maxArchiveEntries });
       try {
         const format = cfbFormat(nested, config);
-        return format === 'standalone-chart' ? format : { format, data: payload, wrapper };
+        return format === 'standalone-chart' ? format : { ...content, format };
       }
       finally { nested.close(); }
     }
     const zip = await zipPayload(payload, config, signal);
-    return { ...zip, data: payload, wrapper };
+    return { ...zip, ...content };
   } finally { compound.close(); }
 }
+
+export type OriginalEmbeddedOfficeNames = () => Promise<readonly EmbeddedOfficeNameOccurrence[] | undefined>;
 
 export class PptxOleDocuments {
   private readonly documents: EmbeddedOfficePlacement[] = [];
   private readonly parts = new Map<string, StoredPayload | 'standalone-chart' | { unavailable: string }>();
   private readonly chartSummaries = new Map<string, EmbeddedWorkbookCharts | null>();
   private readonly files = new Set<string>();
+  private readonly nameOrigins = new Map<string, string>();
   private readonly limits: DocumentConfig;
   private probes = 0;
   private probeBytes = 0;
@@ -142,26 +149,24 @@ export class PptxOleDocuments {
   }
 
   async read(binding: PptxEmbeddedBinding, relationships: ReadonlyMap<string, XlsxRelationship>, page: number,
-    sourceObject: string, warnings: Set<string>): Promise<EmbeddedReading | undefined> {
+    sourceObject: string, warnings: Set<string>, nameHint?: EmbeddedOfficeNameOccurrence): Promise<EmbeddedReading | undefined> {
     if (binding.formulaFragment) return binding.formulaFragment;
     if (binding.equation) return;
-    const { relationshipId, sourceId } = binding, relation = relationships.get(relationshipId);
-    const kind = relation && pptxRelationshipKind(relation);
-    if (kind !== 'package' && kind !== 'oleObject' || relation?.target.includes('#')) return;
-    const relatedPart = this.pkg.target(relation);
+    const { relationshipId, sourceId } = binding;
+    const relatedPart = embeddedOleTarget(this.pkg, relationships.get(relationshipId));
     if (!relatedPart) return;
     return this.probe(relatedPart, this.pkg.archive.size(relatedPart), { page, sourceId, sourceObject, relationshipId, relatedPart },
-      warnings, () => this.pkg.archive.readSync(relatedPart, this.limits.maxInputBytes));
+      warnings, () => this.pkg.archive.readSync(relatedPart, this.limits.maxInputBytes), nameHint);
   }
 
   readOriginal({ data, sourceId, relationshipId, relatedPart }: OriginalOleDocument, page: number, sourceObject: string,
     warnings: Set<string>): Promise<EmbeddedReading | undefined> {
     return this.probe(`original:${relationshipId}`, data.length, { page, sourceId, sourceObject, relationshipId, relatedPart },
-      warnings, () => data);
+      warnings, () => data, undefined, true);
   }
 
   private async probe(key: string, size: number | undefined, placement: Placement, warnings: Set<string>,
-    bytes: () => Buffer): Promise<EmbeddedReading | undefined> {
+    bytes: () => Buffer, nameHint?: EmbeddedOfficeNameOccurrence, original = false): Promise<EmbeddedReading | undefined> {
     const { page, sourceId, relatedPart } = placement;
     const unavailable = (reason: string) => warnings.add(`PPTX_EMBEDDED_DOCUMENT_UNAVAILABLE: slide ${page} ${sourceId} (${reason}).`);
     const overallLimit = () => warnings.add('PPTX_EMBEDDED_DOCUMENT_LIMIT: embedded Office extraction reached the presentation budget.');
@@ -174,7 +179,7 @@ export class PptxOleDocuments {
     if (cached === 'standalone-chart') return { unsupportedChart: true, relatedPart };
     if (cached) {
       if ('unavailable' in cached) { unavailable(cached.unavailable); return; }
-      const document = { ...cached, ...placement };
+      const document = this.namedPlacement(cached, placement, nameHint, original);
       const charts = chartResult();
       if (!this.admit(document)) { overallLimit(); return { relatedPart, charts }; }
       this.documents.push(document);
@@ -185,10 +190,10 @@ export class PptxOleDocuments {
     if (this.probes >= MAX_PROBES || this.probeBytes + size > MAX_TOTAL_PROBE_BYTES) { overallLimit(); return; }
     this.probes++;
     this.probeBytes += size;
-    let original: Buffer, payload: Payload | 'standalone-chart' | undefined;
+    let raw: Buffer, payload: Payload | 'standalone-chart' | undefined;
     try {
-      original = bytes();
-      payload = await officePayload(original, this.limits, this.signal);
+      raw = bytes();
+      payload = await officePayload(raw, this.limits, this.signal);
     } catch (error) {
       if (!sourceFailure(error)) throw error;
       this.parts.set(key, { unavailable: error.code });
@@ -201,10 +206,10 @@ export class PptxOleDocuments {
       return { unsupportedChart: true, relatedPart };
     }
     if (!payload?.format) {
-      const fragment = await readPptxXmlFragment(payload?.data ?? original, this.limits);
+      const fragment = await readPptxXmlFragment(payload?.data ?? raw, this.limits);
       if (fragment) {
         if (payload?.wrapper) fragment.container = { wrapper: payload.wrapper, packageBytes: size,
-          packageSha256: hash('sha256', original, 'hex') };
+          packageSha256: hash('sha256', raw, 'hex') };
         return { fragment, relatedPart };
       }
       const reason = 'payload has no supported Office document or XML fragment';
@@ -213,8 +218,8 @@ export class PptxOleDocuments {
       return;
     }
 
-    const { format, data, wrapper, workbook } = payload;
-    const wrappedFacts = wrapper && { wrapper, packageBytes: size, packageSha256: hash('sha256', original, 'hex') };
+    const { format, data, wrapper, workbook, originalFilename } = payload;
+    const wrappedFacts = wrapper && { wrapper, packageBytes: size, packageSha256: hash('sha256', raw, 'hex') };
     if (workbook && !this.chartSummaries.has(key)) {
       const summary = await readEmbeddedWorkbookCharts(workbook.archive, workbook.part, this.limits, bytes => this.reserveChart(bytes), this.signal);
       if (summary && wrappedFacts) for (const chart of summary.charts) chart.fragment.container = wrappedFacts;
@@ -224,8 +229,8 @@ export class PptxOleDocuments {
     if (this.depth >= MAX_EMBEDDED_OFFICE_DEPTH) { overallLimit(); return { relatedPart, charts }; }
     const sha256 = hash('sha256', data, 'hex'), file = `${EMBEDDED_OFFICE_DIRECTORY}/${sha256}.${format}`;
     const stored: StoredPayload = { format, relatedPart, packageSha256: wrappedFacts ? wrappedFacts.packageSha256 : sha256,
-      packageBytes: size, sha256, bytes: data.length, file, ...(wrapper && { wrapper }) };
-    const document = { ...stored, ...placement };
+      packageBytes: size, sha256, bytes: data.length, file, ...(wrapper && { wrapper }), ...(originalFilename && { originalFilename }) };
+    const document = this.namedPlacement(stored, placement, nameHint, original);
     const fresh = !this.files.has(file);
     if (!this.admit(document, fresh ? data.length : 0)) { overallLimit(); return { relatedPart, charts }; }
     if (fresh) {
@@ -246,7 +251,7 @@ export class PptxOleDocuments {
 
   private admit(document: EmbeddedOfficePlacement, payloadBytes = 0): boolean {
     if (this.documents.length >= MAX_REFERENCES || !isEmbeddedOfficePlacement(document)) return false;
-    const recordBytes = Buffer.byteLength(JSON.stringify(document));
+    const recordBytes = Buffer.byteLength(JSON.stringify(document.originalFilename ? { ...document, uniqueOriginalFilename: true } : document));
     const bytes = recordBytes + payloadBytes + (this.documents.length ? 1 : MANIFEST_OVERHEAD);
     if (this.outputBytes + bytes > Math.min(this.limits.maxArtifactBytes / 4, MAX_TOTAL_PROBE_BYTES)
       || !this.reserve(bytes)) return false;
@@ -254,8 +259,57 @@ export class PptxOleDocuments {
     return true;
   }
 
-  async write(): Promise<string | undefined> {
+  private namedPlacement(stored: StoredPayload, placement: Placement, hint: EmbeddedOfficeNameOccurrence | undefined, original: boolean): EmbeddedOfficePlacement {
+    const document = { ...stored, ...placement };
+    if (hint && hint.sha256 === document.sha256 && isEmbeddedOfficeFilename(hint.originalFilename)) {
+      document.originalFilename = hint.originalFilename;
+      this.nameOrigins.set(placement.sourceId, hint.sourceId);
+    } else if (original && document.originalFilename) {
+      this.nameOrigins.set(placement.sourceId, placement.sourceId);
+    }
+    return document;
+  }
+
+  private async readNamedPayload(data: Buffer) {
+    if (!hasCfbSignature(data)) return;
+    const file = openCfb(data, { mode: 'directory', maxInputBytes: this.limits.maxInputBytes, maxEntries: this.limits.maxArchiveEntries });
+    try {
+      if (file.entry('\x01Ole10Native')?.type !== 'stream') return;
+    } finally { file.close(); }
+    const payload = await officePayload(data, this.limits, this.signal);
+    if (payload && payload !== 'standalone-chart' && payload.format && payload.originalFilename) {
+      return { originalFilename: payload.originalFilename, sha256: hash('sha256', payload.data, 'hex') };
+    }
+  }
+
+  async write(originalNames?: OriginalEmbeddedOfficeNames): Promise<string | undefined> {
     if (!this.documents.length) return;
+    if (originalNames) for (const document of this.documents) {
+      if (!this.nameOrigins.has(document.sourceId)) delete document.originalFilename;
+    }
+    const names = new Set(this.documents.flatMap(document => document.originalFilename ? [embeddedOfficeFilenameKey(document.originalFilename)] : []));
+    if (names.size) {
+      let occurrences: readonly EmbeddedOfficeNameOccurrence[] | undefined;
+      try {
+        occurrences = originalNames ? await originalNames()
+          : await readPptxOleNameInventory(this.pkg, this.limits, names, data => this.readNamedPayload(data), this.signal);
+      } catch (error) {
+        if (!sourceFailure(error) && (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_TIMEOUT')) throw error;
+      }
+      if (occurrences) {
+        const unique = new Map<string, EmbeddedOfficeNameOccurrence | null>();
+        for (const occurrence of occurrences) {
+          const name = embeddedOfficeFilenameKey(occurrence.originalFilename);
+          if (names.has(name)) unique.set(name, unique.has(name) ? null : occurrence);
+        }
+        for (const document of this.documents) {
+          if (!document.originalFilename) continue;
+          const evidence = unique.get(embeddedOfficeFilenameKey(document.originalFilename));
+          const origin = this.nameOrigins.get(document.sourceId) ?? document.sourceId;
+          if (evidence?.sourceId === origin && evidence.sha256 === document.sha256) document.uniqueOriginalFilename = true;
+        }
+      }
+    }
     await writeFile(join(this.outputDir, EMBEDDED_OFFICE_MANIFEST), JSON.stringify({ schema: EMBEDDED_OFFICE_SCHEMA, documents: this.documents }),
       { flag: 'wx', mode: 0o600, signal: this.signal });
     return EMBEDDED_OFFICE_MANIFEST;

@@ -27,7 +27,22 @@ export function axChar(char) {
 }
 
 export function embeddedStream(name, data) {
-  assert.ok(data.length >= 4096);
+  assert.ok(data.length > 0);
+  if (data.length < 4096) {
+    const entries = rootWith({ name, start: 0, streamSize: data.length });
+    const miniSectors = Math.ceil(data.length / 64), sectors = Math.ceil(data.length / 512);
+    Object.assign(entries[0], { start: 3, streamSize: miniSectors * 64 });
+    const miniFat = Buffer.alloc(512, 0xff), storage = Buffer.alloc(sectors * 512);
+    for (let index = 0; index < miniSectors; index++) miniFat.writeUInt32LE(index + 1 === miniSectors ? END : index + 1, index * 4);
+    const shell = compoundFile(entries, { change(buffer, { table }) {
+      buffer.writeUInt32LE(2, 60);
+      buffer.writeUInt32LE(1, 64);
+      buffer.writeUInt32LE(END, table + 2 * 4);
+      for (let index = 0; index < sectors; index++) buffer.writeUInt32LE(index + 1 === sectors ? END : index + 4, table + (index + 3) * 4);
+    } });
+    data.copy(storage);
+    return packet(shell, miniFat, storage);
+  }
   const entries = rootWith({ name, start: 2, streamSize: data.length });
   entries[0].start = END;
   const sectors = Math.ceil(data.length / 512);

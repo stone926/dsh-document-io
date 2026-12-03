@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
 import { inflateSync } from 'node:zlib';
-import { hasCfbSignature, type CfbStream } from './cfb-file.js';
+import { hasCfbSignature, openCfb, type CfbStream } from './cfb-file.js';
+import { DocumentError, isSourceFailure } from './errors.js';
 import { fixedPptAtom, pptDrawingShapes, pptSingletonRecord, pptSlideDrawing, pptSmallShapeAnchor, pptSourceRange } from './legacy-ppt-text.js';
 import type { PptBounds, PptSourceByteRange } from './legacy-ppt-text.js';
 import type { PptChildren, PptLiveSlideReader, PptPersistLookup, PptRecord, PptRecordRange, SlideIdentity } from './legacy-ppt.js';
+import { compoundPackagePayload } from './pptx-ole-native.js';
 
 const OBJECT_LIMIT = 512;
 const OBJECT_TABLE_LIMIT = 4096;
@@ -39,6 +42,20 @@ export interface OriginalPptOlePlacement extends ObjectRecord {
   issue?: string;
 }
 
+export interface OriginalPptOleName {
+  sourceId: string;
+  originalFilename: string;
+  sha256: string;
+}
+
+export interface OriginalPptOleNames {
+  complete: boolean;
+  placements: ReadonlyMap<string, OriginalPptOleName>;
+}
+
+interface StorageBudget { used: number }
+interface DeferredSlide { identity: SlideIdentity; slide: PptRecord; children: PptChildren }
+
 interface ObjectBinding {
   shape: PptRecord;
   shapeId: number;
@@ -52,10 +69,12 @@ export class PptOleEvidenceReader implements PptLiveSlideReader {
   readonly issues = new Set<string>();
   private readonly objects = new Map<number, ObjectRecord | null>();
   private readonly selected?: ReadonlySet<number>;
-  private used = 0;
+  private readonly readingBudget: StorageBudget = { used: 0 };
+  private readonly deferredSlides: DeferredSlide[] = [];
   private persist?: PptPersistLookup;
 
-  constructor(private readonly stream: CfbStream, private readonly maxBytes: number, pages?: readonly number[]) {
+  constructor(private readonly stream: CfbStream, private readonly maxBytes: number, pages?: readonly number[],
+    private readonly discoverNames = false) {
     if (pages !== undefined) this.selected = new Set(pages);
   }
 
@@ -108,7 +127,7 @@ export class PptOleEvidenceReader implements PptLiveSlideReader {
     } catch { return ''; }
   }
 
-  private storage(placement: OriginalPptOlePlacement): void {
+  private storage(placement: OriginalPptOlePlacement, budget: StorageBudget): void {
     const atom = this.persist?.(placement.persistId);
     if (!atom || atom.kind !== RT_EX_OLE_STORAGE || atom.flags !== 0 && atom.flags !== 0x10) {
       placement.issue = 'ole-storage-unavailable';
@@ -123,11 +142,11 @@ export class PptOleEvidenceReader implements PptLiveSlideReader {
     }
     const size = compressed ? this.stream.read(atom.body, 4).readUInt32LE() : packedBytes;
     const outputLimit = Math.min(TOTAL_BYTES, this.maxBytes);
-    if (size < 8 || size > OBJECT_BYTES || Math.max(packedBytes, size) > outputLimit - this.used) {
+    if (size < 8 || size > OBJECT_BYTES || Math.max(packedBytes, size) > outputLimit - budget.used) {
       placement.issue = 'ole-storage-byte-budget';
       return;
     }
-    this.used += Math.max(packedBytes, size);
+    budget.used += Math.max(packedBytes, size);
     try {
       let data: Buffer;
       if (compressed) {
@@ -152,6 +171,55 @@ export class PptOleEvidenceReader implements PptLiveSlideReader {
     }
   }
 
+  private filename(sourceId: string, data: Buffer): OriginalPptOleName | undefined {
+    const file = openCfb(data);
+    try {
+      const payload = compoundPackagePayload(file);
+      if (payload?.originalFilename) return { sourceId, originalFilename: payload.originalFilename,
+        sha256: createHash('sha256').update(payload.data).digest('hex') };
+    } finally { file.close(); }
+  }
+
+  names(allSlidesRead: boolean): OriginalPptOleNames {
+    const placements = new Map<string, OriginalPptOleName>();
+    let complete = allSlidesRead && !this.issues.size;
+    const budget: StorageBudget = { used: 0 };
+    for (const placement of this.placements) {
+      if (!placement.data) { complete = false; continue; }
+      try {
+        const filename = this.filename(placement.sourceId, placement.data);
+        if (filename) placements.set(placement.sourceId, filename);
+      } catch (error) {
+        if (!(error instanceof DocumentError) || !isSourceFailure(error.code, error.reason)) throw error;
+        complete = false;
+      }
+    }
+    if (!placements.size && this.deferredSlides.length) complete = false;
+    if (placements.size) {
+      const otherPlacements: OriginalPptOlePlacement[] = [];
+      try {
+        for (const { identity, slide, children } of this.deferredSlides) this.collectSlide(identity, slide, children, otherPlacements);
+      } catch (error) {
+        if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_PAGE_MAPPING_UNAVAILABLE') throw error;
+        complete = false;
+      }
+      if (this.issues.size) complete = false;
+      for (const placement of otherPlacements) {
+        try {
+          this.storage(placement, budget);
+          if (!placement.data) { complete = false; continue; }
+          const filename = this.filename(placement.sourceId, placement.data);
+          if (filename) placements.set(placement.sourceId, filename);
+        } catch (error) {
+          if (!(error instanceof DocumentError) || !isSourceFailure(error.code, error.reason)) throw error;
+          complete = false;
+          if (error.code === 'DOCUMENT_PAGE_MAPPING_UNAVAILABLE') break;
+        } finally { placement.data = undefined; }
+      }
+    }
+    return { complete, placements };
+  }
+
   private binding(shape: PptRecord, children: PptChildren, seen: Set<number>, duplicates: Set<number>): ObjectBinding | undefined {
     const fsp = pptSingletonRecord(children(shape), ART_SHAPE_PROPERTIES);
     if (!fsp || !fixedPptAtom(fsp, 8, 2)) return;
@@ -172,8 +240,17 @@ export class PptOleEvidenceReader implements PptLiveSlideReader {
   }
 
   slide(identity: SlideIdentity, slide: PptRecord, _outline: PptRecordRange, children: PptChildren): void {
-    if (!this.objects.size || this.selected && !this.selected.has(identity.order)) return;
-    if (this.placements.length >= OBJECT_LIMIT) {
+    if (!this.objects.size) return;
+    if (this.selected && !this.selected.has(identity.order)) {
+      if (this.discoverNames) this.deferredSlides.push({ identity, slide, children });
+      return;
+    }
+    this.collectSlide(identity, slide, children, this.placements, this.readingBudget);
+  }
+
+  private collectSlide(identity: SlideIdentity, slide: PptRecord, children: PptChildren,
+    output: OriginalPptOlePlacement[], budget?: StorageBudget): void {
+    if (output.length >= OBJECT_LIMIT) {
       this.issues.add('ole-placement-budget');
       return;
     }
@@ -190,7 +267,7 @@ export class PptOleEvidenceReader implements PptLiveSlideReader {
     }
     for (const binding of byObject.values()) {
       if (!binding?.record || duplicates.has(binding.shapeId)) continue;
-      if (this.placements.length >= OBJECT_LIMIT) {
+      if (output.length >= OBJECT_LIMIT) {
         this.issues.add('ole-placement-budget');
         break;
       }
@@ -201,8 +278,8 @@ export class PptOleEvidenceReader implements PptLiveSlideReader {
         sourceId: `PowerPoint Document#slide-${identity.slideId}/shape-${shapeId}/object-${record.id}`,
         ...(anchor && { bounds: anchor.bounds, anchor: anchor.record }),
       };
-      this.storage(placement);
-      this.placements.push(placement);
+      if (budget) this.storage(placement, budget);
+      output.push(placement);
     }
   }
 }

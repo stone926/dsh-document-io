@@ -10,7 +10,7 @@ import { parsePresentation } from '../dist/pptx-parser.js';
 import { M, P, R } from '../dist/pptx-xml.js';
 import { extractionAlert } from '../dist/reading-semantics.js';
 import { axChar, axmath, embeddedStream, mathTypeOle } from './embedded-equation-fixture.js';
-import { chartWorkbook, frame, object, olePresentation, oleRelation, ooxml, SLIDE } from './pptx-ole-fixture.js';
+import { chartWorkbook, frame, namedOlePackage, object, oleDeck, olePresentation, oleRelation, ooxml, SLIDE } from './pptx-ole-fixture.js';
 import { docx } from './word-docx-fixture.js';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -18,14 +18,19 @@ const mtef = (char, partial = false) => mathTypeOle(Buffer.concat([Buffer.from([
   Buffer.from([1, 0, 2, 0, 131, char.charCodeAt(0), 0, ...(partial ? [102, 1, 0x7a] : []), 0, 0])]));
 
 async function parse(t, slide, relations, embeddings, depth = 0) {
+  return parseDeck(t, olePresentation(slide, relations, embeddings), { depth });
+}
+
+async function parseDeck(t, bytes, { selection, depth = 0, config = DEFAULTS } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'docio-pptx-ole-math-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const source = join(dir, 'test.pptx'), output = join(dir, 'parsed');
-  await writeFile(source, olePresentation(slide, relations, embeddings));
-  const metadata = await parsePresentation(source, output, DEFAULTS, 'pptx-ole-regression', undefined, undefined, undefined, depth);
+  await writeFile(source, bytes);
+  const metadata = await parsePresentation(source, output, config, 'pptx-ole-regression', selection, undefined, undefined, depth);
   const artifact = name => readFile(join(output, name), 'utf8');
   return { metadata, payload: name => readFile(join(output, name)), view: await artifact('view.txt'), document: JSON.parse(await artifact('document.json')),
-    audit: JSON.parse(await artifact('compatibility-audit.json')), index: JSON.parse(await artifact('line-index.json')) };
+    audit: metadata.artifacts.compatibilityAudit ? JSON.parse(await artifact(metadata.artifacts.compatibilityAudit)) : undefined,
+    index: JSON.parse(await artifact('line-index.json')) };
 }
 
 test('PPTX extracts relationship-bound MathType, MTEF with missing ProgID, and AxMath at the frame', async t => {
@@ -59,6 +64,58 @@ test('PPTX extracts relationship-bound MathType, MTEF with missing ProgID, and A
   assert.deepEqual(index.blocks.find(block => block.blockId === formula.self_ref).locations,
     [{ page: 1, bbox: location, unit: 'emu', coordinateOrigin: 'TOPLEFT' }]);
   assert.equal(document.pictures[0].sourceObject, `${SLIDE}#shape-2`);
+});
+
+test('PPTX keeps verified packaged filenames without deriving them from captions, temporary paths or part names', async t => {
+  const data = docx('<w:p><w:r><w:t>child</w:t></w:r></w:p>');
+  const files = {
+    unicode: namedOlePackage(data, '季度 税务📄.docx'),
+    ascii: namedOlePackage(data, 'ignored.docx', { unicode: false, ansiPath: 'C:\\archive\\Budget Q4.docx' }),
+    bytes: namedOlePackage(data, 'ignored.docx', { unicode: false, ansiPath: Buffer.from('C:/\xe9tude.docx', 'latin1') }),
+    bad: namedOlePackage(data, 'invalid:stream.docx'),
+    bare: data,
+  };
+  const { metadata, payload, view } = await parse(t, Object.keys(files).map((id, index) =>
+    frame(index + 2, object(id, 'Package', { saved: true })).replace('name="Embedded object"', 'name="Caption.docx"')).join(''),
+  Object.keys(files).map(id => oleRelation(id)), files);
+  const entries = parseEmbeddedOfficeManifest(await payload(metadata.artifacts.embeddedDocuments));
+  assert.deepEqual(entries.map(entry => [entry.originalFilename, entry.uniqueOriginalFilename]), [
+    ['季度 税务📄.docx', true], ['Budget Q4.docx', true], [undefined, undefined], [undefined, undefined], [undefined, undefined],
+  ]);
+  assert.ok(entries.every(entry => entry.sha256 === digest(data) && entry.bytes === data.length));
+  assert.doesNotMatch(view, /Caption\.docx|source files|saved\.tmp/);
+});
+
+test('PPTX filename uniqueness counts live alternatives once and finds collisions outside selected slides', async t => {
+  const first = docx('<w:p><w:r><w:t>selected child</w:t></w:r></w:p>');
+  const second = docx('<w:p><w:r><w:t>unselected child</w:t></w:r></w:p>');
+  const shared = object('first', 'Package');
+  const fallback = object('fallback', 'Package');
+  const alternate = `<mc:AlternateContent><mc:Choice Requires="p">${shared}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>`;
+  const firstSlide = { content: frame(2, alternate) + frame(3, object('case-a', 'Package')),
+    relations: ['first', 'fallback', 'case-a'].map(id => oleRelation(id)) };
+  const lastSlide = { content: frame(2, object('case-b', 'Package')), relations: [oleRelation('case-b')] };
+  const files = {
+    first: namedOlePackage(first, 'Only Once.docx'), fallback: namedOlePackage(second, 'Only Once.docx'),
+    'case-a': namedOlePackage(first, 'RéPort.docx'), 'case-b': namedOlePackage(second, 'RE\u0301PORT.DOCX'),
+  };
+  const { metadata, payload, view } = await parseDeck(t, oleDeck([firstSlide, lastSlide], files), { selection: { pages: [1] } });
+  assert.deepEqual(metadata.selectedSlides, [1]);
+  assert.doesNotMatch(view, /\[Slide 2\]/);
+  const entries = parseEmbeddedOfficeManifest(await payload(metadata.artifacts.embeddedDocuments));
+  assert.deepEqual(entries.map(entry => [entry.originalFilename, entry.uniqueOriginalFilename]), [['Only Once.docx', true], ['RéPort.docx', undefined]]);
+});
+
+test('PPTX keeps a selected embedded filename as evidence when other slide XML prevents a complete uniqueness scan', async t => {
+  const child = namedOlePackage(docx(''), 'Verified.docx');
+  const bytes = oleDeck([
+    { content: frame(2, object('child', 'Package')), relations: [oleRelation('child')] },
+    { raw: '<unavailable', relations: [] },
+  ], { child });
+  const { metadata, payload } = await parseDeck(t, bytes, { selection: { pages: [1] } });
+  const [entry] = parseEmbeddedOfficeManifest(await payload(metadata.artifacts.embeddedDocuments));
+  assert.equal(entry.originalFilename, 'Verified.docx');
+  assert.equal(entry.uniqueOriginalFilename, undefined);
 });
 
 const officeFixture = name => readFile(new URL(`./fixtures/office/${name}`, import.meta.url));

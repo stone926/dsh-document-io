@@ -16,6 +16,7 @@ import { parsePresentation } from '../dist/pptx-parser.js';
 import { A, A14, M, P, R } from '../dist/pptx-xml.js';
 import { readXmlTree, XmlBudget } from '../dist/word-xml.js';
 import { compoundFile, END, ROOT, rootWith } from './cfb-fixture.js';
+import { namedOlePackage } from './pptx-ole-fixture.js';
 import { relationships, zip } from './word-docx-fixture.js';
 
 const config = { maxInputBytes: 100 * 1024 ** 2, maxWorkbookSheets: 256, maxDocumentPages: 200 };
@@ -347,28 +348,40 @@ test('binary PPT font restoration requires a unique positioned normalized shape 
 
 const originalEquationAnchor = 'Independent source heading';
 
-function pptOriginalEquation(mtefTail) {
+function pptOriginalOle(cfb, program, pageCount, subtype) {
   const container = (type, ...atoms) => ppt(type, Buffer.concat(atoms), 0xf);
   const box = (id, flags, anchor, kind, body) => container(0xf004, ppt(0xf00a, ints(id, flags), 2),
     ppt(0xf010, words(...anchor)), container(kind, ...body));
-  const text = box(1026, 512, [100, 200, 600, 700], 0xf00d,
-    [ppt(0x0f9f, ints(4)), ppt(0x0fa8, Buffer.from(originalEquationAnchor))]);
-  const equation = box(1027, 528, [400, 700, 1100, 750], 0xf011, [ppt(0x0bc1, ints(1))]);
-  const slide = container(0x03ee, container(0x040c, container(0xf002, container(0xf003, text, equation))));
-  const doc = container(0x03e8, container(0x0ff0, ppt(0x03f3, ints(2, 0, 0, 300, 0))),
-    container(0x0409, container(0x0fcc, ppt(0x0fcd, Buffer.alloc(8)),
-      ppt(0x0fc3, ints(1, 0, 1, 6, 3, 0), 1), ppt(0x0fba, Buffer.from('Equation.3', 'utf16le'), 0x20))));
+  const slides = [], offsets = [], refs = [], objects = [];
+  const storageId = pageCount + 2;
+  let cursor = 0;
+  for (let page = 0; page < pageCount; page++) {
+    const text = box(1026 + 1024 * page, 512, [100, 200, 600, 700], 0xf00d,
+      [ppt(0x0f9f, ints(4)), ppt(0x0fa8, Buffer.from(originalEquationAnchor))]);
+    const embedded = box(1027 + 1024 * page, 528, [400, 700, 1100, 750], 0xf011, [ppt(0x0bc1, ints(page + 1))]);
+    const slide = container(0x03ee, container(0x040c, container(0xf002, container(0xf003, text, embedded))));
+    slides.push(slide);
+    offsets.push(cursor);
+    cursor += slide.length;
+    refs.push(ppt(0x03f3, ints(page + 2, 0, 0, 300 + page, 0)));
+    objects.push(container(0x0fcc, ppt(0x0fcd, Buffer.alloc(8)),
+      ppt(0x0fc3, ints(1, 0, page + 1, subtype, storageId, 0), 1), ppt(0x0fba, Buffer.from(program, 'utf16le'), 0x20)));
+  }
+  const doc = container(0x03e8, container(0x0ff0, ...refs), container(0x0409, ...objects));
+  const storage = ppt(0x1011, Buffer.concat([ints(cfb.length), deflateSync(cfb)]), 0x10);
+  const persistOffset = cursor + doc.length + storage.length;
+  const persist = ppt(0x1772, ints((storageId << 20) + 1, cursor, ...offsets, cursor + doc.length));
+  const edit = ppt(0x0ff5, ints(0, 0, 0, persistOffset, 1, 0, 0));
+  return miniContainer([['PowerPoint Document', Buffer.concat([...slides, doc, storage, persist, edit])],
+    ['Current User', ppt(0x0ff6, ints(20, 0xe391c05f, persistOffset + persist.length, 0, 0))]]);
+}
+
+function pptOriginalEquation(mtefTail) {
   const mtef = Buffer.from(`03010103010a0122827c00060a000000${mtefTail}`, 'hex');
   const stream = Buffer.alloc(28 + mtef.length);
   stream.writeUInt16LE(28); stream.writeUInt32LE(0x20000, 2); stream.writeUInt32LE(mtef.length, 8);
   mtef.copy(stream, 28);
-  const cfb = miniContainer([['Equation Native', stream]]);
-  const storage = ppt(0x1011, Buffer.concat([ints(cfb.length), deflateSync(cfb)]), 0x10);
-  const persistOffset = slide.length + doc.length + storage.length;
-  const persist = ppt(0x1772, ints(0x300001, slide.length, 0, slide.length + doc.length));
-  const edit = ppt(0x0ff5, ints(0, 0, 0, persistOffset, 1, 0, 0));
-  return miniContainer([['PowerPoint Document', Buffer.concat([slide, doc, storage, persist, edit])],
-    ['Current User', ppt(0x0ff6, ints(20, 0xe391c05f, persistOffset + persist.length, 0, 0))]]);
+  return pptOriginalOle(miniContainer([['Equation Native', stream]]), 'Equation.3', 1, 6);
 }
 
 function pptNormalizedEquation(text, equation = '<m:r><m:t>|</m:t></m:r>') {
@@ -423,4 +436,76 @@ test('binary PPT recovers a source-proven negated bar once and records normalize
   assert.ok(recovered.warnings.every(message => !message.startsWith('MATH_SOURCE_EMPTY:')));
   const emptyAudit = JSON.parse(await readFile(join(emptyOutput, recovered.artifacts.compatibilityAudit), 'utf8'));
   assert.ok(emptyAudit.alerts.some(alert => alert.code === 'MATH_SOURCE_EMPTY'));
+});
+
+function pptNormalizedNamedOffice(payload, pageCount) {
+  const ns = `xmlns:p="${P}" xmlns:r="${R}" xmlns:a="${A}"`;
+  const heading = `<p:sp><p:nvSpPr><p:cNvPr id="10"/></p:nvSpPr>
+    <p:spPr><a:xfrm><a:off x="317500" y="158750"/><a:ext cx="635000" cy="952500"/></a:xfrm></p:spPr>
+    <p:txBody><a:p><a:r><a:t>${originalEquationAnchor}</a:t></a:r></a:p></p:txBody></p:sp>`;
+  const object = '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="11"/></p:nvGraphicFramePr>'
+    + '<p:xfrm><a:off x="1111250" y="635000"/><a:ext cx="635000" cy="555625"/></p:xfrm>'
+    + '<a:graphic><a:graphicData><p:oleObj r:id="embed" progId="Word.Document.8"><p:embed/></p:oleObj></a:graphicData></a:graphic></p:graphicFrame>';
+  const parts = {}, ids = [], rels = [];
+  for (let i = 1; i <= pageCount; i++) {
+    parts[`slide${i}.xml`] = `<p:sld ${ns}><p:cSld><p:spTree>${heading}${i === 1 ? object : ''}</p:spTree></p:cSld></p:sld>`;
+    rels.push([`slide${i}`, R + '/slide', `slide${i}.xml`]);
+    ids.push(`<p:sldId id="${255 + i}" r:id="slide${i}"/>`);
+  }
+  return zip({
+    ...parts,
+    '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/deck.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/></Types>',
+    '_rels/.rels': relationships([['deck', R + '/officeDocument', 'deck.xml']]),
+    'deck.xml': `<p:presentation ${ns}><p:sldIdLst>${ids.join('')}</p:sldIdLst></p:presentation>`,
+    '_rels/deck.xml.rels': relationships(rels),
+    '_rels/slide1.xml.rels': relationships([['embed', R + '/oleObject', 'content.bin']]),
+    'content.bin': payload,
+  });
+}
+
+test('binary PPT OLE filename follows the matched payload and counts a copy on an unselected original slide', async t => {
+  const content = await readFile(new URL('./fixtures/office/simple.doc', import.meta.url));
+  const originalName = '原始资料.doc';
+  const pack = namedOlePackage(content, originalName);
+  for (const count of [1, 2]) {
+    const { root, source } = await temp(t, pptOriginalOle(pack, 'Package', count, 0), `named-${count}.ppt`);
+    const evidence = readOriginalPptTextEvidence(source, DEFAULTS, [1], true, true);
+    assert.equal(evidence.ole.names.complete, true);
+    assert.equal(evidence.ole.names.placements.size, count);
+    const [named] = evidence.ole.names.placements.values();
+    assert.equal(named.originalFilename, originalName);
+    assert.equal(named.sha256, hash(content));
+    const normalized = join(root, 'normalized.pptx');
+    await writeFile(normalized, pptNormalizedNamedOffice(content, count));
+    const output = join(root, 'decoded');
+    const result = await parsePresentation(normalized, output, DEFAULTS, 'native-PPT-filename-regression', { start: 1 },
+      undefined, { file: source, sha256: hash(await readFile(source)) });
+    const manifest = JSON.parse(await readFile(join(output, result.artifacts.embeddedDocuments), 'utf8'));
+    assert.equal(manifest.documents.length, 1);
+    const [item] = manifest.documents;
+    assert.equal(item.originalFilename, originalName);
+    assert.equal(item.uniqueOriginalFilename, count === 1 ? true : undefined);
+    if (count === 1) {
+      const changedOffice = join(root, 'changed.doc');
+      await writeFile(changedOffice, content);
+      const file = openCfb(changedOffice, { writable: true });
+      try {
+        const stream = file.stream('\x05SummaryInformation');
+        const offset = stream.size - 1;
+        const value = stream.read(offset, 1);
+        value[0] ^= 1;
+        stream.write(offset, value);
+      } finally { file.close(); }
+      const changed = join(root, 'changed.pptx');
+      await writeFile(changed, pptNormalizedNamedOffice(await readFile(changedOffice), 1));
+      const changedOutput = join(root, 'changed');
+      const changedResult = await parsePresentation(changed, changedOutput, DEFAULTS, 'native-PPT-filename-regression', { start: 1 },
+        undefined, { file: source, sha256: hash(await readFile(source)) });
+      const changedManifest = JSON.parse(await readFile(join(changedOutput, changedResult.artifacts.embeddedDocuments), 'utf8'));
+      const [changedItem] = changedManifest.documents;
+      assert.notEqual(changedItem.sha256, item.sha256);
+      assert.equal(changedItem.originalFilename, undefined);
+      assert.equal(changedItem.uniqueOriginalFilename, undefined);
+    }
+  }
 });

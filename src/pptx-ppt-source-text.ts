@@ -2,7 +2,7 @@ import { originalPptSymbolFont, originalPptTextBytes, type PptBounds, type PptFo
   type PptTextBodyEvidence } from './legacy-ppt-text.js';
 import { shapeNonvisual, shapeTreeElement } from './pptx-placeholders.js';
 import { A, P, child, children, get, isNamespace, isXml, xmlInteger } from './pptx-xml.js';
-import type { OriginalPptOlePlacement } from './legacy-ppt-ole.js';
+import type { OriginalPptOleName, OriginalPptOlePlacement } from './legacy-ppt-ole.js';
 import { decodeSymbol } from './symbol-maps.js';
 import type { XmlNode } from './word-xml.js';
 
@@ -11,6 +11,7 @@ export interface OriginalPptSlide {
   slide: PptSlideTextEvidence;
   fonts: readonly PptFontEvidence[];
   ole?: readonly OriginalPptOlePlacement[];
+  oleNames?: ReadonlyMap<string, OriginalPptOleName>;
 }
 
 interface TextSegment { node: XmlNode; start: number; end: number }

@@ -1,4 +1,5 @@
 import { DocumentError } from './errors.js';
+import { MAX_EMBEDDED_OFFICE_DEPTH } from './embedded-office-artifacts.js';
 
 export interface ParsedResourceUri {
   mount: string;
@@ -72,8 +73,9 @@ export const RESOURCE_ROUTES: readonly RegExp[] = [
 
 const RECALCULATE_QUERY = /^recalculate=(true|false)$/;
 const FORBIDDEN_URI_CHARACTERS = /[?#\\\x00-\x20]/;
-const FORBIDDEN_MOUNT_CHARACTERS = /[/\\\x00-\x1f\x7f]/;
-const URI_PATTERN = /^docio:\/\/([^/]+)(?:\/(.*))?$/;
+const FORBIDDEN_MOUNT_CHARACTERS = /[/\\\x00-\x1f\x7f\p{Cs}]/u;
+const SCHEME = 'docio://';
+const EMBEDDED_DIRECTORY = 'embedded';
 const MAX_URI_LENGTH = 2048;
 const DEFAULT_ROUTE = 'reading.txt';
 
@@ -92,7 +94,7 @@ function splitRecalculateQuery(uri: unknown): { uri: unknown; recalculate: boole
   return { uri: parts[0], recalculate: parts[1] === 'recalculate=true' };
 }
 
-function decodeMount(encoded: string): string {
+function decodeSegment(encoded: string): string {
   try {
     return decodeURIComponent(encoded);
   } catch {
@@ -100,8 +102,23 @@ function decodeMount(encoded: string): string {
   }
 }
 
-function isValidMount(mount: string): boolean {
-  return Boolean(mount) && !FORBIDDEN_MOUNT_CHARACTERS.test(mount) && mount !== '.' && mount !== '..';
+function validSegment(segment: string): boolean {
+  return Boolean(segment) && !FORBIDDEN_MOUNT_CHARACTERS.test(segment) && segment !== '.' && segment !== '..';
+}
+
+function validMount(parts: string[]): boolean {
+  return parts.length % 2 === 1 && parts.length <= 1 + 2 * MAX_EMBEDDED_OFFICE_DEPTH
+    && parts.every((part, index) => index % 2 === 0 ? validSegment(part) : part === EMBEDDED_DIRECTORY);
+}
+
+export function isEmbeddedResourceMount(mount: string): boolean {
+  return mount.includes('/') && validMount(mount.split('/'));
+}
+
+export function embeddedResourceMount(parentMount: string, filename: string): string {
+  const parts = [...parentMount.split('/'), EMBEDDED_DIRECTORY, filename];
+  if (!validMount(parts)) throw invalidUri('Invalid embedded document mount.');
+  return parts.join('/');
 }
 
 export function isResourceRoute(route: string): boolean {
@@ -113,16 +130,21 @@ export function isResourceRoute(route: string): boolean {
 
 export function parseResourceUri(input: unknown): ParsedResourceUri {
   const { uri, recalculate } = splitRecalculateQuery(input);
-  if (typeof uri !== 'string' || uri.length > MAX_URI_LENGTH || FORBIDDEN_URI_CHARACTERS.test(uri)) {
+  if (typeof uri !== 'string' || !uri.startsWith(SCHEME) || uri.length > MAX_URI_LENGTH || FORBIDDEN_URI_CHARACTERS.test(uri)) {
     throw invalidUri('Invalid docio resource URI.');
   }
-  const match = URI_PATTERN.exec(uri);
-  const mount = decodeMount(match?.[1] ?? '');
-  const route = match?.[2] || DEFAULT_ROUTE;
-  if (!match || !isValidMount(mount) || !isResourceRoute(route)) {
+  const parts = uri.slice(SCHEME.length).split('/');
+  const mount = [decodeSegment(parts[0]!)];
+  let index = 1;
+  while (parts[index] === EMBEDDED_DIRECTORY) {
+    mount.push(EMBEDDED_DIRECTORY, decodeSegment(parts[index + 1] ?? ''));
+    index += 2;
+  }
+  const route = parts.slice(index).join('/') || DEFAULT_ROUTE;
+  if (!validMount(mount) || !isResourceRoute(route)) {
     throw invalidUri('The docio URI is not a supported resource route.');
   }
-  return { mount, route, ...(recalculate ? { recalculate: true } : {}) };
+  return { mount: mount.join('/'), route, ...(recalculate ? { recalculate: true } : {}) };
 }
 
 const UNENCODED_SUB_DELIMITERS = /[!'()*]/g;
@@ -134,8 +156,10 @@ export function encodeAlias(alias: string): string {
     .replace(UNENCODED_SUB_DELIMITERS, percentEncoded);
 }
 
-export function resourceUri(alias: string, route: string): string {
-  const uri = `docio://${encodeAlias(alias)}/${route}`;
-  parseResourceUri(uri);
+export function resourceUri(mount: string, route: string): string {
+  const parts = mount.split('/');
+  if (!validMount(parts)) throw invalidUri('Invalid document mount.');
+  const uri = `${SCHEME}${parts.map(encodeAlias).join('/')}/${route}`;
+  if (parseResourceUri(uri).mount !== mount) throw invalidUri('The resource route must identify a leaf within its document.');
   return uri;
 }

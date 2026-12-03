@@ -9,7 +9,7 @@ import { readArtifact, hashArtifact } from './cache.js';
 import { addressedDigest, addressedDigestName, addressedName, replaceFile, storeAddressed, storeAddressedFile } from './addressed-files.js';
 import { ResourcePayloads, resourceDigest, type PayloadLocator } from './resource-payloads.js';
 import { ebookImageRoute, writeEbookImageBindings, readEbookImageBinding, readEbookTextBinding, loadEbookImageResult, publishEbookImageResult } from './ebook-image-cache.js';
-import { resourceUri } from './resource-uri.js';
+import { embeddedResourceMount, resourceUri } from './resource-uri.js';
 import { isEbook } from './document-formats.js';
 
 import { DecodedStates } from './decoded-states.js';
@@ -251,7 +251,24 @@ export class ResourceRegistry {
   }
   private aliasIdentity(state: ResourceState): string {
     const word = ['doc', 'docx'].includes(state.format);
-    return word ? hash(jsonBytes([state.source.sourceIdentity, state.source.world])) : state.key;
+    return word || state.source.embedding ? hash(jsonBytes([state.source.sourceIdentity, state.source.world])) : state.key;
+  }
+
+  private embeddedAliases(state: ResourceState): string[] {
+    const { parentAlias, filename } = state.source.embedding!;
+    const digest = state.source.sourceHash;
+    const fallback = [12, 24, digest.length].map(length => `${digest.slice(0, length)}.${state.format}`);
+    const mounts = new Set<string>();
+    for (const candidate of filename ? [filename, ...fallback] : fallback) {
+      try {
+        const mount = embeddedResourceMount(parentAlias, candidate);
+        resourceUri(mount, 'reading.txt');
+        mounts.add(mount);
+      } catch (error) {
+        if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_INVALID_URI') throw error;
+      }
+    }
+    return [...mounts];
   }
   private async aliasRecord(alias: string): Promise<AliasRecord | undefined> {
     let bytes: Buffer;
@@ -296,8 +313,10 @@ export class ResourceRegistry {
       state.recipe.selection?.range ? `range ${state.recipe.selection.range.replace(':', '-')}` : '', state.recipe.intent === 'image' ? 'images' : ''].filter(Boolean);
     const title = qualifiers.length ? `${name} (${qualifiers.join('; ')})` : name;
     const parent = clean(basename(dirname(path)));
-    const candidates = [...new Set([state.alias, title, parent && parent !== '.' ? `${parent} — ${title}` : undefined].filter((value): value is string => Boolean(value)))];
-    for (let index = 0; index < 10000; index++) {
+    const embedded = state.source.embedding;
+    const candidates = embedded ? this.embeddedAliases(state)
+      : [...new Set([state.alias, title, parent && parent !== '.' ? `${parent} — ${title}` : undefined].filter((value): value is string => Boolean(value)))];
+    for (let index = 0; index < (embedded ? candidates.length : 10000); index++) {
       const alias = candidates[index] ?? `${title} (${index - candidates.length + 2})`;
       const filename = join(this.root, `alias-${hash(alias)}.json`);
       const value = { alias, identity, mount: state.mount };
@@ -311,6 +330,16 @@ export class ResourceRegistry {
           exists=true;
           if (state.alias === alias && existing.alias === alias && existing.mount === state.mount) {
             await validate(); aborted(signal); this.aliases.set(state.mount, alias); return state;
+          }
+          if (embedded && existing.mount !== state.mount) {
+            if (!existing.mount || existing.alias !== alias) throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Invalid embedded document alias.');
+            const prior = await this.load(existing.mount, signal);
+            if (prior.alias !== alias || this.aliasIdentity(prior) !== identity) {
+              throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Embedded document alias identity mismatch.');
+            }
+            await validate();
+            aborted(signal);
+            return prior;
           }
         }
         const updated=await this.locked(state.mount,current=>{current.alias=alias;return current;},signal);

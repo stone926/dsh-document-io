@@ -4,7 +4,7 @@ import type { DocioNavigationValue, DocioTextValue } from './read-window-types.j
 import type { ImageReadResult } from './resource-types.js';
 import { createRequire } from 'node:module';
 import { packagePath } from './package-root.js';
-import { parseResourceUri } from './resource-uri.js';
+import { parseResourceUri, resourceUri } from './resource-uri.js';
 
 const require = createRequire(packagePath('dist', 'index.js'));
 export const readV5Schema: typeof import('./contracts/read-v5.schema.json') =
@@ -86,7 +86,7 @@ export function assertDocioInvariants(value: PublicRead): PublicRead {
       'Document image dimensions or byte length are invalid.');
     return value;
   }
-  requireValue(value.route === route && value.root === value.resourceUri.slice(0, value.resourceUri.indexOf('/', 8) + 1),
+  requireValue(value.route === route && value.root === resourceUri(mount, ''),
     'Document root and route do not identify the reading.');
   requireValue(/^c_[0-9a-f]{16}$/.test(value.cursor), 'Invalid document revision token.');
   requireValue(Number.isSafeInteger(value.totalLines) && value.totalLines >= 0, 'Invalid document line total.');

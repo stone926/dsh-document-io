@@ -11,6 +11,7 @@ import type { OriginalPptSymbol } from './pptx-ppt-source-text.js';
 import { PptxSymbolAudit } from './pptx-symbol-audit.js';
 import { DrawingTextStyles } from './pptx-text-styles.js';
 import { isEquationProgram, type OleMathReader } from './pptx-ole-math.js';
+import { shapeTreeElement } from './pptx-placeholders.js';
 import { markParagraphFormula } from './pptx-text.js';
 import type { XmlNode } from './word-xml.js';
 
@@ -93,6 +94,7 @@ function mathRun(math: XmlNode, text: string, sourceId: string, properties?: Xml
 
 interface EquationObjectsAlert extends CompatibilityAlert { sourceIds: string[]; objectCount: number }
 interface MathSource { format: string; part: string; slide?: number; sourceId: string }
+type CompatibilityContext = Omit<MathSource, 'sourceId'>;
 interface MathDiagnosticRecord extends MathSource { diagnostics: OmmlDiagnostic[] }
 interface PptxCompatibilityAudit extends CompatibilityAudit { mathDiagnostics?: MathDiagnosticRecord[] }
 
@@ -134,15 +136,13 @@ export class PptxCompatibility {
   }
   embeddedObject(anchor: XmlNode) { return this.embeddedObjects.get(anchor); }
 
-  async normalize(root: XmlNode, part: string, slideNumber?: number, imageAvailable: PreviewAvailability = async () => false,
-    readOleMath?: OleMathReader, styles = new DrawingTextStyles(part),
-    originalSymbols?: (selected: XmlNode) => ReadonlyMap<XmlNode, ReadonlyMap<number, OriginalPptSymbol>>): Promise<ReadonlyMap<XmlNode, string>> {
+  private async selectObjectBranches(root: XmlNode, context: CompatibilityContext, imageAvailable: PreviewAvailability, inventory = false) {
     const priorBranches = this.alternateCount;
-    const context = { format: 'pptx', part, ...(slideNumber !== undefined && { slide: slideNumber }) };
+    const { part } = context;
     const frames = oleFrames(root);
     pruneChoices(root);
     const objects = textlessOleObjects(frames, root);
-    this.alternateCount += await replaceOlePictures(objects, root, imageAvailable);
+    this.alternateCount += await replaceOlePictures(inventory ? objects.filter(entry => entry.wrapped) : objects, root, imageAvailable);
 
     for (const alternate of [...descendants(root, MC, 'AlternateContent')]) {
       if (!attached(alternate, root) || !alternate.parent) continue;
@@ -172,7 +172,30 @@ export class PptxCompatibility {
       } else branch = fallback;
       if (replaceNode(alternate, branch?.children ?? [])) this.alternateCount++;
     }
+    return { frames, objects };
+  }
 
+  async liveOleBindings(root: XmlNode, part: string, imageAvailable: PreviewAvailability): Promise<PptxEmbeddedBinding[]> {
+    const { objects } = await this.selectObjectBranches(root, { format: 'pptx', part }, imageAvailable, true);
+    const tree = shapeTreeElement(root);
+    if (!tree) return [];
+    const bindings: PptxEmbeddedBinding[] = [];
+    for (const entry of objects) {
+      const anchor = entry.replacement ?? entry.frame;
+      let parent = anchor.parent;
+      while (isXml(parent, P, 'grpSp')) parent = parent.parent;
+      const relationshipId = embeddedOleRelationship(entry.object);
+      if (parent === tree && relationshipId) bindings.push({ sourceId: `${part}:oleObject:${entry.ordinal}`, relationshipId,
+        program: entry.program, equation: isEquationProgram(entry.program) });
+    }
+    return bindings;
+  }
+
+  async normalize(root: XmlNode, part: string, slideNumber?: number, imageAvailable: PreviewAvailability = async () => false,
+    readOleMath?: OleMathReader, styles = new DrawingTextStyles(part),
+    originalSymbols?: (selected: XmlNode) => ReadonlyMap<XmlNode, ReadonlyMap<number, OriginalPptSymbol>>): Promise<ReadonlyMap<XmlNode, string>> {
+    const context = { format: 'pptx', part, ...(slideNumber !== undefined && { slide: slideNumber }) };
+    const { frames, objects } = await this.selectObjectBranches(root, context, imageAvailable);
     if (readOleMath) for (const entry of objects) {
       const relationshipId = embeddedOleRelationship(entry.object);
       const anchor = entry.replacement ?? entry.frame;
