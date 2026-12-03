@@ -34,7 +34,7 @@ import {
 } from './workbook-resources.js';
 import { materializeReadingText, projectReading, projectSlideReading } from './resource-projection.js';
 import { readingSummary, windowCandidate } from './resource-window.js';
-import { portableResource, prepareBundleExport } from './portable-export.js';
+import { portableResource, prepareBundleExport, type PortableImageAsset } from './portable-export.js';
 import { WORKSHEET_REVEAL_SCHEMA } from './worksheet-reveal.js';
 
 export { READING_VERSION, WORD_READING_VERSION } from './resource-binding.js';
@@ -480,8 +480,8 @@ export class DocumentResources {
   async export(args: ServiceArgs): Promise<PreparedBundleExport> {
     return prepareBundleExport(this, args);
   }
-  async portable(state: ResourceState, resource: TextResource, format: string) {
-    return portableResource(this, state, resource, format);
+  async portable(state: ResourceState, resource: TextResource, format: string, images?: readonly PortableImageAsset[]) {
+    return portableResource(this, state, resource, format, images);
   }
   async close() { await this.flights.close(); this.word.clear(); }
 }

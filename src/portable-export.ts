@@ -20,12 +20,20 @@ import { slideReadingIndex } from './resource-binding.js';
 import { workbookDetail, workbookDetailRoute } from './workbook-resources.js';
 import { tableHtml } from './resource-projection.js';
 import { prepareSlideExport, slideExportImage } from './pptx-export.js';
+import { canRenderTableAsMarkdown, escapePortableMarkdown, tableMarkdown } from './portable-text.js';
+
+export interface PortableImageAsset {
+  uri: string;
+  route: string;
+  name: string;
+  label: string;
+  lines?: ResourceReference['lines'];
+  presentation: boolean;
+}
 
 type PortableExport = Pick<DocumentResources,
   'bind' | 'config' | 'ensureSlide' | 'ensureUnit' | 'materializeEbookText' | 'pdf'
   | 'portable' | 'registry' | 'render' | 'service' | 'sourceDto' | 'word'>;
-
-const escapeMarkdown = (value: unknown) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 const DELIMITED_SOURCE = 'CSV/TSV export applies to a workbook, a worksheet or cell range, or one table resource '
   + '(a tables/N/grid.txt path of a presentation or book); export this selection as text, markdown, html or json.';
@@ -56,9 +64,9 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
   if (args.pages !== undefined && format !== 'png' && args.format !== 'pdf' && !isPresentation(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no physical page text mapping; use PNG print pages or structural selection.');
   const delimited = format === 'csv' || format === 'tsv';
   if (isWord(args.format)) return owner.word.export(bound, args.resourceUri ? parseResourceUri(args.resourceUri).route : 'reading.txt');
+  if (format === 'source') fail('INVALID_ARGUMENT', 'Source export is available for Word resources.');
   if (delimited && (args.format === 'pdf' || !args.resourceUri && !isWorkbook(args.format))) fail('INVALID_ARGUMENT', DELIMITED_SOURCE);
   if (args.format === 'pdf' && format !== 'png') return owner.pdf.export(bound, args.resourceUri ? parseResourceUri(args.resourceUri).route : 'reading.txt');
-  if (format === 'source') fail('INVALID_ARGUMENT', 'Source export is available for Word resources.');
   let state = bound.state;
   let route = args.resourceUri ? parseResourceUri(args.resourceUri).route : 'reading.txt';
   let resource: PublishedResource | undefined = state.resources[route]; let files: ExportFile[] = [], main: string | null = null;
@@ -194,7 +202,6 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
       alerts = [...alerts, ...[...issues.values()].map(issue => alert(issue.code, `${issue.message} Source: ${issue.source}; ${issue.sections.size} section(s). Details: export-manifest.json.`))];
     } else {
       main = format === 'markdown' ? 'document.md' : 'document.html';
-      let body = await owner.portable(state, resource, format);
       const includeAssets = args.include_assets ?? true;
       assets = includeAssets ? 'complete' : 'not-requested';
       const unavailableImages = (resource.references ?? []).filter(r => r.kind === 'image' && r.status !== 'available');
@@ -206,13 +213,14 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
         } else alerts.push(...unavailableImages.map(r => alert('OPTIONAL_ASSET_UNAVAILABLE', `${r.label}: ${r.reason}`)));
       }
       const imageReferences = [...new Map((resource.references ?? []).filter(r => r.kind === 'image' && r.status === 'available').map(r => [r.uri, r])).values()];
+      const exportedImages: PortableImageAsset[] = [];
       if (includeAssets) for (const [index, reference] of imageReferences.entries()) {
         try {
           const result = await exportImage(reference);
-          const name = presentation ? parseResourceUri(reference.uri).route : `assets/image-${index}.${imageExtension(result.mimeType ?? 'image/png')}`;
+          const routePath = parseResourceUri(reference.uri!).route;
+          const name = presentation ? routePath : `assets/image-${index}.${imageExtension(result.mimeType ?? 'image/png')}`;
           addFile({ name, data: result.image });
-          body += format === 'html' ? `\n<figure><img src="${name}" alt="${escapeHtml(reference.label)}"><figcaption>${escapeHtml(reference.label)}</figcaption></figure>` : `\n\n![${reference.label.replaceAll('[', '').replaceAll(']', '')}](${name})\n`;
-          if (!presentation) body = body.replaceAll(reference.uri!, name);
+          exportedImages.push({ uri: reference.uri!, route: routePath, name, label: reference.label, lines: reference.lines, presentation });
         } catch (caught) {
           const e = caught as DocumentError;
           if (['FS_ABORTED', 'DOCUMENT_TOO_LARGE'].includes(e.code)) throw e;
@@ -220,6 +228,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
         }
       }
       if (!imageReferences.length && !unavailableImages.length) assets = 'not-applicable';
+      const body = await owner.portable(state, resource, format, exportedImages);
       files.unshift({ name: main, data: Buffer.from(format === 'html' ? `<!doctype html><meta charset="utf-8"><title>Document export</title>\n${body}\n` : body) });
       representation = 'portable-structure-v4';
     }
@@ -257,22 +266,141 @@ function* tableMarkerFiles(owner: Pick<DocumentResources, 'registry'>, state: Re
   }
 }
 
-export async function portableResource(owner: Pick<DocumentResources, 'config'>, state: ResourceState, resource: TextResource, format: string) {
+function imageFigureHtml(image: PortableImageAsset): string {
+  return `<figure><img src="${escapeHtml(image.name)}" alt="${escapeHtml(image.label)}"><figcaption>${escapeHtml(image.label)}</figcaption></figure>`;
+}
+
+function imageMarkdown(image: PortableImageAsset): string {
+  return `![${image.label.replaceAll('[', '').replaceAll(']', '')}](${image.name})`;
+}
+
+function imageMarkerPattern(image: PortableImageAsset): RegExp {
+  const figureRoute = image.route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const figureNumber = /^body\/figures\/(\d+)\//u.exec(image.route)?.[1];
+  const slideFigureNumber = /^slides\/\d+\/figures\/(\d+)\//u.exec(image.route)?.[1];
+  const patterns = [`\\[figure ${figureRoute}\\]`];
+  if (figureNumber) patterns.push(`\\[image ${figureNumber}(?:\\s+"[^"]*")?\\]`);
+  if (slideFigureNumber) patterns.push(`\\[figure ${slideFigureNumber}\\]`);
+  return new RegExp(patterns.join('|'), 'u');
+}
+
+function renderPortableLines(lines: readonly string[], format: string, images: readonly PortableImageAsset[], extraTables: readonly string[]): string {
+  const byLine = new Map<number, PortableImageAsset[]>();
+  const placed = new Set<PortableImageAsset>();
+  for (const image of images) {
+    const start = image.lines?.[0]?.start;
+    if (start !== undefined && start >= 1 && start <= lines.length) {
+      const list = byLine.get(start) ?? [];
+      list.push(image);
+      byLine.set(start, list);
+    }
+  }
+  const replaceUris = (value: string) => {
+    let result = value;
+    for (const image of images) if (!image.presentation) result = result.replaceAll(image.uri, image.name);
+    return result;
+  };
+  if (format === 'html') {
+    const parts: string[] = [];
+    let pending: string[] = [];
+    const flush = () => {
+      if (!pending.length) return;
+      parts.push(`<pre>${escapeHtml(replaceUris(pending.join('\n')))}</pre>`);
+      pending = [];
+    };
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index]!;
+      const atLine = byLine.get(index + 1);
+      if (!atLine?.length) {
+        pending.push(line);
+        continue;
+      }
+      const figures: string[] = [];
+      let remaining = line;
+      for (const image of atLine) {
+        const pattern = imageMarkerPattern(image);
+        if (pattern.test(remaining)) {
+          remaining = remaining.replace(pattern, '').trim();
+          figures.push(imageFigureHtml(image));
+          placed.add(image);
+        }
+      }
+      if (remaining) pending.push(remaining);
+      if (figures.length) {
+        flush();
+        parts.push(...figures);
+      }
+    }
+    flush();
+    for (const image of images) if (!placed.has(image)) parts.push(imageFigureHtml(image));
+    if (extraTables.length) parts.push(...extraTables);
+    return parts.join('\n');
+  }
+  const outLines: string[] = [];
+  for (let index = 0; index < lines.length; index++) {
+    let line = replaceUris(lines[index]!);
+    const atLine = byLine.get(index + 1);
+    const trailing: string[] = [];
+    if (atLine?.length) {
+      for (const image of atLine) {
+        const pattern = imageMarkerPattern(image);
+        if (pattern.test(line)) {
+          line = line.replace(pattern, () => imageMarkdown(image));
+          placed.add(image);
+        } else {
+          trailing.push(imageMarkdown(image));
+          placed.add(image);
+        }
+      }
+    }
+    outLines.push(escapePortableMarkdown(line));
+    for (const item of trailing) outLines.push('', item, '');
+  }
+  const trailingImages = images.filter(image => !placed.has(image)).map(image => `\n\n${imageMarkdown(image)}\n`).join('');
+  const tables = extraTables.length ? `\n${extraTables.join('\n\n')}` : '';
+  return `${outLines.join('\n')}\n${tables}${trailingImages}`;
+}
+
+export async function portableResource(
+  owner: Pick<DocumentResources, 'config'>,
+  state: ResourceState,
+  resource: TextResource,
+  format: string,
+  images: readonly PortableImageAsset[] = [],
+) {
   const raw = resource.raw as ExtractedStructure | undefined;
-  if (raw?.data?.table_cells) return tableHtml(raw!);
-  if (raw?.sheets) return exportWorkbookPortable(raw as WorkbookIR, {
-    ...owner.config.grid, selection: (raw as WorkbookIR).selection, maxRangeCells: owner.config.maxRangeCells,
-    maxExportBytes: owner.config.maxArtifactBytes,
-  });
-  let text = resource.lines.join('\n');
-  const htmlTables = [];
+  const targetFormat = format === 'markdown' ? 'markdown' : 'html';
+  if (raw?.data?.table_cells) {
+    const body = targetFormat === 'markdown' && canRenderTableAsMarkdown(raw as TableIR)
+      ? tableMarkdown(raw as TableIR) : tableHtml(raw!);
+    const tail = images.map(image => targetFormat === 'html' ? `\n${imageFigureHtml(image)}` : `\n\n${imageMarkdown(image)}\n`).join('');
+    return body + tail;
+  }
+  if (raw?.sheets) {
+    const body = exportWorkbookPortable(raw as WorkbookIR, {
+      ...owner.config.grid, selection: (raw as WorkbookIR).selection, maxRangeCells: owner.config.maxRangeCells,
+      maxExportBytes: owner.config.maxArtifactBytes,
+    }, targetFormat);
+    const tail = images.map(image => targetFormat === 'html' ? `\n${imageFigureHtml(image)}` : `\n\n${imageMarkdown(image)}\n`).join('');
+    return body + tail;
+  }
+  const lines = [...resource.lines];
+  const extraTables: string[] = [];
   for (const reference of resource.references ?? []) {
     if (reference.kind !== 'grid') continue;
     if (!reference.uri) continue;
     const table = state.resources[parseResourceUri(reference.uri).route];
     if (!table || table.type === 'image') continue;
-    if ((table.raw as TableIR | undefined)?.data?.table_cells) htmlTables.push(`<section><h2>${escapeHtml(reference.label)}</h2>${tableHtml(table.raw as TableIR)}</section>`);
-    else text += `\n\n[Full table: ${reference.label}]\n${table.lines.join('\n')}`;
+    const tableRaw = table.raw as TableIR | undefined;
+    if (tableRaw?.data?.table_cells) {
+      if (targetFormat === 'markdown' && canRenderTableAsMarkdown(tableRaw)) {
+        extraTables.push(`## ${reference.label}\n\n${tableMarkdown(tableRaw)}`);
+      } else {
+        extraTables.push(`<section><h2>${escapeHtml(reference.label)}</h2>${tableHtml(tableRaw)}</section>`);
+      }
+    } else {
+      lines.push('', `[Full table: ${reference.label}]`, ...table.lines);
+    }
   }
-  return format === 'html' ? `<pre>${escapeHtml(text)}</pre>\n${htmlTables.join('\n')}` : `${escapeMarkdown(text)}\n${htmlTables.join('\n')}`;
+  return renderPortableLines(lines, targetFormat, images, extraTables);
 }

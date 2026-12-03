@@ -4,7 +4,7 @@ import type { WindowCandidate } from './read-window-types.js';
 import type { FrozenReading, ReadingProjection } from './reading-navigation.js';
 import type { Source } from './service-types.js';
 import type { WordEvidenceRoute, WordGraph, WordObject, WordProjectionOptions } from './word-types.js';
-import { projectWordReading, projectWordMetadata, projectWordResource, wordResourceProjector, projectWordCoverage, exportWordGraph, exportWordPortable } from './word-projector.js';
+import { projectWordReading, projectWordMetadata, projectWordResource, wordResourceProjector, projectWordCoverage, exportWordGraph, prepareWordPortableExport } from './word-projector.js';
 import { scanWord } from './word-scan.js';
 import type { WordScan } from './word-scan.js';
 import { decodeWordGraphStore, readWordMetadataHead } from './word-graph-store.js';
@@ -28,6 +28,7 @@ import { cursorSupplied, distinctLeafAlerts, lineRange, publicAlerts } from './r
 import { pdfPageAlerts, type PdfTextDiagnostics } from './pdf-resources.js';
 import { safeLines, split } from './resource-projection-utils.js';
 import { imageExtension } from './image-delivery.js';
+import { escapePortableMarkdown, renderPlainHtmlDocument } from './portable-text.js';
 
 function fail(code: string, message: string): never { throw new DocumentError(`DOCUMENT_${code}`, message); }
 const alert = (message: string): ResourceAlert => ({ code: 'WORD_VISUAL_LIMITATION', message, severity: 'warning' });
@@ -707,17 +708,22 @@ export class WordResources {
       const graph = graphArtifact ? selected.verifiedGraph ?? await this.graph(state,graphArtifact) : undefined;
       const projectionRoute=originalBinary ? this.binaryRoute(route) : route;
       const projectionOptions=originalBinary ? this.binaryOptions(state) : this.options(state);
-      const portable = graph ? exportWordPortable(graph, projectionRoute, projectionOptions, format === 'html' || format === 'markdown' ? format : 'text') : null;
+      const targetFormat = format === 'html' || format === 'markdown' ? format : 'text';
+      const portableSession = graph ? prepareWordPortableExport(graph, projectionRoute, projectionOptions) : null;
       const whole = graph && ['reading.txt','body/reading.txt','data.json'].includes(projectionRoute)
-        ? portable ? {...portable.raw, exportProjection: {...portable.raw.exportProjection as Record<string, unknown>, scope: 'document'}} : exportWordGraph(graph) : undefined;
-      const local = graph && !whole && !portable ? projectWordResource(graph, projectionRoute, projectionOptions) as TextResource | null : undefined;
+        ? portableSession ? {...portableSession.raw, exportProjection: {...portableSession.raw.exportProjection as Record<string, unknown>, scope: 'document'}} : exportWordGraph(graph) : undefined;
+      const local = graph && !whole && !portableSession ? projectWordResource(graph, projectionRoute, projectionOptions) as TextResource | null : undefined;
       const ownerRoute=route.slice(0,route.lastIndexOf('/'));
-      const scoped=portable?.raw??(graph&&(graph.objects.some(o=>o.route===ownerRoute)||graph.stories.some(s=>s.route===ownerRoute))?exportWordGraph(graph,route):undefined);
-      const evidence=portable?.raw??scoped??whole??(graph&&['issues.txt','issues.jsonl','coverage.json','diagnostics.txt','source-map.json','review/changes.json'].includes(projectionRoute)?graph:undefined);
-      const content = format === 'json' ? jsonBytes(portable && !route.endsWith('.json') ? wordReadingJson(portable, route) : whole ?? (portable ? projectWordResource(graph!, projectionRoute, projectionOptions) as TextResource | null : local)?.raw ?? resource.raw ?? {text: resource.lines}) : Buffer.from(format === 'html' ? `${portable?.html ?? `<!doctype html><html><head><meta charset="utf-8"><title>Document</title></head><body><pre>${escapeHtml(resource.lines.join('\n'))}</pre></body></html>`}\n` : format === 'markdown' ? (portable?.markdown ?? resource.lines.join('\n').replace(/([\\`*_{}\[\]()#+.!|>-])/g,'\\$1')) + '\n' : (portable?.text ?? resource.lines.join('\n')) + '\n');
+      const scoped=portableSession?.raw??(graph&&(graph.objects.some(o=>o.route===ownerRoute)||graph.stories.some(s=>s.route===ownerRoute))?exportWordGraph(graph,route):undefined);
+      const evidence=portableSession?.raw??scoped??whole??(graph&&['issues.txt','issues.jsonl','coverage.json','diagnostics.txt','source-map.json','review/changes.json'].includes(projectionRoute)?graph:undefined);
+      const plainText = resource.lines.join('\n');
+      const content = format === 'json'
+        ? (portableSession && !route.endsWith('.json') ? Buffer.alloc(0) : jsonBytes(whole ?? (portableSession ? projectWordResource(graph!, projectionRoute, projectionOptions) as TextResource | null : local)?.raw ?? resource.raw ?? {text: resource.lines}))
+        : portableSession ? Buffer.alloc(0)
+        : Buffer.from(format === 'html' ? renderPlainHtmlDocument(plainText, 'Document') : format === 'markdown' ? `${escapePortableMarkdown(plainText)}\n` : `${plainText}\n`);
       files.push({name: main, data: content});
-      if (portable) files.push({name:'source-map.json',data:Buffer.from(JSON.stringify(compactWordSourceMap(portable.sourceMap))+'\n')});
-      const bindingScope = portable?.raw ?? scoped ?? whole;
+      if (portableSession) files.push({name:'source-map.json',data:Buffer.alloc(0)});
+      const bindingScope = portableSession?.raw ?? scoped ?? whole;
       const fieldBindings = bindingScope && wordOriginalFieldBindings(bindingScope, route);
       if (fieldBindings) files.push({name:'original-field-bindings.json',data:jsonBytes(fieldBindings)});
       if (graphArtifact || route.startsWith('legacy/objects/') || route.startsWith('legacy/fields/')) {
@@ -779,7 +785,7 @@ export class WordResources {
         }
         if(embeddedSources.length)files.push({name:'embedded-sources.json',data:jsonBytes(embeddedSources)});
       }
-      const references = [...new Map((portable?.references ?? resource.references).map(ref => [ref.uri ?? ref.label, ref])).values()];
+      const references = [...new Map((portableSession?.references ?? resource.references).map(ref => [ref.uri ?? ref.label, ref])).values()];
       const refs = references.filter(r => r.kind === 'image');
       const includeAssets=bound.args.include_assets??['text','html','markdown'].includes(format);
       assets = refs.length ? includeAssets ? 'complete' : 'not-requested' : 'not-applicable';
@@ -873,7 +879,8 @@ export class WordResources {
           alerts.push({code:'WORD_EVIDENCE_EXPORT_FAILED',severity:'warning',message:`${ref.uri}: ${failure.message}; details: ${name}`});
         }
       }
-      const localized = portable && graph ? links.size ? exportWordPortable(graph,projectionRoute,{...projectionOptions,uri:path=>links.get(projectionOptions.uri(path)) ?? projectionOptions.uri(path)},format === 'html' || format === 'markdown' ? format : 'text') : portable : null;
+      const localUri = links.size ? (path: string) => links.get(projectionOptions.uri(path)) ?? projectionOptions.uri(path) : undefined;
+      const localized = portableSession ? portableSession.render(targetFormat, localUri) : null;
       if (localized) {
         const map = files.find(file=>file.name==='source-map.json')!;
         const jsonReading = format==='json'&&!route.endsWith('.json');
@@ -888,8 +895,8 @@ export class WordResources {
         const uri=(path:string)=>this.registry.uri(state.mount,path);
         const localFields=legacyFieldResource(legacy.fieldEvidence,route,uri,path=>links.get(uri(path)) ?? uri(path));
         const content=localFields.lines.join('\n');
-        body=format==='html' ? `<!doctype html><html><head><meta charset="utf-8"><title>Document</title></head><body><pre>${escapeHtml(content)}</pre></body></html>\n`
-          : format==='markdown' ? content.replace(/([\\`*_{}\[\]()#+.!|>-])/g,'\\$1')+'\n' : content+'\n';
+        body=format==='html' ? renderPlainHtmlDocument(content, 'Document')
+          : format==='markdown' ? `${escapePortableMarkdown(content)}\n` : content+'\n';
       }
       if(format==='json' && files.some(file=>file.name==='legacy-storage-evidence.json'))files[0]!.data=jsonBytes({...JSON.parse(body),legacyStorageEvidence:'legacy-storage-evidence.json',embeddedSources:'embedded-sources.json'});
       if(format==='json' && files.some(file=>file.name==='legacy-field-evidence.json'))files[0]!.data=jsonBytes({...JSON.parse(files[0]!.data.toString()),legacyFieldEvidence:'legacy-field-evidence.json'});

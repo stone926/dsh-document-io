@@ -512,7 +512,9 @@ test('long worksheet JSON remains complete on export and portable HTML/Markdown 
   assert.equal(JSON.parse(json.files[0].data).value, full);
   for (const exportFormat of ['html', 'markdown']) {
     const exported = await service.exportResource({ ...input, exportFormat, include_assets: false });
-    assert.ok(exported.files[0].data.toString().includes(full)); assert.match(exported.files[0].data.toString(), /<table>/);
+    const body = exported.files[0].data.toString();
+    assert.ok(body.includes(full));
+    assert.match(body, exportFormat === 'html' ? /<table>/ : /\| --- \|/);
   }
   const insideSheet = await service.readResource({ ...input, offset: 2, limit: 1 });
   assert.ok(insideSheet.context.lines.length);

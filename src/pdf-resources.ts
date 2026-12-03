@@ -8,6 +8,7 @@ import { jsonBytes, hash } from './resource-registry.js';
 import { extractionAccounting, withCodeImpact } from './reading-semantics.js';
 import { distinctLeafAlerts, lineRange } from './reading-facts.js';
 import { isPdfDocumentLeaf, PDF_DOCUMENT_SIDECARS, PDF_PAGE_SIDECARS, pdfPageTextLeaf } from './pdf-routes.js';
+import { renderFencedTextMarkdown, renderPlainHtmlDocument } from './portable-text.js';
 
 const representation = 'pdf-document-text-v1';
 const NO_PAGE_IMAGE_CODES = ['DOCUMENT_PAGE_OUT_OF_RANGE', 'DOCUMENT_INVALID_ARGUMENT', 'DOCUMENT_TYPE_MISMATCH'];
@@ -245,13 +246,8 @@ export class PdfResources {
     const main = ({ text: 'reading.txt', markdown: 'document.md', html: 'document.html', json: 'data.json' } as Record<string, string>)[format]!;
     if (format === 'text') files.push({ name: main, data: reading });
     else if (format === 'json') files.push({ name: main, data: jsonBytes(raw) }, { name: 'reading.txt', data: reading });
-    else if (format === 'html') files.push({ name: main, data: Buffer.from(`<!doctype html><meta charset="utf-8"><title>PDF native text</title>\n<pre>${reading.toString().replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</pre>\n`) });
-    else {
-      let fenceLength = 3;
-      for (const match of reading.toString().matchAll(/`+/g)) fenceLength = Math.max(fenceLength, match[0].length + 1);
-      const fence = '`'.repeat(fenceLength);
-      files.push({ name: main, data: Buffer.from(`${fence}text\n${reading.toString()}${fence}\n`) });
-    }
+    else if (format === 'html') files.push({ name: main, data: Buffer.from(renderPlainHtmlDocument(reading.toString(), 'PDF native text')) });
+    else files.push({ name: main, data: Buffer.from(renderFencedTextMarkdown(reading.toString())) });
     files.push({ name: 'source-map.json', data: jsonBytes({ schema: 'pdf-source-map-v1', totalLines: lines.length, lines: mapLines }) }, { name: 'page-index.json', data: jsonBytes({ schema: 'pdf-page-index-v1', pageCount: state.sourcePageCount, totalLines: lines.length, pages: indexPages }) }, { name: 'text-manifest.json', data: jsonBytes({ schema: 'pdf-native-export-v1', representation, sourceSha256: state.source.sourceHash, selection, sealed: true, semanticQuality: quality, markers: { origin: 'generated', meaning: '1-based physical PDF page' } }) });
     const assets = args.include_assets ? 'complete' : 'not-requested';
     if (format !== 'json') files.push({ name: 'raw.json', data: jsonBytes(raw) });

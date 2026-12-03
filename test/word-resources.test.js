@@ -846,6 +846,9 @@ test('Word bundles share identical previews and embedded parts while preserving 
  const copied=out.files.find(file=>file.name===embedded[0].relativePath);assert.equal(copied.encoding,'binary');assert.deepEqual(copied.data,payload);
  const assets=JSON.parse(out.files.find(file=>file.name==='assets.json').data);
  assert.equal(assets.length,2);assert.equal(assets[0].relativePath,assets[1].relativePath);assert.notEqual(assets[0].sourceRoute,assets[1].sourceRoute);
+ const readingText=out.files.find(file=>file.name==='reading.txt').data.toString();
+ assert.ok(readingText.includes('[image body/objects/1/preview.png]: assets/image-1.png; details: evidence/body/objects/1/data.json'));
+ assert.ok(readingText.includes('[image body/objects/2/preview.png]: assets/image-1.png; details: evidence/body/objects/2/data.json'));
  for (const index of [1,2]) {
   const data=JSON.parse(out.files.find(file=>file.name===`evidence/body/objects/${index}/data.json`).data);
   assert.equal(data.sourceEvidence.relativePath,`evidence/body/objects/${index}/source.xml`);

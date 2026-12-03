@@ -297,6 +297,27 @@ test('portable workbook export emits full per-sheet markup with spans and reject
     errorCode('DOCUMENT_TOO_LARGE'));
 });
 
+test('portable workbook Markdown uses pipe tables for unmerged sheets, HTML for merged sheets, and preserves comments and formula caches', () => {
+  const raw = book([
+    cell('A1', 'string', 'Item'),
+    cell('B1', 'string', 'Result'),
+    cell('A2', 'string', 'Note', { comments: [{ author: 'Reviewer', text: 'First line\nSecond line' }] }),
+    cell('B2', 'formula', undefined, { formula: '=1+2', cached: { status: 'present', kind: 'number', value: '3' } }),
+  ]);
+  raw.sheets.push({
+    name: 'Merged',
+    merges: [{ range: 'A1:B1', anchor: 'A1' }],
+    cells: [cell('A1', 'string', 'Banner', { hyperlink: { target: 'https://example.com' } }), cell('A2', 'number', '1'), cell('B2', 'number', '2')],
+  });
+  const md = exportWorkbookPortable(raw, {}, 'markdown');
+  assert.match(md, /^## Data\n\n\| Item \| Result \|\n\| --- \| --- \|\n\| Note \[comment A2\] \| 3 \(=1\+2\) \|/);
+  assert.match(md, /### Comments\n\n- \*\*A2\*\* \(Reviewer\):\n  First line\n  Second line/);
+  assert.match(md, /## Merged\n\n<table>\n<tr><td data-cell="A1" rowspan="1" colspan="2"><a href="https:\/\/example\.com">Banner<\/a><\/td><\/tr>/);
+  const html = exportWorkbookPortable(raw, {}, 'html');
+  assert.match(html, /data-formula="=1\+2">3 \(=1\+2\)<\/td>/);
+  assert.match(html, /<aside class="sheet-comments"><h3>Comments<\/h3><ul>\n<li id="sheet-1-comment-A2" data-cell="A2"><strong>A2<\/strong> \(Reviewer\): First line<br>Second line<\/li>/);
+});
+
 test('pipe text escapes delimiters, not HTML, while single-column text is preserved', () => {
   const value = 'a<<b & c|d\n<BR> literal<br>';
   const table = { data: { num_rows: 1, num_cols: 2, table_cells: [

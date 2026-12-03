@@ -144,13 +144,13 @@ Word 源图把预览保存为计划。`artifact.source` 记录包内 part 或 DO
 
 每个服务实例按 mount 和内容寻址 artifact 复用已解析且深度冻结的 Word 源图、持久文字投影；LRU 至多保存 8 项，累计计费上限为 64 MiB、`cacheMaxBytes` 与 `maxArtifactBytes` 的最小值。计费采用产物字节与遍历后的保守对象/字符串估算中较大者，超过上限的图仅在当前请求中持有；实际引擎堆占用随结构变化。每次复用仍重新读取文件并验证路径、大小和 SHA-256，源图同时复核来源摘要。持久叶的 `wordReadSummary` 绑定源摘要和 graph artifact，并携带责任统计与原始字段标志，使暖读可验证图身份而无需展开全图；cursor 由投影产物名直接得出，不对全部行重新计算摘要。窗口只复制返回的引用、告警和统计元数据，服务关闭释放缓存。资源绑定继续对来源做授权、快照及版本校验；已有注册按需读取经过摘要验证的 `source.bin`，首次创建注册时取得源快照字节。
 
-模型正文投影只计算阅读行、块、引用、告警和责任统计。便携导出按请求格式生成 HTML 或 Markdown，Text/JSON 使用文本投影；全文证据复用来源所有权，仅为过滤掉未准入表示的对象创建包装，局部导出仍裁剪对象和 story 范围。
+模型正文投影与便携导出共用 `projectWordDocument`（`word-projection-model.ts`）构建的单次语义块与表格模型，分别交由 `word-render-text.ts` 与 `word-render-portable.ts` 渲染阅读流、HTML 和 Markdown。便携导出通过 `prepareWordPortableExport` 在一次投影会话内收集引用并在本地路径映射完成后按请求格式渲染；全文证据复用来源所有权，仅为过滤掉未准入表示的对象创建包装，局部导出仍裁剪对象和 story 范围。非图投影的 Word 文本叶（如遗留字段或问题清单）导出 HTML/Markdown 时复用 `portable-text.ts`。
 
 同一 mount 的并发首读合并为一次扫描；正文投影完成时一并登记图摘要和对象级损失标志。读取 DOCX 的 `meta.json` 时，registry 校验图文件全长和 SHA-256，仅保留 JSONL 第一条记录。故事根数、书签与分节来自该图头；质量标志只在图摘要匹配时使用。图或标志不匹配时按当前图投影。其余扫描结果在 registry 锁内登记，已有源图且不是刷新时保留既有登记，随后的读取从登记的产物加载。暖读仅需图摘要时以 1 MiB 缓冲区分块校验产物 SHA-256。一次便携导出的预览和本地证据共用图索引，图片仍独立验证字节摘要；被选对象的 XML 在一次请求中从包内取回，写为 `evidence/<对象路径>/source.xml`，对应 `data.json` 的 `sourceEvidence.relativePath` 指向该文件。`package-part` 嵌入来源在导出时从已存包读取并核对包摘要、字节数与 SHA-256。导出证据压缩把 JSON 中以 base64 重复的内嵌字节替换为指向包内同内容二进制文件的 `bundle-file` 引用，在解析所得 JSON 上按需复制改变的路径，未变分支复用该解析结果；源图视图按只读方式消费。
 
 布局由 Office provider 或 Kit 生成 PDF。页图和派生页文字分别使用与原 PDF 共用的 [物理页图渲染器](images-and-office.md#pdf-物理页图) 和 [Node PDFium 原生文字提取器](resources-and-reading.md#pdf-原生文字)。`native.txt` 保留原始提取顺序，`reading.txt` 使用页文本投影，其中同一横排中文行内有位置证据的字体片段按字形排列。页面目录用布局 PDF 的实际页数，保存的 PDF 固定该次布局，各页图片可独立取得。缺字体和字段求值等限制随 image DTO、模型 text block、重放 metadata 与导出 manifest 传递。文档级页面发现保持 `mapping=unknown`。
 
-普通 JSON 阅读导出为 `word-reading-v1`，包含可直接消费的 text、块级语义/行范围和审计文件路径；完整源图通过显式 `data.json` 资源取得。局部导出沿有序子对象及 `attributes.storyRef` 纳入可达 story 的来源对象、表示和问题，再裁剪来源映射与 package inventory；无引用关系的 story 保持在选定作用域之外。HTML 具有完整 html/head/body 文档结构，标题、列表和表格分别使用 h1–h6、ol/ul/li 和带 rowspan/colspan 的 table；空段落不生成 p。Markdown 使用标题、列表和以源首行作为显示表头的管道表，合并或结构复杂的表格使用 HTML。预览图片在源位置生成 img/Markdown 图片引用。Text/Markdown/HTML 默认复制图片和正文引用的本地证据，失败记录进入正文及问题账本。`source` 导出接受原生文件路径、原件 URI 或对象 `source.xml`，分别标明原字节和重序列化证据。
+普通 JSON 阅读导出为 `word-reading-v1`，包含可直接消费的 text、块级语义/行范围和审计文件路径；完整源图通过显式 `data.json` 资源取得。局部导出沿有序子对象及 `attributes.storyRef` 纳入可达 story 的来源对象、表示和问题，再裁剪来源映射与 package inventory；无引用关系的 story 保持在选定作用域之外。HTML 具有完整 html/head/body 文档结构，标题、列表和表格分别使用 h1–h6、ol/ul/li 和带 rowspan/colspan 的 table；空段落不生成 p。Markdown 使用标题、列表和以源首行作为显示表头的管道表，合并或结构复杂的表格使用 HTML；列表渲染对无序项使用 `- `，对符合 CommonMark 十进制格式的编号（如 `1.`、`2)`）使用对应有序列表项，对中文顿号、括号、字母、罗马数字等其他已解析标记以及未解析标记直接保留原标记与安全缩进（避免叠加额外 `1.` 或触发 4 空格代码块）。预览图片在源位置生成 img/Markdown 图片引用；文本导出的 `Resources:` 附录按来源路由保留每处资源出现位置。Text/Markdown/HTML 默认复制图片和正文引用的本地证据，失败记录进入正文及问题账本。`source` 导出接受原生文件路径、原件 URI 或对象 `source.xml`，分别标明原字节和重序列化证据。
 
 ## 公式阅读与排版
 

@@ -163,10 +163,53 @@ export function tableCellRecord(ref: string, value: string, max: number, path: s
   return boundedToken([`${ref}=`, piece(value, quoteCell, atomic)], max, path);
 }
 
-export function worksheetPortableValue(cell: WorkbookCell | undefined): string {
-  if (!hasStoredValue(cell)) return '';
-  if (cell.kind === 'formula') return cell.formula === undefined
-    ? rawValue((cell.recalculated ?? cell.cached)?.value) : `=${cell.formula.replace(/^=/u, '')}`;
-  if (cell.kind === 'date' && cell.normalizedValue !== undefined) return cell.normalizedValue;
+export interface PortableWorksheetCell {
+  text: string;
+  formula?: string;
+  cached?: string;
+  hyperlink?: string;
+  comments?: readonly { author?: string; text: string }[];
+}
+
+function portableDateText(cell: CellValue, numberFormat?: string): string {
+  const normalized = cell.normalizedValue ?? (cell.rawNumericText === undefined ? rawValue(cell.value) : undefined);
+  if (normalized === undefined) return cell.rawNumericText ?? rawValue(cell.value);
+  return !formatHasTime(numberFormat) ? normalized.replace(/T00:00:00(?:\.0+)?$/u, '') : normalized;
+}
+
+function portableScalar(cell: CellValue | undefined, numberFormat?: string): string {
+  if (!cell) return '';
+  if (cell.kind === 'boolean') return cell.value === true ? 'TRUE' : 'FALSE';
+  if (cell.kind === 'date') return portableDateText(cell, numberFormat);
   return cell.rawNumericText ?? rawValue(cell.value);
+}
+
+function portableCachedText(cell: CellValue | undefined, numberFormat?: string): string | undefined {
+  if (!cell || cell.status === 'missing') return undefined;
+  if (cell.status === 'empty-result') return '';
+  if (cell.status === 'error') return rawValue(cell.value);
+  if (cell.status === 'present') return portableScalar(cell, numberFormat);
+  return undefined;
+}
+
+export function worksheetCellPortable(cell: WorkbookCell | undefined): PortableWorksheetCell {
+  if (!cell) return { text: '' };
+  const target = cell.hyperlink?.target ?? cell.hyperlink?.location;
+  const hyperlink = typeof target === 'string' ? target : undefined;
+  const comments = cell.comments?.length ? cell.comments : undefined;
+  if (cell.kind === 'formula') {
+    const formula = cell.formula === undefined ? undefined : `=${cell.formula.replace(/^=/u, '')}`;
+    const cached = portableCachedText(cell.recalculated ?? cell.cached, cell.numberFormat);
+    const text = formula !== undefined && cached !== undefined && cached !== ''
+      ? `${cached} (${formula})` : formula ?? cached ?? '';
+    return { text, ...(formula !== undefined && { formula }), ...(cached !== undefined && { cached }),
+      ...(hyperlink !== undefined && { hyperlink }), ...(comments && { comments }) };
+  }
+  const text = cell.kind === 'missing' || cell.kind === 'blank' || !Object.hasOwn(cell, 'value')
+    ? '' : portableScalar(cell, cell.numberFormat);
+  return { text, ...(hyperlink !== undefined && { hyperlink }), ...(comments && { comments }) };
+}
+
+export function worksheetPortableValue(cell: WorkbookCell | undefined): string {
+  return worksheetCellPortable(cell).text;
 }

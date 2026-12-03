@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DocumentService } from '../dist/document-service.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
 import { parsePages } from '../dist/export-options.js';
+import { escapePortableMarkdown } from '../dist/portable-text.js';
 import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-fixture.js';
 
 function source(text = '%PDF-synthetic', path = 'report.pdf') {
@@ -77,6 +78,27 @@ test('read and multiple exports reuse the same full parse, including when read p
   assert.match(mainText(html), /<pre>Reading body &lt;markup&gt; &amp; data/);
   assert.equal(JSON.parse(mainText(json)).name, 'parsed');
   assert.ok(service.root.startsWith(join(workspace, '.agents', 'docio', 'cache')));
+});
+
+test('source export rejects non-Word documents consistently including PDF', async t => {
+  const { service } = await setup(t);
+  for (const [format, path] of [['pdf', 'report.pdf'], ['pptx', 'deck.pptx']]) {
+    await assert.rejects(
+      service.exportResource({ source: source('synthetic', path), format, exportFormat: 'source' }),
+      error => error.code === 'DOCUMENT_INVALID_ARGUMENT' && /Source export is available for Word resources/.test(error.message),
+    );
+  }
+});
+
+test('portable Markdown escaping preserves math spans, script tags and blockquotes while escaping raw HTML', () => {
+  assert.equal(
+    escapePortableMarkdown('> Quote with <tag> & $L=<a, b>$ and x<sub>1</sub> + y<sup>2</sup>'),
+    '> Quote with &lt;tag&gt; &amp; $L=<a, b>$ and x<sub>1</sub> + y<sup>2</sup>',
+  );
+  assert.equal(
+    escapePortableMarkdown('| line1<br>line2 & <tag> | literal\\<br> |'),
+    '| line1<br>line2 &amp; &lt;tag&gt; | literal\\&lt;br&gt; |',
+  );
 });
 
 test('PNG export validates explicit selections and preserves dimensions independently of attachment limits', async t => {

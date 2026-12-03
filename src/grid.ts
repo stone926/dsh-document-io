@@ -1,10 +1,10 @@
 import type { WorkbookCell, WorkbookIR, WorksheetIR, TableIR, TableCell, Rectangle, GridLimits, GridOptions,
   GridLocation, LineBlock, WorksheetReading } from './grid-types.js';
 import { DocumentError } from './errors.js';
-import { hasStoredValue, quoteCell, worksheetCellRecord, worksheetPortableValue } from './cell-records.js';
+import { hasStoredValue, quoteCell, worksheetCellPortable, worksheetCellRecord, worksheetPortableValue } from './cell-records.js';
 import { mergeSweep } from './merge-sweep.js';
 import { renderTableRecords } from './table-records.js';
-import { publicTableId, tableCellText, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
+import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
 
 interface GridRecord { row: number; col: number; cell: WorkbookCell | TableCell; text?: string }
 interface GridMerge extends Rectangle { anchor: string; range: string; raw: import('./grid-types.js').WorkbookMerge | TableCell }
@@ -603,7 +603,30 @@ export function exportDelimited(raw: WorkbookIR | TableIR, delimiter = ',', opti
     mime: delimiter === ',' ? 'text/csv' : 'text/tab-separated-values' };
 }
 
-export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {}): string {
+const safeHref = (value: string) => /^(?:https?:|mailto:)/iu.test(value);
+const escapeHtmlAttr = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+const escapeMdHeading = (value: string) => value.replace(/\r\n?|\n/g, ' ').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+function formatSheetCommentsMarkdown(comments: readonly { cell: string; items: readonly { author?: string; text: string }[] }[], append: (line: string) => void) {
+  if (!comments.length) return;
+  append('');
+  append('### Comments');
+  append('');
+  for (const { cell, items } of comments) {
+    for (const item of items) {
+      const header = item.author ? `- **${cell}** (${item.author}):` : `- **${cell}**:`;
+      const lines = item.text.replace(/\r\n?/g, '\n').split('\n');
+      if (lines.length === 1) {
+        append(`${header} ${lines[0]}`);
+      } else {
+        append(header);
+        for (const line of lines) append(`  ${line}`);
+      }
+    }
+  }
+}
+
+export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {}, format: 'html' | 'markdown' = 'html'): string {
   const config = policy(options);
   const { sheets } = workbookSheets(raw, { ...config, maxSelectedCells: Number.MAX_SAFE_INTEGER });
   const html = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -614,33 +637,93 @@ export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {
     if (bytes > (options.maxExportBytes ?? config.maxAuditBytes)) failure('Workbook export exceeds its byte budget.', true);
     output.push(line);
   };
+  let sheetNumber = 0;
   for (const sheet of sheets) {
     if (!sheet.expanded) continue;
+    sheetNumber++;
     const box = sheet.box;
     checkArea(box, config.maxRangeCells);
-    append(`<section><h2>${html(sheet.name)}</h2><table>`);
-    if (box) {
-      const spans = sheet.merges.filter(merge => contains(box, merge.firstRow, merge.firstCol));
+    const comments: { cell: string; items: readonly { author?: string; text: string }[] }[] = [];
+    const spans = box ? sheet.merges.filter(merge => contains(box, merge.firstRow, merge.firstCol)) : [];
+    const outsideMerges = box ? sheet.merges.filter(merge => !contains(box, merge.firstRow, merge.firstCol) && intersect(box, merge)) : [];
+    const columns = box ? box.lastCol - box.firstCol + 1 : 0;
+    const usePipeTable = format === 'markdown' && !!box && !spans.length && !outsideMerges.length && columns <= 256;
+    if (format === 'markdown') {
+      if (output.length) append('');
+      append(`## ${escapeMdHeading(sheet.name)}`);
+      append('');
+    } else {
+      append(`<section><h2>${html(sheet.name)}</h2><table>`);
+    }
+    if (usePipeTable && box) {
+      for (let row = box.firstRow; row <= box.lastRow; row++) {
+        const values: string[] = [];
+        for (let col = box.firstCol; col <= box.lastCol; col++) {
+          const coord = address(row, col);
+          const portable = worksheetCellPortable(sheet.records.get(`${row}:${col}`)?.cell as WorkbookCell);
+          let value = portable.text;
+          if (portable.hyperlink) {
+            value = value ? `${value} (${portable.hyperlink})` : portable.hyperlink;
+          }
+          if (portable.comments?.length) {
+            comments.push({ cell: coord, items: portable.comments });
+            value = value ? `${value} [comment ${coord}]` : `[comment ${coord}]`;
+          }
+          values.push(markdownTableCell(value));
+        }
+        append(markdownTableRow(values));
+        if (row === box.firstRow) append(markdownTableSeparator(columns));
+      }
+    } else if (box) {
+      if (format === 'markdown') append('<table>');
       const anchors = new Map(spans.map(merge => [`${merge.firstRow}:${merge.firstCol}`, merge]));
       const sweep = mergeSweep(spans, config.maxMergeChecks);
-      const outside = mergeSweep(sheet.merges.filter(merge => !contains(box, merge.firstRow, merge.firstCol)),
-        config.maxMergeChecks);
+      const outside = mergeSweep(outsideMerges, config.maxMergeChecks);
       for (let row = box.firstRow; row <= box.lastRow; row++) {
         sweep.advance(row);
         outside.advance(row);
         const cells = [];
         for (let col = box.firstCol; col <= box.lastCol; col++) {
-          const key = `${row}:${col}`, anchor = anchors.get(key);
+          const key = `${row}:${col}`, anchor = anchors.get(key), coord = address(row, col);
           if (!anchor && sweep.covers(col)) continue;
-          const value = outside.covers(col) ? '' : worksheetPortableValue(sheet.records.get(key)?.cell as WorkbookCell);
-          const attrs = anchor
-            ? ` rowspan="${Math.min(anchor.lastRow, box.lastRow) - row + 1}" colspan="${Math.min(anchor.lastCol, box.lastCol) - col + 1}"` : '';
-          cells.push(`<td data-cell="${address(row, col)}"${attrs}>${html(value)}</td>`);
+          const portable = outside.covers(col) ? { text: '' } : worksheetCellPortable(sheet.records.get(key)?.cell as WorkbookCell);
+          const attrs = (anchor
+            ? ` rowspan="${Math.min(anchor.lastRow, box.lastRow) - row + 1}" colspan="${Math.min(anchor.lastCol, box.lastCol) - col + 1}"` : '')
+            + (portable.formula ? ` data-formula="${escapeHtmlAttr(portable.formula)}"` : '');
+          let inner = html(portable.text);
+          if (portable.hyperlink) {
+            inner = safeHref(portable.hyperlink)
+              ? `<a href="${escapeHtmlAttr(portable.hyperlink)}">${inner || html(portable.hyperlink)}</a>`
+              : inner ? `${inner} (${html(portable.hyperlink)})` : html(portable.hyperlink);
+          }
+          if (portable.comments?.length) {
+            comments.push({ cell: coord, items: portable.comments });
+            inner += `${inner ? ' ' : ''}<a href="#sheet-${sheetNumber}-comment-${coord}">[comment ${coord}]</a>`;
+          }
+          cells.push(`<td data-cell="${coord}"${attrs}>${inner}</td>`);
         }
         append(`<tr>${cells.join('')}</tr>`);
       }
+      if (format === 'markdown') append('</table>');
+    } else if (format === 'markdown') {
+      append('*(empty sheet)*');
     }
-    append('</table></section>');
+    if (format === 'markdown') {
+      formatSheetCommentsMarkdown(comments, append);
+    } else {
+      append('</table>');
+      if (comments.length) {
+        append('<aside class="sheet-comments"><h3>Comments</h3><ul>');
+        for (const { cell, items } of comments) {
+          for (const item of items) {
+            const label = item.author ? `<strong>${html(cell)}</strong> (${html(item.author)}): ` : `<strong>${html(cell)}</strong>: `;
+            append(`<li id="sheet-${sheetNumber}-comment-${cell}" data-cell="${cell}">${label}${html(item.text).replace(/\r\n?|\n/g, '<br>')}</li>`);
+          }
+        }
+        append('</ul></aside>');
+      }
+      append('</section>');
+    }
   }
   return output.join('\n');
 }

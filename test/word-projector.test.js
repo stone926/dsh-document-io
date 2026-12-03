@@ -44,6 +44,39 @@ test('portable HTML retains exact letter, Roman and custom list markers as visib
   assert.equal(out.text,'a. item0\nⅡ item1\n(1) item2');
   for(const marker of ['a.','Ⅱ','(1)'])assert.ok(out.html.includes(`<span class="source-list-marker">${marker}</span>`));
   assert.equal((out.html.match(/style="list-style-type:none"/g)||[]).length,3);
+  assert.equal(out.markdown,'a. item0\n\nⅡ item1\n\n(1) item2\n');
+});
+
+test('portable Markdown preserves non-ASCII, parenthesized and decimal list markers without fabricating 1. prefixes',()=>{
+  const g=fixture();
+  const cases=[
+    ['1、','decimal',0,'第一题'],
+    ['2、','decimal',0,'第二题'],
+    ['1．','decimal',0,'全角点'],
+    ['(1)','decimal',0,'括号一'],
+    ['(2)','decimal',0,'括号二'],
+    ['（1）','decimal',0,'全角括号'],
+    ['1.','decimal',0,'标准一点'],
+    ['2.','decimal',0,'标准二点'],
+    ['•','bullet',0,'圆点项'],
+  ];
+  for(const [i,[marker,numFmt,ilvl,body]] of cases.entries()) {
+    const p=object(g,`p${i}`,'paragraph',null,{resolvedMarker:marker,numbering:{status:'resolved',numId:String(Math.floor(i/2)),ilvl,numFmt,numberingState:{0:i+1}}});
+    text(g,`t${i}`,p.sourceId,body);
+  }
+  const out=exportWordPortable(g,'reading.txt',options);
+  assert.equal(out.markdown,[
+    '1、 第一题',
+    '2、 第二题',
+    '1． 全角点',
+    '(1) 括号一',
+    '(2) 括号二',
+    '（1） 全角括号',
+    '1. 标准一点',
+    '2. 标准二点',
+    '- 圆点项',
+  ].join('\n\n')+'\n');
+  assert.doesNotMatch(out.markdown,/^1\. (?:1、|2、|1．|\(1\)|\(2\)|（1）)/m);
 });
 
 test('unresolved automatic numbering stays visible with its source evidence in read and exports',()=>{
@@ -82,7 +115,9 @@ test('unresolved automatic numbering stays visible with its source evidence in r
     assert.ok(out.sourceMap.spans.some(span=>span.sourceId==='t'&&!span.generated&&span.startChar===start&&span.endChar===start+4));
     const portable=exportWordPortable(g,'reading.txt',options);
     assert.ok(portable.text.startsWith(`  ${label} 题干正文`));
-    assert.ok(portable.markdown.startsWith('  '+(fmt==='bullet'?'-':'1.')+' '));
+    assert.ok(portable.markdown.startsWith('  [\\[list number unresolved\\]]('));
+    assert.ok(!portable.markdown.trimStart().startsWith('1. '));
+    assert.ok(!portable.markdown.trimStart().startsWith('- '));
     assert.ok(portable.markdown.includes(`](${uri(`${route}/recovery.txt`)}) 题干正文`));
     assert.match(portable.html,fmt==='bullet'?/<ul data-level="1">/:/<ol start="9" data-level="1">/);
     assert.ok(portable.html.includes(`<li data-source-marker="" style="list-style-type:none"><a href="${uri(`${route}/recovery.txt`)}"`));

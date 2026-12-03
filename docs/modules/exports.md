@@ -1,6 +1,6 @@
 # 导出与文件提交
 
-[portable-export.ts](../../src/portable-export.ts) 根据选定资源准备内容。[export 工具](../../src/host/export-tool.ts) 重新核对来源并调用 [saveExport](../../src/host/export-files.ts) 写文件，结果文本由 [presentation/export.ts](../../src/presentation/export.ts) 生成。
+[portable-export.ts](../../src/portable-export.ts) 与 [portable-text.ts](../../src/portable-text.ts) 根据选定资源准备内容。[export 工具](../../src/host/export-tool.ts) 重新核对来源并调用 [saveExport](../../src/host/export-files.ts) 写文件，结果文本由 [presentation/export.ts](../../src/presentation/export.ts) 生成。
 
 ## 公开选择和格式
 
@@ -14,7 +14,9 @@
 | `csv/tsv` | 唯一 table/sheet/range 的值与 `semantics.json`，不重算 |
 | `png` | 指定页、图像叶或已验证 worksheet range 的图像字节 |
 
-工作簿的 HTML 和 Markdown 按冻结工作表生成完整的结构表，保留跨行跨列及原公式。CSV/TSV 接受一张表或一个选区，保留保存值、来源公式和 `semantics.json`，合并覆盖位置为空。单格及区域 JSON URI 按需从冻结 IR 解析，选区超出该绑定覆盖时返回资源错误。
+工作簿的 HTML 和 Markdown 按冻结工作表生成完整的结构表，共用单元格值、公式缓存/重算结果、超链接与批注提取逻辑（`worksheetCellPortable`）。HTML 输出带 `data-cell`、`data-formula`、跨行跨列和每表 `<aside class="sheet-comments">` 的表格；Markdown 对无合并且不超过 256 列的工作表输出管道表，含合并区域或超宽的工作表使用 HTML `<table>`，空表标注 `*(empty sheet)*`，单元格批注附于各表 `### Comments` 小节。CSV/TSV 接受一张表或一个选区，保留保存值、来源公式和 `semantics.json`，合并覆盖位置为空。单格及区域 JSON URI 按需从冻结 IR 解析，选区超出该绑定覆盖时返回资源错误。
+
+非 Word 格式的 `source` 导出（包括 PDF、演示稿、工作簿和电子书）统一以 `INVALID_ARGUMENT` 拒绝，说明仅 Word 资源支持 `source` 导出。演示稿和电子书的 Markdown/HTML 导出通过 `portable-text.ts` 保留数学公式片段、上下标标签、引用块和管道表 `<br>` 换行，并对导出图片按引用行位置内联替换对应标记；表格叶在无合并且无嵌套表时输出 Markdown 管道表。
 
 PDF 根 Text/Markdown/HTML/JSON 导出先完整提取并校验全部物理页；显式 pages 只完成所选页集合并明确 selection。Text 保留生成的 `[page n]`，Markdown 使用安全文字围栏，HTML 使用转义 `<pre>`；reading.txt、page-index.json 和 source-map.json 区分原始文字与 generated marker。页记录携带已绑定的逻辑文字声明和源范围。选页导出保留原物理页号和页内声明编号。PDF 原生文字没有可用结构表供 CSV/TSV 猜造表格。PDF/PPT 可用 pages 选择；DOCX/工作簿没有可靠原生页文本映射。PNG 文档必须显式 pages（如 `1,3-5` 或 `all`）；图片叶/区域图不能再混 pages。
 
@@ -30,7 +32,7 @@ Word 相同字节的预览只写一份图片，`assets.json` 为每个来源 URI
 
 Word 各格式均有 `issues.json` 和 `coverage.json`。源文件路径可直接执行 `source` 导出；原件按字节保存，`source.xml` 为重序列化子树。PNG 以第一张图片为 `main`，selection 记录实际图像路径；渲染审计的对象到页映射为 unknown。普通 JSON 主文件不重复内嵌源 XML。`source-map.json` 为 `word-source-map-v2`，来源定位集中在 `sources`，`spans` 使用 `spanColumns` 声明的列序引用来源索引，同源连续区间合并。局部导出保留自身范围的来源与问题。
 
-本地引用通过投影 URI 回调生成，正文和 source-map 同时重算。映射的 `textFile/textField` 指明坐标载体；HTML/Markdown 随包附 `reading.txt`，普通 JSON 映射其 `text` 字段，字符偏移以该文本的 Unicode scalar 计数。XML 证据文件只含 XML 子树；证据生成失败时保留对应格式的诊断内容和显式告警。
+本地引用通过 `prepareWordPortableExport` 复用单次语义投影，在渲染阶段按本地路径回调生成正文、HTML/Markdown 和 `source-map.json`；`Resources:` 附录按来源路由保留每处出现位置，即使多处预览共享同一去重图片文件。映射的 `textFile/textField` 指明坐标载体；HTML/Markdown 随包附 `reading.txt`，普通 JSON 映射其 `text` 字段，字符偏移以该文本的 Unicode scalar 计数。XML 证据文件只含 XML 子树；证据生成失败时保留对应格式的诊断内容和显式告警。
 
 嵌入公式的部分转换和不可解释对象在正文原位显示原因、字节偏移及源 part，保存的预览随后显示。DOCX 与归一化包的对象 `embeddedSources` 以 `encoding=package-part` 记录来源包摘要、part、字节数和对象摘要，原字节留在已存的包内；原始 DOC 盘点中的载荷使用 base64。Text/Markdown/HTML/JSON 导出从已存包读取或解码这些字节，核对包摘要、字节数与 SHA-256 后写为 `evidence/<对象路径>/embedded-N.bin`，相同内容只写一份；`embedded-sources.json` 记录位置、来源和校验结果。被选对象的重序列化 XML 写为 `evidence/<对象路径>/source.xml`，同目录 `data.json` 的 `sourceEvidence.relativePath` 指向它。原始 DOC 数学流超过单流/总内联证据预算时仍明确指向原始 DOC 的存储路径及摘要。字节校验或复制失败写入正文、告警和 issues，其他可读内容继续导出。
 
