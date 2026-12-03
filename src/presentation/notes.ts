@@ -244,7 +244,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
     'invisible or direction-changing source controls were removed.'),
   EBOOK_NO_READABLE_CONTENT: reader('document', () => 'The selected book content produced no readable text.'),
   EBOOK_IMAGE_UNAVAILABLE: reader('located', () => 'Some embedded images are unavailable; see data.json.'),
-  EBOOK_MEDIA_STATIC_PLACEHOLDER: reader('document', () => 'Embedded media appear as text placeholders.'),
+  EBOOK_MEDIA_STATIC_PLACEHOLDER: reader('located', () => 'Embedded media appear as text placeholders.'),
   EBOOK_MULTIPLE_RENDITIONS: reader('document', () =>
     'Only the selected package rendition is included in this reading.'),
 };
@@ -278,7 +278,7 @@ const DIAGNOSTIC_CODES = [
   'EBOOK_FONT_DEOBFUSCATION_FAILED', 'EBOOK_FONT_RESOURCE_MISSING',
   'EBOOK_IMAGE_PIXELS_DEFERRED', 'EBOOK_LINKED_RESOURCE_INCLUDED', 'EBOOK_MEDIA_RESOURCE', 'EBOOK_MIMETYPE_MISSING',
   'EBOOK_MEDIA_RESOURCE_MISSING', 'EBOOK_MEDIA_TYPE_UNAVAILABLE',
-  'EBOOK_NONLINEAR_SPINE_INCLUDED', 'EBOOK_VISUAL_CONTENT_OMITTED',
+  'EBOOK_NONLINEAR_SPINE_INCLUDED', 'EBOOK_STYLESHEET_IMAGE_UNAVAILABLE', 'EBOOK_VISUAL_CONTENT_OMITTED',
 ] as const;
 
 const POLICIES = new Map<string, Policy>([

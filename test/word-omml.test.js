@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OMML_LATEX_VERSION, parseOmml } from '../dist/office-math-omml.js';
 import { applyWordOmml, interpretWordOmml } from '../dist/word-omml.js';
-import { recursiveWordOmmlText } from '../dist/word-omml-text.js';
+import { recursiveWordOmmlText, WORD_OMML_TEXT_VERSION } from '../dist/word-omml-text.js';
+import { projectWordReading } from '../dist/word-projector.js';
 import { readXmlTree, XmlBudget } from '../dist/word-xml.js';
-import { M, W, build, objectsOf } from './word-docx-fixture.js';
+import { M, R, W, build, objectsOf } from './word-docx-fixture.js';
 
 const run = text => `<m:r><m:t>${text}</m:t></m:r>`;
 const WORD_2010 = 'http://schemas.microsoft.com/office/word/2010/wordml';
@@ -40,7 +41,7 @@ test('Word OMML keeps distinct source and admitted LaTeX representations', async
   assert.deepEqual([latex.kind, latex.text, latex.admission, latex.sourceCoverage, latex.correctness],
     ['latex', 'x', 'accepted', 'accounted', 'not-independently-verified']);
   assert.deepEqual([source.kind, source.text, source.sourceCoverage, source.provenance.version],
-    ['text', 'x', 'accounted', 'omml-recursive-text-v2']);
+    ['text', 'x', 'accounted', WORD_OMML_TEXT_VERSION]);
   assert.deepEqual(object.attributes.mathProfile, { version: OMML_LATEX_VERSION, diagnostics: [], layoutNotes: [] });
 });
 
@@ -79,6 +80,58 @@ test('Word OMML preserves nested mathematical structure and honors hidden root d
   assert.equal(textByRole(object, 'reading').provenance.backend, 'omml-latex');
   assert.equal(textByRole(object, 'source-text').text, '((x)^{2})/(sqrt(y))');
   assert.deepEqual(output.issues, []);
+});
+
+test('math comments are bound beside the equation while Word layout markers stay out of its text', async () => {
+  const math = '<w:commentRangeStart w:id="7"/><m:r><w:lastRenderedPageBreak/><m:t>2+3</m:t></m:r>'
+    + '<w:commentRangeEnd w:id="7"/><m:r><m:rPr><m:sty m:val="p"/></m:rPr><w:rPr><w:rStyle w:val="comment"/></w:rPr>'
+    + '<w:commentReference w:id="7"/></m:r>';
+  const graph = await build(`<w:p>${equation(math)}<w:r><w:t> after</w:t></w:r></w:p>`, {
+    rels: [['comments', R + 'comments', 'comments.xml']],
+    contentTypes: { 'word/comments.xml': 'application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml' },
+    extra: { 'word/comments.xml': `<w:comments xmlns:w="${W}"><w:comment w:id="7"><w:p><w:r><w:t>verify</w:t></w:r></w:p></w:comment></w:comments>` },
+  });
+
+  const [formula] = objectsOf(graph, 'equation');
+  const [note] = objectsOf(graph, 'note');
+  const reps = graph.representations.filter(rep => rep.sourceId === formula.sourceId);
+  for (const role of ['reading', 'source-text']) {
+    const rep = reps.find(candidate => candidate.role === role);
+    assert.deepEqual([rep.text, rep.sourceCoverage], ['2+3', 'accounted']);
+  }
+  assert.equal(formula.attributes.disposition, 'represented');
+  assert.deepEqual(formula.attributes.mathProfile.diagnostics, []);
+  assert.deepEqual(formula.attributes.mathProfile.layoutNotes, ['Word math metadata: lastRenderedPageBreak',
+    'Word math metadata: rStyle', 'Word run property: rPr']);
+  assert.equal(note.parentId, formula.parentId);
+  assert.deepEqual(note.locator.nodePath, [...formula.locator.nodePath, 3, 2]);
+  const reading = projectWordReading(graph, { uri: route => `docio://fixture/${route}`, lineWidth: 160 });
+  assert.deepEqual(reading.lines, ['$2+3$[comment 7: verify] after']);
+  assert.ok(reading.references.some(ref => ref.uri === 'docio://fixture/comments/7/reading.txt'));
+});
+
+test('malformed Word math metadata still exposes the source limitation', async () => {
+  const { object, output } = await materialize('<m:r><w:lastRenderedPageBreak><m:t>unexpected</m:t></w:lastRenderedPageBreak>'
+    + '<w:commentReference id="7"/><m:t>2+3</m:t></m:r>');
+  const reading = textByRole(object, 'reading');
+  const source = textByRole(object, 'source-text');
+  assert.equal(reading.sourceCoverage, 'partial');
+  assert.equal(source.sourceCoverage, 'partial');
+  assert.match(reading.text, /uninterpreted lastRenderedPageBreak.*unexpected.*uninterpreted commentReference/s);
+  assert.match(source.text, /lastRenderedPageBreak: unexpected/);
+  assert.equal(output.issues[0].code, 'MATH_SOURCE_UNSUPPORTED');
+});
+
+test('an explicit terminal text break separates consecutive display equations', async () => {
+  const first = run('x') + '<m:r><m:rPr><m:sty m:val="p"/></m:rPr><w:br/></m:r>';
+  const graph = await build(`<w:p><m:oMathPara>${equation(first)}${equation(run('y'))}</m:oMathPara></w:p>`);
+  const reading = projectWordReading(graph, { uri: route => `docio://fixture/${route}`, lineWidth: 160 });
+  assert.deepEqual(reading.lines, ['$$x$$', '$$y$$']);
+  assert.deepEqual(graph.issues, []);
+  const [formula] = objectsOf(graph, 'equation');
+  assert.equal(graph.representations.find(rep => rep.sourceId === formula.sourceId && rep.role === 'source-text').text, 'x');
+  const unknownBreak = await materialize(run('x') + '<m:r><w:br w:type="page"/></m:r>');
+  assert.match(textByRole(unknownBreak.object, 'reading').text, /uninterpreted br/);
 });
 
 test('unknown OMML structures keep text, source locations and grouped diagnostics', async () => {

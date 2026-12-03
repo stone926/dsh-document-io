@@ -160,7 +160,11 @@ export function worksheetCellRecord(ref: string, cell: WorkbookCell, max: number
 }
 
 export function tableCellRecord(ref: string, value: string, max: number, path: string, atomic?: readonly AtomicTextRange[]) {
-  return boundedToken([`${ref}=`, piece(value, quoteCell, atomic)], max, path);
+  return quotedTextRecord(`${ref}=`, value, max, path, atomic);
+}
+
+export function quotedTextRecord(prefix: string, value: string, max: number, path: string, atomic?: readonly AtomicTextRange[]) {
+  return boundedToken([prefix, piece(value, quoteCell, atomic)], max, path);
 }
 
 export interface PortableWorksheetCell {

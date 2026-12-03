@@ -6,7 +6,7 @@ import type {
 import type { WorkbookIR, LineBlock, WorksheetReading } from './grid-types.js';
 import { jsonBytes } from './resource-registry.js';
 import { normalizeSelection } from './selection.js';
-import { projectWorkbook, formulaLegend, workbookAudit, parseRange } from './grid.js';
+import { projectWorkbook, formulaLegend, workbookAudit, parseRange, worksheetDetailExtent } from './grid.js';
 import { gridCoverageAlert } from './reading-semantics.js';
 import type { LineExtent } from './reading-facts.js';
 import { recalculateWorkbook } from './workbook-recalculator.js';
@@ -94,12 +94,11 @@ export async function workbookDetail(owner: WorkbookReadingResources, state: Res
   if (!sheet || sheet.expanded === false) fail('RESOURCE_NOT_FOUND', 'The worksheet is outside this frozen selection.');
   const range = start && end ? `${start}:${end}` : undefined;
   const selected = normalizeSelection(state.format, { sheet: sheet.name, range: range ?? address }, owner.config)!;
-  const bounds = sheet.selectedRange ?? state.recipe.selection?.range ?? sheet.contentRange
-    ?? root.workbookSheets?.find(item => item.index === Number(index))?.range;
   if (selected.range) {
-    if (!bounds) fail('RESOURCE_NOT_FOUND', 'The requested cell or range is outside this frozen selection.');
-    const want = parseRange(selected.range), have = parseRange(bounds);
-    if (want.firstRow < have.firstRow || want.lastRow > have.lastRow
+    const frozen = sheet.selectedRange ?? state.recipe.selection?.range;
+    const have = frozen ? parseRange(frozen) : worksheetDetailExtent(sheet, root.workbookSheets?.find(item => item.index === Number(index))?.range);
+    const want = parseRange(selected.range);
+    if (!have || want.firstRow < have.firstRow || want.lastRow > have.lastRow
       || want.firstCol < have.firstCol || want.lastCol > have.lastCol) {
       fail('RESOURCE_NOT_FOUND', 'The requested cell or range is outside this frozen selection.');
     }

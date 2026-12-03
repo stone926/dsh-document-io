@@ -16,7 +16,7 @@
 
 工作簿的 HTML 和 Markdown 按冻结工作表生成完整的结构表，共用单元格值、公式缓存/重算结果、超链接与批注提取逻辑（`worksheetCellPortable`）。HTML 输出带 `data-cell`、`data-formula`、跨行跨列和每表 `<aside class="sheet-comments">` 的表格；Markdown 对无合并且不超过 256 列的工作表输出管道表，含合并区域或超宽的工作表使用 HTML `<table>`，空表标注 `*(empty sheet)*`，单元格批注附于各表 `### Comments` 小节。CSV/TSV 接受一张表或一个选区，保留保存值、来源公式和 `semantics.json`，合并覆盖位置为空。单格及区域 JSON URI 按需从冻结 IR 解析，选区超出该绑定覆盖时返回资源错误。
 
-非 Word 格式的 `source` 导出（包括 PDF、演示稿、工作簿和电子书）统一以 `INVALID_ARGUMENT` 拒绝，说明仅 Word 资源支持 `source` 导出。演示稿和电子书的 Markdown/HTML 导出通过 `portable-text.ts` 保留数学公式片段、上下标标签、引用块和管道表 `<br>` 换行，并对导出图片按引用行位置内联替换对应标记；表格叶在无合并且无嵌套表时输出 Markdown 管道表。
+非 Word 格式的 `source` 导出（包括 PDF、演示稿、工作簿和电子书）统一以 `INVALID_ARGUMENT` 拒绝，说明仅 Word 资源支持 `source` 导出。演示稿和电子书的 Markdown/HTML 导出通过 `portable-text.ts` 保留数学公式片段、上下标标签、引用块和管道表 `<br>` 换行，并对导出图片按引用行位置内联替换对应标记；表格叶在无合并且无嵌套表时输出 Markdown 管道表。演示稿中与表格单元格关联的公式预览随资产导出，表格数据保留各单元格对应的预览文件路径。
 
 PDF 根 Text/Markdown/HTML/JSON 导出先完整提取并校验全部物理页；显式 pages 只完成所选页集合并明确 selection。Text 保留生成的 `[page n]`，Markdown 使用安全文字围栏，HTML 使用转义 `<pre>`；reading.txt、page-index.json 和 source-map.json 区分原始文字与 generated marker。页记录携带已绑定的逻辑文字声明和源范围。选页导出保留原物理页号和页内声明编号。PDF 原生文字没有可用结构表供 CSV/TSV 猜造表格。PDF/PPT 可用 pages 选择；DOCX/工作簿没有可靠原生页文本映射。PNG 文档必须显式 pages（如 `1,3-5` 或 `all`）；图片叶/区域图不能再混 pages。
 

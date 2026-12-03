@@ -65,22 +65,32 @@ async function run() {
     if (picture) ((picture.imageIssues ??= []) as unknown[]).push(issue);
   }
   parsed.warnings = parsed.warnings.filter(warning => !warning.startsWith('EBOOK_VISUAL_CONTENT_OMITTED:'));
-  const available = images.assets.filter(asset => asset.pngPath || asset.normalizationDeferred).length;
-  const unavailable = parsed.document.pictures.filter(picture => ['img', 'image', 'svg'].includes(String(picture.kind))).length - available;
-  const mediaCount = parsed.document.pictures.filter(picture => ['audio', 'video'].includes(String(picture.kind))).length;
-  if (available) parsed.warnings.push('EBOOK_IMAGE_PIXELS_DEFERRED: Embedded image pixels are linked as separate resources; read their image URI to inspect them.');
-  if (unavailable) {
-    parsed.warnings.push(`EBOOK_IMAGE_UNAVAILABLE: Image resources are unavailable for ${unavailable} occurrences; source evidence records the affected objects.`);
-    const availableKeys = new Set(images.assets.filter(asset => asset.pngPath || asset.normalizationDeferred).map(asset => Number(asset.key)));
-    for (const [index, picture] of parsed.document.pictures.entries()) {
-      if (availableKeys.has(index) || !['img', 'image', 'svg'].includes(String(picture.kind)) || !picture.blockId) continue;
-      const section = parsed.document.sections[Number(picture.section) - 1];
-      if (section) sectionIssue(section, 'EBOOK_IMAGE_UNAVAILABLE');
+  const availableKeys = new Set(images.assets.filter(asset => asset.pngPath || asset.normalizationDeferred).map(asset => Number(asset.key)));
+  let unavailable = 0, unavailableStylesheet = 0, mediaCount = 0, availableInReading = 0;
+  for (const [index, picture] of parsed.document.pictures.entries()) {
+    const section = picture.blockId ? parsed.document.sections[Number(picture.section) - 1] : undefined;
+    if (['audio', 'video'].includes(String(picture.kind))) {
+      mediaCount++;
+      if (section) sectionIssue(section, 'EBOOK_MEDIA_STATIC_PLACEHOLDER');
+    } else if (availableKeys.has(index)) {
+      if (picture.usage !== 'stylesheet') availableInReading++;
+    } else if (['img', 'image', 'svg'].includes(String(picture.kind))) {
+      if (picture.usage === 'stylesheet') unavailableStylesheet++;
+      else {
+        unavailable++;
+        if (section) sectionIssue(section, 'EBOOK_IMAGE_UNAVAILABLE');
+      }
     }
   }
+  if (availableInReading) parsed.warnings.push('EBOOK_IMAGE_PIXELS_DEFERRED: Embedded image pixels are linked as separate resources; read their image URI to inspect them.');
+  if (unavailable) {
+    parsed.warnings.push(`EBOOK_IMAGE_UNAVAILABLE: Image resources are unavailable for ${unavailable} occurrences; source evidence records the affected objects.`);
+  }
+  if (unavailableStylesheet) parsed.warnings.push(`EBOOK_STYLESHEET_IMAGE_UNAVAILABLE: ${unavailableStylesheet} stylesheet image reference(s) are unavailable; see ebook image evidence.`);
   if (mediaCount) parsed.warnings.push(`EBOOK_MEDIA_STATIC_PLACEHOLDER: ${mediaCount} audio/video occurrence(s) retain static placeholders; offline HTML uses verified package media when available.`);
-  parsed.coverage.imageAssets = { occurrences: images.assets.length, available, issues: images.issues.length };
-  const imageIssues = images.issues.filter(issue => !/^(?:font|media):/.test(issue.key));
+  parsed.coverage.imageAssets = { occurrences: images.assets.length, available: availableKeys.size, issues: images.issues.length };
+  const imageIssues = images.issues.filter(issue => !/^(?:font|media):/.test(issue.key)
+    && parsed.document.pictures[Number(issue.key)]?.usage !== 'stylesheet');
   if (imageIssues.length) parsed.warnings.push(`EBOOK_IMAGE_EXTRACTION: ${imageIssues.length} image occurrence(s) need attention; see ebook image evidence.`);
   for (const issue of images.issues.filter(issue => issue.key.startsWith('font:'))) parsed.warnings.push(`EBOOK_FONT_RESOURCE: ${issue.source}: ${issue.code}: ${issue.message}`);
   for (const issue of images.issues.filter(issue => issue.key.startsWith('media:'))) parsed.warnings.push(`EBOOK_MEDIA_RESOURCE: ${issue.source}: ${issue.code}: ${issue.message}`);

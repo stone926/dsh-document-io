@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import test from 'node:test';
 import { unzipSync, zipSync } from 'fflate';
 import { DocumentService } from '../dist/document-service.js';
-import { projectWorkbook } from '../dist/grid.js';
+import { projectWorkbook, workbookAudit } from '../dist/grid.js';
 import { gridCoverageAlert } from '../dist/reading-semantics.js';
 import { resourceUri } from '../dist/resource-uri.js';
 import { inspectXlsx, prepareXlsxRange, readXlsxWorkbook } from '../dist/xlsx-package.js';
@@ -37,6 +37,95 @@ function workbookMetadataFixture(cells, links = [], parts = {}) {
 const dateStyles = ['styles', `<styleSheet xmlns="${sheet}"><cellXfs count="1"><xf numFmtId="14"/></cellXfs></styleSheet>`];
 const strings = ['sharedStrings', `<sst xmlns="${sheet}"><si><t>Linked text</t></si></sst>`];
 const storedNumber = '<c r="A1"><v>44562</v></c>';
+const drawingPart = 'xl/metadata/drawing.data';
+const drawingXml = content => `<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
+  xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${content}</xdr:wsDr>`;
+
+function drawingFixture(anchors, cells = storedNumber) {
+  const files = unzipSync(workbookMetadataFixture(cells, [], { [drawingPart]: ['drawing', drawingXml(anchors)] }));
+  files['xl/worksheets/_rels/sheet1.xml.rels'] = Buffer.from(`<Relationships xmlns="${packageRels}">
+    <Relationship Id="draw" Type="${office}/drawing" Target="../metadata/drawing.data"/></Relationships>`);
+  files['xl/worksheets/sheet1.xml'] = Buffer.from(Buffer.from(files['xl/worksheets/sheet1.xml']).toString()
+    .replace('</worksheet>', `<drawing xmlns:r="${office}" r:id="draw"/></worksheet>`));
+  return files;
+}
+
+test('worksheet drawing text uses package relationships, anchor ranges and saved text order', async () => {
+  const longText = '长'.repeat(220);
+  const shape = `<xdr:sp><xdr:nvSpPr><xdr:cNvPr name="Plan"/></xdr:nvSpPr>
+    <xdr:txBody><a:p><a:r><a:t>工作</a:t></a:r><a:br/><a:fld><a:t>plan</a:t></a:fld></a:p>
+    <a:p/><a:p><a:r><a:t>${longText}</a:t></a:r></a:p></xdr:txBody></xdr:sp>`;
+  const marker = (tag, col, row) => `<xdr:${tag}><xdr:col>${col}</xdr:col><xdr:colOff>0</xdr:colOff>
+    <xdr:row>${row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:${tag}>`;
+  const files = drawingFixture(`<xdr:twoCellAnchor>${marker('from', 1, 1)}${marker('to', 4, 7)}
+      <xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr hidden="1"/></xdr:nvGrpSpPr><xdr:grpSp>${shape}</xdr:grpSp></xdr:grpSp></xdr:twoCellAnchor>
+    <xdr:absoluteAnchor><xdr:sp><xdr:txBody><a:p><a:r><a:t>Absolute note</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:absoluteAnchor>
+    <xdr:oneCellAnchor>${marker('from', 0, 8)}<xdr:pic/></xdr:oneCellAnchor>`);
+  const bytes = Buffer.from(zipSync(files));
+  const { book } = await readXlsxWorkbook(bytes, {});
+  const [object] = book.sheets[0].objects;
+  assert.equal(object.coverage, 'partial-shape-text');
+  assert.equal(object.drawing.part, drawingPart);
+  assert.deepEqual(object.drawing.textShapes, [
+    { anchor: 'two-cell', range: 'B2:D7', name: 'Plan', hidden: true, paragraphs: ['工作\nplan', '', longText] },
+    { anchor: 'absolute', range: undefined, paragraphs: ['Absolute note'] },
+  ]);
+  const { lines } = projectWorkbook(book, { maxLineChars: 170 });
+  assert.match(lines[0], /objects with uninterpreted content: 1 drawing/);
+  assert.equal(lines[1], '[Drawing text 1 B2:D7; hidden] "工作\\nplan"');
+  assert.match(lines[2], /^\[Drawing text 1 B2:D7; hidden\] "长+"…\[\+\d+ chars sheets\/s1\/data\.json\]$/u);
+  assert.equal(lines[3], '[Drawing text 2 (absolute anchor)] "Absolute note"');
+  assert.equal(lines[4], 'A1=44562');
+  const selection = { sheet: 'Data', range: 'D7' };
+  const { book: selected } = await readXlsxWorkbook(bytes, {}, selection);
+  const scoped = workbookAudit(book, { selection });
+  assert.deepEqual(selected.sheets[0].objects, scoped.sheets[0].objects);
+  assert.equal(selected.sheets[0].objects[0].drawing.textShapes.length, 1);
+  assert.equal(projectWorkbook(selected).lines[1], lines[1]);
+  for (const range of ['A1', 'E7', 'D8']) {
+    const unrelated = await readXlsxWorkbook(bytes, {}, { sheet: 'Data', range });
+    assert.deepEqual(unrelated.book.sheets[0].objects[0].drawing.textShapes, []);
+  }
+  const oversizedParagraph = '<a:r><a:t>' + '"'.repeat(800) + '</a:t></a:r>';
+  files[drawingPart] = Buffer.from(Buffer.from(files[drawingPart]).toString().replace(`<a:r><a:t>${longText}</a:t></a:r>`,
+    oversizedParagraph.repeat(5)));
+  const oversized = Buffer.from(zipSync(files));
+  await assert.rejects(readXlsxWorkbook(oversized, { maxArtifactBytes: 6000 }), { code: 'DOCUMENT_TOO_LARGE', message: /Worksheet drawing text/ });
+  const bounded = await readXlsxWorkbook(oversized, { maxArtifactBytes: 6000 }, { sheet: 'Data', range: 'A1' });
+  assert.equal(bounded.book.sheets[0].objects[0].drawing.textShapes.length, 0);
+  files[drawingPart] = Buffer.from('<broken');
+  const unavailable = await readXlsxWorkbook(Buffer.from(zipSync(files)), {});
+  assert.deepEqual(projectWorkbook(unavailable.book).lines, ['[Sheet 1/1 "Data" A1:A1; objects not interpreted: 1 drawing]', 'A1=44562']);
+});
+
+test('worksheet drawing evidence preserves visual notices and accepts anchored ranges beyond stored cells', async t => {
+  const text = '<xdr:txBody><a:p><a:r><a:t>Map</a:t></a:r></a:p></xdr:txBody>';
+  const geometry = '<xdr:spPr><a:prstGeom prst="ellipse"/></xdr:spPr>';
+  const picture = '<xdr:spPr><a:blipFill><a:blip/></a:blipFill></xdr:spPr>';
+  for (const properties of [geometry, picture]) {
+    for (const body of ['', text]) {
+      const files = drawingFixture(`<xdr:absoluteAnchor><xdr:sp>${properties}${body}</xdr:sp></xdr:absoluteAnchor>`, '');
+      const { book } = await readXlsxWorkbook(Buffer.from(zipSync(files)), {});
+      const { lines } = projectWorkbook(book);
+      assert.match(lines[0], body ? /no cell records; objects with uninterpreted content: 1 drawing/ : /no cell records; objects not interpreted: 1 drawing/);
+      assert.equal(lines.length, body ? 2 : 1);
+    }
+  }
+  const files = drawingFixture(`<xdr:oneCellAnchor><xdr:from><xdr:col>5</xdr:col><xdr:row>5</xdr:row></xdr:from>
+    <xdr:sp>${text}</xdr:sp></xdr:oneCellAnchor>`, '');
+  const workspace = await workspaceTemporary('docio-xlsx-drawing-');
+  const service = new DocumentService({}, { workspace });
+  t.after(async () => {
+    await service.close();
+    await rm(workspace, { recursive: true, force: true });
+  });
+  const args = { source: memorySource('drawing.xlsx', Buffer.from(zipSync(files))), format: 'xlsx' };
+  const root = await service.readResource(args);
+  assert.ok(root.lines.some(line => line.text === '[Drawing text 1 F6] "Map"'));
+  const audit = await service.readResource({ ...args, resourceUri: resourceUri(root.source.mount, 'sheets/s1/ranges/F6-F6/data.json') });
+  assert.deepEqual(JSON.parse(audit.lines.map(line => line.text).join('\n')).sheets[0].objects[0].drawing.textShapes,
+    [{ anchor: 'one-cell', range: 'F6', paragraphs: ['Map'] }]);
+});
 
 test('worksheet comments follow cell records and recover from frozen workbook and range URIs', async t => {
   const threadNamespace = 'http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments';

@@ -84,6 +84,24 @@ for (const number of [-1, 0, MAX_CHINESE_COUNTING_VALUE + 1, 10 ** 12, 1.5, '3']
   });
 }
 
+test('Taiwanese thousand numbering follows Word at tens, zero gaps, myriads and the upper limit', async () => {
+  for (const [number, expected] of [
+    [-1, undefined], [0, '零'], [3, '三'], [10, '十'], [11, '十一'], [19, '十九'], [101, '一百零一'],
+    [1010, '一千零一十'], [10001, '一萬零一'], [11000, '一萬一千'], [100000, '一十萬'],
+    [109999, '一十萬零九千九百九十九'], [909090, '九十萬零九千零九十'], [999999, '九十九萬九千九百九十九'],
+    [1000000, ''],
+  ]) assert.equal(formatNumber(number, 'taiwaneseCountingThousand'), expected, String(number));
+
+  const context = await numberingContext(level(0, 'taiwaneseCountingThousand', '%1、', { start: 1 }));
+  for (const expected of ['一、', '二、', '三、']) {
+    const [numbering, issues] = await numbered(context, { numId: 3, ilvl: 0 });
+    assert.deepEqual([numbering.resolvedMarker, numbering.status, issues], [expected, 'resolved', []]);
+  }
+  const capped = await numberingContext(level(0, 'taiwaneseCountingThousand', '%1', { start: 1_000_000 }));
+  const [empty, issues] = await numbered(capped, { numId: 3, ilvl: 0 });
+  assert.deepEqual([empty.resolvedMarker, empty.status, empty.markerFatalCodes, issues], ['', 'resolved', [], []]);
+});
+
 for (const [number, expected] of [[1, '①'], [9, '⑨'], [10, '⑩'], [20, '⑳'], [21, '㉑'], [22, '㉒'], [35, '㉟'], [36, '㊱'], [37, '㊲'], [50, '㊿']]) {
   test(`the enclosed circle format writes ${number} as ${expected}`, () => {
     assert.equal(formatNumber(number, 'decimalEnclosedCircle'), expected);

@@ -1,15 +1,19 @@
 import type { PdfiumPage } from './pdfium-engine.js';
+import { horizontalFlowOrder, numberedFlowOrder } from './pdf-native-flow-order.js';
 import { chineseInlineOrder, type InlineSourceRanges } from './pdf-native-inline-order.js';
 import { isPdfWhitespace } from './pdf-native-source.js';
 
-const VERSION = 'page-block-layout-v1';
+const VERSION = 'page-block-layout-v3';
 const MAX_LAYOUT_LINES = 20_000;
 const NOTES = /^\s*(?:收稿日期|作者简介|基金项目|通讯作者|Received\s*:|Accepted\s*:)/iu;
 const DOI = /^\s*DOI\s*:/iu;
 
 type Bounds = NonNullable<PdfiumPage['characters'][number]['bbox']>;
 type Layer = 'body' | 'page-note' | 'page-metadata';
-interface SourceLine { text: string; sourceLine: number; bbox?: Bounds; fontSize: number; contentLayer: Layer; layoutEvidence?: string }
+interface SourceLine {
+  text: string; sourceLine: number; bbox?: Bounds; fontSize: number; contentLayer: Layer; layoutEvidence?: string;
+  baseline?: { low: number; high: number }; incompleteGeometry?: boolean;
+}
 export interface PdfLineLocation {
   bbox: Bounds | null; contentLayer: Layer; coordinateOrigin?: 'TOPLEFT'; unit?: 'pdf-point';
   bboxScope?: 'source-native-line'; layoutEvidence?: string;
@@ -44,9 +48,17 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
       if (scalar === '\r' || scalar === '\n' && !previousCr) lineIndex++;
       previousCr = scalar === '\r';
       if (scalar !== '\r' && scalar !== '\n') chineseLines[lineIndex]?.push(character);
-      const bounds = character.bbox;
-      if (!character.generated && !isPdfWhitespace(scalar) && bounds?.every(Number.isFinite) && bounds[0] <= bounds[2] && bounds[1] <= bounds[3]) {
-        withBounds(lines[lineIndex]!, bounds, character.fontSize ?? 0);
+      if (!character.generated && !isPdfWhitespace(scalar)) {
+        const line = lines[lineIndex]!, bounds = character.bbox, baseline = character.horizontalBaseline;
+        if (bounds?.every(Number.isFinite) && bounds[0] <= bounds[2] && bounds[1] <= bounds[3]) {
+          withBounds(line, bounds, character.fontSize ?? 0);
+        } else line.incompleteGeometry = true;
+        if (baseline === undefined || !Number.isFinite(baseline)) line.incompleteGeometry = true;
+        else if (!line.baseline) line.baseline = { low: baseline, high: baseline };
+        else {
+          line.baseline.low = Math.min(line.baseline.low, baseline);
+          line.baseline.high = Math.max(line.baseline.high, baseline);
+        }
       }
     }
   }
@@ -71,7 +83,12 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
   }
   const body = lines.filter(line => line.contentLayer === 'body');
   const separated = lines.filter(line => line.contentLayer !== 'body');
-  const ordered = body.concat(separated);
+  const positionedBody = positioned.filter(line => line.contentLayer === 'body');
+  const flow = horizontalFlowOrder(body, positionedBody);
+  const numbered = flow ? undefined : numberedFlowOrder(body, positionedBody, line => chineseLines[line - 1]);
+  if (flow) for (const line of flow) line.layoutEvidence = 'single-horizontal-flow';
+  if (numbered) for (const line of numbered) line.layoutEvidence = 'aligned-numbered-list';
+  const ordered = (flow ?? numbered ?? body).concat(separated);
   const locations = new Map<number, PdfLineLocation>();
   for (const { sourceLine, bbox, contentLayer, layoutEvidence } of ordered) {
     const glyphs = chineseLines[sourceLine - 1];
@@ -81,6 +98,6 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
       ...(layoutEvidence ? { layoutEvidence } : {}), ...(inlineOrder && { inlineSourceRangesUtf16: inlineOrder }) });
   }
   return { layout: { order: ordered.map(line => line.sourceLine), lines: locations },
-    audit: { version: VERSION, order: 'native-body-then-marginal-lines', admitted: true, separatedLines: separated.length,
-      boundary: 'Body lines retain native order. Horizontal Chinese runs with a shared baseline and unambiguous positions follow their glyph coordinates. Marginal metadata is separated where evidenced.' } };
+    audit: { version: VERSION, order: flow ? 'horizontal-flow-then-marginal-lines' : numbered ? 'numbered-list-then-marginal-lines' : 'native-body-then-marginal-lines', admitted: true, separatedLines: separated.length,
+      boundary: `${flow ? 'A single horizontal flow follows vertical row order.' : numbered ? 'Aligned list numbers and labels follow vertical row order.' : 'Body lines retain native order.'} Horizontal Chinese runs with a shared baseline and unambiguous positions follow their glyph coordinates. Marginal metadata is separated where evidenced.` } };
 }

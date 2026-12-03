@@ -1,5 +1,6 @@
 import type { EbookDocument } from './ebook-parser.js';
 import type { EbookImageAsset } from './ebook-images.js';
+import { ebookInformationalCode } from './ebook-warning-policy.js';
 import type { LineBlock } from './grid-types.js';
 import type { ReadingLandmark } from './resource-types.js';
 import type { AlertParams, AlertUnit, LineRange, PreparedPicture, PublishedResource, ResourceAlert, ResourceReference, TextResource, TextUnits, UnitSpan } from './resource-types.js';
@@ -283,7 +284,8 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
       pictures: picturesBySection.get(section.order) ?? [], tables: [...selectedIds].flatMap(id => { const table = tablesByRef.get(id); return table ? [table] : []; }),
       ...(raw.linkTargets ? { linkTargets: Object.fromEntries(section.links.flatMap(link =>
         Object.hasOwn(raw.linkTargets!, link.href) ? [[link.href, raw.linkTargets![link.href]!]] : [])) } : {}) };
-    resources.push([`sections/${section.order}/reading.txt`, { type: 'text', lines: selected.length ? view.lines.slice(start - 1, end) : ['[No static reading blocks in this section; its source is preserved in section metadata.]'], blocks: selected.map(block => ({ ...block, startLine: block.startLine - start + 1, endLine: block.endLine - start + 1 })), references: [], alerts: view.alerts, raw: sectionRaw, selection: `${sectionLabel(section)}: ${section.title}`, representation: 'ebook-section-reading-v6', processedUnits: 1, totalUnits: 1, semanticQuality: view.semanticQuality,
+    const semanticQuality = section.issueCodes?.some(code => !ebookInformationalCode(code)) ? 'known-loss' : 'not-verified';
+    resources.push([`sections/${section.order}/reading.txt`, { type: 'text', lines: selected.length ? view.lines.slice(start - 1, end) : ['[No static reading blocks in this section; its source is preserved in section metadata.]'], blocks: selected.map(block => ({ ...block, startLine: block.startLine - start + 1, endLine: block.endLine - start + 1 })), references: [], alerts: view.alerts, raw: sectionRaw, selection: `${sectionLabel(section)}: ${section.title}`, representation: 'ebook-section-reading-v6', processedUnits: 1, totalUnits: 1, semanticQuality,
       ...(selected.length && !section.supplemental ? { units: singleUnit('section', section.order, totalUnits, end - start + 1, section.title) } : {}) }]);
     resources.push([`sections/${section.order}/meta.json`, { type: 'text', lines: [], raw: section, references: [], alerts: [], selection: `${sectionLabel(section)} source evidence`, representation: 'ebook-section-source-v6', processedUnits: 1, totalUnits: 1 }]);
   }

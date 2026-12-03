@@ -106,6 +106,54 @@ test('evidenced margin labels move after body text with original line and geomet
   assert.deepEqual(project({ ...page, rotation: 90 }).view, ['[page 1]', ...lines]);
 });
 
+test('orders a geometrically continuous horizontal flow while retaining native line provenance', () => {
+  const lines = ['Footer', 'Third item', 'First item', 'Second item', '4.', 'Fourth item'];
+  const boxes = [[100, 700, 190, 708], [10, 140, 160, 148], [10, 100, 160, 108],
+    [10, 120, 160, 128], [10, 160, 20, 168], [30, 159, 160, 167]];
+  const makePage = change => {
+    let line = 0;
+    return native(lines.join('\n'), value => {
+      if (value === '\n') line++;
+      return { bbox: boxes[line], horizontalBaseline: boxes[line][3], fontSize: 10, ...change(line) };
+    });
+  };
+  const { view, rows, diagnostics } = project(makePage(() => ({})));
+  assert.deepEqual(view, ['[page 1]', 'First item', 'Second item', 'Third item', '4.', 'Fourth item', 'Footer']);
+  assert.deepEqual(rows.slice(1).map(([, mapping]) => mapping.sourceLine), [3, 4, 2, 5, 6, 1]);
+  assert.equal(rows[1][1].layoutEvidence, 'single-horizontal-flow');
+  assert.equal(diagnostics.layout.order, 'horizontal-flow-then-marginal-lines');
+  const incompatible = [
+    line => line === 2 ? { horizontalBaseline: undefined } : {},
+    line => line === 5 ? { bbox: [300, 159, 500, 167] } : {},
+    line => line === 0 ? { bbox: [300, 100, 500, 108], horizontalBaseline: 108 } : {},
+  ];
+  for (const change of incompatible) assert.deepEqual(project(makePage(change)).view, ['[page 1]', ...lines]);
+});
+
+test('repositions detached numbered-list labels only where intact rows corroborate their alignment', () => {
+  const make = (number = '2', labelLeft = 220) => {
+    const texts = ['概覽', '1 開頭', number, '3 結尾', '正文'];
+    const tops = [12, 103, 157, 203, 153];
+    let line = 0, column = 0;
+    return native(texts.join('\n'), value => {
+      if (value === '\n') { line++; column = 0; return {}; }
+      const i = column++;
+      if (value === ' ') return { generated: true };
+      const marker = /\d/u.test(value);
+      const left = marker ? 172 : line === 0 ? 125 + i * 8 : line === 4 ? labelLeft + i * 8 : 220 + (i - 2) * 8;
+      const top = tops[line] + (marker && line !== 2 ? 4 : 0);
+      return { bbox: [left, top, left + 7, top + (marker ? 13 : 24)], horizontalBaseline: top + 18,
+        fontSize: marker ? 20 : 28 };
+    });
+  };
+  const { view, rows, diagnostics } = project(make());
+  assert.deepEqual(view, ['[page 1]', '概覽', '1 開頭', '2', '正文', '3 結尾']);
+  assert.deepEqual(rows.slice(1).map(([, mapping]) => mapping.sourceLine), [1, 2, 3, 5, 4]);
+  assert.equal(rows[4][1].layoutEvidence, 'aligned-numbered-list');
+  assert.equal(diagnostics.layout.order, 'numbered-list-then-marginal-lines');
+  for (const page of [make('8'), make('2', 340)]) assert.deepEqual(project(page).view, ['[page 1]', ...pdfSourceLines(page.text)]);
+});
+
 test('reorders displaced Chinese font runs only for an unambiguous horizontal prose line', () => {
   const make = (text = '甲丙 乙', change = () => ({})) => native(text, (char, index) => {
     if (char === ' ') return { generated: true };

@@ -46,7 +46,8 @@ export function mergeRecalculatedWorkbook(source: WorkbookIR, output: WorkbookIR
       for (const cell of originals.values()) {
         if (!calculated.has(cell.address) && (cell.kind === 'blank' || cell.comments?.length)) cells.push(structuredClone(cell));
       }
-      return { ...structuredClone(next), order: sheet.order, cells, contentRange: commentExtent(next.contentRange, cells) };
+      return { ...structuredClone(next), order: sheet.order, cells, objects: structuredClone(sheet.objects),
+        contentRange: commentExtent(next.contentRange, cells) };
     }),
     coverage: { ...source.coverage, formulaEvaluation: 'office-engine', cacheFreshness: 'source-cache-unverified', resultOrigin: 'recalculated-file' },
   };

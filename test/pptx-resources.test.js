@@ -7,7 +7,8 @@ import { createHash } from 'node:crypto';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import sharp from 'sharp';
 import { DocumentService } from '../dist/document-service.js';
-import { namedOlePackage } from './pptx-ole-fixture.js';
+import { frame, namedOlePackage, object } from './pptx-ole-fixture.js';
+import { mathTypeOle } from './embedded-equation-fixture.js';
 import { docx } from './word-docx-fixture.js';
 
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
@@ -76,6 +77,58 @@ async function service(t, input, config = {}) {
     stat: async () => ({ kind: 'file', version: 'v1', size: input.byteLength }), open: async function* () { yield input; } };
   return { app, args: { source, format: 'pptx' }, calls, workspace };
 }
+
+const equation = (id, name, x, y = 240) => frame(id, object(name, 'Equation.DSMT4', { saved: true }))
+  .replace(/<p:xfrm>.*?<\/p:xfrm>/u, '<p:xfrm>' + bounds(x, y, 40, 12) + '</p:xfrm>');
+const mtef = (character, extra = []) => mathTypeOle(Buffer.concat([
+  Buffer.from([5, 1, 0, 6, 0]), Buffer.from('DSMT6\0\0'),
+  Buffer.from([1, 0, 2, 0, 131, character.charCodeAt(0), 0, ...extra, 0, 0]),
+]));
+
+test('positioned decoded equation previews remain available as table cell evidence', async t => {
+  const parts = unzipSync(file());
+  const page = 'ppt/slides/first.xml', relationships = 'ppt/slides/_rels/first.xml.rels';
+  const equations = equation(14, 'decoded', 130) + equation(15, 'partial', 325) + equation(16, 'overlay', 130, 204);
+  parts[page] = strToU8(Buffer.from(parts[page]).toString().replace('</p:spTree>', equations + '</p:spTree>'));
+  parts[relationships] = strToU8(rels(['image', 'image', '../media/picture.png'],
+    ['decoded', 'oleObject', '../embeddings/decoded.bin'], ['partial', 'oleObject', '../embeddings/partial.bin'],
+    ['overlay', 'oleObject', '../embeddings/overlay.bin']));
+  parts['ppt/embeddings/decoded.bin'] = mtef('x');
+  parts['ppt/embeddings/partial.bin'] = mtef('y', [102, 1, 0x7a]);
+  parts['ppt/embeddings/overlay.bin'] = mtef('z');
+  const { app, args } = await service(t, Buffer.from(zipSync(parts)));
+  const view = item => item.lines.map(line => line.text).join('\n');
+  const reading = await app.readResource({ ...args, page: 1, limit: 150 });
+  assert.match(view(reading), /r2c1="\$x\$"/u);
+  assert.match(view(reading), /1 positioned formula outside the grid; view="image" page=1/u);
+  assert.match(view(reading), /^\$z\$$/mu);
+  assert.doesNotMatch(view(reading), /\[figure slides\/1\/figures\/2\//u);
+  assert.match(view(reading), /\[figure slides\/1\/figures\/3\/image\.png\]/u);
+  const grid = await app.readResource({ ...args, resourceUri: reading.root + 'slides/1/tables/1/grid.txt' });
+  assert.ok(grid.references.some(reference => reference.label === 'Saved formula previews by cell'));
+  assert.ok(grid.references.some(reference => reference.label === 'Slide text with positioned formulas'));
+  const path = 'slides/1/figures/2/image.png';
+  const evidence = await app.readResource({ ...args, resourceUri: reading.root + 'slides/1/tables/1/data.json', limit: 150 });
+  const data = JSON.parse(view(evidence));
+  assert.deepEqual(data.formulaPreviews, [{ row: 1, column: 0, picture: 'slide:1:pictures:2', resource: path }]);
+  assert.equal(data.formulaOverlaySources.length, 1);
+  const image = await app.renderResource({ ...args, resourceUri: reading.root + path });
+  assert.deepEqual(image.image, png);
+  const exported = await app.exportResource({ ...args, pages: '1', exportFormat: 'html' });
+  assert.ok(exported.files.some(entry => entry.name === path));
+  assert.ok(!exported.files[0].data.toString().includes(path));
+  const html = await app.exportResource({ ...args, resourceUri: reading.root + 'slides/1/tables/1/table.html', exportFormat: 'html' });
+  const tableFiles = new Map(html.files.map(entry => [entry.name, entry.data]));
+  assert.equal(JSON.parse(tableFiles.get('slides/1/tables/1/data.json')).formulaPreviews[0].resource, path);
+  assert.deepEqual(tableFiles.get(path), png);
+
+  const narrow = await service(t, Buffer.from(zipSync(parts)), { maxLineChars: 18 });
+  const selected = await narrow.app.readResource({ ...narrow.args, page: 1 });
+  const state = await narrow.app.resources.registry.load(selected.source.mount);
+  const wrapped = state.resources['slides/1/tables/1/grid.txt'];
+  const overlay = wrapped.alerts.find(alert => alert.params?.positionedFormulaOverlay);
+  assert.deepEqual(overlay.lines, [{ start: 1, end: wrapped.lines.length }]);
+});
 
 test('embedded Office routes expose native reading and are bound to the verified containing file', async t => {
   const child = file();
@@ -359,7 +412,7 @@ test('unavailable figure references retain their own reasons and lines on each s
   assert.deepEqual(assets.resources.map(item => item.reason), ['embedded-image-external', 'embedded-image-unavailable']);
 });
 
-test('whole-presentation picture budget and selected-page pixels retain their own frozen evidence', async t => {
+for (const tablePreview of [false, true]) test(`whole-presentation ${tablePreview ? 'formula preview' : 'picture'} budget and selected-page pixels retain their own frozen evidence`, async t => {
   async function image(seed) {
     const width = 250, height = 160, channels = 3, pixels = Buffer.alloc(width * height * channels);
     let value = seed;
@@ -372,7 +425,14 @@ test('whole-presentation picture budget and selected-page pixels retain their ow
     return sharp(pixels, { raw: { width, height, channels } }).jpeg().toBuffer();
   }
   const jpeg = await Promise.all([image(522), image(963)]);
-  const bytes = file(false, jpeg);
+  let bytes = file(false, jpeg);
+  if (tablePreview) {
+    const parts = unzipSync(bytes), page = 'ppt/slides/second.xml';
+    parts[page] = strToU8(Buffer.from(parts[page]).toString().replace(picture(9, 400), equation(9, 'decoded', 325)));
+    parts['ppt/slides/_rels/second.xml.rels'] = strToU8(rels(['image', 'image', '../media/second.jpg'], ['decoded', 'oleObject', '../embeddings/decoded.bin']));
+    parts['ppt/embeddings/decoded.bin'] = mtef('y');
+    bytes = Buffer.from(zipSync(parts));
+  }
   const first = await service(t, bytes, { maxArtifactBytes: 45 * 1024 });
   const second = await service(t, bytes, { maxArtifactBytes: 45 * 1024 });
   const whole = await first.app.readResource({ ...first.args, limit: 200 });
@@ -380,6 +440,12 @@ test('whole-presentation picture budget and selected-page pixels retain their ow
   const group = await first.app.exportResource({ ...first.args, exportFormat: 'text', pages: 'all', include_assets: true });
   assert.equal(group.coverage.assets, 'partial');
   assert.ok(!group.files.some(file => file.name === 'slides/2/figures/1/image.jpg'));
+  if (tablePreview) {
+    const files = new Map(group.files.map(file => [file.name, file.data]));
+    const preview = JSON.parse(files.get('slides/2/tables/1/document/data.json')).formulaPreviews[0];
+    assert.equal(preview.resource, 'slides/2/figures/1/document-meta.json');
+    assert.equal(JSON.parse(files.get(preview.resource)).limitation, 'embedded-image-total-byte-budget');
+  }
   const selectedExport = await first.app.exportResource({ ...first.args, exportFormat: 'text', pages: '2', include_assets: true });
   assert.deepEqual(selectedExport.files.find(file => file.name === 'slides/2/figures/1/image.jpg')?.data, jpeg[1]);
   const page = await first.app.readResource({ ...first.args, page: 2, limit: 200 });
@@ -393,6 +459,12 @@ test('whole-presentation picture budget and selected-page pixels retain their ow
   const base = 'slides/2/figures/1';
   assert.equal(state.resources[`${base}/document-meta.json`].raw.limitation, 'embedded-image-total-byte-budget');
   assert.equal(state.resources[`${base}/meta.json`].raw.evidence, 'embedded-asset');
+  if (tablePreview) {
+    const table = await first.app.exportResource({ ...first.args, exportFormat: 'json', include_assets: true,
+      resourceUri: page.root + 'slides/2/tables/1/data.json' });
+    const preview = JSON.parse(table.files[0].data).formulaPreviews[0];
+    assert.deepEqual(table.files.find(file => file.name === preview.resource)?.data, jpeg[1]);
+  }
   const resourceUri = page.root + `${base}/image.jpg`;
   const read = await first.app.renderResource({ ...first.args, resourceUri, imageOutput: 'attachment' });
   assert.deepEqual([read.width, read.height, read.mimeType], [250, 160, 'image/jpeg']);

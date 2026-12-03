@@ -45,6 +45,7 @@ interface Slide {
   styles: DrawingTextStyles;
   theme?: DrawingFontTheme;
   furniture: PptxText[];
+  equationPreviews: Map<PptxText, string>;
   structure: PptxStructure;
 }
 
@@ -301,8 +302,9 @@ export class PptxSlideReader {
       const math = this.compatibility.mathObject(node.element);
       if (math) {
         const formula = this.text(slide, 'paragraph', '$' + math.text + '$', node.box, math.sourceId);
-        const preview = isXml(node.element, P, 'pic') ? this.pictureBlock(slide, node).items ?? [] : [];
-        block = { box: node.box, items: [formula, ...preview] };
+        const preview = isXml(node.element, P, 'pic') ? this.pictureBlock(slide, node).items?.[0] : undefined;
+        if (preview && math.complete) slide.equationPreviews.set(formula, preview.self_ref!);
+        block = { box: node.box, items: preview ? [formula, preview] : [formula] };
       } else if (node.isGroup) {
         const grid = node.gridTrusted && detectShapeGrid(node, slide.slideNumber);
         if (grid) block = this.gridBlock(slide, node, grid);
@@ -439,7 +441,7 @@ export class PptxSlideReader {
           audit.resolution = 'agreed';
         } else if (text && (normalized ? normalized.empty || verifiedEquation : !occupied)) {
           audit.resolution = target ? 'recovered-at-normalized-shape' : 'recovered-at-source-position';
-          if (target) this.compatibility.originalEquation(target.element, sourceId, text, normalized?.run);
+          if (target) this.compatibility.originalEquation(target.element, sourceId, text, verifiedEquation, normalized?.run);
           else blocks.push({ box: bounds, items: [this.text(slide, 'paragraph', `$${text}$`, bounds, sourceId)] });
         } else if (math.formulaFragment && (!normalized || normalized.empty) && !occupied) {
           const { fragment, relatedPart } = math.formulaFragment;
@@ -476,7 +478,7 @@ export class PptxSlideReader {
   }
 
   async read(page: number, part: string, original?: OriginalPptSlide):
-    Promise<{ page: PptxPage; structure: PptxStructure; items: PptxItem[] }> {
+    Promise<{ page: PptxPage; structure: PptxStructure; items: PptxItem[]; equationPreviews: ReadonlyMap<PptxText, string> }> {
     const root = await this.pkg.xml(part, 'sld');
     const hidden = hiddenSlide(root.ns, root.local, get(root, 'show'));
     const relationships = await this.pkg.relations(part);
@@ -491,7 +493,7 @@ export class PptxSlideReader {
       sourcePart: part, sourceSlide: page, ...(hidden && { hidden }) };
     const structure: PptxStructure = { schema: 'presentation-structure-v1', pages: { [page]: record }, texts: [], tables: [], pictures: [] };
     const slide: Slide = { page, slideNumber: page + this.pkg.directory.firstSlideNumber - 1,
-      part, relationships, embeddedWords, styles, theme, furniture: [], structure };
+      part, relationships, embeddedWords, styles, theme, furniture: [], equationPreviews: new Map(), structure };
     const tree = shapeTreeElement(root);
     const items: PptxItem[] = [];
     if (tree) {
@@ -503,6 +505,6 @@ export class PptxSlideReader {
     if (notes) items.push(notes);
     await this.comments(slide, items);
     for (const item of slide.furniture) items.push(item);
-    return { page: record, structure, items };
+    return { page: record, structure, items, equationPreviews: slide.equationPreviews };
   }
 }

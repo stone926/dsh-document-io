@@ -37,7 +37,7 @@ export function* linePieces(line: string, max: number, continued = false) {
   yield { start, end: line.length, prefix };
 }
 
-interface WrappedFacts { extents?: LineExtent[]; references?: ResourceReference[]; atomicLines?: Set<number> }
+interface WrappedFacts { extents?: LineExtent[]; located?: Pick<ResourceReference, 'lines'>[]; atomicLines?: Set<number> }
 export function safeLines(lines: string[], max: number, blocks: LineBlock[] = [], facts: WrappedFacts = {}) {
   const result = [], starts = [1], unsplittable = new Set<string>();
   for (const [index, line] of lines.entries()) {
@@ -59,8 +59,8 @@ export function safeLines(lines: string[], max: number, blocks: LineBlock[] = []
     entry.startLine = startLine;
     entry.endLine = endLine;
   }
-  for (const reference of facts.references ?? []) {
-    if (reference.lines) reference.lines = reference.lines.map(range => lineRange(starts[range.start - 1]!, starts[range.end]! - 1));
+  for (const fact of facts.located ?? []) {
+    if (fact.lines) fact.lines = fact.lines.map(range => lineRange(starts[range.start - 1]!, starts[range.end]! - 1));
   }
   return { lines: result, unsplittable: [...unsplittable] };
 }

@@ -42,7 +42,7 @@ PowerPoint 的 `embedded-documents/index.txt` 和 `slides/N/embedded-documents/i
 
 读取文本窗口时，服务生成 `cursor`，取 `c_` 加 `sha256(JSON([state.key, route, 叶内容标识]))` 的前 16 个十六进制字符。Word 的持久化投影使用内容寻址的产物名，按需投影的叶使用源图身份、投影选项或它所呈现的状态摘要。其他格式使用叶或 journal 的 digest。同一修订的路径和 URI 窗口返回同一令牌。参数存在即参与续读校验，空字符串也算已提供；来源已变更或令牌不匹配时返回 `DOCUMENT_RESOURCE_SOURCE_CHANGED`。`DocumentResources` 按阅读地址（来源身份、world、选择和路由）在进程内记住最近签发的令牌：冻结 URI 的来源哈希已变，或令牌是同一地址此前签发的旧令牌时，消息为 `<文件名> changed after the earlier lines were read, so their line numbers no longer apply. Read it again from offset=1 without cursor.`；其余不匹配的令牌无法判定来历，消息同时说明两种可能：`The cursor does not belong to the current reading of <文件名>. Either <文件名> changed after the earlier lines were read, or the cursor comes from another document, page, sheet or resource. Read again from offset=1 without cursor.`。宿主适配层先核对令牌形状，不是 `c_` 加 16 个十六进制字符的值以 `INVALID_ARGS` 拒绝。
 
-Word 阅读配方为 `word-source-graph-v30`。没有 cursor 的旧阅读配方别名会自动重建当前表示并保留所选资源路径；携 cursor 的读取明确报告配方变化。Word 的 `meta.json` 按记录排版较长的书签和分节清单；对象键、值、来源定位和顺序与源图一致。Word 的 `coverage.json` 保存源职责数、已表示与未解决的计数、未解释部件数及可读故事边界，`issues.txt` 保存逐项问题。窗口标题使用结构化的绘图残留数与纯视觉对象数。正文内联短文本框、脚注、尾注和批注，文档注记引导读取 `index.txt` 中的其它故事。
+Word 阅读配方为 `word-source-graph-v31`。没有 cursor 的旧阅读配方别名会自动重建当前表示并保留所选资源路径；携 cursor 的读取明确报告配方变化。Word 的 `meta.json` 按记录排版较长的书签和分节清单；对象键、值、来源定位和顺序与源图一致。Word 的 `coverage.json` 保存源职责数、已表示与未解决的计数、未解释部件数及可读故事边界，`issues.txt` 保存逐项问题。窗口标题使用结构化的绘图残留数与纯视觉对象数。正文内联短文本框、脚注、尾注和批注，文档注记引导读取 `index.txt` 中的其它故事。
 
 解析健康身份按有效格式缓存在服务内。Word 核对源图与数学配方，演示稿核对解析器和影响提取的预算，PDF 原生文字与页图分别取得后端身份。
 
@@ -54,7 +54,7 @@ PDF 文字 worker 从源快照的末次交叉引用开始，沿增量修订链�
 
 `data.json` 和导出的页记录以 `declarations` 保存已核对的声明。每项的 `nativeRange`、`logicalRange` 分别定位到本页原生提取文字与逻辑文字，单位为 UTF-16，区间左闭右开。范围长度允许为零。源证据包括页对象、调用位置、对象路径，以及标记范围或字体、CMap、操作数和实际字符码。`source-map.json` 中的 `declarationRange` 是当前逻辑源行对应的页内声明索引区间，续行沿用折行前的源行范围。无法定位的声明沿用 PDFium 文字。页诊断的 `declarationIssues` 分别记录未绑定的替代文本、未完全绑定的文字显示操作，以及源文件或结构树检查是否可用。跨页结构声明按涉及的物理页计数。
 
-阅读投影保留正文的行顺序，规范化换行、按四列制表位展开 TAB、转义指定控制符和保留页标记，并按 UTF-16 行宽折行。字符证据能够逐字复原整页文本时，投影才使用其字形位置和字体证据。对字形共用基线且位置连续的横排中文行，投影根据字形横坐标恢复行内次序。`source-map.json` 的 `horizontal-glyph-order` 规则和值 `inlineSourceRangesUtf16` 记录重排前文本的范围及其呈现顺序。有明确标签且有位置证据的页边信息移到页末。私用区码位按来源字体与锁定字表解码，未解析的码位在正文以可见标记呈现。`source-map.json` 区分源文字与生成内容，文字定位粒度为 `physical-page-only`。完整处理表示已处理所请求的物理页，诊断记录已知的文字层损失。
+阅读投影规范化换行、按四列制表位展开 TAB、转义指定控制符和保留页标记，并按 UTF-16 行宽折行。字符证据能够逐字复原整页文本时，投影才使用其字形位置和字体证据。正文存在倒序且连续横排有几何证据时，投影按视觉行的垂直位置恢复正文顺序。相邻视觉行的横向范围相交，同一视觉行内的小间隔片段共用基线并在源次序中相邻。顺序编号的中文列表由完整条目的编号和文字位置提供相邻列的对齐证据；同一视觉行内落在对应位置的独立编号和文字保持原生行并相邻显示。其余情况采用原生正文行顺序。`source-map.json` 的 `sourceLine` 和 `single-horizontal-flow` 或 `aligned-numbered-list` 证据记录重排行的原生位置和依据。对字形共用基线且位置连续的横排中文行，投影根据字形横坐标恢复行内次序，`horizontal-glyph-order` 规则和值 `inlineSourceRangesUtf16` 记录重排前文本的范围及其呈现顺序。有明确标签且有位置证据的页边信息移到页末。私用区码位按来源字体与锁定字表解码，未解析的码位在正文以可见标记呈现。`source-map.json` 区分源文字与生成内容，文字定位粒度为 `physical-page-only`。完整处理表示已处理所请求的物理页，诊断记录已知的文字层损失。
 
 私用区解码要求 PDFium 能将字形关联到带有一致名称的来源字体。嵌入字体还须由 PDFium 在临时文档中重新加载字体程序，读取与锁定字表一致的 PostScript 名称。映射证据保存页内文字对象序号、已验证字体名称、嵌入字体摘要以及字表版本与摘要。
 
@@ -98,7 +98,7 @@ PDF 页范围转换为 `units.exact: true`，连续覆盖窗口正文。根正�
 
 ## 投影与资源发现
 
-演示稿正文以 `[figure slides/2/figures/1/image.png]` 标记可读图片。将标记路径接在窗口的资源根 URI 之后，即可用图像视图读取。缺少可用图片时，标记指出已知的源页号。图的来源信息保存在相邻的 `meta.json`。整篇总预算使图像或来源细节无法交付时，整篇所见的图记录保存在同路径下的 `document-meta.json`。与生成标记同形的字面幻灯片文本带前导反斜杠。
+演示稿正文以 `[figure slides/2/figures/1/image.png]` 标记可读图片。将标记路径接在窗口的资源根 URI 之后，即可用图像视图读取。缺少可用图片时，标记指出已知的源页号。图的来源信息保存在相邻的 `meta.json`。整篇总预算使图像或来源细节无法交付时，整篇所见的图记录保存在同路径下的 `document-meta.json`。表格公式的预览引用指向该记录时，整篇对应的网格、数据和 HTML 位于 `slides/N/tables/M/document/`；单页读取按该页预算发布 `slides/N/tables/M/`。与生成标记同形的字面幻灯片文本带前导反斜杠。
 
 完整简单表格以 `[table 2x3]` 加管道表呈现。合并单元格、预览、结构告警或图片格所在的表格使用带 `grid.txt` 路径和对应属性的标记。相邻的 `data.json` 包含表格结构和完整单元格，`table.html` 提供 HTML 表格。完整简单表格的辅助引用依然按行归属于相应幻灯片。
 
@@ -116,7 +116,7 @@ PPT/工作簿等结构表示的 `project` 按 worker 的块顺序替换表格/�
 
 含公式的 XLSX 在正文图例中提供当前叶的重算链接。`?recalculate=true` 一次发布受持久锁保护的 `recalculated/` 资源集。区间及单格详情按需从冻结 IR 生成，继续使用源坐标。 已经发布的重算资源可直接按行续读。
 
-原生阅读配方中，PDF 使用 `pdf-document-text-v1`，PPT/PPTX 使用 `presentation-node-v5`，XLS 使用 `workbook-biff-v1`，XLSX 使用 `reading-v5.5.0-native`（`READING_VERSION`），电子书使用 `EBOOK_TEXT_BINDING_VERSION`。配方参与阅读文本、告警、引用、单元及语义资源路径的绑定。
+原生阅读配方中，PDF 使用 `pdf-document-text-v1`，PPT/PPTX 使用 `presentation-node-v6`，XLS/XLSX 使用 `workbook-node-v2`，电子书使用 `EBOOK_TEXT_BINDING_VERSION`。配方参与阅读文本、告警、引用、单元及语义资源路径的绑定。
 
 DOCX 不虚构物理页号；PPTX 的 slide 叶筛选自身正文、引用及 IR records，不携带整套演示文稿的表格。工作簿子资源限定具体 sheet/range。大表预览与完整表资源来自同一 IR，不通过“缓存更热”改写已发布行。
 

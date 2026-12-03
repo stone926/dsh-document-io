@@ -1,4 +1,4 @@
-import type { Rectangle, Selection, WorkbookComment, WorksheetIR } from './grid-types.js';
+import type { Rectangle, Selection, WorkbookComment, WorksheetIR, WorksheetObject } from './grid-types.js';
 import { columnName, parseAddress, parseRange } from './grid.js';
 import { xlsxCorrupt, xlsxTooLarge } from './xlsx-budget.js';
 import type { WorkbookBudget } from './xlsx-budget.js';
@@ -43,7 +43,6 @@ interface SharedAnchor extends Coordinate {
   translator?: FormulaTranslation | null;
 }
 interface Hyperlink { target?: string; external?: boolean; location?: string; display?: string; tooltip?: string }
-interface ObjectRecord { type: string; relationship: string | null; coverage: string }
 interface SavedFilter { range: string | null; savedCriteriaPresent: boolean; applied: string }
 interface WorksheetEvidence extends Partial<WorksheetIR> { coverage: string }
 
@@ -159,7 +158,7 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
   const selection = input.selection?.range;
   const selected = selection ? sheetRange(selection) : undefined;
   const cells: LocatedCell[] = [], merged: Span<MergeRecord>[] = [], links: Span<Hyperlink>[] = [];
-  const formulaRanges: FormulaRange[] = [], objects: ObjectRecord[] = [];
+  const formulaRanges: FormulaRange[] = [], objects: WorksheetObject[] = [];
   const anchors = new Map<string, SharedAnchor>(), anchorIds = new Set<string>();
   const hiddenRows: number[] = [], hiddenColumns: { first: number; last: number }[] = [];
   const columnDeltas = new Int32Array(MAX_COLUMN + 2);
@@ -322,7 +321,7 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
         const hyperlink = savedHyperlink(tag, input.relationships);
         links.push({ area, record: hyperlink });
         charge({ range: rangeName(area), ...hyperlink });
-      } else if (OBJECT_TYPES.has(type)) {
+      } else if (OBJECT_TYPES.has(type) && (type !== 'drawing' || depth === 2)) {
         const object = { type, relationship: relationshipId(tag) ?? null, coverage: 'not-interpreted' };
         objects.push(object);
         charge(object);

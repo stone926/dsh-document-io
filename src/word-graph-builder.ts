@@ -1,8 +1,9 @@
 import { hash } from 'node:crypto';
 import { DocumentError } from './errors.js';
-import { OMML_NAMESPACES } from './office-math-omml-properties.js';
+import { isWordOmmlMetadata, OMML_NAMESPACES } from './office-math-omml-properties.js';
 import { canonicalSymbolFont, decodeSymbol, isPua } from './symbol-maps.js';
 import { Interner } from './value-interner.js';
+import { directWordCellBackground } from './word-cell-shading.js';
 import { integer, WordContext } from './word-context.js';
 import type { WordStyle } from './word-context.js';
 import { isWord, wordChild, wordFailures, WORD_NAMESPACES } from './word-package.js';
@@ -608,8 +609,9 @@ export class WordGraphBuilder {
         const span = Math.max(1, integer(attr(wordChild(cellProperties, 'gridSpan'), 'val'), 1));
         const vertical = wordChild(cellProperties, 'vMerge'), horizontal = wordChild(cellProperties, 'hMerge');
         const merge = vertical ? attr(vertical, 'val') ?? 'continue' : null;
+        const backgroundColor = directWordCellBackground(cellProperties);
         const cell = this.object(item, 'cell', story, table, { tableId: table.sourceId, row: rowIndex, column, rowSpan: 1, columnSpan: span,
-          merge, gridBefore: before, gridAfter: after, excludedFromDefault: ctx.excluded }, true);
+          merge, gridBefore: before, gridAfter: after, excludedFromDefault: ctx.excluded, ...(backgroundColor && { backgroundColor }) }, true);
         cellIds.push(cell.sourceId);
         const key = `${column}:${span}`;
         if (merge === 'continue') {
@@ -701,10 +703,19 @@ export class WordGraphBuilder {
         for (const child of element.children) if (child.local !== 'oMathParaPr') this.walk(child, story, parent, display);
       } else if (tag === 'oMath') {
         let sourceText = '';
-        eachNode(element, node => { if (node.local === 't' && OMML_NAMESPACES.has(node.ns)) sourceText += node.text; });
+        const followingContent: XmlNode[] = [];
+        eachNode(element, node => {
+          if (node.local === 't' && OMML_NAMESPACES.has(node.ns)) sourceText += node.text;
+          if ((node.local !== 'commentReference' && node.local !== 'br') || !isWordOmmlMetadata(node)) return;
+          for (let ancestor = node.parent!; ancestor !== element; ancestor = ancestor.parent!) {
+            if (!OMML_NAMESPACES.has(ancestor.ns)) return;
+          }
+          followingContent.push(node);
+        });
         const object = this.object(element, 'equation', story, this.fieldParent(story, parent), { display: ctx.displayMath ?? false, sourceText,
           disposition: ctx.excluded ? 'excluded' : 'unresolved', excludedFromDefault: ctx.excluded, style: ctx.style }, true);
         this.equationJobs.push({ object, omml: interpretWordOmml(element) });
+        for (const node of followingContent) this.walk(node, story, parent, ctx);
       } else this.opaque(element, story, parent, ctx);
       return;
     }

@@ -81,6 +81,15 @@ function shortStoryContent(parts: Segment[], limit: number): Segment[] | null {
   return /\S|\u3000/u.test(text) && Array.from(text).length <= limit ? rendered : null;
 }
 
+function inTableCell(object: WordObject, ctx: Context): boolean {
+  for (let parentId = object.parentId; parentId !== null;) {
+    const parent = ctx.objects.get(parentId)!;
+    if (parent.kind === 'cell') return true;
+    parentId = parent.parentId;
+  }
+  return false;
+}
+
 export function shortNoteContent(story: WordStory, ctx: Context): Segment[] | null {
   if (ctx.shortNotes.has(story.id)) return ctx.shortNotes.get(story.id)!;
   const root = story.rootIds.length === 1 ? ctx.objects.get(story.rootIds[0]!) : undefined;
@@ -332,7 +341,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     const hasText = result.some(part => part.text.trim());
     const hasNumbering = numbering?.status === 'unresolved' || typeof attr.resolvedMarker === 'string' && attr.resolvedMarker.length > 0;
     const prefix: Segment[] = [];
-    if (heading && (hasText || result.length === originalLength && hasNumbering)) {
+    if (heading && (hasText || result.length === originalLength && hasNumbering) && !inTableCell(object, ctx)) {
       prefix.push({ text: `${'#'.repeat(heading)} `, ids: [object.sourceId], generated: true, structural: 'heading' });
     }
     if (numbering?.status === 'unresolved') {
@@ -389,6 +398,7 @@ function buildTableEvidence(object: WordObject, ctx: Context, cellRawParts?: Map
     const rawText = rawParts.filter(part => !part.generated || part.text === '\n').map(part => part.text).join('');
     return {
       text: rawText, rawText, sourceObject: cell.sourceId,
+      ...(typeof cell.attributes.backgroundColor === 'string' && { backgroundColor: cell.attributes.backgroundColor }),
       start_row_offset_idx: Number(cell.attributes.row) + offset - 1,
       start_col_offset_idx: Number(cell.attributes.column ?? cell.attributes.col) + offset - 1,
       row_span: Number(cell.attributes.rowSpan ?? 1), col_span: Number(cell.attributes.columnSpan ?? cell.attributes.colSpan ?? 1),

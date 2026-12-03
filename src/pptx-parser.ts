@@ -77,11 +77,13 @@ export async function parsePresentation(source: string, outputDir: string, confi
     for (const number of pages) {
       pkg.check();
       const originalSlide = originalSlides.get(number);
-      const { page, structure, items } = await reader.read(number, slides[number - 1]!,
+      const { page, structure, items, equationPreviews } = await reader.read(number, slides[number - 1]!,
         originalSlide && { slide: originalSlide, fonts: originalText!.fonts, ole: originalOle.get(number), oleNames: originalNames?.placements });
       if (page.hidden) hiddenSlides.push(number);
-      const { sources } = fillPptxTableCells(structure);
-      await output.append(page, structure, items, new Set(sources));
+      const { sources } = fillPptxTableCells(structure, equationPreviews);
+      const suppressed = new Set(sources);
+      for (const table of structure.tables) for (const { picture } of table.formulaPreviews ?? []) suppressed.add(picture);
+      await output.append(page, structure, items, suppressed);
     }
     if (truncatedSlideCount) reader.warnings.add(
       `Presentation lists ${liveSlideCount} source slides; the first ${pageCount} are recorded in source order and ${truncatedSlideCount} are omitted by the slide budget.`);

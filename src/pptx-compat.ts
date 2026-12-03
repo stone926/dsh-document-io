@@ -100,7 +100,7 @@ interface PptxCompatibilityAudit extends CompatibilityAudit { mathDiagnostics?: 
 
 export class PptxCompatibility {
   readonly audit: PptxCompatibilityAudit = {};
-  private readonly equationObjects = new WeakMap<XmlNode, { sourceId: string; text: string }>();
+  private readonly equationObjects = new WeakMap<XmlNode, { sourceId: string; text: string; complete: boolean }>();
   private readonly embeddedObjects = new WeakMap<XmlNode, PptxEmbeddedBinding>();
   private readonly recoveredEquationSources = new Set<string>();
   alternateCount = 0;
@@ -118,11 +118,11 @@ export class PptxCompatibility {
   }
 
   mathObject(anchor: XmlNode) { return this.equationObjects.get(anchor); }
-  originalEquation(anchor: XmlNode, sourceId: string, text: string, normalizedRun?: XmlNode): void {
+  originalEquation(anchor: XmlNode, sourceId: string, text: string, complete: boolean, normalizedRun?: XmlNode): void {
     const previous = this.equationObjects.get(anchor)?.sourceId
       ?? normalizedMathSourceIds.get(normalizedRun ?? anchor) ?? this.embeddedObjects.get(anchor)?.sourceId;
     if (previous) this.recoveredEquationSources.add(previous);
-    this.equationObjects.set(anchor, { sourceId, text });
+    this.equationObjects.set(anchor, { sourceId, text, complete });
   }
   readingAlerts(): CompatibilityAlert[] {
     return (this.audit.alerts ?? []).flatMap(alert => {
@@ -256,7 +256,7 @@ export class PptxCompatibility {
       if (!entry.disposition && !entry.math && !mode) continue;
       const relationshipId = qattr(entry.object, R, 'id');
       const shapeId = get(child(child(entry.frame, P, 'nvGraphicFramePr'), P, 'cNvPr'), 'id');
-      if (entry.math?.text) this.equationObjects.set(anchor, { sourceId, text: entry.math.text });
+      if (entry.math?.text) this.equationObjects.set(anchor, { sourceId, text: entry.math.text, complete: entry.math.status === 'decoded' });
       (this.audit.oleObjects ??= []).push({ part: context.part, sourceId, progId: entry.program, disposition: entry.disposition,
         ...(shapeId && { shapeId }), ...(mode && { displayMode: mode }), ...(relationshipId && { relationshipId }),
         ...(entry.previewRelationshipId && { previewRelationshipId: entry.previewRelationshipId }),

@@ -222,7 +222,9 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
           const routePath = parseResourceUri(reference.uri!).route;
           const name = presentation ? routePath : `assets/image-${index}.${imageExtension(result.mimeType ?? 'image/png')}`;
           addFile({ name, data: result.image });
-          exportedImages.push({ uri: reference.uri!, route: routePath, name, label: reference.label, lines: reference.lines, presentation });
+          if (!presentation || reference.role !== 'evidence') {
+            exportedImages.push({ uri: reference.uri!, route: routePath, name, label: reference.label, lines: reference.lines, presentation });
+          }
         } catch (caught) {
           const e = caught as DocumentError;
           if (['FS_ABORTED', 'DOCUMENT_TOO_LARGE'].includes(e.code)) throw e;
@@ -254,17 +256,19 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
 function* tableMarkerFiles(owner: Pick<DocumentResources, 'registry'>, state: ResourceState, references: ResourceReference[]): Iterable<ExportFile> {
   const paths = new Set<string>();
   for (const reference of references) {
-    if (reference.kind !== 'grid' || reference.status !== 'available' || !reference.inline && reference.role !== undefined) continue;
+    if (reference.status !== 'available' || reference.kind !== 'grid' && reference.kind !== 'data') continue;
     const route = parseResourceUri(reference.uri).route;
-    if (!route.endsWith('/grid.txt') || paths.has(route)) continue;
-    const grid = asText(state.resources[route]);
-    owner.registry.verify(grid);
-    yield { name: route, data: linesBytes(grid.lines) };
-    paths.add(route);
-    const dataRoute = route.replace(/grid\.txt$/, 'data.json');
-    const data = asText(state.resources[dataRoute]);
-    owner.registry.verify(data);
-    yield { name: dataRoute, data: jsonBytes(data.raw) };
+    if (reference.kind === 'grid' && (reference.inline || reference.role === undefined) && route.endsWith('/grid.txt')) {
+      paths.add(route);
+      paths.add(route.replace(/grid\.txt$/, 'data.json'));
+    } else if (reference.kind === 'data' && /^slides\/\d+\/(?:tables\/\d+\/(?:document\/)?data|figures\/\d+\/(?:document-)?meta)\.json$/.test(route)) {
+      paths.add(route);
+    }
+  }
+  for (const route of paths) {
+    const resource = asText(state.resources[route]);
+    owner.registry.verify(resource);
+    yield { name: route, data: route.endsWith('.json') ? jsonBytes(resource.raw) : linesBytes(resource.lines) };
   }
 }
 

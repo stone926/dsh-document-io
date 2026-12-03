@@ -7,6 +7,7 @@ interface Slot { table: PptxTable; key: string; cell?: PptxTableCell; row: numbe
 interface IndexedCell { cell: PptxTableCell; row: number; column: number; bottom: number; right: number; ordinal: number }
 interface TableSlots {
   table: PptxTable; ordinal: number; x: number[]; y: number[]; columns: number;
+  bounds: Rect;
   native: Map<number, IndexedCell>; merged: IndexedCell[];
 }
 const FILLABLE_LABELS = new Set(['paragraph', 'text', 'formula']);
@@ -43,7 +44,7 @@ function tableSlots(table: PptxTable, bounds: PptxBounds, ordinal: number): Tabl
     native.set(row * columns + column, entry);
     if (bottom > row + 1 || right > column + 1) merged.push(entry);
   }
-  return { table, ordinal, x, y, columns, native, merged };
+  return { table, ordinal, x, y, columns, bounds, native, merged };
 }
 
 function edgeIndex(edges: number[], zero: number, inclusive: boolean): number {
@@ -92,7 +93,8 @@ function* matchingSlots(slots: TableSlots, box: Rect, formula: boolean): Iterabl
   }
 }
 
-export function fillPptxTableCells(structure: Pick<PptxStructure, 'texts' | 'tables'>): { filled: number; sources: string[] } {
+export function fillPptxTableCells(structure: Pick<PptxStructure, 'texts' | 'tables'>,
+  equationPreviews?: ReadonlyMap<PptxText, string>): { filled: number; sources: string[] } {
   const candidates = [], pageSlots = new Map<number, TableSlots[]>();
   for (const item of structure.texts) {
     const text = item.text.trim(), prov = item.prov[0], box = prov?.bbox;
@@ -122,6 +124,7 @@ export function fillPptxTableCells(structure: Pick<PptxStructure, 'texts' | 'tab
   }
   let filled = 0;
   const sources: string[] = [];
+  const assigned = new Set<PptxText>();
   for (const entry of associations.values()) {
     if (!entry) continue;
     const { slot, item, text, box, formula } = entry;
@@ -138,9 +141,19 @@ export function fillPptxTableCells(structure: Pick<PptxStructure, 'texts' | 'tab
       const key = formula ? 'formulaSources' : 'labelSources';
       (table[key] ??= []).push(source);
     }
+    const picture = formula && equationPreviews?.get(item);
+    if (picture) (table.formulaPreviews ??= []).push({ row, column, picture });
+    assigned.add(item);
     const counter = formula ? 'formulaCells' : 'labelCells';
     table[counter] = (table[counter] ?? 0) + 1;
     filled++;
+  }
+  for (const { item, formula, box, prov } of candidates) {
+    if (!formula || assigned.has(item)) continue;
+    const containingTables = pageSlots.get(prov.page_no)!.filter(slot => fits(box, slot.bounds));
+    if (containingTables.length !== 1) continue;
+    const { table } = containingTables[0]!;
+    (table.formulaOverlaySources ??= []).push(item.self_ref);
   }
   for (const table of structure.tables) annotateTableSemantics(table);
   return { filled, sources };

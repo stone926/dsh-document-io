@@ -45,6 +45,8 @@ export class SlideObjects {
       ...(table.self_ref && { self_ref: this.id(table.self_ref) }),
       ...(table.labelSources && { labelSources: table.labelSources.map(source => this.id(source)) }),
       ...(table.formulaSources && { formulaSources: table.formulaSources.map(source => this.id(source)) }),
+      ...(table.formulaOverlaySources && { formulaOverlaySources: table.formulaOverlaySources.map(source => this.id(source)) }),
+      ...(table.formulaPreviews && { formulaPreviews: table.formulaPreviews.map(preview => ({ ...preview, picture: this.id(preview.picture) })) }),
       ...(table.data?.table_cells && { data: { ...table.data, table_cells: table.data.table_cells.map(cell => this.cell(cell)) } }),
       ...(table.imageCells && { imageCells: table.imageCells.map(cell => ({ ...cell,
         ...(cell.sourceObject && { sourceObject: this.id(cell.sourceObject) }) })) }),
@@ -84,6 +86,12 @@ export class SlideObjects {
         : this.object(item),
     }));
   }
+}
+
+export function standaloneSlidePictureCount(raw: ExtractedStructure, page?: number): number {
+  const tablePreviews = new Set((raw.tables ?? []).flatMap(table => (table.formulaPreviews ?? []).map(preview => preview.picture)));
+  return (raw.pictures ?? []).filter(item => (page === undefined || item.prov?.some(prov => prov.page_no === page))
+    && !tablePreviews.has(item.self_ref ?? '')).length;
 }
 
 export function sourceSlideRecord(raw: ExtractedStructure, objects: SlideObjects, page: number) {

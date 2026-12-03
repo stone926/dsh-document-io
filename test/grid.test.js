@@ -73,6 +73,8 @@ test('worksheet values preserve lexemes and every formula-cache state in closed 
   const projected = projectWorkbook(raw);
   assert.equal(projected.lines[0],
     '[Formula cells: value{=formula}; values are saved results, not recalculated; recalculated view: reading.txt?recalculate=true]');
+  assert.equal(projectWorkbook(raw, { workbookFormat: 'xls' }).lines[0],
+    '[Formula cells: value{=formula}; values are caches from the converted XLSX copy and may differ from the original XLS values]');
   assert.equal(projected.lines[2], 'A1=000 B1=FALSE C1=""');
   for (const token of ['A2=12345678901234567890.1e-22', 'C2=2024-01-01', 'D2=2024-01-01T00:00:00',
     'E2=date("1 day, 12:00:00")', 'F2=date(1.5)', 'A3=0{=1-1}', 'B3=FALSE{=FALSE()}',

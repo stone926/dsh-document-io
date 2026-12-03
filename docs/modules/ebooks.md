@@ -32,13 +32,13 @@ MOBI6 的 `a[filepos]` 以解压记录流的原始字节位置解析，UTF-8 目
 
 EPUB 原 spine 项按包顺序保留，`spineOrdinal` 保存原序号。解析器仅追加正文链接或已读取导航实际指向、同时在 manifest 与 ZIP 中存在的 HTML，再跟随追加 HTML 的实际链接；路径去重避免循环，未链接 manifest 项不进入阅读。追加项的 `supplemental=true`、`linkedFrom` 和 `ebook-linked-resource` 坐标说明其来源关系，不声明原 spine 序号；`order` 仅为当前阅读资源索引。整组章节共享条目、XML、深度、文本及产物预算。校验器同时核对原 spine 顺序、补充来源链接、节 href 及坐标空间。
 
-解析器序列化配方为 `ebook-reading-v6`。根阅读先完成整本选定结构，再发布表示标识为 `ebook-reading-v6` 的根阅读和 `offset`/`limit` 窗口，存储配方为 `ebook-reading-v14`（`EBOOK_TEXT_BINDING_VERSION`）。`maxLines` 仅约束单次窗口，整本受字节预算约束。来源变化后，旧资源续读按共享机制失效。公开 `data.json` 保存 `ebook-document-v1`，诊断保存在 `diagnostics.txt`。`index.txt` 和 `sections/<n>/reading.txt` 提供目录与章节阅读，章节 `meta.json` 保留 HTML、CSS、ruby、锚点与样式证据，内部链接的 `reading` 指定资源 URI 与章节内 offset。补充 HTML 在目录和章节选择描述中标记为 linked resource。无阅读块的章节仍发布来源证据和明确的空投影说明。
+解析器序列化配方为 `ebook-reading-v6`。根阅读先完成整本选定结构，再发布表示标识为 `ebook-reading-v6` 的根阅读和 `offset`/`limit` 窗口，存储配方为 `ebook-reading-v15`（`EBOOK_TEXT_BINDING_VERSION`）。`maxLines` 仅约束单次窗口，整本受字节预算约束。来源变化后，旧资源续读按共享机制失效。公开 `data.json` 保存 `ebook-document-v1`，诊断保存在 `diagnostics.txt`。`index.txt` 和 `sections/<n>/reading.txt` 提供目录与章节阅读，章节 `meta.json` 保留 HTML、CSS、ruby、锚点与样式证据，内部链接的 `reading` 指定资源 URI 与章节内 offset。补充 HTML 在目录和章节选择描述中标记为 linked resource。无阅读块的章节仍发布来源证据和明确的空投影说明。
 
 较长的正文按行写入带 SHA-256 摘要的文本块，章节只登记它在这些块中的起点与行数。正文窗口只载入覆盖所选行和表头上下文的块，检索和整篇文本导出可重建完整行序。完整块定位在 `source-map.json` 中，阅读叶只保留标题和表格边界。
 
-投影按章节建立阅读块、正文、图片、表格与引用范围索引。根阅读为有正文的 spine 章节保存行范围、与 `sections/<n>` 一致的章节序号及标题，`total` 为 spine 章节数。有正文的 spine 章节叶有一个单元。引用绑定到携带它的阅读块的行。图片按出现序号发布可读地址并把相同内容绑定到同一份图像字节，正文图片编号对应的引用标为 `inline`。正文图片提取失败按章节记录 `EBOOK_IMAGE_UNAVAILABLE`。内部链接保存在章节证据，目录项通过目录与大纲访问。大纲的地标来自导航文档的条目，以及目录式章节里的正文链接：一个章节的内部链接文字占该章节文字（去掉空白后）至少 20%（`CONTENTS_LINK_SHARE`）时，它的链接目标以链接文字为标签进入大纲；正文段落里的注释引用、返回链接和交叉引用只保存在链接证据里。
+投影按章节建立阅读块、正文、图片、表格与引用范围索引。根阅读为有正文的 spine 章节保存行范围、与 `sections/<n>` 一致的章节序号及标题，`total` 为 spine 章节数。有正文的 spine 章节叶有一个单元。引用绑定到携带它的阅读块的行。图片按出现序号发布可读地址并把相同内容绑定到同一份图像字节，正文图片编号对应的引用标为 `inline`。正文图片提取失败按章节记录 `EBOOK_IMAGE_UNAVAILABLE`，音视频占位按章节记录 `EBOOK_MEDIA_STATIC_PLACEHOLDER`。CSS 图像声明随样式与图片证据保存，缺失的 CSS 图片引用记为 `EBOOK_STYLESHEET_IMAGE_UNAVAILABLE`。正文视觉对象计数涵盖正文和媒体预览引用。内部链接保存在章节证据，目录项通过目录与大纲访问。大纲的地标来自导航文档的条目，以及目录式章节里的正文链接：一个章节的内部链接文字占该章节文字（去掉空白后）至少 20%（`CONTENTS_LINK_SHARE`）时，它的链接目标以链接文字为标签进入大纲；正文段落里的注释引用、返回链接和交叉引用只保存在链接证据里。
 
-解析器把 `EBOOK_EMPTY_SECTION`、`EBOOK_ACTIVE_CONTENT_OMITTED`、`EBOOK_FORMULA_UNVERIFIED`、`EBOOK_CONTROL_CHARACTERS_REMOVED` 记录在产生它的章节上（`issueCodes`），被省略的活动元素种类计入 `omittedElements`。根阅读按 `sections/<n>` 保存每个来源的告警，spine 章节事实带单元，补充章节事实带可用的正文行范围。`EBOOK_ACTIVE_CONTENT_OMITTED` 的 `params` 给出对应章节的元素种类及是否仅为 script。章节叶优先采用本章节的事实，其他章节呈现为其自身的来源及单元（适用时）。导出对同一 code 与消息的告警只列一次。
+解析器把 `EBOOK_EMPTY_SECTION`、`EBOOK_ACTIVE_CONTENT_OMITTED`、`EBOOK_FORMULA_UNVERIFIED`、`EBOOK_CONTROL_CHARACTERS_REMOVED` 记录在产生它的章节上（`issueCodes`），被省略的活动元素种类计入 `omittedElements`。根阅读按 `sections/<n>` 保存每个来源的告警，spine 章节事实带单元，补充章节事实带可用的正文行范围。`EBOOK_ACTIVE_CONTENT_OMITTED` 的 `params` 给出对应章节的元素种类及是否仅为 script。章节叶的已知损失取自本章节的告警；其他章节的告警保留自身的来源及单元（适用时）。导出对同一 code 与消息的告警只列一次。
 
 完整电子书的根阅读来自已发布 `reading.txt`，journal 保存完成计数。
 

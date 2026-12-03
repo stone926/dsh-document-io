@@ -69,7 +69,7 @@ export function readEmbeddedObject(progId: unknown, target: unknown, size: numbe
     Object.assign(decoded.provenance, { objectSha256: sha256, part: target });
     const result = { part: target, progId, ...decoded, ...(typeEvidence && { typeEvidence }) };
     const incomplete = !!decoded.diagnostics.length;
-    const issue = incomplete ? { code: 'EMBEDDED_MATH_PARTIAL', message: 'Embedded equation conversion is partial; visible LaTeX markers and saved previews retain the unresolved source scope.',
+    const issue = incomplete ? { code: 'EMBEDDED_MATH_PARTIAL', message: 'Embedded equation conversion is partial. Source diagnostics describe the unresolved content.',
       details: { part: target, stream: streamName, diagnostics: decoded.diagnostics, provenance: decoded.provenance } } : null;
     return { result, isEquation: equation, incomplete, issue, formula: incomplete ? decoded.text.replace(/\\text\{\[MTEF[^}]*\]\}/g, '').trim() || decoded.text : decoded.text };
   } catch (error) {
@@ -80,6 +80,6 @@ export function readEmbeddedObject(progId: unknown, target: unknown, size: numbe
       ...(axmath && { format: 'AxMath Contents' }), ...(typeEvidence && { typeEvidence }) };
     return { result, isEquation: equation, formula: '\\text{[' + latexText(error.code) + ']}', incomplete: true,
       issue: { code: !equation || error.code === 'MTEF_STREAM_MISSING' ? 'EMBEDDED_OBJECT_UNINTERPRETED' : 'EMBEDDED_MATH_DECODE_FAILED',
-        message: `Embedded object ${progId || 'unknown type'}: ${error.code}: ${error.message.slice(0,300)}. Saved preview and original package remain available.`, details: result } };
+        message: `Embedded object ${progId || 'unknown type'}: ${error.code}: ${error.message.slice(0,300)}.`, details: result } };
   } finally { file?.close(); }
 }

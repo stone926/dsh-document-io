@@ -63,6 +63,32 @@ async function setup(t, chapters, assets, config = {}) {
   return { service, services, workspace, worker, args, root, route, read };
 }
 
+test('missing stylesheet images stay in diagnostics without marking a reading loss', async t => {
+  const { root, route, read } = await setup(t, [
+    '<style>.cover { background-image: url(missing.png) }</style><p>First chapter.</p>',
+    '<p>Second chapter.</p>',
+  ]);
+  const diagnostics = await read(route('diagnostics.txt'));
+  const chapter = await read(route('sections/1/reading.txt'));
+  assert.equal(root.facts.quality, 'not-verified');
+  assert.equal(root.facts.visualOnlyObjectCount, undefined);
+  assert.equal(chapter.facts.quality, 'not-verified');
+  assert.ok(diagnostics.lines.some(({ text }) => text.startsWith('EBOOK_STYLESHEET_IMAGE_UNAVAILABLE:')));
+  assert.ok(!diagnostics.lines.some(({ text }) => text.startsWith('EBOOK_IMAGE_UNAVAILABLE:')));
+});
+
+test('known ebook reading losses follow their source chapter', async t => {
+  const { root, route, read } = await setup(t, [
+    '<p>First chapter <img src="missing.png" alt="Figure"/></p>',
+    '<p>Second chapter.</p>',
+  ]);
+  const affected = await read(route('sections/1/reading.txt'));
+  const clean = await read(route('sections/2/reading.txt'));
+  assert.equal(root.facts.quality, 'known-loss');
+  assert.equal(affected.facts.quality, 'known-loss');
+  assert.equal(clean.facts.quality, 'not-verified');
+});
+
 test('a deep book window reads only its intersecting body chunks and chapters reuse those chunks', async t => {
   const paragraph = n => `Paragraph ${n} ${'文章 '.repeat(42)}end`;
   const chapter = (start, count) => Array.from({ length: count }, (_, i) => `<p>${paragraph(start + i)}</p>`).join('');

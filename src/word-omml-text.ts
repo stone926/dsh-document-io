@@ -1,12 +1,12 @@
 import { OMML_MAX_DEPTH, OMML_NAMESPACES, OMML_PROPERTIES, OMML_SLOTS, OMML_WORD_PROPERTIES } from './office-math-omml.js';
-import { isSupportedWordFill, isWordRunTextFill } from './office-math-omml-properties.js';
+import { isSupportedWordFill, isWordOmmlMetadata, isWordRunTextFill } from './office-math-omml-properties.js';
 import { isPuaCode, symbolMarker } from './symbol-maps.js';
 import { WORD_NAMESPACES } from './word-package.js';
 import { hasNonspace } from './word-text-space.js';
 import { attr, attrLocal } from './word-xml.js';
 import type { XmlNode } from './word-xml.js';
 
-export const WORD_OMML_TEXT_VERSION = 'omml-recursive-text-v2';
+export const WORD_OMML_TEXT_VERSION = 'omml-recursive-text-v3';
 
 const TRANSPARENT_MATH = new Set(['oMath', 'oMathPara', 'r', 'e', 'num', 'den', 'sub', 'sup', 'deg', 'lim', 'fName', 'mr']);
 const MATH_PROPERTIES = new Set(['mc', 'mathPr', ...OMML_PROPERTIES.keys()]);
@@ -149,7 +149,8 @@ export function recursiveWordOmmlText(root: XmlNode) {
         }
         return value + extra;
       }
-    } else if (WORD_NAMESPACES.has(node.ns) && WORD_PROPERTIES.has(tag)) return content(node.children);
+    } else if (isWordOmmlMetadata(node)) return '';
+    else if (WORD_NAMESPACES.has(node.ns) && WORD_PROPERTIES.has(tag)) return content(node.children);
     else if (isWordRunTextFill(node) && isSupportedWordFill(node)) return '';
 
     const label = isMath ? tag : `{${node.ns}}${tag}`;

@@ -1,6 +1,6 @@
 import { escapeLatexText, hasDefaultUprightGlyphs, isUnsupportedLatexScalar, latexSymbolCommand, latexText, MATH_FUNCTIONS, mathFence, normalizeLatex, rootIndex, scriptBase, wrapMathFont } from './office-math-latex.js';
 import type { LatexReadability, MathFontCommand } from './office-math-latex.js';
-import { hasDuplicateWordFillChoice, isSupportedWordFill, isWordFillChild, isWordRunTextFill, OMML_BOOLEAN_PROPERTIES, OMML_LAYOUT_PROPERTIES, OMML_NAMESPACES, OMML_PROPERTIES, OMML_PROPERTY_VALUES, OMML_SLOTS, OMML_WORD_PROPERTIES, wordFillAttributes } from './office-math-omml-properties.js';
+import { hasDuplicateWordFillChoice, isSupportedWordFill, isWordFillChild, isWordOmmlMetadata, isWordRunTextFill, OMML_BOOLEAN_PROPERTIES, OMML_LAYOUT_PROPERTIES, OMML_NAMESPACES, OMML_PROPERTIES, OMML_PROPERTY_VALUES, OMML_SLOTS, OMML_WORD_PROPERTIES, wordFillAttributes } from './office-math-omml-properties.js';
 import { canonicalSymbolFont, decodeSymbol, isPuaCode, symbolMarker } from './symbol-maps.js';
 import { properties as wordProperties, resolveCharacterFont } from './word-context.js';
 import { WORD_NAMESPACES } from './word-package.js';
@@ -10,7 +10,7 @@ import type { XmlNode } from './word-xml.js';
 
 export { OMML_NAMESPACES, OMML_PROPERTIES, OMML_SLOTS, OMML_WORD_PROPERTIES } from './office-math-omml-properties.js';
 
-export const OMML_LATEX_VERSION = 'omml-latex-v6';
+export const OMML_LATEX_VERSION = 'omml-latex-v7';
 export const OMML_MAX_DEPTH = 128;
 const MAX_SOURCE_BYTES = 1_000_000;
 
@@ -134,7 +134,7 @@ function children(node: XmlNode, local: string): XmlNode[] {
 
 function hasOnlyRunPropertiesAndText(node: XmlNode, context?: OmmlRunContext): boolean {
   return node.children.every(child => OMML_NAMESPACES.has(child.ns) && (child.local === 't' || child.local === 'rPr')
-    || WORD_NAMESPACES.has(child.ns) && child.local === 'rPr' || context?.isRunProperties(child));
+    || WORD_NAMESPACES.has(child.ns) && (child.local === 'rPr' || isWordOmmlMetadata(child)) || context?.isRunProperties(child));
 }
 
 function attributes(node: XmlNode): [ns: string, name: string, value: string][] {
@@ -183,7 +183,8 @@ function hasEquationRowAlignment(row: XmlNode): boolean {
 }
 
 function plainMathArgumentText(node: XmlNode, context?: OmmlRunContext): string | undefined {
-  if (node.children.some(child => !OMML_NAMESPACES.has(child.ns) || !RUN_CONTAINER_CHILDREN.has(child.local))) return undefined;
+  if (node.children.some(child => !isWordOmmlMetadata(child)
+    && (!OMML_NAMESPACES.has(child.ns) || !RUN_CONTAINER_CHILDREN.has(child.local)))) return undefined;
   const runs = children(node, 'r');
   if (!runs.every(run => hasOnlyRunPropertiesAndText(run, context))) return undefined;
   return runs.flatMap(run => children(run, 't')).map(text => text.text).join('');
@@ -385,6 +386,10 @@ class OmmlRenderer {
   private render(node: XmlNode, enclosingFonts?: readonly MathFontCommand[]): string {
     const tag = node.local, math = OMML_NAMESPACES.has(node.ns);
     if (isWordRunTextFill(node)) return this.wordRunFill(node);
+    if (isWordOmmlMetadata(node)) {
+      if (tag === 'lastRenderedPageBreak' || tag === 'rStyle' || tag === 'br') this.layoutNotes.add(`Word math metadata: ${tag}`);
+      return '';
+    }
     if (WORD_NAMESPACES.has(node.ns) && OMML_WORD_PROPERTIES.has(tag)) {
       this.layoutNotes.add(`Word run property: ${tag}`);
       const invalidFonts = tag === 'rFonts' && (node.parent?.local !== 'rPr' || !WORD_NAMESPACES.has(node.parent.ns)
@@ -431,6 +436,7 @@ class OmmlRenderer {
     if (style === 'b' || style === 'bi') fonts.push(style === 'bi' || script ? 'boldsymbol' : 'mathbf');
     if (script) fonts.push(script);
     const value = this.content(node, undefined, child => this.render(child, fonts));
+    if (!value) return '';
     const upright = style === 'p' && !script, normal = enabled(node, 'nor');
     if ((normal || upright) && prior === this.diagnostics.length && !hasUnexpectedAttributes && hasOnlyRunPropertiesAndText(node, this.runContext)) {
       const source = children(node, 't').map(child => this.transformedText.get(child) ?? child.text).join('');

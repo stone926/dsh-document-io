@@ -4,6 +4,7 @@ import { quoteCell, tableCellRecord, type AtomicTextRange } from './cell-records
 import { pipeReadingCell, renderTableRecords, tableVisibleText, type TableRecordCell } from './table-records.js';
 import type { Rectangle } from './grid-types.js';
 import { tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
+import { wordCellShadeRanges } from './word-cell-shading.js';
 import {
   alert, escapeWordText, fail, integer, marker, newFlow, ref, RESERVED_START, resolveLink,
   resolveSegmentText, resourceLinkUris, resourceMarkerNote, segmentation,
@@ -192,6 +193,18 @@ function emitRecordTable(table: WordProjectedTable, ctx: Context, flow: Flow, ur
 
 export function renderWordTableFlow(table: WordProjectedTable, ctx: Context, flow: Flow, uri?: UriResolver) {
   const { object, cells, evidence } = table;
+  const shading = wordCellShadeRanges(cells, 16);
+  for (const { firstRow, lastRow, firstCol, lastCol, color } of shading.ranges) {
+    const first = `r${firstRow}c${firstCol}`, last = `r${lastRow}c${lastCol}`;
+    const range = first === last ? first : `${first}:${last}`;
+    appendSegments(flow, [{ text: `[cell background ${color}: ${range}]`, ids: [object.sourceId], generated: true }], ctx, uri);
+  }
+  if (shading.truncated) {
+    const route = `${object.route}/data.json`;
+    const address = uri ? uri(route) : ref(ctx, route, 'Full cell backgrounds', 'data');
+    appendSegments(flow, [{ text: `[more cell backgrounds: ${ctx.portable ? address : route}]`, ids: [object.sourceId],
+      generated: true, evidenceUris: [address], evidenceRoutes: [route] }], ctx, uri);
+  }
   const startLine = flow.lineCount + 1;
   for (const warning of tableVisualWarnings(evidence)) {
     const imageCells = evidence.imageCells?.length;

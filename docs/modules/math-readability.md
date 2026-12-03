@@ -46,9 +46,9 @@ Word 的线性源文本为函数参数添加括号。`m:func/m:e` 的可见内�
 
 ## 输出证据与边界
 
-各静态转换器的 `provenance.readability` 包含版本、整理输入 SHA-256、实际规则次数和状态。MTEF 另含 `sourceFunctions` 和 `sourceSpacing`，其中间距的字节范围相对于 MTEF 负载起始位置。OMML 转换器版本为 `omml-latex-v6`，MTEF 为 `mtef-static-latex-v5`，AxMath 为 `axmath-static-latex-v2`。
+各静态转换器的 `provenance.readability` 包含版本、整理输入 SHA-256、实际规则次数和状态。MTEF 另含 `sourceFunctions` 和 `sourceSpacing`，其中间距的字节范围相对于 MTEF 负载起始位置。OMML 转换器版本为 `omml-latex-v7`，MTEF 为 `mtef-static-latex-v5`，AxMath 为 `axmath-static-latex-v2`。
 
-Word 源图构建在访问已解析的 OMML 节点时调用 [office-math-omml.ts](../../src/office-math-omml.ts)。[word-omml.ts](../../src/word-omml.ts) 将转换结果、诊断与 [word-omml-text.ts](../../src/word-omml-text.ts) 生成的 `omml-recursive-text-v2` 线性源文本绑定到同一公式对象。通过验证的 Word 2010 run 文字填充保留在源 XML 和 `provenance.wordRunAppearance`，其中记录 XML 片段和公式内路径。线性表示显示数学结构与未解释内容。`mathProfile` 保存转换版本、诊断与排版说明。诊断记录相对于公式根的节点路径及源 XML 片段。LaTeX 转换失败时读取线性源文本。超过单公式源片段的 1,000,000 UTF-8 字节预算时，阅读表示标为 `blocked`。
+Word 源图构建在访问已解析的 OMML 节点时调用 [office-math-omml.ts](../../src/office-math-omml.ts)。[word-omml.ts](../../src/word-omml.ts) 将转换结果、诊断与 [word-omml-text.ts](../../src/word-omml-text.ts) 生成的 `omml-recursive-text-v3` 线性源文本绑定到同一公式对象。通过验证的 Word 2010 run 文字填充保留在源 XML 和 `provenance.wordRunAppearance`，其中记录 XML 片段和公式内路径。合法的 Word 批注范围、批注引用、字符样式引用及上次分页标记保留在源 XML。位于公式末端的普通换行和批注引用分别投影为公式后的换行及批注锚点。线性表示显示数学结构与未解释内容。`mathProfile` 保存转换版本、诊断与排版说明。诊断记录相对于公式根的节点路径及源 XML 片段。LaTeX 转换失败时读取线性源文本。超过单公式源片段的 1,000,000 UTF-8 字节预算时，阅读表示标为 `blocked`。
 
 PPTX 公式由 `pptx-compat.ts` 取转换结果的文本，以 `$…$` 写入当前幻灯片的段落，并以诊断是否为空区分完整与部分转换。PPTX parse 指纹纳入 OMML 转换器和共享 LaTeX 模块的内容摘要。源 XML、二进制摘要、未解释字节区间与可见局部解释标记由对应转换器保存。
 

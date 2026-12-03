@@ -1,5 +1,6 @@
 import { DocumentError } from './errors.js';
 import { detectEbookFormat } from './ebook-format.js';
+import { parseRange } from './grid.js';
 import type { Selection, WorkbookIR, WorksheetIR } from './grid-types.js';
 import { normalizeSelection } from './selection.js';
 import type { DocumentConfig } from './service-types.js';
@@ -11,12 +12,13 @@ import type { OfficeZipFormat } from './xlsx-opc.js';
 import { COMMENT_PERSON_REL, readCommentAuthors, readWorksheetComments } from './xlsx-comments.js';
 import type { SharedStringEntry } from './xlsx-cell.js';
 import { parseWorksheet } from './xlsx-sheet.js';
+import { readWorksheetDrawingText } from './xlsx-drawings.js';
 import { readWorkbookStyles } from './xlsx-styles.js';
 import { attr, attributeRecord, decodeSpreadsheetText, isSpreadsheetNamespace, SpreadsheetRichText } from './xlsx-xml.js';
 import { hasZipSignature, XlsxZip } from './xlsx-zip.js';
 import { revealWorksheet } from './worksheet-reveal.js';
 
-export const XLSX_PARSER_FINGERPRINT = 'node-xlsx-sparse-opc-3-saxes-6.0.0';
+export const XLSX_PARSER_FINGERPRINT = 'node-xlsx-sparse-opc-4-saxes-6.0.0';
 
 type DateSystem = '1900' | '1904';
 type Origin = 'source-file' | 'normalized-file';
@@ -189,6 +191,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
   const budget = new WorkbookBudget(config, signal);
   const maxRangeCells = boundedWorkbookLimit(config.maxRangeCells, 2_000_000, 8_000_000);
   const chosen = normalizeSelection('xlsx', selection, { maxRangeCells }) ?? {};
+  const range = chosen.range ? parseRange(chosen.range) : undefined;
   const { archive, relations, sheets, dateSystem, calculationSettings, definedNames } = await openWorkbook(bytes, config, budget, signal);
   if (chosen.sheet !== undefined && !sheets.some(sheet => sheet.name === chosen.sheet)) {
     throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Requested sheet does not exist. Use an exact name from the workbook inventory.', {
@@ -211,6 +214,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
     const comments = await readWorksheetComments(archive, relationships, persons, chosen.range, budget, signal);
     const parsed = await parseWorksheet({ xml: archive.read(part, budget.remaining('xmlBytes')),
       name: sheet.name, selection: chosen, sharedStrings, numberFormats, fontNames, dateSystem, origin: valueOrigin, relationships, comments, budget, signal });
+    if (parsed.objects?.length) await readWorksheetDrawingText(archive, relationships, parsed.objects, range, budget, signal);
     records.push({ ...sheet, expanded, coverage: 'stored-cell-records', ...parsed });
   }
   const source = valueOrigin === 'source-file';

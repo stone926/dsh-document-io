@@ -50,8 +50,8 @@ export async function nativePdfHealth(config: PdfNativeConfig = {}) {
   const textPolicy = { version: TEXT_SCHEMA, extractor: 'pdfium', method: 'FPDFText_GetText', sort: false,
     declarations: 'pdf-source-declarations-v1',
     missingRangeGlyphs: 'recover indexed Unicode or mark unknown', clip: 'page and graphics-state bounds, including rotated pages',
-    order: 'native-body-then-evidenced-marginal-lines', puaPolicy: pdfPuaPolicy(),
-    layout: 'body lines in native order; evidenced horizontal Chinese glyph order; evidenced marginal metadata separated' };
+    order: 'evidenced-horizontal-flow-numbered-list-or-native-body-then-evidenced-marginal-lines', puaPolicy: pdfPuaPolicy(),
+    layout: 'evidenced single horizontal flow or aligned numbered list in vertical order; evidenced horizontal Chinese glyph order; evidenced marginal metadata separated' };
   const versions = { node: process.versions.node, pdfium: runtime.identity };
   const fingerprint = createHash('sha256').update(JSON.stringify({ versions, runtime: { platform: process.platform, machine: process.arch,
     fontPolicy: runtime.fontPolicy },

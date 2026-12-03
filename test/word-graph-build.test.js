@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MC, W_STRICT, W, R, R_STRICT, build, buildGraph, docx, issueCodes, objectsOf, sourceXmlOf, textOf } from './word-docx-fixture.js';
-import { exportWordPortable, projectWord } from '../dist/word-projector.js';
+import { exportWordPortable, projectWord, projectWordResource } from '../dist/word-projector.js';
 
 
 test('相同的段落和 run 格式共享不可变样式，编号计数属于各自出现位置', async () => {
@@ -14,6 +14,23 @@ test('相同的段落和 run 格式共享不可变样式，编号计数属于各
   assert.equal(texts[0].attributes.style, texts[1].attributes.style);
   assert.ok(Object.isFrozen(texts[1].attributes.style.fonts));
   assert.deepEqual(paragraphs.slice(2).map(p => p.attributes.resolvedMarker), ['1.', '2.']);
+});
+
+test('table reading retains direct cell backgrounds and keeps paragraph outline markers out of values', async () => {
+  const paragraph = text => `<w:p><w:pPr><w:outlineLvl w:val="4"/></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
+  const cell = (text, fill = '', theme = '') => `<w:tc><w:tcPr>${fill ? `<w:shd w:val="clear" w:fill="${fill}"${theme}/>` : ''}</w:tcPr>${paragraph(text)}</w:tc>`;
+  const row = (...cells) => `<w:tr>${cells.join('')}</w:tr>`;
+  const graph = await build(paragraph('Title') + `<w:tbl>${row(cell('Left'), cell('Right', 'FF0000', ' w:themeFill="accent1"'))}
+    ${row(cell('1', '00b050'), cell('2', '00B050'))}${row(cell('3', '00B050'), cell('4', '00B050'))}</w:tbl>`);
+  const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
+  assert.deepEqual(projectWord(graph, options).lines,
+    ['##### Title', '[cell background #00B050: r2c1:r3c2]', '[table 3x2]', '| Left | Right |', '| --- | --- |', '| 1 | 2 |', '| 3 | 4 |']);
+  const cells = objectsOf(graph, 'cell');
+  assert.deepEqual(cells.map(item => item.attributes.backgroundColor), [undefined, undefined, ...Array(4).fill('#00B050')]);
+  assert.equal(objectsOf(graph, 'paragraph')[3].attributes.style.outlineLvl, '4');
+  assert.deepEqual(projectWordResource(graph, `${cells[2].route}/reading.txt`, options).lines, ['1']);
+  const [table] = objectsOf(graph, 'table');
+  assert.equal(projectWordResource(graph, `${table.route}/data.json`, options).raw.table.data.table_cells[2].backgroundColor, '#00B050');
 });
 
 test('正文、隐藏和附属 story 的原生公式保留各自的阅读位置', async () => {

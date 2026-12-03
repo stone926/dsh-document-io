@@ -15,11 +15,24 @@ export type WorkbookComment = { text: string; author?: string } & (
   { kind: 'note' } | { kind: 'threaded'; id: string; personId: string; parentId?: string; createdAt?: string; resolved?: boolean }
 );
 export interface WorkbookMerge { range: string; anchor?: string }
+export interface WorksheetDrawingText {
+  anchor: 'absolute' | 'one-cell' | 'two-cell';
+  range?: string;
+  name?: string;
+  hidden?: boolean;
+  paragraphs: string[];
+}
+export interface WorksheetObject {
+  type: string;
+  relationship: string | null;
+  coverage: string;
+  drawing?: { part: string; textShapes: WorksheetDrawingText[] };
+}
 export interface WorksheetIR {
   name: string; order?: number; expanded?: boolean; state?: string; selectedRange?: string;
   contentRange?: string; storedRange?: string; trimmedStyleOnlyBlankCells?: number; extentCoverage?: string;
   cells?: WorkbookCell[]; merges?: WorkbookMerge[]; hiddenRows?: unknown[]; hiddenColumns?: unknown[];
-  formulaRanges?: unknown[]; objects?: unknown[]; autoFilter?: unknown; hyperlinks?: unknown[];
+  formulaRanges?: unknown[]; objects?: WorksheetObject[]; autoFilter?: unknown; hyperlinks?: unknown[];
 }
 export interface WorkbookIR {
   recalculation?: Record<string, unknown>;
@@ -35,6 +48,7 @@ export interface TableReadingAtom {
 export interface TablePictureFact { occurrence: number; inline: boolean }
 export interface TableCell {
   text: string; row?: number; col?: number; rowSpan?: number; colSpan?: number;
+  backgroundColor?: string;
   readingAtoms?: TableReadingAtom[];
   rawText?: string; visualOnly?: boolean; imageSources?: Record<string, unknown>[];
   sourceObject?: string; formulaSource?: string; associationConfidence?: string; latexEscaping?: string;
@@ -43,6 +57,8 @@ export interface TableCell {
 export interface TableData { num_rows?: number; num_cols?: number; rowCount?: number; colCount?: number; table_cells?: TableCell[]; cells?: TableCell[] }
 export interface TableIR extends TableData {
   formulaCells?: number;
+  formulaPreviews?: { row: number; column: number; picture: string }[];
+  formulaOverlaySources?: string[];
   data?: TableData; self_ref?: string; prov?: Provenance[];
   visualOnly?: boolean; imageCells?: { row: number; column: number; sourceObject?: string; imageSources?: Record<string, unknown>[] }[];
   sourceObject?: string; projection?: Record<string, unknown>;

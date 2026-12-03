@@ -1,7 +1,7 @@
-import type { WorkbookCell, WorkbookIR, WorksheetIR, TableIR, TableCell, Rectangle, GridLimits, GridOptions,
+import type { WorkbookCell, WorkbookIR, WorksheetIR, WorksheetDrawingText, WorksheetObject, TableIR, TableCell, Rectangle, GridLimits, GridOptions,
   GridLocation, LineBlock, WorksheetReading } from './grid-types.js';
 import { DocumentError } from './errors.js';
-import { hasStoredValue, quoteCell, worksheetCellPortable, worksheetCellRecord, worksheetPortableValue } from './cell-records.js';
+import { hasStoredValue, quoteCell, quotedTextRecord, worksheetCellPortable, worksheetCellRecord, worksheetPortableValue } from './cell-records.js';
 import { mergeSweep } from './merge-sweep.js';
 import { renderTableRecords } from './table-records.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
@@ -64,12 +64,29 @@ function intersect(a: Rectangle, b: Rectangle) {
     lastRow: Math.min(a.lastRow, b.lastRow), lastCol: Math.min(a.lastCol, b.lastCol) };
   return box.firstRow <= box.lastRow && box.firstCol <= box.lastCol ? box : null;
 }
+export function worksheetDrawingInRange(drawing: WorksheetDrawingText, range?: Rectangle) {
+  return !range || !!drawing.range && !!intersect(range, parseRange(drawing.range));
+}
+function worksheetObjectsInRange(objects: WorksheetObject[] | undefined, range: Rectangle) {
+  return objects?.map(object => !object.drawing ? object : { ...object, drawing: { ...object.drawing,
+    textShapes: object.drawing.textShapes.filter(shape => worksheetDrawingInRange(shape, range)) } });
+}
 function checkArea(box: Rectangle | null, limit: number) {
   if (box && box.lastRow - box.firstRow + 1 > Math.floor(limit / (box.lastCol - box.firstCol + 1))) failure('Selection area exceeds the grid budget; choose a smaller closed range.', true);
 }
 function union(box: Rectangle | null, other: Rectangle) {
   return box ? { firstRow: Math.min(box.firstRow, other.firstRow), firstCol: Math.min(box.firstCol, other.firstCol),
     lastRow: Math.max(box.lastRow, other.lastRow), lastCol: Math.max(box.lastCol, other.lastCol) } : { ...other };
+}
+export function worksheetDetailExtent(sheet: WorksheetIR, cellRange?: string) {
+  const range = sheet.contentRange ?? cellRange;
+  let extent = range ? parseRange(range) : null;
+  for (const object of sheet.objects ?? []) {
+    for (const shape of object.drawing?.textShapes ?? []) {
+      if (shape.range) extent = union(extent, parseRange(shape.range));
+    }
+  }
+  return extent;
 }
 function withinSelectedBudget(rows: number[], areas: Rectangle[], limit: number) {
   const totalRecords = rows.length + areas.length;
@@ -140,7 +157,9 @@ function workbookSheets(raw: WorkbookIR, options: GridLimits & GridOptions): { s
     const box = requested ?? extent;
     checkArea(requested, options.maxRangeCells);
     if (box) for (const entry of records.values()) if (contains(box, entry.row, entry.col)) auditCells.push(entry.cell as WorkbookCell);
-    sheets.push({ name: sheet.name, sheet, box, records, merges, auditCells, index: sheetIndex,
+    const scoped = requested && selected.range !== sheet.selectedRange
+      ? { ...sheet, objects: worksheetObjectsInRange(sheet.objects, requested) } : sheet;
+    sheets.push({ name: sheet.name, sheet: scoped, box, records, merges, auditCells, index: sheetIndex,
       id: `sheet:${sheetIndex}`, expanded: sheet.expanded !== false,
       ...(classified.deferred ? { deferredAfter: classified.keptRows } : {}) });
   }
@@ -264,9 +283,10 @@ function cellRecordLimit(options: GridLimits & GridOptions) {
 
 export function formulaLegend(raw: WorkbookIR, format: GridOptions['workbookFormat'], route: string) {
   if (raw.recalculation) return '[Formula cells: value{=formula}; values recalculated by the Office engine]';
-  const prefix = '[Formula cells: value{=formula}; values are saved results, not recalculated';
-  return format === 'xls' || String(raw.valueOrigin ?? '').startsWith('normalized')
-    ? `${prefix}]` : `${prefix}; recalculated view: ${route}?recalculate=true]`;
+  if (format === 'xls' || raw.valueOrigin === 'normalized-file') {
+    return '[Formula cells: value{=formula}; values are caches from the converted XLSX copy and may differ from the original XLS values]';
+  }
+  return `[Formula cells: value{=formula}; values are saved results, not recalculated; recalculated view: ${route}?recalculate=true]`;
 }
 
 function hiddenRuns(items: readonly unknown[], render: (value: number) => string, path: string) {
@@ -302,12 +322,16 @@ function markerAttributes(projected: ProjectedSheet, selection: import('./grid-t
   if (columns) attributes.push(`hidden columns ${columns}`);
   if (sheet?.objects?.length) {
     const counts = new Map<string, number>();
+    let partialDrawing = false;
     for (const item of sheet.objects) {
-      const value = item && typeof item === 'object' && 'type' in item ? item.type : '';
+      if (item.coverage === 'shape-text') continue;
+      partialDrawing ||= item.coverage === 'partial-shape-text';
+      const value = item.type;
       const kind = typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_-]*$/u.test(value) ? value : 'object';
       counts.set(kind, (counts.get(kind) ?? 0) + 1);
     }
-    attributes.push(`objects not interpreted: ${[...counts].map(([kind, count]) => `${count} ${kind}`).join(', ')}`);
+    const label = partialDrawing ? 'objects with uninterpreted content' : 'objects not interpreted';
+    if (counts.size) attributes.push(`${selection.range ? 'worksheet ' : ''}${label}: ${[...counts].map(([kind, count]) => `${count} ${kind}`).join(', ')}`);
   }
   if (deferredAfter !== undefined) attributes.push(`rows after ${deferredAfter} not loaded`);
   return attributes;
@@ -326,11 +350,26 @@ function worksheetRecords(
   const { sheet, box, index, name } = projected;
   const attributes = markerAttributes(projected, selection, prefix);
   const range = box ? rangeName(box) : undefined;
-  const marker = `[Sheet ${index}/${total} ${quoteCell(name)} ${range ?? 'empty'}`
+  const drawings = sheet?.objects?.flatMap(item => item.drawing?.textShapes ?? []) ?? [];
+  const marker = `[Sheet ${index}/${total} ${quoteCell(name)} ${range ?? (sheet?.objects?.length ? 'no cell records' : 'empty')}`
     + (attributes.length ? `; ${attributes.join('; ')}]` : ']');
   const startLine = append(marker, `sheet:${index}:summary`, [{ sheet: name, range, coordinateSpace: 'worksheet-cell' }]);
   const reading: WorksheetReading = { index, name, startLine, endLine: startLine, range, rows: [], merges: [], hasFormulas: false };
-  if (!box) return { reading, cuts: 0, followers: 0 };
+  const maxLine = options.maxLineChars ?? 2000;
+  const maxCell = cellRecordLimit(options);
+  let drawingCuts = 0;
+  for (const [shapeIndex, shape] of drawings.entries()) {
+    const anchor = shape.range ? ` ${shape.range}` : shape.anchor === 'absolute' ? ' (absolute anchor)' : ' (cell anchor unavailable)';
+    const label = `[Drawing text ${shapeIndex + 1}${anchor}${shape.hidden ? '; hidden' : ''}]`;
+    for (const [paragraphIndex, paragraph] of shape.paragraphs.entries()) {
+      if (!paragraph.trim()) continue;
+      const item = quotedTextRecord(`${label} `, paragraph, maxLine, `${prefix}sheets/s${index}/data.json`);
+      if (item.cut) drawingCuts++;
+      reading.endLine = append(item.text, `sheet:${index}:drawing:${shapeIndex + 1}:${paragraphIndex + 1}`,
+        [{ sheet: name, range: shape.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
+    }
+  }
+  if (!box) return { reading, cuts: 0, followers: 0, drawingCuts };
   const byRow = new Map<number, Set<number>>();
   const anchors = new Map<string, GridMerge>();
   const add = (row: number, col: number) => {
@@ -348,8 +387,6 @@ function worksheetRecords(
     }
   }
 
-  const maxLine = options.maxLineChars ?? 2000;
-  const maxCell = cellRecordLimit(options);
   const sweep = mergeSweep(projected.merges, options.maxMergeChecks);
   const filter = sheet?.autoFilter;
   const filterRow = filter && typeof filter === 'object' && 'range' in filter && typeof filter.range === 'string'
@@ -411,7 +448,7 @@ function worksheetRecords(
       reading.header = { startLine: firstLine, endLine: reading.endLine };
     }
   }
-  return { reading, cuts, followers };
+  return { reading, cuts, followers, drawingCuts };
 }
 
 export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
@@ -423,7 +460,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   const route = options.route ?? 'reading.txt';
   const prefix = raw.recalculation ? 'recalculated/' : '';
   const width = config.maxLineChars ?? 2000;
-  let bytes = 0, cutCount = 0, followerCount = 0;
+  let bytes = 0, cutCount = 0, followerCount = 0, drawingCutCount = 0;
   const append: AppendRecord = (line, id, locations) => {
     bytes += Buffer.byteLength(line) + 1;
     if (line.length > width || bytes > config.maxViewBytes) {
@@ -456,10 +493,11 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   }
   for (const sheet of sheets) {
     if (!sheet.expanded) continue;
-    const { reading, cuts, followers } = worksheetRecords(sheet, selection, raw.sheets.length, config, prefix, append);
+    const { reading, cuts, followers, drawingCuts } = worksheetRecords(sheet, selection, raw.sheets.length, config, prefix, append);
     projected.push(reading);
     cutCount += cuts;
     followerCount += followers;
+    drawingCutCount += drawingCuts;
     for (const run of reading.rows) {
       blocks.push({ blockId: `sheet:${sheet.index}:rows:${run.firstRow}`, startLine: run.startLine,
         endLine: run.startLine + run.rowCount * run.linesPerRow - 1, locations: [{ sheet: sheet.name, range: reading.range,
@@ -467,6 +505,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
     }
   }
   if (cutCount) warnings.push('Long cells have explicitly marked previews. Full values and comments are available in the cell JSON resources.');
+  if (drawingCutCount) warnings.push('Long drawing paragraphs have explicitly marked previews. Full text is available in the worksheet JSON resources.');
   if (followerCount) warnings.push(`Stored merged follower content remains in cell audit; ${followerCount} stored values are omitted from the reading.`);
   return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', sheets: projected,
     index: { serializerVersion: CELL_RECORDS_VERSION, totalLines: lines.length, blocks },
