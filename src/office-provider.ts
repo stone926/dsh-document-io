@@ -16,7 +16,11 @@ interface WorksheetRequest extends Input {
   extension: WorkbookFormat; sheet: string; range: string; dpi: number;
   maxImages: number; maxPixels: number; maxDimension: number; maxBytes: number;
 }
-interface WorksheetResult {
+interface SlideRequest extends Input {
+  extension: PresentationFormat; pages: readonly number[]; dpi: number;
+  maxImages: number; maxPixels: number; maxDimension: number; maxBytes: number;
+}
+interface ImagesResult {
   images: readonly { png: Uint8Array; width: number; height: number; sheet?: string; range?: string; page?: number }[];
   pageCount: number; dpi: number; missingFonts: string[];
 }
@@ -29,5 +33,5 @@ export interface OfficeProvider {
   convert(request: Input & { priority: 'foreground' }, signal?: AbortSignal): Promise<HostPdf>;
   convertTo(request: FileRequest, signal?: AbortSignal): Promise<FileResult>;
   recalculate(request: FileRequest & { extension: 'xlsx'; format: 'xlsx' }, signal?: AbortSignal): Promise<FileResult>;
-  renderImages(request: WorksheetRequest, signal?: AbortSignal): Promise<WorksheetResult>;
+  renderImages(request: WorksheetRequest | SlideRequest, signal?: AbortSignal): Promise<ImagesResult>;
 }

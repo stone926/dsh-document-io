@@ -4,7 +4,8 @@
 
 | 路径 | 主要源码 | 语义 |
 |---|---|---|
-| PDF 物理页 | [pdf-worker-client.ts](../../src/pdf-worker-client.ts)、[pdf-worker.ts](../../src/pdf-worker.ts) | Node PDFium 渲染原 PDF、Word 布局 PDF、演示稿布局 PDF 和工作簿打印 PDF |
+| PDF 物理页 | [pdf-worker-client.ts](../../src/pdf-worker-client.ts)、[pdf-worker.ts](../../src/pdf-worker.ts) | Node PDFium 渲染原 PDF 与 Office 布局 PDF |
+| 演示稿源幻灯片 | [office-slide-renderer.ts](../../src/office-slide-renderer.ts) | OfficeKit 直接绘制所选源幻灯片并返回 PNG |
 | Office→PDF | [office-pdf-adapter.ts](../../src/office-pdf-adapter.ts) | 通过共享 Office 服务转换布局 PDF |
 | 源幻灯片图 | [document-service.ts](../../src/document-service.ts) | 按源幻灯片顺序映射到 Office 布局 PDF 并渲染对应物理页 |
 | 演示稿内嵌图 | [pptx-pictures.ts](../../src/pptx-pictures.ts)、[picture-resources.ts](../../src/picture-resources.ts) | 保存可直传的原始图片或按裁剪和转换证据生成 PNG |
@@ -61,13 +62,13 @@ Windows x64 和 ARM64 使用包管理器安装对应的可选 Koffi 预构建绑
 
 Office 视觉路径从授权的只读快照读取输入，保留 OLE、ActiveX、宏部件、外部关系及保存的域结果。容器格式识别、资源预算、源版本、取消、访问权限和产物一致性继续校验，实际转换失败以错误和恢复入口展示。
 
-Office 使用宿主 `office-kit` 服务（`ctx.officeKit`）。布局转换调用 `convert`，DOC/XLS/PPT 归一化调用 `convertTo`，显式工作簿重算调用 `recalculate`，区域图调用 `renderImages`。provider 掌管引擎、队列和按调用会话归属的临时输出。插件校验归一化及重算结果并保存有界私有副本，保留原件摘要；布局 PDF 与工作表区域图告警会附带 provider 返回的缺失字体名摘要（至多列出 12 项及余数）。缺少 provider 或方法时，依赖该能力的操作返回相应的后端错误。原 PDF 的文字提取与页图直接由 Node PDFium 处理。
+Office 使用宿主 `office-kit` 服务（`ctx.officeKit`）。布局转换调用 `convert`，DOC/XLS/PPT 归一化调用 `convertTo`，显式工作簿重算调用 `recalculate`，源幻灯片和工作表区域图调用 `renderImages`。provider 掌管引擎、队列和按调用会话归属的临时输出。插件校验归一化及重算结果并保存有界私有副本，保留原件摘要。布局 PDF、源幻灯片及工作表区域图告警附带 provider 返回的缺失字体名摘要，至多列出 12 项及余数。原 PDF 的文字提取与页图直接由 Node PDFium 处理。
 
 通过原文件路径打开 Word 时，资源登记使用当前 Office 服务公开的 generation。宿主更换转换器或字体配置后，再打开原文件会建立对应版本的布局。直接打开已登记的资源 URI 时，仍能读取该登记中已经保存的页图。
 
 CFB 尾部 padding 修复只在可证明不改变任何声明 stream 时应用于转换副本，记录原件/副本 SHA-256 和添加字节数。原件保留原始字节。输入策略 `source-content-1` 参与资源、归一化与区域图缓存身份。原生导入器、字体替换及保存对象的实际可解析程度决定渲染结果；转换成功不等于排版或语义无损。
 
-PPT/PPTX 图像按源幻灯片顺序选择。插件在私有副本中恢复隐藏幻灯片的可见状态，保留源顺序与隐藏信息，并核对布局 PDF 的实际页数。Word 图像使用布局 PDF 的物理页。工作簿 `page` 选择打印 PDF 的物理页，遵循打印范围与分页设置，渲染的公式值可能不同于保存缓存。
+PPT/PPTX 图像按源幻灯片顺序选择。插件在私有副本中恢复隐藏幻灯片的可见状态，并独立核对 OfficeKit 返回的幻灯片总数及所选页码。直接绘制结果按来源摘要、授权身份、幻灯片、图像预算及 provider 代次缓存。需要裁剪、DPI 超出直接绘制的 24–600 范围、provider 缺少直接绘制能力或直接输出超出预算时，插件通过布局 PDF 取图，并核对其实际页数与源幻灯片总数。Word 图像使用布局 PDF 的物理页。工作簿 `page` 选择打印 PDF 的物理页，遵循打印范围与分页设置，渲染的公式值可能不同于保存缓存。
 
 工作表区域图使用共享 provider 渲染显式选择的保存网格。需要显示隐藏内容时，插件在私有 XLSX 副本中准备该工作表及选区内的行、列，保留原工作簿。区域可以覆盖源打印范围外的单元格。渲染证据记录原工作表可见状态、恢复显示的行记录和列跨度、默认隐藏状态、筛选器处理和源文件及渲染副本摘要。原工作簿的物理打印页遵循保存的可见状态和打印设置。
 

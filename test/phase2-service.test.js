@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, rm, readdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, writeFile, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DocumentService } from '../dist/document-service.js';
@@ -179,6 +180,45 @@ test('slide image requests delegate layout caching to the Host and retain the or
   assert.equal(hidden.sourceSlideHidden, true);
   assert.equal((await value.render({ source: input, format: 'pptx', page: 2 })).renderId, hidden.renderId);
   assert.equal(conversions, 3);
+});
+
+test('direct slide painting checks the original ordinal, paints the prepared copy and caches the image', async t => {
+  const backend = worker(), request = backend.request.bind(backend);
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  const prepared = Buffer.from('same slides with slide 2 visible');
+  backend.request = async (op, data) => {
+    if (op !== 'prepare_slide_pdf') return request(op, data);
+    await mkdir(data.outputDir);
+    await writeFile(join(data.outputDir, 'visible.pptx'), prepared);
+    return { artifacts: { source: 'visible.pptx' }, sourceSha256: digest(await readFile(data.source)), preparedSha256: digest(prepared),
+      slideCount: 2, liveSlideCount: 2, truncatedSlideCount: 0, hiddenSlides: [2], pageMapping: 'source-order-verified' };
+  };
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
+  let paints = 0, pageCount = 2;
+  const provider = { generation: 'host-direct', async renderImages({ source: input, pages, dpi }, signal) {
+    const read = await input.read(signal, 1024);
+    assert.deepEqual(read.bytes, prepared);
+    assert.deepEqual(pages, [2]);
+    paints++;
+    return { pageCount, dpi, missingFonts: ['example-font'], images: [{ page: 2, width: 1, height: 1, png }] };
+  }, convert() { assert.fail('Direct slide painting requested a layout PDF'); } };
+  const { value } = await service(t, {}, { provider, workbookWorker: backend });
+  const input = source(Buffer.from('source deck'));
+  await assert.rejects(value.render({ source: input, format: 'pptx' }), { code: 'DOCUMENT_PAGE_REQUIRED' });
+  const args = { source: input, format: 'pptx', page: 2 };
+  const slide = await value.render(args);
+  assert.equal(slide.renderer, 'dsh-office-kit-slide');
+  assert.equal(slide.page, 2);
+  assert.equal(slide.pageCount, 2);
+  assert.equal(slide.sourceSlideHidden, true);
+  assert.deepEqual(slide.image, png);
+  assert.ok(slide.warnings.some(warning => warning.includes('example-font')));
+  assert.equal((await value.render(args)).renderId, slide.renderId);
+  assert.equal(paints, 1);
+  pageCount = 1;
+  provider.generation = 'host-drops-a-slide';
+  await assert.rejects(value.render(args), { code: 'DOCUMENT_PAGE_MAPPING_UNAVAILABLE' });
+  assert.equal(paints, 2);
 });
 
 test('a truncated source-slide map stays unverified even when the provider page count matches the recorded prefix', async t => {

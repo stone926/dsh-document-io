@@ -37,10 +37,11 @@ import { OfficePdfAdapter, OfficeNormalizer, OfficeRangeRenderer } from './offic
 import { prepareWorksheetRaster } from './worksheet-range-input.js';
 import { WORKSHEET_REVEAL_SCHEMA } from './worksheet-reveal.js';
 import { sourceSlideMap, slideMappingError } from './office-slide-map.js';
+import { paintOfficeSlide } from './office-slide-renderer.js';
 import { normalizeSelection } from './selection.js';
 import { DocumentResources } from './document-resources.js';
 import { ebookHealth, readEbook, renderEbookImage, detectEbookFormat } from './ebook-reader.js';
-import { isDocumentFormat, isEbook, isPresentation, isWorkbook } from './document-formats.js';
+import { isDocumentFormat, isEbook, isPresentation, isWorkbook, type PresentationFormat } from './document-formats.js';
 import { loadEbookAssets, ebookAssetByteLimit } from './ebook-assets.js';
 import { createReadStream } from 'node:fs';
 import { XlsxReader } from './xlsx-reader.js';
@@ -75,6 +76,24 @@ const LEGACY: Readonly<Record<string, string>> = Object.freeze({ doc: 'docx', xl
 function digest(value: string | Uint8Array) { return createHash('sha256').update(value).digest('hex'); }
 const routedSnapshots = new WeakMap<Source, SourceSnapshot>();
 const PDF_HEADER = Buffer.from('%PDF-');
+
+function pageImageConfig(config: DocumentConfig, { dpi, imageLimits }: ServiceArgs) {
+  const capped = (value: number, limit?: number) => typeof limit === 'number' && Number.isFinite(limit) ? Math.min(value, limit) : value;
+  return { ...config, renderDpi: dpi ?? config.renderDpi,
+    maxImageBytes: capped(capped(config.maxImageBytes, imageLimits?.maxImageBytes), imageLimits?.maxMessageImageBytes),
+    maxImagePixels: capped(config.maxImagePixels, imageLimits?.maxImagePixels),
+    maxImageDimension: capped(Math.min(config.maxImageDimension ?? 8192, 16384), imageLimits?.maxImageDimension) };
+}
+
+function officeImageWarnings(format: string, missingFonts: string[], operation: string) {
+  const missingSummary = missingFonts.length
+    ? `${missingFonts.slice(0, 12).join(', ')}${missingFonts.length > 12 ? ` (+${missingFonts.length - 12} more)` : ''}` : '';
+  return [
+    ...(missingSummary ? [`${operation} reports missing fonts (${missingSummary}); layout may differ.`] : []),
+    ...(LEGACY[format] ? ['Binary Office font coverage is unknown, including when missingFonts is empty.'] : []),
+    ...(isWorkbook(format) ? ['Print/export view may omit non-printing cells. Formula rendering is engine-loaded and may differ from saved cached values. Cell/sheet-to-page mapping is unavailable.'] : []),
+  ];
+}
 
 export class DocumentService {
   config: DocumentConfig; cacheRoot: string; workspace: string; root: string; ready: Promise<unknown>;
@@ -604,17 +623,7 @@ export class DocumentService {
     const snapshot = await this.snapshot(source, format, signal);
     let owned = false;
     try {
-      const jobConfig = { ...this.config };
-      if (op === 'render_page' && args.dpi !== undefined) jobConfig.renderDpi = args.dpi;
-      if (op === 'render_page') jobConfig.maxImageDimension = Math.min(jobConfig.maxImageDimension ?? 8192, 16384);
-      if (op === 'render_page' && args.imageLimits) {
-        for (const key of ['maxImageBytes', 'maxMessageImageBytes'] as const) {
-          const limit = args.imageLimits[key];
-          if (typeof limit === 'number' && Number.isFinite(limit)) jobConfig.maxImageBytes = Math.min(jobConfig.maxImageBytes, limit);
-        }
-        if (typeof args.imageLimits.maxImagePixels === 'number' && Number.isFinite(args.imageLimits.maxImagePixels)) jobConfig.maxImagePixels = Math.min(jobConfig.maxImagePixels, args.imageLimits.maxImagePixels);
-        if (typeof args.imageLimits.maxImageDimension === 'number' && Number.isFinite(args.imageLimits.maxImageDimension)) jobConfig.maxImageDimension = Math.min(jobConfig.maxImageDimension!, args.imageLimits.maxImageDimension);
-      }
+      const jobConfig = op === 'render_page' ? pageImageConfig(this.config, args) : { ...this.config };
       const semanticOptions = op === 'parse'
         ? { ...(isWorkbook(format) ? { workbookSchema: 1, selection } : {}), maxLineChars: jobConfig.maxLineChars,
           ...(isPresentation(format) ? { ...(slidePages && { slidePages }), embeddedDepth: source.embedding?.depth ?? 0,
@@ -719,6 +728,43 @@ export class DocumentService {
     }
   }
 
+  private async renderOfficeSlide(args: ServiceArgs, format: PresentationFormat, signal: AbortSignal) {
+    const { source, page } = args;
+    const config = pageImageConfig(this.config, args);
+    const limits = { dpi: config.renderDpi, maxPixels: config.maxImagePixels,
+      maxDimension: config.maxImageDimension, maxBytes: config.maxImageBytes };
+    const binding = await this.officeHost.bind('renderImages', signal);
+    const snapshot = await this.snapshot(source, format, signal);
+    const renderFingerprint = fingerprint(['office-direct-slide-1', binding.fingerprint, limits]);
+    const key = fingerprint({ purpose: renderFingerprint, security: this.securityIdentity(source), source: snapshot.hash, format, page });
+    let owned = false;
+    try {
+      const value = await this.flights.run(key, async sharedSignal => {
+        owned = true;
+        try {
+          const hit = await this.cache.get(key, ['page.png']);
+          if (hit) return hit;
+          const painted = await paintOfficeSlide({ host: this.officeHost, binding, snapshot, format, page,
+            ...limits, maxInputBytes: config.maxInputBytes, signal: sharedSignal,
+            validate: (bytes, extension, active, sourceSlides) => this.inspectOfficeBytes(bytes, extension, active, sourceSlides) });
+          const metadata: ParseMetadata = { derivedId: key, renderFingerprint, renderer: 'dsh-office-kit-slide',
+            backend: 'dsh-office-kit', generation: binding.generation, format, sourceFormat: format, sourceVersion: snapshot.version,
+            page: painted.page, pageCount: painted.count, pageKind: 'slide', mapping: 'source-order-and-render-count-verified',
+            sourceSlideHidden: painted.hidden, width: painted.width, height: painted.height, dpi: limits.dpi,
+            warnings: [...painted.warnings, ...officeImageWarnings(format, painted.missingFonts, 'Office slide renderer')] };
+          const artifacts = { 'page.png': painted.image };
+          await this.cache.put(key, metadata, artifacts);
+          return { metadata, artifacts };
+        } finally { if (!this.officeWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true }); }
+      }, signal);
+      await assertOfficeFileSource(source, snapshot.version, 'rasterize', signal);
+      await this.officeHost.assertCurrent(binding, signal);
+      return renderedImage(value, true);
+    } finally {
+      if (!owned && !this.officeWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true });
+    }
+  }
+
   async renderOffice(args: ServiceArgs): Promise<PageRenderResult> {
     const { source, format, page } = args;
     if (isEbook(format)) throw new DocumentError('DOCUMENT_UNSUPPORTED_FORMAT', 'Ebooks provide structural text reading; fixed page image rendering is unavailable.');
@@ -729,6 +775,14 @@ export class DocumentService {
     await this.ready;
     const sourceVersion = this.routedSnapshot(source)?.version ?? source.version;
     const sourceSlides = isPresentation(format);
+    const dpi = args.dpi ?? this.config.renderDpi;
+    if (sourceSlides && !args.crop && Number.isSafeInteger(dpi) && dpi >= 24 && dpi <= 600) {
+      try { return await this.renderOfficeSlide(args, format, signal); }
+      catch (error) {
+        if (!(error instanceof DocumentError) || !(error.code === 'DOCUMENT_BACKEND_UNAVAILABLE'
+          || error.code === 'DOCUMENT_UNSUPPORTED_FORMAT' || error.reason === 'output-too-large')) throw error;
+      }
+    }
     const pdf = await this.officePdf.convert({ source, format, signal, sourceSlides });
     const slides = sourceSlides ? sourceSlideMap(pdf.inspection, format) : undefined;
     aborted(signal);
@@ -744,18 +798,9 @@ export class DocumentService {
     };
     const rendered = await this.derive('render_page', { ...args, source: renderedSource, format: 'pdf', signal, expectedPageCount: slides?.count,
       derivation: { format, provider: pdf.backend, cacheKey: pdf.cacheKey, generation: pdf.generation, fingerprint: pdf.fingerprint } });
-    const current = await source.stat(signal);
-    aborted(signal);
-    if (!current || current.kind !== 'file' || current.version !== sourceVersion || (source.size !== undefined && current.size !== source.size)) {
-      throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Office source changed during page rendering.', { stage: 'rasterize', retryable: true });
-    }
-    const missingSummary = pdf.missingFonts?.length
-      ? `${pdf.missingFonts.slice(0, 12).join(', ')}${pdf.missingFonts.length > 12 ? ` (+${pdf.missingFonts.length - 12} more)` : ''}`
-      : '';
+    await assertOfficeFileSource(source, sourceVersion, 'rasterize', signal);
     const warnings = [...(rendered.warnings ?? []), ...(pdf.inspection?.warnings ?? []),
-      ...(missingSummary ? [`Office export reports missing fonts (${missingSummary}); layout may differ.`] : []),
-      ...(LEGACY[format] ? ['Binary Office font coverage is unknown, including when missingFonts is empty.'] : []),
-      ...(isWorkbook(format) ? ['Print/export view may omit non-printing cells. Formula rendering is engine-loaded and may differ from saved cached values. Cell/sheet-to-page mapping is unavailable.'] : [])];
+      ...officeImageWarnings(format, pdf.missingFonts ?? [], 'Office export')];
     return { ...rendered, sourceFormat: format, sourceVersion, renderer: `${pdf.backend} + ${rendered.renderer}`,
       generation: pdf.generation, backend: pdf.backend,
       pageKind: slides ? 'slide' : isWorkbook(format) ? 'printed-page' : 'rendered-page',

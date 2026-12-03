@@ -18,7 +18,7 @@ type FileRequest = (
   validateInput?: (bytes: Uint8Array) => void;
 };
 
-export async function assertOfficeFileSource(source: Source, version: string | undefined, stage: Operation, signal?: AbortSignal) {
+export async function assertOfficeFileSource(source: Source, version: string | undefined, stage: Operation | 'rasterize', signal?: AbortSignal) {
   aborted(signal);
   const current = await source.stat(signal);
   aborted(signal);

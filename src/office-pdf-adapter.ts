@@ -4,6 +4,7 @@ import { officeError } from './office-errors.js';
 import type { HostPdf } from './office-provider.js';
 import { isWord, isWorkbook, isPresentation } from './document-formats.js';
 import { OfficeHost, officeFingerprint } from './office-host.js';
+import { inspectOfficeLayoutInput } from './office-layout-input.js';
 import type { Source } from './service-types.js';
 import type { OfficeInspection, ValidateOfficeInput, OfficeReadResult, OfficeSourceRead } from './office-types.js';
 interface OfficePdfOptions {
@@ -92,22 +93,12 @@ export class OfficePdfAdapter {
     const reader = { source, signal };
     readers.add(reader);
     const read: OfficeSourceRead = async (sharedSignal, providerLimit) => {
-      const result = await readActiveSource(readers, sharedSignal, Math.min(providerLimit, this.maxInputBytes));
-      const checked = this.validateInput ? await this.validateInput(result.bytes, format, sharedSignal, sourceSlides) : undefined;
-      if (checked) {
-        const { preparedBytes, ...inspection } = checked;
-        entry!.inspection = inspection;
-        if (preparedBytes !== undefined) {
-          if (!(preparedBytes instanceof Uint8Array) || !inspection.containerPreparation &&
-            !(sourceSlides && inspection.preparedSha256) && !(format === 'doc' && inspection.docFieldVisibilityPreparation)) {
-            throw Object.assign(new Error('Missing conversion preparation evidence'), { code: 'invalid-output' });
-          }
-          if (preparedBytes.length > Math.min(providerLimit, this.maxInputBytes)) throw Object.assign(new Error('Prepared input exceeds the input budget'), { code: 'input-too-large' });
-          result.bytes = preparedBytes;
-        }
-      }
+      const limit = Math.min(providerLimit, this.maxInputBytes);
+      const result = await readActiveSource(readers, sharedSignal, limit);
+      const checked = await inspectOfficeLayoutInput(result, format, sharedSignal, limit, sourceSlides, this.validateInput);
+      if (checked.inspection) entry!.inspection = checked.inspection;
       aborted(sharedSignal);
-      return result;
+      return checked.read;
     };
     try {
       const result = await binding.provider.convert({ extension: format, priority: 'foreground', source: {
