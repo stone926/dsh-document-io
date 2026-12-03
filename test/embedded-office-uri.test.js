@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assertDocioRead } from '../dist/contracts.js';
+import { parseReadRequest } from '../dist/host/request.js';
 import { planWindow } from '../dist/presentation/window.js';
 import { embeddedResourceMount, isEmbeddedResourceMount, parseResourceUri, resourceUri } from '../dist/resource-uri.js';
 
@@ -10,6 +11,7 @@ test('embedded Office roots preserve original filenames and encode each mount se
   const mount = embeddedResourceMount(deck, '原稿 %2F?#😀');
   const root = 'docio://报告%20%231%25.pptx/embedded/.embedded%20deck/embedded/原稿%20%252F%3F%23😀/';
   assert.equal(resourceUri(mount, ''), root);
+  assert.equal(resourceUri(mount, 'reading.txt'), root.slice(0, -1));
   assert.equal(isEmbeddedResourceMount(parent), false);
   assert.equal(isEmbeddedResourceMount(mount), true);
   for (const uri of [root, root.slice(0, -1), root + 'reading.txt']) {
@@ -23,6 +25,24 @@ test('embedded Office roots preserve original filenames and encode each mount se
   assert.deepEqual(parseResourceUri(resourceUri(ordinary, 'body/paragraphs/1/reading.txt')), {
     mount: ordinary, route: 'body/paragraphs/1/reading.txt',
   });
+});
+
+test('a bare top-level presentation URI selects the explicit reading route', () => {
+  const mount = 'deck.pptx';
+  const root = 'docio://deck.pptx';
+  assert.deepEqual(parseResourceUri(root), parseResourceUri(root + '/reading.txt'));
+  assert.equal(resourceUri(mount, 'reading.txt'), root + '/reading.txt');
+});
+
+test('a bare embedded document uses its reading leaf even if the supplied name looks like an image', () => {
+  const resource = 'docio://deck.pptx/embedded/source.png';
+  const caps = { readLimit: 40 };
+  for (const address of [resource, resource + '/', resource + '/reading.txt']) {
+    assert.equal(parseReadRequest({ file_path: address, limit: 1 }, caps).kind, 'document-text');
+    assert.equal(parseReadRequest({ file_path: address, pattern: 'title' }, caps).kind, 'document-search');
+  }
+  assert.equal(parseReadRequest({ file_path: resource + '/body/figures/1/image.png' }, caps).kind, 'document-image');
+  assert.equal(parseReadRequest({ file_path: 'source.png' }, caps).kind, 'ordinary-image');
 });
 
 test('embedded filenames and nested leaves cannot cross a path boundary', () => {

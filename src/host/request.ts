@@ -94,7 +94,8 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
     }
   }
   const format = isResource ? undefined : documentFormat(args.file_path);
-  const image = view === 'image' || view === 'auto' && (imageRoute || IMAGE_EXTENSIONS.has(extname(args.file_path).toLowerCase()));
+  const imageFile = isResource ? imageRoute : IMAGE_EXTENSIONS.has(extname(args.file_path).toLowerCase());
+  const image = view === 'image' || view === 'auto' && imageFile;
   const selectors = args.page !== undefined || args.sheet !== undefined || args.range !== undefined;
   const navigation = pattern !== undefined || outline;
   if (navigation && (image || imageRoute)) {

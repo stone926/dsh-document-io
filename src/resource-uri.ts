@@ -159,7 +159,8 @@ export function encodeAlias(alias: string): string {
 export function resourceUri(mount: string, route: string): string {
   const parts = mount.split('/');
   if (!validMount(parts)) throw invalidUri('Invalid document mount.');
-  const uri = `${SCHEME}${parts.map(encodeAlias).join('/')}/${route}`;
+  const root = `${SCHEME}${parts.map(encodeAlias).join('/')}`;
+  const uri = parts.length > 1 && route === DEFAULT_ROUTE ? root : `${root}/${route}`;
   if (parseResourceUri(uri).mount !== mount) throw invalidUri('The resource route must identify a leaf within its document.');
   return uri;
 }

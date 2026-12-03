@@ -96,7 +96,7 @@ test('embedded Office routes expose native reading and are bound to the verified
   const parent = await app.readResource({ ...args, page: 1, limit: 200 });
   const reading = parent.lines.map(line => line.text).join('\n');
   const digest = createHash('sha256').update(child).digest('hex').slice(0, 12);
-  const route = `embedded/${digest}.pptx/reading.txt`;
+  const route = `embedded/${digest}.pptx`;
   const uri = parent.root + route;
   assert.ok(reading.includes(`[embedded PPTX ${route}]`), reading);
   assert.ok(parent.references.some(reference => reference.uri === uri && reference.inline));
@@ -117,7 +117,8 @@ test('embedded Office routes expose native reading and are bound to the verified
   const nested = await app.readResource({ ...args, resourceUri: uri, limit: 200 });
   assert.equal(nested.source.displayPath, args.source.path);
   assert.equal(nested.source.mount, `${parent.source.mount}/embedded/${digest}.pptx`);
-  assert.equal(nested.root, uri.slice(0, -'reading.txt'.length));
+  assert.equal(nested.root, uri + '/');
+  assert.equal(nested.resourceUri, uri);
   assert.match(nested.lines.map(line => line.text).join('\n'), /Second slide only/);
   const imageUri = nested.root + 'slides/1/figures/1/image.png';
   const image = await app.renderResource({ ...args, resourceUri: imageUri });
@@ -168,8 +169,8 @@ test('embedded filenames preserve a unique original and use payload hashes for d
   const { app, args } = await service(t, Buffer.from(zipSync(parts)));
   const selected = await app.readResource({ ...args, page: 1, limit: 100 });
   const whole = await app.readResource({ ...args, limit: 200 });
-  const hashRoute = payload => `embedded/${createHash('sha256').update(payload).digest('hex').slice(0, 12)}.docx/reading.txt`;
-  const originalRoute = 'embedded/客户%20预算%20%231.DOCX/reading.txt';
+  const hashRoute = payload => `embedded/${createHash('sha256').update(payload).digest('hex').slice(0, 12)}.docx`;
+  const originalRoute = 'embedded/客户%20预算%20%231.DOCX';
   const selectedText = selected.lines.map(line => line.text).join('\n');
   const wholeText = whole.lines.map(line => line.text).join('\n');
   for (const route of [originalRoute, hashRoute(first)]) {
@@ -185,9 +186,14 @@ test('embedded filenames preserve a unique original and use payload hashes for d
   const childArgs = { ...args, format: 'docx', resourceUri: uri };
   const child = await app.readResource({ ...childArgs, limit: 1 });
   assert.equal(child.lines[0].text, 'First embedded paragraph');
-  assert.equal(child.root, uri.slice(0, -'reading.txt'.length));
-  const next = await app.readResource({ ...childArgs, offset: 2, cursor: child.cursor, limit: 1 });
+  assert.equal(child.root, uri + '/');
+  assert.equal(child.resourceUri, uri);
+  const explicit = await app.readResource({ ...childArgs, resourceUri: uri + '/reading.txt', limit: 1 });
+  assert.deepEqual(explicit, child);
+  const next = await app.readResource({ ...childArgs, resourceUri: uri + '/reading.txt', offset: 2, cursor: child.cursor, limit: 1 });
   assert.equal(next.lines[0].text, 'Second embedded paragraph');
+  assert.deepEqual(await app.readResource({ ...args, resourceUri: whole.root.slice(0, -1), limit: 1 }),
+    await app.readResource({ ...args, resourceUri: whole.root + 'reading.txt', limit: 1 }));
 });
 
 test('public PPTX single-slide reads skip corrupt unselected slides and publish only scoped evidence', async t => {

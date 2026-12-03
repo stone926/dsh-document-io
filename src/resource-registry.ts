@@ -9,7 +9,7 @@ import { readArtifact, hashArtifact } from './cache.js';
 import { addressedDigest, addressedDigestName, addressedName, replaceFile, storeAddressed, storeAddressedFile } from './addressed-files.js';
 import { ResourcePayloads, resourceDigest, type PayloadLocator } from './resource-payloads.js';
 import { ebookImageRoute, writeEbookImageBindings, readEbookImageBinding, readEbookTextBinding, loadEbookImageResult, publishEbookImageResult } from './ebook-image-cache.js';
-import { embeddedResourceMount, resourceUri } from './resource-uri.js';
+import { embeddedResourceMount, parseResourceUri, resourceUri } from './resource-uri.js';
 import { isEbook } from './document-formats.js';
 
 import { DecodedStates } from './decoded-states.js';
@@ -262,7 +262,7 @@ export class ResourceRegistry {
     for (const candidate of filename ? [filename, ...fallback] : fallback) {
       try {
         const mount = embeddedResourceMount(parentAlias, candidate);
-        resourceUri(mount, 'reading.txt');
+        parseResourceUri(resourceUri(mount, '') + 'reading.txt');
         mounts.add(mount);
       } catch (error) {
         if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_INVALID_URI') throw error;
