@@ -128,6 +128,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
       else if (resource.workbookEvidence) frozenJson = await exportWorkbookEvidence(owner.registry, state, resource.workbookEvidence, args.signal);
       else if (resource.presentationEvidence) frozenJson = jsonBytes(await readPresentationEvidence(owner.registry, state, resource, args.signal));
       else if (resource.rawArtifact) frozenJson = await owner.registry.bytes(state, resource.rawArtifact);
+      else if (resource.jsonText) frozenJson = jsonBytes(resource.raw);
     }
     if (!frozenJson) {
       const ebookRawOnly = evidence && (ebookSourceHtml || delimited

@@ -353,7 +353,9 @@ test('a presentation reading stores slide units, line-bound references and unit 
 
   const state = await registry.load(whole.source.mount);
   const leaf = state.resources['reading.txt'];
-  assert.deepEqual(state.journal.lines, leaf.lines);
+  assert.equal(state.journal.sealed, true);
+  assert.deepEqual(state.journal.lines, []);
+  assert.equal(whole.cursor, revisionCursor(state.key, 'reading.txt', leaf.digest));
   const lineOf = text => leaf.lines.findIndex(line => line.startsWith(text)) + 1;
   const slide = number => lineOf(`[Slide ${number}]`);
   const wrapped = leaf.lines.findIndex(line => /^r1c\d+=/.test(line)) + 1;

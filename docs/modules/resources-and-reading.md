@@ -124,7 +124,7 @@ PPT/工作簿等结构表示的 `project` 按 worker 的块顺序替换表格/�
 
 含公式的 XLSX 在正文图例中提供当前叶的重算链接。`?recalculate=true` 一次发布受持久锁保护的 `recalculated/` 资源集。区间及单格详情按需从冻结 IR 生成，继续使用源坐标。 已经发布的重算资源可直接按行续读。
 
-原生阅读配方中，PDF 使用 `pdf-document-text-v3`，PPT/PPTX 使用 `presentation-node-v7`，XLS/XLSX 使用 `workbook-node-v2`，电子书使用 `EBOOK_TEXT_BINDING_VERSION`。配方参与阅读文本、告警、引用、单元及语义资源路径的绑定。
+原生阅读配方中，PDF 使用 `pdf-document-text-v3`，PPT/PPTX 使用 `presentation-node-v8`，XLS/XLSX 使用 `workbook-node-v2`，电子书使用 `EBOOK_TEXT_BINDING_VERSION`。配方参与阅读文本、告警、引用、单元及语义资源路径的绑定。
 
 DOCX 不虚构物理页号；PPTX 的 slide 叶筛选自身正文、引用及 IR records，不携带整套演示文稿的表格。工作簿子资源限定具体 sheet/range。大表预览与完整表资源来自同一 IR，不通过“缓存更热”改写已发布行。
 

@@ -31,7 +31,7 @@ import { projectWorkbookResources } from './workbook-resources.js';
 import { readWorkbookEvidence } from './workbook-evidence.js';
 import { SlideObjects, sourceSlideRecord, standaloneSlidePictureCount } from './pptx-resource-identity.js';
 import type { EmbeddedOfficeReference } from './embedded-office-resources.js';
-import { materializePresentationEvidence } from './presentation-evidence.js';
+import { materializeJsonText, materializePresentationEvidence } from './presentation-evidence.js';
 
 const tableAlert = (message: string, facts: Partial<ResourceAlert> = {}): ResourceAlert => message.startsWith('TABLE_SPAN_OVERLAP_REPAIRED') ? alert('TABLE_SPAN_OVERLAP_REPAIRED', message, 'warning', facts)
   : /^(TABLE_STRUCTURE_UNVERIFIED|TABLE_VISUAL_ONLY|TABLE_IMAGE_CELLS):/.test(message) ? alert(message.split(':')[0]!, message, 'warning', facts) : alert('TABLE_STRUCTURE', message, 'warning', facts);
@@ -158,6 +158,8 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   const book = isEbook(state.format) ? raw as unknown as EbookDocument : undefined;
   const metadata = parsed.metadata;
   const presentation = isPresentation(state.format);
+  const evidenceText = (raw: unknown): Pick<TextResource, 'lines' | 'jsonText'> =>
+    presentation ? { lines: [], jsonText: true } : { lines: Array.from(jsonLines(raw)) };
   const slideObjects = presentation ? new SlideObjects(raw) : undefined;
   const maxLineChars = owner.config.maxLineChars;
   const references: ResourceReference[] = [];
@@ -171,7 +173,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     const inventory = (directory: string, items: EmbeddedOfficeReference[]) => {
       const facts = items.map(({ file: _file, ...source }) => source);
       const evidence = directory + '/data.json';
-      resources.push([evidence, { type: 'text', lines: Array.from(jsonLines(facts)), raw: facts, selection: 'embedded Office source evidence',
+      resources.push([evidence, { type: 'text', ...evidenceText(facts), raw: facts, selection: 'embedded Office source evidence',
         representation: 'embedded-office-evidence-v1', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
       resources.push([directory + '/index.txt', { type: 'text',
         lines: items.map(item => `Slide ${item.page} object ${item.ordinal} (${item.format.toUpperCase()}) ${embeddedPath(item)}`),
@@ -188,7 +190,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   if (parsed.artifacts['compatibility-audit.json']) {
     const audit = JSON.parse(parsed.artifacts['compatibility-audit.json'].toString('utf8'));
     const auditRoute = slidePage === undefined ? 'compatibility-audit.json' : `slides/${slidePage}/compatibility-audit.json`;
-    resources.push([auditRoute, {type: 'text', lines: Array.from(jsonLines(audit)), raw: audit, representation: 'source-compatibility-audit-v1', selection: 'symbol and equation source evidence', references: [], alerts: [], processedUnits: 1, totalUnits: 1}]);
+    resources.push([auditRoute, { type: 'text', ...evidenceText(audit), raw: audit, representation: 'source-compatibility-audit-v1', selection: 'symbol and equation source evidence', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
     references.push({ ...ref(uri(auditRoute), 'Symbol and equation source evidence', 'data'), inline: false });
   }
   let lines: string[], blocks: LineBlock[], workbookCoverage: Record<string, unknown> | undefined;
@@ -231,7 +233,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       const meta = { sourcePage: slide ?? null, sourceObject: picture?.sourceObject, description: picture?.description, provenance: picture?.prov ?? [],
         ...(prepared?.sourceImage && { sourceImage: prepared.sourceImage }),
         evidence: imageRoute ? 'embedded-asset' : 'unavailable', ...(imageRoute && { mimeType }), ...(reason ? { limitation: reason } : {}) };
-      resources.push([metaRoute, { type: 'text', lines: Array.from(jsonLines(meta)), raw: meta, selection: 'figure ' + id + ' provenance', representation: 'figure-metadata-v4', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
+      resources.push([metaRoute, { type: 'text', ...evidenceText(meta), raw: meta, selection: 'figure ' + id + ' provenance', representation: 'figure-metadata-v4', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
       return { id, imageRoute, metaRoute, reason };
     };
     const bound: { reference: ResourceReference; sourceLine: number; offset: number }[] = [];
@@ -328,7 +330,8 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
           gridAlerts = gridAlerts.map(item => item.params?.positionedFormulaOverlay ? { ...item, lines } : item);
         }
         resources.push([route, { type: 'text', lines: [...grid.lines, ...children.map(child => child.line)], blocks: grid.index.blocks, tableFormat: grid.format, selection: `table ${id}`, representation: 'table-cell-records-v1', raw: tableEvidence, references: tableReferences, alerts: gridAlerts, processedUnits: 1, totalUnits: 1 }]);
-        resources.push([dataRoute, { type: 'text', lines: isEbook(state.format) ? [] : Array.from(jsonLines(tableDataView)), selection: `table ${id} data`, representation: 'table-ir-v4', raw: tableDataView, references: previews, alerts: [], processedUnits: 1, totalUnits: 1 }]);
+        const evidence = book ? { lines: [] } : evidenceText(tableDataView);
+        resources.push([dataRoute, { type: 'text', ...evidence, selection: `table ${id} data`, representation: 'table-ir-v4', raw: tableDataView, references: previews, alerts: [], processedUnits: 1, totalUnits: 1 }]);
         const html = tableHtml(table, raw.tables);
         resources.push([`${directory}/table.html`, { type: 'text', lines: split(html), selection: `table ${id} HTML`, representation: 'table-html-v4', raw: tableEvidence,
           references: previewIndex ? [{ ...previewIndex, inline: false, role: 'evidence' }, ...previews] : [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
@@ -546,6 +549,7 @@ export async function materializeReadingText(
   owner: Pick<DocumentResources, 'registry'>, state: ResourceState, resource: TextResource, raw: boolean, window?: EvidenceWindow, signal?: AbortSignal,
 ): Promise<TextResource> {
   if (resource.presentationEvidence) return materializePresentationEvidence(owner.registry, state, resource, raw, window, signal);
+  if (resource.jsonText) return materializeJsonText(resource, resource.raw, window, signal);
   if (isEbook(state.format)) {
     resource = await materializeEbookBody(owner.registry, state, resource, window, signal);
     if (resource.ebookEvidence) return materializeEbookEvidence(owner.registry, state, resource, raw, window, signal);

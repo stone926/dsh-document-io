@@ -94,7 +94,12 @@ export async function materializePresentationEvidence(registry: ResourceRegistry
   const raw = await readPresentationEvidence(registry, state, resource, signal);
   const output = { ...resource, ...(includeRaw && { raw }) };
   if (!evidence.text) return output;
-  if (!window) return { ...output, lines: Array.from(jsonLines(raw)) };
+  return materializeJsonText(output, raw, window, signal);
+}
+
+export function materializeJsonText(resource: TextResource, raw: unknown,
+  window?: { offset: number; limit: number; maxBytes?: number }, signal?: AbortSignal): TextResource {
+  if (!window) return { ...resource, lines: Array.from(jsonLines(raw)) };
   const { offset, limit, maxBytes = Infinity } = window;
   const lines: string[] = [];
   let total = 0, bytes = 0, end = offset + limit - 1;
@@ -105,5 +110,5 @@ export async function materializePresentationEvidence(registry: ResourceRegistry
     if (lines.length && bytes > maxBytes) end = total;
     else lines.push(line);
   }
-  return { ...output, lines, lineWindow: { start: offset, total } };
+  return { ...resource, lines, lineWindow: { start: offset, total } };
 }

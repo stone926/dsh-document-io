@@ -219,8 +219,8 @@ export class DocumentResources {
         if (presentation) await publishPresentationEvidence(this.registry, current, projection.view, READING_VERSION, undefined, sharedSignal);
         for (const [path, resource] of projection.resources) this.registry.publish(current, path, resource);
         this.registry.publish(current, route, projection.view);
-        const frozenRoot = isEbook(current.format) || isWorkbook(current.format);
-        current.journal = frozenRoot || presentation ? { type: 'text', lines: presentation ? projection.view.lines : [], references: [], alerts: [], processedUnits: 1, totalUnits: 1, sealed: true }
+        const frozenRoot = isEbook(current.format) || isWorkbook(current.format) || presentation;
+        current.journal = frozenRoot ? { type: 'text', lines: [], references: [], alerts: [], processedUnits: 1, totalUnits: 1, sealed: true }
           : { ...projection.view, processedUnits: 1, totalUnits: 1, sealed: true };
         delete current.failures.all;
         if (!isEbook(current.format) && !presentation) {
@@ -319,7 +319,7 @@ export class DocumentResources {
       : state.resources[route] ?? (detail ? await workbookDetail(this, state, route, args.signal) : undefined);
     if (!resource || resource.type === 'image') fail('RESOURCE_TYPE_MISMATCH', 'This resource is not a text view.');
     if (route !== 'reading.txt' || presentation) this.registry.verify(resource);
-    const revision = route === 'reading.txt' && (isWorkbook(state.format) || presentation) ? state.journal.digest : resource.digest;
+    const revision = route === 'reading.txt' && isWorkbook(state.format) ? state.journal.digest : resource.digest;
     const cursor = this.cursor(state, route, revision, args.cursor);
     const text = await this.materializeEbookText(state, asText(resource), false, windowed ? { offset, limit, maxBytes: this.config.maxOutputBytes } : undefined, args.signal);
     return makeResult(state, route, text, cursor);

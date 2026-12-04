@@ -695,7 +695,8 @@ test('a structurally unreliable table reaches the reading alert and uses explici
   const blocks = [{ startLine: 1, endLine: 1, blockId: '#/texts/0', locations: [{ page: 1 }] },
     { startLine: 2, endLine: 2, blockId: '#/tables/0', label: 'table', locations: [{ page: 1 }] }];
   const service = new DocumentService({}, { workspace, officeWorker: structuredBackend(raw, 'pptx', lines, blocks) }); t.after(() => service.close());
-  const read = await service.readResource({ ...args, source: source('mock presentation bytes'), format: 'pptx' });
+  const presentation = { ...args, source: source('mock presentation bytes'), format: 'pptx' };
+  const read = await service.readResource(presentation);
   assert.ok(read.alerts.some(item => item.code === 'TABLE_STRUCTURE_UNVERIFIED' && item.message.includes('share one cell')));
   assert.ok(read.lines.some(line => /^r1c1=/.test(line.text)));
   assert.ok(!read.lines.some(line => line.text.startsWith('| Row |')));
@@ -704,7 +705,8 @@ test('a structurally unreliable table reaches the reading alert and uses explici
   assert.ok(grid.alerts.some(item => item.code === 'TABLE_STRUCTURE_UNVERIFIED'));
   assert.match(grid.lines[0], /^r1c1=/);
   assert.ok(grid.lines.some(line => line.includes('新课程代码')));
-  assert.ok(state.resources['slides/1/tables/1/data.json'].lines.length);
+  const evidence = await service.readResource({ ...presentation, resourceUri: service.resources.registry.uri(state.mount, 'slides/1/tables/1/data.json') });
+  assert.ok(evidence.lines.some(line => line.text.includes('新课程代码')));
 });
 
 test('narrow reading lines consume source characters and keep Unicode and source ranges intact', async t => {
@@ -753,13 +755,14 @@ test('large reading payloads do not consume the registry size budget', async t =
   t.after(() => service.close());
   const first = await service.readResource({ ...args, source: source('mock presentation bytes'), format: 'pptx' });
   const state = await service.resources.registry.load(first.source.mount);
-  assert.ok(state.journal.lines.length >= lines.length);
+  assert.deepEqual(state.journal.lines, []);
+  assert.ok(state.resources['reading.txt'].lines.length >= lines.length);
   const bytes = await readFile(join(await service.resources.registry.directory(state.mount), 'registry.json'));
   assert.ok(bytes.length < 1024);
   assert.ok(!bytes.includes(Buffer.from('line 3999')));
 });
 
-test('streamed registry commits a multi-chunk journal and reloads it with a verified digest', async t => {
+test('streamed registry commits a multi-chunk presentation reading with a verified digest', async t => {
   const { workspace, args } = await setup(t);
   const raw = { pages: { 1: {} }, texts: [], tables: [], pictures: [] };
   const lines = Array.from({ length: 12000 }, (_, index) => `line ${index} ${'x'.repeat(150)}`);

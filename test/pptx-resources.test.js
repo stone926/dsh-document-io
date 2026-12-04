@@ -459,7 +459,8 @@ test('published presentation evidence keeps formatting and cursors across a rest
   const registry = app.resources.registry;
   const state = await registry.load(root.source.mount);
   const directory = await registry.directory(state.mount);
-  const routes = ['data.json', 'source-map.json', 'slides/2/data.json', 'slides/2/source-map.json'];
+  const inlineEvidence = ['slides/2/figures/1/meta.json', 'slides/2/tables/1/data.json', 'slides/2/compatibility-audit.json'];
+  const routes = ['data.json', 'source-map.json', 'slides/2/data.json', 'slides/2/source-map.json', ...inlineEvidence];
   const windows = await Promise.all(routes.map(route => app.readResource({ ...args, resourceUri: root.root + route, limit: 5 })));
   for (const base of ['', 'slides/2/']) {
     const data = state.resources[base + 'data.json'];
@@ -467,6 +468,11 @@ test('published presentation evidence keeps formatting and cursors across a rest
     assert.deepEqual(data.lines, []);
     assert.equal(reading.raw, undefined);
     assert.equal(reading.presentationEvidence.artifact, data.presentationEvidence.artifact);
+  }
+  for (const route of inlineEvidence) {
+    assert.equal(state.resources[route].jsonText, true);
+    assert.deepEqual(state.resources[route].lines, []);
+    assert.ok(state.resources[route].raw);
   }
   await app.close();
   const restarted = new DocumentService({}, { workspace });

@@ -63,6 +63,7 @@ export interface TextResource {
   semanticQuality?: 'known-loss' | 'not-verified';
   artifactText?: string;
   rawArtifact?: string;
+  jsonText?: true;
   ebookEvidence?: import('./ebook-evidence.js').EbookEvidence;
   workbookEvidence?: import('./workbook-evidence.js').WorkbookEvidence;
   presentationEvidence?: import('./presentation-evidence.js').PresentationEvidence;
