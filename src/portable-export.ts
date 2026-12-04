@@ -18,6 +18,7 @@ import { alert, asText, escapeHtml, fail, label, linesBytes } from './resource-p
 import type { DocumentResources } from './document-resources.js';
 import { slideReadingIndex } from './resource-binding.js';
 import { workbookDetail, workbookDetailRoute } from './workbook-resources.js';
+import { exportWorkbookEvidence } from './workbook-evidence.js';
 import { tableHtml } from './resource-projection.js';
 import { prepareSlideExport, slideExportImage } from './pptx-export.js';
 import { canRenderTableAsMarkdown, escapePortableMarkdown, tableMarkdown } from './portable-text.js';
@@ -78,7 +79,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
     payloadBytes = checkedExportBytes(payloadBytes + file.data.length, owner.config.maxArtifactBytes);
     files.push(file);
   };
-  if (!resource && isWorkbook(state.format) && workbookDetailRoute.test(route)) resource = await workbookDetail(owner, state, route);
+  if (!resource && isWorkbook(state.format) && workbookDetailRoute.test(route)) resource = await workbookDetail(owner, state, route, args.signal);
   let selection = resource?.selection ?? label(state.format, undefined, state.recipe.selection);
   let representation = (resource && 'representation' in resource ? resource.representation : undefined) ?? 'page-local-reading-v4';
   let alerts: ResourceAlert[] = [];
@@ -123,6 +124,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
     let frozenJson: Buffer | undefined;
     if (format === 'json') {
       if (evidence) frozenJson = await exportEbookEvidence(owner.registry, state, evidence, args.signal, owner.config.maxArtifactBytes);
+      else if (resource.workbookEvidence) frozenJson = await exportWorkbookEvidence(owner.registry, state, resource.workbookEvidence, args.signal);
       else if (resource.rawArtifact) frozenJson = await owner.registry.bytes(state, resource.rawArtifact);
     }
     if (!frozenJson) {

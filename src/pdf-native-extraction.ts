@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { DocumentError, memoryFailure } from './errors.js';
 import { resolvedPackage } from './package-identity.js';
 import { PDF_NATIVE_ARTIFACTS as names, PdfNativeArtifacts } from './pdf-native-artifacts.js';
+import { PDF_DECLARATION_PACKAGE, pdfDeclarationDistribution, pdfDeclarationPackageEntry } from './pdf-native-declaration-package.js';
 import { hasInvalidUtf16, pdfPageDiagnostics } from './pdf-native-diagnostics.js';
 import type { PdfCharacterCounts, PdfDiagnosticAlert, PdfSemanticQuality } from './pdf-native-diagnostics.js';
 import { layoutNativePdfPage } from './pdf-native-layout.js';
@@ -34,9 +35,12 @@ async function implementationDigest() {
   const modules = (await readdir(directory)).filter(name => /^(?:pdf-worker|pdf-native-.+|pdfium-engine(?:-.+)?|pdfium-(?:wasm|linux)-fonts|pdfium-system-font-files|font-(?:sfnt|charset|catalog)|symbol-maps)\.js$/.test(name)).sort();
   const hash = createHash('sha256');
   for (const name of modules) hash.update(`${name}\0`).update(await readFile(new URL(name, directory)));
-  const parser = await resolvedPackage('@cantoo/pdf-lib', fileURLToPath(import.meta.resolve('@cantoo/pdf-lib')));
-  if (!parser) throw pdfTextError('BACKEND_UNAVAILABLE', 'PDF source parser package metadata is unavailable.');
-  hash.update(`@cantoo/pdf-lib\0${parser.version}\0`);
+  const parser = await resolvedPackage(PDF_DECLARATION_PACKAGE, fileURLToPath(pdfDeclarationPackageEntry()));
+  if (!parser || parser.version !== '2.11.1') throw pdfTextError('BACKEND_UNAVAILABLE', 'PDF source parser package metadata is unavailable or the version is unsupported. Reinstall the document plugin and its dependencies.');
+  const distribution = await readFile(pdfDeclarationDistribution()).catch(error => {
+    throw memoryFailure(error) ?? pdfTextError('BACKEND_UNAVAILABLE', 'PDF source parser distribution is unavailable. Reinstall the document plugin and its dependencies.');
+  });
+  hash.update(`${PDF_DECLARATION_PACKAGE}\0${parser.version}\0`).update(distribution);
   hash.update('symbol_maps.json\0').update(await readFile(SYMBOL_MAPS_FILE));
   return hash.digest('hex');
 }

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { PDFDocument, PDFString } from '@cantoo/pdf-lib';
+import { loadPdfDeclarationLibrary } from '../dist/pdf-native-declaration-package.js';
 import { PdfDeclarationFonts } from '../dist/pdf-native-declaration-objects.js';
 import { bindPdfDeclarations } from '../dist/pdf-native-declaration-bind.js';
 import { validatePdfDeclarations } from '../dist/pdf-declaration-validation.js';
+
+const { PDFDocument, PDFString } = loadPdfDeclarationLibrary();
 
 const assignment = 'dup 88 /summationdisplay put';
 const header = `%!PS-AdobeFont-1.0: TestMath

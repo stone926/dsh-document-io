@@ -28,6 +28,7 @@ import {
 } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { projectWorkbookResources } from './workbook-resources.js';
+import { readWorkbookEvidence } from './workbook-evidence.js';
 import { SlideObjects, sourceSlideRecord, standaloneSlidePictureCount } from './pptx-resource-identity.js';
 import type { EmbeddedOfficeReference } from './embedded-office-resources.js';
 
@@ -552,6 +553,11 @@ export async function materializeReadingText(
   if (isEbook(state.format)) {
     resource = await materializeEbookBody(owner.registry, state, resource, window, signal);
     if (resource.ebookEvidence) return materializeEbookEvidence(owner.registry, state, resource, raw, window, signal);
+  }
+  if (resource.workbookEvidence && (raw || resource.workbookEvidence.text)) {
+    const book = await readWorkbookEvidence(owner.registry, state, resource.workbookEvidence, signal);
+    return { ...resource, ...(raw && { raw: book }),
+      ...(resource.workbookEvidence.text && { lines: safeLines(Array.from(jsonLines(book)), state.recipe.lineWidth).lines }) };
   }
   if ((!isEbook(state.format) && !isWorkbook(state.format)) || !resource.rawArtifact && !resource.artifactText) return resource;
   const output = { ...resource };

@@ -1,7 +1,6 @@
 import { inflateSync } from 'node:zlib';
 import { decodePDFRawStream, PDFArray, PDFDict, PDFHexString, PDFName, PDFNull, PDFNumber, PDFRawStream, PDFRef,
-  PDFString, pdfDocEncodingDecode } from '@cantoo/pdf-lib';
-import type { PDFContext, PDFObject } from '@cantoo/pdf-lib';
+  PDFString, pdfDocEncodingDecode, type PDFContext, type PDFObject } from './pdf-native-declaration-library.js';
 import { DocumentError, memoryFailure } from './errors.js';
 import { PDF_CMAP_MAX_BYTES } from './pdf-native-cmap.js';
 import type { PdfCMapDeclaration } from './pdf-native-cmap.js';

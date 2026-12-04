@@ -50,7 +50,7 @@ Word 阅读配方为 `word-source-graph-v33`。没有 cursor 的旧阅读配方�
 
 [pdf-worker-client.ts](../../src/pdf-worker-client.ts) 通过 `WorkerSupervisor` 调度 [pdf-worker.ts](../../src/pdf-worker.ts) Node 子进程，执行超时或取消时终止该进程。[pdfium-engine.ts](../../src/pdfium-engine.ts) 调用 `@embedpdf/engine-runtime` 提供的平台 PDFium，运行时也提供 WASM 变体。后端身份包含实际加载的运行时和二进制摘要。`raw.json` 的每个物理页以 `text` 保存用于阅读的逻辑文字。源声明改变 PDFium 提取结果时，`nativeText` 保存替换前的提取文字。字符索引补回范围接口遗漏的源字形，映射不确定时记入诊断。物理页和图形状态的裁切边界参与筛选。[pdf-native-extraction.ts](../../src/pdf-native-extraction.ts) 生成阅读与诊断产物。原 PDF 和 Word 布局 PDF 使用同一提取器，图像在同一 Node worker 中独立于正文提取执行。
 
-PDF 文字 worker 从源快照的末次交叉引用开始，沿增量修订链定位生效的页、内容流、Form 和字体对象。来源明确的 `/ActualText` 按其覆盖范围替代一次。结构元素通过物理页和标记内容编号（MCID）关联到相应内容。替代文本与原生文字一致时保留原生行的位置。文字显示操作使用当前字体的 Encoding 确定字符码边界，再按该字体的 `/ToUnicode` 解码。一个源字符码可对应多个 Unicode 字符。阅读、搜索和文字导出使用同一份逻辑文字。
+PDF 文字 worker 从源快照的末次交叉引用开始，沿增量修订链定位生效的页、内容流、Form 和字体对象。声明解析使用已安装的锁定依赖 `@cantoo/pdf-lib` 提供的单文件分发，后端指纹包含该分发文件的内容。来源明确的 `/ActualText` 按其覆盖范围替代一次。结构元素通过物理页和标记内容编号（MCID）关联到相应内容。替代文本与原生文字一致时保留原生行的位置。文字显示操作使用当前字体的 Encoding 确定字符码边界，再按该字体的 `/ToUnicode` 解码。一个源字符码可对应多个 Unicode 字符。阅读、搜索和文字导出使用同一份逻辑文字。
 
 对于使用内置编码的嵌入式 Type 1 符号字体，PDFium 报告映射错误且源 `/ToUnicode` 未声明该字符码时，插件核对字体描述符的 `/CharSet` 和字体程序明文段的编码赋值。两者确认的求和字形映射为 `∑`，`parenleftbig`、`parenrightbig` 分别映射为左右圆括号。页 `data.json` 的 `Type1Encoding` 记录指向正文操作、操作数字节、字体程序和编码赋值位置，同时保留原生文字。 [字体程序编码](../../src/pdf-native-type1-encoding.ts)
 
@@ -66,7 +66,7 @@ PDF 文字 worker 从源快照的末次交叉引用开始，沿增量修订链�
 
 私用区解码要求 PDFium 能将字形关联到带有一致名称的来源字体。嵌入字体还须由 PDFium 在临时文档中重新加载字体程序，读取与锁定字表一致的 PostScript 名称。映射证据保存页内文字对象序号、已验证字体名称、嵌入字体摘要以及字表版本与摘要。
 
-PDF 根 read 经 `PdfResources.ensure` 在单个原生提取任务中处理所有物理页，验证整篇产物后一次发布 `pdf-document-text-v1`，固定行号和总行数随 journal 一同发布。第一次请求任意 offset/limit 都先完成全文。超页数、字节、任务期限或任一页失败均结束任务并保留失败诊断。显式文本 page 独立完成所选一页，可复用完整缓存。
+PDF 根 read 经 `PdfResources.ensure` 在单个原生提取任务中处理所有物理页，验证整篇产物后一次发布 `pdf-document-text-v1`。第一次请求任意 offset/limit 都先完成全文。超页数、字节、任务期限或任一页失败均结束任务并保留失败诊断。显式文本 page 独立完成所选一页，可复用完整缓存。根 journal 与复用全文的页叶引用同一份按内容寻址的 `reading.txt`。读取窗口根据行块的字节范围取出相交块并校验摘要，完整导航和导出仍可读取全文。JSON 证据的窗口保留格式化后的行号，只收集请求范围内的文本行。[PDF 文本范围](../../src/pdf-reading-artifact.ts) · [PDF 资源发布与读取](../../src/pdf-resources.ts)
 
 PDF 文字产物先写入工作区任务输出目录下的独立暂存目录，最后发布 `manifest.json`。Windows 使用扩展长度路径创建暂存目录，以支持深层工作区。
 

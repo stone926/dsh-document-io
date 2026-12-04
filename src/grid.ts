@@ -74,24 +74,32 @@ function worksheetObjectsInRange(objects: WorksheetObject[] | undefined, range: 
 function checkArea(box: Rectangle | null, limit: number) {
   if (box && box.lastRow - box.firstRow + 1 > Math.floor(limit / (box.lastCol - box.firstCol + 1))) failure('Selection area exceeds the grid budget; choose a smaller closed range.', true);
 }
-function union(box: Rectangle | null, other: Rectangle) {
-  return box ? { firstRow: Math.min(box.firstRow, other.firstRow), firstCol: Math.min(box.firstCol, other.firstCol),
-    lastRow: Math.max(box.lastRow, other.lastRow), lastCol: Math.max(box.lastCol, other.lastCol) } : { ...other };
+function includeExtent(box: Rectangle | null, firstRow: number, firstCol: number, lastRow = firstRow, lastCol = firstCol): Rectangle {
+  if (!box) return { firstRow, firstCol, lastRow, lastCol };
+  box.firstRow = Math.min(box.firstRow, firstRow);
+  box.firstCol = Math.min(box.firstCol, firstCol);
+  box.lastRow = Math.max(box.lastRow, lastRow);
+  box.lastCol = Math.max(box.lastCol, lastCol);
+  return box;
 }
 export function worksheetDetailExtent(sheet: WorksheetIR, cellRange?: string) {
   const range = sheet.contentRange ?? cellRange;
   let extent = range ? parseRange(range) : null;
   for (const object of sheet.objects ?? []) {
     for (const shape of object.drawing?.textShapes ?? []) {
-      if (shape.range) extent = union(extent, parseRange(shape.range));
+      if (shape.range) {
+        const { firstRow, firstCol, lastRow, lastCol } = parseRange(shape.range);
+        extent = includeExtent(extent, firstRow, firstCol, lastRow, lastCol);
+      }
     }
   }
   return extent;
 }
-function withinSelectedBudget(rows: number[], areas: Rectangle[], limit: number) {
-  const totalRecords = rows.length + areas.length;
+function withinSelectedBudget(cells: readonly GridRecord[], merges: readonly { area: Rectangle }[], limit: number) {
+  const totalRecords = cells.length + merges.length;
   if (totalRecords <= limit) return { keptRows: Number.MAX_SAFE_INTEGER, deferred: false };
-  for (const area of areas) rows.push(area.firstRow);
+  const rows = cells.map(cell => cell.row);
+  for (const { area } of merges) rows.push(area.firstRow);
   rows.sort((a, b) => a - b);
   const keptRows = rows[limit - 1]!;
   return { keptRows, deferred: keptRows < rows.at(-1)! };
@@ -121,27 +129,29 @@ function workbookSheets(raw: WorkbookIR, options: GridLimits & GridOptions): { s
       }
     }
     const cells = sheet.cells ?? [], mergeRecords = sheet.merges ?? [];
-    const coordinates = cells.map(cell => ({ cell, ...parseAddress(cell.address) }))
-      .filter(entry => !requested || contains(requested, entry.row, entry.col));
+    const coordinates: GridRecord[] = [];
+    for (const cell of cells) {
+      const { row, col } = parseAddress(cell.address);
+      if (!requested || contains(requested, row, col)) coordinates.push({ row, col, cell });
+    }
     const selectedMerges = mergeRecords.map(merge => ({ merge, area: parseRange(merge.range) }))
       .filter(({ area }) => !requested || intersect(requested, area));
-    const classified = withinSelectedBudget(coordinates.map(entry => entry.row),
-      selectedMerges.map(({ area }) => area), options.maxSelectedCells);
+    const classified = withinSelectedBudget(coordinates, selectedMerges, options.maxSelectedCells);
     const records = new Map<string, GridRecord>(), merges: GridMerge[] = [], auditCells: WorkbookCell[] = [];
     let extent: Rectangle | null = null;
     for (const entry of coordinates) {
       if (entry.row > classified.keptRows) continue;
       const key = `${entry.row}:${entry.col}`;
       if (records.has(key)) failure('Duplicate stored cell address.');
-      records.set(key, { row: entry.row, col: entry.col, cell: entry.cell });
-      extent = union(extent, { firstRow: entry.row, lastRow: entry.row, firstCol: entry.col, lastCol: entry.col });
+      records.set(key, entry);
+      extent = includeExtent(extent, entry.row, entry.col);
     }
     for (const { merge, area } of selectedMerges) {
       if (area.firstRow > classified.keptRows) continue;
       const anchor = parseAddress(merge.anchor ?? address(area.firstRow, area.firstCol));
       if (anchor.row !== area.firstRow || anchor.col !== area.firstCol) failure('Merge anchor is not its top left cell.');
       merges.push({ ...area, anchor: address(anchor.row, anchor.col), range: merge.range, raw: merge });
-      extent = union(extent, { firstRow: anchor.row, lastRow: anchor.row, firstCol: anchor.col, lastCol: anchor.col });
+      extent = includeExtent(extent, anchor.row, anchor.col);
     }
     if (!selected.range && extent && sheet.contentRange) {
       const content = parseRange(sheet.contentRange);

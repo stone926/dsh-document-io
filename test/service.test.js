@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { DocumentService } from '../dist/document-service.js';
 import { SingleFlight, readArtifact, hashArtifact, ArtifactCache } from '../dist/cache.js';
+import { sharePdfWorkers } from '../dist/pdf-worker-client.js';
 import { workerEnvironment, WorkerSupervisor } from '../dist/worker-supervisor.js';
 import { DocumentError } from '../dist/errors.js';
 
@@ -224,6 +225,49 @@ test('a cache entry is admitted by its metadata and recorded sizes before any ar
   await assert.rejects(cache.get(key), { code: 'ENOENT' });
   assert.equal(cache.entries.get(key).pins, 0);
   assert.equal(await cache.get('e'.repeat(64), undefined, () => { throw new Error('no entry, no admission'); }), null);
+});
+
+test('a cached artifact can be copied into a private job without sharing its inode', async t => {
+  const directory = await temporary(t);
+  const cache = new ArtifactCache(directory, 1 << 20), key = 'a'.repeat(64);
+  const bytes = Buffer.alloc(64 * 1024, 42), target = join(directory, 'target');
+  await cache.put(key, { type: 'normalized' }, { 'normalized.bin': bytes });
+  assert.deepEqual(await cache.copyArtifact(key, 'normalized.bin', target), { type: 'normalized' });
+  assert.deepEqual(await readFile(target), bytes);
+  await writeFile(target, Buffer.alloc(bytes.length));
+  assert.deepEqual((await cache.get(key)).artifacts['normalized.bin'], bytes);
+  await assert.rejects(cache.copyArtifact(key, 'normalized.bin', target), { code: 'EEXIST' });
+  assert.equal((await readFile(target))[0], 0);
+});
+
+test('sequential PDF operations reuse a warm process while overlapping lanes remain independent', async () => {
+  const calls = [];
+  const blocked = Promise.withResolvers();
+  const fake = name => ({
+    child: null, queue: [], current: null, generation: 0,
+    async request(op) {
+      if (!this.child) { this.child = { exitCode: null, signalCode: null }; this.generation++; }
+      calls.push(`${name}:${op}`);
+      if (op === 'render_page') {
+        this.current = op;
+        await blocked.promise;
+        this.current = null;
+      }
+      return {};
+    },
+    async dispose() { calls.push(`${name}:dispose`); },
+  });
+  const shared = sharePdfWorkers(fake('first'), fake('second'));
+  await shared.text.request('pdf_text_page');
+  const prior = shared.text.generation;
+  const render = shared.renderer.request('render_page');
+  assert.notEqual(shared.text.generation, prior);
+  try {
+    await shared.text.request('pdf_text_page');
+    assert.deepEqual(calls, ['first:pdf_text_page', 'first:render_page', 'second:pdf_text_page']);
+  } finally { blocked.resolve(); await render; }
+  await Promise.all([shared.text.dispose(), shared.renderer.dispose()]);
+  assert.deepEqual(calls.slice(-2), ['first:dispose', 'second:dispose']);
 });
 
 test('worker environment excludes arbitrary credentials and spawn failure is actionable', async t => {

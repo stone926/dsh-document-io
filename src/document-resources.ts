@@ -224,7 +224,7 @@ export class DocumentResources {
           await freezeEbookEvidence(this.registry, current, projection.view, projection.resources, sourceMap, this.config.maxArtifactBytes, sharedSignal);
           await freezeEbookBody(this.registry, current, projection.view, projection.resources, sharedSignal);
         }
-        if (isWorkbook(current.format)) await freezeWorkbook(this, current, projection.view, projection.resources);
+        if (isWorkbook(current.format)) await freezeWorkbook(this, current, projection.view, projection.resources, sharedSignal);
         for (const [path, resource] of projection.resources) this.registry.publish(current, path, resource);
         this.registry.publish(current, route, projection.view);
         const frozenRoot = isEbook(current.format) || isWorkbook(current.format);
@@ -234,10 +234,10 @@ export class DocumentResources {
         if (!isEbook(current.format)) {
           const mapArtifact = isWorkbook(current.format) ? await this.registry.putBytes(current, Buffer.from(JSON.stringify(sourceMap)), 'json') : undefined;
           this.registry.publish(current, 'source-map.json', { type: 'text', lines: mapArtifact ? [] : Array.from(jsonLines(sourceMap)), ...(mapArtifact ? { rawArtifact: mapArtifact, artifactText: mapArtifact } : { raw: sourceMap }), selection: 'reading source map snapshot', representation: 'source-map-v4', references: [], alerts: [], processedUnits: 1, totalUnits: 1 });
-          const dataArtifact = isWorkbook(current.format) ? projection.view.rawArtifact : undefined;
-          this.registry.publish(current, 'data.json', { type: 'text', lines: dataArtifact ? [] : Array.from(jsonLines(projectedRaw)),
+          const workbookEvidence = projection.view.workbookEvidence;
+          this.registry.publish(current, 'data.json', { type: 'text', lines: workbookEvidence ? [] : Array.from(jsonLines(projectedRaw)),
             selection: projection.view.selection, representation: 'extracted-ir-v4',
-            ...(dataArtifact ? { rawArtifact: dataArtifact, artifactText: dataArtifact } : { raw: projectedRaw }),
+            ...(workbookEvidence ? { workbookEvidence: { ...workbookEvidence, text: true } } : { raw: projectedRaw }),
             references: [], alerts: [], processedUnits: 1, totalUnits: 1 });
         }
         if (!current.resources['diagnostics.txt']) {
@@ -306,7 +306,8 @@ export class DocumentResources {
       : `${args.format === 'pdf' ? 'pages' : 'slides'}/${positive(args.page, 'page')}/reading.txt`;
     if (isWord(args.format)) return this.word.read(bound, route, makeResult,
       windowed ? { offset, limit, maxBytes: this.config.maxOutputBytes } : undefined);
-    if (args.format === 'pdf') return this.pdf.read(bound, route, makeResult);
+    if (args.format === 'pdf') return this.pdf.read(bound, route, makeResult,
+      windowed ? { offset, limit, maxBytes: this.config.maxOutputBytes } : undefined);
     const slidePage = slideReadingIndex(state.format, route);
     const detail = isWorkbook(state.format) && workbookDetailRoute.test(route);
     if (args.resourceUri && route !== 'reading.txt' && !state.resources[route] && slidePage === undefined && !detail) {
@@ -322,7 +323,7 @@ export class DocumentResources {
     }
     const resource = route === 'reading.txt' && !isEbook(state.format) && !isWorkbook(state.format)
       ? { ...state.journal, selection: label(state.format, undefined, state.recipe.selection) }
-      : state.resources[route] ?? (detail ? await workbookDetail(this, state, route) : undefined);
+      : state.resources[route] ?? (detail ? await workbookDetail(this, state, route, args.signal) : undefined);
     if (!resource || resource.type === 'image') fail('RESOURCE_TYPE_MISMATCH', 'This resource is not a text view.');
     if (route !== 'reading.txt') this.registry.verify(resource);
     const revision = route === 'reading.txt' && isWorkbook(state.format) ? state.journal.digest : resource.digest;

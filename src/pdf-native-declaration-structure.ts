@@ -1,5 +1,4 @@
-import { PDFArray, PDFDict, PDFNull, PDFRawStream, PDFRef } from '@cantoo/pdf-lib';
-import type { PDFContext, PDFObject } from '@cantoo/pdf-lib';
+import { PDFArray, PDFDict, PDFNull, PDFRawStream, PDFRef, type PDFContext, type PDFObject } from './pdf-native-declaration-library.js';
 import { pdfInteger, pdfName, preservePdfSourceFailure, readObject, readPdfActualText, resolveObject } from './pdf-native-declaration-objects.js';
 import { unusablePdfSource } from './pdf-native-declaration-lex.js';
 import type { PdfActualTextSpan, PdfMarkedContentRange } from './pdf-native-declaration-source.js';

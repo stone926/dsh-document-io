@@ -1,5 +1,4 @@
-import { PDFArray, PDFDict, PDFNull, PDFRawStream, PDFRef } from '@cantoo/pdf-lib';
-import type { PDFContext } from '@cantoo/pdf-lib';
+import { PDFArray, PDFDict, PDFNull, PDFRawStream, PDFRef, type PDFContext } from './pdf-native-declaration-library.js';
 import { PdfContentLexer, unusablePdfSource } from './pdf-native-declaration-lex.js';
 import type { PdfByteString, PdfContentToken } from './pdf-native-declaration-lex.js';
 import { decodedDeclarationStream, decodePdfActualText, maxDecodedPage, PdfDeclarationFonts,

@@ -64,6 +64,7 @@ export interface TextResource {
   artifactText?: string;
   rawArtifact?: string;
   ebookEvidence?: import('./ebook-evidence.js').EbookEvidence;
+  workbookEvidence?: import('./workbook-evidence.js').WorkbookEvidence;
   pdfSlice?: { artifact: string; startLine: number; endLine: number };
   pageSpans?: PdfPageSpan[];
 }
@@ -72,6 +73,7 @@ export interface PdfPageIndexEntry extends PdfPageSpan { markerLine: number; rea
 export interface PdfTextSelection {
   pageCount: number; totalLines: number; pages: PdfPageIndexEntry[];
   artifacts: Record<string, string>; semanticQuality: 'known-loss' | 'not-verified';
+  readingChunks?: import('./pdf-reading-artifact.js').PdfReadingChunk[];
 }
 export interface Crop { coordOrigin: 'BOTTOMLEFT'; l: number; t: number; r: number; b: number }
 export type WorksheetVisibility = 'visible' | 'hidden' | 'veryHidden';

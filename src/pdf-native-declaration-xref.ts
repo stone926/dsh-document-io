@@ -1,5 +1,5 @@
-import { PDFArray, PDFDict, PDFName, PDFNumber, PDFObjectStreamParser, PDFParser, PDFRawStream, PDFRef } from '@cantoo/pdf-lib';
-import type { PDFContext, PDFObject } from '@cantoo/pdf-lib';
+import { PDFArray, PDFDict, PDFName, PDFNumber, PDFObjectStreamParser, PDFParser, PDFRawStream, PDFRef,
+  type PDFContext, type PDFObject } from './pdf-native-declaration-library.js';
 import { decodePdfSourceName, unusablePdfSource } from './pdf-native-declaration-lex.js';
 import { decodedDeclarationStream, exactName, pdfInteger, pdfName, readObject } from './pdf-native-declaration-objects.js';
 import { pngPredictor } from './png-image.js';

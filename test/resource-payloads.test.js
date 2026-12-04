@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { ResourcePayloads, jsonLines, prettyJson, resourceDigest } from '../dist/resource-payloads.js';
 import { ResourceRegistry, hash, jsonBytes } from '../dist/resource-registry.js';
 import { DecodedStates } from '../dist/decoded-states.js';
@@ -13,6 +14,18 @@ async function setup(t, budget = 4096) {
   return { directory, store: new ResourcePayloads(directory, budget) };
 }
 const files = async directory => (await readdir(directory)).filter(name => name.endsWith('.payload'));
+
+test('compressed payloads retain their logical node names and selected leaf locators', async t => {
+  const { directory } = await setup(t), leaf = { type: 'text', lines: Array.from({ length: 240 }, () => 'Repetitive evidence 正文') };
+  const indexed = new Map([[leaf, undefined]]), store = new ResourcePayloads(directory, 64 * 1024, undefined, indexed);
+  const root = await store.save({ leaf });
+  const locator = indexed.get(leaf), stored = await readFile(join(directory, locator.payload));
+  const logical = gunzipSync(stored);
+  assert.ok(stored.length < logical.length / 2);
+  assert.equal(locator.payload, `${hash(logical)}.payload`);
+  assert.deepEqual(await store.load(locator.payload, locator.key), leaf);
+  assert.deepEqual(await store.load(root), { leaf });
+});
 
 test('selected leaf pointers refer to the same bounded payload nodes as the complete state', async t => {
   const { directory } = await setup(t), small = { type: 'text', lines: ['Small leaf'] }, large = { type: 'text', lines: Array.from({ length: 3000 }, (_, i) => `line ${i} 😀`) };

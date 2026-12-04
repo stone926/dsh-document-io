@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { addressedDigest, addressedDigestName, addressedName, replaceFile, storeAddressed, storeAddressedFile } from '../dist/addressed-files.js';
 import { ResourceRegistry, hash, jsonBytes } from '../dist/resource-registry.js';
 
@@ -136,4 +137,27 @@ test('a registry stores a produced file after verifying its digest and names sto
   assert.deepEqual(await registry.storedFile(state, name), { file: join(directory, name), sha256: hash(bytes) });
   assert.deepEqual(await registry.storedFile(state, 'source.bin'), { file: join(directory, 'source.bin'), sha256: hash(sourceBytes) });
   await assert.rejects(registry.storedFile(state, 'state.json'), { code: 'DOCUMENT_RESOURCE_NOT_FOUND' });
+});
+
+test('addressed JSON uses its uncompressed digest and enforces its decoded byte budget', async t => {
+  const workspace = await setup(t), registry = new ResourceRegistry(workspace), sourceBytes = Buffer.from('source bytes');
+  const source = { sourcePath: 'grid.xlsx', sourceIdentity: 'stored', sourceHash: hash(sourceBytes), world: 'test', scope: 'session' };
+  const recipe = { version: 'test', intent: 'text' };
+  const state = await registry.findOrCreate(hash(jsonBytes({ source, recipe })), source, 'xlsx', recipe, sourceBytes);
+  const bytes = jsonBytes({ rows: Array.from({ length: 4096 }, (_, index) => ({ index, label: '重复的来源证据' })) });
+  const name = await registry.putBytes(state, bytes, 'json');
+  const directory = await registry.directory(state.mount);
+  const encoded = await readFile(join(directory, name));
+  assert.equal(name, `${hash(bytes)}.json`);
+  assert.ok(encoded.length < bytes.length / 2);
+  assert.deepEqual(gunzipSync(encoded), bytes);
+  assert.deepEqual(await registry.bytes(state, name), bytes);
+  await registry.verifyBytes(state, name, observed => assert.deepEqual(observed, bytes));
+  await assert.rejects(new ResourceRegistry(workspace, bytes.length - 1).bytes(state, name), { code: 'DOCUMENT_TOO_LARGE' });
+
+  const txt = await registry.putBytes(state, bytes, 'txt');
+  assert.deepEqual(await readFile(join(directory, txt)), bytes);
+  encoded[encoded.length - 8] ^= 1;
+  await writeFile(join(directory, name), encoded);
+  await assert.rejects(registry.verifyBytes(state, name), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
 });

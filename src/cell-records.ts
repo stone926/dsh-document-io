@@ -21,8 +21,12 @@ const piece = (raw: string, render: (raw: string) => string, atomic?: readonly A
   ({ raw, render, atomic });
 const group = (elided: string, ...whole: TokenPiece[]): TokenGroup => ({ whole, elided });
 const isGroup = (part: TokenPart): part is TokenGroup => typeof part === 'object' && 'whole' in part;
-const printable = (parts: readonly TokenPiece[]) =>
-  parts.map(part => typeof part === 'string' ? part : part.render(part.raw)).join('');
+const printPiece = (part: TokenPiece) => typeof part === 'string' ? part : part.render(part.raw);
+function printable(parts: readonly TokenPiece[]) {
+  let text = '';
+  for (const part of parts) text += printPiece(part);
+  return text;
+}
 const rawLength = (parts: readonly TokenPiece[]) =>
   parts.reduce((total, part) => total + (typeof part === 'string' ? 0 : part.raw.length), 0);
 
@@ -40,7 +44,8 @@ function cutOffsets(part: VariablePiece, max: number) {
 }
 
 function boundedToken(parts: readonly TokenPart[], max: number, path: string) {
-  const full = parts.map(part => printable(isGroup(part) ? part.whole : [part])).join('');
+  let full = '';
+  for (const part of parts) full += isGroup(part) ? printable(part.whole) : printPiece(part);
   if (full.length <= max) return { text: full, cut: false, omitted: 0 };
   const kept = new Map<VariablePiece, number>();
   const whole = new Set<TokenGroup>();
@@ -87,6 +92,10 @@ function boundedToken(parts: readonly TokenPart[], max: number, path: string) {
 }
 
 const rawValue = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value) ?? '';
+const numberToken = (raw: string) => numberLexeme.test(raw) ? raw : `number(${quoteCell(raw)})`;
+const errorToken = (raw: string) => errorCode.test(raw) ? raw : `error(${quoteCell(raw)})`;
+const dateToken = (raw: string) => isoDate.test(raw) ? raw : `date(${quoteCell(raw)})`;
+const fallbackDateToken = (raw: string) => `date(${numberLexeme.test(raw) ? raw : quoteCell(raw)})`;
 
 function formatHasTime(format: unknown): boolean {
   if (typeof format !== 'string') return true;
@@ -97,18 +106,14 @@ function formatHasTime(format: unknown): boolean {
 function typedValue(cell: CellValue, numberFormat?: string): TokenPiece {
   const value = rawValue(cell.value);
   if (cell.kind === 'string') return piece(value, quoteCell);
-  if (cell.kind === 'number') {
-    return piece(cell.rawNumericText ?? value, raw => numberLexeme.test(raw) ? raw : `number(${quoteCell(raw)})`);
-  }
+  if (cell.kind === 'number') return piece(cell.rawNumericText ?? value, numberToken);
   if (cell.kind === 'boolean') return cell.value === true ? 'TRUE' : 'FALSE';
-  if (cell.kind === 'error') return piece(value, raw => errorCode.test(raw) ? raw : `error(${quoteCell(raw)})`);
+  if (cell.kind === 'error') return piece(value, errorToken);
   if (cell.kind === 'date') {
     const normalized = cell.normalizedValue ?? (cell.rawNumericText === undefined ? value : undefined);
-    if (normalized === undefined) {
-      return piece(cell.rawNumericText ?? value, raw => `date(${numberLexeme.test(raw) ? raw : quoteCell(raw)})`);
-    }
+    if (normalized === undefined) return piece(cell.rawNumericText ?? value, fallbackDateToken);
     const date = !formatHasTime(numberFormat) ? normalized.replace(/T00:00:00(?:\.0+)?$/u, '') : normalized;
-    return piece(date, raw => isoDate.test(raw) ? raw : `date(${quoteCell(raw)})`);
+    return piece(date, dateToken);
   }
   const kind = /^[a-z][a-z0-9_-]*$/u.test(cell.kind ?? '') ? cell.kind : 'unknown';
   return piece(value, raw => `${kind}(${quoteCell(raw)})`);
@@ -143,7 +148,7 @@ export function worksheetCellRecord(ref: string, cell: WorkbookCell, max: number
     const kind = cell.formulaKind === 'array' && /^[A-Z0-9:$]+$/u.test(cell.formulaRange ?? '')
       ? `[array ${cell.formulaRange}]` : cell.formulaKind === 'data-table' ? '[data-table]' : '';
     parts.push(current, group(`{=…}${kind}`, piece(cell.formula ?? '', formulaValue), kind));
-    if (cell.recalculated && printable([current]) !== printable([cached])) {
+    if (cell.recalculated && printPiece(current) !== printPiece(cached)) {
       parts.push(group('[saved …]', '[saved ', cached || 'missing', ']'));
     }
   } else if (cell.kind !== 'missing') {

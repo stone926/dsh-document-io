@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { DocumentService } from '../dist/document-service.js';
+import { resolveSource } from '../dist/host/source.js';
 
 async function setup(t) {
   const workspace = await mkdtemp(join(tmpdir(), 'docio-input-snapshot-'));
@@ -74,4 +75,27 @@ test('CFB identification reads its staged directory without loading the source a
   const staged = await service.snapshot({ ...source, stat: async () => ({ kind: 'file', version: source.version, size: bytes.length }),
     open: async function* () { yield bytes.subarray(0, 3); yield bytes.subarray(3); } }, 'doc');
   assert.equal(await service.detectSnapshotFormat(staged, 'doc', undefined, () => assert.fail('CFB input was read twice')), 'xls');
+});
+
+test('a provider window that ends at the reported file size does not require another open', async t => {
+  const { service, bytes } = await setup(t);
+  const target = { targetKey: 'snapshot-target', displayPath: 'staged.pdf' };
+  const windows = [];
+  const fs = {
+    resolve: async () => target,
+    stat: async () => ({ type: 'file', version: 'v1', size: bytes.length }),
+    readByteRange: async (_, { offset, length }) => {
+      windows.push(offset);
+      return bytes.subarray(offset, offset + length);
+    },
+  };
+  const { source } = await resolveSource({ fs }, {}, target.displayPath, bytes.length + 1);
+  const snapshot = await service.snapshot(source, 'pdf');
+  assert.deepEqual(windows, [0]);
+  assert.deepEqual(await readFile(snapshot.file), bytes);
+
+  fs.stat = async () => ({ type: 'file', version: 'v1', size: bytes.length - 1 });
+  const underestimated = await resolveSource({ fs }, {}, target.displayPath, bytes.length + 1);
+  await assert.rejects(service.snapshot(underestimated.source, 'pdf'), { code: 'DOCUMENT_SOURCE_CHANGED' });
+  assert.deepEqual(windows, [0, 0, bytes.length]);
 });

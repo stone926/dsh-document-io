@@ -187,6 +187,7 @@ export async function resolveSource(
             });
           }
           yield bytes;
+          if (bytes.length < length && offset === info.size) break;
         }
       },
     },

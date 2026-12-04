@@ -1,5 +1,6 @@
-import { PDFArray, PDFRawStream } from '@cantoo/pdf-lib';
+import { PDFArray, PDFRawStream } from './pdf-native-declaration-library.js';
 import { decodedDeclarationStream, pdfInteger, pdfName, preservePdfSourceFailure, readObject, resolveObject } from './pdf-native-declaration-objects.js';
+
 import type { PdfiumBox } from './pdfium-engine.js';
 
 const maxPaintBytes = 64 * 1024;

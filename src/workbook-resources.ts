@@ -3,7 +3,7 @@ import type { DocumentConfig, DerivedArtifact } from './service-types.js';
 import type {
   ResourceState, TextResource, PublishedResource, BoundResource, ResourceAlert, UnitSpan,
 } from './resource-types.js';
-import type { WorkbookIR, LineBlock, WorksheetReading } from './grid-types.js';
+import type { WorkbookIR, LineBlock, WorksheetReading, Selection } from './grid-types.js';
 import { jsonBytes } from './resource-registry.js';
 import { normalizeSelection } from './selection.js';
 import { projectWorkbook, formulaLegend, workbookAudit, parseRange, worksheetDetailExtent } from './grid.js';
@@ -13,11 +13,16 @@ import { recalculateWorkbook } from './workbook-recalculator.js';
 import { mergeRecalculatedWorkbook } from './workbook-results.js';
 import { asText, fail, label, linesBytes, safeLines } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
+import { readWorkbookEvidence, storeWorkbookEvidence } from './workbook-evidence.js';
 
-type WorkbookReadingResources = Pick<DocumentResources, 'config' | 'registry' | 'materializeEbookText'>;
-type WorkbookRecalculation = WorkbookReadingResources & Pick<DocumentResources, 'service' | 'flights' | 'ensureUnit' | 'project'>;
+type WorkbookReadingResources = Pick<DocumentResources, 'config' | 'registry'>;
+type WorkbookRecalculation = WorkbookReadingResources & Pick<DocumentResources, 'service' | 'flights' | 'ensureUnit' | 'project' | 'materializeEbookText'>;
 
 export const workbookDetailRoute = /^(recalculated\/)?sheets\/s([1-9]\d*)\/(?:data\.json|cells\/([A-Z]+[1-9]\d*)\.json|ranges\/([A-Z]+[1-9]\d*)-([A-Z]+[1-9]\d*)\/data\.json)$/u;
+
+function worksheetSelection(name: string, workbook?: Selection): Selection {
+  return { sheet: name, ...(workbook?.range ? { range: workbook.range } : {}) };
+}
 
 function worksheetLeaf(
   root: string[],
@@ -36,12 +41,11 @@ function worksheetLeaf(
   });
   const scoped = move({ ...sheet, rows: sheet.rows.map(item => ({ ...item, startLine: item.startLine + shift })),
     header: sheet.header && move(sheet.header) });
-  const selection = { sheet: sheet.name, ...(raw.selection?.range ? { range: raw.selection.range } : {}) };
-  const sheetRaw = { ...raw, selection, sheets: [raw.sheets[sheet.index - 1]!] };
+  const selection = worksheetSelection(sheet.name, raw.selection);
   return { type: 'text', lines, blocks: blocks.filter(item => item.startLine >= sheet.startLine
     && item.endLine <= sheet.endLine).map(move), workbookSheets: [scoped],
     selection: label(format, undefined, selection), representation: 'worksheet-cell-records-v1', references: [],
-    alerts, raw: sheetRaw, units: { kind: 'sheet', total: raw.sheets.length, spans: [
+    alerts, units: { kind: 'sheet', total: raw.sheets.length, spans: [
       { unit: sheet.index, label: sheet.name, startLine: scoped.startLine, endLine: scoped.endLine },
     ] }, processedUnits: 1, totalUnits: 1 };
 }
@@ -72,25 +76,33 @@ export function workbookRoute(route: string) {
   return /^(?:recalculated\/)?(?:reading\.txt$|sheets\/)/.test(route);
 }
 
-export async function freezeWorkbook(owner: Pick<DocumentResources, 'registry'>, state: ResourceState, view: TextResource, resources: [string, PublishedResource][]) {
-  const freeze = async (resource: TextResource) => {
-    resource.rawArtifact = await owner.registry.putBytes(state, Buffer.from(JSON.stringify(resource.raw)), 'json');
-    delete resource.raw;
-  };
-  await freeze(view);
-  for (const [, resource] of resources) if (resource.type === 'text' && resource.workbookSheets) await freeze(resource);
+export async function freezeWorkbook(owner: Pick<DocumentResources, 'registry'>, state: ResourceState, view: TextResource,
+  resources: [string, PublishedResource][], signal?: AbortSignal) {
+  const book = view.raw as WorkbookIR;
+  const evidence = await storeWorkbookEvidence(owner.registry, state, book, signal);
+  view.workbookEvidence = evidence;
+  delete view.raw;
+  for (const [, resource] of resources) {
+    const sheet = resource.type === 'text' && resource.workbookSheets?.[0];
+    if (!sheet) continue;
+    resource.workbookEvidence = { metadata: evidence.metadata, sheets: [evidence.sheets[sheet.index - 1]!],
+      selection: worksheetSelection(sheet.name, book.selection) };
+  }
 }
 
-export async function workbookDetail(owner: WorkbookReadingResources, state: ResourceState, route: string): Promise<TextResource> {
+export async function workbookDetail(owner: WorkbookReadingResources, state: ResourceState, route: string, signal?: AbortSignal): Promise<TextResource> {
   const match = workbookDetailRoute.exec(route);
   if (!match) fail('RESOURCE_NOT_FOUND', 'The worksheet detail route does not exist.');
   const [, prefix = '', index, address, start, end] = match;
   const leaf = state.resources[`${prefix}reading.txt`];
   if (!leaf) fail('RESOURCE_NOT_FOUND', 'Read the workbook to establish its frozen reading first.');
   owner.registry.verify(leaf);
-  const root = await owner.materializeEbookText(state, asText(leaf), true);
-  const book = root.raw as WorkbookIR;
-  const sheet = book.sheets[Number(index) - 1];
+  const root = asText(leaf), evidence = root.workbookEvidence;
+  if (!evidence) fail('RESOURCE_NOT_FOUND', 'The frozen workbook has no stored worksheet structure.');
+  const sheetArtifact = evidence.sheets[Number(index) - 1];
+  if (!sheetArtifact) fail('RESOURCE_NOT_FOUND', 'The worksheet is outside this frozen selection.');
+  const book = await readWorkbookEvidence(owner.registry, state, { ...evidence, sheets: [sheetArtifact] }, signal);
+  const sheet = book.sheets[0];
   if (!sheet || sheet.expanded === false) fail('RESOURCE_NOT_FOUND', 'The worksheet is outside this frozen selection.');
   const range = start && end ? `${start}:${end}` : undefined;
   const selected = normalizeSelection(state.format, { sheet: sheet.name, range: range ?? address }, owner.config)!;
@@ -130,7 +142,7 @@ export async function recalculateResourceWorkbook(owner: WorkbookRecalculation, 
       const raw = mergeRecalculatedWorkbook(original, calculated.raw, calculated.metadata);
       const parsed: DerivedArtifact = { metadata: { format: 'xlsx', warnings: [], coverage: {} }, artifacts: { 'document.json': jsonBytes(raw) } };
       const projection = owner.project(current, parsed, [], 'recalculated/');
-      await freezeWorkbook(owner, current, projection.view, projection.resources);
+      await freezeWorkbook(owner, current, projection.view, projection.resources, sharedSignal);
       for (const [route, resource] of projection.resources) owner.registry.publish(current, route, resource);
       owner.registry.publish(current, 'recalculated/reading.txt', projection.view);
       return current;

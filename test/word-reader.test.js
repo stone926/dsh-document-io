@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { zipSync, strToU8 } from 'fflate';
 import sharp from 'sharp';
 import { DEFAULTS } from '../dist/document-service.js';
@@ -67,6 +68,18 @@ test('a build stores the graph and the body reading of a package in its output d
   assert.deepEqual(projected.wordReadSummary.graphArtifact, `${built.graph.sha256}.jsonl`);
   assert.equal(projected.wordReadSummary.sourceHash, hash(bytes));
   assert.ok(projected.references.every(reference => reference.uri.startsWith('docio://reader%20fixture.docx/')));
+});
+
+test('a normalized Word build verifies the decoded original inventory bytes', async t => {
+  const { reader, stored, request } = await setup(t);
+  const originalSha256 = 'a'.repeat(64);
+  const legacy = Buffer.from(JSON.stringify({ originalSha256, objects: [], sourceDescription: 'doc'.repeat(2048) }));
+  const compressed = await stored('original-inventory.json', gzipSync(legacy));
+  const bytes = docx('<x:p/>');
+  const job = await request(bytes, { origin: 'normalized', original: { legacy: { ...compressed, sha256: hash(legacy) } } });
+  assert.equal((await reader.build(job)).originalSha256, originalSha256);
+  const bad = await request(bytes, { origin: 'normalized', original: { legacy: compressed } });
+  await assert.rejects(reader.build(bad), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
 });
 
 test('an evidence deadline retains a completed build result, but cancellation and early deadlines propagate', async t => {

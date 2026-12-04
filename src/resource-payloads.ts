@@ -3,6 +3,7 @@ import { addressedName, storeAddressed } from './addressed-files.js';
 import { boundedTasks, FILE_TASKS } from './bounded-tasks.js';
 import { readArtifact } from './cache.js';
 import { aborted, DocumentError } from './errors.js';
+import { decodeStoredText, encodeStoredText } from './stored-text.js';
 
 const NATIVE_JSON_CHARACTERS = 16 * 1024;
 
@@ -209,7 +210,7 @@ export class ResourcePayloads {
         const node = addressedName(bytes, 'payload');
         if (!scheduled.has(node)) {
           scheduled.add(node);
-          await start(() => storeAddressed(this.directory, node, bytes));
+          await start(async () => storeAddressed(this.directory, node, await encodeStoredText(bytes)));
         }
         return node;
       };
@@ -225,7 +226,7 @@ export class ResourcePayloads {
   private async node(name: string): Promise<unknown> {
     aborted(this.signal);
     if (!NODE_NAME.test(name)) throw invalid();
-    const bytes = await readArtifact(this.directory, name, this.maxBytes);
+    const bytes = await decodeStoredText(await readArtifact(this.directory, name, this.maxBytes), this.maxBytes);
     if (digest(bytes) !== name.slice(0, 64)) throw mismatch();
     try { return JSON.parse(bytes.toString('utf8')); } catch { throw invalid(); }
   }

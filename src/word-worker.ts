@@ -17,6 +17,7 @@ import { rasterWordPreview } from './word-preview.js';
 import type { WordBodyRequest, WordBuildRequest, WordBuildResult, WordBuiltGraph, WordEvidenceRequest, WordEvidenceResult, WordStoredFile, WordPreviewRequest, WordXmlTarget } from './word-reader-types.js';
 import { readSourceXml } from './word-source-xml.js';
 import { withSharpOperation } from './sharp-runtime.js';
+import { decodeStoredText } from './stored-text.js';
 
 export interface WordWorkerConfig {
   limits: WordBuildLimits;
@@ -42,8 +43,9 @@ async function fileBytes(file: string, maxBytes: number, subject: string): Promi
   return readFile(file);
 }
 
-async function storedBytes(stored: WordStoredFile, maxBytes: number, subject: string): Promise<Buffer> {
-  const bytes = await fileBytes(stored.file, maxBytes, subject);
+async function storedBytes(stored: WordStoredFile, maxBytes: number, subject: string, text = false): Promise<Buffer> {
+  const physical = await fileBytes(stored.file, maxBytes, subject);
+  const bytes = text ? await decodeStoredText(physical, maxBytes) : physical;
   if (createHash('sha256').update(bytes).digest('hex') !== stored.sha256) {
     throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', `${subject} failed its content digest check.`);
   }
@@ -64,7 +66,7 @@ async function build(request: WordBuildRequest, config: WordWorkerConfig): Promi
   const { limits } = config;
   const bytes = await fileBytes(request.source, limits.maxInputBytes, 'Word document');
   const original = request.original && {
-    legacy: JSON.parse((await storedBytes(request.original.legacy, limits.maxArtifactBytes, 'Original document inventory')).toString('utf8')) as Record<string, unknown>,
+    legacy: JSON.parse((await storedBytes(request.original.legacy, limits.maxArtifactBytes, 'Original document inventory', true)).toString('utf8')) as Record<string, unknown>,
     ...(request.original.preparation && { preparation: request.original.preparation }),
   };
   const graph = await buildWordGraph(bytes, { origin: request.origin, limits, metafileRenderer: config.metafileRenderer,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DocumentService } from '../dist/document-service.js';
@@ -85,7 +85,41 @@ test('page leaves reuse full projection and retain local line numbers without co
   assert.equal(calls.filter(call => call.op === 'pdf_text_page').length, 0);
   const state = await service.resources.registry.load(root.source.mount);
   assert.deepEqual(state.resources['pages/2/reading.txt'].lines, []);
+  assert.deepEqual(state.journal.lines, []);
+  assert.equal(state.journal.pdfSlice.artifact, state.resources['pages/2/reading.txt'].pdfSlice.artifact);
   assert.equal(state.journal.raw, undefined);
+});
+
+test('PDF reading uses verified artifact ranges across a chunk boundary', async t => {
+  const text = Array.from({ length: 3000 }, (_, index) => `第 ${index} 行 ${'原文'.repeat(12)}`);
+  const { service, args } = await setup(t, [text.join('\n')]);
+  const root = await service.readResource({ ...args, limit: 1 });
+  const registry = service.resources.registry;
+  const state = await registry.load(root.source.mount);
+  const [, second] = state.pdf.selections.all.readingChunks;
+  assert.ok(second);
+  const offset = second.startLine - 1;
+  const continued = await service.readResource({ ...args, resourceUri: root.resourceUri, cursor: root.cursor, offset, limit: 2 });
+  assert.deepEqual(continued.lines, [
+    { number: offset, text: text[offset - 2] },
+    { number: offset + 1, text: text[offset - 1] },
+  ]);
+  assert.equal(continued.totalLines, text.length + 1);
+  assert.equal(continued.cursor, root.cursor);
+
+  const artifact = state.pdf.selections.all.artifacts['source-map.json'];
+  const map = JSON.parse((await registry.bytes(state, artifact)).toString('utf8'));
+  const pretty = JSON.stringify(map, null, 2).split('\n');
+  const sidecar = await service.readResource({ ...args, resourceUri: root.root + 'source-map.json', offset: 10_000, limit: 2 });
+  assert.deepEqual(sidecar.lines, pretty.slice(9_999, 10_001).map((value, index) => ({ number: 10_000 + index, text: value })));
+  assert.equal(sidecar.totalLines, pretty.length);
+
+  const stored = await registry.storedFile(state, state.journal.pdfSlice.artifact);
+  const file = await open(stored.file, 'r+');
+  try { await file.write(Buffer.from('x'), 0, 1, second.offset); }
+  finally { await file.close(); }
+  await assert.rejects(service.readResource({ ...args, resourceUri: root.resourceUri, offset: offset + 1, limit: 1 }),
+    { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
 });
 
 test('image is independent of PDF text health and cross-engine page mismatch is rejected for frozen text', async t => {

@@ -27,7 +27,7 @@ import { mkdir, open, rm, writeFile, copyFile, readFile, link, lstat } from 'nod
 import { join, resolve, relative, sep } from 'node:path';
 import { workspacePaths, prepareWorkspaceCache } from './paths.js';
 import { ArtifactCache, SingleFlight, hashArtifact, readArtifact, readArtifactsWithin } from './cache.js';
-import { PdfWorker } from './pdf-worker-client.js';
+import { PdfWorker, sharePdfWorkers } from './pdf-worker-client.js';
 import { pdfProjectionPolicy } from './pdf-native-policy.js';
 import { OfficeWorker } from './office-worker-client.js';
 import { DocumentError, aborted, abortError } from './errors.js';
@@ -129,8 +129,14 @@ export class DocumentService {
     this.workbookWorker = dependencies.workbookWorker ?? new XlsxReader(this.config);
     this.officeWorker = dependencies.officeWorker ?? new OfficeWorker(this.config, this.root);
     this.wordReader = dependencies.wordReader ?? new WordReader(this.config);
-    this.nativeWorker = dependencies.pdfTextWorker;
-    this.rendererWorker = dependencies.rendererWorker ?? new PdfWorker(this.config, this.root);
+    if (dependencies.pdfTextWorker || dependencies.rendererWorker) {
+      this.nativeWorker = dependencies.pdfTextWorker;
+      this.rendererWorker = dependencies.rendererWorker ?? new PdfWorker(this.config, this.root);
+    } else {
+      const shared = sharePdfWorkers(new PdfWorker(this.config, this.root), new PdfWorker(this.config, this.root));
+      this.nativeWorker = shared.text;
+      this.rendererWorker = shared.renderer;
+    }
     this.resources = new DocumentResources(this, dependencies.decodedStates);
     this.officeHost = new OfficeHost(dependencies.getOfficeProvider ?? (() => dependencies.provider));
     this.officeFiles = new HostOfficeFiles(this.officeHost, { maxInputBytes: this.config.maxInputBytes, maxOutputBytes: this.config.maxArtifactBytes });
@@ -405,10 +411,18 @@ export class DocumentService {
     };
     const key = fingerprint({ protocol: 2, op: 'normalize', inputPolicy: format === 'doc' ? DOC_FIELD_VISIBILITY_PREPARATION : 'native-cfb-1',
       security: this.securityIdentity(source), source: snapshot.hash, format, health });
-    const hit = await this.cache.get(key, ['normalized.bin']);
+    const expected = LEGACY[format];
+    const destination = expected && join(snapshot.directory, `normalized.${expected}`);
+    const hit = destination ? await this.cache.copyArtifact(key, 'normalized.bin', destination, signal) : undefined;
     if (hit) {
-      await verify(signal);
-      return this.materializeNormalized(hit, snapshot);
+      try {
+        await verify(signal);
+        protocol(hit.normalizedFormat === expected && typeof hit.normalizedSha256 === 'string');
+        return { file: destination!, format: expected!, hash: hit.normalizedSha256, manifest: hit };
+      } catch (error) {
+        await rm(destination!, { force: true });
+        throw error;
+      }
     }
     const directory = join(this.root, 'jobs', randomUUID());
     await mkdir(directory, { mode: 0o700 });
@@ -424,7 +438,6 @@ export class DocumentService {
           const prepared = await this.prepareOfficeConversion({ ...snapshot, file, directory, outputDir: join(directory, 'output') }, format, sharedSignal);
           const inspection = await this.inspectWorker(format).request('inspect', { source: prepared.file, format, config: this.config }, { signal: sharedSignal, timeoutMs: this.config.metadataTimeoutMs });
           const normalized = await this.normalizer.normalize(prepared, format, { source, expectedGeneration: health.generation, sourceIdentity: fingerprint(this.securityIdentity(source)), signal: sharedSignal });
-          const expected = LEGACY[format];
           if (normalized.format !== expected) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Normalizer returned the wrong output format.');
           const normalizedName = normalized.file.slice(directory.length + 1).replaceAll('\\', '/');
           const bytes = await readArtifact(directory, normalizedName, this.config.maxArtifactBytes);

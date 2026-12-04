@@ -6,18 +6,35 @@ import type { FrozenReading, ReadingProjection } from './reading-navigation.js';
 import { DocumentError, aborted, isSourceFailure } from './errors.js';
 import { jsonBytes, hash } from './resource-registry.js';
 import { extractionAccounting, withCodeImpact } from './reading-semantics.js';
-import { distinctLeafAlerts, lineRange } from './reading-facts.js';
+import { distinctLeafAlerts, lineRange, numberedLineBytes } from './reading-facts.js';
 import { isPdfDocumentLeaf, PDF_DOCUMENT_SIDECARS, PDF_PAGE_SIDECARS, pdfPageTextLeaf } from './pdf-routes.js';
 import { renderFencedTextMarkdown, renderPlainHtmlDocument } from './portable-text.js';
+import { jsonLines } from './resource-payloads.js';
+import { loadPdfReading, pdfReadingChunks, pdfReadingDigest, splitPdfReading } from './pdf-reading-artifact.js';
+import type { PdfReadingWindow } from './pdf-reading-artifact.js';
 
 const representation = 'pdf-document-text-v1';
 const NO_PAGE_IMAGE_CODES = ['DOCUMENT_PAGE_OUT_OF_RANGE', 'DOCUMENT_INVALID_ARGUMENT', 'DOCUMENT_TYPE_MISMATCH'];
-const split = (bytes: Buffer) => bytes.toString('utf8').replace(/\n$/, '').split('\n');
 const bytes = (lines: string[]) => Buffer.from(lines.join('\n') + (lines.length ? '\n' : ''));
 const fail = (code: string, message: string): never => { throw new DocumentError(`DOCUMENT_${code}`, message, { stage: 'pdf-text' }); };
 interface PdfTextAlert { code: string; message: string; severity?: string; count?: number }
 export interface PdfTextDiagnostics { semanticQuality: 'known-loss' | 'not-verified'; alerts: (PdfTextAlert & { page?: number })[]; pages: { page: number; semanticQuality: 'known-loss' | 'not-verified'; alerts: PdfTextAlert[] }[] }
 interface Raw { schema: string; pageCount: number; selection: unknown; pages: { page: number; text: string; diagnostics: unknown }[] }
+interface SourceMap { lines: { line: number; page: number }[] }
+
+function sidecarText(resource: TextResource, raw: unknown, window?: PdfReadingWindow): TextResource {
+  if (!window) return { ...resource, lines: Array.from(jsonLines(raw)), raw };
+  const lines: string[] = [];
+  let total = 0, used = 0;
+  for (const text of jsonLines(raw)) {
+    total++;
+    if (total < window.offset || lines.length >= window.limit || used >= window.maxBytes) continue;
+    used += numberedLineBytes({ number: total, text });
+    if (!lines.length || used <= window.maxBytes) lines.push(text);
+  }
+  return { ...resource, lines, lineWindow: { start: window.offset, total } };
+}
+
 export const pdfPageAlerts = (values: PdfTextDiagnostics['alerts'], page?: number): ResourceAlert[] => values.map(value => {
   const index = value.page ?? page;
   return withCodeImpact({ code: value.code, message: `${value.page ? `Physical page ${value.page}: ` : ''}${value.message}`, severity: value.severity ?? 'warning',
@@ -89,17 +106,21 @@ export class PdfResources {
       };
       const index = JSON.parse(artifact('page-index.json').toString()) as { pageCount: number; totalLines: number; pages: PdfPageIndexEntry[] };
       const diagnostic = JSON.parse(artifact('diagnostics.json').toString()) as PdfTextDiagnostics;
-      const allLines = split(artifact('reading.txt'));
+      const reading = artifact('reading.txt'), readingChunks = pdfReadingChunks(reading, index.totalLines);
       const stored: Record<string, string> = {};
-      for (const [name, value] of Object.entries(parsed.artifacts)) stored[name] = await this.registry.putBytes(current, value, name.endsWith('.json') ? 'json' : 'txt');
-      const navigationIndex = { ...index, pages: index.pages.map(item => ({ ...item, imageRead: { file_path: current.source.sourcePath, view: 'image', page: item.page }, imageUri: this.registry.uri(current.mount, `pages/${item.page}/image.png`) })) };
-      const navigationBytes = jsonBytes(navigationIndex);
-      stored['page-index.json'] = await this.registry.putBytes(current, navigationBytes, 'json');
-      const publicManifest = JSON.parse(artifact('manifest.json').toString());
-      publicManifest.artifacts.pageIndex = { path: 'page-index.json', bytes: navigationBytes.length, sha256: hash(navigationBytes) };
-      publicManifest.navigationPolicy = 'physical-page-image-read-v1';
-      stored['manifest.json'] = await this.registry.putBytes(current, jsonBytes(publicManifest), 'json');
-      const selection: PdfTextSelection = { ...index, artifacts: stored, semanticQuality: diagnostic.semanticQuality };
+      for (const name of ['reading.txt', 'raw.json', 'source-map.json', 'diagnostics.json']) {
+        stored[name] = await this.registry.putBytes(current, artifact(name), name === 'reading.txt' ? 'txt' : 'json');
+      }
+      if (page === undefined) {
+        const navigationIndex = { ...index, pages: index.pages.map(item => ({ ...item, imageRead: { file_path: current.source.sourcePath, view: 'image', page: item.page }, imageUri: this.registry.uri(current.mount, `pages/${item.page}/image.png`) })) };
+        const navigationBytes = jsonBytes(navigationIndex);
+        stored['page-index.json'] = await this.registry.putBytes(current, navigationBytes, 'json');
+        const publicManifest = JSON.parse(artifact('manifest.json').toString());
+        publicManifest.artifacts.pageIndex = { path: 'page-index.json', bytes: navigationBytes.length, sha256: hash(navigationBytes) };
+        publicManifest.navigationPolicy = 'physical-page-image-read-v1';
+        stored['manifest.json'] = await this.registry.putBytes(current, jsonBytes(publicManifest), 'json');
+      }
+      const selection: PdfTextSelection = { ...index, artifacts: stored, semanticQuality: diagnostic.semanticQuality, readingChunks };
       current = await this.registry.locked(current.mount, state => {
         if (published(state)) return state;
         state.pdf ??= { selections: {} };
@@ -133,7 +154,8 @@ export class PdfResources {
         }
         if (page === undefined) {
           const references = [reference('page-index.json', 'Physical page index'), reference('source-map.json', 'Reading source map'), reference('data.json', 'Original native text'), reference('diagnostics.txt', 'Whole PDF text diagnostics', 'text')];
-          state.journal = { lines: allLines, representation, selection: 'all physical PDF pages', references, alerts: pdfPageAlerts(diagnostic.alerts),
+          state.journal = { lines: [], representation, selection: 'all physical PDF pages', references, alerts: pdfPageAlerts(diagnostic.alerts),
+            digest: pdfReadingDigest(reading, readingChunks), pdfSlice: { artifact: stored['reading.txt']!, startLine: 1, endLine: index.totalLines },
             pageSpans: index.pages.map(({ page, startLine, endLine }) => ({ page, startLine, endLine })),
             processedUnits: index.pageCount, totalUnits: index.pageCount, sealed: true, semanticQuality: diagnostic.semanticQuality };
           state.journal.sourceAccounting = extractionAccounting(pdfPageAlerts(diagnostic.alerts), diagnostic.pages.filter(item => item.alerts.some(value => value.code === 'PDF_NO_NATIVE_TEXT')).length,
@@ -155,22 +177,21 @@ export class PdfResources {
     return selected!;
   }
   async json(state: ResourceState, selection: PdfTextSelection, name: string) { return JSON.parse((await this.registry.bytes(state, selection.artifacts[name]!)).toString('utf8')); }
-  async resource(state: ResourceState, route: string): Promise<TextResource> {
-    if (route === 'reading.txt') return state.journal;
-    const resource = state.resources[route];
-    if (!resource || resource.type !== 'text') fail('RESOURCE_TYPE_MISMATCH', 'This PDF resource is not text.');
+  async resource(state: ResourceState, route: string, window?: PdfReadingWindow, signal?: AbortSignal): Promise<TextResource> {
+    const resource = route === 'reading.txt' ? state.journal : state.resources[route];
+    if (!resource || route !== 'reading.txt' && resource.type !== 'text') fail('RESOURCE_TYPE_MISMATCH', 'This PDF resource is not text.');
     const value = resource as TextResource;
-    this.registry.verify(value);
+    if (route !== 'reading.txt') this.registry.verify(value);
+    const leaf = pdfPageTextLeaf(route);
     if (value.pdfSlice) {
-      const all = split(await this.registry.bytes(state, value.pdfSlice.artifact));
-      return { ...value, lines: all.slice(value.pdfSlice.startLine - 1, value.pdfSlice.endLine) };
+      const { artifact, startLine, endLine } = value.pdfSlice;
+      const lines = await loadPdfReading(this.registry, state, artifact, startLine, endLine, this.selection(state, leaf?.page).readingChunks, window, signal);
+      return { ...value, lines, ...(window && { lineWindow: { start: window.offset, total: endLine - startLine + 1 } }) };
     }
     if (value.artifactText) {
       const data = await this.registry.bytes(state, value.artifactText);
-      const raw = JSON.parse(data.toString('utf8'));
-      return { ...value, lines: split(jsonBytes(raw)), raw };
+      return sidecarText(value, JSON.parse(data.toString('utf8')), window);
     }
-    const leaf = pdfPageTextLeaf(route);
     if (leaf && leaf.name !== 'reading.txt') {
       const page = leaf.page, selection = this.selection(state, page);
       let data;
@@ -181,11 +202,12 @@ export class PdfResources {
         const diagnostics = await this.json(state, selection, 'diagnostics.json') as PdfTextDiagnostics;
         data = diagnostics.pages.find(item => item.page === page);
       } else {
-        const map = await this.json(state, selection, 'source-map.json');
+        const map = await this.json(state, selection, 'source-map.json') as SourceMap;
         const entry = selection.pages.find(item => item.page === page)!;
-        data = { ...map, totalLines: entry.endLine - entry.startLine + 1, lines: map.lines.filter((line: { page: number }) => line.page === page).map((line: { line: number }) => ({ ...line, line: line.line - entry.startLine + 1 })) };
+        data = { ...map, totalLines: entry.endLine - entry.startLine + 1,
+          lines: map.lines.slice(entry.startLine - 1, entry.endLine).map(line => ({ ...line, line: line.line - entry.startLine + 1 })) };
       }
-      return { ...value, lines: split(jsonBytes(data)), raw: data };
+      return sidecarText(value, data, window);
     }
     return value;
   }
@@ -196,10 +218,10 @@ export class PdfResources {
     else if (!bound.state.resources[route]) fail('RESOURCE_NOT_FOUND', 'The resource has not been registered.');
   }
   async read<Value extends FrozenReading | WindowCandidate>(
-    bound: BoundResource, route: string, project: ReadingProjection<Value>,
+    bound: BoundResource, route: string, project: ReadingProjection<Value>, window?: PdfReadingWindow,
   ): Promise<Value> {
     await this.ensureLeaf(bound, route);
-    const resource = await this.resource(bound.state, route);
+    const resource = await this.resource(bound.state, route, window, bound.args.signal);
     await this.checkSource(bound);
     const cursor = this.owner.cursor(bound.state, route, resource.digest, bound.args.cursor);
     return project(bound.state, route, resource, cursor);
@@ -222,20 +244,24 @@ export class PdfResources {
     if (!selected) { await this.ensure(bound); selected = this.selection(bound.state).pages.map(page => page.page); }
     else for (const page of selected) await this.ensure(bound, page);
     const state = bound.state, rawPages: Raw['pages'] = [], lines: string[] = [], mapLines: Record<string, unknown>[] = [], indexPages: PdfPageIndexEntry[] = [], allAlerts: ResourceAlert[] = [];
-    const loaded = new Map<PdfTextSelection, { raw: Raw; map: { lines: { line: number; page: number }[] }; view: string[] }>();
+    const loaded = new Map<PdfTextSelection, { raw: Raw; map: SourceMap; view: string[] }>();
     let quality: 'known-loss' | 'not-verified' = 'not-verified';
     for (const page of selected) {
       const selection = this.selection(state, page), entry = selection.pages.find(item => item.page === page)!;
       const resource = state.resources[`pages/${page}/reading.txt`] as TextResource;
       this.registry.verify(resource);
       let content = loaded.get(selection);
-      if (!content) { content = { raw: await this.json(state, selection, 'raw.json') as Raw, map: await this.json(state, selection, 'source-map.json'), view: split(await this.registry.bytes(state, selection.artifacts['reading.txt']!)) }; loaded.set(selection, content); }
+      if (!content) { content = { raw: await this.json(state, selection, 'raw.json') as Raw, map: await this.json(state, selection, 'source-map.json'), view: splitPdfReading(await this.registry.bytes(state, selection.artifacts['reading.txt']!)) }; loaded.set(selection, content); }
       const raw = content.raw;
       rawPages.push(raw.pages.find(item => item.page === page)!);
       const map = content.map;
       const base = lines.length;
-      for (const line of map.lines) if (line.page === page) mapLines.push({ ...line, line: line.line - entry.startLine + base + 1 });
-      for (let index = entry.startLine - 1; index < entry.endLine; index++) lines.push(content.view[index]!);
+      const shift = base + 1 - entry.startLine;
+      for (let index = entry.startLine - 1; index < entry.endLine; index++) {
+        const line = map.lines[index]!;
+        mapLines.push(shift ? { ...line, line: line.line + shift } : line);
+        lines.push(content.view[index]!);
+      }
       indexPages.push({ ...entry, startLine: base + 1, markerLine: base + 1, endLine: lines.length, readingRange: { startLine: base + 1, endLine: lines.length }, sourceTextArtifact: format === 'json' ? 'data.json' : 'raw.json', sourceTextPointer: `/pages/${rawPages.length - 1}/text` });
       allAlerts.push(...resource.alerts);
       if (resource.semanticQuality === 'known-loss') quality = 'known-loss';

@@ -1,4 +1,5 @@
-import { mkdir, open, readFile, writeFile, rename, rm, lstat, realpath } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { copyFile, mkdir, open, readFile, writeFile, rename, rm, lstat, realpath } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { DocumentError, abortError, aborted, sizeBudgetError } from './errors.js';
@@ -111,13 +112,17 @@ export class ArtifactCache<M = Record<string, unknown>> {
     this.maxBytes = maxBytes;
   }
 
+  private pin(key: string, entry: CacheEntry<M>) {
+    entry.pins++;
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+  }
+
   async get(key: string, names?: string[], admit?: (entry: { metadata: M; sizes: Readonly<Record<string, number>> }) => void): Promise<CacheValue<M> | null> {
     const entry = this.entries.get(key);
     if (!entry) return null;
     admit?.(entry);
-    entry.pins++;
-    this.entries.delete(key);
-    this.entries.set(key, entry);
+    this.pin(key, entry);
     try {
       const artifacts: Record<string, Buffer> = {};
       for (const [name, size] of Object.entries(entry.sizes)) {
@@ -128,26 +133,54 @@ export class ArtifactCache<M = Record<string, unknown>> {
     } finally { entry.pins--; }
   }
 
+  async copyArtifact(key: string, name: string, destination: string, signal?: AbortSignal): Promise<M | undefined> {
+    aborted(signal);
+    const entry = this.entries.get(key);
+    if (!entry || !Object.hasOwn(entry.sizes, name)) return;
+    this.pin(key, entry);
+    let copied = false;
+    try {
+      const size = entry.sizes[name]!;
+      const { pathname, info } = await artifactPath(join(this.root, key), name, size);
+      const changed = () => new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Cached artifact changed while copying.');
+      if (info.size !== size) throw changed();
+      aborted(signal);
+      await copyFile(pathname, destination, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+      copied = true;
+      const current = await lstat(pathname);
+      if (!current.isFile() || current.isSymbolicLink() || current.dev !== info.dev || current.ino !== info.ino
+        || current.size !== info.size || current.mtimeMs !== info.mtimeMs || (await lstat(destination)).size !== size) throw changed();
+      aborted(signal);
+      return structuredClone(entry.metadata);
+    } catch (error) {
+      if (copied) await rm(destination, { force: true });
+      throw error;
+    } finally { entry.pins--; }
+  }
+
   async put(key: string, metadata: M, artifacts: Record<string, Uint8Array>) {
     if (!/^[a-f0-9]{64}$/.test(key)) throw new TypeError('Invalid cache key');
     if (this.entries.has(key)) return;
+    const sizes: Record<string, number> = {};
+    let bytes = 0;
+    for (const [name, value] of Object.entries(artifacts)) {
+      if (!/^[\w.-]+$/.test(name)) throw new TypeError('Invalid cached artifact name');
+      sizes[name] = value.length;
+      bytes += value.length;
+    }
+    if (bytes > this.maxBytes) return;
+    const manifest = JSON.stringify({ protocolVersion: 3, complete: true, metadata, sizes });
+    bytes += Buffer.byteLength(manifest);
+    if (bytes > this.maxBytes) return;
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     const temporary = join(this.root, `.partial-${randomUUID()}`);
     const destination = join(this.root, key);
     await mkdir(temporary, { mode: 0o700 });
-    const sizes: Record<string, number> = {};
-    let bytes = 0;
     try {
       for (const [name, value] of Object.entries(artifacts)) {
-        if (!/^[\w.-]+$/.test(name)) throw new TypeError('Invalid cached artifact name');
-        sizes[name] = value.length;
-        bytes += value.length;
         await writeFile(join(temporary, name), value, { flag: 'wx', mode: 0o600 });
       }
-      const manifest = JSON.stringify({ protocolVersion: 3, complete: true, metadata, sizes });
-      bytes += Buffer.byteLength(manifest);
       await writeFile(join(temporary, '.cache-manifest.json'), manifest, { flag: 'wx', mode: 0o600 });
-      if (bytes > this.maxBytes) return;
       await rename(temporary, destination);
       this.entries.set(key, { metadata: structuredClone(metadata), sizes, bytes, pins: 0 });
       await this.evict();

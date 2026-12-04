@@ -529,7 +529,8 @@ test('a workbook freezes sheet records and reads detail leaves on demand', async
   assert.equal(leaf.units.spans[0].endLine, sheetLine('Notes') - 1);
   assert.deepEqual(whole.units, { ...leaf.units, exact: false });
   assert.ok(leaf.lines.some(line => line.includes('3 "Hidden" hidden')));
-  assert.match(leaf.rawArtifact, /^[a-f0-9]{64}\.json$/u);
+  assert.match(leaf.workbookEvidence.metadata, /^[a-f0-9]{64}\.json$/u);
+  assert.equal(leaf.workbookEvidence.sheets.length, 3);
   assert.equal(leaf.raw, undefined);
   assert.equal(state.resources['formula-details.txt'], undefined);
   assert.equal(state.resources['sheets/s1/cells/A1.json'], undefined);
@@ -539,11 +540,17 @@ test('a workbook freezes sheet records and reads detail leaves on demand', async
   const data = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'sheets/s1/ranges/A1-A1/data.json') });
   assert.deepEqual(JSON.parse(data.lines.map(line => line.text).join('\n')).sheets[0].cells.map(item => item.address), ['A1']);
   const sheetLeaf = state.resources['sheets/s2/reading.txt'];
+  assert.deepEqual(sheetLeaf.workbookEvidence, { metadata: leaf.workbookEvidence.metadata,
+    sheets: [leaf.workbookEvidence.sheets[1]], selection: { sheet: 'Notes' } });
   const [sheetSpan] = sheetLeaf.units.spans;
   assert.deepEqual([sheetLeaf.units.total, sheetSpan.unit, sheetSpan.label], [3, 2, 'Notes']);
   assert.ok(sheetLeaf.lines[sheetSpan.startLine - 1].startsWith('[Sheet 2/3 "Notes"'));
   assert.equal(sheetSpan.endLine, sheetLeaf.lines.length);
   assert.equal(state.resources['sheets/s3/reading.txt'], undefined);
+  const exported = await service.exportResource({ ...args, exportFormat: 'json',
+    resourceUri: registry.uri(state.mount, 'sheets/s2/reading.txt') });
+  const dataFile = exported.files.find(file => file.name === exported.main);
+  assert.equal(dataFile.data.toString('utf8'), JSON.stringify({ ...raw, selection: { sheet: 'Notes' }, sheets: [raw.sheets[1]] }));
 });
 
 async function ebookFixture() {
