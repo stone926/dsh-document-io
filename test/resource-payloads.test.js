@@ -182,6 +182,19 @@ test('a payload tree decodes to the JSON value of what was saved', async t => {
   assert.ok(Object.hasOwn(decoded.prototypeKey, '__proto__'));
 });
 
+test('a payload tree reads direct JSON scalars and existing wrapped scalars', async t => {
+  const { directory, store } = await setup(t);
+  for (const scalar of [null, false, 0, '正文😀']) {
+    const name = await store.save(scalar);
+    assert.equal(await readFile(join(directory, name), 'utf8'), JSON.stringify(scalar));
+    assert.equal(await store.load(name), scalar);
+  }
+  const previous = Buffer.from('["o",[["previous",["v",null]],["published",true]]]');
+  const name = `${hash(previous)}.payload`;
+  await writeFile(join(directory, name), previous);
+  assert.deepEqual(await store.load(name), { previous: null, published: true });
+});
+
 test('a registry decodes a committed state once and still returns independent, current states', async t => {
   const { directory } = await setup(t);
   const registry = new ResourceRegistry(directory, 4096);

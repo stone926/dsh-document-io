@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zipSync, strToU8 } from 'fflate';
@@ -150,8 +151,14 @@ test('ebook JSON windows use bounded byte chunks and reproduce the complete comp
 });
 
 test('a reopened ebook bounds full evidence exports using its current budget and keeps windows readable', async t => {
-  const { service, services, worker, workspace, args, root, uri } = await setup(t, { repeats: 30_000 });
-  const state = await service.resources.registry.load(root.source.mount), data = state.resources['data.json'].ebookEvidence;
+  const attribute = Array.from({ length: 4096 }, (_, index) =>
+    createHash('sha256').update(String(index)).digest('hex')).join('');
+  const { service, services, worker, workspace, args, root, uri } = await setup(t, {
+    repeats: 30_000, extraHtml: `<span title="${attribute}"></span>`,
+  });
+  const registry = service.resources.registry, state = await registry.load(root.source.mount), data = state.resources['data.json'].ebookEvidence;
+  const directory = await registry.directory(state.mount);
+  assert.ok((await stat(join(directory, data.bytes.chunks[0].file))).size > 128 * 1024);
   const reopen = maxArtifactBytes => {
     const reopened = new DocumentService({ maxLineChars: 160, maxArtifactBytes, parseTimeoutMs: 30_000 }, { workspace, officeWorker: worker });
     services.push(reopened);

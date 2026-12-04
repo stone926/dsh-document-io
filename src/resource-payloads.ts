@@ -151,7 +151,7 @@ export class ResourcePayloads {
     if (typeof value === 'string' && value.length > this.chunkBytes / 12) {
       const width = Math.max(1, Math.floor(this.chunkBytes / 12));
       function* fragments() {
-        for (let offset = 0; offset < (value as string).length; offset += width) yield `["v",${JSON.stringify((value as string).slice(offset, offset + width))}]`;
+        for (let offset = 0; offset < (value as string).length; offset += width) yield JSON.stringify((value as string).slice(offset, offset + width));
       }
       encoded = yield* this.group('s', fragments());
     } else if (value !== null && typeof value === 'object') {
@@ -190,7 +190,7 @@ export class ResourcePayloads {
         encoded = `["m","${kind}",${yield* this.group('a', parts)}]`;
       }
       ancestors.delete(value);
-    } else encoded = `["v",${JSON.stringify(value) ?? 'null'}]`;
+    } else encoded = JSON.stringify(value) ?? 'null';
     if (Buffer.byteLength(encoded) > this.chunkBytes / 2) {
       const reference = yield encoded;
       if (value !== null && typeof value === 'object' && this.indexed?.has(value)) this.indexed.set(value, { payload: referencedPayload(reference) });
@@ -294,6 +294,7 @@ function combine(kind: unknown, values: unknown[]): unknown {
 }
 
 function decodeNode(node: unknown, referenced: (name: string) => unknown): unknown {
+  if (node === null || typeof node === 'string' || typeof node === 'number' || typeof node === 'boolean') return node;
   if (!Array.isArray(node)) throw invalid();
   const [tag, body, tail] = node;
   if (tag === 'v') { if (body !== null && typeof body === 'object') throw invalid(); return body; }

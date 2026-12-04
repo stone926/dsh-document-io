@@ -12,11 +12,13 @@ import type { ResourceRegistry } from './resource-registry.js';
 import type { ResourceState } from './resource-types.js';
 
 const CHUNK_BYTES = 128 * 1024;
-const PACK_BYTES = 256 * 1024;
+const PACK_BYTES = 2 * 1024 * 1024;
+const PENDING_PACK_BYTES = 2 * 1024 * 1024;
 const PACK_SUFFIX = 'ebjson';
 const INITIAL_CHUNK_BYTES = 4 * 1024;
 const CHECKPOINT_LINES = 128;
 const LINE_BATCH = CHECKPOINT_LINES * 8;
+export const EVIDENCE_BATCH_CHARS = 16 * 1024;
 
 export interface EvidenceBytes {
   size: number;
@@ -39,12 +41,17 @@ export function evidenceLines(): EvidenceLines {
   return { total: 0, textBytes: 0, end: 0, checkpoints: [] };
 }
 
-function indexLine(index: EvidenceLines, line: string, bytes: number, width: number, offset: number, indent = 0) {
+function indexShortLine(index: EvidenceLines, bytes: number, offset: number) {
   index.textBytes += bytes + 1;
+  if (index.total++ % CHECKPOINT_LINES === 0) index.checkpoints.push(offset);
+}
+
+function indexLine(index: EvidenceLines, line: string, bytes: number, width: number, offset: number, indent = 0) {
   if (line.length <= width) {
-    if (index.total++ % CHECKPOINT_LINES === 0) index.checkpoints.push(offset);
+    indexShortLine(index, bytes, offset);
     return;
   }
+  index.textBytes += bytes + 1;
   let measuredStart = 0, measuredOffset = offset + indent;
   for (const { start, prefix } of linePieces(line, width)) {
     if (start) index.textBytes += prefix.length + 1;
@@ -59,16 +66,16 @@ function indexLine(index: EvidenceLines, line: string, bytes: number, width: num
   }
 }
 
-function layoutBytes(line: string): number {
-  let indent = 0;
+function layoutBytes(line: string, start = 0, end = line.length): number {
+  let indent = start;
   while (line.charCodeAt(indent) === 32) indent++;
-  if (line.charCodeAt(indent) !== 34) return indent;
-  for (let quote = line.indexOf('"', indent + 1); quote !== -1; quote = line.indexOf('"', quote + 1)) {
+  if (line.charCodeAt(indent) !== 34) return indent - start;
+  for (let quote = line.indexOf('"', indent + 1); quote !== -1 && quote < end; quote = line.indexOf('"', quote + 1)) {
     let backslashes = 0;
     for (let index = quote - 1; line.charCodeAt(index) === 92; index--) backslashes++;
-    if (backslashes % 2 === 0) return indent + (line.startsWith(': ', quote + 1) ? 1 : 0);
+    if (backslashes % 2 === 0) return indent - start + (line.startsWith(': ', quote + 1) ? 1 : 0);
   }
-  return indent;
+  return indent - start;
 }
 
 export class EvidenceWriter {
@@ -80,6 +87,52 @@ export class EvidenceWriter {
 
   constructor(readonly width: number, readonly maxBytes: number) {}
 
+  private reserve(size: number) {
+    const required = Math.min(this.used + size, CHUNK_BYTES);
+    if (required <= this.bytes.length) return;
+    const next = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, Math.max(required, this.bytes.length * 2)));
+    this.bytes.copy(next, 0, 0, this.used);
+    this.bytes = next;
+  }
+
+  private *append(bytes: Buffer): Generator<Buffer> {
+    this.reserve(bytes.length);
+    for (let offset = 0; offset < bytes.length;) {
+      const copied = bytes.copy(this.bytes, this.used, offset, offset + CHUNK_BYTES - this.used);
+      offset += copied;
+      this.used += copied;
+      if (this.used === CHUNK_BYTES) {
+        yield this.bytes;
+        this.bytes = Buffer.allocUnsafe(CHUNK_BYTES);
+        this.used = 0;
+      }
+    }
+  }
+
+  *rows(text: string, alternate?: { lines: EvidenceLines; indent: number; lastComma: boolean }): Generator<Buffer> {
+    if (text.length > EVIDENCE_BATCH_CHARS || !text.endsWith('\n')) fail('INVALID_OUTPUT', 'Invalid ebook evidence row batch.');
+    const bytes = Buffer.from(text);
+    for (let start = 0, charStart = 0; start < bytes.length;) {
+      const end = bytes.indexOf(10, start), charEnd = text.indexOf('\n', charStart);
+      const size = end - start, offset = this.offset + start;
+      if (size <= this.width) indexShortLine(this.lines, size, offset);
+      else indexLine(this.lines, text.slice(charStart, charEnd), size, this.width, offset);
+      if (alternate) {
+        const { lines, indent } = alternate;
+        const trailing = Number(alternate.lastComma && end + 1 === bytes.length);
+        const alternateSize = size - indent - trailing;
+        if (alternateSize <= this.width) indexShortLine(lines, alternateSize, offset);
+        else indexLine(lines, text.slice(charStart + indent, charEnd - trailing), alternateSize, this.width, offset, indent);
+      }
+      this.compactSize += size - layoutBytes(text, charStart, charEnd);
+      start = end + 1;
+      charStart = charEnd + 1;
+    }
+    if (this.compactSize > this.maxBytes) fail('TOO_LARGE', 'Resource artifact exceeds its budget.');
+    this.offset += bytes.length;
+    yield* this.append(bytes);
+  }
+
   *line(line: string, alternate?: { lines: EvidenceLines; text: string; indent: number }): Generator<Buffer> {
     const size = Buffer.byteLength(line);
     indexLine(this.lines, line, size, this.width, this.offset);
@@ -87,12 +140,7 @@ export class EvidenceWriter {
     this.compactSize += size - layoutBytes(line);
     if (this.compactSize > this.maxBytes) fail('TOO_LARGE', 'Resource artifact exceeds its budget.');
     this.offset += size + 1;
-    const required = Math.min(this.used + size + 1, CHUNK_BYTES);
-    if (required > this.bytes.length) {
-      const next = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, Math.max(required, this.bytes.length * 2)));
-      this.bytes.copy(next, 0, 0, this.used);
-      this.bytes = next;
-    }
+    this.reserve(size + 1);
     if (size < CHUNK_BYTES - this.used - 1) {
       this.bytes.write(line, this.used, size, 'utf8');
       this.used += size;
@@ -103,18 +151,8 @@ export class EvidenceWriter {
       let end = Math.min(start + 16 * 1024, line.length);
       const next = line.charCodeAt(end);
       if (next >= 0xdc00 && next <= 0xdfff && line.charCodeAt(end - 1) >= 0xd800 && line.charCodeAt(end - 1) <= 0xdbff) end--;
-      const input = Buffer.from(line.slice(start, end));
+      yield* this.append(Buffer.from(line.slice(start, end)));
       start = end;
-      for (let pos = 0; pos < input.length;) {
-        const copied = input.copy(this.bytes, this.used, pos, pos + CHUNK_BYTES - this.used);
-        pos += copied;
-        this.used += copied;
-        if (this.used === CHUNK_BYTES) {
-          yield this.bytes;
-          this.bytes = Buffer.allocUnsafe(CHUNK_BYTES);
-          this.used = 0;
-        }
-      }
     }
     this.bytes[this.used++] = 10;
     if (this.used === CHUNK_BYTES) {
@@ -138,7 +176,8 @@ export async function storeEvidence(
   const writer = new EvidenceWriter(state.recipe.lineWidth, maxBytes);
   const chunks: PackedRange[] = [];
   const packLimit = Math.min(PACK_BYTES, registry.maxBytes);
-  await boundedTasks(fileTasks, async start => {
+  const pending = Math.min(fileTasks, Math.max(1, Math.floor(PENDING_PACK_BYTES / packLimit)));
+  await boundedTasks(pending, async start => {
     let pack: Buffer[] = [], size = 0, inputBytes = 0;
     const flush = async () => {
       if (!pack.length) return;

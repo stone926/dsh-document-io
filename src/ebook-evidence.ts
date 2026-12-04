@@ -1,6 +1,6 @@
 import { eachBounded, FILE_TASKS } from './bounded-tasks.js';
 import {
-  evidenceLines, readEvidence, storeEvidence,
+  evidenceLines, readEvidence, storeEvidence, EVIDENCE_BATCH_CHARS,
   type EvidenceBytes, type EvidenceLines, type EvidenceRange, type EvidenceWindow, type EvidenceWriter,
 } from './ebook-evidence-store.js';
 import type { EbookDocument, EbookSection } from './ebook-parser.js';
@@ -50,21 +50,31 @@ class BookIndex {
 
 function* record(
   writer: EvidenceWriter, value: unknown, prefix: string, indent: string, comma: boolean,
-  capture: (range: EvidenceRange) => void, alternate?: EvidenceLines, skipPrefix = false,
+  capture?: (range: EvidenceRange) => void, alternate?: EvidenceLines, skipPrefix = false,
 ): Generator<Buffer> {
   const start = writer.offset + (skipPrefix ? Buffer.byteLength(prefix) : 0);
   let left = prefix;
+  let batch = '';
+  function* flush(lastComma: boolean): Generator<Buffer> {
+    if (!batch) return;
+    yield* writer.rows(batch, alternate ? { lines: alternate, indent: SECTION_INDENT, lastComma } : undefined);
+    batch = '';
+  }
   const lines = jsonLines(value);
   for (let item = lines.next(); !item.done;) {
     const following = lines.next();
     const suffix = following.done && comma ? ',' : '';
     const text = left + item.value + suffix;
-    yield* writer.line(text, alternate ? { lines: alternate, text: item.value, indent: SECTION_INDENT } : undefined);
+    if (batch.length && batch.length + text.length >= EVIDENCE_BATCH_CHARS) yield* flush(false);
+    if (text.length >= EVIDENCE_BATCH_CHARS) {
+      yield* writer.line(text, alternate ? { lines: alternate, text: item.value, indent: SECTION_INDENT } : undefined);
+    } else batch += text + '\n';
     left = indent;
     item = following;
   }
+  yield* flush(comma);
   const end = writer.offset - (comma ? 2 : 1);
-  capture([start, end]);
+  capture?.([start, end]);
   if (alternate) alternate.end = end;
 }
 
@@ -138,9 +148,7 @@ function view(evidence: JsonEvidence, selection: string | undefined, representat
 async function jsonEvidence(
   registry: ResourceRegistry, state: ResourceState, value: unknown, maxBytes: number, signal?: AbortSignal, fileTasks?: number,
 ): Promise<JsonEvidence> {
-  const stored = await storeEvidence(registry, state, maxBytes, function* (writer) {
-    for (const line of jsonLines(value)) yield* writer.line(line);
-  }, signal, fileTasks);
+  const stored = await storeEvidence(registry, state, maxBytes, writer => record(writer, value, '', '', false), signal, fileTasks);
   return { kind: 'json', ...stored };
 }
 
