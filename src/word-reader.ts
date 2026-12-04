@@ -81,7 +81,7 @@ export class WordReader implements WordReaderClient {
   private readonly jobs: NodeDocumentJobs;
   private readonly settings: WordWorkerConfig;
 
-  constructor(private readonly config: DocumentConfig) {
+  constructor(private readonly config: DocumentConfig, private readonly releaseIdlePdf?: () => Promise<void>) {
     this.jobs = new NodeDocumentJobs(config.maxQueuedJobs);
     this.settings = wordWorkerConfig(config);
   }
@@ -157,6 +157,10 @@ export class WordReader implements WordReaderClient {
     aborted(signal);
     return this.jobs.run(async () => {
       aborted(signal);
+      if (this.releaseIdlePdf) {
+        await this.releaseIdlePdf();
+        aborted(signal);
+      }
       clearTimeout(this.idle);
       await this.stopping;
       aborted(signal);

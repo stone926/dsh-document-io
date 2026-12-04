@@ -129,7 +129,6 @@ export class DocumentService {
     this.cache = new ArtifactCache<ParseMetadata>(join(this.root, 'cache'), this.config.cacheMaxBytes);
     this.workbookWorker = dependencies.workbookWorker ?? new XlsxReader(this.config);
     this.officeWorker = dependencies.officeWorker ?? new OfficeWorker(this.config, this.root);
-    this.wordReader = dependencies.wordReader ?? new WordReader(this.config);
     if (dependencies.pdfTextWorker || dependencies.rendererWorker) {
       this.nativeWorker = dependencies.pdfTextWorker;
       this.rendererWorker = dependencies.rendererWorker ?? new PdfWorker(this.config, this.root);
@@ -139,6 +138,7 @@ export class DocumentService {
       this.rendererWorker = shared.renderer;
       this.releaseIdlePdf = shared.releaseIdle;
     }
+    this.wordReader = dependencies.wordReader ?? new WordReader(this.config, this.releaseIdlePdf);
     this.resources = new DocumentResources(this, dependencies.decodedStates);
     this.officeHost = new OfficeHost(dependencies.getOfficeProvider ?? (() => dependencies.provider));
     this.officeFiles = new HostOfficeFiles(this.officeHost, { maxInputBytes: this.config.maxInputBytes, maxOutputBytes: this.config.maxArtifactBytes });

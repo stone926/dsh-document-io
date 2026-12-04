@@ -22,7 +22,7 @@ export function sharePdfWorkers(textWorker: PdfWorker, rendererWorker: PdfWorker
   const workers = [textWorker, rendererWorker] as const;
   const lanes: [PdfWorker, PdfWorker] = [...workers];
   let closing: Promise<void> | undefined;
-  const idle = (worker: PdfWorker) => !worker.closed && !worker.current && !worker.queue.length && !worker.stopping && !worker.failure;
+  const idle = (worker: PdfWorker) => !worker.closed && !worker.current && !worker.queue.length && !worker.failure;
   const lane = (index: 0 | 1, sibling: 0 | 1): WorkerClient => {
     let last = lanes[index], generation = last.generation, revision = 0;
     return {
@@ -38,7 +38,7 @@ export function sharePdfWorkers(textWorker: PdfWorker, rendererWorker: PdfWorker
       get cleanupFailure() { return lanes[index].cleanupFailure; },
       request(op, data, options) {
         const current = lanes[index], other = lanes[sibling];
-        if (!closing && !options?.signal?.aborted && !current.child && idle(current) && idle(other)
+        if (!closing && !options?.signal?.aborted && !current.child && idle(current) && !current.stopping && idle(other) && !other.stopping
           && other.child?.exitCode === null && other.child.signalCode === null) {
           lanes[index] = other;
           lanes[sibling] = current;
@@ -57,7 +57,8 @@ export function sharePdfWorkers(textWorker: PdfWorker, rendererWorker: PdfWorker
   return {
     text: lane(0, 1), renderer: lane(1, 0),
     async releaseIdle() {
-      if (!closing) await Promise.allSettled(workers.filter(worker => worker.child && idle(worker)).map(worker => worker.stopProcess()));
+      if (!closing) await Promise.allSettled(workers.filter(worker => worker.child && idle(worker))
+        .map(worker => worker.stopping ?? worker.stopProcess()));
     },
   };
 }

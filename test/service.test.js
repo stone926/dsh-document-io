@@ -273,6 +273,21 @@ test('sequential PDF operations reuse a warm process while overlapping lanes rem
   assert.deepEqual(calls.slice(-2), ['first:dispose', 'second:dispose']);
 });
 
+test('overlapping idle PDF release requests share the in-progress shutdown', async () => {
+  const stopped = Promise.withResolvers();
+  let stopCalls = 0, secondReleased = false;
+  const worker = { child: {}, queue: [], stopProcess() { stopCalls++; return this.stopping = stopped.promise; } };
+  const shared = sharePdfWorkers(worker, { child: null });
+  const first = shared.releaseIdle();
+  const second = shared.releaseIdle().then(() => { secondReleased = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stopCalls, 1);
+  assert.equal(secondReleased, false);
+  stopped.resolve();
+  await Promise.all([first, second]);
+  assert.equal(secondReleased, true);
+});
+
 test('worker environment excludes arbitrary credentials and spawn failure is actionable', async t => {
   const directory = await temporary(t);
   process.env.DOCUMENT_TEST_SECRET = 'must-not-reach-worker';

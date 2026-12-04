@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { zipSync, strToU8 } from 'fflate';
 import sharp from 'sharp';
-import { DEFAULTS } from '../dist/document-service.js';
+import { DEFAULTS, DocumentService } from '../dist/document-service.js';
 import { DocumentError } from '../dist/errors.js';
 import { hash } from '../dist/resource-registry.js';
 import { decodeWordGraphStore } from '../dist/word-graph-store.js';
@@ -80,6 +80,19 @@ test('a normalized Word build verifies the decoded original inventory bytes', as
   assert.equal((await reader.build(job)).originalSha256, originalSha256);
   const bad = await request(bytes, { origin: 'normalized', original: { legacy: compressed } });
   await assert.rejects(reader.build(bad), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
+});
+
+test('the Word reader releases an idle PDF process before starting work', async t => {
+  const { directory, request } = await setup(t);
+  const service = new DocumentService({}, { workspace: directory });
+  try {
+    await service.ready;
+    const job = await request(docx('<x:p/>'));
+    await service.pdfTextWorker.request('health', { backend: 'pdf-text' }, { timeoutMs: 20000 });
+    const generation = service.pdfTextWorker.generation;
+    assert.equal((await service.wordReader.build(job)).sourceSha256, hash(await readFile(job.source)));
+    assert.ok(service.pdfTextWorker.generation > generation);
+  } finally { await service.close(); }
 });
 
 test('an evidence deadline retains a completed build result, but cancellation and early deadlines propagate', async t => {
