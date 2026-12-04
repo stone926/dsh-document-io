@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { boundedTasks, FILE_TASKS } from './bounded-tasks.js';
 import { readArtifactRange } from './cache.js';
 import { DigestFile } from './digest-file.js';
-import { DocumentError } from './errors.js';
+import { aborted, DocumentError } from './errors.js';
 import type { ResourceRegistry } from './resource-registry.js';
 import type { ResourceState } from './resource-types.js';
 
-export interface PackedRange { file: string; offset: number; bytes: number; sha256: string }
+export interface PackLocation { file: string; offset: number; bytes: number }
+export interface PackedRange extends PackLocation { sha256: string }
 interface PackFile { file: string; bytes: number; sha256: string }
 
 export class ArtifactPackWriter {
@@ -51,6 +53,37 @@ export class ArtifactPackWriter {
     this.writer?.close();
     this.writer = undefined;
   }
+}
+
+export async function storeBufferPacks<Key>(registry: ResourceRegistry, state: ResourceState,
+  blocks: Iterable<readonly [Key, Buffer]>, suffix: string, maxPackBytes: number, signal?: AbortSignal,
+): Promise<Map<Key, PackLocation>> {
+  const limit = Math.min(maxPackBytes, registry.maxBytes);
+  const locations = new Map<Key, PackLocation>();
+  await boundedTasks(FILE_TASKS, async start => {
+    let pack: Buffer[] = [], entries: PackLocation[] = [], bytes = 0;
+    const flush = async () => {
+      if (!pack.length) return;
+      const contents = pack.length === 1 ? pack[0]! : Buffer.concat(pack, bytes);
+      const ranges = entries;
+      pack = []; entries = []; bytes = 0;
+      await start(async () => {
+        aborted(signal);
+        const file = await registry.putBytes(state, contents, suffix);
+        for (const range of ranges) range.file = file;
+      });
+    };
+    for (const [key, block] of blocks) {
+      aborted(signal);
+      if (!block.length || block.length > limit) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Indexed block exceeds the artifact size limit.');
+      if (bytes + block.length > limit) await flush();
+      const range = { file: '', offset: bytes, bytes: block.length };
+      pack.push(block); entries.push(range); locations.set(key, range);
+      bytes += block.length;
+    }
+    await flush();
+  });
+  return locations;
 }
 
 export async function readPackedRange(registry: Pick<ResourceRegistry, 'directory' | 'maxBytes'>, state: ResourceState,

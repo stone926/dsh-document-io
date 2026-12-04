@@ -38,6 +38,8 @@ PDF 全文的共享身份包含授权来源 identity/scope/world、source hash�
 
 `findOrCreate` 用私有 key 索引找到内部随机 mount；`assignAlias` 为文档和电子书分配公开文件名别名，保存别名到 mount 的索引。登记已带别名且已提交的别名记录把同一身份指向同一 mount 时，`assignAlias` 只执行来源复查并返回该登记，不取工作区别名锁、不写注册表；首次分配、别名被其他身份占用或 Word 别名需要指向新版本时走锁内发布流程。非 Word 别名按固定表示 key 隔离，Word 别名按 provider identity/world 指向当前版本。同名候选依次使用文件名、父目录和数字序号，最多尝试 10000 个候选。`publish` 对同一路由进行 digest 一致性检查；读取已发布叶、journal 和图片时核验对应内容。图片的内部 `renderIdentity` 保存渲染器、代次与尺寸的摘要，对外使用位置路径和渲染序号。
 
+PPT/PPTX 的内嵌图按交付图像字节及媒体类型寻址。发布全文或单页时，[presentation-picture-storage.ts](../../src/presentation-picture-storage.ts) 在 mount 锁内复用已登记的图像位置，并把新图像合并成至多 4 MiB、且受 artifact 预算约束的 `pptimg` 文件。超过该分包上限的图像各自保存。注册表随资源叶提交图像的文件名、偏移和长度索引；URI 所指图片使用自身字节摘要。附件读取和导出按索引取得单张图像，核对所取区间的 SHA-256 以及单图的字节预算。
+
 Word 读取线程把行式源图和正文投影分别写到任务目录。`ResourceRegistry.putFile` 分块验证产物的 SHA-256 后按内容寻址保存，在 mount 锁内一起登记图与其正文。读取对象证据时，在同一次调用内复用生成该叶时已经核对的图；下次调用重新校验文件。
 
 `locked` 在跨进程锁内加载和修改 registry，通过暂存文件替换提交；等待上限来自宿主 `lockTimeoutMs`（默认 120000 ms，与 `totalTimeoutMs` 同量级），超时返回 retryable 的 `DOCUMENT_BUSY`，调用方信号与总超时仍然生效。死锁恢复用独立 reaper 锁，重新核对 owner 代次后只清理退休锁，不能依据过期观察删除另一个进程的新锁。

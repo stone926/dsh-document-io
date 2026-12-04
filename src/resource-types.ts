@@ -112,6 +112,7 @@ export interface ResourceState {
   resources: Record<string, PublishedResource>; pages: Record<string, string>; journal: Journal;
   failures: Record<string, ResourceFailure>;
   parserFingerprint?: string; sourcePageCount?: number | null;
+  presentationPictures?: Record<string, import('./artifact-packs.js').PackLocation>;
   pdf?: { selections: Record<string, PdfTextSelection> };
   word?: { graphArtifact?: string; binaryGraphArtifact?: string; legacyArtifact?: string; generation: string; projections: Record<string, string>;
     bodyIndex?: string | false;

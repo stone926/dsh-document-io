@@ -34,8 +34,33 @@ export function children(node: XmlNode | undefined, ns: string, local: string): 
 }
 
 export function* descendants(node: XmlNode, ns?: string, local?: string): IterableIterator<XmlNode> {
-  if ((ns === undefined || isNamespace(node.ns, ns)) && (local === undefined || node.local === local)) yield node;
-  for (const next of node.children) yield* descendants(next, ns, local);
+  const strict = ns === undefined ? undefined : STRICT.get(ns);
+  const levels: XmlNode[][] = [];
+  const offsets: number[] = [];
+  let depth = 0;
+  let current: XmlNode | undefined = node;
+  while (current) {
+    if ((local === undefined || current.local === local) &&
+      (ns === undefined || current.ns === ns || current.ns === strict)) yield current;
+    const childNodes: XmlNode[] = current.children;
+    if (childNodes.length) {
+      levels[depth] = childNodes;
+      offsets[depth++] = 1;
+      current = childNodes[0];
+      continue;
+    }
+    current = undefined;
+    while (depth) {
+      const level = depth - 1;
+      const siblings = levels[level]!, offset = offsets[level]!;
+      if (offset < siblings.length) {
+        offsets[level] = offset + 1;
+        current = siblings[offset];
+        break;
+      }
+      depth--;
+    }
+  }
 }
 
 export function get(node: XmlNode | undefined, name: string): string | undefined {

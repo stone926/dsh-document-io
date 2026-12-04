@@ -1,12 +1,9 @@
-import { addressedDigest, addressedName } from './addressed-files.js';
 import type { DocumentResources } from './document-resources.js';
 import { prepareEmbeddedOfficeReferences } from './embedded-office-resources.js';
-import { aborted } from './errors.js';
 import { parsePages } from './export-options.js';
-import { imageExtension } from './image-delivery.js';
-import { preparedPictures } from './picture-resources.js';
+import { presentationPictures, readRegisteredImage } from './presentation-picture-storage.js';
 import { SlideObjects, sourceSlideRecord } from './pptx-resource-identity.js';
-import { hash, parseResourceUri } from './resource-registry.js';
+import { parseResourceUri } from './resource-registry.js';
 import { asText, fail } from './resource-projection-utils.js';
 import { projectReading } from './resource-projection.js';
 import type { BoundResource, ExtractedStructure, ResourceState, TextResource } from './resource-types.js';
@@ -54,18 +51,7 @@ export async function prepareSlideExport(owner: PresentationResources, bound: Bo
   }
   const parsed = await owner.service.derive('parse', { ...args, page: undefined, slidePages: pages,
     parserFingerprint: bound.state.recipe.backend ?? undefined });
-  const pictures = preparedPictures(parsed.artifacts);
-  const images = new Map<string, Buffer>(), names = new Map<Buffer, string>();
-  for (const picture of pictures) if (picture.image) {
-    let name = names.get(picture.image);
-    if (!name) {
-      name = addressedName(picture.image, imageExtension(picture.mimeType ?? 'image/png'));
-      names.set(picture.image, name);
-      images.set(name, picture.image);
-    }
-    picture.artifact = name;
-    picture.imageHash = addressedDigest(name);
-  }
+  const { pictures, images } = await presentationPictures(parsed.artifacts, args.signal);
   const embedded = await prepareEmbeddedOfficeReferences(owner, bound, parsed, args.signal);
   const projection = projectReading(owner, bound.state, parsed, pictures, '', undefined, embedded);
   const state = { ...bound.state, resources: Object.fromEntries(projection.resources) };
@@ -80,8 +66,6 @@ export async function slideExportImage(owner: Pick<DocumentResources, 'registry'
   const source = state.resources[route];
   if (source?.type !== 'image' || source.evidenceKind !== 'embedded-asset' || !source.artifact) return;
   owner.registry.verify(source);
-  const image = images?.get(source.artifact) ?? await owner.registry.bytes(state, source.artifact);
-  aborted(signal);
-  if (hash(image) !== source.imageHash) fail('RESOURCE_REPRODUCTION_MISMATCH', 'Published image bytes do not match their digest.');
+  const image = await readRegisteredImage(owner.registry, state, source.artifact, source.imageHash, signal, images);
   return { image, mimeType: source.metadata?.mimeType ?? 'image/png', evidenceKind: source.evidenceKind };
 }

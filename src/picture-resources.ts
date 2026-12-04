@@ -20,6 +20,18 @@ type Unavailable = PictureSource & { pictureIndex: number; reason: string };
 type Entry = Embedded | Unavailable;
 type Image = { bytes: Buffer; sha256: string; width: number; height: number };
 
+export function pictureScanCheckpoint(signal?: AbortSignal) {
+  let bytes = 0, images = 0;
+  return (length: number) => {
+    bytes += length;
+    images++;
+    if (bytes < 4 * 1024 * 1024 && images < 32) return;
+    bytes = 0;
+    images = 0;
+    return yieldLoop().then(() => aborted(signal));
+  };
+}
+
 function protocol(condition: unknown): asserts condition {
   if (!condition) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid presentation picture inventory.');
 }
@@ -102,7 +114,8 @@ export async function loadPictureArtifacts(outputDir: string, manifestName: unkn
   const images = new Map<string, Image | { reason: string }>();
   const discarded = new Map<string, number>();
   const accepted: Entry[] = [];
-  let offset = 0, scannedBytes = 0, scannedImages = 0;
+  let offset = 0;
+  const checkpoint = pictureScanCheckpoint(signal);
   const take = (payloadBytes: Buffer) => {
     if (offset === payloadBytes.length) return;
     protocol(payloadBytes.length - offset >= PICTURE_ASSET_HEADER_BYTES);
@@ -122,14 +135,8 @@ export async function loadPictureArtifacts(outputDir: string, manifestName: unkn
       else if (bytes.length > Math.min(config.maxImageBytes, remaining)) result = { reason: 'picture-artifact-budget-exceeded' };
       else {
         remaining -= bytes.length;
-        scannedBytes += bytes.length;
-        scannedImages++;
-        if (scannedBytes >= 4 * 1024 * 1024 || scannedImages >= 32) {
-          await yieldLoop();
-          aborted(signal);
-          scannedBytes = 0;
-          scannedImages = 0;
-        }
+        const pending = checkpoint(bytes.length);
+        if (pending) await pending;
         try {
           const info = inspectOriginalImage(bytes, limits, entry.mimeType);
           result = info ? { bytes, sha256: createHash('sha256').update(bytes).digest('hex'), width: info.width, height: info.height }

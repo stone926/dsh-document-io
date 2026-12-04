@@ -52,7 +52,7 @@ DOCX 的默认读取指纹由 `WordReader.fingerprint()` 根据 Node 读取和�
 
 ## 演示稿结构与阅读顺序
 
-`pptx-compat.ts` 在当前幻灯片 XML 树中解析 AlternateContent 的命名空间和可读 Choice/Fallback，保留 OMML、OLE 预览、符号字体证据和审计记录。`pptx-geometry.ts` 将嵌套组的定位变换到源幻灯片坐标。
+`pptx-xml.ts` 按部件树中的子节点顺序深度优先遍历，遍历状态随嵌套深度增长。`pptx-compat.ts` 在当前幻灯片 XML 树中解析 AlternateContent 的命名空间和可读 Choice/Fallback，保留 OMML、OLE 预览、符号字体证据和审计记录。`pptx-geometry.ts` 将嵌套组的定位变换到源幻灯片坐标。
 
 `pptx-text-styles.ts` 从运行、段落、列表级别、形状字体引用、对应版式及母版占位符、母版文字样式和演示文稿默认样式确定 DrawingML 字体。`font-theme.ts` 读取 DrawingML 主题的 major/minor 字族、字体槽和文字系统替换项，供 PowerPoint、Word 共用。版式或关联图表、SmartArt 部件声明的主题覆盖参与解析。符号映射在审计中保存字符范围、选择的字体槽、字体声明所在部件和作用域，以及适用的主题部件。图表标题、SmartArt 文本、表格文本和讲者备注采用各自部件的字体上下文。
 

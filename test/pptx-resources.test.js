@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -349,6 +349,59 @@ test('all and sparse PPTX exports submit one child parse and preserve isolated s
   const singleton = await sparse.app.exportResource({ ...sparse.args, exportFormat: 'json', pages: '3' });
   assert.deepEqual(JSON.parse(singleton.files[0].data).slides, [records[1]]);
   assert.deepEqual(childParses, [[1, 3], 3]);
+});
+
+test('published PPTX pictures resolve checked slices from one pack after a service restart', async t => {
+  const jpeg = await Promise.all(['#ffffff', '#ff00ff'].map(background =>
+    sharp({ create: { width: 2, height: 2, channels: 3, background } }).jpeg().toBuffer()));
+  const { app, args, workspace } = await service(t, file(false, jpeg));
+  const reading = await app.readResource(args);
+  const registry = app.resources.registry;
+  const state = await registry.load(reading.source.mount);
+  const routes = [1, 2].map(page => `slides/${page}/figures/1/image.jpg`);
+  const locations = routes.map(route => state.presentationPictures[state.resources[route].artifact]);
+  assert.equal(locations[0].file, locations[1].file);
+  const directory = await registry.directory(state.mount);
+  assert.deepEqual((await readdir(directory)).filter(name => /\.(?:jpg|pptimg)$/.test(name)), [locations[0].file]);
+
+  await app.close();
+  const restarted = new DocumentService({}, { workspace });
+  t.after(() => restarted.close());
+  const render = route => restarted.renderResource({ ...args, resourceUri: reading.root + route, imageOutput: 'attachment' });
+  assert.deepEqual((await render(routes[1])).image, jpeg[1]);
+  const filePath = join(directory, locations[0].file);
+  const bytes = await readFile(filePath);
+  bytes[locations[0].offset] ^= 1;
+  await writeFile(filePath, bytes);
+  await assert.rejects(render(routes[0]), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
+  assert.deepEqual((await render(routes[1])).image, jpeg[1]);
+  await rm(filePath);
+  await assert.rejects(render(routes[1]), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
+});
+
+for (const concurrent of [false, true]) test(`separately published PPTX slides reuse registered pictures (${concurrent ? 'concurrent' : 'sequential'})`, async t => {
+  const jpeg = await Promise.all(['#ffffff', '#ff00ff'].map(background =>
+    sharp({ create: { width: 2, height: 2, channels: 3, background } }).jpeg().toBuffer()));
+  const parts = unzipSync(file(false, jpeg));
+  const slidePath = 'ppt/slides/second.xml';
+  const sharedPicture = picture(12, 700).replace('r:embed="image"', 'r:embed="shared"');
+  parts[slidePath] = strToU8(Buffer.from(parts[slidePath]).toString().replace('</p:spTree>', `${sharedPicture}</p:spTree>`));
+  parts['ppt/slides/_rels/second.xml.rels'] = strToU8(rels(['image', 'image', '../media/second.jpg'], ['shared', 'image', '../media/first.jpg']));
+  const { app, args } = await service(t, Buffer.from(zipSync(parts)));
+  const read = page => app.readResource({ ...args, page });
+  const registry = app.resources.registry;
+  const readState = async reading => registry.load((await reading).source.mount);
+  const first = read(1), second = concurrent ? read(2) : undefined;
+  const firstState = await readState(first);
+  const shared = firstState.resources['slides/1/figures/1/image.jpg'].artifact;
+  const state = await readState(second ?? read(2));
+  assert.deepEqual(state.presentationPictures[shared], firstState.presentationPictures[shared]);
+  assert.equal(state.resources['slides/2/figures/2/image.jpg'].artifact, shared);
+  assert.equal(Object.keys(state.presentationPictures).length, jpeg.length);
+  const directory = await registry.directory(state.mount);
+  const packs = (await readdir(directory)).filter(name => name.endsWith('.pptimg'));
+  const stored = await Promise.all(packs.map(name => readFile(join(directory, name))));
+  assert.equal(stored.reduce((sum, bytes) => sum + bytes.length, 0), jpeg[0].length + jpeg[1].length);
 });
 
 for (const maxLineChars of [18, 26]) test(`narrow PPTX readings keep tables and pictures at ${maxLineChars} characters`, async t => {

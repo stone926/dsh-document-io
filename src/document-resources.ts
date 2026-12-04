@@ -11,11 +11,9 @@ import { rm } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { ResourceRegistry, parseResourceUri, hash, jsonBytes } from './resource-registry.js';
 import { SingleFlight } from './cache.js';
-import { addressedDigest } from './addressed-files.js';
-import { eachBounded, FILE_TASKS } from './bounded-tasks.js';
 import { cursorSupplied, foreignCursorMessage, revisionCursor, staleCursorMessage } from './reading-facts.js';
 import { DocumentError, aborted, isSourceFailure } from './errors.js';
-import { preparedPictures } from './picture-resources.js';
+import { presentationPictures, readRegisteredImage, storePresentationPictures } from './presentation-picture-storage.js';
 import { WordResources } from './word-resources.js';
 import { PdfResources } from './pdf-resources.js';
 import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.js';
@@ -23,7 +21,7 @@ import type { EbookImageManifest } from './ebook-images.js';
 import { prepareEbookPictures } from './ebook-assets.js';
 import { readEbookImageInputs } from './ebook-image-source.js';
 import { inspectOriginalImage } from './original-image.js';
-import { attachmentMediaType, imageExtension } from './image-delivery.js';
+import { attachmentMediaType } from './image-delivery.js';
 import { freezeEbookBody } from './ebook-body-storage.js';
 import { EBOOK_SOURCE_MAP_SERIALIZER_VERSION, freezeEbookEvidence } from './ebook-evidence.js';
 import { alert, asText, fail, label, positive } from './resource-projection-utils.js';
@@ -115,23 +113,6 @@ export class DocumentResources {
   project(state: ResourceState, parsed: DerivedArtifact, pictureResources: PreparedPicture[] = [], prefix = '', embedded?: EmbeddedOfficeReference[]) {
     return projectReading(this, state, parsed, pictureResources, prefix, undefined, embedded);
   }
-  private async preparePresentationPictures(state: ResourceState, parsed: DerivedArtifact, signal: AbortSignal): Promise<PreparedPicture[]> {
-    const pictureResources = preparedPictures(parsed.artifacts);
-    const stored = new Map<Buffer, Promise<string>>();
-    await eachBounded(pictureResources, FILE_TASKS, async item => {
-      aborted(signal);
-      if (!item.image) return;
-      let pending = stored.get(item.image);
-      if (!pending) {
-        pending = this.registry.putBytes(state, item.image, imageExtension(item.mimeType ?? 'image/png'));
-        stored.set(item.image, pending);
-      }
-      item.artifact = await pending;
-      item.imageHash = addressedDigest(item.artifact)!;
-      delete item.image;
-    });
-    return pictureResources;
-  }
   private assertReadingPolicy(state: ResourceState) {
     if (state.recipe.lineWidth !== this.config.maxLineChars || JSON.stringify(state.recipe.grid) !== JSON.stringify(this.config.grid ?? {})) {
       fail('RESOURCE_RECIPE_CHANGED', 'The frozen reading policy differs from this deployment. Read the native path to establish a new representation.');
@@ -155,12 +136,13 @@ export class DocumentResources {
       }
       const parsed = await this.service.derive('parse', { ...bound.args, page, parserFingerprint: state.recipe.backend ?? undefined, signal: sharedSignal },
         { forPublication: true });
-      const pictures = await this.preparePresentationPictures(state, parsed, sharedSignal);
+      const { pictures, images } = await presentationPictures(parsed.artifacts, sharedSignal);
       const embedded = await prepareEmbeddedOfficeReferences(this, bound, parsed, sharedSignal);
       const projection = projectSlideReading(this, state, page, parsed, pictures, embedded);
-      return this.registry.locked(mount, current => {
+      return this.registry.locked(mount, async current => {
         if (current.resources[route]) return current;
         this.recordPresentationIdentity(current, parsed);
+        await storePresentationPictures(this.registry, current, images, sharedSignal);
         for (const [path, resource] of projection.resources) this.registry.publish(current, path, resource);
         return current;
       }, sharedSignal);
@@ -179,6 +161,7 @@ export class DocumentResources {
         throw new DocumentError(priorFailure.code, priorFailure.message, { ...priorFailure, retryClass: 'changed-request' });
       }
       let parsed: DerivedArtifact, pictureResources: PreparedPicture[] = [], embedded: EmbeddedOfficeReference[] = [];
+      let presentationImages: ReadonlyMap<string, Buffer> | undefined;
       try {
         parsed = await this.service.derive('parse', { ...bound.args, page: undefined, parserFingerprint: state.recipe.backend ?? undefined,
           selection: state.recipe.selection ?? undefined, signal: sharedSignal }, { forPublication: true });
@@ -187,7 +170,7 @@ export class DocumentResources {
           pictureResources = await prepareEbookPictures(manifest, parsed.artifacts, (bytes, suffix) => this.registry.putBytes(state, bytes, suffix));
         }
         if (isPresentation(state.format)) {
-          pictureResources = await this.preparePresentationPictures(state, parsed, sharedSignal);
+          ({ pictures: pictureResources, images: presentationImages } = await presentationPictures(parsed.artifacts, sharedSignal));
           embedded = await prepareEmbeddedOfficeReferences(this, bound, parsed, sharedSignal);
         }
       } catch (caught) {
@@ -219,6 +202,7 @@ export class DocumentResources {
           current.parserFingerprint = parsed.metadata.parserFingerprint;
           current.sourcePageCount = parsed.metadata.pageCount ?? null;
         }
+        if (presentationImages) await storePresentationPictures(this.registry, current, presentationImages, sharedSignal);
         if (!current.resources['index.txt'] && !isEbook(current.format)) this.registry.publish(current, 'index.txt', { type: 'text', lines: [`Source: ${current.source.sourcePath}`, `Source pages: ${current.sourcePageCount ?? 'unknown'}`, 'Figure and table totals: not inventoried globally.'], selection: 'initial inventory', representation: 'source-inventory-v4', references: [], alerts: [], processedUnits: 0, totalUnits: 0 });
         const projection = this.project(current, parsed, pictureResources, '', embedded);
         const projectedRaw = projection.view.raw;
@@ -430,8 +414,7 @@ export class DocumentResources {
         };
       }
       if (recipe.artifact) {
-        const image = await this.registry.bytes(state, recipe.artifact);
-        if (hash(image) !== recipe.imageHash) fail('RESOURCE_REPRODUCTION_MISMATCH', 'Published image bytes do not match their digest.');
+        const image = await readRegisteredImage(this.registry, state, recipe.artifact, recipe.imageHash, args.signal);
         const metadata = recipe.metadata;
         if (!metadata) fail('WORKER_PROTOCOL', 'Published image dimensions are missing.');
         return {
