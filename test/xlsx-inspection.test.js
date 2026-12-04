@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 import { unzipSync, zipSync } from 'fflate';
+import { DEFAULT_CONFIG } from '../dist/config.js';
 import { DocumentService } from '../dist/document-service.js';
-import { projectWorkbook, workbookAudit } from '../dist/grid.js';
+import { columnName, projectWorkbook, workbookAudit } from '../dist/grid.js';
 import { gridCoverageAlert } from '../dist/reading-semantics.js';
 import { resourceUri } from '../dist/resource-uri.js';
 import { inspectXlsx, prepareXlsxRange, readXlsxWorkbook } from '../dist/xlsx-package.js';
+import { XlsxReader } from '../dist/xlsx-reader.js';
 import { memorySource } from './core-facts-fixtures.js';
 import { workspaceTemporary } from './workspace-temporary.js';
 
@@ -40,6 +43,28 @@ const storedNumber = '<c r="A1"><v>44562</v></c>';
 const drawingPart = 'xl/metadata/drawing.data';
 const drawingXml = content => `<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
   xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${content}</xdr:wsDr>`;
+
+test('workbook worker writes the same compact JSON across batches and oversized cells', async () => {
+  const root = await workspaceTemporary('docio-workbook-json-');
+  const reader = new XlsxReader(DEFAULT_CONFIG);
+  const textCell = (address, text) => `<c r="${address}" t="inlineStr"><is><t>${text}</t></is></c>`;
+  const cells = Array.from({ length: 610 }, (_, index) => textCell(`${columnName(index + 1)}1`, `中文😀 &amp; "${index}"`)).join('');
+  const longText = Array.from({ length: 4500 }, (_, index) => `中文😀 &amp; "${index}"\n`).join('');
+  try {
+    for (const [label, xml] of [['batches', cells], ['large', `${textCell('A1', longText)}<c r="B1"><f>LEN(A1)</f><v>1</v></c>`]]) {
+      const input = workbookMetadataFixture(xml);
+      const source = join(root, `${label}.xlsx`), outputDir = join(root, label);
+      await writeFile(source, input);
+      const { book, maxCellJsonBytes } = await readXlsxWorkbook(input, DEFAULT_CONFIG);
+      assert.equal(maxCellJsonBytes > 65536, label === 'large');
+      const result = await reader.request('parse', { source, outputDir, format: 'xlsx' });
+      assert.equal(await readFile(join(outputDir, result.artifacts.document), 'utf8'), JSON.stringify(book));
+    }
+  } finally {
+    await reader.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 function drawingFixture(anchors, cells = storedNumber) {
   const files = unzipSync(workbookMetadataFixture(cells, [], { [drawingPart]: ['drawing', drawingXml(anchors)] }));

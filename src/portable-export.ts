@@ -21,6 +21,7 @@ import { workbookDetail, workbookDetailRoute } from './workbook-resources.js';
 import { exportWorkbookEvidence } from './workbook-evidence.js';
 import { tableHtml } from './resource-projection.js';
 import { prepareSlideExport, slideExportImage } from './pptx-export.js';
+import { readPresentationEvidence } from './presentation-evidence.js';
 import { canRenderTableAsMarkdown, escapePortableMarkdown, tableMarkdown } from './portable-text.js';
 
 export interface PortableImageAsset {
@@ -125,6 +126,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
     if (format === 'json') {
       if (evidence) frozenJson = await exportEbookEvidence(owner.registry, state, evidence, args.signal, owner.config.maxArtifactBytes);
       else if (resource.workbookEvidence) frozenJson = await exportWorkbookEvidence(owner.registry, state, resource.workbookEvidence, args.signal);
+      else if (resource.presentationEvidence) frozenJson = jsonBytes(await readPresentationEvidence(owner.registry, state, resource, args.signal));
       else if (resource.rawArtifact) frozenJson = await owner.registry.bytes(state, resource.rawArtifact);
     }
     if (!frozenJson) {
@@ -136,7 +138,9 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
         if (evidence?.kind === 'json' || evidence?.kind === 'section-meta') {
           checkedExportBytes(evidence.lines.textBytes, owner.config.maxArtifactBytes);
         }
-        resource = await owner.materializeEbookText(state, resource, !evidence && format !== 'text', undefined, args.signal);
+        const presentationBody = resource.presentationEvidence && !resource.presentationEvidence.text;
+        const includeRaw = !evidence && !presentationBody && format !== 'text';
+        resource = await owner.materializeEbookText(state, resource, includeRaw, undefined, args.signal);
       }
     }
     selection = resource.selection ?? selection; representation = resource.representation ?? representation;

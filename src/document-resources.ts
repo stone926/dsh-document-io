@@ -37,6 +37,7 @@ import { readingSummary, windowCandidate } from './resource-window.js';
 import { portableResource, prepareBundleExport, type PortableImageAsset } from './portable-export.js';
 import { WORKSHEET_REVEAL_SCHEMA } from './worksheet-reveal.js';
 import { prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from './embedded-office-resources.js';
+import { publishPresentationEvidence } from './presentation-evidence.js';
 
 export { READING_VERSION, WORD_READING_VERSION } from './resource-binding.js';
 function imageLabel(format: string, metadata: ImageMetadata, recipe?: ImageResource): ImageLabel {
@@ -143,6 +144,7 @@ export class DocumentResources {
         if (current.resources[route]) return current;
         this.recordPresentationIdentity(current, parsed);
         await storePresentationPictures(this.registry, current, images, sharedSignal);
+        await publishPresentationEvidence(this.registry, current, projection.view, 'source-slide-reading-v4', page, sharedSignal);
         for (const [path, resource] of projection.resources) this.registry.publish(current, path, resource);
         return current;
       }, sharedSignal);
@@ -206,6 +208,7 @@ export class DocumentResources {
         if (!current.resources['index.txt'] && !isEbook(current.format)) this.registry.publish(current, 'index.txt', { type: 'text', lines: [`Source: ${current.source.sourcePath}`, `Source pages: ${current.sourcePageCount ?? 'unknown'}`, 'Figure and table totals: not inventoried globally.'], selection: 'initial inventory', representation: 'source-inventory-v4', references: [], alerts: [], processedUnits: 0, totalUnits: 0 });
         const projection = this.project(current, parsed, pictureResources, '', embedded);
         const projectedRaw = projection.view.raw;
+        const presentation = isPresentation(current.format);
         const sourceMap = { serializerVersion: isEbook(current.format) ? EBOOK_SOURCE_MAP_SERIALIZER_VERSION : READING_VERSION,
           totalLines: projection.view.lines.length, blocks: projection.view.blocks };
         if (isEbook(current.format)) {
@@ -213,13 +216,14 @@ export class DocumentResources {
           await freezeEbookBody(this.registry, current, projection.view, projection.resources, sharedSignal);
         }
         if (isWorkbook(current.format)) await freezeWorkbook(this, current, projection.view, projection.resources, sharedSignal);
+        if (presentation) await publishPresentationEvidence(this.registry, current, projection.view, READING_VERSION, undefined, sharedSignal);
         for (const [path, resource] of projection.resources) this.registry.publish(current, path, resource);
         this.registry.publish(current, route, projection.view);
         const frozenRoot = isEbook(current.format) || isWorkbook(current.format);
-        current.journal = frozenRoot ? { type: 'text', lines: [], references: [], alerts: [], processedUnits: 1, totalUnits: 1, sealed: true }
+        current.journal = frozenRoot || presentation ? { type: 'text', lines: presentation ? projection.view.lines : [], references: [], alerts: [], processedUnits: 1, totalUnits: 1, sealed: true }
           : { ...projection.view, processedUnits: 1, totalUnits: 1, sealed: true };
         delete current.failures.all;
-        if (!isEbook(current.format)) {
+        if (!isEbook(current.format) && !presentation) {
           const mapArtifact = isWorkbook(current.format) ? await this.registry.putBytes(current, Buffer.from(JSON.stringify(sourceMap)), 'json') : undefined;
           this.registry.publish(current, 'source-map.json', { type: 'text', lines: mapArtifact ? [] : Array.from(jsonLines(sourceMap)), ...(mapArtifact ? { rawArtifact: mapArtifact, artifactText: mapArtifact } : { raw: sourceMap }), selection: 'reading source map snapshot', representation: 'source-map-v4', references: [], alerts: [], processedUnits: 1, totalUnits: 1 });
           const workbookEvidence = projection.view.workbookEvidence;
@@ -309,12 +313,13 @@ export class DocumentResources {
     if (!state.resources[route] && !detail) {
       state = slidePage === undefined ? await this.ensureUnit(bound, args.signal) : await this.ensureSlide(bound, slidePage, args.signal);
     }
-    const resource = route === 'reading.txt' && !isEbook(state.format) && !isWorkbook(state.format)
+    const presentation = isPresentation(state.format);
+    const resource = route === 'reading.txt' && !isEbook(state.format) && !isWorkbook(state.format) && !presentation
       ? { ...state.journal, selection: label(state.format, undefined, state.recipe.selection) }
       : state.resources[route] ?? (detail ? await workbookDetail(this, state, route, args.signal) : undefined);
     if (!resource || resource.type === 'image') fail('RESOURCE_TYPE_MISMATCH', 'This resource is not a text view.');
-    if (route !== 'reading.txt') this.registry.verify(resource);
-    const revision = route === 'reading.txt' && isWorkbook(state.format) ? state.journal.digest : resource.digest;
+    if (route !== 'reading.txt' || presentation) this.registry.verify(resource);
+    const revision = route === 'reading.txt' && (isWorkbook(state.format) || presentation) ? state.journal.digest : resource.digest;
     const cursor = this.cursor(state, route, revision, args.cursor);
     const text = await this.materializeEbookText(state, asText(resource), false, windowed ? { offset, limit, maxBytes: this.config.maxOutputBytes } : undefined, args.signal);
     return makeResult(state, route, text, cursor);

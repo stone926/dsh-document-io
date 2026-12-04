@@ -110,7 +110,7 @@ PDF 页范围转换为 `units.exact: true`，连续覆盖窗口正文。根正�
 
 完整简单表格以 `[table 2x3]` 加管道表呈现。合并单元格、预览、结构告警或图片格所在的表格使用带 `grid.txt` 路径和对应属性的标记。相邻的 `data.json` 包含表格结构和完整单元格，`table.html` 提供 HTML 表格。完整简单表格的辅助引用依然按行归属于相应幻灯片。
 
-指定一张幻灯片的读取和便携导出按源顺序定位 `slides/N/reading.txt`，从该幻灯片及其关联部件提取内容。页面资源的行号从 1 开始，表格和图像用本页源顺序编号。独立页的证据保存在 `slides/N/data.json`、`slides/N/source-map.json`、`slides/N/diagnostics.txt`，兼容性证据随产生的页面一起发布。整篇的同类证据保存在资源根路径。多页便携导出按页集合批量读取，图与表按所选内容的相对路径写入导出包。
+指定一张幻灯片的读取和便携导出按源顺序定位 `slides/N/reading.txt`，从该幻灯片及其关联部件提取内容。页面资源的行号从 1 开始，表格和图像用本页源顺序编号。独立页的证据保存在 `slides/N/data.json`、`slides/N/source-map.json`、`slides/N/diagnostics.txt`，兼容性证据随产生的页面一起发布。整篇的同类证据保存在资源根路径。整篇和单页的 `data.json`、`source-map.json` 从冻结证据生成缩进 JSON，续读按该表示的行号定位。多页便携导出按页集合批量读取，图与表按所选内容的相对路径写入导出包。
 
 PPT/工作簿等结构表示的 `project` 按 worker 的块顺序替换表格/图片占位，保留局部 loss，重算 JS 阅读行的 source-map。表格投影的 `TABLE_SPAN_OVERLAP_REPAIRED` 与 `TABLE_STRUCTURE_UNVERIFIED` 告警同时写入该表 grid 资源和当前阅读窗口；结构不可靠的表在正文中改用带表内行列坐标的文本网格。阅读候选携带与候选行相交的引用。展示层从最终保留的正文行选取附带资源，文件内的图像需通过图像入口读取。
 

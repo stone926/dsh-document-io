@@ -65,6 +65,7 @@ export interface TextResource {
   rawArtifact?: string;
   ebookEvidence?: import('./ebook-evidence.js').EbookEvidence;
   workbookEvidence?: import('./workbook-evidence.js').WorkbookEvidence;
+  presentationEvidence?: import('./presentation-evidence.js').PresentationEvidence;
   pdfSlice?: { artifact: string; startLine: number; endLine: number };
   pageSpans?: PdfPageSpan[];
 }

@@ -182,7 +182,8 @@ export async function prepareXlsxRange(bytes: Buffer, config: DocumentConfig, se
   return { metadata: { ...metadata, worksheetRenderPreparation: preparation }, prepared };
 }
 
-export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, selection?: Selection, valueOrigin: Origin = 'source-file', signal?: AbortSignal): Promise<{ book: WorkbookIR; warnings: string[] }> {
+export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, selection?: Selection,
+  valueOrigin: Origin = 'source-file', signal?: AbortSignal): Promise<{ book: WorkbookIR; warnings: string[]; maxCellJsonBytes: number }> {
   if (valueOrigin !== 'source-file' && valueOrigin !== 'normalized-file') {
     throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Workbook value origin must describe a source or normalized file.', {
       stage: 'parse-workbook', reason: 'origin-invalid', backend: 'workbook',
@@ -235,5 +236,5 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
   const warnings = [source ? 'Formula caches are saved results with unverified freshness; no recalculation was performed.'
     : 'Normalized artifact caches have unverified freshness; no explicit recalculation was requested, but import/export may change caches.',
   'Charts, images, pivots and exact display formatting are not interpreted; coordinates without stored values are blank.'];
-  return { book, warnings };
+  return { book, warnings, maxCellJsonBytes: budget.maxCellJsonBytes };
 }

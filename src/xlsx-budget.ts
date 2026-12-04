@@ -45,6 +45,7 @@ type Counter = keyof typeof counterPolicy;
 
 export class WorkbookBudget {
   private readonly totals: Partial<Record<Counter, number>> = {};
+  private largestCellJson = 1;
   private readonly deadline: number;
   private readonly counters: Record<Counter, number>;
   readonly maxDepth: number;
@@ -83,6 +84,13 @@ export class WorkbookBudget {
 
   remaining(key: Counter): number {
     return this.counters[key] - (this.totals[key] ?? 0);
+  }
+
+  get maxCellJsonBytes(): number { return this.largestCellJson; }
+
+  addCellJson(bytes: number): void {
+    this.add('artifactBytes', bytes + 1);
+    this.largestCellJson = Math.max(this.largestCellJson, bytes + 1);
   }
 
   add(key: Counter, count = 1): void {

@@ -31,6 +31,7 @@ import { projectWorkbookResources } from './workbook-resources.js';
 import { readWorkbookEvidence } from './workbook-evidence.js';
 import { SlideObjects, sourceSlideRecord, standaloneSlidePictureCount } from './pptx-resource-identity.js';
 import type { EmbeddedOfficeReference } from './embedded-office-resources.js';
+import { materializePresentationEvidence } from './presentation-evidence.js';
 
 const tableAlert = (message: string, facts: Partial<ResourceAlert> = {}): ResourceAlert => message.startsWith('TABLE_SPAN_OVERLAP_REPAIRED') ? alert('TABLE_SPAN_OVERLAP_REPAIRED', message, 'warning', facts)
   : /^(TABLE_STRUCTURE_UNVERIFIED|TABLE_VISUAL_ONLY|TABLE_IMAGE_CELLS):/.test(message) ? alert(message.split(':')[0]!, message, 'warning', facts) : alert('TABLE_STRUCTURE', message, 'warning', facts);
@@ -535,12 +536,6 @@ export function projectSlideReading(owner: Pick<DocumentResources, 'config' | 'r
       + (raw.tables ?? []).filter(item => item.prov?.some(prov => prov.page_no === page)).reduce((count, item) => count + (item.imageCells?.length ?? 0), 0),
       `source slide ${page}`, owner.registry.uri(state.mount, `${base}/diagnostics.txt`), owner.registry.uri(state.mount, `${base}/source-map.json`)) };
   const resources = projection.resources.filter(([route]) => route.startsWith(`${base}/`));
-  const evidence = (name: string, value: unknown, representation: string) => {
-    resources.push([`${base}/${name}`, { type: 'text', lines: Array.from(jsonLines(value)), raw: value, selection: view.selection,
-      representation, references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
-  };
-  evidence('data.json', selectedRaw, 'source-slide-records-v4');
-  evidence('source-map.json', { serializerVersion: 'source-slide-reading-v4', totalLines: selectedLines.length, blocks: selectedBlocks }, 'source-map-v4');
   resources.push([`${base}/diagnostics.txt`, { type: 'text', lines: [...(metadata.warnings ?? []), JSON.stringify(metadata.coverage ?? {})],
     selection: view.selection, representation: 'diagnostics-v4', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
   resources.push([`${base}/reading.txt`, view]);
@@ -550,6 +545,7 @@ export function projectSlideReading(owner: Pick<DocumentResources, 'config' | 'r
 export async function materializeReadingText(
   owner: Pick<DocumentResources, 'registry'>, state: ResourceState, resource: TextResource, raw: boolean, window?: EvidenceWindow, signal?: AbortSignal,
 ): Promise<TextResource> {
+  if (resource.presentationEvidence) return materializePresentationEvidence(owner.registry, state, resource, raw, window, signal);
   if (isEbook(state.format)) {
     resource = await materializeEbookBody(owner.registry, state, resource, window, signal);
     if (resource.ebookEvidence) return materializeEbookEvidence(owner.registry, state, resource, raw, window, signal);

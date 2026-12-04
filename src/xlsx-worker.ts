@@ -11,7 +11,10 @@ import type { WorkerResult } from './worker-types.js';
 
 type Task = { op: 'inspect' | 'parse' | 'prepare_range' | 'prepare_slide_pdf'; source: string; format?: string; pageLimit?: boolean; outputDir: string; valueOrigin?: 'source-file' | 'normalized-file'; selection?: Selection; config: DocumentConfig; fingerprint: string };
 
-function* sheetJson(sheet: WorksheetIR): Generator<string> {
+const WRITE_BLOCK = 64 * 1024;
+const MAX_CELL_BATCH = 256;
+
+function* sheetJson(sheet: WorksheetIR, cellBatch: number): Generator<string> {
   yield '{';
   let first = true;
   for (const [key, value] of Object.entries(sheet)) {
@@ -20,14 +23,18 @@ function* sheetJson(sheet: WorksheetIR): Generator<string> {
     first = false;
     if (key !== 'cells') { yield JSON.stringify(value); continue; }
     yield '[';
-    let comma = '';
-    for (const cell of sheet.cells ?? []) { yield comma + JSON.stringify(cell); comma = ','; }
+    const cells = sheet.cells ?? [];
+    for (let offset = 0; offset < cells.length; offset += cellBatch) {
+      if (offset) yield ',';
+      if (cellBatch === 1) yield JSON.stringify(cells[offset]);
+      else yield JSON.stringify(cells.slice(offset, offset + cellBatch)).slice(1, -1);
+    }
     yield ']';
   }
   yield '}';
 }
 
-function* workbookJson(book: WorkbookIR): Generator<string> {
+function* workbookJson(book: WorkbookIR, cellBatch: number): Generator<string> {
   yield '{';
   let first = true;
   for (const [key, value] of Object.entries(book)) {
@@ -36,21 +43,22 @@ function* workbookJson(book: WorkbookIR): Generator<string> {
     first = false;
     if (key !== 'sheets') { yield JSON.stringify(value); continue; }
     yield '[';
-    for (const [index, sheet] of book.sheets.entries()) { if (index) yield ','; yield* sheetJson(sheet); }
+    for (const [index, sheet] of book.sheets.entries()) { if (index) yield ','; yield* sheetJson(sheet, cellBatch); }
     yield ']';
   }
   yield '}';
 }
 
-async function writeWorkbook(file: string, book: WorkbookIR, limit: number) {
+async function writeWorkbook(file: string, book: WorkbookIR, limit: number, maxCellJsonBytes: number) {
+  const cellBatch = Math.min(MAX_CELL_BATCH, Math.max(1, Math.floor(WRITE_BLOCK / maxCellJsonBytes)));
   const handle = await open(file, 'wx', 0o600);
   let pending = '', bytes = 0;
   try {
-    for (const part of workbookJson(book)) {
+    for (const part of workbookJson(book, cellBatch)) {
       bytes += Buffer.byteLength(part);
       if (bytes > limit) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Workbook IR exceeds its artifact budget; choose a smaller selection.', { stage: 'parse', reason: 'workbook-budget-exceeded' });
       pending += part;
-      if (pending.length >= 64 * 1024) { await handle.writeFile(pending); pending = ''; }
+      if (pending.length >= WRITE_BLOCK) { await handle.writeFile(pending); pending = ''; }
     }
     if (pending) await handle.writeFile(pending);
   } finally { await handle.close(); }
@@ -74,9 +82,9 @@ async function run(task: Task): Promise<WorkerResult> {
     if (task.format === 'docx' || task.format === 'pptx') return (await inspectOfficeImageInput(bytes, task.format, task.config, task.pageLimit)).metadata;
     return inspectXlsx(bytes, task.config, undefined, task.selection?.sheet);
   }
-  const { book, warnings } = await readXlsxWorkbook(bytes, task.config, task.selection, task.valueOrigin);
+  const { book, warnings, maxCellJsonBytes } = await readXlsxWorkbook(bytes, task.config, task.selection, task.valueOrigin);
   await mkdir(task.outputDir, { recursive: true, mode: 0o700 });
-  await writeWorkbook(join(task.outputDir, 'workbook.json'), book, Math.min(task.config.maxArtifactBytes, 64 * 1024 ** 2));
+  await writeWorkbook(join(task.outputDir, 'workbook.json'), book, Math.min(task.config.maxArtifactBytes, 64 * 1024 ** 2), maxCellJsonBytes);
   return { format: 'xlsx', pageCount: null, locationKind: 'worksheet-cell', selection: book.selection ?? {},
     coverage: book.coverage ?? {}, warnings, parserFingerprint: task.fingerprint, serializerVersion: 'xlsx-ir-node-1',
     artifacts: { document: 'workbook.json' } };

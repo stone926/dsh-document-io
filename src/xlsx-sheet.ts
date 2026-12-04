@@ -388,7 +388,7 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
       }
     }
     expandFormula(entry, anchors, expanded, budget);
-    charge(cell);
+    budget.addCellJson(Buffer.byteLength(JSON.stringify(cell)));
   }
   for (const record of formulaRanges) {
     if (record.type === 'shared') {

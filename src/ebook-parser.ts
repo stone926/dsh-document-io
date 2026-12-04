@@ -340,18 +340,21 @@ class Builder {
   }
   section(id: string, href: string, html: string, options: { xhtml?: boolean; stylesheet?: (href: string) => string | undefined; sourceOffsets?: number[]; spineOrdinal?: number; supplemental?: true; linkedFrom?: { href: string; reference: string } } = {}) {
     if (Buffer.byteLength(html) > this.lim.xml) budget('Electronic book chapter exceeds its byte budget.');
-    if (unsafeControls.test(html)) this.warnings.add('EBOOK_CONTROL_CHARACTERS_REMOVED: Unsafe control and bidirectional formatting characters were removed from the reading text.');
+    const hasUnsafeControls = unsafeControls.test(html);
+    if (hasUnsafeControls) this.warnings.add('EBOOK_CONTROL_CHARACTERS_REMOVED: Unsafe control and bidirectional formatting characters were removed from the reading text.');
     const tree = parse(options.xhtml ? xhtmlForHtml(html, this.lim) : html, { scriptingEnabled: false, sourceCodeLocationInfo: !!options.sourceOffsets?.length });
-    const pending: { node: Node; depth: number }[] = [{ node: tree, depth: 0 }];
+    const sourceOrder: Node[] = [], pending: { node: Node; depth: number }[] = [{ node: tree, depth: 0 }];
     while (pending.length) {
       const { node, depth } = pending.pop()!;
       if (++this.nodes > this.lim.objects || depth > this.lim.depth) budget('Electronic book HTML structure exceeds its budget.');
-      for (const child of nodeChildren(node)) pending.push({ node: child, depth: depth + 1 });
+      sourceOrder.push(node);
+      const children = nodeChildren(node);
+      for (let index = children.length - 1; index >= 0; index--) pending.push({ node: children[index]!, depth: depth + 1 });
     }
     const section: EbookSection = { id, href, title: '', order: this.document.sections.length + 1, blocks: [], anchors: [], links: [], formulas: [], ...(options.spineOrdinal !== undefined ? { spineOrdinal: options.spineOrdinal } : {}), ...(options.supplemental ? { supplemental: true, linkedFrom: options.linkedFrom } : {}) };
     this.document.sections.push(section);
-    if (unsafeControls.test(html)) sectionIssue(section, 'EBOOK_CONTROL_CHARACTERS_REMOVED');
-    const sourceNodes = [tree as Node], visualNodes: Element[] = [];
+    if (hasUnsafeControls) sectionIssue(section, 'EBOOK_CONTROL_CHARACTERS_REMOVED');
+    const visualNodes: Element[] = [];
     const references: { node: Node; value: { blockId?: string; position?: EbookPosition } }[] = [], pictureNodes = new Map<Element, Record<string, unknown>>();
     const styles = new EbookStyles(this.lim.objects, this.stylesheetBudget, this.stylesheets);
     const navigationDepth = new Map<string, number>();
@@ -361,14 +364,13 @@ class Builder {
         if (archivePath(entry.sourceHref, entry.href.slice(0, separator)) === href) navigationDepth.set(decodeURIComponent(entry.href.slice(separator + 1)), entry.depth);
       } catch {}
     }
-    const sourceOrder = new Map<Node, number>(), rubyNodes = new Map<Element, EbookRuby>();
+    const rubyNodes = new Map<Element, EbookRuby>();
     const styledNodes = new Map<Element, EbookStyledContent>();
     section.sourceHtml = html; section.ruby = []; section.styledContent = []; section.styles = [];
     const styleIds = new Map<string, number>();
     this.textBytes += Buffer.byteLength(html);
     if (this.textBytes > this.lim.text) budget('Electronic book retained source exceeds its byte budget.');
-    while (sourceNodes.length) {
-      const node = sourceNodes.pop()!; sourceOrder.set(node, sourceOrder.size);
+    for (const node of sourceOrder) {
       if (element(node)) {
         if (node.tagName === 'style') styles.add(`${href}#style-${styles.stylesheets.length + 1}`, nodeChildren(node).map(child => 'value' in child ? child.value : '').join(''));
         if (node.tagName === 'link' && attr(node, 'rel').split(/\s+/).includes('stylesheet')) {
@@ -389,7 +391,6 @@ class Builder {
           if (!nestedSvg) visualNodes.push(node);
         }
       }
-      sourceNodes.push(...[...nodeChildren(node)].reverse());
     }
     const imageMarkers = new Map<Element, { piece: EbookReadingPiece; index: number }>();
     for (const node of visualNodes) {
@@ -409,7 +410,7 @@ class Builder {
     }
     if (options.sourceOffsets?.length) {
       const starts = new Map<number, Node>(), textRanges: { start: number; end: number; node: Node }[] = [];
-      for (const node of sourceOrder.keys()) {
+      for (const node of sourceOrder) {
         const location = node.sourceCodeLocation; if (!location) continue;
         if (element(node)) starts.set(location.startOffset, node);
         else if (node.nodeName === '#text') textRanges.push({ start: location.startOffset, end: location.endOffset, node });
@@ -428,7 +429,7 @@ class Builder {
       }
     }
     section.stylesheets = styles.stylesheets;
-    for (const [node, sourceId] of sourceOrder) if (element(node) && !ignored.has(node.tagName) && (node.attrs.length || Object.keys(styles.style(node).own).length)) {
+    for (const [sourceId, node] of sourceOrder.entries()) if (element(node) && !ignored.has(node.tagName) && (node.attrs.length || Object.keys(styles.style(node).own).length)) {
       const style = styles.style(node), styleKey = JSON.stringify(style);
       let styleId = styleIds.get(styleKey);
       if (styleId === undefined) { styleId = section.styles.length; styleIds.set(styleKey, styleId); section.styles.push(style); }
@@ -472,7 +473,8 @@ class Builder {
       indent = '';
     };
     const hasBlockChild = new Set<Node>();
-    for (const node of [...sourceOrder.keys()].reverse()) {
+    for (let index = sourceOrder.length - 1; index >= 0; index--) {
+      const node = sourceOrder[index]!;
       if (nodeChildren(node).some(child => hasBlockChild.has(child) || element(child) && blockTags.has(child.tagName))) {
         hasBlockChild.add(node);
       }
@@ -662,11 +664,22 @@ class Builder {
     };
     for (const node of nodeChildren(body)) walk(node);
     flush();
-    const orderedNodes = [...sourceOrder.keys()], nextBlocks = new Map<Node, string>(), previousBlocks = new Map<Node, string>();
-    let nearby: string | undefined;
-    for (const node of orderedNodes) { if (nearby) previousBlocks.set(node, nearby); nearby = nodeBlocks.get(node) ?? nearby; }
-    nearby = undefined;
-    for (const node of orderedNodes.reverse()) { if (nearby) nextBlocks.set(node, nearby); nearby = nodeBlocks.get(node) ?? nearby; }
+    const unbound = new Set<Node>();
+    for (const { node } of references) if (!nodeBlocks.has(node)) unbound.add(node);
+    const boundaries = new Map<Node, { kind: 'before' | 'after'; blockId: string }>();
+    if (unbound.size) {
+      const waiting: Node[] = [];
+      let lastBlock: string | undefined;
+      for (const node of sourceOrder) {
+        const blockId = nodeBlocks.get(node);
+        if (blockId) {
+          for (const preceding of waiting) boundaries.set(preceding, { kind: 'before', blockId });
+          waiting.length = 0;
+          lastBlock = blockId;
+        } else if (unbound.has(node)) waiting.push(node);
+      }
+      if (lastBlock) for (const trailing of waiting) boundaries.set(trailing, { kind: 'after', blockId: lastBlock });
+    }
     for (const reference of references) {
       const blockId = nodeBlocks.get(reference.node);
       let ancestor: Node | null = reference.node, omitted = false;
@@ -674,9 +687,9 @@ class Builder {
       if (blockId) reference.value.blockId = blockId;
       else if (omitted) reference.value.position = { kind: 'omitted' };
       else {
-        const next = nextBlocks.get(reference.node), nearby = next ?? previousBlocks.get(reference.node);
-        reference.value.position = nearby ? { kind: next ? 'before' : 'after', blockId: nearby } : { kind: 'section' };
-        if (nearby) reference.value.blockId = nearby;
+        const boundary = boundaries.get(reference.node);
+        reference.value.position = boundary ?? { kind: 'section' };
+        if (boundary) reference.value.blockId = boundary.blockId;
       }
     }
     for (const [node, value] of [...styledNodes, ...rubyNodes] as [Element, EbookStyledContent | EbookRuby][]) { const blockId = nodeBlocks.get(node); if (blockId) value.blockId = blockId; }

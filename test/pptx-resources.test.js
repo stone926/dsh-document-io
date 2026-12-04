@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import sharp from 'sharp';
 import { DocumentService } from '../dist/document-service.js';
+import { publishPresentationEvidence } from '../dist/presentation-evidence.js';
 import { frame, namedOlePackage, object } from './pptx-ole-fixture.js';
 import { mathTypeOle } from './embedded-equation-fixture.js';
 import { docx } from './word-docx-fixture.js';
@@ -449,6 +450,130 @@ test('whole-deck table formula pointers resolve against published structure and 
   assert.ok(map.blocks.some(block => block.blockId === table.self_ref && block.locations[0].page === 2));
   const objectIds = new Set([...whole.texts, ...whole.tables, ...whole.pictures].map(item => item.self_ref));
   assert.ok(map.blocks.filter(block => /:(texts|tables|pictures):/u.test(block.blockId)).every(block => objectIds.has(block.blockId)));
+});
+
+test('published presentation evidence keeps formatting and cursors across a restart and verifies data bytes', async t => {
+  const { app, args, workspace } = await service(t, file());
+  const root = await app.readResource({ ...args, limit: 3 });
+  const slide = await app.readResource({ ...args, page: 2, limit: 3 });
+  const registry = app.resources.registry;
+  const state = await registry.load(root.source.mount);
+  const directory = await registry.directory(state.mount);
+  const routes = ['data.json', 'source-map.json', 'slides/2/data.json', 'slides/2/source-map.json'];
+  const windows = await Promise.all(routes.map(route => app.readResource({ ...args, resourceUri: root.root + route, limit: 5 })));
+  for (const base of ['', 'slides/2/']) {
+    const data = state.resources[base + 'data.json'];
+    const reading = state.resources[base + 'reading.txt'];
+    assert.deepEqual(data.lines, []);
+    assert.equal(reading.raw, undefined);
+    assert.equal(reading.presentationEvidence.artifact, data.presentationEvidence.artifact);
+  }
+  await app.close();
+  const restarted = new DocumentService({}, { workspace });
+  t.after(() => restarted.close());
+  for (const body of [root, slide]) {
+    assert.deepEqual(await restarted.readResource({ ...args, resourceUri: body.resourceUri, cursor: body.cursor, limit: 3 }), body);
+  }
+  for (const [index, route] of routes.entries()) {
+    const first = windows[index];
+    const selected = { ...args, resourceUri: root.root + route };
+    const next = await restarted.readResource({ ...selected, offset: 6, limit: 5, cursor: first.cursor });
+    const json = (await restarted.exportResource({ ...selected, exportFormat: 'json' })).files[0].data;
+    const text = (await restarted.exportResource({ ...selected, exportFormat: 'text' })).files[0].data;
+    const lines = json.toString('utf8').slice(0, -1).split('\n');
+    assert.deepEqual(json, text);
+    assert.equal(first.totalLines, lines.length);
+    assert.equal(next.totalLines, lines.length);
+    assert.deepEqual([...first.lines, ...next.lines].map(line => line.text), lines.slice(0, 10));
+  }
+  const capped = await restarted.resources.materializeEbookText(state, state.resources['data.json'], false,
+    { offset: 2, limit: 20, maxBytes: 1 });
+  assert.deepEqual(capped.lines, [windows[0].lines[1].text]);
+  assert.deepEqual(capped.lineWindow, { start: 2, total: windows[0].totalLines });
+  const body = { ...args, resourceUri: root.resourceUri, include_assets: false };
+  const formats = ['text', 'markdown', 'html'];
+  const outputs = [];
+  for (const exportFormat of formats) outputs.push((await restarted.exportResource({ ...body, exportFormat })).files[0].data);
+  const dataPath = join(directory, state.resources['data.json'].presentationEvidence.artifact);
+  await writeFile(dataPath, '{}');
+  const data = { ...args, resourceUri: root.root + 'data.json' };
+  await assert.rejects(restarted.readResource(data), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
+  await assert.rejects(restarted.exportResource({ ...data, exportFormat: 'json' }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
+  await assert.rejects(restarted.exportResource({ ...body, exportFormat: 'json' }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
+  for (const [index, exportFormat] of formats.entries()) {
+    assert.deepEqual((await restarted.exportResource({ ...body, exportFormat })).files[0].data, outputs[index]);
+  }
+  assert.deepEqual(await restarted.readResource({ ...args, resourceUri: root.resourceUri, cursor: root.cursor, limit: 3 }), root);
+});
+
+test('oversized presentation evidence uses bounded payload files and keeps its complete window', async t => {
+  const { app, args } = await service(t, file(), { maxArtifactBytes: 2048 });
+  const { state } = await app.resources.bind(args, true);
+  const registry = app.resources.registry;
+  const raw = { texts: Array.from({ length: 30 }, (_, index) => ({ text: `${index}: ${'长'.repeat(45)}` })) };
+  const view = { type: 'text', lines: ['[Slide 1]'], raw, references: [], alerts: [] };
+  const published = await registry.locked(state.mount, async current => {
+    await publishPresentationEvidence(registry, current, view, 'test', undefined);
+    return current;
+  });
+  assert.match(published.resources['data.json'].presentationEvidence.artifact, /\.payload$/u);
+  const json = JSON.stringify(raw, null, 2).split('\n');
+  const selected = { ...args, resourceUri: registry.uri(published.mount, 'data.json') };
+  const offset = json.length - 3;
+  const read = await app.readResource({ ...selected, offset, limit: 4 });
+  assert.equal(read.totalLines, json.length);
+  assert.deepEqual(read.lines.map(line => line.text), json.slice(offset - 1));
+  await assert.rejects(app.exportResource({ ...selected, exportFormat: 'json' }), { code: 'DOCUMENT_TOO_LARGE' });
+});
+
+test('packed presentation evidence remains readable after restarting with a smaller artifact budget', async t => {
+  const maxArtifactBytes = 128 * 1024;
+  const { app, args, workspace } = await service(t, file(), { maxArtifactBytes: 2 * 1024 * 1024 });
+  const { state } = await app.resources.bind(args, true);
+  const registry = app.resources.registry;
+  const strings = Array.from({ length: 1600 }, (_, index) => '界🌙' + Array.from({ length: 4 }, (_, n) =>
+    createHash('sha256').update(`${index}/${n}`).digest('hex')).join(''));
+  const view = {
+    type: 'text', lines: strings.map((_, index) => `Paragraph ${index + 1}`), references: [], alerts: [],
+    raw: { texts: strings.map(text => ({ text })) },
+    blocks: strings.map((label, index) => ({ blockId: `slide:1:texts:${index + 1}`, locations: [{ page: 1 }],
+      startLine: index + 1, endLine: index + 1, label })),
+  };
+  const published = await registry.locked(state.mount, async current => {
+    for (const slide of [undefined, 1]) {
+      const body = structuredClone(view);
+      await publishPresentationEvidence(registry, current, body, 'test', slide);
+      registry.publish(current, slide ? 'slides/1/reading.txt' : 'reading.txt', body);
+    }
+    current.journal.lines = view.lines;
+    return current;
+  });
+  const directory = await registry.directory(state.mount);
+  const evidenceRoutes = ['data.json', 'source-map.json', 'slides/1/data.json', 'slides/1/source-map.json'];
+  for (const route of evidenceRoutes) {
+    const chunks = published.resources[route].presentationEvidence.chunks;
+    assert.ok(chunks.length > 2);
+    assert.equal(new Set(chunks.map(chunk => chunk.file)).size, 1);
+    assert.ok((await readFile(join(directory, chunks[0].file))).length > maxArtifactBytes);
+  }
+  const selected = route => ({ ...args, resourceUri: registry.uri(published.mount, route), offset: 500, limit: 10 });
+  const routes = [...evidenceRoutes, 'reading.txt', 'slides/1/reading.txt'];
+  const first = [];
+  for (const route of routes) first.push(await app.readResource(selected(route)));
+  await app.close();
+  const restarted = new DocumentService({ maxArtifactBytes }, { workspace });
+  t.after(() => restarted.close());
+  for (const [index, route] of routes.entries()) {
+    assert.deepEqual(await restarted.readResource({ ...selected(route), cursor: first[index].cursor }), first[index]);
+  }
+  for (const route of evidenceRoutes) {
+    await assert.rejects(restarted.exportResource({ ...selected(route), exportFormat: 'json' }), { code: 'DOCUMENT_TOO_LARGE' });
+  }
+  const chunk = published.resources['data.json'].presentationEvidence.chunks[1];
+  const path = join(directory, chunk.file), bytes = await readFile(path);
+  bytes[chunk.offset] ^= 1;
+  await writeFile(path, bytes);
+  await assert.rejects(restarted.readResource(selected('data.json')), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
 });
 
 test('unavailable figure references retain their own reasons and lines on each slide', async t => {

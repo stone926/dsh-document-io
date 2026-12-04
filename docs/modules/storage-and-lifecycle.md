@@ -40,6 +40,8 @@ PDF 全文的共享身份包含授权来源 identity/scope/world、source hash�
 
 PPT/PPTX 的内嵌图按交付图像字节及媒体类型寻址。发布全文或单页时，[presentation-picture-storage.ts](../../src/presentation-picture-storage.ts) 在 mount 锁内复用已登记的图像位置，并把新图像合并成至多 4 MiB、且受 artifact 预算约束的 `pptimg` 文件。超过该分包上限的图像各自保存。注册表随资源叶提交图像的文件名、偏移和长度索引；URI 所指图片使用自身字节摘要。附件读取和导出按索引取得单张图像，核对所取区间的 SHA-256 以及单图的字节预算。
 
+[presentation-evidence.ts](../../src/presentation-evidence.ts) 在同一 mount 锁内以内容摘要保存 PPT/PPTX 全文和单页的结构数据与来源映射。预算内使用紧凑 JSON，超过 64 KiB 的紧凑 JSON 拆成独立编码的块，合并写入至多 4 MiB、且受写入时 artifact 预算约束的 `pptevidence` 文件。读取时按位置和摘要校验每个块，并按当前部署的字节预算解码该块。紧凑 JSON 超过写入时的单产物预算时使用分块 payload 树。阅读叶和相应的 `data.json` 共享结构数据的引用。JSON 证据按需生成缩进内容，窗口保留所请求的行和总行数。演示稿的根 journal 保存已提交的正文行、行摘要与完成计数，阅读叶保存其余投影信息。
+
 Word 读取线程把行式源图和正文投影分别写到任务目录。`ResourceRegistry.putFile` 分块验证产物的 SHA-256 后按内容寻址保存，在 mount 锁内一起登记图与其正文。读取对象证据时，在同一次调用内复用生成该叶时已经核对的图；下次调用重新校验文件。
 
 `locked` 在跨进程锁内加载和修改 registry，通过暂存文件替换提交；等待上限来自宿主 `lockTimeoutMs`（默认 120000 ms，与 `totalTimeoutMs` 同量级），超时返回 retryable 的 `DOCUMENT_BUSY`，调用方信号与总超时仍然生效。死锁恢复用独立 reaper 锁，重新核对 owner 代次后只清理退休锁，不能依据过期观察删除另一个进程的新锁。
