@@ -255,6 +255,7 @@ test('sequential PDF operations reuse a warm process while overlapping lanes rem
       }
       return {};
     },
+    async stopProcess() { calls.push(`${name}:stop`); this.child = null; },
     async dispose() { calls.push(`${name}:dispose`); },
   });
   const shared = sharePdfWorkers(fake('first'), fake('second'));
@@ -265,6 +266,8 @@ test('sequential PDF operations reuse a warm process while overlapping lanes rem
   try {
     await shared.text.request('pdf_text_page');
     assert.deepEqual(calls, ['first:pdf_text_page', 'first:render_page', 'second:pdf_text_page']);
+    await shared.releaseIdle();
+    assert.equal(calls.at(-1), 'second:stop');
   } finally { blocked.resolve(); await render; }
   await Promise.all([shared.text.dispose(), shared.renderer.dispose()]);
   assert.deepEqual(calls.slice(-2), ['first:dispose', 'second:dispose']);

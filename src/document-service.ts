@@ -105,6 +105,7 @@ export class DocumentService {
   activeSnapshots: number; operations: Set<Promise<unknown>>; controller: AbortController;
   detectedFormats = new Map<string, { format: string; mainPartBytes?: number }>();
   private nativeWorker?: WorkerClient;
+  private readonly releaseIdlePdf?: () => Promise<void>;
   private nativeHealth?: { generation: number; policy: string; result: WorkerResult };
   private nativeHealthFlights = new SingleFlight();
   private ebookJobs: NodeDocumentJobs;
@@ -136,6 +137,7 @@ export class DocumentService {
       const shared = sharePdfWorkers(new PdfWorker(this.config, this.root), new PdfWorker(this.config, this.root));
       this.nativeWorker = shared.text;
       this.rendererWorker = shared.renderer;
+      this.releaseIdlePdf = shared.releaseIdle;
     }
     this.resources = new DocumentResources(this, dependencies.decodedStates);
     this.officeHost = new OfficeHost(dependencies.getOfficeProvider ?? (() => dependencies.provider));
@@ -435,6 +437,10 @@ export class DocumentService {
         try {
           const found = await this.cache.get(key, ['normalized.bin']);
           if (found) return found;
+          if (this.releaseIdlePdf) {
+            await this.releaseIdlePdf();
+            aborted(sharedSignal);
+          }
           const prepared = await this.prepareOfficeConversion({ ...snapshot, file, directory, outputDir: join(directory, 'output') }, format, sharedSignal);
           const inspection = await this.inspectWorker(format).request('inspect', { source: prepared.file, format, config: this.config }, { signal: sharedSignal, timeoutMs: this.config.metadataTimeoutMs });
           const normalized = await this.normalizer.normalize(prepared, format, { source, expectedGeneration: health.generation, sourceIdentity: fingerprint(this.securityIdentity(source)), signal: sharedSignal });
@@ -663,6 +669,10 @@ export class DocumentService {
           const hit = !options?.forPublication && await this.cache.get(key, op === 'parse' ? undefined : ['page.png']);
           aborted(sharedSignal);
           if (hit) return hit;
+          if (op === 'parse' && this.releaseIdlePdf) {
+            await this.releaseIdlePdf();
+            aborted(sharedSignal);
+          }
           const timeoutMs = op === 'parse' ? this.config.parseTimeoutMs : format === 'pdf' ? this.config.pdfPageRenderTimeoutMs : this.config.officeRenderTimeoutMs;
           const result = isEbook(effectiveFormat)
             ? await this.ebookJobs.run(() => readEbook(snapshot.file, snapshot.outputDir!, effectiveFormat, jobConfig, sharedSignal, args.parserFingerprint), sharedSignal)

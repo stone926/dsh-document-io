@@ -5,7 +5,8 @@ import type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOpt
 
 export class PdfWorker extends WorkerSupervisor {
   constructor(private readonly limits: DocumentConfig, root: string) {
-    super({ root, maxQueuedJobs: limits.maxQueuedJobs }, nodeWorkerLaunch(new URL('./pdf-worker.js', import.meta.url), 'PDF', limits));
+    super({ root, maxQueuedJobs: limits.maxQueuedJobs },
+      nodeWorkerLaunch(new URL('./pdf-worker.js', import.meta.url), 'PDF', limits, { windowsProcessTree: false }));
   }
 
   override request(op: WorkerOperation, data: WorkerRequestData = {}, options: WorkerRequestOptions = {}) {
@@ -53,5 +54,10 @@ export function sharePdfWorkers(textWorker: PdfWorker, rendererWorker: PdfWorker
       },
     };
   };
-  return { text: lane(0, 1), renderer: lane(1, 0) };
+  return {
+    text: lane(0, 1), renderer: lane(1, 0),
+    async releaseIdle() {
+      if (!closing) await Promise.allSettled(workers.filter(worker => worker.child && idle(worker)).map(worker => worker.stopProcess()));
+    },
+  };
 }

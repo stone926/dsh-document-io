@@ -12,7 +12,7 @@ Office 与 PDFium 各有独立的串行子进程与有界队列。请求时限�
 
 协议当前为 `protocolVersion=3` 的 JSONL，请求/响应 frame 上限 64 KiB。响应只携 metadata/私有相对 artifact 名，大型 IR、图片和输入通过私有目录传递。Office 响应超过 60 KiB 时通过有界私有 JSON 文件传输元数据，宿主读取后删除。ID、协议版本、返回形状及 artifact 内容还要经 Node 校验。`word_prepare_doc` 仅在生成副本时返回可选字符串摘要 `preparedSha256`；`unavailable`、`not-needed` 的响应省略该字段，完整 preparation artifact 仍记录状态及诊断。
 
-Node JSONL 响应由 [node-worker-server.ts](../../src/node-worker-server.ts) 写入。宿主跟踪子进程身份、在途请求和文件产物，在取消及超时时结束子进程。
+Node JSONL 响应由 [node-worker-server.ts](../../src/node-worker-server.ts) 写入。宿主跟踪子进程身份、在途请求和文件产物，在取消及超时时结束子进程。Windows 上 Office 和 PDFium 使用直接进程终止。
 
 请求同时携带宿主容量配置。`pageLimit` 控制演示文稿 `inspect` 是否应用阅读页数预算。Word XML 预算 `maxXmlBytes`（默认 512 MiB）、`maxXmlDepth`、`maxXmlNodes`（默认 10000000）和 `maxXmlTextChars`（默认 16777216）都是宿主 `Config` 字段，从同一配置到达源图读取。容器预算 `maxArchiveEntries`（默认 50000）与 `maxUncompressedBytes`（默认 1 GiB）同样由宿主下发，约束 ZIP/CFB 条目数与解压总量。
 
@@ -26,7 +26,7 @@ Node JSONL 响应由 [node-worker-server.ts](../../src/node-worker-server.ts) �
 
 ## 解析事实
 
-Node PDF 进程使用同一 PDFium 后端检查物理页、提取文字并生成页图。默认的文字和图像队列各自调度。任一队列需要启动进程时，另一队列的空闲进程可转给它使用；有在途或排队任务时各自保留进程。`render_page` 返回 PNG 尺寸和实际裁剪坐标。公共 PDF 文字、文字导出及 Word 布局页的文本处理见 [PDF 原生文字](resources-and-reading.md#pdf-原生文字)。
+Node PDF 进程使用同一 PDFium 后端检查物理页、提取文字并生成页图。默认的文字和图像队列各自调度。任一队列需要启动进程时，另一队列的空闲进程可转给它使用；有在途或排队任务时各自保留进程。开始执行未命中缓存的其他格式解析或旧 Office 归一化时，空闲 PDF 进程会释放。`render_page` 返回 PNG 尺寸和实际裁剪坐标。公共 PDF 文字、文字导出及 Word 布局页的文本处理见 [PDF 原生文字](resources-and-reading.md#pdf-原生文字)。
 
 Node 文字进程把字形边界换算到旋转后的物理页。字形边界与有效页框部分相交时也会保留。对于内容流中的路径裁剪，读取器把各段的端点和曲线控制点换算到页坐标，取各路径外接矩形的交集。嵌套 Form XObject 继承外层裁剪并应用自身变换。与页面坐标轴平行的矩形裁剪范围可直接确定，斜向或曲线路径、内孔以及彼此分离的子路径只确定外接范围。缺少可靠边界的字形保留在原生文本中，页内不可见的 OCR 文字也可读取。完全落在边界外的文字从页字符串及阅读投影中剔除，跨越被剔除文字的已生成分隔符合并为一个边界。无原生字符的页直接进入空页处理。有文字的单页最多遍历一百万个图形对象、裁剪路径和路径段，超出时返回 `DOCUMENT_TOO_LARGE`。实现见 [pdfium-engine-clip.ts](../../src/pdfium-engine-clip.ts)。
 
