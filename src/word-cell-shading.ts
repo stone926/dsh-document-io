@@ -36,7 +36,7 @@ export function wordCellShadeRanges(cells: readonly WordProjectedTableCell[], li
 
   for (const { row, col, colSpan, object } of cells) {
     const fill = object.attributes.backgroundColor;
-    if (typeof fill !== 'string' || !/^#[0-9A-F]{6}$/.test(fill) || object.attributes.excludedFromDefault
+    if (typeof fill !== 'string' || fill === '#FFFFFF' || !/^#[0-9A-F]{6}$/.test(fill) || object.attributes.excludedFromDefault
       || ![row, col, colSpan].every(n => Number.isSafeInteger(n) && n > 0)) continue;
     const lastCol = col + colSpan - 1;
     if (!Number.isSafeInteger(lastCol)) continue;

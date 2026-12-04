@@ -18,13 +18,43 @@ function safeMarkdownListMarker(marker: string): string {
   return escaped;
 }
 
+const HIGHLIGHT_CSS: Readonly<Record<string, string>> = {
+  yellow: '#ffff00',
+  green: '#00ff00',
+  cyan: '#00ffff',
+  magenta: '#ff00ff',
+  blue: '#0000ff',
+  red: '#ff0000',
+  darkBlue: '#000080',
+  darkCyan: '#008080',
+  darkGreen: '#008000',
+  darkMagenta: '#800080',
+  darkRed: '#800000',
+  darkYellow: '#808000',
+  darkGray: '#808080',
+  lightGray: '#c0c0c0',
+  black: '#000000',
+  white: '#ffffff',
+};
+
 function decorationHtml(tag: NonNullable<Segment['decorationTag']>) {
-  const element = tag.kind === 'underline' ? 'u' : tag.kind === 'strike' ? 's'
-    : tag.kind === 'highlight' ? 'mark' : 'span';
+  const element = tag.kind === 'underline' ? 'u'
+    : tag.kind === 'strike' ? 's'
+    : tag.kind === 'highlight' ? 'mark'
+    : tag.kind === 'bold' ? 'strong'
+    : tag.kind === 'italic' ? 'em'
+    : 'span';
   if (tag.closing) return `</${element}>`;
+  if (tag.kind === 'bold' || tag.kind === 'italic') return `<${element}>`;
   const styles: string[] = tag.preserveWhitespace ? ['white-space:pre-wrap'] : [];
+  if (tag.kind === 'color') {
+    styles.push(`color:${tag.style}`);
+    return `<span data-color="${html(tag.style)}" style="${html(styles.join(';'))}">`;
+  }
   if (tag.kind === 'highlight') {
-    return `<mark data-highlight="${html(tag.style)}"${styles.length ? ` style="${styles.join(';')}"` : ''}>`;
+    const bg = HIGHLIGHT_CSS[tag.style];
+    if (bg) styles.push(`background-color:${bg}`);
+    return `<mark data-highlight="${html(tag.style)}"${styles.length ? ` style="${html(styles.join(';'))}"` : ''}>`;
   }
   if (tag.kind === 'emphasis') {
     const eastAsian = /^(ja|zh-(?:CN|SG|Hans))/i.test(tag.language ?? '');
@@ -82,7 +112,10 @@ function generatedHtml(input: Segment[], ctx: Context, uri?: UriResolver, rebuil
       return `<${segment.scriptGroup === 'super' ? 'sup' : 'sub'}>${segment.scriptParts ? generatedHtml(segment.scriptParts, ctx, uri, undefined, true) : html(segment.text.slice(2, -1))}</${segment.scriptGroup === 'super' ? 'sup' : 'sub'}>`;
     }
     const rawText = resolveSegmentText(segment, ctx, uri);
-    if (!segment.generated) return html(rawText).replace(/\n/g, '<br>');
+    if (!segment.generated) {
+      const body = html(rawText).replace(/\n/g, '<br>');
+      return segment.externalHref ? `<a href="${html(segment.externalHref)}">${body}</a>` : body;
+    }
     let text = html(rawText);
     for (const { href } of resolvedReferencePairs(ctx, uri)) {
       const escaped = html(href);
@@ -237,7 +270,12 @@ function generatedMarkdown(input: Segment[], ctx: Context, uri?: UriResolver, re
     if (segment.math) return segment.text;
     if (segment.structural === 'list') return segment.text.replace(/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/g, '\\$&');
     const rawText = resolveSegmentText(segment, ctx, uri);
-    if (!segment.generated) return markdownText(rawText);
+    if (!segment.generated) {
+      const escaped = markdownText(rawText);
+      const href = segment.externalHref?.replace(/[\s\p{Cc}<>()\\]/gu, character => encodeURIComponent(character)
+        .replace(/[()]/gu, paren => paren === '(' ? '%28' : '%29'));
+      return href ? `[${escaped}](${href})` : escaped;
+    }
     let value = markdownText(rawText);
     for (const { href, label } of resolvedReferencePairs(ctx, uri)) {
       value = value.split(markdownText(href)).join(`[${markdownText(label)}](${href})`);

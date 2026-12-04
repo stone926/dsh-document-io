@@ -11,7 +11,8 @@ import {
   type Context, type Flow, type Segment, type UriResolver, type WordProjectedBlock,
   type WordProjectedDocument, type WordProjectedTable,
 } from './word-projection-core.js';
-import { projectWordTable, scriptSegments } from './word-projection-model.js';
+import { escapeWordSourceSegments, projectWordTable, scriptSegments } from './word-projection-model.js';
+import { wordTableContinuation } from './word-table-continuation.js';
 import type { WordObject } from './word-types.js';
 
 function appendLine(flow: Flow, text: string, ctx: Context) {
@@ -181,11 +182,17 @@ function emitRecordTable(table: WordProjectedTable, ctx: Context, flow: Flow, ur
       ? 'pipe delimiters; first source row is display header; semantic header role unverified'
       : 'table records retain source cell coordinates',
   });
-  if (!flow.mapOnly) flow.blocks.push({
-    blockId: object.sourceId, startLine, endLine: flow.lineCount, label: object.route,
-    mapping: `source-table-${rendered.format === 'pipe' ? 'markdown' : rendered.format}`,
-    locations: [{ table: object.route, coordinateSpace: 'word-source-grid' }],
-  });
+  if (!flow.mapOnly) {
+    flow.blocks.push({
+      blockId: object.sourceId, startLine, endLine: flow.lineCount, label: object.route,
+      mapping: `source-table-${rendered.format === 'pipe' ? 'markdown' : rendered.format}`,
+      locations: [{ table: object.route, coordinateSpace: 'word-source-grid' }],
+    });
+    if (rendered.format !== 'text') {
+      const context = wordTableContinuation(object, anchors, rows, rendered.format, rendered.attribution, startLine, flow.lineCount);
+      if (context) flow.tableContexts.push(context);
+    }
+  }
   ctx.tableContracts.set(object.sourceId, rendered.format === 'pipe' ? TABLE_MARKDOWN_CONTRACT
     : rendered.format === 'records' ? TABLE_GRID_CONTRACT : { format: 'text', sourceHeader: false });
   return true;
@@ -323,7 +330,7 @@ export function appendSegments(flow: Flow, input: Segment[], ctx: Context, uri?:
     }
     line = ''; width = 0; scalar = 0; pending.length = 0; decoratedBlank = false;
   };
-  for (const segment of scriptSegments(input)) {
+  for (const segment of scriptSegments(ctx.portable ? input : escapeWordSourceSegments(input))) {
     if (segment.tableBlock) {
       if (line || pending.length) flush();
       const startLine = flow.lineCount + 1;
@@ -341,7 +348,7 @@ export function appendSegments(flow: Flow, input: Segment[], ctx: Context, uri?:
     inlineMarker = segment.inlineMarker;
     const segmentText = resolveSegmentText(segment, ctx, uri);
     const tokens = (segment.generated || inlineMarker
-      ? segmentText.split(/(\n)/) : segmentText.split(/(\n|[^\S\n]+|docio:\/\/[^\s]+|[\p{L}\p{N}_./:+%=-]+)/u))
+      ? segmentText.split(/(\n)/) : segmentText.split(/(\n|[^\S\n]+|docio:\/\/[^\s]+|\\[<\[]|[\p{L}\p{N}_./:+%=-]+)/u))
       .filter(Boolean);
     for (const token of tokens) {
       if (token === '\n') { flush(); continue; }

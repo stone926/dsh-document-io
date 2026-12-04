@@ -62,17 +62,38 @@ function footer(args: ReadSelectors, value: DocioNavigationValue): string {
     return start === undefined ? `${listed})`
       : withSelectors(args, `${listed} Read from an entry with ${resumeArguments(start, cursor)}`, '.)');
   }
+  const matchNoun = lines.length === 1 ? 'matching line' : 'matching lines';
   if (more) {
-    return withSelectors(args, `(Showing ${lines.length} matching lines; more after line ${scanned.to}. `
-      + `Use ${resumeArguments(more.offset, cursor)} with the same pattern`, ' to continue.)');
+    return withSelectors(args, `(Showing ${lines.length} ${matchNoun}; more after line ${scanned.to}. `
+      + `Use ${resumeArguments(more.offset, cursor)} with the same pattern`, ' to continue; omit pattern to read body.)');
   }
   if (start !== undefined) {
-    return withSelectors(args, `(Found ${lines.length} matching lines in ${range} of ${totalLines}. `
-      + `Read around a match with ${resumeArguments(start, cursor)}`, '.)');
+    return withSelectors(args, `(Found ${lines.length} ${matchNoun} in ${range} of ${totalLines}. `
+      + `Omit pattern and read around a match with ${resumeArguments(start, cursor)}`, '.)');
   }
-  const location = scanned.from <= scanned.to ? `in ${range}.` : 'in this empty reading range.';
-  const pattern = patternQuote(value.pattern, FOOTER_LIMIT - codePointLength(`(No match for  ${location})`));
-  return `(No match for ${pattern} ${location})`;
+  const hints: string[] = [];
+  if (scanned.from > 1 && scanned.from <= scanned.to) {
+    hints.push(`started at line ${scanned.from}; use offset=1 to search from start`);
+  }
+  if (value.facts.pagesWithoutText) {
+    hints.push(`${value.facts.pagesWithoutText} page${value.facts.pagesWithoutText === 1 ? '' : 's'} without text layer`);
+  }
+  if (value.facts.visualOnlyObjectCount) {
+    hints.push(`${value.facts.visualOnlyObjectCount} visual-only object${value.facts.visualOnlyObjectCount === 1 ? '' : 's'} not searched`);
+  }
+  const scopeLabel = value.part?.kind === 'page' ? `page ${value.part.index} text (${range})`
+    : value.part?.kind === 'slide' ? `slide ${value.part.index} text (${range})`
+    : value.part?.kind === 'sheet' && value.part.label ? `sheet ${quote(value.part.label, 40)} (${range})`
+    : value.part?.kind === 'section' ? `section ${value.part.index} (${range})`
+    : range;
+  const location = scanned.from <= scanned.to ? `in ${scopeLabel}` : 'in this empty reading range';
+  let suffix = hints.length ? `; ${hints.join('; ')}.` : '.';
+  const baseCost = codePointLength(`(No match for  ${location}${suffix})`);
+  if (baseCost > FOOTER_LIMIT - 20) {
+    suffix = '.';
+  }
+  const pattern = patternQuote(value.pattern, Math.max(10, FOOTER_LIMIT - codePointLength(`(No match for  ${location}${suffix})`)));
+  return `(No match for ${pattern} ${location}${suffix})`;
 }
 
 function navigationEnvelope(args: ReadSelectors, value: DocioNavigationValue): Envelope {
@@ -91,10 +112,14 @@ export function renderNavigation(args: ReadSelectors, value: DocioNavigationValu
 }
 
 function navigationNotes(
-  frozen: FrozenReading, selection: NavigationSelection, pool: NotePool, compact: boolean,
+  frozen: FrozenReading, selection: NavigationSelection, pool: NotePool, compact: boolean, zeroMatches = false,
 ): NavigationNotes {
-  const eligible = notesInWindow(pool, { first: 1, last: frozen.totalLines, showDocument: true })
-    .filter(note => note.scope === 'document');
+  const eligible = notesInWindow(pool, {
+    first: 1, last: frozen.totalLines, part: frozen.part, units: frozen.units, showDocument: true,
+  }).filter(note => note.scope === 'document'
+    || (frozen.part !== undefined && note.unit?.kind === frozen.part.kind && note.unit.index === frozen.part.index)
+    || (zeroMatches && (note.code === 'PDF_VISUAL_GRAPHICS_PRESENT' || note.code === 'PDF_SPARSE_TEXT_OVER_IMAGE'
+      || note.code === 'PDF_NO_NATIVE_TEXT')));
   const header = renderHeader(frozen, false, navigationPart(selection, renderHeader(frozen, false)));
   return selectNotes(eligible, pool.diagnostics, frozen.diagnosticsRoute,
     compact ? 0 : PREAMBLE_LIMIT - 1 - codePointLength(header));
@@ -150,7 +175,7 @@ export async function planNavigation(
   const navigation: ReadingNavigation = selection.kind === 'docio-search'
     ? { kind: selection.kind, pattern: selection.pattern }
     : { kind: selection.kind };
-  const pool = prepareNotes(frozen.alerts, { format: source.format, unitTotal: facts.unitTotal });
+  const pool = prepareNotes(frozen.alerts, { format: source.format, part, unitTotal: facts.unitTotal });
 
   function result(shown: NavigationLine[], details: NavigationNotes): DocioNavigationValue {
     const more = stopped || shown.length < lines.length;
@@ -174,7 +199,8 @@ export async function planNavigation(
     return { value, room };
   }
 
-  const notes = navigationNotes(frozen, selection, pool, false);
+  const zeroMatches = selection.kind === 'docio-search' && lines.length === 0;
+  const notes = navigationNotes(frozen, selection, pool, false, zeroMatches);
   let count = lines.length;
   for (;;) {
     const fitted = attempt(lines.slice(0, count), notes, prefixBytes[count]!);
@@ -187,7 +213,7 @@ export async function planNavigation(
     count = Math.max(1, Math.min(count - 1, fitPrefix(prefixBytes, fitted.room)));
   }
 
-  const deferred = navigationNotes(frozen, selection, pool, true);
+  const deferred = navigationNotes(frozen, selection, pool, true, zeroMatches);
   const compact = attempt(lines.slice(0, count), deferred, prefixBytes[count]!);
   if (compact.value) {
     return compact.value;

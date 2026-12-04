@@ -105,3 +105,31 @@ test('projects a closed table before its open continuation only at a real termin
   const mixed = rows.slice(0, 2).concat([[...rows[2], [' '], ...rows[3]]]);
   assert.equal(extract([...bars, ...posts], mixed).table, undefined);
 });
+
+test('coalesces per-cell horizontal rules separated by flush vertical rules into one table grid', () => {
+  const ys = [10, 30, 50, 70];
+  const xs = [10, 40, 80, 120, 160];
+  const rules = [];
+  for (const y of ys) {
+    for (let c = 0; c < xs.length - 1; c++) {
+      rules.push([xs[c] + 0.36, y - 0.36, xs[c + 1] - 0.36, y + 0.36]);
+    }
+  }
+  for (let r = 0; r < ys.length - 1; r++) {
+    for (const x of xs) {
+      rules.push([x - 0.36, ys[r] + 0.36, x + 0.36, ys[r + 1] - 0.36]);
+    }
+  }
+  const rows = [
+    [['島', 14, 15], [' '], ['トウ', 44, 15], [' '], ['しま', 84, 15], [' '], ['island', 124, 15]],
+    [['村', 14, 35], [' '], ['ソン', 44, 35], [' '], ['town', 124, 35]],
+    [['税', 14, 55], [' '], ['ゼ', 44, 55], [' '], ['tax', 124, 55]],
+  ];
+  const { table, reading } = extract(rules, rows);
+  assert.equal(table.length, 3);
+  assert.deepEqual(reading, [
+    '| 島 | トウ | しま | island |',
+    '| 村 | ソン |  | town |',
+    '| 税 | ゼ |  | tax |',
+  ]);
+});

@@ -1,5 +1,5 @@
 import type { PdfLayout, PdfLineLocation } from './pdf-native-layout.js';
-import type { PdfiumBox } from './pdfium-engine.js';
+import type { PdfiumBox, PdfiumCharacter } from './pdfium-engine.js';
 import { projectPdfLineText } from './pdf-native-line-text.js';
 import type { PdfPanelLine } from './pdf-native-panels.js';
 import type { PdfProjectionPolicy } from './pdf-native-policy.js';
@@ -8,8 +8,10 @@ import { pdfSourceLines, pdfWhitespaceOnly } from './pdf-native-source.js';
 import type { PdfOffsetRange } from './pdf-native-source.js';
 import { pdfTableSourceRange, renderPdfTableRow, type PdfTableRow } from './pdf-native-ruled-table.js';
 import { pdfRasterRegionNote, type PdfRasterRegion } from './pdf-native-raster-regions.js';
+import { charactersBySourceLine, pdfInlineStyles, renderPdfInlineStyles, type PdfInlineStyle } from './pdf-native-inline-styles.js';
+import { pdfSparseTextNote, pdfVisualGraphicsNote, type PdfVisualCoverage } from './pdf-native-visual-coverage.js';
 
-type GeneratedReason = 'page-marker' | 'visual-only-page' | 'declared-empty-page' | 'layout-region-marker' | 'masked-raster-regions';
+type GeneratedReason = 'page-marker' | 'visual-only-page' | 'declared-empty-page' | 'layout-region-marker' | 'masked-raster-regions' | 'sparse-text-over-image' | 'visual-graphics-note';
 type SourceMapping = Partial<PdfLineLocation> & {
   page: number; origin: 'source'; mapping: 'physical-page-only'; sourceLine: number; rules: string[];
   bbox: PdfLineLocation['bbox']; puaMappings?: PuaMapping[]; unmappedPuaMarkers?: PuaMarker[];
@@ -17,6 +19,8 @@ type SourceMapping = Partial<PdfLineLocation> & {
   declarationRange?: PdfOffsetRange;
   sourceRangeUtf16?: PdfOffsetRange;
   panel?: number;
+  softHyphens?: number[];
+  inlineStyles?: PdfInlineStyle[];
 };
 type TableMapping = PdfTableRow & {
   page: number; origin: 'source'; mapping: 'physical-page-only'; rules: ['ruled-table-row']; contentLayer: 'body';
@@ -24,6 +28,8 @@ type TableMapping = PdfTableRow & {
 };
 export type PdfLineMapping = SourceMapping | TableMapping
   | { page: number; origin: 'generated'; reason: GeneratedReason; contentLayer?: string }
+  | { page: number; origin: 'generated'; reason: 'figure-text-start'; figure: number; bbox: PdfiumBox; coordinateOrigin: 'TOPLEFT'; unit: 'pdf-point' }
+  | { page: number; origin: 'generated'; reason: 'figure-text-end'; figure: number }
   | { page: number; origin: 'generated'; reason: 'panel-marker'; panel: number; bbox: PdfiumBox; coordinateOrigin: 'TOPLEFT'; unit: 'pdf-point' };
 
 function bySourceLine<T extends { sourceLine: number }>(records: readonly T[]): Map<number, T[]> {
@@ -51,13 +57,43 @@ function fragmentEvidence<T extends { sourceOffsetUtf16: number }>(records: T[] 
   if (start < end) return records.slice(start, end);
 }
 
+export const pdfSoftHyphenGlyph = /^[-\u00ad\u2010]$/u;
+
+function lineHyphens(characters: readonly PdfiumCharacter[] | undefined): number[] {
+  const offsets: number[] = [];
+  let offset = 0;
+  for (const character of characters ?? []) {
+    if (character.isHyphen && pdfSoftHyphenGlyph.test(character.text)) offsets.push(offset);
+    offset += character.text.length;
+  }
+  return offsets;
+}
+
+function fragmentCharacters(characters: readonly PdfiumCharacter[] | undefined, range: PdfOffsetRange | undefined) {
+  if (!characters || !range) return characters;
+  let offset = 0;
+  return characters.filter(character => {
+    const start = offset;
+    offset += character.text.length;
+    return start >= range[0] && offset <= range[1];
+  });
+}
+
 export function* projectNativePdfPage(text: string, page: number, policy: PdfProjectionPolicy, pua: PdfPuaAudit, layout?: PdfLayout,
   declarationLines?: ReadonlyMap<number, PdfOffsetRange>, declaredEmpty = false,
-  table?: readonly PdfTableRow[], rasterRegions?: readonly PdfRasterRegion[]): Generator<[string, PdfLineMapping]> {
+  table?: readonly PdfTableRow[], rasterRegions?: readonly PdfRasterRegion[],
+  characters?: readonly PdfiumCharacter[], visualCoverage?: PdfVisualCoverage,
+  horizontalStyleRules?: readonly PdfiumBox[], pageWidth = 0,
+  figures?: readonly { bbox: PdfiumBox; start: number; end: number }[]): Generator<[string, PdfLineMapping]> {
   yield [`[page ${page}]`, { page, origin: 'generated', reason: 'page-marker' }];
   if (rasterRegions?.length) {
     const above = rasterRegions.filter(region => region.placement === 'above-text').length;
     yield [pdfRasterRegionNote(page, above, rasterRegions.length - above), { page, origin: 'generated', reason: 'masked-raster-regions' }];
+  }
+  if (visualCoverage?.sparseOverImagePercent !== undefined) {
+    yield [pdfSparseTextNote(page, visualCoverage.sparseOverImagePercent), { page, origin: 'generated', reason: 'sparse-text-over-image' }];
+  } else if (visualCoverage?.embeddedVisualCount && !rasterRegions?.length) {
+    yield [pdfVisualGraphicsNote(page, visualCoverage.embeddedVisualCount), { page, origin: 'generated', reason: 'visual-graphics-note' }];
   }
   if (!pua.rawPrivateUseCharacters && pdfWhitespaceOnly(text)) {
     if (declaredEmpty) {
@@ -69,6 +105,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
   if (!text) return;
 
   const lines = pdfSourceLines(text);
+  const lineCharacters = characters?.length ? charactersBySourceLine(text, characters) : undefined;
   const normalized = text.includes('\r');
   const mappings = bySourceLine(pua.mappings), markers = bySourceLine(pua.unmappedMarkers);
   const tableRange = table && pdfTableSourceRange(table);
@@ -76,6 +113,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
   const decoded = new Map(panels ? pua.mappings.map(mapping => [mapping.sourceOffsetUtf16, mapping.decoded]) : []);
   let current = 'body';
   let currentPanel: number | undefined;
+  let figure = 0;
   for (let ordinal = 0; ordinal < (panels?.lines.length ?? lines.length); ordinal++) {
     const fragment = panels?.lines[ordinal];
     const sourceLine = fragment?.sourceLine ?? layout?.order[ordinal] ?? ordinal + 1;
@@ -108,6 +146,11 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
       ordinal += tableRange[1] - sourceLine - 1;
       continue;
     }
+    const framed = figures?.[figure];
+    if (framed?.start === ordinal) {
+      yield [`[figure ${figure + 1} text]`, { page, origin: 'generated', reason: 'figure-text-start',
+        figure: figure + 1, bbox: framed.bbox, coordinateOrigin: 'TOPLEFT', unit: 'pdf-point' }];
+    }
     const puaMappings = fragmentEvidence(mappings.get(sourceLine), fragment), unmappedPuaMarkers = fragmentEvidence(markers.get(sourceLine), fragment);
     const rules: string[] = [];
     if (fragment) rules.push('framed-panel-fragment');
@@ -117,13 +160,30 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
     if (normalized) rules.push('normalize-newlines');
     if (puaMappings) rules.push('font-pua-decode');
     if (unmappedPuaMarkers) rules.push('font-pua-marker');
-    for (const part of projectPdfLineText(line, policy, Boolean(panels))) {
+    const glyphs = !inlineSourceRangesUtf16 && !puaMappings && !unmappedPuaMarkers
+      ? fragmentCharacters(lineCharacters?.get(sourceLine), fragment?.sourceRangeUtf16)
+      : undefined;
+    const inlineStyles = pdfInlineStyles(line, glyphs, horizontalStyleRules ?? [], pageWidth);
+    const styled = renderPdfInlineStyles(line, inlineStyles, lineHyphens(glyphs));
+    if (inlineStyles.length) rules.push('inline-style-annotation');
+    if (styled.sourceEscaped) rules.push('reserved-inline-style-marker');
+    for (const part of projectPdfLineText(styled.text, policy, Boolean(panels))) {
+      const partHyphens = !part.continued && styled.offsets.length && !part.rules.includes('expand-tabs')
+        && !part.rules.includes('visible-control-escape') && !part.rules.includes('line-wrap')
+        && !part.rules.includes('reserved-page-marker') && !part.rules.includes('reserved-panel-marker')
+        ? styled.offsets.filter(offset => pdfSoftHyphenGlyph.test(part.value[offset] ?? ''))
+        : undefined;
       const evidence = part.continued ? {} : { ...(inlineSourceRangesUtf16 && { inlineSourceRangesUtf16, transformationScope: 'source-line-before-wrap' as const }),
         ...(puaMappings ? { puaMappings, transformationScope: 'source-line-before-wrap' as const } : {}),
-        ...(unmappedPuaMarkers ? { unmappedPuaMarkers, transformationScope: 'source-line-before-wrap' as const } : {}) };
+        ...(unmappedPuaMarkers ? { unmappedPuaMarkers, transformationScope: 'source-line-before-wrap' as const } : {}),
+        ...(inlineStyles.length ? { inlineStyles, transformationScope: 'source-line-before-wrap' as const } : {}) };
       yield [part.value, { page, origin: 'source', mapping: 'physical-page-only', sourceLine, rules: rules.concat(part.rules), bbox: null, ...position, ...evidence,
         ...(fragment && { sourceRangeUtf16: fragment.sourceRangeUtf16, panel: fragment.panel }),
+        ...(partHyphens?.length ? { softHyphens: partHyphens } : {}),
         ...(declarationRange && { declarationRange, transformationScope: 'source-line-before-wrap' }) }];
+    }
+    if (framed?.end === ordinal) {
+      yield ['[end figure text]', { page, origin: 'generated', reason: 'figure-text-end', figure: ++figure }];
     }
   }
 }

@@ -82,6 +82,22 @@ export function needsWordTextDecoding(text: string, style: WordStyle): boolean {
   return hasPua(text) || declaresSymbolFont(style);
 }
 
+function uniqueSymbolSlotFont(style: WordStyle): { slot: string; name: string } | undefined {
+  if (!style.fonts || typeof style.fonts !== 'object') return undefined;
+  const fonts = style.fonts as Record<string, unknown>;
+  const candidates: { slot: string; name: string; canonical: string }[] = [];
+  for (const slot of ['cs', 'hAnsi', 'ascii', 'eastAsia']) {
+    const raw = fonts[slot];
+    if (typeof raw !== 'string') continue;
+    const canonical = canonicalSymbolFont(raw);
+    if (canonical) candidates.push({ slot, name: raw, canonical });
+  }
+  const distinct = new Set(candidates.map(item => item.canonical));
+  if (distinct.size !== 1) return undefined;
+  const chosen = candidates[0]!;
+  return { slot: chosen.slot, name: chosen.name };
+}
+
 export function materializeText(out: Materialized, object: BuildObject, themeFonts?: ReadonlyMap<string, string>): void {
   const attributes = object.attributes, text = (attributes.text as string | undefined) ?? '';
   const style = (attributes.style as WordStyle | undefined) ?? {};
@@ -94,14 +110,28 @@ export function materializeText(out: Materialized, object: BuildObject, themeFon
     const font = resolution.status === 'resolved' ? resolution.name as string | undefined : undefined;
     const table = font ? symbolFontTable(font) : undefined;
     if (isPuaCode(code)) {
-      const [mapped, proof] = font ? decodeSymbol(font, hex4(code)) : [undefined, {}];
+      let [mapped, proof] = font ? decodeSymbol(font, hex4(code)) : [undefined, {}];
+      let usedResolution = resolution;
+      let fallbackBasis: string | undefined;
+      if (mapped === undefined && code >= 0xf020 && code <= 0xf0ff && !table) {
+        const fallback = uniqueSymbolSlotFont(style);
+        if (fallback) {
+          const [altMapped, altProof] = decodeSymbol(fallback.name, hex4(code));
+          if (altMapped !== undefined) {
+            mapped = altMapped;
+            proof = altProof;
+            usedResolution = { status: 'resolved', slot: fallback.slot, name: fallback.name, primaryResolution: resolution };
+            fallbackBasis = 'symbol-slot-fallback';
+          }
+        }
+      }
       materialized = true;
       if (mapped === undefined) {
         decoded += symbolMarker(code);
         unknown.push({ scalarIndex: index, codePoint: `U+${hex4(code)}`, fontResolution: resolution });
       } else {
         decoded += mapped;
-        evidence.push({ scalarIndex: index, fontResolution: resolution, ...proof });
+        evidence.push({ scalarIndex: index, ...(fallbackBasis ? { basis: fallbackBasis } : {}), fontResolution: usedResolution, ...proof });
       }
     } else if (table && code >= 0x20 && code <= 0xff && table.bytes.get(code) !== character) {
       materialized = true;

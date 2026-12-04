@@ -204,10 +204,23 @@ test('PDFium publishes correct rotated page pixels through image reads and PNG e
   assert.deepEqual(exported.files[0].data, direct.image);
   const withAsset = await service.exportResource({ ...args, exportFormat: 'markdown', include_assets: true, pages: '1' });
   assert.deepEqual(withAsset.files.find(file => file.name === 'assets/page-0001.png')?.data, direct.image);
+  assert.match(artifact(withAsset, 'document.md'), /\[Page 1\]\(assets\/page-0001\.png\)/u);
 
   const image = await rgbImage(read.image);
   assert.deepEqual([image.width, image.height], size);
   for (const { name, pixel, rgb } of samples) assert.deepEqual(image.pixel(...pixel), rgb, name);
+});
+
+test('PDF portable asset links preserve authored text resembling a generated image reference', async t => {
+  const literal = 'See pages/1/image.png';
+  const { service, args } = await setup(t, pdfDocumentBytes([[literal]]));
+  const without = await service.exportResource({ ...args, exportFormat: 'markdown' });
+  assert.ok(artifact(without, 'document.md').includes(literal));
+  assert.ok(!without.files.some(file => file.name.startsWith('assets/')));
+  const withImage = await service.exportResource({ ...args, exportFormat: 'html', include_assets: true });
+  const html = artifact(withImage, 'document.html');
+  assert.ok(html.includes(literal));
+  assert.match(html, /href="assets\/page-0001\.png"/u);
 });
 
 test('PDFium reduces a large full page to its pixel budget and draws a small upright region at target DPI', async t => {

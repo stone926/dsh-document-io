@@ -14,6 +14,8 @@ import { projectNativePdfPage } from './pdf-native-projection.js';
 import type { PdfLineMapping } from './pdf-native-projection.js';
 import { decodePdfPua, pdfPuaPolicy } from './pdf-native-pua.js';
 import { pdfRasterRegions } from './pdf-native-raster-regions.js';
+import { collectHorizontalStyleRules } from './pdf-native-inline-styles.js';
+import { analyzePdfVisualCoverage, framedPdfFigures } from './pdf-native-visual-coverage.js';
 import { pdfRuledTable, pdfTableSourceRange } from './pdf-native-ruled-table.js';
 import { exactPageCharacters, pdfDeclarationLines, pdfSourceLines, pdfWhitespaceOnly } from './pdf-native-source.js';
 import { openPdfiumDocument } from './pdfium-engine.js';
@@ -150,19 +152,75 @@ export async function extractNativePdf(source: string, outputDir: string, config
       }
       const mappingErrors = projectedPage.characters.reduce((total, character) => total + Number(character.unicodeMapError && !hasInvalidUtf16(character.text)), 0);
       const diagnostics = pdfPageDiagnostics(projectedPage.text, number, pua.audit, audit, mappingErrors, native.declarationIssues, declaredEmpty);
+      const visualCoverage = analyzePdfVisualCoverage(native, characters, diagnostics.counts.nonWhitespaceCharacters, rasterRegions);
+      const figures = table ? undefined : framedPdfFigures(native, layout);
+      if (native.fontTrustIssues?.length) {
+        diagnostics.alerts.push({
+          code: 'PDF_FONT_ENCODING_UNVERIFIED',
+          count: native.fontTrustIssues.length,
+          message: 'One or more fonts on this page have unverified or corrupt Unicode encoding mappings; extracted characters may be garbled. Verify the page image.',
+        });
+        diagnostics.semanticQuality = 'known-loss';
+      }
+      if (visualCoverage?.sparseOverImagePercent !== undefined) {
+        diagnostics.alerts.push({
+          code: 'PDF_SPARSE_TEXT_OVER_IMAGE',
+          params: { percent: visualCoverage.sparseOverImagePercent },
+          message: `Page has a full-page image (${visualCoverage.sparseOverImagePercent}% of page) with little extracted text; inspect the page image.`,
+        });
+      }
+      if (visualCoverage?.scannedTextLayer) {
+        diagnostics.alerts.push({
+          code: 'PDF_SCANNED_TEXT_LAYER',
+          severity: 'info',
+          message: 'This page combines a full-page scan image with an embedded OCR text layer; verify critical symbols, digits, and handwriting against the page image.',
+        });
+      }
+      if (rasterRegions.length) {
+        diagnostics.alerts.push({
+          code: 'PDF_VISUAL_GRAPHICS_PRESENT',
+          severity: 'info',
+          count: rasterRegions.length,
+          message: `Masked raster visual graphics (${rasterRegions.length} region(s)) appear outside the extracted text layer. Inspect the page image.`,
+        });
+      } else if (visualCoverage?.embeddedVisualCount) {
+        diagnostics.alerts.push({
+          code: 'PDF_VISUAL_GRAPHICS_PRESENT',
+          severity: 'info',
+          count: visualCoverage.embeddedVisualCount,
+          message: `Embedded visual graphics (${visualCoverage.embeddedVisualCount} image(s)) appear on this page outside the text layer. Inspect the page image.`,
+        });
+      } else if (figures?.length) {
+        diagnostics.alerts.push({
+          code: 'PDF_VISUAL_GRAPHICS_PRESENT',
+          severity: 'info',
+          count: figures.length,
+          message: 'Drawn frames contain source text and embedded graphics. Inspect the page image.',
+        });
+      }
       if (!counts) counts = { ...diagnostics.counts };
       else for (const key of Object.keys(counts) as (keyof PdfCharacterCounts)[]) counts[key] += diagnostics.counts[key];
       if (diagnostics.semanticQuality === 'known-loss') semanticQuality = 'known-loss';
       for (const alert of diagnostics.alerts) alerts.push({ page: number, ...alert });
 
       const delimiter = checkedPages ? ',' : '';
+      const rawVisualCoverage = visualCoverage && (visualCoverage.sparseOverImagePercent !== undefined || visualCoverage.embeddedVisualCount !== undefined)
+        ? {
+          ...(visualCoverage.sparseOverImagePercent !== undefined ? { sparseOverImagePercent: visualCoverage.sparseOverImagePercent } : {}),
+          ...(visualCoverage.embeddedVisualCount !== undefined ? { embeddedVisualCount: visualCoverage.embeddedVisualCount } : {}),
+        }
+        : undefined;
       await files.append(names.raw, `${delimiter}${JSON.stringify({ page: number, text: projectedPage.text,
         ...(projectedPage.text !== native.text && { nativeText: native.text }),
-        ...(declarations.length && { declarations }), ...(rasterRegions.length && { rasterRegions }), diagnostics })}`);
+        ...(declarations.length && { declarations }), ...(rasterRegions.length && { rasterRegions }),
+        ...(native.fontTrustIssues?.length && { fontTrustIssues: native.fontTrustIssues }),
+        ...(rawVisualCoverage && { visualCoverage: rawVisualCoverage }),
+        ...(figures && { figureFrames: figures.map(figure => figure.bbox) }), diagnostics })}`);
       await files.append(names.diagnostics, `${delimiter}${JSON.stringify(diagnostics)}`);
       const startLine = totalLines + 1;
+      const horizontalStyleRules = collectHorizontalStyleRules(native.filledRules, native.strokedHorizontalRules);
       totalLines = await appendReading(files, projectNativePdfPage(pua.text, number, backend.projectionPolicy, pua.audit, layout, declarationLines, declaredEmpty, table,
-        rasterRegions), totalLines);
+        rasterRegions, characters, visualCoverage, horizontalStyleRules, native.width, figures), totalLines);
       entries.push({ page: number, markerLine: startLine, startLine, endLine: totalLines, readingRange: { startLine, endLine: totalLines },
         marker: { text: `[page ${number}]`, origin: 'generated', reason: 'page-marker' }, sourceTextArtifact: names.raw,
         sourceTextPointer: `/pages/${checkedPages}/text`, mapping: 'physical-page-only' });

@@ -66,7 +66,9 @@ test('KF8 validates complete flow budget even when declared main flow fits', () 
 test('KF8 Unicode chapters, CSS, SVG and byte positions use verified records with a public-only spine', async () => {
   const prefix = '<html><body>', tail = '</body></html>', fragmentPrefix = '<p>前😀';
   const link = `kindle:pos:fid:0000:off:${Buffer.byteLength(fragmentPrefix).toString(32)}`;
-  const fragment = `${fragmentPrefix}<a aid="target" href="${link}">Read target</a></p>`;
+  const fragment = `${fragmentPrefix}<a aid="target" href="${link}">Read target</a><span aid="toc-only">Contents only</span></p>`;
+  const tocLink = `kindle:pos:fid:0000:off:${Buffer.byteLength(fragment.slice(0, fragment.indexOf('<span'))).toString(32)}`;
+  const toc = [{ label: 'Parent', href: link, children: [{ label: 'Child', href: tocLink }] }];
   const css = 'p { color: red; }', svg = '<svg xmlns="http://www.w3.org/2000/svg"><text>图</text></svg>';
   const main = prefix + tail + fragment;
   const splitAt = Buffer.from(main).indexOf(Buffer.from('😀')) + 2;
@@ -75,7 +77,7 @@ test('KF8 Unicode chapters, CSS, SVG and byte positions use verified records wit
     skel: { offset: 0, length: Buffer.byteLength(prefix + tail), numFrag: 1 },
     frags: [{ index: 0, insertOffset: Buffer.byteLength(prefix), offset: 0, length: Buffer.byteLength(fragment) }] }];
   const publicUri = 'data:text/javascript,' + encodeURIComponent(`export function initMobiFile() { throw Error('unexpected factory') };
-export async function initKf8File() { return Object.freeze({getSpine: () => ${JSON.stringify(spine)}, getMetadata: () => ({title: 'Raw KF8'})}) }`);
+export async function initKf8File() { return Object.freeze({getSpine: () => ${JSON.stringify(spine)}, getMetadata: () => ({title: 'Raw KF8'}), getToc: () => ${JSON.stringify(toc)}}) }`);
   const hook = registerHooks({ resolve(specifier, context, next) {
     if (specifier === '@lingo-reader/mobi-parser' && context.parentURL?.endsWith('ebook-mobi.js?public-spine-test')) {
       return { url: publicUri, shortCircuit: true };
@@ -94,6 +96,8 @@ export async function initKf8File() { return Object.freeze({getSpine: () => ${JS
     assert.deepEqual(sections, [{ id: 'kf8-0', href: 'kindle:section:0', html: prefix + fragment + tail, css }]);
     assert.deepEqual(document.metadata, { title: 'Raw KF8' });
     assert.equal(picture.inlineSvg, svg);
+    assert.deepEqual(document.navigation.map(({ text, depth, href }) => [text, depth, href]), [['Parent', 1, link], ['Child', 2, tocLink]]);
+    assert.deepEqual(document.linkTargets[tocLink], { href: 'kindle:section:0', attribute: 'aid', value: 'toc-only' });
     assert.deepEqual(document.linkTargets[link], { href: 'kindle:section:0', attribute: 'aid', value: 'target' });
   } finally { hook.deregister(); }
 });

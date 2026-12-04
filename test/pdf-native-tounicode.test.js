@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pdfToUnicodeDecoder } from '../dist/pdf-native-tounicode.js';
+import { auditPdfToUnicodeCMap, pdfToUnicodeDecoder } from '../dist/pdf-native-tounicode.js';
 
 const cmap = (codespaces, mappings = '', dictionary = {}) => ({ stream: Buffer.from(`
 /CIDInit /ProcSet findresource begin
@@ -94,4 +94,25 @@ test('unsupported or inherited CMaps leave Unicode unavailable without guessing 
     cmap(oneByte, '/Identity-H usecmap')]) {
     assert.equal(pdfToUnicodeDecoder({ subtype: 'Type0', encoding, toUnicode: cmap(oneByte, mapCode) }), undefined);
   }
+});
+
+test('audits corrupt ToUnicode CMaps with control targets or duplicate 0xFF mappings while accepting clean maps', () => {
+  const corrupt = cmap(oneByte, `
+6 beginbfrange
+<21><21><007f>
+<22><22><00ff>
+<23><23><00ff>
+<24><24><007f>
+<25><25><00ff>
+<26><26><00ff>
+endbfrange`);
+  const clean = cmap(oneByte, `
+4 beginbfrange
+<21><21><004c>
+<22><22><0069>
+<23><23><0074>
+<24><24><0065>
+endbfrange`);
+  assert.equal(auditPdfToUnicodeCMap(corrupt), 'corrupt-tounicode');
+  assert.equal(auditPdfToUnicodeCMap(clean), undefined);
 });

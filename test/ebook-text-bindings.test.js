@@ -42,7 +42,10 @@ test('root, chapter and metadata reads use selected payloads while exports retai
   } finally { registry.load = async (...args) => { fullLoads++; return load(...args); }; registry.locked = locked; ResourcePayloads.prototype.load = loadPayload; }
   const updated = await service.readResource(args); fullLoads = 0;
   const exported = await service.exportResource({ ...args, resourceUri: updated.resourceUri, exportFormat: 'markdown' });
-  assert.ok(fullLoads > 0); assert.match(exported.files.find(file => file.name === exported.main).data.toString(), /\[Full table: Table 1 full grid\][\s\S]*\nRetained table\n/);
+  const markdown = exported.files.find(file => file.name === exported.main).data.toString();
+  assert.ok(fullLoads > 0);
+  assert.match(markdown, /<table>[\s\S]*?<td[^>]*>Retained table<\/td>[\s\S]*?<\/table>[\s\S]*Second chapter/u);
+  assert.equal(markdown.split('Retained table').length - 1, 1);
 });
 
 test('selected root text requires its frozen resource digest even when all storage hashes are recomputed', async t => {

@@ -1,6 +1,6 @@
 import type { EbookDocument } from './ebook-parser.js';
 import type { EbookImageAsset } from './ebook-images.js';
-import { ebookInformationalCode } from './ebook-warning-policy.js';
+import { ebookWarningHasKnownLoss } from './ebook-warning-policy.js';
 import type { LineBlock } from './grid-types.js';
 import type { ReadingLandmark } from './resource-types.js';
 import type { AlertParams, AlertUnit, LineRange, PreparedPicture, PublishedResource, ResourceAlert, ResourceReference, TextResource, TextUnits, UnitSpan } from './resource-types.js';
@@ -70,9 +70,11 @@ function addLandmark(
 
 function sectionAlert(alert: ResourceAlert, section: Section, lines?: LineRange): ResourceAlert {
   const params = activeContentParams(alert, [section]);
+  const scriptOnly = alert.code === 'EBOOK_ACTIVE_CONTENT_OMITTED' && params?.scriptOnly === true;
   const unit: AlertUnit = { kind: 'section', index: section.order };
   return {
     ...alert,
+    ...(scriptOnly ? { severity: 'info', impact: 'none' as const } : {}),
     ...(section.supplemental ? {} : { unit }),
     source: sectionSource(section),
     ...(lines ? { lines: [lines] } : {}),
@@ -82,7 +84,12 @@ function sectionAlert(alert: ResourceAlert, section: Section, lines?: LineRange)
 
 function documentAlert(alert: ResourceAlert, raw: EbookDocument): ResourceAlert {
   const params = activeContentParams(alert, raw.sections);
-  return params ? { ...alert, params } : alert;
+  const scriptOnly = alert.code === 'EBOOK_ACTIVE_CONTENT_OMITTED' && params?.scriptOnly === true;
+  return {
+    ...alert,
+    ...(scriptOnly ? { severity: 'info', impact: 'none' as const } : {}),
+    ...(params ? { params } : {}),
+  };
 }
 
 function raisingSections(raw: EbookDocument, code: string): Section[] {
@@ -116,7 +123,20 @@ export function ebookSectionAlerts(
       result.push(documentAlert(alert, raw));
       continue;
     }
+    const scriptOnlySections = sections.filter(section => activeContentParams(alert, [section])?.scriptOnly === true);
+    if (scriptOnlySections.length > 1) {
+      result.push({
+        ...alert,
+        severity: 'info',
+        impact: 'none',
+        count: scriptOnlySections.length,
+        message: `Script elements omitted in ${scriptOnlySections.length} sections.`,
+        params: { elements: 'script', scriptOnly: true },
+      });
+    }
+    const aggregated = scriptOnlySections.length > 1 ? new Set(scriptOnlySections) : undefined;
     for (const section of sections) {
+      if (aggregated?.has(section)) continue;
       const lines = section.supplemental ? extents.get(section.order) : undefined;
       result.push(sectionAlert(alert, section, lines));
     }
@@ -284,8 +304,18 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
       pictures: picturesBySection.get(section.order) ?? [], tables: [...selectedIds].flatMap(id => { const table = tablesByRef.get(id); return table ? [table] : []; }),
       ...(raw.linkTargets ? { linkTargets: Object.fromEntries(section.links.flatMap(link =>
         Object.hasOwn(raw.linkTargets!, link.href) ? [[link.href, raw.linkTargets![link.href]!]] : [])) } : {}) };
-    const semanticQuality = section.issueCodes?.some(code => !ebookInformationalCode(code)) ? 'known-loss' : 'not-verified';
-    resources.push([`sections/${section.order}/reading.txt`, { type: 'text', lines: selected.length ? view.lines.slice(start - 1, end) : ['[No static reading blocks in this section; its source is preserved in section metadata.]'], blocks: selected.map(block => ({ ...block, startLine: block.startLine - start + 1, endLine: block.endLine - start + 1 })), references: [], alerts: view.alerts, raw: sectionRaw, selection: `${sectionLabel(section)}: ${section.title}`, representation: 'ebook-section-reading-v6', processedUnits: 1, totalUnits: 1, semanticQuality,
+    const semanticQuality = section.issueCodes?.some(code => ebookWarningHasKnownLoss(code, [section])) ? 'known-loss' : 'not-verified';
+    let sectionRubyLines: Record<number, import('./resource-types.js').RubyLineSpan[]> | undefined;
+    if (selected.length && view.rubyLines) {
+      for (let line = start; line <= end; line += 1) {
+        const spans = view.rubyLines[line];
+        if (spans?.length) {
+          sectionRubyLines ??= {};
+          sectionRubyLines[line - start + 1] = spans;
+        }
+      }
+    }
+    resources.push([`sections/${section.order}/reading.txt`, { type: 'text', lines: selected.length ? view.lines.slice(start - 1, end) : ['[No static reading blocks in this section; its source is preserved in section metadata.]'], blocks: selected.map(block => ({ ...block, startLine: block.startLine - start + 1, endLine: block.endLine - start + 1 })), ...(sectionRubyLines ? { rubyLines: sectionRubyLines } : {}), references: [], alerts: view.alerts, raw: sectionRaw, selection: `${sectionLabel(section)}: ${section.title}`, representation: 'ebook-section-reading-v6', processedUnits: 1, totalUnits: 1, semanticQuality,
       ...(selected.length && !section.supplemental ? { units: singleUnit('section', section.order, totalUnits, end - start + 1, section.title) } : {}) }]);
     resources.push([`sections/${section.order}/meta.json`, { type: 'text', lines: [], raw: section, references: [], alerts: [], selection: `${sectionLabel(section)} source evidence`, representation: 'ebook-section-source-v6', processedUnits: 1, totalUnits: 1 }]);
   }
@@ -305,6 +335,17 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
       const reading = annotateTarget(link.target);
       if (!reading) continue;
       Object.assign(link, { reading });
+      const block = link.note ? byBlock.get(link.blockId) : undefined;
+      if (block) {
+        const label = `Note at line ${reading.offset}`;
+        const key = JSON.stringify([reading.resourceUri, reading.offset]);
+        let reference = references.get(key);
+        if (!reference) {
+          reference = { label, uri: reading.resourceUri, kind: 'text', status: 'available', reason: null, inline: false };
+          references.set(key, reference);
+        }
+        remember(reference, block);
+      }
       if (contents) recordLandmark(link.target!.section!, reading.offset, link.text);
     }
   }
@@ -315,14 +356,16 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
     const lines = indexLinesBySection.get(section); if (lines) lines.push(lineRange(indexLines.length)); else indexLinesBySection.set(section, [lineRange(indexLines.length)]);
   };
   for (const item of raw.navigation ?? []) {
+    const label = `${'  '.repeat(Math.min(Math.max(item.depth - 1, 0), 12))}${item.text}`;
     const reading = annotateTarget(item.target);
     if (reading) {
       const section = item.target!.section!;
       Object.assign(item, { reading });
       recordLandmark(section, reading.offset, item.text);
-      indexLine(section, `${'  '.repeat(Math.min(item.depth, 12))}${item.text} — ${reading.resourceUri} (line ${reading.offset})`);
-    }
+      indexLine(section, `${label} — ${reading.resourceUri} (line ${reading.offset})`);
+    } else indexLines.push(`${label} [target unavailable]`);
   }
+  if (raw.navigation?.length) indexLines.push('Sections');
   for (const section of raw.sections) indexLine(section.order, `${section.supplemental ? `Linked resource ${section.order}` : section.spineOrdinal ?? section.order}. ${section.title} — ${uri(`sections/${section.order}/reading.txt`)}`);
   resources.push(['index.txt', { type: 'text', lines: indexLines, references: raw.sections.map(section => ({ label: section.supplemental ? `Linked resource: ${section.title}` : section.title, kind: 'text', uri: uri(`sections/${section.order}/reading.txt`), status: 'available', reason: null, inline: true, lines: indexLinesBySection.get(section.order) ?? [] })), alerts: [], raw: raw.navigation ?? [], selection: 'ebook navigation', representation: 'ebook-navigation-v6', processedUnits: raw.sections.length, totalUnits: raw.sections.length }]);
   view.references.push(...references.values());

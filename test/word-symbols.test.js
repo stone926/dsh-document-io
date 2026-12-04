@@ -8,6 +8,7 @@ for (const [font, byte, expected] of [
   ['Symbol', 'F0CD', '⊆'], ['Symbol', 'F0E6', '⎛'], ['Symbol', '6EB6', '溶'], ['Wingdings', 'F043', '👍'], ['Wingdings 2', 'F043', '👉'],
   ['Wingdings', 'F0FC', '✓'], ['Wingdings', '00FC', '✓'], ['Wingdings', 'F0FE', '🗹'], ['wingdings 3', 'F021', '⭠'], ['Wingdings 2', 'F050', '🗸'],
   ['Wingdings', 'F0FF'], ['Wingdings', 'F07F'], ['Symbol', 'D800'], ['Webdings', 'F079'], ['My Symbol', 'F0CD'],
+  ['Monotype Sorts', 'F034', '✔'], ['Monotype Sorts', '0038', '✘'], ['Monotype Sorts', 'F033'], ['Monotype Sorts 2', 'F038'],
 ]) test(`${font} 的 ${byte} 保留字表的映射边界`, () => {
   const [text, proof] = decodeSymbol(font, byte);
   assert.equal(text, expected);
@@ -16,6 +17,15 @@ for (const [font, byte, expected] of [
     assert.equal(proof.mappedByte, Number.parseInt(byte.slice(-2), 16));
     assert.equal(proof.mapSha256, symbolFontTable(font).evidence.mapSha256);
   }
+});
+
+test('Word preserves Monotype Sorts symbol provenance alongside unresolved bytes', async () => {
+  const graph = await build('<x:p><x:r><x:sym x:font="Monotype Sorts" x:char="F034"/><x:sym x:font="Monotype Sorts" x:char="F038"/><x:sym x:font="Monotype Sorts" x:char="F033"/></x:r></x:p>');
+  const symbols = objectsOf(graph, 'symbol');
+  const reading = symbols.map(object => graph.representations.find(rep => object.representationIds.includes(rep.id) && rep.admission === 'accepted'));
+  assert.deepEqual(reading.map(rep => rep.text), ['✔', '✘', '[U+F033]']);
+  assert.equal(reading[0].provenance.mapVersion, 'sas-graph-9.2-monotype-sorts-v1');
+  assert.equal(reading[2].sourceCoverage, 'partial');
 });
 
 const ledger = () => ({ issues: [], representations: [] });
@@ -55,4 +65,15 @@ test('普通字体不触发替换；重复符号的来源身份和顺序不会�
   assert.deepEqual(read(objectsOf(graph, 'text')[0]), ['前[U+F076]后']);
   assert.deepEqual(read(objectsOf(graph, 'symbol')[0]), ['⊆']);
   assert.equal(graph.coverage.dispositions.unresolved, 1);
+});
+
+test('PUA symbol codepoint falls back to a unique Symbol font slot when primary slot is non-symbol', () => {
+  const obj = owner('text', 't-cs', {
+    text: '波长\uf06c=500nm',
+    style: { fonts: { ascii: 'Times New Roman', hAnsi: 'Times New Roman', eastAsia: '宋体', cs: 'Symbol' } },
+  });
+  const out = ledger();
+  materializeText(out, obj);
+  assert.equal(obj.attributes.disposition, 'represented');
+  assert.equal(out.representations[0].text, '波长λ=500nm');
 });

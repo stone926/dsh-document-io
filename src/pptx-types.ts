@@ -1,8 +1,9 @@
 import type { TableCell, TableIR } from './grid-types.js';
 import type { PptxFragmentContainer } from './pptx-xml-fragments.js';
 import type { XmlNode } from './word-xml.js';
+import type { PptxBox, PptxOverlayShape, PptxTableLayers } from './pptx-layout-types.js';
 
-export type PptxBox = readonly [left: number, top: number, right: number, bottom: number];
+export type { PptxBox, PptxOverlayShape } from './pptx-layout-types.js';
 
 export interface PptxShapeNode {
   element: XmlNode;
@@ -50,6 +51,10 @@ export interface PptxText {
   created?: string;
   formulaColumnRows?: string[];
   xmlFragment?: PptxXmlFragmentEvidence;
+  occluded?: true;
+  partlyOccluded?: true;
+  readingText?: string;
+  positionedOverText?: string;
 }
 
 export interface PptxPicture {
@@ -61,6 +66,7 @@ export interface PptxPicture {
   sourceOrdinal?: number;
   description?: string;
   sourceImage?: Record<string, unknown>;
+  equationPreview?: 'complete' | 'partial';
 }
 
 export interface PptxTableCell extends TableCell {
@@ -80,7 +86,7 @@ export interface PptxTableCell extends TableCell {
   formulaRow?: number;
 }
 
-export interface PptxTable extends TableIR {
+export interface PptxTable extends TableIR, PptxTableLayers {
   self_ref?: string;
   label: 'table';
   content_layer: 'body';
@@ -97,6 +103,7 @@ export interface PptxTable extends TableIR {
   labelSources?: string[];
   formulaSources?: string[];
   labelCells?: number;
+  firstRowStyle?: true;
 }
 
 export interface PptxPage {
@@ -105,6 +112,7 @@ export interface PptxPage {
   sourcePart: string;
   sourceSlide: number;
   hidden?: true;
+  diagramShapes?: PptxOverlayShape[];
 }
 
 export interface PptxStructure {

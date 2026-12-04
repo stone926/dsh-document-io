@@ -400,3 +400,14 @@ test('a work budget that runs out after one binding leaves only complete objects
   assert.equal(objectsOf(graph, 'paragraph')[0].childIds.filter(id => id === created[0].sourceId).length, 1);
   assert.ok(graph.representations.some(representation => representation.sourceId === created[0].sourceId));
 });
+
+test('an empty range inside a direct top-level table cell paragraph is bound cleanly', async () => {
+  const fixture = emptyRangeCase(`<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Cell </w:t></w:r>${START}${END}</w:p></w:tc></w:tr></w:tbl>`);
+  const graph = await bound(fixture);
+  assert.equal(graph.originalFieldBindings.bindings.length, 1);
+  assert.deepEqual(graph.originalFieldBindings.rejected, []);
+  const inserted = graph.objects.find(item => item.attributes.normalizedFieldBinding);
+  assert.ok(inserted);
+  const reading = graph.representations.find(rep => rep.id === inserted.representationIds[0]);
+  assert.equal(reading.text, fixture.field.equation.text);
+});

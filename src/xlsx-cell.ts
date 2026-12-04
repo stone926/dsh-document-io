@@ -126,7 +126,8 @@ function formulaKind(type: string): string {
 }
 
 export function worksheetCellReader(strings: readonly SharedStringEntry[], formats: readonly (string | undefined)[],
-  system: ExcelDateSystem, sheet: string, origin: string, fontNames: readonly (string | undefined)[] = []) {
+  system: ExcelDateSystem, sheet: string, origin: string, fontNames: readonly (string | undefined)[] = [],
+  fillColors: readonly (string | undefined)[] = []) {
   const dateFormats = new Map<string, ReturnType<typeof excelDateFormat>>();
   return (address: string, hidden: boolean, record: XlsxCellRecord): XlsxCell => {
     const { tag, cache, formula } = record;
@@ -138,9 +139,10 @@ export function worksheetCellReader(strings: readonly SharedStringEntry[], forma
     if (!(style === 0 || style > 0 && style < formats.length)) xlsxCorrupt('Cell style index is invalid.');
     const numberFormat = formats[style] ?? 'General';
     const cellFont = fontNames[style];
+    const cellFill = fillColors[style];
     const decoded = kind === 'string' && typeof parsedValue === 'string' ? decodeWorkbookString(parsedValue, runs, cellFont) : undefined;
     const value = decoded ? decoded.text : parsedValue;
-    const cell: XlsxCell = { sheet, address, kind, numberFormat, hiddenRow: hidden, hiddenColumn: false };
+    const cell: XlsxCell = { sheet, address, kind, numberFormat, hiddenRow: hidden, hiddenColumn: false, ...(cellFill ? { fill: cellFill } : {}) };
     if (decoded) {
       if (decoded.mappings.length) cell.symbolMappings = decoded.mappings;
       if (decoded.unresolved.length) cell.unresolvedSymbols = decoded.unresolved;

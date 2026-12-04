@@ -12,6 +12,66 @@ import type { DocumentResources } from './document-resources.js';
 
 type ReadingWindow = Pick<DocumentResources, 'config' | 'registry' | 'sourceDto'>;
 
+function activeMergesForRow(
+  rows: readonly import('./grid-types.js').WorksheetRowRun[] | undefined,
+  merges: readonly import('./grid-types.js').WorksheetMergeContext[] | undefined,
+  offset: number,
+): string[] {
+  if (!rows?.length || !merges?.length) return [];
+  let left = 0, right = rows.length;
+  while (left < right) {
+    const middle = Math.floor((left + right) / 2);
+    if (rows[middle]!.startLine <= offset) left = middle + 1;
+    else right = middle;
+  }
+  const run = rows[left - 1];
+  const row = run && offset < run.startLine + run.rowCount * run.linesPerRow
+    ? run.firstRow + Math.floor((offset - run.startLine) / run.linesPerRow) : undefined;
+  const active: string[] = [];
+  if (row !== undefined) {
+    for (const item of merges) {
+      if (item.firstRow >= row || active.length >= 8) break;
+      if (item.lastRow >= row) active.push(item.token);
+    }
+  }
+  return active;
+}
+
+export function tableContinuationPlan(
+  resource: TextResource,
+  offset: number,
+  total: number,
+): { lineNumbers: number[]; merges?: string[] } {
+  if (offset <= 1 || offset > total) return { lineNumbers: [] };
+  const tableCtx = resource.tableContexts?.find(item => item.startLine < offset && item.endLine >= offset);
+  if (tableCtx) {
+    const lineNumbers: number[] = [tableCtx.startLine];
+    if (tableCtx.header && tableCtx.header.endLine < offset) {
+      for (let line = tableCtx.header.startLine; line <= tableCtx.header.endLine; line += 1) {
+        if (!lineNumbers.includes(line)) lineNumbers.push(line);
+      }
+    }
+    const merges = activeMergesForRow(tableCtx.rows, tableCtx.merges, offset);
+    return { lineNumbers, ...(merges.length ? { merges } : {}) };
+  }
+  const tableNumbers = tableContextNumbers(resource, offset, total);
+  if (tableNumbers.length) return { lineNumbers: tableNumbers };
+  if (resource.units?.kind === 'slide' || resource.blocks?.some(block => block.contentLayer === 'notes')) {
+    const lineNumbers: number[] = [];
+    const slideSpan = resource.units?.kind === 'slide'
+      ? resource.units.spans.find(span => span.startLine < offset && span.endLine >= offset)
+      : undefined;
+    if (slideSpan) lineNumbers.push(slideSpan.startLine);
+    const notesBlock = resource.blocks?.find(block =>
+      block.contentLayer === 'notes' && block.startLine < offset && block.endLine >= offset);
+    if (notesBlock && !lineNumbers.includes(notesBlock.startLine)) {
+      lineNumbers.push(notesBlock.startLine);
+    }
+    return { lineNumbers };
+  }
+  return { lineNumbers: [] };
+}
+
 export function tableContextNumbers(resource: TextResource, offset: number, total: number): number[] {
   if (offset <= 1 || offset > total) return [];
   let first = resource.tableFormat ? 1 : 0;
@@ -22,7 +82,7 @@ export function tableContextNumbers(resource: TextResource, offset: number, tota
     if (block.startLine >= first && block.endLine <= end) {
       first = block.startLine;
       end = block.endLine;
-      includeHeader = block.mapping === 'source-table-pipe';
+      includeHeader = block.mapping === 'source-table-pipe' || block.mapping === 'source-table-markdown';
     }
   }
   if (!first) return [];
@@ -32,9 +92,23 @@ export function tableContextNumbers(resource: TextResource, offset: number, tota
 function readingContext(resource: TextResource, offset: number): ReadingContext | undefined {
   const sheet = resource.workbookSheets?.find(item => item.startLine < offset && item.endLine >= offset);
   if (!sheet) {
-    const lines = resource.lineWindow ? resource.lineWindow.context
-      : tableContextNumbers(resource, offset, resource.lines.length).map(number => ({ number, text: resource.lines[number - 1]! }));
-    return lines?.length ? { lines } : undefined;
+    if (resource.lineWindow) {
+      const lines = resource.lineWindow.context ?? [];
+      const merges = resource.lineWindow.merges;
+      return lines.length ? { lines, ...(merges?.length ? { merges } : {}) } : undefined;
+    }
+    const plan = tableContinuationPlan(resource, offset, resource.lines.length);
+    if (!plan.lineNumbers.length) return undefined;
+    const lines: ReadingLine[] = [{ number: plan.lineNumbers[0]!, text: resource.lines[plan.lineNumbers[0]! - 1]! }];
+    let bytes = Buffer.byteLength(`${lines[0]!.number}: ${lines[0]!.text}\n`);
+    for (const number of plan.lineNumbers.slice(1)) {
+      const text = resource.lines[number - 1]!;
+      const nextBytes = Buffer.byteLength(`${number}: ${text}\n`);
+      if (bytes + nextBytes > 1024) break;
+      bytes += nextBytes;
+      lines.push({ number, text });
+    }
+    return { lines, ...(plan.merges?.length ? { merges: plan.merges } : {}) };
   }
   const lines = [{ number: sheet.startLine, text: resource.lines[sheet.startLine - 1]! }];
   if (sheet.header && sheet.header.endLine < offset) {
@@ -45,19 +119,7 @@ function readingContext(resource: TextResource, offset: number): ReadingContext 
       for (const [index, text] of header.entries()) lines.push({ number: sheet.header.startLine + index, text });
     }
   }
-  let left = 0, right = sheet.rows.length;
-  while (left < right) {
-    const middle = Math.floor((left + right) / 2);
-    if (sheet.rows[middle]!.startLine <= offset) left = middle + 1;
-    else right = middle;
-  }
-  const run = sheet.rows[left - 1];
-  const row = run && run.firstRow + Math.floor((offset - run.startLine) / run.linesPerRow);
-  const merges: string[] = [];
-  if (row !== undefined) for (const item of sheet.merges) {
-    if (item.firstRow >= row || merges.length >= 8) break;
-    if (item.lastRow >= row) merges.push(item.token);
-  }
+  const merges = activeMergesForRow(sheet.rows, sheet.merges, offset);
   return { lines, ...(merges.length ? { merges } : {}) };
 }
 

@@ -8,23 +8,23 @@
 
 EPUB 读取 `META-INF/container.xml`、OPF metadata/manifest/spine，并按 spine 顺序读取 HTML/XHTML。支持 HTML fallback；`linear="no"` 项仍按包顺序读取并告警，多 rendition 选择第一个支持的 rootfile。同 id、全部属性相同且无内容的重复 manifest 项去重并告警；属性冲突、缺少章节、无效引用与损坏结构使完整解析失败。解析线程从同一份来源字节建立一份 ZIP 条目与别名索引，文字、包资源与图片提取复用该索引。OPF 元信息保存在 `ebook-document-v1` 的 `metadata`。
 
-MOBI6 从已验证的文本记录按源 pagebreak 分段。存在 EXTH 时通过 `@lingo-reader/mobi-parser` 的公开 `getMetadata()` 读取书籍元数据，无 EXTH 时直接读取源标题及编码。AZW3/KF8 从同一依赖的公开 `getSpine()` 获取 skeleton/fragment 位置，再由 `ebook-kf8-text.ts` 从已验证的文本记录重建章节。未压缩、PalmDOC 与 HUFF/CDIC 文本先进行有界展开和长度校验。依赖入口和本地组装代码均纳入解析 fingerprint。
+MOBI6 从已验证的文本记录按源 pagebreak 分段。存在 EXTH 时通过 `@lingo-reader/mobi-parser` 的公开 `getMetadata()` 读取书籍元数据，无 EXTH 时直接读取源标题及编码。AZW3/KF8 从同一依赖的公开 `getSpine()` 获取 skeleton/fragment 位置，再由 `ebook-kf8-text.ts` 从已验证的文本记录重建章节。未压缩、PalmDOC 与 HUFF/CDIC 文本先进行有界展开和长度校验。依赖入口和本地组装代码均纳入解析 fingerprint。有 EXTH 的 MOBI6 和 KF8 将 `getToc()` 的目录标签及层级保存为导航项。MOBI6 目录项复用原始 `filepos` 解析，KF8 目录项与正文链接共用经过校验的 fid 和片段内字节偏移。
 
 KF8 的 FDST 流范围必须从零开始、连续无重叠并精确覆盖所有解码文本。`textLength` 接受主 HTML flow 的末端或全部 flow 的末端两种声明。章节 skeleton 及每个 fragment 必须位于主 flow，按片段索引顺序组装完毕后才解码字符。`kindle:flow` 使用 FDST 中已验证的字节范围读取本书 CSS 或 SVG。`kindle:pos` 按 fid 和片段内字节 offset 查找原始目标起始标记的 aid/id/name，再连接到对应章节的阅读块。无法验证时明确保留 unresolved 原因。MOBI6 的解码总长须与声明值相等。
 
-HTML 使用 parse5 静态处理。EPUB XHTML 先按有界、识别引号及注释的标记扫描展开非 HTML void 元素的自闭合写法，使自闭合 `script` 等元素保有 XML 的闭合边界；内部实体声明被拒绝。标题、段落、有序/无序列表、上下标、预格式文字、表格单元格及跨度形成阅读块；显式 `br` 保留行界，源文件排版换行归为空格。表格交共享 `projectTable` 生成完整资源。嵌套表格分别保留 TableIR 与阅读块，父单元格原位置以 `[Nested table n]` 引用内表，`contentParts` 按原序保存文字和内表 self_ref，避免把源字面的同名文字误当引用；父表 `nestedTables` 与子表 `parentTable` 记录父格坐标和双向关联。内表锚点、图片及 caption 绑定自身阅读位置，嵌套结构共享整本表格对象、深度与单元格预算。章节按源顺序保存锚点、链接与公式源；内容锚点和链接记录 `blockId`，一般容器锚点使用首个内容块，表格锚点使用表格标记块，caption 及其中链接使用独立标题块。空锚点以 `position.kind=before/after` 记录相邻阅读块边界，整节无内容时记录 `section`；略去的活动内容记录 `omitted`。内部链接按来源路径和 fragment 解析到 `target.section/blockId/position`，缺失目标保留 unresolved 原因。OPF 指定或 manifest 声明的 NCX，以及无 NCX 时 EPUB3 的 toc nav，保存有序导航文字、深度、来源和目标。`source-map.json` 的位置为 `{section, href, coordinateSpace:"ebook-spine"}`，不声明物理页或原字符串逐字符映射。
+HTML 使用 parse5 静态处理。EPUB XHTML 先按有界、识别引号及注释的标记扫描展开非 HTML void 元素的自闭合写法，使自闭合 `script` 等元素保有 XML 的闭合边界；内部实体声明被拒绝。标题、段落、有序/无序列表、上下标、预格式文字、表格单元格及跨度形成阅读块。列表项的首段携带序号或项目符号，后续段落对齐首段正文。显式 `br` 保留行界，源文件排版换行归为空格。`pre` 保留原有空白，并在正文中以 `[code]` 和 `[/code]` 标明边界。表格交共享 `projectTable` 生成完整资源。嵌套表格分别保留 TableIR 与阅读块，父单元格原位置以 `[Nested table n]` 引用内表，`contentParts` 按原序保存文字和内表 self_ref，避免把源字面的同名文字误当引用；父表 `nestedTables` 与子表 `parentTable` 记录父格坐标和双向关联。内表锚点、图片及 caption 绑定自身阅读位置，嵌套结构共享整本表格对象、深度与单元格预算。章节按源顺序保存锚点、链接与公式源；内容锚点和链接记录 `blockId`，一般容器锚点使用首个内容块，表格锚点使用表格标记块，caption 及其中链接使用独立标题块。空锚点以 `position.kind=before/after` 记录相邻阅读块边界，整节无内容时记录 `section`；略去的活动内容记录 `omitted`。内部链接按来源路径和 fragment 解析到 `target.section/blockId/position`，缺失目标保留 unresolved 原因。OPF 指定或 manifest 声明的 NCX，以及无 NCX 时 EPUB3 的 toc nav，保存有序导航文字、深度、来源和目标。`source-map.json` 的位置为 `{section, href, coordinateSpace:"ebook-spine"}`，不声明物理页或原字符串逐字符映射。
 
 章节的 HTML 结构校验同时建立节点的源顺序索引，供样式记录、锚点和阅读位置绑定复用。相邻阅读块边界只为尚未绑定阅读块的引用记录。
 
 表格的 `<th>` 及其有效 `scope` 保存在单元格数据和表格 HTML 中。首行完整声明列标题的简单多列表格显示为 Markdown。纯数据多列表格以及含混合标题、行标题或合并跨度的表格使用表内行列坐标，坐标上的 `[th]` 或 `[th:row]` 等标记保留标题角色及作用域。纯数据单列表格可按行显示。
 
-图片及媒体在正文和表格中按来源顺序标明出现序号。图片以 `[image 1 "替代文字"]` 或 `[image 1]` 投影，音视频以 `[media 2 "替代文字"]` 或 `[media 2]` 投影。引号中的值经过 JSON 字符串转义，正文替代文字最多 160 个码点，完整替代文字、源引用及所属阅读块保存在图片数据中。章节标题元信息和链接标签使用普通替代文字。`body/figures/<n>/image.png` 选择该序号的图片。模型查看按实际媒体类型提交图片，PNG 导出使用 PNG 文件。同一图像的原始及规范化字节按内容去重。音视频的正文标记表示静态出现，验证通过的包内媒体由离线 HTML 导出保留。
+图片及媒体在正文和表格中按来源顺序标明出现序号。图片以 `[image 1 "替代文字"]` 或 `[image 1]` 投影。位于连续文字中、CSS 声明以 em 计的字高尺寸及垂直对齐的图片使用 `[inline image 1]`。音视频以 `[media 2 "替代文字"]` 或 `[media 2]` 投影。引号中的值经过 JSON 字符串转义，正文替代文字最多 160 个码点，完整替代文字、源引用及所属阅读块保存在图片数据中。章节标题元信息和链接标签使用普通替代文字。`body/figures/<n>/image.png` 选择该序号的图片。模型查看按实际媒体类型提交图片，PNG 导出使用 PNG 文件。同一图像的原始及规范化字节按内容去重。音视频的正文标记表示静态出现，验证通过的包内媒体由离线 HTML 导出保留。
 
-`span` 以开头连续图片的明确「側批／夾批／眉批／回前批／回後批」alt 标签建立批语范围，EPUB footnote/endnote/annotation 语义也建立注释范围。正文中的内联批语和脚注使用 `[note: 内容]`，含独立段落、换行或表格的注释使用独立的 `[note]` 和 `[/note]` 边界。章节标题元信息剥离明确注释范围。注释正文中的图片标记仍保留自身序号。相邻小字根据字号证据独立投影，批语归属取自明确的语义标记。
+`span` 以开头连续图片的明确「側批／夾批／眉批／回前批／回後批」alt 标签建立批语范围，EPUB footnote/endnote/annotation 语义也建立注释范围。正文中的内联批语和脚注使用 `[note: 内容]`，含独立段落、换行或表格的注释使用独立的 `[note]` 和 `[/note]` 边界。章节标题元信息剥离明确注释范围。注释正文中的图片标记仍保留自身序号。`epub:type="noteref"` 或 `role="doc-noteref"` 的链接，以及同章节中明确指向 `duokan-footnote-item` 的 `duokan-footnote` 链接，使用 `[noteref: 内容]`。已解析的目标通过关联资源给出章节阅读 URI 和行号。相邻小字根据字号证据独立投影，批语归属取自明确的语义标记。
 
-Ruby 以 `基字(读音)` 投影，逐组保存 base/readings，JSON 的 ruby source 保留 rb/rt/rp/rtc 等原始分组标记。HTML 上下标和 CSS vertical-align 的 sub/super 对应 `_{内容}` 和 `^{内容}`。小于父元素、同级有普通文字的行内小字段使用 `[small: 内容]`。注释内、上下标内及覆盖整段的字号作为源样式证据保留，颜色和较大字号也留在源样式证据。章节的 `sourceHtml` 保存原 HTML，`stylesheets` 保存来源 CSS 和未求值规则，`styledContent` 以源树顺序号、属性、blockId 和 styleId 连接到去重的 `styles`。样式记录保存级联声明、本节点声明、来源选择器、文件、important 和继承证据。同一本书中近期访问且符合容量上限的相同 CSS 源共享解析后的规则。章节按自己的样式表顺序应用规则，并在样式证据中记录本章引用的样式表路径。静态 cascade 识别类型、class、id 复合选择器及子代和后代组合、内联声明、优先级和文本样式继承。符合源字号和对齐证据的段落可形成标题，NCX 锚点提供与之对应的深度。双侧缩进形成独立缩进块，list-style 处理继承与本节点重设。条件规则、伪选择器、导入与完整视觉布局保留源文及未求值说明。
+Ruby 以 `基字(读音)` 投影，逐组保存 base/readings，JSON 的 ruby source 保留 rb/rt/rp/rtc 等原始分组标记。正文和章节阅读保存注音的字符范围，搜索可以匹配展示文字、基文及读音，并返回原始展示行。简单的 HTML `i` 和 `em` 行内文字保持原有标签边界。HTML 上下标和 CSS vertical-align 的 sub/super 对应 `_{内容}` 和 `^{内容}`。小于父元素、同级有普通文字的行内小字段使用 `[small: 内容]`。注释内、上下标内及覆盖整段的字号作为源样式证据保留，颜色和较大字号也留在源样式证据。章节的 `sourceHtml` 保存原 HTML，`stylesheets` 保存来源 CSS 和未求值规则，`styledContent` 以源树顺序号、属性、blockId 和 styleId 连接到去重的 `styles`。样式记录保存级联声明、本节点声明、来源选择器、文件、important 和继承证据。同一本书中近期访问且符合容量上限的相同 CSS 源共享解析后的规则。章节按自己的样式表顺序应用规则，并在样式证据中记录本章引用的样式表路径。静态 cascade 识别类型、class、id 复合选择器及子代和后代组合、内联声明、优先级和文本样式继承。符合源字号和对齐证据的段落可形成标题，NCX 锚点提供与之对应的深度。双侧缩进形成独立缩进块，list-style 处理继承与本节点重设。条件规则、伪选择器、导入与完整视觉布局保留源文及未求值说明。
 
-正文折行按 Unicode 字符边界切分普通文字，纯折行产生的余行带 `[continued]`，源 `br` 仍为独立换行。生成标记保持完整，可超出优先行宽，但受独立最大行长及整本字节预算限制。行首字面原文若符合保留标记形状，正文投影加反斜杠以区分其来源。MathML 保持正文中的公式范围，原始片段及结构未验证告警随章节证据保存。
+正文折行按 Unicode 字符边界切分普通文字，纯折行产生的余行带 `[continued]`，源 `br` 仍为独立换行。生成标记保持完整，可超出优先行宽，但受独立最大行长及整本字节预算限制。可能与标题、缩进、边界及行内生成标记混淆的字面文字用反斜杠区分。MathML 保持正文中的公式范围，原始片段及结构未验证告警随章节证据保存。
 
 Kindle 已验证的 `aid` 选择器通过对应源元素的阅读块或相邻 `position` 边界建立目标。无文字的章节锚点、分页元素与末尾元素保存 `before/after/section` 位置；同元素上的 `id/name` 锚点可提供相同边界证据。
 
@@ -36,13 +36,13 @@ MOBI6 的 `a[filepos]` 以解压记录流的原始字节位置解析，UTF-8 目
 
 EPUB 原 spine 项按包顺序保留，`spineOrdinal` 保存原序号。解析器仅追加正文链接或已读取导航实际指向、同时在 manifest 与 ZIP 中存在的 HTML，再跟随追加 HTML 的实际链接；路径去重避免循环，未链接 manifest 项不进入阅读。追加项的 `supplemental=true`、`linkedFrom` 和 `ebook-linked-resource` 坐标说明其来源关系，不声明原 spine 序号；`order` 仅为当前阅读资源索引。整组章节共享条目、XML、深度、文本及产物预算。校验器同时核对原 spine 顺序、补充来源链接、节 href 及坐标空间。
 
-解析器序列化配方为 `ebook-reading-v6`。根阅读先完成整本选定结构，再发布表示标识为 `ebook-reading-v6` 的根阅读和 `offset`/`limit` 窗口，存储配方为 `ebook-reading-v17`（`EBOOK_TEXT_BINDING_VERSION`）。`maxLines` 仅约束单次窗口，整本受字节预算约束。来源变化后，旧资源续读按共享机制失效。公开 `data.json` 保存 `ebook-document-v1`，诊断保存在 `diagnostics.txt`。`index.txt` 和 `sections/<n>/reading.txt` 提供目录与章节阅读，章节 `meta.json` 保留 HTML、CSS、ruby、锚点与样式证据，内部链接的 `reading` 指定资源 URI 与章节内 offset。补充 HTML 在目录和章节选择描述中标记为 linked resource。无阅读块的章节仍发布来源证据和明确的空投影说明。
+解析器序列化配方为 `ebook-reading-v6`。根阅读先完成整本选定结构，再发布表示标识为 `ebook-reading-v6` 的根阅读和 `offset`/`limit` 窗口，存储配方为 `ebook-reading-v18`（`EBOOK_TEXT_BINDING_VERSION`）。`maxLines` 仅约束单次窗口，整本受字节预算约束。来源变化后，旧资源续读按共享机制失效。公开 `data.json` 保存 `ebook-document-v1`，诊断保存在 `diagnostics.txt`。`index.txt` 按来源顺序和层级呈现目录，已解析的条目包括目标 `sections/<n>/reading.txt` URI 及章节内行号。章节清单另列可用的章节阅读 URI。章节 `meta.json` 保留 HTML、CSS、ruby、锚点与样式证据，内部链接的 `reading` 指定资源 URI 与章节内 offset。补充 HTML 在目录和章节选择描述中标记为 linked resource。无阅读块的章节仍发布来源证据和明确的空投影说明。
 
 较长的正文按行写入带 SHA-256 摘要的文本块，章节只登记它在这些块中的起点与行数。正文窗口只载入覆盖所选行和表头上下文的块，检索和整篇文本导出可重建完整行序。完整块定位在 `source-map.json` 中，阅读叶只保留标题和表格边界。
 
-投影按章节建立阅读块、正文、图片、表格与引用范围索引。根阅读为有正文的 spine 章节保存行范围、与 `sections/<n>` 一致的章节序号及标题，`total` 为 spine 章节数。有正文的 spine 章节叶有一个单元。引用绑定到携带它的阅读块的行。图片按出现序号发布可读地址并把相同内容绑定到同一份图像字节，正文图片编号对应的引用标为 `inline`。正文图片提取失败按章节记录 `EBOOK_IMAGE_UNAVAILABLE`，音视频占位按章节记录 `EBOOK_MEDIA_STATIC_PLACEHOLDER`。CSS 图像声明随样式与图片证据保存，缺失的 CSS 图片引用记为 `EBOOK_STYLESHEET_IMAGE_UNAVAILABLE`。正文视觉对象计数涵盖正文和媒体预览引用。内部链接保存在章节证据，目录项通过目录与大纲访问。大纲的地标来自导航文档的条目，以及目录式章节里的正文链接：一个章节的内部链接文字占该章节文字（去掉空白后）至少 20%（`CONTENTS_LINK_SHARE`）时，它的链接目标以链接文字为标签进入大纲；正文段落里的注释引用、返回链接和交叉引用只保存在链接证据里。
+投影按章节建立阅读块、正文、图片、表格与引用范围索引。根阅读为有正文的 spine 章节保存行范围、与 `sections/<n>` 一致的章节序号及标题，`total` 为 spine 章节数。有正文的 spine 章节叶有一个单元。引用绑定到携带它的阅读块的行。图片按出现序号发布可读地址并把相同内容绑定到同一份图像字节，正文图片编号对应的引用标为 `inline`。正文图片提取失败按章节记录 `EBOOK_IMAGE_UNAVAILABLE`，音视频占位按章节记录 `EBOOK_MEDIA_STATIC_PLACEHOLDER`。CSS 图像声明随样式与图片证据保存，缺失的 CSS 图片引用记为 `EBOOK_STYLESHEET_IMAGE_UNAVAILABLE`。正文视觉对象计数涵盖正文和媒体预览引用。内部链接保存在章节证据，目录项通过目录与大纲访问。大纲的地标来自导航文档的条目，以及目录式章节里的正文链接：一个章节的内部链接文字占该章节文字（去掉空白后）至少 20%（`CONTENTS_LINK_SHARE`）时，它的链接目标以链接文字为标签进入大纲；正文明示的注释引用也发布可跟读的目标，返回链接与交叉引用保存在章节的链接证据。
 
-解析器把 `EBOOK_EMPTY_SECTION`、`EBOOK_ACTIVE_CONTENT_OMITTED`、`EBOOK_FORMULA_UNVERIFIED`、`EBOOK_CONTROL_CHARACTERS_REMOVED` 记录在产生它的章节上（`issueCodes`），被省略的活动元素种类计入 `omittedElements`。根阅读按 `sections/<n>` 保存每个来源的告警，spine 章节事实带单元，补充章节事实带可用的正文行范围。`EBOOK_ACTIVE_CONTENT_OMITTED` 的 `params` 给出对应章节的元素种类及是否仅为 script。章节叶的已知损失取自本章节的告警；其他章节的告警保留自身的来源及单元（适用时）。导出对同一 code 与消息的告警只列一次。
+解析器把 `EBOOK_EMPTY_SECTION`、`EBOOK_ACTIVE_CONTENT_OMITTED`、`EBOOK_FORMULA_UNVERIFIED`、`EBOOK_CONTROL_CHARACTERS_REMOVED` 记录在产生它的章节上（`issueCodes`），被省略的活动元素种类计入 `omittedElements`。根阅读按 `sections/<n>` 保存来源告警，spine 章节事实带单元，补充章节事实带可用的正文行范围。重复的纯脚本省略在根阅读合并为一个带影响章节数的信息事实，各章节证据保存自身的元素计数。`EBOOK_ACTIVE_CONTENT_OMITTED` 的 `params` 给出对应章节的元素种类及是否仅为 script。章节叶的已知损失取自本章节的告警；其他章节的告警保留自身的来源及单元（适用时）。导出对同一 code 与消息的告警只列一次。
 
 完整电子书的根阅读来自已发布 `reading.txt`，journal 保存完成计数。
 
@@ -56,7 +56,7 @@ EPUB 原 spine 项按包顺序保留，`spineOrdinal` 保存原序号。解析�
 
 本机 EPUB、AZW3 和 MOBI 来源由 Node 服务读取。资源 URI 从注册表恢复已识别的格式。
 
-原书 `page` 和整书 PNG 导出被拒绝；图片 URI 支持 `view="image"` 和 PNG 导出。文字、Markdown、HTML、JSON 导出使用共享 bundle；已注册表格资源可导出 CSV/TSV。`ebook-export.ts` 为每章生成独立 HTML，保留源 DOM、ruby、竖排与 CSS 原位置，目录和内部链接连接本地章节锚点；本包 CSS import、字体与图片改写为包内资源。原始栅格图在浏览器支持时直接复制，SVG 或需转换的类型使用已验证 PNG。脚本、事件、网络加载与主动嵌入受清理及 CSP 限制；`export-manifest.json` 记录源章节哈希、资源缺失及清理说明。
+原书 `page` 和整书 PNG 导出被拒绝；图片 URI 支持 `view="image"` 和 PNG 导出。文字、Markdown、HTML、JSON 导出使用共享 bundle；已注册表格资源可导出 CSV/TSV。`ebook-export.ts` 为每章生成独立 HTML，保留源 DOM、ruby、竖排与 CSS 原位置，`index.html` 按源目录层级生成嵌套列表，验证过的目标与正文内部链接连接本地章节锚点。本包 CSS import、字体与图片改写为包内资源。原始栅格图在浏览器支持时直接复制，SVG 或需转换的类型使用已验证 PNG。脚本、事件、网络加载与主动嵌入受清理及 CSP 限制；`export-manifest.json` 记录源章节哈希、资源缺失及清理说明。
 
 HTML 导出把 Kindle embed/flow URI 作为书内资源键匹配字体、CSS 背景及图像依赖。内联 SVG 保留向量结构并复制原始栅格依赖；实际图像元素或 CSS 引用的独立 SVG/TIFF 等非浏览器栅格资产在导出时有界生成 PNG。资源 URL 的原始 ASCII 边界空白先移除，再解码路径；已解析的包内路径直接作为键，保留字面百分号文件名与空格文件名的区别。图片匹配包括章节、资源基址和原引用，规范化缓存身份包含 SVG 依赖哈希。相同导出告警按来源、代码和说明去重，保留受影响章节集合。
 

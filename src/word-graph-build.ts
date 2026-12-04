@@ -269,8 +269,18 @@ async function planImages(pkg: WordPackage, builder: WordGraphBuilder, drawings:
       attributes.disposition = attributes.excludedFromDefault ? 'excluded' : 'unresolved';
       Object.assign(job.issue, { code: 'IMAGE_BUDGET_EXCEEDED', message: plan.message });
     } else if (plan.status === 'unavailable') {
-      job.issue.details = { target: job.part, sourceMediaType: pkg.partMap.get(job.part)?.contentType ?? null, ...plan.details };
-      if (plan.details.failureReason === SHARP_UNAVAILABLE && typeof plan.details.message === 'string') job.issue.message = plan.details.message;
+      const emptyNormalized = options.origin === 'normalized' && plan.details.sourceBytes === 0;
+      job.issue.details = {
+        target: job.part,
+        sourceMediaType: pkg.partMap.get(job.part)?.contentType ?? null,
+        ...plan.details,
+        ...(emptyNormalized ? { failureReason: 'normalized-empty-image', origin: 'normalized' } : {}),
+      };
+      if (emptyNormalized) {
+        job.issue.message = 'Converted image media part is 0 bytes (empty after DOC normalization); inspect layout/index.txt or original DOC.';
+      } else if (plan.details.failureReason === SHARP_UNAVAILABLE && typeof plan.details.message === 'string') {
+        job.issue.message = plan.details.message;
+      }
     } else {
       job.issue.message = 'Saved image has an empty source crop after pixel rounding.';
       job.issue.details = { target: job.part, crop: job.crop, fillRect: job.fillRect, failureReason: 'word-image-crop-invalid' };

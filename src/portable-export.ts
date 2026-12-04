@@ -25,12 +25,10 @@ import { readPresentationEvidence } from './presentation-evidence.js';
 import { canRenderTableAsMarkdown, escapePortableMarkdown, tableMarkdown } from './portable-text.js';
 
 export interface PortableImageAsset {
-  uri: string;
   route: string;
   name: string;
   label: string;
   lines?: ResourceReference['lines'];
-  presentation: boolean;
 }
 
 type PortableExport = Pick<DocumentResources,
@@ -178,9 +176,6 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
               const result = await exportImage(reference);
               const name = presentation ? parseResourceUri(reference.uri).route : `assets/image-${index}.${imageExtension(result.mimeType ?? 'image/png')}`;
               addFile({ name, data: result.image });
-              if (format === 'text' && !presentation) {
-                files[0]!.data = Buffer.from(files[0]!.data.toString().replaceAll(reference.uri, name));
-              }
               mappings.push({ uri: reference.uri, relativePath: name, evidenceKind: result.evidenceKind, status: 'available' });
             } catch (caught) {
               const error = caught as DocumentError;
@@ -230,7 +225,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
           const name = presentation ? routePath : `assets/image-${index}.${imageExtension(result.mimeType ?? 'image/png')}`;
           addFile({ name, data: result.image });
           if (!presentation || reference.role !== 'evidence') {
-            exportedImages.push({ uri: reference.uri!, route: routePath, name, label: reference.label, lines: reference.lines, presentation });
+            exportedImages.push({ route: routePath, name, label: reference.label, lines: reference.lines });
           }
         } catch (caught) {
           const e = caught as DocumentError;
@@ -239,7 +234,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
         }
       }
       if (!imageReferences.length && !unavailableImages.length) assets = 'not-applicable';
-      const body = await owner.portable(state, resource, format, exportedImages);
+      const body = await owner.portable(state, resource, format, exportedImages, args.signal);
       files.unshift({ name: main, data: Buffer.from(format === 'html' ? `<!doctype html><meta charset="utf-8"><title>Document export</title>\n${body}\n` : body) });
       representation = 'portable-structure-v4';
     }
@@ -291,13 +286,18 @@ function imageMarkerPattern(image: PortableImageAsset): RegExp {
   const figureRoute = image.route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const figureNumber = /^body\/figures\/(\d+)\//u.exec(image.route)?.[1];
   const slideFigureNumber = /^slides\/\d+\/figures\/(\d+)\//u.exec(image.route)?.[1];
-  const patterns = [`\\[figure ${figureRoute}\\]`];
-  if (figureNumber) patterns.push(`\\[image ${figureNumber}(?:\\s+"[^"]*")?\\]`);
-  if (slideFigureNumber) patterns.push(`\\[figure ${slideFigureNumber}\\]`);
-  return new RegExp(patterns.join('|'), 'u');
+  const patterns = [`\\[(?:figure|equation preview) ${figureRoute}\\]`];
+  if (figureNumber) patterns.push(`\\[(?:inline )?image ${figureNumber}(?:\\s+"[^"]*")?\\]`);
+  if (slideFigureNumber) patterns.push(`\\[(?:figure|equation preview) ${slideFigureNumber}\\]`);
+  return new RegExp(`(?<!\\\\)(?:${patterns.join('|')})`, 'u');
 }
 
-function renderPortableLines(lines: readonly string[], format: string, images: readonly PortableImageAsset[], extraTables: readonly string[]): string {
+interface PortableTable {
+  endLine: number;
+  markup: string;
+}
+
+function renderPortableLines(lines: readonly string[], format: string, images: readonly PortableImageAsset[], tables: ReadonlyMap<number, PortableTable>): string {
   const byLine = new Map<number, PortableImageAsset[]>();
   const placed = new Set<PortableImageAsset>();
   for (const image of images) {
@@ -308,21 +308,23 @@ function renderPortableLines(lines: readonly string[], format: string, images: r
       byLine.set(start, list);
     }
   }
-  const replaceUris = (value: string) => {
-    let result = value;
-    for (const image of images) if (!image.presentation) result = result.replaceAll(image.uri, image.name);
-    return result;
-  };
   if (format === 'html') {
     const parts: string[] = [];
     let pending: string[] = [];
     const flush = () => {
       if (!pending.length) return;
-      parts.push(`<pre>${escapeHtml(replaceUris(pending.join('\n')))}</pre>`);
+      parts.push(`<pre>${escapeHtml(pending.join('\n'))}</pre>`);
       pending = [];
     };
     for (let index = 0; index < lines.length; index++) {
       const line = lines[index]!;
+      const table = tables.get(index + 1);
+      if (table) {
+        flush();
+        parts.push(table.markup);
+        index = table.endLine - 1;
+        continue;
+      }
       const atLine = byLine.get(index + 1);
       if (!atLine?.length) {
         pending.push(line);
@@ -346,12 +348,17 @@ function renderPortableLines(lines: readonly string[], format: string, images: r
     }
     flush();
     for (const image of images) if (!placed.has(image)) parts.push(imageFigureHtml(image));
-    if (extraTables.length) parts.push(...extraTables);
     return parts.join('\n');
   }
   const outLines: string[] = [];
   for (let index = 0; index < lines.length; index++) {
-    let line = replaceUris(lines[index]!);
+    const table = tables.get(index + 1);
+    if (table) {
+      outLines.push('', table.markup, '');
+      index = table.endLine - 1;
+      continue;
+    }
+    let line = lines[index]!;
     const atLine = byLine.get(index + 1);
     const trailing: string[] = [];
     if (atLine?.length) {
@@ -370,16 +377,16 @@ function renderPortableLines(lines: readonly string[], format: string, images: r
     for (const item of trailing) outLines.push('', item, '');
   }
   const trailingImages = images.filter(image => !placed.has(image)).map(image => `\n\n${imageMarkdown(image)}\n`).join('');
-  const tables = extraTables.length ? `\n${extraTables.join('\n\n')}` : '';
-  return `${outLines.join('\n')}\n${tables}${trailingImages}`;
+  return `${outLines.join('\n')}\n${trailingImages}`;
 }
 
 export async function portableResource(
-  owner: Pick<DocumentResources, 'config'>,
+  owner: Pick<DocumentResources, 'config' | 'registry'>,
   state: ResourceState,
   resource: TextResource,
   format: string,
   images: readonly PortableImageAsset[] = [],
+  signal?: AbortSignal,
 ) {
   const raw = resource.raw as ExtractedStructure | undefined;
   const targetFormat = format === 'markdown' ? 'markdown' : 'html';
@@ -397,23 +404,29 @@ export async function portableResource(
     const tail = images.map(image => targetFormat === 'html' ? `\n${imageFigureHtml(image)}` : `\n\n${imageMarkdown(image)}\n`).join('');
     return body + tail;
   }
-  const lines = [...resource.lines];
-  const extraTables: string[] = [];
+  const tables = new Map<number, PortableTable>();
+  const tableBlocks = new Map((resource.blocks ?? []).filter(block => block.mapping?.startsWith('source-table-'))
+    .map(block => [block.startLine, block]));
   for (const reference of resource.references ?? []) {
-    if (reference.kind !== 'grid') continue;
-    if (!reference.uri) continue;
-    const table = state.resources[parseResourceUri(reference.uri).route];
+    if (reference.kind !== 'grid' || !reference.uri) continue;
+    const block = tableBlocks.get(reference.lines?.[0]?.start ?? 0);
+    if (!block || tables.has(block.startLine)) continue;
+    const route = parseResourceUri(reference.uri).route;
+    const table = state.resources[route];
     if (!table || table.type === 'image') continue;
-    const tableRaw = table.raw as TableIR | undefined;
-    if (tableRaw?.data?.table_cells) {
-      if (targetFormat === 'markdown' && canRenderTableAsMarkdown(tableRaw)) {
-        extraTables.push(`## ${reference.label}\n\n${tableMarkdown(tableRaw)}`);
-      } else {
-        extraTables.push(`<section><h2>${escapeHtml(reference.label)}</h2>${tableHtml(tableRaw)}</section>`);
-      }
-    } else {
-      lines.push('', `[Full table: ${reference.label}]`, ...table.lines);
-    }
+    const evidence = state.resources[route.replace(/\/grid\.txt$/, '/data.json')];
+    const tableRaw = (table.raw ?? (evidence?.type !== 'image' && evidence?.ebookEvidence
+      ? await readEbookRaw(owner.registry, state, evidence.ebookEvidence, signal) : undefined)) as TableIR | undefined;
+    if (!tableRaw?.data?.table_cells) continue;
+    const marker = resource.lines[block.startLine - 1]!;
+    const context = /structure unverified|view="image"|visual only|image cells?|overlay/u.test(marker)
+      ? marker.replace(/^\[table [^;]+; /u, '[table ') : undefined;
+    const html = targetFormat === 'html' || !canRenderTableAsMarkdown(tableRaw);
+    const body = html ? tableHtml(tableRaw) : tableMarkdown(tableRaw);
+    const markup = targetFormat === 'html'
+      ? `<section>${context ? `<p>${escapeHtml(context)}</p>` : ''}${body}</section>`
+      : `${context ? `${escapePortableMarkdown(context)}\n\n` : ''}${body}`;
+    tables.set(block.startLine, { endLine: block.endLine, markup });
   }
-  return renderPortableLines(lines, targetFormat, images, extraTables);
+  return renderPortableLines(resource.lines, targetFormat, images, tables);
 }

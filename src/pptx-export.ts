@@ -19,7 +19,7 @@ interface SlideExport {
 }
 
 function selectedView(view: TextResource, raw: unknown): TextResource {
-  return { lines: view.lines, references: view.references, alerts: view.alerts,
+  return { lines: view.lines, blocks: view.blocks, references: view.references, alerts: view.alerts,
     representation: 'source-slide-reading-v4',
     ...(raw !== undefined && { raw: { schemaVersion: 4, representation: 'selected-slide-records', slides: raw } }),
   };

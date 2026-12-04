@@ -10,6 +10,7 @@ export interface CellValue {
 export interface WorkbookCell extends CellValue {
   address: string; formula?: string; cached?: CellValue; recalculated?: CellValue;
   numberFormat?: string; formulaKind?: string; formulaRange?: string; comments?: WorkbookComment[];
+  fill?: string;
 }
 export type WorkbookComment = { text: string; author?: string } & (
   { kind: 'note' } | { kind: 'threaded'; id: string; personId: string; parentId?: string; createdAt?: string; resolved?: boolean }
@@ -22,11 +23,19 @@ export interface WorksheetDrawingText {
   hidden?: boolean;
   paragraphs: string[];
 }
+export interface WorksheetDrawingPicture {
+  anchor: 'absolute' | 'one-cell' | 'two-cell';
+  range?: string;
+  name?: string;
+  description?: string;
+  target?: string;
+  hidden?: boolean;
+}
 export interface WorksheetObject {
   type: string;
   relationship: string | null;
   coverage: string;
-  drawing?: { part: string; textShapes: WorksheetDrawingText[] };
+  drawing?: { part: string; textShapes: WorksheetDrawingText[]; pictures?: WorksheetDrawingPicture[] };
 }
 export interface WorksheetIR {
   name: string; order?: number; expanded?: boolean; state?: string; selectedRange?: string;
@@ -89,6 +98,13 @@ export interface WorksheetRowRun {
   linesPerRow: number;
 }
 export interface WorksheetMergeContext { firstRow: number; lastRow: number; token: string }
+export interface TableContinuationContext {
+  startLine: number;
+  endLine: number;
+  header?: { startLine: number; endLine: number };
+  rows?: WorksheetRowRun[];
+  merges?: WorksheetMergeContext[];
+}
 export interface WorksheetReading {
   index: number; name: string; startLine: number; endLine: number; range?: string;
   header?: { startLine: number; endLine: number };

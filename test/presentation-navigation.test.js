@@ -33,15 +33,32 @@ test('search matches literal text using NFKC and full Unicode case folding', asy
   assert.deepEqual((await search(reading, 'a.*b')).lines, [{ number: 9, text: 'a.*b' }]);
 });
 
-test('a phrase can cross one CJK or Latin line break and is reported only where it starts', async () => {
+test('a phrase can cross multiple line breaks within a block but not across distinct blocks', async () => {
   const reading = leaf(['Before研究 ', ' 生题 After', 'alpha  ', ' Beta', '本𠀀', '究末', 'unrelated', 'alpha beta',
     'two', 'line', 'breaks', 'alpha', '', 'beta', 'alpha beta alpha beta']);
   assert.deepEqual(numbers(await search(reading, '研究生题')), [1]);
   assert.deepEqual(numbers(await search(reading, '𠀀究')), [5]);
   assert.deepEqual(numbers(await search(reading, 'ALPHA BETA')), [3, 8, 15]);
   assert.deepEqual(numbers(await search(reading, 'beta')), [4, 8, 14, 15]);
-  assert.deepEqual(numbers(await search(reading, 'two line breaks')), []);
+  const three = await search(reading, 'two line breaks');
+  assert.deepEqual(numbers(three), [9]);
+  assert.match(three.lines[0].text, /two line breaks \(lines 9-11\)/u);
   assert.deepEqual(numbers(await search(reading, 'alpha beta', { offset: 4 })), [8, 15]);
+
+  const blocked = leaf(['# 一、填空题', '1. 数据结构', 'wrapped line one', 'wrapped line two', 'wrapped line three'], {
+    headingStarts: new Set([1]),
+    searchContext: {
+      blocks: [
+        { startLine: 1, endLine: 1, heading: true },
+        { startLine: 2, endLine: 2 },
+        { startLine: 3, endLine: 5 },
+      ],
+    },
+  });
+  assert.deepEqual(numbers(await search(blocked, '填空题 1. 数据')), []);
+  const wrapped = await search(blocked, 'one wrapped line two wrapped line three');
+  assert.deepEqual(numbers(wrapped), [3]);
+  assert.match(wrapped.lines[0].text, /\(lines 3-5\)/u);
 });
 
 test('NFKC composes Hangul and voiced kana across a CJK line boundary', async () => {
@@ -60,16 +77,16 @@ test('paging resumes after the last displayed match and skips no later matches',
   assert.deepEqual(one.scanned, { from: 1, to: 2 });
   assert.deepEqual(one.more, { offset: 3 });
   assert.match(renderNavigation({}, one),
-    /more after line 2\. Use offset=3 cursor="c_fedcba0123456789" with the same pattern to continue\.\)/u);
+    /Showing 1 matching line; more after line 2\. Use offset=3 cursor="c_fedcba0123456789" with the same pattern to continue; omit pattern to read body\.\)/u);
   const remaining = await search(reading, 'hit', { offset: one.more.offset, explicitLimit: 2 });
   assert.deepEqual(numbers(remaining), [5, 8]);
   assert.deepEqual(remaining.scanned, { from: 3, to: 9 });
   assert.equal(remaining.more, null);
   assert.match(renderNavigation({}, remaining),
-    /Found 2 matching lines in lines 3-9 of 9\. Read around a match with offset=5 cursor="c_fedcba0123456789"\.\)/u);
+    /Found 2 matching lines in lines 3-9 of 9\. Omit pattern and read around a match with offset=5 cursor="c_fedcba0123456789"\.\)/u);
   const selected = await search(reading, 'hit', { explicitLimit: 1, args: { page: 4 } });
   assert.match(renderNavigation({ page: 4 }, selected),
-    /Use offset=3 cursor="c_fedcba0123456789" with the same pattern \(keep page=4\) to continue\.\)/u);
+    /Use offset=3 cursor="c_fedcba0123456789" with the same pattern \(keep page=4\) to continue; omit pattern to read body\.\)/u);
   assert.equal(presentationMeta(remaining).docio.nextOffset, null);
   assert.deepEqual(presentationMeta(remaining).lines, remaining.lines);
 });
@@ -207,4 +224,93 @@ test('large scans with no matching lines honor cancellation before finishing the
     setImmediate(() => controller.abort(reason));
     await assert.rejects(plan(frozen, { ...settings, ...extra, signal: controller.signal }), error => error === reason);
   }
+});
+
+test('search handles invisible layout controls, markup boundaries, ruby, soft hyphens, and workbook cells', async () => {
+  const invisible = leaf(['T\u200b=0.95×10ns']);
+  const noInvisibleHit = await search(invisible, 'T=0.95×10ns');
+  assert.deepEqual(numbers(noInvisibleHit), [1]);
+  assert.match(noInvisibleHit.lines[0].text, /matched ignoring layout controls/u);
+  const exactInvisibleHit = await search(invisible, 'T\u200b=0.95×10ns');
+  assert.deepEqual(numbers(exactInvisibleHit), [1]);
+  assert.doesNotMatch(exactInvisibleHit.lines[0].text, /matched ignoring layout controls/u);
+
+  const wordStyled = leaf([
+    'Search yel<mark data-highlight="yellow">low</mark> marker.',
+    '<mark data-highlight="green">important</mark>',
+    'Literal \\<u\\> text',
+    '<u>Actual underlining</u>',
+  ]);
+  assert.deepEqual(numbers(await search(wordStyled, 'Search yellow marker')), [1]);
+  assert.deepEqual(numbers(await search(wordStyled, 'green')), []);
+  assert.deepEqual(numbers(await search(wordStyled, '<u>')), [3]);
+
+  const splitControls = leaf(['p\u200b\u200b\u200boint', '  of return', 'another line']);
+  assert.deepEqual(numbers(await search(splitControls, 'point of')), [1]);
+  assert.match((await search(splitControls, 'point of')).lines[0].text, /lines 1-2.*ignoring layout controls/u);
+  assert.deepEqual(numbers(await search(leaf(['a\u2064b']), 'ab')), []);
+
+  const pipe = leaf(['| [colspan=2] Long \\| course<br>continued | Next column |']);
+  assert.deepEqual(numbers(await search(pipe, 'Long | course continued')), [1]);
+  assert.deepEqual(numbers(await search(pipe, 'continued | Next column')), []);
+  assert.deepEqual(numbers(await search(pipe, 'colspan')), []);
+
+  const rubyText = '雪(ゆき)ノ(の)下(した)雪(ゆき)乃(の)の願い';
+  const ruby = leaf([rubyText], {
+    format: 'epub',
+    searchContext: {
+      rubyLines: {
+        1: [
+          { start: 0, end: 5, base: '雪', reading: 'ゆき' },
+          { start: 5, end: 9, base: 'ノ', reading: 'の' },
+          { start: 9, end: 14, base: '下', reading: 'した' },
+          { start: 14, end: 19, base: '雪', reading: 'ゆき' },
+          { start: 19, end: 23, base: '乃', reading: 'の' },
+        ],
+      },
+    },
+  });
+  const rubyHit = await search(ruby, '雪ノ下雪乃の願い');
+  assert.deepEqual(numbers(rubyHit), [1]);
+  assert.match(rubyHit.lines[0].text, /matched via ruby base/u);
+
+  const softHyphen = leaf(['ex-emplified and well-known'], {
+    format: 'pdf',
+    searchContext: { softHyphens: { 1: [2] } },
+  });
+  const dehyphenHit = await search(softHyphen, 'exemplified');
+  assert.deepEqual(numbers(dehyphenHit), [1]);
+  assert.match(dehyphenHit.lines[0].text, /matched dehyphenated/u);
+  assert.deepEqual(numbers(await search(softHyphen, 'wellknown')), []);
+
+  const boldHyphen = '<strong>Merging ex-</strong>';
+  const styledSoftHyphen = leaf([boldHyphen, 'emplified'], {
+    format: 'pdf', searchContext: { softHyphens: { 1: [boldHyphen.indexOf('-')] } },
+  });
+  const styledHit = await search(styledSoftHyphen, 'Merging exemplified');
+  assert.deepEqual(numbers(styledHit), [1]);
+  assert.match(styledHit.lines[0].text, /lines 1-2.*matched dehyphenated/u);
+
+  const workbook = leaf([
+    '[Workbook: 2 sheets; not read: 2 "修订对照" hidden; read one with sheet="name"]',
+    '[Sheet 1/2 "Sheet1" A1:T2]',
+    '[Drawing text 1 A1:I17] "学习计划正文"',
+    'A2="foo" S2="主北202\\n主北202" T2="bar"',
+    'A3="Source\\nline" B3="Other"',
+  ], {
+    format: 'xlsx',
+    units: { kind: 'sheet', total: 2, exact: false, spans: [{ unit: 1, startLine: 2, endLine: 4, label: 'Sheet1' }] },
+    searchContext: { unreadSheets: ['修订对照'], scannedSheets: ['Sheet1'], totalSheets: 2 },
+  });
+  assert.deepEqual(numbers(await search(workbook, '主北202\n主北202')), [4]);
+  assert.deepEqual(numbers(await search(workbook, '主北202 主北202')), [4]);
+  assert.deepEqual(numbers(await search(workbook, '主北202\\n主北202')), [4]);
+  assert.deepEqual(numbers(await search(workbook, 'foo 主北202')), []);
+  assert.deepEqual(numbers(await search(workbook, 'line" B3="Other')), []);
+  assert.deepEqual(numbers(await search(workbook, 'Drawing text 1')), []);
+  assert.deepEqual(numbers(await search(workbook, '学习计划正文')), [3]);
+  const unreadMiss = await search(workbook, '修订对照');
+  assert.deepEqual(numbers(unreadMiss), []);
+  assert.equal(unreadMiss.notes[0]?.code, 'SEARCH_UNREAD_SHEET_MATCH');
+  assert.match(renderNavigation({}, unreadMiss), /Sheet "修订对照" is not in this reading/u);
 });

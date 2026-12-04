@@ -66,11 +66,19 @@ DOC 的 `normalization/report.json` 在原始二进制盘点之前列出归一�
 
 相邻独立公式的定界符之间插入一个生成空格，避免 inline 公式的结束 `$` 与下一公式的起始 `$` 拼成 display 标记；各自 inline/display 类型和公式内容保留。该空格不归属任何来源字符，source-map 将其所在行标为含生成内容。源标点、空白和普通文字中的美元符号保持原有文本身份。
 
-Word 阅读配方标识为 `word-source-graph-v33`。配方版本参与资源绑定和缓存身份检查，旧配方的原路径读取会重新建立源图及投影。
+表格中间的读取窗口回带表格尺寸和有界的标题上下文。管道表沿用显示表头。坐标表采用源文件标记的连续标题行，或按开头的纵向合并和横跨子标题的分组结构选取源行。窗口起始行仍受上方纵向合并值覆盖时，单独列出合并坐标和值。大型 DOCX 的正文行索引与完整源图投影都保存这些行号，续读游标仍指向正文中的下一行。
+
+正文以 `<span data-color="…">` 标记可解析的有色文字区段。文字主题颜色从样式及主题部件解析，源运行属性保存在对象数据。空下划线样式和空运行不产生下划线标记。HTML 与 Markdown 导出保留粗体、斜体、有明确 RGB 的文字色、区分颜色的高亮，以及具备 HTTP、HTTPS 或 mailto 目标的外部链接。白色单元格底色保存在表格数据，其中非白色的直接填色进入正文坐标附注。正文中的字面标记、标题前缀与样式标签在与生成语法同形时带反斜杠，原文和转义后的阅读分别保存在源图与投影中。
+
+具有 WordprocessingDrawing 锚点或 VML 绝对定位属性的图片随段落锚点出现，并标为 `[floating image …]`。锚点记录定位来源，文档布局页保留实际渲染位置。转换后的零字节媒体部件记录在恢复资源内。通过原始字段书签和主显示角色检查的 PNG 缓存图可作为已验证载荷发布。缺少可用预览时，正文标为转换后不可用，对象恢复资源给出布局索引。
+
+Word 阅读配方标识为 `word-source-graph-v34`。配方版本参与资源绑定、游标和缓存身份检查。
 
 自动编号的生成标记属于独立来源责任，段落文字仍分别计数。已解析的非空标记在空正文、空白答题行及带下划线空格前仍保留；已解析的空标记不生成替代符号。HTML/Markdown 仅移除由当前段落列表结构重新生成的前缀，保留表格单元格、标题及嵌套文本框的来源编号。字母编号采用重复同一字母的序列（26=Z、27=AA、28=BB）。确定型序号在格式范围内解析：`decimalZero`、upper/lowerLetter、upper/lowerRoman、`decimalFullWidth`（U+FF10-U+FF19）、`decimalEnclosedCircle`（1-20 用 U+2460-U+2473，21-35 用 U+3251-U+325F，36-50 用 U+32B1-U+32BF）与 `decimalEnclosedParen`（U+2474-U+2487）；`chineseCounting`、`chineseCountingThousand` 与 `japaneseCounting` 共用同一分组实现，零位记 `〇`，10-19 写出前导 `一`，值限于 1-99999999。`taiwaneseCountingThousand` 使用 `零` 和 `萬`，10–19 省略前导 `一`，在 0–999999 之间生成数字，1,000,000 起保留编号模板的字面文字。上述选择随每个生成的标记记入 `numbering.provenance.levelFormats`；超出这些边界的值（圈号 50 以上、括号号 20 以上、其他拼写格式超出各自范围）保持 unresolved。不认识 `%N` 的格式、越界引用（如 `%10`）或缺失等级保留其余等级的替换结果，仅把该 `%N` 写成可见占位 `[#N?]`，记入 `unresolvedLevels` 并使 `status=partial`；只有当前等级自身的 `isLgl`、`lvlPicBulletId` 或样式链接缺陷才清空标记（`markerFatalCodes`、`status=unresolved`），参与标记的其它等级出错不再影响该标记。`bullet` 的 `lvlText` 私用区码位在等级 `rPr` 的 rFonts 解析为已锁定符号字体时按同一锁定字表与字节降位解码，解码结果写入 `resolvedMarker`，字体、mappedByte、mapVersion 与 mapSha256 记入 `numbering.provenance.symbols`；字体无法确认或字节无映射时保留 `NUMBERING_SYMBOL_UNRESOLVED`，并在标记内以 `[U+xxxx]` 占位而不是清空。无法解释的编号仍保留计数状态及 `NUMBERING_*` 问题；有序列表结构和未知原标记分别保留。
 
 ## 资源和生命周期
+
+原始 DOC 的字段准入读取顶层表格单元格的段落边界和经过校验的 PAPX 表格深度。规范化图中，直接位于正文段落或单元格段落的空书签边界可以绑定通过原始来源校验的字段对象。
 
 解析入口按容器内容识别 DOC/DOCX，扩展名不匹配不会单独阻断读取。后缀为 `.doc` 的 DOCX 直接建立原始 OOXML 源图，资源 `source.format` 与 `original.docx` 使用实际格式，文件别名仍保留原文件名。CFB 非零 header CLSID 等可恢复缺陷作为原始盘点与阅读 warning 保留，原始字节不改写。
 

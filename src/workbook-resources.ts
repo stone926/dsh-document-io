@@ -58,7 +58,7 @@ export function projectWorkbookResources(
   const grid = projectWorkbook(book, { ...config.grid, selection: state.recipe.selection,
     maxLineChars: config.maxLineChars, maxViewBytes: config.maxViewBytes,
     maxRangeCells: config.maxRangeCells, workbookFormat: format, route: `${prefix}reading.txt` });
-  const { lines, index: { blocks }, coverage, sheets } = grid;
+  const { lines, index: { blocks }, coverage, sheets, unreadSheets } = grid;
   const sheetSpans: UnitSpan[] = [];
   alerts.push(...grid.warnings.map(gridCoverageAlert));
   for (const sheet of grid.sheets) {
@@ -69,7 +69,7 @@ export function projectWorkbookResources(
     resources.push([route, worksheetLeaf(lines, blocks, sheet, book, format, `${prefix}${route}`, alerts)]);
     sheetSpans.push({ unit: sheet.index, startLine: sheet.startLine, endLine: sheet.endLine, label: sheet.name });
   }
-  return { lines, blocks, coverage, sheets, sheetSpans };
+  return { lines, blocks, coverage, sheets, unreadSheets, sheetSpans };
 }
 
 export function workbookRoute(route: string) {
@@ -115,9 +115,21 @@ export async function workbookDetail(owner: WorkbookReadingResources, state: Res
       fail('RESOURCE_NOT_FOUND', 'The requested cell or range is outside this frozen selection.');
     }
   }
-  const raw = address ? sheet.cells?.find(cell => cell.address === address) ?? { address, kind: 'missing' }
-    : workbookAudit(book, { selection: range ? selected : { sheet: sheet.name, range: sheet.selectedRange },
+  let raw: unknown;
+  if (address) {
+    const baseCell = sheet.cells?.find(cell => cell.address === address) ?? { address, kind: 'missing' };
+    const want = parseRange(address);
+    const anchoredImages = (sheet.objects ?? []).flatMap(obj => obj.drawing?.pictures ?? []).filter(picture => {
+      if (!picture.range) return false;
+      const box = parseRange(picture.range);
+      return want.firstRow >= box.firstRow && want.firstRow <= box.lastRow
+        && want.firstCol >= box.firstCol && want.firstCol <= box.lastCol;
+    });
+    raw = anchoredImages.length ? { ...baseCell, anchoredImages } : baseCell;
+  } else {
+    raw = workbookAudit(book, { selection: range ? selected : { sheet: sheet.name, range: sheet.selectedRange },
       maxRangeCells: owner.config.maxRangeCells });
+  }
   const lines = safeLines(Array.from(jsonLines(raw)), state.recipe.lineWidth).lines;
   if (linesBytes(lines).length > owner.config.maxViewBytes) fail('TOO_LARGE', 'Worksheet JSON exceeds its view budget.');
   const value: TextResource = {

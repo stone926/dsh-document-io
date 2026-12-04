@@ -1,4 +1,4 @@
-import type { WorkbookCell, WorkbookIR, WorksheetIR, WorksheetDrawingText, WorksheetObject, TableIR, TableCell, Rectangle, GridLimits, GridOptions,
+import type { WorkbookCell, WorkbookIR, WorksheetIR, WorksheetObject, TableIR, TableCell, Rectangle, GridLimits, GridOptions,
   GridLocation, LineBlock, WorksheetReading } from './grid-types.js';
 import { DocumentError } from './errors.js';
 import { hasStoredValue, quoteCell, quotedTextRecord, worksheetCellPortable, worksheetCellRecord, worksheetPortableValue } from './cell-records.js';
@@ -64,12 +64,29 @@ function intersect(a: Rectangle, b: Rectangle) {
     lastRow: Math.min(a.lastRow, b.lastRow), lastCol: Math.min(a.lastCol, b.lastCol) };
   return box.firstRow <= box.lastRow && box.firstCol <= box.lastCol ? box : null;
 }
-export function worksheetDrawingInRange(drawing: WorksheetDrawingText, range?: Rectangle) {
+export function worksheetMergeLayout(area: Rectangle) {
+  return (area.lastRow - area.firstRow + 1) * (area.lastCol - area.firstCol + 1) <= 10_000
+    && area.lastRow <= 100_000 && area.lastCol <= 1_024;
+}
+export function worksheetDrawingInRange(drawing: { range?: string }, range?: Rectangle) {
   return !range || !!drawing.range && !!intersect(range, parseRange(drawing.range));
 }
+export function worksheetObjectNeedsDiagnostic(object: WorksheetObject) {
+  return !['shape-text', 'picture-anchors', 'shape-text-and-picture-anchors', 'interpreted-via-comments', 'empty'].includes(object.coverage);
+}
 function worksheetObjectsInRange(objects: WorksheetObject[] | undefined, range: Rectangle) {
-  return objects?.map(object => !object.drawing ? object : { ...object, drawing: { ...object.drawing,
-    textShapes: object.drawing.textShapes.filter(shape => worksheetDrawingInRange(shape, range)) } });
+  return objects?.map(object => {
+    if (!object.drawing) return object;
+    const pictures = object.drawing.pictures?.filter(picture => worksheetDrawingInRange(picture, range));
+    return {
+      ...object,
+      drawing: {
+        part: object.drawing.part,
+        textShapes: object.drawing.textShapes.filter(shape => worksheetDrawingInRange(shape, range)),
+        ...(pictures?.length ? { pictures } : {}),
+      },
+    };
+  });
 }
 function checkArea(box: Rectangle | null, limit: number) {
   if (box && box.lastRow - box.firstRow + 1 > Math.floor(limit / (box.lastCol - box.firstCol + 1))) failure('Selection area exceeds the grid budget; choose a smaller closed range.', true);
@@ -89,6 +106,12 @@ export function worksheetDetailExtent(sheet: WorksheetIR, cellRange?: string) {
     for (const shape of object.drawing?.textShapes ?? []) {
       if (shape.range) {
         const { firstRow, firstCol, lastRow, lastCol } = parseRange(shape.range);
+        extent = includeExtent(extent, firstRow, firstCol, lastRow, lastCol);
+      }
+    }
+    for (const picture of object.drawing?.pictures ?? []) {
+      if (picture.range) {
+        const { firstRow, firstCol, lastRow, lastCol } = parseRange(picture.range);
         extent = includeExtent(extent, firstRow, firstCol, lastRow, lastCol);
       }
     }
@@ -152,6 +175,9 @@ function workbookSheets(raw: WorkbookIR, options: GridLimits & GridOptions): { s
       if (anchor.row !== area.firstRow || anchor.col !== area.firstCol) failure('Merge anchor is not its top left cell.');
       merges.push({ ...area, anchor: address(anchor.row, anchor.col), range: merge.range, raw: merge });
       extent = includeExtent(extent, anchor.row, anchor.col);
+      if (worksheetMergeLayout(area)) {
+        extent = includeExtent(extent, Math.min(area.lastRow, classified.keptRows), area.lastCol);
+      }
     }
     if (!selected.range && extent && sheet.contentRange) {
       const content = parseRange(sheet.contentRange);
@@ -334,8 +360,8 @@ function markerAttributes(projected: ProjectedSheet, selection: import('./grid-t
     const counts = new Map<string, number>();
     let partialDrawing = false;
     for (const item of sheet.objects) {
-      if (item.coverage === 'shape-text') continue;
-      partialDrawing ||= item.coverage === 'partial-shape-text';
+      if (!worksheetObjectNeedsDiagnostic(item)) continue;
+      partialDrawing ||= item.coverage === 'partial-shape-text' || item.coverage === 'partial-drawing';
       const value = item.type;
       const kind = typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_-]*$/u.test(value) ? value : 'object';
       counts.set(kind, (counts.get(kind) ?? 0) + 1);
@@ -361,6 +387,7 @@ function worksheetRecords(
   const attributes = markerAttributes(projected, selection, prefix);
   const range = box ? rangeName(box) : undefined;
   const drawings = sheet?.objects?.flatMap(item => item.drawing?.textShapes ?? []) ?? [];
+  const pictures = sheet?.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? [];
   const marker = `[Sheet ${index}/${total} ${quoteCell(name)} ${range ?? (sheet?.objects?.length ? 'no cell records' : 'empty')}`
     + (attributes.length ? `; ${attributes.join('; ')}]` : ']');
   const startLine = append(marker, `sheet:${index}:summary`, [{ sheet: name, range, coordinateSpace: 'worksheet-cell' }]);
@@ -371,12 +398,43 @@ function worksheetRecords(
   for (const [shapeIndex, shape] of drawings.entries()) {
     const anchor = shape.range ? ` ${shape.range}` : shape.anchor === 'absolute' ? ' (absolute anchor)' : ' (cell anchor unavailable)';
     const label = `[Drawing text ${shapeIndex + 1}${anchor}${shape.hidden ? '; hidden' : ''}]`;
-    for (const [paragraphIndex, paragraph] of shape.paragraphs.entries()) {
-      if (!paragraph.trim()) continue;
+    const nonEmpty = shape.paragraphs
+      .map((paragraph, paragraphIndex) => ({ paragraph, paragraphIndex }))
+      .filter(entry => entry.paragraph.trim());
+    if (nonEmpty.length === 1) {
+      const { paragraph, paragraphIndex } = nonEmpty[0]!;
       const item = quotedTextRecord(`${label} `, paragraph, maxLine, `${prefix}sheets/s${index}/data.json`);
       if (item.cut) drawingCuts++;
       reading.endLine = append(item.text, `sheet:${index}:drawing:${shapeIndex + 1}:${paragraphIndex + 1}`,
         [{ sheet: name, range: shape.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
+    } else if (nonEmpty.length > 1) {
+      reading.endLine = append(label, `sheet:${index}:drawing:${shapeIndex + 1}:header`,
+        [{ sheet: name, range: shape.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
+      for (const { paragraph, paragraphIndex } of nonEmpty) {
+        const item = quotedTextRecord('  ', paragraph, maxLine, `${prefix}sheets/s${index}/data.json`);
+        if (item.cut) drawingCuts++;
+        reading.endLine = append(item.text, `sheet:${index}:drawing:${shapeIndex + 1}:${paragraphIndex + 1}`,
+          [{ sheet: name, range: shape.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
+      }
+    }
+  }
+  if (pictures.length) {
+    const shown = pictures.slice(0, 8).map(picture => {
+      const loc = picture.range ?? (picture.anchor === 'absolute' ? 'absolute' : 'unanchored');
+      return picture.name && !/^Picture \d+$/iu.test(picture.name) ? `${loc} (${quoteCell(picture.name)})` : loc;
+    });
+    const more = pictures.length > shown.length ? ` (+${pictures.length - shown.length} more)` : '';
+    const firstRange = pictures.find(picture => picture.range)?.range;
+    const hint = firstRange
+      ? `read with view="image", sheet=${quoteCell(name)}, range=${quoteCell(firstRange)}`
+      : `inspect with view="image", sheet=${quoteCell(name)}`;
+    let summary = `[Drawing images: ${pictures.length} worksheet image(s) anchored at ${shown.join(', ')}${more}; ${hint}]`;
+    if (summary.length > maxLine) {
+      summary = `[Drawing images: ${pictures.length} worksheet image(s); ${hint}]`;
+    }
+    if (summary.length <= maxLine) {
+      reading.endLine = append(summary, `sheet:${index}:drawing:images`,
+        [{ sheet: name, range: firstRange, coordinateSpace: 'worksheet-drawing-anchor' }]);
     }
   }
   if (!box) return { reading, cuts: 0, followers: 0, drawingCuts };
@@ -394,6 +452,9 @@ function worksheetRecords(
       add(merge.firstRow, merge.firstCol);
     } else if (intersect(box, merge)) {
       reading.endLine = append(`[Merged ${merge.range} reaches into this range; its anchor ${merge.anchor} is outside the selection]`);
+      if (merge.lastRow > merge.firstRow) {
+        reading.merges.push({ firstRow: merge.firstRow, lastRow: merge.lastRow, token: `${merge.range} (anchor ${merge.anchor} outside selection)` });
+      }
     }
   }
 
@@ -458,6 +519,7 @@ function worksheetRecords(
       reading.header = { startLine: firstLine, endLine: reading.endLine };
     }
   }
+  reading.merges.sort((a, b) => a.firstRow - b.firstRow || a.lastRow - b.lastRow);
   return { reading, cuts, followers, drawingCuts };
 }
 
@@ -480,6 +542,9 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
     if (id) blocks.push({ blockId: id, startLine: number, endLine: number, locations });
     return number;
   };
+  const unreadSheets = raw.sheets
+    .filter(sheet => sheet.expanded === false || selection.sheet && selection.sheet !== sheet.name)
+    .map(sheet => sheet.name);
   const unavailable = raw.sheets.flatMap((sheet, i) => sheet.expanded === false || selection.sheet && selection.sheet !== sheet.name
     ? [`${i + 1} ${quoteCell(sheet.name)}${sheet.state && sheet.state !== 'visible' ? ` ${sheet.state}` : ''}`] : []);
   if (unavailable.length && (route === 'reading.txt' || route === 'recalculated/reading.txt')) {
@@ -517,7 +582,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   if (cutCount) warnings.push('Long cells have explicitly marked previews. Full values and comments are available in the cell JSON resources.');
   if (drawingCutCount) warnings.push('Long drawing paragraphs have explicitly marked previews. Full text is available in the worksheet JSON resources.');
   if (followerCount) warnings.push(`Stored merged follower content remains in cell audit; ${followerCount} stored values are omitted from the reading.`);
-  return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', sheets: projected,
+  return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', sheets: projected, unreadSheets,
     index: { serializerVersion: CELL_RECORDS_VERSION, totalLines: lines.length, blocks },
     serializerVersion: CELL_RECORDS_VERSION, warnings, coverage: { ...raw.coverage, projection: 'worksheet-cell-records',
       displayEscaping: true, ...(deferred.length ? { selectedCellBudget: 'leading-records-retained; remaining stored rows deferred' } : {}),
@@ -706,12 +771,34 @@ export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {
     const outsideMerges = box ? sheet.merges.filter(merge => !contains(box, merge.firstRow, merge.firstCol) && intersect(box, merge)) : [];
     const columns = box ? box.lastCol - box.firstCol + 1 : 0;
     const usePipeTable = format === 'markdown' && !!box && !spans.length && !outsideMerges.length && columns <= 256;
+    const drawings = sheet.sheet?.objects?.flatMap(item => item.drawing?.textShapes ?? []) ?? [];
     if (format === 'markdown') {
       if (output.length) append('');
       append(`## ${escapeMdHeading(sheet.name)}`);
       append('');
+      for (const shape of drawings) {
+        const nonEmpty = shape.paragraphs.filter(p => p.trim());
+        if (!nonEmpty.length) continue;
+        const loc = shape.range ? ` (${shape.range})` : '';
+        append(`> **Drawing text${loc}:**`);
+        for (const p of nonEmpty) {
+          for (const line of p.replace(/\r\n?/g, '\n').split('\n')) append(`> ${line}`);
+        }
+        append('');
+      }
     } else {
-      append(`<section><h2>${html(sheet.name)}</h2><table>`);
+      append(`<section><h2>${html(sheet.name)}</h2>`);
+      if (drawings.some(shape => shape.paragraphs.some(p => p.trim()))) {
+        append('<aside class="sheet-drawings">');
+        for (const shape of drawings) {
+          const nonEmpty = shape.paragraphs.filter(p => p.trim());
+          if (!nonEmpty.length) continue;
+          const loc = shape.range ? ` data-range="${escapeHtmlAttr(shape.range)}"` : '';
+          append(`<div class="drawing-text"${loc}>${nonEmpty.map(p => `<p>${html(p).replace(/\r\n?|\n/g, '<br>')}</p>`).join('')}</div>`);
+        }
+        append('</aside>');
+      }
+      append('<table>');
     }
     if (usePipeTable && box) {
       for (let row = box.firstRow; row <= box.lastRow; row++) {
@@ -747,7 +834,8 @@ export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {
           const portable = outside.covers(col) ? { text: '' } : worksheetCellPortable(sheet.records.get(key)?.cell as WorkbookCell);
           const attrs = (anchor
             ? ` rowspan="${Math.min(anchor.lastRow, box.lastRow) - row + 1}" colspan="${Math.min(anchor.lastCol, box.lastCol) - col + 1}"` : '')
-            + (portable.formula ? ` data-formula="${escapeHtmlAttr(portable.formula)}"` : '');
+            + (portable.formula ? ` data-formula="${escapeHtmlAttr(portable.formula)}"` : '')
+            + (format === 'html' && portable.fill ? ` style="background-color:${escapeHtmlAttr(portable.fill)}"` : '');
           let inner = html(portable.text);
           if (portable.hyperlink) {
             inner = safeHref(portable.hyperlink)

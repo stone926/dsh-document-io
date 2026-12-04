@@ -259,8 +259,8 @@ export class ResourceRegistry {
   }
 
   private embeddedAliases(state: ResourceState): string[] {
-    const { parentAlias, filename } = state.source.embedding!;
-    const digest = state.source.sourceHash;
+    const { parentAlias, filename, addressSha256 } = state.source.embedding!;
+    const digest = addressSha256 ?? state.source.sourceHash;
     const fallback = [12, 24, digest.length].map(length => `${digest.slice(0, length)}.${state.format}`);
     const mounts = new Set<string>();
     for (const candidate of filename ? [filename, ...fallback] : fallback) {

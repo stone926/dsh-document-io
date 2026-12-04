@@ -24,7 +24,7 @@ PNG 的 `pages` 对 PDF 指物理页，对 Word 指布局页，对演示稿指�
 
 `include_assets` 用于 Text/Markdown/HTML/JSON。PDF 默认 false，显式 true 将选中页的 PDFium 图像作为 page-image 附属证据，图像提取与全文文字独立，不称为 figure 识别。Word 的 Text/Markdown/HTML 默认 true，JSON 默认 false；其他来源的 Text/JSON 默认 false。`assets.json` 记录源 URI、相对文件名和失败原因。Word 预览保留在源位置，正文引用替换为包内图片及 `evidence/` 证据文件；失败的图片引用指向可读诊断文件，错误同时进入正文、alerts 和 issues。关闭资产复制时，正文明确提示图片仍依赖原 DSH 来源。
 
-演示稿随正文复制的图片沿用对应资源的 PNG、JPEG、GIF 或 WebP 字节及扩展名。对指定图片资源执行 `format=png` 时，JPEG、GIF、WebP、动画 PNG 或需要应用 EXIF 朝向的 PNG 按需生成单帧 PNG，裁剪图沿用已经生成的 PNG。
+演示稿随正文复制的图片沿用对应资源的 PNG、JPEG、GIF 或 WebP 字节及扩展名。对指定图片资源执行 `format=png` 时，JPEG、GIF、WebP、动画 PNG 或需要应用 EXIF 朝向的 PNG 按需生成单帧 PNG，裁剪图沿用已经生成的 PNG。演示稿和电子书的结构化便携投影在原表格块位置输出完整表格，绑定的图像和表格诊断继续随正文或资产提供。
 
 演示稿显式选一张幻灯片时复用对应页叶，`pages="all"` 复用整篇冻结阅读。多张显式页由同一个 OPC 解析请求按源序读取，衍生缓存按页集合区分。该组页的投影使用所选内容共享的总图片和产物预算。独立页叶及其来源证据在单页读取或导出时按该页预算发布。选页 JSON 使用 `selected-slide-records`，每张幻灯片保留源页号与对象来源。便携导出按已绑定的嵌入图片字节生成资产，经内容摘要验证后写入 bundle。
 
@@ -39,6 +39,8 @@ Word 各格式均有 `issues.json` 和 `coverage.json`。源文件路径可直�
 包内 JSON 中，已写入并校验的 `embeddedSources` base64 载荷以 `encoding=bundle-file` 和 `relativePath` 引用 binary 文件，其他元数据保留。复制失败、摘要不符或无本地文件的 base64 保留原值。`relativePath` 相对于 bundle 根目录；重序列化 XML 的边界由源对象元数据记录。
 
 完整 DOC 正文导出另附 `legacy-storage-evidence.json`，保存原始 ObjectPool 的数学表示、诊断及存储身份；流原字节进入独立 binary 文件与 `embedded-sources.json`。该证据标记 `liveUsage=unverified`、`bodyMapping=unknown`，不作为正文公式追加。局部段落/对象导出不携带整份原始存储盘点；显式 legacy 资源导出只携带选定存储。
+
+PDF 导出按源映射改写生成的页图提示。启用 `include_assets` 时，Markdown 和 HTML 另提供指向包内页图的链接。
 
 ## Bundle 提交
 

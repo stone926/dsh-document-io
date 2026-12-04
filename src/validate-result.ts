@@ -9,8 +9,12 @@ import { posix } from 'node:path';
 import { pdfSourceLines, pdfWhitespaceOnly, sourceScalars } from './pdf-native-source.js';
 import { hasUnescapedPdfControls } from './pdf-native-diagnostics.js';
 import { pdfProjectionPolicy } from './pdf-native-policy.js';
+import { renderPdfInlineStyles, validPdfInlineStyles } from './pdf-native-inline-styles.js';
+import { projectPdfLineText } from './pdf-native-line-text.js';
+import { pdfSoftHyphenGlyph } from './pdf-native-projection.js';
 import { PdfPanelValidation } from './pdf-native-panel-validation.js';
 import { pdfRasterRegionNote } from './pdf-native-raster-regions.js';
+import { pdfSparseTextNote, pdfVisualGraphicsNote } from './pdf-native-visual-coverage.js';
 import { renderPdfTableRow, tableCoversSource, type PdfTableCells, type PdfTableCellSpans } from './pdf-native-ruled-table.js';
 import { validatePdfDeclarationCoverage, validatePdfDeclarations } from './pdf-declaration-validation.js';
 import { isPuaCode } from './symbol-maps.js';
@@ -217,6 +221,23 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
       }
       rasterNote = pdfRasterRegionNote(page, above, regions.length - above);
     }
+    const headerNotes: { reason: string; text: string }[] = [];
+    if (rasterNote !== undefined) headerNotes.push({ reason: 'masked-raster-regions', text: rasterNote });
+    if (source.visualCoverage !== undefined) {
+      requireProtocol(object(source.visualCoverage) && page !== undefined);
+      const { sparseOverImagePercent, embeddedVisualCount } = source.visualCoverage;
+      if (sparseOverImagePercent !== undefined) {
+        requireProtocol(typeof sparseOverImagePercent === 'number' && Number.isSafeInteger(sparseOverImagePercent)
+          && sparseOverImagePercent >= 1 && sparseOverImagePercent <= 100);
+        headerNotes.push({ reason: 'sparse-text-over-image', text: pdfSparseTextNote(page, sparseOverImagePercent) });
+      } else if (embeddedVisualCount !== undefined) {
+        requireProtocol(rasterNote === undefined && typeof embeddedVisualCount === 'number'
+          && Number.isSafeInteger(embeddedVisualCount) && embeddedVisualCount >= 1 && embeddedVisualCount <= 256);
+        headerNotes.push({ reason: 'visual-graphics-note', text: pdfVisualGraphicsNote(page, embeddedVisualCount) });
+      } else {
+        requireProtocol(false);
+      }
+    }
     const declaredEmpty = declarationLines !== undefined && pdfWhitespaceOnly(source.text)
       && Array.isArray(source.declarations) && source.declarations.some((item: unknown) => object(item) && item.kind === 'ActualText');
     const seenDeclarationLines = new Set<number>();
@@ -236,6 +257,12 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
       panelValidation = new PdfPanelValidation(source.text, panelCount, expectedPolicy, decoded);
     }
     let rawLines: string[] | undefined;
+    const frames = source.figureFrames;
+    requireProtocol(frames === undefined || Array.isArray(frames) && frames.length >= 1 && frames.length <= 128
+      && frames.every(bbox => Array.isArray(bbox) && bbox.length === 4
+        && bbox.every(coord => typeof coord === 'number' && Number.isFinite(coord) && coord >= 0)
+        && bbox[0] < bbox[2] && bbox[1] < bbox[3]));
+    let nextFigure = 0, openFigure: number[] | undefined, figureLines = 0;
     let tableRows = 0;
     let tableStart = Infinity, tableEnd = 0;
     const tableCells: PdfTableCells = [];
@@ -253,11 +280,25 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
         && mapping.transformationScope === 'source-line-before-wrap' : mapping.declarationRange === undefined
         && !(Array.isArray(mapping.rules) && mapping.rules.includes('source-declared-text')));
       if (line === next) requireProtocol(mapping.origin === 'generated' && mapping.reason === 'page-marker' && mapping.bbox === undefined && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
-      else if (line === next + 1 && rasterNote !== undefined) requireProtocol(mapping.origin === 'generated' && mapping.reason === 'masked-raster-regions'
-        && lines[line - 1] === rasterNote && mapping.bbox === undefined && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
+      else if (line > next && line <= next + headerNotes.length) {
+        const expectedNote = headerNotes[line - next - 1]!;
+        requireProtocol(mapping.origin === 'generated' && mapping.reason === expectedNote.reason
+          && lines[line - 1] === expectedNote.text && mapping.bbox === undefined && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
+      }
       else if (mapping.origin === 'generated' && mapping.reason === 'panel-marker') {
         requireProtocol(panelValidation);
         panelValidation.marker(mapping, lines[line - 1]!);
+      }
+      else if (mapping.origin === 'generated' && mapping.reason === 'figure-text-start') {
+        requireProtocol(!openFigure && !panelValidation && frames?.[nextFigure] && mapping.figure === nextFigure + 1
+          && canonicalJson(mapping.bbox) === canonicalJson(frames[nextFigure]) && mapping.coordinateOrigin === 'TOPLEFT'
+          && mapping.unit === 'pdf-point' && lines[line - 1] === `[figure ${mapping.figure} text]`);
+        openFigure = frames[nextFigure++];
+        figureLines = 0;
+      }
+      else if (mapping.origin === 'generated' && mapping.reason === 'figure-text-end') {
+        requireProtocol(openFigure && figureLines >= 2 && mapping.figure === nextFigure && lines[line - 1] === '[end figure text]');
+        openFigure = undefined;
       }
       else if (mapping.origin === 'generated') requireProtocol((mapping.reason === 'layout-region-marker' && ['page-note', 'page-margin', 'page-metadata'].includes(String(mapping.contentLayer))
         || mapping.reason === 'visual-only-page' && lines[line - 1] === '[visual-only page; image read required]'
@@ -266,6 +307,11 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
       else {
         const bounds = mapping.bbox;
         requireProtocol(mapping.origin === 'source' && mapping.mapping === 'physical-page-only' && (bounds === null || Array.isArray(bounds) && bounds.length === 4 && bounds.every(value => typeof value === 'number' && Number.isFinite(value)) && bounds[0] <= bounds[2] && bounds[1] <= bounds[3] && mapping.coordinateOrigin === 'TOPLEFT' && mapping.unit === 'pdf-point') && Array.isArray(mapping.rules) && mapping.rules.every(rule => typeof rule === 'string'));
+        if (openFigure) {
+          requireProtocol(Array.isArray(bounds) && mapping.contentLayer === 'body'
+            && bounds[0] >= openFigure[0]! && bounds[1] >= openFigure[1]! && bounds[2] <= openFigure[2]! && bounds[3] <= openFigure[3]!);
+          if (!mapping.rules.includes('generated-continuation-prefix')) figureLines++;
+        }
         if (mapping.rules.includes('ruled-table-row')) {
           requireProtocol(sourceLine === undefined && Array.isArray(bounds) && bounds[0] < bounds[2] && bounds[1] < bounds[3]
             && mapping.bboxScope === 'source-table-row' && mapping.contentLayer === 'body');
@@ -292,9 +338,34 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
           rawLines ??= pdfSourceLines(source.text);
           verifyInlineOrder(rawLines[mapping.sourceLine - 1], mapping.inlineSourceRangesUtf16);
         }
+        const continued = mapping.rules.includes('generated-continuation-prefix');
+        const annotated = mapping.rules.includes('inline-style-annotation');
+        requireProtocol((mapping.inlineStyles !== undefined) === (annotated && !continued));
+        if (mapping.inlineStyles !== undefined) {
+          requireProtocol(sourceLine !== undefined && Number.isSafeInteger(sourceLine)
+            && mapping.transformationScope === 'source-line-before-wrap'
+            && mapping.inlineSourceRangesUtf16 === undefined && mapping.puaMappings === undefined && mapping.unmappedPuaMarkers === undefined);
+          if (!panelValidation) {
+            rawLines ??= pdfSourceLines(source.text);
+            const rawLine = rawLines[sourceLine - 1];
+            requireProtocol(rawLine !== undefined && validPdfInlineStyles(mapping.inlineStyles, rawLine));
+            const styled = renderPdfInlineStyles(rawLine, mapping.inlineStyles);
+            for (const [i, part] of Array.from(projectPdfLineText(styled.text, expectedPolicy, false)).entries()) {
+              requireProtocol(line + i <= entry.endLine && lines[line + i - 1] === part.value
+                && sourceMap.lines[line + i - 1]?.sourceLine === sourceLine);
+            }
+          }
+        }
+        if (mapping.softHyphens !== undefined) {
+          const projectedLine = lines[line - 1]!;
+          requireProtocol(sourceLine !== undefined && !continued && Array.isArray(mapping.softHyphens)
+            && mapping.softHyphens.length > 0 && mapping.softHyphens.every((offset, i, offsets) =>
+              Number.isSafeInteger(offset) && offset >= 0 && (i === 0 || offset > offsets[i - 1])
+              && pdfSoftHyphenGlyph.test(projectedLine[offset] ?? '')));
+        }
         if (panelValidation) {
           requireProtocol(mapping.rules.includes('framed-panel-fragment'));
-          panelValidation.fragment(mapping, sourceLine, mapping.rules.includes('generated-continuation-prefix'), lines[line - 1]!);
+          panelValidation.fragment(mapping, sourceLine, continued, lines[line - 1]!);
         } else requireProtocol(mapping.sourceRangeUtf16 === undefined && mapping.panel === undefined);
       }
       if (line !== next) requireProtocol(!/^\s*\[page [1-9]\d*\]\s*$/.test(lines[line - 1]!));
@@ -306,6 +377,7 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
         if (declarationLines?.has(native)) seenDeclarationLines.add(native);
       }
     }
+    requireProtocol(!openFigure && nextFigure === (frames?.length ?? 0));
     requireProtocol(tableRows === (object(pageDiagnostics.layout) ? pageDiagnostics.layout.tableRows ?? 0 : 0));
     requireProtocol(tableRows === (object(source.diagnostics.layout) ? source.diagnostics.layout.tableRows ?? 0 : 0));
     panelValidation?.finish();

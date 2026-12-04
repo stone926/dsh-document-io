@@ -1,5 +1,6 @@
 import type { PdfiumBox, PdfiumCharacter } from './pdfium-engine.js';
 import { escapePdfControls } from './pdf-native-diagnostics.js';
+import { escapePdfInlineSource } from './pdf-native-inline-styles.js';
 import { findRuledGrid, overlaps, ruleTolerance as tolerance, type GridCell, type RuledGrid } from './pdf-native-ruled-geometry.js';
 import { expandPdfTabs, pdfWhitespaceOnly } from './pdf-native-source.js';
 import { isPua } from './symbol-maps.js';
@@ -186,8 +187,8 @@ export function renderPdfTableRow({ cells, cellSpans, cellLineContinuations }: T
       const continues = joined?.[continuation] === part;
       if (continues) continuation++;
       const prefix = part > 0 && !continues ? '<br>' : '';
-      return prefix + escapePdfControls(expandPdfTabs(lines[line - 1]!.slice(start, end))
-        .replaceAll('\\', '\\\\').replaceAll('|', '\\|').replaceAll('<br>', '&lt;br&gt;'));
+      return prefix + escapePdfControls(escapePdfInlineSource(expandPdfTabs(lines[line - 1]!.slice(start, end))
+        .replaceAll('\\', '\\\\').replaceAll('|', '\\|').replaceAll('<br>', '&lt;br&gt;')));
     }).join('').replace(/^\[(?:rowspan=[1-9]\d*(?: colspan=[1-9]\d*)?|colspan=[1-9]\d*)\]/u, '\\$&');
     values.push(marks.length ? `[${marks.join(' ')}]${value ? ` ${value}` : ''}` : value);
   }

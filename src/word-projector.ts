@@ -131,12 +131,15 @@ function storedReferences(ctx: Context, ranges: Map<string, LineRange[]>, uri?: 
 }
 
 function textResource(lines: string[], ctx: Context, raw?: unknown, blocks?: LineBlock[], spans?: WordSourceSpan[],
-  printed?: Map<string, LineRange[]>, alertRangeCap?: number): TextResource {
+  printed?: Map<string, LineRange[]>, alertRangeCap?: number,
+  tableContexts?: import('./grid-types.js').TableContinuationContext[]): TextResource {
   const known = spans ? spans.some(span => sourceKnownLoss(ctx, span.sourceId)) : textKnownLoss(ctx);
   const ranges = spans ? referenceRanges(ctx, spans) : printed ?? new Map<string, LineRange[]>();
   return {
     type: 'text', lines, references: storedReferences(ctx, ranges), alerts: storedAlerts(ctx, spans, alertRangeCap),
-    semanticQuality: known ? 'known-loss' : 'not-verified', ...(blocks ? { blocks } : {}), ...(raw !== undefined ? { raw } : {}),
+    semanticQuality: known ? 'known-loss' : 'not-verified', ...(blocks ? { blocks } : {}),
+    ...(tableContexts?.length ? { tableContexts } : {}),
+    ...(raw !== undefined ? { raw } : {}),
     sealed: true, representation: WORD_PROJECTION_VERSION,
   };
 }
@@ -341,7 +344,12 @@ function recoveryRoutes(object: WordObject, ctx: Context) {
       || item.encoding === 'package-part' && typeof item.part === 'string'));
     routes.push({ route: `${object.route}/data.json`, kind: 'embedded-source', containsPayload: available ? 'verified' : 'unverified', mapping: 'source-object' });
   }
-  if (previewAsset(object, ctx)) routes.push({ route: `${object.route}/preview.png`, kind: 'saved-preview', containsPayload: 'unverified', mapping: 'saved-source-preview' });
+  const preview = previewAsset(object, ctx);
+  if (preview?.type === 'image') {
+    const originalField = preview.wordPreview?.field !== undefined;
+    routes.push({ route: `${object.route}/preview.png`, kind: 'saved-preview',
+      containsPayload: originalField ? 'verified' : 'unverified', mapping: originalField ? 'original-doc-field' : 'saved-source-preview' });
+  }
   routes.push({ route: 'layout/index.txt', kind: 'document-layout', containsPayload: 'unverified', mapping: 'unknown' });
   return routes;
 }
@@ -432,7 +440,7 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
   if (ctx.assets.has(route)) return ctx.assets.get(route)!;
   if (route === '' || route === 'reading.txt' || route === 'body/reading.txt') {
     const flow = body ?? flowFor(rootIds(ctx), ctx).flow;
-    return textResource(flow.lines, ctx, ctx.graph, flow.blocks, flow.spans);
+    return textResource(flow.lines, ctx, ctx.graph, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
   }
   if (route === 'index.txt') return indexResource(ctx);
   if (route === 'data.json') return jsonResource(ctx.graph, ctx);
@@ -455,11 +463,11 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
   if (route === 'review/changes.json') return jsonResource(ctx.graph.objects.filter(object => excluded(object) || object.attributes.revision).map(object => ({ sourceId: object.sourceId, route: object.route, attributes: object.attributes })), ctx);
   if (route === 'review/reading.txt') {
     const reviewCtx = { ...ctx, options: { ...ctx.options, review: true } }, { flow } = flowFor(rootIds(ctx), reviewCtx);
-    return textResource(flow.lines, reviewCtx, { graph: ctx.graph, projection: 'review' }, flow.blocks, flow.spans);
+    return textResource(flow.lines, reviewCtx, { graph: ctx.graph, projection: 'review' }, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
   }
   if (route === 'layout/index.txt') return textResource(boundedText('Document layout has not been materialized. Request this resource through the Office layout provider; object-to-page correspondence remains unknown.', ctx), ctx, { state: 'not-requested', materialize: 'document-layout', mapping: 'unknown' });
   const story = ctx.graph.stories.find(item => route === `${item.route}/reading.txt`);
-  if (story) { const { flow } = flowFor(story.rootIds, ctx); return textResource(flow.lines, ctx, { story, sourceIds: story.rootIds }, flow.blocks, flow.spans); }
+  if (story) { const { flow } = flowFor(story.rootIds, ctx); return textResource(flow.lines, ctx, { story, sourceIds: story.rootIds }, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts); }
   const slash = route.lastIndexOf('/'), base = route.slice(0, slash), leaf = route.slice(slash + 1), object = ctx.routes.get(base);
   if (!object) return null;
   if (leaf === 'preview.png') return previewAsset(object, ctx) ?? null;
@@ -489,7 +497,7 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
     if (leaf === 'grid.txt' && object.kind !== 'table') return null;
     if (object.kind === 'field') ctx.fieldScope = object.sourceId;
     const { flow } = flowFor([object.sourceId], ctx);
-    return textResource(flow.lines, ctx, dataFor(object, ctx), flow.blocks, flow.spans);
+    return textResource(flow.lines, ctx, dataFor(object, ctx), flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
   }
   if (leaf === 'table.html' && object.kind === 'table') {
     const { markup, printed } = htmlWithReferences(object, ctx);
@@ -546,7 +554,7 @@ function readingContext(graph: WordGraph, options: WordProjectionOptions, plain?
 export function projectWordReadingBatch(graph: WordGraph, options: WordProjectionOptions, plain: ReadonlyMap<number, readonly string[]>) {
   const { ctx, body, sourceAlertCount, readingAlertCount, bodyReferenceCount, readingReferenceCount, documentReferenceUris } =
     readingContext(graph, options, plain);
-  const projected = textResource(body.lines, ctx, undefined, body.blocks, body.spans, undefined, Infinity);
+  const projected = textResource(body.lines, ctx, undefined, body.blocks, body.spans, undefined, Infinity, body.tableContexts);
   return {
     ...projected, coverage: coverage(ctx), assets: ctx.assets,
     sourceAlerts: projected.alerts.slice(0, sourceAlertCount),
@@ -561,7 +569,7 @@ export function projectWordReadingBatch(graph: WordGraph, options: WordProjectio
 export function projectWordReading(graph: WordGraph, options: WordProjectionOptions, onMetadataQuality?: (knownLoss: boolean) => void): TextResource & { coverage: WordCoverage } {
   const { ctx, body } = readingContext(graph, options);
   const result = {
-    ...textResource(body.lines, ctx, graph, body.blocks, body.spans),
+    ...textResource(body.lines, ctx, graph, body.blocks, body.spans, undefined, undefined, body.tableContexts),
     coverage: coverage(ctx), processedUnits: graph.objects.length, totalUnits: graph.objects.length, sealed: true,
   };
   onMetadataQuality?.(textKnownLoss(ctx));
@@ -572,7 +580,7 @@ export function projectWord(graph: WordGraph, options: WordProjectionOptions): W
   const { ctx, body } = readingContext(graph, options);
   const map = sourceMap(ctx, body, options.review ? 'review/reading.txt' : 'body/reading.txt'), covered = coverage(ctx);
   const resources: [string, PublishedResource][] = [...ctx.assets.entries()];
-  const readingRes = textResource(body.lines, ctx, graph, body.blocks, body.spans);
+  const readingRes = textResource(body.lines, ctx, graph, body.blocks, body.spans, undefined, undefined, body.tableContexts);
   const portableCtx: Context = {
     ...ctx, portable: true, refs: new Map(ctx.refs), refRoutes: new Map(ctx.refRoutes),
     resourceMarkers: new Map(ctx.resourceMarkers), requests: new Set(ctx.requests),

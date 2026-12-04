@@ -48,6 +48,9 @@ export function nativeTable(element: XmlNode, page: number, box: PptxBox | null,
   relationships: ReadonlyMap<string, XlsxRelationship> = new Map(), slideNumber?: number): PptxTable {
   const data = child(child(element, A, 'graphic'), A, 'graphicData');
   const native = isXml(element, A, 'tbl') ? element : child(data, A, 'tbl');
+  const tblPr = child(native, A, 'tblPr');
+  const firstRowAttr = get(tblPr, 'firstRow');
+  const hasFirstRowStyle = firstRowAttr === '1' || firstRowAttr === 'true';
   const cols = children(child(native, A, 'tblGrid'), A, 'gridCol'), rows = children(native, A, 'tr');
   const cells: PptxTableCell[] = [];
   for (const [row, record] of rows.entries()) {
@@ -60,6 +63,7 @@ export function nativeTable(element: XmlNode, page: number, box: PptxBox | null,
       const imageSources = cellImages(sourceCell, relationships);
       const rowSpan = xmlInteger(get(sourceCell, 'rowSpan')) ?? 1, colSpan = xmlInteger(get(sourceCell, 'gridSpan')) ?? 1;
       cells.push(tableCell(row, column, text, rowSpan, colSpan, { sourceObject,
+        column_header: (hasFirstRowStyle || !tblPr) && row === 0,
         ...(text && { associationConfidence: 'native-cell' }), ...(isTableFormula(text) && { formulaSource: sourceObject }),
         ...(imageSources.length > 0 && { imageSources }) }));
     }
@@ -67,5 +71,7 @@ export function nativeTable(element: XmlNode, page: number, box: PptxBox | null,
   return tableRecord(page, box, rows.length, cols.length, cells, source, {
     columnWidths: cols.map(column => xmlInteger(get(column, 'w')) ?? 0),
     rowHeights: rows.map(row => xmlInteger(get(row, 'h')) ?? 0), geometryTrusted,
+    ...(hasFirstRowStyle && { firstRowStyle: true }),
+    ...(tblPr && !hasFirstRowStyle && { cellHeaderPolicy: 'explicit' }),
   });
 }

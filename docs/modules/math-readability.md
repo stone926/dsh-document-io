@@ -1,6 +1,6 @@
 # 数学公式阅读表示
 
-Node 的 Word OMML 与 DOCX EQ 使用 [office-math-latex.ts](../../src/office-math-latex.ts) 进行 `latex-readability-v2` 整理。PPTX OMML、MTEF v3/v5、AxMath 和原始 DOC EQ 使用 [office-math-latex.ts](../../src/office-math-latex.ts)。两端提供源结构明确的脚标基底、根号索引、定界符生成和 LaTeX 片段整理。EQ 的准入与来源绑定见 [Word 源图](word-source-graph.md)。
+Node 的 Word OMML 与 DOCX EQ 使用 [office-math-latex.ts](../../src/office-math-latex.ts) 进行 `latex-readability-v3` 整理。PPTX OMML、MTEF v3/v5、AxMath 和原始 DOC EQ 使用 [office-math-latex.ts](../../src/office-math-latex.ts)。两端提供源结构明确的脚标基底、根号索引、定界符生成和 LaTeX 片段整理。EQ 的准入与来源绑定见 [Word 源图](word-source-graph.md)。
 
 Node 的字母分类和 Unicode 规范化使用运行时的 Unicode 数据。Word 读取指纹记录该数据版本。
 
@@ -8,7 +8,7 @@ Node 的字母分类和 Unicode 规范化使用运行时的 Unicode 数据。Wor
 
 解析器按控制词、转义字符、原始字符段及成对花括号分词。输入上限为 1,000,000 个字符、100,000 个 token、128 层分组。括号不配对、注释、词法控制命令或未列入当前命令集合的宏会使该次整理保留完整输入，并记录 `status=skipped` 及原因。
 
-立即相邻、内容为普通字母或数字的 `\mathrm` 分组合并；立即相邻的简单 `\text` 分组合并，并保留字面空格及允许的单字符转义。嵌套文本作用域、混合样式、源间距命令和诊断标记构成合并边界。后接下标、上标或撇号的最终分组保持独立，因而 `\mathrm{a}\mathrm{b}_{x}` 整理为 `\mathrm{a}\mathrm{b}_x` 时仍对 `b` 绑定脚标。已识别数学参数内可递归整理；文本命令与带星号的运算符名称参数保持其词法边界，命令和参数之间的普通空白也计入作用域识别。
+立即相邻、采用相同 `\mathrm`、`\mathbf` 或 `\boldsymbol` 样式且内容为字母或数字的分组合并。立即相邻的简单 `\text` 分组合并，并保留字面空格及允许的单字符转义。嵌套文本作用域、混合样式、源间距命令和诊断标记构成合并边界。后接下标、上标或撇号的最终分组保持独立，因而 `\mathrm{a}\mathrm{b}_{x}` 整理为 `\mathrm{a}\mathrm{b}_x` 时仍对 `b` 绑定脚标。已识别数学参数内可递归整理。文本命令与带星号的运算符名称参数保持其词法边界，命令和参数之间的普通空白也计入作用域识别。
 
 对明确不接受参数的符号/内建函数命令，在控制词边界已由后续 ASCII 标点、数字、空格、另一个命令或末尾确定时，删除用于分隔控制词的空 `{}`。已列入 `INFIX_SYMBOLS` 的中缀运算符与关系符号后接 ASCII 字母时，将 `{}` 换成由 TeX 控制词扫描器消耗的空格，例如 `z_1\pm{}z_2` 与 `\Leftrightarrow{}a` 分别成为 `z_1\pm z_2` 与 `\Leftrightarrow a`；命令与后续变量仍是独立 token。其他符号后接 ASCII 字母、以及所有符号后接非 ASCII 字符、脚标或撇号时保留 `{}`。例如 `\Delta{}=` 整理为 `\Delta=`，`\Delta{}E`、`\alpha{}ο` 保持原串，`\alpha{}_{x}` 整理为 `\alpha{}_x` 并保留空分组的绑定位置。
 
@@ -16,7 +16,7 @@ Node 的字母分类和 Unicode 规范化使用运行时的 Unicode 数据。Wor
 
 数学上下标参数恰为单个 ASCII 字母或数字时，移除参数花括号；纯单子分组链一次展开。例如 `z_{1}`、`x^{2}`、`z_{{{1}}}` 分别整理为 `z_1`、`x^2`、`z_1`。紧随参数的普通字符为字母、数字、非 ASCII 字符或小数形式的“点号＋数字”时，最外层花括号保留，避免 `z_{1}2` 变成视觉上容易误读的 `z_12`。多字符、空参数、命令、样式、显式空格或间距、Unicode 和标点脚标保留分组；复合脚标内部可递归整理，例如 `x^{y_{1}}` 变成 `x^{y_1}`。`array`、`alignedat` 的配置参数采用独立语法，含这些环境的输入不应用脚标去括号规则。
 
-源转换器在生成脚标结构时，仅对单个 ASCII 字母或数字基底省略外组，使 `{z}_{1}` 成为 `z_1`；复合基底、已有脚标、命令和空基底仍分组。根号次数为单个 ASCII 字母或数字时生成 `\sqrt[3]{x}` 一类形式；复合索引继续分组，保留源 `]` 的可选参数边界。OMML 与 MTEF 的定界符生成器省略标点定界符后的自动空格，并为两端的命名定界符保留控制词分隔，例如 `\left(x\right)` 与 `\left\langle x\right\rangle y`。整理器对输入中的间距命令原样保留。这些整理保持数学绑定与样式作用域；单原子基底去分组可能改变 TeX 字体的斜体修正及脚标像素位置，阅读表示不保证原件排版度量一致。
+源转换器在生成脚标结构时，仅对单个 ASCII 字母或数字基底省略外组，使 `{z}_{1}` 成为 `z_1`；复合基底、已有脚标、命令和空基底仍分组。根号次数为单个 ASCII 字母或数字时生成 `\sqrt[3]{x}` 一类形式；复合索引继续分组，保留源 `]` 的可选参数边界。OMML 与 MTEF 的定界符生成器省略标点定界符后的自动空格，并为两端的命名定界符保留控制词分隔，例如 `\left(x\right)` 与 `\left\langle x\right\rangle y`。这些整理保持数学绑定与样式作用域；单原子基底去分组可能改变 TeX 字体的斜体修正及脚标像素位置，阅读表示不保证原件排版度量一致。
 
 ## 转换器输出约定
 
@@ -46,13 +46,15 @@ Word 的线性源文本为函数参数添加括号。`m:func/m:e` 的可见内�
 
 ## 输出证据与边界
 
-各静态转换器的 `provenance.readability` 包含版本、整理输入 SHA-256、实际规则次数和状态。MTEF 另含 `sourceFunctions` 和 `sourceSpacing`，其中间距的字节范围相对于 MTEF 负载起始位置。OMML 转换器版本为 `omml-latex-v7`，MTEF 为 `mtef-static-latex-v5`，AxMath 为 `axmath-static-latex-v2`。
+各静态转换器的 `provenance.readability` 包含版本、整理输入 SHA-256、实际规则次数和状态。MTEF 另含 `sourceFunctions` 和 `sourceSpacing`，其中间距的字节范围相对于 MTEF 负载起始位置。OMML 转换器版本为 `omml-latex-v8`，MTEF 为 `mtef-static-latex-v5`，AxMath 为 `axmath-static-latex-v2`。
 
-Word 源图构建在访问已解析的 OMML 节点时调用 [office-math-omml.ts](../../src/office-math-omml.ts)。[word-omml.ts](../../src/word-omml.ts) 将转换结果、诊断与 [word-omml-text.ts](../../src/word-omml-text.ts) 生成的 `omml-recursive-text-v3` 线性源文本绑定到同一公式对象。通过验证的 Word 2010 run 文字填充保留在源 XML 和 `provenance.wordRunAppearance`，其中记录 XML 片段和公式内路径。合法的 Word 批注范围、批注引用、字符样式引用及上次分页标记保留在源 XML。位于公式末端的普通换行和批注引用分别投影为公式后的换行及批注锚点。线性表示显示数学结构与未解释内容。`mathProfile` 保存转换版本、诊断与排版说明。诊断记录相对于公式根的节点路径及源 XML 片段。LaTeX 转换失败时读取线性源文本。超过单公式源片段的 1,000,000 UTF-8 字节预算时，阅读表示标为 `blocked`。
+Word 源图构建在访问已解析的 OMML 节点时调用 [office-math-omml.ts](../../src/office-math-omml.ts)。[word-omml.ts](../../src/word-omml.ts) 将转换结果、诊断与 [word-omml-text.ts](../../src/word-omml-text.ts) 生成的 `omml-recursive-text-v4` 线性源文本绑定到同一公式对象。通过验证的 Word 2010 run 文字填充保留在源 XML 和 `provenance.wordRunAppearance`，其中记录 XML 片段和公式内路径。合法的 Word 批注范围、批注引用、字符样式引用及上次分页标记保留在源 XML。位于公式末端的普通换行和批注引用分别投影为公式后的换行及批注锚点。线性表示显示数学结构与未解释内容。`mathProfile` 保存转换版本、诊断与排版说明。诊断记录相对于公式根的节点路径及源 XML 片段。LaTeX 转换失败时读取线性源文本。超过单公式源片段的 1,000,000 UTF-8 字节预算时，阅读表示标为 `blocked`。
 
 PPTX 公式由 `pptx-compat.ts` 取转换结果的文本，以 `$…$` 写入当前幻灯片的段落，并以诊断是否为空区分完整与部分转换。PPTX parse 指纹纳入 OMML 转换器和共享 LaTeX 模块的内容摘要。源 XML、二进制摘要、未解释字节区间与可见局部解释标记由对应转换器保存。
 
-整理只改变已界定的 LaTeX 表达冗余。代数等价化、变量乘积转为函数、间距删除、箭头方向/位置改写和缺失内容补全均没有整理规则；斜体字母数字符号、n-ary 上下限位置与 EF08 字距的处理位于上述转换器生成阶段，整理器不对完成的字符串做对应改写。结果继续受源转换器的有限语法、Unicode TeX 字体与数学包要求以及未知内容的局部解释范围约束。
+公式整理保留数学结构。数学作用域内有四个或更多连续 `\ ` 且后方无脚标或撇号时，用 `\quad` 表示分隔，并记录整理次数。其他显式间距命令保持原样。转换结果受源转换器的有限语法、Unicode TeX 字体与数学包要求及未知内容的局部解释范围约束。
+
+OMML 中通过结构和属性检查的 Word 书签与拼写、语法校对标记保留在源 XML 中。数学 LaTeX 和线性源文本跳过这些定位标记。
 
 Word 图物化的测试覆盖原生 OMML 和嵌入 CFB 对象。[OMML 测试](../../test/word-omml.test.js) · [MTEF 与 AxMath 测试](../../test/word-embedded-math.test.js)。
 
@@ -61,5 +63,9 @@ Word 图物化的测试覆盖原生 OMML 和嵌入 CFB 对象。[OMML 测试](..
 Node 的 [symbol-maps.ts](../../src/symbol-maps.ts) 从同一份 `symbol-maps.json` 读取固定字体编码表及精确字体别名。Symbol 映射结合 ReportLab 4.4.10 SymbolEncoding/AGL 与 Unicode U+239B–U+23AE 具名技术部件；部件记录 `component=true` 和源 glyphName，不将多个源部件拼为完整括号。只有 F000–F0FF 私用字符按字节偏移还原；其他 PUA 不取低字节。未映射字符显示 `[U+XXXX]`，诊断码为 `SYMBOL_PUA_UNMAPPED`；已映射记录使用 `SYMBOL_PUA_DECODED`。
 
 OMML 使用来源 `m:r/w:rPr/w:rFonts` 的逐字符字体槽。PowerPoint 的 OMML 投影由 `pptx-compat-math.ts` 保留作用域内的 Word 与 DrawingML 运行属性，并把可验证的 DrawingML 字体上下文交给共享转换器。转换证据保存于 `provenance.symbolMappings` 及幻灯片审计中的 `mathDiagnostics` 和符号映射。未知 PUA 在 LaTeX 中显示 `\text{[U+XXXX]}`。空 OMML 记录 `MATH_SOURCE_EMPTY`，在幻灯片的源位置显示 `[equation unavailable: source empty]`。可用的 AlternateContent 图片继续提供视觉来源。
+
+Word 普通运行文字中，U+F020–U+F0FF 选中非符号字体槽时，可用其余槽中唯一已识别的符号字体解码。转换证据记录原字体解析结果、替代字体槽和锁定字表；若有多个不同的候选符号字体则保留未映射状态。
+
+Monotype Sorts 的稀疏字表依据 [SAS/GRAPH 字形表](https://support.sas.com/documentation/cdl/en/graphref/63022/PDF/default/graphref.pdf#page=193)，将 `0x34` 映射为 U+2714 `✔`，将 `0x38` 映射为 U+2718 `✘`。字表的名称匹配和摘要随其它锁定符号表一起记录。
 
 PowerPoint 的内部 OLE 公式通过共享的 CFB 公式读链解释 Equation Native、MathType MTEF 和 AxMath Contents。源流、载荷摘要和诊断关联到原对象，保存的预览仍可读取。载荷部分解码时，阅读保留已解码内容以及局部未解码标记。无法解码的对象记录 `MATH_OBJECT_NOT_DECODED`，并在没有可用预览时显示 `[equation object not decoded]`。详见 [Worker 与解析](worker-and-parsing.md)。

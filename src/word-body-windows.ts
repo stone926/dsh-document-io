@@ -3,8 +3,9 @@ import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { eachBounded, FILE_TASKS } from './bounded-tasks.js';
 import { aborted, DocumentError } from './errors.js';
+import { numberedLineBytes } from './reading-facts.js';
 import type { BoundResource, ResourceState, TextResource } from './resource-types.js';
-import { tableContextNumbers } from './resource-window.js';
+import { tableContinuationPlan } from './resource-window.js';
 import { loadLines } from './stored-lines.js';
 import { WORD_VIEW_MAX_LINES } from './word-projector.js';
 import { LARGE_WORD_PART_BYTES } from './word-package.js';
@@ -74,9 +75,28 @@ export class WordBodyWindows {
       loadLines(registry, state, manifest.index, start, limit, bound.args.signal, maxBytes);
     const resource: TextResource = { ...view, type: 'text', sealed: true, lines: await load(offset, window?.limit ?? totalLines, window?.maxBytes) };
     if (window) {
-      const numbers = tableContextNumbers(resource, offset, totalLines);
-      const header = numbers.length ? await load(numbers[0]!, numbers.length) : [];
-      resource.lineWindow = { start: offset, total: totalLines, context: header.map((text, i) => ({ number: numbers[i]!, text })) };
+      const plan = tableContinuationPlan(resource, offset, totalLines);
+      const context: { number: number; text: string }[] = [];
+      if (plan.lineNumbers.length) {
+        const first = plan.lineNumbers[0]!;
+        const spanCount = plan.lineNumbers.at(-1)! - first + 1;
+        const loaded = await load(first, spanCount, 1024);
+        let bytes = 0;
+        for (const number of plan.lineNumbers) {
+          const text = loaded[number - first];
+          if (text === undefined) break;
+          const line = { number, text };
+          bytes += numberedLineBytes(line);
+          if (context.length && bytes > 1024) break;
+          context.push(line);
+        }
+      }
+      resource.lineWindow = {
+        start: offset,
+        total: totalLines,
+        context,
+        ...(plan.merges?.length ? { merges: plan.merges } : {}),
+      };
     }
     return { state, resource, revision, accounting, hasOriginalFields };
   }

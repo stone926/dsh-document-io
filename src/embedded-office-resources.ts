@@ -42,20 +42,24 @@ export async function prepareEmbeddedOfficeReferences(owner: Pick<DocumentResour
   const references: EmbeddedOfficeReference[] = [];
   for (const placement of parseEmbeddedOfficeManifest(manifest)) {
     aborted(signal);
-    const { page, format, sha256, bytes } = placement;
+    const { page, format, sha256, bytes, addressSha256 } = placement;
+    const ordinal = (ordinals.get(page) ?? 0) + 1;
+    ordinals.set(page, ordinal);
     const key = embeddedOfficeArtifactKey(placement);
     const filename = placement.uniqueOriginalFilename ? placement.originalFilename : undefined;
-    const address = filename ? ['filename', filename] : ['payload', sha256];
+    const address = filename ? ['filename', filename, addressSha256 ?? sha256] : ['payload', addressSha256 ?? sha256];
     const identity = hash(jsonBytes([parent.sourceIdentity, parent.sourceHash, parentAlias, format, address]));
     let uri = aliases.get(identity);
     if (!uri) {
       const payload = parsed.artifacts[key];
       if (!Buffer.isBuffer(payload)) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Embedded Office source artifact is missing.');
+      const displayLabel = filename ?? `slide ${page} embedded object ${ordinal}.${format}`;
       const source: ResourceSource = {
-        sourcePath: `${parent.sourcePath} — embedded ${sha256.slice(0, 12)}.${format}`,
+        sourcePath: `${parent.sourcePath} — ${displayLabel}`,
         sourceIdentity: identity,
         sourceHash: sha256, world: parent.world, scope: parent.scope,
-        embedding: { root: { sourcePath, sourceIdentity, sourceHash, world }, depth, bytes, parentAlias, ...(filename && { filename }) },
+        embedding: { root: { sourcePath, sourceIdentity, sourceHash, world }, depth, bytes, parentAlias,
+          ...(filename && { filename }), ...(addressSha256 && { addressSha256 }) },
       };
       const registered = await owner.bind({ source: embeddedOfficeSource(bound.source, source, async () => payload), format, signal });
       if (registered.state.format !== format || registered.state.source.sourceIdentity !== identity) {
@@ -64,8 +68,6 @@ export async function prepareEmbeddedOfficeReferences(owner: Pick<DocumentResour
       uri = owner.registry.uri(registered.state.mount, 'reading.txt');
       aliases.set(identity, uri);
     }
-    const ordinal = (ordinals.get(page) ?? 0) + 1;
-    ordinals.set(page, ordinal);
     references.push({ ...placement, ordinal, uri });
   }
   return references;

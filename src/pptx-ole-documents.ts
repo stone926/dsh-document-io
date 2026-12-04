@@ -1,4 +1,4 @@
-import { hash } from 'node:crypto';
+import { createHash, hash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { identifyCfbDocument } from './cfb-directory.js';
@@ -34,9 +34,9 @@ const MAX_PROBES = 4096;
 const MAX_CHART_XML_BYTES = 8 * MIB;
 const MANIFEST_OVERHEAD = Buffer.byteLength(JSON.stringify({ schema: EMBEDDED_OFFICE_SCHEMA, documents: [] }));
 
-interface ZipPayload { format: OfficeZipFormat; workbook?: { archive: XlsxZip; part: string } }
+interface ZipPayload { format: OfficeZipFormat; archive: XlsxZip; workbookPart?: string }
 interface Payload {
-  format?: EmbeddedOfficeFormat; data: Buffer; wrapper?: OlePackageWrapper; workbook?: ZipPayload['workbook']; originalFilename?: string;
+  format?: EmbeddedOfficeFormat; data: Buffer; wrapper?: OlePackageWrapper; archive?: XlsxZip; workbookPart?: string; originalFilename?: string;
 }
 type StoredPayload = Omit<EmbeddedOfficePlacement, 'page' | 'sourceId' | 'sourceObject' | 'relationshipId'>;
 type Placement = Pick<EmbeddedOfficePlacement, 'page' | 'sourceId' | 'sourceObject' | 'relationshipId' | 'relatedPart'>;
@@ -76,7 +76,7 @@ async function zipPayload(data: Buffer, config: DocumentConfig, signal?: AbortSi
       observed += bytes;
       if (observed > Math.min(config.maxXmlBytes ?? Infinity, MIB)) pptxFailures.tooLarge('Embedded Office main XML header exceeds its byte budget.');
     });
-  if (valid) return { format, ...(format === 'xlsx' && { workbook: { archive, part } }) };
+  if (valid) return { format, archive, ...(format === 'xlsx' && { workbookPart: part }) };
 }
 
 function cfbFormat(file: CfbFile, config: DocumentConfig): EmbeddedOfficeFormat | 'standalone-chart' {
@@ -139,11 +139,13 @@ export class PptxOleDocuments {
   private readonly limits: DocumentConfig;
   private probes = 0;
   private probeBytes = 0;
+  private addressBytes = 0;
   private outputBytes = 0;
   private chartBytes = 0;
 
   constructor(private readonly pkg: PptxPackage, config: DocumentConfig, private readonly outputDir: string,
-    private readonly reserve: (bytes: number) => boolean, private readonly depth: number, private readonly signal?: AbortSignal) {
+    private readonly reserve: (bytes: number) => boolean, private readonly depth: number, private readonly signal?: AbortSignal,
+    private readonly normalizedPpt = false) {
     this.limits = { ...config, maxInputBytes: Math.min(config.maxInputBytes, config.maxArtifactBytes, MAX_EMBEDDED_OFFICE_PART_BYTES),
       maxUncompressedBytes: Math.min(config.maxUncompressedBytes ?? Infinity, MAX_EXPANDED_BYTES) };
   }
@@ -218,18 +220,20 @@ export class PptxOleDocuments {
       return;
     }
 
-    const { format, data, wrapper, workbook, originalFilename } = payload;
+    const { format, data, wrapper, archive, workbookPart, originalFilename } = payload;
     const wrappedFacts = wrapper && { wrapper, packageBytes: size, packageSha256: hash('sha256', raw, 'hex') };
-    if (workbook && !this.chartSummaries.has(key)) {
-      const summary = await readEmbeddedWorkbookCharts(workbook.archive, workbook.part, this.limits, bytes => this.reserveChart(bytes), this.signal);
+    if (archive && workbookPart && !this.chartSummaries.has(key)) {
+      const summary = await readEmbeddedWorkbookCharts(archive, workbookPart, this.limits, bytes => this.reserveChart(bytes), this.signal);
       if (summary && wrappedFacts) for (const chart of summary.charts) chart.fragment.container = wrappedFacts;
       this.chartSummaries.set(key, summary ?? null);
     }
     const charts = chartResult();
     if (this.depth >= MAX_EMBEDDED_OFFICE_DEPTH) { overallLimit(); return { relatedPart, charts }; }
     const sha256 = hash('sha256', data, 'hex'), file = `${EMBEDDED_OFFICE_DIRECTORY}/${sha256}.${format}`;
+    const addressSha256 = this.normalizedPpt && !original && archive ? await this.packageAddress(archive) : undefined;
     const stored: StoredPayload = { format, relatedPart, packageSha256: wrappedFacts ? wrappedFacts.packageSha256 : sha256,
-      packageBytes: size, sha256, bytes: data.length, file, ...(wrapper && { wrapper }), ...(originalFilename && { originalFilename }) };
+      packageBytes: size, sha256, bytes: data.length, file, ...(addressSha256 && { addressSha256 }),
+      ...(wrapper && { wrapper }), ...(originalFilename && { originalFilename }) };
     const document = this.namedPlacement(stored, placement, nameHint, original);
     const fresh = !this.files.has(file);
     if (!this.admit(document, fresh ? data.length : 0)) { overallLimit(); return { relatedPart, charts }; }
@@ -241,6 +245,24 @@ export class PptxOleDocuments {
     this.parts.set(key, stored);
     this.documents.push(document);
     return { document, relatedPart, charts };
+  }
+
+  private async packageAddress(archive: XlsxZip): Promise<string | undefined> {
+    const names = archive.physicalNames.filter(name => !name.endsWith('/')).sort();
+    const expanded = names.reduce((total, name) => total + archive.size(name)!, 0);
+    if (this.addressBytes + expanded > MAX_TOTAL_PROBE_BYTES) return;
+    this.addressBytes += expanded;
+    const digest = createHash('sha256').update('ooxml-members-v1\n');
+    try {
+      for (const name of names) {
+        const member = createHash('sha256');
+        for await (const chunk of archive.read(name, archive.size(name)!)) member.update(chunk);
+        digest.update(JSON.stringify([name, member.digest('hex')]) + '\n');
+      }
+      return digest.digest('hex');
+    } catch (error) {
+      if (!sourceFailure(error)) throw error;
+    }
   }
 
   private reserveChart(bytes: number): boolean {

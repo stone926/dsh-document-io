@@ -10,7 +10,7 @@ import type { XmlNode } from './word-xml.js';
 
 export { OMML_NAMESPACES, OMML_PROPERTIES, OMML_SLOTS, OMML_WORD_PROPERTIES } from './office-math-omml-properties.js';
 
-export const OMML_LATEX_VERSION = 'omml-latex-v7';
+export const OMML_LATEX_VERSION = 'omml-latex-v8';
 export const OMML_MAX_DEPTH = 128;
 const MAX_SOURCE_BYTES = 1_000_000;
 

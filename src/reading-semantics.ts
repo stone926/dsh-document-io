@@ -12,7 +12,7 @@ const STRUCTURE_LOSS_CODES = new Set([
   'TABLE_STRUCTURE_UNVERIFIED',
   'TABLE_GEOMETRY_UNVERIFIED',
 ]);
-const VISUAL_ONLY_CODES = new Set(['TABLE_VISUAL_ONLY', 'TABLE_IMAGE_CELLS', 'PDF_NO_NATIVE_TEXT']);
+const VISUAL_ONLY_CODES = new Set(['TABLE_VISUAL_ONLY', 'TABLE_IMAGE_CELLS', 'PDF_NO_NATIVE_TEXT', 'PDF_SPARSE_TEXT_OVER_IMAGE']);
 
 const DEGRADED_CODES = new Set([
   'SYMBOL_PUA_UNMAPPED',
@@ -22,6 +22,7 @@ const DEGRADED_CODES = new Set([
   'PDF_CONTROL_CHARACTERS',
   'PDF_NONCHARACTERS',
   'PDF_UNICODE_MAPPING_ERRORS',
+  'PDF_FONT_ENCODING_UNVERIFIED',
   'MATH_SOURCE_EMPTY',
   'MATH_SOURCE_UNRESOLVED',
   'MATH_OBJECT_PARTIAL',
@@ -29,6 +30,9 @@ const DEGRADED_CODES = new Set([
   'TABLE_STRUCTURE_UNVERIFIED',
   'TABLE_SPAN_OVERLAP_REPAIRED',
   'TABLE_FORMULA_CELLS_ATTACHED',
+  'TABLE_OVERLAY_SHAPES',
+  'TABLE_OVERLAP_DETECTED',
+  'PPTX_OLE_SLIDE_UNVERIFIED',
   'PPTX_EMBEDDED_WORD_LIMIT',
   'PPTX_EMBEDDED_WORD_PARTIAL',
   'PPTX_EMBEDDED_WORD_UNAVAILABLE',
@@ -70,11 +74,12 @@ const FALLBACK_CODE = 'EXTRACTION_COVERAGE';
 const EBOOK_CODE = /^(EBOOK_[A-Z_]+):\s*/;
 const EVIDENCE_CODE = new RegExp(
   '^(SYMBOL_PUA_(?:DECODED|UNMAPPED)'
-  + '|TABLE_(?:VISUAL_ONLY|IMAGE_CELLS|GEOMETRY_UNVERIFIED|ASSOCIATION_UNAVAILABLE)'
+  + '|TABLE_(?:VISUAL_ONLY|IMAGE_CELLS|GEOMETRY_UNVERIFIED|ASSOCIATION_UNAVAILABLE|OVERLAY_SHAPES|OVERLAP_DETECTED)'
+  + '|PPTX_(?:OLE_SLIDE_UNVERIFIED|DIAGRAM_LAYOUT)'
   + '|PPTX_EMBEDDED_(?:WORD|DOCUMENT)_(?:LIMIT|PARTIAL|UNAVAILABLE)'
   + '|MATH_[A-Z_]+|READING_ORDER_[A-Z_]+):',
 );
-const CODED_SLIDE_PREFIX = /^(?:TABLE_GEOMETRY_UNVERIFIED|PPTX_EMBEDDED_(?:WORD|DOCUMENT)_(?:PARTIAL|UNAVAILABLE)|MATH_OBJECT_PARTIAL): slide (\d+) /;
+const CODED_SLIDE_PREFIX = /^(?:TABLE_(?:GEOMETRY_UNVERIFIED|OVERLAY_SHAPES|OVERLAP_DETECTED)|PPTX_(?:OLE_SLIDE_UNVERIFIED|DIAGRAM_LAYOUT)|PPTX_EMBEDDED_(?:WORD|DOCUMENT)_(?:PARTIAL|UNAVAILABLE)|MATH_OBJECT_PARTIAL): slide (\d+) /;
 const SLIDE_PREFIX = /^Slide ([1-9]\d*): /;
 const PAGE_PREFIX = /^Physical page ([1-9]\d*): /;
 
@@ -142,6 +147,7 @@ const GRID_WARNING_FAMILIES: readonly WarningFamily[] = [
   { code: 'GRID_MERGED_FOLLOWERS', pattern: /^Stored merged follower content remains in cell audit; (\d+) stored values/,
     counts: ['followers'] },
   { code: 'GRID_CELL_PREVIEWS', pattern: /^Long cells have explicitly marked previews/ },
+  { code: 'GRID_DRAWING_PREVIEWS', pattern: /^Long drawing paragraphs have explicitly marked previews/ },
   { code: 'GRID_CELL_BUDGET', pattern: /^The selected cell budget retained the leading stored records/ },
 ];
 
@@ -284,7 +290,10 @@ export function extractionAccounting(
 ): SourceAccounting {
   const readingImpact = emptyReadingImpact();
   readingImpact['deferred-visual'] = visualObjects;
-  readingImpact.degraded = alerts.filter(item => DEGRADED_CODES.has(item.code)).length;
+  readingImpact.degraded = alerts.filter(item =>
+    item.impact !== 'none' && DEGRADED_CODES.has(item.code)
+    && !(item.code === 'EBOOK_ACTIVE_CONTENT_OMITTED' && item.params?.scriptOnly === true),
+  ).length;
   if (!readingImpact.degraded && alerts.some(item => item.code === 'KNOWN_LOSS')) {
     readingImpact.degraded = 1;
   }

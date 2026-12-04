@@ -2,14 +2,35 @@ import { initMobiFile, initKf8File } from '@lingo-reader/mobi-parser';
 import { parseFragment } from 'parse5';
 import { DocumentError } from './errors.js';
 import { Kf8Text, type Kf8LinkFragment } from './ebook-kf8-text.js';
+import type { EbookNavigationEntry } from './ebook-parser.js';
 interface Limits { entries: number; expanded: number; depth: number; objects: number; xml: number }
 export interface MobiBuilder {
   lim: Limits;
-  document: { metadata: Record<string, unknown>; pictures?: Record<string, unknown>[]; linkTargets?: Record<string, { href?: string; attribute?: string; value?: string; sourceOffset?: number; reason?: string }> };
+  document: { metadata: Record<string, unknown>; pictures?: Record<string, unknown>[]; navigation?: EbookNavigationEntry[]; linkTargets?: Record<string, { href?: string; attribute?: string; value?: string; sourceOffset?: number; reason?: string }> };
   section(id: string, href: string, html: string, options?: { stylesheet?: (href: string) => string | undefined; sourceOffsets?: number[] }): { links: { href: string }[] };
 }
 function fail(message: string): never { throw new DocumentError('DOCUMENT_CORRUPT', message, { backend: 'node-ebook' }); }
 function budget(message: string): never { throw new DocumentError('DOCUMENT_TOO_LARGE', message, { backend: 'node-ebook' }); }
+interface MobiNavigationItem { label: string; href: string; children?: MobiNavigationItem[] }
+function mobiNavigation(builder: MobiBuilder, items: readonly MobiNavigationItem[], sourceHref: string): Set<string> {
+  const navigation: EbookNavigationEntry[] = [];
+  const positions = new Set<string>();
+  let count = 0;
+  const visit = (entries: readonly MobiNavigationItem[], depth: number) => {
+    if (depth > builder.lim.depth) budget('MOBI navigation depth exceeds its budget.');
+    for (const item of entries) {
+      if (++count > builder.lim.objects) budget('MOBI navigation item count exceeds its budget.');
+      const text = String(item.label ?? '').replace(/\s+/gu, ' ').trim();
+      const href = typeof item.href === 'string' ? item.href : '';
+      if (text) navigation.push({ href, text, depth, sourceHref });
+      if (href) positions.add(href);
+      if (item.children?.length) visit(item.children, depth + Number(Boolean(text)));
+    }
+  };
+  visit(items, 1);
+  if (navigation.length) builder.document.navigation = navigation;
+  return positions;
+}
 function positionSelector(source: string): { attribute: string; value: string } | undefined {
   const start = /^\s*<[a-z][\w:-]*\b/i.exec(source); if (!start) return;
   let quote = '', end = start[0].length;
@@ -233,11 +254,15 @@ export function decodeMobiText(bytes: Buffer, lim: Limits) {
   const header = mobiHeader(bytes, lim);
   return { header, ...plainMobiText(bytes, header, lim) };
 }
-function mobiSections(builder: MobiBuilder, html: string, raw: Buffer, encoding: number) {
+function mobiSections(builder: MobiBuilder, html: string, raw: Buffer, encoding: number, navigation: ReadonlySet<string>) {
   const breaks = [...html.matchAll(/<\s*(?:mbp:)?pagebreak\b[^>]*>/gi)], starts = [0, ...breaks.map(item => item.index! + item[0].length)];
   const sections = starts.map((start, index) => html.slice(start, breaks[index]?.index ?? html.length));
   if (sections.length > builder.lim.entries) budget('MOBI section budget exceeded.');
   const positions = new Set<number>();
+  for (const href of navigation) {
+    const value = /^filepos:(\d+)$/u.exec(href)?.[1];
+    if (value && Number.isSafeInteger(Number(value))) positions.add(Number(value));
+  }
   for (const match of html.matchAll(/<a\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi)) {
     const node = parseFragment(`${match[0]}</a>`).childNodes[0];
     if (!node || !('attrs' in node) || node.attrs.some(item => item.name === 'href')) continue;
@@ -268,9 +293,11 @@ export async function parseMobi(bytes: Buffer, format: string, builder: MobiBuil
   const encoding = header.encoding === 65001 ? 'utf-8' : 'windows-1252';
   const decoder = new TextDecoder(encoding, { fatal: true, ignoreBOM: true });
   if (!flows) {
+    let navigation: ReadonlySet<string> = new Set();
     if (header.exth) {
       const book = await initMobiFile(bytes, resourceDir);
       builder.document.metadata = { ...book.getMetadata() };
+      navigation = mobiNavigation(builder, book.getToc(), 'mobi:guide');
     } else {
       const record0 = header.offsets[header.start]!, firstEnd = header.offsets[header.start + 1] ?? bytes.length;
       const titleOffset = bytes.readUInt32BE(record0 + 84), titleLength = bytes.readUInt32BE(record0 + 88);
@@ -279,7 +306,7 @@ export async function parseMobi(bytes: Buffer, format: string, builder: MobiBuil
       builder.document.metadata = { title, encoding: header.encoding };
     }
     const text = Buffer.concat(records, total);
-    mobiSections(builder, decoder.decode(text), text, header.encoding);
+    mobiSections(builder, decoder.decode(text), text, header.encoding, navigation);
     return;
   }
   const book = await initKf8File(bytes, resourceDir);
@@ -287,7 +314,7 @@ export async function parseMobi(bytes: Buffer, format: string, builder: MobiBuil
   const spine = book.getSpine();
   if (!spine.length || spine.length > builder.lim.entries) fail('Invalid KF8 chapter count.');
   const text = new Kf8Text(records), fragments = new Map<number, Kf8LinkFragment | null>();
-  const positions = new Set<string>(), flowCache = new Map<number, string>();
+  const positions = mobiNavigation(builder, book.getToc(), 'kindle:ncx'), flowCache = new Map<number, string>();
   const decodeRange = (range: Buffer) => {
     try { return decoder.decode(range); }
     catch { fail('KF8 text range splits a source character encoding sequence.'); }

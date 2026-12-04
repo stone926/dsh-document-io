@@ -1533,3 +1533,67 @@ test('known-loss checks reuse source indexes without iterating every graph ledge
   for(const route of routes)assert.equal(project(route).semanticQuality,'known-loss');
   assert.deepEqual(visits,{objects:0,issues:0,representations:0},JSON.stringify(visits));
 });
+
+test('Word projection formats chromatic color, bold/italic/highlight exports, defers floating images, and skips white shading banners',()=>{
+  const g=fixture();
+  object(g,'p1','paragraph');
+  text(g,'empty','p1','',{style:{underline:'single'}});
+  text(g,'red','p1','重点',{style:{color:'C00000',b:true,i:true,highlight:'yellow'}});
+  object(g,'lnk','link','p1',{external:true,target:'https://example.com'});
+  text(g,'lt','lnk','链接');
+  const pic=object(g,'pic','picture','p1',{layout:{kind:'floating',anchorParagraphId:'p1'}},'body/pictures/1');
+  pic.representationIds.push('img1');
+  g.representations.push({id:'img1',sourceId:'pic',kind:'static-image',status:'ready',admission:'accepted',artifact:{path:`${'0'.repeat(64)}.png`,sha256:'0'.repeat(64),byteLength:10,width:20,height:30}});
+  text(g,'after','p1','正文');
+  object(g,'tbl','table',null,{},'body/tables/1');
+  object(g,'r1','row','tbl',{isHeader:true});
+  object(g,'c1','cell','r1',{row:1,column:1,backgroundColor:'#FFFFFF'});
+  object(g,'cp1','paragraph','c1');
+  text(g,'ct1','cp1','标题');
+  const out=projectWord(g,options);
+  assert.equal(out.lines[0],'<span data-color="#C00000"><mark data-highlight="yellow">重点</mark></span>链接正文');
+  assert.equal(out.lines[1],'[floating image body/pictures/1/preview.png]');
+  assert.ok(out.alerts.some(item=>item.code==='READING_ORDER_ANCHORED'));
+  assert.ok(!out.lines.some(line=>line.includes('cell background')));
+  assert.match(out.markdown,/<em><strong><span data-color="#C00000" style="color:#C00000"><mark data-highlight="yellow" style="background-color:#ffff00">重点<\/mark><\/span><\/strong><\/em>\[链接\]\(https:\/\/example\.com\)/);
+  assert.match(out.html,/color:#C00000/);
+  assert.match(out.html,/background-color:#ffff00/i);
+  assert.match(out.html,/<em><strong>/);
+  assert.match(out.html,/<a href="https:\/\/example\.com">链接<\/a>/);
+});
+
+test('reading escapes marker lookalikes across adjacent runs and inside table cells', () => {
+  const g = fixture();
+  object(g, 'p', 'paragraph');
+  text(g, 'a', 'p', 'Text <');
+  text(g, 'b', 'p', 'u>word</u> [im');
+  text(g, 'c', 'p', 'age example]');
+  object(g, 't', 'table');
+  object(g, 'c1', 'cell', 't', { row: 1, column: 1 });
+  object(g, 'c2', 'cell', 't', { row: 1, column: 2 });
+  text(g, 'c1-a', 'c1', 'Table [');
+  text(g, 'c1-b', 'c1', 'image example]');
+  text(g, 'c2-t', 'c2', 'Value');
+  const out = projectWord(g, options);
+  assert.equal(out.lines[0], 'Text \\<u>word\\</u> \\[image example]');
+  assert.equal(out.lines[2], '| Table \\[image example] | Value |');
+  assert.match(out.html, /Text &lt;u&gt;word&lt;\/u&gt; \[image example\]/);
+});
+
+test('Word table continuations retain grouped column labels and the merged value covering a later row', () => {
+  const g = fixture();
+  object(g, 't', 'table', null, {}, 'body/tables/1');
+  for (const [id, row, column, value, span] of [
+    ['label', 1, 1, 'Test scores', { columnSpan: 3 }],
+    ['group', 2, 1, 'Group', {}], ['person', 2, 2, 'Participant', {}], ['score', 2, 3, 'Score', {}],
+    ['merge', 3, 1, 'Team A', { rowSpan: 2 }], ['one', 3, 2, '11', {}], ['two', 3, 3, '23', {}],
+    ['three', 4, 2, '12', {}], ['four', 4, 3, '24', {}],
+  ]) {
+    object(g, id, 'cell', 't', { row, column, ...span });
+    text(g, `${id}-text`, id, value);
+  }
+  const out = projectWordReading(g, options);
+  assert.deepEqual(out.tableContexts, [{ startLine: 1, endLine: 5, header: { startLine: 2, endLine: 3 },
+    rows: [{ startLine: 2, firstRow: 1, rowCount: 4, linesPerRow: 1 }],
+    merges: [{ firstRow: 3, lastRow: 4, token: 'r3c1:r4c1="Team A"' }] }]);
+});

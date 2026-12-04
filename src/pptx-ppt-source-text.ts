@@ -19,6 +19,7 @@ interface TargetBody { text: string; segments: TextSegment[]; id: number; bounds
 type Correspondence = 'round-trip-shape-id' | 'client-anchor';
 interface Match { body: PptTextBodyEvidence; basis: Correspondence }
 const MAX_GEOMETRY_CANDIDATES = 32;
+export const MIN_PPT_SLIDE_PAIRING_TEXT = 12;
 
 export function pptAnchorToEmu(anchor: PptBounds): PptBounds {
   const scale = 914400 / 576;
@@ -113,9 +114,9 @@ function locateBodies(root: XmlNode, potential: readonly PptTextBodyEvidence[], 
 }
 
 export function matchOriginalPptSlide(
-  root: XmlNode, source: PptSlideTextEvidence,
+  root: XmlNode, source: PptSlideTextEvidence, minTextLength = MIN_PPT_SLIDE_PAIRING_TEXT,
 ): { normalizedShapeId: number; originalTextRecord: PptTextBodyEvidence['record'] } | undefined {
-  const bodies = source.bodies.filter(body => (body.shape?.anchor || body.shape?.roundTripId) && body.text.trim().length >= 12);
+  const bodies = source.bodies.filter(body => (body.shape?.anchor || body.shape?.roundTripId) && body.text.trim().length >= minTextLength);
   for (const [target, match] of locateBodies(root, bodies, 3)) {
     if (match) return { normalizedShapeId: target.id, originalTextRecord: match.body.record };
   }

@@ -1,9 +1,11 @@
 import type { TableReadingAtom } from './grid-types.js';
+import type { RubyLineSpan } from './resource-types.js';
 
 export interface EbookReadingPiece {
   text: string;
   marker?: true;
   pictures?: number[];
+  ruby?: { base: string; reading: string };
 }
 
 export interface EbookCellPiece extends EbookReadingPiece {
@@ -16,9 +18,15 @@ export function ebookMarker(text: string, pictures?: number[]): EbookReadingPiec
 }
 
 const RESERVED_START = new RegExp(
-  '^\\s*\\[(?:page|slide|sheet|workbook|formula|table|image|figure|media|textbox|labels|drawing|comment|footnote|endnote'
-  + '|note|small|code|continued)\\b', 'iu',
+  '^(?:\\s*\\[(?:page|slide|sheet|workbook|formula|table|image|floating image|glyph image|inline image|figure|media|textbox|labels|drawing'
+  + '|comment|footnote|endnote|notes?|\\/note|small|code|\\/code|sidebar|\\/sidebar|continued|noteref|Nested table)\\b'
+  + '|\\s*#{1,6}\\s|\\s*>)',
+  'iu',
 );
+const INLINE_RESERVED = /\[(?=(?:note:|\/note\]|small:|image \d|glyph image \d|inline image \d|media \d|formula:|noteref\b|Nested table \d|code\]|\/code\]|sidebar\]|\/sidebar\]))/giu;
+export function escapeEbookInline(text: string) {
+  return text.replace(INLINE_RESERVED, '\\[').replace(/<(\/?(?:em|i)>)/giu, '\\<$1');
+}
 const CONTINUED = '[continued] ';
 export const EBOOK_ATOMIC_LINE_LIMIT = 16_384;
 export const EBOOK_READING_LINE_LIMIT = EBOOK_ATOMIC_LINE_LIMIT + CONTINUED.length + 1;
@@ -26,7 +34,7 @@ export const EBOOK_READING_LINE_LIMIT = EBOOK_ATOMIC_LINE_LIMIT + CONTINUED.leng
 function normalizedLines(parts: readonly EbookCellPiece[]): EbookCellPiece[][] {
   const lines: EbookCellPiece[][] = [[]];
   for (const piece of parts) {
-    if (piece.marker) {
+    if (piece.marker || piece.ruby) {
       lines.at(-1)!.push(piece);
       continue;
     }
@@ -36,15 +44,15 @@ function normalizedLines(parts: readonly EbookCellPiece[]): EbookCellPiece[][] {
       const line = lines.at(-1)!;
       const previous = line.at(-1);
       const text = fragment.replace(/\s+/gu, ' ');
-      if (previous && !previous.marker) previous.text += previous.text.endsWith(' ') && text.startsWith(' ')
+      if (previous && !previous.marker && !previous.ruby) previous.text += previous.text.endsWith(' ') && text.startsWith(' ')
         ? text.slice(1) : text;
       else line.push({ text });
     }
   }
   return lines.map(line => {
     const first = line[0], last = line.at(-1);
-    if (first && !first.marker) first.text = first.text.trimStart();
-    if (last && !last.marker) last.text = last.text.trimEnd();
+    if (first && !first.marker && !first.ruby) first.text = first.text.trimStart();
+    if (last && !last.marker && !last.ruby) last.text = last.text.trimEnd();
     return line.filter(piece => piece.text);
   });
 }
@@ -98,14 +106,30 @@ export function ebookTableCell(parts: readonly EbookCellPiece[]) {
   };
 }
 
-export function wrapEbookPieces(parts: readonly EbookReadingPiece[], width: number, continuation: string): EbookReadingPiece[] {
-  const lines: EbookReadingPiece[] = [];
+interface WrappedEbookLine extends EbookReadingPiece {
+  rubySpans?: RubyLineSpan[];
+}
+
+export function wrapEbookPieces(parts: readonly EbookReadingPiece[], width: number, continuation: string): WrappedEbookLine[] {
+  const lines: WrappedEbookLine[] = [];
   let line = '', continued = false, startsWithMarker = false, hasVisible = false;
   let pictures: number[] = [];
+  let rubySpans: RubyLineSpan[] = [];
   const finish = (nextContinued: boolean) => {
-    const escaped = !continuation || startsWithMarker || !RESERVED_START.test(line) ? line : `\\${line}`;
-    lines.push({ text: `${continued ? continuation : ''}${escaped}`, ...(pictures.length ? { pictures } : {}) });
+    const escapedStart = Boolean(continuation && !startsWithMarker && RESERVED_START.test(line));
+    const escaped = escapedStart ? `\\${line}` : line;
+    const prefix = continued ? continuation : '';
+    const shift = prefix.length + (escapedStart ? 1 : 0);
+    const shiftedRuby = rubySpans.length
+      ? rubySpans.map(span => ({ ...span, start: span.start + shift, end: span.end + shift }))
+      : undefined;
+    lines.push({
+      text: `${prefix}${escaped}`,
+      ...(pictures.length ? { pictures } : {}),
+      ...(shiftedRuby ? { rubySpans: shiftedRuby } : {}),
+    });
     pictures = [];
+    rubySpans = [];
     line = '';
     continued = nextContinued;
     startsWithMarker = false;
@@ -120,13 +144,18 @@ export function wrapEbookPieces(parts: readonly EbookReadingPiece[], width: numb
   };
   const limit = () => Math.max(2, width - (continued ? continuation.length : 0));
   for (const part of parts) {
-    if (part.marker) {
+    if (part.marker || part.ruby) {
       if (line && line.length + part.text.length > limit()) finish(true);
-      append(part.text, true);
+      const start = line.length;
+      append(part.text, Boolean(part.marker));
+      if (part.ruby) {
+        rubySpans.push({ start, end: line.length, base: part.ruby.base, reading: part.ruby.reading });
+      }
       for (const occurrence of part.pictures ?? []) pictures.push(occurrence);
       continue;
     }
-    for (const [index, text] of part.text.split('\n').entries()) {
+    const safePart = continuation ? escapeEbookInline(part.text) : part.text;
+    for (const [index, text] of safePart.split('\n').entries()) {
       if (index) finish(false);
       for (let start = 0; start < text.length;) {
         if (line.length >= limit()) finish(true);
@@ -148,3 +177,5 @@ export function wrapEbookPieces(parts: readonly EbookReadingPiece[], width: numb
 export function wrapEbookReading(parts: readonly EbookReadingPiece[], width: number, continuation = CONTINUED): string[] {
   return wrapEbookPieces(parts, width, continuation).map(piece => piece.text);
 }
+
+export { CONTINUED as EBOOK_CONTINUATION_MARKER };

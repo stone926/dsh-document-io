@@ -79,6 +79,83 @@ async function service(t, input, config = {}) {
   return { app, args: { source, format: 'pptx' }, calls, workspace };
 }
 
+test('PPTX cover evidence follows layer order and validated opacity', async t => {
+  const parts = unzipSync(file());
+  const pic = (id, rel, y) => `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Cover"/></p:nvPicPr>
+    <p:blipFill><a:blip r:embed="${rel}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+    <p:spPr><a:xfrm>${bounds(99, y, 40, 12)}</a:xfrm><a:prstGeom prst="rect"/></p:spPr></p:pic>`;
+  const picturePath = 'ppt/media/transparent.png';
+  parts[picturePath] = await sharp({ create: { width: 2, height: 2, channels: 4,
+    background: { r: 128, g: 128, b: 128, alpha: 0 } } }).png().toBuffer();
+  parts['ppt/slides/_rels/first.xml.rels'] = strToU8(rels(
+    ['image', 'image', '../media/picture.png'], ['alpha', 'image', '../media/transparent.png']));
+  parts['ppt/slides/first.xml'] = strToU8(slide(shape(14, paragraph('Covered author text'), 100, 101) + pic(15, 'image', 100)
+    + shape(16, paragraph('Through transparent image'), 100, 201) + pic(17, 'alpha', 200)
+    + pic(18, 'image', 300) + shape(19, paragraph('In front of image'), 100, 301)));
+  const { app, args } = await service(t, Buffer.from(zipSync(parts)));
+  const read = await app.readResource({ ...args, page: 1, limit: 80 });
+  const lines = read.lines.map(line => line.text).join('\n');
+  assert.doesNotMatch(lines, /Covered author text/u);
+  assert.match(lines, /Through transparent image/u);
+  assert.match(lines, /In front of image/u);
+  const records = await app.readResource({ ...args, resourceUri: read.root + 'slides/1/data.json', limit: 250 });
+  assert.ok(JSON.parse(records.lines.map(line => line.text).join('\n')).records.some(({ item }) =>
+    item.text === 'Covered author text' && item.occluded === true));
+});
+
+test('PPTX exposes visual layers beside a table and keeps numeric overlay rows as values', async t => {
+  const parts = unzipSync(file());
+  const values = (id, y, x, title, entries) => `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Table"/></p:nvGraphicFramePr>
+    <p:xfrm>${bounds(x, y, 300, 120)}</p:xfrm><a:graphic><a:graphicData uri="${A}/table">
+      <a:tbl><a:tblPr firstRow="1"/><a:tblGrid><a:gridCol w="150"/><a:gridCol w="150"/></a:tblGrid>
+      ${[title, entries].map(row => `<a:tr h="60">${row.map(value => `<a:tc><a:txBody>${paragraph(value)}</a:txBody></a:tc>`).join('')}</a:tr>`).join('')}
+      </a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+  const custom = (id, x) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Path"/></p:nvSpPr>
+    <p:spPr><a:xfrm>${bounds(x, 205, 10, 15)}</a:xfrm><a:custGeom><a:pathLst><a:path>
+      <a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="10" y="15"/></a:lnTo>
+    </a:path></a:pathLst></a:custGeom></p:spPr></p:sp>`;
+  parts['ppt/slides/first.xml'] = strToU8(slide(custom(20, 130) + values(21, 200, 100, ['Monday', 'Tuesday'], ['Task', 'Quiz'])
+    + values(22, 203, 100, ['9.14', '9.15'], ['9.21', '9.22']) + custom(23, 150)));
+  const { app, args } = await service(t, Buffer.from(zipSync(parts)));
+  const read = await app.readResource({ ...args, page: 1, limit: 80 });
+  const lines = read.lines.map(line => line.text).join('\n');
+  assert.match(lines, /positioned drawing overlays; overlaps another table; view="image" page=1/u);
+  assert.match(lines, /r1c1="9\.14" r1c2="9\.15"/u);
+  const data = await app.readResource({ ...args, resourceUri: read.root + 'slides/1/tables/2/data.json', limit: 250 });
+  const evidence = JSON.parse(data.lines.map(line => line.text).join('\n'));
+  assert.equal(evidence.firstRowStyle, true);
+  assert.equal(evidence.projection.sourceHeader, false);
+  assert.deepEqual(evidence.overlappingTables.map(({ ordinal, position }) => [ordinal, position]), [[1, 'below']]);
+  assert.deepEqual(evidence.visualOverlays.map(({ sourceObject, geometry }) => [sourceObject, geometry]),
+    [['ppt/slides/first.xml#shape-23', 'custom-path']]);
+});
+
+test('PPTX binds independent equations to literal gaps in a single line and locates unresolved text overlays', async t => {
+  const parts = unzipSync(file());
+  const positioned = (id, x, y, width, height, content) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}"/></p:nvSpPr>
+    <p:spPr><a:xfrm>${bounds(x, y, width, height)}</a:xfrm></p:spPr>
+    <p:txBody><a:bodyPr wrap="none"/>${content}</p:txBody></p:sp>`;
+  const math = text => `<a:p><d:m><m:oMath><m:r><m:t>${text}</m:t></m:r></m:oMath></d:m></a:p>`;
+  parts['ppt/slides/first.xml'] = strToU8(slide(
+    positioned(2, 50, 50, 400, 50, paragraph('For    and    define.'))
+    + positioned(4, 200, 55, 55, 35, math('y')) + positioned(3, 110, 55, 55, 35, math('x'))
+    + positioned(5, 50, 160, 400, 100, paragraph('First row') + paragraph('Second row'))
+    + positioned(6, 200, 200, 55, 35, math('z'))));
+  const { app, args } = await service(t, Buffer.from(zipSync(parts)));
+  const read = await app.readResource({ ...args, page: 1, limit: 80 });
+  const lines = read.lines.map(line => line.text).join('\n');
+  assert.match(lines, /^For \$x\$ and \$y\$ define\.$/mu);
+  assert.match(lines, /^\[positioned equation; verify text association; view="image" page=1\] \$z\$$/mu);
+  const detail = await app.readResource({ ...args, resourceUri: read.root + 'slides/1/data.json', limit: 250 });
+  const records = JSON.parse(detail.lines.map(line => line.text).join('\n')).records.map(({ item }) => item);
+  const prose = records.find(item => item.text === 'For    and    define.');
+  assert.deepEqual(prose.prov[0].readingPosition.formulas.map(({ sourceObject, start, end }) => [sourceObject, start, end]), [
+    ['ppt/slides/first.xml#shape-3/paragraph-1', 3, 7],
+    ['ppt/slides/first.xml#shape-4/paragraph-1', 10, 14],
+  ]);
+  assert.equal(records.find(item => item.text === '$z$').positionedOverText, 'ppt/slides/first.xml#shape-5');
+});
+
 const equation = (id, name, x, y = 240) => frame(id, object(name, 'Equation.DSMT4', { saved: true }))
   .replace(/<p:xfrm>.*?<\/p:xfrm>/u, '<p:xfrm>' + bounds(x, y, 40, 12) + '</p:xfrm>');
 const mtef = (character, extra = []) => mathTypeOle(Buffer.concat([
@@ -103,8 +180,8 @@ test('positioned decoded equation previews remain available as table cell eviden
   assert.match(view(reading), /r2c1="\$x\$"/u);
   assert.match(view(reading), /1 positioned formula outside the grid; view="image" page=1/u);
   assert.match(view(reading), /^\$z\$$/mu);
-  assert.doesNotMatch(view(reading), /\[figure slides\/1\/figures\/2\//u);
-  assert.match(view(reading), /\[figure slides\/1\/figures\/3\/image\.png\]/u);
+  assert.doesNotMatch(view(reading), /\[(?:figure|equation preview) slides\/1\/figures\/2\//u);
+  assert.match(view(reading), /\[equation preview slides\/1\/figures\/3\/image\.png\]/u);
   const grid = await app.readResource({ ...args, resourceUri: reading.root + 'slides/1/tables/1/grid.txt' });
   assert.ok(grid.references.some(reference => reference.label === 'Saved formula previews by cell'));
   assert.ok(grid.references.some(reference => reference.label === 'Slide text with positioned formulas'));

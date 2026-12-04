@@ -120,6 +120,32 @@ function compiledUnicodeMap(declaration: PdfCMapDeclaration | undefined): Unicod
   return compiled;
 }
 
+const CORRUPT_CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd]/u;
+
+export function auditPdfToUnicodeCMap(declaration: PdfCMapDeclaration | undefined): 'corrupt-tounicode' | undefined {
+  if (!declaration || !('stream' in declaration)) return undefined;
+  const map = parsePdfCMap(declaration, true);
+  if (!map || !map.rules.length) return undefined;
+  let examined = 0;
+  let totalMapped = 0;
+  let controlMapped = 0;
+  const targetCounts = new Map<string, number>();
+  for (const rule of map.rules) {
+    for (let code = rule.low; code <= rule.high && examined < 2048; code++, examined++) {
+      const decoded = decodeRule(rule, code);
+      if (decoded === undefined) continue;
+      totalMapped++;
+      if (CORRUPT_CONTROL.test(decoded)) controlMapped++;
+      targetCounts.set(decoded, (targetCounts.get(decoded) ?? 0) + 1);
+    }
+    if (examined >= 2048) break;
+  }
+  if (controlMapped >= 2) return 'corrupt-tounicode';
+  if ((targetCounts.get('\u00ff') ?? 0) >= 4) return 'corrupt-tounicode';
+  if (totalMapped >= 16 && targetCounts.size / totalMapped < 0.55) return 'corrupt-tounicode';
+  return undefined;
+}
+
 export function pdfToUnicodeDecoder(font: FontDeclaration): PdfToUnicodeDecoder | undefined {
   const encoding = encodingWidth(font);
   if (!encoding) return;

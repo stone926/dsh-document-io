@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { parse, parseFragment, serialize, type DefaultTreeAdapterMap } from 'parse5';
-import type { EbookDocument, EbookSection } from './ebook-parser.js';
+import { resolveEbookTarget, type EbookDocument, type EbookNavigationEntry, type EbookSection } from './ebook-parser.js';
 import type { EbookImageAsset, EbookImageManifest } from './ebook-images.js';
 import { ebookImageType, normalizeEbookImage } from './ebook-images.js';
 import { aborted, DocumentError } from './errors.js';
@@ -14,6 +14,18 @@ type Node = DefaultTreeAdapterMap['node'];
 type Element = DefaultTreeAdapterMap['element'];
 export interface EbookExportIssue { code: string; section: number; sections?: number[]; source: string; message: string }
 export interface EbookHtmlExport { main: 'index.html'; files: { name: string; bytes: Buffer }[]; issues: EbookExportIssue[] }
+interface ContentsItem { entry: EbookNavigationEntry; children: ContentsItem[] }
+function contentsTree(entries: readonly EbookNavigationEntry[]): ContentsItem[] {
+  const roots: ContentsItem[] = [];
+  const ancestors: ContentsItem[] = [];
+  for (const entry of entries) {
+    while (ancestors.length && ancestors.at(-1)!.entry.depth >= entry.depth) ancestors.pop();
+    const item = { entry, children: [] };
+    (ancestors.at(-1)?.children ?? roots).push(item);
+    ancestors.push(item);
+  }
+  return roots;
+}
 type ExportConfig = Pick<DocumentConfig, 'maxArtifactBytes' | 'maxXmlBytes' | 'maxArchiveEntries'> & Partial<Pick<DocumentConfig, 'maxImageBytes' | 'maxImagePixels' | 'maxImageDimension'>>;
 const digest = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 const escape = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
@@ -86,6 +98,7 @@ export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookIm
   const sections = new Map(raw.sections.map(section => [section.href, section]));
   type HtmlAnchor = { section: number; attribute: string; value: string; id: string; sourceOffset?: number };
   const kindleAnchors = new Map<string, HtmlAnchor>();
+  const emittedAnchors = new Map<number, Set<string>>();
   const selectors = new Map<string, HtmlAnchor>();
   const sourceSelectors = new Map<number, Record<string, string>[]>();
   const offsetSelectors = new Map<number, Map<number, Record<string, string>>>();
@@ -392,6 +405,7 @@ export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookIm
       }
       pending.push(...[...children(node)].reverse());
     }
+    emittedAnchors.set(section.order, appliedAnchors);
     for (const anchor of chapterAnchors) if (!appliedAnchors.has(anchor.id)) issue(section, anchor.value, 'EBOOK_EXPORT_LINK_TARGET_UNAVAILABLE', 'Verified source navigation selector has no retained offline HTML target.');
     if (!head) throw new DocumentError('DOCUMENT_CORRUPT', 'Offline HTML export has no document head.');
     const styles = (section.stylesheets ?? []).filter((_sheet, index) => !usedSheets.has(index)).map(sheet => {
@@ -406,8 +420,22 @@ export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookIm
   }
   const title = typeof raw.metadata.title === 'string' ? raw.metadata.title : 'Ebook';
   const chapterList = (items: EbookSection[]) => `<ol>${items.map(section => `<li><a href="${names.get(section.order)}">${escape(section.title || section.id)}</a></li>`).join('')}</ol>`;
+  const contentsList = (items: ContentsItem[]): string => `<ol>${items.map(({ entry, children }) => {
+    const target = entry.target ?? resolveEbookTarget(raw, entry.sourceHref, entry.href);
+    let label = escape(entry.text);
+    if (target.kind === 'internal' && target.section !== undefined && target.position?.kind !== 'omitted') {
+      const name = names.get(target.section);
+      const anchor = kindleAnchors.get(entry.href);
+      const fragment = anchor
+        ? (emittedAnchors.get(target.section)?.has(anchor.id) ? `#${encodeURIComponent(anchor.id)}` : '')
+        : entry.href.includes('#') ? entry.href.slice(entry.href.indexOf('#')) : '';
+      if (name && emitted.has(name)) label = `<a href="${escape(name + fragment)}">${label}</a>`;
+    }
+    return `<li>${label}${children.length ? contentsList(children) : ''}</li>`;
+  }).join('')}</ol>`;
+  const contents = raw.navigation?.length ? contentsList(contentsTree(raw.navigation)) : '';
   const linked = raw.sections.filter(section => section.supplemental);
-  add('index.html', Buffer.from(`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${escape(csp)}"><title>${escape(title)}</title></head><body><h1>${escape(title)}</h1>${chapterList(raw.sections.filter(section => !section.supplemental))}${linked.length ? `<h2>Linked resources</h2>${chapterList(linked)}` : ''}</body></html>`));
+  add('index.html', Buffer.from(`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${escape(csp)}"><title>${escape(title)}</title></head><body><h1>${escape(title)}</h1>${contents ? `<nav aria-label="Contents">${contents}</nav><h2>Sections</h2>` : ''}${chapterList(raw.sections.filter(section => !section.supplemental))}${linked.length ? `<h2>Linked resources</h2>${chapterList(linked)}` : ''}</body></html>`));
   add('export-manifest.json', Buffer.from(JSON.stringify({ schema: 'ebook-html-export-v1', sourceSha256: raw.metadata.sourceSha256, chapters: chapterEvidence, issues: result.issues, limitations: ['The export uses retained source HTML, CSS and supplied local artifacts.', 'Unavailable resource dependencies are listed in issues; retained source evidence can support subsequent recovery.', 'External hyperlinks retain their source URLs for user-initiated navigation; export does not fetch them.', 'Offline chapter rendering uses the browser font and layout implementation.'] }, null, 2)));
   return result;
 }

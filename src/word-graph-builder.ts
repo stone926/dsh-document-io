@@ -587,7 +587,9 @@ export class WordGraphBuilder {
       if (rowProperties) this.propertyContent(rowProperties, story, table, ctx);
       const before = integer(attr(wordChild(rowProperties, 'gridBefore'), 'val'));
       const after = integer(attr(wordChild(rowProperties, 'gridAfter'), 'val'));
-      const cellIds: string[] = [], record: Attributes = { index: rowIndex, gridBefore: before, gridAfter: after, cellIds };
+      const headerProperty = wordChild(rowProperties, 'tblHeader');
+      const header = headerProperty !== undefined && !['0', 'false', 'off'].includes(attr(headerProperty, 'val') ?? '1');
+      const cellIds: string[] = [], record: Attributes = { index: rowIndex, gridBefore: before, gridAfter: after, cellIds, ...(header && { header: true }) };
       rows.push(record);
       if (rowProperties && someNode(rowProperties, node => node.local.endsWith('Change') || node.local === 'ins' || node.local === 'del')) {
         this.issue(table, 'STRUCTURAL_REVISION_UNSUPPORTED', 'Table row/cell structural revisions are not fully applied.');

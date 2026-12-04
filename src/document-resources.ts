@@ -268,12 +268,30 @@ export class DocumentResources {
       this.window(state, route, resource, offset, limit, cursor), true);
   }
   async readNavigation(args: ServiceArgs): Promise<FrozenReading> {
-    return this.readProjection(args, (state, route, resource, cursor) => ({
-      ...readingSummary(this, state, route, resource, cursor),
-      lines: resource.lines,
-      headingStarts: headingStarts(resource),
-      ...(resource.outlineLandmarks ? { outlineLandmarks: resource.outlineLandmarks } : {}),
-    }));
+    return this.readProjection(args, (state, route, resource, cursor) => {
+      const summary = readingSummary(this, state, route, resource, cursor);
+      const scannedSheets = resource.workbookSheets?.map(sheet => sheet.name);
+      const unreadSheets = resource.unreadSheets;
+      const totalSheets = summary.units?.kind === 'sheet' ? summary.units.total : undefined;
+      const hasSearchContext = Boolean(resource.blocks?.length || unreadSheets?.length || scannedSheets?.length
+        || resource.rubyLines || resource.softHyphens);
+      return {
+        ...summary,
+        lines: resource.lines,
+        headingStarts: headingStarts(resource),
+        ...(resource.outlineLandmarks ? { outlineLandmarks: resource.outlineLandmarks } : {}),
+        ...(hasSearchContext ? {
+          searchContext: {
+            ...(resource.blocks?.length ? { blocks: resource.blocks } : {}),
+            ...(unreadSheets?.length ? { unreadSheets } : {}),
+            ...(scannedSheets?.length ? { scannedSheets } : {}),
+            ...(totalSheets !== undefined ? { totalSheets } : {}),
+            ...(resource.rubyLines ? { rubyLines: resource.rubyLines } : {}),
+            ...(resource.softHyphens ? { softHyphens: resource.softHyphens } : {}),
+          },
+        } : {}),
+      };
+    });
   }
   private async readProjection<Value extends FrozenReading | WindowCandidate>(
     args: ServiceArgs,
@@ -478,8 +496,8 @@ export class DocumentResources {
   async export(args: ServiceArgs): Promise<PreparedBundleExport> {
     return prepareBundleExport(this, args);
   }
-  async portable(state: ResourceState, resource: TextResource, format: string, images?: readonly PortableImageAsset[]) {
-    return portableResource(this, state, resource, format, images);
+  async portable(state: ResourceState, resource: TextResource, format: string, images?: readonly PortableImageAsset[], signal?: AbortSignal) {
+    return portableResource(this, state, resource, format, images, signal);
   }
   async close() { await this.flights.close(); this.word.clear(); }
 }

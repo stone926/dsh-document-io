@@ -1,5 +1,5 @@
 import type { Rectangle, Selection, WorkbookComment, WorksheetIR, WorksheetObject } from './grid-types.js';
-import { columnName, parseAddress, parseRange } from './grid.js';
+import { columnName, parseAddress, parseRange, worksheetMergeLayout } from './grid.js';
 import { xlsxCorrupt, xlsxTooLarge } from './xlsx-budget.js';
 import type { WorkbookBudget } from './xlsx-budget.js';
 import { compileSharedFormula, MAX_SHARED_FORMULA_LENGTH } from './xlsx-cell-formula.js';
@@ -22,6 +22,7 @@ export interface WorksheetInput {
   sharedStrings: readonly SharedStringEntry[];
   numberFormats: readonly (string | undefined)[];
   fontNames?: readonly (string | undefined)[];
+  fillColors?: readonly (string | undefined)[];
   dateSystem: '1900' | '1904';
   origin: 'source-file' | 'normalized-file';
   relationships: ReadonlyMap<string, XlsxRelationship>;
@@ -154,7 +155,7 @@ interface OpenCell extends Coordinate {
 }
 
 export async function parseWorksheet(input: WorksheetInput): Promise<Partial<WorksheetIR>> {
-  const { budget, name, sharedStrings, numberFormats, fontNames, dateSystem, origin, comments } = input;
+  const { budget, name, sharedStrings, numberFormats, fontNames, fillColors, dateSystem, origin, comments } = input;
   const selection = input.selection?.range;
   const selected = selection ? sheetRange(selection) : undefined;
   const cells: LocatedCell[] = [], merged: Span<MergeRecord>[] = [], links: Span<Hyperlink>[] = [];
@@ -163,7 +164,7 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
   const hiddenRows: number[] = [], hiddenColumns: { first: number; last: number }[] = [];
   const columnDeltas = new Int32Array(MAX_COLUMN + 2);
   const seenColumns = new Uint32Array(MAX_COLUMN + 1);
-  const readCell = worksheetCellReader(sharedStrings, numberFormats, dateSystem, name, origin, fontNames);
+  const readCell = worksheetCellReader(sharedStrings, numberFormats, dateSystem, name, origin, fontNames, fillColors);
   const stack: XlsxXmlTag[] = [];
   let namespace = '', stored: Rectangle | undefined, content: Rectangle | undefined;
   let retainedUnits = 0, anchorUnits = 0;
@@ -366,7 +367,18 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
         hiddenRow: hidden.has(row), hiddenColumn: false, comments: annotations } });
     }
   }
-  for (const { area } of merged) content = includePoint(content, area.firstRow, area.firstCol);
+  for (const { area } of merged) {
+    const clipped = selected ? {
+      firstRow: Math.max(area.firstRow, selected.firstRow),
+      firstCol: Math.max(area.firstCol, selected.firstCol),
+      lastRow: Math.min(area.lastRow, selected.lastRow),
+      lastCol: Math.min(area.lastCol, selected.lastCol),
+    } : area;
+    content = includePoint(content, clipped.firstRow, clipped.firstCol);
+    if (worksheetMergeLayout(clipped)) {
+      content = includePoint(content, clipped.lastRow, clipped.lastCol);
+    }
+  }
   const trimmedCount = cells.length;
   const retained = selected ? cells : cells.filter(({ row, col }) => content && row <= content.lastRow && col <= content.lastCol);
   const trimmed = trimmedCount - retained.length;

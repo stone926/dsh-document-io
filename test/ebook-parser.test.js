@@ -51,7 +51,7 @@ test('inline formulas in headings/tables and ordered list numbering retain meani
 test('preformatted code retains its first-line and subsequent indentation', async t => {
   const code = '    if condition:\n        do_work()\n    next_step()';
   const { parsed } = await parseFixture(t, epubFixture({ html: `<pre>${code}</pre>` }));
-  assert.equal(parsed.view, code + '\n');
+  assert.equal(parsed.view, `[code]\n${code}\n[/code]\n`);
   assert.equal(parsed.document.texts[0].text, code);
 });
 

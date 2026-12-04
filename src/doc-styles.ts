@@ -131,14 +131,27 @@ export class DocFieldStyles {
         baseFlags[flag] = Boolean(prl.value);
       }
     }
+    let tableDepth = 0;
+    for (const prl of papx.properties) {
+      const op = Number(prl.opcode);
+      if (op === 0x6649 && typeof prl.value === 'number') tableDepth = prl.value;
+      else if (op === 0x2416 && prl.value === 1 && tableDepth === 0) tableDepth = 1;
+    }
+    const cellTerminated = this.code(stop) === 7;
+    if (cellTerminated && tableDepth === 0) tableDepth = 1;
+    if (tableDepth > 1) {
+      throw visibilityError('PARAGRAPH_UNSUPPORTED', 'Nested table paragraph is outside the admitted top-level table profile.', { tableDepth });
+    }
     return { cpRange: [start, stop + 1] as DocCpRange, markCp: stop, papx, styleChain, defaultCharacterStyleChain, baseFlags,
-      tableDepth: 0, styleTable: this.stylesheet.meta,
-      tableDepthBasis: 'complete direct PAPX contains only verified non-table/non-list properties; zero PCD.PRM' };
+      tableDepth, styleTable: this.stylesheet.meta,
+      tableDepthBasis: tableDepth > 0
+        ? 'complete direct PAPX contains only verified table-cell/non-list properties; zero PCD.PRM'
+        : 'complete direct PAPX contains only verified non-table/non-list properties; zero PCD.PRM' };
   }
 
   paragraph(begin: number, end: number): ParagraphFormat {
     let stop = end;
-    while (stop < this.source.mainChars && this.code(stop) !== 13) {
+    while (stop < this.source.mainChars && this.code(stop) !== 13 && this.code(stop) !== 7) {
       if (STRUCTURAL_MARKS.has(this.code(stop))) {
         throw visibilityError('PARAGRAPH_UNSUPPORTED', 'Table/section/style-separator paragraph needs additional formatting evaluation.');
       }
@@ -148,7 +161,7 @@ export class DocFieldStyles {
     const cached = this.paragraphs.get(stop);
     if (cached && begin >= cached.cpRange[0]) return cached;
     let start = begin;
-    while (start && this.code(start - 1) !== 13) start--;
+    while (start && this.code(start - 1) !== 13 && this.code(start - 1) !== 7) start--;
     const paragraph = this.readParagraph(start, stop);
     this.paragraphs.set(stop, paragraph);
     return paragraph;

@@ -1,6 +1,7 @@
 import { DocumentError } from './errors.js';
 import type { InlineSourceRanges } from './pdf-native-inline-order.js';
 import { projectPdfLineText } from './pdf-native-line-text.js';
+import { renderPdfInlineStyles, validPdfInlineStyles } from './pdf-native-inline-styles.js';
 import type { PdfProjectionPolicy } from './pdf-native-policy.js';
 import { decodePdfPuaFragment } from './pdf-native-pua.js';
 import { pdfSourceLines, pdfWhitespaceOnly, type PdfOffsetRange } from './pdf-native-source.js';
@@ -72,7 +73,9 @@ export class PdfPanelValidation {
       this.finishFragment();
       const input = inline?.map(([from, to]) => raw.slice(from, to)).join('')
         ?? decodePdfPuaFragment(raw.slice(start, end), this.sourceLineOffsets[sourceLine - 1]! + start, this.decoded);
-      this.projected = projectPdfLineText(input, this.policy, true);
+      const styles = mapping.inlineStyles;
+      requirePanel(styles === undefined || validPdfInlineStyles(styles, input));
+      this.projected = projectPdfLineText(renderPdfInlineStyles(input, styles ?? []).text, this.policy, true);
       const covered = this.coverage.get(sourceLine);
       if (covered) covered.push([start, end]);
       else this.coverage.set(sourceLine, [[start, end]]);

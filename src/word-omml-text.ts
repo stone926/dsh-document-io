@@ -6,7 +6,7 @@ import { hasNonspace } from './word-text-space.js';
 import { attr, attrLocal } from './word-xml.js';
 import type { XmlNode } from './word-xml.js';
 
-export const WORD_OMML_TEXT_VERSION = 'omml-recursive-text-v3';
+export const WORD_OMML_TEXT_VERSION = 'omml-recursive-text-v4';
 
 const TRANSPARENT_MATH = new Set(['oMath', 'oMathPara', 'r', 'e', 'num', 'den', 'sub', 'sup', 'deg', 'lim', 'fName', 'mr']);
 const MATH_PROPERTIES = new Set(['mc', 'mathPr', ...OMML_PROPERTIES.keys()]);

@@ -8,7 +8,7 @@ import { extractEbookImages, normalizeEbookImage, type EbookImageManifest } from
 import { extractEbookPackage } from './ebook-package.js';
 import { collectEbookCssReferences } from './ebook-css-resources.js';
 import { extractKindleFontResources } from './ebook-kindle-resources.js';
-import { ebookWarningHasKnownLoss } from './ebook-warning-policy.js';
+import { EBOOK_OMITTED_CONTENT, ebookScriptOnly, ebookWarningHasKnownLoss } from './ebook-warning-policy.js';
 import { failurePayload, type EbookWorkerOperation } from './ebook-worker-failure.js';
 import { withSharpOperation } from './sharp-runtime.js';
 import { encodeAttachmentImage } from './attachment-image-encoder.js';
@@ -94,7 +94,13 @@ async function run() {
   if (imageIssues.length) parsed.warnings.push(`EBOOK_IMAGE_EXTRACTION: ${imageIssues.length} image occurrence(s) need attention; see ebook image evidence.`);
   for (const issue of images.issues.filter(issue => issue.key.startsWith('font:'))) parsed.warnings.push(`EBOOK_FONT_RESOURCE: ${issue.source}: ${issue.code}: ${issue.message}`);
   for (const issue of images.issues.filter(issue => issue.key.startsWith('media:'))) parsed.warnings.push(`EBOOK_MEDIA_RESOURCE: ${issue.source}: ${issue.code}: ${issue.message}`);
-  parsed.coverage.semanticQuality = parsed.warnings.some(ebookWarningHasKnownLoss) ? 'known-loss' : 'not-verified';
+  const omitted = parsed.document.sections.filter(section => section.issueCodes?.includes(EBOOK_OMITTED_CONTENT));
+  if (omitted.length && omitted.every(ebookScriptOnly)) {
+    parsed.warnings = parsed.warnings.map(warning => warning.startsWith(`${EBOOK_OMITTED_CONTENT}:`)
+      ? `${EBOOK_OMITTED_CONTENT}: Script elements omitted in ${omitted.length} ${omitted.length === 1 ? 'section' : 'sections'}.`
+      : warning);
+  }
+  parsed.coverage.semanticQuality = parsed.warnings.some(warning => ebookWarningHasKnownLoss(warning, parsed.document.sections)) ? 'known-loss' : 'not-verified';
   const files: Record<string, Buffer> = { 'ebook.json': Buffer.from(JSON.stringify(parsed.document)), 'view.txt': Buffer.from(parsed.view), 'line-index.json': Buffer.from(JSON.stringify(parsed.index)), 'ebook-images.json': Buffer.from(JSON.stringify(images)) };
   if (images.bytes + Object.values(files).reduce((sum, value) => sum + value.length, 0) > config.maxArtifactBytes) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Electronic book artifact set exceeds its byte budget.');
   for (const [name, value] of Object.entries(files)) await writeFile(join(outputDir, name), value, { mode: 0o600, flag: 'wx' });

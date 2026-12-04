@@ -1,8 +1,9 @@
 import type { ReadingNote } from './read-window-types.js';
-import type { GridOptions, Selection, LineBlock, WorksheetReading, WorkbookIR, TableIR, Provenance } from './grid-types.js';
+import type { GridOptions, Selection, LineBlock, WorksheetReading, TableContinuationContext, WorkbookIR, TableIR, Provenance } from './grid-types.js';
 import type { ContainerPreparation, DocFieldVisibilityPreparation, ServiceArgs, Source } from './service-types.js';
 import type { WordEvidenceRoute, WordPreviewPlan } from './word-types.js';
 import type { EbookImageInputs } from './ebook-image-source.js';
+import type { PptxTableLayers } from './pptx-layout-types.js';
 
 export interface EmbeddedOfficeOrigin {
   root: { sourcePath: string; sourceIdentity: string; sourceHash: string; world: string };
@@ -10,6 +11,7 @@ export interface EmbeddedOfficeOrigin {
   bytes: number;
   parentAlias: string;
   filename?: string;
+  addressSha256?: string;
 }
 export interface ResourceSource { sourcePath: string; sourceIdentity: string; sourceHash: string; scope: string; world: string; embedding?: EmbeddedOfficeOrigin }
 export interface SourceDto { displayPath: string; format: string; mount: string; locationKind: string }
@@ -48,12 +50,22 @@ export interface ReadingRecipe {
   normalizationGeneration?: string | null;
   grid: GridOptions; backend: string | null; intent: string;
 }
+export interface RubyLineSpan {
+  start: number;
+  end: number;
+  base: string;
+  reading: string;
+}
 export interface TextResource {
   type?: 'text'; lines: string[]; selection?: string; representation?: string;
   storedLines?: import('./stored-lines.js').StoredLines;
-  lineWindow?: { start: number; total: number; context?: { number: number; text: string }[] };
+  lineWindow?: { start: number; total: number; context?: { number: number; text: string }[]; merges?: string[] };
   references: ResourceReference[]; alerts: ResourceAlert[]; blocks?: LineBlock[];
   workbookSheets?: WorksheetReading[];
+  unreadSheets?: string[];
+  tableContexts?: TableContinuationContext[];
+  rubyLines?: Record<number, RubyLineSpan[]>;
+  softHyphens?: Record<number, number[]>;
   tableFormat?: 'pipe' | 'text' | 'records';
   processedUnits?: number; totalUnits?: number | null; sealed?: boolean; raw?: unknown; digest?: string;
   coverage?: Record<string, unknown>;
@@ -76,6 +88,8 @@ export interface PdfTextSelection {
   pageCount: number; totalLines: number; pages: PdfPageIndexEntry[];
   artifacts: Record<string, string>; semanticQuality: 'known-loss' | 'not-verified';
   readingChunks?: import('./pdf-reading-artifact.js').PdfReadingChunk[];
+  blocks?: LineBlock[];
+  softHyphens?: Record<number, number[]>;
 }
 export interface Crop { coordOrigin: 'BOTTOMLEFT'; l: number; t: number; r: number; b: number }
 export type WorksheetVisibility = 'visible' | 'hidden' | 'veryHidden';
@@ -127,8 +141,10 @@ export interface ResourceState {
       containerPreparation?: ContainerPreparation; docFieldVisibilityPreparation?: DocFieldVisibilityPreparation } };
 }
 export interface BoundResource { state: ResourceState; source: Source; args: ServiceArgs }
-export interface ExtractedObject { prov?: Provenance[]; self_ref?: string; sourceObject?: string; description?: string; sourceOrdinal?: number }
-export interface ExtractedTable extends TableIR { sourceOrdinal?: number; labelSources?: string[]; formulaSources?: string[] }
+export interface ExtractedObject { prov?: Provenance[]; self_ref?: string; sourceObject?: string; description?: string; sourceOrdinal?: number; equationPreview?: 'complete' | 'partial' }
+export interface ExtractedTable extends TableIR, PptxTableLayers {
+  sourceOrdinal?: number; labelSources?: string[]; formulaSources?: string[];
+}
 export interface ExtractedStructure extends Partial<WorkbookIR>, TableIR {
   tables?: ExtractedTable[]; pictures?: ExtractedObject[]; texts?: ExtractedObject[]; pages?: Record<string, unknown>;
 }

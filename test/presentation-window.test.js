@@ -90,7 +90,7 @@ test('planner and rendering are pure and native metadata excludes context', () =
   assert.deepEqual(input, original);
   assert.deepEqual(planned, before);
   assert.equal(renderText(args, planned), printed);
-  assert.match(printed, /\(Context from lines 1-4:\)\n1: \[Sheet 1\/2\]\n4: A4="column"\n\(Merged from above: A1:A5="value"\)/);
+  assert.match(printed, /\(Context from lines 1, 4:\)\n1: \[Sheet 1\/2\]\n4: A4="column"\n\(Merged from above: A1:A5="value"\)/);
   assert.match(printed, /5: \\ufeffbody\tcolumn\n6: 7: body\n\n\(Showing/);
   assert.match(printed, /cursor="c_aabbccdd00112233" \(keep sheet="S"\) to continue/);
   const meta = presentationMeta(planned);
@@ -243,8 +243,7 @@ test('PDF characters without a usable Unicode value are located losses; directio
   assert.deepEqual(rest.notes.map(note => [note.code, note.unit.index, note.count]),
     [['PDF_CONTROL_CHARACTERS', 2, 2], ['PDF_NONCHARACTERS', 2, 1], ['PDF_REPLACEMENT_CHARACTERS', 3, 1]]);
   const rendered = renderText({}, rest);
-  assert.match(rendered, /\(Note: 2 control characters appear as \\uXXXX; verify the page image - view="image", page=2\.\)/u);
-  assert.match(rendered, /\(Note: 1 Unicode noncharacter appears as \\uXXXX; verify the page image - view="image", page=2\.\)/u);
+  assert.match(rendered, /\(Note: page 2 has text decoding issues \(2 control characters as \\uXXXX, 1 Unicode noncharacter as \\uXXXX\); verify the page image - view="image", page=2\.\)/u);
   assert.match(rendered, /\(Note: 1 character could not be decoded and appears as U\+FFFD; verify the page image - view="image", page=3\.\)/u);
   assert.doesNotMatch(rendered, /known losses in this reading/u);
 });

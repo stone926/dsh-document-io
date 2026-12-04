@@ -1,13 +1,23 @@
 import type { DocioNavigationValue, WindowCandidate } from './read-window-types.js';
-import type { ReadingLandmark, ResourceState, TextResource } from './resource-types.js';
+import type { ReadingLandmark, ResourceState, RubyLineSpan, TextResource } from './resource-types.js';
 import type { LineBlock } from './grid-types.js';
 
 export type FrozenReadingSummary = Omit<WindowCandidate, 'offset' | 'lines' | 'context' | 'references'>;
+
+export interface SearchContext {
+  blocks?: readonly LineBlock[];
+  unreadSheets?: readonly string[];
+  scannedSheets?: readonly string[];
+  totalSheets?: number;
+  rubyLines?: Readonly<Record<number, readonly RubyLineSpan[]>>;
+  softHyphens?: Readonly<Record<number, readonly number[]>>;
+}
 
 export interface FrozenReading extends FrozenReadingSummary {
   lines: readonly string[];
   headingStarts: ReadonlySet<number>;
   outlineLandmarks?: readonly ReadingLandmark[];
+  searchContext?: SearchContext;
 }
 
 export type ReadingProjection<Value extends FrozenReading | WindowCandidate> =

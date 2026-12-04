@@ -38,6 +38,20 @@ test('offline export retains source structure, ruby and vertical CSS with indepe
   assert.ok(file(result, 'index.html').includes('chapters/00002.html')); assert.deepEqual(result.issues, []);
 });
 
+test('offline contents retain nested source entry order and exact targets', async () => {
+  const first = section(1, '<p id="first">Parent</p><p id="next">Child</p>', {
+    anchors: [{ id: 'first', tag: 'p' }, { id: 'next', tag: 'p' }],
+  });
+  const raw = book([first]);
+  raw.navigation = [
+    { text: 'Parent', href: '#first', sourceHref: first.href, depth: 1 },
+    { text: 'Child', href: '#next', sourceHref: first.href, depth: 2 },
+    { text: 'Missing', href: '#missing', sourceHref: first.href, depth: 2 },
+  ];
+  const index = file(await buildEbookHtmlExport(raw, undefined, {}, config), 'index.html');
+  assert.match(index, /<nav aria-label="Contents"><ol><li><a href="chapters\/00001\.html#first">Parent<\/a><ol><li><a href="chapters\/00001\.html#next">Child<\/a><\/li><li>Missing<\/li><\/ol><\/li><\/ol><\/nav>/u);
+});
+
 test('verified original raster pixels are copied and referenced with safe local filenames', async () => {
   const raw = await png(), asset = imageAsset(raw);
   const result = await buildEbookHtmlExport(book([section(1, '<body><p><img src="../Images/glyph.png" alt="original alt"/>text</p></body>')]), manifest([asset]), { [asset.originalPath]: raw }, config);

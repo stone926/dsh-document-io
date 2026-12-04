@@ -213,8 +213,15 @@ export class WordDrawings implements DrawingReader {
       const altText = elements.filter(node => node.local === 'docPr' || node.local === 'cNvPr')
         .map(node => attr(node, 'descr') || attr(node, 'title')).filter(Boolean).join(' ');
       for (const image of images) {
+        let floating = false;
+        for (let owner = image.parent; owner && owner !== element && !floating; owner = owner.parent) {
+          floating = WORD_DRAWING_NAMESPACES.has(owner.ns) && owner.local === 'anchor'
+            || owner.ns === VML_NAMESPACE && ABSOLUTE_POSITION.test(plainAttr(owner, 'style') ?? '');
+        }
+        const pictureLayout = floating ? floatingLayout(builder, parent) : undefined;
         const object = builder.object(image, 'picture', story, builder.fieldParent(story, parent),
-          { ...builder.targetInfo(image), disposition, excludedFromDefault: ctx.excluded, altText, drawingLocator: builder.locator(element) }, true);
+          { ...builder.targetInfo(image), disposition, excludedFromDefault: ctx.excluded, altText, drawingLocator: builder.locator(element),
+            ...(pictureLayout ? { layout: pictureLayout } : {}) }, true);
         this.imageAsset(builder, object, image, 'image', crops);
         builder.issue(object, 'DRAWING_LAYOUT_NOT_RECONSTRUCTED',
           'Saved previews retain source pixels and crop. Effects and drawing placement remain in the drawing evidence.');

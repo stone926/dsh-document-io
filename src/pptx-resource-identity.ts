@@ -92,7 +92,8 @@ export class SlideObjects {
 export function standaloneSlidePictureCount(raw: ExtractedStructure, page?: number): number {
   const tablePreviews = new Set((raw.tables ?? []).flatMap(table => (table.formulaPreviews ?? []).map(preview => preview.picture)));
   return (raw.pictures ?? []).filter(item => (page === undefined || item.prov?.some(prov => prov.page_no === page))
-    && !tablePreviews.has(item.self_ref ?? '')).length;
+    && !tablePreviews.has(item.self_ref ?? '')
+    && item.equationPreview !== 'complete').length;
 }
 
 export function sourceSlideRecord(raw: ExtractedStructure, objects: SlideObjects, page: number) {

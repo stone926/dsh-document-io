@@ -1,6 +1,6 @@
 import { DocumentError } from './errors.js';
 import { detectEbookFormat } from './ebook-format.js';
-import { parseRange } from './grid.js';
+import { parseRange, worksheetObjectNeedsDiagnostic } from './grid.js';
 import type { Selection, WorkbookIR, WorksheetIR } from './grid-types.js';
 import { normalizeSelection } from './selection.js';
 import type { DocumentConfig } from './service-types.js';
@@ -12,13 +12,13 @@ import type { OfficeZipFormat } from './xlsx-opc.js';
 import { COMMENT_PERSON_REL, readCommentAuthors, readWorksheetComments } from './xlsx-comments.js';
 import type { SharedStringEntry } from './xlsx-cell.js';
 import { parseWorksheet } from './xlsx-sheet.js';
-import { readWorksheetDrawingText } from './xlsx-drawings.js';
-import { readWorkbookStyles } from './xlsx-styles.js';
+import { readWorksheetDrawingText, verifyLegacyCommentDrawings } from './xlsx-drawings.js';
+import { readWorkbookStyles, readWorkbookThemeColors } from './xlsx-styles.js';
 import { attr, attributeRecord, decodeSpreadsheetText, isSpreadsheetNamespace, SpreadsheetRichText } from './xlsx-xml.js';
 import { hasZipSignature, XlsxZip } from './xlsx-zip.js';
 import { revealWorksheet } from './worksheet-reveal.js';
 
-export const XLSX_PARSER_FINGERPRINT = 'node-xlsx-sparse-opc-4-saxes-6.0.0';
+export const XLSX_PARSER_FINGERPRINT = 'node-xlsx-sparse-opc-5-saxes-6.0.0';
 
 type DateSystem = '1900' | '1904';
 type Origin = 'source-file' | 'normalized-file';
@@ -200,7 +200,8 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
     });
   }
   const sharedStrings = await readSharedStrings(archive, relatedPart(archive, relations, 'sharedStrings'), budget, signal);
-  const { numberFormats, fontNames } = await readWorkbookStyles(archive, relatedPart(archive, relations, 'styles'), budget, signal);
+  const themeColors = await readWorkbookThemeColors(archive, relatedPart(archive, relations, 'theme'), budget, signal);
+  const { numberFormats, fontNames, fillColors } = await readWorkbookStyles(archive, relatedPart(archive, relations, 'styles'), budget, signal, themeColors);
   const persons = await readCommentAuthors(archive, relatedPart(archive, relations, COMMENT_PERSON_REL), budget, signal);
   const records: SheetRecord[] = [];
   for (const { part, ...sheet } of sheets) {
@@ -213,9 +214,16 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
     }
     const relationships = await readRelationships(archive, part, budget, signal);
     const comments = await readWorksheetComments(archive, relationships, persons, chosen.range, budget, signal);
+    const commentAddresses = new Set<string>();
+    for (const [address, annotations] of comments) {
+      if (annotations.some(annotation => annotation.kind === 'note')) commentAddresses.add(address);
+    }
     const parsed = await parseWorksheet({ xml: archive.read(part, budget.remaining('xmlBytes')),
-      name: sheet.name, selection: chosen, sharedStrings, numberFormats, fontNames, dateSystem, origin: valueOrigin, relationships, comments, budget, signal });
-    if (parsed.objects?.length) await readWorksheetDrawingText(archive, relationships, parsed.objects, range, budget, signal);
+      name: sheet.name, selection: chosen, sharedStrings, numberFormats, fontNames, fillColors, dateSystem, origin: valueOrigin, relationships, comments, budget, signal });
+    if (parsed.objects?.length) {
+      await readWorksheetDrawingText(archive, relationships, parsed.objects, range, budget, signal);
+      await verifyLegacyCommentDrawings(archive, relationships, parsed.objects, commentAddresses, range, budget, signal);
+    }
     records.push({ ...sheet, expanded, coverage: 'stored-cell-records', ...parsed });
   }
   const source = valueOrigin === 'source-file';
@@ -233,8 +241,17 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
       charts: 'not-interpreted', images: 'not-interpreted', pivots: 'not-interpreted',
     },
   };
-  const warnings = [source ? 'Formula caches are saved results with unverified freshness; no recalculation was performed.'
-    : 'Normalized artifact caches have unverified freshness; no explicit recalculation was requested, but import/export may change caches.',
-  'Charts, images, pivots and exact display formatting are not interpreted; coordinates without stored values are blank.'];
+  const hasFormulas = records.some(sheet => sheet.expanded && sheet.cells?.some(cell => cell.kind === 'formula'));
+  const hasUninterpretedObjects = records.some(sheet => sheet.type === 'chartsheet'
+    || (sheet.expanded && sheet.objects?.some(worksheetObjectNeedsDiagnostic)));
+  const warnings: string[] = [];
+  if (hasFormulas) {
+    warnings.push(source
+      ? 'Formula caches are saved results with unverified freshness; no recalculation was performed.'
+      : 'Normalized artifact caches have unverified freshness; no explicit recalculation was requested, but import/export may change caches.');
+  }
+  if (hasUninterpretedObjects) {
+    warnings.push('Some workbook objects require visual inspection. Worksheet readings identify affected object types and record available drawing anchors.');
+  }
   return { book, warnings, maxCellJsonBytes: budget.maxCellJsonBytes };
 }

@@ -181,3 +181,14 @@ test('nested EQ tracks original child coordinates and keeps unsafe composition p
   assert.equal(unsafe.entries[0].equation.status, 'partial');
   assert.equal(unsafe.entries[0].equation.diagnostics.at(-1).code, 'DOC_EQ_NESTED_COMPOSITION_UNPROVED');
 });
+
+test('top-level table cell paragraph SPRMs preserve field visibility while nested tables stay unestablished', () => {
+  const topLevel = Buffer.concat([docSprm(0x2416, Buffer.from([1])), docSprm(0x6649, Buffer.from([1, 0, 0, 0]))]);
+  const admitted = fields(docCachedPictureFixture({ paragraph: topLevel }));
+  assert.deepEqual(admitted.issues, []);
+  assert.equal(admitted.entries[0].currentViewAdmission, 'accepted');
+
+  const nested = Buffer.concat([docSprm(0x2416, Buffer.from([1])), docSprm(0x6649, Buffer.from([2, 0, 0, 0]))]);
+  const rejected = fields(docCachedPictureFixture({ paragraph: nested }));
+  assert.equal(rejected.entries[0].currentViewAdmission, 'not-established');
+});

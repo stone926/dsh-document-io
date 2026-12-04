@@ -21,7 +21,7 @@ export interface PdfCharacterCounts {
   controlCharacters: number; directionControls: number; noncharacters: number; unicodeMappingErrors: number;
   decodedPrivateUseCharacters: number; unresolvedPrivateUseCharacters: number;
 }
-export interface PdfDiagnosticAlert { code: string; message: string; count?: number; severity?: 'info' }
+export interface PdfDiagnosticAlert { code: string; message: string; count?: number; severity?: 'info'; params?: Record<string, string | number> }
 export type PdfSemanticQuality = 'known-loss' | 'not-verified';
 
 export interface PdfDeclarationIssues {

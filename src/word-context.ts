@@ -1,5 +1,5 @@
 import { decodeSymbol } from './symbol-maps.js';
-import { readDrawingThemeFonts } from './font-theme.js';
+import { applyThemeColorTint, readDrawingThemeColors, readDrawingThemeFonts } from './font-theme.js';
 import { isWord, WORD_NAMESPACES, wordChild } from './word-package.js';
 import { attr, attrLocal, someNode } from './word-xml.js';
 import type { XmlNode } from './word-xml.js';
@@ -48,14 +48,24 @@ export function properties(element: XmlNode | undefined): WordStyle {
       result.fonts = fonts;
     }
     else if (key === 'u' || key === 'em') {
-      const value = attr(item, 'val') ?? (key === 'u' ? 'single' : 'unknown');
-      result[key === 'u' ? 'underline' : 'emphasisMark'] = value === 'none' ? false : value;
+      const raw = attr(item, 'val');
+      const value = raw === undefined ? (key === 'u' ? 'single' : 'unknown') : raw.trim();
+      result[key === 'u' ? 'underline' : 'emphasisMark'] = !value || ['none', '0', 'false', 'off'].includes(value) ? false : value;
     } else if (TOGGLES.has(key)) {
       const value = attr(item, 'val') ?? '1';
       result[key === 'vanish' ? 'hidden' : key] = value !== '0' && value !== 'false' && value !== 'off';
     } else if (VALUES.has(key)) {
-      result[key] = attr(item, 'val') ?? attr(item, 'eastAsia') ?? null;
+      const val = attr(item, 'val') ?? attr(item, 'eastAsia') ?? null;
+      result[key] = typeof val === 'string' && !val.trim() ? null : val;
       if (key === 'lang') result.languages = attributeRecord(item);
+      if (key === 'color') {
+        const themeColor = attr(item, 'themeColor')?.trim();
+        if (themeColor) result.themeColor = themeColor;
+        const themeTint = attr(item, 'themeTint')?.trim();
+        if (themeTint) result.themeTint = themeTint;
+        const themeShade = attr(item, 'themeShade')?.trim();
+        if (themeShade) result.themeShade = themeShade;
+      }
     }
   }
   return result;
@@ -66,6 +76,11 @@ const FONT_SLOTS = ['ascii', 'hAnsi', 'eastAsia', 'cs'];
 export function merge(...layers: WordStyle[]): WordStyle {
   const result: WordStyle = {};
   for (const layer of layers) {
+    if ('color' in layer) {
+      delete result.themeColor;
+      delete result.themeTint;
+      delete result.themeShade;
+    }
     for (const key in layer) {
       const value = layer[key];
       if (!isRecord(value)) {
@@ -322,11 +337,46 @@ interface RunBase {
   resolved: Map<string, [WordStyle, readonly string[]]>;
 }
 
+const WORD_THEME_COLOR_MAP: Readonly<Record<string, string>> = {
+  dark1: 'dk1',
+  light1: 'lt1',
+  dark2: 'dk2',
+  light2: 'lt2',
+  background1: 'lt1',
+  text1: 'dk1',
+  background2: 'lt2',
+  text2: 'dk2',
+  accent1: 'accent1',
+  accent2: 'accent2',
+  accent3: 'accent3',
+  accent4: 'accent4',
+  accent5: 'accent5',
+  accent6: 'accent6',
+  hyperlink: 'hlink',
+  followedHyperlink: 'folHlink',
+};
+
+function resolveWordThemeColor(style: WordStyle, themeColors: ReadonlyMap<string, string>): string | undefined {
+  if (typeof style.themeColor !== 'string') return undefined;
+  const slot = WORD_THEME_COLOR_MAP[style.themeColor];
+  if (!slot) return undefined;
+  const baseHex = themeColors.get(slot);
+  if (!baseHex) return undefined;
+  let tint: number | undefined;
+  if (typeof style.themeTint === 'string' && /^[0-9a-fA-F]{2}$/u.test(style.themeTint)) {
+    tint = (255 - parseInt(style.themeTint, 16)) / 255;
+  } else if (typeof style.themeShade === 'string' && /^[0-9a-fA-F]{2}$/u.test(style.themeShade)) {
+    tint = -(255 - parseInt(style.themeShade, 16)) / 255;
+  }
+  return applyThemeColorTint(baseHex, tint).slice(1);
+}
+
 const NO_CHAIN: unknown[] = [];
 
 export class WordContext {
   readonly defaults: WordStyle;
   readonly themeFonts: ReadonlyMap<string, string>;
+  readonly themeColors: ReadonlyMap<string, string>;
   private readonly styles = new Map<string | undefined, XmlNode>();
   private readonly defaultStyles = new Map<string | undefined, string | undefined>();
   private readonly abstractLevels = new Map<string | undefined, Map<number, XmlNode>>();
@@ -343,6 +393,7 @@ export class WordContext {
   constructor(styles?: XmlNode, numbering?: XmlNode, theme?: XmlNode) {
     this.defaults = styles ? properties(wordChild(wordChild(wordChild(styles, 'docDefaults'), 'rPrDefault'), 'rPr')) : {};
     this.themeFonts = parseThemeFonts(theme);
+    this.themeColors = readDrawingThemeColors(theme);
     for (const style of styles?.children ?? []) {
       if (style.local !== 'style') continue;
       const id = attr(style, 'styleId'), isDefault = attr(style, 'default');
@@ -478,6 +529,8 @@ export class WordContext {
     if (!entry || entry.inherited !== inherited) {
       const { chain, issues } = this.chain(id);
       const style = merge(styleLayers(base, chain.map(item => this.styleRunProperties(item))), properties(direct));
+      const resolvedThemeColor = resolveWordThemeColor(style, this.themeColors);
+      if (resolvedThemeColor) style.color = resolvedThemeColor;
       style.styleChain = [...inherited, ...chain.map(item => attr(item, 'styleId') ?? null)];
       if (conditional) style.conditionalTableStyle = true;
       entry = { inherited, style, issues, constant: !nonEmpty(style.fonts) || conditional, resolved: new Map() };

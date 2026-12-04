@@ -347,7 +347,8 @@ test('slide resources and portable exports follow the relative markers without r
     const body = files.get(exported.main).toString();
     assert.ok(body.includes(literal), 'source text with a literal URI remains unchanged');
     assert.ok(body.includes(pictureRoute));
-    assert.ok(body.includes(tableRoute));
+    if (exportFormat === 'text') assert.ok(body.includes(tableRoute));
+    else assert.equal(body.split('A merged cell').length - 1, 1, 'one full table replaces the preview');
   }
 });
 

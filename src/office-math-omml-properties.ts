@@ -38,6 +38,25 @@ export const OMML_WORD_PROPERTIES: ReadonlySet<string> = new Set('rPr rFonts b b
 const WORD_FILL_CHILDREN = childSets({ textFill: 'solidFill', solidFill: 'schemeClr srgbClr', schemeClr: '', srgbClr: '' });
 const WORD_SCHEME_COLORS: ReadonlySet<string> = new Set('bg1 tx1 bg2 tx2 accent1 accent2 accent3 accent4 accent5 accent6 hlink folHlink dk1 lt1 dk2 lt2 phClr'.split(' '));
 const COMMENT_RANGE_PARENTS: ReadonlySet<string> = new Set('oMath e num den sub sup deg lim fName'.split(' '));
+const BOOKMARK_RANGE_PARENTS: ReadonlySet<string> = new Set(
+  'oMathPara oMath e num den sub sup deg lim fName r m mr eqArr d func rad nary sSub sSup sSubSup sPre bar acc groupChr box borderBox phant limLow limUpp'.split(' '),
+);
+const BOOKMARK_START_ATTRS: ReadonlySet<string> = new Set(['id', 'name', 'colFirst', 'colLast', 'displacedByCustomXml']);
+const BOOKMARK_END_ATTRS: ReadonlySet<string> = new Set(['id', 'displacedByCustomXml']);
+const PROOF_ERR_TYPES: ReadonlySet<string> = new Set(['spellStart', 'spellEnd', 'gramStart', 'gramEnd']);
+
+function wordAttributeMap(node: XmlNode, allowed: ReadonlySet<string>): Map<string, string> | undefined {
+  const result = new Map<string, string>();
+  for (let at = 0; at < node.attrs.length; at += 2) {
+    const qualifiedName = node.attrs[at]!;
+    const separator = qualifiedName.indexOf(':');
+    if (separator < 1 || node.scope.get(qualifiedName.slice(0, separator)) !== node.ns) return undefined;
+    const local = qualifiedName.slice(separator + 1);
+    if (!allowed.has(local) || result.has(local)) return undefined;
+    result.set(local, node.attrs[at + 1]!);
+  }
+  return result;
+}
 
 function singleWordAttribute(node: XmlNode, name: string): string | undefined {
   if (node.attrs.length !== 2) return undefined;
@@ -65,6 +84,21 @@ export function isWordOmmlMetadata(node: XmlNode): boolean {
       return mathParent && COMMENT_RANGE_PARENTS.has(parent.local) && /^-?\d+$/.test(singleWordAttribute(node, 'id') ?? '');
     case 'commentReference':
       return mathParent && parent.local === 'r' && /^-?\d+$/.test(singleWordAttribute(node, 'id') ?? '');
+    case 'bookmarkStart': {
+      if (!mathParent || !BOOKMARK_RANGE_PARENTS.has(parent.local)) return false;
+      const attrs = wordAttributeMap(node, BOOKMARK_START_ATTRS);
+      return attrs !== undefined && /^-?\d+$/.test(attrs.get('id') ?? '') && Boolean(attrs.get('name'))
+        && ['colFirst', 'colLast'].every(key => !attrs.has(key) || /^\d+$/.test(attrs.get(key)!))
+        && (!attrs.has('displacedByCustomXml') || ['next', 'prev'].includes(attrs.get('displacedByCustomXml')!));
+    }
+    case 'bookmarkEnd': {
+      if (!mathParent || !BOOKMARK_RANGE_PARENTS.has(parent.local)) return false;
+      const attrs = wordAttributeMap(node, BOOKMARK_END_ATTRS);
+      return attrs !== undefined && /^-?\d+$/.test(attrs.get('id') ?? '')
+        && (!attrs.has('displacedByCustomXml') || ['next', 'prev'].includes(attrs.get('displacedByCustomXml')!));
+    }
+    case 'proofErr':
+      return mathParent && BOOKMARK_RANGE_PARENTS.has(parent.local) && PROOF_ERR_TYPES.has(singleWordAttribute(node, 'type') ?? '');
     case 'rStyle': {
       const run = parent.parent;
       return WORD_NAMESPACES.has(parent.ns) && parent.local === 'rPr' && run !== undefined

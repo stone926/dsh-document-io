@@ -1,4 +1,4 @@
-import { A, P, child, get, isNamespace, xmlInteger } from './pptx-xml.js';
+import { A, P, child, get, isNamespace, isXml, xmlInteger } from './pptx-xml.js';
 import { SHAPE_TAGS, masterPlaceholder, matchingPlaceholder, placeholderOf, shapeNonvisual, shapeTreeElement } from './pptx-placeholders.js';
 import type { PptxBox, PptxShapeNode } from './pptx-types.js';
 import type { XmlNode } from './word-xml.js';
@@ -139,4 +139,47 @@ export function union(boxes: readonly (PptxBox | null)[]): PptxBox | null {
       Math.max(result[2], box[2]), Math.max(result[3], box[3])] : box;
   }
   return result;
+}
+
+export function isOpaqueCover(node: PptxShapeNode, opaquePicture: (element: XmlNode) => boolean): boolean {
+  if (!node.gridTrusted || ['1', 'true'].includes(get(child(shapeNonvisual(node.element), P, 'cNvPr'), 'hidden') ?? '')) return false;
+  const spPr = child(node.element, P, 'spPr');
+  const prst = get(child(spPr, A, 'prstGeom'), 'prst');
+  if (child(spPr, A, 'custGeom') || (prst !== undefined && prst !== 'rect') ||
+      ['effectLst', 'effectDag', 'scene3d', 'sp3d'].some(tag => child(spPr, A, tag)?.children.length)) return false;
+  if (isXml(node.element, P, 'sp')) {
+    const solid = child(spPr, A, 'solidFill');
+    const color = solid?.children[0];
+    return Boolean(color && ['srgbClr', 'scrgbClr', 'hslClr', 'prstClr'].some(tag => isXml(color, A, tag))
+      && !color.children.some(transform => transform.local.startsWith('alpha')));
+  }
+  return isXml(node.element, P, 'pic') && opaquePicture(node.element);
+}
+
+export function intersectsBox(first: PptxBox, second: PptxBox): boolean {
+  return first[2] > second[0] && first[0] < second[2] && first[3] > second[1] && first[1] < second[3];
+}
+
+export function coveredByOpaqueRects(target: PptxBox, covers: readonly PptxBox[]): boolean {
+  const [tx0, ty0, tx1, ty1] = target;
+  if (tx0 >= tx1 || ty0 >= ty1 || !covers.length) return false;
+  const clipped: PptxBox[] = [];
+  for (const [cx0, cy0, cx1, cy1] of covers) {
+    const x0 = Math.max(tx0, cx0), y0 = Math.max(ty0, cy0);
+    const x1 = Math.min(tx1, cx1), y1 = Math.min(ty1, cy1);
+    if (x0 < x1 && y0 < y1) clipped.push([x0, y0, x1, y1]);
+  }
+  const xs = [...new Set([tx0, tx1, ...clipped.flatMap(box => [box[0], box[2]])])].sort((a, b) => a - b);
+  clipped.sort((a, b) => a[1] - b[1]);
+  for (let i = 0; i + 1 < xs.length; i++) {
+    let coveredTo = ty0;
+    for (const [x0, y0, x1, y1] of clipped) {
+      if (x0 > xs[i]! || x1 < xs[i + 1]!) continue;
+      if (y0 > coveredTo) break;
+      coveredTo = Math.max(coveredTo, y1);
+      if (coveredTo >= ty1) break;
+    }
+    if (coveredTo < ty1) return false;
+  }
+  return true;
 }

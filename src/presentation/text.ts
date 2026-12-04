@@ -11,7 +11,13 @@ import { renderRelated } from './related.js';
 export const PREAMBLE_LIMIT = 1024;
 const MERGE_LIMIT = 8;
 const MERGE_BYTES = 512;
-const MERGE_RECORD = /^[A-Z]+[1-9]\d*(?::[A-Z]+[1-9]\d*)?="(?:[^"\\\r\n]|\\.)*"$/u;
+const MERGE_RECORD = new RegExp(
+  '^(?:'
+  + '(?:[A-Z]+[1-9]\\d*(?::[A-Z]+[1-9]\\d*)?|r[1-9]\\d*c[1-9]\\d*(?::r[1-9]\\d*c[1-9]\\d*)?)="(?:[^"\\\\\\r\\n]|\\\\.)*"'
+  + '|[A-Z]+[1-9]\\d*:[A-Z]+[1-9]\\d* \\(anchor [A-Z]+[1-9]\\d* outside selection\\)'
+  + ')$',
+  'u',
+);
 const TAGS = ['<type>file</type>', '<content>'] as const;
 const END = '</content>';
 
@@ -46,12 +52,28 @@ export function fitPrefix(prefix: readonly number[], bytes: number): number {
 }
 
 export function contextIntro(context: ReadingContext | undefined): string | undefined {
-  const first = context?.lines[0]?.number;
-  const last = context?.lines.at(-1)?.number;
-  if (first === undefined || last === undefined) {
+  const lines = context?.lines;
+  if (!lines?.length) {
     return undefined;
   }
-  return `(Context from lines ${first}-${last}:)`;
+  if (lines.length === 1) {
+    return `(Context from line ${lines[0]!.number}:)`;
+  }
+  const ranges: string[] = [];
+  let start = lines[0]!.number;
+  let prev = start;
+  for (let i = 1; i < lines.length; i += 1) {
+    const next = lines[i]!.number;
+    if (next === prev + 1) {
+      prev = next;
+    } else {
+      ranges.push(start === prev ? String(start) : `${start}-${prev}`);
+      start = next;
+      prev = next;
+    }
+  }
+  ranges.push(start === prev ? String(start) : `${start}-${prev}`);
+  return `(Context from lines ${ranges.join(', ')}:)`;
 }
 
 function mergeRecord(merge: string): string {

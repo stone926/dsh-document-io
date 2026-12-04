@@ -1,0 +1,476 @@
+import type { RubyLineSpan } from '../resource-types.js';
+import { isWorkbook } from '../document-formats.js';
+import { codePointLength } from './escape.js';
+
+const CJK = new RegExp(['Han', 'Hiragana', 'Katakana', 'Hangul', 'Bopomofo']
+  .map(script => `\\p{Script_Extensions=${script}}`).join('|'), 'u');
+const CASED = /\p{Cased}/gu;
+const CHEROKEE = /\p{Script=Cherokee}/u;
+const ASCII = /^[\x00-\x7f]*$/u;
+const GRAPHEMES = new Intl.Segmenter('und', { granularity: 'grapheme' });
+
+const LAYOUT_INVISIBLE = /[\u00AD\u200B\u2060\uFEFF]/u;
+
+export type SearchMatchKind = 'exact' | 'layout-controls' | 'dehyphenated' | 'ruby-base' | 'ruby-reading' | 'cell-newline';
+
+export interface MappedText {
+  text: string;
+  map?: number[];
+  displayStart?: number;
+  displayEnd?: number;
+  kind: SearchMatchKind;
+}
+
+export interface LineProjection {
+  joinable: boolean;
+  variants: MappedText[];
+  joinText?: string;
+  joinMap?: number[];
+  joinKind?: SearchMatchKind;
+  endsWithSoftHyphen?: boolean;
+}
+
+export function searchKey(text: string): string {
+  const normalized = text.normalize('NFKC');
+  if (ASCII.test(normalized)) {
+    return normalized.toLowerCase();
+  }
+  return normalized.replace(CASED, char => char === '\u0131' ? char : CHEROKEE.test(char)
+    ? char.toUpperCase()
+    : char.toLowerCase().toUpperCase().toLowerCase());
+}
+
+export function isCjkChar(char: string): boolean {
+  return CJK.test(char);
+}
+
+const PURE_BANNER = new RegExp(
+  '^(?:'
+  + '\\[(?:Workbook:|Sheet \\d+\\/\\d+ |Formulas:|Merged [A-Z]+\\d+:[A-Z]+\\d+ |Drawing images:)'
+  + '|\\[Drawing text \\d+\\b[^\\]]*\\]$'
+  + '|\\[(?:page \\d+|panel \\d+|page-margin|Slide \\d+|notes|note|\\/note|textbox|\\/textbox|code|\\/code|sidebar|\\/sidebar)\\]$'
+  + '|\\[(?:visual-only page|no reading text|Masked graphics|Page has |Embedded image |diagram layout|cell background |table \\d+x\\d+)\\b[^\\]]*\\]$'
+  + '|\\|(?:\\s*:?-+:?\\s*\\|)+$'
+  + ')',
+  'iu',
+);
+
+function isGeneratedBannerLine(line: string): boolean {
+  const trimmed = line.trim();
+  return !trimmed || PURE_BANNER.test(trimmed);
+}
+
+export function stripLayoutInvisible(text: string): { text: string; map?: number[] } {
+  if (!LAYOUT_INVISIBLE.test(text)) {
+    return { text };
+  }
+  let out = '';
+  const map: number[] = [];
+  for (let i = 0; i < text.length; ) {
+    const code = text.codePointAt(i)!;
+    const width = code > 0xffff ? 2 : 1;
+    const ch = text.slice(i, i + width);
+    if (!LAYOUT_INVISIBLE.test(ch)) {
+      for (let k = 0; k < width; k += 1) {
+        map.push(i + k);
+      }
+      out += ch;
+    }
+    i += width;
+  }
+  map.push(text.length);
+  return { text: out, map };
+}
+
+function parseJsonStringAt(line: string, start: number): { value: string; end: number } | undefined {
+  if (line[start] !== '"') return undefined;
+  let i = start + 1;
+  while (i < line.length) {
+    const ch = line[i]!;
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '"') {
+      const slice = line.slice(start, i + 1);
+      try {
+        const value = JSON.parse(slice);
+        if (typeof value === 'string') return { value, end: i + 1 };
+      } catch {
+      }
+      return { value: line.slice(start + 1, i), end: i + 1 };
+    }
+    i += 1;
+  }
+  return undefined;
+}
+
+const DRAWING_PREFIX = /^\[Drawing text \d+\b[^\]]*\]\s*/u;
+const WORKBOOK_CELL_START = /^[A-Z]+[1-9]\d*(?::[A-Z]+[1-9]\d*)?(?:=|\[)/u;
+const RECORD_CELL_START = /^r[1-9]\d*c[1-9]\d*(?::r[1-9]\d*c[1-9]\d*)?(?:\[th(?::[a-z]+)?\])?=/u;
+
+function pushCellString(segments: MappedText[], value: string, displayStart: number, displayEnd: number): void {
+  if (!value) return;
+  segments.push({ text: value, displayStart, displayEnd, kind: 'exact' });
+  if (/[\r\n]/u.test(value)) {
+    const spaced = value.replace(/(?:\r\n?|\n)+/gu, ' ');
+    segments.push({ text: spaced, displayStart, displayEnd, kind: 'cell-newline' });
+  }
+}
+
+function pipeCellSegments(line: string): MappedText[] | undefined {
+  const boundaries: number[] = [];
+  let escaped = false;
+  for (let at = 0; at < line.length; at++) {
+    if (!escaped && line[at] === '|') boundaries.push(at);
+    escaped = !escaped && line[at] === '\\';
+  }
+  if (boundaries.length < 2 || line.slice(0, boundaries[0]).trim() || line.slice(boundaries.at(-1)! + 1).trim()) return undefined;
+  const segments: MappedText[] = [];
+  for (let i = 1; i < boundaries.length; i++) {
+    const start = boundaries[i - 1]! + 1, end = boundaries[i]!;
+    const cell = line.slice(start, end).trim().replace(/^\[(?:colspan|rowspan)=[^\]]+\]\s*/u, '');
+    const text = stripInlineMarkup(cell).text.replace(/\\([|\\])/gu, '$1').replaceAll('<br>', '\n')
+      .replace(/&(lt|gt|amp);/gu, match => match === '&lt;' ? '<' : match === '&gt;' ? '>' : '&');
+    pushCellString(segments, text, start, end);
+  }
+  return segments;
+}
+
+function extractRecordSegments(line: string, workbook: boolean): MappedText[] | undefined {
+  if (workbook) {
+    const drawing = DRAWING_PREFIX.exec(line);
+    if (drawing) {
+      const rest = drawing[0].length;
+      const parsed = parseJsonStringAt(line, rest);
+      if (parsed) {
+        const segments: MappedText[] = [];
+        pushCellString(segments, parsed.value, rest, parsed.end);
+        return segments;
+      }
+      const tail = line.slice(rest);
+      return tail ? [{ text: tail, displayStart: rest, displayEnd: line.length, kind: 'exact' }] : [];
+    }
+    if (line.startsWith('"')) {
+      const parsed = parseJsonStringAt(line, 0);
+      if (parsed) {
+        const segments: MappedText[] = [];
+        pushCellString(segments, parsed.value, 0, parsed.end);
+        return segments;
+      }
+    }
+  }
+  const starter = workbook ? WORKBOOK_CELL_START : RECORD_CELL_START;
+  if (!starter.test(line)) return undefined;
+  const segments: MappedText[] = [];
+  let i = 0;
+  while (i < line.length) {
+    while (i < line.length && line[i] === ' ') i += 1;
+    if (i >= line.length) break;
+    const match = starter.exec(line.slice(i));
+    if (!match) {
+      i += 1;
+      continue;
+    }
+    const afterRef = i + match[0].length;
+    if (line[afterRef - 1] === '=') {
+      i = afterRef;
+      if (line[i] === '"') {
+        const parsed = parseJsonStringAt(line, i);
+        if (parsed) {
+          pushCellString(segments, parsed.value, i, parsed.end);
+          i = parsed.end;
+          if (line[i] === '…') i += 1;
+        }
+      } else {
+        const valStart = i;
+        while (i < line.length && line[i] !== ' ' && line[i] !== '{' && line[i] !== '[') i += 1;
+        if (i > valStart) {
+          segments.push({ text: line.slice(valStart, i), displayStart: valStart, displayEnd: i, kind: 'exact' });
+        }
+      }
+    } else {
+      i = afterRef - 1;
+    }
+    while (i < line.length && line[i] !== ' ') {
+      if (line[i] === '{') {
+        const fStart = i;
+        if (line[i + 1] === '"') {
+          const parsed = parseJsonStringAt(line, i + 1);
+          if (parsed && line[parsed.end] === '}') {
+            pushCellString(segments, parsed.value, fStart, parsed.end + 1);
+            i = parsed.end + 1;
+            continue;
+          }
+        }
+        const close = line.indexOf('}', i + 1);
+        if (close < 0) break;
+        const rawFormula = line.slice(i + 1, close);
+        if (rawFormula && rawFormula !== '=…') {
+          segments.push({ text: rawFormula, displayStart: fStart, displayEnd: close + 1, kind: 'exact' });
+        }
+        i = close + 1;
+        continue;
+      }
+      if (line[i] === '[') {
+        const bStart = i;
+        const head = /^\[(comments?|link|saved|array|data-table|\+\d+ chars)\b\s*/u.exec(line.slice(i));
+        if (!head) {
+          const close = line.indexOf(']', i + 1);
+          i = close < 0 ? line.length : close + 1;
+          continue;
+        }
+        const kind = head[1]!;
+        const inner = i + head[0].length;
+        if ((kind === 'comment' || kind === 'comments' || kind === 'link') && line[inner] === '"') {
+          const parsed = parseJsonStringAt(line, inner);
+          if (parsed) {
+            let end = parsed.end;
+            if (line[end] === '…') end += 1;
+            if (line[end] === ']') end += 1;
+            pushCellString(segments, parsed.value, bStart, end);
+            i = end;
+            continue;
+          }
+        }
+        const close = line.indexOf(']', inner);
+        i = close < 0 ? line.length : close + 1;
+        continue;
+      }
+      if (line[i] === '…') {
+        i += 1;
+        continue;
+      }
+      break;
+    }
+  }
+  return segments;
+}
+
+const INLINE_OPEN_TAG = /^<(?:u|s|mark|span|strong|em|sup|sub|b|i)(?:\s+(?:data-[a-z-]+|style)="[^"]*")*>/iu;
+const INLINE_CLOSE_TAG = /^<\/(?:u|s|mark|span|strong|em|sup|sub|b|i)>/iu;
+const LINE_PREFIX_MARKER = /^(?:\[continued\] |\[notes\] |\[furniture: )/iu;
+const INLINE_WRAPPER_OPEN = /^\[(?:note|small|textbox|footnote \d+|endnote \d+|comment \d+):\s*/iu;
+const STANDALONE_INLINE_MARKER = new RegExp(
+  '^\\[(?:image|inline image|floating image|glyph image|figure|equation preview|equation unavailable|equation source|equation object'
+  + '|embedded|media|noteref|list number unresolved|blank|Nested table|field|hidden|revision|table|chart|diagram|drawing'
+  + '|continued|notes|positioned equation|covered shape)\\b[^\\]]*\\]',
+  'iu',
+);
+
+function stripInlineMarkup(line: string): { text: string; map?: number[]; stripped: boolean } {
+  if (!/[<[\\]/u.test(line)) {
+    return { text: line, stripped: false };
+  }
+  let out = '';
+  const map: number[] = [];
+  let i = 0;
+  let stripped = false;
+  let wrapperDepth = 0;
+  let furnitureWrapped = false;
+
+  const leading = LINE_PREFIX_MARKER.exec(line);
+  if (leading) {
+    furnitureWrapped = /^\[furniture: /iu.test(leading[0]);
+    i = leading[0].length;
+    stripped = true;
+  }
+
+  const pushChar = (ch: string, sourceIndex: number) => {
+    for (let k = 0; k < ch.length; k += 1) map.push(sourceIndex + k);
+    out += ch;
+  };
+
+  while (i < line.length) {
+    const ch = line[i]!;
+    if (ch === '\\' && i + 1 < line.length) {
+      const next = line[i + 1]!;
+      if (next === '[' || next === ']' || next === '<' || next === '>' || (i === 0 && (next === '#' || next === '>'))) {
+        pushChar(next, i + 1);
+        i += 2;
+        stripped = true;
+        continue;
+      }
+    }
+    if (ch === '<') {
+      const slice = line.slice(i);
+      const tag = INLINE_OPEN_TAG.exec(slice) ?? INLINE_CLOSE_TAG.exec(slice);
+      if (tag) {
+        i += tag[0].length;
+        stripped = true;
+        continue;
+      }
+    }
+    if (ch === '[') {
+      const slice = line.slice(i);
+      const open = INLINE_WRAPPER_OPEN.exec(slice);
+      if (open) {
+        i += open[0].length;
+        wrapperDepth += 1;
+        stripped = true;
+        continue;
+      }
+      const marker = STANDALONE_INLINE_MARKER.exec(slice);
+      if (marker) {
+        const after = i + marker[0].length;
+        if (out.length > 0 && !/\s$/u.test(out) && after < line.length && !/^\s/u.test(line[after]!)) {
+          map.push(i);
+          out += ' ';
+        }
+        i = after;
+        stripped = true;
+        continue;
+      }
+    }
+    if (ch === ']' && (wrapperDepth > 0 || (furnitureWrapped && i === line.length - 1))) {
+      if (wrapperDepth > 0) wrapperDepth -= 1;
+      i += 1;
+      stripped = true;
+      continue;
+    }
+    const code = line.codePointAt(i)!;
+    const width = code > 0xffff ? 2 : 1;
+    pushChar(line.slice(i, i + width), i);
+    i += width;
+  }
+  if (!stripped) return { text: line, stripped: false };
+  map.push(line.length);
+  return { text: out, map, stripped: true };
+}
+
+function projectRubyVariant(
+  line: string,
+  spans: readonly RubyLineSpan[],
+  field: 'base' | 'reading',
+): MappedText {
+  let out = '';
+  const map: number[] = [];
+  let cursor = 0;
+  for (const span of spans) {
+    if (span.start < cursor || span.end > line.length) continue;
+    for (let i = cursor; i < span.start; i += 1) {
+      map.push(i);
+      out += line[i]!;
+    }
+    const replacement = span[field];
+    for (let k = 0; k < replacement.length; k += 1) {
+      map.push(span.start);
+    }
+    out += replacement;
+    cursor = span.end;
+  }
+  for (let i = cursor; i < line.length; i += 1) {
+    map.push(i);
+    out += line[i]!;
+  }
+  map.push(line.length);
+  const cleaned = stripInlineMarkup(out);
+  if (!cleaned.stripped || !cleaned.map) {
+    return { text: out, map, kind: field === 'base' ? 'ruby-base' : 'ruby-reading' };
+  }
+  const composed = cleaned.map.map(idx => map[Math.min(idx, map.length - 1)]!);
+  return { text: cleaned.text, map: composed, kind: field === 'base' ? 'ruby-base' : 'ruby-reading' };
+}
+
+function dehyphenateLine(line: string, offsets: readonly number[]): MappedText {
+  const skip = new Set(offsets);
+  let out = '';
+  const map: number[] = [];
+  for (let i = 0; i < line.length; i += 1) {
+    if (skip.has(i)) continue;
+    map.push(i);
+    out += line[i]!;
+  }
+  map.push(line.length);
+  return { text: out, map, kind: 'dehyphenated' };
+}
+
+export function projectLineForSearch(
+  line: string,
+  format: string,
+  rubySpans?: readonly RubyLineSpan[],
+  softHyphens?: readonly number[],
+): LineProjection {
+  if (isGeneratedBannerLine(line)) {
+    return { joinable: false, variants: [] };
+  }
+  const workbook = isWorkbook(format);
+  const records = extractRecordSegments(line, workbook);
+  if (records !== undefined) {
+    return { joinable: false, variants: records };
+  }
+  if (workbook) {
+    return { joinable: false, variants: [{ text: line, kind: 'exact' }] };
+  }
+
+  if (/^\s*\|.*\|\s*$/u.test(line)) {
+    const cells = pipeCellSegments(line);
+    if (cells) return { joinable: false, variants: cells };
+  }
+  const cleaned = stripInlineMarkup(line);
+  const primary: MappedText = cleaned.stripped
+    ? { text: cleaned.text, map: cleaned.map, kind: 'exact' }
+    : { text: line, kind: 'exact' };
+  const variants: MappedText[] = [primary];
+
+  if (rubySpans?.length) {
+    variants.push(projectRubyVariant(line, rubySpans, 'base'));
+    variants.push(projectRubyVariant(line, rubySpans, 'reading'));
+  }
+
+  let endsWithSoftHyphen = false;
+  if (softHyphens?.length) {
+    const displayMap = primary.map;
+    const offsets = displayMap ? softHyphens.map(offset => displayMap.indexOf(offset)).filter(offset => offset >= 0) : softHyphens;
+    if (offsets.length) {
+      endsWithSoftHyphen = offsets.includes(primary.text.trimEnd().length - 1);
+      const dehyphenated = dehyphenateLine(primary.text, offsets);
+      if (displayMap && dehyphenated.map) dehyphenated.map = dehyphenated.map.map(offset => displayMap[offset]!);
+      variants.push(dehyphenated);
+    }
+  }
+
+  const primaryJoin = rubySpans?.length ? variants[1]! : primary;
+  return {
+    joinable: primaryJoin.text.trim().length > 0,
+    variants,
+    joinText: primaryJoin.text,
+    joinMap: primaryJoin.map,
+    joinKind: primaryJoin.kind,
+    endsWithSoftHyphen,
+  };
+}
+
+export function utf16OffsetInSource(text: string, foldedOffset: number): number {
+  let consumed = 0;
+  let utf16 = 0;
+  for (const { segment } of GRAPHEMES.segment(text)) {
+    consumed += searchKey(segment).length;
+    if (consumed > foldedOffset) {
+      break;
+    }
+    utf16 += segment.length;
+  }
+  return utf16;
+}
+
+export function displaySpanForMatch(
+  variant: MappedText,
+  displayText: string,
+  foldedStart: number,
+  foldedLength: number,
+): { position: number; length: number } {
+  if (variant.displayStart !== undefined && variant.displayEnd !== undefined) {
+    const startPoints = codePointLength(displayText.slice(0, variant.displayStart));
+    const spanPoints = Math.max(1, codePointLength(displayText.slice(variant.displayStart, variant.displayEnd)));
+    return { position: startPoints, length: spanPoints };
+  }
+  const rawStart = utf16OffsetInSource(variant.text, foldedStart);
+  const rawEnd = Math.max(rawStart + 1, utf16OffsetInSource(variant.text, foldedStart + foldedLength));
+  const map = variant.map;
+  const dispStart = map ? map[Math.min(rawStart, map.length - 1)]! : rawStart;
+  const dispEnd = map ? map[Math.min(rawEnd, map.length - 1)]! : Math.min(displayText.length, rawEnd);
+  const position = codePointLength(displayText.slice(0, dispStart));
+  const length = Math.max(1, codePointLength(displayText.slice(dispStart, Math.max(dispStart, dispEnd))));
+  return { position, length };
+}

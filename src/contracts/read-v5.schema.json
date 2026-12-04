@@ -405,6 +405,18 @@
                   },
                   "condition": {
                     "type": "string"
+                  },
+                  "sheet": {
+                    "type": "string"
+                  },
+                  "scanned": {
+                    "type": "integer"
+                  },
+                  "unread": {
+                    "type": "integer"
+                  },
+                  "percent": {
+                    "type": "integer"
                   }
                 },
                 "required": []
@@ -819,6 +831,18 @@
                   },
                   "condition": {
                     "type": "string"
+                  },
+                  "sheet": {
+                    "type": "string"
+                  },
+                  "scanned": {
+                    "type": "integer"
+                  },
+                  "unread": {
+                    "type": "integer"
+                  },
+                  "percent": {
+                    "type": "integer"
                   }
                 },
                 "required": []
@@ -1186,6 +1210,18 @@
                   },
                   "condition": {
                     "type": "string"
+                  },
+                  "sheet": {
+                    "type": "string"
+                  },
+                  "scanned": {
+                    "type": "integer"
+                  },
+                  "unread": {
+                    "type": "integer"
+                  },
+                  "percent": {
+                    "type": "integer"
                   }
                 },
                 "required": []
@@ -1601,6 +1637,18 @@
                   },
                   "condition": {
                     "type": "string"
+                  },
+                  "sheet": {
+                    "type": "string"
+                  },
+                  "scanned": {
+                    "type": "integer"
+                  },
+                  "unread": {
+                    "type": "integer"
+                  },
+                  "percent": {
+                    "type": "integer"
                   }
                 },
                 "required": []

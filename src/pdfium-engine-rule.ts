@@ -78,3 +78,40 @@ export function pdfiumStrokedFrame(runtime: PdfiumRuntime, object: Ptr, scratch:
   const box = rectangularPath(runtime, object, scratch, count);
   if (box && box[2] - box[0] >= minimumWidth && box[1] - box[3] >= minimumHeight && unconditionalPath(runtime, object, scratch)) return box;
 }
+
+export function pdfiumStrokedHorizontalRule(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr): PdfiumBox | undefined {
+  const { api } = runtime;
+  const next = addPointer(scratch, 4), third = addPointer(scratch, 8), last = addPointer(scratch, 12);
+  if (!api.FPDFPageObj_GetBounds(object, scratch, next, third, last)) return;
+  const bounds = runtime.view(scratch, 16);
+  const left = bounds.getFloat32(0, true), bottom = bounds.getFloat32(4, true);
+  const right = bounds.getFloat32(8, true), top = bounds.getFloat32(12, true);
+  if (![left, bottom, right, top].every(Number.isFinite) || right - left < 6 || top - bottom > 2.5) return;
+  if (!api.FPDFPageObj_GetIsActive(object, scratch) || !runtime.view(scratch, 4).getInt32(0, true)) return;
+  if (!api.FPDFPath_GetDrawMode(object, scratch, next)) return;
+  const mode = runtime.view(scratch, 8);
+  if (mode.getInt32(0, true) !== 0 || mode.getInt32(4, true) === 0) return;
+  if (!api.FPDFPageObj_GetStrokeColor(object, scratch, next, third, last)) return;
+  const rgba = runtime.view(scratch, 16);
+  if (rgba.getUint32(12, true) === 0 || [0, 4, 8].every(offset => rgba.getUint32(offset, true) === 255)) return;
+  if (api.FPDFPath_CountSegments(object) !== 2) return;
+  if (!api.FPDFPageObj_GetMatrix(object, scratch)) return;
+  const matrix = runtime.view(scratch, 24);
+  const a = matrix.getFloat32(0, true), b = matrix.getFloat32(4, true);
+  const c = matrix.getFloat32(8, true), d = matrix.getFloat32(12, true);
+  const e = matrix.getFloat32(16, true), f = matrix.getFloat32(20, true);
+  const seg0 = api.FPDFPath_GetPathSegment(object, 0);
+  const seg1 = api.FPDFPath_GetPathSegment(object, 1);
+  if (!seg0 || !seg1 || api.FPDFPathSegment_GetType(seg0) !== 2 || api.FPDFPathSegment_GetType(seg1) !== 0) return;
+  if (!api.FPDFPathSegment_GetPoint(seg0, scratch, next)) return;
+  const p0x = runtime.view(scratch, 8).getFloat32(0, true), p0y = runtime.view(scratch, 8).getFloat32(4, true);
+  if (!api.FPDFPathSegment_GetPoint(seg1, scratch, next)) return;
+  const p1x = runtime.view(scratch, 8).getFloat32(0, true), p1y = runtime.view(scratch, 8).getFloat32(4, true);
+  const x0 = a * p0x + c * p0y + e, y0 = b * p0x + d * p0y + f;
+  const x1 = a * p1x + c * p1y + e, y1 = b * p1x + d * p1y + f;
+  if (Math.abs(y1 - y0) > 1.0 || Math.abs(x1 - x0) < 6) return;
+  if (!unconditionalPath(runtime, object, scratch)) return;
+  const yMid = (y0 + y1) / 2;
+  const half = Math.max(0.25, (top - bottom) / 2);
+  return [Math.min(x0, x1), yMid + half, Math.max(x0, x1), yMid - half];
+}

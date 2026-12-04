@@ -43,7 +43,7 @@ test('PPTX extracts relationship-bound MathType, MTEF with missing ProgID, and A
     frame(4, object('ax', 'Equation.AxMath')) + frame(2, alternate) + frame(3, object('blank', '')),
     ['math', 'ignored', 'blank', 'ax'].map(id => oleRelation(id)), { math: complete, ignored: mtef('q'), blank: unknown, ax });
 
-  assert.equal(view, '[Slide 1]\nBefore\n$x$\n[Figure #/pictures/0]\n$y$\n$z$\n');
+  assert.equal(view, '[Slide 1]\nBefore\n$x$\n$y$\n$z$\n');
   assert.ok(metadata.artifacts.pictures);
   assert.equal(audit.alerts, undefined);
   const math = audit.oleObjects.find(entry => entry.shapeId === '2');
@@ -251,7 +251,7 @@ test('PPTX preserves partial formula diagnostics and leaves linked, mislabeled a
     { partial: mtef('p', true), icon: mtef('i'), foreign: mtef('v'), link: mtef('l'),
       broken: Buffer.from('invalid CFB'), 'wrong-kind': mtef('w'), unknown: embeddedStream('Unknown', Buffer.alloc(4096)) });
 
-  assert.match(view, /^\[Slide 1\]\nBefore\n\$p.*MTEF.*\$\n\[Figure #\/pictures\/0\]/m);
+  assert.match(view, /^\[Slide 1\]\nBefore\n\$p.*MTEF.*\$\n\[EquationPreview #\/pictures\/0\]/m);
   assert.match(view, /\[equation object not decoded\]/);
   assert.equal(document.texts.filter(item => item.text.startsWith('$')).length, 1);
   assert.equal(document.pictures.length, 7);

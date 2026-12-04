@@ -7,15 +7,17 @@ import { diagramOutline, diagramRelationship } from './pptx-diagrams.js';
 import { DocumentError } from './errors.js';
 import type { OriginalPptOleName } from './legacy-ppt-ole.js';
 import { PptxEmbeddedWords } from './pptx-embedded-word.js';
-import { shapeTree, union } from './pptx-geometry.js';
+import { inspectSlideLayout } from './pptx-layout.js';
+import { coveredByOpaqueRects, intersectsBox, isOpaqueCover, shapeTree, union } from './pptx-geometry.js';
 import type { PptxEmbeddedDocumentReading, PptxOleDocuments } from './pptx-ole-documents.js';
-import type { PptxOleMath } from './pptx-ole-math.js';
+import { isEquationProgram, type PptxOleMath } from './pptx-ole-math.js';
 import { hiddenSlide, PptxPackage, pptxRelationshipKind } from './pptx-package.js';
 import { paragraphSections, type ParagraphFallback } from './pptx-paragraph-order.js';
 import { PptxPictures } from './pptx-pictures.js';
+import { positionMath, type PositionedReading } from './pptx-positioned-math.js';
 import { originalPptOleEvidence, originalPptOleMathText, positionOriginalPptOle, similarPptxObjectBounds,
   standalonePptxEquation } from './pptx-ppt-source-ole.js';
-import { matchOriginalPptSlide, matchOriginalPptText, type OriginalPptSlide } from './pptx-ppt-source-text.js';
+import { matchOriginalPptSlide, matchOriginalPptText, MIN_PPT_SLIDE_PAIRING_TEXT, type OriginalPptSlide } from './pptx-ppt-source-text.js';
 import { placeholderOf, placeholderType, shapeNonvisual, shapeTreeElement } from './pptx-placeholders.js';
 import { readingOrder } from './pptx-reading-order.js';
 import { detectShapeGrid } from './pptx-shape-grid.js';
@@ -37,7 +39,7 @@ const AUTHOR_NAMES = new Set(['cmAuthor', 'author']);
 type Grid = NonNullable<ReturnType<typeof detectShapeGrid>>;
 type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'xmlFragment' | 'formulaColumnRows'>>;
 
-interface Block {
+interface Block extends PositionedReading {
   box: PptxBox | null;
   items?: PptxItem[];
   children?: Block[];
@@ -349,15 +351,19 @@ export class PptxSlideReader {
     return { box: node.box, items: [this.marker(slide, node, 'drawing', `[drawing; view="image" page=${slide.page}]`)] };
   }
 
-  private async blocks(slide: Slide, nodes: PptxShapeNode[]): Promise<Block[]> {
+  private async blocks(slide: Slide, nodes: PptxShapeNode[], top = false): Promise<Block[]> {
     const blocks: Block[] = [];
-    for (const node of nodes) {
+    for (let index = 0; index < nodes.length; index++) {
+      const node = nodes[index]!;
       let block: Block | undefined;
       const math = this.compatibility.mathObject(node.element);
       if (math) {
         const formula = this.text(slide, 'paragraph', '$' + math.text + '$', node.box, math.sourceId);
-        const preview = isXml(node.element, P, 'pic') ? this.pictureBlock(slide, node).items?.[0] : undefined;
-        if (preview && math.complete) slide.equationPreviews.set(formula, preview.self_ref!);
+        const preview = isXml(node.element, P, 'pic') ? this.pictureBlock(slide, node).items?.[0] as PptxPicture | undefined : undefined;
+        if (preview) {
+          preview.equationPreview = math.complete ? 'complete' : 'partial';
+          if (math.complete) slide.equationPreviews.set(formula, preview.self_ref!);
+        }
         block = { box: node.box, items: preview ? [formula, preview] : [formula] };
       } else if (node.isGroup) {
         const grid = node.gridTrusted && detectShapeGrid(node, slide.slideNumber);
@@ -370,6 +376,28 @@ export class PptxSlideReader {
       else if (isXml(node.element, P, 'pic')) block = this.pictureBlock(slide, node);
       else block = this.textBlock(slide, node);
       const binding = this.compatibility.embeddedObject(node.element);
+      if (top && block && node.box && node.gridTrusted && isXml(node.element, P, 'sp') && !binding) {
+        const box = node.box;
+        const laterCovers: PptxBox[] = [];
+        for (let next = index + 1; next < nodes.length && laterCovers.length < 64; next++) {
+          const candidate = nodes[next]!;
+          if (candidate.box && intersectsBox(candidate.box, box) && !this.compatibility.mathObject(candidate.element)
+            && isOpaqueCover(candidate, element => this.pictures.opaque(element, slide.relationships))) laterCovers.push(candidate.box);
+        }
+        if (coveredByOpaqueRects(box, laterCovers)) {
+          for (const item of block.items ?? []) {
+            if (item.label !== 'table' && item.label !== 'picture') item.occluded = true;
+          }
+          block = undefined;
+        } else if (laterCovers.length) {
+          const inset = (box[2] - box[0]) * 0.1;
+          if (coveredByOpaqueRects([box[0] + inset, box[1], box[2] - inset, box[3]], laterCovers)) {
+            for (const item of block.items ?? []) {
+              if (item.label !== 'table' && item.label !== 'picture' && !item.generated) item.partlyOccluded = true;
+            }
+          }
+        }
+      }
       const embedded = binding && await this.embeddedDocuments.read(binding, slide.relationships, slide.page,
         shapeLocator(slide, node), this.warnings, this.originalNameHints.get(node.element));
       const relationship = slide.embeddedWords.get(node.element);
@@ -396,7 +424,18 @@ export class PptxSlideReader {
         this.optionalUnavailable(slide.page, 'embedded Excel chart data', embedded?.relatedPart ?? shapeLocator(slide, node));
         block = { box: node.box, items: [marker, ...preview] };
       }
-      if (block) blocks.push(block);
+      if (block) {
+        const text = block.items?.find((item): item is PptxText =>
+          (item.label === 'paragraph' || item.label === 'list_item') && !item.generated);
+        const standalone = !math && isXml(node.element, P, 'sp') && standalonePptxEquation(node);
+        if (text && (math?.complete || standalone && !standalone.empty && !/\\text\{\[(?:OMML|MTEF|AxMath)/u.test(text.text))) {
+          block.formula = text;
+        } else if (text && !math && !standalone && !binding && isXml(node.element, P, 'sp')) {
+          block.text = text;
+        }
+        block.node = node;
+        blocks.push(block);
+      }
     }
     return blocks;
   }
@@ -458,14 +497,27 @@ export class PptxSlideReader {
   private async originalOleBlocks(slide: Slide, root: XmlNode, shapes: readonly PptxShapeNode[], original: OriginalPptSlide,
     pairing: ReturnType<typeof matchOriginalPptSlide>): Promise<Block[]> {
     const blocks: Block[] = [];
-    for (const { placement, bounds, target, issue } of positionOriginalPptOle(shapes, original.ole ?? [])) {
+    const positioned = positionOriginalPptOle(shapes, original.ole ?? []);
+    let effectivePairing: Record<string, unknown> | undefined = pairing;
+    if (!effectivePairing && positioned.length >= 2 && !original.slide.bodies.some(body => body.text.trim().length >= MIN_PPT_SLIDE_PAIRING_TEXT)) {
+      const verifiedGeometry = positioned.every(({ target, issue, placement }) => target && !issue && placement.data &&
+        (isXml(target.element, P, 'pic') || standalonePptxEquation(target)
+          || this.compatibility.mathObject(target.element) || this.compatibility.embeddedObject(target.element)));
+      const shortMatch = verifiedGeometry && matchOriginalPptSlide(root, original.slide, 1);
+      if (shortMatch) {
+        effectivePairing = { basis: 'ole-geometry-correspondence', matchedOleCount: positioned.length, shortTextMatch: shortMatch };
+      }
+    }
+    let unverifiedOleCount = 0;
+    for (const { placement, bounds, target, issue } of positioned) {
       this.pkg.check();
       const source = originalPptOleEvidence(placement);
       const targetLocator = target && shapeLocator(slide, target);
-      const audit: Record<string, unknown> = { source, ...(pairing && { pairing }), ...(targetLocator && { normalizedShape: targetLocator }) };
+      const audit: Record<string, unknown> = { source, ...(effectivePairing && { pairing: effectivePairing }), ...(targetLocator && { normalizedShape: targetLocator }) };
       this.originalOleAudit.push(audit);
-      if (!pairing || !bounds || issue || !placement.data) {
+      if (!effectivePairing || !bounds || issue || !placement.data) {
         audit.resolution = issue ?? placement.issue ?? 'slide-correspondence-unverified';
+        if (!effectivePairing && placement.data && isEquationProgram(placement.program)) unverifiedOleCount++;
         continue;
       }
       if (!target && shapes.some(shape => shape.box && similarPptxObjectBounds(bounds, shape.box) &&
@@ -504,7 +556,9 @@ export class PptxSlideReader {
         } else {
           audit.resolution = normalized ? 'retained-normalized-equation' : 'source-equation-unavailable';
         }
-        if (math.status === 'partial') this.warnings.add(`MATH_OBJECT_PARTIAL: slide ${slide.page} ${sourceId} has unresolved original equation evidence.`);
+        if (math.status === 'partial' && !verifiedEquation) {
+          this.warnings.add(`MATH_OBJECT_PARTIAL: slide ${slide.page} ${sourceId} has unresolved original equation evidence.`);
+        }
         continue;
       }
       if (target && (occupied || normalizedObject || normalized)) {
@@ -527,6 +581,9 @@ export class PptxSlideReader {
           sourceId, 'body', { generated: true });
         blocks.push({ box: bounds, items: [marker] });
       } else audit.resolution = 'source-object-uninterpreted';
+    }
+    if (unverifiedOleCount > 0) {
+      this.warnings.add(`PPTX_OLE_SLIDE_UNVERIFIED: slide ${slide.page} has ${unverifiedOleCount} original OLE object(s) with unverified slide correspondence; inspect the slide image.`);
     }
     return blocks;
   }
@@ -553,7 +610,10 @@ export class PptxSlideReader {
     if (tree) {
       const shapes = shapeTree(tree, [layout?.root, master?.root]);
       const recovered = original?.ole?.length ? await this.originalOleBlocks(slide, root, shapes, original, originalPairing) : [];
-      this.appendOrdered(slide, [...(await this.blocks(slide, shapes)), ...recovered], items, true);
+      this.appendOrdered(slide, positionMath([...(await this.blocks(slide, shapes, true)), ...recovered]), items, true);
+      inspectSlideLayout(record, shapes, structure.tables);
+      if (record.diagramShapes?.length) this.warnings.add(
+        `PPTX_DIAGRAM_LAYOUT: slide ${page} contains diagram shapes and positioned text; inspect the slide image.`);
     }
     const notes = await this.notes(slide);
     if (notes) items.push(notes);

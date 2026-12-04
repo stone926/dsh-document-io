@@ -18,7 +18,7 @@ const READ_DESCRIPTION_SUFFIX =
   + 'Presentations can include compatibility-audit.json. A marker leaf can have '
   + 'sibling evidence, such as data.json next to preview.png. Ebook reading follows section order, and its '
   + 'index.txt lists the navigation entries and sections with their URIs. '
-  + 'An ebook [image N] marker uses body/figures/N/image.png under the resource root when available.';
+  + 'An ebook [image N] or [inline image N] marker uses body/figures/N/image.png under the resource root when available.';
 
 const NAVIGATION_DESCRIPTION =
   ' Use pattern to search reading lines, or view="outline" to list units and styled headings. PDF outlines list pages. '

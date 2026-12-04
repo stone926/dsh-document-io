@@ -85,8 +85,14 @@ export function logicalReading(records: BoundDeclaration[], native: PdfNativeRan
     } else if (text === native.slice(start, end)) {
       while (cursor < end) {
         const original = native.characters[cursor++]!;
-        characters.push(declaration.kind === 'ActualText' ? { ...original, textObjectIndex: undefined, font: undefined } : original);
+        characters.push(declaration.kind === 'ActualText'
+          ? { ...original, textObjectIndex: undefined, font: undefined, unverifiedFontId: undefined } : original);
       }
+    } else if (end - start === 1 && text.length === 1) {
+      const original = native.characters[start]!;
+      characters.push({ ...original, text, unicodeMapError: false,
+        ...(declaration.kind === 'ActualText' && { unverifiedFontId: undefined }) });
+      cursor = end;
     } else {
       for (const scalar of text) characters.push({ text: scalar, bbox: null, fontName: undefined, fontSize: 0, generated: false, unicodeMapError: false });
       cursor = end;

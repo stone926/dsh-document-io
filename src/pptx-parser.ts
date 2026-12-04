@@ -71,7 +71,7 @@ export async function parsePresentation(source: string, outputDir: string, confi
   const output = await PptxArtifacts.open(outputDir, config);
   const pictures = new PptxPictures(pkg.archive, config, signal);
   try {
-    const embeddedDocuments = new PptxOleDocuments(pkg, config, outputDir, bytes => output.reserveEmbedded(bytes), embeddedDepth, signal);
+    const embeddedDocuments = new PptxOleDocuments(pkg, config, outputDir, bytes => output.reserveEmbedded(bytes), embeddedDepth, signal, Boolean(original));
     const reader = new PptxSlideReader(pkg, pictures, new PptxEmbeddedWords(pkg, config, signal), new PptxOleMath(pkg, config),
       embeddedDocuments);
     for (const number of pages) {
@@ -82,6 +82,7 @@ export async function parsePresentation(source: string, outputDir: string, confi
       if (page.hidden) hiddenSlides.push(number);
       const { sources } = fillPptxTableCells(structure, equationPreviews, Boolean(originalSlide));
       const suppressed = new Set(sources);
+      for (const previewRef of equationPreviews.values()) suppressed.add(previewRef);
       for (const table of structure.tables) for (const { picture } of table.formulaPreviews ?? []) suppressed.add(picture);
       await output.append(page, structure, items, suppressed);
     }

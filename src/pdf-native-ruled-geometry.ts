@@ -69,9 +69,11 @@ function edge(axis: Axis, from: Axis, to: Axis): Edge {
   const pad = maxRuleThickness / 2 + ruleTolerance;
   if (!own.some(piece => piece.end > start + pad && piece.start < end - pad)) return 'absent';
 
+  const axisLow = axis.pieces.length ? Math.min(axis.coordinate, ...axis.pieces.map(piece => piece.low)) : axis.coordinate;
+  const axisHigh = axis.pieces.length ? Math.max(axis.coordinate, ...axis.pieces.map(piece => piece.high)) : axis.coordinate;
   const coverage: [number, number][] = own.map(({ start, end }) => [start, end]);
   for (const crossing of [from, to]) for (const piece of crossing.pieces) {
-    if (nearStrip(axis.coordinate, piece.start, piece.end)) coverage.push([piece.low, piece.high]);
+    if (piece.start <= axisHigh + ruleTolerance && piece.end >= axisLow - ruleTolerance) coverage.push([piece.low, piece.high]);
   }
   coverage.sort((a, b) => a[0] - b[0]);
   let covered = start;
@@ -117,8 +119,12 @@ function candidate(group: Rule[], horizontal: Axis[], vertical: Axis[], boxes: r
   const extentBottom = terminal ? terminal.high : longer;
   const columns = vertical.filter(axis => axis.coordinate >= left && axis.coordinate <= right
     && axis.pieces.some(piece => piece.start < extentBottom && piece.end > extentTop));
-  const rows = horizontal.filter(axis => axis.coordinate >= extentTop - ruleTolerance && axis.coordinate <= extentBottom + ruleTolerance
-    && axis.pieces.some(piece => piece.start < right && piece.end > left));
+  const rows = horizontal.filter(axis => {
+    const low = Math.min(axis.coordinate, ...axis.pieces.map(piece => piece.low));
+    const high = Math.max(axis.coordinate, ...axis.pieces.map(piece => piece.high));
+    return high >= extentTop - ruleTolerance && low <= extentBottom + ruleTolerance
+      && axis.pieces.some(piece => piece.start < right && piece.end > left);
+  });
   if (columns.length < 3 || columns.length > 49 || rows.length < 4 || rows.length > 257) return;
 
   const first = rows[0]!.coordinate;
@@ -145,6 +151,35 @@ function candidate(group: Rule[], horizontal: Axis[], vertical: Axis[], boxes: r
   if (cells) return { x, y, xPaint: paintBounds(columns), yPaint: paintBounds(rows), bbox, cells, openTop };
 }
 
+function coalesceHorizontalAxes(rows: readonly Axis[], columns: readonly Axis[]): Rule[] {
+  const coalesced: Rule[] = [];
+  const gapLimit = maxRuleThickness + ruleTolerance;
+  for (const row of rows) {
+    const ordered = [...row.pieces].sort((a, b) => a.start - b.start || a.end - b.end);
+    let current: Rule | undefined;
+    for (const piece of ordered) {
+      if (!current) {
+        current = { ...piece };
+        continue;
+      }
+      const gap = piece.start - current.end;
+      const touches = gap <= ruleTolerance || (gap <= gapLimit && columns.some(col =>
+        col.coordinate >= current!.end - ruleTolerance && col.coordinate <= piece.start + ruleTolerance
+        && col.pieces.some(vert => vert.start <= row.coordinate + gapLimit && vert.end >= row.coordinate - gapLimit)));
+      if (touches) {
+        current.end = Math.max(current.end, piece.end);
+        current.low = Math.min(current.low, piece.low);
+        current.high = Math.max(current.high, piece.high);
+      } else {
+        coalesced.push(current);
+        current = { ...piece };
+      }
+    }
+    if (current) coalesced.push(current);
+  }
+  return coalesced;
+}
+
 export function findRuledGrid(boxes: readonly PdfiumBox[]): RuledGrid | undefined {
   if (boxes.length < 7 || boxes.length > maxGridCells) return;
   const horizontal: Rule[] = [], vertical: Rule[] = [];
@@ -156,7 +191,7 @@ export function findRuledGrid(boxes: readonly PdfiumBox[]): RuledGrid | undefine
   if (horizontal.length < 4 || vertical.length < 3) return;
   const rows = axesOf(horizontal), columns = axesOf(vertical);
   let grid: RuledGrid | undefined;
-  for (const group of spanGroups(horizontal)) {
+  for (const group of spanGroups(coalesceHorizontalAxes(rows, columns))) {
     if (group.length < 4) continue;
     const next = candidate(group, rows, columns, boxes);
     if (!next) continue;

@@ -5,8 +5,9 @@ import { pdfiumBaseFont, pdfiumFontEvidence } from './pdfium-engine-font.js';
 import type { PdfiumFontEvidence } from './pdfium-engine-font.js';
 import { addPointer, pdfTextStage } from './pdfium-engine-runtime.js';
 import type { PdfiumRuntime } from './pdfium-engine-runtime.js';
-import { displayBox, intersectsBox, pageTextGeometry, retainPageCharacters, type PdfiumClip } from './pdfium-engine-clip.js';
+import { displayBox, intersectsBox, pageTextGeometry, retainPageCharacters, type PdfiumClip, type PdfiumImageObject } from './pdfium-engine-clip.js';
 import { openPdfiumDocumentHandle, pdfiumPageGeometry, type PdfiumBox } from './pdfium-engine-document.js';
+import type { PdfFontTrustIssue } from './pdf-native-declaration-objects.js';
 import type { PdfDeclarationPage } from './pdf-native-declaration-source.js';
 import { bindPdfDeclarations, hasGlyphDeclaration } from './pdf-native-declaration-bind.js';
 import { structureDeclarationIssues, type PdfLogicalReading } from './pdf-native-declaration-reading.js';
@@ -17,6 +18,8 @@ export type { PdfiumIdentity } from './pdfium-engine-runtime.js';
 export type { PdfiumFontEvidence } from './pdfium-engine-font.js';
 
 export type { PdfiumBox } from './pdfium-engine-document.js';
+export type { PdfiumImageObject } from './pdfium-engine-clip.js';
+export type { PdfFontTrustIssue } from './pdf-native-declaration-objects.js';
 
 export interface PdfiumCharacter {
   text: string;
@@ -24,9 +27,14 @@ export interface PdfiumCharacter {
   rectangularClip?: PdfiumBox;
   fontName: string | undefined;
   fontSize: number;
+  fontWeight?: number;
+  textRenderMode?: number;
+  redText?: boolean;
+  unverifiedFontId?: string;
   horizontalBaseline?: number;
   generated: boolean;
   unicodeMapError: boolean;
+  isHyphen?: boolean;
   textObjectIndex?: number;
   font?: PdfiumFontEvidence;
 }
@@ -38,8 +46,11 @@ export interface PdfiumPage extends PdfLogicalReading {
   text: string;
   characters: PdfiumCharacter[];
   filledRules?: PdfiumBox[];
+  strokedHorizontalRules?: PdfiumBox[];
   strokedFrames?: PdfiumBox[];
   maskedPaints?: PdfiumMaskedPaint[];
+  imageObjects?: PdfiumImageObject[];
+  fontTrustIssues?: PdfFontTrustIssue[];
 }
 
 export interface PdfiumDocument {
@@ -91,11 +102,13 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
       const { width, height, rotation, box: crop } = pdfiumPageGeometry(runtime, page, scratch, number, pdfTextStage);
       const rangeText = readText(runtime, textPage, count);
       const visiblePage: PdfiumBox = [0, 0, width, height];
-      const objects = source && (source.hasRasterMasks || source.actualText.length || source.shows.some(show => hasGlyphDeclaration(show.font)))
+      const objects = source && (source.hasRasterMasks || source.actualText.length
+        || source.shows.some(show => hasGlyphDeclaration(show.font) || show.font?.unverifiedEncoding))
         ? new PdfiumDeclarationObjects(runtime, textPage, scratch, source) : undefined;
       const geometry = count || objects ? pageTextGeometry(runtime, page, scratch, crop, rotation, count > 0 && rotation === 0, objects) : undefined;
       objects?.bind(page);
       const characters = readCharacters(runtime, textPage, scratch, crop, rotation, rangeText, count, visiblePage, geometry?.clips, objects);
+      objects?.markUnverifiedGlyphs();
       const text = characters.map(character => character.text).join('');
       let reading: PdfLogicalReading;
       if (objects) {
@@ -106,11 +119,26 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
         reading = declarationIssues ? { declarationIssues } : {};
       }
       const filledRules = geometry?.rules;
+      const strokedHorizontalRules = geometry?.strokedHorizontalRules;
       const strokedFrames = geometry?.frames;
+      const imageObjects = geometry?.imageObjects;
       const maskedPaints = objects?.maskedPaints();
+      const fontTrustIssues: PdfFontTrustIssue[] = [];
+      if (source) {
+        const seenFonts = new Set<string>();
+        for (const show of source.shows) {
+          const font = show.font;
+          if (!font?.unverifiedEncoding || seenFonts.has(font.id)) continue;
+          seenFonts.add(font.id);
+          fontTrustIssues.push({ fontId: font.id, ...(font.baseFont ? { baseFont: font.baseFont } : {}), reason: font.unverifiedEncoding });
+        }
+      }
       return { width, height, rotation, text, characters, ...(filledRules?.length && { filledRules }),
+        ...(strokedHorizontalRules?.length && { strokedHorizontalRules }),
         ...(strokedFrames?.length && { strokedFrames }),
-        ...(maskedPaints?.length && { maskedPaints }), ...reading };
+        ...(imageObjects?.length && { imageObjects }),
+        ...(maskedPaints?.length && { maskedPaints }),
+        ...(fontTrustIssues.length && { fontTrustIssues }), ...reading };
     } finally { runtime.free(scratch); }
   } finally { api.FPDFText_ClosePage(textPage); }
 }
@@ -182,13 +210,17 @@ function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, cro
   const { api } = runtime;
   const characters: PdfiumCharacter[] = [];
   const objectIndices = new Map<Ptr, number>();
+  const objectRenderModes = new Map<Ptr, number>();
+  const redTextObjects = new Map<Ptr, boolean>();
   const names = new Map<Ptr, string | undefined>();
   const fontEvidence = new Map<Ptr, PdfiumFontEvidence | undefined>();
   const clipped = new Set<PdfiumCharacter>();
   for (const { text: char, index, missingRangeMapping } of indexedCharacters(runtime, textPage, text, count)) {
+    const hyphen = index >= 0 && api.FPDFText_IsHyphen(textPage, index) === 1;
     const item: PdfiumCharacter = { text: char, bbox: null, fontName: undefined, fontSize: 0,
       generated: index >= 0 && api.FPDFText_IsGenerated(textPage, index) === 1,
-      unicodeMapError: !!missingRangeMapping || index < 0 || api.FPDFText_HasUnicodeMapError(textPage, index) === 1 };
+      unicodeMapError: !!missingRangeMapping || index < 0 || api.FPDFText_HasUnicodeMapError(textPage, index) === 1,
+      ...(hyphen ? { isHyphen: true } : {}) };
     characters.push(item);
     if (index < 0 || item.generated) continue;
     item.bbox = characterBox(runtime, textPage, index, scratch, crop, rotation);
@@ -201,9 +233,25 @@ function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, cro
     }
     if (clip?.rectangular && clip.box) item.rectangularClip = clip.box;
     readCharacterMetrics(runtime, textPage, index, scratch, item);
+    const weight = api.FPDFText_GetFontWeight(textPage, index);
+    if (weight > 0) item.fontWeight = weight;
     if (!object) continue;
     if (!objectIndices.has(object)) objectIndices.set(object, objectIndices.size + 1);
     item.textObjectIndex = objectIndices.get(object);
+    let renderMode = objectRenderModes.get(object);
+    if (renderMode === undefined) {
+      renderMode = api.FPDFTextObj_GetTextRenderMode(object);
+      objectRenderModes.set(object, renderMode);
+    }
+    if (renderMode >= 0) item.textRenderMode = renderMode;
+    if (renderMode === 0 || renderMode === 2 || renderMode === 4 || renderMode === 6) {
+      let red = redTextObjects.get(object);
+      if (red === undefined) {
+        red = isRedTextObject(runtime, object, scratch);
+        redTextObjects.set(object, red);
+      }
+      if (red) item.redText = true;
+    }
     const font = api.FPDFTextObj_GetFont(object);
     if (!font) continue;
     if (!names.has(font)) names.set(font, pdfiumBaseFont(runtime, font));
@@ -214,4 +262,11 @@ function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, cro
     item.font = fontEvidence.get(font);
   }
   return retainPageCharacters(characters, clipped);
+}
+
+function isRedTextObject(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr) {
+  if (!runtime.api.FPDFPageObj_GetFillColor(object, scratch, addPointer(scratch, 4), addPointer(scratch, 8), addPointer(scratch, 12))) return false;
+  const rgba = runtime.view(scratch, 16);
+  const red = rgba.getUint32(0, true), green = rgba.getUint32(4, true), blue = rgba.getUint32(8, true);
+  return rgba.getUint32(12, true) >= 224 && red >= 128 && red - Math.max(green, blue) >= 90;
 }

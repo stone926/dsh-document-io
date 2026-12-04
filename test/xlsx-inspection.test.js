@@ -5,7 +5,7 @@ import test from 'node:test';
 import { unzipSync, zipSync } from 'fflate';
 import { DEFAULT_CONFIG } from '../dist/config.js';
 import { DocumentService } from '../dist/document-service.js';
-import { columnName, projectWorkbook, workbookAudit } from '../dist/grid.js';
+import { columnName, exportWorkbookPortable, projectWorkbook, workbookAudit } from '../dist/grid.js';
 import { gridCoverageAlert } from '../dist/reading-semantics.js';
 import { resourceUri } from '../dist/resource-uri.js';
 import { inspectXlsx, prepareXlsxRange, readXlsxWorkbook } from '../dist/xlsx-package.js';
@@ -97,16 +97,19 @@ test('worksheet drawing text uses package relationships, anchor ranges and saved
   ]);
   const { lines } = projectWorkbook(book, { maxLineChars: 170 });
   assert.match(lines[0], /objects with uninterpreted content: 1 drawing/);
-  assert.equal(lines[1], '[Drawing text 1 B2:D7; hidden] "工作\\nplan"');
-  assert.match(lines[2], /^\[Drawing text 1 B2:D7; hidden\] "长+"…\[\+\d+ chars sheets\/s1\/data\.json\]$/u);
-  assert.equal(lines[3], '[Drawing text 2 (absolute anchor)] "Absolute note"');
-  assert.equal(lines[4], 'A1=44562');
+  assert.equal(lines[1], '[Drawing text 1 B2:D7; hidden]');
+  assert.equal(lines[2], '  "工作\\nplan"');
+  assert.match(lines[3], /^  "长+"…\[\+\d+ chars sheets\/s1\/data\.json\]$/u);
+  assert.equal(lines[4], '[Drawing text 2 (absolute anchor)] "Absolute note"');
+  assert.equal(lines[5], '[Drawing images: 1 worksheet image(s) anchored at A9; read with view="image", sheet="Data", range="A9"]');
+  assert.equal(lines[6], 'A1=44562');
   const selection = { sheet: 'Data', range: 'D7' };
   const { book: selected } = await readXlsxWorkbook(bytes, {}, selection);
   const scoped = workbookAudit(book, { selection });
   assert.deepEqual(selected.sheets[0].objects, scoped.sheets[0].objects);
   assert.equal(selected.sheets[0].objects[0].drawing.textShapes.length, 1);
   assert.equal(projectWorkbook(selected).lines[1], lines[1]);
+  assert.equal(projectWorkbook(selected).lines[2], lines[2]);
   for (const range of ['A1', 'E7', 'D8']) {
     const unrelated = await readXlsxWorkbook(bytes, {}, { sheet: 'Data', range });
     assert.deepEqual(unrelated.book.sheets[0].objects[0].drawing.textShapes, []);
@@ -363,4 +366,95 @@ test('explicit worksheet view rewrites only selected hidden dimensions and prese
   assert.match(sheetView, /<s:c r="C3"><s:v>42<\/s:v><\/s:c>/);
   assert.doesNotMatch(sheetView, /autoFilter/);
   assert.deepEqual(Buffer.from(unzipSync(bytes)['xl/worksheets/sheet2.xml']), files['xl/worksheets/sheet2.xml']);
+});
+
+test('workbooks emit conditional warnings, verify comment-only VML and empty drawings, extend merge bounds, and preserve fills and anchored images', async t => {
+  const plainBytes = workbookMetadataFixture('<c r="A1" t="inlineStr"><is><t>Hello</t></is></c>');
+  const plain = await readXlsxWorkbook(plainBytes, {});
+  assert.deepEqual(plain.warnings, []);
+
+  const emptyDrawingFiles = drawingFixture('');
+  const emptyRes = await readXlsxWorkbook(Buffer.from(zipSync(emptyDrawingFiles)), {});
+  assert.equal(emptyRes.book.sheets[0].objects[0].coverage, 'empty');
+  assert.deepEqual(emptyRes.warnings, []);
+  assert.doesNotMatch(projectWorkbook(emptyRes.book).lines[0], /objects not interpreted/);
+
+  const stylesXml = `<styleSheet xmlns="${sheet}">
+    <fills count="3">
+      <fill><patternFill patternType="none"/></fill>
+      <fill><patternFill patternType="gray125"/></fill>
+      <fill><patternFill patternType="solid"><fgColor rgb="FFFFCC00"/></patternFill></fill>
+    </fills>
+    <cellXfs count="2">
+      <xf numFmtId="0" fontId="0" fillId="0"/>
+      <xf numFmtId="0" fontId="0" fillId="2" applyFill="1"/>
+    </cellXfs>
+  </styleSheet>`;
+  const longComment = 'C'.repeat(240);
+  const vmlXml = `<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:x="urn:schemas-microsoft-com:office:excel">
+    <v:shape id="s1"><x:ClientData ObjectType="Note"><x:Row>0</x:Row><x:Column>0</x:Column></x:ClientData></v:shape>
+  </xml>`;
+  const richFiles = unzipSync(workbookMetadataFixture(
+    '<c r="A1" s="1" t="inlineStr"><is><t>Booth</t></is></c><c r="B1" t="inlineStr"><is><t>Right</t></is></c>',
+    [['styles', 'styles.xml']],
+    {
+      'xl/styles.xml': ['styles', stylesXml],
+      'xl/comments1.xml': ['comments', `<comments xmlns="${sheet}"><authors><author>Ed</author></authors><commentList><comment ref="A1" authorId="0"><text><t>${longComment}</t></text></comment></commentList></comments>`],
+    },
+  ));
+  richFiles['xl/drawings/vmlDrawing1.vml'] = Buffer.from(vmlXml);
+  richFiles['xl/drawings/drawing1.xml'] = Buffer.from(`<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${office}">
+    <xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:row>0</xdr:row></xdr:from><xdr:to><xdr:col>1</xdr:col><xdr:row>1</xdr:row></xdr:to>
+      <xdr:sp><xdr:txBody><a:p><a:r><a:t>Banner note</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:twoCellAnchor>
+    <xdr:oneCellAnchor><xdr:from><xdr:col>5</xdr:col><xdr:row>7</xdr:row></xdr:from>
+      <xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Signature"/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rImg1"/></xdr:blipFill></xdr:pic></xdr:oneCellAnchor>
+  </xdr:wsDr>`);
+  richFiles['xl/drawings/_rels/drawing1.xml.rels'] = Buffer.from(`<Relationships xmlns="${packageRels}"><Relationship Id="rImg1" Type="${office}/image" Target="../media/sig.png"/></Relationships>`);
+  richFiles['xl/worksheets/_rels/sheet1.xml.rels'] = Buffer.from(`<Relationships xmlns="${packageRels}">
+    <Relationship Id="rCmt" Type="${office}/comments" Target="../comments1.xml"/>
+    <Relationship Id="rVml" Type="${office}/vmlDrawing" Target="../drawings/vmlDrawing1.vml"/>
+    <Relationship Id="rDrw" Type="${office}/drawing" Target="../drawings/drawing1.xml"/>
+  </Relationships>`);
+  richFiles['xl/worksheets/sheet1.xml'] = Buffer.from(Buffer.from(richFiles['xl/worksheets/sheet1.xml']).toString()
+    .replace('</worksheet>', '<mergeCells><mergeCell ref="B1:D2"/></mergeCells><drawing r:id="rDrw"/><legacyDrawing r:id="rVml"/></worksheet>')
+    .replace('<worksheet ', `<worksheet xmlns:r="${office}" `));
+
+  const richBytes = Buffer.from(zipSync(richFiles));
+  const rich = await readXlsxWorkbook(richBytes, {});
+  const ws = rich.book.sheets[0];
+  assert.equal(ws.contentRange, 'A1:D2');
+  assert.equal(ws.cells.find(c => c.address === 'A1').fill, '#FFCC00');
+  assert.equal(ws.objects.find(o => o.type === 'legacyDrawing').coverage, 'interpreted-via-comments');
+  assert.equal(ws.objects.find(o => o.type === 'drawing').coverage, 'shape-text-and-picture-anchors');
+  assert.equal(ws.objects.find(o => o.type === 'drawing').drawing.pictures[0].range, 'F8');
+  assert.equal(ws.objects.find(o => o.type === 'drawing').drawing.pictures[0].target, 'xl/media/sig.png');
+  assert.ok(!rich.warnings.some(w => w.includes('Formula caches')));
+
+  const projected = projectWorkbook(rich.book);
+  assert.doesNotMatch(projected.lines[0], /legacyDrawing/);
+  assert.doesNotMatch(projected.lines[0], /objects.*interpreted/);
+  assert.match(projected.lines[0], /A1:D2/);
+  assert.ok(projected.lines.some(line => line.includes('[Drawing images: 1 worksheet image(s) anchored at F8 ("Signature")')));
+  assert.ok(projected.lines.some(line => line.includes('…[+124 chars sheets/s1/cells/A1.json]')));
+  assert.ok(projected.warnings.some(warning => warning.startsWith('Long cells')));
+
+  const md = exportWorkbookPortable(rich.book, {}, 'markdown');
+  const html = exportWorkbookPortable(rich.book, {}, 'html');
+  assert.match(md, /Banner note/);
+  assert.match(html, /Banner note/);
+  assert.match(html, /background-color:#FFCC00/);
+
+  const workspace = await workspaceTemporary('docio-xlsx-step5-');
+  const service = new DocumentService({}, { workspace });
+  t.after(async () => {
+    await service.close();
+    await rm(workspace, { recursive: true, force: true });
+  });
+  const args = { source: memorySource('rich.xlsx', richBytes), format: 'xlsx' };
+  const root = await service.readResource(args);
+  const f8 = await service.readResource({ ...args, resourceUri: resourceUri(root.source.mount, 'sheets/s1/cells/F8.json') });
+  const f8Data = JSON.parse(f8.lines.map(l => l.text).join('\n'));
+  assert.equal(f8Data.kind, 'missing');
+  assert.equal(f8Data.anchoredImages.length, 1);
+  assert.equal(f8Data.anchoredImages[0].name, 'Signature');
 });

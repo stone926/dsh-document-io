@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
+import { unzipSync, zipSync } from 'fflate';
 import { openCfb } from '../dist/cfb-file.js';
 import { DEFAULTS } from '../dist/document-service.js';
 import { legacyOfficeOperation, readOriginalPptTextEvidence } from '../dist/legacy-office.js';
@@ -17,7 +18,7 @@ import { A, A14, M, P, R } from '../dist/pptx-xml.js';
 import { readXmlTree, XmlBudget } from '../dist/word-xml.js';
 import { compoundFile, END, ROOT, rootWith } from './cfb-fixture.js';
 import { namedOlePackage } from './pptx-ole-fixture.js';
-import { relationships, zip } from './word-docx-fixture.js';
+import { docx, relationships, zip } from './word-docx-fixture.js';
 
 const config = { maxInputBytes: 100 * 1024 ** 2, maxWorkbookSheets: 256, maxDocumentPages: 200 };
 const hash = data => createHash('sha256').update(data).digest('hex');
@@ -348,7 +349,7 @@ test('binary PPT font restoration requires a unique positioned normalized shape 
 
 const originalEquationAnchor = 'Independent source heading';
 
-function pptOriginalOle(cfb, program, pageCount, subtype) {
+function pptOriginalOle(cfb, program, pageCount, subtype, { heading = originalEquationAnchor, secondEquation = false } = {}) {
   const container = (type, ...atoms) => ppt(type, Buffer.concat(atoms), 0xf);
   const box = (id, flags, anchor, kind, body) => container(0xf004, ppt(0xf00a, ints(id, flags), 2),
     ppt(0xf010, words(...anchor)), container(kind, ...body));
@@ -357,15 +358,18 @@ function pptOriginalOle(cfb, program, pageCount, subtype) {
   let cursor = 0;
   for (let page = 0; page < pageCount; page++) {
     const text = box(1026 + 1024 * page, 512, [100, 200, 600, 700], 0xf00d,
-      [ppt(0x0f9f, ints(4)), ppt(0x0fa8, Buffer.from(originalEquationAnchor))]);
+      [ppt(0x0f9f, ints(4)), ppt(0x0fa8, Buffer.from(heading))]);
     const embedded = box(1027 + 1024 * page, 528, [400, 700, 1100, 750], 0xf011, [ppt(0x0bc1, ints(page + 1))]);
-    const slide = container(0x03ee, container(0x040c, container(0xf002, container(0xf003, text, embedded))));
+    const second = secondEquation ? [box(1028 + 1024 * page, 528, [400, 800, 1200, 750], 0xf011, [ppt(0x0bc1, ints(pageCount + page + 1))])] : [];
+    const slide = container(0x03ee, container(0x040c, container(0xf002, container(0xf003, text, embedded, ...second))));
     slides.push(slide);
     offsets.push(cursor);
     cursor += slide.length;
     refs.push(ppt(0x03f3, ints(page + 2, 0, 0, 300 + page, 0)));
-    objects.push(container(0x0fcc, ppt(0x0fcd, Buffer.alloc(8)),
-      ppt(0x0fc3, ints(1, 0, page + 1, subtype, storageId, 0), 1), ppt(0x0fba, Buffer.from(program, 'utf16le'), 0x20)));
+    for (const id of [page + 1, ...(secondEquation ? [pageCount + page + 1] : [])]) {
+      objects.push(container(0x0fcc, ppt(0x0fcd, Buffer.alloc(8)),
+        ppt(0x0fc3, ints(1, 0, id, subtype, storageId, 0), 1), ppt(0x0fba, Buffer.from(program, 'utf16le'), 0x20)));
+    }
   }
   const doc = container(0x03e8, container(0x0ff0, ...refs), container(0x0409, ...objects));
   const storage = ppt(0x1011, Buffer.concat([ints(cfb.length), deflateSync(cfb)]), 0x10);
@@ -376,21 +380,22 @@ function pptOriginalOle(cfb, program, pageCount, subtype) {
     ['Current User', ppt(0x0ff6, ints(20, 0xe391c05f, persistOffset + persist.length, 0, 0))]]);
 }
 
-function pptOriginalEquation(mtefTail) {
+function pptOriginalEquation(mtefTail, options) {
   const mtef = Buffer.from(`03010103010a0122827c00060a000000${mtefTail}`, 'hex');
   const stream = Buffer.alloc(28 + mtef.length);
   stream.writeUInt16LE(28); stream.writeUInt32LE(0x20000, 2); stream.writeUInt32LE(mtef.length, 8);
   mtef.copy(stream, 28);
-  return pptOriginalOle(miniContainer([['Equation Native', stream]]), 'Equation.3', 1, 6);
+  return pptOriginalOle(miniContainer([['Equation Native', stream]]), 'Equation.3', 1, 6, options);
 }
 
-function pptNormalizedEquation(text, equation = '<m:r><m:t>|</m:t></m:r>') {
+function pptNormalizedEquation(text, equation = '<m:r><m:t>|</m:t></m:r>', { secondEquation = false, secondOffset = 0 } = {}) {
   const ns = `xmlns:p="${P}" xmlns:r="${R}" xmlns:a="${A}" xmlns:a14="${A14}" xmlns:m="${M}"`;
   const shape = (id, x, y, w, h, content) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}"/></p:nvSpPr>
     <p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${w}" cy="${h}"/></a:xfrm></p:spPr>
     <p:txBody><a:p>${content}</a:p></p:txBody></p:sp>`;
   const body = shape(10, 317500, 158750, 635000, 952500, `<a:r><a:t>${text}</a:t></a:r>`)
-    + shape(11, 1111250, 635000, 635000, 555625, `<a14:m><m:oMath>${equation}</m:oMath></a14:m>`);
+    + shape(11, 1111250, 635000, 635000, 555625, `<a14:m><m:oMath>${equation}</m:oMath></a14:m>`)
+    + (secondEquation ? shape(12, 1270000 + secondOffset, 635000, 635000, 555625, `<a14:m><m:oMath>${equation}</m:oMath></a14:m>`) : '');
   return zip({
     '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/deck.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/></Types>',
     '_rels/.rels': relationships([['deck', R + '/officeDocument', 'deck.xml']]),
@@ -420,7 +425,7 @@ test('binary PPT recovers a source-proven negated bar once and records normalize
   assert.equal(entry.math.decoder.provenance.equationContentAccounted, true);
   assert.equal(entry.math.decoder.provenance.sourceFullyParsed, false);
   assert.equal(entry.math.decoder.diagnostics[0].previewHex, '00010000');
-  assert.ok(result.warnings.some(message => message.startsWith('MATH_OBJECT_PARTIAL:')));
+  assert.ok(result.warnings.every(message => !message.startsWith('MATH_OBJECT_PARTIAL:')));
 
   const unpaired = join(root, 'unpaired.pptx');
   await writeFile(unpaired, pptNormalizedEquation('Different normalized slide'));
@@ -436,6 +441,26 @@ test('binary PPT recovers a source-proven negated bar once and records normalize
   assert.ok(recovered.warnings.every(message => !message.startsWith('MATH_SOURCE_EMPTY:')));
   const emptyAudit = JSON.parse(await readFile(join(emptyOutput, recovered.artifacts.compatibilityAudit), 'utf8'));
   assert.ok(emptyAudit.alerts.some(alert => alert.code === 'MATH_SOURCE_EMPTY'));
+});
+
+test('binary PPT verifies a short text match against distinct equation anchors before using original math', async t => {
+  const { root, source } = await temp(t, pptOriginalEquation('00010000', { heading: 'Q', secondEquation: true }), 'short.ppt');
+  const original = { file: source, sha256: hash(await readFile(source)) };
+  for (const [index, text, offset] of [[0, 'Q', 0], [1, 'R', 0], [2, 'Q', 1000]]) {
+    const normalized = join(root, `normalized-${index}.pptx`), output = join(root, `output-${index}`);
+    await writeFile(normalized, pptNormalizedEquation(text, undefined, { secondEquation: true, secondOffset: offset }));
+    const result = await parsePresentation(normalized, output, DEFAULTS, 'native-PPT-OLE-short', { start: 1 }, undefined, original);
+    const view = await readFile(join(output, 'view.txt'), 'utf8');
+    if (index === 0) {
+      const audit = JSON.parse(await readFile(join(output, result.artifacts.compatibilityAudit), 'utf8'));
+      assert.ok(audit.originalPptOle.placements.every(({ pairing }) =>
+        pairing?.basis === 'ole-geometry-correspondence' && pairing?.matchedOleCount === 2), JSON.stringify(audit.originalPptOle.placements));
+      assert.equal(view.split('$\\not{|}$').length - 1, 2, view);
+    } else {
+      assert.equal(view.split('$|$').length - 1, 2);
+      assert.ok(result.warnings.some(message => message.startsWith('PPTX_OLE_SLIDE_UNVERIFIED:')));
+    }
+  }
 });
 
 function pptNormalizedNamedOffice(payload, pageCount) {
@@ -462,6 +487,31 @@ function pptNormalizedNamedOffice(payload, pageCount) {
     'content.bin': payload,
   });
 }
+
+test('normalized embedded OOXML hashes verified members separately from their ZIP wrapper bytes', async t => {
+  const { root, source } = await temp(t, pptOriginalEquation('00010000'), 'normalized-content.ppt');
+  const original = { file: source, sha256: hash(await readFile(source)) };
+  const paragraph = text => docx(`<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`);
+  const packs = [
+    zipSync(unzipSync(paragraph('Same content')), { mtime: new Date('2020-01-01') }),
+    zipSync(unzipSync(paragraph('Same content')), { mtime: new Date('2021-01-01') }),
+    zipSync(unzipSync(paragraph('Other content')), { mtime: new Date('2020-01-01') }),
+  ].map(pack => Buffer.from(pack));
+  const placements = [];
+  for (const [index, pack] of packs.entries()) {
+    const normalized = join(root, `normalized-${index}.pptx`), output = join(root, `output-${index}`);
+    await writeFile(normalized, pptNormalizedNamedOffice(pack, 1));
+    const result = await parsePresentation(normalized, output, DEFAULTS, 'native-PPT-package-address', { start: 1 }, undefined, original);
+    const manifest = JSON.parse(await readFile(join(output, result.artifacts.embeddedDocuments), 'utf8'));
+    const [placement] = manifest.documents;
+    assert.equal(placement.sha256, hash(pack));
+    assert.match(placement.addressSha256, /^[a-f0-9]{64}$/u);
+    placements.push(placement);
+  }
+  assert.notEqual(placements[0].sha256, placements[1].sha256);
+  assert.equal(placements[0].addressSha256, placements[1].addressSha256);
+  assert.notEqual(placements[0].addressSha256, placements[2].addressSha256);
+});
 
 test('binary PPT OLE filename follows the matched payload and counts a copy on an unselected original slide', async t => {
   const content = await readFile(new URL('./fixtures/office/simple.doc', import.meta.url));

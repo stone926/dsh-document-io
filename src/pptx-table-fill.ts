@@ -98,6 +98,7 @@ export function fillPptxTableCells(structure: Pick<PptxStructure, 'texts' | 'tab
   equationPreviews?: ReadonlyMap<PptxText, string>, reconstructLegacyRows = false): { filled: number; sources: string[] } {
   const candidates: (PositionedTableText & { prov: PptxProvenance })[] = [], pageSlots = new Map<number, TableSlots[]>();
   for (const item of structure.texts) {
+    if (item.occluded) continue;
     const text = item.text.trim(), prov = item.prov[0], box = prov?.bbox;
     if (!text || [...text].length > 500 || item.prov.length !== 1 || !box || box.coord_origin !== 'TOPLEFT'
       || item.content_layer !== 'body' || !FILLABLE_LABELS.has(item.label)) continue;

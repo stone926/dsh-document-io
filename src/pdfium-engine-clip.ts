@@ -3,7 +3,13 @@ import { DocumentError } from './errors.js';
 import type { PdfiumBox, PdfiumCharacter } from './pdfium-engine.js';
 import { isAxisAlignedRectangle } from './pdfium-engine-document.js';
 import { addPointer, pdfTextStage, type PdfiumRuntime } from './pdfium-engine-runtime.js';
-import { pdfiumFilledRule, pdfiumStrokedFrame } from './pdfium-engine-rule.js';
+import { pdfiumFilledRule, pdfiumStrokedFrame, pdfiumStrokedHorizontalRule } from './pdfium-engine-rule.js';
+
+export interface PdfiumImageObject {
+  bbox: PdfiumBox;
+  pixelWidth: number;
+  pixelHeight: number;
+}
 
 type Matrix = [number, number, number, number, number, number];
 const identity: Matrix = [1, 0, 0, 1, 0, 0];
@@ -79,7 +85,9 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
   const pageBox = displayBox(crop[0], crop[3], crop[2], crop[1], crop, rotation);
   const clips = new Map<Ptr, PdfiumClip>();
   const rules: PdfiumBox[] = [];
+  const strokedHorizontalRules: PdfiumBox[] = [];
   const frames: PdfiumBox[] = [];
+  const imageObjects: PdfiumImageObject[] = [];
   let remaining = maxGeometryEntries;
   function budget(entries: number) {
     remaining -= Math.max(0, entries);
@@ -150,6 +158,11 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
     return (fill && api.FPDFPageObj_GetFillColor(object, scratch, second, third, fourth) && runtime.view(fourth, 4).getUint32(0, true) > 0) ||
       (stroke && api.FPDFPageObj_GetStrokeColor(object, scratch, second, third, fourth) && runtime.view(fourth, 4).getUint32(0, true) > 0);
   }
+  function displayAxisAlignedBox(box: PdfiumBox, [scaleX, , , scaleY, offsetX, offsetY]: Matrix) {
+    const x = [scaleX * box[0] + offsetX, scaleX * box[2] + offsetX];
+    const y = [scaleY * box[3] + offsetY, scaleY * box[1] + offsetY];
+    return displayBox(Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y), crop, rotation);
+  }
   const stack: { holder: Ptr; isPage: boolean; matrix: Matrix; clip: PdfiumClip }[] =
     [{ holder: page, isPage: true, matrix: identity, clip: { rectangular: true } }];
   while (stack.length) {
@@ -163,13 +176,37 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
       const raster = type === imageObject && visitor?.needsRasterBounds;
       const rule = collectRules && isPage && type === pathObject && rules.length <= 4096
         ? pdfiumFilledRule(runtime, object, scratch) : undefined;
-      const frame = collectRules && isPage && type === pathObject && frames.length <= 128
-        ? pdfiumStrokedFrame(runtime, object, scratch, pageBox[2] * 0.12, pageBox[3] * 0.12) : undefined;
-      const needsClip = relevant || visitor?.needsBounds || raster;
+      const axisAligned = matrix[1] === 0 && matrix[2] === 0 && matrix[0] !== 0 && matrix[3] !== 0;
+      const strokedRule = collectRules && axisAligned && type === pathObject && !rule && strokedHorizontalRules.length <= 2048
+        ? pdfiumStrokedHorizontalRule(runtime, object, scratch) : undefined;
+      const frame = collectRules && axisAligned && type === pathObject && frames.length <= 128
+        ? pdfiumStrokedFrame(runtime, object, scratch, pageBox[2] * 0.12 / Math.abs(matrix[0]), pageBox[3] * 0.12 / Math.abs(matrix[3])) : undefined;
+      const needsClip = relevant || visitor?.needsBounds || raster || type === imageObject;
       const trackRaster = raster || type === formObject && visitor?.needsRasterBounds;
-      const bounds = needsClip || rule || frame ? objectClip(object, matrix, clip, !relevant && !visitor?.needsBounds, trackRaster) : clip;
+      const bounds = needsClip || rule || strokedRule || frame ? objectClip(object, matrix, clip, !relevant && !visitor?.needsBounds, trackRaster) : clip;
+      if (type === imageObject && imageObjects.length < 256) {
+        if (api.FPDFPageObj_GetIsActive(object, scratch) && runtime.view(scratch, 4).getInt32(0, true)
+          && api.FPDFPageObj_GetBounds(object, scratch, addPointer(scratch, 4), addPointer(scratch, 8), addPointer(scratch, 12))) {
+          const values = runtime.view(scratch, 16);
+          const l = values.getFloat32(0, true), b = values.getFloat32(4, true), r = values.getFloat32(8, true), t = values.getFloat32(12, true);
+          const [xx, yx, xy, yy, tx, ty] = matrix;
+          const xs = [xx * l + xy * b, xx * r + xy * b, xx * l + xy * t, xx * r + xy * t];
+          const ys = [yx * l + yy * b, yx * r + yy * b, yx * l + yy * t, yx * r + yy * t];
+          const rawBox = displayBox(Math.min(...xs) + tx, Math.min(...ys) + ty, Math.max(...xs) + tx, Math.max(...ys) + ty, crop, rotation);
+          const visibleLimit = bounds.box ? intersection(pageBox, bounds.box) : pageBox;
+          const clipped = intersection(rawBox, visibleLimit);
+          if (clipped.every(Number.isFinite) && clipped[0] < clipped[2] && clipped[1] < clipped[3]) {
+            let pixelWidth = 0, pixelHeight = 0;
+            if (api.FPDFImageObj_GetImagePixelSize(object, scratch, addPointer(scratch, 4))) {
+              pixelWidth = runtime.view(scratch, 8).getUint32(0, true);
+              pixelHeight = runtime.view(scratch, 8).getUint32(4, true);
+            }
+            imageObjects.push({ bbox: clipped, pixelWidth, pixelHeight });
+          }
+        }
+      }
       if (frame && bounds.rectangular) {
-        const visible = displayBox(frame[0], frame[3], frame[2], frame[1], crop, rotation);
+        const visible = displayAxisAlignedBox(frame, matrix);
         const limit = bounds.box ? intersection(pageBox, bounds.box) : pageBox;
         if (visible[0] >= limit[0] && visible[1] >= limit[1] && visible[2] <= limit[2] && visible[3] <= limit[3]) frames.push(visible);
       }
@@ -188,10 +225,20 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
         const pageBox: PdfiumBox = [0, 0, crop[2] - crop[0], crop[1] - crop[3]];
         const clipped = intersection(visible, bounds.box ? intersection(pageBox, bounds.box) : pageBox);
         if (clipped[0] < clipped[2] && clipped[1] < clipped[3]) rules.push(clipped);
+      } else if (strokedRule && bounds.rectangular) {
+        const visible = displayAxisAlignedBox(strokedRule, matrix);
+        const clipped = intersection(visible, bounds.box ? intersection(pageBox, bounds.box) : pageBox);
+        if (clipped[0] < clipped[2] && clipped[1] < clipped[3]) strokedHorizontalRules.push(clipped);
       }
     }
   }
-  return { clips, rules: rules.length <= 4096 ? rules : [], frames: frames.length <= 128 ? frames : [] };
+  return {
+    clips,
+    rules: rules.length <= 4096 ? rules : [],
+    strokedHorizontalRules: strokedHorizontalRules.length <= 2048 ? strokedHorizontalRules : [],
+    frames: frames.length <= 128 ? frames : [],
+    imageObjects,
+  };
 }
 
 export function retainPageCharacters(characters: PdfiumCharacter[], clipped: Set<PdfiumCharacter>): PdfiumCharacter[] {

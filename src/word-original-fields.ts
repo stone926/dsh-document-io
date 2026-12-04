@@ -434,7 +434,7 @@ export async function restoreOriginalFields(pkg: WordPackage, builder: WordGraph
       continue;
     }
     const parent = start.parent;
-    if (!parent || !isWord(parent, 'p') || !isWord(parent.parent, 'body') || !onlyAttributes(start, ['id', 'name'])) {
+    if (!parent || !isWord(parent, 'p') || !(isWord(parent.parent, 'body') || isWord(parent.parent, 'tc')) || !onlyAttributes(start, ['id', 'name'])) {
       reject(binding, 'bookmark-range-crosses-content-container');
       continue;
     }

@@ -20,6 +20,7 @@ export interface EmbeddedOfficePlacement {
   packageBytes: number;
   packageSha256: string;
   sha256: string;
+  addressSha256?: string;
   bytes: number;
   file: string;
   wrapper?: string;
@@ -62,6 +63,7 @@ export function isEmbeddedOfficePlacement(value: unknown): value is EmbeddedOffi
     && item.bytes <= item.packageBytes && item.packageBytes <= MAX_EMBEDDED_OFFICE_PART_BYTES && isEmbeddedOfficeFormat(item.format)
     && text(item.sourceId, 1024) && text(item.sourceObject, 1024) && text(item.relationshipId, 256) && text(item.relatedPart, 1024)
     && (item.wrapper === undefined || text(item.wrapper, 64)) && typeof item.sha256 === 'string' && digest.test(item.sha256)
+    && (item.addressSha256 === undefined || typeof item.addressSha256 === 'string' && digest.test(item.addressSha256))
     && (item.originalFilename === undefined || isEmbeddedOfficeFilename(item.originalFilename))
     && (item.uniqueOriginalFilename === undefined || item.uniqueOriginalFilename === true && item.originalFilename !== undefined)
     && typeof item.packageSha256 === 'string' && digest.test(item.packageSha256)

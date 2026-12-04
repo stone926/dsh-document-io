@@ -4,6 +4,7 @@ import { expandPdfTabs } from './pdf-native-source.js';
 
 const reservedPageMarker = /^[\s\u0085\u001c-\u001f]*\[page [0-9]+\][\s\u0085\u001c-\u001f]*$/u;
 const reservedPanelMarker = /^\s*\[panel [0-9]+\]\s*$/u;
+const reservedFigureMarker = /^\s*\[(?:figure [0-9]+ text|end figure text)\]\s*$/u;
 
 function* wrap(text: string, width: number, continuationPrefix: string): Generator<string> {
   let capacity = width - 1, start = 0, end = 0;
@@ -20,7 +21,8 @@ function* wrap(text: string, width: number, continuationPrefix: string): Generat
 
 export function* projectPdfLineText(text: string, policy: PdfProjectionPolicy, panelMarkers: boolean) {
   const markerRule = (value: string) => reservedPageMarker.test(value) ? 'reserved-page-marker'
-    : panelMarkers && reservedPanelMarker.test(value) ? 'reserved-panel-marker' : undefined;
+    : panelMarkers && reservedPanelMarker.test(value) ? 'reserved-panel-marker'
+      : reservedFigureMarker.test(value) ? 'reserved-figure-marker' : undefined;
   const width = Math.min(policy.lineWidth, policy.maxLineChars);
   const rules: string[] = [];
   const expanded = expandPdfTabs(text);

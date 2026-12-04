@@ -1,7 +1,7 @@
 import { DocumentError } from './errors.js';
 import { isStaticImageBackend } from './office-static-image.js';
 import { escapeLine } from './line-escape.js';
-import type { LineBlock, TableIR } from './grid-types.js';
+import type { LineBlock, TableContinuationContext, TableIR } from './grid-types.js';
 import { codeImpact } from './reading-semantics.js';
 import type { AlertImpact, ImageResource, PublishedResource, ReferenceDto, ResourceAlert } from './resource-types.js';
 import { isImageMediaType } from './image-delivery.js';
@@ -25,7 +25,7 @@ export type ResourceLink =
   | { kind: 'unresolved' | 'preview'; route: string; dataRoute: string; recoveryRoute?: string; uri: string; data: string; title: string; diagnostic?: string; recovery?: string };
 
 export interface Decoration {
-  kind: 'underline' | 'emphasis' | 'strike' | 'highlight';
+  kind: 'underline' | 'emphasis' | 'strike' | 'highlight' | 'color' | 'bold' | 'italic';
   style: string;
   language?: string;
 }
@@ -79,6 +79,8 @@ export interface Segment {
   hiddenRoute?: string;
   revisionRoutes?: { details: string; review: string };
   structural?: 'heading' | 'list';
+  externalHref?: string;
+  literalEscapes?: true;
   tableBlock?: { sourceId: string; ancestors: string[]; table?: WordProjectedTable };
   inlineMarker?: { text: string };
 }
@@ -168,6 +170,7 @@ export interface Flow {
   lineCount: number;
   spans: WordSourceSpan[];
   blocks: LineBlock[];
+  tableContexts: TableContinuationContext[];
   generated: WordSourceMap['generated'];
   bytes: number;
   mapOnly?: true;
@@ -199,14 +202,28 @@ export function omitWordSoftHyphens(text: string): string {
 }
 
 export const RESERVED_START = new RegExp(
-  '^\\s*\\[(?:page|slide|sheet|workbook|formula|table|image|figure|media|textbox|labels|drawing|comment|footnote|endnote'
-  + '|note|small|code|continued|equation|field|list|unresolved|hidden|revision)\\b', 'iu',
+  '^(?:\\s*\\[(?:page|slide|sheet|workbook|formula|table|image|floating image|figure|media|textbox|labels|drawing|comment|footnote|endnote'
+  + '|note|small|code|continued|equation|field|list|unresolved|hidden|revision|cell background)\\b|\\s*#{1,6}\\s)', 'iu',
 );
+
+const INLINE_WORD_LOOKALIKE = /<(?=(?:\/?(?:u|s|mark)\b|\/span\b|span\s+data-(?:emphasis|color)\b)[^>\n]*>)|\[(?=(?:image|floating image|\/?textbox|footnote|endnote|comment|field|equation|table|cell background|merge continuation|list number unresolved|hidden|revision)\b[^\]\n]*\])/giu;
+
+export function wordInlineEscapeOffsets(text: string, preserveLeadingBracket: boolean): number[] {
+  if (!text.includes('<') && !text.includes('[')) return [];
+  const leading = preserveLeadingBracket && RESERVED_START.test(text) ? text.search(/\S/u) : -1;
+  return [...text.matchAll(INLINE_WORD_LOOKALIKE)].map(match => match.index).filter(offset => offset !== leading);
+}
 
 export function singlePlainWordLine(text: string, width: number): string | undefined {
   if (/[\r\n]/.test(text)) return undefined;
   const line = escapeWordText(omitWordSoftHyphens(text));
-  const escaped = RESERVED_START.test(line) ? `\\${line}` : line;
+  let start = 0;
+  let escaped = RESERVED_START.test(line) ? '\\' : '';
+  for (const offset of wordInlineEscapeOffsets(line, true)) {
+    escaped += `${line.slice(start, offset)}\\`;
+    start = offset;
+  }
+  escaped += line.slice(start);
   if (line.length * 2 > width) return undefined;
   return /\S|\u3000/u.test(line) ? escaped : '';
 }
@@ -403,7 +420,12 @@ export function markerRef(ctx: Context, owner: WordObject, route: string, label:
 
 export function unresolvedKind(object: WordObject, ctx: Context) {
   switch (object.kind) {
-    case 'picture': case 'ole': case 'object': return 'image unavailable';
+    case 'picture': case 'ole': case 'object': {
+      const floating = record(object.attributes.layout) && object.attributes.layout.kind === 'floating';
+      const convertedEmpty = (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue =>
+        issue.code === 'STATIC_IMAGE_UNAVAILABLE' && record(issue.details) && issue.details.failureReason === 'normalized-empty-image');
+      return `${floating ? 'floating image' : 'image'} unavailable${convertedEmpty ? ' after DOC conversion' : ''}`;
+    }
     case 'opaque': return (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue =>
       issue.code === 'DRAWING_CONTENT_UNSUPPORTED') ? 'drawing not rendered' : 'unresolved';
     case 'equation': return 'equation unreadable';
@@ -437,8 +459,9 @@ export function previewMarker(object: WordObject, ctx: Context, diagnostic?: { m
   const recovery = recoveryRoute ? markerRef(ctx, object, recoveryRoute, diagnostic?.formula ? 'Formula recovery' : 'Object recovery', 'text') : undefined;
   const notice = diagnostic ? diagnostic.formula ? '; formula conversion incomplete' : '; embedded object interpretation incomplete' : '';
   if (diagnostic) ctx.requests.add(object.sourceId);
+  const floating = record(object.attributes.layout) && object.attributes.layout.kind === 'floating';
   const segment: Segment = {
-    text: `[image ${route}${notice}]`,
+    text: `[${floating ? 'floating image' : 'image'} ${route}${notice}]`,
     ids: [object.sourceId],
     generated: true,
     resourceLink: {
@@ -480,7 +503,7 @@ export function isFormulaIssue(code: string): boolean {
   return /^(?:MTEF_|OMML_|AXMATH_|MATH_|EQ_FIELD_|DOC_(?:FIELD|STORAGE)_MATH_|EMBEDDED_MATH_)/u.test(code);
 }
 
-export function conversionReasons(object: WordObject, ctx: Context): string[] {
+export function conversionReasons(object: WordObject, ctx: Context, includeStaticImageFailure = true): string[] {
   const embedded = object.attributes.embeddedMath;
   const reasons: string[] = [];
   if (Array.isArray(embedded)) for (const entry of embedded) {
@@ -496,7 +519,9 @@ export function conversionReasons(object: WordObject, ctx: Context): string[] {
     }
   }
   if (!reasons.length) for (const issue of ctx.issuesByOwner.get(object.sourceId) ?? []) {
-    if (isFormulaIssue(issue.code) || issue.code.includes('EMBEDDED_')) reasons.push(`${issue.code}: ${issue.message}`);
+    if (isFormulaIssue(issue.code) || issue.code.includes('EMBEDDED_') || includeStaticImageFailure && issue.code === 'STATIC_IMAGE_UNAVAILABLE') {
+      reasons.push(`${issue.code}: ${issue.message}`);
+    }
   }
   if (!reasons.length && reps(object, ctx).some(rep => rep.correctness === 'known-error')) {
     reasons.push('Known-error conversion retained as source evidence.');
@@ -532,19 +557,47 @@ export function wordRunScript(style: Record<string, unknown>) {
     : ['subscript', 'sub'].includes(String(style.vertAlign)) ? 'sub' : undefined;
 }
 
-export function wordRunDecorations(style: Record<string, unknown>): Decoration[] {
+function wordRunColor(value: unknown, portable: boolean): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const cleaned = value.trim().replace(/^#/u, '').toUpperCase();
+  if (!/^[0-9A-F]{6}$/u.test(cleaned)) return undefined;
+  const r = parseInt(cleaned.slice(0, 2), 16);
+  const g = parseInt(cleaned.slice(2, 4), 16);
+  const b = parseInt(cleaned.slice(4, 6), 16);
+  if (!portable && Math.max(r, g, b) - Math.min(r, g, b) < 28) return undefined;
+  return `#${cleaned}`;
+}
+
+export function wordRunDecorations(style: Record<string, unknown>, portable = false): Decoration[] {
   const decorations: Decoration[] = [];
-  if (typeof style.underline === 'string' && !['none', '0', 'false', 'off'].includes(style.underline)) {
-    decorations.push({ kind: 'underline', style: escapeWordText(style.underline) });
+  if (typeof style.underline === 'string') {
+    const val = style.underline.trim();
+    if (val && !['none', '0', 'false', 'off'].includes(val)) {
+      decorations.push({ kind: 'underline', style: escapeWordText(val) });
+    }
   }
-  if (typeof style.emphasisMark === 'string' && !['none', '0', 'false', 'off'].includes(style.emphasisMark)) {
-    const language = record(style.languages) ? style.languages.eastAsia ?? style.languages.val : style.lang;
-    decorations.push({ kind: 'emphasis', style: escapeWordText(style.emphasisMark), ...(typeof language === 'string' ? { language } : {}) });
+  if (typeof style.emphasisMark === 'string') {
+    const val = style.emphasisMark.trim();
+    if (val && !['none', '0', 'false', 'off'].includes(val)) {
+      const language = record(style.languages) ? style.languages.eastAsia ?? style.languages.val : style.lang;
+      decorations.push({ kind: 'emphasis', style: escapeWordText(val), ...(typeof language === 'string' ? { language } : {}) });
+    }
   }
   if (style.dstrike === true) decorations.push({ kind: 'strike', style: 'double' });
   else if (style.strike === true) decorations.push({ kind: 'strike', style: 'single' });
-  if (typeof style.highlight === 'string' && !['none', '0', 'false', 'off'].includes(style.highlight)) {
-    decorations.push({ kind: 'highlight', style: escapeWordText(style.highlight) });
+  if (typeof style.highlight === 'string') {
+    const val = style.highlight.trim();
+    if (val && !['none', '0', 'false', 'off'].includes(val)) {
+      decorations.push({ kind: 'highlight', style: escapeWordText(val) });
+    }
+  }
+  const color = wordRunColor(style.color, portable);
+  if (color) {
+    decorations.push({ kind: 'color', style: color });
+  }
+  if (portable) {
+    if (style.b === true) decorations.push({ kind: 'bold', style: 'bold' });
+    if (style.i === true) decorations.push({ kind: 'italic', style: 'italic' });
   }
   return decorations;
 }
@@ -584,7 +637,7 @@ export function scopeIds(route: string, ctx: Context): string[] | null {
 }
 
 export function newFlow(mapOnly?: true): Flow {
-  return { lines: [], lineCount: 0, spans: [], blocks: [], generated: [], bytes: 0, mapOnly };
+  return { lines: [], lineCount: 0, spans: [], blocks: [], tableContexts: [], generated: [], bytes: 0, mapOnly };
 }
 
 export function visualOnly(object: WordObject, ctx: Context) {

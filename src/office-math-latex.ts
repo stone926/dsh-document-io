@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isPuaCode, symbolMarker } from './symbol-maps.js';
 
-export const LATEX_READABILITY_VERSION = 'latex-readability-v2';
+export const LATEX_READABILITY_VERSION = 'latex-readability-v3';
 
 export const MATH_FUNCTIONS: ReadonlySet<string> = new Set('sin cos tan cot sec csc sinh cosh tanh coth arcsin arccos arctan log ln exp lim limsup liminf max min sup inf det gcd ker dim arg deg hom Pr'.split(' '));
 const mathSymbols = new Map(Object.entries({
@@ -166,7 +166,7 @@ const onlySpace = /^[\p{White_Space}\u001c-\u001f]*$/u;
 const asciiLetter = /^[A-Za-z]/;
 
 type Token = { kind: 'group'; text: string; children: Token[] } | { kind: 'command' | 'escape' | 'raw'; text: string };
-type Changes = Partial<Record<'merge-text' | 'merge-mathrm' | 'replace-infix-terminator' | 'remove-symbol-terminator' | 'remove-single-script-braces', number>>;
+type Changes = Partial<Record<'merge-text' | 'merge-mathrm' | 'merge-mathbf' | 'merge-boldsymbol' | 'collapse-spacing' | 'replace-infix-terminator' | 'remove-symbol-terminator' | 'remove-single-script-braces', number>>;
 type SkipReason = 'text-budget' | 'nesting-budget' | 'token-budget' | 'unbalanced-braces' | 'unsupported-comment'
   | 'unsupported-environment' | 'unfinished-escape' | 'unsupported-lexical-command' | 'unknown-command';
 
@@ -237,7 +237,9 @@ function tokenize(text: string): Token[] {
 
 function literalGroup(group: Extract<Token, { kind: 'group' }>, style: string): boolean {
   if (!group.children.length || marker.test(group.text)) return false;
-  if (style === 'mathrm') return group.children.every(token => token.kind === 'raw' && /^[\p{L}\p{N}]+$/u.test(token.text));
+  if (style === 'mathrm' || style === 'mathbf' || style === 'boldsymbol') {
+    return group.children.every(token => token.kind === 'raw' && /^[\p{L}\p{N}]+$/u.test(token.text));
+  }
   return group.children.every(token => token.kind === 'raw' && !/[$_^&]/.test(token.text)
     || token.kind === 'escape' && safeTextEscapes.has(token.text));
 }
@@ -274,16 +276,26 @@ function renderTokens(tokens: readonly Token[], simplifyScripts: boolean, change
   let index = 0;
   while (index < tokens.length) {
     const token = tokens[index]!, next = tokens[index + 1];
+    if (token.kind === 'escape' && token.text === '\\ ') {
+      let end = index + 1;
+      while (end < tokens.length && tokens[end]!.kind === 'escape' && tokens[end]!.text === '\\ ') end++;
+      if (end - index >= 4 && !scripted(tokens, end)) {
+        result.push('\\quad ');
+        record('collapse-spacing', end - index - 1);
+        index = end;
+        continue;
+      }
+    }
     if (token.kind === 'command' && next?.kind === 'group') {
-      if (token.text === 'text' || token.text === 'mathrm') {
+      if (token.text === 'text' || token.text === 'mathrm' || token.text === 'mathbf' || token.text === 'boldsymbol') {
         const style = token.text, group = next, [inner, terminator] = group.children;
         let body = group.text.slice(1, -1), end = index + 2;
-        if (style === 'mathrm' && group.children.length === 2 && inner?.kind === 'command' && symbolTerminators.has(inner.text)
+        if ((style === 'mathrm' || style === 'mathbf' || style === 'boldsymbol')
+          && group.children.length === 2 && inner?.kind === 'command' && symbolTerminators.has(inner.text)
           && terminator?.kind === 'group' && !terminator.children.length) {
           body = `\\${inner.text}`;
           record('remove-symbol-terminator');
-        }
-        if (literalGroup(group, style) && !scripted(tokens, end)) {
+        } else if (literalGroup(group, style) && !scripted(tokens, end)) {
           for (;;) {
             const further = tokens[end], argument = tokens[end + 1];
             if (further?.kind !== 'command' || further.text !== style || argument?.kind !== 'group'
@@ -292,6 +304,8 @@ function renderTokens(tokens: readonly Token[], simplifyScripts: boolean, change
             end += 2;
             record(`merge-${style}`);
           }
+        } else if (style !== 'text') {
+          body = renderTokens(group.children, simplifyScripts, changes);
         }
         result.push(`\\${style}{${body}}`);
         index = end;

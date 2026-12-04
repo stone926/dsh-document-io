@@ -1,8 +1,8 @@
 import { DocumentError } from './errors.js';
 import { columnName, worksheetDrawingInRange } from './grid.js';
-import type { Rectangle, WorksheetDrawingText, WorksheetObject } from './grid-types.js';
+import type { Rectangle, WorksheetDrawingPicture, WorksheetDrawingText, WorksheetObject } from './grid-types.js';
 import { xlsxCorrupt, xlsxTooLarge, type WorkbookBudget } from './xlsx-budget.js';
-import { readOfficeXml, relationshipKind, type XlsxRelationship } from './xlsx-opc.js';
+import { readOfficeXml, readRelationships, relationshipKind, type XlsxRelationship } from './xlsx-opc.js';
 import { attr, type XlsxXmlTag } from './xlsx-xml.js';
 import type { XlsxZip } from './xlsx-zip.js';
 
@@ -19,6 +19,8 @@ const ANCHORS = new Map<string, WorksheetDrawingText['anchor']>([
 ]);
 const ANCHOR_METADATA = new Set(['from', 'to', 'pos', 'ext', 'clientData']);
 const GROUP_METADATA = new Set(['nvGrpSpPr', 'grpSpPr']);
+const VML = 'urn:schemas-microsoft-com:vml';
+const EXCEL_VML = 'urn:schemas-microsoft-com:office:excel';
 const COORDINATE_LIMITS = { col: 16384, row: 1048576 };
 
 type Coordinate = Partial<Record<'col' | 'row' | 'colOff' | 'rowOff', number>>;
@@ -47,13 +49,22 @@ function anchorRange(anchor: Anchor): string | undefined {
   if (!to.col || !to.row || from.col > to.col || from.row > to.row) return;
   const lastCol = to.colOff === 0 && to.col > from.col ? to.col - 1 : to.col;
   const lastRow = to.rowOff === 0 && to.row > from.row ? to.row - 1 : to.row;
+  if (lastCol === from.col && lastRow === from.row) return address;
   return `${address}:${columnName(lastCol)}${lastRow}`;
 }
 
+interface Picture {
+  depth: number;
+  record: WorksheetDrawingPicture;
+  selected: boolean;
+  embedId?: string;
+}
+
 async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | undefined, budget: WorkbookBudget, signal?: AbortSignal) {
-  const stack: XlsxXmlTag[] = [], textShapes: WorksheetDrawingText[] = [];
+  const stack: XlsxXmlTag[] = [], textShapes: WorksheetDrawingText[] = [], pictures: Picture[] = [];
   const groups: { depth: number; hidden: boolean }[] = [];
-  let namespace = '', anchor: Anchor | undefined, shape: Shape | undefined, interpreted = false, partial = false;
+  let namespace = '', anchor: Anchor | undefined, shape: Shape | undefined, picture: Picture | undefined;
+  let interpreted = false, pictureAnchors = false, partial = false, hasChildren = false;
   let artifactBytes = 0;
   let coordinate: { target: Coordinate; axis: keyof Coordinate; text: string } | undefined;
   const isSheetDrawing = (tag: XlsxXmlTag | undefined, name: string) => tag?.uri === namespace && tag.local === name;
@@ -75,12 +86,13 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
         if (tag.local !== 'wsDr' || !SHEET_DRAWING.has(tag.uri)) xlsxCorrupt('Worksheet drawing part has an invalid root element.');
         namespace = tag.uri;
       } else if (depth === 2) {
+        hasChildren = true;
         const kind = tag.uri === namespace ? ANCHORS.get(tag.local) : undefined;
         if (kind) {
           budget.add('objects');
           anchor = { kind, from: {}, to: {} };
         } else partial = true;
-      } else if (anchor && !shape) {
+      } else if (anchor && !shape && !picture) {
         if (coordinate && depth > 4) coordinate = undefined;
         if (depth === 4 && tag.uri === namespace && (tag.local === 'row' || tag.local === 'col' || tag.local === 'rowOff' || tag.local === 'colOff')) {
           const target = isSheetDrawing(parent, 'from') ? anchor.from : isSheetDrawing(parent, 'to') ? anchor.to : undefined;
@@ -98,10 +110,30 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
           const record: WorksheetDrawingText = { anchor: anchor.kind, range: anchorRange(anchor), paragraphs: [] };
           if (group?.hidden) record.hidden = true;
           shape = { depth, record, selected: worksheetDrawingInRange(record, range), hasText: false, textBox: false, nodes: 1, bytes: 0 };
+        } else if (isSheetDrawing(tag, 'pic')) {
+          budget.add('objects');
+          const record: WorksheetDrawingPicture = { anchor: anchor.kind, range: anchorRange(anchor) };
+          if (group?.hidden) record.hidden = true;
+          picture = { depth, record, selected: worksheetDrawingInRange(record, range) };
         } else if (isSheetDrawing(tag, 'grpSp')) {
           budget.add('objects');
           groups.push({ depth, hidden: group?.hidden ?? false });
         } else if (tag.uri !== namespace || !(anchorChild ? ANCHOR_METADATA : GROUP_METADATA).has(tag.local)) partial = true;
+      } else if (picture) {
+        const offset = depth - picture.depth;
+        if (offset === 2 && isSheetDrawing(parent, 'nvPicPr') && isSheetDrawing(tag, 'cNvPr')) {
+          if (picture.selected) {
+            const name = attr(tag, 'name')?.trim();
+            const descr = attr(tag, 'descr')?.trim();
+            if (name) picture.record.name = name;
+            if (descr) picture.record.description = descr;
+          }
+          if (enabled(tag, 'hidden')) picture.record.hidden = true;
+        } else if (isDrawing(tag, 'blip')) {
+          const relId = Object.values(tag.attributes).find(item =>
+            (item.local === 'embed' || item.local === 'link') && item.uri.endsWith('/relationships'))?.value;
+          if (relId) picture.embedId = relId;
+        }
       } else if (shape) {
         if (shape.selected && ++shape.nodes > budget.maxObjects) xlsxTooLarge('Worksheet drawing shape exceeds its per-record object budget.');
         const offset = depth - shape.depth;
@@ -131,7 +163,16 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
     },
     close() {
       const depth = stack.length;
-      if (shape && depth === shape.depth) {
+      if (picture && depth === picture.depth) {
+        if (picture.embedId && (picture.record.range || picture.record.anchor === 'absolute')) pictureAnchors = true;
+        else partial = true;
+        if (picture.selected) {
+          artifactBytes += Buffer.byteLength(JSON.stringify(picture.record)) + 1;
+          if (artifactBytes > budget.remaining('artifactBytes')) xlsxTooLarge('Worksheet drawing metadata exceeds its artifact budget.');
+          pictures.push(picture);
+        }
+        picture = undefined;
+      } else if (shape && depth === shape.depth) {
         if (shape.hasText) interpreted = true;
         else partial = true;
         if (shape.selected && shape.hasText) {
@@ -156,7 +197,35 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
       stack.pop();
     },
   }, signal);
-  return { interpreted, partial, artifactBytes, drawing: { part, textShapes } };
+  const pictureRecords: WorksheetDrawingPicture[] = [];
+  if (pictures.length) {
+    const drawingRels = pictures.some(item => item.embedId)
+      ? await readRelationships(archive, part, budget, signal).catch(error => {
+        if (error instanceof DocumentError && error.code === 'DOCUMENT_CORRUPT') return undefined;
+        throw error;
+      })
+      : undefined;
+    for (const item of pictures) {
+      if (item.embedId && drawingRels) {
+        const rel = drawingRels.get(item.embedId);
+        if (rel?.part && relationshipKind(rel) === 'image') {
+          item.record.target = rel.part;
+          artifactBytes += Buffer.byteLength(JSON.stringify(rel.part)) + 12;
+          if (artifactBytes > budget.remaining('artifactBytes')) xlsxTooLarge('Worksheet drawing metadata exceeds its artifact budget.');
+        }
+      }
+      pictureRecords.push(item.record);
+    }
+  }
+  const empty = !hasChildren && !partial && !interpreted;
+  return {
+    empty,
+    interpreted,
+    pictureAnchors,
+    partial,
+    artifactBytes,
+    drawing: { part, textShapes, ...(pictureRecords.length ? { pictures: pictureRecords } : {}) },
+  };
 }
 
 export async function readWorksheetDrawingText(archive: XlsxZip, relationships: ReadonlyMap<string, XlsxRelationship>,
@@ -168,11 +237,98 @@ export async function readWorksheetDrawingText(archive: XlsxZip, relationships: 
     const part = archive.physicalName(relation.part);
     if (!part) continue;
     try {
-      const { interpreted, partial, artifactBytes, drawing } = await readDrawing(archive, part, range, budget, signal);
-      if (!interpreted) continue;
-      object.coverage = partial ? 'partial-shape-text' : 'shape-text';
+      const { empty, interpreted, pictureAnchors, partial, artifactBytes, drawing } = await readDrawing(archive, part, range, budget, signal);
+      if (empty) {
+        object.coverage = 'empty';
+        continue;
+      }
+      if (!interpreted && !pictureAnchors && !drawing.pictures?.length) continue;
+      if (pictureAnchors) object.coverage = partial ? 'partial-drawing' : interpreted ? 'shape-text-and-picture-anchors' : 'picture-anchors';
+      else object.coverage = interpreted ? (partial ? 'partial-shape-text' : 'shape-text') : 'not-interpreted';
       object.drawing = drawing;
       budget.add('artifactBytes', artifactBytes + Buffer.byteLength(part) + 64);
+    } catch (error) {
+      if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_CORRUPT') throw error;
+    }
+  }
+}
+
+export async function verifyLegacyCommentDrawings(
+  archive: XlsxZip,
+  relationships: ReadonlyMap<string, XlsxRelationship>,
+  objects: readonly WorksheetObject[],
+  commentAddresses: ReadonlySet<string>,
+  range: Rectangle | undefined,
+  budget: WorkbookBudget,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!commentAddresses.size && !range) return;
+  for (const object of objects) {
+    if (object.type !== 'legacyDrawing' || !object.relationship) continue;
+    const relation = relationships.get(object.relationship);
+    if (!relation?.part) continue;
+    if (relationshipKind(relation) !== 'vmlDrawing') continue;
+    const part = archive.physicalName(relation.part);
+    if (!part) continue;
+    try {
+      let shapeCount = 0;
+      let valid = true;
+      let inShape = false;
+      let shapeIsNote = false;
+      let shapeRow: number | undefined;
+      let shapeCol: number | undefined;
+      let capture: 'row' | 'col' | undefined;
+      let captureText = '';
+      const stack: XlsxXmlTag[] = [];
+      await readOfficeXml(archive, part, budget, {
+        open(tag) {
+          const parent = stack.at(-1);
+          stack.push(tag);
+          if (stack.length === 2 && tag.uri === VML && !['shape', 'shapetype'].includes(tag.local)) valid = false;
+          if (tag.uri === VML && tag.local === 'shape') {
+            if (inShape) valid = false;
+            shapeCount++;
+            inShape = true;
+            shapeIsNote = false;
+            shapeRow = undefined;
+            shapeCol = undefined;
+          } else if (inShape && tag.uri === VML && (tag.local === 'imagedata' || tag.local === 'image')) {
+            valid = false;
+          } else if (inShape && parent?.uri === VML && parent.local === 'shape' && tag.uri === EXCEL_VML && tag.local === 'ClientData') {
+            if (!shapeIsNote && attr(tag, 'ObjectType') === 'Note') shapeIsNote = true;
+            else valid = false;
+          } else if (inShape && shapeIsNote && parent?.uri === EXCEL_VML && parent.local === 'ClientData'
+            && tag.uri === EXCEL_VML && (tag.local === 'Row' || tag.local === 'Column')) {
+            capture = tag.local === 'Row' ? 'row' : 'col';
+            captureText = '';
+          }
+        },
+        text(value) {
+          if (capture) captureText += value;
+        },
+        close() {
+          const tag = stack.pop();
+          if (capture && tag?.uri === EXCEL_VML && (tag.local === 'Row' || tag.local === 'Column')) {
+            const parsed = /^\d+$/.test(captureText.trim()) ? Number(captureText.trim()) : NaN;
+            if (capture === 'row' && shapeRow === undefined && Number.isSafeInteger(parsed)) shapeRow = parsed;
+            else if (capture === 'col' && shapeCol === undefined && Number.isSafeInteger(parsed)) shapeCol = parsed;
+            else valid = false;
+            capture = undefined;
+            captureText = '';
+          } else if (tag?.uri === VML && tag.local === 'shape' && inShape) {
+            if (!shapeIsNote) valid = false;
+            else if (shapeRow !== undefined && shapeCol !== undefined && shapeRow >= 0 && shapeCol >= 0 && shapeCol < COORDINATE_LIMITS.col && shapeRow < COORDINATE_LIMITS.row) {
+              const row1 = shapeRow + 1, col1 = shapeCol + 1;
+              const inRange = !range || (row1 >= range.firstRow && row1 <= range.lastRow && col1 >= range.firstCol && col1 <= range.lastCol);
+              if (inRange && !commentAddresses.has(`${columnName(col1)}${row1}`)) valid = false;
+            } else {
+              valid = false;
+            }
+            inShape = false;
+          }
+        },
+      }, signal);
+      if (valid && shapeCount > 0) object.coverage = 'interpreted-via-comments';
     } catch (error) {
       if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_CORRUPT') throw error;
     }

@@ -3,7 +3,7 @@ import type { DerivedArtifact } from './service-types.js';
 import { takeDecodedStructure } from './decoded-structure.js';
 import type {
   ResourceState, TextResource, PublishedResource, ResourceReference, ResourceAlert,
-  ExtractedStructure, ExtractedTable, PreparedPicture, AlertUnit, TextUnits, UnitSpan, LineRange,
+  ExtractedStructure, ExtractedTable, PreparedPicture, AlertUnit, TextUnits, UnitSpan, LineRange, RubyLineSpan,
 } from './resource-types.js';
 import type { WorkbookIR, TableIR, LineBlock, WorksheetReading } from './grid-types.js';
 import { projectTable } from './grid.js';
@@ -38,6 +38,7 @@ const tableAlert = (message: string, facts: Partial<ResourceAlert> = {}): Resour
 const ALERT_LINE_RANGE_CAP = 64;
 const TABLE_RECORD_OVERHEAD = 64;
 const TABLE_IMAGE_CODES = ['TABLE_VISUAL_ONLY', 'TABLE_IMAGE_CELLS'];
+const TABLE_LAYER_CODES = ['TABLE_OVERLAY_SHAPES', 'TABLE_OVERLAP_DETECTED'];
 const TABLE_LOSS_CODES = ['TABLE_SPAN_OVERLAP_REPAIRED', 'TABLE_STRUCTURE_UNVERIFIED', 'TABLE_FORMULA_CELLS_ATTACHED'];
 const INLINE_KNOWN_LOSS = 'Inline source objects were not fully extracted; local markers identify the affected source blocks.';
 const PICTURE_REF = /^#\/pictures\/(\d+)$/;
@@ -46,16 +47,20 @@ function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof proje
   const dimensions = `${rows}x${columns}`;
   const imageCells = table.imageCells?.length ?? 0;
   const formulaOverlay = table.formulaOverlaySources?.length ?? 0;
+  const visualOverlay = Boolean(table.visualOverlays?.length || table.overlappingTables?.length);
   const reconstructed = table.reconstruction?.method === 'positioned-overlay-grid';
   const shortened = shownRows < rows;
-  if (grid.format === 'pipe' && !shortened && !unverified && !table.visualOnly && !imageCells && !grid.cuts) {
+  if (grid.format === 'pipe' && !shortened && !unverified && !table.visualOnly && !imageCells && !visualOverlay && !grid.cuts && rows <= 10) {
     return { marker: `[table ${dimensions}]`, body, hasPath: false };
   }
   const attributes = [dimensions];
   if (shortened) attributes.push(shownRows ? `rows 1-${shownRows} of ${rows} shown` : `0 of ${rows} rows shown`);
   if (reconstructed) attributes.push('rows inferred from positioned content', ...(slide ? [`view="image" page=${slide}`] : []));
   else if (unverified) attributes.push('structure unverified');
-  if (formulaOverlay && slide) attributes.push(formulaOverlay + ' positioned ' + (formulaOverlay === 1 ? 'formula outside' : 'formulas outside') + ' the grid', 'view="image" page=' + slide);
+  if (formulaOverlay && slide) attributes.push(formulaOverlay + ' positioned ' + (formulaOverlay === 1 ? 'formula outside' : 'formulas outside') + ' the grid');
+  if (table.visualOverlays?.length) attributes.push('positioned drawing overlays');
+  if (table.overlappingTables?.length) attributes.push('overlaps another table');
+  if ((formulaOverlay || visualOverlay) && slide) attributes.push('view="image" page=' + slide);
   if (table.visualOnly) attributes.push('visual only');
   if (imageCells) attributes.push(`${imageCells} image cell${imageCells === 1 ? '' : 's'}`);
   return { marker: `[table ${route}; ${attributes.join('; ')}]`, body, hasPath: true };
@@ -84,6 +89,12 @@ function tableProjectionAlerts(
     alerts.push(alert('TABLE_STRUCTURE_UNVERIFIED', 'Positioned formulas overlap the table and have no verified cell assignment.', 'warning', {
       ...located, count: formulaOverlay, params: { positionedFormulaOverlay: true },
     }));
+  }
+  if (table.visualOverlays?.length) {
+    alerts.push(alert('TABLE_OVERLAY_SHAPES', 'Positioned drawing shapes overlap this table. Their bounds are listed in table data.', 'warning', located));
+  }
+  if (table.overlappingTables?.length) {
+    alerts.push(alert('TABLE_OVERLAP_DETECTED', 'This table overlaps another table on the slide. Its relative layer order is listed in table data.', 'warning', located));
   }
   return alerts;
 }
@@ -195,6 +206,8 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   }
   let lines: string[], blocks: LineBlock[], workbookCoverage: Record<string, unknown> | undefined;
   let workbookSheetFacts: WorksheetReading[] | undefined;
+  let workbookUnreadSheets: string[] | undefined;
+  let rubyLines: Record<number, RubyLineSpan[]> | undefined;
   let inlineLoss: ResourceAlert | undefined;
   let sheetSpans: UnitSpan[] = [];
   const tableAlertExtents: { facts: ResourceAlert[]; extent: LineExtent }[] = [];
@@ -202,10 +215,13 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   let units: TextUnits | undefined;
   if (isWorkbook(state.format)) {
     const workbook = projectWorkbookResources(owner.config, state, raw as WorkbookIR, prefix, alerts, resources);
-    ({ lines, blocks, coverage: workbookCoverage, sheets: workbookSheetFacts, sheetSpans } = workbook);
+    ({ lines, blocks, coverage: workbookCoverage, sheets: workbookSheetFacts, unreadSheets: workbookUnreadSheets, sheetSpans } = workbook);
   } else {
     const original = split(parsed.artifacts['view.txt']!.toString('utf8'));
-    const index = JSON.parse(parsed.artifacts['line-index.json']!.toString('utf8')) as { blocks?: LineBlock[]; layout?: unknown };
+    const index = JSON.parse(parsed.artifacts['line-index.json']!.toString('utf8')) as {
+      blocks?: LineBlock[]; layout?: unknown; rubyLines?: Record<number, RubyLineSpan[]>;
+    };
+    const sourceRubyLines = index.rubyLines;
     workbookCoverage = {layout: index.layout};
     const entries = index.blocks ?? [];
     if (entries.some(entry => entry.knownLoss)) {
@@ -289,7 +305,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         const ownerUnit: AlertUnit | undefined = isPresentation(state.format) && slide ? { kind: 'slide', index: slide }
           : isEbook(state.format) ? ebookSectionUnit(raw as unknown as EbookDocument, entry.locations?.[0]?.section) : undefined;
         const tableAlerts = tableProjectionAlerts(table, grid.warnings ?? [], table.self_ref || tableMatch[0], ownerUnit);
-        const rootTableAlerts = tableAlerts.filter(item => item.code !== 'TABLE_STRUCTURE').map(item => ({ ...item }));
+        const rootTableAlerts = tableAlerts.filter(item => item.code !== 'TABLE_STRUCTURE' && !TABLE_LAYER_CODES.includes(item.code)).map(item => ({ ...item }));
         alerts.push(...rootTableAlerts);
         if (isPresentation(state.format)) tableAlertsBySourceLine.set(entry.startLine, rootTableAlerts);
         const tableLoss = tableAlerts.some(item => TABLE_LOSS_CODES.includes(item.code));
@@ -305,6 +321,9 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         }) : [];
         for (const [index, child] of children.entries()) child.reference.lines = [lineRange(grid.lines.length + index + 1)];
         const tableReferences = children.map(child => child.reference);
+        if (presentation && (table.visualOverlays?.length || table.overlappingTables?.length)) {
+          tableReferences.push({ ...ref(uri(dataRoute), 'Table overlay source evidence', 'data'), inline: false });
+        }
         const previews = (formulaPreviews ?? []).flatMap((preview): ResourceReference[] => {
           const label = `Formula preview r${preview.row + 1}c${preview.column + 1}`;
           const evidence = { inline: false, role: 'evidence' as const };
@@ -318,11 +337,12 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
           tableReferences.push({ ...previewIndex, inline: false, lines: [lineRange(1, grid.lines.length)] });
           tableReferences.push(...previews);
         }
-        let gridAlerts = tableAlerts;
+        let gridAlerts = tableAlerts.map(item => TABLE_LAYER_CODES.includes(item.code) && grid.lines.length
+          ? { ...item, lines: [lineRange(1, grid.lines.length)] } : item);
         if (table.reconstruction?.method === 'positioned-overlay-grid') {
           const lines = [lineRange(1, grid.lines.length)];
           tableReferences.push({ ...ref(uri(dataRoute), 'Table row and cell source evidence', 'data'), inline: false, lines });
-          gridAlerts = tableAlerts.map(item => item.code === 'TABLE_STRUCTURE_UNVERIFIED' ? { ...item, lines } : item);
+          gridAlerts = gridAlerts.map(item => item.code === 'TABLE_STRUCTURE_UNVERIFIED' ? { ...item, lines } : item);
         }
         if (table.formulaOverlaySources?.length && slide) {
           const lines = [lineRange(1, grid.lines.length)];
@@ -349,15 +369,17 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         else bind({ ...tableReference, inline: false, role: 'evidence' }, entry.startLine);
         for (const preview of previews) bind({ ...preview }, entry.startLine);
         for (const line of body) generated.lines.push(line);
-      } else if (pictureMatch && (presentation ? entry.label === 'picture' : /^\[Figure /.test(first))) {
+      } else if (pictureMatch && (presentation ? entry.label === 'picture' : /^\[(?:Figure|EquationPreview) /.test(first))) {
+        const eqPreview = /^\[EquationPreview /.test(first);
+        const tag = eqPreview ? 'equation preview' : 'figure';
         const { id, imageRoute, reason } = publishFigure(Number(pictureMatch[1]), base, slide);
-        const text = imageRoute ? `[figure ${imageRoute}]` : reason === EMBEDDED_IMAGE_RENDERER_UNAVAILABLE ? '[figure: Sharp unavailable]'
-          : `[figure: not extracted${slide ? `; view="image" page=${slide}` : ''}]`;
+        const text = imageRoute ? `[${tag} ${imageRoute}]` : reason === EMBEDDED_IMAGE_RENDERER_UNAVAILABLE ? `[${tag}: Sharp unavailable]`
+          : `[${tag}: not extracted${slide ? `; view="image" page=${slide}` : ''}]`;
         const compact = presentation && text.length > maxLineChars;
-        const marker = imageRoute ? `[figure ${id}]` : '[figure not read]';
+        const marker = imageRoute ? `[${tag} ${id}]` : `[${tag} not read]`;
         replacement.set(entry.startLine, { end: entry.endLine, lines: [compact ? marker : text], markerOffset: 0 });
-        if (imageRoute) bind({ ...ref(uri(imageRoute), `Figure ${id} embedded-asset`, 'image'), inline: !compact }, entry.startLine);
-        else bind({ label: `Figure ${id}`, uri: null, kind: 'image', status: 'unavailable', reason: reason!, inline: true }, entry.startLine);
+        if (imageRoute) bind({ ...ref(uri(imageRoute), `${eqPreview ? 'Equation preview' : 'Figure'} ${id} embedded-asset`, 'image'), inline: !compact }, entry.startLine);
+        else bind({ label: `${eqPreview ? 'Equation preview' : 'Figure'} ${id}`, uri: null, kind: 'image', status: 'unavailable', reason: reason!, inline: true }, entry.startLine);
       }
     }
     lines = []; blocks = [];
@@ -379,7 +401,14 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
           tableAlertExtents.push({ facts: tableFacts, extent: { startLine: start, endLine: lines.length } });
         }
         i = replacementBlock.end;
-      } else lines.push(original[i - 1]!);
+      } else {
+        lines.push(original[i - 1]!);
+        const spans = sourceRubyLines?.[i];
+        if (spans?.length) {
+          rubyLines ??= {};
+          rubyLines[start] = spans;
+        }
+      }
       const previous = blocks.at(-1);
       if (previous?._sourceIndex === sourceIndex && previous.endLine === start - 1) previous.endLine = lines.length;
       else blocks.push({ _sourceIndex: sourceIndex, blockId: sourceBlock?.blockId ?? 'unmapped', locations: sourceBlock?.locations ?? [],
@@ -440,6 +469,8 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   if (wrapped.unsplittable.length) alerts.push(alert('PROVENANCE_WRAPPED', `A wrapped source line splits ${wrapped.unsplittable.length} resource URI(s) across lines; those references are no longer resolvable from the text and the complete source structure remains available through the recorded data resources.`, 'warning', { count: wrapped.unsplittable.length }));
   const view: TextResource = { type: 'text', lines, blocks, selection, representation: isWorkbook(state.format) ? 'worksheet-cell-records-v1' : 'structural-reading-v4', ...(workbookCoverage ? { coverage: workbookCoverage } : {}),
     ...(workbookSheetFacts ? { workbookSheets: workbookSheetFacts } : {}),
+    ...(workbookUnreadSheets?.length ? { unreadSheets: workbookUnreadSheets } : {}),
+    ...(rubyLines ? { rubyLines } : {}),
     references: distinctReferences(references), alerts, ...(units ? { units } : {}), processedUnits: 1, totalUnits: 1,
     raw: slideObjects?.structure(raw) ?? raw };
   if (book) {

@@ -5,9 +5,10 @@ import { EbookArchive } from './ebook-archive.js';
 import { prepareEbookMetadataXml } from './ebook-xml.js';
 import { EbookStyles, EbookStylesheetCache, inlineScript, isSmallerInlineStyle, styleHeading, styleIndented, type EbookStyle, type EbookStylesheet } from './ebook-styles.js';
 import {
-  EBOOK_ATOMIC_LINE_LIMIT, ebookMarker, ebookParagraph, ebookTableCell, wrapEbookPieces, wrapEbookReading,
+  EBOOK_ATOMIC_LINE_LIMIT, EBOOK_CONTINUATION_MARKER, ebookMarker, ebookParagraph, ebookTableCell, escapeEbookInline, wrapEbookPieces, wrapEbookReading,
   type EbookCellPiece, type EbookReadingPiece,
 } from './ebook-reading.js';
+import type { RubyLineSpan } from './resource-types.js';
 import { parse, serializeOuter, type DefaultTreeAdapterMap } from 'parse5';
 import { parseMobi } from './ebook-mobi.js';
 import type { DocumentConfig } from './service-types.js';
@@ -28,17 +29,18 @@ export interface EbookTarget { kind: 'internal' | 'external' | 'unresolved'; sec
 export interface EbookRuby { source: string; base: string; readings: string[]; groups: { base: string; readings: string[] }[]; blockId?: string }
 export interface EbookStyledContent { sourceId: number; tag: string; attributes: Record<string, string>; styleId: number; blockId?: string; position?: EbookPosition }
 export interface EbookSectionIssues { issueCodes?: string[]; omittedElements?: Record<string, number> }
-export interface EbookSection extends EbookSectionIssues { sourceHtml?: string; sourcePositions?: { offset: number; blockId?: string; position?: EbookPosition }[]; spineOrdinal?: number; supplemental?: true; linkedFrom?: { href: string; reference: string }; stylesheets?: EbookStylesheet[]; styles?: EbookStyle[]; styledContent?: EbookStyledContent[]; ruby?: EbookRuby[]; id: string; href: string; title: string; order: number; blocks: string[]; anchors: { id: string; tag: string; blockId?: string; position?: EbookPosition }[]; links: { href: string; text: string; blockId?: string; position?: EbookPosition; target?: EbookTarget }[]; formulas: { source: string; text: string }[] }
+export interface EbookSection extends EbookSectionIssues { sourceHtml?: string; sourcePositions?: { offset: number; blockId?: string; position?: EbookPosition }[]; spineOrdinal?: number; supplemental?: true; linkedFrom?: { href: string; reference: string }; stylesheets?: EbookStylesheet[]; styles?: EbookStyle[]; styledContent?: EbookStyledContent[]; ruby?: EbookRuby[]; id: string; href: string; title: string; order: number; blocks: string[]; anchors: { id: string; tag: string; blockId?: string; position?: EbookPosition }[]; links: { href: string; text: string; note?: true; blockId?: string; position?: EbookPosition; target?: EbookTarget }[]; formulas: { source: string; text: string }[] }
 export type EbookTable = TableIR & { nestedTables?: { self_ref: string; row: number; column: number }[]; parentTable?: { self_ref: string; row: number; column: number } };
 export type EbookTableCell = TableCell & { contentParts?: ({ text: string } | { table: string })[] };
 export interface EbookDocument {
-  schema: 'ebook-document-v1'; navigation?: { href: string; text: string; depth: number; sourceHref: string; target?: EbookTarget }[]; metadata: Record<string, unknown>; sections: EbookSection[];
+  schema: 'ebook-document-v1'; navigation?: EbookNavigationEntry[]; metadata: Record<string, unknown>; sections: EbookSection[];
   linkTargets?: Record<string, { href?: string; attribute?: string; value?: string; sourceOffset?: number; reason?: string }>;
   texts: EbookBlock[]; tables: EbookTable[]; pictures: Record<string, unknown>[];
 }
+export interface EbookNavigationEntry { href: string; text: string; depth: number; sourceHref: string; target?: EbookTarget }
 export interface EbookParseResult {
   document: EbookDocument; view: string;
-  index: { serializerVersion: string; totalLines: number; blocks: { blockId: string; label: string; startLine: number; endLine: number; locations: EbookLocation[] }[] };
+  index: { serializerVersion: string; totalLines: number; blocks: { blockId: string; label: string; startLine: number; endLine: number; locations: EbookLocation[] }[]; rubyLines?: Record<number, RubyLineSpan[]> };
   warnings: string[]; coverage: Record<string, unknown>;
 }
 function fail(message: string): never { throw new DocumentError('DOCUMENT_CORRUPT', message, { backend: 'node-ebook' }); }
@@ -203,6 +205,7 @@ function annotation(node: Node): boolean {
   }
   return false;
 }
+const attributeToken = (node: Element, name: string, token: string) => attr(node, name).split(/\s+/u).includes(token);
 function visualReferences(node: Element): string[] {
   const direct = attr(node, 'src') || attr(node, 'href') || attr(node, 'xlink:href') || attr(node, 'recindex');
   const result = direct ? [direct] : [];
@@ -276,8 +279,7 @@ function formulaMarkers(node: Element): EbookReadingPiece[] {
     .map(part => ebookMarker(`[formula: ${part}]`));
 }
 
-function visualMarker(tag: string, index: number, alt: string): EbookReadingPiece {
-  const kind = tag === 'audio' || tag === 'video' ? 'media' : 'image';
+function visualMarker(kind: 'image' | 'inline image' | 'media', index: number, alt: string): EbookReadingPiece {
   const chars: string[] = [];
   for (const character of normalized(alt)) {
     if (chars.length === 160) { chars[159] = '…'; break; }
@@ -287,7 +289,7 @@ function visualMarker(tag: string, index: number, alt: string): EbookReadingPiec
   return ebookMarker(`[${kind} ${index}${label ? ` ${JSON.stringify(label)}` : ''}]`, [index]);
 }
 
-function inlineMarker(kind: 'note' | 'small', pieces: EbookReadingPiece[]): EbookReadingPiece {
+function inlineMarker(kind: 'note' | 'noteref' | 'small', pieces: EbookReadingPiece[]): EbookReadingPiece {
   const body = ebookParagraph(pieces).map(piece => piece.marker ? piece.text : piece.text.replace(/\]/gu, '\\]'))
     .join('').replaceAll('\n', ' ');
   return ebookMarker(`[${kind}: ${body}]`, pieces.flatMap(piece => piece.pictures ?? []));
@@ -314,6 +316,8 @@ class Builder {
   readonly document: EbookDocument = { schema: 'ebook-document-v1', metadata: {}, sections: [], texts: [], tables: [], pictures: [] };
   readonly warnings = new Set<string>(); readonly lines: string[] = [];
   readonly blocks: EbookParseResult['index']['blocks'] = [];
+  readonly rubyLines: Record<number, RubyLineSpan[]> = {};
+  private hasRubyLines = false;
   private readonly stylesheetBudget = (): never => budget('Electronic book stylesheet rule budget exceeded.');
   private readonly stylesheets: EbookStylesheetCache;
   textBytes = 0; viewBytes = 0; nodes = 0; cells = 0;
@@ -329,10 +333,17 @@ class Builder {
     if (this.textBytes > this.lim.text || this.blocks.length >= this.lim.objects) budget('Electronic book text/object budget exceeded.');
     const locations: EbookLocation[] = [{ section: section.order, href: section.href, coordinateSpace: section.supplemental ? 'ebook-linked-resource' : 'ebook-spine' }];
     const startLine = this.lines.length + 1;
-    for (const line of wrapEbookReading(parts, this.lim.width)) {
-      this.viewBytes += Buffer.byteLength(line) + 1;
+    const reading = label === 'code'
+      ? [ebookMarker('[code]'), { text: `\n${text}\n` }, ebookMarker('[/code]')]
+      : parts;
+    for (const wrapped of wrapEbookPieces(reading, this.lim.width, EBOOK_CONTINUATION_MARKER)) {
+      this.viewBytes += Buffer.byteLength(wrapped.text) + 1;
       if (this.viewBytes > this.lim.view || this.lines.length >= this.lim.lines) budget('Electronic book reading view exceeds its budget.');
-      this.lines.push(line);
+      const number = this.lines.push(wrapped.text);
+      if (wrapped.rubySpans?.length) {
+        this.rubyLines[number] = wrapped.rubySpans;
+        this.hasRubyLines = true;
+      }
     }
     this.blocks.push({ blockId, label, startLine, endLine: this.lines.length, locations });
     section.blocks.push(blockId); this.document.texts.push({ blockId, label, text, locations });
@@ -366,6 +377,17 @@ class Builder {
     }
     const rubyNodes = new Map<Element, EbookRuby>();
     const styledNodes = new Map<Element, EbookStyledContent>();
+    const duokanNotes = new Set<string>();
+    for (const node of sourceOrder) {
+      if (element(node) && attributeToken(node, 'class', 'duokan-footnote-item')) {
+        const id = attr(node, 'id');
+        if (id) duokanNotes.add(`#${id}`);
+      }
+    }
+    const noteReference = (node: Element) => node.tagName === 'a' && (
+      attributeToken(node, 'epub:type', 'noteref') || attributeToken(node, 'role', 'doc-noteref')
+      || (duokanNotes.has(attr(node, 'href')) && attributeToken(node, 'class', 'duokan-footnote'))
+    );
     section.sourceHtml = html; section.ruby = []; section.styledContent = []; section.styles = [];
     const styleIds = new Map<string, number>();
     this.textBytes += Buffer.byteLength(html);
@@ -380,7 +402,10 @@ class Builder {
         if (id) { const value: EbookSection['anchors'][number] = { id, tag: node.tagName }; section.anchors.push(value); references.push({ node, value }); }
         if (node.tagName === 'a') {
           const filepos = attr(node, 'filepos'), href = attr(node, 'href') || (filepos ? `filepos:${/^\d+$/.test(filepos) && Number.isSafeInteger(Number(filepos)) ? Number(filepos) : `invalid:${filepos}`}` : '');
-          if (href) { const value: EbookSection['links'][number] = { href, text: normalized(nodeText(node)) }; section.links.push(value); references.push({ node, value }); }
+          if (href) {
+            const value: EbookSection['links'][number] = { href, text: normalized(nodeText(node)), ...(noteReference(node) ? { note: true } : {}) };
+            section.links.push(value); references.push({ node, value });
+          }
         }
         if (node.tagName === 'math') { section.formulas.push({ source: serializeOuter(node), text: mathText(node) }); sectionIssue(section, 'EBOOK_FORMULA_UNVERIFIED'); this.warnings.add('EBOOK_FORMULA_UNVERIFIED: Formula text is retained without verified mathematical structure.'); }
         if (node.tagName === 'ruby') { const value = rubyData(node); rubyNodes.set(node, value); section.ruby.push(value); }
@@ -393,17 +418,30 @@ class Builder {
       }
     }
     const imageMarkers = new Map<Element, { piece: EbookReadingPiece; index: number }>();
+    const runningText = new WeakMap<Element, boolean>();
     for (const node of visualNodes) {
       const sources = visualReferences(node), alt = visualAlternative(node), kind = node.tagName;
+      const style = styles.style(node).values;
+      const height = /^((?:\d*\.)?\d+)em$/iu.exec(style.height ?? '');
+      const parent = node.parentNode;
+      let inlineImage = false;
+      if (['img', 'image'].includes(kind) && height && Number(height[1]) > 0 && Number(height[1]) <= 1.5
+        && style['vertical-align'] && !/^(?:block|none|table|flex|grid)$/iu.test(style.display ?? '')
+        && parent && element(parent)) {
+        if (!runningText.has(parent)) runningText.set(parent, nodeChildren(parent).some(child =>
+          'value' in child && child.nodeName === '#text' && Boolean(child.value.trim())));
+        inlineImage = runningText.get(parent)!;
+      }
       const picture = {
         source: sources[0] ?? '', ...(sources.length > 1 ? { sources } : {}), alt, kind,
+        ...(inlineImage ? { inlineImage: true } : {}),
         ...(kind === 'svg' ? { inlineSvg: serializeOuter(node) } : {}),
         section: section.order, href: section.href, pixelsIncluded: false,
       };
       const index = this.document.pictures.length;
       this.document.pictures.push(picture);
       pictureNodes.set(node, picture);
-      imageMarkers.set(node, { index, piece: visualMarker(kind, index + 1, alt) });
+      imageMarkers.set(node, { index, piece: visualMarker(kind === 'audio' || kind === 'video' ? 'media' : inlineImage ? 'inline image' : 'image', index + 1, alt) });
     }
     if (visualNodes.length) {
       this.warnings.add('EBOOK_VISUAL_CONTENT_OMITTED: Images and media use markers linked to source occurrences.');
@@ -439,7 +477,7 @@ class Builder {
     }
     const body = nodeChildren(nodeChildren(tree).find(node => element(node) && node.tagName === 'html') ?? tree).find(node => element(node) && node.tagName === 'body') ?? tree;
     let buffer: EbookReadingPiece[] = [], bufferLabel = 'paragraph';
-    let indent = '';
+    let listItem: { indent: string; marker: string; started: boolean } | undefined;
     const listCounters = new Map<Element, number>();
     const nodeBlocks = new Map<Node, string>(), contributors = new Set<Node>();
     const bind = (node: Node, blockId: string | undefined) => {
@@ -462,7 +500,11 @@ class Builder {
       }
     };
     const flush = () => {
-      const blockId = this.add(section, bufferLabel, ebookParagraph(buffer, indent));
+      const parts = ebookParagraph(buffer);
+      const list = bufferLabel === 'paragraph' ? listItem : undefined;
+      const prefix = list && (list.started ? `${list.indent}${' '.repeat(list.marker.length)}` : `${list.indent}${list.marker}`);
+      const blockId = this.add(section, list ? 'list_item' : bufferLabel, prefix && parts.length ? [ebookMarker(prefix), ...parts] : parts);
+      if (blockId && list) list.started = true;
       if (blockId) for (const node of contributors) {
         bind(node, blockId);
         if (element(node) && node.tagName === 'ruby') bindRendered(node, blockId);
@@ -470,7 +512,6 @@ class Builder {
       contributors.clear();
       buffer = [];
       bufferLabel = 'paragraph';
-      indent = '';
     };
     const hasBlockChild = new Set<Node>();
     for (let index = sourceOrder.length - 1; index >= 0; index--) {
@@ -511,13 +552,23 @@ class Builder {
         if (collect) contributors.add(node);
         return [visual.piece];
       }
-      if (tag === 'ruby') return sourcePiece(node, nodeText(node), collect);
+      if (tag === 'ruby') {
+        const data = rubyNodes.get(node)!;
+        if (collect && data.groups.some(group => group.base || group.readings.length)) contributors.add(node);
+        return data.groups.flatMap(group => {
+          const reading = group.readings.join(' / ');
+          const text = group.base + (reading ? `(${reading})` : '');
+          if (!text) return [];
+          return reading ? [{ text, ruby: { base: group.base, reading } }] : [{ text }];
+        });
+      }
       if (tag === 'br') return [{ text: '\n' }];
       if (tag === 'math') {
         if (collect) contributors.add(node);
         return formulaMarkers(node);
       }
       const isNote = annotation(node);
+      const isNoteReference = noteReference(node);
       const style = styles.style(node), script = inlineScript(tag, style);
       let parts = nodeChildren(node).flatMap(child => inline(child, inNote || isNote, inScript || !!script, collect));
       if (!parts.some(part => part.text.trim())) return parts;
@@ -536,7 +587,18 @@ class Builder {
         const note = inlineMarker('note', parts);
         parts = note.text.length > EBOOK_ATOMIC_LINE_LIMIT ? framedNote(parts) : [note];
       }
-      if (collect && (script || isNote)) contributors.add(node);
+      if ((tag === 'i' || tag === 'em') && parts.every(part => !part.marker && !part.ruby && !part.text.includes('\n'))) {
+        const text = parts.map(part => part.text).join('');
+        const marked = `<${tag}>${escapeEbookInline(text.trim())}</${tag}>`;
+        if (marked.length <= EBOOK_ATOMIC_LINE_LIMIT) {
+          parts = [{ text: text.match(/^\s*/u)![0] }, ebookMarker(marked), { text: text.match(/\s*$/u)![0] }];
+        }
+      }
+      if (isNoteReference) {
+        const reference = inlineMarker('noteref', parts);
+        if (reference.text.length <= EBOOK_ATOMIC_LINE_LIMIT) parts = [reference];
+      }
+      if (collect && (script || isNote || isNoteReference)) contributors.add(node);
       return blockTags.has(tag) ? [{ text: ' ' }, ...parts, { text: ' ' }] : parts;
     };
     const standalone = (node: Node, label: string, piece: EbookReadingPiece) => {
@@ -591,7 +653,7 @@ class Builder {
         if (!section.title && title) section.title = title;
         const body = ebookParagraph(inline(node, inNote, false, false));
         if (!body.length) return;
-        const blockId = this.add(section, 'section_header', [{ text: `${'#'.repeat(Number(tag[1]))} ` }, ...body]);
+        const blockId = this.add(section, 'section_header', [ebookMarker(`${'#'.repeat(Number(tag[1]))} `), ...body]);
         bind(node, blockId);
         bindRendered(node, blockId);
         return;
@@ -606,17 +668,16 @@ class Builder {
         if (styles.style(node).values['list-style-type'] === 'none') marker = '';
         const blockNote = isNote && hasBlockChild.has(node);
         if (blockNote) standalone(node, 'note_start', ebookMarker('[note]'));
-        indent = '  '.repeat(Math.min(listDepth, 12));
-        bufferLabel = 'list_item';
-        buffer.push({ text: marker });
+        const enclosingItem = listItem;
+        listItem = { indent: '  '.repeat(Math.min(listDepth, 12)), marker, started: false };
         if (isNote && !blockNote) append(inline(node, inNote));
         else for (const child of nodeChildren(node)) walk(child, listDepth + 1, inNote || isNote);
         flush();
+        listItem = enclosingItem;
         if (blockNote) standalone(node, 'note_end', ebookMarker('[/note]'));
         return;
       }
-      const block = blockTags.has(tag) && !(tag === 'p' && node.parentNode && element(node.parentNode)
-        && node.parentNode.tagName === 'li');
+      const block = blockTags.has(tag);
       if (!block && !hasBlockChild.has(node)) {
         append(inline(node, inNote));
         return;
@@ -634,7 +695,7 @@ class Builder {
           pending.push(...nodeChildren(current));
         }
       }
-      const indented = tag === 'blockquote' || tag === 'p' && styleIndented(style);
+      const indented = (tag === 'blockquote' || tag === 'p' && styleIndented(style)) && Boolean(normalized(nodeText(node)));
       if (block) flush();
       if (tag === 'ol') {
         const start = attr(node, 'start'), reversed = node.attrs.some(item => item.name === 'reversed');
@@ -643,7 +704,7 @@ class Builder {
       const blockNote = isNote && (hasBlockChild.has(node) || tag === 'pre');
       if (blockNote) standalone(node, 'note_start', ebookMarker('[note]'));
       if (tag === 'pre') {
-        const blockId = this.add(section, 'code', clean(nodeText(node)));
+        const blockId = this.add(section, 'code', nodeText(node));
         bind(node, blockId);
         bindRendered(node, blockId);
         contributors.clear();
@@ -651,12 +712,12 @@ class Builder {
         return;
       }
       if (heading) {
-        bufferLabel = 'section_header'; buffer.push({ text: `${'#'.repeat(heading)} ` });
+        bufferLabel = 'section_header'; buffer.push(ebookMarker(`${'#'.repeat(heading)} `));
         const title = normalized(nodeText(node, true));
         if (!section.title) section.title = title;
         else if (/^\d+$/.test(section.title) && title) section.title += `. ${title}`;
       }
-      else if (indented) { bufferLabel = 'indented_block'; buffer.push({ text: '> ' }); }
+      else if (indented) { bufferLabel = 'indented_block'; buffer.push(ebookMarker('> ')); }
       if ((isNote && !blockNote) || (inlineScript(tag, style) && !hasBlockChild.has(node))) append(inline(node, inNote));
       else for (const child of nodeChildren(node)) walk(child, listDepth, inNote || isNote);
       if (block) flush();
@@ -786,12 +847,18 @@ class Builder {
   finish(): EbookParseResult {
     const count = this.document.sections.length;
     for (const section of this.document.sections) for (const link of section.links) link.target = resolveEbookTarget(this.document, section.href, link.href);
-    for (const item of this.document.navigation ?? []) item.target = resolveEbookTarget(this.document, item.sourceHref, item.href);
+    for (const item of this.document.navigation ?? []) {
+      item.target = resolveEbookTarget(this.document, item.sourceHref, item.href);
+      if (item.target.kind !== 'internal' || item.target.section === undefined || !item.text) continue;
+      const section = this.document.sections[item.target.section - 1];
+      if (section && section.title === `Section ${section.order}` && item.target.blockId === section.blocks[0]) section.title = item.text;
+    }
     if (!this.document.texts.length && !this.document.pictures.length) this.warnings.add('EBOOK_NO_READABLE_CONTENT: The selected book content produced no reading text or image placeholders; source completeness is unverified.');
-    const coverage = { processing: 'complete', unit: 'ebook-section', processedUnits: count, totalUnits: count, sourceCompleteness: 'not-verified', semanticQuality: [...this.warnings].some(ebookWarningHasKnownLoss) ? 'known-loss' : 'not-verified', visualPixelsIncluded: false,
+    const hasKnownLoss = [...this.warnings].some(warning => ebookWarningHasKnownLoss(warning, this.document.sections));
+    const coverage = { processing: 'complete', unit: 'ebook-section', processedUnits: count, totalUnits: count, sourceCompleteness: 'not-verified', semanticQuality: hasKnownLoss ? 'known-loss' : 'not-verified', visualPixelsIncluded: false,
       ...(this.document.sections.some(section => section.spineOrdinal !== undefined) ? { originalSpineSections: this.document.sections.filter(section => section.spineOrdinal !== undefined).length, linkedResourceSections: this.document.sections.filter(section => section.supplemental).length } : {}),
       scope: 'EPUB package spine and actually linked manifest HTML resources, or MOBI/KF8 text sections; static HTML text and tables', limitations: ['Static type/class/id child/descendant CSS cascades preserve semantic styles; full CSS layout, conditional rules, pseudo-selectors and visibility are retained in source without rendering.', 'Fixed page numbers are not available.', 'External resources and active content are not fetched or executed.'] };
-    return { document: this.document, view: this.lines.length ? this.lines.join('\n') + '\n' : '', index: { serializerVersion: EBOOK_SERIALIZER_VERSION, totalLines: this.lines.length, blocks: this.blocks }, warnings: [...this.warnings], coverage };
+    return { document: this.document, view: this.lines.length ? this.lines.join('\n') + '\n' : '', index: { serializerVersion: EBOOK_SERIALIZER_VERSION, totalLines: this.lines.length, blocks: this.blocks, ...(this.hasRubyLines ? { rubyLines: this.rubyLines } : {}) }, warnings: [...this.warnings], coverage };
   }
 }
 

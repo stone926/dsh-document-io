@@ -130,6 +130,47 @@ const POLICY: Readonly<Record<string, Policy>> = {
     'Unicode noncharacter appears', 'Unicode noncharacters appear')} as \\uXXXX; verify the page image`)),
   PDF_CONTROL_CHARACTERS: reader('located', note => onImage(`${counted(note,
     'control character appears', 'control characters appear')} as \\uXXXX; verify the page image`)),
+  PDF_VISUAL_GRAPHICS_PRESENT: reader('located', note => {
+    if (note.unit?.kind === 'page') {
+      return onImage('embedded or masked visual graphics appear outside the text layer; inspect the page image');
+    }
+    const pages = textParam(note, 'pages');
+    const where = pages ? `page${note.count === 1 ? '' : 's'} ${quote(pages, 120).slice(1, -1)}` : 'some pages';
+    return `Embedded or masked visual graphics appear outside the text layer on ${where}; inspect with view="image", page=N.`;
+  }),
+  PDF_SPARSE_TEXT_OVER_IMAGE: reader('located', note => {
+    const percent = numberParam(note, 'percent');
+    const coverage = percent ? ` (${percent}% of page)` : '';
+    return onImage(`a full-page image${coverage} covers this page with little extractable text; read the page image`);
+  }),
+  PDF_FONT_ENCODING_UNVERIFIED: reader('located', note => onImage(`${counted(note,
+    'embedded font has', 'embedded fonts have')} unverified character encoding; verify extracted text against the page image`)),
+  PDF_SCANNED_TEXT_LAYER: reader('located', () => onImage(
+    'this page combines a full-page scan image with an extracted text layer; verify numbers and symbols against the page image')),
+  SEARCH_UNREAD_SHEET_MATCH: reader('document', note => {
+    const sheet = textParam(note, 'sheet');
+    return sheet
+      ? `Sheet ${quote(sheet, 80)} is not in this reading; read it explicitly with sheet=${quote(sheet, 80)}.`
+      : 'A matching worksheet is hidden or not selected in this reading.';
+  }),
+  SEARCH_SCANNED_SHEETS: reader('document', note => {
+    const scanned = numberParam(note, 'scanned');
+    const total = numberParam(note, 'total');
+    const unread = numberParam(note, 'unread');
+    return scanned !== undefined && total !== undefined
+      ? `Searched ${scanned} of ${total} worksheets (${unread ?? Math.max(0, total - scanned)} hidden or unselected not searched).`
+      : 'Some hidden or unselected worksheets were not searched.';
+  }),
+  SEARCH_WORKBOOK_PROJECTION: reader('document', () =>
+    'Search covers the selected worksheet reading only. Check cell or worksheet JSON for content outside the displayed records and previews.'),
+  PPTX_OLE_SLIDE_UNVERIFIED: reader('unit', () => onImage(
+    'original PPT equations could not be matched to the converted slide; verify equations in the slide image')),
+  TABLE_OVERLAY_SHAPES: reader('located', () => onImage(
+    'positioned drawing shapes overlap the table; inspect the slide image')),
+  TABLE_OVERLAP_DETECTED: reader('located', () => onImage(
+    'overlapping tables share visual layout on this slide; inspect the slide image')),
+  PPTX_DIAGRAM_LAYOUT: reader('unit', () => onImage(
+    'connected diagram shapes require the slide image to verify relationships')),
   PDF_DIRECTION_CONTROLS: diagnostics,
   PDF_DECLARATION_COVERAGE: diagnostics,
 
@@ -259,7 +300,7 @@ const DIAGNOSTIC_CODES = [
   'DOC_NORMALIZATION_UNAVAILABLE', 'DOC_STORAGE_MATH_EVIDENCE', 'DOC_STORAGE_MATH_PARTIAL', 'DOC_UTF16_INVALID',
   'DRAWING_COMPOSITION_UNRESOLVED', 'DRAWING_LAYOUT_NOT_RECONSTRUCTED', 'EMBEDDED_OBJECTS_UNINTERPRETED',
   'EXTRACTION_COVERAGE', 'FONT_COVERAGE_UNVERIFIED', 'GRID_CELL_PREVIEWS', 'GRID_COVERAGE', 'GRID_MERGED_FOLLOWERS',
-  'GRID_CELL_BUDGET', 'IMAGE_BUDGET_EXCEEDED', 'LEGACY_IMPORT_UNVERIFIED', 'MATH_EXCLUDED_SOURCE',
+  'GRID_CELL_BUDGET', 'GRID_DRAWING_PREVIEWS', 'IMAGE_BUDGET_EXCEEDED', 'LEGACY_IMPORT_UNVERIFIED', 'MATH_EXCLUDED_SOURCE',
   'NATIVE_TEXT_ONLY', 'NORMALIZED_STYLE_BLANKS', 'NO_STRUCTURAL_TEXT', 'OCR_DISABLED',
   'PACKAGE_PART_UNEXPLAINED', 'PDF_FORMULA_TEXT_ONLY', 'PDF_TABLE_REBUILT', 'PROVENANCE_WRAPPED',
   'READING_ORDER_ANCHORED', 'RENDER_WARNING', 'SPREADSHEET_FORMULAS', 'SYMBOL_PUA_DECODED',
@@ -295,8 +336,12 @@ const NOTE_PARAMETERS: Readonly<Record<string, readonly string[]>> = {
   EBOOK_ACTIVE_CONTENT_OMITTED: ['elements', 'scriptOnly'],
   KNOWN_LOSS: ['condition'],
   PDF_NO_NATIVE_TEXT: ['pages', 'pageTotal'],
+  PDF_VISUAL_GRAPHICS_PRESENT: ['pages', 'percent'],
+  PDF_SPARSE_TEXT_OVER_IMAGE: ['percent'],
   PPTX_COMPAT_NORMALIZED: ['partialMath'],
   PRESENTATION_SLIDES_TRUNCATED: ['omittedSlides'],
+  SEARCH_UNREAD_SHEET_MATCH: ['sheet'],
+  SEARCH_SCANNED_SHEETS: ['scanned', 'total', 'unread'],
   SOURCE_SLIDE_HIDDEN: ['slide'],
   WORKSHEET_HIDDEN_CONTENT: ['visibility', 'rows', 'columns', 'defaultRowsHidden', 'defaultColumnsHidden', 'worksheetFilterRemoved'],
   WORD_EXTERNAL_STORIES: ['characters'],
@@ -339,7 +384,13 @@ export interface NoteWindows {
 function matchesWindow(alert: ResourceAlert, window: NoteWindows, visibleUnits: ReadonlySet<number>): boolean {
   const { part, units } = window;
   if (part && alert.unit) {
-    return part.kind === alert.unit.kind && part.index === alert.unit.index;
+    if (part.kind !== alert.unit.kind || part.index !== alert.unit.index) {
+      return false;
+    }
+    if (alert.lines?.length) {
+      return alert.lines.some(range => rangeInWindow(range, window.first, window.last));
+    }
+    return true;
   }
   if (alert.lines?.some(range => rangeInWindow(range, window.first, window.last))) {
     return true;
@@ -462,18 +513,88 @@ export function prepareNotes(alerts: readonly ResourceAlert[], context: NoteCont
 
 export function notesInWindow(pool: NotePool, window: NoteWindows): ReadingNote[] {
   const visibleUnits = new Set(window.units?.spans.map(span => span.unit));
-  return pool.groups.flatMap(({ alert, scope }) => {
+  const merged = new Map<string, ReadingNote>();
+  const ordered: ReadingNote[] = [];
+  for (const { alert, scope } of pool.groups) {
     const visible = scope === 'document' ? window.showDocument
       : matchesWindow(alert, window, visibleUnits);
-    return visible ? [asNote(alert, scope)] : [];
-  });
+    if (!visible) continue;
+    const note = asNote(alert, scope);
+    const key = JSON.stringify([note.code, note.scope, note.unit ?? null, note.impact ?? null, note.params ?? null]);
+    const existing = merged.get(key);
+    if (existing) {
+      if (existing.count !== undefined || note.count !== undefined) {
+        existing.count = (existing.count ?? 0) + (note.count ?? 0);
+      }
+      if (note.severity === 'error' || (note.severity === 'warning' && existing.severity === 'info')) {
+        existing.severity = note.severity;
+      }
+      continue;
+    }
+    merged.set(key, note);
+    ordered.push(note);
+  }
+  return ordered;
 }
 
 type OmittedNotes = Pick<ReadingOmissions, 'notes' | 'diagnostics' | 'diagnosticsRoute'>;
 
+const PDF_DECODING_NOTES = new Set([
+  'PDF_REPLACEMENT_CHARACTERS',
+  'PDF_CONTROL_CHARACTERS',
+  'PDF_NONCHARACTERS',
+  'PDF_UNICODE_MAPPING_ERRORS',
+  'PDF_FONT_ENCODING_UNVERIFIED',
+]);
+
+function decodingPart(note: ReadingNote): string {
+  switch (note.code) {
+    case 'PDF_REPLACEMENT_CHARACTERS':
+      return `${counted(note, 'U+FFFD character', 'U+FFFD characters')}`;
+    case 'PDF_CONTROL_CHARACTERS':
+      return `${counted(note, 'control character', 'control characters')} as \\uXXXX`;
+    case 'PDF_NONCHARACTERS':
+      return `${counted(note, 'Unicode noncharacter', 'Unicode noncharacters')} as \\uXXXX`;
+    case 'PDF_UNICODE_MAPPING_ERRORS':
+      return `${counted(note, 'uncertain Unicode mapping', 'uncertain Unicode mappings')}`;
+    case 'PDF_FONT_ENCODING_UNVERIFIED':
+      return `${counted(note, 'font', 'fonts')} with unverified character encoding`;
+    default:
+      return note.code;
+  }
+}
+
 function noteLine(note: ReadingNote): string | undefined {
   const text = noteText(note);
   return text ? `(Note: ${text})` : undefined;
+}
+
+function formatNoteLines(notes: readonly ReadingNote[]): string[] {
+  const decodingByPage = new Map<number, ReadingNote[]>();
+  for (const note of notes) {
+    if (note.unit?.kind === 'page' && PDF_DECODING_NOTES.has(note.code)) {
+      const list = decodingByPage.get(note.unit.index) ?? [];
+      list.push(note);
+      decodingByPage.set(note.unit.index, list);
+    }
+  }
+  const emittedPages = new Set<number>();
+  const lines: string[] = [];
+  for (const note of notes) {
+    if (note.unit?.kind === 'page' && PDF_DECODING_NOTES.has(note.code)) {
+      const group = decodingByPage.get(note.unit.index)!;
+      if (group.length >= 2) {
+        if (emittedPages.has(note.unit.index)) continue;
+        emittedPages.add(note.unit.index);
+        const summary = group.map(decodingPart).join(', ');
+        lines.push(`(Note: page ${note.unit.index} has text decoding issues (${summary}); verify the page image - view="image", page=${note.unit.index}.)`);
+        continue;
+      }
+    }
+    const line = noteLine(note);
+    if (line) lines.push(line);
+  }
+  return lines;
 }
 
 function omittedLine(omitted: OmittedNotes, includeDiagnostics: boolean): string | undefined {
@@ -490,7 +611,7 @@ function omittedLine(omitted: OmittedNotes, includeDiagnostics: boolean): string
 }
 
 export function renderNotes(notes: readonly ReadingNote[], omitted: OmittedNotes, includeDiagnostics = true): string[] {
-  const result = notes.flatMap(note => noteLine(note) ?? []);
+  const result = formatNoteLines(notes);
   const rest = omittedLine(omitted, includeDiagnostics);
   return rest ? [...result, rest] : result;
 }
@@ -506,24 +627,16 @@ export function selectNotes(
   const notes: ReadingNote[] = [];
   const omitted = { notes: eligible.length, diagnostics: diagnosticsCount,
     ...(diagnosticsRoute ? { diagnosticsRoute } : {}) };
-  let used = 0;
-  let shown = 0;
   for (const note of eligible) {
     if (notes.length === NOTES_LIMIT) {
       break;
     }
-    const line = noteLine(note);
-    const rest = omittedLine({ ...omitted, notes: omitted.notes - 1 }, includeDiagnostics);
-    const lines = shown + (line ? 1 : 0) + (rest ? 1 : 0);
-    const total = used + (line ? codePointLength(line) : 0) + (rest ? codePointLength(rest) : 0)
-      + Math.max(0, lines - 1);
+    const candidate = [...notes, note];
+    const rendered = renderNotes(candidate, { ...omitted, notes: omitted.notes - 1 }, includeDiagnostics);
+    const total = codePointLength(rendered.join('\n'));
     if (total <= cap) {
       notes.push(note);
       omitted.notes -= 1;
-      if (line) {
-        used += codePointLength(line);
-        shown += 1;
-      }
     }
   }
   return { notes, omitted };

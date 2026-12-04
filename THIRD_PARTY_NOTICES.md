@@ -61,6 +61,8 @@ from the Unicode Consortium documents L2/2011/11247 (WG2 N4115) and L2/12-368
 (WG2 N4384); every target code point was verified against the Unicode Character
 Database before locking.
 
+The Monotype Sorts table records the Unicode equivalents for two characters identified by byte position in the font chart. [SAS/GRAPH 9.2 Reference, Second Edition, figure 11.2](https://support.sas.com/documentation/cdl/en/graphref/63022/PDF/default/graphref.pdf#page=193)
+
 ## PDFium
 
 PDF source declaration parsing uses the separately installed MIT-licensed

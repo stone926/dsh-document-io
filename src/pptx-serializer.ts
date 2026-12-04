@@ -3,7 +3,7 @@ import { SCRIPT_READING_TOKENS } from './pptx-text.js';
 import type { PptxBounds, PptxItem } from './pptx-types.js';
 
 export const PPTX_SERIALIZER_VERSION = 'presentation-view-v4';
-const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|figure|media|textbox|labels|drawing|chart|diagram|embedded Word layout|comment|footnote|endnote|note|small|code|continued|no extracted text)\b/gim;
+const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|floating image|glyph image|figure|media|textbox|labels|drawing|chart|diagram|embedded|furniture|equation|comment|footnote|endnote|notes?|small|code|continued|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
 const LINE_PREFIX_RESERVE = 22;
 const CONTINUATION_PREFIX = '[continued] ';
 const MAX_LIST_INDENT = 12;
@@ -52,14 +52,20 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
     locations: item.prov.map(source => ({ page: source.page_no,
       ...(source.bbox && { bbox: source.bbox, unit: 'emu', coordinateOrigin: 'TOPLEFT' }) })) };
   if (item.label === 'table') return { text: `[Table ${item.self_ref}]`, block };
-  if (item.label === 'picture') return { text: `[Figure ${item.self_ref}]`, block };
+  if (item.label === 'picture') {
+    const prefix = item.equationPreview === 'partial' ? 'EquationPreview' : 'Figure';
+    return { text: `[${prefix} ${item.self_ref}]`, block };
+  }
   if (item.generated) return { text: escapeMultiline(item.text), block: { ...block, generated: true } };
   const furniture = item.furniture;
-  let text = escapeMultiline(item.text);
+  let text = escapeMultiline(item.readingText ?? item.text);
   if (!text.trim()) return;
   if (item.content_layer !== 'notes' && item.label !== 'list_item' && !text.includes('\n')) text = text.trim();
   text = text.replace(RESERVED_MARKER, match => '\\' + match);
+  if (item.label !== 'title') text = text.replace(/^([^\S\n]*)(#{1,6}\s)/gm, '$1\\$2');
   if (item.label === 'title') text = '# ' + text;
+  if (item.partlyOccluded) text = `[covered shape; text visibility unverified; view="image" page=${item.prov[0]!.page_no}] ${text}`;
+  if (item.positionedOverText) text = `[positioned equation; verify text association; view="image" page=${item.prov[0]!.page_no}] ${text}`;
   if (item.label === 'list_item') {
     const depth = Math.max(0, Math.min(MAX_LIST_INDENT, (item.depth ?? 1) - 1));
     text = '  '.repeat(depth) + escapeMultiline(item.marker || '-') + ' ' + text;

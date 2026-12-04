@@ -889,6 +889,17 @@
     "240": "🢗"
    }
   },
+  "monotype sorts": {
+   "name": "Monotype Sorts",
+   "mapVersion": "sas-graph-9.2-monotype-sorts-v1",
+   "mapSha256": "d42b8f585bf503bc721ddfaaf2e1180c3563390955118baed4511272e383db60",
+   "source": "SAS/GRAPH 9.2 Reference, Second Edition, figure 11.2: https://support.sas.com/documentation/cdl/en/graphref/63022/PDF/default/graphref.pdf#page=193",
+   "verificationScope": "Monotype Sorts byte 0x34 heavy check mark U+2714 and byte 0x38 heavy ballot X U+2718",
+   "bytes": {
+    "52": "✔",
+    "56": "✘"
+   }
+  },
   "mt extra": {
    "name": "MT Extra",
    "mapVersion": "mathtype-mtextra-unicode-v1",
@@ -957,6 +968,7 @@
   "wingdings 3": "wingdings 3",
   "wingdings3-regular": "wingdings 3",
   "wingdings 3 regular": "wingdings 3",
+  "monotype sorts": "monotype sorts",
   "mt extra": "mt extra",
   "mtextra": "mt extra",
   "mt-extra": "mt extra",

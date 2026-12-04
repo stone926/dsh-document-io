@@ -13,7 +13,7 @@ export function quoteCell(raw: string): string {
 }
 
 export interface AtomicTextRange { start: number; end: number }
-interface VariablePiece { raw: string; render(raw: string): string; atomic?: readonly AtomicTextRange[] }
+interface VariablePiece { raw: string; render(raw: string): string; atomic?: readonly AtomicTextRange[]; previewLimit?: number }
 type TokenPiece = string | VariablePiece;
 interface TokenGroup { whole: readonly TokenPiece[]; elided: string }
 type TokenPart = TokenPiece | TokenGroup;
@@ -45,8 +45,16 @@ function cutOffsets(part: VariablePiece, max: number) {
 
 function boundedToken(parts: readonly TokenPart[], max: number, path: string) {
   let full = '';
-  for (const part of parts) full += isGroup(part) ? printable(part.whole) : printPiece(part);
-  if (full.length <= max) return { text: full, cut: false, omitted: 0 };
+  let limited = false;
+  for (const part of parts) {
+    if (typeof part === 'object' && !isGroup(part) && part.previewLimit !== undefined && part.raw.length > part.previewLimit) {
+      limited = true;
+      break;
+    }
+    full += isGroup(part) ? printable(part.whole) : printPiece(part);
+    if (full.length > max) break;
+  }
+  if (!limited && full.length <= max) return { text: full, cut: false, omitted: 0 };
   const kept = new Map<VariablePiece, number>();
   const whole = new Set<TokenGroup>();
   const compose = () => {
@@ -72,7 +80,7 @@ function boundedToken(parts: readonly TokenPart[], max: number, path: string) {
   }
   for (const part of parts) {
     if (typeof part === 'string' || isGroup(part)) continue;
-    const offsets = cutOffsets(part, max);
+    const offsets = cutOffsets(part, Math.min(max, part.previewLimit ?? max));
     let low = 0, high = offsets.length;
     while (low < high) {
       const middle = (low + high + 1) >> 1;
@@ -159,7 +167,7 @@ export function worksheetCellRecord(ref: string, cell: WorkbookCell, max: number
   if (cell.comments?.length) {
     const text = cell.comments.map(comment => comment.author ? `${comment.author}: ${comment.text}` : comment.text).join('\n');
     const label = cell.comments.length === 1 ? 'comment' : 'comments';
-    parts.push(piece(text, raw => `[${label} ${quoteCell(raw)}]`));
+    parts.push({ ...piece(text, raw => `[${label} ${quoteCell(raw)}]`), previewLimit: 120 });
   }
   return boundedToken(parts, max, path);
 }
@@ -178,6 +186,7 @@ export interface PortableWorksheetCell {
   cached?: string;
   hyperlink?: string;
   comments?: readonly { author?: string; text: string }[];
+  fill?: string;
 }
 
 function portableDateText(cell: CellValue, numberFormat?: string): string {
@@ -206,17 +215,18 @@ export function worksheetCellPortable(cell: WorkbookCell | undefined): PortableW
   const target = cell.hyperlink?.target ?? cell.hyperlink?.location;
   const hyperlink = typeof target === 'string' ? target : undefined;
   const comments = cell.comments?.length ? cell.comments : undefined;
+  const fill = cell.fill && /^#[0-9a-f]{6}$/iu.test(cell.fill) ? cell.fill : undefined;
   if (cell.kind === 'formula') {
     const formula = cell.formula === undefined ? undefined : `=${cell.formula.replace(/^=/u, '')}`;
     const cached = portableCachedText(cell.recalculated ?? cell.cached, cell.numberFormat);
     const text = formula !== undefined && cached !== undefined && cached !== ''
       ? `${cached} (${formula})` : formula ?? cached ?? '';
     return { text, ...(formula !== undefined && { formula }), ...(cached !== undefined && { cached }),
-      ...(hyperlink !== undefined && { hyperlink }), ...(comments && { comments }) };
+      ...(hyperlink !== undefined && { hyperlink }), ...(comments && { comments }), ...(fill && { fill }) };
   }
   const text = cell.kind === 'missing' || cell.kind === 'blank' || !Object.hasOwn(cell, 'value')
     ? '' : portableScalar(cell, cell.numberFormat);
-  return { text, ...(hyperlink !== undefined && { hyperlink }), ...(comments && { comments }) };
+  return { text, ...(hyperlink !== undefined && { hyperlink }), ...(comments && { comments }), ...(fill && { fill }) };
 }
 
 export function worksheetPortableValue(cell: WorkbookCell | undefined): string {

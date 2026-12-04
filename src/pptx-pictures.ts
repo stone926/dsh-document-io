@@ -10,7 +10,7 @@ import { staticImageInput } from './office-static-png.js';
 import { inspectOriginalImage, type OriginalImageInfo } from './original-image.js';
 import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE, MAX_PICTURES, PICTURE_ASSET_HEADER_BYTES, PICTURE_ASSETS, PICTURE_MANIFEST,
   PICTURE_MANIFEST_BYTES } from './picture-resources.js';
-import { pngAlphaRows } from './png-image.js';
+import { pngAlphaRows, pngChunk } from './png-image.js';
 import type { PptxPicture } from './pptx-types.js';
 import { pptxPicturePng, type PptxCrop } from './pptx-picture-pixels.js';
 import { A, P, R, child, get, qattr } from './pptx-xml.js';
@@ -105,6 +105,8 @@ class PicturePayload {
 export class PptxPictures {
   private readonly entries: Appearance[] = [];
   private readonly compatibility = new Map<string, Promise<boolean>>();
+  private readonly opacity = new Map<string, boolean>();
+  private opacityBytes = 0;
   private readonly renderer: WindowsMetafileRenderer;
   private readonly metafileRenderer = true;
   private readonly sourceLimit: number;
@@ -131,6 +133,38 @@ export class PptxPictures {
       this.compatibility.set(part, verified);
     }
     return verified;
+  }
+
+  opaque(element: XmlNode, relations: Relations): boolean {
+    const fill = child(element, P, 'blipFill');
+    const blip = child(fill, A, 'blip');
+    const stretch = child(fill, A, 'stretch');
+    const id = qattr(blip, R, 'embed');
+    if (!id || blip?.children.length || !stretch || child(fill, A, 'tile') || child(fill, A, 'srcRect')
+      || ['l', 't', 'r', 'b'].some(key => !['0', '0%', undefined].includes(get(child(stretch, A, 'fillRect'), key)))) return false;
+    const part = this.part(relations.get(id));
+    if (!part) return false;
+    const existing = this.opacity.get(part);
+    if (existing !== undefined) return existing;
+    const size = this.archive.size(part);
+    if (!size || size > this.sourceLimit || this.opacityBytes + size > COMPATIBILITY_BYTES) return false;
+    this.opacityBytes += size;
+    let opaque = false;
+    try {
+      const data = this.archive.readSync(part, this.sourceLimit);
+      const image = originalWithinBudget(data, this.limits);
+      if (image?.mediaType === 'image/jpeg') opaque = true;
+      else if (image?.mediaType === 'image/png' && image.frames === 1 && image.defaultIsFirstFrame === undefined && data[25]! < 4) {
+        opaque = true;
+        for (let at = 8; at < data.length;) {
+          const chunk = pngChunk(data, at)!;
+          if (chunk.type === 'tRNS') { opaque = false; break; }
+          at = chunk.next;
+        }
+      }
+    } catch (error) { readError(error, this.signal); }
+    this.opacity.set(part, opaque);
+    return opaque;
   }
 
   paragraphRows(relationshipId: string, relations: Relations) {

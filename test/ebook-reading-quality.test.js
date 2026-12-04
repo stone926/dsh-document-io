@@ -131,6 +131,30 @@ test('explicit br preserves verse lines while source wrapping and ordered/nested
   assert.match(parsed.view, /4\. four\n  - nested\n8\. eight/);
 });
 
+test('list paragraphs retain separate source blocks and do not repeat the ordered marker', async t => {
+  const parsed = await reading(t, '<ol start="4"><li><p id="one">First paragraph.</p>\n<p id="two">Second paragraph.</p><ul><li>Nested item.</li></ul><p id="three">Third paragraph.</p></li><li>Next item.</li></ol>');
+  assert.equal(parsed.view, '4. First paragraph.\n   Second paragraph.\n  - Nested item.\n   Third paragraph.\n5. Next item.\n');
+  assert.equal(new Set(parsed.document.sections[0].anchors.map(anchor => anchor.blockId)).size, 3);
+});
+
+test('explicit note references and inline image dimensions preserve distinct reading identities', async t => {
+  const parsed = await reading(t, '<style>.glyph {height:1em;vertical-align:-0.1em}</style><p>Literal [note: x] and <img class="glyph" src="glyph.png" alt=""/> <a epub:type="noteref" href="#n"><sup><img src="note.png" alt="note"/></sup></a>.</p><aside epub:type="footnote" id="n"><p>Note text.</p></aside><p># Source heading</p><h1>Source heading</h1><pre>[/code]</pre>');
+  assert.match(parsed.view, /Literal \\\[note: x\] and \[inline image 1\] \[noteref: \^\{\[image 2 "note"\]\}\]\./u);
+  assert.match(parsed.view, /\\# Source heading\n# Source heading\n\[code\]\n\\\[\/code\]\n\[\/code\]/u);
+  assert.equal(parsed.document.pictures[0].inlineImage, true);
+  const [reference] = parsed.document.sections[0].links;
+  assert.equal(reference.note, true);
+  assert.equal(reference.target.kind, 'internal');
+  assert.equal(reference.target.blockId, parsed.document.sections[0].anchors[0].blockId);
+});
+
+test('inline italics retain author boundaries and Duokan notes require a matching note-item anchor', async t => {
+  const parsed = await reading(t, '<p>Before <i>italics. </i>After &lt;i&gt;literal&lt;/i&gt; and <em>emphasis</em>.</p><p><a class="duokan-footnote" href="#n">1</a> <a class="duokan-footnote" href="#p">2</a></p><ol><li class="duokan-footnote-item" id="n">Note.</li></ol><p id="p">Ordinary.</p>');
+  assert.match(parsed.view, /Before <i>italics\.<\/i> After \\<i>literal\\<\/i> and <em>emphasis<\/em>\./u);
+  assert.match(parsed.view, /\[noteref: 1\] 2/u);
+  assert.deepEqual(parsed.document.sections[0].links.map(link => link.note), [true, undefined]);
+});
+
 test('explicit list marker CSS is evaluated for simple selectors without assuming class meanings', async t => {
   const parsed = await reading(t, '<style>.verse { list-style-type: none; } .verse li { color: red; } @media print { .nostyle {list-style:none} }</style><ul class="verse"><li>上句</li><li>下句</li><li style="list-style:disc">restored</li></ul><ul class="nostyle"><li>normal</li></ul>');
   assert.match(parsed.view, /^上句\n下句\n- restored\n- normal\n$/);
@@ -205,7 +229,7 @@ test('scripts preserve footnote marks and small type remains local to unstyled-c
   <aside id="note" epub:type="footnote"><p><span class="tiny">Remark</span> full text</p><p>E=x<sup>2</sup></p></aside>`;
   const parsed = await reading(t, html);
   assert.deepEqual(parsed.view.trimEnd().split('\n'), [
-    'Main[small: minor]majortail', 'whole paragraph', 'Water H_{2}O^{1}',
+    'Main[small: minor]majortail', 'whole paragraph', 'Water H_{2}O[noteref: ^{1}]',
     '[note]', 'Remark full text', 'E=x^{2}', '[/note]',
   ]);
   assert.equal(parsed.document.sections[0].links[0].target.kind, 'internal');

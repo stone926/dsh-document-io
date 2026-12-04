@@ -1,4 +1,4 @@
-import type { LineBlock } from './grid-types.js';
+import type { LineBlock, TableContinuationContext } from './grid-types.js';
 import { mergeRanges } from './reading-facts.js';
 import type { ImageResource, LineRange, ResourceAlert, ResourceReference, TextResource } from './resource-types.js';
 import { resourceUri } from './resource-uri.js';
@@ -21,6 +21,7 @@ export interface WordBodySummary {
   alerts: ResourceAlert[];
   accounting: ReturnType<typeof wordAccounting>;
   blocks: LineBlock[];
+  tableContexts?: TableContinuationContext[];
   hasOriginalFields: false;
 }
 
@@ -92,6 +93,7 @@ export async function projectDocxBody(pkg: WordPackage, request: WordReadingRequ
   const sourceAlerts = new Map<string, CollectedAlert>(), readingAlerts = new Map<string, CollectedAlert>();
   const documentAlerts = new Map<string, CollectedAlert>();
   const blocks: LineBlock[] = [];
+  const tableContexts: TableContinuationContext[] = [];
   const externalStories = new Set<string>();
   let accounting: WordBodySummary['accounting'] | undefined;
   let semanticQuality: WordBodySummary['semanticQuality'] = 'not-verified';
@@ -124,6 +126,15 @@ export async function projectDocxBody(pkg: WordPackage, request: WordReadingRequ
       if (!block.heading && !block.knownLoss && !block.mapping?.startsWith('source-table-')) continue;
       blocks.push({ ...block, startLine: block.startLine + totalLines, endLine: block.endLine + totalLines });
     }
+    for (const table of batch.tableContexts ?? []) {
+      tableContexts.push({
+        startLine: table.startLine + totalLines,
+        endLine: table.endLine + totalLines,
+        ...(table.header ? { header: { startLine: table.header.startLine + totalLines, endLine: table.header.endLine + totalLines } } : {}),
+        ...(table.rows ? { rows: table.rows.map(run => ({ ...run, startLine: run.startLine + totalLines })) } : {}),
+        ...(table.merges ? { merges: table.merges } : {}),
+      });
+    }
     if (batch.lines.length) append(batch.lines);
     totalLines += batch.lines.length;
   });
@@ -137,5 +148,5 @@ export async function projectDocxBody(pkg: WordPackage, request: WordReadingRequ
   if (hasObjects && !hasText) alerts.unshift(wordImageOnlyAlert(uri));
   const references = completeReferences(bodyReferences, documentReferences, storyReferences);
   return { totalLines, processedUnits: totalUnits, totalUnits, semanticQuality, representation: WORD_PROJECTION_VERSION,
-    references, alerts, accounting, blocks, hasOriginalFields: false };
+    references, alerts, accounting, blocks, ...(tableContexts.length ? { tableContexts } : {}), hasOriginalFields: false };
 }

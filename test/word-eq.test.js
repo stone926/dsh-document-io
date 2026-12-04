@@ -45,7 +45,7 @@ test('EQ records the original text and the readability evidence for nested mathe
       correctness: 'not-independently-verified',
       layout: 'not-reconstructed',
       readability: {
-        version: 'latex-readability-v2',
+        version: 'latex-readability-v3',
         inputSha256: '121c9b001bbc8e9a20422cdb500e8608ba939a14f47d4505488dfa11424fc4e0',
         changes: { 'remove-symbol-terminator': 2 },
         status: 'applied',

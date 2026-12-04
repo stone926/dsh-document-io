@@ -6,6 +6,8 @@ import { layoutNativePdfPage } from '../dist/pdf-native-layout.js';
 import { pdfPageDiagnostics } from '../dist/pdf-native-diagnostics.js';
 import { pdfProjectionPolicy } from '../dist/pdf-native-policy.js';
 import { projectNativePdfPage } from '../dist/pdf-native-projection.js';
+import { pdfInlineStyles, renderPdfInlineStyles, validPdfInlineStyles } from '../dist/pdf-native-inline-styles.js';
+import { analyzePdfVisualCoverage, framedPdfFigures } from '../dist/pdf-native-visual-coverage.js';
 import { pdfRuledTable } from '../dist/pdf-native-ruled-table.js';
 
 function native(text, properties = () => ({})) {
@@ -19,7 +21,8 @@ function project(page, config = {}, declarations) {
   const { text, audit: pua } = decodePdfPua(page.text, characters);
   const { layout, audit } = layoutNativePdfPage(page, pdfSourceLines(page.text), characters, declarations);
   const diagnostics = pdfPageDiagnostics(page.text, 1, pua, audit, 0);
-  const rows = [...projectNativePdfPage(text, 1, pdfProjectionPolicy(config), pua, layout, declarations)];
+  const rows = [...projectNativePdfPage(text, 1, pdfProjectionPolicy(config), pua, layout, declarations, false,
+    undefined, undefined, characters)];
   return { rows, diagnostics, pua, view: rows.map(([line]) => line) };
 }
 
@@ -216,4 +219,133 @@ test('reorders displaced Chinese font runs only for an unambiguous horizontal pr
     [() => ({ horizontalBaseline: undefined }), '甲丙 乙'],
     [() => ({}), '甲= 乙'], [() => ({}), '甲א 乙'],
   ]) assert.equal(project(make(source, change)).view[1], source);
+});
+
+test('analyzes sparse-text full-page scans, OCR text layers, and embedded body visuals without false positives', () => {
+  const basePage = { width: 600, height: 800, rotation: 0, text: 'Header', characters: [] };
+  const sparse = analyzePdfVisualCoverage(
+    { ...basePage, imageObjects: [{ bbox: [0, 0, 595, 795], pixelWidth: 1600, pixelHeight: 2200 }] },
+    [], 15, [],
+  );
+  assert.deepEqual(sparse, { sparseOverImagePercent: 99 });
+
+  const ocrChars = Array.from('识别出来的扫描文本内容验证测试二十个字以上'.repeat(8), ch => ({
+    text: ch, bbox: [20, 40, 30, 50], fontName: '*SimSun-7756', fontSize: 10, generated: false, unicodeMapError: false, textRenderMode: 3,
+  }));
+  const scanned = analyzePdfVisualCoverage(
+    { ...basePage, imageObjects: [{ bbox: [0, 0, 600, 800], pixelWidth: 1600, pixelHeight: 2200 }] },
+    ocrChars, ocrChars.length, [],
+  );
+  assert.deepEqual(scanned, { scannedTextLayer: true });
+
+  const diagram = analyzePdfVisualCoverage(
+    { ...basePage, imageObjects: [
+      { bbox: [100, 200, 400, 450], pixelWidth: 600, pixelHeight: 500 },
+      { bbox: [10, 10, 40, 30], pixelWidth: 32, pixelHeight: 24 },
+    ] },
+    [{ text: 'A', bbox: [20, 40, 30, 50], fontName: 'Helvetica', fontSize: 12, generated: false, unicodeMapError: false }],
+    1, [],
+  );
+  assert.deepEqual(diagram, { embeddedVisualCount: 1 });
+});
+
+test('formats PDF superscripts, subscripts, mixed-weight bold, token underlines, and fill-in blanks', () => {
+  const applyPdfInlineStyles = (line, glyphs, rules, width) => {
+    const styles = pdfInlineStyles(line, glyphs, rules, width);
+    assert.ok(validPdfInlineStyles(styles, line));
+    return renderPdfInlineStyles(line, styles).text;
+  };
+  const makeChars = (text, fn) => Array.from(text, (ch, idx) => ({
+    text: ch,
+    bbox: [20 + idx * 8, 100, 27 + idx * 8, 110],
+    fontName: 'Times-Roman',
+    fontSize: 10,
+    fontWeight: 400,
+    horizontalBaseline: 690,
+    generated: false,
+    unicodeMapError: false,
+    ...fn(ch, idx),
+  }));
+
+  const mathLine = 'Bn + ai';
+  const mathChars = makeChars(mathLine, (_ch, i) => i === 1
+    ? { fontSize: 6.5, horizontalBaseline: 694 }
+    : i === 6 ? { fontSize: 6.5, horizontalBaseline: 687 } : {});
+  assert.equal(applyPdfInlineStyles(mathLine, mathChars, [], 600), 'B^{n} + a_{i}');
+
+  const benchLine = 'MMLU 89.1 91.0';
+  const benchChars = makeChars(benchLine, (_ch, i) => i >= 10 ? { fontWeight: 700, fontName: 'Times-Bold' } : {});
+  const underlineRule = [20 + 5 * 8, 111.2, 27 + 8 * 8, 111.8];
+  assert.equal(applyPdfInlineStyles(benchLine, benchChars, [underlineRule], 600), 'MMLU <u>89.1</u> <strong>91.0</strong>');
+
+  const blankLine = '45. Answer .';
+  const blankChars = makeChars(blankLine, (_ch, i) => i === 11 ? { bbox: [220, 100, 224, 110] } : {});
+  const blankRule = [120, 110.5, 215, 111.1];
+  assert.equal(applyPdfInlineStyles(blankLine, blankChars, [blankRule], 600), '45. Answer [blank] .');
+});
+
+test('maps PDFium discretionary hyphens after style tokens while preserving literal hyphens', () => {
+  const page = native('A bold ex-emplified example-term', (char, i) => ({
+    generated: char === ' ',
+    ...(i >= 2 && i < 6 ? { fontSize: 10, fontWeight: 700 } : { fontSize: 10, fontWeight: 400 }),
+    ...(i === 9 && { isHyphen: true }),
+  }));
+  const { rows } = project(page);
+  assert.equal(rows[1][0], 'A <strong>bold</strong> ex-emplified example-term');
+  assert.deepEqual(rows[1][1].softHyphens, [26]);
+  const authored = '<strong>literal</strong> [blank]';
+  const literal = project(native(authored));
+  assert.equal(literal.view[1], '\\<strong>literal\\</strong> \\[blank]');
+  assert.deepEqual(literal.rows[1][1].rules, ['reserved-inline-style-marker']);
+});
+
+test('puts isolated numbered score rows after the main instructions only with matching drawn score lines and total', () => {
+  const nativeOrder = ['No. 2 (15)', 'Total (35)', 'No. 3 (10)', 'No. 1 (10)', 'Question (pts)  Score',
+    'Take-home examination', 'Two hours to complete the exam', 'Instructions for this examination'];
+  const top = [252, 333, 290, 215, 180, 80, 233, 273];
+  const left = [20, 20, 20, 20, 15, 190, 235, 235];
+  const make = (lines, rules) => {
+    let line = 0, column = 0;
+    const page = native(lines.join('\n'), char => {
+      if (char === '\n') {
+        line++;
+        column = 0;
+        return { generated: true };
+      }
+      const x = left[line] + column++ * 7, y = top[line];
+      return { bbox: [x, y, x + 6, y + 10], fontSize: 10, horizontalBaseline: 800 - y - 8 };
+    });
+    page.strokedHorizontalRules = rules;
+    return project(page).view.slice(1);
+  };
+  const rules = [[110, 225, 160, 225.5], [110, 262, 160, 262.5]];
+  assert.deepEqual(make(nativeOrder, rules), [nativeOrder[5], nativeOrder[6], nativeOrder[7],
+    nativeOrder[4], nativeOrder[3], nativeOrder[0], nativeOrder[2], nativeOrder[1]]);
+  assert.deepEqual(make(nativeOrder, rules.slice(0, 1)), nativeOrder);
+  const wrongTotal = nativeOrder.with(1, 'Total (36)');
+  assert.deepEqual(make(wrongTotal, rules), wrongTotal);
+});
+
+test('bounds figure text with visible framed imagery while keeping the caption outside', () => {
+  const text = 'A model response\nCoordinates next\nFigure caption';
+  let line = 0;
+  const page = native(text, char => {
+    if (char === '\n') {
+      line++;
+      return { generated: true };
+    }
+    const y = [310, 330, 500][line];
+    return { bbox: [75, y, 80, y + 10], horizontalBaseline: 800 - y - 8, fontSize: 10 };
+  });
+  page.imageObjects = [{ bbox: [80, 105, 300, 305], pixelWidth: 440, pixelHeight: 400 }];
+  page.strokedFrames = [[70, 100, 520, 450]];
+  const { layout } = layoutNativePdfPage(page, pdfSourceLines(text), page.characters);
+  const figures = framedPdfFigures(page, layout);
+  assert.deepEqual(figures, [{ bbox: [70, 100, 520, 450], start: 0, end: 1 }]);
+  const { audit } = decodePdfPua(text, page.characters);
+  const rows = [...projectNativePdfPage(text, 1, pdfProjectionPolicy({}), audit, layout, undefined, false,
+    undefined, undefined, page.characters, undefined, undefined, page.width, figures)];
+  assert.deepEqual(rows.map(([value]) => value), ['[page 1]', '[figure 1 text]', 'A model response',
+    'Coordinates next', '[end figure text]', 'Figure caption']);
+  assert.equal(framedPdfFigures({ ...page, imageObjects: [] }, layout), undefined);
 });

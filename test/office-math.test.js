@@ -63,6 +63,13 @@ test('LaTeX lexical and resource limits leave source text intact', () => {
   }
 });
 
+test('LaTeX joins adjacent bold atoms and compacts repeated math spaces within style scopes', () => {
+  const source = raw`\mathbf{a}\mathbf{b}+\boldsymbol{l}\boldsymbol{o}\boldsymbol{g}+\mathrm{0,\ \ \ \ k=5}+\text{a\ \ \ \ b}`;
+  const result = normalizeLatex(source);
+  assert.equal(result.text, raw`\mathbf{ab}+\boldsymbol{log}+\mathrm{0,\quad k=5}+\text{a\ \ \ \ b}`);
+  assert.deepEqual(result.provenance.changes, { 'merge-mathbf': 1, 'merge-boldsymbol': 2, 'collapse-spacing': 3 });
+});
+
 test('LaTeX text escapes literal input and preserves mathematical alphabets', () => {
   assert.equal(latexText(raw`\input{bad}_%&#$`), raw`\backslash{}input\{bad\}\_\%\&\#\$`);
   assert.equal(latexText('ℱ⊆ℝ'), raw`\mathcal{F}\subseteq{}\mathbb{R}`);

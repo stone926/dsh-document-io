@@ -97,7 +97,9 @@ export class PdfiumDeclarationObjects implements PdfiumPaintVisitor {
           if (declared) {
             if (!fonts.has(font)) fonts.set(font, pdfiumBaseFont(this.runtime, font));
             const name = fonts.get(font);
-            if (name !== declared && name !== declared.replace(/^[A-Z]{6}\+/, '')) continue;
+            const strip = (value: string) => value.replace(/^[A-Z]{6}\+/, '')
+              .replace(/-(?:Identity-[HV]|Uni[A-Za-z0-9_-]+|ETen[A-Za-z0-9_-]*|GB[A-Za-z0-9_-]*|KSC[A-Za-z0-9_-]*|90ms-[A-Za-z0-9_-]*|H|V)$/u, '');
+            if (name !== declared && name !== declared.replace(/^[A-Z]{6}\+/, '') && (!name || strip(name) !== strip(declared))) continue;
           }
           this.shows[paint.showIndex] = item;
         }
@@ -111,6 +113,13 @@ export class PdfiumDeclarationObjects implements PdfiumPaintVisitor {
 
   observe(handle: Ptr, character: PdfiumCharacter, index: number) {
     this.byHandle.get(handle)?.glyphs.push({ character, index });
+  }
+
+  markUnverifiedGlyphs() {
+    for (const [index, show] of this.source.shows.entries()) {
+      if (!show.font?.unverifiedEncoding) continue;
+      for (const glyph of this.shows[index]?.glyphs ?? []) glyph.character.unverifiedFontId = show.font.id;
+    }
   }
 
   usesEmbeddedFont(object: PdfiumPaint) {

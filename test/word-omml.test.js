@@ -274,3 +274,12 @@ test('Word graph materializes OMML representations and diagnostics without a mat
   assert.deepEqual(issue.source.nodePath, partial.locator.nodePath);
   assert.match(reading.text, /uninterpreted future/);
 });
+
+test('Word OMML ignores Word bookmark and proofing metadata markers without downgrading coverage', async () => {
+  const { object, output } = await materialize(`<w:bookmarkStart w:id="1" w:name="eq1"/>${run('a+b')}<w:proofErr w:type="spellStart"/><w:bookmarkEnd w:id="1"/>`);
+  const reading = textByRole(object, 'reading');
+  assert.equal(reading.text, 'a+b');
+  assert.equal(reading.sourceCoverage, 'accounted');
+  assert.equal(object.attributes.disposition, 'represented');
+  assert.deepEqual(output.issues, []);
+});

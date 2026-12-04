@@ -38,11 +38,11 @@
 
 PowerPoint 的 `embedded-documents/index.txt` 和 `slides/N/embedded-documents/index.txt` 列出各自阅读范围内可独立打开的嵌入文档。同目录的 `data.json` 保存每处形状、包内关系、载荷摘要及可取得的原文件名。正文在相应对象处给出相对于父阅读根的 `embedded/<文件名>`。宿主接受嵌入文档地址及其显式 `/reading.txt` 路由，两者指向同一个阅读叶。保存的对象预览仍是独立图像资源。
 
-子文档的公开路径使用 OLE 保存且在父演示稿内可验证为唯一的原文件名。无名、重名或无法确认唯一性的对象使用载荷 SHA-256 前缀和实际格式后缀。摘要路径从 12 位前缀开始，地址冲突时使用更长的前缀。子路径登记随父文档快照持久化，同一摘要路径可供多个放置位置引用。首次读取时由相应 Office 阅读器生成正文和子资源。使用子文档路径时，宿主重新授权最外层演示稿，并核对其来源身份和摘要。演示稿中的完整子文档最多展开两层。
+子文档的公开路径使用 OLE 保存且在父演示稿内可验证为唯一的原文件名。无名、重名或无法确认唯一性的对象使用 SHA-256 前缀和实际格式后缀。旧式 PPT 转换副本中可核验的 OOXML 子文档按排序后的成员名和展开内容计算地址摘要，其他载荷按实际字节计算。实际保存的子文档字节另有完整 SHA-256 用于校验。摘要路径从 12 位前缀开始，地址冲突时使用更长的前缀。子路径登记随父文档快照持久化，同一摘要路径可供多个放置位置引用。首次读取时由相应 Office 阅读器生成正文和子资源。使用子文档路径时，宿主重新授权最外层演示稿，并核对其来源身份和摘要。演示稿中的完整子文档最多展开两层。
 
 读取文本窗口时，服务生成 `cursor`，取 `c_` 加 `sha256(JSON([state.key, route, 叶内容标识]))` 的前 16 个十六进制字符。Word 的持久化投影使用内容寻址的产物名，按需投影的叶使用源图身份、投影选项或它所呈现的状态摘要。其他格式使用叶或 journal 的 digest。同一修订的路径和 URI 窗口返回同一令牌。参数存在即参与续读校验，空字符串也算已提供；来源已变更或令牌不匹配时返回 `DOCUMENT_RESOURCE_SOURCE_CHANGED`。`DocumentResources` 按阅读地址（来源身份、world、选择和路由）在进程内记住最近签发的令牌：冻结 URI 的来源哈希已变，或令牌是同一地址此前签发的旧令牌时，消息为 `<文件名> changed after the earlier lines were read, so their line numbers no longer apply. Read it again from offset=1 without cursor.`；其余不匹配的令牌无法判定来历，消息同时说明两种可能：`The cursor does not belong to the current reading of <文件名>. Either <文件名> changed after the earlier lines were read, or the cursor comes from another document, page, sheet or resource. Read again from offset=1 without cursor.`。宿主适配层先核对令牌形状，不是 `c_` 加 16 个十六进制字符的值以 `INVALID_ARGS` 拒绝。
 
-Word 阅读配方为 `word-source-graph-v33`。没有 cursor 的旧阅读配方别名会自动重建当前表示并保留所选资源路径；携 cursor 的读取明确报告配方变化。Word 的 `meta.json` 按记录排版较长的书签和分节清单；对象键、值、来源定位和顺序与源图一致。Word 的 `coverage.json` 保存源职责数、已表示与未解决的计数、未解释部件数及可读故事边界，`issues.txt` 保存逐项问题。窗口标题使用结构化的绘图残留数与纯视觉对象数。正文内联短文本框、脚注、尾注和批注，文档注记引导读取 `index.txt` 中的其它故事。
+Word 阅读配方为 `word-source-graph-v34`。没有 cursor 的旧阅读配方别名会自动重建当前表示并保留所选资源路径；携 cursor 的读取明确报告配方变化。Word 的 `meta.json` 按记录排版较长的书签和分节清单；对象键、值、来源定位和顺序与源图一致。Word 的 `coverage.json` 保存源职责数、已表示与未解决的计数、未解释部件数及可读故事边界，`issues.txt` 保存逐项问题。窗口标题使用结构化的绘图残留数与纯视觉对象数。正文内联短文本框、脚注、尾注和批注，文档注记引导读取 `index.txt` 中的其它故事。
 
 解析健康身份按有效格式缓存在服务内。Word 核对源图与数学配方，演示稿核对解析器和影响提取的预算，PDF 原生文字与页图分别取得后端身份。
 
@@ -56,6 +56,8 @@ PDF 文字 worker 从源快照的末次交叉引用开始，沿增量修订链�
 
 [pdf-native-raster-mask.ts](../../src/pdf-native-raster-mask.ts) 对均匀底色和非空灰度软蒙版的图像 XObject 解码有限范围内的蒙版像素。PDFium 对象序列与源绘制操作匹配后，图像矩阵、Form 矩阵、凸四边形裁切和物理页范围共同定位蒙版边界。上方区域和相邻文字间隙以已有横排正文几何为依据。每个匹配区域的绘制对象路径、源流位置、蒙版像素尺寸及页坐标保存于页 `data.json` 的 `rasterRegions`。正文的 `masked-raster-regions` 生成标记汇总这些视觉证据并给出页图入口。该标记保留原有逻辑文字和文字损失统计。
 
+[pdf-native-visual-coverage.ts](../../src/pdf-native-visual-coverage.ts) 使用可见图像对象的覆盖范围和文本密度识别图像页，也根据不可见文本或已识别的 OCR 字体报告扫描图上的文本层。覆盖稀疏文字的大片图像和独立插图在阅读中带有页图入口。PDFium 在页和轴向对齐的 Form 中提取闭合描边框，框内同时有较大的图像和连续完整的正文行时以 `[figure N text]` 和 `[end figure text]` 标记来源边界。页数据保留框坐标，续读窗口可带回图中文字起始标记。
+
 `data.json` 和导出的页记录以 `declarations` 保存已核对的声明。每项的 `nativeRange`、`logicalRange` 分别定位到本页原生提取文字与逻辑文字，单位为 UTF-16，区间左闭右开。范围长度允许为零。源证据包括页对象、调用位置、对象路径，以及标记范围或字体、CMap、操作数和实际字符码。`source-map.json` 中的 `declarationRange` 是当前逻辑源行对应的页内声明索引区间，续行沿用折行前的源行范围。无法定位的声明沿用 PDFium 文字。页诊断的 `declarationIssues` 分别记录未绑定的替代文本、未完全绑定的文字显示操作，以及源文件或结构树检查是否可用。跨页结构声明按涉及的物理页计数。
 
 阅读投影规范化换行、按四列制表位展开 TAB、转义指定控制符和保留页标记，并按 UTF-16 行宽折行。字符证据能够逐字复原整页文本时，投影才使用其字形位置和字体证据。正文存在倒序且连续横排有几何证据时，投影按视觉行的垂直位置恢复正文顺序。相邻视觉行的横向范围相交，同一视觉行内的小间隔片段共用基线并在源次序中相邻。顺序编号的中文列表由完整条目的编号和文字位置提供相邻列的对齐证据；同一视觉行内落在对应位置的独立编号和文字保持原生行并相邻显示。其余情况采用原生正文行顺序。`source-map.json` 的 `sourceLine` 和 `single-horizontal-flow` 或 `aligned-numbered-list` 证据记录重排行的原生位置和依据。对字形共用基线且位置连续的横排中文行，投影根据字形横坐标恢复行内次序，`horizontal-glyph-order` 规则和值 `inlineSourceRangesUtf16` 记录重排前文本的范围及其呈现顺序。有明确标签且有位置证据的页边信息移到页末。私用区码位按来源字体与锁定字表解码，未解析的码位在正文以可见标记呈现。`source-map.json` 区分源文字与生成内容，文字定位粒度为 `physical-page-only`。完整处理表示已处理所请求的物理页，诊断记录已知的文字层损失。
@@ -63,6 +65,12 @@ PDF 文字 worker 从源快照的末次交叉引用开始，沿增量修订链�
 [pdf-native-panels.ts](../../src/pdf-native-panels.ts) 使用页级独立描边矩形和分隔间距识别成组小片。边框尺寸和横纵对齐一致，文本须能依据字形位置唯一落入各小片或页边。投影逐行从左到右输出小片，使用 `[panel n]` 表示边界。同一原生行跨多个框时按原生 UTF-16 范围分片。位置一致的重复页脚放在所属小片的内容之后，纸面下方页边信息有单独的 `[page-margin]` 标记。来源映射记录小片边框、各片段的原生行、范围和坐标。产物校验核对片段的文本转义、换行与源文字覆盖。
 
 页级不透明填充矩形构成横纵表格线时，[pdf-native-ruled-geometry.ts](../../src/pdf-native-ruled-geometry.ts) 按真实交叉处的绘线宽度衔接分段边界。网格按可验证的内边界确定矩形单元格。表格续页上方的竖线齐起时，齐起位置可以界定没有上横线的首行。单侧外框终止在全宽横线上时，闭合部分可单独投影，其余文本沿用原生行。[pdf-native-ruled-table.ts](../../src/pdf-native-ruled-table.ts) 根据绘线与字形范围确定单元格，使用明确的矩形裁切核对跨越描线中心的字形。表格按物理行输出，空单元格保留槽位，多基线文字以 `<br>` 分隔，合并单元格显示 `rowspan` 和 `colspan`。`source-map.json` 中的 `ruled-table-row` 保存物理行范围、纯空白行数、合并信息及逐项来源，来源片段使用一基逻辑源行号与行内 UTF-16 半开区间。同一原生行的不同片段可归入多个物理行，整表校验源文字覆盖和合并关系。页诊断记录投影的表格行数。边界不完整、文字归属不明确或超出行宽预算时使用原生行投影。
+
+[pdf-native-inline-styles.ts](../../src/pdf-native-inline-styles.ts) 从字号、基线、字重、红色填充及独立横线提取上下标、粗体、红字、下划线和填空线证据。`source-map.json` 的 `inlineStyles` 记录生成注记在源行或框内片段中的 UTF-16 半开区间，`softHyphens` 记录 PDFium 标识的断行连字符在投影行中的位置。搜索使用这些位置生成去断词连字符的匹配，返回原来的阅读行。生成页标记和视觉提示从源映射中识别。框内片段和规则表位于各自的搜索区段。
+
+[pdf-native-flow-order.ts](../../src/pdf-native-flow-order.ts) 依据标题、连续题号、分值合计和相邻得分横线识别与主文分开的评分栏。匹配的评分栏在相邻主文之后按物理行输出，原始行号保留在源映射中。
+
+页数据的 `fontTrustIssues` 记录可疑的 Unicode 映射和字体资源身份。页级提示说明可能存在乱码，能把来源字体绑定到含可显示字形的原生文字范围时，读文使用 `data-pdf-encoding="unverified"` 标记对应范围。
 
 私用区解码要求 PDFium 能将字形关联到带有一致名称的来源字体。嵌入字体还须由 PDFium 在临时文档中重新加载字体程序，读取与锁定字表一致的 PostScript 名称。映射证据保存页内文字对象序号、已验证字体名称、嵌入字体摘要以及字表版本与摘要。
 
@@ -124,7 +132,7 @@ PPT/工作簿等结构表示的 `project` 按 worker 的块顺序替换表格/�
 
 含公式的 XLSX 在正文图例中提供当前叶的重算链接。`?recalculate=true` 一次发布受持久锁保护的 `recalculated/` 资源集。区间及单格详情按需从冻结 IR 生成，继续使用源坐标。 已经发布的重算资源可直接按行续读。
 
-原生阅读配方中，PDF 使用 `pdf-document-text-v3`，PPT/PPTX 使用 `presentation-node-v8`，XLS/XLSX 使用 `workbook-node-v2`，电子书使用 `EBOOK_TEXT_BINDING_VERSION`。配方参与阅读文本、告警、引用、单元及语义资源路径的绑定。
+原生阅读配方中，PDF 使用 `pdf-document-text-v4`，PPT/PPTX 使用 `presentation-node-v9`，XLS/XLSX 使用 `workbook-node-v3`，电子书使用 `EBOOK_TEXT_BINDING_VERSION`。配方参与阅读文本、告警、引用、单元及语义资源路径的绑定。
 
 DOCX 不虚构物理页号；PPTX 的 slide 叶筛选自身正文、引用及 IR records，不携带整套演示文稿的表格。工作簿子资源限定具体 sheet/range。大表预览与完整表资源来自同一 IR，不通过“缓存更热”改写已发布行。
 

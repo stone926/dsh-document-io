@@ -7,6 +7,7 @@ import { DocumentError, aborted, isSourceFailure } from './errors.js';
 import { jsonBytes, hash } from './resource-registry.js';
 import { extractionAccounting, withCodeImpact } from './reading-semantics.js';
 import { distinctLeafAlerts, lineRange, numberedLineBytes } from './reading-facts.js';
+import type { LineBlock } from './grid-types.js';
 import { isPdfDocumentLeaf, PDF_DOCUMENT_SIDECARS, PDF_PAGE_SIDECARS, pdfPageTextLeaf } from './pdf-routes.js';
 import { renderFencedTextMarkdown, renderPlainHtmlDocument } from './portable-text.js';
 import { jsonLines } from './resource-payloads.js';
@@ -17,10 +18,109 @@ const representation = 'pdf-document-text-v1';
 const NO_PAGE_IMAGE_CODES = ['DOCUMENT_PAGE_OUT_OF_RANGE', 'DOCUMENT_INVALID_ARGUMENT', 'DOCUMENT_TYPE_MISMATCH'];
 const bytes = (lines: string[]) => Buffer.from(lines.join('\n') + (lines.length ? '\n' : ''));
 const fail = (code: string, message: string): never => { throw new DocumentError(`DOCUMENT_${code}`, message, { stage: 'pdf-text' }); };
-interface PdfTextAlert { code: string; message: string; severity?: string; count?: number }
+interface PdfTextAlert { code: string; message: string; severity?: string; count?: number; params?: Record<string, string | number> }
 export interface PdfTextDiagnostics { semanticQuality: 'known-loss' | 'not-verified'; alerts: (PdfTextAlert & { page?: number })[]; pages: { page: number; semanticQuality: 'known-loss' | 'not-verified'; alerts: PdfTextAlert[] }[] }
 interface Raw { schema: string; pageCount: number; selection: unknown; pages: { page: number; text: string; diagnostics: unknown }[] }
-interface SourceMap { lines: { line: number; page: number }[] }
+interface SourceMapLine {
+  line: number;
+  page: number;
+  origin?: string;
+  reason?: string;
+  panel?: number;
+  figure?: number;
+  rules?: string[];
+  softHyphens?: number[];
+  [key: string]: unknown;
+}
+interface SourceMap { lines: SourceMapLine[] }
+
+function extractPdfLineMetadata(map: SourceMap): { blocks?: LineBlock[]; softHyphens?: Record<number, number[]> } {
+  const blocks: LineBlock[] = [];
+  const softHyphens: Record<number, number[]> = {};
+  let hasHyphens = false;
+  let openPanel: { startLine: number; endLine: number; page: number; panel: number } | undefined;
+  let openTable: { startLine: number; endLine: number; page: number } | undefined;
+  let openFigure: { startLine: number; figure: number } | undefined;
+  const closePanel = () => {
+    if (openPanel) {
+      blocks.push({ startLine: openPanel.startLine, endLine: openPanel.endLine, mapping: 'pdf-panel', label: `panel ${openPanel.panel}` });
+      openPanel = undefined;
+    }
+  };
+  const closeTable = () => {
+    if (openTable) {
+      blocks.push({ startLine: openTable.startLine, endLine: openTable.endLine, mapping: 'source-table-pipe', label: 'ruled-table' });
+      openTable = undefined;
+    }
+  };
+  for (const entry of map.lines) {
+    if (entry.origin === 'generated') {
+      blocks.push({ startLine: entry.line, endLine: entry.line, generated: true });
+    }
+    if (entry.reason === 'figure-text-start' && entry.figure !== undefined) {
+      openFigure = { startLine: entry.line, figure: entry.figure };
+    } else if (entry.reason === 'figure-text-end' && openFigure && entry.figure === openFigure.figure) {
+      blocks.push({ startLine: openFigure.startLine, endLine: entry.line - 1, mapping: 'pdf-figure', label: `figure ${openFigure.figure}` });
+      openFigure = undefined;
+    }
+    if (entry.softHyphens?.length) {
+      softHyphens[entry.line] = entry.softHyphens;
+      hasHyphens = true;
+    }
+    if (entry.reason === 'panel-marker' && entry.panel !== undefined) {
+      closeTable();
+      closePanel();
+      openPanel = { startLine: entry.line, endLine: entry.line, page: entry.page, panel: entry.panel };
+      continue;
+    }
+    if (openPanel && entry.page === openPanel.page && entry.panel === openPanel.panel) {
+      openPanel.endLine = entry.line;
+    } else if (openPanel) {
+      closePanel();
+    }
+    const isTableRow = Boolean(entry.rules?.includes('ruled-table-row'));
+    if (isTableRow) {
+      if (openTable && openTable.page === entry.page && openTable.endLine === entry.line - 1) {
+        openTable.endLine = entry.line;
+      } else {
+        closeTable();
+        openTable = { startLine: entry.line, endLine: entry.line, page: entry.page };
+      }
+    } else if (openTable) {
+      closeTable();
+    }
+  }
+  closePanel();
+  closeTable();
+  return {
+    ...(blocks.length ? { blocks } : {}),
+    ...(hasHyphens ? { softHyphens } : {}),
+  };
+}
+
+function pdfContextNumbers(blocks: readonly LineBlock[] | undefined, offset: number): number[] {
+  if (!blocks?.length || offset <= 1) return [];
+  for (const block of blocks) {
+    if (block.startLine >= offset || block.endLine < offset) continue;
+    if (block.mapping === 'pdf-panel') {
+      return block.startLine + 1 < offset ? [block.startLine, block.startLine + 1] : [block.startLine];
+    }
+    if (block.mapping === 'source-table-pipe' || block.mapping === 'pdf-figure') {
+      return [block.startLine];
+    }
+  }
+  return [];
+}
+
+const pdfExportImagePath = (page: number) => `assets/page-${String(page).padStart(4, '0')}.png`;
+
+const PDF_IMAGE_NOTE_REASONS = new Set(['masked-raster-regions', 'sparse-text-over-image', 'visual-graphics-note']);
+
+function exportedPdfLine(line: string, source: SourceMapLine, includeAssets: boolean): string {
+  if (source.origin !== 'generated' || !source.reason || !PDF_IMAGE_NOTE_REASONS.has(source.reason)) return line;
+  return line.replace(`See pages/${source.page}/image.png`, includeAssets
+    ? `See ${pdfExportImagePath(source.page)}` : `Source page ${source.page} image omitted from this bundle`);
+}
 
 function sidecarText(resource: TextResource, raw: unknown, window?: PdfReadingWindow): TextResource {
   if (!window) return { ...resource, lines: Array.from(jsonLines(raw)), raw };
@@ -39,7 +139,8 @@ export const pdfPageAlerts = (values: PdfTextDiagnostics['alerts'], page?: numbe
   const index = value.page ?? page;
   return withCodeImpact({ code: value.code, message: `${value.page ? `Physical page ${value.page}: ` : ''}${value.message}`, severity: value.severity ?? 'warning',
     ...(index ? { unit: { kind: 'page' as const, index } } : {}),
-    ...(Number.isSafeInteger(value.count) && value.count! > 0 ? { count: value.count } : {}) });
+    ...(Number.isSafeInteger(value.count) && value.count! > 0 ? { count: value.count } : {}),
+    ...(value.params ? { params: value.params } : {}) });
 });
 function selectedPages(value: string | number[], maximum: number) {
   const ranges = Array.isArray(value) ? value.map(page => [page, page]) : value.length <= 4096 ? value.split(',').map(part => {
@@ -120,7 +221,9 @@ export class PdfResources {
         publicManifest.navigationPolicy = 'physical-page-image-read-v1';
         stored['manifest.json'] = await this.registry.putBytes(current, jsonBytes(publicManifest), 'json');
       }
-      const selection: PdfTextSelection = { ...index, artifacts: stored, semanticQuality: diagnostic.semanticQuality, readingChunks };
+      const parsedMap = JSON.parse(artifact('source-map.json').toString('utf8')) as SourceMap;
+      const lineMetadata = extractPdfLineMetadata(parsedMap);
+      const selection: PdfTextSelection = { ...index, artifacts: stored, semanticQuality: diagnostic.semanticQuality, readingChunks, ...lineMetadata };
       current = await this.registry.locked(current.mount, state => {
         if (published(state)) return state;
         state.pdf ??= { selections: {} };
@@ -185,8 +288,48 @@ export class PdfResources {
     const leaf = pdfPageTextLeaf(route);
     if (value.pdfSlice) {
       const { artifact, startLine, endLine } = value.pdfSlice;
-      const lines = await loadPdfReading(this.registry, state, artifact, startLine, endLine, this.selection(state, leaf?.page).readingChunks, window, signal);
-      return { ...value, lines, ...(window && { lineWindow: { start: window.offset, total: endLine - startLine + 1 } }) };
+      const selected = this.selection(state, leaf?.page);
+      const lines = await loadPdfReading(this.registry, state, artifact, startLine, endLine, selected.readingChunks, window, signal);
+      const shift = 1 - startLine;
+      const blocks = selected.blocks?.filter(block => block.startLine >= startLine && block.endLine <= endLine)
+        .map(block => shift ? { ...block, startLine: block.startLine + shift, endLine: block.endLine + shift } : block);
+      let softHyphens: Record<number, number[]> | undefined;
+      if (selected.softHyphens) {
+        for (const [key, offsets] of Object.entries(selected.softHyphens)) {
+          const lineNo = Number(key);
+          if (lineNo >= startLine && lineNo <= endLine) {
+            softHyphens ??= {};
+            softHyphens[lineNo + shift] = offsets;
+          }
+        }
+      }
+      let context: { number: number; text: string }[] | undefined;
+      if (window) {
+        const numbers = pdfContextNumbers(blocks, window.offset);
+        if (numbers.length) {
+          const first = numbers[0]!;
+          const count = numbers.at(-1)! - first + 1;
+          const loaded = await loadPdfReading(this.registry, state, artifact, startLine, endLine, selected.readingChunks,
+            { offset: first, limit: count, maxBytes: 4096 }, signal);
+          context = numbers.flatMap(number => {
+            const text = loaded[number - first];
+            return text === undefined ? [] : [{ number, text }];
+          });
+          if (context.length === 2 && blocks?.some(block => block.mapping === 'pdf-panel' && block.startLine === first)) {
+            const second = context[1]!.text.trim();
+            if (!second || second.length > 100 || second.startsWith('[')) {
+              context = [context[0]!];
+            }
+          }
+        }
+      }
+      return {
+        ...value,
+        lines,
+        ...(blocks?.length ? { blocks } : {}),
+        ...(softHyphens ? { softHyphens } : {}),
+        ...(window && { lineWindow: { start: window.offset, total: endLine - startLine + 1, ...(context?.length ? { context } : {}) } }),
+      };
     }
     if (value.artifactText) {
       const data = await this.registry.bytes(state, value.artifactText);
@@ -243,7 +386,7 @@ export class PdfResources {
     } else if (args.pages !== undefined && args.pages !== 'all') selected = selectedPages(args.pages, this.owner.config.maxDocumentPages);
     if (!selected) { await this.ensure(bound); selected = this.selection(bound.state).pages.map(page => page.page); }
     else for (const page of selected) await this.ensure(bound, page);
-    const state = bound.state, rawPages: Raw['pages'] = [], lines: string[] = [], mapLines: Record<string, unknown>[] = [], indexPages: PdfPageIndexEntry[] = [], allAlerts: ResourceAlert[] = [];
+    const state = bound.state, rawPages: Raw['pages'] = [], lines: string[] = [], mapLines: SourceMapLine[] = [], indexPages: PdfPageIndexEntry[] = [], allAlerts: ResourceAlert[] = [];
     const loaded = new Map<PdfTextSelection, { raw: Raw; map: SourceMap; view: string[] }>();
     let quality: 'known-loss' | 'not-verified' = 'not-verified';
     for (const page of selected) {
@@ -260,7 +403,7 @@ export class PdfResources {
       for (let index = entry.startLine - 1; index < entry.endLine; index++) {
         const line = map.lines[index]!;
         mapLines.push(shift ? { ...line, line: line.line + shift } : line);
-        lines.push(content.view[index]!);
+        lines.push(exportedPdfLine(content.view[index]!, line, Boolean(args.include_assets)));
       }
       indexPages.push({ ...entry, startLine: base + 1, markerLine: base + 1, endLine: lines.length, readingRange: { startLine: base + 1, endLine: lines.length }, sourceTextArtifact: format === 'json' ? 'data.json' : 'raw.json', sourceTextPointer: `/pages/${rawPages.length - 1}/text` });
       allAlerts.push(...resource.alerts);
@@ -272,8 +415,14 @@ export class PdfResources {
     const main = ({ text: 'reading.txt', markdown: 'document.md', html: 'document.html', json: 'data.json' } as Record<string, string>)[format]!;
     if (format === 'text') files.push({ name: main, data: reading });
     else if (format === 'json') files.push({ name: main, data: jsonBytes(raw) }, { name: 'reading.txt', data: reading });
-    else if (format === 'html') files.push({ name: main, data: Buffer.from(renderPlainHtmlDocument(reading.toString(), 'PDF native text')) });
-    else files.push({ name: main, data: Buffer.from(renderFencedTextMarkdown(reading.toString())) });
+    else if (format === 'html') {
+      const html = renderPlainHtmlDocument(reading.toString(), 'PDF native text');
+      const links = args.include_assets ? selected.map(page => `<li><a href="${pdfExportImagePath(page)}">Page ${page}</a></li>`).join('\n') : '';
+      files.push({ name: main, data: Buffer.from(links ? html.replace('\n</body>', `\n<section><h2>Page images</h2><ul>\n${links}\n</ul></section>\n</body>`) : html) });
+    } else {
+      const links = args.include_assets ? selected.map(page => `- [Page ${page}](${pdfExportImagePath(page)})`).join('\n') : '';
+      files.push({ name: main, data: Buffer.from(renderFencedTextMarkdown(reading.toString()) + (links ? `\n## Page images\n\n${links}\n` : '')) });
+    }
     files.push({ name: 'source-map.json', data: jsonBytes({ schema: 'pdf-source-map-v1', totalLines: lines.length, lines: mapLines }) }, { name: 'page-index.json', data: jsonBytes({ schema: 'pdf-page-index-v1', pageCount: state.sourcePageCount, totalLines: lines.length, pages: indexPages }) }, { name: 'text-manifest.json', data: jsonBytes({ schema: 'pdf-native-export-v1', representation, sourceSha256: state.source.sourceHash, selection, sealed: true, semanticQuality: quality, markers: { origin: 'generated', meaning: '1-based physical PDF page' } }) });
     const assets = args.include_assets ? 'complete' : 'not-requested';
     if (format !== 'json') files.push({ name: 'raw.json', data: jsonBytes(raw) });
@@ -282,7 +431,7 @@ export class PdfResources {
     const assetMappings = [];
     if (args.include_assets) for (const page of selected) {
       const rendered = await this.owner.render({ ...args, resourceUri: this.registry.uri(state.mount, `pages/${page}/image.png`), page: undefined, pages: undefined, selection: undefined, include_assets: undefined });
-      files.push({ name: `assets/page-${String(page).padStart(4, '0')}.png`, data: rendered.image, page, width: rendered.width, height: rendered.height });
+      files.push({ name: pdfExportImagePath(page), data: rendered.image, page, width: rendered.width, height: rendered.height });
       assetMappings.push({ page, relativePath: files.at(-1)!.name, evidenceKind: 'page-image', sourceSha256: state.source.sourceHash });
       if (files.reduce((total, item) => total + item.data.length, 0) > this.owner.config.maxArtifactBytes) fail('TOO_LARGE', 'PDF export exceeds its artifact budget.');
     }

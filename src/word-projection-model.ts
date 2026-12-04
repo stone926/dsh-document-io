@@ -3,7 +3,7 @@ import {
   alert, containers, content, conversionReasons, escapeWordText, excluded, fail, fieldContainsSource, fieldPieces,
   hasHeading, hasUnsupportedTableChild, html, integer, isFormulaIssue, isMergeContinuation, leaves, marker, markerRef, nontext, omitWordSoftHyphens,
   paragraphSemantics, previewAsset, previewMarker, reading, record, ref, reps, tableCells, visualOnly,
-  wordRunDecorations, wordRunScript,
+  wordInlineEscapeOffsets, wordRunDecorations, wordRunScript,
   type Context, type Decoration, type ResourceLink, type Segment, type WordListMarker, type WordProjectedBlock,
   type WordProjectedDocument, type WordProjectedGroup, type WordProjectedTable, type WordProjectedTableCell,
   type WordProjectedTableEntry,
@@ -11,10 +11,16 @@ import {
 import type { WordObject, WordStory } from './word-types.js';
 
 function decorationBoundary(decoration: Decoration, closing: boolean, ids: string[], preserveWhitespace: boolean): Segment {
-  const tag = decoration.kind === 'underline' ? 'u' : decoration.kind === 'strike' ? 's'
-    : decoration.kind === 'highlight' ? 'mark' : 'span';
+  const tag = decoration.kind === 'underline' ? 'u'
+    : decoration.kind === 'strike' ? 's'
+    : decoration.kind === 'highlight' ? 'mark'
+    : decoration.kind === 'bold' ? 'strong'
+    : decoration.kind === 'italic' ? 'em'
+    : 'span';
   const attribute = decoration.kind === 'highlight' ? ` data-highlight="${html(decoration.style)}"`
     : decoration.kind === 'emphasis' ? ` data-emphasis="${html(decoration.style)}"`
+    : decoration.kind === 'color' ? ` data-color="${html(decoration.style)}"`
+    : decoration.kind === 'bold' || decoration.kind === 'italic' ? ''
     : decoration.style === 'single' ? '' : ` data-style="${html(decoration.style)}"`;
   return { text: closing ? `</${tag}>` : `<${tag}${attribute}>`, ids, generated: true, decorationTag: { ...decoration, closing, preserveWhitespace } };
 }
@@ -30,6 +36,10 @@ export function decorateSegments(input: Segment[]): Segment[] {
       if (JSON.stringify(next.decorations) !== JSON.stringify(first.decorations)) break;
       group.push(next); index++;
     }
+    if (!group.some(segment => segment.text.length > 0)) {
+      decorated.push(...group.map(({ decorations, ...segment }) => segment));
+      continue;
+    }
     const ids = [...new Set(group.flatMap(segment => segment.ids))];
     const preserveWhitespace = group.some(segment => /\s/.test(segment.text));
     decorated.push(...[...first.decorations].reverse().map(label => decorationBoundary(label, false, ids, preserveWhitespace)));
@@ -37,6 +47,47 @@ export function decorateSegments(input: Segment[]): Segment[] {
     decorated.push(...first.decorations.map(label => decorationBoundary(label, true, ids, preserveWhitespace)));
   }
   return decorated;
+}
+
+export function escapeWordSourceSegments(input: Segment[]): Segment[] {
+  const isSource = (part: Segment) => !part.generated && !part.math && !part.tableBlock && !part.literalEscapes;
+  const result: Segment[] = [];
+  let atLineStart = true;
+  const record = (text: string) => {
+    const newline = text.lastIndexOf('\n');
+    if (newline >= 0) atLineStart = !text.slice(newline + 1).trim();
+    else if (text.trim()) atLineStart = false;
+  };
+  for (let index = 0; index < input.length;) {
+    const first = input[index]!;
+    if (!isSource(first)) {
+      result.push(first);
+      if (first.tableBlock) atLineStart = true;
+      else record(first.text);
+      index++;
+      continue;
+    }
+    let end = index + 1;
+    while (end < input.length && isSource(input[end]!)) end++;
+    const parts = input.slice(index, end);
+    const source = parts.map(part => part.text).join('');
+    const offsets = wordInlineEscapeOffsets(source, atLineStart);
+    let base = 0, next = 0;
+    for (const part of parts) {
+      const limit = base + part.text.length;
+      let escaped = '', start = 0;
+      while (next < offsets.length && offsets[next]! < limit) {
+        const offset = offsets[next++]! - base;
+        escaped += `${part.text.slice(start, offset)}\\`;
+        start = offset;
+      }
+      result.push(escaped ? { ...part, text: escaped + part.text.slice(start), literalEscapes: true } : part);
+      base = limit;
+    }
+    record(source);
+    index = end;
+  }
+  return result;
 }
 
 export function scriptSegments(input: Segment[]): Segment[] {
@@ -236,7 +287,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     const displayText = math ? sourceText : omitWordSoftHyphens(sourceText);
     let text = escapeWordText(displayText);
     const style = record(attr.style) ? attr.style : {};
-    const script = wordRunScript(style), decorations = wordRunDecorations(style);
+    const script = wordRunScript(style), decorations = wordRunDecorations(style, Boolean(ctx.portable));
     const mathDelimiter = math && !script ? attr.display === true ? '$$' : '$' : undefined;
     if (mathDelimiter) text = `${mathDelimiter}${text}${mathDelimiter}`;
     if (ctx.options.review && excluded(object)) text = `[Excluded source: ${text}]`;
@@ -270,12 +321,21 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
   if (object.kind === 'soft-hyphen') return [];
   if (object.kind === 'picture' || object.kind === 'ole' || object.kind === 'object') {
     const asset = previewAsset(object, ctx);
-    const reasons = conversionReasons(object, ctx);
+    const reasons = conversionReasons(object, ctx, !asset);
+    const anchorParagraphId = floatingAnchor(object);
+    const wrapFloating = (parts: Segment[]) => {
+      if (!anchorParagraphId) return parts;
+      alert(ctx, 'READING_ORDER_ANCHORED',
+        'Floating drawing or picture follows its source anchor paragraph; absolute placement remains unverified.', 'info');
+      return [{ text: '\n', ids: [object.sourceId], generated: true, anchoredTo: anchorParagraphId },
+        ...parts.map(part => ({ ...part, anchoredTo: anchorParagraphId })),
+        { text: '\n', ids: [object.sourceId], generated: true, anchoredTo: anchorParagraphId }];
+    };
     if (asset) {
       const formula = reasons.some(isFormulaIssue) || Array.isArray(attr.embeddedMath) && attr.embeddedMath.length > 0;
-      return [previewMarker(object, ctx, reasons.length ? { message: reasons.join(' | '), formula } : undefined)];
+      return wrapFloating([previewMarker(object, ctx, reasons.length ? { message: reasons.join(' | '), formula } : undefined)]);
     }
-    if (reasons.length) return marker(object, ctx, reasons.join(' | '));
+    if (reasons.length) return wrapFloating(marker(object, ctx, reasons.join(' | ')));
   }
   if (object.kind === 'equation' || object.kind === 'symbol') {
     const known = reps(object, ctx).some(rep => rep.correctness === 'known-error');
@@ -285,8 +345,14 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
   if (leaves.has(object.kind)) return marker(object, ctx, 'source text has no admitted representation');
   if (nontext.has(object.kind) || attr.disposition === 'unresolved' && !object.childIds.length) {
     const parts = marker(object, ctx, 'source content is unresolved or unsupported');
-    const anchoredTo = object.kind === 'opaque' && floatingAnchor(object);
-    return anchoredTo ? parts.map(part => ({ ...part, anchoredTo })) : parts;
+    const anchoredTo = (object.kind === 'opaque' || object.kind === 'picture' || object.kind === 'ole' || object.kind === 'object')
+      ? floatingAnchor(object) : undefined;
+    if (anchoredTo) {
+      alert(ctx, 'READING_ORDER_ANCHORED',
+        'Floating drawing or picture follows its source anchor paragraph; absolute placement remains unverified.', 'info');
+      return parts.map(part => ({ ...part, anchoredTo }));
+    }
+    return parts;
   }
   if (!object.childIds.length && !['paragraph', 'table', 'row', 'cell', 'body', 'story'].includes(object.kind) && !containers.has(object.kind)) return marker(object, ctx, 'source kind is unsupported');
   const result: Segment[] = [];
@@ -303,6 +369,8 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       revisionRoutes: { details: detailsRoute, review: reviewRoute },
     });
   }
+  const externalHref = ctx.portable && object.kind === 'link' && attr.external === true
+    && typeof attr.target === 'string' && /^(?:https?:|mailto:)/i.test(attr.target.trim()) ? attr.target.trim() : undefined;
   for (const id of object.childIds) {
     const child = ctx.objects.get(id)!;
     if (child.kind === 'table') {
@@ -315,7 +383,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
         const source = ctx.objects.get(segment.ids.at(-1)!)!;
         const inside = !field || fieldContainsSource(field, source);
         const owners = inside ? [object.sourceId, ...(field && field !== object ? [field.sourceId] : [])] : [];
-        result.push({ ...segment, ids: [...owners, ...segment.ids] });
+        result.push({ ...segment, ids: [...owners, ...segment.ids], ...(externalHref && !segment.tableBlock ? { externalHref } : {}) });
       }
     }
   }
@@ -446,7 +514,7 @@ export function projectWordTable(object: WordObject, ctx: Context, stack = new S
     const continuation = isMergeContinuation(attr);
     const rawParts = segments(cell, ctx, next);
     rawPartsByCell.set(cell.sourceId, rawParts);
-    const parts = scriptSegments(rawParts);
+    const parts = scriptSegments(ctx.portable ? rawParts : escapeWordSourceSegments(rawParts));
     const nested = parts.some(part => !!part.tableBlock);
     const hasText = rawParts.some(part => !!part.tableBlock || part.text.length > 0);
     if (![row, col, rowSpan, colSpan].every(integer)) validGrid = false;

@@ -99,3 +99,37 @@ export function numberedFlowOrder<T extends { text: string } & FlowLine>(native:
   const ordered = rows.flat();
   return ordered.some((line, index) => line !== native[index]) ? ordered : undefined;
 }
+
+const scoreRow = /^\s*(?:No\.\s*)?(\d{1,3})[.)]?\s+\((\d{1,4})\)\s*$/iu;
+const scoreHeader = /^\s*(?:Questions?|Items?)\s*\((?:pts\.?|points)\)\s+Score\s*$/iu;
+const scoreTotal = /^\s*Total\s*\((\d{1,5})\)\s*$/iu;
+
+export function scoringFormOrder<T extends { text: string } & FlowLine>(native: T[], positioned: PositionedLine<T>[],
+  rules: readonly PdfiumBox[] | undefined) {
+  if (!rules?.length || native.length !== positioned.length || !positioned.every(isHorizontal)) return;
+  const headers = positioned.filter(line => scoreHeader.test(line.text));
+  const totals = positioned.filter(line => scoreTotal.test(line.text));
+  if (headers.length !== 1 || totals.length !== 1) return;
+  const header = headers[0]!, total = totals[0]!;
+  const scores = positioned.flatMap(line => {
+    const matches = scoreRow.exec(line.text);
+    if (!matches || line.bbox[1] <= header.bbox[3] || line.bbox[3] >= total.bbox[1]
+      || Math.abs(line.bbox[0] - total.bbox[0]) > total.fontSize) return [];
+    return [{ line, number: Number(matches[1]), points: Number(matches[2]) }];
+  });
+  if (scores.length < 3 || scores.some(({ number }, i) => number !== i + 1)
+    || scores.reduce((sum, score) => sum + score.points, 0) !== Number(scoreTotal.exec(total.text)![1])) return;
+
+  const ruleCount = scores.filter(({ line }) => rules.some(rule =>
+    rule[0] > line.bbox[2] + 0.5 * line.fontSize && rule[2] <= header.bbox[2] + 2 * line.fontSize
+    && rule[2] - rule[0] >= 2 * line.fontSize && Math.abs(rule[1] - line.bbox[3]) <= 0.5 * line.fontSize)).length;
+  if (ruleCount < scores.length - 1) return;
+  const form = [header, ...scores.map(score => score.line), total];
+  const formLines = new Set(form);
+  const other = positioned.filter(line => !formLines.has(line));
+  if (other.some(line => line.bbox[1] < total.bbox[3] && line.bbox[3] > header.bbox[1]
+    && line.bbox[0] < header.bbox[2] + 2 * header.fontSize)) return;
+  const after = other.findIndex(line => line.bbox[1] >= total.bbox[3]);
+  const split = after < 0 ? other.length : after;
+  return { ordered: [...other.slice(0, split), ...form, ...other.slice(split)], form: formLines };
+}
