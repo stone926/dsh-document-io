@@ -277,7 +277,7 @@ export class XlsxZip {
     const packed = this.bytes.subarray(dataAt, dataAt + entry.compressedSize);
     let actual = 0, crc = 0;
     try {
-      for await (const chunk of zipMemberChunks(packed, entry.method, this.signal)) {
+      for await (const chunk of zipMemberChunks(packed, entry.method, entry.size, this.signal)) {
         actual += chunk.length;
         if (actual > entry.size) failures.corrupt('Office ZIP member expanded beyond its declared size.');
         crc = crc32(chunk, crc);

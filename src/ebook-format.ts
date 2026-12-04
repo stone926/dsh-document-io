@@ -1,4 +1,5 @@
 import type { DocumentConfig } from './service-types.js';
+import { crc32 } from 'node:zlib';
 import { DocumentError } from './errors.js';
 import iconv from 'iconv-lite';
 import type { EbookFormat } from './document-formats.js';
@@ -14,21 +15,13 @@ function utf8Name(bytes: Uint8Array) {
   try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
   catch { return fail('Invalid UTF-8 EPUB ZIP entry name.'); }
 }
-function nameCrc32(bytes: Uint8Array) {
-  let value = 0xffffffff;
-  for (const byte of bytes) {
-    value ^= byte;
-    for (let bit = 0; bit < 8; bit++) value = value & 1 ? 0xedb88320 ^ value >>> 1 : value >>> 1;
-  }
-  return (value ^ 0xffffffff) >>> 0;
-}
 function zipNames(raw: Buffer, flags: number, extra: Buffer) {
   let unicodePath: string | undefined;
   for (let offset = 0; offset < extra.length;) {
     if (offset + 4 > extra.length) fail('Truncated EPUB ZIP extra field.');
     const kind = extra.readUInt16LE(offset), length = extra.readUInt16LE(offset + 2), end = offset + 4 + length;
     if (end > extra.length) fail('Truncated EPUB ZIP extra field.');
-    if (kind === 0x7075 && length >= 5 && extra[offset + 4] === 1 && extra.readUInt32LE(offset + 5) === nameCrc32(raw)) {
+    if (kind === 0x7075 && length >= 5 && extra[offset + 4] === 1 && extra.readUInt32LE(offset + 5) === crc32(raw)) {
       const decoded = utf8Name(extra.subarray(offset + 9, end));
       if (unicodePath !== undefined && unicodePath !== decoded) fail('Conflicting EPUB ZIP Unicode path fields.');
       unicodePath = decoded;
@@ -38,6 +31,11 @@ function zipNames(raw: Buffer, flags: number, extra: Buffer) {
   if (flags & 0x800) {
     const name = utf8Name(raw);
     if (unicodePath !== undefined && unicodePath !== name) fail('Conflicting EPUB ZIP UTF-8 and Unicode path names.');
+    if (!validName(name)) fail('Unsafe EPUB ZIP entry name.');
+    return { name, aliases: [] };
+  }
+  if (unicodePath === undefined && raw.every(byte => byte < 0x80)) {
+    const name = raw.toString('ascii');
     if (!validName(name)) fail('Unsafe EPUB ZIP entry name.');
     return { name, aliases: [] };
   }

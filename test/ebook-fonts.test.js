@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zipSync } from 'fflate';
 import { decodeEpubFont, IDPF_FONT_OBFUSCATION as IDPF, ADOBE_FONT_OBFUSCATION as ADOBE } from '../dist/ebook-fonts.js';
+import { EbookArchive } from '../dist/ebook-archive.js';
 import { extractEbookPackage } from '../dist/ebook-package.js';
 import { parseEbook } from '../dist/ebook-parser.js';
 import { loadEbookAssets } from '../dist/ebook-assets.js';
@@ -71,7 +72,7 @@ test('EPUB package retains source/decoded font hashes and publishes decoded font
   const path = join(directory, 'book.epub'); await writeFile(path, bytes);
   const parsed = await parseEbook(path, 'epub', config, output), manifest = inventory();
   assert.equal(parsed.document.metadata.uniqueIdentifier, ' a\tb\r\nc '); assert.equal(parsed.document.metadata.adobeFontIdentifier, uuid);
-  await extractEbookPackage(bytes, output, manifest, config, parsed.document.metadata);
+  await extractEbookPackage(new EbookArchive(bytes, config), output, manifest, config, parsed.document.metadata);
   assert.deepEqual(manifest.issues, []);
   const resource = manifest.resources.find(value => value.href === 'OPS/Fonts/字体.ttf');
   assert.ok(resource); assert.equal(resource.sourceSha256, hash(rawIdpf)); assert.equal(resource.decodedSha256, hash(original));
@@ -81,16 +82,16 @@ test('EPUB package retains source/decoded font hashes and publishes decoded font
   assert.equal(manifest.bytes, manifest.files.reduce((sum, file) => sum + file.bytes, 0));
   assert.equal(manifest.files.length, 4, 'two original streams, one deduplicated decoded stream, one CSS');
   await loadEbookAssets(Buffer.from(JSON.stringify(manifest)), name => readFile(join(output, name)), config);
-  await assert.rejects(extractEbookPackage(bytes, output, inventory(), config), { code: 'DOCUMENT_ENCRYPTED' });
-  await assert.rejects(extractEbookPackage(bytes, output, inventory(), { ...config, maxArtifactBytes: 1 }, parsed.document.metadata), { code: 'DOCUMENT_TOO_LARGE' });
+  await assert.rejects(extractEbookPackage(new EbookArchive(bytes, config), output, inventory(), config), { code: 'DOCUMENT_ENCRYPTED' });
+  await assert.rejects(extractEbookPackage(new EbookArchive(bytes, config), output, inventory(), { ...config, maxArtifactBytes: 1 }, parsed.document.metadata), { code: 'DOCUMENT_TOO_LARGE' });
 });
 
 test('bad obfuscated fonts retain original evidence without publishing broken fonts as usable resources', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'epub-font-failure-')); t.after(() => rm(directory, { recursive: true, force: true }));
   const raw = Buffer.alloc(100, 3), bytes = Buffer.from(zipSync({ 'font.ttf': raw })), manifest = inventory();
-  await extractEbookPackage(bytes, directory, manifest, config, { uniqueIdentifier: 'abc', fontObfuscation: [{ href: 'font.ttf', algorithm: IDPF }] });
+  await extractEbookPackage(new EbookArchive(bytes, config), directory, manifest, config, { uniqueIdentifier: 'abc', fontObfuscation: [{ href: 'font.ttf', algorithm: IDPF }] });
   assert.equal(manifest.resources.length, 0); assert.equal(manifest.files.length, 1); assert.equal(manifest.files[0].sha256, hash(raw));
   assert.equal(manifest.issues[0].code, 'EBOOK_FONT_DEOBFUSCATION_FAILED');
   const unknown = { fontObfuscation: [{ href: 'font.ttf', algorithm: 'unknown' }] };
-  await assert.rejects(extractEbookPackage(bytes, directory, inventory(), config, unknown), { code: 'DOCUMENT_ENCRYPTED' });
+  await assert.rejects(extractEbookPackage(new EbookArchive(bytes, config), directory, inventory(), config, unknown), { code: 'DOCUMENT_ENCRYPTED' });
 });

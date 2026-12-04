@@ -15,6 +15,7 @@ import { renderText } from '../dist/presentation/text.js';
 import { assertDocioRead } from '../dist/contracts.js';
 import { projectEbookResources } from '../dist/ebook-projection.js';
 import { buildEbookHtmlExport } from '../dist/ebook-export.js';
+import { traceEvidenceReads } from './ebook-fixtures.js';
 
 test('selected Kindle chapter HTML retains its verified aid destination instead of linking to chapter top', async () => {
   const href = 'kindle:pos:fid:0001:off:0000';
@@ -464,14 +465,13 @@ test('repeated asset occurrences load each file once and still reject conflictin
 test('lazy source evidence remains readable and exportable without loading JSON for ordinary continuation', async t => {
   const chapter = '<style>.note {color: red}</style><p>First paragraph</p><p class="note">Second paragraph</p>';
   const { service, args, root, route, read } = await setup(t, [chapter]);
-  const registry = service.resources.registry, originalBytes = registry.bytes.bind(registry), evidenceReads = [];
-  registry.bytes = async (state, name) => { if (name.endsWith('.ebjson')) evidenceReads.push(name); return originalBytes(state, name); };
+  const evidenceReads = traceEvidenceReads(t);
   const continued = await read(root.resourceUri, { offset: 2, limit: 1 });
   assert.equal(continued.lines[0].text, 'Second paragraph');
-  assert.deepEqual(evidenceReads, []);
+  assert.equal(evidenceReads.size, 0);
   const metadata = await read(route('sections/1/meta.json'));
   assert.match(metadata.lines.map(line => line.text).join('\n'), /\.note \{color: red\}/);
-  assert.equal(evidenceReads.length, 1);
+  assert.equal(evidenceReads.size, 1);
   for (const resourceUri of [root.resourceUri, route('data.json'), route('sections/1/reading.txt'), route('sections/1/meta.json')]) {
     const exported = await service.exportResource({ ...args, resourceUri, exportFormat: 'json' });
     const raw = JSON.parse(exported.files.find(file => file.name === exported.main).data.toString('utf8'));
@@ -484,7 +484,7 @@ test('lazy source evidence remains readable and exportable without loading JSON 
 test('tampered lazy evidence is rejected when selected and does not force unrelated text windows to hydrate it', async t => {
   const { service, args, root, route, read } = await setup(t, ['<p>First paragraph</p><p>Second paragraph</p>']);
   const registry = service.resources.registry, state = await registry.load(root.source.mount);
-  const artifact = state.resources['data.json'].ebookEvidence.bytes.chunks[0];
+  const artifact = state.resources['data.json'].ebookEvidence.bytes.chunks[0].file;
   assert.match(artifact, /^[a-f\d]{64}\.ebjson$/);
   const path = join(await registry.directory(state.mount), artifact), original = await readFile(path);
   await writeFile(path, Buffer.from('tampered JSON evidence'));

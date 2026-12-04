@@ -19,10 +19,12 @@ function unavailable(message: string, reason: string): never {
   throw new DocumentError('DOCUMENT_RESOURCE_UNAVAILABLE', message, { stage: 'render', reason });
 }
 
-export function wordPackageArtifact(graph: WordGraph): string | undefined {
-  const origin = graph.source?.origin;
+export type WordEvidenceSource = Pick<WordGraph, 'source'> & { normalization?: unknown; legacy?: unknown };
+
+export function wordPackageArtifact(evidence: WordEvidenceSource): string | undefined {
+  const origin = evidence.source?.origin;
   if (origin === 'original') return 'source.bin';
-  const converted = origin === 'normalized' ? (graph.normalization as { sourceArtifact?: unknown } | undefined)?.sourceArtifact : undefined;
+  const converted = origin === 'normalized' ? (evidence.normalization as { sourceArtifact?: unknown } | undefined)?.sourceArtifact : undefined;
   return typeof converted === 'string' ? converted : undefined;
 }
 
@@ -31,8 +33,8 @@ export class WordSourceEvidence {
   private get service() { return this.owner.service; }
   private get registry() { return this.owner.registry; }
 
-  async package(state: ResourceState, graph: WordGraph): Promise<WordStoredFile | undefined> {
-    const artifact = wordPackageArtifact(graph);
+  async package(state: ResourceState, source: WordEvidenceSource): Promise<WordStoredFile | undefined> {
+    const artifact = wordPackageArtifact(source);
     return artifact ? this.registry.storedFile(state, artifact) : undefined;
   }
 
@@ -57,14 +59,14 @@ export class WordSourceEvidence {
     return { sha256: stored.sha256, bytes };
   }
 
-  async preview(bound: BoundResource, state: ResourceState, graph: WordGraph, asset: ImageResource): Promise<ImageResource> {
+  async preview(bound: BoundResource, state: ResourceState, evidence: WordEvidenceSource, asset: ImageResource): Promise<ImageResource> {
     const plan = asset.wordPreview, width = asset.metadata?.width, height = asset.metadata?.height;
     if (!plan || !width || !height) return unavailable('A verified static preview is unavailable; read the object recovery resource.', 'word-preview-unavailable');
     const backendVersion = plan.backend === 'windows-gdiplus' ? (windowsMetafileBackend ?? null)
       : plan.backend === 'metafile-svg' ? crossPlatformMetafileBackend : null;
     const key = hash(JSON.stringify([plan.sha256, plan.bytes, plan.backend, backendVersion, width, height, plan.crop ?? null, plan.fillRect ?? null]));
     const artifact = state.word?.previews?.[key] ?? await this.owner.owner.flights.run(`${state.mount}:word-preview:${key}`, async signal => {
-      const png = await this.pixels(state, graph, plan, width, height, signal);
+      const png = await this.pixels(state, evidence, plan, width, height, signal);
       const stored = await this.registry.putBytes(state, png, 'png');
       await this.owner.current(bound, 'preview-publish', signal);
       const published = await this.registry.locked(state.mount, current => {
@@ -76,11 +78,11 @@ export class WordSourceEvidence {
     return { ...asset, artifact, imageHash: addressedDigest(artifact) };
   }
 
-  async original(state: ResourceState, graph: WordGraph, asset: ImageResource, signal?: AbortSignal) {
+  async original(state: ResourceState, evidence: WordEvidenceSource, asset: ImageResource, signal?: AbortSignal) {
     const plan = asset.wordPreview, mimeType = plan?.originalMediaType;
     const { config } = this.service;
     if (!plan || !mimeType || plan.crop || plan.fillRect || plan.bytes > config.maxImageBytes) return undefined;
-    const source = await this.previewSource(state, graph, plan);
+    const source = await this.previewSource(state, evidence, plan);
     const image = await this.sourceBytes(source, signal);
     verifyWordImageSource(image, plan);
     const original = inspectOriginalImage(image, config, mimeType);
@@ -90,20 +92,20 @@ export class WordSourceEvidence {
     return { image, mimeType, width: original.width, height: original.height };
   }
 
-  private fieldPicture(graph: WordGraph, fieldId: string): Buffer {
-    const entries = (graph.legacy as { fieldEvidence?: { entries?: { sourceId?: unknown; picture?: { payloadBase64?: unknown } }[] } } | undefined)?.fieldEvidence?.entries;
+  private fieldPicture(evidence: WordEvidenceSource, fieldId: string): Buffer {
+    const entries = (evidence.legacy as { fieldEvidence?: { entries?: { sourceId?: unknown; picture?: { payloadBase64?: unknown } }[] } } | undefined)?.fieldEvidence?.entries;
     const payload = entries?.find(entry => entry.sourceId === fieldId)?.picture?.payloadBase64;
     if (typeof payload !== 'string') return unavailable('The original field no longer holds its cached picture.', 'word-preview-source-missing');
     return Buffer.from(payload, 'base64');
   }
 
-  private async previewSource(state: ResourceState, graph: WordGraph, plan: WordPreviewPlan): Promise<WordImageSource> {
+  private async previewSource(state: ResourceState, evidence: WordEvidenceSource, plan: WordPreviewPlan): Promise<WordImageSource> {
     if (plan.part !== undefined) {
-      const stored = await this.package(state, graph);
+      const stored = await this.package(state, evidence);
       if (!stored) return unavailable('The package of the saved image is not stored.', 'word-preview-source-missing');
       return { package: stored, part: plan.part };
     }
-    return { bytes: this.fieldPicture(graph, plan.field!) };
+    return { bytes: this.fieldPicture(evidence, plan.field!) };
   }
 
   private async sourceBytes(image: WordImageSource, signal?: AbortSignal): Promise<Buffer> {
@@ -115,8 +117,8 @@ export class WordSourceEvidence {
     return bytes;
   }
 
-  private async pixels(state: ResourceState, graph: WordGraph, plan: WordPreviewPlan, width: number, height: number, signal: AbortSignal): Promise<Buffer> {
-    const image = await this.previewSource(state, graph, plan);
+  private async pixels(state: ResourceState, evidence: WordEvidenceSource, plan: WordPreviewPlan, width: number, height: number, signal: AbortSignal): Promise<Buffer> {
+    const image = await this.previewSource(state, evidence, plan);
     const target = { bytes: plan.bytes, sha256: plan.sha256, backend: plan.backend, width, height,
       ...(plan.crop && { crop: plan.crop }), ...(plan.fillRect && { fillRect: plan.fillRect }) };
     if (plan.backend !== 'windows-gdiplus') return this.service.wordReader.preview({ image, ...target }, signal);

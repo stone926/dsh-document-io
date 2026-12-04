@@ -6,8 +6,7 @@ import type { ImageMediaType } from '@deepseek-ai/dsh-attachment';
 import { imageExtension } from './image-delivery.js';
 import { inspectOriginalImage, sniffOriginalImageMediaType } from './original-image.js';
 import { pngAnimation } from './png-animation.js';
-import { inspectEbookZip } from './ebook-format.js';
-import { readEbookZipEntry } from './ebook-archive.js';
+import { EbookArchive } from './ebook-archive.js';
 import { inspectKindleResourceRecords } from './ebook-kindle-resources.js';
 import type { EbookImageSourceRange } from './ebook-image-source.js';
 import { DocumentError, memoryFailure } from './errors.js';
@@ -46,6 +45,7 @@ export interface MobiImageCore {
 export interface ExtractEbookImagesOptions {
   bytes: Buffer; format: string; references: EbookImageReference[]; assetDir: string;
   config: Pick<DocumentConfig, 'maxArchiveEntries' | 'maxUncompressedBytes' | 'maxImageBytes' | 'maxImagePixels' | 'maxImageDimension' | 'maxArtifactBytes'>;
+  archive?: EbookArchive;
   mobiCore?: MobiImageCore;
 }
 function error(code: string, message: string): never { throw new DocumentError(code, message, { backend: 'node-ebook-images' }); }
@@ -271,17 +271,17 @@ export async function extractEbookImages(options: ExtractEbookImagesOptions): Pr
   const limits = { maxImageBytes: maxBytes, maxImagePixels: maxPixels, maxImageDimension: maxDimension };
   const maxCount = positive(config.maxArchiveEntries, 20_000, 100_000);
   if (references.length > maxCount) error('DOCUMENT_TOO_LARGE', 'Electronic book image occurrence count exceeds its budget.');
-  const entries = format === 'epub' ? new Map(inspectEbookZip(bytes, config).flatMap(entry => [entry.name, ...(entry.aliases ?? [])].map(name => [name, entry] as const))) : undefined;
+  const archive = format === 'epub' ? options.archive ?? new EbookArchive(bytes, config) : undefined;
   const mobi = format === 'mobi' || format === 'azw3' ? locateMobiImages(bytes, maxCount, mobiCore) : undefined;
-  if (!entries && !mobi) error('FORMAT_UNSUPPORTED', 'Unsupported electronic book image container.');
+  if (!archive && !mobi) error('FORMAT_UNSUPPORTED', 'Unsupported electronic book image container.');
   const locate = (source: string, resolved: string, missing: string): LocatedImage => {
     const embedded = dataImage(source, maxBytes);
     if (embedded) return { raw: embedded };
-    if (!entries) return mobi!(source, maxBytes);
-    const entry = entries.get(resolved);
+    if (!archive) return mobi!(source, maxBytes);
+    const entry = archive.byName.get(resolved);
     if (!entry) error('EBOOK_IMAGE_MISSING', missing);
     const { dataOffset: offset, compressedSize: length, method, size, crc } = entry;
-    return { raw: readEbookZipEntry(bytes, entry, maxBytes), range: { kind: 'epub', offset, length, method, size, crc } };
+    return { raw: archive.read(entry, maxBytes), range: { kind: 'epub', offset, length, method, size, crc } };
   };
   const result: EbookImageManifest = { schema: 'ebook-images-v1', assets: [], issues: [], bytes: 0, files: [] };
   const cached = new Map<string, Omit<EbookImageAsset, keyof EbookImageReference>>();
@@ -304,9 +304,9 @@ export async function extractEbookImages(options: ExtractEbookImagesOptions): Pr
     try {
       const { inlineSvg: _inlineSvg, ...occurrence } = reference;
       const inline = reference.inlineSvg !== undefined, embedded = /^data:/i.test(reference.source);
-      const resolved = entries && !inline && !embedded ? epubPath(reference.href, reference.source) : reference.source;
+      const resolved = archive && !inline && !embedded ? epubPath(reference.href, reference.source) : reference.source;
       const resourceKey = inline ? undefined : embedded ? `data:${reference.href}\0${resolved}`
-        : entries ? `epub:${resolved}` : `mobi:${resolved.toLowerCase()}`;
+        : archive ? `epub:${resolved}` : `mobi:${resolved.toLowerCase()}`;
       const known = resourceKey === undefined ? undefined : resources.get(resourceKey);
       if (known) {
         result.assets.push({ ...occurrence, ...known });
@@ -319,7 +319,7 @@ export async function extractEbookImages(options: ExtractEbookImagesOptions): Pr
       if (raw.length > maxBytes) error('DOCUMENT_TOO_LARGE', 'Embedded image exceeds its byte budget.');
       const type = ebookImageType(raw);
       if (!type) error('EBOOK_IMAGE_UNSUPPORTED', 'Embedded resource has an unsupported image signature.');
-      const sha = hash(raw), svgBase = entries && !inline && !embedded ? resolved : reference.href;
+      const sha = hash(raw), svgBase = archive && !inline && !embedded ? resolved : reference.href;
       const cacheKey = type.extension === 'svg' ? `${sha}:${svgBase}` : sha;
       const originalPath = `${sha}.original.${type.extension}`;
       await persist(originalPath, raw, sha, range);
@@ -335,7 +335,7 @@ export async function extractEbookImages(options: ExtractEbookImagesOptions): Pr
         let renderBytes = raw;
         if (type.extension === 'svg') {
           const embedded = await embeddedSvg(raw, maxBytes, async source => {
-            const resolved = /^data:/i.test(source) ? source : entries ? epubPath(svgBase, source)
+            const resolved = /^data:/i.test(source) ? source : archive ? epubPath(svgBase, source)
               : /^kindle:embed:[0-9a-v]+(?:\?[^#]*)?$|^\d+$/i.test(source) ? source.toLowerCase()
                 : error('EBOOK_IMAGE_EXTERNAL_REFERENCE', 'SVG image dependency does not identify a safe embedded book resource.');
             const known = rasterResources.get(resolved);

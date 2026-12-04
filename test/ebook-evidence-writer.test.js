@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { EvidenceWriter } from '../dist/ebook-evidence-store.js';
+import { EvidenceWriter, storeEvidence } from '../dist/ebook-evidence-store.js';
 
 test('long source HTML is UTF-8 encoded in bounded pieces across scalar and file boundaries', t => {
   const line = 'a'.repeat(16 * 1024 - 1) + '😀' + '漢😀'.repeat(200_000);
@@ -19,4 +19,22 @@ test('long source HTML is UTF-8 encoded in bounded pieces across scalar and file
   spy.mock.restore();
   assert.equal(hash.digest('hex'), expected);
   assert.ok(largestString <= 128 * 1024, `allocated from a ${largestString}-character string`);
+});
+
+test('packing highly compressible frames gives host cancellation a turn before finishing the input', async () => {
+  const maxBytes = 8 * 1024 * 1024;
+  const registry = { maxBytes, putBytes: async () => 'frame.ebjson' };
+  const state = { recipe: { lineWidth: 2000 } };
+  const controller = new AbortController();
+  const line = 'a'.repeat(1023), total = 4096;
+  let lines = 0;
+  function* serialize(writer) {
+    while (lines < total) {
+      lines++;
+      yield* writer.line(line);
+    }
+  }
+  setImmediate(() => controller.abort());
+  await assert.rejects(storeEvidence(registry, state, maxBytes, serialize, controller.signal), { code: 'FS_ABORTED' });
+  assert.ok(lines < total);
 });

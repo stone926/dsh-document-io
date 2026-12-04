@@ -64,7 +64,7 @@ export async function validateNormalizedOffice(bytes: Uint8Array, format: Normal
       if (expanded > maxUncompressedBytes) throw invalid('Normalized OOXML exceeds its uncompressed archive budget.');
       const packed = data.subarray(start, start + compressedSize);
       let actualSize = 0, crc = 0, carry = '';
-      for await (const content of zipMemberChunks(packed, method, signal)) {
+      for await (const content of zipMemberChunks(packed, method, size, signal)) {
         aborted(signal);
         actualSize += content.length;
         if (actualSize > size) throw invalid('Normalized OOXML expanded beyond its declared member size.');

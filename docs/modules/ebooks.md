@@ -6,7 +6,7 @@
 
 宿主按 `.epub`、`.azw3`、`.mobi` 扩展名接管 `read`/`export` 并保护原文件免受普通文本修改。来源快照的 EPUB ZIP 中央目录名称及 Palm 数据库 `BOOKMOBI`/MOBI 版本参与内容识别。未知普通 ZIP 继续原有 Office 识别路径。
 
-EPUB 读取 `META-INF/container.xml`、OPF metadata/manifest/spine，并按 spine 顺序读取 HTML/XHTML。支持 HTML fallback；`linear="no"` 项仍按包顺序读取并告警，多 rendition 选择第一个支持的 rootfile。同 id、全部属性相同且无内容的重复 manifest 项去重并告警；属性冲突、缺少章节、无效引用与损坏结构使完整解析失败。OPF 元信息保存在 `ebook-document-v1` 的 `metadata`。
+EPUB 读取 `META-INF/container.xml`、OPF metadata/manifest/spine，并按 spine 顺序读取 HTML/XHTML。支持 HTML fallback；`linear="no"` 项仍按包顺序读取并告警，多 rendition 选择第一个支持的 rootfile。同 id、全部属性相同且无内容的重复 manifest 项去重并告警；属性冲突、缺少章节、无效引用与损坏结构使完整解析失败。解析线程从同一份来源字节建立一份 ZIP 条目与别名索引，文字、包资源与图片提取复用该索引。OPF 元信息保存在 `ebook-document-v1` 的 `metadata`。
 
 MOBI6 从已验证的文本记录按源 pagebreak 分段。存在 EXTH 时通过 `@lingo-reader/mobi-parser` 的公开 `getMetadata()` 读取书籍元数据，无 EXTH 时直接读取源标题及编码。AZW3/KF8 从同一依赖的公开 `getSpine()` 获取 skeleton/fragment 位置，再由 `ebook-kf8-text.ts` 从已验证的文本记录重建章节。未压缩、PalmDOC 与 HUFF/CDIC 文本先进行有界展开和长度校验。依赖入口和本地组装代码均纳入解析 fingerprint。
 
@@ -20,7 +20,7 @@ HTML 使用 parse5 静态处理。EPUB XHTML 先按有界、识别引号及注�
 
 `span` 以开头连续图片的明确「側批／夾批／眉批／回前批／回後批」alt 标签建立批语范围，EPUB footnote/endnote/annotation 语义也建立注释范围。正文中的内联批语和脚注使用 `[note: 内容]`，含独立段落、换行或表格的注释使用独立的 `[note]` 和 `[/note]` 边界。章节标题元信息剥离明确注释范围。注释正文中的图片标记仍保留自身序号。相邻小字根据字号证据独立投影，批语归属取自明确的语义标记。
 
-Ruby 以 `基字(读音)` 投影，逐组保存 base/readings，JSON 的 ruby source 保留 rb/rt/rp/rtc 等原始分组标记。HTML 上下标和 CSS vertical-align 的 sub/super 对应 `_{内容}` 和 `^{内容}`。小于父元素、同级有普通文字的行内小字段使用 `[small: 内容]`。注释内、上下标内及覆盖整段的字号作为源样式证据保留，颜色和较大字号也留在源样式证据。章节的 `sourceHtml` 保存原 HTML，`stylesheets` 保存来源 CSS 和未求值规则，`styledContent` 以源树顺序号、属性、blockId 和 styleId 连接到去重的 `styles`。样式记录保存级联声明、本节点声明、来源选择器、文件、important 和继承证据。静态 cascade 识别类型、class、id 复合选择器及子代和后代组合、内联声明、优先级和文本样式继承。符合源字号和对齐证据的段落可形成标题，NCX 锚点提供与之对应的深度。双侧缩进形成独立缩进块，list-style 处理继承与本节点重设。条件规则、伪选择器、导入与完整视觉布局保留源文及未求值说明。
+Ruby 以 `基字(读音)` 投影，逐组保存 base/readings，JSON 的 ruby source 保留 rb/rt/rp/rtc 等原始分组标记。HTML 上下标和 CSS vertical-align 的 sub/super 对应 `_{内容}` 和 `^{内容}`。小于父元素、同级有普通文字的行内小字段使用 `[small: 内容]`。注释内、上下标内及覆盖整段的字号作为源样式证据保留，颜色和较大字号也留在源样式证据。章节的 `sourceHtml` 保存原 HTML，`stylesheets` 保存来源 CSS 和未求值规则，`styledContent` 以源树顺序号、属性、blockId 和 styleId 连接到去重的 `styles`。样式记录保存级联声明、本节点声明、来源选择器、文件、important 和继承证据。同一本书中近期访问且符合容量上限的相同 CSS 源共享解析后的规则。章节按自己的样式表顺序应用规则，并在样式证据中记录本章引用的样式表路径。静态 cascade 识别类型、class、id 复合选择器及子代和后代组合、内联声明、优先级和文本样式继承。符合源字号和对齐证据的段落可形成标题，NCX 锚点提供与之对应的深度。双侧缩进形成独立缩进块，list-style 处理继承与本节点重设。条件规则、伪选择器、导入与完整视觉布局保留源文及未求值说明。
 
 正文折行按 Unicode 字符边界切分普通文字，纯折行产生的余行带 `[continued]`，源 `br` 仍为独立换行。生成标记保持完整，可超出优先行宽，但受独立最大行长及整本字节预算限制。行首字面原文若符合保留标记形状，正文投影加反斜杠以区分其来源。MathML 保持正文中的公式范围，原始片段及结构未验证告警随章节证据保存。
 
@@ -34,7 +34,7 @@ MOBI6 的 `a[filepos]` 以解压记录流的原始字节位置解析，UTF-8 目
 
 EPUB 原 spine 项按包顺序保留，`spineOrdinal` 保存原序号。解析器仅追加正文链接或已读取导航实际指向、同时在 manifest 与 ZIP 中存在的 HTML，再跟随追加 HTML 的实际链接；路径去重避免循环，未链接 manifest 项不进入阅读。追加项的 `supplemental=true`、`linkedFrom` 和 `ebook-linked-resource` 坐标说明其来源关系，不声明原 spine 序号；`order` 仅为当前阅读资源索引。整组章节共享条目、XML、深度、文本及产物预算。校验器同时核对原 spine 顺序、补充来源链接、节 href 及坐标空间。
 
-解析器序列化配方为 `ebook-reading-v6`。根阅读先完成整本选定结构，再发布表示标识为 `ebook-reading-v6` 的根阅读和 `offset`/`limit` 窗口，存储配方为 `ebook-reading-v16`（`EBOOK_TEXT_BINDING_VERSION`）。`maxLines` 仅约束单次窗口，整本受字节预算约束。来源变化后，旧资源续读按共享机制失效。公开 `data.json` 保存 `ebook-document-v1`，诊断保存在 `diagnostics.txt`。`index.txt` 和 `sections/<n>/reading.txt` 提供目录与章节阅读，章节 `meta.json` 保留 HTML、CSS、ruby、锚点与样式证据，内部链接的 `reading` 指定资源 URI 与章节内 offset。补充 HTML 在目录和章节选择描述中标记为 linked resource。无阅读块的章节仍发布来源证据和明确的空投影说明。
+解析器序列化配方为 `ebook-reading-v6`。根阅读先完成整本选定结构，再发布表示标识为 `ebook-reading-v6` 的根阅读和 `offset`/`limit` 窗口，存储配方为 `ebook-reading-v17`（`EBOOK_TEXT_BINDING_VERSION`）。`maxLines` 仅约束单次窗口，整本受字节预算约束。来源变化后，旧资源续读按共享机制失效。公开 `data.json` 保存 `ebook-document-v1`，诊断保存在 `diagnostics.txt`。`index.txt` 和 `sections/<n>/reading.txt` 提供目录与章节阅读，章节 `meta.json` 保留 HTML、CSS、ruby、锚点与样式证据，内部链接的 `reading` 指定资源 URI 与章节内 offset。补充 HTML 在目录和章节选择描述中标记为 linked resource。无阅读块的章节仍发布来源证据和明确的空投影说明。
 
 较长的正文按行写入带 SHA-256 摘要的文本块，章节只登记它在这些块中的起点与行数。正文窗口只载入覆盖所选行和表头上下文的块，检索和整篇文本导出可重建完整行序。完整块定位在 `source-map.json` 中，阅读叶只保留标题和表格边界。
 
@@ -62,7 +62,7 @@ HTML 导出把 Kindle embed/flow URI 作为书内资源键匹配字体、CSS 背
 
 ## 执行与容量
 
-根 `data.json`、`source-map.json` 和 `body/tables/<n>/data.json` 保存按 UTF-8 字节切分、压缩并以 SHA-256 寻址的 JSON 证据。小叶使用单个证据块。JSON 阅读按已冻结的行宽建立稀疏检查点，窗口从相交的证据块逐块校验和解压，到达行数或输出字节上限即停止。章节 `meta.json` 从根数据的对应字节范围投影，章节阅读的 JSON 导出从相同证据中组合元数据、源章节和相关正文、表格、图片及链接目标。JSON 导出使用完整的紧凑 JSON。紧凑证据装配和 JSON 证据的整叶文本导出受当前导出字节预算约束。
+根 `data.json`、`source-map.json` 和 `body/tables/<n>/data.json` 将 UTF-8 JSON 切分为 128 KiB 证据块，独立压缩后合并写入不超过 256 KiB 的内容寻址文件。索引保存每块在文件内的偏移、长度与 SHA-256。JSON 阅读按已冻结的行宽建立稀疏检查点，只读取相交的块并分别校验和解压，到达行数或输出字节上限即停止。章节 `meta.json` 从根数据的对应字节范围投影，章节阅读的 JSON 导出从相同证据中组合元数据、源章节和相关正文、表格、图片及链接目标。JSON 导出使用完整的紧凑 JSON。紧凑证据装配和 JSON 证据的整叶文本导出受当前导出字节预算约束。
 
 注册表为电子书图片发布独立的内容寻址绑定索引，`registry.json` 固定其哈希指针；索引连接同次注册的主 payload、来源与后端身份、别名以及各图片 recipe 的哈希文件；同一图片的各次出现共用一个 recipe，其文件保存一次。图片 bind/resolve 校验来源快照和选定绑定，不装载正文 journal 或全部章节字典。
 
@@ -82,4 +82,4 @@ DRM、ZIP 加密及加密正文返回 `DOCUMENT_ENCRYPTED`。EPUB 字体混淆�
 
 静态正文显示有证据的层次、缩进和行内样式边界，离线 HTML 保留浏览器可解释的源 CSS 与字体；宿主字体环境仍会影响实际字形和排版。链接与脚注目标记录解析状态与阅读块或相邻边界。MathML 保存源标记并生成标为未验证的数学文字，不能据此声明数学或视觉无损。表格单元格文字与独立的嵌套表格资源通过有序内容片段关联。显式换行保存在单元格原文中。图像、注释、上下标等生成标记在原文中保存 UTF-16 区间，长格预览在标记边界截断。图像引用绑定到所在单元格的输出行。该行的长格预览省略图像时，相关资源列出可用图像；表格数据叶的 `pictureResources` 按出现序号保存资源 URI。MOBI6 的 pagebreak 分段不等同于语义章节；空分段允许存在。ZIP64、多卷 ZIP、未支持的 MOBI 编码/结构会明确失败。
 
-新增 JavaScript 依赖声明兼容范围，锁文件记录实际安装版本。生产包把 `ebook-worker.js` 单独构建，依赖保持 external；运行身份包含依赖实际 ESM 实现、worker 实现与容量/投影配置。电子书的读取与投影在 Node 中完成。
+JavaScript 依赖声明兼容范围，锁文件记录实际安装版本。生产包单独构建 `ebook-worker.js`，依赖保持 external。运行身份包含依赖实际 ESM 实现、worker 实现与容量和投影配置。并发身份检查共享一次在途计算。发布时将已绑定的身份交给解析入口，解析入口在启动线程前复查已安装的实现。电子书的读取与投影在 Node 中完成。

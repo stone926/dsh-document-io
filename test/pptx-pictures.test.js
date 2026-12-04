@@ -9,7 +9,7 @@ import test from 'node:test';
 import { zipSync } from 'fflate';
 import sharp from 'sharp';
 import { DEFAULTS } from '../dist/document-service.js';
-import { loadPictureArtifacts, preparedPictures } from '../dist/picture-resources.js';
+import { loadPictureArtifacts, PICTURE_ASSETS, preparedPictures } from '../dist/picture-resources.js';
 import { PptxPictures } from '../dist/pptx-pictures.js';
 import { A, P, R } from '../dist/pptx-xml.js';
 import { XmlNode } from '../dist/word-xml.js';
@@ -72,7 +72,7 @@ test('picture inventory preserves PNG, oriented JPEG and animated GIF and WebP w
   const assets = preparedPictures(files);
   assert.deepEqual(warnings, []);
   assert.deepEqual(sharpRequests, []);
-  assert.deepEqual((await readdir(output)).sort(), ['picture-00000.png', 'picture-00001.jpg', 'picture-00002.gif', 'picture-00003.webp', manifest]);
+  assert.deepEqual((await readdir(output)).sort(), [PICTURE_ASSETS, manifest]);
   assert.deepEqual(assets.map(asset => asset.image), [png, jpeg, gif, webp]);
   assert.deepEqual(assets.map(asset => [asset.mimeType, asset.width, asset.height, asset.sourceImage.frameCount]), [
     ['image/png', 5, 3, undefined], ['image/jpeg', 3, 5, undefined], ['image/gif', 1, 1, 2], ['image/webp', 1, 1, 2],
@@ -89,7 +89,7 @@ test('picture inventory verifies package sources, deduplicates the unchanged PNG
   assert.equal(await pictures.available('outside', relationships), false);
   add('base.png'); add('copy.png'); add('base.png', { l: '25%' }); add('damaged.png'); add('outside', undefined, 'link');
   const manifest = await pictures.write(output, 1024 ** 2);
-  assert.deepEqual((await readdir(output)).sort(), ['picture-00000.png', 'picture-00002.png', 'picture-resources.json']);
+  assert.deepEqual((await readdir(output)).sort(), [PICTURE_ASSETS, manifest]);
   const { files, warnings } = await loadPictureArtifacts(output, manifest, 5, 1024 ** 2, config, new AbortController().signal);
   const [first, repeated, cropped, invalid, external] = preparedPictures(files);
   assert.deepEqual(first.image, png);
@@ -109,12 +109,13 @@ test('PPTX applies JPEG EXIF before cropping and records an unclipped transparen
   for (let index = 0; index < 12; index++) bytes[index * 3 + (index % 4 < 2 ? 0 : 2)] = 250;
   const jpeg = await sharp(bytes, { raw: { width: 4, height: 3, channels: 3 } }).jpeg({ chromaSubsampling: '4:4:4' })
     .withMetadata({ orientation: 6 }).toBuffer();
-  const { output, pictures, add } = await inventory(t, { 'tagged.jpg': jpeg });
+  const { output, pictures, add, config } = await inventory(t, { 'tagged.jpg': jpeg });
   add('tagged.jpg', { l: '-50000', t: '50000' });
   const manifest = await pictures.write(output, 1024 ** 2);
-  const [item] = JSON.parse(await readFile(join(output, manifest)));
+  const { files } = await loadPictureArtifacts(output, manifest, 1, 1024 ** 2, config, new AbortController().signal);
+  const [item] = preparedPictures(files);
   assert.deepEqual([item.width, item.height, item.sourceImage.exifOrientation], [5, 2, 6]);
-  const { data, info } = await sharp(await readFile(join(output, item.artifact))).raw().toBuffer({ resolveWithObject: true });
+  const { data, info } = await sharp(item.image).raw().toBuffer({ resolveWithObject: true });
   assert.equal(info.channels, 4);
   assert.deepEqual([...data.subarray(0, 8)], Array(8).fill(0));
   assert.ok(data[8] < 8 && data[9] < 8 && data[10] > 240 && data[11] === 255);
@@ -183,19 +184,20 @@ test('PPTX preserves APNG source bytes and uses its default image for static cro
     control(1), ...frameData(blue, 2), red.subarray(-12)]);
   const poster = Buffer.concat([red.subarray(0, 33), chunk('acTL', frames), ...defaultData,
     control(0), ...frameData(blue, 1), control(2), ...frameData(red, 3), red.subarray(-12)]);
-  const { output, pictures, add } = await inventory(t, { 'animated.png': animated, 'poster.png': poster });
+  const { output, pictures, add, config } = await inventory(t, { 'animated.png': animated, 'poster.png': poster });
   add('animated.png'); add('poster.png'); add('animated.png', { l: '50%' }); add('poster.png', { l: '50%' });
   const manifest = await pictures.write(output, 1024 ** 2);
-  const [item, separate, cropped, croppedPoster] = JSON.parse(await readFile(join(output, manifest)));
+  const { files } = await loadPictureArtifacts(output, manifest, 4, 1024 ** 2, config, new AbortController().signal);
+  const [item, separate, cropped, croppedPoster] = preparedPictures(files);
   assert.equal(item.sourceImage.frameCount, 2);
   assert.equal(separate.sourceImage.frameCount, 2);
-  assert.deepEqual(await readFile(join(output, item.artifact)), animated);
-  assert.deepEqual(await readFile(join(output, separate.artifact)), poster);
+  assert.deepEqual(item.image, animated);
+  assert.deepEqual(separate.image, poster);
   assert.deepEqual([cropped.sourceImage.frameCount, cropped.sourceImage.renderedFrame], [2, 1]);
   assert.equal(cropped.sourceImage.sourceSha256, digest(animated));
   assert.deepEqual([croppedPoster.sourceImage.frameCount, croppedPoster.sourceImage.renderedImage, croppedPoster.sourceImage.renderedFrame], [2, 'default', undefined]);
-  assert.equal(croppedPoster.artifact, cropped.artifact);
-  const png = await readFile(join(output, cropped.artifact));
+  assert.equal(croppedPoster.image, cropped.image);
+  const png = cropped.image;
   assert.equal(png.includes(Buffer.from('acTL')), false);
   assert.deepEqual([...(await sharp(png).raw().toBuffer())], [255, 0, 0]);
 });
@@ -213,4 +215,21 @@ test('picture output and source budgets preserve complete per-figure status rows
   const limitedManifest = await limited.pictures.write(limited.output, 400);
   const [entry] = JSON.parse(await readFile(join(limited.output, limitedManifest)));
   assert.equal(entry.reason, 'embedded-image-byte-budget');
+});
+
+test('the packed picture prefix leaves the logical image and manifest budget intact', async t => {
+  const png = await sharp({ create: { width: 8, height: 6, channels: 3, background: 'red' } }).png().toBuffer();
+  const full = await inventory(t, { 'red.png': png });
+  full.add('red.png');
+  const manifest = await full.pictures.write(full.output, 1024 ** 2);
+  const [row] = JSON.parse(await readFile(join(full.output, manifest)));
+  const { pictureIndex, artifact, evidenceKind, mimeType, width, height, sourceImage } = row;
+  const logicalBytes = Buffer.byteLength(JSON.stringify([{ pictureIndex, evidenceKind, artifact, mimeType, width, height, sourceImage }]));
+  const budget = logicalBytes + png.length;
+  const limited = await inventory(t, { 'red.png': png }, { maxArtifactBytes: budget });
+  limited.add('red.png');
+  await limited.pictures.write(limited.output, budget);
+  const { files, warnings } = await loadPictureArtifacts(limited.output, manifest, 1, budget, limited.config, new AbortController().signal);
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(preparedPictures(files)[0].image, png);
 });

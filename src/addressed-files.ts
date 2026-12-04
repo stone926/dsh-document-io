@@ -42,15 +42,17 @@ async function holds(path: string, bytes: Buffer): Promise<boolean> {
 
 async function replaceWith(directory: string, path: string, bytes: Buffer): Promise<void> {
   const staging = join(directory, `.addressed-${randomBytes(12).toString('hex')}`);
+  let moved = false;
   try {
     await writeFile(staging, bytes, { flag: 'wx', mode: 0o600 });
     try {
       await replaceFile(staging, path);
+      moved = true;
     } catch (error) {
       if (!await holds(path, bytes).catch(() => false)) throw error;
     }
   } finally {
-    await rm(staging, { force: true });
+    if (!moved) await rm(staging, { force: true });
   }
 }
 

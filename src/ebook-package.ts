@@ -1,25 +1,23 @@
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { inspectEbookZip } from './ebook-format.js';
-import { readEbookZipEntry } from './ebook-archive.js';
+import { EbookArchive } from './ebook-archive.js';
 import type { EbookImageManifest } from './ebook-images.js';
 import type { DocumentConfig } from './service-types.js';
 import { DocumentError } from './errors.js';
 import { decodeEpubFont, epubFontObfuscation, inspectEbookFontMetadata, type EpubFontResource } from './ebook-fonts.js';
 import { declaredEbookMediaType, decodeEpubPackageText, ebookMediaByteBudget, ebookMediaType, epubMediaDeclarations } from './ebook-media.js';
 
-export async function extractEbookPackage(bytes: Buffer, outputDir: string, manifest: EbookImageManifest, config: DocumentConfig, metadata: Record<string, unknown> = {}) {
+export async function extractEbookPackage(archive: EbookArchive, outputDir: string, manifest: EbookImageManifest, config: DocumentConfig, metadata: Record<string, unknown> = {}) {
   const seen = new Set(manifest.files.map(file => file.path));
   manifest.resources ??= [];
-  const entries = inspectEbookZip(bytes, config);
-  const entryMap = new Map(entries.flatMap(entry => [entry.name, ...(entry.aliases ?? [])].map(name => [name, entry] as const)));
+  const { entries, byName: entryMap } = archive;
   manifest.packageEntries = [...entryMap.keys()];
   const media = new Map<string, { mimeType: string; hrefs: Set<string> }>();
   if (typeof metadata.packagePath === 'string') {
     const packageEntry = entryMap.get(metadata.packagePath);
     if (!packageEntry) throw new DocumentError('DOCUMENT_CORRUPT', 'Selected EPUB media package is absent.');
-    const source = decodeEpubPackageText(readEbookZipEntry(bytes, packageEntry, config.maxXmlBytes));
+    const source = decodeEpubPackageText(archive.read(packageEntry, config.maxXmlBytes));
     for (const declaration of epubMediaDeclarations(source, metadata.packagePath, config.maxXmlBytes, config.maxArchiveEntries)) {
       const entry = entryMap.get(declaration.href);
       if (!entry) { manifest.issues.push({ key: `media:${declaration.href}`, source: declaration.href, code: 'EBOOK_MEDIA_RESOURCE_MISSING', message: 'Declared media is absent from the EPUB archive.' }); continue; }
@@ -51,7 +49,7 @@ export async function extractEbookPackage(bytes: Buffer, outputDir: string, mani
   for (const entry of entries) {
     const encrypted = obfuscation.get(entry.name), multimedia = media.get(entry.name), extension = /\.(css|ttf|otf|woff2?)$/i.exec(entry.name)?.[1]?.toLowerCase();
     if (!extension && !encrypted && !multimedia) continue;
-    const content = readEbookZipEntry(bytes, entry, multimedia && !encrypted ? ebookMediaByteBudget(config) : extension === 'css' ? config.maxXmlBytes : config.maxImageBytes);
+    const content = archive.read(entry, multimedia && !encrypted ? ebookMediaByteBudget(config) : extension === 'css' ? config.maxXmlBytes : config.maxImageBytes);
     if (encrypted) {
       const source = await save(content, extension && extension !== 'css' ? extension : 'ttf', 'application/octet-stream');
       try {

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { open, writeFile, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DocumentError, aborted, isSourceFailure, memoryFailure } from './errors.js';
 import { imageExtension } from './image-delivery.js';
@@ -8,7 +8,8 @@ import { WindowsMetafileRenderer } from './office-metafile.js';
 import { planStaticImage, rasterImageProvenance } from './office-static-image.js';
 import { staticImageInput } from './office-static-png.js';
 import { inspectOriginalImage, type OriginalImageInfo } from './original-image.js';
-import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE, MAX_PICTURES, PICTURE_MANIFEST, PICTURE_MANIFEST_BYTES } from './picture-resources.js';
+import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE, MAX_PICTURES, PICTURE_ASSET_HEADER_BYTES, PICTURE_ASSETS, PICTURE_MANIFEST,
+  PICTURE_MANIFEST_BYTES } from './picture-resources.js';
 import { pngAlphaRows } from './png-image.js';
 import type { PptxPicture } from './pptx-types.js';
 import { pptxPicturePng, type PptxCrop } from './pptx-picture-pixels.js';
@@ -23,6 +24,7 @@ const MAX_SOURCE_BYTES = 32 * 1024 ** 2;
 const COMPATIBILITY_BYTES = 16 * 1024 ** 2;
 const COMPATIBILITY_LIMITS = { maxImagePixels: 40_000_000, maxImageDimension: 8192 };
 const METAFILE_CACHE_BYTES = 4 * 1024 ** 2;
+const ASSET_BUFFER_BYTES = 256 * 1024;
 const PARAGRAPH_PREVIEW_BYTES = 1024 ** 2;
 const PARAGRAPH_PREVIEW_PIXELS = 2_000_000;
 const TOTAL_BUDGET = 'embedded-image-total-byte-budget';
@@ -71,6 +73,33 @@ function originalPicture(data: Buffer, hash: string, image: OriginalImageInfo): 
     imageKind: 'source', ...(orientation && { exifOrientation: orientation }),
     ...((frames > 1 || defaultIsFirstFrame !== undefined) && { frameCount: frames }),
   } };
+}
+
+class PicturePayload {
+  private file?: FileHandle;
+  private chunks: Buffer[] = [];
+  private bytes = 0;
+
+  constructor(private readonly path: string) {}
+
+  add(bytes: Buffer): Promise<void> | undefined {
+    const header = Buffer.allocUnsafe(PICTURE_ASSET_HEADER_BYTES);
+    header.writeUInt32LE(bytes.length);
+    this.chunks.push(header, bytes);
+    this.bytes += header.length + bytes.length;
+    if (this.bytes >= ASSET_BUFFER_BYTES) return this.flush();
+  }
+
+  async flush(): Promise<void> {
+    if (!this.chunks.length) return;
+    const bytes = Buffer.concat(this.chunks, this.bytes);
+    this.chunks = [];
+    this.bytes = 0;
+    this.file ??= await open(this.path, 'wx', 0o600);
+    await this.file.writeFile(bytes);
+  }
+
+  async close(): Promise<void> { await this.file?.close(); }
 }
 
 export class PptxPictures {
@@ -181,6 +210,14 @@ export class PptxPictures {
 
   async write(outputDir: string, maxBytes: number): Promise<string | undefined> {
     if (!this.entries.length) return;
+    const payload = new PicturePayload(join(outputDir, PICTURE_ASSETS));
+    try {
+      await this.writeInventory(outputDir, maxBytes, payload);
+      return PICTURE_MANIFEST;
+    } finally { await payload.close(); }
+  }
+
+  private async writeInventory(outputDir: string, maxBytes: number, payload: PicturePayload): Promise<void> {
     const encoded = this.entries.map(({ pictureIndex }) => compact(pictureIndex, TOTAL_BUDGET));
     let manifestSize = encoded.reduce((size, entry) => size + Buffer.byteLength(entry), encoded.length + 1);
     let assetBytes = 0;
@@ -232,7 +269,8 @@ export class PptxPictures {
         const additional = previous ? 0 : bytes.length;
         if (store(pictureIndex, { pictureIndex, evidenceKind: 'embedded-asset', ...output, sourceImage: savedEvidence(evidence) }, additional)) {
           if (!previous) {
-            await writeFile(join(outputDir, output.artifact), bytes, { flag: 'wx', mode: 0o600 });
+            const written = payload.add(bytes);
+            if (written) await written;
             outputs.set(imageHash, output);
             assetBytes += additional;
           }
@@ -245,7 +283,7 @@ export class PptxPictures {
       failed(result);
     }
     aborted(this.signal);
+    await payload.flush();
     await writeFile(join(outputDir, PICTURE_MANIFEST), `[${encoded.join(',')}]`, { flag: 'wx', mode: 0o600 });
-    return PICTURE_MANIFEST;
   }
 }

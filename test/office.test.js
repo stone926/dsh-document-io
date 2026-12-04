@@ -5,14 +5,25 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { OfficePdfAdapter } from '../dist/office-adapter.js';
 import { SingleFlight } from '../dist/cache.js';
-import { crc32, deflateRawSync } from 'node:zlib';
+import zlib, { crc32, deflateRawSync } from 'node:zlib';
+import { syncBuiltinESMExports } from 'node:module';
 import { createHash } from 'node:crypto';
 import { HostOfficeFiles } from '../dist/host-office-files.js';
 import { OfficeHost } from '../dist/office-host.js';
 import { OfficeNormalizer, validateNormalizedOffice } from '../dist/office-normalizer.js';
+import { zipMemberChunks } from '../dist/zip-inflate.js';
 
 const pdf = Buffer.from('%PDF-1.7\nsynthetic');
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('small ZIP members report allocation failure without retrying in the streaming decoder', async t => {
+  const original = Buffer.from('small ZIP member');
+  const packed = deflateRawSync(original);
+  const mock = t.mock.method(zlib, 'inflateRawSync', () => { throw Object.assign(new Error('allocation failed'), { code: 'Z_MEM_ERROR' }); });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  await assert.rejects(Array.fromAsync(zipMemberChunks(packed, 8, original.length)), { reason: 'memory-exhausted', retryable: true });
+});
 function pdfAdapter({ provider, ...options } = {}) {
   return new OfficePdfAdapter({ host: new OfficeHost(() => provider), ...options });
 }
@@ -29,13 +40,13 @@ async function temporary(t) {
 function compressedZip(entries) {
   const locals = [], directory = [];
   let offset = 0;
-  for (const [filename, content] of entries) {
-    const name = Buffer.from(filename), packed = deflateRawSync(content), crc = crc32(content);
+  for (const [filename, content, { size = content.length, tail = Buffer.alloc(0) } = {}] of entries) {
+    const name = Buffer.from(filename), packed = Buffer.concat([deflateRawSync(content), tail]), crc = crc32(content);
     const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50); local.writeUInt16LE(20, 4); local.writeUInt16LE(8, 8);
-    local.writeUInt32LE(crc, 14); local.writeUInt32LE(packed.length, 18); local.writeUInt32LE(content.length, 22); local.writeUInt16LE(name.length, 26);
+    local.writeUInt32LE(crc, 14); local.writeUInt32LE(packed.length, 18); local.writeUInt32LE(size, 22); local.writeUInt16LE(name.length, 26);
     locals.push(local, name, packed);
     const central = Buffer.alloc(46); central.writeUInt32LE(0x02014b50); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(8, 10);
-    central.writeUInt32LE(crc, 16); central.writeUInt32LE(packed.length, 20); central.writeUInt32LE(content.length, 24); central.writeUInt16LE(name.length, 28); central.writeUInt32LE(offset, 42);
+    central.writeUInt32LE(crc, 16); central.writeUInt32LE(packed.length, 20); central.writeUInt32LE(size, 24); central.writeUInt16LE(name.length, 28); central.writeUInt32LE(offset, 42);
     directory.push(central, name); offset += local.length + name.length + packed.length;
   }
   const central = Buffer.concat(directory), end = Buffer.alloc(22);
@@ -286,13 +297,19 @@ test('large compressed normalization validation yields to cancellation and never
 });
 
 test('async normalization validator checks complete compressed output, CRC corruption, and archive bounds', async () => {
-  const zip = compressedZip([
+  const members = [
     ['[Content_Types].xml', Buffer.from('<Types><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>')],
-    ['_rels/.rels', Buffer.from('<Relationships/>')], ['xl/workbook.xml', Buffer.from('<workbook/>')],
-  ]);
+    ['_rels/.rels', Buffer.from('<Relationships/>')],
+  ];
+  const book = ['xl/workbook.xml', Buffer.from('<workbook/>')];
+  const zip = compressedZip([...members, book]);
   const verified = await validateNormalizedOffice(zip, 'xlsx');
   assert.equal(verified.entries, 3); assert.ok(verified.uncompressedBytes > 10);
   await assert.rejects(validateNormalizedOffice(zip, 'xlsx', { maxUncompressedBytes: 10 }), { code: 'DOCUMENT_INVALID_OUTPUT' });
   const corrupted = Buffer.from(zip); corrupted[35] ^= 1;
   await assert.rejects(validateNormalizedOffice(corrupted, 'xlsx'), { code: 'DOCUMENT_INVALID_OUTPUT' });
+  await assert.rejects(validateNormalizedOffice(compressedZip([...members, [...book, { tail: Buffer.from([0]) }]]), 'xlsx'),
+    { code: 'DOCUMENT_INVALID_OUTPUT' });
+  await assert.rejects(validateNormalizedOffice(compressedZip([...members, [...book, { size: 1 }]]), 'xlsx'),
+    { code: 'DOCUMENT_INVALID_OUTPUT', message: 'Normalized OOXML expanded beyond its declared member size.' });
 });

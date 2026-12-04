@@ -37,6 +37,7 @@ test('EPUB public reading preserves spine order, source map and frozen continuat
   const { service, args } = await setup(t);
   const limit = 4;
   let result = await service.readResource({ ...args, limit });
+  assert.equal(service.cache.entries.size, 0);
   assert.equal(result.source.format, 'epub');
   assert.equal(result.source.locationKind, 'ebook-section');
   const uri = result.resourceUri, lines = [...result.lines];

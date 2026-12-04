@@ -11,6 +11,8 @@ import { rm } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { ResourceRegistry, parseResourceUri, hash, jsonBytes } from './resource-registry.js';
 import { SingleFlight } from './cache.js';
+import { addressedDigest } from './addressed-files.js';
+import { eachBounded, FILE_TASKS } from './bounded-tasks.js';
 import { cursorSupplied, foreignCursorMessage, revisionCursor, staleCursorMessage } from './reading-facts.js';
 import { DocumentError, aborted, isSourceFailure } from './errors.js';
 import { preparedPictures } from './picture-resources.js';
@@ -113,19 +115,21 @@ export class DocumentResources {
   project(state: ResourceState, parsed: DerivedArtifact, pictureResources: PreparedPicture[] = [], prefix = '', embedded?: EmbeddedOfficeReference[]) {
     return projectReading(this, state, parsed, pictureResources, prefix, undefined, embedded);
   }
-  private async preparePresentationPictures(state: ResourceState, parsed: DerivedArtifact): Promise<PreparedPicture[]> {
+  private async preparePresentationPictures(state: ResourceState, parsed: DerivedArtifact, signal: AbortSignal): Promise<PreparedPicture[]> {
     const pictureResources = preparedPictures(parsed.artifacts);
-    const stored = new Map<Buffer, { artifact: string; imageHash: string }>();
-    for (const item of pictureResources) if (item.image) {
-      let entry = stored.get(item.image);
-      if (!entry) {
-        entry = { artifact: await this.registry.putBytes(state, item.image, imageExtension(item.mimeType ?? 'image/png')), imageHash: hash(item.image) };
-        stored.set(item.image, entry);
+    const stored = new Map<Buffer, Promise<string>>();
+    await eachBounded(pictureResources, FILE_TASKS, async item => {
+      aborted(signal);
+      if (!item.image) return;
+      let pending = stored.get(item.image);
+      if (!pending) {
+        pending = this.registry.putBytes(state, item.image, imageExtension(item.mimeType ?? 'image/png'));
+        stored.set(item.image, pending);
       }
-      item.imageHash = entry.imageHash;
-      item.artifact = entry.artifact;
+      item.artifact = await pending;
+      item.imageHash = addressedDigest(item.artifact)!;
       delete item.image;
-    }
+    });
     return pictureResources;
   }
   private assertReadingPolicy(state: ResourceState) {
@@ -151,7 +155,7 @@ export class DocumentResources {
       }
       const parsed = await this.service.derive('parse', { ...bound.args, page, parserFingerprint: state.recipe.backend ?? undefined, signal: sharedSignal },
         { forPublication: true });
-      const pictures = await this.preparePresentationPictures(state, parsed);
+      const pictures = await this.preparePresentationPictures(state, parsed, sharedSignal);
       const embedded = await prepareEmbeddedOfficeReferences(this, bound, parsed, sharedSignal);
       const projection = projectSlideReading(this, state, page, parsed, pictures, embedded);
       return this.registry.locked(mount, current => {
@@ -177,13 +181,13 @@ export class DocumentResources {
       let parsed: DerivedArtifact, pictureResources: PreparedPicture[] = [], embedded: EmbeddedOfficeReference[] = [];
       try {
         parsed = await this.service.derive('parse', { ...bound.args, page: undefined, parserFingerprint: state.recipe.backend ?? undefined,
-          selection: state.recipe.selection ?? undefined, signal: sharedSignal }, { forPublication: isWorkbook(state.format) || isPresentation(state.format) });
+          selection: state.recipe.selection ?? undefined, signal: sharedSignal }, { forPublication: true });
         if (isEbook(state.format)) {
           const manifest = JSON.parse(parsed.artifacts['ebook-images.json']!.toString('utf8')) as EbookImageManifest;
           pictureResources = await prepareEbookPictures(manifest, parsed.artifacts, (bytes, suffix) => this.registry.putBytes(state, bytes, suffix));
         }
         if (isPresentation(state.format)) {
-          pictureResources = await this.preparePresentationPictures(state, parsed);
+          pictureResources = await this.preparePresentationPictures(state, parsed, sharedSignal);
           embedded = await prepareEmbeddedOfficeReferences(this, bound, parsed, sharedSignal);
         }
       } catch (caught) {

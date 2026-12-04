@@ -1,8 +1,26 @@
 import { crc32, inflateRawSync } from 'node:zlib';
-import type { ZipEntry } from './ebook-format.js';
+import { inspectEbookZip, type ZipEntry } from './ebook-format.js';
 import { DocumentError } from './errors.js';
+import type { DocumentConfig } from './service-types.js';
 
 const corrupt = (message: string): never => { throw new DocumentError('DOCUMENT_CORRUPT', message, { backend: 'node-ebook' }); };
+
+export class EbookArchive {
+  readonly entries: readonly ZipEntry[];
+  readonly byName = new Map<string, ZipEntry>();
+
+  constructor(private readonly bytes: Buffer, config: Pick<DocumentConfig, 'maxArchiveEntries' | 'maxUncompressedBytes'>) {
+    this.entries = inspectEbookZip(bytes, config);
+    for (const entry of this.entries) {
+      this.byName.set(entry.name, entry);
+      for (const alias of entry.aliases ?? []) this.byName.set(alias, entry);
+    }
+  }
+
+  read(entry: ZipEntry, maxBytes: number): Buffer {
+    return readEbookZipEntry(this.bytes, entry, maxBytes);
+  }
+}
 
 export function readEbookZipEntry(bytes: Buffer, entry: ZipEntry, maxBytes: number): Buffer {
   if (![entry.dataOffset, entry.compressedSize].every(value => Number.isSafeInteger(value) && value >= 0)

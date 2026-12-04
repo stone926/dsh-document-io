@@ -8,6 +8,13 @@ import { DocumentService } from '../dist/document-service.js';
 import { exportEbookEvidence } from '../dist/ebook-evidence.js';
 import { readEvidence } from '../dist/ebook-evidence-store.js';
 import { safeLines } from '../dist/resource-projection-utils.js';
+import { traceEvidenceReads } from './ebook-fixtures.js';
+
+async function corruptChunk(registry, state, chunk) {
+  const path = join(await registry.directory(state.mount), chunk.file), bytes = await readFile(path);
+  bytes[chunk.offset + chunk.bytes - 1] ^= 1;
+  await writeFile(path, bytes);
+}
 
 async function setup(t, { repeats = 80, paragraphs = 0, extraHtml = '' } = {}) {
   const extra = Array.from({ length: paragraphs }, (_, index) => `<p>Source paragraph ${index} with quotation &quot; and 雪.</p>`).join('');
@@ -66,8 +73,7 @@ test('public compact ebook evidence preserves complete windows, frozen line widt
 test('tampered compact source-map evidence is rejected without breaking independent body continuation', async t => {
   const { service, args, root, uri } = await setup(t), registry = service.resources.registry;
   const state = await registry.load(root.source.mount), map = state.resources['source-map.json'];
-  const path = join(await registry.directory(state.mount), map.ebookEvidence.bytes.chunks[0]), original = await readFile(path);
-  const corrupted = Buffer.from(original); corrupted[corrupted.length - 1] ^= 1; await writeFile(path, corrupted);
+  await corruptChunk(registry, state, map.ebookEvidence.bytes.chunks[0]);
   await assert.rejects(service.readResource({ ...args, resourceUri: uri('source-map.json') }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
   await assert.rejects(service.exportResource({ ...args, resourceUri: uri('source-map.json'), exportFormat: 'json' }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
   const body = await service.readResource({ ...args, resourceUri: root.resourceUri, offset: 2, limit: 2 });
@@ -77,11 +83,7 @@ test('tampered compact source-map evidence is rejected without breaking independ
 test('ebook JSON windows use bounded byte chunks and reproduce the complete compact source evidence', async t => {
   const { service, args, root, uri } = await setup(t, { repeats: 30_000, paragraphs: 1800 });
   const registry = service.resources.registry, state = await registry.load(root.source.mount);
-  const readBytes = registry.bytes.bind(registry), accessed = new Set();
-  registry.bytes = async (current, name) => {
-    if (name.endsWith('.ebjson')) accessed.add(name);
-    return readBytes(current, name);
-  };
+  const accessed = traceEvidenceReads(t);
   const leaves = state.resources;
   assert.equal(leaves['reading.txt'].ebookEvidence.kind, 'book');
   assert.equal(leaves['sections/1/reading.txt'].ebookEvidence.kind, 'section');
@@ -134,17 +136,14 @@ test('ebook JSON windows use bounded byte chunks and reproduce the complete comp
   }
   const lateChunk = leaves['data.json'].ebookEvidence.bytes.chunks.at(-1);
   const badIndex = structuredClone(leaves['data.json'].ebookEvidence);
-  badIndex.bytes.chunks[badIndex.bytes.chunks.length - 1] = 'source.bin';
+  badIndex.bytes.chunks.at(-1).file = 'source.bin';
   const reader = readEvidence(registry, state, badIndex.bytes);
   assert.equal((await reader.lines(badIndex.lines, 0, { offset: 1, limit: 40 })).length, 40);
   await assert.rejects(reader.compact([0, badIndex.bytes.size]), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
   badIndex.lines.checkpoints[1] = badIndex.lines.end;
   await assert.rejects(reader.lines(badIndex.lines, 0, { offset: 1, limit: 40 }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
 
-  const path = join(await registry.directory(state.mount), lateChunk), original = await readFile(path);
-  const corrupted = Buffer.from(original);
-  corrupted[corrupted.length - 1] ^= 1;
-  await writeFile(path, corrupted);
+  await corruptChunk(registry, state, lateChunk);
   const first = await service.readResource({ ...args, resourceUri: uri('data.json'), limit: 40 });
   assert.equal(first.lines.length, 40);
   await assert.rejects(exportBytes('data.json'), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
@@ -158,12 +157,7 @@ test('a reopened ebook bounds full evidence exports using its current budget and
     services.push(reopened);
     return reopened;
   };
-  const small = reopen(128 * 1024), registry = small.resources.registry;
-  const readBytes = registry.bytes.bind(registry), accessed = new Set();
-  registry.bytes = async (current, name) => {
-    if (name.endsWith('.ebjson')) accessed.add(name);
-    return readBytes(current, name);
-  };
+  const small = reopen(128 * 1024), accessed = traceEvidenceReads(t);
   for (const route of ['data.json', 'sections/1/meta.json']) {
     const window = await small.readResource({ ...args, resourceUri: uri(route), offset: 129, limit: 40 });
     assert.equal(window.lines.length, 40);
@@ -209,16 +203,10 @@ test('ebook JSON windows stop at the printed byte cap before reading an unrelate
   const registry = reopened.resources.registry, state = await registry.load(root.source.mount);
   const store = state.resources[route].ebookEvidence.bytes;
   assert.ok(store.chunks.length > 3);
-  const path = join(await registry.directory(state.mount), store.chunks[2]);
-  const bad = await readFile(path);
-  bad[bad.length - 1] ^= 1;
-  await writeFile(path, bad);
-
-  const readBytes = registry.bytes.bind(registry), seen = new Set();
-  registry.bytes = async (current, name) => {
-    if (name.endsWith('.ebjson')) seen.add(name);
-    return readBytes(current, name);
-  };
+  const first = store.chunks[0];
+  assert.equal(first.file, store.chunks[2].file);
+  await corruptChunk(registry, state, store.chunks[2]);
+  const seen = traceEvidenceReads(t);
   const longLine = expected.findIndex((line, index) => line.startsWith('[continued] ') &&
     Buffer.byteLength(`${index + 1}: ${line}\n`) > maxOutputBytes) + 1;
   assert.ok(longLine > 1);
@@ -236,7 +224,7 @@ test('ebook JSON windows stop at the printed byte cap before reading an unrelate
     const window = await reopened.readResource({ ...args, resourceUri, offset, limit: 2000, cursor });
     assert.deepEqual(window.lines, wanted);
     assert.ok(window.lines.length < 40);
-    assert.deepEqual([...seen], [store.chunks[0]]);
+    assert.deepEqual([...seen], [`${first.file}:${first.offset}`]);
     cursor = window.cursor;
   }
   await assert.rejects(reopened.exportResource({ ...args, resourceUri, exportFormat: 'json' }), {
@@ -274,11 +262,7 @@ test('large ebook table data accepts a late first window and exports full cell a
   assert.match(html, /Nested table source/);
   const expected = safeLines(JSON.stringify(table, null, 2).split('\n'), 160).lines;
 
-  const readBytes = registry.bytes.bind(registry), accessed = new Set();
-  registry.bytes = async (current, name) => {
-    if (name.endsWith('.ebjson')) accessed.add(name);
-    return readBytes(current, name);
-  };
+  const accessed = traceEvidenceReads(t);
   let cursor;
   for (const [offset, limit] of [[Math.floor(expected.length * 0.82), 40], [Math.floor(expected.length / 2), 50], [1, 40]]) {
     accessed.clear();

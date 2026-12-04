@@ -144,7 +144,7 @@ Word 源图把预览保存为计划。`artifact.source` 记录包内 part 或 DO
 
 `WordLeaf.revision` 标识叶的修订，服务将它与登记 key 和资源路由一同用于计算窗口的 cursor。持久化叶采用内容寻址的产物名，`binary/body/reading.txt` 等按需投影采用源图身份及投影选项摘要，动态元数据采用其所呈现的依赖和状态摘要。规范化图重试期间，原始二进制和字段盘点继续使用各自的产物身份。规范化源图刷新清空其派生投影并更新 generation。投影发布前核对来源图，拒绝写入旧图的计算结果。`WordResources.current` 在发布前核对来源版本，失败诊断包含检查阶段、版本短摘要、版本相等状态及大小对比。
 
-资源根目录为 `.agents/docio/resources-v7`。registry 保存正文索引、源图、证据索引、图像和投影的内容地址。需要完整源图时，线程写出 `word-graph.jsonl` 和本次请求所需的投影文件。宿主通过 `registry.putFile` 校验并安装文件，再在 mount 的锁内登记指针。完整正文投影使用 `reading.json`，超出其预算时保留源图。`doc-binary-artifacts.ts` 在子进程的私有任务目录分批写入 `word-graph.json`，并用 `word-manifest-v1` 记录图的路径、大小和摘要。宿主验证产物，再将图转存为行式存储。别名更新在跨进程锁内完成来源复查，先提交私有状态，最后替换公开指针。`window.next` 携带 cursor；宿主再次缩小窗口时保留该 token，即使服务原结果已到 EOF。
+资源根目录为 `.agents/docio/resources-v7`。registry 保存正文索引、源图、证据索引、图像和投影的内容地址。大型 DOCX 正文索引在字节预算内保存分批投影已准入的包内图片预览计划。后续 `read_image` 校验索引与源快照的身份，以记录的包部件、摘要、尺寸及裁剪信息交付图片。预览路径未命中索引时使用完整源图。需要完整源图时，线程写出 `word-graph.jsonl` 和本次请求所需的投影文件。宿主通过 `registry.putFile` 校验并安装文件，再在 mount 的锁内登记指针。完整正文投影使用 `reading.json`，超出其预算时保留源图。`doc-binary-artifacts.ts` 在子进程的私有任务目录分批写入 `word-graph.json`，并用 `word-manifest-v1` 记录图的路径、大小和摘要。宿主验证产物，再将图转存为行式存储。别名更新在跨进程锁内完成来源复查，先提交私有状态，最后替换公开指针。`window.next` 携带 cursor；宿主再次缩小窗口时保留该 token，即使服务原结果已到 EOF。
 
 每个服务实例按 mount 和内容寻址 artifact 复用已解析且深度冻结的 Word 源图、持久文字投影；LRU 至多保存 8 项，累计计费上限为 64 MiB、`cacheMaxBytes` 与 `maxArtifactBytes` 的最小值。计费采用产物字节与遍历后的保守对象/字符串估算中较大者，超过上限的图仅在当前请求中持有；实际引擎堆占用随结构变化。每次复用仍重新读取文件并验证路径、大小和 SHA-256，源图同时复核来源摘要。持久叶的 `wordReadSummary` 绑定源摘要和 graph artifact，并携带责任统计与原始字段标志，使暖读可验证图身份而无需展开全图；cursor 由投影产物名直接得出，不对全部行重新计算摘要。窗口只复制返回的引用、告警和统计元数据，服务关闭释放缓存。资源绑定继续对来源做授权、快照及版本校验；已有注册按需读取经过摘要验证的 `source.bin`，首次创建注册时取得源快照字节。
 

@@ -145,6 +145,24 @@ test('a linked manifest stylesheet can suppress verse bullets and SVG children a
   assert.equal(parsed.document.pictures[0].alt, '');
 });
 
+test('identical stylesheets preserve their section-local cascade order and source hrefs', async t => {
+  const opf = '<package><manifest><item id="one" href="chapter.xhtml" media-type="application/xhtml+xml"/><item id="two" href="second.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>';
+  const shared = '<style>p { color: red }</style>';
+  const parsed = await reading(t, `${shared}<style>p { color: blue }</style><p>First</p>`, {
+    'OPS/book.opf': opf,
+    'OPS/second.xhtml': `<html><head><style>p { color: blue }</style>${shared}</head><body><p>Second</p></body></html>`,
+  });
+  const colors = parsed.document.sections.map(section => {
+    const paragraph = section.styledContent.find(node => node.tag === 'p');
+    const color = section.styles[paragraph.styleId].evidence.find(item => item.property === 'color');
+    return { value: color.value, href: color.href };
+  });
+  assert.deepEqual(colors, [
+    { value: 'blue', href: 'OPS/chapter.xhtml#style-2' },
+    { value: 'red', href: 'OPS/second.xhtml#style-2' },
+  ]);
+});
+
 test('a section without reading blocks carries an explicit completeness warning', async t => {
   const parsed = await reading(t, '<script>ignored()</script>');
   assert.equal(parsed.document.texts.length, 0);

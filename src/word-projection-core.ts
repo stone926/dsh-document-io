@@ -221,16 +221,16 @@ export function buildContext(graph: WordGraph, options: WordProjectionOptions): 
   const lossEvidence: KnownLossIndex = { sources: new Set(), checked: new Set(), unowned: new Set(), complete: false };
   for (const object of graph.objects) {
     if (!object || typeof object.sourceId !== 'string' || !object.sourceId || objects.has(object.sourceId) || typeof object.kind !== 'string' || typeof object.route !== 'string'
-      || !object.route || !/^[A-Za-z0-9_./-]+$/.test(object.route) || object.route.split('/').some(s => !s || s === '.' || s === '..') || routes.has(object.route)
+      || !/^[A-Za-z0-9_./-]+$/.test(object.route) || /^\/|\/$|\/\/|(?:^|\/)\.{1,2}(?:\/|$)/.test(object.route) || routes.has(object.route)
       || !Array.isArray(object.childIds) || !Array.isArray(object.representationIds) || !Array.isArray(object.issueIds) || !record(object.attributes) || !record(object.locator)) fail('Invalid or duplicate Word source identity/route.');
     objects.set(object.sourceId, object); routes.set(object.route, object);
   }
+  const owned = new Set<string>();
   for (const object of graph.objects) {
-    const seen = new Set<string>();
     for (const id of object.childIds) {
       const child = objects.get(id);
-      if (!child || child.parentId !== object.sourceId || seen.has(id)) fail('Word child identity is missing, duplicated, or belongs to another parent.');
-      seen.add(id);
+      if (!child || child.parentId !== object.sourceId || owned.has(id)) fail('Word child identity is missing, duplicated, or belongs to another parent.');
+      owned.add(id);
     }
     if (object.kind === 'field' && object.attributes.continuationSourceIds !== undefined) {
       if (!Array.isArray(object.attributes.continuationSourceIds)) fail('Invalid field continuation index.');
@@ -263,10 +263,10 @@ export function buildContext(graph: WordGraph, options: WordProjectionOptions): 
   for (const story of graph.stories) {
     if (!story || typeof story.id !== 'string' || stories.has(story.id) || typeof story.route !== 'string' || !Array.isArray(story.rootIds)) fail('Invalid Word story.');
     stories.set(story.id, story);
-    const roots = new Set<string>();
     for (const id of story.rootIds) {
-      if (!objects.has(id) || objects.get(id)!.storyId !== story.id || objects.get(id)!.parentId !== null || roots.has(id)) fail('Word story root has no matching unique source object.');
-      roots.add(id);
+      const root = objects.get(id);
+      if (!root || root.storyId !== story.id || root.parentId !== null || owned.has(id)) fail('Word story root has no matching unique source object.');
+      owned.add(id);
     }
   }
   for (const object of graph.objects) {
@@ -276,12 +276,15 @@ export function buildContext(graph: WordGraph, options: WordProjectionOptions): 
       if (!representation || (representation.ownerId ?? representation.sourceId) !== object.sourceId) fail('Word representation does not belong to its referenced source object.');
     }
   }
-  const owned = new Set([...graph.stories.flatMap(story => story.rootIds), ...graph.objects.flatMap(object => object.childIds)]);
-  const settled = new Set<string>();
+  const settled = new Set<string>(), path = new Set<string>();
   for (const object of graph.objects) {
     if (!owned.has(object.sourceId)) fail('Word source object has no source-order occurrence.');
+    if (settled.has(object.sourceId)) continue;
+    if (object.parentId === null || settled.has(object.parentId)) {
+      settled.add(object.sourceId);
+      continue;
+    }
     let item: WordObject | undefined = object;
-    const path = new Set<string>();
     while (item && !settled.has(item.sourceId)) {
       if (path.has(item.sourceId) || path.size >= 128) fail('Word graph ancestry is cyclic or too deep.');
       path.add(item.sourceId);
@@ -289,6 +292,7 @@ export function buildContext(graph: WordGraph, options: WordProjectionOptions): 
       item = item.parentId === null ? undefined : objects.get(item.parentId);
     }
     for (const id of path) settled.add(id);
+    path.clear();
   }
   const issuesByOwner = new Map<string, WordIssue[]>(), knownLossSourceIds = new Set<string>(), structuralRevisionSourceIds = new Set<string>();
   for (const issue of graph.issues) {

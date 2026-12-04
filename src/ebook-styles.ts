@@ -5,7 +5,8 @@ export interface EbookStylesheet { href: string; source: string; unevaluated: st
 export interface StyleEvidence { property: string; value: string; selector: string; href: string; important: boolean; inherited?: boolean }
 export interface EbookStyle { values: Record<string, string>; evidence: StyleEvidence[]; own: Record<string, string> }
 interface Declaration { property: string; value: string; important: boolean }
-interface Rule { selector: string; parts: string[]; relations: string[]; specificity: number; declarations: Declaration[]; href: string }
+interface Rule { selector: string; parts: string[]; relations: string[]; specificity: number; declarations: Declaration[]; key: string }
+interface CompiledStylesheet { rules: Rule[]; unevaluated: string[] }
 const inherited = new Set(['color', 'font-size', 'font-family', 'font-style', 'font-weight', 'line-height', 'text-align', 'text-indent', 'visibility', 'writing-mode', '-webkit-writing-mode', 'list-style-type']);
 const properties = new Set([...inherited, 'display', 'text-decoration', 'vertical-align', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left']);
 const attribute = (node: Element, name: string) => node.attrs.find(item => item.name === name)?.value ?? '';
@@ -84,14 +85,15 @@ function matches(node: Element, rule: Rule, index = rule.parts.length - 1, memo 
   return remember(false);
 }
 
-export class EbookStyles {
-  readonly stylesheets: EbookStylesheet[] = [];
-  private readonly rules: Rule[] = [];
-  private readonly candidates = new Map<string, number[]>();
-  private readonly cache = new WeakMap<Element, EbookStyle>();
+export class EbookStylesheetCache {
+  private readonly compiled = new Map<string, CompiledStylesheet>();
+
   constructor(private readonly maxRules: number, private readonly exceeded: () => never) {}
-  add(href: string, source: string) {
-    const sheet: EbookStylesheet = { href, source, unevaluated: [] }; this.stylesheets.push(sheet);
+
+  get(source: string): CompiledStylesheet {
+    const cached = this.compiled.get(source);
+    if (cached) return cached;
+    const sheet: CompiledStylesheet = { rules: [], unevaluated: [] };
     const css = withoutComments(source), ranges: { selector: string; body: string; nested: boolean }[] = [];
     let start = 0, body = 0, depth = 0, quote = '', nested = false, head = '';
     for (let i = 0; i < css.length; i++) {
@@ -108,14 +110,40 @@ export class EbookStyles {
       const values = declarations(range.body);
       for (const value of split(range.selector, ',').map(item => item.trim())) {
         const parsed = selector(value); if (!parsed) { sheet.unevaluated.push(value); continue; }
-        if (this.rules.length >= this.maxRules) this.exceeded();
+        if (sheet.rules.length >= this.maxRules) this.exceeded();
         const last = parsed.parts.at(-1)!, id = /#([\w-]+)/.exec(last)?.[1], cls = /\.([\w-]+)/.exec(last)?.[1], type = /^[a-z][\w-]*/i.exec(last)?.[0];
         const key = id ? `#${id}` : cls ? `.${cls}` : type ? type.toLowerCase() : '*';
-        const indexes = this.candidates.get(key) ?? []; indexes.push(this.rules.length); this.candidates.set(key, indexes);
-        this.rules.push({ selector: value, ...parsed, declarations: values, href });
+        sheet.rules.push({ selector: value, ...parsed, declarations: values, key });
       }
     }
+    if (source.length <= 512 * 1024 && sheet.rules.length <= 4_096) {
+      if (this.compiled.size === 8) this.compiled.delete(this.compiled.keys().next().value!);
+      this.compiled.set(source, sheet);
+    }
+    return sheet;
   }
+}
+
+export class EbookStyles {
+  readonly stylesheets: EbookStylesheet[] = [];
+  private readonly rules: { rule: Rule; href: string }[] = [];
+  private readonly candidates = new Map<string, number[]>();
+  private readonly cache = new WeakMap<Element, EbookStyle>();
+
+  constructor(private readonly maxRules: number, private readonly exceeded: () => never, private readonly sheets: EbookStylesheetCache) {}
+
+  add(href: string, source: string) {
+    const { rules, unevaluated } = this.sheets.get(source);
+    if (this.rules.length + rules.length > this.maxRules) this.exceeded();
+    this.stylesheets.push({ href, source, unevaluated });
+    for (const rule of rules) {
+      const indexes = this.candidates.get(rule.key) ?? [];
+      indexes.push(this.rules.length);
+      this.candidates.set(rule.key, indexes);
+      this.rules.push({ rule, href });
+    }
+  }
+
   style(node: Element): EbookStyle {
     const cached = this.cache.get(node); if (cached) return cached;
     const parent = node.parentNode && 'tagName' in node.parentNode ? this.style(node.parentNode) : undefined;
@@ -135,8 +163,9 @@ export class EbookStyles {
     };
     const indexes = new Set<number>();
     for (const key of ['*', node.tagName, `#${attribute(node, 'id')}`, ...attribute(node, 'class').split(/\s+/).filter(Boolean).map(value => `.${value}`)]) for (const index of this.candidates.get(key) ?? []) indexes.add(index);
-    for (const index of [...indexes].sort((a, b) => a - b)) { const rule = this.rules[index]!; if (matches(node, rule)) apply(rule.declarations, rule.specificity, rule.selector, rule.href); }
-    apply(declarations(attribute(node, 'style')), 1e13, '[style]', '#inline');
+    for (const index of [...indexes].sort((a, b) => a - b)) { const { rule, href } = this.rules[index]!; if (matches(node, rule)) apply(rule.declarations, rule.specificity, rule.selector, href); }
+    const inline = attribute(node, 'style');
+    if (inline) apply(declarations(inline), 1e13, '[style]', '#inline');
     const result = { values, own, evidence: [...evidence.values()] }; this.cache.set(node, result); return result;
   }
 }

@@ -24,6 +24,8 @@ Node JSONL 响应由 [node-worker-server.ts](../../src/node-worker-server.ts) �
 | `render_static_image` | Office 子进程通过 `windows-gdiplus`（Windows）或 `metafile-svg` 生成 Word 源图所引用的 WMF/EMF 静态预览 |
 | `word_legacy` / `word_binary` / `word_prepare_doc` | 原 DOC ObjectPool/字段盘点、原始二进制主 story 图及归一化前字段书签副本。二进制图通过带摘要 manifest 返回，legacy/preparation metadata 通过独立 artifact 返回。 |
 
+Office 子进程保留最近一次 DOC 盘点的字段条目（盘点产物至多 1 MiB）。后续书签准备在请求的原文件 SHA-256 与生效配置均匹配时复用条目，并重新核对原文件摘要和候选字段。子进程处理下一次 DOC 二进制操作时释放先前保留的条目。
+
 ## 解析事实
 
 Node PDF 进程使用同一 PDFium 后端检查物理页、提取文字并生成页图。默认的文字和图像队列各自调度。任一队列需要启动进程时，另一队列的空闲进程可转给它使用。有在途或排队任务时各自保留进程。开始执行未命中缓存的其他格式解析、Word 线程任务或旧 Office 归一化时，空闲 PDF 进程会释放。`render_page` 返回 PNG 尺寸和实际裁剪坐标。公共 PDF 文字、文字导出及 Word 布局页的文本处理见 [PDF 原生文字](resources-and-reading.md#pdf-原生文字)。

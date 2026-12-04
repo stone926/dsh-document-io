@@ -16,6 +16,7 @@ export interface WorkerRequestData {
   page?: number;
   slidePages?: readonly number[];
   originalPpt?: OriginalPptSource;
+  originalDocSha256?: string;
   embeddedDepth?: number;
   pageLimit?: boolean;
   expectedPageCount?: number;

@@ -548,7 +548,7 @@ export function projectWordReadingBatch(graph: WordGraph, options: WordProjectio
     readingContext(graph, options, plain);
   const projected = textResource(body.lines, ctx, undefined, body.blocks, body.spans, undefined, Infinity);
   return {
-    ...projected, coverage: coverage(ctx),
+    ...projected, coverage: coverage(ctx), assets: ctx.assets,
     sourceAlerts: projected.alerts.slice(0, sourceAlertCount),
     readingAlerts: projected.alerts.slice(sourceAlertCount, readingAlertCount),
     documentAlerts: projected.alerts.slice(readingAlertCount),

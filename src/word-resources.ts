@@ -12,7 +12,7 @@ import type { WordProjectionLimits, WordReadingRequest } from './word-reader-typ
 import { addWordSourceAlerts, hasOriginalFieldEquations, isBodyReading, isStoredWordLeaf, storedViewBytes, storedWordView } from './word-reading-view.js';
 import type { StoredWordResource } from './word-reading-view.js';
 import { isWordEvidenceRoute, WordEvidenceWindows } from './word-evidence-windows.js';
-import { WordSourceEvidence } from './word-source-evidence.js';
+import { WordSourceEvidence, type WordEvidenceSource } from './word-source-evidence.js';
 import { isPngOf } from './office-static-png.js';
 import { WordBodyWindows } from './word-body-windows.js';
 import { WordInventoryWindows, wordInventoryRoute } from './word-inventory-windows.js';
@@ -582,6 +582,8 @@ export class WordResources {
     let state = bound.state;
     if (route && !route.startsWith('layout/')) {
       const binary = route.startsWith('binary/');
+      const preview = !binary ? await this.bodyWindows.preview(state, route) : undefined;
+      if (preview) return this.savedPreview(bound, state, { source: { origin: 'original' } }, route, preview, output);
       const selected = binary ? await this.ensureBinaryGraph(bound) : await this.loadGraph(bound); state = selected.state;
       const recipe = projectWordResource(selected.graph, binary ? this.binaryRoute(route) : route, binary ? this.binaryOptions(state) : this.options(state));
       return this.savedPreview(bound,state,selected.graph,route,recipe,output);
@@ -625,11 +627,11 @@ export class WordResources {
       alerts: (recipe.metadata?.warnings ?? []).map(alert),
     };
   }
-  private async savedPreview(bound: BoundResource, state: ResourceState, graph: WordGraph, route: string, projected: ReturnType<typeof projectWordResource>,
+  private async savedPreview(bound: BoundResource, state: ResourceState, evidence: WordEvidenceSource, route: string, projected: ReturnType<typeof projectWordResource>,
     output: 'attachment' | 'png'): Promise<ResourceRenderResult> {
     if (!projected || projected.type !== 'image' || !projected.artifact && !projected.wordPreview) fail('UNSUPPORTED_REPRESENTATION', 'A verified static preview is unavailable; read the object recovery resource.');
-    const original = output === 'attachment' ? await this.evidence.original(state, graph, projected, bound.args.signal) : undefined;
-    const pixels = original ?? await this.savedPng(bound, state, graph, projected);
+    const original = output === 'attachment' ? await this.evidence.original(state, evidence, projected, bound.args.signal) : undefined;
+    const pixels = original ?? await this.savedPng(bound, state, evidence, projected);
     await this.current(bound, 'saved-preview-return');
     return {
       ...projected.metadata,
@@ -644,8 +646,8 @@ export class WordResources {
       alerts: [alert('Saved media/preview; object content and original page appearance are not independently verified.')],
     };
   }
-  private async savedPng(bound: BoundResource, state: ResourceState, graph: WordGraph, projected: ImageResource) {
-    const recipe: ImageResource = projected.artifact ? projected : await this.evidence.preview(bound, state, graph, projected);
+  private async savedPng(bound: BoundResource, state: ResourceState, evidence: WordEvidenceSource, projected: ImageResource) {
+    const recipe: ImageResource = projected.artifact ? projected : await this.evidence.preview(bound, state, evidence, projected);
     const bytes = await this.registry.bytes(state, recipe.artifact!);
     if (hash(bytes) !== recipe.imageHash) fail('RESOURCE_REPRODUCTION_MISMATCH', 'Word preview bytes failed integrity verification.');
     const width = recipe.metadata?.width, height = recipe.metadata?.height;

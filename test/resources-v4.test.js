@@ -296,7 +296,9 @@ test('slide resources and portable exports follow the relative markers without r
     const result = await request(op, args);
     if (op !== 'parse' || args.page === 2) return result;
     parses++;
-    await writeFile(join(args.outputDir, 'picture-00000.png'), picture);
+    const header = Buffer.alloc(4);
+    header.writeUInt32LE(picture.length);
+    await writeFile(join(args.outputDir, 'picture-assets.bin'), Buffer.concat([header, picture]));
     await writeFile(join(args.outputDir, 'picture-resources.json'), JSON.stringify([0, 1].map(pictureIndex => ({
       pictureIndex, evidenceKind: 'embedded-asset', artifact: `picture-0000${pictureIndex}.png`, mimeType: 'image/png', width: 1, height: 1,
     }))));

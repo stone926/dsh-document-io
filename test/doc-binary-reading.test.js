@@ -171,7 +171,7 @@ test('Office worker inventories and bookmarks an equation under its CFB director
   assert.equal(field.equation.path, streamPath);
   assert.equal(field.equation.text, '\\mathrm{x}');
   const outputDir = join(directory, 'preparation');
-  const prepared = await worker.request('word_prepare_doc', { source, outputDir, format: 'doc' });
+  const prepared = await worker.request('word_prepare_doc', { source, outputDir, format: 'doc', originalDocSha256: result.sourceSha256 });
   const metadata = await readJson(join(outputDir, prepared.artifacts.preparation));
   assert.equal(metadata.status, 'prepared', JSON.stringify(metadata.diagnostics));
   assert.equal(metadata.mapping[0].storagePath, storage);
@@ -183,6 +183,11 @@ test('Office worker inventories and bookmarks an equation under its CFB director
   } finally {
     copy.file.close();
   }
+  const standalone = join(directory, 'standalone');
+  const rebuilt = await worker.request('word_prepare_doc', { source, outputDir: standalone, format: 'doc' });
+  assert.equal(rebuilt.preparedSha256, prepared.preparedSha256);
+  const standaloneMetadata = await readJson(join(standalone, rebuilt.artifacts.preparation));
+  assert.deepEqual({ ...standaloneMetadata, preparedPath: metadata.preparedPath, normalizationPath: metadata.normalizationPath }, metadata);
   assert.deepEqual(await readFile(source), bytes);
 });
 

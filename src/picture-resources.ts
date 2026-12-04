@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { setImmediate as yieldLoop } from 'node:timers/promises';
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment';
 import type { DocumentConfig } from './service-types.js';
 import type { PreparedPicture } from './resource-types.js';
@@ -8,6 +9,8 @@ import { imageExtension, isImageMediaType } from './image-delivery.js';
 import { inspectOriginalImage } from './original-image.js';
 
 export const PICTURE_MANIFEST = 'picture-resources.json';
+export const PICTURE_ASSETS = 'picture-assets.bin';
+export const PICTURE_ASSET_HEADER_BYTES = 4;
 export const PICTURE_MANIFEST_BYTES = 8 * 1024 * 1024;
 export const MAX_PICTURES = 10000;
 export const EMBEDDED_IMAGE_RENDERER_UNAVAILABLE = 'embedded-image-renderer-unavailable';
@@ -58,6 +61,19 @@ function pictureManifest(bytes: Buffer): Entry[] {
   });
 }
 
+async function picturePayload(outputDir: string, entries: Entry[], maxBytes: number) {
+  if (!entries.some(entry => 'artifact' in entry)) return { bytes: Buffer.alloc(0) };
+  try {
+    const bytes = await readArtifact(outputDir, PICTURE_ASSETS, maxBytes + entries.length * PICTURE_ASSET_HEADER_BYTES);
+    return { bytes };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return { reason: 'picture-artifact-unavailable' };
+    if (code === 'DOCUMENT_TOO_LARGE') return { reason: 'picture-artifact-budget-exceeded' };
+    throw error;
+  }
+}
+
 type PngLimits = Pick<DocumentConfig, 'maxImageBytes' | 'maxImagePixels' | 'maxImageDimension'>;
 
 export function isStaticPng(bytes: Buffer, config: PngLimits): boolean {
@@ -79,26 +95,49 @@ export async function loadPictureArtifacts(outputDir: string, manifestName: unkn
   remaining -= manifest.length;
   const entries = pictureManifest(manifest);
   protocol(entries.length === pictureCount);
+  const payload = await picturePayload(outputDir, entries, config.maxArtifactBytes);
+  aborted(signal);
   const limits = { maxImageBytes: config.maxImageBytes, maxImagePixels: config.maxImagePixels, maxImageDimension: config.maxImageDimension ?? 8192 };
   const files: Record<string, Buffer> = {};
   const images = new Map<string, Image | { reason: string }>();
   const discarded = new Map<string, number>();
   const accepted: Entry[] = [];
+  let offset = 0, scannedBytes = 0, scannedImages = 0;
+  const take = (payloadBytes: Buffer) => {
+    if (offset === payloadBytes.length) return;
+    protocol(payloadBytes.length - offset >= PICTURE_ASSET_HEADER_BYTES);
+    const length = payloadBytes.readUInt32LE(offset);
+    const start = offset + PICTURE_ASSET_HEADER_BYTES;
+    protocol(length > 0 && length <= payloadBytes.length - start);
+    offset = start + length;
+    return payloadBytes.subarray(start, offset);
+  };
   for (const entry of entries) {
     aborted(signal);
     if ('reason' in entry) { accepted.push(entry); continue; }
     let result = images.get(entry.artifact);
     if (!result) {
-      try {
-        const bytes = await readArtifact(outputDir, entry.artifact, Math.min(config.maxImageBytes, remaining));
+      const bytes = payload.bytes && take(payload.bytes);
+      if (!bytes) result = { reason: payload.reason ?? 'picture-artifact-unavailable' };
+      else if (bytes.length > Math.min(config.maxImageBytes, remaining)) result = { reason: 'picture-artifact-budget-exceeded' };
+      else {
         remaining -= bytes.length;
-        const info = inspectOriginalImage(bytes, limits, entry.mimeType);
-        result = info ? { bytes, sha256: createHash('sha256').update(bytes).digest('hex'), width: info.width, height: info.height }
-          : { reason: 'picture-artifact-invalid' };
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== 'ENOENT' && code !== 'DOCUMENT_TOO_LARGE') throw error;
-        result = { reason: code === 'ENOENT' ? 'picture-artifact-unavailable' : 'picture-artifact-budget-exceeded' };
+        scannedBytes += bytes.length;
+        scannedImages++;
+        if (scannedBytes >= 4 * 1024 * 1024 || scannedImages >= 32) {
+          await yieldLoop();
+          aborted(signal);
+          scannedBytes = 0;
+          scannedImages = 0;
+        }
+        try {
+          const info = inspectOriginalImage(bytes, limits, entry.mimeType);
+          result = info ? { bytes, sha256: createHash('sha256').update(bytes).digest('hex'), width: info.width, height: info.height }
+            : { reason: 'picture-artifact-invalid' };
+        } catch (error) {
+          if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_TOO_LARGE') throw error;
+          result = { reason: 'picture-artifact-budget-exceeded' };
+        }
       }
       images.set(entry.artifact, result);
     }
@@ -111,6 +150,7 @@ export async function loadPictureArtifacts(outputDir: string, manifestName: unkn
       discarded.set(reason, (discarded.get(reason) ?? 0) + 1);
     }
   }
+  protocol(!payload.bytes || offset === payload.bytes.length);
   const count = [...discarded.values()].reduce((sum, n) => sum + n, 0);
   files[PICTURE_MANIFEST] = count ? Buffer.from(JSON.stringify(accepted)) : manifest;
   const warnings = count ? [`Discarded ${count} of ${entries.length} prepared picture artifact(s); first reason code ${discarded.keys().next().value}; codes ${[...discarded].map(([code, n]) => `${code}=${n}`).join(', ')}. Each affected figure reference discloses its own reason.`] : [];

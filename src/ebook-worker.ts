@@ -26,10 +26,10 @@ async function run() {
   }
   const { source, outputDir, format, config, fingerprint, resourceDir } = workerData as { source: string; outputDir: string; format: string; config: DocumentConfig; fingerprint: string; resourceDir: string };
   const parsed = await parseEbook(source, format, config, resourceDir);
+  const { bytes: sourceBytes, archive } = parsed;
   await mkdir(outputDir, { recursive: true, mode: 0o700 });
-  const sourceBytes = await readFile(source);
   const packageAssets: EbookImageManifest = { schema: 'ebook-images-v1', assets: [], files: [], issues: [], bytes: 0 };
-  if (format === 'epub') await extractEbookPackage(sourceBytes, outputDir, packageAssets, config, parsed.document.metadata);
+  if (archive) await extractEbookPackage(archive, outputDir, packageAssets, config, parsed.document.metadata);
   const packageStyles = new Map<string, string>(), cssByFile = new Map<string, string>();
   for (const resource of packageAssets.resources ?? []) if (resource.mimeType === 'text/css') {
     let css = cssByFile.get(resource.path);
@@ -47,7 +47,7 @@ async function run() {
   for (const section of parsed.document.sections) for (const node of section.styledContent ?? []) if (node.tag === 'video' && node.attributes.poster) {
     parsed.document.pictures.push({ source: node.attributes.poster, href: section.href, section: section.order, kind: 'img', usage: 'poster', alt: 'Video poster', ...(node.blockId ? { blockId: node.blockId } : {}) });
   }
-  const images = await extractEbookImages({ bytes: sourceBytes, format, assetDir: outputDir, config,
+  const images = await extractEbookImages({ bytes: sourceBytes, archive, format, assetDir: outputDir, config,
     references: parsed.document.pictures.flatMap((picture, index) => ['img', 'image', 'svg'].includes(String(picture.kind)) ? [{ key: String(index), source: String(picture.source ?? ''), href: String(picture.href ?? ''), section: Number(picture.section), alt: String(picture.alt ?? ''), ...(typeof picture.inlineSvg === 'string' ? { inlineSvg: picture.inlineSvg } : {}) }] : []) });
   const packageFiles = new Set(images.files.map(file => file.path));
   for (const file of packageAssets.files) if (!packageFiles.has(file.path)) { images.files.push(file); images.bytes += file.bytes; packageFiles.add(file.path); }

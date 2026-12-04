@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zipSync } from 'fflate';
 import { ebookMediaType, ebookMediaByteBudget, epubMediaDeclarations } from '../dist/ebook-media.js';
+import { EbookArchive } from '../dist/ebook-archive.js';
 import { extractEbookPackage } from '../dist/ebook-package.js';
 import { parseEbook } from '../dist/ebook-parser.js';
 import { buildEbookHtmlExport } from '../dist/ebook-export.js';
@@ -70,7 +71,7 @@ test('package media preserves original streams and hashes, exporting native cont
     'OPS/Video/orphan.mp4': mp4(),
   }));
   const path = join(root, 'source.epub'); await writeFile(path, bytes);
-  const parsed = await parseEbook(path, 'epub', config, output), manifest = inventory(); await extractEbookPackage(bytes, output, manifest, config, parsed.document.metadata);
+  const parsed = await parseEbook(path, 'epub', config, output), manifest = inventory(); await extractEbookPackage(new EbookArchive(bytes, config), output, manifest, config, parsed.document.metadata);
   assert.deepEqual(manifest.issues, []); assert.equal(manifest.resources.length, 2); assert.equal(manifest.files.length, 2);
   assert.equal(manifest.resources.some(resource => resource.href.endsWith('orphan.mp4')), false, 'only exact manifest media declarations are admitted');
   const artifacts = {};
@@ -85,8 +86,8 @@ test('package media preserves original streams and hashes, exporting native cont
 
 test('media budgets use input/artifact bounds; missing and invalid declared streams retain precise evidence', async t => {
   const root = await directory(t), bytes = Buffer.from(zipSync({ 'book.opf': Buffer.from('<package><manifest><item href="bad.mp4" media-type="video/mp4"/><item href="missing.mp3" media-type="audio/mpeg"/></manifest></package>'), 'bad.mp4': Buffer.from('<script>not a media stream</script>') }));
-  const manifest = inventory(); await extractEbookPackage(bytes, root, manifest, config, { packagePath: 'book.opf' });
+  const manifest = inventory(); await extractEbookPackage(new EbookArchive(bytes, config), root, manifest, config, { packagePath: 'book.opf' });
   assert.deepEqual(manifest.issues.map(issue => issue.code).sort(), ['EBOOK_MEDIA_RESOURCE_MISSING', 'EBOOK_MEDIA_TYPE_UNAVAILABLE']); assert.equal(manifest.resources.length, 0); assert.equal(manifest.files.length, 1);
   const output = join(root, 'bounded'); await mkdir(output);
-  await assert.rejects(extractEbookPackage(bytes, output, inventory(), { ...config, maxArtifactBytes: 1 }, { packagePath: 'book.opf' }), { code: 'DOCUMENT_TOO_LARGE' });
+  await assert.rejects(extractEbookPackage(new EbookArchive(bytes, config), output, inventory(), { ...config, maxArtifactBytes: 1 }, { packagePath: 'book.opf' }), { code: 'DOCUMENT_TOO_LARGE' });
 });

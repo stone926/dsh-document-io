@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zipSync } from 'fflate';
+import { EbookArchive } from '../dist/ebook-archive.js';
 import { extractEbookPackage } from '../dist/ebook-package.js';
 import { loadEbookAssets } from '../dist/ebook-assets.js';
 import { DEFAULTS } from '../dist/document-service.js';
@@ -17,7 +18,7 @@ async function invalidMedia(t) {
     'damaged.mp4': original,
   }));
   const manifest = { schema: 'ebook-images-v1', assets: [], issues: [], files: [], bytes: 0 };
-  await extractEbookPackage(bytes, directory, manifest, DEFAULTS, { packagePath: 'book.opf' });
+  await extractEbookPackage(new EbookArchive(bytes, DEFAULTS), directory, manifest, DEFAULTS, { packagePath: 'book.opf' });
   const admit = value => loadEbookAssets(Buffer.from(JSON.stringify(value)), name => readFile(join(directory, name)), DEFAULTS);
   return { original, manifest, admit };
 }

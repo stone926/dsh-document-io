@@ -13,7 +13,8 @@ import type { WorkerRequestData } from './worker-types.js';
 interface Request extends WorkerFrame {
   format: string; config: DocumentConfig; source: string; outputDir?: string; page?: number; pageLimit?: boolean;
   parserFingerprint?: string; selection?: Selection; slidePages?: readonly number[];
-  imagePlan?: WorkerRequestData['imagePlan']; failure?: WorkerRequestData['failure']; originalPpt?: WorkerRequestData['originalPpt']; embeddedDepth?: number;
+  imagePlan?: WorkerRequestData['imagePlan']; failure?: WorkerRequestData['failure']; originalPpt?: WorkerRequestData['originalPpt'];
+  originalDocSha256?: WorkerRequestData['originalDocSha256']; embeddedDepth?: number;
 }
 
 disableSharpCache();
@@ -35,7 +36,7 @@ await serveWorker('Office', (task: Request, root) => withSharpOperation(async ()
   }
   if (format === 'doc' && output && (op === 'word_binary' || op === 'word_legacy' || op === 'word_prepare_doc')) {
     const { docBinaryOperation } = await import('./doc-binary-operations.js');
-    return packOfficeResult(await docBinaryOperation(op, source, output, config, task.failure), source);
+    return packOfficeResult(await docBinaryOperation(op, source, output, config, task.failure, task.originalDocSha256), source);
   }
   if (op === 'render_static_image' && format === 'docx' && output) {
     const plan = task.imagePlan;

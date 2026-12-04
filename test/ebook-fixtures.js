@@ -1,4 +1,25 @@
+import { promises as fs } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename } from 'node:path';
 import { zipSync, strToU8 } from 'fflate';
+
+export function traceEvidenceReads(t) {
+  const accessed = new Set(), open = fs.open;
+  const mock = t.mock.method(fs, 'open', async (path, ...args) => {
+    const handle = await open(path, ...args);
+    if (typeof path === 'string' && path.endsWith('.ebjson')) {
+      const read = handle.read.bind(handle);
+      handle.read = (buffer, start, length, position) => {
+        accessed.add(`${basename(path)}:${position}`);
+        return read(buffer, start, length, position);
+      };
+    }
+    return handle;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  return accessed;
+}
 
 export function epubFixture({ html = '<h1 id="start">Chapter</h1><p>body tail</p>', extra = {}, spine = '<itemref idref="chapter"/>' } = {}) {
   return Buffer.from(zipSync({

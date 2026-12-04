@@ -192,7 +192,8 @@ async function prepareOriginalFields(service: DocumentService, snapshot: SourceS
   if (!header.equals(Buffer.from('d0cf11e0a1b11ae1','hex'))) return undefined;
   const directory=join(snapshot.directory,'field-preparation');
   await mkdir(directory,{mode:0o700});
-  const result=await service.officeWorker.request('word_prepare_doc',{source:snapshot.file,format:'doc',outputDir:directory,config:service.config},
+  const result=await service.officeWorker.request('word_prepare_doc',{source:snapshot.file,format:'doc',outputDir:directory,
+    config:service.config,originalDocSha256:snapshot.hash},
     {signal,timeoutMs:service.config.parseTimeoutMs});
   const bytes=await readArtifact(directory,result.artifacts?.preparation,service.config.maxArtifactBytes);
   const {preparedPath:_preparedPath,normalizationPath:_normalizationPath,...metadata}=JSON.parse(bytes.toString()) as Record<string,unknown>;

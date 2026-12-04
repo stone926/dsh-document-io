@@ -1,5 +1,8 @@
 import { StringDecoder } from 'node:string_decoder';
+import { createHash } from 'node:crypto';
+import { setImmediate as yieldLoop } from 'node:timers/promises';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { readPackedRange, type PackedRange } from './artifact-packs.js';
 import { boundedTasks, FILE_TASKS } from './bounded-tasks.js';
 import { aborted } from './errors.js';
 import { checkedExportBytes } from './export-options.js';
@@ -9,6 +12,8 @@ import type { ResourceRegistry } from './resource-registry.js';
 import type { ResourceState } from './resource-types.js';
 
 const CHUNK_BYTES = 128 * 1024;
+const PACK_BYTES = 256 * 1024;
+const PACK_SUFFIX = 'ebjson';
 const INITIAL_CHUNK_BYTES = 4 * 1024;
 const CHECKPOINT_LINES = 128;
 const LINE_BATCH = CHECKPOINT_LINES * 8;
@@ -16,7 +21,7 @@ const LINE_BATCH = CHECKPOINT_LINES * 8;
 export interface EvidenceBytes {
   size: number;
   compactSize: number;
-  chunks: string[];
+  chunks: PackedRange[];
 }
 
 export type EvidenceRange = [start: number, end: number];
@@ -131,18 +136,42 @@ export async function storeEvidence(
   fileTasks = FILE_TASKS,
 ): Promise<{ bytes: EvidenceBytes; lines: EvidenceLines }> {
   const writer = new EvidenceWriter(state.recipe.lineWidth, maxBytes);
-  const chunks: string[] = [];
+  const chunks: PackedRange[] = [];
+  const packLimit = Math.min(PACK_BYTES, registry.maxBytes);
   await boundedTasks(fileTasks, async start => {
+    let pack: Buffer[] = [], size = 0, inputBytes = 0;
+    const flush = async () => {
+      if (!pack.length) return;
+      const records = chunks.slice(-pack.length);
+      const bytes = pack.length === 1 ? pack[0]! : Buffer.concat(pack, size);
+      pack = [];
+      size = 0;
+      await start(async () => {
+        aborted(signal);
+        const file = await registry.putBytes(state, bytes, PACK_SUFFIX);
+        for (const record of records) record.file = file;
+      });
+    };
     const save = async (bytes: Buffer) => {
+      inputBytes += bytes.length;
+      if (inputBytes >= CHUNK_BYTES * FILE_TASKS) {
+        await yieldLoop();
+        inputBytes = 0;
+      }
       aborted(signal);
-      const index = chunks.length;
-      chunks.push('');
-      await start(async () => { chunks[index] = await registry.putBytes(state, deflateRawSync(bytes, { level: 1 }), 'ebjson'); });
+      const compressed = deflateRawSync(bytes, { level: 1 });
+      if (compressed.length > packLimit) fail('TOO_LARGE', 'Resource artifact exceeds its budget.');
+      if (size + compressed.length > packLimit) await flush();
+      chunks.push({ file: '', offset: size, bytes: compressed.length, sha256: createHash('sha256').update(compressed).digest('hex') });
+      pack.push(compressed);
+      size += compressed.length;
     };
     for (const bytes of serialize(writer)) await save(bytes);
     const tail = writer.lastChunk();
     if (tail.length) await save(tail);
+    await flush();
   });
+  aborted(signal);
   return { bytes: { size: writer.offset, compactSize: writer.compactSize, chunks }, lines: writer.lines };
 }
 
@@ -180,6 +209,7 @@ async function* formattedRows(input: AsyncIterable<Buffer>, width: number, inden
 
 class EvidenceReader {
   private readonly cached = new Map<number, Promise<Buffer>>();
+  private readonly store: Pick<ResourceRegistry, 'directory' | 'maxBytes'>;
   constructor(
     readonly registry: ResourceRegistry, readonly state: ResourceState, readonly bytes: EvidenceBytes, readonly signal?: AbortSignal,
   ) {
@@ -188,15 +218,24 @@ class EvidenceReader {
         || !Array.isArray(bytes.chunks) || bytes.chunks.length !== Math.ceil(bytes.size / CHUNK_BYTES)) {
       fail('RESOURCE_REPRODUCTION_MISMATCH', 'Stored ebook evidence has an invalid byte index.');
     }
+    this.store = { directory: registry.directory.bind(registry), maxBytes: PACK_BYTES };
   }
 
   private async chunk(index: number): Promise<Buffer> {
     aborted(this.signal);
     const hit = this.cached.get(index);
     if (hit) return hit;
-    const artifact = this.bytes.chunks[index];
-    if (!artifact || !/^[0-9a-f]{64}\.ebjson$/.test(artifact)) fail('RESOURCE_REPRODUCTION_MISMATCH', 'Stored ebook evidence has an invalid artifact name.');
-    const read = this.registry.bytes(this.state, artifact).then(compressed => {
+    const range = this.bytes.chunks[index];
+    if (!range || !/^[0-9a-f]{64}\.ebjson$/.test(range.file) || !/^[0-9a-f]{64}$/.test(range.sha256)
+        || !Number.isSafeInteger(range.offset) || range.offset < 0 || !Number.isSafeInteger(range.bytes)
+        || range.bytes < 1 || range.bytes > PACK_BYTES - range.offset) {
+      fail('RESOURCE_REPRODUCTION_MISMATCH', 'Stored ebook evidence has an invalid byte range.');
+    }
+    if (range.bytes > this.registry.maxBytes) fail('TOO_LARGE', 'Resource artifact exceeds its budget.');
+    const read = readPackedRange(this.store, this.state, range, PACK_SUFFIX, this.signal).catch(error => {
+      if (error.code === 'DOCUMENT_WORKER_PROTOCOL') fail('RESOURCE_REPRODUCTION_MISMATCH', 'Stored ebook evidence has an invalid byte range.');
+      throw error;
+    }).then(compressed => {
       let bytes: Buffer;
       try { bytes = inflateRawSync(compressed, { maxOutputLength: CHUNK_BYTES }); }
       catch { fail('RESOURCE_REPRODUCTION_MISMATCH', 'Stored ebook evidence could not be decoded.'); }

@@ -660,8 +660,9 @@ export class DocumentService {
         try {
           const normalized = normalization ? await this.normalize(snapshot, source, format, sharedSignal, normalization) : null;
           const effectiveFormat = normalized?.format ?? format;
-          const health: WorkerResult = isEbook(effectiveFormat) ? await ebookHealth(jobConfig)
-            : op === 'parse' && args.parserFingerprint ? { parseFingerprint: args.parserFingerprint, workbookFingerprint: args.parserFingerprint }
+          const boundParser = op === 'parse' ? args.parserFingerprint : undefined;
+          const health: WorkerResult = isEbook(effectiveFormat) && (!options?.forPublication || !boundParser) ? await ebookHealth(jobConfig)
+            : boundParser ? { parseFingerprint: boundParser, workbookFingerprint: boundParser }
             : await worker.request('health', { config: jobConfig, format: effectiveFormat, ...(op === 'render_page' ? { backend: 'rasterize' } : {}) }, { signal: sharedSignal, timeoutMs: this.config.metadataTimeoutMs });
           const backendFingerprint = op === 'parse' ? effectiveFormat === 'xlsx' ? health.workbookFingerprint : health.parseFingerprint : health.renderFingerprint;
           if (typeof backendFingerprint !== 'string' || !backendFingerprint) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker did not report a backend fingerprint.');

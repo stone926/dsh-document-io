@@ -1,6 +1,6 @@
 import type { LineBlock } from './grid-types.js';
 import { mergeRanges } from './reading-facts.js';
-import type { LineRange, ResourceAlert, ResourceReference, TextResource } from './resource-types.js';
+import type { ImageResource, LineRange, ResourceAlert, ResourceReference, TextResource } from './resource-types.js';
 import { resourceUri } from './resource-uri.js';
 import { wordAccounting } from './word-export.js';
 import { readWordBodyBatches, type WordBuildOptions } from './word-graph-build.js';
@@ -84,7 +84,7 @@ function completeReferences(body: Map<string, ResourceReference>, document: Map<
 }
 
 export async function projectDocxBody(pkg: WordPackage, request: WordReadingRequest, options: DocxBodyOptions,
-  append: (lines: string[]) => void): Promise<WordBodySummary | undefined> {
+  append: (lines: string[]) => void, preview?: (route: string, asset: ImageResource) => void): Promise<WordBodySummary | undefined> {
   const uri = (route: string) => resourceUri(request.alias, route);
   const projection = { ...request.limits, uri, maxLines: Number.MAX_SAFE_INTEGER, maxOutputBytes: Number.MAX_SAFE_INTEGER };
   const bodyReferences = new Map<string, ResourceReference>(), documentReferences = new Map<string, ResourceReference>();
@@ -117,6 +117,9 @@ export async function projectDocxBody(pkg: WordPackage, request: WordReadingRequ
     addAlerts(sourceAlerts, batch.sourceAlerts, totalLines, true);
     addAlerts(readingAlerts, batch.readingAlerts, totalLines, false);
     addAlerts(documentAlerts, batch.documentAlerts, totalLines, false);
+    if (preview) for (const [route, asset] of batch.assets) {
+      if (asset.type === 'image' && asset.wordPreview?.part !== undefined) preview(route, asset);
+    }
     for (const block of batch.blocks ?? []) {
       if (!block.heading && !block.knownLoss && !block.mapping?.startsWith('source-table-')) continue;
       blocks.push({ ...block, startLine: block.startLine + totalLines, endLine: block.endLine + totalLines });

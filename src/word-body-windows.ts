@@ -63,14 +63,8 @@ export class WordBodyWindows {
   async read(bound: BoundResource, reading: WordReadingRequest, window?: Window) {
     const state = await this.ensure(bound, reading);
     if (!state) return;
-    const revision = state.word?.bodyIndex;
-    if (typeof revision !== 'string' || !/^[a-f0-9]{64}\.json$/.test(revision)) throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'Invalid Word body index identity.');
+    const { manifest, revision } = await this.manifest(state);
     const { registry } = this.word;
-    const manifest = JSON.parse((await registry.bytes(state, revision)).toString('utf8')) as WordBodyManifest;
-    if (manifest.schema !== 'word-body-lines-v1' || manifest.key !== state.key || manifest.sourceHash !== state.source.sourceHash
-      || !Number.isSafeInteger(manifest.textBytes) || manifest.textBytes < 0 || manifest.index.total !== manifest.summary.totalLines) {
-      throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'Word body index does not match its source or line count.');
-    }
     const { totalLines, accounting, hasOriginalFields, ...view } = manifest.summary;
     if (!window && (totalLines > WORD_VIEW_MAX_LINES || manifest.textBytes > reading.limits.maxOutputBytes)) {
       throw new DocumentError('DOCUMENT_TOO_LARGE', 'Word reading exceeds its byte or line budget.', { stage: 'project-word' });
@@ -85,5 +79,27 @@ export class WordBodyWindows {
       resource.lineWindow = { start: offset, total: totalLines, context: header.map((text, i) => ({ number: numbers[i]!, text })) };
     }
     return { state, resource, revision, accounting, hasOriginalFields };
+  }
+
+  async preview(state: ResourceState, route: string) {
+    if (state.format !== 'docx' || !state.word?.bodyIndex || !route.endsWith('/preview.png')) return;
+    const { manifest } = await this.manifest(state);
+    const preview = manifest.previews?.[route];
+    if (preview && (preview.type !== 'image' || preview.route !== route || !preview.wordPreview?.part)) {
+      throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'Word body preview does not match its package resource.');
+    }
+    return preview;
+  }
+
+  private async manifest(state: ResourceState) {
+    const revision = state.word?.bodyIndex;
+    if (typeof revision !== 'string' || !/^[a-f0-9]{64}\.json$/.test(revision)) throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'Invalid Word body index identity.');
+    const { registry } = this.word;
+    const manifest = JSON.parse((await registry.bytes(state, revision)).toString('utf8')) as WordBodyManifest;
+    if (manifest.schema !== 'word-body-lines-v1' || manifest.key !== state.key || manifest.sourceHash !== state.source.sourceHash
+      || !Number.isSafeInteger(manifest.textBytes) || manifest.textBytes < 0 || manifest.index.total !== manifest.summary.totalLines) {
+      throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'Word body index does not match its source or line count.');
+    }
+    return { manifest, revision };
   }
 }

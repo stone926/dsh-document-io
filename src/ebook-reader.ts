@@ -2,7 +2,7 @@ import { Worker } from 'node:worker_threads';
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment';
 import { inspectOriginalImage } from './original-image.js';
 import { createHash } from 'node:crypto';
-import { readFile, mkdtemp, rm } from 'node:fs/promises';
+import { readFile, readdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -24,30 +24,38 @@ async function implementationIdentity(name: string) {
   if (pkg) return { name, version: pkg.version, sha256: await packageEntryIdentity(pkg.entry) };
   throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', `Electronic book dependency identity is unavailable: ${name}.`);
 }
+const implementationModules = [
+  'document-formats', 'ebook-parser', 'ebook-reading', 'ebook-format', 'ebook-mobi', 'ebook-kf8-text', 'ebook-archive',
+  'ebook-styles', 'ebook-images', 'ebook-package', 'ebook-xml', 'ebook-fonts', 'ebook-media',
+  'ebook-kindle-resources', 'ebook-css-resources', 'ebook-warning-policy', 'png-animation',
+  'image-delivery', 'original-image', 'gif-image', 'image-exif', 'jpeg-image', 'png-image', 'webp-image',
+  'sharp-installation', 'sharp-runtime', 'package-identity',
+];
+
+async function ebookImplementation() {
+  const [dependencies, sharp, worker, moduleNames] = await Promise.all([
+    Promise.all(['@lingo-reader/mobi-parser', 'fflate', 'parse5', 'iconv-lite'].map(implementationIdentity)),
+    sharpInstallationIdentity(),
+    readFile(workerUrl),
+    readdir(new URL('./', workerUrl)),
+  ]);
+  const names = new Set(moduleNames);
+  const modules = implementationModules.filter(module => names.has(`${module}.js`));
+  const sources = await Promise.all(modules.map(module => readFile(new URL(`./${module}.js`, workerUrl))));
+  const implementation = createHash('sha256').update(worker);
+  for (const source of sources) implementation.update(source);
+  return { implementation, dependencies, sharp };
+}
+
+let implementationInFlight: ReturnType<typeof ebookImplementation> | undefined;
+
 export async function ebookHealth(config: DocumentConfig): Promise<{ parseFingerprint: string }> {
   try {
-    const [dependencies, sharp] = await Promise.all([
-      Promise.all(['@lingo-reader/mobi-parser', 'fflate', 'parse5', 'iconv-lite'].map(implementationIdentity)),
-      sharpInstallationIdentity(),
-    ]);
-    const worker = await readFile(fileURLToPath(workerUrl));
-    const implementation = createHash('sha256').update(worker);
-    const modules = [
-      'document-formats', 'ebook-parser', 'ebook-reading', 'ebook-format', 'ebook-mobi', 'ebook-kf8-text', 'ebook-archive',
-      'ebook-styles', 'ebook-images', 'ebook-package', 'ebook-xml', 'ebook-fonts', 'ebook-media',
-      'ebook-kindle-resources', 'ebook-css-resources', 'ebook-warning-policy', 'png-animation',
-      'image-delivery', 'original-image', 'gif-image', 'image-exif', 'jpeg-image', 'png-image', 'webp-image',
-      'sharp-installation', 'sharp-runtime', 'package-identity',
-    ];
-    for (const module of modules) {
-      try {
-        implementation.update(await readFile(new URL(`./${module}.js`, import.meta.url)));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      }
-    }
+    const { implementation, dependencies, sharp } = await (implementationInFlight ??= ebookImplementation().finally(() => {
+      implementationInFlight = undefined;
+    }));
     const policy = Object.fromEntries(['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlBytes', 'maxXmlDepth', 'maxWorkbookObjects', 'maxRangeCells', 'maxArtifactBytes', 'maxViewBytes', 'maxLines', 'maxLineChars', 'maxImageBytes', 'maxImagePixels', 'maxImageDimension'].map(key => [key, config[key as keyof DocumentConfig] ?? null]));
-    return { parseFingerprint: `node-ebook-v5:${implementation.update(JSON.stringify({ dependencies, sharp, policy })).digest('hex')}` };
+    return { parseFingerprint: `node-ebook-v5:${implementation.copy().update(JSON.stringify({ dependencies, sharp, policy })).digest('hex')}` };
   } catch (error) {
     const exhausted = memoryFailure(error);
     if (exhausted) throw exhausted;

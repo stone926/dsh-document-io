@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { posix } from 'node:path';
-import { readEbookZipEntry } from './ebook-archive.js';
+import { EbookArchive } from './ebook-archive.js';
 import { prepareEbookMetadataXml } from './ebook-xml.js';
-import { EbookStyles, inlineScript, isSmallerInlineStyle, styleHeading, styleIndented, type EbookStyle, type EbookStylesheet } from './ebook-styles.js';
+import { EbookStyles, EbookStylesheetCache, inlineScript, isSmallerInlineStyle, styleHeading, styleIndented, type EbookStyle, type EbookStylesheet } from './ebook-styles.js';
 import {
   EBOOK_ATOMIC_LINE_LIMIT, ebookMarker, ebookParagraph, ebookTableCell, wrapEbookPieces, wrapEbookReading,
   type EbookCellPiece, type EbookReadingPiece,
@@ -18,7 +18,6 @@ import { ebookWarningHasKnownLoss } from './ebook-warning-policy.js';
 export const EBOOK_SERIALIZER_VERSION = 'ebook-reading-v6';
 export const EBOOK_PARSER_VERSION = 'ebook-parser-v6';
 import { isEbook } from './document-formats.js';
-import { inspectEbookZip } from './ebook-format.js';
 export { detectEbookFormat } from './ebook-format.js';
 type Node = DefaultTreeAdapterMap['node'];
 type Element = DefaultTreeAdapterMap['element'];
@@ -54,7 +53,8 @@ function limits(config: DocumentConfig) {
 }
 type Limits = ReturnType<typeof limits>;
 const unsafeControls = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufffe\uffff]/u;
-function clean(text: string) { return text.replace(new RegExp(unsafeControls.source, 'gu'), '').replace(/\r\n?/g, '\n'); }
+const removeUnsafeControls = new RegExp(unsafeControls, 'gu');
+function clean(text: string) { return text.replace(removeUnsafeControls, '').replace(/\r\n?/g, '\n'); }
 function normalized(text: string) { return clean(text).replace(/\s+/gu, ' ').trim(); }
 function decodeXml(bytes: Uint8Array): string {
   try {
@@ -314,8 +314,12 @@ class Builder {
   readonly document: EbookDocument = { schema: 'ebook-document-v1', metadata: {}, sections: [], texts: [], tables: [], pictures: [] };
   readonly warnings = new Set<string>(); readonly lines: string[] = [];
   readonly blocks: EbookParseResult['index']['blocks'] = [];
+  private readonly stylesheetBudget = (): never => budget('Electronic book stylesheet rule budget exceeded.');
+  private readonly stylesheets: EbookStylesheetCache;
   textBytes = 0; viewBytes = 0; nodes = 0; cells = 0;
-  constructor(readonly lim: Limits) {}
+  constructor(readonly lim: Limits) {
+    this.stylesheets = new EbookStylesheetCache(lim.objects, this.stylesheetBudget);
+  }
   add(section: EbookSection, label: string, input: string | EbookReadingPiece[], blockId = `ebook:/sections/${section.order}/blocks/${section.blocks.length + 1}`) {
     const parts = (typeof input === 'string' ? [{ text: input }] : input)
       .map(part => ({ ...part, text: clean(part.text) }));
@@ -349,7 +353,7 @@ class Builder {
     if (unsafeControls.test(html)) sectionIssue(section, 'EBOOK_CONTROL_CHARACTERS_REMOVED');
     const sourceNodes = [tree as Node], visualNodes: Element[] = [];
     const references: { node: Node; value: { blockId?: string; position?: EbookPosition } }[] = [], pictureNodes = new Map<Element, Record<string, unknown>>();
-    const styles = new EbookStyles(this.lim.objects, () => budget('Electronic book stylesheet rule budget exceeded.'));
+    const styles = new EbookStyles(this.lim.objects, this.stylesheetBudget, this.stylesheets);
     const navigationDepth = new Map<string, number>();
     for (const entry of this.document.navigation ?? []) {
       const separator = entry.href.indexOf('#'); if (separator < 0) continue;
@@ -778,13 +782,12 @@ class Builder {
   }
 }
 
-function parseEpub(bytes: Buffer, builder: Builder) {
-  const entries = inspectEbookZip(bytes, { maxArchiveEntries: builder.lim.entries, maxUncompressedBytes: builder.lim.expanded });
-  const entryMap = new Map(entries.flatMap(entry => [entry.name, ...(entry.aliases ?? [])].map(name => [name, entry] as const)));
+function parseEpub(archive: EbookArchive, builder: Builder) {
+  const entryMap = archive.byName;
   const read = (name: string) => {
     const entry = entryMap.get(name); if (!entry) fail(`Missing EPUB resource: ${name}.`);
     if (entry.size > builder.lim.xml) budget('EPUB content entry exceeds its byte budget.');
-    const value = readEbookZipEntry(bytes, entry, builder.lim.xml);
+    const value = archive.read(entry, builder.lim.xml);
     const text = decodeXml(value);
     if (unsafeControls.test(text)) builder.warnings.add('EBOOK_CONTROL_CHARACTERS_REMOVED: Unsafe control and bidirectional formatting characters were removed from the reading text.');
     return text;
@@ -922,7 +925,7 @@ function parseEpub(bytes: Buffer, builder: Builder) {
   if (rootfiles.length > 1) builder.warnings.add('EBOOK_MULTIPLE_RENDITIONS: Only the selected package rendition is read.');
 }
 
-export async function parseEbook(source: string, format: string, config: DocumentConfig, resourceDir: string): Promise<EbookParseResult> {
+export async function parseEbook(source: string, format: string, config: DocumentConfig, resourceDir: string): Promise<EbookParseResult & { bytes: Buffer; archive?: EbookArchive }> {
   if (!isEbook(format)) throw new DocumentError('DOCUMENT_UNSUPPORTED_FORMAT', `Unsupported electronic book format: ${format}.`);
   const info = await stat(source);
   if (!info.isFile() || info.size <= 0) fail('Electronic book input is not a nonempty regular file.');
@@ -930,8 +933,9 @@ export async function parseEbook(source: string, format: string, config: Documen
   const bytes = await readFile(source);
   if (bytes.length !== info.size || bytes.length > config.maxInputBytes) fail('Electronic book input changed during reading.');
   const builder = new Builder(limits(config));
-  if (format === 'epub') parseEpub(bytes, builder); else await parseMobi(bytes, format, builder, resourceDir);
+  const archive = format === 'epub' ? new EbookArchive(bytes, config) : undefined;
+  if (archive) parseEpub(archive, builder); else await parseMobi(bytes, format, builder, resourceDir);
   const result = builder.finish();
   result.document.metadata.sourceSha256 = createHash('sha256').update(bytes).digest('hex');
-  return result;
+  return { ...result, bytes, archive };
 }
