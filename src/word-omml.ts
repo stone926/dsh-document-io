@@ -3,7 +3,7 @@ import type { OmmlConversion } from './office-math-omml.js';
 import type { WordContext, WordStyle } from './word-context.js';
 import type { BuildObject } from './word-graph-builder.js';
 import { recursiveWordOmmlText } from './word-omml-text.js';
-import { objectIssue, objectRepresentation } from './word-symbols.js';
+import { objectIssue, objectRepresentation, reportWordSymbolConflicts } from './word-symbols.js';
 import type { Materialized } from './word-symbols.js';
 import type { XmlNode } from './word-xml.js';
 
@@ -76,6 +76,7 @@ export function applyWordOmml({ object, omml }: { object: BuildObject; omml: Wor
     objectRepresentation(extra, object, 'reading', source.text, { kind: 'text', sourceCoverage: 'partial',
       provenance: { ...source.provenance, reason } });
   } else if (converted) {
+    reportWordSymbolConflicts(extra, object, converted.provenance.symbolMappings);
     objectRepresentation(extra, object, 'reading', converted.text, { sourceCoverage: converted.sourceCoverage,
       provenance: converted.provenance, diagnostics: converted.diagnostics });
   }

@@ -68,6 +68,7 @@ interface OmmlAppearance {
 
 interface OmmlSymbolEvidence extends Record<string, unknown> {
   path: number[];
+  sourceSlot?: string;
   scalarIndex: number;
   sourceCodepoint: string;
   fontResolution: Record<string, unknown>;
@@ -289,7 +290,7 @@ class OmmlRenderer {
     return placeholder(message);
   }
 
-  private literal(node: XmlNode, value: string, enclosingFonts?: readonly MathFontCommand[]): string {
+  private literal(node: XmlNode, value: string, enclosingFonts?: readonly MathFontCommand[], sourceSlot?: string): string {
     if (!value) return '';
     let run: XmlNode | undefined = node;
     while (run && (run.local !== 'r' || !OMML_NAMESPACES.has(run.ns))) run = run === this.root ? undefined : run.parent;
@@ -317,7 +318,7 @@ class OmmlRenderer {
       if (fontResolution && (pua || symbolFont)) {
         const marker = symbolMarker(code), sourceCodepoint = marker.slice(1, -1);
         const [decoded, proof] = decodeWordFontSymbol(font, sourceCodepoint.slice(2), fontStyle, context?.embeddedFonts, fontResolution.slot);
-        const evidence = { ...proof, path: this.path(node), scalarIndex, sourceCodepoint, fontResolution };
+        const evidence = { ...proof, path: this.path(node), ...(sourceSlot && { sourceSlot }), scalarIndex, sourceCodepoint, fontResolution };
         if (decoded !== undefined) {
           if (decoded !== scalar) this.symbolMappings.push({ ...evidence, decoded });
         } else {
@@ -338,7 +339,7 @@ class OmmlRenderer {
   }
 
   private unexpectedTail(node: XmlNode): string {
-    return hasNonspace(node.tail) ? this.issue(node, 'unexpected XML tail text') + this.literal(node, node.tail) : '';
+    return hasNonspace(node.tail) ? this.issue(node, 'unexpected XML tail text') + this.literal(node, node.tail, undefined, 'tail') : '';
   }
 
   private content(node: XmlNode, allowed?: ReadonlySet<string>, renderer = (child: XmlNode) => this.render(child)): string {
@@ -395,7 +396,7 @@ class OmmlRenderer {
         || this.runContext?.isRunProperties(child)) {
         result += this.render(child);
       } else if (!math || !allowed.has(key)) {
-        result += this.issue(child, `unsupported ${tag}/${key}`) + this.literal(child, allText(child));
+        result += this.issue(child, `unsupported ${tag}/${key}`) + this.literal(child, allText(child), undefined, 'subtree');
       } else {
         result += this.propertyValue(child, tag);
       }
@@ -460,7 +461,7 @@ class OmmlRenderer {
 
   private unknown(node: XmlNode): string {
     return this.issue(node, `uninterpreted ${node.local}`) + this.literal(node, node.text) + node.children.map(child =>
-      this.render(child) + (hasNonspace(child.tail) ? this.literal(child, child.tail) : '')).join('');
+      this.render(child) + (hasNonspace(child.tail) ? this.literal(child, child.tail, undefined, 'tail') : '')).join('');
   }
 
   private hostAppearance(node: XmlNode): string {
@@ -524,7 +525,7 @@ class OmmlRenderer {
       case 'acc': {
         const character = property(node, 'chr', '\u0302'), command = ACCENTS.get(character);
         return command ? `\\${command}{${body()}}` : this.issue(node, 'unsupported accent', 'MATH_SOURCE_UNSUPPORTED', { character })
-          + `\\overset{${this.literal(node, character)}}{${body()}}`;
+          + `\\overset{${this.literal(node, character, undefined, 'chr')}}{${body()}}`;
       }
       case 'bar': {
         const fallback = children(node, 'barPr').length ? 'bot' : 'top';
@@ -535,7 +536,7 @@ class OmmlRenderer {
         const command = GROUP_CHARACTERS.get(`${character}:${position}`);
         if (command) return `\\${command}{${body()}}`;
         return this.issue(node, 'unsupported group character', 'MATH_SOURCE_UNSUPPORTED', { character, position })
-          + `\\${position === 'bot' ? 'underset' : 'overset'}{${this.literal(node, character)}}{${body()}}`;
+          + `\\${position === 'bot' ? 'underset' : 'overset'}{${this.literal(node, character, undefined, 'chr')}}{${body()}}`;
       }
       case 'box': return `{${body()}}`;
       case 'borderBox': {
@@ -555,13 +556,13 @@ class OmmlRenderer {
     const args = children(node, 'e');
     let body: string;
     if (args.length) {
-      const separator = this.literal(node, property(node, 'sepChr', '|'));
+      const separator = this.literal(node, property(node, 'sepChr', '|'), undefined, 'sepChr');
       body = args.map(child => this.render(child)).join(separator);
     } else body = this.slot(node, 'e');
     const left = DELIMITERS.get(begin), right = DELIMITERS.get(end);
     if (left === undefined || right === undefined) {
       return this.issue(node, 'unsupported delimiter', 'MATH_SOURCE_UNSUPPORTED', { begin, end })
-        + this.literal(node, begin) + body + this.literal(node, end);
+        + this.literal(node, begin, undefined, 'begChr') + body + this.literal(node, end, undefined, 'endChr');
     }
     if (/[（）]/.test(begin + end)) this.layoutNotes.add('Fullwidth delimiter: width not exactly reconstructed; source XML retains the glyph');
     return mathFence(left, body, right);
@@ -569,7 +570,8 @@ class OmmlRenderer {
 
   private nary(node: XmlNode): string {
     const character = property(node, 'chr', '∫'), command = NARY.get(character);
-    const operator = command ? `\\${command}` : this.issue(node, 'unsupported nary character', 'MATH_SOURCE_UNSUPPORTED', { character }) + this.literal(node, character);
+    const operator = command ? `\\${command}` : this.issue(node, 'unsupported nary character', 'MATH_SOURCE_UNSUPPORTED', { character })
+      + this.literal(node, character, undefined, 'chr');
     const sub = this.slot(node, 'sub', true), sup = this.slot(node, 'sup', true);
     return operator + (sub && !enabled(node, 'subHide') ? `_{${sub}}` : '') + (sup && !enabled(node, 'supHide') ? `^{${sup}}` : '')
       + ` {${this.slot(node, 'e')}}`;

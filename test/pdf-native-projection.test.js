@@ -135,25 +135,27 @@ test('caps unresolved private-use evidence while retaining visible markers', () 
   assert.equal(result.text, '[U+F0000]'.repeat(100001));
 });
 
-test('private-use projection preserves explicit markers for conflicting embedded and locked evidence', () => {
+test('private-use projection uses the source glyph over a conflicting locked label and keeps structural failures as markers', () => {
   const font = { sourceFont: 'Symbol', baseFont: 'Symbol', embedded: true, embeddedFontName: 'Symbol',
     embeddedFontSha256: 'a'.repeat(64) };
   const text = '\uf061';
   const config = { font, textObjectIndex: 1 };
-  const outcomes = [
-    [{ sourceText: text, decoded: 'Δ', basis: 'reverse-cmap' }, 'conflicting-embedded-and-locked-font-evidence'],
-    [{ sourceText: text, reason: 'conflicting-embedded-glyph-evidence' }, 'conflicting-embedded-glyph-evidence'],
-    [{ sourceText: text, reason: 'embedded-font-notdef' }, 'embedded-font-notdef'],
-  ];
-  for (const [sourcePua, reason] of outcomes) {
+  for (const reason of ['unverified-embedded-font-glyph', 'embedded-font-notdef']) {
+    const sourcePua = { sourceText: text, reason };
     const result = project(native(text, () => ({ ...config, sourcePua })));
     assert.deepEqual(result.view, ['[page 1]', '[U+F061]']);
     assert.equal(result.pua.mappings.length, 0);
     assert.equal(result.pua.unmappedMarkers[0].reason, reason);
   }
-  const agrees = project(native(text, () => ({ ...config, sourcePua: { sourceText: text, decoded: 'α', basis: 'reverse-cmap' } })));
-  assert.deepEqual(agrees.view, ['[page 1]', 'α']);
-  assert.equal(agrees.pua.mappings[0].basis, 'reverse-cmap');
+  for (const selected of ['Δ', 'α']) {
+    const evidence = { ...font, basis: 'reverse-cmap' };
+    const sourcePua = { sourceText: text, candidates: [{ rule: 'reverse-cmap', text: selected, glyphId: 1, evidence }] };
+    const result = project(native(text, () => ({ ...config, sourcePua })));
+    assert.deepEqual(result.view, ['[page 1]', selected]);
+    const [mapping] = result.pua.mappings;
+    assert.equal(mapping.rule, 'reverse-cmap');
+    assert.deepEqual(mapping.conflict?.alternatives, selected === 'α' ? undefined : [{ rule: 'declared-font-map', text: 'α', mappedByte: 97 }]);
+  }
 });
 
 test('evidenced margin labels move after body text with original line and geometry', () => {

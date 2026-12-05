@@ -2,7 +2,7 @@ import type { PdfActualTextSpan, PdfDeclarationPage, PdfDeclarationShow } from '
 import type { PdfOffsetRange } from './pdf-native-source.js';
 import type { PdfDeclarationIssues } from './pdf-native-diagnostics.js';
 import type { PdfiumCharacter } from './pdfium-engine.js';
-import type { PdfSourcePua } from './pdf-native-embedded-font.js';
+import type { PdfSourcePua } from './pdf-native-pua-evidence.js';
 
 interface ActualTextSource {
   pageId: string; type: PdfActualTextSpan['kind']; location: PdfActualTextSpan['location'];

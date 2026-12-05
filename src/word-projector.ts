@@ -1,13 +1,15 @@
 import { DocumentError } from './errors.js';
+import { describeFontPuaConflict } from './font-pua-diagnostics.js';
+import { isFontPuaConflict } from './font-pua-policy.js';
 import { jsonLines } from './resource-payloads.js';
 import { JsonArray } from './virtual-json-lines.js';
 import { escapeLine } from './line-escape.js';
 import type { LineBlock } from './grid-types.js';
 import { emptyReadingImpact } from './reading-semantics.js';
 import { lineRange, mergeRanges } from './reading-facts.js';
-import type { AlertImpact, LineRange, PublishedResource, ResourceAlert, ResourceReference, TextResource } from './resource-types.js';
+import type { AlertImpact, AlertParams, LineRange, PublishedResource, ResourceAlert, ResourceReference, TextResource } from './resource-types.js';
 import { hasSourceXml } from './word-source-xml.js';
-import type { WordEvidenceRoute, WordGraph, WordMetadataHead, WordObject, WordRepresentation, WordProjectionOptions, WordProjection, WordSourceMap, WordSourceSpan, WordPortableProjection } from './word-types.js';
+import type { WordEvidenceRoute, WordGraph, WordIssue, WordMetadataHead, WordObject, WordRepresentation, WordProjectionOptions, WordProjection, WordSourceMap, WordSourceSpan, WordPortableProjection } from './word-types.js';
 import {
   alert, buildContext, content, conversionReasons, DEFAULT_MAX_BYTES, escapeWordText, excluded, fail,
   fieldContainsSource, isAdmittedWordRepresentation, isFormulaIssue, newFlow, nontext, paragraphSemantics, previewAsset,
@@ -395,16 +397,28 @@ export function compareWordIssueGroups(a: { impact?: AlertImpact; count?: number
   return rank(a.impact) - rank(b.impact) || (b.count ?? 0) - (a.count ?? 0) || a.code.localeCompare(b.code);
 }
 
+function symbolConflictDetails(issue: WordIssue) {
+  if (issue.code !== 'SYMBOL_PUA_CONFLICT' || !record(issue.details) || !Array.isArray(issue.details.mappings)) return;
+  const mapping: unknown = issue.details.mappings[0];
+  if (!record(mapping) || !isFontPuaConflict(mapping.conflict)) return;
+  const point = typeof mapping.codePoint === 'string' && /^U\+[0-9A-F]{4,6}$/.test(mapping.codePoint) ? mapping.codePoint : undefined;
+  return { count: issue.details.mappings.length, params: describeFontPuaConflict(mapping.conflict), point };
+}
+
 function issueSummary(ctx: Context) {
   const loss = knownLossEvidence(ctx);
-  const groups = new Map<string, { code: string; count: number; sourceIds: Set<string>; lossEvidence: Set<string>; reportedKnownLossIssueCount: number; impact: AlertImpact; message: string; severity: string }>();
+  const groups = new Map<string, { code: string; count: number; sourceIds: Set<string>; lossEvidence: Set<string>; reportedKnownLossIssueCount: number; impact: AlertImpact; message: string; severity: string; params?: AlertParams }>();
   for (const issue of ctx.graph.issues) {
     const id = issue.sourceId ?? issue.ownerId, object = id ? ctx.objects.get(id) : undefined;
     const metadata = /^(?:THEME_FONT_|STYLE_|PACKAGE_PART_|DRAWING_LAYOUT_)/.test(issue.code);
-    const impact: AlertImpact = issue.knownLoss ? 'blocking' : metadata ? 'none' : object ? readingImpact(object, ctx) : 'none';
+    const conflict = symbolConflictDetails(issue), visibleConflict = conflict && object && !excluded(object);
+    const impact: AlertImpact = issue.knownLoss ? 'blocking' : visibleConflict ? 'degraded'
+      : metadata ? 'none' : object ? readingImpact(object, ctx) : 'none';
     const key = `${impact}:${issue.severity ?? 'warning'}:${issue.code}`;
     const group = groups.get(key) ?? { code: issue.code, count: 0, sourceIds: new Set<string>(), lossEvidence: new Set<string>(), reportedKnownLossIssueCount: 0, impact, message: issue.message, severity: issue.severity ?? 'warning' };
-    group.count++; if (id) group.sourceIds.add(id); if (issue.knownLoss) group.reportedKnownLossIssueCount++;
+    group.count += conflict?.count ?? 1;
+    if (conflict) group.params ??= conflict.params;
+    if (id) group.sourceIds.add(id); if (issue.knownLoss) group.reportedKnownLossIssueCount++;
     const evidence = id ? `source:${id}` : `issue:${issue.id}`;
     if (impact !== 'none' && loss.has(evidence)) group.lossEvidence.add(evidence);
     groups.set(key, group);
@@ -419,6 +433,7 @@ function sourceAlerts(ctx: Context) {
       {
         impact: group.impact, count: group.count, source: `issues.txt#${group.impact}-${group.severity}`,
         sourceIds: group.sourceIds,
+        ...(group.params && { params: group.params }),
       });
   }
 }
@@ -454,7 +469,12 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
       ...summary.map(group => `${group.impact} ${group.severity} ${group.code}: ${group.count} occurrences; ${group.sourceIds.length} source objects`), '', 'Details:',
       ...ctx.graph.issues.map(issue => {
         const id = issue.sourceId ?? issue.ownerId ?? 'document', object = ctx.objects.get(id);
-        return `${issue.severity ?? 'warning'} ${issue.code} ${id}${object ? ` [${object.route}; nodePath=${JSON.stringify(object.locator.nodePath ?? null)}]` : ''}: ${issue.message}`;
+        const conflict = symbolConflictDetails(issue);
+        const selection = conflict && conflict.count > 1 ? 'For one occurrence, reading uses' : 'Reading uses';
+        const message = conflict
+          ? `${conflict.count} conflicting source ${conflict.count === 1 ? 'character' : 'characters'}. ${selection} ${conflict.params.selected}${conflict.point ? ` for ${conflict.point}` : ''}. Other candidates include ${conflict.params.alternatives}.`
+          : issue.message;
+        return `${issue.severity ?? 'warning'} ${issue.code} ${id}${object ? ` [${object.route}; nodePath=${JSON.stringify(object.locator.nodePath ?? null)}]` : ''}: ${message}`;
       }),
     ];
     return textResource(boundedText(lines.join('\n'), ctx), ctx, { summary, issues: ctx.graph.issues, ...(route === 'diagnostics.txt' ? { diagnostics: ctx.graph.diagnostics, coverage: coverage(ctx) } : {}) });

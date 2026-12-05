@@ -7,6 +7,7 @@ interface CmapRange {
 
 interface CmapSubtable {
   symbol: boolean;
+  priority: number;
   format: number;
   data: Buffer;
   ranges: CmapRange[];
@@ -22,6 +23,12 @@ export interface SfntCmap {
 
 const MAX_CMAP_SUBTABLES = 32;
 const MAX_CMAP_RANGES = 128 * 1024;
+
+function cmapPriority(platform: number, encoding: number): number {
+  if (platform === 3) return encoding === 0 ? 0 : encoding === 10 ? 1 : 3;
+  if (platform === 0) return encoding === 4 || encoding === 6 ? 2 : 7 - encoding;
+  return 8;
+}
 
 function cmapRanges(data: Buffer, format: number, maxRanges: number): CmapRange[] | undefined {
   if (maxRanges <= 0) return;
@@ -77,7 +84,7 @@ export function parseCmapSubtables(table: Buffer, strict: boolean): CmapSubtable
   const recordsEnd = 4 + count * 8;
   if (recordsEnd > table.length || (strict && count > MAX_CMAP_SUBTABLES)) return;
   const subtables: CmapSubtable[] = [];
-  const seen = new Set<number>();
+  const seen = new Map<number, CmapSubtable | null>();
   let maxRanges = MAX_CMAP_RANGES;
   for (let i = 0; i < count; i++) {
     const entry = 4 + i * 8;
@@ -90,9 +97,14 @@ export function parseCmapSubtables(table: Buffer, strict: boolean): CmapSubtable
     if (!symbol && !unicode) continue;
     const start = table.readUInt32BE(entry + 4);
     const key = start * 2 + Number(symbol);
-    if (seen.has(key)) continue;
+    const priority = cmapPriority(platform, encoding);
+    const previous = seen.get(key);
+    if (previous !== undefined) {
+      if (previous) previous.priority = Math.min(previous.priority, priority);
+      continue;
+    }
     if (seen.size >= MAX_CMAP_SUBTABLES) break;
-    seen.add(key);
+    seen.set(key, null);
     if (start < recordsEnd || start + 8 > table.length) {
       if (strict) return;
       continue;
@@ -111,7 +123,9 @@ export function parseCmapSubtables(table: Buffer, strict: boolean): CmapSubtable
       if (strict) return;
       continue;
     }
-    subtables.push({ symbol, format, data, ranges });
+    const subtable = { symbol, priority, format, data, ranges };
+    seen.set(key, subtable);
+    subtables.push(subtable);
     maxRanges -= ranges.length;
   }
   return subtables;

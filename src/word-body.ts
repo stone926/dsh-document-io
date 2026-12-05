@@ -55,7 +55,10 @@ function addAlerts(known: Map<string, CollectedAlert>, alerts: readonly Resource
     const previous = known.get(key);
     const ranges = previous ? previous.ranges : [];
     if (ranges && lines) appendRanges(ranges, lines, offset);
-    if (sum) alert.count = (previous?.alert.count ?? 0) + (alert.count ?? 0);
+    if (sum) {
+      alert.count = (previous?.alert.count ?? 0) + (alert.count ?? 0);
+      if (previous?.alert.params) alert.params = previous.alert.params;
+    }
     known.set(key, { alert, ranges: ranges && ranges.length <= WORD_ALERT_LINE_RANGE_CAP ? ranges : undefined });
   }
 }

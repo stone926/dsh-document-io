@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PDFDocument, PDFName, PDFString } from '@cantoo/pdf-lib';
 import { openPdfiumDocument } from '../dist/pdfium-engine.js';
+import { PdfDeclarationPageBudget } from '../dist/pdf-native-declaration-reading.js';
+import { PdfPuaGlyphs } from '../dist/pdf-native-pua-glyph.js';
+import { symbolFontTable } from '../dist/symbol-maps.js';
 
 function addPage(document, commands, { form, alpha, hidden, font } = {}) {
   const { context } = document;
@@ -33,6 +36,44 @@ async function open(t, document) {
   t.after(() => native.close());
   return native;
 }
+
+test('source PUA binding keeps invalid CID glyphs and explicit .notdef assignments unresolved', () => {
+  const sourceText = '\uf061', sha256 = 'a'.repeat(64);
+  const character = { fontName: 'Symbol', textObjectIndex: 1, font: { sourceFont: 'Symbol', baseFont: 'Symbol', embedded: false } };
+  const objects = { embeddedFontSha256: () => sha256 };
+  const glyphs = new PdfPuaGlyphs(objects, new PdfDeclarationPageBudget());
+  const table = symbolFontTable('Symbol');
+  const simpleEncoding = { table, base14: true, encoding: { differences: new Map([[97, '.notdef']]) } };
+  assert.deepEqual(glyphs.bind({}, { baseFont: 'Symbol', simpleEncoding }, character, sourceText, { sourceCode: '61' }),
+    { sourceText, reason: 'embedded-font-notdef' });
+  for (const [glyphId, reason] of [[0, 'embedded-font-notdef'], [65535, 'unverified-embedded-font-glyph']]) {
+    const cidFont = { glyphSource: () => ({ glyphId }), program: () => ({ sha256, resolve: { hasGlyphId: () => false } }) };
+    assert.deepEqual(glyphs.bind({}, { baseFont: 'Symbol', cidFont }, character, sourceText, { sourceCode: '002A' }),
+      { sourceText, reason });
+  }
+});
+
+test('source PUA positions share hypotheses only for the same verified font and operand', () => {
+  const sha256 = 'a'.repeat(64), otherSha256 = 'b'.repeat(64), sourceText = '\ue020';
+  const objects = { embeddedFontSha256: object => object.sha256 };
+  const glyphs = new PdfPuaGlyphs(objects, new PdfDeclarationPageBudget());
+  const resolver = { hasGlyphId: () => true, candidatesByGlyphId: glyphId => ({ candidates: [{
+    rule: 'reverse-cmap', text: glyphId === 1 ? 'α' : 'β', glyphId,
+  }] }) };
+  const cidFont = { programId: '6 0 R', program: () => ({ sha256, resolve: resolver }),
+    glyphSource: sourceCode => ({ glyphId: Number.parseInt(sourceCode, 16) }) };
+  const font = { baseFont: 'ProofGlyphs', cidFont };
+  const bind = (object, source) => glyphs.bind(object, font, { fontName: 'ProofGlyphs', textObjectIndex: 1 }, sourceText, source);
+  const first = bind({ sha256 }, { sourceCode: '0001', byteRange: [0, 2] });
+  const second = bind({ sha256 }, { sourceCode: '0001', byteRange: [2, 4] });
+  const otherOperand = bind({ sha256 }, { sourceCode: '0002', byteRange: [4, 6] });
+  const invalidFont = bind({ sha256: otherSha256 }, { sourceCode: '0001', byteRange: [6, 8] });
+  assert.equal(first.candidates, second.candidates);
+  assert.deepEqual(first.source.byteRange, [0, 2]);
+  assert.deepEqual(second.source.byteRange, [2, 4]);
+  assert.equal(otherOperand.candidates[0].text, 'β');
+  assert.equal(invalidFont.reason, 'unverified-embedded-font-glyph');
+});
 
 test('graphics-only ActualText shares a native position in source paint order', async t => {
   const document = await PDFDocument.create();

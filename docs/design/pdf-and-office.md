@@ -12,6 +12,8 @@ PDFium 的字形序号、文字范围的 UTF-16 偏移和投影中的行号分�
 
 符号字体的可见名称可能是别名。识别嵌入字体时用临时复合字体取出 FreeType 的 PostScript 名称，普通 Type 1 可能会规范化该名称。Type 3 的字形来自 PDF 内容流；要按字体声明解码，仍需能验证的字体数据。原生字体缺失提示依据本机 Fontconfig 字库与已声明字体，只能报告可能的缺失。[字体身份](../../src/pdfium-engine-font.ts) · [字体诊断](../../src/pdfium-raster-font-warnings.ts)
 
+私用码属于声明字体的局部约定。阅读层先建立字符与源字形或编码的对应关系，再比较这些规则给出的 Unicode 文本。可双向核对的 Unicode cmap 直接把字形与字符关联起来，因此优先于名称推导。实际绘制的编码字节也优先于从私用码和字体名推导出的字节。同级候选的固定取舍使复读结果稳定。诊断保留有分歧的读法，供读者核对。文献校勘可以确认特定文本的用字，需要字体层面的证据才能推广为跨文档映射。[解码规则](../modules/math-readability.md#字体绑定符号)
+
 ## PDFium 的生命周期与位宽
 
 字体名和字体数据 API 的 `size_t` 由加载到的 PDFium 运行时决定。适配器在 Windows 原生模块传入 `bigint`，在 LP64 原生模块和 WASM 传入 `number`。名称长度转换为插件使用的 `number` 后再应用读入预算，数据长度指针按原生模块的 64 位或 WASM 的 32 位读取。[运行时适配](../../src/pdfium-engine-runtime.ts)

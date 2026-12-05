@@ -5,7 +5,7 @@ import { declarationBudgetExceeded, logicalReading, PdfDeclarationPageBudget, Pd
   type BoundDeclaration, type PdfLogicalReading } from './pdf-native-declaration-reading.js';
 import type { PdfiumCharacter } from './pdfium-engine.js';
 import type { PdfiumDeclarationObjects } from './pdfium-engine-objects.js';
-import type { PdfSourcePua } from './pdf-native-embedded-font.js';
+import { PdfPuaGlyphs } from './pdf-native-pua-glyph.js';
 
 export type { PdfLogicalDeclaration, PdfLogicalReading } from './pdf-native-declaration-reading.js';
 
@@ -20,7 +20,7 @@ export function bindPdfDeclarations(objects: PdfiumDeclarationObjects, character
     const budget = new PdfDeclarationPageBudget();
     const native = new PdfNativeRanges(characters, text);
     const records: BoundDeclaration[] = [];
-    const sourcePua = new Map<PdfiumCharacter, PdfSourcePua>();
+    const pua = new PdfPuaGlyphs(objects, budget);
     const marked = new Int32Array(source.shows.length + 1);
     if (source.actualText.length) {
       const ranges = new PdfActualTextRanges(objects, native, budget);
@@ -37,10 +37,10 @@ export function bindPdfDeclarations(objects: PdfiumDeclarationObjects, character
     let active = 0;
     for (const show of source.shows) {
       active += marked[show.index]!;
-      if (!active && hasGlyphDeclaration(show.font) && !bindFontGlyphs(objects, show, native, records, sourcePua, budget)) issues.unboundTextShows++;
+      if (!active && hasGlyphDeclaration(show.font) && !bindFontGlyphs(objects, show, native, records, pua, budget)) issues.unboundTextShows++;
     }
-    const logical = logicalReading(records, native, maxCharacters, sourcePua);
-    for (const [character, proof] of sourcePua) character.sourcePua = proof;
+    const logical = logicalReading(records, native, maxCharacters, pua.positions);
+    for (const [character, proof] of pua.positions) character.sourcePua = proof;
     return { ...(logical && { logical }),
       ...((structureIssues || issues.unboundActualText || issues.unboundTextShows) && { declarationIssues: issues }) };
   } catch (error) {

@@ -75,10 +75,13 @@ test('characters omitted by the native range retain source indices and produce v
   const bytes = pdfDocumentBytes([['ABCDEF']], { unicode, font: 'Symbol' });
   const { raw, reading, map } = await artifacts(t, bytes);
   assert.equal(raw.text, '𠀀\u0002\u0093\u0085\uf061\u0003');
-  assert.equal(reading, '[page 1]\n𠀀\\u0002\\u0093\\u0085[U+F061]\\u0003\n');
+  assert.equal(reading, '[page 1]\n𠀀\\u0002\\u0093\\u0085Ε\\u0003\n');
   assert.equal(raw.diagnostics.counts.controlCharacters, 4);
   assert.equal(raw.diagnostics.counts.unicodeMappingErrors, 3);
-  assert.equal(map[1].unmappedPuaMarkers[0].sourceOffsetUtf16, 5);
+  const [proof] = map[1].puaMappings;
+  assert.equal(proof.sourceOffsetUtf16, 5);
+  assert.equal(proof.source.sourceCode, '45');
+  assert.equal(proof.conflict.alternatives[0].text, 'α');
   const only = await artifacts(t, pdfDocumentBytes([['B']], { unicode }));
   assert.equal(only.raw.text, '\u0002');
   assert.equal(only.reading, '[page 1]\n\\u0002\n');

@@ -711,8 +711,9 @@ export class WordContext {
     let style = this.defaults;
     for (const root of [abstractRoot, num]) if (root) style = merge(style, properties(wordChild(root, 'rPr')));
     style = merge(style, properties(wordChild(level, 'rPr')));
-    let out = '', missing = false;
+    let out = '', missing = false, scalarIndex = 0;
     for (const character of marker) {
+      const index = scalarIndex++;
       const code = character.codePointAt(0)!;
       if (!isPuaCode(code)) {
         out += character;
@@ -727,7 +728,7 @@ export class WordContext {
         continue;
       }
       out += text;
-      evidence.push({ ...detail, sourceCode: symbolMarker(code).slice(1, -1), fontResolution: resolution });
+      evidence.push({ ...detail, scalarIndex: index, sourceCode: symbolMarker(code).slice(1, -1), fontResolution: resolution });
     }
     return { marker: out, issues: missing ? ['NUMBERING_SYMBOL_UNRESOLVED'] : [], evidence };
   }

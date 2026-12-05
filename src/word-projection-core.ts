@@ -3,7 +3,7 @@ import { isStaticImageBackend } from './office-static-image.js';
 import { escapeLine } from './line-escape.js';
 import type { LineBlock, TableContinuationContext, TableIR } from './grid-types.js';
 import { codeImpact } from './reading-semantics.js';
-import type { AlertImpact, ImageResource, PublishedResource, ReferenceDto, ResourceAlert } from './resource-types.js';
+import type { AlertImpact, AlertParams, ImageResource, PublishedResource, ReferenceDto, ResourceAlert } from './resource-types.js';
 import { isImageMediaType } from './image-delivery.js';
 import { officeImageCrop } from './office-image-crop.js';
 import type { WordGraph, WordObject, WordRepresentation, WordIssue, WordPreviewPlan, WordProjectionOptions, WordSourceMap, WordSourceSpan, WordStory } from './word-types.js';
@@ -180,6 +180,7 @@ export interface Flow {
 export interface AlertFacts {
   impact?: AlertImpact;
   count?: number;
+  params?: AlertParams;
   source?: string;
   sourceIds?: string[];
 }

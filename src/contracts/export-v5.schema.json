@@ -286,6 +286,12 @@
               "detectedFormat": {
                 "type": "string"
               },
+              "selected": {
+                "type": "string"
+              },
+              "alternatives": {
+                "type": "string"
+              },
               "elements": {
                 "type": "string"
               },

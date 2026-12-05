@@ -2,7 +2,7 @@ import type { ReadingNote, ReadingPart, ReadingUnits, ReadingOmissions } from '.
 import type { ResourceAlert } from '../resource-types.js';
 import { mergeRanges, rangeInWindow } from '../reading-facts.js';
 import { readingAlertPriority } from '../reading-semantics.js';
-import { codePointLength, quote } from './escape.js';
+import { codePointLength, escapeLine, quote, truncate } from './escape.js';
 import { resourceRoute } from './header.js';
 import { isPresentation, isWord } from '../document-formats.js';
 
@@ -244,6 +244,17 @@ const POLICY: Readonly<Record<string, Policy>> = {
     `${counted(note, 'source equation is', 'source equations are')} marked with a mathematical error.`),
   EQ_FIELD_PARTIAL: wordMathGap,
   EQ_FIELD_STRUCTURE_UNRESOLVED: diagnostics,
+  SYMBOL_PUA_CONFLICT: reader('located', note => {
+    const selected = textParam(note, 'selected'), alternatives = textParam(note, 'alternatives');
+    if (selected && alternatives) {
+      const used = escapeLine(truncate(selected, 100), { embedded: true });
+      const competing = escapeLine(truncate(alternatives, 140), { embedded: true });
+      const disagreement = note.count && note.count > 1 ? `Font mappings disagree for ${note.count} characters. For one occurrence, reading uses`
+        : 'Font mappings disagree. Reading uses';
+      return `${disagreement} ${used}. Other candidates include ${competing}.`;
+    }
+    return 'Font mappings disagree for the same source character. Reading uses the selected mapping.';
+  }),
   SYMBOL_PUA_UNMAPPED: fontGap,
 
   TABLE_GEOMETRY_UNVERIFIED: reader('unit', () => onImage("the table's position on the slide could not be verified")),
@@ -343,6 +354,7 @@ const NOTE_PARAMETERS: Readonly<Record<string, readonly string[]>> = {
   SEARCH_UNREAD_SHEET_MATCH: ['sheet'],
   SEARCH_SCANNED_SHEETS: ['scanned', 'total', 'unread'],
   SOURCE_SLIDE_HIDDEN: ['slide'],
+  SYMBOL_PUA_CONFLICT: ['selected', 'alternatives'],
   WORKSHEET_HIDDEN_CONTENT: ['visibility', 'rows', 'columns', 'defaultRowsHidden', 'defaultColumnsHidden', 'worksheetFilterRemoved'],
   WORD_EXTERNAL_STORIES: ['characters'],
 };

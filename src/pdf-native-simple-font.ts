@@ -1,7 +1,8 @@
 import { glyphNameToUnicode } from './font-pua.js';
 import { PDFArray, PDFDict } from './pdf-native-declaration-library.js';
 import { pdfInteger, pdfName, readObject, resolveObject } from './pdf-native-declaration-objects.js';
-import { decodeSymbol, symbolFontTable, type SymbolFontTable } from './symbol-maps.js';
+import { symbolFontTable, type SymbolFontTable } from './symbol-maps.js';
+import { withoutPdfFontSubset } from './pdfium-engine-font.js';
 
 type Encoding = { differences: ReadonlyMap<number, string>; explicitBase: boolean } | 'unavailable';
 export interface PdfSimpleFontEncoding {
@@ -33,7 +34,7 @@ function readDifferences(encoding: PDFDict): ReadonlyMap<number, string> | undef
 }
 
 export function readPdfSimpleFontEncoding(font: PDFDict, baseFont: string, subtype: string): PdfSimpleFontEncoding | undefined {
-  const name = baseFont.replace(/^[A-Z]{6}\+/, ''), table = symbolFontTable(name);
+  const name = withoutPdfFontSubset(baseFont), table = symbolFontTable(name);
   if (!table) return;
   const base14 = subtype === 'Type1' && (name === 'Symbol' || name === 'ZapfDingbats');
   const original = readObject(font, 'Encoding');
@@ -46,22 +47,26 @@ export function readPdfSimpleFontEncoding(font: PDFDict, baseFont: string, subty
 
 export const requiresSimpleFontCheck = (font: PdfSimpleFontEncoding, embedded: boolean) => font.encoding !== undefined || font.base14 && !embedded;
 
-export function simpleLockedMappingRejection(font: PdfSimpleFontEncoding, sourceCode: string, point: number,
-  embedded: boolean): 'conflicting-simple-font-encoding' | 'unverified-simple-font-encoding' | undefined {
-  const [decoded, proof] = decodeSymbol(font.table.name, point.toString(16));
-  if (!decoded) return;
-  const operand = Number.parseInt(sourceCode, 16);
-  const { encoding } = font;
-  if (encoding === 'unavailable') return 'unverified-simple-font-encoding';
-  const name = encoding?.differences.get(operand);
-  if (name) {
-    if (name === proof.glyphName) return;
-    const text = glyphNameToUnicode(name);
-    if (text === undefined) return 'unverified-simple-font-encoding';
-    if (text !== decoded) return 'conflicting-simple-font-encoding';
-  } else if (encoding?.explicitBase) {
-    return 'unverified-simple-font-encoding';
-  } else if (font.base14 && !embedded && operand !== proof.mappedByte) {
-    return 'conflicting-simple-font-encoding';
+export function simplePdfGlyphName(table: SymbolFontTable, name: unknown): string | undefined {
+  const unicode = glyphNameToUnicode(name);
+  if (unicode !== undefined) return unicode;
+  for (const [byte, glyphName] of table.technicalGlyphNames) {
+    if (name === glyphName) return table.bytes.get(byte);
   }
+}
+
+export function simplePdfGlyph(font: PdfSimpleFontEncoding, sourceCode: string, embedded: boolean):
+  { byte: number } | { name: string; text: string } | { reason: 'embedded-font-notdef' | 'unverified-simple-font-encoding' } | undefined {
+  if (!/^[0-9A-F]{2}$/.test(sourceCode)) return;
+  const byte = Number.parseInt(sourceCode, 16);
+  const { encoding } = font;
+  if (encoding === 'unavailable') return { reason: 'unverified-simple-font-encoding' };
+  const name = encoding?.differences.get(byte);
+  if (name) {
+    if (name === '.notdef') return { reason: 'embedded-font-notdef' };
+    const text = simplePdfGlyphName(font.table, name);
+    return text === undefined ? { reason: 'unverified-simple-font-encoding' } : { name, text };
+  }
+  if (encoding?.explicitBase) return { reason: 'unverified-simple-font-encoding' };
+  if (font.base14 && !embedded) return font.table.bytes.has(byte) ? { byte } : { reason: 'unverified-simple-font-encoding' };
 }

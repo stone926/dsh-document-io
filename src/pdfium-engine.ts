@@ -12,7 +12,7 @@ import type { PdfDeclarationPage } from './pdf-native-declaration-source.js';
 import { bindPdfDeclarations, hasGlyphDeclaration } from './pdf-native-declaration-bind.js';
 import { structureDeclarationIssues, type PdfLogicalReading } from './pdf-native-declaration-reading.js';
 import { PdfiumDeclarationObjects, type PdfiumMaskedPaint } from './pdfium-engine-objects.js';
-import type { PdfSourcePua } from './pdf-native-embedded-font.js';
+import type { PdfSourcePua } from './pdf-native-pua-evidence.js';
 
 export { pdfiumEngineIdentity } from './pdfium-engine-runtime.js';
 export type { PdfiumIdentity } from './pdfium-engine-runtime.js';
@@ -181,7 +181,7 @@ function readCharacterMetrics(runtime: PdfiumRuntime, textPage: Ptr, index: numb
   }
 }
 
-interface IndexedCharacter { text: string; index: number; missingRangeMapping?: boolean }
+interface IndexedCharacter { text: string; index: number; tailIndex?: number; missingRangeMapping?: boolean }
 
 function* indexedCharacters(runtime: PdfiumRuntime, textPage: Ptr, text: string, count: number): Generator<IndexedCharacter> {
   const { api } = runtime;
@@ -198,14 +198,28 @@ function* indexedCharacters(runtime: PdfiumRuntime, textPage: Ptr, text: string,
     const index = api.FPDFText_GetCharIndexFromTextIndex(textPage, offset);
     if (index > nativeIndex) yield* missingBefore(index);
     if (index >= nativeIndex) nativeIndex = index + 1;
+    let tailIndex: number | undefined;
     if (scalar.length === 2) {
       const tail = api.FPDFText_GetCharIndexFromTextIndex(textPage, offset + 1);
-      if (tail === nativeIndex && api.FPDFText_GetUnicode(textPage, tail) === scalar.charCodeAt(1)) nativeIndex++;
+      if (tail === nativeIndex && tail < count && api.FPDFText_GetUnicode(textPage, tail) === scalar.charCodeAt(1)) {
+        nativeIndex++;
+        if (index >= 0 && tail === index + 1) tailIndex = tail;
+      }
     }
-    yield { text: scalar, index };
+    yield { text: scalar, index, tailIndex };
     offset += scalar.length;
   }
   yield* missingBefore(count);
+}
+
+function hasSourceUnicode(runtime: PdfiumRuntime, textPage: Ptr, object: Ptr, char: string, index: number,
+  tail: number | undefined, objects: PdfiumDeclarationObjects | undefined): boolean {
+  const { api } = runtime, point = api.FPDFText_GetUnicode(textPage, index);
+  if (point === char.codePointAt(0)) return true;
+  if (!objects || tail === undefined || point !== char.charCodeAt(0) || api.FPDFText_GetTextObject(textPage, tail) !== object
+    || api.FPDFText_IsGenerated(textPage, tail) === 1 || api.FPDFText_HasUnicodeMapError(textPage, tail) === 1) return false;
+  const a = objects.origin(index), b = objects.origin(tail);
+  return !!a && !!b && a[0] === b[0] && a[1] === b[1];
 }
 
 function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, crop: PdfiumBox, rotation: number,
@@ -218,7 +232,7 @@ function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, cro
   const names = new Map<Ptr, string | undefined>();
   const fontEvidence = new Map<Ptr, PdfiumFontEvidence | undefined>();
   const clipped = new Set<PdfiumCharacter>();
-  for (const { text: char, index, missingRangeMapping } of indexedCharacters(runtime, textPage, text, count)) {
+  for (const { text: char, index, tailIndex, missingRangeMapping } of indexedCharacters(runtime, textPage, text, count)) {
     const hyphen = index >= 0 && api.FPDFText_IsHyphen(textPage, index) === 1;
     const item: PdfiumCharacter = { text: char, bbox: null, fontName: undefined, fontSize: 0,
       generated: index >= 0 && api.FPDFText_IsGenerated(textPage, index) === 1,
@@ -260,7 +274,7 @@ function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, cro
     if (!names.has(font)) names.set(font, pdfiumBaseFont(runtime, font));
     const name = names.get(font);
     item.fontName = name;
-    if (!name || item.unicodeMapError || !isPua(char) || api.FPDFText_GetUnicode(textPage, index) !== char.codePointAt(0)) continue;
+    if (!name || item.unicodeMapError || !isPua(char) || !hasSourceUnicode(runtime, textPage, object, char, index, tailIndex, objects)) continue;
     if (!fontEvidence.has(font)) fontEvidence.set(font, pdfiumFontEvidence(runtime, textPage, index, font, name));
     item.font = fontEvidence.get(font);
   }

@@ -63,7 +63,7 @@ export function embeddedWordParts({ regular = fontWithCmap(regularCmap), bold = 
     + paragraph('Different font slot', `<x:r><x:rPr><x:rFonts x:ascii="${fontName}" x:hAnsi="Unrelated"/></x:rPr><x:t>\ue100</x:t></x:r>`)
     + paragraph('Explicit', `<x:r><x:rPr><x:rFonts x:hAnsi="Unrelated"/></x:rPr><x:sym x:font="${fontName}" x:char="F034"/></x:r>`)
     + paragraph('Math', `<m:oMath><m:r><w:rPr>${useFont}</w:rPr><m:t>\ue100</m:t></m:r></m:oMath>`)
-    + `<x:p><x:pPr><x:numPr><x:ilvl x:val="0"/><x:numId x:val="1"/></x:numPr></x:pPr>${run('Bullet')}</x:p>`
+    + '<x:p><x:pPr><x:numPr><x:ilvl x:val="0"/><x:numId x:val="1"/></x:numPr></x:pPr><x:r><x:t>Bullet</x:t></x:r></x:p>'
     + paragraph('Ambiguous glyph', run('\ue102'));
   const numbering = `<w:numbering xmlns:w="${W}"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/>
     <w:numFmt w:val="bullet"/><w:lvlText w:val="\ue100"/><w:rPr><w:rFonts w:hAnsi="${fontName}"/></w:rPr></w:lvl></w:abstractNum>
@@ -83,4 +83,13 @@ export function embeddedWordParts({ regular = fontWithCmap(regularCmap), bold = 
       [relationshipsPart(FONT_TABLE_PART)]: relationships([['reg', `${R}font`, 'assets/regular.odttf'], ['bold', `${R}font`, 'assets/bold.ttf'],
         ['alt', `${R}font`, 'https://example.invalid/font', true]]),
     } });
+}
+
+export function rankedSymbolWordParts(repeat = 1) {
+  const parts = embeddedWordParts({ fontName: 'Wingdings' });
+  const source = '\uf034'.repeat(repeat);
+  parts['words/doc.xml'] = parts['words/doc.xml'].replace('<x:t>\ue100</x:t>', `<x:t>${source}</x:t>`)
+    .replace('<m:t>\ue100</m:t>', `<m:t>${source}</m:t>`);
+  parts[NUMBERING_PART] = parts[NUMBERING_PART].replace('w:val="\ue100"', `w:val="${source}"`);
+  return parts;
 }

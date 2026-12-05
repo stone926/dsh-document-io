@@ -12,6 +12,14 @@ const MAX_FONT_NAME_BYTES = 4096;
 const PDFIUM_TYPE1_FONT = 1;
 export const PDFIUM_MAX_EMBEDDED_FONT_BYTES = 4 * 1024 ** 2;
 
+export const withoutPdfFontSubset = (name: string): string => name.replace(/^[A-Z]{6}\+/, '');
+
+export function pdfiumFontNamesMatch(runtimeName: string, declaredName: string): boolean {
+  const strip = (name: string) => withoutPdfFontSubset(name)
+    .replace(/-(?:Identity-[HV]|Uni[A-Za-z0-9_-]+|ETen[A-Za-z0-9_-]*|GB[A-Za-z0-9_-]*|KSC[A-Za-z0-9_-]*|90ms-[A-Za-z0-9_-]*|H|V)$/u, '');
+  return runtimeName === declaredName || strip(runtimeName) === strip(declaredName);
+}
+
 export function pdfiumEmbeddedFontSha256(runtime: PdfiumRuntime, font: Ptr): string | undefined {
   if (runtime.api.FPDFFont_GetIsEmbedded(font) !== 1) return;
   return withPdfiumFontBytes(runtime, font, (pointer, size) =>
@@ -39,7 +47,7 @@ function withPdfiumFontBytes<T>(runtime: PdfiumRuntime, font: Ptr,
 }
 
 function declaredEncoding(name: string | undefined) {
-  return symbolFontTable(name?.replace(/^[A-Z]{6}\+/, ''));
+  return name ? symbolFontTable(withoutPdfFontSubset(name)) : undefined;
 }
 
 function pdfiumName(runtime: PdfiumRuntime, read: (pointer: Ptr, size: number) => number): string | undefined {

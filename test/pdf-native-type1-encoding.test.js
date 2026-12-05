@@ -53,6 +53,7 @@ test('a Type 1 built-in glyph definition recovers PUA through the matching progr
   const projected = decodePdfPua(reading.text, reading.characters);
   assert.equal(projected.text, 'α');
   assert.equal(projected.audit.mappings[0].glyphName, 'alpha');
+  assert.equal(projected.audit.mappings[0].rule, 'source-glyph-name');
   assert.equal(projected.audit.mappings[0].source.sourceCode, '58');
   const unverified = boundReading(font, { text: '\ue007', mapError: false, programSha256: '0'.repeat(64) });
   assert.equal(decodePdfPua(unverified.text, unverified.characters).text, '[U+E007]');

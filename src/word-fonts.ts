@@ -138,5 +138,7 @@ export function decodeWordFontSymbol(font: unknown, code: unknown, style: WordSt
   const source = value !== undefined && isPuaCode(value) ? embedded?.lookup(font, style, slot) : undefined;
   if (source && 'resolver' in source) return decodeSymbol(font, code, source);
   const result = decodeSymbol(font, code);
-  return source ? [undefined, { ...result[1], ...source }] : result;
+  if (!source) return result;
+  const { rule: _rule, ...evidence } = result[1];
+  return [undefined, { ...evidence, ...source }];
 }

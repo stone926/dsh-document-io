@@ -62,7 +62,22 @@ Word 图物化的测试覆盖原生 OMML 和嵌入 CFB 对象。[OMML 测试](..
 
 字体编码表按声明的字体别名选择。表中的字节可以来自原始 8 位值、U+F000–U+F0FF 偏移，或该字体在 Unicode 归档中记录的历史私用码。例如 Symbol 的 U+F8EB 和 U+F0E6 都指向字节 E6，读作左圆括号上部 `⎛`。旧码到字节的对应关系与字节表一起校验摘要。Webdings 采用 WG2 N4384 第 7 节的字节索引，Zapf Dingbats 采用 Adobe 编码和十四个装饰括号的 Unicode 3.2 对应值。[符号表读取器](../../src/symbol-maps.ts) · [Webdings 来源](https://www.unicode.org/wg2/docs/n4384.pdf) · [Adobe 编码归档](https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/) · [Apple Dingbats 表](https://www.unicode.org/Public/MAPPINGS/VENDORS/APPLE/DINGBATS.TXT)
 
-对于能关联到具体嵌入字面的字符，解码器从 Unicode 或 Windows Symbol cmap 定位字形，PDF 也可以直接提供源字形 ID。同一字形在 Unicode cmap 中有唯一可读码点时可反查该码点。`post` 表中的名称经过 Adobe Glyph List 2.0、`uniXXXX`、`uXXXXX` 和组合名称规则解释，结果可以是多个字符。不同映射给出冲突结果时保留原位码点标记。解码记录区分 `reverse-cmap` 和 `glyph-name`，并保留字形 ID 及参与映射的名称。[字体解码器](../../src/font-pua.ts) · [Adobe 字形名称规范](https://github.com/adobe-type-tools/agl-specification)
+对于能关联到具体嵌入字面的字符，解码器从 Unicode 或 Windows Symbol cmap 定位字形，PDF 也可以直接提供源字形 ID。`post` 表中的名称经过 Adobe Glyph List 2.0、`uniXXXX`、`uXXXXX` 和组合名称规则解释，结果可以是多个字符。[字体解码器](../../src/font-pua.ts) · [Adobe 字形名称规范](https://github.com/adobe-type-tools/agl-specification)
+
+OpenType 字体设置 `head.flags` 第 14 位时，字形只代表码位范围，这类占位轮廓不参与字符推断。[OpenType 字体头](https://learn.microsoft.com/en-us/typography/opentype/spec/head)
+
+Word 和 PDF 将已绑定到来源的候选交给同一套排序规则。表中顺序从高到低。[候选选择](../../src/font-pua-policy.ts)
+
+| 顺序 | 规则 | 取值依据 |
+| --- | --- | --- |
+| 1 | `reverse-cmap` | 嵌入字形唯一对应一个直接的 Unicode cmap 码点，正向映射也指回该字形 |
+| 2 | `source-glyph-name` | PDF 操作数字节的编码声明给出字形名，通过该名取得字符 |
+| 3 | `source-symbol-byte` | 实际 PDF 操作数或嵌入字形对应的 Windows Symbol 编码字节，在已确认字体的固定表中有映射 |
+| 4 | `glyph-name` | 嵌入字形的 `post` 名称可解释为 Unicode 文本 |
+| 5 | `reverse-cmap-alias` | Unicode cmap 中的非唯一对应，或多对一子表提供的别名 |
+| 6 | `declared-font-map` | 以源私用码和声明字体查历史编码表 |
+
+同级候选按其码表绑定依据排序。仍然并列时，优先选择 NFKC 规范化后保持原样的文本，再按 Unicode 标量顺序选择。输出保留选中的原始字符序列。得到相同文本的规则可以相互印证。产生多个不同文本时，正文采用排在首位的读法，`SYMBOL_PUA_CONFLICT` 提示读者查看诊断。`conflict.selected` 和 `alternatives` 保存规则、文本和可用的字形 ID、名称或字节，备选记录最多八项，超出的数量记在 `omittedAlternatives`。没有可准入读法时保留码点标记。
 
 DOCX 的 OMML 合并文档默认运行属性、段落和字符样式链及 `m:r/w:rPr`，按字符选择字体槽。显式数学样式与嵌入字面冲突、源数学运行的直接加粗或斜体缺少对应数学样式证明、或 Word 样式链未解析时，符号保留原位码点标记。`m:nor` 普通文字采用已合并的 Word 运行格式。PowerPoint 的 OMML 投影由 `pptx-compat-math.ts` 保留作用域内的 Word 与 DrawingML 运行属性，并把可验证的 DrawingML 字体上下文交给共享转换器。转换证据保存于 `provenance.symbolMappings` 及幻灯片审计中的 `mathDiagnostics` 和符号映射。未知 PUA 在 LaTeX 中显示 `\text{[U+XXXX]}`。空 OMML 记录 `MATH_SOURCE_EMPTY`，在幻灯片的源位置显示 `[equation unavailable: source empty]`。可用的 AlternateContent 图片继续提供视觉来源。
 

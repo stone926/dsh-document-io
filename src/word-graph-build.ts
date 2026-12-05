@@ -13,7 +13,7 @@ import type { OriginalDocument } from './word-original-fields.js';
 import { isWord, WordPackage, wordFailures } from './word-package.js';
 import type { WordPackageLimits } from './word-package.js';
 import { readPlainWordParagraph } from './word-plain-paragraph.js';
-import { materializeSymbol, materializeText } from './word-symbols.js';
+import { materializeSymbol, materializeText, reportWordSymbolConflicts } from './word-symbols.js';
 import type { Materialized } from './word-symbols.js';
 import type { WordGraph, WordIssue, WordObject, WordRepresentation, WordStory } from './word-types.js';
 import { attr, lastDescendant } from './word-xml.js';
@@ -372,6 +372,12 @@ function materializeGraphText(builder: WordGraphBuilder, extra: Materialized): v
     if (object.attributes.excludedFromDefault) continue;
     if (object.kind === 'text') materializeText(extra, object, builder.context.themeFonts, builder.context.embeddedFonts);
     else if (object.kind === 'symbol') materializeSymbol(extra, object, builder.context.embeddedFonts);
+    else if (object.kind === 'paragraph') {
+      const numbering = object.attributes.numbering as { status?: string; provenance?: { symbols?: Attributes[] } } | undefined;
+      if (numbering?.status !== 'unresolved' && numbering?.provenance?.symbols) {
+        reportWordSymbolConflicts(extra, object, numbering.provenance.symbols);
+      }
+    }
   }
   materializeWordEquations(builder, extra);
 }

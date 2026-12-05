@@ -1,35 +1,28 @@
 import type { PdfiumPage } from './pdfium-engine.js';
 import { FONT_PUA_ALGORITHM } from './font-pua.js';
-import type { PdfEmbeddedPuaEvidence } from './pdf-native-embedded-font.js';
+import { FONT_PUA_RULES, selectFontPuaCandidate } from './font-pua-policy.js';
+import { pdfLockedFontTable, pdfLockedPuaCandidate, type PdfSelectedPuaProof } from './pdf-native-pua-evidence.js';
 import { PDFIUM_MAX_EMBEDDED_FONT_BYTES } from './pdfium-engine-font.js';
 import { sourceScalars } from './pdf-native-source.js';
-import { decodeSymbol, hasPua, isPua, symbolFontMapIdentities, symbolFontTable, symbolMarker } from './symbol-maps.js';
+import { hasPua, isPua, symbolFontMapIdentities, symbolMarker } from './symbol-maps.js';
 
-export const PDF_PUA_POLICY_VERSION = 'pdf-font-pua-v3';
+export const PDF_PUA_POLICY_VERSION = 'pdf-font-pua-v4';
 const MAX_AUDIT_CHARACTERS = 100_000;
 const SCOPE = 'source glyph and embedded font or declared font and locked table';
-const withoutSubset = (name: string): string => name.replace(/^[A-Z]{6}\+/, '');
 
 export function pdfPuaPolicy() {
   return { version: PDF_PUA_POLICY_VERSION, admission: 'exact page character reconstruction and source text object',
-    embeddedResolver: FONT_PUA_ALGORITHM,
+    embeddedResolver: FONT_PUA_ALGORITHM, candidateOrder: FONT_PUA_RULES,
     mappingScope: SCOPE, unresolved: 'visible-codepoint-marker; raw-source-preserved', maxEmbeddedFontBytes: PDFIUM_MAX_EMBEDDED_FONT_BYTES,
     maxAuditCharacters: MAX_AUDIT_CHARACTERS, maps: symbolFontMapIdentities() };
 }
 
 interface PuaPosition { sourceOffsetUtf16: number; sourceLine: number; sourceCodepoint: string }
-interface LockedPuaEvidence {
-  decoded: string; sourceFont: string; baseFont: string; canonicalFont: string;
-  embedded: boolean; embeddedFontName?: string; embeddedFontSha256?: string;
-  mappedByte: number; mapVersion: string; mapSha256: string; basis: string; encodingReduction: string;
-  glyphName?: string; component?: true;
-}
 interface MappingContext { pageTextObjectId: number; mappingScope: typeof SCOPE }
-type MappingEvidence = MappingContext & (LockedPuaEvidence | (PdfEmbeddedPuaEvidence & { embedded: true }));
+type MappingEvidence = MappingContext & PdfSelectedPuaProof;
 export type PuaMapping = PuaPosition & MappingEvidence;
 export const PDF_PUA_MARKER_REASONS = ['character-text-does-not-exactly-match-native-text', 'no-admitted-declared-font-mapping',
-  'conflicting-embedded-glyph-evidence', 'conflicting-embedded-and-locked-font-evidence', 'embedded-font-notdef',
-  'conflicting-simple-font-encoding', 'unverified-simple-font-encoding', 'conflicting-embedded-symbol-byte'] as const;
+  'embedded-font-notdef', 'unverified-simple-font-encoding', 'unverified-embedded-font-glyph'] as const;
 type PdfPuaMarkerReason = (typeof PDF_PUA_MARKER_REASONS)[number];
 export interface PuaMarker extends PuaPosition { marker: string; reason: PdfPuaMarkerReason }
 export interface PdfPuaAudit {
@@ -49,37 +42,20 @@ export function decodePdfPuaFragment(text: string, sourceOffset: number, decoded
 }
 
 function mappingEvidence(character: PdfiumPage['characters'][number], point: number): MappingEvidence | { reason: PdfPuaMarkerReason } | undefined {
-  const { textObjectIndex, generated, sourcePua } = character;
-  if (generated || textObjectIndex === undefined || !Number.isSafeInteger(textObjectIndex) || textObjectIndex <= 0) return;
-  const locked = lockedMappingEvidence(character, point, textObjectIndex);
-  if (sourcePua && sourcePua.sourceText === String.fromCodePoint(point)) {
-    const { sourceText, glyphSymbolByte, ...proof } = sourcePua;
-    if ('reason' in proof) return proof;
-    if (locked && glyphSymbolByte !== undefined && glyphSymbolByte !== locked.mappedByte) return { reason: 'conflicting-embedded-symbol-byte' };
-    if (!('decoded' in proof)) return locked;
-    if (locked && locked.decoded !== proof.decoded) return { reason: 'conflicting-embedded-and-locked-font-evidence' };
-    return { ...proof, embedded: true, pageTextObjectId: textObjectIndex, mappingScope: SCOPE };
-  }
-  if (locked && character.simpleLockedFontCheck) return { reason: 'unverified-simple-font-encoding' };
-  return locked;
-}
-
-function lockedMappingEvidence(character: PdfiumPage['characters'][number], point: number,
-  textObjectIndex: number): (MappingContext & LockedPuaEvidence) | undefined {
-  const { font, unicodeMapError } = character;
-  if (!font || unicodeMapError) return;
-  const fontName = withoutSubset(font.sourceFont);
-  const table = symbolFontTable(fontName);
-  if (!table || / regular$/i.test(fontName) || fontName !== withoutSubset(font.baseFont)) return;
-  if (font.embedded && (symbolFontTable(withoutSubset(font.embeddedFontName)) !== table || !/^[a-f0-9]{64}$/.test(font.embeddedFontSha256))) return;
-  const [decoded, proof] = decodeSymbol(table.name, point.toString(16));
-  if (!decoded || typeof proof.mappedByte !== 'number' || typeof proof.encodingReduction !== 'string') return;
-  return { decoded, sourceFont: font.sourceFont, baseFont: font.baseFont, pageTextObjectId: textObjectIndex,
-    canonicalFont: table.name, embedded: font.embedded,
-    ...(font.embedded ? { embeddedFontName: font.embeddedFontName, embeddedFontSha256: font.embeddedFontSha256 } : {}),
-    mappedByte: proof.mappedByte, mapVersion: table.evidence.mapVersion!, mapSha256: table.evidence.mapSha256!,
-    basis: table.evidence.source!, encodingReduction: proof.encodingReduction,
-    ...(typeof proof.glyphName === 'string' ? { glyphName: proof.glyphName, component: true as const } : {}), mappingScope: SCOPE };
+  const { textObjectIndex, generated, sourcePua, font, unicodeMapError } = character;
+  if (generated || character.text !== String.fromCodePoint(point) || textObjectIndex === undefined
+    || !Number.isSafeInteger(textObjectIndex) || textObjectIndex <= 0) return;
+  const bound = sourcePua?.sourceText === character.text ? sourcePua : undefined;
+  if (bound && 'reason' in bound) return { reason: bound.reason };
+  const table = pdfLockedFontTable(font);
+  const label = font && table && !unicodeMapError ? pdfLockedPuaCandidate(font, table, point, 'declared-font-map') : undefined;
+  if (label && character.simpleLockedFontCheck && !bound?.candidates.length) return { reason: 'unverified-simple-font-encoding' };
+  const result = selectFontPuaCandidate([...(bound?.candidates ?? []), ...(label ? [label] : [])], bound?.countOmittedAlternatives);
+  if (!result) return;
+  const { selected: { text, evidence, preference, ...description }, conflict } = result;
+  const source = description.rule === 'declared-font-map' ? undefined : bound?.source;
+  return { ...evidence, ...description, ...(source && { source }), decoded: text,
+    ...(conflict && { conflict }), pageTextObjectId: textObjectIndex, mappingScope: SCOPE };
 }
 
 export function decodePdfPua(text: string, characters: PdfiumPage['characters'] | undefined): { text: string; audit: PdfPuaAudit } {

@@ -6,7 +6,7 @@ import { convertEqField } from './word-eq.js';
 import { applyWordOmml } from './word-omml.js';
 import type { Attributes, WordGraphBuilder } from './word-graph-builder.js';
 import type { WordPackage } from './word-package.js';
-import type { Materialized } from './word-symbols.js';
+import { reportWordSymbolConflicts, type Materialized } from './word-symbols.js';
 import { stripWordSpace } from './word-text-space.js';
 
 export function materializeWordEquations(builder: WordGraphBuilder, extra: Materialized): void {
@@ -14,10 +14,13 @@ export function materializeWordEquations(builder: WordGraphBuilder, extra: Mater
     const converted = convertEqField(job), attributes = job.object.attributes;
     const { provenance, diagnostics } = converted;
     converted.sourceText = stripWordSpace(attributes.instruction as string);
-    const mappings = attributes.instructionSymbolMappings as unknown[] | undefined;
+    const mappings = attributes.instructionSymbolMappings as { sourceId: string; provenance: Attributes }[] | undefined;
     if (mappings?.length) provenance.instructionSymbolMappings = mappings;
     attributes.eqConversion = converted;
     if (converted.status === 'converted') {
+      if (mappings?.length) {
+        reportWordSymbolConflicts(extra, job.object, mappings.map(mapping => ({ ...mapping.provenance, sourceId: mapping.sourceId })));
+      }
       Object.assign(job.latex, { kind: 'latex', provenance, text: converted.text });
       attributes.disposition = 'represented';
       builder.dropped.add(job.issue);

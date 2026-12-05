@@ -7,7 +7,7 @@ import { PDFDocument, PDFName, PDFString } from '@cantoo/pdf-lib';
 import sharp from 'sharp';
 import { DocumentService } from '../dist/document-service.js';
 import { planSearch } from '../dist/presentation/search.js';
-import { pdfCidPuaBytes, pdfDocumentBytes, pdfRenderCalibration } from './pdf-native-fixture.js';
+import { cidSymbolFontWithUnicodeGlyph, pdfCidPuaBytes, pdfDocumentBytes, pdfRenderCalibration } from './pdf-native-fixture.js';
 
 async function setup(t, bytes, config = {}, workspaceSuffix = '') {
   const root = await mkdtemp(join(tmpdir(), 'dsh-pdfium-reading-'));
@@ -446,16 +446,40 @@ test('a declared Symbol font maps private-use text without changing the source a
   assert.match(evidence.mapSha256, /^[a-f0-9]{64}$/);
 });
 
-test('known simple Symbol and Zapf Dingbats glyph encodings corroborate or reject locked labels', async t => {
+test('a page of repeated Symbol glyphs shares font evidence and retains every source position', async t => {
+  const height = 40, width = 68;
+  const page = Array.from({ length: height }, (_, row) => ({
+    commands: `BT /F1 11 Tf 50 ${750 - row * 17} Td <${'61'.repeat(width)}> Tj ET`,
+  }));
+  const bytes = pdfDocumentBytes([page], { font: 'Symbol', unicode: { '61': '\uf061' } });
+  const { service, args } = await setup(t, bytes);
+  const result = await service.readResource(args);
+  assert.equal(result.lines.length, height + 1);
+  assert.equal(result.lines[0].text, '[page 1]');
+  for (const line of result.lines.slice(1)) assert.equal(line.text, 'α'.repeat(width));
+  const json = await service.exportResource({ ...args, exportFormat: 'json' });
+  const raw = JSON.parse(artifact(json, 'data.json')).pages[0];
+  assert.equal(raw.diagnostics.declarationIssues?.budgetExceeded, undefined);
+  assert.equal(raw.diagnostics.pua.decodedPrivateUseCharacters, height * width);
+  assert.equal(raw.diagnostics.pua.unresolvedPrivateUseCharacters, 0);
+  const mappings = raw.diagnostics.pua.mappings;
+  assert.deepEqual([mappings[0], mappings[width - 1], mappings[width], mappings.at(-1)].map(mapping => [
+    mapping.decoded, mapping.source.sourceCode, mapping.sourceLine, mapping.source.byteRange,
+  ]), [['α', '61', 1, [0, 1]], ['α', '61', 1, [67, 68]], ['α', '61', 2, [0, 1]], ['α', '61', 40, [67, 68]]]);
+});
+
+test('simple Symbol and Zapf Dingbats source glyphs take precedence over PUA labels', async t => {
   const cases = [
-    ['Symbol', 'e6', '\uf8eb', '⎛'],
-    ['Symbol', '61', '\uf8eb', '[U+F8EB]'],
-    ['ZapfDingbats', '80', '\uf8d7', '❨'],
-    ['ZapfDingbats', '21', '\uf8d7', '[U+F8D7]'],
-    ['Symbol', '41', '\uf061', 'α', '<< /Differences [65 /alpha] >>'],
-    ['Symbol', '61', '\uf061', '[U+F061]', '<< /Differences [97 /beta] >>'],
+    ['Symbol', 'e6', '\uf8eb', '⎛', 'source-symbol-byte'],
+    ['Symbol', '61', '\uf8eb', 'α', 'source-symbol-byte', undefined, '⎛'],
+    ['ZapfDingbats', '80', '\uf8d7', '❨', 'source-symbol-byte'],
+    ['ZapfDingbats', '21', '\uf8d7', '✁', 'source-symbol-byte', undefined, '❨'],
+    ['Symbol', '41', '\uf061', 'α', 'source-glyph-name', '<< /Differences [65 /alpha] >>'],
+    ['Symbol', '61', '\uf061', 'β', 'source-glyph-name', '<< /Differences [97 /beta] >>', 'α'],
+    ['Symbol', '41', '\ue007', 'β', 'source-glyph-name', '<< /Differences [65 /beta] >>'],
+    ['Symbol', '61', '\uf061', '[U+F061]', 'unverified-simple-font-encoding', '<< /BaseEncoding /WinAnsiEncoding >>'],
   ];
-  for (const [font, code, label, expected, fontEncoding] of cases) await t.test(`${font} ${code} ${expected}`, async subtest => {
+  for (const [font, code, label, expected, rule, fontEncoding, alternative] of cases) await t.test(`${font} ${code} ${expected} ${rule}`, async subtest => {
     const bytes = pdfDocumentBytes([[String.fromCharCode(Number.parseInt(code, 16))]], { font, unicode: { [code]: label }, fontEncoding });
     const { service, args } = await setup(subtest, bytes);
     const reading = await service.readResource(args);
@@ -463,8 +487,45 @@ test('known simple Symbol and Zapf Dingbats glyph encodings corroborate or rejec
     const json = await service.exportResource({ ...args, exportFormat: 'json' });
     const raw = JSON.parse(artifact(json, 'data.json')).pages[0];
     assert.equal(raw.text, label);
-    if (expected.startsWith('[')) assert.equal(raw.diagnostics.pua.unmappedMarkers[0].reason, 'conflicting-simple-font-encoding');
-    else if (code !== '41') assert.match(raw.diagnostics.pua.mappings[0].encodingReduction, /archived private-use code to byte/);
+    const alert = reading.alerts.find(alert => alert.code === 'SYMBOL_PUA_CONFLICT');
+    assert.equal(alert?.count, alternative === undefined ? undefined : 1);
+    if (expected.startsWith('[')) assert.equal(raw.diagnostics.pua.unmappedMarkers[0].reason, rule);
+    else {
+      const [proof] = raw.diagnostics.pua.mappings;
+      assert.equal(proof.rule, rule);
+      assert.equal(proof.source.sourceCode, code.toUpperCase());
+      assert.equal(proof.conflict?.alternatives[0].text, alternative);
+      if (rule === 'source-symbol-byte') assert.match(proof.encodingReduction, /direct-byte/);
+    }
+  });
+});
+
+test('valid supplemental PUA declarations retain their single painted Symbol glyph evidence', async t => {
+  for (const [text, expected, rule, fontEncoding] of [
+    ['\u{F0000}', 'α', 'source-symbol-byte'],
+    ['\u{100010}', 'β', 'source-glyph-name', '<< /Differences [97 /beta] >>'],
+  ]) await t.test(rule, async subtest => {
+    const bytes = pdfDocumentBytes([['a']], { font: 'Symbol', unicode: { '61': text }, fontEncoding });
+    const { service, args } = await setup(subtest, bytes);
+    const reading = await service.readResource(args);
+    assert.deepEqual(reading.lines.map(line => line.text), ['[page 1]', expected]);
+    const json = await service.exportResource({ ...args, exportFormat: 'json' });
+    const raw = JSON.parse(artifact(json, 'data.json')).pages[0];
+    assert.equal(raw.text, text);
+    const [proof] = raw.diagnostics.pua.mappings;
+    assert.equal(proof.rule, rule);
+    assert.equal(proof.source.sourceCode, '61');
+    assert.deepEqual(raw.declarations[0].logicalRange, [0, 2]);
+  });
+  await t.test('different glyphs cannot jointly attest a surrogate pair', async subtest => {
+    const bytes = pdfDocumentBytes([['ab']], { font: 'Symbol', unicode: { '61': '\uDB80', '62': '\uDC00' } });
+    const { service, args } = await setup(subtest, bytes);
+    const reading = await service.readResource(args);
+    assert.deepEqual(reading.lines.map(line => line.text), ['[page 1]', '[U+F0000]']);
+    const json = await service.exportResource({ ...args, exportFormat: 'json' });
+    const raw = JSON.parse(artifact(json, 'data.json')).pages[0];
+    assert.equal(raw.diagnostics.declarationIssues.unboundTextShows, 1);
+    assert.deepEqual(raw.diagnostics.pua.mappings, []);
   });
 });
 
@@ -487,15 +548,51 @@ test('embedded PDF recovery uses the operand and CIDToGIDMap instead of the ToUn
   assert.deepEqual(JSON.parse(artifact(json, 'source-map.json')).lines[1].puaMappings, [proof]);
 });
 
-test('a CID Symbol font with only a Windows Symbol cmap checks the selected glyph byte against its locked label', async t => {
-  for (const [unicode, expected] of [['F024', '∃'], ['F8EB', '[U+F8EB]']]) await t.test(expected, async subtest => {
+test('a CID Symbol font uses its verified Windows Symbol byte and retains a conflicting PUA label', async t => {
+  for (const unicode of ['F024', 'F8EB', 'E007']) await t.test(unicode, async subtest => {
     const { service, args } = await setup(subtest, pdfCidPuaBytes({ unicode, symbol: true }));
     const reading = await service.readResource(args);
-    assert.deepEqual(reading.lines.map(line => line.text), ['[page 1]', expected]);
+    assert.deepEqual(reading.lines.map(line => line.text), ['[page 1]', '∃']);
     const json = await service.exportResource({ ...args, exportFormat: 'json' });
     const raw = JSON.parse(artifact(json, 'data.json')).pages[0];
-    if (unicode === 'F024') assert.equal(raw.diagnostics.pua.mappings[0].mappedByte, 0x24);
-    else assert.equal(raw.diagnostics.pua.unmappedMarkers[0].reason, 'conflicting-embedded-symbol-byte');
+    const [proof] = raw.diagnostics.pua.mappings;
+    assert.equal(proof.mappedByte, 0x24);
+    assert.equal(proof.glyphId, 1);
+    assert.equal(proof.rule, 'source-symbol-byte');
+    assert.equal(proof.source.sourceCode, '002A');
+    const alert = reading.alerts.find(alert => alert.code === 'SYMBOL_PUA_CONFLICT');
+    if (unicode === 'F8EB') {
+      assert.deepEqual(proof.conflict, {
+        selected: { rule: 'source-symbol-byte', text: '∃', glyphId: 1, mappedByte: 0x24 },
+        alternatives: [{ rule: 'declared-font-map', text: '⎛', glyphName: 'parenlefttp', mappedByte: 0xe6 }],
+      });
+      assert.equal(alert.count, 1);
+      assert.equal(alert.unit.index, 1);
+      assert.match(alert.message, /∃.*⎛/);
+      assert.deepEqual(JSON.parse(artifact(json, 'source-map.json')).lines[1].puaMappings, [proof]);
+    } else {
+      assert.equal(proof.conflict, undefined);
+      assert.equal(alert, undefined);
+    }
+  });
+});
+
+test('a CID Symbol font with an encoding suffix preserves lower ranked candidates for a Unicode cmap winner', async t => {
+  const fontFile = cidSymbolFontWithUnicodeGlyph();
+  for (const type0BaseFont of ['Symbol-Identity-H', 'ABCDEF+Symbol-Identity-H']) await t.test(type0BaseFont, async subtest => {
+    const bytes = pdfCidPuaBytes({ symbol: true, unicode: 'F8EB', type0BaseFont, fontFile });
+    const { service, args } = await setup(subtest, bytes);
+    const result = await service.readResource(args);
+    assert.deepEqual(result.lines.map(line => line.text), ['[page 1]', 'Δ']);
+    assert.ok(result.alerts.some(alert => alert.code === 'SYMBOL_PUA_CONFLICT' && /Δ.*∃.*⎛/.test(alert.message)));
+    const json = await service.exportResource({ ...args, exportFormat: 'json' });
+    const [proof] = JSON.parse(artifact(json, 'data.json')).pages[0].diagnostics.pua.mappings;
+    assert.equal(proof.sourceFont, type0BaseFont);
+    assert.equal(proof.baseFont, 'Symbol');
+    assert.deepEqual(proof.conflict, { selected: { rule: 'reverse-cmap', text: 'Δ', glyphId: 1 }, alternatives: [
+      { rule: 'source-symbol-byte', text: '∃', glyphId: 1, mappedByte: 0x24 },
+      { rule: 'declared-font-map', text: '⎛', glyphName: 'parenlefttp', mappedByte: 0xe6 },
+    ] });
   });
 });
 
@@ -503,10 +600,10 @@ test('PDF embedded recovery keeps declared ActualText, public ToUnicode, and unr
   const cases = [
     [{ actualText: 'E008' }, '[U+E008]', 'ActualText'],
     [{ unicode: '0042' }, 'B', 'ToUnicode'],
-    [{ malformedMap: true }, '[U+E007]', 'ToUnicode'],
+    [{ malformedMap: true, symbol: true, unicode: 'F024' }, '[U+F024]', 'ToUnicode', 'unverified-embedded-font-glyph'],
     [{ identity: true, cid: 1 }, 'Δ', 'ToUnicode'],
   ];
-  for (const [options, projected, kind] of cases) await t.test(projected, async subtest => {
+  for (const [options, projected, kind, reason] of cases) await t.test(reason ?? projected, async subtest => {
     const { service, args } = await setup(subtest, pdfCidPuaBytes(options));
     const result = await service.readResource(args);
     assert.deepEqual(result.lines.map(line => line.text), ['[page 1]', projected]);
@@ -514,6 +611,7 @@ test('PDF embedded recovery keeps declared ActualText, public ToUnicode, and unr
     const raw = JSON.parse(artifact(json, 'data.json')).pages[0];
     assert.equal(raw.declarations[0].kind, kind);
     assert.equal(raw.diagnostics.pua.mappings.length, options.identity ? 1 : 0);
+    if (reason) assert.equal(raw.diagnostics.pua.unmappedMarkers[0].reason, reason);
   });
 });
 

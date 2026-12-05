@@ -16,7 +16,7 @@ const limitKeys = ['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes',
 
 async function implementationDigest() {
   const dir = new URL('./', workerUrl);
-  const files = (await readdir(fileURLToPath(dir))).filter(name => /^(xlsx-.*|zip-inflate|xml-feed|opc-paths|symbol-maps)\.js$/.test(name)).sort();
+  const files = (await readdir(fileURLToPath(dir))).filter(name => /^(xlsx-.*|zip-inflate|xml-feed|opc-paths|symbol-maps|font-pua-policy)\.js$/.test(name)).sort();
   const hash = createHash('sha256').update(XLSX_PARSER_FINGERPRINT);
   for (const name of files) hash.update(await readFile(new URL(name, dir)));
   hash.update(await readFile(SYMBOL_MAPS_FILE));

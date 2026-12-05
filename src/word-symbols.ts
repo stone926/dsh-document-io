@@ -1,3 +1,4 @@
+import { isFontPuaConflict } from './font-pua-policy.js';
 import { canonicalSymbolFont, decodeSymbol, hasPua, isPuaCode, symbolCode, symbolFontTable, symbolMarker } from './symbol-maps.js';
 import { resolveCharacterFont } from './word-context.js';
 import type { WordStyle } from './word-context.js';
@@ -46,9 +47,26 @@ export function objectRepresentation(out: Materialized, object: BuildObject, rol
   return representation;
 }
 
+export function reportWordSymbolConflicts(out: Materialized, object: BuildObject, mappings: readonly Attributes[]): void {
+  if (object.attributes.excludedFromDefault) return;
+  const seen = new Set<string>();
+  const conflicts = mappings.filter(mapping => {
+    if (!isFontPuaConflict(mapping.conflict)) return false;
+    const occurrence = JSON.stringify([mapping.sourceId, mapping.path, mapping.sourceSlot, mapping.scalarIndex]);
+    if (seen.has(occurrence)) return false;
+    seen.add(occurrence);
+    return true;
+  });
+  if (conflicts.length) {
+    objectIssue(out, object, 'SYMBOL_PUA_CONFLICT', 'Font mappings disagree for the same source character. Reading uses the selected mapping.',
+      { details: { mappings: conflicts } });
+  }
+}
+
 export function materializeSymbol(out: Materialized, object: BuildObject, embedded?: WordEmbeddedFonts): void {
   const attributes = object.attributes;
   const [text, evidence] = decodeWordFontSymbol(attributes.font, attributes.char ?? '', (attributes.style as WordStyle | undefined) ?? {}, embedded);
+  reportWordSymbolConflicts(out, object, [evidence]);
   if (text === undefined) {
     objectIssue(out, object, 'SYMBOL_PUA_UNMAPPED', 'Font symbol has no verified character mapping.',
       { details: { originalFont: attributes.font ?? null, originalCode: attributes.char ?? null, mapping: evidence } });
@@ -155,6 +173,7 @@ export function materializeText(out: Materialized, object: BuildObject, themeFon
       { details: { characters: unknown, fontContext: style } });
   }
   if (evidence.length) {
+    reportWordSymbolConflicts(out, object, evidence);
     objectIssue(out, object, 'SYMBOL_PUA_DECODED', 'Declared-font text decoded with source mapping evidence.',
       { severity: 'info', details: { mappings: evidence } });
   }

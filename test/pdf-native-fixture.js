@@ -137,8 +137,44 @@ const puaFont = Buffer.from('AAEAAAAKAIAAAwAgT1MvMkWiM/sAAAEoAAAAYGNtYXDnC91gAAA
 
 const cidSymbolFont = Buffer.from('AAEAAAAKAIAAAwAgT1MvMkWiM/sAAAEoAAAAYGNtYXDxuu+eAAABkAAAADRnbHlmsX4KGQAAAcwAAABmaGVhZCGmW5wAAACsAAAANmhoZWEFPgHOAAAA5AAAACRobXR4AlgAAAAAAYgAAAAIbG9jYQAfADMAAAHEAAAACG1heHAACAASAAABCAAAACBuYW1l+FtygQAAAjQAAAC3cG9zdAADAAAAAALsAAAAIAABAAAAAQAAkF6fhF8PPPUAAQPoAAAAAOAdDAAAAAAA4B0MAAAeAAACOgK8AAAAAwACAAAAAAAAAAEAAAMg/zgAAAJYAAAAPAIcAAEAAAAAAAAAAAAAAAAAAAABAAEAAAADABAABAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwJYAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACBEAAAAAAAAAAAAAAAPz8/PwAAAEHgBwMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAACWAAAAAAAAAAAAAEAAwAAAAAADAAEACgAAAAGAAQAAQAC8CTw5v//AADwJPDm//8P3Q8cAAEAAAAAAAAAAAAAAB8AMwAEAB4AAAIXArwAAwAHAAsADwAAMyE1ITUhNSE1ITUhATMRIx4B9P4MAan+VwH0/gwBn1paWtda11r9ngIIAAIAHgAAAjoCbAADAAcAADMhESETESERHgIc/eR9ASICbP4RAXL+jgAAAAAACABmAAEAAAAAAAEABgAAAAEAAAAAAAIABwAGAAEAAAAAAAQADgANAAEAAAAAAAYABgAAAAMAAQQJAAEADAAbAAMAAQQJAAIADgAnAAMAAQQJAAQAHAA1AAMAAQQJAAYADAAbU3ltYm9sUmVndWxhclN5bWJvbCBSZWd1bGFyAFMAeQBtAGIAbwBsAFIAZQBnAHUAbABhAHIAUwB5AG0AYgBvAGwAIABSAGUAZwB1AGwAYQByAAADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'base64');
 
+export function cidSymbolFontWithUnicodeGlyph() {
+  const directoryEntry = tag => {
+    for (let i = 0; i < cidSymbolFont.readUInt16BE(4); i++) {
+      const offset = 12 + i * 16;
+      if (cidSymbolFont.toString('ascii', offset, offset + 4) === tag) return offset;
+    }
+  };
+  const cmapEntry = directoryEntry('cmap'), cmapOffset = cidSymbolFont.readUInt32BE(cmapEntry + 8);
+  const old = cidSymbolFont.subarray(cmapOffset, cmapOffset + cidSymbolFont.readUInt32BE(cmapEntry + 12));
+  const recordOffset = old.length + 8;
+  const cmap = Buffer.alloc(recordOffset + 32);
+  old.copy(cmap, 0, 0, 12);
+  cmap.writeUInt16BE(2, 2);
+  cmap.writeUInt32BE(20, 8);
+  cmap.writeUInt16BE(3, 12);
+  cmap.writeUInt16BE(1, 14);
+  cmap.writeUInt32BE(recordOffset, 16);
+  old.copy(cmap, 20, 12);
+  const unicode = cmap.subarray(recordOffset);
+  [4, 32, 0, 4, 4, 1, 0, 0x0394, 0xffff, 0, 0x0394, 0xffff, 0x10001 - 0x0394, 1, 0, 0]
+    .forEach((value, index) => unicode.writeUInt16BE(value, 2 * index));
+  const checksum = data => {
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 4) sum = (sum + data.readUInt32BE(i)) >>> 0;
+    return sum;
+  };
+  const font = Buffer.concat([cidSymbolFont, cmap]);
+  font.writeUInt32BE(checksum(cmap), cmapEntry + 4);
+  font.writeUInt32BE(cidSymbolFont.length, cmapEntry + 8);
+  font.writeUInt32BE(cmap.length, cmapEntry + 12);
+  const adjustment = font.readUInt32BE(directoryEntry('head') + 8) + 8;
+  font.writeUInt32BE(0, adjustment);
+  font.writeUInt32BE((0xb1b0afba - checksum(font)) >>> 0, adjustment);
+  return font;
+}
+
 export function pdfCidPuaBytes({ unicode = 'E007', glyphId = 1, cid = 42, identity = false, malformedMap = false, actualText,
-  symbol = false, fontFile = symbol ? cidSymbolFont : puaFont } = {}) {
+  symbol = false, type0BaseFont, fontFile = symbol ? cidSymbolFont : puaFont } = {}) {
   const objects = ['', '', ''];
   const add = value => objects.push(value);
   const stream = (bytes, attributes = '') => {
@@ -160,7 +196,7 @@ export function pdfCidPuaBytes({ unicode = 'E007', glyphId = 1, cid = 42, identi
     1 begincodespacerange <0000> <FFFF> endcodespacerange
     1 beginbfchar <${code}> <${unicode}> endbfchar
     endcmap CMapName currentdict /CMap defineresource pop end end`));
-  const font = add(`<< /Type /Font /Subtype /Type0 /BaseFont /${fontName} /Encoding /Identity-H
+  const font = add(`<< /Type /Font /Subtype /Type0 /BaseFont /${type0BaseFont ?? fontName} /Encoding /Identity-H
     /DescendantFonts [${descendant} 0 R] /ToUnicode ${cmap} 0 R >>`);
   const show = `BT /F1 50 Tf 50 600 Td <${code}> Tj ET`;
   const content = add(stream(actualText ? `/Span << /ActualText <FEFF${actualText}> >> BDC ${show} EMC` : show));

@@ -7,7 +7,7 @@ import { isEbook } from './document-formats.js';
 import { EBOOK_READING_LINE_LIMIT } from './ebook-reading.js';
 import { posix } from 'node:path';
 import { pdfSourceLines, pdfWhitespaceOnly, sourceScalars } from './pdf-native-source.js';
-import { hasUnescapedPdfControls } from './pdf-native-diagnostics.js';
+import { hasUnescapedPdfControls, PDF_PUA_CONFLICT_CODE, pdfPuaConflictAlert, type PdfDiagnosticAlert } from './pdf-native-diagnostics.js';
 import { pdfProjectionPolicy } from './pdf-native-policy.js';
 import { renderPdfInlineStyles, validPdfInlineStyles } from './pdf-native-inline-styles.js';
 import { projectPdfLineText } from './pdf-native-line-text.js';
@@ -19,7 +19,11 @@ import { renderPdfTableRow, tableCoversSource, type PdfTableCells, type PdfTable
 import { validPdfGlyphSource, validatePdfDeclarationCoverage, validatePdfDeclarations } from './pdf-declaration-validation.js';
 import { decodeSymbol, isPuaCode, symbolFontTable, symbolMarker } from './symbol-maps.js';
 import { isFontPuaTarget, glyphNameToUnicode } from './font-pua.js';
+import { isFontPuaConflict } from './font-pua-policy.js';
 import { PDF_PUA_MARKER_REASONS, pdfPuaPolicy } from './pdf-native-pua.js';
+import type { PuaMapping } from './pdf-native-pua.js';
+import { pdfiumFontNamesMatch, withoutPdfFontSubset } from './pdfium-engine-font.js';
+import { simplePdfGlyphName } from './pdf-native-simple-font.js';
 import { type1GlyphText } from './pdf-native-type1-encoding.js';
 import type { PdfLogicalDeclaration } from './pdf-native-declaration-reading.js';
 
@@ -193,6 +197,7 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
   requireProtocol(object(raw) && raw.schema === 'pdf-native-text-v1' && raw.pageCount === pageCount && validSelection(raw.selection) && Array.isArray(raw.pages) && raw.pages.length === selected.length);
   requireProtocol(object(sourceMap) && sourceMap.schema === 'pdf-source-map-v1' && sourceMap.totalLines === lines.length && Array.isArray(sourceMap.lines) && sourceMap.lines.length === lines.length);
   requireProtocol(object(diagnostics) && diagnostics.schema === 'pdf-text-diagnostics-v1' && diagnostics.semanticQuality === metadata.coverage.semanticQuality && Array.isArray(diagnostics.pages) && diagnostics.pages.length === selected.length && Array.isArray(diagnostics.alerts));
+  const conflictAlerts: (PdfDiagnosticAlert & { page: number })[] = [];
   let next = 1;
   for (let position = 0; position < selected.length; position++) {
     const page = selected[position], entry = index.pages[position], source = raw.pages[position], pageDiagnostics = diagnostics.pages[position];
@@ -250,8 +255,11 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
     validatePdfDeclarationCoverage(pageDiagnostics.declarationIssues, pageDiagnostics.alerts);
     requireProtocol(canonicalJson(pageDiagnostics.declarationIssues) === canonicalJson(source.diagnostics.declarationIssues));
     const puaPolicy = object(metadata.textPolicy) ? metadata.textPolicy.puaPolicy : undefined;
-    if (puaPolicy !== undefined) validatePuaEvidence(puaPolicy, source.text, source.diagnostics, pageDiagnostics,
-      sourceMap.lines.slice(next - 1, entry.endLine), Array.isArray(source.declarations) ? source.declarations : []);
+    if (puaPolicy !== undefined) {
+      const conflict = validatePuaEvidence(puaPolicy, source.text, source.diagnostics, pageDiagnostics,
+        sourceMap.lines.slice(next - 1, entry.endLine), Array.isArray(source.declarations) ? source.declarations : []);
+      if (conflict && page !== undefined) conflictAlerts.push({ ...conflict, page });
+    }
     const panelCount = object(pageDiagnostics.layout) ? pageDiagnostics.layout.panelCount : undefined;
     requireProtocol(panelCount === (object(source.diagnostics.layout) ? source.diagnostics.layout.panelCount : undefined));
     requireProtocol(panelCount === undefined || typeof panelCount === 'number');
@@ -392,6 +400,7 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
   requireProtocol(next === lines.length + 1);
   requireProtocol(diagnostics.semanticQuality === (diagnostics.pages.some(page => object(page) && page.semanticQuality === 'known-loss') ? 'known-loss' : 'not-verified'));
   if (object(metadata.textPolicy) && metadata.textPolicy.puaPolicy !== undefined) {
+    requireProtocol(canonicalJson(diagnostics.alerts.filter(alert => object(alert) && alert.code === PDF_PUA_CONFLICT_CODE)) === canonicalJson(conflictAlerts));
     requireProtocol(object(diagnostics.counts));
     for (const key of ['privateUseCharacters', 'decodedPrivateUseCharacters', 'unresolvedPrivateUseCharacters']) {
       requireProtocol(diagnostics.counts[key] === diagnostics.pages.reduce((sum: number, page: unknown) => {
@@ -472,42 +481,93 @@ const hexDigest = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64
 const nonnegativeInteger = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const sourceObjectReference = (value: unknown): value is string => typeof value === 'string' && /^\d+ \d+ R$/.test(value);
 
-function validatePuaMapping(mapping: Record<string, unknown>, point: number, declaration: PdfLogicalDeclaration | undefined) {
-  requireProtocol(declaration?.kind !== 'ActualText' && typeof mapping.sourceFont === 'string' && mapping.sourceFont.length > 0
-    && typeof mapping.baseFont === 'string' && mapping.baseFont.length > 0);
-  if (mapping.source === undefined) {
-    const strip = (name: string) => name.replace(/^[A-Z]{6}\+/, '');
-    const font = strip(mapping.sourceFont), table = symbolFontTable(font);
-    requireProtocol(table && !/ regular$/i.test(font) && font === strip(mapping.baseFont) && mapping.canonicalFont === table.name);
-    const [decoded, proof] = decodeSymbol(table.name, point.toString(16));
-    requireProtocol(decoded && mapping.decoded === decoded && mapping.mappedByte === proof.mappedByte
-      && mapping.mapVersion === table.evidence.mapVersion && mapping.mapSha256 === table.evidence.mapSha256
-      && mapping.basis === table.evidence.source && mapping.encodingReduction === proof.encodingReduction
-      && mapping.glyphName === proof.glyphName && mapping.component === proof.component);
-    requireProtocol(mapping.embedded ? hexDigest(mapping.embeddedFontSha256) && typeof mapping.embeddedFontName === 'string'
-      && symbolFontTable(strip(mapping.embeddedFontName)) === table : mapping.embeddedFontSha256 === undefined && mapping.embeddedFontName === undefined);
-    return;
-  }
-  requireProtocol(mapping.embedded === true && hexDigest(mapping.embeddedFontSha256) && isFontPuaTarget(mapping.decoded)
-    && sourceObjectReference(mapping.fontProgramId) && mapping.canonicalFont === undefined && mapping.mappedByte === undefined
-    && validPdfGlyphSource(mapping.source) && mapping.source.codeCount === 1);
-  if (declaration?.kind === 'ToUnicode') {
-    const { cmapId, ...anchor } = declaration.source;
-    requireProtocol(declaration.text === String.fromCodePoint(point) && canonicalJson(mapping.source) === canonicalJson(anchor));
-  }
-  if (mapping.programOffset !== undefined) {
-    requireProtocol(mapping.source.sourceCode.length === 2 && mapping.basis === 'glyph-name'
-      && nonnegativeInteger(mapping.programOffset) && mapping.programOffset < 64 * 1024
-      && type1GlyphText(mapping.glyphName) === mapping.decoded && mapping.glyphId === undefined && mapping.cid === undefined);
-    return;
-  }
-  requireProtocol((mapping.encoding === 'Identity-H' || mapping.encoding === 'Identity-V')
-    && /^[0-9A-F]{4}$/.test(mapping.source.sourceCode) && Number.parseInt(mapping.source.sourceCode, 16) === mapping.cid
+function validatePuaLockedFont(mapping: Record<string, unknown>) {
+  requireProtocol(typeof mapping.sourceFont === 'string' && typeof mapping.baseFont === 'string');
+  const name = withoutPdfFontSubset(mapping.sourceFont), table = symbolFontTable(name);
+  requireProtocol(table && !/ regular$/i.test(name) && name === withoutPdfFontSubset(mapping.baseFont));
+  requireProtocol(mapping.embedded ? hexDigest(mapping.embeddedFontSha256) && typeof mapping.embeddedFontName === 'string'
+    && symbolFontTable(withoutPdfFontSubset(mapping.embeddedFontName)) === table
+    : mapping.embeddedFontSha256 === undefined && mapping.embeddedFontName === undefined);
+  return table;
+}
+
+function validatePuaTableMapping(mapping: Record<string, unknown>, code: number) {
+  const table = validatePuaLockedFont(mapping);
+  const [decoded, proof] = decodeSymbol(table.name, code.toString(16));
+  requireProtocol(decoded && mapping.decoded === decoded && mapping.mappedByte === proof.mappedByte
+    && mapping.canonicalFont === table.name && mapping.mapVersion === table.evidence.mapVersion
+    && mapping.mapSha256 === table.evidence.mapSha256 && mapping.basis === table.evidence.source
+    && mapping.encodingReduction === proof.encodingReduction && mapping.glyphName === proof.glyphName && mapping.component === proof.component);
+}
+
+function validatePuaCid(mapping: Record<string, unknown>, source: Record<string, unknown> & { sourceCode: string }) {
+  requireProtocol(mapping.embedded === true && hexDigest(mapping.embeddedFontSha256) && sourceObjectReference(mapping.fontProgramId)
+    && (mapping.encoding === 'Identity-H' || mapping.encoding === 'Identity-V')
+    && /^[0-9A-F]{4}$/.test(source.sourceCode) && Number.parseInt(source.sourceCode, 16) === mapping.cid
     && nonnegativeInteger(mapping.glyphId) && mapping.glyphId > 0 && mapping.glyphId <= 65535
     && (mapping.cidToGidMap === 'Identity' ? mapping.cid === mapping.glyphId : sourceObjectReference(mapping.cidToGidMap)
-      || mapping.cidToGidMap === `${mapping.source.fontId}/DescendantFonts/0/CIDToGIDMap`)
-    && (mapping.basis === 'reverse-cmap' || mapping.basis === 'glyph-name')
-    && (mapping.glyphName === undefined ? mapping.basis === 'reverse-cmap' : glyphNameToUnicode(mapping.glyphName) === mapping.decoded));
+      || mapping.cidToGidMap === `${source.fontId}/DescendantFonts/0/CIDToGIDMap`));
+}
+
+function validatePuaMapping(mapping: Record<string, unknown>, point: number, declaration: PdfLogicalDeclaration | undefined) {
+  requireProtocol(declaration?.kind !== 'ActualText' && typeof mapping.sourceFont === 'string' && mapping.sourceFont.length > 0
+    && typeof mapping.baseFont === 'string' && mapping.baseFont.length > 0 && pdfiumFontNamesMatch(mapping.baseFont, mapping.sourceFont));
+  const { rule, source, glyphId, glyphName, mappedByte, programOffset } = mapping;
+  const noCid = glyphId === undefined && mapping.cid === undefined && mapping.encoding === undefined && mapping.cidToGidMap === undefined;
+  const noProgram = mapping.fontProgramId === undefined && programOffset === undefined;
+  if (rule === 'declared-font-map') {
+    requireProtocol(source === undefined && noCid && noProgram);
+    validatePuaTableMapping(mapping, point);
+    return;
+  }
+  requireProtocol(isFontPuaTarget(mapping.decoded) && validPdfGlyphSource(source) && source.codeCount === 1);
+  if (declaration?.kind === 'ToUnicode') {
+    const { cmapId, ...anchor } = declaration.source;
+    requireProtocol(declaration.text === String.fromCodePoint(point) && canonicalJson(source) === canonicalJson(anchor));
+  }
+  if (rule === 'source-symbol-byte') {
+    requireProtocol(nonnegativeInteger(mappedByte) && mappedByte <= 255 && programOffset === undefined);
+    validatePuaTableMapping(mapping, mappedByte);
+    if (source.sourceCode.length === 2) {
+      const name = withoutPdfFontSubset(mapping.sourceFont);
+      requireProtocol((name === 'Symbol' || name === 'ZapfDingbats') && mapping.embedded === false && noCid && noProgram
+        && /^[0-9A-F]{2}$/.test(source.sourceCode) && Number.parseInt(source.sourceCode, 16) === mappedByte);
+    } else validatePuaCid(mapping, source);
+    return;
+  }
+  requireProtocol(mappedByte === undefined && mapping.canonicalFont === undefined && mapping.mapVersion === undefined
+    && mapping.mapSha256 === undefined && mapping.encodingReduction === undefined && mapping.component === undefined);
+  if (rule === 'source-glyph-name') {
+    requireProtocol(/^[0-9A-F]{2}$/.test(source.sourceCode) && mapping.basis === 'glyph-name' && noCid);
+    if (programOffset !== undefined) {
+      requireProtocol(mapping.embedded === true && hexDigest(mapping.embeddedFontSha256) && sourceObjectReference(mapping.fontProgramId)
+        && nonnegativeInteger(programOffset) && programOffset < 64 * 1024 && type1GlyphText(glyphName) === mapping.decoded);
+    } else requireProtocol(noProgram && simplePdfGlyphName(validatePuaLockedFont(mapping), glyphName) === mapping.decoded);
+    return;
+  }
+  validatePuaCid(mapping, source);
+  requireProtocol(programOffset === undefined && (rule === 'reverse-cmap' || rule === 'reverse-cmap-alias' || rule === 'glyph-name')
+    && mapping.basis === rule && (glyphName === undefined ? rule !== 'glyph-name' : glyphNameToUnicode(glyphName) === mapping.decoded));
+}
+
+function validatePuaConflict(mapping: Record<string, unknown>, point: number) {
+  const { rule, decoded: text, glyphId, glyphName, mappedByte, conflict } = mapping;
+  requireProtocol(isFontPuaConflict(conflict) && canonicalJson(conflict.selected) === canonicalJson({ rule, text, glyphId, glyphName, mappedByte }));
+  requireProtocol(typeof mapping.baseFont === 'string');
+  const name = withoutPdfFontSubset(mapping.baseFont);
+  const table = / regular$/i.test(name) ? undefined : symbolFontTable(name);
+  for (const alternative of conflict.alternatives) {
+    const { text, rule, glyphId: id, glyphName: name, mappedByte: byte } = alternative;
+    if (rule === 'declared-font-map' || rule === 'source-symbol-byte') {
+      requireProtocol(table && byte !== undefined && id === (rule === 'declared-font-map' ? undefined : glyphId));
+      const [expected, evidence] = decodeSymbol(table.name, (rule === 'declared-font-map' ? point : byte).toString(16));
+      requireProtocol(expected === text && evidence.mappedByte === byte && evidence.glyphName === name);
+    } else {
+      requireProtocol(glyphId !== undefined && id === glyphId && byte === undefined && rule !== 'source-glyph-name'
+        && (name === undefined ? rule !== 'glyph-name' : glyphNameToUnicode(name) === text));
+    }
+  }
+  return conflict;
 }
 
 function validatePuaEvidence(policy: unknown, rawText: string, rawDiagnostics: Record<string, unknown>, diagnostics: Record<string, unknown>,
@@ -533,6 +593,7 @@ function validatePuaEvidence(policy: unknown, rawText: string, rawDiagnostics: R
   requireProtocol(budgetExceeded ? audit.reason === 'pua-audit-budget' && audit.mappings.length === 0
     : audit.reason === undefined || audit.reason === 'character-text-does-not-exactly-match-native-text' && audit.mappings.length === 0);
   const evidence = new Map<number, string>();
+  const conflicts: Pick<PuaMapping, 'conflict' | 'sourceCodepoint'>[] = [];
   let previous = -1, at = 0;
   for (const [ordinal, mapping] of audit.mappings.entries()) {
     requireProtocol(canonicalJson(rawAudit.mappings[ordinal]) === canonicalJson(mapping));
@@ -546,8 +607,12 @@ function validatePuaEvidence(policy: unknown, rawText: string, rawDiagnostics: R
     while (at < declarations.length && declarations[at]!.logicalRange[1] <= previous) at++;
     const declaration = declarations[at];
     validatePuaMapping(mapping, original.point, declaration && declaration.logicalRange[0] <= previous ? declaration : undefined);
+    if (mapping.conflict !== undefined) conflicts.push({ conflict: validatePuaConflict(mapping, original.point), sourceCodepoint: mapping.sourceCodepoint });
     evidence.set(mapping.sourceOffsetUtf16, canonicalJson(mapping));
   }
+  const alert = pdfPuaConflictAlert(conflicts);
+  requireProtocol(Array.isArray(diagnostics.alerts) && canonicalJson(diagnostics.alerts.filter(value => object(value) && value.code === PDF_PUA_CONFLICT_CODE))
+    === canonicalJson(alert ? [alert] : []));
   requireProtocol(Array.isArray(audit.unmappedMarkers) && audit.unmappedMarkers.length === (budgetExceeded ? 0 : audit.unresolvedPrivateUseCharacters)
     && canonicalJson(audit.unmapped) === canonicalJson(audit.unmappedMarkers)
     && canonicalJson(audit.unmapped) === canonicalJson(rawAudit.unmapped) && canonicalJson(audit.unmappedMarkers) === canonicalJson(rawAudit.unmappedMarkers));
@@ -578,4 +643,5 @@ function validatePuaEvidence(policy: unknown, rawText: string, rawDiagnostics: R
     }
   }
   requireProtocol(seen.size === evidence.size && seenMarkers.size === markers.size);
+  return alert;
 }

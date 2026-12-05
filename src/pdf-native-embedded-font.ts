@@ -3,7 +3,6 @@ import { createFontPuaResolver } from './font-pua.js';
 import { PDFArray, PDFDict, PDFRawStream, PDFRef } from './pdf-native-declaration-library.js';
 import { pdfName, readObject, resolveObject } from './pdf-native-declaration-objects.js';
 import type { PdfCMapDeclaration } from './pdf-native-cmap.js';
-import type { PdfGlyphSource } from './pdf-native-declaration-reading.js';
 
 export interface PdfEmbeddedProgram {
   sha256: string;
@@ -22,22 +21,6 @@ export interface PdfCidFont {
   program(): PdfEmbeddedProgram | undefined;
   glyphSource(sourceCode: string): PdfCidGlyphSource | undefined;
 }
-
-export type PdfEmbeddedPuaEvidence = {
-  source: PdfGlyphSource;
-  fontProgramId: string;
-  embeddedFontSha256: string;
-  sourceFont: string;
-  baseFont: string;
-  decoded: string;
-} & (
-  (PdfCidGlyphSource & { basis: 'reverse-cmap' | 'glyph-name'; glyphName?: string }) |
-  { basis: 'glyph-name'; programOffset: number; glyphName: string }
-);
-
-export type PdfSourcePua = { sourceText: string; glyphSymbolByte?: number } & (PdfEmbeddedPuaEvidence |
-  { verifiedSimpleFont: true } | { glyphSymbolByte: number } |
-  { reason: 'conflicting-embedded-glyph-evidence' | 'embedded-font-notdef' | 'conflicting-simple-font-encoding' | 'unverified-simple-font-encoding' });
 
 const MAX_CID_MAP_BYTES = 2 * 65536;
 const programs = new WeakMap<Uint8Array, PdfEmbeddedProgram>();

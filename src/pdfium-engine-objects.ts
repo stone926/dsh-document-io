@@ -3,7 +3,7 @@ import type { PdfDeclarationPage, PdfDeclarationPaint } from './pdf-native-decla
 import type { PdfiumCharacter } from './pdfium-engine.js';
 import { rasterAlphaBounds, type PdfiumPaintVisitor, type PdfiumRasterPlacement } from './pdfium-engine-clip.js';
 import type { PdfiumBox } from './pdfium-engine.js';
-import { pdfiumBaseFont, pdfiumEmbeddedFontSha256 } from './pdfium-engine-font.js';
+import { pdfiumBaseFont, pdfiumEmbeddedFontSha256, pdfiumFontNamesMatch } from './pdfium-engine-font.js';
 import { addPointer, type PdfiumRuntime } from './pdfium-engine-runtime.js';
 import { requiresSimpleFontCheck } from './pdf-native-simple-font.js';
 
@@ -99,9 +99,7 @@ export class PdfiumDeclarationObjects implements PdfiumPaintVisitor {
           if (declared) {
             if (!fonts.has(font)) fonts.set(font, pdfiumBaseFont(this.runtime, font));
             const name = fonts.get(font);
-            const strip = (value: string) => value.replace(/^[A-Z]{6}\+/, '')
-              .replace(/-(?:Identity-[HV]|Uni[A-Za-z0-9_-]+|ETen[A-Za-z0-9_-]*|GB[A-Za-z0-9_-]*|KSC[A-Za-z0-9_-]*|90ms-[A-Za-z0-9_-]*|H|V)$/u, '');
-            if (name !== declared && name !== declared.replace(/^[A-Z]{6}\+/, '') && (!name || strip(name) !== strip(declared))) continue;
+            if (!name || !pdfiumFontNamesMatch(name, declared)) continue;
           }
           this.shows[paint.showIndex] = item;
         }

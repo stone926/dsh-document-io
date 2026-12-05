@@ -72,7 +72,7 @@ PDF 文字 worker 从源快照的末次交叉引用开始，沿增量修订链�
 
 页数据的 `fontTrustIssues` 记录可疑的 Unicode 映射和字体资源身份。页级提示说明可能存在乱码，能把来源字体绑定到含可显示字形的原生文字范围时，读文使用 `data-pdf-encoding="unverified"` 标记对应范围。
 
-按已知编码表解码 PUA 时，PDFium 的来源字体和基础字体声明须一致。对可定位的未嵌入 Base 14 Symbol 和 ZapfDingbats 操作数，编码表的字节必须与源字节一致，或由显式编码差异中的字形名确认。对于嵌入字体的按名称查表路径，插件还核对重新载入的字体程序的 PostScript 名称。按程序中的字形解码时，插件将文字操作数绑定到页内文字对象，并核对 PDF 字体流和 PDFium 已加载程序的摘要。Identity-H/V 的 CIDFontType2 通过恒等映射或 `/CIDToGIDMap` 流取得实际字形 ID，再用该字面的 Unicode cmap 或 `post` 名称解码。字形在 Windows Symbol cmap 中有唯一字节时，该字节也参与核对已知字体编码。嵌入 Type 1 字体可通过内置编码与 `/CharSet` 确认字形名称。原生文字和声明仍可在页数据中核对。投影记录保存源偏移和实际采用的字表或字体程序证据。[字体程序绑定](../../src/pdf-native-embedded-font.ts) · [PUA 阅读投影](../../src/pdf-native-pua.ts)
+按已知编码表解码 PUA 时，PDFium 的来源字体和基础字体声明须一致。对可定位的未嵌入 Base 14 Symbol 和 ZapfDingbats 操作数，源字节或显式编码差异中的字形名提供候选读法。对于嵌入字体的按名称查表路径，插件还核对重新载入的字体程序的 PostScript 名称。按程序中的字形解码时，插件将文字操作数绑定到页内文字对象，并核对 PDF 字体流和 PDFium 已加载程序的摘要。Identity-H/V 的 CIDFontType2 通过恒等映射或 `/CIDToGIDMap` 流取得实际字形 ID，再用该字面的 Unicode cmap 或 `post` 名称解码。字形在 Windows Symbol cmap 中对应的字节可经已确认字体的编码表产生候选。嵌入 Type 1 字体可通过内置编码与 `/CharSet` 确认字形名称。原生文字和声明仍可在页数据中核对。投影记录保存源偏移和实际采用的字表或字体程序证据。不同读法按[字体绑定符号规则](math-readability.md#字体绑定符号)排序，页诊断与来源映射记录所选读法和竞争读法。同页内重复出现的字体声明、操作数字节和已验证字面共用候选。每次出现分别保留源范围，计入页内工作预算。[字体程序绑定](../../src/pdf-native-embedded-font.ts) · [PUA 阅读投影](../../src/pdf-native-pua.ts)
 
 PDF 根 read 经 `PdfResources.ensure` 在单个原生提取任务中处理所有物理页，验证整篇产物后一次发布 `pdf-document-text-v1`。第一次请求任意 offset/limit 都先完成全文。超页数、字节、任务期限或任一页失败均结束任务并保留失败诊断。显式文本 page 独立完成所选一页，可复用完整缓存。根 journal 与复用全文的页叶引用同一份按内容寻址的 `reading.txt`。读取窗口根据行块的字节范围取出相交块并校验摘要，完整导航和导出仍可读取全文。JSON 证据的窗口保留格式化后的行号，只收集请求范围内的文本行。[PDF 文本范围](../../src/pdf-reading-artifact.ts) · [PDF 资源发布与读取](../../src/pdf-resources.ts)
 

@@ -382,6 +382,12 @@
                   "detectedFormat": {
                     "type": "string"
                   },
+                  "selected": {
+                    "type": "string"
+                  },
+                  "alternatives": {
+                    "type": "string"
+                  },
                   "elements": {
                     "type": "string"
                   },
@@ -808,6 +814,12 @@
                   "detectedFormat": {
                     "type": "string"
                   },
+                  "selected": {
+                    "type": "string"
+                  },
+                  "alternatives": {
+                    "type": "string"
+                  },
                   "elements": {
                     "type": "string"
                   },
@@ -1185,6 +1197,12 @@
                     "type": "string"
                   },
                   "detectedFormat": {
+                    "type": "string"
+                  },
+                  "selected": {
+                    "type": "string"
+                  },
+                  "alternatives": {
                     "type": "string"
                   },
                   "elements": {
@@ -1612,6 +1630,12 @@
                     "type": "string"
                   },
                   "detectedFormat": {
+                    "type": "string"
+                  },
+                  "selected": {
+                    "type": "string"
+                  },
+                  "alternatives": {
                     "type": "string"
                   },
                   "elements": {

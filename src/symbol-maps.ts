@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { selectFontPuaCandidate } from './font-pua-policy.js';
+import type { FontPuaCandidate } from './font-pua-policy.js';
 import type { FontPuaResolver } from './font-pua.js';
 import { packagePath } from './package-root.js';
 
@@ -96,19 +98,43 @@ export function decodeSymbol(font: unknown, code: unknown, embedded?: EmbeddedSy
     return [String.fromCodePoint(value), evidence];
   }
   const table = symbolFontTable(font);
-  const mapped = table && decodeTableValue(table, value, evidence);
-  if (embedded && isPuaCode(value)) {
-    const { resolver, ...source } = embedded;
-    const glyph = resolver(value);
-    if (resolver.hasConflict(value) || glyph && mapped !== undefined && mapped !== glyph.text) {
-      return [undefined, { ...evidence, ...source, basis: 'conflicting-font-evidence' }];
-    }
-    if (glyph) {
-      const { text, ...proof } = glyph;
-      return [text, { ...evidence, ...source, ...proof }];
-    }
+  const declared = { ...evidence };
+  const mapped = table && decodeTableValue(table, value, declared);
+  if (!embedded || !isPuaCode(value)) {
+    return [mapped, mapped === undefined ? declared : { ...declared, rule: 'declared-font-map' }];
   }
-  return [mapped, evidence];
+  const { resolver, ...source } = embedded;
+  const glyphs = resolver.candidatesByCode(value);
+  const candidates: FontPuaCandidate<SymbolEvidence>[] = glyphs.candidates.map(candidate => ({
+    ...candidate, evidence: { ...evidence, ...source, basis: candidate.rule, ...candidate.evidence },
+  }));
+  let tableOffersCandidate = mapped !== undefined;
+  if (table) {
+    for (const [glyphIndex, glyphId] of resolver.glyphIdsByCode(value).entries()) {
+      for (const [byteIndex, byte] of resolver.symbolBytesByGlyphId(glyphId).entries()) {
+        const proof = { ...evidence, ...source, glyphId, basis: 'source-symbol-byte' };
+        const text = decodeTableByte(table, byte, `${table.name} embedded symbol cmap byte`, proof);
+        if (text !== undefined) {
+          tableOffersCandidate = true;
+          candidates.push({ rule: 'source-symbol-byte', text, glyphId, mappedByte: byte,
+            glyphName: table.technicalGlyphNames.get(byte), preference: [Number(value !== 0xf000 + byte), glyphIndex, byteIndex], evidence: proof });
+        }
+      }
+    }
+    if (mapped !== undefined) candidates.push({ rule: 'declared-font-map', text: mapped,
+      mappedByte: symbolEncodingByte(table, value), glyphName: typeof declared.glyphName === 'string' ? declared.glyphName : undefined,
+      evidence: declared });
+  }
+  const result = selectFontPuaCandidate(candidates, glyphs.countOmittedAlternatives);
+  if (!result) return [undefined, { ...declared, ...source }];
+  const { selected, conflict } = result;
+  const { encodingReduction, mappedByte, glyphName, component } = declared;
+  const symbolTable = table && tableOffersCandidate && selected.rule !== 'declared-font-map' ? {
+    canonicalFont: table.name, ...table.evidence, ...(mapped !== undefined && {
+      declaredMapping: { text: mapped, encodingReduction, mappedByte, ...(glyphName !== undefined && { glyphName, component }) },
+    }),
+  } : undefined;
+  return [selected.text, { ...source, ...selected.evidence, rule: selected.rule, ...(symbolTable && { symbolTable }), ...(conflict && { conflict }) }];
 }
 
 export function symbolEncodingByte(table: SymbolFontTable, value: number): number | undefined {
@@ -121,7 +147,11 @@ function decodeTableValue(table: SymbolFontTable, value: number, evidence: Symbo
   const byte = symbolEncodingByte(table, value);
   if (byte === undefined) return;
   const reduction = value === byte ? 'direct-byte' : value === 0xf000 + byte ? 'F000 byte-offset' : 'archived private-use code to byte';
-  evidence.encodingReduction = `${table.name} ${reduction}`;
+  return decodeTableByte(table, byte, `${table.name} ${reduction}`, evidence);
+}
+
+function decodeTableByte(table: SymbolFontTable, byte: number, reduction: string, evidence: SymbolEvidence): string | undefined {
+  evidence.encodingReduction = reduction;
   const mapped = table.bytes.get(byte);
   if (mapped === undefined) return;
   Object.assign(evidence, table.evidence);

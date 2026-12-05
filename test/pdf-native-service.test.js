@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { DocumentService, DEFAULTS } from '../dist/document-service.js';
 import { validateResult } from '../dist/validate-result.js';
 import { pdfPuaPolicy } from '../dist/pdf-native-pua.js';
+import { pdfPuaConflictAlert } from '../dist/pdf-native-diagnostics.js';
 import { symbolFontTable } from '../dist/symbol-maps.js';
 import { pdfPageAlerts } from '../dist/pdf-resources.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
@@ -310,7 +311,7 @@ function puaFixture() {
   const mapping = { sourceOffsetUtf16: 2, sourceLine: 1, sourceCodepoint: 'U+F0C5', decoded: '⊕', pageTextObjectId: 3,
     baseFont: 'ABCDEF+Symbol', embeddedFontName: 'Symbol Regular', embeddedFontSha256: 'b'.repeat(64), embedded: true,
     sourceFont: 'Symbol', canonicalFont: 'Symbol', mappedByte: 197, mapVersion: table.evidence.mapVersion, mapSha256: table.evidence.mapSha256,
-    basis: table.evidence.source, encodingReduction: 'Symbol F000 byte-offset', mappingScope: puaPolicy.mappingScope };
+    basis: table.evidence.source, encodingReduction: 'Symbol F000 byte-offset', mappingScope: puaPolicy.mappingScope, rule: 'declared-font-map' };
   fixture.metadata.textPolicy = { puaPolicy };
   const raw = JSON.parse(fixture.artifacts['raw.json']), diagnostics = JSON.parse(fixture.artifacts['diagnostics.json']), map = JSON.parse(fixture.artifacts['source-map.json']);
   const detail = { ...raw.pages[0].diagnostics,
@@ -359,7 +360,7 @@ test('embedded-glyph PUA validation binds the decoded value to a one-code operan
   changePuaMapping(fixture, mapping => {
     for (const field of ['canonicalFont', 'mappedByte', 'mapVersion', 'mapSha256', 'encodingReduction', 'embeddedFontName']) delete mapping[field];
     Object.assign(mapping, {
-      basis: 'reverse-cmap', fontProgramId: '6 0 R', sourceFont: 'ProofGlyphs', baseFont: 'ProofGlyphs', glyphId: 2,
+      rule: 'reverse-cmap', basis: 'reverse-cmap', fontProgramId: '6 0 R', sourceFont: 'ProofGlyphs', baseFont: 'ProofGlyphs', glyphId: 2,
       cid: 2, cidToGidMap: 'Identity', encoding: 'Identity-H',
       source: { pageId: '3 0 R', streamId: '8 0 R', invocation: 'page', offset: 40, operator: 'Tj', fontId: '7 0 R',
         objectPath: [1], stringIndex: 0, operandRange: [30, 38], byteRange: [0, 2], sourceCode: '0002', codeCount: 1 },
@@ -375,6 +376,56 @@ test('embedded-glyph PUA validation binds the decoded value to a one-code operan
     assert.throws(() => validateResult('pdf_text_document', tampered.metadata, tampered.artifacts, DEFAULTS, 'pdf'),
       { code: 'DOCUMENT_WORKER_PROTOCOL' });
   }
+});
+
+function synchronizePuaConflictAlerts(fixture) {
+  const raw = JSON.parse(fixture.artifacts['raw.json']), diagnostics = JSON.parse(fixture.artifacts['diagnostics.json']);
+  const details = raw.pages[0].diagnostics;
+  const alert = pdfPuaConflictAlert(details.pua.mappings);
+  details.alerts = alert ? [alert] : [];
+  diagnostics.pages[0].alerts = details.alerts;
+  diagnostics.alerts = alert ? [{ ...alert, page: 1 }] : [];
+  fixture.artifacts['raw.json'] = Buffer.from(JSON.stringify(raw));
+  fixture.artifacts['diagnostics.json'] = Buffer.from(JSON.stringify(diagnostics));
+  rehash(fixture);
+}
+
+test('ranked PUA validation binds a Base14 recovery and conflict to the operand, locked label and public alert', () => {
+  const fixture = puaFixture();
+  changePuaMapping(fixture, mapping => {
+    mapping.rule = 'source-symbol-byte';
+    mapping.decoded = '∃';
+    mapping.mappedByte = 0x24;
+    mapping.encodingReduction = 'Symbol direct-byte';
+    mapping.embedded = false;
+    delete mapping.embeddedFontName;
+    delete mapping.embeddedFontSha256;
+    mapping.source = { pageId: '3 0 R', streamId: '8 0 R', invocation: 'page', offset: 40, operator: 'Tj', fontId: '7 0 R',
+      objectPath: [1], stringIndex: 0, operandRange: [30, 38], byteRange: [0, 1], sourceCode: '24', codeCount: 1 };
+    mapping.conflict = { selected: { rule: 'source-symbol-byte', text: '∃', mappedByte: 0x24 },
+      alternatives: [{ rule: 'declared-font-map', text: '⊕', mappedByte: 0xc5 }] };
+  });
+  fixture.artifacts['reading.txt'] = Buffer.from('[page 1]\n😀∃\n');
+  synchronizePuaConflictAlerts(fixture);
+  validateResult('pdf_text_document', fixture.metadata, fixture.artifacts, DEFAULTS, 'pdf');
+  for (const change of [mapping => { mapping.conflict.selected.mappedByte = 0x25; },
+    mapping => { mapping.conflict.alternatives[0].text = 'α'; },
+    mapping => { mapping.conflict.alternatives[0].rule = 'reverse-cmap'; },
+    mapping => { mapping.conflict.alternatives[0].glyphName = 'circleplus'; },
+    mapping => { mapping.baseFont = 'Wingdings'; },
+    mapping => { mapping.source.sourceCode = '25'; }]) {
+    const tampered = { metadata: fixture.metadata, artifacts: { ...fixture.artifacts } };
+    changePuaMapping(tampered, change);
+    synchronizePuaConflictAlerts(tampered);
+    assert.throws(() => validateResult('pdf_text_document', tampered.metadata, tampered.artifacts, DEFAULTS, 'pdf'),
+      { code: 'DOCUMENT_WORKER_PROTOCOL' });
+  }
+  const diagnostics = JSON.parse(fixture.artifacts['diagnostics.json']);
+  diagnostics.alerts = [];
+  fixture.artifacts['diagnostics.json'] = Buffer.from(JSON.stringify(diagnostics));
+  rehash(fixture);
+  assert.throws(() => validateResult('pdf_text_document', fixture.metadata, fixture.artifacts, DEFAULTS, 'pdf'),
+    { code: 'DOCUMENT_WORKER_PROTOCOL' });
 });
 
 test('PUA validation rejects duplicate projection responsibility and contradictory raw diagnostics', () => {

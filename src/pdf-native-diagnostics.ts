@@ -1,5 +1,6 @@
+import { describeFontPuaConflict } from './font-pua-diagnostics.js';
 import type { PdfLayoutAudit } from './pdf-native-layout.js';
-import type { PdfPuaAudit } from './pdf-native-pua.js';
+import type { PdfPuaAudit, PuaMapping } from './pdf-native-pua.js';
 import { isPdfWhitespace } from './pdf-native-source.js';
 
 const GLYPH_CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
@@ -27,6 +28,21 @@ export type PdfSemanticQuality = 'known-loss' | 'not-verified';
 export interface PdfDeclarationIssues {
   unboundActualText: number; unboundTextShows: number; budgetExceeded?: true;
   sourceInspectionUnavailable?: true; structureInspectionUnavailable?: true;
+}
+
+export const PDF_PUA_CONFLICT_CODE = 'SYMBOL_PUA_CONFLICT';
+
+export function pdfPuaConflictAlert(mappings: readonly Pick<PuaMapping, 'conflict' | 'sourceCodepoint'>[]): PdfDiagnosticAlert | undefined {
+  let first: Pick<PuaMapping, 'conflict' | 'sourceCodepoint'> | undefined, count = 0;
+  for (const mapping of mappings) {
+    if (!mapping.conflict) continue;
+    first ??= mapping;
+    count++;
+  }
+  if (!first?.conflict) return;
+  const params = describeFontPuaConflict(first.conflict);
+  return { code: PDF_PUA_CONFLICT_CODE, count, message: `Font mappings disagree for ${first.sourceCodepoint}. Reading uses ${params.selected}. Other candidates include ${params.alternatives}.`,
+    params };
 }
 
 export function pdfPageDiagnostics(text: string, page: number, pua: PdfPuaAudit, layout: PdfLayoutAudit, unicodeMappingErrors: number,
@@ -59,6 +75,8 @@ export function pdfPageDiagnostics(text: string, page: number, pua: PdfPuaAudit,
     message: 'Direction controls in the page reading appear as \\uXXXX escapes.' });
   if (counts.decodedPrivateUseCharacters) alerts.push({ code: 'SYMBOL_PUA_DECODED', severity: 'info',
     message: 'Private-use characters were decoded using source font evidence. The raw text and mapping evidence are retained.' });
+  const conflict = pdfPuaConflictAlert(pua.mappings);
+  if (conflict) alerts.push(conflict);
   if (declarationIssues) alerts.push({ code: 'PDF_DECLARATION_COVERAGE', severity: 'info',
     message: declarationIssues.sourceInspectionUnavailable
       ? 'Source declaration inspection was unavailable for this page. The reading uses the native extraction.'
