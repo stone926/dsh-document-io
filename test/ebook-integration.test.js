@@ -371,7 +371,7 @@ test('pictures hidden by cell previews remain related to their own row and resol
     + row(['Next']).repeat(40) + row([img('beyond table preview')]) + '</table>';
   const { root, route, read, service, args } = await setup(t, [chapter], { 'OPS/wing.png': png },
     { grid: { maxCellCharacters: 96 } });
-  const aliases = [1, 2, 3, 4].map(index => route('body/figures/' + index + '/image'));
+  const aliases = [1, 2, 3, 4].map(index => route('body/figures/' + index + '/image.png'));
   for (const resource of [root.resourceUri, route('sections/1/reading.txt'), route('body/tables/1/grid.txt')]) {
     const full = await read(resource);
     const record = full.lines.find(line => line.text.startsWith('r2c1='));
@@ -409,8 +409,8 @@ test('ebook byte fitting includes only retained image references and omits ebook
   assert.ok(window.references.every(reference => reference.role !== 'navigation'));
   assert.deepEqual(window.references.filter(reference => reference.kind === 'image' && reference.inline)
     .map(reference => reference.label), ['Image: one', 'Image: two']);
-  const source = await service.renderResource({ ...args, resourceUri: root.root + 'body/figures/1/image' });
-  const repeated = await service.renderResource({ ...args, resourceUri: root.root + 'body/figures/3/image' });
+  const source = await service.renderResource({ ...args, resourceUri: root.root + 'body/figures/1/image.png' });
+  const repeated = await service.renderResource({ ...args, resourceUri: root.root + 'body/figures/3/image.png' });
   assert.notEqual(source.resourceUri, repeated.resourceUri);
   assert.deepEqual(source.image, repeated.image);
   const options = { targetBytes: 16384, maxBytes: 51200, args: {} };

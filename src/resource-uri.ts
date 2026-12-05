@@ -5,17 +5,27 @@ import { workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRout
 export interface ParsedResourceUri {
   mount: string;
   route: string;
+  revision?: string;
 }
 
-export const IMAGE_RESOURCE_LEAF = 'image';
+export const IMAGE_RESOURCE_LEAF = 'image.png';
+export const IMAGE_RESOURCE_LEAF_PATTERN = alternatives(IMAGE_RESOURCE_LEAF);
+const IMAGE_LEAF_ALIASES = ['image', 'image.jpg', 'image.gif', 'image.webp', 'preview.png', 'preview.jpg'];
 
 export function isImageResourceRoute(route: string): boolean {
   return route.endsWith(`/${IMAGE_RESOURCE_LEAF}`);
 }
 
+export function canonicalImageRoute(route: string): string {
+  const slash = route.lastIndexOf('/');
+  return slash >= 0 && IMAGE_LEAF_ALIASES.includes(route.slice(slash + 1))
+    ? `${route.slice(0, slash + 1)}${IMAGE_RESOURCE_LEAF}` : route;
+}
+
 export function storedImageRoute(resources: Readonly<Record<string, unknown>>, route: string): string {
   if (Object.hasOwn(resources, route) || !isImageResourceRoute(route)) return route;
-  return ['.png', '.jpg', '.gif', '.webp'].map(extension => route + extension)
+  const directory = route.slice(0, -IMAGE_RESOURCE_LEAF.length);
+  return IMAGE_LEAF_ALIASES.map(leaf => directory + leaf)
     .find(candidate => Object.hasOwn(resources, candidate)) ?? route;
 }
 
@@ -44,7 +54,7 @@ const WORD_OBJECTS = alternatives(
   'revisions', 'controls', 'bookmarks', 'notes', 'textboxes',
 );
 const WORD_OBJECT_LEAVES = alternatives(
-  'reading.txt', 'data.json', 'source.xml', 'grid.txt', 'table.html', 'latex.txt', 'candidate.txt', 'preview.png',
+  'reading.txt', 'data.json', 'source.xml', 'grid.txt', 'table.html', 'latex.txt', 'candidate.txt',
   'recovery.txt', 'payload.bin', IMAGE_RESOURCE_LEAF,
 );
 const WORD_STORY = String.raw`(?:binary\/)?(?:body|(?:${WORD_STORIES})\/-?\d+)`;
@@ -61,7 +71,7 @@ export const RESOURCE_ROUTES: readonly RegExp[] = [
   /^legacy\/objects\/[1-9]\d*\/(data\.json|latex\.txt|recovery\.txt)$/,
   /^legacy\/fields\/(?:index\.txt|reading\.txt|data\.json|[1-9]\d*\/(?:reading\.txt|latex\.txt|data\.json))$/,
   routePattern(String.raw`binary\/(?:${BINARY_LEAVES})`),
-  /^layout\/(index\.txt|recovery\.txt|meta\.json|pages\/[1-9]\d*\/(image(?:\.png)?|native\.txt|reading\.txt))$/,
+  routePattern(String.raw`layout\/(?:index\.txt|recovery\.txt|meta\.json|pages\/${INDEX}\/(?:${IMAGE_RESOURCE_LEAF_PATTERN}|native\.txt|reading\.txt))`),
   /^review\/(reading\.txt|changes\.json)$/,
   /^(headings|sections)\/[1-9]\d*\/(reading\.txt|meta\.json)$/,
   routePattern(String.raw`${WORD_STORY}\/(?:reading\.txt|${WORD_OBJECT})`),
@@ -70,15 +80,15 @@ export const RESOURCE_ROUTES: readonly RegExp[] = [
   /^pages\/[1-9]\d*\/(reading|native|structured)\.txt$/,
   /^(pages\/[1-9]\d*|slides\/[1-9]\d*|body)\/tables\/[1-9]\d*\/(grid\.txt|data\.json|table\.html)$/,
   /^slides\/[1-9]\d*\/tables\/[1-9]\d*\/document\/(grid\.txt|data\.json|table\.html)$/,
-  /^(pages\/[1-9]\d*|slides\/[1-9]\d*|body)\/figures\/[1-9]\d*\/(text\.txt|meta\.json|image(?:\.png)?)$/,
-  /^slides\/[1-9]\d*\/figures\/[1-9]\d*\/(document-meta\.json|image\.(jpg|gif|webp))$/,
+  routePattern(String.raw`(?:pages\/${INDEX}|slides\/${INDEX}|body)\/figures\/${INDEX}\/(?:text\.txt|meta\.json|${IMAGE_RESOURCE_LEAF_PATTERN})`),
+  /^slides\/[1-9]\d*\/figures\/[1-9]\d*\/document-meta\.json$/,
   /^slides\/[1-9]\d*\/(reading|notes|diagnostics)\.txt$/,
   /^slides\/[1-9]\d*\/(data|source-map|compatibility-audit)\.json$/,
   /^(?:slides\/[1-9]\d*\/)?embedded-documents\/(?:index\.txt|data\.json)$/,
   workbookReadingRoute,
   workbookDetailRoute,
   workbookSelectionSidecarRoute,
-  routePattern(String.raw`${IMAGE_OWNER}\/(?:renders\/${INDEX}\/)?${IMAGE_RESOURCE_LEAF}(?:\.png)?`),
+  routePattern(String.raw`${IMAGE_OWNER}\/(?:renders\/${INDEX}\/)?${IMAGE_RESOURCE_LEAF_PATTERN}`),
   /^pages\/[1-9]\d*\/(source-map|data|diagnostics|page-index|manifest)\.json$/,
   /^pages\/[1-9]\d*\/diagnostics\.txt$/,
 ];
@@ -87,6 +97,8 @@ const FORBIDDEN_URI_CHARACTERS = /[?#\\\x00-\x20]/;
 const FORBIDDEN_MOUNT_CHARACTERS = /[/\\\x00-\x1f\x7f\p{Cs}]/u;
 const SCHEME = 'docio://';
 const EMBEDDED_DIRECTORY = 'embedded';
+const REVISIONS_DIRECTORY = 'revisions';
+const REVISION = /^[0-9a-f]{32}$/u;
 const MAX_URI_LENGTH = 2048;
 const DEFAULT_ROUTE = 'reading.txt';
 
@@ -115,6 +127,10 @@ export function isEmbeddedResourceMount(mount: string): boolean {
   return mount.includes('/') && validMount(mount.split('/'));
 }
 
+export function isPrivateResourceMount(mount: string): boolean {
+  return /^r_[0-9a-f]{24}$/.test(mount);
+}
+
 export function embeddedResourceMount(parentMount: string, filename: string): string {
   const parts = [...parentMount.split('/'), EMBEDDED_DIRECTORY, filename];
   if (!validMount(parts)) throw invalidUri('Invalid embedded document mount.');
@@ -139,12 +155,17 @@ export function parseResourceUri(uri: unknown): ParsedResourceUri {
     mount.push(EMBEDDED_DIRECTORY, decodeSegment(parts[index + 1] ?? ''));
     index += 2;
   }
-  const route = parts.slice(index).join('/') || DEFAULT_ROUTE;
+  let revision: string | undefined;
+  if (parts[index] === REVISIONS_DIRECTORY) {
+    revision = parts[index + 1];
+    if (!revision || !REVISION.test(revision)) throw invalidUri('Invalid document revision.');
+    index += 2;
+  }
+  const route = canonicalImageRoute(parts.slice(index).join('/') || DEFAULT_ROUTE);
   if (!validMount(mount) || !isResourceRoute(route)) {
     throw invalidUri('The docio URI is not a supported resource route.');
   }
-  const canonicalRoute = route.replace(/\/(?:preview\.png|image\.(?:png|jpg|gif|webp))$/u, `/${IMAGE_RESOURCE_LEAF}`);
-  return { mount: mount.join('/'), route: canonicalRoute };
+  return { mount: mount.join('/'), route, ...(revision && { revision }) };
 }
 
 const UNENCODED_SUB_DELIMITERS = /[!'()*]/g;
@@ -156,11 +177,13 @@ export function encodeAlias(alias: string): string {
     .replace(UNENCODED_SUB_DELIMITERS, percentEncoded);
 }
 
-export function resourceUri(mount: string, route: string): string {
+export function resourceUri(mount: string, route: string, revision?: string): string {
   const parts = mount.split('/');
   if (!validMount(parts)) throw invalidUri('Invalid document mount.');
-  const root = `${SCHEME}${parts.map(encodeAlias).join('/')}`;
-  const uri = parts.length > 1 && route === DEFAULT_ROUTE ? root : `${root}/${route}`;
-  if (parseResourceUri(uri).mount !== mount) throw invalidUri('The resource route must identify a leaf within its document.');
+  route = canonicalImageRoute(route);
+  const root = `${SCHEME}${parts.map(encodeAlias).join('/')}${revision === undefined ? '' : `/${REVISIONS_DIRECTORY}/${revision}`}`;
+  const uri = revision === undefined && parts.length > 1 && route === DEFAULT_ROUTE ? root : `${root}/${route}`;
+  const parsed = parseResourceUri(uri);
+  if (parsed.mount !== mount || parsed.revision !== revision) throw invalidUri('The resource route must identify a leaf within its document.');
   return uri;
 }

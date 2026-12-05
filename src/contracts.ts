@@ -72,8 +72,13 @@ export function assertDocioRead(input: unknown): PublicRead {
 }
 
 export function assertDocioInvariants(value: PublicRead): PublicRead {
-  const { mount, route } = parseResourceUri(value.resourceUri);
+  const { mount, route, revision } = parseResourceUri(value.resourceUri);
   requireValue(value.source.mount === mount, 'Document source and resource mount do not match.');
+  if (value.source.revisionRoot) {
+    const pin = parseResourceUri(value.source.revisionRoot);
+    requireValue(pin.mount === mount && pin.revision && (!revision || pin.revision === revision)
+      && value.source.revisionRoot === resourceUri(mount, '', pin.revision), 'Document revision root does not match the reading.');
+  }
   for (const note of value.notes) {
     requireValue((note.count === undefined || count(note.count))
       && (!note.unit || (note.scope === 'unit' && positive(note.unit.index))), 'Invalid document note count or unit.');

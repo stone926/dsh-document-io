@@ -42,7 +42,9 @@ export class XlsxReader implements WorkerClient {
     const implementation = await (this.identity ??= implementationDigest().catch(error => { this.identity = undefined; throw error; }));
     const fingerprint = createHash('sha256').update(implementation).update(JSON.stringify(limits)).digest('hex');
     if (op === 'health') return { workbookFingerprint: fingerprint, format: 'xlsx' };
-    if (op !== 'parse' && op !== 'inspect' && op !== 'prepare_range' && op !== 'prepare_slide_pdf') throw new TypeError('Unknown native workbook operation.');
+    if (op !== 'parse' && op !== 'inspect' && op !== 'prepare_range' && op !== 'prepare_slide_pdf' && op !== 'workbook_inventory') {
+      throw new TypeError('Unknown native workbook operation.');
+    }
     if (data.parserFingerprint && data.parserFingerprint !== fingerprint) throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'Workbook parser changed before reading.', { retryable: true });
     const task = { op, source: data.source, outputDir: data.outputDir, format: data.format, pageLimit: data.pageLimit,
       selection: data.selection, valueOrigin: data.valueOrigin, config: { ...limits, maxDocumentPages: this.config.maxDocumentPages,

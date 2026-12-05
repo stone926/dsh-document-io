@@ -626,6 +626,34 @@ export class DocumentService {
     const combined = this.combinedSignal(signal);
     return this.ebookJobs.run(() => renderEbookImage(image, {}, this.config, combined, mediaType), combined);
   }
+  async workbookSheetNames(source: Source, format: string, expectedHash: string, parserFingerprint?: string, signal?: AbortSignal): Promise<string[]> {
+    signal = this.combinedSignal(signal);
+    const snapshot = await this.snapshot(source, format, signal);
+    try {
+      const sourceChanged = () => new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Source changed during workbook inventory; read it again.', { retryable: true });
+      if (snapshot.hash !== expectedHash) throw sourceChanged();
+      const normalization = format === 'xls' ? await this.officeFiles.health('normalize', signal) : undefined;
+      const normalized = normalization ? await this.normalize(snapshot, source, format, signal, normalization) : undefined;
+      const result = await this.workbookWorker.request('workbook_inventory', {
+        source: normalized?.file ?? snapshot.file, format: 'xlsx', parserFingerprint, config: this.config,
+      }, { signal, timeoutMs: this.config.metadataTimeoutMs });
+      const { sheetNames } = result;
+      protocol(result.format === 'xlsx' && Array.isArray(sheetNames) && sheetNames.length > 0
+        && sheetNames.length <= (this.config.maxWorkbookSheets ?? DEFAULT_CONFIG.maxWorkbookSheets)
+        && sheetNames.every(name => typeof name === 'string' && name.length > 0)
+        && new Set(sheetNames.map(name => name.toUpperCase())).size === sheetNames.length);
+      if (parserFingerprint && result.parserFingerprint !== parserFingerprint) {
+        throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'Workbook parser changed during inventory; read the source again.', { retryable: true });
+      }
+      aborted(signal);
+      const current = await source.stat(signal);
+      if (!current || current.version !== snapshot.version) throw sourceChanged();
+      if (normalization) await this.officeFiles.assertGeneration('normalize', normalization.generation, signal);
+      return sheetNames;
+    } finally {
+      if (!this.workbookWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true });
+    }
+  }
   derive(op: 'parse', args: ServiceArgs, options?: { forPublication: boolean }): Promise<DerivedArtifact>;
   derive(op: 'render_page', args: ServiceArgs): Promise<PageRenderResult>;
   async derive(op: 'parse' | 'render_page', args: ServiceArgs, options?: { forPublication: boolean }): Promise<DerivedArtifact | PageRenderResult> {

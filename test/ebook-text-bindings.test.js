@@ -38,7 +38,7 @@ test('root, chapter and metadata reads use selected payloads while exports retai
     const chapter = await service.readResource({ ...args, resourceUri: uri('sections/2/reading.txt') }); assert.equal(chapter.lines[0].text, 'Second chapter');
     const evidence = await service.readResource({ ...args, resourceUri: uri('sections/2/meta.json') }); assert.ok(evidence.lines.some(line => line.text.includes('b.xhtml')));
     for (const route of ['reading.txt', 'sections/2/reading.txt', 'sections/2/meta.json']) assert.equal((await service.resolveResource({ uri: uri(route) })).format, 'epub');
-    change(); await assert.rejects(service.readResource({ ...args, resourceUri: root.resourceUri }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
+    change(); await assert.rejects(service.readResource({ ...args, resourceUri: root.resourceUri, cursor: root.cursor }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
   } finally { registry.load = async (...args) => { fullLoads++; return load(...args); }; registry.locked = locked; ResourcePayloads.prototype.load = loadPayload; }
   const updated = await service.readResource(args); fullLoads = 0;
   const exported = await service.exportResource({ ...args, resourceUri: updated.resourceUri, exportFormat: 'markdown' });
@@ -86,6 +86,6 @@ test('a hash-valid earlier reading recipe expires explicitly before the new text
   delete index.texts; index.header.recipe.version = 'ebook-reading-v4';
   const bytes = Buffer.from(JSON.stringify(index)), name = `${hash(bytes)}.ebook-image-bindings.json`;
   await writeFile(join(directory, name), bytes); await writeFile(join(directory, 'registry.json'), JSON.stringify({ ...registration, ebookImages: name }));
-  await assert.rejects(service.resolveResource({ uri: root.resourceUri }), { code: 'DOCUMENT_RESOURCE_RECIPE_CHANGED' });
-  await assert.rejects(service.readResource({ ...args, resourceUri: root.resourceUri }), { code: 'DOCUMENT_RESOURCE_RECIPE_CHANGED' });
+  assert.equal((await service.resolveResource({ uri: root.resourceUri })).sourcePath, args.source.path);
+  await assert.rejects(service.readResource({ ...args, resourceUri: root.resourceUri, cursor: root.cursor }), { code: 'DOCUMENT_RESOURCE_RECIPE_CHANGED' });
 });

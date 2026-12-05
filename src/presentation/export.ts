@@ -11,6 +11,7 @@ export function renderExportText(value: BundleExportResult): string {
     ...(bundle.mainFile ? [`Main file: ${escapeLine(bundle.mainFile)}`] : []),
     `Files: ${bundle.files.length} (${paths.join(', ')})`,
     `Manifest: ${escapeLine(bundle.manifestPath)}`,
+    ...(value.source.revisionRoot ? [`Revision root ${escapeLine(value.source.revisionRoot)}`] : []),
     ...value.notes.flatMap(note => {
       const text = noteText(note);
       return text ? [`(Note: ${escapeLine(text)})`] : [];

@@ -44,6 +44,46 @@ const drawingPart = 'xl/metadata/drawing.data';
 const drawingXml = content => `<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
   xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${content}</xdr:wsDr>`;
 
+function reorderedWorkbook(name, value) {
+  const files = unzipSync(workbookMetadataFixture(storedNumber + '<c r="B1"><v>42</v></c>'));
+  const replace = (part, target, replacement) => {
+    files[part] = Buffer.from(Buffer.from(files[part]).toString().replace(target, replacement));
+  };
+  replace('[Content_Types].xml', '</Types>', '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
+  replace('xl/workbook.xml', '<sheets>', `<sheets><sheet name="${name}" sheetId="2" r:id="newTab"/>`);
+  replace('xl/_rels/workbook.xml.rels', '</Relationships>', `<Relationship Id="newTab" Type="${office}/worksheet" Target="worksheets/sheet2.xml"/></Relationships>`);
+  files['xl/worksheets/sheet2.xml'] = Buffer.from(`<worksheet xmlns="${sheet}"><sheetData><row r="1"><c r="A1"><v>${value}</v></c></row></sheetData></worksheet>`);
+  return Buffer.from(zipSync(files));
+}
+
+test('current workbook ordinal routes refresh from package inventory before parsing selected cells', async t => {
+  const workspace = await workspaceTemporary('docio-xlsx-ordinal-refresh-');
+  const service = new DocumentService({ maxWorkbookCells: 1 }, { workspace });
+  t.after(async () => {
+    await service.close();
+    await rm(workspace, { recursive: true, force: true });
+  });
+  const source = memorySource('ordinals.xlsx', workbookMetadataFixture(storedNumber));
+  const args = { source, format: 'xlsx' };
+  const initial = await service.readResource({ ...args, selection: { sheet: 'Data', range: 'A1' } });
+  const rangeUri = initial.root + 'sheets/s1/ranges/A1-A1/reading.txt';
+  const cellUri = initial.root + 'sheets/s1/cells/A1.json';
+  source.replace(reorderedWorkbook('Inserted', 170));
+  const revisited = await service.readResource({ ...args, resourceUri: rangeUri });
+  assert.ok(revisited.lines.some(line => line.text.startsWith('[Sheet 1/2 "Inserted" A1:A1')));
+  assert.ok(revisited.lines.some(line => line.text === 'A1=170'));
+  assert.equal(revisited.resourceUri, rangeUri);
+  assert.notEqual(revisited.cursor, initial.cursor);
+  await assert.rejects(service.readResource({ ...args, resourceUri: rangeUri, cursor: initial.cursor }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
+  await assert.rejects(service.readResource(args), { code: 'DOCUMENT_TOO_LARGE' });
+
+  source.replace(reorderedWorkbook('Renamed', 270));
+  const bundle = await service.exportResource({ ...args, resourceUri: cellUri, exportFormat: 'json' });
+  assert.equal(JSON.parse(bundle.files[0].data).value, '270');
+  const cell = await service.readResource({ ...args, resourceUri: cellUri });
+  assert.equal(JSON.parse(cell.lines.map(line => line.text).join('\n')).value, '270');
+});
+
 test('workbook worker writes the same compact JSON across batches and oversized cells', async () => {
   const root = await workspaceTemporary('docio-workbook-json-');
   const reader = new XlsxReader(DEFAULT_CONFIG);

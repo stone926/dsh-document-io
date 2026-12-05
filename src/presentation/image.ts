@@ -4,6 +4,7 @@ import { AttachmentId } from '@deepseek-ai/dsh-attachment';
 import type { ImageReadResult } from '../resource-types.js';
 import { escapeLine, quote } from './escape.js';
 import { noteText } from './notes.js';
+import { parseResourceUri } from '../resource-uri.js';
 
 function docioImageText(value: ImageReadResult): string {
   const label = value.label;
@@ -13,7 +14,8 @@ function docioImageText(value: ImageReadResult): string {
   if (label.total !== undefined) parts.push('of', String(label.total));
   if (label.sheet !== undefined) parts.push(quote(label.sheet, 60));
   if (label.range !== undefined) parts.push('range', escapeLine(label.range));
-  const header = '(' + parts.join(' ') + ', ' + label.evidence + '; ' + escapeLine(value.resourceUri) + ')';
+  const evidence = value.source.revisionRoot ? value.source.revisionRoot + parseResourceUri(value.resourceUri).route : value.resourceUri;
+  const header = '(' + parts.join(' ') + ', ' + label.evidence + '; ' + escapeLine(evidence) + ')';
   const notes = value.notes.flatMap(note => {
     const text = noteText(note);
     return text ? ['(Note: ' + escapeLine(text) + ')'] : [];

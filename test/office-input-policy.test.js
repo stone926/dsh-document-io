@@ -25,7 +25,7 @@ async function legacyMount(t, format) {
 
 test('old Word image aliases refresh their mount and preserve the selected page route',async t=>{
   const {service,args,state,registry}=await legacyMount(t,'docx');
-  const route='layout/pages/2/image',uri=registry.uri(state.mount,route);
+  const route='layout/pages/2/image.png',uri=registry.uri(state.mount,route);
   const fresh=await service.resources.bind({...args,resourceUri:uri,intent:'image'});
   assert.notEqual(fresh.state.mount,state.mount);
   assert.equal(fresh.state.recipe.officeInputPolicy,'source-content-1');
@@ -33,9 +33,9 @@ test('old Word image aliases refresh their mount and preserve the selected page 
   assert.equal(fresh.state.word?.layout,undefined);
 });
 
-test('old Office frozen continuations and non-Word image resources require a fresh representation',async t=>{
+test('old Office frozen continuations and revision-guarded image resources require a fresh representation',async t=>{
   const word=await legacyMount(t,'docx');
   await assert.rejects(word.service.resources.bind({...word.args,resourceUri:word.registry.uri(word.state.mount,'reading.txt'),cursor:'frozen'}),{code:'DOCUMENT_RESOURCE_RECIPE_CHANGED'});
   const slides=await legacyMount(t,'pptx');
-  await assert.rejects(slides.service.resources.bind({...slides.args,resourceUri:slides.registry.uri(slides.state.mount,'index.txt'),intent:'image'}),{code:'DOCUMENT_RESOURCE_RECIPE_CHANGED'});
+  await assert.rejects(slides.service.resources.bind({...slides.args,resourceUri:slides.registry.revisionUri(slides.state,'index.txt'),intent:'image'}),{code:'DOCUMENT_RESOURCE_RECIPE_CHANGED'});
 });

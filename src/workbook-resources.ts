@@ -1,7 +1,7 @@
 import type { DocumentConfig, DerivedArtifact, ParseMetadata } from './service-types.js';
 import type { ResourceState, TextResource, BoundResource, ResourceAlert } from './resource-types.js';
 import type { WorkbookIR, Selection } from './grid-types.js';
-import { jsonBytes } from './resource-registry.js';
+import { jsonBytes, parseResourceUri } from './resource-registry.js';
 import { formulaLegend, projectWorkbook, workbookAudit } from './grid.js';
 import { recalculateWorkbook } from './workbook-recalculator.js';
 import { mergeFrozenRangeCells, mergeRecalculatedWorkbook } from './workbook-results.js';
@@ -11,7 +11,7 @@ import { readWorkbookEvidence, storeWorkbookEvidence } from './workbook-evidence
 import { gridCoverageAlert } from './reading-semantics.js';
 import { takeDecodedStructure } from './decoded-structure.js';
 import type { LineExtent } from './reading-facts.js';
-import { READING_VERSION } from './resource-binding.js';
+import { followsDocumentAlias, READING_VERSION } from './resource-binding.js';
 import { RECALCULATED_WORKBOOK, workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRoute,
   worksheetDirectory, worksheetReadingRoute } from './workbook-routes.js';
 
@@ -44,13 +44,40 @@ export function projectWorkbookResources(
   return { lines, blocks, coverage, sheets, unreadSheets, sheetSpans };
 }
 
-function workbookNames(state: ResourceState, book: WorkbookIR): string[] {
-  const names = book.sheets.map(sheet => sheet.name);
+function assertWorkbookNames(state: ResourceState, names: string[]) {
   const known = state.workbook?.sheetNames;
   if (known && (known.length !== names.length || known.some((name, index) => names[index] !== name))) {
     fail('RESOURCE_REPRODUCTION_MISMATCH', 'Worksheet order or names differ from the frozen workbook inventory.');
   }
+}
+
+function workbookNames(state: ResourceState, book: WorkbookIR): string[] {
+  const names = book.sheets.map(sheet => sheet.name);
+  assertWorkbookNames(state, names);
   return names;
+}
+
+function followsWorkbookAlias(bound: BoundResource): boolean {
+  const { resourceUri, cursor } = bound.args;
+  return resourceUri !== undefined && followsDocumentAlias(parseResourceUri(resourceUri), cursor);
+}
+
+export async function ensureWorkbookInventory(owner: WorkbookSelectionResources, bound: BoundResource,
+  signal?: AbortSignal): Promise<ResourceState> {
+  const { state } = bound;
+  if (state.workbook || !followsWorkbookAlias(bound)) return state;
+  const { mount } = state;
+  return owner.flights.run(mount + ':workbook-inventory', async sharedSignal => {
+    const fresh = await owner.registry.load(mount, sharedSignal);
+    if (fresh.workbook) return fresh;
+    const sheetNames = await owner.service.workbookSheetNames(bound.source, fresh.format, fresh.source.sourceHash,
+      fresh.recipe.backend ?? undefined, sharedSignal);
+    return owner.registry.locked(mount, current => {
+      assertWorkbookNames(current, sheetNames);
+      current.workbook ??= { sheetNames };
+      return current;
+    }, sharedSignal);
+  }, signal);
 }
 
 export async function freezeWorkbook(owner: Pick<DocumentResources, 'registry'>, state: ResourceState, view: TextResource,
@@ -180,7 +207,7 @@ async function calculatedWorksheet(owner: WorkbookReadingResources, state: Resou
 
 export async function ensureWorkbookSelection(owner: WorkbookSelectionResources, bound: BoundResource,
   selectionOrRoute: Selection | string, signal?: AbortSignal): Promise<{ state: ResourceState; route: string }> {
-  const { state } = bound;
+  const state = typeof selectionOrRoute === 'string' ? await ensureWorkbookInventory(owner, bound, signal) : bound.state;
   const requested = typeof selectionOrRoute === 'string' ? selectionFromRoute(owner, state, selectionOrRoute)
     : { prefix: '', selection: normalizeWorkbookSelection(owner, state, selectionOrRoute), index: 0, leaf: 'reading.txt' };
   const { selection, prefix, leaf } = requested;
@@ -229,6 +256,16 @@ export async function ensureWorkbookSelection(owner: WorkbookSelectionResources,
   }, signal).then(result => ({ state: result.state, route: routeFor(result.index, leaf) }));
 }
 
+export async function ensureWorkbookDetail(owner: WorkbookSelectionResources, bound: BoundResource, route: string,
+  signal?: AbortSignal): Promise<ResourceState> {
+  if (!followsWorkbookAlias(bound) || (!bound.refreshed && bound.state.workbook)) return bound.state;
+  const state = await ensureWorkbookInventory(owner, bound, signal);
+  const request = detailSelection(owner, state, route);
+  if (await frozenDetail(owner, state, request, signal)) return state;
+  if (request.prefix && await frozenDetail(owner, state, { ...request, prefix: '' }, signal)) return state;
+  return (await ensureWorkbookSelection(owner, { ...bound, state }, request.selection, signal)).state;
+}
+
 async function recalculationBase(owner: WorkbookRecalculationResources, bound: BoundResource, route: string,
   signal?: AbortSignal): Promise<{ state: ResourceState; route?: string }> {
   if (route === 'reading.txt') {
@@ -243,10 +280,11 @@ async function recalculationBase(owner: WorkbookRecalculationResources, bound: B
     if (!base) fail('RESOURCE_NOT_FOUND', 'Establish the worksheet or range reading before requesting recalculation.');
     return { state: bound.state, route: base.route };
   }
-  const request = selectionFromRoute(owner, bound.state, route);
+  const state = await ensureWorkbookInventory(owner, bound, signal);
+  const request = selectionFromRoute(owner, state, route);
   const calculatedRoute = worksheetReadingRoute(request.index, request.selection.range, RECALCULATED_WORKBOOK);
-  if (bound.state.resources[calculatedRoute]) return { state: bound.state };
-  return ensureWorkbookSelection(owner, bound, worksheetReadingRoute(request.index, request.selection.range), signal);
+  if (state.resources[calculatedRoute]) return { state };
+  return ensureWorkbookSelection(owner, { ...bound, state }, worksheetReadingRoute(request.index, request.selection.range), signal);
 }
 
 function assertFormulas(book: WorkbookIR) {

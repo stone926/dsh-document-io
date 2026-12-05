@@ -45,6 +45,22 @@ test('a bare embedded document uses its reading leaf even if the supplied name l
   assert.equal(parseReadRequest({ file_path: 'source.png' }, caps).kind, 'ordinary-image');
 });
 
+test('virtual image leaves normalize accepted aliases and keep their resource owner', () => {
+  const mount = embeddedResourceMount('deck.pptx', 'source.docx');
+  const base = 'body/pictures/1/';
+  const root = resourceUri(mount, '');
+  const canonical = base + 'image.png';
+  for (const leaf of ['image.png', 'image', 'image.jpg', 'image.gif', 'image.webp', 'preview.png', 'preview.jpg']) {
+    const path = root + base + leaf;
+    assert.deepEqual(parseResourceUri(path), { mount, route: canonical });
+    assert.equal(resourceUri(mount, base + leaf), root + canonical);
+    assert.equal(parseReadRequest({ file_path: path }, { readLimit: 40 }).kind, 'document-image');
+  }
+  for (const route of ['body/pictures/1/imageXpng', 'body/pictures/1/image.png.png', 'body/paragraphs/image.png']) {
+    assert.throws(() => parseResourceUri(root + route), { code: 'DOCUMENT_INVALID_URI' });
+  }
+});
+
 test('embedded filenames and nested leaves cannot cross a path boundary', () => {
   const invalid = { code: 'DOCUMENT_INVALID_URI' };
   for (const name of ['', '.', '..', 'bad/folder', 'bad\\name', '\u0000', '\ud800']) {

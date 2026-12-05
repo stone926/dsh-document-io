@@ -151,7 +151,7 @@ test('escaped long records cut at grapheme boundaries and split rows only betwee
 });
 
 test('a bounded merged Word cell never publishes a partial generated resource marker', () => {
-  const marker = '[image body/pictures/123/image]';
+  const marker = '[image body/pictures/123/image.png]';
   const lead = 'x'.repeat(30);
   const path = 'body/tables/1/cells/r1c1/reading.txt';
   const value = lead + marker + 'z'.repeat(120);

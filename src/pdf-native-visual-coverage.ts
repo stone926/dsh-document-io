@@ -1,5 +1,6 @@
 import { isPdfWhitespace } from './pdf-native-source.js';
 import type { PdfLayout } from './pdf-native-layout.js';
+import { PDF_MIN_LINE_WIDTH } from './pdf-native-policy.js';
 import type { PdfRasterRegion } from './pdf-native-raster-regions.js';
 import type { PdfiumBox, PdfiumCharacter, PdfiumImageObject, PdfiumPage } from './pdfium-engine.js';
 import { IMAGE_RESOURCE_LEAF } from './resource-uri.js';
@@ -15,13 +16,13 @@ const OCR_FONT_PATTERN = /^(?:\*.+-\d{3,}|.*(?:GlyphLessFont|HiddenHorzOCR).*)$/
 export function pdfSparseTextNote(page: number, percent: number): string {
   const route = `pages/${page}/${IMAGE_RESOURCE_LEAF}`;
   const note = `[Full-page image (${percent}%), sparse text. See ${route}]`;
-  return note.length <= 60 ? note : `[Full-page image, sparse text. See ${route}]`;
+  return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Full-page image, sparse text. See ${route}]`;
 }
 
 export function pdfVisualGraphicsNote(page: number, count: number): string {
   const route = `pages/${page}/${IMAGE_RESOURCE_LEAF}`;
   const note = `[Page has ${count} embedded graphic(s). See ${route}]`;
-  return note.length <= 60 ? note : `[Page has embedded graphics. See ${route}]`;
+  return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Page has embedded graphics. See ${route}]`;
 }
 
 function boxArea(box: PdfiumBox): number {

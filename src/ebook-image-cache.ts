@@ -6,15 +6,17 @@ import { readArtifact } from './cache.js';
 import { aborted, DocumentError } from './errors.js';
 import { ResourcePayloads, resourceDigest, type PayloadLocator } from './resource-payloads.js';
 import type { ImageResource, ResourceState } from './resource-types.js';
+import { canonicalImageRoute, IMAGE_RESOURCE_LEAF_PATTERN, storedImageRoute } from './resource-uri.js';
 
 const sha = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex');
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value));
 const mismatch = (message = 'Electronic book image evidence failed its content digest check.'): never => { throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', message); };
 const enoent = (error: unknown) => (error as { code?: string })?.code === 'ENOENT';
 const ebook = (format: string) => ['epub', 'azw3', 'mobi'].includes(format);
-export const EBOOK_TEXT_BINDING_VERSION = 'ebook-reading-v19';
+export const EBOOK_TEXT_BINDING_VERSION = 'ebook-reading-v20';
 export const EBOOK_READING_REPRESENTATION = 'ebook-reading-v6';
-export const ebookImageRoute = (route: string) => /^body\/figures\/[1-9]\d*\/image(?:\.png)?$/.test(route);
+const ebookImagePattern = new RegExp(String.raw`^body/figures/[1-9]\d*/${IMAGE_RESOURCE_LEAF_PATTERN}$`);
+export const ebookImageRoute = (route: string) => ebookImagePattern.test(canonicalImageRoute(route));
 export function verifyEbookImageRecipe(recipe: ImageResource) {
   if (!recipe || recipe.type !== 'image' || !recipe.digest) mismatch('Invalid electronic book image binding.');
   const { digest, ...body } = recipe;
@@ -77,7 +79,9 @@ export async function readEbookTextBinding(directory: string, pointer: string, p
   aborted(signal);
   const index = await readContent<ImageBindings>(directory, pointer, 'ebook-image-bindings', maxBytes);
   if (!index || index.schema !== 'ebook-image-bindings-v1' || index.payload !== payload || index.header?.mount !== mount || index.header.version !== 6 || !ebook(index.header.format) || !index.header.source || !index.header.recipe || typeof index.header.recipe.version !== 'string') mismatch('Invalid electronic book text index.');
-  if (index.header.recipe.version !== EBOOK_TEXT_BINDING_VERSION) throw new DocumentError('DOCUMENT_RESOURCE_RECIPE_CHANGED', 'The frozen ebook reading uses a different storage recipe. Read the original native path to establish a new reading.');
+  const bound = { ...index.header, resources: {}, pages: {}, failures: {},
+    journal: { lines: [], references: [], alerts: [], processedUnits: 0, totalUnits: null, sealed: false } };
+  if (index.header.recipe.version !== EBOOK_TEXT_BINDING_VERSION) return bound;
   if (!index.texts || typeof index.texts !== 'object') mismatch('Invalid electronic book text index.');
   if (!Object.hasOwn(index.texts, route)) return;
   const payloads = new ResourcePayloads(directory, maxBytes, signal);
@@ -95,13 +99,13 @@ export async function readEbookTextBinding(directory: string, pointer: string, p
   const resources = { [route]: resource };
   if (resource.ebookEvidence?.kind === 'section-meta') resources['data.json'] = await readText('data.json');
   aborted(signal);
-  return { ...index.header, resources, pages: {}, failures: {}, journal: { lines: [], references: [], alerts: [], processedUnits: 0, totalUnits: null, sealed: false } };
+  return { ...bound, resources };
 }
 export async function readEbookImageBinding(directory: string, pointer: string, payload: string, mount: string, route: string, maxBytes: number, signal?: AbortSignal): Promise<ResourceState> {
   aborted(signal);
   const index = await readContent<ImageBindings>(directory, pointer, 'ebook-image-bindings', maxBytes);
   if (!index || index.schema !== 'ebook-image-bindings-v1' || index.payload !== payload || index.header?.mount !== mount || index.header.version !== 6 || !ebook(index.header.format) || !index.header.source || !index.header.recipe || !index.images || typeof index.images !== 'object') mismatch('Invalid electronic book image index.');
-  const pointerForRoute = index.images[route] ?? index.images[`${route}.png`];
+  const pointerForRoute = index.images[storedImageRoute(index.images, canonicalImageRoute(route))];
   if (!pointerForRoute) throw new DocumentError('DOCUMENT_RESOURCE_NOT_FOUND', 'The image resource was not registered; use a returned reference.');
   const recipe = await readContent<ImageResource>(directory, pointerForRoute, 'ebook-image-recipe', maxBytes);
   verifyEbookImageRecipe(recipe); aborted(signal);

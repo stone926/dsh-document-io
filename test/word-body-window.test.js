@@ -72,7 +72,7 @@ test('an advertised DOCX body preview uses the stored package plan before full g
   const first = await resources.read({ ...args, limit: 1 });
   const second = await resources.read({ ...args, offset: 4502, limit: 1 });
   const routes = [first, second].map(view => view.references.find(ref => ref.kind === 'image')?.uri);
-  assert.deepEqual(routes, [1, 2].map(index => resources.registry.uri(bound.state.mount, `body/pictures/${index}/image`)));
+  assert.deepEqual(routes, [1, 2].map(index => resources.registry.uri(bound.state.mount, `body/pictures/${index}/image.png`)));
   for (const resourceUri of routes) {
     const result = await service.renderResource({ ...args, resourceUri, imageOutput: 'attachment' });
     assert.equal(result.mimeType, 'image/png');
@@ -80,7 +80,7 @@ test('an advertised DOCX body preview uses the stored package plan before full g
     assert.deepEqual(result.image, png);
     assert.equal((await resources.registry.load(bound.state.mount)).word.graphArtifact, undefined);
   }
-  const missing = resources.registry.uri(bound.state.mount, 'body/pictures/3/image');
+  const missing = resources.registry.uri(bound.state.mount, 'body/pictures/3/image.png');
   await assert.rejects(service.renderResource({ ...args, resourceUri: missing }), { code: 'DOCUMENT_UNSUPPORTED_REPRESENTATION' });
   assert.ok((await resources.registry.load(bound.state.mount)).word.graphArtifact);
 });

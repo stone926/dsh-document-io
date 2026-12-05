@@ -8,14 +8,15 @@ import { zipSync, strToU8 } from 'fflate';
 import { ResourceRegistry, hash } from '../dist/resource-registry.js';
 import { ResourcePayloads } from '../dist/resource-payloads.js';
 import { DocumentService } from '../dist/document-service.js';
+import { EBOOK_TEXT_BINDING_VERSION } from '../dist/ebook-image-cache.js';
 
-const route = 'body/figures/1/image';
+const route = 'body/figures/1/image.png';
 async function png(color = '#123456') { return sharp({ create: { width: 3, height: 2, channels: 3, background: color } }).png().toBuffer(); }
 async function registryFixture(t) {
   const workspace = await mkdtemp(join(tmpdir(), 'ebook-image-cache-')); t.after(() => rm(workspace, { recursive: true, force: true }));
   const registry = new ResourceRegistry(workspace, 16 << 20), image = await png(), sourceBytes = Buffer.from('immutable ebook source');
   const source = { sourcePath: 'book.epub', sourceIdentity: 'book', sourceHash: hash(sourceBytes), scope: 'test', world: 'image-cache' };
-  let state = await registry.findOrCreate(hash('image-cache'), source, 'epub', { version: 'ebook-reading-v3', selection: null, lineWidth: 4096, renderDpi: 0, officeInputPolicy: 'source-content-1', grid: {}, backend: 'test-fingerprint', intent: 'text' }, sourceBytes);
+  let state = await registry.findOrCreate(hash('image-cache'), source, 'epub', { version: EBOOK_TEXT_BINDING_VERSION, selection: null, lineWidth: 4096, renderDpi: 0, officeInputPolicy: 'source-content-1', grid: {}, backend: 'test-fingerprint', intent: 'text' }, sourceBytes);
   state = await registry.assignAlias(state, async () => {});
   const original = await registry.putBytes(state, image, 'png');
   state = await registry.locked(state.mount, current => {
@@ -52,14 +53,14 @@ test('ebook image materialization is atomic and leaves its published recipe and 
   await assert.rejects(registry.loadEbookImage(state, recipe, 'test-fingerprint'), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
 });
 
-test('public preview accepts an older stored-original recipe and rechecks its original before serving the saved PNG', async t => {
+test('public preview rechecks the stored original before serving the saved PNG', async t => {
   const { registry, state, image, workspace, sourceBytes, directory } = await registryFixture(t), recipe = state.resources[route];
   await registry.publishEbookImage(state, recipe, state.recipe.backend, image, async () => {});
   const source = { path: state.source.sourcePath, identity: state.source.sourceIdentity, world: state.source.world, scope: state.source.scope,
     stat: async () => ({ kind: 'file', version: hash(sourceBytes), size: sourceBytes.length }), open: async function* () { yield sourceBytes; } };
   const service = new DocumentService({}, { workspace, officeWorker: { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} } });
   t.after(() => service.close());
-  const args = { source, format: 'epub', workspace, resourceUri: registry.uri(state.mount, route) };
+  const args = { source, format: 'epub', workspace, resourceUri: registry.revisionUri(state, route) };
   service.resources.backendIdentity = async () => { throw Error('Saved PNG unexpectedly required the original backend'); };
   assert.deepEqual((await service.renderResource(args)).image, image);
   await rm(join(directory, recipe.ebookSource.artifact));
@@ -157,7 +158,10 @@ test('public image reads reuse normalized bytes and recheck source/original evid
   await assert.rejects(service.renderResource({ ...args, resourceUri: uri }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
   registry.load = load; registry.locked = locked; registry.bytes = read;
   bytes = book(image, 'Changed source body');
-  await assert.rejects(service.renderResource({ ...args, resourceUri: uri }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
+  await assert.rejects(service.renderResource({ ...args, resourceUri: root.source.revisionRoot + route }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
+  const refreshed = await service.renderResource({ ...args, resourceUri: uri });
+  assert.deepEqual(refreshed.image, first.image);
+  assert.notEqual(refreshed.source.revisionRoot, root.source.revisionRoot);
 });
 
 test('inline SVG and data-URI images preserve exact original evidence with native dependencies and offline export', async t => {

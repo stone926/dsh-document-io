@@ -4,7 +4,7 @@
 
 ## 公开选择和格式
 
-参数为 `file_path`、`format`、可选 `output_dir/pages/sheet/range/include_assets`；不要求先 read。docio 叶已经选定内容，不能再叠加页或 worksheet selector。没有公开的 per-call `dpi`、`overwrite` 或执行策略开关。
+必填参数为 `file_path` 和 `format`，可选参数为 `output_dir`、`pages`、`sheet`、`range` 和 `include_assets`。原文件路径可直接导出。docio 叶已经选定内容，与页或工作表选择器互斥。顶层文件名别名选择本次授权来源的当前表示。显式 `revisions/<32位小写十六进制数>/` 路径要求别名当前登记的修订号与授权来源的实际字节均相符。请求过期时返回 `DOCUMENT_RESOURCE_SOURCE_CHANGED`。
 
 | 格式 | 当前输出含义 |
 |---|---|
@@ -14,7 +14,7 @@
 | `csv/tsv` | 唯一 table/sheet/range 的值与 `semantics.json`，不重算 |
 | `png` | 指定页、图像叶或已验证 worksheet range 的图像字节 |
 
-工作簿的 HTML 和 Markdown 按冻结工作表生成完整的结构表，共用单元格值、公式缓存/重算结果、超链接与批注提取逻辑（`worksheetCellPortable`）。HTML 输出带 `data-cell`、`data-formula`、跨行跨列和每表 `<aside class="sheet-comments">` 的表格；Markdown 对无合并且不超过 256 列的工作表输出管道表，含合并区域或超宽的工作表使用 HTML `<table>`，空表标注 `*(empty sheet)*`，单元格批注附于各表 `### Comments` 小节。CSV/TSV 接受一张表或一个选区，保留保存值、来源公式和 `semantics.json`，合并覆盖位置为空。单格及区域 JSON URI 按需从冻结 IR 解析，选区超出该绑定覆盖时返回资源错误。
+工作簿的 HTML 和 Markdown 按冻结工作表生成完整的结构表，共用单元格值、公式缓存/重算结果、超链接与批注提取逻辑（`worksheetCellPortable`）。HTML 输出带 `data-cell`、`data-formula`、跨行跨列和每表 `<aside class="sheet-comments">` 的表格；Markdown 对无合并且不超过 256 列的工作表输出管道表，含合并区域或超宽的工作表使用 HTML `<table>`，空表标注 `*(empty sheet)*`，单元格批注附于各表 `### Comments` 小节。CSV/TSV 接受一张表或一个选区，保留保存值、来源公式和 `semantics.json`，合并覆盖位置为空。单格及区域 JSON 按工作表序号和坐标从冻结 IR 解析。顶层别名刷新后的首次详情导出可读取当前工作簿目录，并提取所选坐标的记录。
 
 非 Word 格式的 `source` 导出（包括 PDF、演示稿、工作簿和电子书）统一以 `INVALID_ARGUMENT` 拒绝，说明仅 Word 资源支持 `source` 导出。演示稿和电子书的 Markdown/HTML 导出通过 `portable-text.ts` 保留数学公式片段、上下标标签、引用块和管道表 `<br>` 换行，并对导出图片按引用行位置内联替换对应标记；表格叶在无合并且无嵌套表时输出 Markdown 管道表。演示稿中与表格单元格关联的公式预览随资产导出，表格数据保留各单元格对应的预览文件路径。
 
@@ -40,7 +40,7 @@ Word 各格式均有 `issues.json` 和 `coverage.json`。源文件路径可直�
 
 完整 DOC 正文导出另附 `legacy-storage-evidence.json`，保存原始 ObjectPool 的数学表示、诊断及存储身份；流原字节进入独立 binary 文件与 `embedded-sources.json`。该证据标记 `liveUsage=unverified`、`bodyMapping=unknown`，不作为正文公式追加。局部段落/对象导出不携带整份原始存储盘点；显式 legacy 资源导出只携带选定存储。
 
-PDF 导出按源映射改写生成的页图提示。启用 `include_assets` 时，Markdown 和 HTML 另提供指向包内页图的链接。
+导出在绑定的来源修订上准备包内文件。PDF 页图和需要再次调用图像读取器的同文档资产使用该修订的 URI，已提取的演示稿图片直接按本次选择的工件摘要读取。可移植导出在同文档资产读取报告来源变更、修订不符或访问被拒时终止。PDF 导出按源映射改写生成的页图提示。启用 `include_assets` 时，Markdown 和 HTML 另提供指向包内页图的链接。
 
 ## Bundle 提交
 
@@ -59,7 +59,7 @@ bundle 内的文件名是以 `/` 分段的相对路径，清单的 `files[].rela
 
 ## 导出结果与诊断
 
-导出结果的 v5 值保留目标目录、文件摘要、字节数及 manifest 路径。存在主文件时，`bundle.mainFile` 保存它的显示路径。模型文本列出目标、主文件、最多八个载荷文件路径、其余数量及 manifest 路径。可见损失由结构化 `notes` 的模板生成，详细诊断保存在导出记录里面。
+导出结果的 v5 值保留目标目录、文件摘要、字节数及 manifest 路径。`manifest.json` 和返回值中的 `source.revisionRoot` 记录导出所用文档修订。存在主文件时，`bundle.mainFile` 保存它的显示路径。模型文本列出目标、主文件、最多八个载荷文件路径、其余数量、manifest 路径及来源修订根。可见损失由结构化 `notes` 的模板生成，详细诊断保存在导出记录里面。
 
 导出参数和后端能力错误使用宿主文档错误。文件系统错误使用 provider 的 `FsErrorCode`，受限文件系统缺少策略服务时返回独立的宿主错误 `FS_SANDBOX_UNAVAILABLE`。
 

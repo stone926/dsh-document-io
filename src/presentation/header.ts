@@ -96,5 +96,7 @@ export function renderHeader(value: HeaderValue, notesShown: boolean, viewPart?:
   if (facts.quality === 'known-loss' && !hasFact && !notesShown) {
     fields.push('known losses in this reading');
   }
-  return `(${fields.join(', ')}; resource root ${escapeLine(value.root)})`;
+  const evidence = value.source.revisionRoot && value.source.revisionRoot !== value.root
+    ? `; revision root ${escapeLine(value.source.revisionRoot)}` : '';
+  return `(${fields.join(', ')}; resource root ${escapeLine(value.root)}${evidence})`;
 }

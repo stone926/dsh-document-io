@@ -47,8 +47,8 @@ export async function prepareEmbeddedOfficeReferences(owner: Pick<DocumentResour
     ordinals.set(page, ordinal);
     const key = embeddedOfficeArtifactKey(placement);
     const filename = placement.uniqueOriginalFilename ? placement.originalFilename : undefined;
-    const address = filename ? ['filename', filename, addressSha256 ?? sha256] : ['payload', addressSha256 ?? sha256];
-    const identity = hash(jsonBytes([parent.sourceIdentity, parent.sourceHash, parentAlias, format, address]));
+    const address = filename ? ['filename', filename] : ['payload', addressSha256 ?? sha256];
+    const identity = hash(jsonBytes([parent.sourceIdentity, parentAlias, format, address]));
     let uri = aliases.get(identity);
     if (!uri) {
       const payload = parsed.artifacts[key];

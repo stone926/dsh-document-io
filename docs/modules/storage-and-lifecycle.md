@@ -26,7 +26,7 @@
 
 `derive` 的缓存身份区分来源安全身份、快照、操作/选择、后端指纹、解析或渲染选项、crop 和归一化来源。格式转换后的 hash 与原件 hash 分开保存。
 
-Office 资源 recipe 包含 `officeInputPolicy=source-content-1`。已有 Word 别名在无冻结 cursor 时可按当前策略重新绑定并保留选择路由；旧策略的冻结续读与其他 Office 资源返回表示已变更诊断，要求从原文件建立新表示。该检查同时覆盖文本和图片入口。
+Office 阅读配方记录输入策略。二进制 DOC 使用 `doc-field-visibility-1`，其他 Office 格式使用 `source-content-1`。顶层别名在省略修订号与 cursor 时可按当前策略重新绑定并保留选择路由，显式修订和续读会校验已登记的策略。文本、图片和导出共用这段绑定逻辑。
 
 PDF 全文的共享身份包含授权来源 identity/scope/world、source hash、来源版本、后端指纹、实际 lineWidth/maxLineChars 投影策略和 selection；offset/limit 不参与全文身份。页图渲染使用独立的缓存身份。相同字节来自不同授权来源或不同来源版本不会共享活动任务的取消及失败所有权。全部产物校验后一次提交 ready/sealed；每个读者仍复查来源版本和权限。
 
@@ -36,7 +36,9 @@ PDF 全文的共享身份包含授权来源 identity/scope/world、source hash�
 
 ## 注册表提交
 
-`findOrCreate` 用私有 key 索引找到内部随机 mount；`assignAlias` 为文档和电子书分配公开文件名别名，保存别名到 mount 的索引。登记已带别名且已提交的别名记录把同一身份指向同一 mount 时，`assignAlias` 只执行来源复查并返回该登记，不取工作区别名锁、不写注册表；首次分配、别名被其他身份占用或 Word 别名需要指向新版本时走锁内发布流程。非 Word 别名按固定表示 key 隔离，Word 别名按 provider identity/world 指向当前版本。同名候选依次使用文件名、父目录和数字序号，最多尝试 10000 个候选。`publish` 对同一路由进行 digest 一致性检查；读取已发布叶、journal 和图片时核验对应内容。图片的内部 `renderIdentity` 保存渲染器、代次与尺寸的摘要，对外使用位置路径和渲染序号。
+`findOrCreate` 按私有修订 key 查找内部随机 mount。`assignAlias` 把公开别名指向当前 mount。顶层别名的身份按来源标识与执行 world 计算，PDF 另含会话 scope。首次分配依次尝试文件名、含父目录名的文件名、带数字序号的文件名，最多尝试 10000 个候选。已有别名指向同一身份及 mount 时只复查来源。创建别名或切换修订时，服务取得跨进程别名锁，在发布索引前再次核对来源版本。一次父演示稿提取验证了嵌入对象及其载荷后，也能更新该子文档的别名登记。
+
+公开修订根 `revisions/<32位小写十六进制数>/` 使用该 key 的前 32 位。服务先解析别名当前指向的登记，再核对请求中的修订号、调用方的来源身份和实际字节。每个私有 mount 各自保有冻结的源快照和已发布叶。`publish` 校验同一路由的摘要，读取已发布叶、journal 和图片时核验对应内容。图片的内部 `renderIdentity` 保存渲染器、代次与尺寸的摘要，对外使用位置路径和渲染序号。
 
 PPT/PPTX 的内嵌图按交付图像字节及媒体类型寻址。发布全文或单页时，[presentation-picture-storage.ts](../../src/presentation-picture-storage.ts) 在 mount 锁内复用已登记的图像位置，并把新图像合并成至多 4 MiB、且受 artifact 预算约束的 `pptimg` 文件。超过该分包上限的图像各自保存。注册表随资源叶提交图像的文件名、偏移和长度索引；URI 所指图片使用自身字节摘要。附件读取和导出按索引取得单张图像，核对所取区间的 SHA-256 以及单图的字节预算。
 
@@ -62,6 +64,6 @@ Word 读取线程把行式源图和正文投影分别写到任务目录。`Resou
 
 持久资源命名空间为 `resources-v7`（`RESOURCE_NAMESPACE`），其他命名空间目录中的别名和 cursor 需要从原文件重新建立。`load` 恢复完整内存状态，进程内对同一棵状态树的第二次及以后的 `load` 由保留的文本解析得到；电子书的文本叶与图片叶经绑定索引只装载选定叶（见 [ebooks.md](ebooks.md)），其余窗口读取装载完整状态；分块存储消除注册表聚合字节限制，但不消除解析、投影和完整状态恢复的内存占用。单个节点、源文件、worker 产物、阅读投影及导出仍各自受原有预算限制；持久 payload 没有自动垃圾回收。
 
-已保存叶可恢复，不代表旧来源改变或旧 renderer 不可重现时还能继续计算。PDF 固定文字、页索引和惰性页图绑定同一 source hash；实际首次渲染时冻结图片指纹，并核对实际 page/pageCount 与文本索引。改变来源或阅读规则会建立新表示，不覆盖旧行。旧 PDF 流式配方不能作为新完整表示使用。持久资源当前没有自动全局保留期限/LRU。
+PDF 固定文字、页索引和惰性页图绑定同一 source hash。首次渲染时冻结图片指纹，并核对实际 page/pageCount 与文本索引。来源或阅读配方改变时，新的表示发布到独立的 mount。持久资源的保留期由工作区存储决定。
 
 测试入口：[service.test.js](../../test/service.test.js)、[resources-v4.test.js](../../test/resources-v4.test.js)、[supervisor.test.js](../../test/supervisor.test.js)。

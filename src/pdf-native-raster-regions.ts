@@ -1,4 +1,5 @@
 import type { PdfLayout } from './pdf-native-layout.js';
+import { PDF_MIN_LINE_WIDTH } from './pdf-native-policy.js';
 import { isPdfWhitespace } from './pdf-native-source.js';
 import type { PdfiumBox, PdfiumPage } from './pdfium-engine.js';
 import type { PdfiumMaskedPaint } from './pdfium-engine-objects.js';
@@ -14,7 +15,7 @@ export function pdfRasterRegionNote(page: number, above: number, adjacent: numbe
   if (adjacent) parts.push(`${adjacent} beside`);
   const route = `pages/${page}/${IMAGE_RESOURCE_LEAF}`;
   const note = `[Masked graphics ${parts.join(', ')} text. See ${route}]`;
-  return note.length <= 60 ? note : `[Masked graphics near text. See ${route}]`;
+  return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Masked graphics near text. See ${route}]`;
 }
 
 function lineInk(characters: PdfiumPage['characters'], layout: PdfLayout) {

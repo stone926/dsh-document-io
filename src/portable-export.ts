@@ -1,5 +1,5 @@
 import type { ServiceArgs } from './service-types.js';
-import { imageExtension } from './image-delivery.js';
+import { imageExtension, type ImageMediaType } from './image-delivery.js';
 import type {
   ResourceState, TextResource, PublishedResource, ResourceReference, ResourceAlert, ExtractedStructure,
   ExportFile, PreparedBundleExport, BundleCoverage,
@@ -17,7 +17,7 @@ import { exportEbookEvidence, readEbookRaw } from './ebook-evidence.js';
 import { alert, asText, escapeHtml, fail, label, linesBytes } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { slideReadingIndex } from './resource-binding.js';
-import { ensureWorkbookSelection, workbookDetail } from './workbook-resources.js';
+import { ensureWorkbookDetail, ensureWorkbookSelection, workbookDetail } from './workbook-resources.js';
 import { RECALCULATED_WORKBOOK, workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRoute } from './workbook-routes.js';
 import { exportWorkbookEvidence } from './workbook-evidence.js';
 import { tableHtml } from './resource-projection.js';
@@ -51,6 +51,14 @@ function exportImageReferences(references: readonly ResourceReference[], preserv
   });
 }
 
+const ASSET_EXPORT_FAILURES = ['FS_ABORTED', 'DOCUMENT_TOO_LARGE', 'DOCUMENT_SOURCE_CHANGED',
+  'DOCUMENT_RESOURCE_SOURCE_CHANGED', 'DOCUMENT_RESOURCE_RECIPE_CHANGED', 'DOCUMENT_RESOURCE_ACCESS_DENIED'];
+
+function portableImagePath(route: string, index: number, presentation: boolean, mimeType: ImageMediaType = 'image/png') {
+  const name = presentation ? route.replace(/\.[^/.]+$/, '') : `assets/image-${index}`;
+  return `${name}.${imageExtension(mimeType)}`;
+}
+
 export async function prepareBundleExport(owner: PortableExport, args: ServiceArgs): Promise<PreparedBundleExport> {
   const format = args.exportFormat;
   if (!format) fail('INVALID_ARGUMENT', 'Unsupported export format.');
@@ -61,7 +69,8 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
   const authorizedSource = args.source;
   const bound = await owner.bind({ ...args, intent: format === 'png' ? 'image' : 'text' });
   args = bound.args;
-  const imageArgs = bound.state.source.embedding ? { ...args, source: authorizedSource } : args;
+  const imageArgs = { ...args, ...(bound.state.source.embedding && { source: authorizedSource }),
+    ...(args.resourceUri && { resourceUri: owner.registry.revisionUri(bound.state, parseResourceUri(args.resourceUri).route) }) };
   if (isEbook(args.format) && (args.pages !== undefined || format === 'png' && !args.resourceUri)) fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks have no fixed physical page numbers. Export without pages, or export an embedded image URI as PNG.');
   if (args.pages !== undefined && format !== 'png' && args.format !== 'pdf' && !isPresentation(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no physical page text mapping; use PNG print pages or structural selection.');
   const delimited = format === 'csv' || format === 'tsv';
@@ -85,7 +94,10 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
     payloadBytes = checkedExportBytes(payloadBytes + file.data.length, owner.config.maxArtifactBytes);
     files.push(file);
   };
-  if (!resource && isWorkbook(state.format) && workbookDetailRoute.test(route)) resource = await workbookDetail(owner, state, route, args.signal);
+  if (!resource && isWorkbook(state.format) && workbookDetailRoute.test(route)) {
+    if (!route.startsWith(RECALCULATED_WORKBOOK)) state = await ensureWorkbookDetail(owner, { ...bound, state }, route, args.signal);
+    resource = await workbookDetail(owner, state, route, args.signal);
+  }
   let selection = resource?.selection ?? label(state.format, undefined, args.selection ?? state.recipe.selection);
   let representation = (resource && 'representation' in resource ? resource.representation : undefined) ?? 'page-local-reading-v4';
   let alerts: ResourceAlert[] = [];
@@ -157,7 +169,10 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
         const embedded = await slideExportImage(owner, state, reference.uri, slideImages, args.signal);
         if (embedded) return embedded;
       }
-      return owner.render({ ...imageArgs, imageOutput: 'attachment', resourceUri: reference.uri ?? undefined, selection: undefined });
+      const address = reference.uri && parseResourceUri(reference.uri);
+      const uri = address && address.mount === state.alias
+        ? owner.registry.revisionUri(state, address.route) : reference.uri;
+      return owner.render({ ...imageArgs, imageOutput: 'attachment', resourceUri: uri ?? undefined, selection: undefined });
     };
     if (delimited) {
       const raw = resource.raw;
@@ -181,13 +196,12 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
             if (reference.status !== 'available') { assets = 'partial'; mappings.push({ ...reference, relativePath: null }); continue; }
             try {
               const result = await exportImage(reference);
-              const extension = imageExtension(result.mimeType ?? 'image/png');
-              const name = presentation ? `${parseResourceUri(reference.uri).route}.${extension}` : `assets/image-${index}.${extension}`;
+              const name = portableImagePath(parseResourceUri(reference.uri).route, index, presentation, result.mimeType);
               addFile({ name, data: result.image });
               mappings.push({ uri: reference.uri, relativePath: name, evidenceKind: result.evidenceKind, status: 'available' });
             } catch (caught) {
               const error = caught as DocumentError;
-              if (['FS_ABORTED', 'DOCUMENT_TOO_LARGE'].includes(error.code)) throw error;
+              if (ASSET_EXPORT_FAILURES.includes(error.code)) throw error;
               assets = 'partial'; mappings.push({ uri: reference.uri, relativePath: null, status: 'unavailable', reason: error.code ?? 'unavailable', message: error.message });
             }
           }
@@ -230,15 +244,14 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
         try {
           const result = await exportImage(reference);
           const routePath = parseResourceUri(reference.uri!).route;
-          const extension = imageExtension(result.mimeType ?? 'image/png');
-          const name = presentation ? `${routePath}.${extension}` : `assets/image-${index}.${extension}`;
+          const name = portableImagePath(routePath, index, presentation, result.mimeType);
           addFile({ name, data: result.image });
           if (!presentation || reference.role !== 'evidence') {
             exportedImages.push({ route: routePath, name, label: reference.label, lines: reference.lines });
           }
         } catch (caught) {
           const e = caught as DocumentError;
-          if (['FS_ABORTED', 'DOCUMENT_TOO_LARGE'].includes(e.code)) throw e;
+          if (ASSET_EXPORT_FAILURES.includes(e.code)) throw e;
           assets = 'partial'; alerts.push(alert('OPTIONAL_ASSET_UNAVAILABLE', `${reference.label}: ${e.code ?? 'unavailable'}`));
         }
       }
@@ -295,7 +308,7 @@ function imageMarkerPattern(image: PortableImageAsset): RegExp {
   const figureRoute = image.route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const figureNumber = /^body\/figures\/(\d+)\//u.exec(image.route)?.[1];
   const slideFigureNumber = /^slides\/\d+\/figures\/(\d+)\//u.exec(image.route)?.[1];
-  const patterns = [`\\[(?:figure|equation preview) ${figureRoute}(?:\\.(?:png|jpg|gif|webp))?\\]`];
+  const patterns = [`\\[(?:figure|equation preview) ${figureRoute}\\]`];
   if (figureNumber) patterns.push(`\\[(?:inline )?image ${figureNumber}(?:\\s+"[^"]*")?\\]`);
   if (slideFigureNumber) patterns.push(`\\[(?:figure|equation preview) ${slideFigureNumber}\\]`);
   return new RegExp(`(?<!\\\\)(?:${patterns.join('|')})`, 'u');

@@ -13,7 +13,7 @@ import { renderFencedTextMarkdown, renderPlainHtmlDocument } from './portable-te
 import { jsonLines } from './resource-payloads.js';
 import { loadPdfReading, pdfReadingChunks, pdfReadingDigest, splitPdfReading } from './pdf-reading-artifact.js';
 import type { PdfReadingWindow } from './pdf-reading-artifact.js';
-import { IMAGE_RESOURCE_LEAF, storedImageRoute } from './resource-uri.js';
+import { IMAGE_RESOURCE_LEAF, IMAGE_RESOURCE_LEAF_PATTERN, storedImageRoute } from './resource-uri.js';
 
 const representation = 'pdf-document-text-v1';
 const NO_PAGE_IMAGE_CODES = ['DOCUMENT_PAGE_OUT_OF_RANGE', 'DOCUMENT_INVALID_ARGUMENT', 'DOCUMENT_TYPE_MISMATCH'];
@@ -119,7 +119,7 @@ const PDF_IMAGE_NOTE_REASONS = new Set(['masked-raster-regions', 'sparse-text-ov
 
 function exportedPdfLine(line: string, source: SourceMapLine, includeAssets: boolean): string {
   if (source.origin !== 'generated' || !source.reason || !PDF_IMAGE_NOTE_REASONS.has(source.reason)) return line;
-  return line.replace(new RegExp(`See pages/${source.page}/${IMAGE_RESOURCE_LEAF}(?:\\.png)?`), includeAssets
+  return line.replace(new RegExp(`See pages/${source.page}/${IMAGE_RESOURCE_LEAF_PATTERN}`), includeAssets
     ? `See ${pdfExportImagePath(source.page)}` : `Source page ${source.page} image omitted from this bundle`);
 }
 
@@ -436,7 +436,7 @@ export class PdfResources {
     files.push({ name: 'diagnostics.json', data: jsonBytes({ semanticQuality: quality, pages: rawPages.map(item => ({ page: item.page, diagnostics: item.diagnostics })) }) });
     const assetMappings = [];
     if (args.include_assets) for (const page of selected) {
-      const rendered = await this.owner.render({ ...args, resourceUri: this.registry.uri(state.mount, `pages/${page}/${IMAGE_RESOURCE_LEAF}`), page: undefined, pages: undefined, selection: undefined, include_assets: undefined });
+      const rendered = await this.owner.render({ ...args, resourceUri: this.registry.revisionUri(state, `pages/${page}/${IMAGE_RESOURCE_LEAF}`), page: undefined, pages: undefined, selection: undefined, include_assets: undefined });
       files.push({ name: pdfExportImagePath(page), data: rendered.image, page, width: rendered.width, height: rendered.height });
       assetMappings.push({ page, relativePath: files.at(-1)!.name, evidenceKind: 'page-image', sourceSha256: state.source.sourceHash });
       if (files.reduce((total, item) => total + item.data.length, 0) > this.owner.config.maxArtifactBytes) fail('TOO_LARGE', 'PDF export exceeds its artifact budget.');

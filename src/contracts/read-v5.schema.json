@@ -34,6 +34,9 @@
             "mount": {
               "type": "string"
             },
+            "revisionRoot": {
+              "type": "string"
+            },
             "locationKind": {
               "type": "string",
               "enum": [
@@ -562,6 +565,9 @@
             "mount": {
               "type": "string"
             },
+            "revisionRoot": {
+              "type": "string"
+            },
             "locationKind": {
               "type": "string",
               "enum": [
@@ -910,6 +916,9 @@
               "type": "string"
             },
             "mount": {
+              "type": "string"
+            },
+            "revisionRoot": {
               "type": "string"
             },
             "locationKind": {
@@ -1346,6 +1355,9 @@
               "type": "string"
             },
             "mount": {
+              "type": "string"
+            },
+            "revisionRoot": {
               "type": "string"
             },
             "locationKind": {

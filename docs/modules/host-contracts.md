@@ -62,13 +62,13 @@ read、`read_image` 和 export 先确认参数是对象；read 与 export 再拒
 
 ## 来源与显示
 
-`resolveSource` 使用 `ctx.fs.resolve/stat/readByteRange` 提供有界 source 对象。`targetKey` 是 opaque identity，不是宿主文件路径。`resourceNamespace`/provider 配置用于 world 身份，session ID 用于来源 namespace；具体绑定见 [资源模块](resources-and-reading.md)。
+`resolveSource` 使用 `ctx.fs.resolve/stat/readByteRange` 提供有界 source 对象。`targetKey` 是文件系统提供者分配的来源标识，`resourceNamespace` 标识执行 world，会话 ID 提供 scope。对当前别名和显式修订 URI，`resolveReadSource` 在调用方的工作区查找登记，再由本次调用的文件系统解析和读取原路径。服务校验来源标识、world 和字节快照，PDF 另校验 scope。嵌入文档经最外层演示稿授权。[资源模块](resources-and-reading.md)
 
 原文件路径的普通文本读取从第 1 行开始且未提供 `cursor` 时，发布前遇到 `DOCUMENT_SOURCE_CHANGED` 会在同一总时限内重新解析并授权来源，再完整读取一次。绑定资源 URI、续读、搜索和大纲各自只尝试读取一次。
 
 工具返回 `schemaVersion=5` 的 `docio-text`、`docio-search`、`docio-outline`、`docio-image` 或 `docio-export`。普通文本和图片继续由其宿主 provider 处理。
 
-文本输出依次包含路径、类型、内容区域。内容区域包含一行资源根与文档事实、当前窗口适用的提示和相关资源、带编号的正文及一行页尾。源文本的换行与控制字符在单个编号行内转义。Word 附属 story 可从根下的 `index.txt` 找到，PDF 物理页索引在 `page-index.json`。
+文本输出依次包含路径、类型、内容区域。内容区域包含一行资源根与文档事实、当前窗口适用的提示和相关资源、带编号的正文及一行页尾。标题同时显示来源的 `root` 和已登记修订的 `source.revisionRoot`。正文的相对标记以文档根 `root` 为基准。显式修订请求返回的 `resourceUri` 和续读地址保留修订号。图片说明给出本次证据的完整修订 URI，导出结果显示来源的修订根。源文本的换行与控制字符在单个编号行内转义。Word 附属 story 可从根下的 `index.txt` 找到，PDF 物理页索引在 `page-index.json`。
 
 省略叶路径的文档 URI 默认读取 `reading.txt`。演示稿正文的嵌入文档标记使用相对于本次资源根的 `embedded/<文件名>`。打开后，子文档资源根保留完整的嵌入路径前缀和尾部斜线，续读 URI 使用简写，附属资源沿用子文档资源根。
 

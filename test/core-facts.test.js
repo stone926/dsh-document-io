@@ -633,13 +633,13 @@ test('a book reading stores section units, section alerts and occurrence-bound r
     const image = images.find(reference => reference.label === 'Image: ' + alt);
     const number = i + 1;
     assert.equal(image.inline, true);
-    assert.equal(image.uri, whole.root + 'body/figures/' + number + '/image');
+    assert.equal(image.uri, whole.root + 'body/figures/' + number + '/image.png');
     const line = lineOf('[image ' + number + ' "' + alt + '"]');
     assert.ok(line > 0);
     assert.deepEqual(image.lines, [{ start: line, end: line }]);
   }
-  const secondImage = state.resources['body/figures/2/image'];
-  const thirdImage = state.resources['body/figures/3/image'];
+  const secondImage = state.resources['body/figures/2/image.png'];
+  const thirdImage = state.resources['body/figures/3/image.png'];
   assert.equal(secondImage.digest, thirdImage.digest, 'occurrence routes share the content-addressed image recipe');
   assert.ok(leaf.references.every(reference => reference.role !== 'navigation'));
 

@@ -14,7 +14,7 @@ export interface EmbeddedOfficeOrigin {
   addressSha256?: string;
 }
 export interface ResourceSource { sourcePath: string; sourceIdentity: string; sourceHash: string; scope: string; world: string; embedding?: EmbeddedOfficeOrigin }
-export interface SourceDto { displayPath: string; format: string; mount: string; locationKind: string }
+export interface SourceDto { displayPath: string; format: string; mount: string; locationKind: string; revisionRoot?: string }
 export interface LineRange { start: number; end: number }
 export type ReferenceTarget =
   { status: 'available'; uri: string; reason: null } |
@@ -141,7 +141,7 @@ export interface ResourceState {
     layout?: { pdfArtifact: string; pageCount: number; warnings: string[]; fingerprint: string;
       containerPreparation?: ContainerPreparation; docFieldVisibilityPreparation?: DocFieldVisibilityPreparation } };
 }
-export interface BoundResource { state: ResourceState; source: Source; args: ServiceArgs }
+export interface BoundResource { state: ResourceState; source: Source; args: ServiceArgs; refreshed?: true }
 export interface ExtractedObject { prov?: Provenance[]; self_ref?: string; sourceObject?: string; description?: string; sourceOrdinal?: number; equationPreview?: 'complete' | 'partial' }
 export interface ExtractedTable extends TableIR, PptxTableLayers {
   sourceOrdinal?: number; labelSources?: string[]; formulaSources?: string[];

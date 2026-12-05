@@ -2,14 +2,14 @@ import { parentPort } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import { readFile, open, stat, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { readXlsxWorkbook, inspectXlsx, prepareXlsxRange } from './xlsx-package.js';
+import { readXlsxWorkbook, inspectXlsx, inspectXlsxSheetNames, prepareXlsxRange } from './xlsx-package.js';
 import { inspectOfficeImageInput } from './office-image-inspection.js';
 import type { WorkbookIR, WorksheetIR, Selection } from './grid-types.js';
 import type { DocumentConfig } from './service-types.js';
 import { DocumentError } from './errors.js';
 import type { WorkerResult } from './worker-types.js';
 
-type Task = { op: 'inspect' | 'parse' | 'prepare_range' | 'prepare_slide_pdf'; source: string; format?: string; pageLimit?: boolean; outputDir: string; valueOrigin?: 'source-file' | 'normalized-file'; selection?: Selection; config: DocumentConfig; fingerprint: string };
+type Task = { op: 'inspect' | 'parse' | 'prepare_range' | 'prepare_slide_pdf' | 'workbook_inventory'; source: string; format?: string; pageLimit?: boolean; outputDir: string; valueOrigin?: 'source-file' | 'normalized-file'; selection?: Selection; config: DocumentConfig; fingerprint: string };
 
 const WRITE_BLOCK = 64 * 1024;
 const MAX_CELL_BATCH = 256;
@@ -81,6 +81,9 @@ async function run(task: Task): Promise<WorkerResult> {
   if (task.op === 'inspect') {
     if (task.format === 'docx' || task.format === 'pptx') return (await inspectOfficeImageInput(bytes, task.format, task.config, task.pageLimit)).metadata;
     return inspectXlsx(bytes, task.config, undefined, task.selection?.sheet);
+  }
+  if (task.op === 'workbook_inventory') {
+    return { format: 'xlsx', sheetNames: await inspectXlsxSheetNames(bytes, task.config), parserFingerprint: task.fingerprint };
   }
   const { book, warnings, maxCellJsonBytes } = await readXlsxWorkbook(bytes, task.config, task.selection, task.valueOrigin);
   await mkdir(task.outputDir, { recursive: true, mode: 0o700 });

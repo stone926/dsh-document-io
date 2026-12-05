@@ -147,6 +147,9 @@ export class ResourceRegistry {
   uri(mount: string, route: string) {
     return resourceUri(this.addressName(mount), route);
   }
+  revisionUri(state: ResourceState, route: string) {
+    return resourceUri(state.alias ?? this.addressName(state.mount), route, state.key.slice(0, 32));
+  }
   async directory(mount: string) {
     await this.ready;
     if (!/^r_[0-9a-f]{24}$/.test(mount)) throw new DocumentError('DOCUMENT_INVALID_URI', 'Invalid resource mount.');
@@ -254,8 +257,18 @@ export class ResourceRegistry {
     }
   }
   private aliasIdentity(state: ResourceState): string {
-    const word = ['doc', 'docx'].includes(state.format);
-    return word || state.source.embedding ? hash(jsonBytes([state.source.sourceIdentity, state.source.world])) : state.key;
+    const { sourceIdentity, world, scope, embedding } = state.source;
+    return hash(jsonBytes(state.format === 'pdf' && !embedding ? [sourceIdentity, world, scope] : [sourceIdentity, world]));
+  }
+
+  private async sameAliasSource(existing: AliasRecord, identity: string, alias: string, signal?: AbortSignal) {
+    if (existing.identity === identity) return true;
+    if (!existing.mount || existing.alias !== alias) return false;
+    const prior = await this.load(existing.mount, signal).catch(error => {
+      if (errorCode(error) === 'DOCUMENT_RESOURCE_EXPIRED' || errorCode(error) === 'ENOENT') return undefined;
+      throw error;
+    });
+    return prior?.alias === alias && existing.identity === prior.key && this.aliasIdentity(prior) === identity;
   }
 
   private embeddedAliases(state: ResourceState): string[] {
@@ -295,7 +308,7 @@ export class ResourceRegistry {
       && record.identity === this.aliasIdentity(state)
       && record.mount === state.mount;
   }
-  async assignAlias(state: ResourceState, validate: () => Promise<void>, signal?: AbortSignal): Promise<ResourceState> {
+  async assignAlias(state: ResourceState, validate: () => Promise<void>, signal?: AbortSignal, preferCurrent = false): Promise<ResourceState> {
     await this.ready;
     if (await this.aliasCommitted(state)) {
       await validate();
@@ -303,14 +316,15 @@ export class ResourceRegistry {
       this.aliases.set(state.mount, state.alias!);
       return state;
     }
-    return this.assignAliasLocked(state, validate, signal);
+    return this.assignAliasLocked(state, validate, signal, preferCurrent);
   }
-  private async assignAliasLocked(state: ResourceState, validate: () => Promise<void>, signal?: AbortSignal): Promise<ResourceState> {
+  private async assignAliasLocked(state: ResourceState, validate: () => Promise<void>, signal: AbortSignal | undefined, preferCurrent: boolean): Promise<ResourceState> {
     return this.aliasLocked(async () => {
     await validate(); aborted(signal);
     const path = state.source.sourcePath.replaceAll('\\', '/');
     const clean = (value: string) => value.replace(/[/\\\x00-\x1f\x7f]/g, '_');
-    const title = clean(basename(path)) || `document.${state.format}`;
+    const name = clean(basename(path)) || `document.${state.format}`;
+    const title = /^r_[0-9a-f]{24}$/.test(name) ? `${name} (${state.format})` : name;
     const identity = this.aliasIdentity(state);
     const parent = clean(basename(dirname(path)));
     const embedded = state.source.embedding;
@@ -326,20 +340,20 @@ export class ResourceRegistry {
         let exists=false;
         const existing = await this.aliasRecord(alias);
         if (existing !== undefined) {
-          if(existing.identity!==identity)continue;
+          if (!await this.sameAliasSource(existing, identity, alias, signal)) continue;
           exists=true;
           if (state.alias === alias && existing.alias === alias && existing.mount === state.mount) {
             await validate(); aborted(signal); this.aliases.set(state.mount, alias); return state;
           }
-          if (embedded && existing.mount !== state.mount) {
-            if (!existing.mount || existing.alias !== alias) throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Invalid embedded document alias.');
-            const prior = await this.load(existing.mount, signal);
-            if (prior.alias !== alias || this.aliasIdentity(prior) !== identity) {
-              throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Embedded document alias identity mismatch.');
+          if (preferCurrent && existing.mount && existing.mount !== state.mount) {
+            const prior = await this.load(existing.mount, signal).catch(error => {
+              if (errorCode(error) !== 'DOCUMENT_RESOURCE_EXPIRED') throw error;
+            });
+            if (prior?.alias === alias && prior.format === state.format && prior.source.sourceHash === state.source.sourceHash
+              && hash(jsonBytes({ ...prior.recipe, backend: null })) === hash(jsonBytes({ ...state.recipe, backend: null }))) {
+              await validate(); aborted(signal);
+              return prior;
             }
-            await validate();
-            aborted(signal);
-            return prior;
           }
         }
         const updated=await this.locked(state.mount,current=>{current.alias=alias;return current;},signal);

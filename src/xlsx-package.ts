@@ -160,6 +160,11 @@ function selectedWorksheet(sheets: SheetPart[], name?: string) {
   return { sheet, worksheet: sheet ? { name: sheet.name, order: sheet.order, state: sheet.state, type: sheet.type } : null };
 }
 
+export async function inspectXlsxSheetNames(bytes: Buffer, config: DocumentConfig, signal?: AbortSignal): Promise<string[]> {
+  const { sheets } = await openWorkbook(bytes, config, new WorkbookBudget(config, signal), signal);
+  return sheets.map(sheet => sheet.name);
+}
+
 export async function inspectXlsx(bytes: Buffer, config: DocumentConfig, signal?: AbortSignal, sheetName?: string): Promise<WorkerResult> {
   const budget = new WorkbookBudget(config, signal);
   const book = await openWorkbook(bytes, config, budget, signal);

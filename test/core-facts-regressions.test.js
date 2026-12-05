@@ -365,9 +365,9 @@ for (const [name, rejection] of [['null', null], ['undefined', undefined]]) {
     assert.deepEqual(result.resource.lines, [
       'Page text extraction failed: DOCUMENT_PARSE_FAILED: Document parsing failed unexpectedly.',
       'Source: sample.docx; rendered page 1',
-      'Image recovery: docio://sample.docx/layout/pages/1/image',
+      'Image recovery: docio://sample.docx/layout/pages/1/image.png',
     ]);
-    assert.equal(result.resource.references[0].uri, 'docio://sample.docx/layout/pages/1/image');
+    assert.equal(result.resource.references[0].uri, 'docio://sample.docx/layout/pages/1/image.png');
 
     const controller = new AbortController();
     controller.abort();
@@ -493,10 +493,9 @@ test('an empty cursor is a supplied cursor: it is refused, and a changed source 
   }
   await assert.rejects(service.readResource({ ...args, cursor }), stale);
   await assert.rejects(service.readResource({ ...args, cursor: '' }), foreign);
-  await assert.rejects(service.readResource({ ...args, resourceUri }), {
-    code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED',
-    message: 'The source has changed; read its native path to establish a new revision.',
-  });
+  const current = await service.readResource({ ...args, resourceUri });
+  assert.equal(current.resourceUri, resourceUri);
+  assert.notEqual(current.cursor, cursor);
 });
 
 test('a cursor on a changed Word source is refused; an omitted cursor rebinds the route', async t => {

@@ -44,7 +44,7 @@ MTEF provenance 分别记录 `mathematicalContent`、`sourceFullyParsed` 和 `fa
 
 `word-axmath.ts` 静态读取 Equation.AxMath 的 CFB Contents。当前语法按 Unicode CString、392 字节设置、23 字节根记录和递归行记录定位；字符、分数、根号、上下标、左侧上下标、圆括号、绝对值及受测运算符生成 LaTeX。路径字形使用存储的显式 Unicode 字段。未知结构、变体、控制字符和截断槽位保留已解码内容、可见 partial 标记及 Contents 偏移。未知记录类型在声明零子记录且其后一字节为记录标记或终止符时，按已读取的记录头跳过并继续，并以 `recordStatus=skipped-record` 的诊断与独立的 `uninterpretedRanges` 范围保存该记录头字节；其余未知记录在该记录自身偏移停止。AxMath 对象始终保存有界原二进制证据；私有语法的字节处理完成与数学等价性分别记录，字体、颜色、路径外形和精确排版未重建。
 
-`WordProjector` 根据同一源图生成正文、局部段落、表格和单元格、公式、来源映射及便携导出。责任叶保留唯一 disposition。正式阅读使用准入的文字或 LaTeX 表示。文字投影省略作为断行提示的软连字符 `U+00AD`，源图保留原字符。只含软连字符的 run 也随之省略，因此不会生成空脚标。已发布静态预览以 `[image body/pictures/1/image]` 原位引用，公式转换有损时附 `formula conversion incomplete`，普通嵌入对象的语义解释有缺失时附 `embedded object interpretation incomplete`。带诊断的预览保留对象的恢复入口。图片缺失、绘图残留、公式不可读或字段缺少保存结果时，标记含对应的 `recovery.txt` 路径。编号未解析时显示 `[list number unresolved]`，编号规则及源上下文通过 `index.txt`、问题账本和段落数据访问。标记路径相对于标题中的资源根，详情通过同目录的 `data.json` 访问。
+`WordProjector` 根据同一源图生成正文、局部段落、表格和单元格、公式、来源映射及便携导出。责任叶保留唯一 disposition。正式阅读使用准入的文字或 LaTeX 表示。文字投影省略作为断行提示的软连字符 `U+00AD`，源图保留原字符。只含软连字符的 run 也随之省略，因此不会生成空脚标。已发布静态预览以 `[image body/pictures/1/image.png]` 原位引用，公式转换有损时附 `formula conversion incomplete`，普通嵌入对象的语义解释有缺失时附 `embedded object interpretation incomplete`。带诊断的预览保留对象的恢复入口。图片缺失、绘图残留、公式不可读或字段缺少保存结果时，标记含对应的 `recovery.txt` 路径。编号未解析时显示 `[list number unresolved]`，编号规则及源上下文通过 `index.txt`、问题账本和段落数据访问。标记路径相对于标题中的资源根，详情通过同目录的 `data.json` 访问。
 
 原始 DOCX 的 `index.txt`、`issues.txt`、`coverage.json` 在首次窗口请求时依据完整源图分别生成。registry 记录各自的显示行块和对应图摘要。后续窗口验证图文件和所选块，按需读取显示行。
 
@@ -72,7 +72,7 @@ DOC 的 `normalization/report.json` 在原始二进制盘点之前列出归一�
 
 具有 WordprocessingDrawing 锚点或 VML 绝对定位属性的图片随段落锚点出现，并标为 `[floating image …]`。锚点记录定位来源，文档布局页保留实际渲染位置。转换后的零字节媒体部件记录在恢复资源内。通过原始字段书签和主显示角色检查的 PNG 缓存图可作为已验证载荷发布。缺少可用预览时，正文标为转换后不可用，对象恢复资源给出布局索引。
 
-Word 阅读配方标识为 `word-source-graph-v35`。配方版本参与资源绑定、游标和缓存身份检查。
+Word 阅读配方标识为 `word-source-graph-v36`。配方版本参与资源绑定、游标和缓存身份检查。
 
 自动编号的生成标记属于独立来源责任，段落文字仍分别计数。已解析的非空标记在空正文、空白答题行及带下划线空格前仍保留；已解析的空标记不生成替代符号。HTML/Markdown 仅移除由当前段落列表结构重新生成的前缀，保留表格单元格、标题及嵌套文本框的来源编号。字母编号采用重复同一字母的序列（26=Z、27=AA、28=BB）。确定型序号在格式范围内解析：`decimalZero`、upper/lowerLetter、upper/lowerRoman、`decimalFullWidth`（U+FF10-U+FF19）、`decimalEnclosedCircle`（1-20 用 U+2460-U+2473，21-35 用 U+3251-U+325F，36-50 用 U+32B1-U+32BF）与 `decimalEnclosedParen`（U+2474-U+2487）；`chineseCounting`、`chineseCountingThousand` 与 `japaneseCounting` 共用同一分组实现，零位记 `〇`，10-19 写出前导 `一`，值限于 1-99999999。`taiwaneseCountingThousand` 使用 `零` 和 `萬`，10–19 省略前导 `一`，在 0–999999 之间生成数字，1,000,000 起保留编号模板的字面文字。上述选择随每个生成的标记记入 `numbering.provenance.levelFormats`；超出这些边界的值（圈号 50 以上、括号号 20 以上、其他拼写格式超出各自范围）保持 unresolved。不认识 `%N` 的格式、越界引用（如 `%10`）或缺失等级保留其余等级的替换结果，仅把该 `%N` 写成可见占位 `[#N?]`，记入 `unresolvedLevels` 并使 `status=partial`；只有当前等级自身的 `isLgl`、`lvlPicBulletId` 或样式链接缺陷才清空标记（`markerFatalCodes`、`status=unresolved`），参与标记的其它等级出错不再影响该标记。`bullet` 的 `lvlText` 私用字符按等级的运行属性解析字体，并用同一套嵌入字体或编码表证据生成 `resolvedMarker`。采用的映射存入 `numbering.provenance.symbols`，未解码的字符以 `[U+XXXX]` 占位并记入 `NUMBERING_SYMBOL_UNRESOLVED`。无法解释的编号仍保留计数状态及 `NUMBERING_*` 问题；有序列表结构和未知原标记分别保留。
 
@@ -98,7 +98,7 @@ Word URI 使用 `docio://<文档别名>/<类型化资源路径>`，例如 `docio
 | `body/objects/N/latex.txt` | 嵌入公式的 LaTeX；未知部分的诊断位于 data/recovery 资源 |
 | 对象的 `data.json`、`source.xml`、`recovery.txt` | 对象结构、保留命名空间绑定的重序列化片段（复杂字段为分隔符范围）、恢复步骤 |
 | `body/field-fragments/N/data.json` | 跨段复杂字段在后续段落中的片段 |
-| 图片/对象的 `image` | 保存媒体或对象预览的虚拟资源地址。看图可返回经验证的源图格式，显式 PNG 导出返回 PNG |
+| 图片/对象的 `image.png` | 保存媒体或对象预览的虚拟资源地址。看图可返回经验证的源图格式，显式 PNG 导出返回 PNG |
 | `headers/N`、`footers/N`、`textboxes/N` | 独立 story 的资源族 |
 | `footnotes/ID`、`endnotes/ID`、`comments/ID` | 源 w:id 对应的 story；ID 不代表显示注号 |
 | `review/reading.txt`、`review/changes.json` | 显式审阅与来源修订 |
@@ -109,9 +109,9 @@ Word URI 使用 `docio://<文档别名>/<类型化资源路径>`，例如 `docio
 | `binary/reading.txt`、`binary/body/reading.txt` | 原始 DOC 主 story 静态正文；图及来源映射独立于规范化 OOXML |
 | `binary/{data.json,source-map.json,coverage.json,issues.txt,issues.jsonl,diagnostics.txt}` | 原始二进制图、正文 CP/流字节映射、覆盖和诊断 |
 | `binary/{index.txt,meta.json,review/reading.txt,review/changes.json}` | 原始正文导航、元数据及审阅视图 |
-| `binary/body/.../data.json`、`reading.txt`、`image` | 原始 DOC 静态兜底对象与已准入缓存图片；路径与规范化 OOXML 对象分开 |
+| `binary/body/.../data.json`、`reading.txt`、`image.png` | 原始 DOC 静态兜底对象与已准入缓存图片；路径与规范化 OOXML 对象分开 |
 | `layout/index.txt`、`layout/meta.json` | 实际派生 PDF 页数、页面入口和限制 |
-| `layout/pages/N/image`、`native.txt`、`reading.txt` | 渲染页图、派生 PDF 原生文字、派生 PDF 的页文本阅读和图像恢复入口 |
+| `layout/pages/N/image.png`、`native.txt`、`reading.txt` | 渲染页图、派生 PDF 原生文字、派生 PDF 的页文本阅读和图像恢复入口 |
 | `layout/recovery.txt` | 已记录的布局错误、静态对象预览和原件导出操作 |
 
 DOC 在 Office 归一化前由 Node Office 子进程运行 `word_legacy`。`doc-binary-source.ts` 以共享 CFB 读取器检查目录和流分配，`doc-object-pool.ts` 按目录名称顺序盘点 ObjectPool，`doc-binary-inventory.ts` 组合存储信息和主 story 字段，`doc-binary-operations.ts` 写入 `legacy.json`。CFB v3 末扇区不完整时，共享分配图验证缺失字节只处于未使用的末扇区填充，再以原件摘要读取声明流。总活引用数和规范化保真度保持明确 unknown；原始实例的结构绑定与可见性按字段单独记录，与转换后的 OOXML 源图分开。字段准入依据保存结果结构和可验证的源格式，不验证保存结果新鲜度或对应像素在 Word 视图中的可见性。归一化受阻时，已盘点的原来源仍能通过报告和 legacy 资源读取。原文件始终只读。

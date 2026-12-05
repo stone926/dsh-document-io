@@ -1,10 +1,13 @@
 
+import { IMAGE_RESOURCE_LEAF } from '../resource-uri.js';
+
 const READ_DESCRIPTION_SUFFIX =
   ' Documents return numbered reading lines. Parenthesized lines are tool notes and only N: lines carry '
   + 'document text. A marker with a path refers to content outside this text. Open it with the resource root '
   + 'plus that path, copying the root exactly as printed because it is already percent-encoded. To continue, '
   + 'repeat the same call with the offset and cursor from the footer. A docio leaf URI with offset and cursor '
-  + 'also works. [table RxC] starts a table of R rows and C columns. Its rows follow as pipe rows, as plain '
+  + 'also works. Use the revision root shown in the reading when a follow-up must match the same source revision. '
+  + '[table RxC] starts a table of R rows and C columns. Its rows follow as pipe rows, as plain '
   + 'lines for one column, or as rNcM="text" records, where rNcM is row N, column M, rNcM:rPcQ is a merged '
   + 'area and a position without a record is empty. In a cell record, … marks characters left out and a '
   + 'final [+N chars path] gives their count and the resource of the complete cell. '
@@ -17,9 +20,9 @@ const READ_DESCRIPTION_SUFFIX =
   + 'the body), layout/index.txt, coverage.json, review/reading.txt, and DOC legacy/fields/index.txt. PDF '
   + 'offers page-index.json. Use the slide image to verify visual layout, chart styling and SmartArt connections. '
   + 'Presentations can include compatibility-audit.json. A marker leaf can have '
-  + 'sibling evidence, such as data.json next to image. Ebook reading follows section order, and its '
+  + `sibling evidence, such as data.json next to ${IMAGE_RESOURCE_LEAF}. Ebook reading follows section order, and its `
   + 'index.txt lists the navigation entries and sections with their URIs. '
-  + 'An ebook [image N] or [inline image N] marker uses body/figures/N/image under the resource root when available.';
+  + `An ebook [image N] or [inline image N] marker uses body/figures/N/${IMAGE_RESOURCE_LEAF} under the resource root when available.`;
 
 const NAVIGATION_DESCRIPTION =
   ' Use pattern to search reading lines, or view="outline" to list units and styled headings. PDF outlines list pages. '

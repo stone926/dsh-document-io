@@ -189,11 +189,11 @@ test('Word candidates keep every marker and its reference even under a long Unic
   const result = await service.readResource({ source, format: 'docx' });
   const body = result.lines.map(line => line.text).join('\n');
   assert.ok(body.includes('BODY LINE SURVIVES'));
-  for (let i = 1; i <= 40; i++) assert.ok(body.includes(`[image body/pictures/${i}/image]`));
+  for (let i = 1; i <= 40; i++) assert.ok(body.includes(`[image body/pictures/${i}/image.png]`));
   const previews = result.references.filter(reference => reference.kind === 'image');
   assert.equal(previews.length, 40);
   assert.equal(result.references.filter(reference => !reference.scope).length, 80);
-  assert.ok(previews.every((reference, i) => reference.uri.endsWith(`/body/pictures/${i + 1}/image`)));
+  assert.ok(previews.every((reference, i) => reference.uri.endsWith(`/body/pictures/${i + 1}/image.png`)));
 });
 
 test('Word candidate returns an oversized first line for the planner to truncate', async t => {

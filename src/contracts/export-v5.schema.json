@@ -30,6 +30,9 @@
         "mount": {
           "type": "string"
         },
+        "revisionRoot": {
+          "type": "string"
+        },
         "locationKind": {
           "type": "string",
           "enum": [

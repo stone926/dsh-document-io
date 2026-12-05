@@ -170,7 +170,7 @@ async function harness(t, overrides = {}, config = {}) {
     backend.resourceSources ??= new Map();
     if (!backend.resourceSources.has(mount)) backend.resourceSources.set(mount, { path: source.path, identity: source.identity, hash: 'test-source-hash', format, scope: source.scope, world: source.world });
     const selectionLabel = args.selection?.sheet ? `worksheet ${args.selection.sheet} ${args.selection.range}` : `page ${rendered.page ?? args.page ?? 1}`;
-    const resourceUri = `docio://${mount}/pages/${rendered.page ?? args.page ?? 1}/image`;
+    const resourceUri = `docio://${mount}/pages/${rendered.page ?? args.page ?? 1}/image.png`;
     const detected = rendered.sourceFormat ?? format;
     const label = args.selection ? { format: detected, unitKind: 'sheet', sheet: args.selection.sheet,
       range: args.selection.range, evidence: 'worksheet range' }
@@ -1212,7 +1212,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
     assert.equal(image.isError, false, `${file}: ${JSON.stringify(image.error)}`);
     assert.equal(image.value.kind, 'docio-image');
     assert.equal(image.value.source.format, file.split('.').at(-1));
-    assert.match(image.value.resourceUri, /\/(pages|slides)\/1\/image$/);
+    assert.match(image.value.resourceUri, /\/(pages|slides)\/1\/image\.png$/);
     assert.equal(image.content[1].type, 'image');
     const replay = replayResult(image);
     assert.deepEqual(replay.message.content, image.content);
@@ -1276,13 +1276,13 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
     assert.equal(image.isError, false, `${file}: ${JSON.stringify(image.error)}`);
     assert.equal(image.meta.docio.kind, 'docio-image');
     assert.equal(image.value.source.format, file.split('.').at(-1));
-    if (file.endsWith('.ppt')) assert.match(image.value.resourceUri, /\/slides\/1\/image$/);
+    if (file.endsWith('.ppt')) assert.match(image.value.resourceUri, /\/slides\/1\/image\.png$/);
     await assertRealImagePixels(await captureModelImage(image, h.attachments));
   }
   const workbookImage = await h.call('read', { file_path: join(fixtures, 'sample.xlsx'), view: 'image', page: 1 });
   assert.equal(workbookImage.isError, false, JSON.stringify(workbookImage.error));
   assert.equal(workbookImage.value.source.format, 'xlsx');
-  assert.match(workbookImage.value.resourceUri, /\/pages\/1\/image$/);
+  assert.match(workbookImage.value.resourceUri, /\/pages\/1\/image\.png$/);
   await assertRealImagePixels(await captureModelImage(workbookImage, h.attachments));
   assert.deepEqual(await readFile(join(fixtures, 'sample.xlsx')), workbookSource);
   if (enableWorksheetRangeImages) {
@@ -1291,7 +1291,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
       const beforeCalls = officeCalls;
       const image = await h.call('read', { ...args, view: 'image' });
       assert.equal(image.isError, false, JSON.stringify(image.error));
-      assert.match(image.value.resourceUri, /\/sheets\/s1\/ranges\/A1-[A-Z]+\d+\/image$/);
+      assert.match(image.value.resourceUri, /\/sheets\/s1\/ranges\/A1-[A-Z]+\d+\/image\.png$/);
       assert.equal(image.value.label.sheet, args.sheet);
       assert.equal(image.value.label.range, args.range);
       assert.doesNotMatch(image.content[0].text, /Page: undefined/);
@@ -1304,7 +1304,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
   }
   const hidden = await h.call('read', { file_path: join(fixtures, 'sample.pptx'), view: 'image', page: 2 });
   if (hidden.isError) assert.match(hidden.error.message, /mapping|hidden|slide/i);
-  else { assert.match(hidden.value.resourceUri, /\/slides\/2\/image$/); await captureModelImage(hidden, h.attachments); }
+  else { assert.match(hidden.value.resourceUri, /\/slides\/2\/image\.png$/); await captureModelImage(hidden, h.attachments); }
   const durable = await h.call('read', { file_path: join(fixtures, 'sample.pdf'), view: 'image', page: 2 });
   assert.equal(durable.isError, false, JSON.stringify(durable.error));
   const exports = [];
@@ -1675,7 +1675,7 @@ test('document image aliases have identical wire values, text and attachment met
     if (name.endsWith('.epub')) {
       const book = await h.call('read', { file_path: name });
       assert.equal(book.isError, false, JSON.stringify(book.error));
-      file = book.value.root + 'body/figures/1/image';
+      file = book.value.root + 'body/figures/1/image.png';
     }
     const args = { file_path: file, ...selectors };
     const read = await h.call('read', { ...args, view: 'image' });

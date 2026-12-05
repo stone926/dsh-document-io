@@ -65,8 +65,9 @@ test('workbook registrations use a filename alias and isolate source revisions a
   assert.ok(registrations.every(state => state.alias === first.alias && state.mount === first.mount));
   assert.equal(first.alias, 'book.xlsx');
   const revised = await register('xlsx', 'book.xlsx', 'book', '2');
-  assert.notEqual(first.alias, revised.alias);
-  assert.equal((await registry.load(first.alias)).source.sourceHash, hash(Buffer.from('1')));
+  assert.equal(first.alias, revised.alias);
+  assert.notEqual(first.mount, revised.mount);
+  assert.equal((await registry.load(first.mount)).source.sourceHash, hash(Buffer.from('1')));
   assert.equal((await registry.load(revised.alias)).source.sourceHash, hash(Buffer.from('2')));
 });
 
