@@ -16,6 +16,7 @@ import { WordSourceEvidence, type WordEvidenceSource } from './word-source-evide
 import { isPngOf } from './office-static-png.js';
 import { WordBodyWindows } from './word-body-windows.js';
 import { WordInventoryWindows, wordInventoryRoute } from './word-inventory-windows.js';
+import { wordLayoutImagePage, wordLayoutImageRoute, wordObjectImageRoute } from './word-image-routes.js';
 import { hasSourceXml } from './word-source-xml.js';
 import { hash, jsonBytes, parseResourceUri } from './resource-registry.js';
 import { DocumentError, aborted } from './errors.js';
@@ -517,9 +518,10 @@ export class WordResources {
       const project = wordResourceProjector(graph, this.options(state));
       for (const object of graph.objects) {
         if (!['picture','object','ole','equation'].includes(object.kind)) continue;
-        const preview = project(`${object.route}/preview.png`);
+        const route = wordObjectImageRoute(object.route);
+        const preview = project(route);
         if (preview?.type !== 'image') continue;
-        const uri = this.registry.uri(state.mount, `${object.route}/preview.png`);
+        const uri = this.registry.uri(state.mount, route);
         lines.push(`Saved preview (${object.sourceId}; ${object.route}): ${uri}`);
         references.push(printedReference(`Saved preview ${object.route}`,'image',uri,lines.length));
       }
@@ -533,7 +535,7 @@ export class WordResources {
     const alerts = layout.warnings.map(alert);
     const layoutFacts = [layout, state.format];
     if (route === 'layout/index.txt') {
-      const refs = Array.from({length: layout.pageCount}, (_, i) => printedReference(`Rendered page ${i+1}`, 'image', this.registry.uri(state.mount, `layout/pages/${i+1}/image.png`), layout.warnings.length + 2 + 2 * i));
+      const refs = Array.from({length: layout.pageCount}, (_, i) => printedReference(`Rendered page ${i+1}`, 'image', this.registry.uri(state.mount, wordLayoutImageRoute(i + 1)), layout.warnings.length + 2 + 2 * i));
       return this.derivedLeaf(state, {...text([`Layout: ${layout.pageCount} rendered pages. Object-to-page mapping: unknown.`, ...layout.warnings, ...refs.flatMap((r,i) => [`${r.label}: ${r.uri}`, `Derived page reading: ${this.registry.uri(state.mount,`layout/pages/${i+1}/reading.txt`)}`])], undefined, alerts), references: refs}, ...layoutFacts);
     }
     if (route === 'layout/meta.json') {
@@ -549,7 +551,7 @@ export class WordResources {
     const existing = state.word!.projections[route];
     if (existing) return this.storedLeaf(state, await this.projection(state, existing), existing);
     const source = this.pdfSource(bound, await this.registry.bytes(state, layout.pdfArtifact));
-    const imageUri = this.registry.uri(state.mount,`layout/pages/${page}/image.png`);
+    const imageUri = this.registry.uri(state.mount, wordLayoutImageRoute(page));
     try {
       const result = await this.service.derivePdfDocumentText({ source, format: 'pdf', page, signal: bound.args.signal });
       if (result.metadata.pageCount !== layout.pageCount) fail('PAGE_MAPPING_UNAVAILABLE', 'The extracted PDF page count differs from the frozen Word layout.');
@@ -590,10 +592,10 @@ export class WordResources {
     }
     state = await this.ensureLayout(bound);
     const layout = state.word!.layout!;
-    const page = route ? Number(/^layout\/pages\/([1-9]\d*)\/image\.png$/.exec(route)?.[1]) : bound.args.page ?? (layout.pageCount === 1 ? 1 : undefined);
+    const page = route ? wordLayoutImagePage(route) : bound.args.page ?? (layout.pageCount === 1 ? 1 : undefined);
     if (!page) fail('PAGE_REQUIRED', `Choose a rendered page using ${this.registry.uri(state.mount, 'layout/index.txt')}.`);
     if (!Number.isSafeInteger(page) || page < 1 || page > layout.pageCount) fail('PAGE_OUT_OF_RANGE', 'Requested layout page does not exist.');
-    route = `layout/pages/${page}/image.png`;
+    route = wordLayoutImageRoute(page);
     let recipe = state.resources[route];
     if (!recipe) {
       const source = this.pdfSource(bound, await this.registry.bytes(state, layout.pdfArtifact));
@@ -690,7 +692,7 @@ export class WordResources {
         state = await this.ensureLayout(bound);
         const selected = bound.args.pages === 'all' ? allImagePages(state.word!.layout!.pageCount, this.service.config.maxDocumentPages)
           : parsePages(bound.args.pages, this.service.config.maxDocumentPages)!;
-        routes = selected.map(page => `layout/pages/${page}/image.png`);
+        routes = selected.map(wordLayoutImageRoute);
       }
       let imageBytes = 0;
       for (const [index, path] of routes.entries()) {

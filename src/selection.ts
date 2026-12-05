@@ -14,6 +14,11 @@ function cell(value: string) {
   return { column, row, address: `${match[1]!.toUpperCase()}${row}` };
 }
 
+export function worksheetRangeSegment(range: string): string {
+  const [start, end = start] = range.split(':');
+  return `${start}-${end}`;
+}
+
 export function normalizeSelection(format: string, args: { sheet?: unknown; range?: unknown } = {}, caps: { maxRangeCells?: number } = {}): Selection | undefined {
   const { sheet, range } = args;
   if (!isWorkbook(format)) {

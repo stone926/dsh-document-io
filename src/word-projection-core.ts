@@ -6,6 +6,7 @@ import { codeImpact } from './reading-semantics.js';
 import type { AlertImpact, AlertParams, ImageResource, PublishedResource, ReferenceDto, ResourceAlert } from './resource-types.js';
 import { isImageMediaType } from './image-delivery.js';
 import { officeImageCrop } from './office-image-crop.js';
+import { wordObjectImageRoute } from './word-image-routes.js';
 import type { WordGraph, WordObject, WordRepresentation, WordIssue, WordPreviewPlan, WordProjectionOptions, WordSourceMap, WordSourceSpan, WordStory } from './word-types.js';
 
 export const WORD_PROJECTION_VERSION = 'word-projection-v1';
@@ -374,7 +375,7 @@ function plannedPreview(artifact: Record<string, unknown>): WordPreviewPlan | un
 }
 
 export function previewAsset(object: WordObject, ctx: Context): PublishedResource | undefined {
-  const route = `${object.route}/preview.png`, existing = ctx.assets.get(route);
+  const route = wordObjectImageRoute(object.route), existing = ctx.assets.get(route);
   if (existing?.type === 'image' && (existing.artifact || existing.wordPreview)) return existing;
   for (const rep of reps(object, ctx)) {
     const artifact = rep.artifact;
@@ -452,7 +453,7 @@ export function marker(object: WordObject, ctx: Context, message: string, label?
 }
 
 export function previewMarker(object: WordObject, ctx: Context, diagnostic?: { message: string; formula: boolean }): Segment {
-  const route = `${object.route}/preview.png`;
+  const route = wordObjectImageRoute(object.route);
   const dataRoute = `${object.route}/data.json`;
   const recoveryRoute = diagnostic ? `${object.route}/recovery.txt` : undefined;
   const uri = markerRef(ctx, object, route, 'Saved source preview', 'image');

@@ -9,6 +9,8 @@ import { clipUnits, distinctLeafAlerts, lineRange, numberedLineBytes, pdfUnits, 
 import { isPresentation, isWord, isWorkbook } from './document-formats.js';
 import { alert, fail, ref } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
+import { workbookReadingRoute } from './workbook-routes.js';
+import { IMAGE_RESOURCE_LEAF, storedImageRoute } from './resource-uri.js';
 
 type ReadingWindow = Pick<DocumentResources, 'config' | 'registry' | 'sourceDto'>;
 
@@ -130,6 +132,9 @@ function diagnosticsRoute(format: string, route: string): string {
     if (route.startsWith('legacy/')) return 'normalization/report.json';
     return 'issues.txt';
   }
+  if (isWorkbook(format) && workbookReadingRoute.test(route)) {
+    return route.slice(0, route.lastIndexOf('/') + 1) + 'diagnostics.txt';
+  }
   const page = format === 'pdf' && /^pages\/(\d+)\/.+/.exec(route);
   return page ? `pages/${page[1]}/diagnostics.txt` : 'diagnostics.txt';
 }
@@ -194,9 +199,9 @@ export function windowCandidate(
   if (units?.exact && route === 'reading.txt') {
     const seen = new Set(references.map(reference => reference.uri));
     for (const span of units.spans) {
-      const path = `pages/${span.unit}/image.png`;
+      const path = `pages/${span.unit}/${IMAGE_RESOURCE_LEAF}`;
       const uri = owner.registry.uri(state.mount, path);
-      if (!state.resources[path] || seen.has(uri)) continue;
+      if (!state.resources[storedImageRoute(state.resources, path)] || seen.has(uri)) continue;
       references.push({
         ...ref(uri, `Physical page ${span.unit} image`, 'image'),
         lines: [lineRange(span.startLine, span.endLine)],
@@ -226,7 +231,7 @@ export function readingSummary(
     alerts.unshift(alert('DOCUMENT_FORMAT_DETECTED', 'The filename suffix differs from the detected format.', 'info',
       { params: { declaredFormat, detectedFormat: state.format } }));
   }
-  const part = readingPart(state, route, resource, leafUnits);
+  const part = readingPart(route, resource, leafUnits);
   return {
     resourceUri: owner.registry.uri(state.mount, route),
     root: owner.registry.uri(state.mount, ''),
@@ -243,20 +248,16 @@ export function readingSummary(
 }
 
 function readingPart(
-  state: ResourceState,
   route: string,
   resource: TextResource,
   units: TextUnits | undefined,
 ): ReadingPart | undefined {
   const span = units?.spans[0];
   if (!units || !span) return undefined;
-  const path = route.replace(/^recalculated\//, '');
-  const sheetSelection = isWorkbook(state.format) && path === 'reading.txt' && state.recipe.selection?.sheet;
-  const unitLeaf = /^(?:pages|slides|sections)\/\d+\/reading\.txt$/.test(path)
-    || /^sheets\/s\d+\/(?:reading\.txt|ranges\/[^/]+\/grid\.txt)$/.test(path);
-  if (!sheetSelection && !unitLeaf) return undefined;
+  const unitLeaf = /^(?:pages|slides|sections)\/\d+\/reading\.txt$/.test(route) || workbookReadingRoute.test(route);
+  if (!unitLeaf) return undefined;
   const range = units.kind === 'sheet'
-    ? (resource.raw as WorkbookIR | undefined)?.selection?.range ?? state.recipe.selection?.range
+    ? resource.workbookEvidence?.selection?.range ?? (resource.raw as WorkbookIR | undefined)?.selection?.range
     : undefined;
   return {
     kind: units.kind,

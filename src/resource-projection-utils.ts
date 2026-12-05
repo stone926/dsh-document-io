@@ -2,8 +2,9 @@ import type { TextResource, PublishedResource, ResourceReference, ResourceAlert 
 import type { Selection, LineBlock } from './grid-types.js';
 import type { DocumentErrorOptions } from './errors.js';
 import { DocumentError } from './errors.js';
-import { withCodeImpact } from './reading-semantics.js';
+import { extractionAlert, withCodeImpact } from './reading-semantics.js';
 import { lineRange, type LineExtent } from './reading-facts.js';
+import type { ParseMetadata } from './service-types.js';
 import { isWorkbook } from './document-formats.js';
 
 export const escapeHtml = (value: unknown) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -15,6 +16,12 @@ export const label = (format: string, page?: number, selection?: Selection | nul
 
 export const ref = (uri: string, name: string, kind = 'text', line?: number): ResourceReference => ({ label: name, uri, kind: kind === 'json' ? 'data' : kind, status: 'available', reason: null, inline: true, ...(line === undefined ? {} : { lines: [lineRange(line)] }) });
 export const alert = (code: string, message: string, severity = 'warning', facts: Partial<ResourceAlert> = {}): ResourceAlert => withCodeImpact({ code, message, severity, ...facts });
+
+export function readingExtractionAlerts(metadata: ParseMetadata): ResourceAlert[] {
+  const alerts = (metadata.warnings ?? []).map(extractionAlert);
+  if (metadata.normalization) alerts.unshift(alert('LEGACY_NORMALIZATION', 'This reading view comes from a normalized Office artifact. Imported formatting and saved formula caches may differ from the original binary file; no explicit recalculation was requested.'));
+  return alerts;
+}
 
 export function fail(code: string, message: string, details: DocumentErrorOptions = {}): never { throw new DocumentError(`DOCUMENT_${code}`, message, details); }
 export function positive(value: unknown, name: string): number { if (!Number.isSafeInteger(value) || typeof value !== 'number' || value < 1) fail('INVALID_ARGUMENT', `${name} must be a positive integer.`); return value; }

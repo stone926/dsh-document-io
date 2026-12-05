@@ -1,5 +1,5 @@
 import { extname } from 'node:path';
-import { parseResourceUri } from '../resource-uri.js';
+import { isImageResourceRoute, parseResourceUri } from '../resource-uri.js';
 import { normalizeSelection } from '../selection.js';
 import type { Selection } from '../service-types.js';
 import type { AdapterCaps } from '../config.js';
@@ -83,12 +83,10 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
   }
   const isResource = looksLikeDocioPath(args.file_path);
   let imageRoute = false;
-  let recalculate = false;
   if (isResource) {
     try {
       const parsed = parseResourceUri(args.file_path);
-      imageRoute = IMAGE_EXTENSIONS.has(extname(parsed.route).toLowerCase());
-      recalculate = parsed.recalculate === true;
+      imageRoute = isImageResourceRoute(parsed.route);
     } catch {
       throw new HostDocumentError('INVALID_ARGS', 'file_path is not a valid absolute docio resource URI');
     }
@@ -130,9 +128,6 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
     throw new HostDocumentError('INVALID_ARGS', 'page and sheet/range are mutually exclusive');
   }
   const selection = args.sheet !== undefined || args.range !== undefined ? normalizeSelection('xlsx', args, caps) : undefined;
-  if (image && recalculate) {
-    throw new HostDocumentError('INVALID_ARGS', 'recalculation applies only to XLSX text reads');
-  }
   if (image && selection) {
     if (!caps.enableWorksheetRangeImages) {
       throw new HostDocumentError('INVALID_ARGS', 'worksheet-range images are not enabled', {

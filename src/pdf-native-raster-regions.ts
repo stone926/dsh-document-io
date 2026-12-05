@@ -2,6 +2,7 @@ import type { PdfLayout } from './pdf-native-layout.js';
 import { isPdfWhitespace } from './pdf-native-source.js';
 import type { PdfiumBox, PdfiumPage } from './pdfium-engine.js';
 import type { PdfiumMaskedPaint } from './pdfium-engine-objects.js';
+import { IMAGE_RESOURCE_LEAF } from './resource-uri.js';
 
 export type PdfRasterRegion = PdfiumMaskedPaint & (
   { placement: 'above-text' } | { placement: 'next-to-text'; sourceLine: number }
@@ -11,9 +12,9 @@ export function pdfRasterRegionNote(page: number, above: number, adjacent: numbe
   const parts = [];
   if (above) parts.push(`${above} above`);
   if (adjacent) parts.push(`${adjacent} beside`);
-  const route = `pages/${page}/image.png`;
+  const route = `pages/${page}/${IMAGE_RESOURCE_LEAF}`;
   const note = `[Masked graphics ${parts.join(', ')} text. See ${route}]`;
-  return note.length <= 64 ? note : `[Masked graphics near text. See ${route}]`;
+  return note.length <= 60 ? note : `[Masked graphics near text. See ${route}]`;
 }
 
 function lineInk(characters: PdfiumPage['characters'], layout: PdfLayout) {

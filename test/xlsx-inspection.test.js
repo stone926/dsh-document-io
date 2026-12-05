@@ -194,7 +194,11 @@ test('worksheet comments follow cell records and recover from frozen workbook an
   });
   const source = memorySource('notes.xlsx', bytes);
   const args = { source, format: 'xlsx' };
+  const selected = await service.readResource({ ...args, selection: { sheet: 'Data', range: 'C3' } });
+  const noteUri = resourceUri(selected.source.mount, 'sheets/s1/cells/A1.json');
+  await assert.rejects(service.readResource({ ...args, resourceUri: noteUri }), { code: 'DOCUMENT_RESOURCE_NOT_FOUND' });
   const root = await service.readResource(args);
+  assert.equal(root.root, selected.root);
   for (const selection of [undefined, { sheet: 'Data' }, { sheet: 'Data', range: 'A1:C3' }]) {
     const reading = selection ? await service.readResource({ ...args, selection }) : root;
     const body = reading.lines.map(line => line.text).join('\n');
@@ -207,7 +211,6 @@ test('worksheet comments follow cell records and recover from frozen workbook an
     assert.deepEqual(JSON.parse(read.lines.map(line => line.text).join('\n')).comments,
       [{ kind: 'note', text, author: '作者' }]);
   }
-  const selected = await service.readResource({ ...args, selection: { sheet: 'Data', range: 'C3' } });
   const uri = resourceUri(selected.source.mount, 'sheets/s1/cells/C3.json');
   const read = await service.readResource({ ...args, resourceUri: uri });
   const cell = JSON.parse(read.lines.map(line => line.text).join('\n'));
@@ -216,8 +219,8 @@ test('worksheet comments follow cell records and recover from frozen workbook an
     { kind: 'threaded', text: 'Main', id: threadId, parentId: undefined, resolved: true },
     { kind: 'threaded', text: 'Reply', id: replyId, parentId: threadId, resolved: undefined },
   ]);
-  await assert.rejects(service.readResource({ ...args, resourceUri: resourceUri(selected.source.mount, 'sheets/s1/cells/A1.json') }),
-    { code: 'DOCUMENT_RESOURCE_NOT_FOUND' });
+  const note = await service.readResource({ ...args, resourceUri: noteUri });
+  assert.deepEqual(JSON.parse(note.lines.map(line => line.text).join('\n')).comments, [{ kind: 'note', text, author: '作者' }]);
 
   const oversized = '"'.repeat(2200);
   files['xl/metadata/notes.data'] = Buffer.from(Buffer.from(files['xl/metadata/notes.data']).toString()

@@ -7,7 +7,9 @@ import { escapeLine } from './line-escape.js';
 import type { LineBlock } from './grid-types.js';
 import { emptyReadingImpact } from './reading-semantics.js';
 import { lineRange, mergeRanges } from './reading-facts.js';
+import { IMAGE_RESOURCE_LEAF } from './resource-uri.js';
 import type { AlertImpact, AlertParams, LineRange, PublishedResource, ResourceAlert, ResourceReference, TextResource } from './resource-types.js';
+import { wordObjectImageRoute } from './word-image-routes.js';
 import { hasSourceXml } from './word-source-xml.js';
 import type { WordEvidenceRoute, WordGraph, WordIssue, WordMetadataHead, WordObject, WordRepresentation, WordProjectionOptions, WordProjection, WordSourceMap, WordSourceSpan, WordPortableProjection } from './word-types.js';
 import {
@@ -349,7 +351,7 @@ function recoveryRoutes(object: WordObject, ctx: Context) {
   const preview = previewAsset(object, ctx);
   if (preview?.type === 'image') {
     const originalField = preview.wordPreview?.field !== undefined;
-    routes.push({ route: `${object.route}/preview.png`, kind: 'saved-preview',
+    routes.push({ route: wordObjectImageRoute(object.route), kind: 'saved-preview',
       containsPayload: originalField ? 'verified' : 'unverified', mapping: originalField ? 'original-doc-field' : 'saved-source-preview' });
   }
   routes.push({ route: 'layout/index.txt', kind: 'document-layout', containsPayload: 'unverified', mapping: 'unknown' });
@@ -490,7 +492,7 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
   if (story) { const { flow } = flowFor(story.rootIds, ctx); return textResource(flow.lines, ctx, { story, sourceIds: story.rootIds }, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts); }
   const slash = route.lastIndexOf('/'), base = route.slice(0, slash), leaf = route.slice(slash + 1), object = ctx.routes.get(base);
   if (!object) return null;
-  if (leaf === 'preview.png') return previewAsset(object, ctx) ?? null;
+  if (leaf === IMAGE_RESOURCE_LEAF) return previewAsset(object, ctx) ?? null;
   if (leaf === 'data.json') return jsonResource(dataFor(object, ctx), ctx);
   if (leaf === 'source.xml') {
     const xml = ctx.options.sourceXml?.get(object.sourceId);

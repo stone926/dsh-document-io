@@ -365,9 +365,9 @@ for (const [name, rejection] of [['null', null], ['undefined', undefined]]) {
     assert.deepEqual(result.resource.lines, [
       'Page text extraction failed: DOCUMENT_PARSE_FAILED: Document parsing failed unexpectedly.',
       'Source: sample.docx; rendered page 1',
-      'Image recovery: docio://sample.docx/layout/pages/1/image.png',
+      'Image recovery: docio://sample.docx/layout/pages/1/image',
     ]);
-    assert.equal(result.resource.references[0].uri, 'docio://sample.docx/layout/pages/1/image.png');
+    assert.equal(result.resource.references[0].uri, 'docio://sample.docx/layout/pages/1/image');
 
     const controller = new AbortController();
     controller.abort();

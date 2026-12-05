@@ -698,7 +698,7 @@ test('every available reference resolves, including missing object previews and 
   assert.ok(portable.text.includes('[textbox: textboxes/1]: '+uri('textboxes/1/reading.txt')));
   assert.ok(portable.html.includes('href="'+uri('textboxes/1/reading.txt')+'"'));
   assert.match(projectWordResource(graph, 'textboxes/1/reading.txt', options).lines.join('\n'), /textbox content/);
-  assert.equal(projectWordResource(graph, `${textbox.route}/preview.png`, options), null);
+  assert.equal(projectWordResource(graph, `${textbox.route}/image`, options), null);
   for (const reference of projection.references) {
     assert.equal(reference.status, 'available');
     assert.ok(projectWordResource(graph, reference.uri.replace('docio://fixture.docx/', ''), options), reference.uri);
@@ -735,11 +735,11 @@ test('only durable verified image artifact recipes become available previews', (
   const graph = fixture(), image = object(graph, 'picture', 'picture', null, { disposition: 'represented' });
   const rep = { id: 'image', sourceId: 'picture', kind: 'static-image', status: 'ready', admission: 'accepted', artifact: { path: 'assets/image.png', width: 20, height: 30 } };
   graph.representations.push(rep); image.representationIds.push(rep.id);
-  assert.equal(projectWordResource(graph, `${image.route}/preview.png`, options), null);
+  assert.equal(projectWordResource(graph, `${image.route}/image`, options), null);
   rep.artifact.path = 'a'.repeat(64) + '.png';
-  const preview = projectWordResource(graph, `${image.route}/preview.png`, options);
+  const preview = projectWordResource(graph, `${image.route}/image`, options);
   assert.equal(preview.type, 'image'); assert.equal(preview.metadata.width, 20);
-  assert.match(projectWord(graph, options).lines.join('\n'), /\[image body\/pictures\/picture\/preview\.png\]/);
+  assert.match(projectWord(graph, options).lines.join('\n'), /\[image body\/pictures\/picture\/image\]/);
 });
 test('accepted diagnostic candidate cannot become the reading representation', () => {
   const graph = fixture(), node = equation(graph, 'e', null, 'BAD_CANDIDATE');
@@ -1086,7 +1086,7 @@ test('Word escapes literal marker lines and preserves decorated, underscore and 
   const g = fixture();
   for (const [id, value, style] of [
     ['a', ' \t  '], ['u', '   ', { underline: 'single' }], ['s', '  ', { strike: true }],
-    ['h', ' ', { highlight: 'yellow' }], ['x', '____'], ['w', '\u3000'], ['literal', ' [image body/pictures/1/preview.png]'],
+    ['h', ' ', { highlight: 'yellow' }], ['x', '____'], ['w', '\u3000'], ['literal', ' [image body/pictures/1/image]'],
   ]) {
     object(g, `p-${id}`, 'paragraph');
     text(g, id, `p-${id}`, value, { style });
@@ -1094,12 +1094,12 @@ test('Word escapes literal marker lines and preserves decorated, underscore and 
   const out = projectWord(g, options);
   assert.deepEqual(out.lines, [
     '<u>   </u>', '<s>  </s>', '<mark data-highlight="yellow"> </mark>', '____', '\u3000',
-    '\\ [image body/pictures/1/preview.png]',
+    '\\ [image body/pictures/1/image]',
   ]);
   assert.ok(!out.sourceMap.spans.some(span => span.sourceId === 'a'));
   const span = out.sourceMap.spans.find(span => span.sourceId === 'literal' && !span.generated);
   assert.equal(span.startChar, 1);
-  assert.equal(out.lines[span.startLine - 1].slice(span.startChar, span.endChar), ' [image body/pictures/1/preview.png]');
+  assert.equal(out.lines[span.startLine - 1].slice(span.startChar, span.endChar), ' [image body/pictures/1/image]');
   assert.ok(out.sourceMap.generated.some(entry => entry.startLine === span.startLine && entry.reason === 'reserved marker escape'));
   assert.ok(!out.references.some(ref => ref.kind === 'image'));
 });
@@ -1204,12 +1204,12 @@ test('embedded MathType LaTeX enters reading and retains source and saved-previe
   g.representations[1].sourceCoverage='partial';
   const hash='a'.repeat(64);o.representationIds.push('preview');g.representations.push({id:'preview',sourceId:o.sourceId,kind:'static-image',role:'preview',status:'ready',admission:'accepted',artifact:{path:hash+'.png',sha256:hash,width:10,height:10}});
   const out=projectWord(g,options);
-  assert.match(out.lines.join('\n'),/\[image body\/objects\/1\/preview\.png; formula conversion incomplete\]/);
+  assert.match(out.lines.join('\n'),/\[image body\/objects\/1\/image; formula conversion incomplete\]/);
   assert.match(exportWordPortable(g,'reading.txt',options).text, /partial mathematical conversion/);
   assert.ok(out.references.some(ref=>ref.uri===uri('body/objects/1/recovery.txt')));
-  assert.ok(out.references.some(ref=>ref.kind==='image'&&ref.uri===uri('body/objects/1/preview.png')));
+  assert.ok(out.references.some(ref=>ref.kind==='image'&&ref.uri===uri('body/objects/1/image')));
   assert.ok(!out.lines.join('\n').includes('[unresolved: body/objects/1]'));
-  for(const leaf of ['data.json','recovery.txt','preview.png']) assert.ok(out.references.find(ref=>ref.uri===uri('body/objects/1/'+leaf)).lines.length > 0);
+  for(const leaf of ['data.json','recovery.txt','image']) assert.ok(out.references.find(ref=>ref.uri===uri('body/objects/1/'+leaf)).lines.length > 0);
 });
 
 test('generic embedded preview reports interpretation separately from formula conversion', () => {
@@ -1220,7 +1220,7 @@ test('generic embedded preview reports interpretation separately from formula co
     status: 'ready', artifact: { path: 'a'.repeat(64) + '.png', width: 3, height: 3 } });
   graph.issues.push({ id: 'unknown-object', sourceId: drawing.sourceId, code: 'EMBEDDED_OBJECT_UNINTERPRETED', message: 'Unsupported object type.' });
   const out = projectWord(graph, options);
-  assert.equal(out.lines.join('\n'), '[image body/objects/1/preview.png; embedded object interpretation incomplete]');
+  assert.equal(out.lines.join('\n'), '[image body/objects/1/image; embedded object interpretation incomplete]');
   assert.ok(out.references.some(ref => ref.uri === uri('body/objects/1/recovery.txt')));
 });
 
@@ -1228,7 +1228,7 @@ test('unconverted embedded math exposes its reason beside the preview in every p
   const g=fixture(), o=object(g,'o','object',null,{disposition:'unresolved',embeddedMath:[{part:'word/embeddings/ole1.bin',code:'AXMATH_UNKNOWN_RECORD',message:'Unknown record 77',offset:31}],embeddedSources:[{part:'word/embeddings/ole1.bin',bytes:3,sha256:'a'.repeat(64),encoding:'base64',data:'YWJj'}]},'body/objects/1');
   o.representationIds=['preview'];g.representations.push({id:'preview',sourceId:'o',kind:'static-image',role:'preview',admission:'accepted',status:'ready',artifact:{path:'a'.repeat(64)+'.png',width:3,height:3}});
   const output=exportWordPortable(g,'reading.txt',options);
-  assert.equal(projectWord(g,{...options,lineWidth:2000}).lines.join('\n'),'[image body/objects/1/preview.png; formula conversion incomplete]');
+  assert.equal(projectWord(g,{...options,lineWidth:2000}).lines.join('\n'),'[image body/objects/1/image; formula conversion incomplete]');
   for(const text of [output.text,output.markdown,output.html]){
     assert.match(text,/AXMATH_UNKNOWN_RECORD: Unknown record 77/);assert.match(text,/byte 31/);assert.match(text,/word\/embeddings\/ole1.bin/);
   }
@@ -1366,8 +1366,8 @@ test('textbox merged tables retain merge strategy, formulas, previews and list o
   assert.match(grid,/^r1c1:r2c1="left"/m);
   assert.ok(grid.includes('r1c2=') && grid.includes('r2c2='));
   assert.ok(grid.includes('$x^2$'), grid);
-  assert.ok(reading.references.some(ref => ref.inline && ref.uri === uri('body/pictures/boxed-picture/preview.png')));
-  assert.ok(grid.includes('[image body/pictures/boxed-picture/preview.png]'), grid);
+  assert.ok(reading.references.some(ref => ref.inline && ref.uri === uri('body/pictures/boxed-picture/image')));
+  assert.ok(grid.includes('[image body/pictures/boxed-picture/image]'), grid);
   assert.ok(!grid.includes('r1c1..r2c1') && !grid.includes('merged from r1c1'));
   assert.ok(reading.blocks.some(b=>b.blockId===table.sourceId&&b.mapping==='source-table-records'));
   const portable=exportWordPortable(g,'reading.txt',{...options,lineWidth:2000});
@@ -1552,7 +1552,7 @@ test('Word projection formats chromatic color, bold/italic/highlight exports, de
   text(g,'ct1','cp1','标题');
   const out=projectWord(g,options);
   assert.equal(out.lines[0],'<span data-color="#C00000"><mark data-highlight="yellow">重点</mark></span>链接正文');
-  assert.equal(out.lines[1],'[floating image body/pictures/1/preview.png]');
+  assert.equal(out.lines[1],'[floating image body/pictures/1/image]');
   assert.ok(out.alerts.some(item=>item.code==='READING_ORDER_ANCHORED'));
   assert.ok(!out.lines.some(line=>line.includes('cell background')));
   assert.match(out.markdown,/<em><strong><span data-color="#C00000" style="color:#C00000"><mark data-highlight="yellow" style="background-color:#ffff00">重点<\/mark><\/span><\/strong><\/em>\[链接\]\(https:\/\/example\.com\)/);

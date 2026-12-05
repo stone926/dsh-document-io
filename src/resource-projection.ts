@@ -8,12 +8,12 @@ import type {
 import type { WorkbookIR, TableIR, LineBlock, WorksheetReading } from './grid-types.js';
 import { projectTable } from './grid.js';
 import { tableCellText } from './table-semantics.js';
-import { extractionAccounting, extractionAlert } from './reading-semantics.js';
+import { extractionAccounting } from './reading-semantics.js';
 import {
   foldUnitSpans, lineRange, mergeRanges, rebaseOverParts, singleUnit, type CopiedLines, type LineExtent,
 } from './reading-facts.js';
 import { isEbook, isPresentation, isWorkbook } from './document-formats.js';
-import { imageExtension } from './image-delivery.js';
+import { IMAGE_RESOURCE_LEAF } from './resource-uri.js';
 import {
   ebookSectionAlerts, ebookSectionLeafAlerts, ebookSectionUnit, projectEbookResources,
 } from './ebook-projection.js';
@@ -24,7 +24,7 @@ import { materializeEbookBody } from './ebook-body-storage.js';
 import { materializeEbookEvidence } from './ebook-evidence.js';
 import type { EvidenceWindow } from './ebook-evidence-store.js';
 import {
-  alert, asText, escapeHtml, fail, label, linesBytes, ref, safeLines, split,
+  alert, asText, escapeHtml, fail, label, linesBytes, readingExtractionAlerts, ref, safeLines, split,
 } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { projectWorkbookResources } from './workbook-resources.js';
@@ -174,8 +174,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   const slideObjects = presentation ? new SlideObjects(raw) : undefined;
   const maxLineChars = owner.config.maxLineChars;
   const references: ResourceReference[] = [];
-  const alerts = (metadata.warnings ?? []).map(extractionAlert);
-  if (metadata.normalization) alerts.unshift(alert('LEGACY_NORMALIZATION', 'This reading view comes from a normalized Office artifact. Imported formatting and saved formula caches may differ from the original binary file; no explicit recalculation was requested.'));
+  const alerts = readingExtractionAlerts(metadata);
   const resources: [string, PublishedResource][] = [];
   const uri = (route: string) => owner.registry.uri(state.mount, prefix + route);
   const embeddedPath = (item: EmbeddedOfficeReference) => item.uri.slice(uri('').length);
@@ -214,7 +213,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   const atomicLines = new Set<number>();
   let units: TextUnits | undefined;
   if (isWorkbook(state.format)) {
-    const workbook = projectWorkbookResources(owner.config, state, raw as WorkbookIR, prefix, alerts, resources);
+    const workbook = projectWorkbookResources(owner.config, state, raw as WorkbookIR, prefix, alerts);
     ({ lines, blocks, coverage: workbookCoverage, sheets: workbookSheetFacts, unreadSheets: workbookUnreadSheets, sheetSpans } = workbook);
   } else {
     const original = split(parsed.artifacts['view.txt']!.toString('utf8'));
@@ -237,7 +236,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       const picture = raw.pictures?.[pictureIndex], prepared = preparedByIndex.get(pictureIndex);
       const mimeType = prepared?.mimeType ?? 'image/png';
       const directory = base + '/figures/' + id;
-      const imageRoute = prepared?.evidenceKind === 'embedded-asset' ? directory + '/image.' + imageExtension(mimeType) : undefined;
+      const imageRoute = prepared?.evidenceKind === 'embedded-asset' ? `${directory}/${IMAGE_RESOURCE_LEAF}` : undefined;
       if (imageRoute && prepared?.evidenceKind === 'embedded-asset') {
         resources.push([imageRoute, { type: 'image', artifact: prepared.artifact, imageHash: prepared.imageHash, evidenceKind: 'embedded-asset', selection: 'embedded image asset',
           metadata: { width: prepared.width, height: prepared.height, mimeType, renderer: 'embedded-asset', warnings: [], pageKind: 'embedded-asset' } }]);

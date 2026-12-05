@@ -12,9 +12,9 @@ const encoded = (value: unknown) => Buffer.from(JSON.stringify(value));
 const mismatch = (message = 'Electronic book image evidence failed its content digest check.'): never => { throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', message); };
 const enoent = (error: unknown) => (error as { code?: string })?.code === 'ENOENT';
 const ebook = (format: string) => ['epub', 'azw3', 'mobi'].includes(format);
-export const EBOOK_TEXT_BINDING_VERSION = 'ebook-reading-v18';
+export const EBOOK_TEXT_BINDING_VERSION = 'ebook-reading-v19';
 export const EBOOK_READING_REPRESENTATION = 'ebook-reading-v6';
-export const ebookImageRoute = (route: string) => /^body\/figures\/[1-9]\d*\/image\.png$/.test(route);
+export const ebookImageRoute = (route: string) => /^body\/figures\/[1-9]\d*\/image(?:\.png)?$/.test(route);
 export function verifyEbookImageRecipe(recipe: ImageResource) {
   if (!recipe || recipe.type !== 'image' || !recipe.digest) mismatch('Invalid electronic book image binding.');
   const { digest, ...body } = recipe;
@@ -101,8 +101,9 @@ export async function readEbookImageBinding(directory: string, pointer: string, 
   aborted(signal);
   const index = await readContent<ImageBindings>(directory, pointer, 'ebook-image-bindings', maxBytes);
   if (!index || index.schema !== 'ebook-image-bindings-v1' || index.payload !== payload || index.header?.mount !== mount || index.header.version !== 6 || !ebook(index.header.format) || !index.header.source || !index.header.recipe || !index.images || typeof index.images !== 'object') mismatch('Invalid electronic book image index.');
-  if (!Object.hasOwn(index.images, route)) throw new DocumentError('DOCUMENT_RESOURCE_NOT_FOUND', 'The image resource was not registered; use a returned reference.');
-  const recipe = await readContent<ImageResource>(directory, index.images[route]!, 'ebook-image-recipe', maxBytes);
+  const pointerForRoute = index.images[route] ?? index.images[`${route}.png`];
+  if (!pointerForRoute) throw new DocumentError('DOCUMENT_RESOURCE_NOT_FOUND', 'The image resource was not registered; use a returned reference.');
+  const recipe = await readContent<ImageResource>(directory, pointerForRoute, 'ebook-image-recipe', maxBytes);
   verifyEbookImageRecipe(recipe); aborted(signal);
   return { ...index.header, resources: { [route]: recipe }, pages: {}, failures: {}, journal: { lines: [], references: [], alerts: [], processedUnits: 0, totalUnits: null, sealed: false } };
 }

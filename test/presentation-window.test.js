@@ -162,14 +162,14 @@ test('document notes, located duplicates, diagnostics and related resources foll
     fact('UNKNOWN_FUTURE_ALERT'),
   ];
   const references = [
-    reference(root + 'body/figures/1/image.png', 1, 1),
-    reference(root + 'body/figures/1/image.png', 1, 1, { label: 'Duplicate' }),
-    reference('docio://external/slides/1/image.png', 2, 2),
-    reference(root + 'body/figures/2/image.png', 3),
+    reference(root + 'body/figures/1/image', 1, 1),
+    reference(root + 'body/figures/1/image', 1, 1, { label: 'Duplicate' }),
+    reference('docio://external/slides/1/image', 2, 2),
+    reference(root + 'body/figures/2/image', 3),
     reference(root + 'index.txt', 2, 2, { role: 'navigation' }),
-    reference(root + 'body/figures/3/image.png', 1, 1, { inline: true }),
+    reference(root + 'body/figures/3/image', 1, 1, { inline: true }),
     reference(root + 'source-map.json', 1, 1, { lines: undefined, scope: 'document' }),
-    reference(root + 'body/figures/4/image.png', 1, 1, { status: 'unavailable', uri: null }),
+    reference(root + 'body/figures/4/image', 1, 1, { status: 'unavailable', uri: null }),
   ];
   const input = candidate(Array(6).fill('text'), { units, alerts, references, totalLines: 10,
     source: { displayPath: 'fixture.pptx', format: 'pptx', mount: 'fixture', locationKind: 'slide' } });
@@ -182,7 +182,7 @@ test('document notes, located duplicates, diagnostics and related resources foll
   assert.match(printed, /6 table cells contain visual content/u);
   assert.match(printed, /\(\+6 diagnostics: diagnostics\.txt\)/u);
   assert.doesNotMatch(printed, /SmartArt|page=N|more notes/u);
-  assert.match(printed, /"Exhibit" body\/figures\/1\/image\.png; "Exhibit" docio:\/\/external\/slides\/1\/image\.png/u);
+  assert.match(printed, /"Exhibit" body\/figures\/1\/image; "Exhibit" docio:\/\/external\/slides\/1\/image/u);
   assert.doesNotMatch(printed, /DIAGNOSTIC PROSE/u);
 
   const second = planWindow({ ...input, offset: 3, lines: input.lines.slice(2) }, { ...options, explicitLimit: 2 });
@@ -254,7 +254,7 @@ test('note, related and combined preamble limits hold when many resources are re
     alerts: Array.from({ length: 12 }, (_, index) => fact('DOCUMENT_FORMAT_DETECTED', {
       params: { declaredFormat: 'N' + index + text, detectedFormat: text },
     })),
-    references: Array.from({ length: 12 }, (_, index) => reference(root + 'body/figures/' + (index + 1) + '/image.png',
+    references: Array.from({ length: 12 }, (_, index) => reference(root + 'body/figures/' + (index + 1) + '/image',
       1, 1, { label: text })),
   }), options);
   const physical = renderText({}, first).split('\n');

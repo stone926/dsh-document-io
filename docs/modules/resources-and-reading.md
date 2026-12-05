@@ -22,7 +22,7 @@
 
 - PPT/PPTX 根阅读按块的首个页位置折叠出 slide 单元。根和单页的 `total` 为源幻灯片数，正文跨度与可读取的页来自已记录集合。表格投影告警带表格对象 ID、正文中表格的行范围和已知的 slide 单元。单页把有交集的引用和告警范围重定位到本叶行号，再用筛选出的告警计算质量。根阅读的行内损失超过 64 段时省略告警范围，单页从自身的损失块重建范围。
 - 工作簿根阅读的每个工作表从其工作表标记到最后一条单元格记录是一个 sheet 单元，序号为工作簿内的表序号（与 `sheets/sN` 一致），`label` 为表名，`total` 为全部工作表数；工作表叶是一个单元。
-- 电子书根阅读的每个 spine 章节是一个 section 单元，`label` 为章节标题，`total` 为 spine 章节数。根阅读为解析器指出的章节各保留一条告警，`source` 为 `sections/N`。补充章节有来源和可用的行范围。`EBOOK_ACTIVE_CONTENT_OMITTED` 在 `params` 中记录该章节被省略的元素种类。章节叶优先采用自身的告警事实。正文的 `[image N]` 编号对应资源根下的 `body/figures/N/image.png`，可读取的图片引用标为 `inline`。
+- 电子书根阅读的每个 spine 章节是一个 section 单元，`label` 为章节标题，`total` 为 spine 章节数。根阅读为解析器指出的章节各保留一条告警，`source` 为 `sections/N`。补充章节有来源和可用的行范围。`EBOOK_ACTIVE_CONTENT_OMITTED` 在 `params` 中记录该章节被省略的元素种类。章节叶优先采用自身的告警事实。正文的 `[image N]` 编号对应资源根下的 `body/figures/N/image`，可读取的图片引用标为 `inline`。
 - PDF 保留 `pageSpans`，`pdfUnits` 把它呈现为 page 单元；页级诊断告警带所属页；页图引用绑定到该页的行，page-index、source-map、data、diagnostics 等 sidecar 为 `scope: 'document'`。
 - Word 问题分组告警带 `impact`、`count` 以及其来源对象所在的行范围（范围超过 64 段时不保存）。对象标记使用相对于资源根的预览、恢复或故事叶路径，引用绑定到标记所在行并标为 `inline`。`table.html` 把标记、链接及对应证据绑定到各自的 HTML 物理行。窗口附加的 inventory、issue ledger、source-map 导航为 `scope: 'document'`。
 
@@ -32,9 +32,9 @@
 
 ## 绑定表示
 
-`bind` 取得当前授权来源的实际快照。内部 key 包含来源路径/identity/hash、执行 world、选择、阅读版本和后端/渲染配方；非 Word 来源另包含 scope。文档及 EPUB/AZW3/MOBI 对外均使用文件名别名，例如 `docio://报告.pdf/reading.txt`、`docio://book.epub/reading.txt`。别名保留可见 Unicode，空白、URI 分隔符以及 `!'()*` 按百分号编码，生成的 URI 不含括号；解析时解码一次，编码与未编码的写法解析到同一别名。工作簿选择在别名中附加 sheet/range，独立图片表示附加 images；同名冲突依次采用父目录名和数字序号。随机存储 ID 与内容摘要用于内部注册和校验。
+`bind` 取得当前授权来源的实际快照。内部 key 包含来源路径、身份、内容摘要、执行 world 和各格式的阅读配方；非 Word 来源另包含 scope。PDF、PPT/PPTX 与 XLS/XLSX 在相同来源和配方下共用一个冻结状态及文件名挂载。首次文字绑定登记解析后端身份，图片读取可独立登记渲染结果。文档及 EPUB/AZW3/MOBI 对外均使用文件名别名，例如 `docio://报告.pdf/reading.txt`、`docio://book.epub/reading.txt`。别名保留可见 Unicode，空白、URI 分隔符以及 `!'()*` 按百分号编码，解析时只解码一次。同名别名按父目录名或数字序号消歧。随机存储 ID 与内容摘要用于内部注册和校验。
 
-资源 URI 找回原来源后检查 identity、world、format 与实际 source hash。非 Word 别名绑定固定表示，不同选择、scope、配方或来源版本保有独立别名，冻结资源在来源改变时返回 `DOCUMENT_RESOURCE_SOURCE_CHANGED`；Word 裸别名刷新到当前来源。别名发布使用跨进程锁与发布前来源复查；key 对应的登记已带别名且别名记录把同一身份指向同一 mount 时，绑定只复查来源，不取别名锁也不重写注册表。来源授权属于每次宿主调用。
+资源挂载标识来源及其冻结阅读；路径层级定位来源单元，叶名称标识该单元的表示或证据。资源 URI 找回原来源后检查 identity、world、format 与实际 source hash。PDF/PPT/PPTX/XLS/XLSX 的 URI 选择通过叶路径表达；对应的窗口续读、导出、重算和渲染配方仍作用于所选叶。冻结资源在来源改变时返回 `DOCUMENT_RESOURCE_SOURCE_CHANGED`；Word 裸别名刷新到当前来源。别名发布使用跨进程锁与发布前来源复查；key 对应的登记已带别名且别名记录把同一身份指向同一 mount 时，绑定只复查来源，不取别名锁也不重写注册表。来源授权属于每次宿主调用。
 
 PowerPoint 的 `embedded-documents/index.txt` 和 `slides/N/embedded-documents/index.txt` 列出各自阅读范围内可独立打开的嵌入文档。同目录的 `data.json` 保存每处形状、包内关系、载荷摘要及可取得的原文件名。正文在相应对象处给出相对于父阅读根的 `embedded/<文件名>`。宿主接受嵌入文档地址及其显式 `/reading.txt` 路由，两者指向同一个阅读叶。保存的对象预览仍是独立图像资源。
 
@@ -42,7 +42,7 @@ PowerPoint 的 `embedded-documents/index.txt` 和 `slides/N/embedded-documents/i
 
 读取文本窗口时，服务生成 `cursor`，取 `c_` 加 `sha256(JSON([state.key, route, 叶内容标识]))` 的前 16 个十六进制字符。Word 的持久化投影使用内容寻址的产物名，按需投影的叶使用源图身份、投影选项或它所呈现的状态摘要。其他格式使用叶或 journal 的 digest。同一修订的路径和 URI 窗口返回同一令牌。参数存在即参与续读校验，空字符串也算已提供；来源已变更或令牌不匹配时返回 `DOCUMENT_RESOURCE_SOURCE_CHANGED`。`DocumentResources` 按阅读地址（来源身份、world、选择和路由）在进程内记住最近签发的令牌：冻结 URI 的来源哈希已变，或令牌是同一地址此前签发的旧令牌时，消息为 `<文件名> changed after the earlier lines were read, so their line numbers no longer apply. Read it again from offset=1 without cursor.`；其余不匹配的令牌无法判定来历，消息同时说明两种可能：`The cursor does not belong to the current reading of <文件名>. Either <文件名> changed after the earlier lines were read, or the cursor comes from another document, page, sheet or resource. Read again from offset=1 without cursor.`。宿主适配层先核对令牌形状，不是 `c_` 加 16 个十六进制字符的值以 `INVALID_ARGS` 拒绝。
 
-Word 阅读配方为 `word-source-graph-v34`。没有 cursor 的旧阅读配方别名会自动重建当前表示并保留所选资源路径；携 cursor 的读取明确报告配方变化。Word 的 `meta.json` 按记录排版较长的书签和分节清单；对象键、值、来源定位和顺序与源图一致。Word 的 `coverage.json` 保存源职责数、已表示与未解决的计数、未解释部件数及可读故事边界，`issues.txt` 保存逐项问题。窗口标题使用结构化的绘图残留数与纯视觉对象数。正文内联短文本框、脚注、尾注和批注，文档注记引导读取 `index.txt` 中的其它故事。
+Word 阅读配方为 `word-source-graph-v35`。没有 cursor 的旧阅读配方别名会自动重建当前表示并保留所选资源路径；携 cursor 的读取明确报告配方变化。Word 的 `meta.json` 按记录排版较长的书签和分节清单；对象键、值、来源定位和顺序与源图一致。Word 的 `coverage.json` 保存源职责数、已表示与未解决的计数、未解释部件数及可读故事边界，`issues.txt` 保存逐项问题。窗口标题使用结构化的绘图残留数与纯视觉对象数。正文内联短文本框、脚注、尾注和批注，文档注记引导读取 `index.txt` 中的其它故事。
 
 解析健康身份按有效格式缓存在服务内。Word 核对源图与数学配方，演示稿核对解析器和影响提取的预算，PDF 原生文字与页图分别取得后端身份。
 
@@ -78,7 +78,7 @@ PDF 根 read 经 `PdfResources.ensure` 在单个原生提取任务中处理所�
 
 PDF 文字产物先写入工作区任务输出目录下的独立暂存目录，最后发布 `manifest.json`。Windows 使用扩展长度路径创建暂存目录，以支持深层工作区。
 
-PDF 的文本叶由 [pdf-routes.ts](../../src/pdf-routes.ts) 的路由文法确定，按 docio URI 第一次读取或导出时提取，不要求先读过它所属的阅读：整篇的叶（`reading.txt`、`page-index.json`、`source-map.json`、`data.json`、`diagnostics.txt`、`diagnostics.json`、`manifest.json`）需要全文提取，`pages/n/` 下的叶（`reading.txt`、`data.json`、`source-map.json`、`diagnostics.txt`）只提取该页；页号超出文档时返回提取器的页范围错误。`resource-binding.ts` 的 `materializesOnRead` 是各格式“未发布但可在读取时产生”的路由的统一判定（PDF 文本叶、演示稿的 slide 阅读、工作簿的明细路由），URI 解析用它决定是否放行未登记的路由；文法之外的路由仍以 `DOCUMENT_RESOURCE_NOT_FOUND` 拒绝，不启动提取。
+PDF 的文本叶由 [pdf-routes.ts](../../src/pdf-routes.ts) 的路由文法确定，按 docio URI 第一次读取或导出时提取，不要求先读过它所属的阅读：整篇的叶（`reading.txt`、`page-index.json`、`source-map.json`、`data.json`、`diagnostics.txt`、`diagnostics.json`、`manifest.json`）需要全文提取，`pages/n/` 下的叶（`reading.txt`、`data.json`、`source-map.json`、`diagnostics.txt`）只提取该页；页号超出文档时返回提取器的页范围错误。页图 `pages/N/image` 和源幻灯片图 `slides/N/image` 可从规范路由按需渲染。各格式的虚拟图像叶名称均为 `image`，实际媒体 MIME 和导出 PNG 文件由其内容与操作确定。`resource-binding.ts` 的 `materializesOnRead` 是各格式“未发布但可在读取时产生”的路由统一判定，URI 解析用它决定是否放行未登记路由；文法之外的路由返回 `DOCUMENT_RESOURCE_NOT_FOUND`。
 
 每页先有唯一生成的 `[page n]` 行；原始文字单独保存，source-map 区分 generated 页码与 source 页文字。`page-index.json` 保存连续页范围、markerLine 和页图导航。空提取页同样占一个物理页号；原文字面同形 marker 只在投影中转义。页号与路由来自结构化索引。
 
@@ -87,11 +87,16 @@ PDF 的文本叶由 [pdf-routes.ts](../../src/pdf-routes.ts) 的路由文法确�
 | 对象/字段 | 含义 |
 |---|---|
 | `pages/n/reading.txt` | 所选物理页的完整冻结阅读叶，行号从 1 开始 |
-| `pages/n/image.png`、`slides/n/image.png` | 页图或幻灯片图；独立渲染产生不同证据时使用该位置下的 `renders/2/image.png` 等序号路径 |
-| `slides/n/figures/k/image.png` | 对应幻灯片源图片的 PNG；k 为源对象从 1 开始的序号 |
+| `pages/n/image`、`slides/n/image` | PDF 物理页图或源幻灯片图，可从规范路径按需渲染；不同渲染材料化结果可用 `renders/N/image` 序号路径 |
+| `slides/n/figures/k/image` | 对应幻灯片源图片；k 为源对象从 1 开始的序号 |
 | `slides/n/tables/k/grid.txt` | 对应源表格的完整管道表、单列正文或表内坐标记录；缺少页或幻灯片映射的对象使用 `body/` |
 | `pages/n/source-map.json`、`pages/n/data.json` | PDF 单页的原生文字来源映射和数据；整篇另有 page-index.json 与 source-map.json |
-| `sheets/s1/ranges/A1-B2/image.png` | 已选工作表区域的图像证据，工作表选择保存在该表示中 |
+| `sheets/sN/reading.txt` | 规范工作表正文叶 |
+| `sheets/sN/ranges/A1-B2/reading.txt` | 工作表范围正文；坐标端点转为大写，单格路径为 `A1-A1` |
+| `sheets/sN/grid.txt`、`sheets/sN/ranges/A1-B2/grid.txt` | 对应工作表或范围的单元格网格 |
+| `sheets/sN/.../raw.json` | 对应工作表或范围的完整 IR |
+| `sheets/sN/.../data.json`、`index.txt`、`diagnostics.txt`、`source-map.json` | 工作表或范围审计数据、索引、诊断与来源映射 |
+| `sheets/sN/ranges/A1-B2/image` | 规范工作表区域图像证据；不同渲染材料化结果可用 `renders/N/image` 序号路径 |
 | `reading.txt` | 完整选定内容的固定正文 |
 | `totalLines` | 固定正文或叶的实际行数 |
 | `units` | 窗口内的页、幻灯片、工作表或章节范围 |
@@ -114,7 +119,7 @@ PDF 页范围转换为 `units.exact: true`，连续覆盖窗口正文。根正�
 
 ## 投影与资源发现
 
-演示稿正文以 `[figure slides/2/figures/1/image.png]` 标记可读图片。将标记路径接在窗口的资源根 URI 之后，即可用图像视图读取。缺少可用图片时，标记指出已知的源页号。图的来源信息保存在相邻的 `meta.json`。整篇总预算使图像或来源细节无法交付时，整篇所见的图记录保存在同路径下的 `document-meta.json`。表格公式的预览引用指向该记录时，整篇对应的网格、数据和 HTML 位于 `slides/N/tables/M/document/`；单页读取按该页预算发布 `slides/N/tables/M/`。与生成标记同形的字面幻灯片文本带前导反斜杠。
+演示稿正文以 `[figure slides/2/figures/1/image]` 标记可读图片。将标记路径接在窗口的资源根 URI 之后，即可用图像视图读取。缺少可用图片时，标记指出已知的源页号。图的来源信息保存在相邻的 `meta.json`。整篇总预算使图像或来源细节无法交付时，整篇所见的图记录保存在同路径下的 `document-meta.json`。表格公式的预览引用指向该记录时，整篇对应的网格、数据和 HTML 位于 `slides/N/tables/M/document/`；单页读取按该页预算发布 `slides/N/tables/M/`。与生成标记同形的字面幻灯片文本带前导反斜杠。
 
 完整简单表格以 `[table 2x3]` 加管道表呈现。合并单元格、预览、结构告警或图片格所在的表格使用带 `grid.txt` 路径和对应属性的标记。相邻的 `data.json` 包含表格结构和完整单元格，`table.html` 提供 HTML 表格。完整简单表格的辅助引用依然按行归属于相应幻灯片。
 
@@ -130,7 +135,7 @@ PPT/工作簿等结构表示的 `project` 按 worker 的块顺序替换表格/�
 
 实际资源包括 PDF 原生页文本/原始数据/页索引/逐页诊断、slide 选择、worksheet/range grid、单格 JSON、表 IR/HTML、图元数据、embedded asset、渲染 recipe、初始 index/diagnostics 和固定表示下的 source-map/IR。PDF 中有依据的 PUA 解码只进入阅读投影，原始数据保留源码位，映射证据与未解码数量分别保留在 source-map 和诊断中。JSON sidecar 读取以格式化的行投影提供窗口；原始产物仍以固定字节保存。路由按资源位置和类型命名；白名单中存在某路由不等于已经登记，更不等于所有文档都能生成它。
 
-含公式的 XLSX 在正文图例中提供当前叶的重算链接。`?recalculate=true` 一次发布受持久锁保护的 `recalculated/` 资源集。区间及单格详情按需从冻结 IR 生成，继续使用源坐标。 已经发布的重算资源可直接按行续读。
+工作簿挂载保存工作簿目录，单张工作表和范围正文按需从冻结记录生成。原生工作表正文叶为 `sheets/sN/reading.txt`，范围正文叶为 `sheets/sN/ranges/A1-B2/reading.txt`；两者的紧凑单元格记录叶使用相应的 `grid.txt`。`sN` 是源工作表顺序号，范围端点大写，单格规范为 `A1-A1`。对应的 `raw.json` 提供当前工作表或范围的完整 IR；`data.json` 保留工作表/范围审计视图，并与 `index.txt`、`diagnostics.txt` 和 `source-map.json` 一起保留结构及来源证据。工作表与范围详情和单元格 JSON 仍按需从冻结记录生成。含公式的 XLSX 在正文图例中提供当前叶的重算链接，该链接使用所选叶对应的 `recalculated/` 路径。重算只在显式读取该路径时启动；导出使用已发布的重算结果。区间及单格详情继续使用源坐标。已经发布的重算资源可直接按行续读。
 
 原生阅读配方中，PDF 使用 `pdf-document-text-v4`，PPT/PPTX 使用 `presentation-node-v9`，XLS/XLSX 使用 `workbook-node-v3`，电子书使用 `EBOOK_TEXT_BINDING_VERSION`。配方参与阅读文本、告警、引用、单元及语义资源路径的绑定。
 

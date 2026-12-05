@@ -8,6 +8,7 @@ import { parseResourceUri } from './resource-registry.js';
 import { asText, fail } from './resource-projection-utils.js';
 import { projectReading } from './resource-projection.js';
 import type { BoundResource, ExtractedStructure, ResourceState, TextResource } from './resource-types.js';
+import { storedImageRoute } from './resource-uri.js';
 
 type PresentationResources = Pick<DocumentResources, 'bind' | 'config' | 'ensureSlide' | 'ensureUnit' | 'registry' | 'service'>;
 
@@ -65,7 +66,7 @@ export async function slideExportImage(owner: Pick<DocumentResources, 'registry'
   images: ReadonlyMap<string, Buffer> | undefined, signal?: AbortSignal) {
   const { mount, route } = parseResourceUri(uri);
   if (mount !== (state.alias ?? state.mount)) return;
-  const source = state.resources[route];
+  const source = state.resources[storedImageRoute(state.resources, route)];
   if (source?.type !== 'image' || source.evidenceKind !== 'embedded-asset' || !source.artifact) return;
   owner.registry.verify(source);
   const image = await readRegisteredImage(owner.registry, state, source.artifact, source.imageHash, signal, images);

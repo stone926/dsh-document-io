@@ -193,7 +193,7 @@ test('PDFium publishes correct rotated page pixels through image reads and PNG e
   const { bytes, size, samples } = pdfRenderCalibration();
   const { service, args } = await setup(t, bytes);
   const reading = await service.readResource({ ...args, page: 1 });
-  const resourceUri = `${reading.root}pages/1/image.png`;
+  const resourceUri = `${reading.root}pages/1/image`;
   const read = await service.renderResource({ ...args, resourceUri });
   const direct = await service.renderResource({ ...args, page: 1 });
   assert.equal(direct.label.index, 1);
@@ -212,7 +212,7 @@ test('PDFium publishes correct rotated page pixels through image reads and PNG e
 });
 
 test('PDF portable asset links preserve authored text resembling a generated image reference', async t => {
-  const literal = 'See pages/1/image.png';
+  const literal = 'See pages/1/image';
   const { service, args } = await setup(t, pdfDocumentBytes([[literal]]));
   const without = await service.exportResource({ ...args, exportFormat: 'markdown' });
   assert.ok(artifact(without, 'document.md').includes(literal));

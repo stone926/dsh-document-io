@@ -19,8 +19,8 @@ test('embedded Office roots preserve original filenames and encode each mount se
   }
   const cell = 'sheets/s1/cells/B2.json';
   assert.equal(resourceUri(mount, cell), root + cell);
-  assert.deepEqual(parseResourceUri(root + cell + '?recalculate=true'), { mount, route: cell, recalculate: true });
-  assert.deepEqual(parseResourceUri(root + cell + '?recalculate=false'), { mount, route: cell });
+  assert.deepEqual(parseResourceUri(root + 'recalculated/' + cell), { mount, route: 'recalculated/' + cell });
+  assert.throws(() => parseResourceUri(root + cell + '?recalculate=true'), { code: 'DOCUMENT_INVALID_URI' });
   const ordinary = embeddedResourceMount(parent, 'embedded');
   assert.deepEqual(parseResourceUri(resourceUri(ordinary, 'body/paragraphs/1/reading.txt')), {
     mount: ordinary, route: 'body/paragraphs/1/reading.txt',

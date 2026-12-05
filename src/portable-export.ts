@@ -17,7 +17,8 @@ import { exportEbookEvidence, readEbookRaw } from './ebook-evidence.js';
 import { alert, asText, escapeHtml, fail, label, linesBytes } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { slideReadingIndex } from './resource-binding.js';
-import { workbookDetail, workbookDetailRoute } from './workbook-resources.js';
+import { ensureWorkbookSelection, workbookDetail } from './workbook-resources.js';
+import { RECALCULATED_WORKBOOK, workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRoute } from './workbook-routes.js';
 import { exportWorkbookEvidence } from './workbook-evidence.js';
 import { tableHtml } from './resource-projection.js';
 import { prepareSlideExport, slideExportImage } from './pptx-export.js';
@@ -33,7 +34,7 @@ export interface PortableImageAsset {
 
 type PortableExport = Pick<DocumentResources,
   'bind' | 'config' | 'ensureSlide' | 'ensureUnit' | 'materializeEbookText' | 'pdf'
-  | 'portable' | 'registry' | 'render' | 'service' | 'sourceDto' | 'word'>;
+  | 'flights' | 'portable' | 'project' | 'registry' | 'render' | 'service' | 'sourceDto' | 'word'>;
 
 const DELIMITED_SOURCE = 'CSV/TSV export applies to a workbook, a worksheet or cell range, or one table resource '
   + '(a tables/N/grid.txt path of a presentation or book); export this selection as text, markdown, html or json.';
@@ -51,7 +52,6 @@ function exportImageReferences(references: readonly ResourceReference[], preserv
 }
 
 export async function prepareBundleExport(owner: PortableExport, args: ServiceArgs): Promise<PreparedBundleExport> {
-  if (args.resourceUri && parseResourceUri(args.resourceUri).recalculate) fail('INVALID_ARGUMENT', 'Read the recalculation URI first, then export the returned frozen result URI.');
   const format = args.exportFormat;
   if (!format) fail('INVALID_ARGUMENT', 'Unsupported export format.');
   if (!['text', 'markdown', 'html', 'json', 'csv', 'tsv', 'png', 'source'].includes(format)) fail('INVALID_ARGUMENT', 'Unsupported export format.');
@@ -71,7 +71,14 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
   if (args.format === 'pdf' && format !== 'png') return owner.pdf.export(bound, args.resourceUri ? parseResourceUri(args.resourceUri).route : 'reading.txt');
   let state = bound.state;
   let route = args.resourceUri ? parseResourceUri(args.resourceUri).route : 'reading.txt';
+  if (format !== 'png' && isWorkbook(state.format)) {
+    const selection = args.resourceUri
+      ? !state.resources[route] && (workbookReadingRoute.test(route) || workbookSelectionSidecarRoute.test(route)) && route
+      : args.selection?.sheet && args.selection;
+    if (selection) ({ state, route } = await ensureWorkbookSelection(owner, bound, selection, args.signal));
+  }
   let resource: PublishedResource | undefined = state.resources[route]; let files: ExportFile[] = [], main: string | null = null;
+  if (!resource && route === `${RECALCULATED_WORKBOOK}reading.txt`) fail('RESOURCE_NOT_FOUND', 'Read the recalculated workbook URI before exporting its result.');
   owner.registry.verify(resource);
   let payloadBytes = 0;
   const addFile = (file: ExportFile) => {
@@ -79,7 +86,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
     files.push(file);
   };
   if (!resource && isWorkbook(state.format) && workbookDetailRoute.test(route)) resource = await workbookDetail(owner, state, route, args.signal);
-  let selection = resource?.selection ?? label(state.format, undefined, state.recipe.selection);
+  let selection = resource?.selection ?? label(state.format, undefined, args.selection ?? state.recipe.selection);
   let representation = (resource && 'representation' in resource ? resource.representation : undefined) ?? 'page-local-reading-v4';
   let alerts: ResourceAlert[] = [];
   let assets: BundleCoverage['assets'] = 'not-applicable';
@@ -174,7 +181,8 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
             if (reference.status !== 'available') { assets = 'partial'; mappings.push({ ...reference, relativePath: null }); continue; }
             try {
               const result = await exportImage(reference);
-              const name = presentation ? parseResourceUri(reference.uri).route : `assets/image-${index}.${imageExtension(result.mimeType ?? 'image/png')}`;
+              const extension = imageExtension(result.mimeType ?? 'image/png');
+              const name = presentation ? `${parseResourceUri(reference.uri).route}.${extension}` : `assets/image-${index}.${extension}`;
               addFile({ name, data: result.image });
               mappings.push({ uri: reference.uri, relativePath: name, evidenceKind: result.evidenceKind, status: 'available' });
             } catch (caught) {
@@ -222,7 +230,8 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
         try {
           const result = await exportImage(reference);
           const routePath = parseResourceUri(reference.uri!).route;
-          const name = presentation ? routePath : `assets/image-${index}.${imageExtension(result.mimeType ?? 'image/png')}`;
+          const extension = imageExtension(result.mimeType ?? 'image/png');
+          const name = presentation ? `${routePath}.${extension}` : `assets/image-${index}.${extension}`;
           addFile({ name, data: result.image });
           if (!presentation || reference.role !== 'evidence') {
             exportedImages.push({ route: routePath, name, label: reference.label, lines: reference.lines });
@@ -286,7 +295,7 @@ function imageMarkerPattern(image: PortableImageAsset): RegExp {
   const figureRoute = image.route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const figureNumber = /^body\/figures\/(\d+)\//u.exec(image.route)?.[1];
   const slideFigureNumber = /^slides\/\d+\/figures\/(\d+)\//u.exec(image.route)?.[1];
-  const patterns = [`\\[(?:figure|equation preview) ${figureRoute}\\]`];
+  const patterns = [`\\[(?:figure|equation preview) ${figureRoute}(?:\\.(?:png|jpg|gif|webp))?\\]`];
   if (figureNumber) patterns.push(`\\[(?:inline )?image ${figureNumber}(?:\\s+"[^"]*")?\\]`);
   if (slideFigureNumber) patterns.push(`\\[(?:figure|equation preview) ${slideFigureNumber}\\]`);
   return new RegExp(`(?<!\\\\)(?:${patterns.join('|')})`, 'u');

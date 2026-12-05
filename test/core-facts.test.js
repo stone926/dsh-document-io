@@ -277,11 +277,11 @@ test('a docio URI percent-encodes sub-delimiters and both spellings resolve to o
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const registry = new ResourceRegistry(workspace);
   const mount = 'r_0123456789abcdef01234567';
-  const alias = "plan (v2)! it's *final*.xlsx (sheet Data; range A1-B2)";
+  const alias = "plan (v2)! it's *final*.xlsx";
   registry.aliases.set(mount, alias);
   const uri = registry.uri(mount, 'sheets/s1/reading.txt');
   assert.doesNotMatch(uri, /[!'()*\s]/);
-  assert.match(uri, /%28v2%29%21%20it%27s%20%2Afinal%2A\.xlsx%20%28sheet%20Data%3B%20range%20A1-B2%29\//);
+  assert.match(uri, /%28v2%29%21%20it%27s%20%2Afinal%2A\.xlsx\//);
   assert.deepEqual(parseResourceUri(uri), { mount: alias, route: 'sheets/s1/reading.txt' });
   const unencoded = uri.replaceAll('%28', '(').replaceAll('%29', ')').replaceAll('%21', '!')
     .replaceAll('%27', "'").replaceAll('%2A', '*');
@@ -541,16 +541,19 @@ test('a workbook freezes sheet records and reads detail leaves on demand', async
   assert.equal(JSON.parse(cell.lines.map(line => line.text).join('\n')).address, 'A1');
   const data = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'sheets/s1/ranges/A1-A1/data.json') });
   assert.deepEqual(JSON.parse(data.lines.map(line => line.text).join('\n')).sheets[0].cells.map(item => item.address), ['A1']);
-  const sheetLeaf = state.resources['sheets/s2/reading.txt'];
-  assert.deepEqual(sheetLeaf.workbookEvidence, { metadata: leaf.workbookEvidence.metadata,
-    sheets: [leaf.workbookEvidence.sheets[1]], selection: { sheet: 'Notes' } });
+  const sheetUri = registry.uri(state.mount, 'sheets/s2/grid.txt');
+  const worksheet = await service.readResource({ ...args, resourceUri: sheetUri });
+  assert.equal(worksheet.root, whole.root);
+  const sheetLeaf = (await registry.load(whole.source.mount)).resources['sheets/s2/grid.txt'];
+  assert.deepEqual(sheetLeaf.workbookEvidence.selection, { sheet: 'Notes' });
+  assert.equal(sheetLeaf.workbookEvidence.sheets.length, 1);
   const [sheetSpan] = sheetLeaf.units.spans;
   assert.deepEqual([sheetLeaf.units.total, sheetSpan.unit, sheetSpan.label], [3, 2, 'Notes']);
   assert.ok(sheetLeaf.lines[sheetSpan.startLine - 1].startsWith('[Sheet 2/3 "Notes"'));
   assert.equal(sheetSpan.endLine, sheetLeaf.lines.length);
   assert.equal(state.resources['sheets/s3/reading.txt'], undefined);
   const exported = await service.exportResource({ ...args, exportFormat: 'json',
-    resourceUri: registry.uri(state.mount, 'sheets/s2/reading.txt') });
+    resourceUri: sheetUri });
   const dataFile = exported.files.find(file => file.name === exported.main);
   assert.equal(dataFile.data.toString('utf8'), JSON.stringify({ ...raw, selection: { sheet: 'Notes' }, sheets: [raw.sheets[1]] }));
 });
@@ -630,13 +633,13 @@ test('a book reading stores section units, section alerts and occurrence-bound r
     const image = images.find(reference => reference.label === 'Image: ' + alt);
     const number = i + 1;
     assert.equal(image.inline, true);
-    assert.equal(image.uri, whole.root + 'body/figures/' + number + '/image.png');
+    assert.equal(image.uri, whole.root + 'body/figures/' + number + '/image');
     const line = lineOf('[image ' + number + ' "' + alt + '"]');
     assert.ok(line > 0);
     assert.deepEqual(image.lines, [{ start: line, end: line }]);
   }
-  const secondImage = state.resources['body/figures/2/image.png'];
-  const thirdImage = state.resources['body/figures/3/image.png'];
+  const secondImage = state.resources['body/figures/2/image'];
+  const thirdImage = state.resources['body/figures/3/image'];
   assert.equal(secondImage.digest, thirdImage.digest, 'occurrence routes share the content-addressed image recipe');
   assert.ok(leaf.references.every(reference => reference.role !== 'navigation'));
 

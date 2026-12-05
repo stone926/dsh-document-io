@@ -1,10 +1,22 @@
 import { DocumentError } from './errors.js';
 import { MAX_EMBEDDED_OFFICE_DEPTH } from './embedded-office-artifacts.js';
+import { workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRoute } from './workbook-routes.js';
 
 export interface ParsedResourceUri {
   mount: string;
   route: string;
-  recalculate?: boolean;
+}
+
+export const IMAGE_RESOURCE_LEAF = 'image';
+
+export function isImageResourceRoute(route: string): boolean {
+  return route.endsWith(`/${IMAGE_RESOURCE_LEAF}`);
+}
+
+export function storedImageRoute(resources: Readonly<Record<string, unknown>>, route: string): string {
+  if (Object.hasOwn(resources, route) || !isImageResourceRoute(route)) return route;
+  return ['.png', '.jpg', '.gif', '.webp'].map(extension => route + extension)
+    .find(candidate => Object.hasOwn(resources, candidate)) ?? route;
 }
 
 const INDEX = String.raw`[1-9]\d*`;
@@ -33,15 +45,12 @@ const WORD_OBJECTS = alternatives(
 );
 const WORD_OBJECT_LEAVES = alternatives(
   'reading.txt', 'data.json', 'source.xml', 'grid.txt', 'table.html', 'latex.txt', 'candidate.txt', 'preview.png',
-  'recovery.txt', 'payload.bin',
+  'recovery.txt', 'payload.bin', IMAGE_RESOURCE_LEAF,
 );
 const WORD_STORY = String.raw`(?:binary\/)?(?:body|(?:${WORD_STORIES})\/-?\d+)`;
 const WORD_NESTED = String.raw`(?:\/(?:symbols\/${INDEX}|cells\/(?:r${INDEX}c${INDEX}|${INDEX})))?`;
 const WORD_OBJECT = String.raw`(?:${WORD_OBJECTS})\/${INDEX}${WORD_NESTED}\/(?:${WORD_OBJECT_LEAVES})`;
 
-const SHEET_LEAVES =
-  String.raw`(reading\.txt|data\.json|ranges\/${RANGE}\/(grid\.txt|data\.json)|cells\/${CELL}\.json)`;
-const SHEET = String.raw`sheets\/s${INDEX}\/${SHEET_LEAVES}`;
 const IMAGE_OWNER = String.raw`(?:pages\/${INDEX}|slides\/${INDEX}|sheets\/s${INDEX}\/ranges\/${RANGE})`;
 
 export const RESOURCE_ROUTES: readonly RegExp[] = [
@@ -52,27 +61,28 @@ export const RESOURCE_ROUTES: readonly RegExp[] = [
   /^legacy\/objects\/[1-9]\d*\/(data\.json|latex\.txt|recovery\.txt)$/,
   /^legacy\/fields\/(?:index\.txt|reading\.txt|data\.json|[1-9]\d*\/(?:reading\.txt|latex\.txt|data\.json))$/,
   routePattern(String.raw`binary\/(?:${BINARY_LEAVES})`),
-  /^layout\/(index\.txt|recovery\.txt|meta\.json|pages\/[1-9]\d*\/(image\.png|native\.txt|reading\.txt))$/,
+  /^layout\/(index\.txt|recovery\.txt|meta\.json|pages\/[1-9]\d*\/(image(?:\.png)?|native\.txt|reading\.txt))$/,
   /^review\/(reading\.txt|changes\.json)$/,
   /^(headings|sections)\/[1-9]\d*\/(reading\.txt|meta\.json)$/,
   routePattern(String.raw`${WORD_STORY}\/(?:reading\.txt|${WORD_OBJECT})`),
   /^(reading|index|diagnostics)\.txt$/,
-  routePattern(String.raw`recalculated\/(reading\.txt|${SHEET})`),
+  /^recalculated\/reading\.txt$/,
   /^pages\/[1-9]\d*\/(reading|native|structured)\.txt$/,
   /^(pages\/[1-9]\d*|slides\/[1-9]\d*|body)\/tables\/[1-9]\d*\/(grid\.txt|data\.json|table\.html)$/,
   /^slides\/[1-9]\d*\/tables\/[1-9]\d*\/document\/(grid\.txt|data\.json|table\.html)$/,
-  /^(pages\/[1-9]\d*|slides\/[1-9]\d*|body)\/figures\/[1-9]\d*\/(text\.txt|meta\.json|image\.png)$/,
+  /^(pages\/[1-9]\d*|slides\/[1-9]\d*|body)\/figures\/[1-9]\d*\/(text\.txt|meta\.json|image(?:\.png)?)$/,
   /^slides\/[1-9]\d*\/figures\/[1-9]\d*\/(document-meta\.json|image\.(jpg|gif|webp))$/,
   /^slides\/[1-9]\d*\/(reading|notes|diagnostics)\.txt$/,
   /^slides\/[1-9]\d*\/(data|source-map|compatibility-audit)\.json$/,
   /^(?:slides\/[1-9]\d*\/)?embedded-documents\/(?:index\.txt|data\.json)$/,
-  routePattern(SHEET),
-  routePattern(String.raw`${IMAGE_OWNER}\/(?:renders\/${INDEX}\/)?image\.png`),
+  workbookReadingRoute,
+  workbookDetailRoute,
+  workbookSelectionSidecarRoute,
+  routePattern(String.raw`${IMAGE_OWNER}\/(?:renders\/${INDEX}\/)?${IMAGE_RESOURCE_LEAF}(?:\.png)?`),
   /^pages\/[1-9]\d*\/(source-map|data|diagnostics|page-index|manifest)\.json$/,
   /^pages\/[1-9]\d*\/diagnostics\.txt$/,
 ];
 
-const RECALCULATE_QUERY = /^recalculate=(true|false)$/;
 const FORBIDDEN_URI_CHARACTERS = /[?#\\\x00-\x20]/;
 const FORBIDDEN_MOUNT_CHARACTERS = /[/\\\x00-\x1f\x7f\p{Cs}]/u;
 const SCHEME = 'docio://';
@@ -82,17 +92,6 @@ const DEFAULT_ROUTE = 'reading.txt';
 
 function invalidUri(message: string): DocumentError {
   return new DocumentError('DOCUMENT_INVALID_URI', message);
-}
-
-function splitRecalculateQuery(uri: unknown): { uri: unknown; recalculate: boolean } {
-  if (typeof uri !== 'string' || !uri.includes('?')) {
-    return { uri, recalculate: false };
-  }
-  const parts = uri.split('?');
-  if (parts.length !== 2 || !RECALCULATE_QUERY.test(parts[1]!)) {
-    throw invalidUri('Only ?recalculate=true or ?recalculate=false is supported.');
-  }
-  return { uri: parts[0], recalculate: parts[1] === 'recalculate=true' };
 }
 
 function decodeSegment(encoded: string): string {
@@ -129,8 +128,7 @@ export function isResourceRoute(route: string): boolean {
   return RESOURCE_ROUTES.some(pattern => pattern.test(route));
 }
 
-export function parseResourceUri(input: unknown): ParsedResourceUri {
-  const { uri, recalculate } = splitRecalculateQuery(input);
+export function parseResourceUri(uri: unknown): ParsedResourceUri {
   if (typeof uri !== 'string' || !uri.startsWith(SCHEME) || uri.length > MAX_URI_LENGTH || FORBIDDEN_URI_CHARACTERS.test(uri)) {
     throw invalidUri('Invalid docio resource URI.');
   }
@@ -145,7 +143,8 @@ export function parseResourceUri(input: unknown): ParsedResourceUri {
   if (!validMount(mount) || !isResourceRoute(route)) {
     throw invalidUri('The docio URI is not a supported resource route.');
   }
-  return { mount: mount.join('/'), route, ...(recalculate ? { recalculate: true } : {}) };
+  const canonicalRoute = route.replace(/\/(?:preview\.png|image\.(?:png|jpg|gif|webp))$/u, `/${IMAGE_RESOURCE_LEAF}`);
+  return { mount: mount.join('/'), route: canonicalRoute };
 }
 
 const UNENCODED_SUB_DELIMITERS = /[!'()*]/g;

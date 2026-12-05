@@ -9,7 +9,7 @@ import { ResourceRegistry, hash } from '../dist/resource-registry.js';
 import { ResourcePayloads } from '../dist/resource-payloads.js';
 import { DocumentService } from '../dist/document-service.js';
 
-const route = 'body/figures/1/image.png';
+const route = 'body/figures/1/image';
 async function png(color = '#123456') { return sharp({ create: { width: 3, height: 2, channels: 3, background: color } }).png().toBuffer(); }
 async function registryFixture(t) {
   const workspace = await mkdtemp(join(tmpdir(), 'ebook-image-cache-')); t.after(() => rm(workspace, { recursive: true, force: true }));

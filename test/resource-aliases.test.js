@@ -56,19 +56,16 @@ test('colliding filenames use directory names and ordinals, with durable source 
   }
 });
 
-test('workbook selections and revisions retain separate semantic aliases across concurrent registries', async t => {
+test('workbook registrations use a filename alias and isolate source revisions across concurrent registries', async t => {
   const { registry, workspace, register } = await setup(t);
   const other = new ResourceRegistry(workspace);
-  const selection = { sheet: '销售 #1', range: 'A1:B2' };
   const registrations = await Promise.all(Array.from({ length: 8 }, (_, index) =>
-    register('xlsx', 'book.xlsx', 'book', '1', selection, index % 2 ? other : registry)));
+    register('xlsx', 'book.xlsx', 'book', '1', null, index % 2 ? other : registry)));
   const first = registrations[0];
   assert.ok(registrations.every(state => state.alias === first.alias && state.mount === first.mount));
-  assert.equal(first.alias, 'book.xlsx (sheet 销售 #1; range A1-B2)');
-  const revised = await register('xlsx', 'book.xlsx', 'book', '2', selection);
-  const selected = await register('xlsx', 'book.xlsx', 'book', '1', { sheet: '支出' });
+  assert.equal(first.alias, 'book.xlsx');
+  const revised = await register('xlsx', 'book.xlsx', 'book', '2');
   assert.notEqual(first.alias, revised.alias);
-  assert.notEqual(first.alias, selected.alias);
   assert.equal((await registry.load(first.alias)).source.sourceHash, hash(Buffer.from('1')));
   assert.equal((await registry.load(revised.alias)).source.sourceHash, hash(Buffer.from('2')));
 });

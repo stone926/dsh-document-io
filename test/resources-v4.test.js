@@ -160,7 +160,7 @@ test('PDF filenames and page evidence stay semantic, distinct, and resolvable af
   const all = [...first.references, ...second.references].filter(reference => reference.status === 'available');
   assert.ok(all.some(reference => reference.uri.endsWith('/pages/1/source-map.json')));
   assert.ok(all.some(reference => reference.uri.endsWith('/pages/2/data.json')));
-  assert.ok(all.some(reference => reference.uri.endsWith('/pages/1/image.png')));
+  assert.ok(all.some(reference => reference.uri.endsWith('/pages/1/image')));
   assert.ok(all.every(reference => reference.uri.startsWith('docio://分析%20结果%2523.pdf/')));
   const state = await service.resources.registry.load(first.source.mount);
   await assert.rejects(service.resolveResource({ uri: `docio://${state.mount}/reading.txt` }), { code: 'DOCUMENT_INVALID_URI' });
@@ -227,21 +227,34 @@ test('worksheet and source slide visibility notes survive direct reads, image le
 test('semantic render routes preserve each published generation and reuse identical evidence', async t => {
   const { service, args } = await setup(t);
   let generation = 1, pixels = 1;
-  service.render = async () => ({ image: Buffer.from(`pixels-${pixels}`), page: 1, width: 20, height: 10, renderFingerprint: 'renderer', generation });
+  service.render = async ({ page }) => ({ image: Buffer.from(`pixels-${pixels}`), page, pageCount: 3, width: 20, height: 10, renderFingerprint: 'renderer', generation });
   const first = await service.renderResource({ ...args, page: 1 });
-  assert.equal(first.resourceUri, 'docio://source.pdf%20%28images%29/pages/1/image.png');
-  assert.equal(parseResourceUri(first.resourceUri).mount, 'source.pdf (images)');
-  assert.deepEqual(parseResourceUri('docio://source.pdf%20(images)/pages/1/image.png'), parseResourceUri(first.resourceUri));
+  assert.equal(first.resourceUri, 'docio://source.pdf/pages/1/image');
+  const reading = await service.readResource({ ...args, page: 1, limit: 1 });
+  assert.equal(reading.root, 'docio://source.pdf/');
+  assert.ok(reading.references.some(reference => reference.uri === first.resourceUri));
+  assert.equal((await service.resolveResource({ uri: first.resourceUri })).resourceType, 'image');
   generation++; pixels++;
   const second = await service.renderResource({ ...args, page: 1 });
-  assert.match(second.resourceUri, /\/pages\/1\/renders\/2\/image\.png$/);
+  assert.match(second.resourceUri, /\/pages\/1\/renders\/2\/image$/);
   assert.equal((await service.renderResource({ ...args, page: 1 })).resourceUri, second.resourceUri);
   assert.deepEqual((await service.renderResource({ ...args, resourceUri: first.resourceUri })).image, Buffer.from('pixels-1'));
   assert.deepEqual((await service.renderResource({ ...args, resourceUri: second.resourceUri })).image, Buffer.from('pixels-2'));
   generation++;
   const third = await service.renderResource({ ...args, page: 1 });
-  assert.match(third.resourceUri, /\/pages\/1\/renders\/3\/image\.png$/);
+  assert.match(third.resourceUri, /\/pages\/1\/renders\/3\/image$/);
   assert.deepEqual(third.image, second.image);
+  assert.equal((await service.readResource({ ...args, resourceUri: reading.resourceUri, cursor: reading.cursor })).cursor, reading.cursor);
+});
+
+test('the first native PDF image fills the page recipe published by a text read', async t => {
+  const { service, args, worker } = await setup(t);
+  const reading = await service.readResource({ ...args, page: 2 });
+  const uri = reading.root + 'pages/2/image';
+  const rendered = await service.renderResource({ ...args, page: 2 });
+  assert.equal(rendered.resourceUri, uri);
+  assert.deepEqual((await service.renderResource({ ...args, resourceUri: uri })).image, rendered.image);
+  assert.deepEqual(worker.images, [2]);
 });
 
 test('presentation pictures use their slide and object positions even when their bytes are identical', async t => {
@@ -254,16 +267,16 @@ test('presentation pictures use their slide and object positions even when their
   const projection = service.resources.project({ format: 'pptx', mount: '演示.pptx', source: {}, recipe: {} }, parsed,
     [0, 1].map(pictureIndex => ({ pictureIndex, evidenceKind: 'embedded-asset', imageHash: 'a'.repeat(64), artifact: 'private.png', mimeType: 'image/png', width: 1, height: 1 })));
   assert.deepEqual(projection.view.references.filter(reference => reference.kind === 'image').map(reference => reference.uri),
-    ['docio://演示.pptx/slides/1/figures/1/image.png', 'docio://演示.pptx/slides/2/figures/2/image.png']);
+    ['docio://演示.pptx/slides/1/figures/1/image', 'docio://演示.pptx/slides/2/figures/2/image']);
   for (const [route] of projection.resources) assert.doesNotMatch(route, /(?:a_|g_|m_)[0-9a-f]|[0-9a-f]{16}/);
   assert.deepEqual(projection.view.lines, [
-    '[figure slides/1/figures/1/image.png]', '[figure slides/2/figures/2/image.png]',
+    '[figure slides/1/figures/1/image]', '[figure slides/2/figures/2/image]',
   ]);
 });
 
 test('slide resources and portable exports follow the relative markers without rewriting literal text', async t => {
   const { workspace } = await setup(t);
-  const pictureRoute = 'slides/1/figures/1/image.png';
+  const pictureRoute = 'slides/1/figures/1/image';
   const unavailableRoute = 'slides/1/figures/2/meta.json';
   const tableRoute = 'slides/1/tables/1/grid.txt';
   const pictureUri = `docio://deck.pptx/${pictureRoute}`;
@@ -340,7 +353,7 @@ test('slide resources and portable exports follow the relative markers without r
   for (const exportFormat of ['text', 'markdown', 'html']) {
     const exported = await service.exportResource({ ...args, exportFormat, include_assets: true });
     const files = new Map(exported.files.map(file => [file.name, file.data]));
-    assert.deepEqual(files.get(pictureRoute), picture);
+    assert.deepEqual(files.get(`${pictureRoute}.png`), picture);
     assert.equal(exported.coverage.assets, 'partial');
     assert.ok(files.has(tableRoute));
     assert.ok(files.has(tableRoute.replace('grid.txt', 'data.json')));
@@ -500,6 +513,16 @@ test('long worksheet JSON remains complete on export and portable HTML/Markdown 
   const service = new DocumentService({}, { workspace, workbookWorker: structuredBackend(raw, 'xlsx', ['placeholder']) }); t.after(() => service.close());
   const input = { ...args, source: source('mock worksheet bytes'), format: 'xlsx', selection: { sheet: 'Data', range: 'A1' } };
   const read = await service.readResource(input);
+  assert.equal(read.route, 'sheets/s1/ranges/A1-A1/reading.txt');
+  assert.equal(read.part.range, 'A1');
+  const plain = { ...input, selection: undefined };
+  const continuation = await service.readResource({ ...plain, resourceUri: read.resourceUri, offset: 2, limit: 1, cursor: read.cursor });
+  assert.equal(continuation.lines[0].text, read.lines[1].text);
+  const whole = await service.readResource(plain);
+  assert.equal(whole.root, read.root);
+  assert.equal(whole.route, 'reading.txt');
+  assert.notEqual(whole.cursor, read.cursor);
+  await assert.rejects(service.readResource({ ...plain, resourceUri: read.resourceUri, cursor: whole.cursor }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
   const cell = service.resources.registry.uri(read.source.mount, 'sheets/s1/cells/A1.json');
   const selected = { ...input, selection: undefined, resourceUri: cell };
   const first = await service.readResource({ ...selected, limit: 1 });

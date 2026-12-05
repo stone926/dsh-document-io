@@ -128,8 +128,8 @@ test('image is independent of PDF text health and cross-engine page mismatch is 
   assert.deepEqual(image.label, { format: 'pdf', unitKind: 'page', index: 2, total: 2, evidence: 'rendered page' });
   assert.ok(image.image.length); assert.ok(!calls.some(call => call.op.startsWith('pdf_text')));
   const root = await service.readResource(args);
-  const uri = root.references.find(ref => ref.kind === 'image' && ref.uri.endsWith('/pages/2/image.png')).uri;
-  service.render = async () => ({ image: Buffer.from('bad mapping'), page: 2, pageCount: 3, width: 20, height: 10, renderFingerprint: 'renderer-test' });
+  const uri = root.references.find(ref => ref.kind === 'image' && ref.uri.endsWith('/pages/1/image')).uri;
+  service.render = async ({ page }) => ({ image: Buffer.from('bad mapping'), page, pageCount: 3, width: 20, height: 10, renderFingerprint: 'renderer-test' });
   await assert.rejects(service.renderResource({ ...args, resourceUri: uri }), { code: 'DOCUMENT_PAGE_MAPPING_UNAVAILABLE' });
 });
 

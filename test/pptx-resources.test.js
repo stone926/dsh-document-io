@@ -181,11 +181,12 @@ test('positioned decoded equation previews remain available as table cell eviden
   assert.match(view(reading), /1 positioned formula outside the grid; view="image" page=1/u);
   assert.match(view(reading), /^\$z\$$/mu);
   assert.doesNotMatch(view(reading), /\[(?:figure|equation preview) slides\/1\/figures\/2\//u);
-  assert.match(view(reading), /\[equation preview slides\/1\/figures\/3\/image\.png\]/u);
+  assert.match(view(reading), /\[equation preview slides\/1\/figures\/3\/image\]/u);
   const grid = await app.readResource({ ...args, resourceUri: reading.root + 'slides/1/tables/1/grid.txt' });
   assert.ok(grid.references.some(reference => reference.label === 'Saved formula previews by cell'));
   assert.ok(grid.references.some(reference => reference.label === 'Slide text with positioned formulas'));
-  const path = 'slides/1/figures/2/image.png';
+  const path = 'slides/1/figures/2/image';
+  const exportedPath = 'slides/1/figures/2/image.png';
   const evidence = await app.readResource({ ...args, resourceUri: reading.root + 'slides/1/tables/1/data.json', limit: 150 });
   const data = JSON.parse(view(evidence));
   assert.deepEqual(data.formulaPreviews, [{ row: 1, column: 0, picture: 'slide:1:pictures:2', resource: path }]);
@@ -193,12 +194,12 @@ test('positioned decoded equation previews remain available as table cell eviden
   const image = await app.renderResource({ ...args, resourceUri: reading.root + path });
   assert.deepEqual(image.image, png);
   const exported = await app.exportResource({ ...args, pages: '1', exportFormat: 'html' });
-  assert.ok(exported.files.some(entry => entry.name === path));
+  assert.ok(exported.files.some(entry => entry.name === exportedPath));
   assert.ok(!exported.files[0].data.toString().includes(path));
   const html = await app.exportResource({ ...args, resourceUri: reading.root + 'slides/1/tables/1/table.html', exportFormat: 'html' });
   const tableFiles = new Map(html.files.map(entry => [entry.name, entry.data]));
   assert.equal(JSON.parse(tableFiles.get('slides/1/tables/1/data.json')).formulaPreviews[0].resource, path);
-  assert.deepEqual(tableFiles.get(path), png);
+  assert.deepEqual(tableFiles.get(exportedPath), png);
 
   const narrow = await service(t, Buffer.from(zipSync(parts)), { maxLineChars: 18 });
   const selected = await narrow.app.readResource({ ...narrow.args, page: 1 });
@@ -251,7 +252,7 @@ test('embedded Office routes expose native reading and are bound to the verified
   assert.equal(nested.root, uri + '/');
   assert.equal(nested.resourceUri, uri);
   assert.match(nested.lines.map(line => line.text).join('\n'), /Second slide only/);
-  const imageUri = nested.root + 'slides/1/figures/1/image.png';
+  const imageUri = nested.root + 'slides/1/figures/1/image';
   const image = await app.renderResource({ ...args, resourceUri: imageUri });
   assert.equal(image.width, 1);
   const imageExport = await app.exportResource({ ...args, resourceUri: imageUri, exportFormat: 'png' });
@@ -343,7 +344,7 @@ test('public PPTX single-slide reads skip corrupt unselected slides and publish 
   assert.ok(resources['slides/2/compatibility-audit.json'].raw.unmapped.every(source => source.slide === 2));
   const tableSource = resources['slides/2/tables/1/data.json'].raw;
   assert.match(tableSource.data.table_cells.find(cell => cell.formulaSource).formulaSource, /^slide:2:texts:/);
-  const image = await app.renderResource({ ...args, resourceUri: selected.root + 'slides/2/figures/1/image.png' });
+  const image = await app.renderResource({ ...args, resourceUri: selected.root + 'slides/2/figures/1/image' });
   assert.equal(image.width, 1);
   assert.equal(image.height, 1);
   const replay = await app.readResource({ ...args, resourceUri: selected.resourceUri, cursor: selected.cursor, limit: 200 });
@@ -436,7 +437,7 @@ test('published PPTX pictures resolve checked slices from one pack after a servi
   const reading = await app.readResource(args);
   const registry = app.resources.registry;
   const state = await registry.load(reading.source.mount);
-  const routes = [1, 2].map(page => `slides/${page}/figures/1/image.jpg`);
+  const routes = [1, 2].map(page => `slides/${page}/figures/1/image`);
   const locations = routes.map(route => state.presentationPictures[state.resources[route].artifact]);
   assert.equal(locations[0].file, locations[1].file);
   const directory = await registry.directory(state.mount);
@@ -471,10 +472,10 @@ for (const concurrent of [false, true]) test(`separately published PPTX slides r
   const readState = async reading => registry.load((await reading).source.mount);
   const first = read(1), second = concurrent ? read(2) : undefined;
   const firstState = await readState(first);
-  const shared = firstState.resources['slides/1/figures/1/image.jpg'].artifact;
+  const shared = firstState.resources['slides/1/figures/1/image'].artifact;
   const state = await readState(second ?? read(2));
   assert.deepEqual(state.presentationPictures[shared], firstState.presentationPictures[shared]);
-  assert.equal(state.resources['slides/2/figures/2/image.jpg'].artifact, shared);
+  assert.equal(state.resources['slides/2/figures/2/image'].artifact, shared);
   assert.equal(Object.keys(state.presentationPictures).length, jpeg.length);
   const directory = await registry.directory(state.mount);
   const packs = (await readdir(directory)).filter(name => name.endsWith('.pptimg'));
@@ -486,7 +487,8 @@ for (const maxLineChars of [18, 26]) test(`narrow PPTX readings keep tables and 
   const { app, args } = await service(t, file(), { maxLineChars });
   const root = await app.readResource({ ...args, limit: 200 });
   const slide = await app.readResource({ ...args, page: 2, limit: 200 });
-  const table = 'slides/2/tables/1/grid.txt', figure = 'slides/2/figures/1/image.png';
+  const table = 'slides/2/tables/1/grid.txt', figure = 'slides/2/figures/1/image';
+  const figureAsset = `${figure}.png`;
   for (const read of [root, slide]) {
     const { lines } = read;
     assert.ok(lines.every(line => line.text.length <= maxLineChars));
@@ -507,7 +509,7 @@ for (const maxLineChars of [18, 26]) test(`narrow PPTX readings keep tables and 
   assert.deepEqual([png.width, png.height], [1, 1]);
   const exported = await app.exportResource({ ...args, exportFormat: 'text', pages: '2', include_assets: true });
   const files = new Map(exported.files.map(file => [file.name, file.data]));
-  assert.ok(files.has(figure));
+  assert.ok(files.has(figureAsset));
   assert.ok(files.has(table));
   assert.match(files.get(table.replace('grid.txt', 'data.json')).toString(), /Merged heading/);
 });
@@ -724,15 +726,15 @@ for (const tablePreview of [false, true]) test(`whole-presentation ${tablePrevie
     const table = await first.app.exportResource({ ...first.args, exportFormat: 'json', include_assets: true,
       resourceUri: page.root + 'slides/2/tables/1/data.json' });
     const preview = JSON.parse(table.files[0].data).formulaPreviews[0];
-    assert.deepEqual(table.files.find(file => file.name === preview.resource)?.data, jpeg[1]);
+    assert.deepEqual(table.files.find(file => file.name === `${preview.resource}.jpg`)?.data, jpeg[1]);
   }
-  const resourceUri = page.root + `${base}/image.jpg`;
+  const resourceUri = page.root + `${base}/image`;
   const read = await first.app.renderResource({ ...first.args, resourceUri, imageOutput: 'attachment' });
   assert.deepEqual([read.width, read.height, read.mimeType], [250, 160, 'image/jpeg']);
   assert.deepEqual(read.image, jpeg[1]);
   const standard = await service(t, bytes);
   const standardPage = await standard.app.readResource({ ...standard.args, page: 2 });
-  const explicit = await standard.app.exportResource({ ...standard.args, resourceUri: standardPage.root + `${base}/image.jpg`, exportFormat: 'png' });
+  const explicit = await standard.app.exportResource({ ...standard.args, resourceUri: standardPage.root + `${base}/image`, exportFormat: 'png' });
   const png = explicit.files.find(file => file.name === 'image.png').data;
   assert.equal((await sharp(png).metadata()).format, 'png');
   assert.deepEqual(await sharp(png).raw().toBuffer(), await sharp(jpeg[1]).raw().toBuffer());

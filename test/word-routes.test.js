@@ -39,7 +39,7 @@ test('the routes of every kind of source object and story are addresses of the r
   assert.deepEqual(new Set(graph.stories.map(story => story.kind)), new Set(['body', 'header', 'textbox', 'footnote']));
   for (const story of graph.stories) assert.equal(isResourceRoute(`${story.route}/reading.txt`), true, story.route);
   for (const object of graph.objects) {
-    for (const leaf of ['data.json', 'reading.txt', 'recovery.txt', 'source.xml', 'latex.txt', 'candidate.txt', 'preview.png']) {
+    for (const leaf of ['data.json', 'reading.txt', 'recovery.txt', 'source.xml', 'latex.txt', 'candidate.txt', 'image']) {
       assert.equal(isResourceRoute(`${object.route}/${leaf}`), true, `${object.kind}: ${object.route}/${leaf}`);
     }
   }

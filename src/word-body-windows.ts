@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { eachBounded, FILE_TASKS } from './bounded-tasks.js';
 import { aborted, DocumentError } from './errors.js';
 import { numberedLineBytes } from './reading-facts.js';
+import { isImageResourceRoute } from './resource-uri.js';
 import type { BoundResource, ResourceState, TextResource } from './resource-types.js';
 import { tableContinuationPlan } from './resource-window.js';
 import { loadLines } from './stored-lines.js';
@@ -102,7 +103,7 @@ export class WordBodyWindows {
   }
 
   async preview(state: ResourceState, route: string) {
-    if (state.format !== 'docx' || !state.word?.bodyIndex || !route.endsWith('/preview.png')) return;
+    if (state.format !== 'docx' || !state.word?.bodyIndex || !isImageResourceRoute(route)) return;
     const { manifest } = await this.manifest(state);
     const preview = manifest.previews?.[route];
     if (preview && (preview.type !== 'image' || preview.route !== route || !preview.wordPreview?.part)) {

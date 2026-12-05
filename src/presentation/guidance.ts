@@ -10,15 +10,16 @@ const READ_DESCRIPTION_SUFFIX =
   + 'final [+N chars path] gives their count and the resource of the complete cell. '
   + 'Use view="image" and page=N for a physical page or slide. PDF [page N] marks the physical '
   + 'page. Native PDF text can lose tables, formulas or layout, so verify them with the page image. For a '
-  + 'workbook, select the exact sheet name and optionally an A1 range. XLSX docio text URIs accept '
-  + '?recalculate=true to read recalculated results. For source evidence, read data.json, source-map.json, '
+  + 'workbook, select the exact sheet name and optionally an A1 range. Use the recalculated/ route prefix '
+  + 'for XLSX recalculated results. Worksheet and range readings have raw.json for extracted records and '
+  + 'data.json for audit details in the same directory. For source evidence, read data.json, source-map.json, '
   + 'and diagnostics.txt or issues.txt where available. Word offers index.txt (including stories outside '
   + 'the body), layout/index.txt, coverage.json, review/reading.txt, and DOC legacy/fields/index.txt. PDF '
   + 'offers page-index.json. Use the slide image to verify visual layout, chart styling and SmartArt connections. '
   + 'Presentations can include compatibility-audit.json. A marker leaf can have '
-  + 'sibling evidence, such as data.json next to preview.png. Ebook reading follows section order, and its '
+  + 'sibling evidence, such as data.json next to image. Ebook reading follows section order, and its '
   + 'index.txt lists the navigation entries and sections with their URIs. '
-  + 'An ebook [image N] or [inline image N] marker uses body/figures/N/image.png under the resource root when available.';
+  + 'An ebook [image N] or [inline image N] marker uses body/figures/N/image under the resource root when available.';
 
 const NAVIGATION_DESCRIPTION =
   ' Use pattern to search reading lines, or view="outline" to list units and styled headings. PDF outlines list pages. '

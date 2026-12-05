@@ -5,6 +5,7 @@ import type { LineBlock } from './grid-types.js';
 import type { ReadingLandmark } from './resource-types.js';
 import type { AlertParams, AlertUnit, LineRange, PreparedPicture, PublishedResource, ResourceAlert, ResourceReference, TextResource, TextUnits, UnitSpan } from './resource-types.js';
 import { lineRange, shiftRanges, singleUnit } from './reading-facts.js';
+import { IMAGE_RESOURCE_LEAF } from './resource-uri.js';
 
 export function ebookSectionUnit(raw: EbookDocument, order: number | undefined): AlertUnit | undefined {
   const section = order === undefined ? undefined : raw.sections.find(item => item.order === order);
@@ -231,7 +232,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
     const item = pictures.get(index), asset = picture.asset as EbookImageAsset | undefined;
     let reference: ResourceReference;
     if ((item?.artifact || item?.ebookSource) && item.evidenceKind === 'embedded-asset') {
-      const route = `body/figures/${index + 1}/image.png`;
+      const route = `body/figures/${index + 1}/${IMAGE_RESOURCE_LEAF}`;
       const address = uri(route);
       resources.push([route, {
         type: 'image',

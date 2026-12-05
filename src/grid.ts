@@ -5,6 +5,7 @@ import { hasStoredValue, quoteCell, quotedTextRecord, worksheetCellPortable, wor
 import { mergeSweep } from './merge-sweep.js';
 import { renderTableRecords } from './table-records.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
+import { RECALCULATED_WORKBOOK, worksheetDataRoute } from './workbook-routes.js';
 
 interface GridRecord { row: number; col: number; cell: WorkbookCell | TableCell; text?: string }
 interface GridMerge extends Rectangle { anchor: string; range: string; raw: import('./grid-types.js').WorkbookMerge | TableCell }
@@ -322,7 +323,7 @@ export function formulaLegend(raw: WorkbookIR, format: GridOptions['workbookForm
   if (format === 'xls' || raw.valueOrigin === 'normalized-file') {
     return '[Formula cells: value{=formula}; values are caches from the converted XLSX copy and may differ from the original XLS values]';
   }
-  return `[Formula cells: value{=formula}; values are saved results, not recalculated; recalculated view: ${route}?recalculate=true]`;
+  return `[Formula cells: value{=formula}; values are saved results, not recalculated; recalculated view: ${RECALCULATED_WORKBOOK}${route}]`;
 }
 
 function hiddenRuns(items: readonly unknown[], render: (value: number) => string, path: string) {
@@ -346,12 +347,11 @@ function hiddenRuns(items: readonly unknown[], render: (value: number) => string
   return shown.join(',') + (runs.length > 12 ? ` +${runs.length - 12} more (${path})` : '');
 }
 
-function markerAttributes(projected: ProjectedSheet, selection: import('./grid-types.js').Selection, prefix: string) {
-  const { sheet, index, deferredAfter } = projected;
+function markerAttributes(projected: ProjectedSheet, selection: import('./grid-types.js').Selection, path: string) {
+  const { sheet, deferredAfter } = projected;
   const attributes: string[] = [];
   if (sheet?.state && sheet.state !== 'visible') attributes.push(sheet.state);
   if (selection.range) attributes.push(`range ${selection.range} selected`);
-  const path = `${prefix}sheets/s${index}/data.json`;
   const rows = hiddenRuns(sheet?.hiddenRows ?? [], String, path);
   const columns = hiddenRuns(sheet?.hiddenColumns ?? [], columnName, path);
   if (rows) attributes.push(`hidden rows ${rows}`);
@@ -384,7 +384,8 @@ function worksheetRecords(
   append: AppendRecord,
 ) {
   const { sheet, box, index, name } = projected;
-  const attributes = markerAttributes(projected, selection, prefix);
+  const dataPath = worksheetDataRoute(index, selection.range, prefix);
+  const attributes = markerAttributes(projected, selection, dataPath);
   const range = box ? rangeName(box) : undefined;
   const drawings = sheet?.objects?.flatMap(item => item.drawing?.textShapes ?? []) ?? [];
   const pictures = sheet?.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? [];
@@ -403,7 +404,7 @@ function worksheetRecords(
       .filter(entry => entry.paragraph.trim());
     if (nonEmpty.length === 1) {
       const { paragraph, paragraphIndex } = nonEmpty[0]!;
-      const item = quotedTextRecord(`${label} `, paragraph, maxLine, `${prefix}sheets/s${index}/data.json`);
+      const item = quotedTextRecord(`${label} `, paragraph, maxLine, dataPath);
       if (item.cut) drawingCuts++;
       reading.endLine = append(item.text, `sheet:${index}:drawing:${shapeIndex + 1}:${paragraphIndex + 1}`,
         [{ sheet: name, range: shape.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
@@ -411,7 +412,7 @@ function worksheetRecords(
       reading.endLine = append(label, `sheet:${index}:drawing:${shapeIndex + 1}:header`,
         [{ sheet: name, range: shape.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
       for (const { paragraph, paragraphIndex } of nonEmpty) {
-        const item = quotedTextRecord('  ', paragraph, maxLine, `${prefix}sheets/s${index}/data.json`);
+        const item = quotedTextRecord('  ', paragraph, maxLine, dataPath);
         if (item.cut) drawingCuts++;
         reading.endLine = append(item.text, `sheet:${index}:drawing:${shapeIndex + 1}:${paragraphIndex + 1}`,
           [{ sheet: name, range: shape.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
@@ -530,7 +531,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   const warnings: string[] = [];
   const projected: WorksheetReading[] = [];
   const route = options.route ?? 'reading.txt';
-  const prefix = raw.recalculation ? 'recalculated/' : '';
+  const prefix = raw.recalculation ? RECALCULATED_WORKBOOK : '';
   const width = config.maxLineChars ?? 2000;
   let bytes = 0, cutCount = 0, followerCount = 0, drawingCutCount = 0;
   const append: AppendRecord = (line, id, locations) => {
@@ -547,7 +548,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
     .map(sheet => sheet.name);
   const unavailable = raw.sheets.flatMap((sheet, i) => sheet.expanded === false || selection.sheet && selection.sheet !== sheet.name
     ? [`${i + 1} ${quoteCell(sheet.name)}${sheet.state && sheet.state !== 'visible' ? ` ${sheet.state}` : ''}`] : []);
-  if (unavailable.length && (route === 'reading.txt' || route === 'recalculated/reading.txt')) {
+  if (unavailable.length && (route === 'reading.txt' || route.endsWith('/reading.txt'))) {
     const names = unavailable.slice(0, 8);
     const inventory = () => `[Workbook: ${raw.sheets.length} sheets; not read: ${names.join(', ')}`
       + (unavailable.length > names.length ? ` (+${unavailable.length - names.length} more)` : '')
@@ -594,7 +595,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
 export function workbookAudit(raw: WorkbookIR, options: GridOptions = {}) {
   const config = policy(options);
   const { sheets, selection } = workbookSheets(raw, { ...config, maxSelectedCells: Number.MAX_SAFE_INTEGER });
-  return { ...raw, selection, sheets: sheets.map(item => ({ ...item.sheet!, cells: item.auditCells,
+  return { ...raw, selection, sheets: sheets.map(item => ({ ...item.sheet!, cells: item.auditCells as WorkbookCell[],
     merges: (item.sheet!.merges ?? []).filter(merge => item.box && intersect(item.box, parseRange(merge.range))) })) };
 }
 

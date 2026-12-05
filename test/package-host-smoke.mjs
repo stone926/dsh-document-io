@@ -83,7 +83,7 @@ async function runHostChecks() {
       const body = read.value.lines.map(line => line.text).join('\n');
       assert.match(body, expected, name);
       if (name === 'installed.pptx') {
-        assert.match(body, /slides\/1\/figures\/1\/image\.png/);
+        assert.match(body, /slides\/1\/figures\/1\/image\]/);
         const provenance = await call('read', { file_path: `${read.value.root}slides/1/figures/1/meta.json` });
         assert.equal(provenance.isError, false, JSON.stringify(provenance));
         assert.match(provenance.value.lines.map(line => line.text).join('\n'), /embedded-asset/);
@@ -196,7 +196,7 @@ async function runHostChecks() {
     [['png', 'image', 'media/image.png'], ['bmp', 'image', 'media/image.bmp']], { 'word/media/image.png': png, 'word/media/image.bmp': bitmap });
   const pictureReading = await call('read', { file_path: 'word-images.docx' });
   assert.equal(pictureReading.isError, false, JSON.stringify(pictureReading));
-  const pictureUri = index => `docio://word-images.docx/body/pictures/${index}/preview.png`;
+  const pictureUri = index => `docio://word-images.docx/body/pictures/${index}/image`;
   for (let round = 0; round < 2; round++) {
     const nativeImage = await call('read_image', { file_path: pictureUri(1) });
     assert.equal(nativeImage.isError, false, JSON.stringify(nativeImage));
@@ -227,7 +227,7 @@ async function runHostChecks() {
     await writeDocx('word-vector.docx', picture('wmf'), [['wmf', 'image', 'media/image.wmf']], { 'word/media/image.wmf': redWmf() });
     const vectorReading = await call('read', { file_path: 'word-vector.docx' });
     assert.equal(vectorReading.isError, false, JSON.stringify(vectorReading));
-    assert.deepEqual(await metafileCenter('docio://word-vector.docx/body/pictures/1/preview.png'), [255, 0, 0, 255]);
+    assert.deepEqual(await metafileCenter('docio://word-vector.docx/body/pictures/1/image'), [255, 0, 0, 255]);
   }
 
   const presentation = 'http://schemas.openxmlformats.org/presentationml/2006/main';
@@ -288,7 +288,7 @@ async function runHostChecks() {
     await writeSlideDeck('presentation-metafile.pptx', 'emf', blueEmf());
     const metafileReading = await call('read', { file_path: 'presentation-metafile.pptx' });
     assert.equal(metafileReading.isError, false, JSON.stringify(metafileReading));
-    assert.deepEqual(await metafileCenter('docio://presentation-metafile.pptx/slides/1/figures/1/image.png'), [0, 0, 255, 255]);
+    assert.deepEqual(await metafileCenter('docio://presentation-metafile.pptx/slides/1/figures/1/image'), [0, 0, 255, 255]);
   }
   const slideExport = await call('export', { file_path: 'installed.pptx', format: 'text', output_dir: 'slide-export' });
   assert.equal(slideExport.isError, false, JSON.stringify(slideExport));

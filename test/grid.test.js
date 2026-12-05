@@ -72,7 +72,7 @@ test('worksheet values preserve lexemes and every formula-cache state in closed 
   ]);
   const projected = projectWorkbook(raw);
   assert.equal(projected.lines[0],
-    '[Formula cells: value{=formula}; values are saved results, not recalculated; recalculated view: reading.txt?recalculate=true]');
+    '[Formula cells: value{=formula}; values are saved results, not recalculated; recalculated view: recalculated/reading.txt]');
   assert.equal(projectWorkbook(raw, { workbookFormat: 'xls' }).lines[0],
     '[Formula cells: value{=formula}; values are caches from the converted XLSX copy and may differ from the original XLS values]');
   assert.equal(projected.lines[2], 'A1=000 B1=FALSE C1=""');
@@ -151,7 +151,7 @@ test('escaped long records cut at grapheme boundaries and split rows only betwee
 });
 
 test('a bounded merged Word cell never publishes a partial generated resource marker', () => {
-  const marker = '[image body/pictures/123/preview.png]';
+  const marker = '[image body/pictures/123/image]';
   const lead = 'x'.repeat(30);
   const path = 'body/tables/1/cells/r1c1/reading.txt';
   const value = lead + marker + 'z'.repeat(120);

@@ -1,4 +1,4 @@
-import { jsonLines } from './resource-payloads.js';
+import { jsonLines, resourceDigest } from './resource-payloads.js';
 import type { DocumentService } from './document-service.js';
 import type { DocumentConfig, ServiceArgs, DerivedArtifact } from './service-types.js';
 import type {
@@ -27,17 +27,20 @@ import { EBOOK_SOURCE_MAP_SERIALIZER_VERSION, freezeEbookEvidence } from './eboo
 import { alert, asText, fail, label, positive } from './resource-projection-utils.js';
 import {
   backendIdentity, bindResource, READING_VERSION, resolveResource,
-  slideReadingIndex, sourceDto,
+  pageImageIndex, slideReadingIndex, sourceDto, worksheetImageSelection,
 } from './resource-binding.js';
 import {
-  freezeWorkbook, recalculateResourceWorkbook, workbookDetail, workbookDetailRoute, workbookRoute,
+  ensureWorkbookSelection, freezeWorkbook, recalculateResourceWorkbook, workbookDetail,
 } from './workbook-resources.js';
+import { RECALCULATED_WORKBOOK, workbookDetailRoute, workbookReadingRoute, workbookRoute, workbookSelectionSidecarRoute } from './workbook-routes.js';
 import { materializeReadingText, projectReading, projectSlideReading } from './resource-projection.js';
 import { readingSummary, windowCandidate } from './resource-window.js';
 import { portableResource, prepareBundleExport, type PortableImageAsset } from './portable-export.js';
 import { WORKSHEET_REVEAL_SCHEMA } from './worksheet-reveal.js';
 import { prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from './embedded-office-resources.js';
 import { publishPresentationEvidence } from './presentation-evidence.js';
+import { worksheetRangeSegment } from './selection.js';
+import { IMAGE_RESOURCE_LEAF, storedImageRoute } from './resource-uri.js';
 
 export { READING_VERSION, WORD_READING_VERSION } from './resource-binding.js';
 function imageLabel(format: string, metadata: ImageMetadata, recipe?: ImageResource): ImageLabel {
@@ -215,7 +218,7 @@ export class DocumentResources {
           await freezeEbookEvidence(this.registry, current, projection.view, projection.resources, sourceMap, this.config.maxArtifactBytes, sharedSignal);
           await freezeEbookBody(this.registry, current, projection.view, projection.resources, sharedSignal);
         }
-        if (isWorkbook(current.format)) await freezeWorkbook(this, current, projection.view, projection.resources, sharedSignal);
+        if (isWorkbook(current.format)) await freezeWorkbook(this, current, projection.view, sharedSignal);
         if (presentation) await publishPresentationEvidence(this.registry, current, projection.view, READING_VERSION, undefined, sharedSignal);
         for (const [path, resource] of projection.resources) this.registry.publish(current, path, resource);
         this.registry.publish(current, route, projection.view);
@@ -319,14 +322,18 @@ export class DocumentResources {
     if (args.format === 'pdf') return this.pdf.read(bound, route, makeResult,
       windowed ? { offset, limit, maxBytes: this.config.maxOutputBytes } : undefined);
     const slidePage = slideReadingIndex(state.format, route);
-    const detail = isWorkbook(state.format) && workbookDetailRoute.test(route);
-    if (args.resourceUri && route !== 'reading.txt' && !state.resources[route] && slidePage === undefined && !detail) {
+    const workbook = isWorkbook(state.format);
+    const detail = workbook && workbookDetailRoute.test(route);
+    const worksheet = workbook && (workbookReadingRoute.test(route) || workbookSelectionSidecarRoute.test(route));
+    const recalculate = state.format === 'xlsx' && route.startsWith(RECALCULATED_WORKBOOK) && workbookRoute(route);
+    if (args.resourceUri && route !== 'reading.txt' && !state.resources[route] && slidePage === undefined && !detail && !worksheet && !recalculate) {
       fail('RESOURCE_NOT_FOUND', 'The resource has not been registered.');
     }
-    if (args.resourceUri && parseResourceUri(args.resourceUri).recalculate) {
-      if (state.format !== 'xlsx' || !workbookRoute(route)) fail('INVALID_ARGUMENT', 'Recalculation requires an XLSX reading, worksheet, range, or cell resource.');
-      if (!state.resources['recalculated/reading.txt']) state = await recalculateResourceWorkbook(this, bound, args.signal);
-      if (!route.startsWith('recalculated/')) route = `recalculated/${route}`;
+    if (recalculate && !state.resources[route]) state = await recalculateResourceWorkbook(this, bound, args.signal, route);
+    if (workbook && !args.resourceUri && args.selection?.sheet) {
+      ({ state, route } = await ensureWorkbookSelection(this, bound, args.selection, args.signal));
+    } else if (worksheet && !state.resources[route]) {
+      ({ state, route } = await ensureWorkbookSelection(this, { ...bound, state }, route, args.signal));
     }
     if (!state.resources[route] && !detail) {
       state = slidePage === undefined ? await this.ensureUnit(bound, args.signal) : await this.ensureSlide(bound, slidePage, args.signal);
@@ -371,7 +378,6 @@ export class DocumentResources {
     return { ...result, image: encoded.image, width: encoded.width, height: encoded.height, mimeType: target };
   }
   private async renderImageResource(args: ServiceArgs): Promise<ResourceRenderResult> {
-    if (args.resourceUri && parseResourceUri(args.resourceUri).recalculate) fail('INVALID_ARGUMENT', 'Recalculation applies only to XLSX text reads.');
     const originalSource = args.source;
     const bound = await this.bind({ ...args, intent: 'image' });
     args = bound.args;
@@ -379,7 +385,15 @@ export class DocumentResources {
     let state = bound.state; let recipe: ImageResource | undefined, route: string | undefined;
     if (args.resourceUri) {
       route = parseResourceUri(args.resourceUri).route;
-      recipe = state.resources[route] as ImageResource | undefined;
+      const storedRoute = storedImageRoute(state.resources, route);
+      recipe = state.resources[storedRoute] as ImageResource | undefined;
+      if (recipe && !recipe.artifact && !recipe.ebookSource) route = storedRoute;
+      if (!recipe) {
+        const page = pageImageIndex(state.format, route);
+        const selection = worksheetImageSelection(state, route);
+        if (page !== undefined) recipe = { type: 'image', page, selection: label(state.format, page) };
+        else if (selection) recipe = { type: 'image', selection: label(state.format, undefined, selection), selectionArgs: selection };
+      }
       if (!recipe || recipe.type !== 'image') fail('RESOURCE_TYPE_MISMATCH', 'This resource is not an image.');
       this.registry.verify(recipe);
       if (isWorkbook(state.format) && (recipe.selectionArgs?.range || recipe.metadata?.selection?.range
@@ -428,7 +442,7 @@ export class DocumentResources {
           mimeType: originalType ?? 'image/png',
           label: { format: state.format, evidence: 'embedded image' },
           evidenceKind: sourceRecipe.evidenceKind ?? 'embedded-asset',
-          resourceUri: args.resourceUri,
+          resourceUri: this.registry.uri(state.mount, parseResourceUri(args.resourceUri).route),
           source: this.sourceDto(state),
           mount: state.mount,
           selectionLabel: sourceRecipe.selection,
@@ -445,7 +459,7 @@ export class DocumentResources {
           image,
           label: imageLabel(state.format, metadata, recipe),
           evidenceKind: recipe.evidenceKind ?? 'rendered-page',
-          resourceUri: args.resourceUri,
+          resourceUri: this.registry.uri(state.mount, parseResourceUri(args.resourceUri).route),
           source: this.sourceDto(state),
           mount: state.mount,
           selectionLabel: recipe.selection,
@@ -457,6 +471,12 @@ export class DocumentResources {
     if (isEbook(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks have no fixed physical page numbers. Read an embedded image URI returned by the reading view.');
     const imageSelection = recipe?.selectionArgs ?? args.selection;
     const rendered = await this.service.render({ ...bound.args, page: recipe?.page ?? args.page, crop: recipe?.crop, selection: imageSelection?.sheet || imageSelection?.range ? imageSelection : undefined, imageLimits: undefined });
+    const base = rendered.selection?.range ? `sheets/s${rendered.sourceWorksheetOrder ?? 1}/ranges/${worksheetRangeSegment(rendered.selection.range)}`
+      : `${isPresentation(state.format) ? 'slides' : 'pages'}/${rendered.page}`;
+    if (recipe && !recipe.artifact && (imageSelection?.range && route !== `${base}/${IMAGE_RESOURCE_LEAF}`
+      || recipe.page !== undefined && rendered.page !== recipe.page)) {
+      fail('PAGE_MAPPING_UNAVAILABLE', 'The image does not match the source location selected by its route.');
+    }
     if (recipe?.expectedPageCount !== undefined && (rendered.page !== recipe.page || rendered.pageCount !== recipe.expectedPageCount)) fail('PAGE_MAPPING_UNAVAILABLE', 'PDFium page numbering does not match the frozen native-text page index.');
     if (recipe?.renderFingerprint && rendered.renderFingerprint !== recipe.renderFingerprint) fail('RESOURCE_EXPIRED', 'The renderer changed before this image was materialized; read the source page again.');
     const { image, ...metadata } = rendered;
@@ -465,27 +485,27 @@ export class DocumentResources {
     const artifact = await this.registry.putBytes(state, image, 'png');
     state = await this.registry.locked(state.mount, current => {
       if (!route) {
-        const base = rendered.selection ? `sheets/s${rendered.sourceWorksheetOrder ?? 1}/ranges/${rendered.selection.range!.includes(':') ? rendered.selection.range!.replace(':', '-') : `${rendered.selection.range}-${rendered.selection.range}`}`
-          : `${isPresentation(state.format) ? 'slides' : 'pages'}/${rendered.page}`;
-        route = `${base}/image.png`;
+        route = `${base}/${IMAGE_RESOURCE_LEAF}`;
         for (let revision = 2; current.resources[route]; revision++) {
           const existing = current.resources[route] as ImageResource;
+          if (!existing.artifact) break;
           if (existing.imageHash === imageHash && existing.renderIdentity === renderIdentity) break;
-          route = `${base}/renders/${revision}/image.png`;
+          route = `${base}/renders/${revision}/${IMAGE_RESOURCE_LEAF}`;
         }
       }
       const previous = current.resources[route!] as ImageResource | undefined;
+      if (previous?.expectedPageCount !== undefined && (rendered.page !== previous.page || rendered.pageCount !== previous.expectedPageCount)) fail('PAGE_MAPPING_UNAVAILABLE', 'PDFium page numbering does not match the frozen native-text page index.');
       if (previous?.imageHash && previous.imageHash !== imageHash) fail('RESOURCE_REPRODUCTION_MISMATCH', 'The image could not be reproduced exactly.');
       const imageResource: ImageResource = { ...(previous ?? { type: 'image', page: rendered.page, selection: label(state.format, rendered.page, rendered.selection) }), renderFingerprint: rendered.renderFingerprint, artifact, imageHash, renderIdentity, metadata };
       delete imageResource.digest;
-      current.resources[route!] = { ...imageResource, digest: hash(jsonBytes(imageResource)) };
+      current.resources[route!] = { ...imageResource, digest: resourceDigest(imageResource) };
       return current;
     }, args.signal);
     return {
       ...rendered,
       label: imageLabel(state.format, rendered, recipe),
       evidenceKind: recipe?.evidenceKind ?? 'rendered-page',
-      resourceUri: this.registry.uri(state.mount, route!),
+      resourceUri: this.registry.uri(state.mount, args.resourceUri ? parseResourceUri(args.resourceUri).route : route!),
       source: this.sourceDto(state),
       mount: state.mount,
       selectionLabel: state.resources[route!]!.selection,

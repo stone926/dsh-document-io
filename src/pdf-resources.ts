@@ -13,6 +13,7 @@ import { renderFencedTextMarkdown, renderPlainHtmlDocument } from './portable-te
 import { jsonLines } from './resource-payloads.js';
 import { loadPdfReading, pdfReadingChunks, pdfReadingDigest, splitPdfReading } from './pdf-reading-artifact.js';
 import type { PdfReadingWindow } from './pdf-reading-artifact.js';
+import { IMAGE_RESOURCE_LEAF, storedImageRoute } from './resource-uri.js';
 
 const representation = 'pdf-document-text-v1';
 const NO_PAGE_IMAGE_CODES = ['DOCUMENT_PAGE_OUT_OF_RANGE', 'DOCUMENT_INVALID_ARGUMENT', 'DOCUMENT_TYPE_MISMATCH'];
@@ -118,7 +119,7 @@ const PDF_IMAGE_NOTE_REASONS = new Set(['masked-raster-regions', 'sparse-text-ov
 
 function exportedPdfLine(line: string, source: SourceMapLine, includeAssets: boolean): string {
   if (source.origin !== 'generated' || !source.reason || !PDF_IMAGE_NOTE_REASONS.has(source.reason)) return line;
-  return line.replace(`See pages/${source.page}/image.png`, includeAssets
+  return line.replace(new RegExp(`See pages/${source.page}/${IMAGE_RESOURCE_LEAF}(?:\\.png)?`), includeAssets
     ? `See ${pdfExportImagePath(source.page)}` : `Source page ${source.page} image omitted from this bundle`);
 }
 
@@ -213,7 +214,7 @@ export class PdfResources {
         stored[name] = await this.registry.putBytes(current, artifact(name), name === 'reading.txt' ? 'txt' : 'json');
       }
       if (page === undefined) {
-        const navigationIndex = { ...index, pages: index.pages.map(item => ({ ...item, imageRead: { file_path: current.source.sourcePath, view: 'image', page: item.page }, imageUri: this.registry.uri(current.mount, `pages/${item.page}/image.png`) })) };
+        const navigationIndex = { ...index, pages: index.pages.map(item => ({ ...item, imageRead: { file_path: current.source.sourcePath, view: 'image', page: item.page }, imageUri: this.registry.uri(current.mount, `pages/${item.page}/${IMAGE_RESOURCE_LEAF}`) })) };
         const navigationBytes = jsonBytes(navigationIndex);
         stored['page-index.json'] = await this.registry.putBytes(current, navigationBytes, 'json');
         const publicManifest = JSON.parse(artifact('manifest.json').toString());
@@ -231,7 +232,7 @@ export class PdfResources {
         state.sourcePageCount = index.pageCount;
         const uri = (route: string) => this.registry.uri(state.mount, route);
         const reference = (route: string, label: string, kind = 'data'): ResourceReference => ({ label, kind, status: 'available', uri: uri(route), reason: null, inline: false, scope: 'document' });
-        const pageImage = (page: number, length: number): ResourceReference => ({ label: `Physical page ${page} image`, kind: 'image', status: 'available', uri: uri(`pages/${page}/image.png`), reason: null, inline: true, lines: [lineRange(1, Math.max(1, length))] });
+        const pageImage = (page: number, length: number): ResourceReference => ({ label: `Physical page ${page} image`, kind: 'image', status: 'available', uri: uri(`pages/${page}/${IMAGE_RESOURCE_LEAF}`), reason: null, inline: true, lines: [lineRange(1, Math.max(1, length))] });
         const sidecar = (route: string, filename: string, title: string) => this.registry.publish(state, route, {
           type: 'text', lines: [], artifactText: stored[filename], representation: 'pdf-native-sidecar-v1', selection: title,
           references: [], alerts: [], processedUnits: 1, totalUnits: 1, sealed: true,
@@ -249,7 +250,12 @@ export class PdfResources {
             sourceAccounting: extractionAccounting(pdfPageAlerts(detail.alerts, item.page), detail.alerts.some(item => item.code === 'PDF_NO_NATIVE_TEXT') ? 1 : 0,
               `physical PDF page ${item.page}`, uri(`${prefix}diagnostics.txt`), uri(`${prefix}data.json`)),
           });
-          this.registry.publish(state, `${prefix}image.png`, { type: 'image', page: item.page, expectedPageCount: index.pageCount, selection: `physical PDF page ${item.page}`, evidenceKind: 'rendered-page' });
+          const imageRoute = `${prefix}${IMAGE_RESOURCE_LEAF}`;
+          const image = state.resources[storedImageRoute(state.resources, imageRoute)];
+          if (!image) this.registry.publish(state, imageRoute, { type: 'image', page: item.page, expectedPageCount: index.pageCount, selection: `physical PDF page ${item.page}`, evidenceKind: 'rendered-page' });
+          else if (image.type !== 'image' || (image.expectedPageCount ?? image.metadata?.pageCount) !== index.pageCount || image.page !== item.page) {
+            fail('PAGE_MAPPING_UNAVAILABLE', 'PDFium page numbering does not match the frozen native-text page index.');
+          }
           for (const route of PDF_PAGE_SIDECARS) this.registry.publish(state, `${prefix}${route}`, {
             type: 'text', lines: [], selection: `physical PDF page ${item.page} ${route}`, representation: 'pdf-native-sidecar-v1', references: [], alerts: [], processedUnits: 1, totalUnits: 1,
           });
@@ -430,7 +436,7 @@ export class PdfResources {
     files.push({ name: 'diagnostics.json', data: jsonBytes({ semanticQuality: quality, pages: rawPages.map(item => ({ page: item.page, diagnostics: item.diagnostics })) }) });
     const assetMappings = [];
     if (args.include_assets) for (const page of selected) {
-      const rendered = await this.owner.render({ ...args, resourceUri: this.registry.uri(state.mount, `pages/${page}/image.png`), page: undefined, pages: undefined, selection: undefined, include_assets: undefined });
+      const rendered = await this.owner.render({ ...args, resourceUri: this.registry.uri(state.mount, `pages/${page}/${IMAGE_RESOURCE_LEAF}`), page: undefined, pages: undefined, selection: undefined, include_assets: undefined });
       files.push({ name: pdfExportImagePath(page), data: rendered.image, page, width: rendered.width, height: rendered.height });
       assetMappings.push({ page, relativePath: files.at(-1)!.name, evidenceKind: 'page-image', sourceSha256: state.source.sourceHash });
       if (files.reduce((total, item) => total + item.data.length, 0) > this.owner.config.maxArtifactBytes) fail('TOO_LARGE', 'PDF export exceeds its artifact budget.');

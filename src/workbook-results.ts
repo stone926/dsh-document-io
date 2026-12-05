@@ -19,6 +19,19 @@ function commentExtent(range: string | undefined, cells: WorkbookCell[]) {
   return first === last ? first : `${first}:${last}`;
 }
 
+export function mergeFrozenRangeCells(source: readonly WorkbookCell[], calculated: readonly WorkbookCell[]): WorkbookCell[] {
+  const cells = new Map(source.map(cell => [cell.address, cell]));
+  for (const result of calculated) {
+    const original = cells.get(result.address);
+    if (original?.kind === 'formula') {
+      if (result.recalculated) cells.set(result.address, { ...original, recalculated: result.recalculated });
+    } else {
+      cells.set(result.address, original?.comments ? { ...result, comments: original.comments } : result);
+    }
+  }
+  return [...cells.values()];
+}
+
 export function mergeRecalculatedWorkbook(source: WorkbookIR, output: WorkbookIR, metadata: Record<string, unknown>): WorkbookIR {
   const invalid = (): never => { throw new DocumentError('DOCUMENT_INVALID_OUTPUT', 'Recalculated workbook cannot be mapped to the source worksheets and formulas.', { stage: 'recalculate', reason: 'workbook-mapping-changed' }); };
   const sheets = new Map(output.sheets.map(sheet => [sheet.name, sheet]));
@@ -47,6 +60,7 @@ export function mergeRecalculatedWorkbook(source: WorkbookIR, output: WorkbookIR
         if (!calculated.has(cell.address) && (cell.kind === 'blank' || cell.comments?.length)) cells.push(structuredClone(cell));
       }
       return { ...structuredClone(next), order: sheet.order, cells, objects: structuredClone(sheet.objects),
+        formulaRanges: structuredClone(sheet.formulaRanges ?? next.formulaRanges),
         contentRange: commentExtent(next.contentRange, cells) };
     }),
     coverage: { ...source.coverage, formulaEvaluation: 'office-engine', cacheFreshness: 'source-cache-unverified', resultOrigin: 'recalculated-file' },

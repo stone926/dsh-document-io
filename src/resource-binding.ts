@@ -13,15 +13,17 @@ import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.
 import { ebookImageRoute, EBOOK_TEXT_BINDING_VERSION } from './ebook-image-cache.js';
 import { fail } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
-import { workbookDetailRoute, workbookRoute } from './workbook-resources.js';
+import { RECALCULATED_WORKBOOK, workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRoute } from './workbook-routes.js';
 import { isPdfDocumentLeaf, pdfPageTextLeaf } from './pdf-routes.js';
 import { embeddedOfficeSource } from './embedded-office-resources.js';
-import { isEmbeddedResourceMount } from './resource-uri.js';
+import { isEmbeddedResourceMount, isImageResourceRoute, storedImageRoute } from './resource-uri.js';
+import type { Selection } from './grid-types.js';
 
 export const READING_VERSION = 'reading-v5.5.0-native';
-export const WORD_READING_VERSION = 'word-source-graph-v34';
+export const WORD_READING_VERSION = 'word-source-graph-v35';
 export const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v4' : isWord(format) ? WORD_READING_VERSION : isWorkbook(format) ? 'workbook-node-v3' : isPresentation(format) ? 'presentation-node-v9' : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
 const officeInputPolicy = (format: string) => format === 'doc' ? DOC_FIELD_VISIBILITY_PREPARATION : 'source-content-1';
+const usesSharedRoutes = (format: string) => format === 'pdf' || isWorkbook(format) || isPresentation(format);
 
 const locationKind = (format: string) => format === 'pdf' ? 'pdf-page' : isEbook(format) ? 'ebook-section' : isWorkbook(format) ? 'worksheet' : isPresentation(format) ? 'slide' : 'structural';
 
@@ -29,6 +31,24 @@ export function slideReadingIndex(format: string, route: string): number | undef
   const match = isPresentation(format) && /^slides\/([1-9]\d*)\/(?:reading\.txt|embedded-documents\/(?:index\.txt|data\.json))$/.exec(route);
   const index = match ? Number(match[1]) : undefined;
   return Number.isSafeInteger(index) ? index : undefined;
+}
+
+export function pageImageIndex(format: string, route: string): number | undefined {
+  const match = /^(pages|slides)\/([1-9]\d*)\/image$/.exec(route);
+  const family = isPresentation(format) ? 'slides' : format === 'pdf' || isWorkbook(format) ? 'pages' : undefined;
+  if (!match || match[1] !== family) return undefined;
+  const index = Number(match[2]);
+  return Number.isSafeInteger(index) ? index : undefined;
+}
+
+export function worksheetImageSelection(state: ResourceState, route: string): Selection | undefined {
+  if (!isWorkbook(state.format)) return undefined;
+  const match = /^sheets\/s([1-9]\d*)\/ranges\/([A-Z]+[1-9]\d*)-([A-Z]+[1-9]\d*)\/image$/.exec(route);
+  if (!match) return undefined;
+  const [, index, start, end] = match;
+  const sheet = state.workbook?.sheetNames[Number(index) - 1];
+  if (!sheet) return undefined;
+  return { sheet, range: start === end ? start! : `${start}:${end}` };
 }
 
 type ResourceBinding = Pick<DocumentResources, 'service' | 'config' | 'registry' | 'bind' | 'backendIdentity'>;
@@ -39,11 +59,13 @@ export function sourceDto(state: ResourceState) { return { displayPath: state.so
 
 export function materializesOnRead(format: string, route: string): boolean {
   if (format === 'pdf') return isPdfDocumentLeaf(route) || pdfPageTextLeaf(route) !== undefined;
-  return slideReadingIndex(format, route) !== undefined || isWorkbook(format) && workbookDetailRoute.test(route);
+  return slideReadingIndex(format, route) !== undefined
+    || isWorkbook(format) && (route === `${RECALCULATED_WORKBOOK}reading.txt` || workbookDetailRoute.test(route) || workbookReadingRoute.test(route)
+      || workbookSelectionSidecarRoute.test(route));
 }
 
 export async function resolveResource(owner: Pick<DocumentResources, 'registry'>, { uri, signal }: { uri: string; signal?: AbortSignal }) {
-  const { mount, route, recalculate } = parseResourceUri(uri);
+  const { mount, route } = parseResourceUri(uri);
   if (route === 'reading.txt') {
     const source = await owner.registry.workbookRootSource(mount, signal);
     if (source) return { ...(source.embedding?.root ?? source), format: 'xlsx', mount, route, resourceType: 'text' };
@@ -52,15 +74,16 @@ export async function resolveResource(owner: Pick<DocumentResources, 'registry'>
   aborted(signal);
   if (mount !== state.alias) fail('INVALID_URI', 'Resources require their document alias.');
   const source = state.source.embedding?.root ?? state.source;
+  if (route.startsWith(RECALCULATED_WORKBOOK) && state.format !== 'xlsx') fail('INVALID_ARGUMENT', 'Recalculation requires an XLSX workbook.');
   if (isWord(state.format)) {
-    if (recalculate) fail('INVALID_ARGUMENT', 'Word resources do not support recalculation.');
-    return {...source, format: state.format, mount, route, resourceType: route.endsWith('.png') ? 'image' : 'text'};
+    return {...source, format: state.format, mount, route, resourceType: isImageResourceRoute(route) ? 'image' : 'text'};
   }
-  if (recalculate && (state.format !== 'xlsx' || !workbookRoute(route))) fail('INVALID_ARGUMENT', 'Recalculation requires an XLSX reading, worksheet, range, or cell resource.');
-  if (route !== 'reading.txt' && !state.resources[route] && !materializesOnRead(state.format, route)) {
+  const image = pageImageIndex(state.format, route) !== undefined || worksheetImageSelection(state, route) !== undefined;
+  const resource = state.resources[storedImageRoute(state.resources, route)];
+  if (route !== 'reading.txt' && !resource && !image && !materializesOnRead(state.format, route)) {
     fail('RESOURCE_NOT_FOUND', 'The resource was not registered; use a returned reference.');
   }
-  return { ...source, format: state.format, mount, route, resourceType: state.resources[route]?.type === 'image' ? 'image' : 'text' };
+  return { ...source, format: state.format, mount, route, resourceType: image || resource?.type === 'image' ? 'image' : 'text' };
 }
 
 async function rebindWord(owner: ResourceBinding, args: ServiceArgs, route: string): Promise<BoundResource | undefined> {
@@ -126,8 +149,9 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
           : 'The source has changed; read its native path to establish a new revision.', { retryClass: 'changed-request' });
       }
       if (state.format !== args.format) fail('RESOURCE_ACCESS_DENIED', 'The resource source format does not match.');
+      if (parsed.route.startsWith(RECALCULATED_WORKBOOK) && state.format !== 'xlsx') fail('INVALID_ARGUMENT', 'Recalculation requires an XLSX workbook.');
       const officeInputChanged = args.format !== 'pdf' && state.recipe.officeInputPolicy !== officeInputPolicy(args.format);
-      if (officeInputChanged || args.intent !== 'image' && state.recipe.version !== readingVersion(args.format)) {
+      if (officeInputChanged || (args.intent !== 'image' || isWord(args.format)) && state.recipe.version !== readingVersion(args.format)) {
         const rebound = await rebindWord(owner, args, parsed.route);
         if (rebound) return rebound;
         fail('RESOURCE_RECIPE_CHANGED', officeInputChanged
@@ -136,11 +160,14 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
       }
     } else {
       args = {...args, format:await owner.service.detectSnapshotFormat(snapshot,args.format,args.signal,snapshotBytes)};
+      const sharedRoutes = usesSharedRoutes(args.format);
+      const selection = normalizeSelection(args.format, args.selection ?? {}, owner.config);
+      args = { ...args, selection };
       const backend = args.intent === 'image' && !isWord(args.format) ? null : await owner.backendIdentity(args.format, args.signal);
-      const recipe: ReadingRecipe = { version: readingVersion(args.format), selection: normalizeSelection(args.format, args.selection ?? {}, owner.config) ?? null,
+      const recipe: ReadingRecipe = { version: readingVersion(args.format), selection: sharedRoutes ? null : selection ?? null,
         lineWidth: owner.config.maxLineChars,
         renderDpi: owner.config.renderDpi, officeInputPolicy: officeInputPolicy(args.format),
-        grid: owner.config.grid ?? {}, backend, intent: isWord(args.format) ? 'text' : args.intent ?? 'text' };
+        grid: owner.config.grid ?? {}, backend, intent: sharedRoutes || isWord(args.format) ? 'text' : args.intent ?? 'text' };
       if (isWord(args.format)) {
         const generation = async (capability: 'convert' | 'convertTo') => {
           try { return (await owner.service.officeHost.bind(capability, args.signal)).generation; }
@@ -153,17 +180,25 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
         recipe.officeGeneration = await generation('convert');
         if (args.format === 'doc') recipe.normalizationGeneration = await generation('convertTo');
       }
-      if (args.format === 'pdf' && args.intent !== 'image') {
+      if (args.format === 'pdf') {
         recipe.lineWidth = owner.config.lineWidth ?? owner.config.maxLineChars;
         recipe.renderDpi = 0; recipe.officeInputPolicy = ''; recipe.grid = {};
       }
       const {scope: _scope,...wordSource}=source;
-      const key = hash(jsonBytes({ source: isWord(args.format)?wordSource:source, recipe }));
+      const key = hash(jsonBytes({ source: isWord(args.format) ? wordSource : source,
+        recipe: sharedRoutes ? { ...recipe, backend: null } : recipe }));
       state = await owner.registry.findOrCreate(key, source, args.format, recipe, { file: snapshot.file },
         selectedText && isEbook(args.format) ? 'reading.txt' : undefined);
       state = await owner.registry.assignAlias(state, async () => {
         const current = await args.source.stat(args.signal);
         if (!current || current.version !== snapshot.version) fail('SOURCE_CHANGED', 'Source changed before its alias could be registered.');
+      }, args.signal);
+    }
+    if (usesSharedRoutes(args.format) && args.intent !== 'image' && !state.recipe.backend) {
+      const backend = await owner.backendIdentity(args.format, args.signal);
+      state = await owner.registry.locked(state.mount, current => {
+        current.recipe.backend ??= backend;
+        return current;
       }, args.signal);
     }
     const original = args.source;

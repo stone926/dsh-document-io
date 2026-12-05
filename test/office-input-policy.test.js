@@ -25,7 +25,7 @@ async function legacyMount(t, format) {
 
 test('old Word image aliases refresh their mount and preserve the selected page route',async t=>{
   const {service,args,state,registry}=await legacyMount(t,'docx');
-  const route='layout/pages/2/image.png',uri=registry.uri(state.mount,route);
+  const route='layout/pages/2/image',uri=registry.uri(state.mount,route);
   const fresh=await service.resources.bind({...args,resourceUri:uri,intent:'image'});
   assert.notEqual(fresh.state.mount,state.mount);
   assert.equal(fresh.state.recipe.officeInputPolicy,'source-content-1');

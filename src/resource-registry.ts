@@ -310,12 +310,8 @@ export class ResourceRegistry {
     await validate(); aborted(signal);
     const path = state.source.sourcePath.replaceAll('\\', '/');
     const clean = (value: string) => value.replace(/[/\\\x00-\x1f\x7f]/g, '_');
-    const name = clean(basename(path)) || `document.${state.format}`;
-    const word = ['doc', 'docx'].includes(state.format);
+    const title = clean(basename(path)) || `document.${state.format}`;
     const identity = this.aliasIdentity(state);
-    const qualifiers = word ? [] : [state.recipe.selection?.sheet ? `sheet ${clean(state.recipe.selection.sheet)}` : '',
-      state.recipe.selection?.range ? `range ${state.recipe.selection.range.replace(':', '-')}` : '', state.recipe.intent === 'image' ? 'images' : ''].filter(Boolean);
-    const title = qualifiers.length ? `${name} (${qualifiers.join('; ')})` : name;
     const parent = clean(basename(dirname(path)));
     const embedded = state.source.embedding;
     const candidates = embedded ? this.embeddedAliases(state)
