@@ -1,15 +1,16 @@
 import { hash } from 'node:crypto';
 import { DocumentError } from './errors.js';
 import { isWordOmmlMetadata, OMML_NAMESPACES } from './office-math-omml-properties.js';
-import { canonicalSymbolFont, decodeSymbol, isPua } from './symbol-maps.js';
+import { canonicalSymbolFont, isPua } from './symbol-maps.js';
 import { Interner } from './value-interner.js';
 import { directWordCellBackground } from './word-cell-shading.js';
 import { integer, WordContext } from './word-context.js';
 import type { WordStyle } from './word-context.js';
+import { decodeWordFontSymbol } from './word-fonts.js';
 import { isWord, wordChild, wordFailures, WORD_NAMESPACES } from './word-package.js';
 import type { WordPackage } from './word-package.js';
 import { hasNonspace, stripWordSpace, wordTokens } from './word-text-space.js';
-import { attr, clarkName, eachNode, nodePath, someNode } from './word-xml.js';
+import { attr, clarkName, eachNode, nodePath, qualifiedAttr, someNode } from './word-xml.js';
 import { interpretWordOmml, type WordOmmlResult } from './word-omml.js';
 import type { XmlNode } from './word-xml.js';
 
@@ -489,7 +490,7 @@ export class WordGraphBuilder {
       let text: string, length: number;
       if (run.kind === 'symbol') {
         const source = this.byId.get(run.sourceId as string)!.attributes;
-        const [value, evidence] = decodeSymbol(source.font, source.char);
+        const [value, evidence] = decodeWordFontSymbol(source.font, source.char, source.style as WordStyle, this.context.embeddedFonts);
         if (canonicalSymbolFont(source.font) !== 'symbol' || value === undefined || Array.from(value).length !== 1 || isPua(value)) {
           text = EQ_SYMBOL_PLACEHOLDER;
           uninterpreted.push(run.sourceId);
@@ -674,8 +675,9 @@ export class WordGraphBuilder {
   }
 
   private symbol(element: XmlNode, story: StoryState, parent: BuildObject | null, ctx: WalkContext): void {
-    const code = attr(element, 'char') ?? '', codePoint = hexInteger(code);
-    const object = this.object(element, 'symbol', story, this.fieldParent(story, parent), { font: attr(element, 'font') ?? null, char: code,
+    const code = qualifiedAttr(element, 'char', WORD_NAMESPACES) ?? '', codePoint = hexInteger(code);
+    const font = qualifiedAttr(element, 'font', WORD_NAMESPACES) ?? null;
+    const object = this.object(element, 'symbol', story, this.fieldParent(story, parent), { font, char: code,
       codePoint: codePoint ?? null, style: ctx.style, disposition: ctx.excluded ? 'excluded' : 'unresolved', excludedFromDefault: ctx.excluded }, true);
     const stack = story.fields, open = stack.length ? stack[stack.length - 1]! : undefined;
     if (open && !open.result) {
@@ -716,7 +718,7 @@ export class WordGraphBuilder {
         });
         const object = this.object(element, 'equation', story, this.fieldParent(story, parent), { display: ctx.displayMath ?? false, sourceText,
           disposition: ctx.excluded ? 'excluded' : 'unresolved', excludedFromDefault: ctx.excluded, style: ctx.style }, true);
-        this.equationJobs.push({ object, omml: interpretWordOmml(element) });
+        this.equationJobs.push({ object, omml: interpretWordOmml(element, this.context, ctx.paragraphStyle) });
         for (const node of followingContent) this.walk(node, story, parent, ctx);
       } else this.opaque(element, story, parent, ctx);
       return;

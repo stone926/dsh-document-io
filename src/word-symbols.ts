@@ -1,6 +1,8 @@
 import { canonicalSymbolFont, decodeSymbol, hasPua, isPuaCode, symbolCode, symbolFontTable, symbolMarker } from './symbol-maps.js';
 import { resolveCharacterFont } from './word-context.js';
 import type { WordStyle } from './word-context.js';
+import { decodeWordFontSymbol } from './word-fonts.js';
+import type { WordEmbeddedFonts } from './word-fonts.js';
 import type { Attributes, BuildIssue, BuildObject, BuildRepresentation } from './word-graph-builder.js';
 
 export interface Materialized { issues: BuildIssue[]; representations: BuildRepresentation[] }
@@ -44,12 +46,12 @@ export function objectRepresentation(out: Materialized, object: BuildObject, rol
   return representation;
 }
 
-export function materializeSymbol(out: Materialized, object: BuildObject): void {
+export function materializeSymbol(out: Materialized, object: BuildObject, embedded?: WordEmbeddedFonts): void {
   const attributes = object.attributes;
-  const [text, evidence] = decodeSymbol(attributes.font, attributes.char ?? '');
+  const [text, evidence] = decodeWordFontSymbol(attributes.font, attributes.char ?? '', (attributes.style as WordStyle | undefined) ?? {}, embedded);
   if (text === undefined) {
     objectIssue(out, object, 'SYMBOL_PUA_UNMAPPED', 'Font symbol has no verified character mapping.',
-      { details: { originalFont: attributes.font ?? null, originalCode: attributes.char ?? null } });
+      { details: { originalFont: attributes.font ?? null, originalCode: attributes.char ?? null, mapping: evidence } });
     attributes.disposition = 'unresolved';
     const code = symbolCode(attributes.char ?? '');
     objectRepresentation(out, object, 'reading', code === undefined ? '[symbol: invalid code]' : marker(code),
@@ -98,7 +100,7 @@ function uniqueSymbolSlotFont(style: WordStyle): { slot: string; name: string } 
   return { slot: chosen.slot, name: chosen.name };
 }
 
-export function materializeText(out: Materialized, object: BuildObject, themeFonts?: ReadonlyMap<string, string>): void {
+export function materializeText(out: Materialized, object: BuildObject, themeFonts?: ReadonlyMap<string, string>, embedded?: WordEmbeddedFonts): void {
   const attributes = object.attributes, text = (attributes.text as string | undefined) ?? '';
   const style = (attributes.style as WordStyle | undefined) ?? {};
   if (!needsWordTextDecoding(text, style)) return;
@@ -110,12 +112,12 @@ export function materializeText(out: Materialized, object: BuildObject, themeFon
     const font = resolution.status === 'resolved' ? resolution.name as string | undefined : undefined;
     const table = font ? symbolFontTable(font) : undefined;
     if (isPuaCode(code)) {
-      let [mapped, proof] = font ? decodeSymbol(font, hex4(code)) : [undefined, {}];
+      let [mapped, proof] = decodeWordFontSymbol(font, hex4(code), style, embedded, resolution.slot);
       let usedResolution = resolution;
       let fallbackBasis: string | undefined;
-      if (mapped === undefined && code >= 0xf020 && code <= 0xf0ff && !table) {
+      if (mapped === undefined && code >= 0xf020 && code <= 0xf0ff && !table && !embedded?.has(font) && !style.conditionalTableStyle) {
         const fallback = uniqueSymbolSlotFont(style);
-        if (fallback) {
+        if (fallback && !embedded?.has(fallback.name)) {
           const [altMapped, altProof] = decodeSymbol(fallback.name, hex4(code));
           if (altMapped !== undefined) {
             mapped = altMapped;
@@ -128,7 +130,7 @@ export function materializeText(out: Materialized, object: BuildObject, themeFon
       materialized = true;
       if (mapped === undefined) {
         decoded += symbolMarker(code);
-        unknown.push({ scalarIndex: index, codePoint: `U+${hex4(code)}`, fontResolution: resolution });
+        unknown.push({ scalarIndex: index, ...proof, codePoint: `U+${hex4(code)}`, fontResolution: resolution });
       } else {
         decoded += mapped;
         evidence.push({ scalarIndex: index, ...(fallbackBasis ? { basis: fallbackBasis } : {}), fontResolution: usedResolution, ...proof });
@@ -153,7 +155,7 @@ export function materializeText(out: Materialized, object: BuildObject, themeFon
       { details: { characters: unknown, fontContext: style } });
   }
   if (evidence.length) {
-    objectIssue(out, object, 'SYMBOL_PUA_DECODED', 'Declared-font text decoded with locked mapping evidence.',
+    objectIssue(out, object, 'SYMBOL_PUA_DECODED', 'Declared-font text decoded with source mapping evidence.',
       { severity: 'info', details: { mappings: evidence } });
   }
   attributes.disposition = unknown.length ? 'unresolved' : 'represented';

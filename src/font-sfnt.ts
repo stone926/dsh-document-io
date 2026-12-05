@@ -1,4 +1,7 @@
 import { open } from 'node:fs/promises';
+import { parseCmap, type SfntCmap } from './font-cmap.js';
+
+export { parseCmap, type SfntCmap } from './font-cmap.js';
 
 export const SFNT_TRUETYPE = 0x00010000;
 export const SFNT_CFF = 0x4f54544f;
@@ -38,14 +41,6 @@ export interface SfntOs2Info {
   bitmapOnly: boolean;
   codePageRange1: number;
   codePageRange2: number;
-}
-
-export interface SfntCmap {
-  isSymbol: boolean;
-  hasUnicode: boolean;
-  covers(codePoint: number): boolean;
-  coversAll(sample: string): boolean;
-  hasSymbolByte(byte: number): boolean;
 }
 
 export interface SfntFaceHeader {
@@ -130,7 +125,7 @@ export function parseSfntTableDirectory(data: Buffer, offset: number, fileLength
     const checksum = data.readUInt32BE(entry + 4);
     const tableOffset = data.readUInt32BE(entry + 8);
     const length = data.readUInt32BE(entry + 12);
-    if (tableOffset + length > fileLength) return undefined;
+    if (tableOffset + length > fileLength || tables.has(tableTag)) return undefined;
     tables.set(tableTag, { tag: tableTag, checksum, offset: tableOffset, length });
   }
   return tables;
@@ -250,99 +245,6 @@ export function parseSfntNames(table: Buffer | undefined): SfntNameSet {
     else if (nameId === 6) postScriptNames.add(trimmed);
   }
   return { families: [...families], fullNames: [...fullNames], postScriptNames: [...postScriptNames] };
-}
-
-function cmapFormat4Lookup(subtable: Buffer, code: number): number {
-  if (subtable.length < 16 || code < 0 || code > 0xffff) return 0;
-  const segments = subtable.readUInt16BE(6) / 2;
-  if (!Number.isInteger(segments) || 16 + 8 * segments > subtable.length) return 0;
-  let low = 0;
-  let high = segments - 1;
-  while (low <= high) {
-    const mid = (low + high) >> 1;
-    const end = subtable.readUInt16BE(14 + mid * 2);
-    if (code > end) { low = mid + 1; continue; }
-    const start = subtable.readUInt16BE(16 + (segments + mid) * 2);
-    if (code < start) { high = mid - 1; continue; }
-    const delta = subtable.readInt16BE(16 + (segments * 2 + mid) * 2);
-    const rangePos = 16 + (segments * 3 + mid) * 2;
-    const rangeOffset = subtable.readUInt16BE(rangePos);
-    if (!rangeOffset) return (code + delta) & 0xffff;
-    const glyphPos = rangePos + rangeOffset + (code - start) * 2;
-    if (glyphPos + 2 > subtable.length) return 0;
-    const glyph = subtable.readUInt16BE(glyphPos);
-    return glyph ? (glyph + delta) & 0xffff : 0;
-  }
-  return 0;
-}
-
-function cmapFormat12Lookup(subtable: Buffer, code: number): number {
-  if (subtable.length < 16 || code < 0) return 0;
-  const groups = subtable.readUInt32BE(12);
-  if (16 + groups * 12 > subtable.length) return 0;
-  let low = 0;
-  let high = groups - 1;
-  while (low <= high) {
-    const mid = (low + high) >> 1;
-    const group = 16 + mid * 12;
-    const start = subtable.readUInt32BE(group);
-    const end = subtable.readUInt32BE(group + 4);
-    if (code < start) high = mid - 1;
-    else if (code > end) low = mid + 1;
-    else return subtable.readUInt32BE(group + 8) + code - start;
-  }
-  return 0;
-}
-
-export function parseCmap(table: Buffer | undefined): SfntCmap {
-  const unicodeSubtables: { format: 4 | 12; data: Buffer }[] = [];
-  const symbolSubtables: Buffer[] = [];
-  if (table && table.length >= 4) {
-    const count = table.readUInt16BE(2);
-    for (let i = 0; i < count; i++) {
-      const entry = 4 + i * 8;
-      if (entry + 8 > table.length) break;
-      const platform = table.readUInt16BE(entry);
-      const encoding = table.readUInt16BE(entry + 2);
-      const start = table.readUInt32BE(entry + 4);
-      if (start + 8 > table.length) continue;
-      const format = table.readUInt16BE(start);
-      if (format !== 4 && format !== 12) continue;
-      const length = format === 4 ? table.readUInt16BE(start + 2) : table.readUInt32BE(start + 4);
-      if (!length || start + length > table.length) continue;
-      const sub = table.subarray(start, start + length);
-      if (platform === 3 && encoding === 0 && format === 4) {
-        symbolSubtables.push(sub);
-      } else if (platform === 0 || (platform === 3 && (encoding === 1 || encoding === 10))) {
-        unicodeSubtables.push({ format, data: sub });
-      }
-    }
-  }
-  unicodeSubtables.sort((a, b) => b.format - a.format);
-  const covers = (codePoint: number): boolean => {
-    for (const sub of unicodeSubtables) {
-      const gid = sub.format === 12 ? cmapFormat12Lookup(sub.data, codePoint) : cmapFormat4Lookup(sub.data, codePoint);
-      if (gid !== 0) return true;
-    }
-    return false;
-  };
-  const hasSymbolByte = (byte: number): boolean => {
-    if (byte < 0 || byte > 0xff) return false;
-    for (const sub of symbolSubtables) {
-      if (cmapFormat4Lookup(sub, 0xf000 + byte) !== 0 || cmapFormat4Lookup(sub, byte) !== 0) return true;
-    }
-    return false;
-  };
-  return {
-    isSymbol: symbolSubtables.length > 0,
-    hasUnicode: unicodeSubtables.length > 0,
-    covers,
-    coversAll(sample: string): boolean {
-      for (const ch of sample) if (!covers(ch.codePointAt(0)!)) return false;
-      return true;
-    },
-    hasSymbolByte,
-  };
 }
 
 export function inspectFontBuffer(data: Buffer): SfntFaceHeader[] {

@@ -58,7 +58,7 @@ export function pdfPageDiagnostics(text: string, page: number, pua: PdfPuaAudit,
   if (counts.directionControls) alerts.push({ code: 'PDF_DIRECTION_CONTROLS', severity: 'info', count: counts.directionControls,
     message: 'Direction controls in the page reading appear as \\uXXXX escapes.' });
   if (counts.decodedPrivateUseCharacters) alerts.push({ code: 'SYMBOL_PUA_DECODED', severity: 'info',
-    message: 'Private-use characters were decoded using declared source fonts and locked symbol tables. The raw text and mapping evidence are retained.' });
+    message: 'Private-use characters were decoded using source font evidence. The raw text and mapping evidence are retained.' });
   if (declarationIssues) alerts.push({ code: 'PDF_DECLARATION_COVERAGE', severity: 'info',
     message: declarationIssues.sourceInspectionUnavailable
       ? 'Source declaration inspection was unavailable for this page. The reading uses the native extraction.'

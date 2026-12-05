@@ -83,7 +83,9 @@ try {
   }
   const files = await inventory(installed);
   assert.deepEqual(files.filter(name => name.endsWith('.js')), ['dist/cli.js', 'dist/ebook-worker.js', 'dist/index.js', 'dist/office-worker.js', 'dist/pdf-worker.js', 'dist/word-worker.js', 'dist/xlsx-worker.js']);
-  for (const needed of ['dist/index.d.ts', 'dist/cli.d.ts', 'dist/assets/symbol-maps.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md']) assert.ok(files.includes(needed), `Missing package file: ${needed}`);
+  for (const needed of [
+    'dist/index.d.ts', 'dist/cli.d.ts', 'dist/assets/symbol-maps.json', 'dist/assets/adobe-glyph-list.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
+  ]) assert.ok(files.includes(needed), `Missing package file: ${needed}`);
   assert.ok(!files.some(name => name.startsWith('worker/') || /(?:\.py[co]?$|(?:pyproject\.toml|uv\.lock)$)/.test(name)));
   assert.deepEqual(files.filter(name => name.startsWith('dist/contracts/')), [
     'error', 'export-arguments', 'export', 'grid', 'read-arguments', 'read',

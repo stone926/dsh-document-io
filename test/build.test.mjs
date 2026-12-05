@@ -100,6 +100,7 @@ test('production build is independent of dist, emits a closed package, and prote
     assert.deepEqual(Object.keys(shippedManifest.exports).sort(), ['.', './package.json']);
     assert.ok([...shippedFiles.keys()].some(name => name.startsWith('dist/contracts/') && name.endsWith('.json')));
     assert.ok(shippedFiles.has('dist/assets/symbol-maps.json'));
+    assert.ok(shippedFiles.has('dist/assets/adobe-glyph-list.json'));
     assert.ok(![...shippedFiles.keys()].some(name => name.startsWith('worker/') || /(?:\.py[co]?$|(?:pyproject\.toml|uv\.lock)$)/.test(name)));
     assert.ok(shippedFiles.has('dist/xlsx-worker.js'));
     assert.ok(![...shippedFiles.keys()].some(name => /(^|\/)(node_modules|maps|devDependencies)(\/|$)/i.test(name)));

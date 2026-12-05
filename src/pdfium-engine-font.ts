@@ -12,6 +12,32 @@ const MAX_FONT_NAME_BYTES = 4096;
 const PDFIUM_TYPE1_FONT = 1;
 export const PDFIUM_MAX_EMBEDDED_FONT_BYTES = 4 * 1024 ** 2;
 
+export function pdfiumEmbeddedFontSha256(runtime: PdfiumRuntime, font: Ptr): string | undefined {
+  if (runtime.api.FPDFFont_GetIsEmbedded(font) !== 1) return;
+  return withPdfiumFontBytes(runtime, font, (pointer, size) =>
+    createHash('sha256').update(runtime.mem.readBytes(pointer, size)).digest('hex'));
+}
+
+function withPdfiumFontBytes<T>(runtime: PdfiumRuntime, font: Ptr,
+  read: (pointer: Ptr, size: number) => T | undefined, external = false): T | undefined {
+  const sizePointer = runtime.alloc(8);
+  try {
+    if (!runtime.fontSizes.data(font, runtime.nullPointer, 0, sizePointer)) return;
+    const size = runtime.readSize(sizePointer);
+    if (size <= 0) return;
+    if (external) return read(runtime.nullPointer, size);
+    if (size > PDFIUM_MAX_EMBEDDED_FONT_BYTES) return;
+    const pointer = runtime.alloc(size);
+    try {
+      if (runtime.fontSizes.data(font, pointer, size, sizePointer) && runtime.readSize(sizePointer) === size) return read(pointer, size);
+    } finally {
+      runtime.free(pointer);
+    }
+  } finally {
+    runtime.free(sizePointer);
+  }
+}
+
 function declaredEncoding(name: string | undefined) {
   return symbolFontTable(name?.replace(/^[A-Z]{6}\+/, ''));
 }
@@ -65,23 +91,11 @@ export function pdfiumFontEvidence(runtime: PdfiumRuntime, textPage: Ptr, charac
     pointer, size, runtime.nullPointer));
   const embedded = api.FPDFFont_GetIsEmbedded(font);
   if (sourceFont !== baseFont || (embedded !== 0 && embedded !== 1)) return;
-  const sizePointer = runtime.alloc(8);
-  try {
-    if (!runtime.fontSizes.data(font, runtime.nullPointer, 0, sizePointer)) return;
-    const size = runtime.readSize(sizePointer);
-    if (size <= 0) return;
+  if (!declaredEncoding(baseFont)) return;
+  return withPdfiumFontBytes<PdfiumFontEvidence>(runtime, font, (pointer, size) => {
     if (!embedded) return { sourceFont, baseFont, embedded: false };
-    if (size > PDFIUM_MAX_EMBEDDED_FONT_BYTES) return;
-    const pointer = runtime.alloc(size);
-    try {
-      if (!runtime.fontSizes.data(font, pointer, size, sizePointer) || runtime.readSize(sizePointer) !== size) return;
-      const embeddedFontName = embeddedPostScriptName(runtime, pointer, size, baseFont);
-      if (embeddedFontName) return { sourceFont, baseFont, embedded: true, embeddedFontName,
-        embeddedFontSha256: createHash('sha256').update(runtime.mem.readBytes(pointer, size)).digest('hex') };
-    } finally {
-      runtime.free(pointer);
-    }
-  } finally {
-    runtime.free(sizePointer);
-  }
+    const embeddedFontName = embeddedPostScriptName(runtime, pointer, size, baseFont);
+    if (embeddedFontName) return { sourceFont, baseFont, embedded: true, embeddedFontName,
+      embeddedFontSha256: createHash('sha256').update(runtime.mem.readBytes(pointer, size)).digest('hex') };
+  }, !embedded);
 }

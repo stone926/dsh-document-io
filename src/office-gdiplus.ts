@@ -13,7 +13,7 @@ export const windowsMetafileBackend = (() => {
   try {
     const { version } = require(`${prebuild}/package.json`) as { version: string };
     require.resolve(prebuild);
-    return `windows-gdiplus/${prebuild}/${version}/fonts-v1`;
+    return `windows-gdiplus/${prebuild}/${version}/fonts-v2`;
   } catch { return undefined; }
 })();
 

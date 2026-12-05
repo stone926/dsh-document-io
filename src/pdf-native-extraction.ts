@@ -23,6 +23,7 @@ import type { PdfiumDocument } from './pdfium-engine.js';
 import { readPdfiumSource } from './pdfium-engine-document.js';
 import { pdfiumRuntime, pdfTextStage } from './pdfium-engine-runtime.js';
 import { SYMBOL_MAPS_FILE } from './symbol-maps.js';
+import { ADOBE_GLYPH_LIST_FILE } from './font-pua.js';
 
 export type { PdfNativeConfig } from './pdf-native-policy.js';
 
@@ -34,7 +35,7 @@ const bufferSha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).d
 
 async function implementationDigest() {
   const directory = new URL('./', import.meta.url);
-  const modules = (await readdir(directory)).filter(name => /^(?:pdf-worker|pdf-native-.+|pdfium-engine(?:-.+)?|pdfium-(?:wasm|linux)-fonts|pdfium-system-font-files|font-(?:sfnt|charset|catalog)|symbol-maps)\.js$/.test(name)).sort();
+  const modules = (await readdir(directory)).filter(name => /^(?:pdf-worker|pdf-native-.+|pdfium-engine(?:-.+)?|pdfium-(?:wasm|linux)-fonts|pdfium-system-font-files|font-(?:sfnt|charset|catalog|pua|cmap|post|glyph-names)|symbol-maps)\.js$/.test(name)).sort();
   const hash = createHash('sha256');
   for (const name of modules) hash.update(`${name}\0`).update(await readFile(new URL(name, directory)));
   const parser = await resolvedPackage(PDF_DECLARATION_PACKAGE, fileURLToPath(pdfDeclarationPackageEntry()));
@@ -44,6 +45,7 @@ async function implementationDigest() {
   });
   hash.update(`${PDF_DECLARATION_PACKAGE}\0${parser.version}\0`).update(distribution);
   hash.update('symbol_maps.json\0').update(await readFile(SYMBOL_MAPS_FILE));
+  hash.update('adobe-glyph-list.json\0').update(await readFile(ADOBE_GLYPH_LIST_FILE));
   return hash.digest('hex');
 }
 

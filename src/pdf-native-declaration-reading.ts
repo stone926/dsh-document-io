@@ -2,6 +2,7 @@ import type { PdfActualTextSpan, PdfDeclarationPage, PdfDeclarationShow } from '
 import type { PdfOffsetRange } from './pdf-native-source.js';
 import type { PdfDeclarationIssues } from './pdf-native-diagnostics.js';
 import type { PdfiumCharacter } from './pdfium-engine.js';
+import type { PdfSourcePua } from './pdf-native-embedded-font.js';
 
 interface ActualTextSource {
   pageId: string; type: PdfActualTextSpan['kind']; location: PdfActualTextSpan['location'];
@@ -66,7 +67,8 @@ export class PdfNativeRanges {
   }
 }
 
-export function logicalReading(records: BoundDeclaration[], native: PdfNativeRanges, maxCharacters: number): PdfLogicalReading['logical'] {
+export function logicalReading(records: BoundDeclaration[], native: PdfNativeRanges, maxCharacters: number,
+  sourcePua: ReadonlyMap<PdfiumCharacter, PdfSourcePua>): PdfLogicalReading['logical'] {
   if (!records.length) return;
   records.sort((left, right) => left.start - right.start || left.end - right.end || (left.paintOrder ?? 0) - (right.paintOrder ?? 0));
   const characters: PdfiumCharacter[] = [], declarations: PdfLogicalDeclaration[] = [];
@@ -88,10 +90,11 @@ export function logicalReading(records: BoundDeclaration[], native: PdfNativeRan
         characters.push(declaration.kind === 'ActualText'
           ? { ...original, textObjectIndex: undefined, font: undefined, unverifiedFontId: undefined } : original);
       }
-    } else if (end - start === 1 && text.length === 1) {
+    } else if (end - start === 1 && (text.length === 1 || sourcePua.has(native.characters[start]!))) {
       const original = native.characters[start]!;
       characters.push({ ...original, text, unicodeMapError: false,
-        ...(declaration.kind === 'ActualText' && { unverifiedFontId: undefined }) });
+        ...(declaration.kind === 'ActualText' ? { textObjectIndex: undefined, font: undefined, unverifiedFontId: undefined }
+          : { sourcePua: sourcePua.get(original) }) });
       cursor = end;
     } else {
       for (const scalar of text) characters.push({ text: scalar, bbox: null, fontName: undefined, fontSize: 0, generated: false, unicodeMapError: false });

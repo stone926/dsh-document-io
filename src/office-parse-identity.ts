@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { SYMBOL_MAPS_FILE } from './symbol-maps.js';
+import { ADOBE_GLYPH_LIST_FILE } from './font-pua.js';
 import { createRequire } from 'node:module';
 import { windowsMetafileBackend } from './office-gdiplus.js';
 import { crossPlatformMetafileBackend } from './office-metafile-svg.js';
@@ -27,6 +28,7 @@ async function digestModules(): Promise<string> {
     batch.forEach((name, index) => hash.update(name).update(buffers[index]!));
   }
   hash.update(await readFile(SYMBOL_MAPS_FILE));
+  hash.update(await readFile(ADOBE_GLYPH_LIST_FILE));
   hash.update(JSON.stringify({ sharp: await sharpInstallationIdentity(), windowsMetafile: windowsMetafileBackend ?? null, crossPlatformMetafile: crossPlatformMetafileBackend }));
   for (const name of ['fflate', 'saxes', 'iconv-lite', 'string-width']) hash.update(name).update(require(name + '/package.json').version);
   hash.update(process.versions.unicode ?? '').update(process.platform).update(process.arch);

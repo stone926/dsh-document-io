@@ -97,35 +97,19 @@ export function joinedParagraphs(body: XmlNode | undefined, slideNumber?: number
 type Marker = { kind: 'bullet'; label: string } | { kind: 'number' } | false;
 interface BulletFonts { latin?: string; symbol?: string; charset?: string }
 
-const WEBDINGS_BULLETS = new Map<number, string>([
-  [0x33, '◂'], [0x34, '▸'], [0x35, '▴'], [0x36, '▾'],
-  [0x3d, '•'], [0x61, '✓'], [0x67, '■'], [0x6e, '▪'], [0x72, '✕'],
-]);
-const DINGBAT_BULLET_FONT = /^(?:webdings|wingdings(?:\s*[23])?|marlett|monotype\s+sorts|zapf\s*dingbats)$/iu;
-
 function decodeBulletChar(char: string | undefined, fonts: BulletFonts): string {
   if (!char) return '-';
   let out = '';
   for (const scalar of char) {
     const code = scalar.codePointAt(0)!;
     const font = isPuaCode(code) ? fonts.symbol : fonts.latin;
-    const lowByte = code >= 0xf000 && code <= 0xf0ff ? code & 0xff : code;
-    if (font && /^webdings$/iu.test(font.trim())) {
-      const mapped = WEBDINGS_BULLETS.get(lowByte);
-      if (mapped) {
-        out += mapped;
-        continue;
-      }
-      return '•';
-    }
-    const isSymbol = canonicalSymbolFont(font) !== undefined;
-    if (isSymbol && (code >= 0x20 && code <= 0xff || code >= 0xf000 && code <= 0xf0ff)) {
+    if (canonicalSymbolFont(font) && (code >= 0x20 && code <= 0xff || isPuaCode(code))) {
       const [decoded] = decodeSymbol(font, code.toString(16).toUpperCase().padStart(4, '0'));
       if (decoded === undefined) return '-';
       out += decoded;
     } else if (isPuaCode(code) || code < 0x20) {
       return '-';
-    } else if ((fonts.charset === '2' || (font !== undefined && DINGBAT_BULLET_FONT.test(font.trim())))
+    } else if ((fonts.charset === '2' || font?.trim().toLowerCase() === 'marlett')
       && /[A-Za-z0-9]/u.test(scalar)) {
       return '•';
     } else {

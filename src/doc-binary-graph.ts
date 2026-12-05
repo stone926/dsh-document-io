@@ -7,6 +7,7 @@ import { createDocBinarySymbolResolver, type DocBinarySymbolResolver } from './d
 import { publishDocFieldPicture } from './doc-field-picture.js';
 import type { DocFieldEntry, DocFieldEquation } from './doc-fields-types.js';
 import { DocumentError, memoryFailure } from './errors.js';
+import { isPuaCode, symbolMarker } from './symbol-maps.js';
 import { CachedWordPictureError } from './word-cached-picture.js';
 import type { WordGraph, WordObject, WordRepresentation, WordStory } from './word-types.js';
 
@@ -228,7 +229,10 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
       const old = pending;
       pending = undefined;
       if (!compressed && code >= 0xdc00 && code <= 0xdfff) {
-        add(String.fromCharCode(old.unit.code, code), old.unit.cp, 2, [old.unit.range, range], old.excluded);
+        const scalar = String.fromCharCode(old.unit.code, code);
+        const point = scalar.codePointAt(0)!;
+        const unresolved = isPuaCode(point);
+        add(unresolved ? symbolMarker(point) : scalar, old.unit.cp, 2, [old.unit.range, range], old.excluded, unresolved);
         continue;
       }
       utf16Invalid(old.unit, old.excluded);
@@ -296,14 +300,12 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
       } else {
         add('(', cp, 1, [range], excluded);
       }
-    } else if (!compressed && code >= 0xf020 && code <= 0xf0ff) {
+    } else if (!compressed && isPuaCode(code)) {
       const resolved = getSymbols()?.resolvePua(cp, range.offset, range.byteLength, code);
       if (resolved?.kind === 'decoded') {
         add(resolved.text, cp, 1, [range], excluded);
-      } else if (resolved?.kind === 'unmapped') {
-        add(resolved.marker, cp, 1, [range], excluded, true);
       } else {
-        add(String.fromCharCode(code), cp, 1, [range], excluded);
+        add(symbolMarker(code), cp, 1, [range], excluded, true);
       }
     } else if (code >= 9 && code <= 12) {
       add(code === 9 ? '\t' : code === 12 ? '[DOC page break]' : '\n', cp, 1, [range], excluded, code === 12);

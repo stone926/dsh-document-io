@@ -7,7 +7,8 @@ import { build, objectsOf } from './word-docx-fixture.js';
 for (const [font, byte, expected] of [
   ['Symbol', 'F0CD', '⊆'], ['Symbol', 'F0E6', '⎛'], ['Symbol', '6EB6', '溶'], ['Wingdings', 'F043', '👍'], ['Wingdings 2', 'F043', '👉'],
   ['Wingdings', 'F0FC', '✓'], ['Wingdings', '00FC', '✓'], ['Wingdings', 'F0FE', '🗹'], ['wingdings 3', 'F021', '⭠'], ['Wingdings 2', 'F050', '🗸'],
-  ['Wingdings', 'F0FF'], ['Wingdings', 'F07F'], ['Symbol', 'D800'], ['Webdings', 'F079'], ['My Symbol', 'F0CD'],
+  ['Wingdings', 'F0FF'], ['Wingdings', 'F07F'], ['Symbol', 'D800'], ['Webdings', 'F079', '⊖'], ['My Symbol', 'F0CD'],
+  ['Webdings', 'F069', '🛈'], ['Webdings', 'F07F'], ['ZapfDingbats', 'F028', '✈'], ['Zapf Dingbats', '0090'],
   ['Monotype Sorts', 'F034', '✔'], ['Monotype Sorts', '0038', '✘'], ['Monotype Sorts', 'F033'], ['Monotype Sorts 2', 'F038'],
 ]) test(`${font} 的 ${byte} 保留字表的映射边界`, () => {
   const [text, proof] = decodeSymbol(font, byte);
@@ -16,6 +17,21 @@ for (const [font, byte, expected] of [
   else if (expected) {
     assert.equal(proof.mappedByte, Number.parseInt(byte.slice(-2), 16));
     assert.equal(proof.mapSha256, symbolFontTable(font).evidence.mapSha256);
+  }
+});
+
+test('archived private-use positions resolve only within the declared encoding', () => {
+  for (const [font, code, expected, byte] of [
+    ['SymbolMT', 'F8EB', '⎛', 0xe6], ['Symbol', 'F8F4', '⎪', 0xef],
+    ['ZapfDingbats', 'F8D7', '❨', 0x80], ['Zapf Dingbats', 'F8E4', '❵', 0x8d],
+  ]) {
+    const [decoded, evidence] = decodeSymbol(font, code);
+    assert.equal(decoded, expected);
+    assert.equal(evidence.mappedByte, byte);
+    assert.match(evidence.encodingReduction, /archived/);
+  }
+  for (const [font, code] of [['Wingdings', 'F8EB'], ['Symbol', 'F8D7'], ['Symbol', 'F8FF'], ['Zapf Dingbats', '10F8D7']]) {
+    assert.equal(decodeSymbol(font, code)[0], undefined);
   }
 });
 

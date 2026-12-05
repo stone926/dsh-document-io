@@ -133,6 +133,44 @@ function serializePdfObjects(objects) {
   return Buffer.from(pdf, 'latin1');
 }
 
+const puaFont = Buffer.from('AAEAAAAKAIAAAwAgT1MvMkWiM/sAAAEoAAAAYGNtYXDnC91gAAABkAAAAExnbHlmYPVTSgAAAeQAAABOaGVhZCGmW6YAAACsAAAANmhoZWEFUgG6AAAA5AAAACRobXR4AlgAAAAAAYgAAAAIbG9jYQATACcAAAHcAAAACG1heHAABgAKAAABCAAAACBuYW1lFqPtcwAAAjQAAAD8cG9zdAADAAAAAAMwAAAAIAABAAAAAQAACjE7PV8PPPUAAQPoAAAAAOAdDAAAAAAA4B0MAAAUAAACRALGAAAAAwACAAAAAAAAAAEAAAMg/zgAAAJYAAAAKAIwAAEAAAAAAAAAAAAAAAAAAAABAAEAAAADAAgAAgAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwJYAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACBEAAAAAAAAAAAAAAAPz8/PwAAAEHgBwMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAACWAAAAAAAAAAAAAIAAAADAAAAFAADAAEAAAAUAAQAOAAAAAoACAACAAIAQQOU4APgB///AAAAQQOU4APgB////8H8bR/+H/sAAQAAAAAAAAAAAAAAAAAAABMAJwACABQAAAJEAsYAAgAFAAAzIQEDExMUAjD+6JubmwLG/ZQBhv56AAIAHgAAAjoCbAADAAcAADMhESETESERHgIc/eR9ASICbP4RAXL+jgAAAAAACABmAAEAAAAAAAEADAAAAAEAAAAAAAIABwAMAAEAAAAAAAQAFAATAAEAAAAAAAYACwAnAAMAAQQJAAEAGAAyAAMAAQQJAAIADgBKAAMAAQQJAAQAKABYAAMAAQQJAAYAFgCAUHJvb2YgR2x5cGhzUmVndWxhclByb29mIEdseXBocyBSZWd1bGFyUHJvb2ZHbHlwaHMAUAByAG8AbwBmACAARwBsAHkAcABoAHMAUgBlAGcAdQBsAGEAcgBQAHIAbwBvAGYAIABHAGwAeQBwAGgAcwAgAFIAZQBnAHUAbABhAHIAUAByAG8AbwBmAEcAbAB5AHAAaABzAAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', 'base64');
+
+const cidSymbolFont = Buffer.from('AAEAAAAKAIAAAwAgT1MvMkWiM/sAAAEoAAAAYGNtYXDxuu+eAAABkAAAADRnbHlmsX4KGQAAAcwAAABmaGVhZCGmW5wAAACsAAAANmhoZWEFPgHOAAAA5AAAACRobXR4AlgAAAAAAYgAAAAIbG9jYQAfADMAAAHEAAAACG1heHAACAASAAABCAAAACBuYW1l+FtygQAAAjQAAAC3cG9zdAADAAAAAALsAAAAIAABAAAAAQAAkF6fhF8PPPUAAQPoAAAAAOAdDAAAAAAA4B0MAAAeAAACOgK8AAAAAwACAAAAAAAAAAEAAAMg/zgAAAJYAAAAPAIcAAEAAAAAAAAAAAAAAAAAAAABAAEAAAADABAABAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwJYAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACBEAAAAAAAAAAAAAAAPz8/PwAAAEHgBwMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAACWAAAAAAAAAAAAAEAAwAAAAAADAAEACgAAAAGAAQAAQAC8CTw5v//AADwJPDm//8P3Q8cAAEAAAAAAAAAAAAAAB8AMwAEAB4AAAIXArwAAwAHAAsADwAAMyE1ITUhNSE1ITUhATMRIx4B9P4MAan+VwH0/gwBn1paWtda11r9ngIIAAIAHgAAAjoCbAADAAcAADMhESETESERHgIc/eR9ASICbP4RAXL+jgAAAAAACABmAAEAAAAAAAEABgAAAAEAAAAAAAIABwAGAAEAAAAAAAQADgANAAEAAAAAAAYABgAAAAMAAQQJAAEADAAbAAMAAQQJAAIADgAnAAMAAQQJAAQAHAA1AAMAAQQJAAYADAAbU3ltYm9sUmVndWxhclN5bWJvbCBSZWd1bGFyAFMAeQBtAGIAbwBsAFIAZQBnAHUAbABhAHIAUwB5AG0AYgBvAGwAIABSAGUAZwB1AGwAYQByAAADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'base64');
+
+export function pdfCidPuaBytes({ unicode = 'E007', glyphId = 1, cid = 42, identity = false, malformedMap = false, actualText,
+  symbol = false, fontFile = symbol ? cidSymbolFont : puaFont } = {}) {
+  const objects = ['', '', ''];
+  const add = value => objects.push(value);
+  const stream = (bytes, attributes = '') => {
+    const data = Buffer.from(bytes);
+    return `<< /Length ${data.length}${attributes} >>\nstream\n${data.toString('latin1')}\nendstream`;
+  };
+  const map = Buffer.alloc((cid + 1) * 2 + Number(malformedMap));
+  map.writeUInt16BE(glyphId, cid * 2);
+  const cidMap = identity ? '/Identity' : `${add(stream(map))} 0 R`;
+  const fontName = symbol ? 'Symbol' : 'ProofGlyphs';
+  const program = add(stream(fontFile, ` /Length1 ${fontFile.length}`));
+  const descriptor = add(`<< /Type /FontDescriptor /FontName /${fontName} /Flags 4 /FontBBox [0 -200 600 800]
+    /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 750 /StemV 80 /FontFile2 ${program} 0 R >>`);
+  const descendant = add(`<< /Type /Font /Subtype /CIDFontType2 /BaseFont /${fontName} /FontDescriptor ${descriptor} 0 R
+    /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /CIDToGIDMap ${cidMap} /DW 600 >>`);
+  const code = cid.toString(16).toUpperCase().padStart(4, '0');
+  const cmap = add(stream(`/CIDInit /ProcSet findresource begin 12 dict begin begincmap
+    /CMapName /FixtureToUnicode def /CMapType 2 def
+    1 begincodespacerange <0000> <FFFF> endcodespacerange
+    1 beginbfchar <${code}> <${unicode}> endbfchar
+    endcmap CMapName currentdict /CMap defineresource pop end end`));
+  const font = add(`<< /Type /Font /Subtype /Type0 /BaseFont /${fontName} /Encoding /Identity-H
+    /DescendantFonts [${descendant} 0 R] /ToUnicode ${cmap} 0 R >>`);
+  const show = `BT /F1 50 Tf 50 600 Td <${code}> Tj ET`;
+  const content = add(stream(actualText ? `/Span << /ActualText <FEFF${actualText}> >> BDC ${show} EMC` : show));
+  objects[0] = '<< /Type /Catalog /Pages 2 0 R >>';
+  objects[1] = '<< /Type /Pages /Count 1 /Kids [3 0 R] >>';
+  objects[2] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${font} 0 R >> >>
+    /Contents ${content} 0 R >>`;
+  return serializePdfObjects(objects);
+}
+
 export function pdfRenderCalibration() {
   const objects = ['', '', ''];
   const add = value => objects.push(value);

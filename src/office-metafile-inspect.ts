@@ -1,6 +1,6 @@
 import { decodeGdiFaceName, decodeGdiText, GDI_CHARSET_DEFAULT } from './font-charset.js';
 import { restoredWmfStateIndex } from './office-metafile-wmf-state.js';
-import { canonicalSymbolFont } from './symbol-maps.js';
+import { canonicalSymbolFont, symbolEncodingByte, symbolFontTable } from './symbol-maps.js';
 
 export interface MetafileFontUsage {
   kind: 'wmf' | 'emf' | 'emf+';
@@ -44,10 +44,11 @@ function collectSymbolBytes(usage: MetafileFontUsage, bytes: Buffer): void {
 }
 
 function collectSymbolUtf16(usage: MetafileFontUsage, text: string): void {
+  const table = symbolFontTable(usage.canonicalSymbol);
   for (const scalar of text) {
     const code = scalar.codePointAt(0)!;
-    if (code >= 0xf020 && code <= 0xf0ff) pushUnique(usage.symbolBytes, code - 0xf000);
-    else if (code >= 0x20 && code <= 0xff) pushUnique(usage.symbolBytes, code);
+    const byte = table && symbolEncodingByte(table, code);
+    if (byte !== undefined && byte >= 0x20) pushUnique(usage.symbolBytes, byte);
     else if (code > 0x20) pushUnique(usage.sampleCodePoints, code);
   }
 }

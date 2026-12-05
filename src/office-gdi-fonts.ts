@@ -4,7 +4,8 @@ import { isAbsolute, join } from 'node:path';
 import { asciiAliasForCjkFont, codePageForCharset, fontFamiliesMatch, GDI_CHARSET_ANSI, GDI_CHARSET_DEFAULT, GDI_CHARSET_SYMBOL } from './font-charset.js';
 import { FontCatalog, sharedFontCatalog } from './font-catalog.js';
 import { inspectMetafileFonts, type MetafileFontUsage } from './office-metafile-inspect.js';
-import { decodeSymbol, symbolFontTable } from './symbol-maps.js';
+import { rewriteEmfMissingSymbolFonts, type EmfSymbolFallbackPlan } from './office-metafile-symbol-rewrite.js';
+import { symbolFontTable } from './symbol-maps.js';
 
 const require = createRequire(import.meta.url);
 const prebuild = process.platform === 'win32' && (process.arch === 'x64' || process.arch === 'arm64')
@@ -12,7 +13,6 @@ const prebuild = process.platform === 'win32' && (process.arch === 'x64' || proc
 
 const FR_PRIVATE = 0x10;
 const GGI_MARK_NONEXISTING_GLYPHS = 0x01;
-const ETO_GLYPH_INDEX = 0x0010;
 const MAX_REGISTERED_PRIVATE_FONTS = 128;
 
 export interface MetafileFontEntryReport {
@@ -23,6 +23,7 @@ export interface MetafileFontEntryReport {
   sourceSha256?: string;
   basis?: string;
   missingGlyphCount?: number;
+  unverifiedGlyphCount?: number;
   glyphIndexUsed?: boolean;
 }
 
@@ -44,6 +45,7 @@ interface Gdi32Api {
   probe(faceName: string, charset: number, weight: number, italic: boolean, pitchAndFamily: number, sampleCodePoints?: readonly number[]): {
     actual: string;
     missingGlyphCount: number;
+    unverifiedGlyphCount: number;
   };
   addPrivateFont(path: string): boolean;
   removePrivateFont(path: string): boolean;
@@ -99,8 +101,10 @@ function startGdi32(): Gdi32Api | undefined {
 
     const acp = getAcp();
     const probe = (faceName: string, charset: number, weight: number, italic: boolean, pitchAndFamily: number, sampleCodePoints?: readonly number[]) => {
+      const sample = sampleCodePoints?.filter(cp => cp > 0x20) ?? [];
+      const unavailable = { actual: '', missingGlyphCount: 0, unverifiedGlyphCount: sample.length };
       const hdc = createDc(null);
-      if (!hdc) return { actual: '', missingGlyphCount: 0 };
+      if (!hdc) return unavailable;
       try {
         const faceArr = new Uint16Array(32);
         for (let i = 0; i < Math.min(faceName.length, 31); i++) faceArr[i] = faceName.charCodeAt(i);
@@ -110,26 +114,27 @@ function startGdi32(): Gdi32Api | undefined {
           lfOutPrecision: 0, lfClipPrecision: 0, lfQuality: 0, lfPitchAndFamily: pitchAndFamily & 0xff,
           lfFaceName: Array.from(faceArr),
         });
-        if (!hfont) return { actual: '', missingGlyphCount: 0 };
+        if (!hfont) return unavailable;
         const prev = selectObj(hdc, hfont);
         try {
+          if (!prev) return unavailable;
           const out = new Uint16Array(64);
           const count = getTextFace(hdc, 64, out);
           let actual = '';
           for (let i = 0; i < count && out[i] !== 0; i++) actual += String.fromCharCode(out[i]!);
           let missingGlyphCount = 0;
-          if (sampleCodePoints && sampleCodePoints.length) {
-            const bmp = sampleCodePoints.filter(cp => cp > 0x20 && cp <= 0xffff);
-            if (bmp.length) {
-              const chars = new Uint16Array(bmp);
-              const indices = new Uint16Array(bmp.length);
-              const ok = getGlyphIndices(hdc, chars, bmp.length, indices, GGI_MARK_NONEXISTING_GLYPHS);
-              if (ok !== 0xffffffff) {
-                for (let i = 0; i < bmp.length; i++) if (indices[i] === 0xffff) missingGlyphCount++;
-              }
+          let unverifiedGlyphCount = sample.length;
+          const bmp = sample.filter(cp => cp <= 0xffff);
+          if (bmp.length) {
+            const chars = new Uint16Array(bmp);
+            const indices = new Uint16Array(bmp.length);
+            const checked = getGlyphIndices(hdc, chars, bmp.length, indices, GGI_MARK_NONEXISTING_GLYPHS);
+            if (checked === bmp.length) {
+              unverifiedGlyphCount -= checked;
+              for (const index of indices) if (index === 0xffff) missingGlyphCount++;
             }
           }
-          return { actual, missingGlyphCount };
+          return { actual, missingGlyphCount, unverifiedGlyphCount };
         } finally {
           if (prev) selectObj(hdc, prev);
           deleteObj(hfont);
@@ -250,132 +255,13 @@ function patchEmfFontCharsets(emf: Buffer, offsets: readonly number[]): Buffer {
   return copy;
 }
 
-interface EmfSymbolFallbackPlan {
-  canonicalSymbol: string;
-  replacementFace: string;
-}
-
-export function rewriteEmfMissingSymbolFonts(emf: Buffer, replacements: ReadonlyMap<string, EmfSymbolFallbackPlan>): Buffer {
-  if (emf.length < 108 || emf.readUInt32LE(0) !== 1 || emf.toString('latin1', 40, 44) !== ' EMF') return emf;
-  const headerSize = emf.readUInt32LE(4);
-  const end = Math.min(emf.length, emf.readUInt32LE(48));
-  const chunks: Buffer[] = [Buffer.from(emf.subarray(0, headerSize))];
-  const fontPlans = new Map<number, EmfSymbolFallbackPlan | null>();
-  const stack: (EmfSymbolFallbackPlan | null | undefined)[] = [];
-  let activePlan: EmfSymbolFallbackPlan | null | undefined;
-  let modified = false;
-
-  let pos = headerSize;
-  while (pos + 8 <= end) {
-    const type = emf.readUInt32LE(pos);
-    const size = emf.readUInt32LE(pos + 4);
-    if (size < 8 || pos + size > end) return emf;
-    let record = emf.subarray(pos, pos + size);
-
-    if (type === 82 && size >= 104) {
-      const ihFont = record.readUInt32LE(8);
-      const faceName = record.subarray(40, 104).toString('utf16le').replace(/\0.*$/, '').trim();
-      const plan = replacements.get(faceName.toLowerCase()) ?? null;
-      fontPlans.set(ihFont, plan);
-      if (plan) {
-        const patched = Buffer.from(record);
-        patched[35] = GDI_CHARSET_DEFAULT;
-        patched.fill(0, 40, 104);
-        const encoded = Buffer.from(plan.replacementFace.slice(0, 31), 'utf16le');
-        encoded.copy(patched, 40);
-        record = patched;
-        modified = true;
-      }
-    } else if (type === 37 && size >= 12) {
-      const ihObject = record.readUInt32LE(8);
-      if (ihObject >= 0x80000000) {
-        if (ihObject >= 0x8000000a && ihObject <= 0x80000011) activePlan = undefined;
-      } else if (fontPlans.has(ihObject)) {
-        activePlan = fontPlans.get(ihObject);
-      }
-    } else if (type === 40 && size >= 12) {
-      fontPlans.delete(record.readUInt32LE(8));
-    } else if (type === 33) {
-      stack.push(activePlan);
-    } else if (type === 34 && size >= 12) {
-      const saved = record.readInt32LE(8);
-      if (saved < 0) {
-        for (let i = 0; i < -saved && stack.length; i++) activePlan = stack.pop();
-      } else if (saved > 0 && saved <= stack.length) {
-        activePlan = stack[saved - 1];
-        stack.length = saved - 1;
-      }
-    } else if ((type === 84 || type === 83) && activePlan && size >= 76) {
-      const chars = record.readUInt32LE(44);
-      const offString = record.readUInt32LE(48);
-      const options = record.readUInt32LE(52);
-      const offDx = record.readUInt32LE(72);
-      const table = symbolFontTable(activePlan.canonicalSymbol);
-      if (table && chars > 0 && !(options & ETO_GLYPH_INDEX)) {
-        const stride = type === 84 ? 2 : 1;
-        if (offString >= 76 && offString + chars * stride <= size) {
-          const decodedUnits: number[] = [];
-          let anyMapped = false;
-          for (let i = 0; i < chars; i++) {
-            const raw = type === 84 ? record.readUInt16LE(offString + i * 2) : record[offString + i]!;
-            const byte = raw >= 0xf000 && raw <= 0xf0ff ? raw - 0xf000 : raw <= 0xff ? raw : -1;
-            const mapped = byte >= 0 ? table.bytes.get(byte) : undefined;
-            if (mapped !== undefined && mapped.length === 1) {
-              decodedUnits.push(mapped.charCodeAt(0));
-              anyMapped = true;
-            } else if (raw >= 0xf020 && raw <= 0xf0ff) {
-              decodedUnits.push(raw);
-            } else {
-              decodedUnits.push(raw);
-            }
-          }
-          if (anyMapped) {
-            if (type === 84) {
-              const patched = Buffer.from(record);
-              for (let i = 0; i < chars; i++) patched.writeUInt16LE(decodedUnits[i]!, offString + i * 2);
-              record = patched;
-              modified = true;
-            } else {
-              const dxCount = offDx >= 76 && offDx + chars * 4 <= size ? chars : 0;
-              const strBytes = chars * 2;
-              const strPadded = (strBytes + 3) & ~3;
-              const newOffString = 76;
-              const newOffDx = dxCount ? newOffString + strPadded : 0;
-              const newSize = newOffString + strPadded + dxCount * 4;
-              const rebuilt = Buffer.alloc(newSize);
-              record.copy(rebuilt, 0, 0, 76);
-              rebuilt.writeUInt32LE(84, 0);
-              rebuilt.writeUInt32LE(newSize, 4);
-              rebuilt.writeUInt32LE(newOffString, 48);
-              rebuilt.writeUInt32LE(newOffDx, 72);
-              for (let i = 0; i < chars; i++) rebuilt.writeUInt16LE(decodedUnits[i]!, newOffString + i * 2);
-              if (dxCount) record.copy(rebuilt, newOffDx, offDx, offDx + dxCount * 4);
-              record = rebuilt;
-              modified = true;
-            }
-          }
-        }
-      }
-    }
-
-    chunks.push(record);
-    if (type === 14) break;
-    pos += size;
-  }
-
-  if (!modified) return emf;
-  const output = Buffer.concat(chunks);
-  output.writeUInt32LE(output.length, 48);
-  return output;
-}
-
 export interface WindowsMetafileFontOptions {
   catalog?: FontCatalog;
   disablePrivateRegistration?: boolean;
 }
 
-export async function prepareWindowsMetafile(data: Buffer, options: WindowsMetafileFontOptions = {}): Promise<PreparedWindowsMetafile> {
-  const api = gdi32Api();
+export async function prepareWindowsMetafile(data: Buffer, options: WindowsMetafileFontOptions = {},
+  api = gdi32Api()): Promise<PreparedWindowsMetafile> {
   const summary = inspectMetafileFonts(data);
   if (!api || !summary.hasText || !summary.usedFonts.length) {
     return {
@@ -391,6 +277,12 @@ export async function prepareWindowsMetafile(data: Buffer, options: WindowsMetaf
   const wmfPatches: { offset: number; faceAscii?: string; charset?: number }[] = [];
   const emfCharsetPatches: number[] = [];
   const missingSymbolFallbacks = new Map<string, EmfSymbolFallbackPlan>();
+  const pendingReports = new Map<string, { report: MetafileFontEntryReport; actual: string; basis: string }>();
+  const usages = new Map<string, number>();
+  for (const usage of summary.usedFonts) {
+    const family = usage.faceName.toLowerCase();
+    usages.set(family, (usages.get(family) ?? 0) + 1);
+  }
 
   const registerLocalFont = async (usage: MetafileFontUsage): Promise<{
     registered: boolean; sha256?: string; symbolOnly?: boolean;
@@ -422,6 +314,8 @@ export async function prepareWindowsMetafile(data: Buffer, options: WindowsMetaf
     let status: MetafileFontEntryReport['status'] = exact ? 'exact' : 'missing';
     let sourceSha256: string | undefined;
     let basis: string | undefined;
+    const family = usage.faceName.toLowerCase();
+    let fallback: { plan: EmfSymbolFallbackPlan; actual: string; basis: string } | undefined;
 
     if (!exact && usage.kind === 'wmf' && usage.rawFaceBytes?.some(b => b >= 0x80)) {
       const targetCp = codePageForCharset(usage.charset);
@@ -464,18 +358,20 @@ export async function prepareWindowsMetafile(data: Buffer, options: WindowsMetaf
       }
     }
 
-    if (!exact && usage.canonicalSymbol && !usage.usedWithGlyphIndex && usage.kind !== 'emf+') {
+    if (!exact && usage.canonicalSymbol && !usage.usedWithGlyphIndex && !summary.hasEmfPlusText && usages.get(family) === 1) {
       const table = symbolFontTable(usage.canonicalSymbol);
-      const targetPoints: number[] = [];
-      let unmapped = 0;
-      for (const byte of usage.symbolBytes) {
-        const [mapped] = decodeSymbol(usage.canonicalSymbol, byte.toString(16).toUpperCase().padStart(2, '0'));
-        if (mapped) {
-          const cp = mapped.codePointAt(0)!;
-          if (!targetPoints.includes(cp)) targetPoints.push(cp);
-        } else unmapped++;
+      const mapped = usage.symbolBytes.map(byte => table?.bytes.get(byte));
+      const unmapped = mapped.filter(text => text === undefined).length + usage.sampleCodePoints.length;
+      const multipleUnits = mapped.some(text => text !== undefined && text.length !== 1);
+      if (unmapped) {
+        warnings.push(`Metafile font "${usage.faceName}" contains ${unmapped} code(s) without a verified Unicode equivalent for Windows rendering.`);
       }
-      if (table && targetPoints.length) {
+      if (multipleUnits) {
+        warnings.push(`Metafile font "${usage.faceName}" requires multi-unit Unicode replacements that Windows metafile substitution cannot preserve with the source character spacing.`);
+      }
+      if (table && mapped.length && !unmapped && !multipleUnits) {
+        const verifiedPoints = new Set(mapped.map(text => text!.charCodeAt(0)));
+        const targetPoints = [...verifiedPoints];
         const unicodeFace = await catalog.findCovering(targetPoints, { symbolMath: true });
         const replacementFace = unicodeFace?.families[0];
         if (replacementFace) {
@@ -490,18 +386,12 @@ export async function prepareWindowsMetafile(data: Buffer, options: WindowsMetaf
               verify = api.probe(replacementFace, GDI_CHARSET_DEFAULT, usage.weight, usage.italic, 0, targetPoints);
             }
           }
-          if (verify.missingGlyphCount < targetPoints.length) {
-            missingSymbolFallbacks.set(usage.faceName.toLowerCase(), {
-              canonicalSymbol: usage.canonicalSymbol,
-              replacementFace,
-            });
-            status = 'symbol-unicode-fallback';
-            basis = `verified-symbol-map-unicode-fallback:${table.evidence.mapVersion}`;
-            probe = verify;
-            warnings.push(`Metafile font "${usage.faceName}" is not installed; rendered verified symbol mappings with "${verify.actual}".`);
-            if (unmapped > 0) {
-              warnings.push(`Metafile font "${usage.faceName}" contains ${unmapped} unmapped symbol code(s) without a verified Unicode equivalent.`);
-            }
+          if (fontFamiliesMatch(replacementFace, verify.actual) && !verify.missingGlyphCount && !verify.unverifiedGlyphCount) {
+            fallback = {
+              plan: { canonicalSymbol: usage.canonicalSymbol, replacementFace, verifiedPoints },
+              actual: verify.actual,
+              basis: `verified-symbol-map-unicode-fallback:${table.evidence.mapVersion}`,
+            };
           }
         }
       }
@@ -511,14 +401,17 @@ export async function prepareWindowsMetafile(data: Buffer, options: WindowsMetaf
       status = probe.actual ? 'substituted' : 'missing';
       if (usage.usedWithGlyphIndex) {
         warnings.push(`Metafile font "${usage.faceName}" is unavailable and text uses glyph indices; substituted font "${probe.actual || 'unknown'}" may display wrong glyphs.`);
-      } else if (usage.canonicalSymbol) {
+      } else if (usage.canonicalSymbol && !fallback) {
         warnings.push(`Metafile symbol font "${usage.faceName}" is unavailable; substituted font "${probe.actual || 'unknown'}" may display wrong symbols.`);
       } else if (probe.missingGlyphCount > 0) {
         warnings.push(`Metafile font "${usage.faceName}" is unavailable; substituted font "${probe.actual || 'unknown'}" is missing ${probe.missingGlyphCount} glyph(s).`);
       }
     }
+    if (probe.unverifiedGlyphCount) {
+      warnings.push(`Windows glyph probing could not verify ${probe.unverifiedGlyphCount} code point(s) for metafile font "${usage.faceName}".`);
+    }
 
-    reports.push({
+    const report: MetafileFontEntryReport = {
       requested: usage.faceName,
       charset: usage.charset,
       resolved: probe.actual || undefined,
@@ -526,8 +419,14 @@ export async function prepareWindowsMetafile(data: Buffer, options: WindowsMetaf
       ...(sourceSha256 && { sourceSha256 }),
       ...(basis && { basis }),
       ...(probe.missingGlyphCount > 0 && { missingGlyphCount: probe.missingGlyphCount }),
+      ...(probe.unverifiedGlyphCount > 0 && { unverifiedGlyphCount: probe.unverifiedGlyphCount }),
       ...(usage.usedWithGlyphIndex && { glyphIndexUsed: true }),
-    });
+    };
+    reports.push(report);
+    if (fallback) {
+      missingSymbolFallbacks.set(family, fallback.plan);
+      pendingReports.set(family, { report, actual: fallback.actual, basis: fallback.basis });
+    }
   }
 
   let output = data;
@@ -542,11 +441,17 @@ export async function prepareWindowsMetafile(data: Buffer, options: WindowsMetaf
 
   if (missingSymbolFallbacks.size) {
     const emfSource = summary.format === 'emf' ? output : api.wmfToEmf(output);
-    if (emfSource) {
-      const patchedEmf = rewriteEmfMissingSymbolFonts(emfSource, missingSymbolFallbacks);
-      if (patchedEmf !== emfSource) {
-        output = patchedEmf;
-        rewritten = true;
+    const result = emfSource && rewriteEmfMissingSymbolFonts(emfSource, missingSymbolFallbacks);
+    if (result && result.applied.size) {
+      output = result.data;
+      rewritten = true;
+    }
+    for (const [family, { report, actual, basis }] of pendingReports) {
+      if (result && result.applied.has(family)) {
+        Object.assign(report, { status: 'symbol-unicode-fallback', resolved: actual, basis });
+        warnings.push(`Metafile font "${report.requested}" is unavailable; Windows rendering uses verified symbol mappings with "${actual}".`);
+      } else {
+        warnings.push(`Metafile symbol font "${report.requested}" is unavailable; Windows could not rewrite its symbol text while preserving the source character spacing.`);
       }
     }
   }

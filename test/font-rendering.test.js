@@ -364,13 +364,14 @@ test('XLSX decodes Wingdings rich-text runs and cell-style symbol fonts while pr
     'xl/workbook.xml': Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>`),
     'xl/_rels/workbook.xml.rels': Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`),
     'xl/styles.xml': Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><name val="Calibri"/></font><font><name val="Symbol"/></font></fonts><cellXfs count="2"><xf fontId="0" numFmtId="0"/><xf fontId="1" numFmtId="0"/></cellXfs></styleSheet>`),
-    'xl/sharedStrings.xml': Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="3" uniqueCount="3"><si><r><rPr><rFont val="Wingdings"/></rPr><t>&#xF076;</t></r><r><rPr><rFont val="Calibri"/></rPr><t> item</t></r></si><si><t>a</t></si><si><t>v</t></si></sst>`),
+    'xl/sharedStrings.xml': Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="3" uniqueCount="3"><si><r><rPr><rFont val="Wingdings"/></rPr><t>&#xF076;</t></r><r><rPr><rFont val="Calibri"/></rPr><t> item</t></r></si><si><t>a&#xF8EB;</t></si><si><t>v</t></si></sst>`),
     'xl/worksheets/sheet1.xml': Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s" s="1"><v>1</v></c><c r="C1" t="s" s="0"><v>2</v></c><c r="D1" s="1"><v>42</v></c></row></sheetData></worksheet>`),
   };
   const { book } = await readXlsxWorkbook(Buffer.from(zipSync(parts)), DEFAULTS);
   const cells = book.sheets[0].cells;
   assert.equal(cells.find(c => c.address === 'A1').value, '❖ item');
-  assert.equal(cells.find(c => c.address === 'B1').value, 'α');
+  assert.equal(cells.find(c => c.address === 'B1').value, 'α⎛');
+  assert.equal(cells.find(c => c.address === 'B1').rawValue, 'a\uf8eb');
   assert.equal(cells.find(c => c.address === 'C1').value, 'v');
   assert.equal(cells.find(c => c.address === 'D1').value, '42');
 });
@@ -381,7 +382,7 @@ test('PPTX decodes Wingdings buChar bullets along the list style inheritance cha
     '_rels/.rels': Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>`),
     'ppt/presentation.xml': Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>`),
     'ppt/_rels/presentation.xml.rels': Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>`),
-    'ppt/slides/slide1.xml': Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="List"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr><a:buFont typeface="Wingdings"/><a:buChar char="u"/></a:lvl1pPr></a:lstStyle><a:p><a:pPr lvl="0"/><a:r><a:t>Inherited diamond bullet</a:t></a:r></a:p><a:p><a:pPr><a:buFont typeface="Wingdings"/><a:buChar char="v"/></a:pPr><a:r><a:t>Explicit diamondx bullet</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`),
+    'ppt/slides/slide1.xml': Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="List"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr><a:buFont typeface="Wingdings"/><a:buChar char="u"/></a:lvl1pPr></a:lstStyle><a:p><a:pPr lvl="0"/><a:r><a:t>Inherited diamond bullet</a:t></a:r></a:p><a:p><a:pPr><a:buFont typeface="Wingdings"/><a:buChar char="v"/></a:pPr><a:r><a:t>Explicit diamondx bullet</a:t></a:r></a:p><a:p><a:pPr><a:buFont typeface="Webdings"/><a:buChar char="&#xF06E;"/></a:pPr><a:r><a:t>Webdings circle</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`),
   };
   const dir = await mkdtemp(join(tmpdir(), 'docio-pptx-bullets-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -392,6 +393,7 @@ test('PPTX decodes Wingdings buChar bullets along the list style inheritance cha
   const view = await readFile(join(outDir, 'view.txt'), 'utf8');
   assert.match(view, /◆ Inherited diamond bullet/);
   assert.match(view, /❖ Explicit diamondx bullet/);
+  assert.match(view, /⬤ Webdings circle/);
 });
 
 test('DOCX resolves theme font slots from word/theme/theme1.xml without THEME_FONT_UNRESOLVED', async () => {
@@ -423,9 +425,9 @@ test('binary DOC reading decodes sprmCSymbol (0x6A09) placeholders and PUA Symbo
     ffnEntry('Webdings', 2),
   ]);
   const textFc = 2048;
-  const textChars = Buffer.from('(A(((\uf061\r', 'utf16le');
+  const textChars = Buffer.from('(A(((\uf8eb(\r', 'utf16le');
   const fkp = Buffer.alloc(512);
-  const ends = [textFc, textFc + 2, textFc + 4, textFc + 6, textFc + 8, textFc + 10, textFc + 12, textFc + 14];
+  const ends = Array.from({ length: textChars.length / 2 + 1 }, (_, index) => textFc + index * 2);
   ends.forEach((v, i) => fkp.writeUInt32LE(v, i * 4));
   const grpprls = [
     Buffer.from([0x09, 0x6a, 0x00, 0x00, 0xae, 0xf0]),
@@ -434,6 +436,7 @@ test('binary DOC reading decodes sprmCSymbol (0x6A09) placeholders and PUA Symbo
     Buffer.from([0x09, 0x6a, 0x02, 0x00, 0x79, 0xf0]),
     Buffer.alloc(0),
     Buffer.from([0x51, 0x4a, 0x00, 0x00]),
+    Buffer.from([0x09, 0x6a, 0x02, 0x00, 0x7f, 0xf0]),
     Buffer.alloc(0),
   ];
   let chunkPos = 510;
@@ -455,7 +458,7 @@ test('binary DOC reading decodes sprmCSymbol (0x6A09) placeholders and PUA Symbo
   clx[0] = 2;
   clx.writeUInt32LE(16, 1);
   clx.writeUInt32LE(0, 5);
-  clx.writeUInt32LE(7, 9);
+  clx.writeUInt32LE(textChars.length / 2, 9);
   clx.writeUInt32LE(textFc, 15);
 
   const bteChpx = Buffer.alloc(12);
@@ -473,7 +476,7 @@ test('binary DOC reading decodes sprmCSymbol (0x6A09) placeholders and PUA Symbo
   const clxOff = bteOff + bteChpx.length;
   clx.copy(tableStream, clxOff);
 
-  docStream.writeUInt32LE(7, 76);
+  docStream.writeUInt32LE(textChars.length / 2, 76);
   const setPair = (idx, fc, lcb) => {
     docStream.writeUInt32LE(fc, 154 + idx * 8);
     docStream.writeUInt32LE(lcb, 154 + idx * 8 + 4);
@@ -494,6 +497,6 @@ test('binary DOC reading decodes sprmCSymbol (0x6A09) placeholders and PUA Symbo
   const graph = JSON.parse(await readFile(join(outDir, 'word-graph.json'), 'utf8'));
   const projected = projectWordReading(graph, { uri: route => 'docio://sym/' + route });
   const text = projected.lines.join('\n');
-  assert.ok(text.startsWith('→A⋯[DOC symbol Webdings U+F079](α'));
+  assert.ok(text.startsWith('→A⋯⊖(⎛[DOC symbol Webdings U+F07F]'));
   assert.ok(graph.issues.some(issue => issue.code === 'DOC_BINARY_SYMBOL_UNMAPPED'));
 });

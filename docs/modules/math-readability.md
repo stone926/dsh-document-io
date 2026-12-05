@@ -60,11 +60,13 @@ Word 图物化的测试覆盖原生 OMML 和嵌入 CFB 对象。[OMML 测试](..
 
 ## 字体绑定符号
 
-Node 的 [symbol-maps.ts](../../src/symbol-maps.ts) 从同一份 `symbol-maps.json` 读取固定字体编码表及精确字体别名。Symbol 映射结合 ReportLab 4.4.10 SymbolEncoding/AGL 与 Unicode U+239B–U+23AE 具名技术部件；部件记录 `component=true` 和源 glyphName，不将多个源部件拼为完整括号。只有 F000–F0FF 私用字符按字节偏移还原；其他 PUA 不取低字节。未映射字符显示 `[U+XXXX]`，诊断码为 `SYMBOL_PUA_UNMAPPED`；已映射记录使用 `SYMBOL_PUA_DECODED`。
+字体编码表按声明的字体别名选择。表中的字节可以来自原始 8 位值、U+F000–U+F0FF 偏移，或该字体在 Unicode 归档中记录的历史私用码。例如 Symbol 的 U+F8EB 和 U+F0E6 都指向字节 E6，读作左圆括号上部 `⎛`。旧码到字节的对应关系与字节表一起校验摘要。Webdings 采用 WG2 N4384 第 7 节的字节索引，Zapf Dingbats 采用 Adobe 编码和十四个装饰括号的 Unicode 3.2 对应值。[符号表读取器](../../src/symbol-maps.ts) · [Webdings 来源](https://www.unicode.org/wg2/docs/n4384.pdf) · [Adobe 编码归档](https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/) · [Apple Dingbats 表](https://www.unicode.org/Public/MAPPINGS/VENDORS/APPLE/DINGBATS.TXT)
 
-OMML 使用来源 `m:r/w:rPr/w:rFonts` 的逐字符字体槽。PowerPoint 的 OMML 投影由 `pptx-compat-math.ts` 保留作用域内的 Word 与 DrawingML 运行属性，并把可验证的 DrawingML 字体上下文交给共享转换器。转换证据保存于 `provenance.symbolMappings` 及幻灯片审计中的 `mathDiagnostics` 和符号映射。未知 PUA 在 LaTeX 中显示 `\text{[U+XXXX]}`。空 OMML 记录 `MATH_SOURCE_EMPTY`，在幻灯片的源位置显示 `[equation unavailable: source empty]`。可用的 AlternateContent 图片继续提供视觉来源。
+对于能关联到具体嵌入字面的字符，解码器从 Unicode 或 Windows Symbol cmap 定位字形，PDF 也可以直接提供源字形 ID。同一字形在 Unicode cmap 中有唯一可读码点时可反查该码点。`post` 表中的名称经过 Adobe Glyph List 2.0、`uniXXXX`、`uXXXXX` 和组合名称规则解释，结果可以是多个字符。不同映射给出冲突结果时保留原位码点标记。解码记录区分 `reverse-cmap` 和 `glyph-name`，并保留字形 ID 及参与映射的名称。[字体解码器](../../src/font-pua.ts) · [Adobe 字形名称规范](https://github.com/adobe-type-tools/agl-specification)
 
-Word 普通运行文字中，U+F020–U+F0FF 选中非符号字体槽时，可用其余槽中唯一已识别的符号字体解码。转换证据记录原字体解析结果、替代字体槽和锁定字表；若有多个不同的候选符号字体则保留未映射状态。
+DOCX 的 OMML 合并文档默认运行属性、段落和字符样式链及 `m:r/w:rPr`，按字符选择字体槽。显式数学样式与嵌入字面冲突、源数学运行的直接加粗或斜体缺少对应数学样式证明、或 Word 样式链未解析时，符号保留原位码点标记。`m:nor` 普通文字采用已合并的 Word 运行格式。PowerPoint 的 OMML 投影由 `pptx-compat-math.ts` 保留作用域内的 Word 与 DrawingML 运行属性，并把可验证的 DrawingML 字体上下文交给共享转换器。转换证据保存于 `provenance.symbolMappings` 及幻灯片审计中的 `mathDiagnostics` 和符号映射。未知 PUA 在 LaTeX 中显示 `\text{[U+XXXX]}`。空 OMML 记录 `MATH_SOURCE_EMPTY`，在幻灯片的源位置显示 `[equation unavailable: source empty]`。可用的 AlternateContent 图片继续提供视觉来源。
+
+Word 普通运行文字中，U+F020–U+F0FF 选中非符号字体且没有相应的嵌入声明时，可用其余槽中唯一符合条件的符号字体解码。转换证据记录原字体解析结果、替代字体槽和锁定字表；若有多个不同的候选符号字体则保留未映射状态。
 
 Monotype Sorts 的稀疏字表依据 [SAS/GRAPH 字形表](https://support.sas.com/documentation/cdl/en/graphref/63022/PDF/default/graphref.pdf#page=193)，将 `0x34` 映射为 U+2714 `✔`，将 `0x38` 映射为 U+2718 `✘`。字表的名称匹配和摘要随其它锁定符号表一起记录。
 

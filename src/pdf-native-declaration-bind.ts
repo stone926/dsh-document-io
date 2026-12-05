@@ -5,10 +5,11 @@ import { declarationBudgetExceeded, logicalReading, PdfDeclarationPageBudget, Pd
   type BoundDeclaration, type PdfLogicalReading } from './pdf-native-declaration-reading.js';
 import type { PdfiumCharacter } from './pdfium-engine.js';
 import type { PdfiumDeclarationObjects } from './pdfium-engine-objects.js';
+import type { PdfSourcePua } from './pdf-native-embedded-font.js';
 
 export type { PdfLogicalDeclaration, PdfLogicalReading } from './pdf-native-declaration-reading.js';
 
-export const hasGlyphDeclaration = (font: PdfDeclarationFont | undefined) => !!(font?.toUnicode || font?.type1);
+export const hasGlyphDeclaration = (font: PdfDeclarationFont | undefined) => !!(font?.toUnicode || font?.type1 || font?.cidFont || font?.simpleEncoding);
 
 export function bindPdfDeclarations(objects: PdfiumDeclarationObjects, characters: PdfiumCharacter[], text: string,
   maxCharacters: number): PdfLogicalReading {
@@ -19,6 +20,7 @@ export function bindPdfDeclarations(objects: PdfiumDeclarationObjects, character
     const budget = new PdfDeclarationPageBudget();
     const native = new PdfNativeRanges(characters, text);
     const records: BoundDeclaration[] = [];
+    const sourcePua = new Map<PdfiumCharacter, PdfSourcePua>();
     const marked = new Int32Array(source.shows.length + 1);
     if (source.actualText.length) {
       const ranges = new PdfActualTextRanges(objects, native, budget);
@@ -35,9 +37,10 @@ export function bindPdfDeclarations(objects: PdfiumDeclarationObjects, character
     let active = 0;
     for (const show of source.shows) {
       active += marked[show.index]!;
-      if (!active && hasGlyphDeclaration(show.font) && !bindFontGlyphs(objects, show, native, records, budget)) issues.unboundTextShows++;
+      if (!active && hasGlyphDeclaration(show.font) && !bindFontGlyphs(objects, show, native, records, sourcePua, budget)) issues.unboundTextShows++;
     }
-    const logical = logicalReading(records, native, maxCharacters);
+    const logical = logicalReading(records, native, maxCharacters, sourcePua);
+    for (const [character, proof] of sourcePua) character.sourcePua = proof;
     return { ...(logical && { logical }),
       ...((structureIssues || issues.unboundActualText || issues.unboundTextShows) && { declarationIssues: issues }) };
   } catch (error) {

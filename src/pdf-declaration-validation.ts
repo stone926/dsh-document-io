@@ -1,6 +1,6 @@
 import { DocumentError } from './errors.js';
 import { pdfDeclarationLines, pdfSourceLines, type PdfOffsetRange } from './pdf-native-source.js';
-import { type1GlyphText } from './pdf-native-type1-encoding.js';
+import { type1MathGlyphText } from './pdf-native-type1-encoding.js';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -33,19 +33,23 @@ function validateSource(kind: unknown, source: unknown, text: string) {
     if (source.mcids !== undefined) requireEvidence(Array.isArray(source.mcids) && source.mcids.every((item: unknown) =>
       record(item) && natural(item.id) && identifier(item.streamId) && identifier(item.invocation)));
   } else {
-    requireEvidence(objectPath(source.objectPath) && identifier(source.streamId)
-      && identifier(source.invocation) && natural(source.offset) && natural(source.stringIndex)
-      && ['Tj', 'TJ', "'", '"'].includes(String(source.operator)) && identifier(source.fontId)
-      && range(source.operandRange) && source.operandRange[0] < source.operandRange[1] && range(source.byteRange)
-      && (source.operandStreamId === undefined || identifier(source.operandStreamId))
-      && typeof source.sourceCode === 'string' && /^(?:[\da-f]{2})+$/i.test(source.sourceCode)
-      && source.byteRange[1] - source.byteRange[0] === source.sourceCode.length / 2 && natural(source.codeCount)
-      && source.codeCount > 0 && source.codeCount <= source.sourceCode.length / 2);
+    requireEvidence(validPdfGlyphSource(source));
     if (kind === 'Type1Encoding') {
       requireEvidence(source.codeCount === 1 && source.sourceCode.length === 2 && natural(source.programOffset)
-        && identifier(source.fontProgramId) && type1GlyphText(source.glyphName) === text);
+        && identifier(source.fontProgramId) && type1MathGlyphText(source.glyphName) === text);
     } else requireEvidence(kind === 'ToUnicode' && identifier(source.cmapId));
   }
+}
+
+export function validPdfGlyphSource(source: unknown): source is Record<string, unknown> & { sourceCode: string; codeCount: number } {
+  return record(source) && identifier(source.pageId) && objectPath(source.objectPath) && identifier(source.streamId)
+    && identifier(source.invocation) && natural(source.offset) && natural(source.stringIndex)
+    && ['Tj', 'TJ', "'", '"'].includes(String(source.operator)) && identifier(source.fontId)
+    && range(source.operandRange) && source.operandRange[0] < source.operandRange[1] && range(source.byteRange)
+    && (source.operandStreamId === undefined || identifier(source.operandStreamId))
+    && typeof source.sourceCode === 'string' && /^(?:[\da-f]{2})+$/i.test(source.sourceCode)
+    && source.byteRange[1] - source.byteRange[0] === source.sourceCode.length / 2 && natural(source.codeCount)
+    && source.codeCount > 0 && source.codeCount <= source.sourceCode.length / 2;
 }
 
 export function validatePdfDeclarationCoverage(issues: unknown, alerts: unknown[]) {

@@ -16,8 +16,12 @@ import { PdfPanelValidation } from './pdf-native-panel-validation.js';
 import { pdfRasterRegionNote } from './pdf-native-raster-regions.js';
 import { pdfSparseTextNote, pdfVisualGraphicsNote } from './pdf-native-visual-coverage.js';
 import { renderPdfTableRow, tableCoversSource, type PdfTableCells, type PdfTableCellSpans } from './pdf-native-ruled-table.js';
-import { validatePdfDeclarationCoverage, validatePdfDeclarations } from './pdf-declaration-validation.js';
-import { isPuaCode } from './symbol-maps.js';
+import { validPdfGlyphSource, validatePdfDeclarationCoverage, validatePdfDeclarations } from './pdf-declaration-validation.js';
+import { decodeSymbol, isPuaCode, symbolFontTable, symbolMarker } from './symbol-maps.js';
+import { isFontPuaTarget, glyphNameToUnicode } from './font-pua.js';
+import { PDF_PUA_MARKER_REASONS, pdfPuaPolicy } from './pdf-native-pua.js';
+import { type1GlyphText } from './pdf-native-type1-encoding.js';
+import type { PdfLogicalDeclaration } from './pdf-native-declaration-reading.js';
 
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 function canonicalValue(value: unknown): unknown {
@@ -246,7 +250,8 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
     validatePdfDeclarationCoverage(pageDiagnostics.declarationIssues, pageDiagnostics.alerts);
     requireProtocol(canonicalJson(pageDiagnostics.declarationIssues) === canonicalJson(source.diagnostics.declarationIssues));
     const puaPolicy = object(metadata.textPolicy) ? metadata.textPolicy.puaPolicy : undefined;
-    if (puaPolicy !== undefined) validatePuaEvidence(puaPolicy, source.text, source.diagnostics, pageDiagnostics, sourceMap.lines.slice(next - 1, entry.endLine));
+    if (puaPolicy !== undefined) validatePuaEvidence(puaPolicy, source.text, source.diagnostics, pageDiagnostics,
+      sourceMap.lines.slice(next - 1, entry.endLine), Array.isArray(source.declarations) ? source.declarations : []);
     const panelCount = object(pageDiagnostics.layout) ? pageDiagnostics.layout.panelCount : undefined;
     requireProtocol(panelCount === (object(source.diagnostics.layout) ? source.diagnostics.layout.panelCount : undefined));
     requireProtocol(panelCount === undefined || typeof panelCount === 'number');
@@ -463,15 +468,56 @@ function verifyInlineOrder(raw: string | undefined, ranges: unknown) {
   requireProtocol(/^ *$/.test(raw.slice(offset)));
 }
 
-function validatePuaEvidence(policy: unknown, rawText: string, rawDiagnostics: Record<string, unknown>, diagnostics: Record<string, unknown>, lines: unknown[]) {
-  const hex = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-  requireProtocol(object(policy) && policy.version === 'pdf-font-pua-v2' && typeof policy.mappingScope === 'string' && object(policy.maps));
-  requireProtocol(typeof policy.maxAuditCharacters === 'number' && Number.isSafeInteger(policy.maxAuditCharacters) && policy.maxAuditCharacters > 0 && policy.maxAuditCharacters <= 100000);
-  for (const locked of Object.values(policy.maps)) requireProtocol(object(locked) && typeof locked.version === 'string' && locked.version.length > 0 && hex(locked.sha256));
+const hexDigest = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const nonnegativeInteger = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const sourceObjectReference = (value: unknown): value is string => typeof value === 'string' && /^\d+ \d+ R$/.test(value);
+
+function validatePuaMapping(mapping: Record<string, unknown>, point: number, declaration: PdfLogicalDeclaration | undefined) {
+  requireProtocol(declaration?.kind !== 'ActualText' && typeof mapping.sourceFont === 'string' && mapping.sourceFont.length > 0
+    && typeof mapping.baseFont === 'string' && mapping.baseFont.length > 0);
+  if (mapping.source === undefined) {
+    const strip = (name: string) => name.replace(/^[A-Z]{6}\+/, '');
+    const font = strip(mapping.sourceFont), table = symbolFontTable(font);
+    requireProtocol(table && !/ regular$/i.test(font) && font === strip(mapping.baseFont) && mapping.canonicalFont === table.name);
+    const [decoded, proof] = decodeSymbol(table.name, point.toString(16));
+    requireProtocol(decoded && mapping.decoded === decoded && mapping.mappedByte === proof.mappedByte
+      && mapping.mapVersion === table.evidence.mapVersion && mapping.mapSha256 === table.evidence.mapSha256
+      && mapping.basis === table.evidence.source && mapping.encodingReduction === proof.encodingReduction
+      && mapping.glyphName === proof.glyphName && mapping.component === proof.component);
+    requireProtocol(mapping.embedded ? hexDigest(mapping.embeddedFontSha256) && typeof mapping.embeddedFontName === 'string'
+      && symbolFontTable(strip(mapping.embeddedFontName)) === table : mapping.embeddedFontSha256 === undefined && mapping.embeddedFontName === undefined);
+    return;
+  }
+  requireProtocol(mapping.embedded === true && hexDigest(mapping.embeddedFontSha256) && isFontPuaTarget(mapping.decoded)
+    && sourceObjectReference(mapping.fontProgramId) && mapping.canonicalFont === undefined && mapping.mappedByte === undefined
+    && validPdfGlyphSource(mapping.source) && mapping.source.codeCount === 1);
+  if (declaration?.kind === 'ToUnicode') {
+    const { cmapId, ...anchor } = declaration.source;
+    requireProtocol(declaration.text === String.fromCodePoint(point) && canonicalJson(mapping.source) === canonicalJson(anchor));
+  }
+  if (mapping.programOffset !== undefined) {
+    requireProtocol(mapping.source.sourceCode.length === 2 && mapping.basis === 'glyph-name'
+      && nonnegativeInteger(mapping.programOffset) && mapping.programOffset < 64 * 1024
+      && type1GlyphText(mapping.glyphName) === mapping.decoded && mapping.glyphId === undefined && mapping.cid === undefined);
+    return;
+  }
+  requireProtocol((mapping.encoding === 'Identity-H' || mapping.encoding === 'Identity-V')
+    && /^[0-9A-F]{4}$/.test(mapping.source.sourceCode) && Number.parseInt(mapping.source.sourceCode, 16) === mapping.cid
+    && nonnegativeInteger(mapping.glyphId) && mapping.glyphId > 0 && mapping.glyphId <= 65535
+    && (mapping.cidToGidMap === 'Identity' ? mapping.cid === mapping.glyphId : sourceObjectReference(mapping.cidToGidMap)
+      || mapping.cidToGidMap === `${mapping.source.fontId}/DescendantFonts/0/CIDToGIDMap`)
+    && (mapping.basis === 'reverse-cmap' || mapping.basis === 'glyph-name')
+    && (mapping.glyphName === undefined ? mapping.basis === 'reverse-cmap' : glyphNameToUnicode(mapping.glyphName) === mapping.decoded));
+}
+
+function validatePuaEvidence(policy: unknown, rawText: string, rawDiagnostics: Record<string, unknown>, diagnostics: Record<string, unknown>,
+  lines: unknown[], declarations: readonly PdfLogicalDeclaration[]) {
+  const expected = pdfPuaPolicy();
+  requireProtocol(canonicalJson(policy) === canonicalJson(expected));
   requireProtocol(object(diagnostics.counts) && object(diagnostics.pua) && object(rawDiagnostics.pua));
   requireProtocol(rawDiagnostics.page === diagnostics.page && rawDiagnostics.semanticQuality === diagnostics.semanticQuality && canonicalJson(rawDiagnostics.counts) === canonicalJson(diagnostics.counts) && canonicalJson(rawDiagnostics.alerts) === canonicalJson(diagnostics.alerts));
   const counts = diagnostics.counts, audit = diagnostics.pua;
-  requireProtocol(audit.policy === policy.version && audit.mappingScope === policy.mappingScope && Array.isArray(audit.mappings) && audit.mappings.length <= policy.maxAuditCharacters);
+  requireProtocol(audit.policy === expected.version && audit.mappingScope === expected.mappingScope && Array.isArray(audit.mappings) && audit.mappings.length <= expected.maxAuditCharacters);
   const rawAudit = rawDiagnostics.pua;
   for (const key of ['policy', 'mappingScope', 'rawPrivateUseCharacters', 'decodedPrivateUseCharacters', 'unresolvedPrivateUseCharacters', 'reason']) requireProtocol(rawAudit[key] === audit[key]);
   requireProtocol(Array.isArray(rawAudit.mappings) && rawAudit.mappings.length === audit.mappings.length);
@@ -479,37 +525,57 @@ function validatePuaEvidence(policy: unknown, rawText: string, rawDiagnostics: R
   const positions = new Map<number, { point: number; line: number }>();
   for (const { character, offset, line } of sourceScalars(rawText)) {
     const point = character.codePointAt(0)!;
-    if (isPuaCode(point)) { total++; if (audit.mappings.length) positions.set(offset, { point, line }); }
+    if (isPuaCode(point) && ++total <= expected.maxAuditCharacters) positions.set(offset, { point, line });
   }
-  const validCount = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-  requireProtocol(counts.privateUseCharacters === total && audit.rawPrivateUseCharacters === total && validCount(counts.decodedPrivateUseCharacters) && validCount(counts.unresolvedPrivateUseCharacters));
+  requireProtocol(counts.privateUseCharacters === total && audit.rawPrivateUseCharacters === total && nonnegativeInteger(counts.decodedPrivateUseCharacters) && nonnegativeInteger(counts.unresolvedPrivateUseCharacters));
   requireProtocol(counts.decodedPrivateUseCharacters === audit.mappings.length && counts.unresolvedPrivateUseCharacters === total - audit.mappings.length && audit.decodedPrivateUseCharacters === counts.decodedPrivateUseCharacters && audit.unresolvedPrivateUseCharacters === counts.unresolvedPrivateUseCharacters);
-  if (total > policy.maxAuditCharacters) requireProtocol(audit.mappings.length === 0);
+  const budgetExceeded = total > expected.maxAuditCharacters;
+  requireProtocol(budgetExceeded ? audit.reason === 'pua-audit-budget' && audit.mappings.length === 0
+    : audit.reason === undefined || audit.reason === 'character-text-does-not-exactly-match-native-text' && audit.mappings.length === 0);
   const evidence = new Map<number, string>();
+  let previous = -1, at = 0;
   for (const [ordinal, mapping] of audit.mappings.entries()) {
     requireProtocol(canonicalJson(rawAudit.mappings[ordinal]) === canonicalJson(mapping));
-    requireProtocol(object(mapping) && typeof mapping.sourceOffsetUtf16 === 'number' && Number.isSafeInteger(mapping.sourceOffsetUtf16) && !evidence.has(mapping.sourceOffsetUtf16));
+    requireProtocol(object(mapping) && nonnegativeInteger(mapping.sourceOffsetUtf16) && mapping.sourceOffsetUtf16 > previous);
+    previous = mapping.sourceOffsetUtf16;
     const original = positions.get(mapping.sourceOffsetUtf16);
     requireProtocol(original && mapping.sourceCodepoint === `U+${original.point.toString(16).toUpperCase().padStart(4, '0')}` && mapping.sourceLine === original.line);
     requireProtocol(typeof mapping.decoded === 'string' && mapping.decoded.length > 0 && mapping.decoded.length <= 64 && !/[\p{Cc}\p{Cf}\p{Cs}\ufffe\uffff]/u.test(mapping.decoded) && [...mapping.decoded].every(character => !isPuaCode(character.codePointAt(0)!)));
-    requireProtocol(typeof mapping.canonicalFont === 'string' && typeof mapping.sourceFont === 'string' && mapping.sourceFont.length > 0 && typeof mapping.baseFont === 'string' && mapping.baseFont.length > 0);
-    const locked = policy.maps[mapping.canonicalFont.toLowerCase()];
-    requireProtocol(object(locked) && mapping.mapVersion === locked.version && hex(mapping.mapSha256) && mapping.mapSha256 === locked.sha256);
     requireProtocol(typeof mapping.pageTextObjectId === 'number' && Number.isSafeInteger(mapping.pageTextObjectId) && mapping.pageTextObjectId > 0 && typeof mapping.embedded === 'boolean');
-    requireProtocol(mapping.embedded ? hex(mapping.embeddedFontSha256) && typeof mapping.embeddedFontName === 'string' && mapping.embeddedFontName.length > 0 : mapping.embeddedFontSha256 === undefined && mapping.embeddedFontName === undefined);
-    requireProtocol(mapping.mappingScope === policy.mappingScope && typeof mapping.basis === 'string' && mapping.basis.length > 0 && typeof mapping.encodingReduction === 'string' && mapping.encodingReduction.length > 0);
-    requireProtocol(typeof mapping.mappedByte === 'number' && Number.isSafeInteger(mapping.mappedByte) && mapping.mappedByte >= 0 && mapping.mappedByte <= 255 && original.point === 0xf000 + mapping.mappedByte);
+    requireProtocol(mapping.mappingScope === expected.mappingScope);
+    while (at < declarations.length && declarations[at]!.logicalRange[1] <= previous) at++;
+    const declaration = declarations[at];
+    validatePuaMapping(mapping, original.point, declaration && declaration.logicalRange[0] <= previous ? declaration : undefined);
     evidence.set(mapping.sourceOffsetUtf16, canonicalJson(mapping));
   }
-  const seen = new Set<number>();
+  requireProtocol(Array.isArray(audit.unmappedMarkers) && audit.unmappedMarkers.length === (budgetExceeded ? 0 : audit.unresolvedPrivateUseCharacters)
+    && canonicalJson(audit.unmapped) === canonicalJson(audit.unmappedMarkers)
+    && canonicalJson(audit.unmapped) === canonicalJson(rawAudit.unmapped) && canonicalJson(audit.unmappedMarkers) === canonicalJson(rawAudit.unmappedMarkers));
+  const markers = new Map<number, string>();
+  previous = -1;
+  for (const marker of audit.unmappedMarkers) {
+    requireProtocol(object(marker) && nonnegativeInteger(marker.sourceOffsetUtf16) && marker.sourceOffsetUtf16 > previous
+      && !evidence.has(marker.sourceOffsetUtf16) && PDF_PUA_MARKER_REASONS.some(reason => reason === marker.reason));
+    previous = marker.sourceOffsetUtf16;
+    const original = positions.get(previous);
+    requireProtocol(original && marker.sourceLine === original.line && marker.marker === symbolMarker(original.point)
+      && marker.sourceCodepoint === marker.marker.slice(1, -1) && (audit.reason === undefined || marker.reason === audit.reason));
+    markers.set(previous, canonicalJson(marker));
+  }
+  const seen = new Set<number>(), seenMarkers = new Set<number>();
   for (const line of lines) {
     requireProtocol(object(line));
-    if (line.puaMappings === undefined) continue;
-    requireProtocol(line.origin === 'source' && Array.isArray(line.rules) && line.rules.includes('font-pua-decode') && line.transformationScope === 'source-line-before-wrap' && Array.isArray(line.puaMappings) && line.puaMappings.length > 0);
-    for (const mapping of line.puaMappings) {
-      requireProtocol(object(mapping) && typeof mapping.sourceOffsetUtf16 === 'number' && !seen.has(mapping.sourceOffsetUtf16) && mapping.sourceLine === line.sourceLine && evidence.get(mapping.sourceOffsetUtf16) === canonicalJson(mapping));
-      seen.add(mapping.sourceOffsetUtf16);
+    for (const [items, index, found, rule] of [[line.puaMappings, evidence, seen, 'font-pua-decode'],
+      [line.unmappedPuaMarkers, markers, seenMarkers, 'font-pua-marker']] as const) {
+      if (items === undefined) continue;
+      requireProtocol(line.origin === 'source' && Array.isArray(line.rules) && line.rules.includes(rule)
+        && line.transformationScope === 'source-line-before-wrap' && Array.isArray(items) && items.length > 0);
+      for (const item of items) {
+        requireProtocol(object(item) && nonnegativeInteger(item.sourceOffsetUtf16) && !found.has(item.sourceOffsetUtf16)
+          && item.sourceLine === line.sourceLine && index.get(item.sourceOffsetUtf16) === canonicalJson(item));
+        found.add(item.sourceOffsetUtf16);
+      }
     }
   }
-  requireProtocol(seen.size === evidence.size);
+  requireProtocol(seen.size === evidence.size && seenMarkers.size === markers.size);
 }

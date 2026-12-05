@@ -1,12 +1,22 @@
 import { readPdfByteString } from './pdf-native-declaration-lex.js';
+import { glyphNameToUnicode } from './font-pua.js';
 
 export interface Type1Glyph { name: string; text: string; programOffset: number }
-export interface Type1Encoding { programId: string; glyphs(): ReadonlyMap<number, Type1Glyph> | undefined }
+export interface Type1Encoding {
+  programId: string;
+  program(): { glyphs: ReadonlyMap<number, Type1Glyph>; sha256: string } | undefined;
+}
 
-export function type1GlyphText(name: unknown): string | undefined {
+export function type1MathGlyphText(name: unknown): string | undefined {
   if (name === 'summationdisplay' || name === 'summationtext' || name === 'summation') return '∑';
   if (name === 'parenleftbig') return '(';
   if (name === 'parenrightbig') return ')';
+}
+
+export function type1GlyphText(name: unknown): string | undefined {
+  const math = type1MathGlyphText(name);
+  if (math) return math;
+  if (typeof name === 'string') return glyphNameToUnicode(name);
 }
 
 interface Token { value: string; offset: number }

@@ -12,6 +12,7 @@ import type { PdfDeclarationPage } from './pdf-native-declaration-source.js';
 import { bindPdfDeclarations, hasGlyphDeclaration } from './pdf-native-declaration-bind.js';
 import { structureDeclarationIssues, type PdfLogicalReading } from './pdf-native-declaration-reading.js';
 import { PdfiumDeclarationObjects, type PdfiumMaskedPaint } from './pdfium-engine-objects.js';
+import type { PdfSourcePua } from './pdf-native-embedded-font.js';
 
 export { pdfiumEngineIdentity } from './pdfium-engine-runtime.js';
 export type { PdfiumIdentity } from './pdfium-engine-runtime.js';
@@ -37,6 +38,8 @@ export interface PdfiumCharacter {
   isHyphen?: boolean;
   textObjectIndex?: number;
   font?: PdfiumFontEvidence;
+  sourcePua?: PdfSourcePua;
+  simpleLockedFontCheck?: true;
 }
 
 export interface PdfiumPage extends PdfLogicalReading {
@@ -108,7 +111,7 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
       const geometry = count || objects ? pageTextGeometry(runtime, page, scratch, crop, rotation, count > 0 && rotation === 0, objects) : undefined;
       objects?.bind(page);
       const characters = readCharacters(runtime, textPage, scratch, crop, rotation, rangeText, count, visiblePage, geometry?.clips, objects);
-      objects?.markUnverifiedGlyphs();
+      objects?.markGlyphEvidenceRequirements();
       const text = characters.map(character => character.text).join('');
       let reading: PdfLogicalReading;
       if (objects) {

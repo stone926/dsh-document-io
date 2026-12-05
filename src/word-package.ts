@@ -21,6 +21,7 @@ const OFFICE_RELATIONSHIPS = [
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/',
   'http://purl.oclc.org/ooxml/officeDocument/relationships/',
 ];
+export const OFFICE_RELATIONSHIP_NAMESPACES: ReadonlySet<string> = new Set(OFFICE_RELATIONSHIPS.map(prefix => prefix.slice(0, -1)));
 const MAIN_TYPES: ReadonlySet<string> = new Set([
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml',
   'application/vnd.ms-word.document.macroenabled.main+xml',

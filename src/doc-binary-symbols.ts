@@ -9,7 +9,7 @@ import {
   visibilityError,
 } from './doc-fields-structures.js';
 import { DocFkp } from './doc-styles-fkp.js';
-import { canonicalSymbolFont, decodeSymbol, type SymbolEvidence } from './symbol-maps.js';
+import { canonicalSymbolFont, decodeSymbol, isPuaCode, type SymbolEvidence } from './symbol-maps.js';
 
 const UTF16 = new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true });
 const MAX_FONT_TABLE_BYTES = 1024 * 1024;
@@ -133,7 +133,7 @@ export class DocBinarySymbolResolver {
       if (text !== undefined) return { kind: 'decoded', text, font: font.name, charCode: hex, evidence };
       return { kind: 'unmapped', marker: `[DOC symbol ${font.name} U+${hex}]`, font: font.name, charCode: hex };
     }
-    if (font && font.charset !== 2 && charCode >= 0x20 && !(charCode >= 0xd800 && charCode <= 0xdfff) && !(charCode >= 0xf000 && charCode <= 0xf0ff)) {
+    if (font && font.charset !== 2 && charCode >= 0x20 && !(charCode >= 0xd800 && charCode <= 0xdfff) && !isPuaCode(charCode)) {
       return { kind: 'decoded', text: String.fromCharCode(charCode), font: font.name, charCode: hex };
     }
     const fontLabel = font?.name ?? `ftc:${ftc}`;
@@ -141,7 +141,6 @@ export class DocBinarySymbolResolver {
   }
 
   resolvePua(cp: number, fc: number, width: number, code: number): DocBinarySymbolResult | undefined {
-    if (code < 0xf020 || code > 0xf0ff) return undefined;
     const run = this.chpxAt(cp, fc, width);
     const ftc = run?.ftcOther ?? run?.ftcAscii ?? run?.ftcFe;
     const font = ftc !== undefined ? this.fonts[ftc] : undefined;

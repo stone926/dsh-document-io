@@ -5,7 +5,7 @@ import { FontCatalog, sharedFontCatalog } from './font-catalog.js';
 import { decodeBitmap } from './office-bitmap.js';
 import type { MetafileFontEntryReport, MetafileFontReport } from './office-gdi-fonts.js';
 import { requireSharp } from './sharp-runtime.js';
-import { canonicalSymbolFont, decodeSymbol, symbolFontTable } from './symbol-maps.js';
+import { canonicalSymbolFont, decodeSymbol, isPuaCode, symbolFontTable } from './symbol-maps.js';
 
 export const MAX_SVG_ELEMENTS = 50_000;
 export const MAX_SVG_BYTES = 16 * 1024 * 1024;
@@ -133,7 +133,7 @@ export function decodeMetafileSymbolRun(font: SvgFont, textOrBytes: Buffer | str
   if (typeof textOrBytes === 'string') {
     for (const scalar of textOrBytes) {
       const code = scalar.codePointAt(0)!;
-      if ((code >= 0xf020 && code <= 0xf0ff) || (code >= 0x20 && code <= 0xff)) {
+      if (isPuaCode(code) || (code >= 0x20 && code <= 0xff)) {
         const [mapped] = decodeSymbol(key, code.toString(16).toUpperCase().padStart(4, '0'));
         if (mapped !== undefined) {
           out += mapped;

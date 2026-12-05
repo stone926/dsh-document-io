@@ -1,8 +1,10 @@
 import { escapeLatexText, hasDefaultUprightGlyphs, isUnsupportedLatexScalar, latexSymbolCommand, latexText, MATH_FUNCTIONS, mathFence, normalizeLatex, rootIndex, scriptBase, wrapMathFont } from './office-math-latex.js';
 import type { LatexReadability, MathFontCommand } from './office-math-latex.js';
 import { hasDuplicateWordFillChoice, isSupportedWordFill, isWordFillChild, isWordOmmlMetadata, isWordRunTextFill, OMML_BOOLEAN_PROPERTIES, OMML_LAYOUT_PROPERTIES, OMML_NAMESPACES, OMML_PROPERTIES, OMML_PROPERTY_VALUES, OMML_SLOTS, OMML_WORD_PROPERTIES, wordFillAttributes } from './office-math-omml-properties.js';
-import { canonicalSymbolFont, decodeSymbol, isPuaCode, symbolMarker } from './symbol-maps.js';
+import { canonicalSymbolFont, isPuaCode, symbolMarker } from './symbol-maps.js';
 import { properties as wordProperties, resolveCharacterFont } from './word-context.js';
+import type { WordContext, WordStyle } from './word-context.js';
+import { decodeWordFontSymbol, wordFontFace } from './word-fonts.js';
 import { WORD_NAMESPACES } from './word-package.js';
 import { hasNonspace } from './word-text-space.js';
 import { attrLocal, clarkName, readXmlTree, serializeXmlFragment, XML_NAMESPACE, XmlBudget, xmlFragmentExceedsByteLimit } from './word-xml.js';
@@ -42,6 +44,7 @@ const GROUP_CHARACTERS = new Map(Object.entries({
 const RUN_SCRIPT = new Map<string, MathFontCommand>(Object.entries({
   script: 'mathcal', fraktur: 'mathfrak', 'double-struck': 'mathbb', 'sans-serif': 'mathsf', monospace: 'mathtt',
 }));
+const MATH_STYLE_FACE = new Map([['b', 'embedBold'], ['i', 'embedItalic'], ['bi', 'embedBoldItalic'], ['p', 'embedRegular']]);
 const PHANTOM_DIMENSIONS = ['zeroAsc', 'zeroDesc', 'zeroWid'];
 
 export class OmmlSourceError extends Error {
@@ -74,6 +77,11 @@ export interface OmmlRunContext {
   isRunProperties(node: XmlNode): boolean;
   isAppearance(node: XmlNode): boolean;
   resolveFont(run: XmlNode, code: number): Record<string, unknown> | undefined;
+}
+
+interface WordOmmlContext {
+  context: WordContext;
+  paragraphStyle: WordStyle;
 }
 
 export interface OmmlConversion {
@@ -170,6 +178,22 @@ function enabled(node: XmlNode, key: string, fallback = false): boolean {
   return ENABLED_VALUES.has(property(node, key, fallback ? '1' : '0'));
 }
 
+function embeddedMathFaceIssue(run: XmlNode, direct: WordStyle, effective: WordStyle, slot: unknown): string | undefined {
+  const [properties, repeatedProperties] = children(run, 'rPr');
+  const styles = properties ? children(properties, 'sty') : [];
+  const normal = property(run, 'nor', '0');
+  if (repeatedProperties || styles.length > 1 || properties && children(properties, 'nor').length > 1 || !BOOLEAN_VALUES.has(normal)) {
+    return 'ambiguous-math-run-style';
+  }
+  if (ENABLED_VALUES.has(normal)) return undefined;
+  if (styles.length) {
+    const face = MATH_STYLE_FACE.get(property(run, 'sty', ''));
+    return face && face === wordFontFace(effective, slot) ? undefined : 'conflicting-math-run-style';
+  }
+  if ((slot === 'cs' ? direct.bCs ?? direct.iCs : direct.b ?? direct.i) !== undefined) return 'direct-word-math-face-unverified';
+  return undefined;
+}
+
 function* descendants(node: XmlNode): IterableIterator<XmlNode> {
   yield node;
   for (const child of node.children) yield* descendants(child);
@@ -212,7 +236,8 @@ class OmmlRenderer {
   private readonly symbolUnmapped: OmmlConversion['provenance']['symbolUnmapped'] = [];
   private readonly transformedText = new WeakMap<XmlNode, string>();
 
-  constructor(private readonly root: XmlNode, private readonly runContext?: OmmlRunContext) {}
+  constructor(private readonly root: XmlNode, private readonly runContext?: OmmlRunContext,
+    private readonly wordContext?: WordOmmlContext) {}
 
   convert(): OmmlConversion {
     let text = this.render(this.root);
@@ -268,21 +293,30 @@ class OmmlRenderer {
     if (!value) return '';
     let run: XmlNode | undefined = node;
     while (run && (run.local !== 'r' || !OMML_NAMESPACES.has(run.ns))) run = run === this.root ? undefined : run.parent;
-    const fontProps = run?.children.find(child => child.local === 'rPr' && WORD_NAMESPACES.has(child.ns));
-    const fontStyle = wordProperties(fontProps);
+    const [fontProps, duplicateProps] = run?.children.filter(child => child.local === 'rPr' && WORD_NAMESPACES.has(child.ns)) ?? [];
+    const direct = wordProperties(fontProps), wordContext = this.wordContext, context = wordContext?.context;
+    const formatting = run && wordContext?.context.runFormatting(fontProps, wordContext.paragraphStyle);
+    const [fontStyle, styleIssues] = formatting ?? [direct, []];
     const projected: string[] = [];
     let scalarIndex = 0;
     for (const scalar of value) {
       const code = scalar.codePointAt(0)!, pua = isPuaCode(code);
-      const fontResolution = pua || (fontProps || this.runContext) && code >= 32 && code <= 255
-        ? (run && !fontStyle.fonts ? this.runContext?.resolveFont(run, code) : undefined) ?? resolveCharacterFont(fontStyle, code)
-        : undefined;
+      let fontResolution: Record<string, unknown> | undefined;
+      if (pua || (fontProps || this.runContext) && code >= 32 && code <= 255) {
+        fontResolution = duplicateProps ? { status: 'unknown', reason: 'duplicate-run-properties' }
+          : styleIssues.length ? { status: 'unknown', reason: 'word-run-style-unresolved', issues: styleIssues }
+          : (run && !fontStyle.fonts ? this.runContext?.resolveFont(run, code) : undefined) ?? resolveCharacterFont(fontStyle, code, context?.themeFonts);
+        if (pua && run && fontResolution.status === 'resolved' && context?.embeddedFonts?.has(fontResolution.name)) {
+          const reason = embeddedMathFaceIssue(run, direct, fontStyle, fontResolution.slot);
+          if (reason) fontResolution = { ...fontResolution, status: 'unknown', reason };
+        }
+      }
       const font = fontResolution?.status === 'resolved' ? fontResolution.name : undefined;
       const symbolFont = canonicalSymbolFont(font);
       let decodedScalar = scalar;
       if (fontResolution && (pua || symbolFont)) {
         const marker = symbolMarker(code), sourceCodepoint = marker.slice(1, -1);
-        const [decoded, proof] = decodeSymbol(font, sourceCodepoint.slice(2));
+        const [decoded, proof] = decodeWordFontSymbol(font, sourceCodepoint.slice(2), fontStyle, context?.embeddedFonts, fontResolution.slot);
         const evidence = { ...proof, path: this.path(node), scalarIndex, sourceCodepoint, fontResolution };
         if (decoded !== undefined) {
           if (decoded !== scalar) this.symbolMappings.push({ ...evidence, decoded });
@@ -575,7 +609,7 @@ class OmmlRenderer {
   }
 }
 
-export function renderOmml(root: XmlNode, runContext?: OmmlRunContext): OmmlConversion {
+export function renderOmml(root: XmlNode, runContext?: OmmlRunContext, wordContext?: WordOmmlContext): OmmlConversion {
   validateSource(root);
-  return new OmmlRenderer(root, runContext).convert();
+  return new OmmlRenderer(root, runContext, wordContext).convert();
 }

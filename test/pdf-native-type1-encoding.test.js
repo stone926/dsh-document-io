@@ -4,6 +4,7 @@ import { loadPdfDeclarationLibrary } from '../dist/pdf-native-declaration-packag
 import { PdfDeclarationFonts } from '../dist/pdf-native-declaration-objects.js';
 import { bindPdfDeclarations } from '../dist/pdf-native-declaration-bind.js';
 import { validatePdfDeclarations } from '../dist/pdf-declaration-validation.js';
+import { decodePdfPua } from '../dist/pdf-native-pua.js';
 
 const { PDFDocument, PDFString } = loadPdfDeclarationLibrary();
 
@@ -32,14 +33,30 @@ ${mappings.length} beginbfchar ${mappings.join(' ')} endbfchar endcmap`));
   return new PdfDeclarationFonts().read(context, reference, 'F1');
 }
 
-function boundReading(font, { mapError = true, embedded = true, text = 'X', code = 88 } = {}) {
-  const character = { text, bbox: [1, 2, 8, 9], fontSize: 12, generated: false, unicodeMapError: mapError };
+function boundReading(font, { mapError = true, embedded = true, text = 'X', code = 88, programSha256 } = {}) {
+  const character = { text, bbox: [1, 2, 8, 9], fontName: 'TestMath', textObjectIndex: 1, fontSize: 12,
+    generated: false, unicodeMapError: mapError };
   const show = { index: 0, font, fontName: 'F1', streamId: '8 0 R', invocation: 'page', offset: 50, operator: 'Tj',
     strings: [{ bytes: Uint8Array.of(code), range: { start: 46, end: 49 } }] };
   const objects = { source: { pageId: '3 0 R', shows: [show], actualText: [] }, usesEmbeddedFont: () => embedded,
+    embeddedFontSha256: () => programSha256,
     shows: [{ path: [1], glyphs: [{ character, index: 0 }] }] };
   return bindPdfDeclarations(objects, [character], text, 500).logical;
 }
+
+test('a Type 1 built-in glyph definition recovers PUA through the matching program and exact operand', async () => {
+  const font = await declaredFont({ program: header.replace(assignment, 'dup 88 /alpha put'), charSet: '/alpha', mappings: ['<58><E007>'] });
+  const programSha256 = font.type1.program().sha256;
+  const reading = boundReading(font, { text: '\ue007', mapError: false, programSha256 });
+  assert.equal(reading.text, '\ue007');
+  assert.equal(reading.declarations[0].kind, 'ToUnicode');
+  const projected = decodePdfPua(reading.text, reading.characters);
+  assert.equal(projected.text, 'α');
+  assert.equal(projected.audit.mappings[0].glyphName, 'alpha');
+  assert.equal(projected.audit.mappings[0].source.sourceCode, '58');
+  const unverified = boundReading(font, { text: '\ue007', mapError: false, programSha256: '0'.repeat(64) });
+  assert.equal(decodePdfPua(unverified.text, unverified.characters).text, '[U+E007]');
+});
 
 test('Type 1 embedded summation requires the program assignment, matching glyph inventory and a native mapping error', async () => {
   for (const mappings of [undefined, ['<41><0041>']]) {

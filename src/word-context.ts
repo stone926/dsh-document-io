@@ -1,5 +1,7 @@
-import { decodeSymbol } from './symbol-maps.js';
+import { hasPua, isPuaCode, symbolMarker } from './symbol-maps.js';
 import { applyThemeColorTint, readDrawingThemeColors, readDrawingThemeFonts } from './font-theme.js';
+import { decodeWordFontSymbol } from './word-fonts.js';
+import type { WordEmbeddedFonts } from './word-fonts.js';
 import { isWord, WORD_NAMESPACES, wordChild } from './word-package.js';
 import { attr, attrLocal, someNode } from './word-xml.js';
 import type { XmlNode } from './word-xml.js';
@@ -34,15 +36,16 @@ function attributeRecord(node: XmlNode, namespaces?: ReadonlySet<string>): Recor
   return result;
 }
 
-const TOGGLES = new Set(['b', 'i', 'strike', 'dstrike', 'vanish', 'webHidden', 'rtl', 'cs']);
+const TOGGLES = new Set(['b', 'bCs', 'i', 'iCs', 'strike', 'dstrike', 'vanish', 'webHidden', 'rtl', 'cs']);
 const VALUES = new Set(['vertAlign', 'color', 'highlight', 'position', 'sz', 'lang', 'outlineLvl']);
 
 export function properties(element: XmlNode | undefined): WordStyle {
   const result: WordStyle = {};
   if (!element) return result;
   for (const item of element.children) {
+    if (!isWord(item)) continue;
     const key = item.local;
-    if (key === 'rFonts' && isWord(item)) {
+    if (key === 'rFonts') {
       const fonts = attributeRecord(item, WORD_NAMESPACES);
       if (fonts.cstheme !== undefined) fonts.csTheme = fonts.cstheme;
       result.fonts = fonts;
@@ -107,7 +110,7 @@ export function styleLayers(base: WordStyle, layers: readonly WordStyle[]): Word
   let result = merge(base);
   for (const layer of layers) {
     const absolute = { ...layer };
-    for (const key of ['b', 'i', 'strike', 'hidden']) {
+    for (const key of ['b', 'bCs', 'i', 'iCs', 'strike', 'hidden']) {
       if (key in absolute) {
         const value = absolute[key];
         delete absolute[key];
@@ -308,14 +311,6 @@ function numberingFormatProvenance(format: string | null | undefined): Record<st
   return undefined;
 }
 
-function hex4(code: number): string {
-  return code.toString(16).toUpperCase().padStart(4, '0');
-}
-
-function isBulletCode(code: number): boolean {
-  return code >= 0xf000 && code <= 0xf0ff;
-}
-
 interface StyleBase {
   styleChain: (string | null)[];
   styleName: string | null;
@@ -390,7 +385,7 @@ export class WordContext {
   private templateRuns = new WeakMap<XmlNode, { paragraph: WordStyle; base: RunBase }>();
   private readonly styleLinks = new Map<XmlNode, boolean>();
 
-  constructor(styles?: XmlNode, numbering?: XmlNode, theme?: XmlNode) {
+  constructor(styles?: XmlNode, numbering?: XmlNode, theme?: XmlNode, readonly embeddedFonts?: WordEmbeddedFonts) {
     this.defaults = styles ? properties(wordChild(wordChild(wordChild(styles, 'docDefaults'), 'rPrDefault'), 'rPr')) : {};
     this.themeFonts = parseThemeFonts(theme);
     this.themeColors = readDrawingThemeColors(theme);
@@ -538,6 +533,13 @@ export class WordContext {
     }
     if (template) this.templateRuns.set(template, { paragraph: paragraphStyle, base: entry });
     return entry;
+  }
+
+  runFormatting(direct: XmlNode | undefined, paragraphStyle: WordStyle): [WordStyle, readonly string[]] {
+    const { style, issues } = this.runBase(direct, paragraphStyle);
+    const paragraphId = typeof paragraphStyle.styleId === 'string' ? paragraphStyle.styleId : undefined;
+    const inherited = this.chain(paragraphId).issues;
+    return [style, inherited.length ? [...inherited, ...issues] : issues];
   }
 
   run(run: XmlNode, paragraphStyle: WordStyle): [WordStyle, readonly string[]] {
@@ -705,31 +707,27 @@ export class WordContext {
 
   private bulletMarker(marker: string, level: XmlNode, abstractRoot: XmlNode | undefined, num: XmlNode) {
     const evidence: Record<string, unknown>[] = [];
-    let found = false;
-    for (let at = 0; at < marker.length && !found; at++) found = isBulletCode(marker.charCodeAt(at));
-    if (!found) return { marker, issues: [] as string[], evidence };
+    if (!hasPua(marker)) return { marker, issues: [] as string[], evidence };
     let style = this.defaults;
     for (const root of [abstractRoot, num]) if (root) style = merge(style, properties(wordChild(root, 'rPr')));
     style = merge(style, properties(wordChild(level, 'rPr')));
     let out = '', missing = false;
     for (const character of marker) {
       const code = character.codePointAt(0)!;
-      if (!isBulletCode(code)) {
+      if (!isPuaCode(code)) {
         out += character;
         continue;
       }
       const resolution = resolveCharacterFont(style, code, this.themeFonts);
       const font = resolution.status === 'resolved' ? resolution.name as string | undefined : undefined;
-      const [text, detail] = font === undefined ? [undefined, {}] : decodeSymbol(font, hex4(code));
+      const [text, detail] = decodeWordFontSymbol(font, code.toString(16), style, this.embeddedFonts, resolution.slot);
       if (text === undefined) {
         missing = true;
-        out += `[U+${hex4(code)}]`;
+        out += symbolMarker(code);
         continue;
       }
       out += text;
-      evidence.push({ sourceCode: `U+${hex4(code)}`, font: font ?? null, mappedByte: detail.mappedByte ?? null,
-        mapVersion: detail.mapVersion ?? null, mapSha256: detail.mapSha256 ?? null, source: detail.source ?? null,
-        verificationScope: detail.verificationScope ?? null });
+      evidence.push({ ...detail, sourceCode: symbolMarker(code).slice(1, -1), fontResolution: resolution });
     }
     return { marker: out, issues: missing ? ['NUMBERING_SYMBOL_UNRESOLVED'] : [], evidence };
   }

@@ -1,0 +1,51 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { packagePath } from './package-root.js';
+
+export const ADOBE_GLYPH_LIST_FILE = packagePath('dist', 'assets', 'adobe-glyph-list.json');
+const AGL_SOURCE_SHA256 = 'a3b2f61ced9f3644cc0d4ecde5c59df34ca286c689d9484a43a710a81c466789';
+const AGL_GLYPHS_SHA256 = 'c3969367f0da463fc9104f4eab601e10022eb8817e07808ab2917b2db6ff8e43';
+let glyphs: ReadonlyMap<string, string> | undefined;
+
+function loadGlyphList(): ReadonlyMap<string, string> {
+  if (glyphs) return glyphs;
+  const record = JSON.parse(readFileSync(ADOBE_GLYPH_LIST_FILE, 'utf8')) as {
+    version: string; sourceSha256: string; glyphs: Record<string, string>;
+  };
+  const digest = createHash('sha256').update(JSON.stringify(record.glyphs)).digest('hex');
+  if (record.version !== '2.0' || record.sourceSha256 !== AGL_SOURCE_SHA256 || digest !== AGL_GLYPHS_SHA256) {
+    throw new Error('Adobe Glyph List does not match its locked digest.');
+  }
+  return glyphs = new Map(Object.entries(record.glyphs));
+}
+
+export function isFontPuaTarget(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 32 && !/[\p{C}\p{Zl}\p{Zp}\uFFFD]/u.test(value);
+}
+
+export function isPostGlyphName(name: unknown): name is string {
+  return typeof name === 'string' && /^[A-Za-z0-9._]{1,63}$/.test(name);
+}
+
+function unicodeComponent(component: string): string | undefined {
+  const named = loadGlyphList().get(component);
+  let groups: string[] | undefined;
+  if (named !== undefined) groups = named.split(' ');
+  else if (/^uni(?:[0-9A-F]{4})+$/.test(component)) groups = component.slice(3).match(/.{4}/g)!;
+  else if (/^u[0-9A-F]{4,6}$/.test(component)) groups = [component.slice(1)];
+  if (!groups) return;
+  const codes = groups.map(hex => Number.parseInt(hex, 16));
+  if (codes.some(code => code > 0x10ffff || code >= 0xd800 && code <= 0xdfff)) return;
+  return String.fromCodePoint(...codes);
+}
+
+export function glyphNameToUnicode(name: unknown): string | undefined {
+  if (!isPostGlyphName(name)) return;
+  let text = '';
+  for (const component of name.split('.', 1)[0]!.split('_')) {
+    const decoded = unicodeComponent(component);
+    if (decoded === undefined) return;
+    text += decoded;
+  }
+  return isFontPuaTarget(text) ? text : undefined;
+}

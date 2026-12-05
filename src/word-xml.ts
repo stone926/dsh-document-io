@@ -53,6 +53,17 @@ export function plainAttr(node: XmlNode, name: string): string | undefined {
   return undefined;
 }
 
+export function qualifiedAttr(node: XmlNode, name: string, namespaces: ReadonlySet<string>): string | undefined {
+  let value: string | undefined;
+  for (let at = 0; at < node.attrs.length; at += 2) {
+    const written = node.attrs[at]!, colon = written.indexOf(':');
+    if (colon < 0 || written.slice(colon + 1) !== name || !namespaces.has(node.scope.get(written.slice(0, colon)) ?? '')) continue;
+    if (value !== undefined) return undefined;
+    value = node.attrs[at + 1];
+  }
+  return value;
+}
+
 export function attrLocal(written: string): string {
   const colon = written.indexOf(':');
   return colon < 0 ? written : written.slice(colon + 1);

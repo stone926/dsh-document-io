@@ -3,8 +3,9 @@ import type { PdfDeclarationPage, PdfDeclarationPaint } from './pdf-native-decla
 import type { PdfiumCharacter } from './pdfium-engine.js';
 import { rasterAlphaBounds, type PdfiumPaintVisitor, type PdfiumRasterPlacement } from './pdfium-engine-clip.js';
 import type { PdfiumBox } from './pdfium-engine.js';
-import { pdfiumBaseFont } from './pdfium-engine-font.js';
+import { pdfiumBaseFont, pdfiumEmbeddedFontSha256 } from './pdfium-engine-font.js';
 import { addPointer, type PdfiumRuntime } from './pdfium-engine-runtime.js';
+import { requiresSimpleFontCheck } from './pdf-native-simple-font.js';
 
 export interface ObjectCharacter { character: PdfiumCharacter; index: number }
 export interface PdfiumPaint {
@@ -37,6 +38,7 @@ export class PdfiumDeclarationObjects implements PdfiumPaintVisitor {
   readonly paintHolders = new Map<string, PdfiumPaint[]>();
   private readonly holders = new Map<Ptr, PdfiumPaint[]>();
   private readonly byHandle = new Map<Ptr, PdfiumPaint | undefined>();
+  private readonly fontDigests = new Map<Ptr, string | undefined>();
 
   constructor(readonly runtime: PdfiumRuntime, readonly textPage: Ptr, readonly scratch: Ptr, readonly source: PdfDeclarationPage) {
     this.needsBounds = source.actualText.length > 0;
@@ -115,10 +117,16 @@ export class PdfiumDeclarationObjects implements PdfiumPaintVisitor {
     this.byHandle.get(handle)?.glyphs.push({ character, index });
   }
 
-  markUnverifiedGlyphs() {
+  markGlyphEvidenceRequirements() {
     for (const [index, show] of this.source.shows.entries()) {
-      if (!show.font?.unverifiedEncoding) continue;
-      for (const glyph of this.shows[index]?.glyphs ?? []) glyph.character.unverifiedFontId = show.font.id;
+      const font = show.font;
+      if (!font?.unverifiedEncoding && !font?.simpleEncoding) continue;
+      for (const { character } of this.shows[index]?.glyphs ?? []) {
+        if (font.unverifiedEncoding) character.unverifiedFontId = font.id;
+        if (font.simpleEncoding && character.font && requiresSimpleFontCheck(font.simpleEncoding, character.font.embedded)) {
+          character.simpleLockedFontCheck = true;
+        }
+      }
     }
   }
 
@@ -126,6 +134,13 @@ export class PdfiumDeclarationObjects implements PdfiumPaintVisitor {
     const { api } = this.runtime;
     const font = api.FPDFTextObj_GetFont(object.handle);
     return !!font && api.FPDFFont_GetIsEmbedded(font) === 1;
+  }
+
+  embeddedFontSha256(object: PdfiumPaint) {
+    const font = this.runtime.api.FPDFTextObj_GetFont(object.handle);
+    if (!font) return;
+    if (!this.fontDigests.has(font)) this.fontDigests.set(font, pdfiumEmbeddedFontSha256(this.runtime, font));
+    return this.fontDigests.get(font);
   }
 
   origin(index: number): [number, number] | undefined {

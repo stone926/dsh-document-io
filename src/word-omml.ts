@@ -1,5 +1,6 @@
 import { OMML_LATEX_VERSION, OmmlSourceError, renderOmml } from './office-math-omml.js';
 import type { OmmlConversion } from './office-math-omml.js';
+import type { WordContext, WordStyle } from './word-context.js';
 import type { BuildObject } from './word-graph-builder.js';
 import { recursiveWordOmmlText } from './word-omml-text.js';
 import { objectIssue, objectRepresentation } from './word-symbols.js';
@@ -13,10 +14,10 @@ export type WordOmmlResult =
   | { status: 'fallback'; error: string; source: OmmlSourceText }
   | { status: 'converted'; conversion: OmmlConversion; source: OmmlSourceText };
 
-export function interpretWordOmml(root: XmlNode): WordOmmlResult {
+export function interpretWordOmml(root: XmlNode, context?: WordContext, paragraphStyle: WordStyle = {}): WordOmmlResult {
   let conversion: OmmlConversion;
   try {
-    conversion = renderOmml(root);
+    conversion = renderOmml(root, undefined, context && { context, paragraphStyle });
   } catch (error) {
     if (error instanceof OmmlSourceError) return { status: 'blocked', error: error.message.slice(0, 500) };
     if (error instanceof RangeError || error instanceof TypeError) {
@@ -48,7 +49,7 @@ export function applyWordOmml({ object, omml }: { object: BuildObject; omml: Wor
   } else {
     const { diagnostics, provenance, sourceCoverage, text } = omml.conversion;
     if (provenance.symbolMappings.length) {
-      objectIssue(extra, object, 'SYMBOL_PUA_DECODED', 'OMML symbols decoded using declared source fonts and locked tables.',
+      objectIssue(extra, object, 'SYMBOL_PUA_DECODED', 'OMML symbols decoded with source mapping evidence.',
         { severity: 'info', details: { mappings: provenance.symbolMappings } });
     }
     const byCode = new Map<string, OmmlConversion['diagnostics']>();

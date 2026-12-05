@@ -3,7 +3,7 @@ import { originalPptSymbolFont, originalPptTextBytes, type PptBounds, type PptFo
 import { shapeNonvisual, shapeTreeElement } from './pptx-placeholders.js';
 import { A, P, child, children, get, isNamespace, isXml, xmlInteger } from './pptx-xml.js';
 import type { OriginalPptOleName, OriginalPptOlePlacement } from './legacy-ppt-ole.js';
-import { decodeSymbol } from './symbol-maps.js';
+import { decodeSymbol, hasPua, isPuaCode } from './symbol-maps.js';
 import type { XmlNode } from './word-xml.js';
 
 export interface OriginalPptSymbol { font: string; code: number; evidence: Record<string, unknown> }
@@ -127,7 +127,7 @@ export function matchOriginalPptText(
 ): ReadonlyMap<XmlNode, ReadonlyMap<number, OriginalPptSymbol>> {
   const result = new Map<XmlNode, Map<number, OriginalPptSymbol>>();
   const byIndex = new Map(fonts.map(font => [font.index, font]));
-  for (const [target, match] of locateBodies(root, source.bodies.filter(body => /[\uf000-\uf0ff]/u.test(body.text)))) {
+  for (const [target, match] of locateBodies(root, source.bodies.filter(body => hasPua(body.text)))) {
     const body = match?.body;
     if (!match || !body?.runs?.length) continue;
     let segmentIndex = 0;
@@ -136,7 +136,7 @@ export function matchOriginalPptText(
       if (!font) continue;
       for (let sourceIndex = run.start; sourceIndex < run.end; sourceIndex++) {
         const code = body.text.charCodeAt(sourceIndex);
-        if (code < 0xf000 || code > 0xf0ff || !decodeSymbol(font.name, code.toString(16))[0]) continue;
+        if (!isPuaCode(code) || !decodeSymbol(font.name, code.toString(16))[0]) continue;
         while (target.segments[segmentIndex] && target.segments[segmentIndex]!.end <= sourceIndex) segmentIndex++;
         const segment = target.segments[segmentIndex];
         if (!segment || sourceIndex < segment.start) continue;

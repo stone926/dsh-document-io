@@ -7,7 +7,7 @@ import { PDFDocument, PDFName, PDFString } from '@cantoo/pdf-lib';
 import sharp from 'sharp';
 import { DocumentService } from '../dist/document-service.js';
 import { planSearch } from '../dist/presentation/search.js';
-import { pdfDocumentBytes, pdfRenderCalibration } from './pdf-native-fixture.js';
+import { pdfCidPuaBytes, pdfDocumentBytes, pdfRenderCalibration } from './pdf-native-fixture.js';
 
 async function setup(t, bytes, config = {}, workspaceSuffix = '') {
   const root = await mkdtemp(join(tmpdir(), 'dsh-pdfium-reading-'));
@@ -444,6 +444,77 @@ test('a declared Symbol font maps private-use text without changing the source a
   assert.equal(evidence.decoded, 'α');
   assert.equal(evidence.sourceFont, 'Symbol');
   assert.match(evidence.mapSha256, /^[a-f0-9]{64}$/);
+});
+
+test('known simple Symbol and Zapf Dingbats glyph encodings corroborate or reject locked labels', async t => {
+  const cases = [
+    ['Symbol', 'e6', '\uf8eb', '⎛'],
+    ['Symbol', '61', '\uf8eb', '[U+F8EB]'],
+    ['ZapfDingbats', '80', '\uf8d7', '❨'],
+    ['ZapfDingbats', '21', '\uf8d7', '[U+F8D7]'],
+    ['Symbol', '41', '\uf061', 'α', '<< /Differences [65 /alpha] >>'],
+    ['Symbol', '61', '\uf061', '[U+F061]', '<< /Differences [97 /beta] >>'],
+  ];
+  for (const [font, code, label, expected, fontEncoding] of cases) await t.test(`${font} ${code} ${expected}`, async subtest => {
+    const bytes = pdfDocumentBytes([[String.fromCharCode(Number.parseInt(code, 16))]], { font, unicode: { [code]: label }, fontEncoding });
+    const { service, args } = await setup(subtest, bytes);
+    const reading = await service.readResource(args);
+    assert.deepEqual(reading.lines.map(line => line.text), ['[page 1]', expected]);
+    const json = await service.exportResource({ ...args, exportFormat: 'json' });
+    const raw = JSON.parse(artifact(json, 'data.json')).pages[0];
+    assert.equal(raw.text, label);
+    if (expected.startsWith('[')) assert.equal(raw.diagnostics.pua.unmappedMarkers[0].reason, 'conflicting-simple-font-encoding');
+    else if (code !== '41') assert.match(raw.diagnostics.pua.mappings[0].encodingReduction, /archived private-use code to byte/);
+  });
+});
+
+test('embedded PDF recovery uses the operand and CIDToGIDMap instead of the ToUnicode PUA label', async t => {
+  const { service, args } = await setup(t, pdfCidPuaBytes());
+  const result = await service.readResource(args);
+  assert.deepEqual(result.lines.map(line => line.text), ['[page 1]', 'Δ']);
+  assert.ok(result.alerts.some(alert => alert.code === 'SYMBOL_PUA_DECODED'));
+  const json = await service.exportResource({ ...args, exportFormat: 'json' });
+  const raw = JSON.parse(artifact(json, 'data.json')).pages[0];
+  assert.equal(raw.text, '\ue007');
+  assert.equal(raw.declarations[0].text, '\ue007');
+  const [proof] = raw.diagnostics.pua.mappings;
+  assert.equal(proof.basis, 'reverse-cmap');
+  assert.equal(proof.source.sourceCode, '002A');
+  assert.equal(proof.cid, 42);
+  assert.equal(proof.glyphId, 1);
+  assert.match(proof.cidToGidMap, /^\d+ 0 R$/);
+  assert.match(proof.embeddedFontSha256, /^[a-f0-9]{64}$/);
+  assert.deepEqual(JSON.parse(artifact(json, 'source-map.json')).lines[1].puaMappings, [proof]);
+});
+
+test('a CID Symbol font with only a Windows Symbol cmap checks the selected glyph byte against its locked label', async t => {
+  for (const [unicode, expected] of [['F024', '∃'], ['F8EB', '[U+F8EB]']]) await t.test(expected, async subtest => {
+    const { service, args } = await setup(subtest, pdfCidPuaBytes({ unicode, symbol: true }));
+    const reading = await service.readResource(args);
+    assert.deepEqual(reading.lines.map(line => line.text), ['[page 1]', expected]);
+    const json = await service.exportResource({ ...args, exportFormat: 'json' });
+    const raw = JSON.parse(artifact(json, 'data.json')).pages[0];
+    if (unicode === 'F024') assert.equal(raw.diagnostics.pua.mappings[0].mappedByte, 0x24);
+    else assert.equal(raw.diagnostics.pua.unmappedMarkers[0].reason, 'conflicting-embedded-symbol-byte');
+  });
+});
+
+test('PDF embedded recovery keeps declared ActualText, public ToUnicode, and unresolved glyphs distinct', async t => {
+  const cases = [
+    [{ actualText: 'E008' }, '[U+E008]', 'ActualText'],
+    [{ unicode: '0042' }, 'B', 'ToUnicode'],
+    [{ malformedMap: true }, '[U+E007]', 'ToUnicode'],
+    [{ identity: true, cid: 1 }, 'Δ', 'ToUnicode'],
+  ];
+  for (const [options, projected, kind] of cases) await t.test(projected, async subtest => {
+    const { service, args } = await setup(subtest, pdfCidPuaBytes(options));
+    const result = await service.readResource(args);
+    assert.deepEqual(result.lines.map(line => line.text), ['[page 1]', projected]);
+    const json = await service.exportResource({ ...args, exportFormat: 'json' });
+    const raw = JSON.parse(artifact(json, 'data.json')).pages[0];
+    assert.equal(raw.declarations[0].kind, kind);
+    assert.equal(raw.diagnostics.pua.mappings.length, options.identity ? 1 : 0);
+  });
 });
 
 test('interleaved CJK font runs recover one evidenced reading line while preserving native order in JSON', async t => {

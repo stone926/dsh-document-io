@@ -107,6 +107,13 @@ SUCH DAMAGE.
 
 ## Adobe Glyph List
 
+`src/assets/adobe-glyph-list.json` transcribes the mappings in Adobe Glyph List
+2.0. The asset records the pinned source and its SHA-256 digest.
+[Adobe Glyph List upstream source](https://github.com/adobe-type-tools/agl-aglfn/blob/4036a9ca80a62f64f9de4f7321a9a045ad0ecfd6/glyphlist.txt)
+
+The glyph indexes used for standard `post` names follow the
+[Apple TrueType Reference Manual](https://developer.apple.com/fonts/TrueType-Reference-Manual/RM06/Chap6post.html).
+
 Copyright 2002-2019 Adobe (http://www.adobe.com/).
 
 Redistribution and use in source and binary forms, with or without modification,
@@ -133,6 +140,26 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
 LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
 OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
 OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## Archived symbol encodings
+
+The Webdings byte mappings follow section 7 of [WG2 N4384](https://www.unicode.org/wg2/docs/n4384.pdf).
+The Zapf Dingbats encoding and the historical Adobe private-use byte positions for Symbol and Zapf Dingbats come from the Unicode Consortium’s archived [symbol.txt](https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt) and [zdingbat.txt](https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/zdingbat.txt), version 1.0 (2011-07-12). The fourteen updated ornament assignments follow the [Apple Dingbats mapping](https://www.unicode.org/Public/MAPPINGS/VENDORS/APPLE/DINGBATS.TXT) (© 1994–2002, 2005 Apple Computer, Inc.).
+
+Copyright (c) 1991-2011 Unicode, Inc. All Rights reserved.
+
+This file is provided as-is by Unicode, Inc. (The Unicode Consortium). No
+claims are made as to fitness for any particular purpose. No warranties of
+any kind are expressed or implied. The recipient agrees to determine
+applicability of information provided. If this file has been provided on
+magnetic media by Unicode, Inc., the sole remedy for any claim will be
+exchange of defective media within 90 days of receipt.
+
+Unicode, Inc. hereby grants the right to freely use the information
+supplied in this file in the creation of products supporting the
+Unicode Standard, and to make copies of this file in any form for
+internal or external distribution as long as this notice remains
+attached.
 
 ## Unicode Wingdings mapping data
 

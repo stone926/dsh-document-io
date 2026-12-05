@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { SHARP_UNAVAILABLE } from './sharp-runtime.js';
 import { integer, WordContext } from './word-context.js';
 import { WordDrawings } from './word-drawings.js';
+import { WordEmbeddedFonts } from './word-fonts.js';
 import { WordGraphBuilder } from './word-graph-builder.js';
 import type { Attributes, BuildIssue, BuildRepresentation, Locator, StoryState, WalkContext } from './word-graph-builder.js';
 import { planWordImage, wordImageArtifact } from './word-images.js';
@@ -68,8 +69,7 @@ function sameRecord(left: Attributes, right: Attributes): boolean {
   return left === right || JSON.stringify(left) === JSON.stringify(right);
 }
 
-async function contextPart(pkg: WordPackage, builder: WordGraphBuilder, name: string, read: boolean): Promise<XmlNode | undefined> {
-  const relations = pkg.related(pkg.main, name);
+function contextRelationship(pkg: WordPackage, builder: WordGraphBuilder, name: string, relations = pkg.related(pkg.main, name)) {
   if (relations.length > 1) {
     builder.issue(null, 'CONTEXT_RELATIONSHIP_AMBIGUOUS', `Multiple ${name} relationship definitions; context is unresolved.`, { scope: 'package' });
     return undefined;
@@ -77,7 +77,12 @@ async function contextPart(pkg: WordPackage, builder: WordGraphBuilder, name: st
   const relation = relations[0];
   if (!relation || relation.external) return undefined;
   builder.usedParts.add(relation.part!);
-  return read && pkg.isXml(relation.part!) ? pkg.tree(relation.part!) : undefined;
+  return relation;
+}
+
+async function contextPart(pkg: WordPackage, builder: WordGraphBuilder, name: string): Promise<XmlNode | undefined> {
+  const part = contextRelationship(pkg, builder, name)?.part;
+  return part !== undefined && pkg.isXml(part) ? pkg.tree(part) : undefined;
 }
 
 async function readBody(pkg: WordPackage, builder: WordGraphBuilder, stream: StoryStream,
@@ -349,19 +354,24 @@ function finishGraph(pkg: Pick<WordPackage, 'main' | 'parts' | 'relationships'>,
 async function readContext(pkg: WordPackage, builder: WordGraphBuilder): Promise<void> {
   builder.usedParts.add('[Content_Types].xml');
   for (const part of pkg.parts) if (part.name.endsWith('.rels')) builder.usedParts.add(part.name);
-  const styles = await contextPart(pkg, builder, 'styles', true);
-  const numbering = await contextPart(pkg, builder, 'numbering', true);
+  const styles = await contextPart(pkg, builder, 'styles');
+  const numbering = await contextPart(pkg, builder, 'numbering');
   let theme: XmlNode | undefined;
-  try { theme = await contextPart(pkg, builder, 'theme', true); } catch { theme = undefined; }
-  await contextPart(pkg, builder, 'settings', false);
-  builder.context = new WordContext(styles, numbering, theme);
+  try { theme = await contextPart(pkg, builder, 'theme'); } catch { theme = undefined; }
+  contextRelationship(pkg, builder, 'settings');
+  const fontTables = pkg.related(pkg.main, 'fontTable');
+  const fontTable = contextRelationship(pkg, builder, 'fontTable', fontTables);
+  const embedded = fontTable?.part && !fontTable.target.includes('#') && pkg.isXml(fontTable.part)
+    ? await WordEmbeddedFonts.read(pkg, fontTable.part, builder.usedParts)
+    : fontTables.length ? WordEmbeddedFonts.unavailable(pkg, fontTables.length > 1 ? 'ambiguous-font-table' : 'font-table-unresolved', fontTable?.part) : undefined;
+  builder.context = new WordContext(styles, numbering, theme, embedded);
 }
 
 function materializeGraphText(builder: WordGraphBuilder, extra: Materialized): void {
   for (const object of builder.objects) {
     if (object.attributes.excludedFromDefault) continue;
-    if (object.kind === 'text') materializeText(extra, object, builder.context.themeFonts);
-    else if (object.kind === 'symbol') materializeSymbol(extra, object);
+    if (object.kind === 'text') materializeText(extra, object, builder.context.themeFonts, builder.context.embeddedFonts);
+    else if (object.kind === 'symbol') materializeSymbol(extra, object, builder.context.embeddedFonts);
   }
   materializeWordEquations(builder, extra);
 }

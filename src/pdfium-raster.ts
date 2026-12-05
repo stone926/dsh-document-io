@@ -8,6 +8,7 @@ import { rasterizePdfiumPage } from './pdfium-raster-bitmap.js';
 import type { PdfRasterCrop } from './pdfium-raster-geometry.js';
 import type { DocumentConfig } from './service-types.js';
 import { requireSharp } from './sharp-runtime.js';
+import { SYMBOL_MAPS_FILE } from './symbol-maps.js';
 
 export type { PdfRasterCrop } from './pdfium-raster-geometry.js';
 export type PdfRasterConfig = Partial<Pick<DocumentConfig,
@@ -36,9 +37,10 @@ function rasterLimits(config: PdfRasterConfig) {
 
 async function implementationDigest() {
   const directory = new URL('./', import.meta.url);
-  const modules = (await readdir(directory)).filter(name => /^(?:pdf-worker|pdfium-(?:engine|raster)(?:-.+)?|pdfium-(?:wasm|linux)-fonts|pdfium-system-font-files|font-(?:sfnt|charset|catalog)|symbol-maps|sharp-runtime)\.js$/.test(name)).sort();
+  const modules = (await readdir(directory)).filter(name => /^(?:pdf-worker|pdfium-(?:engine|raster)(?:-.+)?|pdfium-(?:wasm|linux)-fonts|pdfium-system-font-files|font-(?:sfnt|cmap|charset|catalog)|symbol-maps|sharp-runtime)\.js$/.test(name)).sort();
   const hash = createHash('sha256');
   for (const name of modules) hash.update(`${name}\0`).update(await readFile(new URL(name, directory)));
+  hash.update(await readFile(SYMBOL_MAPS_FILE));
   return hash.digest('hex');
 }
 
