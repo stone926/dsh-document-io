@@ -60,7 +60,7 @@ test('public preview rechecks the stored original before serving the saved PNG',
     stat: async () => ({ kind: 'file', version: hash(sourceBytes), size: sourceBytes.length }), open: async function* () { yield sourceBytes; } };
   const service = new DocumentService({}, { workspace, officeWorker: { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} } });
   t.after(() => service.close());
-  const args = { source, format: 'epub', workspace, resourceUri: registry.revisionUri(state, route) };
+  const args = { source, format: 'epub', workspace, resourceUri: registry.uri(state.mount, route) };
   service.resources.backendIdentity = async () => { throw Error('Saved PNG unexpectedly required the original backend'); };
   assert.deepEqual((await service.renderResource(args)).image, image);
   await rm(join(directory, recipe.ebookSource.artifact));
@@ -153,15 +153,25 @@ test('public image reads reuse normalized bytes and recheck source/original evid
   for (const sourceOverride of [{ ...source, identity: 'other-document' }, { ...source, world: 'other-world' }]) {
     await assert.rejects(service.renderResource({ ...args, source: sourceOverride, resourceUri: uri }), { code: 'DOCUMENT_RESOURCE_ACCESS_DENIED' });
   }
-  const tampered = Buffer.from(await readFile(join(directory, 'source.bin')));
+  const archivedPayload = await readFile(join(directory, 'source.bin'));
+  const tampered = Buffer.from(archivedPayload);
   tampered[inputs.range.offset] ^= 1; await writeFile(join(directory, 'source.bin'), tampered);
   await assert.rejects(service.renderResource({ ...args, resourceUri: uri }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
+  await writeFile(join(directory, 'source.bin'), archivedPayload);
   registry.load = load; registry.locked = locked; registry.bytes = read;
   bytes = book(image, 'Changed source body');
-  await assert.rejects(service.renderResource({ ...args, resourceUri: root.source.revisionRoot + route }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
-  const refreshed = await service.renderResource({ ...args, resourceUri: uri });
+  const aliasImage = registry.uri(binding.mount, route);
+  await assert.rejects(service.renderResource({ ...args, resourceUri: aliasImage, expectedResourceMount: binding.mount }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
+  const archived = await service.renderResource({ ...args, resourceUri: uri, expectedResourceMount: binding.mount });
+  assert.equal(archived.resourceUri, uri);
+  assert.deepEqual(archived.image, first.image);
+  const archivedLazy = await service.renderResource({ ...args, resourceUri: root.root + secondRoute });
+  assert.equal(archivedLazy.source.version, root.source.version);
+  const refreshed = await service.renderResource({ ...args, resourceUri: aliasImage });
   assert.deepEqual(refreshed.image, first.image);
-  assert.notEqual(refreshed.source.revisionRoot, root.source.revisionRoot);
+  assert.equal(refreshed.source.version, root.source.version + 1);
+  assert.notEqual((await registry.loadImage(root.source.mount, route)).mount, binding.mount);
+  await assert.rejects(service.renderResource({ ...args, resourceUri: aliasImage, expectedResourceMount: binding.mount }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
 });
 
 test('inline SVG and data-URI images preserve exact original evidence with native dependencies and offline export', async t => {

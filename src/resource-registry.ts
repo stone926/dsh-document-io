@@ -17,11 +17,22 @@ import { DecodedStates } from './decoded-states.js';
 export { parseResourceUri } from './resource-uri.js';
 export const RESOURCE_NAMESPACE = 'resources-v7';
 const NAMESPACE_PARTS = ['.agents', 'docio', RESOURCE_NAMESPACE] as const;
-interface AliasRecord { alias?: string; identity?: string; mount?: string }
+interface AliasRecord {
+  alias: string;
+  identity: string;
+  mount: string;
+  version?: number;
+  highestVersion?: number;
+  sourceHash?: string;
+  readChangePending?: boolean;
+}
+interface AliasVersion { mount: string; version: number }
 interface ResourceRegistration { version: number; mount: string; payload: string; ebookImages?: string }
 interface LockOwner { pid: number; token: string }
 const errorCode = (error: unknown): unknown => error && typeof error === 'object' && 'code' in error ? error.code : undefined;
 const isStoredTextArtifact = (name: string) => name.endsWith('.json') || name.endsWith('.lines');
+const isAliasVersion = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+const SOURCE_HASH = /^[0-9a-f]{64}$/u;
 
 async function readLockOwner(filename: string): Promise<LockOwner> {
   const changed = () => Object.assign(new Error('Registry lock changed while reading its owner.'), { code: 'ENOENT' });
@@ -147,9 +158,6 @@ export class ResourceRegistry {
   uri(mount: string, route: string) {
     return resourceUri(this.addressName(mount), route);
   }
-  revisionUri(state: ResourceState, route: string) {
-    return resourceUri(state.alias ?? this.addressName(state.mount), route, state.key.slice(0, 32));
-  }
   async directory(mount: string) {
     await this.ready;
     if (!/^r_[0-9a-f]{24}$/.test(mount)) throw new DocumentError('DOCUMENT_INVALID_URI', 'Invalid resource mount.');
@@ -159,14 +167,45 @@ export class ResourceRegistry {
     return directory;
   }
   private async aliasMount(alias: string): Promise<string> {
+    return (await this.resolveVersion(alias)).mount;
+  }
+  async version(alias: string, signal?: AbortSignal): Promise<number> {
+    return (await this.resolveVersion(alias, undefined, signal)).version;
+  }
+  async resolveVersion(alias: string, requestedVersion?: number, signal?: AbortSignal): Promise<AliasVersion> {
+    if (requestedVersion !== undefined && !isAliasVersion(requestedVersion)) {
+      throw new DocumentError('DOCUMENT_INVALID_URI', 'Invalid document version.');
+    }
     await this.ready;
-    const bytes = await readArtifact(this.root, `alias-${hash(alias)}.json`, 8192).catch(error => {
-      if (errorCode(error) !== 'ENOENT') throw error;
+    aborted(signal);
+    const record = await this.aliasRecord(alias);
+    aborted(signal);
+    if (!record) {
       throw new DocumentError('DOCUMENT_RESOURCE_NOT_FOUND', 'No document is registered under this docio alias in this workspace; read the original file path first.', { reason: 'alias-not-registered' });
-    });
-    const record = JSON.parse(bytes.toString()) as { mount: string; alias: string };
+    }
     if (record.alias !== alias) throw new DocumentError('DOCUMENT_RESOURCE_ACCESS_DENIED', 'Document alias identity mismatch.');
-    return record.mount;
+    const version = record.version ?? 1;
+    if (requestedVersion === undefined || requestedVersion === version) return { mount: record.mount, version };
+    if (requestedVersion > (record.highestVersion ?? version)) {
+      throw new DocumentError('DOCUMENT_RESOURCE_NOT_FOUND', 'The requested document version is unavailable in this workspace.', { reason: 'alias-version-not-registered' });
+    }
+    const historical = await this.aliasRecord(alias, requestedVersion);
+    aborted(signal);
+    if (historical?.alias !== alias || historical.identity !== record.identity || historical.version !== requestedVersion) {
+      throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Invalid document version record.');
+    }
+    return { mount: historical.mount, version: requestedVersion };
+  }
+  async resolveEmbeddedRoot(alias: string, rootHash: string, signal?: AbortSignal): Promise<AliasVersion | undefined> {
+    await this.ready;
+    aborted(signal);
+    if (!SOURCE_HASH.test(rootHash)) return;
+    const head = await this.aliasRecord(alias);
+    aborted(signal);
+    if (head?.alias !== alias) return;
+    const version = await this.indexedAliasVersion(head, rootHash);
+    aborted(signal);
+    return version;
   }
   async load(mount: string, signal?: AbortSignal): Promise<ResourceState> {
     const registration = await this.registration(mount, signal);
@@ -174,7 +213,7 @@ export class ResourceRegistry {
   }
   private async registration(mount: string, signal?: AbortSignal) {
     aborted(signal);
-    if (!/^r_[0-9a-f]{24}$/.test(mount)) mount = await this.aliasMount(mount);
+    if (!/^r_[0-9a-f]{24}$/.test(mount)) mount = (await this.resolveVersion(mount, undefined, signal)).mount;
     const directory = await this.directory(mount);
     const bytes = await readArtifact(directory, 'registry.json', this.maxBytes);
     let record: ResourceRegistration;
@@ -262,13 +301,17 @@ export class ResourceRegistry {
   }
 
   private async sameAliasSource(existing: AliasRecord, identity: string, alias: string, signal?: AbortSignal) {
+    if (existing.alias !== alias) return false;
     if (existing.identity === identity) return true;
-    if (!existing.mount || existing.alias !== alias) return false;
-    const prior = await this.load(existing.mount, signal).catch(error => {
+    const prior = await this.loadAliasState(existing, signal);
+    return prior?.alias === alias && existing.identity === prior.key && this.aliasIdentity(prior) === identity;
+  }
+
+  private async loadAliasState(record: AliasRecord, signal?: AbortSignal) {
+    return this.load(record.mount, signal).catch(error => {
       if (errorCode(error) === 'DOCUMENT_RESOURCE_EXPIRED' || errorCode(error) === 'ENOENT') return undefined;
       throw error;
     });
-    return prior?.alias === alias && existing.identity === prior.key && this.aliasIdentity(prior) === identity;
   }
 
   private embeddedAliases(state: ResourceState): string[] {
@@ -287,83 +330,168 @@ export class ResourceRegistry {
     }
     return [...mounts];
   }
-  private async aliasRecord(alias: string): Promise<AliasRecord | undefined> {
+  private aliasFilename(alias: string, versionOrIndex?: number | string) {
+    const key = hash(alias);
+    if (typeof versionOrIndex === 'string') {
+      const index = versionOrIndex.startsWith('r_') ? 'mount' : 'root';
+      return `version-${index}-${key}-${versionOrIndex}.json`;
+    }
+    return versionOrIndex === undefined ? `alias-${key}.json` : `version-${key}-${versionOrIndex}.json`;
+  }
+  private async aliasRecord(alias: string, versionOrIndex?: number | string): Promise<AliasRecord | undefined> {
     let bytes: Buffer;
     try {
-      bytes = await readArtifact(this.root, `alias-${hash(alias)}.json`, 8192);
+      bytes = await readArtifact(this.root, this.aliasFilename(alias, versionOrIndex), 8192);
     } catch (error) {
       if (errorCode(error) === 'ENOENT') return undefined;
       throw error;
     }
-    const record: unknown = JSON.parse(bytes.toString());
-    if (!record || typeof record !== 'object') {
+    const record = JSON.parse(bytes.toString()) as Partial<AliasRecord> | null;
+    if (typeof record?.alias !== 'string' || typeof record.identity !== 'string' || typeof record.mount !== 'string'
+      || !/^r_[0-9a-f]{24}$/.test(record.mount) || (record.version !== undefined && !isAliasVersion(record.version))
+      || (record.highestVersion !== undefined && (!isAliasVersion(record.highestVersion) || record.highestVersion < (record.version ?? 1)))) {
       throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Invalid document alias record.');
     }
     return record as AliasRecord;
   }
-  private async aliasCommitted(state: ResourceState): Promise<boolean> {
-    if (!state.alias) return false;
+  private async writeAliasRecord(filename: string, record: AliasRecord, replace: boolean, signal?: AbortSignal, validate?: () => Promise<void>) {
+    const target = join(this.root, filename);
+    const staging = join(this.root, `.alias-${randomBytes(12).toString('hex')}.json`);
+    await writeFile(staging, jsonBytes(record), { flag: 'wx', mode: 0o600 });
+    try {
+      if (validate) await validate();
+      aborted(signal);
+      if (replace) await replaceFile(staging, target, signal);
+      else await link(staging, target);
+    } finally { await rm(staging, { force: true }); }
+  }
+  private async pendingReadChange(alias: string, sourceHash: string, signal?: AbortSignal, version?: number) {
+    await this.ready;
+    aborted(signal);
+    const record = await this.aliasRecord(alias);
+    aborted(signal);
+    if (record?.alias === alias && record.sourceHash === sourceHash && record.readChangePending === true
+      && (version === undefined || record.version === version)) return record;
+  }
+  async hasReadChange(alias: string, sourceHash: string, signal?: AbortSignal, version?: number): Promise<boolean> {
+    return (await this.pendingReadChange(alias, sourceHash, signal, version)) !== undefined;
+  }
+  async consumeReadChange(alias: string, sourceHash: string, signal?: AbortSignal, version?: number,
+    verify?: () => Promise<void>): Promise<boolean> {
+    if (!await this.hasReadChange(alias, sourceHash, signal, version)) return false;
+    return this.aliasLocked(async () => {
+      const record = await this.pendingReadChange(alias, sourceHash, signal, version);
+      if (!record) return false;
+      delete record.readChangePending;
+      await this.writeAliasRecord(this.aliasFilename(alias), record, true, signal, verify);
+      return true;
+    }, signal);
+  }
+  private async committedAlias(state: ResourceState): Promise<AliasRecord | undefined> {
+    if (!state.alias) return;
     const record = await this.aliasRecord(state.alias);
-    return record?.alias === state.alias
+    if (record?.alias === state.alias
       && record.identity === this.aliasIdentity(state)
-      && record.mount === state.mount;
+      && record.mount === state.mount) return record;
   }
   async assignAlias(state: ResourceState, validate: () => Promise<void>, signal?: AbortSignal, preferCurrent = false): Promise<ResourceState> {
+    return (await this.assignAliasVersion(state, validate, signal, preferCurrent)).state;
+  }
+  async assignAliasVersion(state: ResourceState, validate: () => Promise<void>, signal?: AbortSignal, preferCurrent = false, archived = false): Promise<{ state: ResourceState; version: number }> {
     await this.ready;
-    if (await this.aliasCommitted(state)) {
+    const record = await this.committedAlias(state);
+    if (record) {
       await validate();
       aborted(signal);
-      this.aliases.set(state.mount, state.alias!);
-      return state;
+      this.aliases.set(state.mount, record.alias);
+      return { state, version: record.version ?? 1 };
     }
-    return this.assignAliasLocked(state, validate, signal, preferCurrent);
+    return this.assignAliasLocked(state, validate, signal, preferCurrent, archived && state.source.embedding !== undefined);
   }
-  private async assignAliasLocked(state: ResourceState, validate: () => Promise<void>, signal: AbortSignal | undefined, preferCurrent: boolean): Promise<ResourceState> {
+  private async indexedAliasVersion(existing: AliasRecord, key: string): Promise<AliasVersion | undefined> {
+    const pointer = await this.aliasRecord(existing.alias, key);
+    const version = pointer?.version;
+    if (pointer?.alias !== existing.alias || pointer.identity !== existing.identity || version === undefined
+      || version > (existing.highestVersion ?? existing.version ?? 1)) return;
+    const record = await this.aliasRecord(existing.alias, version);
+    if (record?.alias === existing.alias && record.identity === existing.identity && record.mount === pointer.mount && record.version === version) {
+      return { mount: record.mount, version };
+    }
+  }
+  private async assignAliasLocked(state: ResourceState, validate: () => Promise<void>, signal: AbortSignal | undefined, preferCurrent: boolean, archived: boolean) {
     return this.aliasLocked(async () => {
-    await validate(); aborted(signal);
-    const path = state.source.sourcePath.replaceAll('\\', '/');
-    const clean = (value: string) => value.replace(/[/\\\x00-\x1f\x7f]/g, '_');
-    const name = clean(basename(path)) || `document.${state.format}`;
-    const title = /^r_[0-9a-f]{24}$/.test(name) ? `${name} (${state.format})` : name;
-    const identity = this.aliasIdentity(state);
-    const parent = clean(basename(dirname(path)));
-    const embedded = state.source.embedding;
-    const candidates = embedded ? this.embeddedAliases(state)
-      : [...new Set([state.alias, title, parent && parent !== '.' ? `${parent} — ${title}` : undefined].filter((value): value is string => Boolean(value)))];
-    for (let index = 0; index < (embedded ? candidates.length : 10000); index++) {
-      const alias = candidates[index] ?? `${title} (${index - candidates.length + 2})`;
-      const filename = join(this.root, `alias-${hash(alias)}.json`);
-      const value = { alias, identity, mount: state.mount };
-      const staging = join(this.root, `.alias-${randomBytes(12).toString('hex')}.json`);
-      await writeFile(staging, jsonBytes(value), { flag: 'wx', mode: 0o600 });
-      try {
-        let exists=false;
+      await validate();
+      aborted(signal);
+      const path = state.source.sourcePath.replaceAll('\\', '/');
+      const clean = (value: string) => value.replace(/[/\\\x00-\x1f\x7f]/g, '_');
+      const name = clean(basename(path)) || `document.${state.format}`;
+      const title = /^r_[0-9a-f]{24}$/.test(name) ? `${name} (${state.format})` : name;
+      const identity = this.aliasIdentity(state);
+      const parent = clean(basename(dirname(path)));
+      const embedded = state.source.embedding;
+      const rootHash = embedded?.root.sourceHash;
+      const candidates = embedded ? this.embeddedAliases(state)
+        : [...new Set([state.alias, title, parent && parent !== '.' ? `${parent} — ${title}` : undefined].filter((value): value is string => Boolean(value)))];
+      for (let index = 0; index < (embedded ? candidates.length : 10000); index++) {
+        const alias = candidates[index] ?? `${title} (${index - candidates.length + 2})`;
         const existing = await this.aliasRecord(alias);
-        if (existing !== undefined) {
+        let previousHash = existing?.sourceHash;
+        let recordedVersion: number | undefined;
+        if (existing) {
           if (!await this.sameAliasSource(existing, identity, alias, signal)) continue;
-          exists=true;
-          if (state.alias === alias && existing.alias === alias && existing.mount === state.mount) {
-            await validate(); aborted(signal); this.aliases.set(state.mount, alias); return state;
+          if (embedded && existing.mount !== state.mount) {
+            const recorded = await this.indexedAliasVersion(existing, state.mount);
+            if (recorded?.mount === state.mount) recordedVersion = recorded.version;
           }
-          if (preferCurrent && existing.mount && existing.mount !== state.mount) {
-            const prior = await this.load(existing.mount, signal).catch(error => {
-              if (errorCode(error) !== 'DOCUMENT_RESOURCE_EXPIRED') throw error;
-            });
-            if (prior?.alias === alias && prior.format === state.format && prior.source.sourceHash === state.source.sourceHash
-              && hash(jsonBytes({ ...prior.recipe, backend: null })) === hash(jsonBytes({ ...state.recipe, backend: null }))) {
-              await validate(); aborted(signal);
-              return prior;
-            }
+          const priorVersion = existing.mount === state.mount ? existing.version ?? 1
+            : archived ? recordedVersion : undefined;
+          if (priorVersion !== undefined) {
+            const committed = state.alias === alias ? state : await this.load(state.mount, signal);
+            await validate();
+            aborted(signal);
+            this.aliases.set(state.mount, alias);
+            return { state: committed, version: priorVersion };
+          }
+          const prior = previousHash === undefined || (!archived && preferCurrent)
+            ? await this.loadAliasState(existing, signal) : undefined;
+          previousHash ??= prior?.source.sourceHash;
+          if (!archived && preferCurrent && prior && prior.alias === alias && prior.format === state.format
+            && prior.source.sourceHash === state.source.sourceHash
+            && hash(jsonBytes({ ...prior.recipe, backend: null })) === hash(jsonBytes({ ...state.recipe, backend: null }))) {
+            await validate();
+            aborted(signal);
+            return { state: prior, version: existing.version ?? 1 };
           }
         }
-        const updated=await this.locked(state.mount,current=>{current.alias=alias;return current;},signal);
-        await validate(); aborted(signal);
-        if(exists)await replaceFile(staging,filename,signal);else await link(staging,filename);
+        const version = existing ? (existing.highestVersion ?? existing.version ?? 1) + 1 : 1;
+        if (!isAliasVersion(version)) throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Document version limit reached.');
+        const sourceHash = state.source.sourceHash;
+        const readChangePending = existing?.readChangePending === true || (previousHash !== undefined && previousHash !== sourceHash);
+        const versionRecord = { alias, identity, mount: state.mount, version };
+        const head: AliasRecord = archived && existing ? { ...existing, identity, highestVersion: version }
+          : { ...versionRecord, sourceHash, ...(readChangePending && { readChangePending }) };
+        const updated = await this.locked(state.mount, current => {
+          current.alias = alias;
+          return current;
+        }, signal);
+        if (existing && existing.version === undefined) {
+          const previous = { alias, identity, mount: existing.mount, version: 1 };
+          await this.writeAliasRecord(this.aliasFilename(alias, 1), previous, true, signal);
+          if (embedded) await this.writeAliasRecord(this.aliasFilename(alias, existing.mount), previous, true, signal);
+          head.version ??= 1;
+        }
+        await this.writeAliasRecord(this.aliasFilename(alias, version), versionRecord, true, signal);
+        if (embedded && recordedVersion === undefined) {
+          await this.writeAliasRecord(this.aliasFilename(alias, state.mount), versionRecord, true, signal);
+        }
+        if (rootHash && SOURCE_HASH.test(rootHash) && (!existing || !await this.indexedAliasVersion(existing, rootHash))) {
+          await this.writeAliasRecord(this.aliasFilename(alias, rootHash), versionRecord, true, signal);
+        }
+        await this.writeAliasRecord(this.aliasFilename(alias), head, existing !== undefined, signal, validate);
         this.aliases.set(state.mount, alias);
-        return updated;
-      } finally { await rm(staging, { force: true }); }
-    }
-    throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Cannot allocate a unique document alias.');
+        return { state: updated, version };
+      }
+      throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Cannot allocate a unique document alias.');
     }, signal);
   }
   async aliasLocked<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {

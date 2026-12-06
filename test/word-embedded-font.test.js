@@ -132,9 +132,8 @@ test('Word reads the selected font mapping and reports competing evidence for al
   assert.equal(conflict.count, 8);
   assert.deepEqual(conflict.params, { selected: '"β" (reverse-cmap)', alternatives: '"🗐" (declared-font-map 0x34)' });
   assert.deepEqual(conflict.lines, [{ start: 1, end: 1 }, { start: 6, end: 9 }]);
-  const selectors = { file_path: source.path };
-  const window = assertDocioRead(planWindow(candidate, { targetBytes: 8192, maxBytes: 16384, args: selectors }));
-  const rendered = renderText(selectors, window);
+  const window = assertDocioRead(planWindow(candidate, { targetBytes: 8192, maxBytes: 16384 }));
+  const rendered = renderText(window);
   assert.match(rendered, /Regular ββ/);
   assert.match(rendered, /Explicit β/);
   assert.match(rendered, /Math .*\\beta\\beta/);

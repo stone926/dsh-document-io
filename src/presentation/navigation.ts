@@ -4,8 +4,8 @@ import type { DocioNavigationValue, ReadingLine, ReadingNavigation } from '../re
 import type { FrozenReading, NavigationLine } from '../reading-navigation.js';
 import { codePointLength, quote } from './escape.js';
 import { fitReadingExcerpt } from './excerpt.js';
-import { FOOTER_LIMIT, resumeArguments, withSelectors, type ReadSelectors } from './footer.js';
-import { renderHeader } from './header.js';
+import { footerLimit, resumeArguments } from './footer.js';
+import { renderHeader, SOURCE_CHANGE_NOTE } from './header.js';
 import { notesInWindow, prepareNotes, renderNotes, selectNotes, type NotePool } from './notes.js';
 import {
   assertEnvelope, envelopeBytes, escapeReadingLine, fitPrefix, numberedLineBytes, PREAMBLE_LIMIT, renderEnvelope,
@@ -17,7 +17,6 @@ export interface NavigationOptions {
   explicitLimit?: number;
   targetBytes: number;
   maxBytes: number;
-  args: ReadSelectors;
   signal?: AbortSignal;
 }
 
@@ -40,13 +39,14 @@ function patternQuote(pattern: string, cap: number): string {
   return rendered;
 }
 
-function navigationPart(value: ReadingNavigation, header: string): string {
-  const cap = Math.max(20, PREAMBLE_LIMIT - codePointLength(header) - 80);
+function navigationPart(value: ReadingNavigation, header: string, sourceChanged?: true): string {
+  const noteLength = sourceChanged ? codePointLength(SOURCE_CHANGE_NOTE) + 1 : 0;
+  const cap = Math.max(20, PREAMBLE_LIMIT - codePointLength(header) - noteLength - 80);
   return value.kind === 'docio-outline' ? 'outline' : `search ${patternQuote(value.pattern, Math.min(205, cap))}`;
 }
 
-function footer(args: ReadSelectors, value: DocioNavigationValue): string {
-  const { kind, scanned, lines, more, totalLines, cursor } = value;
+function footer(value: DocioNavigationValue): string {
+  const { kind, scanned, lines, more, totalLines, resourceUri } = value;
   const range = `lines ${scanned.from}-${scanned.to}`;
   const start = lines[0]?.number;
   if (kind === 'docio-outline') {
@@ -55,25 +55,26 @@ function footer(args: ReadSelectors, value: DocioNavigationValue): string {
     }
     const noun = lines.length === 1 ? 'entry' : 'entries';
     if (more) {
-      return withSelectors(args, `(Outline: ${lines.length} ${noun} through line ${scanned.to}. `
-        + `Use ${resumeArguments(more.offset, cursor)} with view="outline"`, ' to continue.)');
+      return `(Outline: ${lines.length} ${noun} through line ${scanned.to}. `
+        + `Use ${resumeArguments(resourceUri, more.offset)} with view="outline" to continue.)`;
     }
     const listed = `(Outline: ${lines.length} ${noun} for ${range} of ${totalLines}.`;
     return start === undefined ? `${listed})`
-      : withSelectors(args, `${listed} Read from an entry with ${resumeArguments(start, cursor)}`, '.)');
+      : `${listed} Read from an entry with ${resumeArguments(resourceUri, start)}.)`;
   }
   const matchNoun = lines.length === 1 ? 'matching line' : 'matching lines';
   if (more) {
-    return withSelectors(args, `(Showing ${lines.length} ${matchNoun}; more after line ${scanned.to}. `
-      + `Use ${resumeArguments(more.offset, cursor)} with the same pattern`, ' to continue; omit pattern to read body.)');
+    return `(Showing ${lines.length} ${matchNoun}; more after line ${scanned.to}. `
+      + `Use ${resumeArguments(resourceUri, more.offset)} with the same pattern to continue; omit pattern to read body.)`;
   }
   if (start !== undefined) {
-    return withSelectors(args, `(Found ${lines.length} ${matchNoun} in ${range} of ${totalLines}. `
-      + `Omit pattern and read around a match with ${resumeArguments(start, cursor)}`, '.)');
+    return `(Found ${lines.length} ${matchNoun} in ${range} of ${totalLines}. `
+      + `Omit pattern and read around a match with ${resumeArguments(resourceUri, start)}.)`;
   }
   const hints: string[] = [];
-  if (scanned.from > 1 && scanned.from <= scanned.to) {
-    hints.push(`started at line ${scanned.from}; use offset=1 to search from start`);
+  const restart = scanned.from > 1 && scanned.from <= scanned.to;
+  if (restart) {
+    hints.push(`started at line ${scanned.from}; use ${resumeArguments(resourceUri, 1)} to search from start`);
   }
   if (value.facts.pagesWithoutText) {
     hints.push(`${value.facts.pagesWithoutText} page${value.facts.pagesWithoutText === 1 ? '' : 's'} without text layer`);
@@ -89,26 +90,28 @@ function footer(args: ReadSelectors, value: DocioNavigationValue): string {
   const location = scanned.from <= scanned.to ? `in ${scopeLabel}` : 'in this empty reading range';
   let suffix = hints.length ? `; ${hints.join('; ')}.` : '.';
   const baseCost = codePointLength(`(No match for  ${location}${suffix})`);
-  if (baseCost > FOOTER_LIMIT - 20) {
+  const limit = footerLimit(restart ? resourceUri : undefined);
+  if (baseCost > limit - 20) {
     suffix = '.';
   }
-  const pattern = patternQuote(value.pattern, Math.max(10, FOOTER_LIMIT - codePointLength(`(No match for  ${location}${suffix})`)));
+  const pattern = patternQuote(value.pattern, Math.max(10, limit - codePointLength(`(No match for  ${location}${suffix})`)));
   return `(No match for ${pattern} ${location}${suffix})`;
 }
 
-function navigationEnvelope(args: ReadSelectors, value: DocioNavigationValue): Envelope {
-  const part = navigationPart(value, renderHeader(value, false));
+function navigationEnvelope(value: DocioNavigationValue): Envelope {
+  const part = navigationPart(value, renderHeader(value, false), value.sourceChanged);
   return {
     path: value.source.displayPath,
-    preamble: [renderHeader(value, value.notes.length > 0, part),
+    preamble: [...(value.sourceChanged ? [SOURCE_CHANGE_NOTE] : []), renderHeader(value, value.notes.length > 0, part),
       ...renderNotes(value.notes, value.omitted)],
     context: [],
-    footer: footer(args, value),
+    footer: footer(value),
+    footerResourceUri: value.resourceUri,
   };
 }
 
-export function renderNavigation(args: ReadSelectors, value: DocioNavigationValue): string {
-  return renderEnvelope(navigationEnvelope(args, value), value.lines, value.scanned.from, value.scanned.to);
+export function renderNavigation(value: DocioNavigationValue): string {
+  return renderEnvelope(navigationEnvelope(value), value.lines, value.scanned.from, value.scanned.to);
 }
 
 function navigationNotes(
@@ -120,9 +123,10 @@ function navigationNotes(
     || (frozen.part !== undefined && note.unit?.kind === frozen.part.kind && note.unit.index === frozen.part.index)
     || (zeroMatches && (note.code === 'PDF_VISUAL_GRAPHICS_PRESENT' || note.code === 'PDF_SPARSE_TEXT_OVER_IMAGE'
       || note.code === 'PDF_NO_NATIVE_TEXT')));
-  const header = renderHeader(frozen, false, navigationPart(selection, renderHeader(frozen, false)));
+  const header = renderHeader(frozen, false, navigationPart(selection, renderHeader(frozen, false), frozen.sourceChanged));
+  const noteLength = frozen.sourceChanged ? codePointLength(SOURCE_CHANGE_NOTE) + 1 : 0;
   return selectNotes(eligible, pool.diagnostics, frozen.diagnosticsRoute,
-    compact ? 0 : PREAMBLE_LIMIT - 1 - codePointLength(header));
+    compact ? 0 : PREAMBLE_LIMIT - 1 - codePointLength(header) - noteLength);
 }
 
 function shortEntry(hit: NavigationHit, line: NavigationLine, bytes: number): NavigationLine | undefined {
@@ -141,8 +145,8 @@ export async function planNavigation(
   options: NavigationOptions,
 ): Promise<DocioNavigationValue> {
   options.signal?.throwIfAborted();
-  const { offset, explicitLimit, targetBytes, maxBytes, args } = options;
-  const { resourceUri, root, route, source, part, facts, totalLines, cursor } = frozen;
+  const { offset, explicitLimit, targetBytes, maxBytes } = options;
+  const { resourceUri, root, route, source, part, facts, totalLines, sourceChanged } = frozen;
   const hits: NavigationHit[] = [];
   const lines: NavigationLine[] = [];
   const prefixBytes = [0];
@@ -181,7 +185,8 @@ export async function planNavigation(
     const more = stopped || shown.length < lines.length;
     const to = more ? shown.at(-1)!.number : totalLines;
     return {
-      ...navigation, schemaVersion: 5, resourceUri, root, route, source, cursor, facts, totalLines,
+      ...navigation, schemaVersion: 5, resourceUri, root, route, source, facts, totalLines,
+      ...(sourceChanged && { sourceChanged }),
       ...(part ? { part } : {}),
       scanned: { from: offset, to }, lines: shown, notes: details.notes, omitted: { ...details.omitted, related: 0 },
       more: more ? { offset: to + 1 } : null,
@@ -190,7 +195,7 @@ export async function planNavigation(
 
   function attempt(shown: NavigationLine[], details: NavigationNotes, body: number) {
     const value = result(shown, details);
-    const envelope = navigationEnvelope(args, value);
+    const envelope = navigationEnvelope(value);
     const room = maxBytes - envelopeBytes(envelope, shown.length > 0);
     if (body > room) {
       return { room };

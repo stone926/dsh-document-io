@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ResourceRegistry, hash, jsonBytes, parseResourceUri } from '../dist/resource-registry.js';
@@ -64,9 +64,11 @@ test('workbook registrations use a filename alias and isolate source revisions a
   const first = registrations[0];
   assert.ok(registrations.every(state => state.alias === first.alias && state.mount === first.mount));
   assert.equal(first.alias, 'book.xlsx');
+  assert.equal(await registry.version(first.alias), 1);
   const revised = await register('xlsx', 'book.xlsx', 'book', '2');
   assert.equal(first.alias, revised.alias);
   assert.notEqual(first.mount, revised.mount);
+  assert.equal(await other.version(revised.alias), 2);
   assert.equal((await registry.load(first.mount)).source.sourceHash, hash(Buffer.from('1')));
   assert.equal((await registry.load(revised.alias)).source.sourceHash, hash(Buffer.from('2')));
 });
@@ -80,6 +82,160 @@ test('Word filename aliases still follow the current revision after ordinal coll
   assert.equal(first.alias, 'report.docx (2)');
   assert.equal(first.alias, second.alias);
   assert.equal((await registry.load(first.alias)).source.sourceHash, hash(Buffer.from('2')));
+});
+
+test('an alias records byte changes across recipe rebindings and consumes each notice once', async t => {
+  const { workspace, registry, register } = await setup(t);
+  const first = await register('docx', 'report.docx', 'report');
+  const { alias } = first;
+  const initialHash = first.source.sourceHash;
+  assert.equal(await registry.hasReadChange(alias, initialHash), false);
+  const sameBytes = await register('docx', 'report.docx', 'report', '1', { view: 'outline' });
+  assert.notEqual(sameBytes.mount, first.mount);
+  assert.equal(await registry.hasReadChange(alias, initialHash), false);
+
+  const changed = await register('docx', 'report.docx', 'report', '2');
+  const changedHash = changed.source.sourceHash;
+  assert.equal(changed.alias, alias);
+  assert.equal(await registry.hasReadChange(alias, changedHash), true);
+  assert.equal(await registry.consumeReadChange(alias, initialHash), false);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(registry.consumeReadChange(alias, changedHash, controller.signal), { code: 'FS_ABORTED' });
+
+  const restarted = new ResourceRegistry(workspace);
+  const rebound = await register('docx', 'report.docx', 'report', '2', { view: 'outline' }, restarted);
+  assert.notEqual(rebound.mount, changed.mount);
+  assert.equal(await restarted.hasReadChange(alias, changedHash), true);
+  const consumed = await Promise.all([
+    registry.consumeReadChange(alias, changedHash),
+    restarted.consumeReadChange(alias, changedHash),
+  ]);
+  assert.deepEqual(consumed.sort(), [false, true]);
+  assert.equal(await new ResourceRegistry(workspace).hasReadChange(alias, changedHash), false);
+
+  await register('docx', 'report.docx', 'report', '1');
+  assert.equal(await restarted.consumeReadChange(alias, changedHash), false);
+  assert.equal(await restarted.consumeReadChange(alias, initialHash, undefined, 1), false);
+  assert.equal(await restarted.consumeReadChange(alias, initialHash, undefined, await restarted.version(alias)), true);
+});
+
+test('an existing alias record uses its registered source bytes as the change baseline', async t => {
+  const { registry, workspace, register } = await setup(t);
+  const first = await register('pdf', 'report.pdf', 'report');
+  const filename = join(registry.root, `alias-${hash(first.alias)}.json`);
+  const record = JSON.parse(await readFile(filename, 'utf8'));
+  delete record.sourceHash;
+  delete record.version;
+  await writeFile(filename, jsonBytes(record));
+  await rm(join(registry.root, `version-${hash(first.alias)}-1.json`));
+
+  const restarted = new ResourceRegistry(workspace);
+  assert.equal(await restarted.hasReadChange(first.alias, first.source.sourceHash), false);
+  assert.deepEqual(await restarted.resolveVersion(first.alias, 1), { mount: first.mount, version: 1 });
+  const revised = await register('pdf', 'report.pdf', 'report', '2', null, restarted);
+  assert.equal(revised.alias, first.alias);
+  assert.equal(await restarted.version(first.alias), 2);
+  assert.deepEqual(await restarted.resolveVersion(first.alias, 1), { mount: first.mount, version: 1 });
+  assert.equal(await restarted.consumeReadChange(first.alias, revised.source.sourceHash), true);
+});
+
+test('a failed final verification leaves the change notice available for a successful read', async t => {
+  const { registry, workspace, register } = await setup(t);
+  await register('docx', 'report.docx', 'report');
+  const changed = await register('docx', 'report.docx', 'report', '2');
+  const { alias, source: { sourceHash } } = changed;
+  const version = await registry.version(alias);
+  const failure = new Error('Source changed before delivery');
+  await assert.rejects(registry.consumeReadChange(alias, sourceHash, undefined, version, async () => {
+    throw failure;
+  }), error => error === failure);
+
+  const restarted = new ResourceRegistry(workspace);
+  assert.equal(await restarted.hasReadChange(alias, sourceHash, undefined, version), true);
+  let verified = false;
+  assert.equal(await restarted.consumeReadChange(alias, sourceHash, undefined, version, async () => { verified = true; }), true);
+  assert.equal(verified, true);
+  assert.equal(await registry.consumeReadChange(alias, sourceHash, undefined, version), false);
+});
+
+test('alias versions archive recipe changes and can share a private mount after a reversion', async t => {
+  const { registry, workspace, register } = await setup(t);
+  const first = await register('docx', 'report.docx', 'report');
+  const other = new ResourceRegistry(workspace);
+  const second = await register('docx', 'report.docx', 'report', '1', { view: 'outline' }, other);
+  const third = await register('docx', 'report.docx', 'report', '2');
+  const fourth = await register('docx', 'report.docx', 'report', '1', null, other);
+  assert.equal(first.mount, fourth.mount);
+  assert.notEqual(first.mount, second.mount);
+  assert.notEqual(second.mount, third.mount);
+
+  const restarted = new ResourceRegistry(workspace);
+  assert.deepEqual(await restarted.resolveVersion(first.alias), { mount: first.mount, version: 4 });
+  for (const [index, state] of [first, second, third, fourth].entries()) {
+    const version = index + 1;
+    const binding = await restarted.resolveVersion(first.alias, version);
+    assert.deepEqual(binding, { mount: state.mount, version });
+    assert.equal((await restarted.load(binding.mount)).key, state.key);
+  }
+  const republished = await restarted.assignAliasVersion(fourth, async () => {});
+  assert.equal(republished.version, 4);
+  await assert.rejects(restarted.resolveVersion(first.alias, 5), { code: 'DOCUMENT_RESOURCE_NOT_FOUND', reason: 'alias-version-not-registered' });
+  await assert.rejects(restarted.resolveVersion(first.alias, 0), { code: 'DOCUMENT_INVALID_URI' });
+});
+
+test('a failed publication leaves a prepared version invisible and a retry reuses its number', async t => {
+  const { registry, workspace, register } = await setup(t);
+  const first = await register('docx', 'report.docx', 'report');
+  const bytes = Buffer.from('failed candidate');
+  const source = { ...first.source, sourceHash: hash(bytes) };
+  const candidate = await registry.findOrCreate(hash(jsonBytes({ source, recipe: first.recipe })), source, first.format, first.recipe, bytes);
+  let validations = 0;
+  await assert.rejects(registry.assignAliasVersion(candidate, async () => {
+    if (++validations === 2) throw Error('Source replaced before publication');
+  }), /Source replaced before publication/);
+
+  const restarted = new ResourceRegistry(workspace);
+  assert.equal(await restarted.version(first.alias), 1);
+  await assert.rejects(restarted.resolveVersion(first.alias, 2), { code: 'DOCUMENT_RESOURCE_NOT_FOUND', reason: 'alias-version-not-registered' });
+  const replacement = await register('docx', 'report.docx', 'report', 'replacement', null, restarted);
+  assert.notEqual(replacement.mount, candidate.mount);
+  assert.deepEqual(await restarted.resolveVersion(first.alias, 2), { mount: replacement.mount, version: 2 });
+  await register('docx', 'report.docx', 'report', 'replacement 2');
+  assert.deepEqual(await restarted.resolveVersion(first.alias, 2), { mount: replacement.mount, version: 2 });
+});
+
+test('an embedded version discovered through an archived parent preserves the live alias head', async t => {
+  const { workspace, registry } = await setup(t);
+  const register = async (value, archived = false, owner = registry) => {
+    const bytes = Buffer.from(value);
+    const source = { sourcePath: 'child.xlsx', sourceIdentity: 'child', sourceHash: hash(bytes), world: 'test', scope: 'session',
+      embedding: { root: { sourcePath: 'deck.pptx', sourceIdentity: 'root', sourceHash: hash(`parent-${value}`), world: 'test' },
+        depth: 1, bytes: bytes.length, parentAlias: 'deck.pptx', filename: 'child.xlsx' } };
+    const recipe = { version: 'test', intent: 'text' };
+    const state = await owner.findOrCreate(hash(jsonBytes({ source, recipe })), source, 'xlsx', recipe, bytes);
+    return owner.assignAliasVersion(state, async () => {}, undefined, false, archived);
+  };
+  const first = await register('first');
+  const second = await register('second');
+  const historical = await register('historical', true);
+  const alias = first.state.alias;
+  assert.equal(second.state.alias, alias);
+  assert.equal(historical.state.alias, alias);
+  assert.deepEqual([first.version, second.version, historical.version], [1, 2, 3]);
+
+  const restarted = new ResourceRegistry(workspace);
+  assert.deepEqual(await restarted.resolveVersion(alias), { mount: second.state.mount, version: 2 });
+  assert.deepEqual(await restarted.resolveVersion(alias, 3), { mount: historical.state.mount, version: 3 });
+  assert.equal((await register('first', true, restarted)).version, 1);
+  assert.equal((await register('historical', true, restarted)).version, 3);
+  assert.equal(await restarted.hasReadChange(alias, second.state.source.sourceHash, undefined, 2), true);
+  assert.equal(await restarted.consumeReadChange(alias, historical.state.source.sourceHash, undefined, 3), false);
+
+  const fourth = await register('fourth', false, restarted);
+  assert.equal(fourth.version, 4);
+  assert.deepEqual(await restarted.resolveVersion(alias), { mount: fourth.state.mount, version: 4 });
+  assert.deepEqual(await restarted.resolveVersion(alias, 3), { mount: historical.state.mount, version: 3 });
 });
 
 test('independent processes can publish colliding aliases while lock names are replaced', { timeout: 60000 }, async t => {

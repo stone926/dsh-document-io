@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DocumentService} from '../dist/document-service.js';
 import {hash, jsonBytes} from '../dist/resource-registry.js';
+import {resourceUri} from '../dist/resource-uri.js';
 
 async function legacyMount(t, format) {
   const workspace=await mkdtemp(join(tmpdir(),'docio-office-policy-'));
@@ -33,9 +34,11 @@ test('old Word image aliases refresh their mount and preserve the selected page 
   assert.equal(fresh.state.word?.layout,undefined);
 });
 
-test('old Office frozen continuations and revision-guarded image resources require a fresh representation',async t=>{
+test('old Office versions and guarded image exports require a compatible representation',async t=>{
   const word=await legacyMount(t,'docx');
-  await assert.rejects(word.service.resources.bind({...word.args,resourceUri:word.registry.uri(word.state.mount,'reading.txt'),cursor:'frozen'}),{code:'DOCUMENT_RESOURCE_RECIPE_CHANGED'});
+  const version=await word.registry.version(word.state.alias);
+  await assert.rejects(word.service.resources.bind({...word.args,resourceUri:resourceUri(word.state.alias,'reading.txt',version)}),{code:'DOCUMENT_RESOURCE_RECIPE_CHANGED'});
   const slides=await legacyMount(t,'pptx');
-  await assert.rejects(slides.service.resources.bind({...slides.args,resourceUri:slides.registry.revisionUri(slides.state,'index.txt'),intent:'image'}),{code:'DOCUMENT_RESOURCE_RECIPE_CHANGED'});
+  await assert.rejects(slides.service.resources.bind({...slides.args,resourceUri:slides.registry.uri(slides.state.mount,'index.txt'),
+    expectedResourceMount:slides.state.mount,intent:'image'}),{code:'DOCUMENT_RESOURCE_RECIPE_CHANGED'});
 });

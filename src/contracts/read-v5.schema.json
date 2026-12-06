@@ -34,7 +34,10 @@
             "mount": {
               "type": "string"
             },
-            "revisionRoot": {
+            "version": {
+              "type": "integer"
+            },
+            "versionRoot": {
               "type": "string"
             },
             "locationKind": {
@@ -56,6 +59,10 @@
             "mount",
             "locationKind"
           ]
+        },
+        "sourceChanged": {
+          "type": "boolean",
+          "const": true
         },
         "part": {
           "type": "object",
@@ -130,9 +137,6 @@
           "required": [
             "quality"
           ]
-        },
-        "cursor": {
-          "type": "string"
         },
         "offset": {
           "type": "integer"
@@ -236,15 +240,11 @@
                     },
                     "offset": {
                       "type": "integer"
-                    },
-                    "cursor": {
-                      "type": "string"
                     }
                   },
                   "required": [
                     "file_path",
-                    "offset",
-                    "cursor"
+                    "offset"
                   ]
                 },
                 {
@@ -527,7 +527,6 @@
         "route",
         "source",
         "facts",
-        "cursor",
         "offset",
         "totalLines",
         "lines",
@@ -565,7 +564,10 @@
             "mount": {
               "type": "string"
             },
-            "revisionRoot": {
+            "version": {
+              "type": "integer"
+            },
+            "versionRoot": {
               "type": "string"
             },
             "locationKind": {
@@ -587,6 +589,10 @@
             "mount",
             "locationKind"
           ]
+        },
+        "sourceChanged": {
+          "type": "boolean",
+          "const": true
         },
         "image": {
           "type": "object",
@@ -918,7 +924,10 @@
             "mount": {
               "type": "string"
             },
-            "revisionRoot": {
+            "version": {
+              "type": "integer"
+            },
+            "versionRoot": {
               "type": "string"
             },
             "locationKind": {
@@ -940,6 +949,10 @@
             "mount",
             "locationKind"
           ]
+        },
+        "sourceChanged": {
+          "type": "boolean",
+          "const": true
         },
         "part": {
           "type": "object",
@@ -1014,9 +1027,6 @@
           "required": [
             "quality"
           ]
-        },
-        "cursor": {
-          "type": "string"
         },
         "totalLines": {
           "type": "integer"
@@ -1313,7 +1323,6 @@
         "route",
         "source",
         "facts",
-        "cursor",
         "totalLines",
         "pattern",
         "scanned",
@@ -1357,7 +1366,10 @@
             "mount": {
               "type": "string"
             },
-            "revisionRoot": {
+            "version": {
+              "type": "integer"
+            },
+            "versionRoot": {
               "type": "string"
             },
             "locationKind": {
@@ -1379,6 +1391,10 @@
             "mount",
             "locationKind"
           ]
+        },
+        "sourceChanged": {
+          "type": "boolean",
+          "const": true
         },
         "part": {
           "type": "object",
@@ -1453,9 +1469,6 @@
           "required": [
             "quality"
           ]
-        },
-        "cursor": {
-          "type": "string"
         },
         "totalLines": {
           "type": "integer"
@@ -1749,7 +1762,6 @@
         "route",
         "source",
         "facts",
-        "cursor",
         "totalLines",
         "scanned",
         "lines",

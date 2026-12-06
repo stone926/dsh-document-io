@@ -6,15 +6,15 @@ import { planOutline } from '../dist/presentation/outline.js';
 import { planSearch } from '../dist/presentation/search.js';
 import { codePointLength } from '../dist/presentation/escape.js';
 
-const settings = { offset: 1, targetBytes: 16384, maxBytes: 51200, args: {} };
-const cursor = 'c_fedcba0123456789';
+const settings = { offset: 1, targetBytes: 16384, maxBytes: 51200 };
 
 function leaf(lines, { format = 'docx', ...rest } = {}) {
-  const root = 'docio://fixture.' + format + '/';
+  const mount = 'fixture.' + format;
+  const root = `docio://${mount}/versions/1/`;
   return {
     resourceUri: root + 'reading.txt', root, route: 'reading.txt',
-    source: { format, displayPath: 'fixture.' + format, mount: 'fixture', locationKind: 'structural' },
-    facts: { quality: 'not-verified' }, totalLines: lines.length, lines, cursor,
+    source: { format, displayPath: mount, mount, locationKind: 'structural', version: 1, versionRoot: root },
+    facts: { quality: 'not-verified' }, totalLines: lines.length, lines,
     headingStarts: new Set(), alerts: [], diagnosticsRoute: 'diagnostics.txt', ...rest,
   };
 }
@@ -76,17 +76,16 @@ test('paging resumes after the last displayed match and skips no later matches',
   assert.deepEqual(numbers(one), [2]);
   assert.deepEqual(one.scanned, { from: 1, to: 2 });
   assert.deepEqual(one.more, { offset: 3 });
-  assert.match(renderNavigation({}, one),
-    /Showing 1 matching line; more after line 2\. Use offset=3 cursor="c_fedcba0123456789" with the same pattern to continue; omit pattern to read body\.\)/u);
+  assert.ok(renderNavigation(one).includes(`Showing 1 matching line; more after line 2. Use file_path="${reading.resourceUri}" offset=3 with the same pattern to continue; omit pattern to read body.)`));
   const remaining = await search(reading, 'hit', { offset: one.more.offset, explicitLimit: 2 });
   assert.deepEqual(numbers(remaining), [5, 8]);
   assert.deepEqual(remaining.scanned, { from: 3, to: 9 });
   assert.equal(remaining.more, null);
-  assert.match(renderNavigation({}, remaining),
-    /Found 2 matching lines in lines 3-9 of 9\. Omit pattern and read around a match with offset=5 cursor="c_fedcba0123456789"\.\)/u);
-  const selected = await search(reading, 'hit', { explicitLimit: 1, args: { page: 4 } });
-  assert.match(renderNavigation({ page: 4 }, selected),
-    /Use offset=3 cursor="c_fedcba0123456789" with the same pattern \(keep page=4\) to continue; omit pattern to read body\.\)/u);
+  assert.ok(renderNavigation(remaining).includes(`Found 2 matching lines in lines 3-9 of 9. Omit pattern and read around a match with file_path="${reading.resourceUri}" offset=5.)`));
+  const route = 'pages/4/reading.txt';
+  const selectedUri = reading.root + route;
+  const selected = await search({ ...reading, route, resourceUri: selectedUri }, 'hit', { explicitLimit: 1 });
+  assert.ok(renderNavigation(selected).includes(`Use file_path="${selectedUri}" offset=3 with the same pattern to continue`));
   assert.equal(presentationMeta(remaining).docio.nextOffset, null);
   assert.deepEqual(presentationMeta(remaining).lines, remaining.lines);
 });
@@ -106,7 +105,7 @@ test('large search lines have a short source excerpt around the normalized match
   const capped = await search(reading, 'strasse', { explicitLimit: 3, maxBytes: 480 });
   assert.deepEqual(numbers(capped), [1]);
   assert.equal(capped.more.offset, 2);
-  assert.ok(Buffer.byteLength(renderNavigation({}, capped)) <= 480);
+  assert.ok(Buffer.byteLength(renderNavigation(capped)) <= 480);
   const short = /^…(好*Ｓtraße新*)… \(excerpt: chars (\d+)-(\d+) of 406\)$/u.exec(capped.lines[0].text);
   assert.ok(short, capped.lines[0].text);
   assert.equal(Array.from(line).slice(Number(short[2]) - 1, Number(short[3])).join(''), short[1]);
@@ -137,7 +136,7 @@ test('search notes are shown on later scans and hostile source slots remain on o
     alerts: [{ code: 'WORD_EXTERNAL_STORIES', message: pattern, severity: 'warning', count: 1 }],
   });
   const result = await search(reading, pattern, { offset: 2 });
-  const rendered = renderNavigation({}, result).split('\n');
+  const rendered = renderNavigation(result).split('\n');
   assert.deepEqual(numbers(result), [2]);
   assert.equal(result.notes[0].code, 'WORD_EXTERNAL_STORIES');
   assert.deepEqual(rendered.filter(line => /^[1-9][0-9]*: /u.test(line)).map(line => line.slice(0, 2)), ['2:']);
@@ -145,10 +144,21 @@ test('search notes are shown on later scans and hostile source slots remain on o
   assert.equal(rendered.filter(line => line === '').length, 1);
   assert.ok(rendered.every(line => !/[\r\u2028]/u.test(line)));
   const noMatch = await search(reading, '\u2028'.repeat(200));
-  const empty = renderNavigation({}, noMatch).split('\n');
+  const empty = renderNavigation(noMatch).split('\n');
   assert.ok(codePointLength(empty.at(-2)) <= 300);
   assert.ok(!empty.includes(''));
   assert.match(empty.at(-2), /No match for /u);
+});
+
+test('the source-change note appears before the header for both navigation views', async () => {
+  const reading = leaf(['# Heading', 'text', '# Heading 2'], { sourceChanged: true, headingStarts: new Set([1, 3]) });
+  const maxBytes = 420;
+  for (const value of [await search(reading, 'heading', { maxBytes }), await planOutline(reading, { ...settings, maxBytes })]) {
+    const output = renderNavigation(value);
+    assert.match(output, /<content>\n\(Note: The document content has changed\.\)\n\(docx document,/u);
+    assert.equal(presentationMeta(value).docio.sourceChanged, true);
+    assert.ok(Buffer.byteLength(output) <= maxBytes);
+  }
 });
 
 test('outlines respect projected unit starts, append an adjacent heading and page without repeats', async () => {
@@ -165,10 +175,8 @@ test('outlines respect projected unit starts, append an adjacent heading and pag
     { number: 5, text: '[slide 2] Next title', unit: { kind: 'slide', index: 2 } },
   ]);
   assert.equal(remaining.more, null);
-  assert.match(renderNavigation({}, remaining),
-    /Outline: 2 entries for lines 2-6 of 6\. Read from an entry with offset=4 cursor="c_fedcba0123456789"\.\)/u);
-  assert.match(renderNavigation({}, one),
-    /Outline: 1 entry through line 1\. Use offset=2 cursor="c_fedcba0123456789" with view="outline" to continue\.\)/u);
+  assert.ok(renderNavigation(remaining).includes(`Outline: 2 entries for lines 2-6 of 6. Read from an entry with file_path="${reading.resourceUri}" offset=4.)`));
+  assert.ok(renderNavigation(one).includes(`Outline: 1 entry through line 1. Use file_path="${reading.resourceUri}" offset=2 with view="outline" to continue.)`));
 });
 
 test('a section entry shows its label once and never a picture marker as its title', async () => {
@@ -209,10 +217,10 @@ test('empty ranges have no fabricated text and sparse render validates increasin
   const empty = await search(leaf(['text']), 'missing', { offset: 2 });
   assert.deepEqual(empty.scanned, { from: 2, to: 1 });
   assert.equal(empty.more, null);
-  assert.match(renderNavigation({}, empty), /No match for "missing" in this empty reading range/u);
+  assert.match(renderNavigation(empty), /No match for "missing" in this empty reading range/u);
 
   const value = await search(leaf(['found', 'found']), 'found');
-  assert.throws(() => renderNavigation({}, { ...value, lines: value.lines.toReversed() }),
+  assert.throws(() => renderNavigation({ ...value, lines: value.lines.toReversed() }),
     error => error.code === 'DOCUMENT_INTERNAL');
 });
 
@@ -312,5 +320,5 @@ test('search handles invisible layout controls, markup boundaries, ruby, soft hy
   const unreadMiss = await search(workbook, '修订对照');
   assert.deepEqual(numbers(unreadMiss), []);
   assert.equal(unreadMiss.notes[0]?.code, 'SEARCH_UNREAD_SHEET_MATCH');
-  assert.match(renderNavigation({}, unreadMiss), /Sheet "修订对照" is not in this reading/u);
+  assert.match(renderNavigation(unreadMiss), /Sheet "修订对照" is not in this reading/u);
 });

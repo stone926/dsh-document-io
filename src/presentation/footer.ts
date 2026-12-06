@@ -2,13 +2,9 @@ import type { DocioTextValue, ReadingUnits } from '../read-window-types.js';
 import { codePointLength, quote } from './escape.js';
 import { resourcePart } from './header.js';
 
-export interface ReadSelectors {
-  page?: number;
-  sheet?: string;
-  range?: string;
+export function footerLimit(uri?: string): number {
+  return 300 + (uri ? codePointLength(quote(uri)) : 0);
 }
-
-export const FOOTER_LIMIT = 300;
 
 function locator(units: ReadingUnits | undefined): string {
   if (!units?.spans.length) {
@@ -20,31 +16,11 @@ function locator(units: ReadingUnits | undefined): string {
   return `, ${label} of ${units.total}`;
 }
 
-function keepSelectors(args: ReadSelectors): string {
-  const keep: string[] = [];
-  if (args.page !== undefined) {
-    keep.push(`page=${args.page}`);
-  }
-  if (args.sheet !== undefined) {
-    keep.push(`sheet=${quote(args.sheet)}`);
-  }
-  if (args.range !== undefined) {
-    keep.push(`range=${quote(args.range)}`);
-  }
-  return keep.length ? ` (keep ${keep.join(' ')})` : '';
-}
-
-export function resumeArguments(offset: number, cursor: string): string {
-  return `offset=${offset} cursor=${quote(cursor)}`;
-}
-
-export function withSelectors(args: ReadSelectors, before: string, after: string): string {
-  const full = before + keepSelectors(args) + after;
-  return codePointLength(full) <= FOOTER_LIMIT ? full : `${before} (keep the same selectors)${after}`;
+export function resumeArguments(uri: string, offset: number): string {
+  return `file_path=${quote(uri)} offset=${offset}`;
 }
 
 export function renderFooter(
-  args: ReadSelectors,
   value: Pick<DocioTextValue, 'source' | 'route' | 'part' | 'totalLines' | 'offset' | 'units' | 'window'>,
 ): string {
   const next = value.window.next;
@@ -53,6 +29,5 @@ export function renderFooter(
   }
   const capped = value.window.stop === 'cap' ? 'Output capped. ' : '';
   const start = `(${capped}Showing lines ${value.offset}-${next.offset - 1} of ${value.totalLines}`;
-  return withSelectors(args,
-    `${start}${locator(value.units)}. Use ${resumeArguments(next.offset, next.cursor)}`, ' to continue.)');
+  return `${start}${locator(value.units)}. Use ${resumeArguments(next.file_path, next.offset)} to continue.)`;
 }

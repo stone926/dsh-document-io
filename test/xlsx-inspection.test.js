@@ -66,15 +66,15 @@ test('current workbook ordinal routes refresh from package inventory before pars
   const source = memorySource('ordinals.xlsx', workbookMetadataFixture(storedNumber));
   const args = { source, format: 'xlsx' };
   const initial = await service.readResource({ ...args, selection: { sheet: 'Data', range: 'A1' } });
-  const rangeUri = initial.root + 'sheets/s1/ranges/A1-A1/reading.txt';
-  const cellUri = initial.root + 'sheets/s1/cells/A1.json';
+  const rangeUri = 'docio://ordinals.xlsx/' + 'sheets/s1/ranges/A1-A1/reading.txt';
+  const cellUri = 'docio://ordinals.xlsx/' + 'sheets/s1/cells/A1.json';
   source.replace(reorderedWorkbook('Inserted', 170));
   const revisited = await service.readResource({ ...args, resourceUri: rangeUri });
   assert.ok(revisited.lines.some(line => line.text.startsWith('[Sheet 1/2 "Inserted" A1:A1')));
   assert.ok(revisited.lines.some(line => line.text === 'A1=170'));
-  assert.equal(revisited.resourceUri, rangeUri);
-  assert.notEqual(revisited.cursor, initial.cursor);
-  await assert.rejects(service.readResource({ ...args, resourceUri: rangeUri, cursor: initial.cursor }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
+  assert.equal(revisited.resourceUri, revisited.root + 'sheets/s1/ranges/A1-A1/reading.txt');
+  assert.notEqual(revisited.source.version, initial.source.version);
+  assert.deepEqual((await service.readResource({ ...args, resourceUri: initial.resourceUri })).lines, initial.lines);
   await assert.rejects(service.readResource(args), { code: 'DOCUMENT_TOO_LARGE' });
 
   source.replace(reorderedWorkbook('Renamed', 270));

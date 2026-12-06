@@ -1,6 +1,6 @@
 import { jsonLines, resourceDigest } from './resource-payloads.js';
 import type { DocumentService } from './document-service.js';
-import type { DocumentConfig, ServiceArgs, DerivedArtifact } from './service-types.js';
+import type { DocumentConfig, ServiceArgs, DerivedArtifact, Source } from './service-types.js';
 import type {
   ResourceState, TextResource, ImageResource, BoundResource, PreparedPicture,
   ResourceRenderResult, PreparedBundleExport, ImageLabel, ImageMetadata,
@@ -8,10 +8,8 @@ import type {
 import type { WindowCandidate } from './read-window-types.js';
 import { headingStarts, type FrozenReading, type ReadingProjection } from './reading-navigation.js';
 import { rm } from 'node:fs/promises';
-import { basename } from 'node:path';
 import { ResourceRegistry, parseResourceUri, hash, jsonBytes } from './resource-registry.js';
 import { SingleFlight } from './cache.js';
-import { cursorSupplied, foreignCursorMessage, revisionCursor, staleCursorMessage } from './reading-facts.js';
 import { DocumentError, aborted, isSourceFailure } from './errors.js';
 import { presentationPictures, readRegisteredImage, storePresentationPictures } from './presentation-picture-storage.js';
 import { WordResources } from './word-resources.js';
@@ -40,7 +38,7 @@ import { WORKSHEET_REVEAL_SCHEMA } from './worksheet-reveal.js';
 import { prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from './embedded-office-resources.js';
 import { publishPresentationEvidence } from './presentation-evidence.js';
 import { worksheetRangeSegment } from './selection.js';
-import { IMAGE_RESOURCE_LEAF, isImageResourceRoute, storedImageRoute } from './resource-uri.js';
+import { IMAGE_RESOURCE_LEAF, isImageResourceRoute, resourceUri, storedImageRoute } from './resource-uri.js';
 
 export { READING_VERSION, WORD_READING_VERSION } from './resource-binding.js';
 function imageLabel(format: string, metadata: ImageMetadata, recipe?: ImageResource): ImageLabel {
@@ -85,14 +83,10 @@ function imageAlerts(metadata?: ImageMetadata) {
   }
   return alerts;
 }
-const ISSUED_CURSOR_READINGS = 1024;
-const ISSUED_CURSORS_PER_READING = 8;
-
 export class DocumentResources {
   service: DocumentService; config: DocumentConfig; registry: ResourceRegistry; flights: SingleFlight; health: Map<string, { fingerprint: string }>;
   word: WordResources;
   pdf: PdfResources;
-  private readonly issuedCursors = new Map<string, Set<string>>();
   constructor(service: DocumentService, decodedStates?: import('./decoded-states.js').DecodedStates) {
     this.service = service;
     this.config = service.config;
@@ -102,8 +96,8 @@ export class DocumentResources {
     this.word = new WordResources(this);
     this.pdf = new PdfResources(this);
   }
-  sourceDto(state: ResourceState) {
-    return sourceDto(state, this.registry);
+  sourceDto(state: ResourceState, version?: number) {
+    return sourceDto(state, version);
   }
   async resolveResource({ uri, signal }: { uri: string; signal?: AbortSignal }) {
     return resolveResource(this, { uri, signal });
@@ -249,30 +243,13 @@ export class DocumentResources {
       }, sharedSignal);
     }, signal);
   }
-  cursor(state: ResourceState, route: string, revision: string | null | undefined, supplied?: string): string {
-    const current = revisionCursor(state.key, route, revision);
-    const address = hash(jsonBytes([state.source.sourceIdentity, state.source.world, state.recipe.selection ?? null, route]));
-    const issued = this.issuedCursors.get(address) ?? new Set<string>();
-    if (cursorSupplied(supplied) && supplied !== current) {
-      const name = basename(state.source.sourcePath.replaceAll('\\', '/'));
-      fail('RESOURCE_SOURCE_CHANGED', issued.has(supplied) ? staleCursorMessage(name) : foreignCursorMessage(name),
-        { retryClass: 'changed-request' });
-    }
-    issued.delete(current);
-    issued.add(current);
-    if (issued.size > ISSUED_CURSORS_PER_READING) issued.delete(issued.values().next().value!);
-    this.issuedCursors.delete(address);
-    this.issuedCursors.set(address, issued);
-    if (this.issuedCursors.size > ISSUED_CURSOR_READINGS) this.issuedCursors.delete(this.issuedCursors.keys().next().value!);
-    return current;
-  }
   async read(args: ServiceArgs): Promise<WindowCandidate> {
-    return this.readProjection(args, (state, route, resource, cursor, offset, limit) =>
-      this.window(state, route, resource, offset, limit, cursor), true);
+    return this.readProjection(args, (state, route, resource, version, offset, limit) =>
+      windowCandidate(this, state, route, resource, offset, limit, version), true);
   }
   async readNavigation(args: ServiceArgs): Promise<FrozenReading> {
-    return this.readProjection(args, (state, route, resource, cursor) => {
-      const summary = readingSummary(this, state, route, resource, cursor);
+    return this.readProjection(args, (state, route, resource, version) => {
+      const summary = readingSummary(this, state, route, resource, version);
       const scannedSheets = resource.workbookSheets?.map(sheet => sheet.name);
       const unreadSheets = resource.unreadSheets;
       const totalSheets = summary.units?.kind === 'sheet' ? summary.units.total : undefined;
@@ -298,96 +275,78 @@ export class DocumentResources {
   }
   private async readProjection<Value extends FrozenReading | WindowCandidate>(
     args: ServiceArgs,
-    project: (state: ResourceState, route: string, resource: TextResource, cursor: string,
+    project: (state: ResourceState, route: string, resource: TextResource, version: number,
       offset: number, limit: number) => Value,
     windowed = false,
   ): Promise<Value> {
     const offset = positive(args.offset ?? 1, 'offset');
     const limit = positive(args.limit ?? this.config.maxLines, 'limit');
     if (limit > this.config.maxLines) fail('INVALID_ARGUMENT', 'limit exceeds the configured read cap.');
-    const makeResult: ReadingProjection<Value> = (state, route, resource, cursor) => {
+    const bound = await this.bind({ ...args, intent: 'text' }, true);
+    const makeResult: ReadingProjection<Value> = (state, route, resource) => {
       const total = resource.lineWindow?.total ?? resource.lines.length;
       if (offset > total + 1) fail('OFFSET_OUT_OF_RANGE', `Offset is beyond the ${total}-line selected view.`);
-      const result = project(state, route, resource, cursor, offset, limit);
-      if (args.resourceUri && parseResourceUri(args.resourceUri).revision) {
-        result.resourceUri = this.registry.revisionUri(state, route);
-        if ('references' in result) {
-          result.references = result.references.map(reference => {
-            if (reference.status !== 'available') return reference;
-            const address = parseResourceUri(reference.uri);
-            if (address.mount !== state.alias || address.revision) return reference;
-            return { ...reference, uri: this.registry.revisionUri(state, address.route) };
-          });
-        }
-      }
-      return result;
+      return { ...project(state, route, resource, bound.version, offset, limit),
+        ...(!bound.source.isArchived && { sourceHash: state.source.sourceHash }) };
     };
-    try {
-      const bound = await this.bind({ ...args, intent: 'text' }, true);
-      args = bound.args;
-      if (isEbook(args.format) && args.page !== undefined) fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks use reading order and line windows, without fixed physical pages. Omit page and continue with offset/limit.');
-      if (args.page !== undefined && args.format !== 'pdf' && !isPresentation(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no reliable physical page text mapping; use view=image with page.');
-      let state = bound.state;
-      let route = args.resourceUri ? parseResourceUri(args.resourceUri).route : args.page === undefined ? 'reading.txt'
-        : `${args.format === 'pdf' ? 'pages' : 'slides'}/${positive(args.page, 'page')}/reading.txt`;
-      if (isWord(args.format)) return this.word.read(bound, route, makeResult,
-        windowed ? { offset, limit, maxBytes: this.config.maxOutputBytes } : undefined);
-      if (args.format === 'pdf') return this.pdf.read(bound, route, makeResult,
-        windowed ? { offset, limit, maxBytes: this.config.maxOutputBytes } : undefined);
-      const slidePage = slideReadingIndex(state.format, route);
-      const workbook = isWorkbook(state.format);
-      const detail = workbook && workbookDetailRoute.test(route);
-      const worksheet = workbook && (workbookReadingRoute.test(route) || workbookSelectionSidecarRoute.test(route));
-      const recalculate = state.format === 'xlsx' && route.startsWith(RECALCULATED_WORKBOOK) && workbookRoute(route);
-      if (detail) state = await ensureWorkbookDetail(this, bound, route, args.signal);
-      if (recalculate && !state.resources[route]) state = await recalculateResourceWorkbook(this, { ...bound, state }, args.signal, route);
-      if (workbook && !args.resourceUri && args.selection?.sheet) {
-        ({ state, route } = await ensureWorkbookSelection(this, bound, args.selection, args.signal));
-      } else if (worksheet && !state.resources[route]) {
-        ({ state, route } = await ensureWorkbookSelection(this, { ...bound, state }, route, args.signal));
-      }
-      if (!state.resources[route] && !detail) {
-        state = slidePage === undefined ? await this.ensureUnit({ ...bound, state }, args.signal) : await this.ensureSlide(bound, slidePage, args.signal);
-      }
-      const presentation = isPresentation(state.format);
-      const resource = route === 'reading.txt' && !isEbook(state.format) && !isWorkbook(state.format) && !presentation
-        ? { ...state.journal, selection: label(state.format, undefined, state.recipe.selection) }
-        : state.resources[route] ?? (detail ? await workbookDetail(this, state, route, args.signal) : undefined);
-      if (!resource) fail('RESOURCE_NOT_FOUND', 'The resource has not been registered for this revision.');
-      if (resource.type === 'image') fail('RESOURCE_TYPE_MISMATCH', 'This resource is not a text view.');
-      if (route !== 'reading.txt' || presentation) this.registry.verify(resource);
-      const revision = route === 'reading.txt' && isWorkbook(state.format) ? state.journal.digest : resource.digest;
-      const cursor = this.cursor(state, route, revision, args.cursor);
-      const text = await this.materializeEbookText(state, asText(resource), false, windowed ? { offset, limit, maxBytes: this.config.maxOutputBytes } : undefined, args.signal);
-      return makeResult(state, route, text, cursor);
-    } catch (error) {
-      if (cursorSupplied(args.cursor) && error instanceof DocumentError && error.reason !== 'alias-not-registered'
-        && ['DOCUMENT_RESOURCE_NOT_FOUND', 'DOCUMENT_PAGE_OUT_OF_RANGE'].includes(error.code)) {
-        const name = basename((args.source.embedding?.root.sourcePath ?? args.source.path).replaceAll('\\', '/'));
-        fail('RESOURCE_SOURCE_CHANGED', foreignCursorMessage(name), { retryClass: 'changed-request' });
-      }
-      throw error;
+    const result = await this.readBound(bound, makeResult,
+      windowed ? { offset, limit, maxBytes: this.config.maxOutputBytes } : undefined);
+    if ('references' in result) {
+      result.references = result.references.map(reference => {
+        if (reference.status !== 'available' || !reference.uri.startsWith('docio://')) return reference;
+        const address = parseResourceUri(reference.uri);
+        if (address.mount !== result.source.mount || address.version !== undefined) return reference;
+        return { ...reference, uri: resourceUri(address.mount, address.route, bound.version) };
+      });
     }
+    return result;
+  }
+  private async readBound<Value extends FrozenReading | WindowCandidate>(
+    bound: BoundResource, project: ReadingProjection<Value>,
+    window?: { offset: number; limit: number; maxBytes: number },
+  ): Promise<Value> {
+    const { args } = bound;
+    if (isEbook(args.format) && args.page !== undefined) fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks use reading order and line windows, without fixed physical pages. Omit page and continue with offset/limit.');
+    if (args.page !== undefined && args.format !== 'pdf' && !isPresentation(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no reliable physical page text mapping; use view=image with page.');
+    let state = bound.state;
+    let route = args.resourceUri ? parseResourceUri(args.resourceUri).route : args.page === undefined ? 'reading.txt'
+      : `${args.format === 'pdf' ? 'pages' : 'slides'}/${positive(args.page, 'page')}/reading.txt`;
+    if (isWord(args.format)) return this.word.read(bound, route, project, window);
+    if (args.format === 'pdf') return this.pdf.read(bound, route, project, window);
+    const slidePage = slideReadingIndex(state.format, route);
+    const workbook = isWorkbook(state.format);
+    const detail = workbook && workbookDetailRoute.test(route);
+    const worksheet = workbook && (workbookReadingRoute.test(route) || workbookSelectionSidecarRoute.test(route));
+    const recalculate = state.format === 'xlsx' && route.startsWith(RECALCULATED_WORKBOOK) && workbookRoute(route);
+    if (detail) state = await ensureWorkbookDetail(this, bound, route, args.signal);
+    if (recalculate && !state.resources[route]) state = await recalculateResourceWorkbook(this, { ...bound, state }, args.signal, route);
+    if (workbook && !args.resourceUri && args.selection?.sheet) {
+      ({ state, route } = await ensureWorkbookSelection(this, bound, args.selection, args.signal));
+    } else if (worksheet && !state.resources[route]) {
+      ({ state, route } = await ensureWorkbookSelection(this, { ...bound, state }, route, args.signal));
+    }
+    if (!state.resources[route] && !detail) {
+      state = slidePage === undefined ? await this.ensureUnit({ ...bound, state }, args.signal) : await this.ensureSlide(bound, slidePage, args.signal);
+    }
+    const presentation = isPresentation(state.format);
+    const resource = route === 'reading.txt' && !isEbook(state.format) && !isWorkbook(state.format) && !presentation
+      ? { ...state.journal, selection: label(state.format, undefined, state.recipe.selection) }
+      : state.resources[route] ?? (detail ? await workbookDetail(this, state, route, args.signal) : undefined);
+    if (!resource) fail('RESOURCE_NOT_FOUND', 'The resource has not been registered for this revision.');
+    if (resource.type === 'image') fail('RESOURCE_TYPE_MISMATCH', 'This resource is not a text view.');
+    if (route !== 'reading.txt' || presentation) this.registry.verify(resource);
+    const text = await this.materializeEbookText(state, asText(resource), false, window, args.signal);
+    return project(state, route, text);
   }
   async materializeEbookText(state: ResourceState, resource: TextResource, raw: boolean, window?: { offset: number; limit: number; maxBytes?: number }, signal?: AbortSignal): Promise<TextResource> {
     return materializeReadingText(this, state, resource, raw, window, signal);
   }
-  window(
-    state: ResourceState,
-    route: string,
-    resource: TextResource,
-    offset: number,
-    limit: number,
-    cursor: string,
-  ): WindowCandidate {
-    return windowCandidate(this, state, route, resource, offset, limit, cursor);
-  }
   async render(args: ServiceArgs): Promise<ResourceRenderResult> {
-    const result = await this.renderImageResource(args);
-    const revisionRoot = result.source.revisionRoot;
-    if (revisionRoot && args.resourceUri && parseResourceUri(args.resourceUri).revision) {
-      result.resourceUri = revisionRoot + parseResourceUri(result.resourceUri).route;
-    }
+    const bound = await this.bind({ ...args, intent: 'image' });
+    const result = await this.renderImageResource(bound, args.source);
+    result.source = this.sourceDto(bound.state, bound.version);
+    result.resourceUri = resourceUri(result.source.mount, parseResourceUri(result.resourceUri).route, bound.version);
+    if (!bound.source.isArchived) result.sourceHash = bound.state.source.sourceHash;
     const sourceType = result.mimeType ?? 'image/png';
     const accepted = args.imageLimits?.mediaTypes;
     const target = args.imageOutput === 'attachment' ? attachmentMediaType(sourceType, accepted) : 'image/png';
@@ -401,10 +360,8 @@ export class DocumentResources {
     const encoded = await this.service.encodeAttachmentImage(result.image, target, args.signal);
     return { ...result, image: encoded.image, width: encoded.width, height: encoded.height, mimeType: target };
   }
-  private async renderImageResource(args: ServiceArgs): Promise<ResourceRenderResult> {
-    const originalSource = args.source;
-    const bound = await this.bind({ ...args, intent: 'image' });
-    args = bound.args;
+  private async renderImageResource(bound: BoundResource, originalSource: Source): Promise<ResourceRenderResult> {
+    const { args } = bound;
     if (isWord(args.format)) return this.word.render(bound, args.resourceUri ? parseResourceUri(args.resourceUri).route : undefined);
     let state = bound.state; let recipe: ImageResource | undefined, route: string | undefined;
     if (args.resourceUri) {
@@ -435,7 +392,8 @@ export class DocumentResources {
         if (recipe.artifact && recipe.metadata?.worksheetRenderPreparation?.schema !== WORKSHEET_REVEAL_SCHEMA) {
           const selection = recipe.selectionArgs ?? recipe.metadata?.selection;
           if (!selection?.sheet || !selection.range) fail('RESOURCE_EXPIRED', 'Select the original worksheet and range to render this image again.');
-          return this.render({ ...args, resourceUri: undefined, source: bound.source, selection });
+          recipe = { type: 'image', selection: recipe.selection, selectionArgs: selection };
+          route = undefined;
         }
       }
       if (recipe.ebookSource && !recipe.artifact) {
@@ -463,7 +421,7 @@ export class DocumentResources {
           return this.registry.publishEbookImage(state, sourceRecipe, fingerprint, rendered.image, async () => {
             aborted(signal);
             if (await this.backendIdentity(state.format, signal) !== fingerprint) fail('RESOURCE_RECIPE_CHANGED', 'The electronic book image implementation changed before publication; read the source again.');
-            const snapshot = await this.service.snapshot(originalSource, state.format, signal);
+            const snapshot = await this.service.snapshot(bound.source.isArchived ? bound.source : originalSource, state.format, signal);
             try { if (snapshot.hash !== state.source.sourceHash) fail('RESOURCE_SOURCE_CHANGED', 'The source changed before its image could be published.'); }
             finally { await rm(snapshot.directory, { recursive: true, force: true }); }
           }, this.config.maxImageBytes, signal);
@@ -505,7 +463,7 @@ export class DocumentResources {
     const rendered = await this.service.render({ ...bound.args, page: recipe?.page ?? args.page, crop: recipe?.crop, selection: imageSelection?.sheet || imageSelection?.range ? imageSelection : undefined, imageLimits: undefined });
     const base = rendered.selection?.range ? `sheets/s${rendered.sourceWorksheetOrder ?? 1}/ranges/${worksheetRangeSegment(rendered.selection.range)}`
       : `${isPresentation(state.format) ? 'slides' : 'pages'}/${rendered.page}`;
-    if (recipe && !recipe.artifact && (imageSelection?.range && route !== storedImageRoute(state.resources, `${base}/${IMAGE_RESOURCE_LEAF}`)
+    if (recipe && route && !recipe.artifact && (imageSelection?.range && route !== storedImageRoute(state.resources, `${base}/${IMAGE_RESOURCE_LEAF}`)
       || recipe.page !== undefined && rendered.page !== recipe.page)) {
       fail('PAGE_MAPPING_UNAVAILABLE', 'The image does not match the source location selected by its route.');
     }
@@ -537,7 +495,7 @@ export class DocumentResources {
       ...rendered,
       label: imageLabel(state.format, rendered, recipe),
       evidenceKind: recipe?.evidenceKind ?? 'rendered-page',
-      resourceUri: this.registry.uri(state.mount, args.resourceUri ? parseResourceUri(args.resourceUri).route : route!),
+      resourceUri: this.registry.uri(state.mount, route!),
       source: this.sourceDto(state),
       mount: state.mount,
       selectionLabel: state.resources[route!]!.selection,

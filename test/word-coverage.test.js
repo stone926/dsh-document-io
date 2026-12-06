@@ -141,9 +141,9 @@ test('Word candidate carries visual object and external story counts', async () 
   reading(g,object(g,'header-text','text',{disposition:'represented'},'header'),'𝑥O');
   const resource = projectWordResource(g,'reading.txt',options);
   const state = {key:'test',mount:'coverage.docx',format:'docx',word:{graphArtifact:'graph',generation:'test',bodyIndex:false}};
-  const fake = new WordResources({registry:{uri:(_mount,route)=>options.uri(route)},cursor:()=>'c_0123456789abcdef'});
+  const fake = new WordResources({registry:{uri:(_mount,route)=>options.uri(route)}});
   fake.resource=async()=>({state,resource});fake.graph=async()=>g;fake.current=async()=>{};
-  const window = await fake.read({args:{},state}, 'reading.txt',
+  const window = await fake.read({args:{},state,version:1}, 'reading.txt',
     () => ({ facts: { quality: 'not-verified' }, references: [], alerts: [] }));
   assert.ok(window.references.length > 0);
   assert.ok(window.references.every(reference =>

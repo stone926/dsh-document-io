@@ -7,7 +7,7 @@ import sharp from 'sharp';
 import { DocumentService } from '../dist/document-service.js';
 import { docx, R } from './word-docx-fixture.js';
 
-test('a large DOCX window authenticates only its packed blocks and keeps its cursor after graph discovery', async t => {
+test('a large DOCX window authenticates only its packed blocks and keeps its versioned URI after graph discovery', async t => {
   const workspace = await mkdtemp(join(tmpdir(), 'word-body-window-'));
   const service = new DocumentService({ maxLineChars: 2000, maxViewBytes: 65536 }, { workspace });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
@@ -29,7 +29,7 @@ test('a large DOCX window authenticates only its packed blocks and keeps its cur
   const graphState = await resources.word.ensureGraph(bound);
   assert.ok(graphState.word.graphArtifact);
   assert.equal(graphState.word.metadataQuality.graphArtifact, graphState.word.graphArtifact);
-  const leaf = { ...args, resourceUri: resources.registry.uri(state.mount, 'reading.txt'), cursor: root.cursor };
+  const leaf = { ...args, resourceUri: root.resourceUri };
   const directory = await resources.registry.directory(state.mount);
   const last = manifest.index.chunks.at(-1).range;
   const handle = await open(join(directory, last.file), 'r+');
@@ -39,7 +39,7 @@ test('a large DOCX window authenticates only its packed blocks and keeps its cur
     await handle.write(Buffer.from([original[0] ^ 1]), 0, 1, last.offset);
   } finally { await handle.close(); }
   const next = await resources.read({ ...leaf, offset: 4 });
-  assert.equal(next.cursor, root.cursor);
+  assert.equal(next.resourceUri, root.resourceUri);
   assert.deepEqual(next.lines.map(line => line.text), expected.slice(3, 6));
   await assert.rejects(resources.read({ ...leaf, offset: expected.length }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
 
@@ -72,7 +72,7 @@ test('an advertised DOCX body preview uses the stored package plan before full g
   const first = await resources.read({ ...args, limit: 1 });
   const second = await resources.read({ ...args, offset: 4502, limit: 1 });
   const routes = [first, second].map(view => view.references.find(ref => ref.kind === 'image')?.uri);
-  assert.deepEqual(routes, [1, 2].map(index => resources.registry.uri(bound.state.mount, `body/pictures/${index}/image.png`)));
+  assert.deepEqual(routes, [1, 2].map(index => first.root + `body/pictures/${index}/image.png`));
   for (const resourceUri of routes) {
     const result = await service.renderResource({ ...args, resourceUri, imageOutput: 'attachment' });
     assert.equal(result.mimeType, 'image/png');

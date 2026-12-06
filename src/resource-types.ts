@@ -14,7 +14,7 @@ export interface EmbeddedOfficeOrigin {
   addressSha256?: string;
 }
 export interface ResourceSource { sourcePath: string; sourceIdentity: string; sourceHash: string; scope: string; world: string; embedding?: EmbeddedOfficeOrigin }
-export interface SourceDto { displayPath: string; format: string; mount: string; locationKind: string; revisionRoot?: string }
+export interface SourceDto { displayPath: string; format: string; mount: string; locationKind: string; version?: number; versionRoot?: string }
 export interface LineRange { start: number; end: number }
 export type ReferenceTarget =
   { status: 'available'; uri: string; reason: null } |
@@ -141,7 +141,7 @@ export interface ResourceState {
     layout?: { pdfArtifact: string; pageCount: number; warnings: string[]; fingerprint: string;
       containerPreparation?: ContainerPreparation; docFieldVisibilityPreparation?: DocFieldVisibilityPreparation } };
 }
-export interface BoundResource { state: ResourceState; source: Source; args: ServiceArgs; refreshed?: true }
+export interface BoundResource { state: ResourceState; source: Source; args: ServiceArgs; version: number; refreshed?: true }
 export interface ExtractedObject { prov?: Provenance[]; self_ref?: string; sourceObject?: string; description?: string; sourceOrdinal?: number; equationPreview?: 'complete' | 'partial' }
 export interface ExtractedTable extends TableIR, PptxTableLayers {
   sourceOrdinal?: number; labelSources?: string[]; formulaSources?: string[];
@@ -170,6 +170,7 @@ export interface SourceAccounting {
 }
 export interface ImageReadResult {
   kind: 'docio-image'; schemaVersion: 5; resourceUri: string; source: SourceDto;
+  sourceChanged?: true;
   image: { attachmentRef: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'; width: number; height: number; bytes: number;
     name?: string; originalDimensions?: { width: number; height: number }; observation?: string };
   label: ImageLabel;
@@ -187,6 +188,7 @@ export interface ImageLabel {
 export interface ExportFile { name: string; data: Buffer; encoding?: 'utf8' | 'binary'; width?: number; height?: number; page?: number }
 export interface ResourceRenderResult extends ImageMetadata {
   image: Buffer; resourceUri: string; source: SourceDto; mount: string; evidenceKind: string;
+  sourceHash?: string;
   label: ImageLabel; selectionLabel?: string; representation: string; alerts?: ResourceAlert[];
 }
 export interface BundleCoverage {

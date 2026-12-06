@@ -60,7 +60,7 @@ test('direct PDF read completes every page before returning a first-line window;
   assert.deepEqual(first.facts, { unitTotal: 3, pagesWithoutText: 1, quality: 'known-loss' });
   const middle = await service.readResource({ source: source(), format: 'pdf', offset: 7, limit: 1 });
   assert.deepEqual(middle.lines, [{ number: 7, text: 'three' }]);
-  assert.equal(middle.cursor, first.cursor);
+  assert.equal(middle.source.version, first.source.version);
   assert.equal(native.calls.filter(call => call.op === 'pdf_text_document').length, 1);
   assert.equal(native.calls.find(call => call.op === 'pdf_text_document').options.timeoutMs, 120000);
   assert.deepEqual(structural.calls, []);

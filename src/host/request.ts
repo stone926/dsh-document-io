@@ -6,7 +6,6 @@ import type { AdapterCaps } from '../config.js';
 import { readArgumentsV5 } from './schemas.js';
 import { documentFormat, IMAGE_EXTENSIONS, looksLikeDocioPath } from './source.js';
 import { codePointLength, quote } from '../presentation/escape.js';
-import { isRevisionCursor, MALFORMED_CURSOR_MESSAGE } from '../reading-facts.js';
 import { HostDocumentError } from './errors.js';
 import { isRecord } from './values.js';
 
@@ -16,7 +15,6 @@ export interface ToolArgs {
   page?: number;
   offset?: number;
   limit?: number;
-  cursor?: string;
   pattern?: string;
   sheet?: string;
   range?: string;
@@ -103,26 +101,23 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
     if (navigation) {
       throw new HostDocumentError('INVALID_ARGS', 'search and outline apply only to documents');
     }
-    if (selectors || args.cursor !== undefined || image && (args.limit !== undefined || args.offset !== undefined)) {
+    if (selectors || image && (args.limit !== undefined || args.offset !== undefined)) {
       throw new HostDocumentError('INVALID_ARGS', image
-        ? 'offset, limit, page, sheet, range and cursor do not apply to ordinary image files'
-        : 'page, sheet, range and cursor apply only to documents');
+        ? 'offset, limit, page, sheet and range do not apply to ordinary image files'
+        : 'page, sheet and range apply only to documents');
     }
     return { kind: image ? 'ordinary-image' : 'ordinary-text', args };
   }
   if (isResource && selectors) {
     throw new HostDocumentError('INVALID_ARGS', 'a docio resource URI already selects its page, sheet and range');
   }
-  if (image && (args.offset !== undefined || args.limit !== undefined || args.cursor !== undefined)) {
-    throw new HostDocumentError('INVALID_ARGS', 'offset, limit and cursor apply only to text views');
+  if (image && (args.offset !== undefined || args.limit !== undefined)) {
+    throw new HostDocumentError('INVALID_ARGS', 'offset and limit apply only to text views');
   }
   if (args.page !== undefined) positive(args.page, 'page');
   if (args.offset !== undefined) positive(args.offset, 'offset');
   if (args.limit !== undefined && positive(args.limit, 'limit') > caps.readLimit) {
     throw new HostDocumentError('INVALID_ARGS', `limit must be less than or equal to ${caps.readLimit}`);
-  }
-  if (args.cursor !== undefined && (typeof args.cursor !== 'string' || !isRevisionCursor(args.cursor))) {
-    throw new HostDocumentError('INVALID_ARGS', MALFORMED_CURSOR_MESSAGE);
   }
   if (args.page !== undefined && (args.sheet !== undefined || args.range !== undefined)) {
     throw new HostDocumentError('INVALID_ARGS', 'page and sheet/range are mutually exclusive');

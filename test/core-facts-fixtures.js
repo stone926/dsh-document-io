@@ -7,17 +7,8 @@ import { fixtureWordReader } from './word-fixture-reader.js';
 import { selectedSlideFixture } from './pptx-structured-fixture.js';
 
 
-export const CURSOR = /^c_[0-9a-f]{16}$/;
-
-export function staleMessage(name) {
-  return `${name} changed after the earlier lines were read, so their line numbers no longer apply. `
-    + 'Read it again from offset=1 without cursor.';
-}
-
-export function foreignMessage(name) {
-  return `The cursor does not belong to the current reading of ${name}. Either ${name} changed after the earlier `
-    + 'lines were read, or the cursor comes from another document, page, sheet or resource. '
-    + 'Read again from offset=1 without cursor.';
+export function withoutSourceHash({ sourceHash, ...reading }) {
+  return reading;
 }
 
 export function memorySource(path, initial) {

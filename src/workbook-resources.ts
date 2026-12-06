@@ -58,14 +58,14 @@ function workbookNames(state: ResourceState, book: WorkbookIR): string[] {
 }
 
 function followsWorkbookAlias(bound: BoundResource): boolean {
-  const { resourceUri, cursor } = bound.args;
-  return resourceUri !== undefined && followsDocumentAlias(parseResourceUri(resourceUri), cursor);
+  const { resourceUri } = bound.args;
+  return resourceUri !== undefined && followsDocumentAlias(parseResourceUri(resourceUri));
 }
 
 export async function ensureWorkbookInventory(owner: WorkbookSelectionResources, bound: BoundResource,
   signal?: AbortSignal): Promise<ResourceState> {
   const { state } = bound;
-  if (state.workbook || !followsWorkbookAlias(bound)) return state;
+  if (state.workbook) return state;
   const { mount } = state;
   return owner.flights.run(mount + ':workbook-inventory', async sharedSignal => {
     const fresh = await owner.registry.load(mount, sharedSignal);

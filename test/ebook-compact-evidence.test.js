@@ -46,7 +46,7 @@ test('public compact ebook evidence preserves complete windows, frozen line widt
     const resourceUri = uri(route), full = await service.readResource({ ...args, resourceUri, limit: 2000 });
     let part = await service.readResource({ ...args, resourceUri, limit: 7 }); const lines = [...part.lines];
     while (lines.length < part.totalLines) {
-      part = await service.readResource({ ...args, resourceUri, offset: lines.length + 1, limit: 7, cursor: part.cursor });
+      part = await service.readResource({ ...args, resourceUri, offset: lines.length + 1, limit: 7 });
       lines.push(...part.lines);
     }
     assert.deepEqual(lines, full.lines, `${route}: continuation neither drops nor repeats lines`);
@@ -116,21 +116,18 @@ test('ebook JSON windows use bounded byte chunks and reproduce the complete comp
     assert.equal(evidence.lines.textBytes, Buffer.byteLength(expected.join('\n') + '\n'));
     const store = evidence.bytes ?? leaves['data.json'].ebookEvidence.bytes;
     assert.ok(store.chunks.length > 2, `${route}: meaningful multi-chunk fixture`);
-    let cursor;
     for (const [offset, limit] of [[1, 40], [115, 50], [129, 50], [2045, 40], [expected.length - 20, 50]]) {
       accessed.clear();
-      const result = await service.readResource({ ...args, resourceUri: uri(route), offset, limit, cursor });
+      const result = await service.readResource({ ...args, resourceUri: uri(route), offset, limit });
       assert.equal(result.totalLines, expected.length);
       assert.deepEqual(result.lines, expected.slice(offset - 1, offset - 1 + limit).map((text, index) => ({ number: offset + index, text })), `${route} at ${offset}`);
       assert.ok(accessed.size > 0 && accessed.size <= 2 && accessed.size < store.chunks.length, `${route}: touched ${accessed.size}/${store.chunks.length} chunks`);
-      if (cursor) assert.equal(result.cursor, cursor);
-      cursor = result.cursor;
-    }
+          }
     accessed.clear();
-    const eof = await service.readResource({ ...args, resourceUri: uri(route), offset: expected.length + 1, limit: 40, cursor });
+    const eof = await service.readResource({ ...args, resourceUri: uri(route), offset: expected.length + 1, limit: 40 });
     assert.deepEqual(eof.lines, []);
     assert.equal(accessed.size, 0);
-    await assert.rejects(service.readResource({ ...args, resourceUri: uri(route), offset: expected.length + 2, limit: 40, cursor }), {
+    await assert.rejects(service.readResource({ ...args, resourceUri: uri(route), offset: expected.length + 2, limit: 40 }), {
       code: 'DOCUMENT_OFFSET_OUT_OF_RANGE',
     });
     assert.equal(accessed.size, 0);
@@ -217,7 +214,6 @@ test('ebook JSON windows stop at the printed byte cap before reading an unrelate
   const longLine = expected.findIndex((line, index) => line.startsWith('[continued] ') &&
     Buffer.byteLength(`${index + 1}: ${line}\n`) > maxOutputBytes) + 1;
   assert.ok(longLine > 1);
-  let cursor;
   for (const offset of [1, longLine]) {
     const wanted = [];
     let size = 0;
@@ -228,11 +224,10 @@ test('ebook JSON windows stop at the printed byte cap before reading an unrelate
       wanted.push({ number, text });
     }
     seen.clear();
-    const window = await reopened.readResource({ ...args, resourceUri, offset, limit: 2000, cursor });
+    const window = await reopened.readResource({ ...args, resourceUri, offset, limit: 2000 });
     assert.deepEqual(window.lines, wanted);
     assert.ok(window.lines.length < 40);
     assert.deepEqual([...seen], [`${first.file}:${first.offset}`]);
-    cursor = window.cursor;
   }
   await assert.rejects(reopened.exportResource({ ...args, resourceUri, exportFormat: 'json' }), {
     code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH',
@@ -270,16 +265,13 @@ test('large ebook table data accepts a late first window and exports full cell a
   const expected = safeLines(JSON.stringify(table, null, 2).split('\n'), 160).lines;
 
   const accessed = traceEvidenceReads(t);
-  let cursor;
   for (const [offset, limit] of [[Math.floor(expected.length * 0.82), 40], [Math.floor(expected.length / 2), 50], [1, 40]]) {
     accessed.clear();
-    const window = await service.readResource({ ...args, resourceUri, offset, limit, cursor });
+    const window = await service.readResource({ ...args, resourceUri, offset, limit });
     assert.equal(window.totalLines, expected.length);
     assert.deepEqual(window.lines, expected.slice(offset - 1, offset - 1 + limit).map((text, index) => ({ number: offset + index, text })));
     assert.ok(accessed.size > 0 && accessed.size <= 2);
-    if (cursor) assert.equal(window.cursor, cursor);
-    cursor = window.cursor;
-  }
+      }
   const invalid = structuredClone(evidence);
   invalid.lines.checkpoints[1] = invalid.lines.end;
   accessed.clear();

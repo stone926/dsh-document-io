@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { ReadingLine } from './read-window-types.js';
 import type {
   AlertDto,
@@ -12,13 +11,9 @@ import type {
   UnitSpan,
 } from './resource-types.js';
 
-const CURSOR_PREFIX = 'c_';
-
 export function numberedLineBytes(line: ReadingLine): number {
   return Buffer.byteLength(line.text) + String(line.number).length + 3;
 }
-const CURSOR_HEX_LENGTH = 16;
-const CURSOR_SHAPE = new RegExp(`^${CURSOR_PREFIX}[0-9a-f]{${CURSOR_HEX_LENGTH}}$`, 'u');
 
 export interface LineExtent {
   startLine: number;
@@ -180,31 +175,3 @@ export function singleUnit(kind: UnitKind, unit: number, total: number, lineCoun
   const span: UnitSpan = { unit, startLine: 1, endLine: lineCount, ...(label !== undefined ? { label } : {}) };
   return { kind, total, spans: lineCount > 0 ? [span] : [] };
 }
-
-export function revisionCursor(stateKey: string, route: string, revision: string | null | undefined): string {
-  const identity = JSON.stringify([stateKey, route, revision ?? null]);
-  const digest = createHash('sha256').update(identity).digest('hex');
-  return `${CURSOR_PREFIX}${digest.slice(0, CURSOR_HEX_LENGTH)}`;
-}
-
-export function cursorSupplied(cursor: string | undefined): cursor is string {
-  return cursor !== undefined;
-}
-
-export function isRevisionCursor(cursor: string): boolean {
-  return CURSOR_SHAPE.test(cursor);
-}
-
-export function staleCursorMessage(name: string): string {
-  return `${name} changed after the earlier lines were read, so their line numbers no longer apply. `
-    + 'Read it again from offset=1 without cursor.';
-}
-
-export function foreignCursorMessage(name: string): string {
-  return `The cursor does not belong to the current reading of ${name}. Either ${name} changed after the earlier `
-    + 'lines were read, or the cursor comes from another document, page, sheet or resource. '
-    + 'Read again from offset=1 without cursor.';
-}
-
-export const MALFORMED_CURSOR_MESSAGE =
-  'cursor must be the c_ token printed in the footer of the previous result, copied unchanged; omit it to start a reading';

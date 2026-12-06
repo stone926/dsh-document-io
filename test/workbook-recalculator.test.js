@@ -177,7 +177,7 @@ test('formula legend and lazy details freeze recalculated root/cell/range with s
   const paged = await h.service.readResource({ ...args, resourceUri: calculated.resourceUri, limit: 1 });
   assert.equal(paged.resourceUri, calculated.resourceUri);
   assert.equal(paged.facts.recalculated, true);
-  const following = await h.service.readResource({ ...args, resourceUri: paged.resourceUri, offset: 2, cursor: paged.cursor });
+  const following = await h.service.readResource({ ...args, resourceUri: paged.resourceUri, offset: 2 });
   assert.equal(following.lines[0].number, 2);
   assert.equal(h.calls.filter(([op]) => op === 'recalculate').length, 1);
   await h.service.close();
@@ -195,8 +195,8 @@ test('a later window of the recalculated view reads the published set without re
   const recalculatedUri = first.root + 'recalculated/reading.txt';
   const calculated = await h.service.readResource({ ...args, resourceUri: recalculatedUri, limit: 2 });
   assert.match(calculated.resourceUri, /\/recalculated\/reading\.txt$/);
-  assert.match(calculated.cursor, /^c_[0-9a-f]{16}$/);
-  assert.notEqual(calculated.cursor, first.cursor);
+  assert.equal(calculated.source.version, first.source.version);
+  assert.notEqual(calculated.resourceUri, first.resourceUri);
   const resources = h.service.resources, registry = resources.registry;
   const directory = await registry.directory((await registry.load(first.source.mount)).mount);
   const before = await readFile(join(directory, 'registry.json'));
@@ -204,12 +204,10 @@ test('a later window of the recalculated view reads the published set without re
   resources.recalculate = async () => assert.fail('the published recalculated reading was recalculated again');
   registry.locked = async () => assert.fail('a window of the published recalculated reading took the mount lock');
   try {
-    const next = await h.service.readResource({ ...args, resourceUri: recalculatedUri, offset: 3, limit: 2, cursor: calculated.cursor });
+    const next = await h.service.readResource({ ...args, resourceUri: recalculatedUri, offset: 3, limit: 2 });
     assert.equal(next.resourceUri, calculated.resourceUri);
     assert.deepEqual(next.lines.map(line => line.number), [3]);
-    assert.equal(next.cursor, calculated.cursor);
-    await assert.rejects(h.service.readResource({ ...args, resourceUri: recalculatedUri, offset: 3, cursor: first.cursor }),
-      { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
+    assert.equal(next.source.version, calculated.source.version);
   } finally {
     resources.recalculate = recalculate; registry.locked = locked;
   }

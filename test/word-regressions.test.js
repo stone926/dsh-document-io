@@ -42,7 +42,7 @@ async function setup(t,makeGraph=plain,config={}) {
   return {service,calls,wordReader};
 }
 
-test('R6: a late stale bind cannot replace the new revision alias or invalidate its cursor',async t=>{
+test('R6: a late stale bind cannot replace the new version alias or invalidate its URI',async t=>{
   const {service}=await setup(t),f=sourceFactory();
   let release,arrived;const gate=new Promise(r=>release=r),enter=new Promise(r=>arrived=r);
   const original=service.resources.registry.findOrCreate.bind(service.resources.registry);let first=true;
@@ -51,7 +51,8 @@ test('R6: a late stale bind cannot replace the new revision alias or invalidate 
   await enter;f.set('2','new first\nnew second');const input=f.source();
   const current=await service.readResource({source:input,format:'docx',limit:1});release();
   assert.equal((await stale).code,'DOCUMENT_SOURCE_CHANGED');
-  const next=await service.readResource({source:input,format:'docx',resourceUri:current.resourceUri,offset:2,limit:1,cursor:current.cursor});
+  const next=await service.readResource({source:input,format:'docx',resourceUri:current.resourceUri,offset:2,limit:1});
+  assert.equal(next.resourceUri,current.resourceUri);
   assert.equal(next.lines[0].text,'new second');
 });
 
@@ -128,20 +129,22 @@ test('byte planning preserves Word links in retained text and binds continuation
   const richCell = candidate.references.find(reference => reference.label === 'Full rich cell');
   const throughMarker = candidate.lines.findIndex(line => line.text.includes('body/tables/1/cells/1/reading.txt]')) + 1;
   assert.ok(richCell); assert.ok(throughMarker > 0);
-  const options = { args: {}, targetBytes: 16384, maxBytes: 51200 };
+  const options = { targetBytes: 16384, maxBytes: 51200 };
   const opening = planWindow(candidate, { ...options, explicitLimit: throughMarker });
-  const maxBytes = Buffer.byteLength(renderText({}, opening)) + 100;
+  const maxBytes = Buffer.byteLength(renderText(opening)) + 100;
   const value = planWindow(candidate, { ...options, explicitLimit: candidate.totalLines, maxBytes });
   assert.equal(value.window.stop, 'cap');
   assert.ok(value.lines.some(line => line.text.includes('body/tables/1/cells/1/reading.txt]')));
-  assert.ok(Buffer.byteLength(renderText({}, value)) <= maxBytes);
-  assert.equal(value.window.next.cursor, candidate.cursor);
+  assert.ok(Buffer.byteLength(renderText(value)) <= maxBytes);
+  assert.equal(value.window.next.file_path, candidate.resourceUri);
 
   source.set('2', 'changed source');
   const next = value.window.next;
-  await assert.rejects(service.readResource({
-    ...args, source: source.source(), resourceUri: next.file_path, offset: next.offset, cursor: next.cursor,
-  }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
+  const archived = await service.readResource({
+    ...args, source: source.source(), resourceUri: next.file_path, offset: next.offset, limit: 1,
+  });
+  assert.equal(archived.resourceUri, candidate.resourceUri);
+  assert.deepEqual(archived.lines, candidate.lines.slice(next.offset - 1, next.offset));
 });
 
 test('matching candidate and presentation byte caps preserve continuation when the envelope adds bytes', async t => {
@@ -151,13 +154,13 @@ test('matching candidate and presentation byte caps preserve continuation when t
     { maxOutputBytes: maxBytes });
   const args = { source: sourceFactory(name).source(), format: 'docx', limit: 40 };
   const candidate = await service.readResource(args);
-  const value = planWindow(candidate, { args: {}, explicitLimit: args.limit, targetBytes: 16384, maxBytes });
+  const value = planWindow(candidate, { explicitLimit: args.limit, targetBytes: 16384, maxBytes });
   assert.equal(value.window.stop, 'cap');
   assert.ok(value.lines.length < candidate.lines.length);
   const next = value.window.next;
-  const following = await service.readResource({ ...args, resourceUri: next.file_path, offset: next.offset, cursor: next.cursor });
+  const following = await service.readResource({ ...args, resourceUri: next.file_path, offset: next.offset });
   assert.equal(following.lines[0].number, value.lines.at(-1).number + 1);
-  assert.ok(Buffer.byteLength(renderText({}, value)) <= maxBytes);
+  assert.ok(Buffer.byteLength(renderText(value)) <= maxBytes);
 });
 
 async function envelopeSetup(t,pictures,config={}) {

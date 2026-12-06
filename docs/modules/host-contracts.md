@@ -44,7 +44,6 @@
 | `view` | `auto/text/image/outline`。文档 auto 返回文本，图像叶 auto 返回像素，outline 返回文档阅读大纲 |
 | `pattern` | 修剪两端空白后为 1 至 200 个 Unicode 码点的字面搜索词。仅用于文档文本读取，与 image 和 outline 互斥 |
 | `offset/limit` | 文本行窗口或搜索、大纲扫描的起始行，行号从 1 开始。搜索和大纲的 limit 限定返回条目数。图片调用不接受此参数 |
-| `cursor` | 上一结果页尾返回的修订令牌，形状为 `c_` 加 16 个十六进制字符，形状不符以 `INVALID_ARGS` 拒绝；所有文档格式的文本读取、搜索和大纲都接受，与当前叶的令牌不一致时以 `DOCUMENT_RESOURCE_SOURCE_CHANGED` 失败；图片不接受 |
 | `page` | 物理 PDF 页、源 slide，或 Office 打印/渲染页，不是 worksheet 序号 |
 | `sheet/range` | 精确表名与闭合 A1 选择；range 要求 sheet，与 page 互斥 |
 
@@ -62,21 +61,23 @@ read、`read_image` 和 export 先确认参数是对象；read 与 export 再拒
 
 ## 来源与显示
 
-`resolveSource` 使用 `ctx.fs.resolve/stat/readByteRange` 提供有界 source 对象。`targetKey` 是文件系统提供者分配的来源标识，`resourceNamespace` 标识执行 world，会话 ID 提供 scope。对当前别名和显式修订 URI，`resolveReadSource` 在调用方的工作区查找登记，再由本次调用的文件系统解析和读取原路径。服务校验来源标识、world 和字节快照，PDF 另校验 scope。嵌入文档经最外层演示稿授权。[资源模块](resources-and-reading.md)
+`resolveSource` 使用 `ctx.fs.resolve/stat/readByteRange` 提供有界 source 对象。`targetKey` 是文件系统提供者分配的来源标识，`resourceNamespace` 标识执行 world，会话 ID 提供 scope。对当前别名，`resolveReadSource` 在调用方的工作区查找登记，再由本次调用的文件系统解析和读取原路径。服务校验来源标识、world 和字节快照，PDF 另校验 scope。嵌入文档经最外层演示稿授权。[资源模块](resources-and-reading.md)
 
-原文件路径的普通文本读取从第 1 行开始且未提供 `cursor` 时，发布前遇到 `DOCUMENT_SOURCE_CHANGED` 会在同一总时限内重新解析并授权来源，再完整读取一次。绑定资源 URI、续读、搜索和大纲各自只尝试读取一次。
+原文件路径的普通文本读取从第 1 行开始时，发布前遇到 `DOCUMENT_SOURCE_CHANGED` 会在同一总时限内重新解析并授权来源，再完整读取一次。绑定资源 URI、续读、搜索和大纲各自只尝试读取一次。
 
 工具返回 `schemaVersion=5` 的 `docio-text`、`docio-search`、`docio-outline`、`docio-image` 或 `docio-export`。普通文本和图片继续由其宿主 provider 处理。
 
-文本输出依次包含路径、类型、内容区域。内容区域包含一行资源根与文档事实、当前窗口适用的提示和相关资源、带编号的正文及一行页尾。标题同时显示来源的 `root` 和已登记修订的 `source.revisionRoot`。正文的相对标记以文档根 `root` 为基准。显式修订请求返回的 `resourceUri` 和续读地址保留修订号。图片说明给出本次证据的完整修订 URI，导出结果显示来源的修订根。源文本的换行与控制字符在单个编号行内转义。Word 附属 story 可从根下的 `index.txt` 找到，PDF 物理页索引在 `page-index.json`。
+文本输出依次包含路径、类型、内容区域。内容区域包含一行资源根与文档事实、当前窗口适用的提示和相关资源、带编号的正文及一行页尾。标题显示来源的 `root`，它等于本次读取版本的 `source.versionRoot`。正文的相对标记以该版本根 `root` 为基准。源文本的换行与控制字符在单个编号行内转义。Word 附属 story 可从根下的 `index.txt` 找到，PDF 物理页索引在 `page-index.json`。
 
-省略叶路径的文档 URI 默认读取 `reading.txt`。演示稿正文的嵌入文档标记使用相对于本次资源根的 `embedded/<文件名>`。打开后，子文档资源根保留完整的嵌入路径前缀和尾部斜线，续读 URI 使用简写，附属资源沿用子文档资源根。
+此前已登记的来源字节发生变化后，该挂载当前版本的下一次成功文档读取在 `<content>` 的第一行输出 `(Note: The document content has changed.)`。文本、搜索、大纲和图像读取共用这条提示状态；图像读取包括 `read(view="image")` 与 `read_image`。每个公开别名对每次观察到的字节变化显示一次，状态持久化并可跨服务重启。历史版本读取和导出不消费提示；初次登记和仅阅读配方变化不会显示提示。失败的读取不消费提示。结果公开 `source.version` 和 `source.versionRoot`；叶的 `resourceUri` 与续读的 `window.next.file_path` 保留所选版本。续读使用偏移量。
 
-未指定 `limit` 时，`documentReadBytes` 默认取 16384 字节，规划器可在接近预算时停在单元边界。显式 `limit` 以行计且受 `readLimit` 约束。完整输出遵守 `readMaxBytes`。非末窗口在页尾给出下一行号与修订令牌，调用方可沿用原路径及选择器，或使用返回的叶 URI。
+省略叶路径的文档 URI 默认读取 `reading.txt`。演示稿的嵌入文档标记或相关资源给出完整的子文档版号 URI。打开后，子文档的续读 URI 和资源根包含嵌入路径与子文档版号。
+
+未指定 `limit` 时，`documentReadBytes` 默认取 16384 字节，规划器可在接近预算时停在单元边界。显式 `limit` 以行计且受 `readLimit` 约束。完整输出遵守 `readMaxBytes`。非末窗口在页尾给出下一行号和 `window.next.file_path`，其中保留所选版本；调用方沿用该路径并传入下一 `offset`。
 
 卡片元数据中的 `path/offset/lines/totalLines` 对应本次正文，`docio` 记录类型、URI 和续读位置。表头等补充上下文不占用正文行号。图片以持久附件传递，模型文本与卡片元数据均来自本次结果。
 
-搜索和大纲使用相同的路径、内容区域和页尾结构，结果行号保持固定叶中的原值。卡片的 offset 对应扫描起始行，lines 只含命中行或大纲条目。结果的 `scanned` 给出本次扫描范围，`more.offset` 和 `cursor` 对应同一叶的后续扫描。页尾打印续读或从条目读正文的 `offset` 与 `cursor`，并列出须保留的选择器；续读时沿用原路径，搜索保留 pattern，大纲保留 `view="outline"`。
+搜索和大纲使用相同的路径、内容区域和页尾结构，结果行号保持固定叶中的原值。卡片的 offset 对应扫描起始行，lines 只含命中行或大纲条目。结果的 `scanned` 给出本次扫描范围，`more.offset` 与版本化的 `window.next.file_path` 对应后续扫描。页尾给出续读或从条目读正文的 `offset` 和路径，并列出须保留的选择器；续读时沿用原路径，搜索保留 pattern，大纲保留 `view="outline"`。
 
 搜索投影按行索引来源文字，跳过生成的分区标记和样式属性，在来源允许的行段内合并软换行。匹配使用 NFKC 和 Unicode 大小写折叠。别名包括忽略布局用的不可见字符、PDF 有源证据的软连字符、电子书注音的基文与读音，以及同一工作表单元格内的换行。跨行命中注明正文起止行，别名命中标记匹配方式。工作簿搜索附当前扫描的工作表覆盖，未读表按其表名另行读取。没有命中时页尾说明所扫描的表示与行范围。
 

@@ -82,7 +82,7 @@ Word 阅读配方标识为 `word-source-graph-v36`。配方版本参与资源绑
 
 解析入口按容器内容识别 DOC/DOCX，扩展名不匹配不会单独阻断读取。后缀为 `.doc` 的 DOCX 直接建立原始 OOXML 源图，资源 `source.format` 与 `original.docx` 使用实际格式，文件别名仍保留原文件名。CFB 非零 header CLSID 等可恢复缺陷作为原始盘点与阅读 warning 保留，原始字节不改写。
 
-Word URI 使用 `docio://<文档别名>/<类型化资源路径>`，例如 `docio://2022离散.docx/reading.txt`。别名保留可见 Unicode 字符；空白、控制字符和需要转义的 ASCII 字符（如 `%`、`#`、`?`）使用百分号编码，解析时对别名解码一次。别名通常取文件名，同名来源增加目录或数字序号；注册记录仍以 provider 身份和来源摘要隔离。URI 解析后重新通过宿主 provider 授权、快照和版本检查。无 cursor 的显式资源读取遇到来源变化时重新绑定新版本，并保留原请求的资源路线；携带旧 cursor 的续读则拒绝版本变化。
+Word URI 使用 `docio://<文档别名>/<类型化资源路径>`，例如 `docio://2022离散.docx/reading.txt`。别名保留可见 Unicode 字符；空白、控制字符和需要转义的 ASCII 字符（如 `%`、`#`、`?`）使用百分号编码，解析时对别名解码一次。别名通常取文件名，同名来源增加目录或数字序号；注册记录仍以 provider 身份和来源摘要隔离。URI 解析后重新通过宿主 provider 授权、快照和版本检查。普通别名读取选择当前版本；`versions/N/` 路径读取已登记的历史版本。
 
 常用资源：
 
@@ -144,17 +144,17 @@ DrawingML/VML drawing 内的图片和文本框分别保留为来源对象或 sto
 
 非环绕的浮动绘图残留在 `layout` 中记录锚点段落及依据。DrawingML 使用直接的 `wp:anchor` 与 `wp:wrapNone`，VML 使用单个绝对定位形状及 `w10:wrap type="none"`，样式的环绕声明需与其一致。阅读和导出将残留标记按源顺序排列在锚点段落正文之后，源对象位置、恢复 URI 与源映射继续指向原始绘图。
 
-瞬时归一化失败生成的 fallback 保留失败类型并在登记中置 `retryNormalization`，省略 cursor 的原路径首窗口读取会重试，显式资源及续读继续使用已有表示。规范化图、原始二进制图和 legacy 盘点分别以 `graphArtifact`、`binaryGraphArtifact`、`legacyArtifact` 保存。`binary/` 图片读取及便携导出使用原始二进制图的字段和图像身份。
+DOC 的瞬时归一化失败生成的 fallback 保留失败类型并在登记中置 `retryNormalization`；原路径首窗口读取触发 native retry，并为重试产生的新私有状态分配版本。固定到旧版本的读取继续使用其已保存的源图。规范化图、原始二进制图和 legacy 盘点分别以 `graphArtifact`、`binaryGraphArtifact`、`legacyArtifact` 保存。`binary/` 图片读取及便携导出使用原始二进制图的字段和图像身份。
 
 Word 源图把预览保存为计划。`artifact.source` 记录包内 part 或 DOC 原字段及转码后端，图像证据保留源格式、字节数、SHA-256、源尺寸和预览尺寸。DrawingML 的 `srcRect` 和同一填充中的 `stretch/fillRect`、VML 图片裁剪和原始 DOC 的 OfficeArt 裁剪按图片实例分别记录。PNG、JPEG、GIF 和 WebP 的原图检查读取容器结构和尺寸。`WordSourceEvidence.original` 在交付无裁剪原图时重新核对源字节数、摘要、媒体类型和显示尺寸。便携导出为这些资产使用实际格式的文件后缀。
 
 显式 PNG 导出和需要裁剪或转码的预览按需生成 PNG。读取线程使用 Sharp 解码位图首帧并应用方向元数据，再按实例裁剪；BMP 的位图解码使用 TypeScript。Windows x64 和 ARM64 上的 WMF/EMF 由 Office 子进程的 `render_static_image` 核对来源并调用带字体检查与进程私有注册的 GDI+；其他平台的 WMF/EMF 在读取线程内由 `metafile-svg` 转为 SVG 后经 Sharp 栅格化。`WordSourceEvidence.preview` 校验生成的 PNG 尺寸，以源摘要、字节数、后端及其版本标识、尺寸和裁剪组成的键登记内容寻址产物。同一预览计划的并发读取共用一次生成。
 
-`WordLeaf.revision` 标识叶的修订，服务将它与登记 key 和资源路由一同用于计算窗口的 cursor。持久化叶采用内容寻址的产物名，`binary/body/reading.txt` 等按需投影采用源图身份及投影选项摘要，动态元数据采用其所呈现的依赖和状态摘要。规范化图重试期间，原始二进制和字段盘点继续使用各自的产物身份。规范化源图刷新清空其派生投影并更新 generation。投影发布前核对来源图，拒绝写入旧图的计算结果。`WordResources.current` 在发布前核对来源版本，失败诊断包含检查阶段、版本短摘要、版本相等状态及大小对比。
+服务结合登记 key 与资源路由定位窗口内容。持久化叶采用内容寻址的产物名，`binary/body/reading.txt` 等按需投影采用源图身份及投影选项摘要，动态元数据采用其所呈现的依赖和状态摘要。DOC 原生解析重试生成新的编号版本，固定到旧版本的 URI 继续使用其保存的源图。DOC 清单、meta、normalization report 和 `diagnostics.txt` 的文本读取在所选私有版本内保存首次物化的行内容，后续分页沿用这些固定行号。`layout/recovery.txt` 保留当前诊断状态。规范化图重试期间，原始二进制和字段盘点继续使用各自的产物身份。投影发布前核对来源图，拒绝写入旧图的计算结果。`WordResources.current` 在发布前核对来源版本，失败诊断包含检查阶段、版本短摘要、版本相等状态及大小对比。
 
-资源根目录为 `.agents/docio/resources-v7`。registry 保存正文索引、源图、证据索引、图像和投影的内容地址。大型 DOCX 正文索引在字节预算内保存分批投影已准入的包内图片预览计划。后续 `read_image` 校验索引与源快照的身份，以记录的包部件、摘要、尺寸及裁剪信息交付图片。预览路径未命中索引时使用完整源图。需要完整源图时，线程写出 `word-graph.jsonl` 和本次请求所需的投影文件。宿主通过 `registry.putFile` 校验并安装文件，再在 mount 的锁内登记指针。完整正文投影使用 `reading.json`，超出其预算时保留源图。`doc-binary-artifacts.ts` 在子进程的私有任务目录分批写入 `word-graph.json`，并用 `word-manifest-v1` 记录图的路径、大小和摘要。宿主验证产物，再将图转存为行式存储。别名更新在跨进程锁内完成来源复查，先提交私有状态，最后替换公开指针。`window.next` 携带 cursor；宿主再次缩小窗口时保留该 token，即使服务原结果已到 EOF。
+资源根目录为 `.agents/docio/resources-v7`。registry 保存正文索引、源图、证据索引、图像和投影的内容地址。大型 DOCX 正文索引在字节预算内保存分批投影已准入的包内图片预览计划。后续 `read_image` 校验索引与源快照的身份，以记录的包部件、摘要、尺寸及裁剪信息交付图片。预览路径未命中索引时使用完整源图。需要完整源图时，线程写出 `word-graph.jsonl` 和本次请求所需的投影文件。宿主通过 `registry.putFile` 校验并安装文件，再在 mount 的锁内登记指针。完整正文投影使用 `reading.json`，超出其预算时保留源图。`doc-binary-artifacts.ts` 在子进程的私有任务目录分批写入 `word-graph.json`，并用 `word-manifest-v1` 记录图的路径、大小和摘要。宿主验证产物，再将图转存为行式存储。别名更新在跨进程锁内完成来源复查，先提交私有状态，最后替换公开指针。`window.next.file_path` 与 `window.next.offset` 固定续读版本和起始行号；宿主再次缩小窗口时按该路径复算窗口。
 
-每个服务实例按 mount 和内容寻址 artifact 复用已解析且深度冻结的 Word 源图、持久文字投影；LRU 至多保存 8 项，累计计费上限为 64 MiB、`cacheMaxBytes` 与 `maxArtifactBytes` 的最小值。计费采用产物字节与遍历后的保守对象/字符串估算中较大者，超过上限的图仅在当前请求中持有；实际引擎堆占用随结构变化。每次复用仍重新读取文件并验证路径、大小和 SHA-256，源图同时复核来源摘要。持久叶的 `wordReadSummary` 绑定源摘要和 graph artifact，并携带责任统计与原始字段标志，使暖读可验证图身份而无需展开全图；cursor 由投影产物名直接得出，不对全部行重新计算摘要。窗口只复制返回的引用、告警和统计元数据，服务关闭释放缓存。资源绑定继续对来源做授权、快照及版本校验；已有注册按需读取经过摘要验证的 `source.bin`，首次创建注册时取得源快照字节。
+每个服务实例按 mount 和内容寻址 artifact 复用已解析且深度冻结的 Word 源图、持久文字投影；LRU 至多保存 8 项，累计计费上限为 64 MiB、`cacheMaxBytes` 与 `maxArtifactBytes` 的最小值。计费采用产物字节与遍历后的保守对象/字符串估算中较大者，超过上限的图仅在当前请求中持有；实际引擎堆占用随结构变化。每次复用仍重新读取文件并验证路径、大小和 SHA-256，源图同时复核来源摘要。持久叶的 `wordReadSummary` 绑定源摘要和 graph artifact，并携带责任统计与原始字段标志，使暖读可验证图身份而无需展开全图；续读使用已登记的行式投影，不重新计算全部行的摘要。窗口只复制返回的引用、告警和统计元数据，服务关闭释放缓存。资源绑定继续对来源做授权、快照及版本校验；已有注册按需读取经过摘要验证的 `source.bin`，首次创建注册时取得源快照字节。
 
 模型正文投影与便携导出共用 `projectWordDocument`（`word-projection-model.ts`）构建的单次语义块与表格模型，分别交由 `word-render-text.ts` 与 `word-render-portable.ts` 渲染阅读流、HTML 和 Markdown。便携导出通过 `prepareWordPortableExport` 在一次投影会话内收集引用并在本地路径映射完成后按请求格式渲染；全文证据复用来源所有权，仅为过滤掉未准入表示的对象创建包装，局部导出仍裁剪对象和 story 范围。非图投影的 Word 文本叶（如遗留字段或问题清单）导出 HTML/Markdown 时复用 `portable-text.ts`。
 

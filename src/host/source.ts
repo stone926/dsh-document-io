@@ -7,9 +7,10 @@ import type {} from '@deepseek-ai/dsh-agent';
 import type { AdapterCaps } from '../config.js';
 import { DEFAULT_CONFIG } from '../config.js';
 import type { Source } from '../service-types.js';
+import type { SourceDto } from '../resource-types.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import { workspacePaths } from '../paths.js';
-import { parseResourceUri } from '../resource-uri.js';
+import { parseResourceUri, resourceUri } from '../resource-uri.js';
 import { escapeLine } from '../presentation/escape.js';
 import { HostDocumentError } from './errors.js';
 import { validatePath } from './request.js';
@@ -123,6 +124,15 @@ export async function assertSourceVersion(source: Source, signal?: AbortSignal):
     );
   }
   signal?.throwIfAborted();
+}
+
+export function assertResourceVersion(path: string, source: SourceDto): void {
+  if (!isDocioPath(path)) return;
+  const { mount, version } = parseResourceUri(path);
+  if (version !== undefined && (source.mount !== mount || source.version !== version
+    || source.versionRoot !== resourceUri(mount, '', version))) {
+    throw new HostDocumentError('DOCUMENT_WORKER_PROTOCOL', 'The result did not match the requested document version.');
+  }
 }
 
 function executionWorld(ctx: Context, resourceNamespace: string | undefined): string {

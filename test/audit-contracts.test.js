@@ -5,16 +5,16 @@ import { mkdtemp, mkdir, writeFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const uri = 'docio://r_123456789012345678901234/reading.txt';
-const result = (line, next = { file_path: uri, offset: line + 1, cursor: 'c_0000000000000001' }) => ({ isError: false, value: {
-  resourceUri: uri, offset: line, lines: [{ number: line, text: 'private source body' }], totalLines: 100,
+const uri = 'docio://example.pdf/versions/1/reading.txt';
+const result = (line, next = { file_path: uri, offset: line + 1 }) => ({ isError: false, value: {
+  resourceUri: uri, source: { version: 1 }, offset: line, lines: [{ number: line, text: 'private source body' }], totalLines: 100,
   window: { next, stop: next ? 'limit' : 'end' } } });
 
 test('bounded reading continues through the exact returned call', () => {
   const tracker = new ContinuationTracker();
   const first = result(40);
   assert.deepEqual(tracker.next(first), first.value.window.next);
-  assert.deepEqual(tracker.next(result(80)), { file_path: uri, offset: 81, cursor: 'c_0000000000000001' });
+  assert.deepEqual(tracker.next(result(80)), { file_path: uri, offset: 81 });
   assert.equal(tracker.next(result(100, null)), null);
   assert.equal(JSON.stringify(readSummary(first.value)).includes('private source body'), false);
 });
@@ -28,6 +28,8 @@ test('continuation bounds repeated no-progress windows and total calls', () => {
   bounded.next(result(1));
   assert.throws(() => bounded.next(result(2)), /AUDIT_WINDOW_BUDGET/);
   assert.throws(() => new ContinuationTracker().next(result(1, { file_path: 'source.pdf', offset: 2 })), /INVALID_CONTINUATION/);
+  assert.throws(() => new ContinuationTracker().next(result(1, { file_path: uri.replace('/versions/1', '/versions/2'), offset: 2 })), /INVALID_CONTINUATION/);
+  assert.throws(() => new ContinuationTracker().next(result(1, { file_path: uri, offset: 2, cursor: 'old' })), /INVALID_CONTINUATION/);
 });
 
 test('bundle summaries use committed paths and discard reading bodies', () => {

@@ -55,7 +55,7 @@ export class WordEvidenceWindows {
   }
 
   private async ensure(bound: BoundResource, route: WordEvidenceRoute): Promise<PublishedEvidence> {
-    const state = await this.word.ensureGraph(bound, false, route);
+    const state = await this.word.ensureGraph(bound, route);
     const saved = this.published(state, route);
     if (saved) return saved;
     const { registry, owner } = this.word;

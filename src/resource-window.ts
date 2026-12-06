@@ -10,7 +10,7 @@ import { isPresentation, isWord, isWorkbook } from './document-formats.js';
 import { alert, fail, ref } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { workbookReadingRoute } from './workbook-routes.js';
-import { IMAGE_RESOURCE_LEAF, storedImageRoute } from './resource-uri.js';
+import { IMAGE_RESOURCE_LEAF, resourceUri, storedImageRoute } from './resource-uri.js';
 
 type ReadingWindow = Pick<DocumentResources, 'config' | 'registry' | 'sourceDto'>;
 
@@ -179,9 +179,9 @@ export function windowCandidate(
   resource: TextResource,
   offset: number,
   limit: number,
-  cursor: string,
+  version: number,
 ): WindowCandidate {
-  const { units: fullUnits, ...summary } = readingSummary(owner, state, route, resource, cursor);
+  const { units: fullUnits, ...summary } = readingSummary(owner, state, route, resource, version);
   const { totalLines } = summary;
   if (offset > totalLines + 1) fail('OFFSET_OUT_OF_RANGE', `Offset is beyond the ${totalLines}-line selected view.`);
   const lines: ReadingLine[] = [];
@@ -219,7 +219,7 @@ export function windowCandidate(
 
 export function readingSummary(
   owner: Pick<ReadingWindow, 'registry' | 'sourceDto'>,
-  state: ResourceState, route: string, resource: TextResource, cursor: string,
+  state: ResourceState, route: string, resource: TextResource, version: number,
 ): FrozenReadingSummary {
   const pdf = resource.pageSpans
     ? pdfUnits(resource.pageSpans, state.sourcePageCount ?? resource.pageSpans.length)
@@ -233,12 +233,11 @@ export function readingSummary(
   }
   const part = readingPart(route, resource, leafUnits);
   return {
-    resourceUri: owner.registry.uri(state.mount, route),
-    root: owner.registry.uri(state.mount, ''),
+    resourceUri: resourceUri(state.alias ?? state.mount, route, version),
+    root: resourceUri(state.alias ?? state.mount, '', version),
     route,
-    source: owner.sourceDto(state),
+    source: owner.sourceDto(state, version),
     totalLines: resource.lineWindow?.total ?? resource.lines.length,
-    cursor,
     alerts,
     facts: readingHeaderFacts(state, route, resource, leafUnits),
     ...(part ? { part } : {}),

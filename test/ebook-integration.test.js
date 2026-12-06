@@ -106,7 +106,7 @@ test('a deep book window reads only its intersecting body chunks and chapters re
     if (params[1].endsWith('.lines')) loaded.push(params[1]);
     return original(...params);
   };
-  const part = await read(root.resourceUri, { offset: root.totalLines, limit: 1, cursor: root.cursor });
+  const part = await read(root.resourceUri, { offset: root.totalLines, limit: 1 });
   assert.equal(part.lines[0].text, paragraph(1600));
   assert.deepEqual(loaded, [body.chunks.at(-1).file]);
   const local = await read(route('sections/2/reading.txt'), { offset: section.total, limit: 1 });
@@ -131,7 +131,7 @@ test('internal links sharing a section retain their individual positions in sect
     const window = await read(root.resourceUri, { offset: sourceLine, limit: 1 });
     assert.equal(window.references.some(reference => reference.uri === route('sections/1/reading.txt')), false);
     const link = metadata.links.find(item => item.text === label);
-    assert.deepEqual(link.reading, { resourceUri: route('sections/1/reading.txt'), offset: targetLine });
+    assert.deepEqual(link.reading, { resourceUri: `docio://${root.source.mount}/sections/1/reading.txt`, offset: targetLine });
     const destinationWindow = await read(link.reading.resourceUri, { offset: link.reading.offset, limit: 1 });
     assert.equal(destinationWindow.lines[0].text, destination);
   }
@@ -144,17 +144,17 @@ test('navigation scans a frozen ebook leaf beyond its bounded reading window', a
   ]);
   const bounded = await service.readResource({ ...args, limit: 1 });
   const frozen = await service.readNavigation({ ...args, limit: 1 });
-  assert.equal(bounded.cursor, frozen.cursor);
+  assert.equal(bounded.source.version, frozen.source.version);
   assert.deepEqual(frozen.lines, root.lines.map(({ text }) => text));
   assert.ok(frozen.lines.length > bounded.lines.length);
   const leafUri = route('sections/2/reading.txt');
   const chapter = await service.readNavigation({ ...args, resourceUri: leafUri, limit: 1 });
   const result = await planSearch(chapter, { offset: 1, targetBytes: 16384, maxBytes: 51200, args: {}, pattern: 'later result' });
   assert.equal(result.lines.length, 1);
-  const window = await read(leafUri, { offset: result.lines[0].number, limit: 1, cursor: result.cursor });
+  const window = await read(leafUri, { offset: result.lines[0].number, limit: 1 });
   assert.deepEqual(result.lines.map(({ unit, ...line }) => line), window.lines);
-  await assert.rejects(service.readNavigation({ ...args, resourceUri: leafUri, cursor: root.cursor }),
-    error => error.code === 'DOCUMENT_RESOURCE_SOURCE_CHANGED');
+  assert.notEqual(chapter.resourceUri, frozen.resourceUri);
+  assert.equal(chapter.source.version, frozen.source.version);
 });
 
 test('an offset inside a projected ebook table retains its local marker and source headers', async t => {
@@ -203,7 +203,7 @@ test('ebook outline locates internal anchors that are neither headings nor secti
     assert.ok(entry);
     assert.match(entry.text, /Exact internal target/u);
     assert.deepEqual(entry.unit, { kind: 'section', index: 2 });
-    const jumped = await read(frozen.resourceUri, { offset: entry.number, limit: 1, cursor: outline.cursor });
+    const jumped = await read(frozen.resourceUri, { offset: entry.number, limit: 1 });
     assert.equal(jumped.lines[0].text, 'Exact internal target');
   }
 });
@@ -388,8 +388,9 @@ test('pictures hidden by cell previews remain related to their own row and resol
     ...args, resourceUri: route('body/tables/1/data.json'), exportFormat: 'json',
   });
   const table = JSON.parse(evidence.files.find(file => file.name === evidence.main).data);
-  assert.deepEqual(table.pictureResources, aliases.slice(0, 2).map((resourceUri, index) =>
-    ({ occurrence: index + 1, resourceUri })));
+  assert.deepEqual(table.pictureResources, [1, 2].map(occurrence => ({
+    occurrence, resourceUri: `docio://${root.source.mount}/body/figures/${occurrence}/image.png`,
+  })));
   assert.equal((await service.renderResource({ ...args, resourceUri: table.pictureResources[1].resourceUri })).width, 3);
   const grid = route('body/tables/2/grid.txt');
   assert.deepEqual((await read(grid, { offset: 1, limit: 1 })).references.filter(ref => ref.kind === 'image'), []);
@@ -415,7 +416,7 @@ test('ebook byte fitting includes only retained image references and omits ebook
   assert.deepEqual(source.image, repeated.image);
   const options = { targetBytes: 16384, maxBytes: 51200, args: {} };
   const first = planWindow(single, { ...options, explicitLimit: 1 });
-  const maxBytes = Buffer.byteLength(renderText({}, first)) + 128;
+  const maxBytes = Buffer.byteLength(renderText(first)) + 128;
   const fitted = assertDocioRead(planWindow(window, { ...options, explicitLimit: 2, maxBytes }));
   assert.equal(fitted.lines.length, 1);
   assert.deepEqual(fitted.related, []);

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { strToU8, zipSync } from 'fflate';
 import sharp from 'sharp';
-import { CURSOR, foreignMessage, staleMessage, memorySource, serviceFor, structuredWorker, wordGraph, wordWorker } from './core-facts-fixtures.js';
+import { memorySource, serviceFor, structuredWorker, withoutSourceHash, wordGraph, wordWorker } from './core-facts-fixtures.js';
 import {
   clipUnits,
   distinctLeafAlerts,
@@ -16,10 +16,8 @@ import {
   publicReference,
   rebaseRanges,
   referenceInWindow,
-  revisionCursor,
   shiftRanges,
   singleUnit,
-  staleCursorMessage,
 } from '../dist/reading-facts.js';
 import {
   extractionAccounting,
@@ -28,7 +26,7 @@ import {
   readingAlertPriority,
   warningFamilyCodes,
 } from '../dist/reading-semantics.js';
-import { hash, jsonBytes, parseResourceUri, ResourceRegistry } from '../dist/resource-registry.js';
+import { hash, parseResourceUri, ResourceRegistry } from '../dist/resource-registry.js';
 import { projectWord, projectWordResource } from '../dist/word-projector.js';
 import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-fixture.js';
 
@@ -69,7 +67,6 @@ async function assertRepeatedPathReadIsReadOnly(service, registry, args) {
   try {
     const again = await service.readResource(args);
     assert.deepEqual(again, first);
-    assert.equal(again.cursor, first.cursor);
   } finally {
     restore();
   }
@@ -157,17 +154,6 @@ test('the canonical forms of references and alerts drop the stored facts', () =>
     params: { rows: 2 },
   };
   assert.deepEqual(publicAlert(alert), { code: 'TABLE_IMAGE_CELLS', message: 'm', severity: 'warning' });
-});
-
-test('the revision token is short, deterministic and bound to key, route and leaf content', () => {
-  const token = revisionCursor('key-a', 'reading.txt', 'digest-1');
-  assert.match(token, CURSOR);
-  assert.equal(revisionCursor('key-a', 'reading.txt', 'digest-1'), token);
-  assert.notEqual(revisionCursor('key-b', 'reading.txt', 'digest-1'), token);
-  assert.notEqual(revisionCursor('key-a', 'slides/2/reading.txt', 'digest-1'), token);
-  assert.notEqual(revisionCursor('key-a', 'reading.txt', 'digest-2'), token);
-  assert.match(revisionCursor('key-a', 'reading.txt', undefined), CURSOR);
-  assert.equal(staleCursorMessage('book.xlsx'), staleMessage('book.xlsx'));
 });
 
 test('boilerplate extraction warnings receive stable codes, counts and units', () => {
@@ -349,13 +335,13 @@ test('a presentation reading stores slide units, line-bound references and unit 
   const source = memorySource('deck.pptx', 'synthetic presentation bytes');
   const args = { source, format: 'pptx' };
   const whole = await service.readResource({ ...args, limit: 200 });
-  assert.match(whole.cursor, CURSOR);
+  assert.equal(whole.source.version, 1);
 
   const state = await registry.load(whole.source.mount);
   const leaf = state.resources['reading.txt'];
   assert.equal(state.journal.sealed, true);
   assert.deepEqual(state.journal.lines, []);
-  assert.equal(whole.cursor, revisionCursor(state.key, 'reading.txt', leaf.digest));
+  assert.deepEqual(parseResourceUri(whole.resourceUri), { mount: state.alias, route: 'reading.txt', version: 1 });
   const lineOf = text => leaf.lines.findIndex(line => line.startsWith(text)) + 1;
   const slide = number => lineOf(`[Slide ${number}]`);
   const wrapped = leaf.lines.findIndex(line => /^r1c\d+=/.test(line)) + 1;
@@ -409,7 +395,7 @@ test('a presentation reading stores slide units, line-bound references and unit 
   assert.deepEqual(figureWindow.units.spans, [{ unit: 3, startLine: slide(3), endLine: slide(4) - 1 }]);
   const openingWindow = await service.readResource({ ...args, offset: 1, limit: 2 });
   assert.deepEqual(openingWindow.references, []);
-  assert.equal(openingWindow.cursor, whole.cursor);
+  assert.equal(openingWindow.resourceUri, whole.resourceUri);
 
   const second = await service.readResource({ ...args, page: 2 });
   const slides = (await registry.load(whole.source.mount)).resources;
@@ -425,8 +411,7 @@ test('a presentation reading stores slide units, line-bound references and unit 
   });
   assert.ok(secondLeaf.alerts.some(alert => alert.code === 'TABLE_GEOMETRY_UNVERIFIED'));
   assert.ok(!secondLeaf.alerts.some(alert => alert.code === 'MATH_OBJECT_NOT_DECODED'));
-  assert.match(second.cursor, CURSOR);
-  assert.notEqual(second.cursor, whole.cursor);
+  assert.deepEqual(parseResourceUri(second.resourceUri), { mount: state.alias, route: 'slides/2/reading.txt', version: 1 });
 
   const third = await service.readResource({ ...args, page: 3 });
   const thirdLeaf = (await registry.load(whole.source.mount)).resources['slides/3/reading.txt'];
@@ -448,7 +433,7 @@ test('a presentation reading stores slide units, line-bound references and unit 
     fixture.raw.tables[0].data.table_cells.map(cell => cell.text));
 });
 
-test('every format accepts its revision token and rejects a stale one with the same sentence', async t => {
+test('a numbered presentation reading continues across source changes', async t => {
   const fixture = presentationFixture();
   const worker = structuredWorker({ ...fixture, format: 'pptx', pageCount: 4 });
   const { service } = await serviceFor(t, worker, { maxLineChars: 100 });
@@ -456,33 +441,20 @@ test('every format accepts its revision token and rejects a stale one with the s
   const args = { source, format: 'pptx' };
   const first = await service.readResource({ ...args, limit: 2 });
   assert.deepEqual(first.lines.map(line => line.number), [1, 2]);
-  assert.match(first.cursor, CURSOR);
+  assert.equal(first.source.version, 1);
 
-  const continuation = { offset: 3, limit: 2, cursor: first.cursor };
+  const continuation = { offset: 3, limit: 2 };
   const byPath = await service.readResource({ ...args, ...continuation });
   const byUri = await service.readResource({ ...args, resourceUri: first.resourceUri, ...continuation });
   assert.deepEqual(byPath, byUri);
-  assert.equal(byPath.cursor, first.cursor);
-  const withoutCursor = await service.readResource({ ...args, offset: 3, limit: 2 });
-  assert.deepEqual(withoutCursor.lines, byPath.lines);
-
-  const stale = { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED', message: staleMessage('deck.pptx') };
-  const foreign = { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED', message: foreignMessage('deck.pptx') };
-  await assert.rejects(service.readResource({ ...args, offset: 3, cursor: 'c_0000000000000000' }), foreign);
-  await assert.rejects(service.readResource({ ...args, page: 2, cursor: first.cursor }), foreign);
-  await assert.rejects(
-    service.readResource({ ...args, resourceUri: first.resourceUri, offset: 3, cursor: 'c_0000000000000000' }),
-    foreign,
-  );
+  assert.equal(byPath.resourceUri, first.resourceUri);
 
   source.replace('changed presentation bytes');
-  await assert.rejects(service.readResource({ ...args, offset: 3, limit: 2, cursor: first.cursor }), stale);
-  await assert.rejects(
-    service.readResource({ ...args, resourceUri: first.resourceUri, offset: 3, limit: 2, cursor: first.cursor }),
-    stale,
-  );
   const fresh = await service.readResource({ ...args, limit: 2 });
-  assert.notEqual(fresh.cursor, first.cursor);
+  assert.equal(fresh.source.version, 2);
+  assert.notEqual(fresh.resourceUri, first.resourceUri);
+  const historical = await service.readResource({ ...args, resourceUri: first.resourceUri, ...continuation });
+  assert.deepEqual(historical, withoutSourceHash(byUri));
 });
 
 test('a repeated presentation path read takes no lock and rewrites no registry file', async t => {
@@ -516,8 +488,8 @@ test('a workbook freezes sheet records and reads detail leaves on demand', async
   const { service, registry } = await serviceFor(t, worker);
   const args = { source: memorySource('book (1).xlsx', 'synthetic workbook bytes'), format: 'xlsx' };
   const whole = await assertRepeatedPathReadIsReadOnly(service, registry, { ...args, limit: 400 });
-  assert.match(whole.cursor, CURSOR);
-  assert.match(whole.resourceUri, /^docio:\/\/book%20%281%29\.xlsx\/reading\.txt$/);
+  assert.equal(whole.source.version, 1);
+  assert.equal(whole.resourceUri, 'docio://book%20%281%29.xlsx/versions/1/reading.txt');
 
   const state = await registry.load(whole.source.mount);
   const leaf = state.resources['reading.txt'];
@@ -602,7 +574,7 @@ test('a book reading stores section units, section alerts and occurrence-bound r
   const { service, registry } = await serviceFor(t, worker, { parseTimeoutMs: 30000 });
   const args = { source: memorySource('facts.epub', await ebookFixture()), format: 'epub' };
   const whole = await assertRepeatedPathReadIsReadOnly(service, registry, { ...args, limit: 400 });
-  assert.match(whole.cursor, CURSOR);
+  assert.equal(whole.source.version, 1);
 
   const state = await registry.load(whole.source.mount);
   const leaf = await service.resources.materializeEbookText(state, state.resources['reading.txt'], false);
@@ -632,8 +604,10 @@ test('a book reading stores section units, section alerts and occurrence-bound r
   for (const [i, alt] of ['single', 'twice', 'again'].entries()) {
     const image = images.find(reference => reference.label === 'Image: ' + alt);
     const number = i + 1;
+    const route = `body/figures/${number}/image.png`;
     assert.equal(image.inline, true);
-    assert.equal(image.uri, whole.root + 'body/figures/' + number + '/image.png');
+    assert.equal(image.uri, registry.uri(state.mount, route));
+    assert.equal(whole.references.find(reference => reference.label === image.label).uri, whole.root + route);
     const line = lineOf('[image ' + number + ' "' + alt + '"]');
     assert.ok(line > 0);
     assert.deepEqual(image.lines, [{ start: line, end: line }]);
@@ -649,7 +623,7 @@ test('a book reading stores section units, section alerts and occurrence-bound r
 
   const uri = route => whole.resourceUri.replace(/reading\.txt$/, route);
   const third = await service.readResource({ ...args, resourceUri: uri('sections/3/reading.txt') });
-  assert.match(third.cursor, CURSOR);
+  assert.equal(third.source.version, whole.source.version);
   assert.deepEqual(third.units.spans.map(span => [span.unit, span.startLine]), [[3, 1]]);
   assert.equal(third.units.total, 3);
   assert.deepEqual(third.part, { kind: 'section', index: 3, total: 3, label: third.units.spans[0].label });
@@ -666,10 +640,8 @@ test('a book reading stores section units, section alerts and occurrence-bound r
   assert.ok(evidence.lines.length);
   assert.ok(first.lines.every(line => !line.text.includes('[Section source and style evidence]')));
 
-  const foreign = { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED', message: foreignMessage('facts.epub') };
-  await assert.rejects(service.readResource({ ...args, offset: 2, cursor: 'c_0000000000000000' }), foreign);
-  const next = await service.readResource({ ...args, offset: 2, limit: 1, cursor: whole.cursor });
-  assert.equal(next.cursor, whole.cursor);
+  const next = await service.readResource({ ...args, resourceUri: whole.resourceUri, offset: 2, limit: 1 });
+  assert.equal(next.resourceUri, whole.resourceUri);
 });
 
 function pdfWorker(texts, failure) {
@@ -698,7 +670,7 @@ test('a PDF reading presents page spans as units and binds alerts and page image
   const { service, registry } = await serviceFor(t, pdfWorker(texts));
   const args = { source: memorySource('paper.pdf', '%PDF-core-facts'), format: 'pdf' };
   const whole = await assertRepeatedPathReadIsReadOnly(service, registry, args);
-  assert.match(whole.cursor, CURSOR);
+  assert.equal(whole.source.version, 1);
   assert.deepEqual(whole.units, {
     kind: 'page',
     total: 3,
@@ -737,14 +709,12 @@ test('a PDF reading presents page spans as units and binds alerts and page image
   assert.deepEqual(page.alerts.map(alert => alert.unit), [{ kind: 'page', index: 2 }]);
   const pageImage = page.references.find(reference => reference.kind === 'image');
   assert.deepEqual([pageImage.inline, pageImage.lines, pageImage.scope], [true, [{ start: 1, end: 2 }], undefined]);
-  assert.notEqual(page.cursor, whole.cursor);
+  assert.notEqual(page.resourceUri, whole.resourceUri);
+  assert.equal(page.source.version, whole.source.version);
 
-  const foreign = { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED', message: foreignMessage('paper.pdf') };
-  await assert.rejects(service.readResource({ ...args, page: 2, cursor: whole.cursor }), foreign);
-  await assert.rejects(service.readResource({ ...args, offset: 2, cursor: 'c_0000000000000000' }), foreign);
-  const next = await service.readResource({ ...args, offset: 2, limit: 1, cursor: whole.cursor });
+  const next = await service.readResource({ ...args, resourceUri: whole.resourceUri, offset: 2, limit: 1 });
   assert.equal(next.lines.at(-1).number, 2);
-  assert.equal(next.cursor, whole.cursor);
+  assert.equal(next.resourceUri, whole.resourceUri);
 });
 
 test('a failed PDF read offers a page image only when the file can have one', async t => {
@@ -784,13 +754,13 @@ test('a primitive thrown by the PDF text worker is stored as a fixed parse failu
 
 
 
-test('a Word reading carries document navigation and a short revision token', async t => {
+test('a numbered Word reading preserves document navigation on continuation', async t => {
   const worker = wordWorker();
   const { service, registry } = await serviceFor(t, worker);
   const source = memorySource('notes.docx', 'first line\nsecond line\nthird line');
   const args = { source, format: 'docx' };
   const first = await assertRepeatedPathReadIsReadOnly(service, registry, { ...args, limit: 1 });
-  assert.match(first.cursor, CURSOR);
+  assert.equal(first.source.version, 1);
   assert.equal(first.units, undefined);
   assert.equal(worker.calls.filter(op => op === 'word_build').length, 1);
   const facts = reference => [reference.label, reference.inline, reference.scope, reference.lines];
@@ -803,25 +773,21 @@ test('a Word reading carries document navigation and a short revision token', as
 
   const state = await registry.load(first.source.mount);
   assert.match(state.word.projections['reading.txt'], /^[0-9a-f]{64}\.json$/);
-  const byPath = await service.readResource({ ...args, offset: 2, limit: 1, cursor: first.cursor });
-  const nextArgs = { resourceUri: first.resourceUri, offset: 2, limit: 1, cursor: first.cursor };
+  const byPath = await service.readResource({ ...args, offset: 2, limit: 1 });
+  const nextArgs = { resourceUri: first.resourceUri, offset: 2, limit: 1 };
   const byUri = await service.readResource({ ...args, ...nextArgs });
   assert.deepEqual(byPath, byUri);
   assert.equal(byPath.lines[0].text, 'second line');
 
-  const stale = { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED', message: staleMessage('notes.docx') };
-  const foreign = { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED', message: foreignMessage('notes.docx') };
-  await assert.rejects(service.readResource({ ...args, offset: 2, cursor: 'c_0000000000000000' }), foreign);
   const index = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'index.txt') });
-  assert.match(index.cursor, CURSOR);
-  assert.notEqual(index.cursor, first.cursor);
+  assert.equal(index.source.version, first.source.version);
+  assert.notEqual(index.resourceUri, first.resourceUri);
 
   source.replace('changed first\nchanged second\nchanged third');
-  await assert.rejects(service.readResource({ ...args, offset: 2, cursor: first.cursor }), stale);
-  await assert.rejects(service.readResource({ ...args, ...nextArgs }), stale);
-  const rebound = await service.readResource({ ...args, resourceUri: first.resourceUri });
+  const rebound = await service.readResource(args);
   assert.equal(rebound.lines[0].text, 'changed first');
-  assert.notEqual(rebound.cursor, first.cursor);
+  assert.equal(rebound.source.version, 2);
+  assert.deepEqual(await service.readResource({ ...args, ...nextArgs }), withoutSourceHash(byUri));
 });
 
 test('a Word layout failure without a code is stored and printed as a fixed sentence', async t => {

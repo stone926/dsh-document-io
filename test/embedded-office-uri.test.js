@@ -5,6 +5,19 @@ import { parseReadRequest } from '../dist/host/request.js';
 import { planWindow } from '../dist/presentation/window.js';
 import { embeddedResourceMount, isEmbeddedResourceMount, parseResourceUri, resourceUri } from '../dist/resource-uri.js';
 
+test('version addresses accept canonical positive safe integers after the complete document mount', () => {
+  const mount = embeddedResourceMount('deck.pptx', 'chart data.xlsx');
+  const root = 'docio://deck.pptx/embedded/chart%20data.xlsx/versions/42/';
+  assert.equal(resourceUri(mount, '', 42), root);
+  assert.deepEqual(parseResourceUri(root), { mount, route: 'reading.txt', version: 42 });
+  assert.deepEqual(parseResourceUri(root + 'sheets/s1/reading.txt'), { mount, route: 'sheets/s1/reading.txt', version: 42 });
+  assert.equal(parseResourceUri(resourceUri('deck.pptx', 'slides/1/image.png', Number.MAX_SAFE_INTEGER)).version, Number.MAX_SAFE_INTEGER);
+  for (const version of ['', '0', '-1', '01', '+1', '1.5', '1e2', '%31', '9007199254740992']) {
+    assert.throws(() => parseResourceUri(`docio://deck.pptx/versions/${version}/reading.txt`), { code: 'DOCUMENT_INVALID_URI' });
+  }
+  assert.throws(() => resourceUri('deck.pptx', 'versions/1/reading.txt'), { code: 'DOCUMENT_INVALID_URI' });
+});
+
 test('embedded Office roots preserve original filenames and encode each mount segment once', () => {
   const parent = '报告 #1%.pptx';
   const deck = embeddedResourceMount(parent, '.embedded deck');
@@ -82,21 +95,26 @@ test('embedded filenames and nested leaves cannot cross a path boundary', () => 
 test('the public read contract and continuation identify the full child root', () => {
   const parent = 'Financials.pptx';
   const mount = embeddedResourceMount(parent, 'Forecast (final).xlsx');
-  const root = resourceUri(mount, '');
+  const version = 2;
+  const root = resourceUri(mount, '', version);
   const route = 'recalculated/sheets/s1/reading.txt';
-  const uri = resourceUri(mount, route);
-  const source = { displayPath: 'C:/work/' + parent, format: 'xlsx', mount, locationKind: 'worksheet' };
+  const uri = resourceUri(mount, route, version);
+  const source = { displayPath: 'C:/work/' + parent, format: 'xlsx', mount, locationKind: 'worksheet',
+    version, versionRoot: root };
   const candidate = {
-    source, root, route, resourceUri: uri, offset: 1, totalLines: 2, cursor: 'c_0123456789abcdef',
+    source, root, route, resourceUri: uri, offset: 1, totalLines: 2,
     lines: [{ number: 1, text: 'Balance' }, { number: 2, text: '100' }],
     facts: { quality: 'not-verified', recalculated: true }, references: [], alerts: [],
   };
-  const value = planWindow(candidate, { explicitLimit: 1, targetBytes: 16384, maxBytes: 16384, args: { file_path: uri } });
+  const value = planWindow(candidate, { explicitLimit: 1, targetBytes: 16384, maxBytes: 16384 });
   assert.equal(assertDocioRead(value), value);
-  assert.deepEqual(value.window.next, { file_path: uri, offset: 2, cursor: candidate.cursor });
+  assert.deepEqual(value.window.next, { file_path: uri, offset: 2 });
   assert.throws(() => assertDocioRead({ ...value, root: resourceUri(parent, '') }), /root and route/);
   assert.throws(() => assertDocioRead({ ...value, source: { ...source, mount: parent } }), /mount do not match/);
-  const other = resourceUri(embeddedResourceMount(parent, 'another.xlsx'), route);
-  assert.throws(() => assertDocioRead({ ...value, window: { ...value.window, next: { ...value.window.next, file_path: other } } }),
-    /document continuation/);
+  assert.throws(() => assertDocioRead({ ...value, source: { ...source, version: 1 } }), /version do not match/);
+  assert.throws(() => assertDocioRead({ ...value, source: { ...source, versionRoot: resourceUri(mount, '', 1) } }), /version do not match/);
+  for (const other of [resourceUri(embeddedResourceMount(parent, 'another.xlsx'), route, version), resourceUri(mount, route, 1)]) {
+    assert.throws(() => assertDocioRead({ ...value, window: { ...value.window, next: { ...value.window.next, file_path: other } } }),
+      /document continuation/);
+  }
 });

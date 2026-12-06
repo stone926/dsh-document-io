@@ -6,6 +6,7 @@ import type { EmbeddedOfficePlacement } from './embedded-office-artifacts.js';
 import type { DocumentResources } from './document-resources.js';
 import type { BoundResource, ResourceSource } from './resource-types.js';
 import type { DerivedArtifact, Source } from './service-types.js';
+import { resourceUri } from './resource-uri.js';
 
 export interface EmbeddedOfficeReference extends EmbeddedOfficePlacement { uri: string; ordinal: number }
 
@@ -14,6 +15,7 @@ export function embeddedOfficeSource(parent: Source, source: ResourceSource, rea
   return {
     identity: source.sourceIdentity, path: source.sourcePath, version: parent.version, size: bytes,
     world: parent.world, scope: parent.scope, embedding: source.embedding,
+    isArchived: parent.isArchived,
     stat: async signal => {
       const current = await parent.stat(signal);
       return current && { kind: current.kind, version: current.version, size: bytes };
@@ -65,7 +67,7 @@ export async function prepareEmbeddedOfficeReferences(owner: Pick<DocumentResour
       if (registered.state.format !== format || registered.state.source.sourceIdentity !== identity) {
         throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Embedded Office source identity does not match its manifest.');
       }
-      uri = owner.registry.uri(registered.state.mount, 'reading.txt');
+      uri = resourceUri(owner.registry.addressName(registered.state.mount), 'reading.txt', registered.version);
       aliases.set(identity, uri);
     }
     references.push({ ...placement, ordinal, uri });

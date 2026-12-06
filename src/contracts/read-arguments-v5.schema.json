@@ -11,9 +11,6 @@
     "limit": {
       "type": "integer"
     },
-    "cursor": {
-      "type": "string"
-    },
     "view": {
       "type": "string",
       "enum": [

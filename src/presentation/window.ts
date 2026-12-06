@@ -3,8 +3,7 @@ import { clipUnits } from '../reading-facts.js';
 import type { DocioTextValue, ReadingContext, ReadingLine, WindowCandidate } from '../read-window-types.js';
 import { codePointLength } from './escape.js';
 import { fitReadingExcerpt } from './excerpt.js';
-import type { ReadSelectors } from './footer.js';
-import { isDocumentReading, renderHeader } from './header.js';
+import { isDocumentReading, renderHeader, SOURCE_CHANGE_NOTE } from './header.js';
 import { notesInWindow, prepareNotes, renderNotes, selectNotes } from './notes.js';
 import { relatedInWindow, renderRelated, selectRelated } from './related.js';
 import {
@@ -16,7 +15,6 @@ export interface WindowOptions {
   explicitLimit?: number;
   targetBytes: number;
   maxBytes: number;
-  args: ReadSelectors;
 }
 
 const CONTEXT_BYTES = 1024;
@@ -63,8 +61,8 @@ function cannotFit(): never {
 }
 
 export function planWindow(candidate: WindowCandidate, options: WindowOptions): DocioTextValue {
-  const { root, route, resourceUri, source, part, offset, totalLines, cursor, diagnosticsRoute } = candidate;
-  const { explicitLimit, targetBytes, maxBytes, args } = options;
+  const { root, route, resourceUri, source, part, offset, totalLines, diagnosticsRoute } = candidate;
+  const { explicitLimit, targetBytes, maxBytes } = options;
   const lines = candidate.lines.map(escapeReadingLine);
   const prefix = linePrefixBytes(lines);
   const documentReading = isDocumentReading(candidate);
@@ -96,7 +94,8 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
     const bare = {
       kind: 'docio-text' as const,
       schemaVersion: 5 as const,
-      root, route, resourceUri, source, facts, offset, totalLines, cursor,
+      root, route, resourceUri, source, facts, offset, totalLines,
+      ...(candidate.sourceChanged && { sourceChanged: candidate.sourceChanged }),
       ...(part ? { part } : {}),
       ...(units ? { units } : {}),
       ...(tableContext ? { context: tableContext } : {}),
@@ -105,7 +104,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
     const header = renderHeader(bare, false);
     const intro = contextIntro(tableContext);
     const relatedOverflow = renderRelated(root, [], eligibleRelated.length);
-    const reservedCharacters = [header, intro, relatedOverflow]
+    const reservedCharacters = [header, intro, relatedOverflow, candidate.sourceChanged && SOURCE_CHANGE_NOTE]
       .reduce((sum, line) => sum + (line ? 1 + codePointLength(line) : 0), 0);
     const pickedNotes = selectNotes(
       eligibleNotes, pool.diagnostics, diagnosticsRoute,
@@ -124,7 +123,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
     return {
       ...bare,
       lines: [],
-      window: { stop, next: end ? null : { file_path: resourceUri, offset: last + 1, cursor } },
+      window: { stop, next: end ? null : { file_path: resourceUri, offset: last + 1 } },
       notes: pickedNotes.notes,
       related: related.related,
       omitted: { ...pickedNotes.omitted, related: related.omitted },
@@ -138,14 +137,14 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
 
   function attempt(count: number, tableContext: ReadingContext | undefined, compact: boolean) {
     const value = selection(count, tableContext, false, compact);
-    const envelope = textEnvelope(args, value);
+    const envelope = textEnvelope(value);
     const room = maxBytes - envelopeBytes(envelope, count > 0);
     if (prefix[count]! <= room) {
       return { value: finish(value, envelope, lines.slice(0, count)), room };
     }
     if (count === 1) {
       const capped = selection(count, tableContext, true, compact);
-      const cappedEnvelope = textEnvelope(args, capped);
+      const cappedEnvelope = textEnvelope(capped);
       const line = fitReadingExcerpt(lines[0]!, maxBytes - envelopeBytes(cappedEnvelope, true));
       if (line) {
         return { value: finish(capped, cappedEnvelope, [line]), room };

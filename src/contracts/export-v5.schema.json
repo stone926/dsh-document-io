@@ -30,7 +30,10 @@
         "mount": {
           "type": "string"
         },
-        "revisionRoot": {
+        "version": {
+          "type": "integer"
+        },
+        "versionRoot": {
           "type": "string"
         },
         "locationKind": {

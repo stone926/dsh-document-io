@@ -45,10 +45,10 @@ test('EPUB public reading preserves spine order, source map and frozen continuat
   while (lines.length < result.totalLines) {
     assert.ok(++reads < 100);
     const offset = result.lines.at(-1).number + 1;
-    const { resourceUri, cursor } = result;
+    const { resourceUri } = result;
     const resolved = await service.resolveResource({ uri: resourceUri });
     assert.equal(resolved.format, 'epub');
-    result = await service.readResource({ ...args, resourceUri, offset, limit, cursor });
+    result = await service.readResource({ ...args, resourceUri, offset, limit });
     lines.push(...result.lines);
   }
   assert.deepEqual(lines.map(line => line.number), Array.from({ length: lines.length }, (_, index) => index + 1));
@@ -106,7 +106,7 @@ test('workspace ebook reading resolves a registered continuation', async t => {
   const resolved = await services.resolveResource({ uri: first.resourceUri, workspace });
   assert.equal(resolved.format, 'epub');
   assert.ok(first.totalLines > first.lines.length);
-  const following = await services.readResource({ ...args, resourceUri: first.resourceUri, offset: 3, limit: 2, cursor: first.cursor });
+  const following = await services.readResource({ ...args, resourceUri: first.resourceUri, offset: 3, limit: 2 });
   assert.equal(following.lines[0].number, 3);
 });
 

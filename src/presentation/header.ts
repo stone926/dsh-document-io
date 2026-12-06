@@ -3,6 +3,8 @@ import { isResourceRoute } from '../resource-uri.js';
 import { escapeLine, quote } from './escape.js';
 import { isDocumentFormat, isEbook, isPresentation, isWord, isWorkbook } from '../document-formats.js';
 
+export const SOURCE_CHANGE_NOTE = '(Note: The document content has changed.)';
+
 type HeaderValue = Pick<DocioTextValue, 'source' | 'part' | 'route' | 'facts' | 'root'>;
 
 const ROOT_READING = 'reading.txt';
@@ -96,7 +98,5 @@ export function renderHeader(value: HeaderValue, notesShown: boolean, viewPart?:
   if (facts.quality === 'known-loss' && !hasFact && !notesShown) {
     fields.push('known losses in this reading');
   }
-  const evidence = value.source.revisionRoot && value.source.revisionRoot !== value.root
-    ? `; revision root ${escapeLine(value.source.revisionRoot)}` : '';
-  return `(${fields.join(', ')}; resource root ${escapeLine(value.root)}${evidence})`;
+  return `(${fields.join(', ')}; resource root ${escapeLine(value.root)})`;
 }

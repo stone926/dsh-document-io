@@ -10,9 +10,8 @@ import { renderText } from '../dist/presentation/text.js';
 import { planWindow } from '../dist/presentation/window.js';
 import { warningFamilyCodes } from '../dist/reading-semantics.js';
 
-const cursor = 'c_aabbccdd00112233';
-const root = 'docio://fixture%20%281%29.xlsx/';
-const options = { args: {}, targetBytes: 16384, maxBytes: 51200 };
+const root = 'docio://fixture%20%281%29.xlsx/versions/1/';
+const options = { targetBytes: 16384, maxBytes: 51200 };
 const readingLines = (items, first = 1) => items.map((text, index) => ({ number: first + index, text }));
 const fact = (code, extra = {}) => ({ code, severity: 'warning', message: 'DIAGNOSTIC PROSE', ...extra });
 
@@ -20,9 +19,10 @@ function candidate(items, override = {}) {
   const offset = override.offset ?? 1;
   return {
     resourceUri: root + 'reading.txt', root, route: 'reading.txt',
-    source: { displayPath: 'fixture.xlsx', format: 'xlsx', mount: 'fixture', locationKind: 'worksheet' },
+    source: { displayPath: 'fixture.xlsx', format: 'xlsx', mount: 'fixture (1).xlsx', locationKind: 'worksheet',
+      version: 1, versionRoot: root },
     facts: { quality: 'not-verified' },
-    offset, lines: readingLines(items, offset), totalLines: offset + items.length - 1, cursor,
+    offset, lines: readingLines(items, offset), totalLines: offset + items.length - 1,
     references: [], alerts: [], diagnosticsRoute: 'diagnostics.txt', ...override,
   };
 }
@@ -42,9 +42,9 @@ test('default plan accounts for escaped UTF-8 and snaps back near a unit boundar
   const input = candidate(lines, { units, facts: { quality: 'not-verified', unitTotal: 3 } });
   const planned = planWindow(input, { ...options, targetBytes: 80 });
   assert.deepEqual(planned.lines, input.lines.slice(0, 6));
-  assert.deepEqual(planned.window, { stop: 'window', next: { file_path: input.resourceUri, offset: 7, cursor } });
+  assert.deepEqual(planned.window, { stop: 'window', next: { file_path: input.resourceUri, offset: 7 } });
   assert.deepEqual(planned.units.spans, units.spans.slice(0, 1));
-  assert.match(renderText({}, planned), /lines 1-6 of 12, sheet 1 of 3/);
+  assert.match(renderText(planned), /lines 1-6 of 12, sheet 1 of 3/);
 
   const explicit = planWindow(input, { ...options, explicitLimit: 8, targetBytes: 12 });
   assert.deepEqual(explicit.lines, input.lines.slice(0, 8));
@@ -58,47 +58,67 @@ test('default plan accounts for escaped UTF-8 and snaps back near a unit boundar
 
 test('hard cap measures final text, preserves prefix and guarantees progress on an overlong line', () => {
   const input = candidate(Array(4).fill('数据'.repeat(40)));
-  const capped = planWindow(input, { ...options, explicitLimit: 4, maxBytes: 725 });
+  const capped = planWindow(input, { ...options, explicitLimit: 4, maxBytes: 780 });
   assert.deepEqual(capped.lines, input.lines.slice(0, 2));
   assert.equal(capped.window.stop, 'cap');
-  const text = renderText({}, capped);
-  assert.ok(Buffer.byteLength(text) <= 725);
-  assert.match(text, /\(Output capped\. Showing lines 1-2 of 4\. Use offset=3 cursor="c_[0-9a-f]+" to continue\.\)/u);
+  const text = renderText(capped);
+  assert.ok(Buffer.byteLength(text) <= 780);
+  assert.ok(text.includes(`(Output capped. Showing lines 1-2 of 4. Use file_path="${input.resourceUri}" offset=3 to continue.)`));
 
   const overlong = candidate(['正文\r\n'.repeat(100), 'second']);
-  const single = planWindow(overlong, { ...options, explicitLimit: 1, maxBytes: 266 });
+  const single = planWindow(overlong, { ...options, explicitLimit: 1, maxBytes: 360 });
   assert.equal(single.window.stop, 'cap');
   assert.equal(single.window.next.offset, 2);
   assert.equal(single.lines.length, 1);
   const [prefix, remainder] = single.lines[0].text.split('…');
   assert.match(prefix, /^(?:正文\\u000a)*(?:正|正文)?$/u);
   assert.match(remainder, /line truncated: [0-9]+ of 800 chars/u);
-  assert.ok(Buffer.byteLength(renderText({}, single)) <= 266);
+  assert.ok(Buffer.byteLength(renderText(single)) <= 360);
 });
 
 test('planner and rendering are pure and native metadata excludes context', () => {
   const input = candidate(['\uFEFFbody\tcolumn', '7: body'], {
     offset: 5, totalLines: 9,
+    part: { kind: 'sheet', index: 1, label: 'S' },
+    route: 'sheets/s1/reading.txt', resourceUri: root + 'sheets/s1/reading.txt',
     context: { lines: [{ number: 1, text: '[Sheet 1/2]' }, { number: 4, text: 'A4="column"' }],
       merges: ['A1:A5="value"'] },
   });
   const original = structuredClone(input);
-  const args = Object.freeze({ sheet: 'S' });
-  const planned = planWindow(input, { ...options, args, explicitLimit: 2 });
+  const planned = planWindow(input, { ...options, explicitLimit: 2 });
   const before = structuredClone(planned);
-  const printed = renderText(args, planned);
+  const printed = renderText(planned);
   assert.deepEqual(input, original);
   assert.deepEqual(planned, before);
-  assert.equal(renderText(args, planned), printed);
+  assert.equal(renderText(planned), printed);
   assert.match(printed, /\(Context from lines 1, 4:\)\n1: \[Sheet 1\/2\]\n4: A4="column"\n\(Merged from above: A1:A5="value"\)/);
   assert.match(printed, /5: \\ufeffbody\tcolumn\n6: 7: body\n\n\(Showing/);
-  assert.match(printed, /cursor="c_aabbccdd00112233" \(keep sheet="S"\) to continue/);
+  assert.ok(printed.includes(`file_path="${input.resourceUri}" offset=7 to continue`));
   const meta = presentationMeta(planned);
   assert.deepEqual(meta, JSON.parse(JSON.stringify(meta)));
   assert.deepEqual(meta.lines, planned.lines);
   assert.equal(meta.offset, 5);
   assert.equal(meta.totalLines, 9);
   assert.equal(meta.docio.nextOffset, 7);
+  assert.equal(meta.docio.version, 1);
+});
+
+test('a long pinned link remains intact beside the source-change note within the byte budget', () => {
+  const mount = `${'嵌入 内容 '.repeat(36)}.xlsx`;
+  const versionRoot = `docio://${mount.replaceAll(' ', '%20')}/versions/2/`;
+  const route = 'sheets/s2/reading.txt';
+  const resourceUri = versionRoot + route;
+  const input = candidate(['first', 'second'], {
+    root: versionRoot, resourceUri, route, sourceChanged: true,
+    source: { ...candidate([]).source, mount, version: 2, versionRoot },
+  });
+  const maxBytes = 2500;
+  const value = planWindow(input, { ...options, explicitLimit: 1, maxBytes });
+  const physical = renderText(value).split('\n');
+  assert.equal(physical[3], '(Note: The document content has changed.)');
+  assert.ok(physical.at(-2).includes(`file_path="${resourceUri}" offset=2`));
+  assert.ok(Buffer.byteLength(physical.join('\n')) <= maxBytes);
+  assert.equal(presentationMeta(value).docio.sourceChanged, true);
 });
 
 test('source strings in every line slot are contained and cannot become envelope or numbered lines', () => {
@@ -115,9 +135,8 @@ test('source strings in every line slot are contained and cannot become envelope
     references: [reference(root + 'sheets/s2/data.json', 3, 3, { label: hostile })],
     context: { lines: [{ number: 2, text: hostile }], merges: [hostile] },
   });
-  const args = { sheet: hostile, range: hostile };
-  const planned = planWindow(input, { ...options, args, explicitLimit: 1 });
-  const physical = renderText(args, planned).split('\n');
+  const planned = planWindow(input, { ...options, explicitLimit: 1 });
+  const physical = renderText(planned).split('\n');
   assert.ok(physical[0].startsWith('<path>\\ufeff\\u0009'));
   assert.deepEqual(physical.slice(1, 3), ['<type>file</type>', '<content>']);
   assert.ok(physical[3].startsWith('(xlsx workbook, sheet 2 of 3 "'));
@@ -133,13 +152,13 @@ test('source strings in every line slot are contained and cannot become envelope
 
 test('empty and unit resources have distinct end labels and an exact separator', () => {
   const empty = planWindow(candidate([]), options);
-  assert.match(renderText({}, empty), /\n\(End of document - total 0 lines\)\n<\/content>$/u);
-  assert.doesNotMatch(renderText({}, empty), /\n\n/u);
+  assert.match(renderText(empty), /\n\(End of document - total 0 lines\)\n<\/content>$/u);
+  assert.doesNotMatch(renderText(empty), /\n\n/u);
 
   const part = { kind: 'sheet', index: 2, total: 3, label: '财务', range: 'A1:E28' };
   const unit = planWindow(candidate(['sample'], { part }), options);
-  assert.match(renderText({}, unit), /1: sample\n\n\(End of sheet "财务" range A1:E28 - total 1 lines\)/u);
-  assert.throws(() => renderText({}, { ...unit, lines: [{ number: 7, text: 'sample' }] }),
+  assert.match(renderText(unit), /1: sample\n\n\(End of sheet "财务" range A1:E28 - total 1 lines\)/u);
+  assert.throws(() => renderText({ ...unit, lines: [{ number: 7, text: 'sample' }] }),
     error => error.code === 'DOCUMENT_INTERNAL');
 });
 
@@ -178,7 +197,7 @@ test('document notes, located duplicates, diagnostics and related resources foll
   assert.equal(first.notes[1].count, 6);
   assert.equal(first.omitted.diagnostics, 6);
   assert.deepEqual(first.related.map(item => item.uri), [references[0].uri, references[2].uri]);
-  const printed = renderText({}, first);
+  const printed = renderText(first);
   assert.match(printed, /6 table cells contain visual content/u);
   assert.match(printed, /\(\+6 diagnostics: diagnostics\.txt\)/u);
   assert.doesNotMatch(printed, /SmartArt|page=N|more notes/u);
@@ -187,8 +206,8 @@ test('document notes, located duplicates, diagnostics and related resources foll
 
   const second = planWindow({ ...input, offset: 3, lines: input.lines.slice(2) }, { ...options, explicitLimit: 2 });
   assert.deepEqual(second.notes.map(note => note.code), ['KNOWN_LOSS', 'TABLE_GEOMETRY_UNVERIFIED']);
-  assert.match(renderText({}, second), /1 document note at offset=1/u);
-  assert.doesNotMatch(renderText({}, second), /more notes/u);
+  assert.match(renderText(second), /1 document note at offset=1/u);
+  assert.doesNotMatch(renderText(second), /more notes/u);
   assert.deepEqual(second.related.map(item => item.uri), [references[3].uri]);
 });
 
@@ -198,7 +217,7 @@ test('PDF missing text notes merge physical page ranges and word notes preserve 
     facts: { quality: 'known-loss', unitTotal: 20, pagesWithoutText: 5 },
     alerts: [1, 1, 2, 3, 7, 17].map(index => fact('PDF_NO_NATIVE_TEXT', { unit: { kind: 'page', index } })),
   });
-  const rendered = renderText({}, planWindow(pdf, options));
+  const rendered = renderText(planWindow(pdf, options));
   assert.match(rendered, /pdf document, 20 pages, 5 pages without text layer/u);
   assert.match(rendered, /No extractable text on pages 1-3, 7, 17 \(5 of 20\)/u);
 
@@ -215,9 +234,9 @@ test('PDF missing text notes merge physical page ranges and word notes preserve 
   const planned = planWindow(word, options);
   assert.deepEqual(planned.notes.find(note => note.code === 'WORD_EXTERNAL_STORIES').params, { characters: 103 });
   assert.equal(planned.notes[0].code, 'DRAWING_CONTENT_UNSUPPORTED');
-  assert.match(renderText({}, planned), /2 characters appear as \[U\+XXXX\] because no verified Unicode mapping is available/u);
-  assert.match(renderText({}, planned), /1 story is outside the body reading \(103 reading characters\); see index\.txt/u);
-  assert.match(renderText({}, planned), /rendered pages in layout\/index\.txt/u);
+  assert.match(renderText(planned), /2 characters appear as \[U\+XXXX\] because no verified Unicode mapping is available/u);
+  assert.match(renderText(planned), /1 story is outside the body reading \(103 reading characters\); see index\.txt/u);
+  assert.match(renderText(planned), /rendered pages in layout\/index\.txt/u);
 });
 
 test('PDF characters without a usable Unicode value are located losses; direction controls are diagnostics', () => {
@@ -238,11 +257,11 @@ test('PDF characters without a usable Unicode value are located losses; directio
   const first = planWindow(pdf, { ...options, explicitLimit: 2 });
   assert.deepEqual(first.notes, []);
   assert.equal(first.omitted.diagnostics, 1);
-  assert.match(renderText({}, first), /^\(pdf document, 3 pages, known losses in this reading;/mu);
+  assert.match(renderText(first), /^\(pdf document, 3 pages, known losses in this reading;/mu);
   const rest = planWindow({ ...pdf, offset: 3, lines: pdf.lines.slice(2) }, options);
   assert.deepEqual(rest.notes.map(note => [note.code, note.unit.index, note.count]),
     [['PDF_CONTROL_CHARACTERS', 2, 2], ['PDF_NONCHARACTERS', 2, 1], ['PDF_REPLACEMENT_CHARACTERS', 3, 1]]);
-  const rendered = renderText({}, rest);
+  const rendered = renderText(rest);
   assert.match(rendered, /\(Note: page 2 has text decoding issues \(2 control characters as \\uXXXX, 1 Unicode noncharacter as \\uXXXX\); verify the page image - view="image", page=2\.\)/u);
   assert.match(rendered, /\(Note: 1 character could not be decoded and appears as U\+FFFD; verify the page image - view="image", page=3\.\)/u);
   assert.doesNotMatch(rendered, /known losses in this reading/u);
@@ -257,7 +276,7 @@ test('note, related and combined preamble limits hold when many resources are re
     references: Array.from({ length: 12 }, (_, index) => reference(root + 'body/figures/' + (index + 1) + '/image.png',
       1, 1, { label: text })),
   }), options);
-  const physical = renderText({}, first).split('\n');
+  const physical = renderText(first).split('\n');
   const head = physical.slice(3, physical.indexOf('1: text'));
   assert.ok(first.notes.length <= 6);
   assert.ok(first.related.length <= 6);

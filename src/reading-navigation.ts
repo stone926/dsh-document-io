@@ -21,7 +21,7 @@ export interface FrozenReading extends FrozenReadingSummary {
 }
 
 export type ReadingProjection<Value extends FrozenReading | WindowCandidate> =
-  (state: ResourceState, route: string, resource: TextResource, cursor: string) => Value;
+  (state: ResourceState, route: string, resource: TextResource) => Value;
 
 export type NavigationLine = DocioNavigationValue['lines'][number];
 

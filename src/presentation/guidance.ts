@@ -4,9 +4,9 @@ import { IMAGE_RESOURCE_LEAF } from '../resource-uri.js';
 const READ_DESCRIPTION_SUFFIX =
   ' Documents return numbered reading lines. Parenthesized lines are tool notes and only N: lines carry '
   + 'document text. A marker with a path refers to content outside this text. Open it with the resource root '
-  + 'plus that path, copying the root exactly as printed because it is already percent-encoded. To continue, '
-  + 'repeat the same call with the offset and cursor from the footer. A docio leaf URI with offset and cursor '
-  + 'also works. Use the revision root shown in the reading when a follow-up must match the same source revision. '
+  + 'plus that path, copying the root exactly as printed because it is already percent-encoded. '
+  + 'To continue, use the file_path and offset from the footer. A docio URI with /versions/N/ selects a fixed '
+  + 'version. Native paths and unversioned document aliases select the current content. '
   + '[table RxC] starts a table of R rows and C columns. Its rows follow as pipe rows, as plain '
   + 'lines for one column, or as rNcM="text" records, where rNcM is row N, column M, rNcM:rPcQ is a merged '
   + 'area and a position without a record is empty. In a cell record, … marks characters left out and a '
@@ -26,7 +26,7 @@ const READ_DESCRIPTION_SUFFIX =
 
 const NAVIGATION_DESCRIPTION =
   ' Use pattern to search reading lines, or view="outline" to list units and styled headings. PDF outlines list pages. '
-  + 'Both print the line numbers of the text reading, and their footers give the offset and cursor to read from an entry '
+  + 'Both print the line numbers of the text reading, and their footers give the file_path and offset to read from an entry '
   + 'or to continue the list.';
 
 export function readToolDescription(originalDescription: string, navigation = false): string {
@@ -40,7 +40,6 @@ export interface ReadParameterDescriptions {
   page: string;
   sheet: string;
   range: string;
-  cursor: string;
   pattern: string;
 }
 
@@ -53,8 +52,6 @@ export const READ_PARAMETER_DESCRIPTIONS: Readonly<ReadParameterDescriptions> = 
     + 'page; PDF [page n] uses this same physical sequence.',
   sheet: 'Exact XLSX/XLS worksheet name.',
   range: 'Closed A1 cell/range; requires sheet.',
-  cursor: 'Revision token from the footer of the previous result of the same reading; pass it unchanged so a '
-    + 'changed file fails instead of returning shifted lines. Omit it on a first read.',
   pattern: 'Literal text to find in document reading lines, matched without regard to case.',
 });
 
@@ -103,5 +100,5 @@ export const EXPORT_PARAMETER_DESCRIPTIONS: Readonly<ExportParameterDescriptions
 });
 
 export const SYSTEM_PROMPT_GUIDANCE =
-  'Read documents as numbered text with the read tool, and resume with the offset and cursor from the footer. '
+  'Read documents as numbered text with the read tool, and resume with the file_path and offset from the footer. '
   + 'Use the relevant page image to verify visual content or layout.';

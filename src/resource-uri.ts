@@ -5,7 +5,7 @@ import { workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRout
 export interface ParsedResourceUri {
   mount: string;
   route: string;
-  revision?: string;
+  version?: number;
 }
 
 export const IMAGE_RESOURCE_LEAF = 'image.png';
@@ -97,8 +97,8 @@ const FORBIDDEN_URI_CHARACTERS = /[?#\\\x00-\x20]/;
 const FORBIDDEN_MOUNT_CHARACTERS = /[/\\\x00-\x1f\x7f\p{Cs}]/u;
 const SCHEME = 'docio://';
 const EMBEDDED_DIRECTORY = 'embedded';
-const REVISIONS_DIRECTORY = 'revisions';
-const REVISION = /^[0-9a-f]{32}$/u;
+const VERSIONS_DIRECTORY = 'versions';
+const VERSION = /^[1-9]\d*$/u;
 const MAX_URI_LENGTH = 2048;
 const DEFAULT_ROUTE = 'reading.txt';
 
@@ -155,17 +155,18 @@ export function parseResourceUri(uri: unknown): ParsedResourceUri {
     mount.push(EMBEDDED_DIRECTORY, decodeSegment(parts[index + 1] ?? ''));
     index += 2;
   }
-  let revision: string | undefined;
-  if (parts[index] === REVISIONS_DIRECTORY) {
-    revision = parts[index + 1];
-    if (!revision || !REVISION.test(revision)) throw invalidUri('Invalid document revision.');
+  let version: number | undefined;
+  if (parts[index] === VERSIONS_DIRECTORY) {
+    const segment = parts[index + 1] ?? '';
+    version = Number(segment);
+    if (!VERSION.test(segment) || !Number.isSafeInteger(version)) throw invalidUri('Invalid document version.');
     index += 2;
   }
   const route = canonicalImageRoute(parts.slice(index).join('/') || DEFAULT_ROUTE);
   if (!validMount(mount) || !isResourceRoute(route)) {
     throw invalidUri('The docio URI is not a supported resource route.');
   }
-  return { mount: mount.join('/'), route, ...(revision && { revision }) };
+  return { mount: mount.join('/'), route, ...(version !== undefined && { version }) };
 }
 
 const UNENCODED_SUB_DELIMITERS = /[!'()*]/g;
@@ -177,13 +178,13 @@ export function encodeAlias(alias: string): string {
     .replace(UNENCODED_SUB_DELIMITERS, percentEncoded);
 }
 
-export function resourceUri(mount: string, route: string, revision?: string): string {
+export function resourceUri(mount: string, route: string, version?: number): string {
   const parts = mount.split('/');
   if (!validMount(parts)) throw invalidUri('Invalid document mount.');
   route = canonicalImageRoute(route);
-  const root = `${SCHEME}${parts.map(encodeAlias).join('/')}${revision === undefined ? '' : `/${REVISIONS_DIRECTORY}/${revision}`}`;
-  const uri = revision === undefined && parts.length > 1 && route === DEFAULT_ROUTE ? root : `${root}/${route}`;
+  const root = `${SCHEME}${parts.map(encodeAlias).join('/')}${version === undefined ? '' : `/${VERSIONS_DIRECTORY}/${version}`}`;
+  const uri = version === undefined && parts.length > 1 && route === DEFAULT_ROUTE ? root : `${root}/${route}`;
   const parsed = parseResourceUri(uri);
-  if (parsed.mount !== mount || parsed.revision !== revision) throw invalidUri('The resource route must identify a leaf within its document.');
+  if (parsed.mount !== mount || parsed.version !== version) throw invalidUri('The resource route must identify a leaf within its document.');
   return uri;
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { windowCandidate } from '../dist/resource-window.js';
 import { DocumentService } from '../dist/document-service.js';
 import { parseResourceUri, hash, jsonBytes, journalDigest } from '../dist/resource-registry.js';
 import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-fixture.js';
@@ -19,7 +20,7 @@ test('symbol audit routes resolve and structured accounting controls header qual
   const messages=[extractionAlert('SYMBOL_PUA_UNMAPPED: {"slide":2,"message":"Unmapped font symbol","codePoints":["U+F077"],"severity":"warning"}')];
   const accounting = extractionAccounting(messages, 1, 'source slide 2', uri, uri);
   const resource = { type: 'text', lines: ['[U+F077]'], alerts: messages, references: [], sourceAccounting: accounting };
-  const window = service.resources.window(state, 'reading.txt', resource, 1, 10, 'c_0123456789abcdef');
+  const window = windowCandidate(service.resources, state, 'reading.txt', resource, 1, 10, 1);
   assert.deepEqual(window.alerts, messages);
   assert.deepEqual(window.alerts[0].unit,{kind:'slide',index:2});
   assert.equal(window.alerts[0].impact,'degraded');
@@ -129,11 +130,10 @@ test('portable markup encodes raw text once and old reading encodings require a 
   assert.equal(service.resources.registry.root, join(workspace, '.agents', 'docio', 'resources-v7'));
   await rm(join(service.resources.registry.root, `key-${currentKey}.json`));
   await writeFile(join(service.resources.registry.root, `key-${state.key}.json`), JSON.stringify({ mount: state.mount }));
-  await writeFile(join(service.resources.registry.root, `alias-${hash(state.alias)}.json`), jsonBytes({ alias: state.alias, identity: state.key, mount: state.mount }));
-  await assert.rejects(service.readResource({ ...args, resourceUri: first.resourceUri, cursor: first.cursor }), { code: 'DOCUMENT_RESOURCE_RECIPE_CHANGED' });
-  const fresh = await service.readResource({ ...args, resourceUri: first.resourceUri });
-  assert.equal(fresh.resourceUri, first.resourceUri);
-  assert.equal(fresh.source.revisionRoot, first.source.revisionRoot);
+  await assert.rejects(service.readResource({ ...args, resourceUri: first.resourceUri }), { code: 'DOCUMENT_RESOURCE_RECIPE_CHANGED' });
+  const fresh = await service.readResource({ ...args, resourceUri: service.resources.registry.uri(state.mount, first.route) });
+  assert.equal(fresh.source.mount, first.source.mount);
+  assert.equal(fresh.source.version, first.source.version + 1);
 });
 
 test('first PDF window completes every page and subsequent windows read fixed lines', async t => {
@@ -179,7 +179,7 @@ test('PDF filenames and page evidence stay semantic, distinct, and resolvable af
   const { service, args, workspace } = await setup(t);
   args.source.path = '资料/分析 结果%23.pdf';
   const first = await service.readResource({ ...args, page: 1 });
-  assert.equal(first.resourceUri, 'docio://分析%20结果%2523.pdf/pages/1/reading.txt');
+  assert.equal(first.resourceUri, 'docio://分析%20结果%2523.pdf/versions/1/pages/1/reading.txt');
   const second = await service.readResource({ ...args, page: 2 });
   const all = [...first.references, ...second.references].filter(reference => reference.status === 'available');
   assert.ok(all.some(reference => reference.uri.endsWith('/pages/1/source-map.json')));
@@ -253,9 +253,9 @@ test('semantic render routes preserve each published generation and reuse identi
   let generation = 1, pixels = 1;
   service.render = async ({ page }) => ({ image: Buffer.from(`pixels-${pixels}`), page, pageCount: 3, width: 20, height: 10, renderFingerprint: 'renderer', generation });
   const first = await service.renderResource({ ...args, page: 1 });
-  assert.equal(first.resourceUri, 'docio://source.pdf/pages/1/image.png');
+  assert.equal(first.resourceUri, 'docio://source.pdf/versions/1/pages/1/image.png');
   const reading = await service.readResource({ ...args, page: 1, limit: 1 });
-  assert.equal(reading.root, 'docio://source.pdf/');
+  assert.equal(reading.root, 'docio://source.pdf/versions/1/');
   assert.ok(reading.references.some(reference => reference.uri === first.resourceUri));
   assert.equal((await service.resolveResource({ uri: first.resourceUri })).resourceType, 'image');
   generation++; pixels++;
@@ -268,7 +268,7 @@ test('semantic render routes preserve each published generation and reuse identi
   const third = await service.renderResource({ ...args, page: 1 });
   assert.match(third.resourceUri, /\/pages\/1\/renders\/3\/image\.png$/);
   assert.deepEqual(third.image, second.image);
-  assert.equal((await service.readResource({ ...args, resourceUri: reading.resourceUri, cursor: reading.cursor })).cursor, reading.cursor);
+  assert.equal((await service.readResource({ ...args, resourceUri: reading.resourceUri })).source.version, reading.source.version);
 });
 
 test('the first native PDF image fills the page recipe published by a text read', async t => {
@@ -351,7 +351,7 @@ test('slide resources and portable exports follow the relative markers without r
   assert.ok(cached.artifacts['picture-00000.png']);
   assert.equal(cached.artifacts['picture-00001.png'], undefined);
   const read = await service.readResource(args);
-  assert.equal(read.root, 'docio://deck.pptx/');
+  assert.equal(read.root, 'docio://deck.pptx/versions/1/');
   assert.deepEqual(read.lines.filter(line => line.text.startsWith('[figure')).map(line => line.text), [
     `[figure ${pictureRoute}]`, '[figure: not extracted; view="image" page=1]',
   ]);
@@ -418,11 +418,13 @@ test('published URI survives service restart, validates bytes/identity, and refu
   const restored = new DocumentService({}, { workspace, officeWorker: otherWorker, pdfTextWorker: otherWorker }); t.after(() => restored.close());
   const replay = await restored.readResource({ ...args, resourceUri: first.resourceUri });
   assert.deepEqual(replay.lines, first.lines); assert.deepEqual(otherWorker.pages, []);
-  const changed = { ...args, source: source('%PDF-changed'), resourceUri: first.resourceUri };
-  await assert.rejects(restored.readResource({ ...changed, cursor: first.cursor }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
-  const refreshed = await restored.readResource(changed);
-  assert.equal(refreshed.resourceUri, first.resourceUri);
-  assert.notEqual(refreshed.source.revisionRoot, first.source.revisionRoot);
+  const changed = { ...args, source: source('%PDF-changed') };
+  const archived = await restored.readResource({ ...changed, resourceUri: first.resourceUri });
+  assert.equal(archived.resourceUri, first.resourceUri);
+  assert.deepEqual(archived.lines, first.lines);
+  const refreshed = await restored.readResource({ ...changed, resourceUri: restored.resources.registry.uri(first.source.mount, first.route) });
+  assert.equal(refreshed.source.mount, first.source.mount);
+  assert.equal(refreshed.source.version, first.source.version + 1);
   await assert.rejects(restored.readResource({ ...args, source: source(undefined, 'other-world'), resourceUri: first.resourceUri }), { code: 'DOCUMENT_RESOURCE_ACCESS_DENIED' });
 });
 
@@ -486,12 +488,12 @@ test('sheet context repeats the marker, first full row and only merges covering 
         { startLine: 5, firstRow: 4, rowCount: 1, linesPerRow: 1 }],
       merges: [{ firstRow: 2, lastRow: 4, token: 'A2:A4="merged"' }] }],
   };
-  const atHeader = service.resources.window(state, 'reading.txt', resource, 3, 2, 'c_0123456789abcdef');
+  const atHeader = windowCandidate(service.resources, state, 'reading.txt', resource, 3, 2, 1);
   assert.deepEqual(atHeader.context.lines, [{ number: 2, text: resource.lines[1] }]);
   assert.equal(atHeader.context.merges, undefined);
-  const atStart = service.resources.window(state, 'reading.txt', resource, 2, 2, 'c_0123456789abcdef');
+  const atStart = windowCandidate(service.resources, state, 'reading.txt', resource, 2, 2, 1);
   assert.equal(atStart.context, undefined);
-  const atEnd = service.resources.window(state, 'reading.txt', resource, 5, 1, 'c_0123456789abcdef');
+  const atEnd = windowCandidate(service.resources, state, 'reading.txt', resource, 5, 1, 1);
   assert.deepEqual(atEnd.context, {
     lines: [{ number: 2, text: resource.lines[1] }, { number: 3, text: resource.lines[2] }],
     merges: ['A2:A4="merged"'],
@@ -544,13 +546,12 @@ test('long worksheet JSON remains complete on export and portable HTML/Markdown 
   assert.equal(read.route, 'sheets/s1/ranges/A1-A1/reading.txt');
   assert.equal(read.part.range, 'A1');
   const plain = { ...input, selection: undefined };
-  const continuation = await service.readResource({ ...plain, resourceUri: read.resourceUri, offset: 2, limit: 1, cursor: read.cursor });
+  const continuation = await service.readResource({ ...plain, resourceUri: read.resourceUri, offset: 2, limit: 1 });
   assert.equal(continuation.lines[0].text, read.lines[1].text);
   const whole = await service.readResource(plain);
   assert.equal(whole.root, read.root);
   assert.equal(whole.route, 'reading.txt');
-  assert.notEqual(whole.cursor, read.cursor);
-  await assert.rejects(service.readResource({ ...plain, resourceUri: read.resourceUri, cursor: whole.cursor }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
+  assert.notEqual(whole.resourceUri, read.resourceUri);
   const cell = service.resources.registry.uri(read.source.mount, 'sheets/s1/cells/A1.json');
   const selected = { ...input, selection: undefined, resourceUri: cell };
   const first = await service.readResource({ ...selected, limit: 1 });
@@ -558,9 +559,9 @@ test('long worksheet JSON remains complete on export and portable HTML/Markdown 
     workspace, workbookWorker: structuredBackend(raw, 'xlsx', ['placeholder']),
   });
   t.after(() => reopened.close());
-  const second = await reopened.readResource({ ...selected, offset: 2, limit: 1, cursor: first.cursor });
+  const second = await reopened.readResource({ ...selected, resourceUri: first.resourceUri, offset: 2, limit: 1 });
   assert.equal(first.totalLines, second.totalLines);
-  assert.equal(first.cursor, second.cursor);
+  assert.equal(first.resourceUri, second.resourceUri);
   assert.equal(second.lines[0].number, 2);
   const json = await service.exportResource({ ...input, selection: undefined, resourceUri: cell, exportFormat: 'json' });
   assert.equal(JSON.parse(json.files[0].data).value, full);
@@ -686,11 +687,11 @@ test('raw ampersands and angle brackets use their actual bytes in the reading wi
   const resources = Object.create(service.resources);
   resources.config = { ...service.resources.config, maxOutputBytes: 1250 };
   const state = { mount: 'r_0123456789abcdef01234567', source: { sourcePath: 'source.pdf' }, format: 'pdf', resources: {}, journal: { alerts: [] } };
-  const reading = resources.window(state, 'pages/1/reading.txt', { lines: [raw, 'x'.repeat(50)], references: [], alerts: [] }, 1, 2, 'c_0123456789abcdef');
+  const reading = windowCandidate(resources, state, 'pages/1/reading.txt', { lines: [raw, 'x'.repeat(50)], references: [], alerts: [] }, 1, 2, 1);
   assert.deepEqual(reading.lines, [{ number: 1, text: raw }]);
   assert.equal(reading.totalLines, 2);
   resources.config.maxOutputBytes = 64;
-  const oversized = resources.window(state, 'pages/1/reading.txt', { lines: [raw], references: [], alerts: [] }, 1, 1, 'c_0123456789abcdef');
+  const oversized = windowCandidate(resources, state, 'pages/1/reading.txt', { lines: [raw], references: [], alerts: [] }, 1, 1, 1);
   assert.deepEqual(oversized.lines, [{ number: 1, text: raw }]);
 });
 

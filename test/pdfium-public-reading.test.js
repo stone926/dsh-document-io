@@ -144,7 +144,7 @@ test('PDFium reads independently framed panels in row order with source fragment
   const bytes = await document.save({ useObjectStreams: false });
   const { service, args } = await setup(t, bytes, { lineWidth: 64, maxLineChars: 64 });
   const first = await service.readResource({ ...args, page: 1, limit: 5 });
-  const second = await service.readResource({ ...args, resourceUri: first.resourceUri, offset: 6, cursor: first.cursor });
+  const second = await service.readResource({ ...args, resourceUri: first.resourceUri, offset: 6 });
   const complete = await service.readResource({ ...args, page: 1 });
   assert.deepEqual(first.lines.concat(second.lines), complete.lines);
   assert.deepEqual(complete.lines.map(line => line.text), [
@@ -248,7 +248,7 @@ test('PDFium publishes complete text and page maps in a deep workspace', async t
   assert.deepEqual(first.lines, [{ number: 1, text: '[page 1]' }]);
   assert.equal(first.totalLines, 7);
   assert.equal(first.facts.pagesWithoutText, 1);
-  const rest = await service.readResource({ ...args, resourceUri: first.resourceUri, offset: 2, cursor: first.cursor });
+  const rest = await service.readResource({ ...args, resourceUri: first.resourceUri, offset: 2 });
   assert.deepEqual(rest.lines.map(line => line.text), [
     'AB', '\\[page 99]', '[page 2]', '[visual-only page; image read required]', '[page 3]', 'last page',
   ]);

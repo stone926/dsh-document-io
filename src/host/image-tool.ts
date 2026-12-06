@@ -19,8 +19,10 @@ import { IMAGE_PARAMETER_DESCRIPTIONS, imageToolDescription } from '../presentat
 import { HostDocumentError, toHostError } from './errors.js';
 import type { ToolArgs } from './request.js';
 import { parseReadRequest, requireArguments, validatePath } from './request.js';
+import { planReadWithChangeNotice } from './read-change.js';
 import { readV5Schema } from './schemas.js';
 import {
+  assertResourceVersion,
   assertSourceVersion,
   callingWorkspace,
   deadline,
@@ -81,10 +83,11 @@ export async function renderDocumentImage(
     sourcePath = source.path;
     sourceFormat = resource?.format ?? format;
     operation.stage('render');
+    const workspace = callingWorkspace(exec);
     const rendered = await service.renderResource({
       source,
       format: sourceFormat ?? '',
-      workspace: callingWorkspace(exec),
+      workspace,
       signal: operation.signal,
       page: args.page,
       selection,
@@ -95,6 +98,7 @@ export async function renderDocumentImage(
     if (rendered.source.displayPath !== source.path) {
       throw new HostDocumentError('DOCUMENT_WORKER_PROTOCOL', 'Image source did not match the authorized path');
     }
+    assertResourceVersion(path, rendered.source);
     await assertSourceVersion(source, operation.signal);
     operation.stage('attach');
     const mediaType = rendered.mimeType ?? 'image/png';
@@ -110,10 +114,7 @@ export async function renderDocumentImage(
       mediaType,
       name: `${basename(source.path)}.${selectionName}.${imageExtension(mediaType)}`,
     });
-    await assertSourceVersion(source, operation.signal);
-    protectedTargets.add(target.targetKey);
-    ctx.emit('fs/observed', target, { kind: 'present', version: source.version as FsVersion }, operation.exec);
-    return {
+    const value: ImageReadResult = {
       kind: 'docio-image',
       schemaVersion: 5,
       resourceUri: rendered.resourceUri,
@@ -131,6 +132,14 @@ export async function renderDocumentImage(
       },
       notes: resultNotes(rendered.alerts ?? [], rendered.source.format),
     };
+    const result = await planReadWithChangeNotice(service, workspace, rendered, operation.signal,
+      notice => ({ ...value, ...notice }), async candidate => {
+        assertDocioRead(candidate);
+        await assertSourceVersion(source, operation.signal);
+      });
+    protectedTargets.add(target.targetKey);
+    ctx.emit('fs/observed', target, { kind: 'present', version: source.version as FsVersion }, operation.exec);
+    return result;
   } catch (error) {
     throw toHostError(operation.error(error), { args, sourcePath, format: sourceFormat });
   } finally {

@@ -57,12 +57,12 @@ test('Word inventory continuations authenticate the graph and load only stored d
     const request = call(route);
     const all = await service.resources.readNavigation(request);
     const first = await service.resources.read({ ...request, limit: 2 });
-    assert.equal(first.cursor, all.cursor);
+    assert.equal(first.resourceUri, all.resourceUri);
     const original = word.graph;
     word.graph = async () => assert.fail('Warm inventory should not expand the source graph.');
     try {
       const offset = Math.min(3, all.totalLines);
-      const next = await service.resources.read({ ...request, offset, limit: 2, cursor: first.cursor });
+      const next = await service.resources.read({ ...request, resourceUri: first.resourceUri, offset, limit: 2 });
       assert.deepEqual(next.lines.map(line => line.text), all.lines.slice(offset - 1, offset + 1));
     } finally { word.graph = original; }
   }
@@ -80,7 +80,8 @@ test('Word evidence reaches late lines beyond whole-view limits and caps the sel
     const cold = await service.readResource({ ...request, offset, limit: 3 });
     assert.equal(cold.totalLines, expected.length);
     assert.deepEqual(cold.lines.map(line => line.text), expected.slice(offset - 1, offset + 2));
-    const first = await service.readResource({ ...request, limit: 80, cursor: cold.cursor });
+    const pinned = { ...request, resourceUri: cold.resourceUri };
+    const first = await service.readResource({ ...pinned, limit: 80 });
     assert.equal(first.totalLines, expected.length);
     assert.ok(first.lines.length < 80);
     assert.deepEqual(first.lines.map(line => line.text), expected.slice(0, first.lines.length));
@@ -96,14 +97,14 @@ test('Word evidence reaches late lines beyond whole-view limits and caps the sel
     assert.equal((await file.read(original, 0, 1, firstBlock.offset)).bytesRead, 1);
     try {
       await file.write(Buffer.from([original[0] ^ 0xff]), 0, 1, firstBlock.offset);
-      const tail = await service.readResource({ ...request, offset, limit: 3, cursor: first.cursor });
-      assert.equal(tail.cursor, first.cursor);
+      const tail = await service.readResource({ ...pinned, offset, limit: 3 });
+      assert.equal(tail.resourceUri, first.resourceUri);
       assert.equal(tail.totalLines, expected.length);
       assert.deepEqual(tail.lines, expected.slice(offset - 1, offset + 2).map((text, index) => ({ number: offset + index, text })));
-      await assert.rejects(service.readResource({ ...request, offset: 1, cursor: first.cursor }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
-      const end = await service.readResource({ ...request, offset: expected.length + 1, cursor: first.cursor });
+      await assert.rejects(service.readResource({ ...pinned, offset: 1 }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
+      const end = await service.readResource({ ...pinned, offset: expected.length + 1 });
       assert.deepEqual(end.lines, []);
-      await assert.rejects(service.readResource({ ...request, offset: expected.length + 2, cursor: first.cursor }), { code: 'DOCUMENT_OFFSET_OUT_OF_RANGE' });
+      await assert.rejects(service.readResource({ ...pinned, offset: expected.length + 2 }), { code: 'DOCUMENT_OFFSET_OUT_OF_RANGE' });
     } finally {
       await file.write(original, 0, 1, firstBlock.offset);
       await file.close();
@@ -114,20 +115,21 @@ test('Word evidence reaches late lines beyond whole-view limits and caps the sel
   }
 });
 
-test('Word evidence shares its cursor with the complete reading and verifies chunk and source integrity', async t => {
+test('Word evidence shares its versioned URI with the complete reading and verifies chunk and source integrity', async t => {
   const graph = graphOf(4);
   graph.inventory = { large: '🧭'.repeat(70000) };
   const { service, registry, bound, call } = await fixture(t, graph, { maxOutputBytes: 300000 });
   for (const route of routes) {
     const request = call(route);
     const navigation = await service.resources.readNavigation(request);
-    const first = await service.readResource({ ...request, limit: 6, cursor: navigation.cursor });
-    assert.equal(first.cursor, navigation.cursor);
+    const pinned = { ...request, resourceUri: navigation.resourceUri };
+    const first = await service.readResource({ ...pinned, limit: 6 });
+    assert.equal(first.resourceUri, navigation.resourceUri);
     assert.equal(first.totalLines, navigation.totalLines);
     assert.deepEqual(first.lines.map(line => line.text), navigation.lines.slice(0, 6));
     if (route === 'data.json') {
       const offset = navigation.lines.findIndex(line => line.includes('"large"')) + 1;
-      const acrossChunks = await service.readResource({ ...request, offset, limit: 2, cursor: first.cursor });
+      const acrossChunks = await service.readResource({ ...pinned, offset, limit: 2 });
       assert.deepEqual(acrossChunks.lines.map(line => line.text), navigation.lines.slice(offset - 1, offset + 1));
     }
   }
@@ -221,10 +223,10 @@ for (const mode of ['worker', 'publication']) test(`a failed ${mode} sidecar lea
     return putFile.apply(this, args);
   };
 
-  const evidence = word.ensureGraph(bound, false, 'data.json');
+  const evidence = word.ensureGraph(bound, 'data.json');
   await entered.promise;
-  const results = Promise.allSettled([evidence, word.ensureGraph(bound), word.ensureGraph(bound, false, 'source-map.json'),
-    word.ensureGraph(bound, false, 'data.json')]);
+  const results = Promise.allSettled([evidence, word.ensureGraph(bound), word.ensureGraph(bound, 'source-map.json'),
+    word.ensureGraph(bound, 'data.json')]);
   release.resolve();
   const [failed, metadata, otherRoute, sameRoute] = await results;
   const expectedCode = mode === 'worker' ? 'DOCUMENT_OPERATION_FAILED' : 'DOCUMENT_STORAGE_UNAVAILABLE';

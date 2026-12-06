@@ -12,12 +12,13 @@ import { DocumentError } from '../dist/errors.js';
 
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const caps = { readLimit: 40, readMaxLineLength: 2000, readMaxBytes: 51200, totalTimeoutMs: 1000, maxRangeCells: 1000, maxSourceBytes: 1024, resourceNamespace: 'test-fs-v4' };
-function textValue(path = 'C:/work/a.pdf') {
-  const root = 'docio://r_0123456789abcdef01234567/';
+function textValue(path = 'C:/work/a.pdf', version = 1) {
+  const mount = 'a.pdf';
+  const root = `docio://${mount}/versions/${version}/`;
   return {
     resourceUri: root + 'reading.txt', root, route: 'reading.txt',
-    source: { displayPath: path, format: 'pdf', mount: 'r_0123456789abcdef01234567', locationKind: 'pdf-page' },
-    offset: 1, totalLines: 1, cursor: 'c_0000000000000001', lines: [{ number: 1, text: 'hello' }],
+    source: { displayPath: path, format: 'pdf', mount, locationKind: 'pdf-page', version, versionRoot: root },
+    offset: 1, totalLines: 1, lines: [{ number: 1, text: 'hello' }],
     facts: { quality: 'not-verified' }, references: [], alerts: [],
   };
 }
@@ -42,7 +43,7 @@ function harness({ readResource, readNavigation, renderResource, resolveResource
   const service = {
     async readResource(args) { calls.push(['read', args]); return readResource ? readResource(args) : textValue(args.source.path); },
     async readNavigation(args) { calls.push(['navigation', args]); return readNavigation?.(args); },
-    async renderResource(args) { calls.push(['render', args]); return renderResource?.(args) ?? { image: PNG, resourceUri: 'docio://r_0123456789abcdef01234567/pages/1/image.png', source: textValue().source, label: { format: 'pdf', unitKind: 'page', index: 1, total: 1, evidence: 'rendered page' }, selectionLabel: 'page 1', evidenceKind: 'rendered-page', alerts: [] }; },
+    async renderResource(args) { calls.push(['render', args]); return renderResource?.(args) ?? { image: PNG, resourceUri: 'docio://a.pdf/versions/1/pages/1/image.png', source: textValue().source, label: { format: 'pdf', unitKind: 'page', index: 1, total: 1, evidence: 'rendered page' }, selectionLabel: 'page 1', evidenceKind: 'rendered-page', alerts: [] }; },
     async resolveResource(args) { calls.push(['resolve', args]); return resolveResource?.(args) ?? { sourcePath: 'C:/work/a.pdf', sourceIdentity: 'provider-target-1', sourceHash: 'source-hash', format: 'pdf', scope: 'session-1', world: 'test-fs-v4', uri: args.uri }; },
   };
   const original = { description: 'Read text', parameters: { type: 'object', required: ['file_path'], additionalProperties: false, properties: { file_path: { type: 'string' }, offset: { type: 'integer' }, limit: { type: 'integer' } } }, output: { schema: { type: 'object', additionalProperties: false, required: ['path', 'lines'], properties: { path: { type: 'string' }, lines: { type: 'array' } } }, render: (_args, value) => [{ type: 'text', text: value.path }] }, async execute() { return { path: 'ordinary', lines: [] }; } };
@@ -107,7 +108,7 @@ test('mounted search and outline compose strict schema branches and use the nati
   assert.equal(meta.docio.kind, 'docio-search');
   assert.equal(meta.docio.nextOffset, 3);
   assert.deepEqual(h.definition.presentResult(searchArgs, { meta }), [2]);
-  assert.match(h.definition.output.render(searchArgs, search)[0].text, /Use offset=3 cursor="c_0000000000000001" with the same pattern to continue/u);
+  assert.ok(h.definition.output.render(searchArgs, search)[0].text.includes(`Use file_path="${search.resourceUri}" offset=3 with the same pattern to continue`));
 
   const outlineArgs = { file_path: searchArgs.file_path, view: 'outline' };
   const outline = await h.definition.execute(outlineArgs, exec);
@@ -156,10 +157,9 @@ for (const checkpoint of ['normalize', 'publish']) {
             { stage: 'normalize', retryable: true });
         }
       }
-      const value = textValue(args.source.path);
+      const value = textValue(args.source.path, args.source.version === 'v1' ? 1 : 2);
       value.source = { ...value.source, format: 'doc', locationKind: 'structural' };
       value.lines = [{ number: 1, text: args.source.version }];
-      value.cursor = args.source.version === 'v1' ? 'c_0000000000000001' : 'c_0000000000000002';
       return value;
     } });
     const resolve = h.ctx.fs.resolve;
@@ -180,7 +180,7 @@ for (const checkpoint of ['normalize', 'publish']) {
     })));
     assert.equal(reads[1].signal, reads[0].signal);
     assert.deepEqual(result.lines, [{ number: 1, text: 'v2' }]);
-    assert.equal(result.cursor, 'c_0000000000000002');
+    assert.equal(result.source.version, 2);
     assert.deepEqual(observations, [['fs/observed', 'provider-target-1', { kind: 'present', version: 'v2' }]]);
   });
 }
@@ -190,8 +190,7 @@ test('source-change recovery is bounded and preserves fixed window requests', as
   const cases = [
     [native, 2, 'DOCUMENT_SOURCE_CHANGED'],
     [{ ...native, offset: 2 }, 1, 'DOCUMENT_SOURCE_CHANGED'],
-    [{ ...native, cursor: 'c_0000000000000001' }, 1, 'DOCUMENT_SOURCE_CHANGED'],
-    [{ file_path: 'docio://r_0123456789abcdef01234567/reading.txt' }, 1, 'DOCUMENT_SOURCE_CHANGED'],
+    [{ file_path: 'docio://a.pdf/versions/1/reading.txt' }, 1, 'DOCUMENT_SOURCE_CHANGED'],
     [native, 1, 'DOCUMENT_RESOURCE_SOURCE_CHANGED'],
   ];
   for (const [args, attempts, code] of cases) {
@@ -227,6 +226,7 @@ test('malformed docio locators and unsupported text/image argument combinations 
   await assert.rejects(h.definition.execute({ file_path: 'docio://r_0123456789abcdef01234567/pages/1/../secret' }, exec), { code: 'INVALID_ARGS' });
   await assert.rejects(h.definition.execute({ file_path: 'C:/work/a.pdf', view: 'image', offset: 2 }, exec), { code: 'INVALID_ARGS' });
   await assert.rejects(h.definition.execute({ file_path: 'C:/work/figure.png', offset: 1 }, exec), { code: 'INVALID_ARGS' });
+  await assert.rejects(h.definition.execute({ file_path: 'C:/work/a.pdf', cursor: 'c_0000000000000001' }, exec), { code: 'INVALID_ARGS' });
   for (const key of ['detail', 'detailed']) await assert.rejects(h.definition.execute({ file_path: 'C:/work/a.pdf', [key]: true }, exec), { code: 'INVALID_ARGS' });
   const exporter = createExportDefinition(h.ctx, {}, new Set(), caps);
   for (const key of ['detail', 'detailed']) await assert.rejects(exporter.execute({ file_path: 'C:/work/a.pdf', format: 'json', [key]: true }, exec), { code: 'INVALID_ARGS' });
@@ -260,7 +260,7 @@ test('text reads use the configured byte default, return native card metadata an
   assert.ok(value.lines.length > 0 && value.lines.length < lines.length);
   assert.equal(value.window.stop, 'window');
   assert.equal(value.window.next.offset, value.lines.length + 1);
-  assert.equal(value.window.next.cursor, value.cursor);
+  assert.equal(value.window.next.file_path, value.resourceUri);
   assert.equal(h.calls[0][1].source.scope, 'session-1');
   assert.equal(h.calls[0][1].source.world, 'test-fs-v4');
   const meta = h.definition.output.presentationMeta(args, value);
@@ -330,14 +330,14 @@ test('only available non-inline resources whose ranges intersect the window reac
     { ...make('unavailable', null, 1, false), status: 'unavailable', reason: 'missing' },
     { ...make('blocked', candidate.root + 'body/pictures/4/image.png', 1, false), status: 'blocked' },
   ];
-  const value = planWindow(candidate, { explicitLimit: 1, targetBytes: 512, maxBytes: 4096, args: {} });
+  const value = planWindow(candidate, { explicitLimit: 1, targetBytes: 512, maxBytes: 4096 });
   assert.deepEqual(value.related.map(r => r.label), ['other document']);
   assert.equal(value.related[0].uri, candidate.references[0].uri);
 });
 
 test('the end of an empty reading has no artificial body and closed windows reject inconsistent continuation', () => {
   const candidate = { ...textValue(), lines: [], totalLines: 0 };
-  const value = planWindow(candidate, { targetBytes: 1024, maxBytes: 4096, args: {} });
+  const value = planWindow(candidate, { targetBytes: 1024, maxBytes: 4096 });
   assert.equal(value.window.next, null);
   const rendered = harness().definition.output.render({}, value)[0].text;
   assert.match(rendered, /\(End of document - total 0 lines\)\n<\/content>$/);

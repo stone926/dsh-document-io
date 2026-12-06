@@ -3,8 +3,8 @@ import { numberedLineBytes } from '../reading-facts.js';
 export { numberedLineBytes } from '../reading-facts.js';
 import type { DocioTextValue, ReadingContext, ReadingLine } from '../read-window-types.js';
 import { codePointLength, escapeLine, quote } from './escape.js';
-import { FOOTER_LIMIT, renderFooter, type ReadSelectors } from './footer.js';
-import { isDocumentReading, renderHeader } from './header.js';
+import { footerLimit, renderFooter } from './footer.js';
+import { isDocumentReading, renderHeader, SOURCE_CHANGE_NOTE } from './header.js';
 import { renderNotes } from './notes.js';
 import { renderRelated } from './related.js';
 
@@ -105,19 +105,21 @@ export interface Envelope {
   preamble: string[];
   context: string[];
   footer: string;
+  footerResourceUri?: string;
 }
 
-export function textEnvelope(args: ReadSelectors, value: DocioTextValue): Envelope {
+export function textEnvelope(value: DocioTextValue): Envelope {
   const notes = renderNotes(value.notes, value.omitted, isDocumentReading(value) && value.offset === 1);
   const related = renderRelated(value.root, value.related, value.omitted.related);
   const introduction = contextIntro(value.context);
   const merges = renderMerges(value.context?.merges);
   return {
     path: value.source.displayPath,
-    preamble: [renderHeader(value, value.notes.length > 0), ...notes, ...(related ? [related] : []),
+    preamble: [...(value.sourceChanged ? [SOURCE_CHANGE_NOTE] : []), renderHeader(value, value.notes.length > 0), ...notes, ...(related ? [related] : []),
       ...(introduction ? [introduction] : [])],
     context: [...(value.context?.lines.map(numberedLine) ?? []), ...(merges ? [merges] : [])],
-    footer: renderFooter(args, value),
+    footer: renderFooter(value),
+    footerResourceUri: value.window.next?.file_path,
   };
 }
 
@@ -165,7 +167,7 @@ export function assertEnvelope(envelope: Envelope, offset: number): void {
   const path = `<path>${escapeLine(envelope.path, { embedded: true })}</path>`;
   if (!envelope.preamble.length || !envelope.preamble.every(pluginLine)
     || codePointLength(envelope.preamble.join('\n')) > PREAMBLE_LIMIT
-    || !pluginLine(envelope.footer) || codePointLength(envelope.footer) > FOOTER_LIMIT
+    || !pluginLine(envelope.footer) || codePointLength(envelope.footer) > footerLimit(envelope.footerResourceUri)
     || escapeLine(path) !== path) {
     invalid();
   }
@@ -187,6 +189,6 @@ export function renderEnvelope(
   return [...before, ...numbered, ...after].join('\n');
 }
 
-export function renderText(args: ReadSelectors, value: DocioTextValue): string {
-  return renderEnvelope(textEnvelope(args, value), value.lines, value.offset, value.totalLines);
+export function renderText(value: DocioTextValue): string {
+  return renderEnvelope(textEnvelope(value), value.lines, value.offset, value.totalLines);
 }

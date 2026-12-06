@@ -13,8 +13,8 @@ import { saveExport } from './export-files.js';
 import type { ToolArgs } from './request.js';
 import { requireArguments, validatePath } from './request.js';
 import { exportArgumentsV5, exportV5Schema } from './schemas.js';
-import { parseResourceUri } from '../resource-uri.js';
 import {
+  assertResourceVersion,
   assertSourceVersion,
   callingWorkspace,
   deadline,
@@ -115,13 +115,7 @@ export function createExportDefinition(
         if (prepared.source.displayPath !== source.path) {
           throw new HostDocumentError('DOCUMENT_WORKER_PROTOCOL', 'Export source did not match the authorized path');
         }
-        const requested = isDocioPath(args.file_path) ? parseResourceUri(args.file_path) : undefined;
-        if (requested?.revision) {
-          const actual = prepared.source.revisionRoot && parseResourceUri(prepared.source.revisionRoot);
-          if (!actual || actual.revision !== requested.revision || actual.mount !== requested.mount) {
-            throw new HostDocumentError('DOCUMENT_WORKER_PROTOCOL', 'Export result did not match the requested revision');
-          }
-        }
+        assertResourceVersion(args.file_path, prepared.source);
         await assertSourceVersion(source, operation.signal);
         ctx.emit('fs/observed', target, { kind: 'present', version: source.version as FsVersion }, operation.exec);
         protectedTargets.add(target.targetKey);

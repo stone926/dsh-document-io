@@ -18,9 +18,10 @@ import { planWindow } from '../presentation/window.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import { HostDocumentError, toHostError } from './errors.js';
 import { renderDocumentImage } from './image-tool.js';
-import { parseReadRequest, type ReadRequest, type ToolArgs } from './request.js';
+import { parseReadRequest, type ReadRequest } from './request.js';
+import { planReadWithChangeNotice } from './read-change.js';
 import { readArgumentsV5, readV5Schema } from './schemas.js';
-import { assertSourceVersion, callingWorkspace, deadline, resolveReadSource } from './source.js';
+import { assertResourceVersion, assertSourceVersion, callingWorkspace, deadline, resolveReadSource } from './source.js';
 import { isRecord } from './values.js';
 
 interface ReadTool {
@@ -46,7 +47,7 @@ function renderValue(tool: ReadTool, args: unknown, value: JsonValue): ContentBl
   try {
     const read = assertDocioRead(value);
     if (read.kind === 'docio-image') return docioImageContent(read);
-    const text = read.kind === 'docio-text' ? renderText(args as ToolArgs, read) : renderNavigation(args as ToolArgs, read);
+    const text = read.kind === 'docio-text' ? renderText(read) : renderNavigation(read);
     return [{ type: 'text', text }];
   } catch (error) {
     throw toHostError(error);
@@ -73,7 +74,7 @@ async function readText(
   const { ctx, service, caps } = tool;
   const operation = deadline(exec, caps.totalTimeoutMs);
   const canRestart = request.kind === 'document-text' && !request.isResource
-    && args.cursor === undefined && (args.offset ?? 1) === 1;
+    && (args.offset ?? 1) === 1;
   let sourcePath: string | undefined;
   let sourceFormat = format;
   const prepare = async () => {
@@ -91,26 +92,32 @@ async function readText(
       signal: operation.signal,
       offset: args.offset ?? 1,
       limit: args.limit,
-      cursor: args.cursor,
       page: args.page,
       selection,
       resourceUri: request.isResource ? args.file_path : undefined,
     };
     const plan = {
       explicitLimit: args.limit, targetBytes: caps.documentReadBytes,
-      maxBytes: caps.readMaxBytes, offset: serviceArgs.offset, signal: operation.signal, args,
+      maxBytes: caps.readMaxBytes, offset: serviceArgs.offset, signal: operation.signal,
     };
+    const complete = <T extends DocioTextValue | DocioNavigationValue>(
+      candidate: Parameters<typeof planReadWithChangeNotice>[2],
+      planner: (notice: { sourceChanged?: true }) => T | Promise<T>,
+    ) => planReadWithChangeNotice(service, serviceArgs.workspace, candidate, operation.signal, planner, async result => {
+      assertDocioRead(result);
+      assertResourceVersion(args.file_path, result.source);
+      await assertSourceVersion(source, operation.signal);
+    });
     let value: DocioTextValue | DocioNavigationValue;
     if (request.kind === 'document-search' || request.kind === 'document-outline') {
       const frozen = authorizedReading(await service.readNavigation(serviceArgs), source.path);
-      value = request.kind === 'document-search' ? await planSearch(frozen, { ...plan, pattern: request.pattern })
-        : await planOutline(frozen, plan);
+      value = await complete(frozen, notice => request.kind === 'document-search'
+        ? planSearch({ ...frozen, ...notice }, { ...plan, pattern: request.pattern })
+        : planOutline({ ...frozen, ...notice }, plan));
     } else {
       const candidate = authorizedReading(await service.readResource(serviceArgs), source.path);
-      value = planWindow(candidate, plan);
+      value = await complete(candidate, notice => planWindow({ ...candidate, ...notice }, plan));
     }
-    assertDocioRead(value);
-    await assertSourceVersion(source, operation.signal);
     return { source, target, value };
   };
   try {

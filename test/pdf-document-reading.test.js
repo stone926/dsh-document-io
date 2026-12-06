@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DocumentService } from '../dist/document-service.js';
 import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-fixture.js';
-import { hash } from '../dist/resource-registry.js';
+import { hash, jsonBytes } from '../dist/resource-registry.js';
 import { toHostError } from '../dist/host/index.js';
 
 async function setup(t, texts, config = {}) {
@@ -99,13 +99,13 @@ test('PDF reading uses verified artifact ranges across a chunk boundary', async 
   const [, second] = state.pdf.selections.all.readingChunks;
   assert.ok(second);
   const offset = second.startLine - 1;
-  const continued = await service.readResource({ ...args, resourceUri: root.resourceUri, cursor: root.cursor, offset, limit: 2 });
+  const continued = await service.readResource({ ...args, resourceUri: root.resourceUri, offset, limit: 2 });
   assert.deepEqual(continued.lines, [
     { number: offset, text: text[offset - 2] },
     { number: offset + 1, text: text[offset - 1] },
   ]);
   assert.equal(continued.totalLines, text.length + 1);
-  assert.equal(continued.cursor, root.cursor);
+  assert.equal(continued.source.version, root.source.version);
 
   const artifact = state.pdf.selections.all.artifacts['source-map.json'];
   const map = JSON.parse((await registry.bytes(state, artifact)).toString('utf8'));
@@ -163,9 +163,29 @@ test('public page navigation matches its manifest digest and long diagnostics re
   const manifest = JSON.parse(await service.resources.registry.bytes(state, selection.artifacts['manifest.json']));
   assert.equal(manifest.artifacts.pageIndex.bytes, indexBytes.length);
   assert.equal(manifest.artifacts.pageIndex.sha256, hash(indexBytes));
-  assert.equal(JSON.parse(indexBytes).pages[119].imageRead.page, 120);
+  const archivedImage = root.root + 'pages/120/image.png';
+  const lastPage = JSON.parse(indexBytes).pages[119];
+  assert.equal(lastPage.imageUri, archivedImage);
+  assert.deepEqual(lastPage.imageRead, { file_path: archivedImage, view: 'image' });
   const diagnostics = await service.readResource({ ...args, resourceUri: root.resourceUri.replace('reading.txt', 'diagnostics.txt'), limit: 20 });
   assert.equal(diagnostics.lines.length, 20); assert.ok(diagnostics.totalLines > diagnostics.lines.length);
+
+  const updated = Buffer.from('%PDF-updated');
+  const newSource = { ...args.source, version: 'v2', stat: async () => ({ kind: 'file', version: 'v2', size: updated.length }),
+    open: async function* () { yield updated; } };
+  await service.readResource({ ...args, source: newSource, limit: 1 });
+  const sidecar = async (source, versionRoot, route) => {
+    const bundle = await service.exportResource({ ...args, source, resourceUri: versionRoot + route, exportFormat: 'json' });
+    return JSON.parse(bundle.files[0].data);
+  };
+  const oldIndex = await sidecar(newSource, root.root, 'page-index.json');
+  assert.deepEqual(oldIndex.pages[119].imageRead, { file_path: archivedImage, view: 'image' });
+  const reverted = await service.readResource({ ...args, limit: 1 });
+  assert.equal(reverted.source.version, root.source.version + 2);
+  const revertedIndex = await sidecar(args.source, reverted.root, 'page-index.json');
+  const revertedManifest = await sidecar(args.source, reverted.root, 'manifest.json');
+  assert.equal(revertedIndex.pages[119].imageUri, reverted.root + 'pages/120/image.png');
+  assert.equal(revertedManifest.artifacts.pageIndex.sha256, hash(jsonBytes(revertedIndex)));
 });
 
 test('later native failure retains extraction stage, physical failed page and image recovery at host boundary', async t => {

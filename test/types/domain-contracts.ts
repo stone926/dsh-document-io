@@ -6,7 +6,10 @@ declare const text: DocioTextValue;
 declare const image: ImageReadResult;
 const reads: ReadResult[] = [text, image];
 for (const read of reads) {
+  const version: number | undefined = read.source.version;
+  void version;
   if (read.kind === 'docio-text') {
+    read.window.next?.file_path;
     read.window.next?.offset;
     // @ts-expect-error Text windows cannot claim delivered image attachments.
     read.image;
@@ -16,6 +19,9 @@ for (const read of reads) {
     read.window;
   }
 }
+
+const continuationFields: Record<keyof NonNullable<DocioTextValue['window']['next']>, true> = { file_path: true, offset: true };
+void continuationFields;
 
 const recipe: PublishedResource = { type: 'image', page: 1, selection: 'physical PDF page 1' };
 void recipe;

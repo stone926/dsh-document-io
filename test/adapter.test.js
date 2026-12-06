@@ -159,7 +159,7 @@ async function harness(t, overrides = {}, config = {}) {
       : args.page ? { kind: format === 'pdf' ? 'page' : 'slide', index: args.page } : undefined;
     return {
       resourceUri, root: `docio://${mount}/`, route, source: sourceDto(source, format, mount), part,
-      offset: args.offset ?? 1, lines, totalLines: total, cursor: 'c_0123456789abcdef',
+      offset: args.offset ?? 1, lines, totalLines: total,
       facts: { quality: 'not-verified' }, references: result.references ?? [], alerts: result.alerts ?? [],
     };
   });
@@ -216,6 +216,7 @@ test('real ebook Node output satisfies Host read/export schemas', async t => {
   const service = new WorkspaceServices({});
   t.after(() => service.close());
   const h = await harness(t, {
+    forWorkspace: workspace => service.forWorkspace(workspace),
     readResource: args => service.readResource(args),
     resolveResource: args => service.resolveResource(args),
     exportResource: args => service.exportResource(args),
@@ -253,6 +254,7 @@ test('Host workbook read, navigation and text exports use source content', async
   const service = new WorkspaceServices({}, { officeWorker: worker });
   t.after(() => service.close());
   const h = await harness(t, {
+    forWorkspace: workspace => service.forWorkspace(workspace),
     readResource: args => service.readResource(args),
     readNavigation: args => service.readNavigation(args),
     renderResource: args => service.renderResource(args),
@@ -298,8 +300,10 @@ test('Host workbook read, navigation and text exports use source content', async
   assert.deepEqual(workerCalls, []);
 
   await writeFile(join(h.directory, file), '%PDF-replaced-workbook');
-  const stale = await h.call('read', first.value.window.next);
-  assert.equal(stale.error.info.code, 'DOCUMENT_RESOURCE_SOURCE_CHANGED');
+  const archived = await h.call('read', first.value.window.next);
+  assert.equal(archived.isError, false, JSON.stringify(archived.error));
+  assert.equal(archived.value.source.version, first.value.source.version);
+  assert.deepEqual(archived.value.lines, next.value.lines);
 
   const pdf = 'pdf-disguised.xlsx';
   await writeFile(join(h.directory, pdf), '%PDF-synthetic');
@@ -524,27 +528,28 @@ test('a continuation URI is resolved by the persistent registry and reauthorized
   });
   h.backend.resolveResource = args => resources.resolveResource(args);
   h.backend.readResource = args => resources.read(args);
+  h.backend.forWorkspace = () => ({ resources });
   h.backend.close = async () => resources.flights.close();
   const first = await h.call('read', { file_path: filePath, limit: 2 });
   assert.equal(first.isError, false, JSON.stringify(first.error));
   assert.equal(first.value.lines.length, 2);
-  assert.match(first.value.cursor, /^c_[0-9a-f]{16}$/);
-  assert.deepEqual(first.value.window.next, { file_path: first.value.resourceUri, offset: 3, cursor: first.value.cursor });
+  assert.equal(first.value.source.version, 1);
+  assert.deepEqual(first.value.window.next, { file_path: first.value.resourceUri, offset: 3 });
   const child = h.agent(h.main);
   await h.ctx.serial('agent/created', { agent: child });
   const next = await h.call('read', first.value.window.next, child);
   assert.equal(next.isError, false, JSON.stringify(next.error));
   assert.deepEqual(next.value.lines, [{ number: 3, text: 'line three' }]);
   assert.equal(next.value.window.next, null);
-  assert.equal(next.value.cursor, first.value.cursor);
+  assert.equal(next.value.source.version, first.value.source.version);
   assert.equal(next.value.source.displayPath, filePath);
-  const stale = await h.call('read', { ...first.value.window.next, cursor: 'c_0000000000000000' }, child);
-  assert.equal(stale.isError, true);
-  assert.equal(stale.error.info.code, 'DOCUMENT_RESOURCE_SOURCE_CHANGED');
-  assert.equal(stale.error.message, 'The cursor does not belong to the current reading of registry-source.pptx. Either registry-source.pptx changed after the earlier lines were read, or the cursor comes from another document, page, sheet or resource. Read again from offset=1 without cursor.');
-  const malformed = await h.call('read', { ...first.value.window.next, cursor: 'C_0000000000000000' }, child);
+  const unavailable = await h.call('read', { ...first.value.window.next,
+    file_path: first.value.resourceUri.replace('/versions/1/', '/versions/2/') }, child);
+  assert.equal(unavailable.isError, true);
+  assert.equal(unavailable.error.info.code, 'DOCUMENT_RESOURCE_NOT_FOUND');
+  const malformed = await h.call('read', { ...first.value.window.next, cursor: 'c_0000000000000000' }, child);
   assert.equal(malformed.error.info.code, 'INVALID_ARGS');
-  assert.match(malformed.error.message, /cursor must be the c_ token printed in the footer/);
+  assert.match(malformed.error.message, /"cursor" is not a declared argument/);
   const expired = await h.call('read', { file_path: first.value.resourceUri, offset: 5 }, child);
   assert.equal(expired.isError, true);
   assert.match(expired.error.message, /offset/i);
@@ -1206,7 +1211,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
     assert.equal(text.isError, false, `${file}: ${JSON.stringify(text.error)}`);
     assert.ok(text.value.lines.map(line => line.text).join('\n').includes(marker), `${file}: missing generated fixture marker`);
     assert.equal(text.meta.docio.kind, 'docio-text');
-    assert.equal(text.meta.docio.resourceUri, `docio://${file}/reading.txt`);
+    assert.equal(text.meta.docio.resourceUri, `docio://${file}/versions/1/reading.txt`);
     if (file.endsWith('.docx')) assert.equal(text.value.source.locationKind, 'structural');
     const image = await h.call('read', { file_path: path, view: 'image', page: 1 });
     assert.equal(image.isError, false, `${file}: ${JSON.stringify(image.error)}`);

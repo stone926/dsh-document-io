@@ -1,13 +1,11 @@
 import { docReadingLimits } from './doc-reading-limits.js';
-import type { ServiceArgs, SourceSnapshot } from './service-types.js';
+import type { ServiceArgs, Source, SourceSnapshot } from './service-types.js';
 import { DOC_FIELD_VISIBILITY_PREPARATION } from './service-types.js';
 import type { ResourceState, ResourceSource, ReadingRecipe, BoundResource } from './resource-types.js';
 import { readFile, rm } from 'node:fs/promises';
-import { basename } from 'node:path';
 import { parseResourceUri, hash, jsonBytes } from './resource-registry.js';
 import { DocumentError, aborted } from './errors.js';
 import { normalizeSelection } from './selection.js';
-import { cursorSupplied, staleCursorMessage } from './reading-facts.js';
 import { ebookHealth } from './ebook-reader.js';
 import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.js';
 import { ebookImageRoute, EBOOK_TEXT_BINDING_VERSION } from './ebook-image-cache.js';
@@ -15,7 +13,7 @@ import { fail } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { RECALCULATED_WORKBOOK } from './workbook-routes.js';
 import { embeddedOfficeSource } from './embedded-office-resources.js';
-import { IMAGE_RESOURCE_LEAF_PATTERN, isEmbeddedResourceMount, isImageResourceRoute, isPrivateResourceMount, type ParsedResourceUri } from './resource-uri.js';
+import { IMAGE_RESOURCE_LEAF_PATTERN, isEmbeddedResourceMount, isImageResourceRoute, isPrivateResourceMount, resourceUri, type ParsedResourceUri } from './resource-uri.js';
 import type { Selection } from './grid-types.js';
 
 export const READING_VERSION = 'reading-v5.5.0-native';
@@ -56,10 +54,11 @@ export function worksheetImageSelection(state: ResourceState, route: string): Se
 type ResourceBinding = Pick<DocumentResources, 'service' | 'config' | 'registry' | 'backendIdentity'>;
 type BackendIdentity = Pick<DocumentResources, 'service' | 'config' | 'flights' | 'health'>;
 
-export function sourceDto(state: ResourceState, registry: ResourceBinding['registry']) {
+export function sourceDto(state: ResourceState, version?: number) {
+  const mount = state.alias ?? state.mount;
   return { displayPath: state.source.embedding?.root.sourcePath ?? state.source.sourcePath,
-    format: state.format, mount: state.alias ?? state.mount, locationKind: locationKind(state.format),
-    ...(state.alias && /^[0-9a-f]{64}$/.test(state.key) && { revisionRoot: registry.revisionUri(state, '') }) };
+    format: state.format, mount, locationKind: locationKind(state.format),
+    ...(version !== undefined && { version, versionRoot: resourceUri(mount, '', version) }) };
 }
 
 function publicAddress(uri: string) {
@@ -68,7 +67,7 @@ function publicAddress(uri: string) {
   return parsed;
 }
 
-async function loadRevision(registry: ResourceBinding['registry'], { mount, route }: ParsedResourceUri,
+async function loadResourceState(registry: ResourceBinding['registry'], mount: string, route: string,
   mode: 'image' | 'text' | 'full', signal?: AbortSignal) {
   if (mode === 'full') return registry.load(mount, signal);
   try {
@@ -83,11 +82,12 @@ async function loadRevision(registry: ResourceBinding['registry'], { mount, rout
 export async function resolveResource(owner: Pick<DocumentResources, 'registry'>, { uri, signal }: { uri: string; signal?: AbortSignal }) {
   const parsed = publicAddress(uri);
   const { mount, route } = parsed;
-  if (route === 'reading.txt' && !parsed.revision) {
+  if (route === 'reading.txt' && parsed.version === undefined) {
     const source = await owner.registry.workbookRootSource(mount, signal);
     if (source) return { ...(source.embedding?.root ?? source), format: 'xlsx', mount, route, resourceType: 'text' };
   }
-  const state = await loadRevision(owner.registry, parsed, ebookImageRoute(route) ? 'image' : 'text', signal);
+  const resolved = await owner.registry.resolveVersion(mount, parsed.version, signal);
+  const state = await loadResourceState(owner.registry, resolved.mount, route, ebookImageRoute(route) ? 'image' : 'text', signal);
   aborted(signal);
   if (mount !== state.alias) fail('INVALID_URI', 'Resources require their document alias.');
   const source = state.source.embedding?.root ?? state.source;
@@ -95,12 +95,45 @@ export async function resolveResource(owner: Pick<DocumentResources, 'registry'>
   return { ...source, format: state.format, mount, route, resourceType: isImageResourceRoute(route) ? 'image' : 'text' };
 }
 
-export const followsDocumentAlias = (parsed: ParsedResourceUri, cursor?: string) =>
-  !parsed.revision && !isEmbeddedResourceMount(parsed.mount) && !cursorSupplied(cursor);
+export const followsDocumentAlias = (parsed: ParsedResourceUri) =>
+  parsed.version === undefined && !isEmbeddedResourceMount(parsed.mount);
 
-function sourceChanged(args: ServiceArgs): never {
-  fail('RESOURCE_SOURCE_CHANGED', cursorSupplied(args.cursor) ? staleCursorMessage(basename(args.source.path.replaceAll('\\', '/')))
-    : 'The requested revision no longer matches the source. Read the native path or current document URI again.', { retryClass: 'changed-request' });
+function sourceChanged(): never {
+  fail('RESOURCE_SOURCE_CHANGED', 'The document resource no longer matches the selected source. Read the native path or document URI again.',
+    { retryClass: 'changed-request' });
+}
+
+function embeddedRoot(state: ResourceState, alias: string, source: ResourceSource) {
+  const root = state.source.embedding?.root;
+  if (state.alias !== alias || !root || root.sourceIdentity !== source.sourceIdentity || root.world !== source.world) {
+    fail('RESOURCE_ACCESS_DENIED', 'The embedded document belongs to a different filesystem source.');
+  }
+  return root;
+}
+
+function archivedSource(original: Source, registered: ResourceState, liveVersion: string | undefined, read: () => Promise<Buffer>): Source {
+  const version = `docio-archive:${registered.source.sourceHash}`;
+  const isLive = async (signal?: AbortSignal) => {
+    const current = await original.stat(signal);
+    return current?.kind === 'file' && current.version === liveVersion;
+  };
+  return {
+    ...original, version, size: registered.source.embedding?.bytes, isArchived: true,
+    async stat(signal) {
+      if (!await isLive(signal)) return undefined;
+      const size = (await read()).byteLength;
+      aborted(signal);
+      return { kind: 'file', version, size };
+    },
+    async *open(signal, maximum) {
+      aborted(signal);
+      if (!await isLive(signal)) fail('SOURCE_CHANGED', 'The original file changed during this archived read. Read it again.');
+      const data = await read();
+      if (maximum !== undefined && data.byteLength > maximum) fail('TOO_LARGE', 'Archived input exceeds its byte limit.');
+      aborted(signal);
+      yield data;
+    },
+  };
 }
 
 async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source: ResourceSource, snapshot: SourceSnapshot,
@@ -132,8 +165,8 @@ async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source
     if (format === 'doc') recipe.normalizationGeneration = await generation('convertTo');
   }
   const { scope: _scope, ...sharedSource } = source;
-  const register = (keyRecipe: ReadingRecipe) => owner.registry.findOrCreate(
-    hash(jsonBytes({ source: format === 'pdf' ? source : sharedSource, recipe: keyRecipe })),
+  const register = (keyRecipe: ReadingRecipe, retryAfter?: string) => owner.registry.findOrCreate(
+    hash(jsonBytes({ source: format === 'pdf' ? source : sharedSource, recipe: keyRecipe, ...(retryAfter && { retryAfter }) })),
     source, format, recipe, { file: snapshot.file }, selectedText && isEbook(format) ? 'reading.txt' : undefined);
   let registered = await register(sharedRoutes ? { ...recipe, backend: null } : recipe);
   if (sharedRoutes && backend) {
@@ -145,48 +178,74 @@ async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source
     }
     if (registered.recipe.backend !== backend) registered = await register(recipe);
   }
+  if (format === 'doc' && registered.word?.retryNormalization && registered.alias) {
+    const head = await owner.registry.load(registered.alias, args.signal).catch(error => {
+      if (!(error instanceof DocumentError) || error.reason !== 'alias-not-registered') throw error;
+    });
+    if (head?.format === format && head.source.sourceIdentity === source.sourceIdentity && head.source.world === source.world
+      && head.source.sourceHash === source.sourceHash && hash(jsonBytes(head.recipe)) === hash(jsonBytes(recipe))) {
+      registered = head;
+    }
+    if (registered.word?.retryNormalization && selectedText && !args.resourceUri && !args.exportFormat && (args.offset ?? 1) === 1) {
+      registered = await register(recipe, registered.mount);
+    }
+  }
   if (missingAlias && registered.alias !== missingAlias.mount) throw missingAlias.error;
-  const state = await owner.registry.assignAlias(registered, async () => {
+  const selected = await owner.registry.assignAliasVersion(registered, async () => {
     const current = await args.source.stat(args.signal);
     if (!current || current.version !== snapshot.version) fail('SOURCE_CHANGED', 'Source changed before its alias could be registered.');
-  }, args.signal, sharedRoutes && args.intent === 'image');
-  return { state, args: { ...args, format, selection } };
+  }, args.signal, sharedRoutes && args.intent === 'image', args.source.isArchived);
+  return { ...selected, args: { ...args, format, selection } };
 }
 
 export async function bindResource(owner: ResourceBinding, args: ServiceArgs, selectedText = false): Promise<BoundResource> {
   aborted(args.signal);
   const parsed = args.resourceUri ? publicAddress(args.resourceUri) : undefined;
+  const refresh = parsed && args.expectedResourceMount === undefined && followsDocumentAlias(parsed);
   const borrowed = owner.service.routedSnapshot?.(args.source);
   const snapshot = borrowed ?? await owner.service.snapshot(args.source, args.format, args.signal);
   try {
-    let bytes: Buffer | undefined;
-    const snapshotBytes = async () => bytes ??= await readFile(snapshot.file);
+    let snapshotData: Promise<Buffer> | undefined;
+    const snapshotBytes = () => snapshotData ??= readFile(snapshot.file);
     let source: ResourceSource = { sourcePath: args.source.path, sourceIdentity: args.source.identity, sourceHash: snapshot.hash,
       scope: args.source.scope ?? 'host-private', world: args.source.world ?? 'host-private',
       ...(args.source.embedding && { embedding: args.source.embedding }) };
-    let embedded = false;
-    let state: ResourceState | undefined;
+    let embedded = false, archived = false;
+    let restoreEmbedded = false;
+    let selected: { state: ResourceState; version: number } | undefined;
     let missingAlias: { mount: string; error: DocumentError } | undefined;
+    const { source: originalSource } = args;
+    const load = (mount: string, route: string) => loadResourceState(owner.registry, mount, route,
+      args.intent === 'image' ? 'image' : selectedText ? 'text' : 'full', args.signal);
     if (parsed) {
       try {
-        state = await loadRevision(owner.registry, parsed, args.intent === 'image' ? 'image' : selectedText ? 'text' : 'full', args.signal);
+        const { mount, version } = await owner.registry.resolveVersion(parsed.mount, parsed.version, args.signal);
+        selected = { state: await load(mount, parsed.route), version };
       } catch (error) {
-        if (!followsDocumentAlias(parsed, args.cursor) || !(error instanceof DocumentError)
+        if (!refresh || !(error instanceof DocumentError)
           || error.reason !== 'alias-not-registered') throw error;
         missingAlias = { mount: parsed.mount, error };
       }
     }
-    if (parsed && state) {
+    if (parsed && selected) {
+      let { state } = selected;
       if (parsed.mount !== state.alias) fail('INVALID_URI', 'Resources require their document alias.');
-      const embedding = state.source.embedding;
-      if (embedding) {
-        const { root } = embedding;
-        if (root.sourceIdentity !== source.sourceIdentity || root.world !== source.world) {
-          fail('RESOURCE_ACCESS_DENIED', 'The embedded document belongs to a different filesystem source.');
-        }
-        if (root.sourceHash !== snapshot.hash) {
-          fail('RESOURCE_SOURCE_CHANGED', 'The file containing the embedded document has changed. Read its source path again.',
-            { retryClass: 'changed-request' });
+      if (state.source.embedding) {
+        const root = embeddedRoot(state, parsed.mount, source);
+        archived = root.sourceHash !== snapshot.hash;
+        if (archived && parsed.version === undefined) {
+          const candidate = args.expectedResourceMount === undefined && await owner.registry.resolveEmbeddedRoot(parsed.mount, snapshot.hash, args.signal);
+          if (!candidate) {
+            fail('RESOURCE_SOURCE_CHANGED', 'The file containing the embedded document has changed. Read its source path again.',
+              { retryClass: 'changed-request' });
+          }
+          state = await load(candidate.mount, parsed.route);
+          if (embeddedRoot(state, parsed.mount, source).sourceHash !== snapshot.hash) {
+            fail('RESOURCE_REPRODUCTION_MISMATCH', 'The embedded document registration does not match the authorized file.');
+          }
+          selected = { state, version: candidate.version };
+          archived = false;
+          restoreEmbedded = true;
         }
         const registered = state;
         args = { ...args, source: embeddedOfficeSource({ ...args.source, version: snapshot.version }, registered.source,
@@ -199,26 +258,43 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
         fail('RESOURCE_ACCESS_DENIED', 'The resource belongs to a different filesystem source.');
       }
       if (state.format !== args.format) fail('RESOURCE_ACCESS_DENIED', 'The resource source format does not match.');
-      if (parsed.revision && state.key.slice(0, 32) !== parsed.revision) sourceChanged(args);
-      const refresh = followsDocumentAlias(parsed, args.cursor);
-      if (!embedded && state.source.sourceHash !== snapshot.hash) {
-        if (!refresh) sourceChanged(args);
-        state = undefined;
+      if (!embedded && state.source.sourceHash !== snapshot.hash && parsed.version === undefined) {
+        if (!refresh) sourceChanged();
+        selected = undefined;
       } else {
+        if (!embedded) archived = state.source.sourceHash !== snapshot.hash;
         const officeInputChanged = args.format !== 'pdf' && state.recipe.officeInputPolicy !== officeInputPolicy(args.format);
         const recipeChanged = state.recipe.version !== readingVersion(args.format);
         if (officeInputChanged || recipeChanged) {
           if (!refresh) fail('RESOURCE_RECIPE_CHANGED', officeInputChanged
             ? 'The frozen Office representation uses an older input policy. Read the native path to establish a new representation.'
             : 'The frozen reading encoding differs from this deployment. Read the native path to establish a new representation.');
-          state = undefined;
+          selected = undefined;
         }
       }
     }
-    const refreshed = !state && parsed !== undefined;
-    if (!state) {
-      ({ state, args } = await currentRevision(owner, args, source, snapshot, snapshotBytes, selectedText, missingAlias));
-      if (parsed && state.alias !== parsed.mount) sourceChanged(args);
+    const refreshed = !selected && parsed !== undefined;
+    if (!selected) {
+      const current = await currentRevision(owner, args, source, snapshot, snapshotBytes, selectedText, missingAlias);
+      selected = current;
+      args = current.args;
+      if (parsed && current.state.alias !== parsed.mount) sourceChanged();
+    }
+    let { state } = selected;
+    if (args.expectedResourceMount !== undefined && state.mount !== args.expectedResourceMount) sourceChanged();
+    if (restoreEmbedded) {
+      selected = await owner.registry.assignAliasVersion(state, async () => {
+        const current = await originalSource.stat(args.signal);
+        if (current?.kind !== 'file' || current.version !== snapshot.version
+          || (originalSource.size !== undefined && current.size !== originalSource.size)) {
+          fail('SOURCE_CHANGED', 'The file containing the embedded document changed during this read.');
+        }
+      }, args.signal);
+      state = selected.state;
+      if (state.alias !== parsed?.mount) sourceChanged();
+    }
+    if (!archived && parsed?.version !== undefined && isPresentation(state.format)) {
+      archived = await owner.registry.version(parsed.mount, args.signal) !== parsed.version;
     }
     if (parsed?.route.startsWith(RECALCULATED_WORKBOOK) && state.format !== 'xlsx') {
       fail('INVALID_ARGUMENT', 'Recalculation requires an XLSX workbook.');
@@ -232,11 +308,14 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
     }
     const original = args.source;
     const registry = owner.registry, registered = state;
-    const frozen = { ...original, version: snapshot.version, open: async function* (signal?: AbortSignal) {
-      aborted(signal); bytes ??= await registry.bytes(registered, 'source.bin'); aborted(signal); yield bytes;
-    } };
-    if (borrowed && !embedded) owner.service.shareInputSnapshot(frozen, borrowed);
-    return { state, source: frozen, args: { ...args, source: frozen }, ...(refreshed && { refreshed: true }) };
+    let stored: Promise<Buffer> | undefined;
+    const read = () => stored ??= registry.bytes(registered, 'source.bin');
+    const frozen = archived ? archivedSource(original, registered, snapshot.version, read)
+      : { ...original, version: snapshot.version, open: async function* (signal?: AbortSignal) {
+        aborted(signal); const data = await read(); aborted(signal); yield data;
+      } };
+    if (borrowed && !embedded && !archived) owner.service.shareInputSnapshot(frozen, borrowed);
+    return { state, source: frozen, args: { ...args, source: frozen }, version: selected.version, ...(refreshed && { refreshed: true }) };
   } finally { if (!borrowed) await rm(snapshot.directory, { recursive: true, force: true }); }
 }
 

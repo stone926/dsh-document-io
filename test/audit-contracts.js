@@ -47,6 +47,7 @@ export function auditSelection({ smoke = false, imagePages } = {}, format) {
 }
 export function readSummary(value) {
   return { resourceUri: value.resourceUri, part: value.part, facts: value.facts,
+    sourceVersion: value.source?.version,
     offset: value.offset, totalLines: value.totalLines, lineCount: value.lines?.length ?? 0,
     stop: value.window?.stop, next: value.window?.next ?? null };
 }
@@ -63,9 +64,11 @@ export class ContinuationTracker {
     if (result.isError) return null;
     const value = result.value, next = value?.window?.next;
     if (!next) return null;
+    const version = value.source?.version;
     if (typeof next.file_path !== 'string' || !next.file_path.startsWith('docio://') ||
-        !Number.isSafeInteger(next.offset) || next.offset < 1 ||
-        !/^c_[0-9a-f]{16}$/.test(next.cursor ?? '')) throw new Error('AUDIT_INVALID_CONTINUATION');
+        !Number.isSafeInteger(version) || version < 1 || next.file_path !== value.resourceUri ||
+        !next.file_path.includes(`/versions/${version}/`) || !Number.isSafeInteger(next.offset) || next.offset < 1 ||
+        Object.keys(next).some(key => key !== 'file_path' && key !== 'offset')) throw new Error('AUDIT_INVALID_CONTINUATION');
     if (++this.windows > this.maxWindows) throw new Error('AUDIT_WINDOW_BUDGET');
     const position = value.lines?.at(-1)?.number ?? (value.offset ?? next.offset) - 1;
     const prior = this.positions.get(next.file_path) ?? 0;

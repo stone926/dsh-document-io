@@ -12,6 +12,7 @@ export interface SourceInfo { kind: string; version?: string; size?: number }
 export interface Source {
   identity: string; path: string; version?: string; size?: number; scope?: string; world?: string;
   embedding?: EmbeddedOfficeOrigin;
+  isArchived?: true;
   stat(signal?: AbortSignal): Promise<SourceInfo | undefined | null>;
   open(signal?: AbortSignal, maxBytes?: number): AsyncIterable<Uint8Array> | Promise<AsyncIterable<Uint8Array>>;
 }
@@ -43,8 +44,9 @@ export interface DocumentConfig extends DocBookmarkConfig {
 export interface ServiceArgs {
   source: Source; format: string; workspace?: string; signal?: AbortSignal;
   page?: number; slidePages?: readonly number[]; selection?: Selection; sheet?: string; range?: string;
-  offset?: number; limit?: number; cursor?: string; parserFingerprint?: string;
+  offset?: number; limit?: number; parserFingerprint?: string;
   resourceUri?: string; intent?: 'image' | 'text'; exportFormat?: string; imageOutput?: 'attachment' | 'png';
+  expectedResourceMount?: string;
   pages?: string | number[]; include_assets?: boolean; dpi?: number; imageLimits?: ImageLimits;
   crop?: Crop; expectedPageCount?: number; derivation?: Record<string, unknown>;
 }

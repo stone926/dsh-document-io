@@ -41,13 +41,13 @@ DOC 容器检查提取 WordDocument 主流标识与加密状态，XLS/PPT 保留
 
 Word 字段预处理把 `memory-exhausted` 原样传回调用方，不启动归一化或原始二进制兜底；字段证据本身超过配置预算时，原件仍可归一化。Word 读取线程超过 V8 托管堆上限则报告 `DOCUMENT_TOO_LARGE`；该上限不等于整个进程的 RSS 上限。
 
-读取携带的 `cursor` 与当前叶的修订令牌不一致时，`DocumentResources` 抛 `DOCUMENT_RESOURCE_SOURCE_CHANGED`，`retryClass` 为 `changed-request`。令牌是本进程为同一阅读地址签发过的旧令牌时，句子为 `<文件名> changed after the earlier lines were read, so their line numbers no longer apply. Read it again from offset=1 without cursor.`；其他令牌使用同时说明“来源已变”和“令牌来自别处”两种可能的句子，见 [资源与固定窗口阅读](resources-and-reading.md)。
+版本化资源 URI 选择已登记的内容版本；来源校验失败时，`DocumentResources` 抛 `DOCUMENT_RESOURCE_SOURCE_CHANGED`，`retryClass` 为 `changed-request`。历史版本读取使用已保存的叶内容和行号。有关来源绑定与版本路径，见 [资源与固定窗口阅读](resources-and-reading.md)。
 
 `DocumentService.track` 把引擎拒绝分配的失败（字符串、缓冲区或数组长度超限，调用栈溢出）映射为 `DOCUMENT_TOO_LARGE`，句子为 `The selected content is too large to assemble in memory as one result.`，reason 为 `result-allocation-failed`；其他 `RangeError` 映射为 `DOCUMENT_INTERNAL`，reason 为 `internal-range-error`。原错误保存在 `cause`。
 
 核心模块的 `INVALID_ARGS` 句子（`export-options.ts` 的导出选项校验、`document-service.ts` 的图片选择校验）与适配层同为小写开头、不带句末标点，组合后的 `invalid arguments: <原因>` 形式一致。宿主适配层自己构造的 `FS_*` 消息中的显示路径经过 `escapeLine`，路径中的换行不会产生多行消息。
 
-[resource-registry.ts](../../src/resource-registry.ts) 对没有登记记录的 docio 文档别名抛 `DOCUMENT_RESOURCE_NOT_FOUND`（reason `alias-not-registered`，句子 `No document is registered under this docio alias in this workspace; read the original file path first.`）。`DocumentResources.bind` 带资源 URI 绑定 Word 来源时，别名记录缺失或登记已过期且没有 cursor 的情况下由来源重建阅读，并在新别名上重试同一路由；其他格式原样抛出该错误。PDF 解析失败附带的 recovery 调用在 `DOCUMENT_PAGE_OUT_OF_RANGE`、`DOCUMENT_INVALID_ARGUMENT` 与 `DOCUMENT_TYPE_MISMATCH` 时为空。
+[resource-registry.ts](../../src/resource-registry.ts) 对没有登记记录的 docio 文档别名抛 `DOCUMENT_RESOURCE_NOT_FOUND`（reason `alias-not-registered`，句子 `No document is registered under this docio alias in this workspace; read the original file path first.`）。`DocumentResources.bind` 带资源 URI 绑定 Word 来源时，别名记录缺失或登记已过期时由来源重建阅读，并在新别名上重试同一路由；其他格式原样抛出该错误。PDF 解析失败附带的 recovery 调用在 `DOCUMENT_PAGE_OUT_OF_RANGE`、`DOCUMENT_INVALID_ARGUMENT` 与 `DOCUMENT_TYPE_MISMATCH` 时为空。
 
 Office 转换目录上的文件系统错误单独归类：`EBUSY`、`EAGAIN`、`EMFILE`、`ENFILE`、`ETIMEDOUT` 映射为可重试的 `DOCUMENT_BUSY`，`ENOSPC`、`EDQUOT`、`EACCES`、`EPERM`、`EROFS`、`EIO` 映射为 `DOCUMENT_STORAGE_UNAVAILABLE`，诊断 slug 为 `io-<code>`。未归类的后端失败句子为 `The Office backend failed without a classified reason; a retry succeeds only if the failure was transient. Its diagnostics are withheld because they can contain paths or document text.`。Office 错误的 `details.backendExitCode` 仅保留后端显式提供的有界整数；固定 Writer 存储失败 `0x507` 映射为 `backendSubcode` 和 `office-store-io-access-failed` 诊断。原始错误保存在不可枚举的 `cause` 中，错误 JSON 不携带原始 stderr 或路径。当前 Kit 0.2.3 的 ConversionError 仅公开 code/message/cause；未提供的退出码保持缺省。Word 包的 XML 字节、节点、深度、展开量和输入预算错误在说明中给出 actual/limit 与单位；artifact 和归一化输入预算也记录结构化 actual/limit/unit。
 
@@ -98,4 +98,4 @@ worker 使用环境变量白名单。原生代码运行在当前进程的操作�
 
 测试入口：[host-errors.test.js](../../test/host-errors.test.js)、[presentation-escape.test.js](../../test/presentation-escape.test.js)、[office-errors.test.js](../../test/office-errors.test.js)、[container-preparation.test.js](../../test/container-preparation.test.js)、[worker/tests/](../../worker/tests/)。
 
-文档窗口验证覆盖连续的正文行号、单元范围、修订令牌、续读位置以及资源与来源身份。PDF 原生文字的精确页段须覆盖整个返回窗口。[返回值约束](../../src/contracts.ts)
+文档窗口验证覆盖连续的正文行号、单元范围、版本标识、续读位置以及资源与来源身份。PDF 原生文字的精确页段须覆盖整个返回窗口。[返回值约束](../../src/contracts.ts)

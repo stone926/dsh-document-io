@@ -228,8 +228,10 @@ test('embedded Office routes expose native reading and are bound to the verified
   const reading = parent.lines.map(line => line.text).join('\n');
   const digest = createHash('sha256').update(child).digest('hex').slice(0, 12);
   const route = `embedded/${digest}.pptx`;
-  const uri = parent.root + route;
-  assert.ok(reading.includes(`[embedded PPTX ${route}]`), reading);
+  const stableUri = `docio://${parent.source.mount}/${route}`;
+  const root = stableUri + '/versions/1/';
+  const uri = root + 'reading.txt';
+  assert.ok(reading.includes(`[embedded PPTX ${uri}]`), reading);
   assert.ok(parent.references.some(reference => reference.uri === uri && reference.inline));
   const index = await app.readResource({ ...args, resourceUri: parent.root + 'slides/1/embedded-documents/index.txt' });
   assert.match(index.lines[0].text, /PPTX/);
@@ -243,12 +245,12 @@ test('embedded Office routes expose native reading and are bound to the verified
   assert.equal(placement.file, undefined);
   assert.equal((await app.resolveResource({ uri })).sourcePath, args.source.path);
   const selected = await app.exportResource({ ...args, pages: '1,2', exportFormat: 'text' });
-  assert.ok(selected.files[0].data.toString().includes(`[embedded PPTX ${route}]`));
+  assert.ok(selected.files[0].data.toString().includes(`[embedded PPTX ${uri}]`));
 
   const nested = await app.readResource({ ...args, resourceUri: uri, limit: 200 });
   assert.equal(nested.source.displayPath, args.source.path);
   assert.equal(nested.source.mount, `${parent.source.mount}/embedded/${digest}.pptx`);
-  assert.equal(nested.root, uri + '/');
+  assert.equal(nested.root, root);
   assert.equal(nested.resourceUri, uri);
   assert.match(nested.lines.map(line => line.text).join('\n'), /Second slide only/);
   const imageUri = nested.root + 'slides/1/figures/1/image.png';
@@ -269,7 +271,8 @@ test('embedded Office routes expose native reading and are bound to the verified
     { code: 'DOCUMENT_RESOURCE_NOT_FOUND' });
   const replaced = { ...args.source, stat: async () => ({ kind: 'file', version: 'v2', size: child.byteLength }),
     open: async function* () { yield child; } };
-  await assert.rejects(app.readResource({ ...args, resourceUri: uri, source: replaced }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
+  await assert.rejects(app.readResource({ ...args, resourceUri: stableUri, source: replaced }), { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED' });
+  assert.deepEqual((await app.readResource({ ...args, resourceUri: uri, source: replaced, limit: 200 })).lines, nested.lines);
 });
 
 test('embedded filenames preserve a unique original and use payload hashes for duplicates across slides', async t => {
@@ -305,23 +308,23 @@ test('embedded filenames preserve a unique original and use payload hashes for d
   const selectedText = selected.lines.map(line => line.text).join('\n');
   const wholeText = whole.lines.map(line => line.text).join('\n');
   for (const route of [originalRoute, hashRoute(first)]) {
-    assert.ok(selectedText.includes(`[embedded DOCX ${route}]`), selectedText);
-    assert.ok(wholeText.includes(`[embedded DOCX ${route}]`), wholeText);
+    assert.ok(selectedText.includes(`[embedded DOCX docio://${selected.source.mount}/${route}/versions/1/reading.txt]`), selectedText);
+    assert.ok(wholeText.includes(`[embedded DOCX docio://${selected.source.mount}/${route}/versions/1/reading.txt]`), wholeText);
   }
-  assert.ok(wholeText.includes(`[embedded DOCX ${hashRoute(second)}]`), wholeText);
+  assert.ok(wholeText.includes(`[embedded DOCX docio://${selected.source.mount}/${hashRoute(second)}/versions/1/reading.txt]`), wholeText);
   assert.doesNotMatch(wholeText, /embedded\/duplicate\.docx/i);
-  const uri = selected.root + originalRoute;
+  const uri = selected.root.replace(/versions\/\d+\/$/, '') + originalRoute;
   const canonical = await app.resolveResource({ uri });
   assert.equal(canonical.sourcePath, args.source.path);
   assert.equal(canonical.format, 'docx');
   const childArgs = { ...args, format: 'docx', resourceUri: uri };
   const child = await app.readResource({ ...childArgs, limit: 1 });
   assert.equal(child.lines[0].text, 'First embedded paragraph');
-  assert.equal(child.root, uri + '/');
-  assert.equal(child.resourceUri, uri);
+  assert.equal(child.root, uri + '/versions/1/');
+  assert.equal(child.resourceUri, uri + '/versions/1/reading.txt');
   const explicit = await app.readResource({ ...childArgs, resourceUri: uri + '/reading.txt', limit: 1 });
   assert.deepEqual(explicit, child);
-  const next = await app.readResource({ ...childArgs, resourceUri: uri + '/reading.txt', offset: 2, cursor: child.cursor, limit: 1 });
+  const next = await app.readResource({ ...childArgs, resourceUri: uri + '/reading.txt', offset: 2, limit: 1 });
   assert.equal(next.lines[0].text, 'Second embedded paragraph');
   assert.deepEqual(await app.readResource({ ...args, resourceUri: whole.root.slice(0, -1), limit: 1 }),
     await app.readResource({ ...args, resourceUri: whole.root + 'reading.txt', limit: 1 }));
@@ -346,19 +349,19 @@ test('public PPTX single-slide reads skip corrupt unselected slides and publish 
   const image = await app.renderResource({ ...args, resourceUri: selected.root + 'slides/2/figures/1/image.png' });
   assert.equal(image.width, 1);
   assert.equal(image.height, 1);
-  const replay = await app.readResource({ ...args, resourceUri: selected.resourceUri, cursor: selected.cursor, limit: 200 });
+  const replay = await app.readResource({ ...args, resourceUri: selected.resourceUri, limit: 200 });
   assert.deepEqual(replay.lines, selected.lines);
   await assert.rejects(app.readResource(args), { code: 'DOCUMENT_CORRUPT' });
-  assert.equal((await app.readResource({ ...args, page: 2 })).cursor, selected.cursor);
+  assert.equal((await app.readResource({ ...args, page: 2 })).source.version, selected.source.version);
   assert.deepEqual(bytes, before);
 });
 
-test('selected and full PPTX publication agree on slide-local routes, evidence and cursors in either order', async t => {
+test('selected and full PPTX publication agree on slide-local routes, evidence and numbered paths in either order', async t => {
   const bytes = file();
   const early = await service(t, bytes), late = await service(t, bytes);
   const first = await early.app.readResource({ ...early.args, page: 2, limit: 200 });
   const wholeAfterPage = await early.app.readResource({ ...early.args, limit: 200 });
-  const firstAgain = await early.app.readResource({ ...early.args, page: 2, cursor: first.cursor, limit: 200 });
+  const firstAgain = await early.app.readResource({ ...early.args, page: 2, limit: 200 });
   const wholeBeforePage = await late.app.readResource({ ...late.args, limit: 200 });
   const last = await late.app.readResource({ ...late.args, page: 2, limit: 200 });
   assert.deepEqual(early.calls, [2, undefined]);
@@ -369,8 +372,8 @@ test('selected and full PPTX publication agree on slide-local routes, evidence a
   const earlyState = await early.app.resources.registry.load(first.source.mount), lateState = await late.app.resources.registry.load(last.source.mount);
   const scoped = state => Object.fromEntries(Object.entries(state.resources).filter(([route]) => route.startsWith('slides/2/')));
   assert.deepEqual(scoped(earlyState), scoped(lateState));
-  assert.equal(earlyState.resources['slides/2/reading.txt'].sourceAccounting.issuesUri, first.root + 'slides/2/diagnostics.txt');
-  assert.equal(earlyState.resources['slides/2/reading.txt'].sourceAccounting.coverageUri, first.root + 'slides/2/source-map.json');
+  assert.equal(earlyState.resources['slides/2/reading.txt'].sourceAccounting.issuesUri, `docio://${first.source.mount}/slides/2/diagnostics.txt`);
+  assert.equal(earlyState.resources['slides/2/reading.txt'].sourceAccounting.coverageUri, `docio://${first.source.mount}/slides/2/source-map.json`);
   const concurrent = await service(t, bytes);
   const [wholeParallel, selectedParallel] = await Promise.all([
     concurrent.app.readResource({ ...concurrent.args, limit: 200 }),
@@ -555,12 +558,12 @@ test('published presentation evidence keeps formatting and cursors across a rest
   const restarted = new DocumentService({}, { workspace });
   t.after(() => restarted.close());
   for (const body of [root, slide]) {
-    assert.deepEqual(await restarted.readResource({ ...args, resourceUri: body.resourceUri, cursor: body.cursor, limit: 3 }), body);
+    assert.deepEqual(await restarted.readResource({ ...args, resourceUri: body.resourceUri, limit: 3 }), body);
   }
   for (const [index, route] of routes.entries()) {
     const first = windows[index];
     const selected = { ...args, resourceUri: root.root + route };
-    const next = await restarted.readResource({ ...selected, offset: 6, limit: 5, cursor: first.cursor });
+    const next = await restarted.readResource({ ...selected, offset: 6, limit: 5 });
     const json = (await restarted.exportResource({ ...selected, exportFormat: 'json' })).files[0].data;
     const text = (await restarted.exportResource({ ...selected, exportFormat: 'text' })).files[0].data;
     const lines = json.toString('utf8').slice(0, -1).split('\n');
@@ -586,7 +589,7 @@ test('published presentation evidence keeps formatting and cursors across a rest
   for (const [index, exportFormat] of formats.entries()) {
     assert.deepEqual((await restarted.exportResource({ ...body, exportFormat })).files[0].data, outputs[index]);
   }
-  assert.deepEqual(await restarted.readResource({ ...args, resourceUri: root.resourceUri, cursor: root.cursor, limit: 3 }), root);
+  assert.deepEqual(await restarted.readResource({ ...args, resourceUri: root.resourceUri, limit: 3 }), root);
 });
 
 test('oversized presentation evidence uses bounded payload files and keeps its complete window', async t => {
@@ -647,7 +650,7 @@ test('packed presentation evidence remains readable after restarting with a smal
   const restarted = new DocumentService({ maxArtifactBytes }, { workspace });
   t.after(() => restarted.close());
   for (const [index, route] of routes.entries()) {
-    assert.deepEqual(await restarted.readResource({ ...selected(route), cursor: first[index].cursor }), first[index]);
+    assert.deepEqual(await restarted.readResource({ ...selected(route) }), first[index]);
   }
   for (const route of evidenceRoutes) {
     await assert.rejects(restarted.exportResource({ ...selected(route), exportFormat: 'json' }), { code: 'DOCUMENT_TOO_LARGE' });

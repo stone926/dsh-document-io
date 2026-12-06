@@ -23,9 +23,10 @@ export function presentationMeta(value: DocioTextValue | DocioNavigationValue | 
       kind: value.kind,
       resourceUri: value.resourceUri,
       format: value.source.format,
+      ...(value.source.version !== undefined && { version: value.source.version }),
+      ...(value.sourceChanged && { sourceChanged: value.sourceChanged }),
       ...(units ? { units: { ...units, spans: units.spans.map(span => ({ ...span })) } } : {}),
       nextOffset: value.kind === 'docio-text' ? value.window.next?.offset ?? null : value.more?.offset ?? null,
-      cursor: value.cursor,
     },
   };
 }

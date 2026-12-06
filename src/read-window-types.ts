@@ -63,13 +63,14 @@ interface ReadingAddress {
   root: string;
   route: string;
   source: SourceDto;
+  sourceChanged?: true;
   part?: ReadingPart;
   facts: ReadingFacts;
   totalLines: number;
-  cursor: string;
 }
 
 export interface WindowCandidate extends ReadingAddress {
+  sourceHash?: string;
   offset: number;
   lines: ReadingLine[];
   units?: ReadingUnits;
@@ -88,7 +89,7 @@ export interface DocioTextValue extends ReadingAddress {
   context?: ReadingContext;
   window: {
     stop: 'end' | 'window' | 'limit' | 'cap';
-    next: { file_path: string; offset: number; cursor: string } | null;
+    next: { file_path: string; offset: number } | null;
   };
   notes: ReadingNote[];
   related: RelatedResource[];

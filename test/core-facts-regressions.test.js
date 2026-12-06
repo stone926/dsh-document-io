@@ -4,18 +4,16 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { strToU8, zipSync } from 'fflate';
 import { DocumentService } from '../dist/document-service.js';
-import { distinctLeafAlerts, rangeInWindow, referenceInWindow, revisionCursor } from '../dist/reading-facts.js';
+import { distinctLeafAlerts, rangeInWindow, referenceInWindow } from '../dist/reading-facts.js';
 import { hash, jsonBytes } from '../dist/resource-registry.js';
 import { projectWordResource } from '../dist/word-projector.js';
 import { WordResources } from '../dist/word-resources.js';
 import { binaryGraphBytes } from './word-fixture-reader.js';
 import {
-  CURSOR,
   memorySource,
   serviceFor,
-  foreignMessage,
-  staleMessage,
   structuredWorker,
+  withoutSourceHash,
   wordGraph,
   wordWorker,
 } from './core-facts-fixtures.js';
@@ -347,7 +345,7 @@ test('a Word table HTML leaf binds each reference to the lines that carry its ma
 for (const [name, rejection] of [['null', null], ['undefined', undefined]]) {
   test(`a Word layout page reading that fails with ${name} keeps its fixed sentence and page image`, async () => {
     const layout = { pageCount: 1, warnings: [], pdfArtifact: 'layout.pdf', fingerprint: 'layout-test' };
-    const state = { mount: 'r_test', key: 'key', source: { sourcePath: 'sample.docx' }, failures: {}, word: { projections: {}, layout } };
+    const state = { mount: 'r_test', alias: 'sample.docx', key: 'key', source: { sourcePath: 'sample.docx' }, failures: {}, word: { projections: {}, layout } };
     const registry = {
       bytes: async () => Buffer.from('%PDF-synthetic'),
       uri: (_mount, route) => `docio://sample.docx/${route}`,
@@ -359,15 +357,15 @@ for (const [name, rejection] of [['null', null], ['undefined', undefined]]) {
     };
     const word = new WordResources({ registry, service });
     word.ensureLayout = async () => state;
-    const bound = { state, args: {}, source: { stat: async () => ({ kind: 'file', version: 'v1' }) } };
+    const bound = { state, version: 1, args: {}, source: { stat: async () => ({ kind: 'file', version: 'v1' }) } };
     const route = 'layout/pages/1/reading.txt';
     const result = await word.layoutResource(bound, route);
     assert.deepEqual(result.resource.lines, [
       'Page text extraction failed: DOCUMENT_PARSE_FAILED: Document parsing failed unexpectedly.',
       'Source: sample.docx; rendered page 1',
-      'Image recovery: docio://sample.docx/layout/pages/1/image.png',
+      'Image recovery: docio://sample.docx/versions/1/layout/pages/1/image.png',
     ]);
-    assert.equal(result.resource.references[0].uri, 'docio://sample.docx/layout/pages/1/image.png');
+    assert.equal(result.resource.references[0].uri, 'docio://sample.docx/versions/1/layout/pages/1/image.png');
 
     const controller = new AbortController();
     controller.abort();
@@ -381,7 +379,7 @@ for (const [name, rejection] of [['null', null], ['undefined', undefined]]) {
 }
 
 function continuation(window) {
-  return { resourceUri: window.resourceUri, offset: window.lines.at(-1).number + 1, limit: 1, cursor: window.cursor };
+  return { resourceUri: window.resourceUri, offset: window.lines.at(-1).number + 1, limit: 1 };
 }
 
 function binaryDocWorker() {
@@ -412,7 +410,7 @@ function binaryDocWorker() {
   return worker;
 }
 
-test('an original DOC reading takes its revision token from the graph identity, not from its lines', async t => {
+test('an original DOC reading continues from its published binary graph after source changes', async t => {
   const { service, registry } = await serviceFor(t, binaryDocWorker());
   service.normalize = async () => assert.fail('an original DOC reading must not start Office normalization');
   const source = memorySource('original.doc', 'first line\nsecond line\nthird line');
@@ -422,30 +420,27 @@ test('an original DOC reading takes its revision token from the graph identity, 
   const resourceUri = registry.uri(bound.state.mount, route);
 
   const first = await service.readResource({ ...args, resourceUri, limit: 1 });
-  assert.match(first.cursor, CURSOR);
+  assert.equal(first.source.version, 1);
   assert.equal(first.lines[0].text, 'first line');
   const second = await service.readResource({ ...args, ...continuation(first) });
   assert.equal(second.lines[0].text, 'second line');
   const third = await service.readResource({ ...args, ...continuation(second) });
   assert.equal(third.lines[0].text, 'third line');
-  assert.deepEqual([second.cursor, third.cursor], [first.cursor, first.cursor]);
+  assert.deepEqual([second.resourceUri, third.resourceUri], [first.resourceUri, first.resourceUri]);
 
   const state = await registry.load(first.source.mount);
   assert.match(state.word.binaryGraphArtifact, /^[0-9a-f]{64}\.jsonl$/);
-  const lines = ['first line', 'second line', 'third line'];
-  assert.notEqual(first.cursor, revisionCursor(state.key, route, hash(jsonBytes(lines))));
-  const stale = { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED', message: staleMessage('original.doc') };
-  const foreign = { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED', message: foreignMessage('original.doc') };
-  await assert.rejects(service.readResource({ ...args, resourceUri, offset: 2, cursor: 'c_0000000000000000' }), foreign);
-
   const index = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'binary/index.txt') });
-  assert.match(index.cursor, CURSOR);
-  assert.notEqual(index.cursor, first.cursor);
+  assert.equal(index.source.version, first.source.version);
+  assert.notEqual(index.resourceUri, first.resourceUri);
   source.replace('changed first\nchanged second\nchanged third');
-  await assert.rejects(service.readResource({ ...args, ...continuation(first) }), stale);
+  const current = await service.readResource({ ...args, resourceUri, limit: 1 });
+  assert.equal(current.lines[0].text, 'changed first');
+  assert.equal(current.source.version, 2);
+  assert.deepEqual(await service.readResource({ ...args, ...continuation(first) }), withoutSourceHash(second));
 });
 
-test('a Word metadata leaf takes a new revision token when the state it prints changes', async t => {
+test('a Word layout recovery leaf updates within its source version', async t => {
   const { service, registry } = await serviceFor(t, wordWorker());
   const args = { source: memorySource('state.docx', 'only line'), format: 'docx' };
   const first = await service.readResource(args);
@@ -453,8 +448,8 @@ test('a Word metadata leaf takes a new revision token when the state it prints c
   const uri = route => registry.uri(state.mount, route);
 
   const before = await service.readResource({ ...args, resourceUri: uri('layout/recovery.txt') });
-  const again = await service.readResource({ ...args, resourceUri: uri('layout/recovery.txt'), cursor: before.cursor });
-  assert.equal(again.cursor, before.cursor);
+  const again = await service.readResource({ ...args, resourceUri: before.resourceUri });
+  assert.deepEqual(again, before);
   assert.equal(before.lines[0].text, 'Layout has not failed or has not been requested.');
 
   service.officePdf = {
@@ -463,64 +458,49 @@ test('a Word metadata leaf takes a new revision token when the state it prints c
     },
   };
   await assert.rejects(service.readResource({ ...args, resourceUri: uri('layout/index.txt') }));
-  const stale = { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED', message: staleMessage('state.docx') };
-  const continued = { ...args, resourceUri: uri('layout/recovery.txt'), cursor: before.cursor };
-  await assert.rejects(service.readResource(continued), stale);
-  const after = await service.readResource({ ...args, resourceUri: uri('layout/recovery.txt') });
+  const after = await service.readResource({ ...args, resourceUri: before.resourceUri });
   assert.match(after.lines[0].text, /^Layout failed: DOCUMENT_RENDER_FAILED: /);
-  assert.notEqual(after.cursor, before.cursor);
-  const body = await service.readResource({ ...args, cursor: first.cursor });
-  assert.equal(body.cursor, first.cursor);
+  assert.equal(after.resourceUri, before.resourceUri);
+  assert.deepEqual(await service.readResource({ ...args, resourceUri: first.resourceUri }), first);
 });
 
-test('an empty cursor is a supplied cursor: it is refused, and a changed source names the change', async t => {
+test('an unregistered presentation version cannot resolve to the latest source', async t => {
   const fixture = deckFixture([[{ text: 'one' }]]);
   const worker = structuredWorker({ ...fixture, format: 'pptx', pageCount: 1 });
   const { service } = await serviceFor(t, worker);
   const source = memorySource('deck.pptx', 'first deck bytes');
   const args = { source, format: 'pptx' };
-  const stale = { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED', message: staleMessage('deck.pptx') };
-  const foreign = { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED', message: foreignMessage('deck.pptx') };
-
   const first = await service.readResource(args);
-  const { resourceUri, cursor } = first;
-  await assert.rejects(service.readResource({ ...args, cursor: '' }), foreign);
-  await assert.rejects(service.readResource({ ...args, resourceUri, cursor: '' }), foreign);
+  const resourceUri = first.resourceUri.replace('/versions/1/', '/versions/2/');
+  const missing = { code: 'DOCUMENT_RESOURCE_NOT_FOUND', reason: 'alias-version-not-registered' };
+  await assert.rejects(service.readResource({ ...args, resourceUri }), missing);
 
   source.replace('second deck bytes');
-  for (const supplied of [cursor, '']) {
-    await assert.rejects(service.readResource({ ...args, resourceUri, cursor: supplied }), stale);
-  }
-  await assert.rejects(service.readResource({ ...args, cursor }), stale);
-  await assert.rejects(service.readResource({ ...args, cursor: '' }), foreign);
-  const current = await service.readResource({ ...args, resourceUri });
+  await assert.rejects(service.readResource({ ...args, resourceUri }), missing);
+  const current = await service.readResource(args);
   assert.equal(current.resourceUri, resourceUri);
-  assert.notEqual(current.cursor, cursor);
+  assert.equal(current.source.version, 2);
+  assert.equal((await service.readResource({ ...args, resourceUri })).source.version, 2);
 });
 
-test('a cursor on a changed Word source is refused; an omitted cursor rebinds the route', async t => {
+test('a numbered Word reading uses its saved projection while its current alias rebinds', async t => {
   const worker = wordWorker();
   const { service } = await serviceFor(t, worker);
   const source = memorySource('notes.docx', 'first line\nsecond line');
   const args = { source, format: 'docx' };
-  const stale = { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED', message: staleMessage('notes.docx') };
-  const foreign = { code: 'DOCUMENT_RESOURCE_SOURCE_CHANGED', message: foreignMessage('notes.docx') };
-
   const first = await service.readResource(args);
-  const { resourceUri } = first;
-  await assert.rejects(service.readResource({ ...args, resourceUri, cursor: '' }), foreign);
+  const currentUri = first.resourceUri.replace('/versions/1/', '/');
 
   source.replace('changed first\nchanged second');
   const scans = () => worker.calls.filter(op => op === 'word_build').length;
   const before = scans();
-  await assert.rejects(service.readResource({ ...args, resourceUri, cursor: '' }), stale);
-  await assert.rejects(service.readResource({ ...args, resourceUri, cursor: first.cursor }), stale);
-  assert.equal(scans(), before, 'a supplied cursor never rebuilds the reading of the changed source');
-  await assert.rejects(service.readResource({ ...args, cursor: '' }), foreign);
+  const historical = await service.readResource({ ...args, resourceUri: first.resourceUri });
+  assert.deepEqual(historical, withoutSourceHash(first));
+  assert.equal(scans(), before);
 
-  const rebound = await service.readResource({ ...args, resourceUri });
+  const rebound = await service.readResource({ ...args, resourceUri: currentUri });
   assert.equal(rebound.lines[0].text, 'changed first');
-  assert.notEqual(rebound.cursor, first.cursor);
+  assert.equal(rebound.source.version, 2);
 });
 
 test('a deadline or backend failure of a structural parse is retried; only a source failure is recorded', async t => {

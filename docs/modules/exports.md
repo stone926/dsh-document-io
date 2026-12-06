@@ -4,7 +4,7 @@
 
 ## 公开选择和格式
 
-必填参数为 `file_path` 和 `format`，可选参数为 `output_dir`、`pages`、`sheet`、`range` 和 `include_assets`。原文件路径可直接导出。docio 叶已经选定内容，与页或工作表选择器互斥。顶层文件名别名选择本次授权来源的当前表示。显式 `revisions/<32位小写十六进制数>/` 路径要求别名当前登记的修订号与授权来源的实际字节均相符。请求过期时返回 `DOCUMENT_RESOURCE_SOURCE_CHANGED`。
+必填参数为 `file_path` 和 `format`，可选参数为 `output_dir`、`pages`、`sheet`、`range` 和 `include_assets`。原文件路径可直接导出。docio 叶已经选定内容，与页或工作表选择器互斥。普通 mount 选择当前版本；`versions/N/` 路径选择已登记的历史版本。
 
 | 格式 | 当前输出含义 |
 |---|---|
@@ -40,7 +40,7 @@ Word 各格式均有 `issues.json` 和 `coverage.json`。源文件路径可直�
 
 完整 DOC 正文导出另附 `legacy-storage-evidence.json`，保存原始 ObjectPool 的数学表示、诊断及存储身份；流原字节进入独立 binary 文件与 `embedded-sources.json`。该证据标记 `liveUsage=unverified`、`bodyMapping=unknown`，不作为正文公式追加。局部段落/对象导出不携带整份原始存储盘点；显式 legacy 资源导出只携带选定存储。
 
-导出在绑定的来源修订上准备包内文件。PDF 页图和需要再次调用图像读取器的同文档资产使用该修订的 URI，已提取的演示稿图片直接按本次选择的工件摘要读取。可移植导出在同文档资产读取报告来源变更、修订不符或访问被拒时终止。PDF 导出按源映射改写生成的页图提示。启用 `include_assets` 时，Markdown 和 HTML 另提供指向包内页图的链接。
+导出在所选内容版本上准备包内文件。PDF 页图和需要再次调用图像读取器的同文档资产使用该版本的 URI，已提取的演示稿图片直接按本次选择的工件摘要读取。可移植导出在同文档资产读取报告来源变更、版本不符或访问被拒时终止。PDF 导出按源映射改写生成的页图提示。启用 `include_assets` 时，Markdown 和 HTML 另提供指向包内页图的链接。
 
 ## Bundle 提交
 
@@ -59,7 +59,7 @@ bundle 内的文件名是以 `/` 分段的相对路径，清单的 `files[].rela
 
 ## 导出结果与诊断
 
-导出结果的 v5 值保留目标目录、文件摘要、字节数及 manifest 路径。`manifest.json` 和返回值中的 `source.revisionRoot` 记录导出所用文档修订。存在主文件时，`bundle.mainFile` 保存它的显示路径。模型文本列出目标、主文件、最多八个载荷文件路径、其余数量、manifest 路径及来源修订根。可见损失由结构化 `notes` 的模板生成，详细诊断保存在导出记录里面。
+导出结果的 v5 值保留目标目录、文件摘要、字节数及 manifest 路径。`source.version` 和 `source.versionRoot` 标识导出所选版本。存在主文件时，`bundle.mainFile` 保存它的显示路径。模型文本列出目标、主文件、最多八个载荷文件路径、其余数量及 manifest 路径。导出不消费挂载上待显示的文档内容变化提示；导出期间解析的嵌套资产绑定到与来源相同的私有状态。可见损失由结构化 `notes` 的模板生成，详细诊断保存在导出记录里面。
 
 导出参数和后端能力错误使用宿主文档错误。文件系统错误使用 provider 的 `FsErrorCode`，受限文件系统缺少策略服务时返回独立的宿主错误 `FS_SANDBOX_UNAVAILABLE`。
 

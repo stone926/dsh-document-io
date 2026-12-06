@@ -2,9 +2,9 @@
 
 共享 `reading-semantics.ts` 管理抽取告警与阅读影响计数。图片格与无原生文本页属于 deferred-visual，未解码符号等抽取损失属于 degraded。阅读窗口通过结构化事实和相关注记提示已知损失，完整明细保存在诊断资源。PPTX 的 `compatibility-audit.json` 保存字体映射、slide/notes 页序和空公式来源，`source-map.json` 的 layout 保存坐标准入与来源顺序边界。
 
-资源读取由 [document-resources.ts](../../src/document-resources.ts) 协调，持久化由 [resource-registry.ts](../../src/resource-registry.ts) 承担。[reading-facts.ts](../../src/reading-facts.ts) 提供行范围、单元跨度、修订令牌和诊断 DTO 转换。
+资源读取由 [document-resources.ts](../../src/document-resources.ts) 协调，持久化由 [resource-registry.ts](../../src/resource-registry.ts) 承担。[reading-facts.ts](../../src/reading-facts.ts) 提供行范围、单元跨度、版本字段和诊断 DTO 转换。
 
-[resource-binding.ts](../../src/resource-binding.ts) 处理来源绑定、后端和配方识别、路由解析和续读校验。[resource-window.ts](../../src/resource-window.ts) 生成窗口候选与搜索、大纲共用的叶摘要。[resource-projection.ts](../../src/resource-projection.ts) 生成结构化正文、图表资源和幻灯片叶，并由 [workbook-resources.ts](../../src/workbook-resources.ts) 生成工作表叶、详情和重算资源。[portable-export.ts](../../src/portable-export.ts) 根据已绑定叶准备可移植导出并调用相应格式的导出实现。
+[resource-binding.ts](../../src/resource-binding.ts) 处理来源绑定、后端和配方识别、路由解析和版本选择。[resource-window.ts](../../src/resource-window.ts) 生成窗口候选与搜索、大纲共用的叶摘要。[resource-projection.ts](../../src/resource-projection.ts) 生成结构化正文、图表资源和幻灯片叶，并由 [workbook-resources.ts](../../src/workbook-resources.ts) 生成工作表叶、详情和重算资源。[portable-export.ts](../../src/portable-export.ts) 根据已绑定叶准备可移植导出并调用相应格式的导出实现。
 
 ## 阅读事实
 
@@ -28,29 +28,29 @@
 
 长行折行时，块、单元跨度和引用行范围按同一映射重算。窗口依据已记录的行范围与 `scope` 选取相交引用和整叶导航。无行范围和 `scope` 的引用保存在叶证据中。
 
-`DocumentService.readResource` 经 `DocumentResources.read` 返回 [WindowCandidate](../../src/read-window-types.ts)。候选包含当前叶的 URI、根 URI、路径、来源、行号、总行数、修订令牌、页或工作表选择、结构化标题事实，以及裁剪到候选范围的单元。候选按显式 `limit` 或配置的 `readLimit` 取行，并以原始 `N: text\n` 的 UTF-8 字节数检查 `readMaxBytes`。存在正文时始终交付第一行，供展示层按需截短。候选携带去重的叶告警和范围相交或整叶有效的引用。可视对象数取自当前阅读的计数，独立证据叶不继承全文计数。PDF 的缺文字层页数也按当前阅读的页集合统计。中途进入工作表时，候选可携带表标记、首个完整源行和从上方延伸到当前源行的合并值。
+`DocumentService.readResource` 经 `DocumentResources.read` 返回 [WindowCandidate](../../src/read-window-types.ts)。候选包含当前叶的 URI、根 URI、路径、来源、行号、总行数、版本号、页或工作表选择、结构化标题事实，以及裁剪到候选范围的单元。候选按显式 `limit` 或配置的 `readLimit` 取行，并以原始 `N: text\n` 的 UTF-8 字节数检查 `readMaxBytes`。存在正文时始终交付第一行，供展示层按需截短。候选携带去重的叶告警和范围相交或整叶有效的引用。可视对象数取自当前阅读的计数，独立证据叶不继承全文计数。PDF 的缺文字层页数也按当前阅读的页集合统计。中途进入工作表时，候选可携带表标记、首个完整源行和从上方延伸到当前源行的合并值。
 
 ## 绑定表示
 
 所有格式使用文件名作为公开别名，例如 `docio://报告.pdf/reading.txt` 和 `docio://book.epub/reading.txt`。顶层别名按工作区内的来源标识 `sourceIdentity` 与文件系统提供者的 `world` 分配。顶层 PDF 另计会话的 `scope`。别名保留可见 Unicode，空白、URI 分隔符以及 `!'()*` 按百分号编码，解析时只解码一次。同名来源按父目录名或数字序号消歧。
 
-每次调用由宿主重新授权原来源，`bind` 核对来源身份并取得字节快照。私有 `state.key` 包含来源路径、身份、内容摘要、执行 world 和阅读配方，PDF 另含 scope。PDF、PPT/PPTX 和 XLS/XLSX 的页、幻灯片、表和范围共享该修订，选择由叶路径表示。首次文字绑定登记解析后端身份，图片读取可独立登记渲染结果。未带修订号或 cursor 的顶层 URI 在来源改变时按当前快照重新绑定，并在新修订中打开同一路径。已从来源移除的叶由所属格式报告资源或范围错误。
+每次调用由宿主重新授权原来源，`bind` 核对来源身份并取得字节快照。私有状态绑定来源路径、身份、内容摘要、执行 world 和阅读配方，PDF 另含 scope。PDF、PPT/PPTX 和 XLS/XLSX 的页、幻灯片、表和范围共享该状态，选择由叶路径表示。首次文字绑定登记解析后端身份，图片读取可独立登记渲染结果。公开别名为其内容状态分配递增版本号，并以版本索引指向对应的私有 mount；普通 URI 选择当前版本，`versions/N/` 选择指定版本。已观察过的来源字节可复用其私有 mount，同时保留别名的版本历史与叶行号。已从来源移除的叶由所属格式报告资源或范围错误。
 
-服务在 `source.revisionRoot` 返回形如 `docio://报告.pdf/revisions/<32位小写十六进制数>/` 的根 URI，修订号取私有 key 的前 32 位。根下的叶可用于读取、图像核对和导出。显式修订请求核对别名当前指向的 key 以及实际来源的 SHA-256。其中任一不匹配即返回 `DOCUMENT_RESOURCE_SOURCE_CHANGED`。从该根读取时，结果的 `resourceUri` 保留所选修订。
+当一个此前登记的公开别名观察到来源字节变化时，会把一次性内容变化提示记入该别名的持久状态。当前版本的下一次成功文档读取在 `<content>` 的第一行输出 `(Note: The document content has changed.)`；文本、搜索、大纲及图像读取（包括 `read(view="image")` 和 `read_image`）共用提示。每个别名对每次观察到的变化只显示一次，状态在重启后保留。历史版本读取和导出不消费提示；初始登记和仅读取配方变化不产生提示。失败读取不消费提示。结果通过 `source.version`、`source.versionRoot`、`resourceUri` 和 `window.next.file_path` 报告并保留所选版本。读取响应的 `root` 等于 `source.versionRoot`；稳定 mount 本身不带 `/versions/N/`，历史资源 URI 固定到具体版本。
 
-PowerPoint 的 `embedded-documents/index.txt` 和 `slides/N/embedded-documents/index.txt` 列出各自阅读范围内可独立打开的嵌入文档。同目录的 `data.json` 保存每处形状、包内关系、载荷摘要及可取得的原文件名。正文在相应对象处给出相对于父阅读根的 `embedded/<文件名>`。宿主接受嵌入文档地址及其显式 `/reading.txt` 路由，两者指向同一个阅读叶。保存的对象预览仍是独立图像资源。
+PowerPoint 的 `embedded-documents/index.txt` 和 `slides/N/embedded-documents/index.txt` 列出各自阅读范围内可独立打开的嵌入文档。同目录的 `data.json` 保存每处形状、包内关系、载荷摘要及可取得的原文件名。相应对象的正文标记或相关资源给出完整的子文档版号 URI。宿主接受嵌入文档地址及其显式 `/reading.txt` 路由，两者指向同一个阅读叶。保存的对象预览仍是独立图像资源。
 
 子文档按父来源身份、父别名、格式和嵌入对象地址确定身份。OLE 保存且在演示稿中可验证为唯一的原文件名直接作为地址。无名、重名或无法确认唯一性的对象使用 SHA-256 前缀和实际格式后缀。旧式 PPT 转换副本中可核验的 OOXML 子文档按排序后的成员名和展开内容计算地址摘要，其他载荷按实际字节计算。实际保存的子文档字节另有完整 SHA-256 用于校验。摘要路径从 12 位前缀开始，地址冲突时使用更长的前缀，同一地址可供多个放置位置引用。
 
-嵌入文档登记保存最外层演示稿的来源身份、world 和内容摘要。使用子文档路径时，宿主重新授权最外层演示稿并校验这些字段。演示稿变更后，读取已登记的子文档会遇到来源变更错误，直至父文档中包含该对象的读取重新提取并验证它。同一子地址可以随这次提取指向新的私有修订。首次打开子文档时由相应 Office 阅读器生成正文与子资源。演示稿中的完整子文档最多展开两层。
+嵌入文档登记保存最外层演示稿的来源身份、world 和内容摘要。访问子文档时，宿主重新授权最外层演示稿。带版号的子文档地址选择已校验的保存载荷。普通子文档别名还核对父文件的当前摘要。父内容再次出现时，注册表通过有界索引恢复关联的子文档快照并为当前绑定分配新版本。父内容尚未登记时，父文档读取提取并验证子载荷后建立关联。历史父版本可以按需登记子版本并保留现有的当前版本指针。首次打开子文档时由相应 Office 阅读器生成正文与子资源。演示稿中的完整子文档最多展开两层。
 
-读取文本窗口时，服务生成 `cursor`，取 `c_` 加 `sha256(JSON([state.key, route, 叶内容标识]))` 的前 16 个十六进制字符。Word 的持久化投影使用内容寻址的产物名，按需投影的叶使用源图身份、投影选项或它所呈现的状态摘要。其他格式使用叶或 journal 的 digest。同一修订的路径和 URI 窗口返回同一令牌。参数存在即参与续读校验，空字符串也算已提供；来源已变更或令牌不匹配时返回 `DOCUMENT_RESOURCE_SOURCE_CHANGED`。`DocumentResources` 按阅读地址（来源身份、world、选择和路由）在进程内记住最近签发的令牌：冻结 URI 的来源哈希已变，或令牌是同一地址此前签发的旧令牌时，消息为 `<文件名> changed after the earlier lines were read, so their line numbers no longer apply. Read it again from offset=1 without cursor.`；其余不匹配的令牌无法判定来历，消息同时说明两种可能：`The cursor does not belong to the current reading of <文件名>. Either <文件名> changed after the earlier lines were read, or the cursor comes from another document, page, sheet or resource. Read again from offset=1 without cursor.`。宿主适配层先核对令牌形状，不是 `c_` 加 16 个十六进制字符的值以 `INVALID_ARGS` 拒绝。
+文本窗口通过 `offset` 与所选版本的固定行号续读。`window.next.file_path` 标识同一叶与版本。Word 的持久化投影使用内容寻址的产物名，按需投影的叶使用源图身份、投影选项或它所呈现的状态摘要。其他格式使用叶或 journal 的 digest。历史版本保留原有内容与行号。
 
-登记的阅读配方版本或 Office 输入策略变化时，未带修订号或 cursor 的顶层别名可重新建立表示并保留所选路由。携 cursor 或显式修订的读取在已登记的配方与实现版本不符时返回 `DOCUMENT_RESOURCE_RECIPE_CHANGED`。
+登记的阅读配方版本或 Office 输入策略变化时，顶层别名可重新建立表示并保留所选路由。历史版本仍对应其已保存的来源表示。
 
 Word 的 `meta.json` 按记录排版较长的书签和分节清单，对象键、值、来源定位和顺序与源图一致。Word 的 `coverage.json` 保存源职责数、已表示与未解决的计数、未解释部件数及可读故事边界，`issues.txt` 保存逐项问题。窗口标题使用结构化的绘图残留数与纯视觉对象数。正文内联短文本框、脚注、尾注和批注，文档注记引导读取 `index.txt` 中的其它故事。
 
-解析健康身份按有效格式缓存在服务内。Word 核对源图与数学配方，演示稿核对解析器和影响提取的预算，PDF 原生文字与页图分别取得后端身份。通过原文件路径读取 PDF、演示稿或工作簿的文字时，若解析器指纹与已登记的指纹不同，服务为当前指纹选择独立修订。通过原文件路径读取图片时可复用来源和配方相符的当前修订。
+解析健康身份按有效格式缓存在服务内。Word 核对源图与数学配方，演示稿核对解析器和影响提取的预算，PDF 原生文字与页图分别取得后端身份。通过原文件路径读取 PDF、演示稿或工作簿的文字时，若解析器指纹与已登记的指纹不同，服务为当前指纹登记独立表示版本。通过原文件路径读取图片时可复用来源和配方相符的当前版本。
 
 ## PDF 原生文字
 
@@ -106,8 +106,8 @@ PDF 的文本叶由 [pdf-routes.ts](../../src/pdf-routes.ts) 的路由文法确�
 | `reading.txt` | 完整选定内容的固定正文 |
 | `totalLines` | 固定正文或叶的实际行数 |
 | `units` | 窗口内的页、幻灯片、工作表或章节范围 |
-| `cursor` | 该叶的修订令牌，各窗口相同 |
-| `window.next` | 同一资源 URI，offset 为实际最后返回行 + 1，并带同一 `cursor` |
+| `window.next.file_path` | 同一叶的 URI，并保留版本路径 |
+| `window.next.offset` | 下一窗口起始行，为实际最后返回行 + 1 |
 
 后续窗口只读已完成固定文本，不触发后续页提取。任意合法 offset 从全文截取；EOF+1 允许空窗，更远报越界。`window.next` 始终使用最后实际返回行 + 1，不把 context 计入正文。
 
@@ -117,11 +117,11 @@ PDF 页范围转换为 `units.exact: true`，连续覆盖窗口正文。根正�
 
 ## 搜索和大纲
 
-`readNavigation` 与行窗口共用来源绑定、叶选择、修订令牌校验及格式处理，提供叶的完整行序列、单元跨度、标题块起始行和告警。搜索在固定文本上对每行做 NFKC 与 Unicode 默认大小写折叠后执行字面子串匹配。跨相邻两行时，两端均为东亚文字则直接连接，否则插入一个空格。跨行命中归于第一行，每个行号最多返回一次。超过 160 个码点的命中行显示命中位置附近的片段：片段在字素边界截取，被截的一端带 `…`，行尾附 `(excerpt: chars A-B of N)` 给出片段在原行中的码点范围，因此源文本自带的省略号不会被当成截断。命中词比片段长时从命中起点显示。输出上限很紧时片段围绕命中位置继续缩短，范围标注保持准确。
+`readNavigation` 与行窗口共用来源绑定、叶选择、版本选择及格式处理，提供叶的完整行序列、单元跨度、标题块起始行和告警。搜索在固定文本上对每行做 NFKC 与 Unicode 默认大小写折叠后执行字面子串匹配。跨相邻两行时，两端均为东亚文字则直接连接，否则插入一个空格。跨行命中归于第一行，每个行号最多返回一次。超过 160 个码点的命中行显示命中位置附近的片段：片段在字素边界截取，被截的一端带 `…`，行尾附 `(excerpt: chars A-B of N)` 给出片段在原行中的码点范围，因此源文本自带的省略号不会被当成截断。命中词比片段长时从命中起点显示。输出上限很紧时片段围绕命中位置继续缩短，范围标注保持准确。
 
 大纲从单元跨度取起始行。PDF 仅列物理页，工作簿列工作表。演示文稿和电子书使用投影的 `title` 与 `section_header` 块及行首标题记号，Word 使用投影中的 `#` 标题记号。单元标记后紧跟标题时，该标题合入同一条目。没有自带标记行的单元（电子书章节）以 `[section N "标签"]` 开头：首行是与标签相同的标题时条目只显示标题，有标签而首行不是标题时条目只显示标签，没有标签时显示首行。条目中的标题或首行超过 160 个码点时按正文窗口的截断记法缩短。电子书同时使用目录和内链映射到实际正文行的目标，即使目标位于普通段落内。源结构中没有可定位正文的目标仍保存在电子书索引或章节证据。标题覆盖取决于源样式和投影保留的证据。
 
-两种视图均保留原行号，使用字节预算及可选条目数量分页。存在后页时，`more.offset` 为最后返回条目的原行号加一。页尾给出续读或从条目读正文所需的 `offset` 与 `cursor`，以及本次调用须保留的 page、sheet、range 选择器；按命中行号调用普通 read 可读取正文及相邻行。对已发布叶进行搜索或生成大纲可复用固定文本及结构事实。
+两种视图均保留原行号，使用字节预算及可选条目数量分页。存在后页时，`more.offset` 为最后返回条目的原行号加一。页尾给出续读或从条目读正文所需的 `offset` 与版本化文件路径，以及本次调用须保留的 page、sheet、range 选择器；按命中行号调用普通 read 可读取正文及相邻行。对已发布叶进行搜索或生成大纲可复用固定文本及结构事实。
 
 ## 投影与资源发现
 
@@ -155,7 +155,7 @@ Word 保留实际 TAB；生成标记、URI 和证据 JSON/XML 行保持完整。
 
 PDF 原生页文本保留抽取顺序及物理页映射。全书版面、表格和公式关系需要通过页图查看。
 
-别名刷新、嵌入文档和修订证据的回归用例见 [alias-revisions.test.js](../../test/alias-revisions.test.js)。窗口、告警与来源单元用例见 [resources-v4.test.js](../../test/resources-v4.test.js)、[core-facts.test.js](../../test/core-facts.test.js)。锁、缓存和字节校验见 [存储模块](storage-and-lifecycle.md)。
+别名刷新、嵌入文档和来源证据的回归用例见 [alias-revisions.test.js](../../test/alias-revisions.test.js)。窗口、告警与来源单元用例见 [resources-v4.test.js](../../test/resources-v4.test.js)、[core-facts.test.js](../../test/core-facts.test.js)。锁、缓存和字节校验见 [存储模块](storage-and-lifecycle.md)。
 
 大纲采用来源块的标题标识、单元边界和电子书目录地标。搜索和大纲扫描在行批次之间让出事件循环，并检查宿主的取消信号与总时限。
 

@@ -72,13 +72,10 @@ export function assertDocioRead(input: unknown): PublicRead {
 }
 
 export function assertDocioInvariants(value: PublicRead): PublicRead {
-  const { mount, route, revision } = parseResourceUri(value.resourceUri);
+  const { mount, route, version } = parseResourceUri(value.resourceUri);
   requireValue(value.source.mount === mount, 'Document source and resource mount do not match.');
-  if (value.source.revisionRoot) {
-    const pin = parseResourceUri(value.source.revisionRoot);
-    requireValue(pin.mount === mount && pin.revision && (!revision || pin.revision === revision)
-      && value.source.revisionRoot === resourceUri(mount, '', pin.revision), 'Document revision root does not match the reading.');
-  }
+  requireValue(value.source.version === version && value.source.versionRoot ===
+    (version === undefined ? undefined : resourceUri(mount, '', version)), 'Document source and resource version do not match.');
   for (const note of value.notes) {
     requireValue((note.count === undefined || count(note.count))
       && (!note.unit || (note.scope === 'unit' && positive(note.unit.index))), 'Invalid document note count or unit.');
@@ -91,9 +88,8 @@ export function assertDocioInvariants(value: PublicRead): PublicRead {
       'Document image dimensions or byte length are invalid.');
     return value;
   }
-  requireValue(value.route === route && value.root === resourceUri(mount, ''),
+  requireValue(value.route === route && value.root === (value.source.versionRoot ?? resourceUri(mount, '')),
     'Document root and route do not identify the reading.');
-  requireValue(/^c_[0-9a-f]{16}$/.test(value.cursor), 'Invalid document revision token.');
   requireValue(Number.isSafeInteger(value.totalLines) && value.totalLines >= 0, 'Invalid document line total.');
   requireValue([value.omitted.notes, value.omitted.related, value.omitted.diagnostics].every(count),
     'Invalid omitted entry count.');
@@ -132,7 +128,7 @@ export function assertDocioInvariants(value: PublicRead): PublicRead {
     requireValue(value.window.stop === 'end' && following === null, 'Invalid end of reading.');
   } else {
     requireValue(value.window.stop !== 'end' && following && following.offset === next
-      && following.file_path === value.resourceUri && following.cursor === value.cursor,
+      && following.file_path === value.resourceUri,
     'Invalid document continuation.');
   }
   let previous = 0;

@@ -24,6 +24,7 @@ import { tableHtml } from './resource-projection.js';
 import { prepareSlideExport, slideExportImage } from './pptx-export.js';
 import { readPresentationEvidence } from './presentation-evidence.js';
 import { canRenderTableAsMarkdown, escapePortableMarkdown, tableMarkdown } from './portable-text.js';
+import { resourceUri } from './resource-uri.js';
 
 export interface PortableImageAsset {
   route: string;
@@ -69,17 +70,19 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
   const authorizedSource = args.source;
   const bound = await owner.bind({ ...args, intent: format === 'png' ? 'image' : 'text' });
   args = bound.args;
+  const requestedRoute = args.resourceUri ? parseResourceUri(args.resourceUri).route : undefined;
   const imageArgs = { ...args, ...(bound.state.source.embedding && { source: authorizedSource }),
-    ...(args.resourceUri && { resourceUri: owner.registry.revisionUri(bound.state, parseResourceUri(args.resourceUri).route) }) };
+    ...(requestedRoute && { resourceUri: resourceUri(owner.registry.addressName(bound.state.mount), requestedRoute, bound.version) }),
+    expectedResourceMount: bound.state.mount };
   if (isEbook(args.format) && (args.pages !== undefined || format === 'png' && !args.resourceUri)) fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks have no fixed physical page numbers. Export without pages, or export an embedded image URI as PNG.');
   if (args.pages !== undefined && format !== 'png' && args.format !== 'pdf' && !isPresentation(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no physical page text mapping; use PNG print pages or structural selection.');
   const delimited = format === 'csv' || format === 'tsv';
-  if (isWord(args.format)) return owner.word.export(bound, args.resourceUri ? parseResourceUri(args.resourceUri).route : 'reading.txt');
+  if (isWord(args.format)) return owner.word.export(bound, requestedRoute ?? 'reading.txt');
   if (format === 'source') fail('INVALID_ARGUMENT', 'Source export is available for Word resources.');
   if (delimited && (args.format === 'pdf' || !args.resourceUri && !isWorkbook(args.format))) fail('INVALID_ARGUMENT', DELIMITED_SOURCE);
-  if (args.format === 'pdf' && format !== 'png') return owner.pdf.export(bound, args.resourceUri ? parseResourceUri(args.resourceUri).route : 'reading.txt');
+  if (args.format === 'pdf' && format !== 'png') return owner.pdf.export(bound, requestedRoute ?? 'reading.txt');
   let state = bound.state;
-  let route = args.resourceUri ? parseResourceUri(args.resourceUri).route : 'reading.txt';
+  let route = requestedRoute ?? 'reading.txt';
   if (format !== 'png' && isWorkbook(state.format)) {
     const selection = args.resourceUri
       ? !state.resources[route] && (workbookReadingRoute.test(route) || workbookSelectionSidecarRoute.test(route)) && route
@@ -170,9 +173,10 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
         if (embedded) return embedded;
       }
       const address = reference.uri && parseResourceUri(reference.uri);
-      const uri = address && address.mount === state.alias
-        ? owner.registry.revisionUri(state, address.route) : reference.uri;
-      return owner.render({ ...imageArgs, imageOutput: 'attachment', resourceUri: uri ?? undefined, selection: undefined });
+      const local = address && address.mount === state.alias;
+      const imageUri = local ? resourceUri(address.mount, address.route, bound.version) : reference.uri ?? undefined;
+      return owner.render({ ...imageArgs, imageOutput: 'attachment', resourceUri: imageUri, selection: undefined,
+        expectedResourceMount: local ? state.mount : undefined });
     };
     if (delimited) {
       const raw = resource.raw;
@@ -269,7 +273,7 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
   }
   checkedExportBytes(files.reduce((n, file) => n + file.data.length, 0), owner.config.maxArtifactBytes);
   aborted(args.signal);
-  return { format, main, files, source: owner.sourceDto(state), representation, selection,
+  return { format, main, files, source: owner.sourceDto(state, bound.version), representation, selection,
     coverage: { selectedProcessingComplete: true, projectionComplete: true, assets,
       semanticQuality: resource && 'semanticQuality' in resource && resource.semanticQuality === 'known-loss'
         || resource && 'sourceAccounting' in resource && resource.sourceAccounting?.semanticQuality === 'known-loss'
