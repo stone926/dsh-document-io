@@ -10,9 +10,10 @@ import { isPresentation, isWord, isWorkbook } from './document-formats.js';
 import { alert, fail, ref } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { workbookReadingRoute } from './workbook-routes.js';
-import { IMAGE_RESOURCE_LEAF, resourceUri, storedImageRoute } from './resource-uri.js';
+import { IMAGE_RESOURCE_LEAF, resourceUri, storedImageRoute, VERSION_HISTORY_ROUTE } from './resource-uri.js';
 
 type ReadingWindow = Pick<DocumentResources, 'config' | 'registry' | 'sourceDto'>;
+type ModelAddress = { useStableAlias?: true };
 
 function activeMergesForRow(
   rows: readonly import('./grid-types.js').WorksheetRowRun[] | undefined,
@@ -180,8 +181,9 @@ export function windowCandidate(
   offset: number,
   limit: number,
   version: number,
+  modelAddress?: ModelAddress,
 ): WindowCandidate {
-  const { units: fullUnits, ...summary } = readingSummary(owner, state, route, resource, version);
+  const { units: fullUnits, ...summary } = readingSummary(owner, state, route, resource, version, modelAddress);
   const { totalLines } = summary;
   if (offset > totalLines + 1) fail('OFFSET_OUT_OF_RANGE', `Offset is beyond the ${totalLines}-line selected view.`);
   const lines: ReadingLine[] = [];
@@ -219,7 +221,7 @@ export function windowCandidate(
 
 export function readingSummary(
   owner: Pick<ReadingWindow, 'registry' | 'sourceDto'>,
-  state: ResourceState, route: string, resource: TextResource, version: number,
+  state: ResourceState, route: string, resource: TextResource, version: number, modelAddress?: ModelAddress,
 ): FrozenReadingSummary {
   const pdf = resource.pageSpans
     ? pdfUnits(resource.pageSpans, state.sourcePageCount ?? resource.pageSpans.length)
@@ -232,17 +234,22 @@ export function readingSummary(
       { params: { declaredFormat, detectedFormat: state.format } }));
   }
   const part = readingPart(route, resource, leafUnits);
+  const history = route === VERSION_HISTORY_ROUTE;
+  const useStableAlias = history || modelAddress?.useStableAlias === true;
+  const shownVersion = useStableAlias ? undefined : version;
+  const mount = state.alias ?? state.mount;
+  const root = resourceUri(mount, '', shownVersion);
   return {
-    resourceUri: resourceUri(state.alias ?? state.mount, route, version),
-    root: resourceUri(state.alias ?? state.mount, '', version),
+    resourceUri: modelAddress && route === 'reading.txt' ? root.slice(0, -1) : resourceUri(mount, route, shownVersion),
+    root,
     route,
-    source: owner.sourceDto(state, version),
+    source: owner.sourceDto(state, version, useStableAlias),
     totalLines: resource.lineWindow?.total ?? resource.lines.length,
     alerts,
-    facts: readingHeaderFacts(state, route, resource, leafUnits),
+    facts: history ? { quality: 'not-verified' } : readingHeaderFacts(state, route, resource, leafUnits),
     ...(part ? { part } : {}),
     ...(leafUnits ? { units: { ...leafUnits, exact: pdf !== undefined } } : {}),
-    diagnosticsRoute: diagnosticsRoute(state.format, route),
+    ...(history ? {} : { diagnosticsRoute: diagnosticsRoute(state.format, route) }),
   };
 }
 

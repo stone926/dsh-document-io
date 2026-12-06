@@ -67,11 +67,13 @@ read、`read_image` 和 export 先确认参数是对象；read 与 export 再拒
 
 工具返回 `schemaVersion=5` 的 `docio-text`、`docio-search`、`docio-outline`、`docio-image` 或 `docio-export`。普通文本和图片继续由其宿主 provider 处理。
 
-文本输出依次包含路径、类型、内容区域。内容区域包含一行资源根与文档事实、当前窗口适用的提示和相关资源、带编号的正文及一行页尾。标题显示来源的 `root`，它等于本次读取版本的 `source.versionRoot`。正文的相对标记以该版本根 `root` 为基准。源文本的换行与控制字符在单个编号行内转义。Word 附属 story 可从根下的 `index.txt` 找到，PDF 物理页索引在 `page-index.json`。
+文本输出依次包含路径、类型、内容区域。内容区域包含一行资源根与文档事实、当前窗口适用的提示和相关资源、带编号的正文及一行页尾。标题显示来源的 `root`。固定版号读取的 `root` 等于 `source.versionRoot`；普通别名在首次观察到来源字节变化前使用稳定别名根，此后使用当前版本根。正文的相对标记以标题给出的 `root` 为基准。源文本的换行与控制字符在单个编号行内转义。Word 附属 story 可从根下的 `index.txt` 找到，PDF 物理页索引在 `page-index.json`。
 
-此前已登记的来源字节发生变化后，该挂载当前版本的下一次成功文档读取在 `<content>` 的第一行输出 `(Note: The document content has changed.)`。文本、搜索、大纲和图像读取共用这条提示状态；图像读取包括 `read(view="image")` 与 `read_image`。每个公开别名对每次观察到的字节变化显示一次，状态持久化并可跨服务重启。历史版本读取和导出不消费提示；初次登记和仅阅读配方变化不会显示提示。失败的读取不消费提示。结果公开 `source.version` 和 `source.versionRoot`；叶的 `resourceUri` 与续读的 `window.next.file_path` 保留所选版本。续读使用偏移量。
+此前已登记的来源字节发生变化后，当前版本的下一次成功文档读取在 `<content>` 第一行输出 `(Note: The document content has changed.)`。首次变化时，随后另有一行 `(List versions with file_path="docio://.../versions". Append /N to that URI to read version N.)`；长别名以输出中显示的地址为准。canonical/metadata 的 `versionHistoryHelp` 在该行出现时为 `true`。该别名后续变化只显示通知行。文本、搜索、大纲和图像读取共用提示状态；图像读取包括 `read(view="image")` 与 `read_image`。每个公开别名对每次观察到的字节变化显示一次，状态持久化并可跨服务重启。历史版本读取、`/versions` 列表和导出不消费提示；初次登记和仅阅读配方变化不会显示提示。失败的读取不消费提示。结果公开 `source.version`；固定版号读取始终提供 `source.versionRoot`，普通别名读取在观察到来源字节变化后提供。`resourceUri` 与 `window.next.file_path` 在首次变化前使用稳定别名，在此之后固定所选版本。续读使用偏移量。
 
-省略叶路径的文档 URI 默认读取 `reading.txt`。演示稿的嵌入文档标记或相关资源给出完整的子文档版号 URI。打开后，子文档的续读 URI 和资源根包含嵌入路径与子文档版号。
+读取 `docio://<mount>/versions` 使用有界的纯文本响应分页列出该公开别名的已提交版本，包括当前版本。列表项含版本号、可调用的版号根 URI 与当前标记，不含来源摘要，并返回普通 read 的完整 metadata。宿主先做一字节读取权限探测和实时来源 stat；列表读取别名索引，不解析文档内容、不建立或切换版本，也不消费内容变化提示。分页参数为 `offset` 和 `limit`。
+
+省略叶路径的文档 URI 默认读取 `reading.txt`。演示稿正文标记和嵌入文档索引对当前且未观察到来源字节变化的子版本给出稳定子文档地址；归档和原始来源 JSON 使用固定版号地址。相应资源指向同一个子文档阅读叶。
 
 未指定 `limit` 时，`documentReadBytes` 默认取 16384 字节，规划器可在接近预算时停在单元边界。显式 `limit` 以行计且受 `readLimit` 约束。完整输出遵守 `readMaxBytes`。非末窗口在页尾给出下一行号和 `window.next.file_path`，其中保留所选版本；调用方沿用该路径并传入下一 `offset`。
 

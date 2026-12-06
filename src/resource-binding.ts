@@ -13,7 +13,7 @@ import { fail } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { RECALCULATED_WORKBOOK } from './workbook-routes.js';
 import { embeddedOfficeSource } from './embedded-office-resources.js';
-import { IMAGE_RESOURCE_LEAF_PATTERN, isEmbeddedResourceMount, isImageResourceRoute, isPrivateResourceMount, resourceUri, type ParsedResourceUri } from './resource-uri.js';
+import { IMAGE_RESOURCE_LEAF_PATTERN, isEmbeddedResourceMount, isImageResourceRoute, isPrivateResourceMount, resourceUri, VERSION_HISTORY_ROUTE, type ParsedResourceUri } from './resource-uri.js';
 import type { Selection } from './grid-types.js';
 
 export const READING_VERSION = 'reading-v5.5.0-native';
@@ -54,11 +54,11 @@ export function worksheetImageSelection(state: ResourceState, route: string): Se
 type ResourceBinding = Pick<DocumentResources, 'service' | 'config' | 'registry' | 'backendIdentity'>;
 type BackendIdentity = Pick<DocumentResources, 'service' | 'config' | 'flights' | 'health'>;
 
-export function sourceDto(state: ResourceState, version?: number) {
+export function sourceDto(state: ResourceState, version?: number, useStableAlias = false) {
   const mount = state.alias ?? state.mount;
   return { displayPath: state.source.embedding?.root.sourcePath ?? state.source.sourcePath,
     format: state.format, mount, locationKind: locationKind(state.format),
-    ...(version !== undefined && { version, versionRoot: resourceUri(mount, '', version) }) };
+    ...(version !== undefined && { version, ...(!useStableAlias && { versionRoot: resourceUri(mount, '', version) }) }) };
 }
 
 function publicAddress(uri: string) {
@@ -201,6 +201,7 @@ async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source
 export async function bindResource(owner: ResourceBinding, args: ServiceArgs, selectedText = false): Promise<BoundResource> {
   aborted(args.signal);
   const parsed = args.resourceUri ? publicAddress(args.resourceUri) : undefined;
+  if (parsed?.route === VERSION_HISTORY_ROUTE) fail('RESOURCE_TYPE_MISMATCH', 'The version list is available as a text reading.');
   const refresh = parsed && args.expectedResourceMount === undefined && followsDocumentAlias(parsed);
   const borrowed = owner.service.routedSnapshot?.(args.source);
   const snapshot = borrowed ?? await owner.service.snapshot(args.source, args.format, args.signal);
@@ -315,7 +316,10 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
         aborted(signal); const data = await read(); aborted(signal); yield data;
       } };
     if (borrowed && !embedded && !archived) owner.service.shareInputSnapshot(frozen, borrowed);
-    return { state, source: frozen, args: { ...args, source: frozen }, version: selected.version, ...(refreshed && { refreshed: true }) };
+    const useStableAlias = args.modelRead && parsed?.version === undefined
+      && !await registry.hasSourceChanged(state.alias ?? state.mount, args.signal);
+    return { state, source: frozen, args: { ...args, source: frozen }, version: selected.version,
+      ...(useStableAlias && { useStableAlias: true }), ...(refreshed && { refreshed: true }) };
   } finally { if (!borrowed) await rm(snapshot.directory, { recursive: true, force: true }); }
 }
 

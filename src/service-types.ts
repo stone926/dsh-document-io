@@ -46,6 +46,7 @@ export interface ServiceArgs {
   page?: number; slidePages?: readonly number[]; selection?: Selection; sheet?: string; range?: string;
   offset?: number; limit?: number; parserFingerprint?: string;
   resourceUri?: string; intent?: 'image' | 'text'; exportFormat?: string; imageOutput?: 'attachment' | 'png';
+  modelRead?: true;
   expectedResourceMount?: string;
   pages?: string | number[]; include_assets?: boolean; dpi?: number; imageLimits?: ImageLimits;
   crop?: Crop; expectedPageCount?: number; derivation?: Record<string, unknown>;

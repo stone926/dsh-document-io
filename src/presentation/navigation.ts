@@ -5,10 +5,10 @@ import type { FrozenReading, NavigationLine } from '../reading-navigation.js';
 import { codePointLength, quote } from './escape.js';
 import { fitReadingExcerpt } from './excerpt.js';
 import { footerLimit, resumeArguments } from './footer.js';
-import { renderHeader, SOURCE_CHANGE_NOTE } from './header.js';
+import { renderHeader } from './header.js';
 import { notesInWindow, prepareNotes, renderNotes, selectNotes, type NotePool } from './notes.js';
 import {
-  assertEnvelope, envelopeBytes, escapeReadingLine, fitPrefix, numberedLineBytes, PREAMBLE_LIMIT, renderEnvelope,
+  assertEnvelope, envelopeBytes, escapeReadingLine, fitPrefix, numberedLineBytes, readingPreamble, renderEnvelope,
   type Envelope,
 } from './text.js';
 
@@ -39,9 +39,8 @@ function patternQuote(pattern: string, cap: number): string {
   return rendered;
 }
 
-function navigationPart(value: ReadingNavigation, header: string, sourceChanged?: true): string {
-  const noteLength = sourceChanged ? codePointLength(SOURCE_CHANGE_NOTE) + 1 : 0;
-  const cap = Math.max(20, PREAMBLE_LIMIT - codePointLength(header) - noteLength - 80);
+function navigationPart(value: ReadingNavigation, header: string, available: number): string {
+  const cap = Math.max(20, available - codePointLength(header) - 80);
   return value.kind === 'docio-outline' ? 'outline' : `search ${patternQuote(value.pattern, Math.min(205, cap))}`;
 }
 
@@ -99,11 +98,13 @@ function footer(value: DocioNavigationValue): string {
 }
 
 function navigationEnvelope(value: DocioNavigationValue): Envelope {
-  const part = navigationPart(value, renderHeader(value, false), value.sourceChanged);
+  const { changes, changeLength, limit } = readingPreamble(value);
+  const part = navigationPart(value, renderHeader(value, false), limit - changeLength);
   return {
     path: value.source.displayPath,
-    preamble: [...(value.sourceChanged ? [SOURCE_CHANGE_NOTE] : []), renderHeader(value, value.notes.length > 0, part),
+    preamble: [...changes, renderHeader(value, value.notes.length > 0, part),
       ...renderNotes(value.notes, value.omitted)],
+    preambleLimit: limit,
     context: [],
     footer: footer(value),
     footerResourceUri: value.resourceUri,
@@ -123,10 +124,11 @@ function navigationNotes(
     || (frozen.part !== undefined && note.unit?.kind === frozen.part.kind && note.unit.index === frozen.part.index)
     || (zeroMatches && (note.code === 'PDF_VISUAL_GRAPHICS_PRESENT' || note.code === 'PDF_SPARSE_TEXT_OVER_IMAGE'
       || note.code === 'PDF_NO_NATIVE_TEXT')));
-  const header = renderHeader(frozen, false, navigationPart(selection, renderHeader(frozen, false), frozen.sourceChanged));
-  const noteLength = frozen.sourceChanged ? codePointLength(SOURCE_CHANGE_NOTE) + 1 : 0;
+  const { changeLength, limit } = readingPreamble(frozen);
+  const available = limit - changeLength;
+  const header = renderHeader(frozen, false, navigationPart(selection, renderHeader(frozen, false), available));
   return selectNotes(eligible, pool.diagnostics, frozen.diagnosticsRoute,
-    compact ? 0 : PREAMBLE_LIMIT - 1 - codePointLength(header) - noteLength);
+    compact ? 0 : available - 1 - codePointLength(header));
 }
 
 function shortEntry(hit: NavigationHit, line: NavigationLine, bytes: number): NavigationLine | undefined {
@@ -146,7 +148,7 @@ export async function planNavigation(
 ): Promise<DocioNavigationValue> {
   options.signal?.throwIfAborted();
   const { offset, explicitLimit, targetBytes, maxBytes } = options;
-  const { resourceUri, root, route, source, part, facts, totalLines, sourceChanged } = frozen;
+  const { resourceUri, root, route, source, part, facts, totalLines, sourceChanged, versionHistoryHelp } = frozen;
   const hits: NavigationHit[] = [];
   const lines: NavigationLine[] = [];
   const prefixBytes = [0];
@@ -187,6 +189,7 @@ export async function planNavigation(
     return {
       ...navigation, schemaVersion: 5, resourceUri, root, route, source, facts, totalLines,
       ...(sourceChanged && { sourceChanged }),
+      ...(versionHistoryHelp && { versionHistoryHelp }),
       ...(part ? { part } : {}),
       scanned: { from: offset, to }, lines: shown, notes: details.notes, omitted: { ...details.omitted, related: 0 },
       more: more ? { offset: to + 1 } : null,

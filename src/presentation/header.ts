@@ -1,11 +1,27 @@
 import type { DocioTextValue } from '../read-window-types.js';
-import { isResourceRoute } from '../resource-uri.js';
-import { escapeLine, quote } from './escape.js';
+import type { SourceChangeNotice, SourceDto } from '../resource-types.js';
+import { isResourceRoute, resourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
+import { codePointLength, escapeLine, quote } from './escape.js';
 import { isDocumentFormat, isEbook, isPresentation, isWord, isWorkbook } from '../document-formats.js';
 
-export const SOURCE_CHANGE_NOTE = '(Note: The document content has changed.)';
+const SOURCE_CHANGE_NOTE = '(Note: The document content has changed.)';
+
+export function sourceChangeNotes(value: SourceChangeNotice & { source: SourceDto }): string[] {
+  if (!value.sourceChanged) return [];
+  if (!value.versionHistoryHelp) return [SOURCE_CHANGE_NOTE];
+  const history = quote(resourceUri(value.source.mount, VERSION_HISTORY_ROUTE));
+  const help = codePointLength(history) <= 160
+    ? `(List versions with file_path=${history}. Append /N to that URI to read version N.)`
+    : '(List versions by reading the displayed URI through /versions. Use /versions/N to read version N.)';
+  return [SOURCE_CHANGE_NOTE, help];
+}
 
 type HeaderValue = Pick<DocioTextValue, 'source' | 'part' | 'route' | 'facts' | 'root'>;
+
+export function displayResourceRoot(value: Pick<HeaderValue, 'source' | 'root'>): string {
+  const root = value.source.version !== undefined && value.root.endsWith('/') ? value.root.slice(0, -1) : value.root;
+  return escapeLine(root);
+}
 
 const ROOT_READING = 'reading.txt';
 const WORD_BODY = 'body/reading.txt';
@@ -24,6 +40,7 @@ export function isDocumentReading(value: ReadingRoute): boolean {
 }
 
 export function resourcePart(value: ReadingRoute): string | undefined {
+  if (value.route === VERSION_HISTORY_ROUTE) return 'version history';
   const part = value.part;
   if (!part) {
     return isRootReading(value) ? undefined : resourceRoute(value.route);
@@ -98,5 +115,5 @@ export function renderHeader(value: HeaderValue, notesShown: boolean, viewPart?:
   if (facts.quality === 'known-loss' && !hasFact && !notesShown) {
     fields.push('known losses in this reading');
   }
-  return `(${fields.join(', ')}; resource root ${escapeLine(value.root)})`;
+  return `(${fields.join(', ')}; resource root ${displayResourceRoot(value)})`;
 }

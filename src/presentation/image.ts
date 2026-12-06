@@ -4,7 +4,7 @@ import { AttachmentId } from '@deepseek-ai/dsh-attachment';
 import type { ImageReadResult } from '../resource-types.js';
 import { escapeLine, quote } from './escape.js';
 import { noteText } from './notes.js';
-import { SOURCE_CHANGE_NOTE } from './header.js';
+import { sourceChangeNotes } from './header.js';
 
 function docioImageText(value: ImageReadResult): string {
   const label = value.label;
@@ -21,7 +21,7 @@ function docioImageText(value: ImageReadResult): string {
   });
   const envelope = [
     '<path>' + escapeLine(value.source.displayPath, { embedded: true }) + '</path>', '<type>image</type>',
-    '<content>', ...(value.sourceChanged ? [SOURCE_CHANGE_NOTE] : []), header, ...notes, '</content>',
+    '<content>', ...sourceChangeNotes(value), header, ...notes, '</content>',
   ];
   if (envelope.some(line => /[\r\n\u2028\u2029]/u.test(line))) {
     throw new TypeError('Image presentation contains an unescaped line boundary.');

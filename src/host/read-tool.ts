@@ -6,7 +6,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values';
 import type { AdapterCaps } from '../config.js';
 import { assertDocioInvariants, assertDocioRead } from '../contracts.js';
 import type { DocioNavigationValue, DocioTextValue } from '../read-window-types.js';
-import type { ImageReadResult } from '../resource-types.js';
+import type { ImageReadResult, SourceChangeNotice } from '../resource-types.js';
 import { docioImageContent } from '../presentation/image.js';
 import { READ_PARAMETER_DESCRIPTIONS, readLimitDescription, readToolDescription } from '../presentation/guidance.js';
 import { presentationMeta } from '../presentation/meta.js';
@@ -89,6 +89,7 @@ async function readText(
       source,
       format: sourceFormat ?? '',
       workspace: callingWorkspace(exec),
+      modelRead: true as const,
       signal: operation.signal,
       offset: args.offset ?? 1,
       limit: args.limit,
@@ -102,7 +103,7 @@ async function readText(
     };
     const complete = <T extends DocioTextValue | DocioNavigationValue>(
       candidate: Parameters<typeof planReadWithChangeNotice>[2],
-      planner: (notice: { sourceChanged?: true }) => T | Promise<T>,
+      planner: (notice: SourceChangeNotice) => T | Promise<T>,
     ) => planReadWithChangeNotice(service, serviceArgs.workspace, candidate, operation.signal, planner, async result => {
       assertDocioRead(result);
       assertResourceVersion(args.file_path, result.source);

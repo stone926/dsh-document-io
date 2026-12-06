@@ -19,7 +19,7 @@ export class WordInventoryWindows {
     return owner.flights.run(`${state.mount}:word-inventory:${route}`, async signal => {
       const current = await registry.load(state.mount, signal);
       if (current.word?.inventoryWindows?.[route]) return current;
-      const leaf = await this.word.resource({ ...bound, args: { ...bound.args, signal } }, route);
+      const leaf = await this.word.resource({ ...bound, useStableAlias: undefined, args: { ...bound.args, signal } }, route);
       const graph = leaf.state.word!.graphArtifact!;
       const { raw: _raw, lines, ...view } = leaf.resource;
       const storedLines = await storeLines(registry, current, lines, signal);

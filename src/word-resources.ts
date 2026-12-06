@@ -107,6 +107,23 @@ export class WordResources {
   private pinnedUri(bound: BoundResource, route: string) {
     return resourceUri(bound.state.alias ?? bound.state.mount, route, bound.version);
   }
+  private readingUri(bound: BoundResource, route: string) {
+    return bound.useStableAlias ? resourceUri(bound.state.alias ?? bound.state.mount, route) : this.pinnedUri(bound, route);
+  }
+  private reportReading(bound: BoundResource, route: string, resource: TextResource): TextResource {
+    const index = route === 'index.txt';
+    const legacyReport = bound.state.format === 'doc' && ['meta.json', 'normalization/report.json'].includes(route);
+    if (!index && !legacyReport) return resource;
+    const stable = resourceUri(bound.state.alias ?? bound.state.mount, '');
+    const root = this.readingUri(bound, '');
+    const lines = resource.lines.map(line => {
+      if (!index && !/^\s*"(?:file_path|original)"\s*:/u.test(line)) return line;
+      const start = line.indexOf(stable);
+      return start < 0 ? line : line.slice(0, start) + root
+        + line.slice(start + stable.length).replace(/^versions\/[1-9]\d*\//u, '');
+    });
+    return { ...resource, lines };
+  }
   options(state: ResourceState): WordProjectionOptions { return { ...this.projectionLimits(), uri: (route: string) => this.registry.uri(state.mount, route) }; }
   readingRequest(state: ResourceState): WordReadingRequest {
     return { alias: this.registry.addressName(state.mount), format: state.format, limits: this.projectionLimits() };
@@ -182,8 +199,9 @@ export class WordResources {
     if((state.format==='doc'?graph.source?.originalSha256:graph.source?.sha256)!==state.source.sourceHash)
       fail('RESOURCE_REPRODUCTION_MISMATCH','The persisted Word graph belongs to a different source snapshot.');
   }
-  binaryOptions(state: ResourceState) {
-    return {...this.options(state),uri:(route:string)=>this.registry.uri(state.mount,/^(?:binary\/|layout\/|legacy\/|original\.)/.test(route) ? route : `binary/${route}`)};
+  binaryOptions(state: ResourceState, uri = (route: string) => this.registry.uri(state.mount, route)) {
+    return { ...this.options(state), uri: (route: string) =>
+      uri(/^(?:binary\/|layout\/|legacy\/|original\.)/.test(route) ? route : `binary/${route}`) };
   }
   binaryRoute(route: string) {
     return ['binary/reading.txt','binary/body/reading.txt','binary/data.json','binary/source-map.json','binary/index.txt','binary/diagnostics.txt','binary/coverage.json','binary/issues.txt','binary/issues.jsonl','binary/meta.json','binary/review/reading.txt','binary/review/changes.json'].includes(route) ? route.slice(7) : route;
@@ -213,7 +231,8 @@ export class WordResources {
   }
   async binaryResource(bound: BoundResource, route: string): Promise<WordLeaf> {
     const {state,graph}=await this.ensureBinaryGraph(bound);
-    const selected=this.binaryRoute(route), options=this.binaryOptions(state);
+    const selected = this.binaryRoute(route);
+    const options = this.binaryOptions(state, bound.args.modelRead ? path => this.readingUri(bound, path) : undefined);
     const projected=selected==='reading.txt'||selected==='body/reading.txt' ? projectWordReading(graph,options) : projectWordResource(graph,selected,options);
     if (!projected || projected.type==='image') fail('RESOURCE_NOT_FOUND','This original DOC reading resource is unavailable.');
     const resource=projected as TextResource;
@@ -281,7 +300,7 @@ export class WordResources {
     },bound.args.signal);
   }
   async resource(bound: BoundResource, route: string): Promise<WordLeaf> {
-    const uri = (path: string) => this.pinnedUri(bound, path);
+    const uri = (path: string) => this.readingUri(bound, path);
     if (route.startsWith('binary/')) return this.binaryResource(bound,route);
     if (route === 'layout/recovery.txt') return this.layoutRecovery(bound);
     if (route.startsWith('layout/')) return this.layoutResource(bound, route);
@@ -388,14 +407,15 @@ export class WordResources {
     const state = await this.registry.load(bound.state.mount, signal);
     const saved = state.word?.projections[route];
     if (saved) return { state, resource: await this.projection(state, saved) };
-    const result = await this.resource(bound, route);
+    const result = await this.resource({ ...bound, useStableAlias: undefined }, route);
     const artifact = await this.registry.putBytes(result.state, jsonBytes(result.resource), 'json');
     await this.current(bound, 'report-publish', signal);
     const committed = await this.registry.locked(state.mount, current => {
       current.word ??= { generation: hash(current.key), projections: {} };
       return current.word.projections[route] ??= artifact;
     }, signal);
-    return committed === artifact ? result : { state: result.state, resource: await this.projection(result.state, committed) };
+    const resource = committed === artifact ? result.resource : await this.projection(result.state, committed);
+    return { ...result, resource };
   }
   async read<Value extends FrozenReading | WindowCandidate>(
     bound: BoundResource, route: string, project: ReadingProjection<Value>,
@@ -411,7 +431,7 @@ export class WordResources {
       : await this.readingLeaf(bound, route));
     const { state } = leaf;
     const resource = indexed ? await this.evidenceWindows.read(indexed, window!, bound.args.signal) : leaf.resource;
-    const result = project(state, route, resource);
+    const result = project(state, route, this.reportReading(bound, route, resource));
     const readingUri=route.startsWith('binary/') ? this.binaryOptions(state).uri : (path:string)=>this.registry.uri(state.mount,path);
     let hasOriginalFields = indexed?.index.hasOriginalFields ?? false;
     const graphArtifact=route.startsWith('binary/') ? state.word?.binaryGraphArtifact : state.word?.graphArtifact;
@@ -510,7 +530,7 @@ export class WordResources {
   }
   async layoutRecovery(bound: BoundResource): Promise<WordLeaf> {
     const state = await this.registry.load(bound.state.mount);
-    const uri = (route: string) => this.pinnedUri(bound, route);
+    const uri = (route: string) => this.readingUri(bound, route);
     const failure = state.failures.layout;
     const lines = [failure ? `Layout failed: ${failure.code}: ${failure.message}` : 'Layout has not failed or has not been requested.',
       `Source: ${state.source.sourcePath}`,
@@ -539,7 +559,7 @@ export class WordResources {
   async layoutResource(bound: BoundResource, route: string): Promise<WordLeaf> {
     const state = await this.ensureLayout(bound), layout = state.word!.layout!;
     const alerts = layout.warnings.map(alert);
-    const uri = (path: string) => this.pinnedUri(bound, path);
+    const uri = (path: string) => this.readingUri(bound, path);
     if (route === 'layout/index.txt') {
       const refs = Array.from({length: layout.pageCount}, (_, i) => printedReference(`Rendered page ${i+1}`, 'image', uri(wordLayoutImageRoute(i + 1)), layout.warnings.length + 2 + 2 * i));
       return { state, resource: {...text([`Layout: ${layout.pageCount} rendered pages. Object-to-page mapping: unknown.`, ...layout.warnings, ...refs.flatMap((r,i) => [`${r.label}: ${r.uri}`, `Derived page reading: ${uri(`layout/pages/${i+1}/reading.txt`)}`])], undefined, alerts), references: refs} };

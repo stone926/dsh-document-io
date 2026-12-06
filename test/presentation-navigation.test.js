@@ -5,6 +5,7 @@ import { renderNavigation } from '../dist/presentation/navigation.js';
 import { planOutline } from '../dist/presentation/outline.js';
 import { planSearch } from '../dist/presentation/search.js';
 import { codePointLength } from '../dist/presentation/escape.js';
+import { resourceUri } from '../dist/resource-uri.js';
 
 const settings = { offset: 1, targetBytes: 16384, maxBytes: 51200 };
 
@@ -159,6 +160,28 @@ test('the source-change note appears before the header for both navigation views
     assert.equal(presentationMeta(value).docio.sourceChanged, true);
     assert.ok(Buffer.byteLength(output) <= maxBytes);
   }
+});
+
+test('an outline preserves first source-change guidance and its long embedded version URI', async () => {
+  const mount = `${'%'.repeat(200)}.pptx/embedded/${'%'.repeat(83)}.docx`;
+  const root = resourceUri(mount, '', 2);
+  const reading = leaf(['# Heading 1', '# Heading 2'], {
+    root, resourceUri: root + 'reading.txt',
+    source: { displayPath: 'fixture.pptx', format: 'docx', locationKind: 'structural', mount, version: 2, versionRoot: root },
+    sourceChanged: true, versionHistoryHelp: true, headingStarts: new Set([1, 2]),
+  });
+  const maxBytes = 2200;
+  const value = await planOutline(reading, { ...settings, explicitLimit: 1, maxBytes });
+  const physical = renderNavigation(value).split('\n');
+  assert.equal(physical[3], '(Note: The document content has changed.)');
+  assert.match(physical[4], /reading the displayed URI through \/versions/u);
+  assert.ok(physical[5].endsWith(`resource root ${root.slice(0, -1)})`));
+  assert.ok(codePointLength(physical.slice(3, 6).join('\n')) > 1024);
+  assert.match(physical[6], /^1: /u);
+  assert.ok(physical.at(-2).includes(`file_path="${reading.resourceUri}" offset=2`));
+  assert.ok(Buffer.byteLength(physical.join('\n')) <= maxBytes);
+  await assert.rejects(planOutline(reading, { ...settings, explicitLimit: 1, maxBytes: 1000 }),
+    { code: 'DOCUMENT_TOO_LARGE' });
 });
 
 test('outlines respect projected unit starts, append an adjacent heading and page without repeats', async () => {

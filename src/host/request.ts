@@ -1,5 +1,5 @@
 import { extname } from 'node:path';
-import { isImageResourceRoute, parseResourceUri } from '../resource-uri.js';
+import { isImageResourceRoute, parseResourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { normalizeSelection } from '../selection.js';
 import type { Selection } from '../service-types.js';
 import type { AdapterCaps } from '../config.js';
@@ -80,20 +80,23 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
     throw new HostDocumentError('INVALID_ARGS', 'pattern and view="outline" are mutually exclusive');
   }
   const isResource = looksLikeDocioPath(args.file_path);
-  let imageRoute = false;
+  let route: string | undefined;
   if (isResource) {
     try {
-      const parsed = parseResourceUri(args.file_path);
-      imageRoute = isImageResourceRoute(parsed.route);
+      route = parseResourceUri(args.file_path).route;
     } catch {
       throw new HostDocumentError('INVALID_ARGS', 'file_path is not a valid absolute docio resource URI');
     }
   }
+  const imageRoute = route !== undefined && isImageResourceRoute(route);
   const format = isResource ? undefined : documentFormat(args.file_path);
   const imageFile = isResource ? imageRoute : IMAGE_EXTENSIONS.has(extname(args.file_path).toLowerCase());
   const image = view === 'image' || view === 'auto' && imageFile;
   const selectors = args.page !== undefined || args.sheet !== undefined || args.range !== undefined;
   const navigation = pattern !== undefined || outline;
+  if (route === VERSION_HISTORY_ROUTE && (navigation || image)) {
+    throw new HostDocumentError('INVALID_ARGS', 'Version history requires a text read. Use offset or limit to select entries.');
+  }
   if (navigation && (image || imageRoute)) {
     throw new HostDocumentError('INVALID_ARGS', 'search and outline require a document text view');
   }

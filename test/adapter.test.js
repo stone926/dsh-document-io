@@ -300,7 +300,8 @@ test('Host workbook read, navigation and text exports use source content', async
   assert.deepEqual(workerCalls, []);
 
   await writeFile(join(h.directory, file), '%PDF-replaced-workbook');
-  const archived = await h.call('read', first.value.window.next);
+  const pinnedReading = first.value.root + `versions/${first.value.source.version}/${first.value.route}`;
+  const archived = await h.call('read', { ...first.value.window.next, file_path: pinnedReading });
   assert.equal(archived.isError, false, JSON.stringify(archived.error));
   assert.equal(archived.value.source.version, first.value.source.version);
   assert.deepEqual(archived.value.lines, next.value.lines);
@@ -534,6 +535,8 @@ test('a continuation URI is resolved by the persistent registry and reauthorized
   assert.equal(first.isError, false, JSON.stringify(first.error));
   assert.equal(first.value.lines.length, 2);
   assert.equal(first.value.source.version, 1);
+  assert.equal(first.value.resourceUri, 'docio://registry-source.pptx');
+  assert.equal(first.value.source.versionRoot, undefined);
   assert.deepEqual(first.value.window.next, { file_path: first.value.resourceUri, offset: 3 });
   const child = h.agent(h.main);
   await h.ctx.serial('agent/created', { agent: child });
@@ -544,7 +547,7 @@ test('a continuation URI is resolved by the persistent registry and reauthorized
   assert.equal(next.value.source.version, first.value.source.version);
   assert.equal(next.value.source.displayPath, filePath);
   const unavailable = await h.call('read', { ...first.value.window.next,
-    file_path: first.value.resourceUri.replace('/versions/1/', '/versions/2/') }, child);
+    file_path: first.value.resourceUri + '/versions/2' }, child);
   assert.equal(unavailable.isError, true);
   assert.equal(unavailable.error.info.code, 'DOCUMENT_RESOURCE_NOT_FOUND');
   const malformed = await h.call('read', { ...first.value.window.next, cursor: 'c_0000000000000000' }, child);
@@ -1211,7 +1214,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
     assert.equal(text.isError, false, `${file}: ${JSON.stringify(text.error)}`);
     assert.ok(text.value.lines.map(line => line.text).join('\n').includes(marker), `${file}: missing generated fixture marker`);
     assert.equal(text.meta.docio.kind, 'docio-text');
-    assert.equal(text.meta.docio.resourceUri, `docio://${file}/versions/1/reading.txt`);
+    assert.equal(text.meta.docio.resourceUri, `docio://${file}`);
     if (file.endsWith('.docx')) assert.equal(text.value.source.locationKind, 'structural');
     const image = await h.call('read', { file_path: path, view: 'image', page: 1 });
     assert.equal(image.isError, false, `${file}: ${JSON.stringify(image.error)}`);

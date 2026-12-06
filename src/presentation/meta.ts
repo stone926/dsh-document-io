@@ -1,8 +1,9 @@
 import type { JsonValue } from '@deepseek-ai/dsh-util-values';
 import type { DocioNavigationValue, DocioTextValue } from '../read-window-types.js';
+import type { SourceChangeNotice } from '../resource-types.js';
 import { escapeReadingLine } from './text.js';
 
-interface ImageMetaValue {
+interface ImageMetaValue extends SourceChangeNotice {
   kind: 'docio-image';
   source: { displayPath: string };
   resourceUri: string;
@@ -10,8 +11,12 @@ interface ImageMetaValue {
 
 export function presentationMeta(value: DocioTextValue | DocioNavigationValue | ImageMetaValue): JsonValue {
   const path = value.source.displayPath;
+  const notice = {
+    ...(value.sourceChanged && { sourceChanged: value.sourceChanged }),
+    ...(value.versionHistoryHelp && { versionHistoryHelp: value.versionHistoryHelp }),
+  };
   if (value.kind === 'docio-image') {
-    return { path, docio: { kind: value.kind, resourceUri: value.resourceUri } };
+    return { path, docio: { kind: value.kind, resourceUri: value.resourceUri, ...notice } };
   }
   const units = value.kind === 'docio-text' ? value.units : undefined;
   return {
@@ -24,7 +29,7 @@ export function presentationMeta(value: DocioTextValue | DocioNavigationValue | 
       resourceUri: value.resourceUri,
       format: value.source.format,
       ...(value.source.version !== undefined && { version: value.source.version }),
-      ...(value.sourceChanged && { sourceChanged: value.sourceChanged }),
+      ...notice,
       ...(units ? { units: { ...units, spans: units.spans.map(span => ({ ...span })) } } : {}),
       nextOffset: value.kind === 'docio-text' ? value.window.next?.offset ?? null : value.more?.offset ?? null,
     },

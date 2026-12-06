@@ -4,11 +4,11 @@ export { numberedLineBytes } from '../reading-facts.js';
 import type { DocioTextValue, ReadingContext, ReadingLine } from '../read-window-types.js';
 import { codePointLength, escapeLine, quote } from './escape.js';
 import { footerLimit, renderFooter } from './footer.js';
-import { isDocumentReading, renderHeader, SOURCE_CHANGE_NOTE } from './header.js';
+import { displayResourceRoot, isDocumentReading, renderHeader, sourceChangeNotes } from './header.js';
 import { renderNotes } from './notes.js';
 import { renderRelated } from './related.js';
 
-export const PREAMBLE_LIMIT = 1024;
+const PREAMBLE_LIMIT = 1024;
 const MERGE_LIMIT = 8;
 const MERGE_BYTES = 512;
 const MERGE_RECORD = new RegExp(
@@ -103,20 +103,30 @@ function renderMerges(merges: readonly string[] | undefined): string | undefined
 export interface Envelope {
   path: string;
   preamble: string[];
+  preambleLimit: number;
   context: string[];
   footer: string;
   footerResourceUri?: string;
 }
 
+export function readingPreamble(value: Pick<DocioTextValue, 'root' | 'source' | 'sourceChanged' | 'versionHistoryHelp'>) {
+  const changes = sourceChangeNotes(value);
+  const changeLength = changes.reduce((size, line) => size + 1 + codePointLength(line), 0);
+  const limit = PREAMBLE_LIMIT + codePointLength(displayResourceRoot(value)) + changeLength;
+  return { changes, changeLength, limit };
+}
+
 export function textEnvelope(value: DocioTextValue): Envelope {
+  const { changes, limit } = readingPreamble(value);
   const notes = renderNotes(value.notes, value.omitted, isDocumentReading(value) && value.offset === 1);
   const related = renderRelated(value.root, value.related, value.omitted.related);
   const introduction = contextIntro(value.context);
   const merges = renderMerges(value.context?.merges);
   return {
     path: value.source.displayPath,
-    preamble: [...(value.sourceChanged ? [SOURCE_CHANGE_NOTE] : []), renderHeader(value, value.notes.length > 0), ...notes, ...(related ? [related] : []),
+    preamble: [...changes, renderHeader(value, value.notes.length > 0), ...notes, ...(related ? [related] : []),
       ...(introduction ? [introduction] : [])],
+    preambleLimit: limit,
     context: [...(value.context?.lines.map(numberedLine) ?? []), ...(merges ? [merges] : [])],
     footer: renderFooter(value),
     footerResourceUri: value.window.next?.file_path,
@@ -166,7 +176,7 @@ function assertNumbered(lines: readonly string[], first: number, last: number): 
 export function assertEnvelope(envelope: Envelope, offset: number): void {
   const path = `<path>${escapeLine(envelope.path, { embedded: true })}</path>`;
   if (!envelope.preamble.length || !envelope.preamble.every(pluginLine)
-    || codePointLength(envelope.preamble.join('\n')) > PREAMBLE_LIMIT
+    || codePointLength(envelope.preamble.join('\n')) > envelope.preambleLimit
     || !pluginLine(envelope.footer) || codePointLength(envelope.footer) > footerLimit(envelope.footerResourceUri)
     || escapeLine(path) !== path) {
     invalid();

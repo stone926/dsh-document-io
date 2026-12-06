@@ -9,6 +9,7 @@ import { hasNotePolicy } from '../dist/presentation/notes.js';
 import { renderText } from '../dist/presentation/text.js';
 import { planWindow } from '../dist/presentation/window.js';
 import { warningFamilyCodes } from '../dist/reading-semantics.js';
+import { resourceUri as documentUri } from '../dist/resource-uri.js';
 
 const root = 'docio://fixture%20%281%29.xlsx/versions/1/';
 const options = { targetBytes: 16384, maxBytes: 51200 };
@@ -103,22 +104,27 @@ test('planner and rendering are pure and native metadata excludes context', () =
   assert.equal(meta.docio.version, 1);
 });
 
-test('a long pinned link remains intact beside the source-change note within the byte budget', () => {
-  const mount = `${'嵌入 内容 '.repeat(36)}.xlsx`;
-  const versionRoot = `docio://${mount.replaceAll(' ', '%20')}/versions/2/`;
-  const route = 'sheets/s2/reading.txt';
+test('a long pinned link remains intact beside the first source-change guidance within the byte budget', () => {
+  const mount = `${'%'.repeat(200)}.pptx/embedded/${'%'.repeat(83)}.docx`;
+  const versionRoot = documentUri(mount, '', 2);
+  const route = 'body/reading.txt';
   const resourceUri = versionRoot + route;
   const input = candidate(['first', 'second'], {
-    root: versionRoot, resourceUri, route, sourceChanged: true,
-    source: { ...candidate([]).source, mount, version: 2, versionRoot },
+    root: versionRoot, resourceUri, route, sourceChanged: true, versionHistoryHelp: true,
+    source: { displayPath: 'fixture.pptx', format: 'docx', locationKind: 'structural', mount, version: 2, versionRoot },
   });
-  const maxBytes = 2500;
+  const maxBytes = 2200;
   const value = planWindow(input, { ...options, explicitLimit: 1, maxBytes });
   const physical = renderText(value).split('\n');
   assert.equal(physical[3], '(Note: The document content has changed.)');
+  assert.equal(physical[4], '(List versions by reading the displayed URI through /versions. Use /versions/N to read version N.)');
+  assert.ok(physical[5].endsWith(`resource root ${versionRoot.slice(0, -1)})`));
+  assert.ok(codePointLength(physical.slice(3, 6).join('\n')) > 1024);
   assert.ok(physical.at(-2).includes(`file_path="${resourceUri}" offset=2`));
   assert.ok(Buffer.byteLength(physical.join('\n')) <= maxBytes);
   assert.equal(presentationMeta(value).docio.sourceChanged, true);
+  assert.throws(() => planWindow(input, { ...options, explicitLimit: 1, maxBytes: 1000 }),
+    { code: 'DOCUMENT_TOO_LARGE' });
 });
 
 test('source strings in every line slot are contained and cannot become envelope or numbered lines', () => {

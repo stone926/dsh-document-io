@@ -88,6 +88,7 @@ export async function renderDocumentImage(
       source,
       format: sourceFormat ?? '',
       workspace,
+      modelRead: true,
       signal: operation.signal,
       page: args.page,
       selection,

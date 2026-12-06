@@ -35,10 +35,11 @@ import { materializeReadingText, projectReading, projectSlideReading } from './r
 import { readingSummary, windowCandidate } from './resource-window.js';
 import { portableResource, prepareBundleExport, type PortableImageAsset } from './portable-export.js';
 import { WORKSHEET_REVEAL_SCHEMA } from './worksheet-reveal.js';
-import { prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from './embedded-office-resources.js';
+import { displayEmbeddedOfficeLinks, prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from './embedded-office-resources.js';
 import { publishPresentationEvidence } from './presentation-evidence.js';
 import { worksheetRangeSegment } from './selection.js';
-import { IMAGE_RESOURCE_LEAF, isImageResourceRoute, resourceUri, storedImageRoute } from './resource-uri.js';
+import { IMAGE_RESOURCE_LEAF, isImageResourceRoute, resourceUri, storedImageRoute, VERSION_HISTORY_ROUTE } from './resource-uri.js';
+import { readVersionHistory } from './version-list.js';
 
 export { READING_VERSION, WORD_READING_VERSION } from './resource-binding.js';
 function imageLabel(format: string, metadata: ImageMetadata, recipe?: ImageResource): ImageLabel {
@@ -96,8 +97,8 @@ export class DocumentResources {
     this.word = new WordResources(this);
     this.pdf = new PdfResources(this);
   }
-  sourceDto(state: ResourceState, version?: number) {
-    return sourceDto(state, version);
+  sourceDto(state: ResourceState, version?: number, useStableAlias = false) {
+    return sourceDto(state, version, useStableAlias);
   }
   async resolveResource({ uri, signal }: { uri: string; signal?: AbortSignal }) {
     return resolveResource(this, { uri, signal });
@@ -244,12 +245,12 @@ export class DocumentResources {
     }, signal);
   }
   async read(args: ServiceArgs): Promise<WindowCandidate> {
-    return this.readProjection(args, (state, route, resource, version, offset, limit) =>
-      windowCandidate(this, state, route, resource, offset, limit, version), true);
+    return this.readProjection(args, (state, route, resource, version, offset, limit, modelAddress) =>
+      windowCandidate(this, state, route, resource, offset, limit, version, modelAddress), true);
   }
   async readNavigation(args: ServiceArgs): Promise<FrozenReading> {
-    return this.readProjection(args, (state, route, resource, version) => {
-      const summary = readingSummary(this, state, route, resource, version);
+    return this.readProjection(args, (state, route, resource, version, _offset, _limit, modelAddress) => {
+      const summary = readingSummary(this, state, route, resource, version, modelAddress);
       const scannedSheets = resource.workbookSheets?.map(sheet => sheet.name);
       const unreadSheets = resource.unreadSheets;
       const totalSheets = summary.units?.kind === 'sheet' ? summary.units.total : undefined;
@@ -276,17 +277,23 @@ export class DocumentResources {
   private async readProjection<Value extends FrozenReading | WindowCandidate>(
     args: ServiceArgs,
     project: (state: ResourceState, route: string, resource: TextResource, version: number,
-      offset: number, limit: number) => Value,
+      offset: number, limit: number, modelAddress?: Pick<BoundResource, 'useStableAlias'>) => Value,
     windowed = false,
   ): Promise<Value> {
     const offset = positive(args.offset ?? 1, 'offset');
     const limit = positive(args.limit ?? this.config.maxLines, 'limit');
     if (limit > this.config.maxLines) fail('INVALID_ARGUMENT', 'limit exceeds the configured read cap.');
+    const address = args.resourceUri && parseResourceUri(args.resourceUri);
+    if (address && address.route === VERSION_HISTORY_ROUTE) {
+      if (!windowed) fail('INVALID_ARGUMENT', 'Use a plain text read with offset and limit for the version list.');
+      const { state, resource, version } = await readVersionHistory(this.registry, args, address.mount, { offset, limit });
+      return project(state, address.route, resource, version, offset, limit);
+    }
     const bound = await this.bind({ ...args, intent: 'text' }, true);
     const makeResult: ReadingProjection<Value> = (state, route, resource) => {
       const total = resource.lineWindow?.total ?? resource.lines.length;
       if (offset > total + 1) fail('OFFSET_OUT_OF_RANGE', `Offset is beyond the ${total}-line selected view.`);
-      return { ...project(state, route, resource, bound.version, offset, limit),
+      return { ...project(state, route, resource, bound.version, offset, limit, bound.args.modelRead ? bound : undefined),
         ...(!bound.source.isArchived && { sourceHash: state.source.sourceHash }) };
     };
     const result = await this.readBound(bound, makeResult,
@@ -295,8 +302,10 @@ export class DocumentResources {
       result.references = result.references.map(reference => {
         if (reference.status !== 'available' || !reference.uri.startsWith('docio://')) return reference;
         const address = parseResourceUri(reference.uri);
-        if (address.mount !== result.source.mount || address.version !== undefined) return reference;
-        return { ...reference, uri: resourceUri(address.mount, address.route, bound.version) };
+        if (address.mount !== result.source.mount || (address.version !== undefined && address.version !== bound.version)) return reference;
+        const version = bound.useStableAlias ? undefined : bound.version;
+        if (address.version === version) return reference;
+        return { ...reference, uri: resourceUri(address.mount, address.route, version) };
       });
     }
     return result;
@@ -336,7 +345,8 @@ export class DocumentResources {
     if (resource.type === 'image') fail('RESOURCE_TYPE_MISMATCH', 'This resource is not a text view.');
     if (route !== 'reading.txt' || presentation) this.registry.verify(resource);
     const text = await this.materializeEbookText(state, asText(resource), false, window, args.signal);
-    return project(state, route, text);
+    const displayed = presentation && bound.useStableAlias ? await displayEmbeddedOfficeLinks(this.registry, bound, text) : text;
+    return project(state, route, displayed);
   }
   async materializeEbookText(state: ResourceState, resource: TextResource, raw: boolean, window?: { offset: number; limit: number; maxBytes?: number }, signal?: AbortSignal): Promise<TextResource> {
     return materializeReadingText(this, state, resource, raw, window, signal);
@@ -344,8 +354,9 @@ export class DocumentResources {
   async render(args: ServiceArgs): Promise<ResourceRenderResult> {
     const bound = await this.bind({ ...args, intent: 'image' });
     const result = await this.renderImageResource(bound, args.source);
-    result.source = this.sourceDto(bound.state, bound.version);
-    result.resourceUri = resourceUri(result.source.mount, parseResourceUri(result.resourceUri).route, bound.version);
+    result.source = this.sourceDto(bound.state, bound.version, bound.useStableAlias);
+    result.resourceUri = resourceUri(result.source.mount, parseResourceUri(result.resourceUri).route,
+      bound.useStableAlias ? undefined : bound.version);
     if (!bound.source.isArchived) result.sourceHash = bound.state.source.sourceHash;
     const sourceType = result.mimeType ?? 'image/png';
     const accepted = args.imageLimits?.mediaTypes;

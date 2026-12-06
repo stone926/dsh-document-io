@@ -137,9 +137,9 @@ function sidecarText(resource: TextResource, raw: unknown, window?: PdfReadingWi
   return { ...resource, lines, lineWindow: { start: window.offset, total } };
 }
 
-function versionedPageIndex(bound: BoundResource, index: PageIndex) {
+function pageIndexWithLinks(bound: BoundResource, index: PageIndex, version: number | undefined) {
   return { ...index, pages: index.pages.map(item => {
-    const imageUri = resourceUri(bound.state.alias ?? bound.state.mount, `pages/${item.page}/${IMAGE_RESOURCE_LEAF}`, bound.version);
+    const imageUri = resourceUri(bound.state.alias ?? bound.state.mount, `pages/${item.page}/${IMAGE_RESOURCE_LEAF}`, version);
     return { ...item, imageUri, imageRead: { file_path: imageUri, view: 'image' } };
   }) };
 }
@@ -226,7 +226,7 @@ export class PdfResources {
         stored[name] = await this.registry.putBytes(current, artifact(name), name === 'reading.txt' ? 'txt' : 'json');
       }
       if (page === undefined) {
-        const navigationBytes = jsonBytes(versionedPageIndex(bound, index));
+        const navigationBytes = jsonBytes(pageIndexWithLinks(bound, index, bound.version));
         stored['page-index.json'] = await this.registry.putBytes(current, navigationBytes, 'json');
         const publicManifest = JSON.parse(artifact('manifest.json').toString());
         publicManifest.artifacts.pageIndex = publishedPageIndex(navigationBytes);
@@ -351,11 +351,12 @@ export class PdfResources {
     }
     if (value.artifactText) {
       const data = JSON.parse((await this.registry.bytes(state, value.artifactText)).toString('utf8'));
-      if (route === 'page-index.json') return sidecarText(value, versionedPageIndex(bound, data), window);
+      const version = bound.useStableAlias ? undefined : bound.version;
+      if (route === 'page-index.json') return sidecarText(value, pageIndexWithLinks(bound, data, version), window);
       if (route === 'manifest.json') {
         const index = await this.json(state, this.selection(state), 'page-index.json') as PageIndex;
-        data.artifacts.pageIndex = publishedPageIndex(jsonBytes(versionedPageIndex(bound, index)));
-        data.navigationPolicy = 'versioned-page-image-read-v1';
+        data.artifacts.pageIndex = publishedPageIndex(jsonBytes(pageIndexWithLinks(bound, index, version)));
+        data.navigationPolicy = bound.useStableAlias ? 'document-alias-page-image-read-v1' : 'versioned-page-image-read-v1';
       }
       return sidecarText(value, data, window);
     }

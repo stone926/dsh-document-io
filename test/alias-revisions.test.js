@@ -22,6 +22,28 @@ async function documentService(t) {
 
 const denied = { code: 'DOCUMENT_RESOURCE_ACCESS_DENIED' };
 
+test('Word inventory links use the requested address style regardless of cache order', async t => {
+  const service = await documentService(t);
+  for (const firstPinned of [false, true]) {
+    const name = firstPinned ? 'pinned-first.docx' : 'stable-first.docx';
+    const stable = `docio://${name}`;
+    const pinned = stable + '/versions/1';
+    const contents = value => docx(`<w:p><w:r><w:t>${value}</w:t></w:r></w:p>`);
+    const source = memorySource(name, contents('Original'));
+    const args = { source, format: 'docx', modelRead: true };
+    await service.readResource(args);
+    const checkIndex = async root => {
+      const index = await service.readResource({ ...args, resourceUri: root + '/index.txt' });
+      assert.ok(index.lines.some(({ text }) => text === `Original source: ${root}/original.docx`));
+    };
+    await checkIndex(firstPinned ? pinned : stable);
+    await checkIndex(firstPinned ? stable : pinned);
+    source.replace(contents('Revised'));
+    await service.readResource(args);
+    await checkIndex(pinned);
+  }
+});
+
 test('numbered DOC report lines stay fixed after lazy body materialization', async t => {
   const service = await documentService(t);
   const source = memorySource('simple.doc', await readFile(new URL('./fixtures/office/simple.doc', import.meta.url)));
@@ -36,6 +58,9 @@ test('numbered DOC report lines stay fixed after lazy body materialization', asy
     assert.equal(continued.totalLines, first.totalLines);
     assert.deepEqual(continued.lines, first.lines.slice(1));
   }
+  const binary = await service.readResource({ ...args, modelRead: true,
+    resourceUri: 'docio://simple.doc/versions/1/binary/index.txt' });
+  assert.ok(binary.lines.some(({ text }) => text === 'Body: docio://simple.doc/versions/1/binary/body/reading.txt'));
 });
 
 test('a numbered presentation URL keeps the old slide and line offsets after the current alias changes', async t => {
@@ -137,6 +162,11 @@ test('an unnamed embedded presentation keeps its address across repeated verifie
   const page = await service.readResource({ ...args, page: 1 });
   const firstChild = page.references.find(ref => ref.uri?.includes('/embedded/')).uri;
   assert.match(firstChild, /^docio:\/\/report\.pptx\/embedded\/[a-f0-9]{12}\.pptx\/versions\/1\/reading\.txt$/u);
+  const modelPage = await service.readResource({ ...args, page: 1, modelRead: true });
+  const stableChild = firstChild.replace('/versions/1/reading.txt', '');
+  assert.ok(modelPage.references.some(reference => reference.uri === stableChild));
+  assert.ok(modelPage.lines.some(line => line.text.includes(` ${stableChild}]`)));
+  assert.ok(!modelPage.lines.some(line => line.text.includes(firstChild)));
   const firstReading = await service.readResource({ ...args, resourceUri: firstChild });
   assert.ok(firstReading.lines.some(line => line.text.includes('Embedded evidence')));
   for (const shapeId of [3, 4, 5, 6]) {

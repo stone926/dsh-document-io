@@ -10,7 +10,7 @@ import type { Source } from '../service-types.js';
 import type { SourceDto } from '../resource-types.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import { workspacePaths } from '../paths.js';
-import { parseResourceUri, resourceUri } from '../resource-uri.js';
+import { parseResourceUri, resourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { escapeLine } from '../presentation/escape.js';
 import { HostDocumentError } from './errors.js';
 import { validatePath } from './request.js';
@@ -244,6 +244,9 @@ export async function resolveReadSource(
       'DOCUMENT_RESOURCE_UNAVAILABLE',
       'Document resource execution world no longer matches',
     );
+  }
+  if (resource.route === VERSION_HISTORY_ROUTE) {
+    await ctx.fs.readByteRange(resolved.target, { offset: 0, length: 1 }, exec.signal);
   }
   return { ...resolved, resource };
 }

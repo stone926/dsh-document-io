@@ -3,12 +3,12 @@ import { clipUnits } from '../reading-facts.js';
 import type { DocioTextValue, ReadingContext, ReadingLine, WindowCandidate } from '../read-window-types.js';
 import { codePointLength } from './escape.js';
 import { fitReadingExcerpt } from './excerpt.js';
-import { isDocumentReading, renderHeader, SOURCE_CHANGE_NOTE } from './header.js';
+import { isDocumentReading, renderHeader } from './header.js';
 import { notesInWindow, prepareNotes, renderNotes, selectNotes } from './notes.js';
 import { relatedInWindow, renderRelated, selectRelated } from './related.js';
 import {
   assertEnvelope, contextIntro, envelopeBytes, escapeReadingLine, fitPrefix, linePrefixBytes, numberedLineBytes,
-  PREAMBLE_LIMIT, selectMerges, textEnvelope, type Envelope,
+  readingPreamble, selectMerges, textEnvelope, type Envelope,
 } from './text.js';
 
 export interface WindowOptions {
@@ -65,6 +65,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
   const { explicitLimit, targetBytes, maxBytes } = options;
   const lines = candidate.lines.map(escapeReadingLine);
   const prefix = linePrefixBytes(lines);
+  const { changeLength, limit: preambleLimit } = readingPreamble(candidate);
   const documentReading = isDocumentReading(candidate);
   const showDocument = documentReading && offset === 1;
   const pool = prepareNotes(candidate.alerts, { format: source.format, part,
@@ -96,6 +97,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       schemaVersion: 5 as const,
       root, route, resourceUri, source, facts, offset, totalLines,
       ...(candidate.sourceChanged && { sourceChanged: candidate.sourceChanged }),
+      ...(candidate.versionHistoryHelp && { versionHistoryHelp: candidate.versionHistoryHelp }),
       ...(part ? { part } : {}),
       ...(units ? { units } : {}),
       ...(tableContext ? { context: tableContext } : {}),
@@ -104,17 +106,17 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
     const header = renderHeader(bare, false);
     const intro = contextIntro(tableContext);
     const relatedOverflow = renderRelated(root, [], eligibleRelated.length);
-    const reservedCharacters = [header, intro, relatedOverflow, candidate.sourceChanged && SOURCE_CHANGE_NOTE]
-      .reduce((sum, line) => sum + (line ? 1 + codePointLength(line) : 0), 0);
+    const reservedCharacters = [header, intro, relatedOverflow]
+      .reduce((sum, line) => sum + (line ? 1 + codePointLength(line) : 0), changeLength);
     const pickedNotes = selectNotes(
       eligibleNotes, pool.diagnostics, diagnosticsRoute,
-      compact ? 0 : PREAMBLE_LIMIT - reservedCharacters, showDocument,
+      compact ? 0 : preambleLimit - reservedCharacters, showDocument,
     );
     const noteCharacters = renderNotes(pickedNotes.notes, pickedNotes.omitted, showDocument)
       .reduce((sum, line) => sum + 1 + codePointLength(line), 0);
     const relatedReserve = relatedOverflow ? 1 + codePointLength(relatedOverflow) : 0;
     const related = selectRelated(
-      root, eligibleRelated, compact ? 0 : PREAMBLE_LIMIT - noteCharacters - reservedCharacters + relatedReserve,
+      root, eligibleRelated, compact ? 0 : preambleLimit - noteCharacters - reservedCharacters + relatedReserve,
     );
 
     const end = last >= totalLines;

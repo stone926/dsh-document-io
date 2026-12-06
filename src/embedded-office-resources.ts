@@ -4,11 +4,53 @@ import { EMBEDDED_OFFICE_MANIFEST, MAX_EMBEDDED_OFFICE_DEPTH, embeddedOfficeArti
   parseEmbeddedOfficeManifest } from './embedded-office-artifacts.js';
 import type { EmbeddedOfficePlacement } from './embedded-office-artifacts.js';
 import type { DocumentResources } from './document-resources.js';
-import type { BoundResource, ResourceSource } from './resource-types.js';
+import type { BoundResource, ResourceSource, TextResource } from './resource-types.js';
 import type { DerivedArtifact, Source } from './service-types.js';
-import { resourceUri } from './resource-uri.js';
+import { parseResourceUri, resourceUri } from './resource-uri.js';
 
 export interface EmbeddedOfficeReference extends EmbeddedOfficePlacement { uri: string; ordinal: number }
+
+export async function displayEmbeddedOfficeLinks(
+  registry: DocumentResources['registry'], bound: BoundResource, resource: TextResource,
+): Promise<TextResource> {
+  const prefix = `${bound.state.alias ?? bound.state.mount}/embedded/`;
+  const signal = bound.args.signal;
+  const links = new Map<string, string | undefined>();
+  for (const reference of resource.references) {
+    if (reference.status !== 'available' || reference.kind !== 'text' || !reference.uri.startsWith('docio://')
+      || links.has(reference.uri)) continue;
+    const { mount, route, version } = parseResourceUri(reference.uri);
+    if (!mount.startsWith(prefix) || version === undefined) continue;
+    const current = await registry.version(mount, signal).catch(error => {
+      if (error instanceof DocumentError && error.reason === 'alias-not-registered') return undefined;
+      throw error;
+    });
+    const stable = current === version && !await registry.hasSourceChanged(mount, signal);
+    links.set(reference.uri, stable ? resourceUri(mount, route) : undefined);
+  }
+  if (![...links.values()].some(Boolean)) return resource;
+  const lines = resource.lines.slice();
+  const first = resource.lineWindow?.start ?? 1;
+  const references = resource.references.map(reference => {
+    const original = reference.uri;
+    const uri = original && links.get(original);
+    if (!original || !uri || reference.status !== 'available') return reference;
+    for (const range of reference.lines ?? []) {
+      const start = Math.max(range.start, first);
+      const end = Math.min(range.end, first + lines.length - 1);
+      for (let number = start; number <= end; number++) {
+        const index = number - first;
+        const line = lines[index]!;
+        if ((line.startsWith('[embedded ') && line.endsWith(` ${original}]`))
+          || (resource.representation === 'embedded-office-index-v1' && line.endsWith(` ${original}`))) {
+          lines[index] = line.replace(original, uri);
+        }
+      }
+    }
+    return { ...reference, uri };
+  });
+  return { ...resource, lines, references };
+}
 
 export function embeddedOfficeSource(parent: Source, source: ResourceSource, read: () => Promise<Buffer>): Source {
   const { bytes } = source.embedding!;

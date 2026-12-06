@@ -64,6 +64,10 @@
           "type": "boolean",
           "const": true
         },
+        "versionHistoryHelp": {
+          "type": "boolean",
+          "const": true
+        },
         "part": {
           "type": "object",
           "additionalProperties": false,
@@ -594,6 +598,10 @@
           "type": "boolean",
           "const": true
         },
+        "versionHistoryHelp": {
+          "type": "boolean",
+          "const": true
+        },
         "image": {
           "type": "object",
           "additionalProperties": false,
@@ -951,6 +959,10 @@
           ]
         },
         "sourceChanged": {
+          "type": "boolean",
+          "const": true
+        },
+        "versionHistoryHelp": {
           "type": "boolean",
           "const": true
         },
@@ -1393,6 +1405,10 @@
           ]
         },
         "sourceChanged": {
+          "type": "boolean",
+          "const": true
+        },
+        "versionHistoryHelp": {
           "type": "boolean",
           "const": true
         },

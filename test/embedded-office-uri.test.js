@@ -3,7 +3,7 @@ import test from 'node:test';
 import { assertDocioRead } from '../dist/contracts.js';
 import { parseReadRequest } from '../dist/host/request.js';
 import { planWindow } from '../dist/presentation/window.js';
-import { embeddedResourceMount, isEmbeddedResourceMount, parseResourceUri, resourceUri } from '../dist/resource-uri.js';
+import { embeddedResourceMount, isEmbeddedResourceMount, parseResourceUri, resourceUri, VERSION_HISTORY_ROUTE } from '../dist/resource-uri.js';
 
 test('version addresses accept canonical positive safe integers after the complete document mount', () => {
   const mount = embeddedResourceMount('deck.pptx', 'chart data.xlsx');
@@ -16,6 +16,19 @@ test('version addresses accept canonical positive safe integers after the comple
     assert.throws(() => parseResourceUri(`docio://deck.pptx/versions/${version}/reading.txt`), { code: 'DOCUMENT_INVALID_URI' });
   }
   assert.throws(() => resourceUri('deck.pptx', 'versions/1/reading.txt'), { code: 'DOCUMENT_INVALID_URI' });
+});
+
+test('version history uses a stable unqualified route at either document depth', () => {
+  for (const mount of ['财务 #1.pptx', embeddedResourceMount('deck.pptx', 'child.xlsx')]) {
+    const uri = resourceUri(mount, VERSION_HISTORY_ROUTE);
+    assert.ok(uri.endsWith('/versions'));
+    assert.equal(resourceUri(mount, VERSION_HISTORY_ROUTE + '/'), uri);
+    assert.deepEqual(parseResourceUri(uri), { mount, route: VERSION_HISTORY_ROUTE });
+    assert.deepEqual(parseResourceUri(uri + '/'), { mount, route: VERSION_HISTORY_ROUTE });
+    assert.throws(() => parseResourceUri(uri + '//'), { code: 'DOCUMENT_INVALID_URI' });
+    assert.throws(() => parseResourceUri(uri + '/1/versions'), { code: 'DOCUMENT_INVALID_URI' });
+    assert.throws(() => resourceUri(mount, VERSION_HISTORY_ROUTE, 1), { code: 'DOCUMENT_INVALID_URI' });
+  }
 });
 
 test('embedded Office roots preserve original filenames and encode each mount segment once', () => {

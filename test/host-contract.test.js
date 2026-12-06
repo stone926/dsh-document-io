@@ -22,7 +22,7 @@ function textValue(path = 'C:/work/a.pdf', version = 1) {
     facts: { quality: 'not-verified' }, references: [], alerts: [],
   };
 }
-function harness({ readResource, readNavigation, renderResource, resolveResource, presentResult, limits = {} } = {}) {
+function harness({ readResource, readNavigation, renderResource, resolveResource, presentResult, registry, limits = {} } = {}) {
   const file = Buffer.from('%PDF');
   const target = { targetKey: 'provider-target-1', displayPath: 'C:/work/a.pdf' };
   const fs = {
@@ -41,6 +41,7 @@ function harness({ readResource, readNavigation, renderResource, resolveResource
   };
   const calls = [];
   const service = {
+    ...(registry ? { forWorkspace: () => ({ resources: { registry } }) } : {}),
     async readResource(args) { calls.push(['read', args]); return readResource ? readResource(args) : textValue(args.source.path); },
     async readNavigation(args) { calls.push(['navigation', args]); return readNavigation?.(args); },
     async renderResource(args) { calls.push(['render', args]); return renderResource?.(args) ?? { image: PNG, resourceUri: 'docio://a.pdf/versions/1/pages/1/image.png', source: textValue().source, label: { format: 'pdf', unitKind: 'page', index: 1, total: 1, evidence: 'rendered page' }, selectionLabel: 'page 1', evidenceKind: 'rendered-page', alerts: [] }; },
@@ -71,6 +72,71 @@ function navigationValue(path, format = 'pdf') {
       { unit: 1, startLine: 1, endLine: 3 }, { unit: 2, startLine: 4, endLine: 5 },
     ] },
   };
+}
+
+for (const [kind, options] of [
+  ['docio-text', {}], ['docio-search', { pattern: 'match' }],
+  ['docio-outline', { view: 'outline' }], ['docio-image', { view: 'image', page: 1 }],
+]) {
+  test(`the first changed ${kind} response offers version history once`, async () => {
+    let pending = 'history-help';
+    const registry = {
+      async readChangeNotice(alias, hash, _signal, version) {
+        assert.equal(alias, 'a.pdf');
+        assert.equal(hash, 'source-hash');
+        return version === 2 ? pending : undefined;
+      },
+      async consumeReadChange(alias, hash, signal, version, verify, expected) {
+        assert.equal(await this.readChangeNotice(alias, hash, signal, version), expected);
+        await verify();
+        pending = undefined;
+        return true;
+      },
+    };
+    const h = harness({
+      registry,
+      readResource: args => ({
+        ...textValue(args.source.path, args.resourceUri?.includes('/versions/1/') ? 1 : 2),
+        sourceHash: 'source-hash',
+      }),
+      readNavigation: args => {
+        const reading = navigationValue(args.source.path, args.format);
+        const current = textValue(args.source.path, 2);
+        const { resourceUri, root, source } = current;
+        return { ...reading, resourceUri, root, source, sourceHash: 'source-hash' };
+      },
+      renderResource: args => {
+        const { source, root } = textValue(args.source.path, 2);
+        return {
+          image: PNG, resourceUri: root + 'pages/1/image.png', source, sourceHash: 'source-hash',
+          label: { format: 'pdf', unitKind: 'page', index: 1, total: 1, evidence: 'rendered page' },
+        };
+      },
+    });
+    const exec = { agent: h.agent };
+    const archived = await h.definition.execute({ file_path: 'docio://a.pdf/versions/1/reading.txt' }, exec);
+    assert.equal(archived.sourceChanged, undefined);
+    assert.equal(pending, 'history-help');
+
+    const args = { file_path: 'C:/work/a.pdf', ...options };
+    const read = async () => {
+      const value = await h.definition.execute(args, exec);
+      assert.equal(value.kind, kind);
+      return [value, ...h.definition.output.render(args, value)[0].text.split('\n').slice(3, 5)];
+    };
+    const [first, note, help] = await read();
+    assert.equal(note, '(Note: The document content has changed.)');
+    assert.equal(help, '(List versions with file_path="docio://a.pdf/versions". Append /N to that URI to read version N.)');
+    assert.equal(first.versionHistoryHelp, true);
+    assert.equal(h.definition.output.presentationMeta(args, first).docio.versionHistoryHelp, true);
+    assert.equal((await read())[0].sourceChanged, undefined);
+
+    pending = 'change';
+    const [changed, secondNote, header] = await read();
+    assert.equal(secondNote, note);
+    assert.match(header, /^\(pdf /u);
+    assert.equal(changed.versionHistoryHelp, undefined);
+  });
 }
 
 test('navigation arguments reject ordinary files, image routes, incompatible views and invalid patterns', async () => {

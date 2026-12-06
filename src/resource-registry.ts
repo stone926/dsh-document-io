@@ -12,6 +12,7 @@ import { ebookImageRoute, writeEbookImageBindings, readEbookImageBinding, readEb
 import { embeddedResourceMount, parseResourceUri, resourceUri } from './resource-uri.js';
 import { isEbook } from './document-formats.js';
 import { decodeStoredText, encodeStoredText } from './stored-text.js';
+import { boundedTasks, FILE_TASKS } from './bounded-tasks.js';
 
 import { DecodedStates } from './decoded-states.js';
 export { parseResourceUri } from './resource-uri.js';
@@ -25,8 +26,12 @@ interface AliasRecord {
   highestVersion?: number;
   sourceHash?: string;
   readChangePending?: boolean;
+  sourceEverChanged?: boolean;
+  historyHelpShown?: boolean;
 }
 interface AliasVersion { mount: string; version: number }
+interface ListedAliasVersion extends AliasVersion { current: boolean }
+type ReadChangeNotice = 'change' | 'history-help';
 interface ResourceRegistration { version: number; mount: string; payload: string; ebookImages?: string }
 interface LockOwner { pid: number; token: string }
 const errorCode = (error: unknown): unknown => error && typeof error === 'object' && 'code' in error ? error.code : undefined;
@@ -176,6 +181,36 @@ export class ResourceRegistry {
     if (requestedVersion !== undefined && !isAliasVersion(requestedVersion)) {
       throw new DocumentError('DOCUMENT_INVALID_URI', 'Invalid document version.');
     }
+    const record = await this.requireAlias(alias, signal);
+    const version = requestedVersion ?? record.version ?? 1;
+    if (version > (record.highestVersion ?? record.version ?? 1)) {
+      throw new DocumentError('DOCUMENT_RESOURCE_NOT_FOUND', 'The requested document version is unavailable in this workspace.', { reason: 'alias-version-not-registered' });
+    }
+    return { mount: (await this.committedVersion(record, version, signal)).mount, version };
+  }
+  async listVersions(alias: string, offset: number, limit: number, signal?: AbortSignal): Promise<{
+    total: number; currentVersion: number; versions: ListedAliasVersion[];
+  }> {
+    if (!isAliasVersion(offset) || !isAliasVersion(limit)) {
+      throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Invalid version history window.');
+    }
+    const record = await this.requireAlias(alias, signal);
+    const currentVersion = record.version ?? 1;
+    const total = record.highestVersion ?? currentVersion;
+    const count = Math.min(limit, Math.max(0, total - offset + 1));
+    const versions: ListedAliasVersion[] = [];
+    await boundedTasks(FILE_TASKS, async start => {
+      for (let index = 0; index < count; index++) {
+        await start(async () => {
+          const version = offset + index;
+          const { mount } = await this.committedVersion(record, version, signal);
+          versions[index] = { mount, version, current: version === currentVersion };
+        });
+      }
+    });
+    return { total, currentVersion, versions };
+  }
+  private async requireAlias(alias: string, signal?: AbortSignal): Promise<AliasRecord> {
     await this.ready;
     aborted(signal);
     const record = await this.aliasRecord(alias);
@@ -184,17 +219,17 @@ export class ResourceRegistry {
       throw new DocumentError('DOCUMENT_RESOURCE_NOT_FOUND', 'No document is registered under this docio alias in this workspace; read the original file path first.', { reason: 'alias-not-registered' });
     }
     if (record.alias !== alias) throw new DocumentError('DOCUMENT_RESOURCE_ACCESS_DENIED', 'Document alias identity mismatch.');
-    const version = record.version ?? 1;
-    if (requestedVersion === undefined || requestedVersion === version) return { mount: record.mount, version };
-    if (requestedVersion > (record.highestVersion ?? version)) {
-      throw new DocumentError('DOCUMENT_RESOURCE_NOT_FOUND', 'The requested document version is unavailable in this workspace.', { reason: 'alias-version-not-registered' });
-    }
-    const historical = await this.aliasRecord(alias, requestedVersion);
+    return record;
+  }
+  private async committedVersion(record: AliasRecord, version: number, signal?: AbortSignal): Promise<AliasRecord> {
     aborted(signal);
-    if (historical?.alias !== alias || historical.identity !== record.identity || historical.version !== requestedVersion) {
+    if (version === (record.version ?? 1)) return record;
+    const historical = await this.aliasRecord(record.alias, version);
+    aborted(signal);
+    if (historical?.alias !== record.alias || historical.identity !== record.identity || historical.version !== version) {
       throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Invalid document version record.');
     }
-    return { mount: historical.mount, version: requestedVersion };
+    return historical;
   }
   async resolveEmbeddedRoot(alias: string, rootHash: string, signal?: AbortSignal): Promise<AliasVersion | undefined> {
     await this.ready;
@@ -349,7 +384,9 @@ export class ResourceRegistry {
     const record = JSON.parse(bytes.toString()) as Partial<AliasRecord> | null;
     if (typeof record?.alias !== 'string' || typeof record.identity !== 'string' || typeof record.mount !== 'string'
       || !/^r_[0-9a-f]{24}$/.test(record.mount) || (record.version !== undefined && !isAliasVersion(record.version))
-      || (record.highestVersion !== undefined && (!isAliasVersion(record.highestVersion) || record.highestVersion < (record.version ?? 1)))) {
+      || (record.highestVersion !== undefined && (!isAliasVersion(record.highestVersion) || record.highestVersion < (record.version ?? 1)))
+      || (record.sourceEverChanged !== undefined && typeof record.sourceEverChanged !== 'boolean')
+      || (record.historyHelpShown !== undefined && typeof record.historyHelpShown !== 'boolean')) {
       throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Invalid document alias record.');
     }
     return record as AliasRecord;
@@ -365,6 +402,36 @@ export class ResourceRegistry {
       else await link(staging, target);
     } finally { await rm(staging, { force: true }); }
   }
+  private async sourceEverChanged(record: AliasRecord, signal?: AbortSignal): Promise<boolean> {
+    if (record.sourceEverChanged !== undefined) return record.sourceEverChanged;
+    if (record.readChangePending === true) return true;
+    const currentVersion = record.version ?? 1;
+    if (currentVersion === 1) return false;
+    let baseline = record.sourceHash ?? (await this.loadAliasState(record, signal))?.source.sourceHash;
+    for (let version = currentVersion - 1; version > 0; version--) {
+      const prior = await this.committedVersion(record, version, signal);
+      const sourceHash = prior.sourceHash ?? (await this.loadAliasState(prior, signal))?.source.sourceHash;
+      if (sourceHash === undefined) continue;
+      if (baseline !== undefined && sourceHash !== baseline) return true;
+      baseline ??= sourceHash;
+    }
+    return false;
+  }
+  async hasSourceChanged(alias: string, signal?: AbortSignal): Promise<boolean> {
+    await this.ready;
+    aborted(signal);
+    const record = await this.aliasRecord(alias);
+    aborted(signal);
+    if (record?.alias !== alias) return false;
+    if (record.sourceEverChanged !== undefined) return record.sourceEverChanged;
+    return this.aliasLocked(async () => {
+      const current = await this.requireAlias(alias, signal);
+      if (current.sourceEverChanged !== undefined) return current.sourceEverChanged;
+      current.sourceEverChanged = await this.sourceEverChanged(current, signal);
+      await this.writeAliasRecord(this.aliasFilename(alias), current, true, signal);
+      return current.sourceEverChanged;
+    }, signal);
+  }
   private async pendingReadChange(alias: string, sourceHash: string, signal?: AbortSignal, version?: number) {
     await this.ready;
     aborted(signal);
@@ -376,13 +443,22 @@ export class ResourceRegistry {
   async hasReadChange(alias: string, sourceHash: string, signal?: AbortSignal, version?: number): Promise<boolean> {
     return (await this.pendingReadChange(alias, sourceHash, signal, version)) !== undefined;
   }
+  async readChangeNotice(alias: string, sourceHash: string, signal?: AbortSignal, version?: number): Promise<ReadChangeNotice | undefined> {
+    const record = await this.pendingReadChange(alias, sourceHash, signal, version);
+    return record && this.readChangeKind(record);
+  }
+  private readChangeKind(record: AliasRecord): ReadChangeNotice {
+    return record.historyHelpShown ? 'change' : 'history-help';
+  }
   async consumeReadChange(alias: string, sourceHash: string, signal?: AbortSignal, version?: number,
-    verify?: () => Promise<void>): Promise<boolean> {
+    verify?: () => Promise<void>, expected?: ReadChangeNotice): Promise<boolean> {
     if (!await this.hasReadChange(alias, sourceHash, signal, version)) return false;
     return this.aliasLocked(async () => {
       const record = await this.pendingReadChange(alias, sourceHash, signal, version);
-      if (!record) return false;
+      if (!record || (expected !== undefined && expected !== this.readChangeKind(record))) return false;
       delete record.readChangePending;
+      record.sourceEverChanged = true;
+      record.historyHelpShown = true;
       await this.writeAliasRecord(this.aliasFilename(alias), record, true, signal, verify);
       return true;
     }, signal);
@@ -466,16 +542,21 @@ export class ResourceRegistry {
         const version = existing ? (existing.highestVersion ?? existing.version ?? 1) + 1 : 1;
         if (!isAliasVersion(version)) throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Document version limit reached.');
         const sourceHash = state.source.sourceHash;
-        const readChangePending = existing?.readChangePending === true || (previousHash !== undefined && previousHash !== sourceHash);
-        const versionRecord = { alias, identity, mount: state.mount, version };
-        const head: AliasRecord = archived && existing ? { ...existing, identity, highestVersion: version }
-          : { ...versionRecord, sourceHash, ...(readChangePending && { readChangePending }) };
+        const bytesChanged = !archived && previousHash !== undefined && previousHash !== sourceHash;
+        const readChangePending = existing?.readChangePending === true || bytesChanged;
+        const flags = {
+          sourceEverChanged: bytesChanged || (existing !== undefined && await this.sourceEverChanged(existing, signal)),
+          historyHelpShown: existing?.historyHelpShown === true,
+        };
+        const versionRecord = { alias, identity, mount: state.mount, version, sourceHash };
+        const head: AliasRecord = archived && existing ? { ...existing, identity, highestVersion: version, ...flags }
+          : { ...versionRecord, ...flags, ...(readChangePending && { readChangePending }) };
         const updated = await this.locked(state.mount, current => {
           current.alias = alias;
           return current;
         }, signal);
         if (existing && existing.version === undefined) {
-          const previous = { alias, identity, mount: existing.mount, version: 1 };
+          const previous = { alias, identity, mount: existing.mount, version: 1, sourceHash: previousHash };
           await this.writeAliasRecord(this.aliasFilename(alias, 1), previous, true, signal);
           if (embedded) await this.writeAliasRecord(this.aliasFilename(alias, existing.mount), previous, true, signal);
           head.version ??= 1;

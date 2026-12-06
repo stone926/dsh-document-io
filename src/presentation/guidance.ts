@@ -3,8 +3,8 @@ import { IMAGE_RESOURCE_LEAF } from '../resource-uri.js';
 
 const READ_DESCRIPTION_SUFFIX =
   ' Documents return numbered reading lines. Parenthesized lines are tool notes and only N: lines carry '
-  + 'document text. A marker with a path refers to content outside this text. Open it with the resource root '
-  + 'plus that path, copying the root exactly as printed because it is already percent-encoded. '
+  + 'document text. A marker with a relative path refers to content outside this text. Append / and that path '
+  + 'to the printed resource root, which is already percent-encoded. '
   + 'To continue, use the file_path and offset from the footer. A docio URI with /versions/N/ selects a fixed '
   + 'version. Native paths and unversioned document aliases select the current content. '
   + '[table RxC] starts a table of R rows and C columns. Its rows follow as pipe rows, as plain '

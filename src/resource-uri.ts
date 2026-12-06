@@ -10,6 +10,7 @@ export interface ParsedResourceUri {
 
 export const IMAGE_RESOURCE_LEAF = 'image.png';
 export const IMAGE_RESOURCE_LEAF_PATTERN = alternatives(IMAGE_RESOURCE_LEAF);
+export const VERSION_HISTORY_ROUTE = 'versions';
 const IMAGE_LEAF_ALIASES = ['image', 'image.jpg', 'image.gif', 'image.webp', 'preview.png', 'preview.jpg'];
 
 export function isImageResourceRoute(route: string): boolean {
@@ -64,6 +65,7 @@ const WORD_OBJECT = String.raw`(?:${WORD_OBJECTS})\/${INDEX}${WORD_NESTED}\/(?:$
 const IMAGE_OWNER = String.raw`(?:pages\/${INDEX}|slides\/${INDEX}|sheets\/s${INDEX}\/ranges\/${RANGE})`;
 
 export const RESOURCE_ROUTES: readonly RegExp[] = [
+  routePattern(VERSION_HISTORY_ROUTE),
   /^(meta|data|source-map|coverage|page-index|manifest|diagnostics|compatibility-audit)\.json$/,
   /^issues\.(txt|jsonl)$/,
   /^original\.(docx|doc)$/,
@@ -97,7 +99,6 @@ const FORBIDDEN_URI_CHARACTERS = /[?#\\\x00-\x20]/;
 const FORBIDDEN_MOUNT_CHARACTERS = /[/\\\x00-\x1f\x7f\p{Cs}]/u;
 const SCHEME = 'docio://';
 const EMBEDDED_DIRECTORY = 'embedded';
-const VERSIONS_DIRECTORY = 'versions';
 const VERSION = /^[1-9]\d*$/u;
 const MAX_URI_LENGTH = 2048;
 const DEFAULT_ROUTE = 'reading.txt';
@@ -156,14 +157,19 @@ export function parseResourceUri(uri: unknown): ParsedResourceUri {
     index += 2;
   }
   let version: number | undefined;
-  if (parts[index] === VERSIONS_DIRECTORY) {
-    const segment = parts[index + 1] ?? '';
-    version = Number(segment);
-    if (!VERSION.test(segment) || !Number.isSafeInteger(version)) throw invalidUri('Invalid document version.');
-    index += 2;
+  let route: string | undefined;
+  if (parts[index] === VERSION_HISTORY_ROUTE) {
+    const segment = parts[index + 1];
+    if (segment === undefined || (segment === '' && parts.length === index + 2)) {
+      route = VERSION_HISTORY_ROUTE;
+    } else {
+      version = Number(segment);
+      if (!VERSION.test(segment) || !Number.isSafeInteger(version)) throw invalidUri('Invalid document version.');
+      index += 2;
+    }
   }
-  const route = canonicalImageRoute(parts.slice(index).join('/') || DEFAULT_ROUTE);
-  if (!validMount(mount) || !isResourceRoute(route)) {
+  route ??= canonicalImageRoute(parts.slice(index).join('/') || DEFAULT_ROUTE);
+  if (!validMount(mount) || !isResourceRoute(route) || (version !== undefined && route === VERSION_HISTORY_ROUTE)) {
     throw invalidUri('The docio URI is not a supported resource route.');
   }
   return { mount: mount.join('/'), route, ...(version !== undefined && { version }) };
@@ -181,8 +187,8 @@ export function encodeAlias(alias: string): string {
 export function resourceUri(mount: string, route: string, version?: number): string {
   const parts = mount.split('/');
   if (!validMount(parts)) throw invalidUri('Invalid document mount.');
-  route = canonicalImageRoute(route);
-  const root = `${SCHEME}${parts.map(encodeAlias).join('/')}${version === undefined ? '' : `/${VERSIONS_DIRECTORY}/${version}`}`;
+  route = route === `${VERSION_HISTORY_ROUTE}/` ? VERSION_HISTORY_ROUTE : canonicalImageRoute(route);
+  const root = `${SCHEME}${parts.map(encodeAlias).join('/')}${version === undefined ? '' : `/${VERSION_HISTORY_ROUTE}/${version}`}`;
   const uri = version === undefined && parts.length > 1 && route === DEFAULT_ROUTE ? root : `${root}/${route}`;
   const parsed = parseResourceUri(uri);
   if (parsed.mount !== mount || parsed.version !== version) throw invalidUri('The resource route must identify a leaf within its document.');

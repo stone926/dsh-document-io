@@ -1,5 +1,5 @@
 import type {
-  AlertImpact, AlertParams, AlertUnit, ResourceAlert, ResourceReference, SourceDto, TextUnits, UnitKind,
+  AlertImpact, AlertParams, AlertUnit, ResourceAlert, ResourceReference, SourceChangeNotice, SourceDto, TextUnits, UnitKind,
 } from './resource-types.js';
 
 export interface ReadingLine {
@@ -58,12 +58,11 @@ export interface ReadingUnits extends TextUnits {
   exact: boolean;
 }
 
-interface ReadingAddress {
+interface ReadingAddress extends SourceChangeNotice {
   resourceUri: string;
   root: string;
   route: string;
   source: SourceDto;
-  sourceChanged?: true;
   part?: ReadingPart;
   facts: ReadingFacts;
   totalLines: number;
