@@ -1,5 +1,12 @@
 # 宿主接入与工具合同
 
+| 关注点 | 主要源码 | 代表测试 |
+| --- | --- | --- |
+| 入口与统一配置 | [index.ts](../../src/index.ts)、[config.ts](../../src/config.ts) | [config.test.js](../../test/config.test.js)、[types/host-config.ts](../../test/types/host-config.ts) |
+| 作用域挂载、注册表与变更保护 | [host/mount.ts](../../src/host/mount.ts)、[tool-registry.ts](../../src/tool-registry.ts)、[fiber-lifecycle.ts](../../src/fiber-lifecycle.ts)、[host/mutation-guard.ts](../../src/host/mutation-guard.ts) | [adapter.test.js](../../test/adapter.test.js) |
+| 工具入口、来源授权与错误处理 | [host/read-tool.ts](../../src/host/read-tool.ts)、[host/image-tool.ts](../../src/host/image-tool.ts)、[host/export-tool.ts](../../src/host/export-tool.ts)、[host/source.ts](../../src/host/source.ts)、[host/request.ts](../../src/host/request.ts)、[host/errors.ts](../../src/host/errors.ts) | [host-contract.test.js](../../test/host-contract.test.js)、[host-errors.test.js](../../test/host-errors.test.js) |
+| 展示规划、文本/导航渲染与合同 | [presentation/](../../src/presentation/window.ts)、[resource-uri.ts](../../src/resource-uri.ts)、[contracts.ts](../../src/contracts.ts)、[contracts/](../../src/contracts/read-v5.schema.json) | [presentation-escape.test.js](../../test/presentation-escape.test.js)、[embedded-office-uri.test.js](../../test/embedded-office-uri.test.js) |
+
 图片查看先从当前模型路由查询 `inputModalities`，再向附件服务的 `saveImage` 提交编码字节及实际 MIME。DSH 0.2.2-rc.5 的默认图片附件服务在代码中列出 PNG、JPEG、WebP、GIF，配置项控制输入和归一化预算。Word、电子书及其他文档的虚拟图像资源使用一致的 `image` 叶路径；识别到的旧式图像叶也解析到该资源。扩展名不限定资源字节的 MIME，原始 JPEG 等媒体在适用时保留源格式和字节。模型读取记录附件服务返回的 MIME、字节数和尺寸。显式 PNG 导出独立生成 PNG 文件。模型适配器按请求预算选择附件版本。
 
 ## 源码与职责

@@ -1,5 +1,12 @@
 # 开发验证与发布边界
 
+| 关注点 | 主要入口 |
+| --- | --- |
+| 配置与默认真理源 | [config.ts](../../src/config.ts)（`Config`、`DEFAULT_CONFIG`、`resolveConfig`、`resolveWorkerHeapMb`） |
+| 构建与发布脚本 | [scripts/build.mjs](../../scripts/build.mjs)、[scripts/release.mjs](../../scripts/release.mjs)、[package.json](../../package.json) |
+| 注释与包验收检查 | [scripts/comment-lint.mjs](../../scripts/comment-lint.mjs)、[scripts/test-package.mjs](../../scripts/test-package.mjs)、[scripts/test-release-install.mjs](../../scripts/test-release-install.mjs) |
+| 语料审计与回归 | [test/audit-documents.mjs](../../test/audit-documents.mjs)、[test/manual-documents.mjs](../../test/manual-documents.mjs)、[test/audit-contracts.js](../../test/audit-contracts.js) |
+
 ## 配置和依赖的事实来源
 
 - [package.json](../../package.json)：Node 包、宿主 peers、grid 依赖、电子书依赖兼容范围和发布白名单。
@@ -64,7 +71,7 @@ Windows CI 检查固定 DSH peers 的兼容性、注释、类型、构建、单�
 
 发布包包含运行用 JavaScript、声明、JSON 合同和符号表，以及 DSH patch、README、许可证和第三方声明。
 
-从干净的源码提交运行 `npm run release -- pack` 构建和检查包，并记录完整 Git commit、包版本及包的完整性。使用同一 tarball 在目标 DSH profile 安装，并保留给后续包发布。[发布步骤](../release.md)
+从干净的源码提交运行 `npm run release -- pack` 构建和检查包，并记录完整 Git commit、包版本及包的完整性。使用同一 tarball 在目标 DSH profile 安装，并保留给后续包发布。实现见 [release.mjs](../../scripts/release.mjs)。
 
 ## 语料审计
 

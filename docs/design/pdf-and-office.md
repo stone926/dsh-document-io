@@ -1,23 +1,30 @@
-# PDF 与 Office 的读取边界
+# PDF 与 Office 的读取边界设计
 
-## Office 队列中的文件归属
+相关事实文档：[PDF 原生文字](../modules/resources-and-reading.md#pdf-原生文字) · [图片与 Office 路径](../modules/images-and-office.md) · [数学公式阅读表示](../modules/math-readability.md#字体绑定符号)
 
-宿主可能在调用方取消后才打开排队的输入。每个等待者持有自己的快照，源信息检查与派生 PDF 绑定在同一授权别名上；相同内容可共享转换，另一来源仍须通过自己的检查。转换前的准备可能增大文件，因此队列按 provider 的输入预算预留容量。Cordis 每次查找服务可能给出不同的代理对象，缓存据 provider 的代次判断生命周期。公开类型也须能在只读 PDF、未安装 Office peer 的消费者项目中使用。[Office 输入适配](../../src/office-pdf-adapter.ts) · [provider 类型](../../src/office-provider.ts)
+## 1. Office 共享队列的归属、代次与诊断脱敏
 
-Office 转换器的诊断可能带有本地路径或原文。对外分类只匹配已核对的固定诊断，必要时提取已知数字子码；包裹异常的直接 cause 经过同一规则。这样错误可定位到失败阶段，同时控制暴露给读者的信息。[Office 诊断](../../src/office-errors.ts)
+- **问题**：`ctx.officeKit` 是宿主共享服务，可能被多个请求并发排队，也可能因配置变更或重启在运行中途被替换；且底层 LibreOffice 错误常混杂本机路径或文档原文。
+- **决策**：
+  - 每个等待者独立持有源快照，缓存键绑定授权别名、来源版本与 provider `generation`（而不依赖 Cordis 每次查找可能变化的代理对象引用）。
+  - 公开类型设计保证仅读 PDF、未安装 `@deepseek-ai/dsh-office-kit` 的消费者项目也能通过类型检查。
+  - 底层转换错误仅映射已核对的固定分类与已知数字子码（含直接 `cause`），未归类原始 stderr 留在不可枚举 `cause` 中，不暴露给模型文本。
+- **取舍**：模型无法直接看到底层原生引擎的原始日志，但杜绝了隐私路径/正文泄漏，并保证服务热更新后不会命中旧代次缓存。
 
-## 原生文字与字形证据
+## 2. PDF 原生字形、裁切与私用区（PUA）排序
 
-PDFium 的字形序号、文字范围的 UTF-16 偏移和投影中的行号分别计数。一个补充平面字符可能占两个原生条目，也有无文字范围的字形；原始文字按原偏移留作核对。去掉落在页边之外的整段字形时，保留幸存段间的一处原始分隔。嵌套表单的裁剪在相应坐标系中叠加，贝塞尔控制点的包围盒是保守的边界。页边内容的重排和丢失诊断依赖几何与文字证据。[文字提取](../../src/pdfium-engine.ts) · [裁剪](../../src/pdfium-engine-clip.ts) · [页内投影](../modules/resources-and-reading.md)
+- **问题**：PDFium 的字形索引、UTF-16 偏移与投影行号三者不同步；页面外裁切、旋转表单、缺失 ToUnicode、非标准符号字体和私用区码位普遍存在。
+- **决策**：
+  - 保留原生提取字符串与偏移供核对；页面与嵌套表单裁切在各自坐标系叠加（贝塞尔曲线采用控制点包围盒作为保守边界）；移除页外整段字形时在幸存段间保留单处原始分隔。
+  - PUA 解码采用确定的多源证据优先级排序：双向可核对的嵌入字面 `reverse-cmap` > PDF 内容流显式字形名 > 源符号字节表 > `post` 表字形名 > 非唯一 cmap 别名 > 声明字体历史编码表。
+  - 出现冲突候选时正文取首位，同时输出 `SYMBOL_PUA_CONFLICT` 并将所有竞争读法记入诊断。
+- **取舍**：遇到编码分歧时拒绝静默覆盖或依赖特定文献人工特判，要求所有跨文档映射都必须具备字体级证据，确保复读结果确定且可由模型结合页图复核。
 
-符号字体的可见名称可能是别名。识别嵌入字体时用临时复合字体取出 FreeType 的 PostScript 名称，普通 Type 1 可能会规范化该名称。Type 3 的字形来自 PDF 内容流；要按字体声明解码，仍需能验证的字体数据。原生字体缺失提示依据本机 Fontconfig 字库与已声明字体，只能报告可能的缺失。[字体身份](../../src/pdfium-engine-font.ts) · [字体诊断](../../src/pdfium-raster-font-warnings.ts)
+## 3. PDFium 跨平台 ABI 与字体发现策略
 
-私用码属于声明字体的局部约定。阅读层先建立字符与源字形或编码的对应关系，再比较这些规则给出的 Unicode 文本。可双向核对的 Unicode cmap 直接把字形与字符关联起来，因此优先于名称推导。实际绘制的编码字节也优先于从私用码和字体名推导出的字节。同级候选的固定取舍使复读结果稳定。诊断保留有分歧的读法，供读者核对。文献校勘可以确认特定文本的用字，需要字体层面的证据才能推广为跨文档映射。[解码规则](../modules/math-readability.md#字体绑定符号)
-
-## PDFium 的生命周期与位宽
-
-字体名和字体数据 API 的 `size_t` 由加载到的 PDFium 运行时决定。适配器在 Windows 原生模块传入 `bigint`，在 LP64 原生模块和 WASM 传入 `number`。名称长度转换为插件使用的 `number` 后再应用读入预算，数据长度指针按原生模块的 64 位或 WASM 的 32 位读取。[运行时适配](../../src/pdfium-engine-runtime.ts)
-
-绑定的结构布局随 ABI 改变。原生 `FPDF_LIBRARY_CONFIG` v1 中版本号后是对齐的指针，字体路径数组在库的整个生命周期内保持有效。WASM 的 `FPDF_SYSFONTINFO` v1 是 32 位版本字段和八个指针槽。`FPDF_FORMFILLINFO` v2 使用 35 个按指针对齐的槽，版本与 `xfa_disabled` 位于第 0 和第 17 槽；空回调将表单渲染限制为静态外观。平台资产从实际加载器所在包解析，使 pnpm 隔离安装也能定位其可选依赖。[Linux 初始化](../../src/pdfium-linux-fonts.ts) · [WASM 字体映射](../../src/pdfium-wasm-fonts.ts) · [静态表单](../../src/pdfium-raster-bitmap.ts)
-
-同一 TTC 可包含多张字面。Fontconfig 选择结果的低 16 位给出集合索引，还须核对语言和代表字形。WASM 提供集合数据时，PDFium 借完整集合与表零的长度差定位选中的字面。位图尺寸要在两个边长取整之后重新核对像素总数，特别是短边只有一像素的区域。[系统字体选择](../../src/pdfium-system-font-files.ts) · [位图尺寸](../../src/pdfium-raster-geometry.ts)
+- **问题**：插件同时支持 Windows/macOS/Linux 原生 PDFium 与 WASM 变体，各平台 `size_t` 位宽、结构体布局、TTC 集合索引及 pnpm 隔离安装路径各不相同。
+- **决策**：
+  - 适配器按运行时切换 `bigint`（Windows 原生）与 `number`（LP64 / WASM），精确按 ABI 槽位构造 `FPDF_LIBRARY_CONFIG`、`FPDF_SYSFONTINFO` 与静态表单 `FPDF_FORMFILLINFO`（空回调确保表单仅做静态外观渲染）。
+  - 平台二进制资产从实际加载器所在包解析，兼容 pnpm 严格隔离布局。
+  - CJK 与数学/符号回退字体统一经 `font-catalog.ts` + `font-sfnt.ts`（含 TTC 单面提取与 cmap 覆盖检查）跨平台发现；位图尺寸在双边取整后二次核对总像素预算，防止极端窄长图（如 1px 短边）在取整后越界。
+- **取舍**：自行维护跨平台 ABI 与字体回退逻辑增加了底层代码量，但消除了外部系统工具依赖（无需预装 poppler/mutool），实现“装包即用”的跨平台一致性。

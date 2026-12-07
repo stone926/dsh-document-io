@@ -1,6 +1,11 @@
 # Office 结构提取与子进程
 
-源码入口为 [进程监督器](../../src/worker-supervisor.ts)、[Office 操作分派](../../src/office-worker.ts)、[PPTX 解析器](../../src/pptx-parser.ts) 和 [二进制 DOC 分派](../../src/doc-binary-operations.ts)。
+| 职责 | 主要源码 | 代表测试 |
+| --- | --- | --- |
+| 子进程监督、启动与 JSONL 协议 | [worker-supervisor.ts](../../src/worker-supervisor.ts)、[node-worker-launch.ts](../../src/node-worker-launch.ts)、[node-worker-server.ts](../../src/node-worker-server.ts)、[office-worker-client.ts](../../src/office-worker-client.ts)、[office-worker.ts](../../src/office-worker.ts)、[office-result.ts](../../src/office-result.ts) | [supervisor.test.js](../../test/supervisor.test.js)、[office-worker.test.js](../../test/office-worker.test.js) |
+| 旧式 CFB / PPT / XLS 检查与修复 | [legacy-office.ts](../../src/legacy-office.ts)、[legacy-container.ts](../../src/legacy-container.ts)、[legacy-ppt.ts](../../src/legacy-ppt.ts)、[legacy-ppt-text.ts](../../src/legacy-ppt-text.ts)、[legacy-ppt-ole.ts](../../src/legacy-ppt-ole.ts)、[legacy-xls.ts](../../src/legacy-xls.ts) | [legacy-office.test.js](../../test/legacy-office.test.js)、[container-preparation.test.js](../../test/container-preparation.test.js) |
+| PPTX 结构、顺序、表格与内嵌对象 | [pptx-parser.ts](../../src/pptx-parser.ts)、[pptx-package.ts](../../src/pptx-package.ts)、[pptx-slide-reader.ts](../../src/pptx-slide-reader.ts)、[pptx-compat.ts](../../src/pptx-compat.ts)、[pptx-reading-order.ts](../../src/pptx-reading-order.ts)、[pptx-tables.ts](../../src/pptx-tables.ts)、[pptx-charts.ts](../../src/pptx-charts.ts)、[pptx-diagrams.ts](../../src/pptx-diagrams.ts)、[pptx-embedded-word.ts](../../src/pptx-embedded-word.ts)、[pptx-ole-documents.ts](../../src/pptx-ole-documents.ts)、[pptx-ole-math.ts](../../src/pptx-ole-math.ts)、[pptx-xml-fragments.ts](../../src/pptx-xml-fragments.ts) | [pptx-native.test.js](../../test/pptx-native.test.js)、[pptx-ole.test.js](../../test/pptx-ole.test.js)、[pptx-embedded-word.test.js](../../test/pptx-embedded-word.test.js)、[pptx-resources.test.js](../../test/pptx-resources.test.js) |
+| 二进制 DOC 盘点、正文与书签准备 | [doc-binary-operations.ts](../../src/doc-binary-operations.ts)、[doc-binary-graph.ts](../../src/doc-binary-graph.ts)、[doc-fields.ts](../../src/doc-fields.ts)、[doc-bookmarks.ts](../../src/doc-bookmarks.ts)、[doc-field-visibility-preparation.ts](../../src/doc-field-visibility-preparation.ts) | [doc-binary-reading.test.js](../../test/doc-binary-reading.test.js)、[doc-fields.test.js](../../test/doc-fields.test.js)、[doc-bookmarks.test.js](../../test/doc-bookmarks.test.js) |
 
 ## 私有协议
 
@@ -68,9 +73,9 @@ DOCX 的默认读取指纹由 `WordReader.fingerprint()` 根据 Node 读取和�
 
 `pptx-table-overlays.ts` 在已匹配源页的旧版 PPT 转换副本上识别空白表格与定位公式覆盖层。原生表格区间限定列与行带，跨列对齐的独立单列 OMML 矩阵提供有序的结构行。其余行带按多数列中对齐的公式中心定位行，且带中心独占一列的公式可以保留为跨行单元格。表头按形状位置保留同格的多段来源文字。归并后表格数据保留原生行高度和对应的投影行数、形状引用、矩阵内行序和关联依据。正文和格网标注推断结构，格网提供源证据入口，正文表格标记提供相应页图位置。未通过结构或几何检查的覆盖内容沿用独立形状与原生表格的投影。
 
-以内容方式显示的 Word OLE 表格由 `pptx-embedded-word.ts` 通过幻灯片的包内关系读取。内联投影要求单一可见的正文顶层表格。存在分页、分节或行列结构修订证据时，保留诊断和视觉入口。Word 源图与表格投影提供单元格坐标、合并跨度及包部件和 XML 位置，结果在所属形状处加入幻灯片阅读，并保留保存的预览或页图入口。部分可读的表格保留可确认的单元格，并附对应幻灯片的诊断。每个包的输入上限为 8 MiB，展开上限为 16 MiB，源对象上限为 10 万。整份演示文稿最多尝试 256 个对象，累计包输入上限为 32 MiB，并共享配置的 Word 对象预算。单表最多 20 万个网格位置。
+以内容方式显示的 Word OLE 表格由 `pptx-embedded-word.ts` 通过幻灯片的包内关系读取。内联投影要求单一可见的正文顶层表格。存在分页、分节或行列结构修订证据时，保留诊断和视觉入口。Word 源图与表格投影提供单元格坐标、合并跨度及包部件和 XML 位置，结果在所属形状处加入幻灯片阅读，并保留保存的预览或页图入口。部分可读的表格保留可确认的单元格，并附对应幻灯片的诊断。单包输入受 `min(maxInputBytes, maxArtifactBytes)` 约束，累计输入受 `maxUncompressedBytes` 约束，嵌入数量受 `maxArchiveEntries` 约束，源对象数共享配置的 `maxWordObjects` 预算，单表网格位置受 `maxRangeCells` 约束。
 
-`pptx-ole-documents.ts` 检查选中幻灯片中 `p:embed` 的内部 `package` 或 `oleObject` 关系。OOXML 按包根关系、主部件和内容类型识别，旧版 Office 按 CFB 根目录和相应流识别。CFB 的 `Package` 或可验证的 `Ole10Native` 流可以提供内层文档字节。已确认的 PPTX、PPT、DOCX、DOC、XLSX 和 XLS 以清单及源字节交给宿主，并保留源幻灯片、对象、关系和内外载荷摘要。单个载荷上限为 16 MiB，整份演示文稿的探测和产物受累计预算约束。
+`pptx-ole-documents.ts` 检查选中幻灯片中 `p:embed` 的内部 `package` 或 `oleObject` 关系。OOXML 按包根关系、主部件和内容类型识别，旧版 Office 按 CFB 根目录和相应流识别。CFB 的 `Package` 或可验证的 `Ole10Native` 流可以提供内层文档字节。已确认的 PPTX、PPT、DOCX、DOC、XLSX 和 XLS 以清单及源字节交给宿主，并保留源幻灯片、对象、关系和内外载荷摘要。单个载荷受 `min(maxInputBytes, maxArtifactBytes)` 约束，递归提取深度受 `maxEmbeddedDepth` 约束，整份演示文稿的探测、条目数与产物受 `maxUncompressedBytes`、`maxArchiveEntries` 和 `maxArtifactBytes` 约束。
 
 `pptx-ole-native.ts` 从可验证的打包记录提取原始路径的文件名，优先采用 Unicode 路径，其次采用可直接解释的 ASCII 路径。提取清单保存原文件名及其在父演示稿中的唯一性证据。名称检查复用宿主配置预算，在相关幻灯片的活动嵌入对象中匹配原文件名，比较时应用 Unicode 规范化和大小写折叠。没有可采用的唯一原名时，公开路径采用摘要。原 PPT 归一化产物内的 OOXML 载荷在 `maxUncompressedBytes` 累计成员展开预算内，使用排序后的成员名及成员原始内容 SHA-256 建立路径身份。ZIP 封装时间戳等容器元数据不参与该摘要。宿主仍按载荷字节摘要校验存储和读取。
 
@@ -82,11 +87,11 @@ DOCX 的默认读取指纹由 `WordReader.fingerprint()` 根据 Node 读取和�
 
 `pptx-artifacts.ts` 按页写出正文、结构、图片和表格记录及行索引。合并 JSON 片段后释放临时文件。图片另存为 PNG，同一来源及裁剪共享输出。公开资源保存正文、页级阅读和有摘要的图像。
 
-Word 公式按 sourceId 物化。Word 线程内置 [office-math-omml.ts](../../src/office-math-omml.ts) 的 `omml-latex-v7` 将单个 OMML 节点转为 `kind=latex` 阅读表示，覆盖四类分数、前后上下标、根式、定界符、多重积分/求和等运算符及上下限、函数、矩阵、公式数组、重音、上下横线、常见组括号与数学字体样式。根式次数和 n-ary 上下限遵循源隐藏属性；n-ary 上下限以运算符的下标/上标输出，`limLoc` 的取值作为排版偏好记入 layoutNotes，输出中没有 `\limits` / `\nolimits`。Unicode 数学字母数字符号按字体族输出：普通衬线斜体码位输出其基字符（希腊字母为对应命令），粗斜体为 `\boldsymbol{…}`，U+210E 为 `h`，其余字体族保留各自的字体命令，规则见 [数学公式阅读表示](math-readability.md)。矩阵行和单元格对应 LaTeX 的行列分隔。转换使用 OMML 的 transitional/strict namespace，Unicode 符号映射和 TeX 字符转义；中文保存为 UTF-8 `\text{…}`，provenance 列出 amsmath、amssymb 和 Unicode/CJK 字体环境要求。
+Word 公式按 sourceId 物化。Word 线程内置 [office-math-omml.ts](../../src/office-math-omml.ts) 的 `omml-latex-v8` 将单个 OMML 节点转为 `kind=latex` 阅读表示，覆盖四类分数、前后上下标、根式、定界符、多重积分/求和等运算符及上下限、函数、矩阵、公式数组、重音、上下横线、常见组括号与数学字体样式。根式次数和 n-ary 上下限遵循源隐藏属性；n-ary 上下限以运算符的下标/上标输出，`limLoc` 的取值作为排版偏好记入 layoutNotes，输出中没有 `\limits` / `\nolimits`。Unicode 数学字母数字符号按字体族输出：普通衬线斜体码位输出其基字符（希腊字母为对应命令），粗斜体为 `\boldsymbol{…}`，U+210E 为 `h`，其余字体族保留各自的字体命令，规则见 [数学公式阅读表示](math-readability.md)。矩阵行和单元格对应 LaTeX 的行列分隔。转换使用 OMML 的 transitional/strict namespace，Unicode 符号映射和 TeX 字符转义；中文保存为 UTF-8 `\text{…}`，provenance 列出 amsmath、amssymb 和 Unicode/CJK 字体环境要求。
 
-OMML 转换器 返回 LaTeX、sourceCoverage、limitations、provenance 和节点诊断；诊断含相对节点路径、源 XML、代码与消息。未知结构/属性值、缺少或重复必需参数、意外 XML 文本和尾文本有可见 `\text{[OMML …]}` 标记；未解码 PUA 使用 `\text{[U+XXXX]}`，后代内容保留。此时 `sourceCoverage=partial`，职责保持 unresolved；issue 记录 sourceId、源 locator 和 reading/source XML/layout 恢复入口。run 的 Word 字体上下文、OMML 间距/对齐/尺寸偏好保存在 source XML 和 layoutNotes。`m:r` 或 `m:ctrlPr` 的 `w:rPr` 中，已识别的 Word 2010 `textFill/solidFill/schemeClr` 与 `srgbClr` 作为外观元数据处理；合法颜色值及空填充默认值保留在 source XML，`provenance.wordRunAppearance` 对相同填充 XML 去重并记录全部节点路径，颜色变换、其他填充结构及异常属性/内容仍生成源诊断。全角括号 FF08/FF09 映射为 LaTeX 括号并在 layoutNotes 记录宽度限制，U+0305 重音按源参数范围生成 `\overline{…}`。provenance 明确记录颜色、字体排版未精确重建，correctness 保持未经独立验证。形状特殊的定界符、组字符、边框隐藏/划线及 phantom 尺寸有源诊断和占位。
+OMML 转换器返回 LaTeX、sourceCoverage、limitations、provenance 和节点诊断；诊断含相对节点路径、源 XML、代码与消息。未知结构/属性值、缺少或重复必需参数、意外 XML 文本和尾文本有可见 `\text{[OMML …]}` 标记；未解码 PUA 使用 `\text{[U+XXXX]}`，后代内容保留。此时 `sourceCoverage=partial`，职责保持 unresolved；issue 记录 sourceId、源 locator 和 reading/source XML/layout 恢复入口。run 的 Word 字体上下文、OMML 间距/对齐/尺寸偏好保存在 source XML 和 layoutNotes。`m:r` 或 `m:ctrlPr` 的 `w:rPr` 中，已识别的 Word 2010 `textFill/solidFill/schemeClr` 与 `srgbClr` 作为外观元数据处理；合法颜色值及空填充默认值保留在 source XML，`provenance.wordRunAppearance` 对相同填充 XML 去重并记录全部节点路径，颜色变换、其他填充结构及异常属性/内容仍生成源诊断。全角括号 FF08/FF09 映射为 LaTeX 括号并在 layoutNotes 记录宽度限制，U+0305 重音按源参数范围生成 `\overline{…}`。provenance 明确记录颜色、字体排版未精确重建，correctness 保持未经独立验证。形状特殊的定界符、组字符、边框隐藏/划线及 phantom 尺寸有源诊断和占位。
 
-内置 `omml-recursive-text-v3` 同时提供单独 `source-text` 表示，递归表示分数、上下标、根式、函数、定界符、矩阵、公式数组与运算符；未知结构带 `[OMML …]` 标记保留后代文本，缺少必需子节点与未解码 PUA 也有可见标记。该表示的 `kind=text`，provenance 记录其线性结构近似和未重建字体/排版；转换错误或已标记的数学错误使用同源文本恢复。
+内置 `omml-recursive-text-v4` 同时提供单独 `source-text` 表示，递归表示分数、上下标、根式、函数、定界符、矩阵、公式数组与运算符；未知结构带 `[OMML …]` 标记保留后代文本，缺少必需子节点与未解码 PUA 也有可见标记。该表示的 `kind=text`，provenance 记录其线性结构近似和未重建字体/排版；转换错误或已标记的数学错误使用同源文本恢复。
 
 Word 公式转换器按来源对象保存 LaTeX、递归文本和诊断。图内 OLE 保留静态预览与对象盘点，包含的文本框仍提取为独立 story。
 

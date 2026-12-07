@@ -1,5 +1,12 @@
 # 资源与固定窗口阅读
 
+| 职责 | 主要源码 | 代表测试 |
+| --- | --- | --- |
+| 资源协调、绑定与版本管理 | [document-resources.ts](../../src/document-resources.ts)、[resource-binding.ts](../../src/resource-binding.ts)、[resource-registry.ts](../../src/resource-registry.ts)、[version-list.ts](../../src/version-list.ts)、[embedded-office-resources.ts](../../src/embedded-office-resources.ts) | [resources-v4.test.js](../../test/resources-v4.test.js)、[alias-revisions.test.js](../../test/alias-revisions.test.js)、[version-list.test.js](../../test/version-list.test.js) |
+| 阅读事实、语义与窗口候选 | [reading-facts.ts](../../src/reading-facts.ts)、[reading-semantics.ts](../../src/reading-semantics.ts)、[reading-navigation.ts](../../src/reading-navigation.ts)、[resource-window.ts](../../src/resource-window.ts)、[resource-projection.ts](../../src/resource-projection.ts) | [core-facts.test.js](../../test/core-facts.test.js)、[core-facts-regressions.test.js](../../test/core-facts-regressions.test.js) |
+| PDF 原生文字提取与页级路由 | [pdf-worker-client.ts](../../src/pdf-worker-client.ts)、[pdf-worker.ts](../../src/pdf-worker.ts)、[pdf-resources.ts](../../src/pdf-resources.ts)、[pdf-routes.ts](../../src/pdf-routes.ts)、[pdf-reading-artifact.ts](../../src/pdf-reading-artifact.ts)、[pdf-native-*.ts](../../src/pdf-native-extraction.ts)、[pdfium-engine*.ts](../../src/pdfium-engine.ts) | [pdf-document-reading.test.js](../../test/pdf-document-reading.test.js)、[pdf-native-projection.test.js](../../test/pdf-native-projection.test.js)、[pdf-native-service.test.js](../../test/pdf-native-service.test.js)、[pdfium-public-reading.test.js](../../test/pdfium-public-reading.test.js) |
+| 窗口、搜索与大纲展示 | [presentation/window.ts](../../src/presentation/window.ts)、[presentation/search.ts](../../src/presentation/search.ts)、[presentation/outline.ts](../../src/presentation/outline.ts)、[presentation/search-projection.ts](../../src/presentation/search-projection.ts) | [adapter.test.js](../../test/adapter.test.js)、[host-contract.test.js](../../test/host-contract.test.js) |
+
 共享 `reading-semantics.ts` 管理抽取告警与阅读影响计数。图片格与无原生文本页属于 deferred-visual，未解码符号等抽取损失属于 degraded。阅读窗口通过结构化事实和相关注记提示已知损失，完整明细保存在诊断资源。PPTX 的 `compatibility-audit.json` 保存字体映射、slide/notes 页序和空公式来源，`source-map.json` 的 layout 保存坐标准入与来源顺序边界。
 
 资源读取由 [document-resources.ts](../../src/document-resources.ts) 协调，持久化由 [resource-registry.ts](../../src/resource-registry.ts) 承担。[reading-facts.ts](../../src/reading-facts.ts) 提供行范围、单元跨度、版本字段和诊断 DTO 转换。
@@ -42,7 +49,7 @@ PowerPoint 的 `embedded-documents/index.txt` 和 `slides/N/embedded-documents/i
 
 子文档按父来源身份、父别名、格式和嵌入对象地址确定身份。OLE 保存且在演示稿中可验证为唯一的原文件名直接作为地址。无名、重名或无法确认唯一性的对象使用 SHA-256 前缀和实际格式后缀。旧式 PPT 转换副本中可核验的 OOXML 子文档按排序后的成员名和展开内容计算地址摘要，其他载荷按实际字节计算。实际保存的子文档字节另有完整 SHA-256 用于校验。摘要路径从 12 位前缀开始，地址冲突时使用更长的前缀，同一地址可供多个放置位置引用。
 
-嵌入文档登记保存最外层演示稿的来源身份、world 和内容摘要。访问子文档时，宿主重新授权最外层演示稿。带版号的子文档地址选择已校验的保存载荷。普通子文档别名还核对父文件的当前摘要。父内容再次出现时，注册表通过有界索引恢复关联的子文档快照并为当前绑定分配新版本。父内容尚未登记时，父文档读取提取并验证子载荷后建立关联。历史父版本可以按需登记子版本并保留现有的当前版本指针。首次打开子文档时由相应 Office 阅读器生成正文与子资源。演示稿中的完整子文档最多展开两层。
+嵌入文档登记保存最外层演示稿的来源身份、world 和内容摘要。访问子文档时，宿主重新授权最外层演示稿。带版号的子文档地址选择已校验的保存载荷。普通子文档别名还核对父文件的当前摘要。父内容再次出现时，注册表通过有界索引恢复关联的子文档快照并为当前绑定分配新版本。父内容尚未登记时，父文档读取提取并验证子载荷后建立关联。历史父版本可以按需登记子版本并保留现有的当前版本指针。首次打开子文档时由相应 Office 阅读器生成正文与子资源。演示稿中完整子文档的递归深度由 `maxEmbeddedDepth`（默认 `4`）控制。
 
 `docio://<mount>/versions` 是有界纯文本分页读取，包含完整 read metadata。宿主先执行一字节读取权限探测和实时来源 stat；列表读取授权的别名索引，列出已提交版本、可调用根 URI 和当前标记，不解析文档内容、不包含来源摘要、不观测或切换版本，也不消费内容变化提示。文本窗口通过 `offset` 与所选版本的固定行号续读。`window.next.file_path` 标识同一叶与版本。Word 的持久化投影使用内容寻址的产物名，按需投影的叶使用源图身份、投影选项或它所呈现的状态摘要。其他格式使用叶或 journal 的 digest。历史版本保留原有内容与行号。
 

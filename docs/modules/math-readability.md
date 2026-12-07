@@ -1,5 +1,11 @@
 # 数学公式阅读表示
 
+| 职责 | 主要源码 | 代表测试 |
+| --- | --- | --- |
+| LaTeX 可读性整理与共享 OMML 转换 | [office-math-latex.ts](../../src/office-math-latex.ts)、[office-math-omml.ts](../../src/office-math-omml.ts)、[office-math-omml-properties.ts](../../src/office-math-omml-properties.ts) | [office-math.test.js](../../test/office-math.test.js) |
+| Word / PPTX 公式解码（OMML / EQ / MTEF / AxMath） | [word-omml.ts](../../src/word-omml.ts)、[word-omml-text.ts](../../src/word-omml-text.ts)、[word-eq.ts](../../src/word-eq.ts)、[word-mtef.ts](../../src/word-mtef.ts)、[word-mtef-reader.ts](../../src/word-mtef-reader.ts)、[word-mtef-render.ts](../../src/word-mtef-render.ts)、[word-axmath.ts](../../src/word-axmath.ts)、[pptx-ole-math.ts](../../src/pptx-ole-math.ts) | [word-omml.test.js](../../test/word-omml.test.js)、[word-embedded-math.test.js](../../test/word-embedded-math.test.js) |
+| 字体绑定符号与 PUA 候选排序 | [symbol-maps.ts](../../src/symbol-maps.ts)、[font-pua.ts](../../src/font-pua.ts)、[font-pua-policy.ts](../../src/font-pua-policy.ts)、[font-pua-diagnostics.ts](../../src/font-pua-diagnostics.ts)、[assets/symbol-maps.json](../../src/assets/symbol-maps.json) | [pdf-native-service.test.js](../../test/pdf-native-service.test.js) |
+
 Node 的 Word OMML 与 DOCX EQ 使用 [office-math-latex.ts](../../src/office-math-latex.ts) 进行 `latex-readability-v3` 整理。PPTX OMML、MTEF v3/v5、AxMath 和原始 DOC EQ 使用 [office-math-latex.ts](../../src/office-math-latex.ts)。两端提供源结构明确的脚标基底、根号索引、定界符生成和 LaTeX 片段整理。EQ 的准入与来源绑定见 [Word 源图](word-source-graph.md)。
 
 Node 的字母分类和 Unicode 规范化使用运行时的 Unicode 数据。Word 读取指纹记录该数据版本。

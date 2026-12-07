@@ -1,5 +1,11 @@
 # 输入校验与错误语义
 
+| 职责 | 主要源码 | 代表测试 |
+| --- | --- | --- |
+| 核心错误、内存耗尽与 Office 错误分类 | [errors.ts](../../src/errors.ts)、[office-errors.ts](../../src/office-errors.ts)、[legacy-office-errors.ts](../../src/legacy-office-errors.ts)、[ebook-worker-failure.ts](../../src/ebook-worker-failure.ts) | [office-errors.test.js](../../test/office-errors.test.js)、[ebook-worker-failure.test.js](../../test/ebook-worker-failure.test.js) |
+| 宿主错误归一、单行转义与恢复提示 | [host/errors.ts](../../src/host/errors.ts)、[presentation/error.ts](../../src/presentation/error.ts)、[presentation/escape.ts](../../src/presentation/escape.ts) | [host-errors.test.js](../../test/host-errors.test.js)、[presentation-escape.test.js](../../test/presentation-escape.test.js) |
+| 容器探测与 Worker 产物协议校验 | [cfb-directory.ts](../../src/cfb-directory.ts)、[validate-result.ts](../../src/validate-result.ts)、[decoded-structure.ts](../../src/decoded-structure.ts)、[contracts.ts](../../src/contracts.ts) | [cfb-directory.test.js](../../test/cfb-directory.test.js)、[container-preparation.test.js](../../test/container-preparation.test.js) |
+
 ## 校验层次
 
 | 层 | 源码入口 | 负责什么 |

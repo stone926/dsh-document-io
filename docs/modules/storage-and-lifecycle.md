@@ -1,6 +1,10 @@
 # 存储、服务与生命周期
 
-源码：[workspace-services.ts](../../src/workspace-services.ts)、[document-service.ts](../../src/document-service.ts)、[paths.ts](../../src/paths.ts)、[cache.ts](../../src/cache.ts)、[resource-registry.ts](../../src/resource-registry.ts)。
+| 职责 | 主要源码 | 代表测试 |
+| --- | --- | --- |
+| Workspace 服务与计算编排 | [workspace-services.ts](../../src/workspace-services.ts)、[document-service.ts](../../src/document-service.ts)、[paths.ts](../../src/paths.ts) | [service.test.js](../../test/service.test.js) |
+| 缓存、SingleFlight 与跨进程锁 | [cache.ts](../../src/cache.ts)、[lock-file.ts](../../src/lock-file.ts)、[bounded-tasks.ts](../../src/bounded-tasks.ts) | [service.test.js](../../test/service.test.js)、[supervisor.test.js](../../test/supervisor.test.js) |
+| 持久注册表、分块 Payload 与内存解码缓存 | [resource-registry.ts](../../src/resource-registry.ts)、[resource-payloads.ts](../../src/resource-payloads.ts)、[decoded-states.ts](../../src/decoded-states.ts)、[addressed-files.ts](../../src/addressed-files.ts)、[stored-text.ts](../../src/stored-text.ts)、[presentation-evidence.ts](../../src/presentation-evidence.ts)、[presentation-picture-storage.ts](../../src/presentation-picture-storage.ts) | [resources-v4.test.js](../../test/resources-v4.test.js)、[alias-revisions.test.js](../../test/alias-revisions.test.js) |
 
 ## 服务边界
 

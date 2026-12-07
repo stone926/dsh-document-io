@@ -1,6 +1,13 @@
 # 电子书阅读
 
-入口为 [ebook-format.ts](../../src/ebook-format.ts)、[ebook-reader.ts](../../src/ebook-reader.ts)、[ebook-worker.ts](../../src/ebook-worker.ts)、[ebook-worker-failure.ts](../../src/ebook-worker-failure.ts)、[ebook-parser.ts](../../src/ebook-parser.ts)、[ebook-mobi.ts](../../src/ebook-mobi.ts) 和 [node-document-jobs.ts](../../src/node-document-jobs.ts)。`DocumentService` 将电子书解析产物送入现有 `DocumentResources.project`、表格投影与资源注册流程。
+| 职责 | 主要源码 | 代表测试 |
+| --- | --- | --- |
+| 格式探测、线程调度与 Worker 入口 | [ebook-format.ts](../../src/ebook-format.ts)、[ebook-reader.ts](../../src/ebook-reader.ts)、[ebook-worker.ts](../../src/ebook-worker.ts)、[ebook-worker-failure.ts](../../src/ebook-worker-failure.ts)、[node-document-jobs.ts](../../src/node-document-jobs.ts) | [ebook-service.test.js](../../test/ebook-service.test.js)、[ebook-worker-failure.test.js](../../test/ebook-worker-failure.test.js) |
+| EPUB / MOBI / KF8 结构解析与样式 | [ebook-parser.ts](../../src/ebook-parser.ts)、[ebook-archive.ts](../../src/ebook-archive.ts)、[ebook-xml.ts](../../src/ebook-xml.ts)、[ebook-mobi.ts](../../src/ebook-mobi.ts)、[ebook-kf8-text.ts](../../src/ebook-kf8-text.ts)、[ebook-styles.ts](../../src/ebook-styles.ts)、[ebook-reading.ts](../../src/ebook-reading.ts) | [ebook-parser.test.js](../../test/ebook-parser.test.js)、[ebook-reading-quality.test.js](../../test/ebook-reading-quality.test.js)、[ebook-mobi-real.test.js](../../test/ebook-mobi-real.test.js) |
+| 图片、字体、CSS 与媒体资产 | [ebook-images.ts](../../src/ebook-images.ts)、[ebook-image-source.ts](../../src/ebook-image-source.ts)、[ebook-image-cache.ts](../../src/ebook-image-cache.ts)、[ebook-assets.ts](../../src/ebook-assets.ts)、[ebook-package.ts](../../src/ebook-package.ts)、[ebook-fonts.ts](../../src/ebook-fonts.ts)、[ebook-css-resources.ts](../../src/ebook-css-resources.ts)、[ebook-kindle-resources.ts](../../src/ebook-kindle-resources.ts)、[ebook-media.ts](../../src/ebook-media.ts) | [ebook-images.test.js](../../test/ebook-images.test.js)、[ebook-fonts.test.js](../../test/ebook-fonts.test.js)、[ebook-css-resources.test.js](../../test/ebook-css-resources.test.js)、[ebook-media.test.js](../../test/ebook-media.test.js) |
+| 投影、分块证据与离线 HTML 导出 | [ebook-projection.ts](../../src/ebook-projection.ts)、[ebook-body-storage.ts](../../src/ebook-body-storage.ts)、[ebook-evidence.ts](../../src/ebook-evidence.ts)、[ebook-evidence-store.ts](../../src/ebook-evidence-store.ts)、[ebook-export.ts](../../src/ebook-export.ts)、[ebook-warning-policy.ts](../../src/ebook-warning-policy.ts) | [ebook-integration.test.js](../../test/ebook-integration.test.js)、[ebook-compact-evidence.test.js](../../test/ebook-compact-evidence.test.js)、[ebook-export.test.js](../../test/ebook-export.test.js) |
+
+`DocumentService` 将电子书解析产物送入共享的 `DocumentResources.project`、表格投影与资源注册流程。
 
 ## 格式与结构
 
@@ -74,7 +81,7 @@ HTML 导出把 Kindle embed/flow URI 作为书内资源键匹配字体、CSS 背
 
 需要 PNG 转换时，`ebook-image-cache.ts` 保存转换结果。缓存键由图片配方摘要、来源 SHA-256 和已发布后端身份组成。PNG 与结果记录均内容寻址，小型结果指针通过临时文件与硬链接原子发布。图片读取校验原图及依赖，PNG 读取也检查缓存文件的哈希和尺寸。生成与发布期间再次校验后端身份和来源快照，取消或来源变化会终止结果指针的发布。
 
-每个 workspace 服务的 `EbookJobs` 只运行一个电子书线程，等待队列受 `maxQueuedJobs` 约束。等待取消移除任务；活动线程取消/超时后，等待 `terminate()` 与私有目录清理完成才启动下一项。整本解析在 worker thread 中进行，V8 old heap 按产物字节预算的两倍设置，限定为 192–2048 MiB；young heap 为 32 MiB，栈为 4 MiB。单图规范化线程的 old heap 为 192 MiB。这些不是进程 RSS 或原生 Buffer 内存的系统硬限制。
+每个 workspace 服务的 `ebookJobs`（`NodeDocumentJobs`）只运行一个电子书线程，等待队列受 `maxQueuedJobs` 约束。等待取消移除任务；活动线程取消/超时后，等待 `terminate()` 与私有目录清理完成才启动下一项。整本解析与单图规范化线程的 V8 old heap 上限均由 `resolveWorkerHeapMb(config, 'default' | 'image')` 计算：`workerMemoryLimitMb` 为正整数时直接使用该值，为 0 时按 `maxArtifactBytes` / `maxImageBytes` 自动推导；young heap 为 32 MiB，栈为 4 MiB。这些不是进程 RSS 或原生 Buffer 内存的系统硬限制。
 
 ZIP 检查条目数、路径、局部/中央目录原始名称字节一致性、压缩方式和展开预算。`readEbookZipEntry` 以原生 zlib 展开 deflate 条目，输出以条目声明的大小为上限，展开结果的长度和 CRC-32 与声明值核对；stored 条目直接取其字节区间并作同样核对。UTF-8 标志要求严格 UTF-8；无标志名称采用标准 CP437 或 CRC 验证通过的 Unicode Path extra field，未声明 UTF-8 和 GB18030 的可逆解码只建立候选别名，由包内 Unicode 引用选择；不同条目的名称或候选别名冲突被拒绝。`ebook-xml.ts` 将 metadata 序言中的单个外部或裸 DOCTYPE 替换为保留行位置的空白，不获取声明的外部资源；内部 subset、ENTITY 声明、重复或根元素后的 DOCTYPE 被拒绝。XML 另有深度、字节和对象限制；正文与表格另有结构/单元格预算，产物集合由 `maxArtifactBytes` 约束。MOBI 先检查记录区间、编码、加密和声明长度；压缩文本预检限制实际展开、字典递归、循环和缓存量。声明为 UTF-8 的文本按记录顺序流式校验，跨记录的字符按完整序列判定；MOBI6 把各记录连接成一份字节序列供 `filepos` 定位和分段，KF8 的章节与 flow 直接从记录读取。`parseTimeoutMs` 和宿主总期限在主线程生效。
 

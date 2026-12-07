@@ -1,6 +1,9 @@
 # 导出与文件提交
 
-[portable-export.ts](../../src/portable-export.ts) 与 [portable-text.ts](../../src/portable-text.ts) 根据选定资源准备内容。[export 工具](../../src/host/export-tool.ts) 重新核对来源并调用 [saveExport](../../src/host/export-files.ts) 写文件，结果文本由 [presentation/export.ts](../../src/presentation/export.ts) 生成。
+| 职责 | 主要源码 | 代表测试 |
+| --- | --- | --- |
+| 便携导出编排、文本/表格/幻灯片/Word/电子书组装 | [portable-export.ts](../../src/portable-export.ts)、[portable-text.ts](../../src/portable-text.ts)、[export-options.ts](../../src/export-options.ts)、[pptx-export.ts](../../src/pptx-export.ts)、[word-export.ts](../../src/word-export.ts)、[ebook-export.ts](../../src/ebook-export.ts) | [export-service.test.js](../../test/export-service.test.js)、[ebook-export.test.js](../../test/ebook-export.test.js) |
+| 宿主 `export` 工具、排他文件提交与输出展示 | [host/export-tool.ts](../../src/host/export-tool.ts)、[host/export-files.ts](../../src/host/export-files.ts)、[host/binary-publication.ts](../../src/host/binary-publication.ts)、[presentation/export.ts](../../src/presentation/export.ts) | [export-publication.test.js](../../test/export-publication.test.js)、[adapter.test.js](../../test/adapter.test.js) |
 
 ## 公开选择和格式
 

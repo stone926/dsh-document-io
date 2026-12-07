@@ -1,6 +1,12 @@
 # 工作簿与文档表格
 
-工作簿阅读使用源单元格地址。文档表格使用管道表、表内坐标记录或单列正文。源码入口包括 [xlsx-package.ts](../../src/xlsx-package.ts)、[xlsx-sheet.ts](../../src/xlsx-sheet.ts)、[xlsx-comments.ts](../../src/xlsx-comments.ts)、[xlsx-drawings.ts](../../src/xlsx-drawings.ts)、[selection.ts](../../src/selection.ts)、[grid.ts](../../src/grid.ts)、[cell-records.ts](../../src/cell-records.ts) 和 [table-records.ts](../../src/table-records.ts)。
+| 职责 | 主要源码 | 代表测试 |
+| --- | --- | --- |
+| XLSX 独立 Worker 与容器/XML/样式/批注/绘图解析 | [xlsx-reader.ts](../../src/xlsx-reader.ts)、[xlsx-worker.ts](../../src/xlsx-worker.ts)、[xlsx-package.ts](../../src/xlsx-package.ts)、[xlsx-sheet.ts](../../src/xlsx-sheet.ts)、[xlsx-styles.ts](../../src/xlsx-styles.ts)、[xlsx-comments.ts](../../src/xlsx-comments.ts)、[xlsx-drawings.ts](../../src/xlsx-drawings.ts)、[xlsx-budget.ts](../../src/xlsx-budget.ts)、[xlsx-zip.ts](../../src/xlsx-zip.ts) | [xlsx-inspection.test.js](../../test/xlsx-inspection.test.js)、[xlsx-sheet.test.js](../../test/xlsx-sheet.test.js) |
+| 选区、网格投影、单元格记录与合并扫描 | [selection.ts](../../src/selection.ts)、[grid.ts](../../src/grid.ts)、[cell-records.ts](../../src/cell-records.ts)、[table-records.ts](../../src/table-records.ts)、[table-semantics.ts](../../src/table-semantics.ts)、[merge-sweep.ts](../../src/merge-sweep.ts) | [grid.test.js](../../test/grid.test.js) |
+| 工作簿资源路由、证据与显式重算 | [workbook-resources.ts](../../src/workbook-resources.ts)、[workbook-routes.ts](../../src/workbook-routes.ts)、[workbook-evidence.ts](../../src/workbook-evidence.ts)、[workbook-resource-detail.ts](../../src/workbook-resource-detail.ts)、[workbook-recalculator.ts](../../src/workbook-recalculator.ts) | [workbook-recalculator.test.js](../../test/workbook-recalculator.test.js) |
+
+工作簿阅读使用源单元格地址。文档表格使用管道表、表内坐标记录或单列正文。
 
 ## 工作簿来源和选择
 
