@@ -1,68 +1,30 @@
 # 工作簿与文档表格
 
-| 职责 | 主要源码 | 代表测试 |
+## 源码导航
+
+| 职责 | 源码入口 | 代表测试 |
 | --- | --- | --- |
-| XLSX 独立 Worker 与容器/XML/样式/批注/绘图解析 | [xlsx-reader.ts](../../src/xlsx-reader.ts)、[xlsx-worker.ts](../../src/xlsx-worker.ts)、[xlsx-package.ts](../../src/xlsx-package.ts)、[xlsx-sheet.ts](../../src/xlsx-sheet.ts)、[xlsx-styles.ts](../../src/xlsx-styles.ts)、[xlsx-comments.ts](../../src/xlsx-comments.ts)、[xlsx-drawings.ts](../../src/xlsx-drawings.ts)、[xlsx-budget.ts](../../src/xlsx-budget.ts)、[xlsx-zip.ts](../../src/xlsx-zip.ts) | [xlsx-inspection.test.js](../../test/xlsx-inspection.test.js)、[xlsx-sheet.test.js](../../test/xlsx-sheet.test.js) |
-| 选区、网格投影、单元格记录与合并扫描 | [selection.ts](../../src/selection.ts)、[grid.ts](../../src/grid.ts)、[cell-records.ts](../../src/cell-records.ts)、[table-records.ts](../../src/table-records.ts)、[table-semantics.ts](../../src/table-semantics.ts)、[merge-sweep.ts](../../src/merge-sweep.ts) | [grid.test.js](../../test/grid.test.js) |
-| 工作簿资源路由、证据与显式重算 | [workbook-resources.ts](../../src/workbook-resources.ts)、[workbook-routes.ts](../../src/workbook-routes.ts)、[workbook-evidence.ts](../../src/workbook-evidence.ts)、[workbook-resource-detail.ts](../../src/workbook-resource-detail.ts)、[workbook-recalculator.ts](../../src/workbook-recalculator.ts) | [workbook-recalculator.test.js](../../test/workbook-recalculator.test.js) |
+| XLSX Worker、ZIP/XML 与样式/批注/绘图解析 | [xlsx-reader.ts](../../src/xlsx-reader.ts)、[xlsx-worker.ts](../../src/xlsx-worker.ts)、[xlsx-package.ts](../../src/xlsx-package.ts)、[xlsx-sheet.ts](../../src/xlsx-sheet.ts)、[xlsx-styles.ts](../../src/xlsx-styles.ts)、[xlsx-comments.ts](../../src/xlsx-comments.ts)、[xlsx-drawings.ts](../../src/xlsx-drawings.ts)、[xlsx-budget.ts](../../src/xlsx-budget.ts)、[xlsx-zip.ts](../../src/xlsx-zip.ts) | [xlsx-inspection.test.js](../../test/xlsx-inspection.test.js)、[xlsx-sheet.test.js](../../test/xlsx-sheet.test.js) |
+| 选区校验、网格投影、单元格记录与合并扫描 | [selection.ts](../../src/selection.ts)、[grid.ts](../../src/grid.ts)、[cell-records.ts](../../src/cell-records.ts)、[table-records.ts](../../src/table-records.ts)、[table-semantics.ts](../../src/table-semantics.ts)、[merge-sweep.ts](../../src/merge-sweep.ts) | [grid.test.js](../../test/grid.test.js) |
+| 工作簿资源路由、冻结证据与显式重算 | [workbook-resources.ts](../../src/workbook-resources.ts)、[workbook-routes.ts](../../src/workbook-routes.ts)、[workbook-evidence.ts](../../src/workbook-evidence.ts)、[workbook-resource-detail.ts](../../src/workbook-resource-detail.ts)、[workbook-recalculator.ts](../../src/workbook-recalculator.ts) | [workbook-recalculator.test.js](../../test/workbook-recalculator.test.js) |
 
-工作簿阅读使用源单元格地址。文档表格使用管道表、表内坐标记录或单列正文。
+## 工作簿解析与预算
 
-## 工作簿来源和选择
+- 原生 XLSX 在独立 Node Worker 线程（`xlsx-worker.ts`）中流式解压并解析 XML，保留稀疏单元格记录、公式表达式与保存缓存、数字/日期格式、富文本与符号字体、合并区域、旧式与线程批注以及 DrawingML 形状/锚点图片。旧式 `.xls` 经 `ctx.officeKit` 归一化为 XLSX 后共用同一解析器。
+- 所有容量预算均来自宿主 `Config`（`maxInputBytes`、`maxArchiveEntries`、`maxUncompressedBytes`、`maxXmlBytes`、`maxXmlDepth`、`maxXmlNodes`、`maxXmlTextChars`、`maxWorkbookSheets`、`maxWorkbookCells`、`maxSelectedCells`、`maxRangeCells`、`maxWorkbookObjects`、`maxSharedStrings`、`maxSharedStringBytes`、`maxViewBytes`、`maxArtifactBytes`、`grid.maxCellCharacters`、`grid.maxMergeChecks`）。
+- 样式与共享字符串严格按工作簿 OPC 关系解析；默认展开可见工作表，显式 `sheet` 可选中隐藏表，闭合 A1 `range` 受 Excel 边界（`XFD1048576`）与 `maxRangeCells` 约束。
 
-原生 XLSX 由独立的 Node worker 读取。解析器按 OPC 关系定位工作簿、工作表、样式和共享字符串，按需解压并流式读取 XML。worker 将稀疏结构写为紧凑 JSON。每个单元格编码批次最多 256 条，以解析时计量的最大单元格记录将批次数据限制在 64 KiB 内，超长记录单独编码。写入按实际 UTF-8 字节计量。宿主由同一份结构生成阅读窗口与导出。工作表选区、公式缓存、日期系统和单元格地址共享这一份来源。旧 XLS 由获准的 Office 路径归一化，缓存来源标为归一化文件。读取路径保留公式表达式、缓存状态、数值词法、日期系统、隐藏状态、范围及合并区域。工作簿读取不执行公式，也不会访问外部链接。
+## 正文投影、文档表格与资源路由
 
-样式和共享字符串分别取自工作簿 OPC 关系中唯一的包内目标。`xlsx-styles.ts` 解析样式表中的数字格式、`fonts` 及 `cellXfs` 的 `fontId`；`xlsx-xml.ts` 保留共享字符串与内联富文本的逐段 `<rPr><rFont>` 字体声明，`xlsx-cell.ts` 与 `xlsx-sheet.ts` 按 `symbol-maps.ts` 解码声明为已锁定符号字体的文本段或单元格并保留 `rawValue` 与映射证据。无样式关系时，默认样式为 `General`，数值保留来源词法，源 XML 的显式日期类型仍按日期读取。无法解析的非默认样式及共享字符串索引会使读取失败。指向缺失或外部部件的关系和重复关系会使读取和 Office 预检失败。
+- **工作簿单元格记录**：以 `[Sheet i/N "Name" A1:F20]` 开头，逐行输出稀疏记录（如 `A1:C4="Header"`、`B3=11{=A1*2}`、`D3="文本"[comment "批注"]`）；超长单元格按 `grid.maxCellCharacters` 优先保留公式/缓存/链接证据并附 `[+N chars sheets/s1/cells/K17.json]` 追读路径。
+- **文档表格（Word / PPTX / Ebook）**：无合并且宽度在预算内的简单多列表输出 Markdown 管道表；含合并跨度、结构疑点（`TABLE_STRUCTURE_UNVERIFIED`）、跨度修复（`TABLE_SPAN_OVERLAP_REPAIRED`）或超宽行时改用 `rNcM` 坐标记录。
+- **冻结证据与惰性路由**：`workbook-evidence.ts` 按内容摘要分别保存工作簿元数据与各工作表记录，单表、范围、单格 JSON 与导出按需读取，无需重复解析。
 
-Office ZIP 格式识别读取中央目录和两份 OPC 根元数据，根 XML 合计最多 4 MiB。XLSX 读取校验包成员的名称、中央与局部记录、字节区间、压缩方式以及声明展开预算，按部件校验实际展开字节数和 CRC。Office 引擎调用前的预检覆盖全部成员。它依据工作簿中的工作表、图表工作表、样式与共享字符串关系、OPC 声明的 XML 内容类型，以及 `.xml`、`.rels` 后缀识别 XML，每个实际部件只计量一次。XML 解析验证命名空间和字符编码，拒绝 DTD，并对累计字节、节点、深度、文字以及单格和共享字符串记录的节点数计量。`xlsx-xml.ts` 的 `createXlsxXmlParser` 在安装处理器之前按名声明 saxes 解析器的全部处理器槽位：saxes 的 `on()` 用计算键写入处理器，在未声明的对象上会让 V8 把解析器降为字典模式属性，逐字符循环里的每次字段访问随之变慢。共享字符串同时受记录数和文字字节数约束，输出 IR 受产物字节预算约束。
+| 路由 | 内容 |
+| --- | --- |
+| `sheets/sN/reading.txt`, `sheets/sN/grid.txt` | 指定工作表的正文与紧凑单元格记录（`sN` 为源顺序号） |
+| `sheets/sN/ranges/A1-B2/{reading.txt,grid.txt,image.png}` | 精确 A1 范围的正文、网格与区域图（单格记为 `A1-A1`） |
+| `sheets/sN/cells/A1.json`, `sheets/sN/.../{raw.json,data.json,index.txt,diagnostics.txt,source-map.json}` | 单格完整详情与工作表/选区 IR、审计数据及来源映射 |
+| `.../recalculated/...` | 显式触发 `ctx.officeKit` 对 XLSX 副本重算后的冻结读取与导出路由 |
 
-默认展开可见工作表，正文清单保留隐藏或未选工作表的序号与名称。显式 `sheet` 使用准确名称，可选择隐藏表。 `range` 接受闭合 A1 矩形或单格，受 Excel 坐标和选择区面积预算约束。整表阅读按稀疏记录和合并锚点确定范围。合并的远端坐标保留在该合并的证据和正文令牌中。
-
-XLSX 工作表的 OPC 关系定位旧式批注和线程批注。旧式批注按源顺序拼接富文本，线程批注从工作簿的人员部件查找显示名。解析器先索引线程和兼容占位记录，再按有效单元格地址读取选区内的批注正文，并在主批注后保留回复。批注按地址附于单元格。只有批注的坐标保留为 `kind: "missing"` 的记录，并计入工作表内容范围。
-
-工作表的 `drawing` 关系定位包内 DrawingML。解析器按源顺序保留形状的段落文字、手动换行、字段缓存文字和形状名称。形状或其外层组合声明隐藏时，正文标注隐藏。选区依据双格锚点覆盖的单元格，或单格锚点的起点。双格锚点终点显式落在下一行或列的起始边界时，覆盖范围截止于前一行或列。绝对定位形状出现在整表阅读中。图片、形状内的图片填充、几何图形和空文字形状保留工作表级对象提示。
-
-显式工作表区域图可检视隐藏工作表和选区内隐藏的行列，来源可见状态也会出现在该图的提示中。打印页保持原工作簿的保存视图。[图片与 Office 路径](images-and-office.md)
-
-## 正文与续读
-
-每片正文以 `[Sheet 2/3 "Data" A1:F20]` 标出原工作簿序号、总表数和坐标，按需列出隐藏行列、已选范围及未解释对象。隐藏的连续坐标压缩成范围。每个非空源行内的记录按列序排列，长行在单元格之间分开。字符串使用 JSON 字符串与可见控制字符转义。数字保留来源词法，布尔值为 `TRUE` 或 `FALSE`，日期优先使用归一后的 ISO 表示。存储空白和未存坐标在 JSON 中区分。超出预算的记录在被截短的文字之后标 `…`，并以 `[+N chars sheets/s1/cells/K17.json]` 收尾，给出省略的字符数和完整证据的相对路由，例如 `K17="前缀"…{=A1&B1}[link "https://example.test"][+536 chars sheets/s1/cells/K17.json]`。公式、保存缓存和链接各自完整显示；放不下时分别显示为 `{=…}`、`[saved …]` 和 `[link …]`，其字符计入 N。
-
-批注在单元格值、公式及链接之后显示，例如 `D3="勘误"[comment "批注内容"]`。多个批注和回复在一个 `[comments "..."]` 中按换行排列。存在作者名时，正文将其置于对应文字前。批注最多显示 120 个 UTF-16 码元，与单元格值共用预览字符预算，沿字素边界截短并保留完整单元格详情路由。将截短标记中的路径追加到读取结果给出的 `docio://` 根地址，便可查看包括 `comments` 数组的完整单元格详情。
-
-工作表标题之后、单元格记录之前，绘图文字以 `[Drawing text 1 A1:I17]` 标明对象及锚点，单段文字跟随标记，多段文字逐段缩进。超过行长预算时，预览指向包含完整段落与锚点证据的 `sheets/sN/data.json`。图片记录保留对象名、范围和可解析的包内关系目标。正文列出有限的锚点并提供工作表区域图参数，格详情通过 `anchoredImages` 表达所涉图片，独立保留格的 `kind`。
-
-合并锚点只显示一次，如 `A1:C4="Header"`。整表范围纳入有界合并布局的端点，较大合并以锚点计入范围，正文仍保留完整合并坐标。无值的合并显示裸范围。锚点位于选区外时，正文说明相交范围，并保留锚点在区外的事实。按行扫描合并的列区间边界，抑制覆盖格时不遍历合并面积。合并覆盖格的批注保留其源坐标，如 `A2[comment "批注内容"]`。单元格预算推迟的前导范围之外的正文通过选择范围读取。
-
-根阅读、工作表正文和范围正文共用网格投影，首次读取时按各自的选区从冻结快照提取记录。网格投影在坐标索引中复用已解析的单元格记录，超出记录预算时按源行确定保留范围。工作表叶的公式图例使用自身可调用路径。冻结的行号、工作表跨度、源行 runs 与合并锚点事实供续读使用。进入工作表内部的窗口可重复显示表标记和首个完整源行。该行优先取自动筛选范围首行，否则在前十个含值的源行中选取字符串达到一半已用列宽的行。上下文受字节预算约束。窗口首行与上方合并相交时，最多显示八个跨入的合并值或选区外的锚点坐标。
-
-[workbook-evidence.ts](../../src/workbook-evidence.ts) 按内容摘要分别保存冻结的工作簿元数据和各工作表记录。工作簿挂载保存目录，单表正文、范围正文和根 `data.json` 共用这些记录，并按请求惰性生成工作表与范围资源。单表详情及导出读取共同的元数据与对应工作表记录；整本工作簿的 JSON 导出按原始工作表顺序组装冻结记录。
-
-当前工作簿别名下的序号路由按当前来源的工作表顺序定位。缺少目录时，worker 从工作簿主部件与 OPC 关系提取名称和顺序，再按路由读取指定工作表或选区。XLS 的读取目录来自归一化后的 XLSX。当前别名首次进入新修订时，单元格或选区详情可按路由建立所需的冻结记录。
-
-在同一宿主中打开已发布的工作簿根 URI 时，来源授权先核对磁盘上的别名和提交指针，再使用对应的来源摘要。读取阶段验证原文件和正文。注册已变化或宿主刚启动时，从持久注册表重新解析来源。
-
-## 公式和证据资源
-
-公式图例说明 `B1=11{=A1*2}` 中的值来自保存缓存。正文区分空串、无缓存、未知、公式错误和常规值。使用日期或时间格式的数值公式缓存按相应日期或时间显示，原始序列数保存在单元格 JSON 中。内部括号、空白或控制字符需要转义的表达式使用 JSON 字符串。重算 XLSX 的正文显示引擎结果，并按需附上不同的原缓存，如 `B1=20{=A1*2}[saved 11]`。旧 XLS 的公式图例将缓存归于转换后的 XLSX 副本，并提示转换可能改变缓存值。公式缓存诊断对应本次选定记录中的实际公式。对象诊断对应仍需视觉检查的对象。空绘图和经 VML 坐标核验、已有单元格批注证据的批注框可在结构资源中分别查到。
-
-- `sheets/sN/reading.txt` 和 `sheets/sN/ranges/A1-B2/reading.txt` 是规范工作表与范围正文路由。`sheets/sN/grid.txt` 和 `sheets/sN/ranges/A1-B2/grid.txt` 保留紧凑的单元格记录表示。`sN` 沿用源工作表顺序号；范围端点规范为大写，单格使用 `A1-A1`。
-- `sheets/sN/.../raw.json` 保存相应工作表或范围的完整 IR，`data.json` 保留已有的工作表或范围审计视图。相邻的 `index.txt`、`diagnostics.txt` 和 `source-map.json` 分别提供目录、诊断和来源映射。`sheets/sN/cells/A1.json` 和工作表/范围详情在请求时从冻结 IR 生成。整表详情范围包含单元格、绘图文字和图片的单元格锚点；显式选区的详情限定于该选区。区域大小受面积预算约束，存储空白和缺失坐标使用各自的详情形状。
-- 工作表和范围图像使用规范路径 `sheets/sN/ranges/A1-B2/image.png`，坐标格式与正文路由相同；独立渲染材料化可使用 `renders/N/image.png`。
-- 在支持重算的 XLSX 资源下读取对应的 `recalculated/` 路由时，Office 计算原文件副本。结果发布到同一挂载中所选叶对应的路径，并保留源公式范围、保存缓存、单元格批注和绘图证据。范围可复用已发布的整本重算结果，同时保留原选区的结构记录。导出读取已发布的重算结果，续读沿用所选结果的固定行号。
-
-## 文档表格
-
-通过结构检查的无合并多列表格，在各行和单元格均符合预算时显示为管道表。第一源行充当显示表头。管道符转义为 `\|`，换行显示为 `<br>`，源文字面 `<br>` 带反斜杠。普通单列表格在表格标记下呈现为文本。存在跨行跨列、结构疑点、span 修复或过宽行时，使用带 `rNcM` 地址的记录，例如 `r1c1:r2c1="Title" r1c2="Value"`。空单元格不生成记录，没有记录的坐标即为空格；整行为空时保留该行首个位置的一条空记录，被上方合并完全覆盖的行没有阅读行。覆盖位置归合并锚点，空的合并锚点仍显示其范围。超长单元格的截短记法与工作表记录相同。表格行上映射的源单元格供 Word 保留其标记和来源对象。
-
-原始单元格、图片格证据、行列范围及投影策略保存在数据资源。结构存疑的表用 `TABLE_STRUCTURE_UNVERIFIED` 及对应范围表明证据边界。表格图片格保存 `imageCells` 和来源对象，并通过页图或原对象预览访问像素。
-
-复合编号、跳号、重复及空编号按原有表格行呈现。编号格有多行各自完整的编号时，检查其他列是否有对齐的换行，或其跨度是否与另一列各行有内容的单元格对齐。出现这些迹象时，阅读改用表内坐标并给出 `TABLE_STRUCTURE_UNVERIFIED`。
-
-跨度重叠修复将被覆盖的独立文本逐项用换行追加至锚点，省略空文本以及来源对象和文本证据一致的重复项。`TABLE_SPAN_OVERLAP_REPAIRED` 报告合并文本、空格、重复项和降为单格的跨度数量。阅读、CSV 和 TSV 使用相同的锚点文本。数据资源及 `semantics.json` 保留各原单元格的内容和坐标。
-
-## 交换格式与预算
-
-HTML 和 Markdown 工作簿导出共用 `worksheetCellPortable` 与工作表网格解析，按工作表保留受预算约束的坐标、公式表达式及缓存/重算值、超链接和单元格批注。HTML 输出含跨行跨列、`data-cell`、`data-formula` 与 `<aside class="sheet-comments">` 的结构表。有已解析静态实色填充的单元格在 JSON 保存 `fill`，HTML 将其用作背景色。填色取自单元格样式的直接 RGB、工作簿颜色索引或经关系验证的主题颜色及 tint。HTML 与 Markdown 同时保留绘图段落和锚点。Markdown 对无合并且不超过 256 列的工作表输出管道表，含合并区域或超宽工作表输出 HTML `<table>`，空工作表输出 `*(empty sheet)*`，单元格批注汇总在对应工作表的 `### Comments` 小节。CSV/TSV 适用于一个工作表、范围或表格；所选资源的冻结结构不是工作簿选择或单张表格时，以参数错误拒绝并说明可用的其他格式。其字段保留原始值和公式，合并覆盖字段为空。同行的 `semantics.json` 保留来源类型、缓存、隐藏状态和合并事实。外部表格程序可能解释看起来像公式的源字符串。
-
-`grid.maxCellCharacters` 约束正文中的预览令牌，默认 1024。阅读行由宿主行长预算约束。HTML、CSV、TSV 需要遍历其矩形，因此额外验证区域面积。图像导出由选区渲染路径独立处理。
+- **便携导出**：HTML 与 Markdown 共用 `worksheetCellPortable` 保留单元格值、公式、背景填充色、超链接、绘图与批注（Markdown 超 256 列或含合并时输出 HTML `<table>`）；CSV/TSV 仅适用于单张工作表、选区或单张表格，不重算公式并附 `semantics.json`。

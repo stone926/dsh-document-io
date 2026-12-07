@@ -1,6 +1,6 @@
 # PDF 与 Office 的读取边界设计
 
-相关事实文档：[PDF 原生文字](../modules/resources-and-reading.md#pdf-原生文字) · [图片与 Office 路径](../modules/images-and-office.md) · [数学公式阅读表示](../modules/math-readability.md#字体绑定符号)
+相关事实文档：[PDF 原生文字管线](../modules/resources-and-reading.md#pdf-原生文字管线) · [图片与 Office 路径](../modules/images-and-office.md) · [数学公式阅读表示](../modules/math-readability.md#字体绑定符号与-pua-候选排序)
 
 ## 1. Office 共享队列的归属、代次与诊断脱敏
 
