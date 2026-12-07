@@ -102,9 +102,18 @@ export function createExportDefinition(
       const args = input as Partial<ToolArgs>;
       const file = typeof args?.file_path === 'string' ? args.file_path : '';
       const format = typeof args?.format === 'string' ? args.format : 'file';
+      const details: string[] = [];
+      if (args?.recalculate === true) details.push('recalculated');
+      if (typeof args?.pages === 'string' && args.pages.trim()) details.push(`pages ${args.pages.trim()}`);
+      if (typeof args?.sheet === 'string' && args.sheet.trim()) {
+        details.push(typeof args.range === 'string' && args.range.trim()
+          ? `sheet "${args.sheet}" ${args.range.trim()}`
+          : `sheet "${args.sheet}"`);
+      }
+      const suffix = details.length ? ` (${details.join(', ')})` : '';
       return {
         card: 'generic',
-        title: `Export ${file} as ${format}`,
+        title: `Export ${file} as ${format}${suffix}`,
         kind: 'other',
         ...(file ? { locations: [{ path: file }] } : {}),
       };

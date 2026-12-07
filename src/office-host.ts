@@ -34,14 +34,14 @@ export class OfficeHost {
 
   readonly snapshotSource = snapshotHostSource;
 
-  outputOwner(source: Source): string { return source.scope || this.fallbackOwner; }
+  outputOwner(source: Source): string { return source.outputOwner || source.scope || this.fallbackOwner; }
 
   async bind(capability: Capability, signal?: AbortSignal): Promise<OfficeHostBinding> {
     aborted(signal);
     const provider = this.resolveProvider() as OfficeProvider | undefined;
     const details = { backend: 'dsh-office-kit', stage: stages[capability], reason: 'unavailable' };
     if (typeof provider?.[capability] !== 'function') throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE',
-      `Load the DSH Office Kit service with ${capability} support for this operation.`, details);
+      `The DSH Office Kit service with ${capability} support is unavailable. Tell the user or retry later if temporary; do not substitute system soffice, npx, or another converter.`, details);
     const generation = provider.generation ?? await provider.getGeneration?.(signal ?? new AbortController().signal);
     aborted(signal);
     if (typeof generation !== 'string' || !generation) throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE',

@@ -71,6 +71,27 @@ export function sessionNamespace(exec: ToolExecution): string {
   return typeof value === 'string' ? value : String(value ?? 'host-session');
 }
 
+function resolveOutputOwner(ctx: Context, exec: ToolExecution): string {
+  const fallback = sessionNamespace(exec);
+  const agent = exec.agent;
+  if (!agent) return fallback;
+  const subagents = (ctx.get as ((name: string) => unknown) | undefined)?.('subagents') as
+    | { rootOf?: (target: unknown) => { session?: { id?: unknown; header?: { id?: unknown } } } | undefined }
+    | undefined;
+  if (typeof subagents?.rootOf !== 'function') return fallback;
+  try {
+    const root = subagents.rootOf(agent);
+    const rootId = root?.session?.id ?? root?.session?.header?.id;
+    return typeof rootId === 'string' && rootId.length > 0 ? rootId : fallback;
+  } catch (error) {
+    const code = typeof error === 'object' && error !== null && 'code' in error
+      ? (error as { code?: unknown }).code
+      : undefined;
+    if (code === 'UNAUTHORIZED') return fallback;
+    throw error;
+  }
+}
+
 export function callingWorkspace(exec: ToolExecution): string {
   const workspace = exec.agent?.session.header.cwd;
   workspacePaths(workspace as string);
@@ -170,7 +191,22 @@ export async function resolveSource(
       version: info.version,
       size: info.size,
       scope: sessionNamespace(exec),
+      outputOwner: resolveOutputOwner(ctx, exec),
       world: executionWorld(ctx, resourceNamespace),
+      authorizeContent: async (signal?: AbortSignal) => {
+        const activeSignal = signal ?? exec.signal;
+        activeSignal?.throwIfAborted();
+        await ctx.fs.readByteRange(target, { offset: 0, length: 1 }, activeSignal);
+        const current = await ctx.fs.stat(target, activeSignal);
+        if (!current || current.type !== 'file' || current.version !== info.version
+          || (info.size !== undefined && current.size !== info.size)) {
+          throw new HostDocumentError(
+            'DOCUMENT_SOURCE_CHANGED',
+            'Source changed before its content could be read; read it again',
+            { stage: 'authorize', reason: 'source-changed', retryable: true },
+          );
+        }
+      },
       stat: async (signal?: AbortSignal) => {
         const current = await ctx.fs.stat(target, signal ?? exec.signal);
         return current && { version: current.version, size: current.size, kind: current.type };
@@ -246,7 +282,7 @@ export async function resolveReadSource(
     );
   }
   if (resource.route === VERSION_HISTORY_ROUTE) {
-    await ctx.fs.readByteRange(resolved.target, { offset: 0, length: 1 }, exec.signal);
+    await resolved.source.authorizeContent?.(exec.signal);
   }
   return { ...resolved, resource };
 }

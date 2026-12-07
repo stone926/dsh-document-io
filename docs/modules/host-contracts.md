@@ -30,11 +30,11 @@
 
 - 返回值为 `schemaVersion: 5` 的 `docio-text`、`docio-search`、`docio-outline`、`docio-image`（含 `root`、`images[]` 数组及可选 `dpi`/`unitTotal`）或 `docio-export`，由 `contracts.ts` 在执行返回前、渲染前和元数据投影时校验结构与字段不变量。参数说明集中在 `presentation/guidance.ts`。
 - 文本输出默认按 `documentReadBytes`（16 KiB）选取窗口，整体响应受 `readMaxBytes`（50 KiB）约束；搜索（`presentation/search.ts`）与大纲（`presentation/outline.ts`）复用冻结叶行号与字节预算。
-- 图片查看先经 `assertImageRoute` 核对当前模型 `inputModalities` 含 `image`，按插件预算（`maxReadImages`、`maxReadImageBytes`、`maxImageBytes`、`maxImagePixels`、`maxImageDimension`）与附件服务 `imageLimits` 逐项取较小值约束，超限整体拒绝，再通过 `attachments.saveImages` 批量提交持久化附件（无裁剪的受支持源图尽量保留原始字节）。
-- `export` 工具显式声明 `isConcurrencySafe: () => false` 与 `presentCall` 卡片视图。
+- 图片查看先经 `assertImageRoute` 核对当前模型 `inputModalities` 含 `image`（不支持图像输入时返回 `MODEL_DOES_NOT_SUPPORT_IMAGES`），按插件预算（`maxReadImages`、`maxReadImageBytes`、`maxImageBytes`、`maxImagePixels`、`maxImageDimension`）与附件服务 `imageLimits` 逐项取较小值约束，超限整体拒绝，再通过 `attachments.saveImages` 批量提交持久化附件（无裁剪的受支持源图尽量保留原始字节）。
+- `read` 与 `read_image` 校验扩展参数 schema 并尊重原工具并发策略（`isConcurrencySafe`），同时提供文档感知的 `presentCall` 卡片视图；`export` 显式声明 `isConcurrencySafe: () => false` 与 `presentCall` 卡片视图。
 
 ## 来源授权与版本提示
 
-- `host/source.ts` 通过 `ctx.fs.resolve/stat/readByteRange` 构造有界只读 `Source`，`targetKey`、`resourceNamespace`（world）与会话 `scope`（PDF）共同标识来源。
+- `host/source.ts` 通过 `ctx.fs.resolve/stat/readByteRange` 构造有界只读 `Source`，提供 1 字节内容鉴权探针 `authorizeContent`（读取第 1 字节并复核 `stat` 版本与大小），`targetKey`、`resourceNamespace`（world）与会话 `scope`（PDF）共同标识来源；OfficeKit 输出归属 `outputOwner` 在挂载 `subagents` 服务时通过 `subagents.rootOf()` 解析根会话 ID，无服务或 `UNAUTHORIZED` 时回退调用会话 ID。
 - 源字节变化后，新当前版本的首次成功读取在 `<content>` 首行输出变更提示（该别名首次变化时附 `/versions` 用法一行），由文本、搜索、大纲和图像读取共享消费；`/versions` 列表、历史版本读取、导出与失败调用不消费。
 - 所有文档调用异常统一经 `host/errors.ts` 的 `toHostError` 归一为 `HostDocumentError`（单行且 `<= 600` 码点，详细诊断在 `diagnosticDTO` 中）或宿主原生 `FsError`。

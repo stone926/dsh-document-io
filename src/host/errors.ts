@@ -108,7 +108,7 @@ export function errorCategory(code: string, stage?: string): string {
   if (/RESOURCE|SOURCE_CHANGED|EXPIRED/.test(code)) {
     return 'resource';
   }
-  if (/SETUP_REQUIRED|BACKEND_UNAVAILABLE|DEPENDENCY|MODEL_UNAVAILABLE/.test(code)) {
+  if (/SETUP_REQUIRED|BACKEND_UNAVAILABLE|DEPENDENCY|MODEL_UNAVAILABLE|MODEL_DOES_NOT_SUPPORT_IMAGES/.test(code)) {
     return 'capability';
   }
   if (/EXPORT|WRITE|OUTPUT/.test(code) || stage === 'export') {
@@ -236,7 +236,8 @@ export function noteResidualExport(error: unknown, residualPath: string): void {
 }
 
 function isDocumentCode(code: unknown): code is string {
-  return typeof code === 'string' && (code.startsWith('DOCUMENT_') || code === 'INVALID_ARGS');
+  return typeof code === 'string'
+    && (code.startsWith('DOCUMENT_') || code === 'INVALID_ARGS' || code === 'MODEL_DOES_NOT_SUPPORT_IMAGES');
 }
 
 function isFsCode(code: unknown): boolean {

@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { FsVersion } from '@deepseek-ai/dsh-fs';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools';
+import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import type { JsonValue } from '@deepseek-ai/dsh-util-values';
 import type { AdapterCaps } from '../config.js';
 import { assertDocioInvariants, assertDocioRead } from '../contracts.js';
@@ -18,10 +19,10 @@ import { planWindow } from '../presentation/window.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import { HostDocumentError, toHostError } from './errors.js';
 import { renderDocumentImage } from './image-tool.js';
-import { parseReadRequest, type ReadRequest } from './request.js';
+import { parseReadRequest, type ReadRequest, type ToolArgs } from './request.js';
 import { planReadWithChangeNotice } from './read-change.js';
 import { readArgumentsV5, readV5Schema } from './schemas.js';
-import { assertResourceVersion, assertSourceVersion, callingWorkspace, deadline, resolveReadSource } from './source.js';
+import { assertResourceVersion, assertSourceVersion, callingWorkspace, deadline, documentFormat, looksLikeDocioPath, resolveReadSource } from './source.js';
 import { isRecord } from './values.js';
 
 interface ReadTool {
@@ -170,6 +171,51 @@ function readParameters(maxLimit: number) {
   };
 }
 
+function presentDocumentReadCall(input: unknown, original: ToolDefinition) {
+  const args = isRecord(input) ? input as Partial<ToolArgs> : {};
+  const file = typeof args.file_path === 'string' ? args.file_path : '';
+  const hasDocArgs = args.view === 'image' || args.view === 'outline'
+    || (typeof args.pattern === 'string' && args.pattern.trim().length > 0)
+    || (typeof args.pages === 'string' && args.pages.trim().length > 0)
+    || (typeof args.sheet === 'string' && args.sheet.trim().length > 0)
+    || (typeof args.dpi === 'number' && Number.isSafeInteger(args.dpi));
+  if (!hasDocArgs) {
+    return original.presentCall?.(input);
+  }
+  const location = file ? { locations: [{ path: file }] } : {};
+  if (args.view === 'image') {
+    const parts: string[] = [];
+    if (typeof args.pages === 'string' && args.pages.trim()) parts.push(`pages ${args.pages.trim()}`);
+    if (typeof args.sheet === 'string' && args.sheet.trim()) {
+      parts.push(typeof args.range === 'string' && args.range.trim()
+        ? `sheet "${args.sheet}" ${args.range.trim()}`
+        : `sheet "${args.sheet}"`);
+    }
+    if (typeof args.dpi === 'number' && Number.isSafeInteger(args.dpi)) parts.push(`${args.dpi} DPI`);
+    const suffix = parts.length ? ` (${parts.join(', ')})` : '';
+    return { card: 'generic' as const, title: `Render ${file}${suffix}`, kind: 'read' as const, ...location };
+  }
+  if (args.view === 'outline') {
+    return { card: 'generic' as const, title: `Outline ${file}`, kind: 'read' as const, ...location };
+  }
+  if (typeof args.pattern === 'string' && args.pattern.trim()) {
+    const query = args.pattern.trim().slice(0, 60);
+    return { card: 'generic' as const, title: `Search ${file} for "${query}"`, kind: 'read' as const, ...location };
+  }
+  if (!documentFormat(file) && !looksLikeDocioPath(file)) {
+    return original.presentCall?.(input);
+  }
+  const details: string[] = [];
+  if (typeof args.pages === 'string' && args.pages.trim()) details.push(`pages ${args.pages.trim()}`);
+  if (typeof args.sheet === 'string' && args.sheet.trim()) {
+    details.push(typeof args.range === 'string' && args.range.trim()
+      ? `sheet "${args.sheet}" ${args.range.trim()}`
+      : `sheet "${args.sheet}"`);
+  }
+  const suffix = details.length ? ` (${details.join(', ')})` : '';
+  return { card: 'generic' as const, title: `Read ${file}${suffix}`, kind: 'read' as const, ...location };
+}
+
 export function createReadDefinition(
   ctx: Context,
   original: ToolDefinition,
@@ -181,10 +227,19 @@ export function createReadDefinition(
 ): ToolDefinition {
   const tool = { ctx, original, service, protectedTargets, caps, originalImage, canReadOriginalImage };
   const nativeSchemas = [original.output.schema, ...(originalImage ? [originalImage.output.schema] : [])];
+  const parameters = readParameters(caps.readLimit);
   return {
     ...original,
     description: readToolDescription(original.description, true),
-    parameters: readParameters(caps.readLimit),
+    parameters,
+    isConcurrencySafe: input => {
+      if (validateJsonSchemaValue(parameters as unknown as import('@deepseek-ai/dsh-tools').JsonSchemaNode, input).length > 0) {
+        return false;
+      }
+      if (!original.isConcurrencySafe) return true;
+      const args = input as Partial<ToolArgs>;
+      return original.isConcurrencySafe({ file_path: args.file_path });
+    },
     output: {
       ...original.output,
       schema: { oneOf: [...nativeSchemas, ...readV5Schema.oneOf] },
@@ -197,6 +252,7 @@ export function createReadDefinition(
         return nativeOwner(tool, value).output.presentationMeta?.(args, value) ?? null;
       },
     },
+    presentCall: input => presentDocumentReadCall(input, original),
     presentResult: (args, result) => {
       if (isRecord(result.meta) && isRecord(result.meta.docio)) {
         const kind = result.meta.docio.kind;

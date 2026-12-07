@@ -136,9 +136,19 @@ function archivedSource(original: Source, registered: ResourceState, liveVersion
   };
 }
 
-async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source: ResourceSource, snapshot: SourceSnapshot,
-  snapshotBytes: () => Promise<Buffer>, selectedText: boolean, missingAlias?: { mount: string; error: DocumentError }) {
-  const format = await owner.service.detectSnapshotFormat(snapshot, args.format, args.signal, snapshotBytes);
+interface BindingSnapshot {
+  hash: string;
+  version?: string;
+  format?: string;
+  file?: string;
+  readBytes: () => Promise<Buffer>;
+  materialize: () => Promise<SourceSnapshot>;
+}
+
+async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source: ResourceSource, snapshot: BindingSnapshot,
+  selectedText: boolean, missingAlias?: { mount: string; error: DocumentError }) {
+  const format = snapshot.format
+    ?? await owner.service.detectSnapshotFormat(await snapshot.materialize(), args.format, args.signal, snapshot.readBytes);
   const selection = normalizeSelection(format, args.selection ?? {}, owner.config);
   if (isEbook(format) && args.intent === 'image' && !args.resourceUri) {
     fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks have no fixed physical page numbers. Read an embedded image URI returned by the reading view.');
@@ -165,9 +175,10 @@ async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source
     if (format === 'doc') recipe.normalizationGeneration = await generation('convertTo');
   }
   const { scope: _scope, ...sharedSource } = source;
+  const payloadSource = snapshot.file ? { file: snapshot.file } : () => snapshot.readBytes();
   const register = (keyRecipe: ReadingRecipe, retryAfter?: string) => owner.registry.findOrCreate(
     hash(jsonBytes({ source: format === 'pdf' ? source : sharedSource, recipe: keyRecipe, ...(retryAfter && { retryAfter }) })),
-    source, format, recipe, { file: snapshot.file }, selectedText && isEbook(format) ? 'reading.txt' : undefined);
+    source, format, recipe, payloadSource, selectedText && isEbook(format) ? 'reading.txt' : undefined);
   let registered = await register(sharedRoutes ? { ...recipe, backend: null } : recipe);
   if (sharedRoutes && backend) {
     if (!registered.recipe.backend) {
@@ -204,10 +215,37 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
   if (parsed?.route === VERSION_HISTORY_ROUTE) fail('RESOURCE_TYPE_MISMATCH', 'The version list is available as a text reading.');
   const refresh = parsed && args.expectedResourceMount === undefined && followsDocumentAlias(parsed);
   const borrowed = owner.service.routedSnapshot?.(args.source);
-  const snapshot = borrowed ?? await owner.service.snapshot(args.source, args.format, args.signal);
+  const verified = !borrowed && typeof owner.service.authorizeVerifiedSource === 'function'
+    ? await owner.service.authorizeVerifiedSource(args.source, args.signal)
+    : undefined;
+  let ownedSnapshot: SourceSnapshot | undefined = !borrowed && !verified
+    ? await owner.service.snapshot(args.source, args.format, args.signal)
+    : undefined;
+  let materializedPromise: Promise<SourceSnapshot> | undefined;
+  const materialize = async (): Promise<SourceSnapshot> => {
+    if (borrowed) return borrowed;
+    if (ownedSnapshot) return ownedSnapshot;
+    materializedPromise ??= owner.service.snapshot(args.source, verified?.format ?? args.format, args.signal).then(snap => {
+      ownedSnapshot = snap;
+      if (verified && snap.hash !== verified.hash) {
+        fail('SOURCE_CHANGED', 'Source changed before its snapshot could be materialized.');
+      }
+      return snap;
+    });
+    return materializedPromise;
+  };
+  let snapshotData: Promise<Buffer> | undefined;
+  const readBytes = () => snapshotData ??= materialize().then(snap => readFile(snap.file));
+  const initialSnapshot = borrowed ?? ownedSnapshot;
+  const snapshot: BindingSnapshot = {
+    hash: verified?.hash ?? initialSnapshot!.hash,
+    version: verified?.version ?? initialSnapshot!.version,
+    ...(verified ? { format: verified.format } : {}),
+    ...(initialSnapshot ? { file: initialSnapshot.file } : {}),
+    readBytes,
+    materialize,
+  };
   try {
-    let snapshotData: Promise<Buffer> | undefined;
-    const snapshotBytes = () => snapshotData ??= readFile(snapshot.file);
     let source: ResourceSource = { sourcePath: args.source.path, sourceIdentity: args.source.identity, sourceHash: snapshot.hash,
       scope: args.source.scope ?? 'host-private', world: args.source.world ?? 'host-private',
       ...(args.source.embedding && { embedding: args.source.embedding }) };
@@ -276,12 +314,15 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
     }
     const refreshed = !selected && parsed !== undefined;
     if (!selected) {
-      const current = await currentRevision(owner, args, source, snapshot, snapshotBytes, selectedText, missingAlias);
+      const current = await currentRevision(owner, args, source, snapshot, selectedText, missingAlias);
       selected = current;
       args = current.args;
       if (parsed && current.state.alias !== parsed.mount) sourceChanged();
     }
     let { state } = selected;
+    if (initialSnapshot && !embedded && !archived && typeof owner.service.rememberVerifiedSource === 'function') {
+      owner.service.rememberVerifiedSource(originalSource, initialSnapshot, state.format);
+    }
     if (args.expectedResourceMount !== undefined && state.mount !== args.expectedResourceMount) sourceChanged();
     if (restoreEmbedded) {
       selected = await owner.registry.assignAliasVersion(state, async () => {
@@ -311,8 +352,8 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
     const registry = owner.registry, registered = state;
     let stored: Promise<Buffer> | undefined;
     const read = () => stored ??= registry.bytes(registered, 'source.bin');
-    const frozen = archived ? archivedSource(original, registered, snapshot.version, read)
-      : { ...original, version: snapshot.version, open: async function* (signal?: AbortSignal) {
+    const frozen: Source = archived ? archivedSource(original, registered, snapshot.version, read)
+      : { ...original, authorizeContent: undefined, version: snapshot.version, open: async function* (signal?: AbortSignal) {
         aborted(signal); const data = await read(); aborted(signal); yield data;
       } };
     if (borrowed && !embedded && !archived) owner.service.shareInputSnapshot(frozen, borrowed);
@@ -320,7 +361,7 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
       && !await registry.hasSourceChanged(state.alias ?? state.mount, args.signal);
     return { state, source: frozen, args: { ...args, source: frozen }, version: selected.version,
       ...(useStableAlias && { useStableAlias: true }), ...(refreshed && { refreshed: true }) };
-  } finally { if (!borrowed) await rm(snapshot.directory, { recursive: true, force: true }); }
+  } finally { if (ownedSnapshot) await rm(ownedSnapshot.directory, { recursive: true, force: true }); }
 }
 
 export async function backendIdentity(owner: BackendIdentity, format: string, signal?: AbortSignal) {

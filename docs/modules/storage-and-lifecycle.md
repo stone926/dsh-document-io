@@ -22,7 +22,7 @@
 
 ## 快照、共享计算与缓存
 
-- **输入快照**：`DocumentService.snapshot` 先 `stat` 检查类型、版本与 `maxInputBytes`，按有界块复制并计算 SHA-256，完成后再次 `stat` 防止读取期间源变动。同一次调用内通过 `withInputSnapshot` 优先使用硬链接共享快照字节。
+- **输入快照与 1 字节鉴权快路径**：`DocumentService.snapshot` 先 `stat` 检查类型、版本与 `maxInputBytes`，按有界块复制并计算 SHA-256，完成后再次 `stat` 防止读取期间源变动；同一次调用内通过 `withInputSnapshot` 优先使用硬链接共享快照字节。`DocumentService` 同时维护有界（256 项 LRU）活跃版本索引 `(world, identity, version, size) → { hash, format }`：后续原生路径或 `docio://` 读取命中已知版本且源具备 `authorizeContent` 时，先执行 1 字节 `readByteRange` 实时内容权限探针与二次 `stat` 版本复核，通过后跳过整文件临时快照与全量 SHA-256 重算，仅在需新建 mount 时惰性物化快照；权限拒绝或版本变更立即失败并逐出旧条目。
 - **共享计算（`SingleFlight`）**：同一来源安全身份、快照哈希、操作、选择、后端指纹与有效预算的并发请求合并为一个活动任务；单个 waiter 取消只退出等待，最后一个 waiter 取消才终止底层计算。
 - **磁盘缓存（`ArtifactCache`）**：按 `cacheMaxBytes` 执行本进程 LRU 淘汰；`admit` 回调在读取产物前核对当前预算（如 PDF 页数、产物总字节与视图字节）。
 

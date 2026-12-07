@@ -62,6 +62,15 @@ const LEGACY: Readonly<Record<string, string>> = Object.freeze({ doc: 'docx', xl
 function digest(value: string | Uint8Array) { return createHash('sha256').update(value).digest('hex'); }
 const routedSnapshots = new WeakMap<Source, SourceSnapshot>();
 const PDF_HEADER = Buffer.from('%PDF-');
+const MAX_VERIFIED_SOURCES = 256;
+
+export interface VerifiedSourceRecord {
+  hash: string;
+  format: string;
+  version: string;
+  size: number;
+  cfb?: boolean;
+}
 
 function pageImageConfig(config: DocumentConfig, { dpi, imageLimits, maxImages, maxTotalImageBytes }: ServiceArgs) {
   const capped = (value: number, limit?: number) => typeof limit === 'number' && Number.isFinite(limit) ? Math.min(value, limit) : value;
@@ -96,6 +105,8 @@ export class DocumentService {
   private readonly releaseIdlePdf?: () => Promise<void>;
   private nativeHealth?: { generation: number; policy: string; result: WorkerResult };
   private nativeHealthFlights = new SingleFlight();
+  private verifiedSources = new Map<string, VerifiedSourceRecord>();
+  private readonly authorizedSources = new WeakMap<Source, VerifiedSourceRecord>();
   private ebookJobs: NodeDocumentJobs;
   private formatJobs: NodeDocumentJobs;
   get pdfTextWorker(): WorkerClient {
@@ -243,17 +254,69 @@ export class DocumentService {
   shareInputSnapshot(source: Source, snapshot: SourceSnapshot) { routedSnapshots.set(source, snapshot); }
   routedSnapshot(source: Source) { return routedSnapshots.get(source); }
 
+  private verifiedSourceKey(source: Source): string | undefined {
+    if (source.isArchived || source.embedding) return undefined;
+    if (typeof source.authorizeContent !== 'function') return undefined;
+    if (typeof source.version !== 'string' || !source.version.length) return undefined;
+    if (typeof source.size !== 'number' || !Number.isSafeInteger(source.size) || source.size < 0) return undefined;
+    return JSON.stringify([source.world ?? 'host-private', source.identity, source.version, source.size]);
+  }
+
+  rememberVerifiedSource(source: Source, snapshot: Pick<SourceSnapshot, 'hash' | 'version' | 'cfb'>, format: string): void {
+    const key = this.verifiedSourceKey(source);
+    if (!key || !snapshot.version || snapshot.version !== source.version) return;
+    if (this.verifiedSources.has(key)) {
+      this.verifiedSources.delete(key);
+    } else if (this.verifiedSources.size >= MAX_VERIFIED_SOURCES) {
+      this.verifiedSources.delete(this.verifiedSources.keys().next().value!);
+    }
+    this.verifiedSources.set(key, {
+      hash: snapshot.hash,
+      format,
+      version: snapshot.version,
+      size: source.size!,
+      ...(snapshot.cfb ? { cfb: true } : {}),
+    });
+  }
+
+  async authorizeVerifiedSource(source: Source, signal?: AbortSignal): Promise<VerifiedSourceRecord | undefined> {
+    const existing = this.authorizedSources.get(source);
+    if (existing) return existing;
+    const key = this.verifiedSourceKey(source);
+    if (!key) return undefined;
+    const cached = this.verifiedSources.get(key);
+    if (!cached) return undefined;
+    try {
+      await source.authorizeContent!(signal);
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : undefined;
+      if (code === 'DOCUMENT_SOURCE_CHANGED' || code === 'FS_NOT_FOUND' || code === 'FS_NOT_REGULAR_FILE') {
+        this.verifiedSources.delete(key);
+      }
+      throw error;
+    }
+    this.verifiedSources.delete(key);
+    this.verifiedSources.set(key, cached);
+    this.authorizedSources.set(source, cached);
+    return cached;
+  }
+
   withInputSnapshot<T>(args: ServiceArgs, action: (args: ServiceArgs) => Promise<T>): Promise<T> {
     return this.track(async () => {
       const signal = this.combinedSignal(args.signal);
       const existing = this.routedSnapshot(args.source);
       if (existing) return action(args);
+      const verified = await this.authorizeVerifiedSource(args.source, signal);
+      if (verified) {
+        return action({ ...args, format: verified.format, signal });
+      }
       const snapshot = await this.snapshot(args.source, args.format, signal);
       const source: Source = { ...args.source, version: snapshot.version,
         open: async function* (active?: AbortSignal) { aborted(active); yield* createReadStream(snapshot.file, { signal: active }); } };
       routedSnapshots.set(source, snapshot);
       try {
         const format = await this.formatJobs.run(() => this.detectSnapshotFormat(snapshot, args.format, signal), signal);
+        this.rememberVerifiedSource(args.source, snapshot, format);
         return await action({ ...args, source, format, signal });
       } finally {
         routedSnapshots.delete(source);
@@ -1379,6 +1442,7 @@ export class DocumentService {
     this.closed = true;
     this.closing = (async () => {
       this.controller.abort();
+      this.verifiedSources.clear();
       await this.flights.close();
       await this.resources.close();
       await this.normalizationFlights.close();

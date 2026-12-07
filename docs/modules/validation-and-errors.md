@@ -27,7 +27,7 @@
 - **宿主出口（`host/errors.ts`）**：
   - `AbortError` / `FS_ABORTED` → `FsError('FS_ABORTED')`
   - `DOCUMENT_OFFSET_OUT_OF_RANGE` → `FsError('FS_NOT_FOUND')`
-  - `DOCUMENT_*` / `INVALID_ARGS` → `HostDocumentError`（保留 `diagnosticDTO`、`retryClass`、`recovery`、`residualPath` 等结构化字段）
+  - `DOCUMENT_*` / `INVALID_ARGS` / `MODEL_DOES_NOT_SUPPORT_IMAGES` → `HostDocumentError`（保留 `diagnosticDTO`、`retryClass`、`recovery`、`residualPath` 等结构化字段）
   - 宿主原生 `HarnessError` / `FS_*` → 原样透传
   - 其余异常 → `HostDocumentError('DOCUMENT_INTERNAL')`
 - **模型可见消息格式（`presentation/error.ts`）**：单个物理行、`<= 600` 码点（经 `escapeLine` 与 `truncateEscaped` 处理，不在转义序列中间截断），主体句子后按优先级附至多一条提示：安全校验后的 `Try read {JSON}.` → 重试或缩小选择器建议 → 用户操作提示。导出残留目录时附加残留提示，路径仅保留在 `residualPath`。

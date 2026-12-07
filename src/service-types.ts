@@ -11,8 +11,10 @@ export type { DocumentFormat } from './document-formats.js';
 export interface SourceInfo { kind: string; version?: string; size?: number }
 export interface Source {
   identity: string; path: string; version?: string; size?: number; scope?: string; world?: string;
+  outputOwner?: string;
   embedding?: EmbeddedOfficeOrigin;
   isArchived?: true;
+  authorizeContent?(signal?: AbortSignal): Promise<void>;
   stat(signal?: AbortSignal): Promise<SourceInfo | undefined | null>;
   open(signal?: AbortSignal, maxBytes?: number): AsyncIterable<Uint8Array> | Promise<AsyncIterable<Uint8Array>>;
 }

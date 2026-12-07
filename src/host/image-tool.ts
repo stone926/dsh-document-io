@@ -1,6 +1,7 @@
 import { basename } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import type { JsonSchemaNode, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools';
+import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import type { FsVersion } from '@deepseek-ai/dsh-fs';
 import type { JsonValue } from '@deepseek-ai/dsh-util-values';
 import type {} from '@deepseek-ai/dsh-agent';
@@ -45,13 +46,15 @@ export async function assertImageRoute(ctx: Context, exec: ToolRunContext, path:
     throw new HostDocumentError(
       'DOCUMENT_BACKEND_UNAVAILABLE',
       `cannot read "${path}" as an image: the current model route could not be resolved`,
+      { stage: 'authorize', reason: 'model-route-unavailable' },
     );
   }
   const active = await llm.resolveModelInfo(provider, model, exec.signal);
   if (!active.inputModalities?.includes('image')) {
     throw new HostDocumentError(
-      'DOCUMENT_BACKEND_UNAVAILABLE',
-      `Model "${model}" does not declare image input; choose an image-capable route`,
+      'MODEL_DOES_NOT_SUPPORT_IMAGES',
+      `cannot read "${path}" as an image: model "${model}" does not accept images`,
+      { stage: 'authorize', reason: 'model-does-not-support-images' },
     );
   }
 }
@@ -233,6 +236,18 @@ export async function renderDocumentImage(
   }
 }
 
+function imageCallDetail(args: Partial<ToolArgs>): string {
+  const parts: string[] = [];
+  if (typeof args.pages === 'string' && args.pages.trim()) parts.push(`pages ${args.pages.trim()}`);
+  if (typeof args.sheet === 'string' && args.sheet.trim()) {
+    parts.push(typeof args.range === 'string' && args.range.trim()
+      ? `sheet "${args.sheet}" ${args.range.trim()}`
+      : `sheet "${args.sheet}"`);
+  }
+  if (typeof args.dpi === 'number' && Number.isSafeInteger(args.dpi)) parts.push(`${args.dpi} DPI`);
+  return parts.length ? ` (${parts.join(', ')})` : '';
+}
+
 export function createImageDefinition(
   ctx: Context,
   original: ToolDefinition,
@@ -256,6 +271,14 @@ export function createImageDefinition(
     ...original,
     description: imageToolDescription(original.description, Boolean(caps.enableWorksheetRangeImages)),
     parameters,
+    isConcurrencySafe: input => {
+      if (validateJsonSchemaValue(parameters as unknown as JsonSchemaNode, input).length > 0) {
+        return false;
+      }
+      if (!original.isConcurrencySafe) return true;
+      const args = input as Partial<ToolArgs>;
+      return original.isConcurrencySafe({ file_path: args.file_path });
+    },
     output: {
       ...original.output,
       schema: { oneOf: [original.output.schema, readV5Schema.oneOf[1]!] },
@@ -273,15 +296,28 @@ export function createImageDefinition(
         return original.output.presentationMeta?.(args, value) ?? null;
       },
     },
+    presentCall: input => {
+      const args = isRecord(input) ? input as Partial<ToolArgs> : {};
+      const file = typeof args.file_path === 'string' ? args.file_path : '';
+      const detail = imageCallDetail(args);
+      if (!detail && !documentFormat(file) && !looksLikeDocioPath(file)) {
+        return original.presentCall?.(input);
+      }
+      return {
+        card: 'generic',
+        title: `Render ${file}${detail}`,
+        kind: 'read',
+        ...(file ? { locations: [{ path: file }] } : {}),
+      };
+    },
     presentResult: (args, result) => {
       if (isRecord(result.meta) && isRecord(result.meta.docio)) return undefined;
       return original.presentResult?.(args, result);
     },
     async execute(input, exec) {
-      const args = requireArguments(input);
+      const args = requireArguments(input, parameters.properties);
       validatePath(args.file_path);
       if (!documentFormat(args.file_path) && !looksLikeDocioPath(args.file_path)) {
-        requireArguments(input, parameters.properties);
         const normalizedPages = typeof args.pages === 'string' ? args.pages.trim() : args.pages;
         if ((normalizedPages !== undefined && normalizedPages !== '1') || args.dpi !== undefined || args.sheet !== undefined || args.range !== undefined) {
           throw new HostDocumentError('INVALID_ARGS', 'ordinary images accept only pages="1"');
@@ -290,7 +326,6 @@ export function createImageDefinition(
         return original.execute(nativeArgs, exec);
       }
       try {
-        if (Object.hasOwn(args, 'view')) throw new HostDocumentError('INVALID_ARGS', 'view is not a declared argument');
         const request = parseReadRequest({ ...args, view: 'image' }, caps);
         if (request.kind !== 'document-image') throw new HostDocumentError('INVALID_ARGS', 'expected a document image');
         return await renderDocumentImage(ctx, exec, service, protectedTargets, caps, request.args, request.selection, request.pagesSelection, request.dpi);
