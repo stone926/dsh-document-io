@@ -13,13 +13,13 @@ Ordinary text and image files continue to delegate to the installed host tools. 
 
 | Format | Native Text & Search/Outline | Image Rendering (`view="image"`) | Portable Export (`export`) | Backend |
 | --- | --- | --- | --- | --- |
-| **PDF** | Full-document or single-page native text, layout/panel/ruled-table projection, PUA & font-encoding recovery | Physical page rasterization (`page`) | `text`, `markdown`, `html`, `json`, `png` | Built-in Node PDFium |
-| **DOCX** | Source-anchored WordGraph, tables, headers/footnotes/comments, OMML / EQ / MTEF / AxMath formulas, embedded images | Embedded images (`docio://…/image.png`), Office layout pages (`layout/pages/N/image.png`) | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png`, `source` | Built-in Node worker (+ optional `officeKit` for layout PDF) |
-| **DOC** | Normalized via `officeKit` with field-bookmark recovery, or static binary-story fallback | Embedded/cached pictures & Office layout pages | Same as DOCX | Node worker + optional `officeKit` |
-| **PPTX** | Whole-deck or single-slide text, tables, charts, SmartArt, notes, embedded Office docs & OLE math | Source slide images (`page`, including hidden slides) & embedded figures | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png` | Built-in Node worker (+ optional `officeKit` for slide images) |
-| **PPT** | Container-validated & normalized via `officeKit`, cross-checked against original binary text/OLE evidence | Source slide images (`page`) & embedded figures | Same as PPTX | Node worker + `officeKit` |
-| **XLSX** | Sparse cell records, cached values, formulas, merges, comments, drawings, hidden sheets, on-demand recalculation (`recalculated/`) | Exact worksheet cell range (`sheet` + `range`) & print pages (`page`) | `text`, `markdown`, `html`, `json`, `csv`, `tsv`, `png` | Built-in Node worker (+ optional `officeKit` for range images & recalculation) |
-| **XLS** | Container-validated & normalized via `officeKit` | Worksheet cell range & print pages | Same as XLSX | Node worker + `officeKit` |
+| **PDF** | Full-document or single-page (`pages="N"`) native text, layout/panel/ruled-table projection, PUA & font-encoding recovery | Single, multi-page (`pages`), or whole-document rasterization with per-call `dpi` | `text`, `markdown`, `html`, `json`, `png` | Built-in Node PDFium |
+| **DOCX** | Source-anchored WordGraph, tables, headers/footnotes/comments, OMML / EQ / MTEF / AxMath formulas, embedded images | Embedded images (`docio://…/image.png`), single/multi-page or whole-document Office layout pages (`pages`, `dpi`) | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png`, `source`, `pdf`, `docx`, `odt` | Built-in Node worker (+ optional `officeKit` for layout/conversion) |
+| **DOC** | Normalized via `officeKit` with field-bookmark recovery, or static binary-story fallback | Embedded/cached pictures & single/multi-page Office layout pages | Same as DOCX | Node worker + optional `officeKit` |
+| **PPTX** | Whole-deck or single-slide (`pages="N"`) text, tables, charts, SmartArt, notes, embedded Office docs & OLE math | Single, multi-slide, or whole-deck source slide images (`pages`, `dpi`, including hidden slides) & embedded figures | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png`, `pdf`, `pptx`, `odp` | Built-in Node worker (+ optional `officeKit` for slide images/conversion) |
+| **PPT** | Container-validated & normalized via `officeKit`, cross-checked against original binary text/OLE evidence | Source slide images (`pages`, `dpi`) & embedded figures | Same as PPTX | Node worker + `officeKit` |
+| **XLSX** | Sparse cell records, cached values, formulas, merges, comments, drawings, hidden sheets, on-demand recalculation (`recalculated/`) | Exact range (`sheet` + `range`), worksheet used area (`sheet`), all visible sheets (omit selectors), or print pages (`pages`, `dpi`) | `text`, `markdown`, `html`, `json`, `csv`, `tsv`, `png`, `pdf`, `xlsx`, `ods` (supports `recalculate=true`) | Built-in Node worker (+ optional `officeKit` for area images, conversion & recalculation) |
+| **XLS** | Container-validated & normalized via `officeKit` | Worksheet areas & print pages | Same as XLSX | Node worker + `officeKit` |
 | **EPUB / AZW3 / MOBI** | Spine/chapter text, metadata, ruby readings, CSS/style evidence, nested tables, notes, embedded images | Embedded images (`docio://…/image.png`) | `text`, `markdown`, `html` (offline), `json`, `csv`/`tsv` (tables), `png` (image leaves) | Built-in Node worker (non-DRM) |
 
 > Sharp is loaded on demand when image inspection or encoding is needed. Without Sharp, document text reading (including PDF via PDFium) continues to work.
@@ -67,7 +67,7 @@ Workspace storage is isolated under `.agents/docio/` inside the calling session 
 ```text
 # Read document text (bounded window) and continue with returned offset / URI
 read(file_path="report.pdf", offset=1, limit=200)
-read(file_path="report.pdf", view="text", page=2)
+read(file_path="report.pdf", view="text", pages="2")
 read(file_path="notes.docx")
 read(file_path="book.epub", offset=1, limit=120)
 
@@ -75,19 +75,22 @@ read(file_path="book.epub", offset=1, limit=120)
 read(file_path="report.pdf", pattern="quarterly results", limit=20)
 read(file_path="notes.docx", view="outline")
 
-# Inspect pages, slides, embedded figures, and exact worksheet ranges as images
-read(file_path="report.pdf", view="image", page=2)
-read(file_path="slides.pptx", view="image", page=3)
+# Inspect single pages, multi-page ranges, whole short documents, embedded figures, and worksheet areas
+read(file_path="report.pdf", view="image", pages="1-3", dpi=144)
+read(file_path="slides.pptx", view="image")
 read(file_path="docio://slides.pptx/slides/2/figures/1/image.png", view="image")
+read(file_path="budget.xlsx", view="image", sheet="Summary")
 read(file_path="budget.xlsx", view="image", sheet="Summary", range="B3:F30")
 
 # Read specific workbook sheets/ranges and inspect document versions
 read(file_path="budget.xlsx", sheet="Summary", range="B3:F30", offset=1, limit=100)
 read(file_path="docio://report.pdf/versions")
 
-# Export portable bundles to disk
+# Export structured bundles, converted Office/PDF files, and recalculated workbooks
 export(file_path="report.pdf", format="markdown")
-export(file_path="report.pdf", format="png", pages="1,3-5", output_dir="outputs/pages")
+export(file_path="report.pdf", format="png", pages="1,3-5", dpi=144, output_dir="outputs/pages")
+export(file_path="notes.docx", format="pdf", output_dir="outputs/pdf")
+export(file_path="budget.xlsx", format="xlsx", recalculate=true, output_dir="outputs/recalculated")
 export(file_path="budget.xlsx", format="csv", sheet="Summary", range="A1:F30")
 export(file_path="book.epub", format="html", output_dir="outputs/book-html")
 ```

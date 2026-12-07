@@ -89,7 +89,7 @@ async function runHostChecks() {
         assert.match(provenance.value.lines.map(line => line.text).join('\n'), /embedded-asset/);
       }
     }
-    const preview = await call('read', { file_path: 'installed.pdf', view: 'image', page: 1 });
+    const preview = await call('read', { file_path: 'installed.pdf', view: 'image', pages: '1' });
     assert.equal(preview.isError, true, 'Missing Sharp should be reported for PDF image encoding');
     assert.match(JSON.stringify(preview), /DOCUMENT_BACKEND_UNAVAILABLE/);
     const text = await call('read', { file_path: 'installed.pdf' });
@@ -262,12 +262,12 @@ async function runHostChecks() {
     const reading = await call('read', { file_path: deck });
     assert.equal(reading.isError, false, JSON.stringify(reading));
     const uri = reading.value.root + 'slides/1/figures/1/image.' + extension;
-    const saveImage = attachments.saveImage.bind(attachments);
+    const saveImages = attachments.saveImages.bind(attachments);
     const imageLimits = attachments.imageLimits;
     let submitted;
     try {
       attachments.imageLimits = { ...imageLimits, mediaTypes: ['image/' + format] };
-      attachments.saveImage = input => { submitted = input; return saveImage(input); };
+      attachments.saveImages = inputs => { submitted = inputs[0]; return saveImages(inputs); };
       const shown = await call('read', { file_path: uri });
       assert.equal(shown.isError, false, JSON.stringify(shown));
       assert.equal(submitted.mediaType, 'image/' + format);
@@ -276,7 +276,7 @@ async function runHostChecks() {
       assert.ok(shown.content.some(block => block.type === 'image'));
     } finally {
       attachments.imageLimits = imageLimits;
-      attachments.saveImage = saveImage;
+      attachments.saveImages = saveImages;
     }
     const output = `export-${format}-as-png`;
     const exported = await call('export', { file_path: uri, format: 'png', output_dir: output });
@@ -305,7 +305,7 @@ async function runHostChecks() {
 
   const calibration = pdfRenderCalibration();
   await writeFile(join(workspace, 'calibration.pdf'), calibration.bytes);
-  const pdfImage = await call('read', { file_path: 'calibration.pdf', view: 'image', page: 1 });
+  const pdfImage = await call('read', { file_path: 'calibration.pdf', view: 'image', pages: '1' });
   assert.equal(pdfImage.isError, false, JSON.stringify(pdfImage));
   const attachment = pdfImage.content.find(block => block.type === 'image')?.attachment;
   assert.ok(attachment);
@@ -328,9 +328,9 @@ async function runHostChecks() {
     await writeFile(join(workspace, 'range-styled.xlsx'), bytes);
     const result = await call('read', { file_path: 'range-styled.xlsx', view: 'image', sheet: '预算 表', range: 'A1:D6' });
     assert.equal(result.isError, false, JSON.stringify(result));
-    assert.equal(result.value.label.evidence, 'worksheet range');
-    assert.equal(result.value.label.sheet, '预算 表');
-    assert.equal(result.value.label.range, 'A1:D6');
+    assert.equal(result.value.images[0].label.evidence, 'worksheet range');
+    assert.equal(result.value.images[0].label.sheet, '预算 表');
+    assert.equal(result.value.images[0].label.range, 'A1:D6');
     const record = result.content.find(block => block.type === 'image')?.attachment;
     assert.ok(record);
     const rendered = await attachments.readImage(record);

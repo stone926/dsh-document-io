@@ -72,7 +72,14 @@
         "csv",
         "tsv",
         "png",
-        "source"
+        "source",
+        "pdf",
+        "docx",
+        "odt",
+        "xlsx",
+        "ods",
+        "pptx",
+        "odp"
       ]
     },
     "bundle": {
@@ -333,6 +340,9 @@
               },
               "percent": {
                 "type": "integer"
+              },
+              "fonts": {
+                "type": "string"
               }
             },
             "required": []

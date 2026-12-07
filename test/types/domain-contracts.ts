@@ -12,9 +12,9 @@ for (const read of reads) {
     read.window.next?.file_path;
     read.window.next?.offset;
     // @ts-expect-error Text windows cannot claim delivered image attachments.
-    read.image;
+    read.images;
   } else {
-    read.image.attachmentRef;
+    read.images[0]?.image.attachmentRef;
     // @ts-expect-error Image results cannot expose text continuation windows.
     read.window;
   }
@@ -35,5 +35,5 @@ const availableUri: ResourceReference = { label: 'image', kind: 'image', status:
 // @ts-expect-error Embedded evidence must include verified image dimensions.
 const missingDimensions: PreparedPicture = { pictureIndex: 0, evidenceKind: 'embedded-asset', image: Buffer.alloc(0) };
 // @ts-expect-error A delivered image attachment must include observed dimensions and bytes.
-const incompleteAttachment: ImageReadResult['image'] = { attachmentRef: 'image-1', mimeType: 'image/png' };
+const incompleteAttachment: ImageReadResult['images'][number]['image'] = { attachmentRef: 'image-1', mimeType: 'image/png' };
 void [mixedResource, unavailableUri, availableUri, missingDimensions, incompleteAttachment];

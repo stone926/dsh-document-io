@@ -20,16 +20,18 @@
 
 | 参数（`read`） | 语义 |
 | --- | --- |
-| `file_path` | provider 路径、支持的 file URI 或绝对 `docio://` URI（已选定叶时拒绝叠加 `page`/`sheet`/`range`） |
+| `file_path` | provider 路径、支持的 file URI 或绝对 `docio://` URI（已选定叶时拒绝叠加 `pages`/`dpi`/`sheet`/`range`） |
 | `view` | `auto` / `text` / `image` / `outline` |
 | `pattern` | 1–200 码点字面搜索词；仅用于文档文本视图，与 `image`/`outline` 互斥 |
 | `offset` / `limit` | 1-based 行偏移与返回行数上限（受 `readLimit` 约束）；图片视图拒绝 |
-| `page` | 物理 PDF 页、源 slide 或 Office 打印页；与 `sheet`/`range` 互斥 |
-| `sheet` / `range` | 精确工作表名与闭合 A1 矩形/单格；`range` 要求 `sheet` |
+| `pages` | 1-based 页码或区间选择（如 `"3"`、`"1-5"`、`"1,3,5"`、`"all"`）；文本视图仅接受单页，图像视图支持单页、多页及 `"all"`（省略时在图像上限内渲染整篇或全部可见工作表）；与 `sheet`/`range` 互斥 |
+| `dpi` | 图像视图按次光栅化分辨率（24–600 整数，省略时使用 `renderDpi`）；文本/搜索/大纲视图与普通文件拒绝 |
+| `sheet` / `range` | 精确工作表名与闭合 A1 矩形/单格；`range` 要求 `sheet`，图像视图下省略 `range` 渲染该工作表已用区域 |
 
-- 返回值为 `schemaVersion: 5` 的 `docio-text`、`docio-search`、`docio-outline`、`docio-image` 或 `docio-export`，由 `contracts.ts` 在执行返回前、渲染前和元数据投影时校验结构与字段不变量。参数说明集中在 `presentation/guidance.ts`。
+- 返回值为 `schemaVersion: 5` 的 `docio-text`、`docio-search`、`docio-outline`、`docio-image`（含 `root`、`images[]` 数组及可选 `dpi`/`unitTotal`）或 `docio-export`，由 `contracts.ts` 在执行返回前、渲染前和元数据投影时校验结构与字段不变量。参数说明集中在 `presentation/guidance.ts`。
 - 文本输出默认按 `documentReadBytes`（16 KiB）选取窗口，整体响应受 `readMaxBytes`（50 KiB）约束；搜索（`presentation/search.ts`）与大纲（`presentation/outline.ts`）复用冻结叶行号与字节预算。
-- 图片查看先经 `assertImageRoute` 核对当前模型 `inputModalities` 含 `image`，再按附件服务 `imageLimits` 与支持 MIME 提交 `attachments.saveImage`（无裁剪的受支持源图尽量保留原始字节）。
+- 图片查看先经 `assertImageRoute` 核对当前模型 `inputModalities` 含 `image`，按插件预算（`maxReadImages`、`maxReadImageBytes`、`maxImageBytes`、`maxImagePixels`、`maxImageDimension`）与附件服务 `imageLimits` 逐项取较小值约束，超限整体拒绝，再通过 `attachments.saveImages` 批量提交持久化附件（无裁剪的受支持源图尽量保留原始字节）。
+- `export` 工具显式声明 `isConcurrencySafe: () => false` 与 `presentCall` 卡片视图。
 
 ## 来源授权与版本提示
 

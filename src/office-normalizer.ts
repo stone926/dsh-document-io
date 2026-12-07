@@ -4,13 +4,14 @@ import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { zipMemberChunks } from './zip-inflate.js';
 import { DEFAULT_CONFIG } from './config.js';
+import type { OpenDocumentFormat } from './document-formats.js';
 import { DocumentError, aborted, abortError } from './errors.js';
 import { officeError } from './office-errors.js';
 import { officeFingerprint } from './office-host.js';
 import { assertOfficeFileSource, type HostOfficeFiles } from './host-office-files.js';
 import type { Source } from './service-types.js';
 import type { OfficeSnapshot, NormalizedOfficeFormat, NormalizedOffice, NormalizationManifest } from './office-types.js';
-interface ArchiveLimits { maxArchiveEntries?: number; maxUncompressedBytes?: number; signal?: AbortSignal; stage?: 'normalize' | 'recalculate' }
+interface ArchiveLimits { maxArchiveEntries?: number; maxUncompressedBytes?: number; signal?: AbortSignal; stage?: 'normalize' | 'convert' | 'recalculate' }
 interface NormalizerOptions extends ArchiveLimits {
   files: HostOfficeFiles;
   validateOutput?: (bytes: Uint8Array, format: NormalizedOfficeFormat, signal?: AbortSignal) => Promise<unknown>;
@@ -21,11 +22,26 @@ const targets = { doc: 'docx', xls: 'xlsx', ppt: 'pptx' } as const;
 const mains: Record<NormalizedOfficeFormat, string> = { docx: 'word/document.xml', xlsx: 'xl/workbook.xml', pptx: 'ppt/presentation.xml' };
 const types: Record<NormalizedOfficeFormat, string> = { docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml' };
+const odfMimes: Record<OpenDocumentFormat, string> = {
+  odt: 'application/vnd.oasis.opendocument.text',
+  ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  odp: 'application/vnd.oasis.opendocument.presentation',
+};
 const cfbMagic = Buffer.from('d0cf11e0a1b11ae1', 'hex');
 
-export async function validateNormalizedOffice(bytes: Uint8Array, format: NormalizedOfficeFormat, { maxArchiveEntries = DEFAULT_CONFIG.maxArchiveEntries, maxUncompressedBytes = DEFAULT_CONFIG.maxUncompressedBytes, signal, stage = 'normalize' }: ArchiveLimits = {}) {
-  const invalid = (message = 'The Office output does not contain a complete target OOXML container.') =>
-    new DocumentError('DOCUMENT_INVALID_OUTPUT', message, { stage, backend: 'dsh-office-kit', reason: `${stage === 'normalize' ? 'normalization' : 'recalculation'}-output-invalid` });
+function outputInvalidReason(stage: ArchiveLimits['stage']) {
+  return stage === 'recalculate' ? 'recalculation-output-invalid' : stage === 'convert' ? 'conversion-output-invalid' : 'normalization-output-invalid';
+}
+
+async function validateZipContainer(
+  bytes: Uint8Array,
+  { maxArchiveEntries = DEFAULT_CONFIG.maxArchiveEntries, maxUncompressedBytes = DEFAULT_CONFIG.maxUncompressedBytes, signal, stage = 'normalize' }: ArchiveLimits,
+  defaultMessage: string,
+  inspectChunk: (name: string, chunk: Buffer, carry: string) => string,
+  verifyMembers: (members: ReadonlyMap<string, number>) => boolean,
+) {
+  const invalid = (message = defaultMessage) =>
+    new DocumentError('DOCUMENT_INVALID_OUTPUT', message, { stage, backend: 'dsh-office-kit', reason: outputInvalidReason(stage) });
   try {
     if (!(bytes instanceof Uint8Array)) throw invalid();
     const data = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -42,7 +58,6 @@ export async function validateNormalizedOffice(bytes: Uint8Array, format: Normal
     const members = new Map<string, number>();
     let expanded = 0;
     const spans: Array<[number, number]> = [];
-    let targetContentType = false, targetPart = false;
     for (let index = 0; index < count; index++) {
       aborted(signal);
       if (pos + 46 > eocd || data.readUInt32LE(pos) !== 0x02014b50) throw invalid();
@@ -62,22 +77,21 @@ export async function validateNormalizedOffice(bytes: Uint8Array, format: Normal
       const start = local + 30 + localNameLength + data.readUInt16LE(local + 28);
       if (data.subarray(local + 30, local + 30 + localNameLength).toString('utf8') !== name || start + compressedSize > data.readUInt32LE(eocd + 16)) throw invalid();
       expanded += size;
-      if (expanded > maxUncompressedBytes) throw invalid('Normalized OOXML exceeds its uncompressed archive budget.');
+      const containerLabel = stage === 'convert' ? 'Converted archive' : 'Normalized OOXML';
+      if (expanded > maxUncompressedBytes) throw invalid(`${containerLabel} exceeds its uncompressed archive budget.`);
       const packed = data.subarray(start, start + compressedSize);
       let actualSize = 0, crc = 0, carry = '';
       for await (const content of zipMemberChunks(packed, method, size, signal)) {
         aborted(signal);
         actualSize += content.length;
-        if (actualSize > size) throw invalid('Normalized OOXML expanded beyond its declared member size.');
+        if (actualSize > size) throw invalid(`${containerLabel} expanded beyond its declared member size.`);
         crc = crc32(content, crc);
         if (name.endsWith('.xml') || name.endsWith('.rels')) {
           const text = carry + content.toString('utf8');
           if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw invalid();
-          if (name === '[Content_Types].xml') {
-            targetContentType ||= text.includes(types[format]);
-            targetPart ||= text.includes(`/${mains[format]}`);
-          }
-          carry = text.slice(-512);
+          carry = inspectChunk(name, content, text);
+        } else {
+          carry = inspectChunk(name, content, carry);
         }
       }
       if (actualSize !== size || crc !== expectedCrc) throw invalid();
@@ -86,10 +100,47 @@ export async function validateNormalizedOffice(bytes: Uint8Array, format: Normal
       pos = end;
     }
     spans.sort((a, b) => a[0] - b[0]);
-    if (spans.some((span, index) => index && span[0] < spans[index - 1]![1]) || pos !== eocd || !members.get(mains[format]) || !members.get('_rels/.rels') || !targetContentType || !targetPart) throw invalid();
+    if (spans.some((span, index) => index && span[0] < spans[index - 1]![1]) || pos !== eocd || !verifyMembers(members)) throw invalid();
     aborted(signal);
     return { entries: count, uncompressedBytes: expanded };
   } catch (error) { if (signal?.aborted) throw abortError(); if (error instanceof DocumentError) throw error; throw invalid(); }
+}
+
+export async function validateNormalizedOffice(bytes: Uint8Array, format: NormalizedOfficeFormat, limits: ArchiveLimits = {}) {
+  let targetContentType = false, targetPart = false;
+  return validateZipContainer(
+    bytes,
+    limits,
+    'The Office output does not contain a complete target OOXML container.',
+    (name, _chunk, text) => {
+      if (name === '[Content_Types].xml') {
+        targetContentType ||= text.includes(types[format]);
+        targetPart ||= text.includes(`/${mains[format]}`);
+      }
+      return name.endsWith('.xml') || name.endsWith('.rels') ? text.slice(-512) : '';
+    },
+    members => Boolean(members.get(mains[format]) && members.get('_rels/.rels') && targetContentType && targetPart),
+  );
+}
+
+export async function validateOpenDocument(bytes: Uint8Array, format: OpenDocumentFormat, limits: ArchiveLimits = {}) {
+  const expectedMime = odfMimes[format];
+  let actualMime = '';
+  let mimeOverflow = false;
+  return validateZipContainer(
+    bytes,
+    limits,
+    `The Office output does not contain a complete ${format.toUpperCase()} OpenDocument container.`,
+    (name, chunk, text) => {
+      if (name === 'mimetype') {
+        if (actualMime.length + chunk.length > 256) mimeOverflow = true;
+        else actualMime += chunk.toString('utf8');
+        return '';
+      }
+      return name.endsWith('.xml') || name.endsWith('.rels') ? text.slice(-512) : '';
+    },
+    members => !mimeOverflow && actualMime.trim() === expectedMime && Boolean(members.get('content.xml')),
+  );
 }
 
 export class OfficeNormalizer {

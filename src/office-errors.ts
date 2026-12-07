@@ -71,7 +71,7 @@ const messageFor: Record<string, string> = {
   'invalid-output': 'The Office backend produced an output that failed validation.',
   'invalid-request': 'The Office service rejected the requested conversion or selection.',
   timeout: 'The Office operation timed out; retry it if the problem persists.',
-  unavailable: 'The DSH Office service is unavailable. Check its engine installation and configuration in the target Host.',
+  unavailable: 'The DSH Office service is unavailable. Tell the user or retry later if temporary; do not substitute system soffice, npx, or another converter.',
   busy: 'The Office backend is busy. Retry the operation shortly.',
   'source-changed': 'The Office input changed during processing. Retry with a stable file.',
   failed: 'The Office backend failed without a classified reason; a retry succeeds only if the failure was '

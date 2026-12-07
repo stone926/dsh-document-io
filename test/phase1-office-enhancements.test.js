@@ -1,0 +1,548 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Context, Service } from '@deepseek-ai/cordis';
+import { LocalAttachmentStore } from '@deepseek-ai/dsh-attachment-local';
+import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
+import { apply as applyObservations } from '@deepseek-ai/dsh-fs-observation-policy';
+import { createScope } from '@deepseek-ai/dsh-scope';
+import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt';
+import { apply as applyNativeExecutor } from '@deepseek-ai/dsh-tool-executor-native';
+import { apply as applyFs, Config as FsConfig } from '@deepseek-ai/dsh-tool-fs';
+import { apply as applyEditor } from '@deepseek-ai/dsh-tool-str-replace-editor';
+import { ToolRuntime, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
+import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
+import { zipSync, strToU8 } from 'fflate';
+import sharp from 'sharp';
+import { assertDocioRead, exportV5Schema, readV5Schema } from '../dist/contracts.js';
+import { mountAdapters } from '../dist/host/mount.js';
+import { validateOpenDocument } from '../dist/office-normalizer.js';
+import { WorkspaceServices } from '../dist/workspace-services.js';
+
+const encoder = new TextEncoder();
+
+async function makePdf(pages) {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  for (const label of pages) {
+    const page = doc.addPage([360, 200]);
+    page.drawText(label, { x: 24, y: 120, size: 16, font });
+  }
+  return Buffer.from(await doc.save());
+}
+
+async function makePng(width = 32, height = 24, color = { r: 24, g: 120, b: 220, alpha: 1 }) {
+  return sharp({ create: { width, height, channels: 4, background: color } }).png().toBuffer();
+}
+
+function makeDocx(text = 'Hello DOCX') {
+  return Buffer.from(zipSync({
+    '[Content_Types].xml': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/>'
+      + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+      + '</Types>',
+    ),
+    '_rels/.rels': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+      + '</Relationships>',
+    ),
+    'word/document.xml': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+      + `<w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`,
+    ),
+  }));
+}
+
+function makeXlsx({ cachedB1 = '10', hiddenSheet = false } = {}) {
+  const sheets = [
+    '<sheet name="Sheet1" sheetId="1" r:id="rId1"/>',
+    ...(hiddenSheet ? ['<sheet name="Hidden" sheetId="2" state="hidden" r:id="rId2"/>'] : ['<sheet name="Sheet2" sheetId="2" r:id="rId2"/>']),
+  ].join('');
+  return Buffer.from(zipSync({
+    '[Content_Types].xml': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/>'
+      + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+      + '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+      + '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+      + '</Types>',
+    ),
+    '_rels/.rels': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+      + '</Relationships>',
+    ),
+    'xl/workbook.xml': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+      + `<sheets>${sheets}</sheets></workbook>`,
+    ),
+    'xl/_rels/workbook.xml.rels': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+      + '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>'
+      + '</Relationships>',
+    ),
+    'xl/worksheets/sheet1.xml': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+      + `<row r="1"><c r="A1"><v>5</v></c><c r="B1"><f>A1*4</f><v>${cachedB1}</v></c></row>`
+      + '</sheetData></worksheet>',
+    ),
+    'xl/worksheets/sheet2.xml': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+      + '<row r="1" hidden="1"><c r="A1"><v>99</v></c></row>'
+      + '</sheetData></worksheet>',
+    ),
+  }));
+}
+
+function makePptx(slides) {
+  const files = {
+    '[Content_Types].xml': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/>'
+      + '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>'
+      + slides.map((_, i) => `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`).join('')
+      + '</Types>',
+    ),
+    '_rels/.rels': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>'
+      + '</Relationships>',
+    ),
+    'ppt/presentation.xml': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+      + '<p:sldIdLst>'
+      + slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 1}"/>`).join('')
+      + '</p:sldIdLst></p:presentation>',
+    ),
+    'ppt/_rels/presentation.xml.rels': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + slides.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide${i + 1}.xml"/>`).join('')
+      + '</Relationships>',
+    ),
+  };
+  slides.forEach((slide, i) => {
+    const show = slide.hidden ? ' show="0"' : '';
+    files[`ppt/slides/slide${i + 1}.xml`] = strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"${show}>`
+      + `<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>${slide.text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+    );
+  });
+  return Buffer.from(zipSync(files));
+}
+
+function makeOdf(format, mime) {
+  return Buffer.from(zipSync({
+    mimetype: [encoder.encode(mime), { level: 0 }],
+    'content.xml': strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0">${format}</office:document-content>`),
+  }));
+}
+
+async function hostHarness(t, { config = {}, provider } = {}) {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-phase1-host-'));
+  const ctx = new Context();
+  const service = new WorkspaceServices(config, { getOfficeProvider: () => provider });
+  t.after(async () => {
+    await ctx.fiber.dispose();
+    await service.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  new SystemPrompt(ctx, {});
+  new ToolRuntime(ctx);
+  applyNativeExecutor(ctx);
+  new LocalFileSystem(ctx, LocalFileSystem.Config({ cwd: directory }));
+  const attachments = new LocalAttachmentStore(ctx, LocalAttachmentStore.Config({ dshHome: directory }));
+  const llm = new Service(ctx, 'llm');
+  llm.resolveModelInfo = async () => ({ inputModalities: ['text', 'image'] });
+  const agents = new Service(ctx, 'agents');
+  const live = [];
+  agents.list = () => [...live];
+  const presetKey = {};
+  const workingDirectory = new Service(ctx, 'workingDirectory');
+  workingDirectory.ensure = async agent => agent.session.header.cwd;
+  workingDirectory.get = session => session.header.cwd;
+  const preset = createScope(ctx, presetKey);
+  preset.ctx.inject(['workingDirectory'], toolCtx => {
+    applyFs(toolCtx, FsConfig({}));
+    applyEditor(toolCtx, {});
+  });
+  applyObservations(ctx);
+  await ctx.fiber.await();
+  const owner = ctx.plugin({ name: 'phase1-host-owner', apply(pluginCtx) { mountAdapters(pluginCtx, service, config); } });
+  await owner.await();
+  const agent = {
+    session: { header: { id: 'session-phase1', cwd: directory }, requestHeader: () => ({ config: { provider: 'test', model: 'vision' } }) },
+    options: {},
+  };
+  agent.ctx = createScope(ctx, agent, { parent: presetKey }).ctx;
+  live.push(agent);
+  await ctx.serial('agent/created', { agent });
+  let id = 0;
+  const call = async (name, arguments_) => {
+    const batch = await ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: `p1-${++id}`, name, arguments: JSON.stringify(arguments_) }],
+      signal: new AbortController().signal,
+      agent,
+    });
+    return batch.results[0].result;
+  };
+  return { ctx, directory, attachments, agent, call, service };
+}
+
+test('merged pages parameter handles single-page text, multi-page image, dpi validation and cross-tool guidance', async t => {
+  const h = await hostHarness(t);
+  await writeFile(join(h.directory, 'multi.pdf'), await makePdf(['Page one alpha', 'Page two beta', 'Page three gamma']));
+
+  const page2 = await h.call('read', { file_path: 'multi.pdf', pages: '2' });
+  assert.equal(page2.isError, false, JSON.stringify(page2.error));
+  assert.equal(page2.value.kind, 'docio-text');
+  assert.equal(page2.value.part.index, 2);
+  assert.ok(page2.value.lines.some(line => line.text.includes('Page two beta')));
+
+  const multiText = await h.call('read', { file_path: 'multi.pdf', pages: '1-2' });
+  assert.equal(multiText.isError, true);
+  assert.equal(multiText.error.info.code, 'INVALID_ARGS');
+  assert.match(multiText.error.message, /text views accept a single page/);
+
+  const allText = await h.call('read', { file_path: 'multi.pdf', pages: 'all' });
+  assert.equal(allText.isError, true);
+  assert.equal(allText.error.info.code, 'INVALID_ARGS');
+
+  const textDpi = await h.call('read', { file_path: 'multi.pdf', dpi: 96 });
+  assert.equal(textDpi.isError, true);
+  assert.match(textDpi.error.message, /dpi applies only to image views/);
+
+  const legacyPage = await h.call('read', { file_path: 'multi.pdf', page: 1 });
+  assert.equal(legacyPage.isError, true);
+  assert.match(legacyPage.error.message, /use pages/);
+
+  const wrongTool = await h.call('read', { file_path: 'multi.pdf', format: 'pdf' });
+  assert.equal(wrongTool.isError, true);
+  assert.match(wrongTool.error.message, /applies only to export/);
+
+  const wrongExportArg = await h.call('export', { file_path: 'multi.pdf', format: 'text', pattern: 'alpha' });
+  assert.equal(wrongExportArg.isError, true);
+  assert.match(wrongExportArg.error.message, /applies only to read/);
+
+  const badDpi = await h.call('read_image', { file_path: 'multi.pdf', pages: '1', dpi: 601 });
+  assert.equal(badDpi.isError, true);
+  assert.match(badDpi.error.message, /24 to 600/);
+});
+
+test('multi-page and whole-document PDF rendering returns ordered images, honors dpi, and enforces atomic budgets', async t => {
+  const h = await hostHarness(t, { config: { maxReadImages: 4 } });
+  await writeFile(join(h.directory, 'four.pdf'), await makePdf(['One', 'Two', 'Three', 'Four']));
+
+  const all = await h.call('read', { file_path: 'four.pdf', view: 'image' });
+  assert.equal(all.isError, false, JSON.stringify(all.error));
+  assert.equal(all.value.kind, 'docio-image');
+  assert.equal(all.value.images.length, 4);
+  assert.equal(all.value.unitTotal, 4);
+  assert.equal(all.value.dpi, 144);
+  assert.equal(all.content.length, 9);
+  assert.match(all.content[0].text, /pdf rendered 4 images of 4 pages at 144 DPI; root docio:\/\/four\.pdf/);
+  assert.match(all.content[1].text, /\(page 1 of 4, rendered page, \d+x\d+ px; pages\/1\/image\.png\)/);
+  assert.equal(all.content[2].type, 'image');
+  assert.match(all.content[7].text, /\(page 4 of 4, rendered page, \d+x\d+ px; pages\/4\/image\.png\)/);
+  assert.equal(all.content[8].type, 'image');
+  assert.equal(all.meta.docio.imageCount, 4);
+  assert.equal(readV5Schema.oneOf.filter(branch => !validateJsonSchemaValue(branch, all.value).length).length, 1);
+  assertDocioRead(all.value);
+
+  const subsetLowDpi = await h.call('read_image', { file_path: 'four.pdf', pages: '2,4', dpi: 72 });
+  assert.equal(subsetLowDpi.isError, false, JSON.stringify(subsetLowDpi.error));
+  assert.equal(subsetLowDpi.value.images.length, 2);
+  assert.equal(subsetLowDpi.value.dpi, 72);
+  assert.deepEqual(subsetLowDpi.value.images.map(item => item.label.index), [2, 4]);
+  assert.ok(subsetLowDpi.value.images[0].image.width < all.value.images[1].image.width);
+
+  const single = await h.call('read_image', { file_path: 'four.pdf', pages: '3' });
+  assert.equal(single.isError, false, JSON.stringify(single.error));
+  assert.equal(single.value.images.length, 1);
+  assert.equal(single.content.length, 2);
+  assert.match(single.content[0].text, /pdf page 3 of 4, rendered page, \d+x\d+ px at 144 DPI; docio:\/\/four\.pdf\/pages\/3\/image\.png/);
+
+  const uriWithDpi = await h.call('read_image', { file_path: single.value.images[0].resourceUri, dpi: 72 });
+  assert.equal(uriWithDpi.isError, true);
+  assert.equal(uriWithDpi.error.info.code, 'INVALID_ARGS');
+
+  const tight = await hostHarness(t, { config: { maxReadImages: 2 } });
+  await writeFile(join(tight.directory, 'four.pdf'), await makePdf(['One', 'Two', 'Three', 'Four']));
+  const tooManyAll = await tight.call('read_image', { file_path: 'four.pdf' });
+  assert.equal(tooManyAll.isError, true);
+  assert.equal(tooManyAll.error.info.code, 'DOCUMENT_TOO_LARGE');
+  assert.match(tooManyAll.error.message, /4 pages.*2-image.*"1-2"/);
+
+  const tooManyExplicit = await tight.call('read_image', { file_path: 'four.pdf', pages: '1-3' });
+  assert.equal(tooManyExplicit.isError, true);
+  assert.equal(tooManyExplicit.error.info.code, 'INVALID_ARGS');
+
+  const tinyBytes = await hostHarness(t, { config: { maxReadImageBytes: 256 } });
+  await writeFile(join(tinyBytes.directory, 'four.pdf'), await makePdf(['One', 'Two', 'Three', 'Four']));
+  const overBudget = await tinyBytes.call('read_image', { file_path: 'four.pdf', pages: '1-2' });
+  assert.equal(overBudget.isError, true);
+  assert.equal(overBudget.error.info.code, 'DOCUMENT_TOO_LARGE');
+});
+
+test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with missing font notes', async t => {
+  const slidePng = await makePng(64, 36);
+  const sheetPngA = await makePng(80, 40);
+  const sheetPngB = await makePng(80, 32);
+  const wordPdf = await makePdf(['Word page 1', 'Word page 2', 'Word page 3']);
+  const calls = [];
+  const provider = {
+    generation: 'gen-batch-1',
+    async convert(request, signal) {
+      calls.push(['convert', request.extension]);
+      await request.source.read(signal, 10 * 1024 * 1024);
+      return { pdf: wordPdf, cacheKey: `pdf-${request.extension}-${request.source.version}`, generation: 'gen-batch-1', missingFonts: ['Calibri'] };
+    },
+    async renderImages(request, signal) {
+      assert.ok(request.maxPixels <= 16_777_216, `maxPixels exceeded OfficeKit protocol cap: ${request.maxPixels}`);
+      assert.ok(request.maxDimension <= 16_777_216, `maxDimension exceeded OfficeKit protocol cap: ${request.maxDimension}`);
+      assert.ok(request.maxImages <= 10_000, `maxImages exceeded OfficeKit protocol cap: ${request.maxImages}`);
+      calls.push(['renderImages', request.extension, request.pages ?? null, request.sheet ?? null, request.range ?? null, request.dpi]);
+      await request.source.read(signal, 10 * 1024 * 1024);
+      if (request.extension === 'pptx') {
+        const pages = request.pages ?? [1, 2, 3];
+        return {
+          dpi: request.dpi,
+          pageCount: 3,
+          missingFonts: ['Calibri', 'Arial Narrow'],
+          images: pages.map(page => ({ page, png: slidePng, width: 64, height: 36 })),
+        };
+      }
+      if (request.sheet === 'Sheet1' && !request.range) {
+        return {
+          dpi: request.dpi,
+          pageCount: 2,
+          missingFonts: ['Aptos'],
+          images: [
+            { sheet: 'Sheet1', range: 'A1:H20', png: sheetPngA, width: 80, height: 40 },
+            { sheet: 'Sheet1', range: 'A21:H40', png: sheetPngB, width: 80, height: 32 },
+          ],
+        };
+      }
+      if (request.sheet === 'Hidden') {
+        return {
+          dpi: request.dpi,
+          pageCount: 2,
+          missingFonts: [],
+          images: [{ sheet: 'Hidden', range: 'A1:B2', png: sheetPngA, width: 80, height: 40 }],
+        };
+      }
+      return {
+        dpi: request.dpi,
+        pageCount: 2,
+        missingFonts: [],
+        images: [
+          { sheet: 'Sheet1', range: 'A1:B1', png: sheetPngA, width: 80, height: 40 },
+          { sheet: 'Sheet2', range: 'A1:A1', png: sheetPngB, width: 80, height: 32 },
+        ],
+      };
+    },
+  };
+  const h = await hostHarness(t, { provider });
+  await writeFile(join(h.directory, 'deck.pptx'), makePptx([{ text: 'Slide 1' }, { text: 'Hidden slide', hidden: true }, { text: 'Slide 3' }]));
+  await writeFile(join(h.directory, 'memo.docx'), makeDocx('Memo body'));
+  await writeFile(join(h.directory, 'book.xlsx'), makeXlsx({ hiddenSheet: true }));
+
+  const deck = await h.call('read_image', { file_path: 'deck.pptx' });
+  assert.equal(deck.isError, false, JSON.stringify(deck.error));
+  assert.equal(deck.value.images.length, 3);
+  assert.equal(deck.value.unitTotal, 3);
+  assert.equal(calls.filter(entry => entry[0] === 'renderImages' && entry[1] === 'pptx').length, 1);
+  assert.ok(deck.value.notes.some(note => note.code === 'OFFICE_MISSING_FONTS'));
+  assert.ok(deck.value.notes.some(note => note.code === 'SOURCE_SLIDE_HIDDEN'));
+  assert.match(deck.content[0].text, /Fonts not installed and substituted: Calibri, Arial Narrow\./);
+  assert.match(deck.content[3].text, /\(slide 2 of 3, rendered page, 64x36 px; slides\/2\/image\.png\)/);
+
+  const memoAll = await h.call('read_image', { file_path: 'memo.docx' });
+  assert.equal(memoAll.isError, false, JSON.stringify(memoAll.error));
+  assert.equal(memoAll.value.images.length, 3);
+  assert.equal(memoAll.value.unitTotal, 3);
+  assert.match(memoAll.content[0].text, /docx rendered 3 images of 3 pages at 144 DPI/);
+
+  const memoLowDpi = await h.call('read_image', { file_path: 'memo.docx', pages: '1,3', dpi: 72 });
+  assert.equal(memoLowDpi.isError, false, JSON.stringify(memoLowDpi.error));
+  assert.equal(memoLowDpi.value.images.length, 2);
+  assert.ok(memoLowDpi.value.images[0].image.width < memoAll.value.images[0].image.width);
+
+  const sheetFragments = await h.call('read_image', { file_path: 'book.xlsx', sheet: 'Sheet1' });
+  assert.equal(sheetFragments.isError, false, JSON.stringify(sheetFragments.error));
+  assert.equal(sheetFragments.value.images.length, 2);
+  assert.deepEqual(sheetFragments.value.images.map(item => item.label.range), ['A1:H20', 'A21:H40']);
+  assert.match(sheetFragments.content[0].text, /Fonts not installed and substituted: Aptos\./);
+  assert.match(sheetFragments.content[1].text, /sheet "Sheet1" range A1:H20/);
+
+  const hiddenSheet = await h.call('read_image', { file_path: 'book.xlsx', sheet: 'Hidden' });
+  assert.equal(hiddenSheet.isError, false, JSON.stringify(hiddenSheet.error));
+  assert.equal(hiddenSheet.value.images.length, 1);
+  assert.ok(hiddenSheet.value.notes.some(note => note.code === 'WORKSHEET_HIDDEN_CONTENT'));
+
+  const allSheets = await h.call('read_image', { file_path: 'book.xlsx' });
+  assert.equal(allSheets.isError, false, JSON.stringify(allSheets.error));
+  assert.equal(allSheets.value.images.length, 2);
+  assert.match(allSheets.content[0].text, /across 2 visible sheets/);
+
+  const printed = await h.call('read_image', { file_path: 'book.xlsx', pages: '1-2' });
+  assert.equal(printed.isError, false, JSON.stringify(printed.error));
+  assert.equal(printed.value.images.length, 2);
+  assert.equal(printed.value.images[0].label.evidence, 'printed page');
+});
+
+test('export converts Office documents, recalculates workbooks, validates outputs and preserves mutation-guard', async t => {
+  const outputRoot = await mkdtemp(join(tmpdir(), 'dsh-office-out-'));
+  t.after(() => rm(outputRoot, { recursive: true, force: true }));
+  const convertedPdf = await makePdf(['Converted PDF output']);
+  const recalculatedPdf = await makePdf(['Recalculated PDF output']);
+  const convertedDocx = makeDocx('Converted DOCX');
+  const convertedPptx = makePptx([{ text: 'Converted PPTX' }]);
+  const recalculatedXlsx = makeXlsx({ cachedB1: '20' });
+  const convertedOdt = makeOdf('odt', 'application/vnd.oasis.opendocument.text');
+  const convertedOds = makeOdf('ods', 'application/vnd.oasis.opendocument.spreadsheet');
+  const convertedOdp = makeOdf('odp', 'application/vnd.oasis.opendocument.presentation');
+  const officeCalls = [];
+
+  async function writeProviderOutput(output, bytes, extra = {}) {
+    await mkdir(outputRoot, { recursive: true });
+    const filePath = join(outputRoot, output.name);
+    await writeFile(filePath, bytes);
+    return { path: filePath, bytes: bytes.length, missingFonts: extra.missingFonts ?? [], ...(extra.pageCount !== undefined ? { pageCount: extra.pageCount } : {}) };
+  }
+
+  let corruptNext = false;
+  const provider = {
+    generation: 'gen-convert-1',
+    outputDirectory: outputRoot,
+    async convertTo(request, signal) {
+      officeCalls.push(['convertTo', request.extension, request.format]);
+      const input = await request.source.read(signal, 50 * 1024 * 1024);
+      if (corruptNext) return writeProviderOutput(request.output, Buffer.from('not a valid archive'));
+      if (request.format === 'pdf') {
+        const isRecalc = createHash('sha256').update(input.bytes).digest('hex') === createHash('sha256').update(recalculatedXlsx).digest('hex');
+        return writeProviderOutput(request.output, isRecalc ? recalculatedPdf : convertedPdf, { pageCount: 1, missingFonts: ['MissingFont'] });
+      }
+      if (request.format === 'docx') return writeProviderOutput(request.output, convertedDocx);
+      if (request.format === 'xlsx') return writeProviderOutput(request.output, recalculatedXlsx);
+      if (request.format === 'pptx') return writeProviderOutput(request.output, convertedPptx);
+      if (request.format === 'odt') return writeProviderOutput(request.output, convertedOdt);
+      if (request.format === 'ods') return writeProviderOutput(request.output, convertedOds);
+      if (request.format === 'odp') return writeProviderOutput(request.output, convertedOdp);
+      throw new Error(`Unexpected format ${request.format}`);
+    },
+    async recalculate(request, signal) {
+      officeCalls.push(['recalculate', request.extension, request.format]);
+      await request.source.read(signal, 50 * 1024 * 1024);
+      return writeProviderOutput(request.output, request.format === 'ods' ? convertedOds : recalculatedXlsx, { missingFonts: [] });
+    },
+  };
+
+  const h = await hostHarness(t, { provider });
+  await writeFile(join(h.directory, 'report.docx'), makeDocx('Original Report'));
+  await writeFile(join(h.directory, 'budget.xlsx'), makeXlsx({ cachedB1: '10' }));
+  await writeFile(join(h.directory, 'slides.pptx'), makePptx([{ text: 'Deck' }]));
+  await writeFile(join(h.directory, 'plain.pdf'), await makePdf(['Only PDF']));
+
+  const exportTool = h.ctx.tools.get('export', h.agent);
+  assert.equal(exportTool.isConcurrencySafe({}), false);
+  assert.equal(exportTool.presentCall({ file_path: 'report.docx', format: 'pdf' }).title, 'Export report.docx as pdf');
+
+  const docxToPdf = await h.call('export', { file_path: 'report.docx', format: 'pdf', output_dir: 'out-docx-pdf' });
+  assert.equal(docxToPdf.isError, false, JSON.stringify(docxToPdf.error));
+  assert.equal(docxToPdf.value.format, 'pdf');
+  assert.deepEqual(await readFile(docxToPdf.value.bundle.mainFile), convertedPdf);
+  assert.match(docxToPdf.value.bundle.mainFile, /report\.pdf$/);
+  assert.match(docxToPdf.content[0].text, /Fonts not installed and substituted: MissingFont\./);
+  assert.deepEqual(validateJsonSchemaValue(exportV5Schema, docxToPdf.value), []);
+
+  const blockedTextWrite = await h.call('write', { file_path: docxToPdf.value.bundle.mainFile, content: 'overwrite attempt' });
+  assert.equal(blockedTextWrite.isError, true);
+  assert.equal(blockedTextWrite.error.info.code, 'DOCUMENT_TEXT_WRITE_FORBIDDEN');
+  assert.deepEqual(await readFile(docxToPdf.value.bundle.mainFile), convertedPdf);
+
+  const docxToOdt = await h.call('export', { file_path: 'report.docx', format: 'odt', output_dir: 'out-docx-odt' });
+  assert.equal(docxToOdt.isError, false, JSON.stringify(docxToOdt.error));
+  assert.deepEqual(await readFile(docxToOdt.value.bundle.mainFile), convertedOdt);
+
+  const pptxToOdp = await h.call('export', { file_path: 'slides.pptx', format: 'odp', output_dir: 'out-pptx-odp' });
+  assert.equal(pptxToOdp.isError, false, JSON.stringify(pptxToOdp.error));
+  assert.deepEqual(await readFile(pptxToOdp.value.bundle.mainFile), convertedOdp);
+
+  const recalcXlsx = await h.call('export', { file_path: 'budget.xlsx', format: 'xlsx', recalculate: true, output_dir: 'out-recalc-xlsx' });
+  assert.equal(recalcXlsx.isError, false, JSON.stringify(recalcXlsx.error));
+  assert.equal(recalcXlsx.value.representation, 'office-recalculated-export-v1');
+  assert.deepEqual(await readFile(recalcXlsx.value.bundle.mainFile), recalculatedXlsx);
+
+  const recalcOds = await h.call('export', { file_path: 'budget.xlsx', format: 'ods', recalculate: true, output_dir: 'out-recalc-ods' });
+  assert.equal(recalcOds.isError, false, JSON.stringify(recalcOds.error));
+  assert.deepEqual(await readFile(recalcOds.value.bundle.mainFile), convertedOds);
+
+  const recalcPdf = await h.call('export', { file_path: 'budget.xlsx', format: 'pdf', recalculate: true, output_dir: 'out-recalc-pdf' });
+  assert.equal(recalcPdf.isError, false, JSON.stringify(recalcPdf.error));
+  assert.deepEqual(await readFile(recalcPdf.value.bundle.mainFile), recalculatedPdf);
+
+  const recalcCsv = await h.call('export', { file_path: 'budget.xlsx', format: 'csv', sheet: 'Sheet1', recalculate: true, output_dir: 'out-recalc-csv' });
+  assert.equal(recalcCsv.isError, false, JSON.stringify(recalcCsv.error));
+  const csvBody = await readFile(recalcCsv.value.bundle.mainFile, 'utf8');
+  assert.match(csvBody, /=A1\*4/);
+
+  const pdfDpiPng = await h.call('export', { file_path: 'plain.pdf', format: 'png', pages: '1', dpi: 72, output_dir: 'out-png-72' });
+  assert.equal(pdfDpiPng.isError, false, JSON.stringify(pdfDpiPng.error));
+  const png72Meta = await sharp(join(pdfDpiPng.value.bundle.directory, 'page-0001.png')).metadata();
+  assert.equal(png72Meta.width, 360);
+
+  const pdfToDocx = await h.call('export', { file_path: 'plain.pdf', format: 'docx' });
+  assert.equal(pdfToDocx.isError, true);
+  assert.equal(pdfToDocx.error.info.code, 'INVALID_ARGS');
+
+  const docxToXlsx = await h.call('export', { file_path: 'report.docx', format: 'xlsx' });
+  assert.equal(docxToXlsx.isError, true);
+  assert.equal(docxToXlsx.error.info.code, 'INVALID_ARGS');
+
+  const recalcOnDocx = await h.call('export', { file_path: 'report.docx', format: 'pdf', recalculate: true });
+  assert.equal(recalcOnDocx.isError, true);
+  assert.equal(recalcOnDocx.error.info.code, 'INVALID_ARGS');
+
+  const conversionWithPages = await h.call('export', { file_path: 'report.docx', format: 'pdf', pages: '1' });
+  assert.equal(conversionWithPages.isError, true);
+  assert.equal(conversionWithPages.error.info.code, 'INVALID_ARGS');
+
+  const firstRead = await h.call('read', { file_path: 'slides.pptx', pages: '1' });
+  const leafConvert = await h.call('export', { file_path: firstRead.value.resourceUri, format: 'pdf' });
+  assert.equal(leafConvert.isError, true);
+  assert.equal(leafConvert.error.info.code, 'DOCUMENT_INVALID_ARGUMENT');
+
+  corruptNext = true;
+  const corrupt = await h.call('export', { file_path: 'slides.pptx', format: 'pptx', output_dir: 'out-corrupt' });
+  assert.equal(corrupt.isError, true);
+  assert.equal(corrupt.error.info.code, 'DOCUMENT_INVALID_OUTPUT');
+
+  const badOdf = Buffer.from(zipSync({
+    mimetype: [encoder.encode('application/vnd.oasis.opendocument.spreadsheet'), { level: 0 }],
+    'content.xml': strToU8('<!DOCTYPE foo><doc/>'),
+  }));
+  await assert.rejects(validateOpenDocument(badOdf, 'ods'), { code: 'DOCUMENT_INVALID_OUTPUT' });
+});

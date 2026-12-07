@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { basename, isAbsolute } from 'node:path';
 import { DEFAULT_CONFIG } from './config.js';
+import type { OfficeConversionExportFormat, OfficeFormat, RecalculationExportFormat, WorkbookFormat } from './document-formats.js';
 import { DocumentError, aborted, sizeBudgetError } from './errors.js';
 import { officeError } from './office-errors.js';
 import { readOwnedOfficeFile } from './office-file-read.js';
@@ -9,11 +10,12 @@ import type { NormalizedOfficeFormat, OfficeSnapshot } from './office-types.js';
 import type { Source } from './service-types.js';
 
 const backend = 'dsh-office-kit';
-const capabilities = { normalize: 'convertTo', recalculate: 'recalculate' } as const;
+const capabilities = { normalize: 'convertTo', convert: 'convertTo', recalculate: 'recalculate' } as const;
 type Operation = keyof typeof capabilities;
 type FileRequest = (
   { operation: 'normalize'; extension: 'doc' | 'xls' | 'ppt'; format: NormalizedOfficeFormat } |
-  { operation: 'recalculate'; extension: 'xlsx'; format: 'xlsx' }
+  { operation: 'convert'; extension: OfficeFormat; format: OfficeConversionExportFormat } |
+  { operation: 'recalculate'; extension: WorkbookFormat; format: RecalculationExportFormat }
 ) & {
   snapshot: OfficeSnapshot; source: Source; expectedGeneration: string; signal?: AbortSignal;
   validateInput?: (bytes: Uint8Array) => void;
@@ -58,7 +60,8 @@ export class HostOfficeFiles {
     if (current.generation !== expected) throw changedProvider(operation);
   }
 
-  async run({ operation, extension, format, snapshot, source, expectedGeneration, signal, validateInput }: FileRequest) {
+  async run(request: FileRequest) {
+    const { operation, extension, format, snapshot, source, expectedGeneration, signal, validateInput } = request;
     try {
       const binding = await this.host.bind(capabilities[operation], signal);
       if (binding.generation !== expectedGeneration) throw changedProvider(operation);
@@ -75,15 +78,16 @@ export class HostOfficeFiles {
         sourceRead = true;
       });
       const output = { owner: this.host.outputOwner(source), name: `${operation}-${randomUUID()}.${format}` };
-      const result = operation === 'normalize'
-        ? await provider.convertTo({ extension, format, source: input, output }, signal)
-        : await provider.recalculate({ extension, format: 'xlsx', source: input, output }, signal);
+      const result = request.operation === 'recalculate'
+        ? await provider.recalculate({ extension: request.extension, format: request.format, source: input, output }, signal)
+        : await provider.convertTo({ extension, format, source: input, output }, signal);
       await this.host.assertCurrent(binding, signal);
       const invalid = () => new DocumentError('DOCUMENT_INVALID_OUTPUT', 'DSH Office Kit returned an invalid file output.',
         { stage: operation, backend, reason: 'invalid-output' });
       if (!sourceRead || !result || typeof result.path !== 'string' || basename(result.path) !== output.name
         || !Number.isSafeInteger(result.bytes) || result.bytes < 1 || !Array.isArray(result.missingFonts)
-        || !result.missingFonts.every(font => typeof font === 'string')) throw invalid();
+        || !result.missingFonts.every(font => typeof font === 'string')
+        || (result.pageCount !== undefined && (!Number.isSafeInteger(result.pageCount) || result.pageCount < 1))) throw invalid();
       const admit = (size: number) => {
         if (size > this.maxOutputBytes) throw sizeBudgetError('Office output exceeds its size budget', size, this.maxOutputBytes,
           { stage: operation, backend, reason: 'output-too-large' });
@@ -98,7 +102,12 @@ export class HostOfficeFiles {
       });
       await this.host.assertCurrent(binding, signal);
       await assertOfficeFileSource(source, snapshot.version, operation, signal);
-      return { bytes, missingFonts: [...result.missingFonts], health: { fingerprint: binding.fingerprint, generation: binding.generation, backend } };
+      return {
+        bytes,
+        missingFonts: [...result.missingFonts],
+        ...(result.pageCount !== undefined ? { pageCount: result.pageCount } : {}),
+        health: { fingerprint: binding.fingerprint, generation: binding.generation, backend },
+      };
     } catch (error) { throw officeError(error, backend, operation, signal); }
   }
 }

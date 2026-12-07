@@ -72,24 +72,37 @@ export function assertDocioRead(input: unknown): PublicRead {
 }
 
 export function assertDocioInvariants(value: PublicRead): PublicRead {
-  const { mount, route, version } = parseResourceUri(value.resourceUri);
-  requireValue(value.source.mount === mount, 'Document source and resource mount do not match.');
-  requireValue((value.source.version === undefined || positive(value.source.version))
-    && (version === undefined || value.source.version === version) && value.source.versionRoot ===
-    (version === undefined ? undefined : resourceUri(mount, '', version)), 'Document source and resource version do not match.');
   requireValue(!value.versionHistoryHelp || value.sourceChanged, 'Version history guidance requires a source change.');
   for (const note of value.notes) {
     requireValue((note.count === undefined || count(note.count))
       && (!note.unit || (note.scope === 'unit' && positive(note.unit.index))), 'Invalid document note count or unit.');
   }
   if (value.kind === 'docio-image') {
-    requireValue(value.label.format === value.source.format && (value.label.index === undefined || positive(value.label.index))
-      && (value.label.total === undefined || (positive(value.label.total) && (value.label.index ?? 1) <= value.label.total)),
-    'Invalid document image label.');
-    requireValue(positive(value.image.bytes) && positive(value.image.width) && positive(value.image.height),
-      'Document image dimensions or byte length are invalid.');
+    requireValue(value.images.length >= 1, 'Document image result requires at least one image.');
+    requireValue(value.dpi === undefined || positive(value.dpi), 'Invalid document image DPI.');
+    requireValue(value.unitTotal === undefined || positive(value.unitTotal), 'Invalid document image unit total.');
+    requireValue(value.source.version === undefined || positive(value.source.version), 'Invalid document source version.');
+    const expectedRoot = value.source.versionRoot ?? resourceUri(value.source.mount, '');
+    requireValue(value.root === expectedRoot, 'Document root does not identify the image reading.');
+    for (const item of value.images) {
+      const { mount, version } = parseResourceUri(item.resourceUri);
+      requireValue(value.source.mount === mount, 'Document source and resource mount do not match.');
+      requireValue((version === undefined || value.source.version === version)
+        && value.source.versionRoot === (version === undefined ? undefined : resourceUri(mount, '', version)),
+      'Document source and resource version do not match.');
+      requireValue(item.label.format === value.source.format && (item.label.index === undefined || positive(item.label.index))
+        && (item.label.total === undefined || (positive(item.label.total) && (item.label.index ?? 1) <= item.label.total)),
+      'Invalid document image label.');
+      requireValue(positive(item.image.bytes) && positive(item.image.width) && positive(item.image.height),
+        'Document image dimensions or byte length are invalid.');
+    }
     return value;
   }
+  const { mount, route, version } = parseResourceUri(value.resourceUri);
+  requireValue(value.source.mount === mount, 'Document source and resource mount do not match.');
+  requireValue((value.source.version === undefined || positive(value.source.version))
+    && (version === undefined || value.source.version === version) && value.source.versionRoot ===
+    (version === undefined ? undefined : resourceUri(mount, '', version)), 'Document source and resource version do not match.');
   requireValue(value.route === route && value.root === (value.source.versionRoot ?? resourceUri(mount, '')),
     'Document root and route do not identify the reading.');
   requireValue(Number.isSafeInteger(value.totalLines) && value.totalLines >= 0, 'Invalid document line total.');

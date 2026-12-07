@@ -3,7 +3,7 @@ import type { DocumentService } from './document-service.js';
 import type { DocumentConfig, ServiceArgs, DerivedArtifact, Source } from './service-types.js';
 import type {
   ResourceState, TextResource, ImageResource, BoundResource, PreparedPicture,
-  ResourceRenderResult, PreparedBundleExport, ImageLabel, ImageMetadata,
+  ResourceRenderResult, ResourceRenderBatchResult, PreparedBundleExport, ImageLabel, ImageMetadata, ResourceAlert,
 } from './resource-types.js';
 import type { WindowCandidate } from './read-window-types.js';
 import { headingStarts, type FrozenReading, type ReadingProjection } from './reading-navigation.js';
@@ -40,11 +40,14 @@ import { publishPresentationEvidence } from './presentation-evidence.js';
 import { worksheetRangeSegment } from './selection.js';
 import { IMAGE_RESOURCE_LEAF, isImageResourceRoute, resourceUri, storedImageRoute, VERSION_HISTORY_ROUTE } from './resource-uri.js';
 import { readVersionHistory } from './version-list.js';
+import { parsePageSelection } from './export-options.js';
+import { missingFontsAlert } from './office-export.js';
+import { distinctLeafAlerts } from './reading-facts.js';
 
 export { READING_VERSION, WORD_READING_VERSION } from './resource-binding.js';
 function imageLabel(format: string, metadata: ImageMetadata, recipe?: ImageResource): ImageLabel {
   const selection = recipe?.selectionArgs ?? metadata.selection;
-  if (metadata.pageKind === 'worksheet-range' || selection?.range) {
+  if (metadata.pageKind === 'worksheet-range' || selection?.sheet || selection?.range) {
     return {
       format,
       unitKind: 'sheet',
@@ -58,16 +61,24 @@ function imageLabel(format: string, metadata: ImageMetadata, recipe?: ImageResou
   }
   const index = metadata.page ?? recipe?.page;
   const total = metadata.pageCount ?? recipe?.expectedPageCount;
+  const evidence = recipe?.evidenceKind === 'page-crop'
+    ? 'page crop'
+    : metadata.pageKind === 'printed-page'
+      ? 'printed page'
+      : 'rendered page';
   return {
     format,
-    evidence: recipe?.evidenceKind === 'page-crop' ? 'page crop' : 'rendered page',
+    evidence,
     ...(index === undefined ? {} : { unitKind: isPresentation(format) ? 'slide' : 'page', index }),
     ...(index === undefined || total === undefined ? {} : { total }),
   };
 }
 
 function imageAlerts(metadata?: ImageMetadata) {
-  const alerts = (metadata?.warnings ?? []).map(message => alert('RENDER_WARNING', message));
+  const alerts: ResourceAlert[] = [];
+  const fonts = metadata?.missingFonts?.length ? missingFontsAlert(metadata.missingFonts) : undefined;
+  if (fonts) alerts.push(fonts);
+  alerts.push(...(metadata?.warnings ?? []).map(message => alert('RENDER_WARNING', message)));
   if (metadata?.sourceSlideHidden && metadata.page !== undefined) {
     alerts.push(alert('SOURCE_SLIDE_HIDDEN', 'The source presentation marks this slide hidden.', 'info',
       { source: `slides/${metadata.page}`, params: { slide: metadata.page } }));
@@ -351,25 +362,193 @@ export class DocumentResources {
   async materializeEbookText(state: ResourceState, resource: TextResource, raw: boolean, window?: { offset: number; limit: number; maxBytes?: number }, signal?: AbortSignal): Promise<TextResource> {
     return materializeReadingText(this, state, resource, raw, window, signal);
   }
-  async render(args: ServiceArgs): Promise<ResourceRenderResult> {
-    const bound = await this.bind({ ...args, intent: 'image' });
-    const result = await this.renderImageResource(bound, args.source);
-    result.source = this.sourceDto(bound.state, bound.version, bound.useStableAlias);
-    result.resourceUri = resourceUri(result.source.mount, parseResourceUri(result.resourceUri).route,
-      bound.useStableAlias ? undefined : bound.version);
-    if (!bound.source.isArchived) result.sourceHash = bound.state.source.sourceHash;
-    const sourceType = result.mimeType ?? 'image/png';
+  private async finalizeImageItem(result: ResourceRenderResult, bound: BoundResource, args: ServiceArgs): Promise<ResourceRenderResult> {
+    const source = this.sourceDto(bound.state, bound.version, bound.useStableAlias);
+    const finalized: ResourceRenderResult = {
+      ...result,
+      source,
+      resourceUri: resourceUri(source.mount, parseResourceUri(result.resourceUri).route, bound.useStableAlias ? undefined : bound.version),
+      ...(!bound.source.isArchived ? { sourceHash: bound.state.source.sourceHash } : {}),
+    };
+    const sourceType = finalized.mimeType ?? 'image/png';
     const accepted = args.imageLimits?.mediaTypes;
     const target = args.imageOutput === 'attachment' ? attachmentMediaType(sourceType, accepted) : 'image/png';
     if (!target) throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'The attachment service accepts no supported image format.');
     if (target === sourceType) {
-      if (args.imageOutput === 'attachment' || result.mimeType !== 'image/png' || result.evidenceKind !== 'embedded-asset') return result;
-      const info = inspectOriginalImage(result.image, this.config, 'image/png');
+      if (args.imageOutput === 'attachment' || finalized.mimeType !== 'image/png' || finalized.evidenceKind !== 'embedded-asset') return finalized;
+      const info = inspectOriginalImage(finalized.image, this.config, 'image/png');
       if (!info) fail('WORKER_PROTOCOL', 'Stored PNG has an invalid container.');
-      if (info.frames === 1 && info.defaultIsFirstFrame === undefined && (info.orientation ?? 1) === 1) return result;
+      if (info.frames === 1 && info.defaultIsFirstFrame === undefined && (info.orientation ?? 1) === 1) return finalized;
     }
-    const encoded = await this.service.encodeAttachmentImage(result.image, target, args.signal);
-    return { ...result, image: encoded.image, width: encoded.width, height: encoded.height, mimeType: target };
+    const encoded = await this.service.encodeAttachmentImage(finalized.image, target, args.signal);
+    return { ...finalized, image: encoded.image, width: encoded.width, height: encoded.height, mimeType: target };
+  }
+  async render(args: ServiceArgs): Promise<ResourceRenderResult> {
+    const bound = await this.bind({ ...args, intent: 'image' });
+    const result = await this.renderImageResource(bound, args.source);
+    return this.finalizeImageItem(result, bound, args);
+  }
+  async renderBatch(args: ServiceArgs): Promise<ResourceRenderBatchResult> {
+    if (args.resourceUri) {
+      const single = await this.render(args);
+      const root = single.source.versionRoot ?? resourceUri(single.source.mount, '');
+      return {
+        items: [single],
+        root,
+        source: single.source,
+        ...(single.sourceHash ? { sourceHash: single.sourceHash } : {}),
+        ...(single.dpi !== undefined ? { dpi: single.dpi } : {}),
+        ...(single.label.total !== undefined ? { unitTotal: single.label.total } : {}),
+        alerts: distinctLeafAlerts(single.alerts ?? []),
+      };
+    }
+    const bound = await this.bind({ ...args, intent: 'image' });
+    const format = bound.args.format;
+    if (isEbook(format)) {
+      fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks have no fixed physical page numbers. Read an embedded image URI returned by the reading view.');
+    }
+    const maxImages = Math.min(
+      this.config.maxReadImages,
+      args.maxImages ?? this.config.maxReadImages,
+      args.imageLimits?.maxImagesPerMessage ?? this.config.maxReadImages,
+    );
+    const resolveRequestedPages = (): readonly number[] | 'all' => {
+      if (args.pages !== undefined) {
+        if (Array.isArray(args.pages)) return args.pages;
+        return parsePageSelection(args.pages, maxImages, 'render')!;
+      }
+      if (args.page !== undefined) return [args.page];
+      return 'all';
+    };
+    if (isWord(format)) {
+      const batch = await this.word.renderBatch(bound, resolveRequestedPages());
+      const items = await Promise.all(batch.items.map(item => this.finalizeImageItem(item, bound, args)));
+      const source = items[0]?.source ?? this.sourceDto(bound.state, bound.version, bound.useStableAlias);
+      return {
+        items,
+        root: source.versionRoot ?? resourceUri(source.mount, ''),
+        source,
+        ...(!bound.source.isArchived ? { sourceHash: bound.state.source.sourceHash } : {}),
+        ...(batch.dpi !== undefined ? { dpi: batch.dpi } : {}),
+        ...(batch.unitTotal !== undefined ? { unitTotal: batch.unitTotal } : {}),
+        alerts: distinctLeafAlerts(batch.alerts),
+      };
+    }
+    const worksheetArea = isWorkbook(format) && args.pages === undefined && args.page === undefined;
+    if (worksheetArea && !this.config.enableWorksheetRangeImages) {
+      throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE',
+        'Worksheet area images are disabled; specify pages (for example pages="1") to render printed pages.',
+        { reason: 'worksheet-render-unavailable' });
+    }
+    const batch = worksheetArea
+      ? await this.service.renderWorksheetAreas(bound.args)
+      : format === 'pdf'
+        ? await this.service.renderPdfPages({ ...bound.args, pages: resolveRequestedPages() })
+        : await this.service.renderOfficePages({ ...bound.args, pages: resolveRequestedPages() });
+    let state = bound.state;
+    if (worksheetArea && !state.workbook) {
+      state = await ensureWorkbookInventory(this, bound, args.signal).catch(() => state);
+    }
+    const staged: {
+      rendered: typeof batch.items[number];
+      base: string;
+      imageHash: string;
+      renderIdentity: string;
+      artifact: string;
+    }[] = [];
+    for (const rendered of batch.items) {
+      const { image } = rendered;
+      const imageHash = hash(image);
+      const renderIdentity = hash(jsonBytes({
+        fingerprint: rendered.renderFingerprint ?? rendered.renderId,
+        generation: rendered.generation,
+        dpi: rendered.dpi,
+        width: rendered.width,
+        height: rendered.height,
+      }));
+      const artifact = await this.registry.putBytes(state, image, 'png');
+      let base: string;
+      if (rendered.pageKind === 'worksheet-range' || rendered.selection?.sheet || rendered.selection?.range) {
+        const sheetName = rendered.selection?.sheet;
+        const sheetIndex = (sheetName ? state.workbook?.sheetNames.indexOf(sheetName) ?? -1 : -1) + 1
+          || rendered.sourceWorksheetOrder || 1;
+        base = rendered.selection?.range
+          ? `sheets/s${sheetIndex}/ranges/${worksheetRangeSegment(rendered.selection.range)}`
+          : `sheets/s${sheetIndex}`;
+      } else {
+        base = `${isPresentation(state.format) ? 'slides' : 'pages'}/${rendered.page}`;
+      }
+      staged.push({ rendered, base, imageHash, renderIdentity, artifact });
+    }
+    const publishedRoutes: string[] = [];
+    state = await this.registry.locked(state.mount, current => {
+      for (const entry of staged) {
+        let route = `${entry.base}/${IMAGE_RESOURCE_LEAF}`;
+        for (let revision = 2; current.resources[route]; revision++) {
+          const existing = current.resources[route] as ImageResource;
+          if (!existing.artifact) break;
+          if (existing.imageHash === entry.imageHash && existing.renderIdentity === entry.renderIdentity) break;
+          route = `${entry.base}/renders/${revision}/${IMAGE_RESOURCE_LEAF}`;
+        }
+        const previous = current.resources[route] as ImageResource | undefined;
+        if (previous?.expectedPageCount !== undefined && (entry.rendered.page !== previous.page || entry.rendered.pageCount !== previous.expectedPageCount)) {
+          fail('PAGE_MAPPING_UNAVAILABLE', 'PDFium page numbering does not match the frozen native-text page index.');
+        }
+        if (previous?.imageHash && previous.imageHash !== entry.imageHash) {
+          fail('RESOURCE_REPRODUCTION_MISMATCH', 'The image could not be reproduced exactly.');
+        }
+        const { image: _image, ...metadata } = entry.rendered;
+        const imageResource: ImageResource = {
+          ...(previous ?? {
+            type: 'image',
+            ...(entry.rendered.page !== undefined ? { page: entry.rendered.page } : {}),
+            selection: label(state.format, entry.rendered.page, entry.rendered.selection),
+            ...(entry.rendered.selection ? { selectionArgs: entry.rendered.selection } : {}),
+          }),
+          renderFingerprint: entry.rendered.renderFingerprint,
+          artifact: entry.artifact,
+          imageHash: entry.imageHash,
+          renderIdentity: entry.renderIdentity,
+          metadata,
+        };
+        delete imageResource.digest;
+        current.resources[route] = { ...imageResource, digest: resourceDigest(imageResource) };
+        publishedRoutes.push(route);
+      }
+      return current;
+    }, args.signal);
+    const items: ResourceRenderResult[] = [];
+    const allAlerts: ResourceAlert[] = [];
+    const batchFonts = batch.missingFonts?.length ? missingFontsAlert(batch.missingFonts) : undefined;
+    if (batchFonts) allAlerts.push(batchFonts);
+    for (let index = 0; index < staged.length; index++) {
+      const entry = staged[index]!;
+      const route = publishedRoutes[index]!;
+      const rawItem: ResourceRenderResult = {
+        ...entry.rendered,
+        label: imageLabel(state.format, entry.rendered),
+        evidenceKind: 'rendered-page',
+        resourceUri: this.registry.uri(state.mount, route),
+        source: this.sourceDto(state),
+        mount: state.mount,
+        selectionLabel: state.resources[route]!.selection,
+        representation: 'page-image-v4',
+        alerts: imageAlerts(entry.rendered),
+      };
+      const finalized = await this.finalizeImageItem(rawItem, { ...bound, state }, args);
+      items.push(finalized);
+      allAlerts.push(...(finalized.alerts ?? []));
+    }
+    const source = items[0]?.source ?? this.sourceDto(state, bound.version, bound.useStableAlias);
+    return {
+      items,
+      root: source.versionRoot ?? resourceUri(source.mount, ''),
+      source,
+      ...(!bound.source.isArchived ? { sourceHash: state.source.sourceHash } : {}),
+      ...(batch.dpi !== undefined ? { dpi: batch.dpi } : {}),
+      ...(batch.pageCount !== undefined ? { unitTotal: batch.pageCount } : {}),
+      alerts: distinctLeafAlerts(allAlerts),
+    };
   }
   private async renderImageResource(bound: BoundResource, originalSource: Source): Promise<ResourceRenderResult> {
     const { args } = bound;

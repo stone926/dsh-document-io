@@ -23,7 +23,14 @@ export interface DocFieldVisibilityPreparation {
 }
 export interface SourceSnapshot { file: string; directory: string; hash: string; cfb?: boolean; outputDir?: string; version?: string; containerPreparation?: ContainerPreparation;
   docFieldVisibilityPreparation?: DocFieldVisibilityPreparation }
-export interface ImageLimits { maxImageBytes?: number; maxMessageImageBytes?: number; maxImagePixels?: number; maxImageDimension?: number; mediaTypes?: readonly import('@deepseek-ai/dsh-attachment').ImageMediaType[] }
+export interface ImageLimits {
+  maxImagesPerMessage?: number;
+  maxImageBytes?: number;
+  maxMessageImageBytes?: number;
+  maxImagePixels?: number;
+  maxImageDimension?: number;
+  mediaTypes?: readonly import('@deepseek-ai/dsh-attachment').ImageMediaType[];
+}
 export interface ServiceArgs {
   source: Source; format: string; workspace?: string; signal?: AbortSignal;
   page?: number; slidePages?: readonly number[]; selection?: Selection; sheet?: string; range?: string;
@@ -31,7 +38,8 @@ export interface ServiceArgs {
   resourceUri?: string; intent?: 'image' | 'text'; exportFormat?: string; imageOutput?: 'attachment' | 'png';
   modelRead?: true;
   expectedResourceMount?: string;
-  pages?: string | number[]; include_assets?: boolean; dpi?: number; imageLimits?: ImageLimits;
+  pages?: string | readonly number[]; include_assets?: boolean; recalculate?: boolean;
+  dpi?: number; maxImages?: number; maxTotalImageBytes?: number; imageLimits?: ImageLimits;
   crop?: Crop; expectedPageCount?: number; derivation?: Record<string, unknown>;
 }
 export interface ParseMetadata extends WorkerResult {
@@ -42,12 +50,20 @@ export interface ParseMetadata extends WorkerResult {
 }
 export interface DerivedArtifact { metadata: ParseMetadata; artifacts: Record<string, Buffer> }
 export interface RenderResult extends ParseMetadata {
-  image: Buffer; renderId?: string; width: number; height: number;
+  image: Buffer; renderId?: string; width: number; height: number; dpi?: number;
   pageCount?: number; page?: number; renderer?: string; pageKind?: string; mapping?: string;
+  missingFonts?: string[];
   sourceSlideHidden?: boolean; sourceWorksheetOrder?: number;
   worksheetVisibility?: WorksheetVisibility; worksheetRenderPreparation?: WorksheetRenderPreparation;
 }
 export interface PageRenderResult extends RenderResult { pageCount: number; page: number; renderer: string; renderFingerprint: string }
+export interface RenderBatchResult {
+  items: RenderResult[];
+  pageCount?: number;
+  dpi?: number;
+  missingFonts?: string[];
+  warnings?: string[];
+}
 export interface ServiceDependencies {
   decodedStates?: import('./decoded-states.js').DecodedStates;
   workspace: string; officeWorker?: WorkerClient; workbookWorker?: WorkerClient; rendererWorker?: WorkerClient; pdfTextWorker?: WorkerClient;

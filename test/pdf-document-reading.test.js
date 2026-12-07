@@ -199,7 +199,7 @@ test('later native failure retains extraction stage, physical failed page and im
     const host = toHostError(error);
     assert.equal(host.details.stage, 'pdf-text');
     assert.equal(host.details.progress.failedPage, 2);
-    assert.deepEqual(host.details.recovery.call, { file_path: 'physical.pdf', page: 2, view: 'image' });
+    assert.deepEqual(host.details.recovery.call, { file_path: 'physical.pdf', pages: '2', view: 'image' });
     return true;
   });
 });

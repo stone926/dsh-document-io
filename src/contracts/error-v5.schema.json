@@ -104,8 +104,8 @@
                     "image"
                   ]
                 },
-                "page": {
-                  "type": "integer"
+                "pages": {
+                  "type": "string"
                 },
                 "sheet": {
                   "type": "string"

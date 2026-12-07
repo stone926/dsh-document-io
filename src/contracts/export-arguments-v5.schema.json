@@ -15,7 +15,14 @@
         "csv",
         "tsv",
         "png",
-        "source"
+        "source",
+        "pdf",
+        "docx",
+        "odt",
+        "xlsx",
+        "ods",
+        "pptx",
+        "odp"
       ]
     },
     "output_dir": {
@@ -32,6 +39,12 @@
     },
     "include_assets": {
       "type": "boolean"
+    },
+    "recalculate": {
+      "type": "boolean"
+    },
+    "dpi": {
+      "type": "integer"
     }
   },
   "required": [

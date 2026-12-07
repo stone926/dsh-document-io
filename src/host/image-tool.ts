@@ -4,11 +4,12 @@ import type { JsonSchemaNode, ToolDefinition, ToolRunContext } from '@deepseek-a
 import type { FsVersion } from '@deepseek-ai/dsh-fs';
 import type { JsonValue } from '@deepseek-ai/dsh-util-values';
 import type {} from '@deepseek-ai/dsh-agent';
-import type {} from '@deepseek-ai/dsh-attachment';
+import type { ImageAttachmentRef, SaveImageAttachment } from '@deepseek-ai/dsh-attachment';
 import type {} from '@deepseek-ai/dsh-llm';
 import type { AdapterCaps } from '../config.js';
+import type { PageSelection } from '../export-options.js';
 import type { WorkspaceServices } from '../workspace-services.js';
-import type { ImageReadResult } from '../resource-types.js';
+import type { ImageReadItem, ImageReadResult, ResourceRenderBatchResult } from '../resource-types.js';
 import type { Selection } from '../service-types.js';
 import { assertDocioInvariants, assertDocioRead } from '../contracts.js';
 import { presentationMeta } from '../presentation/meta.js';
@@ -16,6 +17,7 @@ import { imageExtension } from '../image-delivery.js';
 import { resultNotes } from '../presentation/notes.js';
 import { docioImageContent } from '../presentation/image.js';
 import { IMAGE_PARAMETER_DESCRIPTIONS, imageToolDescription } from '../presentation/guidance.js';
+import { resourceUri } from '../resource-uri.js';
 import { HostDocumentError, toHostError } from './errors.js';
 import type { ToolArgs } from './request.js';
 import { parseReadRequest, requireArguments, validatePath } from './request.js';
@@ -62,6 +64,20 @@ function requireAttachments(ctx: Context) {
   return attachments;
 }
 
+async function saveAttachmentBatch(
+  attachments: ReturnType<typeof requireAttachments>,
+  inputs: readonly SaveImageAttachment[],
+): Promise<readonly ImageAttachmentRef[]> {
+  if (typeof attachments.saveImages === 'function') {
+    return attachments.saveImages(inputs);
+  }
+  const refs: ImageAttachmentRef[] = [];
+  for (const input of inputs) {
+    refs.push(await attachments.saveImage(input));
+  }
+  return refs;
+}
+
 export async function renderDocumentImage(
   ctx: Context,
   exec: ToolRunContext,
@@ -70,6 +86,8 @@ export async function renderDocumentImage(
   caps: AdapterCaps,
   args: ToolArgs,
   selection?: Selection,
+  pagesSelection?: PageSelection,
+  dpi?: number,
 ): Promise<ImageReadResult> {
   const path = args.file_path;
   const format = documentFormat(path);
@@ -79,61 +97,128 @@ export async function renderDocumentImage(
   try {
     const attachments = requireAttachments(ctx);
     await assertImageRoute(ctx, operation.exec, path);
+    const limits = attachments.imageLimits;
+    const effectiveMaxImages = Math.min(caps.maxReadImages, limits.maxImagesPerMessage ?? caps.maxReadImages);
+    const effectiveMaxTotalBytes = Math.min(caps.maxReadImageBytes, limits.maxMessageImageBytes ?? caps.maxReadImageBytes);
+    const effectiveMaxSingleBytes = Math.min(caps.maxImageBytes, limits.maxImageBytes, limits.maxMessageImageBytes ?? limits.maxImageBytes);
+    if (Array.isArray(pagesSelection) && pagesSelection.length > effectiveMaxImages) {
+      throw new HostDocumentError(
+        'DOCUMENT_TOO_LARGE',
+        `Selected ${pagesSelection.length} pages, exceeding the ${effectiveMaxImages}-image limit per read; select fewer pages.`,
+      );
+    }
     const { source, target, resource } = await resolveReadSource(ctx, operation.exec, path, caps, service);
     sourcePath = source.path;
     sourceFormat = resource?.format ?? format;
     operation.stage('render');
     const workspace = callingWorkspace(exec);
-    const rendered = await service.renderResource({
+    const renderInput = {
       source,
       format: sourceFormat ?? '',
       workspace,
-      modelRead: true,
+      modelRead: true as const,
       signal: operation.signal,
-      page: args.page,
+      pages: pagesSelection,
+      ...(Array.isArray(pagesSelection) && pagesSelection.length === 1 ? { page: pagesSelection[0] } : {}),
+      dpi,
+      maxImages: effectiveMaxImages,
+      maxTotalImageBytes: effectiveMaxTotalBytes,
       selection,
-      imageLimits: attachments.imageLimits,
-      imageOutput: 'attachment',
+      imageLimits: limits,
+      imageOutput: 'attachment' as const,
       resourceUri: resource?.uri ?? (isDocioPath(path) ? path : undefined),
-    });
-    if (rendered.source.displayPath !== source.path) {
+    };
+    let batch: ResourceRenderBatchResult;
+    if (typeof service.renderResources === 'function') {
+      batch = await service.renderResources(renderInput);
+    } else {
+      const single = await service.renderResource(renderInput);
+      batch = {
+        items: [single],
+        root: single.source.versionRoot ?? resourceUri(single.source.mount, ''),
+        source: single.source,
+        ...(single.sourceHash ? { sourceHash: single.sourceHash } : {}),
+        ...(single.dpi !== undefined ? { dpi: single.dpi } : {}),
+        ...(single.label.total !== undefined ? { unitTotal: single.label.total } : {}),
+        alerts: single.alerts ?? [],
+      };
+    }
+    if (!batch.items.length) {
+      throw new HostDocumentError('DOCUMENT_WORKER_PROTOCOL', 'Document renderer returned no images');
+    }
+    if (batch.items.length > effectiveMaxImages) {
+      throw new HostDocumentError(
+        'DOCUMENT_TOO_LARGE',
+        `Rendered ${batch.items.length} images, exceeding the ${effectiveMaxImages}-image limit per read; select fewer pages or a smaller range.`,
+      );
+    }
+    if (batch.source.displayPath !== source.path) {
       throw new HostDocumentError('DOCUMENT_WORKER_PROTOCOL', 'Image source did not match the authorized path');
     }
-    assertResourceVersion(path, rendered.source);
+    for (const rendered of batch.items) {
+      if (rendered.source.displayPath !== source.path) {
+        throw new HostDocumentError('DOCUMENT_WORKER_PROTOCOL', 'Image source did not match the authorized path');
+      }
+      assertResourceVersion(path, rendered.source);
+    }
+    assertResourceVersion(path, batch.source);
     await assertSourceVersion(source, operation.signal);
     operation.stage('attach');
-    const mediaType = rendered.mimeType ?? 'image/png';
-    if (!attachments.imageLimits.mediaTypes.includes(mediaType)) throw new HostDocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'The attachment service does not accept the rendered image format.');
-    const limits = attachments.imageLimits;
-    if (rendered.image.length > Math.min(limits.maxImageBytes, limits.maxMessageImageBytes) ||
-        Math.max(rendered.width, rendered.height) > limits.maxImageDimension || rendered.width * rendered.height > limits.maxImagePixels) {
-      throw new HostDocumentError('DOCUMENT_TOO_LARGE', 'The selected image exceeds the attachment service’s input limits.');
+    let totalBytes = 0;
+    const attachmentInputs: SaveImageAttachment[] = [];
+    for (let index = 0; index < batch.items.length; index++) {
+      const rendered = batch.items[index]!;
+      const mediaType = rendered.mimeType ?? 'image/png';
+      if (!limits.mediaTypes.includes(mediaType)) {
+        throw new HostDocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'The attachment service does not accept the rendered image format.');
+      }
+      if (rendered.image.length > effectiveMaxSingleBytes ||
+          Math.max(rendered.width, rendered.height) > limits.maxImageDimension || rendered.width * rendered.height > limits.maxImagePixels) {
+        throw new HostDocumentError('DOCUMENT_TOO_LARGE', 'The selected image exceeds the attachment service’s input limits; select a smaller range or lower dpi.');
+      }
+      totalBytes += rendered.image.length;
+      if (totalBytes > effectiveMaxTotalBytes) {
+        throw new HostDocumentError('DOCUMENT_TOO_LARGE', 'Rendered images exceed the per-message byte budget; select fewer pages, a smaller range, or lower dpi.');
+      }
+      const selectionName = (rendered.selectionLabel ?? `page-${rendered.page ?? index + 1}`).replace(/[\\/]/g, '-');
+      attachmentInputs.push({
+        data: rendered.image,
+        mediaType,
+        name: `${basename(source.path)}.${selectionName}.${imageExtension(mediaType)}`,
+      });
     }
-    const selectionName = (rendered.selectionLabel ?? `page-${rendered.page ?? 1}`).replace(/[\\/]/g, '-');
-    const ref = await attachments.saveImage({
-      data: rendered.image,
-      mediaType,
-      name: `${basename(source.path)}.${selectionName}.${imageExtension(mediaType)}`,
+    const refs = await saveAttachmentBatch(attachments, attachmentInputs);
+    if (refs.length !== batch.items.length) {
+      throw new HostDocumentError('DOCUMENT_WORKER_PROTOCOL', 'Attachment service returned an unexpected image count');
+    }
+    const images: ImageReadItem[] = batch.items.map((rendered, index) => {
+      const ref = refs[index]!;
+      return {
+        resourceUri: rendered.resourceUri,
+        label: rendered.label,
+        image: {
+          attachmentRef: String(ref.attachmentId),
+          mimeType: ref.mediaType,
+          width: ref.width,
+          height: ref.height,
+          bytes: ref.bytes,
+          ...(ref.name ? { name: ref.name } : {}),
+          ...(ref.originalDimensions ? { originalDimensions: ref.originalDimensions } : {}),
+          observation: 'attachment-normalized',
+        },
+      };
     });
     const value: ImageReadResult = {
       kind: 'docio-image',
       schemaVersion: 5,
-      resourceUri: rendered.resourceUri,
-      source: rendered.source,
-      label: rendered.label,
-      image: {
-        attachmentRef: String(ref.attachmentId),
-        mimeType: ref.mediaType,
-        width: ref.width,
-        height: ref.height,
-        bytes: ref.bytes,
-        ...(ref.name ? { name: ref.name } : {}),
-        ...(ref.originalDimensions ? { originalDimensions: ref.originalDimensions } : {}),
-        observation: 'attachment-normalized',
-      },
-      notes: resultNotes(rendered.alerts ?? [], rendered.source.format),
+      root: batch.root,
+      source: batch.source,
+      ...(batch.dpi !== undefined ? { dpi: batch.dpi } : {}),
+      ...(batch.unitTotal !== undefined ? { unitTotal: batch.unitTotal } : {}),
+      images,
+      notes: resultNotes(batch.alerts, batch.source.format),
     };
-    const result = await planReadWithChangeNotice(service, workspace, rendered, operation.signal,
+    const result = await planReadWithChangeNotice(service, workspace, batch, operation.signal,
       notice => ({ ...value, ...notice }), async candidate => {
         assertDocioRead(candidate);
         await assertSourceVersion(source, operation.signal);
@@ -159,7 +244,8 @@ export function createImageDefinition(
     ...original.parameters,
     properties: {
       ...(original.parameters.properties as Record<string, JsonSchemaNode>),
-      page: { type: 'integer', description: IMAGE_PARAMETER_DESCRIPTIONS.page },
+      pages: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.pages },
+      dpi: { type: 'integer', description: IMAGE_PARAMETER_DESCRIPTIONS.dpi },
       ...(caps.enableWorksheetRangeImages ? {
         sheet: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.sheet },
         range: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.range },
@@ -196,17 +282,18 @@ export function createImageDefinition(
       validatePath(args.file_path);
       if (!documentFormat(args.file_path) && !looksLikeDocioPath(args.file_path)) {
         requireArguments(input, parameters.properties);
-        if (args.page !== undefined && args.page !== 1 || args.sheet !== undefined || args.range !== undefined) {
-          throw new HostDocumentError('INVALID_ARGS', 'ordinary images accept only page=1');
+        const normalizedPages = typeof args.pages === 'string' ? args.pages.trim() : args.pages;
+        if ((normalizedPages !== undefined && normalizedPages !== '1') || args.dpi !== undefined || args.sheet !== undefined || args.range !== undefined) {
+          throw new HostDocumentError('INVALID_ARGS', 'ordinary images accept only pages="1"');
         }
-        const { page: _page, ...nativeArgs } = args;
+        const { pages: _pages, ...nativeArgs } = args;
         return original.execute(nativeArgs, exec);
       }
       try {
         if (Object.hasOwn(args, 'view')) throw new HostDocumentError('INVALID_ARGS', 'view is not a declared argument');
         const request = parseReadRequest({ ...args, view: 'image' }, caps);
         if (request.kind !== 'document-image') throw new HostDocumentError('INVALID_ARGS', 'expected a document image');
-        return await renderDocumentImage(ctx, exec, service, protectedTargets, caps, request.args, request.selection);
+        return await renderDocumentImage(ctx, exec, service, protectedTargets, caps, request.args, request.selection, request.pagesSelection, request.dpi);
       } catch (error) {
         throw toHostError(error, { args });
       }

@@ -1,5 +1,11 @@
-import type { WordFormat, WorkbookFormat, PresentationFormat } from './document-formats.js';
-import type { NormalizedOfficeFormat, OfficeSourceRead } from './office-types.js';
+import type {
+  OfficeConversionExportFormat,
+  OfficeFormat,
+  PresentationFormat,
+  RecalculationExportFormat,
+  WorkbookFormat,
+} from './document-formats.js';
+import type { OfficeSourceRead } from './office-types.js';
 
 export interface OfficeHostSource {
   key: string;
@@ -8,16 +14,28 @@ export interface OfficeHostSource {
   read: OfficeSourceRead;
 }
 
-type OfficeFormat = WordFormat | WorkbookFormat | PresentationFormat;
 interface Input { source: OfficeHostSource; extension: OfficeFormat }
-interface FileRequest extends Input { format: NormalizedOfficeFormat; output: { owner: string; name: string } }
-interface FileResult { path: string; bytes: number; missingFonts: string[] }
+interface ConversionRequest extends Input {
+  format: OfficeConversionExportFormat;
+  output: { owner: string; name: string };
+}
+interface RecalculationRequest extends Input {
+  extension: WorkbookFormat;
+  format: RecalculationExportFormat;
+  output: { owner: string; name: string };
+}
+export interface OfficeProviderFileResult {
+  path: string;
+  bytes: number;
+  pageCount?: number;
+  missingFonts: string[];
+}
 interface WorksheetRequest extends Input {
-  extension: WorkbookFormat; sheet: string; range: string; dpi: number;
+  extension: WorkbookFormat; sheet?: string; range?: string; dpi: number;
   maxImages: number; maxPixels: number; maxDimension: number; maxBytes: number;
 }
 interface SlideRequest extends Input {
-  extension: PresentationFormat; pages: readonly number[]; dpi: number;
+  extension: PresentationFormat; pages?: readonly number[]; dpi: number;
   maxImages: number; maxPixels: number; maxDimension: number; maxBytes: number;
 }
 interface ImagesResult {
@@ -31,7 +49,7 @@ export interface OfficeProvider {
   readonly outputDirectory?: string;
   getGeneration?(signal: AbortSignal): string;
   convert(request: Input & { priority: 'foreground' }, signal?: AbortSignal): Promise<HostPdf>;
-  convertTo(request: FileRequest, signal?: AbortSignal): Promise<FileResult>;
-  recalculate(request: FileRequest & { extension: 'xlsx'; format: 'xlsx' }, signal?: AbortSignal): Promise<FileResult>;
+  convertTo(request: ConversionRequest, signal?: AbortSignal): Promise<OfficeProviderFileResult>;
+  recalculate(request: RecalculationRequest, signal?: AbortSignal): Promise<OfficeProviderFileResult>;
   renderImages(request: WorksheetRequest | SlideRequest, signal?: AbortSignal): Promise<ImagesResult>;
 }

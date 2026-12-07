@@ -155,8 +155,8 @@ export const pdfPageAlerts = (values: PdfTextDiagnostics['alerts'], page?: numbe
     ...(Number.isSafeInteger(value.count) && value.count! > 0 ? { count: value.count } : {}),
     ...(value.params ? { params: value.params } : {}) });
 });
-function selectedPages(value: string | number[], maximum: number) {
-  const ranges = Array.isArray(value) ? value.map(page => [page, page]) : value.length <= 4096 ? value.split(',').map(part => {
+function selectedPages(value: string | readonly number[], maximum: number) {
+  const ranges = typeof value !== 'string' ? value.map(page => [page, page]) : value.length <= 4096 ? value.split(',').map(part => {
     const match = /^\s*([1-9]\d*)(?:\s*-\s*([1-9]\d*))?\s*$/.exec(part);
     if (!match) fail('INVALID_ARGUMENT', 'pages requires physical page numbers or closed ranges.');
     return [Number(match![1]), Number(match![2] ?? match![1])];

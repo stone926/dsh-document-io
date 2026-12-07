@@ -47,7 +47,7 @@ export type ErrorDiagnostic = ReturnType<typeof errorDiagnostic>;
 
 const STAGES = new Set([
   'tool', 'document', 'parse', 'pdf-text', 'health', 'register', 'resource', 'render', 'snapshot', 'cache',
-  'protocol', 'ipc', 'serialize', 'setup', 'process', 'authorize', 'inspect', 'normalize', 'parse-workbook',
+  'protocol', 'ipc', 'serialize', 'setup', 'process', 'authorize', 'inspect', 'normalize', 'convert', 'parse-workbook',
   'export-pdf', 'rasterize', 'recalculate', 'attach', 'export',
 ]);
 const RETRY_CLASSES = new Set(['none', 'after-capacity', 'resume-with-cache', 'changed-request']);
@@ -63,11 +63,16 @@ export function safeRecovery(value: unknown): RecoveryCall | null {
     return null;
   }
   const call: Record<string, string | number> = { file_path: value.file_path };
-  for (const key of ['offset', 'limit', 'page']) {
+  for (const key of ['offset', 'limit']) {
     const candidate = value[key];
     if (typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate > 0) {
       call[key] = candidate;
     }
+  }
+  if (typeof value.pages === 'string' && value.pages.trim().length > 0 && value.pages.length <= 256) {
+    call.pages = value.pages.trim();
+  } else if (typeof value.page === 'number' && Number.isSafeInteger(value.page) && value.page > 0) {
+    call.pages = String(value.page);
   }
   if (typeof value.view === 'string' && RECOVERY_VIEWS.includes(value.view)) {
     call.view = value.view;

@@ -1,13 +1,14 @@
 import { DocumentError } from './errors.js';
 import { serveWorker, ownedPath } from './node-worker-server.js';
 import { extractNativePdf, nativePdfHealth, type PdfNativeConfig } from './pdf-native-extraction.js';
-import { inspectNativePdf, nativePdfInspectHealth, nativePdfRasterHealth, renderNativePdfPage, type PdfRasterConfig } from './pdfium-raster.js';
+import { inspectNativePdf, nativePdfInspectHealth, nativePdfRasterHealth, renderNativePdfPage, renderNativePdfPages, type PdfRasterConfig } from './pdfium-raster.js';
 import type { Crop } from './resource-types.js';
 import { withSharpOperation } from './sharp-runtime.js';
 
 interface Request {
   id: string; protocolVersion: number; op: string; format?: string; config: PdfNativeConfig & PdfRasterConfig;
-  source?: string; outputDir?: string; page?: number; parserFingerprint?: string;
+  source?: string; outputDir?: string; page?: number; pages?: readonly number[] | 'all'; maxImages?: number; maxTotalBytes?: number;
+  parserFingerprint?: string;
   backend?: string; renderFingerprint?: string; crop?: Crop; pageLimit?: boolean; expectedPageCount?: number;
 }
 
@@ -26,6 +27,12 @@ async function run(task: Request, root: string) {
   const output = await ownedPath(root, task.outputDir, true);
   if (source === output) throw protocolError();
   if (task.op === 'render_page') return renderNativePdfPage(source, output, task.config, task.page, task.crop, task.renderFingerprint, task.expectedPageCount);
+  if (task.op === 'render_pages') return renderNativePdfPages(source, output, task.config, task.pages, {
+    maxImages: task.maxImages,
+    maxTotalBytes: task.maxTotalBytes,
+    expectedFingerprint: task.renderFingerprint,
+    expectedPageCount: task.expectedPageCount,
+  });
   if (!['pdf_text_document', 'pdf_text_page'].includes(task.op) || (task.op === 'pdf_text_page') !== (task.page !== undefined)) throw protocolError();
   return extractNativePdf(source, output, task.config, task.page, task.parserFingerprint);
 }

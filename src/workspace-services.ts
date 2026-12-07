@@ -40,6 +40,9 @@ export class WorkspaceServices {
   async renderResource(input: WorkspaceArgs) {
     return this.dispatch(input, (service, args) => service.renderResource(args));
   }
+  async renderResources(input: WorkspaceArgs) {
+    return this.dispatch(input, (service, args) => service.renderResources(args));
+  }
   async exportResource(input: WorkspaceArgs) {
     return this.dispatch(input, (service, args) => service.exportResource(args));
   }

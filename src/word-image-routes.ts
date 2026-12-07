@@ -4,7 +4,7 @@ export const wordObjectImageRoute = (objectRoute: string) => `${objectRoute}/${I
 
 export const wordLayoutImageRoute = (page: number) => `layout/pages/${page}/${IMAGE_RESOURCE_LEAF}`;
 
-const layoutImageRoute = new RegExp(String.raw`^layout/pages/([1-9]\d*)/${IMAGE_RESOURCE_LEAF_PATTERN}$`);
+const layoutImageRoute = new RegExp(String.raw`^layout/pages/([1-9]\d*)/(?:renders/[1-9]\d*/)?${IMAGE_RESOURCE_LEAF_PATTERN}$`);
 
 export function wordLayoutImagePage(route: string) {
   const match = layoutImageRoute.exec(route);

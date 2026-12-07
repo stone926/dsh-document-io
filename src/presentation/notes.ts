@@ -117,7 +117,13 @@ const POLICY: Readonly<Record<string, Policy>> = {
     const total = numberParam(note, 'pageTotal');
     const count = note.count !== undefined && total !== undefined ? ` (${note.count} of ${total})` : '';
     const where = pages ? `page${note.count === 1 ? '' : 's'} ${quote(pages, 120).slice(1, -1)}` : 'some pages';
-    return `No extractable text on ${where}${count}; read with view="image", page=N.`;
+    return `No extractable text on ${where}${count}; read with view="image", pages="${pages ?? '1'}".`;
+  }),
+  OFFICE_MISSING_FONTS: reader('document', note => {
+    const fonts = textParam(note, 'fonts');
+    return fonts
+      ? `Fonts not installed and substituted: ${escapeLine(truncate(fonts, 240), { embedded: true })}.`
+      : 'Some requested fonts are not installed and were substituted.';
   }),
   PDF_REPLACEMENT_CHARACTERS: reader('located', note => onImage(`${counted(note,
     'character could not be decoded and appears', 'characters could not be decoded and appear')} as U+FFFD; `
@@ -136,7 +142,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
     }
     const pages = textParam(note, 'pages');
     const where = pages ? `page${note.count === 1 ? '' : 's'} ${quote(pages, 120).slice(1, -1)}` : 'some pages';
-    return `Embedded or masked visual graphics appear outside the text layer on ${where}; inspect with view="image", page=N.`;
+    return `Embedded or masked visual graphics appear outside the text layer on ${where}; inspect with view="image", pages="${pages ?? '1'}".`;
   }),
   PDF_SPARSE_TEXT_OVER_IMAGE: reader('located', note => {
     const percent = numberParam(note, 'percent');
@@ -346,6 +352,7 @@ const NOTE_PARAMETERS: Readonly<Record<string, readonly string[]>> = {
   DOCUMENT_FORMAT_DETECTED: ['declaredFormat', 'detectedFormat'],
   EBOOK_ACTIVE_CONTENT_OMITTED: ['elements', 'scriptOnly'],
   KNOWN_LOSS: ['condition'],
+  OFFICE_MISSING_FONTS: ['fonts'],
   PDF_NO_NATIVE_TEXT: ['pages', 'pageTotal'],
   PDF_VISUAL_GRAPHICS_PRESENT: ['pages', 'percent'],
   PDF_SPARSE_TEXT_OVER_IMAGE: ['percent'],
@@ -381,7 +388,7 @@ export function noteText(note: ReadingNote): string | undefined {
     return located + text;
   }
   return note.unit?.kind === 'slide' || note.unit?.kind === 'page'
-    ? `${text.verify} - view="image", page=${note.unit.index}.`
+    ? `${text.verify} - view="image", pages="${note.unit.index}".`
     : `${located}${text.verify}.`;
 }
 
@@ -599,7 +606,7 @@ function formatNoteLines(notes: readonly ReadingNote[]): string[] {
         if (emittedPages.has(note.unit.index)) continue;
         emittedPages.add(note.unit.index);
         const summary = group.map(decodingPart).join(', ');
-        lines.push(`(Note: page ${note.unit.index} has text decoding issues (${summary}); verify the page image - view="image", page=${note.unit.index}.)`);
+        lines.push(`(Note: page ${note.unit.index} has text decoding issues (${summary}); verify the page image - view="image", pages="${note.unit.index}".)`);
         continue;
       }
     }

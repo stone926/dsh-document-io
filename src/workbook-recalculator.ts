@@ -2,13 +2,15 @@ import { createHash } from 'node:crypto';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DocumentService } from './document-service.js';
-import type { Source } from './service-types.js';
+import type { RecalculationExportFormat, WorkbookFormat } from './document-formats.js';
+import type { Source, SourceSnapshot } from './service-types.js';
 import type { Selection, WorkbookIR } from './grid-types.js';
 import { readArtifact } from './cache.js';
-import { aborted } from './errors.js';
+import { aborted, DocumentError } from './errors.js';
 import { assertOfficeFileSource } from './host-office-files.js';
-import { validateNormalizedOffice } from './office-normalizer.js';
+import { validateNormalizedOffice, validateOpenDocument } from './office-normalizer.js';
 import { officeError } from './office-errors.js';
+import { officeFingerprint as fingerprint } from './office-host.js';
 import { normalizeSelection } from './selection.js';
 import { validateResult } from './validate-result.js';
 
@@ -22,22 +24,157 @@ export interface WorkbookRecalculation {
   };
 }
 
-export async function recalculateWorkbook(service: DocumentService, source: Source, selection: Selection | undefined, signal?: AbortSignal): Promise<WorkbookRecalculation> {
+export interface RecalculatedWorkbookFile {
+  bytes: Buffer;
+  format: RecalculationExportFormat;
+  outputSha256: string;
+  sourceSha256: string;
+  sourceVersion?: string;
+  engineFingerprint: string;
+  engineBackend: string;
+  engineGeneration: string;
+  missingFonts: string[];
+  warnings: string[];
+}
+
+export async function recalculateWorkbookFile(
+  service: DocumentService,
+  source: Source,
+  sourceFormat: WorkbookFormat,
+  targetFormat: RecalculationExportFormat,
+  signal?: AbortSignal,
+): Promise<RecalculatedWorkbookFile> {
+  const activeSignal = service.combinedSignal(signal);
+  const snapshot = await service.snapshot(source, sourceFormat, activeSignal);
+  try {
+    const health = await service.officeFiles.health('recalculate', activeSignal);
+    const key = fingerprint({
+      protocol: 1,
+      op: 'recalculate-file',
+      security: service.securityIdentity(source),
+      source: snapshot.hash,
+      sourceFormat,
+      targetFormat,
+      health,
+      maxArchiveEntries: service.config.maxArchiveEntries,
+      maxUncompressedBytes: service.config.maxUncompressedBytes,
+      maxOutputBytes: service.config.maxArtifactBytes,
+    });
+    const hit = await service.cache.get(key, ['recalculated.bin']);
+    aborted(activeSignal);
+    if (hit) {
+      await service.officeFiles.assertGeneration('recalculate', health.generation, activeSignal);
+      await assertOfficeFileSource(source, snapshot.version, 'recalculate', activeSignal);
+      const bytes = hit.artifacts['recalculated.bin'];
+      if (!Buffer.isBuffer(bytes)) {
+        throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Cached recalculated workbook bytes are missing.');
+      }
+      const meta = hit.metadata;
+      return {
+        bytes: Buffer.from(bytes),
+        format: targetFormat,
+        outputSha256: String(meta.outputSha256),
+        sourceSha256: snapshot.hash,
+        sourceVersion: snapshot.version,
+        engineFingerprint: String(meta.engineFingerprint),
+        engineBackend: String(meta.engineBackend),
+        engineGeneration: String(meta.engineGeneration),
+        missingFonts: Array.isArray(meta.missingFonts) ? [...(meta.missingFonts as string[])] : [],
+        warnings: Array.isArray(meta.warnings) ? [...(meta.warnings as string[])] : [],
+      };
+    }
+    const prepared: SourceSnapshot = sourceFormat === 'xls'
+      ? await service.prepareLegacySnapshot(snapshot, sourceFormat, activeSignal)
+      : snapshot;
+    const inspection = sourceFormat === 'xlsx'
+      ? await service.workbookWorker.request('inspect', { source: prepared.file, format: 'xlsx', config: service.config },
+          { signal: activeSignal, timeoutMs: service.config.metadataTimeoutMs })
+      : await service.inspectWorker(sourceFormat).request('inspect', { source: prepared.file, format: sourceFormat, config: service.config },
+          { signal: activeSignal, timeoutMs: service.config.metadataTimeoutMs });
+    aborted(activeSignal);
+    const { bytes: output, missingFonts } = await service.officeFiles.run({
+      operation: 'recalculate',
+      extension: sourceFormat,
+      format: targetFormat,
+      snapshot: prepared,
+      source,
+      expectedGeneration: health.generation,
+      signal: activeSignal,
+    });
+    if (targetFormat === 'xlsx') {
+      await validateNormalizedOffice(output, 'xlsx', {
+        maxArchiveEntries: service.config.maxArchiveEntries,
+        maxUncompressedBytes: service.config.maxUncompressedBytes,
+        signal: activeSignal,
+        stage: 'recalculate',
+      });
+    } else {
+      await validateOpenDocument(output, 'ods', {
+        maxArchiveEntries: service.config.maxArchiveEntries,
+        maxUncompressedBytes: service.config.maxUncompressedBytes,
+        signal: activeSignal,
+        stage: 'recalculate',
+      });
+    }
+    let outputWarnings: string[] = [];
+    if (targetFormat === 'xlsx') {
+      const outputPath = join(snapshot.directory, `recalculated-${targetFormat}.xlsx`);
+      await writeFile(outputPath, output, { flag: 'wx', mode: 0o600, signal: activeSignal });
+      const outputInspection = await service.workbookWorker.request('inspect', { source: outputPath, format: 'xlsx', config: service.config },
+        { signal: activeSignal, timeoutMs: service.config.metadataTimeoutMs });
+      outputWarnings = outputInspection.warnings ?? [];
+    }
+    await service.officeFiles.assertGeneration('recalculate', health.generation, activeSignal);
+    await assertOfficeFileSource(source, snapshot.version, 'recalculate', activeSignal);
+    const outputSha256 = createHash('sha256').update(output).digest('hex');
+    const warnings = [...new Set([
+      ...(inspection.warnings ?? []),
+      ...outputWarnings,
+      ...service.preparationWarnings(prepared.containerPreparation),
+    ])];
+    const metadata = {
+      sourceFormat,
+      targetFormat,
+      outputSha256,
+      sourceSha256: snapshot.hash,
+      sourceVersion: snapshot.version,
+      engineFingerprint: health.fingerprint,
+      engineBackend: health.backend,
+      engineGeneration: health.generation,
+      missingFonts,
+      explicitRecalculation: true,
+      warnings,
+    };
+    const bytes = Buffer.from(output);
+    await service.cache.put(key, metadata, { 'recalculated.bin': bytes });
+    return {
+      bytes,
+      format: targetFormat,
+      outputSha256,
+      sourceSha256: snapshot.hash,
+      sourceVersion: snapshot.version,
+      engineFingerprint: health.fingerprint,
+      engineBackend: health.backend,
+      engineGeneration: health.generation,
+      missingFonts,
+      warnings,
+    };
+  } catch (error) { throw officeError(error, 'dsh-office-kit', 'recalculate', activeSignal); }
+  finally {
+    if (!service.workbookWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true });
+  }
+}
+
+export async function recalculateWorkbook(service: DocumentService, source: Source, selection: Selection | undefined, signal?: AbortSignal,
+  sourceFormat: WorkbookFormat = 'xlsx'): Promise<WorkbookRecalculation> {
   const activeSignal = service.combinedSignal(signal);
   const normalizedSelection = normalizeSelection('xlsx', selection, service.config);
-  const snapshot = await service.snapshot(source, 'xlsx', activeSignal);
+  const recalculated = await recalculateWorkbookFile(service, source, sourceFormat, 'xlsx', activeSignal);
+  const snapshot = await service.snapshot(source, sourceFormat, activeSignal);
   const worker = service.workbookWorker;
   try {
-    const inspection = await worker.request('inspect', { source: snapshot.file, format: 'xlsx', config: service.config }, { signal: activeSignal, timeoutMs: service.config.metadataTimeoutMs });
-    aborted(activeSignal);
-    const health = await service.officeFiles.health('recalculate', activeSignal);
-    const { bytes: output, missingFonts } = await service.officeFiles.run({ operation: 'recalculate', extension: 'xlsx', format: 'xlsx',
-      snapshot, source, expectedGeneration: health.generation, signal: activeSignal });
-    await validateNormalizedOffice(output, 'xlsx', { maxArchiveEntries: service.config.maxArchiveEntries,
-      maxUncompressedBytes: service.config.maxUncompressedBytes, signal: activeSignal, stage: 'recalculate' });
     const outputPath = join(snapshot.directory, 'recalculated.xlsx');
-    await writeFile(outputPath, output, { flag: 'wx', mode: 0o600, signal: activeSignal });
-    const outputInspection = await worker.request('inspect', { source: outputPath, format: 'xlsx', config: service.config }, { signal: activeSignal, timeoutMs: service.config.metadataTimeoutMs });
+    await writeFile(outputPath, recalculated.bytes, { flag: 'wx', mode: 0o600, signal: activeSignal });
     const result = await worker.request('parse', { source: outputPath, outputDir: snapshot.outputDir, format: 'xlsx',
       ...(normalizedSelection ? { selection: normalizedSelection } : {}), valueOrigin: 'normalized-file', config: service.config },
     { signal: activeSignal, timeoutMs: service.config.parseTimeoutMs });
@@ -46,14 +183,21 @@ export async function recalculateWorkbook(service: DocumentService, source: Sour
       'document.json': await readArtifact(snapshot.outputDir!, result.artifacts?.document, service.config.maxArtifactBytes),
     };
     const { document } = validateResult('parse', result, artifacts, service.config, 'xlsx');
-    await service.officeFiles.assertGeneration('recalculate', health.generation, activeSignal);
+    await service.officeFiles.assertGeneration('recalculate', recalculated.engineGeneration, activeSignal);
     await assertOfficeFileSource(source, snapshot.version, 'recalculate', activeSignal);
     return {
       raw: document as WorkbookIR,
-      metadata: { engineFingerprint: health.fingerprint, calculatedAt: new Date().toISOString(),
-        outputSha256: createHash('sha256').update(output).digest('hex'), sourceSha256: snapshot.hash, sourceVersion: snapshot.version,
-        engineBackend: health.backend, engineGeneration: health.generation, missingFonts, explicitRecalculation: true,
-        warnings: [...new Set([...(inspection.warnings ?? []), ...(outputInspection.warnings ?? [])])],
+      metadata: {
+        engineFingerprint: recalculated.engineFingerprint,
+        calculatedAt: new Date().toISOString(),
+        outputSha256: recalculated.outputSha256,
+        sourceSha256: recalculated.sourceSha256,
+        sourceVersion: recalculated.sourceVersion,
+        engineBackend: recalculated.engineBackend,
+        engineGeneration: recalculated.engineGeneration,
+        missingFonts: recalculated.missingFonts,
+        explicitRecalculation: true,
+        warnings: recalculated.warnings,
       },
     };
   } catch (error) { throw officeError(error, 'dsh-office-kit', 'recalculate', activeSignal); }

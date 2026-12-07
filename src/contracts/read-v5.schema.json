@@ -430,6 +430,9 @@
                   },
                   "percent": {
                     "type": "integer"
+                  },
+                  "fonts": {
+                    "type": "string"
                   }
                 },
                 "required": []
@@ -552,7 +555,7 @@
           "type": "integer",
           "const": 5
         },
-        "resourceUri": {
+        "root": {
           "type": "string"
         },
         "source": {
@@ -602,110 +605,134 @@
           "type": "boolean",
           "const": true
         },
-        "image": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "attachmentRef": {
-              "type": "string"
-            },
-            "mimeType": {
-              "type": "string",
-              "enum": [
-                "image/png",
-                "image/jpeg",
-                "image/webp",
-                "image/gif"
-              ]
-            },
-            "width": {
-              "type": "integer"
-            },
-            "height": {
-              "type": "integer"
-            },
-            "bytes": {
-              "type": "integer"
-            },
-            "name": {
-              "type": "string"
-            },
-            "originalDimensions": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "width": {
-                  "type": "integer"
-                },
-                "height": {
-                  "type": "integer"
-                }
-              },
-              "required": [
-                "width",
-                "height"
-              ]
-            },
-            "observation": {
-              "type": "string",
-              "enum": [
-                "attachment-normalized",
-                "provider-observed"
-              ]
-            }
-          },
-          "required": [
-            "attachmentRef",
-            "mimeType",
-            "width",
-            "height",
-            "bytes",
-            "observation"
-          ]
+        "dpi": {
+          "type": "integer"
         },
-        "label": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "format": {
-              "type": "string"
+        "unitTotal": {
+          "type": "integer"
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resourceUri": {
+                "type": "string"
+              },
+              "image": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "attachmentRef": {
+                    "type": "string"
+                  },
+                  "mimeType": {
+                    "type": "string",
+                    "enum": [
+                      "image/png",
+                      "image/jpeg",
+                      "image/webp",
+                      "image/gif"
+                    ]
+                  },
+                  "width": {
+                    "type": "integer"
+                  },
+                  "height": {
+                    "type": "integer"
+                  },
+                  "bytes": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "originalDimensions": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "width": {
+                        "type": "integer"
+                      },
+                      "height": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "width",
+                      "height"
+                    ]
+                  },
+                  "observation": {
+                    "type": "string",
+                    "enum": [
+                      "attachment-normalized",
+                      "provider-observed"
+                    ]
+                  }
+                },
+                "required": [
+                  "attachmentRef",
+                  "mimeType",
+                  "width",
+                  "height",
+                  "bytes",
+                  "observation"
+                ]
+              },
+              "label": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "format": {
+                    "type": "string"
+                  },
+                  "unitKind": {
+                    "type": "string",
+                    "enum": [
+                      "page",
+                      "slide",
+                      "sheet",
+                      "section"
+                    ]
+                  },
+                  "index": {
+                    "type": "integer"
+                  },
+                  "total": {
+                    "type": "integer"
+                  },
+                  "sheet": {
+                    "type": "string"
+                  },
+                  "range": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "string",
+                    "enum": [
+                      "rendered page",
+                      "embedded image",
+                      "saved preview",
+                      "page crop",
+                      "worksheet range",
+                      "printed page"
+                    ]
+                  }
+                },
+                "required": [
+                  "format",
+                  "evidence"
+                ]
+              }
             },
-            "unitKind": {
-              "type": "string",
-              "enum": [
-                "page",
-                "slide",
-                "sheet",
-                "section"
-              ]
-            },
-            "index": {
-              "type": "integer"
-            },
-            "total": {
-              "type": "integer"
-            },
-            "sheet": {
-              "type": "string"
-            },
-            "range": {
-              "type": "string"
-            },
-            "evidence": {
-              "type": "string",
-              "enum": [
-                "rendered page",
-                "embedded image",
-                "saved preview",
-                "page crop",
-                "worksheet range"
-              ]
-            }
-          },
-          "required": [
-            "format",
-            "evidence"
-          ]
+            "required": [
+              "resourceUri",
+              "image",
+              "label"
+            ]
+          }
         },
         "notes": {
           "type": "array",
@@ -875,6 +902,9 @@
                   },
                   "percent": {
                     "type": "integer"
+                  },
+                  "fonts": {
+                    "type": "string"
                   }
                 },
                 "required": []
@@ -891,10 +921,9 @@
       "required": [
         "kind",
         "schemaVersion",
-        "resourceUri",
+        "root",
         "source",
-        "label",
-        "image",
+        "images",
         "notes"
       ]
     },
@@ -1271,6 +1300,9 @@
                   },
                   "percent": {
                     "type": "integer"
+                  },
+                  "fonts": {
+                    "type": "string"
                   }
                 },
                 "required": []
@@ -1714,6 +1746,9 @@
                   },
                   "percent": {
                     "type": "integer"
+                  },
+                  "fonts": {
+                    "type": "string"
                   }
                 },
                 "required": []

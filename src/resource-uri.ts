@@ -61,7 +61,7 @@ const WORD_STORY = String.raw`(?:binary\/)?(?:body|(?:${WORD_STORIES})\/-?\d+)`;
 const WORD_NESTED = String.raw`(?:\/(?:symbols\/${INDEX}|cells\/(?:r${INDEX}c${INDEX}|${INDEX})))?`;
 const WORD_OBJECT = String.raw`(?:${WORD_OBJECTS})\/${INDEX}${WORD_NESTED}\/(?:${WORD_OBJECT_LEAVES})`;
 
-const IMAGE_OWNER = String.raw`(?:pages\/${INDEX}|slides\/${INDEX}|sheets\/s${INDEX}\/ranges\/${RANGE})`;
+const IMAGE_OWNER = String.raw`(?:pages\/${INDEX}|slides\/${INDEX}|sheets\/s${INDEX}(?:\/ranges\/${RANGE})?)`;
 
 export const RESOURCE_ROUTES: readonly RegExp[] = [
   routePattern(VERSION_HISTORY_ROUTE),
@@ -72,7 +72,7 @@ export const RESOURCE_ROUTES: readonly RegExp[] = [
   /^legacy\/objects\/[1-9]\d*\/(data\.json|latex\.txt|recovery\.txt)$/,
   /^legacy\/fields\/(?:index\.txt|reading\.txt|data\.json|[1-9]\d*\/(?:reading\.txt|latex\.txt|data\.json))$/,
   routePattern(String.raw`binary\/(?:${BINARY_LEAVES})`),
-  routePattern(String.raw`layout\/(?:index\.txt|recovery\.txt|meta\.json|pages\/${INDEX}\/(?:${IMAGE_RESOURCE_LEAF_PATTERN}|native\.txt|reading\.txt))`),
+  routePattern(String.raw`layout\/(?:index\.txt|recovery\.txt|meta\.json|pages\/${INDEX}\/(?:(?:renders\/${INDEX}\/)?${IMAGE_RESOURCE_LEAF_PATTERN}|native\.txt|reading\.txt))`),
   /^review\/(reading\.txt|changes\.json)$/,
   /^(headings|sections)\/[1-9]\d*\/(reading\.txt|meta\.json)$/,
   routePattern(String.raw`${WORD_STORY}\/(?:reading\.txt|${WORD_OBJECT})`),

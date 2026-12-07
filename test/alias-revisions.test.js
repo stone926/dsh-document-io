@@ -126,9 +126,19 @@ test('a PDF image, its caption and its exported pixels stay tied to the same num
   const evidence = await service.renderResource({ ...args, resourceUri: pinnedImage });
   assert.equal(evidence.resourceUri, pinnedImage);
   assert.deepEqual(evidence.image, original.image);
-  const [caption] = docioImageContent({ source: original.source, resourceUri: original.resourceUri, label: original.label,
-    notes: [], image: { attachmentRef: 'a'.repeat(64), mimeType: 'image/png', bytes: original.image.length,
-      width: original.width, height: original.height } });
+  const [caption] = docioImageContent({
+    kind: 'docio-image',
+    schemaVersion: 5,
+    root: original.source.versionRoot,
+    source: original.source,
+    images: [{
+      resourceUri: original.resourceUri,
+      label: original.label,
+      image: { attachmentRef: 'a'.repeat(64), mimeType: 'image/png', bytes: original.image.length,
+        width: original.width, height: original.height },
+    }],
+    notes: [],
+  });
   assert.ok(caption.text.includes(pinnedImage));
   const bundle = await service.exportResource({ ...args, resourceUri: pinnedPage, exportFormat: 'text', include_assets: true });
   assert.equal(bundle.source.versionRoot, page.source.versionRoot);

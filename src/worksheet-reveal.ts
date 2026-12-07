@@ -24,8 +24,8 @@ function coordinate(value: string | undefined, max: number, fallback?: number) {
   return number;
 }
 
-export async function revealWorksheet(archive: XlsxZip, mainPart: string, sheet: RangeWorksheet, range: string, config: DocumentConfig, signal?: AbortSignal) {
-  const selected = parseRange(range), budget = new WorkbookBudget(config, signal);
+export async function revealWorksheet(archive: XlsxZip, mainPart: string, sheet: RangeWorksheet, range: string | undefined, config: DocumentConfig, signal?: AbortSignal) {
+  const selected = range ? parseRange(range) : undefined, budget = new WorkbookBudget(config, signal);
   const sheetPart = archive.physicalName(sheet.part)!;
   const path: string[] = [];
   let previousRow = 0, defaultHeight = '15', defaultWidth = '8.43', defaultRowsHidden = false, defaultColumnsHidden = false;
@@ -72,7 +72,7 @@ export async function revealWorksheet(archive: XlsxZip, mainPart: string, sheet:
       const reference = attr(tag, 'ref');
       if (reference && !tag.isSelfClosing) {
         const filtered = parseRange(reference);
-        if (filtered.firstRow < selected.lastRow && filtered.lastRow >= selected.firstRow) {
+        if (!selected || (filtered.firstRow < selected.lastRow && filtered.lastRow >= selected.firstRow)) {
           filterStart = start;
           filterActive = enabled(sheetProperties && attr(sheetProperties.tag, 'filterMode'));
         }
@@ -82,7 +82,7 @@ export async function revealWorksheet(archive: XlsxZip, mainPart: string, sheet:
     if (path.length === 3 && path[1] === 'sheetData' && local === 'row') {
       const row = coordinate(attr(tag, 'r'), 1048576, previousRow + 1);
       previousRow = row;
-      if (row < selected.firstRow || row > selected.lastRow) return;
+      if (selected && (row < selected.firstRow || row > selected.lastRow)) return;
       const height = attr(tag, 'ht'), zero = height !== undefined && Number(height) === 0;
       if (!enabled(attr(tag, 'hidden')) && !zero) return;
       replace(start, end, officeOpenTag(tag, { hidden: '0', ...(zero ? { ht: defaultHeight, customHeight: '1' } : {}) }));
@@ -91,7 +91,8 @@ export async function revealWorksheet(archive: XlsxZip, mainPart: string, sheet:
     if (path.length === 3 && path[1] === 'cols' && local === 'col') {
       const low = coordinate(attr(tag, 'min'), 16384), high = coordinate(attr(tag, 'max'), 16384);
       if (high < low) xlsxCorrupt('Worksheet column span is malformed.');
-      const from = Math.max(low, selected.firstCol), to = Math.min(high, selected.lastCol);
+      const from = selected ? Math.max(low, selected.firstCol) : low;
+      const to = selected ? Math.min(high, selected.lastCol) : high;
       const width = attr(tag, 'width'), zero = width !== undefined && Number(width) === 0;
       if (from > to || !enabled(attr(tag, 'hidden')) && !zero) return;
       const span = (min: number, max: number, changes: Record<string, string> = {}) => officeOpenTag({ ...tag, isSelfClosing: true }, { min: String(min), max: String(max), ...changes });

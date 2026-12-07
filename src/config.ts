@@ -5,6 +5,7 @@ const GIBIBYTE = 1024 * MEBIBYTE;
 export const MAX_TIMEOUT_MS = 2_147_483_647;
 export const MIN_LINE_WIDTH = 64;
 export const MIN_RENDER_DPI = 24;
+export const MAX_TOOL_RENDER_DPI = 600;
 export const MAX_RENDER_DPI = 2400;
 
 export interface GridConfig {
@@ -26,6 +27,8 @@ export interface DocumentConfig {
   maxArtifactBytes: number;
   maxEmbeddedDepth: number;
   renderDpi: number;
+  maxReadImages: number;
+  maxReadImageBytes: number;
   maxImageBytes: number;
   maxImagePixels: number;
   maxImageDimension: number;
@@ -79,6 +82,8 @@ export const DEFAULT_CONFIG: Readonly<DocumentConfig> = Object.freeze({
   maxArtifactBytes: 256 * MEBIBYTE,
   maxEmbeddedDepth: 4,
   renderDpi: 144,
+  maxReadImages: 20,
+  maxReadImageBytes: 32 * MEBIBYTE,
   maxImageBytes: 32 * MEBIBYTE,
   maxImagePixels: 32 * MEBIBYTE,
   maxImageDimension: 16384,
@@ -157,6 +162,10 @@ export const Config = Schema.object({
     .description('Maximum nesting depth for recursively extracting embedded Office documents (0 disables nested extraction).'),
   renderDpi: positiveInt(DEFAULT_CONFIG.renderDpi, MIN_RENDER_DPI, MAX_RENDER_DPI)
     .description(`Default rasterization resolution for PDF pages, slides, and worksheet ranges (DPI, ${MIN_RENDER_DPI}-${MAX_RENDER_DPI}).`),
+  maxReadImages: positiveInt(DEFAULT_CONFIG.maxReadImages)
+    .description('Maximum number of images returned by a single read or read_image call, including worksheet area fragments.'),
+  maxReadImageBytes: positiveInt(DEFAULT_CONFIG.maxReadImageBytes)
+    .description('Maximum cumulative encoded byte size across all images returned by a single read or read_image call (bytes).'),
   maxImageBytes: positiveInt(DEFAULT_CONFIG.maxImageBytes)
     .description('Maximum encoded byte size for a single rendered or embedded image (bytes).'),
   maxImagePixels: positiveInt(DEFAULT_CONFIG.maxImagePixels)
@@ -231,6 +240,8 @@ const POSITIVE_KEYS = [
   'maxViewBytes',
   'maxArtifactBytes',
   'renderDpi',
+  'maxReadImages',
+  'maxReadImageBytes',
   'maxImageBytes',
   'maxImagePixels',
   'maxImageDimension',

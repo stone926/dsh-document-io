@@ -133,6 +133,33 @@ export function validateResult(op: string, metadata: WorkerResult, artifacts: Re
     }
     return { document, ...(Array.isArray(pictures) ? { pictures: pictures.length } : {}) };
   }
+  if (op === 'render_pages') {
+    requireProtocol(Number.isSafeInteger(metadata.pageCount) && typeof metadata.pageCount === 'number' && metadata.pageCount >= 1);
+    requireProtocol(typeof metadata.renderer === 'string' && typeof metadata.renderFingerprint === 'string');
+    const items = metadata.renderedPages;
+    requireProtocol(Array.isArray(items) && items.length >= 1);
+    let totalBytes = 0;
+    const seen = new Set<number>();
+    for (const item of items) {
+      requireProtocol(object(item) && Number.isSafeInteger(item.page) && typeof item.page === 'number'
+        && item.page >= 1 && item.page <= metadata.pageCount && !seen.has(item.page)
+        && typeof item.artifact === 'string' && Array.isArray(item.warnings));
+      seen.add(item.page);
+      const png = artifacts[item.artifact];
+      requireProtocol(png);
+      requireProtocol(png.length >= 24 && png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) && png.subarray(12, 16).toString() === 'IHDR');
+      const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
+      requireProtocol(width === item.width && height === item.height && width > 0 && height > 0 && width * height <= config.maxImagePixels);
+      requireProtocol(!config.maxImageDimension || Math.max(width, height) <= config.maxImageDimension);
+      requireProtocol(png.length <= config.maxImageBytes);
+      totalBytes += png.length;
+    }
+    if (requestedSlides) {
+      requireProtocol(items.length === requestedSlides.length && items.every((item, index) => item.page === requestedSlides[index]));
+    }
+    requireProtocol(totalBytes <= Math.max(config.maxReadImageBytes, config.maxArtifactBytes));
+    return {};
+  }
   requireProtocol(Number.isSafeInteger(metadata.pageCount) && typeof metadata.pageCount === 'number' && metadata.pageCount >= 1);
   requireProtocol(Number.isSafeInteger(metadata.page) && typeof metadata.page === 'number' && metadata.page >= 1 && metadata.page <= metadata.pageCount && (requestedPage === undefined ? metadata.pageCount === 1 : metadata.page === requestedPage));
   requireProtocol(typeof metadata.renderer === 'string' && typeof metadata.renderFingerprint === 'string');

@@ -93,7 +93,7 @@ async function readText(
       signal: operation.signal,
       offset: args.offset ?? 1,
       limit: args.limit,
-      page: args.page,
+      page: request.page,
       selection,
       resourceUri: request.isResource ? args.file_path : undefined,
     };
@@ -154,7 +154,7 @@ async function executeRead(tool: ReadTool, input: unknown, exec: ToolRunContext)
     return tool.originalImage.execute({ file_path: args.file_path }, exec);
   }
   if (request.kind === 'document-image') {
-    return renderDocumentImage(tool.ctx, exec, tool.service, tool.protectedTargets, tool.caps, args, request.selection);
+    return renderDocumentImage(tool.ctx, exec, tool.service, tool.protectedTargets, tool.caps, args, request.selection, request.pagesSelection, request.dpi);
   }
   if (request.kind === 'document-text' || request.kind === 'document-search' || request.kind === 'document-outline') {
     return readText(tool, request, exec);

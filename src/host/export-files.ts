@@ -1,6 +1,6 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { mkdir, rm, rmdir, readFile, writeFile } from 'node:fs/promises';
-import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { symbols } from '@deepseek-ai/cordis';
 import { FsError } from '@deepseek-ai/dsh-fs';
 import { HarnessError } from '@deepseek-ai/dsh-llm';
@@ -8,6 +8,8 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { FsTarget, FsInfo, FsWriteIntent, FsErrorCode } from '@deepseek-ai/dsh-fs';
 import type { ToolExecution } from '@deepseek-ai/dsh-tools';
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy';
+import { isOfficeConversionFormat } from '../document-formats.js';
+import { safeExportStem } from '../office-export.js';
 import type { Source } from '../service-types.js';
 import type { PreparedBundleExport, BundleExportResult, ExportFile } from '../resource-types.js';
 import { publicAlerts } from '../reading-facts.js';
@@ -57,16 +59,7 @@ async function sourceExportIntent<T>(actor: object, target: FsTarget, work: () =
 const fsError = (code: FsErrorCode, message: string) => new FsError(message, code);
 
 function safeStem(source?: ExportSource) {
-  const sourcePath = source?.path ?? source?.target?.displayPath ?? source?.displayPath ?? 'document';
-  let stem = basename(sourcePath, extname(sourcePath))
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
-    .replace(/[. ]+$/g, '')
-    .trim()
-    .slice(0, 100)
-    .replace(/[. ]+$/g, '');
-  if (!stem) stem = 'document';
-  if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(stem)) stem = `_${stem}`;
-  return stem;
+  return safeExportStem(source?.path ?? source?.target?.displayPath ?? source?.displayPath);
 }
 
 function safeRelativeName(name: unknown) {
@@ -266,21 +259,22 @@ export async function saveExport(
       const info = await ctx.fs.stat(fileTarget, signal);
       if (info) throw fsError('FS_NOT_OBSERVED', 'A bundle artifact was concurrently created.');
       ctx.emit('fs/observed', fileTarget, { kind: 'absent' }, exec);
-      const approved =
-        prepared.format === 'source' && entry.name === prepared.main
-          ? await sourceExportIntent(exec, fileTarget, () =>
-              ctx.waterfall('fs/write-intent', fileTarget, exec, () => undefined),
-            )
-          : await ctx.waterfall('fs/write-intent', fileTarget, exec, () => undefined);
+      const binaryEntry = entry.encoding === 'binary' ||
+        (entry.encoding === undefined &&
+          (/\.(png|jpe?g|webp|gif|pdf|docx?|xlsx?|pptx?|odt|ods|odp)$/i.test(entry.name) ||
+            ((prepared.format === 'source' || isOfficeConversionFormat(prepared.format)) && entry.name === prepared.main)));
+      const exemptMutation = binaryEntry
+        && (prepared.format === 'source' || isOfficeConversionFormat(prepared.format))
+        && entry.name === prepared.main;
+      const approved = exemptMutation
+        ? await sourceExportIntent(exec, fileTarget, () =>
+            ctx.waterfall('fs/write-intent', fileTarget, exec, () => undefined),
+          )
+        : await ctx.waterfall('fs/write-intent', fileTarget, exec, () => undefined);
       const intent = approved ?? { kind: 'createIfAbsent' };
       assertCreateIntent(intent, info, fileTarget);
       const item: WrittenFile = { path, target: fileTarget, bytes: entry.data };
-      if (
-        entry.encoding === 'binary' ||
-        (entry.encoding === undefined &&
-          (/\.(png|jpe?g|webp|gif)$/i.test(entry.name) ||
-            (prepared.format === 'source' && entry.name === prepared.main)))
-      ) {
+      if (binaryEntry) {
         await assertNoSymlinkComponents(ctx, path, cwd, { allowMissingParents: false });
         await publishLocalBinary(ctx.fs.processPath(fileTarget), entry.data, signal, id => {
           item.binaryId = id;

@@ -1,5 +1,5 @@
 import type { DocumentResources } from './document-resources.js';
-import type { BoundResource, ResourceState, TextResource, ResourceRenderResult, ImageResource, ResourceAlert, ResourceReference, PreparedBundleExport, ExportFile } from './resource-types.js';
+import type { BoundResource, ResourceState, TextResource, ResourceRenderResult, ResourceRenderBatchResult, ImageResource, ResourceAlert, ResourceReference, PreparedBundleExport, ExportFile } from './resource-types.js';
 import type { WindowCandidate } from './read-window-types.js';
 import type { FrozenReading, ReadingProjection } from './reading-navigation.js';
 import type { Source } from './service-types.js';
@@ -19,10 +19,11 @@ import { WordInventoryWindows, wordInventoryRoute } from './word-inventory-windo
 import { wordLayoutImagePage, wordLayoutImageRoute, wordObjectImageRoute } from './word-image-routes.js';
 import { hasSourceXml } from './word-source-xml.js';
 import { hash, jsonBytes, parseResourceUri } from './resource-registry.js';
-import { resourceUri } from './resource-uri.js';
+import { IMAGE_RESOURCE_LEAF, resourceUri } from './resource-uri.js';
 import { DocumentError, aborted } from './errors.js';
 import { readArtifact } from './cache.js';
 import { allImagePages, checkedExportBytes, parsePages } from './export-options.js';
+import { missingFontsAlert } from './office-export.js';
 import { rm } from 'node:fs/promises';
 import { compactWordSourceMap, wordReadingJson, wordAccounting, compactWordEvidence, wordOriginalFieldBindings } from './word-export.js';
 import { legacyFieldResource, type LegacyFieldInventory, type LegacyFieldEvidence } from './word-legacy-fields.js';
@@ -628,20 +629,35 @@ export class WordResources {
     const page = route ? wordLayoutImagePage(route) : bound.args.page ?? (layout.pageCount === 1 ? 1 : undefined);
     if (!page) fail('PAGE_REQUIRED', `Choose a rendered page using ${this.registry.uri(state.mount, 'layout/index.txt')}.`);
     if (!Number.isSafeInteger(page) || page < 1 || page > layout.pageCount) fail('PAGE_OUT_OF_RANGE', 'Requested layout page does not exist.');
-    route = wordLayoutImageRoute(page);
-    let recipe = state.resources[route];
+    const dpi = bound.args.dpi ?? state.recipe.renderDpi;
+    const defaultRoute = wordLayoutImageRoute(page);
+    route = route ?? (dpi === state.recipe.renderDpi ? defaultRoute : undefined);
+    let recipe = route ? state.resources[route] : undefined;
     if (!recipe) {
       const source = this.pdfSource(bound, await this.registry.bytes(state, layout.pdfArtifact));
-      const rendered = await this.service.derive('render_page', { source, format: 'pdf', page, dpi: state.recipe.renderDpi,
+      const rendered = await this.service.derive('render_page', { source, format: 'pdf', page, dpi,
         signal: bound.args.signal, derivation: { wordLayout: layout.fingerprint } });
       const artifact = await this.registry.putBytes(state, rendered.image, 'png');
       const {image, ...metadata} = rendered;
-      const candidate: ImageResource = {type: 'image', page, artifact, imageHash: hash(image), metadata: {...metadata, warnings: [...layout.warnings, ...(metadata.warnings ?? [])], pageKind: 'rendered-page'}, selection: `rendered Word page ${page}`, evidenceKind: 'rendered-page'};
+      const imageHash = hash(image);
+      const renderIdentity = hash(jsonBytes({ fingerprint: rendered.renderFingerprint, dpi, width: rendered.width, height: rendered.height }));
+      const candidate: ImageResource = {type: 'image', page, artifact, imageHash, renderIdentity, metadata: {...metadata, dpi, warnings: [...layout.warnings, ...(metadata.warnings ?? [])], pageKind: 'rendered-page'}, selection: `rendered Word page ${page}`, evidenceKind: 'rendered-page'};
       await this.current(bound, 'rendered-page-publish');
-      recipe = await this.registry.locked(state.mount, current => {
-        if (!current.resources[route!]) this.registry.publish(current, route!, candidate);
-        return current.resources[route!]!;
+      const published = await this.registry.locked(state.mount, current => {
+        let target = route ?? defaultRoute;
+        if (!route) {
+          for (let revision = 2; current.resources[target]; revision++) {
+            const existing = current.resources[target] as ImageResource;
+            if (!existing.artifact) break;
+            if (existing.imageHash === imageHash && existing.renderIdentity === renderIdentity) break;
+            target = `layout/pages/${page}/renders/${revision}/${IMAGE_RESOURCE_LEAF}`;
+          }
+        }
+        if (!current.resources[target]) this.registry.publish(current, target, candidate);
+        return { route: target, recipe: current.resources[target]! };
       }, bound.args.signal);
+      route = published.route;
+      recipe = published.recipe;
     }
     this.registry.verify(recipe);
     if (recipe.type !== 'image' || !recipe.artifact || !recipe.metadata) fail('WORKER_PROTOCOL', 'Published Word layout image metadata is incomplete.');
@@ -650,16 +666,156 @@ export class WordResources {
     await this.current(bound, 'rendered-page-return');
     return {
       ...recipe.metadata,
+      dpi: recipe.metadata.dpi ?? dpi,
       image: bytes,
       source: this.owner.sourceDto(state),
       mount: state.mount,
-      resourceUri: this.registry.uri(state.mount, route),
+      resourceUri: this.registry.uri(state.mount, route!),
       representation: 'word-layout-image-v1',
       selectionLabel: recipe.selection,
       ...(layout.docFieldVisibilityPreparation && { docFieldVisibilityPreparation: layout.docFieldVisibilityPreparation }),
       evidenceKind: 'rendered-page',
       label: { format: state.format, unitKind: 'page', index: page, total: layout.pageCount, evidence: 'rendered page' },
       alerts: (recipe.metadata?.warnings ?? []).map(alert),
+    };
+  }
+  async renderBatch(bound: BoundResource, requestedPages: readonly number[] | 'all'): Promise<ResourceRenderBatchResult> {
+    if (bound.args.resourceUri) {
+      const single = await this.render(bound, parseResourceUri(bound.args.resourceUri).route, bound.args.imageOutput ?? 'attachment');
+      const source = this.owner.sourceDto(bound.state, bound.version, bound.useStableAlias);
+      return {
+        items: [single],
+        root: source.versionRoot ?? resourceUri(source.mount, ''),
+        source,
+        ...(single.dpi !== undefined ? { dpi: single.dpi } : {}),
+        ...(single.label.total !== undefined ? { unitTotal: single.label.total } : {}),
+        alerts: single.alerts ?? [],
+      };
+    }
+    const state = await this.ensureLayout(bound);
+    const layout = state.word!.layout!;
+    const dpi = bound.args.dpi ?? state.recipe.renderDpi;
+    const maxImages = Math.min(
+      this.service.config.maxReadImages,
+      bound.args.maxImages ?? this.service.config.maxReadImages,
+      bound.args.imageLimits?.maxImagesPerMessage ?? this.service.config.maxReadImages,
+    );
+    const pages = requestedPages === 'all' ? allImagePages(layout.pageCount, maxImages, 'render') : [...requestedPages];
+    if (!pages.length) fail('INVALID_ARGUMENT', 'pages must select at least one page.');
+    if (pages.length > maxImages) {
+      throw new DocumentError('DOCUMENT_TOO_LARGE',
+        `Selected ${pages.length} pages, exceeding the ${maxImages}-image limit per read. Specify fewer pages.`,
+        { stage: 'render', pageCount: layout.pageCount, maxDocumentPages: maxImages });
+    }
+    const outOfRange = pages.find(page => !Number.isSafeInteger(page) || page < 1 || page > layout.pageCount);
+    if (outOfRange !== undefined) fail('PAGE_OUT_OF_RANGE', `Page must be from 1 to ${layout.pageCount}.`);
+    const useDefaultRoute = dpi === state.recipe.renderDpi;
+    const cachedByPage = new Map<number, { route: string; recipe: ImageResource; bytes: Buffer }>();
+    const missing: number[] = [];
+    for (const page of pages) {
+      const route = wordLayoutImageRoute(page);
+      const existing = useDefaultRoute ? state.resources[route] : undefined;
+      if (existing?.type === 'image' && existing.artifact && existing.metadata) {
+        this.registry.verify(existing);
+        const bytes = await this.registry.bytes(state, existing.artifact);
+        if (hash(bytes) !== existing.imageHash) fail('RESOURCE_REPRODUCTION_MISMATCH', 'Word layout image integrity failed.');
+        cachedByPage.set(page, { route, recipe: existing, bytes });
+      } else {
+        missing.push(page);
+      }
+    }
+    if (missing.length) {
+      const pdfBytes = await this.registry.bytes(state, layout.pdfArtifact);
+      const batch = await this.service.renderPdfPages({
+        source: this.pdfSource(bound, pdfBytes),
+        format: 'pdf',
+        pages: missing,
+        dpi,
+        maxImages,
+        maxTotalImageBytes: bound.args.maxTotalImageBytes,
+        imageLimits: bound.args.imageLimits,
+        signal: bound.args.signal,
+        derivation: { wordLayout: layout.fingerprint },
+      });
+      const staged: { page: number; imageHash: string; renderIdentity: string; candidate: ImageResource; bytes: Buffer }[] = [];
+      for (const rendered of batch.items) {
+        const artifact = await this.registry.putBytes(state, rendered.image, 'png');
+        const { image, ...metadata } = rendered;
+        const page = rendered.page!;
+        const imageHash = hash(image);
+        const renderIdentity = hash(jsonBytes({ fingerprint: rendered.renderFingerprint, dpi, width: rendered.width, height: rendered.height }));
+        staged.push({
+          page,
+          imageHash,
+          renderIdentity,
+          bytes: image,
+          candidate: {
+            type: 'image',
+            page,
+            artifact,
+            imageHash,
+            renderIdentity,
+            metadata: { ...metadata, dpi, warnings: [...layout.warnings, ...(metadata.warnings ?? [])], pageKind: 'rendered-page' },
+            selection: `rendered Word page ${page}`,
+            evidenceKind: 'rendered-page',
+          },
+        });
+      }
+      await this.current(bound, 'rendered-page-publish');
+      const published = await this.registry.locked(state.mount, current => {
+        const routes = new Map<number, { route: string; recipe: ImageResource }>();
+        for (const item of staged) {
+          let target = wordLayoutImageRoute(item.page);
+          for (let revision = 2; current.resources[target]; revision++) {
+            const existing = current.resources[target] as ImageResource;
+            if (!existing.artifact) break;
+            if (existing.imageHash === item.imageHash && existing.renderIdentity === item.renderIdentity) break;
+            target = `layout/pages/${item.page}/renders/${revision}/${IMAGE_RESOURCE_LEAF}`;
+          }
+          if (!current.resources[target]) this.registry.publish(current, target, item.candidate);
+          routes.set(item.page, { route: target, recipe: current.resources[target] as ImageResource });
+        }
+        return routes;
+      }, bound.args.signal);
+      for (const item of staged) {
+        const entry = published.get(item.page)!;
+        cachedByPage.set(item.page, { route: entry.route, recipe: entry.recipe, bytes: item.bytes });
+      }
+    }
+    await this.current(bound, 'rendered-page-return');
+    const source = this.owner.sourceDto(state, bound.version, bound.useStableAlias);
+    const items: ResourceRenderResult[] = pages.map(page => {
+      const entry = cachedByPage.get(page)!;
+      const metadata = entry.recipe.metadata!;
+      return {
+        ...metadata,
+        dpi: metadata.dpi ?? dpi,
+        image: entry.bytes,
+        source,
+        mount: state.mount,
+        resourceUri: this.registry.uri(state.mount, entry.route),
+        representation: 'word-layout-image-v1',
+        selectionLabel: entry.recipe.selection,
+        ...(layout.docFieldVisibilityPreparation ? { docFieldVisibilityPreparation: layout.docFieldVisibilityPreparation } : {}),
+        evidenceKind: 'rendered-page',
+        label: { format: state.format, unitKind: 'page', index: page, total: layout.pageCount, evidence: 'rendered page' },
+        alerts: (metadata.warnings ?? []).map(alert),
+      };
+    });
+    const missingFontMatch = layout.warnings
+      .map(text => /^Office export reports missing fonts \(([^)]+)\)/u.exec(text)?.[1])
+      .filter((value): value is string => Boolean(value));
+    const alerts = [
+      ...(missingFontMatch.length ? [missingFontsAlert(missingFontMatch.flatMap(list => list.split(/,\s*/u).filter(Boolean)))!] : []),
+      ...items.flatMap(item => item.alerts ?? []),
+    ];
+    return {
+      items,
+      root: source.versionRoot ?? resourceUri(source.mount, ''),
+      source,
+      dpi,
+      unitTotal: layout.pageCount,
+      alerts: distinctLeafAlerts(alerts),
     };
   }
   private async savedPreview(bound: BoundResource, state: ResourceState, evidence: WordEvidenceSource, route: string, projected: ReturnType<typeof projectWordResource>,
@@ -732,7 +888,9 @@ export class WordResources {
         if (imageBytes === this.service.config.maxArtifactBytes) {
           fail('TOO_LARGE', 'The export byte budget is already full before the next Word image.');
         }
-        const image = await this.render(bound, path, 'png');
+        const page = !bound.args.resourceUri && bound.args.dpi !== undefined ? wordLayoutImagePage(path) : undefined;
+        const target = page !== undefined ? { ...bound, args: { ...bound.args, page } } : bound;
+        const image = await this.render(target, page !== undefined ? undefined : path, 'png');
         imageBytes = checkedExportBytes(imageBytes + image.image.length, this.service.config.maxArtifactBytes);
         files.push({name: `image-${String(index+1).padStart(4, '0')}.png`, data: image.image, width: image.width, height: image.height, page: image.page});
         alerts.push(...(image.alerts ?? []));

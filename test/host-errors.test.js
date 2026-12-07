@@ -143,8 +143,8 @@ test('hint selection takes the first applicable class: recovery, retry, user act
 test('a timeout names only the selectors that make a text read of the format smaller', () => {
   const timeout = (format, args) => errorHint(facts({ code: 'DOCUMENT_TIMEOUT', failedCall: { args, format } }));
   const smaller = selectors => ` Retry, or select a smaller part with ${selectors}.`;
-  assert.equal(timeout('pdf', { file_path: 'a.pdf' }), smaller('page'));
-  assert.equal(timeout('pdf', { file_path: 'a.pdf', page: 3 }), RETRY_SAME);
+  assert.equal(timeout('pdf', { file_path: 'a.pdf' }), smaller('pages'));
+  assert.equal(timeout('pdf', { file_path: 'a.pdf', pages: '3' }), RETRY_SAME);
   assert.equal(timeout('pdf', { file_path: 'a.pdf', view: 'image' }), RETRY_SAME);
   assert.equal(timeout('pdf', { file_path: 'docio://a.pdf/reading.txt' }), RETRY_SAME);
   for (const format of ['xlsx', 'xls']) {
@@ -156,7 +156,7 @@ test('a timeout names only the selectors that make a text read of the format sma
     assert.equal(timeout(format, { file_path: 'a' }), RETRY_SAME, String(format));
   }
   const exhausted = (format, args) => errorHint(facts({ code: 'DOCUMENT_TOO_LARGE', reason: 'memory-exhausted', failedCall: { args, format } }));
-  assert.equal(exhausted('pdf', { file_path: 'a.pdf' }), smaller('page'));
+  assert.equal(exhausted('pdf', { file_path: 'a.pdf' }), smaller('pages'));
   assert.equal(exhausted('docx', { file_path: 'a.docx' }), RETRY_SAME);
   assert.equal(errorHint(facts({ code: 'DOCUMENT_TOO_LARGE', reason: 'payload-budget-exceeded', failedCall: { args: { file_path: 'a.pdf' }, format: 'pdf' } })), '');
 });
@@ -367,14 +367,14 @@ test('service errors with a document code keep their structure and lose it from 
   const read = toHostError(service, { args: { file_path: 'C:/work/a.pdf' } });
   assert.ok(read instanceof HostDocumentError);
   assert.equal(read.cause, service);
-  const call = '{"file_path":"C:/work/a.pdf","page":2,"view":"image"}';
+  const call = '{"file_path":"C:/work/a.pdf","pages":"2","view":"image"}';
   assert.equal(read.message, `Page text extraction failed. Try read ${call}.`);
   assert.equal(read.stage, 'pdf-text');
   assert.equal(read.reason, 'page-failed');
   assert.equal(read.diagnostic, 'pdf-page-failed');
-  assert.deepEqual(read.diagnosticDTO.recovery.call, { file_path: 'C:/work/a.pdf', page: 2, view: 'image' });
+  assert.deepEqual(read.diagnosticDTO.recovery.call, { file_path: 'C:/work/a.pdf', pages: '2', view: 'image' });
   assert.equal(read.details, read.diagnosticDTO);
-  const imageCall = { args: { file_path: 'a.pdf', page: 2, view: 'image' }, sourcePath: 'C:/work/a.pdf' };
+  const imageCall = { args: { file_path: 'a.pdf', pages: '2', view: 'image' }, sourcePath: 'C:/work/a.pdf' };
   const image = toHostError(service, imageCall);
   assert.equal(image.message, 'Page text extraction failed.');
   assert.deepEqual(image.diagnosticDTO, read.diagnosticDTO);
@@ -500,7 +500,8 @@ test('argument errors use the native wording and keep INVALID_ARGS', async () =>
     [h.read, { file_path: 'C:/work/a.pdf', offset: 0 }, 'offset must be a positive integer'],
     [h.read, { file_path: 'C:/work/a.pdf', limit: 0 }, 'limit must be a positive integer'],
     [h.read, { file_path: 'C:/work/a.pdf', limit: 41 }, 'limit must be less than or equal to 40'],
-    [h.read, { file_path: 'C:/work/a.pdf', page: 1.5 }, 'page must be a positive integer'],
+    [h.read, { file_path: 'C:/work/a.pdf', page: 1.5 }, 'page is not a declared argument; use pages (for example pages="3" or pages="1-5")'],
+    [h.read, { file_path: 'C:/work/a.pdf', pages: '0' }, 'pages must contain positive page numbers and closed ranges'],
     [h.read, { file_path: '  ' }, 'file_path must be a non-empty string'],
     [h.read, { file_path: 'C:/work/a.pdf', view: 'pixels' }, 'view must be auto, text, image or outline'],
     [h.read, { file_path: 'C:/work/a.pdf', detail: true }, '"detail" is not a declared argument'],
@@ -509,7 +510,8 @@ test('argument errors use the native wording and keep INVALID_ARGS', async () =>
     [h.read, null, 'arguments must be an object'],
     [h.read, ['C:/work/a.pdf'], 'arguments must be an object'],
     [h.image, undefined, 'arguments must be an object'],
-    [h.image, { file_path: 'C:/work/a.pdf', page: 0 }, 'page must be a positive integer'],
+    [h.image, { file_path: 'C:/work/a.pdf', pages: '0' }, 'pages must contain positive page numbers and closed ranges'],
+    [h.image, { file_path: 'C:/work/a.pdf', dpi: 10 }, 'dpi must be an integer from 24 to 600'],
     [h.exporter, 7, 'arguments must be an object'],
     [h.exporter, { file_path: 'C:/work/a.pdf', format: 'json', detailed: 1 }, '"detailed" is not a declared argument'],
   ];
@@ -524,17 +526,17 @@ test('argument errors use the native wording and keep INVALID_ARGS', async () =>
 
 test('export reports a missing file before the format and names a missing or unknown format', async () => {
   const h = harness();
-  const formats = 'text, markdown, html, json, csv, tsv, png, source';
+  const formats = 'text, markdown, html, json, csv, tsv, png, source, pdf, docx, odt, xlsx, ods, pptx, odp';
   const missingFile = await rejection(h.exporter.execute({ file_path: 'C:/work/missing.pdf' }, h.exec));
   assert.ok(missingFile instanceof FsError);
   assert.equal(missingFile.code, 'FS_NOT_FOUND');
   assert.equal(missingFile.message, 'cannot read "C:/work/missing.pdf": not found');
-  const missingBoth = await rejection(h.exporter.execute({ file_path: 'C:/work/missing.pdf', format: 'docx' }, h.exec));
+  const missingBoth = await rejection(h.exporter.execute({ file_path: 'C:/work/missing.pdf', format: 'unknown' }, h.exec));
   assert.equal(missingBoth.code, 'FS_NOT_FOUND');
   const missingFormat = await rejection(h.exporter.execute({ file_path: 'C:/work/a.pdf' }, h.exec));
   assert.equal(missingFormat.code, 'INVALID_ARGS');
   assert.equal(missingFormat.message, `invalid arguments: format is required; use one of ${formats}`);
-  const unknownFormat = await rejection(h.exporter.execute({ file_path: 'C:/work/a.pdf', format: 'docx' }, h.exec));
+  const unknownFormat = await rejection(h.exporter.execute({ file_path: 'C:/work/a.pdf', format: 'unknown' }, h.exec));
   assert.equal(unknownFormat.code, 'INVALID_ARGS');
   assert.equal(unknownFormat.message, `invalid arguments: format must be one of ${formats}`);
   const assets = await rejection(

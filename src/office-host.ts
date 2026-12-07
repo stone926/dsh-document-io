@@ -13,6 +13,10 @@ export interface OfficeHostBinding {
   fingerprint: string;
 }
 
+export const OFFICE_RENDER_MAX_IMAGES = 10_000;
+export const OFFICE_RENDER_MAX_PIXELS = 16_777_216;
+export const OFFICE_RENDER_MAX_DIMENSION = 16_777_216;
+
 const stages = { convert: 'export-pdf', convertTo: 'normalize', recalculate: 'recalculate', renderImages: 'rasterize' };
 
 function ordered(value: unknown): unknown {

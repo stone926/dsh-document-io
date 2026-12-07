@@ -4,7 +4,7 @@ import { DEFAULTS } from '../../src/document-service.js';
 import type { DocumentConfig, PartialDocumentConfig } from '../../src/service-types.js';
 
 declare const ctx: Context;
-const config = Config({ enableWorksheetRangeImages: false, maxEmbeddedDepth: 6, workerMemoryLimitMb: 4096 });
+const config = Config({ enableWorksheetRangeImages: false, maxEmbeddedDepth: 6, maxReadImages: 10, maxReadImageBytes: 16 * 1024 * 1024, workerMemoryLimitMb: 4096 });
 apply(ctx, config);
 const supplied: PartialDocumentConfig = config;
 const complete: DocumentConfig = { ...DEFAULTS, ...config };

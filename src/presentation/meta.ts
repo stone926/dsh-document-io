@@ -5,8 +5,10 @@ import { escapeReadingLine } from './text.js';
 
 interface ImageMetaValue extends SourceChangeNotice {
   kind: 'docio-image';
+  root: string;
   source: { displayPath: string };
-  resourceUri: string;
+  dpi?: number;
+  images: readonly { resourceUri: string }[];
 }
 
 export function presentationMeta(value: DocioTextValue | DocioNavigationValue | ImageMetaValue): JsonValue {
@@ -16,7 +18,18 @@ export function presentationMeta(value: DocioTextValue | DocioNavigationValue | 
     ...(value.versionHistoryHelp && { versionHistoryHelp: value.versionHistoryHelp }),
   };
   if (value.kind === 'docio-image') {
-    return { path, docio: { kind: value.kind, resourceUri: value.resourceUri, ...notice } };
+    const singleUri = value.images.length === 1 ? value.images[0]!.resourceUri : value.root;
+    return {
+      path,
+      docio: {
+        kind: value.kind,
+        root: value.root,
+        resourceUri: singleUri,
+        imageCount: value.images.length,
+        ...(value.dpi !== undefined ? { dpi: value.dpi } : {}),
+        ...notice,
+      },
+    };
   }
   const units = value.kind === 'docio-text' ? value.units : undefined;
   return {

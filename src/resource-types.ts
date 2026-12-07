@@ -107,8 +107,9 @@ export interface WorksheetRenderPreparation {
   renderedSha256: string;
 }
 export interface ImageMetadata {
-  mimeType?: ImageReadResult['image']['mimeType'];
-  width: number; height: number; renderer?: string; warnings?: string[]; pageKind?: string | null; page?: number; pageCount?: number;
+  mimeType?: ImageAttachmentData['mimeType'];
+  width: number; height: number; dpi?: number; renderer?: string; warnings?: string[]; missingFonts?: string[];
+  pageKind?: string | null; page?: number; pageCount?: number;
   renderFingerprint?: string; selection?: Selection; sourceSlideHidden?: boolean; sourceWorksheetOrder?: number;
   worksheetVisibility?: WorksheetVisibility; worksheetRenderPreparation?: WorksheetRenderPreparation;
 }
@@ -153,7 +154,7 @@ export interface ExtractedStructure extends Partial<WorkbookIR>, TableIR {
   tables?: ExtractedTable[]; pictures?: ExtractedObject[]; texts?: ExtractedObject[]; pages?: Record<string, unknown>;
 }
 interface PictureEvidence {
-  mimeType?: ImageReadResult['image']['mimeType'];
+  mimeType?: ImageAttachmentData['mimeType'];
   pictureIndex: number; image?: Buffer; imageHash?: string;
   artifact?: string; width?: number; height?: number; reason?: string;
   ebookSource?: ImageResource['ebookSource'];
@@ -171,11 +172,29 @@ export interface SourceAccounting {
   visualOnlyObjectCount?: number; savedPreviewAvailableCount?: number; externalStoryCount?: number; externalStoryCharacterCount?: number;
   issuesUri: string; coverageUri: string;
 }
-export interface ImageReadResult extends SourceChangeNotice {
-  kind: 'docio-image'; schemaVersion: 5; resourceUri: string; source: SourceDto;
-  image: { attachmentRef: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'; width: number; height: number; bytes: number;
-    name?: string; originalDimensions?: { width: number; height: number }; observation?: string };
+export interface ImageAttachmentData {
+  attachmentRef: string;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+  width: number;
+  height: number;
+  bytes: number;
+  name?: string;
+  originalDimensions?: { width: number; height: number };
+  observation?: string;
+}
+export interface ImageReadItem {
+  resourceUri: string;
   label: ImageLabel;
+  image: ImageAttachmentData;
+}
+export interface ImageReadResult extends SourceChangeNotice {
+  kind: 'docio-image';
+  schemaVersion: 5;
+  root: string;
+  source: SourceDto;
+  dpi?: number;
+  unitTotal?: number;
+  images: ImageReadItem[];
   notes: ReadingNote[];
 }
 export interface ImageLabel {
@@ -185,13 +204,22 @@ export interface ImageLabel {
   total?: number;
   sheet?: string;
   range?: string;
-  evidence: 'rendered page' | 'embedded image' | 'saved preview' | 'page crop' | 'worksheet range';
+  evidence: 'rendered page' | 'embedded image' | 'saved preview' | 'page crop' | 'worksheet range' | 'printed page';
 }
 export interface ExportFile { name: string; data: Buffer; encoding?: 'utf8' | 'binary'; width?: number; height?: number; page?: number }
 export interface ResourceRenderResult extends ImageMetadata {
   image: Buffer; resourceUri: string; source: SourceDto; mount: string; evidenceKind: string;
   sourceHash?: string;
   label: ImageLabel; selectionLabel?: string; representation: string; alerts?: ResourceAlert[];
+}
+export interface ResourceRenderBatchResult {
+  items: ResourceRenderResult[];
+  root: string;
+  source: SourceDto;
+  sourceHash?: string;
+  dpi?: number;
+  unitTotal?: number;
+  alerts: ResourceAlert[];
 }
 export interface BundleCoverage {
   selectedProcessingComplete: boolean; projectionComplete: boolean;

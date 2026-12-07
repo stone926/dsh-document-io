@@ -69,8 +69,9 @@ async function captureModelImage(result, attachments, toolName = 'read') {
   const profiles = new Map([[model.provider, profile]]);
   const adapter = new PiAiAdapter({ profiles: () => profiles, resolveApiKey: async () => 'synthetic-fixture-only', resolveAttachments: () => attachments,
     auth: { credentials: new InMemoryCredentialStore(), authContext: { env: async () => undefined, fileExists: async () => false } } });
-  const capturedArgs = toolName === 'read' ? { file_path: result.value.resourceUri, view: 'image' }
-    : { file_path: result.value.source.displayPath, ...(result.value.label.index ? { page: result.value.label.index } : {}) };
+  const firstImage = result.value.images[0];
+  const capturedArgs = toolName === 'read' ? { file_path: firstImage.resourceUri, view: 'image' }
+    : { file_path: result.value.source.displayPath, ...(firstImage.label.index ? { pages: String(firstImage.label.index) } : {}) };
   const assistant = createAssistantMessage({ source: { provider: model.provider, model: model.id }, content: [{ type: 'tool-call', id: 'document-result', name: toolName, arguments: JSON.stringify(capturedArgs) }] });
   for await (const _chunk of adapter.stream({ provider: model.provider, model: model.id, messages: [assistant, replayResult(result).message] })) {}
   const blocks = captured.messages.flatMap(message => Array.isArray(message.content) ? message.content : []);
@@ -173,7 +174,7 @@ async function harness(t, overrides = {}, config = {}) {
     const resourceUri = `docio://${mount}/pages/${rendered.page ?? args.page ?? 1}/image.png`;
     const detected = rendered.sourceFormat ?? format;
     const label = args.selection ? { format: detected, unitKind: 'sheet', sheet: args.selection.sheet,
-      range: args.selection.range, evidence: 'worksheet range' }
+      ...(args.selection.range !== undefined ? { range: args.selection.range } : {}), evidence: 'worksheet range' }
       : { format: detected, unitKind: ['ppt','pptx'].includes(detected) ? 'slide' : 'page',
         index: rendered.page ?? args.page ?? 1, total: rendered.pageCount ?? 1, evidence: 'rendered page' };
     return { ...rendered, resourceUri, source: sourceDto(source, detected, mount), label, selectionLabel,
@@ -310,7 +311,7 @@ test('Host workbook read, navigation and text exports use source content', async
   await writeFile(join(h.directory, pdf), '%PDF-synthetic');
   const malformed = await h.call('read', { file_path: pdf });
   assert.equal(malformed.error.info.code, 'DOCUMENT_CORRUPT');
-  const raster = await h.call('read', { file_path: pdf, view: 'image', page: 1 });
+  const raster = await h.call('read', { file_path: pdf, view: 'image', pages: '1' });
   assert.equal(raster.error.info.code, 'DOCUMENT_CORRUPT');
   const withImages = await h.call('export', { file_path: pdf, format: 'json', include_assets: true, output_dir: 'pdf-pages' });
   assert.equal(withImages.error.info.code, 'DOCUMENT_CORRUPT');
@@ -371,7 +372,7 @@ test('seven document suffixes are hints; invalid selector syntax rejects before 
   for (const args of [{ file_path: 'a.txt', sheet: 'Exact' }, { file_path: 'a.pdf', range: 'A1' }, { file_path: 'a.xlsx', range: 'A1' }, { file_path: 'a.xls', sheet: 'Exact', range: 'A1:Z10' }]) {
     await assert.rejects(read.execute(args, {}), { code: 'INVALID_ARGS' });
   }
-  for (const args of [{ file_path: 'a.xlsx', page: 1, sheet: 'Exact', range: 'A1' }]) {
+  for (const args of [{ file_path: 'a.xlsx', pages: '1', sheet: 'Exact', range: 'A1' }]) {
     await assert.rejects(image.execute(args, {}), { code: 'INVALID_ARGS' });
   }
 });
@@ -411,9 +412,9 @@ test('real registry exposes workbook selection and propagates canonical identity
 test('workbook printed page is explicit and uses durable native attachment', async t => {
   const h = await harness(t);
   await writeFile(join(h.directory, 'book.xls'), 'controlled mock input');
-  const result = await h.call('read_image', { file_path: 'book.xls', page: 1 });
+  const result = await h.call('read_image', { file_path: 'book.xls', pages: '1' });
   assert.equal(result.isError, false, JSON.stringify(result.error));
-  assert.equal(result.value.label.unitKind, 'page');
+  assert.equal(result.value.images[0].label.unitKind, 'page');
   assert.match(result.content[0].text, /xls page 1 of 1/);
   assert.match(result.content[0].text, /rendered page/);
   assert.equal(result.content[1].type, 'image');
@@ -432,7 +433,7 @@ test('total deadline aborts authorization and backend work and prevents attachme
   let rendered = false;
   h.backend.render = async () => { rendered = true; throw new Error('must not render'); };
   h.ctx.llm.resolveModelInfo = async (_provider, _model, signal) => { await pause(signal); return { inputModalities: ['image'] }; };
-  const image = await h.call('read_image', { file_path: 'late.xlsx', page: 1 });
+  const image = await h.call('read_image', { file_path: 'late.xlsx', pages: '1' });
   assert.match(image.error.message, /timed out|deadline exceeded/i, JSON.stringify(image));
   assert.equal(rendered, false);
 });
@@ -441,9 +442,9 @@ test('a source changed during attachment save cannot publish a successful image'
   const h = await harness(t);
   const path = join(h.directory, 'changed.pdf');
   await writeFile(path, '%PDF- source');
-  const save = h.attachments.saveImage.bind(h.attachments);
-  h.attachments.saveImage = async (...args) => { const result = await save(...args); await writeFile(path, '%PDF- new source version'); return result; };
-  const result = await h.call('read_image', { file_path: path, page: 1 });
+  const save = h.attachments.saveImages.bind(h.attachments);
+  h.attachments.saveImages = async (...args) => { const result = await save(...args); await writeFile(path, '%PDF- new source version'); return result; };
+  const result = await h.call('read_image', { file_path: path, pages: '1' });
   assert.match(result.error.message, /source changed/i, JSON.stringify(result));
 });
 
@@ -451,10 +452,10 @@ test('caller cancellation after attachment save retains the native cancellation 
   const h = await harness(t);
   await writeFile(join(h.directory, 'cancel.pdf'), '%PDF- source');
   const caller = new AbortController();
-  const save = h.attachments.saveImage.bind(h.attachments);
-  h.attachments.saveImage = async (...args) => { const ref = await save(...args); caller.abort('caller stopped'); return ref; };
+  const save = h.attachments.saveImages.bind(h.attachments);
+  h.attachments.saveImages = async (...args) => { const ref = await save(...args); caller.abort('caller stopped'); return ref; };
   const batch = await h.ctx.tools.execute({
-    calls: [{ type: 'tool-call', id: 'cancel-save', name: 'read_image', arguments: JSON.stringify({ file_path: 'cancel.pdf', page: 1 }) }],
+    calls: [{ type: 'tool-call', id: 'cancel-save', name: 'read_image', arguments: JSON.stringify({ file_path: 'cancel.pdf', pages: '1' }) }],
     signal: caller.signal,
     agent: h.main,
   });
@@ -496,7 +497,8 @@ test('document canonical schema, complete windows, safe envelope and descendant 
   assert.equal(second.value.lines[0].text, 'Last line');
   assert.equal(second.value.source.displayPath, first.value.source.displayPath);
   const schema = h.ctx.tools.schemas(child).find(tool => tool.name === 'read_image');
-  assert.equal(schema.parameters.properties.page.type, 'integer');
+  assert.equal(schema.parameters.properties.pages.type, 'string');
+  assert.equal(schema.parameters.properties.dpi.type, 'integer');
   assert.ok(h.ctx.tools.get('read', child).output.schema.oneOf.some(branch => branch.properties?.kind?.const === 'docio-text'));
 });
 
@@ -564,16 +566,16 @@ test('read_image reports detected source format instead of the misleading suffix
     return {image:PNG,width:1,height:1,page:1,pageCount:1,format:'pdf',sourceFormat:'docx',renderer:'fixture',warnings:[]};
   }});
   await writeFile(join(h.directory,'misnamed.doc'),'controlled OOXML fixture');
-  const result=await h.call('read_image',{file_path:'misnamed.doc',page:1});
+  const result=await h.call('read_image',{file_path:'misnamed.doc',pages:'1'});
   assert.equal(result.isError,false,JSON.stringify(result.error));
-  assert.equal(result.value.label.format,'docx');
-  assert.equal(replayResult(result).meta.docio.resourceUri,result.value.resourceUri);
+  assert.equal(result.value.images[0].label.format,'docx');
+  assert.equal(replayResult(result).meta.docio.resourceUri,result.value.images[0].resourceUri);
 });
 
 test('native durable attachment is saved and replayable; ordinary image branch reuses original', async t => {
   const h = await harness(t);
   await writeFile(join(h.directory, 'page.pdf'), '%PDF- test');
-  const rendered = await h.call('read_image', { file_path: 'page.pdf', page: 1 });
+  const rendered = await h.call('read_image', { file_path: 'page.pdf', pages: '1' });
   assert.equal(rendered.isError, false, JSON.stringify(rendered));
   assert.equal(rendered.content.length, 2);
   assert.equal(rendered.content[1].type, 'image');
@@ -581,17 +583,17 @@ test('native durable attachment is saved and replayable; ordinary image branch r
   assert.ok(stored.data.length);
   const replay = replayResult(rendered);
   assert.deepEqual(replay.message.content, rendered.content);
-  assert.equal(rendered.value.label.index, 1);
-  assert.equal(replay.meta.docio.resourceUri, rendered.value.resourceUri);
+  assert.equal(rendered.value.images[0].label.index, 1);
+  assert.equal(replay.meta.docio.resourceUri, rendered.value.images[0].resourceUri);
   assert.ok((await h.attachments.readImage(replay.message.content[1].attachment)).data.length);
   await captureModelImage(rendered, h.attachments, 'read_image');
   await writeFile(join(h.directory, 'extensionless'), PNG);
-  const original = await h.call('read_image', { file_path: 'extensionless', page: 1 });
+  const original = await h.call('read_image', { file_path: 'extensionless', pages: '1' });
   assert.equal(original.isError, false, JSON.stringify(original));
   assert.equal(original.content[1].type, 'image');
   assert.equal(h.calls(), 1);
-  for (const page of [0, -1, 1.5, 2]) {
-    const result = await h.call('read_image', { file_path: 'extensionless', page });
+  for (const pages of ['0', '-1', '1.5', '2', '1-2']) {
+    const result = await h.call('read_image', { file_path: 'extensionless', pages });
     assert.equal(result.isError, true);
   }
 });
@@ -600,7 +602,7 @@ test('nonvision route rejects before backend work', async t => {
   const h = await harness(t);
   h.ctx.llm.resolveModelInfo = async () => ({ inputModalities: ['text'] });
   await writeFile(join(h.directory, 'page.pdf'), '%PDF- test');
-  const result = await h.call('read_image', { file_path: 'page.pdf', page: 1 });
+  const result = await h.call('read_image', { file_path: 'page.pdf', pages: '1' });
   assert.equal(result.isError, true);
   assert.equal(h.calls(), 0);
 });
@@ -992,7 +994,7 @@ test('agent disposal during its own registration cannot publish a binding or con
   const victim = h.agent();
   let started = false, disposal;
   h.ctx.on('tools/change', () => {
-    if (started || !h.ctx.tools.get('read_image', victim)?.parameters.properties.page) return;
+    if (started || !h.ctx.tools.get('read_image', victim)?.parameters.properties.pages) return;
     started = true;
     disposal = h.ctx.serial('agent/disposed', { agent: victim });
   });
@@ -1061,7 +1063,7 @@ test('restarting during a synchronous registration notification retires the old 
   const newcomer = h.agent();
   let restart;
   const unobserve = h.ctx.on('tools/change', () => {
-    if (restart || !h.ctx.tools.get('read_image', newcomer)?.parameters.properties.page) return;
+    if (restart || !h.ctx.tools.get('read_image', newcomer)?.parameters.properties.pages) return;
     restart = h.owner.restart();
   });
   t.after(unobserve);
@@ -1073,7 +1075,7 @@ test('restarting during a synchronous registration notification retires the old 
   assert.equal(h.ctx.tools.get('export', newcomer), undefined);
   await restart;
   assert.equal(h.closeCalls(), 1);
-  assert.ok(h.ctx.tools.get('read_image', newcomer)?.parameters.properties.page);
+  assert.ok(h.ctx.tools.get('read_image', newcomer)?.parameters.properties.pages);
   assert.ok(h.ctx.tools.get('read', newcomer)?.parameters.properties.view);
   assert.ok(h.ctx.tools.get('export', newcomer));
 });
@@ -1102,23 +1104,28 @@ test('ancestor tool unload/rebind removes revoked closures in root and descendan
 const realBackendEnabled = Boolean(process.env.DSH_DOCUMENT_TEST_FIXTURES);
 test('optional range selector has a distinct native result and rejects mixed or incomplete selectors before backend work', async t => {
   let renders = 0;
+  let lastSelection;
   const h = await harness(t, { async render({ selection, page }) {
     renders++;
     assert.equal(page, undefined);
-    assert.deepEqual(selection, { sheet: ' 预算 ', range: 'A1:D2' });
+    lastSelection = selection;
     return { image: PNG, renderer: 'test-range', renderId: 'range-fixture', coordinateSpace: 'css-pixels-96dpi', rectangle: { x: 0, y: 0, width: 1, height: 1 }, warnings: [] };
   } }, { enableWorksheetRangeImages: true });
   await writeFile(join(h.directory, 'book.xlsx'), 'synthetic');
   const schema = h.ctx.tools.schemas(h.main).find(tool => tool.name === 'read_image');
   assert.ok(schema.parameters.properties.sheet && schema.parameters.properties.range);
-  for (const args of [{ sheet: ' 预算 ' }, { range: 'A1:D2' }, { sheet: ' 预算 ', range: 'A1:D2', page: 1 }, { sheet: ' 预算 ', range: 'A:A' }]) {
+  for (const args of [{ range: 'A1:D2' }, { sheet: ' 预算 ', range: 'A1:D2', pages: '1' }, { sheet: ' 预算 ', range: 'A:A' }]) {
     assert.equal((await h.call('read_image', { file_path: 'book.xlsx', ...args })).isError, true);
   }
   assert.equal(renders, 0);
+  const wholeSheet = await h.call('read_image', { file_path: 'book.xlsx', sheet: ' 预算 ' });
+  assert.equal(wholeSheet.isError, false, JSON.stringify(wholeSheet.error));
+  assert.deepEqual(lastSelection, { sheet: ' 预算 ' });
   const result = await h.call('read_image', { file_path: 'book.xlsx', sheet: ' 预算 ', range: '$a$1:D2' });
   assert.equal(result.isError, false, JSON.stringify(result.error));
-  assert.equal(result.value.label.range, 'A1:D2');
-  assert.equal(result.value.label.evidence, 'worksheet range');
+  assert.deepEqual(lastSelection, { sheet: ' 预算 ', range: 'A1:D2' });
+  assert.equal(result.value.images[0].label.range, 'A1:D2');
+  assert.equal(result.value.images[0].label.evidence, 'worksheet range');
   assert.match(result.content[0].text, /worksheet range/);
   assert.doesNotMatch(result.content[0].text, /Page:/);
   assert.equal(result.content[1].type, 'image');
@@ -1167,7 +1174,7 @@ nativeOfficeTest('real Host XLSX images and PNG bundles work', {
   provider = new OfficeKit(h.ctx, OfficeKit.Config({ outputDirectory: join(root, 'office-outputs'), maxConcurrentConversions: 1 }));
   const book = 'native-visual.xlsx';
   await writeFile(join(h.directory, book), await readFile(join(process.env.DSH_DOCUMENT_TEST_FIXTURES, 'sample.xlsx')));
-  const cases = [{ label: 'print', read: { page: 1 }, export: { pages: '1' }, relativePath: 'page-0001.png', kind: 'page' }];
+  const cases = [{ label: 'print', read: { pages: '1' }, export: { pages: '1' }, relativePath: 'page-0001.png', kind: 'page' }];
   if (enableWorksheetRangeImages) {
     const selection = { sheet: '预算 Sheet', range: 'A1:E5' };
     cases.push({ label: 'range', read: selection, export: selection, relativePath: 'image.png', kind: 'sheet' });
@@ -1176,11 +1183,11 @@ nativeOfficeTest('real Host XLSX images and PNG bundles work', {
     const result = await h.call('read_image', { file_path: book, ...example.read });
     assert.equal(result.isError, false, JSON.stringify(result.error));
     assert.equal(result.value.source.format, 'xlsx');
-    assert.equal(result.value.label.unitKind, example.kind);
+    assert.equal(result.value.images[0].label.unitKind, example.kind);
     const attached = await captureModelImage(result, h.attachments, 'read_image');
-    const continued = await h.call('read_image', { file_path: result.value.resourceUri });
+    const continued = await h.call('read_image', { file_path: result.value.images[0].resourceUri });
     assert.equal(continued.isError, false, JSON.stringify(continued.error));
-    assert.equal(continued.value.resourceUri, result.value.resourceUri);
+    assert.equal(continued.value.images[0].resourceUri, result.value.images[0].resourceUri);
     const bundle = await h.call('export', { file_path: book, format: 'png', output_dir: `xlsx-${example.label}`, ...example.export });
     assert.equal(bundle.isError, false, JSON.stringify(bundle.error));
     assert.equal(bundle.value.source.format, 'xlsx');
@@ -1216,11 +1223,11 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
     assert.equal(text.meta.docio.kind, 'docio-text');
     assert.equal(text.meta.docio.resourceUri, `docio://${file}`);
     if (file.endsWith('.docx')) assert.equal(text.value.source.locationKind, 'structural');
-    const image = await h.call('read', { file_path: path, view: 'image', page: 1 });
+    const image = await h.call('read', { file_path: path, view: 'image', pages: '1' });
     assert.equal(image.isError, false, `${file}: ${JSON.stringify(image.error)}`);
     assert.equal(image.value.kind, 'docio-image');
     assert.equal(image.value.source.format, file.split('.').at(-1));
-    assert.match(image.value.resourceUri, /\/(pages|slides)\/1\/image\.png$/);
+    assert.match(image.value.images[0].resourceUri, /\/(pages|slides)\/1\/image\.png$/);
     assert.equal(image.content[1].type, 'image');
     const replay = replayResult(image);
     assert.deepEqual(replay.message.content, image.content);
@@ -1280,17 +1287,17 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
     assert.ok(text.value.lines.some(line => line.text.includes(marker)), `${file}: missing semantic marker ${marker}`);
     assert.match(text.content[0].text, /converted/i);
     assert.deepEqual(await readFile(path), before);
-    const image = await h.call('read', { file_path: path, view: 'image', page: 1 });
+    const image = await h.call('read', { file_path: path, view: 'image', pages: '1' });
     assert.equal(image.isError, false, `${file}: ${JSON.stringify(image.error)}`);
     assert.equal(image.meta.docio.kind, 'docio-image');
     assert.equal(image.value.source.format, file.split('.').at(-1));
-    if (file.endsWith('.ppt')) assert.match(image.value.resourceUri, /\/slides\/1\/image\.png$/);
+    if (file.endsWith('.ppt')) assert.match(image.value.images[0].resourceUri, /\/slides\/1\/image\.png$/);
     await assertRealImagePixels(await captureModelImage(image, h.attachments));
   }
-  const workbookImage = await h.call('read', { file_path: join(fixtures, 'sample.xlsx'), view: 'image', page: 1 });
+  const workbookImage = await h.call('read', { file_path: join(fixtures, 'sample.xlsx'), view: 'image', pages: '1' });
   assert.equal(workbookImage.isError, false, JSON.stringify(workbookImage.error));
   assert.equal(workbookImage.value.source.format, 'xlsx');
-  assert.match(workbookImage.value.resourceUri, /\/pages\/1\/image\.png$/);
+  assert.match(workbookImage.value.images[0].resourceUri, /\/pages\/1\/image\.png$/);
   await assertRealImagePixels(await captureModelImage(workbookImage, h.attachments));
   assert.deepEqual(await readFile(join(fixtures, 'sample.xlsx')), workbookSource);
   if (enableWorksheetRangeImages) {
@@ -1299,21 +1306,21 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
       const beforeCalls = officeCalls;
       const image = await h.call('read', { ...args, view: 'image' });
       assert.equal(image.isError, false, JSON.stringify(image.error));
-      assert.match(image.value.resourceUri, /\/sheets\/s1\/ranges\/A1-[A-Z]+\d+\/image\.png$/);
-      assert.equal(image.value.label.sheet, args.sheet);
-      assert.equal(image.value.label.range, args.range);
+      assert.match(image.value.images[0].resourceUri, /\/sheets\/s1\/ranges\/A1-[A-Z]+\d+\/image\.png$/);
+      assert.equal(image.value.images[0].label.sheet, args.sheet);
+      assert.equal(image.value.images[0].label.range, args.range);
       assert.doesNotMatch(image.content[0].text, /Page: undefined/);
       await assertRealImagePixels(await captureModelImage(image, h.attachments));
       const repeated = await h.call('read', { ...args, view: 'image' });
-      assert.equal(repeated.value.resourceUri, image.value.resourceUri);
-      assert.equal(repeated.value.image.width, image.value.image.width);
+      assert.equal(repeated.value.images[0].resourceUri, image.value.images[0].resourceUri);
+      assert.equal(repeated.value.images[0].image.width, image.value.images[0].image.width);
       assert.equal(officeCalls, beforeCalls, 'region image must not masquerade as provider PDF crop');
     }
   }
-  const hidden = await h.call('read', { file_path: join(fixtures, 'sample.pptx'), view: 'image', page: 2 });
+  const hidden = await h.call('read', { file_path: join(fixtures, 'sample.pptx'), view: 'image', pages: '2' });
   if (hidden.isError) assert.match(hidden.error.message, /mapping|hidden|slide/i);
-  else { assert.match(hidden.value.resourceUri, /\/slides\/2\/image\.png$/); await captureModelImage(hidden, h.attachments); }
-  const durable = await h.call('read', { file_path: join(fixtures, 'sample.pdf'), view: 'image', page: 2 });
+  else { assert.match(hidden.value.images[0].resourceUri, /\/slides\/2\/image\.png$/); await captureModelImage(hidden, h.attachments); }
+  const durable = await h.call('read', { file_path: join(fixtures, 'sample.pdf'), view: 'image', pages: '2' });
   assert.equal(durable.isError, false, JSON.stringify(durable.error));
   const exports = [];
   for (const file of ['sample.pdf', 'sample.docx', 'sample-visible.pptx', 'sample.xlsx']) {
@@ -1674,7 +1681,7 @@ test('native tool errors retain the curated backend diagnostic without exposing 
 test('document image aliases have identical wire values, text and attachment metadata', async t => {
   const h = await harness(t, {}, { enableWorksheetRangeImages: true });
   const selections = [
-    ['a.pdf', { page: 1 }], ['a.docx', { page: 1 }], ['a.pptx', { page: 1 }],
+    ['a.pdf', { pages: '1' }], ['a.docx', { pages: '1' }], ['a.pptx', { pages: '1' }],
     ['a.xlsx', { sheet: 'Sheet', range: 'A1:D2' }], ['a.epub', {}],
   ];
   for (const [name, selectors] of selections) {
@@ -1694,6 +1701,6 @@ test('document image aliases have identical wire values, text and attachment met
     assert.deepEqual(read.content, alias.content);
     assert.deepEqual(read.meta, alias.meta);
     assert.equal(read.content[1].type, 'image');
-    assert.equal(read.meta.docio.resourceUri, read.value.resourceUri);
+    assert.equal(read.meta.docio.resourceUri, read.value.images[0].resourceUri);
   }
 });

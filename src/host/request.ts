@@ -2,7 +2,8 @@ import { extname } from 'node:path';
 import { isImageResourceRoute, parseResourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { normalizeSelection } from '../selection.js';
 import type { Selection } from '../service-types.js';
-import type { AdapterCaps } from '../config.js';
+import { MAX_TOOL_RENDER_DPI, MIN_RENDER_DPI, type AdapterCaps } from '../config.js';
+import { parsePages, parsePageSelection, type PageSelection } from '../export-options.js';
 import { readArgumentsV5 } from './schemas.js';
 import { documentFormat, IMAGE_EXTENSIONS, looksLikeDocioPath } from './source.js';
 import { codePointLength, quote } from '../presentation/escape.js';
@@ -12,7 +13,6 @@ import { isRecord } from './values.js';
 export interface ToolArgs {
   file_path: string;
   view?: string;
-  page?: number;
   offset?: number;
   limit?: number;
   pattern?: string;
@@ -20,11 +20,16 @@ export interface ToolArgs {
   range?: string;
   format?: string;
   pages?: string;
+  dpi?: number;
   include_assets?: boolean;
+  recalculate?: boolean;
   output_dir?: string;
   command?: string;
   path?: string;
 }
+
+const EXPORT_ONLY_ARGS = new Set(['format', 'output_dir', 'include_assets', 'recalculate']);
+const READ_ONLY_ARGS = new Set(['view', 'offset', 'limit', 'pattern']);
 
 export function requireArguments(input: unknown, declared?: object): ToolArgs {
   if (!isRecord(input) || Array.isArray(input)) {
@@ -32,6 +37,15 @@ export function requireArguments(input: unknown, declared?: object): ToolArgs {
   }
   const undeclared = declared && Object.keys(input).find(key => !Object.hasOwn(declared, key));
   if (undeclared !== undefined) {
+    if (undeclared === 'page') {
+      throw new HostDocumentError('INVALID_ARGS', 'page is not a declared argument; use pages (for example pages="3" or pages="1-5")');
+    }
+    if (EXPORT_ONLY_ARGS.has(undeclared)) {
+      throw new HostDocumentError('INVALID_ARGS', `${quote(undeclared, 80)} is not a declared argument; it applies only to export`);
+    }
+    if (READ_ONLY_ARGS.has(undeclared)) {
+      throw new HostDocumentError('INVALID_ARGS', `${quote(undeclared, 80)} is not a declared argument; it applies only to read`);
+    }
     throw new HostDocumentError('INVALID_ARGS', `${quote(undeclared, 80)} is not a declared argument`);
   }
   return input as unknown as ToolArgs;
@@ -40,6 +54,13 @@ export function requireArguments(input: unknown, declared?: object): ToolArgs {
 export function positive(value: number, name: string): number {
   if (!Number.isSafeInteger(value) || value < 1) {
     throw new HostDocumentError('INVALID_ARGS', `${name} must be a positive integer`);
+  }
+  return value;
+}
+
+export function validateDpi(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < MIN_RENDER_DPI || value > MAX_TOOL_RENDER_DPI) {
+    throw new HostDocumentError('INVALID_ARGS', `dpi must be an integer from ${MIN_RENDER_DPI} to ${MAX_TOOL_RENDER_DPI}`);
   }
   return value;
 }
@@ -55,6 +76,9 @@ type DocumentRead = {
   args: ToolArgs;
   format?: string;
   isResource: boolean;
+  page?: number;
+  pagesSelection?: PageSelection;
+  dpi?: number;
   selection?: Selection;
 } & ({ kind: 'document-text' | 'document-image' | 'document-outline' }
   | { kind: 'document-search'; pattern: string });
@@ -92,7 +116,7 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
   const format = isResource ? undefined : documentFormat(args.file_path);
   const imageFile = isResource ? imageRoute : IMAGE_EXTENSIONS.has(extname(args.file_path).toLowerCase());
   const image = view === 'image' || view === 'auto' && imageFile;
-  const selectors = args.page !== undefined || args.sheet !== undefined || args.range !== undefined;
+  const selectors = args.pages !== undefined || args.sheet !== undefined || args.range !== undefined;
   const navigation = pattern !== undefined || outline;
   if (route === VERSION_HISTORY_ROUTE && (navigation || image)) {
     throw new HostDocumentError('INVALID_ARGS', 'Version history requires a text read. Use offset or limit to select entries.');
@@ -104,41 +128,53 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
     if (navigation) {
       throw new HostDocumentError('INVALID_ARGS', 'search and outline apply only to documents');
     }
-    if (selectors || image && (args.limit !== undefined || args.offset !== undefined)) {
+    if (selectors || args.dpi !== undefined || image && (args.limit !== undefined || args.offset !== undefined)) {
       throw new HostDocumentError('INVALID_ARGS', image
-        ? 'offset, limit, page, sheet and range do not apply to ordinary image files'
-        : 'page, sheet and range apply only to documents');
+        ? 'offset, limit, pages, dpi, sheet and range do not apply to ordinary image files'
+        : 'pages, dpi, sheet and range apply only to documents');
     }
     return { kind: image ? 'ordinary-image' : 'ordinary-text', args };
   }
-  if (isResource && selectors) {
-    throw new HostDocumentError('INVALID_ARGS', 'a docio resource URI already selects its page, sheet and range');
+  if (isResource && (selectors || args.dpi !== undefined)) {
+    throw new HostDocumentError('INVALID_ARGS', 'a docio resource URI already selects its pages, sheet, range, and rendering');
   }
   if (image && (args.offset !== undefined || args.limit !== undefined)) {
     throw new HostDocumentError('INVALID_ARGS', 'offset and limit apply only to text views');
   }
-  if (args.page !== undefined) positive(args.page, 'page');
+  if (!image && args.dpi !== undefined) {
+    throw new HostDocumentError('INVALID_ARGS', 'dpi applies only to image views');
+  }
   if (args.offset !== undefined) positive(args.offset, 'offset');
   if (args.limit !== undefined && positive(args.limit, 'limit') > caps.readLimit) {
     throw new HostDocumentError('INVALID_ARGS', `limit must be less than or equal to ${caps.readLimit}`);
   }
-  if (args.page !== undefined && (args.sheet !== undefined || args.range !== undefined)) {
-    throw new HostDocumentError('INVALID_ARGS', 'page and sheet/range are mutually exclusive');
+  if (args.pages !== undefined && (args.sheet !== undefined || args.range !== undefined)) {
+    throw new HostDocumentError('INVALID_ARGS', 'pages and sheet/range are mutually exclusive');
+  }
+  const dpi = args.dpi !== undefined ? validateDpi(args.dpi) : undefined;
+  let singlePage: number | undefined;
+  let pagesSelection: PageSelection | undefined;
+  if (args.pages !== undefined) {
+    if (image) {
+      pagesSelection = parsePageSelection(args.pages, caps.maxReadImages, 'inspect');
+    } else {
+      if (typeof args.pages === 'string' && args.pages.trim() === 'all') {
+        throw new HostDocumentError('INVALID_ARGS', 'text views accept a single page (e.g. pages="3"); omit pages to read the whole document, or use view="image" for multiple pages');
+      }
+      const parsed = parsePages(args.pages, caps.maxDocumentPages, 'inspect')!;
+      if (parsed.length !== 1) {
+        throw new HostDocumentError('INVALID_ARGS', 'text views accept a single page (e.g. pages="3"); omit pages to read the whole document, or use view="image" for multiple pages');
+      }
+      singlePage = parsed[0];
+    }
   }
   const selection = args.sheet !== undefined || args.range !== undefined ? normalizeSelection('xlsx', args, caps) : undefined;
-  if (image && selection) {
-    if (!caps.enableWorksheetRangeImages) {
-      throw new HostDocumentError('INVALID_ARGS', 'worksheet-range images are not enabled', {
-        stage: 'inspect', reason: 'worksheet-render-unavailable',
-      });
-    }
-    if (!selection.sheet || !selection.range) {
-      throw new HostDocumentError('INVALID_ARGS', 'worksheet images require an exact sheet and range', {
-        reason: 'selector-required',
-      });
-    }
+  if (image && selection && !caps.enableWorksheetRangeImages) {
+    throw new HostDocumentError('INVALID_ARGS', 'worksheet-range images are not enabled', {
+      stage: 'inspect', reason: 'worksheet-render-unavailable',
+    });
   }
-  const document = { args, format, isResource, selection };
+  const document = { args, format, isResource, page: singlePage, pagesSelection, dpi, selection };
   if (pattern !== undefined) {
     return { kind: 'document-search', pattern, ...document };
   }

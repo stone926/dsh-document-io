@@ -176,7 +176,7 @@ export async function inspectXlsx(bytes: Buffer, config: DocumentConfig, signal?
 
 export async function prepareXlsxRange(bytes: Buffer, config: DocumentConfig, selection: Selection = {}, signal?: AbortSignal) {
   const chosen = normalizeSelection('xlsx', selection, config);
-  if (!chosen?.sheet || !chosen.range) throw new DocumentError('INVALID_ARGS', 'Workbook image preparation requires an exact worksheet and closed range.');
+  if (!chosen?.sheet) throw new DocumentError('INVALID_ARGS', 'Workbook image preparation requires an exact worksheet name.');
   const budget = new WorkbookBudget(config, signal);
   const book = await openWorkbook(bytes, config, budget, signal);
   await validateWorkbookArchive(book, budget, signal);

@@ -11,8 +11,8 @@ const READ_DESCRIPTION_SUFFIX =
   + 'lines for one column, or as rNcM="text" records, where rNcM is row N, column M, rNcM:rPcQ is a merged '
   + 'area and a position without a record is empty. In a cell record, … marks characters left out and a '
   + 'final [+N chars path] gives their count and the resource of the complete cell. '
-  + 'Use view="image" and page=N for a physical page or slide. PDF [page N] marks the physical '
-  + 'page. Native PDF text can lose tables, formulas or layout, so verify them with the page image. For a '
+  + 'Use view="image" with pages (such as "3", "1-5", "1,3,5", or "all"; omit to render the whole document or all visible worksheets within budget) and optional dpi (24-600) to inspect pages, slides, or worksheet areas. '
+  + 'PDF [page N] marks the physical page. Native PDF text can lose tables, formulas or layout, so verify them with the page image. For a '
   + 'workbook, select the exact sheet name and optionally an A1 range. Use the recalculated/ route prefix '
   + 'for XLSX recalculated results. Worksheet and range readings have raw.json for extracted records and '
   + 'data.json for audit details in the same directory. For source evidence, read data.json, source-map.json, '
@@ -37,7 +37,8 @@ export interface ReadParameterDescriptions {
   file_path: string;
   offset: string;
   view: string;
-  page: string;
+  pages: string;
+  dpi: string;
   sheet: string;
   range: string;
   pattern: string;
@@ -46,12 +47,13 @@ export interface ReadParameterDescriptions {
 export const READ_PARAMETER_DESCRIPTIONS: Readonly<ReadParameterDescriptions> = Object.freeze({
   file_path: 'Native/provider path, supported file URI, or an absolute docio resource URI.',
   offset: 'Positive 1-based offset within the selected text view.',
-  view: 'auto reads native text/images or document text; image returns one image; outline lists document headings and units.',
-  page:
-    '1-based physical PDF page (including covers and blank/scanned pages), source slide, or rendered Office '
-    + 'page; PDF [page n] uses this same physical sequence.',
+  view: 'auto reads native text/images or document text; image returns one or more rendered images; outline lists document headings and units.',
+  pages:
+    '1-based page or slide selection such as "3", "1-5", "1,3,5", or "all". Text views accept a single page (e.g. "3"); '
+    + 'image views accept single pages, ranges, or "all" (omitting renders the whole document within image limits). PDF [page n] uses this same physical sequence.',
+  dpi: 'Image views only: rasterization resolution from 24 to 600 DPI (defaults to configured renderDpi).',
   sheet: 'Exact XLSX/XLS worksheet name.',
-  range: 'Closed A1 cell/range; requires sheet.',
+  range: 'Closed A1 cell/range; requires sheet. Omit in image views to render the worksheet used area.',
   pattern: 'Literal text to find in document reading lines, matched without regard to case.',
 });
 
@@ -61,44 +63,53 @@ export function readLimitDescription(documentMaxLimit: number): string {
 }
 
 export function imageToolDescription(original: string, ranges: boolean): string {
-  return original + ' For documents this is read with view="image"; use page=N for a rendered page or slide.'
-    + (ranges ? ' A workbook image can select an exact sheet and A1 range.' : '');
+  return original + ' For documents this is read with view="image"; use pages="1" or pages="1-5" (or omit to render the whole document within image limits) and optional dpi (24-600).'
+    + (ranges ? ' A workbook image can select an exact sheet with an optional A1 range, or omit selectors to render all visible worksheets.' : '');
 }
 
 export interface ImageParameterDescriptions {
-  page: string;
+  pages: string;
+  dpi: string;
   sheet: string;
   range: string;
 }
 
 export const IMAGE_PARAMETER_DESCRIPTIONS: Readonly<ImageParameterDescriptions> = Object.freeze({
-  page:
-    '1-based document page or source slide (including hidden slides); required for print/export view, and '
-    + 'for multi-page documents.',
-  sheet: 'XLSX/XLS only: exact worksheet name for a saved-grid image; requires range and excludes page.',
+  pages:
+    '1-based document pages or source slides (including hidden slides), such as "3", "1-5", "1,3,5", or "all". '
+    + 'Omit to render all pages within image limits, or for workbooks to render visible worksheet areas. Excludes sheet/range.',
+  dpi: 'Rasterization resolution from 24 to 600 DPI (defaults to configured renderDpi).',
+  sheet: 'XLSX/XLS only: exact worksheet name for a saved-grid image; omit range for the used area. Excludes pages.',
   range:
-    'XLSX/XLS only: closed A1 rectangle or single cell; requires sheet. One-image limit; shrink range if too '
-    + 'large.',
+    'XLSX/XLS only: closed A1 rectangle or single cell; requires sheet. Large selections may split into multiple images within image limits.',
 });
 
 export const EXPORT_TOOL_DESCRIPTION =
   'Export a source document or docio resource to a new persistent bundle for ordinary tools. Returns '
-  + 'committed paths and manifest. Text preserves selected reading content with portable references and '
-  + 'diagnostics; markdown/html/json/csv/tsv/png provide other representations. Source saves original Word '
-  + 'bytes or a selected XML fragment. The destination directory must not exist. The result lists the main file, payload files and manifest.';
+  + 'committed paths and manifest. Supports structured representations (text, markdown, html, json, csv, tsv, png, source) '
+  + 'and full-document Office format conversions (Word: pdf, docx, odt; Excel: pdf, xlsx, ods; PowerPoint: pdf, pptx, odp). '
+  + 'Set recalculate=true on Excel workbooks to refresh formulas before exporting xlsx, ods, pdf, csv, tsv, or text/json. '
+  + 'The destination directory must not exist. The result lists the main file, payload files and manifest.';
 
 export interface ExportParameterDescriptions {
   file_path: string;
+  format: string;
   output_dir: string;
   pages: string;
+  recalculate: string;
+  dpi: string;
 }
 
 export const EXPORT_PARAMETER_DESCRIPTIONS: Readonly<ExportParameterDescriptions> = Object.freeze({
   file_path: 'Native/provider path or an absolute docio resource URI.',
+  format: 'Representation (text, markdown, html, json, csv, tsv, png, source) or Office conversion target (Word: pdf, docx, odt; Excel: pdf, xlsx, ods; PowerPoint: pdf, pptx, odp).',
   output_dir: 'New destination directory; must not already exist.',
-  pages: 'Select paginated source units such as 3 or 1,3-5; all explicitly selects every page.',
+  pages: 'Select paginated source units such as "3" or "1,3-5"; "all" explicitly selects every page.',
+  recalculate: 'XLSX/XLS only: recalculate workbook formulas before exporting xlsx, ods, pdf, csv, tsv, text, markdown, html, or json.',
+  dpi: 'PNG exports only: rasterization resolution from 24 to 600 DPI.',
 });
 
 export const SYSTEM_PROMPT_GUIDANCE =
   'Read documents as numbered text with the read tool, and resume with the file_path and offset from the footer. '
-  + 'Use the relevant page image to verify visual content or layout.';
+  + 'Use view="image" (with pages="1", pages="1-5", or omitting pages for whole short documents) to verify visual content or layout, '
+  + 'and use export to save structured bundles, converted Office/PDF files, or recalculated workbooks directly into the workspace.';

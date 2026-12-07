@@ -10,14 +10,15 @@ import { DocumentError, aborted } from './errors.js';
 import { allImagePages, checkedExportBytes, parsePages } from './export-options.js';
 import { exportDelimited, exportWorkbookPortable, isDelimitedSource } from './grid.js';
 import { distinctLeafAlerts } from './reading-facts.js';
-import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.js';
+import { isEbook, isOfficeConversionFormat, isPresentation, isWord, isWorkbook, OFFICE_CONVERSION_EXPORT_FORMATS } from './document-formats.js';
+import { exportOfficeConversion } from './office-export.js';
 import type { EbookDocument } from './ebook-parser.js';
 import type { EbookImageManifest } from './ebook-images.js';
 import { exportEbookEvidence, readEbookRaw } from './ebook-evidence.js';
 import { alert, asText, escapeHtml, fail, label, linesBytes } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { slideReadingIndex } from './resource-binding.js';
-import { ensureWorkbookDetail, ensureWorkbookSelection, workbookDetail } from './workbook-resources.js';
+import { ensureWorkbookDetail, ensureWorkbookSelection, recalculateResourceWorkbook, workbookDetail } from './workbook-resources.js';
 import { RECALCULATED_WORKBOOK, workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRoute } from './workbook-routes.js';
 import { exportWorkbookEvidence } from './workbook-evidence.js';
 import { tableHtml } from './resource-projection.js';
@@ -35,7 +36,12 @@ export interface PortableImageAsset {
 
 type PortableExport = Pick<DocumentResources,
   'bind' | 'config' | 'ensureSlide' | 'ensureUnit' | 'materializeEbookText' | 'pdf'
-  | 'flights' | 'portable' | 'project' | 'registry' | 'render' | 'service' | 'sourceDto' | 'word'>;
+  | 'flights' | 'portable' | 'project' | 'registry' | 'render' | 'renderBatch' | 'service' | 'sourceDto' | 'word'>;
+
+const SUPPORTED_EXPORT_FORMATS = new Set([
+  'text', 'markdown', 'html', 'json', 'csv', 'tsv', 'png', 'source',
+  ...OFFICE_CONVERSION_EXPORT_FORMATS,
+]);
 
 const DELIMITED_SOURCE = 'CSV/TSV export applies to a workbook, a worksheet or cell range, or one table resource '
   + '(a tables/N/grid.txt path of a presentation or book); export this selection as text, markdown, html or json.';
@@ -62,15 +68,36 @@ function portableImagePath(route: string, index: number, presentation: boolean, 
 
 export async function prepareBundleExport(owner: PortableExport, args: ServiceArgs): Promise<PreparedBundleExport> {
   const format = args.exportFormat;
-  if (!format) fail('INVALID_ARGUMENT', 'Unsupported export format.');
-  if (!['text', 'markdown', 'html', 'json', 'csv', 'tsv', 'png', 'source'].includes(format)) fail('INVALID_ARGUMENT', 'Unsupported export format.');
+  if (!format || !SUPPORTED_EXPORT_FORMATS.has(format)) fail('INVALID_ARGUMENT', 'Unsupported export format.');
   if (args.resourceUri && (args.pages !== undefined || args.selection?.sheet || args.selection?.range)) fail('INVALID_ARGUMENT', 'A resource URI already selects its content.');
   if (args.include_assets !== undefined && !['text', 'markdown', 'html', 'json'].includes(format)) fail('INVALID_ARGUMENT', 'include_assets applies only to text, markdown, html and json.');
+  if (args.dpi !== undefined && format !== 'png') fail('INVALID_ARGUMENT', 'dpi applies only to png exports.');
   if (args.pages !== undefined && args.selection?.sheet) fail('INVALID_ARGUMENT', 'pages and sheet/range are mutually exclusive.');
+  const conversion = isOfficeConversionFormat(format);
+  if (conversion && (args.pages !== undefined || args.selection?.sheet || args.selection?.range)) {
+    fail('INVALID_ARGUMENT', `${format} conversion exports the entire document and cannot be combined with pages, sheet, or range.`);
+  }
   const authorizedSource = args.source;
   const bound = await owner.bind({ ...args, intent: format === 'png' ? 'image' : 'text' });
   args = bound.args;
   const requestedRoute = args.resourceUri ? parseResourceUri(args.resourceUri).route : undefined;
+  const recalculatedRoute = requestedRoute !== undefined && requestedRoute.startsWith(RECALCULATED_WORKBOOK);
+  if (args.recalculate !== undefined) {
+    if (!isWorkbook(args.format)) fail('INVALID_ARGUMENT', 'recalculate applies only to XLS and XLSX workbooks.');
+    if (args.recalculate === false && recalculatedRoute) fail('INVALID_ARGUMENT', 'recalculate=false conflicts with a recalculated/ resource URI.');
+    if (args.recalculate === true && (format === 'png' || format === 'source')) {
+      fail('INVALID_ARGUMENT', 'recalculate cannot be combined with png or source exports.');
+    }
+  }
+  if (conversion) {
+    const allowedRoute = requestedRoute === undefined || requestedRoute === 'reading.txt'
+      || (isWorkbook(args.format) && requestedRoute === `${RECALCULATED_WORKBOOK}reading.txt`);
+    if (!allowedRoute) {
+      fail('INVALID_ARGUMENT', `${format} conversion requires a document path or document root URI (reading.txt).`);
+    }
+    const shouldRecalculate = args.recalculate === true || recalculatedRoute;
+    return exportOfficeConversion(owner, bound, format, shouldRecalculate);
+  }
   const imageArgs = { ...args, ...(bound.state.source.embedding && { source: authorizedSource }),
     ...(requestedRoute && { resourceUri: resourceUri(owner.registry.addressName(bound.state.mount), requestedRoute, bound.version) }),
     expectedResourceMount: bound.state.mount };
@@ -84,10 +111,26 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
   let state = bound.state;
   let route = requestedRoute ?? 'reading.txt';
   if (format !== 'png' && isWorkbook(state.format)) {
-    const selection = args.resourceUri
-      ? !state.resources[route] && (workbookReadingRoute.test(route) || workbookSelectionSidecarRoute.test(route)) && route
-      : args.selection?.sheet && args.selection;
-    if (selection) ({ state, route } = await ensureWorkbookSelection(owner, bound, selection, args.signal));
+    if (args.recalculate === true) {
+      if (state.format !== 'xlsx') {
+        fail('INVALID_ARGUMENT', 'recalculate for text, json, markdown, html, csv, and tsv exports requires an XLSX workbook; convert XLS to xlsx with recalculate=true first.');
+      }
+      if (args.selection?.sheet) {
+        const base = await ensureWorkbookSelection(owner, { ...bound, state }, args.selection, args.signal);
+        state = base.state;
+        route = `${RECALCULATED_WORKBOOK}${base.route}`;
+      } else if (!route.startsWith(RECALCULATED_WORKBOOK)) {
+        route = `${RECALCULATED_WORKBOOK}${route}`;
+      }
+      if (!state.resources[route]) {
+        state = await recalculateResourceWorkbook(owner, { ...bound, state }, args.signal, route);
+      }
+    } else {
+      const selection = args.resourceUri
+        ? !state.resources[route] && (workbookReadingRoute.test(route) || workbookSelectionSidecarRoute.test(route)) && route
+        : args.selection?.sheet && args.selection;
+      if (selection) ({ state, route } = await ensureWorkbookSelection(owner, bound, selection, args.signal));
+    }
   }
   let resource: PublishedResource | undefined = state.resources[route]; let files: ExportFile[] = [], main: string | null = null;
   if (!resource && route === `${RECALCULATED_WORKBOOK}reading.txt`) fail('RESOURCE_NOT_FOUND', 'Read the recalculated workbook URI before exporting its result.');
@@ -106,10 +149,26 @@ export async function prepareBundleExport(owner: PortableExport, args: ServiceAr
   let alerts: ResourceAlert[] = [];
   let assets: BundleCoverage['assets'] = 'not-applicable';
   if (format === 'png') {
-    if (args.resourceUri || args.selection?.range) {
+    if (args.resourceUri) {
       const result = await owner.render(imageArgs);
       alerts.push(...(result.alerts ?? []));
       addFile({ name: 'image.png', data: result.image, width: result.width, height: result.height });
+    } else if (args.selection?.sheet) {
+      const batch = await owner.renderBatch({
+        ...imageArgs,
+        maxImages: owner.config.maxDocumentPages,
+        maxTotalImageBytes: owner.config.maxArtifactBytes,
+      });
+      alerts.push(...batch.alerts);
+      if (batch.items.length === 1) {
+        const only = batch.items[0]!;
+        addFile({ name: 'image.png', data: only.image, width: only.width, height: only.height });
+      } else {
+        for (const [index, item] of batch.items.entries()) {
+          addFile({ name: `area-${String(index + 1).padStart(4, '0')}.png`, data: item.image, width: item.width, height: item.height });
+        }
+      }
+      selection = label(state.format, undefined, args.selection);
     } else {
       if (args.pages === undefined) fail('PAGE_REQUIRED', 'PNG document export requires an explicit pages selection.');
       const selected = args.pages === 'all' ? null : parsePages(args.pages, owner.config.maxDocumentPages);

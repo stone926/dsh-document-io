@@ -268,8 +268,8 @@ test('PDF characters without a usable Unicode value are located losses; directio
   assert.deepEqual(rest.notes.map(note => [note.code, note.unit.index, note.count]),
     [['PDF_CONTROL_CHARACTERS', 2, 2], ['PDF_NONCHARACTERS', 2, 1], ['PDF_REPLACEMENT_CHARACTERS', 3, 1]]);
   const rendered = renderText(rest);
-  assert.match(rendered, /\(Note: page 2 has text decoding issues \(2 control characters as \\uXXXX, 1 Unicode noncharacter as \\uXXXX\); verify the page image - view="image", page=2\.\)/u);
-  assert.match(rendered, /\(Note: 1 character could not be decoded and appears as U\+FFFD; verify the page image - view="image", page=3\.\)/u);
+  assert.match(rendered, /\(Note: page 2 has text decoding issues \(2 control characters as \\uXXXX, 1 Unicode noncharacter as \\uXXXX\); verify the page image - view="image", pages="2"\.\)/u);
+  assert.match(rendered, /\(Note: 1 character could not be decoded and appears as U\+FFFD; verify the page image - view="image", pages="3"\.\)/u);
   assert.doesNotMatch(rendered, /known losses in this reading/u);
 });
 

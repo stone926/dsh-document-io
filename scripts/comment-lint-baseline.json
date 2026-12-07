@@ -24,13 +24,13 @@
     "file": "test/types/domain-contracts.ts",
     "text": "// @ts-expect-error Text windows cannot claim delivered image attachments.",
     "before": "read.window.next?.offset;",
-    "after": "read.image;",
+    "after": "read.images;",
     "reason": "TypeScript compiler directive that asserts the following contract violation fails to compile."
   },
   {
     "file": "test/types/domain-contracts.ts",
     "text": "// @ts-expect-error Image results cannot expose text continuation windows.",
-    "before": "read.image.attachmentRef;",
+    "before": "read.images[0]?.image.attachmentRef;",
     "after": "read.window;",
     "reason": "TypeScript compiler directive that asserts the following contract violation fails to compile."
   },
@@ -66,7 +66,7 @@
     "file": "test/types/domain-contracts.ts",
     "text": "// @ts-expect-error A delivered image attachment must include observed dimensions and bytes.",
     "before": "const missingDimensions: PreparedPicture = { pictureIndex: 0, evidenceKind: 'embedded-asset', image: Buffer.alloc(0) };",
-    "after": "const incompleteAttachment: ImageReadResult['image'] = { attachmentRef: 'image-1', mimeType: 'image/png' };",
+    "after": "const incompleteAttachment: ImageReadResult['images'][number]['image'] = { attachmentRef: 'image-1', mimeType: 'image/png' };",
     "reason": "TypeScript compiler directive that asserts the following contract violation fails to compile."
   },
   {

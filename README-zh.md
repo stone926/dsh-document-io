@@ -13,13 +13,13 @@
 
 | 格式 | 原生文本 / 搜索与大纲 | 图像渲染（`view="image"`） | 便携导出（`export`） | 运行后端 |
 | --- | --- | --- | --- | --- |
-| **PDF** | 整篇或单页原生文字、版面/分栏/线条表格投影、PUA 与字体编码恢复 | 物理页光栅化（`page`） | `text`、`markdown`、`html`、`json`、`png` | 内置 Node PDFium |
-| **DOCX** | 基于源位置的 WordGraph、表格、页眉/脚注/批注、OMML / EQ / MTEF / AxMath 公式、内嵌图片 | 内嵌图片（`docio://…/image.png`）、Office 布局页（`layout/pages/N/image.png`） | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png`、`source` | 内置 Node worker（布局 PDF 需可选 `officeKit`） |
-| **DOC** | 经 `officeKit` 归一化并带原始字段书签恢复；无 `officeKit` 时支持静态二进制正文兜底 | 内嵌/缓存图片与 Office 布局页 | 同 DOCX | Node worker + 可选 `officeKit` |
-| **PPTX** | 整份或单页文本、表格、图表、SmartArt、讲者备注、嵌入 Office 文档与 OLE 数学公式 | 源幻灯片图（`page`，含隐藏页）与内嵌图 | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png` | 内置 Node worker（幻灯片渲染需可选 `officeKit`） |
-| **PPT** | 校验旧式容器并经 `officeKit` 归一化，结合原始二进制文本/OLE 证据交叉核验 | 源幻灯片图（`page`）与内嵌图 | 同 PPTX | Node worker + `officeKit` |
-| **XLSX** | 稀疏单元格记录、公式表达式与保存缓存、合并区域、批注、绘图、隐藏表、按需重算（`recalculated/`） | 精确工作表区域图（`sheet` + `range`）与打印页（`page`） | `text`、`markdown`、`html`、`json`、`csv`、`tsv`、`png` | 内置 Node worker（区域图与重算需可选 `officeKit`） |
-| **XLS** | 校验旧式容器并经 `officeKit` 归一化 | 精确工作表区域图与打印页 | 同 XLSX | Node worker + `officeKit` |
+| **PDF** | 整篇或单页（`pages="N"`）原生文字、版面/分栏/线条表格投影、PUA 与字体编码恢复 | 单页、多页（`pages`）或整篇光栅化，支持按次 `dpi` | `text`、`markdown`、`html`、`json`、`png` | 内置 Node PDFium |
+| **DOCX** | 基于源位置的 WordGraph、表格、页眉/脚注/批注、OMML / EQ / MTEF / AxMath 公式、内嵌图片 | 内嵌图片（`docio://…/image.png`）、单页/多页或整篇 Office 布局页（`pages`、`dpi`） | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png`、`source`、`pdf`、`docx`、`odt` | 内置 Node worker（布局与转换需可选 `officeKit`） |
+| **DOC** | 经 `officeKit` 归一化并带原始字段书签恢复；无 `officeKit` 时支持静态二进制正文兜底 | 内嵌/缓存图片与单页/多页 Office 布局页 | 同 DOCX | Node worker + 可选 `officeKit` |
+| **PPTX** | 整份或单页（`pages="N"`）文本、表格、图表、SmartArt、讲者备注、嵌入 Office 文档与 OLE 数学公式 | 单页、多页或整份源幻灯片图（`pages`、`dpi`，含隐藏页）与内嵌图 | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png`、`pdf`、`pptx`、`odp` | 内置 Node worker（幻灯片渲染与转换需可选 `officeKit`） |
+| **PPT** | 校验旧式容器并经 `officeKit` 归一化，结合原始二进制文本/OLE 证据交叉核验 | 源幻灯片图（`pages`、`dpi`）与内嵌图 | 同 PPTX | Node worker + `officeKit` |
+| **XLSX** | 稀疏单元格记录、公式表达式与保存缓存、合并区域、批注、绘图、隐藏表、按需重算（`recalculated/`） | 精确选区（`sheet` + `range`）、整表已用区（`sheet`）、全部可见表（省略选择器）与打印页（`pages`、`dpi`） | `text`、`markdown`、`html`、`json`、`csv`、`tsv`、`png`、`pdf`、`xlsx`、`ods`（支持 `recalculate=true`） | 内置 Node worker（区域图、转换与重算需可选 `officeKit`） |
+| **XLS** | 校验旧式容器并经 `officeKit` 归一化 | 工作表区域图与打印页 | 同 XLSX | Node worker + `officeKit` |
 | **EPUB / AZW3 / MOBI** | 章节正文、元数据、注音（Ruby）、CSS/样式证据、嵌套表格、批注、内嵌图 | 内嵌图片（`docio://…/image.png`） | `text`、`markdown`、`html`（离线）、`json`、`csv`/`tsv`（表格）、`png`（图片叶） | 内置 Node worker（不含 DRM） |
 
 > Sharp 仅在需要探测、裁剪或转码图像时按需加载。未安装 Sharp 原生库时，文档文字读取（含基于 PDFium 的 PDF 原生文字）仍可正常工作。
@@ -67,7 +67,7 @@ dsh plugin --profile <profile-name> add <tarball>
 ```text
 # 读取文档正文窗口与指定页
 read(file_path="report.pdf", offset=1, limit=200)
-read(file_path="report.pdf", view="text", page=2)
+read(file_path="report.pdf", view="text", pages="2")
 read(file_path="notes.docx")
 read(file_path="book.epub", offset=1, limit=120)
 
@@ -75,19 +75,22 @@ read(file_path="book.epub", offset=1, limit=120)
 read(file_path="report.pdf", pattern="季度业绩", limit=20)
 read(file_path="notes.docx", view="outline")
 
-# 查看物理页、幻灯片、内嵌图及精确工作表区域图
-read(file_path="report.pdf", view="image", page=2)
-read(file_path="slides.pptx", view="image", page=3)
+# 查看单页、多页、整篇短文档、内嵌图及工作表区域图
+read(file_path="report.pdf", view="image", pages="1-3", dpi=144)
+read(file_path="slides.pptx", view="image")
 read(file_path="docio://slides.pptx/slides/2/figures/1/image.png", view="image")
+read(file_path="budget.xlsx", view="image", sheet="预算")
 read(file_path="budget.xlsx", view="image", sheet="预算", range="B3:F30")
 
 # 读取指定工作表/选区与文档版本历史
 read(file_path="budget.xlsx", sheet="预算", range="B3:F30", offset=1, limit=100)
 read(file_path="docio://report.pdf/versions")
 
-# 导出便携文件包
+# 导出便携文件包、转换后的 Office/PDF 文件及重算工作簿
 export(file_path="report.pdf", format="markdown")
-export(file_path="report.pdf", format="png", pages="1,3-5", output_dir="outputs/pages")
+export(file_path="report.pdf", format="png", pages="1,3-5", dpi=144, output_dir="outputs/pages")
+export(file_path="notes.docx", format="pdf", output_dir="outputs/pdf")
+export(file_path="budget.xlsx", format="xlsx", recalculate=true, output_dir="outputs/recalculated")
 export(file_path="budget.xlsx", format="csv", sheet="预算", range="A1:F30")
 export(file_path="book.epub", format="html", output_dir="outputs/book-html")
 ```

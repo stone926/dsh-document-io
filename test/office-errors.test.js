@@ -54,7 +54,7 @@ test('published categories preserve retryability and use category-specific advic
     ['timeout', 'DOCUMENT_TIMEOUT', true, /retry/i],
     ['source-changed', 'DOCUMENT_SOURCE_CHANGED', true, /stable file/],
     ['invalid-request', 'DOCUMENT_INVALID_ARGUMENT', false, /rejected the requested conversion or selection/],
-    ['unavailable', 'DOCUMENT_BACKEND_UNAVAILABLE', false, /installation and configuration/],
+    ['unavailable', 'DOCUMENT_BACKEND_UNAVAILABLE', false, /do not substitute system soffice/],
     ['failed', 'DOCUMENT_CONVERSION_FAILED', false, /without a classified reason; a retry succeeds only if the failure was transient/],
   ];
   for (const [reason, code, retryable, advice] of cases) {
