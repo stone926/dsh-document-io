@@ -7,7 +7,7 @@
 | 插件注册与统一配置 | [index.ts](../../src/index.ts)、[config.ts](../../src/config.ts) | [config.test.js](../../test/config.test.js)、[types/host-config.ts](../../test/types/host-config.ts) |
 | 作用域挂载、只读注册表与变更保护 | [host/mount.ts](../../src/host/mount.ts)、[tool-registry.ts](../../src/tool-registry.ts)、[fiber-lifecycle.ts](../../src/fiber-lifecycle.ts)、[host/mutation-guard.ts](../../src/host/mutation-guard.ts) | [adapter.test.js](../../test/adapter.test.js) |
 | 工具入口、参数与来源授权 | [host/read-tool.ts](../../src/host/read-tool.ts)、[host/image-tool.ts](../../src/host/image-tool.ts)、[host/export-tool.ts](../../src/host/export-tool.ts)、[host/request.ts](../../src/host/request.ts)、[host/source.ts](../../src/host/source.ts) | [host-contract.test.js](../../test/host-contract.test.js) |
-| 展示规划、渲染与 v5 合同 | [presentation/](../../src/presentation/window.ts)、[resource-uri.ts](../../src/resource-uri.ts)、[contracts.ts](../../src/contracts.ts)、[contracts/](../../src/contracts/read-v5.schema.json) | [host-errors.test.js](../../test/host-errors.test.js)、[presentation-escape.test.js](../../test/presentation-escape.test.js) |
+| 展示规划、渲染与合同 | [presentation/](../../src/presentation/window.ts)、[resource-uri.ts](../../src/resource-uri.ts)、[contracts.ts](../../src/contracts.ts)、[contracts/](../../src/contracts/read-v5.schema.json) | [host-errors.test.js](../../test/host-errors.test.js)、[presentation-escape.test.js](../../test/presentation-escape.test.js)、[export-v6-redesign.test.js](../../test/export-v6-redesign.test.js) |
 
 ## 工具挂载与作用域协调
 
@@ -28,7 +28,7 @@
 | `dpi` | 图像视图按次光栅化分辨率（24–600 整数，省略时使用 `renderDpi`）；文本/搜索/大纲视图与普通文件拒绝 |
 | `sheet` / `range` | 精确工作表名与闭合 A1 矩形/单格；`range` 要求 `sheet`，图像视图下省略 `range` 渲染该工作表已用区域 |
 
-- 返回值为 `schemaVersion: 5` 的 `docio-text`、`docio-search`、`docio-outline`、`docio-image`（含 `root`、`images[]` 数组及可选 `dpi`/`unitTotal`）或 `docio-export`，由 `contracts.ts` 在执行返回前、渲染前和元数据投影时校验结构与字段不变量。参数说明集中在 `presentation/guidance.ts`。
+- `read` / `read_image` 返回值为 `schemaVersion: 5` 的 `docio-text`、`docio-search`、`docio-outline` 或 `docio-image`（含 `root`、`images[]` 数组及可选 `dpi`/`unitTotal`），由 `contracts.ts` 在执行返回前、渲染前和元数据投影时校验结构与字段不变量；`export` 返回值为 `schemaVersion: 6` 的 `docio-export`（按 `delivery: "file" | "directory"` 区分单文件与目录交付，按需附 `assets` 与 `evidence` 摘要）。参数说明集中在 `presentation/guidance.ts`。
 - 文本输出默认按 `documentReadBytes`（16 KiB）选取窗口，整体响应受 `readMaxBytes`（50 KiB）约束；搜索（`presentation/search.ts`）与大纲（`presentation/outline.ts`）复用冻结叶行号与字节预算。
 - 图片查看先经 `assertImageRoute` 核对当前模型 `inputModalities` 含 `image`（不支持图像输入时返回 `MODEL_DOES_NOT_SUPPORT_IMAGES`），按插件预算（`maxReadImages`、`maxReadImageBytes`、`maxImageBytes`、`maxImagePixels`、`maxImageDimension`）与附件服务 `imageLimits` 逐项取较小值约束，超限整体拒绝，再通过 `attachments.saveImages` 批量提交持久化附件（无裁剪的受支持源图尽量保留原始字节）。
 - `read` 与 `read_image` 校验扩展参数 schema 并尊重原工具并发策略（`isConcurrencySafe`），同时提供文档感知的 `presentCall` 卡片视图；`export` 显式声明 `isConcurrencySafe: () => false` 与 `presentCall` 卡片视图。

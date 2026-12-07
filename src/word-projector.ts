@@ -1,3 +1,4 @@
+import { escapeHtml } from './resource-projection-utils.js';
 import { DocumentError } from './errors.js';
 import { describeFontPuaConflict } from './font-pua-diagnostics.js';
 import { isFontPuaConflict } from './font-pua-policy.js';
@@ -737,7 +738,7 @@ export interface WordPortableExportSession {
   raw: WordGraph;
   references: ResourceReference[];
   alerts: ResourceAlert[];
-  render(format?: 'all' | 'text' | 'html' | 'markdown', uri?: UriResolver): WordPortableProjection;
+  render(format?: 'all' | 'text' | 'html' | 'markdown', uri?: UriResolver, title?: string): WordPortableProjection;
 }
 
 export function prepareWordPortableExport(graph: WordGraph, route: string, options: WordProjectionOptions): WordPortableExportSession | null {
@@ -755,7 +756,7 @@ export function prepareWordPortableExport(graph: WordGraph, route: string, optio
   const idsInScope = new Set(raw.objects.map(object => object.sourceId));
   const initialReferences = storedReferences(ctx, referenceRanges(ctx, initialFlow.spans));
   const initialAlerts = storedAlerts(ctx, initialFlow.spans);
-  const render = (format: 'all' | 'text' | 'html' | 'markdown' = 'all', uri?: UriResolver): WordPortableProjection => {
+  const render = (format: 'all' | 'text' | 'html' | 'markdown' = 'all', uri?: UriResolver, title?: string): WordPortableProjection => {
     const flow = uri ? renderWordFlow(doc, ctx, { uri }) : initialFlow;
     const wantHtml = format === 'all' || format === 'html';
     const wantMarkdown = format === 'all' || format === 'markdown';
@@ -769,7 +770,7 @@ export function prepareWordPortableExport(graph: WordGraph, route: string, optio
     map.sources = map.sources.filter(source => idsInScope.has(source.sourceId));
     return {
       text,
-      html: wantHtml ? `<!doctype html>\n<html><head><meta charset="utf-8"><title>Word document</title></head><body>\n${markup}\n</body></html>\n` : '',
+      html: wantHtml ? `<!doctype html>\n<html><head><meta charset="utf-8"><title>${escapeHtml(title ?? 'Word document')}</title></head><body>\n${markup}\n</body></html>\n` : '',
       markdown, raw,
       references: uri ? storedReferences(ctx, referenceRanges(ctx, flow.spans), uri) : initialReferences,
       alerts: uri ? storedAlerts(ctx, flow.spans) : initialAlerts,

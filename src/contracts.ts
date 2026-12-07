@@ -11,10 +11,10 @@ export const readV5Schema: typeof import('./contracts/read-v5.schema.json') =
   require('./contracts/read-v5.schema.json');
 export const readArgumentsV5Schema: typeof import('./contracts/read-arguments-v5.schema.json') =
   require('./contracts/read-arguments-v5.schema.json');
-export const exportV5Schema: typeof import('./contracts/export-v5.schema.json') =
-  require('./contracts/export-v5.schema.json');
-export const exportArgumentsV5Schema: typeof import('./contracts/export-arguments-v5.schema.json') =
-  require('./contracts/export-arguments-v5.schema.json');
+export const exportV6Schema: typeof import('./contracts/export-v6.schema.json') =
+  require('./contracts/export-v6.schema.json');
+export const exportArgumentsV6Schema: typeof import('./contracts/export-arguments-v6.schema.json') =
+  require('./contracts/export-arguments-v6.schema.json');
 export const errorV5Schema: typeof import('./contracts/error-v5.schema.json') =
   require('./contracts/error-v5.schema.json');
 export const gridV5Schema: typeof import('./contracts/grid-v5.schema.json') =

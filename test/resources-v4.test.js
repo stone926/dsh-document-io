@@ -48,6 +48,20 @@ function backend({ failPage, delay = 0 } = {}) {
         return writePdfNativeFixture(data, { texts: [1, 2, 3].map(page => `Source page ${page} body\nA second line\n`) });
       }
       if (op === 'inspect') return { pageCount: 3, warnings: [] };
+      if (op === 'render_pages') {
+        const pageCount = 3;
+        const selected = data.pages === 'all' ? [1, 2, 3] : [...data.pages];
+        const png = Buffer.alloc(24); Buffer.from('89504e470d0a1a0a', 'hex').copy(png); png.write('IHDR', 12); png.writeUInt32BE(20, 16); png.writeUInt32BE(10, 20);
+        const sourceSha256 = hash(await readFile(data.source));
+        const renderedPages = [];
+        for (const page of selected) {
+          this.images.push(page);
+          const artifact = `page-${page}.png`;
+          await writeFile(join(data.outputDir, artifact), png);
+          renderedPages.push({ page, width: 20, height: 10, dpi: data.config.renderDpi, artifact, warnings: [] });
+        }
+        return { sourceSha256, pageCount, dpi: data.config.renderDpi, renderer: 'fixture', renderFingerprint: 'raster-v4', warnings: [], renderedPages };
+      }
       if (op === 'render_page') {
         this.images.push(data.page);
         const png = Buffer.alloc(24); Buffer.from('89504e470d0a1a0a', 'hex').copy(png); png.write('IHDR', 12); png.writeUInt32BE(20, 16); png.writeUInt32BE(10, 20);
@@ -368,24 +382,27 @@ test('slide resources and portable exports follow the relative markers without r
   const unavailable = read.references.find(ref => ref.label === 'Figure 2');
   assert.equal(unavailable.reason, 'picture-artifact-unavailable');
   const metadata = await service.exportResource({ ...args, resourceUri: read.root + unavailableRoute, exportFormat: 'json' });
-  assert.equal(JSON.parse(metadata.files[0].data).limitation, unavailable.reason);
+  assert.equal(JSON.parse(metadata.mainFiles[0].data).limitation, unavailable.reason);
   const picked = await service.exportResource({ ...args, resourceUri: read.root + 'slides/1/reading.txt', exportFormat: 'text' });
-  assert.match(picked.files[0].data.toString(), /A merged cell/);
+  assert.match(picked.mainFiles[0].data.toString(), /A merged cell/);
   const grid = await service.readResource({ ...args, resourceUri: read.root + tableRoute });
   assert.ok(grid.lines.some(line => line.text.includes('A merged cell')));
 
   for (const exportFormat of ['text', 'markdown', 'html']) {
-    const exported = await service.exportResource({ ...args, exportFormat, include_assets: true });
-    const files = new Map(exported.files.map(file => [file.name, file.data]));
-    assert.deepEqual(files.get(pictureRoute), picture);
+    const exported = await service.exportResource({ ...args, exportFormat, include_assets: true, includeEvidence: true });
+    assert.deepEqual(exported.assetFiles.find(file => file.name === 'image-001.png').data, picture);
     assert.equal(exported.coverage.assets, 'partial');
-    assert.ok(files.has(tableRoute));
-    assert.ok(files.has(tableRoute.replace('grid.txt', 'data.json')));
-    const body = files.get(exported.main).toString();
+    assert.ok(exported.evidenceFiles.some(file => file.name === `tables/${tableRoute}`));
+    assert.ok(exported.evidenceFiles.some(file => file.name === `tables/${tableRoute.replace('grid.txt', 'data.json')}`));
+    const body = exported.mainFiles.find(file => file.name === exported.main).data.toString();
     assert.ok(body.includes(literal), 'source text with a literal URI remains unchanged');
-    assert.ok(body.includes(pictureRoute));
-    if (exportFormat === 'text') assert.ok(body.includes(tableRoute));
-    else assert.equal(body.split('A merged cell').length - 1, 1, 'one full table replaces the preview');
+    if (exportFormat === 'text') {
+      assert.ok(body.includes(pictureRoute));
+      assert.ok(body.includes(tableRoute));
+    } else {
+      assert.ok(body.includes('assets/image-001.png'));
+      assert.equal(body.split('A merged cell').length - 1, 1, 'one full table replaces the preview');
+    }
   }
 });
 
@@ -564,10 +581,10 @@ test('long worksheet JSON remains complete on export and portable HTML/Markdown 
   assert.equal(first.resourceUri, second.resourceUri);
   assert.equal(second.lines[0].number, 2);
   const json = await service.exportResource({ ...input, selection: undefined, resourceUri: cell, exportFormat: 'json' });
-  assert.equal(JSON.parse(json.files[0].data).value, full);
+  assert.equal(JSON.parse(json.mainFiles[0].data).value, full);
   for (const exportFormat of ['html', 'markdown']) {
     const exported = await service.exportResource({ ...input, exportFormat, include_assets: false });
-    const body = exported.files[0].data.toString();
+    const body = exported.mainFiles[0].data.toString();
     assert.ok(body.includes(full));
     assert.match(body, exportFormat === 'html' ? /<table>/ : /\| --- \|/);
   }
@@ -599,7 +616,7 @@ test('a selected slide JSON/portable export cannot include another slide table',
   const selected = await service.readResource({ ...input, page: 2 });
   for (const exportFormat of ['text', 'json', 'markdown', 'html']) {
     const output = await service.exportResource({ ...input, resourceUri: selected.resourceUri, exportFormat });
-    const main = output.files[0].data.toString();
+    const main = output.mainFiles[0].data.toString();
     assert.doesNotMatch(main, /ONLY_SLIDE_ONE|ONLY_SIMPLE_TABLE/);
     assert.match(main, /SECOND_SLIDE/);
   }
@@ -609,7 +626,7 @@ test('a selected slide JSON/portable export cannot include another slide table',
   const evidence = whole.references.find(reference => reference.role === 'evidence');
   assert.ok(evidence.uri.endsWith('/slides/1/tables/2/grid.txt'));
   const html = await service.exportResource({ ...input, resourceUri: tableRef.uri, exportFormat: 'html' });
-  assert.match(html.files[0].data.toString(), /colspan="2"/);
+  assert.match(html.mainFiles[0].data.toString(), /colspan="2"/);
 });
 
 test('PPTX source furniture evidence survives the reading source-map projection', async t => {
@@ -630,7 +647,7 @@ test('PPTX source furniture evidence survives the reading source-map projection'
   const exported = await service.exportResource({
     ...input, resourceUri: reading.root + 'source-map.json', exportFormat: 'json',
   });
-  const sourceMap = JSON.parse(exported.files[0].data);
+  const sourceMap = JSON.parse(exported.mainFiles[0].data);
   const furniture = sourceMap.blocks.filter(block => block.contentLayer === 'furniture');
   assert.equal(furniture.length, 1);
   assert.deepEqual(furniture[0].sourceFurniture, sourceFurniture);
@@ -665,7 +682,7 @@ test('literal slide/table/figure markers remain source text and cannot select or
     const expected = page === 1 ? lines.slice(0, 6) : lines.slice(6);
     assert.deepEqual(selected.lines.map(line => line.text), expected);
     const exported = await service.exportResource({ ...input, resourceUri: selected.resourceUri, exportFormat: 'text' });
-    assert.equal(exported.files[0].data.toString(), expected.join('\n') + '\n');
+    assert.equal(exported.mainFiles[0].data.toString(), expected.join('\n') + '\n');
     const state = await service.resources.registry.load(selected.source.mount);
     const selectedBlocks = state.resources[`slides/${page}/reading.txt`].blocks;
     assert.equal(selectedBlocks.length, expected.length);
@@ -781,23 +798,24 @@ test('narrow reading lines consume source characters and keep Unicode and source
   assert.throws(() => resources.project(state, parsed), { code: 'DOCUMENT_TOO_LARGE' });
 });
 
-test('text export finishes the same progressive reading recipe, and PNG requires explicit pages', async t => {
+test('text export finishes the same progressive reading recipe, and PNG exports all or selected pages', async t => {
   const { service, worker, args } = await setup(t);
   const first = await service.readResource(args);
   const output = await service.exportResource({ ...args, resourceUri: first.resourceUri, exportFormat: 'text' });
   assert.deepEqual(worker.pages, [1, 2, 3]);
-  assert.ok(output.files[0].data.toString().startsWith(first.lines.map(line => line.text).join('\n') + '\n'));
+  assert.ok(output.mainFiles[0].data.toString().startsWith(first.lines.map(line => line.text).join('\n') + '\n'));
   const complete = await service.readResource({ ...args, resourceUri: first.resourceUri });
   assert.equal(complete.lines.at(-1).number, complete.totalLines);
-  assert.equal(output.files[0].data.toString(), complete.lines.map(line => line.text).join('\n') + '\n');
-  await assert.rejects(service.exportResource({ ...args, exportFormat: 'png' }), { code: 'DOCUMENT_PAGE_REQUIRED' });
+  assert.equal(output.mainFiles[0].data.toString(), complete.lines.map(line => line.text).join('\n') + '\n');
+  const allImages = await service.exportResource({ ...args, exportFormat: 'png' });
+  assert.equal(allImages.mainFiles.length, 3);
   const images = await service.exportResource({ ...args, exportFormat: 'png', pages: '3,1' });
-  assert.equal(images.files.length, 2); assert.deepEqual(worker.pages, [1, 2, 3]);
+  assert.equal(images.mainFiles.length, 2); assert.deepEqual(worker.pages, [1, 2, 3]);
   const jsonAssets = await service.exportResource({ ...args, exportFormat: 'json', pages: '1', include_assets: true });
   assert.equal(jsonAssets.coverage.assets, 'complete');
-  assert.equal(JSON.parse(jsonAssets.files.find(file => file.name === 'data.json').data).pages[0].page, 1);
-  assert.match(JSON.parse(jsonAssets.files.find(file => file.name === 'assets.json').data).resources[0].relativePath, /^assets\//);
-  assert.ok(jsonAssets.files.some(file => file.name.endsWith('.png')));
+  assert.equal(JSON.parse(jsonAssets.mainFiles[0].data).pages[0].page, 1);
+  assert.equal(jsonAssets.assetRecords[0].relativePath, 'page-0001.png');
+  assert.ok(jsonAssets.assetFiles.some(file => file.name.endsWith('.png')));
 });
 
 test('large reading payloads do not consume the registry size budget', async t => {

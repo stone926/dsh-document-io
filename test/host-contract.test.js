@@ -7,7 +7,7 @@ import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai
 import { planWindow } from '../dist/presentation/window.js';
 import { renderExportText } from '../dist/presentation/export.js';
 import { docioImageContent } from '../dist/presentation/image.js';
-import { exportV5Schema, readV5Schema } from '../dist/contracts.js';
+import { exportV6Schema, readV5Schema } from '../dist/contracts.js';
 import { DocumentError } from '../dist/errors.js';
 
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -434,18 +434,22 @@ test('image and export messages escape source boundaries and replay the committe
   const frozen = structuredClone(image);
   assert.deepEqual(docioImageContent(image), docioImageContent(frozen));
   const files = Array.from({ length: 10 }, (_, i) => ({ relativePath: i ? 'item'+i : malicious, bytes: i, sha256: 'f'.repeat(64) }));
-  const bundle = { directory: malicious, mainFile: 'reading.txt', files, manifestPath: 'manifest.json',
-    fileCount: 11, payloadBytes: 45, totalBytes: 100 };
-  const value = { kind: 'docio-export', schemaVersion: 5, status: 'complete', source: image.source, format: 'text',
-    selection: 'whole', representation: 'test', coverage: {selectedProcessingComplete:true, projectionComplete:true,
-      assets:'not-requested',semanticQuality:'not-verified'}, bundle, notes: [] };
-  assert.deepEqual(validateJsonSchemaValue(exportV5Schema, value), []);
+  const directory = { path: malicious, mainFile: 'reading.txt', files, fileCount: 10, payloadBytes: 45, totalBytes: 100 };
+  const value = { kind: 'docio-export', schemaVersion: 6, status: 'complete', delivery: 'directory', source: image.source, format: 'text',
+    category: 'extract', selection: 'whole', representation: 'test', coverage: {selectedProcessingComplete:true, projectionComplete:true,
+      assets:'not-requested',semanticQuality:'not-verified'}, directory, notes: [] };
+  assert.deepEqual(validateJsonSchemaValue(exportV6Schema, value), []);
   const lines = renderExportText(value).split('\n');
-  assert.equal(lines.length, 4);
+  assert.equal(lines.length, 3);
   assert.equal(lines[1], 'Main file: reading.txt');
   assert.match(lines[2], /^Files: 10 .*item7, \+2 more\)$/);
-  assert.equal(lines[3], 'Manifest: manifest.json');
   assert.equal(renderExportText(structuredClone(value)), lines.join('\n'));
+  const fileValue = { kind: 'docio-export', schemaVersion: 6, status: 'complete', delivery: 'file', source: image.source, format: 'pdf',
+    category: 'convert', selection: 'docx to pdf', representation: 'office-converted-export-v2', pageCount: 4,
+    file: { path: 'proposal.pdf', bytes: 142800, sha256: 'a'.repeat(64) },
+    coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: 'not-applicable', semanticQuality: 'not-verified' }, notes: [] };
+  assert.deepEqual(validateJsonSchemaValue(exportV6Schema, fileValue), []);
+  assert.equal(renderExportText(fileValue), 'Exported pdf (4 pages, 142,800 bytes) to proposal.pdf');
   const visibilityNotes = [
     { code: 'WORKSHEET_HIDDEN_CONTENT', severity: 'info', scope: 'document', params: {
       visibility: 'veryHidden', rows: 2, columns: 1, defaultRowsHidden: true, defaultColumnsHidden: false, worksheetFilterRemoved: true,
@@ -453,9 +457,9 @@ test('image and export messages escape source boundaries and replay the committe
     { code: 'SOURCE_SLIDE_HIDDEN', severity: 'info', scope: 'document', params: { slide: 2 } },
   ];
   assertSupportedJsonSchema(readV5Schema);
-  assertSupportedJsonSchema(exportV5Schema);
+  assertSupportedJsonSchema(exportV6Schema);
   for (const note of visibilityNotes) {
     assertDocioRead({ ...image, notes: [note] });
-    assert.deepEqual(validateJsonSchemaValue(exportV5Schema, { ...value, format: 'png', notes: [note] }), []);
+    assert.deepEqual(validateJsonSchemaValue(exportV6Schema, { ...value, format: 'png', category: 'render', notes: [note] }), []);
   }
 });

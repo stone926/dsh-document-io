@@ -85,31 +85,42 @@ export const IMAGE_PARAMETER_DESCRIPTIONS: Readonly<ImageParameterDescriptions> 
 });
 
 export const EXPORT_TOOL_DESCRIPTION =
-  'Export a source document or docio resource to a new persistent bundle for ordinary tools. Returns '
-  + 'committed paths and manifest. Supports structured representations (text, markdown, html, json, csv, tsv, png, source) '
-  + 'and full-document Office format conversions (Word: pdf, docx, odt; Excel: pdf, xlsx, ods; PowerPoint: pdf, pptx, odp). '
-  + 'Set recalculate=true on Excel workbooks to refresh formulas before exporting xlsx, ods, pdf, csv, tsv, or text/json. '
-  + 'The destination directory must not exist. The result lists the main file, payload files and manifest.';
+  'Export a source document or docio resource to a single file or a new directory for ordinary tools. '
+  + 'Supports full-document Office format conversion (Word: pdf, docx, odt; Excel: pdf, xlsx, ods; PowerPoint: pdf, pptx, odp), '
+  + 'clean structured extraction (text, markdown, html, json, csv, tsv), visual rendering (png), and raw source/XML extraction (original, xml). '
+  + 'Pass output with a matching file extension for a single file (no wrapper folder or extra JSON), or pass a directory path (no matching extension or ending with "/") for multi-file outputs. '
+  + 'Set recalculate=true on Excel workbooks (XLS or XLSX) to refresh formulas before exporting. '
+  + 'Assets and evidence are physically separated: for file outputs pass explicit directory paths for assets/evidence (omit to exclude); '
+  + 'for directory outputs or omitted output pass booleans (assets defaults to true for markdown/html, false for text/json; evidence defaults to false and contains manifest.json, assets.json, and source sidecars). '
+  + 'Targets must not already exist.';
 
 export interface ExportParameterDescriptions {
   file_path: string;
   format: string;
-  output_dir: string;
+  output: string;
   pages: string;
-  recalculate: string;
+  sheet: string;
+  range: string;
   dpi: string;
+  recalculate: string;
+  assets: string;
+  evidence: string;
 }
 
 export const EXPORT_PARAMETER_DESCRIPTIONS: Readonly<ExportParameterDescriptions> = Object.freeze({
   file_path: 'Native/provider path or an absolute docio resource URI.',
-  format: 'Representation (text, markdown, html, json, csv, tsv, png, source) or Office conversion target (Word: pdf, docx, odt; Excel: pdf, xlsx, ods; PowerPoint: pdf, pptx, odp).',
-  output_dir: 'New destination directory; must not already exist.',
-  pages: 'Select paginated source units such as "3" or "1,3-5"; "all" explicitly selects every page.',
-  recalculate: 'XLSX/XLS only: recalculate workbook formulas before exporting xlsx, ods, pdf, csv, tsv, text, markdown, html, or json.',
+  format: 'Conversion (pdf, docx, odt, xlsx, ods, pptx, odp), extraction (text, markdown, html, json, csv, tsv), visual render (png), or raw bytes/XML (original, xml).',
+  output: 'Target file path (matching format extension, no trailing "/") or new directory path (trailing "/" or non-matching/no extension). Omit for managed placement under .agents/docio/export/.',
+  pages: 'Select paginated source units such as "3", "1,3-5", or "all". Omit on png to render all pages or visible worksheets within budget.',
+  sheet: 'XLSX/XLS only: exact worksheet name. Excludes pages.',
+  range: 'XLSX/XLS only: closed A1 cell or rectangle; requires sheet.',
   dpi: 'PNG exports only: rasterization resolution from 24 to 600 DPI.',
+  recalculate: 'XLSX/XLS only: recalculate workbook formulas before exporting xlsx, ods, pdf, csv, tsv, text, markdown, html, or json.',
+  assets: 'text/markdown/html/json only. File output: pass an explicit new directory path to export media (omit/false to skip). Directory/omitted output: boolean (defaults true for markdown/html, false for text/json; stored in <output>/assets).',
+  evidence: 'All formats. File output: pass an explicit new directory path to emit manifest.json and audit JSON (omit/false to skip). Directory/omitted output: boolean (defaults false; stored in <output>/evidence).',
 });
 
 export const SYSTEM_PROMPT_GUIDANCE =
   'Read documents as numbered text with the read tool, and resume with the file_path and offset from the footer. '
   + 'Use view="image" (with pages="1", pages="1-5", or omitting pages for whole short documents) to verify visual content or layout, '
-  + 'and use export to save structured bundles, converted Office/PDF files, or recalculated workbooks directly into the workspace.';
+  + 'and use export to save single converted/extracted files or clean multi-file directories directly into the workspace.';

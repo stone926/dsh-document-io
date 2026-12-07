@@ -10,7 +10,7 @@ import { resolveAdapterCaps } from '../config.js';
 import { createFiberTeardownCheck } from '../fiber-lifecycle.js';
 import { createToolRegistrationLookup, type ToolRegistration } from '../tool-registry.js';
 import { SYSTEM_PROMPT_GUIDANCE } from '../presentation/guidance.js';
-import { isBinaryExportIntent } from './export-files.js';
+import { isBinaryExportIntent } from './export-publisher.js';
 import { createExportDefinition } from './export-tool.js';
 import { createImageDefinition } from './image-tool.js';
 import { assertTextMutationAllowed, guardMutation } from './mutation-guard.js';

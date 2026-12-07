@@ -19,11 +19,15 @@ async function setup(t, bytes, config = {}, workspaceSuffix = '') {
     open: async function* () { yield bytes; },
   };
   t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
-  return { service, args: { source, format: 'pdf', workspace } };
+  return { service, args: { source, format: 'pdf', workspace, includeEvidence: true } };
 }
 
 function artifact(bundle, name) {
-  const file = bundle.files.find(file => file.name === name);
+  const all = [...(bundle.mainFiles ?? []), ...(bundle.evidenceFiles ?? []), ...(bundle.assetFiles ?? [])];
+  let file = all.find(item => item.name === name);
+  if (!file && ['data.json', 'reading.txt', 'document.md', 'document.html'].includes(name)) {
+    file = (bundle.mainFiles ?? []).find(item => item.name === bundle.main);
+  }
   assert.ok(file, name);
   return Buffer.from(file.data).toString('utf8');
 }
@@ -201,9 +205,9 @@ test('PDFium publishes correct rotated page pixels through image reads and PNG e
   assert.deepEqual(direct.image, read.image);
 
   const exported = await service.exportResource({ ...args, exportFormat: 'png', pages: '1' });
-  assert.deepEqual(exported.files[0].data, direct.image);
+  assert.deepEqual(exported.mainFiles[0].data, direct.image);
   const withAsset = await service.exportResource({ ...args, exportFormat: 'markdown', include_assets: true, pages: '1' });
-  assert.deepEqual(withAsset.files.find(file => file.name === 'assets/page-0001.png')?.data, direct.image);
+  assert.deepEqual(withAsset.assetFiles.find(file => file.name === 'page-0001.png')?.data, direct.image);
   assert.match(artifact(withAsset, 'document.md'), /\[Page 1\]\(assets\/page-0001\.png\)/u);
 
   const image = await rgbImage(read.image);
@@ -216,7 +220,7 @@ test('PDF portable asset links preserve authored text resembling a generated ima
   const { service, args } = await setup(t, pdfDocumentBytes([[literal]]));
   const without = await service.exportResource({ ...args, exportFormat: 'markdown' });
   assert.ok(artifact(without, 'document.md').includes(literal));
-  assert.ok(!without.files.some(file => file.name.startsWith('assets/')));
+  assert.equal(without.assetFiles.length, 0);
   const withImage = await service.exportResource({ ...args, exportFormat: 'html', include_assets: true });
   const html = artifact(withImage, 'document.html');
   assert.ok(html.includes(literal));

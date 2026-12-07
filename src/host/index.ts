@@ -1,7 +1,7 @@
 export type { AdapterCaps } from '../config.js';
 export { errorCategory, errorDiagnostic, HostDocumentError, safeRecovery, toHostError } from './errors.js';
 export type { DiagnosticInput, ErrorDiagnostic, FailedCall, RecoveryCall } from './errors.js';
-export { isBinaryExportIntent, saveExport } from './export-files.js';
+export { isBinaryExportIntent, publishExport } from './export-publisher.js';
 export { createExportDefinition } from './export-tool.js';
 export { assertImageRoute, createImageDefinition, renderDocumentImage } from './image-tool.js';
 export { mountAdapters } from './mount.js';

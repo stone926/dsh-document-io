@@ -57,11 +57,11 @@ test('EPUB public reading preserves spine order, source map and frozen continuat
   for (const expected of ['中文与 emoji 😀', '最后一个段落，尾部完整。', '甲', '乙', '图像替代文本']) assert.ok(text.includes(expected), expected);
   assert.ok(!text.includes('DO_NOT_EXECUTE_OR_INCLUDE'));
   const mapped = await service.exportResource({ ...args, resourceUri: uri.replace(/reading\.txt$/, 'source-map.json'), exportFormat: 'json' });
-  const map = JSON.parse(mapped.files.find(file => file.name === mapped.main).data.toString('utf8'));
+  const map = JSON.parse(mapped.mainFiles.find(file => file.name === mapped.main).data.toString('utf8'));
   assert.ok(map.blocks.some(block => block.locations.some(location => location.section === 1 && location.href === 'OPS/one.xhtml')));
   assert.ok(map.blocks.some(block => block.locations.some(location => location.section === 2 && location.href === 'OPS/two.xhtml')));
   const exported = await service.exportResource({ ...args, exportFormat: 'text' });
-  assert.match(exported.files.find(file => file.name === exported.main).data.toString('utf8'), /最后一个段落/);
+  assert.match(exported.mainFiles.find(file => file.name === exported.main).data.toString('utf8'), /最后一个段落/);
   const withAssets = await service.exportResource({ ...args, exportFormat: 'text', include_assets: true });
   assert.equal(withAssets.coverage.assets, 'partial');
   assert.ok(withAssets.alerts.some(alert => alert.code === 'OPTIONAL_ASSET_UNAVAILABLE'));
@@ -74,7 +74,8 @@ test('EPUB public reading preserves spine order, source map and frozen continuat
   const portable = await service.exportResource({ ...args, exportFormat: 'markdown' });
   assert.equal(portable.coverage.semanticQuality, whole.facts.quality);
   assert.equal(portable.alerts.filter(alert => alert.code === 'OPTIONAL_ASSET_UNAVAILABLE').length, 1);
-  assert.ok(portable.files.some(file => file.name === 'assets.json'));
+  assert.equal(portable.assetRecords.length, 1);
+  assert.equal(portable.assetRecords[0].status, 'unavailable');
 });
 
 test('ebook extension detection and shared selectors reject unsupported fixed pages/images', async t => {

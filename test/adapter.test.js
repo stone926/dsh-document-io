@@ -186,8 +186,26 @@ async function harness(t, overrides = {}, config = {}) {
     const source = args.source, mount = mountFor(source);
     const format = args.format;
     const selection = args.selection ? JSON.stringify(args.selection) : args.pages ? `pages ${args.pages}` : 'document body';
-    return { ...prepared, format: args.exportFormat, source: sourceDto(source, format, mount), representation: `test-${args.exportFormat}-v4`, selection,
-      coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: args.include_assets === undefined ? 'not-applicable' : args.include_assets ? 'complete' : 'not-requested', semanticQuality: 'not-verified' }, alerts: [] };
+    const category = args.exportFormat === 'png' ? 'render' : (args.exportFormat === 'original' || args.exportFormat === 'xml') ? 'raw' : 'extract';
+    const mainFiles = prepared.mainFiles ?? (prepared.files ?? []).filter(file => !file.name.startsWith('assets/') && !file.name.startsWith('evidence/'));
+    const assetFiles = prepared.assetFiles ?? (prepared.files ?? []).filter(file => file.name.startsWith('assets/')).map(file => ({ ...file, name: file.name.slice('assets/'.length) }));
+    const evidenceFiles = prepared.evidenceFiles ?? (prepared.files ?? []).filter(file => file.name.startsWith('evidence/')).map(file => ({ ...file, name: file.name.slice('evidence/'.length) }));
+    const main = prepared.main ?? mainFiles[0]?.name ?? null;
+    return {
+      format: args.exportFormat,
+      category,
+      source: sourceDto(source, format, mount),
+      representation: `test-${args.exportFormat}-v6`,
+      selection,
+      defaultFileName: prepared.defaultFileName ?? main ?? 'document.txt',
+      main,
+      mainFiles,
+      assetFiles,
+      assetRecords: prepared.assetRecords ?? [],
+      evidenceFiles,
+      coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: args.include_assets === undefined ? 'not-applicable' : args.include_assets ? 'complete' : 'not-requested', semanticQuality: 'not-verified' },
+      alerts: [],
+    };
   });
   const owner = ctx.plugin({ name: 'adapter-test-owner', apply(pluginCtx) { mountAdapters(pluginCtx, backend, config); } });
   await owner.await();
@@ -233,12 +251,12 @@ test('real ebook Node output satisfies Host read/export schemas', async t => {
     assert.ok(next);
     const continued = await h.call('read', next);
     assert.equal(continued.isError, false, JSON.stringify(continued));
-    const exported = await h.call('export', { file_path: file, format: 'text', output_dir: `export-${format}` });
+    const exported = await h.call('export', { file_path: file, format: 'text', output: `export-${format}` });
     assert.equal(exported.isError, false, JSON.stringify(exported));
     assert.equal(exported.value.source.locationKind, 'ebook-section');
     assert.ok(!exported.value.notes.some(note => note.code === 'EBOOK_ACTIVE_CONTENT_OMITTED'));
     if (format === 'epub') {
-      const html = await h.call('export', { file_path: file, format: 'html', output_dir: 'book-html' });
+      const html = await h.call('export', { file_path: file, format: 'html', output: 'book-html' });
       assert.equal(html.isError, false, JSON.stringify(html.error));
       assert.ok(html.value.notes.some(note => note.code === 'EBOOK_EXPORT_LINK_UNRESOLVED'));
       assert.match(html.content[0].text, /no verified destination/);
@@ -287,14 +305,14 @@ test('Host workbook read, navigation and text exports use source content', async
   assert.equal(search.isError, false, JSON.stringify(search.error));
   assert.equal(search.value.kind, 'docio-search');
   for (const format of ['text', 'markdown', 'html', 'json', 'csv', 'tsv']) {
-    const exported = await h.call('export', { ...selection, format, output_dir: `xlsx-${format}` });
+    const exported = await h.call('export', { ...selection, format, output: `xlsx-${format}`, evidence: true });
     assert.equal(exported.isError, false, JSON.stringify(exported.error));
     assert.equal(exported.value.source.format, 'xlsx');
-    const body = await readFile(exported.value.bundle.mainFile, 'utf8');
+    const body = await readFile(exported.value.directory.mainFile, 'utf8');
     assert.match(body, /中文 项目/);
     assert.match(body, /=SUM\(18,24\)/);
     if (format === 'csv' || format === 'tsv') {
-      const sidecar = JSON.parse(await readFile(join(exported.value.bundle.directory, 'semantics.json'), 'utf8'));
+      const sidecar = JSON.parse(await readFile(join(exported.value.evidence.directory, 'semantics.json'), 'utf8'));
       assert.equal(String(sidecar.cells.find(cell => cell.address === 'B2').cached.value), '42');
     }
   }
@@ -313,7 +331,7 @@ test('Host workbook read, navigation and text exports use source content', async
   assert.equal(malformed.error.info.code, 'DOCUMENT_CORRUPT');
   const raster = await h.call('read', { file_path: pdf, view: 'image', pages: '1' });
   assert.equal(raster.error.info.code, 'DOCUMENT_CORRUPT');
-  const withImages = await h.call('export', { file_path: pdf, format: 'json', include_assets: true, output_dir: 'pdf-pages' });
+  const withImages = await h.call('export', { file_path: pdf, format: 'json', assets: true, output: 'pdf-pages' });
   assert.equal(withImages.error.info.code, 'DOCUMENT_CORRUPT');
   const legacy = 'legacy-disguised.xlsx';
   await writeFile(join(h.directory, legacy), await readFile(new URL('./fixtures/office/SimpleWithFormula.xls', import.meta.url)));
@@ -337,12 +355,12 @@ test('export preserves the selected page of a scan in its note and keeps manifes
   service = new DocumentService({}, { workspace: h.directory, pdfTextWorker });
   t.after(() => service.close());
   await writeFile(join(h.directory, 'scan.pdf'), '%PDF-fixture');
-  const exported = await h.call('export', { file_path: 'scan.pdf', format: 'text' });
+  const exported = await h.call('export', { file_path: 'scan.pdf', format: 'text', evidence: true });
   assert.equal(exported.isError, false, JSON.stringify(exported.error));
   const note = exported.value.notes.find(item => item.code === 'PDF_NO_NATIVE_TEXT');
   assert.equal(note.params.pages, '2');
   assert.match(exported.content[0].text, /No extractable text on page 2/);
-  const manifest = JSON.parse(await readFile(exported.value.bundle.manifestPath, 'utf8'));
+  const manifest = JSON.parse(await readFile(exported.value.evidence.manifestPath, 'utf8'));
   const diagnostic = manifest.alerts.find(item => item.code === 'PDF_NO_NATIVE_TEXT');
   assert.deepEqual(Object.keys(diagnostic).sort(), ['code', 'message', 'severity']);
 });
@@ -1373,7 +1391,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
   for (const item of exports) assert.deepEqual(await readFile(item.path), item.bytes, 'export survives cache cleanup');
 });
 
-test('v4 export registers a native tool, commits a new bundle, and does not use model attachments or vision routing', async t => {
+test('v6 export registers a native tool, commits cleanly, and does not use model attachments or vision routing', async t => {
   const h = await harness(t);
   await writeFile(join(h.directory, 'report.pdf'), '%PDF-synthetic');
   h.ctx.llm.resolveModelInfo = () => assert.fail('export cannot require a vision model');
@@ -1381,24 +1399,25 @@ test('v4 export registers a native tool, commits a new bundle, and does not use 
   const image = await h.call('export', { file_path: 'report.pdf', format: 'png', pages: '1' });
   assert.equal(image.isError, false, JSON.stringify(image.error));
   assert.equal(image.value.kind, 'docio-export');
+  assert.equal(image.value.delivery, 'file');
   assert.equal(image.value.format, 'png');
-  assert.deepEqual(await readFile(join(image.value.bundle.directory, image.value.bundle.files[0].relativePath)), PNG);
-  assert.equal(image.value.bundle.files[0].relativePath, 'page-001.png');
+  assert.deepEqual(await readFile(image.value.file.path), PNG);
   assert.equal(image.content.length, 1);
   assert.equal(image.content[0].type, 'text');
-  assert.ok(image.value.bundle.directory.startsWith(join(h.directory, '.agents', 'docio', 'export', 'report-')));
+  assert.ok(image.value.file.path.startsWith(join(h.directory, '.agents', 'docio', 'export', 'report-')));
   const txt = await h.call('export', { file_path: 'report.pdf', format: 'text' });
   assert.equal(txt.isError, false, JSON.stringify(txt.error));
-  assert.notEqual(txt.value.bundle.directory, image.value.bundle.directory);
-  const textPath = join(txt.value.bundle.directory, txt.value.bundle.files[0].relativePath);
+  assert.equal(txt.value.delivery, 'file');
+  assert.notEqual(txt.value.file.path, image.value.file.path);
+  const textPath = txt.value.file.path;
   assert.equal(await readFile(textPath, 'utf8'), 'Exported content');
-  assert.ok(textPath.endsWith('document.txt'));
+  assert.ok(textPath.endsWith('.txt'));
   const followup = await h.call('read', { file_path: textPath });
   assert.equal(followup.isError, false, JSON.stringify(followup.error));
   assert.match(followup.content[0].text, /Exported content/);
   await h.owner.dispose();
   assert.equal(h.ctx.tools.get('export', h.main), undefined);
-  assert.deepEqual(await readFile(join(image.value.bundle.directory, image.value.bundle.files[0].relativePath)), PNG);
+  assert.deepEqual(await readFile(image.value.file.path), PNG);
 });
 
 test('text export writes the original UTF-8 bytes including a leading byte order mark', async t => {
@@ -1406,34 +1425,38 @@ test('text export writes the original UTF-8 bytes including a leading byte order
   const payload = Buffer.from('\uFEFFAlpha,42\r\n');
   const prepare = h.backend.exportResource;
   h.backend.exportResource = async args => ({
-    ...await prepare(args), main: 'sheet.csv', files: [{ name: 'sheet.csv', data: payload }],
+    ...await prepare(args), main: 'sheet.csv', defaultFileName: 'sheet.csv', mainFiles: [{ name: 'sheet.csv', data: payload }],
   });
   await writeFile(join(h.directory, 'book.xlsx'), 'workbook');
   const result = await h.call('export', { file_path: 'book.xlsx', format: 'csv' });
   assert.equal(result.isError, false, JSON.stringify(result.error));
-  const bytes = await readFile(result.value.bundle.mainFile);
-  const file = result.value.bundle.files[0];
+  assert.equal(result.value.delivery, 'file');
+  const bytes = await readFile(result.value.file.path);
   assert.deepEqual(bytes, payload);
-  assert.equal(file.bytes, bytes.length);
-  assert.equal(file.sha256, hash(bytes));
+  assert.equal(result.value.file.bytes, bytes.length);
+  assert.equal(result.value.file.sha256, hash(bytes));
 });
 
-test('explicit source export creates exact binary bytes while ordinary document mutations remain blocked',async t=>{
-  const h=await harness(t), bytes=Buffer.from('d0cf11e0a1b11ae100fffe8041','hex');
-  const input=join(h.directory,'archive.doc');await writeFile(input,bytes);
-  h.backend.exportResource=async args=>({format:'source',main:'original.doc',files:[{name:'original.doc',data:bytes}],
-    source:{displayPath:args.source.path,format:'doc',mount:'archive.doc',locationKind:'structural'},representation:'word-source-v1',selection:'original.doc',
-    coverage:{selectedProcessingComplete:true,projectionComplete:true,assets:'not-applicable',semanticQuality:'not-verified'},alerts:[]});
-  const result=await h.call('export',{file_path:input,format:'source',output_dir:join(h.directory,'source-export')});
-  assert.equal(result.isError,false,JSON.stringify(result.error));
-  const copy=join(result.value.bundle.directory,'original.doc');assert.deepEqual(await readFile(copy),bytes);assert.deepEqual(await readFile(input),bytes);
-  const edit=await h.call('write',{file_path:copy,content:'forbidden'});assert.equal(edit.isError,true);assert.match(edit.error.message,/cannot create or modify|cannot be modified/);
-  assert.deepEqual(await readFile(copy),bytes);
-  const target=await h.ctx.fs.resolve(join(h.directory,'unleased.doc'));
-  await assert.rejects(h.ctx.waterfall('fs/write-intent',target,{name:'export'},()=>undefined),{code:'DOCUMENT_TEXT_WRITE_FORBIDDEN'});
+test('explicit original export creates exact binary bytes while ordinary document mutations remain blocked', async t => {
+  const h = await harness(t), bytes = Buffer.from('d0cf11e0a1b11ae100fffe8041', 'hex');
+  const input = join(h.directory, 'archive.doc'); await writeFile(input, bytes);
+  h.backend.exportResource = async args => ({
+    format: 'original', category: 'raw', main: 'archive.doc', defaultFileName: 'archive.doc',
+    mainFiles: [{ name: 'archive.doc', data: bytes, encoding: 'binary' }], assetFiles: [], assetRecords: [], evidenceFiles: [],
+    source: { displayPath: args.source.path, format: 'doc', mount: 'archive.doc', locationKind: 'structural' },
+    representation: 'original-source-bytes-v2', selection: 'original doc bytes',
+    coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: 'not-applicable', semanticQuality: 'not-verified' }, alerts: [],
+  });
+  const result = await h.call('export', { file_path: input, format: 'original', output: join(h.directory, 'source-export') });
+  assert.equal(result.isError, false, JSON.stringify(result.error));
+  const copy = join(result.value.directory.path, 'archive.doc'); assert.deepEqual(await readFile(copy), bytes); assert.deepEqual(await readFile(input), bytes);
+  const edit = await h.call('write', { file_path: copy, content: 'forbidden' }); assert.equal(edit.isError, true); assert.match(edit.error.message, /cannot create or modify|cannot be modified/);
+  assert.deepEqual(await readFile(copy), bytes);
+  const target = await h.ctx.fs.resolve(join(h.directory, 'unleased.doc'));
+  await assert.rejects(h.ctx.waterfall('fs/write-intent', target, { name: 'export' }, () => undefined), { code: 'DOCUMENT_TEXT_WRITE_FORBIDDEN' });
   for (const [path, message] of [
     [input, /^Binary documents cannot be deleted with ordinary text tools; remove the file by other means if that is intended$/],
-    [join(h.directory,'unleased.doc'), /^Binary documents cannot be deleted/],
+    [join(h.directory, 'unleased.doc'), /^Binary documents cannot be deleted/],
     ['docio://archive.doc/reading.txt', /^docio resources are read-only and cannot be deleted with ordinary text tools$/],
   ]) {
     const refusedTarget = path.startsWith('docio:') ? { displayPath: path, targetKey: path } : await h.ctx.fs.resolve(path);
@@ -1446,64 +1469,76 @@ test('explicit source export creates exact binary bytes while ordinary document 
   const plain = join(h.directory, 'notes.txt'); await writeFile(plain, 'plain text');
   const plainTarget = await h.ctx.fs.resolve(plain), deletion = actor => h.ctx.waterfall('fs/delete-intent', plainTarget, actor, () => undefined);
   await assert.rejects(deletion({}), error => error.code !== 'DOCUMENT_TEXT_WRITE_FORBIDDEN' && /requires reading/.test(error.message));
-  assert.deepEqual(await readFile(input),bytes);
-  const privateResult=await h.call('export',{file_path:input,format:'source',output_dir:join(h.directory,'.agents','docio','resources-v7','fake-bundle')});
-  assert.equal(privateResult.isError,true);assert.match(privateResult.error.message,/private document resources/);
-  const originalTarget=await h.ctx.fs.resolve(input);
-  h.backend.resolveResource=async()=>({sourcePath:input,sourceIdentity:originalTarget.targetKey,format:'doc'});
-  const normalized=Buffer.from('504b030400fffe80','hex');
-  h.backend.exportResource=async args=>{assert.equal(args.format,'doc','representation extension must not replace original-source format');return{format:'source',main:'normalized.docx',files:[{name:'normalized.docx',data:normalized}],
-    source:{displayPath:input,format:'doc',mount:'archive.doc',locationKind:'structural'},representation:'normalized-word',selection:'normalization/source.docx',
-    coverage:{selectedProcessingComplete:true,projectionComplete:true,assets:'not-applicable',semanticQuality:'not-verified'},alerts:[]}};
-  const normalizedResult=await h.call('export',{file_path:'docio://archive.doc/normalization/source.docx',format:'source',output_dir:join(h.directory,'normalized-export')});
-  assert.equal(normalizedResult.isError,false,JSON.stringify(normalizedResult.error));assert.deepEqual(await readFile(join(normalizedResult.value.bundle.directory,'normalized.docx')),normalized);
+  assert.deepEqual(await readFile(input), bytes);
+  const privateResult = await h.call('export', { file_path: input, format: 'original', output: join(h.directory, '.agents', 'docio', 'resources-v7', 'fake-bundle') });
+  assert.equal(privateResult.isError, true); assert.match(privateResult.error.message, /private document resources/);
+  const originalTarget = await h.ctx.fs.resolve(input);
+  h.backend.resolveResource = async () => ({ sourcePath: input, sourceIdentity: originalTarget.targetKey, format: 'doc' });
+  const normalized = Buffer.from('504b030400fffe80', 'hex');
+  h.backend.exportResource = async args => {
+    assert.equal(args.format, 'doc', 'representation extension must not replace original-source format');
+    return {
+      format: 'original', category: 'raw', main: 'normalized.docx', defaultFileName: 'normalized.docx',
+      mainFiles: [{ name: 'normalized.docx', data: normalized, encoding: 'binary' }], assetFiles: [], assetRecords: [], evidenceFiles: [],
+      source: { displayPath: input, format: 'doc', mount: 'archive.doc', locationKind: 'structural' }, representation: 'word-normalized-source-v2', selection: 'normalization/source.docx',
+      coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: 'not-applicable', semanticQuality: 'not-verified' }, alerts: [],
+    };
+  };
+  const normalizedResult = await h.call('export', { file_path: 'docio://archive.doc/normalization/source.docx', format: 'original', output: join(h.directory, 'normalized-export') });
+  assert.equal(normalizedResult.isError, false, JSON.stringify(normalizedResult.error)); assert.deepEqual(await readFile(join(normalizedResult.value.directory.path, 'normalized.docx')), normalized);
 });
 
-test('reading bundles publish explicitly typed binary evidence without UTF-8 decoding', async t => {
-  const h=await harness(t),bytes=Buffer.from([0xff,0xfe,0,0x80,0xc0,0x41]);
-  const input=join(h.directory,'embedded.docx');await writeFile(input,'PK synthetic Word source');
-  for (const format of ['text','markdown','html','json']) {
-    h.backend.exportResource=async args=>({format,main:'document.txt',files:[
-      {name:'document.txt',data:Buffer.from('中文正文')},
-      {name:'evidence/payload.dat',data:bytes,encoding:'binary'},
-      {name:'evidence/body/objects/1/embedded-1.bin',data:bytes,encoding:'binary'},
-    ],source:{displayPath:args.source.path,format:'docx',mount:'embedded.docx',locationKind:'structural'},representation:'word-source-v1',selection:'document body',
-    coverage:{selectedProcessingComplete:true,projectionComplete:true,assets:'not-applicable',semanticQuality:'not-verified'},alerts:[]});
-    const result=await h.call('export',{file_path:input,format});
-    assert.equal(result.isError,false,JSON.stringify(result.error));
-    for (const name of ['evidence/payload.dat','evidence/body/objects/1/embedded-1.bin']) {
-      assert.deepEqual(await readFile(join(result.value.bundle.directory,name)),bytes);
-      const manifest=JSON.parse(await readFile(result.value.bundle.manifestPath,'utf8'));
-      assert.equal(manifest.files.find(file=>file.relativePath===name).sha256,hash(bytes));
-      assert.equal(result.value.bundle.files.find(file=>file.relativePath===name).sha256,hash(bytes));
+test('reading exports publish explicitly typed binary evidence without UTF-8 decoding', async t => {
+  const h = await harness(t), bytes = Buffer.from([0xff, 0xfe, 0, 0x80, 0xc0, 0x41]);
+  const input = join(h.directory, 'embedded.docx'); await writeFile(input, 'PK synthetic Word source');
+  for (const format of ['text', 'markdown', 'html', 'json']) {
+    h.backend.exportResource = async args => ({
+      format, category: 'extract', main: 'document.txt', defaultFileName: 'document.txt',
+      mainFiles: [{ name: 'document.txt', data: Buffer.from('中文正文'), encoding: 'utf8' }],
+      assetFiles: [], assetRecords: [],
+      evidenceFiles: [
+        { name: 'payload.dat', data: bytes, encoding: 'binary' },
+        { name: 'embedded/body/objects/1/embedded-1.bin', data: bytes, encoding: 'binary' },
+      ],
+      source: { displayPath: args.source.path, format: 'docx', mount: 'embedded.docx', locationKind: 'structural' },
+      representation: 'word-source-v1', selection: 'document body',
+      coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: 'not-applicable', semanticQuality: 'not-verified' }, alerts: [],
+    });
+    const result = await h.call('export', { file_path: input, format, evidence: true });
+    assert.equal(result.isError, false, JSON.stringify(result.error));
+    for (const name of ['payload.dat', 'embedded/body/objects/1/embedded-1.bin']) {
+      assert.deepEqual(await readFile(join(result.value.evidence.directory, name)), bytes);
+      const manifest = JSON.parse(await readFile(result.value.evidence.manifestPath, 'utf8'));
+      assert.equal(manifest.evidence.find(file => file.relativePath === name).sha256, hash(bytes));
+      assert.equal(result.value.evidence.files.find(file => file.relativePath === name).sha256, hash(bytes));
     }
-    assert.ok(result.value.bundle.files.every(file=>!file.relativePath.includes('\\')));
-    assert.equal(await readFile(join(result.value.bundle.directory,'document.txt'),'utf8'),'中文正文');
+    assert.ok(result.value.evidence.files.every(file => !file.relativePath.includes('\\')));
+    assert.equal(await readFile(join(result.value.directory.path, 'document.txt'), 'utf8'), '中文正文');
   }
 });
 
-test('export resolves a new relative bundle against the calling session and refuses overwrite', async t => {
+test('export resolves a new relative directory against the calling session and refuses overwrite', async t => {
   const h = await harness(t);
   const other = join(h.directory, 'other workspace');
   await mkdir(other);
   await writeFile(join(other, 'report.pdf'), '%PDF-synthetic');
   h.main.session.header.cwd = other;
-  const result = await h.call('export', { file_path: 'report.pdf', format: 'text', output_dir: 'bundles/first' });
+  const result = await h.call('export', { file_path: 'report.pdf', format: 'text', output: 'bundles/first' });
   assert.equal(result.isError, false, JSON.stringify(result.error));
-  assert.equal(result.value.bundle.directory, join(other, 'bundles', 'first'));
-  const textPath = join(result.value.bundle.directory, result.value.bundle.files[0].relativePath);
+  assert.equal(result.value.directory.path, join(other, 'bundles', 'first'));
+  const textPath = join(result.value.directory.path, result.value.directory.files[0].relativePath);
   await writeFile(textPath, 'user content');
-  const collision = await h.call('export', { file_path: 'report.pdf', format: 'text', output_dir: 'bundles/first' });
+  const collision = await h.call('export', { file_path: 'report.pdf', format: 'text', output: 'bundles/first' });
   assert.equal(collision.isError, true);
   assert.equal(await readFile(textPath, 'utf8'), 'user content');
-  const replaced = await h.call('export', { file_path: 'report.pdf', format: 'text', output_dir: 'bundles/first', overwrite: true });
+  const replaced = await h.call('export', { file_path: 'report.pdf', format: 'text', output: 'bundles/first', overwrite: true });
   assert.equal(replaced.isError, true);
   assert.equal(await readFile(textPath, 'utf8'), 'user content');
-  const image = await h.call('export', { file_path: 'report.pdf', format: 'png', pages: '1', output_dir: 'bundles/pages' });
+  const image = await h.call('export', { file_path: 'report.pdf', format: 'png', pages: '1', output: 'bundles/pages' });
   assert.equal(image.isError, false, JSON.stringify(image.error));
-  const again = await h.call('export', { file_path: 'report.pdf', format: 'png', pages: '1', output_dir: 'bundles/pages', overwrite: true });
+  const again = await h.call('export', { file_path: 'report.pdf', format: 'png', pages: '1', output: 'bundles/pages', overwrite: true });
   assert.equal(again.isError, true);
-  assert.deepEqual(await readFile(join(image.value.bundle.directory, image.value.bundle.files[0].relativePath)), PNG);
+  assert.deepEqual(await readFile(join(image.value.directory.path, image.value.directory.files[0].relativePath)), PNG);
 });
 
 test('Markdown assets remain independent and a collision prevents publishing the entire file set', async t => {
@@ -1511,54 +1546,55 @@ test('Markdown assets remain independent and a collision prevents publishing the
     { name: 'document.md', data: Buffer.from('![image](assets/image.png)') }, { name: 'assets/image.png', data: PNG },
   ] }; } });
   await writeFile(join(h.directory, 'report.docx'), 'synthetic');
-  const result = await h.call('export', { file_path: 'report.docx', format: 'markdown', output_dir: 'exported' });
+  const result = await h.call('export', { file_path: 'report.docx', format: 'markdown', output: 'exported' });
   assert.equal(result.isError, false, JSON.stringify(result.error));
-  assert.equal(await readFile(join(result.value.bundle.directory, 'document.md'), 'utf8'), '![image](assets/image.png)');
-  assert.deepEqual(await readFile(join(result.value.bundle.directory, 'assets', 'image.png')), PNG);
-  await rm(join(result.value.bundle.directory, 'document.md'));
-  const collision = await h.call('export', { file_path: 'report.docx', format: 'markdown', output_dir: 'exported' });
+  assert.equal(await readFile(join(result.value.directory.path, 'document.md'), 'utf8'), '![image](assets/image.png)');
+  assert.deepEqual(await readFile(join(result.value.directory.path, 'assets', 'image.png')), PNG);
+  await rm(join(result.value.directory.path, 'document.md'));
+  const collision = await h.call('export', { file_path: 'report.docx', format: 'markdown', output: 'exported' });
   assert.equal(collision.isError, true);
-  await assert.rejects(readFile(join(result.value.bundle.directory, 'document.md')), { code: 'ENOENT' });
-  assert.deepEqual(await readFile(join(result.value.bundle.directory, 'assets', 'image.png')), PNG);
+  await assert.rejects(readFile(join(result.value.directory.path, 'document.md')), { code: 'ENOENT' });
+  assert.deepEqual(await readFile(join(result.value.directory.path, 'assets', 'image.png')), PNG);
 });
 
-test('include_assets=false reaches the v4 export service unchanged', async t => {
+test('assets=false reaches the v6 export service unchanged', async t => {
   const h = await harness(t);
   await writeFile(join(h.directory, 'report.docx'), 'synthetic');
   let seen;
   const original = h.backend.exportResource;
   h.backend.exportResource = async args => { seen = args.include_assets; return original(args); };
-  const result = await h.call('export', { file_path: 'report.docx', format: 'markdown', include_assets: false });
+  const result = await h.call('export', { file_path: 'report.docx', format: 'markdown', assets: false });
   assert.equal(result.isError, false, JSON.stringify(result.error));
   assert.equal(seen, false);
+  assert.equal(result.value.delivery, 'file');
   assert.equal(result.value.coverage.assets, 'not-requested');
 });
 
-test('text export accepts image assets and reports manifest-inclusive byte and file totals', async t => {
-  const h=await harness(t);await writeFile(join(h.directory,'report.docx'),'synthetic');
-  let seen;const original=h.backend.exportResource;
-  h.backend.exportResource=async args=>{seen=args.include_assets;return original(args);};
-  const result=await h.call('export',{file_path:'report.docx',format:'text',include_assets:true});
-  assert.equal(result.isError,false,JSON.stringify(result.error));assert.equal(seen,true);
-  const bundle=result.value.bundle,manifest=await readFile(bundle.manifestPath);
-  assert.equal(bundle.fileCount,bundle.files.length+1);
-  assert.equal(bundle.totalBytes,bundle.payloadBytes+manifest.length);
+test('text export accepts image assets and reports evidence-inclusive totals', async t => {
+  const h = await harness(t); await writeFile(join(h.directory, 'report.docx'), 'synthetic');
+  let seen; const original = h.backend.exportResource;
+  h.backend.exportResource = async args => { seen = args.include_assets; return original(args); };
+  const result = await h.call('export', { file_path: 'report.docx', format: 'text', assets: true, evidence: true });
+  assert.equal(result.isError, false, JSON.stringify(result.error)); assert.equal(seen, true);
+  const directory = result.value.directory, manifest = await readFile(result.value.evidence.manifestPath);
+  assert.equal(result.value.evidence.fileCount, 1);
+  assert.equal(directory.totalBytes, directory.payloadBytes + manifest.length);
 });
 
-test('a listener failure after manifest publication preserves the committed bundle', async t => {
+test('a listener failure after manifest publication preserves the committed directory', async t => {
   const h = await harness(t);
   await writeFile(join(h.directory, 'report.pdf'), '%PDF-synthetic');
   h.ctx.on('fs/observed', (target, observation) => {
     if (target.displayPath.endsWith('manifest.json') && observation.kind === 'present') throw new Error('Synthetic observer failure after manifest publication');
   });
-  const result = await h.call('export', { file_path: 'report.pdf', format: 'text' });
+  const result = await h.call('export', { file_path: 'report.pdf', format: 'text', evidence: true });
   assert.equal(result.isError, true, JSON.stringify(result));
   assert.equal(result.error.message, 'Document reading failed unexpectedly (Error).');
   assert.equal(result.error.info.code, 'DOCUMENT_INTERNAL');
   const exportRoot = join(h.directory, '.agents', 'docio', 'export');
   const [bundle] = await readdir(exportRoot);
   const bundlePath = join(exportRoot, bundle);
-  assert.equal(JSON.parse(await readFile(join(bundlePath, 'manifest.json'), 'utf8')).status, 'complete');
+  assert.equal(JSON.parse(await readFile(join(bundlePath, 'evidence', 'manifest.json'), 'utf8')).status, 'complete');
   assert.equal(await readFile(join(bundlePath, 'document.txt'), 'utf8'), 'Exported content');
 });
 
@@ -1580,22 +1616,22 @@ test('workbook PNG page export uses the ordinary page renderer without a workshe
       await writeFile(file, data);
       return { directory: dir, file, hash: hash(data), version: source.version };
     },
-    async render(args) {
+    async renderOfficePages(args) {
       renderCalls.push(args);
-      return { image: PNG, page: args.page, pageCount: 2, width: 1, height: 1, renderer: 'fixture-office-page', renderId: 'fixture-render', renderFingerprint: 'fixture-render-v1', warnings: [] };
+      return { items: [{ image: PNG, page: 1, pageCount: 2, width: 1, height: 1, renderer: 'fixture-office-page', renderId: 'fixture-render', renderFingerprint: 'fixture-render-v1', warnings: [] }], pageCount: 2, dpi: 96 };
     },
   };
   const resources = new DocumentResources(resourceService);
   h.backend.exportResource = args => resources.export(args);
   h.backend.close = async () => resources.flights.close();
-  const result = await h.call('export', { file_path: 'book.xlsx', format: 'png', pages: '1' });
+  const result = await h.call('export', { file_path: 'book.xlsx', format: 'png', pages: '1', output: 'book-pages' });
   assert.equal(result.isError, false, JSON.stringify(result.error));
   assert.equal(result.value.format, 'png');
   assert.equal(renderCalls.length, 1);
-  assert.equal(renderCalls[0].page, 1);
+  assert.deepEqual(renderCalls[0].pages, [1]);
   assert.equal(renderCalls[0].selection, undefined);
-  assert.equal(result.value.bundle.files[0].relativePath, 'page-0001.png');
-  assert.deepEqual(await readFile(join(result.value.bundle.directory, 'page-0001.png')), PNG);
+  assert.equal(result.value.directory.files[0].relativePath, 'page-0001.png');
+  assert.deepEqual(await readFile(join(result.value.directory.path, 'page-0001.png')), PNG);
 });
 
 test('export rejects invalid arguments before parsing, forbids cache destinations and symlinked asset paths', async t => {
@@ -1606,17 +1642,17 @@ test('export rejects invalid arguments before parsing, forbids cache destination
   }
   assert.equal(h.calls(), 0);
   await writeFile(join(h.directory, 'report.pdf'), '%PDF-synthetic');
-  const cache = await h.call('export', { file_path: 'report.pdf', format: 'text', output_dir: '.agents/docio/cache/escape' });
+  const cache = await h.call('export', { file_path: 'report.pdf', format: 'text', output: '.agents/docio/cache/escape' });
   assert.equal(cache.isError, true);
   const outside = join(h.directory, 'outside');
   await mkdir(outside);
   await symlink(outside, join(h.directory, 'alias'), process.platform === 'win32' ? 'junction' : 'dir');
-  const alias = await h.call('export', { file_path: 'report.pdf', format: 'png', pages: '1', output_dir: 'alias' });
+  const alias = await h.call('export', { file_path: 'report.pdf', format: 'png', pages: '1', output: 'alias' });
   assert.equal(alias.isError, true);
   assert.deepEqual(await readdir(outside), []);
 });
 
-test('export refuses existing bundles and removes its default directory if the source changes during publication', async t => {
+test('export refuses existing directories and removes its default directory if the source changes during publication', async t => {
   const h = await harness(t);
   const original = join(h.directory, 'report.pdf');
   await writeFile(original, '%PDF-synthetic');
@@ -1624,7 +1660,7 @@ test('export refuses existing bundles and removes its default directory if the s
   await mkdir(output);
   const targetPath = join(output, 'user-file.txt');
   await writeFile(targetPath, 'user content');
-  const collision = await h.call('export', { file_path: 'report.pdf', format: 'text', output_dir: output });
+  const collision = await h.call('export', { file_path: 'report.pdf', format: 'text', output });
   assert.equal(collision.isError, true);
   assert.equal(await readFile(targetPath, 'utf8'), 'user content');
   const write = h.ctx.fs.writeText.bind(h.ctx.fs);
@@ -1633,7 +1669,7 @@ test('export refuses existing bundles and removes its default directory if the s
     await writeFile(original, '%PDF-changed-during-write');
     return result;
   };
-  const changed = await h.call('export', { file_path: 'report.pdf', format: 'text' });
+  const changed = await h.call('export', { file_path: 'report.pdf', format: 'text', evidence: true });
   assert.match(changed.error.message, /source changed/i, JSON.stringify(changed.error));
   assert.deepEqual(await readdir(join(h.directory, '.agents', 'docio', 'export')), []);
 });
@@ -1650,7 +1686,7 @@ test('an export that leaves foreign files behind reports the residue without pri
     await writeFile(original, '%PDF-changed-during-write');
     return result;
   };
-  const failed = await h.call('export', { file_path: 'report.pdf', format: 'text', output_dir: 'partial-bundle' });
+  const failed = await h.call('export', { file_path: 'report.pdf', format: 'text', output: 'partial-bundle', evidence: true });
   assert.equal(failed.isError, true, JSON.stringify(failed));
   assert.equal(
     failed.error.message,

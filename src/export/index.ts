@@ -1,0 +1,94 @@
+import type { ServiceArgs } from '../service-types.js';
+import { aborted, DocumentError } from '../errors.js';
+import { isOfficeConversionFormat, isWorkbook } from '../document-formats.js';
+import { parseResourceUri } from '../resource-registry.js';
+import { RECALCULATED_WORKBOOK } from '../workbook-routes.js';
+import { fail } from '../resource-projection-utils.js';
+import { defaultAssetsEnabled, exportCategoryFor, isExportFormat, supportsAssets, supportsRecalculateFormat } from './capabilities.js';
+import { assertExportTotalBudget } from './package.js';
+import { produceOfficeConversion } from './producers/convert.js';
+import { produceContentExtract, type ExtractOwner } from './producers/extract.js';
+import { produceRawExport } from './producers/raw.js';
+import { producePngRender } from './producers/render.js';
+import type { ExtractExportFormat, PreparedExport, RawExportFormat } from './types.js';
+
+export async function prepareDocumentExport(owner: ExtractOwner, args: ServiceArgs): Promise<PreparedExport> {
+  const rawFormat = args.exportFormat;
+  if (!isExportFormat(rawFormat)) {
+    if (rawFormat === 'source') {
+      fail('INVALID_ARGUMENT', 'format="source" has been replaced: use format="original" for raw source bytes or format="xml" for Word object XML.');
+    }
+    fail('INVALID_ARGUMENT', 'Unsupported export format.');
+  }
+  const format = rawFormat;
+  const category = exportCategoryFor(format);
+
+  if (args.resourceUri && (args.pages !== undefined || args.selection?.sheet || args.selection?.range)) {
+    fail('INVALID_ARGUMENT', 'A resource URI already selects its content.');
+  }
+  if (args.include_assets !== undefined && !supportsAssets(format)) {
+    fail('INVALID_ARGUMENT', 'assets applies only to text, markdown, html, and json exports.');
+  }
+  if (args.dpi !== undefined && format !== 'png') {
+    fail('INVALID_ARGUMENT', 'dpi applies only to png exports.');
+  }
+  if (args.pages !== undefined && args.selection?.sheet) {
+    fail('INVALID_ARGUMENT', 'pages and sheet/range are mutually exclusive.');
+  }
+  if ((category === 'convert' || category === 'raw') && (args.pages !== undefined || args.selection?.sheet || args.selection?.range)) {
+    fail('INVALID_ARGUMENT', `${format} export cannot be combined with pages, sheet, or range.`);
+  }
+
+  const authorizedSource = args.source;
+  const bound = await owner.bind({ ...args, intent: format === 'png' ? 'image' : 'text' });
+  const boundArgs = bound.args;
+  const requestedRoute = boundArgs.resourceUri ? parseResourceUri(boundArgs.resourceUri).route : undefined;
+  const recalculatedRoute = requestedRoute !== undefined && requestedRoute.startsWith(RECALCULATED_WORKBOOK);
+
+  if (boundArgs.recalculate !== undefined) {
+    if (!isWorkbook(boundArgs.format)) {
+      throw new DocumentError('INVALID_ARGS', 'recalculate applies only to XLS and XLSX workbooks.', { stage: 'export' });
+    }
+    if (boundArgs.recalculate === false && recalculatedRoute) {
+      throw new DocumentError('INVALID_ARGS', 'recalculate=false conflicts with a recalculated/ resource URI.', { stage: 'export' });
+    }
+    if (boundArgs.recalculate === true && !supportsRecalculateFormat(format)) {
+      throw new DocumentError('INVALID_ARGS', `recalculate cannot be combined with ${format} exports.`, { stage: 'export' });
+    }
+  }
+
+  const shouldRecalculate = boundArgs.recalculate === true || (recalculatedRoute && boundArgs.recalculate !== false);
+  const includeAssets = supportsAssets(format)
+    ? (boundArgs.include_assets ?? defaultAssetsEnabled(format, boundArgs.format))
+    : false;
+  const includeEvidence = boundArgs.includeEvidence === true;
+  const assetLinkPrefix = boundArgs.assetLinkPrefix ?? 'assets';
+  const evidenceLinkPrefix = boundArgs.evidenceLinkPrefix ?? 'evidence';
+
+  let prepared: PreparedExport;
+  if (isOfficeConversionFormat(format)) {
+    const allowedRoute = requestedRoute === undefined
+      || requestedRoute === 'reading.txt'
+      || (isWorkbook(boundArgs.format) && requestedRoute === `${RECALCULATED_WORKBOOK}reading.txt`);
+    if (!allowedRoute) {
+      fail('INVALID_ARGUMENT', `${format} conversion requires a document path or document root URI (reading.txt).`);
+    }
+    prepared = await produceOfficeConversion(owner, bound, format, shouldRecalculate);
+  } else if (format === 'png') {
+    prepared = await producePngRender(owner, bound, requestedRoute, authorizedSource, includeEvidence);
+  } else if (category === 'raw') {
+    prepared = await produceRawExport(owner, bound, format as RawExportFormat, requestedRoute, includeEvidence);
+  } else {
+    prepared = await produceContentExtract(owner, bound, format as ExtractExportFormat, requestedRoute, authorizedSource, {
+      includeAssets,
+      includeEvidence,
+      assetLinkPrefix,
+      evidenceLinkPrefix,
+      recalculate: shouldRecalculate,
+    });
+  }
+
+  assertExportTotalBudget(prepared, owner.config.maxArtifactBytes);
+  aborted(boundArgs.signal);
+  return prepared;
+}

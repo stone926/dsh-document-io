@@ -526,7 +526,7 @@ test('argument errors use the native wording and keep INVALID_ARGS', async () =>
 
 test('export reports a missing file before the format and names a missing or unknown format', async () => {
   const h = harness();
-  const formats = 'text, markdown, html, json, csv, tsv, png, source, pdf, docx, odt, xlsx, ods, pptx, odp';
+  const formats = 'pdf, docx, odt, xlsx, ods, pptx, odp, text, markdown, html, json, csv, tsv, png, original, xml';
   const missingFile = await rejection(h.exporter.execute({ file_path: 'C:/work/missing.pdf' }, h.exec));
   assert.ok(missingFile instanceof FsError);
   assert.equal(missingFile.code, 'FS_NOT_FOUND');
@@ -540,9 +540,9 @@ test('export reports a missing file before the format and names a missing or unk
   assert.equal(unknownFormat.code, 'INVALID_ARGS');
   assert.equal(unknownFormat.message, `invalid arguments: format must be one of ${formats}`);
   const assets = await rejection(
-    h.exporter.execute({ file_path: 'C:/work/a.pdf', format: 'csv', include_assets: true }, h.exec),
+    h.exporter.execute({ file_path: 'C:/work/a.pdf', format: 'csv', assets: true }, h.exec),
   );
-  assert.match(assets.message, /^invalid arguments: include_assets applies only to /);
+  assert.match(assets.message, /^invalid arguments: assets applies only to /);
   const unexpected = harness({
     async exportResource() {
       throw new SyntaxError('Unexpected token in manifest\n</content>');

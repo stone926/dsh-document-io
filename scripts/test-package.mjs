@@ -88,8 +88,13 @@ try {
   ]) assert.ok(files.includes(needed), `Missing package file: ${needed}`);
   assert.ok(!files.some(name => name.startsWith('worker/') || /(?:\.py[co]?$|(?:pyproject\.toml|uv\.lock)$)/.test(name)));
   assert.deepEqual(files.filter(name => name.startsWith('dist/contracts/')), [
-    'error', 'export-arguments', 'export', 'grid', 'read-arguments', 'read',
-  ].map(name => `dist/contracts/${name}-v5.schema.json`));
+    'dist/contracts/error-v5.schema.json',
+    'dist/contracts/export-arguments-v6.schema.json',
+    'dist/contracts/export-v6.schema.json',
+    'dist/contracts/grid-v5.schema.json',
+    'dist/contracts/read-arguments-v5.schema.json',
+    'dist/contracts/read-v5.schema.json',
+  ]);
   assert.equal(files.some(name => /^(src|test|docs|node_modules|\.local|\.agents)\//.test(name) || /(?:^|\/)(?:\.env(?:\.|$)|__pycache__|\.venv|.*\.map$)/.test(name)), false, 'Development or private files entered the package');
   for (const name of ['scripts/build.mjs', 'scripts/test-package.mjs', 'scripts/test-runner.mjs', 'tsconfig.json']) assert.ok(!files.includes(name), `${name} should not be shipped`);
   await writeFile(join(consumer, 'smoke.mjs'), `

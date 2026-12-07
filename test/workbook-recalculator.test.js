@@ -94,9 +94,9 @@ test('export of a frozen range retains trailing missing rows inside a sheet-sele
   const uri = h.service.resources.registry.uri(read.source.mount, 'sheets/s1/ranges/A1-A40/data.json');
   for (const prefix of ['', 'recalculated/']) {
     if (prefix) await h.service.readResource({ ...args, selection: undefined, resourceUri: read.root + prefix + read.route });
-    const exported = await h.service.exportResource({ ...args, selection: undefined, resourceUri: uri.replace('/sheets/', `/${prefix}sheets/`), exportFormat: 'csv' });
-    assert.equal(exported.files.find(file => file.name === 'data.csv').data.toString().split('\r\n').length, 41);
-    assert.equal(JSON.parse(exported.files.find(file => file.name === 'semantics.json').data).sourceRange, 'A1:A40');
+    const exported = await h.service.exportResource({ ...args, selection: undefined, resourceUri: uri.replace('/sheets/', `/${prefix}sheets/`), exportFormat: 'csv', includeEvidence: true });
+    assert.equal(exported.mainFiles[0].data.toString().split('\r\n').length, 41);
+    assert.equal(JSON.parse(exported.evidenceFiles.find(file => file.name === 'semantics.json').data).sourceRange, 'A1:A40');
   }
 });
 
@@ -152,7 +152,7 @@ test('formula legend and lazy details freeze recalculated root/cell/range with s
   const args = { source: h.source, format: 'xlsx', limit: 200 };
   const first = await h.service.readResource(args);
   const recalculatedUri = first.root + 'recalculated/reading.txt';
-  await assert.rejects(h.service.exportResource({ ...args, resourceUri: recalculatedUri, exportFormat: 'json' }), { code: 'DOCUMENT_RESOURCE_NOT_FOUND' });
+  await assert.rejects(h.service.exportResource({ ...args, resourceUri: recalculatedUri, exportFormat: 'json', recalculate: false }), { code: 'INVALID_ARGS' });
   assert.equal(h.calls.filter(([op]) => op === 'recalculate').length, 0);
   const body = first.lines.map(line => line.text).join('\n');
   assert.match(body, /Formula cells: value/);
@@ -242,7 +242,7 @@ test('a recalculated range inherits selected source evidence when reusing a calc
   const selected = await h.service.readResource({ ...args, resourceUri: saved.root + route + 'reading.txt' });
   assert.equal(selected.part.range, 'A1:C1');
   const exported = await h.service.exportResource({ ...args, resourceUri: saved.root + route + 'raw.json', exportFormat: 'json' });
-  const evidence = JSON.parse(exported.files.find(file => file.name === exported.main).data);
+  const evidence = JSON.parse(exported.mainFiles.find(file => file.name === exported.main).data);
   assert.deepEqual(evidence.selection, { sheet: 'Data', range: 'A1:C1' });
   assert.deepEqual(evidence.sheets[1], archive);
   assert.equal(evidence.sheets[0].cells[1].cached.value, '11');

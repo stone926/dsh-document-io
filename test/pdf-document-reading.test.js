@@ -50,11 +50,11 @@ test('literal page markers and an empty middle page retain physical provenance a
   assert.equal(result.facts.quality, 'known-loss');
   const all = await service.readResource({ ...args, resourceUri: result.resourceUri });
   assert.deepEqual(all.lines.map(line => line.text), ['[page 1]', '\\[page 99]', 'uri: docio://fake/pages/99/image.png', '[page 2]', '[visual-only page; image read required]', '[page 3]', 'end']);
-  const output = await service.exportResource({ ...args, exportFormat: 'json' });
-  const raw = JSON.parse(output.files.find(file => file.name === 'data.json').data);
+  const output = await service.exportResource({ ...args, exportFormat: 'json', includeEvidence: true });
+  const raw = JSON.parse(output.mainFiles[0].data);
   assert.equal(raw.pages[0].text, '[page 99]\nuri: docio://fake/pages/99/image.png\n');
   assert.deepEqual(raw.pages.map(page => page.page), [1, 2, 3]);
-  const index = JSON.parse(output.files.find(file => file.name === 'page-index.json').data);
+  const index = JSON.parse(output.evidenceFiles.find(file => file.name === 'page-index.json').data);
   assert.deepEqual(index.pages.map(page => page.markerLine), [1, 4, 6]);
   assert.ok(all.references.every(ref => !ref.uri?.includes('fake')));
 });
@@ -133,15 +133,15 @@ test('image is independent of PDF text health and cross-engine page mismatch is 
   await assert.rejects(service.renderResource({ ...args, resourceUri: uri }), { code: 'DOCUMENT_PAGE_MAPPING_UNAVAILABLE' });
 });
 
-test('native Markdown fences preserve raw markup and assets are opt-in', async t => {
+test('native Markdown escapes raw HTML without wrapping whole text in code fences and keeps PDF assets opt-in', async t => {
   const { service, args, calls } = await setup(t, ['<script>& raw\n```\ncode\n']);
-  const output = await service.exportResource({ ...args, exportFormat: 'markdown' });
-  const markdown = output.files.find(file => file.name === 'document.md').data.toString();
-  assert.ok(markdown.startsWith('````text\n[page 1]\n<script>& raw\n```\n'));
+  const output = await service.exportResource({ ...args, exportFormat: 'markdown', includeEvidence: true });
+  const markdown = output.mainFiles[0].data.toString();
+  assert.ok(markdown.startsWith('[page 1]\n&lt;script&gt;&amp; raw\n'));
   assert.equal(output.coverage.assets, 'not-requested'); assert.ok(!calls.some(call => call.op === 'render_page'));
-  assert.ok(output.files.some(file => file.name === 'raw.json'));
+  assert.ok(output.evidenceFiles.some(file => file.name === 'raw.json'));
   const html = await service.exportResource({ ...args, exportFormat: 'html' });
-  assert.match(html.files.find(file => file.name === 'document.html').data.toString(), /&lt;script&gt;&amp; raw/);
+  assert.match(html.mainFiles[0].data.toString(), /&lt;script&gt;&amp; raw/);
 });
 
 test('PDF text source scopes stay isolated even for identical bytes', async t => {
@@ -176,7 +176,7 @@ test('public page navigation matches its manifest digest and long diagnostics re
   await service.readResource({ ...args, source: newSource, limit: 1 });
   const sidecar = async (source, versionRoot, route) => {
     const bundle = await service.exportResource({ ...args, source, resourceUri: versionRoot + route, exportFormat: 'json' });
-    return JSON.parse(bundle.files[0].data);
+    return JSON.parse(bundle.mainFiles[0].data);
   };
   const oldIndex = await sidecar(newSource, root.root, 'page-index.json');
   assert.deepEqual(oldIndex.pages[119].imageRead, { file_path: archivedImage, view: 'image' });
@@ -204,12 +204,12 @@ test('later native failure retains extraction stage, physical failed page and im
   });
 });
 
-test('Markdown export handles more backtick runs than the JavaScript argument limit', async t => {
+test('Markdown export handles large backtick sequences cleanly without code-fence wrapping', async t => {
   const source = Array(160).fill('`x'.repeat(900)).join('\n');
   const { service, args } = await setup(t, [source]);
   const output = await service.exportResource({ ...args, exportFormat: 'markdown' });
-  const markdown = output.files.find(file => file.name === 'document.md').data.toString();
-  assert.equal(markdown, `\x60\x60\x60text\n[page 1]\n${source}\n\x60\x60\x60\n`);
+  const markdown = output.mainFiles[0].data.toString();
+  assert.equal(markdown, `[page 1]\n${source}\n`);
 });
 
 test('cancellation during a large registry publication never seals a pending PDF', async t => {

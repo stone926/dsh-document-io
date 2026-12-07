@@ -151,7 +151,7 @@ test('after one page was read, the leaves named under the resource root are extr
   }
   assert.deepEqual(operations(), ['pdf_text_page', 'pdf_text_page', 'pdf_text_document']);
   const exported = await service.exportResource({ ...input, resourceUri: page.root + 'pages/2/diagnostics.txt', exportFormat: 'json' });
-  assert.equal(JSON.parse(exported.files[0].data.toString()).page, 2);
+  assert.equal(JSON.parse(exported.mainFiles[0].data.toString()).page, 2);
 
   for (const route of ['pages/1/native.txt', 'pages/1/manifest.json', 'pages/2/page-index.json', 'slides/1/reading.txt']) {
     await assert.rejects(leaf(route), { code: 'DOCUMENT_RESOURCE_NOT_FOUND' }, route);
@@ -193,13 +193,13 @@ test('direct text/Markdown/HTML/JSON export shares the native representation wit
   const input = { source: source(), format: 'pdf' };
   await service.readResource(input);
   const text = await service.exportResource({ ...input, exportFormat: 'text' });
-  assert.equal(text.files.find(file => file.name === text.main).data.toString(), '[page 1]\none\n[page 2]\n[visual-only page; image read required]\n\n[page 3]\nthree\n');
+  assert.equal(text.mainFiles[0].data.toString(), '[page 1]\none\n[page 2]\n[visual-only page; image read required]\n\n[page 3]\nthree\n');
   const markdown = await service.exportResource({ ...input, exportFormat: 'markdown' });
-  assert.match(markdown.files.find(file => file.name === markdown.main).data.toString(), /^```text\n\[page 1\]/);
+  assert.match(markdown.mainFiles[0].data.toString(), /^\[page 1\]\none/);
   const html = await service.exportResource({ ...input, exportFormat: 'html' });
-  assert.match(html.files.find(file => file.name === html.main).data.toString(), /<pre>\[page 1\]/);
+  assert.match(html.mainFiles[0].data.toString(), /<pre>\[page 1\]/);
   const json = await service.exportResource({ ...input, exportFormat: 'json' });
-  const raw = JSON.parse(json.files.find(file => file.name === json.main).data.toString());
+  const raw = JSON.parse(json.mainFiles[0].data.toString());
   assert.equal(raw.schema, 'pdf-native-text-v1');
   assert.deepEqual(raw.pages.map(page => page.text), ['one\n', '\n', 'three\n']);
   assert.equal(native.calls.filter(call => call.op === 'pdf_text_document').length, 1);

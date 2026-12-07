@@ -34,7 +34,7 @@ async function exportedBackground(t, bytes) {
   const html = result.files.find(file => file.name === 'chapters/00001.html').bytes.toString('utf8');
   const path = /background-image:\s*url\("([^\"]*)"\)/.exec(html)?.[1];
   assert.ok(path, `CSS background has an exported resource; extraction=${JSON.stringify(manifest.issues)}, export=${JSON.stringify(result.issues)}`);
-  const background = result.files.find(file => file.name === path.replace(/^\.\.\//, ''));
+  const background = result.assetFiles.find(file => file.name === path.replace(/^\.\.\/assets\//, ''));
   assert.ok(background, 'CSS URL resolves to a file in the offline export');
   assert.deepEqual(manifest.issues, []);
   assert.deepEqual(result.issues, []);

@@ -48,7 +48,7 @@ test('numbered DOC report lines stay fixed after lazy body materialization', asy
   const service = await documentService(t);
   const source = memorySource('simple.doc', await readFile(new URL('./fixtures/office/simple.doc', import.meta.url)));
   const args = { source, format: 'doc' };
-  await service.exportResource({ ...args, exportFormat: 'source' });
+  await service.exportResource({ ...args, exportFormat: 'original' });
   const routes = ['index.txt', 'normalization/report.json'];
   const opening = await Promise.all(routes.map(route =>
     service.readResource({ ...args, resourceUri: `docio://simple.doc/versions/1/${route}`, limit: 20 })));
@@ -103,7 +103,7 @@ test('a numbered presentation URL keeps the old slide and line offsets after the
   assert.deepEqual((await resume()).lines, first.lines.slice(1));
   const exported = await service.exportResource({ ...args, resourceUri: first.resourceUri, exportFormat: 'text' });
   assert.equal(exported.source.version, 1);
-  assert.match(exported.files[0].data.toString(), /Original slide body/);
+  assert.match(exported.mainFiles[0].data.toString(), /Original slide body/);
 });
 
 test('a PDF image, its caption and its exported pixels stay tied to the same numbered version', async t => {
@@ -142,7 +142,7 @@ test('a PDF image, its caption and its exported pixels stay tied to the same num
   assert.ok(caption.text.includes(pinnedImage));
   const bundle = await service.exportResource({ ...args, resourceUri: pinnedPage, exportFormat: 'text', include_assets: true });
   assert.equal(bundle.source.versionRoot, page.source.versionRoot);
-  assert.deepEqual(bundle.files.find(file => file.name === 'assets/page-0001.png').data, evidence.image);
+  assert.deepEqual(bundle.assetFiles.find(file => file.name === 'page-0001.png').data, evidence.image);
   await assert.rejects(service.renderResource({ ...args, source: { ...source, scope: 'another-pdf-scope' },
     resourceUri: pinnedImage }), denied);
 
@@ -150,16 +150,16 @@ test('a PDF image, its caption and its exported pixels stay tied to the same num
   assert.deepEqual((await service.renderResource({ ...args, resourceUri: pinnedImage })).image, original.image);
   const oldBundle = await service.exportResource({ ...args, resourceUri: pinnedPage, exportFormat: 'text', include_assets: true });
   assert.equal(oldBundle.source.version, 1);
-  assert.deepEqual(oldBundle.files.find(file => file.name === 'assets/page-0001.png').data, original.image);
+  assert.deepEqual(oldBundle.assetFiles.find(file => file.name === 'page-0001.png').data, original.image);
   const current = await service.renderResource({ ...args, resourceUri: imageUri });
   assert.equal(current.resourceUri, 'docio://evidence.pdf/versions/2/' + route);
   assert.notEqual(current.source.versionRoot, page.source.versionRoot);
   assert.notDeepEqual(current.image, original.image);
   const archived = await service.exportResource({ ...args, resourceUri: pinnedImage, exportFormat: 'png' });
-  assert.deepEqual(archived.files[0].data, original.image);
+  assert.deepEqual(archived.mainFiles[0].data, original.image);
   const revised = await service.exportResource({ ...args, resourceUri: current.source.versionRoot + route, exportFormat: 'png' });
   assert.equal(revised.source.versionRoot, current.source.versionRoot);
-  assert.deepEqual(revised.files[0].data, current.image);
+  assert.deepEqual(revised.mainFiles[0].data, current.image);
 });
 
 test('an unnamed embedded presentation keeps its address across repeated verified parent edits', async t => {

@@ -21,14 +21,15 @@ export interface ToolArgs {
   format?: string;
   pages?: string;
   dpi?: number;
-  include_assets?: boolean;
+  output?: string;
+  assets?: boolean | string;
+  evidence?: boolean | string;
   recalculate?: boolean;
-  output_dir?: string;
   command?: string;
   path?: string;
 }
 
-const EXPORT_ONLY_ARGS = new Set(['format', 'output_dir', 'include_assets', 'recalculate']);
+const EXPORT_ONLY_ARGS = new Set(['format', 'output', 'assets', 'evidence', 'recalculate']);
 const READ_ONLY_ARGS = new Set(['view', 'offset', 'limit', 'pattern']);
 
 export function requireArguments(input: unknown, declared?: object): ToolArgs {
@@ -39,6 +40,15 @@ export function requireArguments(input: unknown, declared?: object): ToolArgs {
   if (undeclared !== undefined) {
     if (undeclared === 'page') {
       throw new HostDocumentError('INVALID_ARGS', 'page is not a declared argument; use pages (for example pages="3" or pages="1-5")');
+    }
+    if (undeclared === 'output_dir' || undeclared === 'output_path' || undeclared === 'output_file') {
+      throw new HostDocumentError('INVALID_ARGS', `${quote(undeclared, 80)} is not a declared argument; use output (a file path or directory path)`);
+    }
+    if (undeclared === 'include_assets') {
+      throw new HostDocumentError('INVALID_ARGS', '"include_assets" is not a declared argument; use assets (a directory path for file outputs, or true/false for directory outputs)');
+    }
+    if (undeclared === 'include_evidence') {
+      throw new HostDocumentError('INVALID_ARGS', '"include_evidence" is not a declared argument; use evidence (a directory path for file outputs, or true/false for directory outputs)');
     }
     if (EXPORT_ONLY_ARGS.has(undeclared)) {
       throw new HostDocumentError('INVALID_ARGS', `${quote(undeclared, 80)} is not a declared argument; it applies only to export`);

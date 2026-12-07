@@ -1,0 +1,482 @@
+import { extname } from 'node:path';
+import type { DocumentResources } from '../../document-resources.js';
+import type {
+  BoundResource, BundleCoverage, ExportFile, PublishedResource, ResourceAlert, ResourceReference, ResourceState,
+} from '../../resource-types.js';
+import type { ServiceArgs, Source } from '../../service-types.js';
+import type { WorkbookIR } from '../../grid-types.js';
+import type { EbookDocument } from '../../ebook-parser.js';
+import type { EbookImageManifest } from '../../ebook-images.js';
+import type { PortableImageAsset } from '../../portable-export.js';
+import { DocumentError } from '../../errors.js';
+import { checkedExportBytes } from '../../export-options.js';
+import { isEbook, isPresentation, isWord, isWorkbook } from '../../document-formats.js';
+import { exportDelimited, isDelimitedSource } from '../../grid.js';
+import { distinctLeafAlerts } from '../../reading-facts.js';
+import { parseResourceUri, jsonBytes } from '../../resource-registry.js';
+import { alert, asText, escapeHtml, fail, label, linesBytes } from '../../resource-projection-utils.js';
+import { exportEbookEvidence, readEbookRaw } from '../../ebook-evidence.js';
+import { slideReadingIndex } from '../../resource-binding.js';
+import { ensureWorkbookDetail, ensureWorkbookSelection, recalculateResourceWorkbook, workbookDetail } from '../../workbook-resources.js';
+import { RECALCULATED_WORKBOOK, workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRoute } from '../../workbook-routes.js';
+import { exportWorkbookEvidence } from '../../workbook-evidence.js';
+import { prepareSlideExport, slideExportImage } from '../../pptx-export.js';
+import { readPresentationEvidence } from '../../presentation-evidence.js';
+import { resourceUri } from '../../resource-uri.js';
+import { ExportAssetCollector } from '../assets.js';
+import { defaultMainFileName, safeExportStem } from '../capabilities.js';
+import type { ExtractExportFormat, PreparedExport } from '../types.js';
+
+export type ExtractOwner = Pick<
+  DocumentResources,
+  'bind' | 'config' | 'ensureSlide' | 'ensureUnit' | 'materializeEbookText' | 'pdf'
+  | 'flights' | 'portable' | 'project' | 'registry' | 'render' | 'renderBatch' | 'service' | 'sourceDto' | 'word'
+>;
+
+const DELIMITED_SOURCE = 'CSV/TSV export applies to a workbook, a worksheet or cell range, or one table resource '
+  + '(a tables/N/grid.txt path of a Word document, presentation, or book); export this selection as text, markdown, html, or json.';
+
+const ASSET_EXPORT_FAILURES = [
+  'FS_ABORTED', 'DOCUMENT_TOO_LARGE', 'DOCUMENT_SOURCE_CHANGED',
+  'DOCUMENT_RESOURCE_SOURCE_CHANGED', 'DOCUMENT_RESOURCE_RECIPE_CHANGED', 'DOCUMENT_RESOURCE_ACCESS_DENIED',
+];
+
+function exportImageReferences(references: readonly ResourceReference[], preserveUnavailable: boolean): ResourceReference[] {
+  const seen = new Set<string>();
+  return references.filter(reference => {
+    if (reference.kind !== 'image') return false;
+    if (preserveUnavailable && reference.status !== 'available') return true;
+    const key = reference.uri ?? reference.label;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+const EBOOK_ASSET_MEDIA_TYPES: Readonly<Record<string, string>> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+  '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.css': 'text/css',
+  '.mp3': 'audio/mpeg',
+  '.mp4': 'video/mp4',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.ogv': 'video/ogg',
+  '.webm': 'video/webm',
+  '.wav': 'audio/wav',
+};
+
+function mediaTypeForEbookAsset(name: string): string {
+  return EBOOK_ASSET_MEDIA_TYPES[extname(name).toLowerCase()] ?? 'application/octet-stream';
+}
+
+function wrapHtmlDocument(body: string, title: string): string {
+  return `<!doctype html>\n<html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body>\n${body}\n</body></html>\n`;
+}
+
+function* tableMarkerEvidenceFiles(
+  owner: Pick<DocumentResources, 'registry'>,
+  state: ResourceState,
+  references: ResourceReference[],
+): Iterable<ExportFile> {
+  const paths = new Set<string>();
+  for (const reference of references) {
+    if (reference.status !== 'available' || (reference.kind !== 'grid' && reference.kind !== 'data')) continue;
+    const route = parseResourceUri(reference.uri).route;
+    if (reference.kind === 'grid' && (reference.inline || reference.role === undefined) && route.endsWith('/grid.txt')) {
+      paths.add(route);
+      paths.add(route.replace(/grid\.txt$/, 'data.json'));
+    } else if (reference.kind === 'data' && /^slides\/\d+\/(?:tables\/\d+\/(?:document\/)?data|figures\/\d+\/(?:document-)?meta)\.json$/.test(route)) {
+      paths.add(route);
+    }
+  }
+  for (const route of paths) {
+    const resource = asText(state.resources[route]);
+    owner.registry.verify(resource);
+    yield {
+      name: `tables/${route}`,
+      data: route.endsWith('.json') ? jsonBytes(resource.raw) : linesBytes(resource.lines),
+      encoding: 'utf8',
+    };
+  }
+}
+
+export async function produceContentExtract(
+  owner: ExtractOwner,
+  bound: BoundResource,
+  format: ExtractExportFormat,
+  requestedRoute: string | undefined,
+  authorizedSource: Source,
+  options: {
+    includeAssets: boolean;
+    includeEvidence: boolean;
+    assetLinkPrefix: string;
+    evidenceLinkPrefix: string;
+    recalculate: boolean;
+  },
+): Promise<PreparedExport> {
+  const { includeAssets, includeEvidence, assetLinkPrefix, evidenceLinkPrefix, recalculate } = options;
+  const activeBound = bound;
+  const args = activeBound.args;
+  const originalSourceDto = owner.sourceDto(bound.state, bound.version);
+  const delimited = format === 'csv' || format === 'tsv';
+
+  if (isEbook(args.format) && args.pages !== undefined) {
+    fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks have no fixed physical page numbers. Export without pages.');
+  }
+  if (args.pages !== undefined && args.format !== 'pdf' && !isPresentation(args.format)) {
+    fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no physical page text mapping; use PNG print pages or structural selection.');
+  }
+  if (isWord(args.format)) {
+    return owner.word.exportContent(activeBound, requestedRoute ?? 'reading.txt', {
+      format,
+      includeAssets,
+      includeEvidence,
+      assetLinkPrefix,
+      evidenceLinkPrefix,
+    });
+  }
+  if (delimited && (args.format === 'pdf' || (!args.resourceUri && !isWorkbook(args.format)))) {
+    fail('INVALID_ARGUMENT', DELIMITED_SOURCE);
+  }
+  if (args.format === 'pdf') {
+    return owner.pdf.exportContent(activeBound, requestedRoute ?? 'reading.txt', {
+      format,
+      includeAssets,
+      includeEvidence,
+      assetLinkPrefix,
+    });
+  }
+
+  let state = activeBound.state;
+  let route = requestedRoute ?? 'reading.txt';
+  let recalculated: true | undefined;
+
+  if (isWorkbook(state.format)) {
+    if (recalculate) {
+      recalculated = true;
+      if (args.selection?.sheet) {
+        const base = await ensureWorkbookSelection(owner, { ...activeBound, state }, args.selection, args.signal);
+        state = base.state;
+        route = `${RECALCULATED_WORKBOOK}${base.route}`;
+      } else if (!route.startsWith(RECALCULATED_WORKBOOK)) {
+        route = `${RECALCULATED_WORKBOOK}${route}`;
+      }
+      if (!state.resources[route]) {
+        state = await recalculateResourceWorkbook(owner, { ...activeBound, state }, args.signal, route);
+      }
+    } else {
+      const selection = args.resourceUri
+        ? !state.resources[route] && (workbookReadingRoute.test(route) || workbookSelectionSidecarRoute.test(route)) && route
+        : args.selection?.sheet && args.selection;
+      if (selection) ({ state, route } = await ensureWorkbookSelection(owner, activeBound, selection, args.signal));
+    }
+  }
+
+  let resource: PublishedResource | undefined = state.resources[route];
+  owner.registry.verify(resource);
+  if (!resource && isWorkbook(state.format) && workbookDetailRoute.test(route)) {
+    if (!route.startsWith(RECALCULATED_WORKBOOK)) {
+      state = await ensureWorkbookDetail(owner, { ...activeBound, state }, route, args.signal);
+    }
+    resource = await workbookDetail(owner, state, route, args.signal);
+  }
+  if (resource?.type === 'image') {
+    fail('RESOURCE_TYPE_MISMATCH', 'An image leaf can only be exported as png.');
+  }
+
+  let slideImages: ReadonlyMap<string, Buffer> | undefined;
+  let selection = resource?.selection ?? label(state.format, undefined, args.selection ?? state.recipe.selection);
+  let representation = (resource && 'representation' in resource ? resource.representation : undefined) ?? 'page-local-reading-v4';
+
+  if (args.pages !== undefined) {
+    if (!isPresentation(state.format)) {
+      fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no physical page text mapping; select structural resources or PNG pages.');
+    }
+    const selected = await prepareSlideExport(owner, activeBound);
+    ({ state, resource, images: slideImages } = selected);
+    selection = `source slides ${selected.pages.join(',')}`;
+  } else if (!resource) {
+    const slidePage = slideReadingIndex(state.format, route);
+    state = slidePage === undefined
+      ? await owner.ensureUnit({ ...activeBound, state }, args.signal)
+      : await owner.ensureSlide(activeBound, slidePage, args.signal);
+    resource = state.resources[route];
+    owner.registry.verify(resource);
+  }
+  if (!resource || resource.type === 'image') {
+    fail('RESOURCE_TYPE_MISMATCH', 'The selected resource has no text representation.');
+  }
+
+  const ebookSourceHtml = format === 'html' && isEbook(state.format)
+    && (route === 'reading.txt' || /^sections\/[1-9]\d*\/reading\.txt$/.test(route));
+  const ebookEvidence = resource.ebookEvidence;
+  let frozenJson: Buffer | undefined;
+  if (format === 'json') {
+    if (ebookEvidence) frozenJson = await exportEbookEvidence(owner.registry, state, ebookEvidence, args.signal, owner.config.maxArtifactBytes);
+    else if (resource.workbookEvidence) frozenJson = await exportWorkbookEvidence(owner.registry, state, resource.workbookEvidence, args.signal);
+    else if (resource.presentationEvidence) frozenJson = jsonBytes(await readPresentationEvidence(owner.registry, state, resource, args.signal));
+    else if (resource.rawArtifact) frozenJson = await owner.registry.bytes(state, resource.rawArtifact);
+    else if (resource.jsonText) frozenJson = jsonBytes(resource.raw);
+  }
+  if (!frozenJson) {
+    const ebookRawOnly = ebookEvidence && (ebookSourceHtml || delimited || (format !== 'text' && resource.representation === 'table-ir-v4'));
+    if (ebookRawOnly) {
+      resource = { ...resource, raw: await readEbookRaw(owner.registry, state, ebookEvidence, args.signal) };
+    } else {
+      if (ebookEvidence?.kind === 'json' || ebookEvidence?.kind === 'section-meta') {
+        checkedExportBytes(ebookEvidence.lines.textBytes, owner.config.maxArtifactBytes);
+      }
+      const presentationBody = resource.presentationEvidence && !resource.presentationEvidence.text;
+      const includeRaw = !ebookEvidence && !presentationBody && format !== 'text';
+      resource = await owner.materializeEbookText(state, resource, includeRaw, undefined, args.signal);
+    }
+  }
+
+  selection = resource.selection ?? selection;
+  representation = resource.representation ?? representation;
+  const alerts: ResourceAlert[] = [...(resource.alerts ?? [])];
+  const presentation = isPresentation(state.format);
+  const defaultName = defaultMainFileName(format, state.source.embedding?.filename ?? activeBound.source.path, state.format);
+  const imageArgs: ServiceArgs = {
+    ...args,
+    ...(state.source.embedding ? { source: authorizedSource } : {}),
+    expectedResourceMount: state.mount,
+  };
+
+  const exportImage = async (reference: ResourceReference) => {
+    if (presentation && reference.uri) {
+      const embedded = await slideExportImage(owner, state, reference.uri, slideImages, args.signal);
+      if (embedded) return embedded;
+    }
+    const address = reference.uri && parseResourceUri(reference.uri);
+    const local = address && address.mount === state.alias;
+    const imageUri = local ? resourceUri(address.mount, address.route, activeBound.version) : reference.uri ?? undefined;
+    return owner.render({
+      ...imageArgs,
+      imageOutput: 'attachment',
+      resourceUri: imageUri,
+      selection: undefined,
+      expectedResourceMount: local ? state.mount : undefined,
+    });
+  };
+
+  const mainFiles: ExportFile[] = [];
+  const evidenceFiles: ExportFile[] = [];
+  const collector = new ExportAssetCollector(owner.config.maxArtifactBytes, assetLinkPrefix);
+  let main: string | null = defaultName;
+  let assetsCoverage: BundleCoverage['assets'] = 'not-applicable';
+
+  if (delimited) {
+    const raw = resource.raw;
+    if (!isDelimitedSource(raw)) fail('INVALID_ARGUMENT', DELIMITED_SOURCE);
+    const output = exportDelimited(raw, format === 'csv' ? ',' : '\t', {
+      selection: (raw as WorkbookIR).selection ?? state.recipe.selection,
+      maxExportBytes: owner.config.maxArtifactBytes,
+    });
+    mainFiles.push({ name: defaultName, data: output.bytes, encoding: 'utf8' });
+    if (includeEvidence) {
+      evidenceFiles.push({ name: 'semantics.json', data: output.semanticsBytes ?? jsonBytes(output.metadata), encoding: 'utf8' });
+    }
+    representation = 'delimited-stored-values-v4';
+    alerts.push(alert('SPREADSHEET_FORMULAS', 'Source expressions are preserved. Spreadsheet software may interpret text beginning with formula characters.'));
+  } else if (format === 'text' || format === 'json') {
+    if (format === 'json' && !frozenJson && resource.raw === undefined && !route.endsWith('.json')) {
+      fail('UNSUPPORTED_REPRESENTATION', 'This text resource has no corresponding structured JSON representation.');
+    }
+    const data = format === 'text'
+      ? linesBytes(resource.lines)
+      : frozenJson ?? (resource.raw !== undefined ? jsonBytes(resource.raw) : linesBytes(resource.lines));
+    mainFiles.push({ name: defaultName, data, encoding: 'utf8' });
+    const images = exportImageReferences(resource.references ?? [], presentation);
+    assetsCoverage = images.length ? (includeAssets ? 'complete' : 'not-requested') : 'not-applicable';
+    if (includeAssets && images.length) {
+      for (const reference of images) {
+        if (reference.status !== 'available') {
+          assetsCoverage = 'partial';
+          collector.addUnavailable({ sourceUri: reference.uri ?? undefined, label: reference.label, reason: reference.reason ?? 'unavailable' });
+          continue;
+        }
+        try {
+          const result = await exportImage(reference);
+          const routePath = parseResourceUri(reference.uri!).route;
+          collector.addBinary(result.image, result.mimeType ?? 'image/png', {
+            sourceUri: reference.uri!,
+            sourceRoute: routePath,
+            label: reference.label,
+            evidenceKind: result.evidenceKind,
+          });
+        } catch (caught) {
+          const error = caught as DocumentError;
+          if (ASSET_EXPORT_FAILURES.includes(error.code)) throw error;
+          assetsCoverage = 'partial';
+          collector.addUnavailable({
+            sourceUri: reference.uri ?? undefined,
+            label: reference.label,
+            reason: error.code ?? 'unavailable',
+            message: error.message,
+          });
+        }
+      }
+      if (assetsCoverage === 'partial') {
+        alerts.push(alert('OPTIONAL_ASSET_UNAVAILABLE', 'Some image resources could not be exported.'));
+      }
+    } else if (!includeAssets && images.length) {
+      alerts.push({
+        code: 'ASSETS_OMITTED',
+        severity: 'info',
+        count: images.length,
+        message: `${images.length} image asset(s) were not exported.`,
+      });
+    }
+  } else if (ebookSourceHtml) {
+    const parsed = await owner.service.derive('parse', {
+      ...activeBound.args,
+      page: undefined,
+      parserFingerprint: state.recipe.backend ?? undefined,
+      signal: args.signal,
+    });
+    const raw = resource.raw as EbookDocument;
+    const manifest = JSON.parse(parsed.artifacts['ebook-images.json']!.toString('utf8')) as EbookImageManifest;
+    const { buildEbookHtmlExport } = await import('../../ebook-export.js');
+    const output = await buildEbookHtmlExport(raw, includeAssets ? manifest : undefined, parsed.artifacts, owner.config, {
+      signal: args.signal,
+      renderImage: async (bytes, dependencies) => (await owner.service.renderEbookAsset(bytes, dependencies, args.signal)).image,
+    });
+    for (const file of output.files) {
+      mainFiles.push({ name: file.name, data: file.bytes, encoding: /\.(?:html|json|css)$/.test(file.name) ? 'utf8' : 'binary' });
+    }
+    for (const asset of output.assetFiles) {
+      collector.addBinary(asset.bytes, mediaTypeForEbookAsset(asset.name), { preferredName: asset.name, evidenceKind: 'ebook-asset' });
+    }
+    if (includeEvidence) {
+      evidenceFiles.push({
+        name: 'ebook-chapters.json',
+        data: Buffer.from(JSON.stringify(output.chaptersEvidence, null, 2) + '\n', 'utf8'),
+        encoding: 'utf8',
+      });
+    }
+    main = output.main;
+    representation = 'ebook-source-html-v5';
+    assetsCoverage = !includeAssets
+      ? 'not-requested'
+      : output.issues.some(issue => /IMAGE|FONT|RESOURCE|ASSET|STYLESHEET/.test(issue.code)) ? 'partial' : 'complete';
+    const issues = new Map<string, { code: string; message: string; source: string; sections: Set<number> }>();
+    for (const issue of output.issues) {
+      const key = JSON.stringify([issue.code, issue.source, issue.message]);
+      if (!issues.has(key)) issues.set(key, { ...issue, sections: new Set() });
+      for (const section of issue.sections ?? [issue.section]) issues.get(key)!.sections.add(section);
+    }
+    for (const issue of issues.values()) {
+      alerts.push(alert(issue.code, `${issue.message} Source: ${issue.source}; ${issue.sections.size} section(s).`));
+    }
+  } else {
+    const unavailableImages = (resource.references ?? []).filter(r => r.kind === 'image' && r.status !== 'available');
+    const imageReferences = [...new Map((resource.references ?? [])
+      .filter(r => r.kind === 'image' && r.status === 'available').map(r => [r.uri, r])).values()];
+    const totalImages = imageReferences.length + unavailableImages.length;
+    assetsCoverage = !totalImages ? 'not-applicable' : includeAssets ? 'complete' : 'not-requested';
+    if (includeAssets && unavailableImages.length) {
+      assetsCoverage = 'partial';
+      for (const unavailable of unavailableImages) {
+        collector.addUnavailable({ label: unavailable.label, reason: unavailable.reason ?? 'unavailable' });
+      }
+      if (isEbook(state.format)) {
+        alerts.push(alert('OPTIONAL_ASSET_UNAVAILABLE', `${unavailableImages.length} ebook image/media resources have no pixel export.`));
+      } else {
+        alerts.push(...unavailableImages.map(r => alert('OPTIONAL_ASSET_UNAVAILABLE', `${r.label}: ${r.reason}`)));
+      }
+    }
+    const exportedImages: PortableImageAsset[] = [];
+    if (includeAssets) {
+      for (const reference of imageReferences) {
+        try {
+          const result = await exportImage(reference);
+          const routePath = parseResourceUri(reference.uri!).route;
+          const added = collector.addBinary(result.image, result.mimeType ?? 'image/png', {
+            sourceUri: reference.uri!,
+            sourceRoute: routePath,
+            label: reference.label,
+            evidenceKind: result.evidenceKind,
+          });
+          if (!presentation || reference.role !== 'evidence') {
+            exportedImages.push({ route: routePath, name: added.linkPath, label: reference.label, lines: reference.lines });
+          }
+        } catch (caught) {
+          const error = caught as DocumentError;
+          if (ASSET_EXPORT_FAILURES.includes(error.code)) throw error;
+          assetsCoverage = 'partial';
+          collector.addUnavailable({
+            sourceUri: reference.uri ?? undefined,
+            label: reference.label,
+            reason: error.code ?? 'unavailable',
+            message: error.message,
+          });
+          alerts.push(alert('OPTIONAL_ASSET_UNAVAILABLE', `${reference.label}: ${error.code ?? 'unavailable'}`));
+        }
+      }
+    } else if (totalImages > 0) {
+      alerts.push({
+        code: 'ASSETS_OMITTED',
+        severity: 'info',
+        count: totalImages,
+        message: `${totalImages} image asset(s) were not exported.`,
+      });
+    }
+    const body = await owner.portable(state, resource, format, exportedImages, args.signal);
+    const title = safeExportStem(state.source.embedding?.filename ?? activeBound.source.path);
+    const content = format === 'html' ? wrapHtmlDocument(body, title) : body;
+    mainFiles.push({ name: defaultName, data: Buffer.from(content, 'utf8'), encoding: 'utf8' });
+    representation = 'portable-structure-v5';
+  }
+
+  if (presentation && includeEvidence) {
+    for (const file of tableMarkerEvidenceFiles(owner, state, resource.references)) {
+      evidenceFiles.push(file);
+    }
+  }
+
+  const assetFiles = collector.getFiles();
+  const assetRecords = collector.getRecords();
+  const totalBytes = mainFiles.reduce((sum, file) => sum + file.data.length, 0)
+    + assetFiles.reduce((sum, file) => sum + file.data.length, 0)
+    + evidenceFiles.reduce((sum, file) => sum + file.data.length, 0);
+  checkedExportBytes(totalBytes, owner.config.maxArtifactBytes);
+
+  const knownLoss = Boolean(
+    (resource && 'semanticQuality' in resource && resource.semanticQuality === 'known-loss')
+    || (resource && 'sourceAccounting' in resource && resource.sourceAccounting?.semanticQuality === 'known-loss')
+    || alerts.some(a => a.code === 'KNOWN_LOSS' || a.code === 'EBOOK_EXPORT_SOURCE_HTML_UNAVAILABLE'),
+  );
+
+  return {
+    format,
+    category: 'extract',
+    source: originalSourceDto,
+    representation,
+    selection,
+    defaultFileName: main ?? defaultName,
+    main,
+    ...(recalculated ? { recalculated } : {}),
+    mainFiles,
+    assetFiles,
+    assetRecords,
+    evidenceFiles,
+    coverage: {
+      selectedProcessingComplete: true,
+      projectionComplete: true,
+      assets: assetsCoverage,
+      semanticQuality: knownLoss ? 'known-loss' : 'not-verified',
+    },
+    alerts: distinctLeafAlerts(alerts),
+  };
+}

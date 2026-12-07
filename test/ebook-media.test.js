@@ -31,11 +31,11 @@ test('public EPUB export retains audio above image limits and video poster pixel
   const service = new DocumentService({ maxImageBytes: 1024 }, { workspace, officeWorker: { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} } });
   t.after(() => service.close()); const args = { source, format: 'epub', workspace };
   const reading = await service.readResource(args); assert.ok(reading.lines.some(line => line.text.includes('Static explanation')));
-  const exported = await service.exportResource({ ...args, exportFormat: 'html' }), html = exported.files.find(file => file.name.startsWith('chapters/')).data.toString();
-  assert.deepEqual(exported.files.find(file => file.name.endsWith('.mp3')).data, sound);
-  assert.deepEqual(exported.files.find(file => file.name.endsWith('.png')).data, poster);
+  const exported = await service.exportResource({ ...args, exportFormat: 'html' }), html = exported.mainFiles.find(file => file.name.startsWith('chapters/')).data.toString();
+  assert.deepEqual(exported.assetFiles.find(file => file.name.endsWith('.mp3')).data, sound);
+  assert.deepEqual(exported.assetFiles.find(file => file.name.endsWith('.png')).data, poster);
   assert.match(html, /poster="\.\.\/assets\/[a-f\d]+\.png"/); assert.match(html, /controls=""/); assert.doesNotMatch(html, /autoplay/);
-  const rawExport = await service.exportResource({ ...args, exportFormat: 'json' }), raw = JSON.parse(rawExport.files.find(file => file.name === rawExport.main).data);
+  const rawExport = await service.exportResource({ ...args, exportFormat: 'json' }), raw = JSON.parse(rawExport.mainFiles.find(file => file.name === rawExport.main).data);
   const image = raw.pictures.find(picture => picture.usage === 'poster'); assert.ok(image.resourceUri);
   const rendered = await service.renderResource({ ...args, resourceUri: image.resourceUri }); assert.equal(rendered.width, 3); assert.equal(rendered.height, 2);
 });
@@ -80,7 +80,7 @@ test('package media preserves original streams and hashes, exporting native cont
   const html = await buildEbookHtmlExport(parsed.document, manifest, artifacts, config), chapter = html.files.find(file => file.name === 'chapters/00001.html').bytes.toString();
   assert.deepEqual(html.issues, []); assert.ok(chapter.includes(`../assets/${hash(video)}.mp4#t=1,2`)); assert.ok(chapter.includes(`../assets/${hash(sound)}.mp3`));
   assert.equal((chapter.match(/controls=""/g) ?? []).length, 2); assert.equal((chapter.match(/preload="none"/g) ?? []).length, 2); assert.ok(!chapter.includes('autoplay')); assert.ok(!chapter.includes('onplay'));
-  assert.deepEqual(html.files.find(file => file.name.endsWith('.mp4')).bytes, video); assert.deepEqual(html.files.find(file => file.name.endsWith('.mp3')).bytes, sound);
+  assert.deepEqual(html.assetFiles.find(file => file.name.endsWith('.mp4')).bytes, video); assert.deepEqual(html.assetFiles.find(file => file.name.endsWith('.mp3')).bytes, sound);
   assert.match(chapter, /media-src (?:&#39;|')self(?:&#39;|')/);
 });
 

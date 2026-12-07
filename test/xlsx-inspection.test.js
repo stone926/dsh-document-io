@@ -79,7 +79,7 @@ test('current workbook ordinal routes refresh from package inventory before pars
 
   source.replace(reorderedWorkbook('Renamed', 270));
   const bundle = await service.exportResource({ ...args, resourceUri: cellUri, exportFormat: 'json' });
-  assert.equal(JSON.parse(bundle.files[0].data).value, '270');
+  assert.equal(JSON.parse(bundle.mainFiles[0].data).value, '270');
   const cell = await service.readResource({ ...args, resourceUri: cellUri });
   assert.equal(JSON.parse(cell.lines.map(line => line.text).join('\n')).value, '270');
 });

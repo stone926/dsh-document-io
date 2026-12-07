@@ -55,9 +55,9 @@ test('offline contents retain nested source entry order and exact targets', asyn
 test('verified original raster pixels are copied and referenced with safe local filenames', async () => {
   const raw = await png(), asset = imageAsset(raw);
   const result = await buildEbookHtmlExport(book([section(1, '<body><p><img src="../Images/glyph.png" alt="original alt"/>text</p></body>')]), manifest([asset]), { [asset.originalPath]: raw }, config);
-  const name = `assets/${hash(raw)}.png`;
-  assert.deepEqual(result.files.find(item => item.name === name).bytes, raw);
-  assert.ok(file(result, 'chapters/00001.html').includes(`src="../${name}"`)); assert.ok(file(result, 'chapters/00001.html').includes('alt="original alt"')); assert.deepEqual(result.issues, []);
+  const name = `${hash(raw)}.png`;
+  assert.deepEqual(result.assetFiles.find(item => item.name === name).bytes, raw);
+  assert.ok(file(result, 'chapters/00001.html').includes(`src="../assets/${name}"`)); assert.ok(file(result, 'chapters/00001.html').includes('alt="original alt"')); assert.deepEqual(result.issues, []);
 });
 
 test('SVG image members use a verified PNG while original source location remains in export evidence', async () => {
@@ -121,11 +121,11 @@ test('deferred TIFF and standalone SVG image elements materialize bounded browse
   const assets = [imageAsset(tiff, { source: '../Images/scan.tiff', originalPath: 'scan.tiff', sourceMimeType: 'image/tiff', normalizationDeferred: true }), imageAsset(svg, { source: 'kindle:flow:0002?mime=image/svg+xml', originalPath: 'vector.svg', sourceMimeType: 'image/svg+xml', normalizationDeferred: true })];
   const result = await buildEbookHtmlExport(book([section(1, '<img src="../Images/scan.tiff"/><img src="kindle:flow:0002?mime=image/svg+xml"/>')]), manifest(assets), { 'scan.tiff': tiff, 'vector.svg': svg }, config);
   assert.deepEqual(result.issues, []);
-  const pngs = result.files.filter(item => item.name.endsWith('.png'));
+  const pngs = result.assetFiles.filter(item => item.name.endsWith('.png'));
   assert.equal(pngs.length, 2);
   const sizes = await Promise.all(pngs.map(async item => { const m = await sharp(item.bytes).metadata(); return `${m.width}x${m.height}`; }));
   assert.deepEqual(sizes.sort(), ['2x3', '4x5']);
-  assert.equal(result.files.some(item => /\.(?:svg|tiff)$/.test(item.name)), false);
+  assert.equal(result.assetFiles.some(item => /\.(?:svg|tiff)$/.test(item.name)), false);
 });
 
 test('deferred inline SVG wrappers keep vector layout and original compressed Kindle raster dependencies', async () => {
@@ -136,8 +136,8 @@ test('deferred inline SVG wrappers keep vector layout and original compressed Ki
   assert.deepEqual(result.issues, []);
   assert.ok(file(result, 'chapters/00001.html').includes('<svg'));
   assert.ok(file(result, 'chapters/00001.html').includes(`href="../assets/${hash(raster)}.jpg"`));
-  assert.deepEqual(result.files.find(item => item.name.endsWith('.jpg')).bytes, raster);
-  assert.equal(result.files.some(item => item.name.endsWith('.png')), false);
+  assert.deepEqual(result.assetFiles.find(item => item.name.endsWith('.jpg')).bytes, raster);
+  assert.equal(result.assetFiles.some(item => item.name.endsWith('.png')), false);
 });
 
 test('ebook image export records a fixed diagnostic for a decoder exception', async () => {
@@ -193,7 +193,7 @@ test('source CSS font URLs resolve from stylesheet member base using the package
   const ttf = Buffer.concat([Buffer.from([0, 1, 0, 0]), Buffer.alloc(20)]);
   const first = section(1, '<p class="printed">font evidence</p>', { stylesheets: [{ href: '../Styles/book.css', source: '@font-face{font-family:book;src:url("../Fonts/book.ttf")} .printed{font-family:book}', unevaluated: [] }] });
   const result = await buildEbookHtmlExport(book([first]), manifest([], [{ href: 'OPS/Fonts/book.ttf', path: 'font.original.ttf', mimeType: 'font/ttf' }]), { 'font.original.ttf': ttf }, config);
-  assert.ok(file(result, 'chapters/00001.html').includes(`url("../assets/${hash(ttf)}.ttf")`)); assert.deepEqual(result.files.find(item => item.name.endsWith('.ttf')).bytes, ttf); assert.deepEqual(result.issues, []);
+  assert.ok(file(result, 'chapters/00001.html').includes(`url("../assets/${hash(ttf)}.ttf")`)); assert.deepEqual(result.assetFiles.find(item => item.name.endsWith('.ttf')).bytes, ttf); assert.deepEqual(result.issues, []);
 });
 
 test('linked CSS falls back to retained package resources and empty CSS is available', async () => {
@@ -215,7 +215,7 @@ test('source HTTP hyperlinks remain inert user navigation while nested image loa
   const chapter = file(result, 'chapters/00001.html');
   assert.ok(chapter.includes('href="http://www.polity.co.uk"')); assert.ok(chapter.includes('noopener noreferrer')); assert.ok(chapter.includes('<em>publisher</em>')); assert.ok(!chapter.includes('src="https:')); assert.ok(!chapter.includes('onerror='));
   assert.equal(result.issues.some(item => item.code === 'EBOOK_EXPORT_LINK_UNRESOLVED'), false);
-  assert.ok(JSON.parse(file(result, 'export-manifest.json')).limitations.some(item => item.includes('user-initiated navigation')));
+  assert.ok(result.chaptersEvidence.limitations.some(item => item.includes('user-initiated navigation')));
 });
 
 test('unavailable package placeholders and external device fonts produce explicit export issues', async () => {
@@ -224,7 +224,7 @@ test('unavailable package placeholders and external device fonts produce explici
   assert.ok(result.issues.some(item => item.source === 'res:///Data/FONT/device.ttf' && item.code === 'EBOOK_EXPORT_EXTERNAL_RESOURCE_DISABLED'));
   assert.ok(result.issues.some(item => item.source === '../Images/〓.png' && item.code === 'EBOOK_EXPORT_RESOURCE_UNAVAILABLE'));
   assert.ok(!chapter.includes('url(res:')); assert.ok(chapter.includes('url("")'));
-  assert.equal(JSON.parse(file(result, 'export-manifest.json')).issues.length, 2);
+  assert.equal(result.chaptersEvidence.issues.length, 2);
 });
 
 test('archive inventory distinguishes an absent source page template from an unsupported retained type', async () => {

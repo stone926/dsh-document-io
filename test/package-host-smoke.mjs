@@ -115,9 +115,9 @@ async function runHostChecks() {
   const ebook = await call('read', { file_path: 'installed.epub' });
   assert.equal(ebook.isError, false, JSON.stringify(ebook));
   assert.match(JSON.stringify(ebook), /Packaged worker reads the complete tail/);
-  const ebookExport = await call('export', { file_path: 'installed.epub', format: 'text', output_dir: 'ebook-export' });
+  const ebookExport = await call('export', { file_path: 'installed.epub', format: 'text', output: 'ebook-export' });
   assert.equal(ebookExport.isError, false, JSON.stringify(ebookExport));
-  assert.match(await readFile(join(workspace, 'ebook-export/reading.txt'), 'utf8'), /complete tail/);
+  assert.match(await readFile(ebookExport.value.directory.mainFile, 'utf8'), /complete tail/);
   const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   const relationshipRoot = 'http://schemas.openxmlformats.org/package/2006/relationships';
   const windowsMetafile = process.platform === 'win32' && (process.arch === 'x64' || process.arch === 'arm64');
@@ -145,9 +145,9 @@ async function runHostChecks() {
   assert.equal(wordCached.isError, false, JSON.stringify(wordCached));
   assert.deepEqual(wordCached.value.lines, wordRead.value.lines);
   await writeDocx('word-export.docx', wordText + wordTable);
-  const wordExport = await call('export', { file_path: 'word-export.docx', format: 'text', output_dir: 'word-export' });
+  const wordExport = await call('export', { file_path: 'word-export.docx', format: 'text', output: 'word-export.txt' });
   assert.equal(wordExport.isError, false, JSON.stringify(wordExport));
-  assert.match(await readFile(wordExport.value.bundle.mainFile, 'utf8'), /Installed Word ⊆[\s\S]*Packaged table cell/);
+  assert.match(await readFile(wordExport.value.file.path, 'utf8'), /Installed Word ⊆[\s\S]*Packaged table cell/);
 
   const nativeMath = '<w:p><m:oMath><m:f><m:num><m:r><m:t>x</m:t></m:r></m:num><m:den><m:r><m:t>y</m:t></m:r></m:den></m:f></m:oMath></w:p>'
     + String.raw`<w:p><w:fldSimple w:instr=" EQ \r(z) "/></w:p>`;
@@ -159,9 +159,9 @@ async function runHostChecks() {
   assert.equal(mathRead.isError, false, JSON.stringify(mathRead));
   expectMath(mathRead.value.lines.map(line => line.text).join('\n'));
   await writeDocx('word-math-export.docx', nativeMath);
-  const mathExport = await call('export', { file_path: 'word-math-export.docx', format: 'text', output_dir: 'word-math-export' });
+  const mathExport = await call('export', { file_path: 'word-math-export.docx', format: 'text', output: 'word-math-export.txt' });
   assert.equal(mathExport.isError, false, JSON.stringify(mathExport));
-  expectMath(await readFile(mathExport.value.bundle.mainFile, 'utf8'));
+  expectMath(await readFile(mathExport.value.file.path, 'utf8'));
 
   const nativeEquation = Buffer.alloc(4096);
   const mtef = Buffer.from('050100060044534d54360000010003000b000001000200837800000100020083320000000000', 'hex');
@@ -279,7 +279,7 @@ async function runHostChecks() {
       attachments.saveImages = saveImages;
     }
     const output = `export-${format}-as-png`;
-    const exported = await call('export', { file_path: uri, format: 'png', output_dir: output });
+    const exported = await call('export', { file_path: uri, format: 'png', output });
     assert.equal(exported.isError, false, JSON.stringify(exported));
     const metadata = await sharp(await readFile(join(workspace, output, 'image.png'))).metadata();
     assert.deepEqual([metadata.format, metadata.width, metadata.height], ['png', 18, 12]);
@@ -290,9 +290,9 @@ async function runHostChecks() {
     assert.equal(metafileReading.isError, false, JSON.stringify(metafileReading));
     assert.deepEqual(await metafileCenter('docio://presentation-metafile.pptx/slides/1/figures/1/image.png'), [0, 0, 255, 255]);
   }
-  const slideExport = await call('export', { file_path: 'installed.pptx', format: 'text', output_dir: 'slide-export' });
+  const slideExport = await call('export', { file_path: 'installed.pptx', format: 'text', output: 'slide-export' });
   assert.equal(slideExport.isError, false, JSON.stringify(slideExport));
-  assert.match(await readFile(join(workspace, 'slide-export/reading.txt'), 'utf8'), /Installed native slide/);
+  assert.match(await readFile(slideExport.value.directory.mainFile, 'utf8'), /Installed native slide/);
   const invalidSelection = await call('read', { file_path: 'missing.pdf', sheet: 'Sheet1', range: 'A:A' });
   assert.equal(invalidSelection.isError, true);
   assert.match(invalidSelection.error.message, /range must be one A1 cell or a closed A1/);
@@ -310,7 +310,7 @@ async function runHostChecks() {
   const attachment = pdfImage.content.find(block => block.type === 'image')?.attachment;
   assert.ok(attachment);
   const stored = await attachments.readImage(attachment);
-  const pdfExport = await call('export', { file_path: 'calibration.pdf', format: 'png', pages: '1', output_dir: 'pdf-export' });
+  const pdfExport = await call('export', { file_path: 'calibration.pdf', format: 'png', pages: '1', output: 'pdf-export' });
   assert.equal(pdfExport.isError, false, JSON.stringify(pdfExport));
   const exported = await readFile(join(workspace, 'pdf-export/page-0001.png'));
   for (const png of [stored.data, exported]) {

@@ -78,7 +78,7 @@ test('R5: table previews retain complete reference tokens and can be followed',a
   const full=await service.readResource({source:input,format:'docx',resourceUri:reference.uri});
   assert.equal(full.lines.map(l=>l.text).join(''),'x'.repeat(1100));
   const out=await service.exportResource({source:input,format:'docx',exportFormat:'text'});
-  assert.deepEqual(out.files.find(f=>f.name===out.main).data.toString().match(/x{2,}/g),['x'.repeat(1100)]);
+  assert.deepEqual(out.mainFiles.find(f=>f.name===out.main).data.toString().match(/x{2,}/g),['x'.repeat(1100)]);
 });
 
 test('R7: selected export omits outside source text from inventory and sidecars',async t=>{
@@ -89,10 +89,11 @@ test('R7: selected export omits outside source text from inventory and sidecars'
   const {service,calls,wordReader}=await setup(t,()=>g),input=sourceFactory().source();const bound=await service.resources.bind({source:input,format:'docx'});
   wordReader.sourceXml=async(_stored,targets)=>{calls.push('word_source_xml');return targets.map(()=>'<w:t>SECRET_SOURCE</w:t>');};
   const resourceUri=service.resources.registry.uri(bound.state.mount,'body/paragraphs/1/reading.txt');
-  const exported=await service.exportResource({source:input,format:'docx',resourceUri,exportFormat:'json'});
-  assert.equal(exported.files.map(f=>f.data.toString()).join('\n').includes('SECRET_'),false);
+  const exported=await service.exportResource({source:input,format:'docx',resourceUri,exportFormat:'json',includeEvidence:true});
+  const allFiles=[...exported.mainFiles,...exported.evidenceFiles];
+  assert.equal(allFiles.map(f=>f.data.toString()).join('\n').includes('SECRET_'),false);
   assert.ok(!calls.includes('word_source_xml'),'XML of objects outside the selection is not read');
-  const raw=JSON.parse(exported.files.find(f=>f.name===exported.main).data.toString());assert.equal(raw.schemaVersion,'word-reading-v1');assert.deepEqual(raw.blocks.map(o=>o.sourceId),['public']);
+  const raw=JSON.parse(exported.mainFiles.find(f=>f.name===exported.main).data.toString());assert.equal(raw.schemaVersion,'word-reading-v1');assert.deepEqual(raw.blocks.map(o=>o.sourceId),['public']);
 });
 
 test('R7: one admitted latex resource export cannot copy other objects issue source text',async t=>{
@@ -103,8 +104,8 @@ test('R7: one admitted latex resource export cannot copy other objects issue sou
   g.issues=[{id:'i',sourceId:hidden.sourceId,code:'MATH_SOURCE_UNSUPPORTED',message:'unsupported',details:{profile:{sourceText:'SECRET_FORMULA'}}}];
   const {service}=await setup(t,()=>g),input=sourceFactory().source();const bound=await service.resources.bind({source:input,format:'docx'});
   const resourceUri=service.resources.registry.uri(bound.state.mount,'body/equations/1/latex.txt');
-  const exported=await service.exportResource({source:input,format:'docx',resourceUri,exportFormat:'text'});
-  assert.equal(exported.files.map(f=>f.data.toString()).join('\n').includes('SECRET_FORMULA'),false);
+  const exported=await service.exportResource({source:input,format:'docx',resourceUri,exportFormat:'text',includeEvidence:true});
+  assert.equal([...exported.mainFiles,...exported.evidenceFiles].map(f=>f.data.toString()).join('\n').includes('SECRET_FORMULA'),false);
 });
 
 test('first source graph publication preserves pre-existing layout text projection pointers',async t=>{

@@ -292,7 +292,7 @@ async function run() {
       if (picture) await invoke('read-image-resource', 'read', { file_path: picture.uri });
       if (grid) {
         await invoke('read-grid-resource', 'read', { file_path: grid.uri, limit: 80 });
-        await invoke('export-grid-csv', 'export', { file_path: grid.uri, format: 'csv', output_dir: join(directory, 'grid-csv') });
+        await invoke('export-grid-csv', 'export', { file_path: grid.uri, format: 'csv', output: join(directory, 'grid-csv') });
       }
       if (data) await invoke('read-data-resource', 'read', { file_path: data.uri, limit: 20 });
       for (const [kind, pattern] of Object.entries({
@@ -314,19 +314,20 @@ async function run() {
           record.operations[`export-${exported}`] = { status: 'blocked', blockedBy: 'read', classification: 'unreviewed' };
           continue;
         }
-        await invoke(`export-${exported}`, 'export', { format: exported, ...(selection.exportPages ? { pages: selection.exportPages } : {}), output_dir: join(directory, exported) });
+        await invoke(`export-${exported}`, 'export', { format: exported, ...(selection.exportPages ? { pages: selection.exportPages } : {}), output: join(directory, exported) });
       }
-      const images = await invoke('export-png', 'export', { format: 'png', pages: selection.imagePages, output_dir: join(directory, 'png') });
-      const lastImagePage = !images.isError ? Math.max(0, ...images.value.bundle.files.map(item => /page-(\d+)\.png$/.exec(item.relativePath)?.[1] ?? 0).map(Number)) : 0;
-      if (lastImagePage > 1) await invoke('read-image-last', 'read', { view: 'image', page: lastImagePage });
+      const images = await invoke('export-png', 'export', { format: 'png', pages: selection.imagePages, output: join(directory, 'png') });
+      const imageFiles = !images.isError ? (images.value.delivery === 'directory' ? images.value.directory.files : []) : [];
+      const lastImagePage = Math.max(0, ...imageFiles.map(item => /(?:page|slide)-(\d+)\.png$/.exec(item.relativePath)?.[1] ?? 0).map(Number));
+      if (lastImagePage > 1) await invoke('read-image-last', 'read', { view: 'image', pages: String(lastImagePage) });
       if (!read.isError && ['xls', 'xlsx'].includes(format)) {
-        const bundleResult = record.operations['export-json']?.result;
-        const book = bundleResult?.manifest?.main ? join(bundleResult.bundle.directory, bundleResult.manifest.main) : null;
+        const exportResult = record.operations['export-json']?.result;
+        const book = exportResult?.delivery === 'file' ? exportResult.file?.path : exportResult?.directory?.mainFile ?? null;
         const parsed = book ? JSON.parse(await readFile(book, 'utf8')) : null;
         const sheet = parsed?.sheets?.find(item => item.state === 'visible' || item.visibility === 'visible') ?? parsed?.sheets?.[0];
         if (sheet) {
           await invoke('read-selected', 'read', { sheet: sheet.name, range: 'A1:D6', limit: 40 });
-          await invoke('export-selected-json', 'export', { format: 'json', sheet: sheet.name, range: 'A1:D6', output_dir: join(directory, 'selected-json') });
+          await invoke('export-selected-json', 'export', { format: 'json', sheet: sheet.name, range: 'A1:D6', output: join(directory, 'selected-json') });
           await invoke('read-image-range', 'read', { view: 'image', sheet: sheet.name, range: 'A1:D6' });
         }
       }

@@ -1,24 +1,23 @@
+import { resolve } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import type { JsonSchemaNode, ToolDefinition } from '@deepseek-ai/dsh-tools';
 import type { FsVersion } from '@deepseek-ai/dsh-fs';
 import type { AdapterCaps } from '../config.js';
 import { DEFAULT_CONFIG } from '../config.js';
-import {
-  conversionTargetsFor,
-  isOfficeConversionFormat,
-  isWorkbook,
-  OFFICE_CONVERSION_EXPORT_FORMATS,
-} from '../document-formats.js';
 import type { WorkspaceServices } from '../workspace-services.js';
-import type { BundleExportResult } from '../resource-types.js';
+import type { ExportResult } from '../export/types.js';
+import { supportsAssets } from '../export/capabilities.js';
+import { computeAssetLinkPrefix } from '../export/assets.js';
+import { validateExportOptions } from '../export/plan.js';
+import { parseResourceUri } from '../resource-registry.js';
 import { normalizeSelection } from '../selection.js';
 import { renderExportText } from '../presentation/export.js';
 import { EXPORT_PARAMETER_DESCRIPTIONS, EXPORT_TOOL_DESCRIPTION } from '../presentation/guidance.js';
 import { HostDocumentError, toHostError } from './errors.js';
-import { saveExport } from './export-files.js';
+import { publishExport } from './export-publisher.js';
 import type { ToolArgs } from './request.js';
-import { requireArguments, validateDpi, validatePath } from './request.js';
-import { exportArgumentsV5, exportV5Schema } from './schemas.js';
+import { requireArguments, validatePath } from './request.js';
+import { exportArgumentsV6, exportV6Schema } from './schemas.js';
 import {
   assertResourceVersion,
   assertSourceVersion,
@@ -30,71 +29,35 @@ import {
   resolveReadSource,
 } from './source.js';
 
-const EXPORT_FORMATS = ['text', 'markdown', 'html', 'json', 'csv', 'tsv', 'png', 'source', ...OFFICE_CONVERSION_EXPORT_FORMATS];
-const ASSET_FORMATS = ['text', 'markdown', 'html', 'json'];
-const TABLE_FORMATS = ['csv', 'tsv'];
-
-type ExportArgs = ToolArgs & { format: string };
-
-function assertExportOptions(args: ToolArgs): asserts args is ExportArgs {
-  const choices = EXPORT_FORMATS.join(', ');
-  if (args.format === undefined) {
-    throw new HostDocumentError('INVALID_ARGS', `format is required; use one of ${choices}`);
-  }
-  if (!EXPORT_FORMATS.includes(args.format)) {
-    throw new HostDocumentError('INVALID_ARGS', `format must be one of ${choices}`);
-  }
-  if (args.include_assets !== undefined && !ASSET_FORMATS.includes(args.format)) {
-    throw new HostDocumentError(
-      'INVALID_ARGS',
-      'include_assets applies only to text, markdown, html and json exports',
-    );
-  }
-  if (args.dpi !== undefined) {
-    if (args.format !== 'png') {
-      throw new HostDocumentError('INVALID_ARGS', 'dpi applies only to png exports');
-    }
-    validateDpi(args.dpi);
-  }
-  if (args.recalculate !== undefined && typeof args.recalculate !== 'boolean') {
-    throw new HostDocumentError('INVALID_ARGS', 'recalculate must be a boolean');
-  }
-  if (args.recalculate === true && (args.format === 'png' || args.format === 'source')) {
-    throw new HostDocumentError('INVALID_ARGS', 'recalculate cannot be combined with png or source exports');
-  }
-  if (args.pages !== undefined && TABLE_FORMATS.includes(args.format)) {
-    throw new HostDocumentError('INVALID_ARGS', 'pages cannot be combined with csv or tsv exports');
-  }
-  if (isOfficeConversionFormat(args.format) && (args.pages !== undefined || args.sheet !== undefined || args.range !== undefined)) {
-    throw new HostDocumentError('INVALID_ARGS', `${args.format} conversion exports the entire document and cannot be combined with pages, sheet, or range`);
-  }
-}
-
 export function createExportDefinition(
   ctx: Context,
   service: WorkspaceServices,
   protectedTargets: Set<string>,
   caps: AdapterCaps,
 ): ToolDefinition {
-  const properties = exportArgumentsV5.properties as Record<string, JsonSchemaNode>;
+  const properties = exportArgumentsV6.properties as Record<string, JsonSchemaNode>;
   return {
     name: 'export',
     description: EXPORT_TOOL_DESCRIPTION,
     parameters: {
-      ...exportArgumentsV5,
+      ...exportArgumentsV6,
       properties: {
         ...properties,
         file_path: { ...properties.file_path, description: EXPORT_PARAMETER_DESCRIPTIONS.file_path },
         format: { ...properties.format, description: EXPORT_PARAMETER_DESCRIPTIONS.format },
-        output_dir: { ...properties.output_dir, description: EXPORT_PARAMETER_DESCRIPTIONS.output_dir },
+        output: { ...properties.output, description: EXPORT_PARAMETER_DESCRIPTIONS.output },
         pages: { ...properties.pages, description: EXPORT_PARAMETER_DESCRIPTIONS.pages },
-        recalculate: { ...properties.recalculate, description: EXPORT_PARAMETER_DESCRIPTIONS.recalculate },
+        sheet: { ...properties.sheet, description: EXPORT_PARAMETER_DESCRIPTIONS.sheet },
+        range: { ...properties.range, description: EXPORT_PARAMETER_DESCRIPTIONS.range },
         dpi: { ...properties.dpi, description: EXPORT_PARAMETER_DESCRIPTIONS.dpi },
+        recalculate: { ...properties.recalculate, description: EXPORT_PARAMETER_DESCRIPTIONS.recalculate },
+        assets: { ...properties.assets, description: EXPORT_PARAMETER_DESCRIPTIONS.assets },
+        evidence: { ...properties.evidence, description: EXPORT_PARAMETER_DESCRIPTIONS.evidence },
       },
     },
     output: {
-      schema: exportV5Schema,
-      render: (_args, output) => [{ type: 'text', text: renderExportText(output as unknown as BundleExportResult) }],
+      schema: exportV6Schema,
+      render: (_args, output) => [{ type: 'text', text: renderExportText(output as unknown as ExportResult) }],
       presentationMeta: (_args, value) => value,
     },
     isConcurrencySafe: () => false,
@@ -110,10 +73,13 @@ export function createExportDefinition(
           ? `sheet "${args.sheet}" ${args.range.trim()}`
           : `sheet "${args.sheet}"`);
       }
+      if (typeof args?.dpi === 'number' && Number.isSafeInteger(args.dpi)) details.push(`${args.dpi} DPI`);
+      if (args?.evidence === true || typeof args?.evidence === 'string') details.push('with evidence');
       const suffix = details.length ? ` (${details.join(', ')})` : '';
+      const destination = typeof args?.output === 'string' && args.output.trim() ? ` → ${args.output.trim()}` : '';
       return {
         card: 'generic',
-        title: `Export ${file} as ${format}${suffix}`,
+        title: `Export ${file} as ${format}${suffix}${destination}`,
         kind: 'other',
         ...(file ? { locations: [{ path: file }] } : {}),
       };
@@ -124,51 +90,61 @@ export function createExportDefinition(
       try {
         validatePath(args.file_path);
         const workspace = callingWorkspace(exec);
-        const format = documentFormat(args.file_path);
+        const cwd = exec.agent?.session.header.cwd ?? workspace;
         const resolved = await resolveReadSource(ctx, operation.exec, args.file_path, caps, service);
         const { source, target, resource } = resolved;
-        assertExportOptions(args);
-        const sourceFormat = resource?.format ?? format;
+        const sourceFormat = resource?.format ?? documentFormat(args.file_path);
         if (!sourceFormat || !DOCUMENT_EXTENSIONS.has(`.${sourceFormat}`)) {
           throw new HostDocumentError(
             'INVALID_ARGS',
-            'export supports PDF, DOCX/DOC, PPTX/PPT, XLSX/XLS and EPUB/AZW3/MOBI documents',
+            'export supports PDF, DOCX/DOC, PPTX/PPT, XLSX/XLS, and EPUB/AZW3/MOBI documents',
           );
         }
-        if (args.recalculate !== undefined && !isWorkbook(sourceFormat)) {
-          throw new HostDocumentError('INVALID_ARGS', 'recalculate applies only to XLS and XLSX workbooks');
-        }
-        if (isOfficeConversionFormat(args.format)) {
-          const accepted = conversionTargetsFor(sourceFormat);
-          if (!accepted.length) {
-            throw new HostDocumentError('INVALID_ARGS', `${sourceFormat.toUpperCase()} documents do not support ${args.format} format conversion`);
-          }
-          if (!accepted.includes(args.format)) {
-            throw new HostDocumentError('INVALID_ARGS', `${sourceFormat.toUpperCase()} documents convert to ${accepted.join(', ')}`);
-          }
-        }
-        if (resource && (args.pages !== undefined || args.sheet !== undefined || args.range !== undefined)) {
-          throw new HostDocumentError('INVALID_ARGS', 'a docio resource URI already selects its content');
-        }
-        const selection = normalizeSelection(resource?.format ?? 'xlsx', args, caps);
-        if (args.pages !== undefined && (args.sheet !== undefined || args.range !== undefined)) {
-          throw new HostDocumentError('INVALID_ARGS', 'pages and sheet/range are mutually exclusive');
-        }
+        const route = isDocioPath(args.file_path) ? parseResourceUri(args.file_path).route : undefined;
+        const { format, outputPlan } = validateExportOptions({
+          format: args.format,
+          output: args.output,
+          pages: args.pages,
+          sheet: args.sheet,
+          range: args.range,
+          dpi: args.dpi,
+          recalculate: args.recalculate,
+          assets: args.assets,
+          evidence: args.evidence,
+          sourceFormat: resource ? sourceFormat : undefined,
+          hintFormat: sourceFormat,
+          route,
+          embeddedFilename: source.embedding?.filename,
+          isResourceUri: Boolean(resource),
+        });
+        const selection = args.sheet !== undefined || args.range !== undefined
+          ? normalizeSelection(resource?.format ?? 'xlsx', args, caps)
+          : undefined;
         if (typeof service.exportResource !== 'function') {
           throw new HostDocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'The document exporter is not available');
         }
+        const assetLinkPrefix = outputPlan.kind === 'file' && outputPlan.assets.enabled && outputPlan.assets.externalDir
+          ? computeAssetLinkPrefix(resolve(cwd, outputPlan.rawOutput!), resolve(cwd, outputPlan.assets.externalDir))
+          : 'assets';
+        const evidenceLinkPrefix = outputPlan.kind === 'file' && outputPlan.evidence.enabled && outputPlan.evidence.externalDir
+          ? computeAssetLinkPrefix(resolve(cwd, outputPlan.rawOutput!), resolve(cwd, outputPlan.evidence.externalDir))
+          : 'evidence';
+
         operation.stage('export');
         const prepared = await service.exportResource({
           source,
           format: sourceFormat,
           workspace,
           signal: operation.signal,
-          exportFormat: args.format,
+          exportFormat: format,
           selection,
           pages: args.pages,
           dpi: args.dpi,
           recalculate: args.recalculate,
-          include_assets: args.include_assets,
+          ...(supportsAssets(format) ? { include_assets: outputPlan.assets.enabled } : {}),
+          includeEvidence: outputPlan.evidence.enabled,
+          assetLinkPrefix,
+          evidenceLinkPrefix,
           resourceUri: resource?.uri ?? (isDocioPath(args.file_path) ? args.file_path : undefined),
         });
         if (prepared.source.displayPath !== source.path) {
@@ -178,11 +154,11 @@ export function createExportDefinition(
         await assertSourceVersion(source, operation.signal);
         ctx.emit('fs/observed', target, { kind: 'present', version: source.version as FsVersion }, operation.exec);
         protectedTargets.add(target.targetKey);
-        return await saveExport(ctx, operation.exec, {
+        return await publishExport(ctx, operation.exec, {
           source,
           workspace,
           prepared,
-          outputDir: args.output_dir,
+          outputPlan,
           assertFresh: () => assertSourceVersion(source, operation.signal),
         });
       } catch (error) {

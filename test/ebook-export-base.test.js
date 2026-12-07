@@ -38,7 +38,7 @@ function imagePath(html, id) {
   }
   assert.fail(`Missing image ${id}`);
 }
-function imageFile(result, path) { assert.ok(path, 'Image retains an exported resource'); return result.files.find(file => file.name === path.replace(/^\.\.\//, '')).bytes; }
+function imageFile(result, path) { assert.ok(path, 'Image retains an exported resource'); return result.assetFiles.find(file => file.name === path.replace(/^\.\.\/assets\//, '')).bytes; }
 function cssPaths(html) { return [...html.matchAll(/background-image:\s*url\("([^\"]+)"\)/g)].map(match => match[1]); }
 const vector = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="2" height="3"><image href="same.png" width="2" height="3"/></svg>');
 

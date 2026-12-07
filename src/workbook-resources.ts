@@ -1,3 +1,4 @@
+import type { WorkbookFormat } from './document-formats.js';
 import type { DocumentConfig, DerivedArtifact, ParseMetadata } from './service-types.js';
 import type { ResourceState, TextResource, BoundResource, ResourceAlert } from './resource-types.js';
 import type { WorkbookIR, Selection } from './grid-types.js';
@@ -301,9 +302,9 @@ async function publishRecalculation(owner: WorkbookRecalculationResources, bound
     owner.registry.verify(leaf);
     const original = await readWorkbookEvidence(owner.registry, current, asText(leaf).workbookEvidence!, signal);
     assertFormulas(original);
-    const calculated = await recalculateWorkbook(owner.service, bound.source, undefined, signal);
+    const calculated = await recalculateWorkbook(owner.service, bound.source, undefined, signal, current.format as WorkbookFormat);
     const raw = mergeRecalculatedWorkbook(original, calculated.raw, calculated.metadata);
-    const parsed: DerivedArtifact = { metadata: { format: 'xlsx', warnings: [], coverage: {} }, artifacts: { 'document.json': jsonBytes(raw) } };
+    const parsed: DerivedArtifact = { metadata: { format: current.format, warnings: [], coverage: {} }, artifacts: { 'document.json': jsonBytes(raw) } };
     const { view, resources } = owner.project(current, parsed, [], RECALCULATED_WORKBOOK);
     await freezeWorkbook(owner, current, view, signal);
     for (const [route, resource] of resources) owner.registry.publish(current, route, resource);
@@ -322,7 +323,7 @@ async function publishRecalculation(owner: WorkbookRecalculationResources, bound
   if (!evidence) fail('RESOURCE_NOT_FOUND', 'The worksheet reading has no frozen source evidence.');
   const original = await readWorkbookEvidence(owner.registry, current, evidence, signal);
   assertFormulas(original);
-  const calculated = await recalculateWorkbook(owner.service, bound.source, selection, signal);
+  const calculated = await recalculateWorkbook(owner.service, bound.source, selection, signal, current.format as WorkbookFormat);
   workbookNames(current, calculated.raw);
   const merged = mergeRecalculatedWorkbook(original, calculated.raw, calculated.metadata);
   await freezeWorksheet(owner, current, merged, selection, RECALCULATED_WORKBOOK, undefined, signal);

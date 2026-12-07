@@ -86,7 +86,7 @@ test('public supplementary cover links resolve to readable sections, image resou
   const source = { path: 'linked.epub', identity: 'linked-public', world: 'linked-test', scope: 'test', stat: async () => ({ kind: 'file', version: 'v1', size: bytes.length }), open: async function* () { yield bytes; } };
   const service = new DocumentService({}, { workspace, officeWorker: { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} } }); t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   const args = { source, format: 'epub', workspace }, root = await service.readResource(args), route = name => root.resourceUri.replace(/reading\.txt$/, name);
-  const rawExport = await service.exportResource({ ...args, resourceUri: route('data.json'), exportFormat: 'json' }), raw = JSON.parse(rawExport.files.find(file => file.name === rawExport.main).data.toString());
+  const rawExport = await service.exportResource({ ...args, resourceUri: route('data.json'), exportFormat: 'json' }), raw = JSON.parse(rawExport.mainFiles.find(file => file.name === rawExport.main).data.toString());
   const cover = raw.sections.find(section => section.supplemental && section.href.endsWith('/cover.xhtml')), link = raw.sections[1].links.find(link => link.href === 'cover.xhtml#front');
   assert.equal(link.target.section, cover.order); assert.ok(link.reading.resourceUri.endsWith(`/sections/${cover.order}/reading.txt`));
   const reading = await service.readResource({ ...args, resourceUri: link.reading.resourceUri, offset: link.reading.offset, limit: 3 });
@@ -94,9 +94,9 @@ test('public supplementary cover links resolve to readable sections, image resou
   const navigation = await service.readResource({ ...args, resourceUri: route('index.txt') }); assert.ok(navigation.lines.some(line => /Linked resource 3/.test(line.text)));
   const picture = raw.pictures.find(picture => picture.section === cover.order); assert.ok(picture.resourceUri);
   const rendered = await service.renderResource({ ...args, resourceUri: picture.resourceUri }); assert.equal(rendered.width, 3); assert.equal(rendered.height, 2);
-  const html = await service.exportResource({ ...args, exportFormat: 'html' }), from = html.files.find(file => file.name === 'chapters/00002.html').data.toString();
-  assert.ok(from.includes('href="00003.html#front"')); assert.ok(html.files.some(file => file.name === 'chapters/00003.html'));
-  const manifest = JSON.parse(html.files.find(file => file.name === 'export-manifest.json').data.toString()); assert.deepEqual(manifest.issues, []);
+  const html = await service.exportResource({ ...args, exportFormat: 'html', includeEvidence: true }), from = html.mainFiles.find(file => file.name === 'chapters/00002.html').data.toString();
+  assert.ok(from.includes('href="00003.html#front"')); assert.ok(html.mainFiles.some(file => file.name === 'chapters/00003.html'));
+  const manifest = JSON.parse(html.evidenceFiles.find(file => file.name === 'ebook-chapters.json').data.toString()); assert.deepEqual(manifest.issues, []);
   assert.equal(manifest.chapters[2].supplemental, true); assert.equal(manifest.chapters[2].spineOrdinal, undefined);
-  assert.match(html.files.find(file => file.name === 'index.html').data.toString(), /<h2>Linked resources<\/h2>/);
+  assert.match(html.mainFiles.find(file => file.name === 'index.html').data.toString(), /<h2>Linked resources<\/h2>/);
 });

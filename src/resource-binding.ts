@@ -91,7 +91,7 @@ export async function resolveResource(owner: Pick<DocumentResources, 'registry'>
   aborted(signal);
   if (mount !== state.alias) fail('INVALID_URI', 'Resources require their document alias.');
   const source = state.source.embedding?.root ?? state.source;
-  if (route.startsWith(RECALCULATED_WORKBOOK) && state.format !== 'xlsx') fail('INVALID_ARGUMENT', 'Recalculation requires an XLSX workbook.');
+  if (route.startsWith(RECALCULATED_WORKBOOK) && !isWorkbook(state.format)) fail('INVALID_ARGUMENT', 'Recalculation requires an XLS or XLSX workbook.');
   return { ...source, format: state.format, mount, route, resourceType: isImageResourceRoute(route) ? 'image' : 'text' };
 }
 
@@ -338,8 +338,8 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
     if (!archived && parsed?.version !== undefined && isPresentation(state.format)) {
       archived = await owner.registry.version(parsed.mount, args.signal) !== parsed.version;
     }
-    if (parsed?.route.startsWith(RECALCULATED_WORKBOOK) && state.format !== 'xlsx') {
-      fail('INVALID_ARGUMENT', 'Recalculation requires an XLSX workbook.');
+    if (parsed?.route.startsWith(RECALCULATED_WORKBOOK) && !isWorkbook(state.format)) {
+      fail('INVALID_ARGUMENT', 'Recalculation requires an XLS or XLSX workbook.');
     }
     if (usesSharedRoutes(args.format) && args.intent !== 'image' && !state.recipe.backend) {
       const backend = await owner.backendIdentity(args.format, args.signal);

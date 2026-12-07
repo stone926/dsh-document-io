@@ -106,7 +106,7 @@ test('ebook attachment reads reproduce source JPEG bytes after restart while PNG
   assert.deepEqual(first.image, jpeg);
   assert.equal(conversions, 0);
   const output = await service.exportResource({ ...resource, exportFormat: 'png' });
-  const file = output.files.find(file => file.name === 'image.png');
+  const file = output.mainFiles.find(file => file.name === 'image.png');
   assert.deepEqual(file.data.subarray(0, 8), Buffer.from('89504e470d0a1a0a', 'hex'));
   assert.deepEqual([file.width, file.height], [5, 3]);
   assert.equal(conversions, 1);
@@ -198,9 +198,9 @@ test('inline SVG and data-URI images preserve exact original evidence with nativ
   assert.deepEqual(await sharp(preview.image).removeAlpha().raw().toBuffer(), await sharp(image).raw().toBuffer());
   assert.deepEqual((await service.renderResource({ ...args, resourceUri: uri })).image, preview.image);
   const html = await service.exportResource({ ...args, exportFormat: 'html' });
-  for (const original of [image, inline]) assert.deepEqual(html.files.find(file => file.name === `assets/${hash(original)}.png`).data, original);
+  for (const original of [image, inline]) assert.deepEqual(html.assetFiles.find(file => file.name === `${hash(original)}.png`).data, original);
   const evidence = await service.exportResource({ ...args, exportFormat: 'json' });
-  assert.equal(JSON.parse(evidence.files.find(file => file.name === evidence.main).data).metadata.sourceSha256, hash(bytes));
+  assert.equal(JSON.parse(evidence.mainFiles.find(file => file.name === evidence.main).data).metadata.sourceSha256, hash(bytes));
   assert.deepEqual(await readFile(join(directory, 'source.bin')), bytes);
   const tampered = Buffer.from(bytes); tampered[svgInput.dependencies[0].range.offset] ^= 1;
   await writeFile(join(directory, 'source.bin'), tampered);

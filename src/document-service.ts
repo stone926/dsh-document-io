@@ -72,11 +72,13 @@ export interface VerifiedSourceRecord {
   cfb?: boolean;
 }
 
-function pageImageConfig(config: DocumentConfig, { dpi, imageLimits, maxImages, maxTotalImageBytes }: ServiceArgs) {
+function pageImageConfig(config: DocumentConfig, { dpi, imageLimits, maxImages, maxTotalImageBytes, modelRead }: ServiceArgs) {
   const capped = (value: number, limit?: number) => typeof limit === 'number' && Number.isFinite(limit) ? Math.min(value, limit) : value;
+  const baseMaxImages = modelRead ? config.maxReadImages : (typeof maxImages === 'number' ? Math.min(config.maxDocumentPages, maxImages) : config.maxReadImages);
+  const baseMaxBytes = modelRead ? config.maxReadImageBytes : (typeof maxTotalImageBytes === 'number' ? Math.min(config.maxArtifactBytes, maxTotalImageBytes) : config.maxReadImageBytes);
   return { ...config, renderDpi: dpi ?? config.renderDpi,
-    maxReadImages: capped(capped(config.maxReadImages, maxImages), imageLimits?.maxImagesPerMessage),
-    maxReadImageBytes: capped(capped(config.maxReadImageBytes, maxTotalImageBytes), imageLimits?.maxMessageImageBytes),
+    maxReadImages: capped(capped(baseMaxImages, maxImages), imageLimits?.maxImagesPerMessage),
+    maxReadImageBytes: capped(capped(baseMaxBytes, maxTotalImageBytes), imageLimits?.maxMessageImageBytes),
     maxImageBytes: capped(capped(config.maxImageBytes, imageLimits?.maxImageBytes), imageLimits?.maxMessageImageBytes),
     maxImagePixels: capped(config.maxImagePixels, imageLimits?.maxImagePixels),
     maxImageDimension: capped(config.maxImageDimension, imageLimits?.maxImageDimension) };

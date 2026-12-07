@@ -3,7 +3,7 @@ import type { DocumentService } from './document-service.js';
 import type { DocumentConfig, ServiceArgs, DerivedArtifact, Source } from './service-types.js';
 import type {
   ResourceState, TextResource, ImageResource, BoundResource, PreparedPicture,
-  ResourceRenderResult, ResourceRenderBatchResult, PreparedBundleExport, ImageLabel, ImageMetadata, ResourceAlert,
+  ResourceRenderResult, ResourceRenderBatchResult, PreparedExport, ImageLabel, ImageMetadata, ResourceAlert,
 } from './resource-types.js';
 import type { WindowCandidate } from './read-window-types.js';
 import { headingStarts, type FrozenReading, type ReadingProjection } from './reading-navigation.js';
@@ -33,7 +33,8 @@ import {
 import { RECALCULATED_WORKBOOK, workbookDetailRoute, workbookReadingRoute, workbookRoute, workbookSelectionSidecarRoute } from './workbook-routes.js';
 import { materializeReadingText, projectReading, projectSlideReading } from './resource-projection.js';
 import { readingSummary, windowCandidate } from './resource-window.js';
-import { portableResource, prepareBundleExport, type PortableImageAsset } from './portable-export.js';
+import { portableResource, type PortableImageAsset } from './portable-export.js';
+import { prepareDocumentExport } from './export/index.js';
 import { WORKSHEET_REVEAL_SCHEMA } from './worksheet-reveal.js';
 import { displayEmbeddedOfficeLinks, prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from './embedded-office-resources.js';
 import { publishPresentationEvidence } from './presentation-evidence.js';
@@ -337,7 +338,7 @@ export class DocumentResources {
     const workbook = isWorkbook(state.format);
     const detail = workbook && workbookDetailRoute.test(route);
     const worksheet = workbook && (workbookReadingRoute.test(route) || workbookSelectionSidecarRoute.test(route));
-    const recalculate = state.format === 'xlsx' && route.startsWith(RECALCULATED_WORKBOOK) && workbookRoute(route);
+    const recalculate = workbook && route.startsWith(RECALCULATED_WORKBOOK) && workbookRoute(route);
     if (detail) state = await ensureWorkbookDetail(this, bound, route, args.signal);
     if (recalculate && !state.resources[route]) state = await recalculateResourceWorkbook(this, { ...bound, state }, args.signal, route);
     if (workbook && !args.resourceUri && args.selection?.sheet) {
@@ -407,15 +408,20 @@ export class DocumentResources {
     if (isEbook(format)) {
       fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks have no fixed physical page numbers. Read an embedded image URI returned by the reading view.');
     }
+    const baseMaxImages = args.modelRead
+      ? this.config.maxReadImages
+      : (typeof args.maxImages === 'number'
+        ? Math.min(this.config.maxDocumentPages, args.maxImages)
+        : this.config.maxReadImages);
     const maxImages = Math.min(
-      this.config.maxReadImages,
-      args.maxImages ?? this.config.maxReadImages,
-      args.imageLimits?.maxImagesPerMessage ?? this.config.maxReadImages,
+      baseMaxImages,
+      args.maxImages ?? baseMaxImages,
+      args.imageLimits?.maxImagesPerMessage ?? baseMaxImages,
     );
     const resolveRequestedPages = (): readonly number[] | 'all' => {
       if (args.pages !== undefined) {
         if (Array.isArray(args.pages)) return args.pages;
-        return parsePageSelection(args.pages, maxImages, 'render')!;
+        return parsePageSelection(args.pages, maxImages, args.modelRead ? 'render' : 'export')!;
       }
       if (args.page !== undefined) return [args.page];
       return 'all';
@@ -443,8 +449,8 @@ export class DocumentResources {
     const batch = worksheetArea
       ? await this.service.renderWorksheetAreas(bound.args)
       : format === 'pdf'
-        ? await this.service.renderPdfPages({ ...bound.args, pages: resolveRequestedPages() })
-        : await this.service.renderOfficePages({ ...bound.args, pages: resolveRequestedPages() });
+        ? await this.service.renderPdfPages({ ...bound.args, pages: resolveRequestedPages(), selection: undefined })
+        : await this.service.renderOfficePages({ ...bound.args, pages: resolveRequestedPages(), selection: undefined });
     let state = bound.state;
     if (worksheetArea && !state.workbook) {
       state = await ensureWorkbookInventory(this, bound, args.signal).catch(() => state);
@@ -693,8 +699,8 @@ export class DocumentResources {
       alerts: imageAlerts(rendered),
     };
   }
-  async export(args: ServiceArgs): Promise<PreparedBundleExport> {
-    return prepareBundleExport(this, args);
+  async export(args: ServiceArgs): Promise<PreparedExport> {
+    return prepareDocumentExport(this, args);
   }
   async portable(state: ResourceState, resource: TextResource, format: string, images?: readonly PortableImageAsset[], signal?: AbortSignal) {
     return portableResource(this, state, resource, format, images, signal);

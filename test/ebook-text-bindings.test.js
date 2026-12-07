@@ -42,7 +42,7 @@ test('root, chapter and metadata reads use selected payloads while exports retai
   } finally { registry.load = async (...args) => { fullLoads++; return load(...args); }; registry.locked = locked; ResourcePayloads.prototype.load = loadPayload; }
   const updated = await service.readResource(args); fullLoads = 0;
   const exported = await service.exportResource({ ...args, resourceUri: updated.resourceUri, exportFormat: 'markdown' });
-  const markdown = exported.files.find(file => file.name === exported.main).data.toString();
+  const markdown = exported.mainFiles.find(file => file.name === exported.main).data.toString();
   assert.ok(fullLoads > 0);
   assert.match(markdown, /<table>[\s\S]*?<td[^>]*>Retained table<\/td>[\s\S]*?<\/table>[\s\S]*Second chapter/u);
   assert.equal(markdown.split('Retained table').length - 1, 1);
@@ -65,7 +65,7 @@ test('repeated native-path ebook reads and exports do not republish an identical
   registry.locked = async () => { throw Error('An unchanged alias rewrote the complete book state'); };
   const again = await service.readResource(args); assert.deepEqual(again, root);
   const exported = await service.exportResource({ ...args, exportFormat: 'text' });
-  assert.match(exported.files.find(file => file.name === exported.main).data.toString(), /Stable reading/);
+  assert.match(exported.mainFiles.find(file => file.name === exported.main).data.toString(), /Stable reading/);
   assert.deepEqual(await readFile(join(directory, 'registry.json')), registryBefore);
   assert.deepEqual(await readFile(aliasPath), aliasBefore);
   registry.aliasLocked = async () => { throw Error('An unchanged alias took the workspace alias lock'); };

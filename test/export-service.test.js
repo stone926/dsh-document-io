@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, mkdir, rm, symlink, readdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, writeFile, readFile, mkdir, rm, symlink, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DocumentService } from '../dist/document-service.js';
@@ -39,11 +40,36 @@ function backend() {
           artifacts: { document: 'document.json', view: 'view.txt', index: 'index.json' },
         };
       }
+      const makeFakePng = width => {
+        const png = Buffer.alloc(24);
+        Buffer.from('89504e470d0a1a0a', 'hex').copy(png);
+        png.write('IHDR', 12);
+        png.writeUInt32BE(width, 16);
+        png.writeUInt32BE(10, 20);
+        return png;
+      };
+      if (op === 'render_pages') {
+        const pageCount = 3;
+        const selected = data.pages === 'all' ? [1, 2, 3] : [...data.pages];
+        if (selected.length > data.maxImages) {
+          throw Object.assign(new Error(`Document has ${pageCount} pages, exceeding ${data.maxImages}.`), { code: 'DOCUMENT_TOO_LARGE' });
+        }
+        const sourceSha256 = createHash('sha256').update(await readFile(data.source)).digest('hex');
+        const renderedPages = [];
+        for (const page of selected) {
+          if (page > pageCount) {
+            throw Object.assign(new Error(`Page must be from 1 to ${pageCount}.`), { code: 'DOCUMENT_PAGE_OUT_OF_RANGE' });
+          }
+          this.renders.push({ page, dpi: data.config.renderDpi, bytes: data.config.maxImageBytes });
+          const artifact = `page-${page}.png`;
+          await writeFile(join(data.outputDir, artifact), makeFakePng(data.config.renderDpi));
+          renderedPages.push({ page, width: data.config.renderDpi, height: 10, dpi: data.config.renderDpi, artifact, warnings: [] });
+        }
+        return { sourceSha256, pageCount, dpi: data.config.renderDpi, renderer: 'fake', renderFingerprint: data.renderFingerprint ?? 'r', warnings: [], renderedPages };
+      }
       assert.equal(op, 'render_page');
       this.renders.push({ page: data.page, dpi: data.config.renderDpi, bytes: data.config.maxImageBytes });
-      const png = Buffer.alloc(24); Buffer.from('89504e470d0a1a0a', 'hex').copy(png); png.write('IHDR', 12);
-      png.writeUInt32BE(data.config.renderDpi, 16); png.writeUInt32BE(10, 20);
-      await writeFile(join(data.outputDir, 'page.png'), png);
+      await writeFile(join(data.outputDir, 'page.png'), makeFakePng(data.config.renderDpi));
       return { page: data.page, pageCount: 3, width: data.config.renderDpi, height: 10, renderer: 'fake', renderFingerprint: 'r', warnings: [], artifacts: { image: 'page.png' } };
     }, async dispose() {},
   };
@@ -72,7 +98,7 @@ test('read and multiple exports reuse the same full parse, including when read p
   const html = await service.exportResource({ ...input, exportFormat: 'html' });
   const json = await service.exportResource({ ...input, exportFormat: 'json' });
   assert.equal(worker.parses, 1);
-  const mainText = output => output.files.find(file => file.name === output.main).data.toString();
+  const mainText = output => output.mainFiles.find(file => file.name === output.main).data.toString();
   assert.match(mainText(txt), /^Reading body <markup> & data/);
   assert.match(mainText(md), /Reading body &lt;markup&gt; &amp; data/);
   assert.match(mainText(html), /<pre>Reading body &lt;markup&gt; &amp; data/);
@@ -80,12 +106,16 @@ test('read and multiple exports reuse the same full parse, including when read p
   assert.ok(service.root.startsWith(join(workspace, '.agents', 'docio', 'cache')));
 });
 
-test('source export rejects non-Word documents consistently including PDF', async t => {
+test('original export works across formats while xml export rejects non-Word documents', async t => {
   const { service } = await setup(t);
   for (const [format, path] of [['pdf', 'report.pdf'], ['pptx', 'deck.pptx']]) {
+    const raw = await service.exportResource({ source: source('synthetic', path), format, exportFormat: 'original' });
+    assert.equal(raw.category, 'raw');
+    assert.equal(raw.mainFiles.length, 1);
+    assert.equal(raw.mainFiles[0].data.toString(), 'synthetic');
     await assert.rejects(
-      service.exportResource({ source: source('synthetic', path), format, exportFormat: 'source' }),
-      error => error.code === 'DOCUMENT_INVALID_ARGUMENT' && /Source export is available for Word resources/.test(error.message),
+      service.exportResource({ source: source('synthetic', path), format, exportFormat: 'xml' }),
+      error => error.code === 'DOCUMENT_INVALID_ARGUMENT' && /xml export applies only to Word/.test(error.message),
     );
   }
 });
@@ -101,29 +131,28 @@ test('portable Markdown escaping preserves math spans, script tags and blockquot
   );
 });
 
-test('PNG export validates explicit selections and preserves dimensions independently of attachment limits', async t => {
+test('PNG export renders whole document when pages omitted and preserves dimensions independently of attachment limits', async t => {
   const { service, worker } = await setup(t);
   const input = { source: source(), format: 'pdf', exportFormat: 'png', imageLimits: { maxImageBytes: 1 } };
-  await assert.rejects(service.exportResource(input), { code: 'DOCUMENT_PAGE_REQUIRED' });
-  const all = await service.exportResource({ ...input, pages: 'all' });
-  assert.deepEqual(all.files.map(file => file.name), ['page-0001.png', 'page-0002.png', 'page-0003.png']);
-  assert.deepEqual(all.files.map(file => file.page), [1, 2, 3]);
+  const whole = await service.exportResource(input);
+  assert.deepEqual(whole.mainFiles.map(file => file.name), ['page-0001.png', 'page-0002.png', 'page-0003.png']);
+  assert.deepEqual(whole.mainFiles.map(file => file.page), [1, 2, 3]);
+  assert.equal(whole.main, null);
   const selected = await service.exportResource({ ...input, pages: '3,1,3', dpi: 200 });
-  assert.deepEqual(selected.files.map(file => file.page), [1, 3]);
-  assert.equal(selected.files[0].data.readUInt32BE(16), 200);
+  assert.deepEqual(selected.mainFiles.map(file => file.page), [1, 3]);
+  assert.equal(selected.mainFiles[0].data.readUInt32BE(16), 200);
   await service.exportResource({ ...input, pages: '1,3', dpi: 200 });
   assert.equal(worker.renders.length, 5);
   assert.ok(worker.renders.every(call => call.bytes === service.config.maxImageBytes));
-  await assert.rejects(service.exportResource({ ...input, pages: '4' }), { code: 'DOCUMENT_WORKER_PROTOCOL' });
+  await assert.rejects(service.exportResource({ ...input, pages: '4' }), { code: 'DOCUMENT_PAGE_OUT_OF_RANGE' });
 });
 
 test('whole PNG export stops at the page budget while explicit high pages remain selectable', async t => {
-  const { service, worker } = await setup(t, { maxDocumentPages: 2 });
+  const { service } = await setup(t, { maxDocumentPages: 2 });
   const args = { source: source(), format: 'pdf', exportFormat: 'png' };
   await assert.rejects(service.exportResource({ ...args, pages: 'all' }), { code: 'DOCUMENT_TOO_LARGE' });
-  assert.deepEqual(worker.renders.map(call => call.page), [1]);
   const selected = await service.exportResource({ ...args, pages: '2-3' });
-  assert.deepEqual(selected.files.map(file => file.page), [2, 3]);
+  assert.deepEqual(selected.mainFiles.map(file => file.page), [2, 3]);
 });
 
 test('workbook exports preserve exact selection, formula caches and source value types', async t => {
@@ -131,14 +160,14 @@ test('workbook exports preserve exact selection, formula caches and source value
   const selection = { sheet: ' Data ', range: 'A1:B2' };
   const args = { source: source('synthetic worksheet', 'workbook.xlsx'), format: 'xlsx', selection };
   const result = await service.exportResource({ ...args, exportFormat: 'json' });
-  const workbook = JSON.parse(result.files.find(file => file.name === result.main).data);
+  const workbook = JSON.parse(result.mainFiles.find(file => file.name === result.main).data);
   assert.equal(workbook.schema, 'Workbook');
   assert.deepEqual(workbook.selection, selection);
   assert.equal(workbook.sheets[0].cells[0].value, '00123 <markup>');
   assert.equal(workbook.sheets[0].cells[1].cached.value, '#DIV/0!');
   assert.equal(worker.parses, 1);
   const html = await service.exportResource({ ...args, exportFormat: 'html' });
-  assert.match(html.files.find(file => file.name === html.main).data.toString(), /00123 &lt;markup&gt;/);
+  assert.match(html.mainFiles.find(file => file.name === html.main).data.toString(), /00123 &lt;markup&gt;/);
 });
 
 test('workspace routing is lazy and isolated, with no user cache fallback', async t => {
@@ -174,11 +203,11 @@ test('export counts the complete bundle against its artifact budget', async t =>
   const { service } = await setup(t);
   const args = { source: source(), format: 'pdf', exportFormat: 'png', pages: 'all' };
   const first = await service.exportResource(args);
-  const total = first.files.reduce((sum, file) => sum + file.data.length, 0);
-  assert.ok(first.files.length > 1);
+  const total = first.mainFiles.reduce((sum, file) => sum + file.data.length, 0);
+  assert.ok(first.mainFiles.length > 1);
   service.config.maxArtifactBytes = total;
   const boundary = await service.exportResource(args);
-  assert.deepEqual(boundary.files, first.files);
+  assert.deepEqual(boundary.mainFiles, first.mainFiles);
   service.config.maxArtifactBytes = total - 1;
   await assert.rejects(service.exportResource(args), { code: 'DOCUMENT_TOO_LARGE' });
 });

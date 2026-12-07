@@ -243,7 +243,7 @@ test('nested ebook tables retain parent-cell order, independent grids, child ima
   assert.ok(image); const rendered = await service.renderResource({ ...args, resourceUri: image.uri });
   assert.equal(rendered.width, 3); assert.equal(rendered.height, 2);
   const exported = await service.exportResource({ ...args, resourceUri: route('body/tables/1/grid.txt'), exportFormat: 'html' });
-  const html = exported.files.find(file => file.name === exported.main).data.toString('utf8');
+  const html = exported.mainFiles.find(file => file.name === exported.main).data.toString('utf8');
   assert.equal((html.match(/<table>/g) ?? []).length, 2);
   assert.ok(html.indexOf('before [Nested table 2]') < html.indexOf('child A'));
   assert.ok(html.indexOf('child B') < html.indexOf('after'));
@@ -253,7 +253,7 @@ test('links to omitted source anchors do not invent a readable destination at th
   const { service, args, root } = await setup(t, ['<p><a href="#ignored">Omitted destination</a></p><p>Reading body</p><script id="ignored">source-only()</script>']);
   assert.ok(!root.references.some(reference => reference.status === 'available' && reference.label.startsWith('Omitted destination')));
   const exported = await service.exportResource({ ...args, resourceUri: root.resourceUri, exportFormat: 'json' });
-  const raw = JSON.parse(exported.files.find(file => file.name === exported.main).data.toString('utf8'));
+  const raw = JSON.parse(exported.mainFiles.find(file => file.name === exported.main).data.toString('utf8'));
   const link = raw.sections[0].links[0];
   assert.equal(link.target.position.kind, 'omitted');
   assert.equal(link.reading, undefined);
@@ -311,13 +311,13 @@ test('ebook tables use coordinate records for data rows and preserve declared he
     assert.ok(view.references.some(ref => ref.uri === grid(1)));
   }
   const markdown = await service.exportResource({ ...args, resourceUri: grid(1), exportFormat: 'markdown' });
-  const body = markdown.files.find(file => file.name === markdown.main).data.toString('utf8');
+  const body = markdown.mainFiles.find(file => file.name === markdown.main).data.toString('utf8');
   assert.match(body, /<td[^>]+>One<\/td>/u);
   assert.doesNotMatch(body, /<th|\| --- \|/u);
   const html = await read(route('body/tables/3/table.html'));
   assert.match(html.lines.map(line => line.text).join('\n'), /<th scope="row"[^>]+>Second<\/th>/u);
   const evidence = await service.exportResource({ ...args, resourceUri: route('body/tables/3/data.json'), exportFormat: 'json' });
-  const table = JSON.parse(evidence.files.find(file => file.name === evidence.main).data);
+  const table = JSON.parse(evidence.mainFiles.find(file => file.name === evidence.main).data);
   assert.equal(table.projection.sourceHeader, true);
   assert.deepEqual(table.data.table_cells.map(cell => cell.headerScope), [undefined, 'col', 'row', undefined]);
 });
@@ -352,7 +352,7 @@ test('ebook table rows preserve explicit breaks and cut whole picture and annota
   const full = await service.exportResource({
     ...args, resourceUri: route('body/tables/2/data.json'), exportFormat: 'json',
   });
-  const table = JSON.parse(full.files.find(file => file.name === full.main).data);
+  const table = JSON.parse(full.mainFiles.find(file => file.name === full.main).data);
   const [first, second] = table.data.table_cells.filter(cell => cell.start_col_offset_idx === 0);
   for (const [cell, marker] of [[first, picture], [second, note]]) {
     assert.equal(cell.text, prefix + marker + ' trailing text');
@@ -387,7 +387,7 @@ test('pictures hidden by cell previews remain related to their own row and resol
   const evidence = await service.exportResource({
     ...args, resourceUri: route('body/tables/1/data.json'), exportFormat: 'json',
   });
-  const table = JSON.parse(evidence.files.find(file => file.name === evidence.main).data);
+  const table = JSON.parse(evidence.mainFiles.find(file => file.name === evidence.main).data);
   assert.deepEqual(table.pictureResources, [1, 2].map(occurrence => ({
     occurrence, resourceUri: `docio://${root.source.mount}/body/figures/${occurrence}/image.png`,
   })));
@@ -475,7 +475,7 @@ test('lazy source evidence remains readable and exportable without loading JSON 
   assert.equal(evidenceReads.size, 1);
   for (const resourceUri of [root.resourceUri, route('data.json'), route('sections/1/reading.txt'), route('sections/1/meta.json')]) {
     const exported = await service.exportResource({ ...args, resourceUri, exportFormat: 'json' });
-    const raw = JSON.parse(exported.files.find(file => file.name === exported.main).data.toString('utf8'));
+    const raw = JSON.parse(exported.mainFiles.find(file => file.name === exported.main).data.toString('utf8'));
     const section = resourceUri.endsWith('/meta.json') ? raw : raw.sections[0];
     assert.match(section.sourceHtml, /Second paragraph/);
     assert.equal(section.stylesheets[0].source, '.note {color: red}');

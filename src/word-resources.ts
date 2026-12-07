@@ -1,5 +1,10 @@
 import type { DocumentResources } from './document-resources.js';
-import type { BoundResource, ResourceState, TextResource, ResourceRenderResult, ResourceRenderBatchResult, ImageResource, ResourceAlert, ResourceReference, PreparedBundleExport, ExportFile } from './resource-types.js';
+import type { BoundResource, ResourceState, TextResource, ResourceRenderResult, ResourceRenderBatchResult, ImageResource, ResourceAlert, ResourceReference, PreparedExport, ExportFile } from './resource-types.js';
+import type { ExtractExportFormat } from './export/types.js';
+import { ExportAssetCollector, joinAssetLink } from './export/assets.js';
+import { defaultMainFileName, safeExportStem } from './export/capabilities.js';
+import type { TableIR } from './grid-types.js';
+import { exportDelimited } from './grid.js';
 import type { WindowCandidate } from './read-window-types.js';
 import type { FrozenReading, ReadingProjection } from './reading-navigation.js';
 import type { Source } from './service-types.js';
@@ -22,7 +27,7 @@ import { hash, jsonBytes, parseResourceUri } from './resource-registry.js';
 import { IMAGE_RESOURCE_LEAF, resourceUri } from './resource-uri.js';
 import { DocumentError, aborted } from './errors.js';
 import { readArtifact } from './cache.js';
-import { allImagePages, checkedExportBytes, parsePages } from './export-options.js';
+import { allImagePages, checkedExportBytes } from './export-options.js';
 import { missingFontsAlert } from './office-export.js';
 import { rm } from 'node:fs/promises';
 import { compactWordSourceMap, wordReadingJson, wordAccounting, compactWordEvidence, wordOriginalFieldBindings } from './word-export.js';
@@ -30,7 +35,6 @@ import { legacyFieldResource, type LegacyFieldInventory, type LegacyFieldEvidenc
 import { distinctLeafAlerts, lineRange, publicAlerts } from './reading-facts.js';
 import { pdfPageAlerts, type PdfTextDiagnostics } from './pdf-resources.js';
 import { safeLines, split } from './resource-projection-utils.js';
-import { imageExtension } from './image-delivery.js';
 import { escapePortableMarkdown, renderPlainHtmlDocument } from './portable-text.js';
 
 function fail(code: string, message: string): never { throw new DocumentError(`DOCUMENT_${code}`, message); }
@@ -535,7 +539,7 @@ export class WordResources {
     const failure = state.failures.layout;
     const lines = [failure ? `Layout failed: ${failure.code}: ${failure.message}` : 'Layout has not failed or has not been requested.',
       `Source: ${state.source.sourcePath}`,
-      `Saved source: export ${JSON.stringify({file_path:uri(`original.${state.format}`),format:'source'})}`,
+      `Saved source: export ${JSON.stringify({file_path:uri(`original.${state.format}`),format:'original'})}`,
       'The original is downloadable source evidence. It is not an image resource.',
       `Text and object recovery: ${uri('reading.txt')}`,
       `Complete source issues: ${uri('issues.txt')}`];
@@ -695,12 +699,18 @@ export class WordResources {
     const state = await this.ensureLayout(bound);
     const layout = state.word!.layout!;
     const dpi = bound.args.dpi ?? state.recipe.renderDpi;
+    const baseMaxImages = bound.args.modelRead
+      ? this.service.config.maxReadImages
+      : (typeof bound.args.maxImages === 'number'
+        ? Math.min(this.service.config.maxDocumentPages, bound.args.maxImages)
+        : this.service.config.maxReadImages);
     const maxImages = Math.min(
-      this.service.config.maxReadImages,
-      bound.args.maxImages ?? this.service.config.maxReadImages,
-      bound.args.imageLimits?.maxImagesPerMessage ?? this.service.config.maxReadImages,
+      baseMaxImages,
+      bound.args.maxImages ?? baseMaxImages,
+      bound.args.imageLimits?.maxImagesPerMessage ?? baseMaxImages,
     );
-    const pages = requestedPages === 'all' ? allImagePages(layout.pageCount, maxImages, 'render') : [...requestedPages];
+    const stage = bound.args.modelRead ? 'render' : 'export';
+    const pages = requestedPages === 'all' ? allImagePages(layout.pageCount, maxImages, stage) : [...requestedPages];
     if (!pages.length) fail('INVALID_ARGUMENT', 'pages must select at least one page.');
     if (pages.length > maxImages) {
       throw new DocumentError('DOCUMENT_TOO_LARGE',
@@ -846,291 +856,502 @@ export class WordResources {
     if (!isPngOf(bytes, width, height)) fail('RESOURCE_REPRODUCTION_MISMATCH', 'Word preview PNG differs from its recorded dimensions.');
     return { image: bytes, mimeType: 'image/png' as const, width, height };
   }
-  async export(bound: BoundResource, route: string): Promise<PreparedBundleExport> {
-    const format = bound.args.exportFormat!;
-    let state = bound.state;
-    const files: ExportFile[] = [];
-    let alerts: ResourceAlert[] = [], main: string | null = null;
-    let selection = route, representation = 'word-source-v1';
-    let assets: PreparedBundleExport['coverage']['assets'] = 'not-applicable';
-    if (format === 'source') {
-      if (!bound.args.resourceUri || route === `original.${state.format}`) {
-        main = `original.${state.format}`;
-        selection = main;
-        files.push({name: main, data: await this.registry.bytes(state, 'source.bin')});
-      } else if (route==='normalization/source.docx') {
-        state=await this.ensureGraph(bound);const graph=await this.graph(state),artifact=(graph.normalization as {sourceArtifact?:string}|undefined)?.sourceArtifact;
-        if(!artifact)fail('RESOURCE_NOT_FOUND','No normalized source artifact exists.');
-        main='normalized.docx';files.push({name:main,data:await this.registry.bytes(state,artifact)});
-        alerts.push({code:'WORD_NORMALIZED_SOURCE',severity:'warning',message:'Normalized Office evidence; original binary fidelity is unverified.'});
-      } else if (route.endsWith('/source.xml')) {
-        const selected = await this.loadGraph(bound); state = selected.state;
-        const node = selected.graph.objects.find(object => object.route === route.slice(0,-'/source.xml'.length));
-        const xml = node && (await this.evidence.sourceXml(state, selected.graph, [node], bound.args.signal)).get(node.sourceId);
-        if (!node || xml === undefined) fail('RESOURCE_NOT_FOUND', 'The selected source fragment is unavailable.');
-        main = 'source.xml';files.push({name:main,data:Buffer.from(xml)});
-        alerts.push({code:'WORD_RESERIALIZED_SOURCE',severity:'info',message:node.attributes.sourceXmlKind==='reserialized-bookmark-range'
+  async readNormalizedSource(bound: BoundResource): Promise<{ bytes: Buffer; alerts: ResourceAlert[] }> {
+    const state = await this.ensureGraph(bound);
+    const graph = await this.graph(state);
+    const artifact = (graph.normalization as { sourceArtifact?: string } | undefined)?.sourceArtifact;
+    if (!artifact) fail('RESOURCE_NOT_FOUND', 'No normalized source artifact exists.');
+    const bytes = await this.registry.bytes(state, artifact);
+    return {
+      bytes,
+      alerts: [{ code: 'WORD_NORMALIZED_SOURCE', severity: 'warning', message: 'Normalized Office evidence; original binary fidelity is unverified.' }],
+    };
+  }
+  async exportObjectXml(bound: BoundResource, route: string): Promise<{ xml: string; selection: string; alerts: ResourceAlert[] }> {
+    const selected = await this.loadGraph(bound);
+    const state = selected.state;
+    const ownerRoute = route.endsWith('/source.xml')
+      ? route.slice(0, -'/source.xml'.length)
+      : route.replace(/\/(?:reading\.txt|grid\.txt|data\.json|recovery\.txt|table\.html|latex\.txt|candidate\.txt)$/, '');
+    const node = selected.graph.objects.find(object => object.route === ownerRoute);
+    const xml = node && (await this.evidence.sourceXml(state, selected.graph, [node], bound.args.signal)).get(node.sourceId);
+    if (!node || xml === undefined) {
+      fail('RESOURCE_NOT_FOUND', 'The selected Word object has no source XML fragment; pass a Word object URI such as .../source.xml or .../tables/1/grid.txt.');
+    }
+    return {
+      xml,
+      selection: `${node.route}/source.xml`,
+      alerts: [{
+        code: 'WORD_RESERIALIZED_SOURCE',
+        severity: 'info',
+        message: node.attributes.sourceXmlKind === 'reserialized-bookmark-range'
           ? 'This XML contains source bookmark boundaries in a generated wrapper; original EQ instruction evidence is in the object data. It is not an original XML subtree or byte slice.'
-          : 'This namespace-complete XML subtree is reserialized evidence, not an original byte slice.'});
-      } else fail('RESOURCE_TYPE_MISMATCH', 'Source export requires original.doc/docx or a source.xml resource.');
-    } else if (format === 'png') {
-      let routes: string[];
-      if (bound.args.resourceUri) routes = [route];
-      else {
-        if (!bound.args.pages) fail('PAGE_REQUIRED', 'PNG document export requires pages selection.');
-        state = await this.ensureLayout(bound);
-        const selected = bound.args.pages === 'all' ? allImagePages(state.word!.layout!.pageCount, this.service.config.maxDocumentPages)
-          : parsePages(bound.args.pages, this.service.config.maxDocumentPages)!;
-        routes = selected.map(wordLayoutImageRoute);
+          : 'This namespace-complete XML subtree is reserialized evidence, not an original byte slice.',
+      }],
+    };
+  }
+  async exportContent(
+    bound: BoundResource,
+    route: string,
+    options: { format: ExtractExportFormat; includeAssets: boolean; includeEvidence: boolean; assetLinkPrefix: string; evidenceLinkPrefix?: string },
+  ): Promise<PreparedExport> {
+    const { format, includeAssets, includeEvidence, assetLinkPrefix, evidenceLinkPrefix = 'evidence' } = options;
+    let state = bound.state;
+    const selected = await this.resource(bound, route);
+    state = selected.state;
+    const resource = selected.resource;
+    const alerts: ResourceAlert[] = [...resource.alerts];
+    const originalBinary = route.startsWith('binary/');
+    const graphArtifact = originalBinary ? state.word?.binaryGraphArtifact : state.word?.graphArtifact;
+    const graph = graphArtifact ? selected.verifiedGraph ?? await this.graph(state, graphArtifact) : undefined;
+    const projectionRoute = originalBinary ? this.binaryRoute(route) : route;
+    const projectionOptions = originalBinary ? this.binaryOptions(state) : this.options(state);
+    const sourceName = state.source.embedding?.filename ?? bound.source.path;
+    const title = safeExportStem(sourceName);
+    const main = defaultMainFileName(format, sourceName, state.format);
+
+    if (format === 'csv' || format === 'tsv') {
+      let table: TableIR | undefined;
+      const fromResource = resource.raw && typeof resource.raw === 'object' ? (resource.raw as { table?: TableIR }).table : undefined;
+      if (fromResource?.data?.table_cells) {
+        table = fromResource;
+      } else if (graph) {
+        const ownerRoute = projectionRoute.replace(/\/(?:grid\.txt|reading\.txt|data\.json|table\.html)$/, '');
+        const tableObj = graph.objects.find(object => object.kind === 'table' && object.route === ownerRoute);
+        if (tableObj) {
+          const projected = projectWordResource(graph, `${tableObj.route}/grid.txt`, projectionOptions) as TextResource | null;
+          const candidate = projected?.raw && typeof projected.raw === 'object' ? (projected.raw as { table?: TableIR }).table : undefined;
+          if (candidate?.data?.table_cells) table = candidate;
+        }
       }
-      let imageBytes = 0;
-      for (const [index, path] of routes.entries()) {
-        if (imageBytes === this.service.config.maxArtifactBytes) {
-          fail('TOO_LARGE', 'The export byte budget is already full before the next Word image.');
-        }
-        const page = !bound.args.resourceUri && bound.args.dpi !== undefined ? wordLayoutImagePage(path) : undefined;
-        const target = page !== undefined ? { ...bound, args: { ...bound.args, page } } : bound;
-        const image = await this.render(target, page !== undefined ? undefined : path, 'png');
-        imageBytes = checkedExportBytes(imageBytes + image.image.length, this.service.config.maxArtifactBytes);
-        files.push({name: `image-${String(index+1).padStart(4, '0')}.png`, data: image.image, width: image.width, height: image.height, page: image.page});
-        alerts.push(...(image.alerts ?? []));
+      if (!table?.data?.table_cells?.length) {
+        fail('INVALID_ARGUMENT', 'CSV/TSV export for Word documents requires a single table resource URI (such as body/tables/1/grid.txt).');
       }
-      main = files[0]?.name ?? null;
-      state = await this.registry.load(state.mount);
-      selection = routes.join(', ');
-      representation = routes.every(path => path.startsWith('layout/')) ? 'word-layout-image-v1' : 'word-static-preview-v1';
-      assets = 'complete';
-    } else {
-      if (!['text', 'markdown', 'html', 'json'].includes(format)) fail('UNSUPPORTED_REPRESENTATION', 'Word exports support text, markdown, html, json, png, and explicit source.');
-      const selected = await this.resource(bound, route); state = selected.state;
-      const resource = selected.resource;
-      alerts = [...resource.alerts];
-      main = ({text: 'reading.txt', markdown: 'document.md', html: 'document.html', json: 'data.json'} as Record<string, string>)[format]!;
-      const originalBinary=route.startsWith('binary/');
-      const graphArtifact=originalBinary ? state.word?.binaryGraphArtifact : state.word?.graphArtifact;
-      const graph = graphArtifact ? selected.verifiedGraph ?? await this.graph(state,graphArtifact) : undefined;
-      const projectionRoute=originalBinary ? this.binaryRoute(route) : route;
-      const projectionOptions=originalBinary ? this.binaryOptions(state) : this.options(state);
-      const targetFormat = format === 'html' || format === 'markdown' ? format : 'text';
-      const portableSession = graph ? prepareWordPortableExport(graph, projectionRoute, projectionOptions) : null;
-      const whole = graph && ['reading.txt','body/reading.txt','data.json'].includes(projectionRoute)
-        ? portableSession ? {...portableSession.raw, exportProjection: {...portableSession.raw.exportProjection as Record<string, unknown>, scope: 'document'}} : exportWordGraph(graph) : undefined;
-      const local = graph && !whole && !portableSession ? projectWordResource(graph, projectionRoute, projectionOptions) as TextResource | null : undefined;
-      const ownerRoute=route.slice(0,route.lastIndexOf('/'));
-      const scoped=portableSession?.raw??(graph&&(graph.objects.some(o=>o.route===ownerRoute)||graph.stories.some(s=>s.route===ownerRoute))?exportWordGraph(graph,route):undefined);
-      const evidence=portableSession?.raw??scoped??whole??(graph&&['issues.txt','issues.jsonl','coverage.json','diagnostics.txt','source-map.json','review/changes.json'].includes(projectionRoute)?graph:undefined);
-      const plainText = resource.lines.join('\n');
-      const content = format === 'json'
-        ? (portableSession && !route.endsWith('.json') ? Buffer.alloc(0) : jsonBytes(whole ?? (portableSession ? projectWordResource(graph!, projectionRoute, projectionOptions) as TextResource | null : local)?.raw ?? resource.raw ?? {text: resource.lines}))
-        : portableSession ? Buffer.alloc(0)
-        : Buffer.from(format === 'html' ? renderPlainHtmlDocument(plainText, 'Document') : format === 'markdown' ? `${escapePortableMarkdown(plainText)}\n` : `${plainText}\n`);
-      files.push({name: main, data: content});
-      if (portableSession) files.push({name:'source-map.json',data:Buffer.alloc(0)});
-      const bindingScope = portableSession?.raw ?? scoped ?? whole;
-      const fieldBindings = bindingScope && wordOriginalFieldBindings(bindingScope, route);
-      if (fieldBindings) files.push({name:'original-field-bindings.json',data:jsonBytes(fieldBindings)});
-      if (graphArtifact || route.startsWith('legacy/objects/') || route.startsWith('legacy/fields/')) {
-        const accounting = evidence ? evidence.coverage?.accountingBasis === 'projected-source-responsibility' ? evidence.coverage : projectWordCoverage(evidence, this.options(state)) : {scope:route,unit:'resource',semanticFidelity:'not-proven'};
-        files.push({name: 'issues.json', data: jsonBytes(evidence?.issues ?? publicAlerts(resource.alerts))}, {name: 'coverage.json', data: jsonBytes(accounting)});
-        const embeddedSources: Record<string,unknown>[]=[];
-        const embeddedPayloads = new Map<string, string>();
-        const sourceObjects=(evidence?.objects??[]).map(object=>({sourceId:object.sourceId,route:object.route,locator:object.locator,attributes:object.attributes}));
-        const legacy=whole?.legacy as {objects?:LegacyObjectEvidence[];fieldEvidence?:LegacyFieldInventory;originalSha256?:string}|undefined;
-        if (legacy?.fieldEvidence) files.push({name:'legacy-field-evidence.json',data:jsonBytes(legacy.fieldEvidence)});
-        if(legacy?.objects?.some(object=>object.embeddedMath?.length)){
-          files.push({name:'legacy-storage-evidence.json',data:jsonBytes({scope:'original-doc-storage-evidence',originalSha256:legacy.originalSha256,liveUsage:'unverified',bodyMapping:'unknown',
-            objects:legacy.objects.map(object=>({...object,embeddedSources:object.embeddedSources?.map(source=>{const {data,...metadata}=source as Record<string,unknown>;return metadata;})}))})});
-          for(const object of legacy.objects)sourceObjects.push({sourceId:object.sourceId,route:object.route,locator:object.locator??{},attributes:{embeddedSources:object.embeddedSources??[]}});
-        }
-        if(route.startsWith('legacy/objects/') && resource.raw && typeof resource.raw==='object'){
-          const raw=resource.raw as LegacyObjectEvidence;
-          if(raw.sourceId && raw.route && Array.isArray(raw.embeddedSources))sourceObjects.push({sourceId:raw.sourceId,route:raw.route,locator:raw.locator??{},attributes:{embeddedSources:raw.embeddedSources}});
-        }
-        if (route.startsWith('legacy/fields/') && resource.raw && typeof resource.raw==='object') {
-          const raw=resource.raw as LegacyFieldEvidence & Partial<LegacyFieldInventory>;
-          for (const field of Array.isArray(raw.entries) ? raw.entries : [raw]) if (field.sourceId && field.route && Array.isArray(field.embeddedSources)) {
-            sourceObjects.push({sourceId:field.sourceId,route:field.route,locator:field.locator??{},attributes:{embeddedSources:field.embeddedSources}});
-          }
-        }
-        const packageParts = graph ? await this.evidence.parts(state, graph, sourceObjects.flatMap(object => Array.isArray(object.attributes.embeddedSources)
-          ? object.attributes.embeddedSources.flatMap(source => source?.encoding === 'package-part' && typeof source.part === 'string' ? [source.part as string] : []) : []), bound.args.signal) : undefined;
-        for (const object of sourceObjects) {
-          const sources=object.attributes.embeddedSources;
-          if (!Array.isArray(sources)) continue;
-          for (const [index,source] of sources.entries()) {
-            if (!source || typeof source !== 'object') continue;
-            const {data,...metadata}=source as Record<string,unknown>;
-            const item:Record<string,unknown>={sourceId:object.sourceId,route:object.route,locator:object.locator,...metadata};
-            embeddedSources.push(item);
-            try {
-              let payload:Buffer;
-              if(metadata.encoding==='base64' && typeof data==='string'){
-                payload=Buffer.from(data,'base64');
-                if(payload.toString('base64')!==data)throw new Error('Embedded source base64 is invalid.');
-              }else if(metadata.encoding==='package-part' && typeof metadata.part==='string'){
-                const part=metadata.packageSha256===packageParts?.sha256 ? packageParts?.bytes.get(metadata.part) : undefined;
-                if(!part)throw new Error('The embedded part cannot be read from the stored source package.');
-                payload=part;
-              }else throw new Error(String(metadata.reason ?? 'Exact embedded bytes are available only in the identified source package.'));
-              if(payload.length!==metadata.bytes || hash(payload)!==metadata.sha256)throw new Error('Embedded source bytes do not match their declared size or SHA-256.');
-              let name=embeddedPayloads.get(String(metadata.sha256));
-              if (!name) {
-                name=`evidence/${object.route}/embedded-${index+1}.bin`;
-                files.push({name,data:payload,encoding:'binary'});
-                embeddedPayloads.set(String(metadata.sha256), name);
-              }
-              item.relativePath=name;item.status='available';
-            } catch(caught) {
-              item.status='unavailable';item.error=(caught as Error).message;
-              alerts.push({code:'WORD_EMBEDDED_SOURCE_EXPORT_FAILED',severity:'warning',message:`${object.route}: ${String(metadata.part??metadata.path)}: ${String(item.error)}; see embedded-sources.json.`});
-            }
-          }
-        }
-        if(embeddedSources.length)files.push({name:'embedded-sources.json',data:jsonBytes(embeddedSources)});
-      }
-      const references = [...new Map((portableSession?.references ?? resource.references).map(ref => [ref.uri ?? ref.label, ref])).values()];
-      const refs = references.filter(r => r.kind === 'image');
-      const includeAssets=bound.args.include_assets??['text','html','markdown'].includes(format);
-      assets = refs.length ? includeAssets ? 'complete' : 'not-requested' : 'not-applicable';
-      const mappings = [];
-      const links = new Map<string, string>();
-      const previewPayloads = new Map<string, string>();
-      const evidenceRefs = format === 'json' ? [] : references.filter(ref => ref.kind !== 'image' && ref.uri)
-        .map(ref => ({ ref, path: parseResourceUri(ref.uri!).route }));
-      const xmlOwners = new Set<string>();
-      for (const { path } of evidenceRefs) {
-        const owner = /^(.*)\/(?:data\.json|source\.xml|recovery\.txt)$/.exec(originalBinary ? this.binaryRoute(path) : path)?.[1];
-        if (owner) xmlOwners.add(owner);
-      }
-      const dataOwner = format === 'json' && projectionRoute.endsWith('/data.json') ? projectionRoute.slice(0, -'/data.json'.length) : undefined;
-      if (dataOwner) xmlOwners.add(dataOwner);
-      const xmlObjects = new Map((graph && xmlOwners.size ? graph.objects.filter(object => xmlOwners.has(object.route) && hasSourceXml(object)) : []).map(object => [object.route, object]));
-      const evidenceOptions = graph && xmlObjects.size ? await this.withSourceXml(state, graph, projectionOptions, [...xmlObjects.values()], bound.args.signal) : projectionOptions;
-      const localXml = (owner: string) => { const object = xmlObjects.get(owner); return object && evidenceOptions.sourceXml?.get(object.sourceId); };
-      const localEvidence = graph ? wordResourceProjector(graph, evidenceOptions) : undefined;
-      const withSourceFile = (owner: string, data: unknown): unknown => {
-        const xml = localXml(owner);
-        if (xml === undefined || !data || typeof data !== 'object') return data;
-        const relativePath = `evidence/${owner}/source.xml`;
-        if (!files.some(file => file.name === relativePath)) files.push({name: relativePath, data: Buffer.from(xml)});
-        return {...data, sourceEvidence: {...(data as { sourceEvidence?: Record<string, unknown> }).sourceEvidence, relativePath}};
+      const cells = table.data.table_cells;
+      const numRows = table.data.num_rows ?? cells.reduce((max, cell) => Math.max(max, (cell.start_row_offset_idx ?? 0) + (cell.row_span ?? 1)), 0);
+      const numCols = table.data.num_cols ?? cells.reduce((max, cell) => Math.max(max, (cell.start_col_offset_idx ?? 0) + (cell.col_span ?? 1)), 0);
+      const sizedTable: TableIR = { ...table, data: { ...table.data, num_rows: numRows, num_cols: numCols } };
+      const output = exportDelimited(sizedTable, format === 'csv' ? ',' : '\t', { maxExportBytes: this.service.config.maxArtifactBytes });
+      const evidenceFiles: ExportFile[] = includeEvidence
+        ? [{ name: 'semantics.json', data: output.semanticsBytes ?? jsonBytes(output.metadata), encoding: 'utf8' }]
+        : [];
+      checkedExportBytes(output.bytes.length + evidenceFiles.reduce((n, f) => n + f.data.length, 0), this.service.config.maxArtifactBytes);
+      await this.current(bound, 'export-return');
+      return {
+        format,
+        category: 'extract',
+        source: this.owner.sourceDto(state, bound.version),
+        representation: 'delimited-stored-values-v4',
+        selection: route,
+        defaultFileName: main,
+        main,
+        mainFiles: [{ name: main, data: output.bytes, encoding: 'utf8' }],
+        assetFiles: [],
+        assetRecords: [],
+        evidenceFiles,
+        coverage: {
+          selectedProcessingComplete: true,
+          projectionComplete: true,
+          assets: 'not-applicable',
+          semanticQuality: alerts.some(a => a.code === 'KNOWN_LOSS') ? 'known-loss' : 'not-verified',
+        },
+        alerts: distinctLeafAlerts(alerts),
       };
-      if (dataOwner !== undefined && localXml(dataOwner) !== undefined) files[0]!.data = jsonBytes(withSourceFile(dataOwner, JSON.parse(files[0]!.data.toString())));
-      if (assets === 'complete') for (const [i, ref] of refs.entries()) {
-        if (!ref.uri) { assets = 'partial'; mappings.push({label: ref.label, status: 'unavailable', reason: ref.reason}); continue; }
+    }
+
+    const targetFormat = format === 'html' || format === 'markdown' ? format : 'text';
+    const portableSession = graph ? prepareWordPortableExport(graph, projectionRoute, projectionOptions) : null;
+    const whole = graph && ['reading.txt', 'body/reading.txt', 'data.json'].includes(projectionRoute)
+      ? portableSession
+        ? { ...portableSession.raw, exportProjection: { ...portableSession.raw.exportProjection as Record<string, unknown>, scope: 'document' } }
+        : exportWordGraph(graph)
+      : undefined;
+    const local = graph && !whole && !portableSession ? projectWordResource(graph, projectionRoute, projectionOptions) as TextResource | null : undefined;
+    const ownerRoute = route.slice(0, route.lastIndexOf('/'));
+    const scoped = portableSession?.raw
+      ?? (graph && (graph.objects.some(o => o.route === ownerRoute) || graph.stories.some(s => s.route === ownerRoute))
+        ? exportWordGraph(graph, route) : undefined);
+    const evidenceScope = portableSession?.raw ?? scoped ?? whole
+      ?? (graph && ['issues.txt', 'issues.jsonl', 'coverage.json', 'diagnostics.txt', 'source-map.json', 'review/changes.json'].includes(projectionRoute)
+        ? graph : undefined);
+    const plainText = resource.lines.join('\n');
+    let mainData: Buffer = format === 'json'
+      ? (portableSession && !route.endsWith('.json')
+        ? Buffer.alloc(0)
+        : jsonBytes(whole ?? (portableSession ? projectWordResource(graph!, projectionRoute, projectionOptions) as TextResource | null : local)?.raw ?? resource.raw ?? { text: resource.lines }))
+      : portableSession
+        ? Buffer.alloc(0)
+        : Buffer.from(format === 'html'
+          ? renderPlainHtmlDocument(plainText, title)
+          : format === 'markdown'
+            ? `${escapePortableMarkdown(plainText)}\n`
+            : `${plainText}\n`);
+
+    const evidenceFiles: ExportFile[] = [];
+    const references = [...new Map((portableSession?.references ?? resource.references).map(ref => [ref.uri ?? ref.label, ref])).values()];
+    const refs = references.filter(r => r.kind === 'image');
+    const collector = new ExportAssetCollector(this.service.config.maxArtifactBytes, assetLinkPrefix);
+    const links = new Map<string, string>();
+    let assetsCoverage: PreparedExport['coverage']['assets'] = refs.length ? (includeAssets ? 'complete' : 'not-requested') : 'not-applicable';
+
+    const evidenceRefs = includeEvidence && format !== 'json'
+      ? references.filter(ref => ref.kind !== 'image' && ref.uri).map(ref => ({ ref, path: parseResourceUri(ref.uri!).route }))
+      : [];
+    const xmlOwners = new Set<string>();
+    for (const { path } of evidenceRefs) {
+      const owner = /^(.*)\/(?:data\.json|source\.xml|recovery\.txt)$/.exec(originalBinary ? this.binaryRoute(path) : path)?.[1];
+      if (owner) xmlOwners.add(owner);
+    }
+    const dataOwner = includeEvidence && format === 'json' && projectionRoute.endsWith('/data.json')
+      ? projectionRoute.slice(0, -'/data.json'.length) : undefined;
+    if (dataOwner) xmlOwners.add(dataOwner);
+    const recoveryOwner = includeEvidence && projectionRoute.endsWith('/recovery.txt')
+      ? projectionRoute.slice(0, -'/recovery.txt'.length) : undefined;
+    if (recoveryOwner) xmlOwners.add(recoveryOwner);
+    const xmlObjects = new Map((graph && xmlOwners.size
+      ? graph.objects.filter(object => xmlOwners.has(object.route) && hasSourceXml(object)) : []).map(object => [object.route, object]));
+    const evidenceOptions = graph && xmlObjects.size
+      ? await this.withSourceXml(state, graph, projectionOptions, [...xmlObjects.values()], bound.args.signal)
+      : projectionOptions;
+    const localXml = (owner: string) => { const object = xmlObjects.get(owner); return object && evidenceOptions.sourceXml?.get(object.sourceId); };
+    const localEvidence = graph ? wordResourceProjector(graph, evidenceOptions) : undefined;
+    const withSourceFile = (owner: string, data: unknown): unknown => {
+      const xml = localXml(owner);
+      if (xml === undefined || !data || typeof data !== 'object') return data;
+      const relativePath = `objects/${owner}/source.xml`;
+      if (!evidenceFiles.some(file => file.name === relativePath)) evidenceFiles.push({ name: relativePath, data: Buffer.from(xml), encoding: 'utf8' });
+      return { ...data, sourceEvidence: { ...(data as { sourceEvidence?: Record<string, unknown> }).sourceEvidence, relativePath } };
+    };
+    if (dataOwner !== undefined && localXml(dataOwner) !== undefined) {
+      mainData = jsonBytes(withSourceFile(dataOwner, JSON.parse(mainData.toString())));
+    }
+    if (recoveryOwner !== undefined) {
+      const xml = localXml(recoveryOwner);
+      if (xml !== undefined) {
+        const relativePath = `objects/${recoveryOwner}/source.xml`;
+        if (!evidenceFiles.some(file => file.name === relativePath)) {
+          evidenceFiles.push({ name: relativePath, data: Buffer.from(xml), encoding: 'utf8' });
+        }
+      }
+    }
+
+    if (includeAssets && refs.length) {
+      for (const ref of refs) {
+        if (!ref.uri) {
+          assetsCoverage = 'partial';
+          collector.addUnavailable({ label: ref.label, reason: ref.reason ?? 'unavailable' });
+          continue;
+        }
         try {
           const imageRoute = parseResourceUri(ref.uri).route;
           const rendered = localEvidence && !imageRoute.startsWith('layout/')
-            ? await this.savedPreview(bound,state,graph!,imageRoute,localEvidence(originalBinary ? this.binaryRoute(imageRoute) : imageRoute), 'attachment')
+            ? await this.savedPreview(bound, state, graph!, imageRoute, localEvidence(originalBinary ? this.binaryRoute(imageRoute) : imageRoute), 'attachment')
             : await this.render(bound, imageRoute, 'attachment');
-          const digest = hash(rendered.image);
-          let name = previewPayloads.get(digest);
-          if (!name) {
-            name = `assets/image-${i+1}.${imageExtension(rendered.mimeType ?? 'image/png')}`;
-            files.push({name, data: rendered.image, encoding:'binary'});
-            previewPayloads.set(digest, name);
-          }
-          mappings.push({uri: ref.uri, relativePath: name, label: ref.label, sourceRoute: parseResourceUri(ref.uri).route, evidenceKind: rendered.evidenceKind, status:'available'});
-          links.set(ref.uri, name);
+          const added = collector.addBinary(rendered.image, rendered.mimeType ?? 'image/png', {
+            sourceUri: ref.uri,
+            sourceRoute: imageRoute,
+            label: ref.label,
+            evidenceKind: rendered.evidenceKind,
+          });
+          links.set(ref.uri, added.linkPath);
           alerts.push(...(rendered.alerts ?? []));
         } catch (error) {
           if (bound.args.signal?.aborted) throw error;
-          const failure = error as DocumentError, name = `assets/image-${i+1}-unavailable.txt`;
-          assets = 'partial'; mappings.push({uri: ref.uri, status: 'unavailable', relativePath: name, reason: failure.code, message: failure.message});
-          files.push({name, data:Buffer.from(`Preview unavailable: ${failure.code ?? 'DOCUMENT_RENDER_FAILED'}: ${failure.message}\nSource resource: ${ref.uri}\nRecovery: export the original source or read its object recovery resource.\n`)});
-          links.set(ref.uri, name);
-          alerts.push({code:'WORD_PREVIEW_EXPORT_FAILED',severity:'warning',message:`${ref.uri}: ${failure.code ?? 'DOCUMENT_RENDER_FAILED'}: ${failure.message}; details: ${name}`});
+          const failure = error as DocumentError;
+          assetsCoverage = 'partial';
+          collector.addUnavailable({
+            sourceUri: ref.uri,
+            label: ref.label,
+            reason: failure.code ?? 'DOCUMENT_RENDER_FAILED',
+            message: failure.message,
+          });
+          alerts.push({
+            code: 'WORD_PREVIEW_EXPORT_FAILED',
+            severity: 'warning',
+            message: `${ref.uri}: ${failure.code ?? 'DOCUMENT_RENDER_FAILED'}: ${failure.message}`,
+          });
         }
       }
-      const missingPreviews = evidence?.objects?.filter(object => ['picture','object','ole'].includes(object.kind) && object.attributes.excludedFromDefault !== true
-        && !evidence.representations.some(rep => (rep.ownerId ?? rep.sourceId) === object.sourceId && rep.admission === 'accepted' && (rep.kind === 'static-image' || rep.role === 'preview'))) ?? [];
-      if (missingPreviews.length) {
-        assets = includeAssets ? 'partial' : 'not-requested';
-        for (const object of missingPreviews) mappings.push({sourceId:object.sourceId,sourceRoute:object.route,locator:object.locator,status:'unavailable',relativePath:null,reason:'No static preview was extracted.',recovery:this.registry.uri(state.mount,`${object.route}/recovery.txt`)});
-        alerts.push({code:'WORD_SOURCE_PREVIEW_UNAVAILABLE',severity:'warning',message:`${missingPreviews.length} source image/object previews could not be extracted; assets.json records their source locations and recovery resources.`});
+    }
+
+    const missingPreviews = evidenceScope?.objects?.filter(object => ['picture', 'object', 'ole'].includes(object.kind)
+      && object.attributes.excludedFromDefault !== true
+      && !evidenceScope.representations.some(rep => (rep.ownerId ?? rep.sourceId) === object.sourceId
+        && rep.admission === 'accepted' && (rep.kind === 'static-image' || rep.role === 'preview'))) ?? [];
+    if (missingPreviews.length) {
+      assetsCoverage = includeAssets ? 'partial' : 'not-requested';
+      for (const object of missingPreviews) {
+        collector.addUnavailable({
+          sourceRoute: object.route,
+          label: object.sourceId,
+          reason: 'No static preview was extracted.',
+        });
+      }
+      if (includeAssets) {
+        alerts.push({
+          code: 'WORD_SOURCE_PREVIEW_UNAVAILABLE',
+          severity: 'warning',
+          message: `${missingPreviews.length} source image/object previews could not be extracted.`,
+        });
+      }
+    }
+    if (!includeAssets && refs.length > 0) {
+      alerts.push({
+        code: 'ASSETS_OMITTED',
+        severity: 'info',
+        count: refs.length,
+        message: `${refs.length} image asset(s) were not exported.`,
+      });
+    }
+
+    if (includeEvidence) {
+      const bindingScope = portableSession?.raw ?? scoped ?? whole;
+      const fieldBindings = bindingScope && wordOriginalFieldBindings(bindingScope, route);
+      if (fieldBindings) evidenceFiles.push({ name: 'original-field-bindings.json', data: jsonBytes(fieldBindings), encoding: 'utf8' });
+      if (graphArtifact || route.startsWith('legacy/objects/') || route.startsWith('legacy/fields/')) {
+        const accounting = evidenceScope
+          ? evidenceScope.coverage?.accountingBasis === 'projected-source-responsibility'
+            ? evidenceScope.coverage : projectWordCoverage(evidenceScope, this.options(state))
+          : { scope: route, unit: 'resource', semanticFidelity: 'not-proven' };
+        evidenceFiles.push(
+          { name: 'issues.json', data: jsonBytes(evidenceScope?.issues ?? publicAlerts(resource.alerts)), encoding: 'utf8' },
+          { name: 'coverage.json', data: jsonBytes(accounting), encoding: 'utf8' },
+        );
+        const embeddedSources: Record<string, unknown>[] = [];
+        const embeddedPayloads = new Map<string, string>();
+        const sourceObjects = (evidenceScope?.objects ?? []).map(object => ({
+          sourceId: object.sourceId, route: object.route, locator: object.locator, attributes: object.attributes,
+        }));
+        const legacy = whole?.legacy as { objects?: LegacyObjectEvidence[]; fieldEvidence?: LegacyFieldInventory; originalSha256?: string } | undefined;
+        if (legacy?.fieldEvidence) evidenceFiles.push({ name: 'legacy-field-evidence.json', data: jsonBytes(legacy.fieldEvidence), encoding: 'utf8' });
+        if (legacy?.objects?.some(object => object.embeddedMath?.length)) {
+          evidenceFiles.push({
+            name: 'legacy-storage-evidence.json',
+            data: jsonBytes({
+              scope: 'original-doc-storage-evidence',
+              originalSha256: legacy.originalSha256,
+              liveUsage: 'unverified',
+              bodyMapping: 'unknown',
+              objects: legacy.objects.map(object => ({
+                ...object,
+                embeddedSources: object.embeddedSources?.map(source => { const { data, ...metadata } = source as Record<string, unknown>; return metadata; }),
+              })),
+            }),
+            encoding: 'utf8',
+          });
+          for (const object of legacy.objects) {
+            sourceObjects.push({ sourceId: object.sourceId, route: object.route, locator: object.locator ?? {}, attributes: { embeddedSources: object.embeddedSources ?? [] } });
+          }
+        }
+        if (route.startsWith('legacy/objects/') && resource.raw && typeof resource.raw === 'object') {
+          const raw = resource.raw as LegacyObjectEvidence;
+          if (raw.sourceId && raw.route && Array.isArray(raw.embeddedSources)) {
+            sourceObjects.push({ sourceId: raw.sourceId, route: raw.route, locator: raw.locator ?? {}, attributes: { embeddedSources: raw.embeddedSources } });
+          }
+        }
+        if (route.startsWith('legacy/fields/') && resource.raw && typeof resource.raw === 'object') {
+          const raw = resource.raw as LegacyFieldEvidence & Partial<LegacyFieldInventory>;
+          for (const field of Array.isArray(raw.entries) ? raw.entries : [raw]) {
+            if (field.sourceId && field.route && Array.isArray(field.embeddedSources)) {
+              sourceObjects.push({ sourceId: field.sourceId, route: field.route, locator: field.locator ?? {}, attributes: { embeddedSources: field.embeddedSources } });
+            }
+          }
+        }
+        const packageParts = graph
+          ? await this.evidence.parts(state, graph, sourceObjects.flatMap(object => Array.isArray(object.attributes.embeddedSources)
+            ? object.attributes.embeddedSources.flatMap(source => source?.encoding === 'package-part' && typeof source.part === 'string' ? [source.part as string] : []) : []), bound.args.signal)
+          : undefined;
+        for (const object of sourceObjects) {
+          const sources = object.attributes.embeddedSources;
+          if (!Array.isArray(sources)) continue;
+          for (const [index, source] of sources.entries()) {
+            if (!source || typeof source !== 'object') continue;
+            const { data, ...metadata } = source as Record<string, unknown>;
+            const item: Record<string, unknown> = { sourceId: object.sourceId, route: object.route, locator: object.locator, ...metadata };
+            embeddedSources.push(item);
+            try {
+              let payload: Buffer;
+              if (metadata.encoding === 'base64' && typeof data === 'string') {
+                payload = Buffer.from(data, 'base64');
+                if (payload.toString('base64') !== data) throw new Error('Embedded source base64 is invalid.');
+              } else if (metadata.encoding === 'package-part' && typeof metadata.part === 'string') {
+                const part = metadata.packageSha256 === packageParts?.sha256 ? packageParts?.bytes.get(metadata.part) : undefined;
+                if (!part) throw new Error('The embedded part cannot be read from the stored source package.');
+                payload = part;
+              } else {
+                throw new Error(String(metadata.reason ?? 'Exact embedded bytes are available only in the identified source package.'));
+              }
+              if (payload.length !== metadata.bytes || hash(payload) !== metadata.sha256) {
+                throw new Error('Embedded source bytes do not match their declared size or SHA-256.');
+              }
+              let name = embeddedPayloads.get(String(metadata.sha256));
+              if (!name) {
+                name = `embedded/${object.route}/embedded-${index + 1}.bin`;
+                evidenceFiles.push({ name, data: payload, encoding: 'binary' });
+                embeddedPayloads.set(String(metadata.sha256), name);
+              }
+              item.relativePath = name;
+              item.status = 'available';
+            } catch (caught) {
+              item.status = 'unavailable';
+              item.error = (caught as Error).message;
+              alerts.push({
+                code: 'WORD_EMBEDDED_SOURCE_EXPORT_FAILED',
+                severity: 'warning',
+                message: `${object.route}: ${String(metadata.part ?? metadata.path)}: ${String(item.error)}`,
+              });
+            }
+          }
+        }
+        if (embeddedSources.length) evidenceFiles.push({ name: 'embedded-sources.json', data: jsonBytes(embeddedSources), encoding: 'utf8' });
       }
       for (const { ref, path } of evidenceRefs) {
-        const name = `evidence/${path}`;
+        const name = `objects/${path}`;
         try {
-          const item = path.startsWith('legacy/') ? (await this.resource(bound,path)).resource
+          const item = path.startsWith('legacy/')
+            ? (await this.resource(bound, path)).resource
             : localEvidence?.(originalBinary ? this.binaryRoute(path) : path) ?? null;
           if (!item || item.type === 'image') throw new Error('No local text evidence exists for this reference.');
           let data: Buffer;
-          const selected = originalBinary ? this.binaryRoute(path) : path;
-          if (path.endsWith('.json')) data=jsonBytes(selected.endsWith('/data.json') ? withSourceFile(selected.slice(0,-'/data.json'.length), item.raw ?? {lines:item.lines}) : item.raw ?? {lines:item.lines});
-          else if (path.endsWith('.xml')) {
-            const raw = item.raw as {text?:unknown} | undefined;
+          const selectedRoute = originalBinary ? this.binaryRoute(path) : path;
+          if (path.endsWith('.json')) {
+            data = jsonBytes(selectedRoute.endsWith('/data.json')
+              ? withSourceFile(selectedRoute.slice(0, -'/data.json'.length), item.raw ?? { lines: item.lines })
+              : item.raw ?? { lines: item.lines });
+          } else if (path.endsWith('.xml')) {
+            const raw = item.raw as { text?: unknown } | undefined;
             if (typeof raw?.text !== 'string') throw new Error('The source XML fragment is unavailable.');
-            data=Buffer.from(raw.text);
-          } else data=Buffer.from(item.lines.join('\n')+'\n');
+            data = Buffer.from(raw.text);
+          } else {
+            data = Buffer.from(item.lines.join('\n') + '\n');
+          }
           if (path.endsWith('/recovery.txt')) {
-            const object = xmlObjects.get(selected.slice(0,-'/recovery.txt'.length)), xml = object && localXml(object.route);
+            const object = xmlObjects.get(selectedRoute.slice(0, -'/recovery.txt'.length));
+            const xml = object && localXml(object.route);
             if (object && xml !== undefined) {
-              const sourceName = `evidence/${object.route}/source.xml`;
-              if (!files.some(file => file.name === sourceName)) files.push({name:sourceName,data:Buffer.from(xml)});
-              data = Buffer.concat([Buffer.from(`Local source fragment: source.xml (reserialized XML; original location: ${JSON.stringify(object.locator)})\n`),data]);
+              const sourceName = `objects/${object.route}/source.xml`;
+              if (!evidenceFiles.some(file => file.name === sourceName)) evidenceFiles.push({ name: sourceName, data: Buffer.from(xml), encoding: 'utf8' });
+              data = Buffer.concat([Buffer.from(`Local source fragment: source.xml (reserialized XML; original location: ${JSON.stringify(object.locator)})\n`), data]);
             }
           }
-          if (!files.some(file => file.name === name)) files.push({name,data});
-          links.set(ref.uri!, name);
+          if (!evidenceFiles.some(file => file.name === name)) evidenceFiles.push({ name, data, encoding: 'utf8' });
+          links.set(ref.uri!, joinAssetLink(evidenceLinkPrefix, name));
         } catch (caught) {
           const failure = caught as Error;
-          const diagnostic={status:'unavailable',message:failure.message,sourceResource:ref.uri,source:state.source.sourcePath};
-          const data=path.endsWith('.json')?jsonBytes(diagnostic):Buffer.from(path.endsWith('.xml')?`<docio-diagnostic status="unavailable"><message>${escapeHtml(failure.message)}</message><source>${escapeHtml(ref.uri!)}</source></docio-diagnostic>\n`:`Evidence export failed: ${failure.message}\nOriginal resource: ${ref.uri}\nSource: ${state.source.sourcePath}\n`);
-          files.push({name,data});
-          links.set(ref.uri!,name);
-          alerts.push({code:'WORD_EVIDENCE_EXPORT_FAILED',severity:'warning',message:`${ref.uri}: ${failure.message}; details: ${name}`});
+          const diagnostic = { status: 'unavailable', message: failure.message, sourceResource: ref.uri, source: state.source.sourcePath };
+          const data = path.endsWith('.json')
+            ? jsonBytes(diagnostic)
+            : Buffer.from(path.endsWith('.xml')
+              ? `<docio-diagnostic status="unavailable"><message>${escapeHtml(failure.message)}</message><source>${escapeHtml(ref.uri!)}</source></docio-diagnostic>\n`
+              : `Evidence export failed: ${failure.message}\nOriginal resource: ${ref.uri}\nSource: ${state.source.sourcePath}\n`);
+          evidenceFiles.push({ name, data, encoding: 'utf8' });
+          links.set(ref.uri!, joinAssetLink(evidenceLinkPrefix, name));
+          alerts.push({ code: 'WORD_EVIDENCE_EXPORT_FAILED', severity: 'warning', message: `${ref.uri}: ${failure.message}` });
         }
       }
-      const localUri = links.size ? (path: string) => links.get(projectionOptions.uri(path)) ?? projectionOptions.uri(path) : undefined;
-      const localized = portableSession ? portableSession.render(targetFormat, localUri) : null;
-      if (localized) {
-        const map = files.find(file=>file.name==='source-map.json')!;
-        const jsonReading = format==='json'&&!route.endsWith('.json');
-        map.data = Buffer.from(JSON.stringify({...compactWordSourceMap(localized.sourceMap),textFile:jsonReading?main:'reading.txt',...(jsonReading?{textField:'text'}:{})})+'\n');
-        if (format==='markdown'||format==='html'||format==='json'&&!jsonReading) files.push({name:'reading.txt',data:Buffer.from(localized.text+'\n')});
-        if (format==='json'&&!route.endsWith('.json')) files[0]!.data=jsonBytes({...wordReadingJson(localized,route),...(mappings.length?{assets:'assets.json'}:{})});
-        else if(format!=='json') files[0]!.data=Buffer.from((format==='html'?localized.html:format==='markdown'?localized.markdown:localized.text)+'\n');
-      }
-      let body = files[0]!.data.toString();
-      if (format !== 'json' && route.startsWith('legacy/fields/')) {
-        const legacy=JSON.parse((await this.registry.bytes(state,state.word!.legacyArtifact!)).toString()) as {fieldEvidence?:LegacyFieldInventory};
-        const uri=(path:string)=>this.pinnedUri(bound,path);
-        const localFields=legacyFieldResource(legacy.fieldEvidence,route,uri,path=>links.get(uri(path)) ?? uri(path));
-        const content=localFields.lines.join('\n');
-        body=format==='html' ? renderPlainHtmlDocument(content, 'Document')
-          : format==='markdown' ? `${escapePortableMarkdown(content)}\n` : content+'\n';
-      }
-      if(format==='json' && files.some(file=>file.name==='legacy-storage-evidence.json'))files[0]!.data=jsonBytes({...JSON.parse(body),legacyStorageEvidence:'legacy-storage-evidence.json',embeddedSources:'embedded-sources.json'});
-      if(format==='json' && files.some(file=>file.name==='legacy-field-evidence.json'))files[0]!.data=jsonBytes({...JSON.parse(files[0]!.data.toString()),legacyFieldEvidence:'legacy-field-evidence.json'});
-      if(format==='json' && fieldBindings)files[0]!.data=jsonBytes({...JSON.parse(files[0]!.data.toString()),originalFieldBindings:'original-field-bindings.json'});
-      if (format !== 'json') {
-        if (!localized) for (const [uri, name] of links) body = body.replaceAll(uri, name);
-        body = body.replace(/<img\b[^>]*src="(assets\/image-\d+-unavailable\.txt)"[^>]*>/g, '<a href="$1">[Preview unavailable; open diagnostic]</a>')
-          .replace(/!\[([^\]]*)\]\((assets\/image-\d+-unavailable\.txt)\)/g, '[$1 — preview unavailable]($2)');
-        const count = evidence?.issues?.length ?? 0;
-        const diagnostics = `Diagnostics: ${count} source issues; assets=${assets}; see issues.json and coverage.json. Processing completion does not establish semantic completeness.${files.some(file=>file.name==='embedded-sources.json') ? ' Embedded payload bytes and source identities: embedded-sources.json.' : ''}${missingPreviews.length ? ` ${missingPreviews.length} source previews are unavailable; see assets.json and object recovery.` : ''}${assets==='not-requested' ? ' Preview assets were not requested; image links require the original DSH source.' : ''}`;
-        const failures = alerts.filter(item => ['WORD_PREVIEW_EXPORT_FAILED','WORD_EVIDENCE_EXPORT_FAILED','WORD_EMBEDDED_SOURCE_EXPORT_FAILED'].includes(item.code)).map(item => item.message);
-        const legacyEvidence=files.some(file=>file.name==='legacy-storage-evidence.json');
-        const appendix = [diagnostics,...(legacyEvidence ? ['Original DOC storage equations and diagnostics: legacy-storage-evidence.json; live use and body correspondence are unverified.'] : []),
-          ...(files.some(file=>file.name==='legacy-field-evidence.json') ? ['Original DOC field positions, visibility and equations: legacy-field-evidence.json; correspondence outside explicit bindings remains unverified.'] : []),
-          ...(fieldBindings ? ['Original DOC field bookmark bindings for this selection: original-field-bindings.json; overall fidelity remains unverified.'] : []),...failures].join('\n');
-        if (count || failures.length || assets === 'not-requested' || legacyEvidence || fieldBindings) body = format === 'html' ? body.replace('</body>', `<aside><pre>${escapeHtml(appendix)}</pre></aside></body>`) : `${body}\n${appendix}\n`;
-        files[0]!.data = Buffer.from(body);
-      }
-      if (mappings.length) files.push({name: 'assets.json', data: jsonBytes(mappings)});
     }
-    const sourceIssues = files.find(file => file.name === 'issues.json');
-    if (sourceIssues) {
-      const failures = alerts.filter(item => ['WORD_PREVIEW_EXPORT_FAILED','WORD_EVIDENCE_EXPORT_FAILED','WORD_EMBEDDED_SOURCE_EXPORT_FAILED'].includes(item.code));
-      if (failures.length) sourceIssues.data = jsonBytes([...JSON.parse(sourceIssues.data.toString()), ...failures.map((item,index) => ({id:`export-${index+1}`,...item,source:state.source.sourcePath}))]);
+
+    const localUri = links.size ? (path: string) => links.get(projectionOptions.uri(path)) ?? projectionOptions.uri(path) : undefined;
+    const localized = portableSession ? portableSession.render(targetFormat, localUri, title) : null;
+    if (localized) {
+      const jsonReading = format === 'json' && !route.endsWith('.json');
+      if (includeEvidence) {
+        evidenceFiles.push({
+          name: 'source-map.json',
+          data: Buffer.from(JSON.stringify({
+            ...compactWordSourceMap(localized.sourceMap),
+            textFile: jsonReading ? main : 'reading.txt',
+            ...(jsonReading ? { textField: 'text' } : {}),
+          }) + '\n'),
+          encoding: 'utf8',
+        });
+        if (!jsonReading) {
+          evidenceFiles.push({ name: 'reading.txt', data: Buffer.from(localized.text + '\n'), encoding: 'utf8' });
+        }
+      }
+      if (jsonReading) {
+        mainData = jsonBytes(wordReadingJson(localized, route));
+      } else if (format !== 'json') {
+        mainData = Buffer.from((format === 'html' ? localized.html : format === 'markdown' ? localized.markdown : localized.text) + '\n');
+      }
     }
-    if (!files.some(file => file.name === 'issues.json')) files.push({name:'issues.json', data:jsonBytes(alerts.map((item,index) => ({id:`export-${index+1}`, ...item, source:state.source.sourcePath, selection})))});
-    if (!files.some(file => file.name === 'coverage.json')) files.push({name:'coverage.json',data:jsonBytes({scope:selection,representation,sourceObjectAccounting:'not-requested',semanticFidelity:'not-proven',objectToPageMapping:format==='png'?'unknown':undefined,originalBytesPreserved:format==='source'&&selection===`original.${state.format}`})});
-    compactWordEvidence(files);
-    checkedExportBytes(files.reduce((n, f) => n + f.data.length, 0), this.service.config.maxArtifactBytes);
+    if (format !== 'json') {
+      let body = mainData.toString('utf8');
+      if (route.startsWith('legacy/fields/')) {
+        const legacy = JSON.parse((await this.registry.bytes(state, state.word!.legacyArtifact!)).toString()) as { fieldEvidence?: LegacyFieldInventory };
+        const uri = (path: string) => this.pinnedUri(bound, path);
+        const localFields = legacyFieldResource(legacy.fieldEvidence, route, uri, path => links.get(uri(path)) ?? uri(path));
+        const content = localFields.lines.join('\n');
+        body = format === 'html'
+          ? renderPlainHtmlDocument(content, title)
+          : format === 'markdown' ? `${escapePortableMarkdown(content)}\n` : content + '\n';
+      }
+      if (!localized) {
+        for (const [uri, target] of links) body = body.replaceAll(uri, target);
+      }
+      mainData = Buffer.from(body, 'utf8');
+    }
+
+    if (includeEvidence) {
+      const sourceIssues = evidenceFiles.find(file => file.name === 'issues.json');
+      const failures = alerts.filter(item => ['WORD_PREVIEW_EXPORT_FAILED', 'WORD_EVIDENCE_EXPORT_FAILED', 'WORD_EMBEDDED_SOURCE_EXPORT_FAILED'].includes(item.code));
+      if (sourceIssues && failures.length) {
+        sourceIssues.data = jsonBytes([
+          ...JSON.parse(sourceIssues.data.toString()),
+          ...failures.map((item, index) => ({ id: `export-${index + 1}`, ...item, source: state.source.sourcePath })),
+        ]);
+      }
+      if (!sourceIssues) {
+        evidenceFiles.push({
+          name: 'issues.json',
+          data: jsonBytes(alerts.map((item, index) => ({ id: `export-${index + 1}`, ...item, source: state.source.sourcePath, selection: route }))),
+          encoding: 'utf8',
+        });
+      }
+      if (!evidenceFiles.some(file => file.name === 'coverage.json')) {
+        evidenceFiles.push({
+          name: 'coverage.json',
+          data: jsonBytes({
+            scope: route,
+            representation: 'word-source-v1',
+            sourceObjectAccounting: 'not-requested',
+            semanticFidelity: 'not-proven',
+          }),
+          encoding: 'utf8',
+        });
+      }
+      compactWordEvidence(evidenceFiles);
+    }
+
+    const assetFiles = collector.getFiles();
+    const assetRecords = collector.getRecords();
+    const totalBytes = mainData.length
+      + assetFiles.reduce((n, f) => n + f.data.length, 0)
+      + evidenceFiles.reduce((n, f) => n + f.data.length, 0);
+    checkedExportBytes(totalBytes, this.service.config.maxArtifactBytes);
     await this.current(bound, 'export-return');
-    return {format, main, files, source: this.owner.sourceDto(state, bound.version), representation, selection,
-      coverage: {selectedProcessingComplete: true, projectionComplete: true, semanticQuality: files.some(f=>f.name==='issues.json'&&JSON.parse(f.data.toString()).some((i:{knownLoss?:boolean})=>i.knownLoss) || f.name==='coverage.json' && JSON.parse(f.data.toString()).semanticQuality === 'known-loss') || alerts.some(a => a.code === 'KNOWN_LOSS') ? 'known-loss' : 'not-verified', assets}, alerts: distinctLeafAlerts(alerts)};
+    const knownLoss = evidenceScope?.issues?.some(issue => issue.knownLoss)
+      || evidenceScope?.coverage?.semanticQuality === 'known-loss'
+      || alerts.some(a => a.code === 'KNOWN_LOSS');
+    return {
+      format,
+      category: 'extract',
+      source: this.owner.sourceDto(state, bound.version),
+      representation: 'word-source-v1',
+      selection: route,
+      defaultFileName: main,
+      main,
+      mainFiles: [{ name: main, data: mainData, encoding: 'utf8' }],
+      assetFiles,
+      assetRecords,
+      evidenceFiles,
+      coverage: {
+        selectedProcessingComplete: true,
+        projectionComplete: true,
+        semanticQuality: knownLoss ? 'known-loss' : 'not-verified',
+        assets: assetsCoverage,
+      },
+      alerts: distinctLeafAlerts(alerts),
+    };
   }
 }

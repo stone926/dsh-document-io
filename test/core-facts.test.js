@@ -526,7 +526,7 @@ test('a workbook freezes sheet records and reads detail leaves on demand', async
   assert.equal(state.resources['sheets/s3/reading.txt'], undefined);
   const exported = await service.exportResource({ ...args, exportFormat: 'json',
     resourceUri: sheetUri });
-  const dataFile = exported.files.find(file => file.name === exported.main);
+  const dataFile = exported.mainFiles.find(file => file.name === exported.main);
   assert.equal(dataFile.data.toString('utf8'), JSON.stringify({ ...raw, selection: { sheet: 'Notes' }, sheets: [raw.sheets[1]] }));
 });
 

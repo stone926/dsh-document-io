@@ -279,14 +279,16 @@ const POLICY: Readonly<Record<string, Policy>> = {
     return elements ? `embedded elements were omitted (${quote(elements, 60)}).`
       : 'active or embedded content was omitted.';
   }, alert => alert.params?.scriptOnly !== true),
-  WORD_EMBEDDED_SOURCE_EXPORT_FAILED: reader('document', () => 'An embedded source could not be exported; see issues.txt.'),
-  WORD_EVIDENCE_EXPORT_FAILED: reader('document', () => 'Some source evidence could not be exported; see issues.txt.'),
-  WORD_PREVIEW_EXPORT_FAILED: reader('document', () => 'Some picture previews could not be exported; see assets.json.'),
-  OPTIONAL_ASSET_UNAVAILABLE: reader('document', () => 'Some assets could not be exported; see assets.json.'),
+  WORD_EMBEDDED_SOURCE_EXPORT_FAILED: reader('document', () => 'An embedded source could not be exported; see evidence/issues.json.'),
+  WORD_EVIDENCE_EXPORT_FAILED: reader('document', () => 'Some source evidence could not be exported; see evidence/issues.json.'),
+  WORD_PREVIEW_EXPORT_FAILED: reader('document', () => 'Some picture previews could not be exported; enable evidence for assets.json.'),
+  OPTIONAL_ASSET_UNAVAILABLE: reader('document', () => 'Some assets could not be exported; enable evidence for assets.json.'),
+  ASSETS_OMITTED: reader('document', note =>
+    `${counted(note, 'image asset was', 'image assets were')} not exported; pass assets=true (for directory exports) or an assets directory path (for file exports) to include them.`),
   EBOOK_EXPORT_SOURCE_HTML_UNAVAILABLE: reader('document', () =>
     'The original HTML of a selected chapter is missing; its exported file contains a diagnostic.'),
   EBOOK_EXPORT_RESOURCE_UNAVAILABLE: reader('document', () =>
-    'A referenced resource is missing from the offline book; see export-manifest.json.'),
+    'A referenced resource is missing from the offline book; enable evidence for ebook-chapters.json.'),
   EBOOK_EXPORT_SOURCE_RESOURCE_MISSING: reader('document', () =>
     'The source archive is missing a referenced stylesheet; chapter styling is incomplete.'),
   EBOOK_EXPORT_STYLESHEET_UNAVAILABLE: reader('document', () => 'A stylesheet could not be retained in the export.'),

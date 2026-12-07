@@ -13,14 +13,14 @@
 
 | 格式 | 原生文本 / 搜索与大纲 | 图像渲染（`view="image"`） | 便携导出（`export`） | 运行后端 |
 | --- | --- | --- | --- | --- |
-| **PDF** | 整篇或单页（`pages="N"`）原生文字、版面/分栏/线条表格投影、PUA 与字体编码恢复 | 单页、多页（`pages`）或整篇光栅化，支持按次 `dpi` | `text`、`markdown`、`html`、`json`、`png` | 内置 Node PDFium |
-| **DOCX** | 基于源位置的 WordGraph、表格、页眉/脚注/批注、OMML / EQ / MTEF / AxMath 公式、内嵌图片 | 内嵌图片（`docio://…/image.png`）、单页/多页或整篇 Office 布局页（`pages`、`dpi`） | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png`、`source`、`pdf`、`docx`、`odt` | 内置 Node worker（布局与转换需可选 `officeKit`） |
+| **PDF** | 整篇或单页（`pages="N"`）原生文字、版面/分栏/线条表格投影、PUA 与字体编码恢复 | 单页、多页（`pages`）或整篇光栅化，支持按次 `dpi` | `text`、`markdown`、`html`、`json`、`png`、`original` | 内置 Node PDFium |
+| **DOCX** | 基于源位置的 WordGraph、表格、页眉/脚注/批注、OMML / EQ / MTEF / AxMath 公式、内嵌图片 | 内嵌图片（`docio://…/image.png`）、单页/多页或整篇 Office 布局页（`pages`、`dpi`） | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png`、`original`、`xml`、`pdf`、`docx`、`odt` | 内置 Node worker（布局与转换需可选 `officeKit`） |
 | **DOC** | 经 `officeKit` 归一化并带原始字段书签恢复；无 `officeKit` 时支持静态二进制正文兜底 | 内嵌/缓存图片与单页/多页 Office 布局页 | 同 DOCX | Node worker + 可选 `officeKit` |
-| **PPTX** | 整份或单页（`pages="N"`）文本、表格、图表、SmartArt、讲者备注、嵌入 Office 文档与 OLE 数学公式 | 单页、多页或整份源幻灯片图（`pages`、`dpi`，含隐藏页）与内嵌图 | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png`、`pdf`、`pptx`、`odp` | 内置 Node worker（幻灯片渲染与转换需可选 `officeKit`） |
+| **PPTX** | 整份或单页（`pages="N"`）文本、表格、图表、SmartArt、讲者备注、嵌入 Office 文档与 OLE 数学公式 | 单页、多页或整份源幻灯片图（`pages`、`dpi`，含隐藏页）与内嵌图 | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png`、`original`、`pdf`、`pptx`、`odp` | 内置 Node worker（幻灯片渲染与转换需可选 `officeKit`） |
 | **PPT** | 校验旧式容器并经 `officeKit` 归一化，结合原始二进制文本/OLE 证据交叉核验 | 源幻灯片图（`pages`、`dpi`）与内嵌图 | 同 PPTX | Node worker + `officeKit` |
-| **XLSX** | 稀疏单元格记录、公式表达式与保存缓存、合并区域、批注、绘图、隐藏表、按需重算（`recalculated/`） | 精确选区（`sheet` + `range`）、整表已用区（`sheet`）、全部可见表（省略选择器）与打印页（`pages`、`dpi`） | `text`、`markdown`、`html`、`json`、`csv`、`tsv`、`png`、`pdf`、`xlsx`、`ods`（支持 `recalculate=true`） | 内置 Node worker（区域图、转换与重算需可选 `officeKit`） |
+| **XLSX** | 稀疏单元格记录、公式表达式与保存缓存、合并区域、批注、绘图、隐藏表、按需重算（`recalculated/`） | 精确选区（`sheet` + `range`）、整表已用区（`sheet`）、全部可见表（省略选择器）与打印页（`pages`、`dpi`） | `text`、`markdown`、`html`、`json`、`csv`、`tsv`、`png`、`original`、`pdf`、`xlsx`、`ods`（支持 `recalculate=true`） | 内置 Node worker（区域图、转换与重算需可选 `officeKit`） |
 | **XLS** | 校验旧式容器并经 `officeKit` 归一化 | 工作表区域图与打印页 | 同 XLSX | Node worker + `officeKit` |
-| **EPUB / AZW3 / MOBI** | 章节正文、元数据、注音（Ruby）、CSS/样式证据、嵌套表格、批注、内嵌图 | 内嵌图片（`docio://…/image.png`） | `text`、`markdown`、`html`（离线）、`json`、`csv`/`tsv`（表格）、`png`（图片叶） | 内置 Node worker（不含 DRM） |
+| **EPUB / AZW3 / MOBI** | 章节正文、元数据、注音（Ruby）、CSS/样式证据、嵌套表格、批注、内嵌图 | 内嵌图片（`docio://…/image.png`） | `text`、`markdown`、`html`（离线）、`json`、`csv`/`tsv`（表格）、`png`（图片叶）、`original` | 内置 Node worker（不含 DRM） |
 
 > Sharp 仅在需要探测、裁剪或转码图像时按需加载。未安装 Sharp 原生库时，文档文字读取（含基于 PDFium 的 PDF 原生文字）仍可正常工作。
 
@@ -31,7 +31,7 @@
   - 文档以可读文件名别名挂载（如 `docio://report.pdf/reading.txt`、`docio://slides.pptx/slides/2/figures/1/image.png`、`docio://budget.xlsx/sheets/s1/ranges/A1-D20/reading.txt`）。
   - 源文件字节变化后自动递增整数版本号，在下次读取时输出一次性变更提示，并通过 `docio://<alias>/versions` 与 `docio://<alias>/versions/N/…` 保留历史版本可读性。
 - **可核验的来源保真与证据**：保留源坐标、公式与保存缓存、字体/符号映射与结构化诊断（`diagnostics.txt`、`issues.txt`、`source-map.json`、`data.json`），并阻止普通文本编辑工具误改或误删二进制文档。
-- **便携目录包 `export`**：输出独立目录及 `manifest.json`（可选附带 `assets/` 与 `evidence/`），PNG 导出不要求当前对话模型具备图像输入能力。
+- **纯净单文件与目录 `export`**：通过单一 `output` 参数支持单文件直出（如 `output="report.pdf"`）与多文件目录输出（如 `output="slides"` 或 `output="spec.md/"`），将主产物、纯媒体 `assets` 与按需 `evidence`（含 `manifest.json`、`assets.json` 与取证 sidecar）物理分离；PNG 导出不要求当前对话模型具备图像输入能力。
 - **DSH UI 全量可视化配置**：所有容量预算、深度限制、图像参数、工作簿/表格选项、Worker 线程与堆内存、缓存及超时参数均完整声明在插件 `Config` schema 中，用户可直接在 DSH 界面查看并修改。
 
 ## 安装与配置
@@ -86,13 +86,13 @@ read(file_path="budget.xlsx", view="image", sheet="预算", range="B3:F30")
 read(file_path="budget.xlsx", sheet="预算", range="B3:F30", offset=1, limit=100)
 read(file_path="docio://report.pdf/versions")
 
-# 导出便携文件包、转换后的 Office/PDF 文件及重算工作簿
-export(file_path="report.pdf", format="markdown")
-export(file_path="report.pdf", format="png", pages="1,3-5", dpi=144, output_dir="outputs/pages")
-export(file_path="notes.docx", format="pdf", output_dir="outputs/pdf")
-export(file_path="budget.xlsx", format="xlsx", recalculate=true, output_dir="outputs/recalculated")
-export(file_path="budget.xlsx", format="csv", sheet="预算", range="A1:F30")
-export(file_path="book.epub", format="html", output_dir="outputs/book-html")
+# 导出单文件、多文件目录、转换后的 Office/PDF 文件及重算工作簿
+export(file_path="notes.docx", format="pdf", output="deliverables/notes.pdf")
+export(file_path="notes.docx", format="markdown", output="docs/notes.md", assets="docs/notes-assets")
+export(file_path="report.pdf", format="png", pages="1,3-5", dpi=144, output="outputs/pages")
+export(file_path="budget.xlsx", format="xlsx", recalculate=true, output="outputs/budget-recalc.xlsx")
+export(file_path="budget.xlsx", format="csv", sheet="预算", range="A1:F30", output="outputs/budget.csv")
+export(file_path="book.epub", format="html", output="outputs/book-html", evidence=true)
 ```
 
 ## 诊断与开发

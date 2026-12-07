@@ -58,7 +58,7 @@ test('public compact ebook evidence preserves complete windows, frozen line widt
     const state = await service.resources.registry.load(full.source.mount);
     assert.equal(exported.selection, state.resources[route].selection);
     assert.equal(exported.representation, state.resources[route].representation);
-    const evidence = JSON.parse(exported.files.find(file => file.name === exported.main).data.toString('utf8'));
+    const evidence = JSON.parse(exported.mainFiles.find(file => file.name === exported.main).data.toString('utf8'));
     if (route === 'source-map.json') {
       assert.equal(evidence.serializerVersion, 'ebook-reading-v13');
       assert.equal(evidence.totalLines, root.totalLines);
@@ -93,7 +93,7 @@ test('ebook JSON windows use bounded byte chunks and reproduce the complete comp
   assert.equal(leaves['sections/1/meta.json'].rawArtifact, undefined);
   const exportBytes = async route => {
     const bundle = await service.exportResource({ ...args, resourceUri: uri(route), exportFormat: 'json' });
-    return bundle.files.find(file => file.name === bundle.main).data;
+    return bundle.mainFiles.find(file => file.name === bundle.main).data;
   };
   const data = await exportBytes('data.json');
   assert.deepEqual(await exportBytes('reading.txt'), data);
@@ -177,7 +177,7 @@ test('a reopened ebook bounds full evidence exports using its current budget and
   for (const route of ['reading.txt', 'sections/1/reading.txt']) {
     const request = { ...args, resourceUri: uri(route), include_assets: false };
     const markdown = await small.exportResource({ ...request, exportFormat: 'markdown' });
-    assert.match(markdown.files.find(file => file.name === markdown.main).data.toString('utf8'), /First paragraph/);
+    assert.match(markdown.mainFiles.find(file => file.name === markdown.main).data.toString('utf8'), /First paragraph/);
     assert.equal(accessed.size, 0);
     await assert.rejects(small.exportResource({ ...request, exportFormat: 'html' }), {
       code: 'DOCUMENT_TOO_LARGE', stage: 'export',
@@ -187,7 +187,7 @@ test('a reopened ebook bounds full evidence exports using its current budget and
   const compactOnly = reopen(data.bytes.compactSize);
   const request = { ...args, resourceUri: uri('data.json') };
   const json = await compactOnly.exportResource({ ...request, exportFormat: 'json' });
-  assert.equal(json.files.find(file => file.name === json.main).data.length, data.bytes.compactSize);
+  assert.equal(json.mainFiles.find(file => file.name === json.main).data.length, data.bytes.compactSize);
   await assert.rejects(compactOnly.exportResource({ ...request, exportFormat: 'text' }), {
     code: 'DOCUMENT_TOO_LARGE', stage: 'export',
   });
@@ -199,7 +199,7 @@ test('ebook JSON windows stop at the printed byte cap before reading an unrelate
   const { service, services, worker, workspace, args, root, uri } = await setup(t, { repeats: 30_000, paragraphs: 1800 });
   const route = 'data.json', resourceUri = uri(route);
   const bundle = await service.exportResource({ ...args, resourceUri, exportFormat: 'json' });
-  const exported = JSON.parse(bundle.files.find(file => file.name === bundle.main).data);
+  const exported = JSON.parse(bundle.mainFiles.find(file => file.name === bundle.main).data);
   const expected = safeLines(JSON.stringify(exported, null, 2).split('\n'), 160).lines;
   const readMaxBytes = 120;
   const reopened = new DocumentService({ readMaxLineLength: 160, readMaxBytes, parseTimeoutMs: 30_000 }, { workspace, officeWorker: worker });
@@ -248,7 +248,7 @@ test('large ebook table data accepts a late first window and exports full cell a
   assert.equal(state.resources['body/tables/2/data.json'].ebookEvidence.bytes.chunks.length, 1);
 
   const bundle = await service.exportResource({ ...args, resourceUri, exportFormat: 'json' });
-  const bytes = bundle.files.find(file => file.name === bundle.main).data;
+  const bytes = bundle.mainFiles.find(file => file.name === bundle.main).data;
   const table = JSON.parse(bytes);
   assert.deepEqual(bytes, Buffer.from(JSON.stringify(table)));
   assert.equal(table.data.num_rows, 361);
@@ -258,7 +258,7 @@ test('large ebook table data accepts a late first window and exports full cell a
   assert.equal(table.nestedTableData[0].self_ref, table.nestedTables[0].self_ref);
   assert.ok(table.projection);
   const portable = await service.exportResource({ ...args, resourceUri, exportFormat: 'html', include_assets: false });
-  const html = portable.files.find(file => file.name === portable.main).data.toString('utf8');
+  const html = portable.mainFiles.find(file => file.name === portable.main).data.toString('utf8');
   assert.equal((html.match(/<table>/g) ?? []).length, 2);
   assert.match(html, /before<table>/);
   assert.match(html, /Nested table source/);

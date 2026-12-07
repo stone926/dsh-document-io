@@ -8,7 +8,7 @@ import { FsError } from '@deepseek-ai/dsh-fs';
 import { HarnessError } from '@deepseek-ai/dsh-llm';
 import { HostDocumentError } from '../dist/host/errors.js';
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
-import { saveExport } from '../dist/host/export-files.js';
+import { publishExport } from '../dist/host/export-publisher.js';
 
 async function fixture(t, data) {
   const workspace = await mkdtemp(join(tmpdir(), 'docio-publication-'));
@@ -32,12 +32,33 @@ async function fixture(t, data) {
     waterfall() {},
   };
   const options = {
-    source: { path: 'input.pdf' }, workspace, outputDir, assertFresh() {},
-    prepared: { format: 'png', main: 'page.png', source: { format: 'pdf' },
-      files: [{ name: 'page.png', data, encoding: 'binary' }], alerts: [],
-      selection: 'page 1', representation: 'page image', coverage: {} },
+    source: { path: 'input.pdf' },
+    workspace,
+    outputPlan: {
+      kind: 'directory',
+      rawOutput: outputDir,
+      assets: { enabled: false },
+      evidence: { enabled: true },
+      preferDirectoryWhenManaged: false,
+    },
+    assertFresh() {},
+    prepared: {
+      format: 'png',
+      category: 'render',
+      main: 'page.png',
+      defaultFileName: 'page.png',
+      source: { displayPath: 'input.pdf', format: 'pdf', mount: 'input.pdf', locationKind: 'rendered-page' },
+      mainFiles: [{ name: 'page.png', data, encoding: 'binary' }],
+      assetFiles: [],
+      assetRecords: [],
+      evidenceFiles: [],
+      alerts: [],
+      selection: 'page 1',
+      representation: 'page image',
+      coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: 'not-applicable', semanticQuality: 'not-verified' },
+    },
   };
-  return { ctx, fs, options, outputDir, save: () => saveExport(ctx, {}, options) };
+  return { ctx, fs, options, outputDir, save: () => publishExport(ctx, {}, options) };
 }
 
 test('binary publication through the public local filesystem preserves exact bytes', async t => {
@@ -46,7 +67,8 @@ test('binary publication through the public local filesystem preserves exact byt
   const result = await save();
   assert.equal(result.status, 'complete');
   assert.deepEqual(await readFile(join(outputDir, 'page.png')), data);
-  assert.deepEqual((await readdir(outputDir)).sort(), ['manifest.json', 'page.png']);
+  assert.deepEqual((await readdir(outputDir)).sort(), ['evidence', 'page.png']);
+  assert.deepEqual(await readdir(join(outputDir, 'evidence')), ['manifest.json']);
 });
 
 test('a competing guarded text create keeps its file even when its bytes equal the proposed binary', async t => {
@@ -64,7 +86,7 @@ test('a competing guarded text create keeps its file even when its bytes equal t
 test('a competing guarded create of a text payload also keeps its file', async t => {
   const data = Buffer.from('text payload');
   const { ctx, fs, options, save, outputDir } = await fixture(t, data);
-  options.prepared.files[0].encoding = 'utf8';
+  options.prepared.mainFiles[0].encoding = 'utf8';
   ctx.waterfall = async (_event, target) => {
     await fs.writeText(target, data.toString(), { kind: 'createIfAbsent' });
     return { kind: 'createIfAbsent' };
@@ -119,13 +141,13 @@ test('a post-publication observer failure rolls back the owned binary and uncomm
 
 test('export exposes validation, capability, policy and filesystem errors through their own contracts', async t => {
   const { ctx, options, fs } = await fixture(t, Buffer.from([1]));
-  await assert.rejects(saveExport(ctx, {}, { ...options, workspace: '' }), error =>
+  await assert.rejects(publishExport(ctx, {}, { ...options, workspace: '' }), error =>
     error instanceof HostDocumentError && error.code === 'INVALID_ARGS');
-  await assert.rejects(saveExport({ ...ctx, fs: {} }, {}, options), error =>
+  await assert.rejects(publishExport({ ...ctx, fs: { resolve: async p => ({ targetKey: p, displayPath: p }), contains: () => false, stat: async () => undefined } }, {}, options), error =>
     error instanceof HostDocumentError && error.code === 'DOCUMENT_BACKEND_UNAVAILABLE');
   Object.defineProperty(fs, 'sandboxMode', { value: 'workspace-write' });
-  await assert.rejects(saveExport(ctx, {}, options), error =>
+  await assert.rejects(publishExport(ctx, {}, options), error =>
     error instanceof HarnessError && !(error instanceof FsError) && error.code === 'FS_SANDBOX_UNAVAILABLE');
-  await assert.rejects(saveExport({ ...ctx, get: () => ({ resolve: () => ({ mode: 'read-only' }) }) }, {}, options), error =>
+  await assert.rejects(publishExport({ ...ctx, get: () => ({ resolve: () => ({ mode: 'read-only' }) }) }, {}, options), error =>
     error instanceof FsError && error.code === 'FS_SANDBOX_DENIED');
 });

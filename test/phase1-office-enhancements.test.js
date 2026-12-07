@@ -17,7 +17,7 @@ import { ToolRuntime, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
 import { zipSync, strToU8 } from 'fflate';
 import sharp from 'sharp';
-import { assertDocioRead, exportV5Schema, readV5Schema } from '../dist/contracts.js';
+import { assertDocioRead, exportV6Schema, readV5Schema } from '../dist/contracts.js';
 import { mountAdapters } from '../dist/host/mount.js';
 import { validateOpenDocument } from '../dist/office-normalizer.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
@@ -470,48 +470,52 @@ test('export converts Office documents, recalculates workbooks, validates output
   assert.equal(exportTool.isConcurrencySafe({}), false);
   assert.equal(exportTool.presentCall({ file_path: 'report.docx', format: 'pdf' }).title, 'Export report.docx as pdf');
 
-  const docxToPdf = await h.call('export', { file_path: 'report.docx', format: 'pdf', output_dir: 'out-docx-pdf' });
+  const docxToPdf = await h.call('export', { file_path: 'report.docx', format: 'pdf', output: 'report.pdf' });
   assert.equal(docxToPdf.isError, false, JSON.stringify(docxToPdf.error));
+  assert.equal(docxToPdf.value.delivery, 'file');
   assert.equal(docxToPdf.value.format, 'pdf');
-  assert.deepEqual(await readFile(docxToPdf.value.bundle.mainFile), convertedPdf);
-  assert.match(docxToPdf.value.bundle.mainFile, /report\.pdf$/);
+  assert.deepEqual(await readFile(docxToPdf.value.file.path), convertedPdf);
+  assert.match(docxToPdf.value.file.path, /report\.pdf$/);
   assert.match(docxToPdf.content[0].text, /Fonts not installed and substituted: MissingFont\./);
-  assert.deepEqual(validateJsonSchemaValue(exportV5Schema, docxToPdf.value), []);
+  assert.deepEqual(validateJsonSchemaValue(exportV6Schema, docxToPdf.value), []);
 
-  const blockedTextWrite = await h.call('write', { file_path: docxToPdf.value.bundle.mainFile, content: 'overwrite attempt' });
+  const blockedTextWrite = await h.call('write', { file_path: docxToPdf.value.file.path, content: 'overwrite attempt' });
   assert.equal(blockedTextWrite.isError, true);
   assert.equal(blockedTextWrite.error.info.code, 'DOCUMENT_TEXT_WRITE_FORBIDDEN');
-  assert.deepEqual(await readFile(docxToPdf.value.bundle.mainFile), convertedPdf);
+  assert.deepEqual(await readFile(docxToPdf.value.file.path), convertedPdf);
 
-  const docxToOdt = await h.call('export', { file_path: 'report.docx', format: 'odt', output_dir: 'out-docx-odt' });
+  const docxToOdt = await h.call('export', { file_path: 'report.docx', format: 'odt', output: 'out-docx-odt' });
   assert.equal(docxToOdt.isError, false, JSON.stringify(docxToOdt.error));
-  assert.deepEqual(await readFile(docxToOdt.value.bundle.mainFile), convertedOdt);
+  assert.equal(docxToOdt.value.delivery, 'directory');
+  assert.deepEqual(await readFile(docxToOdt.value.directory.mainFile), convertedOdt);
 
-  const pptxToOdp = await h.call('export', { file_path: 'slides.pptx', format: 'odp', output_dir: 'out-pptx-odp' });
+  const pptxToOdp = await h.call('export', { file_path: 'slides.pptx', format: 'odp', output: 'slides.odp' });
   assert.equal(pptxToOdp.isError, false, JSON.stringify(pptxToOdp.error));
-  assert.deepEqual(await readFile(pptxToOdp.value.bundle.mainFile), convertedOdp);
+  assert.equal(pptxToOdp.value.delivery, 'file');
+  assert.deepEqual(await readFile(pptxToOdp.value.file.path), convertedOdp);
 
-  const recalcXlsx = await h.call('export', { file_path: 'budget.xlsx', format: 'xlsx', recalculate: true, output_dir: 'out-recalc-xlsx' });
+  const recalcXlsx = await h.call('export', { file_path: 'budget.xlsx', format: 'xlsx', recalculate: true, output: 'budget-recalc.xlsx' });
   assert.equal(recalcXlsx.isError, false, JSON.stringify(recalcXlsx.error));
-  assert.equal(recalcXlsx.value.representation, 'office-recalculated-export-v1');
-  assert.deepEqual(await readFile(recalcXlsx.value.bundle.mainFile), recalculatedXlsx);
+  assert.equal(recalcXlsx.value.representation, 'office-recalculated-export-v2');
+  assert.equal(recalcXlsx.value.recalculated, true);
+  assert.deepEqual(await readFile(recalcXlsx.value.file.path), recalculatedXlsx);
 
-  const recalcOds = await h.call('export', { file_path: 'budget.xlsx', format: 'ods', recalculate: true, output_dir: 'out-recalc-ods' });
+  const recalcOds = await h.call('export', { file_path: 'budget.xlsx', format: 'ods', recalculate: true, output: 'out-recalc-ods' });
   assert.equal(recalcOds.isError, false, JSON.stringify(recalcOds.error));
-  assert.deepEqual(await readFile(recalcOds.value.bundle.mainFile), convertedOds);
+  assert.deepEqual(await readFile(recalcOds.value.directory.mainFile), convertedOds);
 
-  const recalcPdf = await h.call('export', { file_path: 'budget.xlsx', format: 'pdf', recalculate: true, output_dir: 'out-recalc-pdf' });
+  const recalcPdf = await h.call('export', { file_path: 'budget.xlsx', format: 'pdf', recalculate: true, output: 'budget-recalc.pdf' });
   assert.equal(recalcPdf.isError, false, JSON.stringify(recalcPdf.error));
-  assert.deepEqual(await readFile(recalcPdf.value.bundle.mainFile), recalculatedPdf);
+  assert.deepEqual(await readFile(recalcPdf.value.file.path), recalculatedPdf);
 
-  const recalcCsv = await h.call('export', { file_path: 'budget.xlsx', format: 'csv', sheet: 'Sheet1', recalculate: true, output_dir: 'out-recalc-csv' });
+  const recalcCsv = await h.call('export', { file_path: 'budget.xlsx', format: 'csv', sheet: 'Sheet1', recalculate: true, output: 'budget.csv' });
   assert.equal(recalcCsv.isError, false, JSON.stringify(recalcCsv.error));
-  const csvBody = await readFile(recalcCsv.value.bundle.mainFile, 'utf8');
+  const csvBody = await readFile(recalcCsv.value.file.path, 'utf8');
   assert.match(csvBody, /=A1\*4/);
 
-  const pdfDpiPng = await h.call('export', { file_path: 'plain.pdf', format: 'png', pages: '1', dpi: 72, output_dir: 'out-png-72' });
+  const pdfDpiPng = await h.call('export', { file_path: 'plain.pdf', format: 'png', pages: '1', dpi: 72, output: 'out-png-72' });
   assert.equal(pdfDpiPng.isError, false, JSON.stringify(pdfDpiPng.error));
-  const png72Meta = await sharp(join(pdfDpiPng.value.bundle.directory, 'page-0001.png')).metadata();
+  const png72Meta = await sharp(join(pdfDpiPng.value.directory.path, 'page-0001.png')).metadata();
   assert.equal(png72Meta.width, 360);
 
   const pdfToDocx = await h.call('export', { file_path: 'plain.pdf', format: 'docx' });
@@ -536,7 +540,7 @@ test('export converts Office documents, recalculates workbooks, validates output
   assert.equal(leafConvert.error.info.code, 'DOCUMENT_INVALID_ARGUMENT');
 
   corruptNext = true;
-  const corrupt = await h.call('export', { file_path: 'slides.pptx', format: 'pptx', output_dir: 'out-corrupt' });
+  const corrupt = await h.call('export', { file_path: 'slides.pptx', format: 'pptx', output: 'out-corrupt' });
   assert.equal(corrupt.isError, true);
   assert.equal(corrupt.error.info.code, 'DOCUMENT_INVALID_OUTPUT');
 

@@ -8,6 +8,13 @@
     "format": {
       "type": "string",
       "enum": [
+        "pdf",
+        "docx",
+        "odt",
+        "xlsx",
+        "ods",
+        "pptx",
+        "odp",
         "text",
         "markdown",
         "html",
@@ -15,17 +22,11 @@
         "csv",
         "tsv",
         "png",
-        "source",
-        "pdf",
-        "docx",
-        "odt",
-        "xlsx",
-        "ods",
-        "pptx",
-        "odp"
+        "original",
+        "xml"
       ]
     },
-    "output_dir": {
+    "output": {
       "type": "string"
     },
     "pages": {
@@ -37,14 +38,31 @@
     "range": {
       "type": "string"
     },
-    "include_assets": {
-      "type": "boolean"
+    "dpi": {
+      "type": "integer"
     },
     "recalculate": {
       "type": "boolean"
     },
-    "dpi": {
-      "type": "integer"
+    "assets": {
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "evidence": {
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string"
+        }
+      ]
     }
   },
   "required": [

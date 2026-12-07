@@ -14,7 +14,13 @@ import type { DocumentConfig } from './service-types.js';
 type Node = DefaultTreeAdapterMap['node'];
 type Element = DefaultTreeAdapterMap['element'];
 export interface EbookExportIssue { code: string; section: number; sections?: number[]; source: string; message: string }
-export interface EbookHtmlExport { main: 'index.html'; files: { name: string; bytes: Buffer }[]; issues: EbookExportIssue[] }
+export interface EbookHtmlExport {
+  main: 'index.html';
+  files: { name: string; bytes: Buffer }[];
+  assetFiles: { name: string; bytes: Buffer }[];
+  issues: EbookExportIssue[];
+  chaptersEvidence: Record<string, unknown>;
+}
 interface ContentsItem { entry: EbookNavigationEntry; children: ContentsItem[] }
 function contentsTree(entries: readonly EbookNavigationEntry[]): ContentsItem[] {
   const roots: ContentsItem[] = [];
@@ -77,12 +83,21 @@ export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookIm
   const maxXml = positiveConfigValue(config.maxXmlBytes, DEFAULT_CONFIG.maxXmlBytes);
   const maxCount = positiveConfigValue(config.maxArchiveEntries, DEFAULT_CONFIG.maxArchiveEntries);
   if (raw.sections.length > maxCount) limit('Electronic book export section count exceeds its budget.');
-  const result: EbookHtmlExport = { main: 'index.html', files: [], issues: [] }, emitted = new Map<string, string>(); let total = 0;
+  const result: EbookHtmlExport = { main: 'index.html', files: [], assetFiles: [], issues: [], chaptersEvidence: {} };
+  const emitted = new Map<string, string>();
+  const emittedAssets = new Map<string, string>();
+  let total = 0;
   const add = (name: string, bytes: Buffer) => {
     if (emitted.has(name)) return;
     total += bytes.length;
-    if (total > maxBytes || result.files.length >= maxCount) limit('Electronic book export files exceed their byte/count budget.');
+    if (total > maxBytes || result.files.length + result.assetFiles.length >= maxCount) limit('Electronic book export files exceed their byte/count budget.');
     emitted.set(name, digest(bytes)); result.files.push({ name, bytes });
+  };
+  const addAsset = (name: string, bytes: Buffer) => {
+    if (emittedAssets.has(name)) return;
+    total += bytes.length;
+    if (total > maxBytes || result.files.length + result.assetFiles.length >= maxCount) limit('Electronic book export files exceed their byte/count budget.');
+    emittedAssets.set(name, digest(bytes)); result.assetFiles.push({ name, bytes });
   };
   const issueKeys = new Map<string, { issue: EbookExportIssue; sections: Set<number> }>();
   const issue = (section: EbookSection, source: string, code: string, message: string) => {
@@ -172,7 +187,7 @@ export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookIm
       const png = options.renderImage ? await options.renderImage(original, dependencyBytes) : (await normalizeEbookImage(original, { maxImageBytes: Math.min(config.maxImageBytes ?? DEFAULT_CONFIG.maxImageBytes, maxBytes), maxImagePixels: config.maxImagePixels ?? DEFAULT_CONFIG.maxImagePixels, maxImageDimension: config.maxImageDimension ?? DEFAULT_CONFIG.maxImageDimension }, { dependencies: dependencyBytes })).bytes;
       aborted(options.signal);
       normalized.set(normalizationKey(asset), png);
-      add(`assets/${digest(png)}.png`, png);
+      addAsset(`${digest(png)}.png`, png);
     } catch (error) {
       if (options.signal?.aborted || error instanceof DocumentError && ['DOCUMENT_TOO_LARGE', 'FS_ABORTED', 'DOCUMENT_TIMEOUT'].includes(error.code)) throw error;
       issue(section, source, 'EBOOK_EXPORT_IMAGE_UNAVAILABLE',
@@ -214,7 +229,7 @@ export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookIm
     const asset = byOccurrence.get(JSON.stringify([reference.section, reference.href, reference.source])) ?? (key ? bySource.get(key) : undefined);
     if (asset) await materialize(asset, section, reference.source);
   }
-  const copy = (bytes: Buffer, extension: string) => { const name = `assets/${digest(bytes)}.${extension}`; add(name, bytes); return `../${name}`; };
+  const copy = (bytes: Buffer, extension: string) => { const fileName = `${digest(bytes)}.${extension}`; addAsset(fileName, bytes); return `../assets/${fileName}`; };
   const image = (asset: EbookImageAsset, section: EbookSection): string | undefined => {
     const original = artifact(asset.originalPath), type = original && ebookImageType(original);
     if (original && type && browserRaster.has(type.extension) && digest(original) === asset.sourceSha256) return copy(original, type.extension);
@@ -438,6 +453,17 @@ export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookIm
   const contents = raw.navigation?.length ? contentsList(contentsTree(raw.navigation)) : '';
   const linked = raw.sections.filter(section => section.supplemental);
   add('index.html', Buffer.from(`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${escape(csp)}"><title>${escape(title)}</title></head><body><h1>${escape(title)}</h1>${contents ? `<nav aria-label="Contents">${contents}</nav><h2>Sections</h2>` : ''}${chapterList(raw.sections.filter(section => !section.supplemental))}${linked.length ? `<h2>Linked resources</h2>${chapterList(linked)}` : ''}</body></html>`));
-  add('export-manifest.json', Buffer.from(JSON.stringify({ schema: 'ebook-html-export-v1', sourceSha256: raw.metadata.sourceSha256, chapters: chapterEvidence, issues: result.issues, limitations: ['The export uses retained source HTML, CSS and supplied local artifacts.', 'Unavailable resource dependencies are listed in issues; retained source evidence can support subsequent recovery.', 'External hyperlinks retain their source URLs for user-initiated navigation; export does not fetch them.', 'Offline chapter rendering uses the browser font and layout implementation.'] }, null, 2)));
+  result.chaptersEvidence = {
+    schema: 'ebook-html-export-v2',
+    sourceSha256: raw.metadata.sourceSha256,
+    chapters: chapterEvidence,
+    issues: result.issues,
+    limitations: [
+      'The export uses retained source HTML, CSS and supplied local artifacts.',
+      'Unavailable resource dependencies are listed in issues; retained source evidence can support subsequent recovery.',
+      'External hyperlinks retain their source URLs for user-initiated navigation; export does not fetch them.',
+      'Offline chapter rendering uses the browser font and layout implementation.',
+    ],
+  };
   return result;
 }

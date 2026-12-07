@@ -206,6 +206,20 @@ export interface ImageLabel {
   range?: string;
   evidence: 'rendered page' | 'embedded image' | 'saved preview' | 'page crop' | 'worksheet range' | 'printed page';
 }
+export type {
+  ExportAssetRecord,
+  ExportAssetsManifest,
+  ExportAssetsSummary,
+  ExportCategory,
+  ExportDeliveryKind,
+  ExportEvidenceSummary,
+  ExportFormat,
+  ExportOutputPlan,
+  ExportResult,
+  DirectoryExportResult,
+  FileExportResult,
+  PreparedExport,
+} from './export/types.js';
 export interface ExportFile { name: string; data: Buffer; encoding?: 'utf8' | 'binary'; width?: number; height?: number; page?: number }
 export interface ResourceRenderResult extends ImageMetadata {
   image: Buffer; resourceUri: string; source: SourceDto; mount: string; evidenceKind: string;
@@ -226,14 +240,4 @@ export interface BundleCoverage {
   assets: 'not-applicable' | 'not-requested' | 'complete' | 'partial';
   semanticQuality: 'known-loss' | 'not-verified';
 }
-export interface PreparedBundleExport {
-  format: string; main: string | null; files: ExportFile[]; source: SourceDto;
-  representation: string; selection: string; coverage: BundleCoverage; alerts: ResourceAlert[];
-}
 export interface BundleFile { relativePath: string; bytes: number; sha256: string }
-export interface BundleExportResult {
-  kind: 'docio-export'; schemaVersion: 5; status: 'complete'; source: SourceDto;
-  representation: string; selection: string; format: string;
-  bundle: { directory: string; manifestPath: string; mainFile?: string; fileCount: number; payloadBytes: number; totalBytes: number; files: BundleFile[] };
-  coverage: BundleCoverage; notes: ReadingNote[];
-}

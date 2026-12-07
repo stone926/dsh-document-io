@@ -12,7 +12,7 @@ DSH tool (read / read_image / export)
         ↕ DocumentResources (src/document-resources.ts) ↔ ResourceRegistry (src/resource-registry.ts)
         ↕ Worker / OfficeKit (PDFium, Office, XLSX, Word, Ebook, ctx.officeKit)
         ↓ IR / PNG / WordGraph
-        ↓ 文本投影 (src/presentation/) / 持久附件 (ctx.attachments) / 导出目录包 (src/portable-export.ts)
+        ↓ 文本投影 (src/presentation/) / 持久附件 (ctx.attachments) / 统一导出管线 (src/export/)
 ```
 
 `DocumentResources` 会按需回调 `DocumentService.derive` / `render`。普通文本与普通图片委托宿主原有工具；`export` 文件提交与图片附件保存分别发生在各自 host adapter 中。
@@ -30,7 +30,7 @@ DSH tool (read / read_image / export)
 | 工作簿与文档表格 | [workbooks-and-grids.md](modules/workbooks-and-grids.md) | 稀疏 XLSX Worker 解析、批注与绘图、单元格坐标记录、合并扫描、规范工作表/范围路由与重算 | `src/xlsx-*.ts`, `src/workbook-*.ts`, `src/selection.ts`, `src/grid.ts`, `src/cell-records.ts`, `src/table-records.ts`, `src/merge-sweep.ts` |
 | 电子书阅读 | [ebooks.md](modules/ebooks.md) | EPUB/AZW3/MOBI 独立 Worker 解析、静态 CSS/Ruby/嵌套表、内嵌图与字体解混淆、压缩证据块、离线 HTML 导出 | `src/ebook-*.ts`, `src/node-document-jobs.ts` |
 | 图片与 Office 渲染路径 | [images-and-office.md](modules/images-and-office.md) | PDFium 单页与批量页图渲染及字体回退、Sharp 按需图像编码、Windows GDI+ / 跨平台 SVG 图元渲染、`ctx.officeKit` 适配与格式转换 | `src/pdfium-*.ts`, `src/sharp-*.ts`, `src/original-image.ts`, `src/attachment-image-encoder.ts`, `src/office-gdi*.ts`, `src/office-metafile*.ts`, `src/office-adapter.ts`, `src/office-host.ts`, `src/office-normalizer.ts`, `src/office-conversion.ts`, `src/office-pdf-adapter.ts`, `src/office-range-renderer.ts`, `src/office-slide-renderer.ts` |
-| 导出与文件提交 | [exports.md](modules/exports.md) | 多格式便携导出组装、Office 格式转换与重算导出、资源本地化、排他目录 bundle 提交与 `manifest.json` 归档 | `src/portable-export.ts`, `src/portable-text.ts`, `src/export-options.ts`, `src/office-export.ts`, `src/host/export-tool.ts`, `src/host/export-files.ts` |
+| 导出与文件提交 | [exports.md](modules/exports.md) | 声明式导出能力矩阵与四阶段管线（转换/渲染/原始/提取）、单一 `output` 单文件与目录交付、纯媒体 `assets` 与 `evidence`（含 `manifest.json`）三层物理分离、排他原子提交与远程纯文本支持 | `src/export/`, `src/portable-export.ts`, `src/portable-text.ts`, `src/export-options.ts`, `src/office-export.ts`, `src/host/export-tool.ts`, `src/host/export-publisher.ts` |
 | 输入校验与错误语义 | [validation-and-errors.md](modules/validation-and-errors.md) | 容器探测、产物协议校验、内存耗尽与预算区分、宿主单行错误归一化与恢复提示 | `src/cfb-directory.ts`, `src/validate-result.ts`, `src/errors.ts`, `src/office-errors.ts`, `src/host/errors.ts`, `src/presentation/error.ts` |
 | 启动与诊断 CLI | [initialization.md](modules/initialization.md) | 插件加载入口与 `docio doctor` 合成文档自检 | `src/index.ts`, `src/cli.ts`, `src/doctor*.ts` |
 | 开发验证与发布边界 | [development-and-packaging.md](modules/development-and-packaging.md) | 构建模式、包内容清单、测试命令、注释检查与语料审计 | `package.json`, `scripts/`, `test/` |
