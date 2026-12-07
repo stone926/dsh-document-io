@@ -120,7 +120,7 @@ test('original export works across formats while xml export rejects non-Word doc
   }
 });
 
-test('portable Markdown escaping preserves math spans, script tags and blockquotes while escaping raw HTML', () => {
+test('portable Markdown escaping preserves math spans, trusted inline tags and blockquotes while escaping raw HTML', () => {
   assert.equal(
     escapePortableMarkdown('> Quote with <tag> & $L=<a, b>$ and x<sub>1</sub> + y<sup>2</sup>'),
     '> Quote with &lt;tag&gt; &amp; $L=<a, b>$ and x<sub>1</sub> + y<sup>2</sup>',
@@ -128,6 +128,14 @@ test('portable Markdown escaping preserves math spans, script tags and blockquot
   assert.equal(
     escapePortableMarkdown('| line1<br>line2 & <tag> | literal\\<br> |'),
     '| line1<br>line2 &amp; &lt;tag&gt; | literal\\&lt;br&gt; |',
+  );
+  assert.equal(
+    escapePortableMarkdown('<strong>Bold</strong> <em>Italic</em> <u>Under</u> <span style="color:red">Red</span> <span data-pdf-encoding="unverified">B</span>'),
+    '<strong>Bold</strong> <em>Italic</em> <u>Under</u> <span style="color:red">Red</span> <span data-pdf-encoding="unverified">B</span>',
+  );
+  assert.equal(
+    escapePortableMarkdown('\\<strong>lit</strong> <script>x</script> <span onclick="x">y</span> <span>z</span>'),
+    '\\&lt;strong&gt;lit</strong> &lt;script&gt;x&lt;/script&gt; &lt;span onclick="x"&gt;y</span> &lt;span&gt;z</span>',
   );
 });
 

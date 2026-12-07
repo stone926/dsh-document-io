@@ -151,7 +151,12 @@ async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source
     ?? await owner.service.detectSnapshotFormat(await snapshot.materialize(), args.format, args.signal, snapshot.readBytes);
   const selection = normalizeSelection(format, args.selection ?? {}, owner.config);
   if (isEbook(format) && args.intent === 'image' && !args.resourceUri) {
-    fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks have no fixed physical page numbers. Read an embedded image URI returned by the reading view.');
+    fail(
+      'PAGE_TEXT_UNAVAILABLE',
+      args.exportFormat
+        ? 'Ebooks have no fixed physical page numbers. Export an embedded image URI as PNG.'
+        : 'Ebooks have no fixed physical page numbers. Read an embedded image URI returned by the reading view.',
+    );
   }
   const sharedRoutes = usesSharedRoutes(format);
   const backend = args.intent === 'image' && sharedRoutes ? null : await owner.backendIdentity(format, args.signal);

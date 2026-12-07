@@ -18,8 +18,8 @@ function escapeHtmlText(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 
-const PORTABLE_MD_PRESERVE = /\$\$[\s\S]*?\$\$|\$(?!\s)(?:\\.|[^$\\])+(?<!\s)\$|<\/?(?:sub|sup)>/gu;
-const PORTABLE_TABLE_MD_PRESERVE = /\$\$[\s\S]*?\$\$|\$(?!\s)(?:\\.|[^$\\])+(?<!\s)\$|<\/?(?:sub|sup)>|(?<!\\)<br>/gu;
+const PORTABLE_MD_PRESERVE = /\$\$[\s\S]*?\$\$|\$(?!\s)(?:\\.|[^$\\])+(?<!\s)\$|(?<!\\)<(?:\/?(?:sub|sup|strong|em|u)|\/span|span (?:style="color:red"|data-pdf-encoding="unverified"))>/gu;
+const PORTABLE_TABLE_MD_PRESERVE = /\$\$[\s\S]*?\$\$|\$(?!\s)(?:\\.|[^$\\])+(?<!\s)\$|(?<!\\)<(?:\/?(?:sub|sup|strong|em|u)|\/span|span (?:style="color:red"|data-pdf-encoding="unverified")|br)>/gu;
 
 function escapePortableMarkdownLine(line: string): string {
   const quote = /^([ ]{0,3}(?:>[ ]?)+)(.*)$/u.exec(line);

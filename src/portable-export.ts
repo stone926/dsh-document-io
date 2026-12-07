@@ -38,6 +38,39 @@ interface PortableTable {
   markup: string;
 }
 
+const PORTABLE_CONTINUATION_PREFIX = '[continued] ';
+
+type PortableEntry =
+  | { kind: 'table'; markup: string }
+  | { kind: 'line'; text: string; images: PortableImageAsset[] };
+
+function collapsePortableEntries(
+  lines: readonly string[],
+  byLine: ReadonlyMap<number, PortableImageAsset[]>,
+  tables: ReadonlyMap<number, PortableTable>,
+): PortableEntry[] {
+  const entries: PortableEntry[] = [];
+  for (let index = 0; index < lines.length; index++) {
+    const lineNo = index + 1;
+    const table = tables.get(lineNo);
+    if (table) {
+      entries.push({ kind: 'table', markup: table.markup });
+      index = table.endLine - 1;
+      continue;
+    }
+    const line = lines[index]!;
+    const atLine = byLine.get(lineNo) ?? [];
+    const previous = entries.at(-1);
+    if (line.startsWith(PORTABLE_CONTINUATION_PREFIX) && previous?.kind === 'line') {
+      previous.text += line.slice(PORTABLE_CONTINUATION_PREFIX.length);
+      if (atLine.length) previous.images.push(...atLine);
+    } else {
+      entries.push({ kind: 'line', text: line, images: [...atLine] });
+    }
+  }
+  return entries;
+}
+
 function renderPortableLines(
   lines: readonly string[],
   format: string,
@@ -54,6 +87,7 @@ function renderPortableLines(
       byLine.set(start, list);
     }
   }
+  const entries = collapsePortableEntries(lines, byLine, tables);
   if (format === 'html') {
     const parts: string[] = [];
     let pending: string[] = [];
@@ -62,23 +96,19 @@ function renderPortableLines(
       parts.push(`<pre>${escapeHtml(pending.join('\n'))}</pre>`);
       pending = [];
     };
-    for (let index = 0; index < lines.length; index++) {
-      const line = lines[index]!;
-      const table = tables.get(index + 1);
-      if (table) {
+    for (const entry of entries) {
+      if (entry.kind === 'table') {
         flush();
-        parts.push(table.markup);
-        index = table.endLine - 1;
+        parts.push(entry.markup);
         continue;
       }
-      const atLine = byLine.get(index + 1);
-      if (!atLine?.length) {
-        pending.push(line);
+      if (!entry.images.length) {
+        pending.push(entry.text);
         continue;
       }
       const figures: string[] = [];
-      let remaining = line;
-      for (const image of atLine) {
+      let remaining = entry.text;
+      for (const image of entry.images) {
         const pattern = imageMarkerPattern(image);
         if (pattern.test(remaining)) {
           remaining = remaining.replace(pattern, '').trim();
@@ -97,18 +127,15 @@ function renderPortableLines(
     return parts.join('\n');
   }
   const outLines: string[] = [];
-  for (let index = 0; index < lines.length; index++) {
-    const table = tables.get(index + 1);
-    if (table) {
-      outLines.push('', table.markup, '');
-      index = table.endLine - 1;
+  for (const entry of entries) {
+    if (entry.kind === 'table') {
+      outLines.push('', entry.markup, '');
       continue;
     }
-    let line = lines[index]!;
-    const atLine = byLine.get(index + 1);
+    let line = entry.text;
     const trailing: string[] = [];
-    if (atLine?.length) {
-      for (const image of atLine) {
+    if (entry.images.length) {
+      for (const image of entry.images) {
         const pattern = imageMarkerPattern(image);
         if (pattern.test(line)) {
           line = line.replace(pattern, () => imageMarkdown(image));

@@ -23,7 +23,7 @@ export async function produceOfficeConversion(
   const { state, source, args } = bound;
   const sourceFormat = state.format;
   if (!isOfficeFormat(sourceFormat)) {
-    throw new DocumentError('INVALID_ARGS', `Format "${targetFormat}" conversion supports DOC, DOCX, XLS, XLSX, PPT, and PPTX documents.`, { stage: 'export' });
+    throw new DocumentError('INVALID_ARGS', `${sourceFormat.toUpperCase()} documents do not support ${targetFormat} format conversion.`, { stage: 'export' });
   }
   const accepted = conversionTargetsFor(sourceFormat);
   if (!accepted.includes(targetFormat)) {

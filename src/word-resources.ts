@@ -309,11 +309,11 @@ export class WordResources {
     if (route.startsWith('binary/')) return this.binaryResource(bound,route);
     if (route === 'layout/recovery.txt') return this.layoutRecovery(bound);
     if (route.startsWith('layout/')) return this.layoutResource(bound, route);
-    if (route === `original.${bound.state.format}`) return { state: bound.state, resource: text(['Original source bytes; use export with format=source to save the unchanged file.']) };
+    if (route === `original.${bound.state.format}`) return { state: bound.state, resource: text(['Original source bytes; use export with format=original to save the unchanged file.']) };
     if(route==='normalization/source.docx'){
       const state=await this.ensureGraph(bound), graph=await this.graph(state);
       if(!(graph.normalization as {sourceArtifact?:string}|undefined)?.sourceArtifact)throw new DocumentError('DOCUMENT_RESOURCE_UNAVAILABLE','No normalized DOCX was produced. Read normalization/report.json for the failure and original binary fallback.',{reason:'normalization-unavailable',recovery:{file_path:uri('normalization/report.json')}});
-      return { state, resource: text(['Normalized DOCX evidence, not the original binary Word source. Use export format=source on this resource.']) };
+      return { state, resource: text(['Normalized DOCX evidence, not the original binary Word source. Use export with format=original on this resource.']) };
     }
     if (bound.state.format==='doc' && (route.startsWith('legacy/')||['index.txt','meta.json','normalization/report.json'].includes(route))) {
       const state=await this.ensureLegacy(bound);

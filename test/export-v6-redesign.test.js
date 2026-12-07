@@ -21,6 +21,7 @@ import { exportArgumentsV6Schema, exportV6Schema } from '../dist/contracts.js';
 import { mountAdapters } from '../dist/host/mount.js';
 import { publishExport } from '../dist/host/export-publisher.js';
 import { classifyOutputPath, validateExportOptions } from '../dist/export/plan.js';
+import { portableResource } from '../dist/portable-export.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
 
 const RELS_NS = 'http://schemas.openxmlformats.org/package/2006/relationships';
@@ -370,6 +371,11 @@ test('Word table CSV/TSV, universal original (including archived versions), Word
   const wordRead = await h.call('read', { file_path: 'table.docx' });
   assert.equal(wordRead.isError, false, JSON.stringify(wordRead.error));
 
+  const origHint = await h.call('read', { file_path: `${wordRead.value.root}original.docx` });
+  assert.equal(origHint.isError, false, JSON.stringify(origHint.error));
+  assert.match(origHint.content[0].text, /format=original/);
+  assert.doesNotMatch(origHint.content[0].text, /format=source/);
+
   const tableUri = `${wordRead.value.root}body/tables/1/grid.txt`;
   const wordCsv = await h.call('export', { file_path: tableUri, format: 'csv', output: 'table.csv' });
   assert.equal(wordCsv.isError, false, JSON.stringify(wordCsv.error));
@@ -515,5 +521,24 @@ test('pure text exports succeed on non-LocalFileSystem remote providers while bi
       assertFresh() {},
     }),
     error => error.code === 'DOCUMENT_BACKEND_UNAVAILABLE' && /LocalFileSystem/.test(error.message),
+  );
+
+  const mergedMd = await portableResource(
+    { config: { grid: {}, maxRangeCells: 1000, maxArtifactBytes: 1024 * 1024 }, registry: {} },
+    { resources: {} },
+    {
+      lines: [
+        'First part of a long paragraph',
+        '[continued]  and continued text with [inline image 1].',
+        'Second paragraph.',
+      ],
+      references: [],
+    },
+    'markdown',
+    [{ route: 'body/figures/1/image.png', name: 'assets/image-001.png', label: 'Cover', lines: [{ start: 2, end: 2 }] }],
+  );
+  assert.equal(
+    mergedMd,
+    'First part of a long paragraph and continued text with ![Cover](assets/image-001.png).\nSecond paragraph.\n',
   );
 });
