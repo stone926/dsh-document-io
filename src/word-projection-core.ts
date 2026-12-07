@@ -1,3 +1,4 @@
+import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
 import { isStaticImageBackend } from './office-static-image.js';
 import { escapeLine } from './line-escape.js';
@@ -10,8 +11,8 @@ import { wordObjectImageRoute } from './word-image-routes.js';
 import type { WordGraph, WordObject, WordRepresentation, WordIssue, WordPreviewPlan, WordProjectionOptions, WordSourceMap, WordSourceSpan, WordStory } from './word-types.js';
 
 export const WORD_PROJECTION_VERSION = 'word-projection-v1';
-export const WORD_VIEW_MAX_LINES = 1_000_000;
-export const DEFAULT_MAX_BYTES = 128 * 1024 * 1024;
+export const WORD_VIEW_MAX_LINES = Number.MAX_SAFE_INTEGER;
+export const DEFAULT_MAX_BYTES = DEFAULT_CONFIG.maxViewBytes;
 export const WORD_ALERT_LINE_RANGE_CAP = 64;
 
 export const containers = new Set(['run', 'hyperlink', 'link', 'revision', 'insert', 'delete', 'moveTo', 'moveFrom', 'content-control', 'sdt', 'field', 'field-fragment', 'math-container', 'smart-tag', 'custom-xml', 'ruby']);
@@ -651,7 +652,7 @@ export function visualOnly(object: WordObject, ctx: Context) {
 export function tableCells(object: WordObject, ctx: Context) {
   const result: WordObject[] = [];
   const walk = (item: WordObject, depth: number) => {
-    if (depth > 128) fail('Word table nesting exceeds budget.');
+    if (depth > DEFAULT_CONFIG.maxXmlDepth) fail('Word table nesting exceeds budget.');
     for (const id of item.childIds) {
       const child = ctx.objects.get(id)!;
       if (child.kind === 'cell') result.push(child);

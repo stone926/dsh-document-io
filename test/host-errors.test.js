@@ -32,7 +32,7 @@ const caps = {
   readMaxBytes: 51200,
   totalTimeoutMs: 1000,
   maxRangeCells: 1000,
-  maxSourceBytes: 1024,
+  maxInputBytes: 1024,
   resourceNamespace: 'test-errors',
 };
 

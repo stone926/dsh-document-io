@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { basename, isAbsolute } from 'node:path';
+import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError, aborted, sizeBudgetError } from './errors.js';
 import { officeError } from './office-errors.js';
 import { readOwnedOfficeFile } from './office-file-read.js';
@@ -39,7 +40,7 @@ export class HostOfficeFiles {
   readonly maxInputBytes: number;
   readonly maxOutputBytes: number;
 
-  constructor(host: OfficeHost, { maxInputBytes = 64 * 1024 * 1024, maxOutputBytes = 128 * 1024 * 1024 } = {}) {
+  constructor(host: OfficeHost, { maxInputBytes = DEFAULT_CONFIG.maxInputBytes, maxOutputBytes = DEFAULT_CONFIG.maxArtifactBytes } = {}) {
     this.host = host;
     this.maxInputBytes = maxInputBytes;
     this.maxOutputBytes = maxOutputBytes;

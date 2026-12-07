@@ -6,6 +6,7 @@ import { readFile, readdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { resolveWorkerHeapMb } from './config.js';
 import type { DocumentConfig } from './service-types.js';
 import type { WorkerResult } from './worker-types.js';
 import { aborted, abortError, DocumentError, memoryFailure } from './errors.js';
@@ -54,7 +55,7 @@ export async function ebookHealth(config: DocumentConfig): Promise<{ parseFinger
     const { implementation, dependencies, sharp } = await (implementationInFlight ??= ebookImplementation().finally(() => {
       implementationInFlight = undefined;
     }));
-    const policy = Object.fromEntries(['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlBytes', 'maxXmlDepth', 'maxWorkbookObjects', 'maxRangeCells', 'maxArtifactBytes', 'maxViewBytes', 'maxLines', 'maxLineChars', 'maxImageBytes', 'maxImagePixels', 'maxImageDimension'].map(key => [key, config[key as keyof DocumentConfig] ?? null]));
+    const policy = Object.fromEntries(['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlBytes', 'maxXmlDepth', 'maxXmlNodes', 'maxXmlTextChars', 'maxWorkbookObjects', 'maxRangeCells', 'maxArtifactBytes', 'maxViewBytes', 'readLimit', 'readMaxLineLength', 'maxImageBytes', 'maxImagePixels', 'maxImageDimension'].map(key => [key, config[key as keyof DocumentConfig] ?? null]));
     return { parseFingerprint: `node-ebook-v5:${implementation.copy().update(JSON.stringify({ dependencies, sharp, policy })).digest('hex')}` };
   } catch (error) {
     const exhausted = memoryFailure(error);
@@ -73,7 +74,7 @@ export async function readEbook(source: string, outputDir: string, format: strin
   try {
     aborted(signal);
     worker = new Worker(workerUrl, { workerData: { source, outputDir, format, config, fingerprint: parseFingerprint, resourceDir },
-      resourceLimits: { maxOldGenerationSizeMb: Math.min(2048, Math.max(192, Math.ceil(config.maxArtifactBytes / 524288))), maxYoungGenerationSizeMb: 32, stackSizeMb: 4 },
+      resourceLimits: { maxOldGenerationSizeMb: resolveWorkerHeapMb(config, 'default'), maxYoungGenerationSizeMb: 32, stackSizeMb: 4 },
       execArgv: [] });
     const active = worker;
     return await new Promise<WorkerResult>((resolve, reject) => {
@@ -104,7 +105,7 @@ export interface EbookRaster { image: Buffer; width: number; height: number; fra
 export async function renderEbookImage(image: Buffer, dependencies: Record<string, Buffer>, config: DocumentConfig, signal?: AbortSignal, targetMediaType?: ImageMediaType): Promise<EbookRaster> {
   aborted(signal);
   if (image.length > config.maxImageBytes || Object.values(dependencies).reduce((n, value) => n + value.length, image.length) > config.maxArtifactBytes) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Electronic book image input exceeds its byte budget.');
-  const worker = new Worker(workerUrl, { workerData: { operation: 'image', image, dependencies, config, targetMediaType }, resourceLimits: { maxOldGenerationSizeMb: 192, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 }, execArgv: [] });
+  const worker = new Worker(workerUrl, { workerData: { operation: 'image', image, dependencies, config, targetMediaType }, resourceLimits: { maxOldGenerationSizeMb: resolveWorkerHeapMb(config, 'image'), maxYoungGenerationSizeMb: 32, stackSizeMb: 4 }, execArgv: [] });
   try {
     return await new Promise<EbookRaster>((resolve, reject) => {
       let settled = false;

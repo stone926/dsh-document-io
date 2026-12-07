@@ -5,12 +5,12 @@ import type { PptChildren, PptLiveSlideReader, PptRecord, PptRecordRange, SlideI
 import { canonicalSymbolFont, decodeSymbol, isPuaCode, symbolMarker } from './symbol-maps.js';
 
 export const PPT_TEXT_EVIDENCE_VERSION = 'ppt-live-text-fonts-1';
-const MAX_BODY_BYTES = 128 * 1024;
-const MAX_EVIDENCE_BYTES = 2 * 1024 * 1024;
-const MAX_BODIES = 4000;
-const MAX_RUNS = 16_000;
-const MAX_SLIDES = 4000;
-const MAX_AUDIT_FINDINGS = 512;
+const MAX_BODY_BYTES = 1024 * 1024;
+const MAX_EVIDENCE_BYTES = 32 * 1024 * 1024;
+const MAX_BODIES = 32_000;
+const MAX_RUNS = 128_000;
+const MAX_SLIDES = 32_000;
+const MAX_AUDIT_FINDINGS = 4096;
 const RT_ENVIRONMENT = 0x03f2;
 const RT_FONT_COLLECTION = 0x07d5;
 const RT_FONT_ENTITY = 0x0fb7;
@@ -171,7 +171,7 @@ export function pptSmallShapeAnchor(
 }
 
 export function* pptDrawingShapes(drawing: PptRecord, children: PptChildren, truncated: () => void, depth = 0): Generator<PptRecord> {
-  if (depth > 32) {
+  if (depth > 256) {
     truncated();
     return;
   }

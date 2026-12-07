@@ -2,9 +2,9 @@ import { paragraphText } from './pptx-text.js';
 import { A, DGM, R, descendants, get, qattr, xmlInteger } from './pptx-xml.js';
 import type { XmlNode } from './word-xml.js';
 
-const MAX_DIAGRAM_POINTS = 5000;
-const MAX_DIAGRAM_CONNECTIONS = 20_000;
-const MAX_DIAGRAM_DEPTH = 9;
+const MAX_DIAGRAM_POINTS = 50_000;
+const MAX_DIAGRAM_CONNECTIONS = 200_000;
+const MAX_DIAGRAM_DEPTH = 64;
 
 export function diagramRelationship(frame: XmlNode): string | undefined {
   const reference = descendants(frame, DGM, 'relIds').next().value;

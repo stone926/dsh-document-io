@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
+import { DEFAULT_CONFIG, positiveConfigValue } from './config.js';
 import { DocumentError } from './errors.js';
 import type { DocumentConfig } from './service-types.js';
 
@@ -87,7 +88,9 @@ export function decodeKindleFont(record: Buffer, maxBytes: number): { bytes: Buf
 
 export async function extractKindleFontResources(bytes: Buffer, assetDir: string, references: string[], config: FontConfig): Promise<KindleFontResult> {
   const result: KindleFontResult = { resources: [], files: [], bytes: 0, issues: [] }, saved = new Set<string>();
-  const maxBytes = Math.min(config.maxImageBytes || 32 << 20, 64 << 20), maxTotal = Math.min(config.maxArtifactBytes || 256 << 20, 256 << 20), maxEntries = config.maxArchiveEntries ?? 20_000;
+  const maxBytes = positiveConfigValue(config.maxImageBytes, DEFAULT_CONFIG.maxImageBytes);
+  const maxTotal = positiveConfigValue(config.maxArtifactBytes, DEFAULT_CONFIG.maxArtifactBytes);
+  const maxEntries = positiveConfigValue(config.maxArchiveEntries, DEFAULT_CONFIG.maxArchiveEntries);
   if (references.length > maxEntries) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Kindle font reference count exceeds its budget.');
   await mkdir(assetDir, { recursive: true, mode: 0o700 });
   for (const reference of new Set(references)) {

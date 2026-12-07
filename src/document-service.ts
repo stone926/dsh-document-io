@@ -1,4 +1,4 @@
-import type { DocumentConfig, Source, SourceSnapshot, ServiceArgs, ServiceDependencies, ParseMetadata, DerivedArtifact, RenderResult, ContainerPreparation, PageRenderResult } from './service-types.js';
+import type { DocumentConfig, PartialDocumentConfig, Source, SourceSnapshot, ServiceArgs, ServiceDependencies, ParseMetadata, DerivedArtifact, RenderResult, ContainerPreparation, PageRenderResult } from './service-types.js';
 import { DOC_FIELD_VISIBILITY_PREPARATION } from './service-types.js';
 import type { WorkerClient, WorkerResult } from './worker-types.js';
 import { OfficeHost, officeFingerprint as fingerprint } from './office-host.js';
@@ -50,27 +50,11 @@ import type { WordReaderClient } from './word-reader-types.js';
 import { detectZipDocument } from './xlsx-package.js';
 import { detectCfbDocument, hasCfbSignature } from './cfb-directory.js';
 import { NodeDocumentJobs } from './node-document-jobs.js';
-import { DEFAULT_CONFIG } from './config.js';
+import { DEFAULT_CONFIG, resolveConfig } from './config.js';
 import { keepDecodedStructure } from './decoded-structure.js';
 import { loadEmbeddedOfficeArtifacts } from './embedded-office-artifacts.js';
 
-const {
-  maxInputBytes, maxDocumentPages, maxQueuedJobs, parseTimeoutMs, pdfTextTimeoutMs, officeRenderTimeoutMs,
-  pdfPageRenderTimeoutMs, metadataTimeoutMs, lockTimeoutMs, cacheMaxBytes, renderDpi, documentReadBytes,
-  enableWorksheetRangeImages, totalTimeoutMs,
-  maxWorkbookSheets, maxWorkbookCells, maxSelectedCells, maxRangeCells, maxSharedStrings, maxSharedStringBytes,
-  maxXmlBytes, maxXmlDepth, maxWorkbookObjects,
-} = DEFAULT_CONFIG;
-
-export const DEFAULTS: DocumentConfig = Object.freeze({
-  maxInputBytes, maxDocumentPages, maxQueuedJobs, parseTimeoutMs, pdfTextTimeoutMs, officeRenderTimeoutMs,
-  pdfPageRenderTimeoutMs, metadataTimeoutMs, lockTimeoutMs, cacheMaxBytes, renderDpi, documentReadBytes,
-  enableWorksheetRangeImages, totalTimeoutMs,
-  maxWorkbookSheets, maxWorkbookCells, maxSelectedCells, maxRangeCells, maxSharedStrings, maxSharedStringBytes,
-  maxXmlBytes, maxXmlDepth, maxWorkbookObjects,
-  maxViewBytes: 128 * 1024 * 1024, maxArtifactBytes: 256 * 1024 * 1024, maxImageBytes: 32 * 1024 * 1024,
-  maxImagePixels: 16 * 1024 * 1024, maxLineChars: 2000, maxOutputBytes: 51200, maxLines: 2000,
-});
+export const DEFAULTS: Readonly<DocumentConfig> = DEFAULT_CONFIG;
 const LEGACY: Readonly<Record<string, string>> = Object.freeze({ doc: 'docx', xls: 'xlsx', ppt: 'pptx' });
 
 function digest(value: string | Uint8Array) { return createHash('sha256').update(value).digest('hex'); }
@@ -82,7 +66,7 @@ function pageImageConfig(config: DocumentConfig, { dpi, imageLimits }: ServiceAr
   return { ...config, renderDpi: dpi ?? config.renderDpi,
     maxImageBytes: capped(capped(config.maxImageBytes, imageLimits?.maxImageBytes), imageLimits?.maxMessageImageBytes),
     maxImagePixels: capped(config.maxImagePixels, imageLimits?.maxImagePixels),
-    maxImageDimension: capped(Math.min(config.maxImageDimension ?? 8192, 16384), imageLimits?.maxImageDimension) };
+    maxImageDimension: capped(config.maxImageDimension, imageLimits?.maxImageDimension) };
 }
 
 function officeImageWarnings(format: string, missingFonts: string[], operation: string) {
@@ -113,14 +97,10 @@ export class DocumentService {
   get pdfTextWorker(): WorkerClient {
     return this.nativeWorker ??= new PdfWorker(this.config, this.root);
   }
-  constructor(config: Partial<DocumentConfig> = {}, dependencies: ServiceDependencies = {} as ServiceDependencies) {
-    this.config = { ...DEFAULTS, ...Object.fromEntries(Object.entries(config).filter(([, value]) => value !== undefined)) };
+  constructor(config: PartialDocumentConfig = {}, dependencies: ServiceDependencies = {} as ServiceDependencies) {
+    this.config = resolveConfig(config);
     this.ebookJobs = new NodeDocumentJobs(this.config.maxQueuedJobs);
     this.formatJobs = new NodeDocumentJobs(this.config.maxQueuedJobs);
-    for (const key of (Object.keys(DEFAULTS) as (keyof DocumentConfig)[]).filter(key => typeof DEFAULTS[key] === 'number')) {
-      if (!Number.isSafeInteger(this.config[key]) || Number(this.config[key]) <= 0) throw new TypeError(`${key} must be a positive integer`);
-    }
-    if (this.config.lineWidth !== undefined && (!Number.isSafeInteger(this.config.lineWidth) || this.config.lineWidth < 64 || this.config.lineWidth > 2000)) throw new TypeError('lineWidth must be an integer from 64 to 2000');
     this.cacheRoot = workspacePaths(dependencies.workspace).cache;
     this.workspace = resolve(dependencies.workspace);
     this.root = join(this.cacheRoot, `host-${process.pid}-${randomUUID()}`);
@@ -143,7 +123,7 @@ export class DocumentService {
     this.officeHost = new OfficeHost(dependencies.getOfficeProvider ?? (() => dependencies.provider));
     this.officeFiles = new HostOfficeFiles(this.officeHost, { maxInputBytes: this.config.maxInputBytes, maxOutputBytes: this.config.maxArtifactBytes });
     this.normalizer = dependencies.normalizer ?? new OfficeNormalizer({ files: this.officeFiles,
-      maxArchiveEntries: this.config.maxArchiveEntries ?? 50000, maxUncompressedBytes: this.config.maxUncompressedBytes ?? 1024 * 1024 * 1024 });
+      maxArchiveEntries: this.config.maxArchiveEntries, maxUncompressedBytes: this.config.maxUncompressedBytes });
     this.rangeRenderer = dependencies.rangeRenderer || new OfficeRangeRenderer({ host: this.officeHost, enabled: this.config.enableWorksheetRangeImages,
       maxInputBytes: this.config.maxInputBytes, maxOutputBytes: this.config.maxImageBytes, maxImagePixels: this.config.maxImagePixels,
       maxImageDimension: this.config.maxImageDimension, renderDpi: this.config.renderDpi, maxRangeCells: this.config.maxRangeCells });
@@ -505,7 +485,7 @@ export class DocumentService {
     if (this.nativeHealth?.generation === generation && this.nativeHealth.policy === policy) return this.nativeHealth.result;
     return this.nativeHealthFlights.run(`${generation}:${policy}`, async sharedSignal => {
       const result = await worker.request('health', { format: 'pdf', backend: 'pdf-text',
-        config: { maxLineChars: this.config.maxLineChars, lineWidth: this.config.lineWidth ?? this.config.maxLineChars } },
+        config: { readMaxLineLength: this.config.readMaxLineLength, lineWidth: this.config.lineWidth } },
       { signal: sharedSignal, timeoutMs: this.config.metadataTimeoutMs });
       protocol(typeof result.pdfTextFingerprint === 'string' && result.pdfTextFingerprint.length > 0);
       protocol(fingerprint(result.projectionPolicy) === fingerprint(this.pdfTextProjectionPolicy()));
@@ -587,7 +567,7 @@ export class DocumentService {
           const result = await worker.request(op, { source: snapshot.file, outputDir: snapshot.outputDir, format: 'pdf', parserFingerprint: health.pdfTextFingerprint,
             ...(args.page === undefined ? {} : { page: args.page }), config: { maxInputBytes: this.config.maxInputBytes,
               maxDocumentPages: this.config.maxDocumentPages, maxArtifactBytes: this.config.maxArtifactBytes, maxViewBytes: this.config.maxViewBytes,
-              maxLineChars: this.config.maxLineChars, lineWidth: this.config.lineWidth ?? this.config.maxLineChars } },
+              readMaxLineLength: this.config.readMaxLineLength, lineWidth: this.config.lineWidth } },
           { signal: sharedSignal, timeoutMs: this.config.pdfTextTimeoutMs });
           aborted(sharedSignal);
           if (result.parserFingerprint !== health.pdfTextFingerprint) throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'PDF text backend changed during processing; read the source again.', { retryable: true });
@@ -672,11 +652,12 @@ export class DocumentService {
     try {
       const jobConfig = op === 'render_page' ? pageImageConfig(this.config, args) : { ...this.config };
       const semanticOptions = op === 'parse'
-        ? { ...(isWorkbook(format) ? { workbookSchema: 1, selection } : {}), maxLineChars: jobConfig.maxLineChars,
+        ? { ...(isWorkbook(format) ? { workbookSchema: 1, selection } : {}), readMaxLineLength: jobConfig.readMaxLineLength,
           ...(isPresentation(format) ? { ...(slidePages && { slidePages }), embeddedDepth: source.embedding?.depth ?? 0,
+            maxEmbeddedDepth: jobConfig.maxEmbeddedDepth,
             maxDocumentPages: jobConfig.maxDocumentPages, maxViewBytes: jobConfig.maxViewBytes, maxArtifactBytes: jobConfig.maxArtifactBytes,
-            maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels, maxImageDimension: jobConfig.maxImageDimension ?? 8192 } : {}) }
-        : { renderDpi: jobConfig.renderDpi, maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels, maxImageDimension: jobConfig.maxImageDimension ?? 8192 };
+            maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels, maxImageDimension: jobConfig.maxImageDimension } : {}) }
+        : { renderDpi: jobConfig.renderDpi, maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels, maxImageDimension: jobConfig.maxImageDimension };
       const normalization = op === 'parse' && LEGACY[format] ? await this.officeFiles.health('normalize', signal) : undefined;
       const identity = { protocol: 2, security: this.securityIdentity(source), source: snapshot.hash, op, format, page: page ?? null, options: semanticOptions,
         ...(args.crop ? { crop: args.crop } : {}),
@@ -746,7 +727,7 @@ export class DocumentService {
             if (remaining < 0) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Presentation text and source artifacts exceed their total byte budget.');
             if (result.artifacts?.embeddedDocuments !== undefined) {
               const embedded = await loadEmbeddedOfficeArtifacts(snapshot.outputDir!, result.artifacts.embeddedDocuments, remaining,
-                result.pageCount!, result.selectedSlides, sharedSignal);
+                result.pageCount!, result.selectedSlides, sharedSignal, jobConfig.maxInputBytes);
               Object.assign(artifacts, embedded);
               remaining -= Object.values(embedded).reduce((sum, bytes) => sum + bytes.length, 0);
             }

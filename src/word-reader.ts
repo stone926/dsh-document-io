@@ -3,7 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
-import { DEFAULT_CONFIG } from './config.js';
+import { DEFAULT_CONFIG, resolveWorkerHeapMb } from './config.js';
 import { DocumentError, aborted, abortError } from './errors.js';
 import { ADOBE_GLYPH_LIST_FILE } from './font-pua.js';
 import { NodeDocumentJobs } from './node-document-jobs.js';
@@ -30,10 +30,6 @@ async function implementationDigest(): Promise<string> {
   return hash.digest('hex');
 }
 
-function heapLimitMb(maxWordObjects: number): number {
-  return Math.min(4096, Math.max(256, Math.ceil(maxWordObjects * 3072 / 2 ** 20) + 256));
-}
-
 export function wordWorkerConfig(config: DocumentConfig): WordWorkerConfig {
   return {
     limits: {
@@ -41,7 +37,7 @@ export function wordWorkerConfig(config: DocumentConfig): WordWorkerConfig {
       maxXmlDepth: config.maxXmlDepth, maxArchiveEntries: config.maxArchiveEntries ?? DEFAULT_CONFIG.maxArchiveEntries,
       maxUncompressedBytes: config.maxUncompressedBytes ?? DEFAULT_CONFIG.maxUncompressedBytes,
       maxXmlNodes: config.maxXmlNodes ?? DEFAULT_CONFIG.maxXmlNodes, maxXmlTextChars: config.maxXmlTextChars ?? DEFAULT_CONFIG.maxXmlTextChars,
-      maxImagePixels: config.maxImagePixels, maxImageDimension: config.maxImageDimension ?? 8192,
+      maxImagePixels: config.maxImagePixels, maxImageDimension: config.maxImageDimension ?? DEFAULT_CONFIG.maxImageDimension,
       maxWordObjects: config.maxWordObjects ?? DEFAULT_CONFIG.maxWordObjects,
     },
     maxImageBytes: config.maxImageBytes,
@@ -166,7 +162,7 @@ export class WordReader implements WordReaderClient {
       await this.stopping;
       aborted(signal);
       const worker = this.live ?? new Worker(workerUrl, { execArgv: [], resourceLimits: {
-        maxOldGenerationSizeMb: heapLimitMb(this.settings.limits.maxWordObjects), maxYoungGenerationSizeMb: 48, stackSizeMb: 4,
+        maxOldGenerationSizeMb: resolveWorkerHeapMb(this.config, 'word'), maxYoungGenerationSizeMb: 48, stackSizeMb: 4,
       } });
       if (!this.live) {
         this.live = worker;

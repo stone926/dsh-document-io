@@ -9,9 +9,6 @@ import { readRelationships, relationshipKind, type XlsxRelationship } from './xl
 import { isSpreadsheetNamespace } from './xlsx-xml.js';
 import type { XlsxZip } from './xlsx-zip.js';
 
-const MAX_CHART_SHEETS = 8;
-const MAX_CHARTS = 16;
-const MAX_XML_BYTES = 2 * 1024 ** 2;
 const DRAWING_NAMESPACES = new Set(['http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing',
   'http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing']);
 const ANCHORS = new Set(['absoluteAnchor', 'oneCellAnchor', 'twoCellAnchor']);
@@ -46,8 +43,9 @@ function chartIds(drawing: XmlNode): (string | undefined)[] {
 
 export async function readEmbeddedWorkbookCharts(archive: XlsxZip, main: string, config: DocumentConfig, reserve: (bytes: number) => boolean,
   signal?: AbortSignal): Promise<EmbeddedWorkbookCharts | undefined> {
-  const limits = { ...config, maxXmlBytes: Math.min(config.maxXmlBytes ?? Infinity, MAX_XML_BYTES) };
-  const budget = new WorkbookBudget(limits, signal, true);
+  const budget = new WorkbookBudget(config, signal, true);
+  const maxChartSheets = config.maxWorkbookSheets;
+  const maxCharts = config.maxWorkbookObjects;
   const relationships = (part: string) => readRelationships(archive, part, budget, signal);
   const result: EmbeddedWorkbookCharts = { charts: [], unavailable: 0 };
 
@@ -93,8 +91,8 @@ export async function readEmbeddedWorkbookCharts(archive: XlsxZip, main: string,
     if (!ids.length) { result.unavailable++; return; }
     for (const id of ids) {
       const part = id && target(chartLinks.get(id), 'chart');
-      const content = part && result.charts.length < MAX_CHARTS && bytes(part);
-      const fragment = content && await readPptxXmlFragment(content, limits);
+      const content = part && result.charts.length < maxCharts && bytes(part);
+      const fragment = content && await readPptxXmlFragment(content, config);
       if (part && fragment && fragment.kind === 'chart') {
         result.charts.push({ part, fragment, sheet: get(sheet, 'name') ?? '' });
       } else result.unavailable++;
@@ -109,8 +107,8 @@ export async function readEmbeddedWorkbookCharts(archive: XlsxZip, main: string,
       const relation = sheetLinks.get(qattr(sheet, R, 'id') ?? '');
       return relation && relationshipKind(relation) === 'chartsheet' ? [{ sheet, relation }] : [];
     });
-    result.unavailable += Math.max(0, candidates.length - MAX_CHART_SHEETS);
-    for (const { sheet, relation } of candidates.slice(0, MAX_CHART_SHEETS)) {
+    result.unavailable += Math.max(0, candidates.length - maxChartSheets);
+    for (const { sheet, relation } of candidates.slice(0, maxChartSheets)) {
       const part = target(relation, 'chartsheet');
       if (!part) { result.unavailable++; continue; }
       try { await charts(sheet, part); }

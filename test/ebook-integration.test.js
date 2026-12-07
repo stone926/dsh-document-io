@@ -178,7 +178,7 @@ test('section reads share root boundaries for long atomic annotations, anchor of
   const note = 'detail '.repeat(35);
   const html = '<p><a href="#next">Next target</a></p><p>Intro <span epub:type="footnote">' + note
     + '</span></p><h2 id="next">Destination</h2>';
-  const { root, route, read, service, args } = await setup(t, [html], {}, { maxLineChars: 100 });
+  const { root, route, read, service, args } = await setup(t, [html], {}, { readMaxLineLength: 100 });
   const sectionUri = route('sections/1/reading.txt');
   const section = await read(sectionUri);
   assert.ok(root.lines.some(line => line.text.includes('[note:') && line.text.length > 100));
@@ -501,7 +501,7 @@ test('tampered lazy evidence is rejected when selected and does not force unrela
 test('lazy metadata continuation keeps its published line width when the service configuration changes', async t => {
   const { services, workspace, worker, args, route, read } = await setup(t, [`<p>${'long source text '.repeat(40)}</p>`]);
   const metadataUri = route('sections/1/meta.json'), before = await read(metadataUri);
-  const reopened = new DocumentService({ parseTimeoutMs: 30000, maxLineChars: 128 }, { workspace, officeWorker: worker });
+  const reopened = new DocumentService({ parseTimeoutMs: 30000, readMaxLineLength: 128 }, { workspace, officeWorker: worker });
   services.push(reopened);
   const after = await reopened.readResource({ ...args, resourceUri: metadataUri, limit: 2000 });
   assert.equal(after.totalLines, before.totalLines);

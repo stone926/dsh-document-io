@@ -1,5 +1,4 @@
 import { DocumentError } from './errors.js';
-import { MAX_EMBEDDED_OFFICE_DEPTH } from './embedded-office-artifacts.js';
 import { workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRoute } from './workbook-routes.js';
 
 export interface ParsedResourceUri {
@@ -119,8 +118,9 @@ function validSegment(segment: string): boolean {
   return Boolean(segment) && !FORBIDDEN_MOUNT_CHARACTERS.test(segment) && segment !== '.' && segment !== '..';
 }
 
-function validMount(parts: string[]): boolean {
-  return parts.length % 2 === 1 && parts.length <= 1 + 2 * MAX_EMBEDDED_OFFICE_DEPTH
+function validMount(parts: string[], maxDepth?: number): boolean {
+  return parts.length % 2 === 1
+    && (maxDepth === undefined || parts.length <= 1 + 2 * maxDepth)
     && parts.every((part, index) => index % 2 === 0 ? validSegment(part) : part === EMBEDDED_DIRECTORY);
 }
 
@@ -132,9 +132,9 @@ export function isPrivateResourceMount(mount: string): boolean {
   return /^r_[0-9a-f]{24}$/.test(mount);
 }
 
-export function embeddedResourceMount(parentMount: string, filename: string): string {
+export function embeddedResourceMount(parentMount: string, filename: string, maxDepth?: number): string {
   const parts = [...parentMount.split('/'), EMBEDDED_DIRECTORY, filename];
-  if (!validMount(parts)) throw invalidUri('Invalid embedded document mount.');
+  if (!validMount(parts, maxDepth)) throw invalidUri('Invalid embedded document mount.');
   return parts.join('/');
 }
 

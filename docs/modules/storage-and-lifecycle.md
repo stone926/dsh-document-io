@@ -28,7 +28,7 @@
 
 Office 阅读配方记录输入策略。二进制 DOC 使用 `doc-field-visibility-1`，其他 Office 格式使用 `source-content-1`。顶层别名可按当前策略重新绑定并保留选择路由。文本、图片和导出共用这段绑定逻辑。
 
-PDF 全文的共享身份包含授权来源 identity/scope/world、source hash、来源版本、后端指纹、实际 lineWidth/maxLineChars 投影策略和 selection；offset/limit 不参与全文身份。页图渲染使用独立的缓存身份。相同字节来自不同授权来源或不同来源版本不会共享活动任务的取消及失败所有权。全部产物校验后一次提交 ready/sealed；每个读者仍复查来源版本和权限。
+PDF 全文的共享身份包含授权来源 identity/scope/world、source hash、来源版本、后端指纹、实际 `lineWidth`/`readMaxLineLength` 投影策略和 selection；offset/limit 不参与全文身份。页图渲染使用独立的缓存身份。相同字节来自不同授权来源或不同来源版本不会共享活动任务的取消及失败所有权。全部产物校验后一次提交 ready/sealed；每个读者仍复查来源版本和权限。
 
 `ArtifactCache` 是本进程命名空间的 LRU，写入前按产物和 manifest 的总大小判断是否可缓存。旧 Office 归一化命中时固定缓存条目，将文件复制到请求的私有输入目录。文件系统支持时使用写时复制。`get` 的 `admit` 回调在读取任何产物之前取得条目的元数据和各产物的记录大小，它抛出的错误即为调用结果；PDF 全文命中缓存时据此核对页数、产物总字节和阅读文本字节预算。PDF 文本提取的各产物由 `readArtifactsWithin` 按顺序读取并共用 `maxArtifactBytes`：每份产物在读取前以文件大小核对自身上限与此前产物用剩的预算。`SingleFlight` 为相同计算聚合 waiter；单个取消只退出自己的等待，最后一个 waiter 离开才取消共同计算。
 
@@ -58,7 +58,7 @@ Word 读取线程把行式源图和正文投影分别写到任务目录。`Resou
 
 一次 `ResourcePayloads.load` 按引用顺序深度优先解码：解码一个节点引用的子节点时，其后至多 7 个兄弟节点同时在读取并校验摘要（`FILE_TASKS` 为 8），子节点齐备后节点自身的解码不等待 I/O。已完成的节点解码在本次 `load` 内缓存，重复引用通过 `structuredClone` 得到独立可变值；解码路径上的节点被再次引用时判为无效树。`ResourcePayloads` 自身没有跨调用的缓存。
 
-`ResourceRegistry` 按 mount 的绝对目录保留最近解码的状态（[decoded-states.ts](../../src/decoded-states.ts)）。保留项的键是 `registry.json` 指向的 payload 根名，也就是整棵状态树的摘要；保留的内容是已读取并逐节点校验过的状态的紧凑 JSON 文本，每次 `load` 从文本解析出一份独立的可变状态。指针未变时 `load` 只读取 `registry.json`，不再读取和校验节点文件；指针变化（本进程或其他进程提交了新状态）时重新读取整棵树并逐节点校验。`locked` 提交成功后以刚写入的状态更新保留项，提交失败时保留项仍对应未变的指针。同一插件实例的各工作区、基础服务和已绑定环境共享 16 × 1024² 个 UTF-16 码元的预算，超出时淘汰最久未使用的 mount，单个状态超过上限时不保留。payload 树解码得到的值与所存状态的 JSON 值一致，是文本可以代替解码的前提。
+`ResourceRegistry` 按 mount 的绝对目录保留最近解码的状态（[decoded-states.ts](../../src/decoded-states.ts)）。保留项的键是 `registry.json` 指向的 payload 根名，也就是整棵状态树的摘要；保留的内容是已读取并逐节点校验过的状态的紧凑 JSON 文本，每次 `load` 从文本解析出一份独立的可变状态。指针未变时 `load` 只读取 `registry.json`，不再读取和校验节点文件；指针变化（本进程或其他进程提交了新状态）时重新读取整棵树并逐节点校验。`locked` 提交成功后以刚写入的状态更新保留项，提交失败时保留项仍对应未变的指针。同一插件实例的各工作区、基础服务和已绑定环境共享由 `decodedStateCacheChars`（默认 16 × 1024² 个 UTF-16 码元，0 为禁用）指定的预算，超出时淘汰最久未使用的 mount，单个状态超过上限时不保留。payload 树解码得到的值与所存状态的 JSON 值一致，是文本可以代替解码的前提。
 
 节点以其 JSON 字节的 SHA-256 命名。`save` 的编码器取得名称后继续编码，节点文件由 [addressed-files.ts](../../src/addressed-files.ts) 的 `storeAddressed` 写入，同时在写的节点至多 8 个（[bounded-tasks.ts](../../src/bounded-tasks.ts)）；`save` 在全部节点写完后返回根节点名，任一节点失败时不再开始新的写入，等待在写的节点结束后抛出首个错误。`storeAddressed` 校验已有的同名普通文件。缺失或字节不符时先写入同目录的独占暂存文件，再原子重命名为摘要文件。同名的非普通文件会触发存储错误。同一进程内对同一文件的并发保存合并为一次写入。`putBytes` 的 artifact 与电子书图片 recipe、绑定索引、规范化 PNG 经同一函数保存。全部 payload 写完后才原子替换注册表指针。取消、预算超限或写入失败保留上一次注册表；未被引用的完整 payload 可能保留在 mount 目录，后续相同内容可复用。暂存文件在异常路径清理。
 

@@ -192,7 +192,7 @@ export function windowCandidate(
   for (let number = offset; number <= totalLines && lines.length < available; number++) {
     const text = resource.lines[number - (resource.lineWindow?.start ?? 1)]!;
     bytes += numberedLineBytes({ number, text });
-    if (lines.length && bytes > owner.config.maxOutputBytes) break;
+    if (lines.length && bytes > owner.config.readMaxBytes) break;
     lines.push({ number, text });
   }
   const last = offset + lines.length - 1;

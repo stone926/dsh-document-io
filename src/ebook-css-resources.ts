@@ -1,10 +1,13 @@
 import { posix } from 'node:path';
+import { positiveConfigValue } from './config.js';
 import type { EbookDocument } from './ebook-parser.js';
 import { DocumentError } from './errors.js';
+import type { DocumentConfig } from './service-types.js';
 
 export interface EbookCssReference { source: string; href: string; section: number }
 interface CssTarget { source: string; kind: 'resource' | 'import'; urlSyntax: boolean }
 const MAX_SHEET_BYTES = 16 << 20, MAX_TOTAL_BYTES = 64 << 20, MAX_REFERENCES = 100_000, MAX_IMPORT_DEPTH = 32;
+type CssBudgetConfig = Partial<Pick<DocumentConfig, 'maxXmlBytes' | 'maxArtifactBytes' | 'maxXmlDepth' | 'maxXmlNodes'>>;
 const asciiWhitespace = (value: string | undefined) => value !== undefined && /^[\t\n\f\r ]$/.test(value);
 const trimAscii = (value: string) => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
 function budget(message: string): never { throw new DocumentError('DOCUMENT_TOO_LARGE', message, { backend: 'node-ebook-css' }); }
@@ -107,10 +110,10 @@ function importEnd(css: string, start: number) {
   }
   return at;
 }
-function targets(css: string): CssTarget[] {
-  if (Buffer.byteLength(css) > MAX_SHEET_BYTES) budget('Electronic book CSS exceeds its per-stylesheet byte budget.');
+function targets(css: string, maxSheetBytes = MAX_SHEET_BYTES, maxReferences = MAX_REFERENCES): CssTarget[] {
+  if (Buffer.byteLength(css) > maxSheetBytes) budget('Electronic book CSS exceeds its per-stylesheet byte budget.');
   const result: CssTarget[] = []; let at = 0;
-  const push = (target: CssTarget) => { if (result.length >= MAX_REFERENCES) budget('Electronic book CSS URL count exceeds its budget.'); result.push(target); };
+  const push = (target: CssTarget) => { if (result.length >= maxReferences) budget('Electronic book CSS URL count exceeds its budget.'); result.push(target); };
   while (at < css.length) {
     if (css.startsWith('/*', at)) { at = trivia(css, at); continue; }
     if (css[at] === '"' || css[at] === "'") { at = quoted(css, at, false).end; continue; }
@@ -143,7 +146,11 @@ function targets(css: string): CssTarget[] {
   return result;
 }
 
-export function ebookCssUrls(css: string): string[] { return targets(css).filter(value => value.urlSyntax).map(value => value.source); }
+export function ebookCssUrls(css: string, config?: CssBudgetConfig): string[] {
+  const maxSheetBytes = positiveConfigValue(config?.maxXmlBytes, MAX_SHEET_BYTES);
+  const maxReferences = positiveConfigValue(config?.maxXmlNodes, MAX_REFERENCES);
+  return targets(css, maxSheetBytes, maxReferences).filter(value => value.urlSyntax).map(value => value.source);
+}
 
 function packagePath(base: string, reference: string): string | undefined {
   const source = trimAscii(reference);
@@ -156,26 +163,30 @@ function packagePath(base: string, reference: string): string | undefined {
 }
 function opaque(source: string) { return /^(?:kindle:|data:)/i.test(source) && !/[\\\u0000-\u001f\u007f]/u.test(source); }
 
-export function collectEbookCssReferences(document: EbookDocument, packageStyles: Map<string, string> = new Map()): EbookCssReference[] {
+export function collectEbookCssReferences(document: EbookDocument, packageStyles: Map<string, string> = new Map(), config?: CssBudgetConfig): EbookCssReference[] {
+  const maxSheetBytes = positiveConfigValue(config?.maxXmlBytes, MAX_SHEET_BYTES);
+  const maxTotalBytes = positiveConfigValue(config?.maxArtifactBytes, MAX_TOTAL_BYTES);
+  const maxReferences = positiveConfigValue(config?.maxXmlNodes, MAX_REFERENCES);
+  const maxImportDepth = positiveConfigValue(config?.maxXmlDepth, MAX_IMPORT_DEPTH);
   const found = new Map<string, EbookCssReference>(), parsed = new Map<string, CssTarget[]>(), visited = new Map<string, Set<string>>();
   let totalBytes = 0, visits = 0;
   const add = (value: string, href: string, section: number) => {
     const source = trimAscii(value);
     if (!source || source.startsWith('#') || !opaque(source) && packagePath(href, source) === undefined) return;
     const key = JSON.stringify([href, source]);
-    if (!found.has(key)) { if (found.size >= MAX_REFERENCES) budget('Electronic book CSS resource count exceeds its budget.'); found.set(key, { source, href, section }); }
+    if (!found.has(key)) { if (found.size >= maxReferences) budget('Electronic book CSS resource count exceeds its budget.'); found.set(key, { source, href, section }); }
   };
   const visit = (href: string, css: string, section: number, depth: number, identity = href) => {
     const sources = visited.get(identity);
     if (sources?.has(css)) return;
-    if (depth > MAX_IMPORT_DEPTH) budget('Electronic book CSS import depth exceeds its budget.');
-    if (++visits > MAX_REFERENCES) budget('Electronic book CSS source count exceeds its budget.');
+    if (depth > maxImportDepth) budget('Electronic book CSS import depth exceeds its budget.');
+    if (++visits > maxReferences) budget('Electronic book CSS source count exceeds its budget.');
     if (sources) sources.add(css); else visited.set(identity, new Set([css]));
     let values = parsed.get(css);
     if (!values) {
       totalBytes += Buffer.byteLength(css);
-      if (totalBytes > MAX_TOTAL_BYTES) budget('Electronic book CSS sources exceed their aggregate byte budget.');
-      values = targets(css); parsed.set(css, values);
+      if (totalBytes > maxTotalBytes) budget('Electronic book CSS sources exceed their aggregate byte budget.');
+      values = targets(css, maxSheetBytes, maxReferences); parsed.set(css, values);
     }
     for (const target of values) {
       if (target.kind === 'resource') add(target.source, href, section);

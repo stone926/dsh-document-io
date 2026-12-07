@@ -3,7 +3,7 @@ import type { PptxBox } from './pptx-types.js';
 const CUT_INSET = 0.15;
 const CONTAINER_SHARE = 0.6;
 const SPANNER_WIDTH_SHARE = 0.8;
-const MAX_DEPTH = 48;
+const MAX_DEPTH = 256;
 const ROW_TOLERANCE = 45720;
 const HORIZONTAL = 0, VERTICAL = 1;
 type Axis = typeof HORIZONTAL | typeof VERTICAL;

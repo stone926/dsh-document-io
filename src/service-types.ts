@@ -1,8 +1,8 @@
-import type { DocBookmarkConfig } from './doc-bookmark-types.js';
 import type { Selection } from './grid-types.js';
 import type { Crop, EmbeddedOfficeOrigin, WorksheetRenderPreparation, WorksheetVisibility } from './resource-types.js';
 export type { Selection } from './grid-types.js';
 export type { Crop } from './resource-types.js';
+export type { DocumentConfig, GridConfig, PartialDocumentConfig } from './config.js';
 import type { WorkerResult, WorkerClient } from './worker-types.js';
 import type { OfficeNormalizer, OfficePdfAdapter, OfficeRangeRenderer } from './office-adapter.js';
 import type { WordReaderClient } from './word-reader-types.js';
@@ -24,23 +24,6 @@ export interface DocFieldVisibilityPreparation {
 export interface SourceSnapshot { file: string; directory: string; hash: string; cfb?: boolean; outputDir?: string; version?: string; containerPreparation?: ContainerPreparation;
   docFieldVisibilityPreparation?: DocFieldVisibilityPreparation }
 export interface ImageLimits { maxImageBytes?: number; maxMessageImageBytes?: number; maxImagePixels?: number; maxImageDimension?: number; mediaTypes?: readonly import('@deepseek-ai/dsh-attachment').ImageMediaType[] }
-export interface GridConfig { maxCellCharacters?: number }
-export interface DocumentConfig extends DocBookmarkConfig {
-  maxInputBytes: number; maxDocumentPages: number; maxQueuedJobs: number;
-  parseTimeoutMs: number; pdfTextTimeoutMs: number; officeRenderTimeoutMs: number; pdfPageRenderTimeoutMs: number; metadataTimeoutMs: number;
-  lockTimeoutMs: number;
-  cacheMaxBytes: number; maxViewBytes: number; maxArtifactBytes: number; maxImageBytes: number;
-  maxImagePixels: number; renderDpi: number; maxLineChars: number; maxOutputBytes: number; maxLines: number;
-  enableWorksheetRangeImages: boolean; totalTimeoutMs: number;
-  maxWorkbookSheets: number; maxWorkbookCells: number; maxSelectedCells: number; maxRangeCells: number;
-  maxSharedStrings: number; maxSharedStringBytes: number; maxXmlBytes: number; maxXmlDepth: number; maxWorkbookObjects: number;
-  maxXmlNodes?: number; maxXmlTextChars?: number; maxWordObjects?: number;
-  exportTimeoutMs?: number;
-  resourceNamespace?: string; documentReadBytes?: number; maxImageDimension?: number;
-  maxArchiveEntries?: number; maxUncompressedBytes?: number; grid?: GridConfig;
-  readLimit?: number; readMaxLineLength?: number; readMaxBytes?: number;
-  lineWidth?: number;
-}
 export interface ServiceArgs {
   source: Source; format: string; workspace?: string; signal?: AbortSignal;
   page?: number; slidePages?: readonly number[]; selection?: Selection; sheet?: string; range?: string;

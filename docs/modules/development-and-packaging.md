@@ -3,7 +3,7 @@
 ## 配置和依赖的事实来源
 
 - [package.json](../../package.json)：Node 包、宿主 peers、grid 依赖、电子书依赖兼容范围和发布白名单。
-- [config.ts](../../src/config.ts) 的 `Config` 与 `DEFAULT_CONFIG`：宿主可配置字段及其默认值，adapter 上限默认取自同一对象；[document-service.ts](../../src/document-service.ts) 的 `DEFAULTS`：服务内部默认；宿主 grid 默认直接引用 `GRID_DEFAULTS`，边界和单位见 [表格模块](workbooks-and-grids.md)。
+- [config.ts](../../src/config.ts) 的 `Config`、`DEFAULT_CONFIG`、`resolveConfig` 与 `resolveWorkerHeapMb`：所有插件配置字段及其默认值的单一定义来源，同时导出给宿主 UI、adapter、服务与 worker 使用；[document-service.ts](../../src/document-service.ts) 的 `DEFAULTS` 直接转出 `DEFAULT_CONFIG`，[grid.ts](../../src/grid.ts) 的 `GRID_DEFAULTS` 各项默认均引自 `DEFAULT_CONFIG`，边界和单位见 [表格模块](workbooks-and-grids.md)。
 - [cli.ts](../../src/cli.ts) 提供 `docio doctor` 诊断入口。
 - [doctor.ts](../../src/doctor.ts) 检查 Node PDFium 的 `pdfText` 和 `pdfRender`，以及 XLSX 和 PPTX 的合成自检。合成 DOC 自检验证原始二进制正文。共享 provider 的挂载状态由目标宿主确认。
 

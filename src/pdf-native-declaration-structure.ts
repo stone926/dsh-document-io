@@ -73,7 +73,7 @@ class StructureIndex {
   constructor(private readonly context: PDFContext, private readonly pages: Set<string>) {}
 
   walk(raw: PDFObject | undefined, inheritedPage: string | undefined, path: string, depth = 0): void {
-    if (depth > 96 || --this.remaining < 0) unusablePdfSource();
+    if (depth > 256 || --this.remaining < 0) unusablePdfSource();
     const object = this.context.lookup(raw);
     const numeric = pdfInteger(object);
     if (numeric !== undefined) return this.addItem(inheritedPage, numeric);

@@ -142,7 +142,7 @@ test('PDFium reads independently framed panels in row order with source fragment
   document.catalog.set(PDFName.of('OCProperties'), document.context.obj({ OCGs: [optional], D: { OFF: [optional] } }));
   document.getPage(6).node.Resources().set(PDFName.of('Properties'), document.context.obj({ Guides: optional }));
   const bytes = await document.save({ useObjectStreams: false });
-  const { service, args } = await setup(t, bytes, { lineWidth: 64, maxLineChars: 64 });
+  const { service, args } = await setup(t, bytes, { lineWidth: 64, readMaxLineLength: 64 });
   const first = await service.readResource({ ...args, page: 1, limit: 5 });
   const second = await service.readResource({ ...args, resourceUri: first.resourceUri, offset: 6 });
   const complete = await service.readResource({ ...args, page: 1 });

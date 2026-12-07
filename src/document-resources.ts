@@ -113,7 +113,7 @@ export class DocumentResources {
     return projectReading(this, state, parsed, pictureResources, prefix, undefined, embedded);
   }
   private assertReadingPolicy(state: ResourceState) {
-    if (state.recipe.lineWidth !== this.config.maxLineChars || JSON.stringify(state.recipe.grid) !== JSON.stringify(this.config.grid ?? {})) {
+    if (state.recipe.lineWidth !== this.config.readMaxLineLength || JSON.stringify(state.recipe.grid) !== JSON.stringify(this.config.grid)) {
       fail('RESOURCE_RECIPE_CHANGED', 'The frozen reading policy differs from this deployment. Read the native path to establish a new representation.');
     }
   }
@@ -281,8 +281,8 @@ export class DocumentResources {
     windowed = false,
   ): Promise<Value> {
     const offset = positive(args.offset ?? 1, 'offset');
-    const limit = positive(args.limit ?? this.config.maxLines, 'limit');
-    if (limit > this.config.maxLines) fail('INVALID_ARGUMENT', 'limit exceeds the configured read cap.');
+    const limit = positive(args.limit ?? this.config.readLimit, 'limit');
+    if (limit > this.config.readLimit) fail('INVALID_ARGUMENT', 'limit exceeds the configured read cap.');
     const address = args.resourceUri && parseResourceUri(args.resourceUri);
     if (address && address.route === VERSION_HISTORY_ROUTE) {
       if (!windowed) fail('INVALID_ARGUMENT', 'Use a plain text read with offset and limit for the version list.');
@@ -297,7 +297,7 @@ export class DocumentResources {
         ...(!bound.source.isArchived && { sourceHash: state.source.sourceHash }) };
     };
     const result = await this.readBound(bound, makeResult,
-      windowed ? { offset, limit, maxBytes: this.config.maxOutputBytes } : undefined);
+      windowed ? { offset, limit, maxBytes: this.config.readMaxBytes } : undefined);
     if ('references' in result) {
       result.references = result.references.map(reference => {
         if (reference.status !== 'available' || !reference.uri.startsWith('docio://')) return reference;

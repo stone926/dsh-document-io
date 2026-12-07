@@ -14,8 +14,8 @@ async function setup(t, texts, config = {}) {
     stat: async () => ({ kind: 'file', version: 'v1', size: 12 }), open: async function* () { yield Buffer.from('%PDF-fixture'); } };
   const worker = { async request(op, data) {
     calls.push({ op, page: data.page });
-    if (op === 'health') return { ...nativePdfHealth(data.config, `native-${data.config.maxLineChars}`), renderFingerprint: 'renderer-test' };
-    if (op === 'pdf_text_document' || op === 'pdf_text_page') return writePdfNativeFixture(data, { texts, fingerprint: `native-${data.config.maxLineChars}` });
+    if (op === 'health') return { ...nativePdfHealth(data.config, `native-${data.config.readMaxLineLength}`), renderFingerprint: 'renderer-test' };
+    if (op === 'pdf_text_document' || op === 'pdf_text_page') return writePdfNativeFixture(data, { texts, fingerprint: `native-${data.config.readMaxLineLength}` });
     if (op === 'render_page') {
       const image = Buffer.alloc(24); Buffer.from('89504e470d0a1a0a', 'hex').copy(image); image.write('IHDR', 12); image.writeUInt32BE(20, 16); image.writeUInt32BE(10, 20);
       await writeFile(join(data.outputDir, 'image.png'), image);

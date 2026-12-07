@@ -12,9 +12,9 @@ import type { XmlNode } from './word-xml.js';
 const OBFS = 'application/vnd.openxmlformats-officedocument.obfuscatedfont';
 const SFNT = 'application/x-font-ttf';
 const FACE_NAMES = ['embedRegular', 'embedBold', 'embedItalic', 'embedBoldItalic'] as const;
-const MAX_FONT_TABLE_BYTES = 4 * 1024 * 1024;
-const TOTAL_FONT_BYTES = 64 * 1024 * 1024;
-const MAX_FONT_READS = 64;
+const MAX_FONT_TABLE_BYTES = 16 * 1024 * 1024;
+const TOTAL_FONT_BYTES = 256 * 1024 * 1024;
+const MAX_FONT_READS = 256;
 
 type FaceName = (typeof FACE_NAMES)[number];
 type Face = { part: string; relationshipId: string; key?: string };

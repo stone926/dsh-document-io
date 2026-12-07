@@ -102,12 +102,11 @@ test('snapshot detects drift, unknown-size oversized inputs, and malformed worke
   assert.deepEqual(await readdir(join(service.root, 'jobs')), []);
 });
 
-test('page rendering intersects attachment, plugin and worker dimension budgets before health, render and cache lookup', async t => {
+test('page rendering intersects attachment and plugin dimension budgets before health, render and cache lookup', async t => {
   const workspace = await temporary(t);
   const worker = fakeBackend(), request = worker.request.bind(worker), observed = [];
   worker.request = async (op, data, options) => {
     assert.ok(Number.isInteger(data.config.maxImageDimension));
-    assert.ok(data.config.maxImageDimension <= 16384, 'worker rejects oversized dimension even on health');
     observed.push([op, data.config.maxImageDimension]);
     return request(op, data, options);
   };
@@ -115,15 +114,15 @@ test('page rendering intersects attachment, plugin and worker dimension budgets 
   t.after(() => service.close());
   const args = { source: source(), format: 'pdf', page: 1, derivation: { wordLayout: 'fixture-layout' } };
   await service.derive('render_page', { ...args, imageLimits: { maxImageDimension: 100000 } });
-  assert.deepEqual(observed, [['health', 8192], ['render_page', 8192]]);
+  assert.deepEqual(observed, [['health', 16384], ['render_page', 16384]]);
   observed.length = 0;
-  await service.derive('render_page', { ...args, imageLimits: { maxImageDimension: 8192 } });
-  assert.deepEqual(observed, [['health', 8192]], 'equivalent effective budgets reuse the rendered artifact');
+  await service.derive('render_page', { ...args, imageLimits: { maxImageDimension: 16384 } });
+  assert.deepEqual(observed, [['health', 16384]], 'equivalent effective budgets reuse the rendered artifact');
   observed.length = 0;
   await service.derive('render_page', { ...args, imageLimits: { maxImageDimension: 1024 } });
   assert.deepEqual(observed, [['health', 1024], ['render_page', 1024]]);
 
-  for (const [configured, expected] of [[512, 512], [32768, 16384]]) {
+  for (const [configured, expected] of [[512, 512], [32768, 32768]]) {
     const scoped = new DocumentService({ maxImageDimension: configured }, { workspace, rendererWorker: worker });
     t.after(() => scoped.close());
     observed.length = 0;

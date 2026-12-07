@@ -4,6 +4,13 @@ import type { DocFieldConfig } from './doc-fields-types.js';
 export interface DocBookmarkConfig extends DocTextLimits, DocFieldConfig {
   maxInputBytes?: number;
   maxUncompressedBytes?: number;
+  maxArtifactBytes?: number;
+  maxArchiveEntries?: number;
+  maxXmlDepth?: number;
+  maxImageBytes?: number;
+  maxImagePixels?: number;
+  maxImageDimension?: number;
+  maxWordObjects?: number;
   maxWordBookmarks?: number;
   maxWordBookmarkAppendBytes?: number;
   maxWordBookmarkAppendSectors?: number;

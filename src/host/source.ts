@@ -212,7 +212,7 @@ export async function resolveReadSource(
   service: WorkspaceServices,
 ): Promise<ResolvedReadSource> {
   if (!isDocioPath(path)) {
-    return resolveSource(ctx, exec, path, caps.maxSourceBytes, caps.resourceNamespace);
+    return resolveSource(ctx, exec, path, caps.maxInputBytes, caps.resourceNamespace);
   }
   if (!isValidDocioPath(path)) {
     throw new HostDocumentError('INVALID_ARGS', 'file_path is not a valid absolute docio resource URI');
@@ -232,7 +232,7 @@ export async function resolveReadSource(
   if (!resource || typeof resource.sourcePath !== 'string') {
     throw new HostDocumentError('DOCUMENT_RESOURCE_UNAVAILABLE', 'Document resource could not be resolved');
   }
-  const resolved = await resolveSource(ctx, exec, resource.sourcePath, caps.maxSourceBytes, caps.resourceNamespace);
+  const resolved = await resolveSource(ctx, exec, resource.sourcePath, caps.maxInputBytes, caps.resourceNamespace);
   if (resolved.target.targetKey !== resource.sourceIdentity) {
     throw new HostDocumentError(
       'DOCUMENT_RESOURCE_UNAVAILABLE',

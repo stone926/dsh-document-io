@@ -93,12 +93,17 @@ test('embedded filenames and nested leaves cannot cross a path boundary', () => 
     assert.throws(() => embeddedResourceMount('deck.pptx', name), invalid);
   }
   const twice = embeddedResourceMount(embeddedResourceMount('deck.pptx', 'one'), 'two');
-  assert.throws(() => embeddedResourceMount(twice, 'three'), invalid);
+  assert.throws(() => embeddedResourceMount(twice, 'three', 2), invalid);
+  assert.equal(embeddedResourceMount(twice, 'three'), 'deck.pptx/embedded/one/embedded/two/embedded/three');
+  assert.deepEqual(parseResourceUri('docio://deck/embedded/one/embedded/two/embedded/three/reading.txt'), {
+    mount: 'deck/embedded/one/embedded/two/embedded/three',
+    route: 'reading.txt',
+  });
   for (const path of [
     'deck%2Fpptx/reading.txt', 'deck/embedded', 'deck/embedded//reading.txt', 'deck/embedded/%2e%2e/reading.txt',
     'deck/embedded/a%2Fb/reading.txt', 'deck/embedded/%5c/reading.txt', 'deck/embedded/%00/reading.txt',
     'deck/embedded/%/reading.txt', 'deck/embedded/one/%72eading.txt', 'deck/embedded/one/source.bin',
-    'deck/embedded/one/embedded/two/embedded/three/reading.txt', 'deck/embedded/one//reading.txt',
+    'deck/embedded/one//reading.txt',
   ]) {
     assert.throws(() => parseResourceUri('docio://' + path), invalid, path);
   }

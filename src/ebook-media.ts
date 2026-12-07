@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import { DEFAULT_CONFIG, positiveConfigValue } from './config.js';
 import { DocumentError } from './errors.js';
 import { prepareEbookMetadataXml } from './ebook-xml.js';
 import type { DocumentConfig } from './service-types.js';
@@ -17,8 +18,10 @@ function budget(message: string): never { throw new DocumentError('DOCUMENT_TOO_
 const trimAscii = (value: string) => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
 export function declaredEbookMediaType(mimeType: string): EbookMediaType | undefined { const key = trimAscii(mimeType).toLowerCase(); return Object.hasOwn(mediaTypes, key) ? mediaTypes[key] : undefined; }
 export function ebookMediaByteBudget(config: Pick<DocumentConfig, 'maxInputBytes' | 'maxArtifactBytes'>): number {
-  const bounded = (value: number | undefined, fallback: number) => Number.isSafeInteger(value) && value! > 0 ? value! : fallback;
-  return Math.min(bounded(config.maxInputBytes, 256 << 20), bounded(config.maxArtifactBytes, 64 << 20), 256 << 20);
+  return Math.min(
+    positiveConfigValue(config.maxInputBytes, DEFAULT_CONFIG.maxInputBytes),
+    positiveConfigValue(config.maxArtifactBytes, DEFAULT_CONFIG.maxArtifactBytes),
+  );
 }
 
 export function ebookMediaType(bytes: Uint8Array, declaredMime: string): EbookMediaType | undefined {

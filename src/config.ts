@@ -1,17 +1,110 @@
 import Schema from '@deepseek-ai/schemastery';
-import type { DocumentConfig } from './service-types.js';
-import { GRID_DEFAULTS } from './grid.js';
 
 const MEBIBYTE = 1024 * 1024;
 const GIBIBYTE = 1024 * MEBIBYTE;
+export const MAX_TIMEOUT_MS = 2_147_483_647;
+export const MIN_LINE_WIDTH = 64;
+export const MIN_RENDER_DPI = 24;
+export const MAX_RENDER_DPI = 2400;
 
-export const DEFAULT_CONFIG = Object.freeze({
+export interface GridConfig {
+  maxCellCharacters: number;
+  maxMergeChecks: number;
+}
+
+export interface DocumentConfig {
+  resourceNamespace: string;
+  enableWorksheetRangeImages: boolean;
+  documentReadBytes: number;
+  readLimit: number;
+  readMaxLineLength: number;
+  lineWidth: number;
+  readMaxBytes: number;
+  maxInputBytes: number;
+  maxDocumentPages: number;
+  maxViewBytes: number;
+  maxArtifactBytes: number;
+  maxEmbeddedDepth: number;
+  renderDpi: number;
+  maxImageBytes: number;
+  maxImagePixels: number;
+  maxImageDimension: number;
+  maxArchiveEntries: number;
+  maxUncompressedBytes: number;
+  maxXmlBytes: number;
+  maxXmlDepth: number;
+  maxXmlNodes: number;
+  maxXmlTextChars: number;
+  maxWordObjects: number;
+  grid: GridConfig;
+  maxWorkbookSheets: number;
+  maxWorkbookCells: number;
+  maxSelectedCells: number;
+  maxRangeCells: number;
+  maxWorkbookObjects: number;
+  maxSharedStrings: number;
+  maxSharedStringBytes: number;
+  maxQueuedJobs: number;
+  workerThreads: number;
+  workerMemoryLimitMb: number;
+  cacheMaxBytes: number;
+  decodedStateCacheChars: number;
+  parseTimeoutMs: number;
+  officeRenderTimeoutMs: number;
+  pdfPageRenderTimeoutMs: number;
+  pdfTextTimeoutMs: number;
+  metadataTimeoutMs: number;
+  lockTimeoutMs: number;
+  totalTimeoutMs: number;
+  exportTimeoutMs: number;
+}
+
+export type PartialDocumentConfig = Omit<Partial<DocumentConfig>, 'grid'> & {
+  grid?: Partial<GridConfig>;
+};
+
+export type AdapterCaps = DocumentConfig;
+
+export const DEFAULT_CONFIG: Readonly<DocumentConfig> = Object.freeze({
   resourceNamespace: 'dsh-local-v4',
   enableWorksheetRangeImages: true,
   documentReadBytes: 16384,
-  maxInputBytes: 100 * MEBIBYTE,
+  readLimit: 2000,
+  readMaxLineLength: 2000,
+  lineWidth: 2000,
+  readMaxBytes: 51200,
+  maxInputBytes: 256 * MEBIBYTE,
   maxDocumentPages: 2000,
+  maxViewBytes: 128 * MEBIBYTE,
+  maxArtifactBytes: 256 * MEBIBYTE,
+  maxEmbeddedDepth: 4,
+  renderDpi: 144,
+  maxImageBytes: 32 * MEBIBYTE,
+  maxImagePixels: 32 * MEBIBYTE,
+  maxImageDimension: 16384,
+  maxArchiveEntries: 50000,
+  maxUncompressedBytes: 2 * GIBIBYTE,
+  maxXmlBytes: 512 * MEBIBYTE,
+  maxXmlDepth: 256,
+  maxXmlNodes: 10000000,
+  maxXmlTextChars: 32 * MEBIBYTE,
+  maxWordObjects: 400000,
+  grid: Object.freeze({
+    maxCellCharacters: 1024,
+    maxMergeChecks: 2000000,
+  }),
+  maxWorkbookSheets: 256,
+  maxWorkbookCells: 1000000,
+  maxSelectedCells: 1000000,
+  maxRangeCells: 2000000,
+  maxWorkbookObjects: 10000,
+  maxSharedStrings: 200000,
+  maxSharedStringBytes: 32 * MEBIBYTE,
   maxQueuedJobs: 32,
+  workerThreads: 2,
+  workerMemoryLimitMb: 0,
+  cacheMaxBytes: 2 * GIBIBYTE,
+  decodedStateCacheChars: 16 * MEBIBYTE,
   parseTimeoutMs: 180000,
   officeRenderTimeoutMs: 120000,
   pdfPageRenderTimeoutMs: 30000,
@@ -20,128 +113,260 @@ export const DEFAULT_CONFIG = Object.freeze({
   lockTimeoutMs: 120000,
   totalTimeoutMs: 240000,
   exportTimeoutMs: 900000,
-  grid: Object.freeze({
-    maxCellCharacters: GRID_DEFAULTS.maxCellCharacters,
-  }),
-  maxSelectedCells: 1000000,
-  maxWorkbookCells: 1000000,
-  maxRangeCells: 2000000,
-  maxWorkbookSheets: 256,
-  maxArchiveEntries: 50000,
-  maxUncompressedBytes: GIBIBYTE,
-  maxSharedStrings: 200000,
-  maxSharedStringBytes: 16 * MEBIBYTE,
-  maxXmlBytes: 512 * MEBIBYTE,
-  maxXmlDepth: 64,
-  maxWorkbookObjects: 10000,
-  maxXmlNodes: 10000000,
-  maxXmlTextChars: 16777216,
-  maxWordObjects: 400000,
-  cacheMaxBytes: 2 * GIBIBYTE,
-  renderDpi: 144,
-  readLimit: 2000,
-  readMaxLineLength: 2000,
-  readMaxBytes: 51200,
-} as const);
-
-const gridSchema = Schema.object({
-  maxCellCharacters: Schema.number().step(1).min(64).max(Number.MAX_SAFE_INTEGER)
-    .default(DEFAULT_CONFIG.grid.maxCellCharacters),
 });
 
-const PDF_TEXT_TIMEOUT_DESCRIPTION =
-  'Worker deadline for one native PDF text extraction, bounded by the total call deadline.';
-const METADATA_TIMEOUT_DESCRIPTION =
-  'Per-request deadline for worker metadata operations (health, inspect, prepare_legacy); '
-  + 'bounds a whole request, not its queued time.';
-const LOCK_TIMEOUT_DESCRIPTION =
-  'Maximum wait for a durable resource mount or alias lock before DOCUMENT_BUSY is reported; '
-  + 'the caller signal and totalTimeoutMs still bound the operation.';
-const MAX_XML_BYTES_DESCRIPTION =
-  'Decompressed XML byte budget for one document part; a memory-protection ceiling on expanded XML, '
-  + 'not an input-file limit (containers are bounded by maxInputBytes).';
-
-export const Config = Schema.object({
-  resourceNamespace: Schema.string().default(DEFAULT_CONFIG.resourceNamespace),
-  enableWorksheetRangeImages: Schema.boolean().default(DEFAULT_CONFIG.enableWorksheetRangeImages)
-    .description('Allow exact worksheet range images through the shared DSH Office Kit service.'),
-  documentReadBytes: Schema.number().default(DEFAULT_CONFIG.documentReadBytes),
-  maxInputBytes: Schema.number().default(DEFAULT_CONFIG.maxInputBytes),
-  maxDocumentPages: Schema.number().default(DEFAULT_CONFIG.maxDocumentPages),
-  maxQueuedJobs: Schema.number().default(DEFAULT_CONFIG.maxQueuedJobs),
-  parseTimeoutMs: Schema.number().default(DEFAULT_CONFIG.parseTimeoutMs),
-  officeRenderTimeoutMs: Schema.number().default(DEFAULT_CONFIG.officeRenderTimeoutMs),
-  pdfPageRenderTimeoutMs: Schema.number().default(DEFAULT_CONFIG.pdfPageRenderTimeoutMs),
-  pdfTextTimeoutMs: Schema.number().default(DEFAULT_CONFIG.pdfTextTimeoutMs)
-    .description(PDF_TEXT_TIMEOUT_DESCRIPTION),
-  metadataTimeoutMs: Schema.number().default(DEFAULT_CONFIG.metadataTimeoutMs)
-    .description(METADATA_TIMEOUT_DESCRIPTION),
-  lockTimeoutMs: Schema.number().default(DEFAULT_CONFIG.lockTimeoutMs)
-    .description(LOCK_TIMEOUT_DESCRIPTION),
-  totalTimeoutMs: Schema.number().default(DEFAULT_CONFIG.totalTimeoutMs),
-  exportTimeoutMs: Schema.number().default(DEFAULT_CONFIG.exportTimeoutMs),
-  grid: gridSchema,
-  maxSelectedCells: Schema.number().default(DEFAULT_CONFIG.maxSelectedCells),
-  maxWorkbookCells: Schema.number().default(DEFAULT_CONFIG.maxWorkbookCells),
-  maxRangeCells: Schema.number().default(DEFAULT_CONFIG.maxRangeCells),
-  maxWorkbookSheets: Schema.number().default(DEFAULT_CONFIG.maxWorkbookSheets),
-  maxArchiveEntries: Schema.number().default(DEFAULT_CONFIG.maxArchiveEntries),
-  maxUncompressedBytes: Schema.number().default(DEFAULT_CONFIG.maxUncompressedBytes),
-  maxSharedStrings: Schema.number().default(DEFAULT_CONFIG.maxSharedStrings),
-  maxSharedStringBytes: Schema.number().default(DEFAULT_CONFIG.maxSharedStringBytes),
-  maxXmlBytes: Schema.number().default(DEFAULT_CONFIG.maxXmlBytes)
-    .description(MAX_XML_BYTES_DESCRIPTION),
-  maxXmlDepth: Schema.number().default(DEFAULT_CONFIG.maxXmlDepth),
-  maxWorkbookObjects: Schema.number().default(DEFAULT_CONFIG.maxWorkbookObjects),
-  maxXmlNodes: Schema.number().default(DEFAULT_CONFIG.maxXmlNodes),
-  maxXmlTextChars: Schema.number().default(DEFAULT_CONFIG.maxXmlTextChars),
-  maxWordObjects: Schema.number().default(DEFAULT_CONFIG.maxWordObjects),
-  cacheMaxBytes: Schema.number().default(DEFAULT_CONFIG.cacheMaxBytes),
-  renderDpi: Schema.number().default(DEFAULT_CONFIG.renderDpi),
-  readLimit: Schema.number().default(DEFAULT_CONFIG.readLimit),
-  readMaxLineLength: Schema.number().default(DEFAULT_CONFIG.readMaxLineLength),
-  readMaxBytes: Schema.number().default(DEFAULT_CONFIG.readMaxBytes),
-});
-
-export interface AdapterCaps extends Partial<DocumentConfig> {
-  readLimit: number;
-  readMaxBytes: number;
-  documentReadBytes: number;
-  maxSourceBytes: number;
-  resourceNamespace: string;
-  totalTimeoutMs: number;
-  exportTimeoutMs: number;
+function positiveInt(defaultValue: number, min = 1, max = Number.MAX_SAFE_INTEGER) {
+  return Schema.natural().min(min).max(max).default(defaultValue);
 }
 
-const POSITIVE_CAPS = [
+function nonnegativeInt(defaultValue: number, max = Number.MAX_SAFE_INTEGER) {
+  return Schema.natural().min(0).max(max).default(defaultValue);
+}
+
+const gridSchema = Schema.object({
+  maxCellCharacters: positiveInt(DEFAULT_CONFIG.grid.maxCellCharacters, MIN_LINE_WIDTH)
+    .description('Maximum characters displayed inline for one table cell before linking to its full value (minimum 64).'),
+  maxMergeChecks: positiveInt(DEFAULT_CONFIG.grid.maxMergeChecks)
+    .description('Maximum merge-overlap sweep operations allowed when projecting merged table or worksheet cells.'),
+}).description('Table and worksheet grid projection settings.');
+
+export const Config = Schema.object({
+  resourceNamespace: Schema.string().min(1).default(DEFAULT_CONFIG.resourceNamespace)
+    .description('Execution world namespace used to isolate registered docio resource aliases across workspaces.'),
+  enableWorksheetRangeImages: Schema.boolean().default(DEFAULT_CONFIG.enableWorksheetRangeImages)
+    .description('Allow rendering exact worksheet cell ranges as images through the shared DSH Office Kit service.'),
+  documentReadBytes: positiveInt(DEFAULT_CONFIG.documentReadBytes)
+    .description('Target byte budget for a default document read window when no explicit line limit is requested (bytes).'),
+  readLimit: positiveInt(DEFAULT_CONFIG.readLimit)
+    .description('Maximum number of lines returned by one read tool call.'),
+  readMaxLineLength: positiveInt(DEFAULT_CONFIG.readMaxLineLength, 2)
+    .description('Maximum length of a single projected reading line in UTF-16 code units (minimum 2).'),
+  lineWidth: positiveInt(DEFAULT_CONFIG.lineWidth, MIN_LINE_WIDTH)
+    .description('Target wrap width for native PDF text projection in UTF-16 code units (minimum 64).'),
+  readMaxBytes: positiveInt(DEFAULT_CONFIG.readMaxBytes)
+    .description('Maximum byte size of a single read tool text response (bytes).'),
+  maxInputBytes: positiveInt(DEFAULT_CONFIG.maxInputBytes)
+    .description('Maximum source document file size accepted for reading, rendering, or export (bytes).'),
+  maxDocumentPages: positiveInt(DEFAULT_CONFIG.maxDocumentPages)
+    .description('Maximum number of pages or slides processed in one whole-document read or multi-page export.'),
+  maxViewBytes: positiveInt(DEFAULT_CONFIG.maxViewBytes)
+    .description('Maximum byte size of a projected text reading view (bytes).'),
+  maxArtifactBytes: positiveInt(DEFAULT_CONFIG.maxArtifactBytes)
+    .description('Maximum cumulative byte size of artifacts produced by one parse, projection, or export operation (bytes).'),
+  maxEmbeddedDepth: nonnegativeInt(DEFAULT_CONFIG.maxEmbeddedDepth)
+    .description('Maximum nesting depth for recursively extracting embedded Office documents (0 disables nested extraction).'),
+  renderDpi: positiveInt(DEFAULT_CONFIG.renderDpi, MIN_RENDER_DPI, MAX_RENDER_DPI)
+    .description(`Default rasterization resolution for PDF pages, slides, and worksheet ranges (DPI, ${MIN_RENDER_DPI}-${MAX_RENDER_DPI}).`),
+  maxImageBytes: positiveInt(DEFAULT_CONFIG.maxImageBytes)
+    .description('Maximum encoded byte size for a single rendered or embedded image (bytes).'),
+  maxImagePixels: positiveInt(DEFAULT_CONFIG.maxImagePixels)
+    .description('Maximum total pixel count (width x height) for a single rendered or embedded image.'),
+  maxImageDimension: positiveInt(DEFAULT_CONFIG.maxImageDimension)
+    .description('Maximum width or height in pixels for a single rendered or embedded image.'),
+  maxArchiveEntries: positiveInt(DEFAULT_CONFIG.maxArchiveEntries)
+    .description('Maximum number of ZIP or CFB entries allowed when inspecting or reading a document container.'),
+  maxUncompressedBytes: positiveInt(DEFAULT_CONFIG.maxUncompressedBytes)
+    .description('Maximum cumulative uncompressed byte size when expanding an OOXML, EPUB, or CFB container (bytes).'),
+  maxXmlBytes: positiveInt(DEFAULT_CONFIG.maxXmlBytes)
+    .description('Maximum decompressed XML byte budget for one document part (bytes).'),
+  maxXmlDepth: positiveInt(DEFAULT_CONFIG.maxXmlDepth)
+    .description('Maximum nesting depth allowed for XML, HTML, CSS imports, and nested document structures.'),
+  maxXmlNodes: positiveInt(DEFAULT_CONFIG.maxXmlNodes)
+    .description('Maximum cumulative XML or HTML element count parsed for one document.'),
+  maxXmlTextChars: positiveInt(DEFAULT_CONFIG.maxXmlTextChars)
+    .description('Maximum character count for one XML text node or page text extraction.'),
+  maxWordObjects: positiveInt(DEFAULT_CONFIG.maxWordObjects)
+    .description('Maximum number of structural objects or binary fields extracted for a Word document.'),
+  grid: gridSchema,
+  maxWorkbookSheets: positiveInt(DEFAULT_CONFIG.maxWorkbookSheets)
+    .description('Maximum number of worksheets allowed in a workbook.'),
+  maxWorkbookCells: positiveInt(DEFAULT_CONFIG.maxWorkbookCells)
+    .description('Maximum number of stored non-empty cells scanned across a workbook.'),
+  maxSelectedCells: positiveInt(DEFAULT_CONFIG.maxSelectedCells)
+    .description('Maximum number of stored cells retained for a selected worksheet or range.'),
+  maxRangeCells: positiveInt(DEFAULT_CONFIG.maxRangeCells)
+    .description('Maximum cell area (rows x columns) allowed for an explicit worksheet range selection.'),
+  maxWorkbookObjects: positiveInt(DEFAULT_CONFIG.maxWorkbookObjects)
+    .description('Maximum number of workbook metadata objects (drawings, comments, tables, charts) processed per workbook.'),
+  maxSharedStrings: positiveInt(DEFAULT_CONFIG.maxSharedStrings)
+    .description('Maximum number of entries in an XLSX shared strings table.'),
+  maxSharedStringBytes: positiveInt(DEFAULT_CONFIG.maxSharedStringBytes)
+    .description('Maximum cumulative UTF-8 byte size of an XLSX shared strings table (bytes).'),
+  maxQueuedJobs: positiveInt(DEFAULT_CONFIG.maxQueuedJobs)
+    .description('Maximum number of queued document jobs waiting behind the active job per workspace.'),
+  workerThreads: positiveInt(DEFAULT_CONFIG.workerThreads, 1, 256)
+    .description('Number of native worker threads (OMP_NUM_THREADS) passed to document worker subprocesses (1-256).'),
+  workerMemoryLimitMb: nonnegativeInt(DEFAULT_CONFIG.workerMemoryLimitMb)
+    .description('V8 old-space heap limit for document workers in MiB (0 derives automatically from artifact budgets).'),
+  cacheMaxBytes: positiveInt(DEFAULT_CONFIG.cacheMaxBytes)
+    .description('Maximum disk size of the per-workspace parsed and rendered artifact LRU cache (bytes).'),
+  decodedStateCacheChars: nonnegativeInt(DEFAULT_CONFIG.decodedStateCacheChars)
+    .description('In-memory character budget for caching decoded resource registry states across reads (0 disables caching).'),
+  parseTimeoutMs: positiveInt(DEFAULT_CONFIG.parseTimeoutMs, 1, MAX_TIMEOUT_MS)
+    .description('Timeout for parsing one document or workbook in a worker (ms).'),
+  officeRenderTimeoutMs: positiveInt(DEFAULT_CONFIG.officeRenderTimeoutMs, 1, MAX_TIMEOUT_MS)
+    .description('Timeout for Office layout conversion or worksheet range rendering (ms).'),
+  pdfPageRenderTimeoutMs: positiveInt(DEFAULT_CONFIG.pdfPageRenderTimeoutMs, 1, MAX_TIMEOUT_MS)
+    .description('Timeout for rasterizing a single PDF page image (ms).'),
+  pdfTextTimeoutMs: positiveInt(DEFAULT_CONFIG.pdfTextTimeoutMs, 1, MAX_TIMEOUT_MS)
+    .description('Worker deadline for one native PDF text extraction, bounded by the total call deadline (ms).'),
+  metadataTimeoutMs: positiveInt(DEFAULT_CONFIG.metadataTimeoutMs, 1, MAX_TIMEOUT_MS)
+    .description('Per-request deadline for worker metadata operations (health, inspect, prepare_legacy); bounds one request, not its queued time (ms).'),
+  lockTimeoutMs: positiveInt(DEFAULT_CONFIG.lockTimeoutMs, 1, MAX_TIMEOUT_MS)
+    .description('Maximum wait for a durable resource mount or alias lock before DOCUMENT_BUSY is reported; caller signal and totalTimeoutMs still apply (ms).'),
+  totalTimeoutMs: positiveInt(DEFAULT_CONFIG.totalTimeoutMs, 1, MAX_TIMEOUT_MS)
+    .description('End-to-end deadline for a single read or read_image tool call (ms).'),
+  exportTimeoutMs: positiveInt(DEFAULT_CONFIG.exportTimeoutMs, 1, MAX_TIMEOUT_MS)
+    .description('End-to-end deadline for a single export tool call (ms).'),
+});
+
+const POSITIVE_KEYS = [
+  'documentReadBytes',
   'readLimit',
   'readMaxLineLength',
+  'lineWidth',
   'readMaxBytes',
-  'maxSourceBytes',
+  'maxInputBytes',
+  'maxDocumentPages',
+  'maxViewBytes',
+  'maxArtifactBytes',
+  'renderDpi',
+  'maxImageBytes',
+  'maxImagePixels',
+  'maxImageDimension',
+  'maxArchiveEntries',
+  'maxUncompressedBytes',
+  'maxXmlBytes',
+  'maxXmlDepth',
+  'maxXmlNodes',
+  'maxXmlTextChars',
+  'maxWordObjects',
+  'maxWorkbookSheets',
+  'maxWorkbookCells',
+  'maxSelectedCells',
+  'maxRangeCells',
+  'maxWorkbookObjects',
+  'maxSharedStrings',
+  'maxSharedStringBytes',
+  'maxQueuedJobs',
+  'workerThreads',
+  'cacheMaxBytes',
+  'parseTimeoutMs',
+  'officeRenderTimeoutMs',
+  'pdfPageRenderTimeoutMs',
+  'pdfTextTimeoutMs',
+  'metadataTimeoutMs',
+  'lockTimeoutMs',
   'totalTimeoutMs',
   'exportTimeoutMs',
-  'documentReadBytes',
-  'maxRangeCells',
 ] as const;
 
-export function resolveAdapterCaps(config: Partial<DocumentConfig>): AdapterCaps {
-  const caps = {
-    readLimit: DEFAULT_CONFIG.readLimit,
-    readMaxLineLength: DEFAULT_CONFIG.readMaxLineLength,
-    readMaxBytes: DEFAULT_CONFIG.readMaxBytes,
-    totalTimeoutMs: DEFAULT_CONFIG.totalTimeoutMs,
-    exportTimeoutMs: DEFAULT_CONFIG.exportTimeoutMs,
-    documentReadBytes: DEFAULT_CONFIG.documentReadBytes,
-    maxRangeCells: DEFAULT_CONFIG.maxRangeCells,
-    resourceNamespace: DEFAULT_CONFIG.resourceNamespace,
-    ...config,
-    enableWorksheetRangeImages: config.enableWorksheetRangeImages ?? DEFAULT_CONFIG.enableWorksheetRangeImages,
-    maxSourceBytes: config.maxInputBytes ?? DEFAULT_CONFIG.maxInputBytes,
+const NONNEGATIVE_KEYS = [
+  'maxEmbeddedDepth',
+  'workerMemoryLimitMb',
+  'decodedStateCacheChars',
+] as const;
+
+const TIMEOUT_KEYS = [
+  'parseTimeoutMs',
+  'officeRenderTimeoutMs',
+  'pdfPageRenderTimeoutMs',
+  'pdfTextTimeoutMs',
+  'metadataTimeoutMs',
+  'lockTimeoutMs',
+  'totalTimeoutMs',
+  'exportTimeoutMs',
+] as const;
+
+function definedEntries<T extends object>(value: T | undefined): Partial<T> {
+  if (!value) return {};
+  return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as Partial<T>;
+}
+
+export function resolveConfig(input: PartialDocumentConfig = {}): DocumentConfig {
+  const mergedGrid: GridConfig = {
+    ...DEFAULT_CONFIG.grid,
+    ...definedEntries(input.grid),
   };
-  for (const key of POSITIVE_CAPS) {
-    if (!Number.isSafeInteger(caps[key]) || caps[key] < 1) {
+  const resolved: DocumentConfig = {
+    ...DEFAULT_CONFIG,
+    ...definedEntries(input),
+    grid: mergedGrid,
+  };
+  if (input.readMaxLineLength !== undefined && input.lineWidth === undefined && input.readMaxLineLength >= MIN_LINE_WIDTH) {
+    resolved.lineWidth = input.readMaxLineLength;
+  }
+  if (typeof resolved.resourceNamespace !== 'string' || resolved.resourceNamespace.length === 0) {
+    throw new TypeError('document-io: resourceNamespace must be a non-empty string');
+  }
+  if (typeof resolved.enableWorksheetRangeImages !== 'boolean') {
+    throw new TypeError('document-io: enableWorksheetRangeImages must be a boolean');
+  }
+  for (const key of POSITIVE_KEYS) {
+    const value = resolved[key];
+    if (!Number.isSafeInteger(value) || value < 1) {
       throw new TypeError(`document-io: ${key} must be a positive safe integer`);
     }
   }
-  return caps;
+  for (const key of NONNEGATIVE_KEYS) {
+    const value = resolved[key];
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new TypeError(`document-io: ${key} must be a nonnegative safe integer`);
+    }
+  }
+  for (const key of TIMEOUT_KEYS) {
+    if (resolved[key] > MAX_TIMEOUT_MS) {
+      throw new TypeError(`document-io: ${key} must be at most ${MAX_TIMEOUT_MS}`);
+    }
+  }
+  if (resolved.readMaxLineLength < 2) {
+    throw new TypeError('document-io: readMaxLineLength must be at least 2');
+  }
+  if (resolved.lineWidth < MIN_LINE_WIDTH) {
+    throw new TypeError(`document-io: lineWidth must be at least ${MIN_LINE_WIDTH}`);
+  }
+  if (resolved.renderDpi < MIN_RENDER_DPI || resolved.renderDpi > MAX_RENDER_DPI) {
+    throw new TypeError(`document-io: renderDpi must be an integer from ${MIN_RENDER_DPI} to ${MAX_RENDER_DPI}`);
+  }
+  if (resolved.workerThreads > 256) {
+    throw new TypeError('document-io: workerThreads must be an integer from 1 to 256');
+  }
+  if (!Number.isSafeInteger(mergedGrid.maxCellCharacters) || mergedGrid.maxCellCharacters < MIN_LINE_WIDTH) {
+    throw new TypeError(`document-io: grid.maxCellCharacters must be an integer of at least ${MIN_LINE_WIDTH}`);
+  }
+  if (!Number.isSafeInteger(mergedGrid.maxMergeChecks) || mergedGrid.maxMergeChecks < 1) {
+    throw new TypeError('document-io: grid.maxMergeChecks must be a positive safe integer');
+  }
+  return resolved;
+}
+
+export function resolveAdapterCaps(config: PartialDocumentConfig = {}): AdapterCaps {
+  return resolveConfig(config);
+}
+
+export function positiveConfigValue(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : fallback;
+}
+
+export function nonnegativeConfigValue(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : fallback;
+}
+
+export function resolveWorkerHeapMb(
+  config: Partial<Pick<DocumentConfig, 'workerMemoryLimitMb' | 'maxArtifactBytes' | 'maxWordObjects' | 'maxImageBytes'>>,
+  mode: 'default' | 'word' | 'image' = 'default',
+): number {
+  const configured = config.workerMemoryLimitMb ?? DEFAULT_CONFIG.workerMemoryLimitMb;
+  if (Number.isSafeInteger(configured) && configured > 0) return configured;
+  const artifactBytes = positiveConfigValue(config.maxArtifactBytes, DEFAULT_CONFIG.maxArtifactBytes);
+  const baseMb = Math.max(256, Math.ceil(artifactBytes / 524288));
+  if (mode === 'word') {
+    const objects = positiveConfigValue(config.maxWordObjects, DEFAULT_CONFIG.maxWordObjects);
+    return Math.max(baseMb, Math.ceil(objects * 3072 / MEBIBYTE) + 256);
+  }
+  if (mode === 'image') {
+    const imageBytes = positiveConfigValue(config.maxImageBytes, DEFAULT_CONFIG.maxImageBytes);
+    return Math.max(256, Math.ceil(imageBytes / MEBIBYTE) * 8 + 128);
+  }
+  return baseMb;
 }

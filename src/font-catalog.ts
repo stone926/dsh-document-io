@@ -10,9 +10,9 @@ import { extractTtcFace, parseCmap, readFontCmap, readFontFileMetadata, sfntTabl
 
 const execFileAsync = promisify(execFile);
 const FONT_EXT = /\.(?:ttf|otf|ttc|otc)$/i;
-const MAX_FONT_FILE_BYTES = 64 * 1024 ** 2;
-const MAX_INDEXED_FILES = 4000;
-const MAX_SCAN_DEPTH = 4;
+const MAX_FONT_FILE_BYTES = 128 * 1024 ** 2;
+const MAX_INDEXED_FILES = 20_000;
+const MAX_SCAN_DEPTH = 8;
 
 export interface CatalogFontFace extends SfntFaceHeader {
   path: string;

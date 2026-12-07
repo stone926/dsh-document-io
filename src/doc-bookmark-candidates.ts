@@ -74,7 +74,7 @@ function verifiedPicture(field: SourceField, current: DocFieldEntry, config: Doc
       || !sameKeys(facts(picture.provenance), fresh.provenance, ['stream', 'picLocation', 'ranges', 'picf', 'shape', 'fbse', 'blip', 'png', 'identity', 'displayRole', 'crop'])) {
     return mismatch();
   }
-  const limit = config.maxWordPictureBytes ?? 16 * 1024 ** 2;
+  const limit = config.maxWordPictureBytes ?? config.maxImageBytes ?? 32 * 1024 ** 2;
   if (fresh.byteLength > limit || fresh.payloadBase64.length > 4 * Math.ceil(limit / 3)) {
     declineBookmark('DOCUMENT_TOO_LARGE', 'Original cached picture exceeds its byte budget.');
   }
@@ -99,7 +99,7 @@ export function prepareBookmarkCandidates(
 ) {
   const diagnostics: DocBookmarkDiagnostic[] = [];
   const mapping: DocBookmarkMarker[] = [];
-  const limit = config.maxWordBookmarkFieldCandidates ?? DEFAULT_MAX_BINARY_FIELDS;
+  const limit = config.maxWordBookmarkFieldCandidates ?? config.maxWordObjects ?? DEFAULT_MAX_BINARY_FIELDS;
   const candidates = fields.filter(isEligible).map(candidate).sort((a, b) => a.beginCp - b.beginCp || a.endCp - b.endCp);
   const accounting: DocBookmarkCandidateAccounting = {
     candidateLimit: limit, suppliedFieldCount: fields.length, candidateCount: candidates.length,
@@ -209,7 +209,7 @@ export function prepareBookmarkCandidates(
           { stream, streamBytes: native.size, budgetKey: 'maxWordBookmarkEquationBytes', limit: maxStream });
         continue;
       }
-      const maxTotal = config.maxWordBookmarkEquationTotalBytes ?? 128 * 1024 ** 2;
+      const maxTotal = config.maxWordBookmarkEquationTotalBytes ?? config.maxArtifactBytes ?? 256 * 1024 ** 2;
       if (equationBytes + native.size > maxTotal) {
         degrade(field, 'DOC_BOOKMARK_EQUATION_TOTAL_DEGRADED',
           'Candidate keeps its source structure but the cumulative native-equation byte budget is exhausted; this field is not annotated.',

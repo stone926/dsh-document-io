@@ -157,7 +157,7 @@ test('PPTX orders blank-separated placeholder paragraphs around sibling tables w
 
 test('selected PPTX slide preserves source numbering and follows only its related structural parts', async t => {
   const { dir, source } = await workspace(t, slideFixture({ poison: true })), out = join(dir, 'selected');
-  const { metadata, document, index, view } = await parse(source, out, { ...DEFAULTS, maxLineChars: 64 }, { start: 2 });
+  const { metadata, document, index, view } = await parse(source, out, { ...DEFAULTS, readMaxLineLength: 64 }, { start: 2 });
   assert.equal(metadata.page, 2);
   assert.equal(metadata.pageCount, 3);
   assert.deepEqual(metadata.hiddenSlides, [2]);

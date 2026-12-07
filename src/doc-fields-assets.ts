@@ -40,8 +40,8 @@ export class DocFieldAssets {
   constructor(private readonly ole: CfbFile, private readonly config: DocFieldConfig) {}
 
   private readPicture(location: number): Cached<DocFieldPicture> {
-    const maxData = docPictureLimit(this.config, 'maxWordPictureDataBytes', 100 * 1024 ** 2);
-    const maxPictures = docPictureLimit(this.config, 'maxWordFieldPictureTotalBytes', 16 * 1024 ** 2);
+    const maxData = docPictureLimit(this.config, 'maxWordPictureDataBytes', this.config.maxInputBytes ?? 256 * 1024 ** 2);
+    const maxPictures = docPictureLimit(this.config, 'maxWordFieldPictureTotalBytes', this.config.maxArtifactBytes ?? 256 * 1024 ** 2);
     if (!this.pictureData) {
       const stream = this.ole.stream('Data');
       if (!stream) throw fieldError('PICTURE_DATA_MISSING', 'Cached picture requires a Data stream.');
@@ -82,7 +82,7 @@ export class DocFieldAssets {
       this.pictures.set(location, cached);
     }
     if (cached instanceof DocFieldError) throw cached;
-    if (this.pictureReturnedBytes + cached.bytes > docPictureLimit(this.config, 'maxWordFieldPictureResultBytes', 32 * 1024 ** 2)) {
+    if (this.pictureReturnedBytes + cached.bytes > docPictureLimit(this.config, 'maxWordFieldPictureResultBytes', this.config.maxArtifactBytes ?? 256 * 1024 ** 2)) {
       throw fieldError('BUDGET_EXCEEDED', 'Per-field cached picture output exceeds its result-byte budget.');
     }
     this.pictureReturnedBytes += cached.bytes;
@@ -91,7 +91,7 @@ export class DocFieldAssets {
 
   measureEqInstruction(entry: unknown): void {
     this.equationReturnedBytes += docEvidenceBytes(entry);
-    if (this.equationReturnedBytes > (this.config.maxWordFieldEquationResultBytes ?? 32 * 1024 ** 2)) {
+    if (this.equationReturnedBytes > (this.config.maxWordFieldEquationResultBytes ?? this.config.maxArtifactBytes ?? 256 * 1024 ** 2)) {
       throw fieldError('BUDGET_EXCEEDED', 'EQ instruction evidence exceeds its result-byte budget.');
     }
   }
@@ -105,7 +105,7 @@ export class DocFieldAssets {
       if (!entry || !stream) throw fieldError('EQUATION_STREAM_MISSING', 'Bound storage has no Equation Native stream.', { storagePath });
       const streamPath = storagePath + '/' + entry.name;
       const max = Math.min(this.config.maxWordFieldEquationBytes ?? 1_000_028, 1_000_028);
-      if (stream.size > max || this.equationBytes + stream.size > (this.config.maxWordFieldEquationTotalBytes ?? 128 * 1024 ** 2)) {
+      if (stream.size > max || this.equationBytes + stream.size > (this.config.maxWordFieldEquationTotalBytes ?? this.config.maxArtifactBytes ?? 256 * 1024 ** 2)) {
         throw fieldError('BUDGET_EXCEEDED', 'Equation Native stream exceeds its byte budget.', { stream: streamPath, bytes: stream.size });
       }
       this.equationBytes += stream.size;
@@ -123,7 +123,7 @@ export class DocFieldAssets {
       cached = { value, bytes: docEvidenceBytes(value) };
       this.equations.set(requested, cached);
     }
-    if (this.equationReturnedBytes + cached.bytes > (this.config.maxWordFieldEquationResultBytes ?? 32 * 1024 ** 2)) {
+    if (this.equationReturnedBytes + cached.bytes > (this.config.maxWordFieldEquationResultBytes ?? this.config.maxArtifactBytes ?? 256 * 1024 ** 2)) {
       throw fieldError('BUDGET_EXCEEDED', 'Per-field decoded equation output exceeds its result-byte budget.');
     }
     this.equationReturnedBytes += cached.bytes;

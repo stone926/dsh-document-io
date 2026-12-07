@@ -29,7 +29,7 @@ async function setup(t, { repeats = 80, paragraphs = 0, extraHtml = '' } = {}) {
   }));
   const workspace = await mkdtemp(join(tmpdir(), 'ebook-compact-evidence-'));
   const worker = { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} };
-  const service = new DocumentService({ maxLineChars: 160, parseTimeoutMs: 30_000 }, { workspace, officeWorker: worker }), services = [service];
+  const service = new DocumentService({ readMaxLineLength: 160, parseTimeoutMs: 30_000 }, { workspace, officeWorker: worker }), services = [service];
   t.after(async () => { for (const current of services) await current.close(); await rm(workspace, { recursive: true, force: true }); });
   const source = { path: 'compact.epub', identity: 'compact-evidence', scope: 'test', world: 'compact-test', version: 'v1',
     stat: async () => ({ kind: 'file', version: 'v1', size: bytes.length }), open: async function* () { yield bytes; } };
@@ -41,7 +41,7 @@ test('public compact ebook evidence preserves complete windows, frozen line widt
   const { service, services, worker, workspace, args, root, uri } = await setup(t);
   assert.ok(root.lines.some(line => line.text === 'First paragraph'));
   assert.ok(root.lines.some(line => line.text === 'Final reading'));
-  const reopened = new DocumentService({ maxLineChars: 512, parseTimeoutMs: 30_000 }, { workspace, officeWorker: worker }); services.push(reopened);
+  const reopened = new DocumentService({ readMaxLineLength: 512, parseTimeoutMs: 30_000 }, { workspace, officeWorker: worker }); services.push(reopened);
   for (const route of ['reading.txt', 'data.json', 'source-map.json', 'sections/1/reading.txt', 'sections/1/meta.json']) {
     const resourceUri = uri(route), full = await service.readResource({ ...args, resourceUri, limit: 2000 });
     let part = await service.readResource({ ...args, resourceUri, limit: 7 }); const lines = [...part.lines];
@@ -157,7 +157,7 @@ test('a reopened ebook bounds full evidence exports using its current budget and
   const directory = await registry.directory(state.mount);
   assert.ok((await stat(join(directory, data.bytes.chunks[0].file))).size > 128 * 1024);
   const reopen = maxArtifactBytes => {
-    const reopened = new DocumentService({ maxLineChars: 160, maxArtifactBytes, parseTimeoutMs: 30_000 }, { workspace, officeWorker: worker });
+    const reopened = new DocumentService({ readMaxLineLength: 160, maxArtifactBytes, parseTimeoutMs: 30_000 }, { workspace, officeWorker: worker });
     services.push(reopened);
     return reopened;
   };
@@ -201,8 +201,8 @@ test('ebook JSON windows stop at the printed byte cap before reading an unrelate
   const bundle = await service.exportResource({ ...args, resourceUri, exportFormat: 'json' });
   const exported = JSON.parse(bundle.files.find(file => file.name === bundle.main).data);
   const expected = safeLines(JSON.stringify(exported, null, 2).split('\n'), 160).lines;
-  const maxOutputBytes = 120;
-  const reopened = new DocumentService({ maxLineChars: 160, maxOutputBytes, parseTimeoutMs: 30_000 }, { workspace, officeWorker: worker });
+  const readMaxBytes = 120;
+  const reopened = new DocumentService({ readMaxLineLength: 160, readMaxBytes, parseTimeoutMs: 30_000 }, { workspace, officeWorker: worker });
   services.push(reopened);
   const registry = reopened.resources.registry, state = await registry.load(root.source.mount);
   const store = state.resources[route].ebookEvidence.bytes;
@@ -212,7 +212,7 @@ test('ebook JSON windows stop at the printed byte cap before reading an unrelate
   await corruptChunk(registry, state, store.chunks[2]);
   const seen = traceEvidenceReads(t);
   const longLine = expected.findIndex((line, index) => line.startsWith('[continued] ') &&
-    Buffer.byteLength(`${index + 1}: ${line}\n`) > maxOutputBytes) + 1;
+    Buffer.byteLength(`${index + 1}: ${line}\n`) > readMaxBytes) + 1;
   assert.ok(longLine > 1);
   for (const offset of [1, longLine]) {
     const wanted = [];
@@ -220,7 +220,7 @@ test('ebook JSON windows stop at the printed byte cap before reading an unrelate
     for (let index = offset - 1; index < offset + 1999; index++) {
       const text = expected[index], number = index + 1;
       size += Buffer.byteLength(`${number}: ${text}\n`);
-      if (wanted.length && size > maxOutputBytes) break;
+      if (wanted.length && size > readMaxBytes) break;
       wanted.push({ number, text });
     }
     seen.clear();

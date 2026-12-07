@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
 import type { EbookImageManifest } from './ebook-images.js';
 import type { DocumentConfig } from './service-types.js';
@@ -13,7 +14,7 @@ export async function loadEbookAssets(manifestBytes: Buffer, read: (name: string
   const fail = (): never => { throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid electronic book image artifact inventory.'); };
   let manifest: EbookImageManifest;
   try { manifest = JSON.parse(manifestBytes.toString('utf8')); } catch { return fail(); }
-  if (manifest.schema !== 'ebook-images-v1' || !Array.isArray(manifest.assets) || !Array.isArray(manifest.issues) || !Array.isArray(manifest.files) || manifest.assets.length > (config.maxArchiveEntries ?? 20_000)) fail();
+  if (manifest.schema !== 'ebook-images-v1' || !Array.isArray(manifest.assets) || !Array.isArray(manifest.issues) || !Array.isArray(manifest.files) || manifest.assets.length > (config.maxArchiveEntries ?? DEFAULT_CONFIG.maxArchiveEntries)) fail();
   const files: Record<string, Buffer> = { 'ebook-images.json': manifestBytes };
   const verified = new Map<string, { sha: string; size: number }>();
   let total = 0;
@@ -51,7 +52,8 @@ export async function loadEbookAssets(manifestBytes: Buffer, read: (name: string
   for (const asset of manifest.assets) {
     verify(asset.originalPath);
     const original = await load(asset.originalPath, asset.sourceSha256, asset.originalBytes);
-    if (asset.normalizationDeferred && (!Number.isSafeInteger(asset.width) || !Number.isSafeInteger(asset.height) || !asset.width || !asset.height || asset.width * asset.height > config.maxImagePixels || Math.max(asset.width, asset.height) > Math.min(config.maxImageDimension ?? 16_384, 32_768))) fail();
+    const maxDimension = config.maxImageDimension ?? DEFAULT_CONFIG.maxImageDimension;
+    if (asset.normalizationDeferred && (!Number.isSafeInteger(asset.width) || !Number.isSafeInteger(asset.height) || !asset.width || !asset.height || asset.width * asset.height > config.maxImagePixels || Math.max(asset.width, asset.height) > maxDimension)) fail();
     if (asset.originalMediaType !== undefined) {
       if (asset.originalMediaType !== asset.sourceMimeType || !asset.normalizationDeferred || asset.dependencies?.length) fail();
       const image = originalImages.get(asset.originalPath) ?? inspectOriginalImage(original, config, asset.originalMediaType);
@@ -63,7 +65,7 @@ export async function loadEbookAssets(manifestBytes: Buffer, read: (name: string
     if (asset.pngPath) {
       verify(asset.pngPath);
       const png = await load(asset.pngPath, asset.pngSha256!, asset.pngBytes);
-      if (png.length < 24 || png.toString('hex', 0, 8) !== '89504e470d0a1a0a' || png.readUInt32BE(16) !== asset.width || png.readUInt32BE(20) !== asset.height || !asset.width || !asset.height || asset.width * asset.height > config.maxImagePixels || Math.max(asset.width, asset.height) > Math.min(config.maxImageDimension ?? 16_384, 32_768)) fail();
+      if (png.length < 24 || png.toString('hex', 0, 8) !== '89504e470d0a1a0a' || png.readUInt32BE(16) !== asset.width || png.readUInt32BE(20) !== asset.height || !asset.width || !asset.height || asset.width * asset.height > config.maxImagePixels || Math.max(asset.width, asset.height) > maxDimension) fail();
     }
     for (const dependency of asset.dependencies ?? []) {
       verify(dependency.originalPath);

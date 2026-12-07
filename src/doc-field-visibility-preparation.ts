@@ -3,13 +3,14 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CfbFile } from './cfb-file.js';
 import { CfbSource } from './cfb-source.js';
+import { DEFAULT_CONFIG } from './config.js';
+import type { DocBinaryConfig } from './doc-binary-source.js';
 import { DOC_FIB_PAIRS, DocBinaryTextError, readDocPieces } from './doc-binary-pieces.js';
 import { DocFieldError, DocFieldStructures, docFibFlags, docSprmSize, docUpperBound, fieldError, readDocPlc } from './doc-fields-structures.js';
 import { readMainDocFieldControls } from './doc-fields.js';
 import type { DocFieldEntry } from './doc-fields-types.js';
 import { DocFkp } from './doc-styles-fkp.js';
 import { DocumentError } from './errors.js';
-import type { DocumentConfig } from './service-types.js';
 import type { WorkerResult } from './worker-types.js';
 
 const FIELD_VANISH = 0x0802;
@@ -29,7 +30,7 @@ function clearFieldVanishOffset(data: Buffer): number | undefined {
   return clear;
 }
 
-function fieldVisibilityEdits(document: Buffer, table: Buffer, flags: number, config: DocumentConfig) {
+function fieldVisibilityEdits(document: Buffer, table: Buffer, flags: number, config: DocBinaryConfig) {
   const parsed = readDocPieces(document, table, config);
   const structures = new DocFieldStructures(document, table, parsed, fieldError, flags);
   let propertyRecords = 0;
@@ -100,11 +101,12 @@ function fieldVisibilityEdits(document: Buffer, table: Buffer, flags: number, co
   return edits;
 }
 
-export function prepareDocFieldVisibility(source: string, outputDir: string, config: DocumentConfig): WorkerResult {
-  const input = new CfbSource(source, 'streams', config.maxInputBytes, false);
+export function prepareDocFieldVisibility(source: string, outputDir: string, config: DocBinaryConfig): WorkerResult {
+  const maxInputBytes = config.maxInputBytes ?? DEFAULT_CONFIG.maxInputBytes;
+  const input = new CfbSource(source, 'streams', maxInputBytes, false);
   try {
-    const cfb = new CfbFile(input, { maxEntries: config.maxArchiveEntries,
-      maxStreamBytes: config.maxInputBytes, maxTotalStreamBytes: config.maxInputBytes });
+    const cfb = new CfbFile(input, { maxEntries: config.maxArchiveEntries ?? DEFAULT_CONFIG.maxArchiveEntries,
+      maxStreamBytes: maxInputBytes, maxTotalStreamBytes: maxInputBytes });
     const word = cfb.stream('WordDocument');
     if (!word || cfb.entry('EncryptedPackage')) return { modified: false };
     const document = word.read(0, word.size), flags = docFibFlags(document, fieldError);

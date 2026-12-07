@@ -147,10 +147,10 @@ async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source
   const backend = args.intent === 'image' && sharedRoutes ? null : await owner.backendIdentity(format, args.signal);
   const recipe: ReadingRecipe = {
     version: readingVersion(format), selection: sharedRoutes ? null : selection ?? null,
-    lineWidth: format === 'pdf' ? owner.config.lineWidth ?? owner.config.maxLineChars : owner.config.maxLineChars,
+    lineWidth: format === 'pdf' ? owner.config.lineWidth : owner.config.readMaxLineLength,
     renderDpi: format === 'pdf' ? 0 : owner.config.renderDpi,
     officeInputPolicy: format === 'pdf' ? '' : officeInputPolicy(format),
-    grid: format === 'pdf' ? {} : owner.config.grid ?? {}, backend, intent: 'text',
+    grid: format === 'pdf' ? {} : owner.config.grid, backend, intent: 'text',
   };
   if (isWord(format)) {
     const generation = async (capability: 'convert' | 'convertTo') => {

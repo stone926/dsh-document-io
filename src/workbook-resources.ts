@@ -27,8 +27,9 @@ type WorkbookRecalculationResources = WorkbookSelectionResources & Pick<Document
 function workbookGrid(config: DocumentConfig, state: ResourceState, book: WorkbookIR, route: string,
   alerts: ResourceAlert[], selection: Selection) {
   const grid = projectWorkbook(book, { ...(state.recipe.grid ?? config.grid), selection,
-    maxLineChars: state.recipe.lineWidth ?? config.maxLineChars, maxViewBytes: config.maxViewBytes,
-    maxRangeCells: config.maxRangeCells, workbookFormat: state.format === 'xlsx' ? 'xlsx' : 'xls', route });
+    maxLineChars: state.recipe.lineWidth ?? config.readMaxLineLength, maxViewBytes: config.maxViewBytes,
+    maxRangeCells: config.maxRangeCells, maxSelectedCells: config.maxSelectedCells, maxAuditBytes: config.maxArtifactBytes,
+    workbookFormat: state.format === 'xlsx' ? 'xlsx' : 'xls', route });
   alerts.push(...grid.warnings.map(gridCoverageAlert));
   return grid;
 }
@@ -181,8 +182,8 @@ function worksheetSidecar(reading: TextResource, representation: string, lines: 
 }
 
 function assertWorkbookReadingPolicy(owner: WorkbookReadingResources, state: ResourceState) {
-  if (state.recipe.lineWidth !== owner.config.maxLineChars
-    || JSON.stringify(state.recipe.grid) !== JSON.stringify(owner.config.grid ?? {})) {
+  if (state.recipe.lineWidth !== owner.config.readMaxLineLength
+    || JSON.stringify(state.recipe.grid) !== JSON.stringify(owner.config.grid)) {
     fail('RESOURCE_RECIPE_CHANGED', 'The frozen reading policy differs from this deployment. Read the native path to establish a new representation.');
   }
 }

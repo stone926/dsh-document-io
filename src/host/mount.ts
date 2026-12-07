@@ -4,7 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-system-prompt';
 import { createScope, scopeChainOf } from '@deepseek-ai/dsh-scope';
-import type { DocumentConfig } from '../service-types.js';
+import type { PartialDocumentConfig } from '../service-types.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import { resolveAdapterCaps } from '../config.js';
 import { createFiberTeardownCheck } from '../fiber-lifecycle.js';
@@ -38,7 +38,7 @@ function isWrapper(registration: ToolRegistration | undefined): boolean {
   return Boolean((registration?.definition as WrapperDefinition | undefined)?.[WRAPPER]);
 }
 
-export function mountAdapters(ctx: Context, service: WorkspaceServices, config: Partial<DocumentConfig>): void {
+export function mountAdapters(ctx: Context, service: WorkspaceServices, config: PartialDocumentConfig): void {
   const isFiberTearingDown = createFiberTeardownCheck(ctx.fiber);
   const caps = resolveAdapterCaps(config);
   const protectedTargets = new Set<string>();

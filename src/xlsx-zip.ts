@@ -181,7 +181,7 @@ export class XlsxZip {
         checkCompression(entry, failures);
         total += expanded;
         if (total > (config.maxUncompressedBytes ?? DEFAULT_CONFIG.maxUncompressedBytes)
-          || expanded > (config.maxArtifactBytes ?? Infinity) || expanded > Math.max(1, compressedSize) * 200) {
+          || expanded > (config.maxArtifactBytes ?? Infinity)) {
           failures.tooLarge('Office ZIP exceeds its expansion budget.');
         }
         spans.push([localOffset, localMember(bytes, entry, start, failures).end]);
@@ -223,7 +223,7 @@ export class XlsxZip {
           this.failures.tooLarge('Prepared Office ZIP member exceeds its byte budget.');
         }
         const zipped = await compressMember(replacement);
-        const packed = zipped.length && zipped.length < replacement.length && replacement.length <= zipped.length * 200 ? zipped : replacement;
+        const packed = zipped.length && zipped.length < replacement.length ? zipped : replacement;
         const flags = entry.flags & 0x0800, method = packed === zipped ? 8 : 0, crc = crc32(replacement);
         const record = Buffer.alloc(30 + entry.rawName.length);
         record.writeUInt32LE(LOCAL_SIGNATURE);

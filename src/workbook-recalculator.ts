@@ -33,8 +33,8 @@ export async function recalculateWorkbook(service: DocumentService, source: Sour
     const health = await service.officeFiles.health('recalculate', activeSignal);
     const { bytes: output, missingFonts } = await service.officeFiles.run({ operation: 'recalculate', extension: 'xlsx', format: 'xlsx',
       snapshot, source, expectedGeneration: health.generation, signal: activeSignal });
-    await validateNormalizedOffice(output, 'xlsx', { maxArchiveEntries: service.config.maxArchiveEntries ?? 50000,
-      maxUncompressedBytes: service.config.maxUncompressedBytes ?? 1024 * 1024 * 1024, signal: activeSignal, stage: 'recalculate' });
+    await validateNormalizedOffice(output, 'xlsx', { maxArchiveEntries: service.config.maxArchiveEntries,
+      maxUncompressedBytes: service.config.maxUncompressedBytes, signal: activeSignal, stage: 'recalculate' });
     const outputPath = join(snapshot.directory, 'recalculated.xlsx');
     await writeFile(outputPath, output, { flag: 'wx', mode: 0o600, signal: activeSignal });
     const outputInspection = await worker.request('inspect', { source: outputPath, format: 'xlsx', config: service.config }, { signal: activeSignal, timeoutMs: service.config.metadataTimeoutMs });

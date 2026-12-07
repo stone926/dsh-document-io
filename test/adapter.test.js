@@ -501,7 +501,7 @@ test('document canonical schema, complete windows, safe envelope and descendant 
 });
 
 test('a continuation URI is resolved by the persistent registry and reauthorized through child FS scope', async t => {
-  const config = { documentReadBytes: 16384, resourceNamespace: 'test-local-v4', maxLineChars: 2000, renderDpi: 144, grid: {}, maxQueuedJobs: 2, maxArtifactBytes: 1024 * 1024, maxOutputBytes: 51200,  maxViewBytes: 1024 * 1024, maxLines: 2000 };
+  const config = { documentReadBytes: 16384, resourceNamespace: 'test-local-v4', readMaxLineLength: 2000, renderDpi: 144, grid: {}, maxQueuedJobs: 2, maxArtifactBytes: 1024 * 1024, readMaxBytes: 51200, maxViewBytes: 1024 * 1024, readLimit: 2000 };
   const h = await harness(t, {}, config);
   const filePath = join(h.directory, 'registry-source.pptx');
   await writeFile(filePath, 'PK fixture source');
@@ -1558,8 +1558,8 @@ test('a listener failure after manifest publication preserves the committed bund
 test('workbook PNG page export uses the ordinary page renderer without a worksheet range', async t => {
   const h = await harness(t, {}, { enableWorksheetRangeImages: true });
   await writeFile(join(h.directory, 'book.xlsx'), 'controlled workbook input');
-  const config = { maxQueuedJobs: 2, maxArtifactBytes: 1024 * 1024, maxDocumentPages: 20, maxOutputBytes: 51200,
-    maxViewBytes: 1024 * 1024, maxLines: 2000, documentReadBytes: 16384, maxLineChars: 2000, renderDpi: 96,
+  const config = { maxQueuedJobs: 2, maxArtifactBytes: 1024 * 1024, maxDocumentPages: 20, readMaxBytes: 51200,
+    maxViewBytes: 1024 * 1024, readLimit: 2000, documentReadBytes: 16384, readMaxLineLength: 2000, renderDpi: 96,
     grid: {} };
   const renderCalls = [];
   const resourceService = {

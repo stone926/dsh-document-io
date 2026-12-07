@@ -40,7 +40,7 @@ export function inspectPptRecords(stream: CfbStream, current?: CfbStream): void 
   }
   let count = 0;
   const container = (start: number, end: number, depth: number) => {
-    if (depth > 64) cfbBudget('PPT record nesting exceeds its depth budget.');
+    if (depth > 256) cfbBudget('PPT record nesting exceeds its depth budget.');
     for (let offset = start; offset < end;) {
       const atom = record(stream, offset, end, corruptLegacy);
       if (++count > MAX_RECORDS) cfbBudget('PPT records exceed their count budget.');

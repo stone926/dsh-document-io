@@ -5,7 +5,7 @@ import { pdfPanelReading, type PdfPanelReading } from './pdf-native-panels.js';
 import { isPdfWhitespace, type PdfOffsetRange } from './pdf-native-source.js';
 
 const VERSION = 'page-block-layout-v4';
-const MAX_LAYOUT_LINES = 20_000;
+const MAX_LAYOUT_LINES = 200_000;
 const NOTES = /^\s*(?:收稿日期|作者简介|基金项目|通讯作者|Received\s*:|Accepted\s*:)/iu;
 const DOI = /^\s*DOI\s*:/iu;
 

@@ -7,10 +7,10 @@ import type { PptBounds, PptSourceByteRange } from './legacy-ppt-text.js';
 import type { PptChildren, PptLiveSlideReader, PptPersistLookup, PptRecord, PptRecordRange, SlideIdentity } from './legacy-ppt.js';
 import { compoundPackagePayload } from './pptx-ole-native.js';
 
-const OBJECT_LIMIT = 512;
-const OBJECT_TABLE_LIMIT = 4096;
-const OBJECT_BYTES = 8 * 1024 ** 2;
-const TOTAL_BYTES = 32 * 1024 ** 2;
+const OBJECT_LIMIT = 4096;
+const OBJECT_TABLE_LIMIT = 32_768;
+const OBJECT_BYTES = 64 * 1024 ** 2;
+const TOTAL_BYTES = 256 * 1024 ** 2;
 const RT_EX_OBJECT_LIST = 0x0409;
 const RT_EX_OBJECT_REF = 0x0bc1;
 const RT_EX_OLE_OBJECT = 0x0fc3;

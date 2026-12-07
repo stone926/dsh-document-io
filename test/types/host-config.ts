@@ -1,12 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { Config, apply } from '../../src/index.js';
 import { DEFAULTS } from '../../src/document-service.js';
-import type { DocumentConfig } from '../../src/service-types.js';
+import type { DocumentConfig, PartialDocumentConfig } from '../../src/service-types.js';
 
 declare const ctx: Context;
-const config = Config({ enableWorksheetRangeImages: false });
+const config = Config({ enableWorksheetRangeImages: false, maxEmbeddedDepth: 6, workerMemoryLimitMb: 4096 });
 apply(ctx, config);
-const supplied: Partial<DocumentConfig> = config;
+const supplied: PartialDocumentConfig = config;
 const complete: DocumentConfig = { ...DEFAULTS, ...config };
 void [supplied, complete];
 

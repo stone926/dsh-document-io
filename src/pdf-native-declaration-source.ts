@@ -88,7 +88,7 @@ function sourcePages(catalog: PDFDict): SourcePage[] {
   const pages: SourcePage[] = [];
   const seen = new Set<PDFDict>();
   function walk(ref: unknown, inherited?: Resources, depth = 0): void {
-    if (!(ref instanceof PDFRef) || depth > 128 || seen.size >= 1_000_000) unusablePdfSource();
+    if (!(ref instanceof PDFRef) || depth > 256 || seen.size >= 1_000_000) unusablePdfSource();
     const node = catalog.context.lookup(ref);
     if (!(node instanceof PDFDict) || seen.has(node)) unusablePdfSource();
     seen.add(node);

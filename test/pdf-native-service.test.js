@@ -226,7 +226,7 @@ test('health cache belongs to the loaded worker generation and projection policy
   native.generation++;
   await service.pdfTextHealth();
   assert.equal(native.calls.length, 2);
-  service.config.maxLineChars = 1800;
+  service.config.readMaxLineLength = 1800;
   await service.pdfTextHealth();
   assert.equal(native.calls.length, 3);
 });

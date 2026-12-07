@@ -200,7 +200,7 @@ test('positioned decoded equation previews remain available as table cell eviden
   assert.equal(JSON.parse(tableFiles.get('slides/1/tables/1/data.json')).formulaPreviews[0].resource, path);
   assert.deepEqual(tableFiles.get(path), png);
 
-  const narrow = await service(t, Buffer.from(zipSync(parts)), { maxLineChars: 18 });
+  const narrow = await service(t, Buffer.from(zipSync(parts)), { readMaxLineLength: 18 });
   const selected = await narrow.app.readResource({ ...narrow.args, page: 1 });
   const state = await narrow.app.resources.registry.load(selected.source.mount);
   const wrapped = state.resources['slides/1/tables/1/grid.txt'];
@@ -485,20 +485,20 @@ for (const concurrent of [false, true]) test(`separately published PPTX slides r
   assert.equal(stored.reduce((sum, bytes) => sum + bytes.length, 0), jpeg[0].length + jpeg[1].length);
 });
 
-for (const maxLineChars of [18, 26]) test(`narrow PPTX readings keep tables and pictures at ${maxLineChars} characters`, async t => {
-  const { app, args } = await service(t, file(), { maxLineChars });
+for (const readMaxLineLength of [18, 26]) test(`narrow PPTX readings keep tables and pictures at ${readMaxLineLength} characters`, async t => {
+  const { app, args } = await service(t, file(), { readMaxLineLength });
   const root = await app.readResource({ ...args, limit: 200 });
   const slide = await app.readResource({ ...args, page: 2, limit: 200 });
   const table = 'slides/2/tables/1/grid.txt', figure = 'slides/2/figures/1/image.png';
   for (const read of [root, slide]) {
     const { lines } = read;
-    assert.ok(lines.every(line => line.text.length <= maxLineChars));
+    assert.ok(lines.every(line => line.text.length <= readMaxLineLength));
     assert.ok(lines.some(line => line.text === '[Slide 2]'));
     assert.ok(lines.some(line => line.text === '[table 1; 2x2]'));
     assert.ok(lines.some(line => line.text === '[figure 1]'));
     assert.ok(lines.map(line => line.text.replace(/^\[continued\] /u, '')).join('').includes('\\[Table carried literally]'));
     for (const token of ['<sub>', '</sub>', '&lt;', '&amp;', '&gt;']) {
-      assert.ok(lines.some(line => line.text.includes(token)), `complete ${token} at width ${maxLineChars}`);
+      assert.ok(lines.some(line => line.text.includes(token)), `complete ${token} at width ${readMaxLineLength}`);
     }
     for (const name of [table, figure]) {
       const ref = read.references.find(item => item.uri === read.root + name);

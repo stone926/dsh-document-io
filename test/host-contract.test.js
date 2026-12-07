@@ -11,7 +11,7 @@ import { exportV5Schema, readV5Schema } from '../dist/contracts.js';
 import { DocumentError } from '../dist/errors.js';
 
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-const caps = { readLimit: 40, readMaxLineLength: 2000, readMaxBytes: 51200, totalTimeoutMs: 1000, maxRangeCells: 1000, maxSourceBytes: 1024, resourceNamespace: 'test-fs-v4' };
+const caps = { readLimit: 40, readMaxLineLength: 2000, readMaxBytes: 51200, totalTimeoutMs: 1000, maxRangeCells: 1000, maxInputBytes: 1024, resourceNamespace: 'test-fs-v4' };
 function textValue(path = 'C:/work/a.pdf', version = 1) {
   const mount = 'a.pdf';
   const root = `docio://${mount}/versions/${version}/`;

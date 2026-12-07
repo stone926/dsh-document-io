@@ -331,7 +331,7 @@ function presentationFixture() {
 test('a presentation reading stores slide units, line-bound references and unit alerts', async t => {
   const fixture = presentationFixture();
   const worker = structuredWorker({ ...fixture, format: 'pptx', pageCount: 4 });
-  const { service, registry } = await serviceFor(t, worker, { maxLineChars: 100 });
+  const { service, registry } = await serviceFor(t, worker, { readMaxLineLength: 100 });
   const source = memorySource('deck.pptx', 'synthetic presentation bytes');
   const args = { source, format: 'pptx' };
   const whole = await service.readResource({ ...args, limit: 200 });
@@ -436,7 +436,7 @@ test('a presentation reading stores slide units, line-bound references and unit 
 test('a numbered presentation reading continues across source changes', async t => {
   const fixture = presentationFixture();
   const worker = structuredWorker({ ...fixture, format: 'pptx', pageCount: 4 });
-  const { service } = await serviceFor(t, worker, { maxLineChars: 100 });
+  const { service } = await serviceFor(t, worker, { readMaxLineLength: 100 });
   const source = memorySource('deck.pptx', 'synthetic presentation bytes');
   const args = { source, format: 'pptx' };
   const first = await service.readResource({ ...args, limit: 2 });
@@ -460,7 +460,7 @@ test('a numbered presentation reading continues across source changes', async t 
 test('a repeated presentation path read takes no lock and rewrites no registry file', async t => {
   const fixture = presentationFixture();
   const worker = structuredWorker({ ...fixture, format: 'pptx', pageCount: 4 });
-  const { service, registry } = await serviceFor(t, worker, { maxLineChars: 100 });
+  const { service, registry } = await serviceFor(t, worker, { readMaxLineLength: 100 });
   const args = { source: memorySource('deck.pptx', 'synthetic presentation bytes'), format: 'pptx', limit: 3 };
   await assertRepeatedPathReadIsReadOnly(service, registry, args);
   assert.equal(worker.calls.filter(op => op === 'parse').length, 1);

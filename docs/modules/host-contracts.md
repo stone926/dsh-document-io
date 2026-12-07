@@ -5,7 +5,7 @@
 ## 源码与职责
 
 - [index.ts](../../src/index.ts)：`name`、`inject`、`apply`，创建 workspace 服务，并转出 `Config` 与 `mountAdapters`。
-- [config.ts](../../src/config.ts)：`Config` schema、`DEFAULT_CONFIG`（`Config` 默认值与 adapter 上限默认值共用的对象）以及 `resolveAdapterCaps`（合并 adapter 上限并校验正整数）。
+- [config.ts](../../src/config.ts)：`Config` schema、`DEFAULT_CONFIG`、`resolveConfig`、`resolveAdapterCaps` 与 `resolveWorkerHeapMb`。所有运行时配置字段（阅读窗口、输入/产物/视图体积、嵌入文档深度、图片渲染与尺寸、容器/XML/工作簿/表格、并发、worker 线程与堆内存、缓存与各类超时）都在 `Config` schema 中声明并附带描述与边界校验。
 - [host/mount.ts](../../src/host/mount.ts)：`mountAdapters`，作用域注册、修改保护钩子、系统提示段和生命周期钩子。
 - [host/source.ts](../../src/host/source.ts)：`resolveSource`、`resolveReadSource`、`assertSourceVersion`、调用总时限 `deadline`、session/workspace 取值和 docio 路径判定。
 - [host/request.ts](../../src/host/request.ts)：工具参数类型 `ToolArgs`，以及参数对象形状、已声明参数名、路径和正整数参数校验。

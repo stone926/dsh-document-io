@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError, memoryFailure } from './errors.js';
 import { resolvedPackage } from './package-identity.js';
 import { PDF_NATIVE_ARTIFACTS as names, PdfNativeArtifacts } from './pdf-native-artifacts.js';
@@ -95,8 +96,9 @@ async function appendReading(files: PdfNativeArtifacts, rows: Iterable<[string, 
 export async function extractNativePdf(source: string, outputDir: string, config: PdfNativeConfig = {}, page?: number, expectedFingerprint?: string) {
   let document: PdfiumDocument | undefined, files: PdfNativeArtifacts | undefined, failedPage: number | null = null, checkedPages = 0;
   try {
-    const { maxInputBytes = 100 * 1024 ** 2, maxArtifactBytes = 256 * 1024 ** 2,
-      maxViewBytes = 128 * 1024 ** 2, maxDocumentPages = 2000 } = config;
+    const { maxInputBytes = DEFAULT_CONFIG.maxInputBytes, maxArtifactBytes = DEFAULT_CONFIG.maxArtifactBytes,
+      maxViewBytes = DEFAULT_CONFIG.maxViewBytes, maxDocumentPages = DEFAULT_CONFIG.maxDocumentPages,
+      maxXmlTextChars = DEFAULT_CONFIG.maxXmlTextChars } = config;
     const bytes = await readPdfiumSource(source, maxInputBytes, pdfTextStage);
     const backend = await nativePdfHealth(config);
     if (expectedFingerprint !== undefined && backend.pdfTextFingerprint !== expectedFingerprint) {
@@ -126,7 +128,7 @@ export async function extractNativePdf(source: string, outputDir: string, config
     let totalLines = 0;
     for (let number = page ?? 1; number <= (page ?? pageCount); number++) {
       failedPage = number;
-      const native = await document.readPage(number);
+      const native = await document.readPage(number, maxXmlTextChars);
       if (typeof native.text !== 'string') throw pdfTextError('PARSE_FAILED', 'Native PDF text extraction returned invalid text.');
       const logical = native.logical;
       const projectedPage = logical ? { ...native, text: logical.text, characters: logical.characters } : native;

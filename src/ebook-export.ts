@@ -4,6 +4,7 @@ import { parse, parseFragment, serialize, type DefaultTreeAdapterMap } from 'par
 import { resolveEbookTarget, type EbookDocument, type EbookNavigationEntry, type EbookSection } from './ebook-parser.js';
 import type { EbookImageAsset, EbookImageManifest } from './ebook-images.js';
 import { ebookImageType, normalizeEbookImage } from './ebook-images.js';
+import { DEFAULT_CONFIG, positiveConfigValue } from './config.js';
 import { aborted, DocumentError } from './errors.js';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { collectEbookCssReferences } from './ebook-css-resources.js';
@@ -72,8 +73,9 @@ function sectionHtml(section: EbookSection) { return section.sourcePositions ? s
 
 export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookImageManifest | undefined, artifacts: Record<string, Buffer>, config: ExportConfig, options: { signal?: AbortSignal; renderImage?: (bytes: Buffer, dependencies: Record<string, Buffer>) => Promise<Buffer> } = {}): Promise<EbookHtmlExport> {
   aborted(options.signal);
-  const maxBytes = Math.min(Math.max(1, config.maxArtifactBytes || 64 << 20), 256 << 20), maxXml = Math.min(Math.max(1, config.maxXmlBytes || 16 << 20), 64 << 20);
-  const maxCount = Math.min(Math.max(1, config.maxArchiveEntries || 20_000), 100_000);
+  const maxBytes = positiveConfigValue(config.maxArtifactBytes, DEFAULT_CONFIG.maxArtifactBytes);
+  const maxXml = positiveConfigValue(config.maxXmlBytes, DEFAULT_CONFIG.maxXmlBytes);
+  const maxCount = positiveConfigValue(config.maxArchiveEntries, DEFAULT_CONFIG.maxArchiveEntries);
   if (raw.sections.length > maxCount) limit('Electronic book export section count exceeds its budget.');
   const result: EbookHtmlExport = { main: 'index.html', files: [], issues: [] }, emitted = new Map<string, string>(); let total = 0;
   const add = (name: string, bytes: Buffer) => {
@@ -167,7 +169,7 @@ export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookIm
       if (bytes && digest(bytes) === dependency.sourceSha256) dependencyBytes[dependency.reference ?? dependency.source] = bytes;
     }
     try {
-      const png = options.renderImage ? await options.renderImage(original, dependencyBytes) : (await normalizeEbookImage(original, { maxImageBytes: Math.min(config.maxImageBytes ?? 32 << 20, maxBytes), maxImagePixels: config.maxImagePixels ?? 16_000_000, maxImageDimension: config.maxImageDimension }, { dependencies: dependencyBytes })).bytes;
+      const png = options.renderImage ? await options.renderImage(original, dependencyBytes) : (await normalizeEbookImage(original, { maxImageBytes: Math.min(config.maxImageBytes ?? DEFAULT_CONFIG.maxImageBytes, maxBytes), maxImagePixels: config.maxImagePixels ?? DEFAULT_CONFIG.maxImagePixels, maxImageDimension: config.maxImageDimension ?? DEFAULT_CONFIG.maxImageDimension }, { dependencies: dependencyBytes })).bytes;
       aborted(options.signal);
       normalized.set(normalizationKey(asset), png);
       add(`assets/${digest(png)}.png`, png);
@@ -205,7 +207,7 @@ export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookIm
   for (const resource of manifest?.resources ?? []) if (resource.mimeType === 'text/css' && raw.sections[0]) {
     const css = cssArtifact(raw.sections[0], resource.href); if (css !== undefined) packageStyles.set(resource.href, css);
   }
-  for (const reference of collectEbookCssReferences(raw, packageStyles)) {
+  for (const reference of collectEbookCssReferences(raw, packageStyles, config)) {
     aborted(options.signal);
     const section = raw.sections.find(value => value.order === reference.section); if (!section) continue;
     const key = resourceKey(reference.href, reference.source);

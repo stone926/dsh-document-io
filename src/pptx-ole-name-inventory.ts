@@ -7,20 +7,13 @@ import { PptxPictures } from './pptx-pictures.js';
 import { descendants, P } from './pptx-xml.js';
 import type { DocumentConfig } from './service-types.js';
 
-const MIB = 1024 ** 2;
-const MAX_SLIDES = 2000;
-const MAX_OBJECTS = 4096;
-const MAX_OBJECT_BYTES = 64 * MIB;
-const MAX_PREVIEW_BYTES = 16 * MIB;
-
 type NameEvidence = Omit<EmbeddedOfficeNameOccurrence, 'sourceId'>;
 
 export async function readPptxOleNameInventory(pkg: PptxPackage, config: DocumentConfig, names: ReadonlySet<string>,
   verify: (data: Buffer) => Promise<NameEvidence | undefined>, signal?: AbortSignal): Promise<EmbeddedOfficeNameOccurrence[] | undefined> {
   const { slides, liveSlideCount } = pkg.directory;
-  if (slides.length !== liveSlideCount || liveSlideCount > MAX_SLIDES) return;
-  const scan = pkg.forkInventory({ ...config, maxWorkbookObjects: 50_000, maxXmlBytes: Math.min(config.maxXmlBytes ?? Infinity, 32 * MIB),
-    maxXmlNodes: Math.min(config.maxXmlNodes ?? Infinity, 500_000), parseTimeoutMs: Math.min(config.parseTimeoutMs ?? Infinity, 30_000) });
+  if (slides.length !== liveSlideCount || liveSlideCount > config.maxDocumentPages) return;
+  const scan = pkg.forkInventory(config);
   const pictures = new PptxPictures(pkg.archive, config, signal);
   const payloads = new Map<string, NameEvidence | null>(), previews = new Set<string>();
   const occurrences: EmbeddedOfficeNameOccurrence[] = [];
@@ -37,7 +30,7 @@ export async function readPptxOleNameInventory(pkg: PptxPackage, config: Documen
         if (target && !previews.has(target)) {
           previews.add(target);
           previewBytes += scan.archive.size(target) ?? 0;
-          if (previewBytes > MAX_PREVIEW_BYTES) pptxFailures.tooLarge('Embedded Office name inventory exceeds its preview budget.');
+          if (previewBytes > config.maxUncompressedBytes) pptxFailures.tooLarge('Embedded Office name inventory exceeds its preview budget.');
         }
         return pictures.available(id, relations);
       });
@@ -46,10 +39,10 @@ export async function readPptxOleNameInventory(pkg: PptxPackage, config: Documen
         const target = embeddedOleTarget(scan, relations.get(binding.relationshipId));
         if (!target) continue;
         scan.check();
-        if (++objects > MAX_OBJECTS) return;
+        if (++objects > config.maxArchiveEntries) return;
         if (!payloads.has(target)) {
           const size = scan.archive.size(target);
-          if (size === undefined || size > config.maxInputBytes || objectBytes + size > MAX_OBJECT_BYTES) return;
+          if (size === undefined || size > config.maxInputBytes || objectBytes + size > config.maxUncompressedBytes) return;
           objectBytes += size;
           payloads.set(target, await verify(scan.archive.readSync(target, config.maxInputBytes)) ?? null);
         }

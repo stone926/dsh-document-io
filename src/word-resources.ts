@@ -101,7 +101,7 @@ export class WordResources {
   get registry() { return this.owner.registry; }
   private projectionLimits(): WordProjectionLimits {
     const { config } = this.service;
-    return { lineWidth: config.maxLineChars, maxOutputBytes: config.maxViewBytes, maxTableRowBytes: Math.floor(config.maxOutputBytes / 2),
+    return { lineWidth: config.readMaxLineLength, maxOutputBytes: config.maxViewBytes, maxTableRowBytes: Math.floor(config.readMaxBytes / 2),
       grid: { ...config.grid, maxRangeCells: config.maxRangeCells } };
   }
   private pinnedUri(bound: BoundResource, route: string) {
@@ -142,7 +142,7 @@ export class WordResources {
   }
   private remember(state: ResourceState, artifact: string, kind: ParsedEvidence['kind'], value: WordGraph | TextResource, bytes: number) {
     const key = this.parsedKey(state, artifact);
-    const budget = Math.min(64 * 1024 * 1024, this.service.config.cacheMaxBytes, this.service.config.maxArtifactBytes);
+    const budget = Math.min(this.service.config.cacheMaxBytes, this.service.config.maxArtifactBytes);
     if (!key || bytes > budget) return value;
     bytes = Math.max(bytes, parsedWeight(value, budget));
     if (bytes > budget) return value;
@@ -591,7 +591,7 @@ export class WordResources {
       const native = match[2] === 'native';
       const raw = native ? (JSON.parse(result.artifacts['raw.json']!.toString('utf8')) as { pages: { page: number; text: string; nativeText?: string }[] }).pages[0] : undefined;
       const body = raw ? safeLines(split((raw.nativeText ?? raw.text).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufffe\uffff]/gu, character =>
-        `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)), this.service.config.maxLineChars).lines
+        `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)), this.service.config.readMaxLineLength).lines
         : split(result.artifacts['reading.txt']!.toString('utf8')).slice(1);
       const diagnostics = JSON.parse(result.artifacts['diagnostics.json']!.toString('utf8')) as PdfTextDiagnostics;
       const pageAlerts = pdfPageAlerts(diagnostics.pages[0]!.alerts, page);

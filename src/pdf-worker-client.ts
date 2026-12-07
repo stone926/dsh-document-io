@@ -5,15 +5,16 @@ import type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOpt
 
 export class PdfWorker extends WorkerSupervisor {
   constructor(private readonly limits: DocumentConfig, root: string) {
-    super({ root, maxQueuedJobs: limits.maxQueuedJobs },
+    super({ root, maxQueuedJobs: limits.maxQueuedJobs, workerThreads: limits.workerThreads },
       nodeWorkerLaunch(new URL('./pdf-worker.js', import.meta.url), 'PDF', limits, { windowsProcessTree: false }));
   }
 
   override request(op: WorkerOperation, data: WorkerRequestData = {}, options: WorkerRequestOptions = {}) {
-    const { maxInputBytes, maxDocumentPages, maxArtifactBytes, maxViewBytes, maxLineChars, lineWidth, renderDpi, maxImagePixels, maxImageDimension, maxImageBytes } = { ...this.limits, ...data.config };
+    const merged = { ...this.limits, ...data.config };
+    const { maxInputBytes, maxDocumentPages, maxArtifactBytes, maxViewBytes, readMaxLineLength, lineWidth, renderDpi, maxImagePixels, maxImageDimension, maxImageBytes, maxXmlTextChars } = merged;
     return super.request(op, { ...data, format: 'pdf', config: {
-      maxInputBytes, maxDocumentPages, maxArtifactBytes, maxViewBytes, maxLineChars, lineWidth: lineWidth ?? maxLineChars,
-      renderDpi, maxImagePixels, maxImageDimension: maxImageDimension ?? 8192, maxImageBytes,
+      maxInputBytes, maxDocumentPages, maxArtifactBytes, maxViewBytes, readMaxLineLength, lineWidth,
+      renderDpi, maxImagePixels, maxImageDimension, maxImageBytes, maxXmlTextChars,
     } }, options);
   }
 }

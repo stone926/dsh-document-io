@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { open, writeFile, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError, aborted, isSourceFailure, memoryFailure } from './errors.js';
 import { imageExtension } from './image-delivery.js';
 import { parseDrawingImageCrop } from './office-image-crop.js';
@@ -8,8 +9,7 @@ import { WindowsMetafileRenderer } from './office-metafile.js';
 import { planStaticImage, rasterImageProvenance } from './office-static-image.js';
 import { staticImageInput } from './office-static-png.js';
 import { inspectOriginalImage, type OriginalImageInfo } from './original-image.js';
-import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE, MAX_PICTURES, PICTURE_ASSET_HEADER_BYTES, PICTURE_ASSETS, PICTURE_MANIFEST,
-  PICTURE_MANIFEST_BYTES } from './picture-resources.js';
+import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE, PICTURE_ASSET_HEADER_BYTES, PICTURE_ASSETS, PICTURE_MANIFEST } from './picture-resources.js';
 import { pngAlphaRows, pngChunk } from './png-image.js';
 import type { PptxPicture } from './pptx-types.js';
 import { pptxPicturePng, type PptxCrop } from './pptx-picture-pixels.js';
@@ -20,9 +20,7 @@ import type { XmlNode } from './word-xml.js';
 import { relationshipKind, type XlsxRelationship } from './xlsx-opc.js';
 import type { XlsxZip } from './xlsx-zip.js';
 
-const MAX_SOURCE_BYTES = 32 * 1024 ** 2;
 const COMPATIBILITY_BYTES = 16 * 1024 ** 2;
-const COMPATIBILITY_LIMITS = { maxImagePixels: 40_000_000, maxImageDimension: 8192 };
 const METAFILE_CACHE_BYTES = 4 * 1024 ** 2;
 const ASSET_BUFFER_BYTES = 256 * 1024;
 const PARAGRAPH_PREVIEW_BYTES = 1024 ** 2;
@@ -110,12 +108,22 @@ export class PptxPictures {
   private readonly renderer: WindowsMetafileRenderer;
   private readonly metafileRenderer = true;
   private readonly sourceLimit: number;
+  private readonly compatibilityBytes: number;
+  private readonly compatibilityLimits: { maxImagePixels: number; maxImageDimension: number };
+  private readonly maxPictures: number;
   private readonly limits;
 
   constructor(private readonly archive: XlsxZip, config: DocumentConfig, private readonly signal?: AbortSignal) {
     this.renderer = new WindowsMetafileRenderer(signal, METAFILE_CACHE_BYTES);
-    this.limits = { maxImageBytes: config.maxImageBytes, maxImagePixels: config.maxImagePixels, maxImageDimension: config.maxImageDimension ?? 8192 };
-    this.sourceLimit = Math.min(MAX_SOURCE_BYTES, config.maxImageBytes * 4);
+    const maxImageDimension = config.maxImageDimension ?? DEFAULT_CONFIG.maxImageDimension;
+    this.limits = { maxImageBytes: config.maxImageBytes, maxImagePixels: config.maxImagePixels, maxImageDimension };
+    this.sourceLimit = Math.min(config.maxInputBytes ?? DEFAULT_CONFIG.maxInputBytes, Math.max(config.maxImageBytes, config.maxImageBytes * 4));
+    this.compatibilityBytes = Math.max(COMPATIBILITY_BYTES, config.maxImageBytes);
+    this.compatibilityLimits = {
+      maxImagePixels: Math.max(40_000_000, config.maxImagePixels),
+      maxImageDimension: Math.max(8192, maxImageDimension),
+    };
+    this.maxPictures = config.maxArchiveEntries ?? DEFAULT_CONFIG.maxArchiveEntries;
   }
 
   dispose() { this.renderer.dispose(); }
@@ -147,7 +155,7 @@ export class PptxPictures {
     const existing = this.opacity.get(part);
     if (existing !== undefined) return existing;
     const size = this.archive.size(part);
-    if (!size || size > this.sourceLimit || this.opacityBytes + size > COMPATIBILITY_BYTES) return false;
+    if (!size || size > this.sourceLimit || this.opacityBytes + size > this.compatibilityBytes) return false;
     this.opacityBytes += size;
     let opaque = false;
     try {
@@ -181,13 +189,13 @@ export class PptxPictures {
 
   private async verify(part: string): Promise<boolean> {
     const size = this.archive.size(part);
-    if (!size || size > COMPATIBILITY_BYTES) return false;
+    if (!size || size > this.compatibilityBytes) return false;
     try {
-      const data = this.archive.readSync(part, COMPATIBILITY_BYTES);
-      if (inspectOriginalImage(data, COMPATIBILITY_LIMITS)) return true;
-      const plan = await planStaticImage(data, COMPATIBILITY_LIMITS, { metafileRenderer: this.metafileRenderer, signal: this.signal });
-      if (plan.status !== 'ready' || plan.width > COMPATIBILITY_LIMITS.maxImageDimension || plan.height > COMPATIBILITY_LIMITS.maxImageDimension) return false;
-      const input = await staticImageInput(data, plan, COMPATIBILITY_LIMITS.maxImagePixels, true, this.signal, this.renderer);
+      const data = this.archive.readSync(part, this.compatibilityBytes);
+      if (inspectOriginalImage(data, this.compatibilityLimits)) return true;
+      const plan = await planStaticImage(data, this.compatibilityLimits, { metafileRenderer: this.metafileRenderer, signal: this.signal });
+      if (plan.status !== 'ready' || plan.width > this.compatibilityLimits.maxImageDimension || plan.height > this.compatibilityLimits.maxImageDimension) return false;
+      const input = await staticImageInput(data, plan, this.compatibilityLimits.maxImagePixels, true, this.signal, this.renderer);
       if (!input.nativePng) await input.open().stats();
       aborted(this.signal);
       return true;
@@ -202,7 +210,7 @@ export class PptxPictures {
 
   add(node: XmlNode, relations: Relations, owner: string, picture: PptxPicture): void {
     const pictureIndex = this.entries.length;
-    if (pictureIndex >= MAX_PICTURES) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Presentation picture inventory exceeds its object budget.', { stage: 'parse' });
+    if (pictureIndex >= this.maxPictures) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Presentation picture inventory exceeds its object budget.', { stage: 'parse' });
     const fill = child(node, P, 'blipFill'), blip = child(fill, A, 'blip');
     const embed = qattr(blip, R, 'embed'), link = qattr(blip, R, 'link'), relationship = embed ?? link;
     const relation = relationship === undefined ? undefined : relations.get(relationship);
@@ -255,7 +263,7 @@ export class PptxPictures {
     const encoded = this.entries.map(({ pictureIndex }) => compact(pictureIndex, TOTAL_BUDGET));
     let manifestSize = encoded.reduce((size, entry) => size + Buffer.byteLength(entry), encoded.length + 1);
     let assetBytes = 0;
-    const maxManifest = Math.min(maxBytes, PICTURE_MANIFEST_BYTES);
+    const maxManifest = maxBytes;
     if (manifestSize > maxManifest) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Picture inventory exceeds its remaining artifact byte budget.', { stage: 'parse' });
     const results = new Map<string, Result>(), hashes = new Map<string, string>(), outputs = new Map<string, Output>();
     const store = (index: number, entry: object, bytes = 0) => {

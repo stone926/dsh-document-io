@@ -9,7 +9,7 @@ import type { WorkerOperation, WorkerRequestData, WorkerRequestOptions } from '.
 
 export class OfficeWorker extends WorkerSupervisor {
   constructor(private readonly limits: DocumentConfig, root: string) {
-    super({ root, maxQueuedJobs: limits.maxQueuedJobs, idleMs: 2500 },
+    super({ root, maxQueuedJobs: limits.maxQueuedJobs, idleMs: 2500, workerThreads: limits.workerThreads },
       nodeWorkerLaunch(new URL('./office-worker.js', import.meta.url), 'Office', limits, { windowsProcessTree: false }));
   }
   override async request(op: WorkerOperation, data: WorkerRequestData = {}, options: WorkerRequestOptions = {}) {

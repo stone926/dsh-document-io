@@ -97,9 +97,9 @@ function scanControls(document: Buffer, source: DocFieldSource, listed: Readonly
 
 export function readMainDocFieldControls(structures: DocFieldStructures, [raw, fieldMeta]: [Buffer, DocFieldPair],
   config: DocFieldConfig, entries: DocFieldEntry[], codeAt: (cp: number) => number, scanWhenEmpty = false) {
-  const maxFields = config.maxWordBinaryFields ?? DEFAULT_MAX_BINARY_FIELDS;
+  const maxFields = config.maxWordBinaryFields ?? config.maxWordObjects ?? DEFAULT_MAX_BINARY_FIELDS;
   const [cps, records] = raw.length ? readDocPlc(raw, 2, config.maxWordFieldRecords ?? maxFields * 3, fieldError, 'PlcfldMom') : [[], []];
-  readControls(entries, cps, records, fieldMeta, config.maxWordFieldDepth ?? 64, codeAt);
+  readControls(entries, cps, records, fieldMeta, config.maxWordFieldDepth ?? config.maxXmlDepth ?? 256, codeAt);
   const listed = new Set(cps.slice(0, -1));
   const provedChars = records.length || scanWhenEmpty ? scanControls(structures.document, structures.source, listed,
     config.maxWordFieldControlScanCharacters ?? DEFAULT_FIELD_CONTROL_SCAN_CHARACTERS) : 0;
@@ -182,7 +182,7 @@ export function readDocFields(ole: CfbFile, document: Buffer, table: Buffer, par
       'Effective styles, revisions, hidden text and document field-view settings are not evaluated.',
       'Original field identity does not establish a normalized DOCX object identity.'], specifications: SPECIFICATIONS };
   const { entries, issues } = result;
-  const maxFields = config.maxWordBinaryFields ?? DEFAULT_MAX_BINARY_FIELDS;
+  const maxFields = config.maxWordBinaryFields ?? config.maxWordObjects ?? DEFAULT_MAX_BINARY_FIELDS;
   const maxWork = config.maxWordFieldPieceVisits ?? 3 * parsed.mainChars + 16 * maxFields;
   let visits = 0;
   function visit(message = 'CP/piece lookup budget exceeded.') {

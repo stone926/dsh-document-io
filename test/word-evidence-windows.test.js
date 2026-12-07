@@ -71,7 +71,7 @@ test('Word inventory continuations authenticate the graph and load only stored d
 test('Word evidence reaches late lines beyond whole-view limits and caps the selected window', async t => {
   const graph = graphOf(700);
   const { service, registry, word, bound, call } = await fixture(t, graph,
-    { maxViewBytes: 2048, maxOutputBytes: 320, maxLineChars: 160, maxArtifactBytes: 1024 * 1024 });
+    { maxViewBytes: 2048, readMaxBytes: 320, readMaxLineLength: 160, maxArtifactBytes: 1024 * 1024 });
   const options = { ...word.options(bound.state), maxOutputBytes: 20 * 1024 * 1024 };
   for (const route of routes) {
     const expected = projectWordResource(graph, route, options).lines;
@@ -118,7 +118,7 @@ test('Word evidence reaches late lines beyond whole-view limits and caps the sel
 test('Word evidence shares its versioned URI with the complete reading and verifies chunk and source integrity', async t => {
   const graph = graphOf(4);
   graph.inventory = { large: '🧭'.repeat(70000) };
-  const { service, registry, bound, call } = await fixture(t, graph, { maxOutputBytes: 300000 });
+  const { service, registry, bound, call } = await fixture(t, graph, { readMaxBytes: 300000 });
   for (const route of routes) {
     const request = call(route);
     const navigation = await service.resources.readNavigation(request);
@@ -149,7 +149,7 @@ test('Word evidence line generation matches the full projector with escaped scal
   const graph = graphOf(18);
   graph.representations[0].text = '[page source]\u2028 line\nsecond 🧭 source line';
   graph.inventory = { large: '🧭'.repeat(70000) };
-  const { bound, registry, word } = await fixture(t, graph, { maxLineChars: 80 });
+  const { bound, registry, word } = await fixture(t, graph, { readMaxLineLength: 80 });
   const { state } = bound, options = word.options(state);
   const directory = await mkdtemp(join(tmpdir(), 'word-evidence-pack-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

@@ -1,10 +1,11 @@
 import { createHash, hash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DEFAULT_CONFIG } from './config.js';
 import { identifyCfbDocument } from './cfb-directory.js';
 import { hasCfbSignature, openCfb, type CfbFile } from './cfb-file.js';
 import { EMBEDDED_OFFICE_DIRECTORY, EMBEDDED_OFFICE_MANIFEST, EMBEDDED_OFFICE_SCHEMA, MAX_EMBEDDED_OFFICE_DEPTH,
-  MAX_EMBEDDED_OFFICE_PART_BYTES, embeddedOfficeFilenameKey, isEmbeddedOfficeFilename, isEmbeddedOfficePlacement,
+  embeddedOfficeFilenameKey, isEmbeddedOfficeFilename, isEmbeddedOfficePlacement,
   type EmbeddedOfficeFormat, type EmbeddedOfficeNameOccurrence, type EmbeddedOfficePlacement } from './embedded-office-artifacts.js';
 import { DocumentError, isSourceFailure, memoryFailure } from './errors.js';
 import { inspectDoc } from './legacy-office.js';
@@ -26,12 +27,6 @@ import { identifyOfficePackage, type OfficeZipFormat, type XlsxRelationship } fr
 import { isSpreadsheetNamespace } from './xlsx-xml.js';
 import { hasZipSignature, XlsxZip } from './xlsx-zip.js';
 
-const MIB = 1024 ** 2;
-const MAX_TOTAL_PROBE_BYTES = 64 * MIB;
-const MAX_EXPANDED_BYTES = 128 * MIB;
-const MAX_REFERENCES = 512;
-const MAX_PROBES = 4096;
-const MAX_CHART_XML_BYTES = 8 * MIB;
 const MANIFEST_OVERHEAD = Buffer.byteLength(JSON.stringify({ schema: EMBEDDED_OFFICE_SCHEMA, documents: [] }));
 
 interface ZipPayload { format: OfficeZipFormat; archive: XlsxZip; workbookPart?: string }
@@ -65,7 +60,7 @@ async function zipPayload(data: Buffer, config: DocumentConfig, signal?: AbortSi
   if (!identified) return;
   const { format, part } = identified;
   let valid = false, observed = 0;
-  await readXml(archive.read(part, config.maxUncompressedBytes ?? MAX_EXPANDED_BYTES),
+  await readXml(archive.read(part, config.maxUncompressedBytes ?? DEFAULT_CONFIG.maxUncompressedBytes),
     new XmlBudget(pptxFailures, 1, config.maxXmlDepth, 64 * 1024), {
       open(node) {
         valid = format === 'docx' ? isWord(node, 'document') : format === 'pptx' ? isXml(node, P, 'presentation')
@@ -74,7 +69,7 @@ async function zipPayload(data: Buffer, config: DocumentConfig, signal?: AbortSi
       },
     }, bytes => {
       observed += bytes;
-      if (observed > Math.min(config.maxXmlBytes ?? Infinity, MIB)) pptxFailures.tooLarge('Embedded Office main XML header exceeds its byte budget.');
+      if (observed > (config.maxXmlBytes ?? DEFAULT_CONFIG.maxXmlBytes)) pptxFailures.tooLarge('Embedded Office main XML header exceeds its byte budget.');
     });
   if (valid) return { format, archive, ...(format === 'xlsx' && { workbookPart: part }) };
 }
@@ -146,8 +141,7 @@ export class PptxOleDocuments {
   constructor(private readonly pkg: PptxPackage, config: DocumentConfig, private readonly outputDir: string,
     private readonly reserve: (bytes: number) => boolean, private readonly depth: number, private readonly signal?: AbortSignal,
     private readonly normalizedPpt = false) {
-    this.limits = { ...config, maxInputBytes: Math.min(config.maxInputBytes, config.maxArtifactBytes, MAX_EMBEDDED_OFFICE_PART_BYTES),
-      maxUncompressedBytes: Math.min(config.maxUncompressedBytes ?? Infinity, MAX_EXPANDED_BYTES) };
+    this.limits = { ...config, maxInputBytes: Math.min(config.maxInputBytes, config.maxArtifactBytes) };
   }
 
   async read(binding: PptxEmbeddedBinding, relationships: ReadonlyMap<string, XlsxRelationship>, page: number,
@@ -188,8 +182,10 @@ export class PptxOleDocuments {
       return { document, relatedPart, charts };
     }
 
+    const maxProbes = this.limits.maxArchiveEntries;
+    const maxTotalProbeBytes = this.limits.maxUncompressedBytes;
     if (!size || size > this.limits.maxInputBytes) { unavailable('payload exceeds the byte budget or is empty'); return; }
-    if (this.probes >= MAX_PROBES || this.probeBytes + size > MAX_TOTAL_PROBE_BYTES) { overallLimit(); return; }
+    if (this.probes >= maxProbes || this.probeBytes + size > maxTotalProbeBytes) { overallLimit(); return; }
     this.probes++;
     this.probeBytes += size;
     let raw: Buffer, payload: Payload | 'standalone-chart' | undefined;
@@ -228,7 +224,8 @@ export class PptxOleDocuments {
       this.chartSummaries.set(key, summary ?? null);
     }
     const charts = chartResult();
-    if (this.depth >= MAX_EMBEDDED_OFFICE_DEPTH) { overallLimit(); return { relatedPart, charts }; }
+    const maxDepth = this.limits.maxEmbeddedDepth ?? MAX_EMBEDDED_OFFICE_DEPTH;
+    if (this.depth >= maxDepth) { overallLimit(); return { relatedPart, charts }; }
     const sha256 = hash('sha256', data, 'hex'), file = `${EMBEDDED_OFFICE_DIRECTORY}/${sha256}.${format}`;
     const addressSha256 = this.normalizedPpt && !original && archive ? await this.packageAddress(archive) : undefined;
     const stored: StoredPayload = { format, relatedPart, packageSha256: wrappedFacts ? wrappedFacts.packageSha256 : sha256,
@@ -250,7 +247,7 @@ export class PptxOleDocuments {
   private async packageAddress(archive: XlsxZip): Promise<string | undefined> {
     const names = archive.physicalNames.filter(name => !name.endsWith('/')).sort();
     const expanded = names.reduce((total, name) => total + archive.size(name)!, 0);
-    if (this.addressBytes + expanded > MAX_TOTAL_PROBE_BYTES) return;
+    if (this.addressBytes + expanded > this.limits.maxUncompressedBytes) return;
     this.addressBytes += expanded;
     const digest = createHash('sha256').update('ooxml-members-v1\n');
     try {
@@ -266,17 +263,16 @@ export class PptxOleDocuments {
   }
 
   private reserveChart(bytes: number): boolean {
-    if (this.chartBytes + bytes > Math.min(this.limits.maxArtifactBytes, MAX_CHART_XML_BYTES)) return false;
+    if (this.chartBytes + bytes > Math.min(this.limits.maxArtifactBytes, this.limits.maxXmlBytes)) return false;
     this.chartBytes += bytes;
     return true;
   }
 
   private admit(document: EmbeddedOfficePlacement, payloadBytes = 0): boolean {
-    if (this.documents.length >= MAX_REFERENCES || !isEmbeddedOfficePlacement(document)) return false;
+    if (this.documents.length >= this.limits.maxArchiveEntries || !isEmbeddedOfficePlacement(document, this.limits.maxInputBytes)) return false;
     const recordBytes = Buffer.byteLength(JSON.stringify(document.originalFilename ? { ...document, uniqueOriginalFilename: true } : document));
     const bytes = recordBytes + payloadBytes + (this.documents.length ? 1 : MANIFEST_OVERHEAD);
-    if (this.outputBytes + bytes > Math.min(this.limits.maxArtifactBytes / 4, MAX_TOTAL_PROBE_BYTES)
-      || !this.reserve(bytes)) return false;
+    if (this.outputBytes + bytes > this.limits.maxArtifactBytes || !this.reserve(bytes)) return false;
     this.outputBytes += bytes;
     return true;
   }

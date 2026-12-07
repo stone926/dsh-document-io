@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError, abortError, aborted } from './errors.js';
 import { officeError } from './office-errors.js';
 import type { HostPdf } from './office-provider.js';
@@ -58,7 +59,7 @@ export class OfficePdfAdapter {
   maxInspectionEntries: number;
   inspections: Map<string, InspectionEntry>;
   namespace: string;
-  constructor({ host, maxInputBytes = 64 * 1024 * 1024, maxOutputBytes = 128 * 1024 * 1024,
+  constructor({ host, maxInputBytes = DEFAULT_CONFIG.maxInputBytes, maxOutputBytes = DEFAULT_CONFIG.maxArtifactBytes,
     validateInput, maxInspectionEntries = 128 }: OfficePdfOptions) {
     this.host = host;
     this.maxInputBytes = maxInputBytes;

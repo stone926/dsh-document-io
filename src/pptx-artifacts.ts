@@ -8,7 +8,6 @@ import type { PptxItem, PptxPage, PptxStructure } from './pptx-types.js';
 import type { DocumentConfig } from './service-types.js';
 
 const BUFFER_BYTES = 64 * 1024;
-const STRUCTURE_BYTES = 128 * 1024 ** 2;
 const DOCUMENT = 'document.json', VIEW = 'view.txt', INDEX = 'line-index.json', AUDIT = 'compatibility-audit.json';
 
 class PayloadFile {
@@ -72,7 +71,7 @@ export class PptxArtifacts {
   private constructor(private readonly outputDir: string, private readonly scratch: string, private readonly config: DocumentConfig) {
     const document = (bytes: number) => {
       this.documentBytes += bytes;
-      if (this.documentBytes > STRUCTURE_BYTES) pptxFailures.tooLarge('Structured presentation exceeds its artifact byte limit.');
+      if (this.documentBytes > config.maxArtifactBytes) pptxFailures.tooLarge('Structured presentation exceeds its artifact byte limit.');
       this.charge(bytes);
     };
     this.doc = new PayloadFile(join(outputDir, DOCUMENT), document);
@@ -127,7 +126,7 @@ export class PptxArtifacts {
     for (const { text, block } of slideView(page.page_no, items, suppressed)) {
       this.hasSourceReadings ||= !block.generated;
       const startLine = this.totalLines + 1;
-      for (const line of viewLines(text, this.config.maxLineChars)) {
+      for (const line of viewLines(text, this.config.readMaxLineLength)) {
         this.totalLines++;
         const written = this.view.add(line + '\n');
         if (written) await written;

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { DEFAULT_CONFIG } from './config.js';
 import { docByteRange, docPictureBudget, DocPictureError, verifyDocPicfPng } from './doc-picf-png.js';
 import type { DocByteRange, DocFieldConfig, DocPictureProperty } from './doc-fields-types.js';
 import { OFFICE_CROP_UNITS, officeImageCrop } from './office-image-crop.js';
@@ -6,13 +7,13 @@ import { OFFICE_CROP_UNITS, officeImageCrop } from './office-image-crop.js';
 export { DocPictureError } from './doc-picf-png.js';
 
 const DEFAULT_LIMITS = {
-  maxWordPictureDataBytes: 100 * 1024 ** 2,
-  maxWordPictureBytes: 16 * 1024 ** 2,
-  maxWordPictureRecords: 128,
-  maxWordPictureDepth: 2,
-  maxWordPicturePngChunks: 1024,
-  maxWordPicturePixels: 16 * 1024 ** 2,
-  maxWordPictureBitmapBytes: 64 * 1024 ** 2,
+  maxWordPictureDataBytes: DEFAULT_CONFIG.maxInputBytes,
+  maxWordPictureBytes: DEFAULT_CONFIG.maxImageBytes,
+  maxWordPictureRecords: 512,
+  maxWordPictureDepth: 16,
+  maxWordPicturePngChunks: 4096,
+  maxWordPicturePixels: DEFAULT_CONFIG.maxImagePixels,
+  maxWordPictureBitmapBytes: DEFAULT_CONFIG.maxImagePixels * 4,
 };
 const INLINE_BLIP_PROPERTIES = new Set([0x0104, 0x010F, 0x0186, 0x01C5, 0x0545, 0x0585, 0x05C5, 0x0605]);
 const SHAPE_ORDERS = [
@@ -77,7 +78,14 @@ export function decodeDocPicfPng(data: Buffer, offset: number, config: DocFieldC
   if (config === null || typeof config !== 'object' || Array.isArray(config)) {
     throw new DocPictureError('Word picture configuration must be a mapping.');
   }
-  const limits = { ...DEFAULT_LIMITS };
+  const resolvedPixels = config.maxWordPicturePixels ?? config.maxImagePixels ?? DEFAULT_LIMITS.maxWordPicturePixels;
+  const limits = {
+    ...DEFAULT_LIMITS,
+    maxWordPictureDataBytes: config.maxWordPictureDataBytes ?? config.maxInputBytes ?? DEFAULT_LIMITS.maxWordPictureDataBytes,
+    maxWordPictureBytes: config.maxWordPictureBytes ?? config.maxImageBytes ?? DEFAULT_LIMITS.maxWordPictureBytes,
+    maxWordPicturePixels: resolvedPixels,
+    maxWordPictureBitmapBytes: config.maxWordPictureBitmapBytes ?? Math.max(DEFAULT_LIMITS.maxWordPictureBitmapBytes, resolvedPixels * 4),
+  };
   for (const key of Object.keys(limits) as (keyof typeof limits)[]) {
     const value = key in config ? config[key] : limits[key];
     if (value === undefined || !Number.isSafeInteger(value) || value <= 0) throw new DocPictureError('Word picture budgets must be positive integers.');

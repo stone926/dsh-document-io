@@ -11,8 +11,8 @@ import type { DocumentConfig } from './service-types.js';
 const require = createRequire(import.meta.url);
 const root = new URL('./', import.meta.url);
 const semanticKeys = ['maxInputBytes', 'maxDocumentPages', 'maxImagePixels', 'maxImageBytes', 'maxImageDimension', 'maxArtifactBytes',
-  'maxLineChars', 'maxViewBytes', 'maxXmlBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlDepth', 'maxXmlNodes',
-  'maxXmlTextChars', 'maxWorkbookSheets', 'maxWordObjects'] as const;
+  'readMaxLineLength', 'maxViewBytes', 'maxXmlBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlDepth', 'maxXmlNodes',
+  'maxXmlTextChars', 'maxWorkbookSheets', 'maxWorkbookObjects', 'maxRangeCells', 'maxWordObjects', 'maxEmbeddedDepth'] as const;
 
 export function officeParseConfig(config: Partial<DocumentConfig>) {
   return Object.fromEntries(semanticKeys.flatMap(key => config[key] === undefined ? [] : [[key, config[key]]]));

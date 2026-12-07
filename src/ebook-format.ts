@@ -1,3 +1,4 @@
+import { DEFAULT_CONFIG, positiveConfigValue } from './config.js';
 import type { DocumentConfig } from './service-types.js';
 import { crc32 } from 'node:zlib';
 import { DocumentError } from './errors.js';
@@ -5,7 +6,6 @@ import iconv from 'iconv-lite';
 import type { EbookFormat } from './document-formats.js';
 function fail(message: string): never { throw new DocumentError('DOCUMENT_CORRUPT', message, { backend: 'node-ebook' }); }
 function budget(message: string): never { throw new DocumentError('DOCUMENT_TOO_LARGE', message, { backend: 'node-ebook' }); }
-function bounded(value: number | undefined, fallback: number, ceiling: number) { return Number.isSafeInteger(value) && value! > 0 ? Math.min(value!, ceiling) : fallback; }
 export interface ZipEntry { name: string; aliases?: string[]; size: number; crc: number; dataOffset: number; compressedSize: number; method: 0 | 8 }
 function validName(name: string) {
   return !!name && !/[\\\u0000-\u001f\u007f]/u.test(name) && !name.startsWith('/') && !name.includes('//') && !/^[a-z]:/i.test(name)
@@ -52,7 +52,10 @@ function zipNames(raw: Buffer, flags: number, extra: Buffer) {
   return { name, aliases: [...aliases] };
 }
 export function inspectEbookZip(bytes: Buffer, config: Pick<DocumentConfig, "maxArchiveEntries" | "maxUncompressedBytes">): ZipEntry[] {
-  const lim = { entries: bounded(config.maxArchiveEntries, 20_000, 100_000), expanded: bounded(config.maxUncompressedBytes, 256 << 20, 512 << 20) };
+  const lim = {
+    entries: positiveConfigValue(config.maxArchiveEntries, DEFAULT_CONFIG.maxArchiveEntries),
+    expanded: positiveConfigValue(config.maxUncompressedBytes, DEFAULT_CONFIG.maxUncompressedBytes),
+  };
   let end = -1;
   for (let offset = bytes.length - 22; offset >= Math.max(0, bytes.length - 65_557); offset--) {
     if (bytes.readUInt32LE(offset) === 0x06054b50 && offset + 22 + bytes.readUInt16LE(offset + 20) === bytes.length) { end = offset; break; }

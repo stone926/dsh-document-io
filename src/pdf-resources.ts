@@ -194,7 +194,7 @@ export class PdfResources {
       if (bound.args.resourceUri && previousFailure && isSourceFailure(previousFailure.code)) {
         throw new DocumentError(previousFailure.code, previousFailure.message, { ...previousFailure, retryClass: 'changed-request' });
       }
-      if (current.recipe.lineWidth !== (this.owner.config.lineWidth ?? this.owner.config.maxLineChars)) fail('RESOURCE_RECIPE_CHANGED', 'The PDF projection policy changed; read its native path again.');
+      if (current.recipe.lineWidth !== this.owner.config.lineWidth) fail('RESOURCE_RECIPE_CHANGED', 'The PDF projection policy changed; read its native path again.');
       let parsed: DerivedArtifact;
       try {
         parsed = await this.owner.service.derivePdfDocumentText({ ...bound.args, page, signal, parserFingerprint: current.recipe.backend ?? undefined });

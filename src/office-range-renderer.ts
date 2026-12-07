@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
-import { DEFAULT_CONFIG } from './config.js';
+import { DEFAULT_CONFIG, MAX_RENDER_DPI, MIN_RENDER_DPI } from './config.js';
 import { DocumentError, aborted } from './errors.js';
 import { officeError } from './office-errors.js';
 import { officeFingerprint, type OfficeHost } from './office-host.js';
@@ -50,13 +50,15 @@ export class OfficeRangeRenderer {
   private readonly renderDpi: number;
   private readonly maxRangeCells: number;
 
-  constructor({ host, enabled = DEFAULT_CONFIG.enableWorksheetRangeImages, maxInputBytes = 64 * 1024 * 1024,
-    maxOutputBytes = 8 * 1024 * 1024, maxImagePixels = 16777216, maxImageDimension = 8192, renderDpi = 144, maxRangeCells = 2000000 }: RangeRendererOptions = {}) {
+  constructor({ host, enabled = DEFAULT_CONFIG.enableWorksheetRangeImages, maxInputBytes = DEFAULT_CONFIG.maxInputBytes,
+    maxOutputBytes = DEFAULT_CONFIG.maxImageBytes, maxImagePixels = DEFAULT_CONFIG.maxImagePixels,
+    maxImageDimension = DEFAULT_CONFIG.maxImageDimension, renderDpi = DEFAULT_CONFIG.renderDpi,
+    maxRangeCells = DEFAULT_CONFIG.maxRangeCells }: RangeRendererOptions = {}) {
     this.host = host;
     this.enabled = enabled;
     this.maxInputBytes = maxInputBytes;
     this.maxOutputBytes = maxOutputBytes;
-    this.maxImagePixels = Math.min(maxImagePixels, 16777216);
+    this.maxImagePixels = maxImagePixels;
     this.maxImageDimension = maxImageDimension;
     this.renderDpi = renderDpi;
     this.maxRangeCells = maxRangeCells;
@@ -86,9 +88,9 @@ export class OfficeRangeRenderer {
     format = 'xlsx', expectedGeneration }: RangeRenderOptions = {}): Promise<OfficeRangeResult> {
     const selection = normalizeSelection(format, { sheet, range }, { maxRangeCells: this.maxRangeCells });
     if (!selection?.sheet || !selection.range) throw failure('selector-required', 'Worksheet range images require both exact sheet and closed A1 range.', 'INVALID_ARGS');
-    if (!Number.isSafeInteger(dpi) || dpi < 24 || dpi > 600) throw failure('range-invalid', 'Worksheet raster DPI must be an integer from 24 to 600.', 'INVALID_ARGS');
+    if (!Number.isSafeInteger(dpi) || dpi < MIN_RENDER_DPI || dpi > MAX_RENDER_DPI) throw failure('range-invalid', `Worksheet raster DPI must be an integer from ${MIN_RENDER_DPI} to ${MAX_RENDER_DPI}.`, 'INVALID_ARGS');
     const maxPixels = Math.min(this.maxImagePixels, imageLimits.maxImagePixels ?? this.maxImagePixels);
-    const maxDimension = Math.min(this.maxImageDimension, imageLimits.maxImageDimension ?? this.maxImageDimension, 16384);
+    const maxDimension = Math.min(this.maxImageDimension, imageLimits.maxImageDimension ?? this.maxImageDimension);
     const maxBytes = Math.min(this.maxOutputBytes, imageLimits.maxImageBytes ?? this.maxOutputBytes, imageLimits.maxMessageImageBytes ?? this.maxOutputBytes);
     if (![maxPixels, maxDimension, maxBytes].every(value => Number.isSafeInteger(value) && value > 0)) throw failure('range-invalid', 'Worksheet image budgets must be positive integers.', 'INVALID_ARGS');
     const extension = extname(snapshot.file).slice(1).toLowerCase();

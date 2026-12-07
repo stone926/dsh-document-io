@@ -555,7 +555,7 @@ test('long worksheet JSON remains complete on export and portable HTML/Markdown 
   const cell = service.resources.registry.uri(read.source.mount, 'sheets/s1/cells/A1.json');
   const selected = { ...input, selection: undefined, resourceUri: cell };
   const first = await service.readResource({ ...selected, limit: 1 });
-  const reopened = new DocumentService({ maxLineChars: 200 }, {
+  const reopened = new DocumentService({ readMaxLineLength: 200 }, {
     workspace, workbookWorker: structuredBackend(raw, 'xlsx', ['placeholder']),
   });
   t.after(() => reopened.close());
@@ -685,12 +685,12 @@ test('raw ampersands and angle brackets use their actual bytes in the reading wi
   const { service } = await setup(t);
   const raw = '&<>'.repeat(400);
   const resources = Object.create(service.resources);
-  resources.config = { ...service.resources.config, maxOutputBytes: 1250 };
+  resources.config = { ...service.resources.config, readMaxBytes: 1250 };
   const state = { mount: 'r_0123456789abcdef01234567', source: { sourcePath: 'source.pdf' }, format: 'pdf', resources: {}, journal: { alerts: [] } };
   const reading = windowCandidate(resources, state, 'pages/1/reading.txt', { lines: [raw, 'x'.repeat(50)], references: [], alerts: [] }, 1, 2, 1);
   assert.deepEqual(reading.lines, [{ number: 1, text: raw }]);
   assert.equal(reading.totalLines, 2);
-  resources.config.maxOutputBytes = 64;
+  resources.config.readMaxBytes = 64;
   const oversized = windowCandidate(resources, state, 'pages/1/reading.txt', { lines: [raw], references: [], alerts: [] }, 1, 1, 1);
   assert.deepEqual(oversized.lines, [{ number: 1, text: raw }]);
 });
@@ -706,7 +706,7 @@ test('wide row records split at cell boundaries and shift later source blocks', 
   const blocks = [{ startLine: 1, endLine: 1, blockId: '#/tables/0', locations: [{ page: 1 }] },
     { startLine: 2, endLine: 2, blockId: '#/tables/0', label: 'table', locations: [{ page: 1 }] },
     { startLine: 3, endLine: 4, blockId: '#/texts/0', contentLayer: 'body', locations: [{ page: 2 }] }];
-  const service = new DocumentService({ maxLineChars: 200, grid: { maxOutputColumns: 400 } },
+  const service = new DocumentService({ readMaxLineLength: 200, grid: { maxCellCharacters: 400 } },
     { workspace, officeWorker: structuredBackend(raw, 'pptx', lines, blocks) }); t.after(() => service.close());
   const input = { ...args, source: source('mock presentation bytes'), format: 'pptx' };
   const whole = await service.readResource(input);
@@ -766,7 +766,7 @@ test('narrow reading lines consume source characters and keep Unicode and source
   const { service } = await setup(t);
   const text = 'abc😀'.repeat(12);
   const resources = Object.create(service.resources);
-  resources.config = { ...service.config, maxLineChars: 15 };
+  resources.config = { ...service.config, readMaxLineLength: 15 };
   const state = { format: 'pptx', mount: 'r_0123456789abcdef01234567', source: {}, recipe: {} };
   const parsed = { metadata: { warnings: [] }, artifacts: {
     'document.json': Buffer.from(JSON.stringify({ texts: [], tables: [], pictures: [] })),
@@ -777,7 +777,7 @@ test('narrow reading lines consume source characters and keep Unicode and source
   assert.ok(projection.lines.every(line => line.length <= 15 && line.isWellFormed()));
   assert.equal(projection.lines.map((line, i) => i ? line.replace(/^\[continued\] /, '') : line).join(''), text);
   assert.equal(projection.blocks[0].endLine, projection.lines.length);
-  resources.config.maxLineChars = 1;
+  resources.config.readMaxLineLength = 1;
   assert.throws(() => resources.project(state, parsed), { code: 'DOCUMENT_TOO_LARGE' });
 });
 

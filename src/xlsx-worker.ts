@@ -87,7 +87,7 @@ async function run(task: Task): Promise<WorkerResult> {
   }
   const { book, warnings, maxCellJsonBytes } = await readXlsxWorkbook(bytes, task.config, task.selection, task.valueOrigin);
   await mkdir(task.outputDir, { recursive: true, mode: 0o700 });
-  await writeWorkbook(join(task.outputDir, 'workbook.json'), book, Math.min(task.config.maxArtifactBytes, 64 * 1024 ** 2), maxCellJsonBytes);
+  await writeWorkbook(join(task.outputDir, 'workbook.json'), book, task.config.maxArtifactBytes, maxCellJsonBytes);
   return { format: 'xlsx', pageCount: null, locationKind: 'worksheet-cell', selection: book.selection ?? {},
     coverage: book.coverage ?? {}, warnings, parserFingerprint: task.fingerprint, serializerVersion: 'xlsx-ir-node-1',
     artifacts: { document: 'workbook.json' } };

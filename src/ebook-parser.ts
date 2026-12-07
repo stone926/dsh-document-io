@@ -11,6 +11,7 @@ import {
 import type { RubyLineSpan } from './resource-types.js';
 import { parse, serializeOuter, type DefaultTreeAdapterMap } from 'parse5';
 import { parseMobi } from './ebook-mobi.js';
+import { DEFAULT_CONFIG, positiveConfigValue } from './config.js';
 import type { DocumentConfig } from './service-types.js';
 import type { TableIR, TableCell } from './grid-types.js';
 import { DocumentError } from './errors.js';
@@ -45,13 +46,20 @@ export interface EbookParseResult {
 }
 function fail(message: string): never { throw new DocumentError('DOCUMENT_CORRUPT', message, { backend: 'node-ebook' }); }
 function budget(message: string): never { throw new DocumentError('DOCUMENT_TOO_LARGE', message, { backend: 'node-ebook' }); }
-function positive(value: number | undefined, fallback: number, ceiling: number) { return Number.isSafeInteger(value) && value! > 0 ? Math.min(value!, ceiling) : fallback; }
 function limits(config: DocumentConfig) {
-  return { entries: positive(config.maxArchiveEntries, 20_000, 100_000), expanded: positive(config.maxUncompressedBytes, 256 << 20, 512 << 20),
-    xml: positive(config.maxXmlBytes, 16 << 20, 64 << 20), depth: positive(config.maxXmlDepth, 256, 512),
-    objects: Math.max(10_000, Math.floor(positive(config.maxArtifactBytes, 256 << 20, 1024 << 20) / 256)), cells: positive(config.maxRangeCells, 100_000, 1_000_000),
-    text: positive(config.maxArtifactBytes, 64 << 20, 256 << 20), view: positive(config.maxViewBytes, 16 << 20, 128 << 20),
-    lines: 1_000_000, width: positive(config.maxLineChars, 4096, 16_384) };
+  const artifacts = positiveConfigValue(config.maxArtifactBytes, DEFAULT_CONFIG.maxArtifactBytes);
+  return {
+    entries: positiveConfigValue(config.maxArchiveEntries, DEFAULT_CONFIG.maxArchiveEntries),
+    expanded: positiveConfigValue(config.maxUncompressedBytes, DEFAULT_CONFIG.maxUncompressedBytes),
+    xml: positiveConfigValue(config.maxXmlBytes, DEFAULT_CONFIG.maxXmlBytes),
+    depth: positiveConfigValue(config.maxXmlDepth, DEFAULT_CONFIG.maxXmlDepth),
+    objects: Math.max(positiveConfigValue(config.maxXmlNodes, DEFAULT_CONFIG.maxXmlNodes), Math.floor(artifacts / 256)),
+    cells: positiveConfigValue(config.maxRangeCells, DEFAULT_CONFIG.maxRangeCells),
+    text: artifacts,
+    view: positiveConfigValue(config.maxViewBytes, DEFAULT_CONFIG.maxViewBytes),
+    lines: Number.MAX_SAFE_INTEGER,
+    width: positiveConfigValue(config.readMaxLineLength, DEFAULT_CONFIG.readMaxLineLength),
+  };
 }
 type Limits = ReturnType<typeof limits>;
 const unsafeControls = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufffe\uffff]/u;

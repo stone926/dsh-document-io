@@ -15,7 +15,7 @@ export type PdfContentToken =
   | { kind: 'array'; value: PdfContentToken[] }
   | { kind: 'dictionary'; value: Map<string, PdfContentToken> };
 
-const maximumDepth = 64;
+const maximumDepth = 256;
 const maximumTokens = 1_000_000;
 const inlineInflateLimit = 64 * 1024 ** 2;
 const whitespace = (byte: number | undefined) => byte === 0 || byte === 9 || byte === 10 || byte === 12 || byte === 13 || byte === 32;

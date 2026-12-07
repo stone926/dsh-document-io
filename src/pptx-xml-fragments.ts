@@ -31,9 +31,9 @@ export function inlinePptxXmlFragment(graphic: XmlNode | undefined): PptxXmlFrag
 }
 
 export async function readPptxXmlFragment(bytes: Buffer, config: DocumentConfig): Promise<PptxXmlFragment | undefined> {
-  const maxBytes = Math.min(config.maxInputBytes, config.maxArtifactBytes, config.maxXmlBytes ?? DEFAULT_CONFIG.maxXmlBytes, 8 * 1024 ** 2);
+  const maxBytes = Math.min(config.maxInputBytes, config.maxArtifactBytes, config.maxXmlBytes ?? DEFAULT_CONFIG.maxXmlBytes);
   if (bytes.length > maxBytes) return;
-  const budget = new XmlBudget(pptxFailures, Math.min(config.maxXmlNodes ?? DEFAULT_CONFIG.maxXmlNodes, 200_000),
+  const budget = new XmlBudget(pptxFailures, config.maxXmlNodes ?? DEFAULT_CONFIG.maxXmlNodes,
     config.maxXmlDepth, config.maxXmlTextChars ?? DEFAULT_CONFIG.maxXmlTextChars);
   async function* source() {
     for (let at = 0; at < bytes.length; at += 64 * 1024) yield bytes.subarray(at, at + 64 * 1024);

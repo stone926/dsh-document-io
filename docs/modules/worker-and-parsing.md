@@ -14,7 +14,7 @@ Office 与 PDFium 各有独立的串行子进程与有界队列。请求时限�
 
 Node JSONL 响应由 [node-worker-server.ts](../../src/node-worker-server.ts) 写入。宿主跟踪子进程身份、在途请求和文件产物，在取消及超时时结束子进程。Windows 上 Office 和 PDFium 使用直接进程终止。
 
-请求同时携带宿主容量配置。`pageLimit` 控制演示文稿 `inspect` 是否应用阅读页数预算。Word XML 预算 `maxXmlBytes`（默认 512 MiB）、`maxXmlDepth`、`maxXmlNodes`（默认 10000000）和 `maxXmlTextChars`（默认 16777216）都是宿主 `Config` 字段，从同一配置到达源图读取。容器预算 `maxArchiveEntries`（默认 50000）与 `maxUncompressedBytes`（默认 1 GiB）同样由宿主下发，约束 ZIP/CFB 条目数与解压总量。
+请求同时携带宿主容量配置。`pageLimit` 控制演示文稿 `inspect` 是否应用阅读页数预算。XML 预算 `maxXmlBytes`（默认 512 MiB）、`maxXmlDepth`（默认 256）、`maxXmlNodes`（默认 10000000）和 `maxXmlTextChars`（默认 33554432），容器预算 `maxArchiveEntries`（默认 50000）与 `maxUncompressedBytes`（默认 2 GiB），以及嵌入文档深度 `maxEmbeddedDepth`（默认 4）均为宿主 `Config` 字段，由同一配置到达各解析器。
 
 | 操作 | 工作范围 |
 |---|---|
@@ -72,7 +72,7 @@ DOCX 的默认读取指纹由 `WordReader.fingerprint()` 根据 Node 读取和�
 
 `pptx-ole-documents.ts` 检查选中幻灯片中 `p:embed` 的内部 `package` 或 `oleObject` 关系。OOXML 按包根关系、主部件和内容类型识别，旧版 Office 按 CFB 根目录和相应流识别。CFB 的 `Package` 或可验证的 `Ole10Native` 流可以提供内层文档字节。已确认的 PPTX、PPT、DOCX、DOC、XLSX 和 XLS 以清单及源字节交给宿主，并保留源幻灯片、对象、关系和内外载荷摘要。单个载荷上限为 16 MiB，整份演示文稿的探测和产物受累计预算约束。
 
-`pptx-ole-native.ts` 从可验证的打包记录提取原始路径的文件名，优先采用 Unicode 路径，其次采用可直接解释的 ASCII 路径。提取清单保存原文件名及其在父演示稿中的唯一性证据。名称检查使用独立预算，在相关幻灯片的活动嵌入对象中匹配原文件名，比较时应用 Unicode 规范化和大小写折叠。没有可采用的唯一原名时，公开路径采用摘要。原 PPT 归一化产物内的 OOXML 载荷在 64 MiB 累计成员展开预算内，使用排序后的成员名及成员原始内容 SHA-256 建立路径身份。ZIP 封装时间戳等容器元数据不参与该摘要。宿主仍按载荷字节摘要校验存储和读取。
+`pptx-ole-native.ts` 从可验证的打包记录提取原始路径的文件名，优先采用 Unicode 路径，其次采用可直接解释的 ASCII 路径。提取清单保存原文件名及其在父演示稿中的唯一性证据。名称检查复用宿主配置预算，在相关幻灯片的活动嵌入对象中匹配原文件名，比较时应用 Unicode 规范化和大小写折叠。没有可采用的唯一原名时，公开路径采用摘要。原 PPT 归一化产物内的 OOXML 载荷在 `maxUncompressedBytes` 累计成员展开预算内，使用排序后的成员名及成员原始内容 SHA-256 建立路径身份。ZIP 封装时间戳等容器元数据不参与该摘要。宿主仍按载荷字节摘要校验存储和读取。
 
 `pptx-xml-fragments.ts` 识别图形框或包内嵌入关系指向的标准 `c:chartSpace`、`w:tbl`、OMML 根，包括经复合容器封装的 XML 片段。图表使用保存的系列缓存生成表格，Word 表格使用共享的 Word 源图及跨行跨列投影，公式使用共享 OMML 转换器。结果位于来源形状处，记录来源部件、关系及节点。保存的预览继续提供源图，图表读数受缓存内容约束。
 

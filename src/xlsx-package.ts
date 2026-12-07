@@ -5,6 +5,7 @@ import type { Selection, WorkbookIR, WorksheetIR } from './grid-types.js';
 import { normalizeSelection } from './selection.js';
 import type { DocumentConfig } from './service-types.js';
 import type { WorkerResult } from './worker-types.js';
+import { DEFAULT_CONFIG } from './config.js';
 import { boundedWorkbookLimit, WorkbookBudget, xlsxCorrupt, xlsxTooLarge } from './xlsx-budget.js';
 import { relationshipPart } from './opc-paths.js';
 import { CONTENT_TYPES, identifyOfficePackage, readOfficeXml, readRelationships, relatedPart, relationshipId, relationshipKind } from './xlsx-opc.js';
@@ -195,7 +196,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
     });
   }
   const budget = new WorkbookBudget(config, signal);
-  const maxRangeCells = boundedWorkbookLimit(config.maxRangeCells, 2_000_000, 8_000_000);
+  const maxRangeCells = boundedWorkbookLimit(config.maxRangeCells, DEFAULT_CONFIG.maxRangeCells);
   const chosen = normalizeSelection('xlsx', selection, { maxRangeCells }) ?? {};
   const range = chosen.range ? parseRange(chosen.range) : undefined;
   const { archive, relations, sheets, dateSystem, calculationSettings, definedNames } = await openWorkbook(bytes, config, budget, signal);

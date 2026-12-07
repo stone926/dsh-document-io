@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { setImmediate as yieldLoop } from 'node:timers/promises';
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment';
+import { DEFAULT_CONFIG } from './config.js';
 import type { DocumentConfig } from './service-types.js';
 import type { PreparedPicture } from './resource-types.js';
 import { DocumentError, aborted } from './errors.js';
@@ -49,11 +50,11 @@ function matchesEvidence(entry: Embedded, image: Image): boolean {
   return source.imageKind === 'static-png' && entry.mimeType === 'image/png';
 }
 
-function pictureManifest(bytes: Buffer): Entry[] {
+function pictureManifest(bytes: Buffer, maxPictures = DEFAULT_CONFIG.maxArchiveEntries): Entry[] {
   let entries: unknown;
   try { entries = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
   catch { throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid presentation picture manifest JSON.'); }
-  protocol(Array.isArray(entries) && entries.length <= MAX_PICTURES);
+  protocol(Array.isArray(entries) && entries.length <= maxPictures);
   const seen = new Set<number>();
   return entries.map((entry: Record<string, unknown>) => {
     protocol(entry && typeof entry === 'object' && !Array.isArray(entry));
@@ -100,16 +101,16 @@ export function isStaticPng(bytes: Buffer, config: PngLimits): boolean {
 
 export async function loadPictureArtifacts(outputDir: string, manifestName: unknown, pictureCount: number, remaining: number, config: DocumentConfig, signal: AbortSignal) {
   protocol(manifestName === PICTURE_MANIFEST);
-  const manifest = await readArtifact(outputDir, manifestName, Math.min(PICTURE_MANIFEST_BYTES, remaining)).catch((error: NodeJS.ErrnoException) => {
+  const manifest = await readArtifact(outputDir, manifestName, remaining).catch((error: NodeJS.ErrnoException) => {
     protocol(error.code !== 'ENOENT');
     throw error;
   });
   remaining -= manifest.length;
-  const entries = pictureManifest(manifest);
+  const entries = pictureManifest(manifest, config.maxArchiveEntries ?? DEFAULT_CONFIG.maxArchiveEntries);
   protocol(entries.length === pictureCount);
   const payload = await picturePayload(outputDir, entries, config.maxArtifactBytes);
   aborted(signal);
-  const limits = { maxImageBytes: config.maxImageBytes, maxImagePixels: config.maxImagePixels, maxImageDimension: config.maxImageDimension ?? 8192 };
+  const limits = { maxImageBytes: config.maxImageBytes, maxImagePixels: config.maxImagePixels, maxImageDimension: config.maxImageDimension ?? DEFAULT_CONFIG.maxImageDimension };
   const files: Record<string, Buffer> = {};
   const images = new Map<string, Image | { reason: string }>();
   const discarded = new Map<string, number>();

@@ -4,12 +4,9 @@ import { compoundPackagePayload } from './pptx-ole-native.js';
 import { pptxRelationshipKind, type PptxPackage } from './pptx-package.js';
 import { readPptxXmlFragment, type PptxFragmentContainer, type PptxXmlFragment } from './pptx-xml-fragments.js';
 import type { DocumentConfig } from './service-types.js';
-import { EMBEDDED_OBJECT_LIMIT, readEmbeddedObject } from './word-embedded-object.js';
+import { readEmbeddedObject } from './word-embedded-object.js';
 import { equationHash, type EquationFacts } from './word-equation-stream.js';
 import type { XlsxRelationship } from './xlsx-opc.js';
-
-const MAX_TOTAL_BYTES = 32 * 1024 ** 2;
-const MAX_OBJECTS = 4096;
 
 export interface OleMathSource { program: string; relationshipId: string }
 interface OleMathPayload { program: string; data: Buffer; relatedPart: string; evidence: EquationFacts }
@@ -78,12 +75,12 @@ export class PptxOleMath {
   }
 
   private objectLimit(): number {
-    return Math.min(this.config.maxInputBytes, this.config.maxArtifactBytes, EMBEDDED_OBJECT_LIMIT);
+    return Math.min(this.config.maxInputBytes, this.config.maxArtifactBytes);
   }
 
   private admission(size: number): string | undefined {
     if (!size || size > this.objectLimit()) return 'ole-object-byte-budget';
-    if (this.attempts >= MAX_OBJECTS || this.bytes + size > Math.min(this.config.maxInputBytes, MAX_TOTAL_BYTES)) {
+    if (this.attempts >= this.config.maxArchiveEntries || this.bytes + size > this.config.maxUncompressedBytes) {
       return 'presentation-ole-budget';
     }
     this.attempts++;
@@ -112,7 +109,7 @@ export class PptxOleMath {
       const decoded = readEmbeddedObject(program, relatedPart, data.length, data, objectSha256);
       const { result } = decoded;
       if (equation && compound && (result.code === 'MTEF_STREAM_MISSING' || result.code === 'AXMATH_STREAM_MISSING')) {
-        const file = openCfb(data, { maxInputBytes: this.objectLimit(), maxEntries: 50_000 });
+        const file = openCfb(data, { maxInputBytes: this.objectLimit(), maxEntries: this.config.maxArchiveEntries });
         try {
           const payload = compoundPackagePayload(file);
           if (payload) {

@@ -2,7 +2,6 @@ import { DEFAULT_CONFIG } from './config.js';
 import { aborted, DocumentError } from './errors.js';
 import type { DocumentConfig } from './service-types.js';
 
-const MIB = 1024 * 1024;
 const diagnostic = { stage: 'parse-workbook', backend: 'workbook' } as const;
 
 export function xlsxCorrupt(message: string): never {
@@ -21,7 +20,7 @@ export const workbookFailures = {
   },
 };
 
-export function boundedWorkbookLimit(value: number | undefined, fallback: number, maximum: number): number {
+export function boundedWorkbookLimit(value: number | undefined, fallback: number, maximum = Number.MAX_SAFE_INTEGER): number {
   if (value === undefined) return fallback;
   if (!Number.isSafeInteger(value) || value < 1 || value > maximum) {
     throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', `Workbook limit must be an integer between 1 and ${maximum}.`, diagnostic);
@@ -53,25 +52,24 @@ export class WorkbookBudget {
   readonly maxSheets: number;
   readonly maxObjects: number;
 
-  constructor(config: DocumentConfig, private readonly signal?: AbortSignal, metadataOnly = false) {
+  constructor(config: Partial<DocumentConfig>, private readonly signal?: AbortSignal, metadataOnly = false) {
     this.deadline = performance.now() + (metadataOnly ? config.metadataTimeoutMs ?? DEFAULT_CONFIG.metadataTimeoutMs
       : config.parseTimeoutMs ?? DEFAULT_CONFIG.parseTimeoutMs);
-    this.maxDepth = boundedWorkbookLimit(config.maxXmlDepth, DEFAULT_CONFIG.maxXmlDepth, 64);
-    this.maxTextChars = boundedWorkbookLimit(config.maxXmlTextChars, DEFAULT_CONFIG.maxXmlTextChars, 16 * MIB);
-    this.maxSheets = boundedWorkbookLimit(config.maxWorkbookSheets, DEFAULT_CONFIG.maxWorkbookSheets, 1024);
-    this.maxObjects = boundedWorkbookLimit(config.maxWorkbookObjects, DEFAULT_CONFIG.maxWorkbookObjects, 100_000);
-    const xmlBytes = boundedWorkbookLimit(config.maxXmlBytes, DEFAULT_CONFIG.maxXmlBytes, 512 * MIB);
+    this.maxDepth = boundedWorkbookLimit(config.maxXmlDepth, DEFAULT_CONFIG.maxXmlDepth);
+    this.maxTextChars = boundedWorkbookLimit(config.maxXmlTextChars, DEFAULT_CONFIG.maxXmlTextChars);
+    this.maxSheets = boundedWorkbookLimit(config.maxWorkbookSheets, DEFAULT_CONFIG.maxWorkbookSheets);
+    this.maxObjects = boundedWorkbookLimit(config.maxWorkbookObjects, DEFAULT_CONFIG.maxWorkbookObjects);
+    const xmlBytes = boundedWorkbookLimit(config.maxXmlBytes, DEFAULT_CONFIG.maxXmlBytes);
     this.counters = {
-      xmlBytes: metadataOnly ? Math.min(xmlBytes, 4 * MIB) : xmlBytes,
-      xmlNodes: Math.min(metadataOnly ? 100_000 : Infinity,
-        boundedWorkbookLimit(config.maxXmlNodes, DEFAULT_CONFIG.maxXmlNodes, 20_000_000)),
+      xmlBytes,
+      xmlNodes: boundedWorkbookLimit(config.maxXmlNodes, DEFAULT_CONFIG.maxXmlNodes),
       objects: this.maxObjects,
-      storedCells: boundedWorkbookLimit(config.maxWorkbookCells, DEFAULT_CONFIG.maxWorkbookCells, 4_000_000),
-      selectedCells: boundedWorkbookLimit(config.maxSelectedCells, DEFAULT_CONFIG.maxSelectedCells, 4_000_000),
-      expandedFormulaBytes: Math.min(config.maxViewBytes ?? Infinity, 128 * MIB),
-      artifactBytes: Math.min(config.maxArtifactBytes ?? Infinity, 64 * MIB),
-      sharedStrings: boundedWorkbookLimit(config.maxSharedStrings, DEFAULT_CONFIG.maxSharedStrings, 800_000),
-      sharedStringBytes: boundedWorkbookLimit(config.maxSharedStringBytes, DEFAULT_CONFIG.maxSharedStringBytes, 64 * MIB),
+      storedCells: boundedWorkbookLimit(config.maxWorkbookCells, DEFAULT_CONFIG.maxWorkbookCells),
+      selectedCells: boundedWorkbookLimit(config.maxSelectedCells, DEFAULT_CONFIG.maxSelectedCells),
+      expandedFormulaBytes: boundedWorkbookLimit(config.maxViewBytes, DEFAULT_CONFIG.maxViewBytes),
+      artifactBytes: boundedWorkbookLimit(config.maxArtifactBytes, DEFAULT_CONFIG.maxArtifactBytes),
+      sharedStrings: boundedWorkbookLimit(config.maxSharedStrings, DEFAULT_CONFIG.maxSharedStrings),
+      sharedStringBytes: boundedWorkbookLimit(config.maxSharedStringBytes, DEFAULT_CONFIG.maxSharedStringBytes),
     };
   }
 

@@ -3,6 +3,7 @@ import { mkdir, writeFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { zipMemberChunks } from './zip-inflate.js';
+import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError, aborted, abortError } from './errors.js';
 import { officeError } from './office-errors.js';
 import { officeFingerprint } from './office-host.js';
@@ -22,7 +23,7 @@ const types: Record<NormalizedOfficeFormat, string> = { docx: 'application/vnd.o
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml' };
 const cfbMagic = Buffer.from('d0cf11e0a1b11ae1', 'hex');
 
-export async function validateNormalizedOffice(bytes: Uint8Array, format: NormalizedOfficeFormat, { maxArchiveEntries = 20000, maxUncompressedBytes = 512 * 1024 * 1024, signal, stage = 'normalize' }: ArchiveLimits = {}) {
+export async function validateNormalizedOffice(bytes: Uint8Array, format: NormalizedOfficeFormat, { maxArchiveEntries = DEFAULT_CONFIG.maxArchiveEntries, maxUncompressedBytes = DEFAULT_CONFIG.maxUncompressedBytes, signal, stage = 'normalize' }: ArchiveLimits = {}) {
   const invalid = (message = 'The Office output does not contain a complete target OOXML container.') =>
     new DocumentError('DOCUMENT_INVALID_OUTPUT', message, { stage, backend: 'dsh-office-kit', reason: `${stage === 'normalize' ? 'normalization' : 'recalculation'}-output-invalid` });
   try {
@@ -95,8 +96,8 @@ export class OfficeNormalizer {
   readonly files: HostOfficeFiles;
   readonly archiveLimits: ArchiveLimits;
   readonly validateOutput?: NormalizerOptions['validateOutput'];
-  constructor({ files, maxArchiveEntries = 20000,
-    maxUncompressedBytes = 512 * 1024 * 1024, validateOutput }: NormalizerOptions) {
+  constructor({ files, maxArchiveEntries = DEFAULT_CONFIG.maxArchiveEntries,
+    maxUncompressedBytes = DEFAULT_CONFIG.maxUncompressedBytes, validateOutput }: NormalizerOptions) {
     this.files = files;
     this.archiveLimits = { maxArchiveEntries, maxUncompressedBytes };
     this.validateOutput = validateOutput;

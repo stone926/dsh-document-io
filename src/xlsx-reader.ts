@@ -2,6 +2,7 @@ import { Worker } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { resolveWorkerHeapMb } from './config.js';
 import { DocumentError, aborted, abortError } from './errors.js';
 import { SYMBOL_MAPS_FILE } from './symbol-maps.js';
 import { NodeDocumentJobs } from './node-document-jobs.js';
@@ -12,7 +13,7 @@ import { XLSX_PARSER_FINGERPRINT } from './xlsx-package.js';
 const workerUrl = new URL('./xlsx-worker.js', import.meta.url);
 const limitKeys = ['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlBytes', 'maxXmlDepth',
   'maxWorkbookSheets', 'maxWorkbookCells', 'maxSelectedCells', 'maxRangeCells', 'maxSharedStrings',
-  'maxSharedStringBytes', 'maxXmlNodes', 'maxXmlTextChars', 'maxWorkbookObjects', 'maxViewBytes', 'maxArtifactBytes', 'maxLineChars'] as const;
+  'maxSharedStringBytes', 'maxXmlNodes', 'maxXmlTextChars', 'maxWorkbookObjects', 'maxViewBytes', 'maxArtifactBytes', 'readMaxLineLength'] as const;
 
 async function implementationDigest() {
   const dir = new URL('./', workerUrl);
@@ -55,7 +56,7 @@ export class XlsxReader implements WorkerClient {
       await this.stopping;
       aborted(signal);
       const worker = this.live ?? new Worker(workerUrl, { execArgv: [], resourceLimits: {
-        maxOldGenerationSizeMb: Math.min(1024, Math.max(192, Math.ceil(this.config.maxArtifactBytes / 524288))), maxYoungGenerationSizeMb: 24,
+        maxOldGenerationSizeMb: resolveWorkerHeapMb(this.config, 'default'), maxYoungGenerationSizeMb: 24,
       } });
       if (!this.live) {
         this.live = worker;

@@ -1,13 +1,15 @@
 import { CFB_HEADER_BYTES } from './cfb-allocation.js';
 import { CfbFile, hasCfbSignature } from './cfb-file.js';
 import { CfbSource } from './cfb-source.js';
+import { DEFAULT_CONFIG } from './config.js';
+import type { DocBookmarkConfig } from './doc-bookmark-types.js';
 import { DocumentError, memoryFailure } from './errors.js';
 import { digestCfbSource } from './legacy-container.js';
 import type { DocumentConfig } from './service-types.js';
 
-export type DocBinaryConfig = Partial<DocumentConfig>;
+export type DocBinaryConfig = Partial<DocumentConfig> & DocBookmarkConfig;
 
-export const DOC_ARTIFACT_LIMIT = 256 * 1024 ** 2;
+export const DOC_ARTIFACT_LIMIT = DEFAULT_CONFIG.maxArtifactBytes;
 
 export interface OriginalDocSource {
   file: CfbFile;
@@ -19,13 +21,13 @@ export interface OriginalDocSource {
 }
 
 export function openOriginalDoc(path: string, config: DocBinaryConfig): OriginalDocSource {
-  const input = new CfbSource(path, 'streams', config.maxInputBytes ?? 100 * 1024 ** 2, false);
+  const input = new CfbSource(path, 'streams', config.maxInputBytes ?? DEFAULT_CONFIG.maxInputBytes, false);
   try {
     if (!hasCfbSignature(input.read(0, Math.min(8, input.size)))) {
       throw new DocumentError('DOCUMENT_TYPE_MISMATCH',
         'The .doc source is not a binary Word CFB container. Verify its actual format. A ZIP/OOXML source belongs to DOCX.');
     }
-    const limits = { maxEntries: config.maxArchiveEntries ?? 10000, maxTotalStreamBytes: config.maxUncompressedBytes ?? 256 * 1024 ** 2 };
+    const limits = { maxEntries: config.maxArchiveEntries ?? DEFAULT_CONFIG.maxArchiveEntries, maxTotalStreamBytes: config.maxUncompressedBytes ?? DEFAULT_CONFIG.maxUncompressedBytes };
     let file: CfbFile;
     try {
       try { file = new CfbFile(input, limits); }

@@ -1,3 +1,4 @@
+import { DEFAULT_CONFIG } from './config.js';
 import type { Selection } from './grid-types.js';
 import { isWorkbook } from './document-formats.js';
 import { DocumentError } from './errors.js';
@@ -38,7 +39,7 @@ export function normalizeSelection(format: string, args: { sheet?: unknown; rang
     const start = cell(parts[0]!);
     const end = parts.length === 2 ? cell(parts[1]!) : start;
     if (start.column > end.column || start.row > end.row) invalid('range-invalid', 'range endpoints must be in increasing row and column order');
-    const maximum = caps.maxRangeCells ?? 2000000;
+    const maximum = caps.maxRangeCells ?? DEFAULT_CONFIG.maxRangeCells;
     if ((end.column - start.column + 1) * (end.row - start.row + 1) > maximum) invalid('range-too-large', `range exceeds the ${maximum}-cell selection budget; choose a smaller range`);
     result.range = start.address === end.address ? start.address : `${start.address}:${end.address}`;
   }

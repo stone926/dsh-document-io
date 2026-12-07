@@ -94,7 +94,7 @@ class DeclarationParser extends PDFParser {
   }
 
   private countObject(depth: number): void {
-    if (--this.remainingObjects < 0 || depth > 128) unusablePdfSource();
+    if (--this.remainingObjects < 0 || depth > 256) unusablePdfSource();
   }
 
   private decode(stream: PDFRawStream, predict?: (bytes: Uint8Array, params: PDFDict, predictor: number) => Uint8Array): Uint8Array {

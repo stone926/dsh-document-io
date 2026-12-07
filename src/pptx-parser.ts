@@ -44,7 +44,7 @@ function inspectOriginalPpt(original: OriginalPptSource, config: DocumentConfig,
 
 export async function parsePresentation(source: string, outputDir: string, config: DocumentConfig, fingerprint: string,
   selection?: PptxSelection, signal?: AbortSignal, original?: OriginalPptSource, embeddedDepth = 0): Promise<WorkerResult> {
-  if (!Number.isSafeInteger(config.maxLineChars) || config.maxLineChars < 2) {
+  if (!Number.isSafeInteger(config.readMaxLineLength) || config.readMaxLineLength < 2) {
     throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Presentation line limit must be an integer of at least 2 characters.',
       { stage: 'parse', backend: 'native-pptx' });
   }
@@ -52,7 +52,8 @@ export async function parsePresentation(source: string, outputDir: string, confi
   const { slides, liveSlideCount } = pkg.directory, pageCount = slides.length;
   const truncatedSlideCount = liveSlideCount - pageCount;
   const pages = selectedSlides(pageCount, selection);
-  const originalResult = original && inspectOriginalPpt(original, config, pages, embeddedDepth < MAX_EMBEDDED_OFFICE_DEPTH);
+  const maxEmbeddedDepth = config.maxEmbeddedDepth ?? MAX_EMBEDDED_OFFICE_DEPTH;
+  const originalResult = original && inspectOriginalPpt(original, config, pages, embeddedDepth < maxEmbeddedDepth);
   const originalText = originalResult?.evidence;
   if (original && originalText && originalText.sourceSha256 !== original.sha256) {
     throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'Original presentation snapshot failed its source identity check.', { stage: 'inspect' });

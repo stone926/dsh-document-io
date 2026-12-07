@@ -73,18 +73,19 @@ export function embeddedOfficeSource(parent: Source, source: ResourceSource, rea
   };
 }
 
-export async function prepareEmbeddedOfficeReferences(owner: Pick<DocumentResources, 'bind' | 'registry'>,
+export async function prepareEmbeddedOfficeReferences(owner: Pick<DocumentResources, 'bind' | 'registry' | 'config'>,
   bound: BoundResource, parsed: DerivedArtifact, signal?: AbortSignal): Promise<EmbeddedOfficeReference[]> {
   const manifest = parsed.artifacts[EMBEDDED_OFFICE_MANIFEST];
   const parent = bound.state.source;
   const depth = (parent.embedding?.depth ?? 0) + 1;
-  if (!manifest || depth > MAX_EMBEDDED_OFFICE_DEPTH) return [];
+  const maxDepth = owner.config?.maxEmbeddedDepth ?? MAX_EMBEDDED_OFFICE_DEPTH;
+  if (!manifest || depth > maxDepth) return [];
   const parentAlias = owner.registry.addressName(bound.state.mount);
   const { sourcePath, sourceIdentity, sourceHash, world } = parent.embedding?.root ?? parent;
   const ordinals = new Map<number, number>();
   const aliases = new Map<string, string>();
   const references: EmbeddedOfficeReference[] = [];
-  for (const placement of parseEmbeddedOfficeManifest(manifest)) {
+  for (const placement of parseEmbeddedOfficeManifest(manifest, owner.config?.maxInputBytes, owner.config?.maxArchiveEntries)) {
     aborted(signal);
     const { page, format, sha256, bytes, addressSha256 } = placement;
     const ordinal = (ordinals.get(page) ?? 0) + 1;

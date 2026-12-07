@@ -39,7 +39,7 @@ async function run() {
     }
     packageStyles.set(resource.href, css);
   }
-  const css = collectEbookCssReferences(parsed.document, packageStyles);
+  const css = collectEbookCssReferences(parsed.document, packageStyles, config);
   const fonts = format === 'epub' ? undefined : await extractKindleFontResources(sourceBytes, outputDir, [...new Set(css.map(reference => reference.source).filter(source => /^kindle:embed:/i.test(source)))], config);
   const fontSources = new Set(fonts?.resources.map(resource => resource.href) ?? []);
   const declaredImages = css.filter(reference => !fontSources.has(reference.source) && /^(?:kindle:embed:|data:image\/)|\.(?:png|jpe?g|gif|webp|svg|tiff?|bmp)(?:[?#]|$)/i.test(reference.source));

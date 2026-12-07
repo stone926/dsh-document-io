@@ -62,7 +62,7 @@ export interface PdfiumDocument {
   close(): void;
 }
 
-const MAX_PAGE_CHARACTERS = 500_000;
+const DEFAULT_PAGE_CHARACTERS = 2_000_000;
 
 function corrupt(message: string, details?: { page?: number; pdfiumError?: number }) {
   return new DocumentError('DOCUMENT_CORRUPT', message, { ...pdfTextStage, ...details });
@@ -77,7 +77,7 @@ export async function openPdfiumDocument(bytes: Uint8Array, password?: string): 
       pageCount: document.pageCount,
       readPage(page, maxCharacters) {
         return document.withPage(page, handle => readPage(document.runtime, handle, page,
-          Math.min(MAX_PAGE_CHARACTERS, maxCharacters ?? MAX_PAGE_CHARACTERS),
+          maxCharacters ?? DEFAULT_PAGE_CHARACTERS,
           source?.pageCount === document.pageCount ? source.readPage(page) : undefined));
       },
       close: () => document.close(),

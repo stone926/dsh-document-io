@@ -114,10 +114,10 @@ async function writeNew(path: string, bytes: Buffer): Promise<void> {
 
 function openProof(bytes: Buffer, inputLimit: number, config: DocBookmarkConfig): CfbFile {
   return openCfb(bytes, {
-    mode: 'append-proof', maxInputBytes: inputLimit, maxEntries: config.maxWordBookmarkDirectoryEntries,
-    maxStreamBytes: config.maxWordBookmarkStreamBytes ?? 64 * MIB, maxTotalStreamBytes: config.maxUncompressedBytes ?? 256 * MIB,
+    mode: 'append-proof', maxInputBytes: inputLimit, maxEntries: config.maxWordBookmarkDirectoryEntries ?? config.maxArchiveEntries,
+    maxStreamBytes: config.maxWordBookmarkStreamBytes ?? config.maxUncompressedBytes ?? 256 * MIB, maxTotalStreamBytes: config.maxUncompressedBytes ?? 2048 * MIB,
     proof: { maxSectors: config.maxWordBookmarkSectors, maxChainSectors: config.maxWordBookmarkChainSectors,
-      maxPathCharacters: config.maxWordBookmarkPathCharacters, maxDirectoryDepth: config.maxWordBookmarkDirectoryDepth },
+      maxPathCharacters: config.maxWordBookmarkPathCharacters, maxDirectoryDepth: config.maxWordBookmarkDirectoryDepth ?? config.maxXmlDepth },
   });
 }
 
@@ -185,7 +185,7 @@ export async function prepareDocBookmarks(
     if (resolve(source) === resolve(outputFile) || outputInfo) {
       declineBookmark('DOC_BOOKMARK_OUTPUT_INVALID', 'Prepared output must be a new path distinct from the original.');
     }
-    const inputLimit = config.maxInputBytes ?? 100 * MIB;
+    const inputLimit = config.maxInputBytes ?? 256 * MIB;
     const original = await readOriginal(source, inputLimit);
     const originalHash = result.originalSha256 = hashBookmarkBytes(original);
     const hashes = new Set(suppliedFields.map(field => field.originalSha256).filter(hash => hash != null));
@@ -246,7 +246,7 @@ export async function prepareDocBookmarks(
     const added = eligible.map(entry => ({ ...entry, flags: 0x4000 }));
     const tables = encodeBookmarkTables(old, added, sentinel);
     const appendix = Buffer.concat(tables);
-    if (appendix.length > (config.maxWordBookmarkAppendBytes ?? 4 * MIB)) {
+    if (appendix.length > (config.maxWordBookmarkAppendBytes ?? config.maxArtifactBytes ?? 64 * MIB)) {
       declineBookmark('DOC_BOOKMARK_BUDGET_EXCEEDED', 'Bookmark append metadata exceeds its byte budget.');
     }
     const expectedWord = Buffer.from(document);

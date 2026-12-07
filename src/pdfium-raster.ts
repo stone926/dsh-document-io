@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DEFAULT_CONFIG, MAX_RENDER_DPI, MIN_RENDER_DPI } from './config.js';
 import { DocumentError, type DocumentErrorOptions } from './errors.js';
 import { openPdfiumDocumentHandle, readPdfiumSource } from './pdfium-engine-document.js';
 import { pdfiumRuntime, pdfRasterStage, type PdfiumRuntime } from './pdfium-engine-runtime.js';
@@ -16,22 +17,21 @@ export type PdfRasterConfig = Partial<Pick<DocumentConfig,
 
 const inspectStage = { ...pdfRasterStage, stage: 'inspect' };
 const image = 'page.png';
-const MiB = 1024 * 1024;
 
-function positive(value: number | undefined, key: string, fallback: number, maximum: number, stage: DocumentErrorOptions = pdfRasterStage) {
+function positive(value: number | undefined, key: string, fallback: number, maximum = Number.MAX_SAFE_INTEGER, stage: DocumentErrorOptions = pdfRasterStage, minimum = 1) {
   if (value === undefined) return fallback;
-  if (!Number.isSafeInteger(value) || value < 1 || value > maximum) {
-    throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', `${key} must be a positive integer no greater than ${maximum}.`, stage);
+  if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
+    throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', `${key} must be an integer between ${minimum} and ${maximum}.`, stage);
   }
   return value;
 }
 
 function rasterLimits(config: PdfRasterConfig) {
   return {
-    dpi: positive(config.renderDpi, 'renderDpi', 144, 600),
-    pixels: positive(config.maxImagePixels, 'maxImagePixels', 16_777_216, 67_108_864),
-    dimension: positive(config.maxImageDimension, 'maxImageDimension', 8192, 16384),
-    bytes: positive(config.maxImageBytes, 'maxImageBytes', 32 * MiB, 32 * MiB),
+    dpi: positive(config.renderDpi, 'renderDpi', DEFAULT_CONFIG.renderDpi, MAX_RENDER_DPI, pdfRasterStage, MIN_RENDER_DPI),
+    pixels: positive(config.maxImagePixels, 'maxImagePixels', DEFAULT_CONFIG.maxImagePixels),
+    dimension: positive(config.maxImageDimension, 'maxImageDimension', DEFAULT_CONFIG.maxImageDimension),
+    bytes: positive(config.maxImageBytes, 'maxImageBytes', DEFAULT_CONFIG.maxImageBytes),
   };
 }
 
@@ -76,8 +76,8 @@ export async function nativePdfInspectHealth() {
 
 export async function inspectNativePdf(source: string, config: PdfRasterConfig = {}, pageLimit = true) {
   if (typeof pageLimit !== 'boolean') throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'pageLimit must be a boolean.', inspectStage);
-  const maxInputBytes = positive(config.maxInputBytes, 'maxInputBytes', 100 * MiB, Number.MAX_SAFE_INTEGER, inspectStage);
-  const maxPages = positive(config.maxDocumentPages, 'maxDocumentPages', 2000, 5000, inspectStage);
+  const maxInputBytes = positive(config.maxInputBytes, 'maxInputBytes', DEFAULT_CONFIG.maxInputBytes, Number.MAX_SAFE_INTEGER, inspectStage);
+  const maxPages = positive(config.maxDocumentPages, 'maxDocumentPages', DEFAULT_CONFIG.maxDocumentPages, Number.MAX_SAFE_INTEGER, inspectStage);
   const bytes = await readPdfiumSource(source, maxInputBytes, inspectStage);
   const document = await openPdfiumDocumentHandle(bytes, inspectStage);
   try {
@@ -108,9 +108,9 @@ async function encodePng(sharp: ReturnType<typeof requireSharp>,
 
 export async function renderNativePdfPage(source: string, outputDir: string, config: PdfRasterConfig = {},
   requestedPage?: number, crop?: PdfRasterCrop, expectedFingerprint?: string, expectedPageCount?: number) {
-  if (requestedPage !== undefined) positive(requestedPage, 'page', 1, 100_000);
-  if (expectedPageCount !== undefined) positive(expectedPageCount, 'expectedPageCount', 1, 100_000);
-  const maxInputBytes = positive(config.maxInputBytes, 'maxInputBytes', 100 * MiB, Number.MAX_SAFE_INTEGER);
+  if (requestedPage !== undefined) positive(requestedPage, 'page', 1);
+  if (expectedPageCount !== undefined) positive(expectedPageCount, 'expectedPageCount', 1);
+  const maxInputBytes = positive(config.maxInputBytes, 'maxInputBytes', DEFAULT_CONFIG.maxInputBytes);
   const limits = rasterLimits(config);
   const { sharp, health: { renderFingerprint } } = await rasterBackend(limits, 'render');
   if (expectedFingerprint !== undefined && expectedFingerprint !== renderFingerprint) {

@@ -55,7 +55,8 @@ await serveWorker('Office', (task: Request, root) => withSharpOperation(async ()
   if (format !== 'pptx' || op !== 'parse' || !output) throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Unsupported native Office worker operation.', { stage: 'ipc' });
   if (page !== undefined && slidePages !== undefined) throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Select a slide or a set of slides.', { stage: 'ipc' });
   const embeddedDepth = task.embeddedDepth ?? 0;
-  if (!Number.isSafeInteger(embeddedDepth) || embeddedDepth < 0 || embeddedDepth > MAX_EMBEDDED_OFFICE_DEPTH) {
+  const maxEmbeddedDepth = config.maxEmbeddedDepth ?? MAX_EMBEDDED_OFFICE_DEPTH;
+  if (!Number.isSafeInteger(embeddedDepth) || embeddedDepth < 0 || embeddedDepth > maxEmbeddedDepth) {
     throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Invalid embedded presentation depth.', { stage: 'ipc' });
   }
   const fingerprint = await officeParseFingerprint(config);

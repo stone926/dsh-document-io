@@ -207,7 +207,7 @@ test('a text node of more than ten mebibytes is read whole under the default tex
 
 test('nesting one level beyond the default depth budget is refused at that level', async () => {
   await assert.rejects(readTrees(docx('<x:p>'.repeat(3000) + '</x:p>'.repeat(3000))),
-    { code: 'DOCUMENT_TOO_LARGE', message: 'Word XML depth budget exceeded (actual=65 levels; limit=64 levels).' });
+    { code: 'DOCUMENT_TOO_LARGE', message: 'Word XML depth budget exceeded (actual=257 levels; limit=256 levels).' });
 });
 
 test('多个 XML 片段的预算按 UTF-8 总字节计算，而非 UTF-16 长度', async () => {

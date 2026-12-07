@@ -238,7 +238,7 @@ test('scripts preserve footnote marks and small type remains local to unstyled-c
 test('literal marker-shaped text stays distinct while image and note markers never split across lines', async t => {
   const html = '<p>[image 1 "literal"]</p><p>[continued] literal</p><p>𠀀𠀀𠀀𠀀𠀀<img src="glyph.png" alt="引號 &quot;］"/>'
     + '<span epub:type="annotation">註解跨行標記不得拆開</span>尾巴</p>';
-  const parsed = await reading(t, html, {}, { maxLineChars: 20 });
+  const parsed = await reading(t, html, {}, { readMaxLineLength: 20 });
   const lines = parsed.view.trimEnd().split('\n');
   assert.equal(lines[0], '\\[image 1 "literal"]');
   assert.equal(lines[1], '\\[continued] literal');

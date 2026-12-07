@@ -15,6 +15,8 @@ export interface DocFieldSource {
 }
 
 export type DocFieldConfig = Partial<Record<
+  | 'maxInputBytes' | 'maxUncompressedBytes' | 'maxArtifactBytes' | 'maxArchiveEntries' | 'maxXmlDepth'
+  | 'maxImageBytes' | 'maxImagePixels' | 'maxImageDimension' | 'maxWordObjects'
   | 'maxWordBinaryFields' | 'maxWordFieldRecords' | 'maxWordFieldChpxPages' | 'maxWordFieldPieceVisits'
   | 'maxWordFieldEquationBytes' | 'maxWordFieldEquationTotalBytes' | 'maxWordFieldEquationResultBytes'
   | 'maxWordFieldDepth' | 'maxWordFieldControlScanCharacters' | 'maxWordFieldPrcRecords'

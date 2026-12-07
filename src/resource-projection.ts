@@ -172,7 +172,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   const evidenceText = (raw: unknown): Pick<TextResource, 'lines' | 'jsonText'> =>
     presentation ? { lines: [], jsonText: true } : { lines: Array.from(jsonLines(raw)) };
   const slideObjects = presentation ? new SlideObjects(raw) : undefined;
-  const maxLineChars = owner.config.maxLineChars;
+  const maxLineChars = owner.config.readMaxLineLength;
   const references: ResourceReference[] = [];
   const alerts = readingExtractionAlerts(metadata);
   const resources: [string, PublishedResource][] = [];
@@ -439,7 +439,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     if (!item.unit && !item.source && !item.lines && tableMessages.has(item.message)) alerts.splice(index, 1);
   }
   const extents = [...sheetSpans, ...tableAlertExtents.map(({ extent }) => extent)];
-  const wrapped = safeLines(lines, isEbook(state.format) ? Number.MAX_SAFE_INTEGER : owner.config.maxLineChars,
+  const wrapped = safeLines(lines, isEbook(state.format) ? Number.MAX_SAFE_INTEGER : owner.config.readMaxLineLength,
     blocks, { extents, located: references, atomicLines });
   lines = wrapped.lines;
   for (const { facts, extent } of tableAlertExtents) {
@@ -450,7 +450,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     if (lossLines) inlineLoss.lines = lossLines;
   }
   for (const [, resource] of resources) if (resource.type === 'text' && resource.blocks?.length) {
-    resource.lines = safeLines(resource.lines, owner.config.maxLineChars, resource.blocks, {
+    resource.lines = safeLines(resource.lines, owner.config.readMaxLineLength, resource.blocks, {
       extents: resource.units?.spans, located: [...resource.references, ...resource.alerts],
     }).lines;
   }
@@ -478,7 +478,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     resources.push(...projectEbookResources(book, view, pictureResources, uri, resources));
     for (const [route, resource] of resources) {
       if (resource.type !== 'text' || /^sections\/\d+\/reading\.txt$/.test(route)) continue;
-      resource.lines = safeLines(resource.lines, owner.config.maxLineChars, resource.blocks ?? [], {
+      resource.lines = safeLines(resource.lines, owner.config.readMaxLineLength, resource.blocks ?? [], {
         extents: resource.units?.spans, located: resource.references,
       }).lines;
     }

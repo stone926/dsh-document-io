@@ -14,12 +14,6 @@ import type { WordGraph, WordObject } from './word-types.js';
 import { attr, nodePath, serializeXmlFragment, someNode, type XmlNode } from './word-xml.js';
 import type { XlsxRelationship } from './xlsx-opc.js';
 
-const MIB = 1024 ** 2;
-const MAX_PACKAGE_BYTES = 8 * MIB;
-const MAX_TOTAL_PACKAGE_BYTES = 32 * MIB;
-const MAX_EXPANDED_BYTES = 16 * MIB;
-const MAX_EMBEDDINGS = 256;
-const MAX_TABLE_SLOTS = 200_000;
 const INCOMPLETE_STRUCTURE = new Set(['TABLE_HMERGE_UNSUPPORTED', 'TABLE_MERGE_ORPHAN']);
 
 interface WordTableSource { part: string; relationshipId?: string; fragment?: { sourcePath: number[]; currentDepth: number } }
@@ -76,7 +70,7 @@ function embeddedCell(cell: WordProjectedTableCell, ctx: Context, source: WordTa
 }
 
 function projectTable(graph: WordGraph, source: WordTableSource, page: number, box: PptxBox | null,
-  locator: string, maxObjects: number, warnings: Set<string>, pageBreak: boolean): PptxTable | undefined {
+  locator: string, maxObjects: number, maxRangeCells: number, warnings: Set<string>, pageBreak: boolean): PptxTable | undefined {
   const story = graph.stories.find(story => story.kind === 'body');
   const tables = graph.objects.filter(object => object.kind === 'table' && object.parentId === null
     && object.storyId === story?.id && !excluded(object));
@@ -93,7 +87,7 @@ function projectTable(graph: WordGraph, source: WordTableSource, page: number, b
   const rows = (object.attributes.rows as unknown[]).length;
   const columns = Math.max(projected.columns, (object.attributes.gridWidths as unknown[]).length);
   const warnPartial = () => warn(tableSource, 'has Word table content that requires visual evidence.');
-  if (!projected.validGrid || projected.unsupportedChild || !integer(rows) || !integer(columns) || rows * columns > MAX_TABLE_SLOTS
+  if (!projected.validGrid || projected.unsupportedChild || !integer(rows) || !integer(columns) || rows * columns > maxRangeCells
     || ctx.structuralRevisionSourceIds.has(object.sourceId)
     || projected.cells.some(cell => ctx.structuralRevisionSourceIds.has(cell.object.sourceId))) {
     warnPartial();
@@ -128,12 +122,13 @@ export class PptxEmbeddedWords {
 
   private admit(warnings: Set<string>): number | undefined {
     const maxObjects = this.config.maxWordObjects ?? DEFAULT_CONFIG.maxWordObjects;
-    if (this.attempts >= MAX_EMBEDDINGS || this.objects >= maxObjects) {
+    const maxEmbeddings = this.config.maxArchiveEntries ?? DEFAULT_CONFIG.maxArchiveEntries;
+    if (this.attempts >= maxEmbeddings || this.objects >= maxObjects) {
       warnings.add('PPTX_EMBEDDED_WORD_LIMIT: embedded Word extraction reached the presentation budget.');
       return;
     }
     this.attempts++;
-    return Math.min(maxObjects - this.objects, 100_000);
+    return maxObjects - this.objects;
   }
 
   async fragment(root: XmlNode, source: WordTableSource, sha256: string | undefined, page: number, box: PptxBox | null,
@@ -147,7 +142,8 @@ export class PptxEmbeddedWords {
       this.pkg.check();
       this.objects += graph.objects.length;
       const fragment = { sourcePath: sourceXmlPath(root), currentDepth: nodePath(root).length };
-      return projectTable(graph, { ...source, fragment }, page, box, locator, maxObjects, warnings, hasPageBreak(root));
+      return projectTable(graph, { ...source, fragment }, page, box, locator, maxObjects,
+        this.config.maxRangeCells ?? DEFAULT_CONFIG.maxRangeCells, warnings, hasPageBreak(root));
     } catch (error) {
       const exhausted = memoryFailure(error);
       if (exhausted) throw exhausted;
@@ -169,18 +165,16 @@ export class PptxEmbeddedWords {
     if (!part || !size) { unavailable('package unavailable'); return; }
 
     const { config } = this;
-    const limit = Math.min(config.maxInputBytes, config.maxArtifactBytes, MAX_PACKAGE_BYTES);
+    const limit = Math.min(config.maxInputBytes, config.maxArtifactBytes);
     if (size > limit) { unavailable('package exceeds byte budget'); return; }
-    if (this.bytes + size > Math.min(config.maxInputBytes, MAX_TOTAL_PACKAGE_BYTES)) {
+    if (this.bytes + size > config.maxUncompressedBytes) {
       warnings.add('PPTX_EMBEDDED_WORD_LIMIT: embedded Word extraction reached the presentation byte budget.');
       return;
     }
     this.bytes += size;
     const limits = {
-      ...config, maxInputBytes: limit, maxUncompressedBytes: Math.min(config.maxUncompressedBytes ?? Infinity, MAX_EXPANDED_BYTES),
-      maxXmlBytes: Math.min(config.maxXmlBytes ?? DEFAULT_CONFIG.maxXmlBytes, MAX_PACKAGE_BYTES),
-      maxArtifactBytes: Math.min(config.maxArtifactBytes, MAX_EXPANDED_BYTES),
-      maxImageDimension: config.maxImageDimension ?? 8192, maxWordObjects: maxObjects,
+      ...config, maxInputBytes: limit,
+      maxImageDimension: config.maxImageDimension ?? DEFAULT_CONFIG.maxImageDimension, maxWordObjects: maxObjects,
     };
     try {
       const { buildWordGraph } = await import('./word-graph-build.js');
@@ -194,7 +188,8 @@ export class PptxEmbeddedWords {
       }, this.signal);
       this.pkg.check();
       this.objects += graph.objects.length;
-      return projectTable(graph, { part, relationshipId: id }, page, box, locator, limits.maxWordObjects, warnings, pageBreak);
+      return projectTable(graph, { part, relationshipId: id }, page, box, locator, limits.maxWordObjects,
+        config.maxRangeCells ?? DEFAULT_CONFIG.maxRangeCells, warnings, pageBreak);
     } catch (error) {
       const exhausted = memoryFailure(error);
       if (exhausted) throw exhausted;

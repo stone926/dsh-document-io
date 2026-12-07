@@ -111,7 +111,7 @@ export function validateResult(op: string, metadata: WorkerResult, artifacts: Re
     catch { requireProtocol(false); }
     requireProtocol(!text.includes('\r'));
     const lines = text ? text.replace(/\n$/, '').split('\n') : [];
-    const readingLineLimit = isEbook(format) ? EBOOK_READING_LINE_LIMIT : config.maxLineChars;
+    const readingLineLimit = isEbook(format) ? EBOOK_READING_LINE_LIMIT : config.readMaxLineLength;
     requireProtocol(lines.every(line => line.length <= readingLineLimit));
     const index = parseJson(artifacts['line-index.json']) as { blocks: (LineBlock & { blockId: string; locations: import('./grid-types.js').GridLocation[] })[]; totalLines: number };
     requireProtocol(object(index) && Array.isArray(index.blocks) && index.totalLines === lines.length && metadata.totalLines === lines.length);

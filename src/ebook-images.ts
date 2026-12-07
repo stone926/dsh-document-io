@@ -9,6 +9,7 @@ import { pngAnimation } from './png-animation.js';
 import { EbookArchive } from './ebook-archive.js';
 import { inspectKindleResourceRecords } from './ebook-kindle-resources.js';
 import type { EbookImageSourceRange } from './ebook-image-source.js';
+import { DEFAULT_CONFIG, positiveConfigValue } from './config.js';
 import { DocumentError, memoryFailure } from './errors.js';
 import type { DocumentConfig } from './service-types.js';
 import { requireSharp } from './sharp-runtime.js';
@@ -44,12 +45,11 @@ export interface MobiImageCore {
 }
 export interface ExtractEbookImagesOptions {
   bytes: Buffer; format: string; references: EbookImageReference[]; assetDir: string;
-  config: Pick<DocumentConfig, 'maxArchiveEntries' | 'maxUncompressedBytes' | 'maxImageBytes' | 'maxImagePixels' | 'maxImageDimension' | 'maxArtifactBytes'>;
+  config: Pick<DocumentConfig, 'maxArchiveEntries' | 'maxUncompressedBytes' | 'maxImageBytes' | 'maxImagePixels' | 'maxImageDimension' | 'maxArtifactBytes'> & Partial<Pick<DocumentConfig, 'maxXmlNodes'>>;
   archive?: EbookArchive;
   mobiCore?: MobiImageCore;
 }
 function error(code: string, message: string): never { throw new DocumentError(code, message, { backend: 'node-ebook-images' }); }
-function positive(value: number | undefined, fallback: number, ceiling: number) { return Number.isSafeInteger(value) && value! > 0 ? Math.min(value!, ceiling) : fallback; }
 function hash(bytes: Uint8Array) { return createHash('sha256').update(bytes).digest('hex'); }
 
 export function ebookImageType(bytes: Uint8Array): { mime: string; extension: string } | undefined {
@@ -62,12 +62,12 @@ export function ebookImageType(bytes: Uint8Array): { mime: string; extension: st
   return undefined;
 }
 
-export function assertSafeEbookSvg(bytes: Uint8Array, controlledDataImages: ReadonlySet<string> = new Set()): void {
+export function assertSafeEbookSvg(bytes: Uint8Array, controlledDataImages: ReadonlySet<string> = new Set(), maxNodes = DEFAULT_CONFIG.maxXmlNodes): void {
   let text: string;
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { error('EBOOK_IMAGE_UNSAFE_SVG', 'SVG must use valid UTF-8.'); }
   if (/<!DOCTYPE|<!ENTITY|<\?(?!xml\s)/i.test(text)) error('EBOOK_IMAGE_UNSAFE_SVG', 'SVG declarations and processing instructions are unavailable.');
   let tokens = 0;
-  for (const _token of text.matchAll(/</g)) if (++tokens > 100_000) error('DOCUMENT_TOO_LARGE', 'SVG token count exceeds its budget.');
+  for (const _token of text.matchAll(/</g)) if (++tokens > maxNodes) error('DOCUMENT_TOO_LARGE', 'SVG token count exceeds its budget.');
   type Node = DefaultTreeAdapterMap['node'];
   const pending: Node[] = [parse(text)]; let count = 0;
   const safeCss = (css: string) => {
@@ -79,7 +79,7 @@ export function assertSafeEbookSvg(bytes: Uint8Array, controlledDataImages: Read
   };
   while (pending.length) {
     const node = pending.pop()!;
-    if (++count > 100_000) error('DOCUMENT_TOO_LARGE', 'SVG object count exceeds its budget.');
+    if (++count > maxNodes) error('DOCUMENT_TOO_LARGE', 'SVG object count exceeds its budget.');
     if ('tagName' in node) {
       if (['script', 'foreignobject', 'iframe', 'object', 'embed', 'link', 'animate', 'animatetransform', 'animatemotion', 'set'].includes(node.tagName.toLowerCase().split(':').pop()!)) error('EBOOK_IMAGE_UNSAFE_SVG', 'SVG active or animated content is unavailable.');
       for (const attr of node.attrs) {
@@ -180,9 +180,11 @@ async function pngBytes(raw: Buffer, maxBytes: number, maxPixels: number, maxDim
   return { bytes: Buffer.concat(chunks, total), ...metadata };
 }
 
-export async function normalizeEbookImage(raw: Buffer, config: EbookImageNormalizationConfig, options: { dependencies?: Readonly<Record<string, Buffer>> } = {}) {
-  const maxBytes = positive(config.maxImageBytes, 16 << 20, 64 << 20);
-  const maxPixels = positive(config.maxImagePixels, 16_000_000, 64_000_000), maxDimension = positive(config.maxImageDimension, 16_384, 32_768);
+export async function normalizeEbookImage(raw: Buffer, config: EbookImageNormalizationConfig & Partial<Pick<DocumentConfig, 'maxXmlNodes'>>, options: { dependencies?: Readonly<Record<string, Buffer>> } = {}) {
+  const maxBytes = positiveConfigValue(config.maxImageBytes, DEFAULT_CONFIG.maxImageBytes);
+  const maxPixels = positiveConfigValue(config.maxImagePixels, DEFAULT_CONFIG.maxImagePixels);
+  const maxDimension = positiveConfigValue(config.maxImageDimension, DEFAULT_CONFIG.maxImageDimension);
+  const maxNodes = positiveConfigValue(config.maxXmlNodes, DEFAULT_CONFIG.maxXmlNodes);
   if (!raw.length) error('EBOOK_IMAGE_EMPTY', 'Referenced embedded image contains zero bytes.');
   if (raw.length > maxBytes) error('DOCUMENT_TOO_LARGE', 'Embedded image exceeds its byte budget.');
   const type = ebookImageType(raw);
@@ -201,7 +203,7 @@ export async function normalizeEbookImage(raw: Buffer, config: EbookImageNormali
         const needsSnapshot = metadata.orientation !== 1 || metadata.frames > 1 || !['png', 'jpg'].includes(dependentType.extension);
         const raster = needsSnapshot ? await pngBytes(dependent, maxBytes, maxPixels, maxDimension) : undefined;
         return { data: raster?.bytes ?? dependent, dependency: { source: reference, reference, sourceSha256: hash(dependent), sourceMimeType: raster ? 'image/png' : dependentType.mime, originalPath: '', originalBytes: dependent.length, sourceFrames: metadata.frames, firstFrameOnly: metadata.frames > 1 } };
-      });
+      }, false, maxNodes);
       renderBytes = embedded.output;
     }
     return await pngBytes(renderBytes, maxBytes, maxPixels, maxDimension);
@@ -214,12 +216,12 @@ export async function normalizeEbookImage(raw: Buffer, config: EbookImageNormali
   }
 }
 
-async function embeddedSvg(raw: Buffer, maxBytes: number, resolve: (source: string) => Promise<{ data: Buffer; dependency: EbookImageDependency }>, metadataOnly = false) {
+async function embeddedSvg(raw: Buffer, maxBytes: number, resolve: (source: string) => Promise<{ data: Buffer; dependency: EbookImageDependency }>, metadataOnly = false, maxNodes = DEFAULT_CONFIG.maxXmlNodes) {
   let text: string;
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(raw); } catch { error('EBOOK_IMAGE_UNSAFE_SVG', 'SVG must use valid UTF-8.'); }
   if (/<!DOCTYPE|<!ENTITY|<\?(?!xml\s)/i.test(text)) error('EBOOK_IMAGE_UNSAFE_SVG', 'SVG declarations and processing instructions are unavailable.');
   let tokens = 0;
-  for (const _token of text.matchAll(/</g)) if (++tokens > 100_000) error('DOCUMENT_TOO_LARGE', 'SVG token count exceeds its budget.');
+  for (const _token of text.matchAll(/</g)) if (++tokens > maxNodes) error('DOCUMENT_TOO_LARGE', 'SVG token count exceeds its budget.');
   type Node = DefaultTreeAdapterMap['node'];
   const pending: Node[] = [parse(text)];
   let svg: DefaultTreeAdapterMap['element'] | undefined;
@@ -260,16 +262,18 @@ async function embeddedSvg(raw: Buffer, maxBytes: number, resolve: (source: stri
   }
   const output = Buffer.from(serializeOuter(svg));
   if (output.length > maxBytes) error('DOCUMENT_TOO_LARGE', 'SVG with embedded image dependencies exceeds its byte budget.');
-  assertSafeEbookSvg(output, controlled);
+  assertSafeEbookSvg(output, controlled, maxNodes);
   return { output, dependencies };
 }
 
 export async function extractEbookImages(options: ExtractEbookImagesOptions): Promise<EbookImageManifest> {
   const { bytes, format, references, assetDir, config, mobiCore } = options;
-  const maxBytes = positive(config.maxImageBytes, 16 << 20, 64 << 20), maxTotal = positive(config.maxArtifactBytes, 64 << 20, 256 << 20);
-  const maxPixels = positive(config.maxImagePixels, 16_000_000, 64_000_000), maxDimension = positive(config.maxImageDimension, 16_384, 32_768);
+  const maxBytes = positiveConfigValue(config.maxImageBytes, DEFAULT_CONFIG.maxImageBytes);
+  const maxTotal = positiveConfigValue(config.maxArtifactBytes, DEFAULT_CONFIG.maxArtifactBytes);
+  const maxPixels = positiveConfigValue(config.maxImagePixels, DEFAULT_CONFIG.maxImagePixels);
+  const maxDimension = positiveConfigValue(config.maxImageDimension, DEFAULT_CONFIG.maxImageDimension);
   const limits = { maxImageBytes: maxBytes, maxImagePixels: maxPixels, maxImageDimension: maxDimension };
-  const maxCount = positive(config.maxArchiveEntries, 20_000, 100_000);
+  const maxCount = positiveConfigValue(config.maxArchiveEntries, DEFAULT_CONFIG.maxArchiveEntries);
   if (references.length > maxCount) error('DOCUMENT_TOO_LARGE', 'Electronic book image occurrence count exceeds its budget.');
   const archive = format === 'epub' ? options.archive ?? new EbookArchive(bytes, config) : undefined;
   const mobi = format === 'mobi' || format === 'azw3' ? locateMobiImages(bytes, maxCount, mobiCore) : undefined;

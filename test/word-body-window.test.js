@@ -9,7 +9,7 @@ import { docx, R } from './word-docx-fixture.js';
 
 test('a large DOCX window authenticates only its packed blocks and keeps its versioned URI after graph discovery', async t => {
   const workspace = await mkdtemp(join(tmpdir(), 'word-body-window-'));
-  const service = new DocumentService({ maxLineChars: 2000, maxViewBytes: 65536 }, { workspace });
+  const service = new DocumentService({ readMaxLineLength: 2000, maxViewBytes: 65536 }, { workspace });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   const expected = Array.from({ length: 1500 }, (_, i) => `词条 ${i + 1} ${'辞'.repeat(245)}`);
   const bytes = docx(expected.map(line => '<x:p><x:r><x:t>' + line + '</x:t></x:r></x:p>').join(''));
@@ -56,7 +56,7 @@ test('a large DOCX window authenticates only its packed blocks and keeps its ver
 
 test('an advertised DOCX body preview uses the stored package plan before full graph discovery', async t => {
   const workspace = await mkdtemp(join(tmpdir(), 'word-body-preview-'));
-  const service = new DocumentService({ maxLineChars: 2000 }, { workspace });
+  const service = new DocumentService({ readMaxLineLength: 2000 }, { workspace });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   const png = await sharp({ create: { width: 10, height: 8, channels: 3, background: 'red' } }).png().toBuffer();
   const picture = `<w:p><w:r><w:drawing><a:blipFill><a:blip r:embed="media"/></a:blipFill></w:drawing></w:r></w:p>`;

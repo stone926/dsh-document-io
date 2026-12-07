@@ -44,7 +44,7 @@ Office 子进程按清单中产物编号首次出现的顺序，将去重后的�
 
 [word-images.ts](../../src/word-images.ts) 记录图片和 OLE 保存预览的来源、尺寸与裁剪。模型查看无裁剪的受支持源图时，Word 读取路径核对源定位、长度与哈希，返回原始媒体和 MIME。显式 PNG、需要裁剪或源类型需要转换时，[word-preview.ts](../../src/word-preview.ts) 按计划生成预览。BMP 由 TypeScript 解码；WMF/EMF 在 Windows x64/ARM64 上由 GDI+ 绘制，在其他平台或显式选择 `metafile-svg` 时转为有界 SVG 并经 Sharp 栅格化。
 
-位图保留解码后的原像素尺寸，调色板透明色与 alpha 转为 RGBA。解码前检查 `maxImagePixels` 像素量和 `maxImageDimension` 最大边长，重编码后按 `maxImageBytes` 检查 PNG 字节量（宿主 `DEFAULTS` 与 worker 回退值默认 32 MiB，worker 上限同为 32 MiB，宿主 attachment 能力可再压低）；超预算以 `IMAGE_BUDGET_EXCEEDED` 记录到对应对象。PDF 页渲染产物、内嵌图准备与 Word 静态图共用该键。
+位图保留解码后的原像素尺寸，调色板透明色与 alpha 转为 RGBA。解码前检查 `maxImagePixels` 像素量和 `maxImageDimension` 最大边长，重编码后按 `maxImageBytes` 检查 PNG 字节量（三项均由宿主 `Config` 提供，默认 32 MiB 字节、32 × 1024² 像素与 16384 像素边长；宿主 attachment 能力可再收紧）；超预算以 `IMAGE_BUDGET_EXCEEDED` 记录到对应对象。PDF 页渲染产物、内嵌图准备与 Word 静态图共用这些配置键。
 
 带物理 frame 的 placeable WMF/EMF 从源标头读取边界和物理尺度。Placeable WMF 使用每英寸逻辑单位，EMF 使用以百分之一毫米记录的物理 frame。策略 `word-metafile-300dpi-min256-v1` 的目标为 300 dpi，极小预览的最小长边为 256 px。实际分配画布之前，目标受 `maxImageDimension` 和 `maxImagePixels` 限制。两类图元后端共享 [office-metafile-inspect.ts](../../src/office-metafile-inspect.ts) 对实际使用字体、字符集、符号字节和 `ETO_GLYPH_INDEX`/`DrawDriverString` 的静态盘点，并输出 `fontReport`（PPTX 内嵌图证据按需记录）。
 

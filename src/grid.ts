@@ -1,5 +1,6 @@
 import type { WorkbookCell, WorkbookIR, WorksheetIR, WorksheetObject, TableIR, TableCell, Rectangle, GridLimits, GridOptions,
   GridLocation, LineBlock, WorksheetReading } from './grid-types.js';
+import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
 import { hasStoredValue, quoteCell, quotedTextRecord, worksheetCellPortable, worksheetCellRecord, worksheetPortableValue } from './cell-records.js';
 import { mergeSweep } from './merge-sweep.js';
@@ -13,9 +14,14 @@ interface ProjectedSheet { name: string; id: string; index: number; sheet?: Work
   records: Map<string, GridRecord>; merges: GridMerge[]; auditCells: (WorkbookCell | TableCell)[]; expanded: boolean; deferredAfter?: number }
 
 export const CELL_RECORDS_VERSION = 'source-cell-records-v1';
-export const GRID_DEFAULTS = Object.freeze({ maxCellCharacters: 1024,
-  maxViewBytes: 128 * 1024 * 1024, maxRangeCells: 2000000, maxSelectedCells: 1000000,
-  maxMergeChecks: 2000000, maxAuditBytes: 64 * 1024 * 1024 });
+export const GRID_DEFAULTS = Object.freeze({
+  maxCellCharacters: DEFAULT_CONFIG.grid.maxCellCharacters,
+  maxViewBytes: DEFAULT_CONFIG.maxViewBytes,
+  maxRangeCells: DEFAULT_CONFIG.maxRangeCells,
+  maxSelectedCells: DEFAULT_CONFIG.maxSelectedCells,
+  maxMergeChecks: DEFAULT_CONFIG.grid.maxMergeChecks,
+  maxAuditBytes: DEFAULT_CONFIG.maxArtifactBytes,
+});
 const own = (object: object, key: PropertyKey) => Object.prototype.hasOwnProperty.call(object, key);
 const positive = (n: unknown): n is number => Number.isSafeInteger(n) && typeof n === 'number' && n > 0;
 function failure(message: string, large = false): never {

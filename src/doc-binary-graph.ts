@@ -246,7 +246,7 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
       if (code === 0x13) {
         const field = !fields.length && mappedEq.get(cp);
         if (field) addInstructionEquation(body, paragraph, field);
-        if (fields.length >= 64) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Binary Word field nesting exceeds its budget.');
+        if (fields.length >= 256) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Binary Word field nesting exceeds its budget.');
         fields.push(false);
       } else if (fields.length && (code === 0x15 || !fields.at(-1))) {
         if (code === 0x14) fields[fields.length - 1] = true;

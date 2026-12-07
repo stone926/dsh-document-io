@@ -7,7 +7,8 @@ export function nativePdfHealth(config = {}, fingerprint = 'native-test-1') {
   const version = 'pdf-native-projection-v3';
   return { pdfTextFingerprint: fingerprint, parseFingerprint: fingerprint, serializerVersion: version,
     textPolicy: { extractor: 'pdfium', method: 'FPDFText_GetText', sort: false }, projectionPolicy: { version,
-      lineWidth: config.lineWidth ?? config.maxLineChars ?? 2000, maxLineChars: config.maxLineChars ?? 2000,
+      lineWidth: config.lineWidth ?? config.readMaxLineLength ?? config.maxLineChars ?? 2000,
+      maxLineChars: config.readMaxLineLength ?? config.maxLineChars ?? 2000,
       counting: 'utf16-code-units', continuationPrefix: '[continued] ' } };
 }
 

@@ -1,9 +1,9 @@
+import { DEFAULT_CONFIG } from './config.js';
 import { aborted, DocumentError } from './errors.js';
 import { createHash } from 'node:crypto';
 import { readArtifact } from './cache.js';
 
-export const MAX_EMBEDDED_OFFICE_DEPTH = 2;
-export const MAX_EMBEDDED_OFFICE_PART_BYTES = 16 * 1024 ** 2;
+export const MAX_EMBEDDED_OFFICE_DEPTH = DEFAULT_CONFIG.maxEmbeddedDepth;
 export const EMBEDDED_OFFICE_MANIFEST = 'embedded-documents.json';
 export const EMBEDDED_OFFICE_DIRECTORY = 'embedded-documents';
 export const EMBEDDED_OFFICE_SCHEMA = 'presentation-embedded-documents-v1';
@@ -56,11 +56,11 @@ export function isEmbeddedOfficeFormat(value: unknown): value is EmbeddedOfficeF
   return typeof value === 'string' && (EMBEDDED_OFFICE_FORMATS as readonly string[]).includes(value);
 }
 
-export function isEmbeddedOfficePlacement(value: unknown): value is EmbeddedOfficePlacement {
+export function isEmbeddedOfficePlacement(value: unknown, maxPartBytes = DEFAULT_CONFIG.maxInputBytes): value is EmbeddedOfficePlacement {
   if (!value || typeof value !== 'object') return false;
   const item = value as Record<string, unknown>;
   return positive(item.page) && positive(item.bytes) && positive(item.packageBytes)
-    && item.bytes <= item.packageBytes && item.packageBytes <= MAX_EMBEDDED_OFFICE_PART_BYTES && isEmbeddedOfficeFormat(item.format)
+    && item.bytes <= item.packageBytes && item.packageBytes <= maxPartBytes && isEmbeddedOfficeFormat(item.format)
     && text(item.sourceId, 1024) && text(item.sourceObject, 1024) && text(item.relationshipId, 256) && text(item.relatedPart, 1024)
     && (item.wrapper === undefined || text(item.wrapper, 64)) && typeof item.sha256 === 'string' && digest.test(item.sha256)
     && (item.addressSha256 === undefined || typeof item.addressSha256 === 'string' && digest.test(item.addressSha256))
@@ -70,14 +70,14 @@ export function isEmbeddedOfficePlacement(value: unknown): value is EmbeddedOffi
     && item.file === `${EMBEDDED_OFFICE_DIRECTORY}/${item.sha256}.${item.format}`;
 }
 
-export function parseEmbeddedOfficeManifest(bytes: Buffer): EmbeddedOfficePlacement[] {
+export function parseEmbeddedOfficeManifest(bytes: Buffer, maxPartBytes = DEFAULT_CONFIG.maxInputBytes, maxEntries = DEFAULT_CONFIG.maxArchiveEntries): EmbeddedOfficePlacement[] {
   let value: { schema?: unknown; documents?: unknown } | null;
   try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
   catch { return invalid(); }
-  if (!value || value.schema !== EMBEDDED_OFFICE_SCHEMA || !Array.isArray(value.documents) || value.documents.length > 4096) return invalid();
+  if (!value || value.schema !== EMBEDDED_OFFICE_SCHEMA || !Array.isArray(value.documents) || value.documents.length > maxEntries) return invalid();
   const identities = new Set<string>();
   for (const item of value.documents) {
-    if (!isEmbeddedOfficePlacement(item) || identities.has(item.sourceId)) return invalid();
+    if (!isEmbeddedOfficePlacement(item, maxPartBytes) || identities.has(item.sourceId)) return invalid();
     identities.add(item.sourceId);
   }
   return value.documents as EmbeddedOfficePlacement[];
@@ -88,13 +88,13 @@ export function embeddedOfficeArtifactKey(item: Pick<EmbeddedOfficePlacement, 's
 }
 
 export async function loadEmbeddedOfficeArtifacts(directory: string, manifestName: string, remaining: number, pageCount: number,
-  selected?: readonly number[], signal?: AbortSignal): Promise<Record<string, Buffer>> {
+  selected?: readonly number[], signal?: AbortSignal, maxPartBytes = DEFAULT_CONFIG.maxInputBytes, maxEntries = DEFAULT_CONFIG.maxArchiveEntries): Promise<Record<string, Buffer>> {
   if (manifestName !== EMBEDDED_OFFICE_MANIFEST) return invalid();
-  const manifest = await readArtifact(directory, manifestName, Math.min(8 * 1024 ** 2, remaining));
+  const manifest = await readArtifact(directory, manifestName, remaining);
   const artifacts: Record<string, Buffer> = { [manifestName]: manifest };
   const pages = selected && new Set(selected);
   let budget = remaining - manifest.length;
-  for (const item of parseEmbeddedOfficeManifest(manifest)) {
+  for (const item of parseEmbeddedOfficeManifest(manifest, maxPartBytes, maxEntries)) {
     aborted(signal);
     if (item.page > pageCount || pages && !pages.has(item.page)) return invalid();
     const key = embeddedOfficeArtifactKey(item);
@@ -103,7 +103,7 @@ export async function loadEmbeddedOfficeArtifacts(directory: string, manifestNam
       if (existing.byteLength !== item.bytes) return invalid();
       continue;
     }
-    const payload = await readArtifact(directory, item.file, Math.min(MAX_EMBEDDED_OFFICE_PART_BYTES, item.bytes, budget));
+    const payload = await readArtifact(directory, item.file, Math.min(maxPartBytes, item.bytes, budget));
     if (payload.byteLength !== item.bytes || createHash('sha256').update(payload).digest('hex') !== item.sha256) return invalid();
     budget -= payload.length;
     artifacts[key] = payload;

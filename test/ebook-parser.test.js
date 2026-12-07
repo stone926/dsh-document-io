@@ -32,8 +32,8 @@ test('EPUB preserves list items, table spans/caption, formula structure, anchors
   assert.equal(new Set(parsed.index.blocks.map(block => block.blockId)).size, parsed.index.blocks.length);
 });
 
-test('read-window maxLines does not truncate or reject a full electronic book', async t => {
-  const { parsed } = await parseFixture(t, epubFixture({ html: '<p>paragraph</p>'.repeat(2101) }), 'epub', { maxLines: 1 });
+test('read-window readLimit does not truncate or reject a full electronic book', async t => {
+  const { parsed } = await parseFixture(t, epubFixture({ html: '<p>paragraph</p>'.repeat(2101) }), 'epub', { readLimit: 1 });
   assert.equal(parsed.index.totalLines, 2101);
 });
 
