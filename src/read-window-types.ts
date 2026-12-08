@@ -23,8 +23,6 @@ export interface ReadingFacts {
   pagesWithoutText?: number;
   recalculated?: true;
   unitTotal?: number;
-  documentNotesAtStart?: number;
-  indexHint?: string;
 }
 
 export interface ReadingContext {
@@ -74,6 +72,7 @@ interface ReadingAddress extends SourceChangeNotice {
   facts: ReadingFacts;
   totalLines: number;
   explore?: ExploreResource[];
+  documentDisclosure?: 'compact';
 }
 
 export interface WindowCandidate extends ReadingAddress {

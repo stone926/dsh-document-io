@@ -71,6 +71,10 @@
         "sheetReorderedNote": {
           "type": "string"
         },
+        "documentDisclosure": {
+          "type": "string",
+          "const": "compact"
+        },
         "part": {
           "type": "object",
           "additionalProperties": false,
@@ -637,6 +641,10 @@
         "sheetReorderedNote": {
           "type": "string"
         },
+        "documentDisclosure": {
+          "type": "string",
+          "const": "compact"
+        },
         "dpi": {
           "type": "integer"
         },
@@ -1029,6 +1037,10 @@
         },
         "sheetReorderedNote": {
           "type": "string"
+        },
+        "documentDisclosure": {
+          "type": "string",
+          "const": "compact"
         },
         "part": {
           "type": "object",
@@ -1507,6 +1519,10 @@
         },
         "sheetReorderedNote": {
           "type": "string"
+        },
+        "documentDisclosure": {
+          "type": "string",
+          "const": "compact"
         },
         "part": {
           "type": "object",

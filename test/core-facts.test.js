@@ -212,7 +212,7 @@ test('coded extraction warnings carry their slide or page as a unit and keep the
   }));
   assert.equal(
     symbol.message,
-    'Slide 4: Unmapped font symbol (3 characters); U+F077; details in compatibility-audit.json',
+    'Slide 4: Unmapped font symbol (3 characters); U+F077; details in diagnostics.json',
   );
   assert.deepEqual(symbol.unit, { kind: 'slide', index: 4 });
   assert.equal(symbol.count, 3);

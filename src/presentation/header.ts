@@ -24,7 +24,7 @@ export function sourceChangeNotes(value: SourceChangeNotice & { source: SourceDt
   return notes;
 }
 
-type HeaderValue = Pick<DocioTextValue, 'source' | 'part' | 'route' | 'facts' | 'root'>;
+type HeaderValue = Pick<DocioTextValue, 'source' | 'part' | 'route' | 'facts' | 'root' | 'documentDisclosure'>;
 
 export function displayResourceRoot(value: Pick<HeaderValue, 'source' | 'root'>): string {
   const root = value.root.endsWith('/') ? value.root.slice(0, -1) : value.root;
@@ -32,6 +32,7 @@ export function displayResourceRoot(value: Pick<HeaderValue, 'source' | 'root'>)
 }
 
 const ROOT_READING = 'reading.txt';
+const RECALCULATED_READING = 'recalculated/reading.txt';
 const WORD_BODY = 'body/reading.txt';
 const WORD_DOCUMENT_READINGS = new Set(['review/reading.txt', 'binary/reading.txt', 'binary/body/reading.txt']);
 
@@ -44,6 +45,7 @@ export function isRootReading(value: ReadingRoute): boolean {
 
 export function isDocumentReading(value: ReadingRoute): boolean {
   return isRootReading(value)
+    || (!value.part && isWorkbook(value.source.format) && value.route === RECALCULATED_READING)
     || (!value.part && isWord(value.source.format) && WORD_DOCUMENT_READINGS.has(value.route));
 }
 
@@ -91,13 +93,13 @@ export function renderHeader(
   value: HeaderValue,
   notesShown: boolean,
   viewPart?: string,
-  showIndexHint = false,
 ): string {
   const format = value.source.format;
+  const compactDocument = value.documentDisclosure === 'compact';
   const fields = [
     `${isDocumentFormat(format) ? format : quote(format, 60)} ${documentNoun(format)}`,
   ];
-  const part = resourcePart(value) ?? rootPart(value);
+  const part = resourcePart(value) ?? (compactDocument ? undefined : rootPart(value));
   if (part) {
     fields.push(part);
   }
@@ -105,31 +107,29 @@ export function renderHeader(
     fields.push(viewPart);
   }
   const facts = value.facts;
-  if (facts.converted) {
-    fields.push(`read through a converted ${facts.converted.toUpperCase()} copy`);
-  }
-  if (facts.visualOnlyObjectCount) {
-    fields.push(`${facts.visualOnlyObjectCount} visual object${facts.visualOnlyObjectCount === 1 ? '' : 's'} outside the text`);
-  }
-  if (facts.drawingsNotExtracted) {
-    fields.push(`${facts.drawingsNotExtracted} drawing${facts.drawingsNotExtracted === 1 ? '' : 's'} not extracted`);
-  }
-  if (facts.pagesWithoutText) {
-    fields.push(`${facts.pagesWithoutText} page${facts.pagesWithoutText === 1 ? '' : 's'} without text layer`);
+  if (!compactDocument) {
+    if (facts.converted) {
+      fields.push(`read through a converted ${facts.converted.toUpperCase()} copy`);
+    }
+    if (facts.visualOnlyObjectCount) {
+      fields.push(`${facts.visualOnlyObjectCount} visual object${facts.visualOnlyObjectCount === 1 ? '' : 's'} outside the text`);
+    }
+    if (facts.drawingsNotExtracted) {
+      fields.push(`${facts.drawingsNotExtracted} drawing${facts.drawingsNotExtracted === 1 ? '' : 's'} not extracted`);
+    }
+    if (facts.pagesWithoutText) {
+      fields.push(`${facts.pagesWithoutText} page${facts.pagesWithoutText === 1 ? '' : 's'} without text layer`);
+    }
   }
   if (facts.recalculated) {
     fields.push('recalculated values');
   }
-  if (facts.documentNotesAtStart) {
-    fields.push(`${facts.documentNotesAtStart} document note${facts.documentNotesAtStart === 1 ? '' : 's'} at offset=1`);
-  }
-  if (showIndexHint && facts.indexHint) {
-    fields.push(escapeLine(truncate(facts.indexHint, 80)));
-  }
-  const hasFact = facts.converted || facts.visualOnlyObjectCount || facts.drawingsNotExtracted
-    || facts.pagesWithoutText || facts.recalculated || facts.documentNotesAtStart;
-  if (facts.quality === 'known-loss' && !hasFact && !notesShown) {
-    fields.push('known losses in this reading');
+  if (!compactDocument) {
+    const hasFact = facts.converted || facts.visualOnlyObjectCount || facts.drawingsNotExtracted
+      || facts.pagesWithoutText || facts.recalculated;
+    if (facts.quality === 'known-loss' && !hasFact && !notesShown) {
+      fields.push('known losses in this reading');
+    }
   }
   return `(${fields.join(', ')}; root ${displayResourceRoot(value)})`;
 }

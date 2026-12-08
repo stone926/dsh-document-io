@@ -108,8 +108,8 @@ export function assertDocioInvariants(value: PublicRead): PublicRead {
   requireValue(Number.isSafeInteger(value.totalLines) && value.totalLines >= 0, 'Invalid document line total.');
   requireValue([value.omitted.notes, value.omitted.related, value.omitted.diagnostics].every(count),
     'Invalid omitted entry count.');
-  const { visualOnlyObjectCount, drawingsNotExtracted, pagesWithoutText, unitTotal, documentNotesAtStart } = value.facts;
-  requireValue([visualOnlyObjectCount, drawingsNotExtracted, pagesWithoutText, unitTotal, documentNotesAtStart]
+  const { visualOnlyObjectCount, drawingsNotExtracted, pagesWithoutText, unitTotal } = value.facts;
+  requireValue([visualOnlyObjectCount, drawingsNotExtracted, pagesWithoutText, unitTotal]
     .every(item => item === undefined || count(item)), 'Invalid reading fact count.');
   if (value.part) {
     requireValue(positive(value.part.index) && (value.part.total === undefined || (positive(value.part.total) && value.part.index <= value.part.total)),

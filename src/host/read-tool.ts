@@ -10,6 +10,7 @@ import type { DocioNavigationValue, DocioTextValue } from '../read-window-types.
 import type { ImageReadResult, SourceChangeNotice } from '../resource-types.js';
 import { docioImageContent } from '../presentation/image.js';
 import { READ_PARAMETER_DESCRIPTIONS, readLimitDescription, readToolDescription } from '../presentation/guidance.js';
+import { isDocumentReading } from '../presentation/header.js';
 import { presentationMeta } from '../presentation/meta.js';
 import { renderNavigation } from '../presentation/navigation.js';
 import { planOutline } from '../presentation/outline.js';
@@ -22,6 +23,7 @@ import { renderDocumentImage } from './image-tool.js';
 import { parseReadRequest, type ReadRequest, type ToolArgs } from './request.js';
 import { planReadWithChangeNotice } from './read-change.js';
 import { readArgumentsV5, readV5Schema } from './schemas.js';
+import type { SessionDisclosureTracker } from './session-disclosure.js';
 import { assertResourceVersion, assertSourceVersion, callingWorkspace, deadline, documentFormat, looksLikeDocioPath, resolveReadSource } from './source.js';
 import { isRecord } from './values.js';
 
@@ -33,6 +35,7 @@ interface ReadTool {
   caps: AdapterCaps;
   originalImage?: ToolDefinition;
   canReadOriginalImage?: (exec: ToolRunContext) => boolean;
+  disclosure?: SessionDisclosureTracker;
 }
 
 function nativeOwner(tool: ReadTool, value: unknown): ToolDefinition {
@@ -114,12 +117,22 @@ async function readText(
     let value: DocioTextValue | DocioNavigationValue;
     if (request.kind === 'document-search' || request.kind === 'document-outline') {
       const frozen = authorizedReading(await service.readNavigation(serviceArgs), source.path);
-      value = await complete(frozen, notice => request.kind === 'document-search'
-        ? planSearch({ ...frozen, ...notice }, { ...plan, pattern: request.pattern })
-        : planOutline({ ...frozen, ...notice }, plan));
+      const shouldDisclose = !isDocumentReading(frozen)
+        || (tool.disclosure?.shouldDisclose(exec.agent, frozen.source.mount, frozen.source.version, frozen.route) ?? true);
+      value = await complete(frozen, notice => {
+        const discloseDocument = Boolean(notice.sourceChanged) || shouldDisclose;
+        return request.kind === 'document-search'
+          ? planSearch({ ...frozen, ...notice }, { ...plan, pattern: request.pattern, discloseDocument })
+          : planOutline({ ...frozen, ...notice }, { ...plan, discloseDocument });
+      });
     } else {
       const candidate = authorizedReading(await service.readResource(serviceArgs), source.path);
-      value = await complete(candidate, notice => planWindow({ ...candidate, ...notice }, plan));
+      const shouldDisclose = !isDocumentReading(candidate)
+        || (tool.disclosure?.shouldDisclose(exec.agent, candidate.source.mount, candidate.source.version, candidate.route) ?? true);
+      value = await complete(candidate, notice => {
+        const discloseDocument = Boolean(notice.sourceChanged) || shouldDisclose;
+        return planWindow({ ...candidate, ...notice }, { ...plan, discloseDocument });
+      });
     }
     return { source, target, value };
   };
@@ -130,6 +143,9 @@ async function readText(
       }
       throw error;
     });
+    if (isDocumentReading(value) && value.documentDisclosure !== 'compact') {
+      tool.disclosure?.markDisclosed(exec.agent, value.source.mount, value.source.version, value.route);
+    }
     tool.protectedTargets.add(target.targetKey);
     ctx.emit('fs/observed', target, { kind: 'present', version: source.version as FsVersion }, operation.exec);
     return value;
@@ -227,8 +243,9 @@ export function createReadDefinition(
   caps: AdapterCaps,
   originalImage?: ToolDefinition,
   canReadOriginalImage?: (exec: ToolRunContext) => boolean,
+  disclosure?: SessionDisclosureTracker,
 ): ToolDefinition {
-  const tool = { ctx, original, service, protectedTargets, caps, originalImage, canReadOriginalImage };
+  const tool = { ctx, original, service, protectedTargets, caps, originalImage, canReadOriginalImage, disclosure };
   const nativeSchemas = [original.output.schema, ...(originalImage ? [originalImage.output.schema] : [])];
   const parameters = readParameters(caps.readLimit);
   return {

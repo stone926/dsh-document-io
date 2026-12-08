@@ -118,10 +118,9 @@ export function readingPreamble(value: Pick<DocioTextValue, 'root' | 'source' | 
 
 export function textEnvelope(value: DocioTextValue): Envelope {
   const { changes, limit } = readingPreamble(value);
-  const docStart = isDocumentReading(value) && value.offset === 1;
-  const showIndexHint = isDocumentReading(value) && value.offset > 1;
-  const explore = docStart ? renderExplore(value.explore) : undefined;
-  const notes = renderNotes(value.notes, value.omitted, docStart);
+  const showDocument = isDocumentReading(value) && value.documentDisclosure !== 'compact';
+  const explore = showDocument ? renderExplore(value.explore) : undefined;
+  const notes = renderNotes(value.notes, value.omitted, showDocument);
   const related = renderRelated(value.root, value.related, value.omitted.related);
   const introduction = contextIntro(value.context);
   const merges = renderMerges(value.context?.merges);
@@ -129,7 +128,7 @@ export function textEnvelope(value: DocioTextValue): Envelope {
     path: value.source.displayPath,
     preamble: [
       ...changes,
-      renderHeader(value, value.notes.length > 0, undefined, showIndexHint),
+      renderHeader(value, value.notes.length > 0),
       ...(explore ? [explore] : []),
       ...notes,
       ...(related ? [related] : []),

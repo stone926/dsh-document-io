@@ -210,8 +210,12 @@ test('PDF index.txt, issues.txt, diagnostics.json, single-line source-map.json, 
   assert.match(rendered, /; root docio:\/\/paper\.pdf\)/u);
 
   const jumped = await service.readResource({ source, format: 'pdf', resourceUri: candidate.root, offset: 3, limit: 2, modelRead: true });
-  const jumpedText = renderText(planWindow(jumped, { targetBytes: 16384, maxBytes: 51200 }));
-  assert.match(jumpedText, /see index\.txt for structure/u);
+  const jumpedFull = renderText(planWindow(jumped, { targetBytes: 16384, maxBytes: 51200 }));
+  assert.match(jumpedFull, /\(pdf document, 2 pages; root docio:\/\/paper\.pdf\)/u);
+  assert.match(jumpedFull, /\(Explore: index\.txt \[2 pages\]\)/u);
+  const jumpedCompact = renderText(planWindow(jumped, { targetBytes: 16384, maxBytes: 51200, discloseDocument: false }));
+  assert.match(jumpedCompact, /\(pdf document; root docio:\/\/paper\.pdf\)/u);
+  assert.doesNotMatch(jumpedCompact, /\(Explore:/u);
 
   const frozen = await service.readNavigation({ source, format: 'pdf', modelRead: true });
   const outline = renderNavigation(await planOutline(frozen, { offset: 1, targetBytes: 16384, maxBytes: 51200 }));
@@ -335,4 +339,28 @@ test('Word 4-section index.txt bridges headings to paragraph ranges and moves fu
   const diag = await service.readResource({ source, format: 'docx', resourceUri: 'docio://contract.docx/diagnostics.json' });
   const diagJson = JSON.parse(diag.lines.map(l => l.text).join('\n'));
   assert.ok(diagJson.coverage);
+});
+
+test('Word root Explore surfaces external stories and layout/index.txt when visual objects are present', async t => {
+  const service = await createService(t);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPgEpEDAABoAD1UCKP3AAAAAElFTkSuQmCC', 'base64');
+  const bytes = docx(
+    '<w:p><w:r><w:t>Body text</w:t></w:r></w:p>'
+    + '<w:p><w:r><w:drawing><a:blipFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:blip r:embed="rImg"/></a:blipFill></w:drawing></w:r></w:p>'
+    + '<w:sectPr><w:headerReference w:type="default" r:id="rHdr"/></w:sectPr>',
+    {
+      extra: {
+        'word/media/pic.png': png,
+        'word/header1.xml': '<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Header note</w:t></w:r></w:p></w:hdr>',
+      },
+      rels: [
+        ['rImg', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image', 'media/pic.png'],
+        ['rHdr', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/header', 'header1.xml'],
+      ],
+    },
+  );
+  const source = memorySource('visual-header.docx', bytes);
+  const candidate = await service.readResource({ source, format: 'docx', modelRead: true });
+  const rendered = renderText(planWindow(candidate, { targetBytes: 16384, maxBytes: 51200 }));
+  assert.match(rendered, /\(Explore: index\.txt \[outline, 1 external story\]; layout\/index\.txt \[page images\]\)/u);
 });

@@ -150,9 +150,11 @@ function buildExploreResources(
   mount: string,
   shownVersion: number | undefined,
   units: TextUnits | undefined,
-): { explore: ExploreResource[]; indexHint?: string } {
-  const isRoot = route === 'reading.txt' || (isWord(state.format) && route === 'body/reading.txt');
-  if (!isRoot) return { explore: [] };
+): ExploreResource[] {
+  const isRoot = route === 'reading.txt'
+    || route === 'recalculated/reading.txt'
+    || (isWord(state.format) && (route === 'body/reading.txt' || route === 'review/reading.txt' || route === 'binary/reading.txt' || route === 'binary/body/reading.txt'));
+  if (!isRoot) return [];
   const explore: ExploreResource[] = [];
   const push = (rel: string, summary: string) => {
     if (explore.length >= 4 || explore.some(item => item.route === rel)) return;
@@ -160,43 +162,39 @@ function buildExploreResources(
   };
   const blockingOrDegraded = resource.alerts.filter(item =>
     item.impact === 'blocking' || item.impact === 'degraded').length;
-  let indexHint: string | undefined;
 
   if (isWorkbook(state.format)) {
     const totalSheets = units?.total ?? state.workbook?.sheetNames.length ?? 0;
     const unreadCount = resource.unreadSheets?.length ?? 0;
+    const prefix = route.startsWith('recalculated/') ? 'recalculated/' : '';
     if (totalSheets > 1 || unreadCount > 0) {
       const detail = unreadCount > 0
         ? `all ${totalSheets} sheets, ${unreadCount} unread/hidden`
         : `all ${totalSheets} sheets`;
-      push('index.txt', detail);
-      if (unreadCount > 0) indexHint = `see index.txt for ${unreadCount} unread/hidden sheet${unreadCount === 1 ? '' : 's'}`;
+      push(`${prefix}index.txt`, detail);
     }
     const hasFormulas = resource.workbookSheets?.some(s => s.hasFormulas)
       || resource.alerts.some(a => a.code === 'SPREADSHEET_FORMULAS');
-    if (hasFormulas && !route.startsWith('recalculated/')) {
+    if (hasFormulas && !prefix) {
       push('recalculated/reading.txt', 'refresh formulas');
     }
     if (blockingOrDegraded > 0) {
-      push('issues.txt', `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
+      push(`${prefix}issues.txt`, `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
     }
   } else if (isWord(state.format)) {
     const externalStories = resource.sourceAccounting?.externalStoryCount ?? 0;
     const hasReview = resource.references.some(r => r.status === 'available' && r.uri.endsWith('/review/reading.txt'));
-    const hasVisual = Boolean(resource.sourceAccounting?.visualOnlyObjectCount);
+    const hasVisual = Boolean(resource.sourceAccounting?.visualOnlyObjectCount)
+      || resource.alerts.some(a => a.code === 'WORD_NO_SOURCE_TEXT');
     const indexTags: string[] = ['outline'];
     if (externalStories > 0) indexTags.push(`${externalStories} external ${externalStories === 1 ? 'story' : 'stories'}`);
     if (externalStories > 0 || hasReview || state.format === 'doc' || resource.lines.length > 80) {
       push('index.txt', indexTags.join(', '));
     }
-    if (hasReview) push('review/reading.txt', 'revisions & hidden text');
+    if (hasReview && !route.startsWith('review/')) push('review/reading.txt', 'revisions & hidden text');
     if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} degraded/blocking`);
-    if (state.format === 'doc') push('binary/reading.txt', 'original DOC binary');
+    if (state.format === 'doc' && !route.startsWith('binary/')) push('binary/reading.txt', 'original DOC binary');
     else if (hasVisual) push('layout/index.txt', 'page images');
-    const hintParts: string[] = [];
-    if (externalStories > 0) hintParts.push(`${externalStories} external ${externalStories === 1 ? 'story' : 'stories'}`);
-    if (hasReview) hintParts.push('revisions');
-    if (hintParts.length) indexHint = `see index.txt for ${hintParts.join(' & ')}`;
   } else if (isPresentation(state.format)) {
     const totalSlides = units?.total ?? state.sourcePageCount ?? 0;
     const hasEmbedded = Boolean(state.resources['embedded-documents/index.txt'])
@@ -209,7 +207,6 @@ function buildExploreResources(
     }
     if (hasEmbedded) {
       push('embedded-documents/index.txt', 'embedded documents');
-      indexHint = 'see embedded-documents/index.txt for embedded documents';
     }
     if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
   } else if (state.format === 'pdf') {
@@ -218,7 +215,6 @@ function buildExploreResources(
     if (totalPages > 1 || noText > 0) {
       const summary = noText > 0 ? `${totalPages} pages, ${noText} scan/no-text` : `${totalPages} pages`;
       push('index.txt', summary);
-      if (noText > 0) indexHint = `see index.txt for ${noText} page${noText === 1 ? '' : 's'} without text`;
     }
     if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
   } else if (isEbook(state.format)) {
@@ -226,10 +222,7 @@ function buildExploreResources(
     if (totalSections > 1) push('index.txt', `TOC & ${totalSections} sections`);
     if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
   }
-  if (!indexHint && explore.some(item => item.route === 'index.txt')) {
-    indexHint = 'see index.txt for structure';
-  }
-  return { explore, ...(indexHint ? { indexHint } : {}) };
+  return explore;
 }
 
 function readingHeaderFacts(
@@ -331,13 +324,10 @@ export function readingSummary(
   const shownVersion = useStableAlias ? undefined : version;
   const mount = state.alias ?? state.mount;
   const root = resourceUri(mount, '', shownVersion);
-  const { explore, indexHint } = history
-    ? { explore: [], indexHint: undefined }
+  const explore = history
+    ? []
     : buildExploreResources(state, route, resource, mount, shownVersion, leafUnits);
-  const facts = history ? { quality: 'not-verified' as const } : {
-    ...readingHeaderFacts(state, route, resource, leafUnits),
-    ...(indexHint ? { indexHint } : {}),
-  };
+  const facts = history ? { quality: 'not-verified' as const } : readingHeaderFacts(state, route, resource, leafUnits);
   return {
     resourceUri: modelAddress && route === 'reading.txt' ? root : resourceUri(mount, route, shownVersion),
     root,

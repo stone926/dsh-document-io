@@ -454,7 +454,6 @@ export class WordResources {
       : await this.readingLeaf(bound, route));
     const { state } = leaf;
     const resource = indexed ? await this.evidenceWindows.read(indexed, window!, bound.args.signal) : leaf.resource;
-    const result = project(state, route, this.reportReading(bound, route, resource));
     const readingUri=route.startsWith('binary/') ? this.binaryOptions(state).uri : (path:string)=>this.registry.uri(state.mount,path);
     let hasOriginalFields = indexed?.index.hasOriginalFields ?? false;
     const graphArtifact=route.startsWith('binary/') ? state.word?.binaryGraphArtifact : state.word?.graphArtifact;
@@ -477,6 +476,18 @@ export class WordResources {
         hasOriginalFields = hasOriginalFieldEquations(graph);
       }
     }
+    const reported = this.reportReading(bound, route, resource);
+    const enriched: TextResource = accounting && bodyReading
+      ? {
+        ...reported,
+        sourceAccounting: {
+          ...accounting,
+          issuesUri: readingUri('issues.txt'),
+          coverageUri: readingUri('diagnostics.json'),
+        },
+      }
+      : reported;
+    const result = project(state, route, enriched);
     if (accounting) {
       if (bodyReading && accounting.knownLossCount > 0) result.facts.quality = 'known-loss';
       if (bodyReading && accounting.drawingsNotExtracted) result.facts.drawingsNotExtracted = accounting.drawingsNotExtracted;

@@ -210,10 +210,15 @@ test('document notes, located duplicates, diagnostics and related resources foll
   assert.match(printed, /"Exhibit" body\/figures\/1\/image\.png; "Exhibit" docio:\/\/external\/slides\/1\/image\.png/u);
   assert.doesNotMatch(printed, /DIAGNOSTIC PROSE/u);
 
-  const second = planWindow({ ...input, offset: 3, lines: input.lines.slice(2) }, { ...options, explicitLimit: 2 });
+  const jumpedFull = planWindow({ ...input, offset: 3, lines: input.lines.slice(2) }, { ...options, explicitLimit: 2 });
+  assert.deepEqual(jumpedFull.notes.map(note => note.code), ['PARTIAL_DOCUMENT', 'KNOWN_LOSS', 'TABLE_GEOMETRY_UNVERIFIED']);
+  assert.equal(jumpedFull.documentDisclosure, undefined);
+
+  const second = planWindow({ ...input, offset: 3, lines: input.lines.slice(2) }, { ...options, explicitLimit: 2, discloseDocument: false });
+  assert.equal(second.documentDisclosure, 'compact');
   assert.deepEqual(second.notes.map(note => note.code), ['KNOWN_LOSS', 'TABLE_GEOMETRY_UNVERIFIED']);
-  assert.match(renderText(second), /1 document note at offset=1/u);
-  assert.doesNotMatch(renderText(second), /more notes/u);
+  assert.doesNotMatch(renderText(second), /3 slides|\+6 diagnostics|document note at offset=1|more notes/u);
+  assert.match(renderText(second), /^\(pptx document; root docio:\/\/fixture%20%281%29\.xlsx\/versions\/1\)$/mu);
   assert.deepEqual(second.related.map(item => item.uri), [references[3].uri]);
 });
 

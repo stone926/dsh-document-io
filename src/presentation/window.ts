@@ -15,6 +15,7 @@ export interface WindowOptions {
   explicitLimit?: number;
   targetBytes: number;
   maxBytes: number;
+  discloseDocument?: boolean;
 }
 
 const CONTEXT_BYTES = 1024;
@@ -67,14 +68,12 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
   const prefix = linePrefixBytes(lines);
   const { changeLength, limit: preambleLimit } = readingPreamble(candidate);
   const documentReading = isDocumentReading(candidate);
-  const showDocument = documentReading && offset === 1;
+  const showDocument = documentReading && (options.discloseDocument ?? true);
+  const compactDisclosure = documentReading && !showDocument;
   const pool = prepareNotes(candidate.alerts, { format: source.format, part,
     unitTotal: candidate.facts.unitTotal ?? candidate.units?.total });
 
-  const facts = {
-    ...candidate.facts,
-    ...(documentReading && offset > 1 && pool.documentCount ? { documentNotesAtStart: pool.documentCount } : {}),
-  };
+  const facts = { ...candidate.facts };
   const context = takeContext(candidate.context, offset);
   const defaultCount = lines.length ? Math.max(1, fitPrefix(prefix, targetBytes)) : 0;
   const proposed = explicitLimit === undefined ? snapToUnit(candidate, defaultCount)
@@ -99,13 +98,13 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       ...(candidate.sourceChanged && { sourceChanged: candidate.sourceChanged }),
       ...(candidate.versionHistoryHelp && { versionHistoryHelp: candidate.versionHistoryHelp }),
       ...(candidate.sheetReorderedNote && { sheetReorderedNote: candidate.sheetReorderedNote }),
+      ...(compactDisclosure ? { documentDisclosure: 'compact' as const } : {}),
       ...(part ? { part } : {}),
       ...(units ? { units } : {}),
       ...(tableContext ? { context: tableContext } : {}),
     };
 
-    const showIndexHint = documentReading && offset > 1;
-    const header = renderHeader(bare, false, undefined, showIndexHint);
+    const header = renderHeader(bare, false);
     const intro = contextIntro(tableContext);
     const relatedOverflow = renderRelated(root, [], eligibleRelated.length);
     const reservedCharacters = [header, intro, relatedOverflow]

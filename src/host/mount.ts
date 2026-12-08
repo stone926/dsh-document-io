@@ -15,6 +15,7 @@ import { createExportDefinition } from './export-tool.js';
 import { createImageDefinition } from './image-tool.js';
 import { assertTextMutationAllowed, guardMutation } from './mutation-guard.js';
 import { createReadDefinition } from './read-tool.js';
+import { SessionDisclosureTracker } from './session-disclosure.js';
 
 const WRAPPER = Symbol('document-io-wrapper');
 const TOOLS = ['read_image', 'read', 'export'] as const;
@@ -42,6 +43,8 @@ export function mountAdapters(ctx: Context, service: WorkspaceServices, config: 
   const isFiberTearingDown = createFiberTeardownCheck(ctx.fiber);
   const caps = resolveAdapterCaps(config);
   const protectedTargets = new Set<string>();
+  const disclosure = new SessionDisclosureTracker();
+  disclosure.attach(ctx);
   const registry = createToolRegistrationLookup(ctx.tools);
   const scopes = new Map<Agent, AgentScope>();
   const owned = new WeakMap<ToolRegistration, Binding>();
@@ -96,6 +99,7 @@ export function mountAdapters(ctx: Context, service: WorkspaceServices, config: 
         caps,
         imageSource?.definition,
         exec => canReadOriginalImage(exec, imageSource),
+        disclosure,
       );
     }
     return createImageDefinition(ctx, source!.definition, service, protectedTargets, caps);
@@ -246,6 +250,7 @@ export function mountAdapters(ctx: Context, service: WorkspaceServices, config: 
     }
     scopes.clear();
     protectedTargets.clear();
+    disclosure.clear();
     await service.close();
   }, 'document-io.lifecycle');
   refresh();
