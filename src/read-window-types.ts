@@ -19,6 +19,7 @@ export interface ReadingFacts {
   quality: 'known-loss' | 'not-verified';
   converted?: 'docx' | 'pptx' | 'xlsx';
   visualOnlyObjectCount?: number;
+  uniqueVisualObjectCount?: number;
   drawingsNotExtracted?: number;
   pagesWithoutText?: number;
   recalculated?: true;

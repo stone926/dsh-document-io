@@ -179,7 +179,13 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   const references: ResourceReference[] = [];
   const alerts = readingExtractionAlerts(metadata);
   const resources: [string, PublishedResource][] = [];
-  const uri = (route: string) => owner.registry.uri(state.mount, prefix + route);
+  const rootUri = owner.registry.uri(state.mount, '');
+  const uri = (route: string) => {
+    const full = prefix + route;
+    if (!full) return rootUri;
+    if (/^[a-z0-9/_.-]+$/i.test(full) && !full.startsWith('/') && !full.includes('//')) return `${rootUri}/${full}`;
+    return owner.registry.uri(state.mount, full);
+  };
   const embeddedById = new Map(embedded.map(item => [item.sourceId, item]));
   if (embedded.length) {
     const inventory = (directory: string, items: EmbeddedOfficeReference[]) => {
@@ -496,6 +502,17 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     view.semanticQuality = quality; view.sourceAccounting.semanticQuality = quality;
     view.sourceAccounting.savedPreviewAvailableCount = pictureResources.filter(picture => picture.evidenceKind === 'embedded-asset'
       && book.pictures[picture.pictureIndex]?.usage !== 'stylesheet').length;
+    const distinctKeys = new Set<string>();
+    for (const [index, picture] of book.pictures.entries()) {
+      if (picture.usage === 'stylesheet') continue;
+      const asset = picture.asset as { sourceSha256?: string } | undefined;
+      distinctKeys.add(asset?.sourceSha256 ? `sha256:${asset.sourceSha256}` : `occurrence:${index}`);
+    }
+    const tableImages = (raw.tables ?? []).reduce((count, table) => count + (table.imageCells?.length ?? 0), 0);
+    const uniqueCount = distinctKeys.size + tableImages;
+    if (uniqueCount > 0 && uniqueCount < (view.sourceAccounting.visualOnlyObjectCount ?? 0)) {
+      view.sourceAccounting.uniqueVisualObjectCount = uniqueCount;
+    }
   }
   if (book) {
     const parserAlerts = [...alerts];

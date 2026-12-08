@@ -31,11 +31,21 @@ export interface WorksheetDrawingPicture {
   target?: string;
   hidden?: boolean;
 }
+export interface WorksheetDrawingChart {
+  anchor: 'absolute' | 'one-cell' | 'two-cell';
+  range?: string;
+  name?: string;
+  title?: string;
+  target?: string;
+  hidden?: boolean;
+  columns?: string[];
+  rows?: string[][];
+}
 export interface WorksheetObject {
   type: string;
   relationship: string | null;
   coverage: string;
-  drawing?: { part: string; textShapes: WorksheetDrawingText[]; pictures?: WorksheetDrawingPicture[] };
+  drawing?: { part: string; textShapes: WorksheetDrawingText[]; pictures?: WorksheetDrawingPicture[]; charts?: WorksheetDrawingChart[] };
 }
 export interface WorksheetIR {
   name: string; order?: number; expanded?: boolean; state?: string; selectedRange?: string;

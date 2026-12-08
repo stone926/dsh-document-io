@@ -34,7 +34,7 @@
 
 ## PDF 原生文字管线
 
-- [pdf-worker.ts](../../src/pdf-worker.ts) 使用 `@embedpdf/engine-runtime`（PDFium）提取文字与几何，并结合 `@cantoo/pdf-lib` 沿末次交叉引用解析源声明（`/ActualText`、`/ToUnicode`、MCID 结构树、Type 1 编码、嵌入字面 PUA 与软遮罩区域）。
+- [pdf-worker.ts](../../src/pdf-worker.ts) 使用 `@embedpdf/engine-runtime`（PDFium）提取文字与几何，并结合 `@cantoo/pdf-lib` 沿末次交叉引用解析源声明（`/ActualText`、`/ToUnicode`、MCID 结构树、Type 1 编码、嵌入字面 PUA 与软遮罩区域）；`pdf-native-declaration-objects.ts` 审计字体编码可信度（含损坏的 `ToUnicode`、Symbolic 自定义 `/Differences` 以及无 `/Encoding`、无有效 `/ToUnicode` 映射且无 Unicode `cmap` 的 Symbolic TrueType 字体），命中时记录 `PDF_FONT_ENCODING_UNVERIFIED` 并为对应字符加注 `<span data-pdf-encoding="unverified">`。
 - 原 PDF 整篇读取在单个任务中完成全部物理页并校验后一次发布 `pdf-document-text-v1`；指定 `page` 仅提取该页（可复用已缓存全文）。每页以生成的 `[page n]` 开头，与物理页图一一对应。
 - 版面投影按需处理：横排中文错序字形重排、单列倒序/编号列表/评分栏流序（`pdf-native-flow-order.ts`）、独立描边分栏小片（`pdf-native-panels.ts`）、填充线条表格（`pdf-native-ruled-table.ts`）、未声明折行软连字符哨兵 `U+FFFE`（`isHyphen`）还原为 `-` 并记录 `wrapHyphenOffsets` / `softHyphens`（保留 `raw.json` 原始 `nativeText` 并由 `pdf-declaration-validation.ts` 逐字核验）、行内样式与软连字符（`pdf-native-inline-styles.ts`）以及图像覆盖率/OCR 层提示（`pdf-native-visual-coverage.ts`）。原 PDF 与 Word 布局 PDF 共用此提取器。
 

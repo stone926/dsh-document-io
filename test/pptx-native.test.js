@@ -365,3 +365,31 @@ test('PPTX folds consecutive identical drawing markers on the same slide while p
   assert.equal(folded.locations.length, 3);
   assert.deepEqual(folded.locations.map(location => location.bbox.t), [1250000, 1400000, 1550000]);
 });
+
+test('PPTX projects deterministic stCxn/endCxn connector edges without guessing unbound arrows', async t => {
+  const connector = (id, startId, endId, lnBody = '') =>
+    `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="${id}" name="Conn ${id}"/><p:cNvCxnSpPr>`
+    + `${startId ? `<a:stCxn id="${startId}" idx="0"/>` : ''}${endId ? `<a:endCxn id="${endId}" idx="0"/>` : ''}`
+    + `</p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm>${frame(100000, 1400000, 300000, 50000)}</a:xfrm>`
+    + `<a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom><a:ln>${lnBody}</a:ln></p:spPr></p:cxnSp>`;
+  const selectedContent = shape(40, 'Input Source', [100000, 1250000, 300000, 100000])
+    + shape(41, 'Parser Stage', [500000, 1250000, 300000, 100000])
+    + shape(42, 'Output IR', [900000, 1250000, 300000, 100000])
+    + connector(43, 40, 41, '<a:tailEnd type="triangle"/>')
+    + connector(44, 41, 42, '<a:headEnd type="triangle"/><a:tailEnd type="triangle"/>')
+    + connector(45, 42, 40, '')
+    + connector(46, 0, 0, '<a:tailEnd type="triangle"/>');
+  const { dir, source } = await workspace(t, slideFixture({ selectedContent }));
+  const { document, view, metadata } = await parse(source, join(dir, 'connections'), DEFAULTS, { start: 2 });
+  const lines = view.split('\n');
+  assert.ok(lines.includes('[connections]'));
+  assert.ok(lines.includes('- "Input Source" -> "Parser Stage"'));
+  assert.ok(lines.includes('- "Parser Stage" <-> "Output IR"'));
+  assert.ok(lines.includes('- "Output IR" -- "Input Source"'));
+  assert.deepEqual(document.pages[2].diagramConnections.map(({ from, relation, to }) => [from, relation, to]), [
+    ['Input Source', '->', 'Parser Stage'],
+    ['Parser Stage', '<->', 'Output IR'],
+    ['Output IR', '--', 'Input Source'],
+  ]);
+  assert.ok(metadata.warnings.some(warning => warning.startsWith('PPTX_DIAGRAM_LAYOUT:')));
+});

@@ -122,6 +122,12 @@ function compiledUnicodeMap(declaration: PdfCMapDeclaration | undefined): Unicod
 
 const CORRUPT_CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd]/u;
 
+export function hasPdfToUnicodeMappings(declaration: PdfCMapDeclaration | undefined): boolean {
+  if (!declaration || !('stream' in declaration)) return false;
+  const map = parsePdfCMap(declaration, true);
+  return Boolean(map && map.rules.length > 0);
+}
+
 export function auditPdfToUnicodeCMap(declaration: PdfCMapDeclaration | undefined): 'corrupt-tounicode' | undefined {
   if (!declaration || !('stream' in declaration)) return undefined;
   const map = parsePdfCMap(declaration, true);

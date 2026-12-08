@@ -5,7 +5,8 @@ import { decodePDFRawStream, PDFArray, PDFDict, PDFHexString, PDFName, PDFNull, 
 import { DocumentError, memoryFailure } from './errors.js';
 import { PDF_CMAP_MAX_BYTES } from './pdf-native-cmap.js';
 import type { PdfCMapDeclaration } from './pdf-native-cmap.js';
-import { auditPdfToUnicodeCMap } from './pdf-native-tounicode.js';
+import { parseCmap, sfntTableBuffers } from './font-sfnt.js';
+import { auditPdfToUnicodeCMap, hasPdfToUnicodeMappings } from './pdf-native-tounicode.js';
 import { readPdfByteString, unusablePdfSource } from './pdf-native-declaration-lex.js';
 import { readType1Encoding, type1GlyphText, type Type1Encoding, type Type1Glyph } from './pdf-native-type1-encoding.js';
 import { PDFIUM_MAX_EMBEDDED_FONT_BYTES } from './pdfium-engine-font.js';
@@ -112,7 +113,7 @@ export function readPdfActualText(value: PDFObject | undefined): string | undefi
   return decodePdfActualText(readPdfByteString(Buffer.from(enclosing, 'latin1'), 0)!.bytes);
 }
 
-export type PdfFontTrustReason = 'symbolic-custom-differences' | 'corrupt-tounicode';
+export type PdfFontTrustReason = 'symbolic-custom-differences' | 'corrupt-tounicode' | 'symbolic-unmapped-truetype';
 
 export interface PdfFontTrustIssue {
   fontId: string;
@@ -158,6 +159,26 @@ function isSymbolicCustomDifferences(font: PDFDict): boolean {
   return asciiPunct >= 8;
 }
 
+const TAG_CMAP = 0x636d6170;
+
+function isUnmappedSymbolicTrueType(
+  font: PDFDict,
+  readFontBytes: (stream: PDFRawStream) => Uint8Array | undefined,
+): boolean {
+  if (readObject(font, 'Encoding') !== undefined) return false;
+  const descriptor = resolveObject(font, 'FontDescriptor');
+  if (!(descriptor instanceof PDFDict)) return false;
+  const flags = pdfInteger(resolveObject(descriptor, 'Flags'));
+  if (flags === undefined || !(flags & 4) || (flags & 32)) return false;
+  const fontFile = resolveObject(descriptor, 'FontFile2');
+  if (!(fontFile instanceof PDFRawStream)) return true;
+  const bytes = readFontBytes(fontFile);
+  if (!bytes) return true;
+  const cmapTable = sfntTableBuffers(Buffer.from(bytes), 0).get(TAG_CMAP);
+  const cmap = cmapTable ? parseCmap(cmapTable) : undefined;
+  return !cmap?.hasUnicode;
+}
+
 export class PdfDeclarationFonts {
   private readonly fonts = new Map<string, PdfDeclarationFont>();
   private readonly cmaps = new WeakMap<PDFRawStream, PdfCMapDeclaration>();
@@ -174,18 +195,21 @@ export class PdfDeclarationFonts {
     const toUnicode = readObject(font, 'ToUnicode');
     const subtype = pdfName(resolveObject(font, 'Subtype')), baseFont = pdfName(resolveObject(font, 'BaseFont'));
     const toUnicodeCMap = this.readCMap(font, 'ToUnicode');
-    const unverifiedEncoding: PdfFontTrustReason | undefined = toUnicodeCMap
+    const simpleEncoding = (subtype === 'Type1' || subtype === 'MMType1' || subtype === 'TrueType') && baseFont
+      ? readPdfSimpleFontEncoding(font, baseFont, subtype) : undefined;
+    const unverifiedEncoding: PdfFontTrustReason | undefined = toUnicodeCMap && hasPdfToUnicodeMappings(toUnicodeCMap)
       ? auditPdfToUnicodeCMap(toUnicodeCMap)
       : (subtype === 'Type1' || subtype === 'MMType1' || subtype === 'TrueType') && isSymbolicCustomDifferences(font)
         ? 'symbolic-custom-differences'
-        : undefined;
+        : subtype === 'TrueType' && !simpleEncoding && isUnmappedSymbolicTrueType(font, stream => this.readFontBytes(stream))
+          ? 'symbolic-unmapped-truetype'
+          : undefined;
     const encoding = this.readCMap(font, 'Encoding');
     const result: PdfDeclarationFont = { id, subtype, baseFont, encoding, toUnicode: toUnicodeCMap,
       toUnicodeId: toUnicode instanceof PDFRef ? toUnicode.toString() : toUnicode === undefined ? undefined : `${id}/ToUnicode`,
       type1: subtype === 'Type1' && baseFont && !readObject(font, 'Encoding') ? this.type1Encoding(font, baseFont) : undefined,
       cidFont: subtype === 'Type0' && baseFont ? readPdfCidFont(font, id, encoding, (stream, limit) => this.readFontBytes(stream, limit)) : undefined,
-      simpleEncoding: (subtype === 'Type1' || subtype === 'MMType1' || subtype === 'TrueType') && baseFont
-        ? readPdfSimpleFontEncoding(font, baseFont, subtype) : undefined,
+      simpleEncoding,
       ...(unverifiedEncoding ? { unverifiedEncoding } : {}) };
     this.fonts.set(id, result);
     return result;

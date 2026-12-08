@@ -1,9 +1,9 @@
 import type { TableCell, TableIR } from './grid-types.js';
 import type { PptxFragmentContainer } from './pptx-xml-fragments.js';
 import type { XmlNode } from './word-xml.js';
-import type { PptxBox, PptxOverlayShape, PptxTableLayers } from './pptx-layout-types.js';
+import type { PptxBox, PptxDiagramConnection, PptxOverlayShape, PptxTableLayers } from './pptx-layout-types.js';
 
-export type { PptxBox, PptxOverlayShape } from './pptx-layout-types.js';
+export type { PptxBox, PptxDiagramConnection, PptxOverlayShape } from './pptx-layout-types.js';
 
 export interface PptxShapeNode {
   element: XmlNode;
@@ -113,6 +113,7 @@ export interface PptxPage {
   sourceSlide: number;
   hidden?: true;
   diagramShapes?: PptxOverlayShape[];
+  diagramConnections?: PptxDiagramConnection[];
 }
 
 export interface PptxStructure {

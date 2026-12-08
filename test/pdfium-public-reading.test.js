@@ -718,3 +718,54 @@ test('unlocated structure claims retain their diagnostics on pages with no eligi
   });
   assert.ok(raw.diagnostics.alerts.some(alert => alert.code === 'PDF_DECLARATION_COVERAGE'));
 });
+
+test('symbolic TrueType font without Encoding or ToUnicode mappings triggers PDF_FONT_ENCODING_UNVERIFIED', async t => {
+  const document = await PDFDocument.create({ updateMetadata: false });
+  const page = document.addPage([400, 200]);
+  const { context } = document;
+  const emptyCMap = context.flateStream([
+    '/CIDInit /ProcSet findresource begin',
+    '12 dict begin',
+    'begincmap',
+    '/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def',
+    '/CMapName /Adobe-Identity-UCS def',
+    '/CMapType 2 def',
+    '1 begincodespacerange',
+    '<00><FF>',
+    'endcodespacerange',
+    'endcmap',
+    'CMapName currentdict /CMap defineresource pop',
+    'end',
+    'end',
+  ].join('\n'));
+  const cmapRef = context.register(emptyCMap);
+  const descriptorRef = context.register(context.obj({
+    Type: 'FontDescriptor',
+    FontName: PDFName.of('AAAAAC+SimHei'),
+    Flags: 4,
+    FontBBox: [0, -150, 1000, 850],
+    ItalicAngle: 0,
+    Ascent: 850,
+    Descent: -150,
+    CapHeight: 700,
+    StemV: 80,
+  }));
+  const fontRef = context.register(context.obj({
+    Type: 'Font',
+    Subtype: 'TrueType',
+    BaseFont: PDFName.of('AAAAAC+SimHei'),
+    FirstChar: 33,
+    LastChar: 36,
+    Widths: [1000, 1000, 1000, 1000],
+    FontDescriptor: descriptorRef,
+    ToUnicode: cmapRef,
+  }));
+  page.node.Resources().set(PDFName.of('Font'), context.obj({ TT2: fontRef }));
+  const stream = context.flateStream('BT /TT2 16 Tf 50 120 Td (!"#$) Tj ET');
+  page.node.set(PDFName.of('Contents'), context.register(stream));
+  const { service, args } = await setup(t, await document.save({ useObjectStreams: false }));
+  const result = await service.readResource(args);
+  assert.ok(result.alerts.some(alert => alert.code === 'PDF_FONT_ENCODING_UNVERIFIED' && alert.unit?.index === 1));
+  assert.equal(result.facts.quality, 'known-loss');
+  assert.ok(result.lines.some(line => line.text.includes('data-pdf-encoding="unverified"')));
+});

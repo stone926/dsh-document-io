@@ -217,3 +217,24 @@ test('a source changed during public image normalization is rejected before a re
   const binding = await service.resources.registry.loadImage(root.source.mount, route), directory = await service.resources.registry.directory(binding.mount);
   assert.equal((await readdir(directory)).filter(name => /^ebook-image-[a-f0-9]{64}\.json$/.test(name)).length, 0);
 });
+
+test('repeated ebook images bundle figure metadata into one evidence store and report unique visual asset counts', async t => {
+  const workspace = await mkdtemp(join(tmpdir(), 'ebook-image-dedup-'));
+  const first = await png([10, 20, 30, 255]), second = await png([200, 100, 50, 255]);
+  const extra = Array.from({ length: 8 }, () => '<img src="image.png">').join('')
+    + `<img src="data:image/png;base64,${second.toString('base64')}">`;
+  const bytes = book(first, 'Repeated icon body', undefined, extra);
+  const source = { path: 'dedup.epub', identity: 'ebook-dedup', world: 'test', scope: 'test', stat: async () => ({ kind: 'file', version: hash(bytes), size: bytes.length }), open: async function* () { yield bytes; } };
+  const service = new DocumentService({}, { workspace, officeWorker: { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} } });
+  t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
+  const args = { source, format: 'epub', workspace };
+  const root = await service.readResource(args);
+  assert.equal(root.facts.visualOnlyObjectCount, 10);
+  assert.equal(root.facts.uniqueVisualObjectCount, 2);
+  const meta1 = await service.readResource({ ...args, resourceUri: `${root.root}/body/figures/1/meta.json` });
+  const meta10 = await service.readResource({ ...args, resourceUri: `${root.root}/body/figures/10/meta.json` });
+  assert.equal(JSON.parse(meta1.lines.map(line => line.text).join('\n')).index, 1);
+  assert.equal(JSON.parse(meta10.lines.map(line => line.text).join('\n')).index, 10);
+  const exported = await service.exportResource({ ...args, resourceUri: `${root.root}/body/figures/10/meta.json`, exportFormat: 'json' });
+  assert.equal(JSON.parse(Buffer.from(exported.mainFiles[0].data).toString('utf8')).index, 10);
+});

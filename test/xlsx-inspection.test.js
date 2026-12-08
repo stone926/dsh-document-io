@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { unzipSync, zipSync } from 'fflate';
+import { strToU8, unzipSync, zipSync } from 'fflate';
 import { DEFAULT_CONFIG } from '../dist/config.js';
 import { DocumentService } from '../dist/document-service.js';
 import { columnName, exportWorkbookPortable, projectWorkbook, workbookAudit } from '../dist/grid.js';
@@ -500,4 +500,69 @@ test('workbooks emit conditional warnings, verify comment-only VML and empty dra
   assert.equal(f8Data.kind, 'missing');
   assert.equal(f8Data.anchoredImages.length, 1);
   assert.equal(f8Data.anchoredImages[0].name, 'Signature');
+});
+
+test('XLSX embedded charts project cached OOXML series data and preserve no-cache diagnostics', async () => {
+  const xdr = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing';
+  const a = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+  const c = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+  const r = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const cachedChart = `<c:chartSpace xmlns:c="${c}" xmlns:a="${a}"><c:chart>`
+    + `<c:title><c:tx><c:rich><a:p><a:r><a:t>Quarterly Revenue</a:t></a:r></a:p></c:rich></c:tx></c:title>`
+    + `<c:plotArea><c:barChart><c:ser><c:tx><c:v>North</c:v></c:tx>`
+    + `<c:cat><c:strRef><c:strCache><c:ptCount val="2"/><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt></c:strCache></c:strRef></c:cat>`
+    + `<c:val><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>100</c:v></c:pt><c:pt idx="1"><c:v>150</c:v></c:pt></c:numCache></c:numRef></c:val>`
+    + `</c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>`;
+  const uncachedChart = `<c:chartSpace xmlns:c="${c}" xmlns:a="${a}"><c:chart>`
+    + `<c:title><c:tx><c:rich><a:p><a:r><a:t>Empty Cache Chart</a:t></a:r></a:p></c:rich></c:tx></c:title>`
+    + `<c:plotArea><c:barChart><c:ser><c:tx><c:v>South</c:v></c:tx><c:val><c:numRef><c:f>Sheet1!B2:B3</c:f></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>`;
+  const drawing = `<xdr:wsDr xmlns:xdr="${xdr}" xmlns:a="${a}" xmlns:c="${c}" xmlns:r="${r}">`
+    + `<xdr:twoCellAnchor><xdr:from><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>`
+    + `<xdr:to><xdr:col>11</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>14</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>`
+    + `<xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>`
+    + `<xdr:xfrm/><a:graphic><a:graphicData><c:chart r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`
+    + `<xdr:oneCellAnchor><xdr:from><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>16</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>`
+    + `<xdr:ext cx="1000" cy="1000"/><xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="3" name="Chart 2"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>`
+    + `<xdr:xfrm/><a:graphic><a:graphicData><c:chart r:id="rId2"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor>`
+    + `</xdr:wsDr>`;
+  const drawingRels = `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
+    + `<Relationship Id="rId1" Type="${r}/chart" Target="../charts/chart1.xml"/>`
+    + `<Relationship Id="rId2" Type="${r}/chart" Target="../charts/chart2.xml"/>`
+    + `</Relationships>`;
+  const sheetRels = `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
+    + `<Relationship Id="rId1" Type="${r}/drawing" Target="../drawings/drawing1.xml"/></Relationships>`;
+  const sheetXml = `<worksheet xmlns="${sheet}" xmlns:r="${r}"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><drawing r:id="rId1"/></worksheet>`;
+  const bytes = Buffer.from(zipSync({
+    '[Content_Types].xml': strToU8(`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`
+      + `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>`
+      + `<Default Extension="xml" ContentType="application/xml"/>`
+      + `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>`
+      + `</Types>`),
+    '_rels/.rels': strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${r}/officeDocument" Target="xl/workbook.xml"/></Relationships>`),
+    'xl/workbook.xml': strToU8(`<workbook xmlns="${sheet}" xmlns:r="${r}"><sheets><sheet name="Summary" sheetId="1" r:id="rId1"/></sheets></workbook>`),
+    'xl/_rels/workbook.xml.rels': strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${r}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`),
+    'xl/worksheets/sheet1.xml': strToU8(sheetXml),
+    'xl/worksheets/_rels/sheet1.xml.rels': strToU8(sheetRels),
+    'xl/drawings/drawing1.xml': strToU8(drawing),
+    'xl/drawings/_rels/drawing1.xml.rels': strToU8(drawingRels),
+    'xl/charts/chart1.xml': strToU8(cachedChart),
+    'xl/charts/chart2.xml': strToU8(uncachedChart),
+  }));
+  const parsed = await readXlsxWorkbook(bytes, {});
+  const drawingObj = parsed.book.sheets[0].objects[0];
+  assert.equal(drawingObj.coverage, 'partial-drawing');
+  assert.equal(drawingObj.drawing.charts.length, 2);
+  assert.deepEqual(drawingObj.drawing.charts[0].columns, ['', 'North']);
+  assert.deepEqual(drawingObj.drawing.charts[0].rows, [['Q1', '100'], ['Q2', '150']]);
+  assert.equal(drawingObj.drawing.charts[1].rows, undefined);
+  const projected = projectWorkbook(parsed.book);
+  assert.ok(projected.lines.includes('[Chart 1 E2:K14 "Quarterly Revenue"]'));
+  assert.ok(projected.lines.includes('|  | North |'));
+  assert.ok(projected.lines.includes('| Q1 | 100 |'));
+  assert.ok(projected.lines.includes('[Chart 2 E17 "Empty Cache Chart"; no cached chart values]'));
+  const md = exportWorkbookPortable(parsed.book, {}, 'markdown');
+  const html = exportWorkbookPortable(parsed.book, {}, 'html');
+  assert.match(md, /### Quarterly Revenue \(E2:K14\)/);
+  assert.match(md, /\| Q2 \| 150 \|/);
+  assert.match(html, /<figcaption>Quarterly Revenue<\/figcaption>/);
 });

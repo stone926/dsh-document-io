@@ -6,6 +6,17 @@ export interface PptxOverlayShape {
   geometry: string;
   startShape?: number;
   endShape?: number;
+  headArrow?: true;
+  tailArrow?: true;
+}
+
+export interface PptxDiagramConnection {
+  sourceObject: string;
+  fromShape: number;
+  toShape: number;
+  from: string;
+  to: string;
+  relation: '->' | '<-' | '<->' | '--';
 }
 
 export interface PptxTableLayers {

@@ -177,7 +177,7 @@ export interface SourceAccounting {
   unexplainedPartCount: number | null; issueCount: number; issueKinds: number;
   accountingBasis?: string; unexplainedPartCountBasis?: string; knownLossCount?: number; knownLossCountBasis?: string; reportedKnownLossIssueCount?: number;
   readingImpact?: { blocking: number; degraded: number; 'deferred-visual': number; none: number }; semanticQuality?: string;
-  visualOnlyObjectCount?: number; savedPreviewAvailableCount?: number; externalStoryCount?: number; externalStoryCharacterCount?: number;
+  visualOnlyObjectCount?: number; uniqueVisualObjectCount?: number; savedPreviewAvailableCount?: number; externalStoryCount?: number; externalStoryCharacterCount?: number;
   issuesUri: string; coverageUri: string;
 }
 export interface ImageAttachmentData {

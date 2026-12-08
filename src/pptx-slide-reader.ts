@@ -611,7 +611,28 @@ export class PptxSlideReader {
       const shapes = shapeTree(tree, [layout?.root, master?.root]);
       const recovered = original?.ole?.length ? await this.originalOleBlocks(slide, root, shapes, original, originalPairing) : [];
       this.appendOrdered(slide, positionMath([...(await this.blocks(slide, shapes, true)), ...recovered]), items, true);
-      inspectSlideLayout(record, shapes, structure.tables);
+      inspectSlideLayout(record, shapes, structure.tables, structure.texts);
+      if (record.diagramConnections?.length) {
+        items.push({
+          self_ref: `slide:${page}:connections`,
+          label: 'object_marker',
+          text: '[connections]',
+          content_layer: 'body',
+          prov: [{ page_no: page }],
+          generated: true,
+        });
+        for (const edge of record.diagramConnections) {
+          items.push(this.text(
+            slide,
+            'list_item',
+            `${JSON.stringify(edge.from)} ${edge.relation} ${JSON.stringify(edge.to)}`,
+            null,
+            `${edge.sourceObject}/connection`,
+            'body',
+            { marker: '-', depth: 1 },
+          ));
+        }
+      }
       if (record.diagramShapes?.length) this.warnings.add(
         `PPTX_DIAGRAM_LAYOUT: slide ${page} contains diagram shapes and positioned text; inspect the slide image.`);
     }

@@ -18,6 +18,6 @@
 
 ## 惰性加载、分块证据与导出
 
-- 较长正文与 JSON 证据分别由 `ebook-body-storage.ts` 和 `ebook-evidence-store.ts` 分块压缩保存并附稀疏行检查点；注册表发布独立的电子书绑定索引，使文字续读、图片查看和单章读取只需装载目标叶或相交块，无需装载整书状态。
+- 较长正文与 JSON 证据分别由 `ebook-body-storage.ts` 和 `ebook-evidence-store.ts` 分块压缩保存并附稀疏行检查点；`ebook-evidence.ts` 将全部 `body/figures/<K>/meta.json` 合并写入单一共享 `figure-meta` 证据流，`ebook-projection.ts` 按图片内容摘要复合同源不可变 `ImageResource` 实例并按 `sourceSha256` 统计 `uniqueVisualObjectCount`（存在重复出现时在阅读首部同时披露唯一视觉资产数与内联出现次数）；注册表发布独立的电子书绑定索引，使文字续读、图片查看和单章读取只需装载目标叶或相交块，无需装载整书状态。
 - 电子书无固定物理页（拒绝原书 `page` 与整书 PNG 导出）；图片叶支持 `view="image"` 与 PNG 导出，表格叶支持 CSV/TSV。
 - `ebook-export.ts` 输出独立离线 HTML 目录包：每章保留源 DOM、CSS、竖排与本地化字体/图片/媒体，禁用脚本与外部请求，并在 `export-manifest.json` 记录清理与缺失依赖。

@@ -132,6 +132,9 @@
             "visualOnlyObjectCount": {
               "type": "integer"
             },
+            "uniqueVisualObjectCount": {
+              "type": "integer"
+            },
             "drawingsNotExtracted": {
               "type": "integer"
             },
@@ -1149,6 +1152,9 @@
             "visualOnlyObjectCount": {
               "type": "integer"
             },
+            "uniqueVisualObjectCount": {
+              "type": "integer"
+            },
             "drawingsNotExtracted": {
               "type": "integer"
             },
@@ -1654,6 +1660,9 @@
               "const": true
             },
             "visualOnlyObjectCount": {
+              "type": "integer"
+            },
+            "uniqueVisualObjectCount": {
               "type": "integer"
             },
             "drawingsNotExtracted": {

@@ -513,7 +513,8 @@ test('export converts Office documents, recalculates workbooks, validates output
   const recalcCsv = await h.call('export', { file_path: 'budget.xlsx', format: 'csv', sheet: 'Sheet1', recalculate: true, output: 'budget.csv' });
   assert.equal(recalcCsv.isError, false, JSON.stringify(recalcCsv.error));
   const csvBody = await readFile(recalcCsv.value.file.path, 'utf8');
-  assert.match(csvBody, /=A1\*4/);
+  assert.match(csvBody, /(?:^|,)20(?:\r?\n|$)/);
+  assert.doesNotMatch(csvBody, /=A1\*4/);
 
   const pdfDpiPng = await h.call('export', { file_path: 'plain.pdf', format: 'png', pages: '1', dpi: 72, output: 'out-png-72' });
   assert.equal(pdfDpiPng.isError, false, JSON.stringify(pdfDpiPng.error));

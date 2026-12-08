@@ -63,8 +63,12 @@ export async function writeEbookImageBindings(directory: string, state: Resource
     if (pointer) texts[route] = pointer;
   }
   const stored = new Map<string, string>();
+  const verified = new WeakSet<object>();
   for (const [route, recipe] of Object.entries(state.resources)) if (ebookImageRoute(route) && recipe.type === 'image') {
-    verifyEbookImageRecipe(recipe);
+    if (!verified.has(recipe)) {
+      verifyEbookImageRecipe(recipe);
+      verified.add(recipe);
+    }
     let name = stored.get(recipe.digest!);
     if (name === undefined) {
       name = await content(directory, recipe, 'ebook-image-recipe', maxBytes, signal);

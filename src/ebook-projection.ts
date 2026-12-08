@@ -228,6 +228,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
       const lines = values.get(reference); if (lines) lines.push(range); else values.set(reference, [range]);
     }
   };
+  const sharedImageResources = new Map<string, PublishedResource>();
   for (const [index, picture] of raw.pictures.entries()) {
     const item = pictures.get(index), asset = picture.asset as EbookImageAsset | undefined;
     let reference: ResourceReference;
@@ -236,15 +237,27 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
     if (item && (item.artifact || item.ebookSource) && item.evidenceKind === 'embedded-asset') {
       const route = `${figureDir}/${IMAGE_RESOURCE_LEAF}`;
       const address = uri(route);
-      resources.push([route, {
-        type: 'image',
-        ...(item.artifact ? { artifact: item.artifact, imageHash: item.imageHash } : { ebookSource: item.ebookSource }),
-        evidenceKind: 'embedded-asset', selection: `embedded image (${asset?.sourceMimeType ?? 'image'})`,
-        metadata: {
-          width: item.width, height: item.height, renderer: 'ebook-embedded-image', pageKind: 'embedded-asset',
-          warnings: asset?.firstFrameOnly ? ['Animated source: this PNG shows its first frame; the original asset is retained for export.'] : [],
-        },
-      }]);
+      const imageKey = JSON.stringify([
+        item.ebookSource ?? [item.artifact, item.imageHash],
+        asset?.sourceMimeType ?? null,
+        item.width,
+        item.height,
+        Boolean(asset?.firstFrameOnly),
+      ]);
+      let imageResource = sharedImageResources.get(imageKey);
+      if (!imageResource) {
+        imageResource = Object.freeze({
+          type: 'image',
+          ...(item.artifact ? { artifact: item.artifact, imageHash: item.imageHash } : { ebookSource: item.ebookSource }),
+          evidenceKind: 'embedded-asset', selection: `embedded image (${asset?.sourceMimeType ?? 'image'})`,
+          metadata: {
+            width: item.width, height: item.height, renderer: 'ebook-embedded-image', pageKind: 'embedded-asset',
+            warnings: asset?.firstFrameOnly ? ['Animated source: this PNG shows its first frame; the original asset is retained for export.'] : [],
+          },
+        });
+        sharedImageResources.set(imageKey, imageResource);
+      }
+      resources.push([route, imageResource]);
       reference = {
         label: `Image: ${String(picture.alt || picture.source || index + 1).slice(0, 100)}`,
         kind: 'image', uri: address, status: 'available', reason: null, inline: true,

@@ -354,6 +354,18 @@ test('CSV/TSV exports quoted original values and formulas with semantics sidecar
   assert.ok(tsv.bytes.toString().startsWith('"a,""b""\r\n中文\t"\t0\tfalse\t\r\n'));
   assert.equal(tsv.extension, 'tsv');
   assert.throws(() => exportDelimited({ ...raw, sheets: [...raw.sheets, { ...raw.sheets[0], name: 'Other' }] }), errorCode('DOCUMENT_INVALID_ARGUMENT'));
+
+  const recalculated = {
+    ...book([
+      cell('A1', 'formula', undefined, { formula: '=CONCATENATE("a","b")', recalculated: { kind: 'string', value: 'ab' } }),
+      cell('B1', 'formula', undefined, { formula: '=1/0', recalculated: { kind: 'error', value: '#DIV/0!' } }),
+      cell('C1', 'formula', undefined, { formula: '=SUM(D1:D2)', recalculated: { status: 'missing' } }),
+    ]),
+    recalculation: { engine: 'office', version: 'test' },
+  };
+  const recalcCsv = exportDelimited(recalculated, ',');
+  assert.equal(recalcCsv.bytes.toString(), 'ab,#DIV/0!,=SUM(D1:D2)\r\n');
+  assert.equal(recalcCsv.metadata.formulaPolicy, 'recalculated values; source expressions retained in cells');
 });
 
 test('unmerged Document tables use Markdown and spanned tables use the text grid', () => {

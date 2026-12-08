@@ -112,7 +112,11 @@ export function renderHeader(
       fields.push(`read through a converted ${facts.converted.toUpperCase()} copy`);
     }
     if (facts.visualOnlyObjectCount) {
-      fields.push(`${facts.visualOnlyObjectCount} visual object${facts.visualOnlyObjectCount === 1 ? '' : 's'} outside the text`);
+      if (facts.uniqueVisualObjectCount && facts.uniqueVisualObjectCount < facts.visualOnlyObjectCount) {
+        fields.push(`${facts.uniqueVisualObjectCount} unique visual asset${facts.uniqueVisualObjectCount === 1 ? '' : 's'} (${facts.visualOnlyObjectCount} inline occurrences) outside the text`);
+      } else {
+        fields.push(`${facts.visualOnlyObjectCount} visual object${facts.visualOnlyObjectCount === 1 ? '' : 's'} outside the text`);
+      }
     }
     if (facts.drawingsNotExtracted) {
       fields.push(`${facts.drawingsNotExtracted} drawing${facts.drawingsNotExtracted === 1 ? '' : 's'} not extracted`);

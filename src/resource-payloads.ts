@@ -145,9 +145,19 @@ export class ResourcePayloads {
     return `["c","${kind}",[${parts.join(',')}]]`;
   }
 
-  private *encode(value: unknown, ancestors = new Set<object>()): Encoding {
+  private *encode(
+    value: unknown,
+    memo: WeakMap<object, string>,
+    ancestors = new Set<object>(),
+    indexedFound?: { value: boolean },
+  ): Encoding {
     aborted(this.signal);
+    if (value !== null && typeof value === 'object') {
+      const cached = memo.get(value);
+      if (cached !== undefined && !this.indexed?.has(value)) return cached;
+    }
     let encoded: string;
+    let subtreeIndexed = false;
     if (typeof value === 'string' && value.length > this.chunkBytes / 12) {
       const width = Math.max(1, Math.floor(this.chunkBytes / 12));
       function* fragments() {
@@ -157,6 +167,7 @@ export class ResourcePayloads {
     } else if (value !== null && typeof value === 'object') {
       if (ancestors.has(value)) throw invalid();
       ancestors.add(value);
+      if (this.indexed?.has(value)) subtreeIndexed = true;
       const array = Array.isArray(value), object = value as Record<string, unknown>;
       const derive = !array && derivedLines(object);
       const parts: string[] = [];
@@ -170,10 +181,13 @@ export class ResourcePayloads {
         for (const [leaf, key] of leaves) indexed!.set(leaf, { payload, key });
         return reference;
       }
+      const childFlag = { value: false };
       const entries: Iterable<[string | number, unknown]> = array ? value.entries() : Object.entries(object);
       for (const [key, item] of entries) {
         if (!array && item === undefined) continue;
-        let child = derive && key === 'lines' ? `["d",${yield* this.encode(object.raw, ancestors)}]` : yield* this.encode(item, ancestors);
+        childFlag.value = false;
+        let child = derive && key === 'lines' ? `["d",${yield* this.encode(object.raw, memo, ancestors, childFlag)}]` : yield* this.encode(item, memo, ancestors, childFlag);
+        if (childFlag.value) subtreeIndexed = true;
         if (Buffer.byteLength(child) > this.chunkBytes / 2) child = yield child;
         const entry = array ? child : `[${JSON.stringify(key)},${child}]`;
         const bytes = Buffer.byteLength(entry) + 1;
@@ -194,9 +208,13 @@ export class ResourcePayloads {
     if (Buffer.byteLength(encoded) > this.chunkBytes / 2) {
       const reference = yield encoded;
       if (value !== null && typeof value === 'object' && this.indexed?.has(value)) this.indexed.set(value, { payload: referencedPayload(reference) });
+      if (value !== null && typeof value === 'object' && !subtreeIndexed) memo.set(value, reference);
+      if (subtreeIndexed && indexedFound) indexedFound.value = true;
       return reference;
     }
     if (encoded.startsWith('["r",') && value !== null && typeof value === 'object' && this.indexed?.has(value)) this.indexed.set(value, { payload: referencedPayload(encoded) });
+    if (value !== null && typeof value === 'object' && !subtreeIndexed) memo.set(value, encoded);
+    if (subtreeIndexed && indexedFound) indexedFound.value = true;
     return encoded;
   }
 
@@ -214,7 +232,7 @@ export class ResourcePayloads {
         }
         return node;
       };
-      const iterator = this.encode(value);
+      const iterator = this.encode(value, new WeakMap<object, string>());
       let step = iterator.next();
       while (!step.done) step = iterator.next(`["r",${JSON.stringify(await persist(step.value))}]`);
       return persist(step.value);

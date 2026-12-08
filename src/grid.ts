@@ -79,18 +79,20 @@ export function worksheetDrawingInRange(drawing: { range?: string }, range?: Rec
   return !range || !!drawing.range && !!intersect(range, parseRange(drawing.range));
 }
 export function worksheetObjectNeedsDiagnostic(object: WorksheetObject) {
-  return !['shape-text', 'picture-anchors', 'shape-text-and-picture-anchors', 'interpreted-via-comments', 'empty'].includes(object.coverage);
+  return !['shape-text', 'picture-anchors', 'shape-text-and-picture-anchors', 'chart-data', 'drawing-content', 'interpreted-via-comments', 'empty'].includes(object.coverage);
 }
 function worksheetObjectsInRange(objects: WorksheetObject[] | undefined, range: Rectangle) {
   return objects?.map(object => {
     if (!object.drawing) return object;
     const pictures = object.drawing.pictures?.filter(picture => worksheetDrawingInRange(picture, range));
+    const charts = object.drawing.charts?.filter(chart => worksheetDrawingInRange(chart, range));
     return {
       ...object,
       drawing: {
         part: object.drawing.part,
         textShapes: object.drawing.textShapes.filter(shape => worksheetDrawingInRange(shape, range)),
         ...(pictures?.length ? { pictures } : {}),
+        ...(charts?.length ? { charts } : {}),
       },
     };
   });
@@ -119,6 +121,12 @@ export function worksheetDetailExtent(sheet: WorksheetIR, cellRange?: string) {
     for (const picture of object.drawing?.pictures ?? []) {
       if (picture.range) {
         const { firstRow, firstCol, lastRow, lastCol } = parseRange(picture.range);
+        extent = includeExtent(extent, firstRow, firstCol, lastRow, lastCol);
+      }
+    }
+    for (const chart of object.drawing?.charts ?? []) {
+      if (chart.range) {
+        const { firstRow, firstCol, lastRow, lastCol } = parseRange(chart.range);
         extent = includeExtent(extent, firstRow, firstCol, lastRow, lastCol);
       }
     }
@@ -396,6 +404,7 @@ function worksheetRecords(
   const range = box ? rangeName(box) : undefined;
   const drawings = sheet?.objects?.flatMap(item => item.drawing?.textShapes ?? []) ?? [];
   const pictures = sheet?.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? [];
+  const charts = sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? [];
   const marker = `[Sheet ${index}/${total} ${quoteCell(name)} ${range ?? (sheet?.objects?.length ? 'no cell records' : 'empty')}`
     + (attributes.length ? `; ${attributes.join('; ')}]` : ']');
   const startLine = append(marker, `sheet:${index}:summary`, [{ sheet: name, range, coordinateSpace: 'worksheet-cell' }]);
@@ -443,6 +452,35 @@ function worksheetRecords(
     if (summary.length <= maxLine) {
       reading.endLine = append(summary, `sheet:${index}:drawing:images`,
         [{ sheet: name, range: firstRange, coordinateSpace: 'worksheet-drawing-anchor' }]);
+    }
+  }
+  const pipeCell = (value: string) => value.replace(/\r\n?|\n/g, ' ').replaceAll('|', '\\|').trim();
+  for (const [chartIndex, chart] of charts.entries()) {
+    const anchor = chart.range ? ` ${chart.range}` : chart.anchor === 'absolute' ? ' (absolute anchor)' : '';
+    const titleText = chart.title ?? (chart.name && !/^Chart \d+$/iu.test(chart.name) ? chart.name : undefined);
+    const titlePart = titleText ? ` ${quoteCell(titleText)}` : '';
+    const hiddenPart = chart.hidden ? '; hidden' : '';
+    const hasData = Boolean(chart.columns?.length && chart.rows?.length);
+    const header = hasData
+      ? `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}]`
+      : `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}; no cached chart values]`;
+    reading.endLine = append(header, `sheet:${index}:chart:${chartIndex + 1}:header`,
+      [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
+    if (!hasData) continue;
+    const cols = chart.columns!;
+    const headRow = `| ${cols.map(pipeCell).join(' | ')} |`;
+    const sepRow = `| ${cols.map(() => '---').join(' | ')} |`;
+    reading.endLine = append(headRow.length <= maxLine ? headRow : headRow.slice(0, Math.max(1, maxLine - 1)) + '…',
+      `sheet:${index}:chart:${chartIndex + 1}:columns`,
+      [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
+    reading.endLine = append(sepRow.length <= maxLine ? sepRow : sepRow.slice(0, Math.max(1, maxLine - 1)) + '…',
+      `sheet:${index}:chart:${chartIndex + 1}:separator`,
+      [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
+    for (const [rowIndex, rowValues] of chart.rows!.entries()) {
+      const rowLine = `| ${rowValues.map(pipeCell).join(' | ')} |`;
+      reading.endLine = append(rowLine.length <= maxLine ? rowLine : rowLine.slice(0, Math.max(1, maxLine - 1)) + '…',
+        `sheet:${index}:chart:${chartIndex + 1}:row:${rowIndex + 1}`,
+        [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     }
   }
   if (!box) return { reading, cuts: 0, followers: 0, drawingCuts };
@@ -668,11 +706,22 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
       ...(issues.length ? { tableStructure: 'unverified', tableStructureIssues: issues.length } : {}) } };
 }
 
-function delimitedValue(entry: GridRecord | undefined, worksheet: boolean) {
+function delimitedValue(entry: GridRecord | undefined, worksheet: boolean, useRecalculated = false) {
   if (!entry) return '';
   if (!worksheet) return entry.text ?? '';
   const cell = entry.cell as WorkbookCell;
-  if (cell.kind === 'formula') return cell.formula ?? '';
+  if (cell.kind === 'formula') {
+    if (useRecalculated && cell.recalculated) {
+      const recalc = cell.recalculated;
+      if (recalc.kind === 'number' || recalc.kind === 'date') {
+        if (recalc.rawNumericText !== undefined) return String(recalc.rawNumericText);
+        if (own(recalc, 'value') && recalc.value !== null && recalc.value !== undefined) return String(recalc.value);
+      }
+      if (own(recalc, 'value') && recalc.value !== null && recalc.value !== undefined) return String(recalc.value);
+      if (recalc.kind === 'empty') return '';
+    }
+    return cell.formula ?? '';
+  }
   if (!own(cell, 'value')) return '';
   if (cell.kind === 'number' || cell.kind === 'date') return String(cell.rawNumericText ?? cell.value);
   return String(cell.value);
@@ -698,6 +747,7 @@ export function exportDelimited(raw: WorkbookIR | TableIR, delimiter = ',', opti
   checkArea(box, config.maxRangeCells);
   const sweep = mergeSweep(sheet.merges, config.maxMergeChecks);
   const anchors = new Set(sheet.merges.map(merge => `${merge.firstRow}:${merge.firstCol}`));
+  const useRecalculated = workbook && Boolean('recalculation' in raw && raw.recalculation);
   if (box) for (let row = box.firstRow; row <= box.lastRow; row++) {
     sweep.advance(row);
     const values = [];
@@ -705,7 +755,7 @@ export function exportDelimited(raw: WorkbookIR | TableIR, delimiter = ',', opti
       const key = `${row}:${col}`;
       const isFollower = !anchors.has(key) && sweep.covers(col);
       if (!workbook && isFollower && sheet.records.has(key)) failure('Document table anchor overlaps another span.');
-      values.push(quote(isFollower ? '' : delimitedValue(sheet.records.get(key), workbook), delimiter));
+      values.push(quote(isFollower ? '' : delimitedValue(sheet.records.get(key), workbook, useRecalculated), delimiter));
     }
     const line = values.join(delimiter) + '\r\n';
     bytes += Buffer.byteLength(line);
@@ -716,7 +766,7 @@ export function exportDelimited(raw: WorkbookIR | TableIR, delimiter = ',', opti
     sourceKind: workbook ? 'workbook' : 'document-table', selection: resolved.selection,
     sheet: workbook ? sheet.name : undefined, table: workbook ? undefined : sheet.name,
     sourceRange: box ? rangeName(box, workbook) : null, dateSystem: raw.dateSystem, valueOrigin: raw.valueOrigin,
-    formulaPolicy: 'recalculation' in raw && raw.recalculation ? 'source expressions; recalculated results retained in cells' : 'stored expressions; no evaluation or recalculation', cacheFreshness: 'unverified',
+    formulaPolicy: useRecalculated ? 'recalculated values; source expressions retained in cells' : 'stored expressions; no evaluation or recalculation', cacheFreshness: 'unverified',
     ...('recalculation' in raw && raw.recalculation ? { recalculation: raw.recalculation } : {}),
     missingCells: workbook ? 'implicit blank; annotated coordinates have kind missing' : 'implicit blank; absent from cells',
     mergedFollowers: 'empty fields; anchors identified by merges',
@@ -780,6 +830,7 @@ export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {
     const columns = box ? box.lastCol - box.firstCol + 1 : 0;
     const usePipeTable = format === 'markdown' && !!box && !spans.length && !outsideMerges.length && columns <= 256;
     const drawings = sheet.sheet?.objects?.flatMap(item => item.drawing?.textShapes ?? []) ?? [];
+    const charts = sheet.sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? [];
     if (format === 'markdown') {
       if (output.length) append('');
       append(`## ${escapeMdHeading(sheet.name)}`);
@@ -794,6 +845,19 @@ export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {
         }
         append('');
       }
+      for (const chart of charts) {
+        if (!chart.columns?.length || !chart.rows?.length) continue;
+        const heading = chart.title ?? chart.name ?? 'Chart';
+        const loc = chart.range ? ` (${chart.range})` : '';
+        append(`### ${escapeMdHeading(heading)}${loc}`);
+        append('');
+        append(`| ${chart.columns.map(cell => cell.replace(/\r\n?|\n/g, ' ').replaceAll('|', '\\|')).join(' | ')} |`);
+        append(`| ${chart.columns.map(() => '---').join(' | ')} |`);
+        for (const rowValues of chart.rows) {
+          append(`| ${rowValues.map(cell => cell.replace(/\r\n?|\n/g, ' ').replaceAll('|', '\\|')).join(' | ')} |`);
+        }
+        append('');
+      }
     } else {
       append(`<section><h2>${html(sheet.name)}</h2>`);
       if (drawings.some(shape => shape.paragraphs.some(p => p.trim()))) {
@@ -805,6 +869,15 @@ export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {
           append(`<div class="drawing-text"${loc}>${nonEmpty.map(p => `<p>${html(p).replace(/\r\n?|\n/g, '<br>')}</p>`).join('')}</div>`);
         }
         append('</aside>');
+      }
+      for (const chart of charts) {
+        if (!chart.columns?.length || !chart.rows?.length) continue;
+        const heading = chart.title ?? chart.name ?? 'Chart';
+        append(`<figure class="sheet-chart"><figcaption>${html(heading)}</figcaption><table><thead><tr>${chart.columns.map(cell => `<th>${html(cell)}</th>`).join('')}</tr></thead><tbody>`);
+        for (const rowValues of chart.rows) {
+          append(`<tr>${rowValues.map(cell => `<td>${html(cell)}</td>`).join('')}</tr>`);
+        }
+        append('</tbody></table></figure>');
       }
       append('<table>');
     }

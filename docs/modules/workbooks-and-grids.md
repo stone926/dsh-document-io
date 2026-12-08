@@ -10,7 +10,7 @@
 
 ## 工作簿解析与预算
 
-- 原生 XLSX 在独立 Node Worker 线程（`xlsx-worker.ts`）中流式解压并解析 XML，保留稀疏单元格记录、公式表达式与保存缓存、数字/日期格式、富文本与符号字体、合并区域、旧式与线程批注以及 DrawingML 形状/锚点图片。旧式 `.xls` 经 `ctx.officeKit` 归一化为 XLSX 后共用同一解析器。
+- 原生 XLSX 在独立 Node Worker 线程（`xlsx-worker.ts`）中流式解压并解析 XML，保留稀疏单元格记录、公式表达式与保存缓存、数字/日期格式、富文本与符号字体、合并区域、旧式与线程批注以及 DrawingML 形状、锚点图片与嵌入式图表（`xlsx-drawings.ts` 经共享 `ooxml-charts.ts` 提取 `xl/charts/chart*.xml` 的标题与缓存系列数据）。旧式 `.xls` 经 `ctx.officeKit` 归一化为 XLSX 后共用同一解析器。
 - 所有容量预算均来自宿主 `Config`（`maxInputBytes`、`maxArchiveEntries`、`maxUncompressedBytes`、`maxXmlBytes`、`maxXmlDepth`、`maxXmlNodes`、`maxXmlTextChars`、`maxWorkbookSheets`、`maxWorkbookCells`、`maxSelectedCells`、`maxRangeCells`、`maxWorkbookObjects`、`maxSharedStrings`、`maxSharedStringBytes`、`maxViewBytes`、`maxArtifactBytes`、`grid.maxCellCharacters`、`grid.maxMergeChecks`）。
 - 样式与共享字符串严格按工作簿 OPC 关系解析；默认展开可见工作表，显式 `sheet` 可选中隐藏表，闭合 A1 `range` 受 Excel 边界（`XFD1048576`）与 `maxRangeCells` 约束。
 
@@ -28,4 +28,4 @@
 | `sheets/<N>/cells/A1.json`, `sheets/<N>/{data.json,audit.json,diagnostics.json,source-map.json}` | 单格完整详情（含已重算时的 `recalculatedValue`）与工作表提取 IR、审计数据、诊断及来源映射 |
 | `recalculated/...` | 与默认工作簿树严格同构的 Office 引擎重算基线（支持 `read(..., recalculate=true)` 或直访） |
 
-- **便携导出**：HTML 与 Markdown 共用 `worksheetCellPortable` 保留单元格值、公式、背景填充色、超链接、绘图与批注（Markdown 超 256 列或含合并时输出 HTML `<table>`）；CSV/TSV 仅适用于单张工作表、选区或单张表格，不重算公式并附 `semantics.json`。
+- **便携导出**：HTML 与 Markdown 共用 `worksheetCellPortable` 保留单元格值、公式、背景填充色、超链接、绘图、嵌入式图表与批注（Markdown 超 256 列或含合并时输出 HTML `<table>`）；CSV/TSV 仅适用于单张工作表、选区或单张表格，默认输出存储公式表达式，经显式 `recalculate=true`（存在 `recalculation` 基线）时优先输出重算标量值（无重算结果时回退公式表达式）并附 `semantics.json`。

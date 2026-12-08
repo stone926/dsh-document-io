@@ -36,6 +36,7 @@ export type EbookEvidence =
   | JsonEvidence
   | { kind: 'book' }
   | { kind: 'section-meta'; lines: EvidenceLines }
+  | { kind: 'figure-meta'; bytes: EvidenceBytes; lines: EvidenceLines }
   | SectionEvidence;
 
 class BookIndex {
@@ -52,14 +53,14 @@ class BookIndex {
 
 function* record(
   writer: EvidenceWriter, value: unknown, prefix: string, indent: string, comma: boolean,
-  capture?: (range: EvidenceRange) => void, alternate?: EvidenceLines, skipPrefix = false,
+  capture?: (range: EvidenceRange) => void, alternate?: EvidenceLines, skipPrefix = false, alternateIndent = SECTION_INDENT,
 ): Generator<Buffer> {
   const start = writer.offset + (skipPrefix ? Buffer.byteLength(prefix) : 0);
   let left = prefix;
   let batch = '';
   function* flush(lastComma: boolean): Generator<Buffer> {
     if (!batch) return;
-    yield* writer.rows(batch, alternate ? { lines: alternate, indent: SECTION_INDENT, lastComma } : undefined);
+    yield* writer.rows(batch, alternate ? { lines: alternate, indent: alternateIndent, lastComma } : undefined);
     batch = '';
   }
   const lines = jsonLines(value);
@@ -69,7 +70,7 @@ function* record(
     const text = left + item.value + suffix;
     if (batch.length && batch.length + text.length >= EVIDENCE_BATCH_CHARS) yield* flush(false);
     if (text.length >= EVIDENCE_BATCH_CHARS) {
-      yield* writer.line(text, alternate ? { lines: alternate, text: item.value, indent: SECTION_INDENT } : undefined);
+      yield* writer.line(text, alternate ? { lines: alternate, text: item.value, indent: alternateIndent } : undefined);
     } else batch += text + '\n';
     left = indent;
     item = following;
@@ -162,6 +163,7 @@ export async function freezeEbookEvidence(
   const data = await storeEvidence(registry, state, maxBytes, writer => bookLines(writer, book, index), signal);
   root.ebookEvidence = { kind: 'book' };
   delete root.raw;
+  const figureMetas: TextResource[] = [];
   await eachBounded(resources, FILE_TASKS, async ([route, resource]) => {
     if (resource.type !== 'text' || resource.raw === undefined) return;
     if (/^sections\/\d+\/reading\.txt$/.test(route)) {
@@ -170,6 +172,9 @@ export async function freezeEbookEvidence(
       const lines = index.sections.get(resource.raw as EbookSection);
       if (!lines) fail('INVALID_OUTPUT', 'Ebook section metadata is missing a root record.');
       resource.ebookEvidence = { kind: 'section-meta', lines };
+    } else if (/^body\/figures\/\d+\/meta\.json$/.test(route)) {
+      figureMetas.push(resource);
+      return;
     } else if (route.endsWith('.json')) {
       resource.ebookEvidence = await jsonEvidence(registry, state, resource.raw, maxBytes, signal, 1);
       resource.lines = [];
@@ -178,6 +183,22 @@ export async function freezeEbookEvidence(
     }
     delete resource.raw;
   });
+  if (figureMetas.length) {
+    const figureLines: EvidenceLines[] = [];
+    const storedFigures = await storeEvidence(registry, state, maxBytes, function* (writer) {
+      for (const resource of figureMetas) {
+        const lines = evidenceLines();
+        figureLines.push(lines);
+        yield* record(writer, resource.raw, '', '', false, undefined, lines, false, 0);
+      }
+    }, signal);
+    for (let i = 0; i < figureMetas.length; i++) {
+      const resource = figureMetas[i]!;
+      resource.ebookEvidence = { kind: 'figure-meta', bytes: storedFigures.bytes, lines: figureLines[i]! };
+      resource.lines = [];
+      delete resource.raw;
+    }
+  }
   const mapInput = sourceMap as { serializerVersion?: string; totalLines?: number; blocks?: LineBlock[] };
   const compact = buildCompactSourceMap(
     mapInput.serializerVersion ?? EBOOK_SOURCE_MAP_SERIALIZER_VERSION,
@@ -203,11 +224,13 @@ function dataEvidence(state: ResourceState): JsonEvidence {
 export async function exportEbookEvidence(
   registry: ResourceRegistry, state: ResourceState, evidence: EbookEvidence, signal?: AbortSignal, maxBytes?: number,
 ): Promise<Buffer> {
-  const common = evidence.kind === 'json' ? evidence : dataEvidence(state);
+  const commonBytes = evidence.kind === 'json' || evidence.kind === 'figure-meta' ? evidence.bytes : dataEvidence(state).bytes;
   const budget = Math.min(maxBytes ?? registry.maxBytes, registry.maxBytes);
-  const reader = readEvidence(registry, state, common.bytes, signal);
-  if (evidence.kind === 'json' || evidence.kind === 'book') return reader.compact([0, common.bytes.size], budget);
-  if (evidence.kind === 'section-meta') return reader.compact([evidence.lines.checkpoints[0]!, evidence.lines.end], budget);
+  const reader = readEvidence(registry, state, commonBytes, signal);
+  if (evidence.kind === 'json' || evidence.kind === 'book') return reader.compact([0, commonBytes.size], budget);
+  if (evidence.kind === 'section-meta' || evidence.kind === 'figure-meta') {
+    return reader.compact([evidence.lines.checkpoints[0]!, evidence.lines.end], budget);
+  }
   const parts: Buffer[] = [];
   let size = 0;
   const append = (part: Buffer) => { size = checkedExportBytes(size + part.length, budget); parts.push(part); };
@@ -245,9 +268,10 @@ export async function materializeEbookEvidence(
   const evidence = resource.ebookEvidence;
   if (!evidence) return resource;
   let output = raw ? { ...resource, raw: await readEbookRaw(registry, state, evidence, signal) } : resource;
-  if (evidence.kind === 'json' || evidence.kind === 'section-meta') {
-    const bytes = evidence.kind === 'json' ? evidence.bytes : dataEvidence(state).bytes;
-    const lines = await readEvidence(registry, state, bytes, signal).lines(evidence.lines, evidence.kind === 'section-meta' ? SECTION_INDENT : 0, window);
+  if (evidence.kind === 'json' || evidence.kind === 'section-meta' || evidence.kind === 'figure-meta') {
+    const bytes = evidence.kind === 'json' || evidence.kind === 'figure-meta' ? evidence.bytes : dataEvidence(state).bytes;
+    const indent = evidence.kind === 'section-meta' ? SECTION_INDENT : 0;
+    const lines = await readEvidence(registry, state, bytes, signal).lines(evidence.lines, indent, window);
     output = { ...output, lines, ...(window ? { lineWindow: { start: window.offset, total: evidence.lines.total } } : {}) };
   }
   return output;

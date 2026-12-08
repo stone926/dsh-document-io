@@ -26,7 +26,7 @@
 ## PPTX 解析与原 PPT 交叉核验
 
 - `pptx-package.ts` 按 `sldIdLst` 与主关系建立源页序，受 `maxDocumentPages` 与包/XML 预算约束；单页请求仅展开目标幻灯片及其关联部件。
-- 幻灯片读取管线组合：`pptx-compat.ts`（AlternateContent 与 OMML/OLE 分派）、`pptx-text-styles.ts` + `font-theme.ts`（主题与继承字体）、`pptx-reading-order.ts`（横带/分栏几何排序）、`pptx-paragraph-order.ts`（备用透明图分段核对）、`pptx-positioned-math.ts`（文本框内定位公式回填）、`pptx-tables.ts` / `pptx-shape-grid.ts` / `pptx-table-overlays.ts`（原生表、形状网格与叠加公式表）、`pptx-charts.ts` / `pptx-diagrams.ts`（图表缓存与 SmartArt）；`pptx-serializer.ts` 将同页连续重复的 `[drawing — inspect slides/N/image.png]` 占位行折叠为 `[<K> drawings — inspect slides/N/image.png]`，并在 `line-index.json` 中保留全部合并块 ID（`mergedBlockIds`）与源位置坐标。
+- 幻灯片读取管线组合：`pptx-compat.ts`（AlternateContent 与 OMML/OLE 分派）、`pptx-text-styles.ts` + `font-theme.ts`（主题与继承字体）、`pptx-reading-order.ts`（横带/分栏几何排序）、`pptx-paragraph-order.ts`（备用透明图分段核对）、`pptx-positioned-math.ts`（文本框内定位公式回填）、`pptx-tables.ts` / `pptx-shape-grid.ts` / `pptx-table-overlays.ts`（原生表、形状网格与叠加公式表）、`pptx-charts.ts`（基于共享 `ooxml-charts.ts`） / `pptx-diagrams.ts`（图表缓存与 SmartArt）；`pptx-layout.ts` 提取显式绑定 `stCxn` 与 `endCxn` 的 `p:cxnSp` 连接器关系（按 `headEnd`/`tailEnd` 标记方向）写入 `diagramConnections` 并投影 `[connections]` 块；`pptx-serializer.ts` 将同页连续重复的 `[drawing — inspect slides/N/image.png]` 占位行折叠为 `[<K> drawings — inspect slides/N/image.png]`，并在 `line-index.json` 中保留全部合并块 ID（`mergedBlockIds`）与源位置坐标。
 - 嵌入内容提取：`pptx-ole-documents.ts` 按 `maxEmbeddedDepth` 与宿主容量预算提取嵌套 Office 文档，`pptx-ole-native.ts` 与 `pptx-ole-name-inventory.ts` 核验 Ole10Native 原文件名唯一性，`pptx-embedded-word.ts` 内联单表 Word OLE 对象，`pptx-ole-math.ts` 与 `pptx-xml-fragments.ts` 处理嵌入公式与 XML 片段。
 - 归一化自旧 `.ppt` 的演示稿同时与 `legacy-ppt-text.ts` / `legacy-ppt-ole.ts` 提取的原 PPT 活动文本、字体与 OLE 存储做坐标和摘要交叉核验，以恢复原始符号与公式读法。
 

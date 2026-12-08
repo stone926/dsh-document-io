@@ -767,15 +767,18 @@ export class ResourceRegistry {
       await rm(retired, { force: true });
     } finally { if (acquired) await rm(reaper, { force: true }); }
   }
+  private readonly frozenPublished = new WeakMap<PublishedResource, PublishedResource>();
   publish(state: ResourceState, route: string, resource: PublishedResource, allowReplace = false) {
-    this.uri(state.mount, route);
-    const digest = resourceDigest(resource);
+    const address = this.uri(state.mount, route);
+    const cached = Object.isFrozen(resource) ? this.frozenPublished.get(resource) : undefined;
+    const published = cached ?? { ...resource, digest: resourceDigest(resource) };
+    if (!cached && Object.isFrozen(resource)) this.frozenPublished.set(resource, published);
     const previous = state.resources[route];
-    if (previous && previous.digest !== digest && !allowReplace) {
+    if (previous && previous.digest !== published.digest && !allowReplace) {
       throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'A published resource cannot be replaced with different content.');
     }
-    state.resources[route] = { ...resource, digest };
-    return this.uri(state.mount, route);
+    state.resources[route] = published;
+    return address;
   }
   verify(resource: PublishedResource | undefined) {
     if (!resource || !resource.digest) return;

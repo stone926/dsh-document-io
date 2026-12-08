@@ -236,6 +236,7 @@ function readingHeaderFacts(
   const isRoot = route === 'reading.txt';
   const accounting = isRoot ? resource.sourceAccounting ?? root.sourceAccounting : resource.sourceAccounting;
   const visualObjects = state.format !== 'pdf' ? accounting?.visualOnlyObjectCount : undefined;
+  const uniqueVisualObjects = state.format !== 'pdf' ? accounting?.uniqueVisualObjectCount : undefined;
   const pagesWithoutText = state.format === 'pdf' && (isRoot || /^pages\/\d+\/reading\.txt$/.test(route)) ? new Set(
     resource.alerts.flatMap(alert =>
       alert.code === 'PDF_NO_NATIVE_TEXT' && alert.unit?.kind === 'page' ? [alert.unit.index] : []),
@@ -253,6 +254,7 @@ function readingHeaderFacts(
     ...(unitTotal ? { unitTotal } : {}),
     ...(converted ? { converted } : {}),
     ...(visualObjects ? { visualOnlyObjectCount: visualObjects } : {}),
+    ...(uniqueVisualObjects && visualObjects && uniqueVisualObjects < visualObjects ? { uniqueVisualObjectCount: uniqueVisualObjects } : {}),
     ...(pagesWithoutText ? { pagesWithoutText } : {}),
     ...(route.startsWith('recalculated/') ? { recalculated: true } : {}),
   };

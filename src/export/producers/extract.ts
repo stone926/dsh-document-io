@@ -237,7 +237,7 @@ export async function produceContentExtract(
     if (ebookRawOnly) {
       resource = { ...resource, raw: await readEbookRaw(owner.registry, state, ebookEvidence, args.signal) };
     } else {
-      if (ebookEvidence?.kind === 'json' || ebookEvidence?.kind === 'section-meta') {
+      if (ebookEvidence?.kind === 'json' || ebookEvidence?.kind === 'section-meta' || ebookEvidence?.kind === 'figure-meta') {
         checkedExportBytes(ebookEvidence.lines.textBytes, owner.config.maxArtifactBytes);
       }
       const presentationBody = resource.presentationEvidence && !resource.presentationEvidence.text;
