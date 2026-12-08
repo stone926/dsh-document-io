@@ -62,49 +62,6 @@ export async function produceRawExport(
     };
   }
 
-  if (requestedRoute === 'normalization/source.docx') {
-    if (!isWord(state.format)) {
-      fail('RESOURCE_TYPE_MISMATCH', 'normalization/source.docx applies only to Word documents.');
-    }
-    const normalized = await owner.word.readNormalizedSource(bound);
-    checkedExportBytes(normalized.bytes.length, owner.config.maxArtifactBytes);
-    alerts.push(...normalized.alerts);
-    const fileName = 'normalized.docx';
-    const evidenceFiles: ExportFile[] = [];
-    if (includeEvidence) {
-      evidenceFiles.push({
-        name: 'coverage.json',
-        data: jsonBytes({
-          scope: requestedRoute,
-          representation: 'word-normalized-source-v2',
-          semanticFidelity: 'not-proven',
-          originalBytesPreserved: false,
-        }),
-        encoding: 'utf8',
-      });
-    }
-    return {
-      format: 'original',
-      category: 'raw',
-      source: owner.sourceDto(state, bound.version),
-      representation: 'word-normalized-source-v2',
-      selection: requestedRoute,
-      defaultFileName: fileName,
-      main: fileName,
-      mainFiles: [{ name: fileName, data: normalized.bytes, encoding: 'binary' }],
-      assetFiles: [],
-      assetRecords: [],
-      evidenceFiles,
-      coverage: {
-        selectedProcessingComplete: true,
-        projectionComplete: true,
-        assets: 'not-applicable',
-        semanticQuality: 'not-verified',
-      },
-      alerts: distinctLeafAlerts(alerts),
-    };
-  }
-
   const allowedOriginalRoute = requestedRoute === undefined
     || requestedRoute === 'reading.txt'
     || requestedRoute === `original.${state.format}`;

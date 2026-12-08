@@ -23,8 +23,11 @@ export async function prepareDocumentExport(owner: ExtractOwner, args: ServiceAr
   const format = rawFormat;
   const category = exportCategoryFor(format);
 
-  if (args.resourceUri && (args.pages !== undefined || args.selection?.sheet || args.selection?.range)) {
-    fail('INVALID_ARGUMENT', 'A resource URI already selects its content.');
+  const parsedUri = args.resourceUri
+    ? parseResourceUri(args.resourceUri, { maxEmbeddedDepth: owner.config.maxEmbeddedDepth, preferImage: format === 'png' })
+    : undefined;
+  if (parsedUri && parsedUri.nodeLevel !== 'A' && (args.pages !== undefined || args.selection?.sheet || args.selection?.range)) {
+    fail('INVALID_ARGUMENT', `Selectors cannot be combined with a ${parsedUri.nodeLevel === 'B' ? 'unit' : 'leaf'} URI; pass them on ${parsedUri.rootUri}.`);
   }
   if (args.include_assets !== undefined && !supportsAssets(format)) {
     fail('INVALID_ARGUMENT', 'assets applies only to text, markdown, html, and json exports.');
@@ -40,9 +43,9 @@ export async function prepareDocumentExport(owner: ExtractOwner, args: ServiceAr
   }
 
   const authorizedSource = args.source;
-  const bound = await owner.bind({ ...args, intent: format === 'png' ? 'image' : 'text' });
+  const bound = await owner.bind({ ...args, ...(parsedUri ? { resourceUri: parsedUri.canonicalUri } : {}), intent: format === 'png' ? 'image' : 'text' });
   const boundArgs = bound.args;
-  const requestedRoute = boundArgs.resourceUri ? parseResourceUri(boundArgs.resourceUri).route : undefined;
+  const requestedRoute = parsedUri ? parsedUri.route : undefined;
   const recalculatedRoute = requestedRoute !== undefined && requestedRoute.startsWith(RECALCULATED_WORKBOOK);
 
   if (boundArgs.recalculate !== undefined) {

@@ -1,10 +1,12 @@
-import type { RelatedResource } from '../read-window-types.js';
+import type { ExploreResource, RelatedResource } from '../read-window-types.js';
 import type { ResourceReference } from '../resource-types.js';
 import { rangeInWindow } from '../reading-facts.js';
-import { codePointLength, escapeLine, quote } from './escape.js';
+import { codePointLength, escapeLine, quote, truncate } from './escape.js';
 
 const RELATED_LIMIT = 6;
 const RELATED_CHARACTERS = 400;
+const EXPLORE_LIMIT = 4;
+const EXPLORE_CHARACTERS = 420;
 
 export function relatedInWindow(
   references: readonly ResourceReference[],
@@ -16,7 +18,7 @@ export function relatedInWindow(
     return [];
   }
   for (const ref of references) {
-    if (ref.status === 'available' && !ref.inline && ref.role === undefined
+    if (ref.status === 'available' && !ref.inline && ref.role === undefined && ref.scope !== 'document'
       && ref.lines?.some(range => rangeInWindow(range, first, last)) && !related.has(ref.uri)) {
       related.set(ref.uri, { label: ref.label, kind: ref.kind, uri: ref.uri });
     }
@@ -32,8 +34,9 @@ export function renderRelated(
   if (!related.length && !omitted) {
     return undefined;
   }
+  const prefix = root.endsWith('/') ? root : `${root}/`;
   const parts = related.map(({ label, uri }) => {
-    const path = uri.startsWith(root) ? uri.slice(root.length) : uri;
+    const path = uri.startsWith(prefix) ? uri.slice(prefix.length) : uri;
     return `${quote(label, 60)} ${escapeLine(path)}`;
   });
   if (omitted) {
@@ -60,4 +63,35 @@ export function selectRelated(
     }
   }
   return { related, omitted: eligible.length - related.length };
+}
+
+export function renderExplore(explore: readonly ExploreResource[] | undefined): string | undefined {
+  if (!explore?.length) {
+    return undefined;
+  }
+  const parts = explore.map(({ route, summary }) =>
+    `${escapeLine(route)} [${escapeLine(truncate(summary, 60))}]`);
+  return `(Explore: ${parts.join('; ')})`;
+}
+
+export function selectExplore(
+  eligible: readonly ExploreResource[] | undefined,
+  characters: number = EXPLORE_CHARACTERS,
+): ExploreResource[] {
+  if (!eligible?.length || characters <= 0) {
+    return [];
+  }
+  const cap = Math.min(characters, EXPLORE_CHARACTERS);
+  const selected: ExploreResource[] = [];
+  for (const item of eligible) {
+    if (selected.length === EXPLORE_LIMIT) {
+      break;
+    }
+    const next = [...selected, item];
+    const rendered = renderExplore(next)!;
+    if (codePointLength(rendered) <= cap) {
+      selected.push(item);
+    }
+  }
+  return selected;
 }

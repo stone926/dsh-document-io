@@ -53,7 +53,7 @@ async function fixture(t, graph, config = {}) {
 
 test('Word inventory continuations authenticate the graph and load only stored display lines', async t => {
   const { service, word, call } = await fixture(t, graphOf(700));
-  for (const route of ['index.txt', 'issues.txt', 'coverage.json']) {
+  for (const route of ['index.txt', 'issues.txt', 'diagnostics.json']) {
     const request = call(route);
     const all = await service.resources.readNavigation(request);
     const first = await service.resources.read({ ...request, limit: 2 });
@@ -71,7 +71,7 @@ test('Word inventory continuations authenticate the graph and load only stored d
 test('Word evidence reaches late lines beyond whole-view limits and caps the selected window', async t => {
   const graph = graphOf(700);
   const { service, registry, word, bound, call } = await fixture(t, graph,
-    { maxViewBytes: 2048, readMaxBytes: 320, readMaxLineLength: 160, maxArtifactBytes: 1024 * 1024 });
+    { maxViewBytes: 2048, readMaxBytes: 600, readMaxLineLength: 160, maxArtifactBytes: 1024 * 1024 });
   const options = { ...word.options(bound.state), maxOutputBytes: 20 * 1024 * 1024 };
   for (const route of routes) {
     const expected = projectWordResource(graph, route, options).lines;

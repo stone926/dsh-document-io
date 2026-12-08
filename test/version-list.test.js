@@ -39,7 +39,8 @@ test('version history paginates committed revisions and links to their frozen do
   source.replace(pdfDocumentBytes([['Revised source text']]));
   const metadataOnly = { ...source, open() { assert.fail('Listing versions should not open the live document'); } };
   const pending = await service.readResource({ ...args, source: metadataOnly, resourceUri });
-  assert.deepEqual(pending.lines, [{ number: 1, text: `Version 1 (current) ${alias}/versions/1` }]);
+  assert.equal(pending.lines.length, 1);
+  assert.match(pending.lines[0].text, new RegExp(`^v1 \\(current; initial\\) \\| .* \\| sha256:[0-9a-f]{12} \\| 1 page \\| ${alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/versions/1$`));
 
   const revised = await service.readResource(args);
   const registry = service.resources.registry;
@@ -48,14 +49,16 @@ test('version history paginates committed revisions and links to their frozen do
   const first = plan(await service.readResource({ ...args, source: metadataOnly, resourceUri, limit: 1 }));
   const reading = renderText(first);
   assert.match(reading, /^<path>Report \(draft\)\.pdf<\/path>\n<type>file<\/type>\n<content>/u);
-  assert.match(reading, /1: Version 1 \(historical\) docio:\/\/Report%20%28draft%29\.pdf\/versions\/1/u);
+  assert.match(reading, /1: v1 \(historical; initial\) \| .* \| docio:\/\/Report%20%28draft%29\.pdf\/versions\/1/u);
   assert.ok(!reading.includes('Revised source text'));
   assert.ok(!reading.includes(revised.sourceHash));
   assert.deepEqual(first.window.next, { file_path: resourceUri, offset: 2 });
 
   const next = plan(await service.readResource({ ...args, source: metadataOnly, resourceUri: first.window.next.file_path,
     offset: first.window.next.offset }));
-  assert.deepEqual(next.lines, [{ number: 2, text: `Version 2 (current) ${alias}/versions/2` }]);
+  assert.equal(next.lines.length, 1);
+  assert.equal(next.lines[0].number, 2);
+  assert.match(next.lines[0].text, /^v2 \(current; bytes-changed\) \| .* \| docio:\/\/Report%20%28draft%29\.pdf\/versions\/2$/u);
   assert.equal(next.window.next, null);
   assert.equal(await hasNotice(), true);
   const archived = await service.readResource({ ...args, resourceUri: first.lines[0].text.split(' ').at(-1) });
@@ -85,10 +88,9 @@ test('an embedded version list reuses the outer source authorization and links t
   const args = { source, format: 'docx' };
   const history = await service.readResource({ ...args, resourceUri });
   assert.equal(history.source.displayPath, source.path);
-  assert.deepEqual(history.lines, [
-    { number: 1, text: `Version 1 (historical) ${alias}/versions/1` },
-    { number: 2, text: `Version 2 (current) ${alias}/versions/2` },
-  ]);
+  assert.equal(history.lines.length, 2);
+  assert.match(history.lines[0].text, /^v1 \(historical; initial\) \| .* \| docio:\/\/report\.pptx\/embedded\/Appendix\.docx\/versions\/1$/u);
+  assert.match(history.lines[1].text, /^v2 \(current; bytes-changed\) \| .* \| docio:\/\/report\.pptx\/embedded\/Appendix\.docx\/versions\/2$/u);
   const archived = await service.readResource({ ...args, resourceUri: history.lines[0].text.split(' ').at(-1) });
   assert.ok(archived.lines.some(line => line.text.includes('Original appendix text')));
   await assert.rejects(service.readResource({ ...args, resourceUri, source: { ...source, identity: 'other-file' } }),

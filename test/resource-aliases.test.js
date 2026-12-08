@@ -211,16 +211,19 @@ test('alias versions archive recipe changes and can share a private mount after 
 
   const restarted = new ResourceRegistry(workspace);
   assert.deepEqual(await restarted.resolveVersion(first.alias), { mount: first.mount, version: 4 });
-  assert.deepEqual(await restarted.listVersions(first.alias, 2, 2), {
-    total: 4, currentVersion: 4,
-    versions: [
-      { mount: second.mount, version: 2, current: false },
-      { mount: third.mount, version: 3, current: false },
-    ],
-  });
-  assert.deepEqual(await restarted.listVersions(first.alias, 4, 2), {
-    total: 4, currentVersion: 4, versions: [{ mount: fourth.mount, version: 4, current: true }],
-  });
+  const page2 = await restarted.listVersions(first.alias, 2, 2);
+  assert.equal(page2.total, 4);
+  assert.equal(page2.currentVersion, 4);
+  assert.deepEqual(page2.versions.map(({ mount, version, current }) => ({ mount, version, current })), [
+    { mount: second.mount, version: 2, current: false },
+    { mount: third.mount, version: 3, current: false },
+  ]);
+  const page4 = await restarted.listVersions(first.alias, 4, 2);
+  assert.equal(page4.total, 4);
+  assert.equal(page4.currentVersion, 4);
+  assert.deepEqual(page4.versions.map(({ mount, version, current }) => ({ mount, version, current })), [
+    { mount: fourth.mount, version: 4, current: true },
+  ]);
   assert.deepEqual(await restarted.listVersions(first.alias, 5, 2), { total: 4, currentVersion: 4, versions: [] });
   await assert.rejects(restarted.listVersions(first.alias, 0, 2), { code: 'DOCUMENT_INVALID_ARGUMENT' });
   for (const [index, state] of [first, second, third, fourth].entries()) {
@@ -279,13 +282,13 @@ test('an embedded version discovered through an archived parent preserves the li
   const restarted = new ResourceRegistry(workspace);
   assert.deepEqual(await restarted.resolveVersion(alias), { mount: second.state.mount, version: 2 });
   assert.deepEqual(await restarted.resolveVersion(alias, 3), { mount: historical.state.mount, version: 3 });
-  assert.deepEqual(await restarted.listVersions(alias, 2, 2), {
-    total: 3, currentVersion: 2,
-    versions: [
-      { mount: second.state.mount, version: 2, current: true },
-      { mount: historical.state.mount, version: 3, current: false },
-    ],
-  });
+  const embeddedPage = await restarted.listVersions(alias, 2, 2);
+  assert.equal(embeddedPage.total, 3);
+  assert.equal(embeddedPage.currentVersion, 2);
+  assert.deepEqual(embeddedPage.versions.map(({ mount, version, current }) => ({ mount, version, current })), [
+    { mount: second.state.mount, version: 2, current: true },
+    { mount: historical.state.mount, version: 3, current: false },
+  ]);
   assert.equal((await register('first', true, restarted)).version, 1);
   assert.equal((await register('historical', true, restarted)).version, 3);
   assert.equal(await restarted.hasReadChange(alias, second.state.source.sourceHash, undefined, 2), true);

@@ -260,7 +260,7 @@ export class PptxSlideReader {
       ...(container && { container }), ...(chartSheet && { chartSheet }) };
     const sourceObject = `${part}#${path.length ? 'node-' + path.join('.') : 'root'}`;
     const previews = prior?.items?.filter(item => item.label === 'picture') ?? [];
-    const marker = (title: string) => this.text(slide, 'object_marker', `[${title}; view="image" page=${slide.page}]`,
+    const marker = (title: string) => this.text(slide, 'object_marker', `[${title} — inspect slides/${slide.page}/image.png]`,
       node.box, sourceObject, 'body', { generated: true, xmlFragment });
     if (kind === 'chart') {
       if (relationshipId && this.pkg.archive.size(part) !== undefined) await this.relatedSymbols(slide, root, part);
@@ -326,7 +326,7 @@ export class PptxSlideReader {
       if (root && part) await this.relatedSymbols(slide, root, part);
       if (!root && !relation) this.optionalUnavailable(slide.page, 'chart', locator);
       const title = root && compactChartTitle(root);
-      const marker = this.marker(slide, node, 'chart', `[chart${title ? ': ' + title : ''}; view="image" page=${slide.page}]`);
+      const marker = this.marker(slide, node, 'chart', `[chart${title ? ': ' + title : ''} — inspect slides/${slide.page}/image.png]`);
       const table = root && chartTable(root, slide.page, node.box, locator + '/chart');
       if (table) table.relatedPart = part;
       return { box: node.box, items: table ? [marker, this.table(slide, table)] : [marker] };
@@ -342,13 +342,13 @@ export class PptxSlideReader {
       const outline = root && diagramOutline(root);
       if (outline?.truncated) this.warnings.add(`PPTX_DIAGRAM_LIMIT: slide ${slide.page} ${locator} exceeds the SmartArt reading budget.`);
       const items: PptxItem[] = [this.marker(slide, node, 'diagram',
-        `[diagram${outline?.points.length ? ': text only' : ''}; view="image" page=${slide.page}]`)];
+        `[diagram${outline?.points.length ? ': text only' : ''} — inspect slides/${slide.page}/image.png]`)];
       const source = part ?? locator + '/diagram';
       for (const point of outline?.points ?? []) items.push(this.text(slide, 'list_item', point.text, node.box,
         `${source}#point-${point.ordinal}`, 'body', { marker: '-', depth: point.depth }));
       return { box: node.box, items };
     }
-    return { box: node.box, items: [this.marker(slide, node, 'drawing', `[drawing; view="image" page=${slide.page}]`)] };
+    return { box: node.box, items: [this.marker(slide, node, 'drawing', `[drawing — inspect slides/${slide.page}/image.png]`)] };
   }
 
   private async blocks(slide: Slide, nodes: PptxShapeNode[], top = false): Promise<Block[]> {
@@ -407,7 +407,7 @@ export class PptxSlideReader {
           node.box, shapeLocator(slide, node), this.warnings);
         if (table) {
           const preview = block?.items?.find(item => item.label === 'picture') ?? this.marker(slide, node, 'embedded-word',
-            `[embedded Word layout; view="image" page=${slide.page}]`);
+            `[embedded Word layout — inspect slides/${slide.page}/image.png]`);
           block = { box: node.box, items: [this.table(slide, table), preview] };
         }
       }
@@ -419,7 +419,7 @@ export class PptxSlideReader {
         }, block);
       } else if (binding && (embedded?.unsupportedChart || /^Excel\.Chart(?:\.\d+)?$/i.test(binding.program))) {
         const preview = block?.items?.filter(item => item.label === 'picture') ?? [];
-        const marker = this.text(slide, 'object_marker', `[embedded Excel chart; view="image" page=${slide.page}]`,
+        const marker = this.text(slide, 'object_marker', `[embedded Excel chart — inspect slides/${slide.page}/image.png]`,
           node.box, binding.sourceId, 'body', { generated: true });
         this.optionalUnavailable(slide.page, 'embedded Excel chart data', embedded?.relatedPart ?? shapeLocator(slide, node));
         block = { box: node.box, items: [marker, ...preview] };
@@ -577,7 +577,7 @@ export class PptxSlideReader {
         blocks.push(await this.fragmentBlock(slide, node, embedded.fragment, { part: embedded.relatedPart, relationshipId }));
       } else if (embedded?.unsupportedChart) {
         audit.resolution = 'recovered-source-chart-marker';
-        const marker = this.text(slide, 'object_marker', `[embedded chart; view="image" page=${slide.page}]`, bounds,
+        const marker = this.text(slide, 'object_marker', `[embedded chart — inspect slides/${slide.page}/image.png]`, bounds,
           sourceId, 'body', { generated: true });
         blocks.push({ box: bounds, items: [marker] });
       } else audit.resolution = 'source-object-uninterpreted';

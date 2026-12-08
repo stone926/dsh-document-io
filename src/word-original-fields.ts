@@ -486,7 +486,7 @@ export async function restoreOriginalFields(pkg: WordPackage, builder: WordGraph
       }
       const matches = drawings.get(pathKey(part, nodePath(drawing))) ?? [];
       const object = matches.length === 1 ? matches[0]! : undefined, attributes = object?.attributes ?? {};
-      if (!object || object.kind !== 'picture' || bound.has(object) || stated(attributes.excludedFromDefault) || !object.route.startsWith('body/pictures/')
+      if (!object || object.kind !== 'picture' || bound.has(object) || stated(attributes.excludedFromDefault) || !object.route.startsWith('body/figures/')
         || stated(attributes.external) || attributes.relationshipStatus !== 'resolved' || typeof attributes.target !== 'string'
         || pkg.partMap.get(attributes.target)?.bytes !== 0) {
         reject(binding, 'picture-is-not-a-unique-visible-empty-media-object');

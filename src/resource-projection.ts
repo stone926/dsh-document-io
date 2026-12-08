@@ -42,7 +42,7 @@ const TABLE_LAYER_CODES = ['TABLE_OVERLAY_SHAPES', 'TABLE_OVERLAP_DETECTED'];
 const TABLE_LOSS_CODES = ['TABLE_SPAN_OVERLAP_REPAIRED', 'TABLE_STRUCTURE_UNVERIFIED', 'TABLE_FORMULA_CELLS_ATTACHED'];
 const INLINE_KNOWN_LOSS = 'Inline source objects were not fully extracted; local markers identify the affected source blocks.';
 const PICTURE_REF = /^#\/pictures\/(\d+)$/;
-function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof projectTable>, route: string, unverified: boolean, slide?: number) {
+function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof projectTable>, route: string, unverified: boolean, slide?: number, showRecordsLegend = false) {
   const { rows, columns, shownRows, lines: body } = grid.preview;
   const dimensions = `${rows}x${columns}`;
   const imageCells = table.imageCells?.length ?? 0;
@@ -54,13 +54,16 @@ function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof proje
     return { marker: `[table ${dimensions}]`, body, hasPath: false };
   }
   const attributes = [dimensions];
+  if (grid.format === 'records' && showRecordsLegend) {
+    attributes.push('coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)');
+  }
   if (shortened) attributes.push(shownRows ? `rows 1-${shownRows} of ${rows} shown` : `0 of ${rows} rows shown`);
-  if (reconstructed) attributes.push('rows inferred from positioned content', ...(slide ? [`view="image" page=${slide}`] : []));
+  if (reconstructed) attributes.push('rows inferred from positioned content', ...(slide ? [`inspect slides/${slide}/image.png`] : []));
   else if (unverified) attributes.push('structure unverified');
   if (formulaOverlay && slide) attributes.push(formulaOverlay + ' positioned ' + (formulaOverlay === 1 ? 'formula outside' : 'formulas outside') + ' the grid');
   if (table.visualOverlays?.length) attributes.push('positioned drawing overlays');
   if (table.overlappingTables?.length) attributes.push('overlaps another table');
-  if ((formulaOverlay || visualOverlay) && slide) attributes.push('view="image" page=' + slide);
+  if ((formulaOverlay || visualOverlay) && slide) attributes.push(`inspect slides/${slide}/image.png`);
   if (table.visualOnly) attributes.push('visual only');
   if (imageCells) attributes.push(`${imageCells} image cell${imageCells === 1 ? '' : 's'}`);
   return { marker: `[table ${route}; ${attributes.join('; ')}]`, body, hasPath: true };
@@ -196,12 +199,9 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     references.push({ ...ref(uri(directory + '/index.txt'), 'Embedded Office documents', 'data'),
       ...(slidePage === undefined ? { scope: 'document' } : { lines: [lineRange(1)] }) });
   }
-  if (parsed.artifacts['compatibility-audit.json']) {
-    const audit = JSON.parse(parsed.artifacts['compatibility-audit.json'].toString('utf8'));
-    const auditRoute = slidePage === undefined ? 'compatibility-audit.json' : `slides/${slidePage}/compatibility-audit.json`;
-    resources.push([auditRoute, { type: 'text', ...evidenceText(audit), raw: audit, representation: 'source-compatibility-audit-v1', selection: 'symbol and equation source evidence', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
-    references.push({ ...ref(uri(auditRoute), 'Symbol and equation source evidence', 'data'), inline: false });
-  }
+  const compatibilityAudit = parsed.artifacts['compatibility-audit.json']
+    ? JSON.parse(parsed.artifacts['compatibility-audit.json'].toString('utf8'))
+    : undefined;
   let lines: string[], blocks: LineBlock[], workbookCoverage: Record<string, unknown> | undefined;
   let workbookSheetFacts: WorksheetReading[] | undefined;
   let workbookUnreadSheets: string[] | undefined;
@@ -241,15 +241,14 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
           metadata: { width: prepared.width, height: prepared.height, mimeType, renderer: 'embedded-asset', warnings: [], pageKind: 'embedded-asset' } }]);
       }
       const reason = imageRoute ? undefined : prepared?.reason ?? 'embedded-image-unavailable';
-      const documentBudget = presentation && slidePage === undefined && !!metadata.mappingVersion
-        && (reason === 'embedded-image-total-byte-budget' || !prepared?.sourceImage);
-      const metaRoute = directory + (documentBudget ? '/document-meta.json' : '/meta.json');
+      const metaRoute = directory + '/meta.json';
       const meta = { sourcePage: slide ?? null, sourceObject: picture?.sourceObject, description: picture?.description, provenance: picture?.prov ?? [],
         ...(prepared?.sourceImage && { sourceImage: prepared.sourceImage }),
         evidence: imageRoute ? 'embedded-asset' : 'unavailable', ...(imageRoute && { mimeType }), ...(reason ? { limitation: reason } : {}) };
       resources.push([metaRoute, { type: 'text', ...evidenceText(meta), raw: meta, selection: 'figure ' + id + ' provenance', representation: 'figure-metadata-v4', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
       return { id, imageRoute, metaRoute, reason };
     };
+    let recordsLegendShown = false;
     const bound: { reference: ResourceReference; sourceLine: number; offset: number }[] = [];
     const bind = (reference: ResourceReference, sourceLine: number) => {
       bound.push({ reference, sourceLine, offset: replacement.get(sourceLine)!.lines.length - 1 });
@@ -281,8 +280,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
           const { imageRoute, metaRoute, reason } = publishFigure(Number(match[1]), base, slide);
           return [{ row, column, picture: slideObjects.id(picture), resource: imageRoute ?? metaRoute, ...(reason && { limitation: reason }) }];
         });
-        const documentBudget = formulaPreviews?.some(preview => preview.resource.endsWith('/document-meta.json'));
-        const directory = `${base}/tables/${id}` + (documentBudget ? '/document' : '');
+        const directory = `${base}/tables/${id}`;
         const route = `${directory}/grid.txt`, dataRoute = `${directory}/data.json`;
         const grid = projectTable(table, { ...owner.config.grid, tableId: id, maxViewBytes: owner.config.maxViewBytes,
           maxLineChars: presentation ? Math.max(maxLineChars, dataRoute.length + TABLE_RECORD_OVERHEAD) : maxLineChars,
@@ -353,7 +351,9 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         const html = tableHtml(table, raw.tables);
         resources.push([`${directory}/table.html`, { type: 'text', lines: split(html), selection: `table ${id} HTML`, representation: 'table-html-v4', raw: tableEvidence,
           references: previewIndex ? [{ ...previewIndex, inline: false, role: 'evidence' }, ...previews] : [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
-        const { marker, body, hasPath } = tableReadingMarker(table, grid, route, tableLoss, slide);
+        const showLegend = grid.format === 'records' && !recordsLegendShown;
+        if (showLegend) recordsLegendShown = true;
+        const { marker, body, hasPath } = tableReadingMarker(table, grid, route, tableLoss, slide, showLegend);
         const compact = presentation && marker.length > maxLineChars;
         const { rows, columns } = grid.preview;
         const generated = {
@@ -372,7 +372,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         const tag = eqPreview ? 'equation preview' : 'figure';
         const { id, imageRoute, reason } = publishFigure(Number(pictureMatch[1]), base, slide);
         const text = imageRoute ? `[${tag} ${imageRoute}]` : reason === EMBEDDED_IMAGE_RENDERER_UNAVAILABLE ? `[${tag}: Sharp unavailable]`
-          : `[${tag}: not extracted${slide ? `; view="image" page=${slide}` : ''}]`;
+          : `[${tag}: not extracted${slide ? ` — inspect slides/${slide}/image.png` : ''}]`;
         const compact = presentation && text.length > maxLineChars;
         const marker = imageRoute ? `[${tag} ${id}]` : `[${tag} not read]`;
         replacement.set(entry.startLine, { end: entry.endLine, lines: [compact ? marker : text], markerOffset: 0 });
@@ -487,7 +487,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     : presentation ? standaloneSlidePictureCount(raw) : (raw.pictures?.length ?? 0);
   if (!isWorkbook(state.format)) view.sourceAccounting = extractionAccounting(alerts,
     pictureCount + (raw.tables ?? []).reduce((count, table) => count + (table.imageCells?.length ?? 0), 0),
-    selection, uri('diagnostics.txt'), uri('diagnostics.txt'));
+    selection, uri('issues.txt'), uri('diagnostics.json'));
   if (book && view.sourceAccounting) {
     const quality = view.semanticQuality === 'known-loss' || view.sourceAccounting.semanticQuality === 'known-loss' ? 'known-loss' : 'not-verified';
     view.semanticQuality = quality; view.sourceAccounting.semanticQuality = quality;
@@ -503,11 +503,36 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     }
     alerts.splice(0, alerts.length, ...ebookSectionAlerts(book, parserAlerts, view.blocks ?? []));
   }
+  if (presentation && slidePage === undefined) {
+    const notesBySlide = new Map<number, string[]>();
+    for (const block of view.blocks ?? []) {
+      if (block.contentLayer !== 'notes') continue;
+      const slideNo = block.locations?.[0]?.page;
+      if (slideNo === undefined) continue;
+      const list = notesBySlide.get(slideNo) ?? [];
+      for (let lineNo = block.startLine; lineNo <= block.endLine; lineNo++) {
+        list.push((view.lines[lineNo - 1] ?? '').replace(/^\[notes\]\s*/u, ''));
+      }
+      notesBySlide.set(slideNo, list);
+    }
+    for (const [slideNo, noteLines] of notesBySlide) {
+      resources.push([`slides/${slideNo}/notes.txt`, {
+        type: 'text',
+        lines: noteLines,
+        selection: `slide ${slideNo} speaker notes`,
+        representation: 'slide-notes-v5',
+        references: [],
+        alerts: [],
+        processedUnits: 1,
+        totalUnits: 1,
+      }]);
+    }
+  }
   if (prefix) {
     view.representation = `recalculated-${view.representation}`;
     for (const entry of resources) { entry[0] = prefix + entry[0]; if (entry[1].type === 'text') entry[1].representation = `recalculated-${entry[1].representation}`; }
   }
-  return { view, resources, metadata, slideObjects };
+  return { view, resources, metadata, slideObjects, compatibilityAudit };
 }
 
 export function tableHtml(table: TableIR, tables: TableIR[] = (table as TableIR & { nestedTableData?: TableIR[] }).nestedTableData ?? [], active = new Set<string>()): string {
@@ -566,10 +591,50 @@ export function projectSlideReading(owner: Pick<DocumentResources, 'config' | 'r
     sourceAccounting: extractionAccounting(selectedAlerts,
       standaloneSlidePictureCount(raw, page)
       + (raw.tables ?? []).filter(item => item.prov?.some(prov => prov.page_no === page)).reduce((count, item) => count + (item.imageCells?.length ?? 0), 0),
-      `source slide ${page}`, owner.registry.uri(state.mount, `${base}/diagnostics.txt`), owner.registry.uri(state.mount, `${base}/source-map.json`)) };
+      `source slide ${page}`, owner.registry.uri(state.mount, `${base}/diagnostics.json`), owner.registry.uri(state.mount, `${base}/source-map.json`)) };
   const resources = projection.resources.filter(([route]) => route.startsWith(`${base}/`));
-  resources.push([`${base}/diagnostics.txt`, { type: 'text', lines: [...(metadata.warnings ?? []), JSON.stringify(metadata.coverage ?? {})],
-    selection: view.selection, representation: 'diagnostics-v4', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
+  const noteLines: string[] = [];
+  for (const block of selectedBlocks) {
+    if (block.contentLayer !== 'notes') continue;
+    for (let lineNo = block.startLine; lineNo <= block.endLine; lineNo++) {
+      noteLines.push((selectedLines[lineNo - 1] ?? '').replace(/^\[notes\]\s*/u, ''));
+    }
+  }
+  if (noteLines.length) {
+    resources.push([`${base}/notes.txt`, {
+      type: 'text',
+      lines: noteLines,
+      selection: `slide ${page} speaker notes`,
+      representation: 'slide-notes-v5',
+      references: [],
+      alerts: [],
+      processedUnits: 1,
+      totalUnits: 1,
+    }]);
+    view.references.push({
+      ...ref(owner.registry.uri(state.mount, `${base}/notes.txt`), `Slide ${page} speaker notes`, 'text'),
+      inline: false,
+      lines: [lineRange(1, selectedLines.length)],
+    });
+  }
+  const slideDiagnostics = {
+    slide: page,
+    warnings: metadata.warnings ?? [],
+    coverage: metadata.coverage ?? {},
+    ...(projection.compatibilityAudit !== undefined ? { compatibilityAudit: projection.compatibilityAudit } : {}),
+  };
+  resources.push([`${base}/diagnostics.json`, {
+    type: 'text',
+    lines: [],
+    jsonText: true,
+    raw: slideDiagnostics,
+    selection: view.selection,
+    representation: 'diagnostics-v5',
+    references: [],
+    alerts: [],
+    processedUnits: 1,
+    totalUnits: 1,
+  }]);
   resources.push([`${base}/reading.txt`, view]);
   return { view, resources, metadata };
 }
@@ -588,11 +653,18 @@ export async function materializeReadingText(
     return { ...resource, ...(raw && { raw: book }),
       ...(resource.workbookEvidence.text && { lines: safeLines(Array.from(jsonLines(book)), state.recipe.lineWidth).lines }) };
   }
-  if ((!isEbook(state.format) && !isWorkbook(state.format)) || !resource.rawArtifact && !resource.artifactText) return resource;
+  if (!resource.rawArtifact && !resource.artifactText) return resource;
   const output = { ...resource };
   const loaded = new Map<string, Buffer>();
   const bytes = async (name: string) => { let value = loaded.get(name); if (!value) { value = await owner.registry.bytes(state, name); loaded.set(name, value); } return value; };
   let decoded: unknown;
+  if (resource.artifactText && resource.representation === 'source-map-v5') {
+    const text = (await bytes(resource.artifactText)).toString('utf8');
+    output.lines = split(text);
+    if (raw && resource.rawArtifact) output.raw = JSON.parse(text);
+    return output;
+  }
+  if (!isEbook(state.format) && !isWorkbook(state.format) && !isPresentation(state.format)) return resource;
   if (resource.artifactText && resource.artifactText === resource.rawArtifact) {
     decoded = JSON.parse((await bytes(resource.artifactText)).toString('utf8'));
     output.lines = safeLines(Array.from(jsonLines(decoded)), state.recipe.lineWidth).lines;

@@ -20,16 +20,17 @@
 
 | 参数（`read`） | 语义 |
 | --- | --- |
-| `file_path` | provider 路径、支持的 file URI 或绝对 `docio://` URI（已选定叶时拒绝叠加 `pages`/`dpi`/`sheet`/`range`） |
+| `file_path` | provider 路径、支持的 file URI 或绝对 `docio://` URI；遵循三级寻址模型（Level A 根/版本/嵌入/基线 URI 接受 `pages`/`sheet`/`range`/`dpi`/`recalculate`；Level B 单元/对象容器自动归一到默认主叶，可渲染容器在 `view="image"` 下切至 `image.png` 并接受 `dpi`；Level C 终端叶拒绝附加选择器，图像叶接受 `dpi`） |
 | `view` | `auto` / `text` / `image` / `outline` |
 | `pattern` | 1–200 码点字面搜索词；仅用于文档文本视图，与 `image`/`outline` 互斥 |
 | `offset` / `limit` | 1-based 行偏移与返回行数上限（受 `readLimit` 约束）；图片视图拒绝 |
 | `pages` | 1-based 页码或区间选择（如 `"3"`、`"1-5"`、`"1,3,5"`、`"all"`）；文本视图仅接受单页，图像视图支持单页、多页及 `"all"`（省略时在图像上限内渲染整篇或全部可见工作表）；与 `sheet`/`range` 互斥 |
 | `dpi` | 图像视图按次光栅化分辨率（24–600 整数，省略时使用 `renderDpi`）；文本/搜索/大纲视图与普通文件拒绝 |
 | `sheet` / `range` | 精确工作表名与闭合 A1 矩形/单格；`range` 要求 `sheet`，图像视图下省略 `range` 渲染该工作表已用区域 |
+| `recalculate` | 仅 XLS/XLSX 文本视图：通过 Office 引擎重算公式并直接返回 `recalculated/` 路由结果 |
 
-- `read` / `read_image` 返回值为 `schemaVersion: 5` 的 `docio-text`、`docio-search`、`docio-outline` 或 `docio-image`（含 `root`、`images[]` 数组及可选 `dpi`/`unitTotal`），由 `contracts.ts` 在执行返回前、渲染前和元数据投影时校验结构与字段不变量；`export` 返回值为 `schemaVersion: 6` 的 `docio-export`（按 `delivery: "file" | "directory"` 区分单文件与目录交付，按需附 `assets` 与 `evidence` 摘要）。参数说明集中在 `presentation/guidance.ts`。
-- 文本输出默认按 `documentReadBytes`（16 KiB）选取窗口，整体响应受 `readMaxBytes`（50 KiB）约束；搜索（`presentation/search.ts`）与大纲（`presentation/outline.ts`）复用冻结叶行号与字节预算。
+- `read` / `read_image` 返回值为 `schemaVersion: 5` 的 `docio-text`、`docio-search`、`docio-outline` 或 `docio-image`（含不带尾斜线的 `root`、`images[]` 数组、可选 `explore` 文档级入口、`facts.indexHint`、`sheetReorderedNote` 及可选 `dpi`/`unitTotal`），由 `contracts.ts` 在执行返回前、渲染前和元数据投影时校验结构与字段不变量；`export` 返回值为 `schemaVersion: 6` 的 `docio-export`（按 `delivery: "file" | "directory"` 区分单文件与目录交付，按需附 `assets` 与 `evidence` 摘要）。参数说明集中在 `presentation/guidance.ts`。
+- 文本输出默认按 `documentReadBytes`（16 KiB）选取窗口，整体响应受 `readMaxBytes`（50 KiB）约束；首屏正文、`view="outline"` 与 `pattern` 搜索首部同步渲染 `(Explore: ...)` 呈现当前文档实际存在的非空高价值入口，`offset > 1` 跳读根正文时在 Header 附带 `facts.indexHint` 提示，`(Related: ...)` 呈现当前窗口内的局部非内联关联资源。搜索（`presentation/search.ts`）与大纲（`presentation/outline.ts`）复用冻结叶行号与字节预算。
 - 图片查看先经 `assertImageRoute` 核对当前模型 `inputModalities` 含 `image`（不支持图像输入时返回 `MODEL_DOES_NOT_SUPPORT_IMAGES`），按插件预算（`maxReadImages`、`maxReadImageBytes`、`maxImageBytes`、`maxImagePixels`、`maxImageDimension`）与附件服务 `imageLimits` 逐项取较小值约束，超限整体拒绝，再通过 `attachments.saveImages` 批量提交持久化附件（无裁剪的受支持源图尽量保留原始字节）。
 - `read` 与 `read_image` 校验扩展参数 schema 并尊重原工具并发策略（`isConcurrencySafe`），同时提供文档感知的 `presentCall` 卡片视图；`export` 显式声明 `isConcurrencySafe: () => false` 与 `presentCall` 卡片视图。
 

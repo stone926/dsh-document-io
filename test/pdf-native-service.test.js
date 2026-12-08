@@ -57,7 +57,9 @@ test('direct PDF read completes every page before returning a first-line window;
   const first = await service.readResource({ source: source(), format: 'pdf', limit: 1 });
   assert.deepEqual(first.lines, [{ number: 1, text: '[page 1]' }]);
   assert.equal(first.totalLines, 7);
-  assert.deepEqual(first.facts, { unitTotal: 3, pagesWithoutText: 1, quality: 'known-loss' });
+  assert.equal(first.facts.unitTotal, 3);
+  assert.equal(first.facts.pagesWithoutText, 1);
+  assert.equal(first.facts.quality, 'known-loss');
   const middle = await service.readResource({ source: source(), format: 'pdf', offset: 7, limit: 1 });
   assert.deepEqual(middle.lines, [{ number: 7, text: 'three' }]);
   assert.equal(middle.source.version, first.source.version);
@@ -137,25 +139,27 @@ test('after one page was read, the leaves named under the resource root are extr
   const page = await service.readResource({ ...input, page: 3 });
   const operations = () => native.calls.filter(call => call.op !== 'health').map(call => call.op);
   assert.deepEqual(operations(), ['pdf_text_page']);
-  const leaf = route => service.readResource({ ...input, resourceUri: page.root + route });
+  const leaf = route => service.readResource({ ...input, resourceUri: `${page.root}/${route}` });
 
-  const other = await leaf('pages/1/diagnostics.txt');
+  const other = await leaf('pages/1/diagnostics.json');
   assert.equal(JSON.parse(other.lines.map(line => line.text).join('\n')).page, 1);
   assert.deepEqual((await leaf('pages/1/reading.txt')).lines.map(line => line.text), ['[page 1]', 'one']);
   assert.deepEqual(operations(), ['pdf_text_page', 'pdf_text_page']);
 
-  const index = JSON.parse((await leaf('page-index.json')).lines.map(line => line.text).join('\n'));
-  assert.deepEqual(index.pages.map(item => item.page), [1, 2, 3]);
-  for (const route of ['data.json', 'source-map.json', 'diagnostics.txt', 'diagnostics.json', 'manifest.json']) {
+  const index = await leaf('index.txt');
+  assert.ok(index.lines.some(line => line.text.includes('pages/1/reading.txt')));
+  assert.ok(index.lines.some(line => line.text.includes('pages/3/reading.txt')));
+  for (const route of ['data.json', 'source-map.json', 'diagnostics.json', 'issues.txt']) {
     assert.ok((await leaf(route)).lines.length > 0, route);
   }
   assert.deepEqual(operations(), ['pdf_text_page', 'pdf_text_page', 'pdf_text_document']);
-  const exported = await service.exportResource({ ...input, resourceUri: page.root + 'pages/2/diagnostics.txt', exportFormat: 'json' });
+  const exported = await service.exportResource({ ...input, resourceUri: page.root + '/pages/2/diagnostics.json', exportFormat: 'json' });
   assert.equal(JSON.parse(exported.mainFiles[0].data.toString()).page, 2);
 
-  for (const route of ['pages/1/native.txt', 'pages/1/manifest.json', 'pages/2/page-index.json', 'slides/1/reading.txt']) {
-    await assert.rejects(leaf(route), { code: 'DOCUMENT_RESOURCE_NOT_FOUND' }, route);
+  for (const route of ['pages/1/native.txt', 'pages/1/manifest.json', 'pages/2/page-index.json']) {
+    await assert.rejects(leaf(route), { code: 'DOCUMENT_INVALID_URI' }, route);
   }
+  await assert.rejects(leaf('slides/1/reading.txt'), { code: 'DOCUMENT_RESOURCE_NOT_FOUND' });
   assert.deepEqual(operations(), ['pdf_text_page', 'pdf_text_page', 'pdf_text_document']);
 });
 

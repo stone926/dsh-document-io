@@ -1,5 +1,5 @@
 import type { DocumentResources } from './document-resources.js';
-import type { BoundResource, ResourceState, TextResource, ResourceRenderResult, ResourceRenderBatchResult, ImageResource, ResourceAlert, ResourceReference, PreparedExport, ExportFile } from './resource-types.js';
+import type { BoundResource, ResourceState, TextResource, ResourceRenderResult, ResourceRenderBatchResult, ImageResource, ImageVariant, ResourceAlert, ResourceReference, PreparedExport, ExportFile } from './resource-types.js';
 import type { ExtractExportFormat } from './export/types.js';
 import { ExportAssetCollector, joinAssetLink } from './export/assets.js';
 import { defaultMainFileName, safeExportStem } from './export/capabilities.js';
@@ -117,10 +117,10 @@ export class WordResources {
   }
   private reportReading(bound: BoundResource, route: string, resource: TextResource): TextResource {
     const index = route === 'index.txt';
-    const legacyReport = bound.state.format === 'doc' && ['meta.json', 'normalization/report.json'].includes(route);
-    if (!index && !legacyReport) return resource;
-    const stable = resourceUri(bound.state.alias ?? bound.state.mount, '');
-    const root = this.readingUri(bound, '');
+    const provenanceReport = bound.state.format === 'doc' && route === 'provenance.json';
+    if (!index && !provenanceReport) return resource;
+    const stable = resourceUri(bound.state.alias ?? bound.state.mount, '') + '/';
+    const root = this.readingUri(bound, '') + '/';
     const lines = resource.lines.map(line => {
       if (!index && !/^\s*"(?:file_path|original)"\s*:/u.test(line)) return line;
       const start = line.indexOf(stable);
@@ -206,10 +206,10 @@ export class WordResources {
   }
   binaryOptions(state: ResourceState, uri = (route: string) => this.registry.uri(state.mount, route)) {
     return { ...this.options(state), uri: (route: string) =>
-      uri(/^(?:binary\/|layout\/|legacy\/|original\.)/.test(route) ? route : `binary/${route}`) };
+      uri(/^(?:binary\/|layout\/|original\.|provenance\.json)/.test(route) ? route : `binary/${route}`) };
   }
   binaryRoute(route: string) {
-    return ['binary/reading.txt','binary/body/reading.txt','binary/data.json','binary/source-map.json','binary/index.txt','binary/diagnostics.txt','binary/coverage.json','binary/issues.txt','binary/issues.jsonl','binary/meta.json','binary/review/reading.txt','binary/review/changes.json'].includes(route) ? route.slice(7) : route;
+    return ['binary/reading.txt','binary/body/reading.txt','binary/data.json','binary/source-map.json','binary/index.txt','binary/diagnostics.json','binary/issues.txt','binary/review/reading.txt','binary/review/changes.json'].includes(route) ? route.slice(7) : route;
   }
   async ensureBinaryGraph(bound: BoundResource) {
     if (bound.state.format!=='doc') fail('RESOURCE_UNAVAILABLE','Original binary reading requires a binary DOC source.');
@@ -255,8 +255,8 @@ export class WordResources {
         const error = caught as DocumentError;
         const structured = !!caught && typeof caught === 'object';
         if (state.format === 'doc' && !signal.aborted) {
-          await this.registry.locked(state.mount, current => { current.failures.normalization = {unit:'original binary',code:failureCode(error,'DOCUMENT_CONVERSION_FAILED'),message:failureSentence(error,'Document normalization failed unexpectedly.'),stage:'normalize',committedUnits:0,recovery:{file_path:this.registry.uri(state.mount,'normalization/report.json')}}; },signal);
-          if (structured) error.details = {...error.details,recovery:{file_path:this.registry.uri(state.mount,'normalization/report.json')}};
+          await this.registry.locked(state.mount, current => { current.failures.normalization = {unit:'original binary',code:failureCode(error,'DOCUMENT_CONVERSION_FAILED'),message:failureSentence(error,'Document normalization failed unexpectedly.'),stage:'normalize',committedUnits:0,recovery:{file_path:this.registry.uri(state.mount,'provenance.json')}}; },signal);
+          if (structured) error.details = {...error.details,recovery:{file_path:this.registry.uri(state.mount,'provenance.json')}};
         }
         throw caught;
       }
@@ -306,51 +306,73 @@ export class WordResources {
   }
   async resource(bound: BoundResource, route: string): Promise<WordLeaf> {
     const uri = (path: string) => this.readingUri(bound, path);
-    if (route.startsWith('binary/')) return this.binaryResource(bound,route);
+    if (route.startsWith('binary/fields/') || route.startsWith('binary/storages/')) {
+      if (bound.state.format !== 'doc') fail('RESOURCE_UNAVAILABLE', 'Original binary field and storage evidence requires a binary DOC source.');
+      const state = await this.ensureLegacy(bound);
+      const legacy = JSON.parse((await this.registry.bytes(state, state.word!.legacyArtifact!)).toString()) as { objects: LegacyObjectEvidence[]; fieldEvidence?: LegacyFieldInventory };
+      if (route.startsWith('binary/fields/')) return { state, resource: legacyFieldResource(legacy.fieldEvidence, route, uri) };
+      const match = /^binary\/storages\/([1-9]\d*)\/(data\.json|latex\.txt|recovery\.txt)$/.exec(route);
+      const item = match ? legacy.objects[Number(match[1]) - 1] : undefined;
+      if (!item) fail('RESOURCE_NOT_FOUND', 'This original DOC storage is not inventoried.');
+      if (route.endsWith('/latex.txt')) {
+        const math = item.embeddedMath ?? [];
+        if (!math.length) throw new DocumentError('DOCUMENT_RESOURCE_UNAVAILABLE', 'This original DOC storage has no recognized formula stream; inspect its data and recovery resources.', { reason: 'legacy-math-unavailable' });
+        const alerts: ResourceAlert[] = [{ code: 'DOC_STORAGE_MATH_EVIDENCE', severity: 'warning', message: 'Original storage equations are evidence only; live use and correspondence to body occurrences remain unverified.' }];
+        const lines = ['% Original DOC storage evidence; live use and body position are unverified.'];
+        for (const entry of math) {
+          lines.push(`% Stream: ${JSON.stringify(entry.path)}; status=${entry.status}`, entry.text ?? `% Conversion unavailable: ${entry.code}: ${entry.message}`);
+          for (const diagnostic of entry.diagnostics ?? []) lines.push(`% ${diagnostic.code}: ${diagnostic.message}; decoder byte ${diagnostic.offset}; stream byte ${diagnostic.streamOffset ?? 'unknown'}`);
+          if (entry.status === 'unavailable' || entry.diagnostics?.length) alerts.push({ code: 'DOC_STORAGE_MATH_PARTIAL', severity: 'warning', message: `${entry.path}: ${entry.message ?? entry.diagnostics?.map(d => d.message).join('; ')}` });
+        }
+        return { state, resource: text(lines, item, alerts) };
+      }
+      return { state, resource: route.endsWith('data.json') ? text(JSON.stringify(item, null, 2).split('\n'), item) : text(['Storage existence is known; live use and source instance correspondence are unknown.', `Document layout discovery: read ${JSON.stringify({ file_path: uri('layout/index.txt') })}`], item) };
+    }
+    if (route.startsWith('binary/')) return this.binaryResource(bound, route);
     if (route === 'layout/recovery.txt') return this.layoutRecovery(bound);
     if (route.startsWith('layout/')) return this.layoutResource(bound, route);
-    if (route === `original.${bound.state.format}`) return { state: bound.state, resource: text(['Original source bytes; use export with format=original to save the unchanged file.']) };
-    if(route==='normalization/source.docx'){
-      const state=await this.ensureGraph(bound), graph=await this.graph(state);
-      if(!(graph.normalization as {sourceArtifact?:string}|undefined)?.sourceArtifact)throw new DocumentError('DOCUMENT_RESOURCE_UNAVAILABLE','No normalized DOCX was produced. Read normalization/report.json for the failure and original binary fallback.',{reason:'normalization-unavailable',recovery:{file_path:uri('normalization/report.json')}});
-      return { state, resource: text(['Normalized DOCX evidence, not the original binary Word source. Use export with format=original on this resource.']) };
-    }
-    if (bound.state.format==='doc' && (route.startsWith('legacy/')||['index.txt','meta.json','normalization/report.json'].includes(route))) {
-      const state=await this.ensureLegacy(bound);
-      const legacy=JSON.parse((await this.registry.bytes(state,state.word!.legacyArtifact!)).toString()) as {objects:LegacyObjectEvidence[];fieldEvidence?:LegacyFieldInventory};
-      if (route.startsWith('legacy/fields/')) return { state, resource: legacyFieldResource(legacy.fieldEvidence,route,uri) };
-      if(route==='index.txt'){
-        const graph=state.word?.graphArtifact?await this.graph(state):undefined;
-        const normalized=graph?projectWordResource(graph,'index.txt',{ ...this.options(state), uri }) as TextResource:null;
-        return { state, resource: text([...(normalized?.lines??[`Body (normalized when requested): ${uri('reading.txt')}`]),
-        'Original binary inventory: partial; normalized correspondence unknown.',
-        ...(legacy.fieldEvidence ? [`Original main-story field equations: ${uri('legacy/fields/reading.txt')}`,
-          `Original field identity index: ${uri('legacy/fields/index.txt')}`] : []),
-        `Original main-story reading: ${uri('binary/body/reading.txt')}`,
-        `Provenance: ${uri('normalization/report.json')}`,`Layout discovery: ${uri('layout/index.txt')}`,
-        `Original bytes: ${uri('original.doc')}`,...((graph?.normalization as {sourceArtifact?:string}|undefined)?.sourceArtifact?[`Normalized bytes: ${uri('normalization/source.docx')}`]:[]),...legacy.objects.map(o=>`Storage evidence: ${uri(`${o.route}/data.json`)}`)]) };
-      }
-      if(route==='meta.json'||route==='normalization/report.json'){
-        const graph=state.word?.graphArtifact?await this.graph(state):undefined;
-        const value={source:state.source,normalization:graph?.normalization??{execution:state.failures.normalization?'blocked-or-failed':'not-requested',failure:state.failures.normalization??null},mapping:'unknown',
-          recovery:{call:{file_path:uri('layout/index.txt')},scope:'document',mapping:'unknown',state:state.failures.layout?'failed':state.word?.layout?'ready':'not-requested'},original:uri('original.doc'),legacy};
-        return { state, resource: text(JSON.stringify(value,null,2).split('\n'),value) };
-      }
-      const match=/^legacy\/objects\/([1-9]\d*)\/(data\.json|latex\.txt|recovery\.txt)$/.exec(route),item=match?legacy.objects[Number(match[1])-1]:undefined;
-      if(!item)fail('RESOURCE_NOT_FOUND','This original DOC storage is not inventoried.');
-      if(route.endsWith('/latex.txt')){
-        const math=item.embeddedMath??[];
-        if(!math.length)throw new DocumentError('DOCUMENT_RESOURCE_UNAVAILABLE','This original DOC storage has no recognized formula stream; inspect its data and recovery resources.',{reason:'legacy-math-unavailable'});
-        const alerts:ResourceAlert[]=[{code:'DOC_STORAGE_MATH_EVIDENCE',severity:'warning',message:'Original storage equations are evidence only; live use and correspondence to body occurrences remain unverified.'}];
-        const lines=['% Original DOC storage evidence; live use and body position are unverified.'];
-        for(const entry of math){
-          lines.push(`% Stream: ${JSON.stringify(entry.path)}; status=${entry.status}`,entry.text??`% Conversion unavailable: ${entry.code}: ${entry.message}`);
-          for(const diagnostic of entry.diagnostics??[])lines.push(`% ${diagnostic.code}: ${diagnostic.message}; decoder byte ${diagnostic.offset}; stream byte ${diagnostic.streamOffset??'unknown'}`);
-          if(entry.status==='unavailable'||entry.diagnostics?.length)alerts.push({code:'DOC_STORAGE_MATH_PARTIAL',severity:'warning',message:`${entry.path}: ${entry.message??entry.diagnostics?.map(d=>d.message).join('; ')}`});
+    if (route === `original.${bound.state.format}`) return { state: bound.state, resource: text(['Original source bytes; use export with format="original" to save the unchanged file.']) };
+    if (bound.state.format === 'doc' && ['index.txt', 'provenance.json'].includes(route)) {
+      const state = await this.ensureLegacy(bound);
+      const legacy = JSON.parse((await this.registry.bytes(state, state.word!.legacyArtifact!)).toString()) as { objects: LegacyObjectEvidence[]; fieldEvidence?: LegacyFieldInventory };
+      if (route === 'index.txt') {
+        const graph = state.word?.graphArtifact ? await this.graph(state) : undefined;
+        const normalized = graph ? projectWordResource(graph, 'index.txt', { ...this.options(state), uri }) as TextResource : null;
+        if (normalized) {
+          if (legacy.objects.length) {
+            normalized.lines.push(
+              '[Original Binary Storages]',
+              ...legacy.objects.map((o, i) => `- Storage ${i + 1}: ${o.route}/data.json`),
+            );
+          }
+          return { state, resource: normalized };
         }
-        return { state, resource: text(lines,item,alerts) };
+        return {
+          state,
+          resource: text([
+            '[Summary] DOC document (not yet normalized; original binary inventory ready)',
+            '[Explore & Provenance]',
+            '- Original unconverted DOC binary: binary/reading.txt | provenance.json',
+            ...(legacy.fieldEvidence ? ['- Original main-story field equations: binary/fields/reading.txt | binary/fields/index.txt'] : []),
+            '- Rendered page images & visual fallback: layout/index.txt',
+            `- Original bytes handle: original.doc`,
+            ...(legacy.objects.length ? ['[Original Binary Storages]', ...legacy.objects.map((o, i) => `- Storage ${i + 1}: ${o.route}/data.json`)] : []),
+          ]),
+        };
       }
-      return { state, resource: route.endsWith('data.json')?text(JSON.stringify(item,null,2).split('\n'),item):text(['Storage existence is known; live use and source instance correspondence are unknown.',`Document layout discovery: read ${JSON.stringify({file_path:uri('layout/index.txt')})}`],item) };
+      const graph = state.word?.graphArtifact ? await this.graph(state) : undefined;
+      const value = {
+        format: 'doc',
+        originalSha256: state.source.sourceHash,
+        originalRoute: 'original.doc',
+        binaryReadingRoute: 'binary/reading.txt',
+        normalization: graph?.normalization ?? { execution: state.failures.normalization ? 'blocked-or-failed' : 'not-requested', failure: state.failures.normalization ?? null },
+        mapping: 'unknown',
+        recovery: { call: { file_path: uri('layout/index.txt') }, scope: 'document', mapping: 'unknown', state: state.failures.layout ? 'failed' : state.word?.layout ? 'ready' : 'not-requested' },
+        original: uri('original.doc'),
+        legacy,
+      };
+      return { state, resource: text(JSON.stringify(value, null, 2).split('\n'), value) };
     }
     const prior = await this.registry.load(bound.state.mount);
     const cached = prior.word?.projections[route];
@@ -359,7 +381,7 @@ export class WordResources {
     const scanned = state.word?.projections[route];
     if (scanned) return { state, resource: await this.projection(state, scanned) };
     const graphArtifact = state.word?.graphArtifact, quality = state.word?.metadataQuality;
-    if (state.format === 'docx' && route === 'meta.json' && graphArtifact && quality?.graphArtifact === graphArtifact) {
+    if (state.format === 'docx' && route === 'provenance.json' && graphArtifact && quality?.graphArtifact === graphArtifact) {
       const head = await readWordMetadataHead(observe => this.registry.verifyBytes(state, graphArtifact, observe));
       this.verifyGraphSource(state, head);
       return { ...this.graphLeaf(state, projectWordMetadata(head, { ...this.options(state), uri }, quality.knownLoss)),
@@ -367,29 +389,25 @@ export class WordResources {
     }
     const graph = await this.graph(state);
     let published: string | undefined;
-    if (route === 'normalization/report.json') return { state, resource: text(JSON.stringify({normalization: graph.normalization, legacy: graph.legacy, mapping: 'unknown'}, null, 2).split('\n'), {normalization: graph.normalization, legacy: graph.legacy, mapping: 'unknown'}) };
-    const legacyMatch = /^legacy\/objects\/([1-9]\d*)\/(data\.json|recovery\.txt)$/.exec(route);
-    if (legacyMatch) {
-      const record = (graph.legacy as {objects?: unknown[]} | undefined)?.objects?.[Number(legacyMatch[1])-1];
-      if (!record) fail('RESOURCE_NOT_FOUND', 'Original DOC storage was not inventoried.');
-      return { state, resource: legacyMatch[2] === 'data.json' ? text(JSON.stringify(record,null,2).split('\n'), record) : text(['Original DOC storage activity and normalized object correspondence are unknown.', `Document-level visual discovery: read ${JSON.stringify({file_path:uri('layout/index.txt')})}`, 'This does not establish the storage as a visible object.'], record) };
-    }
     let options = isStoredWordLeaf(route) ? this.options(state) : { ...this.options(state), uri };
     if (route.endsWith('/source.xml')) {
       const owner = route.slice(0, -'/source.xml'.length), object = graph.objects.find(item => item.route === owner);
       if (object) options = await this.withSourceXml(state, graph, options, [object], bound.args.signal);
     }
     let resource = isBodyReading(route) ? projectWordReading(graph, options) : projectWordResource(graph, route, options);
-    if (!resource) fail('RESOURCE_NOT_FOUND', 'This Word object or representation does not exist; use its index or recovery resource.');
+    if (!resource) fail('RESOURCE_NOT_FOUND', 'This Word object or representation does not exist; use index.txt or objects/index.txt.');
     if (resource.type === 'image') fail('RESOURCE_TYPE_MISMATCH', 'Use image reading for this Word preview.');
     if (resource.type && resource.type !== 'text') fail('RESOURCE_TYPE_MISMATCH', 'This Word resource has no text representation.');
     addWordSourceAlerts(resource, graph, state.format, route, options.uri);
-    if (route === 'index.txt') {
-      resource.lines.push(`Original source: ${uri(`original.${state.format}`)}`, `Layout page discovery: ${uri('layout/index.txt')}`);
-      if (state.format === 'doc') resource.lines.push(`Original/normalized provenance: ${uri('normalization/report.json')}`,
-        ...((graph.legacy as {objects?: {route:string}[]} | undefined)?.objects ?? []).map(o=>`Original DOC storage (live use unknown): ${uri(`${o.route}/data.json`)}`));
+    if (route === 'diagnostics.json' && resource.raw && typeof resource.raw === 'object') {
+      const merged = {
+        ...(resource.raw as Record<string, unknown>),
+        failures: Object.values(state.failures).map(f => ({ stage: f.stage, code: f.code, message: f.message })),
+        layoutWarnings: state.word?.layout?.warnings ?? [],
+      };
+      resource.raw = merged;
+      resource.lines = JSON.stringify(merged, null, 2).split('\n');
     }
-    if(route==='diagnostics.txt')resource.lines.push(...Object.values(state.failures).map(f=>`${f.stage}: ${f.code}: ${f.message}`),...(state.word?.layout?.warnings??[]));
     if (isStoredWordLeaf(route)) {
       const view = storedWordView(resource, graph, state.format, state.word?.graphArtifact);
       const bytes = storedViewBytes(view, this.service.config.maxArtifactBytes);
@@ -406,8 +424,8 @@ export class WordResources {
     return this.graphLeaf(state, resource as TextResource, graph);
   }
   private async readingLeaf(bound: BoundResource, route: string): Promise<WordLeaf> {
-    if (!(bound.state.format === 'doc' && ['index.txt', 'meta.json', 'normalization/report.json'].includes(route))
-      && route !== 'diagnostics.txt') return this.resource(bound, route);
+    if (!(bound.state.format === 'doc' && ['index.txt', 'provenance.json'].includes(route))
+      && route !== 'diagnostics.json') return this.resource(bound, route);
     const signal = bound.args.signal;
     const state = await this.registry.load(bound.state.mount, signal);
     const saved = state.word?.projections[route];
@@ -442,7 +460,7 @@ export class WordResources {
     const graphArtifact=route.startsWith('binary/') ? state.word?.binaryGraphArtifact : state.word?.graphArtifact;
     let accounting: ReturnType<typeof wordAccounting> | undefined = body?.accounting;
     const bodyReading = /^(?:binary\/)?(?:body\/)?reading\.txt$/.test(route);
-    if (graphArtifact && !body && !indexed && !leaf.verifiedMetadata && !route.startsWith('legacy/')) {
+    if (graphArtifact && !body && !indexed && !leaf.verifiedMetadata && !route.startsWith('binary/fields/') && !route.startsWith('binary/storages/')) {
       const saved = (resource as StoredWordResource).wordReadSummary;
       if (saved?.graphArtifact === graphArtifact) {
         if (saved.sourceHash !== state.source.sourceHash) fail('RESOURCE_REPRODUCTION_MISMATCH', 'The persisted Word reading belongs to a different source snapshot.');
@@ -473,14 +491,14 @@ export class WordResources {
         });
       }
     }
-    const navigation = route.startsWith('legacy/fields/') ? [
-      ['legacy/fields/index.txt','Original DOC field index'],['legacy/fields/data.json','Complete original DOC field evidence']]
-      : route.startsWith('legacy/') ? [['index.txt','Word inventory'],['normalization/report.json','Original DOC inventory and normalization status']]
-      : [['index.txt','Word inventory'],['issues.txt','Complete Word issue ledger'],['source-map.json','All source objects for reading windows']];
-    const entryRefs = navigation.map(([path,label]) => navigationReference(label!, path!.endsWith('.json')?'data':'text', readingUri(path!)));
+    const navigation = route.startsWith('binary/fields/') ? [
+      ['binary/fields/index.txt', 'Original DOC field index'], ['binary/fields/data.json', 'Complete original DOC field evidence']]
+      : route.startsWith('binary/storages/') ? [['index.txt', 'Word inventory'], ['provenance.json', 'Original DOC inventory and normalization status']]
+      : [['index.txt', 'Word inventory'], ['issues.txt', 'Complete Word issue ledger'], ['source-map.json', 'All source objects for reading windows']];
+    const entryRefs = navigation.map(([path, label]) => navigationReference(label!, path!.endsWith('.json') ? 'data' : 'text', readingUri(path!)));
     if (hasOriginalFields) {
-      entryRefs.push(navigationReference('Original DOC field equations','text',this.registry.uri(state.mount,'legacy/fields/reading.txt')));
-      if (!route.startsWith('binary/')) entryRefs.push(navigationReference('Original DOC main-story reading','text',this.registry.uri(state.mount,'binary/body/reading.txt')));
+      entryRefs.push(navigationReference('Original DOC field equations', 'text', this.registry.uri(state.mount, 'binary/fields/reading.txt')));
+      if (!route.startsWith('binary/')) entryRefs.push(navigationReference('Original DOC main-story reading', 'text', this.registry.uri(state.mount, 'binary/reading.txt')));
     }
     if ('references' in result) {
       const existing = new Set(result.references.map(reference => reference.uri));
@@ -595,7 +613,7 @@ export class WordResources {
       if (result.metadata.pageCount !== layout.pageCount) fail('PAGE_MAPPING_UNAVAILABLE', 'The extracted PDF page count differs from the frozen Word layout.');
       const native = match[2] === 'native';
       const raw = native ? (JSON.parse(result.artifacts['raw.json']!.toString('utf8')) as { pages: { page: number; text: string; nativeText?: string }[] }).pages[0] : undefined;
-      const body = raw ? safeLines(split((raw.nativeText ?? raw.text).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufffe\uffff]/gu, character =>
+      const body = raw ? safeLines(split((raw.nativeText ?? raw.text).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f؜‎‏‪-‮⁦-⁩￾￿]/gu, character =>
         `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)), this.service.config.readMaxLineLength).lines
         : split(result.artifacts['reading.txt']!.toString('utf8')).slice(1);
       const diagnostics = JSON.parse(result.artifacts['diagnostics.json']!.toString('utf8')) as PdfTextDiagnostics;
@@ -634,58 +652,73 @@ export class WordResources {
     if (!page) fail('PAGE_REQUIRED', `Choose a rendered page using ${this.registry.uri(state.mount, 'layout/index.txt')}.`);
     if (!Number.isSafeInteger(page) || page < 1 || page > layout.pageCount) fail('PAGE_OUT_OF_RANGE', 'Requested layout page does not exist.');
     const dpi = bound.args.dpi ?? state.recipe.renderDpi;
+    const dpiKey = String(dpi);
     const defaultRoute = wordLayoutImageRoute(page);
-    route = route ?? (dpi === state.recipe.renderDpi ? defaultRoute : undefined);
-    let recipe = route ? state.resources[route] : undefined;
-    if (!recipe) {
+    route = route ?? defaultRoute;
+    const existing = state.resources[route] as ImageResource | undefined;
+    let matchedVariant = existing?.type === 'image'
+      ? (existing.variants?.[dpiKey] ?? (existing.artifact && existing.metadata && (existing.metadata.dpi ?? state.recipe.renderDpi) === dpi
+        ? { artifact: existing.artifact, imageHash: existing.imageHash!, renderIdentity: existing.renderIdentity ?? '', metadata: existing.metadata }
+        : undefined))
+      : undefined;
+    if (!matchedVariant) {
       const source = this.pdfSource(bound, await this.registry.bytes(state, layout.pdfArtifact));
       const rendered = await this.service.derive('render_page', { source, format: 'pdf', page, dpi,
         signal: bound.args.signal, derivation: { wordLayout: layout.fingerprint } });
       const artifact = await this.registry.putBytes(state, rendered.image, 'png');
-      const {image, ...metadata} = rendered;
+      const { image, ...metadata } = rendered;
       const imageHash = hash(image);
       const renderIdentity = hash(jsonBytes({ fingerprint: rendered.renderFingerprint, dpi, width: rendered.width, height: rendered.height }));
-      const candidate: ImageResource = {type: 'image', page, artifact, imageHash, renderIdentity, metadata: {...metadata, dpi, warnings: [...layout.warnings, ...(metadata.warnings ?? [])], pageKind: 'rendered-page'}, selection: `rendered Word page ${page}`, evidenceKind: 'rendered-page'};
+      const variantMetadata = { ...metadata, dpi, warnings: [...layout.warnings, ...(metadata.warnings ?? [])], pageKind: 'rendered-page' };
+      const variant = { artifact, imageHash, renderIdentity, ...(rendered.renderFingerprint ? { renderFingerprint: rendered.renderFingerprint } : {}), metadata: variantMetadata };
       await this.current(bound, 'rendered-page-publish');
-      const published = await this.registry.locked(state.mount, current => {
-        let target = route ?? defaultRoute;
-        if (!route) {
-          for (let revision = 2; current.resources[target]; revision++) {
-            const existing = current.resources[target] as ImageResource;
-            if (!existing.artifact) break;
-            if (existing.imageHash === imageHash && existing.renderIdentity === renderIdentity) break;
-            target = `layout/pages/${page}/renders/${revision}/${IMAGE_RESOURCE_LEAF}`;
-          }
+      let committedVariant: ImageVariant = variant;
+      await this.registry.locked(state.mount, current => {
+        const previous = current.resources[defaultRoute] as ImageResource | undefined;
+        const existingVariant = previous?.variants?.[dpiKey]
+          ?? (previous?.artifact && previous.metadata && (previous.metadata.dpi ?? state.recipe.renderDpi) === dpi
+            ? { artifact: previous.artifact, imageHash: previous.imageHash!, renderIdentity: previous.renderIdentity ?? '', metadata: previous.metadata }
+            : undefined);
+        if (existingVariant) {
+          committedVariant = existingVariant;
+          return current;
         }
-        if (!current.resources[target]) this.registry.publish(current, target, candidate);
-        return { route: target, recipe: current.resources[target]! };
+        const variants = { ...(previous?.variants ?? {}), [dpiKey]: variant };
+        const keepPrimary = Boolean(previous?.artifact && previous.metadata?.dpi !== dpi);
+        const next: ImageResource = {
+          ...(previous ?? { type: 'image', page, selection: `rendered Word page ${page}`, evidenceKind: 'rendered-page' }),
+          ...(keepPrimary ? {} : { artifact, imageHash, renderIdentity, metadata: variantMetadata }),
+          variants,
+        };
+        delete next.digest;
+        this.registry.publish(current, defaultRoute, next, true);
+        return current;
       }, bound.args.signal);
-      route = published.route;
-      recipe = published.recipe;
+      route = defaultRoute;
+      matchedVariant = committedVariant;
     }
-    this.registry.verify(recipe);
-    if (recipe.type !== 'image' || !recipe.artifact || !recipe.metadata) fail('WORKER_PROTOCOL', 'Published Word layout image metadata is incomplete.');
-    const bytes = await this.registry.bytes(state, recipe.artifact);
-    if (hash(bytes) !== recipe.imageHash) fail('RESOURCE_REPRODUCTION_MISMATCH', 'Word layout image integrity failed.');
+    const bytes = await this.registry.bytes(state, matchedVariant.artifact);
+    if (hash(bytes) !== matchedVariant.imageHash) fail('RESOURCE_REPRODUCTION_MISMATCH', 'Word layout image integrity failed.');
     await this.current(bound, 'rendered-page-return');
     return {
-      ...recipe.metadata,
-      dpi: recipe.metadata.dpi ?? dpi,
+      ...matchedVariant.metadata,
+      dpi: matchedVariant.metadata.dpi ?? dpi,
       image: bytes,
       source: this.owner.sourceDto(state),
       mount: state.mount,
       resourceUri: this.registry.uri(state.mount, route!),
       representation: 'word-layout-image-v1',
-      selectionLabel: recipe.selection,
+      selectionLabel: `rendered Word page ${page}`,
       ...(layout.docFieldVisibilityPreparation && { docFieldVisibilityPreparation: layout.docFieldVisibilityPreparation }),
       evidenceKind: 'rendered-page',
       label: { format: state.format, unitKind: 'page', index: page, total: layout.pageCount, evidence: 'rendered page' },
-      alerts: (recipe.metadata?.warnings ?? []).map(alert),
+      alerts: (matchedVariant.metadata.warnings ?? []).map(alert),
     };
   }
   async renderBatch(bound: BoundResource, requestedPages: readonly number[] | 'all'): Promise<ResourceRenderBatchResult> {
-    if (bound.args.resourceUri) {
-      const single = await this.render(bound, parseResourceUri(bound.args.resourceUri).route, bound.args.imageOutput ?? 'attachment');
+    const parsedUri = bound.args.resourceUri ? parseResourceUri(bound.args.resourceUri, { preferImage: true }) : undefined;
+    if (parsedUri && parsedUri.nodeLevel !== 'A') {
+      const single = await this.render(bound, parsedUri.route, bound.args.imageOutput ?? 'attachment');
       const source = this.owner.sourceDto(bound.state, bound.version, bound.useStableAlias);
       return {
         items: [single],
@@ -719,20 +752,26 @@ export class WordResources {
     }
     const outOfRange = pages.find(page => !Number.isSafeInteger(page) || page < 1 || page > layout.pageCount);
     if (outOfRange !== undefined) fail('PAGE_OUT_OF_RANGE', `Page must be from 1 to ${layout.pageCount}.`);
-    const useDefaultRoute = dpi === state.recipe.renderDpi;
-    const cachedByPage = new Map<number, { route: string; recipe: ImageResource; bytes: Buffer }>();
+    const dpiKey = String(dpi);
+    const cachedByPage = new Map<number, { route: string; metadata: import('./resource-types.js').ImageMetadata; selection: string; bytes: Buffer }>();
     const missing: number[] = [];
     for (const page of pages) {
       const route = wordLayoutImageRoute(page);
-      const existing = useDefaultRoute ? state.resources[route] : undefined;
-      if (existing?.type === 'image' && existing.artifact && existing.metadata) {
+      const existing = state.resources[route];
+      if (existing?.type === 'image') {
         this.registry.verify(existing);
-        const bytes = await this.registry.bytes(state, existing.artifact);
-        if (hash(bytes) !== existing.imageHash) fail('RESOURCE_REPRODUCTION_MISMATCH', 'Word layout image integrity failed.');
-        cachedByPage.set(page, { route, recipe: existing, bytes });
-      } else {
-        missing.push(page);
+        const variant = existing.variants?.[dpiKey]
+          ?? (existing.artifact && existing.metadata && (existing.metadata.dpi ?? state.recipe.renderDpi) === dpi
+            ? { artifact: existing.artifact, imageHash: existing.imageHash!, metadata: existing.metadata }
+            : undefined);
+        if (variant) {
+          const bytes = await this.registry.bytes(state, variant.artifact);
+          if (hash(bytes) !== variant.imageHash) fail('RESOURCE_REPRODUCTION_MISMATCH', 'Word layout image integrity failed.');
+          cachedByPage.set(page, { route, metadata: variant.metadata, selection: existing.selection, bytes });
+          continue;
+        }
       }
+      missing.push(page);
     }
     if (missing.length) {
       const pdfBytes = await this.registry.bytes(state, layout.pdfArtifact);
@@ -747,7 +786,7 @@ export class WordResources {
         signal: bound.args.signal,
         derivation: { wordLayout: layout.fingerprint },
       });
-      const staged: { page: number; imageHash: string; renderIdentity: string; candidate: ImageResource; bytes: Buffer }[] = [];
+      const staged: { page: number; imageHash: string; renderIdentity: string; variant: import('./resource-types.js').ImageVariant; bytes: Buffer }[] = [];
       for (const rendered of batch.items) {
         const artifact = await this.registry.putBytes(state, rendered.image, 'png');
         const { image, ...metadata } = rendered;
@@ -759,44 +798,53 @@ export class WordResources {
           imageHash,
           renderIdentity,
           bytes: image,
-          candidate: {
-            type: 'image',
-            page,
+          variant: {
             artifact,
             imageHash,
             renderIdentity,
+            ...(rendered.renderFingerprint ? { renderFingerprint: rendered.renderFingerprint } : {}),
             metadata: { ...metadata, dpi, warnings: [...layout.warnings, ...(metadata.warnings ?? [])], pageKind: 'rendered-page' },
-            selection: `rendered Word page ${page}`,
-            evidenceKind: 'rendered-page',
           },
         });
       }
       await this.current(bound, 'rendered-page-publish');
-      const published = await this.registry.locked(state.mount, current => {
-        const routes = new Map<number, { route: string; recipe: ImageResource }>();
+      const committed = new Map<number, ImageVariant>();
+      await this.registry.locked(state.mount, current => {
         for (const item of staged) {
-          let target = wordLayoutImageRoute(item.page);
-          for (let revision = 2; current.resources[target]; revision++) {
-            const existing = current.resources[target] as ImageResource;
-            if (!existing.artifact) break;
-            if (existing.imageHash === item.imageHash && existing.renderIdentity === item.renderIdentity) break;
-            target = `layout/pages/${item.page}/renders/${revision}/${IMAGE_RESOURCE_LEAF}`;
+          const target = wordLayoutImageRoute(item.page);
+          const previous = current.resources[target] as ImageResource | undefined;
+          const existingVariant = previous?.variants?.[dpiKey]
+            ?? (previous?.artifact && previous.metadata && (previous.metadata.dpi ?? state.recipe.renderDpi) === dpi
+              ? { artifact: previous.artifact, imageHash: previous.imageHash!, renderIdentity: previous.renderIdentity ?? '', metadata: previous.metadata }
+              : undefined);
+          if (existingVariant) {
+            committed.set(item.page, existingVariant);
+            continue;
           }
-          if (!current.resources[target]) this.registry.publish(current, target, item.candidate);
-          routes.set(item.page, { route: target, recipe: current.resources[target] as ImageResource });
+          const variants = { ...(previous?.variants ?? {}), [dpiKey]: item.variant };
+          const keepPrimary = Boolean(previous?.artifact && previous.metadata?.dpi !== dpi);
+          const next: ImageResource = {
+            ...(previous ?? { type: 'image', page: item.page, selection: `rendered Word page ${item.page}`, evidenceKind: 'rendered-page' }),
+            ...(keepPrimary ? {} : { artifact: item.variant.artifact, imageHash: item.imageHash, renderIdentity: item.renderIdentity, metadata: item.variant.metadata }),
+            variants,
+          };
+          delete next.digest;
+          this.registry.publish(current, target, next, true);
+          committed.set(item.page, item.variant);
         }
-        return routes;
+        return current;
       }, bound.args.signal);
       for (const item of staged) {
-        const entry = published.get(item.page)!;
-        cachedByPage.set(item.page, { route: entry.route, recipe: entry.recipe, bytes: item.bytes });
+        const chosen = committed.get(item.page) ?? item.variant;
+        const bytes = chosen === item.variant ? item.bytes : await this.registry.bytes(state, chosen.artifact);
+        cachedByPage.set(item.page, { route: wordLayoutImageRoute(item.page), metadata: chosen.metadata, selection: `rendered Word page ${item.page}`, bytes });
       }
     }
     await this.current(bound, 'rendered-page-return');
     const source = this.owner.sourceDto(state, bound.version, bound.useStableAlias);
     const items: ResourceRenderResult[] = pages.map(page => {
       const entry = cachedByPage.get(page)!;
-      const metadata = entry.recipe.metadata!;
+      const metadata = entry.metadata;
       return {
         ...metadata,
         dpi: metadata.dpi ?? dpi,
@@ -805,7 +853,7 @@ export class WordResources {
         mount: state.mount,
         resourceUri: this.registry.uri(state.mount, entry.route),
         representation: 'word-layout-image-v1',
-        selectionLabel: entry.recipe.selection,
+        selectionLabel: entry.selection,
         ...(layout.docFieldVisibilityPreparation ? { docFieldVisibilityPreparation: layout.docFieldVisibilityPreparation } : {}),
         evidenceKind: 'rendered-page',
         label: { format: state.format, unitKind: 'page', index: page, total: layout.pageCount, evidence: 'rendered page' },
@@ -972,7 +1020,7 @@ export class WordResources {
       ?? (graph && (graph.objects.some(o => o.route === ownerRoute) || graph.stories.some(s => s.route === ownerRoute))
         ? exportWordGraph(graph, route) : undefined);
     const evidenceScope = portableSession?.raw ?? scoped ?? whole
-      ?? (graph && ['issues.txt', 'issues.jsonl', 'coverage.json', 'diagnostics.txt', 'source-map.json', 'review/changes.json'].includes(projectionRoute)
+      ?? (graph && ['issues.txt', 'diagnostics.json', 'source-map.json', 'review/changes.json'].includes(projectionRoute)
         ? graph : undefined);
     const plainText = resource.lines.join('\n');
     let mainData: Buffer = format === 'json'
@@ -1108,7 +1156,7 @@ export class WordResources {
       const bindingScope = portableSession?.raw ?? scoped ?? whole;
       const fieldBindings = bindingScope && wordOriginalFieldBindings(bindingScope, route);
       if (fieldBindings) evidenceFiles.push({ name: 'original-field-bindings.json', data: jsonBytes(fieldBindings), encoding: 'utf8' });
-      if (graphArtifact || route.startsWith('legacy/objects/') || route.startsWith('legacy/fields/')) {
+      if (graphArtifact || route.startsWith('binary/storages/') || route.startsWith('binary/fields/')) {
         const accounting = evidenceScope
           ? evidenceScope.coverage?.accountingBasis === 'projected-source-responsibility'
             ? evidenceScope.coverage : projectWordCoverage(evidenceScope, this.options(state))
@@ -1143,13 +1191,13 @@ export class WordResources {
             sourceObjects.push({ sourceId: object.sourceId, route: object.route, locator: object.locator ?? {}, attributes: { embeddedSources: object.embeddedSources ?? [] } });
           }
         }
-        if (route.startsWith('legacy/objects/') && resource.raw && typeof resource.raw === 'object') {
+        if (route.startsWith('binary/storages/') && resource.raw && typeof resource.raw === 'object') {
           const raw = resource.raw as LegacyObjectEvidence;
           if (raw.sourceId && raw.route && Array.isArray(raw.embeddedSources)) {
             sourceObjects.push({ sourceId: raw.sourceId, route: raw.route, locator: raw.locator ?? {}, attributes: { embeddedSources: raw.embeddedSources } });
           }
         }
-        if (route.startsWith('legacy/fields/') && resource.raw && typeof resource.raw === 'object') {
+        if (route.startsWith('binary/fields/') && resource.raw && typeof resource.raw === 'object') {
           const raw = resource.raw as LegacyFieldEvidence & Partial<LegacyFieldInventory>;
           for (const field of Array.isArray(raw.entries) ? raw.entries : [raw]) {
             if (field.sourceId && field.route && Array.isArray(field.embeddedSources)) {
@@ -1208,7 +1256,7 @@ export class WordResources {
       for (const { ref, path } of evidenceRefs) {
         const name = `objects/${path}`;
         try {
-          const item = path.startsWith('legacy/')
+          const item = path.startsWith('binary/fields/') || path.startsWith('binary/storages/')
             ? (await this.resource(bound, path)).resource
             : localEvidence?.(originalBinary ? this.binaryRoute(path) : path) ?? null;
           if (!item || item.type === 'image') throw new Error('No local text evidence exists for this reference.');
@@ -1277,7 +1325,7 @@ export class WordResources {
     }
     if (format !== 'json') {
       let body = mainData.toString('utf8');
-      if (route.startsWith('legacy/fields/')) {
+      if (route.startsWith('binary/fields/')) {
         const legacy = JSON.parse((await this.registry.bytes(state, state.word!.legacyArtifact!)).toString()) as { fieldEvidence?: LegacyFieldInventory };
         const uri = (path: string) => this.pinnedUri(bound, path);
         const localFields = legacyFieldResource(legacy.fieldEvidence, route, uri, path => links.get(uri(path)) ?? uri(path));

@@ -165,8 +165,8 @@ test('selected PPTX slide preserves source numbering and follows only its relate
   assert.equal(document.pages['2'].sourcePart, 'deck/slides/First.xml');
   assert.equal(document.pages['2'].hidden, true);
   assert.deepEqual(document.pages['2'].size, { width: 9144000, height: 6858000 });
-  assert.match(view, /^\[Slide 2\]\n# Hidden title\n\[chart: Quarterly results;/);
-  assert.match(view, /\[diagram: text only; view="image" page=2\]\n- Parent level\n  - Child level/);
+  assert.match(view, /^\[Slide 2\]\n# Hidden title\n\[chart: Quarterly results — inspect slides\/2\/image\.png\]/);
+  assert.match(view, /\[diagram: text only — inspect slides\/2\/image\.png\]\n- Parent level\n  - Child level/);
   assert.match(view, /Geometric lower\n\[notes\] Speaker text\n\[comment\] Editor: Comment text/);
   assert.doesNotMatch(view, /Not a note|First source slide|Inherited prompt/);
   assert.equal(view.match(/🚀/gu).length, 90);
@@ -230,7 +230,7 @@ test('live PPTX frames project exact inline and related chart, table and math XM
   ], extraParts: { 'deck/cache.bin': chart, 'deck/invalid.xml': `<!DOCTYPE c:chartSpace>${chart}` } });
   const { dir, source } = await workspace(t, bytes);
   const { metadata, document, view } = await parse(source, join(dir, 'fragments'), DEFAULTS, { start: 2 });
-  assert.match(view, /\[chart: Quarterly results;/);
+  assert.match(view, /\[chart: Quarterly results — inspect slides\/2\/image\.png\]/);
   assert.equal(document.tables.length, 5);
   const [nativeChart, related, inline, nativeTable, wordTable] = document.tables;
   assert.equal(nativeChart.relatedPart, 'deck/chart.xml');
@@ -255,7 +255,7 @@ test('live PPTX frames project exact inline and related chart, table and math XM
   assert.equal(atPath(cellPath).local, 'tc');
   assert.match(view, /\$f\+1\$/u);
   assert.equal(document.texts.find(item => item.text === '$f+1$').xmlFragment.part, 'deck/slides/First.xml');
-  assert.equal(document.texts.filter(item => item.text.startsWith('[embedded Excel chart;')).length, 2);
+  assert.equal(document.texts.filter(item => item.text.startsWith('[embedded Excel chart')).length, 2);
   assert.ok(metadata.warnings.some(value => value.includes('could not read embedded Excel chart data')));
   assert.equal(metadata.artifacts.embeddedDocuments, undefined);
 });
@@ -312,7 +312,7 @@ test('PPTX resolves DrawingML symbol fonts through list, layout, master, theme a
   const { view, files, document } = await parse(source, join(dir, 'font-output'), DEFAULTS, { start: 2 });
   assert.equal(document.texts.find(text => text.sourceObject === 'deck/slides/First.xml#shape-25/paragraph-1').text, '→');
   for (const reading of ['theme →', '→ list →[U+F0AE]', 'layout →', 'master 🟓', 'presentation →',
-    '[chart: chart 🟓;', '[chart: extended chart →;', 'diagram →', 'unknown [U+F0AE]']) assert.ok(view.includes(reading), reading);
+    '[chart: chart 🟓 — inspect slides/2/image.png]', '[chart: extended chart → — inspect slides/2/image.png]', 'diagram →', 'unknown [U+F0AE]']) assert.ok(view.includes(reading), reading);
   const { mappings, unmapped } = JSON.parse(files['compatibility-audit.json']);
   assert.deepEqual(mappings.map(({ part, decoded, fontSource }) => [part, decoded, fontSource.scope, fontSource.part, fontSource.themePart]), [
     ['deck/slides/First.xml', '→', 'list-style', 'deck/slides/First.xml', undefined],

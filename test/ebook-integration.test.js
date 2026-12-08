@@ -69,13 +69,14 @@ test('missing stylesheet images stay in diagnostics without marking a reading lo
     '<style>.cover { background-image: url(missing.png) }</style><p>First chapter.</p>',
     '<p>Second chapter.</p>',
   ]);
-  const diagnostics = await read(route('diagnostics.txt'));
+  const diagnostics = await read(route('diagnostics.json'));
   const chapter = await read(route('sections/1/reading.txt'));
   assert.equal(root.facts.quality, 'not-verified');
   assert.equal(root.facts.visualOnlyObjectCount, undefined);
   assert.equal(chapter.facts.quality, 'not-verified');
-  assert.ok(diagnostics.lines.some(({ text }) => text.startsWith('EBOOK_STYLESHEET_IMAGE_UNAVAILABLE:')));
-  assert.ok(!diagnostics.lines.some(({ text }) => text.startsWith('EBOOK_IMAGE_UNAVAILABLE:')));
+  const diagnosticsText = diagnostics.lines.map(({ text }) => text).join('\n');
+  assert.ok(diagnosticsText.includes('EBOOK_STYLESHEET_IMAGE_UNAVAILABLE:'));
+  assert.ok(!diagnosticsText.includes('EBOOK_IMAGE_UNAVAILABLE:'));
 });
 
 test('known ebook reading losses follow their source chapter', async t => {
@@ -333,7 +334,7 @@ test('semantic annotation tables expose their cell text and table resource in pu
 
 test('ebook table rows preserve explicit breaks and cut whole picture and annotation markers', async t => {
   const prefix = 'x'.repeat(972);
-  const picture = '[image 1 "Description of a butterfly wing"]';
+  const picture = '[figure body/figures/1/image.png; alt="Description of a butterfly wing"]';
   const note = '[note: seasonal pattern in the wings]';
   const chapter = '<table><tr><td>North<br/>South<br/></td><td>A &lt;br&gt; B</td></tr></table>'
     + '<table><tr><td>' + prefix + '<img src="wing.png" alt="Description of a butterfly wing"/> trailing text</td>'
@@ -346,7 +347,7 @@ test('ebook table rows preserve explicit breaks and cut whole picture and annota
   assert.equal((await read(route('body/tables/1/grid.txt'))).lines[0].text, simple);
   for (const line of grid.lines) {
     assert.match(line.text, /…\[\+\d+ chars body\/tables\/2\/data\.json\]/u);
-    assert.ok(!line.text.includes('[image') && !line.text.includes('[note'));
+    assert.ok(!line.text.includes('[figure') && !line.text.includes('[note'));
     assert.ok(root.lines.some(item => item.text === line.text));
   }
   const full = await service.exportResource({
@@ -375,7 +376,7 @@ test('pictures hidden by cell previews remain related to their own row and resol
   for (const resource of [root.resourceUri, route('sections/1/reading.txt'), route('body/tables/1/grid.txt')]) {
     const full = await read(resource);
     const record = full.lines.find(line => line.text.startsWith('r2c1='));
-    assert.ok(record.text.includes('[image 1 ') && !record.text.includes('[image 2 ') && !record.text.includes('[note'));
+    assert.ok(record.text.includes('[figure body/figures/1/image.png; ') && !record.text.includes('[figure body/figures/2/image.png') && !record.text.includes('[note'));
     const window = await read(resource, { offset: record.number, limit: 1 });
     assert.deepEqual(window.references.filter(ref => ref.kind === 'image').map(ref => [ref.uri, ref.inline]),
       [[aliases[0], true], [aliases[1], false]]);
@@ -410,8 +411,8 @@ test('ebook byte fitting includes only retained image references and omits ebook
   assert.ok(window.references.every(reference => reference.role !== 'navigation'));
   assert.deepEqual(window.references.filter(reference => reference.kind === 'image' && reference.inline)
     .map(reference => reference.label), ['Image: one', 'Image: two']);
-  const source = await service.renderResource({ ...args, resourceUri: root.root + 'body/figures/1/image.png' });
-  const repeated = await service.renderResource({ ...args, resourceUri: root.root + 'body/figures/3/image.png' });
+  const source = await service.renderResource({ ...args, resourceUri: root.root + '/body/figures/1/image.png' });
+  const repeated = await service.renderResource({ ...args, resourceUri: root.root + '/body/figures/3/image.png' });
   assert.notEqual(source.resourceUri, repeated.resourceUri);
   assert.deepEqual(source.image, repeated.image);
   const options = { targetBytes: 16384, maxBytes: 51200, args: {} };

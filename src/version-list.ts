@@ -5,6 +5,16 @@ import { aborted } from './errors.js';
 import { fail } from './resource-projection-utils.js';
 import { isPrivateResourceMount, resourceUri } from './resource-uri.js';
 
+function formatBytes(bytes: number | undefined): string {
+  if (bytes === undefined) return 'size: unknown';
+  return `${bytes.toLocaleString('en-US')} B`;
+}
+
+function formatUnits(count: number | undefined, kind: 'page' | 'slide' | 'sheet' | 'section' | undefined): string {
+  if (count === undefined || !kind) return 'units: unparsed';
+  return `${count} ${kind}${count === 1 ? '' : 's'}`;
+}
+
 export async function readVersionHistory(
   registry: ResourceRegistry,
   { source, format, signal }: ServiceArgs,
@@ -34,10 +44,15 @@ export async function readVersionHistory(
   }
   if (offset > total + 1) fail('OFFSET_OUT_OF_RANGE', `Offset is beyond the ${total}-line selected view.`);
 
-  const lines = versions.map(({ version, current }) => {
-    const label = `Version ${version} (${current ? 'current' : 'historical'})`;
-    const uri = resourceUri(alias, '', version).replace(/\/$/u, '');
-    return `${label} ${uri}`;
+  const lines = versions.map(entry => {
+    const status = entry.current ? 'current' : 'historical';
+    const trigger = entry.trigger ? `; ${entry.trigger}` : '';
+    const time = entry.observedAt ?? 'unknown-time';
+    const size = formatBytes(entry.bytes);
+    const sha = entry.sourceHash ? `sha256:${entry.sourceHash.slice(0, 12)}` : 'sha256:unknown';
+    const units = formatUnits(entry.unitCount, entry.unitKind);
+    const uri = resourceUri(alias, '', entry.version);
+    return `v${entry.version} (${status}${trigger}) | ${time} | ${size} | ${sha} | ${units} | ${uri}`;
   });
   return {
     state,

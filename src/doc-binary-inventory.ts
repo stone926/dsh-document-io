@@ -26,7 +26,7 @@ export function inventoryOriginalDoc(source: OriginalDocSource, parsed: DocTextP
     const byStorage = new Map(inventory.objects.map(record => [record.locator.storage, record]));
     for (const [index, field] of fieldEvidence.entries.entries()) {
       const locator = field.locator;
-      Object.assign(field, { sourceId: `legacy-field-${field.beginCp}`, route: `legacy/fields/${index + 1}`, originalSha256: sha256 });
+      Object.assign(field, { sourceId: `binary-field-${field.beginCp}`, route: `binary/fields/${index + 1}`, originalSha256: sha256 });
       if (locator) locator.sourceSha256 = sha256;
       const sourceView = {
         originalSha256: sha256, sourceField: locator, currentViewAdmission: field.currentViewAdmission,

@@ -31,7 +31,7 @@ export function slideReadingIndex(format: string, route: string): number | undef
 }
 
 const pageImageRoute = new RegExp(String.raw`^(pages|slides)/([1-9]\d*)/${IMAGE_RESOURCE_LEAF_PATTERN}$`);
-const worksheetImageRoute = new RegExp(String.raw`^sheets/s([1-9]\d*)/ranges/([A-Z]+[1-9]\d*)-([A-Z]+[1-9]\d*)/${IMAGE_RESOURCE_LEAF_PATTERN}$`);
+const worksheetImageRoute = new RegExp(String.raw`^(?:recalculated/)?sheets/([1-9]\d*)(?:/ranges/([A-Z]+[1-9]\d*)-([A-Z]+[1-9]\d*))?/${IMAGE_RESOURCE_LEAF_PATTERN}$`);
 
 export function pageImageIndex(format: string, route: string): number | undefined {
   const match = pageImageRoute.exec(route);
@@ -48,7 +48,8 @@ export function worksheetImageSelection(state: ResourceState, route: string): Se
   const [, index, start, end] = match;
   const sheet = state.workbook?.sheetNames[Number(index) - 1];
   if (!sheet) return undefined;
-  return { sheet, range: start === end ? start! : `${start}:${end}` };
+  if (!start || !end) return { sheet };
+  return { sheet, range: start === end ? start : `${start}:${end}` };
 }
 
 type ResourceBinding = Pick<DocumentResources, 'service' | 'config' | 'registry' | 'backendIdentity'>;
@@ -61,8 +62,8 @@ export function sourceDto(state: ResourceState, version?: number, useStableAlias
     ...(version !== undefined && { version, ...(!useStableAlias && { versionRoot: resourceUri(mount, '', version) }) }) };
 }
 
-function publicAddress(uri: string) {
-  const parsed = parseResourceUri(uri);
+function publicAddress(uri: string, maxEmbeddedDepth?: number) {
+  const parsed = parseResourceUri(uri, { maxEmbeddedDepth });
   if (isPrivateResourceMount(parsed.mount)) fail('INVALID_URI', 'Resources require their document alias.');
   return parsed;
 }
@@ -79,8 +80,8 @@ async function loadResourceState(registry: ResourceBinding['registry'], mount: s
   }
 }
 
-export async function resolveResource(owner: Pick<DocumentResources, 'registry'>, { uri, signal }: { uri: string; signal?: AbortSignal }) {
-  const parsed = publicAddress(uri);
+export async function resolveResource(owner: Pick<DocumentResources, 'registry' | 'config'>, { uri, signal }: { uri: string; signal?: AbortSignal }) {
+  const parsed = publicAddress(uri, owner.config?.maxEmbeddedDepth);
   const { mount, route } = parsed;
   if (route === 'reading.txt' && parsed.version === undefined) {
     const source = await owner.registry.workbookRootSource(mount, signal);
@@ -216,7 +217,7 @@ async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source
 
 export async function bindResource(owner: ResourceBinding, args: ServiceArgs, selectedText = false): Promise<BoundResource> {
   aborted(args.signal);
-  const parsed = args.resourceUri ? publicAddress(args.resourceUri) : undefined;
+  const parsed = args.resourceUri ? publicAddress(args.resourceUri, owner.config.maxEmbeddedDepth) : undefined;
   if (parsed?.route === VERSION_HISTORY_ROUTE) fail('RESOURCE_TYPE_MISMATCH', 'The version list is available as a text reading.');
   const refresh = parsed && args.expectedResourceMount === undefined && followsDocumentAlias(parsed);
   const borrowed = owner.service.routedSnapshot?.(args.source);

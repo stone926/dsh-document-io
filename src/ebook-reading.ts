@@ -23,7 +23,7 @@ const RESERVED_START = new RegExp(
   + '|\\s*#{1,6}\\s|\\s*>)',
   'iu',
 );
-const INLINE_RESERVED = /\[(?=(?:note:|\/note\]|small:|image \d|glyph image \d|inline image \d|media \d|formula:|noteref\b|Nested table \d|code\]|\/code\]|sidebar\]|\/sidebar\]))/giu;
+const INLINE_RESERVED = /\[(?=(?:note:|\/note\]|small:|figure |image \d|glyph image \d|inline image \d|media \d|formula:|noteref\b|Nested table \d|code\]|\/code\]|sidebar\]|\/sidebar\]))/giu;
 export function escapeEbookInline(text: string) {
   return text.replace(INLINE_RESERVED, '\\[').replace(/<(\/?(?:em|i)>)/giu, '\\<$1');
 }

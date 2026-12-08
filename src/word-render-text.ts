@@ -123,7 +123,11 @@ function emitRecordTable(table: WordProjectedTable, ctx: Context, flow: Flow, ur
     throw error;
   }
   const startLine = flow.lineCount + 1;
-  appendLine(flow, `[table ${rows}x${columns}]`, ctx);
+  const legendNeeded = rendered.format === 'records' && !flow.generated.some(entry => entry.reason === 'table coordinate legend');
+  const tableMarker = legendNeeded
+    ? `[table ${object.route}/grid.txt; ${rows}x${columns}; coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)]`
+    : `[table ${rows}x${columns}]`;
+  appendLine(flow, tableMarker, ctx);
   flow.generated.push({ startLine, endLine: startLine, reason: 'table dimensions' });
   let previousTextRow = 0;
   for (const { line, row, columns: sourceColumns } of rendered.attribution) {

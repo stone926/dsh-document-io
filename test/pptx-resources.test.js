@@ -98,7 +98,7 @@ test('PPTX cover evidence follows layer order and validated opacity', async t =>
   assert.doesNotMatch(lines, /Covered author text/u);
   assert.match(lines, /Through transparent image/u);
   assert.match(lines, /In front of image/u);
-  const records = await app.readResource({ ...args, resourceUri: read.root + 'slides/1/data.json', limit: 250 });
+  const records = await app.readResource({ ...args, resourceUri: read.root + '/slides/1/data.json', limit: 250 });
   assert.ok(JSON.parse(records.lines.map(line => line.text).join('\n')).records.some(({ item }) =>
     item.text === 'Covered author text' && item.occluded === true));
 });
@@ -119,9 +119,9 @@ test('PPTX exposes visual layers beside a table and keeps numeric overlay rows a
   const { app, args } = await service(t, Buffer.from(zipSync(parts)));
   const read = await app.readResource({ ...args, page: 1, limit: 80 });
   const lines = read.lines.map(line => line.text).join('\n');
-  assert.match(lines, /positioned drawing overlays; overlaps another table; view="image" page=1/u);
+  assert.match(lines, /positioned drawing overlays; overlaps another table; inspect slides\/1\/image\.png/u);
   assert.match(lines, /r1c1="9\.14" r1c2="9\.15"/u);
-  const data = await app.readResource({ ...args, resourceUri: read.root + 'slides/1/tables/2/data.json', limit: 250 });
+  const data = await app.readResource({ ...args, resourceUri: read.root + '/slides/1/tables/2/data.json', limit: 250 });
   const evidence = JSON.parse(data.lines.map(line => line.text).join('\n'));
   assert.equal(evidence.firstRowStyle, true);
   assert.equal(evidence.projection.sourceHeader, false);
@@ -145,8 +145,8 @@ test('PPTX binds independent equations to literal gaps in a single line and loca
   const read = await app.readResource({ ...args, page: 1, limit: 80 });
   const lines = read.lines.map(line => line.text).join('\n');
   assert.match(lines, /^For \$x\$ and \$y\$ define\.$/mu);
-  assert.match(lines, /^\[positioned equation; verify text association; view="image" page=1\] \$z\$$/mu);
-  const detail = await app.readResource({ ...args, resourceUri: read.root + 'slides/1/data.json', limit: 250 });
+  assert.match(lines, /^\[positioned equation; verify text association — inspect slides\/1\/image\.png\] \$z\$$/mu);
+  const detail = await app.readResource({ ...args, resourceUri: read.root + '/slides/1/data.json', limit: 250 });
   const records = JSON.parse(detail.lines.map(line => line.text).join('\n')).records.map(({ item }) => item);
   const prose = records.find(item => item.text === 'For    and    define.');
   assert.deepEqual(prose.prov[0].readingPosition.formulas.map(({ sourceObject, start, end }) => [sourceObject, start, end]), [
@@ -178,24 +178,24 @@ test('positioned decoded equation previews remain available as table cell eviden
   const view = item => item.lines.map(line => line.text).join('\n');
   const reading = await app.readResource({ ...args, page: 1, limit: 150 });
   assert.match(view(reading), /r2c1="\$x\$"/u);
-  assert.match(view(reading), /1 positioned formula outside the grid; view="image" page=1/u);
+  assert.match(view(reading), /1 positioned formula outside the grid; inspect slides\/1\/image\.png/u);
   assert.match(view(reading), /^\$z\$$/mu);
   assert.doesNotMatch(view(reading), /\[(?:figure|equation preview) slides\/1\/figures\/2\//u);
   assert.match(view(reading), /\[equation preview slides\/1\/figures\/3\/image\.png\]/u);
-  const grid = await app.readResource({ ...args, resourceUri: reading.root + 'slides/1/tables/1/grid.txt' });
+  const grid = await app.readResource({ ...args, resourceUri: reading.root + '/slides/1/tables/1/grid.txt' });
   assert.ok(grid.references.some(reference => reference.label === 'Saved formula previews by cell'));
   assert.ok(grid.references.some(reference => reference.label === 'Slide text with positioned formulas'));
   const path = 'slides/1/figures/2/image.png';
-  const evidence = await app.readResource({ ...args, resourceUri: reading.root + 'slides/1/tables/1/data.json', limit: 150 });
+  const evidence = await app.readResource({ ...args, resourceUri: reading.root + '/slides/1/tables/1/data.json', limit: 150 });
   const data = JSON.parse(view(evidence));
   assert.deepEqual(data.formulaPreviews, [{ row: 1, column: 0, picture: 'slide:1:pictures:2', resource: path }]);
   assert.equal(data.formulaOverlaySources.length, 1);
-  const image = await app.renderResource({ ...args, resourceUri: reading.root + path });
+  const image = await app.renderResource({ ...args, resourceUri: `${reading.root}/${path}` });
   assert.deepEqual(image.image, png);
   const exported = await app.exportResource({ ...args, pages: '1', exportFormat: 'html' });
   assert.ok(exported.assetRecords.some(entry => entry.sourceRoute === path && entry.status === 'available'));
   assert.ok(!exported.mainFiles[0].data.toString().includes(path));
-  const html = await app.exportResource({ ...args, resourceUri: reading.root + 'slides/1/tables/1/table.html', exportFormat: 'html', includeEvidence: true });
+  const html = await app.exportResource({ ...args, resourceUri: reading.root + '/slides/1/tables/1/table.html', exportFormat: 'html', includeEvidence: true });
   const evidenceFiles = new Map(html.evidenceFiles.map(entry => [entry.name, entry.data]));
   assert.equal(JSON.parse(evidenceFiles.get('tables/slides/1/tables/1/data.json')).formulaPreviews[0].resource, path);
   assert.deepEqual(html.assetFiles[0].data, png);
@@ -229,13 +229,13 @@ test('embedded Office routes expose native reading and are bound to the verified
   const digest = createHash('sha256').update(child).digest('hex').slice(0, 12);
   const route = `embedded/${digest}.pptx`;
   const stableUri = `docio://${parent.source.mount}/${route}`;
-  const root = stableUri + '/versions/1/';
-  const uri = root + 'reading.txt';
+  const root = stableUri + '/versions/1';
+  const uri = `${root}/reading.txt`;
   assert.ok(reading.includes(`[embedded PPTX ${uri}]`), reading);
   assert.ok(parent.references.some(reference => reference.uri === uri && reference.inline));
-  const index = await app.readResource({ ...args, resourceUri: parent.root + 'slides/1/embedded-documents/index.txt' });
+  const index = await app.readResource({ ...args, resourceUri: parent.root + '/slides/1/embedded-documents/index.txt' });
   assert.match(index.lines[0].text, /PPTX/);
-  const evidence = await app.readResource({ ...args, resourceUri: parent.root + 'slides/1/embedded-documents/data.json', limit: 200 });
+  const evidence = await app.readResource({ ...args, resourceUri: parent.root + '/slides/1/embedded-documents/data.json', limit: 200 });
   const [placement, duplicate] = JSON.parse(evidence.lines.map(line => line.text).join('\n'));
   assert.equal(placement.relationshipId, 'object');
   assert.equal(placement.relatedPart, 'ppt/embeddings/object.bin');
@@ -253,7 +253,7 @@ test('embedded Office routes expose native reading and are bound to the verified
   assert.equal(nested.root, root);
   assert.equal(nested.resourceUri, uri);
   assert.match(nested.lines.map(line => line.text).join('\n'), /Second slide only/);
-  const imageUri = nested.root + 'slides/1/figures/1/image.png';
+  const imageUri = nested.root + '/slides/1/figures/1/image.png';
   const image = await app.renderResource({ ...args, resourceUri: imageUri });
   assert.equal(image.width, 1);
   const imageExport = await app.exportResource({ ...args, resourceUri: imageUri, exportFormat: 'png' });
@@ -313,21 +313,21 @@ test('embedded filenames preserve a unique original and use payload hashes for d
   }
   assert.ok(wholeText.includes(`[embedded DOCX docio://${selected.source.mount}/${hashRoute(second)}/versions/1/reading.txt]`), wholeText);
   assert.doesNotMatch(wholeText, /embedded\/duplicate\.docx/i);
-  const uri = selected.root.replace(/versions\/\d+\/$/, '') + originalRoute;
+  const uri = `${selected.root.replace(/\/versions\/\d+$/, '')}/${originalRoute}`;
   const canonical = await app.resolveResource({ uri });
   assert.equal(canonical.sourcePath, args.source.path);
   assert.equal(canonical.format, 'docx');
   const childArgs = { ...args, format: 'docx', resourceUri: uri };
   const child = await app.readResource({ ...childArgs, limit: 1 });
   assert.equal(child.lines[0].text, 'First embedded paragraph');
-  assert.equal(child.root, uri + '/versions/1/');
+  assert.equal(child.root, uri + '/versions/1');
   assert.equal(child.resourceUri, uri + '/versions/1/reading.txt');
   const explicit = await app.readResource({ ...childArgs, resourceUri: uri + '/reading.txt', limit: 1 });
   assert.deepEqual(explicit, child);
   const next = await app.readResource({ ...childArgs, resourceUri: uri + '/reading.txt', offset: 2, limit: 1 });
   assert.equal(next.lines[0].text, 'Second embedded paragraph');
-  assert.deepEqual(await app.readResource({ ...args, resourceUri: whole.root.slice(0, -1), limit: 1 }),
-    await app.readResource({ ...args, resourceUri: whole.root + 'reading.txt', limit: 1 }));
+  assert.deepEqual(await app.readResource({ ...args, resourceUri: whole.root, limit: 1 }),
+    await app.readResource({ ...args, resourceUri: whole.root + '/reading.txt', limit: 1 }));
 });
 
 test('public PPTX single-slide reads skip corrupt unselected slides and publish only scoped evidence', async t => {
@@ -343,10 +343,10 @@ test('public PPTX single-slide reads skip corrupt unselected slides and publish 
   assert.equal(journal.sealed, false);
   assert.deepEqual(failures, {});
   assert.ok(Object.keys(resources).every(route => route.startsWith('slides/2/')));
-  assert.ok(resources['slides/2/compatibility-audit.json'].raw.unmapped.every(source => source.slide === 2));
+  assert.ok(resources['slides/2/diagnostics.json'].raw.compatibilityAudit.unmapped.every(source => source.slide === 2));
   const tableSource = resources['slides/2/tables/1/data.json'].raw;
   assert.match(tableSource.data.table_cells.find(cell => cell.formulaSource).formulaSource, /^slide:2:texts:/);
-  const image = await app.renderResource({ ...args, resourceUri: selected.root + 'slides/2/figures/1/image.png' });
+  const image = await app.renderResource({ ...args, resourceUri: selected.root + '/slides/2/figures/1/image.png' });
   assert.equal(image.width, 1);
   assert.equal(image.height, 1);
   const replay = await app.readResource({ ...args, resourceUri: selected.resourceUri, limit: 200 });
@@ -372,7 +372,7 @@ test('selected and full PPTX publication agree on slide-local routes, evidence a
   const earlyState = await early.app.resources.registry.load(first.source.mount), lateState = await late.app.resources.registry.load(last.source.mount);
   const scoped = state => Object.fromEntries(Object.entries(state.resources).filter(([route]) => route.startsWith('slides/2/')));
   assert.deepEqual(scoped(earlyState), scoped(lateState));
-  assert.equal(earlyState.resources['slides/2/reading.txt'].sourceAccounting.issuesUri, `docio://${first.source.mount}/slides/2/diagnostics.txt`);
+  assert.equal(earlyState.resources['slides/2/reading.txt'].sourceAccounting.issuesUri, `docio://${first.source.mount}/slides/2/diagnostics.json`);
   assert.equal(earlyState.resources['slides/2/reading.txt'].sourceAccounting.coverageUri, `docio://${first.source.mount}/slides/2/source-map.json`);
   const concurrent = await service(t, bytes);
   const [wholeParallel, selectedParallel] = await Promise.all([
@@ -450,7 +450,7 @@ test('published PPTX pictures resolve checked slices from one pack after a servi
   await app.close();
   const restarted = new DocumentService({}, { workspace });
   t.after(() => restarted.close());
-  const render = route => restarted.renderResource({ ...args, resourceUri: reading.root + route, imageOutput: 'attachment' });
+  const render = route => restarted.renderResource({ ...args, resourceUri: `${reading.root}/${route}`, imageOutput: 'attachment' });
   assert.deepEqual((await render(routes[1])).image, jpeg[1]);
   const filePath = join(directory, locations[0].file);
   const bytes = await readFile(filePath);
@@ -503,12 +503,12 @@ for (const readMaxLineLength of [18, 26]) test(`narrow PPTX readings keep tables
       assert.ok(lines.some(line => line.text.includes(token)), `complete ${token} at width ${readMaxLineLength}`);
     }
     for (const name of [table, figure]) {
-      const ref = read.references.find(item => item.uri === read.root + name);
+      const ref = read.references.find(item => item.uri === `${read.root}/${name}`);
       assert.equal(ref?.status, 'available');
       assert.equal(ref.inline, false);
     }
   }
-  const png = await app.renderResource({ ...args, resourceUri: slide.root + figure });
+  const png = await app.renderResource({ ...args, resourceUri: `${slide.root}/${figure}` });
   assert.deepEqual([png.width, png.height], [1, 1]);
   const exported = await app.exportResource({ ...args, exportFormat: 'text', pages: '2', include_assets: true, includeEvidence: true });
   assert.ok(exported.assetRecords.some(record => record.sourceRoute === figure && record.status === 'available'));
@@ -520,7 +520,7 @@ for (const readMaxLineLength of [18, 26]) test(`narrow PPTX readings keep tables
 test('whole-deck table formula pointers resolve against published structure and map IDs', async t => {
   const { app, args } = await service(t, file());
   const read = await app.readResource(args);
-  const json = async route => JSON.parse((await app.exportResource({ ...args, exportFormat: 'json', resourceUri: read.root + route })).mainFiles[0].data);
+  const json = async route => JSON.parse((await app.exportResource({ ...args, exportFormat: 'json', resourceUri: `${read.root}/${route}` })).mainFiles[0].data);
   const whole = await json('data.json');
   const map = await json('source-map.json');
   const table = await json('slides/2/tables/1/data.json');
@@ -529,9 +529,9 @@ test('whole-deck table formula pointers resolve against published structure and 
   assert.equal(rawTable.data.table_cells.find(cell => cell.formulaSource).formulaSource, formula.formulaSource);
   const source = whole.texts.find(item => item.self_ref === formula.formulaSource);
   assert.equal(source.text, '$x+1$');
-  assert.ok(map.blocks.some(block => block.blockId === table.self_ref && block.locations[0].page === 2));
+  assert.ok(map.entries.some(block => block.blockId === table.self_ref && block.page === 2));
   const objectIds = new Set([...whole.texts, ...whole.tables, ...whole.pictures].map(item => item.self_ref));
-  assert.ok(map.blocks.filter(block => /:(texts|tables|pictures):/u.test(block.blockId)).every(block => objectIds.has(block.blockId)));
+  assert.ok(map.entries.filter(block => /:(texts|tables|pictures):/u.test(block.blockId)).every(block => objectIds.has(block.blockId)));
 });
 
 test('published presentation evidence keeps formatting and cursors across a restart and verifies data bytes', async t => {
@@ -541,9 +541,9 @@ test('published presentation evidence keeps formatting and cursors across a rest
   const registry = app.resources.registry;
   const state = await registry.load(root.source.mount);
   const directory = await registry.directory(state.mount);
-  const inlineEvidence = ['slides/2/figures/1/meta.json', 'slides/2/tables/1/data.json', 'slides/2/compatibility-audit.json'];
+  const inlineEvidence = ['slides/2/figures/1/meta.json', 'slides/2/tables/1/data.json', 'slides/2/diagnostics.json'];
   const routes = ['data.json', 'source-map.json', 'slides/2/data.json', 'slides/2/source-map.json', ...inlineEvidence];
-  const windows = await Promise.all(routes.map(route => app.readResource({ ...args, resourceUri: root.root + route, limit: 5 })));
+  const windows = await Promise.all(routes.map(route => app.readResource({ ...args, resourceUri: `${root.root}/${route}`, limit: 5 })));
   for (const base of ['', 'slides/2/']) {
     const data = state.resources[base + 'data.json'];
     const reading = state.resources[base + 'reading.txt'];
@@ -564,7 +564,7 @@ test('published presentation evidence keeps formatting and cursors across a rest
   }
   for (const [index, route] of routes.entries()) {
     const first = windows[index];
-    const selected = { ...args, resourceUri: root.root + route };
+    const selected = { ...args, resourceUri: `${root.root}/${route}` };
     const next = await restarted.readResource({ ...selected, offset: 6, limit: 5 });
     const json = (await restarted.exportResource({ ...selected, exportFormat: 'json' })).mainFiles[0].data;
     const text = (await restarted.exportResource({ ...selected, exportFormat: 'text' })).mainFiles[0].data;
@@ -584,7 +584,7 @@ test('published presentation evidence keeps formatting and cursors across a rest
   for (const exportFormat of formats) outputs.push((await restarted.exportResource({ ...body, exportFormat })).mainFiles[0].data);
   const dataPath = join(directory, state.resources['data.json'].presentationEvidence.artifact);
   await writeFile(dataPath, '{}');
-  const data = { ...args, resourceUri: root.root + 'data.json' };
+  const data = { ...args, resourceUri: root.root + '/data.json' };
   await assert.rejects(restarted.readResource(data), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
   await assert.rejects(restarted.exportResource({ ...data, exportFormat: 'json' }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
   await assert.rejects(restarted.exportResource({ ...body, exportFormat: 'json' }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
@@ -707,8 +707,8 @@ for (const tablePreview of [false, true]) test(`whole-presentation ${tablePrevie
   assert.ok(!group.assetRecords.some(record => record.sourceRoute === 'slides/2/figures/1/image.png' && record.status === 'available'));
   if (tablePreview) {
     const evidence = new Map(group.evidenceFiles.map(file => [file.name, file.data]));
-    const preview = JSON.parse(evidence.get('tables/slides/2/tables/1/document/data.json')).formulaPreviews[0];
-    assert.equal(preview.resource, 'slides/2/figures/1/document-meta.json');
+    const preview = JSON.parse(evidence.get('tables/slides/2/tables/1/data.json')).formulaPreviews[0];
+    assert.equal(preview.resource, 'slides/2/figures/1/meta.json');
     assert.equal(JSON.parse(evidence.get(`tables/${preview.resource}`)).limitation, 'embedded-image-total-byte-budget');
   }
   const selectedExport = await first.app.exportResource({ ...first.args, exportFormat: 'text', pages: '2', include_assets: true });
@@ -723,23 +723,22 @@ for (const tablePreview of [false, true]) test(`whole-presentation ${tablePrevie
   assert.deepEqual(early, page);
   const state = await first.app.resources.registry.load(page.source.mount);
   const base = 'slides/2/figures/1';
-  assert.equal(state.resources[`${base}/document-meta.json`].raw.limitation, 'embedded-image-total-byte-budget');
   assert.equal(state.resources[`${base}/meta.json`].raw.evidence, 'embedded-asset');
   if (tablePreview) {
     const table = await first.app.exportResource({ ...first.args, exportFormat: 'json', include_assets: true,
-      resourceUri: page.root + 'slides/2/tables/1/data.json' });
+      resourceUri: `${page.root}/slides/2/tables/1/data.json` });
     const preview = JSON.parse(table.mainFiles[0].data).formulaPreviews[0];
     assert.equal(preview.resource, `${base}/image.png`);
     assert.deepEqual(table.assetFiles[0]?.data, jpeg[1]);
   }
-  const resourceUri = page.root + `${base}/image.png`;
+  const resourceUri = `${page.root}/${base}/image.png`;
   const read = await first.app.renderResource({ ...first.args, resourceUri, imageOutput: 'attachment' });
   assert.equal(read.resourceUri, resourceUri);
   assert.deepEqual([read.width, read.height, read.mimeType], [250, 160, 'image/jpeg']);
   assert.deepEqual(read.image, jpeg[1]);
   const standard = await service(t, bytes);
   const standardPage = await standard.app.readResource({ ...standard.args, page: 2 });
-  const explicit = await standard.app.exportResource({ ...standard.args, resourceUri: standardPage.root + `${base}/image.png`, exportFormat: 'png' });
+  const explicit = await standard.app.exportResource({ ...standard.args, resourceUri: `${standardPage.root}/${base}/image.png`, exportFormat: 'png' });
   const png = explicit.mainFiles.find(file => file.name === 'image.png').data;
   assert.equal((await sharp(png).metadata()).format, 'png');
   assert.deepEqual(await sharp(png).raw().toBuffer(), await sharp(jpeg[1]).raw().toBuffer());

@@ -139,11 +139,11 @@ test('Word reads the selected font mapping and reports competing evidence for al
   assert.match(rendered, /Math .*\\beta\\beta/);
   assert.match(rendered, /ββ Bullet/);
   assert.match(rendered, /Font mappings disagree for 8 characters.*"β" \(reverse-cmap\).*"🗐" \(declared-font-map 0x34\)/);
-  const issues = await service.readResource({ ...args, resourceUri: candidate.root + 'issues.txt', limit: 500 });
+  const issues = await service.readResource({ ...args, resourceUri: candidate.root + '/issues.txt', limit: 500 });
   const ledger = issues.lines.map(line => line.text).join('\n');
   assert.match(ledger, /SYMBOL_PUA_CONFLICT: 8 occurrences; 5 source objects/);
   assert.match(ledger, /2 conflicting source characters. For one occurrence, reading uses "β" \(reverse-cmap\) for U\+F034. Other candidates include "🗐"/);
-  const details = await service.readResource({ ...args, resourceUri: candidate.root + symbol.route + '/data.json', limit: 500 });
+  const details = await service.readResource({ ...args, resourceUri: `${candidate.root}/${symbol.route}/data.json`, limit: 500 });
   const data = JSON.parse(details.lines.map(line => line.text).join('\n'));
   assert.deepEqual(data.issues.find(issue => issue.code === 'SYMBOL_PUA_CONFLICT').details.mappings[0].conflict, proofs[1].conflict);
 });

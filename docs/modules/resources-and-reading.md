@@ -4,7 +4,7 @@
 
 | 职责 | 源码入口 | 代表测试 |
 | --- | --- | --- |
-| 资源协调、绑定与版本索引 | [document-resources.ts](../../src/document-resources.ts)、[resource-binding.ts](../../src/resource-binding.ts)、[version-list.ts](../../src/version-list.ts)、[embedded-office-resources.ts](../../src/embedded-office-resources.ts) | [resources-v4.test.js](../../test/resources-v4.test.js)、[alias-revisions.test.js](../../test/alias-revisions.test.js)、[version-list.test.js](../../test/version-list.test.js) |
+| 资源协调、绑定与版本索引 | [document-resources.ts](../../src/document-resources.ts)、[resource-binding.ts](../../src/resource-binding.ts)、[resource-index.ts](../../src/resource-index.ts)、[version-list.ts](../../src/version-list.ts)、[embedded-office-resources.ts](../../src/embedded-office-resources.ts) | [resources-v4.test.js](../../test/resources-v4.test.js)、[alias-revisions.test.js](../../test/alias-revisions.test.js)、[version-list.test.js](../../test/version-list.test.js)、[virtual-resource-system.test.js](../../test/virtual-resource-system.test.js) |
 | 阅读事实、语义告警与窗口候选 | [reading-facts.ts](../../src/reading-facts.ts)、[reading-semantics.ts](../../src/reading-semantics.ts)、[reading-navigation.ts](../../src/reading-navigation.ts)、[resource-window.ts](../../src/resource-window.ts)、[resource-projection.ts](../../src/resource-projection.ts) | [core-facts.test.js](../../test/core-facts.test.js)、[core-facts-regressions.test.js](../../test/core-facts-regressions.test.js) |
 | PDF 原生文字提取与页级路由 | [pdf-worker-client.ts](../../src/pdf-worker-client.ts)、[pdf-worker.ts](../../src/pdf-worker.ts)、[pdf-resources.ts](../../src/pdf-resources.ts)、[pdf-routes.ts](../../src/pdf-routes.ts)、[pdf-reading-artifact.ts](../../src/pdf-reading-artifact.ts)、[pdf-native-*.ts](../../src/pdf-native-extraction.ts)、[pdfium-engine*.ts](../../src/pdfium-engine.ts) | [pdf-document-reading.test.js](../../test/pdf-document-reading.test.js)、[pdf-native-projection.test.js](../../test/pdf-native-projection.test.js)、[pdf-native-service.test.js](../../test/pdf-native-service.test.js)、[pdfium-public-reading.test.js](../../test/pdfium-public-reading.test.js) |
 
@@ -13,9 +13,10 @@
 - 文档以文件名别名挂载（`docio://<alias>/<route>`，默认叶为 `reading.txt`）；同工作区内按 `sourceIdentity` + `world`（PDF 另含 `scope`）分配别名，同名文件以父目录或序号消歧。
 - 每个公开别名维护递增整数版本并指向对应的私有 mount：
   - 首次观察到来源字节变化前，返回地址保持未版本化别名；变化之后默认返回锁定版本号的地址（`docio://<alias>/versions/<N>/<route>`）。
-  - `docio://<alias>/versions` 分页列出已提交版本，仅做来源权限探测与索引读取，不触发解析。
+  - `docio://<alias>/versions` 分页列出已提交版本（含状态、触发原因、观测时间、字节大小、短 SHA-256、单元计数与版本根 URI），仅做来源权限探测与索引读取，不触发解析。
 - 绑定状态包含阅读配方（`ReadingRecipe`：`version`、行宽、`renderDpi`、`officeInputPolicy`、`grid`、后端指纹及 Office 代次）。配方变化时原路径可重建新绑定，历史版本保留旧表示。
-- PPTX 中的嵌入 Office 文档挂载在 `<parent>/embedded/<name>`，递归深度受 `maxEmbeddedDepth`（默认 `4`）控制，访问时重新授权最外层来源。
+- PPTX 中的嵌入 Office 文档挂载在 `<parent>/embedded/<name>`，递归深度受 `maxEmbeddedDepth`（默认 `4`）控制，在 `parseResourceUri` 与提取层共享校验，访问时重新授权最外层来源。
+- `parseResourceUri` 将合法 URI 归类为三级节点（Level A 文档/版本/嵌入/基线根、Level B 结构单元/对象容器、Level C 终端叶），折叠路由段多余连续斜线，并对 `<mount>` 中的未编码空格与括号执行幂等重编码匹配；图像叶多 DPI 变体按 `dpi` 保存在 `ImageResource.variants` 中，公开路由统一为规范 `<base>/image.png`。
 
 ## 结构化阅读事实与窗口候选
 
@@ -41,9 +42,9 @@
 
 | 路由 | 含义 |
 | --- | --- |
-| `reading.txt` / `versions` / `versions/<N>/...` | 根阅读正文、版本列表、指定历史版本 |
-| `pages/<n>/reading.txt`, `pages/<n>/image.png`, `pages/<n>/{data,source-map}.json` | PDF 物理页正文、页图与页级证据 |
-| `slides/<n>/reading.txt`, `slides/<n>/image.png`, `slides/<n>/figures/<k>/image.png`, `slides/<n>/tables/<k>/grid.txt` | 演示稿单页正文、页图、内嵌图与表格 |
-| `sheets/s<N>/reading.txt`, `sheets/s<N>/ranges/<A1-B2>/{reading.txt,grid.txt,image.png}`, `sheets/s<N>/cells/<A1>.json`, `.../recalculated/...` | 工作表/选区正文、网格、区域图、单格详情与重算结果 |
-| `sections/<n>/reading.txt`, `body/figures/<n>/image.png` | 电子书章节正文与内嵌图 |
-| `index.txt`, `diagnostics.txt`, `issues.txt`, `data.json`, `source-map.json`, `page-index.json` | 目录、诊断、结构数据与来源映射 sidecar |
+| `reading.txt` / `index.txt` / `versions` / `versions/<N>` | 根阅读正文、四段式全景导航单、版本账本、指定历史版本根 |
+| `issues.txt` / `diagnostics.json` / `source-map.json` / `data.json` / `provenance.json` | 按影响度分组问题账本、结构化诊断与覆盖率、按行单调递增紧凑来源映射、结构化 IR、转换/嵌入血统 |
+| `pages/<n>/{reading.txt,image.png,data.json,source-map.json,diagnostics.json}` | PDF 物理页正文、页图（支持按需 `dpi`）与页级证据 |
+| `slides/<n>/{reading.txt,notes.txt,image.png,data.json,source-map.json,diagnostics.json}`, `slides/<n>/figures/<k>/{image.png,meta.json}`, `slides/<n>/tables/<k>/{grid.txt,table.html,data.json}`, `embedded-documents/{index.txt,data.json}` | 演示稿单页正文、演讲者备注、页图、内嵌图、表格与嵌入件清单 |
+| `audit.json`, `sheets/<N>/{reading.txt,grid.txt,image.png,data.json,audit.json,source-map.json,diagnostics.json}`, `sheets/<N>/cells/<A1>.json`, `sheets/<N>/ranges/<A1-B2>/...`, `recalculated/...` | 工作簿审计、工作表/选区正文、网格、区域图、提取 IR、单格详情与同构重算基线 |
+| `sections/<n>/{reading.txt,meta.json}`, `body/figures/<k>/{image.png,meta.json}`, `body/tables/<k>/{grid.txt,table.html,data.json}` | 电子书章节正文、元数据、内嵌图与表格 |

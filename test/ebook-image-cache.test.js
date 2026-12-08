@@ -165,7 +165,7 @@ test('public image reads reuse normalized bytes and recheck source/original evid
   const archived = await service.renderResource({ ...args, resourceUri: uri, expectedResourceMount: binding.mount });
   assert.equal(archived.resourceUri, uri);
   assert.deepEqual(archived.image, first.image);
-  const archivedLazy = await service.renderResource({ ...args, resourceUri: root.root + secondRoute });
+  const archivedLazy = await service.renderResource({ ...args, resourceUri: `${root.root}/${secondRoute}` });
   assert.equal(archivedLazy.source.version, root.source.version);
   const refreshed = await service.renderResource({ ...args, resourceUri: aliasImage });
   assert.deepEqual(refreshed.image, first.image);
@@ -193,7 +193,7 @@ test('inline SVG and data-URI images preserve exact original evidence with nativ
   assert.equal(svgInput.dependencies[0].sha256, hash(image));
   const directory = await registry.directory(svgState.mount);
   assert.deepEqual((await readdir(directory)).filter(name => name.endsWith('.bin')).sort(), [inlineInput.artifact, svgInput.artifact, 'source.bin'].sort());
-  const uri = root.root + svgRoute;
+  const uri = `${root.root}/${svgRoute}`;
   const preview = await service.renderResource({ ...args, resourceUri: uri, imageOutput: 'attachment' });
   assert.deepEqual(await sharp(preview.image).removeAlpha().raw().toBuffer(), await sharp(image).raw().toBuffer());
   assert.deepEqual((await service.renderResource({ ...args, resourceUri: uri })).image, preview.image);

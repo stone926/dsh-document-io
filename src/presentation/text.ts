@@ -6,7 +6,7 @@ import { codePointLength, escapeLine, quote } from './escape.js';
 import { footerLimit, renderFooter } from './footer.js';
 import { displayResourceRoot, isDocumentReading, renderHeader, sourceChangeNotes } from './header.js';
 import { renderNotes } from './notes.js';
-import { renderRelated } from './related.js';
+import { renderExplore, renderRelated } from './related.js';
 
 const PREAMBLE_LIMIT = 1024;
 const MERGE_LIMIT = 8;
@@ -109,7 +109,7 @@ export interface Envelope {
   footerResourceUri?: string;
 }
 
-export function readingPreamble(value: Pick<DocioTextValue, 'root' | 'source' | 'sourceChanged' | 'versionHistoryHelp'>) {
+export function readingPreamble(value: Pick<DocioTextValue, 'root' | 'source' | 'sourceChanged' | 'versionHistoryHelp' | 'sheetReorderedNote'>) {
   const changes = sourceChangeNotes(value);
   const changeLength = changes.reduce((size, line) => size + 1 + codePointLength(line), 0);
   const limit = PREAMBLE_LIMIT + codePointLength(displayResourceRoot(value)) + changeLength;
@@ -118,14 +118,23 @@ export function readingPreamble(value: Pick<DocioTextValue, 'root' | 'source' | 
 
 export function textEnvelope(value: DocioTextValue): Envelope {
   const { changes, limit } = readingPreamble(value);
-  const notes = renderNotes(value.notes, value.omitted, isDocumentReading(value) && value.offset === 1);
+  const docStart = isDocumentReading(value) && value.offset === 1;
+  const showIndexHint = isDocumentReading(value) && value.offset > 1;
+  const explore = docStart ? renderExplore(value.explore) : undefined;
+  const notes = renderNotes(value.notes, value.omitted, docStart);
   const related = renderRelated(value.root, value.related, value.omitted.related);
   const introduction = contextIntro(value.context);
   const merges = renderMerges(value.context?.merges);
   return {
     path: value.source.displayPath,
-    preamble: [...changes, renderHeader(value, value.notes.length > 0), ...notes, ...(related ? [related] : []),
-      ...(introduction ? [introduction] : [])],
+    preamble: [
+      ...changes,
+      renderHeader(value, value.notes.length > 0, undefined, showIndexHint),
+      ...(explore ? [explore] : []),
+      ...notes,
+      ...(related ? [related] : []),
+      ...(introduction ? [introduction] : []),
+    ],
     preambleLimit: limit,
     context: [...(value.context?.lines.map(numberedLine) ?? []), ...(merges ? [merges] : [])],
     footer: renderFooter(value),

@@ -184,7 +184,7 @@ test('two image-cell tables of one slide keep their own alert facts', async t =>
   }
   assert.equal(whole.facts.visualOnlyObjectCount, 4);
   assert.equal(slide.facts.visualOnlyObjectCount, 4);
-  const evidence = await service.readResource({ ...args, resourceUri: whole.root + 'diagnostics.txt' });
+  const evidence = await service.readResource({ ...args, resourceUri: whole.root + '/diagnostics.json' });
   assert.equal(evidence.facts.visualOnlyObjectCount, undefined);
 });
 

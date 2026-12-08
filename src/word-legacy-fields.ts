@@ -44,7 +44,7 @@ export function legacyFieldResource(inventory: LegacyFieldInventory | undefined,
     }
     return lines;
   };
-  if (['legacy/fields/index.txt','legacy/fields/reading.txt','legacy/fields/data.json'].includes(route)) {
+  if (['binary/fields/index.txt','binary/fields/reading.txt','binary/fields/data.json'].includes(route)) {
     if (route.endsWith('data.json')) return result(JSON.stringify(inventory ?? {entries:[],status:'unavailable'},null,2).split('\n'),inventory ?? {entries:[]},'original DOC field inventory');
     const lines = [`Original DOC main-story fields: ${entries.length}`,boundary];
     if (!inventory) lines.push('Original field mapping evidence is unavailable.');
@@ -56,7 +56,7 @@ export function legacyFieldResource(inventory: LegacyFieldInventory | undefined,
     }
     if (groups.size) {
       const from=references.length,start=lines.length+1;
-      lines.push(`Diagnostics: ${ref('legacy/fields/data.json','Original DOC field inventory','data')}`);
+      lines.push(`Diagnostics: ${ref('binary/fields/data.json','Original DOC field inventory','data')}`);
       for (const {message,count} of groups.values()) lines.push(`${message}${count>1 ? ` (${count} occurrences)` : ''}`);
       bindRange(from,start,lines.length);
     }
@@ -71,7 +71,7 @@ export function legacyFieldResource(inventory: LegacyFieldInventory | undefined,
     }
     return result(lines,inventory ?? {entries:[]},'original DOC main-story field evidence');
   }
-  const match=/^(legacy\/fields\/[1-9]\d*)\/(reading\.txt|latex\.txt|data\.json)$/.exec(route);
+  const match=/^(binary\/fields\/[1-9]\d*)\/(reading\.txt|latex\.txt|data\.json)$/.exec(route);
   const field=match && entries.find(entry=>entry.route===match[1]);
   if (!field) throw new DocumentError('DOCUMENT_RESOURCE_NOT_FOUND','This original DOC field is not inventoried.');
   if (match![2]==='data.json') return result(JSON.stringify(field,null,2).split('\n'),field,field.route);

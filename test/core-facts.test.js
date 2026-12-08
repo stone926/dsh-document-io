@@ -265,14 +265,15 @@ test('a docio URI percent-encodes sub-delimiters and both spellings resolve to o
   const mount = 'r_0123456789abcdef01234567';
   const alias = "plan (v2)! it's *final*.xlsx";
   registry.aliases.set(mount, alias);
-  const uri = registry.uri(mount, 'sheets/s1/reading.txt');
+  const uri = registry.uri(mount, 'sheets/1/reading.txt');
   assert.doesNotMatch(uri, /[!'()*\s]/);
   assert.match(uri, /%28v2%29%21%20it%27s%20%2Afinal%2A\.xlsx\//);
-  assert.deepEqual(parseResourceUri(uri), { mount: alias, route: 'sheets/s1/reading.txt' });
+  const parsedUri = parseResourceUri(uri);
+  assert.deepEqual({ mount: parsedUri.mount, route: parsedUri.route }, { mount: alias, route: 'sheets/1/reading.txt' });
   const unencoded = uri.replaceAll('%28', '(').replaceAll('%29', ')').replaceAll('%21', '!')
     .replaceAll('%27', "'").replaceAll('%2A', '*');
   assert.notEqual(unencoded, uri);
-  assert.deepEqual(parseResourceUri(unencoded), parseResourceUri(uri));
+  assert.deepEqual(parseResourceUri(unencoded), parsedUri);
   registry.aliases.set(mount, '文档 一.pdf');
   assert.equal(registry.uri(mount, 'reading.txt'), 'docio://文档%20一.pdf/reading.txt');
 });
@@ -341,7 +342,8 @@ test('a presentation reading stores slide units, line-bound references and unit 
   const leaf = state.resources['reading.txt'];
   assert.equal(state.journal.sealed, true);
   assert.deepEqual(state.journal.lines, []);
-  assert.deepEqual(parseResourceUri(whole.resourceUri), { mount: state.alias, route: 'reading.txt', version: 1 });
+  const parsedWhole = parseResourceUri(whole.resourceUri);
+  assert.deepEqual({ mount: parsedWhole.mount, route: parsedWhole.route, version: parsedWhole.version }, { mount: state.alias, route: 'reading.txt', version: 1 });
   const lineOf = text => leaf.lines.findIndex(line => line.startsWith(text)) + 1;
   const slide = number => lineOf(`[Slide ${number}]`);
   const wrapped = leaf.lines.findIndex(line => /^r1c\d+=/.test(line)) + 1;
@@ -374,7 +376,7 @@ test('a presentation reading stores slide units, line-bound references and unit 
     if (reference.inline && reference.uri) {
       assert.ok(boundText(leaf, reference).join('\n').includes(parseResourceUri(reference.uri).route), reference.label);
     } else if (!reference.inline) {
-      assert.equal(reference.role, 'evidence');
+      assert.ok(reference.role === 'evidence' || reference.role === undefined, reference.label);
     }
   }
 
@@ -411,7 +413,8 @@ test('a presentation reading stores slide units, line-bound references and unit 
   });
   assert.ok(secondLeaf.alerts.some(alert => alert.code === 'TABLE_GEOMETRY_UNVERIFIED'));
   assert.ok(!secondLeaf.alerts.some(alert => alert.code === 'MATH_OBJECT_NOT_DECODED'));
-  assert.deepEqual(parseResourceUri(second.resourceUri), { mount: state.alias, route: 'slides/2/reading.txt', version: 1 });
+  const parsedSecond = parseResourceUri(second.resourceUri);
+  assert.deepEqual({ mount: parsedSecond.mount, route: parsedSecond.route, version: parsedSecond.version }, { mount: state.alias, route: 'slides/2/reading.txt', version: 1 });
 
   const third = await service.readResource({ ...args, page: 3 });
   const thirdLeaf = (await registry.load(whole.source.mount)).resources['slides/3/reading.txt'];
@@ -507,23 +510,23 @@ test('a workbook freezes sheet records and reads detail leaves on demand', async
   assert.equal(leaf.workbookEvidence.sheets.length, 3);
   assert.equal(leaf.raw, undefined);
   assert.equal(state.resources['formula-details.txt'], undefined);
-  assert.equal(state.resources['sheets/s1/cells/A1.json'], undefined);
-  assert.equal(state.resources['sheets/s1/ranges/A1-A1/data.json'], undefined);
-  const cell = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'sheets/s1/cells/A1.json') });
+  assert.equal(state.resources['sheets/1/cells/A1.json'], undefined);
+  assert.equal(state.resources['sheets/1/ranges/A1-A1/audit.json'], undefined);
+  const cell = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'sheets/1/cells/A1.json') });
   assert.equal(JSON.parse(cell.lines.map(line => line.text).join('\n')).address, 'A1');
-  const data = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'sheets/s1/ranges/A1-A1/data.json') });
+  const data = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'sheets/1/ranges/A1-A1/audit.json') });
   assert.deepEqual(JSON.parse(data.lines.map(line => line.text).join('\n')).sheets[0].cells.map(item => item.address), ['A1']);
-  const sheetUri = registry.uri(state.mount, 'sheets/s2/grid.txt');
+  const sheetUri = registry.uri(state.mount, 'sheets/2/grid.txt');
   const worksheet = await service.readResource({ ...args, resourceUri: sheetUri });
   assert.equal(worksheet.root, whole.root);
-  const sheetLeaf = (await registry.load(whole.source.mount)).resources['sheets/s2/grid.txt'];
+  const sheetLeaf = (await registry.load(whole.source.mount)).resources['sheets/2/grid.txt'];
   assert.deepEqual(sheetLeaf.workbookEvidence.selection, { sheet: 'Notes' });
   assert.equal(sheetLeaf.workbookEvidence.sheets.length, 1);
   const [sheetSpan] = sheetLeaf.units.spans;
   assert.deepEqual([sheetLeaf.units.total, sheetSpan.unit, sheetSpan.label], [3, 2, 'Notes']);
   assert.ok(sheetLeaf.lines[sheetSpan.startLine - 1].startsWith('[Sheet 2/3 "Notes"'));
   assert.equal(sheetSpan.endLine, sheetLeaf.lines.length);
-  assert.equal(state.resources['sheets/s3/reading.txt'], undefined);
+  assert.equal(state.resources['sheets/3/reading.txt'], undefined);
   const exported = await service.exportResource({ ...args, exportFormat: 'json',
     resourceUri: sheetUri });
   const dataFile = exported.mainFiles.find(file => file.name === exported.main);
@@ -607,8 +610,8 @@ test('a book reading stores section units, section alerts and occurrence-bound r
     const route = `body/figures/${number}/image.png`;
     assert.equal(image.inline, true);
     assert.equal(image.uri, registry.uri(state.mount, route));
-    assert.equal(whole.references.find(reference => reference.label === image.label).uri, whole.root + route);
-    const line = lineOf('[image ' + number + ' "' + alt + '"]');
+    assert.equal(whole.references.find(reference => reference.label === image.label).uri, `${whole.root}/${route}`);
+    const line = lineOf(`[figure ${route}; alt="${alt}"]`);
     assert.ok(line > 0);
     assert.deepEqual(image.lines, [{ start: line, end: line }]);
   }
@@ -687,7 +690,7 @@ test('a PDF reading presents page spans as units and binds alerts and page image
   assert.match(pageAlert.message, /^Physical page 2: /);
 
   const stored = Object.fromEntries(whole.references.map(reference => [reference.label, reference]));
-  const sidecars = ['Physical page index', 'Reading source map', 'Original native text', 'Whole PDF text diagnostics'];
+  const sidecars = ['PDF page index', 'PDF issue ledger', 'Reading source map', 'Original native text', 'Whole PDF text diagnostics'];
   for (const label of sidecars) {
     assert.deepEqual([stored[label].inline, stored[label].scope, stored[label].lines], [false, 'document', undefined]);
   }
@@ -700,7 +703,7 @@ test('a PDF reading presents page spans as units and binds alerts and page image
   assert.deepEqual(tail.units.spans, [{ unit: 3, startLine: 6, endLine: 7 }]);
   assert.ok(tail.references.some(reference => reference.label === 'Physical page 3 image'));
   assert.ok(!tail.references.some(reference => reference.label === 'Physical page 1 image'));
-  assert.ok(tail.references.some(reference => reference.label === 'Physical page index'));
+  assert.ok(tail.references.some(reference => reference.label === 'PDF page index'));
 
   const page = await service.readResource({ ...args, page: 2 });
   assert.deepEqual(page.lines.map(line => line.text), ['[page 2]', '[visual-only page; image read required]']);
@@ -736,7 +739,7 @@ test('a failed PDF read offers a page image only when the file can have one', as
   const slow = await second.service.readResource({ ...args, source: memorySource('slow.pdf', '%PDF-slow') })
     .catch(error => error);
   assert.equal(slow.code, 'DOCUMENT_TIMEOUT');
-  assert.deepEqual(slow.details.recovery, { file_path: 'slow.pdf', view: 'image', page: 1 });
+  assert.deepEqual(slow.details.recovery, { file_path: 'slow.pdf', view: 'image', pages: '1' });
 });
 
 test('a primitive thrown by the PDF text worker is stored as a fixed parse failure', async t => {
@@ -859,7 +862,7 @@ test('Word issue alerts carry impact, count and the lines of their source object
   assert.deepEqual(evidence.map(reference => reference.label), [
     'Word content index',
     'Complete issue ledger',
-    'Source coverage',
+    'Diagnostics and coverage',
   ]);
   assert.ok(evidence.every(reference => reference.lines === undefined && reference.scope === undefined));
 

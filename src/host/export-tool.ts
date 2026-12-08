@@ -100,7 +100,10 @@ export function createExportDefinition(
             'export supports PDF, DOCX/DOC, PPTX/PPT, XLSX/XLS, and EPUB/AZW3/MOBI documents',
           );
         }
-        const route = isDocioPath(args.file_path) ? parseResourceUri(args.file_path).route : undefined;
+        const parsedUri = isDocioPath(args.file_path)
+          ? parseResourceUri(args.file_path, { maxEmbeddedDepth: caps.maxEmbeddedDepth, preferImage: args.format === 'png' })
+          : undefined;
+        const route = parsedUri?.route;
         const { format, outputPlan } = validateExportOptions({
           format: args.format,
           output: args.output,
@@ -116,6 +119,8 @@ export function createExportDefinition(
           route,
           embeddedFilename: source.embedding?.filename,
           isResourceUri: Boolean(resource),
+          nodeLevel: parsedUri?.nodeLevel,
+          rootUri: parsedUri?.rootUri,
         });
         const selection = args.sheet !== undefined || args.range !== undefined
           ? normalizeSelection(resource?.format ?? 'xlsx', args, caps)
@@ -145,7 +150,7 @@ export function createExportDefinition(
           includeEvidence: outputPlan.evidence.enabled,
           assetLinkPrefix,
           evidenceLinkPrefix,
-          resourceUri: resource?.uri ?? (isDocioPath(args.file_path) ? args.file_path : undefined),
+          resourceUri: parsedUri?.canonicalUri ?? resource?.uri ?? (isDocioPath(args.file_path) ? args.file_path : undefined),
         });
         if (prepared.source.displayPath !== source.path) {
           throw new HostDocumentError('DOCUMENT_WORKER_PROTOCOL', 'Export source did not match the authorized path');

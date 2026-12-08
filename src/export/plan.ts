@@ -2,6 +2,7 @@ import { extname } from 'node:path';
 import { DocumentError } from '../errors.js';
 import { MAX_TOOL_RENDER_DPI, MIN_RENDER_DPI } from '../config.js';
 import { isOfficeConversionFormat, isWord } from '../document-formats.js';
+import type { ResourceNodeLevel } from '../resource-uri.js';
 import {
   ALL_EXPORT_FORMATS,
   conversionTargets,
@@ -30,6 +31,8 @@ export interface ExportRequestInput {
   route?: string;
   embeddedFilename?: string;
   isResourceUri?: boolean;
+  nodeLevel?: ResourceNodeLevel;
+  rootUri?: string;
 }
 
 function invalid(message: string): never {
@@ -189,8 +192,13 @@ export function validateExportOptions(input: ExportRequestInput): { format: Expo
   if ((format === 'original' || format === 'xml') && (input.pages !== undefined || input.sheet !== undefined || input.range !== undefined)) {
     invalid(`${format} export cannot be combined with pages, sheet, or range`);
   }
-  if (input.isResourceUri && (input.pages !== undefined || input.sheet !== undefined || input.range !== undefined)) {
-    invalid('a docio resource URI already selects its content');
+  if (input.isResourceUri && input.nodeLevel !== 'A' && (input.pages !== undefined || input.sheet !== undefined || input.range !== undefined)) {
+    const selector = input.pages !== undefined ? 'pages' : input.sheet !== undefined ? 'sheet' : 'range';
+    const noun = input.nodeLevel === 'B' ? 'unit' : 'leaf';
+    const hint = input.rootUri
+      ? ` Try export {"file_path":${JSON.stringify(input.rootUri)},"format":${JSON.stringify(format)}${input.pages !== undefined ? `,"pages":${JSON.stringify(input.pages)}` : ''}${input.sheet !== undefined ? `,"sheet":${JSON.stringify(input.sheet)}` : ''}${input.range !== undefined ? `,"range":${JSON.stringify(input.range)}` : ''}}.`
+      : '';
+    invalid(`${selector} cannot be combined with a ${noun} URI.${hint}`);
   }
 
   if (input.sourceFormat) {

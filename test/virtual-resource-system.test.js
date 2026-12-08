@@ -1,0 +1,338 @@
+import assert from 'node:assert/strict';
+import { rm } from 'node:fs/promises';
+import test from 'node:test';
+import { resolveAdapterCaps } from '../dist/config.js';
+import { DocumentService } from '../dist/document-service.js';
+import { parseReadRequest } from '../dist/host/request.js';
+import { readToolDescription } from '../dist/presentation/guidance.js';
+import { renderNavigation } from '../dist/presentation/navigation.js';
+import { planOutline } from '../dist/presentation/outline.js';
+import { planSearch } from '../dist/presentation/search.js';
+import { renderText } from '../dist/presentation/text.js';
+import { buildPresentationIndex } from '../dist/resource-index.js';
+import { planWindow } from '../dist/presentation/window.js';
+import { parseResourceUri, resourceUri } from '../dist/resource-uri.js';
+import { validateExportOptions } from '../dist/export/plan.js';
+import { strToU8, zipSync } from 'fflate';
+import { memorySource } from './core-facts-fixtures.js';
+import { pdfDocumentBytes } from './pdf-native-fixture.js';
+import { docx } from './word-docx-fixture.js';
+import { workspaceTemporary } from './workspace-temporary.js';
+
+function makeXlsx(sheets) {
+  const rels = sheets.map((_, i) =>
+    `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`,
+  ).join('');
+  const overrides = sheets.map((_, i) =>
+    `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`,
+  ).join('');
+  const entries = {
+    '[Content_Types].xml': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/>'
+      + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+      + overrides + '</Types>',
+    ),
+    '_rels/.rels': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+      + '</Relationships>',
+    ),
+    'xl/workbook.xml': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+      + '<sheets>'
+      + sheets.map((s, i) => `<sheet name="${s.name}" sheetId="${i + 1}"${s.state ? ` state="${s.state}"` : ''} r:id="rId${i + 1}"/>`).join('')
+      + '</sheets></workbook>',
+    ),
+    'xl/_rels/workbook.xml.rels': strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`,
+    ),
+  };
+  for (let i = 0; i < sheets.length; i++) {
+    const cellsXml = sheets[i].cells.map(c =>
+      typeof c.value === 'number'
+        ? `<c r="${c.address}"><v>${c.value}</v></c>`
+        : `<c r="${c.address}" t="inlineStr"><is><t>${c.value}</t></is></c>`,
+    ).join('');
+    entries[`xl/worksheets/sheet${i + 1}.xml`] = strToU8(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      + `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">${cellsXml}</row></sheetData></worksheet>`,
+    );
+  }
+  return Buffer.from(zipSync(entries));
+}
+
+async function createService(t, config = {}) {
+  const workspace = await workspaceTemporary('docio-vrs-');
+  const service = new DocumentService(config, { workspace });
+  t.after(async () => {
+    await service.close();
+    await rm(workspace, { recursive: true, force: true });
+  });
+  return service;
+}
+
+test('touchpoint 1: read tool schema suffix is concise and free of format-specific sidecar dictionaries', () => {
+  const suffix = readToolDescription('', true);
+  assert.ok(suffix.length <= 800, `Expected suffix <= 800 chars, got ${suffix.length}`);
+  for (const banned of ['raw.json', 'coverage.json', 'legacy/fields', 'page-index.json', 'compatibility-audit.json', 'diagnostics.txt', '[image N]']) {
+    assert.ok(!suffix.includes(banned), `Schema suffix must not contain ${banned}`);
+  }
+});
+
+test('touchpoint 5: LLM input normalization handles double slashes, unencoded spaces/parens in mount, and Level B containers', () => {
+  const collapsed = parseResourceUri('docio://a.pdf//pages//2//image.png');
+  assert.equal(collapsed.mount, 'a.pdf');
+  assert.equal(collapsed.route, 'pages/2/image.png');
+  assert.equal(collapsed.nodeLevel, 'C');
+  assert.equal(collapsed.canonicalUri, 'docio://a.pdf/pages/2/image.png');
+
+  const unencoded = parseResourceUri('docio://合同 (终版).docx/reading.txt');
+  assert.equal(unencoded.mount, '合同 (终版).docx');
+  assert.equal(unencoded.route, 'reading.txt');
+  assert.equal(unencoded.canonicalUri, 'docio://合同%20%28终版%29.docx/reading.txt');
+
+  const pageB = parseResourceUri('docio://a.pdf/pages/3');
+  assert.equal(pageB.nodeLevel, 'B');
+  assert.equal(pageB.route, 'pages/3/reading.txt');
+  assert.equal(pageB.imageRoute, 'pages/3/image.png');
+
+  const pageBImg = parseResourceUri('docio://a.pdf/pages/3', { preferImage: true });
+  assert.equal(pageBImg.route, 'pages/3/image.png');
+  assert.equal(pageBImg.canonicalUri, 'docio://a.pdf/pages/3/image.png');
+
+  assert.equal(parseResourceUri('docio://book.xlsx/sheets/2').route, 'sheets/2/reading.txt');
+  assert.equal(parseResourceUri('docio://book.xlsx/sheets/2', { preferImage: true }).route, 'sheets/2/image.png');
+  assert.equal(parseResourceUri('docio://book.xlsx/sheets/2/ranges/A1-D10').route, 'sheets/2/ranges/A1-D10/reading.txt');
+  assert.equal(parseResourceUri('docio://spec.docx/body/tables/1').route, 'body/tables/1/grid.txt');
+  assert.equal(parseResourceUri('docio://spec.docx/body/equations/2').route, 'body/equations/2/latex.txt');
+  assert.equal(parseResourceUri('docio://spec.docx/body/figures/1').route, 'body/figures/1/image.png');
+
+  assert.throws(
+    () => parseResourceUri('docio://a/embedded/b/embedded/c/embedded/d/embedded/e/embedded/f/reading.txt', { maxEmbeddedDepth: 4 }),
+    { code: 'DOCUMENT_INVALID_URI', message: /exceeds the configured limit of 4/u },
+  );
+});
+
+test('touchpoint 5: categorized error hints produce actionable Try read JSON calls', () => {
+  const caps = resolveAdapterCaps({});
+
+  assert.throws(
+    () => parseReadRequest({ file_path: 'docio://report.pdf/versions/1/pages/2/reading.txt', pages: '5' }, caps),
+    err => err.code === 'INVALID_ARGS'
+      && err.message.includes('pages cannot be combined with a leaf URI')
+      && err.message.includes('Try read {"file_path":"docio://report.pdf/versions/1","pages":"5"}'),
+  );
+
+  assert.throws(
+    () => parseReadRequest({ file_path: 'docio://deck.pptx/versions/2/embedded/Forecast.xlsx' }, caps),
+    err => err.code === 'INVALID_ARGS'
+      && err.message.includes('embedded documents belong to the mount before /versions/')
+      && err.message.includes('docio://deck.pptx/versions/2/embedded-documents/index.txt')
+      && err.message.includes('docio://deck.pptx/embedded/Forecast.xlsx'),
+  );
+
+  assert.throws(
+    () => parseReadRequest({ file_path: 'docio://book.xlsx/sheets/Budget/reading.txt' }, caps),
+    err => err.code === 'INVALID_ARGS'
+      && err.message.includes('1-based integer index')
+      && err.message.includes('Try read {"file_path":"docio://book.xlsx","sheet":"Budget"}'),
+  );
+
+  assert.throws(
+    () => parseReadRequest({ file_path: 'docio://报告 #1.pptx/slides/1/reading.txt' }, caps),
+    err => err.code === 'INVALID_ARGS'
+      && err.message.includes('"#" and "?"')
+      && err.message.includes('docio://报告%20%231.pptx/slides/1/reading.txt'),
+  );
+});
+
+test('three-tier addressing matrix unlocks selectors and dpi on Level A roots for read and export', () => {
+  const caps = resolveAdapterCaps({});
+
+  const versionPages = parseReadRequest({ file_path: 'docio://report.pdf/versions/1', view: 'image', pages: '1-3', dpi: 300 }, caps);
+  assert.equal(versionPages.kind, 'document-image');
+  assert.equal(versionPages.dpi, 300);
+  assert.deepEqual(versionPages.pagesSelection, [1, 2, 3]);
+
+  const embeddedSheet = parseReadRequest({ file_path: 'docio://deck.pptx/embedded/Model.xlsx', sheet: 'Budget', range: 'A1:C5' }, caps);
+  assert.equal(embeddedSheet.kind, 'document-text');
+  assert.deepEqual(embeddedSheet.selection, { sheet: 'Budget', range: 'A1:C5' });
+
+  const recalcRead = parseReadRequest({ file_path: 'book.xlsx', sheet: 'Model', recalculate: true }, caps);
+  assert.equal(recalcRead.kind, 'document-text');
+  assert.equal(recalcRead.recalculate, true);
+
+  const unitImage = parseReadRequest({ file_path: 'docio://report.pdf/pages/2', view: 'image', dpi: 200 }, caps);
+  assert.equal(unitImage.kind, 'document-image');
+  assert.equal(unitImage.args.file_path, 'docio://report.pdf/pages/2/image.png');
+  assert.equal(unitImage.dpi, 200);
+
+  const leafDpi = parseReadRequest({ file_path: 'docio://report.pdf/pages/2/image.png', dpi: 300 }, caps);
+  assert.equal(leafDpi.kind, 'document-image');
+  assert.equal(leafDpi.dpi, 300);
+
+  const exportRoot = validateExportOptions({
+    format: 'csv',
+    sheet: 'Budget',
+    isResourceUri: true,
+    nodeLevel: 'A',
+    rootUri: 'docio://deck.pptx/embedded/Model.xlsx',
+    sourceFormat: 'xlsx',
+  });
+  assert.equal(exportRoot.format, 'csv');
+
+  assert.throws(
+    () => validateExportOptions({
+      format: 'text',
+      pages: '2',
+      isResourceUri: true,
+      nodeLevel: 'C',
+      rootUri: 'docio://report.pdf/versions/1',
+      sourceFormat: 'pdf',
+    }),
+    err => err.code === 'INVALID_ARGS' && err.message.includes('Try export {"file_path":"docio://report.pdf/versions/1"'),
+  );
+});
+
+test('PDF index.txt, issues.txt, diagnostics.json, single-line source-map.json, and Explore in root/outline/search', async t => {
+  const service = await createService(t);
+  const source = memorySource('paper.pdf', pdfDocumentBytes([['First page heading', 'Alpha paragraph'], ['Second page content', 'Beta paragraph']]));
+  const candidate = await service.readResource({ source, format: 'pdf', modelRead: true });
+  const planned = planWindow(candidate, { targetBytes: 16384, maxBytes: 51200 });
+  const rendered = renderText(planned);
+  assert.match(rendered, /\(Explore: index\.txt \[2 pages\]\)/u);
+  assert.match(rendered, /; root docio:\/\/paper\.pdf\)/u);
+
+  const jumped = await service.readResource({ source, format: 'pdf', resourceUri: candidate.root, offset: 3, limit: 2, modelRead: true });
+  const jumpedText = renderText(planWindow(jumped, { targetBytes: 16384, maxBytes: 51200 }));
+  assert.match(jumpedText, /see index\.txt for structure/u);
+
+  const frozen = await service.readNavigation({ source, format: 'pdf', modelRead: true });
+  const outline = renderNavigation(await planOutline(frozen, { offset: 1, targetBytes: 16384, maxBytes: 51200 }));
+  assert.match(outline, /\(Explore: index\.txt \[2 pages\]\)/u);
+
+  const search = renderNavigation(await planSearch(frozen, { offset: 1, pattern: 'Beta', targetBytes: 16384, maxBytes: 51200 }));
+  assert.match(search, /\(Explore: index\.txt \[2 pages\]\)/u);
+
+  const index = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/index.txt` });
+  const indexText = index.lines.map(l => l.text).join('\n');
+  assert.match(indexText, /^\[Summary\] PDF document \| 2 physical pages/u);
+  assert.match(indexText, /\[Explore & Provenance\]/u);
+  assert.match(indexText, /\[Pages\]/u);
+  assert.match(indexText, /pages\/1\/reading\.txt/u);
+  assert.match(indexText, /pages\/2\/reading\.txt/u);
+
+  const issues = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/issues.txt` });
+  assert.equal(issues.lines[0].text, 'No reading issues recorded.');
+
+  const diagnostics = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/diagnostics.json` });
+  const parsedDiag = JSON.parse(diagnostics.lines.map(l => l.text).join('\n'));
+  assert.equal(parsedDiag.pages.length, 2);
+
+  const sourceMap = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/source-map.json` });
+  const parsedMap = JSON.parse(sourceMap.lines.map(l => l.text).join('\n'));
+  assert.ok(Array.isArray(parsedMap.entries));
+  assert.ok(parsedMap.entries.length >= 4);
+  for (let i = 1; i < parsedMap.entries.length; i++) {
+    assert.ok(parsedMap.entries[i].lines[0] >= parsedMap.entries[i - 1].lines[0]);
+  }
+});
+
+test('workbook 4-section index.txt, sheets/<N> routes, audit.json/data.json naming, and cross-edit sheet reorder warning', async t => {
+  const service = await createService(t);
+  const v1 = makeXlsx([
+    { name: 'Summary', cells: [{ address: 'A1', value: 'Total' }, { address: 'B1', value: 100 }] },
+    { name: 'Q3 Revenue', state: 'hidden', cells: [{ address: 'A1', value: 'Rev' }, { address: 'B1', value: 42 }] },
+  ]);
+  const source = memorySource('financials.xlsx', v1);
+  const first = await service.readResource({ source, format: 'xlsx', modelRead: true });
+  const renderedFirst = renderText(planWindow(first, { targetBytes: 16384, maxBytes: 51200 }));
+  assert.match(renderedFirst, /\(Explore: index\.txt \[all 2 sheets, 1 unread\/hidden\]\)/u);
+
+  const index = await service.readResource({ source, format: 'xlsx', resourceUri: 'docio://financials.xlsx/index.txt' });
+  const indexText = index.lines.map(l => l.text).join('\n');
+  assert.match(indexText, /\[Summary\] XLSX workbook \| 2 sheets \(1 visible, 1 hidden\)/u);
+  assert.match(indexText, /Sheet 1 "Summary" \| visible .* \| sheets\/1\/reading\.txt/u);
+  assert.match(indexText, /Sheet 2 "Q3 Revenue" \| hidden .* \| sheets\/2\/reading\.txt/u);
+
+  const sheet2 = await service.readResource({ source, format: 'xlsx', resourceUri: 'docio://financials.xlsx/sheets/2' });
+  assert.equal(sheet2.part.index, 2);
+  assert.equal(sheet2.part.label, 'Q3 Revenue');
+
+  const audit = await service.readResource({ source, format: 'xlsx', resourceUri: 'docio://financials.xlsx/sheets/2/audit.json' });
+  const auditJson = JSON.parse(audit.lines.map(l => l.text).join('\n'));
+  assert.equal(auditJson.sheets[0].name, 'Q3 Revenue');
+
+  const v2 = makeXlsx([
+    { name: 'Cover', cells: [{ address: 'A1', value: 'Intro' }] },
+    { name: 'Summary', cells: [{ address: 'A1', value: 'Total' }, { address: 'B1', value: 120 }] },
+    { name: 'Q3 Revenue', cells: [{ address: 'A1', value: 'Rev' }, { address: 'B1', value: 55 }] },
+  ]);
+  source.replace(v2);
+  const reordered = await service.readResource({ source, format: 'xlsx', resourceUri: 'docio://financials.xlsx/sheets/2/reading.txt', modelRead: true });
+  assert.ok(reordered.sheetReorderedNote);
+  assert.match(reordered.sheetReorderedNote, /Sheet 2 is now "Summary" \(was "Q3 Revenue" in version 1\)/u);
+  const reorderedText = renderText(planWindow(reordered, { targetBytes: 16384, maxBytes: 51200 }));
+  assert.match(reorderedText, /\(Note: Sheet 2 is now "Summary" \(was "Q3 Revenue" in version 1\)/u);
+});
+
+test('presentation index falls back to first non-marker body line when a slide has no heading placeholder', () => {
+  const index = buildPresentationIndex(
+    'pptx',
+    { pages: { '1': {}, '2': {} }, pictures: [] },
+    {
+      type: 'text',
+      lines: ['[Slide 1]', 'Opening body line', '[Slide 2]', '[figure slides/2/figures/1/image.png]'],
+      blocks: [
+        { startLine: 1, endLine: 2, label: 'text', locations: [{ page: 1 }] },
+        { startLine: 3, endLine: 4, label: 'picture', locations: [{ page: 2 }] },
+      ],
+      units: { kind: 'slide', total: 2, spans: [{ unit: 1, startLine: 1, endLine: 2 }, { unit: 2, startLine: 3, endLine: 4 }] },
+      references: [],
+      alerts: [],
+    },
+    [],
+    route => `docio://deck.pptx/${route}`,
+    false,
+  );
+  const text = index.lines.join('\n');
+  assert.match(text, /- Slide 1 \(lines 1-2\): "Opening body line" \| slides\/1\/reading\.txt/u);
+  assert.match(text, /- Slide 2 \(lines 3-4\) \| slides\/2\/reading\.txt/u);
+  assert.doesNotMatch(text, /: \|/u);
+});
+
+test('Word 4-section index.txt bridges headings to paragraph ranges and moves full object ledger to objects/index.txt', async t => {
+  const service = await createService(t);
+  const bytes = docx(
+    '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>1. Definitions</w:t></w:r></w:p>'
+    + '<w:p><w:r><w:t>Scope details here.</w:t></w:r></w:p>'
+    + '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>2. Pricing</w:t></w:r></w:p>'
+    + '<w:p><w:r><w:t>Fee schedule details.</w:t></w:r></w:p>',
+    {
+      styles: '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style></w:styles>',
+    },
+  );
+  const source = memorySource('contract.docx', bytes);
+  await service.readResource({ source, format: 'docx', modelRead: true });
+  const index = await service.readResource({ source, format: 'docx', resourceUri: 'docio://contract.docx/index.txt' });
+  const indexText = index.lines.map(l => l.text).join('\n');
+  assert.match(indexText, /^\[Summary\] DOCX document/u);
+  assert.match(indexText, /\[Outline & Line-to-Paragraph Bridge\]/u);
+  assert.match(indexText, /1\. Definitions — lines \d+-\d+ \(body\/paragraphs\/1\.\.2\)/u);
+  assert.match(indexText, /2\. Pricing — lines \d+-\d+ \(body\/paragraphs\/3\.\.4\)/u);
+  assert.match(indexText, /objects\/index\.txt/u);
+
+  const objectsIndex = await service.readResource({ source, format: 'docx', resourceUri: 'docio://contract.docx/objects/index.txt' });
+  const objectsText = objectsIndex.lines.map(l => l.text).join('\n');
+  assert.match(objectsText, /body\/paragraphs\/1\/data\.json/u);
+
+  const diag = await service.readResource({ source, format: 'docx', resourceUri: 'docio://contract.docx/diagnostics.json' });
+  const diagJson = JSON.parse(diag.lines.map(l => l.text).join('\n'));
+  assert.ok(diagJson.coverage);
+});

@@ -153,5 +153,6 @@ export function assertDocioInvariants(value: PublicRead): PublicRead {
     previous = line.number;
   }
   for (const reference of value.related) parseResourceUri(reference.uri);
+  for (const item of value.explore ?? []) parseResourceUri(item.uri);
   return value;
 }

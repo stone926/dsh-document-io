@@ -285,8 +285,10 @@ test('multi-page and whole-document PDF rendering returns ordered images, honors
   assert.match(single.content[0].text, /pdf page 3 of 4, rendered page, \d+x\d+ px at 144 DPI; docio:\/\/four\.pdf\/pages\/3\/image\.png/);
 
   const uriWithDpi = await h.call('read_image', { file_path: single.value.images[0].resourceUri, dpi: 72 });
-  assert.equal(uriWithDpi.isError, true);
-  assert.equal(uriWithDpi.error.info.code, 'INVALID_ARGS');
+  assert.equal(uriWithDpi.isError, false, JSON.stringify(uriWithDpi.error));
+  assert.equal(uriWithDpi.value.dpi, 72);
+  assert.equal(uriWithDpi.value.images[0].resourceUri, single.value.images[0].resourceUri);
+  assert.ok(uriWithDpi.value.images[0].image.width < single.value.images[0].image.width);
 
   const tight = await hostHarness(t, { config: { maxReadImages: 2 } });
   await writeFile(join(tight.directory, 'four.pdf'), await makePdf(['One', 'Two', 'Three', 'Four']));

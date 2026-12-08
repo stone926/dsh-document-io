@@ -166,7 +166,7 @@ test('an outline preserves first source-change guidance and its long embedded ve
   const mount = `${'%'.repeat(200)}.pptx/embedded/${'%'.repeat(83)}.docx`;
   const root = resourceUri(mount, '', 2);
   const reading = leaf(['# Heading 1', '# Heading 2'], {
-    root, resourceUri: root + 'reading.txt',
+    root, resourceUri: `${root}/reading.txt`,
     source: { displayPath: 'fixture.pptx', format: 'docx', locationKind: 'structural', mount, version: 2, versionRoot: root },
     sourceChanged: true, versionHistoryHelp: true, headingStarts: new Set([1, 2]),
   });
@@ -175,7 +175,7 @@ test('an outline preserves first source-change guidance and its long embedded ve
   const physical = renderNavigation(value).split('\n');
   assert.equal(physical[3], '(Note: The document content has changed.)');
   assert.match(physical[4], /reading the displayed URI through \/versions/u);
-  assert.ok(physical[5].endsWith(`resource root ${root.slice(0, -1)})`));
+  assert.ok(physical[5].endsWith(`root ${root})`));
   assert.ok(codePointLength(physical.slice(3, 6).join('\n')) > 1024);
   assert.match(physical[6], /^1: /u);
   assert.ok(physical.at(-2).includes(`file_path="${reading.resourceUri}" offset=2`));

@@ -18,6 +18,7 @@ import { jsonLines } from './resource-payloads.js';
 import { loadPdfReading, pdfReadingChunks, pdfReadingDigest, splitPdfReading } from './pdf-reading-artifact.js';
 import type { PdfReadingWindow } from './pdf-reading-artifact.js';
 import { IMAGE_RESOURCE_LEAF, IMAGE_RESOURCE_LEAF_PATTERN, resourceUri, storedImageRoute } from './resource-uri.js';
+import { buildIssuesLedger, buildPdfIndex, compactSourceMapLines, type CompactSourceMapEntry } from './resource-index.js';
 
 const representation = 'pdf-document-text-v1';
 const NO_PAGE_IMAGE_CODES = ['DOCUMENT_PAGE_OUT_OF_RANGE', 'DOCUMENT_INVALID_ARGUMENT', 'DOCUMENT_TYPE_MISMATCH'];
@@ -205,7 +206,7 @@ export class PdfResources {
         if (!signal.aborted && !(code && ['FS_ABORTED', 'DOCUMENT_BUSY', 'DOCUMENT_SOURCE_CHANGED'].includes(code))) {
           const failedPage = typeof error.details?.failedPage === 'number' ? error.details.failedPage : page;
           const noPageImage = !!code && NO_PAGE_IMAGE_CODES.includes(code);
-          const recovery = noPageImage ? null : failedPage ? { file_path: current.source.sourcePath, view: 'image', page: failedPage } : { file_path: current.source.sourcePath };
+          const recovery = noPageImage ? null : failedPage ? { file_path: current.source.sourcePath, view: 'image', pages: String(failedPage) } : { file_path: current.source.sourcePath };
           if (error === caught) error.details = { ...error.details, recovery, committedUnits: 0, retryClass: 'changed-request' };
           if (!code || isSourceFailure(code, error.reason)) await this.registry.locked(current.mount, state => {
             state.failures[key] = { unit: key, code: code ?? 'DOCUMENT_PARSE_FAILED', message: code && typeof error.message === 'string' ? error.message : 'Document parsing failed unexpectedly.', stage: error.stage ?? 'pdf-text', committedUnits: 0, recovery,
@@ -254,13 +255,18 @@ export class PdfResources {
           if (state.resources[`${prefix}reading.txt`]) continue;
           const detail = diagnostic.pages.find(value => value.page === item.page)!;
           const length = item.endLine - item.startLine + 1;
-          const references = [pageImage(item.page, length), reference(`${prefix}data.json`, 'Original native page text'), reference(`${prefix}source-map.json`, 'Page source map'), reference(`${prefix}diagnostics.txt`, 'Page text diagnostics', 'text')];
+          const references = [
+            pageImage(item.page, length),
+            reference(`${prefix}data.json`, 'Original native page text'),
+            reference(`${prefix}source-map.json`, 'Page source map'),
+            reference(`${prefix}diagnostics.json`, 'Page text diagnostics'),
+          ];
           this.registry.publish(state, `${prefix}reading.txt`, {
             type: 'text', lines: [], pdfSlice: { artifact: stored['reading.txt']!, startLine: item.startLine, endLine: item.endLine },
             pageSpans: [{ page: item.page, startLine: 1, endLine: length }], representation, selection: `physical PDF page ${item.page}`,
             references, alerts: pdfPageAlerts(detail.alerts, item.page), processedUnits: 1, totalUnits: 1, sealed: true, semanticQuality: detail.semanticQuality,
             sourceAccounting: extractionAccounting(pdfPageAlerts(detail.alerts, item.page), detail.alerts.some(item => item.code === 'PDF_NO_NATIVE_TEXT') ? 1 : 0,
-              `physical PDF page ${item.page}`, uri(`${prefix}diagnostics.txt`), uri(`${prefix}data.json`)),
+              `physical PDF page ${item.page}`, uri(`${prefix}diagnostics.json`), uri(`${prefix}data.json`)),
           });
           const imageRoute = `${prefix}${IMAGE_RESOURCE_LEAF}`;
           const image = state.resources[storedImageRoute(state.resources, imageRoute)];
@@ -274,14 +280,28 @@ export class PdfResources {
           state.pages[item.page] = `${prefix}reading.txt`;
         }
         if (page === undefined) {
-          const references = [reference('page-index.json', 'Physical page index'), reference('source-map.json', 'Reading source map'), reference('data.json', 'Original native text'), reference('diagnostics.txt', 'Whole PDF text diagnostics', 'text')];
-          state.journal = { lines: [], representation, selection: 'all physical PDF pages', references, alerts: pdfPageAlerts(diagnostic.alerts),
+          const allReadingLines = splitPdfReading(reading);
+          const allAlerts = pdfPageAlerts(diagnostic.alerts);
+          const references = [
+            { ...reference('index.txt', 'PDF page index', 'text'), role: 'navigation' as const },
+            { ...reference('issues.txt', 'PDF issue ledger', 'text'), role: 'navigation' as const },
+            reference('source-map.json', 'Reading source map'),
+            reference('data.json', 'Original native text'),
+            reference('diagnostics.json', 'Whole PDF text diagnostics'),
+          ];
+          state.journal = { lines: [], representation, selection: 'all physical PDF pages', references, alerts: allAlerts,
             digest: pdfReadingDigest(reading, readingChunks), pdfSlice: { artifact: stored['reading.txt']!, startLine: 1, endLine: index.totalLines },
             pageSpans: index.pages.map(({ page, startLine, endLine }) => ({ page, startLine, endLine })),
             processedUnits: index.pageCount, totalUnits: index.pageCount, sealed: true, semanticQuality: diagnostic.semanticQuality };
-          state.journal.sourceAccounting = extractionAccounting(pdfPageAlerts(diagnostic.alerts), diagnostic.pages.filter(item => item.alerts.some(value => value.code === 'PDF_NO_NATIVE_TEXT')).length,
-            'all physical PDF pages', uri('diagnostics.txt'), uri('data.json'));
+          state.journal.sourceAccounting = extractionAccounting(allAlerts, diagnostic.pages.filter(item => item.alerts.some(value => value.code === 'PDF_NO_NATIVE_TEXT')).length,
+            'all physical PDF pages', uri('issues.txt'), uri('diagnostics.json'));
           for (const [route, file] of PDF_DOCUMENT_SIDECARS) sidecar(route, file, route);
+          this.registry.publish(state, 'index.txt', buildPdfIndex(index, allReadingLines, diagnostic, uri));
+          const issues = buildIssuesLedger(allAlerts);
+          this.registry.publish(state, 'issues.txt', {
+            type: 'text', lines: issues.lines, selection: 'PDF issue ledger', representation: 'issues-v5',
+            references: [], alerts: [], processedUnits: 1, totalUnits: 1, sealed: true,
+          });
         }
         delete state.failures[key];
         return state;
@@ -352,12 +372,27 @@ export class PdfResources {
     }
     if (value.artifactText) {
       const data = JSON.parse((await this.registry.bytes(state, value.artifactText)).toString('utf8'));
-      const version = bound.useStableAlias ? undefined : bound.version;
-      if (route === 'page-index.json') return sidecarText(value, pageIndexWithLinks(bound, data, version), window);
-      if (route === 'manifest.json') {
-        const index = await this.json(state, this.selection(state), 'page-index.json') as PageIndex;
-        data.artifacts.pageIndex = publishedPageIndex(jsonBytes(pageIndexWithLinks(bound, index, version)));
-        data.navigationPolicy = bound.useStableAlias ? 'document-alias-page-image-read-v1' : 'versioned-page-image-read-v1';
+      if (route === 'source-map.json') {
+        const map = data as SourceMap & { schema?: string; totalLines?: number };
+        const entries: CompactSourceMapEntry[] = map.lines.map(entry => ({
+          ...entry,
+          lines: [entry.line, entry.line],
+          unit: entry.page,
+        }));
+        const allLines = compactSourceMapLines(
+          { schema: map.schema ?? 'pdf-source-map-v1', totalLines: map.totalLines ?? map.lines.length },
+          entries,
+        );
+        if (!window) return { ...value, lines: allLines, raw: { ...map, entries } };
+        const slice: string[] = [];
+        let used = 0;
+        for (let i = window.offset; i <= allLines.length && slice.length < window.limit; i++) {
+          const text = allLines[i - 1]!;
+          used += numberedLineBytes({ number: i, text });
+          if (slice.length && used > window.maxBytes) break;
+          slice.push(text);
+        }
+        return { ...value, lines: slice, lineWindow: { start: window.offset, total: allLines.length } };
       }
       return sidecarText(value, data, window);
     }
@@ -367,14 +402,32 @@ export class PdfResources {
       if (leaf.name === 'data.json') {
         const raw = await this.json(state, selection, 'raw.json') as Raw;
         data = { ...raw, selection: { kind: 'pages', pages: [page] }, pages: raw.pages.filter(item => item.page === page) };
-      } else if (leaf.name === 'diagnostics.txt') {
+      } else if (leaf.name === 'diagnostics.json') {
         const diagnostics = await this.json(state, selection, 'diagnostics.json') as PdfTextDiagnostics;
         data = diagnostics.pages.find(item => item.page === page);
       } else {
-        const map = await this.json(state, selection, 'source-map.json') as SourceMap;
+        const map = await this.json(state, selection, 'source-map.json') as SourceMap & { schema?: string };
         const entry = selection.pages.find(item => item.page === page)!;
-        data = { ...map, totalLines: entry.endLine - entry.startLine + 1,
-          lines: map.lines.slice(entry.startLine - 1, entry.endLine).map(line => ({ ...line, line: line.line - entry.startLine + 1 })) };
+        const pageLines = map.lines.slice(entry.startLine - 1, entry.endLine).map(line => ({ ...line, line: line.line - entry.startLine + 1 }));
+        const entries: CompactSourceMapEntry[] = pageLines.map(item => ({
+          ...item,
+          lines: [item.line, item.line],
+          unit: item.page,
+        }));
+        const allLines = compactSourceMapLines(
+          { schema: map.schema ?? 'pdf-source-map-v1', page, totalLines: entry.endLine - entry.startLine + 1 },
+          entries,
+        );
+        if (!window) return { ...value, lines: allLines, raw: { ...map, totalLines: entry.endLine - entry.startLine + 1, lines: pageLines, entries } };
+        const slice: string[] = [];
+        let used = 0;
+        for (let i = window.offset; i <= allLines.length && slice.length < window.limit; i++) {
+          const text = allLines[i - 1]!;
+          used += numberedLineBytes({ number: i, text });
+          if (slice.length && used > window.maxBytes) break;
+          slice.push(text);
+        }
+        return { ...value, lines: slice, lineWindow: { start: window.offset, total: allLines.length } };
       }
       return sidecarText(value, data, window);
     }

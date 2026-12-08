@@ -11,7 +11,7 @@ import { planWindow } from '../dist/presentation/window.js';
 import { warningFamilyCodes } from '../dist/reading-semantics.js';
 import { resourceUri as documentUri } from '../dist/resource-uri.js';
 
-const root = 'docio://fixture%20%281%29.xlsx/versions/1/';
+const root = 'docio://fixture%20%281%29.xlsx/versions/1';
 const options = { targetBytes: 16384, maxBytes: 51200 };
 const readingLines = (items, first = 1) => items.map((text, index) => ({ number: first + index, text }));
 const fact = (code, extra = {}) => ({ code, severity: 'warning', message: 'DIAGNOSTIC PROSE', ...extra });
@@ -19,12 +19,12 @@ const fact = (code, extra = {}) => ({ code, severity: 'warning', message: 'DIAGN
 function candidate(items, override = {}) {
   const offset = override.offset ?? 1;
   return {
-    resourceUri: root + 'reading.txt', root, route: 'reading.txt',
+    resourceUri: `${root}/reading.txt`, root, route: 'reading.txt',
     source: { displayPath: 'fixture.xlsx', format: 'xlsx', mount: 'fixture (1).xlsx', locationKind: 'worksheet',
       version: 1, versionRoot: root },
     facts: { quality: 'not-verified' },
     offset, lines: readingLines(items, offset), totalLines: offset + items.length - 1,
-    references: [], alerts: [], diagnosticsRoute: 'diagnostics.txt', ...override,
+    references: [], alerts: [], diagnosticsRoute: 'diagnostics.json', ...override,
   };
 }
 
@@ -81,7 +81,7 @@ test('planner and rendering are pure and native metadata excludes context', () =
   const input = candidate(['\uFEFFbody\tcolumn', '7: body'], {
     offset: 5, totalLines: 9,
     part: { kind: 'sheet', index: 1, label: 'S' },
-    route: 'sheets/s1/reading.txt', resourceUri: root + 'sheets/s1/reading.txt',
+    route: 'sheets/1/reading.txt', resourceUri: `${root}/sheets/1/reading.txt`,
     context: { lines: [{ number: 1, text: '[Sheet 1/2]' }, { number: 4, text: 'A4="column"' }],
       merges: ['A1:A5="value"'] },
   });
@@ -108,7 +108,7 @@ test('a long pinned link remains intact beside the first source-change guidance 
   const mount = `${'%'.repeat(200)}.pptx/embedded/${'%'.repeat(83)}.docx`;
   const versionRoot = documentUri(mount, '', 2);
   const route = 'body/reading.txt';
-  const resourceUri = versionRoot + route;
+  const resourceUri = `${versionRoot}/${route}`;
   const input = candidate(['first', 'second'], {
     root: versionRoot, resourceUri, route, sourceChanged: true, versionHistoryHelp: true,
     source: { displayPath: 'fixture.pptx', format: 'docx', locationKind: 'structural', mount, version: 2, versionRoot },
@@ -118,7 +118,7 @@ test('a long pinned link remains intact beside the first source-change guidance 
   const physical = renderText(value).split('\n');
   assert.equal(physical[3], '(Note: The document content has changed.)');
   assert.equal(physical[4], '(List versions by reading the displayed URI through /versions. Use /versions/N to read version N.)');
-  assert.ok(physical[5].endsWith(`resource root ${versionRoot.slice(0, -1)})`));
+  assert.ok(physical[5].endsWith(`root ${versionRoot})`));
   assert.ok(codePointLength(physical.slice(3, 6).join('\n')) > 1024);
   assert.ok(physical.at(-2).includes(`file_path="${resourceUri}" offset=2`));
   assert.ok(Buffer.byteLength(physical.join('\n')) <= maxBytes);
@@ -132,13 +132,13 @@ test('source strings in every line slot are contained and cannot become envelope
   const input = candidate([hostile], {
     source: { displayPath: hostile, format: 'xlsx', mount: 'fixture', locationKind: 'worksheet' },
     part: { kind: 'sheet', index: 2, total: 3, label: hostile },
-    route: 'sheets/s2/reading.txt', resourceUri: root + 'sheets/s2/reading.txt',
+    route: 'sheets/2/reading.txt', resourceUri: `${root}/sheets/2/reading.txt`,
     offset: 3,
     totalLines: 4,
     alerts: [fact('EBOOK_ACTIVE_CONTENT_OMITTED', {
       unit: { kind: 'sheet', index: 2 }, params: { elements: hostile }, message: hostile,
     })],
-    references: [reference(root + 'sheets/s2/data.json', 3, 3, { label: hostile })],
+    references: [reference(`${root}/sheets/2/data.json`, 3, 3, { label: hostile })],
     context: { lines: [{ number: 2, text: hostile }], merges: [hostile] },
   });
   const planned = planWindow(input, { ...options, explicitLimit: 1 });
@@ -163,7 +163,7 @@ test('empty and unit resources have distinct end labels and an exact separator',
 
   const part = { kind: 'sheet', index: 2, total: 3, label: '财务', range: 'A1:E28' };
   const unit = planWindow(candidate(['sample'], { part }), options);
-  assert.match(renderText(unit), /1: sample\n\n\(End of sheet "财务" range A1:E28 - total 1 lines\)/u);
+  assert.match(renderText(unit), /1: sample\n\n\(End of sheet 2 of 3 "财务" range A1:E28 - total 1 lines\)/u);
   assert.throws(() => renderText({ ...unit, lines: [{ number: 7, text: 'sample' }] }),
     error => error.code === 'DOCUMENT_INTERNAL');
 });
@@ -187,14 +187,14 @@ test('document notes, located duplicates, diagnostics and related resources foll
     fact('UNKNOWN_FUTURE_ALERT'),
   ];
   const references = [
-    reference(root + 'body/figures/1/image.png', 1, 1),
-    reference(root + 'body/figures/1/image.png', 1, 1, { label: 'Duplicate' }),
+    reference(`${root}/body/figures/1/image.png`, 1, 1),
+    reference(`${root}/body/figures/1/image.png`, 1, 1, { label: 'Duplicate' }),
     reference('docio://external/slides/1/image.png', 2, 2),
-    reference(root + 'body/figures/2/image.png', 3),
-    reference(root + 'index.txt', 2, 2, { role: 'navigation' }),
-    reference(root + 'body/figures/3/image.png', 1, 1, { inline: true }),
-    reference(root + 'source-map.json', 1, 1, { lines: undefined, scope: 'document' }),
-    reference(root + 'body/figures/4/image.png', 1, 1, { status: 'unavailable', uri: null }),
+    reference(`${root}/body/figures/2/image.png`, 3),
+    reference(`${root}/index.txt`, 2, 2, { role: 'navigation' }),
+    reference(`${root}/body/figures/3/image.png`, 1, 1, { inline: true }),
+    reference(`${root}/source-map.json`, 1, 1, { lines: undefined, scope: 'document' }),
+    reference(`${root}/body/figures/4/image.png`, 1, 1, { status: 'unavailable', uri: null }),
   ];
   const input = candidate(Array(6).fill('text'), { units, alerts, references, totalLines: 10,
     source: { displayPath: 'fixture.pptx', format: 'pptx', mount: 'fixture', locationKind: 'slide' } });
@@ -205,7 +205,7 @@ test('document notes, located duplicates, diagnostics and related resources foll
   assert.deepEqual(first.related.map(item => item.uri), [references[0].uri, references[2].uri]);
   const printed = renderText(first);
   assert.match(printed, /6 table cells contain visual content/u);
-  assert.match(printed, /\(\+6 diagnostics: diagnostics\.txt\)/u);
+  assert.match(printed, /\(\+6 diagnostics: diagnostics\.json\)/u);
   assert.doesNotMatch(printed, /SmartArt|page=N|more notes/u);
   assert.match(printed, /"Exhibit" body\/figures\/1\/image\.png; "Exhibit" docio:\/\/external\/slides\/1\/image\.png/u);
   assert.doesNotMatch(printed, /DIAGNOSTIC PROSE/u);

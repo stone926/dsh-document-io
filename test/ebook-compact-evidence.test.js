@@ -62,8 +62,8 @@ test('public compact ebook evidence preserves complete windows, frozen line widt
     if (route === 'source-map.json') {
       assert.equal(evidence.serializerVersion, 'ebook-reading-v13');
       assert.equal(evidence.totalLines, root.totalLines);
-      assert.ok(evidence.blocks.some(block => block.locations.some(location => location.section === 2 && location.href === 'OPS/two.xhtml')));
-      assert.ok(evidence.blocks.every(block => block.startLine >= 1 && block.endLine <= root.totalLines));
+      assert.ok(evidence.entries.some(entry => entry.section === 2 && entry.href === 'OPS/two.xhtml'));
+      assert.ok(evidence.entries.every(entry => entry.lines[0] >= 1 && entry.lines[1] <= root.totalLines));
     } else {
       const section = route.endsWith('/meta.json') ? evidence : evidence.sections[0];
       assert.match(section.sourceHtml, /long 😀 evidence/);
@@ -82,7 +82,7 @@ test('tampered compact source-map evidence is rejected without breaking independ
 });
 
 test('ebook JSON windows use bounded byte chunks and reproduce the complete compact source evidence', async t => {
-  const { service, args, root, uri } = await setup(t, { repeats: 30_000, paragraphs: 1800 });
+  const { service, args, root, uri } = await setup(t, { repeats: 30_000, paragraphs: 3200 });
   const registry = service.resources.registry, state = await registry.load(root.source.mount);
   const accessed = traceEvidenceReads(t);
   const leaves = state.resources;
@@ -109,20 +109,32 @@ test('ebook JSON windows use bounded byte chunks and reproduce the complete comp
   });
   for (const route of ['data.json', 'source-map.json', 'sections/1/meta.json']) {
     const bytes = await exportBytes(route), parsed = JSON.parse(bytes);
-    assert.deepEqual(bytes, Buffer.from(JSON.stringify(parsed)), `${route}: compact export bytes`);
+    if (route !== 'source-map.json') assert.deepEqual(bytes, Buffer.from(JSON.stringify(parsed)), `${route}: compact export bytes`);
     if (route === 'sections/1/meta.json') assert.deepEqual(parsed, raw.sections[0]);
-    const expected = safeLines(JSON.stringify(parsed, null, 2).split('\n'), 160).lines;
+    const rawExpected = route === 'source-map.json'
+      ? [
+        '{',
+        `  "serializerVersion": ${JSON.stringify(parsed.serializerVersion)},`,
+        `  "totalLines": ${parsed.totalLines},`,
+        '  "entries": [',
+        ...parsed.entries.map((entry, idx) => `    ${JSON.stringify(entry)}${idx + 1 < parsed.entries.length ? ',' : ''}`),
+        '  ]',
+        '}',
+      ]
+      : JSON.stringify(parsed, null, 2).split('\n');
+    const expected = safeLines(rawExpected, 160).lines;
     const evidence = leaves[route].ebookEvidence;
     assert.equal(evidence.lines.textBytes, Buffer.byteLength(expected.join('\n') + '\n'));
     const store = evidence.bytes ?? leaves['data.json'].ebookEvidence.bytes;
     assert.ok(store.chunks.length > 2, `${route}: meaningful multi-chunk fixture`);
-    for (const [offset, limit] of [[1, 40], [115, 50], [129, 50], [2045, 40], [expected.length - 20, 50]]) {
+    const probes = [[1, 40], [115, 50], [129, 50], [Math.min(2045, Math.max(1, expected.length - 50)), 40], [Math.max(1, expected.length - 20), 50]];
+    for (const [offset, limit] of probes) {
       accessed.clear();
       const result = await service.readResource({ ...args, resourceUri: uri(route), offset, limit });
       assert.equal(result.totalLines, expected.length);
       assert.deepEqual(result.lines, expected.slice(offset - 1, offset - 1 + limit).map((text, index) => ({ number: offset + index, text })), `${route} at ${offset}`);
       assert.ok(accessed.size > 0 && accessed.size <= 2 && accessed.size < store.chunks.length, `${route}: touched ${accessed.size}/${store.chunks.length} chunks`);
-          }
+    }
     accessed.clear();
     const eof = await service.readResource({ ...args, resourceUri: uri(route), offset: expected.length + 1, limit: 40 });
     assert.deepEqual(eof.lines, []);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isResourceRoute, resourceUri } from '../dist/resource-uri.js';
-import { projectWordReading, projectWordResource } from '../dist/word-projector.js';
+import { projectWordMetadata, projectWordReading, projectWordResource } from '../dist/word-projector.js';
 import { R, W, buildGraph, packageParts, zip } from './word-docx-fixture.js';
 
 
@@ -48,22 +48,22 @@ test('the routes of every kind of source object and story are addresses of the r
 test('长书签清单每条记录占一行，并保留最后一项的完整源定位', async () => {
   const count = 1200, body = Array.from({ length: count }, (_, i) => `<x:p><x:bookmarkStart x:id="${i}" x:name="词条${i}"/><x:bookmarkEnd x:id="${i}"/></x:p>`).join('');
   const graph = await buildGraph(zip(packageParts(body)));
-  const leaf = projectWordResource(graph, 'meta.json', { ...options, maxLines: count + 100 });
+  const leaf = projectWordMetadata(graph, { ...options, maxLines: count + 100 }, false);
   const meta = JSON.parse(leaf.lines.join('\n'));
   assert.deepEqual(meta.stories[0].attributes.bookmarks, graph.stories[0].attributes.bookmarks);
   assert.deepEqual(meta.stories[0].attributes.bookmarks.at(-1).locator.nodePath, [0, count - 1, 0]);
   assert.equal(leaf.lines.filter(line => line.includes('"nodePath"')).length, count + (leaf.raw.stories[0].locator ? 1 : 0));
-  assert.throws(() => projectWordResource(graph, 'meta.json', { ...options, maxOutputBytes: 3000 }), { code: 'DOCUMENT_TOO_LARGE' });
+  assert.throws(() => projectWordMetadata(graph, { ...options, maxOutputBytes: 3000 }, false), { code: 'DOCUMENT_TOO_LARGE' });
 });
 
 test('every document leaf and every object leaf of such a graph is projected with addresses of the grammar', async () => {
   const graph = await buildGraph(bytes);
   assert.ok(projectWordReading(graph, options).lines.length > 0);
-  for (const leaf of ['index.txt', 'issues.txt', 'coverage.json', 'source-map.json', 'meta.json', 'data.json', 'review/reading.txt', 'review/changes.json']) {
+  for (const leaf of ['index.txt', 'objects/index.txt', 'issues.txt', 'diagnostics.json', 'source-map.json', 'data.json', 'review/reading.txt', 'review/changes.json']) {
     assert.ok(projectWordResource(graph, leaf, options), leaf);
   }
-  const index = projectWordResource(graph, 'index.txt', options).lines.join('\n');
-  assert.match(index, /field-fragment: docio:\/\/routes\.docx\/body\/field-fragments\/1\/data\.json/);
+  const index = projectWordResource(graph, 'objects/index.txt', options).lines.join('\n');
+  assert.match(index, /field-fragment: body\/field-fragments\/1\/data\.json/);
   for (const story of graph.stories) assert.ok(projectWordResource(graph, `${story.route}/reading.txt`, options), story.route);
   for (const object of graph.objects) {
     for (const leaf of ['data.json', 'recovery.txt', 'reading.txt']) assert.ok(projectWordResource(graph, `${object.route}/${leaf}`, options), `${object.route}/${leaf}`);

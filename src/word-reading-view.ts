@@ -49,11 +49,11 @@ export function addWordSourceAlerts(resource: TextResource, graph: WordGraph, fo
     const fallback = (graph.normalization as { fallback?: string } | undefined)?.fallback === 'original-binary-static';
     resource.alerts.unshift(fallback
       ? { code: 'WORD_BINARY_FALLBACK', severity: 'warning', impact: 'degraded',
-        message: 'Normalization failed; reading uses original DOC text pieces and admitted source-bound fields. Layout, ordinary-text formatting and unmapped inline objects remain unresolved. See normalization/report.json.' }
+        message: 'Normalization failed; reading uses original DOC text pieces and admitted source-bound fields. Layout, ordinary-text formatting and unmapped inline objects remain unresolved. See provenance.json.' }
       : { code: 'WORD_NORMALIZED_SOURCE', severity: 'warning', impact: 'none', ...(bound ? { params: { boundFields: bound } } : {}),
         message: bound
-          ? `Reading uses normalized DOCX with ${bound} original field equations bound by source-position bookmarks. Other original/normalized correspondence and overall fidelity remain unverified. See normalization/report.json.`
-          : 'Reading derives from normalized DOCX. Original DOC storage inventory is partial; live use and object correspondence remain unknown. See normalization/report.json.' });
+          ? `Reading uses normalized DOCX with ${bound} original field equations bound by source-position bookmarks. Other original/normalized correspondence and overall fidelity remain unverified. See provenance.json.`
+          : 'Reading derives from normalized DOCX. Original DOC storage inventory is partial; live use and object correspondence remain unknown. See provenance.json.' });
   }
   for (const message of (graph.legacy as { warnings?: string[] } | undefined)?.warnings ?? []) {
     resource.alerts.push({ code: 'WORD_CONTAINER_RECOVERED', severity: 'warning', impact: 'none', message });

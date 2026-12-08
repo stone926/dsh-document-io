@@ -5,7 +5,7 @@ import { codePointLength } from './escape.js';
 import { fitReadingExcerpt } from './excerpt.js';
 import { isDocumentReading, renderHeader } from './header.js';
 import { notesInWindow, prepareNotes, renderNotes, selectNotes } from './notes.js';
-import { relatedInWindow, renderRelated, selectRelated } from './related.js';
+import { relatedInWindow, renderExplore, renderRelated, selectExplore, selectRelated } from './related.js';
 import {
   assertEnvelope, contextIntro, envelopeBytes, escapeReadingLine, fitPrefix, linePrefixBytes, numberedLineBytes,
   readingPreamble, selectMerges, textEnvelope, type Envelope,
@@ -98,25 +98,32 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       root, route, resourceUri, source, facts, offset, totalLines,
       ...(candidate.sourceChanged && { sourceChanged: candidate.sourceChanged }),
       ...(candidate.versionHistoryHelp && { versionHistoryHelp: candidate.versionHistoryHelp }),
+      ...(candidate.sheetReorderedNote && { sheetReorderedNote: candidate.sheetReorderedNote }),
       ...(part ? { part } : {}),
       ...(units ? { units } : {}),
       ...(tableContext ? { context: tableContext } : {}),
     };
 
-    const header = renderHeader(bare, false);
+    const showIndexHint = documentReading && offset > 1;
+    const header = renderHeader(bare, false, undefined, showIndexHint);
     const intro = contextIntro(tableContext);
     const relatedOverflow = renderRelated(root, [], eligibleRelated.length);
     const reservedCharacters = [header, intro, relatedOverflow]
       .reduce((sum, line) => sum + (line ? 1 + codePointLength(line) : 0), changeLength);
+    const pickedExplore = showDocument && !compact
+      ? selectExplore(candidate.explore, Math.max(0, preambleLimit - reservedCharacters))
+      : [];
+    const exploreLine = renderExplore(pickedExplore);
+    const exploreCharacters = exploreLine ? 1 + codePointLength(exploreLine) : 0;
     const pickedNotes = selectNotes(
       eligibleNotes, pool.diagnostics, diagnosticsRoute,
-      compact ? 0 : preambleLimit - reservedCharacters, showDocument,
+      compact ? 0 : preambleLimit - reservedCharacters - exploreCharacters, showDocument,
     );
     const noteCharacters = renderNotes(pickedNotes.notes, pickedNotes.omitted, showDocument)
       .reduce((sum, line) => sum + 1 + codePointLength(line), 0);
     const relatedReserve = relatedOverflow ? 1 + codePointLength(relatedOverflow) : 0;
     const related = selectRelated(
-      root, eligibleRelated, compact ? 0 : preambleLimit - noteCharacters - reservedCharacters + relatedReserve,
+      root, eligibleRelated, compact ? 0 : preambleLimit - exploreCharacters - noteCharacters - reservedCharacters + relatedReserve,
     );
 
     const end = last >= totalLines;
@@ -124,6 +131,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       : count === explicitLimit && !clipped ? 'limit' : 'cap';
     return {
       ...bare,
+      ...(pickedExplore.length ? { explore: pickedExplore } : {}),
       lines: [],
       window: { stop, next: end ? null : { file_path: resourceUri, offset: last + 1 } },
       notes: pickedNotes.notes,

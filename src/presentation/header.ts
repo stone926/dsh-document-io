@@ -1,25 +1,33 @@
 import type { DocioTextValue } from '../read-window-types.js';
 import type { SourceChangeNotice, SourceDto } from '../resource-types.js';
 import { isResourceRoute, resourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
-import { codePointLength, escapeLine, quote } from './escape.js';
+import { codePointLength, escapeLine, quote, truncate } from './escape.js';
 import { isDocumentFormat, isEbook, isPresentation, isWord, isWorkbook } from '../document-formats.js';
 
 const SOURCE_CHANGE_NOTE = '(Note: The document content has changed.)';
 
 export function sourceChangeNotes(value: SourceChangeNotice & { source: SourceDto }): string[] {
-  if (!value.sourceChanged) return [];
-  if (!value.versionHistoryHelp) return [SOURCE_CHANGE_NOTE];
-  const history = quote(resourceUri(value.source.mount, VERSION_HISTORY_ROUTE));
-  const help = codePointLength(history) <= 160
-    ? `(List versions with file_path=${history}. Append /N to that URI to read version N.)`
-    : '(List versions by reading the displayed URI through /versions. Use /versions/N to read version N.)';
-  return [SOURCE_CHANGE_NOTE, help];
+  const notes: string[] = [];
+  if (value.sourceChanged) {
+    notes.push(SOURCE_CHANGE_NOTE);
+    if (value.versionHistoryHelp) {
+      const history = quote(resourceUri(value.source.mount, VERSION_HISTORY_ROUTE));
+      const help = codePointLength(history) <= 160
+        ? `(List versions with file_path=${history}. Append /N to that URI to read version N.)`
+        : '(List versions by reading the displayed URI through /versions. Use /versions/N to read version N.)';
+      notes.push(help);
+    }
+  }
+  if (value.sheetReorderedNote) {
+    notes.push(`(Note: ${escapeLine(truncate(value.sheetReorderedNote, 240))})`);
+  }
+  return notes;
 }
 
 type HeaderValue = Pick<DocioTextValue, 'source' | 'part' | 'route' | 'facts' | 'root'>;
 
 export function displayResourceRoot(value: Pick<HeaderValue, 'source' | 'root'>): string {
-  const root = value.source.version !== undefined && value.root.endsWith('/') ? value.root.slice(0, -1) : value.root;
+  const root = value.root.endsWith('/') ? value.root.slice(0, -1) : value.root;
   return escapeLine(root);
 }
 
@@ -46,11 +54,11 @@ export function resourcePart(value: ReadingRoute): string | undefined {
     return isRootReading(value) ? undefined : resourceRoute(value.route);
   }
   const label = part.label === undefined ? '' : ` ${quote(part.label, 60)}`;
+  const total = part.total === undefined ? '' : ` of ${part.total}`;
   if (part.kind === 'sheet' && part.range) {
     const range = /^[A-Z]+[1-9]\d*(?::[A-Z]+[1-9]\d*)?$/u.test(part.range) ? part.range : quote(part.range, 60);
-    return `sheet${label || ` ${part.index}`} range ${range}`;
+    return `sheet ${part.index}${total}${label} range ${range}`;
   }
-  const total = part.total === undefined ? '' : ` of ${part.total}`;
   return `${part.kind} ${part.index}${total}${part.kind === 'sheet' ? label : ''}`;
 }
 
@@ -79,7 +87,12 @@ function documentNoun(format: string): string {
   return isWorkbook(format) ? 'workbook' : 'document';
 }
 
-export function renderHeader(value: HeaderValue, notesShown: boolean, viewPart?: string): string {
+export function renderHeader(
+  value: HeaderValue,
+  notesShown: boolean,
+  viewPart?: string,
+  showIndexHint = false,
+): string {
   const format = value.source.format;
   const fields = [
     `${isDocumentFormat(format) ? format : quote(format, 60)} ${documentNoun(format)}`,
@@ -110,10 +123,13 @@ export function renderHeader(value: HeaderValue, notesShown: boolean, viewPart?:
   if (facts.documentNotesAtStart) {
     fields.push(`${facts.documentNotesAtStart} document note${facts.documentNotesAtStart === 1 ? '' : 's'} at offset=1`);
   }
+  if (showIndexHint && facts.indexHint) {
+    fields.push(escapeLine(truncate(facts.indexHint, 80)));
+  }
   const hasFact = facts.converted || facts.visualOnlyObjectCount || facts.drawingsNotExtracted
     || facts.pagesWithoutText || facts.recalculated || facts.documentNotesAtStart;
   if (facts.quality === 'known-loss' && !hasFact && !notesShown) {
     fields.push('known losses in this reading');
   }
-  return `(${fields.join(', ')}; resource root ${displayResourceRoot(value)})`;
+  return `(${fields.join(', ')}; root ${displayResourceRoot(value)})`;
 }

@@ -35,7 +35,7 @@ const picture = (value, count = 1) => {
     value.stories[0].rootIds.push(paragraph);
     value.objects.push({ sourceId: paragraph, kind: 'paragraph', storyId: 'body', parentId: null, route: `body/paragraphs/${1000 + index}`,
       locator: { kind: 'ooxml', origin: 'original', part: 'word/document.xml', nodePath: [0, 1000 + index] }, childIds: [id], attributes: {}, representationIds: [], issueIds: [] },
-    { sourceId: id, kind: 'picture', storyId: 'body', parentId: paragraph, route: `body/pictures/${index}`,
+    { sourceId: id, kind: 'picture', storyId: 'body', parentId: paragraph, route: `body/figures/${index}`,
       locator: { kind: 'ooxml', origin: 'original', part: 'word/document.xml', nodePath: [0, 1000 + index, 0] }, childIds: [], attributes: { disposition: 'unresolved' },
       representationIds: [], issueIds: [] });
   }
@@ -55,7 +55,7 @@ test('the body reading has two routes and the leaves whose projection is stored 
   for (const route of ['reading.txt', 'body/paragraphs/1/reading.txt', 'body/equations/2/latex.txt', 'body/equations/2/candidate.txt', 'body/tables/1/grid.txt', 'review/reading.txt']) {
     assert.equal(isStoredWordLeaf(route), true, route);
   }
-  for (const route of ['index.txt', 'issues.txt', 'data.json', 'body/paragraphs/1/data.json', 'body/paragraphs/1/recovery.txt', 'body/paragraphs/1/source.xml', 'diagnostics.txt']) {
+  for (const route of ['index.txt', 'issues.txt', 'data.json', 'body/paragraphs/1/data.json', 'body/paragraphs/1/recovery.txt', 'body/paragraphs/1/source.xml', 'diagnostics.json']) {
     assert.equal(isStoredWordLeaf(route), false, route);
   }
 });

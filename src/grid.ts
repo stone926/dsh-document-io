@@ -6,7 +6,7 @@ import { hasStoredValue, quoteCell, quotedTextRecord, worksheetCellPortable, wor
 import { mergeSweep } from './merge-sweep.js';
 import { renderTableRecords } from './table-records.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
-import { RECALCULATED_WORKBOOK, worksheetDataRoute } from './workbook-routes.js';
+import { RECALCULATED_WORKBOOK, worksheetAuditRoute, worksheetDataRoute } from './workbook-routes.js';
 
 interface GridRecord { row: number; col: number; cell: WorkbookCell | TableCell; text?: string }
 interface GridMerge extends Rectangle { anchor: string; range: string; raw: import('./grid-types.js').WorkbookMerge | TableCell }
@@ -325,11 +325,11 @@ function cellRecordLimit(options: GridLimits & GridOptions) {
 }
 
 export function formulaLegend(raw: WorkbookIR, format: GridOptions['workbookFormat'], route: string) {
-  if (raw.recalculation) return '[Formula cells: value{=formula}; values recalculated by the Office engine]';
+  if (raw.recalculation) return '[Formulas shown as recalculatedValue{=FORMULA}; recalculated by the Office engine]';
   if (format === 'xls' || raw.valueOrigin === 'normalized-file') {
-    return '[Formula cells: value{=formula}; values are caches from the converted XLSX copy and may differ from the original XLS values]';
+    return `[Formulas shown as cachedValue{=FORMULA} (from converted XLSX copy); read ${RECALCULATED_WORKBOOK}${route} or pass recalculate=true to refresh]`;
   }
-  return `[Formula cells: value{=formula}; values are saved results, not recalculated; recalculated view: ${RECALCULATED_WORKBOOK}${route}]`;
+  return `[Formulas shown as cachedValue{=FORMULA}; read ${RECALCULATED_WORKBOOK}${route} or pass recalculate=true to refresh]`;
 }
 
 function hiddenRuns(items: readonly unknown[], render: (value: number) => string, path: string) {
@@ -391,7 +391,8 @@ function worksheetRecords(
 ) {
   const { sheet, box, index, name } = projected;
   const dataPath = worksheetDataRoute(index, selection.range, prefix);
-  const attributes = markerAttributes(projected, selection, dataPath);
+  const auditPath = worksheetAuditRoute(index, selection.range, prefix);
+  const attributes = markerAttributes(projected, selection, auditPath);
   const range = box ? rangeName(box) : undefined;
   const drawings = sheet?.objects?.flatMap(item => item.drawing?.textShapes ?? []) ?? [];
   const pictures = sheet?.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? [];
@@ -494,7 +495,7 @@ function worksheetRecords(
           if (cell.kind === 'string') strings++;
         }
         if (cell.kind === 'formula') reading.hasFormulas = true;
-        const path = `${prefix}sheets/s${index}/cells/${addr}.json`;
+        const path = `${prefix}sheets/${index}/cells/${addr}.json`;
         const record = worksheetCellRecord(ref, cell, maxCell, path);
         cuts += Number(record.cut);
         token = record.text;

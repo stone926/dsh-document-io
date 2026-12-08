@@ -294,7 +294,10 @@ function visualMarker(kind: 'image' | 'inline image' | 'media', index: number, a
     chars.push(character);
   }
   const label = chars.join('');
-  return ebookMarker(`[${kind} ${index}${label ? ` ${JSON.stringify(label)}` : ''}]`, [index]);
+  if (kind === 'media') {
+    return ebookMarker(`[media ${index}${label ? ` ${JSON.stringify(label)}` : ''}]`, [index]);
+  }
+  return ebookMarker(`[figure body/figures/${index}/image.png${label ? `; alt=${JSON.stringify(label)}` : ''}]`, [index]);
 }
 
 function inlineMarker(kind: 'note' | 'noteref' | 'small', pieces: EbookReadingPiece[]): EbookReadingPiece {

@@ -24,6 +24,7 @@ export interface ReadingFacts {
   recalculated?: true;
   unitTotal?: number;
   documentNotesAtStart?: number;
+  indexHint?: string;
 }
 
 export interface ReadingContext {
@@ -47,6 +48,12 @@ export interface RelatedResource {
   uri: string;
 }
 
+export interface ExploreResource {
+  route: string;
+  summary: string;
+  uri: string;
+}
+
 export interface ReadingOmissions {
   notes: number;
   related: number;
@@ -66,6 +73,7 @@ interface ReadingAddress extends SourceChangeNotice {
   part?: ReadingPart;
   facts: ReadingFacts;
   totalLines: number;
+  explore?: ExploreResource[];
 }
 
 export interface WindowCandidate extends ReadingAddress {

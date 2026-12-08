@@ -10,14 +10,14 @@
 
 ## 支持格式与正交参数
 
-必填参数为 `file_path` 与 `format`，可选参数为 `output`、`pages`、`sheet`、`range`、`dpi`、`recalculate`、`assets`、`evidence`。原文件路径可直接导出；`docio://` 叶已固定选择，拒绝叠加选择器。
+必填参数为 `file_path` 与 `format`，可选参数为 `output`、`pages`、`sheet`、`range`、`dpi`、`recalculate`、`assets`、`evidence`。原文件路径与 Level A 的 `docio://` 根 URI（文档根、版本根、嵌入文档根、基线根）均支持传入选择器与 `dpi`/`recalculate`；Level B 结构容器与 Level C 终端叶已固定选区，拒绝叠加选择器（图像叶允许 `dpi`）。
 
 | 类别 | `format` | 合法单文件扩展名 | 输出语义与适用范围 |
 | --- | --- | --- | --- |
 | **文档转换（`convert`）** | `pdf`、`docx`、`odt`、`xlsx`、`ods`、`pptx`、`odp` | 与格式同名（`.pdf` 等） | 通过 `ctx.officeKit` 转换整份 Office 文档并校验容器与文件头（Word → `pdf`/`docx`/`odt`；Excel → `pdf`/`xlsx`/`ods`；PowerPoint → `pdf`/`pptx`/`odp`）；缺失字体记入 `notes`；拒绝与 `pages`/`sheet`/`range`/`assets`/`dpi` 组合 |
 | **结构提取（`extract`）** | `text`、`markdown`、`html`、`json`、`csv`、`tsv` | `.txt`、`.md`/`.markdown`、`.html`/`.htm`、`.json`、`.csv`、`.tsv` | 输出完整干净正文/结构（不向正文拼接诊断文本）；HTML 使用完整 HTML5 壳层；`csv`/`tsv` 适用于工作簿、单张工作表/选区或任意格式（含 Word、演示稿与电子书）的单张表格资源；电子书 `html` 输出离线多章 `index.html` + `chapters/*.html` |
 | **视觉渲染（`render`）** | `png` | `.png` | 经 `DocumentResources.renderBatch` 批量光栅化页图、幻灯片图、工作表区域图或导出图像叶（支持 `dpi` 24–600）；省略 `pages` 与 `sheet`/`range` 时在 `maxDocumentPages` 与 `maxArtifactBytes` 预算内渲染整篇或全部可见工作表；命名统一为 `page-0001.png`（PDF/Word/Excel 打印页）、`slide-0001.png`（PPT/PPTX）、`sheet-01[-range].png`（工作表区域）、`image.png`（单图叶）；不要求视觉模型路由 |
-| **原始提取（`raw`）** | `original`、`xml` | `original`：源文档或嵌入对象实际扩展名（`normalization/source.docx` 为 `.docx`）；`xml`：`.xml` | `original` 对所有格式导出源文档、历史版本 `/versions/N/`、嵌入文档 `/embedded/<name>/` 或 Word `normalization/source.docx` 的原始字节；`xml` 导出 Word 对象的命名空间完整 `source.xml` 子树 |
+| **原始提取（`raw`）** | `original`、`xml` | `original`：源文档或嵌入对象实际扩展名；`xml`：`.xml` | `original` 对所有格式导出源文档、历史版本 `/versions/N/` 或嵌入文档 `/embedded/<name>/` 的原始字节；`xml` 导出 Word 对象的命名空间完整 `source.xml` 子树 |
 
 - **`recalculate` 与 `recalculated/` 路由**：适用于 XLS 与 XLSX 工作簿（转换族的 `xlsx`/`ods`/`pdf` 及提取族的 `csv`/`tsv`/`text`/`markdown`/`html`/`json`）。提取格式重算统一经 `recalculateResourceWorkbook` 与 `mergeRecalculatedWorkbook` 保留源表达式/原缓存并合并 Office 引擎重算结果（`valueOrigin: "recalculated-file"`）；`docio://<alias>/recalculated/...` 在未显式传 `recalculate=false` 时自动按需重算。
 

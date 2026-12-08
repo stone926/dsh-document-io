@@ -21,7 +21,7 @@ import { ensureWorkbookDetail, ensureWorkbookSelection, recalculateResourceWorkb
 import { RECALCULATED_WORKBOOK, workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRoute } from '../../workbook-routes.js';
 import { exportWorkbookEvidence } from '../../workbook-evidence.js';
 import { prepareSlideExport, slideExportImage } from '../../pptx-export.js';
-import { readPresentationEvidence } from '../../presentation-evidence.js';
+import { readPresentationEvidence, readPresentationText } from '../../presentation-evidence.js';
 import { resourceUri } from '../../resource-uri.js';
 import { ExportAssetCollector } from '../assets.js';
 import { defaultMainFileName, safeExportStem } from '../capabilities.js';
@@ -95,7 +95,7 @@ function* tableMarkerEvidenceFiles(
     if (reference.kind === 'grid' && (reference.inline || reference.role === undefined) && route.endsWith('/grid.txt')) {
       paths.add(route);
       paths.add(route.replace(/grid\.txt$/, 'data.json'));
-    } else if (reference.kind === 'data' && /^slides\/\d+\/(?:tables\/\d+\/(?:document\/)?data|figures\/\d+\/(?:document-)?meta)\.json$/.test(route)) {
+    } else if (reference.kind === 'data' && /^slides\/\d+\/(?:tables\/\d+\/data|figures\/\d+\/meta)\.json$/.test(route)) {
       paths.add(route);
     }
   }
@@ -175,9 +175,11 @@ export async function produceContentExtract(
         state = await recalculateResourceWorkbook(owner, { ...activeBound, state }, args.signal, route);
       }
     } else {
-      const selection = args.resourceUri
-        ? !state.resources[route] && (workbookReadingRoute.test(route) || workbookSelectionSidecarRoute.test(route)) && route
-        : args.selection?.sheet && args.selection;
+      const selection = args.selection?.sheet
+        ? args.selection
+        : args.resourceUri && !state.resources[route] && (workbookReadingRoute.test(route) || workbookSelectionSidecarRoute.test(route))
+          ? route
+          : undefined;
       if (selection) ({ state, route } = await ensureWorkbookSelection(owner, activeBound, selection, args.signal));
     }
   }
@@ -224,7 +226,9 @@ export async function produceContentExtract(
   if (format === 'json') {
     if (ebookEvidence) frozenJson = await exportEbookEvidence(owner.registry, state, ebookEvidence, args.signal, owner.config.maxArtifactBytes);
     else if (resource.workbookEvidence) frozenJson = await exportWorkbookEvidence(owner.registry, state, resource.workbookEvidence, args.signal);
-    else if (resource.presentationEvidence) frozenJson = jsonBytes(await readPresentationEvidence(owner.registry, state, resource, args.signal));
+    else if (resource.presentationEvidence) frozenJson = resource.presentationEvidence.preformatted
+      ? Buffer.from(await readPresentationText(owner.registry, state, resource.presentationEvidence, args.signal))
+      : jsonBytes(await readPresentationEvidence(owner.registry, state, resource, args.signal));
     else if (resource.rawArtifact) frozenJson = await owner.registry.bytes(state, resource.rawArtifact);
     else if (resource.jsonText) frozenJson = jsonBytes(resource.raw);
   }

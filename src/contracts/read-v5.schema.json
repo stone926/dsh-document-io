@@ -68,6 +68,9 @@
           "type": "boolean",
           "const": true
         },
+        "sheetReorderedNote": {
+          "type": "string"
+        },
         "part": {
           "type": "object",
           "additionalProperties": false,
@@ -136,6 +139,9 @@
             },
             "documentNotesAtStart": {
               "type": "integer"
+            },
+            "indexHint": {
+              "type": "string"
             }
           },
           "required": [
@@ -468,6 +474,29 @@
             ]
           }
         },
+        "explore": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "route": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "uri": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "route",
+              "summary",
+              "uri"
+            ]
+          }
+        },
         "context": {
           "type": "object",
           "additionalProperties": false,
@@ -604,6 +633,9 @@
         "versionHistoryHelp": {
           "type": "boolean",
           "const": true
+        },
+        "sheetReorderedNote": {
+          "type": "string"
         },
         "dpi": {
           "type": "integer"
@@ -995,6 +1027,9 @@
           "type": "boolean",
           "const": true
         },
+        "sheetReorderedNote": {
+          "type": "string"
+        },
         "part": {
           "type": "object",
           "additionalProperties": false,
@@ -1063,6 +1098,9 @@
             },
             "documentNotesAtStart": {
               "type": "integer"
+            },
+            "indexHint": {
+              "type": "string"
             }
           },
           "required": [
@@ -1357,6 +1395,29 @@
               ]
             }
           ]
+        },
+        "explore": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "route": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "uri": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "route",
+              "summary",
+              "uri"
+            ]
+          }
         }
       },
       "required": [
@@ -1444,6 +1505,9 @@
           "type": "boolean",
           "const": true
         },
+        "sheetReorderedNote": {
+          "type": "string"
+        },
         "part": {
           "type": "object",
           "additionalProperties": false,
@@ -1512,6 +1576,9 @@
             },
             "documentNotesAtStart": {
               "type": "integer"
+            },
+            "indexHint": {
+              "type": "string"
             }
           },
           "required": [
@@ -1803,6 +1870,29 @@
               ]
             }
           ]
+        },
+        "explore": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "route": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "uri": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "route",
+              "summary",
+              "uri"
+            ]
+          }
         }
       },
       "required": [

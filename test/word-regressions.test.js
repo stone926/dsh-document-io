@@ -169,7 +169,7 @@ async function envelopeSetup(t,pictures,config={}) {
   const makeGraph=()=>{
     const g=graph();object(g,'p','paragraph',null,{},'body/paragraphs/1');text(g,'t','p','BODY LINE SURVIVES');
     for(let i=1;i<=pictures;i++){
-      const picture=object(g,`pic${i}`,'picture','p',{},`body/pictures/${i}`);
+      const picture=object(g,`pic${i}`,'picture','p',{},`body/figures/${i}`);
       const id=`preview${i}`;picture.representationIds.push(id);
       g.representations.push({id,sourceId:picture.sourceId,kind:'static-image',role:'preview',status:'ready',admission:'accepted',
         artifact:{source:{part:'word/media/image1.png',backend:'sharp'},sourceBytes:preview.length,sourceSha256:hash(preview),width:20,height:10}});
@@ -193,11 +193,11 @@ test('Word candidates keep every marker and its reference even under a long Unic
   const result = await service.readResource({ source, format: 'docx' });
   const body = result.lines.map(line => line.text).join('\n');
   assert.ok(body.includes('BODY LINE SURVIVES'));
-  for (let i = 1; i <= 40; i++) assert.ok(body.includes(`[image body/pictures/${i}/image.png]`));
+  for (let i = 1; i <= 40; i++) assert.ok(body.includes(`[image body/figures/${i}/image.png]`));
   const previews = result.references.filter(reference => reference.kind === 'image');
   assert.equal(previews.length, 40);
   assert.equal(result.references.filter(reference => !reference.scope).length, 80);
-  assert.ok(previews.every((reference, i) => reference.uri.endsWith(`/body/pictures/${i + 1}/image.png`)));
+  assert.ok(previews.every((reference, i) => reference.uri.endsWith(`/body/figures/${i + 1}/image.png`)));
 });
 
 test('Word candidate returns an oversized first line for the planner to truncate', async t => {

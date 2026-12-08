@@ -53,9 +53,9 @@ test('formula-free workbooks keep existing reading and do not offer or execute r
   const args = { source: h.source, format: 'xlsx' };
   const read = await h.service.readResource(args);
   assert.doesNotMatch(read.lines.map(line => line.text).join('\n'), /formula-details|recalculated\//);
-  await assert.rejects(h.service.readResource({ ...args, resourceUri: read.root + 'recalculated/reading.txt' }), { code: 'DOCUMENT_INVALID_ARGUMENT' });
+  await assert.rejects(h.service.readResource({ ...args, resourceUri: read.root + '/recalculated/reading.txt' }), { code: 'DOCUMENT_INVALID_ARGUMENT' });
   assert.equal(h.calls.filter(([op]) => op === 'recalculate').length, 0);
-  await assert.rejects(h.service.resolveResource({ uri: read.root + 'recalculated/diagnostics.txt' }), { code: 'DOCUMENT_INVALID_URI' });
+  await assert.rejects(h.service.resolveResource({ uri: read.root + '/recalculated/unknown.bin' }), { code: 'DOCUMENT_INVALID_URI' });
 });
 
 test('arbitrary frozen range details are lazy before and after recalculation', async t => {
@@ -71,7 +71,7 @@ test('arbitrary frozen range details are lazy before and after recalculation', a
   const read = await h.service.readResource({ ...args, selection: { sheet: 'Data', range: 'A1:D1' } });
   const registry = h.service.resources.registry;
   const before = await registry.load(read.source.mount);
-  const route = 'sheets/s1/ranges/A1-B1/data.json';
+  const route = 'sheets/1/ranges/A1-B1/audit.json';
   assert.equal(before.resources[route], undefined);
   const range = await h.service.readResource({ ...args, resourceUri: registry.uri(read.source.mount, 'recalculated/' + route) });
   const data = JSON.parse(range.lines.map(line => line.text).join('\n'));
@@ -91,9 +91,9 @@ test('export of a frozen range retains trailing missing rows inside a sheet-sele
   installBooks(h, raw);
   const args = { source: h.source, format: 'xlsx', selection: { sheet: 'Data' } };
   const read = await h.service.readResource(args);
-  const uri = h.service.resources.registry.uri(read.source.mount, 'sheets/s1/ranges/A1-A40/data.json');
+  const uri = h.service.resources.registry.uri(read.source.mount, 'sheets/1/ranges/A1-A40/audit.json');
   for (const prefix of ['', 'recalculated/']) {
-    if (prefix) await h.service.readResource({ ...args, selection: undefined, resourceUri: read.root + prefix + read.route });
+    if (prefix) await h.service.readResource({ ...args, selection: undefined, resourceUri: `${read.root}/${prefix}${read.route}` });
     const exported = await h.service.exportResource({ ...args, selection: undefined, resourceUri: uri.replace('/sheets/', `/${prefix}sheets/`), exportFormat: 'csv', includeEvidence: true });
     assert.equal(exported.mainFiles[0].data.toString().split('\r\n').length, 41);
     assert.equal(JSON.parse(exported.evidenceFiles.find(file => file.name === 'semantics.json').data).sourceRange, 'A1:A40');
@@ -102,9 +102,10 @@ test('export of a frozen range retains trailing missing rows inside a sheet-sele
 
 test('recalculated resources use a route and reject URI queries', () => {
   const mount = 'r_0123456789abcdef01234567';
-  const route = 'recalculated/sheets/s1/cells/B1.json';
+  const route = 'recalculated/sheets/1/cells/B1.json';
   const uri = 'docio://' + mount + '/' + route;
-  assert.deepEqual(parseResourceUri(uri), { mount, route });
+  const parsed = parseResourceUri(uri);
+  assert.deepEqual({ mount: parsed.mount, route: parsed.route }, { mount, route });
   for (const query of ['?', '?other=true', '?recalculate=true', '?recalculate=false']) {
     assert.throws(() => parseResourceUri(uri + query), { code: 'DOCUMENT_INVALID_URI' });
   }
@@ -151,16 +152,16 @@ test('formula legend and lazy details freeze recalculated root/cell/range with s
   };
   const args = { source: h.source, format: 'xlsx', limit: 200 };
   const first = await h.service.readResource(args);
-  const recalculatedUri = first.root + 'recalculated/reading.txt';
+  const recalculatedUri = first.root + '/recalculated/reading.txt';
   await assert.rejects(h.service.exportResource({ ...args, resourceUri: recalculatedUri, exportFormat: 'json', recalculate: false }), { code: 'INVALID_ARGS' });
   assert.equal(h.calls.filter(([op]) => op === 'recalculate').length, 0);
   const body = first.lines.map(line => line.text).join('\n');
-  assert.match(body, /Formula cells: value/);
+  assert.match(body, /Formulas shown as cachedValue\{=FORMULA\}/);
   assert.match(body, /recalculated\/reading\.txt/);
   assert.match(body, /B1=11\{=A1\*2\}/);
   const registry = h.service.resources.registry;
-  const rangeUri = registry.uri(first.source.mount, 'recalculated/sheets/s1/ranges/A1-B1/data.json');
-  const cellUri = registry.uri(first.source.mount, 'recalculated/sheets/s1/cells/B1.json');
+  const rangeUri = registry.uri(first.source.mount, 'recalculated/sheets/1/ranges/A1-B1/audit.json');
+  const cellUri = registry.uri(first.source.mount, 'recalculated/sheets/1/cells/B1.json');
   const [calculated, cell] = await Promise.all([
     h.service.readResource({ ...args, resourceUri: recalculatedUri }),
     h.service.readResource({ ...args, resourceUri: cellUri }),
@@ -170,7 +171,7 @@ test('formula legend and lazy details freeze recalculated root/cell/range with s
   const cellData = JSON.parse(cell.lines.map(line => line.text).join('\n'));
   assert.equal(cellData.formula, '=A1*2'); assert.equal(cellData.cached.value, '11'); assert.equal(cellData.recalculated.value, '20');
   const range = await h.service.readResource({ ...args, resourceUri: rangeUri });
-  assert.match(range.resourceUri, /\/recalculated\/sheets\/s1\/ranges\//);
+  assert.match(range.resourceUri, /\/recalculated\/sheets\/1\/ranges\//);
   const again = await h.service.readResource({ ...args, resourceUri: first.resourceUri });
   assert.deepEqual(again.lines, first.lines);
   assert.equal(h.calls.filter(([op]) => op === 'recalculate').length, 1);
@@ -192,7 +193,7 @@ test('a later window of the recalculated view reads the published set without re
   installBooks(h, book('11'), book('20'));
   const args = { source: h.source, format: 'xlsx' };
   const first = await h.service.readResource({ ...args, limit: 200 });
-  const recalculatedUri = first.root + 'recalculated/reading.txt';
+  const recalculatedUri = first.root + '/recalculated/reading.txt';
   const calculated = await h.service.readResource({ ...args, resourceUri: recalculatedUri, limit: 2 });
   assert.match(calculated.resourceUri, /\/recalculated\/reading\.txt$/);
   assert.equal(calculated.source.version, first.source.version);
@@ -237,11 +238,11 @@ test('a recalculated range inherits selected source evidence when reusing a calc
   };
   const args = { source: h.source, format: 'xlsx', limit: 200 };
   const saved = await h.service.readResource(args);
-  await h.service.readResource({ ...args, resourceUri: saved.root + 'recalculated/reading.txt' });
-  const route = 'recalculated/sheets/s1/ranges/A1-C1/';
-  const selected = await h.service.readResource({ ...args, resourceUri: saved.root + route + 'reading.txt' });
+  await h.service.readResource({ ...args, resourceUri: saved.root + '/recalculated/reading.txt' });
+  const route = 'recalculated/sheets/1/ranges/A1-C1/';
+  const selected = await h.service.readResource({ ...args, resourceUri: `${saved.root}/${route}reading.txt` });
   assert.equal(selected.part.range, 'A1:C1');
-  const exported = await h.service.exportResource({ ...args, resourceUri: saved.root + route + 'raw.json', exportFormat: 'json' });
+  const exported = await h.service.exportResource({ ...args, resourceUri: `${saved.root}/${route}data.json`, exportFormat: 'json' });
   const evidence = JSON.parse(exported.mainFiles.find(file => file.name === exported.main).data);
   assert.deepEqual(evidence.selection, { sheet: 'Data', range: 'A1:C1' });
   assert.deepEqual(evidence.sheets[1], archive);

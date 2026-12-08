@@ -119,7 +119,7 @@ export function inventoryDocObjects(source: OriginalDocSource, config: DocBinary
     const inPool = pool !== undefined && path[0] === pool;
     if (entry.type === 'storage' && inPool && path.length === 2) {
       const ordinal = objects.length + 1;
-      const record: DocStorageEvidence = { sourceId: `legacy-object-${ordinal}`, route: `legacy/objects/${ordinal}`,
+      const record: DocStorageEvidence = { sourceId: `binary-storage-${ordinal}`, route: `binary/storages/${ordinal}`,
         locator: { kind: 'doc-binary', storage: `${pool.name}/${entry.name}` }, streams: [], activity: 'unknown',
         normalizedLinks: [], mapping: 'unknown',
         interpretation: 'Original binary storage evidence; live usage and body occurrence mapping are unverified.',

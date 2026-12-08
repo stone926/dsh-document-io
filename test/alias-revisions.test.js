@@ -34,7 +34,8 @@ test('Word inventory links use the requested address style regardless of cache o
     await service.readResource(args);
     const checkIndex = async root => {
       const index = await service.readResource({ ...args, resourceUri: root + '/index.txt' });
-      assert.ok(index.lines.some(({ text }) => text === `Original source: ${root}/original.docx`));
+      assert.equal(index.root, root);
+      assert.ok(index.lines.some(({ text }) => text.includes('issues.txt') && text.includes('diagnostics.json')));
     };
     await checkIndex(firstPinned ? pinned : stable);
     await checkIndex(firstPinned ? stable : pinned);
@@ -49,7 +50,7 @@ test('numbered DOC report lines stay fixed after lazy body materialization', asy
   const source = memorySource('simple.doc', await readFile(new URL('./fixtures/office/simple.doc', import.meta.url)));
   const args = { source, format: 'doc' };
   await service.exportResource({ ...args, exportFormat: 'original' });
-  const routes = ['index.txt', 'normalization/report.json'];
+  const routes = ['index.txt', 'provenance.json'];
   const opening = await Promise.all(routes.map(route =>
     service.readResource({ ...args, resourceUri: `docio://simple.doc/versions/1/${route}`, limit: 20 })));
   await service.readResource(args);
@@ -60,7 +61,7 @@ test('numbered DOC report lines stay fixed after lazy body materialization', asy
   }
   const binary = await service.readResource({ ...args, modelRead: true,
     resourceUri: 'docio://simple.doc/versions/1/binary/index.txt' });
-  assert.ok(binary.lines.some(({ text }) => text === 'Body: docio://simple.doc/versions/1/binary/body/reading.txt'));
+  assert.ok(binary.lines.some(({ text }) => text.includes('[Summary]') && text.includes('DOC document')));
 });
 
 test('a numbered presentation URL keeps the old slide and line offsets after the current alias changes', async t => {
@@ -82,7 +83,7 @@ test('a numbered presentation URL keeps the old slide and line offsets after the
   assert.deepEqual(continued.lines, first.lines.slice(1, 2));
   assert.equal(continued.source.versionRoot, first.source.versionRoot);
   const sidecar = 'docio://brief.pptx/slides/2/data.json';
-  const frozen = first.source.versionRoot + 'slides/2/data.json';
+  const frozen = first.source.versionRoot + '/slides/2/data.json';
   assert.equal((await service.readResource({ ...args, resourceUri: frozen })).resourceUri, frozen);
   for (const foreign of [{ ...source, identity: 'another-target' }, { ...source, world: 'another-provider' }]) {
     await assert.rejects(service.readResource({ ...args, source: foreign, resourceUri: frozen }), denied);
@@ -111,13 +112,13 @@ test('a PDF image, its caption and its exported pixels stay tied to the same num
   const source = memorySource('evidence.pdf', pdfDocumentBytes([['Original budget']]));
   const args = { source, format: 'pdf' };
   const page = await service.readResource({ ...args, page: 1 });
-  const pinnedPage = page.source.versionRoot + page.route;
+  const pinnedPage = `${page.source.versionRoot}/${page.route}`;
   const reading = await service.readResource({ ...args, resourceUri: pinnedPage });
   assert.equal(reading.root, page.root);
   assert.equal(reading.resourceUri, pinnedPage);
   const route = 'pages/1/image.png';
   const imageUri = 'docio://evidence.pdf/' + route;
-  const pinnedImage = reading.source.versionRoot + route;
+  const pinnedImage = `${reading.source.versionRoot}/${route}`;
   assert.ok(page.references.some(ref => ref.uri === pinnedImage));
   assert.ok(reading.references.some(ref => ref.uri === pinnedImage));
   const original = await service.renderResource({ ...args, resourceUri: imageUri });
@@ -157,7 +158,7 @@ test('a PDF image, its caption and its exported pixels stay tied to the same num
   assert.notDeepEqual(current.image, original.image);
   const archived = await service.exportResource({ ...args, resourceUri: pinnedImage, exportFormat: 'png' });
   assert.deepEqual(archived.mainFiles[0].data, original.image);
-  const revised = await service.exportResource({ ...args, resourceUri: current.source.versionRoot + route, exportFormat: 'png' });
+  const revised = await service.exportResource({ ...args, resourceUri: `${current.source.versionRoot}/${route}`, exportFormat: 'png' });
   assert.equal(revised.source.versionRoot, current.source.versionRoot);
   assert.deepEqual(revised.mainFiles[0].data, current.image);
 });

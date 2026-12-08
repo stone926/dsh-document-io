@@ -216,7 +216,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
 
   WORD_BINARY_FALLBACK: reader('document', () =>
     'Reading uses original DOC text and selected fields; source layout and unbound inline objects remain unresolved. '
-    + 'See normalization/report.json.'),
+    + 'See provenance.json.'),
   WORD_ORIGINAL_BINARY_SOURCE: reader('document', () =>
     'Reading uses original DOC main-story text, selected fields and saved previews; see index.txt for other stories.'),
   WORD_IMAGE_ONLY_TEXT: reader('document', () =>

@@ -1,12 +1,12 @@
 import type { ResourceState, TextResource, TextUnits } from './resource-types.js';
 import type {
-  ReadingContext, ReadingFacts, ReadingLine, ReadingPart, WindowCandidate,
+  ExploreResource, ReadingContext, ReadingFacts, ReadingLine, ReadingPart, WindowCandidate,
 } from './read-window-types.js';
 import type { FrozenReadingSummary } from './reading-navigation.js';
 import type { WorkbookIR } from './grid-types.js';
 import { extname } from 'node:path';
 import { clipUnits, distinctLeafAlerts, lineRange, numberedLineBytes, pdfUnits, referenceInWindow } from './reading-facts.js';
-import { isPresentation, isWord, isWorkbook } from './document-formats.js';
+import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.js';
 import { alert, fail, ref } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { workbookReadingRoute } from './workbook-routes.js';
@@ -128,16 +128,108 @@ function readingContext(resource: TextResource, offset: number): ReadingContext 
 
 function diagnosticsRoute(format: string, route: string): string {
   if (isWord(format)) {
+    if (route.startsWith('binary/fields/')) return 'binary/fields/data.json';
+    if (route.startsWith('binary/storages/')) return 'provenance.json';
     if (route.startsWith('binary/')) return 'binary/issues.txt';
-    if (route.startsWith('legacy/fields/')) return 'legacy/fields/data.json';
-    if (route.startsWith('legacy/')) return 'normalization/report.json';
     return 'issues.txt';
   }
   if (isWorkbook(format) && workbookReadingRoute.test(route)) {
-    return route.slice(0, route.lastIndexOf('/') + 1) + 'diagnostics.txt';
+    return route.slice(0, route.lastIndexOf('/') + 1) + 'diagnostics.json';
   }
   const page = format === 'pdf' && /^pages\/(\d+)\/.+/.exec(route);
-  return page ? `pages/${page[1]}/diagnostics.txt` : 'diagnostics.txt';
+  if (page) return `pages/${page[1]}/diagnostics.json`;
+  const slide = isPresentation(format) && /^slides\/(\d+)\/.+/.exec(route);
+  if (slide) return `slides/${slide[1]}/diagnostics.json`;
+  return 'diagnostics.json';
+}
+
+function buildExploreResources(
+  state: ResourceState,
+  route: string,
+  resource: TextResource,
+  mount: string,
+  shownVersion: number | undefined,
+  units: TextUnits | undefined,
+): { explore: ExploreResource[]; indexHint?: string } {
+  const isRoot = route === 'reading.txt' || (isWord(state.format) && route === 'body/reading.txt');
+  if (!isRoot) return { explore: [] };
+  const explore: ExploreResource[] = [];
+  const push = (rel: string, summary: string) => {
+    if (explore.length >= 4 || explore.some(item => item.route === rel)) return;
+    explore.push({ route: rel, summary, uri: resourceUri(mount, rel, shownVersion) });
+  };
+  const blockingOrDegraded = resource.alerts.filter(item =>
+    item.impact === 'blocking' || item.impact === 'degraded').length;
+  let indexHint: string | undefined;
+
+  if (isWorkbook(state.format)) {
+    const totalSheets = units?.total ?? state.workbook?.sheetNames.length ?? 0;
+    const unreadCount = resource.unreadSheets?.length ?? 0;
+    if (totalSheets > 1 || unreadCount > 0) {
+      const detail = unreadCount > 0
+        ? `all ${totalSheets} sheets, ${unreadCount} unread/hidden`
+        : `all ${totalSheets} sheets`;
+      push('index.txt', detail);
+      if (unreadCount > 0) indexHint = `see index.txt for ${unreadCount} unread/hidden sheet${unreadCount === 1 ? '' : 's'}`;
+    }
+    const hasFormulas = resource.workbookSheets?.some(s => s.hasFormulas)
+      || resource.alerts.some(a => a.code === 'SPREADSHEET_FORMULAS');
+    if (hasFormulas && !route.startsWith('recalculated/')) {
+      push('recalculated/reading.txt', 'refresh formulas');
+    }
+    if (blockingOrDegraded > 0) {
+      push('issues.txt', `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
+    }
+  } else if (isWord(state.format)) {
+    const externalStories = resource.sourceAccounting?.externalStoryCount ?? 0;
+    const hasReview = resource.references.some(r => r.status === 'available' && r.uri.endsWith('/review/reading.txt'));
+    const hasVisual = Boolean(resource.sourceAccounting?.visualOnlyObjectCount);
+    const indexTags: string[] = ['outline'];
+    if (externalStories > 0) indexTags.push(`${externalStories} external ${externalStories === 1 ? 'story' : 'stories'}`);
+    if (externalStories > 0 || hasReview || state.format === 'doc' || resource.lines.length > 80) {
+      push('index.txt', indexTags.join(', '));
+    }
+    if (hasReview) push('review/reading.txt', 'revisions & hidden text');
+    if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} degraded/blocking`);
+    if (state.format === 'doc') push('binary/reading.txt', 'original DOC binary');
+    else if (hasVisual) push('layout/index.txt', 'page images');
+    const hintParts: string[] = [];
+    if (externalStories > 0) hintParts.push(`${externalStories} external ${externalStories === 1 ? 'story' : 'stories'}`);
+    if (hasReview) hintParts.push('revisions');
+    if (hintParts.length) indexHint = `see index.txt for ${hintParts.join(' & ')}`;
+  } else if (isPresentation(state.format)) {
+    const totalSlides = units?.total ?? state.sourcePageCount ?? 0;
+    const hasEmbedded = Boolean(state.resources['embedded-documents/index.txt'])
+      || resource.references.some(r => r.status === 'available' && r.uri.endsWith('/embedded-documents/index.txt'));
+    const hasNotes = Object.keys(state.resources).some(k => /^slides\/\d+\/notes\.txt$/.test(k));
+    if (totalSlides > 1 || hasNotes) {
+      const parts = [`${totalSlides} slides`];
+      if (hasNotes) parts.push('speaker notes');
+      push('index.txt', parts.join(', '));
+    }
+    if (hasEmbedded) {
+      push('embedded-documents/index.txt', 'embedded documents');
+      indexHint = 'see embedded-documents/index.txt for embedded documents';
+    }
+    if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
+  } else if (state.format === 'pdf') {
+    const totalPages = units?.total ?? state.sourcePageCount ?? 0;
+    const noText = new Set(resource.alerts.flatMap(a => a.code === 'PDF_NO_NATIVE_TEXT' && a.unit?.kind === 'page' ? [a.unit.index] : [])).size;
+    if (totalPages > 1 || noText > 0) {
+      const summary = noText > 0 ? `${totalPages} pages, ${noText} scan/no-text` : `${totalPages} pages`;
+      push('index.txt', summary);
+      if (noText > 0) indexHint = `see index.txt for ${noText} page${noText === 1 ? '' : 's'} without text`;
+    }
+    if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
+  } else if (isEbook(state.format)) {
+    const totalSections = units?.total ?? 0;
+    if (totalSections > 1) push('index.txt', `TOC & ${totalSections} sections`);
+    if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
+  }
+  if (!indexHint && explore.some(item => item.route === 'index.txt')) {
+    indexHint = 'see index.txt for structure';
+  }
+  return { explore, ...(indexHint ? { indexHint } : {}) };
 }
 
 function readingHeaderFacts(
@@ -239,14 +331,22 @@ export function readingSummary(
   const shownVersion = useStableAlias ? undefined : version;
   const mount = state.alias ?? state.mount;
   const root = resourceUri(mount, '', shownVersion);
+  const { explore, indexHint } = history
+    ? { explore: [], indexHint: undefined }
+    : buildExploreResources(state, route, resource, mount, shownVersion, leafUnits);
+  const facts = history ? { quality: 'not-verified' as const } : {
+    ...readingHeaderFacts(state, route, resource, leafUnits),
+    ...(indexHint ? { indexHint } : {}),
+  };
   return {
-    resourceUri: modelAddress && route === 'reading.txt' ? root.slice(0, -1) : resourceUri(mount, route, shownVersion),
+    resourceUri: modelAddress && route === 'reading.txt' ? root : resourceUri(mount, route, shownVersion),
     root,
     route,
     source: owner.sourceDto(state, version, useStableAlias),
     totalLines: resource.lineWindow?.total ?? resource.lines.length,
     alerts,
-    facts: history ? { quality: 'not-verified' } : readingHeaderFacts(state, route, resource, leafUnits),
+    facts,
+    ...(explore.length ? { explore } : {}),
     ...(part ? { part } : {}),
     ...(leafUnits ? { units: { ...leafUnits, exact: pdf !== undefined } } : {}),
     ...(history ? {} : { diagnosticsRoute: diagnosticsRoute(state.format, route) }),

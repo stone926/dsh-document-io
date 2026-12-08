@@ -7,6 +7,7 @@ import { fitReadingExcerpt } from './excerpt.js';
 import { footerLimit, resumeArguments } from './footer.js';
 import { renderHeader } from './header.js';
 import { notesInWindow, prepareNotes, renderNotes, selectNotes, type NotePool } from './notes.js';
+import { renderExplore, selectExplore } from './related.js';
 import {
   assertEnvelope, envelopeBytes, escapeReadingLine, fitPrefix, numberedLineBytes, readingPreamble, renderEnvelope,
   type Envelope,
@@ -100,10 +101,15 @@ function footer(value: DocioNavigationValue): string {
 function navigationEnvelope(value: DocioNavigationValue): Envelope {
   const { changes, changeLength, limit } = readingPreamble(value);
   const part = navigationPart(value, renderHeader(value, false), limit - changeLength);
+  const explore = renderExplore(value.explore);
   return {
     path: value.source.displayPath,
-    preamble: [...changes, renderHeader(value, value.notes.length > 0, part),
-      ...renderNotes(value.notes, value.omitted)],
+    preamble: [
+      ...changes,
+      renderHeader(value, value.notes.length > 0, part),
+      ...(explore ? [explore] : []),
+      ...renderNotes(value.notes, value.omitted),
+    ],
     preambleLimit: limit,
     context: [],
     footer: footer(value),
@@ -117,7 +123,7 @@ export function renderNavigation(value: DocioNavigationValue): string {
 
 function navigationNotes(
   frozen: FrozenReading, selection: NavigationSelection, pool: NotePool, compact: boolean, zeroMatches = false,
-): NavigationNotes {
+): { notes: NavigationNotes; explore: import('../read-window-types.js').ExploreResource[] } {
   const eligible = notesInWindow(pool, {
     first: 1, last: frozen.totalLines, part: frozen.part, units: frozen.units, showDocument: true,
   }).filter(note => note.scope === 'document'
@@ -127,8 +133,15 @@ function navigationNotes(
   const { changeLength, limit } = readingPreamble(frozen);
   const available = limit - changeLength;
   const header = renderHeader(frozen, false, navigationPart(selection, renderHeader(frozen, false), available));
-  return selectNotes(eligible, pool.diagnostics, frozen.diagnosticsRoute,
-    compact ? 0 : available - 1 - codePointLength(header));
+  const afterHeader = available - 1 - codePointLength(header);
+  const explore = compact ? [] : selectExplore(frozen.explore, Math.max(0, afterHeader));
+  const exploreLine = renderExplore(explore);
+  const exploreCost = exploreLine ? 1 + codePointLength(exploreLine) : 0;
+  return {
+    explore,
+    notes: selectNotes(eligible, pool.diagnostics, frozen.diagnosticsRoute,
+      compact ? 0 : Math.max(0, afterHeader - exploreCost)),
+  };
 }
 
 function shortEntry(hit: NavigationHit, line: NavigationLine, bytes: number): NavigationLine | undefined {
@@ -183,20 +196,29 @@ export async function planNavigation(
     : { kind: selection.kind };
   const pool = prepareNotes(frozen.alerts, { format: source.format, part, unitTotal: facts.unitTotal });
 
-  function result(shown: NavigationLine[], details: NavigationNotes): DocioNavigationValue {
+  function result(
+    shown: NavigationLine[],
+    details: { notes: NavigationNotes; explore: import('../read-window-types.js').ExploreResource[] },
+  ): DocioNavigationValue {
     const more = stopped || shown.length < lines.length;
     const to = more ? shown.at(-1)!.number : totalLines;
     return {
       ...navigation, schemaVersion: 5, resourceUri, root, route, source, facts, totalLines,
       ...(sourceChanged && { sourceChanged }),
       ...(versionHistoryHelp && { versionHistoryHelp }),
+      ...(frozen.sheetReorderedNote && { sheetReorderedNote: frozen.sheetReorderedNote }),
+      ...(details.explore.length ? { explore: details.explore } : {}),
       ...(part ? { part } : {}),
-      scanned: { from: offset, to }, lines: shown, notes: details.notes, omitted: { ...details.omitted, related: 0 },
+      scanned: { from: offset, to }, lines: shown, notes: details.notes.notes, omitted: { ...details.notes.omitted, related: 0 },
       more: more ? { offset: to + 1 } : null,
     };
   }
 
-  function attempt(shown: NavigationLine[], details: NavigationNotes, body: number) {
+  function attempt(
+    shown: NavigationLine[],
+    details: { notes: NavigationNotes; explore: import('../read-window-types.js').ExploreResource[] },
+    body: number,
+  ) {
     const value = result(shown, details);
     const envelope = navigationEnvelope(value);
     const room = maxBytes - envelopeBytes(envelope, shown.length > 0);

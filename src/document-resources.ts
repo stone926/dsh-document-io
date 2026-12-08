@@ -30,7 +30,14 @@ import {
 import {
   ensureWorkbookDetail, ensureWorkbookInventory, ensureWorkbookSelection, freezeWorkbook, recalculateResourceWorkbook, workbookDetail,
 } from './workbook-resources.js';
-import { RECALCULATED_WORKBOOK, workbookDetailRoute, workbookReadingRoute, workbookRoute, workbookSelectionSidecarRoute } from './workbook-routes.js';
+import { RECALCULATED_WORKBOOK, workbookAuditRoute, workbookDetailRoute, workbookReadingRoute, workbookRoute, workbookSelectionSidecarRoute } from './workbook-routes.js';
+import {
+  buildCompactSourceMap,
+  buildIssuesLedger,
+  buildPresentationIndex,
+  buildProvenancePayload,
+  buildWorkbookIndex,
+} from './resource-index.js';
 import { materializeReadingText, projectReading, projectSlideReading } from './resource-projection.js';
 import { readingSummary, windowCandidate } from './resource-window.js';
 import { portableResource, type PortableImageAsset } from './portable-export.js';
@@ -155,7 +162,10 @@ export class DocumentResources {
         this.recordPresentationIdentity(current, parsed);
         await storePresentationPictures(this.registry, current, images, sharedSignal);
         await publishPresentationEvidence(this.registry, current, projection.view, 'source-slide-reading-v4', page, sharedSignal);
-        for (const [path, resource] of projection.resources) this.registry.publish(current, path, resource);
+        for (const [path, resource] of projection.resources) {
+          const upgradable = path.endsWith('/meta.json') || path.includes('/tables/');
+          this.registry.publish(current, path, resource, upgradable);
+        }
         return current;
       }, sharedSignal);
     }, signal);
@@ -215,42 +225,137 @@ export class DocumentResources {
           current.sourcePageCount = parsed.metadata.pageCount ?? null;
         }
         if (presentationImages) await storePresentationPictures(this.registry, current, presentationImages, sharedSignal);
-        if (!current.resources['index.txt'] && !isEbook(current.format)) this.registry.publish(current, 'index.txt', { type: 'text', lines: [`Source: ${current.source.sourcePath}`, `Source pages: ${current.sourcePageCount ?? 'unknown'}`, 'Figure and table totals: not inventoried globally.'], selection: 'initial inventory', representation: 'source-inventory-v4', references: [], alerts: [], processedUnits: 0, totalUnits: 0 });
         const projection = this.project(current, parsed, pictureResources, '', embedded);
         const projectedRaw = projection.view.raw;
         const presentation = isPresentation(current.format);
-        const sourceMap = { serializerVersion: isEbook(current.format) ? EBOOK_SOURCE_MAP_SERIALIZER_VERSION : READING_VERSION,
-          totalLines: projection.view.lines.length, blocks: projection.view.blocks };
-        if (isEbook(current.format)) {
+        const ebook = isEbook(current.format);
+        const workbook = isWorkbook(current.format);
+        const uri = (r: string) => this.registry.uri(current.mount, r);
+        const provenance = buildProvenancePayload(current, projection.metadata);
+        if (provenance && !current.resources['provenance.json']) {
+          const provArtifact = await this.registry.putBytes(current, jsonBytes(provenance), 'json');
+          this.registry.publish(current, 'provenance.json', {
+            type: 'text',
+            lines: [],
+            rawArtifact: provArtifact,
+            artifactText: provArtifact,
+            selection: 'document provenance',
+            representation: 'provenance-v5',
+            references: [],
+            alerts: [],
+            processedUnits: 1,
+            totalUnits: 1,
+          });
+        }
+        const compactMap = buildCompactSourceMap(
+          ebook ? EBOOK_SOURCE_MAP_SERIALIZER_VERSION : READING_VERSION,
+          projection.view.lines.length,
+          projection.view.blocks,
+        );
+        const sourceMap = {
+          serializerVersion: ebook ? EBOOK_SOURCE_MAP_SERIALIZER_VERSION : READING_VERSION,
+          totalLines: projection.view.lines.length,
+          entries: compactMap.raw.entries,
+          blocks: projection.view.blocks,
+        };
+        if (workbook) {
+          this.registry.publish(current, 'index.txt', buildWorkbookIndex(
+            current.format,
+            projectedRaw as import('./grid-types.js').WorkbookIR,
+            projection.view.workbookSheets,
+            projection.view.lines.length,
+            uri,
+            '',
+            Boolean(provenance),
+          ));
+        } else if (presentation) {
+          this.registry.publish(current, 'index.txt', buildPresentationIndex(
+            current.format,
+            projectedRaw as import('./resource-types.js').ExtractedStructure,
+            projection.view,
+            embedded,
+            uri,
+            Boolean(provenance),
+          ));
+        }
+        if (ebook) {
           await freezeEbookEvidence(this.registry, current, projection.view, projection.resources, sourceMap, this.config.maxArtifactBytes, sharedSignal);
           await freezeEbookBody(this.registry, current, projection.view, projection.resources, sharedSignal);
         }
-        if (isWorkbook(current.format)) await freezeWorkbook(this, current, projection.view, sharedSignal);
+        if (workbook) await freezeWorkbook(this, current, projection.view, sharedSignal);
         if (presentation) await publishPresentationEvidence(this.registry, current, projection.view, READING_VERSION, undefined, sharedSignal);
-        for (const [path, resource] of projection.resources) this.registry.publish(current, path, resource);
+        for (const [path, resource] of projection.resources) {
+          if (presentation && current.resources[path] && path.startsWith('slides/')) continue;
+          this.registry.publish(current, path, resource);
+        }
         this.registry.publish(current, route, projection.view);
-        const frozenRoot = isEbook(current.format) || isWorkbook(current.format) || presentation;
+        const frozenRoot = ebook || workbook || presentation;
         current.journal = frozenRoot ? { type: 'text', lines: [], references: [], alerts: [], processedUnits: 1, totalUnits: 1, sealed: true }
           : { ...projection.view, processedUnits: 1, totalUnits: 1, sealed: true };
         delete current.failures.all;
-        if (!isEbook(current.format) && !presentation) {
-          const mapArtifact = isWorkbook(current.format) ? await this.registry.putBytes(current, Buffer.from(JSON.stringify(sourceMap)), 'json') : undefined;
-          this.registry.publish(current, 'source-map.json', { type: 'text', lines: mapArtifact ? [] : Array.from(jsonLines(sourceMap)), ...(mapArtifact ? { rawArtifact: mapArtifact, artifactText: mapArtifact } : { raw: sourceMap }), selection: 'reading source map snapshot', representation: 'source-map-v4', references: [], alerts: [], processedUnits: 1, totalUnits: 1 });
+        if (!ebook && !presentation) {
+          const mapArtifact = await this.registry.putBytes(current, Buffer.from(compactMap.lines.join('\n') + '\n'), 'json');
+          this.registry.publish(current, 'source-map.json', {
+            type: 'text',
+            lines: [],
+            rawArtifact: mapArtifact,
+            artifactText: mapArtifact,
+            selection: 'reading source map snapshot',
+            representation: 'source-map-v5',
+            references: [],
+            alerts: [],
+            processedUnits: 1,
+            totalUnits: 1,
+          });
           const workbookEvidence = projection.view.workbookEvidence;
-          this.registry.publish(current, 'data.json', { type: 'text', lines: workbookEvidence ? [] : Array.from(jsonLines(projectedRaw)),
-            selection: projection.view.selection, representation: 'extracted-ir-v4',
+          this.registry.publish(current, 'data.json', {
+            type: 'text',
+            lines: workbookEvidence ? [] : Array.from(jsonLines(projectedRaw)),
+            selection: projection.view.selection,
+            representation: 'extracted-ir-v4',
             ...(workbookEvidence ? { workbookEvidence: { ...workbookEvidence, text: true } } : { raw: projectedRaw }),
-            references: [], alerts: [], processedUnits: 1, totalUnits: 1 });
+            references: [],
+            alerts: [],
+            processedUnits: 1,
+            totalUnits: 1,
+          });
         }
-        if (!current.resources['diagnostics.txt']) {
-          const diagnostics = [...new Set([
-            ...(projection.metadata.warnings ?? []), ...(isWorkbook(current.format)
-              ? projection.view.alerts.map(item => item.message) : []),
-          ])];
-          diagnostics.push(JSON.stringify(projection.metadata.coverage ?? {}));
-          this.registry.publish(current, 'diagnostics.txt', { type: 'text', lines: diagnostics,
-            selection: 'initial diagnostics snapshot', representation: 'diagnostics-v4', references: [],
-            alerts: [], processedUnits: 1, totalUnits: 1 });
+        if (!current.resources['issues.txt']) {
+          const issues = buildIssuesLedger(projection.view.alerts);
+          this.registry.publish(current, 'issues.txt', {
+            type: 'text',
+            lines: issues.lines,
+            selection: 'document issue ledger',
+            representation: 'issues-v5',
+            references: [],
+            alerts: [],
+            processedUnits: 1,
+            totalUnits: 1,
+          });
+        }
+        if (!current.resources['diagnostics.json']) {
+          const diagObj = {
+            format: current.format,
+            warnings: [...new Set([
+              ...(projection.metadata.warnings ?? []),
+              ...(workbook ? projection.view.alerts.map(item => item.message) : []),
+            ])],
+            coverage: projection.metadata.coverage ?? projection.view.coverage ?? {},
+            ...(projection.compatibilityAudit !== undefined ? { compatibilityAudit: projection.compatibilityAudit } : {}),
+          };
+          const diagArtifact = await this.registry.putBytes(current, jsonBytes(diagObj), 'json');
+          this.registry.publish(current, 'diagnostics.json', {
+            type: 'text',
+            lines: [],
+            rawArtifact: diagArtifact,
+            artifactText: diagArtifact,
+            selection: 'document diagnostics snapshot',
+            representation: 'diagnostics-v5',
+            references: [],
+            alerts: [],
+            processedUnits: 1,
+            totalUnits: 1,
+          });
         }
         return current;
       }, sharedSignal);
@@ -310,6 +415,22 @@ export class DocumentResources {
     };
     const result = await this.readBound(bound, makeResult,
       windowed ? { offset, limit, maxBytes: this.config.readMaxBytes } : undefined);
+    if (bound.state.alias) {
+      const unitCount = result.units?.total ?? bound.state.workbook?.sheetNames.length ?? (typeof bound.state.sourcePageCount === 'number' && bound.state.sourcePageCount > 0 ? bound.state.sourcePageCount : undefined);
+      const unitKind = result.units?.kind ?? (bound.state.workbook ? 'sheet' : bound.state.format === 'pdf' ? 'page' : isPresentation(bound.state.format) ? 'slide' : isEbook(bound.state.format) ? 'section' : undefined);
+      if (unitCount !== undefined || bound.state.workbook?.sheetNames) {
+        await this.registry.updateVersionSummary(bound.state.alias, bound.version, {
+          ...(unitCount !== undefined && unitKind ? { unitCount, unitKind } : {}),
+          ...(bound.state.workbook?.sheetNames ? { sheetNames: bound.state.workbook.sheetNames } : {}),
+        }, args.signal);
+      }
+      if (address && address.version === undefined && isWorkbook(bound.state.format) && result.part?.kind === 'sheet' && result.part.label) {
+        const reorder = await this.registry.sheetReorderNotice(
+          bound.state.alias, bound.version, result.part.index, result.part.label, args.signal,
+        );
+        if (reorder) result.sheetReorderedNote = reorder;
+      }
+    }
     if ('references' in result) {
       result.references = result.references.map(reference => {
         if (reference.status !== 'available' || !reference.uri.startsWith('docio://')) return reference;
@@ -327,24 +448,63 @@ export class DocumentResources {
     window?: { offset: number; limit: number; maxBytes: number },
   ): Promise<Value> {
     const { args } = bound;
-    if (isEbook(args.format) && args.page !== undefined) fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks use reading order and line windows, without fixed physical pages. Omit page and continue with offset/limit.');
-    if (args.page !== undefined && args.format !== 'pdf' && !isPresentation(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no reliable physical page text mapping; use view=image with page.');
+    if (isEbook(args.format) && args.page !== undefined) fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks use reading order and line windows, without fixed physical pages. Omit pages and continue with offset/limit.');
+    if (args.page !== undefined && args.format !== 'pdf' && !isPresentation(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no reliable physical page text mapping; use view="image" with pages.');
     let state = bound.state;
-    let route = args.resourceUri ? parseResourceUri(args.resourceUri).route : args.page === undefined ? 'reading.txt'
-      : `${args.format === 'pdf' ? 'pages' : 'slides'}/${positive(args.page, 'page')}/reading.txt`;
+    const workbook = isWorkbook(state.format);
+    if (args.recalculate !== undefined && !workbook) {
+      fail('INVALID_ARGUMENT', 'recalculate applies only to XLS and XLSX workbooks.');
+    }
+    const parsedUri = args.resourceUri ? parseResourceUri(args.resourceUri, { maxEmbeddedDepth: this.config.maxEmbeddedDepth }) : undefined;
+    const rootLevelUri = parsedUri?.nodeLevel === 'A';
+    const basePrefix = workbook && (args.recalculate === true || parsedUri?.basis === 'recalculated') ? RECALCULATED_WORKBOOK : '';
+    let route = parsedUri && !rootLevelUri
+      ? parsedUri.route
+      : args.page !== undefined
+        ? `${args.format === 'pdf' ? 'pages' : 'slides'}/${positive(args.page, 'page')}/reading.txt`
+        : `${basePrefix}${parsedUri ? parsedUri.route.replace(/^recalculated\//u, '') : 'reading.txt'}`;
     if (isWord(args.format)) return this.word.read(bound, route, project, window);
     if (args.format === 'pdf') return this.pdf.read(bound, route, project, window);
+    if (route === `original.${state.format}`) {
+      return project(state, route, {
+        type: 'text',
+        lines: [`Original ${state.format.toUpperCase()} source bytes; use export with format="original" to save the unchanged file.`],
+        selection: `original ${state.format} bytes`,
+        representation: 'original-source-handle-v5',
+        references: [],
+        alerts: [],
+        processedUnits: 1,
+        totalUnits: 1,
+      });
+    }
     const slidePage = slideReadingIndex(state.format, route);
-    const workbook = isWorkbook(state.format);
-    const detail = workbook && workbookDetailRoute.test(route);
+    const detail = workbook && (workbookDetailRoute.test(route) || workbookAuditRoute.test(route));
     const worksheet = workbook && (workbookReadingRoute.test(route) || workbookSelectionSidecarRoute.test(route));
-    const recalculate = workbook && route.startsWith(RECALCULATED_WORKBOOK) && workbookRoute(route);
-    if (detail) state = await ensureWorkbookDetail(this, bound, route, args.signal);
-    if (recalculate && !state.resources[route]) state = await recalculateResourceWorkbook(this, { ...bound, state }, args.signal, route);
-    if (workbook && !args.resourceUri && args.selection?.sheet) {
-      ({ state, route } = await ensureWorkbookSelection(this, bound, args.selection, args.signal));
-    } else if (worksheet && !state.resources[route]) {
-      ({ state, route } = await ensureWorkbookSelection(this, { ...bound, state }, route, args.signal));
+    const recalculate = workbook && (args.recalculate === true || route.startsWith(RECALCULATED_WORKBOOK)) && workbookRoute(route);
+    if (workbook && args.selection?.sheet) {
+      const selected = await ensureWorkbookSelection(this, { ...bound, state }, args.selection, args.signal);
+      state = selected.state;
+      route = basePrefix ? `${basePrefix}${selected.route}` : selected.route;
+      if (basePrefix && !state.resources[route]) {
+        state = await recalculateResourceWorkbook(this, { ...bound, state }, args.signal, route);
+      }
+    } else {
+      if (workbookAuditRoute.test(route)) {
+        const rootNeeded = route.startsWith(RECALCULATED_WORKBOOK) ? `${RECALCULATED_WORKBOOK}reading.txt` : 'reading.txt';
+        if (!state.resources[rootNeeded]) {
+          state = rootNeeded.startsWith(RECALCULATED_WORKBOOK)
+            ? await recalculateResourceWorkbook(this, { ...bound, state }, args.signal, rootNeeded)
+            : await this.ensureUnit({ ...bound, state }, args.signal);
+        }
+      } else if (detail) {
+        state = await ensureWorkbookDetail(this, bound, route, args.signal);
+      }
+      if (recalculate && !state.resources[route]) {
+        state = await recalculateResourceWorkbook(this, { ...bound, state }, args.signal, route);
+      }
+      if (worksheet && !state.resources[route]) {
+        ({ state, route } = await ensureWorkbookSelection(this, { ...bound, state }, route, args.signal));
+      }
     }
     if (!state.resources[route] && !detail) {
       state = slidePage === undefined ? await this.ensureUnit({ ...bound, state }, args.signal) : await this.ensureSlide(bound, slidePage, args.signal);
@@ -353,7 +513,15 @@ export class DocumentResources {
     const resource = route === 'reading.txt' && !isEbook(state.format) && !isWorkbook(state.format) && !presentation
       ? { ...state.journal, selection: label(state.format, undefined, state.recipe.selection) }
       : state.resources[route] ?? (detail ? await workbookDetail(this, state, route, args.signal) : undefined);
-    if (!resource) fail('RESOURCE_NOT_FOUND', 'The resource has not been registered for this revision.');
+    if (!resource) {
+      const notesMatch = presentation ? /^slides\/([1-9]\d*)\/notes\.txt$/.exec(route) : null;
+      if (notesMatch) {
+        const root = resourceUri(state.alias ?? state.mount, '', bound.useStableAlias ? undefined : bound.version);
+        fail('RESOURCE_NOT_FOUND', `Slide ${notesMatch[1]} has no speaker notes resource in this revision. Try read {"file_path":${JSON.stringify(`${root}/index.txt`)}}.`);
+      }
+      const root = resourceUri(state.alias ?? state.mount, '', bound.useStableAlias ? undefined : bound.version);
+      fail('RESOURCE_NOT_FOUND', `The resource "${route}" has not been registered for this revision. Try read {"file_path":${JSON.stringify(`${root}/index.txt`)}}.`);
+    }
     if (resource.type === 'image') fail('RESOURCE_TYPE_MISMATCH', 'This resource is not a text view.');
     if (route !== 'reading.txt' || presentation) this.registry.verify(resource);
     const text = await this.materializeEbookText(state, asText(resource), false, window, args.signal);
@@ -390,8 +558,11 @@ export class DocumentResources {
     return this.finalizeImageItem(result, bound, args);
   }
   async renderBatch(args: ServiceArgs): Promise<ResourceRenderBatchResult> {
-    if (args.resourceUri) {
-      const single = await this.render(args);
+    const parsedUri = args.resourceUri
+      ? parseResourceUri(args.resourceUri, { maxEmbeddedDepth: this.config.maxEmbeddedDepth, preferImage: true })
+      : undefined;
+    if (parsedUri && (parsedUri.nodeLevel !== 'A' || isImageResourceRoute(parsedUri.route))) {
+      const single = await this.render({ ...args, resourceUri: parsedUri.canonicalUri });
       const root = single.source.versionRoot ?? resourceUri(single.source.mount, '');
       return {
         items: [single],
@@ -403,7 +574,7 @@ export class DocumentResources {
         alerts: distinctLeafAlerts(single.alerts ?? []),
       };
     }
-    const bound = await this.bind({ ...args, intent: 'image' });
+    const bound = await this.bind({ ...args, ...(parsedUri ? { resourceUri: parsedUri.rootUri } : {}), intent: 'image' });
     const format = bound.args.format;
     if (isEbook(format)) {
       fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks have no fixed physical page numbers. Read an embedded image URI returned by the reading view.');
@@ -479,8 +650,8 @@ export class DocumentResources {
         const sheetIndex = (sheetName ? state.workbook?.sheetNames.indexOf(sheetName) ?? -1 : -1) + 1
           || rendered.sourceWorksheetOrder || 1;
         base = rendered.selection?.range
-          ? `sheets/s${sheetIndex}/ranges/${worksheetRangeSegment(rendered.selection.range)}`
-          : `sheets/s${sheetIndex}`;
+          ? `sheets/${sheetIndex}/ranges/${worksheetRangeSegment(rendered.selection.range)}`
+          : `sheets/${sheetIndex}`;
       } else {
         base = `${isPresentation(state.format) ? 'slides' : 'pages'}/${rendered.page}`;
       }
@@ -489,21 +660,26 @@ export class DocumentResources {
     const publishedRoutes: string[] = [];
     state = await this.registry.locked(state.mount, current => {
       for (const entry of staged) {
-        let route = `${entry.base}/${IMAGE_RESOURCE_LEAF}`;
-        for (let revision = 2; current.resources[route]; revision++) {
-          const existing = current.resources[route] as ImageResource;
-          if (!existing.artifact) break;
-          if (existing.imageHash === entry.imageHash && existing.renderIdentity === entry.renderIdentity) break;
-          route = `${entry.base}/renders/${revision}/${IMAGE_RESOURCE_LEAF}`;
-        }
+        const route = `${entry.base}/${IMAGE_RESOURCE_LEAF}`;
         const previous = current.resources[route] as ImageResource | undefined;
         if (previous?.expectedPageCount !== undefined && (entry.rendered.page !== previous.page || entry.rendered.pageCount !== previous.expectedPageCount)) {
           fail('PAGE_MAPPING_UNAVAILABLE', 'PDFium page numbering does not match the frozen native-text page index.');
         }
-        if (previous?.imageHash && previous.imageHash !== entry.imageHash) {
+        const dpiKey = String(entry.rendered.dpi ?? this.config.renderDpi);
+        const { image: _image, ...metadata } = entry.rendered;
+        const variant = {
+          artifact: entry.artifact,
+          imageHash: entry.imageHash,
+          renderIdentity: entry.renderIdentity,
+          ...(entry.rendered.renderFingerprint ? { renderFingerprint: entry.rendered.renderFingerprint } : {}),
+          metadata,
+        };
+        const existingVariant = previous?.variants?.[dpiKey];
+        if (existingVariant && existingVariant.imageHash !== entry.imageHash && existingVariant.renderIdentity === entry.renderIdentity) {
           fail('RESOURCE_REPRODUCTION_MISMATCH', 'The image could not be reproduced exactly.');
         }
-        const { image: _image, ...metadata } = entry.rendered;
+        const variants = { ...(previous?.variants ?? {}), [dpiKey]: variant };
+        const keepPrimary = Boolean(previous?.artifact && previous.metadata?.dpi !== entry.rendered.dpi);
         const imageResource: ImageResource = {
           ...(previous ?? {
             type: 'image',
@@ -511,11 +687,14 @@ export class DocumentResources {
             selection: label(state.format, entry.rendered.page, entry.rendered.selection),
             ...(entry.rendered.selection ? { selectionArgs: entry.rendered.selection } : {}),
           }),
-          renderFingerprint: entry.rendered.renderFingerprint,
-          artifact: entry.artifact,
-          imageHash: entry.imageHash,
-          renderIdentity: entry.renderIdentity,
-          metadata,
+          ...(keepPrimary ? {} : {
+            renderFingerprint: entry.rendered.renderFingerprint,
+            artifact: entry.artifact,
+            imageHash: entry.imageHash,
+            renderIdentity: entry.renderIdentity,
+            metadata,
+          }),
+          variants,
         };
         delete imageResource.digest;
         current.resources[route] = { ...imageResource, digest: resourceDigest(imageResource) };
@@ -637,54 +816,87 @@ export class DocumentResources {
         };
       }
       if (recipe.artifact) {
-        const image = await readRegisteredImage(this.registry, state, recipe.artifact, recipe.imageHash, args.signal);
-        const metadata = recipe.metadata;
-        if (!metadata) fail('WORKER_PROTOCOL', 'Published image dimensions are missing.');
-        return {
-          ...metadata,
-          image,
-          label: imageLabel(state.format, metadata, recipe),
-          evidenceKind: recipe.evidenceKind ?? 'rendered-page',
-          resourceUri: this.registry.uri(state.mount, parseResourceUri(args.resourceUri).route),
-          source: this.sourceDto(state),
-          mount: state.mount,
-          selectionLabel: recipe.selection,
-          representation: 'page-image-v4',
-          alerts: imageAlerts(metadata),
+        const requestedDpi = args.dpi;
+        const variant = requestedDpi !== undefined ? recipe.variants?.[String(requestedDpi)] : undefined;
+        const primaryMatches = requestedDpi === undefined
+          || recipe.evidenceKind === 'embedded-asset'
+          || recipe.metadata?.dpi === requestedDpi;
+        const matched = variant ?? (primaryMatches ? {
+          artifact: recipe.artifact,
+          imageHash: recipe.imageHash,
+          metadata: recipe.metadata,
+        } : undefined);
+        if (matched) {
+          const image = await readRegisteredImage(this.registry, state, matched.artifact, matched.imageHash, args.signal);
+          const metadata = matched.metadata;
+          if (!metadata) fail('WORKER_PROTOCOL', 'Published image dimensions are missing.');
+          return {
+            ...metadata,
+            image,
+            label: imageLabel(state.format, metadata, recipe),
+            evidenceKind: recipe.evidenceKind ?? 'rendered-page',
+            resourceUri: this.registry.uri(state.mount, parseResourceUri(args.resourceUri).route),
+            source: this.sourceDto(state),
+            mount: state.mount,
+            selectionLabel: recipe.selection,
+            representation: 'page-image-v4',
+            alerts: imageAlerts(metadata),
+          };
+        }
+        const page = recipe.page ?? pageImageIndex(state.format, route!);
+        const selection = recipe.selectionArgs ?? recipe.metadata?.selection ?? worksheetImageSelection(state, route!);
+        recipe = {
+          ...recipe,
+          artifact: undefined,
+          imageHash: undefined,
+          ...(page !== undefined ? { page } : {}),
+          ...(selection ? { selectionArgs: selection } : {}),
         };
       }
     }
     if (isEbook(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks have no fixed physical page numbers. Read an embedded image URI returned by the reading view.');
     const imageSelection = recipe?.selectionArgs ?? args.selection;
     const rendered = await this.service.render({ ...bound.args, page: recipe?.page ?? args.page, crop: recipe?.crop, selection: imageSelection?.sheet || imageSelection?.range ? imageSelection : undefined, imageLimits: undefined });
-    const base = rendered.selection?.range ? `sheets/s${rendered.sourceWorksheetOrder ?? 1}/ranges/${worksheetRangeSegment(rendered.selection.range)}`
+    const base = rendered.selection?.sheet
+      ? rendered.selection.range
+        ? `sheets/${rendered.sourceWorksheetOrder ?? ((state.workbook?.sheetNames.indexOf(rendered.selection.sheet) ?? -1) + 1 || 1)}/ranges/${worksheetRangeSegment(rendered.selection.range)}`
+        : `sheets/${rendered.sourceWorksheetOrder ?? ((state.workbook?.sheetNames.indexOf(rendered.selection.sheet) ?? -1) + 1 || 1)}`
       : `${isPresentation(state.format) ? 'slides' : 'pages'}/${rendered.page}`;
     if (recipe && route && !recipe.artifact && (imageSelection?.range && route !== storedImageRoute(state.resources, `${base}/${IMAGE_RESOURCE_LEAF}`)
       || recipe.page !== undefined && rendered.page !== recipe.page)) {
       fail('PAGE_MAPPING_UNAVAILABLE', 'The image does not match the source location selected by its route.');
     }
     if (recipe?.expectedPageCount !== undefined && (rendered.page !== recipe.page || rendered.pageCount !== recipe.expectedPageCount)) fail('PAGE_MAPPING_UNAVAILABLE', 'PDFium page numbering does not match the frozen native-text page index.');
-    if (recipe?.renderFingerprint && rendered.renderFingerprint !== recipe.renderFingerprint) fail('RESOURCE_EXPIRED', 'The renderer changed before this image was materialized; read the source page again.');
+    if (recipe?.renderFingerprint && rendered.renderFingerprint !== recipe.renderFingerprint && args.dpi === undefined) fail('RESOURCE_EXPIRED', 'The renderer changed before this image was materialized; read the source page again.');
     const { image, ...metadata } = rendered;
     const imageHash = hash(image);
-    const renderIdentity = hash(jsonBytes({ fingerprint: rendered.renderFingerprint ?? rendered.renderId, generation: rendered.generation, width: rendered.width, height: rendered.height }));
+    const renderIdentity = hash(jsonBytes({ fingerprint: rendered.renderFingerprint ?? rendered.renderId, generation: rendered.generation, dpi: rendered.dpi, width: rendered.width, height: rendered.height }));
     const artifact = await this.registry.putBytes(state, image, 'png');
     state = await this.registry.locked(state.mount, current => {
-      if (!route) {
-        route = `${base}/${IMAGE_RESOURCE_LEAF}`;
-        for (let revision = 2; current.resources[route]; revision++) {
-          const existing = current.resources[route] as ImageResource;
-          if (!existing.artifact) break;
-          if (existing.imageHash === imageHash && existing.renderIdentity === renderIdentity) break;
-          route = `${base}/renders/${revision}/${IMAGE_RESOURCE_LEAF}`;
-        }
-      }
-      const previous = current.resources[route!] as ImageResource | undefined;
+      route ??= `${base}/${IMAGE_RESOURCE_LEAF}`;
+      const previous = current.resources[route] as ImageResource | undefined;
       if (previous?.expectedPageCount !== undefined && (rendered.page !== previous.page || rendered.pageCount !== previous.expectedPageCount)) fail('PAGE_MAPPING_UNAVAILABLE', 'PDFium page numbering does not match the frozen native-text page index.');
-      if (previous?.imageHash && previous.imageHash !== imageHash) fail('RESOURCE_REPRODUCTION_MISMATCH', 'The image could not be reproduced exactly.');
-      const imageResource: ImageResource = { ...(previous ?? { type: 'image', page: rendered.page, selection: label(state.format, rendered.page, rendered.selection) }), renderFingerprint: rendered.renderFingerprint, artifact, imageHash, renderIdentity, metadata };
+      const dpiKey = String(rendered.dpi ?? this.config.renderDpi);
+      const variant = {
+        artifact,
+        imageHash,
+        renderIdentity,
+        ...(rendered.renderFingerprint ? { renderFingerprint: rendered.renderFingerprint } : {}),
+        metadata,
+      };
+      const existingVariant = previous?.variants?.[dpiKey];
+      if (existingVariant && existingVariant.imageHash !== imageHash && existingVariant.renderIdentity === renderIdentity) {
+        fail('RESOURCE_REPRODUCTION_MISMATCH', 'The image could not be reproduced exactly.');
+      }
+      const variants = { ...(previous?.variants ?? {}), [dpiKey]: variant };
+      const keepPrimary = Boolean(previous?.artifact && previous.metadata?.dpi !== rendered.dpi);
+      const imageResource: ImageResource = {
+        ...(previous ?? { type: 'image', page: rendered.page, selection: label(state.format, rendered.page, rendered.selection) }),
+        ...(keepPrimary ? {} : { renderFingerprint: rendered.renderFingerprint, artifact, imageHash, renderIdentity, metadata }),
+        variants,
+      };
       delete imageResource.digest;
-      current.resources[route!] = { ...imageResource, digest: resourceDigest(imageResource) };
+      current.resources[route] = { ...imageResource, digest: resourceDigest(imageResource) };
       return current;
     }, args.signal);
     return {

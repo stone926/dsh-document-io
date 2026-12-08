@@ -39,7 +39,7 @@ function sourceMapSource(object: WordObject): WordSourceMap['sources'][number] {
   };
 }
 
-function sourceMapValue<Spans, Sources>(projection: string, spans: Spans, sources: Sources, generated: WordSourceMap['generated']) {
+function sourceMapValue<Spans, Sources, Generated = WordSourceMap['generated']>(projection: string, spans: Spans, sources: Sources, generated: Generated) {
   return { schemaVersion: WORD_PROJECTION_VERSION, projection, characterUnit: 'unicode-scalar', spans, sources, generated } as const;
 }
 
@@ -47,11 +47,57 @@ function sourceMap(ctx: Context, flow: Flow, projection: string): WordSourceMap 
   return sourceMapValue(projection, flow.spans, ctx.graph.objects.map(sourceMapSource), flow.generated);
 }
 
-function* sourceMapSpans(ctx: Context, flow: Flow): Generator<WordSourceSpan> {
+function formatWordSourceMapSpan(span: WordSourceSpan): Record<string, unknown> {
+  return {
+    lines: [span.startLine, span.endLine],
+    startLine: span.startLine,
+    endLine: span.endLine,
+    route: span.route,
+    sourceId: span.sourceId,
+    ...(span.locator?.nodePath !== undefined ? { nodePath: span.locator.nodePath } : {}),
+    locator: span.locator,
+    precision: span.precision,
+    ...(span.startChar !== undefined ? { startChar: span.startChar, endChar: span.endChar } : {}),
+  };
+}
+
+function* compactWordSourceMapLines(map: {
+  schemaVersion: string;
+  projection: string;
+  characterUnit: string;
+  spans: readonly Record<string, unknown>[];
+  sources: readonly unknown[];
+  generated: readonly unknown[];
+}): Generator<string> {
+  const esc = (line: string) => escapeLine(line, { keepTab: true, embedded: true });
+  yield esc('{');
+  yield esc(`  "schemaVersion": ${JSON.stringify(map.schemaVersion)},`);
+  yield esc(`  "projection": ${JSON.stringify(map.projection)},`);
+  yield esc(`  "characterUnit": ${JSON.stringify(map.characterUnit)},`);
+  const emitArray = function* (key: string, items: readonly unknown[], trailingComma: boolean) {
+    const endSuffix = trailingComma ? ',' : '';
+    if (!items.length) {
+      yield esc(`  ${JSON.stringify(key)}: []${endSuffix}`);
+      return;
+    }
+    yield esc(`  ${JSON.stringify(key)}: [`);
+    for (let i = 0; i < items.length; i++) {
+      yield esc(`    ${JSON.stringify(items[i])}${i + 1 < items.length ? ',' : ''}`);
+    }
+    yield esc(`  ]${endSuffix}`);
+  };
+  yield* emitArray('spans', map.spans, true);
+  yield* emitArray('sources', map.sources, true);
+  yield* emitArray('generated', map.generated, false);
+  yield esc('}');
+}
+
+function* sourceMapSpans(ctx: Context, flow: Flow): Generator<Record<string, unknown>> {
   for (const id of rootIds(ctx)) {
     const blocks = projectWordBlocks([id], ctx);
     renderWordBlocksToFlow(blocks, ctx, flow);
-    yield* flow.spans;
+    const ordered = [...flow.spans].sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine);
+    for (const span of ordered) yield formatWordSourceMapSpan(span);
     flow.spans.length = 0;
   }
 }
@@ -192,7 +238,7 @@ export function projectWordEvidence(graph: WordGraph, route: WordEvidenceRoute, 
     ? { ...options, maxLines: Number.MAX_SAFE_INTEGER, maxOutputBytes: Number.MAX_SAFE_INTEGER } : options);
   const flow = newFlow(true);
   const raw = route === 'data.json' ? graph : sourceMapValue('body/reading.txt',
-    new JsonArray(sourceMapSpans(ctx, flow)), new JsonArray(sourceMapSources(graph)), flow.generated);
+    new JsonArray(sourceMapSpans(ctx, flow), true), new JsonArray(sourceMapSources(graph), true), new JsonArray(flow.generated, true));
   return { value: raw, summary: () => textResource([], ctx) };
 }
 
@@ -441,11 +487,117 @@ function sourceAlerts(ctx: Context) {
   }
 }
 
-function indexResource(ctx: Context) {
-  const lines = ['Word source content index', `Body: ${ctx.options.uri('body/reading.txt')}`, `Issues: ${ctx.options.uri('issues.txt')}`, `Coverage: ${ctx.options.uri('coverage.json')}`];
-  for (const story of ctx.graph.stories) lines.push(`Story ${story.kind}: ${ctx.options.uri(`${story.route}/reading.txt`)} (${story.rootIds.length} source roots)`);
-  for (const object of ctx.graph.objects) if (!['text', 'run', 'row'].includes(object.kind)) lines.push(`${object.kind}: ${ctx.options.uri(`${object.route}/data.json`)}`);
-  lines.push('URI numbering identifies source occurrences; it is not a source display label.');
+function objectsIndexResource(ctx: Context) {
+  const lines = [
+    `[Summary] Word source objects ledger | ${ctx.graph.objects.length} total objects | ${ctx.graph.stories.length} stories`,
+    'URI numbering identifies source occurrences; it is not a source display label.',
+    '[Stories]',
+  ];
+  for (const story of ctx.graph.stories) {
+    lines.push(`- ${story.kind}: ${story.route}/reading.txt (${story.rootIds.length} source roots)`);
+  }
+  lines.push('[Objects]');
+  for (const object of ctx.graph.objects) {
+    if (!['text', 'run', 'row'].includes(object.kind)) {
+      lines.push(`- ${object.kind}: ${object.route}/data.json`);
+    }
+  }
+  return textResource(boundedText(lines.join('\n'), ctx), ctx);
+}
+
+function paragraphOrdinal(route: string): number | undefined {
+  const match = /^body\/paragraphs\/([1-9]\d*)$/.exec(route);
+  return match ? Number(match[1]) : undefined;
+}
+
+function indexResource(ctx: Context, body?: Flow) {
+  const flow = body ?? flowFor(rootIds(ctx), ctx).flow;
+  const format = String(ctx.graph.source?.originalFormat ?? ctx.graph.source?.format ?? 'docx').toUpperCase();
+  const isDoc = format === 'DOC';
+  const normalizedNote = isDoc
+    ? (ctx.graph.source?.origin === 'original-binary'
+      ? ' (original binary fallback)'
+      : ' (read via normalized DOCX; original binary retained)')
+    : '';
+  const summary = issueSummary(ctx);
+  const blocking = summary.filter(g => g.impact === 'blocking').reduce((s, g) => s + g.count, 0);
+  const degraded = summary.filter(g => g.impact === 'degraded').reduce((s, g) => s + g.count, 0);
+  const knownLoss = textKnownLoss(ctx);
+  const quality = knownLoss ? `known-loss (${blocking} blocking, ${degraded} degraded)` : 'not-verified';
+  const revisions = ctx.graph.objects.filter(object => excluded(object) || object.attributes.revision).length;
+  const lines: string[] = [
+    `[Summary] ${format} document${normalizedNote} | body reading: ${flow.lines.length} lines | quality: ${quality}`,
+    '[Explore & Provenance]',
+  ];
+  if (revisions > 0) {
+    lines.push(`- Tracked changes & hidden text (${revisions} item${revisions === 1 ? '' : 's'}): review/reading.txt | review/changes.json`);
+  }
+  lines.push('- Rendered page images & visual fallback: layout/index.txt (or read root with view="image", pages="1-5")');
+  if (isDoc) {
+    lines.push('- Original unconverted DOC binary & raw fields: binary/reading.txt | binary/fields/index.txt | provenance.json');
+  }
+  lines.push(`- Issue ledger: issues.txt (${blocking} blocking, ${degraded} degraded) | Diagnostics & coverage: diagnostics.json | Line-to-object map: source-map.json | All ${ctx.graph.objects.length} objects: objects/index.txt`);
+
+  const headings = flow.blocks.filter(block => block.heading || block.label === 'title' || block.label === 'section_header');
+  if (headings.length) {
+    lines.push('[Outline & Line-to-Paragraph Bridge]');
+    for (let i = 0; i < headings.length; i++) {
+      const heading = headings[i]!;
+      const startLine = heading.startLine;
+      const endLine = i + 1 < headings.length ? headings[i + 1]!.startLine - 1 : flow.lines.length;
+      const headingText = (flow.lines[startLine - 1] ?? '').trim().slice(0, 120);
+      let firstPara = Infinity;
+      let lastPara = 0;
+      const tables = new Set<string>();
+      const figures = new Set<string>();
+      const equations = new Set<string>();
+      for (const span of flow.spans) {
+        if (span.endLine < startLine || span.startLine > endLine) continue;
+        const p = paragraphOrdinal(span.route);
+        if (p !== undefined) {
+          if (p < firstPara) firstPara = p;
+          if (p > lastPara) lastPara = p;
+        } else if (/^body\/tables\/[1-9]\d*$/.test(span.route)) {
+          tables.add(span.route);
+        } else if (/^body\/figures\/[1-9]\d*$/.test(span.route)) {
+          figures.add(span.route);
+        } else if (/^body\/equations\/[1-9]\d*$/.test(span.route)) {
+          equations.add(span.route);
+        }
+      }
+      const paraBridge = firstPara <= lastPara
+        ? firstPara === lastPara ? ` (body/paragraphs/${firstPara})` : ` (body/paragraphs/${firstPara}..${lastPara})`
+        : '';
+      const extras: string[] = [];
+      if (tables.size) extras.push(`${tables.size} table${tables.size === 1 ? '' : 's'}`);
+      if (figures.size) extras.push(`${figures.size} figure${figures.size === 1 ? '' : 's'}`);
+      if (equations.size) extras.push(`${equations.size} equation${equations.size === 1 ? '' : 's'}`);
+      const extraTag = extras.length ? ` [${extras.join(', ')}]` : '';
+      lines.push(`- ${headingText} — lines ${startLine}-${endLine}${paraBridge}${extraTag}`);
+    }
+  }
+
+  const boundary = textReadingBoundary(ctx);
+  const external = boundary.stories.filter(story => story.outsideBodyReadingCharacterCount > 0 || story.outsideBodyResponsibilityCount > 0);
+  if (external.length) {
+    lines.push('[External Stories Outside Body]');
+    const byKind = new Map<string, typeof external>();
+    for (const story of external) {
+      const list = byKind.get(story.kind) ?? [];
+      list.push(story);
+      byKind.set(story.kind, list);
+    }
+    for (const [kind, group] of byKind) {
+      if (group.length <= 3) {
+        for (const story of group) {
+          lines.push(`- ${kind} (${story.outsideBodyReadingCharacterCount} chars): ${story.route}`);
+        }
+      } else {
+        const chars = group.reduce((sum, item) => sum + item.outsideBodyReadingCharacterCount, 0);
+        lines.push(`- ${kind} (${group.length} items, ${chars} chars): ${group[0]!.route} .. ${group.at(-1)!.route}`);
+      }
+    }
+  }
   return textResource(boundedText(lines.join('\n'), ctx), ctx);
 }
 
@@ -460,13 +612,38 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
     const flow = body ?? flowFor(rootIds(ctx), ctx).flow;
     return textResource(flow.lines, ctx, ctx.graph, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
   }
-  if (route === 'index.txt') return indexResource(ctx);
+  if (route === 'index.txt') return indexResource(ctx, body);
+  if (route === 'objects/index.txt') return objectsIndexResource(ctx);
   if (route === 'data.json') return jsonResource(ctx.graph, ctx);
-  if (route === 'meta.json') return projectWordMetadata(ctx.graph, ctx.options, textKnownLoss(ctx));
-  if (route === 'coverage.json') return jsonResource(coverage(ctx), ctx);
-  if (route === 'source-map.json') return jsonResource(sourceMap(ctx, body ?? flowFor(rootIds(ctx), ctx).flow, 'body/reading.txt'), ctx);
-  if (route === 'issues.txt' || route === 'diagnostics.txt') {
+  if (route === 'provenance.json') return projectWordMetadata(ctx.graph, ctx.options, textKnownLoss(ctx));
+  if (route === 'diagnostics.json') {
     const summary = issueSummary(ctx);
+    return jsonResource({
+      schemaVersion: WORD_PROJECTION_VERSION,
+      summary,
+      issues: ctx.graph.issues,
+      diagnostics: ctx.graph.diagnostics ?? [],
+      coverage: coverage(ctx),
+    }, ctx);
+  }
+  if (route === 'source-map.json') {
+    const map = sourceMap(ctx, body ?? flowFor(rootIds(ctx), ctx).flow, 'body/reading.txt');
+    const orderedSpans = [...map.spans].sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine).map(formatWordSourceMapSpan);
+    const compactRaw = { ...map, spans: orderedSpans };
+    const lines: string[] = [];
+    let bytes = 0;
+    for (const line of compactWordSourceMapLines(compactRaw)) {
+      bytes += Buffer.byteLength(line) + (lines.length ? 1 : 0);
+      if (lines.length >= ctx.maxLines || bytes > ctx.maxBytes) fail('Word resource exceeds its byte or line budget.', true);
+      lines.push(line);
+    }
+    return textResource(lines, ctx, compactRaw);
+  }
+  if (route === 'issues.txt') {
+    const summary = issueSummary(ctx);
+    if (!ctx.graph.issues.length) {
+      return textResource(['No reading issues recorded.'], ctx, { summary, issues: [] });
+    }
     const lines = [
       `Source issues: ${ctx.graph.issues.length}; grouped by reading impact and code.`,
       ...summary.map(group => `${group.impact} ${group.severity} ${group.code}: ${group.count} occurrences; ${group.sourceIds.length} source objects`), '', 'Details:',
@@ -480,9 +657,8 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
         return `${issue.severity ?? 'warning'} ${issue.code} ${id}${object ? ` [${object.route}; nodePath=${JSON.stringify(object.locator.nodePath ?? null)}]` : ''}: ${message}`;
       }),
     ];
-    return textResource(boundedText(lines.join('\n'), ctx), ctx, { summary, issues: ctx.graph.issues, ...(route === 'diagnostics.txt' ? { diagnostics: ctx.graph.diagnostics, coverage: coverage(ctx) } : {}) });
+    return textResource(boundedText(lines.join('\n'), ctx), ctx, { summary, issues: ctx.graph.issues });
   }
-  if (route === 'issues.jsonl') return textResource(boundedText(ctx.graph.issues.map(issue => JSON.stringify(issue)).join('\n'), ctx), ctx, ctx.graph.issues);
   if (route === 'review/changes.json') return jsonResource(ctx.graph.objects.filter(object => excluded(object) || object.attributes.revision).map(object => ({ sourceId: object.sourceId, route: object.route, attributes: object.attributes })), ctx);
   if (route === 'review/reading.txt') {
     const reviewCtx = { ...ctx, options: { ...ctx.options, review: true } }, { flow } = flowFor(rootIds(ctx), reviewCtx);
@@ -557,7 +733,7 @@ function readingContext(graph: WordGraph, options: WordProjectionOptions, plain?
   const documentReferenceUris = [
     ref(ctx, 'index.txt', 'Word content index', 'index'),
     ref(ctx, 'issues.txt', 'Complete issue ledger', 'issues'),
-    ref(ctx, 'coverage.json', 'Source coverage', 'coverage'),
+    ref(ctx, 'diagnostics.json', 'Diagnostics and coverage', 'data'),
   ];
   if (graph.objects.some(object => object.attributes.revision || excluded(object))) {
     documentReferenceUris.push(ref(ctx, 'review/reading.txt', 'Source revisions and hidden content', 'review'));

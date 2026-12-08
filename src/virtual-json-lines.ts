@@ -21,7 +21,7 @@ interface Measure { bytes: number; count: number }
 type JsonObject = { [key: string]: unknown };
 
 export class JsonArray {
-  constructor(readonly items: Iterable<unknown>) {}
+  constructor(readonly items: Iterable<unknown>, readonly compact = false) {}
 }
 
 function measure(value: unknown, result: Measure): boolean {
@@ -65,7 +65,13 @@ function* members(value: object): Generator<{ before: string; value: unknown }> 
   }
 }
 
-function* records(value: unknown, depth = 0, before = '', after = ''): Generator<{ record: Record; bytes: number }> {
+function* records(value: unknown, depth = 0, before = '', after = '', compactItem = false): Generator<{ record: Record; bytes: number }> {
+  if (compactItem && !(value instanceof JsonArray)) {
+    const serialized = JSON.stringify(value ?? null);
+    const bytes = before.length * 3 + serialized.length * 2 + after.length + 40;
+    yield { record: [depth, before + serialized, after, 1], bytes };
+    return;
+  }
   const bytes = before.length * 3 + after.length + 40;
   const size = { bytes, count: 0 };
   if (measure(value, size) || value === null || typeof value !== 'object') {
@@ -73,15 +79,16 @@ function* records(value: unknown, depth = 0, before = '', after = ''): Generator
     return;
   }
   const list = Array.isArray(value) || value instanceof JsonArray;
+  const compactChildren = value instanceof JsonArray && value.compact;
   const open = list ? '[' : '{', close = list ? ']' : '}';
   let pending: { before: string; value: unknown } | undefined;
   for (const item of members(value)) {
-    if (pending) yield* records(pending.value, depth + 1, pending.before, ',');
+    if (pending) yield* records(pending.value, depth + 1, pending.before, ',', compactChildren);
     else yield { record: [depth, before + open, '', 1], bytes };
     pending = item;
   }
   if (pending) {
-    yield* records(pending.value, depth + 1, pending.before);
+    yield* records(pending.value, depth + 1, pending.before, '', compactChildren);
     yield { record: [depth, close, after, 1], bytes: 40 };
   } else yield { record: [depth, before + open + close, after, 1], bytes };
 }

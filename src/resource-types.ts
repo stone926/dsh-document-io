@@ -15,7 +15,7 @@ export interface EmbeddedOfficeOrigin {
 }
 export interface ResourceSource { sourcePath: string; sourceIdentity: string; sourceHash: string; scope: string; world: string; embedding?: EmbeddedOfficeOrigin }
 export interface SourceDto { displayPath: string; format: string; mount: string; locationKind: string; version?: number; versionRoot?: string }
-export interface SourceChangeNotice { sourceChanged?: true; versionHistoryHelp?: true }
+export interface SourceChangeNotice { sourceChanged?: true; versionHistoryHelp?: true; sheetReorderedNote?: string }
 export interface LineRange { start: number; end: number }
 export type ReferenceTarget =
   { status: 'available'; uri: string; reason: null } |
@@ -113,11 +113,19 @@ export interface ImageMetadata {
   renderFingerprint?: string; selection?: Selection; sourceSlideHidden?: boolean; sourceWorksheetOrder?: number;
   worksheetVisibility?: WorksheetVisibility; worksheetRenderPreparation?: WorksheetRenderPreparation;
 }
+export interface ImageVariant {
+  artifact: string;
+  imageHash: string;
+  renderIdentity: string;
+  renderFingerprint?: string;
+  metadata: ImageMetadata;
+}
 export interface ImageResource {
   type: 'image'; page?: number; crop?: Crop; renderFingerprint?: string; selection: string;
   selectionArgs?: Selection; evidenceKind?: string; artifact?: string; imageHash?: string;
   metadata?: ImageMetadata; renderIdentity?: string; digest?: string; route?: string;
   expectedPageCount?: number;
+  variants?: Record<string, ImageVariant>;
   ebookSource?: EbookImageInputs;
   wordPreview?: WordPreviewPlan;
 }

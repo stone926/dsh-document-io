@@ -6,12 +6,13 @@ import { jsonLines, ResourcePayloads } from './resource-payloads.js';
 import { hash, type ResourceRegistry } from './resource-registry.js';
 import type { ResourceState, TextResource } from './resource-types.js';
 import { decodeStoredText, encodeStoredText } from './stored-text.js';
+import { buildCompactSourceMap } from './resource-index.js';
 
 const CHUNK_BYTES = 64 * 1024;
 const PACK_BYTES = 4 * 1024 * 1024;
 const PACK_SUFFIX = 'pptevidence';
 
-export type PresentationEvidence = ({ artifact: string } | { chunks: PackedRange[] }) & { text?: true };
+export type PresentationEvidence = ({ artifact: string } | { chunks: PackedRange[] }) & { text?: true; preformatted?: true };
 
 function compactEvidence(raw: unknown, maxBytes: number): Buffer | undefined {
   try {
@@ -40,6 +41,17 @@ async function storeEvidence(registry: ResourceRegistry, state: ResourceState, r
   return { chunks: encoded.map(([offset, bytes]) => ({ ...locations.get(offset)!, sha256: hash(bytes) })) };
 }
 
+async function storeTextBytes(registry: ResourceRegistry, state: ResourceState, bytes: Buffer, signal?: AbortSignal): Promise<PresentationEvidence> {
+  if (bytes.length <= CHUNK_BYTES) return { artifact: await registry.putBytes(state, bytes, 'json'), text: true, preformatted: true };
+  const encoded: [number, Buffer][] = [];
+  for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
+    aborted(signal);
+    encoded.push([offset, await encodeStoredText(bytes.subarray(offset, offset + CHUNK_BYTES))]);
+  }
+  const locations = await storeBufferPacks(registry, state, encoded, PACK_SUFFIX, PACK_BYTES, signal);
+  return { chunks: encoded.map(([offset, chunk]) => ({ ...locations.get(offset)!, sha256: hash(chunk) })), text: true, preformatted: true };
+}
+
 export async function publishPresentationEvidence(registry: ResourceRegistry, state: ResourceState, view: TextResource,
   serializerVersion: string, slide: number | undefined, signal?: AbortSignal): Promise<void> {
   const base = slide === undefined ? '' : `slides/${slide}/`;
@@ -51,9 +63,21 @@ export async function publishPresentationEvidence(registry: ResourceRegistry, st
       selection, representation, references: [], alerts: [], processedUnits: 1, totalUnits: 1 });
     return evidence;
   };
-  const sourceMap = { serializerVersion, totalLines: view.lines.length, blocks: view.blocks };
+  const compactMap = buildCompactSourceMap(serializerVersion, view.lines.length, view.blocks);
   const data = await publish('data.json', view.raw, view.selection, slide === undefined ? 'extracted-ir-v4' : 'source-slide-records-v4');
-  await publish('source-map.json', sourceMap, slide === undefined ? 'reading source map snapshot' : view.selection, 'source-map-v4');
+  const mapBytes = Buffer.from(compactMap.lines.join('\n') + '\n');
+  const mapEvidence = await storeTextBytes(registry, state, mapBytes, signal);
+  registry.publish(state, base + 'source-map.json', {
+    type: 'text',
+    lines: [],
+    presentationEvidence: mapEvidence,
+    selection: slide === undefined ? 'reading source map snapshot' : view.selection,
+    representation: 'source-map-v5',
+    references: [],
+    alerts: [],
+    processedUnits: 1,
+    totalUnits: 1,
+  });
   delete view.raw;
   view.presentationEvidence = data;
 }
@@ -87,10 +111,33 @@ export async function readPresentationEvidence(registry: ResourceRegistry, state
   return JSON.parse(bytes.toString('utf8'));
 }
 
+export async function readPresentationText(registry: ResourceRegistry, state: ResourceState,
+  evidence: PresentationEvidence, signal?: AbortSignal): Promise<string> {
+  aborted(signal);
+  if ('chunks' in evidence) return (await readChunks(registry, state, evidence.chunks, signal)).toString('utf8');
+  return (await registry.bytes(state, evidence.artifact)).toString('utf8');
+}
+
 export async function materializePresentationEvidence(registry: ResourceRegistry, state: ResourceState,
   resource: TextResource, includeRaw: boolean, window?: { offset: number; limit: number; maxBytes?: number }, signal?: AbortSignal): Promise<TextResource> {
   const evidence = resource.presentationEvidence;
-  if (!evidence || !includeRaw && !evidence.text) return resource;
+  if (!evidence || (!includeRaw && !evidence.text)) return resource;
+  if (evidence.preformatted) {
+    const text = await readPresentationText(registry, state, evidence, signal);
+    const allLines = text.endsWith('\n') ? text.slice(0, -1).split('\n') : text.split('\n');
+    const output = { ...resource, ...(includeRaw ? { raw: JSON.parse(text) } : {}) };
+    if (!window) return { ...output, lines: allLines };
+    const { offset, limit, maxBytes = Infinity } = window;
+    const lines: string[] = [];
+    let bytes = 0;
+    for (let i = offset; i <= allLines.length && lines.length < limit; i++) {
+      const line = allLines[i - 1]!;
+      bytes += numberedLineBytes({ number: i, text: line });
+      if (lines.length && bytes > maxBytes) break;
+      lines.push(line);
+    }
+    return { ...output, lines, lineWindow: { start: offset, total: allLines.length } };
+  }
   const raw = await readPresentationEvidence(registry, state, resource, signal);
   const output = { ...resource, ...(includeRaw && { raw }) };
   if (!evidence.text) return output;

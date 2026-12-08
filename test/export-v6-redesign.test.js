@@ -245,7 +245,7 @@ test('single-file and directory exports enforce three-layer separation, clean bo
   assert.deepEqual(await readdir(join(h.directory, 'out/spec-media')), ['image-001.png']);
   const linkedBody = await readFile(join(h.directory, 'out/spec.md'), 'utf8');
   assert.match(linkedBody, /spec-media\/image-001\.png/);
-  assert.match(linkedBody, /\.\.\/audit\/spec-ev\/objects\/body\/pictures\/1\/data\.json/);
+  assert.match(linkedBody, /\.\.\/audit\/spec-ev\/objects\/body\/figures\/1\/data\.json/);
   assert.doesNotMatch(linkedBody, /Diagnostics:/);
   const evFiles = (await readdir(join(h.directory, 'audit/spec-ev'))).sort();
   assert.ok(evFiles.includes('manifest.json'));
@@ -371,12 +371,12 @@ test('Word table CSV/TSV, universal original (including archived versions), Word
   const wordRead = await h.call('read', { file_path: 'table.docx' });
   assert.equal(wordRead.isError, false, JSON.stringify(wordRead.error));
 
-  const origHint = await h.call('read', { file_path: `${wordRead.value.root}original.docx` });
+  const origHint = await h.call('read', { file_path: `${wordRead.value.root}/original.docx` });
   assert.equal(origHint.isError, false, JSON.stringify(origHint.error));
-  assert.match(origHint.content[0].text, /format=original/);
+  assert.match(origHint.content[0].text, /format="original"/);
   assert.doesNotMatch(origHint.content[0].text, /format=source/);
 
-  const tableUri = `${wordRead.value.root}body/tables/1/grid.txt`;
+  const tableUri = `${wordRead.value.root}/body/tables/1/grid.txt`;
   const wordCsv = await h.call('export', { file_path: tableUri, format: 'csv', output: 'table.csv' });
   assert.equal(wordCsv.isError, false, JSON.stringify(wordCsv.error));
   assert.equal(wordCsv.value.delivery, 'file');
@@ -407,7 +407,7 @@ test('Word table CSV/TSV, universal original (including archived versions), Word
   const xlsxRead = await h.call('read', { file_path: 'book.xlsx' });
   assert.equal(xlsxRead.isError, false);
   const autoRecalcJson = await h.call('export', {
-    file_path: `${xlsxRead.value.root}recalculated/reading.txt`,
+    file_path: `${xlsxRead.value.root}/recalculated/reading.txt`,
     format: 'json',
     output: 'recalc.json',
   });

@@ -64,8 +64,8 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
   text = text.replace(RESERVED_MARKER, match => '\\' + match);
   if (item.label !== 'title') text = text.replace(/^([^\S\n]*)(#{1,6}\s)/gm, '$1\\$2');
   if (item.label === 'title') text = '# ' + text;
-  if (item.partlyOccluded) text = `[covered shape; text visibility unverified; view="image" page=${item.prov[0]!.page_no}] ${text}`;
-  if (item.positionedOverText) text = `[positioned equation; verify text association; view="image" page=${item.prov[0]!.page_no}] ${text}`;
+  if (item.partlyOccluded) text = `[covered shape; text visibility unverified — inspect slides/${item.prov[0]!.page_no}/image.png] ${text}`;
+  if (item.positionedOverText) text = `[positioned equation; verify text association — inspect slides/${item.prov[0]!.page_no}/image.png] ${text}`;
   if (item.label === 'list_item') {
     const depth = Math.max(0, Math.min(MAX_LIST_INDENT, (item.depth ?? 1) - 1));
     text = '  '.repeat(depth) + escapeMultiline(item.marker || '-') + ' ' + text;
@@ -93,7 +93,7 @@ export function* slideView(page: number, items: readonly PptxItem[], suppressed:
     announced = true;
     yield entry;
   }
-  if (!announced) yield slideEntry(page, 'slide_notice', 'no-extracted-text', `[no extracted text; view="image" page=${page}]`);
+  if (!announced) yield slideEntry(page, 'slide_notice', 'no-extracted-text', `[no extracted text — inspect slides/${page}/image.png]`);
 }
 
 export function* viewLines(text: string, maxLineChars: number): IterableIterator<string> {

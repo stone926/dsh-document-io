@@ -74,9 +74,6 @@ export function validFileExtensions(
   if (format !== 'original') {
     return FIXED_FORMAT_EXTENSIONS[format];
   }
-  if (route === 'normalization/source.docx') {
-    return ['.docx'];
-  }
   const exts = new Set<string>();
   if (sourceFormat) exts.add(`.${sourceFormat.toLowerCase()}`);
   const embeddedExt = embeddedFilename ? extname(embeddedFilename).toLowerCase() : '';

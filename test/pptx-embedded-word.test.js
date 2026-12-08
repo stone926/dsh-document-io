@@ -77,7 +77,7 @@ async function fixture(t, { relation = 'package', external = false, bytes = tabl
 test('PPTX projects embedded Word grids at the live frame, preserving available previews and source cells', async t => {
   const read = await fixture(t, { second: true });
   const { metadata, view, document } = await read();
-  assert.match(view, /^\[Slide 1\]\nBefore\n\[Table #\/tables\/0\]\n\[Figure #\/pictures\/0\]\n\[embedded DOCX document\]\nAfter\n\[Table #\/tables\/1\]\n\[embedded Word layout; view="image" page=1\]\n\[embedded DOCX document\]/m);
+  assert.match(view, /^\[Slide 1\]\nBefore\n\[Table #\/tables\/0\]\n\[Figure #\/pictures\/0\]\n\[embedded DOCX document\]\nAfter\n\[Table #\/tables\/1\]\n\[embedded Word layout — inspect slides\/1\/image\.png\]\n\[embedded DOCX document\]/m);
   assert.ok(metadata.artifacts.pictures);
   assert.equal(document.pictures[0].sourceObject, `${SLIDE}#shape-4`);
   assert.equal(document.tables.length, 2);

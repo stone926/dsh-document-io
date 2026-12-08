@@ -25,12 +25,26 @@ interface AliasRecord {
   version?: number;
   highestVersion?: number;
   sourceHash?: string;
+  observedAt?: string;
+  bytes?: number;
+  trigger?: 'initial' | 'bytes-changed' | 'recipe-changed';
+  unitCount?: number;
+  unitKind?: 'page' | 'slide' | 'sheet' | 'section';
+  sheetNames?: string[];
   readChangePending?: boolean;
   sourceEverChanged?: boolean;
   historyHelpShown?: boolean;
 }
 interface AliasVersion { mount: string; version: number }
-interface ListedAliasVersion extends AliasVersion { current: boolean }
+export interface ListedAliasVersion extends AliasVersion {
+  current: boolean;
+  sourceHash?: string;
+  observedAt?: string;
+  bytes?: number;
+  trigger?: 'initial' | 'bytes-changed' | 'recipe-changed';
+  unitCount?: number;
+  unitKind?: 'page' | 'slide' | 'sheet' | 'section';
+}
 type ReadChangeNotice = 'change' | 'history-help';
 interface ResourceRegistration { version: number; mount: string; payload: string; ebookImages?: string }
 interface LockOwner { pid: number; token: string }
@@ -203,8 +217,18 @@ export class ResourceRegistry {
       for (let index = 0; index < count; index++) {
         await start(async () => {
           const version = offset + index;
-          const { mount } = await this.committedVersion(record, version, signal);
-          versions[index] = { mount, version, current: version === currentVersion };
+          const entry = await this.committedVersion(record, version, signal);
+          versions[index] = {
+            mount: entry.mount,
+            version,
+            current: version === currentVersion,
+            ...(entry.sourceHash ? { sourceHash: entry.sourceHash } : {}),
+            ...(entry.observedAt ? { observedAt: entry.observedAt } : {}),
+            ...(entry.bytes !== undefined ? { bytes: entry.bytes } : {}),
+            ...(entry.trigger ? { trigger: entry.trigger } : {}),
+            ...(entry.unitCount !== undefined ? { unitCount: entry.unitCount } : {}),
+            ...(entry.unitKind ? { unitKind: entry.unitKind } : {}),
+          };
         });
       }
     });
@@ -357,7 +381,7 @@ export class ResourceRegistry {
     for (const candidate of filename ? [filename, ...fallback] : fallback) {
       try {
         const mount = embeddedResourceMount(parentAlias, candidate);
-        parseResourceUri(resourceUri(mount, '') + 'reading.txt');
+        parseResourceUri(resourceUri(mount, 'reading.txt'));
         mounts.add(mount);
       } catch (error) {
         if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_INVALID_URI') throw error;
@@ -373,10 +397,66 @@ export class ResourceRegistry {
     }
     return versionOrIndex === undefined ? `alias-${key}.json` : `version-${key}-${versionOrIndex}.json`;
   }
+  async updateVersionSummary(
+    alias: string,
+    version: number,
+    summary: { unitCount?: number; unitKind?: 'page' | 'slide' | 'sheet' | 'section'; sheetNames?: string[] },
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await this.ready;
+    aborted(signal);
+    await this.aliasLocked(async () => {
+      const head = await this.aliasRecord(alias);
+      if (!head || head.alias !== alias) return;
+      const target = await this.aliasRecord(alias, version);
+      const apply = (rec: AliasRecord) => {
+        if (summary.unitCount !== undefined) rec.unitCount = summary.unitCount;
+        if (summary.unitKind !== undefined) rec.unitKind = summary.unitKind;
+        if (summary.sheetNames !== undefined) rec.sheetNames = summary.sheetNames;
+      };
+      if (target && target.alias === alias && target.identity === head.identity) {
+        apply(target);
+        await this.writeAliasRecord(this.aliasFilename(alias, version), target, true, signal);
+      }
+      if ((head.version ?? 1) === version) {
+        apply(head);
+        await this.writeAliasRecord(this.aliasFilename(alias), head, true, signal);
+      }
+    }, signal).catch(() => {});
+  }
+  async sheetReorderNotice(
+    alias: string,
+    currentVersion: number,
+    sheetIndex: number,
+    currentSheetName: string,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    if (currentVersion <= 1 || sheetIndex < 1) return undefined;
+    await this.ready;
+    aborted(signal);
+    const head = await this.aliasRecord(alias);
+    if (!head || head.alias !== alias) return undefined;
+    for (let v = currentVersion - 1; v >= 1; v--) {
+      const prior = await this.aliasRecord(alias, v);
+      if (!prior) continue;
+      let names = prior.sheetNames;
+      if (!names) {
+        const priorState = await this.loadAliasState(prior, signal);
+        names = priorState?.workbook?.sheetNames;
+      }
+      if (!names) continue;
+      const previousName = names[sheetIndex - 1];
+      if (previousName !== undefined && previousName !== currentSheetName) {
+        return `Sheet ${sheetIndex} is now ${JSON.stringify(currentSheetName)} (was ${JSON.stringify(previousName)} in version ${v}). Read index.txt or pass sheet=${JSON.stringify(previousName)} on ${resourceUri(alias, '')}.`;
+      }
+      return undefined;
+    }
+    return undefined;
+  }
   private async aliasRecord(alias: string, versionOrIndex?: number | string): Promise<AliasRecord | undefined> {
     let bytes: Buffer;
     try {
-      bytes = await readArtifact(this.root, this.aliasFilename(alias, versionOrIndex), 8192);
+      bytes = await readArtifact(this.root, this.aliasFilename(alias, versionOrIndex), 65536);
     } catch (error) {
       if (errorCode(error) === 'ENOENT') return undefined;
       throw error;
@@ -544,11 +624,34 @@ export class ResourceRegistry {
         const sourceHash = state.source.sourceHash;
         const bytesChanged = !archived && previousHash !== undefined && previousHash !== sourceHash;
         const readChangePending = existing?.readChangePending === true || bytesChanged;
+        const trigger: AliasRecord['trigger'] = !existing ? 'initial' : bytesChanged ? 'bytes-changed' : 'recipe-changed';
+        const observedAt = new Date().toISOString();
+        let sourceBytes = state.source.embedding?.bytes;
+        if (sourceBytes === undefined) {
+          sourceBytes = (await lstat(join(await this.directory(state.mount), 'source.bin')).catch(() => undefined))?.size;
+        }
+        const unitCount = state.workbook?.sheetNames.length ?? (typeof state.sourcePageCount === 'number' && state.sourcePageCount > 0 ? state.sourcePageCount : undefined);
+        const unitKind: AliasRecord['unitKind'] = state.workbook ? 'sheet'
+          : state.format === 'pdf' ? 'page'
+          : state.format === 'pptx' || state.format === 'ppt' ? 'slide'
+          : isEbook(state.format) ? 'section'
+          : undefined;
         const flags = {
           sourceEverChanged: bytesChanged || (existing !== undefined && await this.sourceEverChanged(existing, signal)),
           historyHelpShown: existing?.historyHelpShown === true,
         };
-        const versionRecord = { alias, identity, mount: state.mount, version, sourceHash };
+        const versionRecord: AliasRecord = {
+          alias,
+          identity,
+          mount: state.mount,
+          version,
+          sourceHash,
+          observedAt,
+          ...(sourceBytes !== undefined ? { bytes: sourceBytes } : {}),
+          trigger,
+          ...(unitCount !== undefined && unitKind ? { unitCount, unitKind } : {}),
+          ...(state.workbook?.sheetNames ? { sheetNames: state.workbook.sheetNames } : {}),
+        };
         const head: AliasRecord = archived && existing ? { ...existing, identity, highestVersion: version, ...flags }
           : { ...versionRecord, ...flags, ...(readChangePending && { readChangePending }) };
         const updated = await this.locked(state.mount, current => {
@@ -664,11 +767,13 @@ export class ResourceRegistry {
       await rm(retired, { force: true });
     } finally { if (acquired) await rm(reaper, { force: true }); }
   }
-  publish(state: ResourceState, route: string, resource: PublishedResource) {
+  publish(state: ResourceState, route: string, resource: PublishedResource, allowReplace = false) {
     this.uri(state.mount, route);
     const digest = resourceDigest(resource);
     const previous = state.resources[route];
-    if (previous && previous.digest !== digest) throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'A published resource cannot be replaced with different content.');
+    if (previous && previous.digest !== digest && !allowReplace) {
+      throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'A published resource cannot be replaced with different content.');
+    }
     state.resources[route] = { ...resource, digest };
     return this.uri(state.mount, route);
   }

@@ -6,7 +6,7 @@ import type { DocumentResources } from './document-resources.js';
 import { jsonLines, resourceDigest } from './resource-payloads.js';
 import { asText, fail, label, linesBytes, safeLines } from './resource-projection-utils.js';
 import { readWorkbookEvidence } from './workbook-evidence.js';
-import { workbookDetailRoute, workbookReadingRoute, worksheetReadingRoute } from './workbook-routes.js';
+import { RECALCULATED_WORKBOOK, workbookAuditRoute, workbookDetailRoute, workbookReadingRoute, worksheetReadingRoute } from './workbook-routes.js';
 
 export type WorkbookReadingResources = Pick<DocumentResources, 'config' | 'registry'>;
 
@@ -30,6 +30,10 @@ export async function readFrozenSheet(owner: WorkbookReadingResources, state: Re
 }
 
 export function detailSelection(owner: WorkbookReadingResources, state: ResourceState, route: string) {
+  const auditMatch = workbookAuditRoute.exec(route);
+  if (auditMatch) {
+    return { prefix: auditMatch[1] ?? '', index: 0, selection: {} as Selection, address: undefined, workbookAuditOnly: true as const };
+  }
   const match = workbookDetailRoute.exec(route);
   if (!match) fail('RESOURCE_NOT_FOUND', 'The worksheet detail route does not exist.');
   const [, prefix = '', rawIndex, address, start, end] = match;
@@ -37,7 +41,7 @@ export function detailSelection(owner: WorkbookReadingResources, state: Resource
   const sheet = state.workbook?.sheetNames[index - 1];
   if (!sheet) fail('RESOURCE_NOT_FOUND', 'The worksheet route is outside the frozen workbook inventory.');
   const selection = normalizeWorkbookSelection(owner, state, { sheet, range: start && end ? start + ':' + end : address });
-  return { prefix, index, selection, address };
+  return { prefix, index, selection, address, workbookAuditOnly: false as const };
 }
 
 function encloses(have: ReturnType<typeof parseRange>, want: ReturnType<typeof parseRange>): boolean {
@@ -48,13 +52,23 @@ function encloses(have: ReturnType<typeof parseRange>, want: ReturnType<typeof p
 export async function frozenDetail(owner: WorkbookReadingResources, state: ResourceState,
   request: ReturnType<typeof detailSelection>, signal?: AbortSignal) {
   const { prefix, index, selection } = request;
+  if (request.workbookAuditOnly) {
+    const rootRoute = `${prefix}reading.txt`;
+    const stored = state.resources[rootRoute];
+    if (!stored) return undefined;
+    owner.registry.verify(stored);
+    const leaf = asText(stored);
+    if (!leaf.workbookEvidence) return undefined;
+    const book = await readWorkbookEvidence(owner.registry, state, leaf.workbookEvidence, signal);
+    return { leaf, book, sheet: book.sheets[0], route: rootRoute };
+  }
   const want = selection.range ? parseRange(selection.range) : undefined;
   const candidates = [
     ...(selection.range ? [worksheetReadingRoute(index, selection.range, prefix)] : []),
     worksheetReadingRoute(index, undefined, prefix), prefix + 'reading.txt',
   ];
   if (want) {
-    const folder = prefix + 'sheets/s' + index + '/ranges/';
+    const folder = `${prefix}sheets/${index}/ranges/`;
     for (const route of Object.keys(state.resources).sort()) {
       if (!route.startsWith(folder) || candidates.includes(route)) continue;
       const match = workbookReadingRoute.exec(route);
@@ -78,14 +92,27 @@ export async function workbookDetail(owner: WorkbookReadingResources, state: Res
   const frozen = await frozenDetail(owner, state, request, signal);
   if (!frozen) fail('RESOURCE_NOT_FOUND', 'The requested worksheet, cell or range is outside the frozen workbook readings.');
   const { book, sheet } = frozen;
-  const { address, selection } = request;
+  const { address, selection, prefix, index } = request;
   let raw: unknown;
-  if (address) {
+  if (request.workbookAuditOnly) {
+    raw = workbookAudit(book, { selection: {}, maxRangeCells: owner.config.maxRangeCells });
+  } else if (address && sheet) {
     const baseCell = sheet.cells?.find(cell => cell.address === address) ?? { address, kind: 'missing' };
     const want = parseRange(address);
     const anchoredImages = (sheet.objects ?? []).flatMap(obj => obj.drawing?.pictures ?? []).filter(picture =>
       picture.range && encloses(parseRange(picture.range), want));
-    raw = anchoredImages.length ? { ...baseCell, anchoredImages } : baseCell;
+    let recalculatedValue: unknown;
+    if (!prefix) {
+      const recalcSheet = await readFrozenSheet(owner, state, `${RECALCULATED_WORKBOOK}reading.txt`, index, signal)
+        ?? await readFrozenSheet(owner, state, worksheetReadingRoute(index, undefined, RECALCULATED_WORKBOOK), index, signal);
+      const recalcCell = recalcSheet?.sheet.cells?.find(cell => cell.address === address);
+      if (recalcCell && 'value' in recalcCell) recalculatedValue = recalcCell.value;
+    }
+    raw = {
+      ...baseCell,
+      ...(recalculatedValue !== undefined ? { recalculatedValue } : {}),
+      ...(anchoredImages.length ? { anchoredImages } : {}),
+    };
   } else {
     raw = workbookAudit(book, { selection, maxRangeCells: owner.config.maxRangeCells });
   }
@@ -93,8 +120,9 @@ export async function workbookDetail(owner: WorkbookReadingResources, state: Res
   if (linesBytes(lines).length > owner.config.maxViewBytes) fail('TOO_LARGE', 'Worksheet JSON exceeds its view budget.');
   const value: TextResource = {
     type: 'text', lines, raw,
-    selection: address ? 'cell ' + address : label(state.format, undefined, selection),
-    representation: address ? 'cell-audit-v4' : 'worksheet-ir-v4', references: [], alerts: [],
+    selection: request.workbookAuditOnly ? 'workbook audit' : address ? 'cell ' + address : label(state.format, undefined, selection),
+    representation: request.workbookAuditOnly ? 'workbook-audit-v5' : address ? 'cell-audit-v4' : 'worksheet-audit-v5',
+    references: [], alerts: [],
     processedUnits: 1, totalUnits: 1,
   };
   return { ...value, digest: resourceDigest(value) };

@@ -1,36 +1,13 @@
-
-import { IMAGE_RESOURCE_LEAF } from '../resource-uri.js';
-
 const READ_DESCRIPTION_SUFFIX =
-  ' Documents return numbered reading lines. Parenthesized lines are tool notes and only N: lines carry '
-  + 'document text. A marker with a relative path refers to content outside this text. Append / and that path '
-  + 'to the printed resource root, which is already percent-encoded. '
-  + 'To continue, use the file_path and offset from the footer. A docio URI with /versions/N/ selects a fixed '
-  + 'version. Native paths and unversioned document aliases select the current content. '
-  + '[table RxC] starts a table of R rows and C columns. Its rows follow as pipe rows, as plain '
-  + 'lines for one column, or as rNcM="text" records, where rNcM is row N, column M, rNcM:rPcQ is a merged '
-  + 'area and a position without a record is empty. In a cell record, … marks characters left out and a '
-  + 'final [+N chars path] gives their count and the resource of the complete cell. '
-  + 'Use view="image" with pages (such as "3", "1-5", "1,3,5", or "all"; omit to render the whole document or all visible worksheets within budget) and optional dpi (24-600) to inspect pages, slides, or worksheet areas. '
-  + 'PDF [page N] marks the physical page. Native PDF text can lose tables, formulas or layout, so verify them with the page image. For a '
-  + 'workbook, select the exact sheet name and optionally an A1 range. Use the recalculated/ route prefix '
-  + 'for XLSX recalculated results. Worksheet and range readings have raw.json for extracted records and '
-  + 'data.json for audit details in the same directory. For source evidence, read data.json, source-map.json, '
-  + 'and diagnostics.txt or issues.txt where available. Word offers index.txt (including stories outside '
-  + 'the body), layout/index.txt, coverage.json, review/reading.txt, and DOC legacy/fields/index.txt. PDF '
-  + 'offers page-index.json. Use the slide image to verify visual layout, chart styling and SmartArt connections. '
-  + 'Presentations can include compatibility-audit.json. A marker leaf can have '
-  + `sibling evidence, such as data.json next to ${IMAGE_RESOURCE_LEAF}. Ebook reading follows section order, and its `
-  + 'index.txt lists the navigation entries and sections with their URIs. '
-  + `An ebook [image N] or [inline image N] marker uses body/figures/N/${IMAGE_RESOURCE_LEAF} under the resource root when available.`;
+  ' Documents return numbered lines ("N: text"); parenthesized lines are tool notes and never document text. '
+  + 'Continue reading with the file_path and offset from the footer. '
+  + 'Navigate with view="outline", literal pattern search, or by reading <root>/index.txt for structure, hidden sheets, non-body stories, and sub-resources. '
+  + 'Inspect visual layout, scans, charts, or uncertain formulas with view="image" (use pages="3", "1-5", or "all", optional dpi 24-600; for workbooks use sheet and optional A1 range). '
+  + 'For relative paths in [markers] or (Explore/Related), append /<path> to the printed root. '
+  + 'Embedded document docio:// URIs and /versions/N roots accept all read/export selectors (pages, sheet, range, view, dpi, recalculate).';
 
-const NAVIGATION_DESCRIPTION =
-  ' Use pattern to search reading lines, or view="outline" to list units and styled headings. PDF outlines list pages. '
-  + 'Both print the line numbers of the text reading, and their footers give the file_path and offset to read from an entry '
-  + 'or to continue the list.';
-
-export function readToolDescription(originalDescription: string, navigation = false): string {
-  return originalDescription + READ_DESCRIPTION_SUFFIX + (navigation ? NAVIGATION_DESCRIPTION : '');
+export function readToolDescription(originalDescription: string, _navigation = false): string {
+  return originalDescription + READ_DESCRIPTION_SUFFIX;
 }
 
 export interface ReadParameterDescriptions {
@@ -42,6 +19,7 @@ export interface ReadParameterDescriptions {
   sheet: string;
   range: string;
   pattern: string;
+  recalculate: string;
 }
 
 export const READ_PARAMETER_DESCRIPTIONS: Readonly<ReadParameterDescriptions> = Object.freeze({
@@ -50,11 +28,12 @@ export const READ_PARAMETER_DESCRIPTIONS: Readonly<ReadParameterDescriptions> = 
   view: 'auto reads native text/images or document text; image returns one or more rendered images; outline lists document headings and units.',
   pages:
     '1-based page or slide selection such as "3", "1-5", "1,3,5", or "all". Text views accept a single page (e.g. "3"); '
-    + 'image views accept single pages, ranges, or "all" (omitting renders the whole document within image limits). PDF [page n] uses this same physical sequence.',
+    + 'image views accept single pages, ranges, or "all" (omitting renders the whole document within image limits).',
   dpi: 'Image views only: rasterization resolution from 24 to 600 DPI (defaults to configured renderDpi).',
   sheet: 'Exact XLSX/XLS worksheet name.',
   range: 'Closed A1 cell/range; requires sheet. Omit in image views to render the worksheet used area.',
   pattern: 'Literal text to find in document reading lines, matched without regard to case.',
+  recalculate: 'XLSX/XLS text views only: recalculate workbook formulas via Office and read the recalculated/ view in one step.',
 });
 
 export function readLimitDescription(documentMaxLimit: number): string {
@@ -62,9 +41,8 @@ export function readLimitDescription(documentMaxLimit: number): string {
     + 'When omitted, documents use a byte target and ordinary text follows the host default.';
 }
 
-export function imageToolDescription(original: string, ranges: boolean): string {
-  return original + ' For documents this is read with view="image"; use pages="1" or pages="1-5" (or omit to render the whole document within image limits) and optional dpi (24-600).'
-    + (ranges ? ' A workbook image can select an exact sheet with an optional A1 range, or omit selectors to render all visible worksheets.' : '');
+export function imageToolDescription(original: string, _ranges: boolean): string {
+  return original + ' For documents this is equivalent to read with view="image" (supports pages, optional dpi 24-600, and workbook sheet/range).';
 }
 
 export interface ImageParameterDescriptions {

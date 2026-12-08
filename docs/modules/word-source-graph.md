@@ -15,7 +15,7 @@
 - `WordReader` 串行运行 `word-worker.ts` 线程（队列取 `maxQueuedJobs`，超时取 `parseTimeoutMs`，V8 老生代堆上限由 `resolveWorkerHeapMb(config, 'word')` 计算，空闲且堆占用 `< 64 MiB` 时保留 2 秒复用）。
 - 包与 XML 预算全部取自宿主 `Config`（`maxInputBytes`、`maxArchiveEntries`、`maxUncompressedBytes`、`maxXmlBytes`、`maxXmlDepth`、`maxXmlNodes`、`maxXmlTextChars`、`maxWordObjects`、`maxArtifactBytes`、`maxViewBytes`）。
 - **大文档分批正文**：主 XML 解压达到 `1 MiB` 且满足简单故事条件时，`word-body.ts` 分批流式投影并写出约 128 KiB 分块的 `.wordlines` 文件；窗口读取只载入相交块。
-- **行式源图（`word-graph-rows-v1`，`.jsonl`）**：`word-graph-store.ts` 首行保存图头，后续分块以模板压缩编码对象、表示与 issue；读取 `meta.json` 可只解首行同时校验全文件摘要。源图不拷贝 XML 正文与嵌入二进制载荷，按需经 `word-source-evidence.ts` / `word-source-xml.ts` 从已存包读取。
+- **行式源图（`word-graph-rows-v1`，`.jsonl`）**：`word-graph-store.ts` 首行保存图头，后续分块以模板压缩编码对象、表示与 issue；读取 `provenance.json` 可只解首行同时校验全文件摘要。源图不拷贝 XML 正文与嵌入二进制载荷，按需经 `word-source-evidence.ts` / `word-source-xml.ts` 从已存包读取。
 - **进程内缓存**：`WordResources` 按 mount + artifact 摘要缓存至多 8 份深度冻结的源图或投影，累计计费上限为 `min(cacheMaxBytes, maxArtifactBytes)`，每次复用仍复核磁盘文件摘要。
 
 ## 语义建模与恢复边界
@@ -23,17 +23,17 @@
 - **样式、编号与故事**：`word-context.ts` 解析样式链、主题字体、`rFonts` 字体槽与 ECMA-376 多级编号；脚注、尾注、批注与文本框作为独立 story（短内容在正文内联，长内容以相对路由链接）。
 - **字段、修订与隐藏文字**：默认正文采用保存的字段结果及当前视图（`insert`/`moveTo`）；删除/隐藏文字留在 `review/reading.txt`、`review/changes.json` 与原位证据标记中。跨段复杂字段通过 `field-fragment` 保持物理段落归属。
 - **公式与符号**：读取线程内同步解码 OMML（`word-omml.ts`）、无缓存 EQ 字段（`word-eq.ts`）、嵌入 CFB 的 MathType/Equation Editor（`word-mtef*.ts`）与 AxMath（`word-axmath.ts`）；字体绑定符号与嵌入字体 PUA 共用 `symbol-maps.ts` + `font-pua-policy.ts`。
-- **原 DOC 桥接**：`word-original-fields.ts` 按转换副本中唯一配对的书签将原始 DOC 的 OLE 公式、EQ 指令与缓存图片（`doc-field-picture.ts`）绑定到归一化 DOCX 段落，保留双向来源定位与诊断；归一化失败时回退到 `word_binary` 原始二进制图与 `normalization/report.json`。
-- **图片预览与布局 PDF**：无裁剪的受支持源图可直传原字节；需裁剪、BMP 或 WMF/EMF（Windows 经 Office 子进程 GDI+，跨平台经 `metafile-svg` + Sharp）按需生成内容寻址 PNG。Word 布局页经 `ctx.officeKit` 转为布局 PDF 后复用 PDFium 渲染页图与提取页文字（路由位于 `layout/` 下）。
+- **原 DOC 桥接**：`word-original-fields.ts` 按转换副本中唯一配对的书签将原始 DOC 的 OLE 公式、EQ 指令与缓存图片（`doc-field-picture.ts`）绑定到归一化 DOCX 段落，保留双向来源定位与诊断；归一化失败时回退到 `word_binary` 原始二进制图与 `provenance.json`。
+- **图片预览与布局 PDF**：无裁剪的受支持源图可直传原字节；需裁剪、BMP 或 WMF/EMF（Windows 经 Office 子进程 GDI+，跨平台经 `metafile-svg` + Sharp）按需生成内容寻址 PNG。Word 布局页经 `ctx.officeKit` 转为布局 PDF 后复用 PDFium 渲染页图与提取页文字（路由位于 `layout/` 下，多 DPI 缓存在规范 `layout/pages/<n>/image.png` 的 `variants` 中）。
 
 ## 主要 Word 资源路由
 
 | 路由 | 内容 |
 | --- | --- |
-| `reading.txt`, `body/reading.txt`, `index.txt` | 主正文、故事与对象目录 |
-| `issues.txt`, `coverage.json`, `meta.json`, `source-map.json` | 问题账本、职责覆盖统计、文档元数据与 `word-source-map-v2` 映射 |
+| `reading.txt`, `body/reading.txt`, `index.txt`, `objects/index.txt` | 主正文、四段式目录（含标题到段落路由区间桥接与外部故事清单）与全量源对象账本 |
+| `issues.txt`, `diagnostics.json`, `provenance.json`, `source-map.json`, `data.json` | 问题账本、结构化诊断与覆盖率、来源与归一化血统、按行有序来源映射与完整源图 IR |
 | `review/reading.txt`, `review/changes.json` | 修订与隐藏内容视图及源属性 |
-| `body/{paragraphs,tables,objects,pictures,fields,opaque}/<n>/{reading.txt,data.json,source.xml,image.png,latex.txt,recovery.txt}` | 对象级局部阅读、XML 证据、公式、预览与恢复入口 |
+| `body/{paragraphs,tables,equations,figures,objects,fields,opaque,...}/<n>/{reading.txt,data.json,source.xml,image.png,latex.txt,candidate.txt,recovery.txt}` | 对象级局部阅读、XML 证据、公式、预览与恢复入口 |
 | `{footnotes,endnotes,comments,headers,footers,textboxes}/<id>/reading.txt` | 附属 story 独立阅读叶 |
-| `layout/{index.txt,meta.json,recovery.txt}`, `layout/pages/<n>/{image.png,reading.txt,native.txt}` | Office 布局页目录、页图与派生页文字 |
-| `normalization/report.json`, `binary/reading.txt`, `legacy/...` | 原始 DOC 归一化报告、二进制兜底正文与 ObjectPool 证据 |
+| `layout/{index.txt,meta.json,recovery.txt}`, `layout/pages/<n>/{image.png,reading.txt}` | Office 布局页目录、页图与派生页文字 |
+| `binary/{reading.txt,index.txt,issues.txt,diagnostics.json,data.json,source-map.json}`, `binary/fields/*`, `binary/storages/<n>/*` | 原始 DOC 二进制兜底正文、原始字段公式与 CFB ObjectPool 证据 |

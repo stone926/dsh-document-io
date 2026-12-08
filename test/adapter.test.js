@@ -159,7 +159,7 @@ async function harness(t, overrides = {}, config = {}) {
     const part = args.selection?.sheet ? { kind: 'sheet', index: 1, label: args.selection.sheet, range: args.selection.range }
       : args.page ? { kind: format === 'pdf' ? 'page' : 'slide', index: args.page } : undefined;
     return {
-      resourceUri, root: `docio://${mount}/`, route, source: sourceDto(source, format, mount), part,
+      resourceUri, root: `docio://${mount}`, route, source: sourceDto(source, format, mount), part,
       offset: args.offset ?? 1, lines, totalLines: total,
       facts: { quality: 'not-verified' }, references: result.references ?? [], alerts: result.alerts ?? [],
     };
@@ -319,7 +319,7 @@ test('Host workbook read, navigation and text exports use source content', async
   assert.deepEqual(workerCalls, []);
 
   await writeFile(join(h.directory, file), '%PDF-replaced-workbook');
-  const pinnedReading = first.value.root + `versions/${first.value.source.version}/${first.value.route}`;
+  const pinnedReading = `${first.value.root}/versions/${first.value.source.version}/${first.value.route}`;
   const archived = await h.call('read', { ...first.value.window.next, file_path: pinnedReading });
   assert.equal(archived.isError, false, JSON.stringify(archived.error));
   assert.equal(archived.value.source.version, first.value.source.version);
@@ -1264,7 +1264,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
   for (const token of ['A1="Workbook fixture"', 'A2="Equipment"', 'C2=130{=B2*0.13}', 'D2="00123"', 'E2=FALSE', 'C3={=SUM(B2:B3)}']) {
     assert.ok(workbookText.includes(token), `XLSX missing ${token}`);
   }
-  const structure = { uri: workbook.value.root + 'data.json' };
+  const structure = { uri: workbook.value.root + '/data.json' };
   const auditLines = [];
   let auditNext = { file_path: structure.uri, limit: 2000 };
   for (let count = 0; auditNext && count < 32; count++) {
@@ -1324,7 +1324,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
       const beforeCalls = officeCalls;
       const image = await h.call('read', { ...args, view: 'image' });
       assert.equal(image.isError, false, JSON.stringify(image.error));
-      assert.match(image.value.images[0].resourceUri, /\/sheets\/s1\/ranges\/A1-[A-Z]+\d+\/image\.png$/);
+      assert.match(image.value.images[0].resourceUri, /\/sheets\/1\/ranges\/A1-[A-Z]+\d+\/image\.png$/);
       assert.equal(image.value.images[0].label.sheet, args.sheet);
       assert.equal(image.value.images[0].label.range, args.range);
       assert.doesNotMatch(image.content[0].text, /Page: undefined/);
@@ -1480,11 +1480,11 @@ test('explicit original export creates exact binary bytes while ordinary documen
     return {
       format: 'original', category: 'raw', main: 'normalized.docx', defaultFileName: 'normalized.docx',
       mainFiles: [{ name: 'normalized.docx', data: normalized, encoding: 'binary' }], assetFiles: [], assetRecords: [], evidenceFiles: [],
-      source: { displayPath: input, format: 'doc', mount: 'archive.doc', locationKind: 'structural' }, representation: 'word-normalized-source-v2', selection: 'normalization/source.docx',
+      source: { displayPath: input, format: 'doc', mount: 'archive.doc', locationKind: 'structural' }, representation: 'original-source-bytes-v2', selection: 'original.doc',
       coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: 'not-applicable', semanticQuality: 'not-verified' }, alerts: [],
     };
   };
-  const normalizedResult = await h.call('export', { file_path: 'docio://archive.doc/normalization/source.docx', format: 'original', output: join(h.directory, 'normalized-export') });
+  const normalizedResult = await h.call('export', { file_path: 'docio://archive.doc/original.doc', format: 'original', output: join(h.directory, 'normalized-export') });
   assert.equal(normalizedResult.isError, false, JSON.stringify(normalizedResult.error)); assert.deepEqual(await readFile(join(normalizedResult.value.directory.path, 'normalized.docx')), normalized);
 });
 
@@ -1726,7 +1726,7 @@ test('document image aliases have identical wire values, text and attachment met
     if (name.endsWith('.epub')) {
       const book = await h.call('read', { file_path: name });
       assert.equal(book.isError, false, JSON.stringify(book.error));
-      file = book.value.root + 'body/figures/1/image.png';
+      file = book.value.root + '/body/figures/1/image.png';
     }
     const args = { file_path: file, ...selectors };
     const read = await h.call('read', { ...args, view: 'image' });

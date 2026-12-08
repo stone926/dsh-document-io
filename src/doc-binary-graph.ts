@@ -62,7 +62,7 @@ class BinaryBody {
     const { sha256 } = this.source;
     const ordinal = (this.counts.get(kind) ?? 0) + 1;
     this.counts.set(kind, ordinal);
-    const plural = kind === 'opaque' ? kind : kind + 's';
+    const plural = kind === 'opaque' ? kind : kind === 'picture' ? 'figures' : kind + 's';
     const route = `binary/body/${plural}/${ordinal}`;
     const locator = generated ? { kind: 'generated-diagnostic', origin: 'original-binary', sourceSha256: sha256 }
       : { kind: 'doc-binary', origin: 'original-binary', stream: 'WordDocument', cpStart, cpEnd, ranges, precision: 'stream-byte-range' };

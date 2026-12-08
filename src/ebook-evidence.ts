@@ -4,6 +4,8 @@ import {
   type EvidenceBytes, type EvidenceLines, type EvidenceRange, type EvidenceWindow, type EvidenceWriter,
 } from './ebook-evidence-store.js';
 import type { EbookDocument, EbookSection } from './ebook-parser.js';
+import { buildCompactSourceMap } from './resource-index.js';
+import type { LineBlock } from './grid-types.js';
 import { checkedExportBytes } from './export-options.js';
 import { jsonLines } from './resource-payloads.js';
 import { fail } from './resource-projection-utils.js';
@@ -176,10 +178,18 @@ export async function freezeEbookEvidence(
     }
     delete resource.raw;
   });
-  const map = await jsonEvidence(registry, state, sourceMap, maxBytes, signal);
+  const mapInput = sourceMap as { serializerVersion?: string; totalLines?: number; blocks?: LineBlock[] };
+  const compact = buildCompactSourceMap(
+    mapInput.serializerVersion ?? EBOOK_SOURCE_MAP_SERIALIZER_VERSION,
+    mapInput.totalLines ?? root.lines.length,
+    mapInput.blocks ?? root.blocks,
+  );
+  const storedMap = await storeEvidence(registry, state, maxBytes, function* (writer) {
+    for (const line of compact.lines) yield* writer.line(line);
+  }, signal);
   resources.push(
     ['data.json', view({ kind: 'json', ...data }, root.selection, 'extracted-ir-v4')],
-    ['source-map.json', view(map, 'reading source map snapshot', 'source-map-v4')],
+    ['source-map.json', view({ kind: 'json', ...storedMap }, 'reading source map snapshot', 'source-map-v5')],
   );
 }
 

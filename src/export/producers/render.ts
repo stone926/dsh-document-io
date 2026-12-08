@@ -6,7 +6,7 @@ import { checkedExportBytes } from '../../export-options.js';
 import { distinctLeafAlerts } from '../../reading-facts.js';
 import { jsonBytes } from '../../resource-registry.js';
 import { fail, label } from '../../resource-projection-utils.js';
-import { resourceUri } from '../../resource-uri.js';
+import { isImageResourceRoute, parseResourceUri, resourceUri } from '../../resource-uri.js';
 import type { PreparedExport } from '../types.js';
 
 function sanitizeRangeToken(range: string): string {
@@ -57,13 +57,19 @@ export async function producePngRender(
   includeEvidence: boolean,
 ): Promise<PreparedExport> {
   const { state, args } = bound;
-  if (isEbook(state.format) && !args.resourceUri) {
+  const parsedUri = args.resourceUri ? parseResourceUri(args.resourceUri, { preferImage: true }) : undefined;
+  const singleImageLeaf = Boolean(parsedUri && (parsedUri.nodeLevel !== 'A' || isImageResourceRoute(parsedUri.route)));
+  if (isEbook(state.format) && !singleImageLeaf) {
     fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks have no fixed physical page numbers. Export an embedded image URI as PNG.');
   }
   const imageArgs: ServiceArgs = {
     ...args,
     ...(state.source.embedding ? { source: authorizedSource } : {}),
-    ...(requestedRoute ? { resourceUri: resourceUri(owner.registry.addressName(state.mount), requestedRoute, bound.version) } : {}),
+    ...(singleImageLeaf && requestedRoute
+      ? { resourceUri: resourceUri(owner.registry.addressName(state.mount), requestedRoute, bound.version) }
+      : parsedUri
+        ? { resourceUri: parsedUri.rootUri }
+        : {}),
     expectedResourceMount: state.mount,
     imageLimits: undefined,
     imageOutput: 'png',
@@ -78,7 +84,7 @@ export async function producePngRender(
   let selection = requestedRoute ?? label(state.format, undefined, args.selection ?? state.recipe.selection);
   let representation = 'rendered-images-v5';
 
-  if (args.resourceUri) {
+  if (singleImageLeaf) {
     const rendered = await owner.render(imageArgs);
     payloadBytes = checkedExportBytes(rendered.image.length, owner.config.maxArtifactBytes);
     mainFiles.push({

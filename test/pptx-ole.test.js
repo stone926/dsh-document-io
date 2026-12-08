@@ -215,7 +215,7 @@ test('PPTX projects XLSX chartsheet values at the embedded object from the linke
     frame(2, object('valid', 'Excel.Chart.8', { saved: true })) + frame(3, object('unbound', 'Excel.Chart.8', { saved: true }))
     + frame(4, object('uncached', 'Excel.Chart.8')),
     ['valid', 'unbound', 'uncached'].map(id => oleRelation(id)), { valid: valid.bytes, unbound: unbound.bytes, uncached: uncached.bytes });
-  assert.match(view, /\[chart: Quarterly revenue;[^\n]+\]\n\[Table #\/tables\/0\]\n\[Figure #\/pictures\/0\]\n\[embedded XLSX document\]/);
+  assert.match(view, /\[chart: Quarterly revenue — inspect slides\/1\/image\.png\]\n\[Table #\/tables\/0\]\n\[Figure #\/pictures\/0\]\n\[embedded XLSX document\]/);
   assert.equal(document.tables.length, 1);
   const table = document.tables[0];
   assert.deepEqual(table.data.table_cells.map(cell => cell.text), ['', 'Revenue', 'Q1', '5', 'Q2', '8']);

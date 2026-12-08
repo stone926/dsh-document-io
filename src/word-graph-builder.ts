@@ -72,7 +72,7 @@ const NO_IDS = Object.freeze([]) as unknown as never[];
 const NO_ISSUES: readonly BuildIssue[] = NO_IDS;
 const SOURCE_READER = Object.freeze({ backend: 'word-source-reader' });
 const PLURALS: Record<string, string> = {
-  text: 'texts', opaque: 'opaque', link: 'links', symbol: 'symbols', textbox: 'textboxes', object: 'objects', 'content-control': 'controls',
+  text: 'texts', opaque: 'opaque', link: 'links', symbol: 'symbols', textbox: 'textboxes', object: 'objects', 'content-control': 'controls', picture: 'figures',
 };
 const FIELD_CONTENT = new Set(['field', 'text', 'symbol', 'equation', 'picture', 'object', 'note', 'textbox', 'opaque', 'table']);
 const FIELD_RESULT = new Set(['text', 'symbol', 'equation', 'picture', 'object', 'note', 'textbox', 'opaque', 'table']);

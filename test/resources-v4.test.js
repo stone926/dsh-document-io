@@ -15,8 +15,8 @@ import { selectedSlideFixture } from './pptx-structured-fixture.js';
 test('symbol audit routes resolve and structured accounting controls header quality', async t=>{
   const {service}=await setup(t);
   const state={mount:'r_0123456789abcdef01234567',alias:'sample.pptx',source:{sourcePath:'sample.pptx'},format:'pptx',recipe:{selection:null},resources:{},journal:{alerts:[]}};
-  const uri=service.resources.registry.uri(state.mount,'compatibility-audit.json');
-  assert.equal(parseResourceUri(uri).route,'compatibility-audit.json');
+  const uri=service.resources.registry.uri(state.mount,'diagnostics.json');
+  assert.equal(parseResourceUri(uri).route,'diagnostics.json');
   const messages=[extractionAlert('SYMBOL_PUA_UNMAPPED: {"slide":2,"message":"Unmapped font symbol","codePoints":["U+F077"],"severity":"warning"}')];
   const accounting = extractionAccounting(messages, 1, 'source slide 2', uri, uri);
   const resource = { type: 'text', lines: ['[U+F077]'], alerts: messages, references: [], sourceAccounting: accounting };
@@ -118,8 +118,10 @@ test('a serialization RangeError becomes a staged DOCUMENT_TOO_LARGE instead of 
 });
 
 test('docio URI syntax is validated before normalization and routes are allowlisted', () => {
-  assert.deepEqual(parseResourceUri('docio://r_0123456789abcdef01234567/pages/17/reading.txt'), { mount: 'r_0123456789abcdef01234567', route: 'pages/17/reading.txt' });
-  for (const uri of ['docio://r_0123456789abcdef01234567/../reading.txt', 'docio://r_0123456789abcdef01234567/pages//1/reading.txt', 'docio://r_0123456789abcdef01234567/%72eading.txt', 'docio://r_0123456789abcdef01234567/reading.txt#x', 'docio://r_0123456789abcdef01234567/source.bin', 'DOCIO://r_0123456789abcdef01234567/reading.txt']) assert.throws(() => parseResourceUri(uri), { code: 'DOCUMENT_INVALID_URI' });
+  const parsed = parseResourceUri('docio://r_0123456789abcdef01234567/pages/17/reading.txt');
+  assert.deepEqual({ mount: parsed.mount, route: parsed.route }, { mount: 'r_0123456789abcdef01234567', route: 'pages/17/reading.txt' });
+  assert.equal(parseResourceUri('docio://r_0123456789abcdef01234567/pages//1/reading.txt').route, 'pages/1/reading.txt');
+  for (const uri of ['docio://r_0123456789abcdef01234567/../reading.txt', 'docio://r_0123456789abcdef01234567/%72eading.txt', 'docio://r_0123456789abcdef01234567/reading.txt#x', 'docio://r_0123456789abcdef01234567/source.bin', 'DOCIO://r_0123456789abcdef01234567/reading.txt']) assert.throws(() => parseResourceUri(uri), { code: 'DOCUMENT_INVALID_URI' });
 });
 
 test('portable markup encodes raw text once and old reading encodings require a fresh representation', async t => {
@@ -262,33 +264,26 @@ test('worksheet and source slide visibility notes survive direct reads, image le
   }
 });
 
-test('semantic render routes preserve each published generation and reuse identical evidence', async t => {
+test('semantic render routes keep canonical image path across DPI variants without renders/N suffixes', async t => {
   const { service, args } = await setup(t);
-  let generation = 1, pixels = 1;
-  service.render = async ({ page }) => ({ image: Buffer.from(`pixels-${pixels}`), page, pageCount: 3, width: 20, height: 10, renderFingerprint: 'renderer', generation });
+  service.render = async ({ page, dpi = 144 }) => ({ image: Buffer.from(`pixels-${dpi}`), page, pageCount: 3, width: 20, height: 10, dpi, renderFingerprint: 'renderer', generation: 1 });
   const first = await service.renderResource({ ...args, page: 1 });
   assert.equal(first.resourceUri, 'docio://source.pdf/versions/1/pages/1/image.png');
   const reading = await service.readResource({ ...args, page: 1, limit: 1 });
-  assert.equal(reading.root, 'docio://source.pdf/versions/1/');
+  assert.equal(reading.root, 'docio://source.pdf/versions/1');
   assert.ok(reading.references.some(reference => reference.uri === first.resourceUri));
   assert.equal((await service.resolveResource({ uri: first.resourceUri })).resourceType, 'image');
-  generation++; pixels++;
-  const second = await service.renderResource({ ...args, page: 1 });
-  assert.match(second.resourceUri, /\/pages\/1\/renders\/2\/image\.png$/);
-  assert.equal((await service.renderResource({ ...args, page: 1 })).resourceUri, second.resourceUri);
-  assert.deepEqual((await service.renderResource({ ...args, resourceUri: first.resourceUri })).image, Buffer.from('pixels-1'));
-  assert.deepEqual((await service.renderResource({ ...args, resourceUri: second.resourceUri })).image, Buffer.from('pixels-2'));
-  generation++;
-  const third = await service.renderResource({ ...args, page: 1 });
-  assert.match(third.resourceUri, /\/pages\/1\/renders\/3\/image\.png$/);
-  assert.deepEqual(third.image, second.image);
+  const hiDpi = await service.renderResource({ ...args, resourceUri: first.resourceUri, dpi: 300 });
+  assert.equal(hiDpi.resourceUri, first.resourceUri);
+  assert.deepEqual(hiDpi.image, Buffer.from('pixels-300'));
+  assert.deepEqual((await service.renderResource({ ...args, resourceUri: first.resourceUri, dpi: 144 })).image, Buffer.from('pixels-144'));
   assert.equal((await service.readResource({ ...args, resourceUri: reading.resourceUri })).source.version, reading.source.version);
 });
 
 test('the first native PDF image fills the page recipe published by a text read', async t => {
   const { service, args, worker } = await setup(t);
   const reading = await service.readResource({ ...args, page: 2 });
-  const uri = reading.root + 'pages/2/image.png';
+  const uri = reading.root + '/pages/2/image.png';
   const rendered = await service.renderResource({ ...args, page: 2 });
   assert.equal(rendered.resourceUri, uri);
   assert.deepEqual((await service.renderResource({ ...args, resourceUri: uri })).image, rendered.image);
@@ -365,27 +360,27 @@ test('slide resources and portable exports follow the relative markers without r
   assert.ok(cached.artifacts['picture-00000.png']);
   assert.equal(cached.artifacts['picture-00001.png'], undefined);
   const read = await service.readResource(args);
-  assert.equal(read.root, 'docio://deck.pptx/versions/1/');
+  assert.equal(read.root, 'docio://deck.pptx/versions/1');
   assert.deepEqual(read.lines.filter(line => line.text.startsWith('[figure')).map(line => line.text), [
-    `[figure ${pictureRoute}]`, '[figure: not extracted; view="image" page=1]',
+    `[figure ${pictureRoute}]`, '[figure: not extracted — inspect slides/1/image.png]',
   ]);
   assert.ok(read.lines.some(line => line.text.startsWith(`[table ${tableRoute}; 1x2`)));
   assert.ok(!read.lines.some(line => /^\[(?:Figure .* provenance|Table data|Reading source map|Extracted structure)\]/.test(line.text)));
 
-  const slideUri = read.root + 'slides/2/reading.txt';
+  const slideUri = read.root + '/slides/2/reading.txt';
   assert.equal((await service.resolveResource({ uri: slideUri })).route, 'slides/2/reading.txt');
   const selected = await service.readResource({ ...args, resourceUri: slideUri });
   assert.deepEqual(selected.lines.map(line => line.text), lines.slice(-2));
   assert.deepEqual(selected.lines, (await service.readResource({ ...args, page: 2 })).lines);
-  const figure = await service.renderResource({ ...args, resourceUri: read.root + pictureRoute });
+  const figure = await service.renderResource({ ...args, resourceUri: `${read.root}/${pictureRoute}` });
   assert.deepEqual(figure.image, picture);
   const unavailable = read.references.find(ref => ref.label === 'Figure 2');
   assert.equal(unavailable.reason, 'picture-artifact-unavailable');
-  const metadata = await service.exportResource({ ...args, resourceUri: read.root + unavailableRoute, exportFormat: 'json' });
+  const metadata = await service.exportResource({ ...args, resourceUri: `${read.root}/${unavailableRoute}`, exportFormat: 'json' });
   assert.equal(JSON.parse(metadata.mainFiles[0].data).limitation, unavailable.reason);
-  const picked = await service.exportResource({ ...args, resourceUri: read.root + 'slides/1/reading.txt', exportFormat: 'text' });
+  const picked = await service.exportResource({ ...args, resourceUri: read.root + '/slides/1/reading.txt', exportFormat: 'text' });
   assert.match(picked.mainFiles[0].data.toString(), /A merged cell/);
-  const grid = await service.readResource({ ...args, resourceUri: read.root + tableRoute });
+  const grid = await service.readResource({ ...args, resourceUri: `${read.root}/${tableRoute}` });
   assert.ok(grid.lines.some(line => line.text.includes('A merged cell')));
 
   for (const exportFormat of ['text', 'markdown', 'html']) {
@@ -560,7 +555,7 @@ test('long worksheet JSON remains complete on export and portable HTML/Markdown 
   const service = new DocumentService({}, { workspace, workbookWorker: structuredBackend(raw, 'xlsx', ['placeholder']) }); t.after(() => service.close());
   const input = { ...args, source: source('mock worksheet bytes'), format: 'xlsx', selection: { sheet: 'Data', range: 'A1' } };
   const read = await service.readResource(input);
-  assert.equal(read.route, 'sheets/s1/ranges/A1-A1/reading.txt');
+  assert.equal(read.route, 'sheets/1/ranges/A1-A1/reading.txt');
   assert.equal(read.part.range, 'A1');
   const plain = { ...input, selection: undefined };
   const continuation = await service.readResource({ ...plain, resourceUri: read.resourceUri, offset: 2, limit: 1 });
@@ -569,7 +564,7 @@ test('long worksheet JSON remains complete on export and portable HTML/Markdown 
   assert.equal(whole.root, read.root);
   assert.equal(whole.route, 'reading.txt');
   assert.notEqual(whole.resourceUri, read.resourceUri);
-  const cell = service.resources.registry.uri(read.source.mount, 'sheets/s1/cells/A1.json');
+  const cell = service.resources.registry.uri(read.source.mount, 'sheets/1/cells/A1.json');
   const selected = { ...input, selection: undefined, resourceUri: cell };
   const first = await service.readResource({ ...selected, limit: 1 });
   const reopened = new DocumentService({ readMaxLineLength: 200 }, {
@@ -645,13 +640,13 @@ test('PPTX source furniture evidence survives the reading source-map projection'
   assert.ok(reading.lines.some(line => line.text === '[furniture] 7'));
   assert.ok(reading.lines.some(line => line.text === '2'));
   const exported = await service.exportResource({
-    ...input, resourceUri: reading.root + 'source-map.json', exportFormat: 'json',
+    ...input, resourceUri: reading.root + '/source-map.json', exportFormat: 'json',
   });
   const sourceMap = JSON.parse(exported.mainFiles[0].data);
-  const furniture = sourceMap.blocks.filter(block => block.contentLayer === 'furniture');
+  const furniture = sourceMap.entries.filter(block => block.contentLayer === 'furniture');
   assert.equal(furniture.length, 1);
   assert.deepEqual(furniture[0].sourceFurniture, sourceFurniture);
-  assert.equal(sourceMap.blocks.find(block => block.blockId === '#/texts/1').contentLayer, 'body');
+  assert.equal(sourceMap.entries.find(block => block.blockId === '#/texts/1').contentLayer, 'body');
 });
 
 test('literal slide/table/figure markers remain source text and cannot select or replace another slide', async t => {

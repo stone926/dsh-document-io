@@ -16,15 +16,16 @@
 
 ## 正文投影、文档表格与资源路由
 
-- **工作簿单元格记录**：以 `[Sheet i/N "Name" A1:F20]` 开头，逐行输出稀疏记录（如 `A1:C4="Header"`、`B3=11{=A1*2}`、`D3="文本"[comment "批注"]`）；超长单元格按 `grid.maxCellCharacters` 优先保留公式/缓存/链接证据并附 `[+N chars sheets/s1/cells/K17.json]` 追读路径。
-- **文档表格（Word / PPTX / Ebook）**：无合并且宽度在预算内的简单多列表输出 Markdown 管道表；含合并跨度、结构疑点（`TABLE_STRUCTURE_UNVERIFIED`）、跨度修复（`TABLE_SPAN_OVERLAP_REPAIRED`）或超宽行时改用 `rNcM` 坐标记录。
+- **工作簿单元格记录**：以 `[Sheet i/N "Name" A1:F20]` 开头，逐行输出稀疏记录（如 `A1:C4="Header"`、`B3=11{=A1*2}`、`D3="文本"[comment "批注"]`）；超长单元格按 `grid.maxCellCharacters` 优先保留公式/缓存/链接证据并附 `[+N chars sheets/1/cells/K17.json]` 追读路径；工作表跨版本序号变更时，经未版本化别名访问会在首部提示原表名与当前表名。
+- **文档表格（Word / PPTX / Ebook）**：无合并且宽度在预算内的简单多列表输出 Markdown 管道表；含合并跨度、结构疑点（`TABLE_STRUCTURE_UNVERIFIED`）、跨度修复（`TABLE_SPAN_OVERLAP_REPAIRED`）或超宽行时改用 `rNcM` 坐标记录，并在首次出现时附自解释微图例。
 - **冻结证据与惰性路由**：`workbook-evidence.ts` 按内容摘要分别保存工作簿元数据与各工作表记录，单表、范围、单格 JSON 与导出按需读取，无需重复解析。
 
 | 路由 | 内容 |
 | --- | --- |
-| `sheets/sN/reading.txt`, `sheets/sN/grid.txt` | 指定工作表的正文与紧凑单元格记录（`sN` 为源顺序号） |
-| `sheets/sN/ranges/A1-B2/{reading.txt,grid.txt,image.png}` | 精确 A1 范围的正文、网格与区域图（单格记为 `A1-A1`） |
-| `sheets/sN/cells/A1.json`, `sheets/sN/.../{raw.json,data.json,index.txt,diagnostics.txt,source-map.json}` | 单格完整详情与工作表/选区 IR、审计数据及来源映射 |
-| `.../recalculated/...` | 显式触发 `ctx.officeKit` 对 XLSX 副本重算后的冻结读取与导出路由 |
+| `index.txt`, `audit.json`, `data.json`, `issues.txt`, `diagnostics.json`, `source-map.json` | 工作簿四段式目录、覆盖审计、完整提取 IR、问题账本、诊断与单行有序来源映射 |
+| `sheets/<N>/{reading.txt,grid.txt,image.png}` | 1-based 顺序工作表的正文、紧凑单元格记录与区域图 |
+| `sheets/<N>/ranges/A1-B2/{reading.txt,grid.txt,image.png,data.json,audit.json,source-map.json}` | 精确 A1 范围的正文、网格、区域图与证据（单格记为 `A1-A1`） |
+| `sheets/<N>/cells/A1.json`, `sheets/<N>/{data.json,audit.json,diagnostics.json,source-map.json}` | 单格完整详情（含已重算时的 `recalculatedValue`）与工作表提取 IR、审计数据、诊断及来源映射 |
+| `recalculated/...` | 与默认工作簿树严格同构的 Office 引擎重算基线（支持 `read(..., recalculate=true)` 或直访） |
 
 - **便携导出**：HTML 与 Markdown 共用 `worksheetCellPortable` 保留单元格值、公式、背景填充色、超链接、绘图与批注（Markdown 超 256 列或含合并时输出 HTML `<table>`）；CSV/TSV 仅适用于单张工作表、选区或单张表格，不重算公式并附 `semantics.json`。

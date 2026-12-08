@@ -231,8 +231,10 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
   for (const [index, picture] of raw.pictures.entries()) {
     const item = pictures.get(index), asset = picture.asset as EbookImageAsset | undefined;
     let reference: ResourceReference;
-    if ((item?.artifact || item?.ebookSource) && item.evidenceKind === 'embedded-asset') {
-      const route = `body/figures/${index + 1}/${IMAGE_RESOURCE_LEAF}`;
+    const figureDir = `body/figures/${index + 1}`;
+    const available = Boolean((item?.artifact || item?.ebookSource) && item.evidenceKind === 'embedded-asset');
+    if (item && (item.artifact || item.ebookSource) && item.evidenceKind === 'embedded-asset') {
+      const route = `${figureDir}/${IMAGE_RESOURCE_LEAF}`;
       const address = uri(route);
       resources.push([route, {
         type: 'image',
@@ -253,6 +255,29 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
       const issues = picture.imageIssues as { code: string; message: string }[] | undefined;
       reference = { label, uri: null, kind: media ? 'media' : 'image', status: 'unavailable', inline: true, reason: issues?.map(issue => `${issue.code}: ${issue.message}`).join('; ') || (media ? 'Playback is available in offline HTML when its package media can be verified; this reading retains a static placeholder.' : item?.reason || 'Embedded image could not be decoded; see extracted source evidence.') };
     }
+    const meta = {
+      index: index + 1,
+      section: picture.section ?? null,
+      source: picture.source ?? null,
+      alt: picture.alt ?? null,
+      kind: picture.kind ?? 'img',
+      ...(picture.usage ? { usage: picture.usage } : {}),
+      evidence: available ? 'embedded-asset' : 'unavailable',
+      ...(available && asset?.sourceMimeType ? { mimeType: asset.sourceMimeType } : {}),
+      ...(available && item ? { width: item.width, height: item.height } : {}),
+      ...(!available ? { limitation: reference.reason } : {}),
+    };
+    resources.push([`${figureDir}/meta.json`, {
+      type: 'text',
+      lines: [],
+      raw: meta,
+      references: [],
+      alerts: [],
+      selection: `figure ${index + 1} metadata`,
+      representation: 'figure-metadata-v4',
+      processedUnits: 1,
+      totalUnits: 1,
+    }]);
     references.set(reference.uri ?? reference.label, reference);
     const block = byBlock.get(picture.blockId as string | undefined);
     const cell = tablePositions.get(index + 1);
@@ -350,25 +375,57 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
       if (contents) recordLandmark(link.target!.section!, reading.offset, link.text);
     }
   }
-  const indexLines = ['Electronic book navigation'];
+  const supplementalCount = raw.sections.filter(s => s.supplemental).length;
+  const spineCount = raw.sections.length - supplementalCount;
+  const figureCount = raw.pictures.filter(p => p.usage !== 'stylesheet').length;
+  const tableCount = raw.tables.length;
+  const formatName = String((raw.metadata as { format?: string } | undefined)?.format ?? 'EBOOK').toUpperCase();
+  const indexLines = [
+    `[Summary] ${formatName} book | ${spineCount} spine section${spineCount === 1 ? '' : 's'}${supplementalCount ? ` (${supplementalCount} supplemental)` : ''} | ${view.lines.length} reading lines | ${figureCount} figure${figureCount === 1 ? '' : 's'}, ${tableCount} table${tableCount === 1 ? '' : 's'}`,
+    '[Explore & Provenance]',
+    '- Issue summary: issues.txt | Diagnostics: diagnostics.json | Line-to-section map: source-map.json | Full IR: data.json',
+  ];
   const indexLinesBySection = new Map<number, LineRange[]>();
   const indexLine = (section: number, text: string) => {
     indexLines.push(text);
     const lines = indexLinesBySection.get(section); if (lines) lines.push(lineRange(indexLines.length)); else indexLinesBySection.set(section, [lineRange(indexLines.length)]);
   };
-  for (const item of raw.navigation ?? []) {
-    const label = `${'  '.repeat(Math.min(Math.max(item.depth - 1, 0), 12))}${item.text}`;
-    const reading = annotateTarget(item.target);
-    if (reading) {
-      const section = item.target!.section!;
-      Object.assign(item, { reading });
-      recordLandmark(section, reading.offset, item.text);
-      indexLine(section, `${label} — ${reading.resourceUri} (line ${reading.offset})`);
-    } else indexLines.push(`${label} [target unavailable]`);
+  if (raw.navigation?.length) {
+    indexLines.push('[Table of Contents]');
+    for (const item of raw.navigation) {
+      const indent = '  '.repeat(Math.min(Math.max(item.depth - 1, 0), 12));
+      const reading = annotateTarget(item.target);
+      if (reading) {
+        const section = item.target!.section!;
+        const rootLine = (sectionStarts.get(section) ?? 1) + reading.offset - 1;
+        Object.assign(item, { reading });
+        recordLandmark(section, reading.offset, item.text);
+        indexLine(section, `${indent}- ${item.text} — sections/${section}/reading.txt (line ${reading.offset}, root line ${rootLine})`);
+      } else indexLines.push(`${indent}- ${item.text} [target unavailable]`);
+    }
   }
-  if (raw.navigation?.length) indexLines.push('Sections');
-  for (const section of raw.sections) indexLine(section.order, `${section.supplemental ? `Linked resource ${section.order}` : section.spineOrdinal ?? section.order}. ${section.title} — ${uri(`sections/${section.order}/reading.txt`)}`);
-  resources.push(['index.txt', { type: 'text', lines: indexLines, references: raw.sections.map(section => ({ label: section.supplemental ? `Linked resource: ${section.title}` : section.title, kind: 'text', uri: uri(`sections/${section.order}/reading.txt`), status: 'available', reason: null, inline: true, lines: indexLinesBySection.get(section.order) ?? [] })), alerts: [], raw: raw.navigation ?? [], selection: 'ebook navigation', representation: 'ebook-navigation-v6', processedUnits: raw.sections.length, totalUnits: raw.sections.length }]);
+  indexLines.push('[Sections]');
+  for (const section of raw.sections) {
+    const extent = sectionExtents.get(section.order);
+    const range = extent && extent.end >= extent.start ? ` (lines ${extent.start}-${extent.end})` : ' (empty)';
+    indexLine(section.order, `- ${section.supplemental ? `Linked resource ${section.order}` : `${section.spineOrdinal ?? section.order}.`} ${section.title} — sections/${section.order}/reading.txt${range}`);
+  }
+  resources.push(['index.txt', {
+    type: 'text',
+    lines: indexLines,
+    references: [
+      { label: 'Ebook issues', kind: 'text', uri: uri('issues.txt'), status: 'available', reason: null, inline: true, lines: [lineRange(3)] },
+      { label: 'Ebook diagnostics', kind: 'data', uri: uri('diagnostics.json'), status: 'available', reason: null, inline: true, lines: [lineRange(3)] },
+      { label: 'Ebook source map', kind: 'data', uri: uri('source-map.json'), status: 'available', reason: null, inline: true, lines: [lineRange(3)] },
+      ...raw.sections.map(section => ({ label: section.supplemental ? `Linked resource: ${section.title}` : section.title, kind: 'text', uri: uri(`sections/${section.order}/reading.txt`), status: 'available' as const, reason: null, inline: true, lines: indexLinesBySection.get(section.order) ?? [] })),
+    ],
+    alerts: [],
+    raw: raw.navigation ?? [],
+    selection: 'ebook navigation',
+    representation: 'ebook-navigation-v6',
+    processedUnits: raw.sections.length,
+    totalUnits: raw.sections.length,
+  }]);
   view.references.push(...references.values());
   view.units = sectionUnits(raw, sectionExtents);
   if (landmarks.size) {

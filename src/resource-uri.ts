@@ -1,10 +1,30 @@
+import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
-import { workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRoute } from './workbook-routes.js';
+import {
+  workbookAuditRoute,
+  workbookDetailRoute,
+  workbookReadingRoute,
+  workbookSelectionSidecarRoute,
+} from './workbook-routes.js';
+
+export type ResourceNodeLevel = 'A' | 'B' | 'C';
+export type ResourceBasis = 'recalculated' | 'review' | 'binary';
 
 export interface ParsedResourceUri {
   mount: string;
   route: string;
   version?: number;
+  basis?: ResourceBasis;
+  nodeLevel: ResourceNodeLevel;
+  containerRoute?: string;
+  imageRoute?: string;
+  rootUri: string;
+  canonicalUri: string;
+}
+
+export interface ParseResourceUriOptions {
+  maxEmbeddedDepth?: number;
+  preferImage?: boolean;
 }
 
 export const IMAGE_RESOURCE_LEAF = 'image.png';
@@ -42,15 +62,16 @@ function routePattern(body: string): RegExp {
 }
 
 const BINARY_LEAVES = [
-  String.raw`(?:meta|data|source-map|coverage)\.json`,
-  String.raw`(?:reading|index|diagnostics)\.txt`,
-  String.raw`issues\.(?:txt|jsonl)`,
+  String.raw`(?:data|source-map|diagnostics)\.json`,
+  String.raw`(?:reading|index|issues)\.txt`,
   String.raw`review\/(?:reading\.txt|changes\.json)`,
+  String.raw`fields\/(?:index\.txt|reading\.txt|data\.json|${INDEX}\/(?:reading\.txt|latex\.txt|data\.json))`,
+  String.raw`storages\/${INDEX}\/(?:data\.json|latex\.txt|recovery\.txt)`,
 ].join('|');
 
 const WORD_STORIES = alternatives('headers', 'footers', 'footnotes', 'endnotes', 'comments', 'textboxes');
 const WORD_OBJECTS = alternatives(
-  'paragraphs', 'tables', 'equations', 'pictures', 'objects', 'symbols', 'fields', 'field-fragments', 'links', 'texts', 'opaque',
+  'paragraphs', 'tables', 'equations', 'figures', 'objects', 'symbols', 'fields', 'field-fragments', 'links', 'texts', 'opaque',
   'revisions', 'controls', 'bookmarks', 'notes', 'textboxes',
 );
 const WORD_OBJECT_LEAVES = alternatives(
@@ -61,46 +82,57 @@ const WORD_STORY = String.raw`(?:binary\/)?(?:body|(?:${WORD_STORIES})\/-?\d+)`;
 const WORD_NESTED = String.raw`(?:\/(?:symbols\/${INDEX}|cells\/(?:r${INDEX}c${INDEX}|${INDEX})))?`;
 const WORD_OBJECT = String.raw`(?:${WORD_OBJECTS})\/${INDEX}${WORD_NESTED}\/(?:${WORD_OBJECT_LEAVES})`;
 
-const IMAGE_OWNER = String.raw`(?:pages\/${INDEX}|slides\/${INDEX}|sheets\/s${INDEX}(?:\/ranges\/${RANGE})?)`;
+const IMAGE_OWNER = String.raw`(?:pages\/${INDEX}|slides\/${INDEX}|(?:recalculated\/)?sheets\/${INDEX}(?:\/ranges\/${RANGE})?)`;
 
 export const RESOURCE_ROUTES: readonly RegExp[] = [
   routePattern(VERSION_HISTORY_ROUTE),
-  /^(meta|data|source-map|coverage|page-index|manifest|diagnostics|compatibility-audit)\.json$/,
-  /^issues\.(txt|jsonl)$/,
-  /^original\.(docx|doc)$/,
-  /^normalization\/(report\.json|source\.docx)$/,
-  /^legacy\/objects\/[1-9]\d*\/(data\.json|latex\.txt|recovery\.txt)$/,
-  /^legacy\/fields\/(?:index\.txt|reading\.txt|data\.json|[1-9]\d*\/(?:reading\.txt|latex\.txt|data\.json))$/,
-  routePattern(String.raw`binary\/(?:${BINARY_LEAVES})`),
-  routePattern(String.raw`layout\/(?:index\.txt|recovery\.txt|meta\.json|pages\/${INDEX}\/(?:(?:renders\/${INDEX}\/)?${IMAGE_RESOURCE_LEAF_PATTERN}|native\.txt|reading\.txt))`),
+  /^(reading|index|issues)\.txt$/,
+  /^(data|source-map|diagnostics|provenance)\.json$/,
+  /^original\.(doc|docx|ppt|pptx|xls|xlsx|pdf|epub|azw3|mobi)$/,
+  /^objects\/index\.txt$/,
   /^review\/(reading\.txt|changes\.json)$/,
-  /^(headings|sections)\/[1-9]\d*\/(reading\.txt|meta\.json)$/,
+  routePattern(String.raw`layout\/(?:index\.txt|recovery\.txt|meta\.json|pages\/${INDEX}\/(?:${IMAGE_RESOURCE_LEAF_PATTERN}|reading\.txt|native\.txt))`),
+  routePattern(String.raw`binary\/(?:${BINARY_LEAVES})`),
   routePattern(String.raw`${WORD_STORY}\/(?:reading\.txt|${WORD_OBJECT})`),
-  /^(reading|index|diagnostics)\.txt$/,
-  /^recalculated\/reading\.txt$/,
-  /^pages\/[1-9]\d*\/(reading|native|structured)\.txt$/,
-  /^(pages\/[1-9]\d*|slides\/[1-9]\d*|body)\/tables\/[1-9]\d*\/(grid\.txt|data\.json|table\.html)$/,
-  /^slides\/[1-9]\d*\/tables\/[1-9]\d*\/document\/(grid\.txt|data\.json|table\.html)$/,
-  routePattern(String.raw`(?:pages\/${INDEX}|slides\/${INDEX}|body)\/figures\/${INDEX}\/(?:text\.txt|meta\.json|${IMAGE_RESOURCE_LEAF_PATTERN})`),
-  /^slides\/[1-9]\d*\/figures\/[1-9]\d*\/document-meta\.json$/,
-  /^slides\/[1-9]\d*\/(reading|notes|diagnostics)\.txt$/,
-  /^slides\/[1-9]\d*\/(data|source-map|compatibility-audit)\.json$/,
+  /^sections\/[1-9]\d*\/(reading\.txt|meta\.json)$/,
+  /^recalculated\/(?:reading\.txt|index\.txt|issues\.txt|diagnostics\.json|source-map\.json|data\.json)$/,
+  /^pages\/[1-9]\d*\/(reading\.txt|source-map\.json|data\.json|diagnostics\.json)$/,
+  /^slides\/[1-9]\d*\/(reading\.txt|notes\.txt|source-map\.json|data\.json|diagnostics\.json)$/,
+  /^(?:slides\/[1-9]\d*|body)\/tables\/[1-9]\d*\/(grid\.txt|data\.json|table\.html)$/,
+  routePattern(String.raw`(?:slides\/${INDEX}|body)\/figures\/${INDEX}\/(?:meta\.json|${IMAGE_RESOURCE_LEAF_PATTERN})`),
   /^(?:slides\/[1-9]\d*\/)?embedded-documents\/(?:index\.txt|data\.json)$/,
+  workbookAuditRoute,
   workbookReadingRoute,
   workbookDetailRoute,
   workbookSelectionSidecarRoute,
-  routePattern(String.raw`${IMAGE_OWNER}\/(?:renders\/${INDEX}\/)?${IMAGE_RESOURCE_LEAF_PATTERN}`),
-  /^pages\/[1-9]\d*\/(source-map|data|diagnostics|page-index|manifest)\.json$/,
-  /^pages\/[1-9]\d*\/diagnostics\.txt$/,
+  routePattern(String.raw`${IMAGE_OWNER}\/${IMAGE_RESOURCE_LEAF_PATTERN}`),
 ];
 
-const FORBIDDEN_URI_CHARACTERS = /[?#\\\x00-\x20]/;
+const FORBIDDEN_CONTROL = /[\\\x00-\x1f\x7f]/;
 const FORBIDDEN_MOUNT_CHARACTERS = /[/\\\x00-\x1f\x7f\p{Cs}]/u;
 const SCHEME = 'docio://';
 const EMBEDDED_DIRECTORY = 'embedded';
 const VERSION = /^[1-9]\d*$/u;
 const MAX_URI_LENGTH = 2048;
 const DEFAULT_ROUTE = 'reading.txt';
+const BASIS_SET = new Set<ResourceBasis>(['recalculated', 'review', 'binary']);
+
+const RENDERABLE_CONTAINERS: readonly RegExp[] = [
+  routePattern(String.raw`pages\/${INDEX}`),
+  routePattern(String.raw`slides\/${INDEX}`),
+  routePattern(String.raw`(?:recalculated\/)?sheets\/${INDEX}(?:\/ranges\/${RANGE})?`),
+  routePattern(String.raw`layout\/pages\/${INDEX}`),
+];
+
+const FIGURE_CONTAINER = routePattern(String.raw`(?:slides\/${INDEX}|${WORD_STORY})\/figures\/${INDEX}`);
+const TABLE_CONTAINER = routePattern(String.raw`(?:slides\/${INDEX}|${WORD_STORY})\/tables\/${INDEX}`);
+const EQUATION_CONTAINER = routePattern(String.raw`${WORD_STORY}\/equations\/${INDEX}`);
+const WORD_OBJECT_CONTAINER = routePattern(String.raw`${WORD_STORY}\/(?:${WORD_OBJECTS})\/${INDEX}${WORD_NESTED}`);
+const WORD_STORY_CONTAINER = routePattern(WORD_STORY);
+const SECTION_CONTAINER = routePattern(String.raw`sections\/${INDEX}`);
+const BINARY_FIELD_CONTAINER = routePattern(String.raw`binary\/fields\/${INDEX}`);
+const BINARY_STORAGE_CONTAINER = routePattern(String.raw`binary\/storages\/${INDEX}`);
+const INDEX_CONTAINER = routePattern(String.raw`(?:embedded-documents|slides\/${INDEX}\/embedded-documents|layout|binary\/fields|objects)`);
 
 function invalidUri(message: string): DocumentError {
   return new DocumentError('DOCUMENT_INVALID_URI', message);
@@ -132,7 +164,7 @@ export function isPrivateResourceMount(mount: string): boolean {
   return /^r_[0-9a-f]{24}$/.test(mount);
 }
 
-export function embeddedResourceMount(parentMount: string, filename: string, maxDepth?: number): string {
+export function embeddedResourceMount(parentMount: string, filename: string, maxDepth = DEFAULT_CONFIG.maxEmbeddedDepth): string {
   const parts = [...parentMount.split('/'), EMBEDDED_DIRECTORY, filename];
   if (!validMount(parts, maxDepth)) throw invalidUri('Invalid embedded document mount.');
   return parts.join('/');
@@ -145,36 +177,6 @@ export function isResourceRoute(route: string): boolean {
   return RESOURCE_ROUTES.some(pattern => pattern.test(route));
 }
 
-export function parseResourceUri(uri: unknown): ParsedResourceUri {
-  if (typeof uri !== 'string' || !uri.startsWith(SCHEME) || uri.length > MAX_URI_LENGTH || FORBIDDEN_URI_CHARACTERS.test(uri)) {
-    throw invalidUri('Invalid docio resource URI.');
-  }
-  const parts = uri.slice(SCHEME.length).split('/');
-  const mount = [decodeSegment(parts[0]!)];
-  let index = 1;
-  while (parts[index] === EMBEDDED_DIRECTORY) {
-    mount.push(EMBEDDED_DIRECTORY, decodeSegment(parts[index + 1] ?? ''));
-    index += 2;
-  }
-  let version: number | undefined;
-  let route: string | undefined;
-  if (parts[index] === VERSION_HISTORY_ROUTE) {
-    const segment = parts[index + 1];
-    if (segment === undefined || (segment === '' && parts.length === index + 2)) {
-      route = VERSION_HISTORY_ROUTE;
-    } else {
-      version = Number(segment);
-      if (!VERSION.test(segment) || !Number.isSafeInteger(version)) throw invalidUri('Invalid document version.');
-      index += 2;
-    }
-  }
-  route ??= canonicalImageRoute(parts.slice(index).join('/') || DEFAULT_ROUTE);
-  if (!validMount(mount) || !isResourceRoute(route) || (version !== undefined && route === VERSION_HISTORY_ROUTE)) {
-    throw invalidUri('The docio URI is not a supported resource route.');
-  }
-  return { mount: mount.join('/'), route, ...(version !== undefined && { version }) };
-}
-
 const UNENCODED_SUB_DELIMITERS = /[!'()*]/g;
 const percentEncoded = (character: string) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`;
 
@@ -184,13 +186,225 @@ export function encodeAlias(alias: string): string {
     .replace(UNENCODED_SUB_DELIMITERS, percentEncoded);
 }
 
+function mountRootUri(mountParts: string[], version?: number, basis?: ResourceBasis): string {
+  const base = `${SCHEME}${mountParts.map(encodeAlias).join('/')}${version === undefined ? '' : `/${VERSION_HISTORY_ROUTE}/${version}`}`;
+  return basis ? `${base}/${basis}` : base;
+}
+
+function encodeSuggestedUri(raw: string): string {
+  const body = raw.slice(SCHEME.length);
+  const parts = body.split('/');
+  const encoded: string[] = [];
+  let index = 0;
+  const encodeMountPart = (segment: string) => {
+    try {
+      return encodeAlias(decodeURIComponent(segment));
+    } catch {
+      return encodeAlias(segment);
+    }
+  };
+  if (parts.length > 0) {
+    encoded.push(encodeMountPart(parts[0]!));
+    index = 1;
+    while (parts[index] === EMBEDDED_DIRECTORY && index + 1 < parts.length) {
+      encoded.push(EMBEDDED_DIRECTORY, encodeMountPart(parts[index + 1]!));
+      index += 2;
+    }
+  }
+  for (let i = index; i < parts.length; i++) {
+    if (parts[i]) encoded.push(parts[i]!);
+  }
+  return `${SCHEME}${encoded.join('/')}`;
+}
+
+function resolveContainerRoute(candidate: string): { defaultRoute: string; imageRoute?: string } | undefined {
+  if (RENDERABLE_CONTAINERS.some(pattern => pattern.test(candidate))) {
+    return { defaultRoute: `${candidate}/reading.txt`, imageRoute: `${candidate}/${IMAGE_RESOURCE_LEAF}` };
+  }
+  if (FIGURE_CONTAINER.test(candidate)) {
+    return { defaultRoute: `${candidate}/${IMAGE_RESOURCE_LEAF}`, imageRoute: `${candidate}/${IMAGE_RESOURCE_LEAF}` };
+  }
+  if (TABLE_CONTAINER.test(candidate)) {
+    return { defaultRoute: `${candidate}/grid.txt` };
+  }
+  if (EQUATION_CONTAINER.test(candidate)) {
+    return { defaultRoute: `${candidate}/latex.txt` };
+  }
+  if (BINARY_STORAGE_CONTAINER.test(candidate)) {
+    return { defaultRoute: `${candidate}/data.json` };
+  }
+  if (BINARY_FIELD_CONTAINER.test(candidate) || SECTION_CONTAINER.test(candidate)
+    || WORD_STORY_CONTAINER.test(candidate) || WORD_OBJECT_CONTAINER.test(candidate)) {
+    return { defaultRoute: `${candidate}/reading.txt` };
+  }
+  if (INDEX_CONTAINER.test(candidate)) {
+    return { defaultRoute: `${candidate}/index.txt` };
+  }
+  return undefined;
+}
+
+function classifyInvalidRoute(
+  routeParts: string[],
+  mountParts: string[],
+  version: number | undefined,
+  basis: ResourceBasis | undefined,
+): never {
+  const baseRoot = mountRootUri(mountParts, version, basis);
+  if (version !== undefined && routeParts[0] === EMBEDDED_DIRECTORY && routeParts[1]) {
+    const childAlias = decodeSegment(routeParts[1]);
+    const embeddedRoot = mountRootUri([...mountParts, EMBEDDED_DIRECTORY, childAlias]);
+    const listUri = `${mountRootUri(mountParts, version)}/embedded-documents/index.txt`;
+    throw invalidUri(
+      `embedded documents belong to the mount before /versions/. Try read {"file_path":${JSON.stringify(listUri)}} or {"file_path":${JSON.stringify(embeddedRoot)}}.`,
+    );
+  }
+  const sheetBase = routeParts[0] === 'recalculated' ? routeParts.slice(1) : routeParts;
+  if (sheetBase[0] === 'sheets' && sheetBase[1] && !VERSION.test(sheetBase[1])) {
+    const rawName = decodeSegment(sheetBase[1]);
+    const sheetRoot = mountRootUri(mountParts, version, routeParts[0] === 'recalculated' ? 'recalculated' : undefined);
+    throw invalidUri(
+      `worksheet routes take a 1-based integer index (e.g. sheets/1/reading.txt); to select by name, pass sheet=${JSON.stringify(rawName)} on the root URI. Try read {"file_path":${JSON.stringify(sheetRoot)},"sheet":${JSON.stringify(rawName)}}.`,
+    );
+  }
+  throw invalidUri(
+    `The docio URI is not a supported resource route. Try read {"file_path":${JSON.stringify(`${baseRoot}/index.txt`)}}.`,
+  );
+}
+
+export function parseResourceUri(uri: unknown, options: ParseResourceUriOptions = {}): ParsedResourceUri {
+  if (typeof uri !== 'string' || !uri.startsWith(SCHEME) || uri.length > MAX_URI_LENGTH) {
+    throw invalidUri('Invalid docio resource URI.');
+  }
+  if (/[?#]/.test(uri)) {
+    const suggested = encodeSuggestedUri(uri);
+    throw invalidUri(`"#" and "?" in document aliases must be percent-encoded. Try read {"file_path":${JSON.stringify(suggested)}}.`);
+  }
+  if (FORBIDDEN_CONTROL.test(uri)) {
+    throw invalidUri('Invalid docio resource URI.');
+  }
+  const maxDepth = options.maxEmbeddedDepth ?? DEFAULT_CONFIG.maxEmbeddedDepth;
+  const rawParts = uri.slice(SCHEME.length).split('/');
+  const mount = [decodeSegment(rawParts[0]!)];
+  let index = 1;
+  while (rawParts[index] === EMBEDDED_DIRECTORY) {
+    const child = rawParts[index + 1];
+    if (child === undefined || child === '') {
+      throw invalidUri('Invalid embedded document mount.');
+    }
+    mount.push(EMBEDDED_DIRECTORY, decodeSegment(child));
+    index += 2;
+  }
+  if (!validMount(mount)) {
+    throw invalidUri('Invalid document mount.');
+  }
+  const depth = (mount.length - 1) / 2;
+  if (depth > maxDepth) {
+    throw invalidUri(`Embedded document nesting depth ${depth} exceeds the configured limit of ${maxDepth}.`);
+  }
+  const tail = rawParts.slice(index).filter(segment => segment.length > 0);
+  if (tail.some(segment => /\s/.test(segment))) {
+    throw invalidUri('Invalid docio resource URI.');
+  }
+  let routeOffset = 0;
+  let version: number | undefined;
+  if (tail[0] === VERSION_HISTORY_ROUTE) {
+    const segment = tail[1];
+    if (segment === undefined) {
+      const mountKey = mount.join('/');
+      const rootUri = mountRootUri(mount);
+      return {
+        mount: mountKey,
+        route: VERSION_HISTORY_ROUTE,
+        nodeLevel: 'C',
+        rootUri,
+        canonicalUri: `${rootUri}/${VERSION_HISTORY_ROUTE}`,
+      };
+    }
+    version = Number(segment);
+    if (!VERSION.test(segment) || !Number.isSafeInteger(version)) {
+      throw invalidUri('Invalid document version.');
+    }
+    routeOffset = 2;
+  }
+  const routeParts = tail.slice(routeOffset);
+  if (routeParts.length === 0) {
+    const mountKey = mount.join('/');
+    const rootUri = mountRootUri(mount, version);
+    return {
+      mount: mountKey,
+      route: DEFAULT_ROUTE,
+      ...(version !== undefined ? { version } : {}),
+      nodeLevel: 'A',
+      rootUri,
+      canonicalUri: rootUri,
+    };
+  }
+  if (version !== undefined && routeParts.length === 1 && routeParts[0] === VERSION_HISTORY_ROUTE) {
+    const historyUri = `${mountRootUri(mount)}/${VERSION_HISTORY_ROUTE}`;
+    throw invalidUri(`Version history belongs to the document mount without /versions/N. Try read {"file_path":${JSON.stringify(historyUri)}}.`);
+  }
+  const firstSegment = routeParts[0]!;
+  const basis = BASIS_SET.has(firstSegment as ResourceBasis) ? firstSegment as ResourceBasis : undefined;
+  if (basis && routeParts.length === 1) {
+    const mountKey = mount.join('/');
+    const rootUri = mountRootUri(mount, version, basis);
+    return {
+      mount: mountKey,
+      route: `${basis}/${DEFAULT_ROUTE}`,
+      ...(version !== undefined ? { version } : {}),
+      basis,
+      nodeLevel: 'A',
+      rootUri,
+      canonicalUri: rootUri,
+    };
+  }
+  const joined = routeParts.join('/');
+  const container = resolveContainerRoute(joined);
+  if (container) {
+    const selectedRoute = options.preferImage && container.imageRoute ? container.imageRoute : container.defaultRoute;
+    const mountKey = mount.join('/');
+    const rootUri = mountRootUri(mount, version, basis);
+    return {
+      mount: mountKey,
+      route: selectedRoute,
+      ...(version !== undefined ? { version } : {}),
+      ...(basis ? { basis } : {}),
+      nodeLevel: 'B',
+      containerRoute: joined,
+      ...(container.imageRoute ? { imageRoute: container.imageRoute } : {}),
+      rootUri,
+      canonicalUri: `${mountRootUri(mount, version)}/${selectedRoute}`,
+    };
+  }
+  const route = canonicalImageRoute(joined);
+  if (!isResourceRoute(route)) {
+    classifyInvalidRoute(routeParts, mount, version, basis);
+  }
+  const mountKey = mount.join('/');
+  const rootUri = mountRootUri(mount, version, basis);
+  return {
+    mount: mountKey,
+    route,
+    ...(version !== undefined ? { version } : {}),
+    ...(basis ? { basis } : {}),
+    nodeLevel: 'C',
+    rootUri,
+    canonicalUri: `${mountRootUri(mount, version)}/${route}`,
+  };
+}
+
 export function resourceUri(mount: string, route: string, version?: number): string {
   const parts = mount.split('/');
   if (!validMount(parts)) throw invalidUri('Invalid document mount.');
-  route = route === `${VERSION_HISTORY_ROUTE}/` ? VERSION_HISTORY_ROUTE : canonicalImageRoute(route);
-  const root = `${SCHEME}${parts.map(encodeAlias).join('/')}${version === undefined ? '' : `/${VERSION_HISTORY_ROUTE}/${version}`}`;
-  const uri = version === undefined && parts.length > 1 && route === DEFAULT_ROUTE ? root : `${root}/${route}`;
+  const root = mountRootUri(parts, version);
+  if (!route) return root;
+  const normalizedRoute = route === `${VERSION_HISTORY_ROUTE}/` ? VERSION_HISTORY_ROUTE : canonicalImageRoute(route);
+  const uri = version === undefined && parts.length > 1 && normalizedRoute === DEFAULT_ROUTE
+    ? root
+    : `${root}/${normalizedRoute}`;
   const parsed = parseResourceUri(uri);
-  if (parsed.mount !== mount || parsed.version !== version) throw invalidUri('The resource route must identify a leaf within its document.');
+  if (parsed.mount !== mount || parsed.version !== version) {
+    throw invalidUri('The resource route must identify a leaf within its document.');
+  }
   return uri;
 }

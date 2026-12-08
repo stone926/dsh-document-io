@@ -57,9 +57,9 @@ export function looksLikeDocioPath(path: unknown): boolean {
   return typeof path === 'string' && /^docio:/i.test(path);
 }
 
-export function isValidDocioPath(path: unknown): boolean {
+export function isValidDocioPath(path: unknown, maxEmbeddedDepth?: number): boolean {
   try {
-    parseResourceUri(path);
+    parseResourceUri(path, { maxEmbeddedDepth });
     return true;
   } catch {
     return false;
@@ -250,8 +250,14 @@ export async function resolveReadSource(
   if (!isDocioPath(path)) {
     return resolveSource(ctx, exec, path, caps.maxInputBytes, caps.resourceNamespace);
   }
-  if (!isValidDocioPath(path)) {
-    throw new HostDocumentError('INVALID_ARGS', 'file_path is not a valid absolute docio resource URI');
+  let normalizedUri: string;
+  try {
+    normalizedUri = parseResourceUri(path, { maxEmbeddedDepth: caps.maxEmbeddedDepth }).canonicalUri;
+  } catch (error) {
+    const detail = error instanceof Error && error.message
+      ? error.message
+      : 'file_path is not a valid absolute docio resource URI';
+    throw new HostDocumentError('INVALID_ARGS', detail);
   }
   if (typeof service.resolveResource !== 'function') {
     throw new HostDocumentError(
@@ -260,7 +266,7 @@ export async function resolveReadSource(
     );
   }
   const resource = await service.resolveResource({
-    uri: path,
+    uri: normalizedUri,
     workspace: callingWorkspace(exec),
     sessionId: sessionNamespace(exec),
     signal: exec.signal,
@@ -284,5 +290,5 @@ export async function resolveReadSource(
   if (resource.route === VERSION_HISTORY_ROUTE) {
     await resolved.source.authorizeContent?.(exec.signal);
   }
-  return { ...resolved, resource };
+  return { ...resolved, resource: { ...resource, uri: normalizedUri } };
 }

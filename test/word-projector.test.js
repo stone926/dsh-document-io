@@ -337,7 +337,7 @@ test('nested textbox list markers appear once around their own source text and t
 function fixture() {
   return { schemaVersion: 'word-graph-v1', source: { format: 'docx' }, objects: [], stories: [{ id: 'body', kind: 'body', route: 'body', rootIds: [] }], representations: [], issues: [], coverage: {}, futureGraphField: { preserved: true } };
 }
-function object(graph, id, kind, parent = null, attrs = {}, route = `body/${kind}s/${id}`) {
+function object(graph, id, kind, parent = null, attrs = {}, route = `body/${kind === 'picture' ? 'figures' : `${kind}s`}/${id}`) {
   const node = { sourceId: id, kind, storyId: 'body', parentId: parent, route, locator: { kind: 'ooxml', part: 'word/document.xml', nodePath: [graph.objects.length] }, childIds: [], representationIds: [], issueIds: [], attributes: attrs };
   graph.objects.push(node);
   if (parent) graph.objects.find(item => item.sourceId === parent).childIds.push(id);
@@ -739,7 +739,7 @@ test('only durable verified image artifact recipes become available previews', (
   rep.artifact.path = 'a'.repeat(64) + '.png';
   const preview = projectWordResource(graph, `${image.route}/image.png`, options);
   assert.equal(preview.type, 'image'); assert.equal(preview.metadata.width, 20);
-  assert.match(projectWord(graph, options).lines.join('\n'), /\[image body\/pictures\/picture\/image\.png\]/);
+  assert.match(projectWord(graph, options).lines.join('\n'), /\[image body\/figures\/picture\/image\.png\]/);
 });
 test('accepted diagnostic candidate cannot become the reading representation', () => {
   const graph = fixture(), node = equation(graph, 'e', null, 'BAD_CANDIDATE');
@@ -960,7 +960,7 @@ test('every Word table starts with its dimensions, so adjacent tables stay apart
   assert.deepEqual(out.lines, [
     '[table 2x2]', '| a | b |', '| --- | --- |', '| c | d |',
     '[table 2x2]', '| e | f |', '| --- | --- |', '| g | h |',
-    '[table 3x2]', 'r1c1:r1c2="wide"', 'r2c1="i"', 'r3c1=""',
+    '[table body/tables/3/grid.txt; 3x2; coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)]', 'r1c1:r1c2="wide"', 'r2c1="i"', 'r3c1=""',
     '[table 2x1]', 'only', 'column',
   ]);
   assert.deepEqual(out.sourceMap.generated.filter(item => item.reason === 'table dimensions').map(item => item.startLine),
@@ -989,7 +989,7 @@ test('wide tables split between complete records and keep all source cells for p
     text(g, `t${column}`, `c${column}`, '字'.repeat(1000));
   }
   const out = projectWord(g, { ...options, maxTableRowBytes: 8192 });
-  assert.equal(out.lines[0], '[table 1x60]');
+  assert.equal(out.lines[0], '[table body/tables/1/grid.txt; 1x60; coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)]');
   assert.ok(out.lines.slice(1).every(line => Buffer.byteLength(line) <= 8192 && /^r1c\d+=/.test(line)));
   assert.ok(out.lines.length > 2);
   assert.ok(out.lines.some(line => line.includes('r1c60=')));
@@ -1086,7 +1086,7 @@ test('Word escapes literal marker lines and preserves decorated, underscore and 
   const g = fixture();
   for (const [id, value, style] of [
     ['a', ' \t  '], ['u', '   ', { underline: 'single' }], ['s', '  ', { strike: true }],
-    ['h', ' ', { highlight: 'yellow' }], ['x', '____'], ['w', '\u3000'], ['literal', ' [image body/pictures/1/image.png]'],
+    ['h', ' ', { highlight: 'yellow' }], ['x', '____'], ['w', '\u3000'], ['literal', ' [image body/figures/1/image.png]'],
   ]) {
     object(g, `p-${id}`, 'paragraph');
     text(g, id, `p-${id}`, value, { style });
@@ -1094,12 +1094,12 @@ test('Word escapes literal marker lines and preserves decorated, underscore and 
   const out = projectWord(g, options);
   assert.deepEqual(out.lines, [
     '<u>   </u>', '<s>  </s>', '<mark data-highlight="yellow"> </mark>', '____', '\u3000',
-    '\\ [image body/pictures/1/image.png]',
+    '\\ [image body/figures/1/image.png]',
   ]);
   assert.ok(!out.sourceMap.spans.some(span => span.sourceId === 'a'));
   const span = out.sourceMap.spans.find(span => span.sourceId === 'literal' && !span.generated);
   assert.equal(span.startChar, 1);
-  assert.equal(out.lines[span.startLine - 1].slice(span.startChar, span.endChar), ' [image body/pictures/1/image.png]');
+  assert.equal(out.lines[span.startLine - 1].slice(span.startChar, span.endChar), ' [image body/figures/1/image.png]');
   assert.ok(out.sourceMap.generated.some(entry => entry.startLine === span.startLine && entry.reason === 'reserved marker escape'));
   assert.ok(!out.references.some(ref => ref.kind === 'image'));
 });
@@ -1366,8 +1366,8 @@ test('textbox merged tables retain merge strategy, formulas, previews and list o
   assert.match(grid,/^r1c1:r2c1="left"/m);
   assert.ok(grid.includes('r1c2=') && grid.includes('r2c2='));
   assert.ok(grid.includes('$x^2$'), grid);
-  assert.ok(reading.references.some(ref => ref.inline && ref.uri === uri('body/pictures/boxed-picture/image.png')));
-  assert.ok(grid.includes('[image body/pictures/boxed-picture/image.png]'), grid);
+  assert.ok(reading.references.some(ref => ref.inline && ref.uri === uri('body/figures/boxed-picture/image.png')));
+  assert.ok(grid.includes('[image body/figures/boxed-picture/image.png]'), grid);
   assert.ok(!grid.includes('r1c1..r2c1') && !grid.includes('merged from r1c1'));
   assert.ok(reading.blocks.some(b=>b.blockId===table.sourceId&&b.mapping==='source-table-records'));
   const portable=exportWordPortable(g,'reading.txt',{...options,lineWidth:2000});
@@ -1492,10 +1492,10 @@ test('known-loss text flags exclude unowned and missing-owner issues while full 
   for(const route of ['body/texts/plain/reading.txt','body/texts/plain/data.json','body/texts/plain/recovery.txt','issues.txt']) {
     assert.equal(project(route).semanticQuality,'not-verified',route);
   }
-  const covered=project('coverage.json');
+  const covered=project('diagnostics.json');
   assert.equal(covered.semanticQuality,'not-verified');
-  assert.equal(covered.raw.knownLossCount,2);
-  assert.equal(covered.raw.semanticQuality,'known-loss');
+  assert.equal(covered.raw.coverage.knownLossCount,2);
+  assert.equal(covered.raw.coverage.semanticQuality,'known-loss');
   assert.equal(project('issues.txt').raw.summary.reduce((sum,group)=>sum+group.knownLossCount,0),2);
   const owned=structuredClone(g);
   owned.issues.push({id:'owned',ownerId:'plain',code:'LOSS_OWNED',message:'Explicit owned loss',knownLoss:true});
@@ -1511,7 +1511,7 @@ test('known-loss caches preserve local span scope and global text metadata scope
     assert.deepEqual(project(route),projectWordResource(g,route,options),route);
   }
   assert.equal(project('body/texts/good/reading.txt').semanticQuality,'not-verified');
-  assert.equal(project('coverage.json').raw.knownLossCount,2);
+  assert.equal(project('diagnostics.json').raw.coverage.knownLossCount,2);
   assert.equal(project('body/texts/good/reading.txt').semanticQuality,'not-verified');
 });
 
@@ -1541,7 +1541,7 @@ test('Word projection formats chromatic color, bold/italic/highlight exports, de
   text(g,'red','p1','重点',{style:{color:'C00000',b:true,i:true,highlight:'yellow'}});
   object(g,'lnk','link','p1',{external:true,target:'https://example.com'});
   text(g,'lt','lnk','链接');
-  const pic=object(g,'pic','picture','p1',{layout:{kind:'floating',anchorParagraphId:'p1'}},'body/pictures/1');
+  const pic=object(g,'pic','picture','p1',{layout:{kind:'floating',anchorParagraphId:'p1'}},'body/figures/1');
   pic.representationIds.push('img1');
   g.representations.push({id:'img1',sourceId:'pic',kind:'static-image',status:'ready',admission:'accepted',artifact:{path:`${'0'.repeat(64)}.png`,sha256:'0'.repeat(64),byteLength:10,width:20,height:30}});
   text(g,'after','p1','正文');
@@ -1552,7 +1552,7 @@ test('Word projection formats chromatic color, bold/italic/highlight exports, de
   text(g,'ct1','cp1','标题');
   const out=projectWord(g,options);
   assert.equal(out.lines[0],'<span data-color="#C00000"><mark data-highlight="yellow">重点</mark></span>链接正文');
-  assert.equal(out.lines[1],'[floating image body/pictures/1/image.png]');
+  assert.equal(out.lines[1],'[floating image body/figures/1/image.png]');
   assert.ok(out.alerts.some(item=>item.code==='READING_ORDER_ANCHORED'));
   assert.ok(!out.lines.some(line=>line.includes('cell background')));
   assert.match(out.markdown,/<em><strong><span data-color="#C00000" style="color:#C00000"><mark data-highlight="yellow" style="background-color:#ffff00">重点<\/mark><\/span><\/strong><\/em>\[链接\]\(https:\/\/example\.com\)/);

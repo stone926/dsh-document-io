@@ -95,6 +95,7 @@ async function readText(
       offset: args.offset ?? 1,
       limit: args.limit,
       page: request.page,
+      recalculate: request.recalculate,
       selection,
       resourceUri: request.isResource ? args.file_path : undefined,
     };
@@ -178,7 +179,8 @@ function presentDocumentReadCall(input: unknown, original: ToolDefinition) {
     || (typeof args.pattern === 'string' && args.pattern.trim().length > 0)
     || (typeof args.pages === 'string' && args.pages.trim().length > 0)
     || (typeof args.sheet === 'string' && args.sheet.trim().length > 0)
-    || (typeof args.dpi === 'number' && Number.isSafeInteger(args.dpi));
+    || (typeof args.dpi === 'number' && Number.isSafeInteger(args.dpi))
+    || args.recalculate === true;
   if (!hasDocArgs) {
     return original.presentCall?.(input);
   }
@@ -206,6 +208,7 @@ function presentDocumentReadCall(input: unknown, original: ToolDefinition) {
     return original.presentCall?.(input);
   }
   const details: string[] = [];
+  if (args.recalculate === true) details.push('recalculated');
   if (typeof args.pages === 'string' && args.pages.trim()) details.push(`pages ${args.pages.trim()}`);
   if (typeof args.sheet === 'string' && args.sheet.trim()) {
     details.push(typeof args.range === 'string' && args.range.trim()

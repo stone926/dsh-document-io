@@ -72,9 +72,9 @@ test('worksheet values preserve lexemes and every formula-cache state in closed 
   ]);
   const projected = projectWorkbook(raw);
   assert.equal(projected.lines[0],
-    '[Formula cells: value{=formula}; values are saved results, not recalculated; recalculated view: recalculated/reading.txt]');
+    '[Formulas shown as cachedValue{=FORMULA}; read recalculated/reading.txt or pass recalculate=true to refresh]');
   assert.equal(projectWorkbook(raw, { workbookFormat: 'xls' }).lines[0],
-    '[Formula cells: value{=formula}; values are caches from the converted XLSX copy and may differ from the original XLS values]');
+    '[Formulas shown as cachedValue{=FORMULA} (from converted XLSX copy); read recalculated/reading.txt or pass recalculate=true to refresh]');
   assert.equal(projected.lines[2], 'A1=000 B1=FALSE C1=""');
   for (const token of ['A2=12345678901234567890.1e-22', 'C2=2024-01-01', 'D2=2024-01-01T00:00:00',
     'E2=date("1 day, 12:00:00")', 'F2=date(1.5)', 'A3=0{=1-1}', 'B3=FALSE{=FALSE()}',
@@ -139,19 +139,19 @@ test('escaped long records cut at grapheme boundaries and split rows only betwee
     graphemes.add(index + segment.length);
   }
   assert.deepEqual(tokens.map((token, i) => {
-    const match = /^([A-Z]+1)=(".*")…\[\+(\d+) chars (sheets\/s1\/cells\/[A-Z]+1\.json)\]$/u.exec(token);
+    const match = /^([A-Z]+1)=(".*")…\[\+(\d+) chars (sheets\/1\/cells\/[A-Z]+1\.json)\]$/u.exec(token);
     assert.ok(match, token);
     const prefix = JSON.parse(match[2]);
     assert.ok(graphemes.has(prefix.length));
     assert.equal(prefix.length + Number(match[3]), cells[i].value.length);
-    assert.equal(match[4], `sheets/s1/cells/${match[1]}.json`);
+    assert.equal(match[4], `sheets/1/cells/${match[1]}.json`);
     return match[1];
   }), ['A1', 'B1', 'C1', 'D1']);
   assert.deepEqual(workbookAudit(raw), raw);
 });
 
 test('a bounded merged Word cell never publishes a partial generated resource marker', () => {
-  const marker = '[image body/pictures/123/image.png]';
+  const marker = '[image body/figures/123/image.png]';
   const lead = 'x'.repeat(30);
   const path = 'body/tables/1/cells/r1c1/reading.txt';
   const value = lead + marker + 'z'.repeat(120);
@@ -164,7 +164,7 @@ test('a bounded merged Word cell never publishes a partial generated resource ma
 });
 
 test('a cut worksheet record keeps each evidence field whole or elides it, and marks the cut value in place', () => {
-  const path = 'sheets/s1/cells/A1.json', link = 'https://example.test/a/real/target', value = 'y'.repeat(200);
+  const path = 'sheets/1/cells/A1.json', link = 'https://example.test/a/real/target', value = 'y'.repeat(200);
   const source = cell('A1', 'formula', undefined, { formula: 'SUM(B1:B2)', hyperlink: { target: link },
     cached: { status: 'present', kind: 'string', value } });
   const shape = /^A1=("y*")(…?)(\{=SUM\(B1:B2\)\}|\{=…\})(\[link "[^"]+"\]|\[link …\])\[\+(\d+) chars ([^\]]+)\]$/u;
@@ -188,12 +188,12 @@ test('a cut worksheet record keeps each evidence field whole or elides it, and m
     shapes.add(`${match[3] === '{=…}' ? 'no formula' : 'formula'}, ${match[4] === '[link …]' ? 'no link' : 'link'}`);
   }
   assert.deepEqual([...shapes].sort(), ['formula, link', 'formula, no link', 'no formula, no link']);
-  assert.equal(worksheetCellRecord('A1', source, 54, path).text, `A1=""…{=…}[link …][+244 chars ${path}]`);
-  assert.throws(() => worksheetCellRecord('A1', source, 53, path), errorCode('DOCUMENT_TOO_LARGE'));
+  assert.equal(worksheetCellRecord('A1', source, 53, path).text, `A1=""…{=…}[link …][+244 chars ${path}]`);
+  assert.throws(() => worksheetCellRecord('A1', source, 52, path), errorCode('DOCUMENT_TOO_LARGE'));
 
   const linked = cell('A1', 'string', 'x'.repeat(200), { hyperlink: { target: link } });
   assert.equal(worksheetCellRecord('A1', linked, 100, path).text,
-    `A1="${'x'.repeat(15)}"…[link "${link}"][+185 chars ${path}]`);
+    `A1="${'x'.repeat(16)}"…[link "${link}"][+184 chars ${path}]`);
   const longFormula = `${'B1+'.repeat(700)}B1`;
   const computed = cell('A1', 'formula', undefined, { formula: longFormula, formulaKind: 'array', formulaRange: 'A1:A2',
     cached: { status: 'present', kind: 'number', value: '5' } });
@@ -278,7 +278,7 @@ test('sheet inventory, hidden runs, empty sheets and recalculated evidence are e
     { name: 'Empty', expanded: true, state: 'visible' });
   const projected = projectWorkbook(raw, { route: 'recalculated/reading.txt' });
   assert.match(projected.lines[0], /^\[Workbook: 3 sheets; not read: 2 "Hidden \\"Settings\\"" hidden/);
-  assert.equal(projected.lines[1], '[Formula cells: value{=formula}; values recalculated by the Office engine]');
+  assert.equal(projected.lines[1], '[Formulas shown as recalculatedValue{=FORMULA}; recalculated by the Office engine]');
   assert.match(projected.lines[2], /hidden rows 55-57,300; hidden columns B,D-F; objects not interpreted: 1 drawing/);
   assert.equal(projected.lines[3], 'A1=2{=1+1}[saved 4]');
   assert.equal(projected.lines[4], '[Sheet 3/3 "Empty" empty]');
