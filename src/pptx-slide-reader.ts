@@ -15,7 +15,7 @@ import { hiddenSlide, PptxPackage, pptxRelationshipKind } from './pptx-package.j
 import { paragraphSections, type ParagraphFallback } from './pptx-paragraph-order.js';
 import { PptxPictures } from './pptx-pictures.js';
 import { positionMath, type PositionedReading } from './pptx-positioned-math.js';
-import { originalPptOleEvidence, originalPptOleMathText, positionOriginalPptOle, similarPptxObjectBounds,
+import { leafPptxShapes, originalPptOleEvidence, originalPptOleMathText, positionOriginalPptOle, similarPptxObjectBounds,
   standalonePptxEquation } from './pptx-ppt-source-ole.js';
 import { matchOriginalPptSlide, matchOriginalPptText, MIN_PPT_SLIDE_PAIRING_TEXT, type OriginalPptSlide } from './pptx-ppt-source-text.js';
 import { placeholderOf, placeholderType, shapeNonvisual, shapeTreeElement } from './pptx-placeholders.js';
@@ -509,6 +509,7 @@ export class PptxSlideReader {
       }
     }
     let unverifiedOleCount = 0;
+    const leaves = Array.from(leafPptxShapes(shapes));
     for (const { placement, bounds, target, issue } of positioned) {
       this.pkg.check();
       const source = originalPptOleEvidence(placement);
@@ -520,7 +521,7 @@ export class PptxSlideReader {
         if (!effectivePairing && placement.data && isEquationProgram(placement.program)) unverifiedOleCount++;
         continue;
       }
-      if (!target && shapes.some(shape => shape.box && similarPptxObjectBounds(bounds, shape.box) &&
+      if (!target && leaves.some(shape => shape.box && similarPptxObjectBounds(bounds, shape.box) &&
         (isXml(shape.element, P, 'pic') || standalonePptxEquation(shape) || this.compatibility.mathObject(shape.element)
           || this.compatibility.embeddedObject(shape.element)))) {
         audit.resolution = 'normalized-position-unverified';

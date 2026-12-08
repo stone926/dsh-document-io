@@ -1,5 +1,6 @@
 import { originalPptSymbolFont, originalPptTextBytes, type PptBounds, type PptFontEvidence, type PptSlideTextEvidence,
   type PptTextBodyEvidence } from './legacy-ppt-text.js';
+import { shapeTree } from './pptx-geometry.js';
 import { shapeNonvisual, shapeTreeElement } from './pptx-placeholders.js';
 import { A, P, child, children, get, isNamespace, isXml, xmlInteger } from './pptx-xml.js';
 import type { OriginalPptOleName, OriginalPptOlePlacement } from './legacy-ppt-ole.js';
@@ -28,7 +29,7 @@ export function pptAnchorToEmu(anchor: PptBounds): PptBounds {
 
 export function samePptAnchor(original: PptBounds, converted: PptBounds, edges = 4): boolean {
   const emu = pptAnchorToEmu(original);
-  return emu.every((value, index) => index >= edges || Math.abs(value - converted[index]!) <= 360);
+  return emu.every((value, index) => index >= edges || Math.abs(value - converted[index]!) <= 720);
 }
 
 function* shapes(parent: XmlNode, top = true): Generator<{ node: XmlNode; top: boolean }> {
@@ -113,12 +114,44 @@ function locateBodies(root: XmlNode, potential: readonly PptTextBodyEvidence[], 
   return result;
 }
 
+function samePptTextBand(original: PptBounds, converted: PptBounds): boolean {
+  const emu = pptAnchorToEmu(original);
+  return Math.abs(emu[1] - converted[1]) <= 720
+    && converted[0] < emu[2] && converted[2] > emu[0];
+}
+
 export function matchOriginalPptSlide(
   root: XmlNode, source: PptSlideTextEvidence, minTextLength = MIN_PPT_SLIDE_PAIRING_TEXT,
 ): { normalizedShapeId: number; originalTextRecord: PptTextBodyEvidence['record'] } | undefined {
   const bodies = source.bodies.filter(body => (body.shape?.anchor || body.shape?.roundTripId) && body.text.trim().length >= minTextLength);
   for (const [target, match] of locateBodies(root, bodies, 3)) {
     if (match) return { normalizedShapeId: target.id, originalTextRecord: match.body.record };
+  }
+  const anchored = bodies.filter(body => body.shape?.anchor);
+  if (!anchored.length) return;
+  const tree = shapeTreeElement(root);
+  if (!tree) return;
+  const texts = new Set(anchored.map(body => body.text));
+  const maxTextLength = Math.max(...anchored.map(body => body.text.length));
+  const byText = new Map<string, TargetBody[]>();
+  const visit = (nodes: ReturnType<typeof shapeTree>) => {
+    for (const item of nodes) {
+      if (item.isGroup) {
+        visit(item.children);
+        continue;
+      }
+      if (!item.box || item.shapeId < 1) continue;
+      const target = textBody(item.element, item.shapeId, maxTextLength, item.box);
+      if (!target || !texts.has(target.text)) continue;
+      const list = byText.get(target.text) ?? [];
+      list.push(target);
+      byText.set(target.text, list);
+    }
+  };
+  visit(shapeTree(tree));
+  for (const body of anchored) {
+    const candidates = (byText.get(body.text) ?? []).filter(target => samePptTextBand(body.shape!.anchor!.bounds, target.bounds!));
+    if (candidates.length === 1) return { normalizedShapeId: candidates[0]!.id, originalTextRecord: body.record };
   }
 }
 

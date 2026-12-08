@@ -152,6 +152,8 @@ export class WordGraphBuilder {
   readonly eqJobs: EqJob[] = [];
   readonly equationJobs: { object: BuildObject; omml: WordOmmlResult }[] = [];
   readonly notes: BuildObject[] = [];
+  private savedPageBreaks = 0;
+  private readonly bodySavedPageObjects: BuildObject[] = [];
   readonly dropped = new Set<object>();
   part = '';
   context = new WordContext();
@@ -278,6 +280,10 @@ export class WordGraphBuilder {
       locator: { kind: 'ooxml', origin: this.origin, part: this.part, nodePath: path },
       childIds: NO_IDS, attributes, representationIds: NO_IDS, issueIds: NO_IDS };
     if (evidence) attributes.sourceXmlKind = 'reserialized-fragment';
+    if (story.value.kind === 'body' && (kind === 'opaque' || kind === 'picture')) {
+      attributes.savedPage = this.savedPageBreaks + 1;
+      this.bodySavedPageObjects.push(value);
+    }
     this.objects.push(value);
     this.byId.set(sourceId, value);
     if (parent) {
@@ -332,6 +338,9 @@ export class WordGraphBuilder {
   }
 
   endStory(story: StoryState, last: Locator): void {
+    if (story.value.kind === 'body' && this.savedPageBreaks === 0) {
+      for (const item of this.bodySavedPageObjects) delete item.attributes.savedPage;
+    }
     for (const frame of story.fields) {
       this.issue(frame.object, 'FIELD_UNTERMINATED', 'Unterminated field; cached result boundaries are uncertain.');
       frame.object.attributes.resultStatus = 'unknown';
@@ -644,6 +653,9 @@ export class WordGraphBuilder {
   }
 
   private text(element: XmlNode, tag: string, story: StoryState, parent: BuildObject | null, ctx: WalkContext): void {
+    if (tag === 'br' && story.value.kind === 'body' && !ctx.excluded && attr(element, 'type') === 'page') {
+      this.savedPageBreaks++;
+    }
     const text = TEXT_ELEMENTS.get(tag) ?? element.text;
     const stack = story.fields, open = stack.length ? stack[stack.length - 1]! : undefined;
     const instruction = tag === 'instrText' || tag === 'delInstrText' || open !== undefined && !open.result;
@@ -728,6 +740,10 @@ export class WordGraphBuilder {
       return;
     }
     if (tag === 'p') {
+      const pBreak = wordChild(wordChild(element, 'pPr'), 'pageBreakBefore');
+      if (story.value.kind === 'body' && !ctx.excluded && pBreak && !['0', 'false', 'off'].includes(attr(pBreak, 'val') ?? '1')) {
+        this.savedPageBreaks++;
+      }
       const [resolved, issues] = this.context.paragraph(element, story.value.id, ctx.conditionalTableStyle);
       const style = this.styles.finalize(resolved), numbering = style.numbering as Attributes | undefined;
       const attributes: Attributes = { style, paraId: attr(element, 'paraId') ?? null, excludedFromDefault: ctx.excluded };
@@ -831,6 +847,9 @@ export class WordGraphBuilder {
     }
     if (TRANSPARENT_ELEMENTS.has(tag)) return this.walkChildren(element, story, parent, ctx);
     if (MARKER_ELEMENTS.has(tag)) {
+      if (tag === 'lastRenderedPageBreak' && story.value.kind === 'body' && !ctx.excluded) {
+        this.savedPageBreaks++;
+      }
       if (this.retainStoryEvidence && tag === 'bookmarkStart') {
         ((story.value.attributes.bookmarks ??= []) as Attributes[]).push({ name: attr(element, 'name') ?? null, id: attr(element, 'id') ?? null,
           locator: this.locator(element) });

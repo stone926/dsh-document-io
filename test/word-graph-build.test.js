@@ -195,3 +195,37 @@ test('verified nonwrapping opaque drawings follow the paragraph without splittin
   assert.match(portable.markdown, /^<u>12345678<\/u>/u);
   assert.match(portable.html, /<u>12345678<\/u><br>/u);
 });
+
+test('Word groups single-paragraph textbox labels under their parent drawingLocator, records explicit savedPage, and strips headers/footers in isolated drawing DOCX', async () => {
+  const wp = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+  const wpg = 'http://schemas.microsoft.com/office/word/2010/wordprocessingGroup';
+  const wps = 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape';
+  const txbx = text => `<wps:wsp><wps:txbx><x:txbxContent><x:p><x:r><x:t>${text}</x:t></x:r></x:p></x:txbxContent></wps:txbx></wps:wsp>`;
+  const drawing = `<x:drawing xmlns:wp="${wp}" xmlns:wpg="${wpg}" xmlns:wps="${wps}"><wp:inline>`
+    + `<a:graphic><a:graphicData uri="${wpg}"><wpg:wgp><wps:wsp/>${txbx('A')}${txbx('B')}</wpg:wgp></a:graphicData></a:graphic>`
+    + `</wp:inline></x:drawing>`;
+  const body = `<x:p><x:r><x:t>Page 1 intro</x:t></x:r></x:p>`
+    + `<x:p><x:r><x:lastRenderedPageBreak/>${drawing}<x:t>Question 1</x:t></x:r></x:p>`;
+  const bytes = docx(body);
+  const graph = await buildGraph(bytes);
+  const opaque = objectsOf(graph, 'opaque')[0];
+  assert.equal(opaque.attributes.savedPage, 2);
+  const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
+  const result = projectWord(graph, options);
+  assert.ok(result.lines.some(line => line.includes('[drawing not rendered body/opaque/1/recovery.txt; saved-page 2; labels: "A", "B"]')));
+  assert.ok(!result.lines.some(line => line === '[textbox: A]' || line === '[textbox: B]'));
+  const { projectWordResource } = await import('../dist/word-projector.js');
+  const rec = projectWordResource(graph, 'body/opaque/1/recovery.txt', options);
+  assert.ok(rec.lines.some(line => line.includes('Saved pagination evidence: saved-page 2')));
+  assert.ok(rec.lines.some(line => line.includes('body/opaque/1/image.png')));
+  const { buildIsolatedDrawingDocx } = await import('../dist/word-opaque-render.js');
+  const { unzipSync, zipSync, strFromU8, strToU8 } = await import('fflate');
+  const entries = unzipSync(new Uint8Array(bytes));
+  const rawXml = strFromU8(entries['word/document.xml']).replace('</x:body>', '<x:sectPr><x:footerReference x:type="default" r:id="rId9"/></x:sectPr></x:body>');
+  entries['word/document.xml'] = strToU8(rawXml);
+  const withFooter = Buffer.from(zipSync(entries));
+  const isolated = buildIsolatedDrawingDocx(withFooter, '<x:drawing/>', 10 * 1024 * 1024);
+  const isoXml = strFromU8(unzipSync(new Uint8Array(isolated))['word/document.xml']);
+  assert.ok(isoXml.includes('<x:p><x:r><x:drawing/></x:r></x:p>'));
+  assert.ok(!isoXml.includes('footerReference'));
+});

@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { inflateSync } from 'node:zlib';
 import { hasCfbSignature, openCfb, type CfbStream } from './cfb-file.js';
 import { DocumentError, isSourceFailure } from './errors.js';
-import { fixedPptAtom, pptDrawingShapes, pptSingletonRecord, pptSlideDrawing, pptSmallShapeAnchor, pptSourceRange } from './legacy-ppt-text.js';
-import type { PptBounds, PptSourceByteRange } from './legacy-ppt-text.js';
+import { fixedPptAtom, pptDrawingShapeEntries, pptSingletonRecord, pptSlideDrawing, pptSmallShapeAnchor, pptSourceRange } from './legacy-ppt-text.js';
+import type { PptBounds, PptGroupTransform, PptSourceByteRange } from './legacy-ppt-text.js';
 import type { PptChildren, PptLiveSlideReader, PptPersistLookup, PptRecord, PptRecordRange, SlideIdentity } from './legacy-ppt.js';
 import { compoundPackagePayload } from './pptx-ole-native.js';
 
@@ -62,6 +62,7 @@ interface ObjectBinding {
   flags: number;
   ref: PptRecord;
   record: ObjectRecord | null;
+  transform?: PptGroupTransform | null;
 }
 
 export class PptOleEvidenceReader implements PptLiveSlideReader {
@@ -257,9 +258,10 @@ export class PptOleEvidenceReader implements PptLiveSlideReader {
     const drawing = pptSlideDrawing(slide, children);
     if (!drawing) return;
     const seen = new Set<number>(), duplicates = new Set<number>(), byObject = new Map<number, ObjectBinding | null>();
-    for (const shape of pptDrawingShapes(drawing, children, () => this.issues.add('ole-drawing-depth-budget'))) {
+    for (const { shape, transform } of pptDrawingShapeEntries(this.stream, drawing, children, () => this.issues.add('ole-drawing-depth-budget'))) {
       const binding = this.binding(shape, children, seen, duplicates);
       if (!binding?.record) continue;
+      binding.transform = transform;
       const { id } = binding.record;
       if (byObject.has(id)) this.issues.add('ambiguous-ole-shape-reference');
       if (byObject.size < OBJECT_LIMIT || byObject.has(id)) byObject.set(id, byObject.has(id) ? null : binding);
@@ -271,8 +273,8 @@ export class PptOleEvidenceReader implements PptLiveSlideReader {
         this.issues.add('ole-placement-budget');
         break;
       }
-      const { shape, shapeId, flags, ref, record } = binding;
-      const anchor = pptSmallShapeAnchor(this.stream, shape, children, flags);
+      const { shape, shapeId, flags, ref, record, transform } = binding;
+      const anchor = pptSmallShapeAnchor(this.stream, shape, children, flags, transform);
       const placement: OriginalPptOlePlacement = {
         ...record, slide: identity, shapeId, shapeRecord: pptSourceRange(shape), reference: pptSourceRange(ref),
         sourceId: `PowerPoint Document#slide-${identity.slideId}/shape-${shapeId}/object-${record.id}`,

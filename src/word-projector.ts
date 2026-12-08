@@ -400,6 +400,10 @@ function recoveryRoutes(object: WordObject, ctx: Context) {
     const originalField = preview.wordPreview?.field !== undefined;
     routes.push({ route: wordObjectImageRoute(object.route), kind: 'saved-preview',
       containsPayload: originalField ? 'verified' : 'unverified', mapping: originalField ? 'original-doc-field' : 'saved-source-preview' });
+  } else if (object.kind === 'opaque' && Boolean(object.attributes.drawingLocator) && hasSourceXml(object)
+    && (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED')) {
+    routes.push({ route: wordObjectImageRoute(object.route), kind: 'isolated-drawing-render',
+      containsPayload: 'verified', mapping: 'source-object' });
   }
   routes.push({ route: 'layout/index.txt', kind: 'document-layout', containsPayload: 'unverified', mapping: 'unknown' });
   return routes;
@@ -420,7 +424,7 @@ function dataFor(object: WordObject, ctx: Context) {
 
 function recovery(object: WordObject, ctx: Context) {
   const routes = recoveryRoutes(object, ctx), primary = routes[0]!, route = primary.route;
-  const targets = routes.map(item => ({ ...item, uri: ref(ctx, item.route, item.kind, item.kind === 'saved-preview' ? 'image' : item.route.endsWith('.json') ? 'data' : 'text') }));
+  const targets = routes.map(item => ({ ...item, uri: ref(ctx, item.route, item.kind, item.kind === 'saved-preview' || item.kind === 'isolated-drawing-render' ? 'image' : item.route.endsWith('.json') ? 'data' : 'text') }));
   const target = targets[0]!.uri;
   const source = hasSourceXml(object) ? ref(ctx, `${object.route}/source.xml`, 'Reserialized source fragment', 'source') : undefined;
   const reasons = conversionReasons(object, ctx);
@@ -430,6 +434,7 @@ function recovery(object: WordObject, ctx: Context) {
   const plain = (text: string): PrintedEntry => ({ text });
   const body = printedLines([
     plain(`Source object: ${object.route}`), ...reasons.map(reason => plain(`Conversion: ${reason}`)), ...evidence.map(plain),
+    ...(typeof object.attributes.savedPage === 'number' ? [plain(`Saved pagination evidence: saved-page ${object.attributes.savedPage} (from explicit Word pagination marks; rendered layout pagination may differ).`)] : []),
     plain('Document layout is an unverified fallback; object-to-page mapping is unknown and rendering may omit this object.'),
     ...(typeof object.attributes.instruction === 'string' && object.attributes.instruction.trim() ? [plain('Field instruction is retained in object.attributes.instruction in data.json; it is not executed.')] : []),
     { text: `Executable recovery: read ${JSON.stringify({ file_path: target })}`, uris: [target] },

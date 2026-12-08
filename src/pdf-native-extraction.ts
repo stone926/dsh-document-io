@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { open, readFile, readdir, rm } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError, memoryFailure } from './errors.js';
 import { resolvedPackage } from './package-identity.js';
@@ -10,7 +15,7 @@ import { hasInvalidUtf16, pdfPageDiagnostics } from './pdf-native-diagnostics.js
 import type { PdfCharacterCounts, PdfDiagnosticAlert, PdfSemanticQuality } from './pdf-native-diagnostics.js';
 import { layoutNativePdfPage } from './pdf-native-layout.js';
 import { pdfProjectionPolicy } from './pdf-native-policy.js';
-import type { PdfNativeConfig } from './pdf-native-policy.js';
+import type { PdfNativeConfig, PdfProjectionPolicy } from './pdf-native-policy.js';
 import { projectNativePdfPage } from './pdf-native-projection.js';
 import type { PdfLineMapping } from './pdf-native-projection.js';
 import { decodePdfPua, pdfPuaPolicy } from './pdf-native-pua.js';
@@ -93,8 +98,252 @@ async function appendReading(files: PdfNativeArtifacts, rows: Iterable<[string, 
   return lineCount;
 }
 
+const PARALLEL_PAGE_THRESHOLD = 120;
+const MIN_PAGES_PER_WORKER = 60;
+const MAX_CHUNK_WORKERS = 6;
+
+interface ExtractedPageRecord {
+  page: number;
+  rawJson: string;
+  diagJson: string;
+  counts: PdfCharacterCounts;
+  alerts: PdfDiagnosticAlert[];
+  semanticQuality: PdfSemanticQuality;
+  rows: [string, PdfLineMapping][];
+}
+
+interface ShardPageMeta {
+  page: number;
+  counts: PdfCharacterCounts;
+  alerts: PdfDiagnosticAlert[];
+  semanticQuality: PdfSemanticQuality;
+  lineCount: number;
+}
+
+export interface PdfChunkRequest {
+  mode: 'pdf-chunk';
+  sharedBytes: SharedArrayBuffer;
+  startPage: number;
+  endPage: number;
+  shardPrefix: string;
+  skipDeclarations: boolean;
+  projectionPolicy: PdfProjectionPolicy;
+  maxXmlTextChars: number;
+  maxArtifactBytes: number;
+  maxViewBytes: number;
+}
+
+async function extractSinglePdfPage(
+  document: PdfiumDocument,
+  number: number,
+  projectionPolicy: PdfProjectionPolicy,
+  maxXmlTextChars: number,
+): Promise<ExtractedPageRecord> {
+  const native = await document.readPage(number, maxXmlTextChars);
+  if (typeof native.text !== 'string') throw pdfTextError('PARSE_FAILED', 'Native PDF text extraction returned invalid text.');
+  const logical = native.logical;
+  const basePage = logical ? { ...native, text: logical.text, characters: logical.characters } : native;
+  const declarations = logical?.declarations ?? [];
+  const wrapHyphens = normalizePdfWrapHyphens(basePage.text, exactPageCharacters(basePage), declarations);
+  const projectedPage = wrapHyphens.lines.size
+    ? { ...basePage, text: wrapHyphens.text, characters: wrapHyphens.characters! }
+    : basePage;
+  const characters = exactPageCharacters(projectedPage);
+  const logicalLines = pdfSourceLines(projectedPage.text);
+  const declaredEmpty = declarations.length > 0 && pdfWhitespaceOnly(projectedPage.text)
+    && declarations.some(declaration => declaration.kind === 'ActualText');
+  const declarationLines = pdfDeclarationLines(projectedPage.text, logicalLines, declarations);
+  const pua = decodePdfPua(projectedPage.text, characters);
+  const { layout, audit } = layoutNativePdfPage(projectedPage, logicalLines, characters, declarationLines);
+  const rasterRegions = pdfRasterRegions(native, characters, layout);
+  let table = layout && !layout.panels && characters && native.filledRules
+    ? pdfRuledTable(native.filledRules, characters, logicalLines, Math.min(projectionPolicy.lineWidth, projectionPolicy.maxLineChars))
+    : undefined;
+  if (table && layout) {
+    const [start, end] = pdfTableSourceRange(table);
+    const slot = layout.order.indexOf(start);
+    if (slot < 0 || layout.order.slice(slot, slot + end - start).some((line, index) =>
+      line !== start + index || layout.lines.get(line)?.contentLayer !== 'body')) table = undefined;
+  }
+  if (table) {
+    audit.tableRows = table.length;
+    audit.boundary += ' Complete filled rules and glyph positions establish table rows and cells.';
+  }
+  const mappingErrors = projectedPage.characters.reduce((total, character) => total + Number(character.unicodeMapError && !hasInvalidUtf16(character.text)), 0);
+  const diagnostics = pdfPageDiagnostics(projectedPage.text, number, pua.audit, audit, mappingErrors, native.declarationIssues, declaredEmpty);
+  const visualCoverage = analyzePdfVisualCoverage(native, characters, diagnostics.counts.nonWhitespaceCharacters, rasterRegions);
+  const figures = table ? undefined : framedPdfFigures(native, layout);
+  if (native.fontTrustIssues?.length) {
+    diagnostics.alerts.push({
+      code: 'PDF_FONT_ENCODING_UNVERIFIED',
+      count: native.fontTrustIssues.length,
+      message: 'One or more fonts on this page have unverified or corrupt Unicode encoding mappings; extracted characters may be garbled. Verify the page image.',
+    });
+    diagnostics.semanticQuality = 'known-loss';
+  }
+  if (visualCoverage?.sparseOverImagePercent !== undefined) {
+    diagnostics.alerts.push({
+      code: 'PDF_SPARSE_TEXT_OVER_IMAGE',
+      params: { percent: visualCoverage.sparseOverImagePercent },
+      message: `Page has a full-page image (${visualCoverage.sparseOverImagePercent}% of page) with little extracted text; inspect the page image.`,
+    });
+  }
+  if (visualCoverage?.scannedTextLayer) {
+    diagnostics.alerts.push({
+      code: 'PDF_SCANNED_TEXT_LAYER',
+      severity: 'info',
+      message: 'This page combines a full-page scan image with an embedded OCR text layer; verify critical symbols, digits, and handwriting against the page image.',
+    });
+  }
+  if (rasterRegions.length) {
+    diagnostics.alerts.push({
+      code: 'PDF_VISUAL_GRAPHICS_PRESENT',
+      severity: 'info',
+      count: rasterRegions.length,
+      message: `Masked raster visual graphics (${rasterRegions.length} region(s)) appear outside the extracted text layer. Inspect the page image.`,
+    });
+  } else if (visualCoverage?.embeddedVisualCount) {
+    diagnostics.alerts.push({
+      code: 'PDF_VISUAL_GRAPHICS_PRESENT',
+      severity: 'info',
+      count: visualCoverage.embeddedVisualCount,
+      message: `Embedded visual graphics (${visualCoverage.embeddedVisualCount} image(s)) appear on this page outside the text layer. Inspect the page image.`,
+    });
+  } else if (figures?.length) {
+    diagnostics.alerts.push({
+      code: 'PDF_VISUAL_GRAPHICS_PRESENT',
+      severity: 'info',
+      count: figures.length,
+      message: 'Drawn frames contain source text and embedded graphics. Inspect the page image.',
+    });
+  }
+  const rawVisualCoverage = visualCoverage && (visualCoverage.sparseOverImagePercent !== undefined || visualCoverage.embeddedVisualCount !== undefined)
+    ? {
+      ...(visualCoverage.sparseOverImagePercent !== undefined ? { sparseOverImagePercent: visualCoverage.sparseOverImagePercent } : {}),
+      ...(visualCoverage.embeddedVisualCount !== undefined ? { embeddedVisualCount: visualCoverage.embeddedVisualCount } : {}),
+    }
+    : undefined;
+  const rawJson = JSON.stringify({
+    page: number,
+    text: projectedPage.text,
+    ...(projectedPage.text !== native.text && { nativeText: native.text }),
+    ...(declarations.length && { declarations }),
+    ...(wrapHyphens.offsets.length && { wrapHyphenOffsets: wrapHyphens.offsets }),
+    ...(rasterRegions.length && { rasterRegions }),
+    ...(native.fontTrustIssues?.length && { fontTrustIssues: native.fontTrustIssues }),
+    ...(rawVisualCoverage && { visualCoverage: rawVisualCoverage }),
+    ...(figures && { figureFrames: figures.map(figure => figure.bbox) }),
+    diagnostics,
+  });
+  const diagJson = JSON.stringify(diagnostics);
+  const horizontalStyleRules = collectHorizontalStyleRules(native.filledRules, native.strokedHorizontalRules);
+  const rows = Array.from(projectNativePdfPage(
+    pua.text, number, projectionPolicy, pua.audit, layout, declarationLines, declaredEmpty, table,
+    rasterRegions, characters, visualCoverage, horizontalStyleRules, native.width, figures, wrapHyphens.lines,
+  ));
+  return {
+    page: number,
+    rawJson,
+    diagJson,
+    counts: diagnostics.counts,
+    alerts: diagnostics.alerts,
+    semanticQuality: diagnostics.semanticQuality,
+    rows,
+  };
+}
+
+export async function extractNativePdfChunk(request: PdfChunkRequest): Promise<void> {
+  let document: PdfiumDocument | undefined;
+  const rawHandle = await open(`${request.shardPrefix}.raw`, 'wx', 0o600);
+  const diagHandle = await open(`${request.shardPrefix}.diag`, 'wx', 0o600);
+  const viewHandle = await open(`${request.shardPrefix}.view`, 'wx', 0o600);
+  const mapHandle = await open(`${request.shardPrefix}.map`, 'wx', 0o600);
+  const metaHandle = await open(`${request.shardPrefix}.meta`, 'wx', 0o600);
+  try {
+    const bytes = new Uint8Array(request.sharedBytes);
+    document = await openPdfiumDocument(bytes, undefined, request.skipDeclarations);
+    let viewBytes = 0;
+    let artifactBytes = 0;
+    let rawBuf = '', diagBuf = '', viewBuf = '', mapBuf = '';
+    const metas: ShardPageMeta[] = [];
+    for (let number = request.startPage; number <= request.endPage; number++) {
+      const record = await extractSinglePdfPage(document, number, request.projectionPolicy, request.maxXmlTextChars);
+      rawBuf += `,${record.rawJson}`;
+      diagBuf += `,${record.diagJson}`;
+      for (const [line, mapping] of record.rows) {
+        viewBuf += `${line}\n`;
+        mapBuf += `${JSON.stringify(mapping).slice(1)}\n`;
+        viewBytes += Buffer.byteLength(line) + 1;
+      }
+      if (viewBytes > request.maxViewBytes) {
+        throw pdfTextError('TOO_LARGE', 'PDF reading view exceeds its byte budget.');
+      }
+      artifactBytes += Buffer.byteLength(record.rawJson) + Buffer.byteLength(record.diagJson);
+      if (artifactBytes > request.maxArtifactBytes) {
+        throw pdfTextError('TOO_LARGE', 'PDF extracted artifacts exceed their byte budget.');
+      }
+      metas.push({
+        page: record.page,
+        counts: record.counts,
+        alerts: record.alerts,
+        semanticQuality: record.semanticQuality,
+        lineCount: record.rows.length,
+      });
+      if (rawBuf.length >= outputBatchCharacters) { await rawHandle.writeFile(rawBuf, 'utf8'); rawBuf = ''; }
+      if (diagBuf.length >= outputBatchCharacters) { await diagHandle.writeFile(diagBuf, 'utf8'); diagBuf = ''; }
+      if (viewBuf.length >= outputBatchCharacters) { await viewHandle.writeFile(viewBuf, 'utf8'); viewBuf = ''; }
+      if (mapBuf.length >= outputBatchCharacters) { await mapHandle.writeFile(mapBuf, 'utf8'); mapBuf = ''; }
+    }
+    if (rawBuf) await rawHandle.writeFile(rawBuf, 'utf8');
+    if (diagBuf) await diagHandle.writeFile(diagBuf, 'utf8');
+    if (viewBuf) await viewHandle.writeFile(viewBuf, 'utf8');
+    if (mapBuf) await mapHandle.writeFile(mapBuf, 'utf8');
+    await metaHandle.writeFile(JSON.stringify(metas), 'utf8');
+  } finally {
+    try {
+      document?.close();
+    } finally {
+      await Promise.allSettled([
+        rawHandle.close(),
+        diagHandle.close(),
+        viewHandle.close(),
+        mapHandle.close(),
+        metaHandle.close(),
+      ]);
+    }
+  }
+}
+
+function runChunkWorker(request: PdfChunkRequest): { worker: Worker; done: Promise<void> } {
+  const worker = new Worker(new URL('./pdf-worker.js', import.meta.url), { workerData: request });
+  const done = new Promise<void>((resolve, reject) => {
+    let settled = false;
+    worker.once('message', (message: { ok: boolean; error?: { code?: string; message?: string; details?: Record<string, unknown> } }) => {
+      if (settled) return;
+      settled = true;
+      if (message?.ok) resolve();
+      else reject(new DocumentError(message?.error?.code ?? 'DOCUMENT_PARSE_FAILED',
+        message?.error?.message ?? 'PDF chunk worker failed.', { stage: 'pdf-text', ...(message?.error?.details ?? {}) }));
+    });
+    worker.once('error', error => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
+    worker.once('exit', code => {
+      if (settled) return;
+      settled = true;
+      if (code === 0) resolve();
+      else reject(pdfTextError('PARSE_FAILED', `PDF chunk worker exited unexpectedly (${code}).`));
+    });
+  });
+  return { worker, done };
+}
+
 export async function extractNativePdf(source: string, outputDir: string, config: PdfNativeConfig = {}, page?: number, expectedFingerprint?: string) {
   let document: PdfiumDocument | undefined, files: PdfNativeArtifacts | undefined, failedPage: number | null = null, checkedPages = 0;
+  const activeWorkers: Worker[] = [];
+  const shardPaths: string[] = [];
   try {
     const { maxInputBytes = DEFAULT_CONFIG.maxInputBytes, maxArtifactBytes = DEFAULT_CONFIG.maxArtifactBytes,
       maxViewBytes = DEFAULT_CONFIG.maxViewBytes, maxDocumentPages = DEFAULT_CONFIG.maxDocumentPages,
@@ -126,118 +375,140 @@ export async function extractNativePdf(source: string, outputDir: string, config
     let semanticQuality: PdfSemanticQuality = 'not-verified';
     let counts: PdfCharacterCounts | undefined;
     let totalLines = 0;
-    for (let number = page ?? 1; number <= (page ?? pageCount); number++) {
-      failedPage = number;
-      const native = await document.readPage(number, maxXmlTextChars);
-      if (typeof native.text !== 'string') throw pdfTextError('PARSE_FAILED', 'Native PDF text extraction returned invalid text.');
-      const logical = native.logical;
-      const basePage = logical ? { ...native, text: logical.text, characters: logical.characters } : native;
-      const declarations = logical?.declarations ?? [];
-      const wrapHyphens = normalizePdfWrapHyphens(basePage.text, exactPageCharacters(basePage), declarations);
-      const projectedPage = wrapHyphens.lines.size
-        ? { ...basePage, text: wrapHyphens.text, characters: wrapHyphens.characters! }
-        : basePage;
-      const characters = exactPageCharacters(projectedPage);
-      const logicalLines = pdfSourceLines(projectedPage.text);
-      const declaredEmpty = declarations.length > 0 && pdfWhitespaceOnly(projectedPage.text)
-        && declarations.some(declaration => declaration.kind === 'ActualText');
-      const declarationLines = pdfDeclarationLines(projectedPage.text, logicalLines, declarations);
-      const pua = decodePdfPua(projectedPage.text, characters);
-      const { layout, audit } = layoutNativePdfPage(projectedPage, logicalLines, characters, declarationLines);
-      const rasterRegions = pdfRasterRegions(native, characters, layout);
-      let table = layout && !layout.panels && characters && native.filledRules
-        ? pdfRuledTable(native.filledRules, characters, logicalLines, Math.min(backend.projectionPolicy.lineWidth, backend.projectionPolicy.maxLineChars))
-        : undefined;
-      if (table && layout) {
-        const [start, end] = pdfTableSourceRange(table);
-        const slot = layout.order.indexOf(start);
-        if (slot < 0 || layout.order.slice(slot, slot + end - start).some((line, index) =>
-          line !== start + index || layout.lines.get(line)?.contentLayer !== 'body')) table = undefined;
-      }
-      if (table) {
-        audit.tableRows = table.length;
-        audit.boundary += ' Complete filled rules and glyph positions establish table rows and cells.';
-      }
-      const mappingErrors = projectedPage.characters.reduce((total, character) => total + Number(character.unicodeMapError && !hasInvalidUtf16(character.text)), 0);
-      const diagnostics = pdfPageDiagnostics(projectedPage.text, number, pua.audit, audit, mappingErrors, native.declarationIssues, declaredEmpty);
-      const visualCoverage = analyzePdfVisualCoverage(native, characters, diagnostics.counts.nonWhitespaceCharacters, rasterRegions);
-      const figures = table ? undefined : framedPdfFigures(native, layout);
-      if (native.fontTrustIssues?.length) {
-        diagnostics.alerts.push({
-          code: 'PDF_FONT_ENCODING_UNVERIFIED',
-          count: native.fontTrustIssues.length,
-          message: 'One or more fonts on this page have unverified or corrupt Unicode encoding mappings; extracted characters may be garbled. Verify the page image.',
-        });
-        diagnostics.semanticQuality = 'known-loss';
-      }
-      if (visualCoverage?.sparseOverImagePercent !== undefined) {
-        diagnostics.alerts.push({
-          code: 'PDF_SPARSE_TEXT_OVER_IMAGE',
-          params: { percent: visualCoverage.sparseOverImagePercent },
-          message: `Page has a full-page image (${visualCoverage.sparseOverImagePercent}% of page) with little extracted text; inspect the page image.`,
-        });
-      }
-      if (visualCoverage?.scannedTextLayer) {
-        diagnostics.alerts.push({
-          code: 'PDF_SCANNED_TEXT_LAYER',
-          severity: 'info',
-          message: 'This page combines a full-page scan image with an embedded OCR text layer; verify critical symbols, digits, and handwriting against the page image.',
-        });
-      }
-      if (rasterRegions.length) {
-        diagnostics.alerts.push({
-          code: 'PDF_VISUAL_GRAPHICS_PRESENT',
-          severity: 'info',
-          count: rasterRegions.length,
-          message: `Masked raster visual graphics (${rasterRegions.length} region(s)) appear outside the extracted text layer. Inspect the page image.`,
-        });
-      } else if (visualCoverage?.embeddedVisualCount) {
-        diagnostics.alerts.push({
-          code: 'PDF_VISUAL_GRAPHICS_PRESENT',
-          severity: 'info',
-          count: visualCoverage.embeddedVisualCount,
-          message: `Embedded visual graphics (${visualCoverage.embeddedVisualCount} image(s)) appear on this page outside the text layer. Inspect the page image.`,
-        });
-      } else if (figures?.length) {
-        diagnostics.alerts.push({
-          code: 'PDF_VISUAL_GRAPHICS_PRESENT',
-          severity: 'info',
-          count: figures.length,
-          message: 'Drawn frames contain source text and embedded graphics. Inspect the page image.',
-        });
-      }
-      if (!counts) counts = { ...diagnostics.counts };
-      else for (const key of Object.keys(counts) as (keyof PdfCharacterCounts)[]) counts[key] += diagnostics.counts[key];
-      if (diagnostics.semanticQuality === 'known-loss') semanticQuality = 'known-loss';
-      for (const alert of diagnostics.alerts) alerts.push({ page: number, ...alert });
 
+    const commitPage = async (record: ExtractedPageRecord) => {
+      if (!counts) counts = { ...record.counts };
+      else for (const key of Object.keys(counts) as (keyof PdfCharacterCounts)[]) counts[key] += record.counts[key];
+      if (record.semanticQuality === 'known-loss') semanticQuality = 'known-loss';
+      for (const alert of record.alerts) alerts.push({ page: record.page, ...alert });
       const delimiter = checkedPages ? ',' : '';
-      const rawVisualCoverage = visualCoverage && (visualCoverage.sparseOverImagePercent !== undefined || visualCoverage.embeddedVisualCount !== undefined)
-        ? {
-          ...(visualCoverage.sparseOverImagePercent !== undefined ? { sparseOverImagePercent: visualCoverage.sparseOverImagePercent } : {}),
-          ...(visualCoverage.embeddedVisualCount !== undefined ? { embeddedVisualCount: visualCoverage.embeddedVisualCount } : {}),
-        }
-        : undefined;
-      await files.append(names.raw, `${delimiter}${JSON.stringify({ page: number, text: projectedPage.text,
-        ...(projectedPage.text !== native.text && { nativeText: native.text }),
-        ...(declarations.length && { declarations }),
-        ...(wrapHyphens.offsets.length && { wrapHyphenOffsets: wrapHyphens.offsets }),
-        ...(rasterRegions.length && { rasterRegions }),
-        ...(native.fontTrustIssues?.length && { fontTrustIssues: native.fontTrustIssues }),
-        ...(rawVisualCoverage && { visualCoverage: rawVisualCoverage }),
-        ...(figures && { figureFrames: figures.map(figure => figure.bbox) }), diagnostics })}`);
-      await files.append(names.diagnostics, `${delimiter}${JSON.stringify(diagnostics)}`);
+      await files!.append(names.raw, `${delimiter}${record.rawJson}`);
+      await files!.append(names.diagnostics, `${delimiter}${record.diagJson}`);
       const startLine = totalLines + 1;
-      const horizontalStyleRules = collectHorizontalStyleRules(native.filledRules, native.strokedHorizontalRules);
-      totalLines = await appendReading(files, projectNativePdfPage(pua.text, number, backend.projectionPolicy, pua.audit, layout, declarationLines, declaredEmpty, table,
-        rasterRegions, characters, visualCoverage, horizontalStyleRules, native.width, figures, wrapHyphens.lines), totalLines);
-      entries.push({ page: number, markerLine: startLine, startLine, endLine: totalLines, readingRange: { startLine, endLine: totalLines },
-        marker: { text: `[page ${number}]`, origin: 'generated', reason: 'page-marker' }, sourceTextArtifact: names.raw,
-        sourceTextPointer: `/pages/${checkedPages}/text`, mapping: 'physical-page-only' });
+      totalLines = await appendReading(files!, record.rows, totalLines);
+      entries.push({
+        page: record.page,
+        markerLine: startLine,
+        startLine,
+        endLine: totalLines,
+        readingRange: { startLine, endLine: totalLines },
+        marker: { text: `[page ${record.page}]`, origin: 'generated', reason: 'page-marker' },
+        sourceTextArtifact: names.raw,
+        sourceTextPointer: `/pages/${checkedPages}/text`,
+        mapping: 'physical-page-only',
+      });
       checkedPages++;
+    };
+
+    const parallelism = page === undefined && pageCount >= PARALLEL_PAGE_THRESHOLD
+      ? Math.min(MAX_CHUNK_WORKERS, availableParallelism(), Math.floor(pageCount / MIN_PAGES_PER_WORKER))
+      : 1;
+
+    if (parallelism >= 2) {
+      const sharedBytes = new SharedArrayBuffer(bytes.byteLength);
+      new Uint8Array(sharedBytes).set(bytes);
+      const chunkSize = Math.ceil(pageCount / parallelism);
+      const chunks: { startPage: number; endPage: number; shardPrefix?: string; done?: Promise<void> }[] = [];
+      for (let index = 0; index < parallelism; index++) {
+        const startPage = index * chunkSize + 1;
+        const endPage = Math.min(pageCount, (index + 1) * chunkSize);
+        if (startPage > endPage) break;
+        if (index === 0) {
+          chunks.push({ startPage, endPage });
+        } else {
+          const shardPrefix = join(outputDir, `.chunk-${index}`);
+          for (const ext of ['.raw', '.diag', '.view', '.map', '.meta']) shardPaths.push(`${shardPrefix}${ext}`);
+          const launched = runChunkWorker({
+            mode: 'pdf-chunk',
+            sharedBytes,
+            startPage,
+            endPage,
+            shardPrefix,
+            skipDeclarations: document.hasDeclarationSource === false,
+            projectionPolicy: backend.projectionPolicy,
+            maxXmlTextChars,
+            maxArtifactBytes,
+            maxViewBytes,
+          });
+          activeWorkers.push(launched.worker);
+          chunks.push({ startPage, endPage, shardPrefix, done: launched.done });
+        }
+      }
+      const firstChunk = chunks[0]!;
+      for (let number = firstChunk.startPage; number <= firstChunk.endPage; number++) {
+        failedPage = number;
+        await commitPage(await extractSinglePdfPage(document, number, backend.projectionPolicy, maxXmlTextChars));
+      }
+      document.close();
+      document = undefined;
+      const pipeFile = async (sourcePath: string, target: typeof names.raw | typeof names.diagnostics | typeof names.view) => {
+        const stream = createReadStream(sourcePath, { encoding: 'utf8', highWaterMark: 256 * 1024 });
+        try {
+          for await (const piece of stream) {
+            await files!.append(target, piece as string);
+          }
+        } finally {
+          stream.destroy();
+        }
+      };
+      for (const chunk of chunks.slice(1)) {
+        failedPage = chunk.startPage;
+        await chunk.done;
+        const prefix = chunk.shardPrefix!;
+        const metas = JSON.parse(await readFile(`${prefix}.meta`, 'utf8')) as ShardPageMeta[];
+        await pipeFile(`${prefix}.raw`, names.raw);
+        await pipeFile(`${prefix}.diag`, names.diagnostics);
+        await pipeFile(`${prefix}.view`, names.view);
+        const mapStream = createReadStream(`${prefix}.map`, { encoding: 'utf8', highWaterMark: 256 * 1024 });
+        const mapReader = createInterface({ input: mapStream, crlfDelay: Infinity });
+        let mapBatch = '';
+        let mapLines = 0;
+        try {
+          for await (const tail of mapReader) {
+            if (!tail) continue;
+            mapBatch += `${totalLines ? ',' : ''}{"line":${++totalLines},${tail}`;
+            mapLines++;
+            if (mapBatch.length >= outputBatchCharacters) {
+              await files.append(names.sourceMap, mapBatch);
+              mapBatch = '';
+            }
+          }
+          if (mapBatch) await files.append(names.sourceMap, mapBatch);
+        } finally {
+          mapReader.close();
+          mapStream.destroy();
+        }
+        let cursor = totalLines - mapLines;
+        for (const meta of metas) {
+          failedPage = meta.page;
+          if (!counts) counts = { ...meta.counts };
+          else for (const key of Object.keys(counts) as (keyof PdfCharacterCounts)[]) counts[key] += meta.counts[key];
+          if (meta.semanticQuality === 'known-loss') semanticQuality = 'known-loss';
+          for (const alert of meta.alerts) alerts.push({ page: meta.page, ...alert });
+          const startLine = cursor + 1;
+          cursor += meta.lineCount;
+          entries.push({
+            page: meta.page,
+            markerLine: startLine,
+            startLine,
+            endLine: cursor,
+            readingRange: { startLine, endLine: cursor },
+            marker: { text: `[page ${meta.page}]`, origin: 'generated', reason: 'page-marker' },
+            sourceTextArtifact: names.raw,
+            sourceTextPointer: `/pages/${checkedPages}/text`,
+            mapping: 'physical-page-only',
+          });
+          checkedPages++;
+        }
+      }
+    } else {
+      for (let number = page ?? 1; number <= (page ?? pageCount); number++) {
+        failedPage = number;
+        await commitPage(await extractSinglePdfPage(document, number, backend.projectionPolicy, maxXmlTextChars));
+      }
+      document.close();
+      document = undefined;
     }
-    document.close();
-    document = undefined;
     await files.append(names.raw, ']}');
     await files.append(names.sourceMap, `],"totalLines":${totalLines}}`);
     const summary = JSON.stringify({ semanticQuality, counts, alerts }).slice(1);
@@ -260,6 +531,8 @@ export async function extractNativePdf(source: string, outputDir: string, config
     failure.cause = error;
     throw failure;
   } finally {
+    await Promise.allSettled(activeWorkers.map(worker => worker.terminate()));
+    await Promise.allSettled(shardPaths.map(path => rm(path, { force: true })));
     try {
       document?.close();
     } finally {

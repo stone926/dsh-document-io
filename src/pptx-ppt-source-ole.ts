@@ -27,15 +27,23 @@ export function similarPptxObjectBounds(first: PptxBox, second: PptxBox): boolea
   return w * h > 0 && 3 * w * h >= area(first) + area(second);
 }
 
+export function* leafPptxShapes(shapes: readonly PptxShapeNode[]): Generator<PptxShapeNode> {
+  for (const shape of shapes) {
+    if (shape.isGroup) yield* leafPptxShapes(shape.children);
+    else yield shape;
+  }
+}
+
 export function positionOriginalPptOle(
   shapes: readonly PptxShapeNode[], placements: readonly OriginalPptOlePlacement[],
 ): PositionedOle[] {
+  const leaves = Array.from(leafPptxShapes(shapes));
   const targets = new Map<PptxShapeNode, number>();
   const results = placements.map((placement): PositionedOle => {
     const anchor = placement.bounds;
     if (!anchor) return { placement, issue: 'source-position-unavailable' };
     const bounds = pptAnchorToEmu(anchor);
-    const candidates = shapes.filter(shape => !shape.isGroup && shape.gridTrusted && shape.box && samePptAnchor(anchor, shape.box));
+    const candidates = leaves.filter(shape => shape.gridTrusted && shape.box && samePptAnchor(anchor, shape.box));
     if (candidates.length > 1) return { placement, bounds, issue: 'ambiguous-normalized-position' };
     const target = candidates[0];
     if (target) targets.set(target, (targets.get(target) ?? 0) + 1);

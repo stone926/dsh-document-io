@@ -58,6 +58,7 @@ export interface PdfiumPage extends PdfLogicalReading {
 
 export interface PdfiumDocument {
   pageCount: number;
+  hasDeclarationSource?: boolean;
   readPage(page: number, maxCharacters?: number): PdfiumPage;
   close(): void;
 }
@@ -68,13 +69,13 @@ function corrupt(message: string, details?: { page?: number; pdfiumError?: numbe
   return new DocumentError('DOCUMENT_CORRUPT', message, { ...pdfTextStage, ...details });
 }
 
-export async function openPdfiumDocument(bytes: Uint8Array, password?: string): Promise<PdfiumDocument> {
+export async function openPdfiumDocument(bytes: Uint8Array, password?: string, skipDeclarations = false): Promise<PdfiumDocument> {
   const document = await openPdfiumDocumentHandle(bytes, pdfTextStage, password);
   try {
-    const { openPdfDeclarationSource } = await import('./pdf-native-declaration-source.js');
-    const source = await openPdfDeclarationSource(bytes);
+    const source = skipDeclarations ? undefined : await (await import('./pdf-native-declaration-source.js')).openPdfDeclarationSource(bytes);
     return {
       pageCount: document.pageCount,
+      hasDeclarationSource: source !== undefined,
       readPage(page, maxCharacters) {
         return document.withPage(page, handle => readPage(document.runtime, handle, page,
           maxCharacters ?? DEFAULT_PAGE_CHARACTERS,

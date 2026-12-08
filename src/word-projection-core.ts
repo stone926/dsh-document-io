@@ -165,6 +165,10 @@ export interface Context {
   fieldScope?: string;
   fieldRange?: WordObject;
   htmlReferences?: (markup: string, uris: readonly string[]) => string;
+  opaqueGroups?: {
+    byOpaqueId: Map<string, string[]>;
+    swallowedAnchors: Set<string>;
+  };
 }
 
 export interface Flow {
@@ -194,6 +198,12 @@ export function fail(message: string, large = false): never {
 
 export const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 export const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+export function drawingLocatorKey(value: unknown): string | undefined {
+  if (typeof value === 'string' && value) return value;
+  if (record(value) && typeof value.part === 'string' && Array.isArray(value.nodePath)) {
+    return JSON.stringify([value.part, value.nodePath]);
+  }
+}
 export const html = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 export function escapeWordText(value: string) {

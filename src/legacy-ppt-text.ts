@@ -24,8 +24,10 @@ const RT_TEXT_BYTES = 0x0fa8;
 const ART_DRAWING = 0xf002;
 const ART_GROUP = 0xf003;
 const ART_SHAPE = 0xf004;
+const ART_FSPGR = 0xf009;
 const ART_SHAPE_PROPERTIES = 0xf00a;
 const ART_CLIENT_TEXTBOX = 0xf00d;
+const ART_CHILD_ANCHOR = 0xf00f;
 const ART_CLIENT_ANCHOR = 0xf010;
 const ART_CLIENT_DATA = 0xf011;
 const UTF16 = new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true });
@@ -158,16 +160,116 @@ export function fixedPptAtom(atom: PptRecord, bytes: number, version = 0): boole
   return (atom.flags & 0xf) === version && atom.end - atom.body === bytes;
 }
 
+export interface PptGroupTransform {
+  group: PptBounds;
+  outer: PptBounds;
+}
+
+export interface PptDrawingShapeEntry {
+  shape: PptRecord;
+  transform?: PptGroupTransform | null;
+}
+
+function mapChildBounds(child: PptBounds, transform: PptGroupTransform): PptBounds | undefined {
+  const [gx0, gy0, gx1, gy1] = transform.group;
+  const [px0, py0, px1, py1] = transform.outer;
+  const gw = gx1 - gx0, gh = gy1 - gy0;
+  if (gw <= 0 || gh <= 0 || px1 <= px0 || py1 <= py0) return;
+  const mapX = (x: number) => px0 + ((x - gx0) / gw) * (px1 - px0);
+  const mapY = (y: number) => py0 + ((y - gy0) / gh) * (py1 - py0);
+  const left = mapX(child[0]), top = mapY(child[1]), right = mapX(child[2]), bottom = mapY(child[3]);
+  if ([left, top, right, bottom].every(Number.isFinite) && left < right && top < bottom) {
+    return [left, top, right, bottom];
+  }
+}
+
+function readClientAnchorBounds(stream: CfbStream, shape: PptRecord, children: PptChildren): ShapeEvidence['anchor'] {
+  const atom = pptSingletonRecord(children(shape), ART_CLIENT_ANCHOR);
+  if (!atom || atom.flags) return;
+  if (fixedPptAtom(atom, 8)) {
+    const rect = stream.read(atom.body, 8);
+    const top = rect.readInt16LE(0), left = rect.readInt16LE(2);
+    const right = rect.readInt16LE(4), bottom = rect.readInt16LE(6);
+    if (left < right && top < bottom) return { bounds: [left, top, right, bottom], record: pptSourceRange(atom) };
+    return;
+  }
+  if (fixedPptAtom(atom, 16)) {
+    const rect = stream.read(atom.body, 16);
+    const top = rect.readInt32LE(0), left = rect.readInt32LE(4);
+    const right = rect.readInt32LE(8), bottom = rect.readInt32LE(12);
+    if (left < right && top < bottom) return { bounds: [left, top, right, bottom], record: pptSourceRange(atom) };
+  }
+}
+
+function readChildAnchorBounds(
+  stream: CfbStream, shape: PptRecord, children: PptChildren, transform: PptGroupTransform,
+): ShapeEvidence['anchor'] {
+  const atom = pptSingletonRecord(children(shape), ART_CHILD_ANCHOR);
+  if (!atom || atom.flags || !fixedPptAtom(atom, 16)) return;
+  const rect = stream.read(atom.body, 16);
+  const left = rect.readInt32LE(0), top = rect.readInt32LE(4);
+  const right = rect.readInt32LE(8), bottom = rect.readInt32LE(12);
+  if (left >= right || top >= bottom) return;
+  const mapped = mapChildBounds([left, top, right, bottom], transform);
+  if (mapped) return { bounds: mapped, record: pptSourceRange(atom) };
+}
+
 export function pptSmallShapeAnchor(
   stream: CfbStream, shape: PptRecord, children: PptChildren, flags: number,
+  transform?: PptGroupTransform | null,
 ): ShapeEvidence['anchor'] {
-  if ((flags & 0x2c7) !== 0x200) return;
-  const atom = pptSingletonRecord(children(shape), ART_CLIENT_ANCHOR);
-  if (!atom || atom.flags || !fixedPptAtom(atom, 8)) return;
-  const rect = stream.read(atom.body, 8);
-  const top = rect.readInt16LE(0), left = rect.readInt16LE(2);
-  const right = rect.readInt16LE(4), bottom = rect.readInt16LE(6);
-  if (left < right && top < bottom) return { bounds: [left, top, right, bottom], record: pptSourceRange(atom) };
+  if (!(flags & 0x200) || (flags & 0xcd)) return;
+  if (flags & 0x02) {
+    if (!transform) return;
+    return readChildAnchorBounds(stream, shape, children, transform);
+  }
+  return readClientAnchorBounds(stream, shape, children);
+}
+
+function groupTransform(
+  stream: CfbStream, group: PptRecord, children: PptChildren, parent?: PptGroupTransform | null,
+): PptGroupTransform | null | undefined {
+  let header: PptRecord | undefined;
+  for (const atom of children(group)) {
+    if (atom.flags === 0xf && atom.kind === ART_SHAPE) {
+      header = atom;
+      break;
+    }
+  }
+  if (!header) return null;
+  const fsp = pptSingletonRecord(children(header), ART_SHAPE_PROPERTIES);
+  if (!fsp || !fixedPptAtom(fsp, 8, 2)) return null;
+  const flags = stream.read(fsp.body + 4, 4).readUInt32LE(0);
+  if (flags & 0x04) return undefined;
+  if (!(flags & 0x01) || (flags & 0xc8) || parent === null) return null;
+  const fspgr = pptSingletonRecord(children(header), ART_FSPGR);
+  if (!fspgr || !fixedPptAtom(fspgr, 16, 1)) return null;
+  const raw = stream.read(fspgr.body, 16);
+  const gx0 = raw.readInt32LE(0), gy0 = raw.readInt32LE(4);
+  const gx1 = raw.readInt32LE(8), gy1 = raw.readInt32LE(12);
+  if (gx0 >= gx1 || gy0 >= gy1) return null;
+  const outer = (flags & 0x02)
+    ? (parent ? readChildAnchorBounds(stream, header, children, parent)?.bounds : undefined)
+    : readClientAnchorBounds(stream, header, children)?.bounds;
+  return outer ? { group: [gx0, gy0, gx1, gy1], outer } : null;
+}
+
+export function* pptDrawingShapeEntries(
+  stream: CfbStream, drawing: PptRecord, children: PptChildren, truncated: () => void,
+  depth = 0, transform?: PptGroupTransform | null,
+): Generator<PptDrawingShapeEntry> {
+  if (depth > 256) {
+    truncated();
+    return;
+  }
+  for (const atom of children(drawing)) {
+    if (atom.flags !== 0xf) continue;
+    if (atom.kind === ART_SHAPE) yield { shape: atom, transform };
+    if (atom.kind === ART_GROUP) {
+      const next = groupTransform(stream, atom, children, transform);
+      yield* pptDrawingShapeEntries(stream, atom, children, truncated, depth + 1, next);
+    }
+  }
 }
 
 export function* pptDrawingShapes(drawing: PptRecord, children: PptChildren, truncated: () => void, depth = 0): Generator<PptRecord> {
@@ -314,7 +416,7 @@ export class PptTextEvidenceReader implements PptLiveSlideReader {
     return result;
   }
 
-  private shape(shape: PptRecord, children: PptChildren): ShapeEvidence | undefined {
+  private shape(shape: PptRecord, children: PptChildren, transform?: PptGroupTransform | null): ShapeEvidence | undefined {
     const fsp = pptSingletonRecord(children(shape), ART_SHAPE_PROPERTIES);
     if (!fsp || !fixedPptAtom(fsp, 8, 2)) return;
     const properties = this.stream.read(fsp.body, 8);
@@ -325,7 +427,7 @@ export class PptTextEvidenceReader implements PptLiveSlideReader {
     const candidate = data?.flags === 0xf ? pptSingletonRecord(children(data), RT_ROUNDTRIP_SHAPE_ID) : undefined;
     const roundTripId = candidate && !candidate.flags && fixedPptAtom(candidate, 4) ?
       this.stream.read(candidate.body, 4).readUInt32LE() : undefined;
-    const anchor = pptSmallShapeAnchor(this.stream, shape, children, flags);
+    const anchor = pptSmallShapeAnchor(this.stream, shape, children, flags, transform);
     return { id, record: pptSourceRange(shape), ...(roundTripId && { roundTripId }), ...(anchor && { anchor }) };
   }
 
@@ -354,8 +456,8 @@ export class PptTextEvidenceReader implements PptLiveSlideReader {
       return;
     }
     const ids = new Set<number>(), ambiguous = new Set<number>(), outlines = new Set<number>();
-    for (const record of pptDrawingShapes(container, children, () => this.issues.add('drawing-depth-budget'))) {
-      const shape = this.shape(record, children);
+    for (const { shape: record, transform } of pptDrawingShapeEntries(this.stream, container, children, () => this.issues.add('drawing-depth-budget'))) {
+      const shape = this.shape(record, children, transform);
       if (shape) {
         if (ids.has(shape.id)) ambiguous.add(shape.id);
         ids.add(shape.id);

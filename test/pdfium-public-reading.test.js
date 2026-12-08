@@ -769,3 +769,20 @@ test('symbolic TrueType font without Encoding or ToUnicode mappings triggers PDF
   assert.equal(result.facts.quality, 'known-loss');
   assert.ok(result.lines.some(line => line.text.includes('data-pdf-encoding="unverified"')));
 });
+
+test('parallel chunk extraction on a 130-page PDF produces identical ordered output to single-page extraction', async t => {
+  const pages = Array.from({ length: 130 }, (_, index) => [`Page ${index + 1} line alpha`, `Value ${index * 3 + 7}`]);
+  const bytes = pdfDocumentBytes(pages);
+  const { service, args } = await setup(t, bytes);
+  const head = await service.readResource({ ...args, limit: 10 });
+  assert.equal(head.totalLines, 390);
+  assert.deepEqual(head.lines.slice(0, 6).map(line => line.text), [
+    '[page 1]', 'Page 1 line alpha', 'Value 7', '[page 2]', 'Page 2 line alpha', 'Value 10',
+  ]);
+  const tail = await service.readResource({ ...args, resourceUri: head.resourceUri, offset: 388, limit: 10 });
+  assert.deepEqual(tail.lines.map(line => line.text), ['[page 130]', 'Page 130 line alpha', 'Value 394']);
+  const single65 = await service.readResource({ ...args, page: 65 });
+  assert.deepEqual(single65.lines.map(line => line.text), ['[page 65]', 'Page 65 line alpha', 'Value 199']);
+  const mid = await service.readResource({ ...args, resourceUri: head.resourceUri, offset: 193, limit: 3 });
+  assert.deepEqual(mid.lines.map(line => line.text), single65.lines.map(line => line.text));
+});

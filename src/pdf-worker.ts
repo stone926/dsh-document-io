@@ -1,6 +1,7 @@
-import { DocumentError } from './errors.js';
+import { isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { DocumentError, memoryFailure } from './errors.js';
 import { serveWorker, ownedPath } from './node-worker-server.js';
-import { extractNativePdf, nativePdfHealth, type PdfNativeConfig } from './pdf-native-extraction.js';
+import { extractNativePdf, extractNativePdfChunk, nativePdfHealth, type PdfChunkRequest, type PdfNativeConfig } from './pdf-native-extraction.js';
 import { inspectNativePdf, nativePdfInspectHealth, nativePdfRasterHealth, renderNativePdfPage, renderNativePdfPages, type PdfRasterConfig } from './pdfium-raster.js';
 import type { Crop } from './resource-types.js';
 import { withSharpOperation } from './sharp-runtime.js';
@@ -37,4 +38,15 @@ async function run(task: Request, root: string) {
   return extractNativePdf(source, output, task.config, task.page, task.parserFingerprint);
 }
 
-await serveWorker<Request>('PDF', (task, root) => withSharpOperation(() => run(task, root)));
+if (!isMainThread && workerData && typeof workerData === 'object' && (workerData as { mode?: unknown }).mode === 'pdf-chunk') {
+  try {
+    await extractNativePdfChunk(workerData as PdfChunkRequest);
+    parentPort?.postMessage({ ok: true });
+  } catch (error) {
+    const normalized = error instanceof DocumentError ? error
+      : memoryFailure(error) ?? new DocumentError('DOCUMENT_PARSE_FAILED', error instanceof Error ? error.message : 'PDF chunk extraction failed.', { stage: 'pdf-text' });
+    parentPort?.postMessage({ ok: false, error: { code: normalized.code, message: normalized.message, details: normalized.details } });
+  }
+} else {
+  await serveWorker<Request>('PDF', (task, root) => withSharpOperation(() => run(task, root)));
+}

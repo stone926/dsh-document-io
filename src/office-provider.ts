@@ -35,7 +35,7 @@ interface WorksheetRequest extends Input {
   maxImages: number; maxPixels: number; maxDimension: number; maxBytes: number;
 }
 interface SlideRequest extends Input {
-  extension: PresentationFormat; pages?: readonly number[]; dpi: number;
+  extension: PresentationFormat | 'doc' | 'docx'; pages?: readonly number[]; dpi: number;
   maxImages: number; maxPixels: number; maxDimension: number; maxBytes: number;
 }
 interface ImagesResult {

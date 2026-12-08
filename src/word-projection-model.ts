@@ -1,6 +1,6 @@
 import type { TableIR } from './grid-types.js';
 import {
-  alert, containers, content, conversionReasons, escapeWordText, excluded, fail, fieldContainsSource, fieldPieces,
+  alert, containers, content, conversionReasons, drawingLocatorKey, escapeWordText, excluded, fail, fieldContainsSource, fieldPieces,
   hasHeading, hasUnsupportedTableChild, html, integer, isFormulaIssue, isMergeContinuation, leaves, marker, markerRef, nontext, omitWordSoftHyphens,
   paragraphSemantics, previewAsset, previewMarker, reading, record, ref, reps, tableCells, visualOnly,
   wordInlineEscapeOffsets, wordRunDecorations, wordRunScript,
@@ -8,6 +8,8 @@ import {
   type WordProjectedDocument, type WordProjectedGroup, type WordProjectedTable, type WordProjectedTableCell,
   type WordProjectedTableEntry,
 } from './word-projection-core.js';
+import { wordObjectImageRoute } from './word-image-routes.js';
+import { hasSourceXml } from './word-source-xml.js';
 import type { WordObject, WordStory } from './word-types.js';
 
 function decorationBoundary(decoration: Decoration, closing: boolean, ids: string[], preserveWhitespace: boolean): Segment {
@@ -175,7 +177,64 @@ function floatingAnchor(object: WordObject): string | undefined {
   if (record(layout) && layout.kind === 'floating' && typeof layout.anchorParagraphId === 'string') return layout.anchorParagraphId;
 }
 
+function opaqueDrawingGroups(ctx: Context): NonNullable<Context['opaqueGroups']> {
+  if (ctx.opaqueGroups) return ctx.opaqueGroups;
+  const result: NonNullable<Context['opaqueGroups']> = { byOpaqueId: new Map(), swallowedAnchors: new Set() };
+  ctx.opaqueGroups = result;
+  if (ctx.portable || ctx.options.review) return result;
+  const opaqueByLocator = new Map<string, WordObject | null>();
+  for (const object of ctx.objects.values()) {
+    if (object.kind !== 'opaque' || excluded(object)) continue;
+    const locator = drawingLocatorKey(object.attributes.drawingLocator);
+    if (!locator) continue;
+    const isDrawing = (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED');
+    if (!isDrawing) continue;
+    opaqueByLocator.set(locator, opaqueByLocator.has(locator) ? null : object);
+  }
+  if (!opaqueByLocator.size) return result;
+  const anchorsByLocator = new Map<string, { anchor: WordObject; story: WordStory }[]>();
+  for (const object of ctx.objects.values()) {
+    if (excluded(object) || typeof object.attributes.storyRef !== 'string') continue;
+    const locator = drawingLocatorKey(object.attributes.drawingLocator);
+    if (!locator || !opaqueByLocator.get(locator)) continue;
+    const story = ctx.stories.get(object.attributes.storyRef);
+    if (!story || story.kind !== 'textbox') continue;
+    const list = anchorsByLocator.get(locator) ?? [];
+    list.push({ anchor: object, story });
+    anchorsByLocator.set(locator, list);
+  }
+  for (const [locator, anchors] of anchorsByLocator) {
+    if (anchors.length < 2) continue;
+    const opaque = opaqueByLocator.get(locator)!;
+    const labels: string[] = [];
+    let allShort = true;
+    for (const { story } of anchors) {
+      const visibleRoots: { root: WordObject; parts: Segment[] }[] = [];
+      for (const rootId of story.rootIds) {
+        const root = ctx.objects.get(rootId);
+        if (!root || excluded(root)) continue;
+        if (root.kind !== 'paragraph') { allShort = false; break; }
+        const parts = segments(root, ctx, new Set([opaque.sourceId]));
+        if (parts.some(part => part.tableBlock || part.decorations?.length || /\S|　/u.test(part.text))) {
+          visibleRoots.push({ root, parts });
+        }
+      }
+      if (!allShort || visibleRoots.length !== 1) { allShort = false; break; }
+      const short = shortStoryContent(visibleRoots[0]!.parts, 40);
+      if (!short) { allShort = false; break; }
+      const text = short.map(part => part.text).join('').trim();
+      if (!text) { allShort = false; break; }
+      labels.push(text);
+    }
+    if (!allShort || labels.length < 2) continue;
+    result.byOpaqueId.set(opaque.sourceId, labels);
+    for (const { anchor } of anchors) result.swallowedAnchors.add(anchor.sourceId);
+  }
+  return result;
+}
+
 function textboxSegments(owner: WordObject, story: WordStory, ctx: Context, stack: Set<string>): Segment[] {
+  if (opaqueDrawingGroups(ctx).swallowedAnchors.has(owner.sourceId)) return [];
   const blocks = story.rootIds.map(id => {
     const root = ctx.objects.get(id)!;
     const parts = root.kind === 'table' && (!excluded(root) || ctx.options.review)
@@ -344,7 +403,31 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
   if (object.kind === 'field' && attr.resultStatus === 'missing') return marker(object, ctx, `${typeof attr.fieldClass === 'string' ? attr.fieldClass + ' field; ' : ''}saved field result unavailable; instruction not executed`);
   if (leaves.has(object.kind)) return marker(object, ctx, 'source text has no admitted representation');
   if (nontext.has(object.kind) || attr.disposition === 'unresolved' && !object.childIds.length) {
-    const parts = marker(object, ctx, 'source content is unresolved or unsupported');
+    let customLabel: string | undefined;
+    const isDrawingOpaque = object.kind === 'opaque'
+      && (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED');
+    if (isDrawingOpaque && !ctx.portable && !ctx.options.review) {
+      const details: string[] = [];
+      if (typeof attr.savedPage === 'number' && Number.isSafeInteger(attr.savedPage) && attr.savedPage >= 1) {
+        details.push(`saved-page ${attr.savedPage}`);
+      }
+      const grouped = opaqueDrawingGroups(ctx).byOpaqueId.get(object.sourceId);
+      if (grouped?.length) {
+        details.push(`labels: ${grouped.map(text => JSON.stringify(text)).join(', ')}`);
+      }
+      if (details.length) {
+        customLabel = `[drawing not rendered ${object.route}/recovery.txt; ${details.join('; ')}]`;
+      }
+    }
+    const parts = marker(object, ctx, 'source content is unresolved or unsupported', customLabel);
+    if (isDrawingOpaque && drawingLocatorKey(attr.drawingLocator) && hasSourceXml(object)) {
+      const imageRoute = wordObjectImageRoute(object.route);
+      const imageUri = markerRef(ctx, object, imageRoute, 'Drawing preview', 'image');
+      if (parts[0]) {
+        parts[0].evidenceRoutes = [...(parts[0].evidenceRoutes ?? []), imageRoute];
+        parts[0].evidenceUris = [...(parts[0].evidenceUris ?? []), imageUri];
+      }
+    }
     const anchoredTo = (object.kind === 'opaque' || object.kind === 'picture' || object.kind === 'ole' || object.kind === 'object')
       ? floatingAnchor(object) : undefined;
     if (anchoredTo) {

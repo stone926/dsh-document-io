@@ -243,7 +243,10 @@ export class PdfResources {
         state.pdf ??= { selections: {} };
         state.pdf.selections[key] = selection;
         state.sourcePageCount = index.pageCount;
-        const uri = (route: string) => this.registry.uri(state.mount, route);
+        const rootUri = this.registry.uri(state.mount, '');
+        const uri = (route: string) => route && /^[a-z0-9/_.-]+$/i.test(route) && !route.startsWith('/') && !route.includes('//')
+          ? `${rootUri}/${route}`
+          : this.registry.uri(state.mount, route);
         const reference = (route: string, label: string, kind = 'data'): ResourceReference => ({ label, kind, status: 'available', uri: uri(route), reason: null, inline: false, scope: 'document' });
         const pageImage = (page: number, length: number): ResourceReference => ({ label: `Physical page ${page} image`, kind: 'image', status: 'available', uri: uri(`pages/${page}/${IMAGE_RESOURCE_LEAF}`), reason: null, inline: true, lines: [lineRange(1, Math.max(1, length))] });
         const sidecar = (route: string, filename: string, title: string) => this.registry.publish(state, route, {

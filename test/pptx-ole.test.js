@@ -7,6 +7,9 @@ import test from 'node:test';
 import { DEFAULTS } from '../dist/document-service.js';
 import { MAX_EMBEDDED_OFFICE_DEPTH, parseEmbeddedOfficeManifest } from '../dist/embedded-office-artifacts.js';
 import { parsePresentation } from '../dist/pptx-parser.js';
+import { pptDrawingShapeEntries, pptSmallShapeAnchor } from '../dist/legacy-ppt-text.js';
+import { matchOriginalPptSlide, samePptAnchor } from '../dist/pptx-ppt-source-text.js';
+import { readXmlTree, XmlBudget } from '../dist/word-xml.js';
 import { M, P, R } from '../dist/pptx-xml.js';
 import { extractionAlert } from '../dist/reading-semantics.js';
 import { axChar, axmath, embeddedStream, mathTypeOle } from './embedded-equation-fixture.js';
@@ -271,4 +274,91 @@ test('PPTX preserves partial formula diagnostics and leaves linked, mislabeled a
   const alert = extractionAlert(metadata.warnings.find(value => value.startsWith('MATH_OBJECT_PARTIAL:')));
   assert.deepEqual(alert.unit, { kind: 'slide', index: 1 });
   assert.equal(alert.impact, 'degraded');
+});
+
+test('PPT MS-ODRAW group ChildAnchor affine mapping, 16-byte ClientAnchor, and LibreOffice rounding match deterministically', async () => {
+  const atom = (flags, kind, payload) => {
+    const header = Buffer.alloc(8);
+    header.writeUInt16LE(flags, 0);
+    header.writeUInt16LE(kind, 2);
+    header.writeUInt32LE(payload.length, 4);
+    return Buffer.concat([header, payload]);
+  };
+  const fsp = (id, flags) => {
+    const body = Buffer.alloc(8);
+    body.writeUInt32LE(id, 0);
+    body.writeUInt32LE(flags, 4);
+    return atom(2, 0xf00a, body);
+  };
+  const fspgr = (l, t, r, b) => {
+    const body = Buffer.alloc(16);
+    body.writeInt32LE(l, 0); body.writeInt32LE(t, 4); body.writeInt32LE(r, 8); body.writeInt32LE(b, 12);
+    return atom(1, 0xf009, body);
+  };
+  const client8 = (t, l, r, b) => {
+    const body = Buffer.alloc(8);
+    body.writeInt16LE(t, 0); body.writeInt16LE(l, 2); body.writeInt16LE(r, 4); body.writeInt16LE(b, 6);
+    return atom(0, 0xf010, body);
+  };
+  const client16 = (t, l, r, b) => {
+    const body = Buffer.alloc(16);
+    body.writeInt32LE(t, 0); body.writeInt32LE(l, 4); body.writeInt32LE(r, 8); body.writeInt32LE(b, 12);
+    return atom(0, 0xf010, body);
+  };
+  const childAnchor = (l, t, r, b) => {
+    const body = Buffer.alloc(16);
+    body.writeInt32LE(l, 0); body.writeInt32LE(t, 4); body.writeInt32LE(r, 8); body.writeInt32LE(b, 12);
+    return atom(0, 0xf00f, body);
+  };
+  const groupHeader = atom(0xf, 0xf004, Buffer.concat([fspgr(100, 200, 300, 600), fsp(2000, 0x201), client8(1000, 500, 1500, 3000)]));
+  const childShape = atom(0xf, 0xf004, Buffer.concat([fsp(2001, 0xa12), childAnchor(150, 300, 250, 500)]));
+  const nestedGroup = atom(0xf, 0xf003, Buffer.concat([groupHeader, childShape]));
+  const largeTopShape = atom(0xf, 0xf004, Buffer.concat([fsp(2002, 0xa10), client16(384, 288, 5184, 1104)]));
+  const patriarch = atom(0xf, 0xf004, fsp(1024, 0x005));
+  const rootGroup = atom(0xf, 0xf003, Buffer.concat([patriarch, nestedGroup, largeTopShape]));
+  const drawing = atom(0xf, 0xf002, rootGroup);
+  const stream = { read: (offset, length) => drawing.subarray(offset, offset + length) };
+  const children = function* (parent) {
+    for (let offset = parent.body; offset < parent.end;) {
+      const flags = drawing.readUInt16LE(offset);
+      const kind = drawing.readUInt16LE(offset + 2);
+      const len = drawing.readUInt32LE(offset + 4);
+      const body = offset + 8;
+      const end = body + len;
+      yield { flags, kind, body, end };
+      offset = end;
+    }
+  };
+  const rootRecord = { flags: 0xf, kind: 0xf002, body: 8, end: drawing.length };
+  const resolved = [];
+  for (const { shape, transform } of pptDrawingShapeEntries(stream, rootRecord, children, () => {})) {
+    const fspRec = [...children(shape)].find(r => r.kind === 0xf00a);
+    const id = drawing.readUInt32LE(fspRec.body), flags = drawing.readUInt32LE(fspRec.body + 4);
+    const anchor = pptSmallShapeAnchor(stream, shape, children, flags, transform);
+    if (anchor) resolved.push([id, anchor.bounds]);
+  }
+  assert.deepEqual(resolved, [
+    [2001, [750, 1500, 1250, 2500]],
+    [2002, [288, 384, 5184, 1104]],
+  ]);
+  assert.equal(samePptAnchor([288, 384, 5184, 1104], [457200, 609120, 8229600, 1752120]), true);
+
+  const xmlText = `<p:sld xmlns:p="${P}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>`
+    + `<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>`
+    + `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="10" name="G"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>`
+    + `<p:grpSpPr><a:xfrm><a:off x="1000000" y="2000000"/><a:ext cx="6000000" cy="1000000"/><a:chOff x="0" y="0"/><a:chExt cx="6000000" cy="1000000"/></a:xfrm></p:grpSpPr>`
+    + `<p:sp><p:nvSpPr><p:cNvPr id="11" name="T"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>`
+    + `<p:spPr><a:xfrm><a:off x="99440" y="925720"/><a:ext cx="5000000" cy="581400"/></a:xfrm></p:spPr>`
+    + `<p:txBody><a:bodyPr/><a:p><a:r><a:t>的一组观察值（Observation or data）,</a:t></a:r></a:p></p:txBody></p:sp>`
+    + `</p:grpSp></p:spTree></p:cSld></p:sld>`;
+  const failures = { corrupt: m => { throw new Error(m); }, tooLarge: m => { throw new Error(m); } };
+  const rootXml = await readXmlTree((async function* () { yield Buffer.from(xmlText); })(), new XmlBudget(failures, 1000, 32, 10000));
+  const paired = matchOriginalPptSlide(rootXml, {
+    order: 3, slideId: 262, persistId: 206, hidden: false, record: { offset: 0, bytes: 10 },
+    bodies: [{
+      text: '的一组观察值（Observation or data）,', textType: 0, storage: 'TextCharsAtom', record: { offset: 10, bytes: 20 },
+      shape: { id: 11, record: { offset: 0, bytes: 10 }, anchor: { bounds: [1056, 1843, 5489, 2208], record: { offset: 0, bytes: 8 } } },
+    }],
+  });
+  assert.equal(paired?.normalizedShapeId, 11);
 });
