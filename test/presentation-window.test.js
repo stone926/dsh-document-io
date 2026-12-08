@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { assertDocioRead } from '../dist/contracts.js';
 import { codePointLength } from '../dist/presentation/escape.js';
 import { presentationMeta } from '../dist/presentation/meta.js';
 import { hasNotePolicy } from '../dist/presentation/notes.js';
@@ -347,4 +348,59 @@ test('all literal read alert producers and worker warning families have note pol
     }
   }
   assert.deepEqual([...codes].filter(code => !hasNotePolicy(code)).sort(), []);
+});
+
+test('repeated cross-unit notes aggregate within the visible window while preserving per-page decoding summaries and schema invariants', () => {
+  const slideSpans = Array.from({ length: 25 }, (_, i) => ({ unit: i + 1, startLine: i + 1, endLine: i + 1 }));
+  const slide = index => ({ kind: 'slide', index });
+  const pptSource = { displayPath: 'deck.ppt', format: 'ppt', mount: 'fixture (1).xlsx', locationKind: 'slide', version: 1, versionRoot: root };
+  const pptx = candidate(Array.from({ length: 25 }, (_, i) => `Slide ${i + 1}`), {
+    source: pptSource,
+    facts: { quality: 'known-loss', unitTotal: 25 },
+    units: { kind: 'slide', total: 25, exact: true, spans: slideSpans },
+    alerts: [
+      ...[2, 4, 5, 6, 7].map(index => fact('PPTX_EMBEDDED_DOCUMENT_UNAVAILABLE', { unit: slide(index) })),
+      ...Array.from({ length: 24 }, (_, i) => fact('PPTX_OLE_SLIDE_UNVERIFIED', { unit: slide(i + 2) })),
+      fact('TABLE_IMAGE_CELLS', { unit: slide(3), count: 2 }),
+      fact('TABLE_IMAGE_CELLS', { unit: slide(8), count: 5 }),
+    ],
+  });
+  const planned = assertDocioRead(planWindow(pptx, options));
+  assert.equal(planned.notes.length, 3);
+  assert.equal(planned.omitted.notes, 0);
+  assert.deepEqual(planned.notes.find(note => note.code === 'PPTX_EMBEDDED_DOCUMENT_UNAVAILABLE').units, { kind: 'slide', indices: [2, 4, 5, 6, 7] });
+  assert.equal(planned.notes.find(note => note.code === 'TABLE_IMAGE_CELLS').count, 7);
+  const rendered = renderText(planned);
+  assert.match(rendered, /\(Note: slides 2, 4-7: an embedded Office object could not be read as structured content - view="image", pages="2,4-7"\.\)/u);
+  assert.match(rendered, /\(Note: slides 2-25: original PPT equations could not be matched to the converted slide; verify equations in the slide image - view="image", pages="2-21"\.\)/u);
+  assert.match(rendered, /\(Note: slides 3, 8: 7 table cells contain visual content - view="image", pages="3,8"\.\)/u);
+
+  const singleSlide = assertDocioRead(planWindow(candidate(['only slide 2'], {
+    source: pptSource,
+    part: { kind: 'slide', index: 2, total: 25 },
+    route: 'slides/2/reading.txt',
+    resourceUri: `${root}/slides/2/reading.txt`,
+    alerts: [fact('PPTX_EMBEDDED_DOCUMENT_UNAVAILABLE', { unit: slide(2) })],
+  }), options));
+  assert.deepEqual(singleSlide.notes[0].unit, { kind: 'slide', index: 2 });
+  assert.equal(singleSlide.notes[0].units, undefined);
+
+  const page = index => ({ unit: { kind: 'page', index } });
+  const pdf = candidate(['[page 1]', 'a', '[page 2]', 'b', '[page 3]', 'c'], {
+    source: { displayPath: 'fixture.pdf', format: 'pdf', mount: 'fixture (1).xlsx', locationKind: 'pdf-page', version: 1, versionRoot: root },
+    facts: { quality: 'known-loss', unitTotal: 3 },
+    units: { kind: 'page', total: 3, exact: true, spans: [
+      { unit: 1, startLine: 1, endLine: 2 }, { unit: 2, startLine: 3, endLine: 4 }, { unit: 3, startLine: 5, endLine: 6 },
+    ] },
+    alerts: [
+      fact('PDF_CONTROL_CHARACTERS', { impact: 'degraded', count: 2, ...page(1) }),
+      fact('PDF_NONCHARACTERS', { impact: 'degraded', count: 1, ...page(1) }),
+      fact('PDF_NONCHARACTERS', { impact: 'degraded', count: 3, ...page(2) }),
+      fact('PDF_NONCHARACTERS', { impact: 'degraded', count: 4, ...page(3) }),
+    ],
+  });
+  const pdfPlanned = assertDocioRead(planWindow(pdf, options));
+  const pdfRendered = renderText(pdfPlanned);
+  assert.match(pdfRendered, /\(Note: page 1 has text decoding issues \(2 control characters as \\uXXXX, 1 Unicode noncharacter as \\uXXXX\); verify the page image - view="image", pages="1"\.\)/u);
+  assert.match(pdfRendered, /\(Note: pages 2-3: 7 Unicode noncharacters appear as \\uXXXX; verify the page image - view="image", pages="2-3"\.\)/u);
 });

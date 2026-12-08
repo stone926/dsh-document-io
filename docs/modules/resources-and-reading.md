@@ -28,15 +28,15 @@
 | 引用 `ResourceReference` | `uri`, `label`, `kind`, `inline`, `lines`, `scope`, `role` | 绑定正文内联标记与整叶证据导航（`scope: 'document'`） |
 | 单元 `TextUnits` | `kind` (`page`/`slide`/`sheet`/`section`), `total`, `spans`, `exact` | 标识窗口所处的文档单元范围及大纲起点 |
 
-- `resource-projection.ts` 在长行折行时同步重映射块、单元跨度和引用行号。
-- `resource-window.ts` 生成 `WindowCandidate`，按 `offset`/`limit`/`readMaxBytes` 截取正文行、附带跨表格/工作表续读表头上下文、并返回下一次续读的 `window.next.file_path` 与 `offset`。
+- `resource-projection.ts` 在长行折行时同步重映射块、单元跨度和引用行号；`resource-index.ts` 在紧凑 `source-map.json` 中透传合并块的 `mergedBlockIds` 与联合外包框。
+- `resource-window.ts` 生成 `WindowCandidate`，按 `offset`/`limit`/`readMaxBytes` 截取正文行、附带跨表格/工作表续读表头上下文、并返回下一次续读的 `window.next.file_path` 与 `offset`；整篇阅读窗口中，`presentation/notes.ts` 将同一告警码、同一单元类型且参数一致的跨单元（`page` / `slide` / `section`）注记聚合为带页码范围的单条注记（同时保留 PDF 单页多原因解码摘要），并在 `view="image", pages="..."` 建议中保持合法页选上限。
 - `readNavigation` 为 `pattern` 搜索与 `view="outline"` 提供冻结叶全行序列、单元跨度与标题起点；搜索做 NFKC 与大小写折叠、跨行软连接、PDF 软连字符及电子书注音双匹配，命中行保持原行号。
 
 ## PDF 原生文字管线
 
 - [pdf-worker.ts](../../src/pdf-worker.ts) 使用 `@embedpdf/engine-runtime`（PDFium）提取文字与几何，并结合 `@cantoo/pdf-lib` 沿末次交叉引用解析源声明（`/ActualText`、`/ToUnicode`、MCID 结构树、Type 1 编码、嵌入字面 PUA 与软遮罩区域）。
 - 原 PDF 整篇读取在单个任务中完成全部物理页并校验后一次发布 `pdf-document-text-v1`；指定 `page` 仅提取该页（可复用已缓存全文）。每页以生成的 `[page n]` 开头，与物理页图一一对应。
-- 版面投影按需处理：横排中文错序字形重排、单列倒序/编号列表/评分栏流序（`pdf-native-flow-order.ts`）、独立描边分栏小片（`pdf-native-panels.ts`）、填充线条表格（`pdf-native-ruled-table.ts`）、行内样式与软连字符（`pdf-native-inline-styles.ts`）以及图像覆盖率/OCR 层提示（`pdf-native-visual-coverage.ts`）。原 PDF 与 Word 布局 PDF 共用此提取器。
+- 版面投影按需处理：横排中文错序字形重排、单列倒序/编号列表/评分栏流序（`pdf-native-flow-order.ts`）、独立描边分栏小片（`pdf-native-panels.ts`）、填充线条表格（`pdf-native-ruled-table.ts`）、未声明折行软连字符哨兵 `U+FFFE`（`isHyphen`）还原为 `-` 并记录 `wrapHyphenOffsets` / `softHyphens`（保留 `raw.json` 原始 `nativeText` 并由 `pdf-declaration-validation.ts` 逐字核验）、行内样式与软连字符（`pdf-native-inline-styles.ts`）以及图像覆盖率/OCR 层提示（`pdf-native-visual-coverage.ts`）。原 PDF 与 Word 布局 PDF 共用此提取器。
 
 ## 常见资源路由模式
 

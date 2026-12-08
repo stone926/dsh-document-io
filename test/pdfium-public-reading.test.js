@@ -415,6 +415,27 @@ test('a declared wrap hyphen and a declared noncharacter retain their distinct s
   assert.deepEqual(bundle.alerts.filter(alert => alert.code === 'PDF_NONCHARACTERS').map(alert => alert.unit.index), [2]);
 });
 
+test('undeclared PDFium wrap-hyphen sentinel restores hyphen for reading and search without false noncharacter loss', async t => {
+  const bytes = pdfDocumentBytes([['Plat-', 'form'], ['AXB']], { unicode: { '58': '￾' } });
+  const { service, args } = await setup(t, bytes);
+  const reading = await service.readResource(args);
+  assert.deepEqual(reading.lines.map(line => line.text), ['[page 1]', 'Plat-form', '[page 2]', 'A\\ufffeB']);
+  assert.deepEqual(reading.alerts.filter(alert => alert.code === 'PDF_NONCHARACTERS').map(alert => alert.unit.index), [2]);
+  const frozen = await service.readNavigation(args);
+  const hit = await planSearch(frozen, { pattern: 'Platform', offset: 1, targetBytes: 4096, maxBytes: 8192, args: {} });
+  assert.deepEqual(hit.lines.map(line => line.number), [2]);
+  assert.match(hit.lines[0].text, /matched dehyphenated/u);
+  const bundle = await service.exportResource({ ...args, exportFormat: 'json' });
+  const raw = JSON.parse(artifact(bundle, 'data.json'));
+  assert.equal(raw.pages[0].nativeText, 'Plat￾form');
+  assert.equal(raw.pages[0].text, 'Plat-form');
+  assert.deepEqual(raw.pages[0].wrapHyphenOffsets, [4]);
+  assert.equal(raw.pages[0].diagnostics.counts.noncharacters, 0);
+  const map = JSON.parse(artifact(bundle, 'source-map.json'));
+  assert.ok(map.lines[1].rules.includes('pdfium-wrap-hyphen'));
+  assert.deepEqual(map.lines[1].softHyphens, [4]);
+});
+
 test('native Chinese text and unsupported private-use code points retain source evidence', async t => {
   const bytes = pdfDocumentBytes([['ABC']], { unicode: { '41': '中', '42': '文', '43': '\uf0b3' } });
   const { service, args } = await setup(t, bytes);

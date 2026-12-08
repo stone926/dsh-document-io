@@ -346,3 +346,22 @@ test('PPTX replaces slide-number fields inline without replacing cached dates or
   assert.equal(mixedParagraph.text, expected);
   assert.deepEqual(index.blocks.find(block => block.blockId === mixedParagraph.self_ref).locations, [{ page: 2 }]);
 });
+
+test('PPTX folds consecutive identical drawing markers on the same slide while preserving all source block ids and bounds', async t => {
+  const unknown = '<a:extLst/>';
+  const selectedContent = graphic(30, 1250000, unknown)
+    + graphic(31, 1400000, unknown)
+    + graphic(32, 1550000, unknown)
+    + shape(33, 'Between drawings', [100000, 1750000, 400000, 100000])
+    + graphic(34, 1950000, unknown);
+  const { dir, source } = await workspace(t, slideFixture({ selectedContent }));
+  const { index, view } = await parse(source, join(dir, 'drawings'), DEFAULTS, { start: 2 });
+  const lines = view.split('\n');
+  assert.ok(lines.includes('[3 drawings — inspect slides/2/image.png]'));
+  assert.equal(lines.filter(line => line === '[drawing — inspect slides/2/image.png]').length, 1);
+  const folded = index.blocks.find(block => Array.isArray(block.mergedBlockIds));
+  assert.ok(folded);
+  assert.equal(folded.mergedBlockIds.length, 3);
+  assert.equal(folded.locations.length, 3);
+  assert.deepEqual(folded.locations.map(location => location.bbox.t), [1250000, 1400000, 1550000]);
+});

@@ -74,8 +74,12 @@ export function assertDocioRead(input: unknown): PublicRead {
 export function assertDocioInvariants(value: PublicRead): PublicRead {
   requireValue(!value.versionHistoryHelp || value.sourceChanged, 'Version history guidance requires a source change.');
   for (const note of value.notes) {
+    const validUnits = !note.units || (note.scope === 'unit' && !note.unit
+      && note.units.indices.length >= 2
+      && note.units.indices.every((index, i, list) => positive(index) && (i === 0 || index > list[i - 1]!)));
     requireValue((note.count === undefined || count(note.count))
-      && (!note.unit || (note.scope === 'unit' && positive(note.unit.index))), 'Invalid document note count or unit.');
+      && (!note.unit || (note.scope === 'unit' && positive(note.unit.index)))
+      && validUnits, 'Invalid document note count or unit.');
   }
   if (value.kind === 'docio-image') {
     requireValue(value.images.length >= 1, 'Document image result requires at least one image.');

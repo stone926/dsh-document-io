@@ -18,6 +18,7 @@ export interface CompactSourceMapEntry {
   unit?: number | string;
   label?: string;
   blockId?: string;
+  mergedBlockIds?: string[];
   route?: string;
   sourceId?: string;
   nodePath?: unknown;
@@ -58,24 +59,46 @@ export function compactSourceMapLines(
   return lines;
 }
 
+function mergedBbox(locations: readonly (NonNullable<LineBlock['locations']>[number] & { bbox?: unknown })[] | undefined): unknown {
+  if (!locations?.length) return undefined;
+  if (locations.length === 1) return locations[0]!.bbox;
+  const boxes = locations
+    .map(location => location.bbox as { l?: number; t?: number; r?: number; b?: number; coord_origin?: string } | undefined)
+    .filter((box): box is { l: number; t: number; r: number; b: number; coord_origin?: string } =>
+      Boolean(box && typeof box.l === 'number' && typeof box.t === 'number' && typeof box.r === 'number' && typeof box.b === 'number'));
+  if (!boxes.length) return locations[0]!.bbox;
+  const origin = boxes[0]!.coord_origin;
+  if (boxes.some(box => box.coord_origin !== origin)) return locations[0]!.bbox;
+  return {
+    l: Math.min(...boxes.map(box => box.l)),
+    t: Math.min(...boxes.map(box => box.t)),
+    r: Math.max(...boxes.map(box => box.r)),
+    b: Math.max(...boxes.map(box => box.b)),
+    ...(origin !== undefined ? { coord_origin: origin } : {}),
+  };
+}
+
 export function blockSourceMapEntries(blocks: readonly LineBlock[] | undefined): CompactSourceMapEntry[] {
   if (!blocks?.length) return [];
   const entries: CompactSourceMapEntry[] = [];
   for (const block of blocks) {
-    const loc = block.locations?.[0] as (NonNullable<LineBlock['locations']>[number] & { bbox?: unknown }) | undefined;
+    const locations = block.locations as (NonNullable<LineBlock['locations']>[number] & { bbox?: unknown })[] | undefined;
+    const loc = locations?.[0];
+    const bbox = mergedBbox(locations);
     const unit = loc?.page ?? loc?.section ?? loc?.sheet;
     entries.push({
       lines: [block.startLine, block.endLine],
       ...(unit !== undefined ? { unit } : {}),
       ...(block.label ? { label: block.label } : {}),
       ...(block.blockId ? { blockId: block.blockId } : {}),
+      ...(block.mergedBlockIds?.length ? { mergedBlockIds: block.mergedBlockIds } : {}),
       ...(block.mapping ? { mapping: block.mapping } : {}),
       ...(loc?.page !== undefined ? { page: loc.page } : {}),
       ...(loc?.section !== undefined ? { section: loc.section } : {}),
       ...(loc?.href !== undefined ? { href: loc.href } : {}),
       ...(loc?.sheet !== undefined ? { sheet: loc.sheet } : {}),
       ...(loc?.range !== undefined ? { range: loc.range } : {}),
-      ...(loc?.bbox !== undefined ? { bbox: loc.bbox } : {}),
+      ...(bbox !== undefined ? { bbox } : {}),
       ...(typeof block.contentLayer === 'string' ? { contentLayer: block.contentLayer } : {}),
       ...(block.sourceFurniture && typeof block.sourceFurniture === 'object' ? { sourceFurniture: block.sourceFurniture as Record<string, unknown> } : {}),
     });

@@ -18,7 +18,7 @@ import { pdfRasterRegions } from './pdf-native-raster-regions.js';
 import { collectHorizontalStyleRules } from './pdf-native-inline-styles.js';
 import { analyzePdfVisualCoverage, framedPdfFigures } from './pdf-native-visual-coverage.js';
 import { pdfRuledTable, pdfTableSourceRange } from './pdf-native-ruled-table.js';
-import { exactPageCharacters, pdfDeclarationLines, pdfSourceLines, pdfWhitespaceOnly } from './pdf-native-source.js';
+import { exactPageCharacters, normalizePdfWrapHyphens, pdfDeclarationLines, pdfSourceLines, pdfWhitespaceOnly } from './pdf-native-source.js';
 import { openPdfiumDocument } from './pdfium-engine.js';
 import type { PdfiumDocument } from './pdfium-engine.js';
 import { readPdfiumSource } from './pdfium-engine-document.js';
@@ -131,10 +131,14 @@ export async function extractNativePdf(source: string, outputDir: string, config
       const native = await document.readPage(number, maxXmlTextChars);
       if (typeof native.text !== 'string') throw pdfTextError('PARSE_FAILED', 'Native PDF text extraction returned invalid text.');
       const logical = native.logical;
-      const projectedPage = logical ? { ...native, text: logical.text, characters: logical.characters } : native;
+      const basePage = logical ? { ...native, text: logical.text, characters: logical.characters } : native;
+      const declarations = logical?.declarations ?? [];
+      const wrapHyphens = normalizePdfWrapHyphens(basePage.text, exactPageCharacters(basePage), declarations);
+      const projectedPage = wrapHyphens.lines.size
+        ? { ...basePage, text: wrapHyphens.text, characters: wrapHyphens.characters! }
+        : basePage;
       const characters = exactPageCharacters(projectedPage);
       const logicalLines = pdfSourceLines(projectedPage.text);
-      const declarations = logical?.declarations ?? [];
       const declaredEmpty = declarations.length > 0 && pdfWhitespaceOnly(projectedPage.text)
         && declarations.some(declaration => declaration.kind === 'ActualText');
       const declarationLines = pdfDeclarationLines(projectedPage.text, logicalLines, declarations);
@@ -216,7 +220,9 @@ export async function extractNativePdf(source: string, outputDir: string, config
         : undefined;
       await files.append(names.raw, `${delimiter}${JSON.stringify({ page: number, text: projectedPage.text,
         ...(projectedPage.text !== native.text && { nativeText: native.text }),
-        ...(declarations.length && { declarations }), ...(rasterRegions.length && { rasterRegions }),
+        ...(declarations.length && { declarations }),
+        ...(wrapHyphens.offsets.length && { wrapHyphenOffsets: wrapHyphens.offsets }),
+        ...(rasterRegions.length && { rasterRegions }),
         ...(native.fontTrustIssues?.length && { fontTrustIssues: native.fontTrustIssues }),
         ...(rawVisualCoverage && { visualCoverage: rawVisualCoverage }),
         ...(figures && { figureFrames: figures.map(figure => figure.bbox) }), diagnostics })}`);
@@ -224,7 +230,7 @@ export async function extractNativePdf(source: string, outputDir: string, config
       const startLine = totalLines + 1;
       const horizontalStyleRules = collectHorizontalStyleRules(native.filledRules, native.strokedHorizontalRules);
       totalLines = await appendReading(files, projectNativePdfPage(pua.text, number, backend.projectionPolicy, pua.audit, layout, declarationLines, declaredEmpty, table,
-        rasterRegions, characters, visualCoverage, horizontalStyleRules, native.width, figures), totalLines);
+        rasterRegions, characters, visualCoverage, horizontalStyleRules, native.width, figures, wrapHyphens.lines), totalLines);
       entries.push({ page: number, markerLine: startLine, startLine, endLine: totalLines, readingRange: { startLine, endLine: totalLines },
         marker: { text: `[page ${number}]`, origin: 'generated', reason: 'page-marker' }, sourceTextArtifact: names.raw,
         sourceTextPointer: `/pages/${checkedPages}/text`, mapping: 'physical-page-only' });

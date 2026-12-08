@@ -2,8 +2,8 @@ import { escapeLine } from './line-escape.js';
 import { SCRIPT_READING_TOKENS } from './pptx-text.js';
 import type { PptxBounds, PptxItem } from './pptx-types.js';
 
-export const PPTX_SERIALIZER_VERSION = 'presentation-view-v4';
-const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|floating image|glyph image|figure|media|textbox|labels|drawing|chart|diagram|embedded|furniture|equation|comment|footnote|endnote|notes?|small|code|continued|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
+export const PPTX_SERIALIZER_VERSION = 'presentation-view-v5';
+const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|floating image|glyph image|figure|media|textbox|labels|drawing|\d+ drawings|chart|diagram|embedded|furniture|equation|comment|footnote|endnote|notes?|small|code|continued|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
 const LINE_PREFIX_RESERVE = 22;
 const CONTINUATION_PREFIX = '[continued] ';
 const MAX_LIST_INDENT = 12;
@@ -17,6 +17,7 @@ interface LineLocation {
 
 export interface PptxViewBlock {
   blockId: string;
+  mergedBlockIds?: string[];
   locations: LineLocation[];
   label: PptxItem['label'] | 'slide_marker' | 'slide_notice';
   contentLayer: PptxItem['content_layer'];
@@ -83,16 +84,39 @@ function slideEntry(page: number, label: 'slide_marker' | 'slide_notice', suffix
   return { text, block: { blockId: `slide:${page}:${suffix}`, locations: [{ page }], label, contentLayer: 'body', generated: true } };
 }
 
+function mergeDrawingEntries(page: number, entries: readonly ViewEntry[]): ViewEntry {
+  if (entries.length === 1) return entries[0]!;
+  return {
+    text: `[${entries.length} drawings — inspect slides/${page}/image.png]`,
+    block: {
+      ...entries[0]!.block,
+      mergedBlockIds: entries.map(entry => entry.block.blockId),
+      locations: entries.flatMap(entry => entry.block.locations),
+    },
+  };
+}
+
 export function* slideView(page: number, items: readonly PptxItem[], suppressed: ReadonlySet<string>): IterableIterator<ViewEntry> {
   yield slideEntry(page, 'slide_marker', 'marker', `[Slide ${page}]`);
+  const drawingMarker = `[drawing — inspect slides/${page}/image.png]`;
+  const pendingDrawings: ViewEntry[] = [];
   let announced = false;
   for (const item of items) {
     if (item.self_ref && suppressed.has(item.self_ref)) continue;
     const entry = itemEntry(item);
     if (!entry) continue;
     announced = true;
+    if (entry.block.generated && entry.block.label === 'object_marker' && entry.text === drawingMarker) {
+      pendingDrawings.push(entry);
+      continue;
+    }
+    if (pendingDrawings.length) {
+      yield mergeDrawingEntries(page, pendingDrawings);
+      pendingDrawings.length = 0;
+    }
     yield entry;
   }
+  if (pendingDrawings.length) yield mergeDrawingEntries(page, pendingDrawings);
   if (!announced) yield slideEntry(page, 'slide_notice', 'no-extracted-text', `[no extracted text — inspect slides/${page}/image.png]`);
 }
 

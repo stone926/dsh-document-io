@@ -85,7 +85,7 @@ export interface GridLocation {
   coordinateSpace?: string; rows?: number[]; columns?: number[]; provenance?: Provenance[];
 }
 export interface LineBlock {
-  blockId?: string; startLine: number; endLine: number; locations?: GridLocation[];
+  blockId?: string; mergedBlockIds?: string[]; startLine: number; endLine: number; locations?: GridLocation[];
   heading?: boolean;
   generated?: boolean;
   tablePictures?: TablePictureFact[];

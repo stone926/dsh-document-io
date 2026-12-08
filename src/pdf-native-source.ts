@@ -1,4 +1,4 @@
-import type { PdfiumPage } from './pdfium-engine.js';
+import type { PdfiumCharacter, PdfiumPage } from './pdfium-engine.js';
 
 const whitespace = /[\p{White_Space}\u001c-\u001f]/u;
 export const isPdfWhitespace = (text: string) => whitespace.test(text);
@@ -73,4 +73,48 @@ export function pdfDeclarationLines(text: string, lines: readonly string[],
     start = end;
   }
   return references;
+}
+
+export function normalizePdfWrapHyphens(
+  text: string,
+  characters: readonly PdfiumCharacter[] | undefined,
+  declarations: readonly { logicalRange: PdfOffsetRange }[] = [],
+): { text: string; characters: PdfiumCharacter[] | undefined; lines: Set<number>; offsets: number[] } {
+  const lines = new Set<number>();
+  const offsets: number[] = [];
+  if (!characters || !text.includes('￾')) {
+    return { text, characters: characters ? [...characters] : undefined, lines, offsets };
+  }
+  let declaredIndex = 0;
+  let offset = 0;
+  let line = 1;
+  let previousCr = false;
+  const normalizedChars = characters.map(character => {
+    const start = offset;
+    const end = start + character.text.length;
+    while (declaredIndex < declarations.length && declarations[declaredIndex]!.logicalRange[1] <= start) {
+      declaredIndex++;
+    }
+    const declared = declaredIndex < declarations.length
+      && declarations[declaredIndex]!.logicalRange[0] <= start
+      && declarations[declaredIndex]!.logicalRange[1] >= end;
+    offset = end;
+    const result = character.text === '￾' && character.isHyphen && !declared
+      ? (offsets.push(start), lines.add(line), { ...character, text: '-' })
+      : character;
+    for (const scalar of character.text) {
+      if (scalar === '\r' || scalar === '\n' && !previousCr) line++;
+      previousCr = scalar === '\r';
+    }
+    return result;
+  });
+  if (!offsets.length) {
+    return { text, characters: [...characters], lines, offsets };
+  }
+  return {
+    text: normalizedChars.map(character => character.text).join(''),
+    characters: normalizedChars,
+    lines,
+    offsets,
+  };
 }

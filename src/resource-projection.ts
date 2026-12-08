@@ -409,7 +409,9 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       }
       const previous = blocks.at(-1);
       if (previous?._sourceIndex === sourceIndex && previous.endLine === start - 1) previous.endLine = lines.length;
-      else blocks.push({ _sourceIndex: sourceIndex, blockId: sourceBlock?.blockId ?? 'unmapped', locations: sourceBlock?.locations ?? [],
+      else blocks.push({ _sourceIndex: sourceIndex, blockId: sourceBlock?.blockId ?? 'unmapped',
+        ...(sourceBlock?.mergedBlockIds?.length ? { mergedBlockIds: sourceBlock.mergedBlockIds } : {}),
+        locations: sourceBlock?.locations ?? [],
         ...(sourceBlock?.generated ? { generated: true } : {}),
         ...(sourceBlock?.contentLayer ? { contentLayer: sourceBlock.contentLayer } : {}),
         ...(sourceBlock?.sourceFurniture ? { sourceFurniture: sourceBlock.sourceFurniture } : {}),
@@ -419,6 +421,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     }
     blocks = blocks.map(({ _sourceIndex, ...entry }) => {
       if (slideObjects && entry.blockId) entry.blockId = slideObjects.id(entry.blockId);
+      if (slideObjects && entry.mergedBlockIds) entry.mergedBlockIds = entry.mergedBlockIds.map(id => slideObjects.id(id));
       return entry;
     });
     const emitted = new Set<ResourceReference>();

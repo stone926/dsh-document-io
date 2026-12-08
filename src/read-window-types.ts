@@ -35,6 +35,7 @@ export interface ReadingNote {
   severity: string;
   scope: 'document' | 'unit';
   unit?: AlertUnit;
+  units?: { kind: UnitKind; indices: number[] };
   impact?: AlertImpact;
   count?: number;
   params?: AlertParams;

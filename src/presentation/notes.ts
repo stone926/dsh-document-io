@@ -1,5 +1,5 @@
 import type { ReadingNote, ReadingPart, ReadingUnits, ReadingOmissions } from '../read-window-types.js';
-import type { ResourceAlert } from '../resource-types.js';
+import type { ResourceAlert, UnitKind } from '../resource-types.js';
 import { mergeRanges, rangeInWindow } from '../reading-facts.js';
 import { readingAlertPriority } from '../reading-semantics.js';
 import { codePointLength, escapeLine, quote, truncate } from './escape.js';
@@ -78,7 +78,10 @@ function worksheetRevealed(note: ReadingNote): string {
   return sentences.join(' ') || 'The worksheet image includes saved hidden content.';
 }
 
-function pageRanges(pages: readonly number[]): string {
+const MAX_SUGGESTED_PAGES = 20;
+const AGGREGATABLE_UNIT_KINDS = new Set<UnitKind>(['page', 'slide', 'section']);
+
+function compressRanges(pages: readonly number[]): { start: number; end: number }[] {
   const ranges: { start: number; end: number }[] = [];
   for (const page of pages) {
     const last = ranges.at(-1);
@@ -88,8 +91,26 @@ function pageRanges(pages: readonly number[]): string {
       ranges.push({ start: page, end: page });
     }
   }
+  return ranges;
+}
+
+function pageRanges(pages: readonly number[]): string {
+  const ranges = compressRanges(pages);
   const visible = ranges.slice(0, 8).map(({ start, end }) => start === end ? String(start) : `${start}-${end}`);
   return visible.join(', ') + (ranges.length > 8 ? ` +${ranges.length - 8} more` : '');
+}
+
+function pageSelectionArg(pages: readonly number[]): string {
+  const ranges = compressRanges(pages.slice(0, MAX_SUGGESTED_PAGES));
+  return ranges.map(({ start, end }) => start === end ? String(start) : `${start}-${end}`).join(',');
+}
+
+function unitPlural(kind: UnitKind): string {
+  if (kind === 'page') return 'pages';
+  if (kind === 'slide') return 'slides';
+  if (kind === 'section') return 'sections';
+  if (kind === 'sheet') return 'sheets';
+  return `${kind}s`;
 }
 
 function outsideTableMarker(alert: ResourceAlert, context: NoteContext): boolean {
@@ -137,7 +158,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
   PDF_CONTROL_CHARACTERS: reader('located', note => onImage(`${counted(note,
     'control character appears', 'control characters appear')} as \\uXXXX; verify the page image`)),
   PDF_VISUAL_GRAPHICS_PRESENT: reader('located', note => {
-    if (note.unit?.kind === 'page') {
+    if (note.unit?.kind === 'page' || note.units?.kind === 'page') {
       return onImage('embedded or masked visual graphics appear outside the text layer; inspect the page image');
     }
     const pages = textParam(note, 'pages');
@@ -385,6 +406,16 @@ export function noteText(note: ReadingNote): string | undefined {
   if (!text) {
     return undefined;
   }
+  if (note.units) {
+    const range = pageRanges(note.units.indices);
+    const prefix = `${unitPlural(note.units.kind)} ${range}: `;
+    if (typeof text === 'string') {
+      return prefix + text;
+    }
+    return note.units.kind === 'slide' || note.units.kind === 'page'
+      ? `${prefix}${text.verify} - view="image", pages="${pageSelectionArg(note.units.indices)}".`
+      : `${prefix}${text.verify}.`;
+  }
   const located = note.unit ? `${note.unit.kind} ${note.unit.index}: ` : '';
   if (typeof text === 'string') {
     return located + text;
@@ -532,6 +563,70 @@ export function prepareNotes(alerts: readonly ResourceAlert[], context: NoteCont
   };
 }
 
+function higherSeverity(first: string, next: string): string {
+  if (first === 'error' || next === 'error') return 'error';
+  if (first === 'warning' || next === 'warning') return 'warning';
+  return first;
+}
+
+function aggregateCrossUnitNotes(notes: readonly ReadingNote[]): ReadingNote[] {
+  const decodingByPage = new Map<number, number>();
+  for (const note of notes) {
+    if (note.unit?.kind === 'page' && PDF_DECODING_NOTES.has(note.code)) {
+      decodingByPage.set(note.unit.index, (decodingByPage.get(note.unit.index) ?? 0) + 1);
+    }
+  }
+  const keyFor = (note: ReadingNote): string | undefined => {
+    if (note.scope !== 'unit' || !note.unit || !AGGREGATABLE_UNIT_KINDS.has(note.unit.kind)) {
+      return undefined;
+    }
+    if (note.unit.kind === 'page' && PDF_DECODING_NOTES.has(note.code)
+      && (decodingByPage.get(note.unit.index) ?? 0) >= 2) {
+      return undefined;
+    }
+    return JSON.stringify([note.code, note.unit.kind, note.impact ?? null, note.params ?? null]);
+  };
+  const grouped = new Map<string, ReadingNote[]>();
+  for (const note of notes) {
+    const key = keyFor(note);
+    if (!key) continue;
+    const list = grouped.get(key) ?? [];
+    list.push(note);
+    grouped.set(key, list);
+  }
+  const emitted = new Set<string>();
+  const result: ReadingNote[] = [];
+  for (const note of notes) {
+    const key = keyFor(note);
+    if (!key) {
+      result.push(note);
+      continue;
+    }
+    const members = grouped.get(key)!;
+    const indices = [...new Set(members.map(member => member.unit!.index))].sort((a, b) => a - b);
+    if (indices.length < 2) {
+      result.push(note);
+      continue;
+    }
+    if (emitted.has(key)) continue;
+    emitted.add(key);
+    let count: number | undefined;
+    let severity = members[0]!.severity;
+    for (const member of members) {
+      if (member.count !== undefined) count = (count ?? 0) + member.count;
+      severity = higherSeverity(severity, member.severity);
+    }
+    const { unit: _unit, ...rest } = members[0]!;
+    result.push({
+      ...rest,
+      severity,
+      units: { kind: members[0]!.unit!.kind, indices },
+      ...(count !== undefined ? { count } : {}),
+    });
+  }
+  return result;
+}
+
 export function notesInWindow(pool: NotePool, window: NoteWindows): ReadingNote[] {
   const visibleUnits = new Set(window.units?.spans.map(span => span.unit));
   const merged = new Map<string, ReadingNote>();
@@ -547,15 +642,13 @@ export function notesInWindow(pool: NotePool, window: NoteWindows): ReadingNote[
       if (existing.count !== undefined || note.count !== undefined) {
         existing.count = (existing.count ?? 0) + (note.count ?? 0);
       }
-      if (note.severity === 'error' || (note.severity === 'warning' && existing.severity === 'info')) {
-        existing.severity = note.severity;
-      }
+      existing.severity = higherSeverity(existing.severity, note.severity);
       continue;
     }
     merged.set(key, note);
     ordered.push(note);
   }
-  return ordered;
+  return window.part ? ordered : aggregateCrossUnitNotes(ordered);
 }
 
 type OmittedNotes = Pick<ReadingOmissions, 'notes' | 'diagnostics' | 'diagnosticsRoute'>;
@@ -669,6 +762,6 @@ export function resultNotes(
   format: string,
 ): ReadingNote[] {
   const pool = prepareNotes(alerts, { format });
-  const notes = pool.groups.map(({ alert, scope }) => asNote(alert, scope));
+  const notes = aggregateCrossUnitNotes(pool.groups.map(({ alert, scope }) => asNote(alert, scope)));
   return selectNotes(notes, 0, undefined).notes;
 }

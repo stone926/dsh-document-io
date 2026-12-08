@@ -65,27 +65,48 @@ export function validatePdfDeclarationCoverage(issues: unknown, alerts: unknown[
     && coverage.length === 1 && record(coverage[0]) && coverage[0].severity === 'info');
 }
 
-export function validatePdfDeclarations(text: string, nativeText: unknown, declarations: unknown) {
+function restoreWrapHyphens(text: string, wrapHyphenOffsets: unknown): { restored: string; offsets: number[] } {
+  if (wrapHyphenOffsets === undefined) return { restored: text, offsets: [] };
+  requireEvidence(Array.isArray(wrapHyphenOffsets) && wrapHyphenOffsets.length > 0);
+  const offsets: number[] = [];
+  let cursor = 0;
+  let restored = '';
+  for (let index = 0; index < wrapHyphenOffsets.length; index++) {
+    const offset = wrapHyphenOffsets[index];
+    requireEvidence(natural(offset) && offset < text.length && (index === 0 || offset > offsets[index - 1]!)
+      && text[offset] === '-');
+    offsets.push(offset);
+    restored += text.slice(cursor, offset) + '￾';
+    cursor = offset + 1;
+  }
+  restored += text.slice(cursor);
+  return { restored, offsets };
+}
+
+export function validatePdfDeclarations(text: string, nativeText: unknown, declarations: unknown, wrapHyphenOffsets?: unknown) {
+  const { restored, offsets } = restoreWrapHyphens(text, wrapHyphenOffsets);
   if (declarations === undefined) {
-    requireEvidence(nativeText === undefined);
+    requireEvidence(offsets.length ? nativeText === restored : nativeText === undefined);
     return;
   }
   requireEvidence(Array.isArray(declarations) && declarations.length > 0 && (nativeText === undefined || typeof nativeText === 'string'));
   const native = nativeText ?? text;
-  let previousNative = 0, previousLogical = 0;
+  let previousNative = 0, previousLogical = 0, wrapIndex = 0;
   const spans: { logicalRange: PdfOffsetRange }[] = [];
   for (const declaration of declarations) {
     requireEvidence(record(declaration) && range(declaration.nativeRange) && range(declaration.logicalRange));
     const [a, b] = declaration.nativeRange, [c, d] = declaration.logicalRange;
+    while (wrapIndex < offsets.length && offsets[wrapIndex]! < c) wrapIndex++;
+    requireEvidence(wrapIndex >= offsets.length || offsets[wrapIndex]! >= d);
     requireEvidence(previousNative <= a && previousLogical <= c && boundary(native, a) && boundary(native, b)
       && boundary(text, c) && boundary(text, d) && typeof declaration.text === 'string' && d - c === declaration.text.length
-      && text.startsWith(declaration.text, c) && native.slice(previousNative, a) === text.slice(previousLogical, c));
+      && text.startsWith(declaration.text, c) && native.slice(previousNative, a) === restored.slice(previousLogical, c));
     validateSource(declaration.kind, declaration.source, declaration.text);
     if (declaration.kind === 'Type1Encoding') requireEvidence([...native.slice(a, b)].length === 1);
     previousNative = b;
     previousLogical = d;
     spans.push({ logicalRange: declaration.logicalRange });
   }
-  requireEvidence(native.slice(previousNative) === text.slice(previousLogical));
+  requireEvidence(native.slice(previousNative) === restored.slice(previousLogical));
   return pdfDeclarationLines(text, pdfSourceLines(text), spans);
 }

@@ -313,6 +313,31 @@
                   "index"
                 ]
               },
+              "units": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "page",
+                      "slide",
+                      "sheet",
+                      "section"
+                    ]
+                  },
+                  "indices": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "indices"
+                ]
+              },
               "impact": {
                 "type": "string",
                 "enum": [
@@ -815,6 +840,31 @@
                   "index"
                 ]
               },
+              "units": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "page",
+                      "slide",
+                      "sheet",
+                      "section"
+                    ]
+                  },
+                  "indices": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "indices"
+                ]
+              },
               "impact": {
                 "type": "string",
                 "enum": [
@@ -1221,6 +1271,31 @@
                 "required": [
                   "kind",
                   "index"
+                ]
+              },
+              "units": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "page",
+                      "slide",
+                      "sheet",
+                      "section"
+                    ]
+                  },
+                  "indices": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "indices"
                 ]
               },
               "impact": {
@@ -1700,6 +1775,31 @@
                 "required": [
                   "kind",
                   "index"
+                ]
+              },
+              "units": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "page",
+                      "slide",
+                      "sheet",
+                      "section"
+                    ]
+                  },
+                  "indices": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "indices"
                 ]
               },
               "impact": {

@@ -232,7 +232,7 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
     requireProtocol(object(entry.readingRange) && entry.readingRange.startLine === next && entry.readingRange.endLine === entry.endLine && entry.mapping === 'physical-page-only' && entry.sourceTextArtifact === 'raw.json' && entry.sourceTextPointer === `/pages/${position}/text`);
     requireProtocol(lines[next - 1] === `[page ${page}]`);
     requireProtocol(object(source) && source.page === page && typeof source.text === 'string' && object(source.diagnostics));
-    const declarationLines = validatePdfDeclarations(source.text, source.nativeText, source.declarations);
+    const declarationLines = validatePdfDeclarations(source.text, source.nativeText, source.declarations, source.wrapHyphenOffsets);
     let rasterNote: string | undefined;
     if (source.rasterRegions !== undefined) {
       const regions = source.rasterRegions, sourceLines = pdfSourceLines(source.text).length;

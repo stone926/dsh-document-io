@@ -84,7 +84,8 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
   table?: readonly PdfTableRow[], rasterRegions?: readonly PdfRasterRegion[],
   characters?: readonly PdfiumCharacter[], visualCoverage?: PdfVisualCoverage,
   horizontalStyleRules?: readonly PdfiumBox[], pageWidth = 0,
-  figures?: readonly { bbox: PdfiumBox; start: number; end: number }[]): Generator<[string, PdfLineMapping]> {
+  figures?: readonly { bbox: PdfiumBox; start: number; end: number }[],
+  wrapHyphenLines?: ReadonlySet<number>): Generator<[string, PdfLineMapping]> {
   yield [`[page ${page}]`, { page, origin: 'generated', reason: 'page-marker' }];
   if (rasterRegions?.length) {
     const above = rasterRegions.filter(region => region.placement === 'above-text').length;
@@ -156,6 +157,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
     if (fragment) rules.push('framed-panel-fragment');
     const declarationRange = declarationLines?.get(sourceLine);
     if (declarationRange) rules.push('source-declared-text');
+    if (wrapHyphenLines?.has(sourceLine)) rules.push('pdfium-wrap-hyphen');
     if (inlineSourceRangesUtf16) rules.push('horizontal-glyph-order');
     if (normalized) rules.push('normalize-newlines');
     if (puaMappings) rules.push('font-pua-decode');
