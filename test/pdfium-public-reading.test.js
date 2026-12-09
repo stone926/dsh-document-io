@@ -795,6 +795,11 @@ test('TeX CMEX10 Type1 math glyph table maps standard extensible delimiter and o
   assert.equal(type1MathGlyphText('parenrightbt'), '⎠');
   assert.equal(type1MathGlyphText('bracketlefttp'), '⎡');
   assert.equal(type1MathGlyphText('braceleftmid'), '⎨');
+  assert.equal(type1MathGlyphText('unionmultidisplay'), '⨄');
+  assert.equal(type1MathGlyphText('radicalbt'), '⎷');
+  assert.equal(type1MathGlyphText('hatwide'), 'ˆ');
+  assert.equal(type1MathGlyphText('tildewide'), '˜');
+  assert.equal(type1MathGlyphText('vextendsingle'), '⏐');
   assert.equal(type1MathGlyphText('productdisplay'), '∏');
   assert.equal(type1MathGlyphText('integraldisplay'), '∫');
   assert.equal(type1MathGlyphText('radicalBig'), '√');
