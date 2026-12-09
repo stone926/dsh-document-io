@@ -33,7 +33,7 @@ const options = { uri: route => resourceUri('routes.docx', route), lineWidth: 20
 
 test('the routes of every kind of source object and story are addresses of the route grammar', async () => {
   const graph = await buildGraph(bytes), kinds = new Set(graph.objects.map(object => object.kind));
-  for (const kind of ['paragraph', 'table', 'cell', 'equation', 'field', 'field-fragment', 'link', 'note', 'opaque', 'symbol', 'text', 'textbox', 'content-control', 'object', 'picture']) {
+  for (const kind of ['paragraph', 'table', 'cell', 'equation', 'field', 'field-fragment', 'link', 'note', 'unresolved', 'symbol', 'text', 'textbox', 'content-control', 'object', 'picture']) {
     assert.ok(kinds.has(kind), `the fixture has a ${kind}`);
   }
   assert.deepEqual(new Set(graph.stories.map(story => story.kind)), new Set(['body', 'header', 'textbox', 'footnote']));

@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { SHARP_UNAVAILABLE } from './sharp-runtime.js';
 import { integer, WordContext } from './word-context.js';
+import { ooxmlChartData, ooxmlChartTitle } from './ooxml-charts.js';
+import { ooxmlDiagramOutline } from './ooxml-diagrams.js';
 import { WordDrawings } from './word-drawings.js';
 import { WordEmbeddedFonts } from './word-fonts.js';
 import { WordGraphBuilder } from './word-graph-builder.js';
@@ -382,9 +384,57 @@ function materializeGraphText(builder: WordGraphBuilder, extra: Materialized): v
   materializeWordEquations(builder, extra);
 }
 
+function formatWordChartText(title: string, columns: readonly string[], rows: readonly (readonly string[])[]): string {
+  const cell = (value: string) => value.replace(/\r\n?|\n/gu, ' ').replaceAll('|', '\\|').trim();
+  const lines = [
+    title ? `[chart: ${title}]` : '[chart]',
+    `| ${columns.map(cell).join(' | ')} |`,
+    `| ${columns.map(() => '---').join(' | ')} |`,
+    ...rows.map(row => `| ${row.map(cell).join(' | ')} |`),
+  ];
+  return lines.join('\n');
+}
+
+async function materializeWordChartsAndDiagrams(pkg: WordPackage, builder: WordGraphBuilder, drawings: WordDrawings): Promise<void> {
+  for (const job of drawings.chartJobs) {
+    try {
+      const root = await pkg.tree(job.part);
+      const title = ooxmlChartTitle(root);
+      const data = ooxmlChartData(root);
+      if (data) {
+        job.object.attributes.chart = { ...(title ? { title } : {}), columns: data.columns, rows: data.rows };
+        job.object.attributes.disposition = 'represented';
+        builder.representation(job.object, formatWordChartText(title, data.columns, data.rows));
+        continue;
+      }
+      if (title) job.object.attributes.chart = { title };
+    } catch {
+    }
+    builder.issue(job.object, 'DRAWING_CONTENT_UNSUPPORTED',
+      'Embedded chart has no readable cached series data; inspect the rendered drawing or page image.');
+  }
+  for (const job of drawings.diagramJobs) {
+    try {
+      const root = await pkg.tree(job.part);
+      const outline = ooxmlDiagramOutline(root);
+      if (outline.points.length) {
+        job.object.attributes.diagram = { points: outline.points, truncated: outline.truncated };
+        job.object.attributes.disposition = 'represented';
+        const lines = ['[diagram: text only]', ...outline.points.map(point => `${'  '.repeat(Math.max(0, point.depth - 1))}- ${point.text}`)];
+        builder.representation(job.object, lines.join('\n'));
+        continue;
+      }
+    } catch {
+    }
+    builder.issue(job.object, 'DRAWING_CONTENT_UNSUPPORTED',
+      'Embedded SmartArt diagram has no readable text outline; inspect the rendered drawing or page image.');
+  }
+}
+
 async function materializeReading(pkg: WordPackage, builder: WordGraphBuilder, drawings: WordDrawings, extra: Materialized,
   sourceSha256: string): Promise<void> {
   materializeGraphText(builder, extra);
+  if (drawings.chartJobs.length || drawings.diagramJobs.length) await materializeWordChartsAndDiagrams(pkg, builder, drawings);
   if (drawings.embeddedJobs.length) await materializeEmbeddedObjects(builder, drawings.embeddedJobs, pkg, sourceSha256);
 }
 
@@ -462,7 +512,7 @@ export async function readWordBodyBatches(pkg: WordPackage, options: Omit<WordBu
     await materializeReading(pkg, builder, drawings, extra, sourceSha256);
     project(finishGraph(pkg, builder, extra, sourceSha256, undefined, false), { lines: plain, paragraphs, texts, hasText });
     builder.drainReadingBatch(stream.story);
-    drawings.imageJobs.length = drawings.embeddedJobs.length = 0;
+    drawings.imageJobs.length = drawings.embeddedJobs.length = drawings.chartJobs.length = drawings.diagramJobs.length = 0;
     plain.clear();
     paragraphs = texts = 0;
     hasText = false;

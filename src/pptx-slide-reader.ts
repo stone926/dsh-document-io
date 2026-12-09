@@ -313,8 +313,31 @@ export class PptxSlideReader {
     if (child(graphic, A, 'tbl')) {
       const source = locator + '/table';
       if (!node.gridTrusted) this.warnings.add(`TABLE_GEOMETRY_UNVERIFIED: slide ${slide.page} ${source} has no verified axis-aligned cell coordinates for positioned text association.`);
-      return { box: node.box, items: [this.table(slide,
-        nativeTable(element, slide.page, node.box, source, node.gridTrusted, slide.relationships, slide.slideNumber))] };
+      const table = nativeTable(element, slide.page, node.box, source, node.gridTrusted, slide.relationships, slide.slideNumber);
+      const cellPictureByPart = new Map<string, string>();
+      for (const cell of table.data.table_cells) {
+        for (const image of cell.imageSources ?? []) {
+          const relId = typeof image.relationshipId === 'string' ? image.relationshipId : undefined;
+          const part = typeof image.part === 'string' ? image.part : undefined;
+          if (!relId || !part || image.external === true) continue;
+          let pictureRef = cellPictureByPart.get(part);
+          if (!pictureRef) {
+            const record: PptxPicture = {
+              self_ref: `#/pictures/${this.pictureCount++}`,
+              label: 'picture',
+              content_layer: 'body',
+              prov: [pptxProvenance(slide.page, node.box)],
+              sourceObject: cell.sourceObject ?? source,
+            };
+            slide.structure.pictures.push(record);
+            this.pictures.addRelationship(relId, slide.relationships, slide.part, record);
+            pictureRef = record.self_ref!;
+            cellPictureByPart.set(part, pictureRef);
+          }
+          image.picture = pictureRef;
+        }
+      }
+      return { box: node.box, items: [this.table(slide, table)] };
     }
     const chart = child(graphic, C, 'chart') ?? child(graphic, CX, 'chart');
     if (chart) {

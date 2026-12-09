@@ -118,10 +118,14 @@ export interface EmbeddedEvidence {
 }
 
 export interface EmbeddedJob { object: BuildObject; evidence: EmbeddedEvidence[]; representation: BuildRepresentation }
+export interface ChartJob { object: BuildObject; part: string }
+export interface DiagramJob { object: BuildObject; part: string }
 
 export class WordDrawings implements DrawingReader {
   readonly imageJobs: ImageJob[] = [];
   readonly embeddedJobs: EmbeddedJob[] = [];
+  readonly chartJobs: ChartJob[] = [];
+  readonly diagramJobs: DiagramJob[] = [];
 
   private selected(builder: WordGraphBuilder, element: XmlNode, out: XmlNode[]): void {
     if (element.ns === MARKUP_COMPATIBILITY && element.local === 'AlternateContent') {
@@ -165,7 +169,7 @@ export class WordDrawings implements DrawingReader {
       else if (CHART_NAMESPACES.has(node.ns) && node.local === 'chart') kind = 'chart';
       else if (DIAGRAM_NAMESPACES.has(node.ns) && node.local === 'relIds') kind = 'diagram';
       else if (node.ns === MARKUP_COMPATIBILITY && node.local === 'AlternateContent') kind = 'compatibility-unknown';
-      if (kind === undefined || kind === 'vector-shape' && carriers.has(node)) continue;
+      if (kind === undefined || (kind === 'vector-shape' || kind === 'chart' || kind === 'diagram') && carriers.has(node)) continue;
       let nested = false;
       for (let at: XmlNode | undefined = node; at && !nested; at = at.parent) nested = roots.has(at);
       if (nested) continue;
@@ -173,7 +177,7 @@ export class WordDrawings implements DrawingReader {
       residuals.push({ kind, tag: clarkName(node), locator: builder.locator(node) });
     }
     if (!residuals.length) return false;
-    const object = builder.opaque(element, story, builder.fieldParent(story, parent), ctx, 'DRAWING_CONTENT_UNSUPPORTED',
+    const object = builder.drawing(element, story, builder.fieldParent(story, parent), ctx, 'DRAWING_CONTENT_UNSUPPORTED',
       'Independent drawing shapes, connectors, chart/diagram content or unresolved compatibility content have no reading representation; supported pictures and textbox text are retained separately.');
     const decoration = carried.length === 0 && residuals.length === 1 && residuals[0]!.kind === 'vector-shape'
       && !elements.some(node => node.local === 'OLEObject') ? drawingDecoration(element, elements) : undefined;
@@ -243,9 +247,38 @@ export class WordDrawings implements DrawingReader {
       builder.issue(builder.objects[builder.objects.length - 1]!, 'DRAWING_COMPOSITION_UNRESOLVED',
         'Image/textbox composition is source ordered; absolute layout is not reconstructed.');
     }
-    const residual = this.remainder(builder, element, elements, [...boxes, ...images], story, parent, ctx);
-    if (!images.length && !boxes.length && !residual) {
-      const object = builder.opaque(element, story, parent, ctx, 'DRAWING_UNSUPPORTED', 'Drawing has no supported static image or textbox representation.');
+    const charts = elements.filter(node => CHART_NAMESPACES.has(node.ns) && node.local === 'chart');
+    const diagrams = elements.filter(node => DIAGRAM_NAMESPACES.has(node.ns) && node.local === 'relIds');
+    const resolvedStructured: XmlNode[] = [];
+    for (const chart of charts) {
+      const info = builder.targetInfo(chart);
+      const target = typeof info.target === 'string' && !info.external && builder.pkg.partMap.has(info.target) ? info.target : undefined;
+      if (!target || !target.toLowerCase().endsWith('.xml')) continue;
+      builder.usedParts.add(target);
+      const object = builder.object(chart, 'drawing', story, builder.fieldParent(story, parent), {
+        ...info, drawingKind: 'chart', drawingLocator: builder.locator(element),
+        disposition, excludedFromDefault: ctx.excluded,
+      }, true);
+      this.opaquePlacement(builder, object, element, parent);
+      if (!ctx.excluded) this.chartJobs.push({ object, part: target });
+      resolvedStructured.push(chart);
+    }
+    for (const diagram of diagrams) {
+      const info = builder.targetInfo(diagram);
+      const target = typeof info.target === 'string' && !info.external && builder.pkg.partMap.has(info.target) ? info.target : undefined;
+      if (!target || !target.toLowerCase().endsWith('.xml')) continue;
+      builder.usedParts.add(target);
+      const object = builder.object(diagram, 'drawing', story, builder.fieldParent(story, parent), {
+        ...info, drawingKind: 'diagram', drawingLocator: builder.locator(element),
+        disposition, excludedFromDefault: ctx.excluded,
+      }, true);
+      this.opaquePlacement(builder, object, element, parent);
+      if (!ctx.excluded) this.diagramJobs.push({ object, part: target });
+      resolvedStructured.push(diagram);
+    }
+    const residual = this.remainder(builder, element, elements, [...boxes, ...images, ...resolvedStructured], story, parent, ctx);
+    if (!images.length && !boxes.length && !resolvedStructured.length && !residual) {
+      const object = builder.drawing(element, story, parent, ctx, 'DRAWING_UNSUPPORTED', 'Drawing has no supported static image or textbox representation.');
       this.opaquePlacement(builder, object, element, parent);
     }
   }

@@ -36,6 +36,10 @@ export class SlideObjects {
     if (result.textSource) result.textSource = this.id(result.textSource);
     if (result.textSources) result.textSources = result.textSources.map(source => this.id(source));
     if (result.formulaSource) result.formulaSource = this.id(result.formulaSource);
+    if (result.imageSources?.length) {
+      result.imageSources = result.imageSources.map(image => typeof image.picture === 'string'
+        ? { ...image, picture: this.id(image.picture) } : image);
+    }
     return result;
   }
 
@@ -50,7 +54,9 @@ export class SlideObjects {
       ...(table.formulaPreviews && { formulaPreviews: table.formulaPreviews.map(preview => ({ ...preview, picture: this.id(preview.picture) })) }),
       ...(table.data?.table_cells && { data: { ...table.data, table_cells: table.data.table_cells.map(cell => this.cell(cell)) } }),
       ...(table.imageCells && { imageCells: table.imageCells.map(cell => ({ ...cell,
-        ...(cell.sourceObject && { sourceObject: this.id(cell.sourceObject) }) })) }),
+        ...(cell.sourceObject && { sourceObject: this.id(cell.sourceObject) }),
+        ...(cell.imageSources?.length && { imageSources: cell.imageSources.map(image => typeof image.picture === 'string'
+          ? { ...image, picture: this.id(image.picture) } : image) }) })) }),
     };
     this.mappedTables.set(table, result);
     this.mappedTables.set(result, result);
@@ -90,9 +96,22 @@ export class SlideObjects {
 }
 
 export function standaloneSlidePictureCount(raw: ExtractedStructure, page?: number): number {
-  const tablePreviews = new Set((raw.tables ?? []).flatMap(table => (table.formulaPreviews ?? []).map(preview => preview.picture)));
+  const tablePictures = new Set<string>();
+  for (const table of raw.tables ?? []) {
+    for (const preview of table.formulaPreviews ?? []) tablePictures.add(preview.picture);
+    for (const cell of table.imageCells ?? []) {
+      for (const image of cell.imageSources ?? []) {
+        if (typeof image.picture === 'string') tablePictures.add(image.picture);
+      }
+    }
+    for (const cell of (table.data?.table_cells ?? []) as { imageSources?: Record<string, unknown>[] }[]) {
+      for (const image of cell.imageSources ?? []) {
+        if (typeof image.picture === 'string') tablePictures.add(image.picture);
+      }
+    }
+  }
   return (raw.pictures ?? []).filter(item => (page === undefined || item.prov?.some(prov => prov.page_no === page))
-    && !tablePreviews.has(item.self_ref ?? '')
+    && !tablePictures.has(item.self_ref ?? '')
     && item.equationPreview !== 'complete').length;
 }
 

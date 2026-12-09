@@ -72,11 +72,11 @@ const NO_IDS = Object.freeze([]) as unknown as never[];
 const NO_ISSUES: readonly BuildIssue[] = NO_IDS;
 const SOURCE_READER = Object.freeze({ backend: 'word-source-reader' });
 const PLURALS: Record<string, string> = {
-  text: 'texts', opaque: 'opaque', link: 'links', symbol: 'symbols', textbox: 'textboxes', object: 'objects', 'content-control': 'controls', picture: 'figures',
+  text: 'texts', drawing: 'drawings', unresolved: 'unresolved', link: 'links', symbol: 'symbols', textbox: 'textboxes', object: 'objects', 'content-control': 'controls', picture: 'figures',
 };
-const FIELD_CONTENT = new Set(['field', 'text', 'symbol', 'equation', 'picture', 'object', 'note', 'textbox', 'opaque', 'table']);
-const FIELD_RESULT = new Set(['text', 'symbol', 'equation', 'picture', 'object', 'note', 'textbox', 'opaque', 'table']);
-const UNINTERPRETED_INSTRUCTION = new Set(['symbol', 'equation', 'picture', 'object', 'note', 'textbox', 'opaque', 'table', 'field', 'content-control']);
+const FIELD_CONTENT = new Set(['field', 'text', 'symbol', 'equation', 'picture', 'drawing', 'object', 'note', 'textbox', 'unresolved', 'table']);
+const FIELD_RESULT = new Set(['text', 'symbol', 'equation', 'picture', 'drawing', 'object', 'note', 'textbox', 'unresolved', 'table']);
+const UNINTERPRETED_INSTRUCTION = new Set(['symbol', 'equation', 'picture', 'drawing', 'object', 'note', 'textbox', 'unresolved', 'table', 'field', 'content-control']);
 const PROPERTY_ELEMENTS = new Set(['pPr', 'rPr', 'tblPr', 'tblPrEx', 'tblGrid', 'tcPr', 'trPr', 'sectPr', 'sdtPr', 'sdtEndPr', 'smartTagPr']);
 const TEXT_ELEMENTS = new Map<string, string | undefined>([
   ['t', undefined], ['delText', undefined], ['instrText', undefined], ['delInstrText', undefined],
@@ -280,7 +280,7 @@ export class WordGraphBuilder {
       locator: { kind: 'ooxml', origin: this.origin, part: this.part, nodePath: path },
       childIds: NO_IDS, attributes, representationIds: NO_IDS, issueIds: NO_IDS };
     if (evidence) attributes.sourceXmlKind = 'reserialized-fragment';
-    if (story.value.kind === 'body' && (kind === 'opaque' || kind === 'picture')) {
+    if (story.value.kind === 'body' && (kind === 'drawing' || kind === 'unresolved' || kind === 'picture')) {
       attributes.savedPage = this.savedPageBreaks + 1;
       this.bodySavedPageObjects.push(value);
     }
@@ -327,7 +327,7 @@ export class WordGraphBuilder {
     this.pkg.partMap.get(this.part)!.storyIds.push(value.id);
     if (this.unsupportedMustUnderstand(element)) {
       story.walked = false;
-      this.opaque(element, story, null, this.storyContext(story), 'COMPATIBILITY_UNRESOLVED',
+      this.unresolved(element, story, null, this.storyContext(story), 'COMPATIBILITY_UNRESOLVED',
         'Unknown story MustUnderstand namespace; story is retained as evidence.');
     }
     return { story, created: true };
@@ -396,9 +396,17 @@ export class WordGraphBuilder {
     return selected;
   }
 
-  opaque(element: XmlNode, story: StoryState, parent: BuildObject | null, ctx: WalkContext, code = 'WORD_CONTENT_UNSUPPORTED',
+  drawing(element: XmlNode, story: StoryState, parent: BuildObject | null, ctx: WalkContext, code = 'DRAWING_CONTENT_UNSUPPORTED',
+    message = 'Independent drawing shapes, connectors, chart/diagram content or unresolved compatibility content have no reading representation; supported pictures and textbox text are retained separately.'): BuildObject {
+    const object = this.object(element, 'drawing', story, parent, { tag: clarkName(element),
+      disposition: ctx.excluded ? 'excluded' : 'unresolved', excludedFromDefault: ctx.excluded }, true);
+    this.issue(object, code, message);
+    return object;
+  }
+
+  unresolved(element: XmlNode, story: StoryState, parent: BuildObject | null, ctx: WalkContext, code = 'WORD_CONTENT_UNSUPPORTED',
     message = 'Unsupported Word content subtree is retained as source evidence.'): BuildObject {
-    const object = this.object(element, 'opaque', story, parent, { tag: clarkName(element),
+    const object = this.object(element, 'unresolved', story, parent, { tag: clarkName(element),
       disposition: ctx.excluded ? 'excluded' : 'unresolved', excludedFromDefault: ctx.excluded }, true);
     this.issue(object, code, message);
     return object;
@@ -407,14 +415,14 @@ export class WordGraphBuilder {
   propertyContent(element: XmlNode, story: StoryState, parent: BuildObject | null, ctx: WalkContext): void {
     for (const subtree of element.children) {
       if (contentBearing(subtree, undefined)) {
-        this.opaque(subtree, story, parent, ctx, 'PROPERTY_CONTENT_UNSUPPORTED',
+        this.unresolved(subtree, story, parent, ctx, 'PROPERTY_CONTENT_UNSUPPORTED',
           'Unexpected content-bearing subtree within Word properties is preserved; it was not flattened as ordinary text.');
       }
     }
   }
 
   targetInfo(element: XmlNode): Attributes {
-    const id = attr(element, 'id') || attr(element, 'embed') || attr(element, 'link');
+    const id = attr(element, 'id') || attr(element, 'embed') || attr(element, 'link') || attr(element, 'dm');
     const relation = id === undefined ? undefined : this.pkg.relationships.get(this.part)?.get(id);
     if (!relation) return { relationshipId: id ?? null, relationshipStatus: 'missing' };
     return { relationshipId: id, target: relation.part ?? relation.target, external: relation.external,
@@ -546,7 +554,7 @@ export class WordGraphBuilder {
         this.fieldEvidence(frame.object, locator);
         this.finalizeField(frame.object);
       }
-    } else this.opaque(element, story, parent, ctx, 'FIELD_BOUNDARY_INVALID', 'Field delimiter has no matching field begin.');
+    } else this.unresolved(element, story, parent, ctx, 'FIELD_BOUNDARY_INVALID', 'Field delimiter has no matching field begin.');
   }
 
   private section(element: XmlNode, story: StoryState): void {
@@ -563,7 +571,7 @@ export class WordGraphBuilder {
 
   textboxAnchor(element: XmlNode, story: StoryState, parent: BuildObject | null, ctx: WalkContext): BuildObject {
     return this.unsupportedMustUnderstand(element)
-      ? this.opaque(element, story, parent, ctx, 'COMPATIBILITY_UNRESOLVED', 'Unknown MustUnderstand namespace; subtree interpretation is unresolved.')
+      ? this.unresolved(element, story, parent, ctx, 'COMPATIBILITY_UNRESOLVED', 'Unknown MustUnderstand namespace; subtree interpretation is unresolved.')
       : this.textbox(element, story, parent, ctx);
   }
 
@@ -614,7 +622,7 @@ export class WordGraphBuilder {
             this.propertyContent(item, story, table, ctx);
             continue;
           }
-          this.opaque(item, story, table, ctx, 'TABLE_ROW_CONTENT_UNSUPPORTED', 'Unsupported table row child retained; grid interpretation may be incomplete.');
+          this.unresolved(item, story, table, ctx, 'TABLE_ROW_CONTENT_UNSUPPORTED', 'Unsupported table row child retained; grid interpretation may be incomplete.');
           continue;
         }
         const cellProperties = wordChild(item, 'tcPr');
@@ -648,7 +656,7 @@ export class WordGraphBuilder {
     }
     for (const child of element.children) {
       if (isWord(child) && (child.local === 'tblPr' || child.local === 'tblGrid' || child.local === 'tr')) continue;
-      this.opaque(child, story, table, ctx, 'TABLE_STRUCTURE_UNSUPPORTED', 'Unsupported table structure is preserved; physical row interpretation is partial.');
+      this.unresolved(child, story, table, ctx, 'TABLE_STRUCTURE_UNSUPPORTED', 'Unsupported table structure is preserved; physical row interpretation is partial.');
     }
   }
 
@@ -704,13 +712,13 @@ export class WordGraphBuilder {
   walk(element: XmlNode, story: StoryState, parent: BuildObject | null, ctx: WalkContext): void {
     const namespace = element.ns, tag = element.local;
     if (this.unsupportedMustUnderstand(element)) {
-      this.opaque(element, story, parent, ctx, 'COMPATIBILITY_UNRESOLVED', 'Unknown MustUnderstand namespace; subtree interpretation is unresolved.');
+      this.unresolved(element, story, parent, ctx, 'COMPATIBILITY_UNRESOLVED', 'Unknown MustUnderstand namespace; subtree interpretation is unresolved.');
       return;
     }
     if (namespace === MARKUP_COMPATIBILITY && tag === 'AlternateContent') {
       const selected = this.selectBranch(element);
       if (selected) this.walkChildren(selected, story, parent, ctx);
-      else this.opaque(element, story, parent, ctx, 'COMPATIBILITY_UNRESOLVED', 'No supported AlternateContent branch.');
+      else this.unresolved(element, story, parent, ctx, 'COMPATIBILITY_UNRESOLVED', 'No supported AlternateContent branch.');
       return;
     }
     if (OMML_NAMESPACES.has(namespace)) {
@@ -732,11 +740,11 @@ export class WordGraphBuilder {
           disposition: ctx.excluded ? 'excluded' : 'unresolved', excludedFromDefault: ctx.excluded, style: ctx.style }, true);
         this.equationJobs.push({ object, omml: interpretWordOmml(element, this.context, ctx.paragraphStyle) });
         for (const node of followingContent) this.walk(node, story, parent, ctx);
-      } else this.opaque(element, story, parent, ctx);
+      } else this.unresolved(element, story, parent, ctx);
       return;
     }
     if (!WORD_NAMESPACES.has(namespace)) {
-      this.opaque(element, story, parent, ctx);
+      this.unresolved(element, story, parent, ctx);
       return;
     }
     if (tag === 'p') {
@@ -858,11 +866,11 @@ export class WordGraphBuilder {
     }
     if ((tag === 'separator' || tag === 'continuationSeparator') && story.value.attributes.excludedFromDefault) return;
     if (tag === 'altChunk') {
-      const object = this.opaque(element, story, parent, ctx, 'ALTCHUNK_UNSUPPORTED', 'Imported altChunk content was inventoried but not executed or interpreted.');
+      const object = this.unresolved(element, story, parent, ctx, 'ALTCHUNK_UNSUPPORTED', 'Imported altChunk content was inventoried but not executed or interpreted.');
       Object.assign(object.attributes, this.targetInfo(element));
       return;
     }
-    this.opaque(element, story, parent, ctx);
+    this.unresolved(element, story, parent, ctx);
   }
 }
 

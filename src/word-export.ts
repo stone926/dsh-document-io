@@ -113,7 +113,7 @@ export function wordReadingJson(portable: WordPortableProjection, scope: string)
       object = object.parentId ? objects.get(object.parentId) : undefined;
     }
   }
-  const blockKinds = new Set(['paragraph', 'table', 'textbox', 'equation', 'picture', 'object', 'ole', 'opaque']);
+  const blockKinds = new Set(['paragraph', 'table', 'textbox', 'equation', 'picture', 'drawing', 'object', 'ole', 'unresolved']);
   const blocks = portable.raw.objects.filter(object => blockKinds.has(object.kind)).map(object => ({
     sourceId: object.sourceId, kind: object.kind, route: object.route,
     semantics: semantics.get(object.sourceId),

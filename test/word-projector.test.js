@@ -681,7 +681,7 @@ test('rich source cells share projection, keep formula order, and expose immutab
   assert.ok(projection.blocks.some(item => item.mapping === 'source-table-text'));
 });
 test('every available reference resolves, including missing object previews and non-body story', () => {
-  const graph = fixture(); object(graph, 'p', 'paragraph'); object(graph, 'opaque', 'opaque', 'p', { disposition: 'unresolved' });
+  const graph = fixture(); object(graph, 'p', 'paragraph'); object(graph, 'unresolved', 'unresolved', 'p', { disposition: 'unresolved' });
   const textbox = object(graph, 'box', 'textbox', 'p', { storyRef: 'boxstory' });
   graph.stories.push({ id: 'boxstory', kind: 'textbox', route: 'textboxes/1', rootIds: ['boxp'] });
   const boxp = object(graph, 'boxp', 'paragraph'); graph.stories[0].rootIds.pop(); boxp.storyId = 'boxstory';
@@ -766,15 +766,15 @@ test('explicit zero-based source grid contract maps into one-based rendered coor
 test('unsupported table structure stays in original order with declared grid fallback', () => {
   const graph = fixture(); object(graph, 'table', 'table');
   object(graph, 'cell1', 'cell', 'table', { row: 1, column: 1 }); text(graph, 't1', 'cell1', 'FIRST_CELL');
-  object(graph, 'opaque', 'opaque', 'table', { disposition: 'unresolved' });
+  object(graph, 'unresolved', 'unresolved', 'table', { disposition: 'unresolved' });
   object(graph, 'cell2', 'cell', 'table', { row: 1, column: 2 }); text(graph, 't2', 'cell2', 'LAST_CELL');
   const result = projectWord(graph, options), output = result.lines.join('\n');
   assert.ok(output.includes('[unresolved body/tables/table/recovery.txt]'));
   assert.match(exportWordPortable(graph, 'reading.txt', options).text, /grid structure is unsupported/);
-  assert.ok(output.indexOf('FIRST_CELL') < output.indexOf('[unresolved body/opaques/opaque/recovery.txt]'));
-  assert.ok(output.indexOf('[unresolved body/opaques/opaque/recovery.txt]') < output.indexOf('LAST_CELL'));
+  assert.ok(output.indexOf('FIRST_CELL') < output.indexOf('[unresolved body/unresolveds/unresolved/recovery.txt]'));
+  assert.ok(output.indexOf('[unresolved body/unresolveds/unresolved/recovery.txt]') < output.indexOf('LAST_CELL'));
   const portable = exportWordPortable(graph, 'reading.txt', options);
-  for(const content of [portable.html,portable.markdown]) assert.ok(content.includes('href="'+uri('body/opaques/opaque/recovery.txt')+'"'));
+  for(const content of [portable.html,portable.markdown]) assert.ok(content.includes('href="'+uri('body/unresolveds/unresolved/recovery.txt')+'"'));
 });
 test('portable table export contains full cells and grid widths ignore long inline URI budget', () => {
   const graph = fixture(); object(graph, 'table', 'table', null, { coordinateBase: 1 }, 'body/tables/1');
@@ -792,13 +792,13 @@ test('portable table export contains full cells and grid widths ignore long inli
 });
 test('portable links are serializer-owned; matching literal source URI remains literal', () => {
   const graph = fixture(); object(graph, 'p', 'paragraph');
-  text(graph, 'literal', 'p', uri('body/opaques/o/data.json'));
-  object(graph, 'o', 'opaque', 'p', { disposition: 'unresolved' });
+  text(graph, 'literal', 'p', uri('body/unresolveds/o/data.json'));
+  object(graph, 'o', 'unresolved', 'p', { disposition: 'unresolved' });
   const exported = exportWordPortable(graph, 'reading.txt', options);
-  assert.equal((exported.html.match(/href="docio:\/\/fixture.docx\/body\/opaques\/o\/data.json"/g) ?? []).length, 0);
-  assert.equal((exported.html.match(/href="docio:\/\/fixture.docx\/body\/opaques\/o\/recovery.txt"/g) ?? []).length, 1);
+  assert.equal((exported.html.match(/href="docio:\/\/fixture.docx\/body\/unresolveds\/o\/data.json"/g) ?? []).length, 0);
+  assert.equal((exported.html.match(/href="docio:\/\/fixture.docx\/body\/unresolveds\/o\/recovery.txt"/g) ?? []).length, 1);
   assert.ok(exported.html.startsWith('<!doctype html>'));
-  assert.ok(exported.html.includes('<p>docio://fixture.docx/body/opaques/o/data.json'));
+  assert.ok(exported.html.includes('<p>docio://fixture.docx/body/unresolveds/o/data.json'));
 });
 test('short footnotes keep anchor text and source evidence while separators stay excluded', () => {
   const graph = fixture(); object(graph, 'p', 'paragraph');
@@ -1071,11 +1071,11 @@ test('discretionary hyphens do not add text or empty scripts to Word reading', (
 });
 
 test('generated source markers and long URI tokens remain intact at a narrow preferred width', () => {
-  const g = fixture(); object(g, 'p', 'paragraph'); object(g, 'o', 'opaque', 'p', { disposition: 'unresolved' });
+  const g = fixture(); object(g, 'p', 'paragraph'); object(g, 'o', 'unresolved', 'p', { disposition: 'unresolved' });
   const opts = { uri: route => `docio://${'文档'.repeat(80)}.docx/${route}`, lineWidth: 20 };
   const result = projectWord(g, opts);
-  assert.deepEqual(result.lines, ['[unresolved body/opaques/o/recovery.txt]']);
-  for (const ref of result.references.filter(ref => /opaque/.test(ref.uri))) {
+  assert.deepEqual(result.lines, ['[unresolved body/unresolveds/o/recovery.txt]']);
+  for (const ref of result.references.filter(ref => /unresolved/.test(ref.uri))) {
     assert.ok(!result.lines[0].includes(ref.uri));
     assert.ok(ref.lines.some(range => range.start === 1 && range.end === 1));
   }

@@ -20,11 +20,12 @@
 
 ## 语义建模与恢复边界
 
-- **样式、编号与故事**：`word-context.ts` 解析样式链、主题字体、`rFonts` 字体槽与 ECMA-376 多级编号；脚注、尾注、批注与文本框作为独立 story（短内容在正文内联，长内容以相对路由链接）；同一 `drawingLocator` 绘图容器下含 2 个及以上单段短文本子文本框时，正文投影将其标签收拢至该 `opaque` 绘图标记中并保留各 `textboxes/<id>/reading.txt` 独立可读。主正文存在显式 `<w:lastRenderedPageBreak/>`、`<w:br w:type="page"/>` 或 `<w:pageBreakBefore/>` 标记时，记录 `savedPage` 证据。
+- **样式、编号与故事**：`word-context.ts` 解析样式链、主题字体、`rFonts` 字体槽与 ECMA-376 多级编号；脚注、尾注、批注与文本框作为独立 story（短内容在正文内联，长内容以相对路由链接）；同一 `drawingLocator` 绘图容器下含 2 个及以上单段短文本子文本框时，正文投影将其标签收拢至该 `drawing` 标记中并保留各 `textboxes/<id>/reading.txt` 独立可读。主正文存在显式 `<w:lastRenderedPageBreak/>`、`<w:br w:type="page"/>` 或 `<w:pageBreakBefore/>` 标记时，记录 `savedPage` 证据。
+- **嵌入式图表、SmartArt 与未解析节点**：`word-drawings.ts` 与 `word-graph-build.ts` 复用共享 `ooxml-charts.ts` 与 `ooxml-diagrams.ts` 提取 `word/charts/chart*.xml` 的缓存数据表与 `word/diagrams/data*.xml` 的 SmartArt 层级大纲；矢量绘图节点归类为 `drawing`（路由 `body/drawings/<n>/`），正文直接内联 `[drawing body/drawings/<n>/image.png]`；其余未解析 XML / 兼容性 / `altChunk` 节点归类为 `unresolved`（路由 `body/unresolved/<n>/`）。
 - **字段、修订与隐藏文字**：默认正文采用保存的字段结果及当前视图（`insert`/`moveTo`）；删除/隐藏文字留在 `review/reading.txt`、`review/changes.json` 与原位证据标记中。跨段复杂字段通过 `field-fragment` 保持物理段落归属。
 - **公式与符号**：读取线程内同步解码 OMML（`word-omml.ts`）、无缓存 EQ 字段（`word-eq.ts`）、嵌入 CFB 的 MathType/Equation Editor（`word-mtef*.ts`）与 AxMath（`word-axmath.ts`）；字体绑定符号与嵌入字体 PUA 共用 `symbol-maps.ts` + `font-pua-policy.ts`。
 - **原 DOC 桥接**：`word-original-fields.ts` 按转换副本中唯一配对的书签将原始 DOC 的 OLE 公式、EQ 指令与缓存图片（`doc-field-picture.ts`）绑定到归一化 DOCX 段落，保留双向来源定位与诊断；归一化失败时回退到 `word_binary` 原始二进制图与 `provenance.json`。
-- **图片预览、独立绘图渲染与布局 PDF**：无裁剪的受支持源图可直传原字节；需裁剪、BMP 或 WMF/EMF（Windows 经 Office 子进程 GDI+，跨平台经 `metafile-svg` + Sharp）按需生成内容寻址 PNG。对带源 XML 的 `opaque` 绘图对象（`<story>/opaque/<n>/image.png`），`word-opaque-render.ts` 与 `word-resources.ts` 按需构造去除页眉页脚引用的隔离单图 DOCX 交由 `ctx.officeKit.renderImages` 渲染并由 Sharp 裁去白边后缓存。Word 布局页经 `ctx.officeKit` 转为布局 PDF 后复用 PDFium 渲染页图与提取页文字（路由位于 `layout/` 下，多 DPI 缓存在规范 `layout/pages/<n>/image.png` 的 `variants` 中）。
+- **图片预览、独立绘图渲染与布局 PDF**：无裁剪的受支持源图可直传原字节；需裁剪、BMP 或 WMF/EMF（Windows 经 Office 子进程 GDI+，跨平台经 `metafile-svg` + Sharp）按需生成内容寻址 PNG。对带源 XML 的 `drawing` 绘图对象（`<story>/drawings/<n>/image.png`），`word-drawing-render.ts` 与 `word-resources.ts` 按需构造去除页眉页脚引用并归零浮动定位偏移的隔离单图 DOCX 交由 `ctx.officeKit.renderImages` 渲染，动态加载 Sharp 裁去白边后缓存。Word 布局页经 `ctx.officeKit` 转为布局 PDF 后复用 PDFium 渲染页图与提取页文字（路由位于 `layout/` 下，多 DPI 缓存在规范 `layout/pages/<n>/image.png` 的 `variants` 中）。
 
 ## 主要 Word 资源路由
 
@@ -33,7 +34,7 @@
 | `reading.txt`, `body/reading.txt`, `index.txt`, `objects/index.txt` | 主正文、四段式目录（含标题到段落路由区间桥接与外部故事清单）与全量源对象账本 |
 | `issues.txt`, `diagnostics.json`, `provenance.json`, `source-map.json`, `data.json` | 问题账本、结构化诊断与覆盖率、来源与归一化血统、按行有序来源映射与完整源图 IR |
 | `review/reading.txt`, `review/changes.json` | 修订与隐藏内容视图及源属性 |
-| `body/{paragraphs,tables,equations,figures,objects,fields,opaque,...}/<n>/{reading.txt,data.json,source.xml,image.png,latex.txt,candidate.txt,recovery.txt}` | 对象级局部阅读、XML 证据、公式、预览与恢复入口 |
+| `body/{paragraphs,tables,equations,figures,drawings,objects,fields,unresolved,...}/<n>/{reading.txt,data.json,source.xml,image.png,latex.txt,candidate.txt,recovery.txt}` | 对象级局部阅读、XML 证据、公式、预览与恢复入口 |
 | `{footnotes,endnotes,comments,headers,footers,textboxes}/<id>/reading.txt` | 附属 story 独立阅读叶 |
 | `layout/{index.txt,meta.json,recovery.txt}`, `layout/pages/<n>/{image.png,reading.txt}` | Office 布局页目录、页图与派生页文字 |
 | `binary/{reading.txt,index.txt,issues.txt,diagnostics.json,data.json,source-map.json}`, `binary/fields/*`, `binary/storages/<n>/*` | 原始 DOC 二进制兜底正文、原始字段公式与 CFB ObjectPool 证据 |

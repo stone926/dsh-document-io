@@ -698,7 +698,7 @@ test('Word window facts and the issue ledger preserve source responsibility loss
   g.issues=Array.from({length:24},(_,i)=>({id:`i${i}`,code:'EMBEDDED_OBJECT_UNINTERPRETED',sourceId:`missing${i}`,message:'Stored object content has no text.',knownLoss:false}));
   for (let i=0;i<24;i++) {
    g.objects[0].childIds.push(`missing${i}`);
-   g.objects.push({sourceId:`missing${i}`,kind:'opaque',storyId:'body',parentId:g.objects[0].sourceId,route:`body/objects/${i+1}`,locator:{part:'word/document.xml',nodePath:[0,i+1]},
+   g.objects.push({sourceId:`missing${i}`,kind:'unresolved',storyId:'body',parentId:g.objects[0].sourceId,route:`body/objects/${i+1}`,locator:{part:'word/document.xml',nodePath:[0,i+1]},
     childIds:[],attributes:{disposition:'unresolved'},representationIds:[],issueIds:[`i${i}`]});
   }
  });
@@ -719,7 +719,7 @@ test('Word marker paths open text evidence relative to the root', async t => {
  });
  const markers = [
   ['image unavailable', object('picture', 'body/figures/1', {disposition: 'unresolved'})],
-  ['drawing not rendered', object('opaque', 'body/opaque/1', {disposition: 'unresolved'})],
+  ['drawing not rendered', object('drawing', 'body/drawings/1', {disposition: 'unresolved'})],
   ['equation unreadable', object('equation', 'body/equations/1', {disposition: 'unresolved'})],
   ['field result missing', object('field', 'body/fields/1', {disposition: 'unresolved', resultStatus: 'missing'})],
  ];
@@ -728,7 +728,7 @@ test('Word marker paths open text evidence relative to the root', async t => {
    g.objects[0].childIds.push(item.sourceId);
    g.objects.push(item);
   }
-  g.issues.push({id: 'drawing', code: 'DRAWING_CONTENT_UNSUPPORTED', sourceId: 'opaque', message: 'Opaque drawing.'});
+  g.issues.push({id: 'drawing', code: 'DRAWING_CONTENT_UNSUPPORTED', sourceId: 'drawing', message: 'Unrendered drawing.'});
   g.objects[0].childIds.push('note');
   g.objects.push(object('note', 'body/notes/1', {disposition: 'represented', storyRef: 'comment', noteId: '2'}));
   const comment = { ...object('paragraph', 'comments/2/paragraphs/1', {}), parentId: null,

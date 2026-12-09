@@ -62,7 +62,7 @@ class BinaryBody {
     const { sha256 } = this.source;
     const ordinal = (this.counts.get(kind) ?? 0) + 1;
     this.counts.set(kind, ordinal);
-    const plural = kind === 'opaque' ? kind : kind === 'picture' ? 'figures' : kind + 's';
+    const plural = kind === 'unresolved' ? kind : kind === 'picture' ? 'figures' : kind + 's';
     const route = `binary/body/${plural}/${ordinal}`;
     const locator = generated ? { kind: 'generated-diagnostic', origin: 'original-binary', sourceSha256: sha256 }
       : { kind: 'doc-binary', origin: 'original-binary', stream: 'WordDocument', cpStart, cpEnd, ranges, precision: 'stream-byte-range' };
@@ -252,7 +252,7 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
         if (code === 0x14) fields[fields.length - 1] = true;
         else fields.pop();
       } else {
-        const marker = body.object('opaque', `[DOC orphan field control 0x${hex(code, 2)}]`, [range], cp, cp + 1, paragraph, { partial: true });
+        const marker = body.object('unresolved', `[DOC orphan field control 0x${hex(code, 2)}]`, [range], cp, cp + 1, paragraph, { partial: true });
         body.issue('DOC_FIELD_CONTROL_INVALID', 'Malformed field control remains visible; no instruction was evaluated.', marker);
       }
       body.object('text', `\\u${hex(code, 4)}`, [range], cp, cp + 1, paragraph, { excluded: true });
@@ -319,7 +319,7 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
   flush();
   paragraph.locator.cpEnd = parsed.mainChars;
   if (fields.length) {
-    const marker = body.object('opaque', '[DOC unterminated field; instruction withheld]', [], parsed.mainChars, parsed.mainChars, paragraph,
+    const marker = body.object('unresolved', '[DOC unterminated field; instruction withheld]', [], parsed.mainChars, parsed.mainChars, paragraph,
       { partial: true, generated: true });
     body.issue('DOC_FIELD_CONTROL_INVALID', 'Unterminated field instructions remain excluded; saved results are not evaluated.', marker);
   }
@@ -343,7 +343,7 @@ export async function scanBinaryDoc(source: OriginalDocSource, parsed: DocTextPi
   }
   for (const warning of source.file.warnings) body.issue('DOC_CFB_RECOVERY', warning);
   if (parsed instanceof DocBinaryTextError) {
-    const marker = body.object('opaque', '[DOC binary text unavailable: ' + parsed.message + ']', [], 0, 0, undefined,
+    const marker = body.object('unresolved', '[DOC binary text unavailable: ' + parsed.message + ']', [], 0, 0, undefined,
       { partial: true, generated: true });
     body.issue('DOC_BINARY_TEXT_UNAVAILABLE', parsed.message, marker, { offset: parsed.offset,
       stream: parsed.stream === 'Table' ? source.tableName : parsed.stream });

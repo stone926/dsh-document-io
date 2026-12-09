@@ -827,9 +827,9 @@ test('Word issue alerts carry impact, count and the lines of their source object
   }, {
     ...graph.objects[0],
     sourceId: 'o',
-    kind: 'opaque',
+    kind: 'drawing',
     parentId: 'q',
-    route: 'body/opaque/1',
+    route: 'body/drawings/1',
     childIds: [],
     attributes: { disposition: 'unresolved' },
   });
@@ -842,7 +842,7 @@ test('Word issue alerts carry impact, count and the lines of their source object
   );
   const options = { uri: route => `docio://facts.docx/${route}`, lineWidth: 120 };
   const reading = projectWord(graph, options);
-  assert.deepEqual(reading.lines, ['symbol text', '[drawing not rendered body/opaque/1/recovery.txt]']);
+  assert.deepEqual(reading.lines, ['symbol text', '[drawing not rendered body/drawings/1/recovery.txt]']);
 
   const group = reading.alerts.find(alert => alert.code === 'SYMBOL_PUA_DECODED');
   assert.equal(group.message, 'Source issue SYMBOL_PUA_DECODED; see issues.txt.');
@@ -853,7 +853,7 @@ test('Word issue alerts carry impact, count and the lines of their source object
   const drawing = reading.alerts.find(alert => alert.code === 'DRAWING_CONTENT_UNSUPPORTED');
   assert.deepEqual([drawing.impact, drawing.count, drawing.lines], ['blocking', 1, [{ start: 2, end: 2 }]]);
 
-  const named = reading.references.filter(reference => reference.uri.includes('/body/opaque/1/'));
+  const named = reading.references.filter(reference => reference.uri.includes('/body/drawings/1/'));
   assert.deepEqual(named.map(reference => [reference.inline, reference.lines]), [
     [true, [{ start: 2, end: 2 }]],
     [true, [{ start: 2, end: 2 }]],
@@ -866,7 +866,7 @@ test('Word issue alerts carry impact, count and the lines of their source object
   ]);
   assert.ok(evidence.every(reference => reference.lines === undefined && reference.scope === undefined));
 
-  const recovery = projectWordResource(graph, 'body/opaque/1/recovery.txt', options);
+  const recovery = projectWordResource(graph, 'body/drawings/1/recovery.txt', options);
   assert.ok(recovery.references.length >= 1);
   for (const reference of recovery.references) {
     assert.equal(reference.inline, true, reference.label);

@@ -177,26 +177,26 @@ function floatingAnchor(object: WordObject): string | undefined {
   if (record(layout) && layout.kind === 'floating' && typeof layout.anchorParagraphId === 'string') return layout.anchorParagraphId;
 }
 
-function opaqueDrawingGroups(ctx: Context): NonNullable<Context['opaqueGroups']> {
-  if (ctx.opaqueGroups) return ctx.opaqueGroups;
-  const result: NonNullable<Context['opaqueGroups']> = { byOpaqueId: new Map(), swallowedAnchors: new Set() };
-  ctx.opaqueGroups = result;
+function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']> {
+  if (ctx.drawingGroups) return ctx.drawingGroups;
+  const result: NonNullable<Context['drawingGroups']> = { byDrawingId: new Map(), swallowedAnchors: new Set() };
+  ctx.drawingGroups = result;
   if (ctx.portable || ctx.options.review) return result;
-  const opaqueByLocator = new Map<string, WordObject | null>();
+  const drawingByLocator = new Map<string, WordObject | null>();
   for (const object of ctx.objects.values()) {
-    if (object.kind !== 'opaque' || excluded(object)) continue;
+    if (object.kind !== 'drawing' || excluded(object)) continue;
     const locator = drawingLocatorKey(object.attributes.drawingLocator);
     if (!locator) continue;
     const isDrawing = (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED');
     if (!isDrawing) continue;
-    opaqueByLocator.set(locator, opaqueByLocator.has(locator) ? null : object);
+    drawingByLocator.set(locator, drawingByLocator.has(locator) ? null : object);
   }
-  if (!opaqueByLocator.size) return result;
+  if (!drawingByLocator.size) return result;
   const anchorsByLocator = new Map<string, { anchor: WordObject; story: WordStory }[]>();
   for (const object of ctx.objects.values()) {
     if (excluded(object) || typeof object.attributes.storyRef !== 'string') continue;
     const locator = drawingLocatorKey(object.attributes.drawingLocator);
-    if (!locator || !opaqueByLocator.get(locator)) continue;
+    if (!locator || !drawingByLocator.get(locator)) continue;
     const story = ctx.stories.get(object.attributes.storyRef);
     if (!story || story.kind !== 'textbox') continue;
     const list = anchorsByLocator.get(locator) ?? [];
@@ -205,7 +205,7 @@ function opaqueDrawingGroups(ctx: Context): NonNullable<Context['opaqueGroups']>
   }
   for (const [locator, anchors] of anchorsByLocator) {
     if (anchors.length < 2) continue;
-    const opaque = opaqueByLocator.get(locator)!;
+    const drawing = drawingByLocator.get(locator)!;
     const labels: string[] = [];
     let allShort = true;
     for (const { story } of anchors) {
@@ -214,7 +214,7 @@ function opaqueDrawingGroups(ctx: Context): NonNullable<Context['opaqueGroups']>
         const root = ctx.objects.get(rootId);
         if (!root || excluded(root)) continue;
         if (root.kind !== 'paragraph') { allShort = false; break; }
-        const parts = segments(root, ctx, new Set([opaque.sourceId]));
+        const parts = segments(root, ctx, new Set([drawing.sourceId]));
         if (parts.some(part => part.tableBlock || part.decorations?.length || /\S|　/u.test(part.text))) {
           visibleRoots.push({ root, parts });
         }
@@ -227,14 +227,14 @@ function opaqueDrawingGroups(ctx: Context): NonNullable<Context['opaqueGroups']>
       labels.push(text);
     }
     if (!allShort || labels.length < 2) continue;
-    result.byOpaqueId.set(opaque.sourceId, labels);
+    result.byDrawingId.set(drawing.sourceId, labels);
     for (const { anchor } of anchors) result.swallowedAnchors.add(anchor.sourceId);
   }
   return result;
 }
 
 function textboxSegments(owner: WordObject, story: WordStory, ctx: Context, stack: Set<string>): Segment[] {
-  if (opaqueDrawingGroups(ctx).swallowedAnchors.has(owner.sourceId)) return [];
+  if (drawingLabelGroups(ctx).swallowedAnchors.has(owner.sourceId)) return [];
   const blocks = story.rootIds.map(id => {
     const root = ctx.objects.get(id)!;
     const parts = root.kind === 'table' && (!excluded(root) || ctx.options.review)
@@ -404,23 +404,29 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
   if (leaves.has(object.kind)) return marker(object, ctx, 'source text has no admitted representation');
   if (nontext.has(object.kind) || attr.disposition === 'unresolved' && !object.childIds.length) {
     let customLabel: string | undefined;
-    const isDrawingOpaque = object.kind === 'opaque'
+    const isDrawing = object.kind === 'drawing'
       && (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED');
-    if (isDrawingOpaque && !ctx.portable && !ctx.options.review) {
+    const renderableDrawing = isDrawing && Boolean(drawingLocatorKey(attr.drawingLocator)) && hasSourceXml(object);
+    if (isDrawing && !ctx.portable && !ctx.options.review) {
       const details: string[] = [];
       if (typeof attr.savedPage === 'number' && Number.isSafeInteger(attr.savedPage) && attr.savedPage >= 1) {
         details.push(`saved-page ${attr.savedPage}`);
       }
-      const grouped = opaqueDrawingGroups(ctx).byOpaqueId.get(object.sourceId);
+      const grouped = drawingLabelGroups(ctx).byDrawingId.get(object.sourceId);
       if (grouped?.length) {
         details.push(`labels: ${grouped.map(text => JSON.stringify(text)).join(', ')}`);
       }
-      if (details.length) {
+      if (renderableDrawing) {
+        const imageRoute = wordObjectImageRoute(object.route);
+        customLabel = details.length
+          ? `[drawing ${imageRoute}; ${details.join('; ')}]`
+          : `[drawing ${imageRoute}]`;
+      } else if (details.length) {
         customLabel = `[drawing not rendered ${object.route}/recovery.txt; ${details.join('; ')}]`;
       }
     }
     const parts = marker(object, ctx, 'source content is unresolved or unsupported', customLabel);
-    if (isDrawingOpaque && drawingLocatorKey(attr.drawingLocator) && hasSourceXml(object)) {
+    if (renderableDrawing) {
       const imageRoute = wordObjectImageRoute(object.route);
       const imageUri = markerRef(ctx, object, imageRoute, 'Drawing preview', 'image');
       if (parts[0]) {
@@ -428,7 +434,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
         parts[0].evidenceUris = [...(parts[0].evidenceUris ?? []), imageUri];
       }
     }
-    const anchoredTo = (object.kind === 'opaque' || object.kind === 'picture' || object.kind === 'ole' || object.kind === 'object')
+    const anchoredTo = (object.kind === 'drawing' || object.kind === 'unresolved' || object.kind === 'picture' || object.kind === 'ole' || object.kind === 'object')
       ? floatingAnchor(object) : undefined;
     if (anchoredTo) {
       alert(ctx, 'READING_ORDER_ANCHORED',

@@ -4,6 +4,33 @@ import { DocumentError } from './errors.js';
 const TRIM_PAD_PX = 16;
 const WHITE = { r: 255, g: 255, b: 255, alpha: 1 };
 
+function normalizeTopLevelVmlStyle(style: string): string {
+  return style
+    .replace(/(^|;)\s*(?:margin-left|margin-top|left|top)\s*:[^;"]*/giu, '$1')
+    .replace(/;{2,}/gu, ';')
+    .replace(/^;|;$/gu, '');
+}
+
+export function normalizeDrawingForIsolatedCanvas(drawingXml: string): string {
+  let normalized = drawingXml
+    .replace(/<((?:[A-Za-z_][\w.-]*:)?)positionH\b[^>]*>[\s\S]*?<\/\1positionH>/gu,
+      '<$1positionH relativeFrom="margin"><$1posOffset>0</$1posOffset></$1positionH>')
+    .replace(/<((?:[A-Za-z_][\w.-]*:)?)positionV\b[^>]*>[\s\S]*?<\/\1positionV>/gu,
+      '<$1positionV relativeFrom="margin"><$1posOffset>0</$1posOffset></$1positionV>');
+  if (/<(?:[A-Za-z_][\w.-]*:)?pict\b/u.test(normalized)) {
+    let replacedTopVml = false;
+    normalized = normalized.replace(
+      /(<(?:[A-Za-z_][\w.-]*:)?(?:group|shape|rect|oval|line|polyline|arc|curve|roundrect)\b[^>]*?\bstyle=")([^"]*)(")/iu,
+      (full, before: string, style: string, after: string) => {
+        if (replacedTopVml) return full;
+        replacedTopVml = true;
+        return `${before}${normalizeTopLevelVmlStyle(style)}${after}`;
+      },
+    );
+  }
+  return normalized;
+}
+
 export function buildIsolatedDrawingDocx(packageBytes: Buffer, drawingXml: string, maxBytes: number): Buffer {
   const entries = unzipSync(new Uint8Array(packageBytes.buffer, packageBytes.byteOffset, packageBytes.byteLength));
   const documentEntry = entries['word/document.xml'];
@@ -25,7 +52,8 @@ export function buildIsolatedDrawingDocx(packageBytes: Buffer, drawingXml: strin
   const sectMatch = new RegExp(`<${escapedPrefix}sectPr\\b[\\s\\S]*<\\/${escapedPrefix}sectPr>`, 'u').exec(bodyContent);
   const refPattern = new RegExp(`<${escapedPrefix}(?:header|footer)Reference\\b[^>]*\\/>`, 'gu');
   const sectPr = (sectMatch ? sectMatch[0] : '').replace(refPattern, '');
-  const isolatedXml = `${prefix}<${wordPrefix}p><${wordPrefix}r>${drawingXml}</${wordPrefix}r></${wordPrefix}p>${sectPr}${suffix}`;
+  const normalizedDrawing = normalizeDrawingForIsolatedCanvas(drawingXml);
+  const isolatedXml = `${prefix}<${wordPrefix}p><${wordPrefix}r>${normalizedDrawing}</${wordPrefix}r></${wordPrefix}p>${sectPr}${suffix}`;
   entries['word/document.xml'] = strToU8(isolatedXml);
   const output = Buffer.from(zipSync(entries));
   if (output.length > maxBytes) {

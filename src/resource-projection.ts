@@ -286,6 +286,34 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
           const { imageRoute, metaRoute, reason } = publishFigure(Number(match[1]), base, slide);
           return [{ row, column, picture: slideObjects.id(picture), resource: imageRoute ?? metaRoute, ...(reason && { limitation: reason }) }];
         });
+        const publishedTablePictures = new Map<string, string>();
+        const tableCellPictureRoute = (pictureRef: unknown): string | undefined => {
+          if (typeof pictureRef !== 'string') return;
+          const match = PICTURE_REF.exec(pictureRef);
+          if (!match) return;
+          const cached = publishedTablePictures.get(pictureRef);
+          if (cached !== undefined) return cached || undefined;
+          const { imageRoute } = publishFigure(Number(match[1]), base, slide);
+          publishedTablePictures.set(pictureRef, imageRoute ?? '');
+          return imageRoute;
+        };
+        const sourceCells = (source.data?.table_cells ?? []) as import('./grid-types.js').TableCell[];
+        const targetCells = (table.data?.table_cells ?? []) as import('./grid-types.js').TableCell[];
+        for (let i = 0; i < sourceCells.length; i++) {
+          const srcImages = sourceCells[i]?.imageSources;
+          const dstCell = targetCells[i];
+          if (!srcImages?.length || !dstCell) continue;
+          const dstImages = dstCell.imageSources ?? srcImages;
+          const updated = dstImages.map((img, idx) => {
+            const route = tableCellPictureRoute(srcImages[idx]?.picture ?? img.picture);
+            return route ? { ...img, route } : img;
+          });
+          dstCell.imageSources = updated;
+          if (dstCell.visualOnly && !dstCell.rawText?.trim()) {
+            const routes = [...new Set(updated.map(img => typeof img.route === 'string' ? img.route : '').filter(Boolean))];
+            if (routes.length) dstCell.text = `[image cell ${routes.join(', ')}]`;
+          }
+        }
         const directory = `${base}/tables/${id}`;
         const route = `${directory}/grid.txt`, dataRoute = `${directory}/data.json`;
         const grid = projectTable(table, { ...owner.config.grid, tableId: id, maxViewBytes: owner.config.maxViewBytes,

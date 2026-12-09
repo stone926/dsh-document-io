@@ -400,7 +400,7 @@ function recoveryRoutes(object: WordObject, ctx: Context) {
     const originalField = preview.wordPreview?.field !== undefined;
     routes.push({ route: wordObjectImageRoute(object.route), kind: 'saved-preview',
       containsPayload: originalField ? 'verified' : 'unverified', mapping: originalField ? 'original-doc-field' : 'saved-source-preview' });
-  } else if (object.kind === 'opaque' && Boolean(object.attributes.drawingLocator) && hasSourceXml(object)
+  } else if (object.kind === 'drawing' && Boolean(object.attributes.drawingLocator) && hasSourceXml(object)
     && (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED')) {
     routes.push({ route: wordObjectImageRoute(object.route), kind: 'isolated-drawing-render',
       containsPayload: 'verified', mapping: 'source-object' });

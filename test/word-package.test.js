@@ -93,10 +93,10 @@ test('each element holds the namespace bindings in force at it, and its XML evid
   assert.deepEqual(leaf.scope, inner.scope);
   assert.equal(inner.scope.get('q'), 'urn:inner');
   assert.equal(clear.scope.get(''), 'urn:default');
-  const [opaque] = objectsOf(await buildGraph(bytes), 'opaque');
-  assert.deepEqual(opaque.locator.nodePath, nodePath(outer));
-  assert.equal(opaque.attributes.sourceXmlKind, 'reserialized-fragment');
-  const evidence = await parseXml((await sourceXmlOf(bytes, [opaque])).get(opaque));
+  const [unresolved] = objectsOf(await buildGraph(bytes), 'unresolved');
+  assert.deepEqual(unresolved.locator.nodePath, nodePath(outer));
+  assert.equal(unresolved.attributes.sourceXmlKind, 'reserialized-fragment');
+  const evidence = await parseXml((await sourceXmlOf(bytes, [unresolved])).get(unresolved));
   assert.equal(evidence.children[0].scope.get('q'), 'urn:inner');
   assert.equal(evidence.children[0].children[0].scope.get('q'), 'urn:inner');
   assert.equal(evidence.children[1].scope.get('q'), 'urn:outer');

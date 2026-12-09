@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Ptr } from '@embedpdf/engine-runtime';
 import { decodePdfFontNameBytes } from './font-charset.js';
+import { inspectFontBuffer } from './font-sfnt.js';
 import type { PdfiumRuntime } from './pdfium-engine-runtime.js';
 import { symbolFontTable } from './symbol-maps.js';
 
@@ -68,28 +69,51 @@ export function pdfiumBaseFont(runtime: PdfiumRuntime, font: Ptr) {
   return pdfiumName(runtime, (pointer, size) => runtime.fontSizes.baseName(font, pointer, size));
 }
 
+function embeddedTrueTypeName(runtime: PdfiumRuntime, pointer: Ptr, size: number, encoding: ReturnType<typeof declaredEncoding>): string | undefined {
+  if (!encoding) return;
+  try {
+    const faces = inspectFontBuffer(Buffer.from(runtime.mem.readBytes(pointer, size)));
+    if (faces.length !== 1) return;
+    const face = faces[0]!;
+    const psName = face.postScriptNames.find(name => declaredEncoding(name) === encoding);
+    const matchedName = psName ?? face.families.find(name => declaredEncoding(name) === encoding);
+    if (!matchedName) return;
+    const conflictingFamily = face.families.some(name => {
+      const resolved = declaredEncoding(name);
+      return resolved !== undefined && resolved !== encoding;
+    });
+    if (!conflictingFamily) return matchedName;
+  } catch {
+  }
+}
+
 function embeddedPostScriptName(runtime: PdfiumRuntime, pointer: Ptr, size: number, baseFont: string): string | undefined {
   const { api } = runtime;
   const encoding = declaredEncoding(baseFont);
   if (!encoding) return;
   const document = api.FPDF_CreateNewDocument();
-  if (!document) return;
-  try {
-    const inspected = api.FPDFText_LoadFont(document, pointer, size, PDFIUM_TYPE1_FONT, true);
-    if (!inspected) return;
+  if (document) {
     try {
-      if (api.FPDFFont_GetIsEmbedded(inspected) !== 1) return;
-      const postScriptName = pdfiumBaseFont(runtime, inspected);
-      if (declaredEncoding(postScriptName) !== encoding) return;
-      const family = pdfiumName(runtime, (buffer, length) => runtime.fontSizes.familyName(inspected, buffer, length));
-      const familyEncoding = declaredEncoding(family);
-      if (familyEncoding === undefined || familyEncoding === encoding) return postScriptName;
+      const inspected = api.FPDFText_LoadFont(document, pointer, size, PDFIUM_TYPE1_FONT, true);
+      if (inspected) {
+        try {
+          if (api.FPDFFont_GetIsEmbedded(inspected) === 1) {
+            const postScriptName = pdfiumBaseFont(runtime, inspected);
+            if (declaredEncoding(postScriptName) === encoding) {
+              const family = pdfiumName(runtime, (buffer, length) => runtime.fontSizes.familyName(inspected, buffer, length));
+              const familyEncoding = declaredEncoding(family);
+              if (familyEncoding === undefined || familyEncoding === encoding) return postScriptName;
+            }
+          }
+        } finally {
+          api.FPDFFont_Close(inspected);
+        }
+      }
     } finally {
-      api.FPDFFont_Close(inspected);
+      api.FPDF_CloseDocument(document);
     }
-  } finally {
-    api.FPDF_CloseDocument(document);
   }
+  return embeddedTrueTypeName(runtime, pointer, size, encoding);
 }
 
 export function pdfiumFontEvidence(runtime: PdfiumRuntime, textPage: Ptr, characterIndex: number,
@@ -98,7 +122,7 @@ export function pdfiumFontEvidence(runtime: PdfiumRuntime, textPage: Ptr, charac
   const sourceFont = pdfiumName(runtime, (pointer, size) => api.FPDFText_GetFontInfo(textPage, characterIndex,
     pointer, size, runtime.nullPointer));
   const embedded = api.FPDFFont_GetIsEmbedded(font);
-  if (sourceFont !== baseFont || (embedded !== 0 && embedded !== 1)) return;
+  if (!sourceFont || withoutPdfFontSubset(sourceFont) !== withoutPdfFontSubset(baseFont) || (embedded !== 0 && embedded !== 1)) return;
   if (!declaredEncoding(baseFont)) return;
   return withPdfiumFontBytes<PdfiumFontEvidence>(runtime, font, (pointer, size) => {
     if (!embedded) return { sourceFont, baseFont, embedded: false };

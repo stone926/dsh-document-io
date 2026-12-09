@@ -786,3 +786,17 @@ test('parallel chunk extraction on a 130-page PDF produces identical ordered out
   const mid = await service.readResource({ ...args, resourceUri: head.resourceUri, offset: 193, limit: 3 });
   assert.deepEqual(mid.lines.map(line => line.text), single65.lines.map(line => line.text));
 });
+
+test('TeX CMEX10 Type1 math glyph table maps standard extensible delimiter and operator names', async () => {
+  const { type1MathGlyphText } = await import('../dist/pdf-native-type1-encoding.js');
+  assert.equal(type1MathGlyphText('parenlefttp'), '⎛');
+  assert.equal(type1MathGlyphText('parenleftbt'), '⎝');
+  assert.equal(type1MathGlyphText('parenrighttp'), '⎞');
+  assert.equal(type1MathGlyphText('parenrightbt'), '⎠');
+  assert.equal(type1MathGlyphText('bracketlefttp'), '⎡');
+  assert.equal(type1MathGlyphText('braceleftmid'), '⎨');
+  assert.equal(type1MathGlyphText('productdisplay'), '∏');
+  assert.equal(type1MathGlyphText('integraldisplay'), '∫');
+  assert.equal(type1MathGlyphText('radicalBig'), '√');
+  assert.equal(type1MathGlyphText('unknownGlyph'), undefined);
+});

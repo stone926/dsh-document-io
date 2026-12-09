@@ -393,3 +393,23 @@ test('PPTX projects deterministic stCxn/endCxn connector edges without guessing 
   ]);
   assert.ok(metadata.warnings.some(warning => warning.startsWith('PPTX_DIAGRAM_LAYOUT:')));
 });
+
+test('PPTX table image cells register embedded blip pictures and expose their slide figure route', async t => {
+  const tableXml = `<a:tbl><a:tblGrid><a:gridCol w="2000000"/><a:gridCol w="2000000"/></a:tblGrid>`
+    + `<a:tr h="400000"><a:tc><a:txBody><a:bodyPr/>${paragraph('Header')}</a:txBody></a:tc>`
+    + `<a:tc><a:txBody><a:bodyPr/><a:p/></a:txBody><a:tcPr><a:blipFill><a:blip r:embed="cellImg"/></a:blipFill></a:tcPr></a:tc></a:tr></a:tbl>`;
+  const selectedContent = graphic(50, 1250000, tableXml);
+  const pngBytes = paragraphPreviewPng([[4, 16]]);
+  const { dir, source } = await workspace(t, slideFixture({
+    selectedContent,
+    extraRelationships: [['cellImg', 'image', '../media/cell.png']],
+    extraParts: { 'deck/media/cell.png': pngBytes },
+  }));
+  const { document } = await parse(source, join(dir, 'table-img'), DEFAULTS, { start: 2 });
+  const tbl = document.tables.find(item => item.sourceObject?.includes('shape-50'));
+  assert.ok(tbl);
+  const imgCell = tbl.data.table_cells.find(cell => cell.imageSources?.length);
+  assert.ok(imgCell);
+  assert.equal(typeof imgCell.imageSources[0].picture, 'string');
+  assert.ok(document.pictures.some(pic => pic.self_ref === imgCell.imageSources[0].picture));
+});

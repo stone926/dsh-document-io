@@ -71,7 +71,7 @@ const BINARY_LEAVES = [
 
 const WORD_STORIES = alternatives('headers', 'footers', 'footnotes', 'endnotes', 'comments', 'textboxes');
 const WORD_OBJECTS = alternatives(
-  'paragraphs', 'tables', 'equations', 'figures', 'objects', 'symbols', 'fields', 'field-fragments', 'links', 'texts', 'opaque',
+  'paragraphs', 'tables', 'equations', 'figures', 'drawings', 'objects', 'symbols', 'fields', 'field-fragments', 'links', 'texts', 'unresolved',
   'revisions', 'controls', 'bookmarks', 'notes', 'textboxes',
 );
 const WORD_OBJECT_LEAVES = alternatives(

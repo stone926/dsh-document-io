@@ -12,7 +12,13 @@ export function markdownTableRow(cells: readonly string[]): string { return `| $
 export function markdownTableSeparator(columns: number): string { return markdownTableRow(Array(columns).fill('---')); }
 export const IMAGE_CELL_MARKER = '[image cell]';
 
-export function tableCellText(cell: TableCell): string { return cell.visualOnly && !cell.text.trim() ? IMAGE_CELL_MARKER : cell.text; }
+export function tableCellText(cell: TableCell): string {
+  if (cell.visualOnly && !cell.text.trim()) {
+    const routes = [...new Set((cell.imageSources ?? []).map(img => typeof img.route === 'string' ? img.route : '').filter(Boolean))];
+    return routes.length ? `[image cell ${routes.join(', ')}]` : IMAGE_CELL_MARKER;
+  }
+  return cell.text;
+}
 
 export function tableHeaderLayout(table: TableIR): 'unknown' | 'none' | 'first-row' | 'other' {
   if (table.cellHeaderPolicy !== 'explicit') return 'unknown';

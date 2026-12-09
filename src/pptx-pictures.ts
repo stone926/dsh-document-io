@@ -223,6 +223,16 @@ export class PptxPictures {
     this.entries.push({ pictureIndex, source, reason });
   }
 
+  addRelationship(relationship: string, relations: Relations, owner: string, picture: PptxPicture): void {
+    const pictureIndex = this.entries.length;
+    if (pictureIndex >= this.maxPictures) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Presentation picture inventory exceeds its object budget.', { stage: 'parse' });
+    const relation = relations.get(relationship);
+    const part = this.part(relation);
+    const source = { owner, object: picture.sourceObject, page: picture.prov[0]?.page_no, relationship, part };
+    const reason = relation?.external ? 'embedded-image-external' : !part ? UNAVAILABLE : undefined;
+    this.entries.push({ pictureIndex, source, reason });
+  }
+
   private async prepare(data: Buffer, hash: string, { crop, fillRect }: PictureGeometry): Promise<Picture | Extract<Result, { reason: string }>> {
     const original = crop || fillRect ? undefined : originalWithinBudget(data, this.limits);
     if (original) return originalPicture(data, hash, original);

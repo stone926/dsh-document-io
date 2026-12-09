@@ -17,7 +17,7 @@ export const WORD_ALERT_LINE_RANGE_CAP = 64;
 
 export const containers = new Set(['run', 'hyperlink', 'link', 'revision', 'insert', 'delete', 'moveTo', 'moveFrom', 'content-control', 'sdt', 'field', 'field-fragment', 'math-container', 'smart-tag', 'custom-xml', 'ruby']);
 export const leaves = new Set(['text', 'text-span', 'tab', 'break', 'line-break', 'no-break-hyphen', 'soft-hyphen']);
-export const nontext = new Set(['equation', 'symbol', 'picture', 'ole', 'object', 'opaque', 'altChunk', 'altchunk', 'unknown', 'textbox', 'note-reference', 'comment-reference']);
+export const nontext = new Set(['equation', 'symbol', 'picture', 'drawing', 'ole', 'object', 'unresolved', 'altChunk', 'altchunk', 'unknown', 'textbox', 'note-reference', 'comment-reference']);
 export const segmentation = new Intl.Segmenter('und', { granularity: 'grapheme' });
 
 export type UriResolver = (route: string) => string;
@@ -165,8 +165,8 @@ export interface Context {
   fieldScope?: string;
   fieldRange?: WordObject;
   htmlReferences?: (markup: string, uris: readonly string[]) => string;
-  opaqueGroups?: {
-    byOpaqueId: Map<string, string[]>;
+  drawingGroups?: {
+    byDrawingId: Map<string, string[]>;
     swallowedAnchors: Set<string>;
   };
 }
@@ -439,7 +439,8 @@ export function unresolvedKind(object: WordObject, ctx: Context) {
         issue.code === 'STATIC_IMAGE_UNAVAILABLE' && record(issue.details) && issue.details.failureReason === 'normalized-empty-image');
       return `${floating ? 'floating image' : 'image'} unavailable${convertedEmpty ? ' after DOC conversion' : ''}`;
     }
-    case 'opaque': return (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue =>
+    case 'drawing': return 'drawing not rendered';
+    case 'unresolved': return (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue =>
       issue.code === 'DRAWING_CONTENT_UNSUPPORTED') ? 'drawing not rendered' : 'unresolved';
     case 'equation': return 'equation unreadable';
     case 'field': return object.attributes.resultStatus === 'missing' ? 'field result missing' : 'field incomplete';

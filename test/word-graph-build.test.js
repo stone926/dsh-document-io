@@ -67,16 +67,16 @@ test('alternate content selects one branch and keeps the place of the others', a
   assert.deepEqual(objectsOf(graph, 'text')[0].locator.nodePath, [0, 0, 0, 0, 0, 0]);
 });
 
-test('unsupported compatibility content is one opaque object, not text found by scanning', async () => {
+test('unsupported compatibility content is one unresolved object, not text found by scanning', async () => {
   const body = '<x:p><x:r><x:t>A</x:t></x:r><mc:AlternateContent><mc:Choice Requires="new" xmlns:new="urn:unsupported">'
     + '<new:shape><x:t>do not flatten</x:t></new:shape></mc:Choice></mc:AlternateContent><x:r><x:t>B</x:t></x:r></x:p>';
   const bytes = docx(body), graph = await buildGraph(bytes);
   assert.equal(textOf(graph), 'AB');
   assert.ok(issueCodes(graph).has('COMPATIBILITY_UNRESOLVED'));
-  const opaque = objectsOf(graph, 'opaque');
-  assert.equal(opaque.length, 1);
-  assert.equal(opaque[0].attributes.sourceXmlKind, 'reserialized-fragment');
-  assert.match((await sourceXmlOf(bytes, opaque)).get(opaque[0]), /do not flatten/);
+  const unresolved = objectsOf(graph, 'unresolved');
+  assert.equal(unresolved.length, 1);
+  assert.equal(unresolved[0].attributes.sourceXmlKind, 'reserialized-fragment');
+  assert.match((await sourceXmlOf(bytes, unresolved)).get(unresolved[0]), /do not flatten/);
 });
 
 test('a textbox is a story of its own and its text is read once', async () => {
@@ -109,7 +109,7 @@ test('a grouped plot keeps one residual responsibility and every textbox', async
   const graph = await build(`<x:p><x:r><x:pict><v:group>${geometry}${labels}</v:group></x:pict></x:r></x:p>`);
   assert.equal(textOf(graph), 'txOA');
   assert.equal(objectsOf(graph, 'textbox').length, 4);
-  const residual = objectsOf(graph, 'opaque');
+  const residual = objectsOf(graph, 'drawing');
   assert.equal(residual.length, 1);
   const [object] = residual, entities = object.attributes.drawingResiduals;
   assert.equal(entities.length, 9);
@@ -137,14 +137,14 @@ test('unlabelled title decoration stays in Word evidence outside the heading', a
     + heading(vmlRule, 'VML fallback')
     + heading(vmlRule.replace('<v:rect ', '<v:rect href="#legend" '), 'Linked rule')
     + heading(vmlRule.replace('<wp:docPr ', '<wp:docPr descr="Scale" '), 'Scale'));
-  const graph = await buildGraph(bytes), drawings = objectsOf(graph, 'opaque');
+  const graph = await buildGraph(bytes), drawings = objectsOf(graph, 'drawing');
   assert.deepEqual(drawings.map(drawing => drawing.attributes.drawingDecoration),
     ['behind-text-rule', 'behind-text-rule', undefined, 'behind-text-rule', 'source-flag', 'behind-text-rule', undefined, undefined]);
   assert.match(drawings[5].attributes.drawingResiduals[0].tag, /vml\}rect$/u);
 
   const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
   const result = projectWord(graph, options);
-  const marker = index => `[drawing not rendered ${drawings[index].route}/recovery.txt]`;
+  const marker = index => `[drawing ${drawings[index].route}/image.png]`;
   assert.deepEqual(result.lines, [
     '# Readable title', '# Diagram', marker(2), 'Body', marker(3), '# Explicit decoration', '# VML fallback',
     `# ${marker(6)}Linked rule`, `# ${marker(7)}Scale`,
@@ -173,14 +173,14 @@ test('verified nonwrapping opaque drawings follow the paragraph without splittin
   const bytes = docx(paragraph(vml('none', 'mso-wrap-style:none') + modern('anchor', '<wp:wrapNone/>'))
     + paragraph(modern('inline', '')) + paragraph(modern('anchor', '<wp:wrapSquare/>'))
     + paragraph(vml('square')) + paragraph(vml('none', 'mso-wrap-style:square')));
-  const graph = await buildGraph(bytes), drawings = objectsOf(graph, 'opaque');
+  const graph = await buildGraph(bytes), drawings = objectsOf(graph, 'drawing');
   const anchorParagraphId = objectsOf(graph, 'paragraph')[0].sourceId;
   assert.deepEqual(drawings.map(drawing => drawing.attributes.layout?.basis),
     ['vml-wrap-none', 'drawingml-wrap-none', undefined, undefined, undefined, undefined]);
   assert.deepEqual(drawings.slice(0, 2).map(drawing => drawing.attributes.layout?.anchorParagraphId), [anchorParagraphId, anchorParagraphId]);
   const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
   const result = projectWord(graph, options);
-  const marker = drawing => `[drawing not rendered ${drawing.route}/recovery.txt]`;
+  const marker = drawing => `[drawing ${drawing.route}/image.png]`;
   assert.deepEqual(result.lines, ['<u>12345678</u>', ...drawings.slice(0, 2).map(marker),
     ...drawings.slice(2).map(drawing => `<u>1234</u>${marker(drawing)}<u>5678</u>`)]);
   assert.equal(graph.objects.filter(object => object.kind === 'text' && object.attributes.text === '1234').length, 5);
@@ -196,7 +196,7 @@ test('verified nonwrapping opaque drawings follow the paragraph without splittin
   assert.match(portable.html, /<u>12345678<\/u><br>/u);
 });
 
-test('Word groups single-paragraph textbox labels under their parent drawingLocator, records explicit savedPage, and strips headers/footers in isolated drawing DOCX', async () => {
+test('Word groups single-paragraph textbox labels under their parent drawingLocator, records explicit savedPage, and normalizes isolated drawing DOCX', async () => {
   const wp = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
   const wpg = 'http://schemas.microsoft.com/office/word/2010/wordprocessingGroup';
   const wps = 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape';
@@ -208,24 +208,68 @@ test('Word groups single-paragraph textbox labels under their parent drawingLoca
     + `<x:p><x:r><x:lastRenderedPageBreak/>${drawing}<x:t>Question 1</x:t></x:r></x:p>`;
   const bytes = docx(body);
   const graph = await buildGraph(bytes);
-  const opaque = objectsOf(graph, 'opaque')[0];
-  assert.equal(opaque.attributes.savedPage, 2);
+  const item = objectsOf(graph, 'drawing')[0];
+  assert.equal(item.attributes.savedPage, 2);
   const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
   const result = projectWord(graph, options);
-  assert.ok(result.lines.some(line => line.includes('[drawing not rendered body/opaque/1/recovery.txt; saved-page 2; labels: "A", "B"]')));
+  assert.ok(result.lines.some(line => line.includes('[drawing body/drawings/1/image.png; saved-page 2; labels: "A", "B"]')));
   assert.ok(!result.lines.some(line => line === '[textbox: A]' || line === '[textbox: B]'));
   const { projectWordResource } = await import('../dist/word-projector.js');
-  const rec = projectWordResource(graph, 'body/opaque/1/recovery.txt', options);
+  const rec = projectWordResource(graph, 'body/drawings/1/recovery.txt', options);
   assert.ok(rec.lines.some(line => line.includes('Saved pagination evidence: saved-page 2')));
-  assert.ok(rec.lines.some(line => line.includes('body/opaque/1/image.png')));
-  const { buildIsolatedDrawingDocx } = await import('../dist/word-opaque-render.js');
+  assert.ok(rec.lines.some(line => line.includes('body/drawings/1/image.png')));
+  const { buildIsolatedDrawingDocx, normalizeDrawingForIsolatedCanvas } = await import('../dist/word-drawing-render.js');
   const { unzipSync, zipSync, strFromU8, strToU8 } = await import('fflate');
   const entries = unzipSync(new Uint8Array(bytes));
   const rawXml = strFromU8(entries['word/document.xml']).replace('</x:body>', '<x:sectPr><x:footerReference x:type="default" r:id="rId9"/></x:sectPr></x:body>');
   entries['word/document.xml'] = strToU8(rawXml);
   const withFooter = Buffer.from(zipSync(entries));
-  const isolated = buildIsolatedDrawingDocx(withFooter, '<x:drawing/>', 10 * 1024 * 1024);
+  const floatingDrawing = `<x:drawing><wp:anchor><wp:positionH relativeFrom="page"><wp:posOffset>5000000</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>9000000</wp:posOffset></wp:positionV></wp:anchor></x:drawing>`;
+  const isolated = buildIsolatedDrawingDocx(withFooter, floatingDrawing, 10 * 1024 * 1024);
   const isoXml = strFromU8(unzipSync(new Uint8Array(isolated))['word/document.xml']);
-  assert.ok(isoXml.includes('<x:p><x:r><x:drawing/></x:r></x:p>'));
+  assert.ok(isoXml.includes('<wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>'));
+  assert.ok(isoXml.includes('<wp:positionV relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionV>'));
   assert.ok(!isoXml.includes('footerReference'));
+  const vmlNorm = normalizeDrawingForIsolatedCanvas('<w:pict><v:group style="position:absolute;margin-left:120pt;margin-top:450pt;width:100pt;height:80pt"><v:shape style="left:10;top:20;width:30;height:30"/></v:group></w:pict>');
+  assert.ok(!vmlNorm.includes('margin-left:120pt'));
+  assert.ok(!vmlNorm.includes('margin-top:450pt'));
+  assert.ok(vmlNorm.includes('left:10;top:20'));
+});
+
+test('Word projects embedded OOXML charts and SmartArt diagrams using shared parsers', async () => {
+  const wp = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+  const a = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+  const c = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+  const dgm = 'http://schemas.openxmlformats.org/drawingml/2006/diagram';
+  const r = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const chartXml = `<c:chartSpace xmlns:c="${c}" xmlns:a="${a}"><c:chart>`
+    + `<c:title><c:tx><c:rich><a:p><a:r><a:t>Word Sales</a:t></a:r></a:p></c:rich></c:tx></c:title>`
+    + `<c:plotArea><c:barChart><c:ser><c:tx><c:v>Units</c:v></c:tx>`
+    + `<c:cat><c:strRef><c:strCache><c:ptCount val="2"/><c:pt idx="0"><c:v>Jan</c:v></c:pt><c:pt idx="1"><c:v>Feb</c:v></c:pt></c:strCache></c:strRef></c:cat>`
+    + `<c:val><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>25</c:v></c:pt></c:numCache></c:numRef></c:val>`
+    + `</c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>`;
+  const diagramXml = `<dgm:dataModel xmlns:dgm="${dgm}" xmlns:a="${a}"><dgm:ptLst>`
+    + `<dgm:pt modelId="root" type="doc"/>`
+    + `<dgm:pt modelId="p1"><dgm:t><a:p><a:r><a:t>Plan</a:t></a:r></a:p></dgm:t></dgm:pt>`
+    + `<dgm:pt modelId="p2"><dgm:t><a:p><a:r><a:t>Build</a:t></a:r></a:p></dgm:t></dgm:pt>`
+    + `</dgm:ptLst><dgm:cxnLst><dgm:cxn srcId="root" destId="p1" srcOrd="0"/><dgm:cxn srcId="p1" destId="p2" srcOrd="0"/></dgm:cxnLst></dgm:dataModel>`;
+  const body = `<x:p><x:r><x:drawing xmlns:wp="${wp}" xmlns:c="${c}" xmlns:r="${r}"><wp:inline><a:graphic><a:graphicData uri="${c}"><c:chart r:id="rChart1"/></a:graphicData></a:graphic></wp:inline></x:drawing></x:r></x:p>`
+    + `<x:p><x:r><x:drawing xmlns:wp="${wp}" xmlns:dgm="${dgm}" xmlns:r="${r}"><wp:inline><a:graphic><a:graphicData uri="${dgm}"><dgm:relIds r:dm="rDgm1"/></a:graphicData></a:graphic></wp:inline></x:drawing></x:r></x:p>`;
+  const bytes = docx(body, {
+    extra: { 'word/charts/chart1.xml': chartXml, 'word/diagrams/data1.xml': diagramXml },
+    rels: [
+      ['rChart1', `${r}/chart`, 'charts/chart1.xml', false],
+      ['rDgm1', `${r}/diagramData`, 'diagrams/data1.xml', false],
+    ],
+  });
+  const graph = await buildGraph(bytes);
+  const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
+  const result = projectWord(graph, options);
+  const joined = result.lines.join('\n');
+  assert.ok(joined.includes('[chart: Word Sales]'));
+  assert.ok(joined.includes('| Jan | 10 |'));
+  assert.ok(joined.includes('| Feb | 25 |'));
+  assert.ok(joined.includes('[diagram: text only]'));
+  assert.ok(joined.includes('- Plan'));
+  assert.ok(joined.includes('  - Build'));
 });

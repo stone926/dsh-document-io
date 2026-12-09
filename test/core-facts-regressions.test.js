@@ -309,7 +309,7 @@ function tableGraph() {
   });
   add('cell', 'cell', 'table', 'body/tables/1/cells/1', { row: 1, column: 1 });
   add('paragraph', 'paragraph', 'cell', 'body/paragraphs/2');
-  add('opaque', 'opaque', 'paragraph', 'body/opaque/1', { disposition: 'unresolved' });
+  add('unresolved', 'unresolved', 'paragraph', 'body/unresolved/1', { disposition: 'unresolved' });
   return graph;
 }
 
@@ -326,12 +326,12 @@ test('a Word table HTML leaf binds each reference to the lines that carry its ma
   assert.deepEqual(listed(lineOf('Ordinary paragraph')), []);
   assert.deepEqual(listed(lineOf('[Row 1]')), []);
   const last = leaf.lines.length;
-  assert.match(leaf.lines[last - 1], /<aside>.*body\/opaque\/1\/recovery\.txt.*body\/tables\/1\/recovery\.txt/);
+  assert.match(leaf.lines[last - 1], /<aside>.*body\/unresolved\/1\/recovery\.txt.*body\/tables\/1\/recovery\.txt/);
   assert.deepEqual(listed(last), [
-    'body/opaque/1/data.json',
-    'body/opaque/1/recovery.txt',
     'body/tables/1/data.json',
     'body/tables/1/recovery.txt',
+    'body/unresolved/1/data.json',
+    'body/unresolved/1/recovery.txt',
   ]);
   const tableMarker = leaf.lines.findIndex(line => line === '[unresolved body/tables/1/recovery.txt]') + 1;
   assert.ok(tableMarker > 0 && tableMarker < last);

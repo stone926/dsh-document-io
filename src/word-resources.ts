@@ -18,7 +18,7 @@ import { addWordSourceAlerts, hasOriginalFieldEquations, isBodyReading, isStored
 import type { StoredWordResource } from './word-reading-view.js';
 import { isWordEvidenceRoute, WordEvidenceWindows } from './word-evidence-windows.js';
 import { WordSourceEvidence, wordPackageArtifact, type WordEvidenceSource } from './word-source-evidence.js';
-import { buildIsolatedDrawingDocx, pngDimensions, trimRenderedDrawingPng } from './word-opaque-render.js';
+import { buildIsolatedDrawingDocx, pngDimensions, trimRenderedDrawingPng } from './word-drawing-render.js';
 import { OFFICE_RENDER_MAX_DIMENSION, OFFICE_RENDER_MAX_PIXELS } from './office-host.js';
 import { isPngOf } from './office-static-png.js';
 import { WordBodyWindows } from './word-body-windows.js';
@@ -649,26 +649,26 @@ export class WordResources {
         references: [printedReference(`Rendered page ${page}`, 'image', imageUri, 3)] } };
     }
   }
-  private async renderOpaqueDrawing(bound: BoundResource, ownerRoute: string, route: string): Promise<ResourceRenderResult> {
+  private async renderDrawing(bound: BoundResource, ownerRoute: string, route: string): Promise<ResourceRenderResult> {
     const { state, graph } = await this.loadGraph(bound);
-    const object = graph.objects.find(item => item.route === ownerRoute && item.kind === 'opaque');
+    const object = graph.objects.find(item => item.route === ownerRoute && item.kind === 'drawing');
     if (!object) fail('RESOURCE_NOT_FOUND', 'This Word drawing object does not exist.');
     if (!object.attributes.drawingLocator || !hasSourceXml(object)) {
-      fail('RESOURCE_UNAVAILABLE', 'This Word opaque object has no renderable drawing XML.');
+      fail('RESOURCE_UNAVAILABLE', 'This Word drawing object has no renderable drawing XML.');
     }
     const dpi = bound.args.dpi ?? state.recipe.renderDpi;
     const binding = await this.service.officeHost.bind('renderImages', bound.args.signal);
-    const cacheKey = hash(JSON.stringify(['word-opaque-render-v1', ownerRoute, dpi, binding.generation, state.word?.graphArtifact ?? '']));
+    const cacheKey = hash(JSON.stringify(['word-drawing-render-v2', ownerRoute, dpi, binding.generation, state.word?.graphArtifact ?? '']));
     let stored = state.word?.previews?.[cacheKey];
     let width = 0, height = 0, missingFonts: string[] = [];
     let pngBytes: Buffer;
     if (stored) {
       pngBytes = await this.registry.bytes(state, stored);
-      const dims = await pngDimensions(pngBytes);
+      const dims = pngDimensions(pngBytes);
       width = dims.width;
       height = dims.height;
     } else {
-      const rendered = await this.owner.flights.run(`${state.mount}:word-opaque:${cacheKey}`, async signal => {
+      const rendered = await this.owner.flights.run(`${state.mount}:word-drawing:${cacheKey}`, async signal => {
         const xmlMap = await this.evidence.sourceXml(state, graph, [object], signal);
         const drawingXml = xmlMap.get(object.sourceId);
         if (!drawingXml) fail('RESOURCE_UNAVAILABLE', 'Source XML for this Word drawing is unavailable.');
@@ -686,7 +686,7 @@ export class WordResources {
           maxDimension: Math.min(this.service.config.maxImageDimension, OFFICE_RENDER_MAX_DIMENSION),
           maxBytes: this.service.config.maxImageBytes,
           source: {
-            key: `word-opaque:${state.mount}:${cacheKey}`,
+            key: `word-drawing:${state.mount}:${cacheKey}`,
             version: isolatedVersion,
             bytes: isolated.length,
             read: async () => ({ bytes: isolated, version: isolatedVersion }),
@@ -696,7 +696,7 @@ export class WordResources {
         if (!first?.png?.length) fail('RENDER_FAILED', 'Office converter returned no image for this Word drawing.');
         const trimmed = await trimRenderedDrawingPng(Buffer.from(first.png));
         const artifact = await this.registry.putBytes(state, trimmed.image, 'png');
-        await this.current(bound, 'opaque-drawing-publish', signal);
+        await this.current(bound, 'drawing-render-publish', signal);
         await this.registry.locked(state.mount, current => {
           if (current.word) (current.word.previews ??= {})[cacheKey] ??= artifact;
           return current;
@@ -709,7 +709,7 @@ export class WordResources {
       height = rendered.height;
       missingFonts = rendered.missingFonts;
     }
-    await this.current(bound, 'opaque-drawing-return');
+    await this.current(bound, 'drawing-render-return');
     const fontAlert = missingFonts.length ? missingFontsAlert(missingFonts) : undefined;
     return {
       width,
@@ -723,7 +723,7 @@ export class WordResources {
       source: this.owner.sourceDto(state),
       mount: state.mount,
       resourceUri: this.registry.uri(state.mount, route),
-      representation: 'word-opaque-drawing-image-v1',
+      representation: 'word-drawing-image-v1',
       selectionLabel: `rendered Word drawing ${ownerRoute}`,
       evidenceKind: 'rendered-page',
       label: { format: state.format, evidence: 'rendered page' },
@@ -734,9 +734,9 @@ export class WordResources {
     let state = bound.state;
     if (route && !route.startsWith('layout/')) {
       const binary = route.startsWith('binary/');
-      const opaqueMatch = !binary ? /^(.+\/opaque\/[1-9]\d*)\/image\.png$/u.exec(route) : null;
-      if (opaqueMatch) {
-        return this.renderOpaqueDrawing(bound, opaqueMatch[1]!, route);
+      const drawingMatch = !binary ? /^(.+\/drawings\/[1-9]\d*)\/image\.png$/u.exec(route) : null;
+      if (drawingMatch) {
+        return this.renderDrawing(bound, drawingMatch[1]!, route);
       }
       const preview = !binary ? await this.bodyWindows.preview(state, route) : undefined;
       if (preview) return this.savedPreview(bound, state, { source: { origin: 'original' } }, route, preview, output);
