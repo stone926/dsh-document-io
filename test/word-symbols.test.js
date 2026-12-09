@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { decodeSymbol, symbolFontTable } from '../dist/symbol-maps.js';
 import { materializeSymbol, materializeText } from '../dist/word-symbols.js';
+import { omitWordSoftHyphens } from '../dist/word-projection-core.js';
 import { build, objectsOf } from './word-docx-fixture.js';
 
 for (const [font, byte, expected] of [
@@ -93,3 +94,11 @@ test('PUA symbol codepoint falls back to a unique Symbol font slot when primary 
   assert.equal(obj.attributes.disposition, 'represented');
   assert.equal(out.representations[0].text, '波长λ=500nm');
 });
+
+test('Word projection preserves contextual CJK/numeric soft hyphens and normalizes CJK compatibility and in-word Kangxi radicals', () => {
+  assert.equal(omitWordSoftHyphens('pro­gram'), 'program');
+  assert.equal(omitWordSoftHyphens('3,3­二甲基丁烷'), '3,3-二甲基丁烷');
+  assert.equal(omitWordSoftHyphens('2­3'), '2-3');
+  assert.equal(omitWordSoftHyphens('摘⾃ ⾃ 塚'), '摘自 ⾃ 塚');
+});
+

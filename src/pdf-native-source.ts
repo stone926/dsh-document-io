@@ -1,4 +1,6 @@
 import type { PdfiumCharacter, PdfiumPage } from './pdfium-engine.js';
+import { withoutPdfFontSubset } from './pdfium-engine-font.js';
+import { symbolFontTable } from './symbol-maps.js';
 
 const whitespace = /[\p{White_Space}\u001c-\u001f]/u;
 export const isPdfWhitespace = (text: string) => whitespace.test(text);
@@ -117,4 +119,59 @@ export function normalizePdfWrapHyphens(
     lines,
     offsets,
   };
+}
+
+export function decodePdfSymbolControlBytes(
+  text: string,
+  characters: readonly PdfiumCharacter[] | undefined,
+  declarations: readonly { kind?: string; logicalRange: PdfOffsetRange }[] = [],
+): { replacements: Map<number, string>; lines: Set<number>; controlOffsets: Set<number> } {
+  const replacements = new Map<number, string>();
+  const lines = new Set<number>();
+  const controlOffsets = new Set<number>();
+  if (!characters?.length) return { replacements, lines, controlOffsets };
+  const actualTexts = declarations.filter(decl => decl.kind === 'ActualText');
+  let actualIdx = 0;
+  let offset = 0;
+  let line = 1;
+  let previousCr = false;
+  for (const character of characters) {
+    const start = offset;
+    const end = start + character.text.length;
+    offset = end;
+    while (actualIdx < actualTexts.length && actualTexts[actualIdx]!.logicalRange[1] <= start) actualIdx++;
+    const inActualText = actualIdx < actualTexts.length
+      && actualTexts[actualIdx]!.logicalRange[0] <= start
+      && actualTexts[actualIdx]!.logicalRange[1] >= end;
+    if (!inActualText && !character.generated && character.text.length === 1 && character.fontName) {
+      const code = character.text.charCodeAt(0);
+      const isC1Control = code >= 0x80 && code <= 0x9f;
+      const isUnmappedLegacyByte = Boolean(character.unicodeMapError) && code >= 0x20 && code <= 0xff;
+      if (isC1Control || isUnmappedLegacyByte) {
+        const table = symbolFontTable(withoutPdfFontSubset(character.fontName));
+        const decoded = table?.bytes.get(code);
+        if (decoded) {
+          replacements.set(start, decoded);
+          lines.add(line);
+          if (isC1Control) controlOffsets.add(start);
+        }
+      }
+    }
+    for (const scalar of character.text) {
+      if (scalar === '\r' || scalar === '\n' && !previousCr) line++;
+      previousCr = scalar === '\r';
+    }
+  }
+  return { replacements, lines, controlOffsets };
+}
+
+export function applyPdfSymbolControlReplacements(text: string, replacements: ReadonlyMap<number, string>): string {
+  if (!replacements.size) return text;
+  let result = '';
+  let cursor = 0;
+  for (const [offset, replacement] of replacements) {
+    result += text.slice(cursor, offset) + replacement;
+    cursor = offset + 1;
+  }
+  return result + text.slice(cursor);
 }

@@ -1,5 +1,24 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { readPdfByteString } from './pdf-native-declaration-lex.js';
 import { glyphNameToUnicode } from './font-pua.js';
+import { packagePath } from './package-root.js';
+
+export const TEX_MATH_GLYPH_LIST_FILE = packagePath('dist', 'assets', 'tex-math-glyph-list.json');
+const TEX_MATH_GLYPHS_SHA256 = '52e9898b1c982b5336b734811e6593e3fe3151694c42c0dd205dfc4d625f9085';
+let texMathGlyphs: ReadonlyMap<string, string> | undefined;
+
+function loadTexMathGlyphs(): ReadonlyMap<string, string> {
+  if (texMathGlyphs) return texMathGlyphs;
+  const record = JSON.parse(readFileSync(TEX_MATH_GLYPH_LIST_FILE, 'utf8')) as {
+    version: string; glyphsSha256: string; glyphs: Record<string, string>;
+  };
+  const digest = createHash('sha256').update(JSON.stringify(record.glyphs)).digest('hex');
+  if (record.version !== '1.0' || record.glyphsSha256 !== TEX_MATH_GLYPHS_SHA256 || digest !== TEX_MATH_GLYPHS_SHA256) {
+    throw new Error('TeX math glyph list does not match its locked digest.');
+  }
+  return texMathGlyphs = new Map(Object.entries(record.glyphs));
+}
 
 export interface Type1Glyph { name: string; text: string; programOffset: number }
 export interface Type1Encoding {
@@ -7,137 +26,8 @@ export interface Type1Encoding {
   program(): { glyphs: ReadonlyMap<number, Type1Glyph>; sha256: string } | undefined;
 }
 
-const TYPE1_MATH_GLYPHS: Readonly<Record<string, string>> = {
-  summationdisplay: '∑',
-  summationtext: '∑',
-  summation: '∑',
-  productdisplay: '∏',
-  producttext: '∏',
-  coproductdisplay: '∐',
-  coproducttext: '∐',
-  integraldisplay: '∫',
-  integraltext: '∫',
-  contintegraldisplay: '∮',
-  contintegraltext: '∮',
-  uniondisplay: '⋃',
-  uniontext: '⋃',
-  unionmultidisplay: '⨄',
-  unionmultitext: '⨄',
-  unionsqdisplay: '⨆',
-  unionsqtext: '⨆',
-  intersectiondisplay: '⋂',
-  intersectiontext: '⋂',
-  logicalanddisplay: '⋀',
-  logicalandtext: '⋀',
-  logicalordisplay: '⋁',
-  logicalortext: '⋁',
-  circledotdisplay: '⨀',
-  circledottext: '⨀',
-  circleplusdisplay: '⨁',
-  circleplustext: '⨁',
-  circlemultiplydisplay: '⨂',
-  circlemultiplytext: '⨂',
-  parenleftbig: '(',
-  parenleftBig: '(',
-  parenleftbigg: '(',
-  parenleftBigg: '(',
-  parenrightbig: ')',
-  parenrightBig: ')',
-  parenrightbigg: ')',
-  parenrightBigg: ')',
-  parenlefttp: '⎛',
-  parenleftex: '⎜',
-  parenleftbt: '⎝',
-  parenrighttp: '⎞',
-  parenrightex: '⎟',
-  parenrightbt: '⎠',
-  bracketleftbig: '[',
-  bracketleftBig: '[',
-  bracketleftbigg: '[',
-  bracketleftBigg: '[',
-  bracketrightbig: ']',
-  bracketrightBig: ']',
-  bracketrightbigg: ']',
-  bracketrightBigg: ']',
-  bracketlefttp: '⎡',
-  bracketleftex: '⎢',
-  bracketleftbt: '⎣',
-  bracketrighttp: '⎤',
-  bracketrightex: '⎥',
-  bracketrightbt: '⎦',
-  braceleftbig: '{',
-  braceleftBig: '{',
-  braceleftbigg: '{',
-  braceleftBigg: '{',
-  bracerightbig: '}',
-  bracerightBig: '}',
-  bracerightbigg: '}',
-  bracerightBigg: '}',
-  bracelefttp: '⎧',
-  braceleftmid: '⎨',
-  braceleftbt: '⎩',
-  bracerighttp: '⎫',
-  bracerightmid: '⎬',
-  bracerightbt: '⎭',
-  braceex: '⎪',
-  bracehtipupleft: '⏞',
-  bracehtipupright: '⏞',
-  bracehtipdownleft: '⏟',
-  bracehtipdownright: '⏟',
-  floorleftbig: '⌊',
-  floorleftBig: '⌊',
-  floorleftbigg: '⌊',
-  floorleftBigg: '⌊',
-  floorrightbig: '⌋',
-  floorrightBig: '⌋',
-  floorrightbigg: '⌋',
-  floorrightBigg: '⌋',
-  ceilingleftbig: '⌈',
-  ceilingleftBig: '⌈',
-  ceilingleftbigg: '⌈',
-  ceilingleftBigg: '⌈',
-  ceilingrightbig: '⌉',
-  ceilingrightBig: '⌉',
-  ceilingrightbigg: '⌉',
-  ceilingrightBigg: '⌉',
-  angbracketleftbig: '⟨',
-  angbracketleftBig: '⟨',
-  angbracketleftbigg: '⟨',
-  angbracketleftBigg: '⟨',
-  angbracketrightbig: '⟩',
-  angbracketrightBig: '⟩',
-  angbracketrightbigg: '⟩',
-  angbracketrightBigg: '⟩',
-  slashbig: '/',
-  slashBig: '/',
-  slashbigg: '/',
-  slashBigg: '/',
-  backslashbig: '\\',
-  backslashBig: '\\',
-  backslashbigg: '\\',
-  backslashBigg: '\\',
-  radicalbig: '√',
-  radicalBig: '√',
-  radicalbigg: '√',
-  radicalBigg: '√',
-  radicalbt: '⎷',
-  radicaltp: '⌜',
-  arrowtp: '↑',
-  arrowbt: '↓',
-  arrowdbltp: '⇑',
-  arrowdblbt: '⇓',
-  arrowvertex: '⏐',
-  vextendsingle: '⏐',
-  hatwide: 'ˆ',
-  hatwider: 'ˆ',
-  hatwidest: 'ˆ',
-  tildewide: '˜',
-  tildewider: '˜',
-  tildewidest: '˜',
-};
-
 export function type1MathGlyphText(name: unknown): string | undefined {
-  return typeof name === 'string' && Object.hasOwn(TYPE1_MATH_GLYPHS, name) ? TYPE1_MATH_GLYPHS[name] : undefined;
+  return typeof name === 'string' ? loadTexMathGlyphs().get(name) : undefined;
 }
 
 export function type1GlyphText(name: unknown): string | undefined {

@@ -10,7 +10,7 @@
 
 ## 工作簿解析与预算
 
-- 原生 XLSX 在独立 Node Worker 线程（`xlsx-worker.ts`）中流式解压并解析 XML，保留稀疏单元格记录、公式表达式与保存缓存、数字/日期格式、富文本与符号字体、合并区域、旧式与线程批注以及 DrawingML 形状、锚点图片与嵌入式图表（`xlsx-drawings.ts` 经共享 `ooxml-charts.ts` 提取 `xl/charts/chart*.xml` 的标题与缓存系列数据）。旧式 `.xls` 经 `ctx.officeKit` 归一化为 XLSX 后共用同一解析器。
+- 原生 XLSX 在独立 Node Worker 线程（`xlsx-worker.ts`）中流式解压并解析 XML（`xlsx-zip.ts` 对未设置 UTF-8 标志位的 ZIP 成员名同时提供可逆 `utf-8` / `gb18030` 名称别名），保留稀疏单元格记录、公式表达式与保存缓存、数字/日期格式、富文本与符号字体、合并区域、旧式与线程批注以及 DrawingML 形状、锚点图片与嵌入式图表（`xlsx-drawings.ts` 经共享 `ooxml-charts.ts` 提取 `xl/charts/chart*.xml` 的标题与缓存系列数据）。旧式 `.xls` 经 `ctx.officeKit` 归一化为 XLSX 后共用同一解析器。
 - 所有容量预算均来自宿主 `Config`（`maxInputBytes`、`maxArchiveEntries`、`maxUncompressedBytes`、`maxXmlBytes`、`maxXmlDepth`、`maxXmlNodes`、`maxXmlTextChars`、`maxWorkbookSheets`、`maxWorkbookCells`、`maxSelectedCells`、`maxRangeCells`、`maxWorkbookObjects`、`maxSharedStrings`、`maxSharedStringBytes`、`maxViewBytes`、`maxArtifactBytes`、`grid.maxCellCharacters`、`grid.maxMergeChecks`）。
 - 样式与共享字符串严格按工作簿 OPC 关系解析；默认展开可见工作表，显式 `sheet` 可选中隐藏表，闭合 A1 `range` 受 Excel 边界（`XFD1048576`）与 `maxRangeCells` 约束。
 

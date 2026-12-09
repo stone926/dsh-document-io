@@ -4,6 +4,8 @@ import { posix } from 'node:path';
 import { EbookArchive } from './ebook-archive.js';
 import { prepareEbookMetadataXml } from './ebook-xml.js';
 import { EbookStyles, EbookStylesheetCache, inlineScript, isSmallerInlineStyle, styleHeading, styleIndented, type EbookStyle, type EbookStylesheet } from './ebook-styles.js';
+import { hasPua, isPua, symbolMarker } from './symbol-maps.js';
+import { normalizeUnicodeCjkText } from './unicode-text.js';
 import {
   EBOOK_ATOMIC_LINE_LIMIT, EBOOK_CONTINUATION_MARKER, ebookMarker, ebookParagraph, ebookTableCell, escapeEbookInline, wrapEbookPieces, wrapEbookReading,
   type EbookCellPiece, type EbookReadingPiece,
@@ -336,11 +338,26 @@ class Builder {
     this.stylesheets = new EbookStylesheetCache(lim.objects, this.stylesheetBudget);
   }
   add(section: EbookSection, label: string, input: string | EbookReadingPiece[], blockId = `ebook:/sections/${section.order}/blocks/${section.blocks.length + 1}`) {
-    const parts = (typeof input === 'string' ? [{ text: input }] : input)
+    const cleanedParts = (typeof input === 'string' ? [{ text: input }] : input)
       .map(part => ({ ...part, text: clean(part.text) }));
+    const rawText = cleanedParts.map(part => part.text).join('');
+    if (!rawText.trim()) return;
+    let foundPua = false;
+    const parts = cleanedParts.map(part => {
+      if (part.marker) return part;
+      let next = normalizeUnicodeCjkText(part.text).text;
+      if (hasPua(next)) {
+        foundPua = true;
+        next = Array.from(next, char => isPua(char) ? symbolMarker(char.codePointAt(0)!) : char).join('');
+      }
+      return next === part.text ? part : { ...part, text: next };
+    });
+    if (foundPua) {
+      this.warnings.add('SYMBOL_PUA_UNMAPPED: Private-use characters without a verified Unicode mapping appear as [U+XXXX] markers.');
+      sectionIssue(section, 'SYMBOL_PUA_UNMAPPED');
+    }
     const text = parts.map(part => part.text).join('');
-    if (!text.trim()) return;
-    this.textBytes += Buffer.byteLength(text);
+    this.textBytes += Buffer.byteLength(rawText);
     if (this.textBytes > this.lim.text || this.blocks.length >= this.lim.objects) budget('Electronic book text/object budget exceeded.');
     const locations: EbookLocation[] = [{ section: section.order, href: section.href, coordinateSpace: section.supplemental ? 'ebook-linked-resource' : 'ebook-spine' }];
     const startLine = this.lines.length + 1;
@@ -357,7 +374,7 @@ class Builder {
       }
     }
     this.blocks.push({ blockId, label, startLine, endLine: this.lines.length, locations });
-    section.blocks.push(blockId); this.document.texts.push({ blockId, label, text, locations });
+    section.blocks.push(blockId); this.document.texts.push({ blockId, label, text: rawText, locations });
     return blockId;
   }
   section(id: string, href: string, html: string, options: { xhtml?: boolean; stylesheet?: (href: string) => string | undefined; sourceOffsets?: number[]; spineOrdinal?: number; supplemental?: true; linkedFrom?: { href: string; reference: string } } = {}) {

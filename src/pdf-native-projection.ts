@@ -10,6 +10,7 @@ import { pdfTableSourceRange, renderPdfTableRow, type PdfTableRow } from './pdf-
 import { pdfRasterRegionNote, type PdfRasterRegion } from './pdf-native-raster-regions.js';
 import { charactersBySourceLine, pdfInlineStyles, renderPdfInlineStyles, type PdfInlineStyle } from './pdf-native-inline-styles.js';
 import { pdfSparseTextNote, pdfVisualGraphicsNote, type PdfVisualCoverage } from './pdf-native-visual-coverage.js';
+import { normalizeNonHyphenPdfSoftHyphens, normalizeUnicodeCjkText } from './unicode-text.js';
 
 type GeneratedReason = 'page-marker' | 'visual-only-page' | 'declared-empty-page' | 'layout-region-marker' | 'masked-raster-regions' | 'sparse-text-over-image' | 'visual-graphics-note';
 type SourceMapping = Partial<PdfLineLocation> & {
@@ -85,7 +86,8 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
   characters?: readonly PdfiumCharacter[], visualCoverage?: PdfVisualCoverage,
   horizontalStyleRules?: readonly PdfiumBox[], pageWidth = 0,
   figures?: readonly { bbox: PdfiumBox; start: number; end: number }[],
-  wrapHyphenLines?: ReadonlySet<number>): Generator<[string, PdfLineMapping]> {
+  wrapHyphenLines?: ReadonlySet<number>,
+  symbolControlLines?: ReadonlySet<number>): Generator<[string, PdfLineMapping]> {
   yield [`[page ${page}]`, { page, origin: 'generated', reason: 'page-marker' }];
   if (rasterRegions?.length) {
     const above = rasterRegions.filter(region => region.placement === 'above-text').length;
@@ -158,15 +160,33 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
     const declarationRange = declarationLines?.get(sourceLine);
     if (declarationRange) rules.push('source-declared-text');
     if (wrapHyphenLines?.has(sourceLine)) rules.push('pdfium-wrap-hyphen');
+    const symbolControlDecoded = Boolean(symbolControlLines?.has(sourceLine));
+    if (symbolControlDecoded) rules.push('symbol-control-byte-decode');
     if (inlineSourceRangesUtf16) rules.push('horizontal-glyph-order');
     if (normalized) rules.push('normalize-newlines');
     if (puaMappings) rules.push('font-pua-decode');
     if (unmappedPuaMarkers) rules.push('font-pua-marker');
-    const glyphs = !inlineSourceRangesUtf16 && !puaMappings && !unmappedPuaMarkers
+    let projectedLine = line;
+    let textNormalized = false;
+    if (!panels) {
+      const cjkNorm = normalizeUnicodeCjkText(projectedLine);
+      if (cjkNorm.changed) {
+        projectedLine = cjkNorm.text;
+        textNormalized = true;
+        rules.push('unicode-cjk-normalize');
+      }
+      const softNorm = normalizeNonHyphenPdfSoftHyphens(projectedLine);
+      if (softNorm.changed) {
+        projectedLine = softNorm.text;
+        textNormalized = true;
+        rules.push('contextual-soft-hyphen');
+      }
+    }
+    const glyphs = !inlineSourceRangesUtf16 && !puaMappings && !unmappedPuaMarkers && !symbolControlDecoded && !textNormalized
       ? fragmentCharacters(lineCharacters?.get(sourceLine), fragment?.sourceRangeUtf16)
       : undefined;
-    const inlineStyles = pdfInlineStyles(line, glyphs, horizontalStyleRules ?? [], pageWidth);
-    const styled = renderPdfInlineStyles(line, inlineStyles, lineHyphens(glyphs));
+    const inlineStyles = pdfInlineStyles(projectedLine, glyphs, horizontalStyleRules ?? [], pageWidth);
+    const styled = renderPdfInlineStyles(projectedLine, inlineStyles, lineHyphens(glyphs));
     if (inlineStyles.length) rules.push('inline-style-annotation');
     if (styled.sourceEscaped) rules.push('reserved-inline-style-marker');
     for (const part of projectPdfLineText(styled.text, policy, Boolean(panels))) {

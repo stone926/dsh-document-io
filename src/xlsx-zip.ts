@@ -63,15 +63,29 @@ function asciiFold(value: string): string {
   return value.replace(/[A-Z]/g, letter => letter.toLowerCase());
 }
 
-function equivalentNames(name: string): string[] {
-  const folded = asciiFold(name);
+function validMemberAlias(value: string): boolean {
+  return Boolean(value) && !value.startsWith('/') && !value.includes('//') && !/[\\:\u0000-\u001f\u007f]/u.test(value)
+    && !value.split('/').some(segment => segment === '.' || segment === '..');
+}
+
+function equivalentNames(name: string, raw?: Buffer, flags = 0): string[] {
+  const aliases = new Set<string>([asciiFold(name)]);
   try {
-    if (/%(?:2f|5c)/i.test(name)) return [folded];
-    const decoded = asciiFold(decodeURIComponent(name));
-    if (decoded !== folded && !/[\\:\u0000-\u001f\u007f]/u.test(decoded)
-      && !decoded.split('/').some(part => part === '.' || part === '..')) return [folded, decoded];
+    if (!/%(?:2f|5c)/i.test(name)) {
+      const decoded = asciiFold(decodeURIComponent(name));
+      if (validMemberAlias(decoded)) aliases.add(decoded);
+    }
   } catch {}
-  return [folded];
+  if (raw && !(flags & 0x800) && raw.some(byte => byte >= 128)) {
+    for (const encoding of ['utf-8', 'gb18030']) {
+      const candidate = iconv.decode(raw, encoding);
+      if (candidate !== name && !candidate.includes('�') && validMemberAlias(candidate)
+        && iconv.encode(candidate, encoding).equals(raw)) {
+        aliases.add(asciiFold(candidate));
+      }
+    }
+  }
+  return [...aliases];
 }
 
 function localZip64Sizes(bytes: Buffer, extraStart: number, extraEnd: number, size: number, compressed: number, failures: ZipFailures) {
@@ -172,7 +186,7 @@ export class XlsxZip {
       const rawName = bytes.subarray(at + 46, nameEnd), name = entryName(rawName, flags, failures);
       checkName(name, failures);
       const entry = { name, size: expanded, crc, flags, method, compressedSize, localOffset, centralOffset: at, centralEnd: next, rawName };
-      for (const key of equivalentNames(name)) {
+      for (const key of equivalentNames(name, rawName, flags)) {
         if (entries.has(key)) failures.corrupt('Office ZIP contains duplicate or ambiguous member names.');
         entries.set(key, entry);
       }

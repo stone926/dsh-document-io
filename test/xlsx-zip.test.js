@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { zipSync } from 'fflate';
+import iconv from 'iconv-lite';
 import { XlsxZip } from '../dist/xlsx-zip.js';
 
 function streamedMember({ wide, signed }) {
@@ -58,3 +59,23 @@ test('ZIP64 member size, CRC descriptor, and actual decompressed bytes are check
   const archive = await XlsxZip.open(wrongMember, {});
   await assert.rejects(readMember(archive), { code: 'DOCUMENT_CORRUPT' });
 });
+
+test('non-UTF-8 GB18030 ZIP member names resolve through reversible encoding aliases', async () => {
+  const gbkBytes = iconv.encode('xl/表1.xml', 'gb18030');
+  const placeholder = 'x'.repeat(gbkBytes.length);
+  const content = Buffer.from('<worksheet/>');
+  const raw = Buffer.from(zipSync({ [placeholder]: [content, { level: 0 }] }));
+  const localPos = raw.indexOf(Buffer.from(placeholder, 'ascii'));
+  const centralPos = raw.indexOf(Buffer.from(placeholder, 'ascii'), localPos + 1);
+  gbkBytes.copy(raw, localPos);
+  gbkBytes.copy(raw, centralPos);
+  raw.writeUInt16LE(raw.readUInt16LE(6) & ~0x800, 6);
+  const centralHeader = raw.readUInt32LE(raw.length - 22 + 16);
+  raw.writeUInt16LE(raw.readUInt16LE(centralHeader + 8) & ~0x800, centralHeader + 8);
+  const archive = await XlsxZip.open(raw, {});
+  assert.equal(archive.has('xl/表1.xml'), true);
+  const chunks = [];
+  for await (const chunk of archive.read('xl/表1.xml', 100)) chunks.push(chunk);
+  assert.deepEqual(Buffer.concat(chunks), content);
+});
+

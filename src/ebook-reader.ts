@@ -28,7 +28,7 @@ async function implementationIdentity(name: string) {
 const implementationModules = [
   'document-formats', 'ebook-parser', 'ebook-reading', 'ebook-format', 'ebook-mobi', 'ebook-kf8-text', 'ebook-archive',
   'ebook-styles', 'ebook-images', 'ebook-package', 'ebook-xml', 'ebook-fonts', 'font-sfnt', 'font-cmap', 'ebook-media',
-  'ebook-kindle-resources', 'ebook-css-resources', 'ebook-warning-policy', 'png-animation',
+  'ebook-kindle-resources', 'ebook-css-resources', 'ebook-warning-policy', 'unicode-text', 'png-animation',
   'image-delivery', 'original-image', 'gif-image', 'image-exif', 'jpeg-image', 'png-image', 'webp-image',
   'sharp-installation', 'sharp-runtime', 'package-identity',
 ];

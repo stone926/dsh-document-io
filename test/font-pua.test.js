@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createFontPuaResolver, glyphNameToUnicode, isFontPuaTarget } from '../dist/font-pua.js';
+import { decodeGdiText, GDI_CHARSET_CHINESEBIG5 } from '../dist/font-charset.js';
 import { isFontPuaConflict, MAX_FONT_PUA_ALTERNATIVES } from '../dist/font-pua-policy.js';
 import { decodeSymbol, symbolFontTable } from '../dist/symbol-maps.js';
 
@@ -265,3 +266,20 @@ test('rejects duplicate tables and table data that overlaps other structures', (
   tableOverlap.writeUInt32BE(source.readUInt32BE(20) + 4, 36);
   assert.equal(createFontPuaResolver(tableOverlap), undefined);
 });
+
+test('resolves Adobe ZapfDingbats glyph names a1 through a206 from the locked list', () => {
+  assert.equal(glyphNameToUnicode('a1'), '✁');
+  assert.equal(glyphNameToUnicode('a19'), '✓');
+  assert.equal(glyphNameToUnicode('a20'), '✔');
+  assert.equal(glyphNameToUnicode('a104'), '❤');
+  assert.equal(glyphNameToUnicode('a206'), '❰');
+  assert.equal(glyphNameToUnicode('a207'), undefined);
+  const resolve = createFontPuaResolver(sfnt([[3, 0, cmapPoints([[0xf033, 1]])]], namedPost([0, 'a19', 2])));
+  assert.deepEqual(resolve(0xf033), { text: '✓', basis: 'glyph-name', glyphId: 1, glyphName: 'a19' });
+});
+
+test('Big5 GDI charset uses Big5-HKSCS to decode Hong Kong supplementary characters', () => {
+  assert.equal(decodeGdiText(Buffer.from([0x92, 0xb0]), GDI_CHARSET_CHINESEBIG5), '兛');
+  assert.equal(decodeGdiText(Buffer.from([0x8d, 0x67]), GDI_CHARSET_CHINESEBIG5), '㠠');
+});
+

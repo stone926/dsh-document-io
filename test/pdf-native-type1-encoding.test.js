@@ -107,3 +107,36 @@ test('contradictory font declarations, inactive assignments and dynamic PostScri
     { program: header.replace('readonly def currentdict', 'readonly def /Encoding StandardEncoding def currentdict') },
   ]) assert.equal(boundReading(await declaredFont(patch)), undefined);
 });
+
+test('Type 1 built-in TeX/AMS math glyph names recover C0 control bytes even without unicodeMapError', async () => {
+  const program = header.replace(assignment, 'dup 2 /approxorequal put\ndup 15 /arrowhookleft put');
+  const font = await declaredFont({ program, charSet: '/approxorequal/arrowhookleft' });
+  const r1 = boundReading(font, { code: 2, text: '\u0002', mapError: false });
+  assert.equal(r1.text, '≊');
+  assert.equal(r1.declarations[0].kind, 'Type1Encoding');
+  assert.equal(r1.declarations[0].source.glyphName, 'approxorequal');
+  const r2 = boundReading(font, { code: 15, text: '\u000f', mapError: false });
+  assert.equal(r2.text, '↪');
+  assert.equal(r2.declarations[0].source.glyphName, 'arrowhookleft');
+});
+
+test('Type0 Identity-H CIDFontType0 and CIDFontType2 without ToUnicode or Unicode cmap are flagged unverified', async () => {
+  const { context } = await PDFDocument.create();
+  const makeType0 = (descendantSubtype, ordering, toUnicode) => {
+    const descriptor = context.register(context.obj({ Type: 'FontDescriptor', FontName: 'SubsetFont', Flags: 4 }));
+    const descendant = context.register(context.obj({
+      Type: 'Font', Subtype: descendantSubtype, BaseFont: 'AAAAAA+SubsetFont',
+      CIDSystemInfo: { Registry: PDFString.of('Adobe'), Ordering: PDFString.of(ordering), Supplement: 0 },
+      FontDescriptor: descriptor,
+    }));
+    const dict = { Type: 'Font', Subtype: 'Type0', BaseFont: 'AAAAAA+SubsetFont', Encoding: 'Identity-H', DescendantFonts: [descendant] };
+    if (toUnicode) dict.ToUnicode = context.register(context.flateStream(toUnicode));
+    return new PdfDeclarationFonts().read(context, context.register(context.obj(dict)), 'C1');
+  };
+  assert.equal(makeType0('CIDFontType0', 'Identity').unverifiedEncoding, 'cid-identity-unmapped');
+  assert.equal(makeType0('CIDFontType0', 'Identity', 'begincmap endcmap').unverifiedEncoding, 'cid-identity-unmapped');
+  assert.equal(makeType0('CIDFontType2', 'Identity').unverifiedEncoding, 'cid-identity-unmapped');
+  assert.equal(makeType0('CIDFontType0', 'GB1').unverifiedEncoding, undefined);
+  assert.equal(makeType0('CIDFontType0', 'Identity', 'begincmap\n1 begincodespacerange <0000><ffff> endcodespacerange\n1 beginbfchar <0001><4E00> endbfchar\nendcmap').unverifiedEncoding, undefined);
+});
+

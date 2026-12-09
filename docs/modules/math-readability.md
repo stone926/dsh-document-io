@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | LaTeX 可读性整理与共享 OMML 转换 | [office-math-latex.ts](../../src/office-math-latex.ts)、[office-math-omml.ts](../../src/office-math-omml.ts)、[office-math-omml-properties.ts](../../src/office-math-omml-properties.ts) | [office-math.test.js](../../test/office-math.test.js) |
 | Word / PPTX 公式解码（OMML / EQ / MTEF / AxMath） | [word-omml.ts](../../src/word-omml.ts)、[word-omml-text.ts](../../src/word-omml-text.ts)、[word-eq.ts](../../src/word-eq.ts)、[word-mtef.ts](../../src/word-mtef.ts)、[word-mtef-reader.ts](../../src/word-mtef-reader.ts)、[word-mtef-render.ts](../../src/word-mtef-render.ts)、[word-axmath.ts](../../src/word-axmath.ts)、[pptx-ole-math.ts](../../src/pptx-ole-math.ts) | [word-omml.test.js](../../test/word-omml.test.js)、[word-embedded-math.test.js](../../test/word-embedded-math.test.js) |
-| 字体绑定符号与 PUA 候选排序 | [symbol-maps.ts](../../src/symbol-maps.ts)、[font-pua.ts](../../src/font-pua.ts)、[font-pua-policy.ts](../../src/font-pua-policy.ts)、[font-pua-diagnostics.ts](../../src/font-pua-diagnostics.ts)、[assets/symbol-maps.json](../../src/assets/symbol-maps.json) | [pdf-native-service.test.js](../../test/pdf-native-service.test.js) |
+| 字体绑定符号与 PUA 候选排序 | [symbol-maps.ts](../../src/symbol-maps.ts)、[font-pua.ts](../../src/font-pua.ts)、[font-glyph-names.ts](../../src/font-glyph-names.ts)、[font-pua-policy.ts](../../src/font-pua-policy.ts)、[font-pua-diagnostics.ts](../../src/font-pua-diagnostics.ts)、[unicode-text.ts](../../src/unicode-text.ts)、[assets/symbol-maps.json](../../src/assets/symbol-maps.json)、[assets/zapfdingbats-glyph-list.json](../../src/assets/zapfdingbats-glyph-list.json)、[assets/tex-math-glyph-list.json](../../src/assets/tex-math-glyph-list.json) | [pdf-native-service.test.js](../../test/pdf-native-service.test.js)、[font-pua.test.js](../../test/font-pua.test.js) |
 
 ## 公式转换管线与版本标识
 
@@ -29,7 +29,7 @@ Word、PPTX 与 PDF 共用 `symbol-maps.ts`（锁定编码表：Symbol、Wingdin
 | 1 | `reverse-cmap` | 嵌入字形唯一双向对应一个 Unicode cmap 码点 |
 | 2 | `source-glyph-name` | PDF 操作数编码声明给出字形名 |
 | 3 | `source-symbol-byte` | 实际 PDF 操作数或嵌入字形对应的 Windows Symbol 字节命中锁定字表 |
-| 4 | `glyph-name` | 嵌入字形 `post` 表名经 Adobe Glyph List / `uniXXXX` 解码 |
+| 4 | `glyph-name` | 嵌入字形 `post` 表名经 Adobe Glyph List、Adobe Zapf Dingbats 字形名表（`a1`–`a206`）或 `uniXXXX` 解码 |
 | 5 | `reverse-cmap-alias` | Unicode cmap 非唯一或多对一别名 |
 | 6 | `declared-font-map` | 以源私用码和声明字体查历史编码表 |
 

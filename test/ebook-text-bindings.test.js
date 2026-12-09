@@ -89,3 +89,20 @@ test('a hash-valid earlier reading recipe expires explicitly before the new text
   assert.equal((await service.resolveResource({ uri: root.resourceUri })).sourcePath, args.source.path);
   await assert.rejects(service.readResource({ ...args, resourceUri: root.resourceUri }), { code: 'DOCUMENT_RESOURCE_RECIPE_CHANGED' });
 });
+
+test('ebook reading replaces unmapped PUA with [U+XXXX] markers and normalizes CJK compatibility and in-word Kangxi radicals', async t => {
+  const workspace = await mkdtemp(join(tmpdir(), 'ebook-pua-cjk-'));
+  const bytes = Buffer.from(zipSync({
+    mimetype: strToU8('application/epub+zip'),
+    'META-INF/container.xml': strToU8('<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>'),
+    'book.opf': strToU8('<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>'),
+    'a.xhtml': strToU8('<p>缺字摘⾃ ⾃ 塚</p>'),
+  }));
+  const source = { path: 'pua.epub', identity: 'pua', world: 'test', scope: 'test', stat: async () => ({ kind: 'file', version: hash(bytes), size: bytes.length }), open: async function* () { yield bytes; } };
+  const service = new DocumentService({}, { workspace, officeWorker: { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} } });
+  t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
+  const root = await service.readResource({ source, format: 'epub', workspace });
+  assert.ok(root.lines.some(line => line.text.includes('缺字[U+E5E5]摘自 ⾃ 塚')));
+  assert.ok(root.alerts.some(alert => alert.code === 'SYMBOL_PUA_UNMAPPED'));
+});
+

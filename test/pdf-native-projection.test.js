@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { decodePdfPua } from '../dist/pdf-native-pua.js';
-import { exactPageCharacters, pdfSourceLines } from '../dist/pdf-native-source.js';
+import { applyPdfSymbolControlReplacements, decodePdfSymbolControlBytes, exactPageCharacters, pdfSourceLines } from '../dist/pdf-native-source.js';
 import { layoutNativePdfPage } from '../dist/pdf-native-layout.js';
 import { pdfPageDiagnostics } from '../dist/pdf-native-diagnostics.js';
 import { pdfProjectionPolicy } from '../dist/pdf-native-policy.js';
@@ -372,3 +372,36 @@ test('bounds figure text with visible framed imagery while keeping the caption o
     'Coordinates next', '[end figure text]', 'Figure caption']);
   assert.equal(framedPdfFigures({ ...page, imageObjects: [] }, layout), undefined);
 });
+
+test('decodes Wingdings C1 control bytes through locked symbol tables and excludes them from control-character warnings', () => {
+  const rawText = 'A\u009fB\n\u0097 item';
+  const page = native(rawText, (_ch, i) => ({
+    fontName: i === 1 ? 'Wingdings' : i === 4 ? 'Wingdings 2' : 'SimSun',
+  }));
+  const characters = exactPageCharacters(page);
+  const symbolControl = decodePdfSymbolControlBytes(rawText, characters);
+  assert.equal(symbolControl.replacements.size, 2);
+  assert.equal(symbolControl.replacements.get(1), '•');
+  assert.equal(symbolControl.replacements.get(4), '⦁');
+  const decodedText = applyPdfSymbolControlReplacements(rawText, symbolControl.replacements);
+  assert.equal(decodedText, 'A•B\n⦁ item');
+  const { audit: pua } = decodePdfPua(decodedText, characters);
+  const { layout, audit } = layoutNativePdfPage(page, pdfSourceLines(rawText), characters);
+  const diagnostics = pdfPageDiagnostics(rawText, 1, pua, audit, 0, undefined, false, symbolControl.controlOffsets);
+  assert.equal(diagnostics.counts.controlCharacters, 0);
+  const rows = [...projectNativePdfPage(decodedText, 1, pdfProjectionPolicy({}), pua, layout, undefined, false,
+    undefined, undefined, characters, undefined, undefined, page.width, undefined, undefined, symbolControl.lines)];
+  assert.deepEqual(rows.map(([value]) => value), ['[page 1]', 'A•B', '⦁ item']);
+  assert.ok(rows[1][1].rules.includes('symbol-control-byte-decode'));
+});
+
+test('normalizes PDF CJK compatibility ideographs, in-word Kangxi radicals, and CJK/numeric soft hyphens', () => {
+  const text = '3,3­二甲基丁烷\n摘⾃ ⾃ 塚';
+  const page = native(text);
+  const { view, rows } = project(page);
+  assert.equal(view[1], '3,3-二甲基丁烷');
+  assert.ok(rows[1][1].rules.includes('contextual-soft-hyphen'));
+  assert.equal(view[2], '摘自 ⾃ 塚');
+  assert.ok(rows[2][1].rules.includes('unicode-cjk-normalize'));
+});
+

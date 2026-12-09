@@ -24,7 +24,7 @@ const CHARSET_TO_ENCODING = new Map<number, string>([
   [GDI_CHARSET_HANGEUL, 'cp949'],
   [GDI_CHARSET_JOHAB, 'cp949'],
   [GDI_CHARSET_GB2312, 'gb18030'],
-  [GDI_CHARSET_CHINESEBIG5, 'big5'],
+  [GDI_CHARSET_CHINESEBIG5, 'big5-hkscs'],
   [GDI_CHARSET_GREEK, 'win1253'],
   [GDI_CHARSET_TURKISH, 'win1254'],
   [GDI_CHARSET_VIETNAMESE, 'win1258'],
@@ -245,7 +245,7 @@ export function decodePdfFontNameBytes(bytes: Buffer): string {
     const sjis = iconv.decode(bytes, 'shift_jis');
     if (!sjis.includes('\ufffd')) return sjis;
   }
-  const big5 = iconv.decode(bytes, 'big5');
+  const big5 = iconv.decode(bytes, 'big5-hkscs');
   if (!big5.includes('\ufffd')) return big5;
   return asciiHint;
 }

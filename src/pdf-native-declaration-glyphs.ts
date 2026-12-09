@@ -40,11 +40,18 @@ function glyphGroups(objects: PdfiumDeclarationObjects, object: PdfiumPaint, cou
   if (groups.length === count) return groups;
 }
 
+function needsType1Recovery(character: { text: string; unicodeMapError?: boolean }): boolean {
+  if (character.unicodeMapError) return true;
+  if (character.text.length !== 1) return false;
+  const code = character.text.charCodeAt(0);
+  return code <= 0x1f && code !== 9 && code !== 10 && code !== 13;
+}
+
 export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDeclarationShow, native: PdfNativeRanges,
   records: BoundDeclaration[], pua: PdfPuaGlyphs, budget: PdfDeclarationPageBudget): boolean {
   const object = objects.shows[show.index], font = show.font;
   if (show.conditional || !object || !font) return false;
-  const type1 = font.type1 && object.glyphs.some(glyph => glyph.character.unicodeMapError) && objects.usesEmbeddedFont(object)
+  const type1 = font.type1 && object.glyphs.some(glyph => needsType1Recovery(glyph.character)) && objects.usesEmbeddedFont(object)
     ? font.type1.program()?.glyphs : undefined;
   const proofCandidates = !!(font.cidFont || font.type1 || font.simpleEncoding);
   const nativePua = proofCandidates && object.glyphs.some(glyph => hasPua(glyph.character.text));
@@ -75,7 +82,7 @@ export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDecla
     let run: (BoundDeclaration & { kind: 'ToUnicode'; source: ToUnicodeSource }) | undefined;
     for (const code of codes) {
       const group = groups[index++]!;
-      const glyph = code.status === 'unmapped' && code.byteLength === 1 && group.length === 1 && group[0]!.character.unicodeMapError
+      const glyph = code.status === 'unmapped' && code.byteLength === 1 && group.length === 1 && needsType1Recovery(group[0]!.character)
         ? type1?.get(string.bytes[code.byteOffset]!) : undefined;
       const legacyType1 = glyph && type1MathGlyphText(glyph.name);
       if (code.status !== 'mapped' && !legacyType1 && !(nativePua && code.status === 'unmapped')) continue;

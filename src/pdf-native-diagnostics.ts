@@ -46,15 +46,20 @@ export function pdfPuaConflictAlert(mappings: readonly Pick<PuaMapping, 'conflic
 }
 
 export function pdfPageDiagnostics(text: string, page: number, pua: PdfPuaAudit, layout: PdfLayoutAudit, unicodeMappingErrors: number,
-  declarationIssues?: PdfDeclarationIssues, declaredEmpty = false) {
+  declarationIssues?: PdfDeclarationIssues, declaredEmpty = false, decodedControlOffsets?: ReadonlySet<number>) {
   const counts: PdfCharacterCounts = { characters: 0, nonWhitespaceCharacters: 0, replacementCharacters: 0,
     privateUseCharacters: pua.rawPrivateUseCharacters, controlCharacters: 0, directionControls: 0, noncharacters: 0,
     unicodeMappingErrors, decodedPrivateUseCharacters: pua.decodedPrivateUseCharacters, unresolvedPrivateUseCharacters: pua.unresolvedPrivateUseCharacters };
+  let offset = 0;
   for (const character of text) {
+    const start = offset;
+    offset += character.length;
     counts.characters++;
     if (!isPdfWhitespace(character)) counts.nonWhitespaceCharacters++;
     if (character === '\ufffd') counts.replacementCharacters++;
-    else if (GLYPH_CONTROL.test(character)) counts.controlCharacters++;
+    else if (GLYPH_CONTROL.test(character)) {
+      if (!decodedControlOffsets?.has(start)) counts.controlCharacters++;
+    }
     else if (DIRECTION_CONTROL.test(character)) counts.directionControls++;
     else if (NONCHARACTER.test(character)) counts.noncharacters++;
     else if (SURROGATE.test(character)) counts.unicodeMappingErrors++;

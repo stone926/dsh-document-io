@@ -23,13 +23,14 @@ import { pdfRasterRegions } from './pdf-native-raster-regions.js';
 import { collectHorizontalStyleRules } from './pdf-native-inline-styles.js';
 import { analyzePdfVisualCoverage, framedPdfFigures } from './pdf-native-visual-coverage.js';
 import { pdfRuledTable, pdfTableSourceRange } from './pdf-native-ruled-table.js';
-import { exactPageCharacters, normalizePdfWrapHyphens, pdfDeclarationLines, pdfSourceLines, pdfWhitespaceOnly } from './pdf-native-source.js';
+import { applyPdfSymbolControlReplacements, decodePdfSymbolControlBytes, exactPageCharacters, normalizePdfWrapHyphens, pdfDeclarationLines, pdfSourceLines, pdfWhitespaceOnly, sourceScalars } from './pdf-native-source.js';
 import { openPdfiumDocument } from './pdfium-engine.js';
 import type { PdfiumDocument } from './pdfium-engine.js';
 import { readPdfiumSource } from './pdfium-engine-document.js';
 import { pdfiumRuntime, pdfTextStage } from './pdfium-engine-runtime.js';
-import { SYMBOL_MAPS_FILE } from './symbol-maps.js';
-import { ADOBE_GLYPH_LIST_FILE } from './font-pua.js';
+import { isPua, SYMBOL_MAPS_FILE, symbolMarker } from './symbol-maps.js';
+import { ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE } from './font-pua.js';
+import { TEX_MATH_GLYPH_LIST_FILE } from './pdf-native-type1-encoding.js';
 
 export type { PdfNativeConfig } from './pdf-native-policy.js';
 
@@ -41,7 +42,7 @@ const bufferSha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).d
 
 async function implementationDigest() {
   const directory = new URL('./', import.meta.url);
-  const modules = (await readdir(directory)).filter(name => /^(?:pdf-worker|pdf-native-.+|pdfium-engine(?:-.+)?|pdfium-(?:wasm|linux)-fonts|pdfium-system-font-files|font-(?:sfnt|charset|catalog|pua(?:-.+)?|cmap|post|glyph-names)|symbol-maps)\.js$/.test(name)).sort();
+  const modules = (await readdir(directory)).filter(name => /^(?:pdf-worker|pdf-native-.+|pdfium-engine(?:-.+)?|pdfium-(?:wasm|linux)-fonts|pdfium-system-font-files|font-(?:sfnt|charset|catalog|pua(?:-.+)?|cmap|post|glyph-names)|symbol-maps|unicode-text)\.js$/.test(name)).sort();
   const hash = createHash('sha256');
   for (const name of modules) hash.update(`${name}\0`).update(await readFile(new URL(name, directory)));
   const parser = await resolvedPackage(PDF_DECLARATION_PACKAGE, fileURLToPath(pdfDeclarationPackageEntry()));
@@ -52,6 +53,8 @@ async function implementationDigest() {
   hash.update(`${PDF_DECLARATION_PACKAGE}\0${parser.version}\0`).update(distribution);
   hash.update('symbol_maps.json\0').update(await readFile(SYMBOL_MAPS_FILE));
   hash.update('adobe-glyph-list.json\0').update(await readFile(ADOBE_GLYPH_LIST_FILE));
+  hash.update('zapfdingbats-glyph-list.json\0').update(await readFile(ZAPF_DINGBATS_GLYPH_LIST_FILE));
+  hash.update('tex-math-glyph-list.json\0').update(await readFile(TEX_MATH_GLYPH_LIST_FILE));
   return hash.digest('hex');
 }
 
@@ -169,8 +172,16 @@ async function extractSinglePdfPage(
     audit.tableRows = table.length;
     audit.boundary += ' Complete filled rules and glyph positions establish table rows and cells.';
   }
-  const mappingErrors = projectedPage.characters.reduce((total, character) => total + Number(character.unicodeMapError && !hasInvalidUtf16(character.text)), 0);
-  const diagnostics = pdfPageDiagnostics(projectedPage.text, number, pua.audit, audit, mappingErrors, native.declarationIssues, declaredEmpty);
+  const symbolControls = decodePdfSymbolControlBytes(projectedPage.text, characters, declarations);
+  let resolvedMappingErrors = 0;
+  let charOffset = 0;
+  for (const character of projectedPage.characters) {
+    if (character.unicodeMapError && !hasInvalidUtf16(character.text) && !symbolControls.replacements.has(charOffset)) {
+      resolvedMappingErrors++;
+    }
+    charOffset += character.text.length;
+  }
+  const diagnostics = pdfPageDiagnostics(projectedPage.text, number, pua.audit, audit, resolvedMappingErrors, native.declarationIssues, declaredEmpty, symbolControls.controlOffsets);
   const visualCoverage = analyzePdfVisualCoverage(native, characters, diagnostics.counts.nonWhitespaceCharacters, rasterRegions);
   const figures = table ? undefined : framedPdfFigures(native, layout);
   if (native.fontTrustIssues?.length) {
@@ -237,9 +248,25 @@ async function extractSinglePdfPage(
   });
   const diagJson = JSON.stringify(diagnostics);
   const horizontalStyleRules = collectHorizontalStyleRules(native.filledRules, native.strokedHorizontalRules);
+  let viewText = pua.text;
+  if (symbolControls.replacements.size) {
+    if (!pua.audit.rawPrivateUseCharacters) {
+      viewText = applyPdfSymbolControlReplacements(pua.text, symbolControls.replacements);
+    } else {
+      const decodedPua = new Map(pua.audit.mappings.map(item => [item.sourceOffsetUtf16, item.decoded]));
+      const chunks: string[] = [];
+      for (const { character, offset } of sourceScalars(projectedPage.text)) {
+        const sym = symbolControls.replacements.get(offset);
+        if (sym !== undefined) chunks.push(sym);
+        else if (isPua(character)) chunks.push(decodedPua.get(offset) ?? symbolMarker(character.codePointAt(0)!));
+        else chunks.push(character);
+      }
+      viewText = chunks.join('');
+    }
+  }
   const rows = Array.from(projectNativePdfPage(
-    pua.text, number, projectionPolicy, pua.audit, layout, declarationLines, declaredEmpty, table,
-    rasterRegions, characters, visualCoverage, horizontalStyleRules, native.width, figures, wrapHyphens.lines,
+    viewText, number, projectionPolicy, pua.audit, layout, declarationLines, declaredEmpty, table,
+    rasterRegions, characters, visualCoverage, horizontalStyleRules, native.width, figures, wrapHyphens.lines, symbolControls.lines,
   ));
   return {
     page: number,
