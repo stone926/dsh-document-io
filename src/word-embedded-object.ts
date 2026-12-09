@@ -29,6 +29,20 @@ export function compObjProgId(data: Buffer): string | undefined {
 }
 
 export const EMBEDDED_OBJECT_LIMIT = 8 * 1024 * 1024;
+const KNOWN_OLE_CLSID_PROG_IDS = new Map<string, string>([
+  ['41BA6D21-A02E-11CE-8FD9-0020AFD1F20C', 'ChemDraw.Document'],
+]);
+
+function resolvedEmbeddedLabel(progId: unknown, typeEvidence: EquationFacts | undefined): string {
+  const declared = typeof progId === 'string' ? progId.trim() : '';
+  if (declared && declared.toLowerCase() !== 'unknown') return declared;
+  const compObj = typeof typeEvidence?.compObjProgId === 'string' ? typeEvidence.compObjProgId.trim() : '';
+  if (compObj) return compObj;
+  const clsid = typeof typeEvidence?.rootClsid === 'string' ? typeEvidence.rootClsid.toUpperCase() : '';
+  const known = KNOWN_OLE_CLSID_PROG_IDS.get(clsid);
+  if (known) return known;
+  return declared || 'unknown type';
+}
 export function readEmbeddedObject(progId: unknown, target: unknown, size: number | undefined, payload: Buffer | undefined, sha256?: string): EmbeddedResult {
   const name = typeof progId === 'string' ? progId.toLowerCase() : '';
   let axmath = name === 'equation.axmath';
@@ -75,11 +89,12 @@ export function readEmbeddedObject(progId: unknown, target: unknown, size: numbe
   } catch (error) {
     if (!(error instanceof EquationError)) throw error;
     const errorType = error.code === 'EMBEDDED_OBJECT_UNINTERPRETED' || error.code.endsWith('SOURCE_UNAVAILABLE') ? 'DocumentError' : axmath ? 'AxMathError' : 'MtefError';
-    const result = { part: target, progId, status: 'unavailable', code: error.code, errorType, message: error.message.slice(0, 500),
+    const label = resolvedEmbeddedLabel(progId, typeEvidence);
+    const result = { part: target, progId, ...(label !== progId && label !== 'unknown type' && { resolvedProgId: label }), status: 'unavailable', code: error.code, errorType, message: error.message.slice(0, 500),
       offset: errorType === 'DocumentError' ? null : error.offset, ...(error.streamOffset !== undefined && { streamOffset: error.streamOffset }),
       ...(axmath && { format: 'AxMath Contents' }), ...(typeEvidence && { typeEvidence }) };
     return { result, isEquation: equation, formula: '\\text{[' + latexText(error.code) + ']}', incomplete: true,
       issue: { code: !equation || error.code === 'MTEF_STREAM_MISSING' ? 'EMBEDDED_OBJECT_UNINTERPRETED' : 'EMBEDDED_MATH_DECODE_FAILED',
-        message: `Embedded object ${progId || 'unknown type'}: ${error.code}: ${error.message.slice(0,300)}.`, details: result } };
+        message: `Embedded object ${label}: ${error.code}: ${error.message.slice(0,300)}.`, details: result } };
   } finally { file?.close(); }
 }

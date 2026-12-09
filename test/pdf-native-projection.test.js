@@ -9,6 +9,9 @@ import { projectNativePdfPage } from '../dist/pdf-native-projection.js';
 import { pdfInlineStyles, renderPdfInlineStyles, validPdfInlineStyles } from '../dist/pdf-native-inline-styles.js';
 import { analyzePdfVisualCoverage, framedPdfFigures } from '../dist/pdf-native-visual-coverage.js';
 import { pdfRuledTable } from '../dist/pdf-native-ruled-table.js';
+import { logicalReading, PdfNativeRanges } from '../dist/pdf-native-declaration-reading.js';
+import { PdfPuaGlyphs } from '../dist/pdf-native-pua-glyph.js';
+import { PdfDeclarationPageBudget } from '../dist/pdf-native-declaration-reading.js';
 
 function native(text, properties = () => ({})) {
   return { text, rotation: 0, width: 600, height: 800, characters: Array.from(text, (value, index) => ({
@@ -404,4 +407,48 @@ test('normalizes PDF CJK compatibility ideographs, in-word Kangxi radicals, and 
   assert.equal(view[2], '摘自 ⾃ 塚');
   assert.ok(rows[2][1].rules.includes('unicode-cjk-normalize'));
 });
+
+test('no-op PUA ActualText preserves locked symbol font evidence and subsetted CIDFontType2 maxp allows locked table fallback', () => {
+  const fontEvidence = {
+    sourceFont: 'Symbol', baseFont: 'Symbol', embedded: true,
+    embeddedFontName: 'SymbolMT', embeddedFontSha256: 'a'.repeat(64),
+  };
+  const chars = [
+    { text: '', bbox: [0, 0, 5, 10], fontName: 'Symbol', fontSize: 10, generated: false, unicodeMapError: false, textObjectIndex: 1, font: fontEvidence },
+    { text: 'A', bbox: [6, 0, 12, 10], fontName: 'Symbol', fontSize: 10, generated: false, unicodeMapError: false, textObjectIndex: 2, font: fontEvidence },
+  ];
+  const nativeRanges = new PdfNativeRanges(chars, 'A');
+  const records = [
+    { kind: 'ActualText', text: '', start: 0, end: 1, source: { pageId: '1 0 R', type: 'marked-content', location: 'page', objectPaths: [[1]], showRange: [0, 1] } },
+    { kind: 'ActualText', text: 'A', start: 1, end: 2, source: { pageId: '1 0 R', type: 'marked-content', location: 'page', objectPaths: [[2]], showRange: [1, 2] } },
+  ];
+  const logical = logicalReading(records, nativeRanges, 100, new Map());
+  assert.equal(logical.characters[0].textObjectIndex, 1);
+  assert.deepEqual(logical.characters[0].font, fontEvidence);
+  assert.equal(logical.characters[1].textObjectIndex, undefined);
+  assert.equal(logical.characters[1].font, undefined);
+  const pua = decodePdfPua(logical.text, logical.characters);
+  assert.equal(pua.text, '↑A');
+
+  const sha = 'b'.repeat(64);
+  const subsetFontEvidence = {
+    sourceFont: 'FNMFAF+SymbolMT', baseFont: 'FNMFAF+SymbolMT', embedded: true,
+    embeddedFontName: 'FNMFAF+SymbolMT', embeddedFontSha256: sha,
+  };
+  const subsetChar = { text: '', bbox: [0, 0, 5, 10], fontName: 'FNMFAF+SymbolMT', fontSize: 10, generated: false, unicodeMapError: false, textObjectIndex: 3, font: subsetFontEvidence };
+  const declFont = {
+    id: '2 0 R', baseFont: 'FNMFAF+SymbolMT', subtype: 'Type0',
+    cidFont: {
+      programId: '3 0 R',
+      program: () => ({ sha256: sha, resolve: undefined, glyphCount: 100 }),
+      glyphSource: () => ({ encoding: 'Identity-H', cid: 12, cidToGidMap: 'Identity', glyphId: 12 }),
+    },
+  };
+  const glyphs = new PdfPuaGlyphs({ embeddedFontSha256: () => sha }, new PdfDeclarationPageBudget());
+  const bound = glyphs.bind({}, declFont, subsetChar, '', { pageId: '1 0 R', streamId: '4 0 R', invocation: 'page', offset: 0, operator: 'Tj', fontId: '2 0 R', objectPath: [1], stringIndex: 0, operandRange: [0, 2], byteRange: [0, 2], sourceCode: '000C', codeCount: 1 });
+  assert.deepEqual(bound.candidates, []);
+  subsetChar.sourcePua = bound;
+  assert.equal(decodePdfPua('', [subsetChar]).text, '→');
+});
+
 

@@ -70,11 +70,19 @@ function fitBudget(requested: readonly [number, number], limits: StaticImageLimi
 function standardWmf(data: Buffer, limits: StaticImageLimits, backend: 'windows-gdiplus' | 'metafile-svg') {
   const unverified = (message: string) => invalid(message, 'identify', 'standard-wmf-frame-or-records-unverified');
   const mapping = new Set([0x03, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x49]);
-  const preamble = new Set([0x02, 0x06, 0x01, 0x2e, 0xfc, 0x2d, 0x26, 0x0b, 0x0c]);
-  let origin: [number, number] | undefined, extent: [number, number] | undefined;
+  const preamble = new Set([0x02, 0x03, 0x06, 0x01, 0x2e, 0xfc, 0x2d, 0x26, 0x0b, 0x0c]);
+  let origin: [number, number] | undefined, extent: [number, number] | undefined, mapMode: number | undefined;
   let savedStates = 0;
   const { end, padding } = visitWmf(data, 0, unverified, (position, type, size) => {
     const opcode = type & 0xff;
+    if (opcode === 0x03) {
+      const mode = size === 4 ? data.readUInt16LE(position + 6) : 0;
+      if (type !== 0x0103 || size !== 4 || extent || savedStates || mapMode !== undefined || (mode !== 7 && mode !== 8)) {
+        unverified('Standard WMF mapping changes have no verified frame.');
+      }
+      mapMode = mode;
+      return;
+    }
     if (mapping.has(opcode)) unverified('Standard WMF mapping changes have no verified frame.');
     if (!extent && !preamble.has(opcode)) unverified('Standard WMF playback precedes its verified frame.');
     if (extent && !origin && !preamble.has(opcode)) origin = [0, 0];

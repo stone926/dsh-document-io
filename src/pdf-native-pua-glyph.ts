@@ -69,7 +69,14 @@ function glyphHypotheses(font: PdfDeclarationFont, sourceCode: string, baseFont:
     }
     if (!glyph.glyphId) return { reason: 'embedded-font-notdef' };
     const resolver = program.resolve;
-    if (!resolver?.hasGlyphId(glyph.glyphId)) return { reason: 'unverified-embedded-font-glyph' };
+    if (!resolver) {
+      if (program.glyphCount !== undefined && glyph.glyphId < program.glyphCount
+        && locked?.embedded && table && locked.embeddedFontSha256 === program.sha256) {
+        return { candidates: [] };
+      }
+      return { reason: 'unverified-embedded-font-glyph' };
+    }
+    if (!resolver.hasGlyphId(glyph.glyphId)) return { reason: 'unverified-embedded-font-glyph' };
     const proof = { ...common, ...glyph, embedded: true as const, fontProgramId: font.cidFont.programId, embeddedFontSha256: program.sha256 };
     const { candidates: glyphCandidates, countOmittedAlternatives } = resolver.candidatesByGlyphId(glyph.glyphId);
     const candidates: PdfPuaCandidate[] = glyphCandidates.map(({ evidence, ...candidate }) => ({ ...candidate,

@@ -153,3 +153,43 @@ test('Windows WMF 和 EMF 原生播放产生有内容的像素及透明背景', 
     assert.equal(data[3], 0);
   }
 });
+
+test('WMF allows bounded PostScript passthrough escapes and preamble isotropic/anisotropic mapping modes', async () => {
+  const psIgnore = [0x0626, 0x0026, 2, 1];
+  const psData = [0x0626, 0x0025, 4, 0x4525, 0x5350];
+  for (const mode of [7, 8]) {
+    const bytes = std([[0x0103, mode], [0x020b, 10, 20], extent, psIgnore, psData, draw, eof]);
+    const result = await plan(bytes);
+    assert.equal(result.status, 'ready');
+    assert.deepEqual(result.provenance.rasterization.logicalBounds, [20, 10, 320, 160]);
+  }
+  assert.equal((await plan(std([[0x0103, 1], extent, draw, eof]))).status, 'unavailable');
+  assert.equal((await plan(std([[0x0103, 8], [0x0103, 8], extent, draw, eof]))).status, 'unavailable');
+  assert.equal((await plan(std([extent, [0x0626, 0x0099, 2, 1], draw, eof]))).status, 'unavailable');
+});
+
+test('EMF validates embedded WMF comments in EMR_COMMENT_WINDOWS_METAFILE records', async () => {
+  const base = blueEmf();
+  const embeddedWmf = std([extent, draw, eof]);
+  const wmfPad = (4 - (embeddedWmf.length % 4)) % 4;
+  const dataSize = 24 + embeddedWmf.length;
+  const recSize = 12 + dataSize + wmfPad;
+  const comment = Buffer.alloc(recSize);
+  comment.writeUInt32LE(70, 0);
+  comment.writeUInt32LE(recSize, 4);
+  comment.writeUInt32LE(dataSize, 8);
+  comment.writeUInt32LE(0x43494447, 12);
+  comment.writeUInt32LE(0x80000001, 16);
+  comment.writeUInt16LE(0x0300, 20);
+  comment.writeUInt32LE(embeddedWmf.length, 32);
+  embeddedWmf.copy(comment, 36);
+  const headerSize = base.readUInt32LE(4);
+  const withValid = Buffer.concat([base.subarray(0, headerSize), comment, base.subarray(headerSize)]);
+  withValid.writeUInt32LE(withValid.length, 48);
+  withValid.writeUInt32LE(base.readUInt32LE(52) + 1, 52);
+  assert.equal((await plan(withValid)).status, 'ready');
+  const withCorrupt = Buffer.from(withValid);
+  withCorrupt.writeUInt16LE(0x9999, headerSize + 36);
+  assert.equal((await plan(withCorrupt)).status, 'unavailable');
+});
+

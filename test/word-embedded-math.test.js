@@ -131,3 +131,18 @@ test('oversized embedded equations retain verified source evidence and a size di
   assert.equal(object.attributes.embeddedSources[0].sha256, digest(payload));
   assert.equal(object.attributes.embeddedSources[0].bytes, payload.length);
 });
+
+test('embedded OLE diagnostics resolve ChemDraw CLSID when OOXML ProgID is Unknown', async () => {
+  const ole = embeddedStream('Contents', Buffer.from('VCD0100'));
+  const clsid = Buffer.from([0x21, 0x6d, 0xba, 0x41, 0x2e, 0xa0, 0xce, 0x11, 0x8f, 0xd9, 0x00, 0x20, 0xaf, 0xd1, 0xf2, 0x0c]);
+  const rootOffset = ole.indexOf(Buffer.from('Root Entry', 'utf16le'));
+  assert.ok(rootOffset >= 512);
+  clsid.copy(ole, rootOffset + 80);
+  const graph = await build('<x:p><x:r><x:object><o:OLEObject ProgID="Unknown" Type="Embed" r:id="chem"/></x:object></x:r></x:p>', {
+    extra: { 'word/embeddings/chem.bin': ole }, rels: [['chem', R + 'oleObject', 'embeddings/chem.bin', false]],
+  });
+  const [object] = objectsOf(graph, 'object');
+  assert.equal(object.attributes.embeddedObjects[0].resolvedProgId, 'ChemDraw.Document');
+  assert.ok(graph.issues.some(issue => issue.code === 'EMBEDDED_OBJECT_UNINTERPRETED' && issue.message.includes('ChemDraw.Document')));
+});
+

@@ -174,7 +174,7 @@
   {
     "name":"v5 cos as a scripted nucleus","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 01 00 02 00 82 63 00 02 00 82 6f 00 02 00 82 73 00 03 00 1c 00 00 01 01 01 00 02 00 83 32 00 00 00 02 00 83 78 00 00 00",
-    "text": "{\\cos}^{2}x",
+    "text": "\\cos^{2}x",
     "sourceCoverage": "accounted",
     "mathematicalContent": "decoded",
     "sourceFullyParsed": true,
@@ -211,7 +211,7 @@
   {
     "name":"v5 upright pi as a scripted nucleus","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 01 00 02 00 81 c0 03 03 00 1c 00 00 01 01 01 00 02 00 83 32 :5:",
-    "text": "{\\mathrm{\\pi}}^2",
+    "text": "\\mathrm{\\pi}^2",
     "sourceCoverage": "accounted",
     "mathematicalContent": "decoded",
     "sourceFullyParsed": true,
@@ -283,7 +283,7 @@
   {
     "name":"v5 arrow command boundary","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 01 00 02 00 83 61 00 03 00 0e 00 00 01 01 01 01 02 00 86 92 21 00 02 00 83 62 00 00 00",
-    "text": "a\\rightarrow{}b",
+    "text": "a\\rightarrow b",
     "sourceCoverage": "accounted",
     "mathematicalContent": "decoded",
     "sourceFullyParsed": true,

@@ -337,3 +337,26 @@ test('fragment byte measurement includes inherited declarations and escapes, wit
   math.tail = '外'.repeat(333_334);
   assert.equal(renderOmml(math).sourceCoverage, 'partial');
 });
+
+test('LaTeX cleanup handles MTEF arrows, OMML genfrac, math function groups, quantifiers, and command-headed script bases', () => {
+  assert.equal(
+    normalizeLatex(raw`\overset{\text{浓}\text{硫}\text{酸}}{\underset{\mathrm{\Delta{}}}{\rightarrow}}`).text,
+    raw`\overset{\text{浓硫酸}}{\underset{\mathrm{\Delta}}{\rightarrow}}`,
+  );
+  assert.equal(
+    normalizeLatex(raw`\mathrm{C}{\mathrm{H}}_{3}\mathrm{C}\mathrm{O}\mathrm{O}\mathrm{C}{\mathrm{H}}_{3}\overset{\text{碱}}{\rightarrow}\mathrm{C}{\mathrm{H}}_{3}\mathrm{O}\mathrm{H}`).text,
+    raw`\mathrm{C}\mathrm{H}_3\mathrm{COOC}\mathrm{H}_3\overset{\text{碱}}{\rightarrow}\mathrm{C}\mathrm{H}_3\mathrm{OH}`,
+  );
+  assert.equal(
+    normalizeLatex(raw`\exp {\left(\frac{1\times{}F\times{}\left(1.36-0.4\right)}{298R}\right)}`).text,
+    raw`\exp {\left(\frac{1\times F\times\left(1.36-0.4\right)}{298R}\right)}`,
+  );
+  assert.equal(
+    normalizeLatex(raw`\forall{}k,\exists{}N_1,{\lim}_{n\to\infty}a_n+\frac{4{\pi}^{2}km}{r^2}+{\Delta}_{r}H_m+{\overline{x}}_A+\genfrac{}{}{0pt}{}{n}{k}`).text,
+    raw`\forall k,\exists N_1,\lim_{n\to\infty}a_n+\frac{4\pi^{2}km}{r^2}+\Delta_{r}H_m+\overline{x}_A+\genfrac{}{}{0pt}{}{n}{k}`,
+  );
+  const chemical = normalizeLatex(raw`\mathrm{C}\mathrm{H}_3\mathrm{COOC}\mathrm{H}_3`);
+  assert.deepEqual(chemical.provenance.changes, {});
+  assert.equal(normalizeLatex(raw`\frac{1}{2}^2+{xy}^2`).text, raw`\frac{1}{2}^2+{xy}^2`);
+});
+

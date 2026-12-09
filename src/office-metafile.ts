@@ -4,6 +4,7 @@ import { rasterizeWindowsMetafileWithFonts } from './office-gdiplus.js';
 
 const MAX_RECORDS = 100_000;
 const MAX_PADDING = 1024 * 1024;
+const ALLOWED_WMF_ESCAPES = new Set([0x000f, 0x0025, 0x0026]);
 
 export function isStandardWmf(data: Buffer, at = 0): boolean {
   return data.length >= at + 4 && (data[at] === 1 || data[at] === 2) && data[at + 1] === 0 && data.readUInt16LE(at + 2) === 9;
@@ -27,8 +28,8 @@ export function visitWmf(data: Buffer, start: number, fail: (message: string) =>
     if (opcode === 0x26) {
       if (type !== 0x0626 || size < 5) return fail('WMF escape record is truncated or noncanonical.');
       const escape = data.readUInt16LE(position + 6), count = data.readUInt16LE(position + 8);
-      if (escape !== 15 || 10 + count > size * 2 || size * 2 - (10 + count) > 1) return fail('WMF escape record is not a bounded comment.');
-      if (count >= 4 && data.readUInt32LE(position + 10) === 0x43464d57) return fail('WMF comment contains an embedded enhanced metafile.');
+      if (!ALLOWED_WMF_ESCAPES.has(escape) || 10 + count > size * 2 || size * 2 - (10 + count) > 1) return fail('WMF escape record is not a bounded comment.');
+      if (escape === 0x000f && count >= 4 && data.readUInt32LE(position + 10) === 0x43464d57) return fail('WMF comment contains an embedded enhanced metafile.');
     }
     visit?.(position, type, size);
     actualMax = Math.max(actualMax, size);
@@ -110,7 +111,19 @@ function validateEmfComment(data: Buffer, at: number, size: number, fail: (messa
       position += length;
     }
   } else if (kind === 0x43494447) {
-    if (bytes < 8 || ![2, 3].includes(data.readUInt32LE(at + 16))) return fail('EMF public comment contains unsupported embedded data.');
+    if (bytes < 8) return fail('EMF public comment contains unsupported embedded data.');
+    const publicId = data.readUInt32LE(at + 16);
+    if (publicId === 0x80000001) {
+      if (bytes < 24) return fail('EMF embedded WMF comment is truncated.');
+      const version = data.readUInt16LE(at + 20), reserved = data.readUInt16LE(at + 22);
+      const flags = data.readUInt32LE(at + 28), wmfSize = data.readUInt32LE(at + 32);
+      if ((version !== 0x0100 && version !== 0x0300) || reserved || flags || 24 + wmfSize > bytes || bytes - (24 + wmfSize) > 3) {
+        return fail('EMF embedded WMF comment bounds are invalid.');
+      }
+      visitWmf(data.subarray(at + 36, at + 36 + wmfSize), 0, fail);
+    } else if (publicId !== 2 && publicId !== 3) {
+      return fail('EMF public comment contains unsupported embedded data.');
+    }
   } else if (kind === 0) return fail('EMF spool data is unsupported.');
 }
 

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isPuaCode, symbolMarker } from './symbol-maps.js';
 
-export const LATEX_READABILITY_VERSION = 'latex-readability-v3';
+export const LATEX_READABILITY_VERSION = 'latex-readability-v4';
 
 export const MATH_FUNCTIONS: ReadonlySet<string> = new Set('sin cos tan cot sec csc sinh cosh tanh coth arcsin arccos arctan log ln exp lim limsup liminf max min sup inf det gcd ker dim arg deg hom Pr'.split(' '));
 const mathSymbols = new Map(Object.entries({
@@ -151,11 +151,15 @@ export function mathFence(left: string, body: string, right: string): string {
 }
 
 const largeOperators = new Set('sum prod coprod int iint iiint oint bigcup bigcap bigvee bigwedge bigoplus bigotimes'.split(' '));
+const arrowSynonyms = 'rightarrow longrightarrow longleftarrow longleftrightarrow Longrightarrow Longleftarrow Longleftrightarrow'.split(' ');
 const symbolTerminators = new Set([
-  ...MATH_FUNCTIONS, ...[...mathSymbols.values()].filter(command => !largeOperators.has(command)), 'll', 'gg',
+  ...MATH_FUNCTIONS, ...[...mathSymbols.values()].filter(command => !largeOperators.has(command)), ...arrowSynonyms, 'll', 'gg',
 ]);
-const infixSymbols = new Set('leq geq neq approx cong equiv propto in notin ni subset supset subseteq supseteq cup cap wedge vee oplus otimes perp parallel mid to leftarrow leftrightarrow Rightarrow Leftarrow Leftrightarrow mapsto times cdot pm mp div ast ll gg'.split(' '));
-const mathArguments = new Set('frac sqrt overset underset overline underline overbrace underbrace widehat widetilde hat tilde dot ddot dddot ddddot vec overrightarrow overleftarrow overleftrightarrow underrightarrow underleftarrow underleftrightarrow boxed phantom mathbf mathit mathbb mathcal mathfrak mathtt mathsf boldsymbol'.split(' '));
+const infixSymbols = new Set('leq geq neq approx cong equiv propto in notin ni subset supset subseteq supseteq cup cap wedge vee oplus otimes perp parallel mid to leftarrow leftrightarrow Rightarrow Leftarrow Leftrightarrow mapsto times cdot pm mp div ast ll gg rightarrow longrightarrow longleftarrow longleftrightarrow Longrightarrow Longleftarrow Longleftrightarrow'.split(' '));
+const spacedOperators = new Set([...infixSymbols, 'exists', 'forall']);
+const unaryScriptAtoms = new Set('mathrm mathbf mathit mathbb mathcal mathfrak mathtt mathsf boldsymbol text overline underline widehat widetilde hat tilde dot ddot dddot ddddot vec overrightarrow overleftarrow overleftrightarrow underrightarrow underleftarrow underleftrightarrow'.split(' '));
+const mathArguments = new Set('frac genfrac sqrt overset underset overline underline overbrace underbrace widehat widetilde hat tilde dot ddot dddot ddddot vec overrightarrow overleftarrow overleftrightarrow underrightarrow underleftarrow underleftrightarrow boxed phantom mathbf mathit mathbb mathcal mathfrak mathtt mathsf boldsymbol'.split(' '));
+const opaqueArgumentCommands = new Set(['begin', 'end', 'text', 'operatorname', 'mspace', 'hspace']);
 const knownCommands = new Set([...symbolTerminators, ...mathArguments, ...largeOperators, ...'text mathrm operatorname begin end left right middle limits nolimits prime frown leftharpoonup rightharpoonup rightleftarrows leftrightarrows rightleftharpoons leftrightharpoons lvert rvert Vert langle rangle lfloor rfloor lceil rceil lbrack rbrack quad qquad mspace hspace not backslash textbackslash textasciicircum textasciitilde sim'.split(' ')]);
 const mathEnvironments = new Set('matrix gathered aligned alignedat array split cases pmatrix bmatrix Bmatrix vmatrix Vmatrix smallmatrix equation equation* eqnarray eqnarray* align align* gather gather* multline multline*'.split(' '));
 const forbiddenCommands = new Set(['verb', 'def', 'newcommand', 'catcode', 'csname']);
@@ -166,7 +170,7 @@ const onlySpace = /^[\p{White_Space}\u001c-\u001f]*$/u;
 const asciiLetter = /^[A-Za-z]/;
 
 type Token = { kind: 'group'; text: string; children: Token[] } | { kind: 'command' | 'escape' | 'raw'; text: string };
-type Changes = Partial<Record<'merge-text' | 'merge-mathrm' | 'merge-mathbf' | 'merge-boldsymbol' | 'collapse-spacing' | 'replace-infix-terminator' | 'remove-symbol-terminator' | 'remove-single-script-braces', number>>;
+type Changes = Partial<Record<'merge-text' | 'merge-mathrm' | 'merge-mathbf' | 'merge-boldsymbol' | 'collapse-spacing' | 'replace-infix-terminator' | 'remove-symbol-terminator' | 'remove-single-script-braces' | 'unwrap-script-base', number>>;
 type SkipReason = 'text-budget' | 'nesting-budget' | 'token-budget' | 'unbalanced-braces' | 'unsupported-comment'
   | 'unsupported-environment' | 'unfinished-escape' | 'unsupported-lexical-command' | 'unknown-command';
 
@@ -267,13 +271,39 @@ function opaqueArgument(tokens: readonly Token[], index: number): boolean {
   let previous = previousNonspace(tokens, index);
   if (previous?.kind === 'raw' && /^[\p{White_Space}\u001c-\u001f]*\*[\p{White_Space}\u001c-\u001f]*$/u.test(previous.text)
     && index >= 2) previous = previousNonspace(tokens, index - 1);
-  return previous?.kind === 'command' && !mathArguments.has(previous.text);
+  return previous?.kind === 'command' && opaqueArgumentCommands.has(previous.text);
+}
+
+function commandArgumentCount(name: string): number {
+  if (name === 'genfrac') return 6;
+  if (name === 'frac' || name === 'overset' || name === 'underset') return 2;
+  if (mathArguments.has(name) || opaqueArgumentCommands.has(name)) return 1;
+  return 0;
+}
+
+function isUnwrappableScriptBase(renderedInner: string): boolean {
+  let inner: Token[];
+  try {
+    inner = tokenize(renderedInner);
+  } catch {
+    return false;
+  }
+  const nonspace = inner.filter(t => !(t.kind === 'raw' && onlySpace.test(t.text)));
+  if (nonspace.length === 1 && nonspace[0]!.kind === 'command') {
+    const name = nonspace[0]!.text;
+    return symbolTerminators.has(name) || largeOperators.has(name);
+  }
+  if (nonspace.length === 2 && nonspace[0]!.kind === 'command' && nonspace[1]!.kind === 'group') {
+    return unaryScriptAtoms.has(nonspace[0]!.text);
+  }
+  return false;
 }
 
 function renderTokens(tokens: readonly Token[], simplifyScripts: boolean, changes: Changes): string {
   const result: string[] = [];
   const record = (key: keyof Changes, count = 1) => { if (count) changes[key] = (changes[key] ?? 0) + count; };
   let index = 0;
+  let pendingArgs = 0;
   while (index < tokens.length) {
     const token = tokens[index]!, next = tokens[index + 1];
     if (token.kind === 'escape' && token.text === '\\ ') {
@@ -282,6 +312,7 @@ function renderTokens(tokens: readonly Token[], simplifyScripts: boolean, change
       if (end - index >= 4 && !scripted(tokens, end)) {
         result.push('\\quad ');
         record('collapse-spacing', end - index - 1);
+        pendingArgs = 0;
         index = end;
         continue;
       }
@@ -308,31 +339,57 @@ function renderTokens(tokens: readonly Token[], simplifyScripts: boolean, change
           body = renderTokens(group.children, simplifyScripts, changes);
         }
         result.push(`\\${style}{${body}}`);
+        pendingArgs = 0;
         index = end;
         continue;
       }
       if (symbolTerminators.has(token.text) && !next.children.length && !scripted(tokens, index + 2)) {
         const following = tokens[index + 2];
         const plain = following?.kind === 'raw' ? following.text : '';
-        const separator = infixSymbols.has(token.text) && asciiLetter.test(plain);
+        const separator = spacedOperators.has(token.text) && asciiLetter.test(plain);
         if (separator || !/^[A-Za-z\u0080-\u{10ffff}]/u.test(plain)) {
           result.push(`\\${token.text}${separator ? ' ' : ''}`);
           record(separator ? 'replace-infix-terminator' : 'remove-symbol-terminator');
+          pendingArgs = 0;
           index += 2;
           continue;
         }
       }
     }
     if (token.kind === 'group') {
+      const consumedArg = pendingArgs > 0;
+      if (consumedArg) pendingArgs--;
       const previous = tokens[index - 1];
-      const script = simplifyScripts && previous?.kind === 'raw' && /[_^][\p{White_Space}\u001c-\u001f]*$/u.test(previous.text)
-        ? scriptAtom(token) : undefined;
+      const afterScriptOp = previous?.kind === 'raw' && /[_^][\p{White_Space}\u001c-\u001f]*$/u.test(previous.text);
+      const script = simplifyScripts && afterScriptOp ? scriptAtom(token) : undefined;
       if (script) {
         const adjacent = next?.kind === 'raw' && /^(?:[A-Za-z0-9\u0080-\u{10ffff}]|\.[0-9])/u.test(next.text);
         result.push(adjacent ? `{${script.atom}}` : script.atom);
         record('remove-single-script-braces', script.depth - Number(adjacent));
-      } else result.push(opaqueArgument(tokens, index) ? token.text : `{${renderTokens(token.children, simplifyScripts, changes)}}`);
-    } else result.push(token.kind === 'command' ? `\\${token.text}` : token.text);
+      } else if (opaqueArgument(tokens, index)) {
+        result.push(token.text);
+      } else {
+        const rendered = renderTokens(token.children, simplifyScripts, changes);
+        const canUnwrapBase = simplifyScripts && !consumedArg && !afterScriptOp && scripted(tokens, index + 1)
+          && isUnwrappableScriptBase(rendered);
+        if (canUnwrapBase) {
+          result.push(rendered);
+          record('unwrap-script-base');
+        } else {
+          result.push(`{${rendered}}`);
+        }
+      }
+    } else {
+      if (token.kind === 'command') {
+        pendingArgs = commandArgumentCount(token.text);
+      } else if (token.kind === 'raw' && !onlySpace.test(token.text)) {
+        const optional = /^[\p{White_Space}\u001c-\u001f]*(?:\*|\[[^\]]*\])[\p{White_Space}\u001c-\u001f]*$/u.test(token.text);
+        if (!optional) pendingArgs = 0;
+      } else if (token.kind === 'escape') {
+        pendingArgs = 0;
+      }
+      result.push(token.kind === 'command' ? `\\${token.text}` : token.text);
+    }
     index++;
   }
   return result.join('');

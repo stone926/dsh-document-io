@@ -537,7 +537,9 @@ function validatePuaCid(mapping: Record<string, unknown>, source: Record<string,
 }
 
 function validatePuaMapping(mapping: Record<string, unknown>, point: number, declaration: PdfLogicalDeclaration | undefined) {
-  requireProtocol(declaration?.kind !== 'ActualText' && typeof mapping.sourceFont === 'string' && mapping.sourceFont.length > 0
+  const puaOnlyActualText = declaration?.kind === 'ActualText' && mapping.rule === 'declared-font-map'
+    && declaration.text.includes(String.fromCodePoint(point));
+  requireProtocol((declaration?.kind !== 'ActualText' || puaOnlyActualText) && typeof mapping.sourceFont === 'string' && mapping.sourceFont.length > 0
     && typeof mapping.baseFont === 'string' && mapping.baseFont.length > 0 && pdfiumFontNamesMatch(mapping.baseFont, mapping.sourceFont));
   const { rule, source, glyphId, glyphName, mappedByte, programOffset } = mapping;
   const noCid = glyphId === undefined && mapping.cid === undefined && mapping.encoding === undefined && mapping.cidToGidMap === undefined;

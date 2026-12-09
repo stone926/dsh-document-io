@@ -3,6 +3,7 @@ import type { PdfOffsetRange } from './pdf-native-source.js';
 import type { PdfDeclarationIssues } from './pdf-native-diagnostics.js';
 import type { PdfiumCharacter } from './pdfium-engine.js';
 import type { PdfSourcePua } from './pdf-native-pua-evidence.js';
+import { isPua } from './symbol-maps.js';
 
 interface ActualTextSource {
   pageId: string; type: PdfActualTextSpan['kind']; location: PdfActualTextSpan['location'];
@@ -87,7 +88,7 @@ export function logicalReading(records: BoundDeclaration[], native: PdfNativeRan
     } else if (text === native.slice(start, end)) {
       while (cursor < end) {
         const original = native.characters[cursor++]!;
-        characters.push(declaration.kind === 'ActualText'
+        characters.push(declaration.kind === 'ActualText' && !isPua(original.text)
           ? { ...original, textObjectIndex: undefined, font: undefined, unverifiedFontId: undefined } : original);
       }
     } else if (end - start === 1 && (text.length === 1 || sourcePua.has(native.characters[start]!))) {
