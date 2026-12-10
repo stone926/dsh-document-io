@@ -51,6 +51,7 @@ dsh plugin --profile <profile-name> add <tarball>
 ```yaml
 - id: document-io
   config:
+    recoveryMode: strict           # 默认严谨模式。heuristic 可推测未决字符，读值可能与图像不同
     maxInputBytes: 268435456       # 单文件输入上限（默认 256 MiB）
     maxDocumentPages: 2000         # 整篇读取/多页导出页数上限
     maxXmlDepth: 256               # XML/HTML/CSS 嵌套深度上限

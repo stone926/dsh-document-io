@@ -1,6 +1,7 @@
 import { openCfb, type CfbFile } from './cfb-file.js';
 import { DocumentError } from './errors.js';
 import { latexText } from './office-math-latex.js';
+import type { RecoveryAssessment } from './recovery-policy.js';
 import { parseAxmathContents } from './word-axmath.js';
 import { EquationError, equationHash, type EquationFacts } from './word-equation-stream.js';
 import { decodeEquationNative } from './word-mtef.js';
@@ -43,7 +44,8 @@ function resolvedEmbeddedLabel(progId: unknown, typeEvidence: EquationFacts | un
   if (known) return known;
   return declared || 'unknown type';
 }
-export function readEmbeddedObject(progId: unknown, target: unknown, size: number | undefined, payload: Buffer | undefined, sha256?: string): EmbeddedResult {
+export function readEmbeddedObject(progId: unknown, target: unknown, size: number | undefined, payload: Buffer | undefined, sha256?: string,
+  sourceLayer?: RecoveryAssessment['sourceLayer']): EmbeddedResult {
   const name = typeof progId === 'string' ? progId.toLowerCase() : '';
   let axmath = name === 'equation.axmath';
   let equation = axmath || name === 'equation.3' || name === 'equation.dsmt4';
@@ -75,7 +77,7 @@ export function readEmbeddedObject(progId: unknown, target: unknown, size: numbe
     if (!stream) throw new EquationError(axmath ? 'AXMATH_STREAM_MISSING' : 'MTEF_STREAM_MISSING', axmath ? 'Embedded AxMath object has no Contents stream' : 'The embedded object has no Equation Native stream');
     if (stream.size > (axmath ? 1_000_000 : 1_000_028)) throw new EquationError(axmath ? 'AXMATH_BUDGET_EXCEEDED' : 'MTEF_BUDGET_EXCEEDED', axmath ? 'AxMath Contents exceeds the 1 MB budget' : 'Equation Native stream exceeds its interpretation budget');
     const bytes = stream.read(0, stream.size);
-    const decoded = axmath ? parseAxmathContents(bytes) : decodeEquationNative(bytes);
+    const decoded = axmath ? parseAxmathContents(bytes) : decodeEquationNative(bytes, sourceLayer);
     if (axmath) {
       Object.assign(decoded.provenance, { stream: streamName, streamOffset: 0, streamBytes: bytes.length, streamSha256: equationHash(bytes) });
       for (const e of [...decoded.diagnostics, ...decoded.provenance.uninterpretedRanges]) e.streamOffset = e.offset;

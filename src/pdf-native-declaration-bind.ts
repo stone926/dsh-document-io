@@ -6,11 +6,12 @@ import { declarationBudgetExceeded, logicalReading, PdfDeclarationPageBudget, Pd
 import type { PdfiumCharacter } from './pdfium-engine.js';
 import type { PdfiumDeclarationObjects } from './pdfium-engine-objects.js';
 import { PdfPuaGlyphs } from './pdf-native-pua-glyph.js';
+import type { PdfGlyphFinding } from './pdf-native-glyph-readings.js';
 
 export type { PdfLogicalDeclaration, PdfLogicalReading } from './pdf-native-declaration-reading.js';
 
 export const hasGlyphDeclaration = (font: PdfDeclarationFont | undefined) =>
-  !!(font?.toUnicode || font?.type1 || font?.cff || font?.cidFont || font?.simpleEncoding);
+  !!(font?.toUnicode || font?.type1 || font?.cff || font?.cidFont || font?.simpleEncoding || font?.unverifiedEncoding || font?.subtype === 'Type3');
 
 export function bindPdfDeclarations(objects: PdfiumDeclarationObjects, characters: PdfiumCharacter[], text: string,
   maxCharacters: number): PdfLogicalReading {
@@ -22,6 +23,7 @@ export function bindPdfDeclarations(objects: PdfiumDeclarationObjects, character
     const native = new PdfNativeRanges(characters, text);
     const records: BoundDeclaration[] = [];
     const pua = new PdfPuaGlyphs(objects, budget);
+    const findings = new Map<PdfiumCharacter, PdfGlyphFinding>();
     const marked = new Int32Array(source.shows.length + 1);
     if (source.actualText.length) {
       const ranges = new PdfActualTextRanges(objects, native, budget);
@@ -38,10 +40,11 @@ export function bindPdfDeclarations(objects: PdfiumDeclarationObjects, character
     let active = 0;
     for (const show of source.shows) {
       active += marked[show.index]!;
-      if (!active && hasGlyphDeclaration(show.font) && !bindFontGlyphs(objects, show, native, records, pua, budget)) issues.unboundTextShows++;
+      if (!active && hasGlyphDeclaration(show.font) && !bindFontGlyphs(objects, show, native, records, pua, findings, budget)) issues.unboundTextShows++;
     }
     const logical = logicalReading(records, native, maxCharacters, pua.positions);
     for (const [character, proof] of pua.positions) character.sourcePua = proof;
+    for (const [character, finding] of findings) character.glyphFinding = finding;
     return { ...(logical && { logical }),
       ...((structureIssues || issues.unboundActualText || issues.unboundTextShows) && { declarationIssues: issues }) };
   } catch (error) {

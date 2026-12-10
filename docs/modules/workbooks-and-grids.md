@@ -29,3 +29,5 @@
 | `recalculated/...` | 与默认工作簿树严格同构的 Office 引擎重算基线（支持 `read(..., recalculate=true)` 或直访） |
 
 - **便携导出**：HTML 与 Markdown 共用 `worksheetCellPortable` 保留单元格值、公式、背景填充色、超链接、绘图、嵌入式图表与批注（Markdown 超 256 列或含合并时输出 HTML `<table>`）；CSV/TSV 仅适用于单张工作表、选区或单张表格，默认输出存储公式表达式，经显式 `recalculate=true`（存在 `recalculation` 基线）时优先输出重算标量值（无重算结果时回退公式表达式）并附 `semantics.json`。
+
+工作表字符串的 `value` 和公式的 `cached.value` 保存源值。富文本 run 的字体优先于单元格样式，读法发生变化时另存 `readingValue` 及具体位置的映射或未决记录。正文、搜索、Markdown 与 HTML 取阅读值。工作表 CSV/TSV 从存储值、公式或显式重算结果导出。

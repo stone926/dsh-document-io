@@ -1,6 +1,7 @@
 import { A, P, child, children, descendants, get, isNamespace, isXml, xmlInteger } from './pptx-xml.js';
-import { canonicalSymbolFont, decodeSymbol, isPuaCode } from './symbol-maps.js';
+import { canonicalSymbolFont, isPuaCode, symbolMarker, type SymbolEvidence } from './symbol-maps.js';
 import { TITLE_TYPES, matchingPlaceholder, placeholderOf, placeholderType } from './pptx-placeholders.js';
+import type { DrawingFontFace } from './pptx-fonts.js';
 import { levelOf } from './pptx-text-styles.js';
 import type { DrawingTextStyles } from './pptx-text-styles.js';
 import type { XmlNode } from './word-xml.js';
@@ -10,10 +11,19 @@ const ROLES = new Map([
   ['sldNum', ['slide-number', 'SLIDE_NUMBER']], ['ftr', ['footer', 'FOOTER']],
   ['hdr', ['header', 'HEADER']], ['dt', ['date', 'DATE']],
 ]);
+const readingText = new WeakMap<XmlNode, string>();
+
+export function setDrawingTextReading(node: XmlNode, text: string): void {
+  readingText.set(node, text);
+}
+
+export function drawingTextReading(node: XmlNode): string {
+  return readingText.get(node) ?? node.text;
+}
 
 function textNodes(node: XmlNode): string {
   let text = '';
-  for (const value of descendants(node, A, 't')) text += value.text;
+  for (const value of descendants(node, A, 't')) text += drawingTextReading(value);
   return text;
 }
 
@@ -94,38 +104,35 @@ export function joinedParagraphs(body: XmlNode | undefined, slideNumber?: number
   return children(body, A, 'p').map(paragraph => paragraphText(paragraph, ' ', slideNumber).trim()).filter(Boolean).join('\n');
 }
 
-type Marker = { kind: 'bullet'; label: string } | { kind: 'number' } | false;
-interface BulletFonts { latin?: string; symbol?: string; charset?: string }
+type Marker = { kind: 'bullet'; label: string; symbols?: SymbolEvidence[] } | { kind: 'number' } | false;
+interface BulletFonts { latin?: string; symbol?: string; charset?: string; face?: DrawingFontFace }
 
-function decodeBulletChar(char: string | undefined, fonts: BulletFonts): string {
-  if (!char) return '-';
-  let out = '';
+function decodeBulletChar(char: string | undefined, fonts: BulletFonts, styles: DrawingTextStyles): Marker {
+  if (!char) return { kind: 'bullet', label: '-' };
+  let out = '', missing = false, scalarIndex = 0;
+  const symbols: SymbolEvidence[] = [];
   for (const scalar of char) {
-    const code = scalar.codePointAt(0)!;
-    const font = isPuaCode(code) ? fonts.symbol : fonts.latin;
-    if (canonicalSymbolFont(font) && (code >= 0x20 && code <= 0xff || isPuaCode(code))) {
-      const [decoded] = decodeSymbol(font, code.toString(16).toUpperCase().padStart(4, '0'));
-      if (decoded === undefined) return '-';
-      out += decoded;
-    } else if (isPuaCode(code) || code < 0x20) {
-      return '-';
-    } else if ((fonts.charset === '2' || font?.trim().toLowerCase() === 'marlett')
-      && /[A-Za-z0-9]/u.test(scalar)) {
-      return '•';
-    } else {
+    const index = scalarIndex++, code = scalar.codePointAt(0)!, pua = isPuaCode(code);
+    const font = pua ? fonts.symbol ?? fonts.latin : fonts.latin;
+    const symbolEncoding = Boolean(canonicalSymbolFont(font) || fonts.charset === '2' || font?.toLowerCase() === 'marlett');
+    if (!pua && code >= 0x20 && !(code <= 0xff && symbolEncoding)) {
       out += scalar;
+      continue;
     }
+    const marker = symbolMarker(code), sourceCodepoint = marker.slice(1, -1);
+    const [decoded, evidence] = styles.decodeFont(font, fonts.face, sourceCodepoint.slice(2));
+    symbols.push({ ...evidence, scalarIndex: index, sourceCodepoint, sourceBullet: char, sourceKind: 'drawingml-bullet',
+      ...(decoded === undefined ? { marker } : { decoded }) });
+    missing ||= decoded === undefined;
+    out += decoded ?? '';
   }
-  const trimmed = out.trim();
-  return trimmed || '-';
+  return { kind: 'bullet', label: missing ? '-' : out.trim() || '-', ...(symbols.length && { symbols }) };
 }
 
-function markerOf(properties: XmlNode, fonts: BulletFonts): Marker | undefined {
+function markerOf(properties: XmlNode, fonts: BulletFonts, styles: DrawingTextStyles): Marker | undefined {
   if (child(properties, A, 'buNone')) return false;
   const buChar = child(properties, A, 'buChar');
-  if (buChar) {
-    return { kind: 'bullet', label: decodeBulletChar(get(buChar, 'char'), fonts) };
-  }
+  if (buChar) return decodeBulletChar(get(buChar, 'char'), fonts, styles);
   if (child(properties, A, 'buAutoNum')) return { kind: 'number' };
   if (child(properties, A, 'buBlip')) return { kind: 'bullet', label: '-' };
   return undefined;
@@ -138,18 +145,18 @@ function listMarker(styles: DrawingTextStyles, paragraph: XmlNode): Marker {
     const explicit = child(properties, A, 'buFont');
     if (explicit) {
       const typeface = styles.typeface(get(explicit, 'typeface'));
-      fonts = { latin: typeface, symbol: typeface, charset: get(explicit, 'charset') };
+      fonts = { latin: typeface, symbol: typeface, charset: get(explicit, 'charset'), face: 'regular' };
       break;
     }
     if (child(properties, A, 'buFontTx')) {
       const run = paragraph.children.find(value => isXml(value, A, 'r') || isXml(value, A, 'fld'));
-      const { latin, symbol } = styles.fonts(paragraph, child(run, A, 'rPr'), child(child(run, A, 'pPr'), A, 'defRPr'));
-      fonts = { latin: latin?.typeface, symbol: (symbol ?? latin)?.typeface };
+      const { latin, symbol, face } = styles.fonts(paragraph, child(run, A, 'rPr'), child(child(run, A, 'pPr'), A, 'defRPr'));
+      fonts = { latin: latin?.typeface, symbol: (symbol ?? latin)?.typeface, face };
       break;
     }
   }
   for (const properties of chain) {
-    const marker = markerOf(properties, fonts);
+    const marker = markerOf(properties, fonts, styles);
     if (marker !== undefined) return marker;
   }
   return levelOf(paragraph) > 0 ? { kind: 'bullet', label: '-' } : false;
@@ -162,6 +169,7 @@ export interface PptxParagraph {
   isList: boolean;
   marker?: string;
   depth?: number;
+  bulletSymbols?: SymbolEvidence[];
 }
 
 export function shapeParagraphs(shape: XmlNode, styles: DrawingTextStyles, slideNumber?: number): PptxParagraph[] {
@@ -192,7 +200,8 @@ export function shapeParagraphs(shape: XmlNode, styles: DrawingTextStyles, slide
       current.counter = 0n;
       label = marker.label;
     }
-    result.push({ ...record, marker: label, depth: openLists.length });
+    const bulletSymbols = marker.kind === 'bullet' ? marker.symbols : undefined;
+    result.push({ ...record, marker: label, depth: openLists.length, ...(bulletSymbols && { bulletSymbols }) });
   }
   return result;
 }

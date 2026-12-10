@@ -51,6 +51,7 @@ All settings can be modified in the DSH UI or via a profile config patch:
 ```yaml
 - id: document-io
   config:
+    recoveryMode: strict           # Set to heuristic to infer unresolved characters. Guesses can differ from the image
     maxInputBytes: 268435456       # 256 MiB source file limit
     maxDocumentPages: 2000         # Whole-document page/slide limit
     maxXmlDepth: 256               # XML/HTML/CSS nesting depth limit

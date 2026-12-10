@@ -13,6 +13,7 @@ import { officeError } from './office-errors.js';
 import { officeFingerprint as fingerprint } from './office-host.js';
 import { normalizeSelection } from './selection.js';
 import { validateResult } from './validate-result.js';
+import { currentRecoveryMode } from './recovery-policy.js';
 
 export interface WorkbookRecalculation {
   raw: WorkbookIR;
@@ -167,6 +168,7 @@ export async function recalculateWorkbookFile(
 
 export async function recalculateWorkbook(service: DocumentService, source: Source, selection: Selection | undefined, signal?: AbortSignal,
   sourceFormat: WorkbookFormat = 'xlsx'): Promise<WorkbookRecalculation> {
+  const recoveryMode = currentRecoveryMode(service.config.recoveryMode);
   const activeSignal = service.combinedSignal(signal);
   const normalizedSelection = normalizeSelection('xlsx', selection, service.config);
   const recalculated = await recalculateWorkbookFile(service, source, sourceFormat, 'xlsx', activeSignal);
@@ -176,7 +178,7 @@ export async function recalculateWorkbook(service: DocumentService, source: Sour
     const outputPath = join(snapshot.directory, 'recalculated.xlsx');
     await writeFile(outputPath, recalculated.bytes, { flag: 'wx', mode: 0o600, signal: activeSignal });
     const result = await worker.request('parse', { source: outputPath, outputDir: snapshot.outputDir, format: 'xlsx',
-      ...(normalizedSelection ? { selection: normalizedSelection } : {}), valueOrigin: 'normalized-file', config: service.config },
+      ...(normalizedSelection ? { selection: normalizedSelection } : {}), valueOrigin: 'normalized-file', config: service.config, recoveryMode },
     { signal: activeSignal, timeoutMs: service.config.parseTimeoutMs });
     aborted(activeSignal);
     const artifacts = {

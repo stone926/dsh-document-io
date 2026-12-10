@@ -4,7 +4,7 @@ import type { DocioNavigationValue, DocioTextValue } from './read-window-types.j
 import type { ImageReadResult } from './resource-types.js';
 import { createRequire } from 'node:module';
 import { packagePath } from './package-root.js';
-import { parseResourceUri, resourceUri } from './resource-uri.js';
+import { parseResourceUri, readingContinuationUri, resourceUri } from './resource-uri.js';
 
 const require = createRequire(packagePath('dist', 'index.js'));
 export const readV5Schema: typeof import('./contracts/read-v5.schema.json') =
@@ -149,7 +149,7 @@ export function assertDocioInvariants(value: PublicRead): PublicRead {
     requireValue(value.window.stop === 'end' && following === null, 'Invalid end of reading.');
   } else {
     requireValue(value.window.stop !== 'end' && following && following.offset === next
-      && following.file_path === value.resourceUri,
+      && following.file_path === readingContinuationUri(value),
     'Invalid document continuation.');
   }
   let previous = 0;

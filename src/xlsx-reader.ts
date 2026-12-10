@@ -9,6 +9,7 @@ import { NodeDocumentJobs } from './node-document-jobs.js';
 import type { DocumentConfig } from './service-types.js';
 import type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOptions, WorkerResult } from './worker-types.js';
 import { XLSX_PARSER_FINGERPRINT } from './xlsx-package.js';
+import { currentRecoveryMode, RECOVERY_POLICY_VERSION } from './recovery-policy.js';
 
 const workerUrl = new URL('./xlsx-worker.js', import.meta.url);
 const limitKeys = ['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlBytes', 'maxXmlDepth',
@@ -39,15 +40,18 @@ export class XlsxReader implements WorkerClient {
   async request(op: WorkerOperation, data: WorkerRequestData = {}, options: WorkerRequestOptions = {}): Promise<WorkerResult> {
     const signal = options.signal ? AbortSignal.any([options.signal, this.controller.signal]) : this.controller.signal;
     aborted(signal);
+    const recoveryMode = data.recoveryMode ?? currentRecoveryMode(data.config?.recoveryMode ?? this.config.recoveryMode);
     const limits = Object.fromEntries(limitKeys.map(key => [key, this.config[key]]));
     const implementation = await (this.identity ??= implementationDigest().catch(error => { this.identity = undefined; throw error; }));
-    const fingerprint = createHash('sha256').update(implementation).update(JSON.stringify(limits)).digest('hex');
+    const fingerprint = createHash('sha256').update(implementation)
+      .update(JSON.stringify({ limits, recoveryMode, recoveryPolicyVersion: RECOVERY_POLICY_VERSION })).digest('hex');
     if (op === 'health') return { workbookFingerprint: fingerprint, format: 'xlsx' };
     if (op !== 'parse' && op !== 'inspect' && op !== 'prepare_range' && op !== 'prepare_slide_pdf' && op !== 'workbook_inventory') {
       throw new TypeError('Unknown native workbook operation.');
     }
     if (data.parserFingerprint && data.parserFingerprint !== fingerprint) throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'Workbook parser changed before reading.', { retryable: true });
-    const task = { op, source: data.source, outputDir: data.outputDir, format: data.format, pageLimit: data.pageLimit,
+    const layout = op === 'prepare_range' || op === 'prepare_slide_pdf' || op === 'inspect';
+    const task = { op, source: data.source, outputDir: data.outputDir, format: data.format, pageLimit: data.pageLimit, recoveryMode: layout ? 'strict' : recoveryMode,
       selection: data.selection, valueOrigin: data.valueOrigin, config: { ...limits, maxDocumentPages: this.config.maxDocumentPages,
         parseTimeoutMs: this.config.parseTimeoutMs, metadataTimeoutMs: this.config.metadataTimeoutMs }, fingerprint };
     return this.jobs.run(async () => {

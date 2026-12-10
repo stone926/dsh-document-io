@@ -8,8 +8,10 @@ import { strToU8, unzipSync, zipSync } from 'fflate';
 import { DEFAULTS } from '../dist/document-service.js';
 import { inspectOfficeImageInput } from '../dist/office-image-inspection.js';
 import { parsePresentation } from '../dist/pptx-parser.js';
+import { withRecoveryMode } from '../dist/recovery-policy.js';
 import { validateResult } from '../dist/validate-result.js';
 import { readXmlTree, XmlBudget } from '../dist/word-xml.js';
+import { fontWithCmap } from './word-embedded-font-fixture.js';
 
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -314,7 +316,8 @@ test('PPTX resolves DrawingML symbol fonts through list, layout, master, theme a
   for (const reading of ['theme →', '→ list →[U+F0AE]', 'layout →', 'master 🟓', 'presentation →',
     '[chart: chart 🟓 — inspect slides/2/image.png]', '[chart: extended chart → — inspect slides/2/image.png]', 'diagram →', 'unknown [U+F0AE]']) assert.ok(view.includes(reading), reading);
   const { mappings, unmapped } = JSON.parse(files['compatibility-audit.json']);
-  assert.deepEqual(mappings.map(({ part, decoded, fontSource }) => [part, decoded, fontSource.scope, fontSource.part, fontSource.themePart]), [
+  assert.deepEqual(mappings.filter(item => item.sourceKind !== 'drawingml-bullet').map(({ part, decoded, fontSource }) =>
+    [part, decoded, fontSource.scope, fontSource.part, fontSource.themePart]), [
     ['deck/slides/First.xml', '→', 'list-style', 'deck/slides/First.xml', undefined],
     ['deck/slides/First.xml', '→', 'layout-placeholder', 'deck/layout.xml', undefined],
     ['deck/slides/First.xml', '🟓', 'master-placeholder', 'deck/styles/master.xml', undefined],
@@ -325,7 +328,55 @@ test('PPTX resolves DrawingML symbol fonts through list, layout, master, theme a
     ['deck/diagram.xml', '→', 'list-style', 'deck/diagram.xml', 'deck/styles/used.xml'],
     ['deck/extended-chart.xml', '→', 'chart-text-style', 'deck/extended-chart.xml', 'deck/styles/used.xml'],
   ]);
+  assert.deepEqual(mappings.filter(item => item.sourceKind === 'drawingml-bullet').map(({ font, decoded }) => [font, decoded]), [['Symbol', '→']]);
   assert.deepEqual(unmapped.map(({ font, marker }) => [font, marker]), [['Arial', '[U+F0AE]'], [null, '[U+F0AE]']]);
+});
+
+test('PPTX applies the selected embedded face and reports the unresolved source of structural bullets', async t => {
+  const regular = fontWithCmap([[0x34, 1], [0xf034, 1], [0xe100, 2]], ['.notdef', 'four', 'alpha']);
+  const bold = fontWithCmap([[0x03b2, 1], [0xf034, 1]]);
+  const eot = font => {
+    const header = Buffer.alloc(96);
+    header.writeUInt32LE(header.length + font.length);
+    header.writeUInt32LE(font.length, 4);
+    header.writeUInt32LE(0x00010000, 8);
+    header.writeUInt16LE(0x504c, 34);
+    return Buffer.concat([header, font]);
+  };
+  const label = (body, attributes = '') =>
+    `<a:p><a:r><a:rPr ${attributes}><a:latin typeface="Wingdings"/></a:rPr><a:t>${body}</a:t></a:r></a:p>`;
+  const bullet = (face, code, caption, charset = '') =>
+    `<a:p><a:pPr><a:buFont typeface="${face}" ${charset}/><a:buChar char="${code}"/></a:pPr><a:r><a:t>${caption}</a:t></a:r></a:p>`;
+  const selectedContent = textShape(20, label('Public 4 ⾃ [U+E100]') + label('Regular &#xF034;') + label('Bold &#xF034;', 'b="1"')
+    + label('Unknown &#xF034;', 'i="1"') + label('Named &#xE100;')
+    + bullet('Wingdings', '4', 'Bound bullet') + bullet('Mystery', 'n', 'Unknown byte bullet', 'charset="2"')
+    + bullet('Mystery', '&#xF034;', 'Unknown PUA bullet'));
+  const presentationDefaults = `<p:embeddedFontLst><p:embeddedFont><p:font typeface="Wingdings"/><p:regular r:id="regular"/>
+    <p:bold r:id="bold"/></p:embeddedFont></p:embeddedFontLst>`;
+  const parts = unzipSync(slideFixture({ selectedContent, presentationDefaults }));
+  parts['deck/_rels/source.xml.rels'] = strToU8(relationships(['first-looking', 'slide', 'slides/First.xml'], ['other', 'slide', 'slides/skipped.xml'],
+    ['last-looking', 'slide', 'slides/Last.xml'], ['regular', 'font', 'regular.fntdata'], ['bold', 'font', 'bold.fntdata']));
+  parts['[Content_Types].xml'] = strToU8(Buffer.from(parts['[Content_Types].xml']).toString().replace('</Types>',
+    '<Default Extension="fntdata" ContentType="application/x-fontdata"/></Types>'));
+  parts['deck/regular.fntdata'] = eot(regular);
+  parts['deck/bold.fntdata'] = eot(bold);
+  const { dir, source } = await workspace(t, zipSync(parts));
+  const [strict, heuristic] = await Promise.all(['strict', 'heuristic'].map(mode =>
+    withRecoveryMode(mode, () => parse(source, join(dir, mode), DEFAULTS, { start: 2 }))));
+  for (const result of [strict, heuristic]) {
+    for (const text of ['Public 4 ⾃ [U+E100]', 'Regular 4', 'Bold β', 'Unknown [U+F034]', '4 Bound bullet',
+      '- Unknown byte bullet', '- Unknown PUA bullet']) assert.ok(result.view.includes(text), text);
+    const audit = JSON.parse(result.files['compatibility-audit.json']);
+    assert.deepEqual(audit.unmapped.filter(item => item.sourceKind === 'drawingml-bullet')
+      .map(({ sourceBullet, marker }) => [sourceBullet, marker]), [['n', '[U+006E]'], ['\uf034', '[U+F034]']]);
+    assert.ok(audit.mappings.some(item => item.fontPart === 'deck/bold.fntdata' && item.fontFace === 'bold'));
+  }
+  assert.ok(strict.view.includes('Named [U+E100]'));
+  assert.ok(heuristic.view.includes('Named α'));
+  const audit = JSON.parse(heuristic.files['compatibility-audit.json']);
+  const name = audit.mappings.find(item => item.recovery.derivation === 'heuristic');
+  assert.equal(name.sourceCodepoint, 'U+E100');
+  assert.ok(!audit.alerts.some(alert => alert.code === 'SYMBOL_PUA_DECODED' && alert.sourceIds.includes(name.sourceId)));
 });
 
 test('PPTX replaces slide-number fields inline without replacing cached dates or ordinary runs', async t => {

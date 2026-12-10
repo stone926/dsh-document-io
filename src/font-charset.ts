@@ -1,4 +1,5 @@
 import iconv from 'iconv-lite';
+import { decodeJohab } from './font-johab.js';
 
 export const GDI_CHARSET_ANSI = 0;
 export const GDI_CHARSET_DEFAULT = 1;
@@ -17,24 +18,6 @@ export const GDI_CHARSET_BALTIC = 186;
 export const GDI_CHARSET_RUSSIAN = 204;
 export const GDI_CHARSET_THAI = 222;
 export const GDI_CHARSET_EASTEUROPE = 238;
-
-const CHARSET_TO_ENCODING = new Map<number, string>([
-  [GDI_CHARSET_ANSI, 'win1252'],
-  [GDI_CHARSET_SHIFTJIS, 'shift_jis'],
-  [GDI_CHARSET_HANGEUL, 'cp949'],
-  [GDI_CHARSET_JOHAB, 'cp949'],
-  [GDI_CHARSET_GB2312, 'gb18030'],
-  [GDI_CHARSET_CHINESEBIG5, 'big5-hkscs'],
-  [GDI_CHARSET_GREEK, 'win1253'],
-  [GDI_CHARSET_TURKISH, 'win1254'],
-  [GDI_CHARSET_VIETNAMESE, 'win1258'],
-  [GDI_CHARSET_HEBREW, 'win1255'],
-  [GDI_CHARSET_ARABIC, 'win1256'],
-  [GDI_CHARSET_BALTIC, 'win1257'],
-  [GDI_CHARSET_RUSSIAN, 'win1251'],
-  [GDI_CHARSET_THAI, 'win874'],
-  [GDI_CHARSET_EASTEUROPE, 'win1250'],
-]);
 
 const CHARSET_TO_CODEPAGE = new Map<number, number>([
   [GDI_CHARSET_ANSI, 1252],
@@ -250,15 +233,21 @@ export function decodePdfFontNameBytes(bytes: Buffer): string {
   return asciiHint;
 }
 
+function decodeCodePage(bytes: Buffer, page: number): string {
+  if (page === 1361) return decodeJohab(bytes);
+  const encoding = page === 950 ? 'big5-hkscs' : page === 936 ? 'gb18030' : `cp${page}`;
+  return iconv.decode(bytes, encoding);
+}
+
 export function decodeGdiFaceName(bytes: Buffer, charset: number): string {
   const nul = bytes.indexOf(0);
   const raw = nul >= 0 ? bytes.subarray(0, nul) : bytes;
   if (!raw.length) return '';
   if (!raw.some(b => b >= 0x80)) return raw.toString('ascii').trim();
-  const mapped = CHARSET_TO_ENCODING.get(charset);
-  if (mapped && charset !== GDI_CHARSET_ANSI && charset !== GDI_CHARSET_DEFAULT) {
-    const decoded = iconv.decode(raw, mapped).trim();
-    if (decoded && !decoded.includes('\ufffd')) return decoded;
+  const page = codePageForCharset(charset);
+  if (page && charset !== GDI_CHARSET_ANSI && charset !== GDI_CHARSET_DEFAULT) {
+    const decoded = decodeCodePage(raw, page).trim();
+    return decoded;
   }
   if (looksLikeGbk(raw)) {
     const gbk = iconv.decode(raw, 'gb18030').trim();
@@ -268,17 +257,17 @@ export function decodeGdiFaceName(bytes: Buffer, charset: number): string {
     const sjis = iconv.decode(raw, 'shift_jis').trim();
     if (sjis && !sjis.includes('\ufffd')) return sjis;
   }
-  return iconv.decode(raw, mapped ?? 'win1252').trim();
+  return decodeCodePage(raw, page ?? 1252).trim();
 }
 
 export function decodeGdiText(bytes: Buffer, charset: number, faceName?: string): string {
   if (!bytes.length) return '';
   if (!bytes.some(b => b >= 0x80)) return bytes.toString('ascii');
-  let encoding = CHARSET_TO_ENCODING.get(charset);
-  if ((!encoding || charset === GDI_CHARSET_ANSI || charset === GDI_CHARSET_DEFAULT) && faceName) {
+  let page = codePageForCharset(charset);
+  if ((!page || charset === GDI_CHARSET_ANSI || charset === GDI_CHARSET_DEFAULT) && faceName) {
     const hinted = cjkCharsetForFontName(faceName);
-    if (hinted !== undefined) encoding = CHARSET_TO_ENCODING.get(hinted);
+    if (hinted !== undefined) page = codePageForCharset(hinted);
   }
-  if (!encoding && looksLikeGbk(bytes)) encoding = 'gb18030';
-  return iconv.decode(bytes, encoding ?? 'win1252');
+  if (!page && looksLikeGbk(bytes)) page = 936;
+  return decodeCodePage(bytes, page ?? 1252);
 }

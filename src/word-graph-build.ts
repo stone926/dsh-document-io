@@ -12,10 +12,12 @@ import type { WordImageLimits, WordImagePlan } from './word-images.js';
 import { materializeEmbeddedObjects, materializeWordEquations } from './word-math-jobs.js';
 import { restoreOriginalFields } from './word-original-fields.js';
 import type { OriginalDocument } from './word-original-fields.js';
+import { bindOriginalWordSymbols } from './word-original-symbols.js';
+import type { DocSymbolParagraph } from './doc-binary-symbol-anchors.js';
 import { isWord, WordPackage, wordFailures } from './word-package.js';
 import type { WordPackageLimits } from './word-package.js';
 import { readPlainWordParagraph } from './word-plain-paragraph.js';
-import { materializeSymbol, materializeText, reportWordSymbolConflicts } from './word-symbols.js';
+import { materializeSymbol, materializeText, reportWordSymbolConflicts, wordSymbolSource } from './word-symbols.js';
 import type { Materialized } from './word-symbols.js';
 import type { WordGraph, WordIssue, WordObject, WordRepresentation, WordStory } from './word-types.js';
 import { attr, lastDescendant } from './word-xml.js';
@@ -369,14 +371,16 @@ async function readContext(pkg: WordPackage, builder: WordGraphBuilder): Promise
   builder.context = new WordContext(styles, numbering, theme, embedded);
 }
 
-function materializeGraphText(builder: WordGraphBuilder, extra: Materialized): void {
+function materializeGraphText(builder: WordGraphBuilder, extra: Materialized, original?: OriginalDocument): void {
+  const originalSymbols = bindOriginalWordSymbols(builder, original?.legacy.symbolParagraphs as DocSymbolParagraph[] | undefined);
   for (const object of builder.objects) {
     if (object.attributes.excludedFromDefault) continue;
-    if (object.kind === 'text') materializeText(extra, object, builder.context.themeFonts, builder.context.embeddedFonts);
+    if (object.kind === 'text') materializeText(extra, object, builder.context.themeFonts, builder.context.embeddedFonts, originalSymbols.get(object));
     else if (object.kind === 'symbol') materializeSymbol(extra, object, builder.context.embeddedFonts);
     else if (object.kind === 'paragraph') {
       const numbering = object.attributes.numbering as { status?: string; provenance?: { symbols?: Attributes[] } } | undefined;
       if (numbering?.status !== 'unresolved' && numbering?.provenance?.symbols) {
+        numbering.provenance.symbols = numbering.provenance.symbols.map(mapping => wordSymbolSource(mapping, object));
         reportWordSymbolConflicts(extra, object, numbering.provenance.symbols);
       }
     }
@@ -432,8 +436,8 @@ async function materializeWordChartsAndDiagrams(pkg: WordPackage, builder: WordG
 }
 
 async function materializeReading(pkg: WordPackage, builder: WordGraphBuilder, drawings: WordDrawings, extra: Materialized,
-  sourceSha256: string): Promise<void> {
-  materializeGraphText(builder, extra);
+  sourceSha256: string, original?: OriginalDocument): Promise<void> {
+  materializeGraphText(builder, extra, original);
   if (drawings.chartJobs.length || drawings.diagramJobs.length) await materializeWordChartsAndDiagrams(pkg, builder, drawings);
   if (drawings.embeddedJobs.length) await materializeEmbeddedObjects(builder, drawings.embeddedJobs, pkg, sourceSha256);
 }
@@ -577,6 +581,6 @@ export async function buildWordGraph(bytes: Buffer, options: WordBuildOptions, s
       for (let at = builder.equationJobs.length - 1; at >= 0; at--) if (bound.has(builder.equationJobs[at]!.object)) builder.equationJobs.splice(at, 1);
     }
   }
-  await materializeReading(pkg, builder, drawings, extra, sourceSha256);
+  await materializeReading(pkg, builder, drawings, extra, sourceSha256, options.original);
   return finishGraph(pkg, builder, extra, sourceSha256, original);
 }

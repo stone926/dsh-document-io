@@ -3,6 +3,7 @@ import { dirname, basename, isAbsolute, join, relative, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DocumentError, memoryFailure, MEMORY_EXHAUSTED } from './errors.js';
 import { WORKER_PROTOCOL_VERSION } from './worker-supervisor.js';
+import { withRecoveryMode, type RecoveryMode } from './recovery-policy.js';
 
 export async function ownedPath(root: string, path: string | undefined, allowMissing: boolean): Promise<string> {
   if (!path || !isAbsolute(path)) throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Invalid worker path.', { stage: 'ipc' });
@@ -15,7 +16,7 @@ export async function ownedPath(root: string, path: string | undefined, allowMis
   return canonical;
 }
 
-export interface WorkerFrame { id: string; protocolVersion: number; op: string }
+export interface WorkerFrame { id: string; protocolVersion: number; op: string; recoveryMode?: RecoveryMode }
 export async function serveWorker<Request extends WorkerFrame>(name: string, run: (task: Request, root: string) => Promise<unknown>) {
   const root = await realpath(process.env.DSH_DOCUMENT_WORKER_ROOT!);
   const protocolError = () => new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Invalid ' + name + ' worker request.', { stage: 'ipc' });
@@ -26,7 +27,8 @@ export async function serveWorker<Request extends WorkerFrame>(name: string, run
       const task = JSON.parse(line) as Request;
       id = task.id;
       if (!id || task.protocolVersion !== WORKER_PROTOCOL_VERSION) throw protocolError();
-      const result = await run(task, root);
+      if (task.recoveryMode !== undefined && task.recoveryMode !== 'strict' && task.recoveryMode !== 'heuristic') throw protocolError();
+      const result = await withRecoveryMode(task.recoveryMode ?? 'strict', () => run(task, root));
       process.stdout.write(JSON.stringify({ id, protocolVersion: WORKER_PROTOCOL_VERSION, ok: true, result }) + '\n');
     } catch (error) {
       const failure = memoryFailure(error) ?? (error instanceof DocumentError ? error

@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { posix } from 'node:path';
 import { EbookArchive } from './ebook-archive.js';
+import { ebookEncodingFailure } from './ebook-text-encoding.js';
 import { prepareEbookMetadataXml } from './ebook-xml.js';
 import { EbookStyles, EbookStylesheetCache, inlineScript, isSmallerInlineStyle, styleHeading, styleIndented, type EbookStyle, type EbookStylesheet } from './ebook-styles.js';
-import { hasPua, isPua, symbolMarker } from './symbol-maps.js';
-import { normalizeUnicodeCjkText } from './unicode-text.js';
+import { epubFontLookup, kindleFontLookup, projectEbookCharacters, type EbookCharacterRecord, type EbookFontLookup } from './ebook-character-recovery.js';
 import {
   EBOOK_ATOMIC_LINE_LIMIT, EBOOK_CONTINUATION_MARKER, ebookMarker, ebookParagraph, ebookTableCell, escapeEbookInline, wrapEbookPieces, wrapEbookReading,
   type EbookCellPiece, type EbookReadingPiece,
@@ -32,7 +32,7 @@ export interface EbookTarget { kind: 'internal' | 'external' | 'unresolved'; sec
 export interface EbookRuby { source: string; base: string; readings: string[]; groups: { base: string; readings: string[] }[]; blockId?: string }
 export interface EbookStyledContent { sourceId: number; tag: string; attributes: Record<string, string>; styleId: number; blockId?: string; position?: EbookPosition }
 export interface EbookSectionIssues { issueCodes?: string[]; omittedElements?: Record<string, number> }
-export interface EbookSection extends EbookSectionIssues { sourceHtml?: string; sourcePositions?: { offset: number; blockId?: string; position?: EbookPosition }[]; spineOrdinal?: number; supplemental?: true; linkedFrom?: { href: string; reference: string }; stylesheets?: EbookStylesheet[]; styles?: EbookStyle[]; styledContent?: EbookStyledContent[]; ruby?: EbookRuby[]; id: string; href: string; title: string; order: number; blocks: string[]; anchors: { id: string; tag: string; blockId?: string; position?: EbookPosition }[]; links: { href: string; text: string; note?: true; blockId?: string; position?: EbookPosition; target?: EbookTarget }[]; formulas: { source: string; text: string }[] }
+export interface EbookSection extends EbookSectionIssues { sourceHtml?: string; xhtml?: true; characterRecovery?: EbookCharacterRecord[]; sourcePositions?: { offset: number; blockId?: string; position?: EbookPosition }[]; spineOrdinal?: number; supplemental?: true; linkedFrom?: { href: string; reference: string }; stylesheets?: EbookStylesheet[]; styles?: EbookStyle[]; styledContent?: EbookStyledContent[]; ruby?: EbookRuby[]; id: string; href: string; title: string; order: number; blocks: string[]; anchors: { id: string; tag: string; blockId?: string; position?: EbookPosition }[]; links: { href: string; text: string; note?: true; blockId?: string; position?: EbookPosition; target?: EbookTarget }[]; formulas: { source: string; text: string }[] }
 export type EbookTable = TableIR & { nestedTables?: { self_ref: string; row: number; column: number }[]; parentTable?: { self_ref: string; row: number; column: number } };
 export type EbookTableCell = TableCell & { contentParts?: ({ text: string } | { table: string })[] };
 export interface EbookDocument {
@@ -68,16 +68,21 @@ const unsafeControls = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u061c\u200e\u200
 const removeUnsafeControls = new RegExp(unsafeControls, 'gu');
 function clean(text: string) { return text.replace(removeUnsafeControls, '').replace(/\r\n?/g, '\n'); }
 function normalized(text: string) { return clean(text).replace(/\s+/gu, ' ').trim(); }
-function decodeXml(bytes: Uint8Array): string {
+function decodeXml(bytes: Uint8Array, source: string): string {
+  let encoding = 'utf-8';
+  if (bytes[0] === 0xff && bytes[1] === 0xfe || bytes[0] === 0x3c && bytes[1] === 0) encoding = 'utf-16le';
+  else if (bytes[0] === 0xfe && bytes[1] === 0xff || bytes[0] === 0 && bytes[1] === 0x3c) encoding = 'utf-16be';
   try {
-    let encoding = 'utf-8';
-    if (bytes[0] === 0xff && bytes[1] === 0xfe) encoding = 'utf-16le';
-    else if (bytes[0] === 0xfe && bytes[1] === 0xff) encoding = 'utf-16be';
     const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
     const declared = /^\s*<\?xml[^>]*encoding\s*=\s*['"]([^'"]+)/i.exec(text)?.[1]?.toLowerCase();
     if (declared && !['utf-8', 'utf8', 'utf-16', 'utf-16le', 'utf-16be', 'us-ascii'].includes(declared)) fail(`Unsupported EPUB XML encoding: ${declared}.`);
+    if (declared) {
+      const agrees = declared === 'us-ascii' ? encoding === 'utf-8' && !bytes.some(byte => byte > 0x7f)
+        : declared === 'utf-16' ? encoding.startsWith('utf-16') : declared.replace(/^utf8$/, 'utf-8') === encoding;
+      if (!agrees) fail(`EPUB text encoding declaration disagrees with the bytes in ${source}.`);
+    }
     return text;
-  } catch (error) { if (error instanceof DocumentError) throw error; fail('Invalid EPUB text encoding.'); }
+  } catch (error) { if (error instanceof DocumentError) throw error; ebookEncodingFailure(source, [bytes], encoding); }
 }
 function xmlEntities(text: string) {
   return text.replace(/&([^;\s]+);/g, (_match, name: string) => {
@@ -178,7 +183,7 @@ function attr(node: Element, name: string) { return node.attrs.find(item => item
 function nodeChildren(node: Node): Node[] { return 'childNodes' in node ? node.childNodes : []; }
 const ignored = new Set(['head', 'script', 'style', 'template', 'iframe', 'object', 'embed']);
 const htmlVoid = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
-function xhtmlForHtml(text: string, lim: Limits): string {
+export function xhtmlForHtml(text: string, maxTokens: number): string {
   const pieces: string[] = []; let at = 0, tokens = 0;
   while (at < text.length) {
     const start = text.indexOf('<', at);
@@ -194,7 +199,7 @@ function xhtmlForHtml(text: string, lim: Limits): string {
       for (; end < text.length; end++) { const char = text[end]!; if (quote) { if (char === quote) quote = ''; } else if (char === '"' || char === "'") quote = char; else if (char === '>') break; }
       if (end === text.length) fail('Incomplete XHTML tag.'); end++;
     }
-    if (++tokens > lim.objects) budget('XHTML token budget exceeded.');
+    if (++tokens > maxTokens) budget('XHTML token budget exceeded.');
     const token = text.slice(start, end), empty = /^<([\w:.-]+)([\s\S]*?)\/\s*>$/.exec(token);
     if (/^<!DOCTYPE/i.test(token) && token.includes('[') || /^<!ENTITY/i.test(token)) fail('XHTML entity declarations are unsupported.');
     if (empty && !htmlVoid.has(empty[1]!.toLowerCase())) pieces.push(`<${empty[1]}${empty[2]}></${empty[1]}>`);
@@ -338,26 +343,11 @@ class Builder {
     this.stylesheets = new EbookStylesheetCache(lim.objects, this.stylesheetBudget);
   }
   add(section: EbookSection, label: string, input: string | EbookReadingPiece[], blockId = `ebook:/sections/${section.order}/blocks/${section.blocks.length + 1}`) {
-    const cleanedParts = (typeof input === 'string' ? [{ text: input }] : input)
+    const parts = (typeof input === 'string' ? [{ text: input }] : input)
       .map(part => ({ ...part, text: clean(part.text) }));
-    const rawText = cleanedParts.map(part => part.text).join('');
-    if (!rawText.trim()) return;
-    let foundPua = false;
-    const parts = cleanedParts.map(part => {
-      if (part.marker) return part;
-      let next = normalizeUnicodeCjkText(part.text).text;
-      if (hasPua(next)) {
-        foundPua = true;
-        next = Array.from(next, char => isPua(char) ? symbolMarker(char.codePointAt(0)!) : char).join('');
-      }
-      return next === part.text ? part : { ...part, text: next };
-    });
-    if (foundPua) {
-      this.warnings.add('SYMBOL_PUA_UNMAPPED: Private-use characters without a verified Unicode mapping appear as [U+XXXX] markers.');
-      sectionIssue(section, 'SYMBOL_PUA_UNMAPPED');
-    }
     const text = parts.map(part => part.text).join('');
-    this.textBytes += Buffer.byteLength(rawText);
+    if (!text.trim()) return;
+    this.textBytes += Buffer.byteLength(text);
     if (this.textBytes > this.lim.text || this.blocks.length >= this.lim.objects) budget('Electronic book text/object budget exceeded.');
     const locations: EbookLocation[] = [{ section: section.order, href: section.href, coordinateSpace: section.supplemental ? 'ebook-linked-resource' : 'ebook-spine' }];
     const startLine = this.lines.length + 1;
@@ -374,14 +364,14 @@ class Builder {
       }
     }
     this.blocks.push({ blockId, label, startLine, endLine: this.lines.length, locations });
-    section.blocks.push(blockId); this.document.texts.push({ blockId, label, text: rawText, locations });
+    section.blocks.push(blockId); this.document.texts.push({ blockId, label, text, locations });
     return blockId;
   }
-  section(id: string, href: string, html: string, options: { xhtml?: boolean; stylesheet?: (href: string) => string | undefined; sourceOffsets?: number[]; spineOrdinal?: number; supplemental?: true; linkedFrom?: { href: string; reference: string } } = {}) {
+  section(id: string, href: string, html: string, options: { xhtml?: boolean; fontLookup?: EbookFontLookup; stylesheet?: (href: string) => string | undefined; sourceOffsets?: number[]; spineOrdinal?: number; supplemental?: true; linkedFrom?: { href: string; reference: string } } = {}) {
     if (Buffer.byteLength(html) > this.lim.xml) budget('Electronic book chapter exceeds its byte budget.');
     const hasUnsafeControls = unsafeControls.test(html);
     if (hasUnsafeControls) this.warnings.add('EBOOK_CONTROL_CHARACTERS_REMOVED: Unsafe control and bidirectional formatting characters were removed from the reading text.');
-    const tree = parse(options.xhtml ? xhtmlForHtml(html, this.lim) : html, { scriptingEnabled: false, sourceCodeLocationInfo: !!options.sourceOffsets?.length });
+    const tree = parse(options.xhtml ? xhtmlForHtml(html, this.lim.objects) : html, { scriptingEnabled: false, sourceCodeLocationInfo: !!options.sourceOffsets?.length });
     const sourceOrder: Node[] = [], pending: { node: Node; depth: number }[] = [{ node: tree, depth: 0 }];
     while (pending.length) {
       const { node, depth } = pending.pop()!;
@@ -416,15 +406,18 @@ class Builder {
       attributeToken(node, 'epub:type', 'noteref') || attributeToken(node, 'role', 'doc-noteref')
       || (duokanNotes.has(attr(node, 'href')) && attributeToken(node, 'class', 'duokan-footnote'))
     );
-    section.sourceHtml = html; section.ruby = []; section.styledContent = []; section.styles = [];
+    section.sourceHtml = html; if (options.xhtml) section.xhtml = true; section.ruby = []; section.styledContent = []; section.styles = [];
     const styleIds = new Map<string, number>();
     this.textBytes += Buffer.byteLength(html);
     if (this.textBytes > this.lim.text) budget('Electronic book retained source exceeds its byte budget.');
     for (const node of sourceOrder) {
       if (element(node)) {
+        if (['link', 'style'].includes(node.tagName) && (attr(node, 'media') && attr(node, 'media') !== 'all'
+          || attributeToken(node, 'rel', 'alternate') || node.attrs.some(item => item.name === 'disabled'))) styles.uncertainFonts = true;
+        if (node.tagName === 'base' && attr(node, 'href') || node.attrs.some(item => item.prefix === 'xml' && item.name === 'base')) styles.uncertainFonts = true;
         if (node.tagName === 'style') styles.add(`${href}#style-${styles.stylesheets.length + 1}`, nodeChildren(node).map(child => 'value' in child ? child.value : '').join(''));
         if (node.tagName === 'link' && attr(node, 'rel').split(/\s+/).includes('stylesheet')) {
-          const css = options.stylesheet?.(attr(node, 'href')); if (css) styles.add(attr(node, 'href'), css);
+          const css = options.stylesheet?.(attr(node, 'href')); if (css !== undefined) styles.add(attr(node, 'href'), css); else styles.uncertainFonts = true;
         }
         const id = attr(node, 'id') || (node.tagName === 'a' ? attr(node, 'name') : '');
         if (id) { const value: EbookSection['anchors'][number] = { id, tag: node.tagName }; section.anchors.push(value); references.push({ node, value }); }
@@ -474,6 +467,14 @@ class Builder {
     if (visualNodes.length) {
       this.warnings.add('EBOOK_VISUAL_CONTENT_OMITTED: Images and media use markers linked to source occurrences.');
     }
+    const records = projectEbookCharacters(sourceOrder, href, styles, options.fontLookup, archivePath, () => {
+      this.warnings.add('SYMBOL_PUA_UNMAPPED: Unresolved private-use characters appear as [U+XXXX] markers.');
+      sectionIssue(section, 'SYMBOL_PUA_UNMAPPED');
+    }, bytes => {
+      this.textBytes += bytes;
+      if (this.textBytes > this.lim.text) budget('Electronic book character evidence exceeds its byte budget.');
+    });
+    if (records.length) section.characterRecovery = records;
     if (options.sourceOffsets?.length) {
       const starts = new Map<number, Node>(), textRanges: { start: number; end: number; node: Node }[] = [];
       for (const node of sourceOrder) {
@@ -581,7 +582,7 @@ class Builder {
         return [visual.piece];
       }
       if (tag === 'ruby') {
-        const data = rubyNodes.get(node)!;
+        const data = records.length ? rubyData(node) : rubyNodes.get(node)!;
         if (collect && data.groups.some(group => group.base || group.readings.length)) contributors.add(node);
         return data.groups.flatMap(group => {
           const reading = group.readings.join(' / ');
@@ -896,7 +897,7 @@ function parseEpub(archive: EbookArchive, builder: Builder) {
     const entry = entryMap.get(name); if (!entry) fail(`Missing EPUB resource: ${name}.`);
     if (entry.size > builder.lim.xml) budget('EPUB content entry exceeds its byte budget.');
     const value = archive.read(entry, builder.lim.xml);
-    const text = decodeXml(value);
+    const text = decodeXml(value, name);
     if (unsafeControls.test(text)) builder.warnings.add('EBOOK_CONTROL_CHARACTERS_REMOVED: Unsafe control and bidirectional formatting characters were removed from the reading text.');
     return text;
   };
@@ -937,11 +938,15 @@ function parseEpub(archive: EbookArchive, builder: Builder) {
     }
     items.set(item.attrs.id, item);
   }
+  const fonts = new Set<string>();
+  for (const item of items.values()) {
+    if (/^(?:font\/|application\/(?:vnd\.ms-opentype|font-|x-font-))/.test(item.attrs['media-type'] ?? '')
+      && !/^[a-z][a-z\d+.-]*:|^\//i.test(item.attrs.href!)) fonts.add(archivePath(opfPath, item.attrs.href!));
+  }
   if (entryMap.has('META-INF/encryption.xml')) {
     const encrypted = xmlDocument(read('META-INF/encryption.xml'), builder.lim);
     const data = descendants(encrypted, 'EncryptedData'), methods = descendants(encrypted, 'EncryptionMethod'), refs = descendants(encrypted, 'CipherReference');
     const fontMethods = new Set(['http://www.idpf.org/2008/embedding', 'http://ns.adobe.com/pdf/enc#RC']);
-    const fonts = new Set([...items.values()].filter(item => /^(?:font\/|application\/(?:vnd\.ms-opentype|font-|x-font-))/.test(item.attrs['media-type'] ?? '')).map(item => archivePath(opfPath, item.attrs.href!)));
     if (!data.length || methods.length !== data.length || refs.length !== data.length) throw new DocumentError('DOCUMENT_ENCRYPTED', 'EPUB encrypted content is unsupported.');
     bookMetadata.fontObfuscation = data.map(item => {
       const method = descendants(item, 'EncryptionMethod'), references = descendants(item, 'CipherReference');
@@ -971,7 +976,7 @@ function parseEpub(archive: EbookArchive, builder: Builder) {
   } else {
     const nav = [...items.values()].find(item => (item.attrs.properties ?? '').split(/\s+/).includes('nav'));
     if (nav) {
-      const sourceHref = archivePath(opfPath, nav.attrs.href!), tree = parse(xhtmlForHtml(read(sourceHref), builder.lim), { scriptingEnabled: false });
+      const sourceHref = archivePath(opfPath, nav.attrs.href!), tree = parse(xhtmlForHtml(read(sourceHref), builder.lim.objects), { scriptingEnabled: false });
       const pending: { node: Node; depth: number; listDepth: number; toc: boolean }[] = [{ node: tree, depth: 0, listDepth: 0, toc: false }];
       let count = 0;
       while (pending.length) {
@@ -991,8 +996,9 @@ function parseEpub(archive: EbookArchive, builder: Builder) {
   for (const item of items.values()) if (htmlTypes.has(item.attrs['media-type'] ?? '')) {
     try { htmlItems.set(archivePath(opfPath, item.attrs.href!), item); } catch {}
   }
+  const fontLookup = epubFontLookup(archive, fonts, bookMetadata, builder.lim.text);
   const addHtmlSection = (id: string, item: Xml, href: string, options: { spineOrdinal?: number; supplemental?: true; linkedFrom?: { href: string; reference: string } }) => builder.section(id, href, read(href), {
-    ...options, xhtml: item.attrs['media-type'] === 'application/xhtml+xml',
+    ...options, fontLookup, xhtml: item.attrs['media-type'] === 'application/xhtml+xml',
     stylesheet: reference => {
       if (!reference || /^[a-z][a-z\d+.-]*:|^\/|^\\/i.test(reference)) return undefined;
       const path = archivePath(href, reference); if (!stylesheetPaths.has(path) || !entryMap.has(path)) return undefined;
@@ -1042,7 +1048,8 @@ export async function parseEbook(source: string, format: string, config: Documen
   if (bytes.length !== info.size || bytes.length > config.maxInputBytes) fail('Electronic book input changed during reading.');
   const builder = new Builder(limits(config));
   const archive = format === 'epub' ? new EbookArchive(bytes, config) : undefined;
-  if (archive) parseEpub(archive, builder); else await parseMobi(bytes, format, builder, resourceDir);
+  if (archive) parseEpub(archive, builder);
+  else await parseMobi(bytes, format, builder, resourceDir, kindleFontLookup(bytes, builder.lim.entries, builder.lim.text));
   const result = builder.finish();
   result.document.metadata.sourceSha256 = createHash('sha256').update(bytes).digest('hex');
   return { ...result, bytes, archive };

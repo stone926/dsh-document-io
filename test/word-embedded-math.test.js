@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import test from 'node:test';
 import sharp from 'sharp';
+import { withRecoveryMode } from '../dist/recovery-policy.js';
 import { parseAxmathContents } from '../dist/word-axmath.js';
 import { readEmbeddedObject } from '../dist/word-embedded-object.js';
 import { parseMtef } from '../dist/word-mtef.js';
@@ -38,6 +39,30 @@ test('native MTEF decodes v3 template slots and preserves v5 future-record evide
   assert.equal(result.result.provenance.uninterpretedRanges[0].streamOffset, 28 + offset);
   assert.equal(result.result.provenance.objectSha256, digest(wrapped));
   assert.equal(result.issue.code, 'EMBEDDED_MATH_PARTIAL');
+});
+
+test('MTEF separates a declared MTCode from optional font positions in both modes', () => {
+  const symbolFont = packet(bytes(17, 3), Buffer.from('Symbol\0'));
+  const unknownFont = packet(bytes(17, 2), Buffer.from('Wingdings\0'));
+  const positionOnly = (font, position) => bytes(2, 0x24, 128 - font, position);
+  const source = v5(packet(symbolFont, unknownFont, v5Line(
+    bytes(2, 4, 126, 0x34, 0, 0x34),
+    positionOnly(1, 0x6c),
+    positionOnly(2, 0x34),
+    bytes(2, 0, 127, 0x79, 0xf7),
+    bytes(2, 0x20, 127),
+  )));
+  const read = mode => withRecoveryMode(mode, () => parseMtef(source));
+  const strict = read('strict'), heuristic = read('heuristic');
+  assert.match(strict.text, /^4\\lambda.*font\\ position\\ 0x34/);
+  assert.match(heuristic.text, /^4\\lambda\{\}🗐/);
+  assert.deepEqual(strict.provenance.characterMappings.map(item => [item.fontPosition, item.recovery.derivation]),
+    [[0x6c, 'conventional-mapping']]);
+  assert.deepEqual(heuristic.provenance.characterMappings.map(item => [item.fontPosition, item.recovery.derivation]),
+    [[0x6c, 'conventional-mapping'], [0x34, 'heuristic']]);
+  assert.equal(strict.provenance.sha256, digest(source));
+  assert.equal(heuristic.provenance.sha256, digest(source));
+  assert.match(heuristic.text, /MTCode\\ 0xF779/);
 });
 
 test('MTEF retains repeated one-point gaps that separate material inside a pile', () => {

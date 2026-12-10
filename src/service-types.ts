@@ -6,6 +6,7 @@ export type { DocumentConfig, GridConfig, PartialDocumentConfig } from './config
 import type { WorkerResult, WorkerClient } from './worker-types.js';
 import type { OfficeNormalizer, OfficePdfAdapter, OfficeRangeRenderer } from './office-adapter.js';
 import type { WordReaderClient } from './word-reader-types.js';
+import type { RecoveryMode } from './recovery-policy.js';
 
 export type { DocumentFormat } from './document-formats.js';
 export interface SourceInfo { kind: string; version?: string; size?: number }
@@ -35,6 +36,7 @@ export interface ImageLimits {
 }
 export interface ServiceArgs {
   source: Source; format: string; workspace?: string; signal?: AbortSignal;
+  recoveryMode?: RecoveryMode;
   page?: number; slidePages?: readonly number[]; selection?: Selection; sheet?: string; range?: string;
   offset?: number; limit?: number; parserFingerprint?: string;
   resourceUri?: string; intent?: 'image' | 'text'; exportFormat?: string; imageOutput?: 'attachment' | 'png';

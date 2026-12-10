@@ -3,7 +3,7 @@ import type { OmmlConversion } from './office-math-omml.js';
 import type { WordContext, WordStyle } from './word-context.js';
 import type { BuildObject } from './word-graph-builder.js';
 import { recursiveWordOmmlText } from './word-omml-text.js';
-import { objectIssue, objectRepresentation, reportWordSymbolConflicts } from './word-symbols.js';
+import { objectIssue, objectRepresentation, reportWordSymbolConflicts, wordSymbolSource } from './word-symbols.js';
 import type { Materialized } from './word-symbols.js';
 import type { XmlNode } from './word-xml.js';
 
@@ -48,9 +48,12 @@ export function applyWordOmml({ object, omml }: { object: BuildObject; omml: Wor
     objectIssue(extra, object, reason, omml.error);
   } else {
     const { diagnostics, provenance, sourceCoverage, text } = omml.conversion;
-    if (provenance.symbolMappings.length) {
+    provenance.symbolMappings = provenance.symbolMappings.map(mapping => wordSymbolSource(mapping, object));
+    provenance.symbolUnmapped = provenance.symbolUnmapped.map(mapping => wordSymbolSource(mapping, object));
+    const supported = provenance.symbolMappings.filter(mapping => mapping.recovery?.derivation !== 'heuristic');
+    if (supported.length) {
       objectIssue(extra, object, 'SYMBOL_PUA_DECODED', 'OMML symbols decoded with source mapping evidence.',
-        { severity: 'info', details: { mappings: provenance.symbolMappings } });
+        { severity: 'info', details: { mappings: supported } });
     }
     const byCode = new Map<string, OmmlConversion['diagnostics']>();
     for (const diagnostic of diagnostics) {
@@ -76,7 +79,7 @@ export function applyWordOmml({ object, omml }: { object: BuildObject; omml: Wor
     objectRepresentation(extra, object, 'reading', source.text, { kind: 'text', sourceCoverage: 'partial',
       provenance: { ...source.provenance, reason } });
   } else if (converted) {
-    reportWordSymbolConflicts(extra, object, converted.provenance.symbolMappings);
+    reportWordSymbolConflicts(extra, object, [...converted.provenance.symbolMappings, ...converted.provenance.symbolUnmapped]);
     objectRepresentation(extra, object, 'reading', converted.text, { sourceCoverage: converted.sourceCoverage,
       provenance: converted.provenance, diagnostics: converted.diagnostics });
   }

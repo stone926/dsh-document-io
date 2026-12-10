@@ -1,9 +1,11 @@
+import { currentRecoveryMode, recoveryAssessment, type RecoveryAssessment } from './recovery-policy.js';
+import { canonicalSymbolFont, decodeSymbol } from './symbol-maps.js';
 import { EquationError, EquationReader, equationRange } from './word-equation-stream.js';
 import type { EquationFacts, EquationRange } from './word-equation-stream.js';
 
 export type MtefNode = { tag: 'unknown'; text: string } | { tag: 'line' | 'pile'; children: Node[] }
   | { tag: 'char'; code: number | null; face: number; fontPosition: number | null; functionStart?: boolean;
-    legacySpace?: 'small' | 'medium'; embellishments: Node[] }
+    fontCharacter?: string; legacySpace?: 'small' | 'medium'; embellishments: Node[] }
   | { tag: 'template'; selector: number; variation: number; options: number; children: Node[] }
   | { tag: 'matrix'; rows: number; columns: number; children: Node[] }
   | { tag: 'embellishment'; value: number };
@@ -35,9 +37,15 @@ export class MtefReader extends EquationReader {
   readonly layoutNotes: string[] = [];
   readonly sourceFunctions: EquationFacts[] = [];
   readonly sourceSpacing: EquationFacts[] = [];
+  readonly characterMappings: EquationFacts[] = [];
+  readonly encodings: Record<number, string> = { 1: 'MTCode', 2: 'Unknown', 3: 'Symbol', 4: 'MTExtra' };
+  private readonly preferredFonts: Record<number, number> = {};
   private fontCount = 0;
   private styleCount = 0;
-  constructor(data: Buffer) { super(data, 'MTEF', 'MTEF_INVALID_DATA'); }
+  private encodingCount = 4;
+  constructor(data: Buffer, private readonly sourceLayer: RecoveryAssessment['sourceLayer'] = 'original') {
+    super(data, 'MTEF', 'MTEF_INVALID_DATA');
+  }
 
   private uint(): number { const byte = this.u8(); return byte === 255 ? this.u16() : byte; }
   private sint(): number { const byte = this.u8(); return byte === 255 ? this.u16() - 32768 : byte - 128; }
@@ -55,6 +63,25 @@ export class MtefReader extends EquationReader {
     }
   }
   private ruler() { this.take(this.u8() * 3); }
+
+  private fontCharacter(face: number, position: number, start: number): string | undefined {
+    const fontIndex = face < 0 ? -face : this.preferredFonts[face];
+    const font = fontIndex === undefined ? undefined : this.fonts[fontIndex];
+    const canonical = canonicalSymbolFont(font?.name);
+    const encoding = font?.encoding === undefined ? undefined : this.encodings[font.encoding];
+    if (!font || !canonical || !(position >= 0x20 && position <= 0xff || font.legacy && position >= 0xf000 && position <= 0xf0ff)) return;
+    const conventional = font.legacy || canonicalSymbolFont(encoding) === canonical;
+    const heuristic = !conventional && encoding === 'Unknown' && currentRecoveryMode() === 'heuristic';
+    if (!conventional && !heuristic) return;
+    const [text, evidence] = decodeSymbol(font.name, position.toString(16));
+    if (text === undefined) return;
+    const recovery = recoveryAssessment({ sourceLayer: this.sourceLayer,
+      derivation: heuristic ? 'heuristic' : 'conventional-mapping', evidenceStatus: 'supported', decision: 'accept' });
+    this.characterMappings.push({ ...evidence, offset: start, typeface: face, fontIndex, fontPosition: position, encoding,
+      recovery });
+    return text;
+  }
+
   sequence(depth = 0): Node[] {
     const result: Node[] = [];
     while (this.failureStart === undefined) {
@@ -107,9 +134,16 @@ export class MtefReader extends EquationReader {
         case 17: this.fonts[++this.fontCount] = { encoding: this.uint(), name: this.zstring() }; break;
         case 18:
           this.u8(); this.dimensions(); this.dimensions();
-          for (let i = this.u8(); i > 0; i--) if (this.uint()) this.u8();
+          for (let face = 1, count = this.u8(); face <= count; face++) {
+            const index = this.uint();
+            delete this.preferredFonts[face];
+            if (index) {
+              this.u8();
+              if (this.fonts[index]) this.preferredFonts[face] = index;
+            }
+          }
           break;
-        case 19: this.zstring(); break;
+        case 19: this.encodings[++this.encodingCount] = this.zstring(); break;
       }
       return;
     }
@@ -131,16 +165,21 @@ export class MtefReader extends EquationReader {
           const unknown = face < 0 && !(font?.toLowerCase() === 'times new roman' && glyph === 45)
             || face === 11 && ![0x22ef, 0x2218, 0x2229, 0x222a].includes(glyph)
             || glyph < 256 && (face === 4 || face === 5 || face === 6 && /\p{L}/u.test(String.fromCharCode(glyph)));
-          if (unknown) this.warn('MTEF_CHAR_ENCODING', `Legacy character ${glyph} uses an unresolved symbolic font position`, start, { typeface: face, fontName: font });
+          const fontCharacter = unknown ? this.fontCharacter(face, glyph, start) : undefined;
+          if (unknown && fontCharacter === undefined) this.warn('MTEF_CHAR_ENCODING', `Legacy character ${glyph} uses an unresolved symbolic font position`, start, { typeface: face, fontName: font });
           let legacySpace: 'small' | 'medium' | undefined;
           if (face === 24 && glyph === 0xeb04) legacySpace = 'medium';
           if (face === 24 && glyph === 0xeb02 && !flags) legacySpace = 'small';
           return { tag: 'char', face, code: unknown ? null : glyph, fontPosition: unknown ? glyph : null,
-            legacySpace, embellishments: flags & 2 ? sub() : [] };
+            fontCharacter, legacySpace, embellishments: flags & 2 ? sub() : [] };
         }
-        const face = this.sint(), code = flags & 32 ? null : this.u16(), fontPosition = flags & 4 ? this.u8() : flags & 16 ? this.u16() : null;
-        if (flags & 4 && flags & 16) { this.u16(); this.warn('MTEF_CHAR_ENCODING', 'Both 8- and 16-bit font positions are present', start); }
-        return { tag: 'char', face, code, fontPosition, functionStart: !!(flags & 2), embellishments: flags & 1 ? sub() : [] };
+        const face = this.sint(), code = flags & 32 ? null : this.u16();
+        const bytePosition = flags & 4 ? this.u8() : null, wordPosition = flags & 16 ? this.u16() : null;
+        const ambiguousPosition = bytePosition !== null && wordPosition !== null;
+        if (ambiguousPosition) this.warn('MTEF_CHAR_ENCODING', 'Both 8- and 16-bit font positions are present', start, { bytePosition, wordPosition });
+        const fontPosition = ambiguousPosition ? null : bytePosition ?? wordPosition;
+        const fontCharacter = code === null && fontPosition !== null ? this.fontCharacter(face, fontPosition, start) : undefined;
+        return { tag: 'char', face, code, fontPosition, fontCharacter, functionStart: !!(flags & 2), embellishments: flags & 1 ? sub() : [] };
       }
       case 3: {
         const selector = this.u8();

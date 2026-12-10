@@ -9,7 +9,7 @@ for (const [font, byte, expected] of [
   ['Symbol', 'F0CD', '⊆'], ['Symbol', 'F0E6', '⎛'], ['Symbol', '6EB6', '溶'], ['Wingdings', 'F043', '👍'], ['Wingdings 2', 'F043', '👉'],
   ['Wingdings', 'F0FC', '✓'], ['Wingdings', '00FC', '✓'], ['Wingdings', 'F0FE', '🗹'], ['wingdings 3', 'F021', '⭠'], ['Wingdings 2', 'F050', '🗸'],
   ['Wingdings', 'F0FF'], ['Wingdings', 'F07F'], ['Symbol', 'D800'], ['Webdings', 'F079', '⊖'], ['My Symbol', 'F0CD'],
-  ['Webdings', 'F069', '🛈'], ['Webdings', 'F07F'], ['ZapfDingbats', 'F028', '✈'], ['Zapf Dingbats', '0090'],
+  ['Webdings', 'F779'], ['Webdings', 'F069', '🛈'], ['Webdings', 'F07F'], ['ZapfDingbats', 'F028', '✈'], ['Zapf Dingbats', '0090'],
   ['Monotype Sorts', 'F034', '✔'], ['Monotype Sorts', '0038', '✘'], ['Monotype Sorts', 'F033'], ['Monotype Sorts 2', 'F038'],
 ]) test(`${font} 的 ${byte} 保留字表的映射边界`, () => {
   const [text, proof] = decodeSymbol(font, byte);
@@ -50,9 +50,7 @@ const owner = (kind, id, attributes) => ({ kind, sourceId: id, route: `body/${ki
   attributes, issueIds: [], representationIds: [] });
 
 for (const [text, style, expected, disposition] of [
-  ['5m', { fonts: { ascii: 'Symbol', hAnsi: 'Symbol' } }, '5µ', 'represented'],
-  ['对ü错', { fonts: { ascii: 'Wingdings', hAnsi: 'Wingdings', eastAsia: '宋体' } }, '对✓错', 'represented'],
-  ['AB', { effectiveFont: { status: 'resolved', name: 'Symbol' } }, 'Α⊆Β', 'represented'],
+  ['AB', { effectiveFont: { status: 'resolved', name: 'Symbol' } }, 'A⊆B', 'represented'],
   ['前后', { fonts: { eastAsia: '楷体', hint: 'eastAsia' } }, '前[U+E076]后', 'unresolved'],
   ...[0xf0043, 0x100043].map(code => [`字😀${String.fromCodePoint(code)}尾`, {}, `字😀[U+${code.toString(16).toUpperCase()}]尾`, 'unresolved']),
 ]) test(`文字 ${text} 的源副本和准入表示分别保留`, () => {
@@ -70,7 +68,7 @@ for (const [text, style, expected, disposition] of [
 });
 
 test('普通字体不触发替换；重复符号的来源身份和顺序不会合并', async () => {
-  const obj = owner('text', 't', { text: 'm5µ', style: { fonts: { ascii: '宋体', hAnsi: '宋体' } } }), out = ledger();
+  const obj = owner('text', 't', { text: '4mü', style: { fonts: { ascii: 'Wingdings', hAnsi: 'Symbol' } } }), out = ledger();
   materializeText(out, obj);
   assert.deepEqual(out, ledger());
   const symbols = [0, 1, 2].map(i => owner('symbol', `s${i}`, { font: 'Symbol', char: 'F0CD' }));
@@ -84,21 +82,26 @@ test('普通字体不触发替换；重复符号的来源身份和顺序不会�
   assert.equal(graph.coverage.dispositions.unresolved, 1);
 });
 
-test('PUA symbol codepoint falls back to a unique Symbol font slot when primary slot is non-symbol', () => {
+test('PUA symbol codepoint uses the selected slot for its actual script', () => {
   const obj = owner('text', 't-cs', {
     text: '波长\uf06c=500nm',
     style: { fonts: { ascii: 'Times New Roman', hAnsi: 'Times New Roman', eastAsia: '宋体', cs: 'Symbol' } },
   });
   const out = ledger();
   materializeText(out, obj);
-  assert.equal(obj.attributes.disposition, 'represented');
-  assert.equal(out.representations[0].text, '波长λ=500nm');
+  assert.equal(obj.attributes.disposition, 'unresolved');
+  assert.equal(out.representations[0].text, '波长[U+F06C]=500nm');
+  assert.equal(out.representations[0].provenance.unresolvedCharacters[0].fontResolution.slot, 'hAnsi');
+  const complex = owner('text', 'bidi', { ...obj.attributes, text: '\uf06c', style: { ...obj.attributes.style, cs: true } });
+  const bidi = ledger();
+  materializeText(bidi, complex);
+  assert.equal(bidi.representations[0].text, 'λ');
 });
 
-test('Word projection preserves contextual CJK/numeric soft hyphens and normalizes CJK compatibility and in-word Kangxi radicals', () => {
+test('Word projection preserves contextual CJK/numeric soft hyphens and source CJK character identities', () => {
   assert.equal(omitWordSoftHyphens('pro­gram'), 'program');
   assert.equal(omitWordSoftHyphens('3,3­二甲基丁烷'), '3,3-二甲基丁烷');
   assert.equal(omitWordSoftHyphens('2­3'), '2-3');
-  assert.equal(omitWordSoftHyphens('摘⾃ ⾃ 塚'), '摘自 ⾃ 塚');
+  assert.equal(omitWordSoftHyphens('摘⾃ ⾃ 塚'), '摘⾃ ⾃ 塚');
 });
 

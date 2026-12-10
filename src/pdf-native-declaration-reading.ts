@@ -3,8 +3,9 @@ import type { PdfOffsetRange } from './pdf-native-source.js';
 import type { PdfDeclarationIssues } from './pdf-native-diagnostics.js';
 import type { PdfiumCharacter } from './pdfium-engine.js';
 import type { PdfSourcePua } from './pdf-native-pua-evidence.js';
-import { isPua } from './symbol-maps.js';
 import type { PdfCffGlyphEvidence } from './pdf-native-embedded-font.js';
+import type { PdfGlyphFinding } from './pdf-native-glyph-readings.js';
+import type { RecoveryAssessment } from './recovery-policy.js';
 
 interface ActualTextSource {
   pageId: string; type: PdfActualTextSpan['kind']; location: PdfActualTextSpan['location'];
@@ -20,10 +21,10 @@ export interface PdfGlyphSource {
 export type ToUnicodeSource = PdfGlyphSource & { cmapId: string };
 
 type Declaration = { kind: 'ActualText'; source: ActualTextSource } | { kind: 'ToUnicode'; source: ToUnicodeSource }
-  | { kind: 'CffEncoding'; source: PdfGlyphSource & PdfCffGlyphEvidence }
+  | { kind: 'CffEncoding'; source: PdfGlyphSource & PdfCffGlyphEvidence; recovery: RecoveryAssessment }
   | { kind: 'Type1Encoding'; source: PdfGlyphSource & { fontProgramId: string; programOffset: number; glyphName: string } };
 export type PdfLogicalDeclaration = Declaration & { text: string; nativeRange: PdfOffsetRange; logicalRange: PdfOffsetRange };
-export type BoundDeclaration = Declaration & { text: string; start: number; end: number; paintOrder?: number };
+export type BoundDeclaration = Declaration & { text: string; start: number; end: number; paintOrder?: number; finding?: PdfGlyphFinding };
 export interface PdfLogicalReading {
   logical?: { text: string; characters: PdfiumCharacter[]; declarations: PdfLogicalDeclaration[] };
   declarationIssues?: PdfDeclarationIssues;
@@ -76,7 +77,7 @@ export function logicalReading(records: BoundDeclaration[], native: PdfNativeRan
   records.sort((left, right) => left.start - right.start || left.end - right.end || (left.paintOrder ?? 0) - (right.paintOrder ?? 0));
   const characters: PdfiumCharacter[] = [], declarations: PdfLogicalDeclaration[] = [];
   let cursor = 0, offset = 0;
-  for (const { start, end, text, paintOrder, ...declaration } of records) {
+  for (const { start, end, text, paintOrder, finding, ...declaration } of records) {
     const a = native.offsets[start]!, b = native.offsets[end]!;
     if (start < cursor) throw new Error('Overlapping bound PDF declarations.');
     while (cursor < start) characters.push(native.characters[cursor++]!);
@@ -85,22 +86,28 @@ export function logicalReading(records: BoundDeclaration[], native: PdfNativeRan
     declarations.push({ ...declaration, text, nativeRange: [a, b], logicalRange: [offset, offset + text.length] });
     offset += text.length;
     if (offset > maxCharacters) throw declarationBudgetExceeded;
+    const flags = declaration.kind === 'ActualText' ? { actualText: true as const, textObjectIndex: undefined, font: undefined,
+      unverifiedFontId: undefined, unicodeMapError: false, isHyphen: undefined } : { sourceUnicode: true as const };
     if (declaration.kind === 'Type1Encoding' || declaration.kind === 'CffEncoding') {
       characters.push({ ...native.characters[cursor++]!, text, unicodeMapError: false });
     } else if (text === native.slice(start, end)) {
       while (cursor < end) {
         const original = native.characters[cursor++]!;
-        characters.push(declaration.kind === 'ActualText' && !isPua(original.text)
-          ? { ...original, textObjectIndex: undefined, font: undefined, unverifiedFontId: undefined } : original);
+        characters.push({ ...original, ...flags, sourcePua: sourcePua.get(original),
+          ...(finding && cursor === start + 1 && { glyphFinding: finding, unverifiedFontId: finding.source.fontId }) });
       }
-    } else if (end - start === 1 && (text.length === 1 || sourcePua.has(native.characters[start]!))) {
+    } else if (end - start === 1 && ([...text].length === 1 || sourcePua.has(native.characters[start]!))) {
       const original = native.characters[start]!;
-      characters.push({ ...original, text, unicodeMapError: false,
-        ...(declaration.kind === 'ActualText' ? { textObjectIndex: undefined, font: undefined, unverifiedFontId: undefined }
-          : { sourcePua: sourcePua.get(original) }) });
+      characters.push({ ...original, ...flags, text, unicodeMapError: false, sourcePua: sourcePua.get(original),
+        ...(finding && { glyphFinding: finding, unverifiedFontId: finding.source.fontId }) });
       cursor = end;
     } else {
-      for (const scalar of text) characters.push({ text: scalar, bbox: null, fontName: undefined, fontSize: 0, generated: false, unicodeMapError: false });
+      let first = true;
+      for (const scalar of text) {
+        characters.push({ text: scalar, bbox: null, fontName: undefined, fontSize: 0, generated: false, unicodeMapError: false, ...flags,
+          ...(first && finding && { glyphFinding: finding, unverifiedFontId: finding.source.fontId }) });
+        first = false;
+      }
       cursor = end;
     }
   }

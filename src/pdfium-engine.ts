@@ -14,6 +14,7 @@ import { structureDeclarationIssues, type PdfLogicalReading } from './pdf-native
 import { PdfiumDeclarationObjects, type PdfiumMaskedPaint } from './pdfium-engine-objects.js';
 import type { PdfiumArrowhead, PdfiumVectorPrimitive } from './pdfium-engine-vector.js';
 import type { PdfSourcePua } from './pdf-native-pua-evidence.js';
+import type { PdfGlyphFinding } from './pdf-native-glyph-readings.js';
 import { legacyPdfSymbolByteText } from './pdf-native-source.js';
 
 export { pdfiumEngineIdentity } from './pdfium-engine-runtime.js';
@@ -41,6 +42,9 @@ export interface PdfiumCharacter {
   textObjectIndex?: number;
   font?: PdfiumFontEvidence;
   sourcePua?: PdfSourcePua;
+  sourceUnicode?: true;
+  actualText?: true;
+  glyphFinding?: PdfGlyphFinding;
   simpleLockedFontCheck?: true;
   cffGlyphCheck?: true;
 }

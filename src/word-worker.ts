@@ -18,6 +18,7 @@ import type { WordBodyRequest, WordBuildRequest, WordBuildResult, WordBuiltGraph
 import { readSourceXml } from './word-source-xml.js';
 import { withSharpOperation } from './sharp-runtime.js';
 import { decodeStoredText } from './stored-text.js';
+import { withRecoveryMode, type RecoveryMode } from './recovery-policy.js';
 
 export interface WordWorkerConfig {
   limits: WordBuildLimits;
@@ -34,7 +35,7 @@ export type WordTask =
   | { op: 'sourceXml'; package: WordStoredFile; targets: WordXmlTarget[] };
 
 export interface WireError { code: string; message: string; details: Record<string, unknown> }
-export type WordWorkerInput = { task: WordTask; config: WordWorkerConfig };
+export type WordWorkerInput = { task: WordTask; config: WordWorkerConfig; recoveryMode: RecoveryMode };
 export type WordWorkerOutput = { graphReady: WordBuiltGraph } | { result: unknown; reusable: boolean } | { error: WireError };
 
 const port = parentPort!;
@@ -148,7 +149,7 @@ async function run(task: WordTask, config: WordWorkerConfig): Promise<{ result: 
 }
 
 port.on('message', (input: WordWorkerInput) => {
-  withSharpOperation(() => run(input.task, input.config)).then(({ result, transfer }) => {
+  withRecoveryMode(input.recoveryMode ?? 'strict', () => withSharpOperation(() => run(input.task, input.config))).then(({ result, transfer }) => {
     port.postMessage({ result, reusable: process.memoryUsage().heapUsed < 64 * 1024 ** 2 } satisfies WordWorkerOutput, transfer);
   }, (error: unknown) => {
     const failure = error instanceof DocumentError ? error

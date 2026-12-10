@@ -17,6 +17,7 @@ import { validateResult } from '../dist/validate-result.js';
 import { openPdfiumDocument } from '../dist/pdfium-engine.js';
 import { decodePdfSymbolControlBytes } from '../dist/pdf-native-source.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';
+import { withRecoveryMode } from '../dist/recovery-policy.js';
 
 const { PDFDocument, PDFString } = loadPdfDeclarationLibrary();
 const header = [1, 0, 4, 4];
@@ -112,14 +113,16 @@ test('CFF evidence uses PDF Differences then the PDF base, and verifies the embe
   ];
   for (const fixture of cases) {
     const font = await declare(fixture), digest = sha256(fixture.program);
-    const reading = readBound(font, fixture.code, digest).logical;
+    const mode = fixture.expected === 'α' ? 'heuristic' : 'strict';
+    if (mode === 'heuristic') assert.equal(readBound(font, fixture.code, digest).logical, undefined);
+    const reading = withRecoveryMode(mode, () => readBound(font, fixture.code, digest).logical);
     assert.equal(reading.text, fixture.expected);
     assert.deepEqual(reading.characters[0].bbox, [0, 0, 10, 10]);
     const [declaration] = reading.declarations;
     assert.equal(declaration.kind, 'CffEncoding');
     assert.equal(declaration.source.cffEncoding, fixture.encoding);
     assert.equal(declaration.source.embeddedFontSha256, digest);
-    validatePdfDeclarations(reading.text, '\ufffd', reading.declarations);
+    validatePdfDeclarations(reading.text, '\ufffd', reading.declarations, undefined, mode);
     assert.equal(readBound(font, fixture.code, '0'.repeat(64)).logical, undefined);
     assert.equal(readBound(font, fixture.code, digest, 'X', false).logical, undefined);
     for (const source of [{ cffGlyphId: 0 }, { embeddedFontSha256: '' }, { glyphName: 'B' }, { cffEncoding: 'guess' }]) {
@@ -136,7 +139,8 @@ test('CFF evidence uses PDF Differences then the PDF base, and verifies the embe
   assert.equal(readBound(declared, 2, digest).logical.text, 'B');
   const pua = await declare({ program, mappings: ['<02> <E100>'] });
   const result = readBound(pua, 2, digest, '\ue100', false).logical;
-  const projected = decodePdfPua(result.text, result.characters);
+  assert.equal(decodePdfPua(result.text, result.characters).text, '[U+E100]');
+  const projected = withRecoveryMode('heuristic', () => decodePdfPua(result.text, result.characters));
   assert.equal(projected.text, 'α');
   assert.equal(projected.audit.mappings[0].rule, 'source-glyph-name');
   assert.equal(validCffGlyphEvidence(projected.audit.mappings[0], projected.text), true);
@@ -159,6 +163,21 @@ test('the font audit detects omitted opaque codes and uses the encoded bytes aft
   assert.equal((await declare({ program: null, charSet: '/uni03B1/C25', pdfEncoding: { Differences: [2, 'uni03B1'] } })).unverifiedEncoding,
     'symbolic-opaque-glyph-names');
   assert.equal((await declare({ program: cff(), charSet: '/A/alpha/summationdisplay' })).unverifiedEncoding, undefined);
+});
+
+test('bound explicit Unicode CFF names are conventional and Zapf-only names are scoped', async () => {
+  for (const [name, expected] of [['uni03B1', 'α'], ['a1', '[U+E100]']]) {
+    const program = cff({ strings: [name] });
+    const font = await declare({ program, mappings: ['<02> <E100>'] });
+    for (const mode of ['strict', 'heuristic']) {
+      const decoded = withRecoveryMode(mode, () => {
+        const { logical } = readBound(font, 2, sha256(program), '\ue100', false);
+        return decodePdfPua(logical.text, logical.characters);
+      });
+      assert.equal(decoded.text, expected);
+      if (name === 'uni03B1') assert.equal(decoded.audit.mappings[0].recovery.derivation, 'conventional-mapping');
+    }
+  }
 });
 
 test('CFF glyph resolution distinguishes a missing glyph from an unverified font program', async () => {
@@ -188,10 +207,15 @@ test('PDFium and the artifact validator bind a CFF private-use mapping to the PD
   await writeFile(source, pdfDocumentBytes([['a']], {
     unicode: { 61: '\ue100' }, font: 'TestCff', embeddedFont: { data: program, format: 'cff' },
   }));
-  const metadata = await extractNativePdf(source, join(directory, 'reading'), DEFAULT_CONFIG, 1);
+  const strictOutput = join(directory, 'strict');
+  const strictMetadata = await extractNativePdf(source, strictOutput, DEFAULT_CONFIG, 1);
+  assert.equal(await readFile(join(strictOutput, strictMetadata.artifacts.view), 'utf8'), '[page 1]\n[U+E100]\n');
+  const config = { ...DEFAULT_CONFIG, recoveryMode: 'heuristic' };
+  const metadata = await withRecoveryMode('heuristic', () => extractNativePdf(source, join(directory, 'reading'), config, 1));
   const artifacts = Object.fromEntries(await Promise.all(Object.values(metadata.artifacts).map(async name =>
     [name, await readFile(join(directory, 'reading', name))])));
-  validateResult('pdf_text_page', metadata, artifacts, DEFAULT_CONFIG, 'pdf', 1);
+  validateResult('pdf_text_page', metadata, artifacts, config, 'pdf', 1);
+  assert.throws(() => validateResult('pdf_text_page', metadata, artifacts, DEFAULT_CONFIG, 'pdf', 1), { code: 'DOCUMENT_WORKER_PROTOCOL' });
   assert.equal(artifacts['reading.txt'].toString(), '[page 1]\nα\n');
   const { lines } = JSON.parse(artifacts['source-map.json']);
   const [mapping] = lines[1].puaMappings;
@@ -199,6 +223,8 @@ test('PDFium and the artifact validator bind a CFF private-use mapping to the PD
   assert.equal(mapping.cffGlyphId, 1);
   assert.equal(mapping.source.sourceCode, '61');
   assert.equal(mapping.embeddedFontSha256, sha256(program));
+  const { pages } = JSON.parse(artifacts['diagnostics.json']);
+  assert.ok(!pages[0].alerts.some(alert => alert.code === 'SYMBOL_PUA_DECODED'));
 });
 
 test('a same-named Symbol CFF missing its Differences glyph leaves the private-use character unresolved', async t => {

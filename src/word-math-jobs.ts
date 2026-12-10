@@ -55,7 +55,8 @@ export async function materializeEmbeddedObjects(builder: WordGraphBuilder, embe
             }
           } catch (error) { if (!(error instanceof DocumentError) || error.code === 'FS_ABORTED') throw error; }
         }
-        const item = readEmbeddedObject(record.progId ?? null, record.target ?? null, sha256 ? size : undefined, payload, sha256);
+        const item = readEmbeddedObject(record.progId ?? null, record.target ?? null, sha256 ? size : undefined, payload, sha256,
+          builder.origin === 'normalized' ? 'normalized' : 'original');
         cached = { item, bytes: size, sha256 };
         decoded.set(key, cached);
       }

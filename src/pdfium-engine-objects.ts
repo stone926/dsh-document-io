@@ -120,7 +120,6 @@ export class PdfiumDeclarationObjects implements PdfiumPaintVisitor {
       const font = show.font;
       if (!font?.unverifiedEncoding && !font?.simpleEncoding && !font?.cff) continue;
       for (const { character } of this.shows[index]?.glyphs ?? []) {
-        if (font.unverifiedEncoding) character.unverifiedFontId = font.id;
         if (font.cff) character.cffGlyphCheck = true;
         if (font.simpleEncoding && character.font && requiresSimpleFontCheck(font.simpleEncoding, character.font.embedded)) {
           character.simpleLockedFontCheck = true;

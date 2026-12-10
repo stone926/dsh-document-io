@@ -30,7 +30,7 @@ export class PptxOleMath {
   private attempts = 0;
   private bytes = 0;
 
-  constructor(private readonly pkg: PptxPackage, private readonly config: DocumentConfig) {}
+  constructor(private readonly pkg: PptxPackage, private readonly config: DocumentConfig, private readonly normalized = false) {}
 
   async read({ program, relationshipId }: OleMathSource, relationships: ReadonlyMap<string, XlsxRelationship>): Promise<OleMathResult | undefined> {
     const equation = isEquationProgram(program);
@@ -56,7 +56,7 @@ export class PptxOleMath {
     pkg.check();
     try {
       const data = pkg.archive.readSync(part, this.objectLimit());
-      return await this.decode({ program, data, relatedPart: part, evidence }, kind === 'oleObject');
+      return await this.decode({ program, data, relatedPart: part, evidence }, kind === 'oleObject', this.normalized ? 'normalized' : 'original');
     } catch (error) {
       const exhausted = memoryFailure(error);
       if (exhausted) throw exhausted;
@@ -87,7 +87,8 @@ export class PptxOleMath {
     this.bytes += size;
   }
 
-  private async decode({ program, data, relatedPart, evidence }: OleMathPayload, compoundAllowed: boolean): Promise<OleMathResult> {
+  private async decode({ program, data, relatedPart, evidence }: OleMathPayload, compoundAllowed: boolean,
+    sourceLayer: 'original' | 'normalized' = 'original'): Promise<OleMathResult> {
     const equation = isEquationProgram(program), objectSha256 = equationHash(data);
     const source = { ...evidence, objectSha256 };
     const unavailable = (reason: string): OleMathResult => ({ equation, status: 'unavailable', evidence: { ...source, reason } });
@@ -106,7 +107,7 @@ export class PptxOleMath {
         if (fragment) return fragment;
       }
       if (!compoundAllowed) return unavailable('missing-ole-relationship');
-      const decoded = readEmbeddedObject(program, relatedPart, data.length, data, objectSha256);
+      const decoded = readEmbeddedObject(program, relatedPart, data.length, data, objectSha256, sourceLayer);
       const { result } = decoded;
       if (equation && compound && (result.code === 'MTEF_STREAM_MISSING' || result.code === 'AXMATH_STREAM_MISSING')) {
         const file = openCfb(data, { maxInputBytes: this.objectLimit(), maxEntries: this.config.maxArchiveEntries });

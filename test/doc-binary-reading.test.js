@@ -13,6 +13,8 @@ import { OfficeWorker } from '../dist/office-worker-client.js';
 import { projectWordReading } from '../dist/word-projector.js';
 import sharp from 'sharp';
 import { docBookmarkFixture } from './doc-bookmark-fixture.js';
+import { docSprm, fieldFixture } from './doc-fields-fixture.js';
+import { build } from './word-docx-fixture.js';
 
 const hash = buffer => createHash('sha256').update(buffer).digest('hex');
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
@@ -45,6 +47,62 @@ function docWithPieces(pieces) {
   document.writeUInt32LE(cp, 76);
   return bytes;
 }
+
+test('binary DOC resolves the selected PUA slot and keeps a full unrelated code and literal marker', async t => {
+  const { source, output } = await workspace(t);
+  const original = '\uf06c\uf06c\uf779 [U+F779]4\r';
+  const bytes = fieldFixture(original, { direct: new Map([
+    [0, docSprm(0x4a51, Buffer.of(1, 0))],
+    [1, docSprm(0x4a5e, Buffer.of(1, 0))],
+    [2, docSprm(0x4a51, Buffer.of(1, 0))],
+    [original.length - 2, docSprm(0x4a4f, Buffer.of(1, 0))],
+  ]) }).bytes;
+  await writeFile(source, bytes);
+  await docBinaryOperation('word_binary', source, output, {});
+  const graph = await readJson(join(output, 'word-graph.json'));
+  const reading = projectWordReading(graph, { uri: route => 'docio://test/' + route });
+  assert.match(reading.lines.join('\n'), /λ\[U\+F06C\]\[U\+F779\] \[U\+F779\]4/);
+  const symbols = graph.representations.find(rep => rep.provenance.symbols).provenance.symbols;
+  assert.deepEqual(symbols.map(({ cp, sourceCode, kind }) => [cp, sourceCode, kind]),
+    [[0, 0xf06c, 'decoded'], [1, 0xf06c, 'unmapped'], [2, 0xf779, 'unmapped']]);
+  assert.deepEqual(await readFile(source), bytes);
+});
+
+test('a unique, unchanged conversion paragraph retains the original DOC font bound to its PUA position', async t => {
+  const { source, output } = await workspace(t);
+  const prefix = 'The measured wavelength is ', marker = '\uf06c', suffix = ' for this instrument.';
+  const raw = prefix + marker + suffix;
+  const bytes = fieldFixture(raw + '\r', { direct: new Map([[prefix.length, docSprm(0x4a51, Buffer.of(1, 0))]]) }).bytes;
+  await writeFile(source, bytes);
+  const { artifacts } = await docBinaryOperation('word_legacy', source, output, {});
+  const legacy = await readJson(join(output, artifacts.inventory));
+  const candidates = legacy.symbolParagraphs[0].symbols;
+  assert.deepEqual(candidates.map(({ code, cp, text }) => [code, cp, text]), [[0xf06c, prefix.length, 'λ']]);
+  const part = (end = suffix) => `<x:p><x:r><x:t xml:space="preserve">${prefix}</x:t></x:r>
+    <x:r><x:rPr><x:rFonts x:hAnsi="Times New Roman" x:cs="Symbol"/></x:rPr><x:t>${marker}</x:t></x:r>
+    <x:r><x:t xml:space="preserve">${end}</x:t></x:r></x:p>`;
+  const options = { origin: 'normalized', original: { legacy } };
+  const graph = await build(part(), options);
+  const proof = graph.representations.find(rep => rep.text === 'λ').provenance.mappings[0];
+  assert.equal(proof.recovery.sourceLayer, 'original');
+  assert.equal(proof.fontResolution.name, 'Symbol');
+  assert.equal(proof.convertedFontResolution.name, 'Times New Roman');
+  for (const body of [part(' for this other instrument.'), part() + part()]) {
+    const unmatched = await build(body, options);
+    const rep = unmatched.representations.find(item => item.text === '[U+F06C]');
+    assert.equal(rep.provenance.unresolvedCharacters[0].recovery.sourceLayer, 'normalized');
+  }
+  const duplicate = fieldFixture(raw + '\r' + raw + '\r', { direct: new Map([
+    [prefix.length, docSprm(0x4a51, Buffer.of(1, 0))],
+    [raw.length + 1 + prefix.length, docSprm(0x4a51, Buffer.of(1, 0))],
+  ]) }).bytes;
+  await writeFile(source, duplicate);
+  const repeated = await docBinaryOperation('word_legacy', source, output, {});
+  const original = await readJson(join(output, repeated.artifacts.inventory));
+  assert.equal(original.symbolParagraphs, undefined);
+  assert.ok((await build(part(), { origin: 'normalized', original: { legacy: original } }))
+    .representations.some(rep => rep.text === '[U+F06C]'));
+});
 
 test('DOC fallback retains field controls and byte ranges while reading saved results', async t => {
   const { source, output } = await workspace(t);

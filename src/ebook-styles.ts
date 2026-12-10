@@ -6,7 +6,8 @@ export interface StyleEvidence { property: string; value: string; selector: stri
 export interface EbookStyle { values: Record<string, string>; evidence: StyleEvidence[]; own: Record<string, string> }
 interface Declaration { property: string; value: string; important: boolean }
 interface Rule { selector: string; parts: string[]; relations: string[]; specificity: number; declarations: Declaration[]; key: string }
-interface CompiledStylesheet { rules: Rule[]; unevaluated: string[] }
+export interface EbookFontFace { family: string; descriptors: ReadonlyMap<string, string>; href: string }
+interface CompiledStylesheet { rules: Rule[]; unevaluated: string[]; faces: Omit<EbookFontFace, 'href'>[]; uncertainFonts: boolean }
 const inherited = new Set(['color', 'font-size', 'font-family', 'font-style', 'font-weight', 'line-height', 'text-align', 'text-indent', 'visibility', 'writing-mode', '-webkit-writing-mode', 'list-style-type']);
 const properties = new Set([...inherited, 'display', 'height', 'text-decoration', 'vertical-align', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left']);
 const attribute = (node: Element, name: string) => node.attrs.find(item => item.name === name)?.value ?? '';
@@ -93,7 +94,7 @@ export class EbookStylesheetCache {
   get(source: string): CompiledStylesheet {
     const cached = this.compiled.get(source);
     if (cached) return cached;
-    const sheet: CompiledStylesheet = { rules: [], unevaluated: [] };
+    const sheet: CompiledStylesheet = { rules: [], unevaluated: [], faces: [], uncertainFonts: false };
     const css = withoutComments(source), ranges: { selector: string; body: string; nested: boolean }[] = [];
     let start = 0, body = 0, depth = 0, quote = '', nested = false, head = '';
     for (let i = 0; i < css.length; i++) {
@@ -105,18 +106,35 @@ export class EbookStylesheetCache {
       else if (char === '}' && depth && !--depth) { ranges.push({ selector: head, body: css.slice(body, i), nested }); start = i + 1; }
     }
     if (css.slice(start).trim()) sheet.unevaluated.push(css.slice(start).trim());
+    sheet.uncertainFonts = sheet.unevaluated.some(statement => /@(?:import|layer)\b/i.test(statement));
     for (const range of ranges) {
-      if (range.nested || range.selector.startsWith('@')) { sheet.unevaluated.push(range.selector); continue; }
+      if (!range.nested && /^@font-face$/i.test(range.selector)) {
+        if (sheet.rules.length + sheet.faces.length >= this.maxRules) this.exceeded();
+        const descriptors = new Map<string, string>();
+        for (const item of split(range.body, ';')) {
+          const at = item.indexOf(':');
+          if (at > 0) descriptors.set(item.slice(0, at).trim().toLowerCase(), item.slice(at + 1).trim());
+        }
+        const family = cssFamilyName(descriptors.get('font-family') ?? '');
+        if (family) sheet.faces.push({ family, descriptors }); else sheet.uncertainFonts = true;
+        continue;
+      }
+      const affectsFont = /(?:^|[;{])\s*(?:font(?:-family|-weight|-style|-stretch|-variation-settings)?|all)\s*:|@font-face/i.test(range.body);
+      if (range.nested || range.selector.startsWith('@')) {
+        if (affectsFont) sheet.uncertainFonts = true;
+        sheet.unevaluated.push(range.selector); continue;
+      }
+      if (unresolvedFontStyle(range.body)) sheet.uncertainFonts = true;
       const values = declarations(range.body);
       for (const value of split(range.selector, ',').map(item => item.trim())) {
-        const parsed = selector(value); if (!parsed) { sheet.unevaluated.push(value); continue; }
-        if (sheet.rules.length >= this.maxRules) this.exceeded();
+        const parsed = selector(value); if (!parsed) { if (affectsFont) sheet.uncertainFonts = true; sheet.unevaluated.push(value); continue; }
+        if (sheet.rules.length + sheet.faces.length >= this.maxRules) this.exceeded();
         const last = parsed.parts.at(-1)!, id = /#([\w-]+)/.exec(last)?.[1], cls = /\.([\w-]+)/.exec(last)?.[1], type = /^[a-z][\w-]*/i.exec(last)?.[0];
         const key = id ? `#${id}` : cls ? `.${cls}` : type ? type.toLowerCase() : '*';
         sheet.rules.push({ selector: value, ...parsed, declarations: values, key });
       }
     }
-    if (source.length <= 512 * 1024 && sheet.rules.length <= 4_096) {
+    if (source.length <= 512 * 1024 && sheet.rules.length + sheet.faces.length <= 4_096) {
       if (this.compiled.size === 8) this.compiled.delete(this.compiled.keys().next().value!);
       this.compiled.set(source, sheet);
     }
@@ -124,17 +142,37 @@ export class EbookStylesheetCache {
   }
 }
 
+function unresolvedFontStyle(css: string) {
+  return /(?:^|;)\s*(?:font|font-(?:stretch|variation-settings|feature-settings|variant(?:-[\w-]+)?)|all)\s*:/i.test(css);
+}
+
+export function cssFamilyName(value: string): string | undefined {
+  const family = value.trim();
+  const quoted = /^(?:"([^"\\]+)"|'([^'\\]+)')$/u.exec(family);
+  return (quoted ? quoted[1] ?? quoted[2] : /^[\p{L}\p{N}_-]+(?:\s+[\p{L}\p{N}_-]+)*$/u.test(family) ? family : undefined)?.toLowerCase();
+}
+
 export class EbookStyles {
   readonly stylesheets: EbookStylesheet[] = [];
   private readonly rules: { rule: Rule; href: string }[] = [];
   private readonly candidates = new Map<string, number[]>();
   private readonly cache = new WeakMap<Element, EbookStyle>();
+  private readonly faces = new Map<string, EbookFontFace[]>();
+  private faceCount = 0;
+  uncertainFonts = false;
 
   constructor(private readonly maxRules: number, private readonly exceeded: () => never, private readonly sheets: EbookStylesheetCache) {}
 
   add(href: string, source: string) {
-    const { rules, unevaluated } = this.sheets.get(source);
-    if (this.rules.length + rules.length > this.maxRules) this.exceeded();
+    const { rules, unevaluated, faces, uncertainFonts } = this.sheets.get(source);
+    if (this.rules.length + this.faceCount + rules.length + faces.length > this.maxRules) this.exceeded();
+    this.faceCount += faces.length;
+    this.uncertainFonts ||= uncertainFonts;
+    for (const face of faces) {
+      const entries = this.faces.get(face.family) ?? [];
+      entries.push({ ...face, href });
+      this.faces.set(face.family, entries);
+    }
     this.stylesheets.push({ href, source, unevaluated });
     for (const rule of rules) {
       const indexes = this.candidates.get(rule.key) ?? [];
@@ -142,6 +180,31 @@ export class EbookStyles {
       this.candidates.set(rule.key, indexes);
       this.rules.push({ rule, href });
     }
+  }
+
+  fontFaces(node: Element): readonly EbookFontFace[] {
+    if (this.uncertainFonts) return [];
+    for (let item: Element | undefined = node; item; item = item.parentNode && 'tagName' in item.parentNode ? item.parentNode : undefined) {
+      if (unresolvedFontStyle(attribute(item, 'style')) || item.tagName === 'font' && attribute(item, 'face')) return [];
+    }
+    const family = cssFamilyName(split(this.style(node).values['font-family'] ?? '', ',')[0] ?? '');
+    return family ? this.faces.get(family) ?? [] : [];
+  }
+
+  fontTraits(node: Element): { weight: string; style: string } {
+    let weight: string | undefined, style: string | undefined;
+    for (let item: Element | undefined = node; item && (!weight || !style);
+      item = item.parentNode && 'tagName' in item.parentNode ? item.parentNode : undefined) {
+      const own = this.style(item).own;
+      const local = (key: string, implicit?: string) => {
+        const value = own[key]?.toLowerCase();
+        if (value === 'inherit' || value === 'unset') return;
+        return value === 'initial' ? 'normal' : value ?? implicit;
+      };
+      weight ??= local('font-weight', /^(?:b|strong|th|h[1-6])$/.test(item.tagName) ? 'bold' : undefined);
+      style ??= local('font-style', /^(?:i|em|cite|var|dfn|address)$/.test(item.tagName) ? 'italic' : undefined);
+    }
+    return { weight: weight ?? 'normal', style: style ?? 'normal' };
   }
 
   style(node: Element): EbookStyle {

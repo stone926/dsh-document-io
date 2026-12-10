@@ -1,6 +1,8 @@
 import type { DrawingThemeFonts } from './font-theme.js';
+import { DRAWING_FONT_FACES, type DrawingFontFace, type PptxEmbeddedFonts } from './pptx-fonts.js';
 import { masterPlaceholder, masterTextStyle, matchingPlaceholder, placeholderOf } from './pptx-placeholders.js';
 import { A, C, CX, P, child, children, get, isXml, xmlInteger } from './pptx-xml.js';
+import { decodeSymbol } from './symbol-maps.js';
 import type { XmlNode } from './word-xml.js';
 
 export interface DrawingStylePart { root: XmlNode; part: string }
@@ -26,7 +28,7 @@ export interface DrawingFont {
   source: { part: string; scope: FontScope; property: string; slot: FontSlot | 'fontRef'; declaredTypeface?: string; themePart?: string };
 }
 
-interface FontSlots { latin?: DrawingFont; symbol?: DrawingFont }
+interface FontSlots { latin?: DrawingFont; symbol?: DrawingFont; face?: DrawingFontFace }
 
 interface DrawingStyleOptions {
   layout?: DrawingStylePart;
@@ -34,6 +36,8 @@ interface DrawingStyleOptions {
   notesMaster?: DrawingStylePart;
   defaults?: DrawingStylePart;
   theme?: DrawingFontTheme;
+  embeddedFonts?: PptxEmbeddedFonts;
+  normalized?: boolean;
 }
 
 export function drawingFontEvidence(font: DrawingFont | undefined): Record<string, unknown> {
@@ -50,6 +54,16 @@ export class DrawingTextStyles {
   constructor(readonly part: string, private readonly options: DrawingStyleOptions = {}) {}
 
   get layout() { return this.options.layout; }
+
+  hasEmbeddedFont(typeface: string | undefined): boolean {
+    return this.options.embeddedFonts?.has(typeface) ?? false;
+  }
+
+  decodeFont(typeface: string | undefined, face: DrawingFontFace | undefined, hex: string): ReturnType<typeof decodeSymbol> {
+    const [text, evidence] = this.options.embeddedFonts?.decode(typeface, face, hex) ?? decodeSymbol(typeface, hex);
+    return [text, this.options.normalized && evidence.recovery
+      ? { ...evidence, recovery: { ...evidence.recovery, sourceLayer: 'normalized' } } : evidence];
+  }
 
   private paragraph(paragraph: XmlNode): ParagraphStyle {
     const prior = this.paragraphs.get(paragraph);
@@ -152,6 +166,7 @@ export class DrawingTextStyles {
     const inherited = paragraph ? this.paragraph(paragraph).fonts : [];
     const direct = runProperties.flatMap(node => node ? [{ node, part: this.part, scope: 'run' as const }] : []);
     let latin: DrawingFont | undefined, symbol: DrawingFont | undefined;
+    let bold: string | undefined, italic: string | undefined;
     for (const properties of [...direct, ...inherited]) {
       if (isXml(properties.node, A, 'fontRef')) {
         latin ??= this.reference(properties);
@@ -159,8 +174,15 @@ export class DrawingTextStyles {
       }
       latin ??= this.font(properties, 'latin');
       symbol ??= this.font(properties, 'sym');
-      if (latin && symbol) break;
+      bold ??= get(properties.node, 'b');
+      italic ??= get(properties.node, 'i');
     }
-    return { latin, symbol };
+    return { latin, symbol, face: drawingFontFace(bold, italic) };
   }
+}
+
+function drawingFontFace(bold?: string, italic?: string): DrawingFontFace | undefined {
+  const values = [bold, italic].map(value => value === undefined || value === '0' || value === 'false' ? 0
+    : value === '1' || value === 'true' ? 1 : NaN);
+  return DRAWING_FONT_FACES[values[0]! + 2 * values[1]!];
 }

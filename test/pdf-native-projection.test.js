@@ -9,10 +9,20 @@ import { projectNativePdfPage } from '../dist/pdf-native-projection.js';
 import { pdfInlineStyles, renderPdfInlineStyles, validPdfInlineStyles } from '../dist/pdf-native-inline-styles.js';
 import { analyzePdfVisualCoverage, framedPdfFigures } from '../dist/pdf-native-visual-coverage.js';
 import { pdfRuledTable } from '../dist/pdf-native-ruled-table.js';
+
 import { logicalReading, PdfNativeRanges } from '../dist/pdf-native-declaration-reading.js';
 import { PdfPuaGlyphs } from '../dist/pdf-native-pua-glyph.js';
 import { PdfDeclarationPageBudget } from '../dist/pdf-native-declaration-reading.js';
-import { normalizePdfProjectedLine, projectedPdfGlyphs } from '../dist/pdf-native-projected-glyphs.js';
+import { projectedPdfGlyphs } from '../dist/pdf-native-projected-glyphs.js';
+
+test('PDF glyph provenance distinguishes an accepted marker-shaped sequence from an unresolved scalar', () => {
+  const glyph = [{ text: '\ue110', generated: false }];
+  const reading = '[U+E110]';
+  const accepted = projectedPdfGlyphs(glyph, 12, reading, reading, new Map([[12, reading]]));
+  const unresolved = projectedPdfGlyphs(glyph, 12, reading, reading, new Map());
+  assert.equal(accepted[0].generated, false);
+  assert.equal(unresolved[0].generated, true);
+});
 
 function native(text, properties = () => ({})) {
   return { text, rotation: 0, width: 600, height: 800, characters: Array.from(text, (value, index) => ({
@@ -99,11 +109,14 @@ test('wraps by UTF-16 units and escapes a source marker created by wrapping', ()
   assert.deepEqual(view, ['[page 1]', 'x'.repeat(63), '[continued] \\[page 999]', ' ' + 'a'.repeat(61) + ' \u00a0']);
   assert.deepEqual(rows[2][1].rules, ['line-wrap', 'reserved-page-marker', 'generated-continuation-prefix']);
   assert.deepEqual(rows[3][1].rules, []);
+  const marker = '[unresolved font code 0x01]';
+  const sequence = 'a\u0301';
+  assert.deepEqual(project(native('x'.repeat(62) + sequence + marker), { lineWidth: 64 }).view,
+    ['[page 1]', 'x'.repeat(62), `[continued] ${sequence}${marker}`]);
 });
 
-test('decodes a locked map with exact source text object and embedded identity', () => {
-  const font = { sourceFont: 'SymbolMT', baseFont: 'ABCDEF+SymbolMT', embedded: true,
-    embeddedFontName: 'Symbol', embeddedFontSha256: 'a'.repeat(64) };
+test('decodes a locked map with a standard reference and exact source text object', () => {
+  const font = { sourceFont: 'SymbolMT', baseFont: 'ABCDEF+SymbolMT', embedded: false };
   const page = native('😀 \uf061\uf0ec\r\n[page \uf039\uf039]', () => ({ textObjectIndex: 2, font }));
   const { diagnostics, pua, rows, view } = project(page);
   assert.deepEqual(view, ['[page 1]', '😀 α⎧', '\\[page 99]']);
@@ -121,7 +134,7 @@ test('decodes a locked map with exact source text object and embedded identity',
   assert.deepEqual(mappedSpace.view, ['[page 1]', ' ']);
   assert.equal(mappedSpace.diagnostics.semanticQuality, 'not-verified');
 
-  const mismatched = native('\uf061', () => ({ textObjectIndex: 2, font: { ...font, embeddedFontName: 'Arial' } }));
+  const mismatched = native('\uf061', () => ({ textObjectIndex: 2, font: { ...font, embedded: true, embeddedFontName: 'Arial' } }));
   assert.deepEqual(project(mismatched).view, ['[page 1]', '[U+F061]']);
   page.characters[0].text = ' ';
   const failed = project(page);
@@ -153,12 +166,13 @@ test('private-use projection uses the source glyph over a conflicting locked lab
   }
   for (const selected of ['Δ', 'α']) {
     const evidence = { ...font, basis: 'reverse-cmap' };
-    const sourcePua = { sourceText: text, candidates: [{ rule: 'reverse-cmap', text: selected, glyphId: 1, evidence }] };
+    const sourcePua = { sourceText: text, candidates: [{ rule: 'reverse-cmap', text: selected, glyphId: 1, evidence,
+      admission: 'nominal-glyph-equivalence' }] };
     const result = project(native(text, () => ({ ...config, sourcePua })));
     assert.deepEqual(result.view, ['[page 1]', selected]);
     const [mapping] = result.pua.mappings;
     assert.equal(mapping.rule, 'reverse-cmap');
-    assert.deepEqual(mapping.conflict?.alternatives, selected === 'α' ? undefined : [{ rule: 'declared-font-map', text: 'α', mappedByte: 97 }]);
+    assert.equal(mapping.conflict, undefined);
   }
 });
 
@@ -330,11 +344,9 @@ test('uses adjacent CJK, Latin and mathematical anchors and keeps aligned normal
     ...scriptGlyphs(' dimensions2', 170, { baseline: 698, top: 95, bottom: 102, fontWeight: 4232 }),
   ];
   const raw = glyphs.map(glyph => glyph.text).join('');
-  const normalized = normalizePdfProjectedLine(raw);
-  const characters = projectedPdfGlyphs(glyphs, 0, raw, normalized.text, new Map());
-  const styles = pdfInlineStyles(normalized.text, characters, [], 600);
-  assert.deepEqual(normalized.rules, ['unicode-cjk-normalize']);
-  assert.equal(renderPdfInlineStyles(normalized.text, styles).text, '精神^{1}  ^{13}C X_{i} dimensions2');
+  const characters = projectedPdfGlyphs(glyphs, 0, raw, raw, new Map());
+  const styles = pdfInlineStyles(raw, characters, [], 600);
+  assert.equal(renderPdfInlineStyles(raw, styles).text, '精神^{1}  ^{13}C X_{i} dimensions2');
 });
 
 test('preserves local scripts alongside a decoded glyph whose Unicode length changes', () => {
@@ -531,17 +543,14 @@ test('decodes Wingdings C1 control bytes through locked symbol tables and exclud
   assert.ok(rows[1][1].rules.includes('symbol-control-byte-decode'));
 });
 
-test('normalizes PDF CJK compatibility ideographs, in-word Kangxi radicals, and CJK/numeric soft hyphens', () => {
+test('preserves PDF CJK compatibility ideographs, Kangxi radicals, and Unicode soft hyphens', () => {
   const text = '3,3­二甲基丁烷\n摘⾃ ⾃ 塚';
   const page = native(text);
-  const { view, rows } = project(page);
-  assert.equal(view[1], '3,3-二甲基丁烷');
-  assert.ok(rows[1][1].rules.includes('contextual-soft-hyphen'));
-  assert.equal(view[2], '摘自 ⾃ 塚');
-  assert.ok(rows[2][1].rules.includes('unicode-cjk-normalize'));
+  const { view } = project(page);
+  assert.deepEqual(view, ['[page 1]', ...text.split('\n')]);
 });
 
-test('no-op PUA ActualText preserves locked symbol font evidence and subsetted CIDFontType2 maxp allows locked table fallback', () => {
+test('ActualText protects PUA and an embedded CID font without a verified symbol slot leaves PUA unresolved', () => {
   const fontEvidence = {
     sourceFont: 'Symbol', baseFont: 'Symbol', embedded: true,
     embeddedFontName: 'SymbolMT', embeddedFontSha256: 'a'.repeat(64),
@@ -556,12 +565,13 @@ test('no-op PUA ActualText preserves locked symbol font evidence and subsetted C
     { kind: 'ActualText', text: 'A', start: 1, end: 2, source: { pageId: '1 0 R', type: 'marked-content', location: 'page', objectPaths: [[2]], showRange: [1, 2] } },
   ];
   const logical = logicalReading(records, nativeRanges, 100, new Map());
-  assert.equal(logical.characters[0].textObjectIndex, 1);
-  assert.deepEqual(logical.characters[0].font, fontEvidence);
+  assert.equal(logical.characters[0].textObjectIndex, undefined);
+  assert.equal(logical.characters[0].font, undefined);
   assert.equal(logical.characters[1].textObjectIndex, undefined);
   assert.equal(logical.characters[1].font, undefined);
   const pua = decodePdfPua(logical.text, logical.characters);
-  assert.equal(pua.text, '↑A');
+  assert.equal(pua.text, 'A');
+  assert.deepEqual(pua.audit.protectedOffsets, [0]);
 
   const sha = 'b'.repeat(64);
   const subsetFontEvidence = {
@@ -581,7 +591,7 @@ test('no-op PUA ActualText preserves locked symbol font evidence and subsetted C
   const bound = glyphs.bind({}, declFont, subsetChar, '', { pageId: '1 0 R', streamId: '4 0 R', invocation: 'page', offset: 0, operator: 'Tj', fontId: '2 0 R', objectPath: [1], stringIndex: 0, operandRange: [0, 2], byteRange: [0, 2], sourceCode: '000C', codeCount: 1 });
   assert.deepEqual(bound.candidates, []);
   subsetChar.sourcePua = bound;
-  assert.equal(decodePdfPua('', [subsetChar]).text, '→');
+  assert.equal(decodePdfPua('', [subsetChar]).text, '[U+F0AE]');
 });
 
 

@@ -1,6 +1,7 @@
 import { DocumentError } from './errors.js';
 import { readDrawingThemeFonts } from './font-theme.js';
 import { pptxRelationshipKind, type PptxPackage } from './pptx-package.js';
+import { PptxEmbeddedFonts } from './pptx-fonts.js';
 import { DrawingTextStyles } from './pptx-text-styles.js';
 import type { DrawingFontTheme, DrawingStylePart } from './pptx-text-styles.js';
 import { A, P, isXml } from './pptx-xml.js';
@@ -11,11 +12,21 @@ type Relationships = ReadonlyMap<string, XlsxRelationship>;
 interface StylePart extends DrawingStylePart { bytes: number; relationships?: Relationships }
 
 export class PptxStyleParts {
-  private defaults?: Promise<DrawingStylePart | undefined>;
+  private presentation?: Promise<{ defaults?: DrawingStylePart; embeddedFonts: PptxEmbeddedFonts }>;
   private sharedBytes = 0;
   private readonly shared = new Map<string, StylePart>();
 
-  constructor(private readonly pkg: PptxPackage, private readonly unavailable: (page: number, kind: string, part: string) => void) {}
+  constructor(private readonly pkg: PptxPackage, private readonly unavailable: (page: number, kind: string, part: string) => void,
+    private readonly normalized: boolean) {}
+
+  private presentationStyles() {
+    return this.presentation ??= this.pkg.presentationTextStyles().then(({ part, defaults, embeddedFonts }) =>
+      ({ defaults, embeddedFonts: new PptxEmbeddedFonts(this.pkg, part, embeddedFonts) }));
+  }
+
+  async owned(part: string): Promise<DrawingTextStyles> {
+    return new DrawingTextStyles(part, { normalized: this.normalized, embeddedFonts: (await this.presentationStyles()).embeddedFonts });
+  }
 
   private async relationships(page: number, part: string): Promise<Relationships | undefined> {
     try { return await this.pkg.relations(part); }
@@ -81,20 +92,21 @@ export class PptxStyleParts {
     const masterTheme = master?.relationships && await this.theme(page, master.relationships);
     const layoutTheme = layout?.relationships && await this.theme(page, layout.relationships, masterTheme);
     const theme = await this.theme(page, relationships, layoutTheme);
-    this.defaults ??= this.pkg.defaultTextStyle();
     const styles = new DrawingTextStyles(part, { layout: layout ?? undefined, master: master ?? undefined, theme,
-      defaults: await this.defaults });
+      ...await this.presentationStyles(), normalized: this.normalized });
     return { layout, master, theme, styles };
   }
 
   async notes(page: number, part: string, relationships: Relationships): Promise<DrawingTextStyles> {
     const master = await this.linked(page, relationships, 'notesMaster', 'notesMaster');
     const masterTheme = master?.relationships && await this.theme(page, master.relationships);
-    return new DrawingTextStyles(part, { notesMaster: master ?? undefined, theme: await this.theme(page, relationships, masterTheme) });
+    return new DrawingTextStyles(part, { notesMaster: master ?? undefined, theme: await this.theme(page, relationships, masterTheme),
+      embeddedFonts: (await this.presentationStyles()).embeddedFonts, normalized: this.normalized });
   }
 
   async related(page: number, part: string, inherited?: DrawingFontTheme): Promise<DrawingTextStyles> {
     const relationships = await this.relationships(page, part);
-    return new DrawingTextStyles(part, { theme: relationships && await this.theme(page, relationships, inherited) });
+    return new DrawingTextStyles(part, { theme: relationships && await this.theme(page, relationships, inherited),
+      embeddedFonts: (await this.presentationStyles()).embeddedFonts, normalized: this.normalized });
   }
 }

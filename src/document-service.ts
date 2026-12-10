@@ -55,6 +55,7 @@ import { NodeDocumentJobs } from './node-document-jobs.js';
 import { DEFAULT_CONFIG, resolveConfig } from './config.js';
 import { keepDecodedStructure } from './decoded-structure.js';
 import { loadEmbeddedOfficeArtifacts } from './embedded-office-artifacts.js';
+import { currentRecoveryMode, RECOVERY_POLICY_VERSION } from './recovery-policy.js';
 
 export const DEFAULTS: Readonly<DocumentConfig> = DEFAULT_CONFIG;
 const LEGACY: Readonly<Record<string, string>> = Object.freeze({ doc: 'docx', xls: 'xlsx', ppt: 'pptx' });
@@ -105,7 +106,7 @@ export class DocumentService {
   detectedFormats = new Map<string, { format: string; mainPartBytes?: number }>();
   private nativeWorker?: WorkerClient;
   private readonly releaseIdlePdf?: () => Promise<void>;
-  private nativeHealth?: { generation: number; policy: string; result: WorkerResult };
+  private nativeHealth = new Map<ReturnType<typeof currentRecoveryMode>, { generation: number; policy: string; result: WorkerResult }>();
   private nativeHealthFlights = new SingleFlight();
   private verifiedSources = new Map<string, VerifiedSourceRecord>();
   private readonly authorizedSources = new WeakMap<Source, VerifiedSourceRecord>();
@@ -553,23 +554,24 @@ export class DocumentService {
     return pdfProjectionPolicy(this.config);
   }
 
-  async pdfTextHealth(signal?: AbortSignal): Promise<WorkerResult> {
+  async pdfTextHealth(signal?: AbortSignal, recoveryMode = currentRecoveryMode(this.config.recoveryMode)): Promise<WorkerResult> {
     const worker = this.pdfTextWorker;
-    const policy = fingerprint(this.pdfTextProjectionPolicy());
+    const policy = fingerprint([this.pdfTextProjectionPolicy(), recoveryMode, RECOVERY_POLICY_VERSION]);
     const generation = worker.generation ?? 0;
-    if (this.nativeHealth?.generation === generation && this.nativeHealth.policy === policy) return this.nativeHealth.result;
+    const previous = this.nativeHealth.get(recoveryMode);
+    if (previous?.generation === generation && previous.policy === policy) return previous.result;
     return this.nativeHealthFlights.run(`${generation}:${policy}`, async sharedSignal => {
-      const result = await worker.request('health', { format: 'pdf', backend: 'pdf-text',
+      const result = await worker.request('health', { format: 'pdf', backend: 'pdf-text', recoveryMode,
         config: { readMaxLineLength: this.config.readMaxLineLength, lineWidth: this.config.lineWidth } },
       { signal: sharedSignal, timeoutMs: this.config.metadataTimeoutMs });
       protocol(typeof result.pdfTextFingerprint === 'string' && result.pdfTextFingerprint.length > 0);
       protocol(fingerprint(result.projectionPolicy) === fingerprint(this.pdfTextProjectionPolicy()));
-      this.nativeHealth = { generation: worker.generation ?? 0, policy, result };
+      this.nativeHealth.set(recoveryMode, { generation: worker.generation ?? 0, policy, result });
       return result;
     }, signal);
   }
 
-  private pdfPageFromDocument(document: DerivedArtifact, page: number): DerivedArtifact {
+  private pdfPageFromDocument(document: DerivedArtifact, page: number, config: DocumentConfig): DerivedArtifact {
     const readJson = (name: string) => JSON.parse(cachedArtifact(document, name).toString('utf8'));
     const raw = readJson('raw.json'), index = readJson('page-index.json'), mappings = readJson('source-map.json'), diagnostics = readJson('diagnostics.json');
     const entry = index.pages.find((entry: { page: number }) => entry.page === page);
@@ -594,11 +596,13 @@ export class DocumentService {
     const names: Record<string, string> = { view: 'reading.txt', raw: 'raw.json', pageIndex: 'page-index.json', sourceMap: 'source-map.json', diagnostics: 'diagnostics.json' };
     artifacts['manifest.json'] = bytes({ schema: 'pdf-native-manifest-v1', ...metadata,
       artifacts: Object.fromEntries(Object.entries(names).map(([role, path]) => [role, { path, bytes: artifacts[path]!.length, sha256: digest(artifacts[path]!) }])) });
-    validateResult('pdf_text_page', metadata, artifacts, this.config, 'pdf', page);
+    validateResult('pdf_text_page', metadata, artifacts, config, 'pdf', page);
     return { metadata, artifacts };
   }
 
   async derivePdfDocumentText(args: ServiceArgs): Promise<DerivedArtifact> {
+    const recoveryMode = args.recoveryMode ?? currentRecoveryMode(this.config.recoveryMode);
+    const config = { ...this.config, recoveryMode };
     if (args.format !== 'pdf') throw new DocumentError('DOCUMENT_UNSUPPORTED_FORMAT', 'Native PDF text requires a PDF source.');
     if (args.page !== undefined && (!Number.isSafeInteger(args.page) || args.page < 1)) throw new DocumentError('DOCUMENT_PAGE_OUT_OF_RANGE', 'page must be a positive integer.');
     const signal = this.combinedSignal(args.signal);
@@ -607,9 +611,10 @@ export class DocumentService {
     const snapshot = await this.snapshot(args.source, 'pdf', signal);
     let owned = false;
     try {
-      const health = await this.pdfTextHealth(signal);
+      const health = await this.pdfTextHealth(signal, recoveryMode);
       if (args.parserFingerprint && args.parserFingerprint !== health.pdfTextFingerprint) throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'The fixed PDF text backend changed; read the original source again.', { retryable: true });
       const identity = { protocol: 3, representation: 'pdf-document-text-v1', security: this.securityIdentity(args.source),
+        recoveryMode, recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
         source: snapshot.hash, backendFingerprint: health.pdfTextFingerprint, textPolicy: health.textPolicy,
         projectionPolicy: this.pdfTextProjectionPolicy(), selection: args.page === undefined ? { kind: 'all' } : { kind: 'pages', pages: [args.page] } };
       const key = fingerprint(identity);
@@ -623,13 +628,13 @@ export class DocumentService {
           });
           aborted(sharedSignal);
           if (hit) {
-            validateResult(args.page === undefined ? 'pdf_text_document' : 'pdf_text_page', hit.metadata, hit.artifacts, this.config, 'pdf', args.page);
+            validateResult(args.page === undefined ? 'pdf_text_document' : 'pdf_text_page', hit.metadata, hit.artifacts, config, 'pdf', args.page);
             return hit;
           }
           if (args.page !== undefined) {
             const complete = await this.cache.get(fingerprint({ ...identity, selection: { kind: 'all' } }));
             if (complete) {
-              const selected = this.pdfPageFromDocument(complete, args.page);
+              const selected = this.pdfPageFromDocument(complete, args.page, config);
               selected.metadata.derivedId = key;
               const current = await args.source.stat(sharedSignal);
               if (!current || current.version !== snapshot.version) throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Source changed during PDF selection; read it again.', { retryable: true });
@@ -639,7 +644,7 @@ export class DocumentService {
             }
           }
           const op = args.page === undefined ? 'pdf_text_document' : 'pdf_text_page';
-          const result = await worker.request(op, { source: snapshot.file, outputDir: snapshot.outputDir, format: 'pdf', parserFingerprint: health.pdfTextFingerprint,
+          const result = await worker.request(op, { source: snapshot.file, outputDir: snapshot.outputDir, format: 'pdf', parserFingerprint: health.pdfTextFingerprint, recoveryMode,
             ...(args.page === undefined ? {} : { page: args.page }), config: { maxInputBytes: this.config.maxInputBytes,
               maxDocumentPages: this.config.maxDocumentPages, maxArtifactBytes: this.config.maxArtifactBytes, maxViewBytes: this.config.maxViewBytes,
               readMaxLineLength: this.config.readMaxLineLength, lineWidth: this.config.lineWidth } },
@@ -652,7 +657,7 @@ export class DocumentService {
           const artifacts = await readArtifactsWithin(snapshot.outputDir!, Object.entries(names).map(([role, name]) => ({
             name, filename: result.artifacts?.[role], maxBytes: role === 'view' ? this.config.maxViewBytes : this.config.maxArtifactBytes,
           })), this.config.maxArtifactBytes, 'PDF text artifacts');
-          validateResult(op, result, artifacts, this.config, 'pdf', args.page);
+          validateResult(op, result, artifacts, config, 'pdf', args.page);
           protocol(fingerprint(result.projectionPolicy) === fingerprint(this.pdfTextProjectionPolicy()));
           const current = await args.source.stat(sharedSignal);
           if (!current || current.version !== snapshot.version) throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Source changed during PDF extraction; read it again.', { retryable: true });
@@ -713,6 +718,7 @@ export class DocumentService {
   derive(op: 'render_page', args: ServiceArgs): Promise<PageRenderResult>;
   async derive(op: 'parse' | 'render_page', args: ServiceArgs, options?: { forPublication: boolean }): Promise<DerivedArtifact | PageRenderResult> {
     const { source, format, page, slidePages } = args;
+    const recoveryMode = op === 'parse' ? args.recoveryMode ?? currentRecoveryMode(this.config.recoveryMode) : 'strict';
     if (slidePages !== undefined && (op !== 'parse' || !isPresentation(format) || page !== undefined)) {
       throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'A selected slide set requires a presentation parse.', { stage: 'parse' });
     }
@@ -725,9 +731,10 @@ export class DocumentService {
     const snapshot = await this.snapshot(source, format, signal);
     let owned = false;
     try {
-      const jobConfig = op === 'render_page' ? pageImageConfig(this.config, args) : { ...this.config };
+      const jobConfig = op === 'render_page' ? pageImageConfig(this.config, args) : { ...this.config, recoveryMode };
       const semanticOptions = op === 'parse'
-        ? { ...(isWorkbook(format) ? { workbookSchema: 1, selection } : {}), readMaxLineLength: jobConfig.readMaxLineLength,
+        ? { recoveryMode, recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
+          ...(isWorkbook(format) ? { workbookSchema: 1, selection } : {}), readMaxLineLength: jobConfig.readMaxLineLength,
           ...(isPresentation(format) ? { ...(slidePages && { slidePages }), embeddedDepth: source.embedding?.depth ?? 0,
             maxEmbeddedDepth: jobConfig.maxEmbeddedDepth,
             maxDocumentPages: jobConfig.maxDocumentPages, maxViewBytes: jobConfig.maxViewBytes, maxArtifactBytes: jobConfig.maxArtifactBytes,
@@ -747,7 +754,7 @@ export class DocumentService {
           const boundParser = op === 'parse' ? args.parserFingerprint : undefined;
           const health: WorkerResult = isEbook(effectiveFormat) && (!options?.forPublication || !boundParser) ? await ebookHealth(jobConfig)
             : boundParser ? { parseFingerprint: boundParser, workbookFingerprint: boundParser }
-            : await worker.request('health', { config: jobConfig, format: effectiveFormat, ...(op === 'render_page' ? { backend: 'rasterize' } : {}) }, { signal: sharedSignal, timeoutMs: this.config.metadataTimeoutMs });
+            : await worker.request('health', { config: jobConfig, format: effectiveFormat, recoveryMode, ...(op === 'render_page' ? { backend: 'rasterize' } : {}) }, { signal: sharedSignal, timeoutMs: this.config.metadataTimeoutMs });
           const backendFingerprint = op === 'parse' ? effectiveFormat === 'xlsx' ? health.workbookFingerprint : health.parseFingerprint : health.renderFingerprint;
           if (typeof backendFingerprint !== 'string' || !backendFingerprint) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker did not report a backend fingerprint.');
           const key = fingerprint({ ...identity, backendFingerprint, ...(normalized ? { normalizedSha256: normalized.hash, normalizerFingerprint: normalized.manifest.normalizerFingerprint } : {}) });
@@ -766,7 +773,7 @@ export class DocumentService {
             ...(selection ? { selection } : {}), ...(effectiveFormat === 'xlsx' ? { valueOrigin: normalized ? 'normalized-file' : 'source-file' } : {}),
             ...(format === 'ppt' && normalized && { originalPpt: { file: snapshot.file, sha256: snapshot.hash } }),
             ...(effectiveFormat === 'pptx' && source.embedding && { embeddedDepth: source.embedding.depth }),
-            ...(page === undefined ? {} : { page }), ...(slidePages && { slidePages }), config: jobConfig,
+            ...(page === undefined ? {} : { page }), ...(slidePages && { slidePages }), config: jobConfig, recoveryMode,
             ...(op === 'parse' && args.parserFingerprint ? { parserFingerprint: args.parserFingerprint } : {}),
             ...(op === 'render_page' ? { renderFingerprint: backendFingerprint, crop: args.crop, expectedPageCount: args.expectedPageCount } : {}),
           }, { signal: sharedSignal, timeoutMs });

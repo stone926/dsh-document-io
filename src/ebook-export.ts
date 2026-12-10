@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { parse, parseFragment, serialize, type DefaultTreeAdapterMap } from 'parse5';
-import { resolveEbookTarget, type EbookDocument, type EbookNavigationEntry, type EbookSection } from './ebook-parser.js';
+import { bindEbookCharacterRecords, projectCharacterSlice } from './ebook-character-recovery.js';
+import { xhtmlForHtml, resolveEbookTarget, type EbookDocument, type EbookNavigationEntry, type EbookSection } from './ebook-parser.js';
 import type { EbookImageAsset, EbookImageManifest } from './ebook-images.js';
 import { ebookImageType, normalizeEbookImage } from './ebook-images.js';
 import { DEFAULT_CONFIG, positiveConfigValue } from './config.js';
@@ -75,7 +76,10 @@ function resourceKey(base: string, source: string): string | undefined {
 }
 const storedResourceKey = (source: string) => /^kindle:(?:embed|flow):/i.test(source) ? source.toLowerCase() : source;
 function cssUnescape(value: string) { return value.replace(/\\([\da-f]{1,6})\s?|\\([^\r\n\f])/gi, (_all, hex: string | undefined, char: string | undefined) => hex ? String.fromCodePoint(Math.min(Number.parseInt(hex, 16) || 0xfffd, 0x10ffff)) : char ?? ''); }
-function sectionHtml(section: EbookSection) { return section.sourcePositions ? section.sourceHtml! : htmlSource(section.sourceHtml!); }
+function sectionHtml(section: EbookSection) {
+  if (section.characterRecovery?.length) return section.xhtml ? xhtmlForHtml(section.sourceHtml!, 100_000) : section.sourceHtml!;
+  return section.sourcePositions ? section.sourceHtml! : htmlSource(section.sourceHtml!);
+}
 
 export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookImageManifest | undefined, artifacts: Record<string, Buffer>, config: ExportConfig, options: { signal?: AbortSignal; renderImage?: (bytes: Buffer, dependencies: Record<string, Buffer>) => Promise<Buffer> } = {}): Promise<EbookHtmlExport> {
   aborted(options.signal);
@@ -337,6 +341,7 @@ export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookIm
     for (const _token of section.sourceHtml.matchAll(/</g)) if (++tokens > 100_000) limit('Electronic book export HTML token count exceeds its budget.');
     const chapterAnchors = [...selectors.values()].filter(anchor => anchor.section === section.order), appliedAnchors = new Set<string>();
     const tree = parse(sectionHtml(section), { scriptingEnabled: false, sourceCodeLocationInfo: chapterAnchors.some(anchor => anchor.sourceOffset !== undefined) }), pending: Node[] = [tree], usedSheets = new Set<number>(); let head: Element | undefined, nodes = 0;
+    const characters = bindEbookCharacterRecords(tree, section.characterRecovery);
     while (pending.length) {
       const node = pending.pop()!; if (++nodes > 1_000_000) limit('Electronic book export HTML node count exceeds its budget.');
       if ('tagName' in node) {
@@ -405,18 +410,20 @@ export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookIm
         }
         node.attrs = node.attrs.filter(item => item.name !== 'base' || !item.prefix);
       }
-      else if (node.nodeName === '#text' && 'value' in node && node.sourceCodeLocation && node.parentNode) {
+      else if (node.nodeName === '#text' && 'value' in node && node.parentNode) {
+        const record = characters.get(node);
         const location = node.sourceCodeLocation;
-        const anchors = chapterAnchors.filter(anchor => anchor.sourceOffset !== undefined && anchor.sourceOffset >= location.startOffset && anchor.sourceOffset < location.endOffset && !appliedAnchors.has(anchor.id)).sort((a, b) => a.sourceOffset! - b.sourceOffset!);
+        const anchors = chapterAnchors.filter(anchor => location && anchor.sourceOffset !== undefined && anchor.sourceOffset >= location.startOffset && anchor.sourceOffset < location.endOffset && !appliedAnchors.has(anchor.id)).sort((a, b) => a.sourceOffset! - b.sourceOffset!);
         let content = '', previous = 0;
         for (const anchor of anchors) {
-          const prefix = parseFragment(section.sourceHtml.slice(location.startOffset, anchor.sourceOffset));
+          const prefix = parseFragment(section.sourceHtml.slice(location!.startOffset, anchor.sourceOffset));
           const decoded = prefix.childNodes.map(child => 'value' in child ? child.value : '').join('');
           if (!node.value.startsWith(decoded) || decoded.length < previous) continue;
-          content += `${escape(node.value.slice(previous, decoded.length))}<span id="${escape(anchor.id)}"></span>`; previous = decoded.length; appliedAnchors.add(anchor.id);
+          content += `${escape(projectCharacterSlice(node.value, record, previous, decoded.length))}<span id="${escape(anchor.id)}"></span>`; previous = decoded.length; appliedAnchors.add(anchor.id);
         }
+        if (!content && record) node.value = projectCharacterSlice(node.value, record);
         if (content) {
-          content += escape(node.value.slice(previous)); const replacement = parseFragment(content).childNodes, parent = node.parentNode;
+          content += escape(projectCharacterSlice(node.value, record, previous)); const replacement = parseFragment(content).childNodes, parent = node.parentNode;
           if ('childNodes' in parent) { const index = parent.childNodes.indexOf(node); for (const child of replacement) child.parentNode = parent; parent.childNodes.splice(index, 1, ...replacement); }
         }
       }

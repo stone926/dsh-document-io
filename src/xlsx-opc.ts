@@ -75,6 +75,7 @@ export async function readRelationships(archive: XlsxZip, owner: string, budget:
 interface OfficePackage {
   format: OfficeZipFormat;
   part: string;
+  contentType(part: string): string | undefined;
   declaresXml(part: string): boolean;
 }
 
@@ -116,7 +117,7 @@ export async function identifyOfficePackage(archive: XlsxZip, budget: WorkbookBu
   const mainType = contentType(part);
   const format = mainType === undefined ? undefined : MAIN_TYPES.get(mainType);
   if (!format) return undefined;
-  return { format, part, declaresXml(name) {
+  return { format, part, contentType, declaresXml(name) {
     const mediaType = contentType(name)?.split(';', 1)[0]?.trim();
     return mediaType === 'application/xml' || mediaType === 'text/xml' || mediaType?.endsWith('+xml') === true;
   } };

@@ -1,5 +1,6 @@
 import { jsonLines, resourceDigest } from './resource-payloads.js';
 import type { DocumentService } from './document-service.js';
+import { withRecoveryMode } from './recovery-policy.js';
 import type { DocumentConfig, ServiceArgs, DerivedArtifact, Source } from './service-types.js';
 import type {
   ResourceState, TextResource, ImageResource, BoundResource, PreparedPicture,
@@ -413,8 +414,8 @@ export class DocumentResources {
       return { ...project(state, route, resource, bound.version, offset, limit, bound.args.modelRead ? bound : undefined),
         ...(!bound.source.isArchived && { sourceHash: state.source.sourceHash }) };
     };
-    const result = await this.readBound(bound, makeResult,
-      windowed ? { offset, limit, maxBytes: this.config.readMaxBytes } : undefined);
+    const result = await withRecoveryMode(bound.args.recoveryMode ?? 'strict', () =>
+      this.readBound(bound, makeResult, windowed ? { offset, limit, maxBytes: this.config.readMaxBytes } : undefined));
     if (bound.state.alias) {
       const unitCount = result.units?.total ?? bound.state.workbook?.sheetNames.length ?? (typeof bound.state.sourcePageCount === 'number' && bound.state.sourcePageCount > 0 ? bound.state.sourcePageCount : undefined);
       const unitKind = result.units?.kind ?? (bound.state.workbook ? 'sheet' : bound.state.format === 'pdf' ? 'page' : isPresentation(bound.state.format) ? 'slide' : isEbook(bound.state.format) ? 'section' : undefined);
@@ -554,8 +555,10 @@ export class DocumentResources {
   }
   async render(args: ServiceArgs): Promise<ResourceRenderResult> {
     const bound = await this.bind({ ...args, intent: 'image' });
-    const result = await this.renderImageResource(bound, args.source);
-    return this.finalizeImageItem(result, bound, args);
+    return withRecoveryMode(bound.args.recoveryMode ?? 'strict', async () => {
+      const result = await this.renderImageResource(bound, args.source);
+      return this.finalizeImageItem(result, bound, args);
+    });
   }
   async renderBatch(args: ServiceArgs): Promise<ResourceRenderBatchResult> {
     const parsedUri = args.resourceUri
@@ -575,6 +578,9 @@ export class DocumentResources {
       };
     }
     const bound = await this.bind({ ...args, ...(parsedUri ? { resourceUri: parsedUri.rootUri } : {}), intent: 'image' });
+    return withRecoveryMode(bound.args.recoveryMode ?? 'strict', () => this.renderBoundBatch(bound, args));
+  }
+  private async renderBoundBatch(bound: BoundResource, args: ServiceArgs): Promise<ResourceRenderBatchResult> {
     const format = bound.args.format;
     if (isEbook(format)) {
       fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks have no fixed physical page numbers. Read an embedded image URI returned by the reading view.');

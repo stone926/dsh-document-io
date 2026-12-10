@@ -8,7 +8,7 @@ const STYLES_PART = 'words/styles.xml';
 const KEY = '{00112233-4455-6677-8899-AABBCCDDEEFF}';
 const REVERSED_KEY = Buffer.from('ffeeddccbbaa99887766554433221100', 'hex');
 
-export function fontWithCmap(entries) {
+export function fontWithCmap(entries, glyphNames = []) {
   const maxp = Buffer.alloc(32);
   maxp.writeUInt32BE(0x00010000);
   maxp.writeUInt16BE(Math.max(...entries.map(([, glyph]) => glyph)) + 1, 4);
@@ -26,18 +26,34 @@ export function fontWithCmap(entries) {
     cmap.writeUInt32BE(code, at + 4);
     cmap.writeUInt32BE(glyph, at + 8);
   });
-  const directory = Buffer.alloc(44);
+  const tables = [['cmap', cmap], ['maxp', maxp]];
+  if (glyphNames.length) {
+    const post = Buffer.alloc(34 + 2 * glyphNames.length);
+    post.writeUInt32BE(0x00020000);
+    post.writeUInt16BE(glyphNames.length, 32);
+    const names = [];
+    for (const [index, name] of glyphNames.entries()) {
+      if (name === '.notdef') continue;
+      post.writeUInt16BE(258 + names.length, 34 + 2 * index);
+      names.push(Buffer.concat([Buffer.of(name.length), Buffer.from(name)]));
+    }
+    tables.push(['post', Buffer.concat([post, ...names])]);
+  }
+  const directory = Buffer.alloc(12 + 16 * tables.length);
   directory.writeUInt32BE(0x00010000);
-  directory.writeUInt16BE(2, 4);
+  directory.writeUInt16BE(tables.length, 4);
   directory.writeUInt16BE(32, 6);
   directory.writeUInt16BE(1, 8);
-  directory.write('cmap', 12);
-  directory.writeUInt32BE(directory.length, 20);
-  directory.writeUInt32BE(cmap.length, 24);
-  directory.write('maxp', 28);
-  directory.writeUInt32BE(directory.length + cmap.length, 36);
-  directory.writeUInt32BE(maxp.length, 40);
-  return Buffer.concat([directory, cmap, maxp]);
+  directory.writeUInt16BE(16 * tables.length - 32, 10);
+  let offset = directory.length;
+  for (const [index, [name, table]] of tables.entries()) {
+    const at = 12 + 16 * index;
+    directory.write(name, at);
+    directory.writeUInt32BE(offset, at + 8);
+    directory.writeUInt32BE(table.length, at + 12);
+    offset += table.length;
+  }
+  return Buffer.concat([directory, ...tables.map(([, table]) => table)]);
 }
 
 const regularCmap = [[0x03b1, 1], [0x03b2, 2], [0x03b3, 3], [0x25c6, 3], [0xe100, 1], [0xe102, 3], [0xf034, 2]];

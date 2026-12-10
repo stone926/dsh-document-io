@@ -45,11 +45,11 @@ test('source PUA binding keeps invalid CID glyphs and explicit .notdef assignmen
   const table = symbolFontTable('Symbol');
   const simpleEncoding = { table, base14: true, encoding: { differences: new Map([[97, '.notdef']]) } };
   assert.deepEqual(glyphs.bind({}, { baseFont: 'Symbol', simpleEncoding }, character, sourceText, { sourceCode: '61' }),
-    { sourceText, reason: 'embedded-font-notdef' });
+    { sourceText, reason: 'embedded-font-notdef', source: { sourceCode: '61' } });
   for (const [glyphId, reason] of [[0, 'embedded-font-notdef'], [65535, 'unverified-embedded-font-glyph']]) {
     const cidFont = { glyphSource: () => ({ glyphId }), program: () => ({ sha256, resolve: { hasGlyphId: () => false } }) };
     assert.deepEqual(glyphs.bind({}, { baseFont: 'Symbol', cidFont }, character, sourceText, { sourceCode: '002A' }),
-      { sourceText, reason });
+      { sourceText, reason, source: { sourceCode: '002A' } });
   }
 });
 
@@ -57,7 +57,7 @@ test('source PUA positions share hypotheses only for the same verified font and 
   const sha256 = 'a'.repeat(64), otherSha256 = 'b'.repeat(64), sourceText = '\ue020';
   const objects = { embeddedFontSha256: object => object.sha256 };
   const glyphs = new PdfPuaGlyphs(objects, new PdfDeclarationPageBudget());
-  const resolver = { hasGlyphId: () => true, candidatesByGlyphId: glyphId => ({ candidates: [{
+  const resolver = { hasGlyphId: () => true, candidatesByCode: () => ({ candidates: [] }), candidatesByGlyphId: glyphId => ({ candidates: [{
     rule: 'reverse-cmap', text: glyphId === 1 ? 'α' : 'β', glyphId,
   }] }) };
   const cidFont = { programId: '6 0 R', program: () => ({ sha256, resolve: resolver }),

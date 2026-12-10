@@ -1,5 +1,6 @@
 import { OmmlSourceError, renderOmml } from './office-math-omml.js';
 import type { OmmlConversion, OmmlRunContext } from './office-math-omml.js';
+import { DRAWING_FONT_FACES } from './pptx-fonts.js';
 import { drawingFontEvidence } from './pptx-text-styles.js';
 import type { DrawingTextStyles } from './pptx-text-styles.js';
 import { A, M, child, children, descendants, isNamespace, isXml } from './pptx-xml.js';
@@ -34,8 +35,12 @@ function drawingMathContext(paragraph: XmlNode | undefined, styles: DrawingTextS
       }
       const font = isPuaCode(code) ? fonts.symbol ?? fonts.latin : fonts.latin;
       if (!font) return undefined;
-      return { ...drawingFontEvidence(font), ...(font.typeface ? { status: 'resolved', name: font.typeface }
+      return { ...drawingFontEvidence(font), ...(font.typeface ? { status: 'resolved', name: font.typeface, fontFace: fonts.face }
         : { status: 'unknown', reason: 'font-declaration-unresolved' }) };
+    },
+    decodeFont(font, code) {
+      const face = DRAWING_FONT_FACES.find(candidate => candidate === font.fontFace);
+      return styles.decodeFont(font.status === 'resolved' && typeof font.name === 'string' ? font.name : undefined, face, code);
     },
   };
 }

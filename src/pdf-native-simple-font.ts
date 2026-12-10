@@ -69,7 +69,7 @@ export function readPdfSimpleFontEncoding(font: PDFDict, baseFont: string, subty
 export const requiresSimpleFontCheck = (font: PdfSimpleFontEncoding, embedded: boolean) => font.encoding !== undefined || font.base14 && !embedded;
 
 export function simplePdfGlyphName(table: SymbolFontTable, name: unknown): string | undefined {
-  const unicode = glyphNameToUnicode(name);
+  const unicode = glyphNameToUnicode(name, table.name === 'ZapfDingbats' ? 'zapf-dingbats' : 'agl');
   if (unicode !== undefined) return unicode;
   for (const [byte, glyphName] of table.technicalGlyphNames) {
     if (name === glyphName) return table.bytes.get(byte);

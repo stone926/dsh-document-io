@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { DocumentError } from './errors.js';
-import { cjkCharsetForFontName, decodeGdiText, fontFamilyAliases, GDI_CHARSET_DEFAULT, normalizeFontName } from './font-charset.js';
+import { cjkCharsetForFontName, decodeGdiText, fontFamilyAliases, GDI_CHARSET_DEFAULT, GDI_CHARSET_SYMBOL, normalizeFontName } from './font-charset.js';
 import { FontCatalog, sharedFontCatalog } from './font-catalog.js';
 import { decodeBitmap } from './office-bitmap.js';
 import type { MetafileFontEntryReport, MetafileFontReport } from './office-gdi-fonts.js';
@@ -113,7 +113,7 @@ export function genericFamilyForPitch(pitchAndFamily: number): string {
   return 'sans-serif';
 }
 
-export function decodeMetafileSymbolRun(font: SvgFont, textOrBytes: Buffer | string): {
+function decodeMetafileSymbolRun(font: SvgFont, textOrBytes: Buffer | string): {
   text: string;
   mappedCount: number;
   unmappedCount: number;
@@ -196,13 +196,28 @@ export async function dibToPngDataUri(dib: Buffer, signal?: AbortSignal): Promis
 
 export class SvgFontResolver {
   private readonly cache = new Map<string, { cssFamily: string; report: MetafileFontEntryReport }>();
-  private readonly warnings: string[] = [];
+  private readonly warnings = new Set<string>();
   private readonly usedFaces = new Set<string>();
 
   constructor(private readonly catalog: FontCatalog = sharedFontCatalog()) {}
 
+  async decodeRun(font: SvgFont, raw: Buffer | string): Promise<ReturnType<typeof decodeMetafileSymbolRun>> {
+    if (typeof raw === 'string' || font.canonicalSymbol || font.charset !== GDI_CHARSET_SYMBOL) return decodeMetafileSymbolRun(font, raw);
+    const face = font.faceName && await this.catalog.findExact(font.faceName, { symbolOnly: true, weight: font.weight, italic: font.italic });
+    const cmap = face ? await this.catalog.cmapOf(face) : undefined;
+    let text = '', unmappedCount = 0;
+    for (const slot of raw) {
+      if (slot < 0x20) continue;
+      const code = cmap?.symbolRenderingCode(slot);
+      if (code !== undefined) text += String.fromCodePoint(code);
+      else { text += '\u25a1'; unmappedCount++; }
+    }
+    return { text, mappedCount: 0, unmappedCount };
+  }
+
   async resolve(font: SvgFont, sampleText: string, options: { glyphIndex?: boolean; unmappedSymbols?: number; mapVersion?: string } = {}): Promise<string> {
-    const key = `${font.faceName.toLowerCase()}\0${font.charset}\0${font.canonicalSymbol ?? ''}\0${options.glyphIndex ? 1 : 0}`;
+    const key = `${font.faceName.toLowerCase()}\0${font.charset}\0${font.canonicalSymbol ?? ''}\0${font.weight}\0${Number(font.italic)}\0${options.glyphIndex ? 1 : 0}`;
+    if (options.unmappedSymbols) this.warnings.add(`Metafile symbol font "${font.faceName}" contains unmapped glyph codes.`);
     const existing = this.cache.get(key);
     if (existing) return existing.cssFamily;
     const generic = genericFamilyForPitch(font.pitchAndFamily);
@@ -231,11 +246,8 @@ export class SvgFontResolver {
       for (const fallback of ['Cambria Math', 'STIX Two Math', 'Segoe UI Symbol', 'Apple Symbols', 'OpenSymbol', 'Noto Sans Math', 'DejaVu Sans']) {
         pushFamily(fallback);
       }
-      if (options.unmappedSymbols && options.unmappedSymbols > 0) {
-        this.warnings.push(`Metafile symbol font "${font.faceName}" has ${options.unmappedSymbols} unmapped glyph code(s).`);
-      }
     } else {
-      const exact = font.faceName ? await this.catalog.findExact(font.faceName, { weight: font.weight, italic: font.italic }) : undefined;
+      const exact = font.faceName ? await this.catalog.findExact(font.faceName, { weight: font.weight, italic: font.italic, symbolOnly: font.charset === GDI_CHARSET_SYMBOL }) : undefined;
       if (exact) {
         resolved = exact.families[0] ?? font.faceName;
         pushFamily(font.faceName);
@@ -270,7 +282,7 @@ export class SvgFontResolver {
     }
 
     if (options.glyphIndex) {
-      this.warnings.push(`Metafile text for "${font.faceName}" uses raw glyph indices; cross-platform SVG fallback cannot reliably map glyph indices.`);
+      this.warnings.add(`Metafile text for "${font.faceName}" uses raw glyph indices; cross-platform SVG fallback cannot reliably map glyph indices.`);
     }
 
     stack.push(generic);
@@ -380,7 +392,7 @@ export function collapseDxForRun(
     }
     return out.length === scalars.length ? out : undefined;
   }
-  const dbcs = font.charset === 128 || font.charset === 129 || font.charset === 134 || font.charset === 136
+  const dbcs = font.charset === 128 || font.charset === 129 || font.charset === 130 || font.charset === 134 || font.charset === 136
     || cjkCharsetForFontName(font.faceName) !== undefined;
   if (dbcs) {
     const out: number[] = [];

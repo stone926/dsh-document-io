@@ -12,6 +12,9 @@ import type { WorkerResult } from './worker-types.js';
 import { aborted, abortError, DocumentError, memoryFailure } from './errors.js';
 import { packageEntryIdentity, resolvedPackage } from './package-identity.js';
 import { sharpInstallationIdentity } from './sharp-installation.js';
+import { RECOVERY_POLICY_VERSION } from './recovery-policy.js';
+import { ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE } from './font-pua.js';
+import { SYMBOL_MAPS_FILE } from './symbol-maps.js';
 export { detectEbookFormat } from './ebook-format.js';
 
 const workerUrl = new URL('./ebook-worker.js', import.meta.url);
@@ -28,7 +31,9 @@ async function implementationIdentity(name: string) {
 const implementationModules = [
   'document-formats', 'ebook-parser', 'ebook-reading', 'ebook-format', 'ebook-mobi', 'ebook-kf8-text', 'ebook-archive',
   'ebook-styles', 'ebook-images', 'ebook-package', 'ebook-xml', 'ebook-fonts', 'font-sfnt', 'font-cmap', 'ebook-media',
-  'ebook-kindle-resources', 'ebook-css-resources', 'ebook-warning-policy', 'unicode-text', 'png-animation',
+  'ebook-kindle-resources', 'ebook-css-resources', 'ebook-warning-policy', 'ebook-text-encoding', 'png-animation',
+  'ebook-character-recovery', 'font-pua', 'font-pua-policy', 'font-pua-diagnostics', 'font-glyph-names', 'font-post',
+  'symbol-maps', 'recovery-policy',
   'image-delivery', 'original-image', 'gif-image', 'image-exif', 'jpeg-image', 'png-image', 'webp-image',
   'sharp-installation', 'sharp-runtime', 'package-identity',
 ];
@@ -43,8 +48,9 @@ async function ebookImplementation() {
   const names = new Set(moduleNames);
   const modules = implementationModules.filter(module => names.has(`${module}.js`));
   const sources = await Promise.all(modules.map(module => readFile(new URL(`./${module}.js`, workerUrl))));
+  const mappings = await Promise.all([ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE, SYMBOL_MAPS_FILE].map(file => readFile(file)));
   const implementation = createHash('sha256').update(worker);
-  for (const source of sources) implementation.update(source);
+  for (const source of [...sources, ...mappings]) implementation.update(source);
   return { implementation, dependencies, sharp };
 }
 
@@ -56,7 +62,9 @@ export async function ebookHealth(config: DocumentConfig): Promise<{ parseFinger
       implementationInFlight = undefined;
     }));
     const policy = Object.fromEntries(['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlBytes', 'maxXmlDepth', 'maxXmlNodes', 'maxXmlTextChars', 'maxWorkbookObjects', 'maxRangeCells', 'maxArtifactBytes', 'maxViewBytes', 'readLimit', 'readMaxLineLength', 'maxImageBytes', 'maxImagePixels', 'maxImageDimension'].map(key => [key, config[key as keyof DocumentConfig] ?? null]));
-    return { parseFingerprint: `node-ebook-v5:${implementation.copy().update(JSON.stringify({ dependencies, sharp, policy })).digest('hex')}` };
+    return { parseFingerprint: `node-ebook-v5:${implementation.copy().update(JSON.stringify({
+      dependencies, sharp, policy, recoveryMode: config.recoveryMode, recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
+    })).digest('hex')}` };
   } catch (error) {
     const exhausted = memoryFailure(error);
     if (exhausted) throw exhausted;

@@ -1,4 +1,5 @@
 import { DocBinaryTextError, type DocTextPieces } from './doc-binary-pieces.js';
+import { anchorOriginalDocSymbols } from './doc-binary-symbol-anchors.js';
 import type { DocBinaryConfig, OriginalDocSource } from './doc-binary-source.js';
 import { readDocFields } from './doc-fields.js';
 import type { DocFieldEntry, DocFieldResult } from './doc-fields-types.js';
@@ -57,7 +58,9 @@ export function inventoryOriginalDoc(source: OriginalDocSource, parsed: DocTextP
         message: error.message.slice(0, 500) }], currentViewVisibility: 'unknown', currentViewAdmission: 'not-established',
     };
   }
+  const symbolParagraphs = parsed instanceof Error ? [] : anchorOriginalDocSymbols(source, parsed, config);
   return { scope: 'original binary', ...inventory, coverage: 'partial', warnings: file.warnings, fieldEvidence,
+    ...(symbolParagraphs.length && { symbolParagraphs }),
     liveObjectCount: null, mapping: 'unknown', originalSha256: sha256 };
 }
 

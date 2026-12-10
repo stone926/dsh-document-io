@@ -1,13 +1,14 @@
 import type { PdfLayout, PdfLineLocation } from './pdf-native-layout.js';
 import type { PdfiumBox, PdfiumCharacter } from './pdfium-engine.js';
 import { projectPdfLineText } from './pdf-native-line-text.js';
-import { normalizePdfProjectedLine, pdfSourceLineOffsets, projectedPdfGlyphs } from './pdf-native-projected-glyphs.js';
+import { pdfSourceLineOffsets, projectedPdfGlyphs } from './pdf-native-projected-glyphs.js';
 import type { PdfPanelLine } from './pdf-native-panels.js';
 import type { PdfProjectionPolicy } from './pdf-native-policy.js';
-import { decodePdfPuaFragment, type PdfPuaAudit, type PuaMapping, type PuaMarker } from './pdf-native-pua.js';
+import { decodePdfPuaFragment, pdfReadingReplacements, type PdfPuaAudit, type PuaMapping, type PuaMarker } from './pdf-native-pua.js';
+import type { PdfGlyphReading } from './pdf-native-glyph-readings.js';
 import { pdfLineDeclarationEvidence, pdfSourceLines, pdfWhitespaceOnly, type PdfLineDeclarationEvidence } from './pdf-native-source.js';
 import type { PdfOffsetRange } from './pdf-native-source.js';
-import { pdfTableSourceRange, renderPdfTableRow, type PdfTableRow } from './pdf-native-ruled-table.js';
+import { pdfTableCellCovers, pdfTableCellProjector, pdfTableSourceRange, renderPdfTableRow, type PdfTableRow } from './pdf-native-ruled-table.js';
 import { pdfRasterRegionNote, type PdfRasterRegion } from './pdf-native-raster-regions.js';
 import { charactersBySourceLine, pdfInlineStyles, renderPdfInlineStyles, type PdfInlineStyle } from './pdf-native-inline-styles.js';
 import { pdfSparseTextNote, pdfVectorDiagramNote, PDF_VECTOR_NOTE_REASON, pdfVisualGraphicsNote, type PdfVisualCoverage } from './pdf-native-visual-coverage.js';
@@ -15,9 +16,10 @@ import { PDF_SCRIPT_JOIN_RULE, pdfSplitScriptJoiner, syntheticPdfSpace, unionPdf
   type PdfScriptJoiner, type PdfScriptLine } from './pdf-native-split-script.js';
 
 type GeneratedReason = 'page-marker' | 'visual-only-page' | 'declared-empty-page' | 'layout-region-marker' | 'masked-raster-regions' | 'sparse-text-over-image' | 'visual-graphics-note' | typeof PDF_VECTOR_NOTE_REASON;
-type SourceMapping = Partial<PdfLineLocation> & PdfLineDeclarationEvidence & {
+type FontEvidence = { puaMappings?: PuaMapping[]; unmappedPuaMarkers?: PuaMarker[]; glyphReadings?: PdfGlyphReading[] };
+type SourceMapping = Partial<PdfLineLocation> & PdfLineDeclarationEvidence & FontEvidence & {
   page: number; origin: 'source'; mapping: 'physical-page-only'; sourceLine: number; rules: string[];
-  bbox: PdfLineLocation['bbox']; puaMappings?: PuaMapping[]; unmappedPuaMarkers?: PuaMarker[];
+  bbox: PdfLineLocation['bbox'];
   transformationScope?: 'source-line-before-wrap';
   sourceRangeUtf16?: PdfOffsetRange;
   panel?: number;
@@ -26,9 +28,10 @@ type SourceMapping = Partial<PdfLineLocation> & PdfLineDeclarationEvidence & {
   mergedSourceLines?: number[];
   mergedJoiners?: PdfScriptJoiner[];
 };
-type TableMapping = PdfTableRow & {
-  page: number; origin: 'source'; mapping: 'physical-page-only'; rules: ['ruled-table-row']; contentLayer: 'body';
+type TableMapping = PdfTableRow & FontEvidence & {
+  page: number; origin: 'source'; mapping: 'physical-page-only'; rules: string[]; contentLayer: 'body';
   coordinateOrigin: 'TOPLEFT'; unit: 'pdf-point'; bboxScope: 'source-table-row';
+  transformationScope?: 'source-table-cells';
 };
 export type PdfLineMapping = SourceMapping | TableMapping
   | { page: number; origin: 'generated'; reason: GeneratedReason; contentLayer?: string }
@@ -61,6 +64,18 @@ function fragmentEvidence<T extends { sourceOffsetUtf16: number }>(records: T[] 
   if (start < end) return records.slice(start, end);
 }
 
+function tableEvidence<T extends { sourceLine: number; sourceOffsetUtf16: number }>(byLine: ReadonlyMap<number, T[]>,
+  row: PdfTableRow, offsets: readonly number[]): T[] | undefined {
+  if (!byLine.size) return;
+  const result: T[] = [];
+  for (let line = row.sourceLineRange[0]; line < row.sourceLineRange[1]; line++) {
+    for (const item of byLine.get(line) ?? []) {
+      if (pdfTableCellCovers(row.cells, line, item.sourceOffsetUtf16 - offsets[line - 1]!, 1)) result.push(item);
+    }
+  }
+  if (result.length) return result;
+}
+
 export const pdfSoftHyphenGlyph = /^[-\u00ad\u2010]$/u;
 
 function lineHyphens(characters: readonly PdfiumCharacter[] | undefined): number[] {
@@ -81,7 +96,8 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
   figures?: readonly { bbox: PdfiumBox; start: number; end: number }[],
   wrapHyphenLines?: ReadonlySet<number>,
   symbolControlLines?: ReadonlySet<number>,
-  sourceText = text, fractionRules = horizontalStyleRules ?? [], pageTop?: number): Generator<[string, PdfLineMapping]> {
+  sourceText = text, fractionRules = horizontalStyleRules ?? [], pageTop?: number, glyphReadings: readonly PdfGlyphReading[] = [],
+  decoded = pdfReadingReplacements(sourceText, pua, glyphReadings)): Generator<[string, PdfLineMapping]> {
   yield [`[page ${page}]`, { page, origin: 'generated', reason: 'page-marker' }];
   if (rasterRegions?.length) {
     const above = rasterRegions.filter(region => region.placement === 'above-text').length;
@@ -105,13 +121,14 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
   if (!text) return;
 
   const lines = pdfSourceLines(text);
+  const sourceLines = sourceText === text ? lines : pdfSourceLines(sourceText);
   const lineCharacters = characters?.length ? charactersBySourceLine(sourceText, characters) : undefined;
   const sourceOffsets = pdfSourceLineOffsets(sourceText);
   const normalized = text.includes('\r');
   const mappings = bySourceLine(pua.mappings), markers = bySourceLine(pua.unmappedMarkers);
+  const glyphFindings = bySourceLine(glyphReadings);
   const tableRange = table && pdfTableSourceRange(table);
   const panels = table ? undefined : layout?.panels;
-  const decoded = new Map(pua.mappings.map(mapping => [mapping.sourceOffsetUtf16, mapping.decoded]));
   const sourceAt = (ordinal: number) => layout?.order[ordinal] ?? ordinal + 1;
   const scriptLine = (line: number): PdfScriptLine | undefined => {
     const location = layout?.lines.get(line);
@@ -121,7 +138,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
       || location.layoutEvidence === 'aligned-scoring-form' || location.layoutEvidence === 'aligned-numbered-list'
       || tableRange && line >= tableRange[0] && line < tableRange[1]
       || symbolControlLines?.has(line)
-      || mappings.has(line) || markers.has(line) || !glyphs || glyphs.map(glyph => glyph.text).join('') !== input) return;
+      || mappings.has(line) || markers.has(line) || glyphFindings.has(line) || !glyphs || glyphs.map(glyph => glyph.text).join('') !== input) return;
     return { text: input, bbox: location.bbox, glyphs };
   };
   let current = 'body';
@@ -136,7 +153,8 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
       coordinateOrigin: 'TOPLEFT', unit: 'pdf-point', bboxScope: 'source-native-line-fragment', layoutEvidence: 'framed-panel-glyph-position',
       inlineSourceRangesUtf16: lineLocation?.inlineSourceRangesUtf16 } : lineLocation;
     let { inlineSourceRangesUtf16, ...position } = location ?? {};
-    const line = inlineSourceRangesUtf16?.map(([start, end]) => rawLine.slice(start, end)).join('')
+    const line = inlineSourceRangesUtf16?.map(([start, end]) => decodePdfPuaFragment(sourceLines[sourceLine - 1]!.slice(start, end),
+      sourceOffsets[sourceLine - 1]! + start, decoded)).join('')
       ?? (fragment ? decodePdfPuaFragment(panels!.sourceLines[sourceLine - 1]!.slice(...fragment.sourceRangeUtf16),
         fragment.sourceLineOffsetUtf16 + fragment.sourceRangeUtf16[0], decoded) : rawLine);
     if (fragment?.panel !== undefined && fragment.panel !== currentPanel) {
@@ -152,10 +170,22 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
       }
     }
     if (table && tableRange && sourceLine === tableRange[0]) {
-      for (const row of table) yield [renderPdfTableRow(row, lines), {
-        page, origin: 'source', mapping: 'physical-page-only', rules: ['ruled-table-row'], contentLayer: 'body',
-        coordinateOrigin: 'TOPLEFT', unit: 'pdf-point', bboxScope: 'source-table-row', ...row,
-      }];
+      const projectCell = pdfTableCellProjector(sourceOffsets, decoded);
+      for (const row of table) {
+        const rules = ['ruled-table-row'];
+        const puaMappings = tableEvidence(mappings, row, sourceOffsets);
+        const unmappedPuaMarkers = tableEvidence(markers, row, sourceOffsets);
+        const glyphEvidence = tableEvidence(glyphFindings, row, sourceOffsets);
+        if (puaMappings) rules.push('font-pua-decode');
+        if (unmappedPuaMarkers) rules.push('font-pua-marker');
+        if (glyphEvidence) rules.push('font-glyph-evidence');
+        yield [renderPdfTableRow(row, sourceLines, projectCell), {
+          page, origin: 'source', mapping: 'physical-page-only', rules, contentLayer: 'body',
+          coordinateOrigin: 'TOPLEFT', unit: 'pdf-point', bboxScope: 'source-table-row', ...row,
+          ...(puaMappings && { puaMappings }), ...(unmappedPuaMarkers && { unmappedPuaMarkers }),
+          ...(glyphEvidence && { glyphReadings: glyphEvidence }), ...(rules.length > 1 && { transformationScope: 'source-table-cells' }),
+        }];
+      }
       ordinal += tableRange[1] - sourceLine - 1;
       continue;
     }
@@ -165,6 +195,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
         figure: figure + 1, bbox: framed.bbox, coordinateOrigin: 'TOPLEFT', unit: 'pdf-point' }];
     }
     const puaMappings = fragmentEvidence(mappings.get(sourceLine), fragment), unmappedPuaMarkers = fragmentEvidence(markers.get(sourceLine), fragment);
+    const glyphEvidence = fragmentEvidence(glyphFindings.get(sourceLine), fragment);
     const rules: string[] = [];
     if (fragment) rules.push('framed-panel-fragment');
     const symbolControlDecoded = Boolean(symbolControlLines?.has(sourceLine));
@@ -173,6 +204,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
     if (normalized) rules.push('normalize-newlines');
     if (puaMappings) rules.push('font-pua-decode');
     if (unmappedPuaMarkers) rules.push('font-pua-marker');
+    if (glyphEvidence) rules.push('font-glyph-evidence');
     let joined = !panels && (!framed || ordinal < framed.start) ? scriptLine(sourceLine) : undefined;
     const mergedSourceLines = [sourceLine], mergedJoiners: PdfScriptJoiner[] = [];
     while (joined && ordinal + 1 < lines.length && (!framed || ordinal + 1 < framed.start)) {
@@ -196,13 +228,10 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
     if (declarationEvidence) rules.push('source-declared-text');
     if (mergedSourceLines.some(number => wrapHyphenLines?.has(number))) rules.push('pdfium-wrap-hyphen');
     const input = joined?.text ?? line;
-    const normalizedLine = panels ? { text: input, rules: [] } : normalizePdfProjectedLine(input);
-    rules.push(...normalizedLine.rules);
-    const projectedLine = normalizedLine.text;
     const glyphs = symbolControlDecoded ? undefined : projectedPdfGlyphs(joined?.glyphs ?? lineCharacters?.get(sourceLine),
-      sourceOffsets[sourceLine - 1]!, input, projectedLine, decoded, fragment?.sourceRangeUtf16, inlineSourceRangesUtf16);
-    const inlineStyles = pdfInlineStyles(projectedLine, glyphs, horizontalStyleRules ?? [], pageWidth, pageTop);
-    const styled = renderPdfInlineStyles(projectedLine, inlineStyles, lineHyphens(glyphs));
+      sourceOffsets[sourceLine - 1]!, input, input, decoded, fragment?.sourceRangeUtf16, inlineSourceRangesUtf16);
+    const inlineStyles = pdfInlineStyles(input, glyphs, horizontalStyleRules ?? [], pageWidth, pageTop);
+    const styled = renderPdfInlineStyles(input, inlineStyles, lineHyphens(glyphs));
     if (inlineStyles.length) rules.push('inline-style-annotation');
     if (styled.sourceEscaped) rules.push('reserved-inline-style-marker');
     for (const part of projectPdfLineText(styled.text, policy, Boolean(panels))) {
@@ -214,6 +243,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
       const evidence = part.continued ? {} : { ...(inlineSourceRangesUtf16 && { inlineSourceRangesUtf16, transformationScope: 'source-line-before-wrap' as const }),
         ...(puaMappings ? { puaMappings, transformationScope: 'source-line-before-wrap' as const } : {}),
         ...(unmappedPuaMarkers ? { unmappedPuaMarkers, transformationScope: 'source-line-before-wrap' as const } : {}),
+        ...(glyphEvidence ? { glyphReadings: glyphEvidence, transformationScope: 'source-line-before-wrap' as const } : {}),
         ...(inlineStyles.length ? { inlineStyles, transformationScope: 'source-line-before-wrap' as const } : {}),
         ...(mergedJoiners.length ? { mergedSourceLines, mergedJoiners, transformationScope: 'source-line-before-wrap' as const } : {}) };
       yield [part.value, { page, origin: 'source', mapping: 'physical-page-only', sourceLine, rules: rules.concat(part.rules), bbox: null, ...position, ...evidence,

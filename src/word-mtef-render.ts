@@ -67,9 +67,17 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
         value = '\\,';
         reader.sourceSpacing.push({ start: node.start, end: node.end, typeface: node.face, basis: 'MTEF v3 EB02' });
       } else if (node.legacySpace === 'medium') value = '\\:';
+      else if (node.fontCharacter !== undefined) {
+        value = latexText(node.fontCharacter);
+        if (/^\\[a-z]+$/i.test(value)) value += '{}';
+      }
       else if (code === 0xec07 || code === 0xec08) value = '|';
       else if (code !== null && spaces[code] !== undefined) value = spaces[code]!;
-      else if (code === null || code >= 0xd800 && code <= 0xf8ff || code < 32) value = unknown('MTEF character ' + (code ?? ('font-position ' + node.fontPosition)), node);
+      else if (code === null || code >= 0xd800 && code <= 0xf8ff || code < 32) {
+        const field = code !== null ? (reader.version === 5 ? 'MTCode 0x' : 'character code 0x') + code.toString(16).toUpperCase().padStart(4, '0')
+          : node.fontPosition === null ? 'character without a usable code' : 'font position 0x' + node.fontPosition.toString(16).toUpperCase();
+        value = unknown('MTEF ' + field, node);
+      }
       else {
         const c = String.fromCharCode(code);
         value = latexText(c);

@@ -1,4 +1,5 @@
-import type { ServiceArgs } from '../service-types.js';
+import type { ServiceArgs, Source } from '../service-types.js';
+import type { BoundResource } from '../resource-types.js';
 import { aborted, DocumentError } from '../errors.js';
 import { isOfficeConversionFormat, isWorkbook } from '../document-formats.js';
 import { parseResourceUri } from '../resource-registry.js';
@@ -10,7 +11,8 @@ import { produceOfficeConversion } from './producers/convert.js';
 import { produceContentExtract, type ExtractOwner } from './producers/extract.js';
 import { produceRawExport } from './producers/raw.js';
 import { producePngRender } from './producers/render.js';
-import type { ExtractExportFormat, PreparedExport, RawExportFormat } from './types.js';
+import type { ExportFormat, ExtractExportFormat, PreparedExport, RawExportFormat } from './types.js';
+import { withRecoveryMode } from '../recovery-policy.js';
 
 export async function prepareDocumentExport(owner: ExtractOwner, args: ServiceArgs): Promise<PreparedExport> {
   const rawFormat = args.exportFormat;
@@ -42,10 +44,15 @@ export async function prepareDocumentExport(owner: ExtractOwner, args: ServiceAr
     fail('INVALID_ARGUMENT', `${format} export cannot be combined with pages, sheet, or range.`);
   }
 
-  const authorizedSource = args.source;
   const bound = await owner.bind({ ...args, ...(parsedUri ? { resourceUri: parsedUri.canonicalUri } : {}), intent: format === 'png' ? 'image' : 'text' });
+  return withRecoveryMode(bound.args.recoveryMode ?? 'strict', () =>
+    produceBoundExport(owner, bound, format, parsedUri?.route, args.source));
+}
+
+async function produceBoundExport(owner: ExtractOwner, bound: BoundResource, format: ExportFormat,
+  requestedRoute: string | undefined, authorizedSource: Source): Promise<PreparedExport> {
   const boundArgs = bound.args;
-  const requestedRoute = parsedUri ? parsedUri.route : undefined;
+  const category = exportCategoryFor(format);
   const recalculatedRoute = requestedRoute !== undefined && requestedRoute.startsWith(RECALCULATED_WORKBOOK);
 
   if (boundArgs.recalculate !== undefined) {

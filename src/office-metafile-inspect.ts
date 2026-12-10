@@ -1,4 +1,4 @@
-import { decodeGdiFaceName, decodeGdiText, GDI_CHARSET_DEFAULT } from './font-charset.js';
+import { decodeGdiFaceName, decodeGdiText, GDI_CHARSET_DEFAULT, GDI_CHARSET_SYMBOL } from './font-charset.js';
 import { restoredWmfStateIndex } from './office-metafile-wmf-state.js';
 import { canonicalSymbolFont, symbolEncodingByte, symbolFontTable } from './symbol-maps.js';
 
@@ -156,7 +156,7 @@ function inspectWmf(data: Buffer): MetafileFontSummary {
           if (glyphIdx) activeFont.usedWithGlyphIndex = true;
           else {
             const raw = data.subarray(strOff, strOff + count);
-            if (activeFont.canonicalSymbol) collectSymbolBytes(activeFont, raw);
+            if (activeFont.canonicalSymbol || activeFont.charset === GDI_CHARSET_SYMBOL) collectSymbolBytes(activeFont, raw);
             else collectUnicodePoints(activeFont, decodeGdiText(raw, activeFont.charset, activeFont.faceName));
           }
         }
@@ -169,7 +169,7 @@ function inspectWmf(data: Buffer): MetafileFontSummary {
           activeFont.usedByText = true;
           activeFont.textRecordCount++;
           const raw = data.subarray(pos + 8, pos + 8 + count);
-          if (activeFont.canonicalSymbol) collectSymbolBytes(activeFont, raw);
+          if (activeFont.canonicalSymbol || activeFont.charset === GDI_CHARSET_SYMBOL) collectSymbolBytes(activeFont, raw);
           else collectUnicodePoints(activeFont, decodeGdiText(raw, activeFont.charset, activeFont.faceName));
         }
       }
@@ -268,7 +268,7 @@ function inspectEmf(data: Buffer): MetafileFontSummary {
             else collectUnicodePoints(activeFont, text);
           } else {
             const raw = data.subarray(pos + offString, pos + offString + chars);
-            if (activeFont.canonicalSymbol) collectSymbolBytes(activeFont, raw);
+            if (activeFont.canonicalSymbol || activeFont.charset === GDI_CHARSET_SYMBOL) collectSymbolBytes(activeFont, raw);
             else collectUnicodePoints(activeFont, decodeGdiText(raw, activeFont.charset, activeFont.faceName));
           }
         }

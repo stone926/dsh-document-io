@@ -8,6 +8,7 @@ import { DOC_ARTIFACT_LIMIT, openOriginalDoc, type DocBinaryConfig, type Origina
 import { prepareDocBookmarks } from './doc-bookmarks.js';
 import { DocumentError, memoryFailure } from './errors.js';
 import type { WorkerResult } from './worker-types.js';
+import { currentRecoveryMode } from './recovery-policy.js';
 
 const MAX_RETAINED_INVENTORY_BYTES = 1024 * 1024;
 type FieldEntries = OriginalDocInventory['fieldEvidence']['entries'];
@@ -40,8 +41,9 @@ export async function docBinaryOperation(operation: 'word_binary' | 'word_legacy
   recentFields = undefined;
   const limit = config.maxArtifactBytes ?? DOC_ARTIFACT_LIMIT;
   let original: OriginalDocSource | undefined;
+  const policy = JSON.stringify([config, currentRecoveryMode()]);
   try {
-    if (operation === 'word_prepare_doc' && previous && previous.sourceSha256 === originalDocSha256 && previous.config === JSON.stringify(config)) {
+    if (operation === 'word_prepare_doc' && previous && previous.sourceSha256 === originalDocSha256 && previous.config === policy) {
       await mkdir(output, { recursive: true, mode: 0o700 });
       return await prepareSource(source, output, config, limit, previous.entries, previous.sourceSha256);
     }
@@ -53,7 +55,7 @@ export async function docBinaryOperation(operation: 'word_binary' | 'word_legacy
       const artifact = writeDocJson(output, inventory, legacy, limit,
         () => { throw new DocArtifactBudgetError('Original DOC inventory exceeds its artifact budget.'); });
       if (artifact.bytes <= MAX_RETAINED_INVENTORY_BYTES) {
-        recentFields = { sourceSha256: legacy.originalSha256, config: JSON.stringify(config), entries: legacy.fieldEvidence.entries };
+        recentFields = { sourceSha256: legacy.originalSha256, config: policy, entries: legacy.fieldEvidence.entries };
       }
       return { artifacts: { inventory }, sourceSha256: legacy.originalSha256 };
     }

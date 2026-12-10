@@ -1,12 +1,18 @@
+import type { DocAnchoredSymbol } from './doc-binary-symbol-anchors.js';
 import { isFontPuaConflict } from './font-pua-policy.js';
-import { canonicalSymbolFont, decodeSymbol, hasPua, isPuaCode, symbolCode, symbolFontTable, symbolMarker } from './symbol-maps.js';
+import { hasPua, isPuaCode, symbolCode, symbolMarker, type SymbolEvidence } from './symbol-maps.js';
 import { resolveCharacterFont } from './word-context.js';
 import type { WordStyle } from './word-context.js';
-import { decodeWordFontSymbol } from './word-fonts.js';
+import { decodeWordFontSymbol, explicitWordSymbolCode } from './word-fonts.js';
 import type { WordEmbeddedFonts } from './word-fonts.js';
 import type { Attributes, BuildIssue, BuildObject, BuildRepresentation } from './word-graph-builder.js';
 
 export interface Materialized { issues: BuildIssue[]; representations: BuildRepresentation[] }
+
+export function wordSymbolSource<T extends SymbolEvidence>(evidence: T, object: BuildObject): T {
+  return object.locator.origin === 'normalized' && evidence.recovery
+    ? { ...evidence, recovery: { ...evidence.recovery, sourceLayer: 'normalized' } } : evidence;
+}
 
 function hex4(code: number): string {
   return code.toString(16).toUpperCase().padStart(4, '0');
@@ -47,11 +53,12 @@ export function objectRepresentation(out: Materialized, object: BuildObject, rol
   return representation;
 }
 
-export function reportWordSymbolConflicts(out: Materialized, object: BuildObject, mappings: readonly Attributes[]): void {
+export function reportWordSymbolConflicts(out: Materialized, object: BuildObject, mappings: readonly SymbolEvidence[]): void {
   if (object.attributes.excludedFromDefault) return;
   const seen = new Set<string>();
   const conflicts = mappings.filter(mapping => {
     if (!isFontPuaConflict(mapping.conflict)) return false;
+    if (mapping.recovery?.derivation === 'heuristic' && !(mapping.symbolTable as { contradicted?: boolean } | undefined)?.contradicted) return false;
     const occurrence = JSON.stringify([mapping.sourceId, mapping.path, mapping.sourceSlot, mapping.scalarIndex]);
     if (seen.has(occurrence)) return false;
     seen.add(occurrence);
@@ -65,117 +72,69 @@ export function reportWordSymbolConflicts(out: Materialized, object: BuildObject
 
 export function materializeSymbol(out: Materialized, object: BuildObject, embedded?: WordEmbeddedFonts): void {
   const attributes = object.attributes;
-  const [text, evidence] = decodeWordFontSymbol(attributes.font, attributes.char ?? '', (attributes.style as WordStyle | undefined) ?? {}, embedded);
+  const lexical = explicitWordSymbolCode(attributes.char);
+  const [text, detail] = decodeWordFontSymbol(attributes.font, lexical, (attributes.style as WordStyle | undefined) ?? {}, embedded);
+  const evidence = wordSymbolSource(detail, object);
   reportWordSymbolConflicts(out, object, [evidence]);
   if (text === undefined) {
-    objectIssue(out, object, 'SYMBOL_PUA_UNMAPPED', 'Font symbol has no verified character mapping.',
+    objectIssue(out, object, 'SYMBOL_PUA_UNMAPPED', 'Font symbol has no supported character mapping.',
       { details: { originalFont: attributes.font ?? null, originalCode: attributes.char ?? null, mapping: evidence } });
     attributes.disposition = 'unresolved';
-    const code = symbolCode(attributes.char ?? '');
-    objectRepresentation(out, object, 'reading', code === undefined ? '[symbol: invalid code]' : marker(code),
+    const code = symbolCode(lexical);
+    objectRepresentation(out, object, 'reading', code === undefined ? '[symbol: invalid code]' : symbolMarker(code),
       { sourceCoverage: 'partial', provenance: evidence });
     return;
   }
   attributes.disposition = 'represented';
-  objectIssue(out, object, 'SYMBOL_PUA_DECODED', 'Declared-font symbol decoded with source mapping evidence.',
-    { severity: 'info', details: { mappings: [evidence] } });
+  if (evidence.recovery?.derivation !== 'heuristic') {
+    objectIssue(out, object, 'SYMBOL_PUA_DECODED', 'Declared-font symbol decoded with source mapping evidence.',
+      { severity: 'info', details: { mappings: [evidence] } });
+  }
   objectRepresentation(out, object, 'reading', text, { provenance: evidence });
 }
 
-function marker(code: number): string {
-  return code < 0 ? `[U+-${hex4(-code).replace(/^0/, '')}]` : symbolMarker(code);
-}
-
-const symbolStyles = new WeakMap<WordStyle, boolean>();
-function declaresSymbolFont(style: WordStyle): boolean {
-  let declares = symbolStyles.get(style);
-  if (declares === undefined) {
-    const fonts = style.fonts && typeof style.fonts === 'object' ? Object.values(style.fonts) : [];
-    const effective = (style.effectiveFont as { name?: unknown } | undefined)?.name;
-    declares = [...fonts, effective].some(name => canonicalSymbolFont(name) !== undefined);
-    symbolStyles.set(style, declares);
-  }
-  return declares;
-}
-
-export function needsWordTextDecoding(text: string, style: WordStyle): boolean {
-  return hasPua(text) || declaresSymbolFont(style);
-}
-
-function uniqueSymbolSlotFont(style: WordStyle): { slot: string; name: string } | undefined {
-  if (!style.fonts || typeof style.fonts !== 'object') return undefined;
-  const fonts = style.fonts as Record<string, unknown>;
-  const candidates: { slot: string; name: string; canonical: string }[] = [];
-  for (const slot of ['cs', 'hAnsi', 'ascii', 'eastAsia']) {
-    const raw = fonts[slot];
-    if (typeof raw !== 'string') continue;
-    const canonical = canonicalSymbolFont(raw);
-    if (canonical) candidates.push({ slot, name: raw, canonical });
-  }
-  const distinct = new Set(candidates.map(item => item.canonical));
-  if (distinct.size !== 1) return undefined;
-  const chosen = candidates[0]!;
-  return { slot: chosen.slot, name: chosen.name };
-}
-
-export function materializeText(out: Materialized, object: BuildObject, themeFonts?: ReadonlyMap<string, string>, embedded?: WordEmbeddedFonts): void {
+export function materializeText(out: Materialized, object: BuildObject, themeFonts?: ReadonlyMap<string, string>, embedded?: WordEmbeddedFonts,
+  original?: ReadonlyMap<number, DocAnchoredSymbol>): void {
   const attributes = object.attributes, text = (attributes.text as string | undefined) ?? '';
   const style = (attributes.style as WordStyle | undefined) ?? {};
-  if (!needsWordTextDecoding(text, style)) return;
-  const unknown: Attributes[] = [], evidence: Attributes[] = [];
-  let decoded = '', materialized = false, index = 0;
+  if (!hasPua(text)) return;
+  const unknown: Attributes[] = [], evidence: (ReturnType<typeof decodeWordFontSymbol>[1])[] = [];
+  let decoded = '', index = 0, offset = 0;
   for (const character of text) {
-    const code = character.codePointAt(0)!;
+    const scalarIndex = index++, code = character.codePointAt(0)!;
+    const previous = offset;
+    offset += character.length;
+    if (!isPuaCode(code)) {
+      decoded += character;
+      continue;
+    }
     const resolution = resolveCharacterFont(style, code, themeFonts);
-    const font = resolution.status === 'resolved' ? resolution.name as string | undefined : undefined;
-    const table = font ? symbolFontTable(font) : undefined;
-    if (isPuaCode(code)) {
-      let [mapped, proof] = decodeWordFontSymbol(font, hex4(code), style, embedded, resolution.slot);
-      let usedResolution = resolution;
-      let fallbackBasis: string | undefined;
-      if (mapped === undefined && code >= 0xf020 && code <= 0xf0ff && !table && !embedded?.has(font) && !style.conditionalTableStyle) {
-        const fallback = uniqueSymbolSlotFont(style);
-        if (fallback && !embedded?.has(fallback.name)) {
-          const [altMapped, altProof] = decodeSymbol(fallback.name, hex4(code));
-          if (altMapped !== undefined) {
-            mapped = altMapped;
-            proof = altProof;
-            usedResolution = { status: 'resolved', slot: fallback.slot, name: fallback.name, primaryResolution: resolution };
-            fallbackBasis = 'symbol-slot-fallback';
-          }
-        }
-      }
-      materialized = true;
-      if (mapped === undefined) {
-        decoded += symbolMarker(code);
-        unknown.push({ scalarIndex: index, ...proof, codePoint: `U+${hex4(code)}`, fontResolution: resolution });
-      } else {
-        decoded += mapped;
-        evidence.push({ scalarIndex: index, ...(fallbackBasis ? { basis: fallbackBasis } : {}), fontResolution: usedResolution, ...proof });
-      }
-    } else if (table && code >= 0x20 && code <= 0xff && table.bytes.get(code) !== character) {
-      materialized = true;
-      const mapped = table.bytes.get(code);
-      if (mapped === undefined) {
-        decoded += symbolMarker(code);
-        unknown.push({ scalarIndex: index, codePoint: `U+${hex4(code)}`, fontResolution: resolution });
-      } else {
-        decoded += mapped;
-        evidence.push({ scalarIndex: index, basis: 'run-font-reduction', mappedByte: code, fontResolution: resolution, ...table.evidence });
-      }
-    } else decoded += character;
-    index++;
+    const font = resolution.status === 'resolved' ? resolution.name : undefined;
+    let [mapped, proof] = decodeWordFontSymbol(font, hex4(code), style, embedded, resolution.slot);
+    proof = wordSymbolSource(proof, object);
+    const source = original?.get(previous);
+    if (source) {
+      const originalDocText = { cp: source.cp, fc: source.fc, mapping: 'unique-exact-paragraph', symbol: source.mapping };
+      if (mapped === undefined && !embedded?.has(font)) {
+        mapped = source.text;
+        proof = { ...source.mapping, originalDocText, convertedFontResolution: resolution };
+      } else proof = { ...proof, originalDocText };
+    }
+    const occurrence = { ...proof, scalarIndex, codePoint: `U+${hex4(code)}`, fontResolution: proof.fontResolution ?? resolution };
+    if (mapped === undefined) unknown.push(occurrence);
+    else evidence.push(occurrence);
+    decoded += mapped ?? symbolMarker(code);
   }
-  if (!materialized) return;
   for (const representation of object.representationIds) if (representation.kind === 'text') representation.admission = 'rejected';
   if (unknown.length) {
-    objectIssue(out, object, 'SYMBOL_PUA_UNMAPPED', 'Private-use text has no verified font mapping.',
+    objectIssue(out, object, 'SYMBOL_PUA_UNMAPPED', 'Private-use text has no supported font mapping.',
       { details: { characters: unknown, fontContext: style } });
   }
-  if (evidence.length) {
-    reportWordSymbolConflicts(out, object, evidence);
+  reportWordSymbolConflicts(out, object, [...evidence, ...unknown]);
+  const supported = evidence.filter(mapping => mapping.recovery?.derivation !== 'heuristic');
+  if (supported.length) {
     objectIssue(out, object, 'SYMBOL_PUA_DECODED', 'Declared-font text decoded with source mapping evidence.',
-      { severity: 'info', details: { mappings: evidence } });
+      { severity: 'info', details: { mappings: supported } });
   }
   attributes.disposition = unknown.length ? 'unresolved' : 'represented';
   objectRepresentation(out, object, 'reading', decoded, { sourceCoverage: unknown.length ? 'partial' : 'accounted',

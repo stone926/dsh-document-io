@@ -51,6 +51,11 @@ test('host configuration exposes every setting with visible UI metadata and omit
   const serialized = Config.toJSON();
   assert.deepEqual(Object.keys(serialized.refs[serialized.uid].dict).sort(), defaultKeys);
   assert.equal(Config({ enableWorksheetRangeImages: false }).enableWorksheetRangeImages, false);
+  assert.equal(Config({}).recoveryMode, 'strict');
+  assert.equal(Config({ recoveryMode: 'heuristic' }).recoveryMode, 'heuristic');
+  assert.equal(resolveConfig({ recoveryMode: 'heuristic' }).recoveryMode, 'heuristic');
+  assert.throws(() => Config({ recoveryMode: 'guess' }));
+  assert.throws(() => resolveConfig({ recoveryMode: 'guess' }), /recoveryMode/u);
   for (const key of ['officeMode', 'officeEnvironmentEpoch', 'kitOptions', 'auxiliaryQueuedJobs', 'auxiliaryKitTimeoutMs', 'wordMath']) {
     assert.equal(Object.hasOwn(Config.dict, key), false, key);
   }

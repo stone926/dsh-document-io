@@ -1,4 +1,5 @@
 import Schema from '@deepseek-ai/schemastery';
+import { DEFAULT_RECOVERY_MODE, type RecoveryMode } from './recovery-policy.js';
 
 const MEBIBYTE = 1024 * 1024;
 const GIBIBYTE = 1024 * MEBIBYTE;
@@ -14,6 +15,7 @@ export interface GridConfig {
 }
 
 export interface DocumentConfig {
+  recoveryMode: RecoveryMode;
   resourceNamespace: string;
   enableWorksheetRangeImages: boolean;
   documentReadBytes: number;
@@ -69,6 +71,7 @@ export type PartialDocumentConfig = Omit<Partial<DocumentConfig>, 'grid'> & {
 export type AdapterCaps = DocumentConfig;
 
 export const DEFAULT_CONFIG: Readonly<DocumentConfig> = Object.freeze({
+  recoveryMode: DEFAULT_RECOVERY_MODE,
   resourceNamespace: 'dsh-local-v4',
   enableWorksheetRangeImages: true,
   documentReadBytes: 16384,
@@ -136,6 +139,8 @@ const gridSchema = Schema.object({
 }).description('Table and worksheet grid projection settings.');
 
 export const Config = Schema.object({
+  recoveryMode: Schema.union([Schema.const('strict'), Schema.const('heuristic')]).default(DEFAULT_CONFIG.recoveryMode)
+    .description('Strict uses supported source readings and font mappings. Heuristic also infers unresolved characters. These readings can be wrong or differ from the rendered document. Use the page or object image for visual verification where available.'),
   resourceNamespace: Schema.string().min(1).default(DEFAULT_CONFIG.resourceNamespace)
     .description('Execution world namespace used to isolate registered docio resource aliases across workspaces.'),
   enableWorksheetRangeImages: Schema.boolean().default(DEFAULT_CONFIG.enableWorksheetRangeImages)
@@ -309,6 +314,9 @@ export function resolveConfig(input: PartialDocumentConfig = {}): DocumentConfig
   }
   if (typeof resolved.resourceNamespace !== 'string' || resolved.resourceNamespace.length === 0) {
     throw new TypeError('document-io: resourceNamespace must be a non-empty string');
+  }
+  if (resolved.recoveryMode !== 'strict' && resolved.recoveryMode !== 'heuristic') {
+    throw new TypeError('document-io: recoveryMode must be strict or heuristic');
   }
   if (typeof resolved.enableWorksheetRangeImages !== 'boolean') {
     throw new TypeError('document-io: enableWorksheetRangeImages must be a boolean');

@@ -1,4 +1,5 @@
 import { parentPort } from 'node:worker_threads';
+import { withRecoveryMode, type RecoveryMode } from './recovery-policy.js';
 import { createHash } from 'node:crypto';
 import { readFile, open, stat, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -9,7 +10,7 @@ import type { DocumentConfig } from './service-types.js';
 import { DocumentError } from './errors.js';
 import type { WorkerResult } from './worker-types.js';
 
-type Task = { op: 'inspect' | 'parse' | 'prepare_range' | 'prepare_slide_pdf' | 'workbook_inventory'; source: string; format?: string; pageLimit?: boolean; outputDir: string; valueOrigin?: 'source-file' | 'normalized-file'; selection?: Selection; config: DocumentConfig; fingerprint: string };
+type Task = { op: 'inspect' | 'parse' | 'prepare_range' | 'prepare_slide_pdf' | 'workbook_inventory'; source: string; format?: string; pageLimit?: boolean; outputDir: string; valueOrigin?: 'source-file' | 'normalized-file'; selection?: Selection; config: DocumentConfig; fingerprint: string; recoveryMode: RecoveryMode };
 
 const WRITE_BLOCK = 64 * 1024;
 const MAX_CELL_BATCH = 256;
@@ -95,7 +96,7 @@ async function run(task: Task): Promise<WorkerResult> {
 
 parentPort!.on('message', async (task: Task) => {
   try {
-    const result = await run(task);
+    const result = await withRecoveryMode(task.recoveryMode ?? 'strict', () => run(task));
     parentPort!.postMessage({ result, reusable: process.memoryUsage().heapUsed < 48 * 1024 ** 2 });
   } catch (error) {
     const failure = error instanceof DocumentError ? error : new DocumentError('DOCUMENT_OPERATION_FAILED', 'Workbook processing failed.', { stage: 'parse', backend: 'node-xlsx' });

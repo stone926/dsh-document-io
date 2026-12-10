@@ -1,7 +1,8 @@
 import { escapeLatexText, hasDefaultUprightGlyphs, isUnsupportedLatexScalar, latexSymbolCommand, latexText, MATH_FUNCTIONS, mathFence, normalizeLatex, rootIndex, scriptBase, wrapMathFont } from './office-math-latex.js';
 import type { LatexReadability, MathFontCommand } from './office-math-latex.js';
 import { hasDuplicateWordFillChoice, isSupportedWordFill, isWordFillChild, isWordOmmlMetadata, isWordRunTextFill, OMML_BOOLEAN_PROPERTIES, OMML_LAYOUT_PROPERTIES, OMML_NAMESPACES, OMML_PROPERTIES, OMML_PROPERTY_VALUES, OMML_SLOTS, OMML_WORD_PROPERTIES, wordFillAttributes } from './office-math-omml-properties.js';
-import { canonicalSymbolFont, isPuaCode, symbolMarker } from './symbol-maps.js';
+import { isPuaCode, symbolMarker } from './symbol-maps.js';
+import type { SymbolEvidence } from './symbol-maps.js';
 import { properties as wordProperties, resolveCharacterFont } from './word-context.js';
 import type { WordContext, WordStyle } from './word-context.js';
 import { decodeWordFontSymbol, wordFontFace } from './word-fonts.js';
@@ -66,7 +67,7 @@ interface OmmlAppearance {
   scope: string;
 }
 
-interface OmmlSymbolEvidence extends Record<string, unknown> {
+interface OmmlSymbolEvidence extends SymbolEvidence {
   path: number[];
   sourceSlot?: string;
   scalarIndex: number;
@@ -78,6 +79,7 @@ export interface OmmlRunContext {
   isRunProperties(node: XmlNode): boolean;
   isAppearance(node: XmlNode): boolean;
   resolveFont(run: XmlNode, code: number): Record<string, unknown> | undefined;
+  decodeFont?(font: Record<string, unknown>, code: string): [string | undefined, SymbolEvidence];
 }
 
 interface WordOmmlContext {
@@ -302,32 +304,30 @@ class OmmlRenderer {
     let scalarIndex = 0;
     for (const scalar of value) {
       const code = scalar.codePointAt(0)!, pua = isPuaCode(code);
-      let fontResolution: Record<string, unknown> | undefined;
-      if (pua || (fontProps || this.runContext) && code >= 32 && code <= 255) {
-        fontResolution = duplicateProps ? { status: 'unknown', reason: 'duplicate-run-properties' }
+      let decodedScalar = scalar;
+      if (pua) {
+        let fontResolution = duplicateProps ? { status: 'unknown', reason: 'duplicate-run-properties' }
           : styleIssues.length ? { status: 'unknown', reason: 'word-run-style-unresolved', issues: styleIssues }
-          : (run && !fontStyle.fonts ? this.runContext?.resolveFont(run, code) : undefined) ?? resolveCharacterFont(fontStyle, code, context?.themeFonts);
-        if (pua && run && fontResolution.status === 'resolved' && context?.embeddedFonts?.has(fontResolution.name)) {
+          : (run && !fontStyle.fonts ? this.runContext?.resolveFont(run, code) : undefined)
+            ?? resolveCharacterFont(fontStyle, code, context?.themeFonts);
+        if (run && fontResolution.status === 'resolved' && context?.embeddedFonts?.has(fontResolution.name)) {
           const reason = embeddedMathFaceIssue(run, direct, fontStyle, fontResolution.slot);
           if (reason) fontResolution = { ...fontResolution, status: 'unknown', reason };
         }
-      }
-      const font = fontResolution?.status === 'resolved' ? fontResolution.name : undefined;
-      const symbolFont = canonicalSymbolFont(font);
-      let decodedScalar = scalar;
-      if (fontResolution && (pua || symbolFont)) {
-        const marker = symbolMarker(code), sourceCodepoint = marker.slice(1, -1);
-        const [decoded, proof] = decodeWordFontSymbol(font, sourceCodepoint.slice(2), fontStyle, context?.embeddedFonts, fontResolution.slot);
+        const font = fontResolution.status === 'resolved' ? fontResolution.name : undefined;
+        const marker = symbolMarker(code), sourceCodepoint = marker.slice(1, -1), hex = sourceCodepoint.slice(2);
+        const [decoded, proof] = this.runContext?.decodeFont?.(fontResolution, hex)
+          ?? decodeWordFontSymbol(font, hex, fontStyle, context?.embeddedFonts, fontResolution.slot);
         const evidence = { ...proof, path: this.path(node), ...(sourceSlot && { sourceSlot }), scalarIndex, sourceCodepoint, fontResolution };
         if (decoded !== undefined) {
-          if (decoded !== scalar) this.symbolMappings.push({ ...evidence, decoded });
+          this.symbolMappings.push({ ...evidence, decoded });
+          decodedScalar = decoded;
         } else {
           this.symbolUnmapped.push({ ...evidence, marker });
           this.issue(node, `unresolved ${sourceCodepoint}`, 'SYMBOL_PUA_UNMAPPED', {
-            marker: pua ? `\\text{${marker}}` : marker, codePoint: sourceCodepoint, fontResolution,
+            marker: `\\text{${marker}}`, codePoint: sourceCodepoint, fontResolution,
           });
         }
-        decodedScalar = decoded ?? (pua ? scalar : marker);
       }
       if (isUnsupportedLatexScalar(decodedScalar)) this.issue(node, `unresolved ${symbolMarker(code).slice(1, -1)}`);
       projected.push(decodedScalar);

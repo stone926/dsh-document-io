@@ -577,7 +577,7 @@
   {
     "name":"v3 unresolved MT Extra positions","format":"mtef","version":3,
     "bytes": "03 01 01 03 00 01 02 8b 61 00 02 8b 00 22 00 00",
-    "text": "\\text{[MTEF\\ character\\ font-position\\ 97]}\\text{[MTEF\\ character\\ font-position\\ 8704]}",
+    "text": "\\text{[MTEF\\ font\\ position\\ 0x61]}\\text{[MTEF\\ font\\ position\\ 0x2200]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -599,16 +599,16 @@
     "diagnostics": []
   },
   {
-    "name":"v3 unverified Webdings encoding","format":"mtef","version":3,
+    "name":"v3 explicit Webdings font position","format":"mtef","version":3,
     "bytes": "03 01 01 03 00 08 01 00 57 65 62 64 69 6e 67 73 00 01 02 7f 2d 00 00 00",
-    "text": "\\text{[MTEF\\ character\\ font-position\\ 45]}",
-    "sourceCoverage": "partial",
-    "mathematicalContent": "partial",
+    "text": "🎗",
+    "sourceCoverage": "accounted",
+    "mathematicalContent": "decoded",
     "sourceFullyParsed": true,
-    "fallbackRequired": true,
+    "fallbackRequired": false,
     "consumedBytes": 24,
     "records": {"1":1,"2":1,"8":1},
-    "diagnostics": [{"code":"MTEF_CHAR_ENCODING","offset":18,"typeface":-1,"fontName":"Webdings"},{"code":"MTEF_LATEX_PARTIAL","offset":18}]
+    "diagnostics": []
   },
   {
     "name":"v3 sum slot order","format":"mtef","version":3,
@@ -805,16 +805,16 @@
     "diagnostics": [{"code":"MTEF_MATRIX_PARTITIONS","offset":5}]
   },
   {
-    "name":"v3 explicit font without verified character encoding","format":"mtef","version":3,
+    "name":"v3 explicit Symbol font position","format":"mtef","version":3,
     "bytes": "03 01 01 03 00 08 03 00 53 79 6d 62 6f 6c 00 01 02 7d 61 00 00 00",
-    "text": "\\text{[MTEF\\ character\\ font-position\\ 97]}",
-    "sourceCoverage": "partial",
-    "mathematicalContent": "partial",
+    "text": "\\alpha",
+    "sourceCoverage": "accounted",
+    "mathematicalContent": "decoded",
     "sourceFullyParsed": true,
-    "fallbackRequired": true,
+    "fallbackRequired": false,
     "consumedBytes": 22,
     "records": {"1":1,"2":1,"8":1},
-    "diagnostics": [{"code":"MTEF_CHAR_ENCODING","offset":16,"typeface":-3,"fontName":"Symbol"},{"code":"MTEF_LATEX_PARTIAL","offset":16}]
+    "diagnostics": []
   },
   {
     "name":"v3 truncated font name","format":"mtef","version":3,

@@ -1,13 +1,19 @@
 import { originalPptSymbolFont, originalPptTextBytes, type PptBounds, type PptFontEvidence, type PptSlideTextEvidence,
   type PptTextBodyEvidence } from './legacy-ppt-text.js';
+import type { PptTextRunEvidence } from './legacy-ppt-text-style.js';
 import { shapeTree } from './pptx-geometry.js';
 import { shapeNonvisual, shapeTreeElement } from './pptx-placeholders.js';
 import { A, P, child, children, get, isNamespace, isXml, xmlInteger } from './pptx-xml.js';
 import type { OriginalPptOleName, OriginalPptOlePlacement } from './legacy-ppt-ole.js';
-import { decodeSymbol, hasPua, isPuaCode } from './symbol-maps.js';
+import { hasPua, isPuaCode } from './symbol-maps.js';
 import type { XmlNode } from './word-xml.js';
 
-export interface OriginalPptSymbol { font: string; code: number; evidence: Record<string, unknown> }
+export interface OriginalPptSymbol {
+  font: PptFontEvidence;
+  run: PptTextRunEvidence;
+  code: number;
+  evidence: Record<string, unknown>;
+}
 export interface OriginalPptSlide {
   slide: PptSlideTextEvidence;
   fonts: readonly PptFontEvidence[];
@@ -167,21 +173,23 @@ export function matchOriginalPptText(
     for (const run of body.runs) {
       const font = originalPptSymbolFont(run, byIndex);
       if (!font) continue;
-      for (let sourceIndex = run.start; sourceIndex < run.end; sourceIndex++) {
-        const code = body.text.charCodeAt(sourceIndex);
-        if (!isPuaCode(code) || !decodeSymbol(font.name, code.toString(16))[0]) continue;
-        while (target.segments[segmentIndex] && target.segments[segmentIndex]!.end <= sourceIndex) segmentIndex++;
+      for (let sourceIndex = run.start; sourceIndex < run.end;) {
+        const code = body.text.codePointAt(sourceIndex)!, width = code > 0xffff ? 2 : 1;
+        const offset = sourceIndex;
+        sourceIndex += width;
+        if (sourceIndex > run.end || !isPuaCode(code)) continue;
+        while (target.segments[segmentIndex] && target.segments[segmentIndex]!.end <= offset) segmentIndex++;
         const segment = target.segments[segmentIndex];
-        if (!segment || sourceIndex < segment.start) continue;
+        if (!segment || offset < segment.start || sourceIndex > segment.end) continue;
         let symbols = result.get(segment.node);
         if (!symbols) result.set(segment.node, symbols = new Map());
-        symbols.set(sourceIndex - segment.start, {
-          code, font: font.name,
+        symbols.set(offset - segment.start, {
+          code, font, run,
           evidence: {
             kind: 'binary-ppt-text-run', slide: source.order, slideId: source.slideId, persistId: source.persistId,
             shape: body.shape, normalizedShapeId: target.id, correspondence: match.basis,
             storage: body.storage, record: body.record, style: body.style,
-            sourceIndex, sourceBytes: originalPptTextBytes(body, sourceIndex, sourceIndex + 1),
+            sourceIndex: offset, sourceBytes: originalPptTextBytes(body, offset, sourceIndex),
             run, fontIndex: font.index, charset: font.charset, fontRecord: font.record,
           },
         });

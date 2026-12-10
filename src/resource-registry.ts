@@ -553,7 +553,8 @@ export class ResourceRegistry {
   async assignAlias(state: ResourceState, validate: () => Promise<void>, signal?: AbortSignal, preferCurrent = false): Promise<ResourceState> {
     return (await this.assignAliasVersion(state, validate, signal, preferCurrent)).state;
   }
-  async assignAliasVersion(state: ResourceState, validate: () => Promise<void>, signal?: AbortSignal, preferCurrent = false, archived = false): Promise<{ state: ResourceState; version: number }> {
+  async assignAliasVersion(state: ResourceState, validate: () => Promise<void>, signal?: AbortSignal, preferCurrent = false,
+    archived = false, reopen?: (previousVersion: number) => Promise<ResourceState>): Promise<{ state: ResourceState; version: number }> {
     await this.ready;
     const record = await this.committedAlias(state);
     if (record) {
@@ -562,7 +563,7 @@ export class ResourceRegistry {
       this.aliases.set(state.mount, record.alias);
       return { state, version: record.version ?? 1 };
     }
-    return this.assignAliasLocked(state, validate, signal, preferCurrent, archived && state.source.embedding !== undefined);
+    return this.assignAliasLocked(state, validate, signal, preferCurrent, archived && state.source.embedding !== undefined, reopen);
   }
   private async indexedAliasVersion(existing: AliasRecord, key: string): Promise<AliasVersion | undefined> {
     const pointer = await this.aliasRecord(existing.alias, key);
@@ -574,7 +575,8 @@ export class ResourceRegistry {
       return { mount: record.mount, version };
     }
   }
-  private async assignAliasLocked(state: ResourceState, validate: () => Promise<void>, signal: AbortSignal | undefined, preferCurrent: boolean, archived: boolean) {
+  private async assignAliasLocked(state: ResourceState, validate: () => Promise<void>, signal: AbortSignal | undefined,
+    preferCurrent: boolean, archived: boolean, reopen?: (previousVersion: number) => Promise<ResourceState>) {
     return this.aliasLocked(async () => {
       await validate();
       aborted(signal);
@@ -608,15 +610,22 @@ export class ResourceRegistry {
             this.aliases.set(state.mount, alias);
             return { state: committed, version: priorVersion };
           }
-          const prior = previousHash === undefined || (!archived && preferCurrent)
+          const publishedMount = reopen !== undefined && state.alias === alias;
+          const preferPublishedRecipe = !archived && (preferCurrent || publishedMount);
+          const prior = previousHash === undefined || preferPublishedRecipe
             ? await this.loadAliasState(existing, signal) : undefined;
           previousHash ??= prior?.source.sourceHash;
-          if (!archived && preferCurrent && prior && prior.alias === alias && prior.format === state.format
+          const comparableRecipe = (recipe: ReadingRecipe) => preferCurrent ? { ...recipe, backend: null } : recipe;
+          if (preferPublishedRecipe && prior && prior.alias === alias && prior.format === state.format
             && prior.source.sourceHash === state.source.sourceHash
-            && hash(jsonBytes({ ...prior.recipe, backend: null })) === hash(jsonBytes({ ...state.recipe, backend: null }))) {
+            && hash(jsonBytes(comparableRecipe(prior.recipe))) === hash(jsonBytes(comparableRecipe(state.recipe)))) {
             await validate();
             aborted(signal);
             return { state: prior, version: existing.version ?? 1 };
+          }
+          if (!archived && publishedMount && previousHash === state.source.sourceHash) {
+            // The earlier mount can contain links to its own numbered version.
+            state = await reopen(existing.highestVersion ?? existing.version ?? 1);
           }
         }
         const version = existing ? (existing.highestVersion ?? existing.version ?? 1) + 1 : 1;

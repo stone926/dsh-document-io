@@ -25,8 +25,9 @@ export class WorkspaceServices {
     return this.services.get(key)!;
   }
   private dispatch<T>(input: WorkspaceArgs, work: (service: DocumentService, args: ServiceArgs) => Promise<T>): Promise<T> {
+    const request = { ...input, recoveryMode: input.recoveryMode ?? this.config.recoveryMode };
     const service = this.forWorkspace(input.workspace);
-    return input.resourceUri ? work(service, input) : service.withInputSnapshot(input, args => work(service, args));
+    return request.resourceUri ? work(service, request) : service.withInputSnapshot(request, args => work(service, args));
   }
   async resolveResource(args: { uri: string; workspace: string; sessionId?: string; signal?: AbortSignal }) {
     return this.forWorkspace(args.workspace).resolveResource(args);

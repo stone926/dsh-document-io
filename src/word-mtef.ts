@@ -1,4 +1,5 @@
 import { normalizeLatex } from './office-math-latex.js';
+import type { RecoveryAssessment } from './recovery-policy.js';
 import { EquationError, equationHash, equationRange } from './word-equation-stream.js';
 import type { DecodedEquation, EquationDiagnostic } from './word-equation-stream.js';
 import { MtefReader } from './word-mtef-reader.js';
@@ -14,9 +15,9 @@ function emptyV3Tail(bytes: Buffer): boolean {
   return true;
 }
 
-export function parseMtef(data: Buffer): DecodedEquation {
+export function parseMtef(data: Buffer, sourceLayer?: RecoveryAssessment['sourceLayer']): DecodedEquation {
   if (data.length > 1_000_000) throw new EquationError('MTEF_BUDGET_EXCEEDED', 'MTEF exceeds the 1 MB object budget');
-  const reader = new MtefReader(data);
+  const reader = new MtefReader(data, sourceLayer);
   const header = reader.take(5), version = header[0]!;
   reader.version = version;
   if (version !== 3 && version !== 5) throw new EquationError('MTEF_VERSION_UNSUPPORTED', `MTEF version ${version} has no decoder`);
@@ -61,23 +62,23 @@ export function parseMtef(data: Buffer): DecodedEquation {
     trailingDiagnostic.equationBodyTextEnd = readable.text.length - trailingMarker.length;
   }
   return { text: readable.text, diagnostics: reader.diagnostics, sourceCoverage: partial ? 'partial' : 'accounted',
-    provenance: { backend: 'mtef-static-latex', version: 'mtef-static-latex-v5', mtefVersion: version, platform: header[1], product: header[2],
+    provenance: { backend: 'mtef-static-latex', version: 'mtef-static-latex-v6', mtefVersion: version, platform: header[1], product: header[2],
       readability: { ...readable.provenance, sourceFunctions: reader.sourceFunctions, sourceSpacing: reader.sourceSpacing },
       productVersion: `${header[3]}.${header[4]}`, application,
       inline: version === 5 ? Boolean(options & 1) : null, bytes: data.length, sha256: equationHash(data), consumedBytes: reader.pos,
       records: reader.records, mathematicalContent, sourceFullyParsed, uninterpretedRanges: reader.ranges, ignoredZeroTailRange: zeroTail,
       ...(trailingEmptyRecords && reader.diagnostics.length === 1 && { equationContentAccounted: true }),
       fallbackRequired: partial, layoutNotes: ['Font appearance, colors, point sizes and nudges remain source layout evidence.', ...reader.layoutNotes],
-      fonts: reader.fonts, styles: reader.styles } };
+      fonts: reader.fonts, styles: reader.styles, encodings: reader.encodings, characterMappings: reader.characterMappings } };
 }
 
-export function decodeEquationNative(stream: Buffer): DecodedEquation {
+export function decodeEquationNative(stream: Buffer, sourceLayer?: RecoveryAssessment['sourceLayer']): DecodedEquation {
   if (stream.length > 1_000_028) throw new EquationError('MTEF_BUDGET_EXCEEDED', 'Equation Native stream exceeds its interpretation budget');
   if (stream.length < 28) throw new EquationError('MTEF_INVALID_DATA', 'Equation Native header is truncated');
   const offset = stream.readUInt16LE(0), size = stream.readUInt32LE(8);
   if (offset < 28 || offset > stream.length || size > stream.length - offset) throw new EquationError('MTEF_INVALID_DATA', 'Equation Native header range exceeds the stored stream');
   let result: DecodedEquation;
-  try { result = parseMtef(stream.subarray(offset, offset + size)); }
+  try { result = parseMtef(stream.subarray(offset, offset + size), sourceLayer); }
   catch (error) {
     if (error instanceof EquationError) error.streamOffset = offset + error.offset;
     throw error;

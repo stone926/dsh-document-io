@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { withRecoveryMode } from '../dist/recovery-policy.js';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { createPdfRuntime, NULL_PTR } from '@embedpdf/engine-runtime';
@@ -74,10 +75,12 @@ async function readGlyph(bytes) {
   }
 }
 
-test('CFF glyph inventory and PDF Differences provide evidence independent of the locked Symbol label', async () => {
+test('bound CFF glyph names can provide a heuristic read without relying on the PDF font label', async () => {
   for (const postScriptName of ['Symbol-Regular', 'Spoofed']) {
     const data = Buffer.from(cffPrograms[postScriptName], 'base64');
-    const result = await readGlyph(fixture({ embeddedFont: { format: 'cff', data } }));
+    const bytes = fixture({ embeddedFont: { format: 'cff', data } });
+    assert.equal((await readGlyph(bytes)).text, '[U+F061]');
+    const result = await withRecoveryMode('heuristic', () => readGlyph(bytes));
     assert.equal(result.text, 'α');
     assert.equal(result.glyph.font?.embeddedFontName, postScriptName === 'Spoofed' ? undefined : 'Symbol-Regular');
     const [proof] = result.audit.mappings;
@@ -90,15 +93,15 @@ test('CFF glyph inventory and PDF Differences provide evidence independent of th
 });
 
 for (const format of ['pfa', 'pfb']) {
-  test(`embedded ${format} uses the actual font name to admit Symbol encoding`, async () => {
+  test(`embedded ${format} retains font identity and leaves an unbound Symbol slot unresolved`, async () => {
     const createFont = name => type1Font(format, name);
     const postScriptName = 'SymbolMT';
     const matchingFont = createFont(postScriptName);
     const admitted = await readGlyph(fixture({ embeddedFont: matchingFont }));
-    assert.equal(admitted.text, 'α');
+    assert.equal(admitted.text, '[U+F061]');
     assert.equal(admitted.glyph.font.embeddedFontName, postScriptName);
     assert.equal(admitted.glyph.font.embeddedFontSha256, createHash('sha256').update(matchingFont.data).digest('hex'));
-    assert.equal(admitted.audit.decodedPrivateUseCharacters, 1);
+    assert.equal(admitted.audit.unresolvedPrivateUseCharacters, 1);
 
     const spoofed = await readGlyph(fixture({ embeddedFont: createFont('Spoofed') }));
     assert.equal(spoofed.text, '[U+F061]');

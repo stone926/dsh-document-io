@@ -408,3 +408,9 @@ export function resourceUri(mount: string, route: string, version?: number): str
   }
   return uri;
 }
+
+export function readingContinuationUri({ resourceUri: uri, route, source }: {
+  resourceUri: string; route: string; source: { mount: string; version?: number };
+}) {
+  return source.version === undefined || route === VERSION_HISTORY_ROUTE ? uri : resourceUri(source.mount, route, source.version);
+}

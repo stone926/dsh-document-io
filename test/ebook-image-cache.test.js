@@ -9,6 +9,7 @@ import { ResourceRegistry, hash } from '../dist/resource-registry.js';
 import { ResourcePayloads } from '../dist/resource-payloads.js';
 import { DocumentService } from '../dist/document-service.js';
 import { EBOOK_TEXT_BINDING_VERSION } from '../dist/ebook-image-cache.js';
+import { DEFAULT_RECOVERY_MODE, RECOVERY_POLICY_VERSION } from '../dist/recovery-policy.js';
 
 const route = 'body/figures/1/image.png';
 async function png(color = '#123456') { return sharp({ create: { width: 3, height: 2, channels: 3, background: color } }).png().toBuffer(); }
@@ -16,7 +17,10 @@ async function registryFixture(t) {
   const workspace = await mkdtemp(join(tmpdir(), 'ebook-image-cache-')); t.after(() => rm(workspace, { recursive: true, force: true }));
   const registry = new ResourceRegistry(workspace, 16 << 20), image = await png(), sourceBytes = Buffer.from('immutable ebook source');
   const source = { sourcePath: 'book.epub', sourceIdentity: 'book', sourceHash: hash(sourceBytes), scope: 'test', world: 'image-cache' };
-  let state = await registry.findOrCreate(hash('image-cache'), source, 'epub', { version: EBOOK_TEXT_BINDING_VERSION, selection: null, lineWidth: 4096, renderDpi: 0, officeInputPolicy: 'source-content-1', grid: {}, backend: 'test-fingerprint', intent: 'text' }, sourceBytes);
+  let state = await registry.findOrCreate(hash('image-cache'), source, 'epub', {
+    version: EBOOK_TEXT_BINDING_VERSION, recoveryMode: DEFAULT_RECOVERY_MODE, recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
+    selection: null, lineWidth: 4096, renderDpi: 0, officeInputPolicy: 'source-content-1', grid: {}, backend: 'test-fingerprint', intent: 'text',
+  }, sourceBytes);
   state = await registry.assignAlias(state, async () => {});
   const original = await registry.putBytes(state, image, 'png');
   state = await registry.locked(state.mount, current => {

@@ -5,10 +5,18 @@ import { expandPdfTabs } from './pdf-native-source.js';
 const reservedPageMarker = /^[\s\u0085\u001c-\u001f]*\[page [0-9]+\][\s\u0085\u001c-\u001f]*$/u;
 const reservedPanelMarker = /^\s*\[panel [0-9]+\]\s*$/u;
 const reservedFigureMarker = /^\s*\[(?:figure [0-9]+ text|end figure text)\]\s*$/u;
+const wrapUnits = /\[(?:unresolved font code 0x[0-9A-F]{2,8}|U\+[0-9A-F]{4,6})\]|[^\p{M}\u200d]\p{M}*(?:\u200d[^\p{M}\u200d]\p{M}*)*|[\p{M}\u200d]+/gu;
+
+function* pdfWrapUnits(text: string, capacity: number): Generator<string> {
+  for (const [unit] of text.matchAll(wrapUnits)) {
+    if (unit.length <= capacity) yield unit;
+    else yield* unit;
+  }
+}
 
 function* wrap(text: string, width: number, continuationPrefix: string): Generator<string> {
   let capacity = width - 1, start = 0, end = 0;
-  for (const character of text) {
+  for (const character of pdfWrapUnits(text, width - continuationPrefix.length - 1)) {
     if (end - start + character.length > capacity) {
       yield text.slice(start, end);
       start = end;

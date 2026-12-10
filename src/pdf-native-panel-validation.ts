@@ -73,8 +73,9 @@ export class PdfPanelValidation {
       && this.previous.reordered === reordered);
     else {
       this.finishFragment();
-      const input = inline?.map(([from, to]) => raw.slice(from, to)).join('')
-        ?? decodePdfPuaFragment(raw.slice(start, end), this.sourceLineOffsets[sourceLine - 1]! + start, this.decoded);
+      const decode = (from: number, to: number) => decodePdfPuaFragment(raw.slice(from, to),
+        this.sourceLineOffsets[sourceLine - 1]! + from, this.decoded);
+      const input = inline?.map(([from, to]) => decode(from, to)).join('') ?? decode(start, end);
       const styles = mapping.inlineStyles;
       requirePanel(styles === undefined || validPdfInlineStyles(styles, input));
       this.projected = projectPdfLineText(renderPdfInlineStyles(input, styles ?? []).text, this.policy, true);

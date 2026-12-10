@@ -92,6 +92,7 @@ export function pptxRelationshipKind(relation: XlsxRelationship): string | undef
 
 export class PptxPackage {
   private constructor(readonly archive: XlsxZip, readonly directory: SlideDirectory, private readonly main: string, private readonly budget: WorkbookBudget,
+    readonly contentType: (name: string) => string | undefined,
     private readonly signal?: AbortSignal) {}
 
   static async open(source: string, config: DocumentConfig, signal?: AbortSignal): Promise<PptxPackage> {
@@ -110,13 +111,13 @@ export class PptxPackage {
     }
     const directory = await readSlideDirectory(archive, pkg.part, budget, config.maxDocumentPages, signal);
     if (!directory.slides.length) throw slideMappingUnavailable();
-    return new PptxPackage(archive, directory, pkg.part, budget, signal);
+    return new PptxPackage(archive, directory, pkg.part, budget, pkg.contentType, signal);
   }
 
   check(): void { this.budget.check(); }
 
   forkInventory(config: DocumentConfig): PptxPackage {
-    return new PptxPackage(this.archive, this.directory, this.main, new WorkbookBudget(config, this.signal), this.signal);
+    return new PptxPackage(this.archive, this.directory, this.main, new WorkbookBudget(config, this.signal), this.contentType, this.signal);
   }
 
   relations(part: string) { return readRelationships(this.archive, part, this.budget, this.signal); }
@@ -148,14 +149,25 @@ export class PptxPackage {
     return root ?? pptxFailures.corrupt('A presentation part is missing its root element.');
   }
 
-  async defaultTextStyle(): Promise<{ root: XmlNode; part: string } | undefined> {
-    let root: XmlNode | undefined, repeated = false;
+  async presentationTextStyles() {
+    let defaults: XmlNode | undefined, repeatedDefaults = false;
+    let embeddedFonts: XmlNode | undefined, repeatedFonts = false;
     await this.visitXml(this.main, {
       open(node) {
-        return !node.parent ? 'stream' : isXml(node, P, 'defaultTextStyle') ? 'keep' : 'skip';
+        if (!node.parent) return 'stream';
+        return isXml(node, P, 'defaultTextStyle') || isXml(node, P, 'embeddedFontLst') ? 'keep' : 'skip';
       },
-      element(node) { repeated ||= root !== undefined; root = node; },
+      element(node) {
+        if (node.local === 'embeddedFontLst') {
+          repeatedFonts ||= embeddedFonts !== undefined;
+          embeddedFonts = node;
+        } else {
+          repeatedDefaults ||= defaults !== undefined;
+          defaults = node;
+        }
+      },
     });
-    return root && !repeated ? { root, part: this.main } : undefined;
+    return { part: this.main, defaults: defaults && !repeatedDefaults ? { root: defaults, part: this.main } : undefined,
+      embeddedFonts: repeatedFonts ? null : embeddedFonts };
   }
 }

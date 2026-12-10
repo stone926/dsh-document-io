@@ -2,6 +2,7 @@ import { nodeWorkerLaunch } from './node-worker-launch.js';
 import { WorkerSupervisor } from './worker-supervisor.js';
 import type { DocumentConfig } from './service-types.js';
 import type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOptions } from './worker-types.js';
+import { currentRecoveryMode } from './recovery-policy.js';
 
 export class PdfWorker extends WorkerSupervisor {
   constructor(private readonly limits: DocumentConfig, root: string) {
@@ -11,8 +12,10 @@ export class PdfWorker extends WorkerSupervisor {
 
   override request(op: WorkerOperation, data: WorkerRequestData = {}, options: WorkerRequestOptions = {}) {
     const merged = { ...this.limits, ...data.config };
+    const text = op === 'pdf_text_document' || op === 'pdf_text_page' || op === 'health' && data.backend === 'pdf-text';
+    const recoveryMode = text ? data.recoveryMode ?? currentRecoveryMode(merged.recoveryMode) : 'strict';
     const { maxInputBytes, maxDocumentPages, maxArtifactBytes, maxViewBytes, readMaxLineLength, lineWidth, renderDpi, maxImagePixels, maxImageDimension, maxImageBytes, maxXmlTextChars } = merged;
-    return super.request(op, { ...data, format: 'pdf', config: {
+    return super.request(op, { ...data, format: 'pdf', recoveryMode, config: {
       maxInputBytes, maxDocumentPages, maxArtifactBytes, maxViewBytes, readMaxLineLength, lineWidth,
       renderDpi, maxImagePixels, maxImageDimension, maxImageBytes, maxXmlTextChars,
     } }, options);

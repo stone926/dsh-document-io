@@ -8,6 +8,7 @@ import { pdfCffProgramFormat, readPdfCffFont, type PdfCffFont } from './pdf-nati
 import type { PdfSimpleEncodingDeclaration } from './pdf-native-simple-font.js';
 import { isFontPuaTarget } from './font-pua.js';
 import { type1GlyphText } from './pdf-native-type1-encoding.js';
+import { glyphNameMapping } from './font-glyph-names.js';
 
 export type PdfCffGlyphEvidence = {
   fontProgramId: string;
@@ -32,6 +33,14 @@ const unavailableCffEncoding: PdfCffEncoding = {
 export function cffGlyphText(name: unknown): string | undefined {
   const text = type1GlyphText(name);
   if (isFontPuaTarget(text)) return text;
+}
+
+export function cffGlyphAdmission(glyph: PdfCffGlyphEvidence) {
+  const { glyphName, cffEncoding } = glyph;
+  if (cffEncoding === 'pdf-base') return 'normative-decoding';
+  if (glyphNameMapping(glyphName)?.kind === 'explicit-unicode' || cffEncoding === 'differences' && /^[A-Za-z]$/.test(glyphName)) {
+    return 'conventional-mapping';
+  }
 }
 
 type CffProgram = { model: Extract<PdfCffFont, { isCidKeyed: false }>; digest?: string };

@@ -10,6 +10,9 @@ import { EbookArchive } from '../dist/ebook-archive.js';
 import { extractEbookPackage } from '../dist/ebook-package.js';
 import { parseEbook } from '../dist/ebook-parser.js';
 import { loadEbookAssets } from '../dist/ebook-assets.js';
+import { buildEbookHtmlExport } from '../dist/ebook-export.js';
+import { withRecoveryMode } from '../dist/recovery-policy.js';
+import { fontWithCmap } from './word-embedded-font-fixture.js';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const config = { maxInputBytes: 16 << 20, maxArchiveEntries: 100, maxUncompressedBytes: 16 << 20, maxXmlBytes: 4 << 20, maxImageBytes: 4 << 20, maxArtifactBytes: 16 << 20 };
@@ -24,6 +27,47 @@ function fontFixture() {
 function obfuscate(source, key, limit) { return Buffer.from(source.map((byte, index) => index < limit ? byte ^ key[index % key.length] : byte)); }
 function inventory() { return { schema: 'ebook-images-v1', assets: [], issues: [], files: [], bytes: 0 }; }
 const encryptedData = (algorithm, href) => `<EncryptedData><EncryptionMethod Algorithm="${algorithm}"/><CipherData><CipherReference URI="${href}"/></CipherData></EncryptedData>`;
+
+test('EPUB projects only the active packaged font and exports the same reading while retaining original XHTML', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'epub-scoped-font-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const font = fontWithCmap([[0xe100, 1], [0x03b1, 1], [0xe101, 2], [0x003d, 2], [0x00bc, 2]]);
+  const html = '<html><head><link rel="stylesheet" href="../css/book.css"/></head><body><p class="math"><em>\ue100</em></p><p>\ue100 [U+E100] ⾃</p><table><tr><td class="math">\ue100</td></tr></table><math class="math"><mo>&#xE101;</mo><mn>¼</mn></math><p class="math">Ambiguous &#xE101;</p></body></html>';
+  const css = '@font-face{font-family:"Local Math";src:url(../fonts/book.ttf);unicode-range:U+E100-E101}.math{font-family:"Local Math",serif}';
+  const book = {
+    mimetype: 'application/epub+zip',
+    'META-INF/container.xml': '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+    'book.opf': '<package unique-identifier="id"><metadata><identifier id="id">abc</identifier></metadata><manifest><item id="a" href="text/a.xhtml" media-type="application/xhtml+xml"/><item id="f" href="fonts/book.ttf" media-type="font/ttf"/><item id="s" href="css/book.css" media-type="text/css"/></manifest><spine><itemref idref="a"/></spine></package>',
+    'META-INF/encryption.xml': `<encryption>${encryptedData(IDPF, 'fonts/book.ttf')}</encryption>`,
+    'text/a.xhtml': html, 'css/book.css': css,
+  };
+  const path = join(directory, 'book.epub');
+  const save = source => writeFile(path, zipSync({ ...Object.fromEntries(Object.entries({ ...book, 'css/book.css': source }).map(([key, value]) => [key, Buffer.from(value)])), 'fonts/book.ttf': obfuscate(font, idpfKey, 1040) }));
+  await save(css);
+  for (const mode of ['strict', 'heuristic']) {
+    const result = await withRecoveryMode(mode, () => parseEbook(path, 'epub', config, directory));
+    assert.match(result.view, /<em>α<\/em>/);
+    assert.match(result.view, /\[U\+E100\] \[U\+E100\] ⾃/);
+    assert.equal(result.document.tables[0].data.table_cells[0].text, 'α');
+    const section = result.document.sections[0];
+    assert.equal(section.sourceHtml, html);
+    const changes = section.characterRecovery.flatMap(record => record.changes);
+    assert.equal(changes.length, 5);
+    const operator = changes.find(change => change.mathToken === 'operator');
+    assert.equal(operator.reading, mode === 'heuristic' ? '=' : '[U+E101]');
+    assert.ok(result.view.includes(`[formula: ${operator.reading}¼]`));
+    assert.match(result.view, /Ambiguous \[U\+E101\]/);
+    assert.equal(changes[0].font.programSha256, hash(font));
+    assert.notEqual(changes[0].font.sourceSha256, hash(font));
+    const output = await buildEbookHtmlExport(result.document, inventory(), {}, config, {});
+    const exported = output.files.find(file => file.name.endsWith('.html') && file.name !== 'index.html').bytes.toString();
+    assert.match(exported, /<em>α<\/em>/);
+    assert.match(exported, /\[U\+E100\] \[U\+E100\] ⾃/);
+  }
+  await save(css + '@media print{.math{font-family:Another}}');
+  const uncertain = await parseEbook(path, 'epub', config, directory);
+  assert.match(uncertain.view, /<em>\[U\+E100\]<\/em>/);
+});
 
 test('IDPF and Adobe font transforms use the specified key and exact prefix, preserving source bytes', () => {
   const original = fontFixture();
@@ -94,4 +138,22 @@ test('bad obfuscated fonts retain original evidence without publishing broken fo
   assert.equal(manifest.issues[0].code, 'EBOOK_FONT_DEOBFUSCATION_FAILED');
   const unknown = { fontObfuscation: [{ href: 'font.ttf', algorithm: 'unknown' }] };
   await assert.rejects(extractEbookPackage(new EbookArchive(bytes, config), directory, inventory(), config, unknown), { code: 'DOCUMENT_ENCRYPTED' });
+});
+
+test('EPUB reports the member and byte offset for malformed UTF-16 and preserves valid supplementary text', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'epub-character-encoding-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'book.epub');
+  const prefix = Buffer.from('\ufeff<p>', 'utf16le');
+  const save = bytes => writeFile(path, zipSync({
+    'META-INF/container.xml': Buffer.from('<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>'),
+    'book.opf': Buffer.from('<package><manifest><item id="t" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="t"/></spine></package>'),
+    'chapter.xhtml': Buffer.concat([prefix, bytes, Buffer.from('</p>', 'utf16le')]),
+  }));
+  await save(Buffer.from('𠀀', 'utf16le'));
+  assert.match((await parseEbook(path, 'epub', config, directory)).view, /𠀀/u);
+  await save(Buffer.from([0x00, 0xd8]));
+  await assert.rejects(parseEbook(path, 'epub', config, directory), {
+    code: 'DOCUMENT_CORRUPT', details: { backend: 'node-ebook', source: 'chapter.xhtml', encoding: 'utf-16le', byteOffset: prefix.length },
+  });
 });

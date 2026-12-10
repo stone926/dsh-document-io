@@ -1,13 +1,14 @@
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { DocumentError, memoryFailure } from './errors.js';
-import { serveWorker, ownedPath } from './node-worker-server.js';
+import { serveWorker, ownedPath, type WorkerFrame } from './node-worker-server.js';
 import { extractNativePdf, extractNativePdfChunk, nativePdfHealth, type PdfChunkRequest, type PdfNativeConfig } from './pdf-native-extraction.js';
 import { inspectNativePdf, nativePdfInspectHealth, nativePdfRasterHealth, renderNativePdfPage, renderNativePdfPages, type PdfRasterConfig } from './pdfium-raster.js';
 import type { Crop } from './resource-types.js';
 import { withSharpOperation } from './sharp-runtime.js';
+import { withRecoveryMode } from './recovery-policy.js';
 
-interface Request {
-  id: string; protocolVersion: number; op: string; format?: string; config: PdfNativeConfig & PdfRasterConfig;
+interface Request extends WorkerFrame {
+  format?: string; config: PdfNativeConfig & PdfRasterConfig;
   source?: string; outputDir?: string; page?: number; pages?: readonly number[] | 'all'; maxImages?: number; maxTotalBytes?: number;
   parserFingerprint?: string;
   backend?: string; renderFingerprint?: string; crop?: Crop; pageLimit?: boolean; expectedPageCount?: number;
@@ -40,7 +41,8 @@ async function run(task: Request, root: string) {
 
 if (!isMainThread && workerData && typeof workerData === 'object' && (workerData as { mode?: unknown }).mode === 'pdf-chunk') {
   try {
-    await extractNativePdfChunk(workerData as PdfChunkRequest);
+    const request = workerData as PdfChunkRequest;
+    await withRecoveryMode(request.recoveryMode ?? 'strict', () => extractNativePdfChunk(request));
     parentPort?.postMessage({ ok: true });
   } catch (error) {
     const normalized = error instanceof DocumentError ? error

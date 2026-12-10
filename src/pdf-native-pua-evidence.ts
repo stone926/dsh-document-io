@@ -3,6 +3,7 @@ import type { PdfGlyphSource } from './pdf-native-declaration-reading.js';
 import type { PdfCffGlyphEvidence, PdfCidGlyphSource } from './pdf-native-embedded-font.js';
 import { withoutPdfFontSubset, type PdfiumFontEvidence } from './pdfium-engine-font.js';
 import { decodeSymbol, symbolFontTable, type SymbolFontTable } from './symbol-maps.js';
+import type { RecoveryAssessment } from './recovery-policy.js';
 
 type PdfPuaProof = {
   sourceFont: string; baseFont: string; embedded: boolean; basis: string;
@@ -13,12 +14,13 @@ type PdfPuaProof = {
 
 export type PdfPuaCandidate = FontPuaCandidate<PdfPuaProof>;
 export type PdfBoundPuaFailure = 'embedded-font-notdef' | 'unverified-embedded-font-glyph' | 'unverified-simple-font-encoding';
-export type PdfPuaGlyphHypotheses = { reason: PdfBoundPuaFailure } |
+export type PdfPuaGlyphHypotheses = { reason: PdfBoundPuaFailure; glyphName?: string } |
   { candidates: readonly PdfPuaCandidate[]; countOmittedAlternatives?: (selectedText: string) => number };
 export type PdfSourcePua = PdfPuaGlyphHypotheses & { sourceText: string; source?: PdfGlyphSource };
 
 export type PdfSelectedPuaProof = PdfPuaProof & {
   rule: FontPuaRule; decoded: string; source?: PdfGlyphSource; glyphId?: number; glyphName?: string; mappedByte?: number; conflict?: FontPuaConflict;
+  recovery?: RecoveryAssessment;
 };
 
 export function pdfLockedFontTable(font: PdfiumFontEvidence | undefined): SymbolFontTable | undefined {
@@ -34,7 +36,7 @@ export function pdfLockedPuaCandidate(font: PdfiumFontEvidence, table: SymbolFon
   rule: 'source-symbol-byte' | 'declared-font-map', sourceProof?: Partial<PdfPuaProof>): PdfPuaCandidate | undefined {
   const [text, details] = decodeSymbol(table.name, code.toString(16));
   if (!text || typeof details.mappedByte !== 'number' || typeof details.encodingReduction !== 'string') return;
-  return { rule, text, mappedByte: details.mappedByte,
+  return { rule, text, admission: rule === 'source-symbol-byte' ? 'normative-decoding' : 'conventional-mapping', mappedByte: details.mappedByte,
     ...(typeof details.glyphName === 'string' && { glyphName: details.glyphName }),
     ...(sourceProof?.glyphId !== undefined && { glyphId: sourceProof.glyphId }), evidence: {
       ...font, canonicalFont: table.name, mapVersion: table.evidence.mapVersion!, mapSha256: table.evidence.mapSha256!,

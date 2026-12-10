@@ -76,6 +76,7 @@ async function readText(
 ): Promise<DocioTextValue | DocioNavigationValue> {
   const { args, format, selection } = request;
   const { ctx, service, caps } = tool;
+  const recoveryMode = service.config?.recoveryMode ?? caps.recoveryMode;
   const operation = deadline(exec, caps.totalTimeoutMs);
   const canRestart = request.kind === 'document-text' && !request.isResource
     && (args.offset ?? 1) === 1;
@@ -91,6 +92,7 @@ async function readText(
     operation.stage('parse');
     const serviceArgs = {
       source,
+      recoveryMode,
       format: sourceFormat ?? '',
       workspace: callingWorkspace(exec),
       modelRead: true as const,

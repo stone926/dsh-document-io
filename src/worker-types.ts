@@ -1,6 +1,7 @@
 import type { DocumentConfig, ContainerPreparation } from './service-types.js';
 import type { StaticImageBackend } from './office-static-image.js';
 import type { WordPictureTransform } from './word-types.js';
+import type { RecoveryMode } from './recovery-policy.js';
 
 export const WORKER_REQUEST_TIMEOUT_MS = 180_000;
 
@@ -9,6 +10,7 @@ export type WorkerOperation = 'health' | 'inspect' | 'prepare_legacy' | 'prepare
   | 'word_binary' | 'word_legacy' | 'word_prepare_doc' | 'prepare_doc_field_visibility';
 export interface OriginalPptSource { file: string; sha256: string }
 export interface WorkerRequestData {
+  recoveryMode?: RecoveryMode;
   source?: string;
   outputDir?: string;
   format?: string;

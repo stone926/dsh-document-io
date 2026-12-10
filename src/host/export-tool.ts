@@ -85,6 +85,7 @@ export function createExportDefinition(
       };
     },
     async execute(input, exec) {
+      const recoveryMode = service.config?.recoveryMode ?? caps.recoveryMode;
       const args = requireArguments(input, properties);
       const operation = deadline(exec, caps.exportTimeoutMs ?? DEFAULT_CONFIG.exportTimeoutMs);
       try {
@@ -138,6 +139,7 @@ export function createExportDefinition(
         operation.stage('export');
         const prepared = await service.exportResource({
           source,
+          recoveryMode,
           format: sourceFormat,
           workspace,
           signal: operation.signal,

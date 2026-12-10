@@ -1,6 +1,7 @@
 import { DocumentError } from '../errors.js';
 import { clipUnits } from '../reading-facts.js';
 import type { DocioTextValue, ReadingContext, ReadingLine, WindowCandidate } from '../read-window-types.js';
+import { readingContinuationUri } from '../resource-uri.js';
 import { codePointLength } from './escape.js';
 import { fitReadingExcerpt } from './excerpt.js';
 import { isDocumentReading, renderHeader } from './header.js';
@@ -132,7 +133,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       ...bare,
       ...(pickedExplore.length ? { explore: pickedExplore } : {}),
       lines: [],
-      window: { stop, next: end ? null : { file_path: resourceUri, offset: last + 1 } },
+      window: { stop, next: end ? null : { file_path: readingContinuationUri(candidate), offset: last + 1 } },
       notes: pickedNotes.notes,
       related: related.related,
       omitted: { ...pickedNotes.omitted, related: related.omitted },

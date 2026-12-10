@@ -6,12 +6,13 @@ import { Interner } from './value-interner.js';
 import { directWordCellBackground } from './word-cell-shading.js';
 import { integer, WordContext } from './word-context.js';
 import type { WordStyle } from './word-context.js';
-import { decodeWordFontSymbol } from './word-fonts.js';
+import { decodeWordFontSymbol, explicitWordSymbolCode } from './word-fonts.js';
 import { isWord, wordChild, wordFailures, WORD_NAMESPACES } from './word-package.js';
 import type { WordPackage } from './word-package.js';
 import { hasNonspace, stripWordSpace, wordTokens } from './word-text-space.js';
 import { attr, clarkName, eachNode, nodePath, qualifiedAttr, someNode } from './word-xml.js';
 import { interpretWordOmml, type WordOmmlResult } from './word-omml.js';
+import { wordSymbolSource } from './word-symbols.js';
 import type { XmlNode } from './word-xml.js';
 
 export const MARKUP_COMPATIBILITY = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
@@ -507,13 +508,14 @@ export class WordGraphBuilder {
       let text: string, length: number;
       if (run.kind === 'symbol') {
         const source = this.byId.get(run.sourceId as string)!.attributes;
-        const [value, evidence] = decodeWordFontSymbol(source.font, source.char, source.style as WordStyle, this.context.embeddedFonts);
+        const [value, evidence] = decodeWordFontSymbol(source.font, explicitWordSymbolCode(source.char), source.style as WordStyle,
+          this.context.embeddedFonts);
         if (canonicalSymbolFont(source.font) !== 'symbol' || value === undefined || Array.from(value).length !== 1 || isPua(value)) {
           text = EQ_SYMBOL_PLACEHOLDER;
           uninterpreted.push(run.sourceId);
         } else {
           text = '\\(),;'.includes(value) ? `\\${value}` : value;
-          mappings.push({ sourceId: run.sourceId, text: value, eqLiteral: text, provenance: evidence });
+          mappings.push({ sourceId: run.sourceId, text: value, eqLiteral: text, provenance: wordSymbolSource(evidence, object) });
           decoded.add(run.sourceId);
         }
         length = Array.from(text).length;

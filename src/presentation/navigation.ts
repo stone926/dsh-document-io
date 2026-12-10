@@ -2,6 +2,7 @@ import { setImmediate } from 'node:timers/promises';
 import { DocumentError } from '../errors.js';
 import type { DocioNavigationValue, ReadingLine, ReadingNavigation } from '../read-window-types.js';
 import type { FrozenReading, NavigationLine } from '../reading-navigation.js';
+import { readingContinuationUri } from '../resource-uri.js';
 import { codePointLength, quote } from './escape.js';
 import { fitReadingExcerpt } from './excerpt.js';
 import { footerLimit, resumeArguments } from './footer.js';
@@ -47,7 +48,8 @@ function navigationPart(value: ReadingNavigation, header: string, available: num
 }
 
 function footer(value: DocioNavigationValue): string {
-  const { kind, scanned, lines, more, totalLines, resourceUri } = value;
+  const { kind, scanned, lines, more, totalLines } = value;
+  const resourceUri = readingContinuationUri(value);
   const range = `lines ${scanned.from}-${scanned.to}`;
   const start = lines[0]?.number;
   if (kind === 'docio-outline') {

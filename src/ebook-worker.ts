@@ -1,4 +1,5 @@
 import { parentPort, workerData } from 'node:worker_threads';
+import { withRecoveryMode } from './recovery-policy.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseEbook, EBOOK_SERIALIZER_VERSION, sectionIssue } from './ebook-parser.js';
@@ -109,4 +110,5 @@ async function run() {
     sectionCount: parsed.document.sections.length, sourceSha256: parsed.document.metadata.sourceSha256, coverage: parsed.coverage, warnings: parsed.warnings } });
 }
 const operation: EbookWorkerOperation = workerData.operation === 'image' ? 'image' : 'parse';
-withSharpOperation(run).catch(error => parentPort!.postMessage({ ok: false, error: failurePayload(error, operation) })).finally(() => parentPort!.close());
+withRecoveryMode(workerData.config?.recoveryMode ?? 'strict', () => withSharpOperation(run))
+  .catch(error => parentPort!.postMessage({ ok: false, error: failurePayload(error, operation) })).finally(() => parentPort!.close());

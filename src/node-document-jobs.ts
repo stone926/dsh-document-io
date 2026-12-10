@@ -1,4 +1,5 @@
 import { aborted, abortError, DocumentError } from './errors.js';
+import { currentRecoveryMode, withRecoveryMode } from './recovery-policy.js';
 
 interface PendingJob { start(): void; cancel(): void }
 
@@ -9,6 +10,7 @@ export class NodeDocumentJobs {
 
   run<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     aborted(signal);
+    const recoveryMode = currentRecoveryMode();
     if (this.active && this.pending.length >= this.maxQueued) {
       return Promise.reject(new DocumentError('DOCUMENT_BUSY', 'Document worker input queue is full.', { retryable: true }));
     }
@@ -24,7 +26,7 @@ export class NodeDocumentJobs {
         start: () => {
           this.active = true;
           signal?.removeEventListener('abort', job.cancel);
-          void Promise.resolve().then(() => { aborted(signal); return work(); }).then(resolve, reject).finally(() => {
+          void Promise.resolve().then(() => { aborted(signal); return withRecoveryMode(recoveryMode, work); }).then(resolve, reject).finally(() => {
             this.active = false;
             this.pending.shift()?.start();
           });

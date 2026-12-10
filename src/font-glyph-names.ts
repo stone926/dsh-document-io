@@ -43,25 +43,39 @@ export function isPostGlyphName(name: unknown): name is string {
   return typeof name === 'string' && /^[A-Za-z0-9._]{1,63}$/.test(name);
 }
 
-function unicodeComponent(component: string): string | undefined {
-  const named = loadGlyphList().get(component) ?? (/^a[1-9]\d{0,2}$/.test(component) ? loadDingbatsList().get(component) : undefined);
-  let groups: string[] | undefined;
-  if (named !== undefined) groups = named.split(' ');
-  else if (/^uni(?:[0-9A-F]{4})+$/.test(component)) groups = component.slice(3).match(/.{4}/g)!;
+export type GlyphNameScope = 'agl' | 'zapf-dingbats';
+export type GlyphNameKind = 'explicit-unicode' | GlyphNameScope;
+
+function unicodeComponent(component: string, scope: GlyphNameScope): { text: string; kind: GlyphNameKind } | undefined {
+  let kind: GlyphNameKind = 'explicit-unicode';
+  let groups: string[];
+  if (/^uni(?:[0-9A-F]{4})+$/.test(component)) groups = component.slice(3).match(/.{4}/g)!;
   else if (/^u[0-9A-F]{4,6}$/.test(component)) groups = [component.slice(1)];
-  if (!groups) return;
+  else {
+    const dingbat = scope === 'zapf-dingbats' && /^a[1-9]\d{0,2}$/.test(component) ? loadDingbatsList().get(component) : undefined;
+    const named = dingbat ?? loadGlyphList().get(component);
+    if (named === undefined) return;
+    kind = dingbat === undefined ? 'agl' : 'zapf-dingbats';
+    groups = named.split(' ');
+  }
   const codes = groups.map(hex => Number.parseInt(hex, 16));
   if (codes.some(code => code > 0x10ffff || code >= 0xd800 && code <= 0xdfff)) return;
-  return String.fromCodePoint(...codes);
+  return { text: String.fromCodePoint(...codes), kind };
 }
 
-export function glyphNameToUnicode(name: unknown): string | undefined {
+export function glyphNameMapping(name: unknown, scope: GlyphNameScope = 'agl'): { text: string; kind: GlyphNameKind } | undefined {
   if (!isPostGlyphName(name)) return;
   let text = '';
+  let kind: GlyphNameKind = 'explicit-unicode';
   for (const component of name.split('.', 1)[0]!.split('_')) {
-    const decoded = unicodeComponent(component);
+    const decoded = unicodeComponent(component, scope);
     if (decoded === undefined) return;
-    text += decoded;
+    text += decoded.text;
+    if (kind !== 'zapf-dingbats' && decoded.kind !== 'explicit-unicode') kind = decoded.kind;
   }
-  return isFontPuaTarget(text) ? text : undefined;
+  return isFontPuaTarget(text) ? { text, kind } : undefined;
+}
+
+export function glyphNameToUnicode(name: unknown, scope?: GlyphNameScope): string | undefined {
+  return glyphNameMapping(name, scope)?.text;
 }

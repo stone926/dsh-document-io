@@ -152,7 +152,10 @@ test('UTF-8 text is verified across record boundaries: a split character is whol
   for (const [index, parts] of broken.entries()) {
     const file = join(resources, `broken-${index}.mobi`);
     await (await import('node:fs/promises')).writeFile(file, multiRecordMobi(parts));
-    await assert.rejects(parseEbook(file, 'mobi', DEFAULTS, resources), { code: 'DOCUMENT_CORRUPT', message: /invalid UTF-8/ });
+    await assert.rejects(parseEbook(file, 'mobi', DEFAULTS, resources), {
+      code: 'DOCUMENT_CORRUPT', message: /Invalid UTF-8/,
+      details: { backend: 'node-ebook', source: 'decompressed MOBI text', encoding: 'utf-8', byteOffset: emoji },
+    });
   }
 });
 

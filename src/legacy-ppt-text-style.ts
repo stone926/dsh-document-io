@@ -17,6 +17,7 @@ export interface PptTextRunEvidence {
   recordOffset: number;
   recordBytes: number;
   fonts: PptFontRefs;
+  fontFace?: number;
 }
 
 function paragraphEnd(bytes: Buffer, at: number, mask: number): number {
@@ -59,7 +60,12 @@ export function readPptTextRuns(
     if (!count || mask & CF_EXTENSION) return;
     const recordStart = at;
     at += 8;
-    if (mask & CF_STYLE) at += 2;
+    let fontFace: number | undefined;
+    if (mask & CF_STYLE) {
+      if (at + 2 > bytes.length) return;
+      if ((mask & 3) === 3) fontFace = bytes.readUInt16LE(at) & 3;
+      at += 2;
+    }
     const fonts: PptFontRefs = {};
     for (const [field, flag] of FONT_FIELDS) {
       if (!(mask & flag)) continue;
@@ -72,7 +78,8 @@ export function readPptTextRuns(
     if (mask & 0x00080000) at += 2;
     if (at > bytes.length) return;
     const end = Math.min(textLength, start + count);
-    if (start < end) runs.push({ start, end, recordOffset: streamOffset + recordStart, recordBytes: at - recordStart, fonts });
+    if (start < end) runs.push({ start, end, recordOffset: streamOffset + recordStart, recordBytes: at - recordStart, fonts,
+      ...(fontFace !== undefined && { fontFace }) });
     start += count;
   }
   if (at === bytes.length) return runs;

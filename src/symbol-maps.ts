@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { selectFontPuaCandidate } from './font-pua-policy.js';
+import { decideFontPuaCandidate } from './font-pua-policy.js';
 import type { FontPuaCandidate } from './font-pua-policy.js';
 import type { FontPuaResolver } from './font-pua.js';
 import { packagePath } from './package-root.js';
+import { recoveryAssessment, type RecoveryAssessment } from './recovery-policy.js';
 
-export type SymbolEvidence = Record<string, unknown>;
+export type SymbolEvidence = Record<string, unknown> & { part?: unknown; recovery?: RecoveryAssessment };
 export interface EmbeddedSymbolSource extends SymbolEvidence { resolver: FontPuaResolver }
 
 export interface SymbolFontTable {
@@ -91,50 +92,70 @@ export function symbolCode(code: unknown): number | undefined {
 export function decodeSymbol(font: unknown, code: unknown, embedded?: EmbeddedSymbolSource): [string | undefined, SymbolEvidence] {
   const evidence: SymbolEvidence = { font: font ?? null, sourceCode: code ?? null, encodingReduction: 'none' };
   const value = symbolCode(code);
-  if (value === undefined) return [undefined, evidence];
+  const unresolved = (details: SymbolEvidence, evidenceStatus: 'conflicting' | 'unresolved' = 'unresolved'): [undefined, SymbolEvidence] => [
+    undefined, { ...details, recovery: recoveryAssessment({ sourceLayer: 'original', derivation: 'unresolved',
+      evidenceStatus, decision: 'retain-unresolved' }) },
+  ];
+  if (value === undefined) return unresolved(evidence);
   evidence.codePoint = value < 0 ? `U+-${(-value).toString(16).toUpperCase().padStart(3, '0')}` : symbolMarker(value).slice(1, -1);
   if (value >= 0x100 && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff) && !isPuaCode(value)) {
     evidence.basis = 'source-unicode-codepoint';
+    evidence.recovery = recoveryAssessment({ sourceLayer: 'original', derivation: 'literal', evidenceStatus: 'verified', decision: 'retain-source' });
     return [String.fromCodePoint(value), evidence];
   }
   const table = symbolFontTable(font);
   const declared = { ...evidence };
   const mapped = table && decodeTableValue(table, value, declared);
-  if (!embedded || !isPuaCode(value)) {
-    return [mapped, mapped === undefined ? declared : { ...declared, rule: 'declared-font-map' }];
+  if (!embedded) {
+    if (mapped === undefined) return unresolved(declared);
+    return [mapped, { ...declared, rule: 'declared-font-map', recovery: recoveryAssessment({ sourceLayer: 'original',
+      derivation: 'conventional-mapping', evidenceStatus: 'supported', decision: 'accept' }) }];
   }
   const { resolver, ...source } = embedded;
-  const glyphs = resolver.candidatesByCode(value);
-  const candidates: FontPuaCandidate<SymbolEvidence>[] = glyphs.candidates.map(candidate => ({
+  const glyphs = resolver.candidatesBySymbolCode(value);
+  if (glyphs.binding !== 'bound') return unresolved({ ...declared, ...source, embeddedBinding: glyphs.binding },
+    glyphs.binding === 'conflicting' ? 'conflicting' : 'unresolved');
+  const [glyphId] = resolver.glyphIdsBySymbolCode(value);
+  const actualBytes = glyphId === undefined ? [] : resolver.symbolBytesByGlyphId(glyphId);
+  const sourceByte = table && symbolEncodingByte(table, value);
+  const usesSymbolConvention = mapped !== undefined && sourceByte !== undefined && actualBytes.includes(sourceByte);
+  // Symbol fonts can use a generic PostScript name as a slot label, such as MT Extra's numbersign.
+  const candidates: FontPuaCandidate<SymbolEvidence>[] = glyphs.candidates.filter(candidate =>
+    !usesSymbolConvention || candidate.rule !== 'glyph-name' || candidate.admission).map(candidate => ({
     ...candidate, evidence: { ...evidence, ...source, basis: candidate.rule, ...candidate.evidence },
   }));
-  let tableOffersCandidate = mapped !== undefined;
-  if (table) {
-    for (const [glyphIndex, glyphId] of resolver.glyphIdsByCode(value).entries()) {
-      for (const [byteIndex, byte] of resolver.symbolBytesByGlyphId(glyphId).entries()) {
-        const proof = { ...evidence, ...source, glyphId, basis: 'source-symbol-byte' };
-        const text = decodeTableByte(table, byte, `${table.name} embedded symbol cmap byte`, proof);
-        if (text !== undefined) {
-          tableOffersCandidate = true;
-          candidates.push({ rule: 'source-symbol-byte', text, glyphId, mappedByte: byte,
-            glyphName: table.technicalGlyphNames.get(byte), preference: [Number(value !== 0xf000 + byte), glyphIndex, byteIndex], evidence: proof });
-        }
-      }
+  const embeddedTexts = new Set(candidates.filter(candidate => candidate.admission).map(candidate => candidate.text));
+  let tableConflict = mapped !== undefined && embeddedTexts.size > 0 && !embeddedTexts.has(mapped);
+  let embeddedTableMapping = false;
+  let tableHasEmbeddedReading = false;
+  if (table && glyphId !== undefined) {
+    for (const byte of actualBytes) {
+      const proof = { ...evidence, ...source, glyphId, basis: 'source-symbol-byte' };
+      const text = decodeTableByte(table, byte, `${table.name} embedded symbol cmap byte`, proof);
+      if (text === undefined) continue;
+      tableHasEmbeddedReading = true;
+      const blocked = embeddedTexts.size > 0 && !embeddedTexts.has(text);
+      tableConflict ||= blocked;
+      embeddedTableMapping ||= !blocked && mapped === text;
+      candidates.push({ rule: 'source-symbol-byte', text, glyphId, mappedByte: byte,
+        glyphName: table.technicalGlyphNames.get(byte), admission: 'conventional-mapping', blocked, evidence: proof });
     }
-    if (mapped !== undefined) candidates.push({ rule: 'declared-font-map', text: mapped,
-      mappedByte: symbolEncodingByte(table, value), glyphName: typeof declared.glyphName === 'string' ? declared.glyphName : undefined,
-      evidence: declared });
+    tableConflict ||= mapped !== undefined && tableHasEmbeddedReading && !embeddedTableMapping;
+    if (mapped !== undefined && (tableConflict || embeddedTableMapping || embeddedTexts.has(mapped))) candidates.push({ rule: 'declared-font-map', text: mapped,
+      mappedByte: sourceByte, glyphName: typeof declared.glyphName === 'string' ? declared.glyphName : undefined,
+      admission: 'conventional-mapping', blocked: tableConflict, evidence: declared });
   }
-  const result = selectFontPuaCandidate(candidates, glyphs.countOmittedAlternatives);
-  if (!result) return [undefined, { ...declared, ...source }];
-  const { selected, conflict } = result;
   const { encodingReduction, mappedByte, glyphName, component } = declared;
-  const symbolTable = table && tableOffersCandidate && selected.rule !== 'declared-font-map' ? {
-    canonicalFont: table.name, ...table.evidence, ...(mapped !== undefined && {
-      declaredMapping: { text: mapped, encodingReduction, mappedByte, ...(glyphName !== undefined && { glyphName, component }) },
-    }),
+  const symbolTable = table && mapped !== undefined ? {
+    canonicalFont: table.name, ...table.evidence, ...(tableConflict && { contradicted: true }),
+    declaredMapping: { text: mapped, encodingReduction, mappedByte, ...(glyphName !== undefined && { glyphName, component }) },
   } : undefined;
-  return [selected.text, { ...source, ...selected.evidence, rule: selected.rule, ...(symbolTable && { symbolTable }), ...(conflict && { conflict }) }];
+  const result = decideFontPuaCandidate(candidates, glyphs.countOmittedAlternatives);
+  const { selected, recovery } = result;
+  if (!selected) return [undefined, { ...declared, ...source, ...(symbolTable && { symbolTable }),
+    recovery: tableConflict ? { ...recovery, evidenceStatus: 'conflicting' } : recovery }];
+  return [selected.text, { ...source, ...selected.evidence, rule: selected.rule, recovery,
+    ...(symbolTable && { symbolTable }), ...(result.conflict && { conflict: result.conflict }) }];
 }
 
 export function symbolEncodingByte(table: SymbolFontTable, value: number): number | undefined {

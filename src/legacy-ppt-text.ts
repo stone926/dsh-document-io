@@ -1,10 +1,13 @@
+import { hash } from 'node:crypto';
 import type { CfbStream } from './cfb-file.js';
 import { GDI_CHARSET_SYMBOL } from './font-charset.js';
+import { createFontPuaResolver, FONT_PUA_ALGORITHM, FONT_PUA_MAX_BYTES } from './font-pua.js';
 import { readPptTextRuns, type PptTextRunEvidence } from './legacy-ppt-text-style.js';
 import type { PptChildren, PptLiveSlideReader, PptRecord, PptRecordRange, SlideIdentity } from './legacy-ppt.js';
-import { canonicalSymbolFont, decodeSymbol, isPuaCode, symbolMarker } from './symbol-maps.js';
+import { pptEmbeddedOpenType } from './pptx-fonts.js';
+import { canonicalSymbolFont, decodeSymbol, isPuaCode, symbolMarker, type EmbeddedSymbolSource } from './symbol-maps.js';
 
-export const PPT_TEXT_EVIDENCE_VERSION = 'ppt-live-text-fonts-1';
+export const PPT_TEXT_EVIDENCE_VERSION = 'ppt-live-text-fonts-2';
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_EVIDENCE_BYTES = 32 * 1024 * 1024;
 const MAX_BODIES = 32_000;
@@ -14,6 +17,7 @@ const MAX_AUDIT_FINDINGS = 4096;
 const RT_ENVIRONMENT = 0x03f2;
 const RT_FONT_COLLECTION = 0x07d5;
 const RT_FONT_ENTITY = 0x0fb7;
+const RT_FONT_EMBED = 0x0fb8;
 const RT_DRAWING = 0x040c;
 const RT_ROUNDTRIP_SHAPE_ID = 0x041f;
 const RT_OUTLINE_TEXT_REF = 0x0f9e;
@@ -40,7 +44,9 @@ export interface PptFontEvidence {
   name: string;
   charset: number;
   record: RecordRange;
+  embeddedFaces?: Partial<Record<number, RecordRange | null>>;
 }
+const embeddedPrograms = new WeakMap<PptFontEvidence, Map<number, EmbeddedSymbolSource>>();
 interface ShapeEvidence {
   id: number;
   record: RecordRange;
@@ -84,9 +90,7 @@ export function originalPptSymbolFont(
 ): PptFontEvidence | undefined {
   const refs = run.fonts;
   if (refs.symbolFontRef !== undefined) {
-    const symbol = fonts.get(refs.symbolFontRef);
-    if (symbol && canonicalSymbolFont(symbol.name)) return symbol;
-    return;
+    return fonts.get(refs.symbolFontRef);
   }
   const direct = [refs.fontRef, refs.ansiFontRef].filter((index): index is number => index !== undefined);
   const candidates = direct.map(index => fonts.get(index));
@@ -94,6 +98,16 @@ export function originalPptSymbolFont(
   const canonical = canonicalSymbolFont(font?.name);
   if (font && canonical && candidates.every(candidate => candidate?.charset === GDI_CHARSET_SYMBOL &&
     canonicalSymbolFont(candidate.name) === canonical)) return font;
+}
+
+export function decodeOriginalPptSymbol(font: PptFontEvidence, run: PptTextRunEvidence, hex: string): ReturnType<typeof decodeSymbol> {
+  if (!font.embeddedFaces) return decodeSymbol(font.name, hex);
+  const face = run.fontFace;
+  const program = face === undefined ? undefined : embeddedPrograms.get(font)?.get(face);
+  if (program) return decodeSymbol(font.name, hex, program);
+  return [undefined, { font: font.name, sourceCode: hex, fontFace: face,
+    embeddedFontStatus: face === undefined ? 'ambiguous-face' : 'font-unavailable',
+    ...(face !== undefined && { fontRecord: font.embeddedFaces[face] }) }];
 }
 
 export function summarizeOriginalPptTextEvidence(evidence: PptTextEvidence) {
@@ -119,18 +133,18 @@ export function summarizeOriginalPptTextEvidence(evidence: PptTextEvidence) {
         }
         const run = candidate && at >= candidate.start && offset <= candidate.end ? candidate : undefined;
         const activeFont = run && font;
-        if (!isPuaCode(code) && !(activeFont && code >= 0x20 && code <= 0xff)) continue;
+        if (!isPuaCode(code)) continue;
         findingCount++;
         if (findings.length >= MAX_AUDIT_FINDINGS) continue;
         const codePoint = symbolMarker(code).slice(1, -1);
-        const [decoded] = activeFont ? decodeSymbol(activeFont.name, codePoint.slice(2)) : [];
+        const [decoded, mapping] = activeFont && run ? decodeOriginalPptSymbol(activeFont, run, codePoint.slice(2)) : [];
         findings.push({
           slide: slide.order, slideId: slide.slideId, persistId: slide.persistId,
           ...(body.shape && { shape: body.shape }), ...(body.outlineIndex !== undefined && { outlineIndex: body.outlineIndex }),
           storage: body.storage, record: body.record, ...(body.style && { style: body.style }),
           start: at, end: offset, sourceBytes: originalPptTextBytes(body, at, offset),
           codePoint, ...(run && { run }), ...(activeFont && { fontIndex: activeFont.index }),
-          ...(decoded && { decoded }),
+          ...(decoded && { decoded }), ...(mapping && { mapping }),
         });
       }
     }
@@ -321,6 +335,7 @@ export class PptTextEvidenceReader implements PptLiveSlideReader {
   private bytes = 0;
   private bodies = 0;
   private runs = 0;
+  private fontBytes = 0;
   private readonly wanted?: ReadonlySet<number>;
 
   constructor(private readonly stream: CfbStream, pages?: readonly number[]) {
@@ -340,21 +355,47 @@ export class PptTextEvidenceReader implements PptLiveSlideReader {
       return;
     }
     let index = 0;
+    let currentFont: PptFontEvidence | undefined;
     for (const atom of children(collection)) {
       if (atom.kind === RT_FONT_ENTITY) {
         const font = this.font(atom, index++);
-        if (font) this.fonts.push(font);
+        if (font) {
+          this.fonts.push(font);
+          currentFont = font;
+        }
         else {
           this.issues.add('invalid-font-entry');
           this.fonts.length = 0;
           break;
         }
-      } else if (atom.kind !== 0x0fb8) {
+      } else if (atom.kind === RT_FONT_EMBED && currentFont) {
+        this.fontProgram(atom, currentFont);
+      } else {
         this.issues.add('invalid-font-table');
         this.fonts.length = 0;
         break;
       }
     }
+  }
+
+  private fontProgram(atom: PptRecord, font: PptFontEvidence): void {
+    const face = atom.flags >>> 4;
+    const faces = font.embeddedFaces ??= {};
+    const programs = embeddedPrograms.get(font) ?? new Map<number, EmbeddedSymbolSource>();
+    embeddedPrograms.set(font, programs);
+    if (faces[face] !== undefined) {
+      faces[face] = null;
+      programs.delete(face);
+      return;
+    }
+    const record = faces[face] = pptSourceRange(atom);
+    const size = atom.end - atom.body;
+    if ((atom.flags & 0xf) !== 0 || face > 3 || size > FONT_PUA_MAX_BYTES || this.fontBytes + size > MAX_EVIDENCE_BYTES) return;
+    this.fontBytes += size;
+    const bytes = this.stream.read(atom.body, size), program = pptEmbeddedOpenType(bytes);
+    const resolver = program && createFontPuaResolver(program);
+    if (resolver) programs.set(face, { resolver, fontFace: face, fontRecord: record, embeddedFontSha256: hash('sha256', bytes),
+      embeddedFontAlgorithm: FONT_PUA_ALGORITHM });
   }
 
   private font(atom: PptRecord, index: number): PptFontEvidence | undefined {

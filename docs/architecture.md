@@ -39,7 +39,7 @@ DSH tool (read / read_image / export)
 
 - **配置与预算**：[config.ts](../src/config.ts) 集中定义 `Config`、`DEFAULT_CONFIG`、`resolveConfig` 与 `resolveWorkerHeapMb`。
 - **格式与路由**：[document-formats.ts](../src/document-formats.ts) 统一格式判定；[resource-uri.ts](../src/resource-uri.ts) 统一 `docio://` 路由解析与白名单。
-- **字体与符号**：`font-sfnt.ts`（SFNT/TTC/WOFF/WOFF2 解析）、`font-charset.ts`（字符集与跨区域别名）、`font-catalog.ts`（跨平台系统/用户字体索引）、`font-theme.ts`（DrawingML 主题字体）、`symbol-maps.ts`（锁定符号编码表）、`font-pua.ts` 与 `font-pua-policy.ts`（嵌入字面与候选排序）。
+- **字体与符号**：`font-sfnt.ts`（SFNT/TTC/WOFF/WOFF2 解析）、`font-charset.ts`（字符集与跨区域别名）、`font-catalog.ts`（跨平台系统/用户字体索引）、`font-theme.ts`（DrawingML 主题字体）、`symbol-maps.ts`（锁定符号编码表）、`font-pua.ts` 与 `font-pua-policy.ts`（嵌入字面、名义映射与候选消歧）。`recovery-policy.ts` 记录请求的恢复模式、规则版本与决策性质。阅读配方将模式及规则版本绑定到具体文档版本，搜索、续读与阅读导出使用该版本的投影。
 - **表格与阅读语义**：`table-semantics.ts`、`reading-semantics.ts`、`grid.ts`、`cell-records.ts`、`table-records.ts`、`merge-sweep.ts`。
 - **图像容器与编码**：`sharp-runtime.ts`、`original-image.ts`、`image-delivery.ts`、`office-static-image.ts`、`office-bitmap.ts`、`office-gdiplus.ts`、`office-metafile-svg.ts`。
 - **底层容器与压缩**：`zip-inflate.ts`、`xlsx-zip.ts`、`opc-paths.ts`、`cfb-file.ts`、`cfb-directory.ts`、`xml-feed.ts`、`stored-text.ts`、`bounded-tasks.ts`。

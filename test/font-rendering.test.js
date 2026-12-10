@@ -13,6 +13,7 @@ import { extractTtcFace, inspectFontBuffer, parseCmap, sfntTableBuffers, validat
 import { rasterizeWindowsMetafileWithFonts, windowsMetafileBackend } from '../dist/office-gdiplus.js';
 import { inspectMetafileFonts } from '../dist/office-metafile-inspect.js';
 import { rasterizeMetafileSvg, renderMetafileToSvg } from '../dist/office-metafile-svg.js';
+import { SvgFontResolver } from '../dist/office-metafile-svg-shared.js';
 import { nativePdfRasterHealth, renderNativePdfPage } from '../dist/pdfium-raster.js';
 import { parsePresentation } from '../dist/pptx-parser.js';
 import { docBinaryOperation } from '../dist/doc-binary-operations.js';
@@ -20,6 +21,7 @@ import { canonicalSymbolFont, decodeSymbol, symbolFontTable } from '../dist/symb
 import { projectWordReading } from '../dist/word-projector.js';
 import { buildWordGraph } from '../dist/word-graph-build.js';
 import { readXlsxWorkbook } from '../dist/xlsx-package.js';
+import { exportDelimited, exportWorkbookPortable } from '../dist/grid.js';
 import { blueEmf, redWmf } from './office-image-fixtures.js';
 import { buildLimits } from './word-docx-fixture.js';
 
@@ -201,6 +203,12 @@ test('SFNT parser validates containers, parses names/OS2/cmap, and extracts TTC 
 });
 
 test('font charset utilities decode GDI/PDF raw CJK names and match cross-locale aliases', () => {
+  const korean = Buffer.from([0x88, 0x61]);
+  assert.equal(decodeGdiText(korean, 129), '늏');
+  assert.equal(decodeGdiText(korean, 130), '가');
+  assert.equal(decodeGdiText(Buffer.from('84428461d3bdf7d3d932', 'hex'), 130), 'ㄱㅏ힣漢、');
+  assert.equal(decodeGdiFaceName(Buffer.from('886100', 'hex'), 130), '가');
+  assert.equal(decodeGdiText(Buffer.from('847f41', 'hex'), 130), '\ufffd\x7fA');
   const gbkSongti = Buffer.from([0xcb, 0xce, 0xcc, 0xe5]);
   assert.equal(decodeGdiFaceName(gbkSongti, 134), '宋体');
   assert.equal(decodeGdiFaceName(gbkSongti, 0), '宋体');
@@ -235,6 +243,30 @@ test('MT Extra symbol map decodes verified MathType codepoints and leaves unveri
   assert.equal(decodeSymbol('MT Extra', '36')[0], undefined);
   assert.equal(decodeSymbol('Symbol', 'F0BD')[0], '⏐');
   assert.equal(decodeSymbol('Symbol', 'F0BE')[0], '⎯');
+});
+
+test('WMF inspection and preview dispatch Korean byte records through the active LOGFONT', async () => {
+  const bytes = buildPlaceableWmf([
+    wmfCreateFont(Buffer.from('Batang\0'), -200, 129), wmfRecord(0x012d, Buffer.from([0, 0])),
+    wmfExtTextOut(10, 80, Buffer.from([0x88, 0x61])),
+    wmfCreateFont(Buffer.from('Batang\0'), -200, 130), wmfRecord(0x012d, Buffer.from([1, 0])),
+    wmfExtTextOut(300, 80, Buffer.from([0x88, 0x61])),
+  ]);
+  const { fonts } = inspectMetafileFonts(bytes);
+  assert.deepEqual(fonts.find(font => font.charset === 129).sampleCodePoints, [0xb28f]);
+  assert.deepEqual(fonts.find(font => font.charset === 130).sampleCodePoints, [0xac00]);
+  const { svg } = await renderMetafileToSvg(bytes, 300, 100);
+  assert.ok(svg.includes('늏') && svg.includes('가'));
+});
+
+test('a private GDI symbol byte needs its own rendering slot and a Unicode record retains its literal', async () => {
+  const cmap = parseCmap(sfntTableBuffers(buildMinimalTtf('Private GDI', [0xf041, 0x62], true), 0).get(0x636d6170));
+  const font = { charset: 2, faceName: 'Private GDI', weight: 400, italic: false };
+  const resolver = new SvgFontResolver({ findExact: async () => ({ isSymbol: true }), cmapOf: async () => cmap });
+  assert.equal((await resolver.decodeRun(font, Buffer.from('Ab4'))).text, '\uf041b□');
+  assert.equal((await resolver.decodeRun(font, 'Ab4')).text, 'Ab4');
+  const missing = new SvgFontResolver({ findExact: async () => undefined });
+  assert.equal((await missing.decodeRun(font, Buffer.from('A'))).text, '□');
 });
 
 test('cross-platform metafile-svg renders calibration WMF/EMF and MathType formulas with dx and CJK text', async () => {
@@ -365,15 +397,30 @@ test('XLSX decodes Wingdings rich-text runs and cell-style symbol fonts while pr
     'xl/_rels/workbook.xml.rels': Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`),
     'xl/styles.xml': Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><name val="Calibri"/></font><font><name val="Symbol"/></font></fonts><cellXfs count="2"><xf fontId="0" numFmtId="0"/><xf fontId="1" numFmtId="0"/></cellXfs></styleSheet>`),
     'xl/sharedStrings.xml': Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="3" uniqueCount="3"><si><r><rPr><rFont val="Wingdings"/></rPr><t>&#xF076;</t></r><r><rPr><rFont val="Calibri"/></rPr><t> item</t></r></si><si><t>a&#xF8EB;</t></si><si><t>v</t></si></sst>`),
-    'xl/worksheets/sheet1.xml': Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s" s="1"><v>1</v></c><c r="C1" t="s" s="0"><v>2</v></c><c r="D1" s="1"><v>42</v></c></row></sheetData></worksheet>`),
+    'xl/worksheets/sheet1.xml': Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s" s="1"><v>1</v></c><c r="C1" t="s" s="0"><v>2</v></c><c r="D1" s="1"><v>42</v></c><c r="E1" t="str"><f>&quot;&#xE100;&quot;</f><v>&#xE100;</v></c><c r="F1" t="inlineStr"><is><t>[U+E100]</t></is></c></row></sheetData></worksheet>`),
   };
   const { book } = await readXlsxWorkbook(Buffer.from(zipSync(parts)), DEFAULTS);
   const cells = book.sheets[0].cells;
-  assert.equal(cells.find(c => c.address === 'A1').value, '❖ item');
-  assert.equal(cells.find(c => c.address === 'B1').value, 'α⎛');
-  assert.equal(cells.find(c => c.address === 'B1').rawValue, 'a\uf8eb');
+  assert.equal(cells.find(c => c.address === 'A1').readingValue, '❖ item');
+  assert.equal(cells.find(c => c.address === 'A1').value, '\uf076 item');
+  assert.equal(cells.find(c => c.address === 'B1').readingValue, 'a⎛');
+  assert.equal(cells.find(c => c.address === 'B1').value, 'a\uf8eb');
   assert.equal(cells.find(c => c.address === 'C1').value, 'v');
   assert.equal(cells.find(c => c.address === 'D1').value, '42');
+  const formula = cells.find(c => c.address === 'E1');
+  assert.equal(formula.formula, '="\ue100"');
+  assert.equal(formula.cached.value, '\ue100');
+  assert.equal(formula.cached.readingValue, '[U+E100]');
+  assert.equal(formula.unresolvedSymbols[0].scalarIndex, 0);
+  const literal = cells.find(c => c.address === 'F1');
+  assert.equal(literal.value, '[U+E100]');
+  assert.equal(literal.unresolvedSymbols, undefined);
+  const normalized = await readXlsxWorkbook(Buffer.from(zipSync(parts)), DEFAULTS, undefined, 'normalized-file');
+  const mapped = normalized.book.sheets[0].cells.find(c => c.address === 'A1').symbolMappings[0];
+  assert.equal(mapped.recovery.sourceLayer, 'normalized');
+  const opts = { selection: { sheet: book.sheets[0].name } };
+  assert.match(exportWorkbookPortable(book, opts, 'markdown'), /a⎛/u);
+  assert.match(exportDelimited(book, ',', opts).bytes.toString(), /\uf076 item,a\uf8eb,v,42/u);
 });
 
 test('PPTX decodes Wingdings buChar bullets along the list style inheritance chain', async t => {

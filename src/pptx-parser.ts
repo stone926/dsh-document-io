@@ -73,8 +73,8 @@ export async function parsePresentation(source: string, outputDir: string, confi
   const pictures = new PptxPictures(pkg.archive, config, signal);
   try {
     const embeddedDocuments = new PptxOleDocuments(pkg, config, outputDir, bytes => output.reserveEmbedded(bytes), embeddedDepth, signal, Boolean(original));
-    const reader = new PptxSlideReader(pkg, pictures, new PptxEmbeddedWords(pkg, config, signal), new PptxOleMath(pkg, config),
-      embeddedDocuments);
+    const reader = new PptxSlideReader(pkg, pictures, new PptxEmbeddedWords(pkg, config, signal), new PptxOleMath(pkg, config, Boolean(original)),
+      embeddedDocuments, Boolean(original));
     for (const number of pages) {
       pkg.check();
       const originalSlide = originalSlides.get(number);

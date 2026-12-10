@@ -92,6 +92,7 @@ export async function renderDocumentImage(
   pagesSelection?: PageSelection,
   dpi?: number,
 ): Promise<ImageReadResult> {
+  const recoveryMode = service.config?.recoveryMode ?? caps.recoveryMode;
   const path = args.file_path;
   const format = documentFormat(path);
   const operation = deadline(exec, caps.totalTimeoutMs);
@@ -117,6 +118,7 @@ export async function renderDocumentImage(
     const workspace = callingWorkspace(exec);
     const renderInput = {
       source,
+      recoveryMode,
       format: sourceFormat ?? '',
       workspace,
       modelRead: true as const,

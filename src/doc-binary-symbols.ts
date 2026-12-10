@@ -25,9 +25,12 @@ interface DocBinaryFont {
 
 interface ParsedChpxRun {
   symbol?: { ftc: number; charCode: number };
-  ftcAscii?: number;
   ftcOther?: number;
   ftcFe?: number;
+  ftcBi?: number;
+  fontHint?: number;
+  bidi?: number;
+  complex?: number;
 }
 
 export type DocBinarySymbolResult =
@@ -81,12 +84,18 @@ function parseChpxRun(raw: Buffer): ParsedChpxRun {
     if (operandOffset + size > raw.length) break;
     if (opcode === 0x6a09 && size === 4) {
       result.symbol = { ftc: raw.readUInt16LE(operandOffset), charCode: raw.readUInt16LE(operandOffset + 2) };
-    } else if (opcode === 0x4a4f && size === 2) {
-      result.ftcAscii = raw.readUInt16LE(operandOffset);
     } else if (opcode === 0x4a50 && size === 2) {
       result.ftcFe = raw.readUInt16LE(operandOffset);
     } else if (opcode === 0x4a51 && size === 2) {
       result.ftcOther = raw.readUInt16LE(operandOffset);
+    } else if (opcode === 0x4a5e && size === 2) {
+      result.ftcBi = raw.readUInt16LE(operandOffset);
+    } else if (opcode === 0x286f && size === 1) {
+      result.fontHint = raw[operandOffset];
+    } else if (opcode === 0x085a && size === 1) {
+      result.bidi = raw[operandOffset];
+    } else if (opcode === 0x0882 && size === 1) {
+      result.complex = raw[operandOffset];
     }
     cursor = operandOffset + size;
   }
@@ -130,7 +139,8 @@ export class DocBinarySymbolResolver {
     const hex = charCode.toString(16).toUpperCase().padStart(4, '0');
     if (font && canonicalSymbolFont(font.name)) {
       const [text, evidence] = decodeSymbol(font.name, hex);
-      if (text !== undefined) return { kind: 'decoded', text, font: font.name, charCode: hex, evidence };
+      if (text !== undefined) return { kind: 'decoded', text, font: font.name, charCode: hex,
+        evidence: { ...evidence, fontResolution: { status: 'resolved', slot: 'symbol', fontIndex: font.index, name: font.name } } };
       return { kind: 'unmapped', marker: `[DOC symbol ${font.name} U+${hex}]`, font: font.name, charCode: hex };
     }
     if (font && font.charset !== 2 && charCode >= 0x20 && !(charCode >= 0xd800 && charCode <= 0xdfff) && !isPuaCode(charCode)) {
@@ -142,12 +152,16 @@ export class DocBinarySymbolResolver {
 
   resolvePua(cp: number, fc: number, width: number, code: number): DocBinarySymbolResult | undefined {
     const run = this.chpxAt(cp, fc, width);
-    const ftc = run?.ftcOther ?? run?.ftcAscii ?? run?.ftcFe;
+    if (!run || (run.bidi ?? 0) > 1 || (run.complex ?? 0) > 1) return undefined;
+    const hint = run.bidi || run.complex ? 2 : run.fontHint ?? 0;
+    const slot = hint === 0 ? 'hAnsi' : hint === 1 ? 'eastAsia' : hint === 2 ? 'cs' : undefined;
+    const ftc = slot === 'hAnsi' ? run.ftcOther : slot === 'eastAsia' ? run.ftcFe : slot === 'cs' ? run.ftcBi : undefined;
     const font = ftc !== undefined ? this.fonts[ftc] : undefined;
     const hex = code.toString(16).toUpperCase().padStart(4, '0');
     if (font && canonicalSymbolFont(font.name)) {
       const [text, evidence] = decodeSymbol(font.name, hex);
-      if (text !== undefined) return { kind: 'decoded', text, font: font.name, charCode: hex, evidence };
+      if (text !== undefined) return { kind: 'decoded', text, font: font.name, charCode: hex,
+        evidence: { ...evidence, fontResolution: { status: 'resolved', slot, fontIndex: font.index, name: font.name } } };
       return { kind: 'unmapped', marker: `[U+${hex}]`, font: font.name, charCode: hex };
     }
     return undefined;

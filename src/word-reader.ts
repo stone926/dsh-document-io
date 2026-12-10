@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { DEFAULT_CONFIG, resolveWorkerHeapMb } from './config.js';
 import { DocumentError, aborted, abortError } from './errors.js';
-import { ADOBE_GLYPH_LIST_FILE } from './font-pua.js';
+import { ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE } from './font-pua.js';
 import { NodeDocumentJobs } from './node-document-jobs.js';
 import { windowsMetafileBackend } from './office-gdiplus.js';
 import { crossPlatformMetafileBackend } from './office-metafile-svg.js';
@@ -16,6 +16,7 @@ import { ownBytes, receivedBytes } from './thread-bytes.js';
 import { isPngOf } from './word-preview.js';
 import type { WordBodyRequest, WordBodyResult, WordBuildRequest, WordBuildResult, WordBuiltFile, WordBuiltGraph, WordEvidenceRequest, WordEvidenceResult, WordStoredFile, WordPreviewRequest, WordReaderClient, WordXmlTarget } from './word-reader-types.js';
 import type { WordTask, WordWorkerConfig, WordWorkerInput, WordWorkerOutput } from './word-worker.js';
+import { currentRecoveryMode, RECOVERY_POLICY_VERSION } from './recovery-policy.js';
 
 const workerUrl = new URL('./word-worker.js', import.meta.url);
 
@@ -26,7 +27,7 @@ async function implementationDigest(): Promise<string> {
   };
   const modules = fileURLToPath(new URL('./', workerUrl));
   await add(modules, (await readdir(modules)).filter(name => /^(word-.*|doc-.*|font-.*|office-worker|office-math-.*|cfb-.*|office-image-.*|office-static-.*|office-bitmap|office-gdiplus|office-gdi-fonts|office-metafile(?:-[^/]+)?|(?:original|gif|jpeg|png|webp)-image|image-(?:delivery|exif)|sharp-(installation|runtime)|package-identity|png-animation|xlsx-zip|zip-inflate|xml-feed|opc-paths|symbol-maps|value-interner)\.js$/.test(name)));
-  for (const asset of [SYMBOL_MAPS_FILE, ADOBE_GLYPH_LIST_FILE]) hash.update(await readFile(asset));
+  for (const asset of [SYMBOL_MAPS_FILE, ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE]) hash.update(await readFile(asset));
   return hash.digest('hex');
 }
 
@@ -85,12 +86,13 @@ export class WordReader implements WordReaderClient {
 
   async fingerprint(signal?: AbortSignal): Promise<string> {
     aborted(signal);
+    const recoveryMode = currentRecoveryMode(this.config.recoveryMode);
     const [implementation, sharp] = await Promise.all([
       this.implementation ??= implementationDigest().catch(error => { this.implementation = undefined; throw error; }),
       sharpInstallationIdentity(),
     ]);
     aborted(signal);
-    return createHash('sha256').update(JSON.stringify({ implementation, unicode: process.versions.unicode,
+    return createHash('sha256').update(JSON.stringify({ implementation, unicode: process.versions.unicode, recoveryMode, recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
       settings: this.settings, sharp, windowsMetafile: windowsMetafileBackend ?? null, crossPlatformMetafile: crossPlatformMetafileBackend })).digest('hex');
   }
 
@@ -152,6 +154,7 @@ export class WordReader implements WordReaderClient {
     graphReady?: (graph: WordBuiltGraph) => void): Promise<unknown> {
     const signal = caller ? AbortSignal.any([caller, this.controller.signal]) : this.controller.signal;
     aborted(signal);
+    const recoveryMode = task.op === 'preview' ? 'strict' : currentRecoveryMode(this.config.recoveryMode);
     return this.jobs.run(async () => {
       aborted(signal);
       if (this.releaseIdlePdf) {
@@ -213,7 +216,7 @@ export class WordReader implements WordReaderClient {
           worker.once('error', failed).once('exit', exited).on('message', message);
           signal.addEventListener('abort', cancel, { once: true });
           if (signal.aborted) cancel();
-          else post({ task, config: this.settings }, transfer);
+          else post({ task, config: this.settings, recoveryMode }, transfer);
         });
       } finally {
         if (reusable && !signal.aborted && this.live === worker) {

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { DocArtifactBudgetError } from './doc-binary-artifacts.js';
 import type { OriginalDocInventory } from './doc-binary-inventory.js';
-import { DocBinaryTextError, type DocTextPieces } from './doc-binary-pieces.js';
+import { decodeDocCompressedByte, DocBinaryTextError, type DocTextPieces } from './doc-binary-pieces.js';
 import { DOC_ARTIFACT_LIMIT, type DocBinaryConfig, type OriginalDocSource } from './doc-binary-source.js';
 import { createDocBinarySymbolResolver, type DocBinarySymbolResolver } from './doc-binary-symbols.js';
 import { publishDocFieldPicture } from './doc-field-picture.js';
@@ -15,19 +15,6 @@ interface StreamRange { pieceIndex: number; offset: number; byteLength: number }
 interface TextUnit { cp: number; code: number; compressed: boolean; range: StreamRange }
 
 const hex = (value: number, length: number) => value.toString(16).toUpperCase().padStart(length, '0');
-
-const DOC_COMPRESSED_CP1252 = new Map<number, number>([
-  [0x82, 0x201a], [0x83, 0x0192], [0x84, 0x201e], [0x85, 0x2026], [0x86, 0x2020], [0x87, 0x2021],
-  [0x88, 0x02c6], [0x89, 0x2030], [0x8a, 0x0160], [0x8b, 0x2039], [0x8c, 0x0152],
-  [0x91, 0x2018], [0x92, 0x2019], [0x93, 0x201c], [0x94, 0x201d], [0x95, 0x2022], [0x96, 0x2013],
-  [0x97, 0x2014], [0x98, 0x02dc], [0x99, 0x2122], [0x9a, 0x0161], [0x9b, 0x203a], [0x9c, 0x0153],
-  [0x9f, 0x0178],
-]);
-
-export function decodeDocCompressedByte(byte: number): number | undefined {
-  if (byte < 0x80 || byte >= 0xa0) return byte;
-  return DOC_COMPRESSED_CP1252.get(byte);
-}
 
 class BinaryBody {
   private readonly counts = new Map<string, number>();
@@ -57,7 +44,7 @@ class BinaryBody {
   }
 
   object(kind: string, text: string | undefined, ranges: StreamRange[], cpStart: number, cpEnd: number,
-    parent?: WordObject, { excluded = false, partial = false, generated = false } = {}): WordObject {
+    parent?: WordObject, { excluded = false, partial = false, generated = false, symbols = [] as Record<string, unknown>[] } = {}): WordObject {
     if (this.graph.objects.length >= this.maxObjects) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Binary Word graph exceeds its object budget.');
     const { sha256 } = this.source;
     const ordinal = (this.counts.get(kind) ?? 0) + 1;
@@ -75,7 +62,8 @@ class BinaryBody {
     this.graph.objects.push(item);
     (parent?.childIds ?? this.story.rootIds).push(sourceId);
     if (text !== undefined) {
-      this.reading(item, 'text', text, partial || generated, { backend: 'ms-doc-live-text-pieces', activation: 'none', fields: 'saved-results-only' });
+      this.reading(item, 'text', text, partial || generated, { backend: 'ms-doc-live-text-pieces', activation: 'none', fields: 'saved-results-only',
+        ...(symbols.length && { symbols }) });
     }
     return item;
   }
@@ -180,6 +168,7 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
   config: DocBinaryConfig): Promise<void> {
   let paragraph = body.object('paragraph', undefined, [], 0, 0);
   let buffered: string[] = [], ranges: StreamRange[] = [], groupStart = 0, groupEnd = 0, groupExcluded = false, groupPartial = false;
+  let symbolFacts: Record<string, unknown>[] = [];
   const fields: boolean[] = [], { mappedResults, mappedEq } = admittedFields(entries, body.source.sha256);
   let symbolsChecked = false;
   let symbols: DocBinarySymbolResolver | undefined;
@@ -194,13 +183,16 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
 
   function flush() {
     if (buffered.length) {
-      body.object('text', buffered.join(''), ranges, groupStart, groupEnd, paragraph, { excluded: groupExcluded, partial: groupPartial });
+      body.object('text', buffered.join(''), ranges, groupStart, groupEnd, paragraph,
+        { excluded: groupExcluded, partial: groupPartial, symbols: symbolFacts });
       buffered = [];
       ranges = [];
+      symbolFacts = [];
     }
   }
 
-  function add(value: string, cp: number, width: number, sourceRanges: StreamRange[], excluded: boolean, uncertain = false) {
+  function add(value: string, cp: number, width: number, sourceRanges: StreamRange[], excluded: boolean, uncertain = false,
+    symbol?: Record<string, unknown>) {
     if (groupExcluded !== excluded || buffered.length >= 2048) flush();
     if (!buffered.length) {
       groupStart = cp;
@@ -210,6 +202,7 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
     groupEnd = cp + width;
     groupPartial ||= uncertain;
     buffered.push(value);
+    if (symbol) symbolFacts.push({ cp, width, ...symbol });
     for (const span of sourceRanges) {
       const last = ranges.at(-1);
       if (last && span.pieceIndex === last.pieceIndex && span.offset === last.offset + last.byteLength) last.byteLength += span.byteLength;
@@ -232,7 +225,8 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
         const scalar = String.fromCharCode(old.unit.code, code);
         const point = scalar.codePointAt(0)!;
         const unresolved = isPuaCode(point);
-        add(unresolved ? symbolMarker(point) : scalar, old.unit.cp, 2, [old.unit.range, range], old.excluded, unresolved);
+        add(unresolved ? symbolMarker(point) : scalar, old.unit.cp, 2, [old.unit.range, range], old.excluded, unresolved,
+          unresolved ? { sourceCode: point, kind: 'unmapped' } : undefined);
         continue;
       }
       utf16Invalid(old.unit, old.excluded);
@@ -287,9 +281,9 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
     } else if (code === 0x28) {
       const resolved = getSymbols()?.resolvePlaceholder(cp, range.offset, range.byteLength);
       if (resolved?.kind === 'decoded') {
-        add(resolved.text, cp, 1, [range], excluded);
+        add(resolved.text, cp, 1, [range], excluded, false, { sourceCode: code, ...resolved });
       } else if (resolved?.kind === 'unmapped') {
-        add(resolved.marker, cp, 1, [range], excluded, true);
+        add(resolved.marker, cp, 1, [range], excluded, true, { sourceCode: code, ...resolved });
         const key = `${resolved.font}\0${resolved.charCode}`;
         if (!unmappedSymbols.has(key) && unmappedSymbols.size < 64) {
           unmappedSymbols.add(key);
@@ -303,9 +297,9 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
     } else if (!compressed && isPuaCode(code)) {
       const resolved = getSymbols()?.resolvePua(cp, range.offset, range.byteLength, code);
       if (resolved?.kind === 'decoded') {
-        add(resolved.text, cp, 1, [range], excluded);
+        add(resolved.text, cp, 1, [range], excluded, false, { sourceCode: code, ...resolved });
       } else {
-        add(symbolMarker(code), cp, 1, [range], excluded, true);
+        add(symbolMarker(code), cp, 1, [range], excluded, true, { sourceCode: code, kind: 'unmapped', ...resolved });
       }
     } else if (code >= 9 && code <= 12) {
       add(code === 9 ? '\t' : code === 12 ? '[DOC page break]' : '\n', cp, 1, [range], excluded, code === 12);

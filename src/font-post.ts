@@ -21,18 +21,23 @@ multiply onesuperior twosuperior threesuperior onehalf onequarter threequarters 
 Idotaccent Scedilla scedilla Cacute cacute Ccaron ccaron dcroat
 `.trim().split(/\s+/);
 
-type GlyphNames = (glyphId: number) => string | undefined;
+type GlyphNames = (glyphId: number) => { name: string; standard: boolean } | undefined;
+
+function standardName(index: number): ReturnType<GlyphNames> {
+  const name = MAC_GLYPH_NAMES[index];
+  return name === undefined ? undefined : { name, standard: true };
+}
 
 export function parsePostGlyphNames(table: Buffer | undefined, glyphCount: number): GlyphNames | undefined {
   if (!table || table.length < 32) return;
   const version = table.readUInt32BE(0);
   if (version === 0x00010000 && glyphCount === MAC_GLYPH_NAMES.length) {
-    return glyphId => MAC_GLYPH_NAMES[glyphId];
+    return standardName;
   }
   if (table.length < 34 || table.readUInt16BE(32) !== glyphCount) return;
   if ((version === 0x00025000 || version === 0x00028000) && table.length >= 34 + glyphCount) {
     const offsets = Buffer.from(table.subarray(34, 34 + glyphCount));
-    return glyphId => MAC_GLYPH_NAMES[glyphId + offsets.readInt8(glyphId)];
+    return glyphId => standardName(glyphId + offsets.readInt8(glyphId));
   }
   let offset = 34 + glyphCount * 2;
   if (version !== 0x00020000 || offset > table.length) return;
@@ -54,6 +59,8 @@ export function parsePostGlyphNames(table: Buffer | undefined, glyphCount: numbe
   }
   return glyphId => {
     const index = indices[glyphId]!;
-    return index < MAC_GLYPH_NAMES.length ? MAC_GLYPH_NAMES[index] : custom[index - MAC_GLYPH_NAMES.length];
+    if (index < MAC_GLYPH_NAMES.length) return standardName(index);
+    const name = custom[index - MAC_GLYPH_NAMES.length];
+    return name === undefined ? undefined : { name, standard: false };
   };
 }

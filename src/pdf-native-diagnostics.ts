@@ -2,6 +2,7 @@ import { describeFontPuaConflict } from './font-pua-diagnostics.js';
 import type { PdfLayoutAudit } from './pdf-native-layout.js';
 import type { PdfPuaAudit, PuaMapping } from './pdf-native-pua.js';
 import { isPdfWhitespace } from './pdf-native-source.js';
+import type { PdfGlyphReading } from './pdf-native-glyph-readings.js';
 
 const GLYPH_CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
 const DIRECTION_CONTROL = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
@@ -32,10 +33,12 @@ export interface PdfDeclarationIssues {
 
 export const PDF_PUA_CONFLICT_CODE = 'SYMBOL_PUA_CONFLICT';
 
-export function pdfPuaConflictAlert(mappings: readonly Pick<PuaMapping, 'conflict' | 'sourceCodepoint'>[]): PdfDiagnosticAlert | undefined {
-  let first: Pick<PuaMapping, 'conflict' | 'sourceCodepoint'> | undefined, count = 0;
+type PuaConflictMapping = Pick<PuaMapping, 'conflict' | 'sourceCodepoint' | 'recovery'>;
+
+export function pdfPuaConflictAlert(mappings: readonly PuaConflictMapping[]): PdfDiagnosticAlert | undefined {
+  let first: PuaConflictMapping | undefined, count = 0;
   for (const mapping of mappings) {
-    if (!mapping.conflict) continue;
+    if (!mapping.conflict || mapping.recovery?.derivation === 'heuristic') continue;
     first ??= mapping;
     count++;
   }
@@ -46,16 +49,19 @@ export function pdfPuaConflictAlert(mappings: readonly Pick<PuaMapping, 'conflic
 }
 
 export function pdfPageDiagnostics(text: string, page: number, pua: PdfPuaAudit, layout: PdfLayoutAudit, unicodeMappingErrors: number,
-  declarationIssues?: PdfDeclarationIssues, declaredEmpty = false, decodedControlOffsets?: ReadonlySet<number>) {
+  declarationIssues?: PdfDeclarationIssues, declaredEmpty = false, decodedControlOffsets?: ReadonlySet<number>,
+  glyphReadings: readonly PdfGlyphReading[] = []) {
   const counts: PdfCharacterCounts = { characters: 0, nonWhitespaceCharacters: 0, replacementCharacters: 0,
     privateUseCharacters: pua.rawPrivateUseCharacters, controlCharacters: 0, directionControls: 0, noncharacters: 0,
     unicodeMappingErrors, decodedPrivateUseCharacters: pua.decodedPrivateUseCharacters, unresolvedPrivateUseCharacters: pua.unresolvedPrivateUseCharacters };
+  const unresolvedGlyphOffsets = new Set(glyphReadings.flatMap(glyph => glyph.reason === 'unresolved-font-code' ? [glyph.sourceOffsetUtf16] : []));
   let offset = 0;
   for (const character of text) {
     const start = offset;
     offset += character.length;
     counts.characters++;
     if (!isPdfWhitespace(character)) counts.nonWhitespaceCharacters++;
+    if (unresolvedGlyphOffsets.has(start)) continue;
     if (character === '\ufffd') counts.replacementCharacters++;
     else if (GLYPH_CONTROL.test(character)) {
       if (!decodedControlOffsets?.has(start)) counts.controlCharacters++;
@@ -75,10 +81,12 @@ export function pdfPageDiagnostics(text: string, page: number, pua: PdfPuaAudit,
     [counts.unicodeMappingErrors, 'PDF_UNICODE_MAPPING_ERRORS', 'The native text backend encountered invalid or missing Unicode mappings. Verify the page image.'],
   ];
   for (const [count, code, message] of losses) if (count) alerts.push({ count, code, message });
+  if (glyphReadings.length) alerts.push({ code: 'PDF_FONT_ENCODING_UNVERIFIED', count: glyphReadings.length,
+    message: 'Some text positions have unresolved font codes or questionable Unicode declarations. Verify the page image and source map.' });
   const semanticQuality: PdfSemanticQuality = alerts.length ? 'known-loss' : 'not-verified';
   if (counts.directionControls) alerts.push({ code: 'PDF_DIRECTION_CONTROLS', severity: 'info', count: counts.directionControls,
     message: 'Direction controls in the page reading appear as \\uXXXX escapes.' });
-  if (counts.decodedPrivateUseCharacters) alerts.push({ code: 'SYMBOL_PUA_DECODED', severity: 'info',
+  if (pua.mappings.some(mapping => mapping.recovery?.derivation !== 'heuristic')) alerts.push({ code: 'SYMBOL_PUA_DECODED', severity: 'info',
     message: 'Private-use characters were decoded using source font evidence. The raw text and mapping evidence are retained.' });
   const conflict = pdfPuaConflictAlert(pua.mappings);
   if (conflict) alerts.push(conflict);
@@ -86,5 +94,6 @@ export function pdfPageDiagnostics(text: string, page: number, pua: PdfPuaAudit,
     message: declarationIssues.sourceInspectionUnavailable
       ? 'Source declaration inspection was unavailable for this page. The reading uses the native extraction.'
       : 'Some text declarations could not be independently located. The page diagnostics give the extent of declaration coverage.' });
-  return { page, semanticQuality, counts, alerts, pua, layout, ...(declarationIssues && { declarationIssues }) };
+  return { page, semanticQuality, counts, alerts, pua, layout, ...(declarationIssues && { declarationIssues }),
+    ...(glyphReadings.length && { glyphReadings }) };
 }

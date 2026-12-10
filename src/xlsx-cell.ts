@@ -1,5 +1,5 @@
 import type { CellValue, WorkbookCell } from './grid-types.js';
-import { canonicalSymbolFont, decodeSymbol, hasPua, isPuaCode, symbolMarker, type SymbolEvidence } from './symbol-maps.js';
+import { decodeSymbol, hasPua, isPuaCode, symbolMarker, type SymbolEvidence } from './symbol-maps.js';
 import { xlsxCorrupt } from './xlsx-budget.js';
 import { excelDateFormat, normalizeExcelDate, validIsoDate } from './xlsx-cell-date.js';
 import type { ExcelDateSystem } from './xlsx-cell-date.js';
@@ -9,14 +9,13 @@ import type { SpreadsheetTextRun, XlsxXmlTag } from './xlsx-xml.js';
 export type SharedStringEntry = string | { value: string; runs: readonly SpreadsheetTextRun[] };
 type ValueKind = 'blank' | 'string' | 'boolean' | 'date' | 'error' | 'number';
 interface ParsedValue { kind: ValueKind; value?: string | boolean; runs?: readonly SpreadsheetTextRun[] }
-interface CellCache extends CellValue { numericEncoding?: 'decimal-lexeme'; rawValue?: string }
+interface CellCache extends CellValue { numericEncoding?: 'decimal-lexeme' }
 
 export interface XlsxCell extends WorkbookCell {
   sheet: string;
   hiddenRow: boolean;
   hiddenColumn: boolean;
   cached?: CellCache;
-  rawValue?: string;
   symbolMappings?: SymbolEvidence[];
   unresolvedSymbols?: SymbolEvidence[];
   formulaMetadata?: Record<string, string>;
@@ -38,12 +37,11 @@ export interface XlsxCellRecord {
   formula?: { text?: string; attributes: Record<string, string> };
 }
 
-function decodeWorkbookString(value: string, runs: readonly SpreadsheetTextRun[] | undefined, cellFont: string | undefined): {
+function decodeWorkbookString(value: string, runs: readonly SpreadsheetTextRun[] | undefined, cellFont: string | undefined, origin: string): {
   text: string; mappings: SymbolEvidence[]; unresolved: SymbolEvidence[];
 } | undefined {
+  if (!hasPua(value)) return undefined;
   const segments = runs ?? [{ text: value, font: cellFont }];
-  const hasSymbol = segments.some(segment => canonicalSymbolFont(segment.font ?? cellFont) !== undefined);
-  if (!hasSymbol && !hasPua(value)) return undefined;
   const pieces: string[] = [];
   const mappings: SymbolEvidence[] = [];
   const unresolved: SymbolEvidence[] = [];
@@ -51,14 +49,13 @@ function decodeWorkbookString(value: string, runs: readonly SpreadsheetTextRun[]
   let changed = false;
   for (const segment of segments) {
     const font = segment.font ?? cellFont;
-    const isSymbolFont = canonicalSymbolFont(font) !== undefined;
     for (const scalar of segment.text) {
       const code = scalar.codePointAt(0)!;
-      const pua = isPuaCode(code);
-      if (pua || (isSymbolFont && code >= 0x20 && code <= 0xff)) {
+      if (isPuaCode(code)) {
         const marker = symbolMarker(code);
         const sourceCodepoint = marker.slice(1, -1);
         const [decoded, evidence] = decodeSymbol(font, sourceCodepoint.slice(2));
+        if (origin === 'normalized-file' && evidence.recovery) evidence.recovery = { ...evidence.recovery, sourceLayer: 'normalized' };
         if (decoded === undefined) {
           changed = true;
           pieces.push(marker);
@@ -134,14 +131,13 @@ export function worksheetCellReader(strings: readonly SharedStringEntry[], forma
     const type = attr(tag, 't') ?? 'n';
     const raw = type === 'inlineStr' ? record.inline ?? ''
       : type === 'str' && cache?.text !== undefined ? decodeSpreadsheetText(cache.text) : cache?.text;
-    const { kind, value: parsedValue, runs } = parseValue(type, raw, record.inlineRuns, strings, Boolean(formula));
+    const { kind, value, runs } = parseValue(type, raw, record.inlineRuns, strings, Boolean(formula));
     const style = xmlInteger(attr(tag, 's') ?? '0');
     if (!(style === 0 || style > 0 && style < formats.length)) xlsxCorrupt('Cell style index is invalid.');
     const numberFormat = formats[style] ?? 'General';
     const cellFont = fontNames[style];
     const cellFill = fillColors[style];
-    const decoded = kind === 'string' && typeof parsedValue === 'string' ? decodeWorkbookString(parsedValue, runs, cellFont) : undefined;
-    const value = decoded ? decoded.text : parsedValue;
+    const decoded = kind === 'string' && typeof value === 'string' ? decodeWorkbookString(value, runs, cellFont, origin) : undefined;
     const cell: XlsxCell = { sheet, address, kind, numberFormat, hiddenRow: hidden, hiddenColumn: false, ...(cellFill ? { fill: cellFill } : {}) };
     if (decoded) {
       if (decoded.mappings.length) cell.symbolMappings = decoded.mappings;
@@ -172,7 +168,7 @@ export function worksheetCellReader(strings: readonly SharedStringEntry[], forma
     }
     if (!formula) {
       if (value !== undefined) cell.value = value;
-      if (decoded && typeof parsedValue === 'string') cell.rawValue = parsedValue;
+      if (decoded) cell.readingValue = decoded.text;
       return cell;
     }
     const resultKind = cell.kind;
@@ -187,7 +183,7 @@ export function worksheetCellReader(strings: readonly SharedStringEntry[], forma
     cell.cached = { status, origin, freshness: 'unverified', kind: resultKind };
     if (status === 'present' || status === 'error' || status === 'empty-result') {
       cell.cached.value = value ?? '';
-      if (decoded && typeof parsedValue === 'string') cell.cached.rawValue = parsedValue;
+      if (decoded) cell.cached.readingValue = decoded.text;
     }
     if (cell.normalizedValue !== undefined) cell.cached.normalizedValue = cell.normalizedValue;
     if (cell.rawNumericText !== undefined) {

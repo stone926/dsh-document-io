@@ -1,13 +1,15 @@
 import { initMobiFile, initKf8File } from '@lingo-reader/mobi-parser';
 import { parseFragment } from 'parse5';
 import { DocumentError } from './errors.js';
+import type { EbookFontLookup } from './ebook-character-recovery.js';
+import { ebookEncodingFailure } from './ebook-text-encoding.js';
 import { Kf8Text, type Kf8LinkFragment } from './ebook-kf8-text.js';
 import type { EbookNavigationEntry } from './ebook-parser.js';
 interface Limits { entries: number; expanded: number; depth: number; objects: number; xml: number }
 export interface MobiBuilder {
   lim: Limits;
   document: { metadata: Record<string, unknown>; pictures?: Record<string, unknown>[]; navigation?: EbookNavigationEntry[]; linkTargets?: Record<string, { href?: string; attribute?: string; value?: string; sourceOffset?: number; reason?: string }> };
-  section(id: string, href: string, html: string, options?: { stylesheet?: (href: string) => string | undefined; sourceOffsets?: number[] }): { links: { href: string }[] };
+  section(id: string, href: string, html: string, options?: { fontLookup?: EbookFontLookup; stylesheet?: (href: string) => string | undefined; sourceOffsets?: number[] }): { links: { href: string }[] };
 }
 function fail(message: string): never { throw new DocumentError('DOCUMENT_CORRUPT', message, { backend: 'node-ebook' }); }
 function budget(message: string): never { throw new DocumentError('DOCUMENT_TOO_LARGE', message, { backend: 'node-ebook' }); }
@@ -254,7 +256,7 @@ export function decodeMobiText(bytes: Buffer, lim: Limits) {
   const header = mobiHeader(bytes, lim);
   return { header, ...plainMobiText(bytes, header, lim) };
 }
-function mobiSections(builder: MobiBuilder, html: string, raw: Buffer, encoding: number, navigation: ReadonlySet<string>) {
+function mobiSections(builder: MobiBuilder, html: string, raw: Buffer, encoding: number, navigation: ReadonlySet<string>, fontLookup?: EbookFontLookup) {
   const breaks = [...html.matchAll(/<\s*(?:mbp:)?pagebreak\b[^>]*>/gi)], starts = [0, ...breaks.map(item => item.index! + item[0].length)];
   const sections = starts.map((start, index) => html.slice(start, breaks[index]?.index ?? html.length));
   if (sections.length > builder.lim.entries) budget('MOBI section budget exceeded.');
@@ -283,13 +285,13 @@ function mobiSections(builder: MobiBuilder, html: string, raw: Buffer, encoding:
     catch { targets[reference] = { reason: 'MOBI file position splits a source character encoding sequence.' }; continue; }
     targets[reference] = { href: `mobi:section:${index + 1}`, sourceOffset: offset }; offsets[index]!.push(offset);
   }
-  for (const [index, section] of sections.entries()) builder.section(`mobi-${index + 1}`, `mobi:section:${index + 1}`, section, { sourceOffsets: offsets[index] });
+  for (const [index, section] of sections.entries()) builder.section(`mobi-${index + 1}`, `mobi:section:${index + 1}`, section, { sourceOffsets: offsets[index], fontLookup });
 }
-export async function parseMobi(bytes: Buffer, format: string, builder: MobiBuilder, resourceDir: string) {
+export async function parseMobi(bytes: Buffer, format: string, builder: MobiBuilder, resourceDir: string, fontLookup?: EbookFontLookup) {
   const header = mobiHeader(bytes, builder.lim);
   if (format === 'azw3' && header.version < 8) fail('AZW3 requires a KF8 MOBI header.');
   const { records, total, flows } = plainMobiText(bytes, header, builder.lim);
-  if (header.encoding === 65001 && !recordsAreUtf8(records)) fail('MOBI text contains invalid UTF-8.');
+  if (header.encoding === 65001 && !recordsAreUtf8(records)) ebookEncodingFailure('decompressed MOBI text', records);
   const encoding = header.encoding === 65001 ? 'utf-8' : 'windows-1252';
   const decoder = new TextDecoder(encoding, { fatal: true, ignoreBOM: true });
   if (!flows) {
@@ -306,7 +308,7 @@ export async function parseMobi(bytes: Buffer, format: string, builder: MobiBuil
       builder.document.metadata = { title, encoding: header.encoding };
     }
     const text = Buffer.concat(records, total);
-    mobiSections(builder, decoder.decode(text), text, header.encoding, navigation);
+    mobiSections(builder, decoder.decode(text), text, header.encoding, navigation, fontLookup);
     return;
   }
   const book = await initKf8File(bytes, resourceDir);
@@ -334,7 +336,7 @@ export async function parseMobi(bytes: Buffer, format: string, builder: MobiBuil
   const stylesheet = (reference: string) => flowText(reference, 'text/css');
   for (const chapter of spine) {
     const html = decodeRange(text.chapter(chapter, flows[0]![1], builder.lim.xml, builder.lim.objects, fragments));
-    const section = builder.section(`kf8-${chapter.id}`, `kindle:section:${chapter.id}`, html, { stylesheet });
+    const section = builder.section(`kf8-${chapter.id}`, `kindle:section:${chapter.id}`, html, { stylesheet, fontLookup });
     for (const link of section.links) if (/^kindle:/i.test(link.href)) {
       positions.add(link.href);
       if (positions.size > builder.lim.objects) budget('KF8 position target count exceeds its budget.');

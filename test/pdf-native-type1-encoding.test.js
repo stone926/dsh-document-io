@@ -5,6 +5,7 @@ import { PdfDeclarationFonts } from '../dist/pdf-native-declaration-objects.js';
 import { bindPdfDeclarations } from '../dist/pdf-native-declaration-bind.js';
 import { validatePdfDeclarations } from '../dist/pdf-declaration-validation.js';
 import { decodePdfPua } from '../dist/pdf-native-pua.js';
+import { withRecoveryMode } from '../dist/recovery-policy.js';
 
 const { PDFDocument, PDFString } = loadPdfDeclarationLibrary();
 
@@ -39,7 +40,7 @@ function boundReading(font, { mapError = true, embedded = true, text = 'X', code
   const show = { index: 0, font, fontName: 'F1', streamId: '8 0 R', invocation: 'page', offset: 50, operator: 'Tj',
     strings: [{ bytes: Uint8Array.of(code), range: { start: 46, end: 49 } }] };
   const objects = { source: { pageId: '3 0 R', shows: [show], actualText: [] }, usesEmbeddedFont: () => embedded,
-    embeddedFontSha256: () => programSha256,
+    embeddedFontSha256: () => programSha256 ?? font.type1?.program()?.sha256,
     shows: [{ path: [1], glyphs: [{ character, index: 0 }] }] };
   return bindPdfDeclarations(objects, [character], text, 500).logical;
 }
@@ -50,7 +51,8 @@ test('a Type 1 built-in glyph definition recovers PUA through the matching progr
   const reading = boundReading(font, { text: '\ue007', mapError: false, programSha256 });
   assert.equal(reading.text, '\ue007');
   assert.equal(reading.declarations[0].kind, 'ToUnicode');
-  const projected = decodePdfPua(reading.text, reading.characters);
+  assert.equal(decodePdfPua(reading.text, reading.characters).text, '[U+E007]');
+  const projected = withRecoveryMode('heuristic', () => decodePdfPua(reading.text, reading.characters));
   assert.equal(projected.text, 'α');
   assert.equal(projected.audit.mappings[0].glyphName, 'alpha');
   assert.equal(projected.audit.mappings[0].rule, 'source-glyph-name');

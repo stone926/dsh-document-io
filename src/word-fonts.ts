@@ -1,6 +1,7 @@
 import { hash } from 'node:crypto';
 import { DocumentError, isSourceFailure } from './errors.js';
 import { createFontPuaResolver, FONT_PUA_ALGORITHM, FONT_PUA_MAX_BYTES } from './font-pua.js';
+import { recoveryAssessment } from './recovery-policy.js';
 import { decodeSymbol, isPuaCode, symbolCode } from './symbol-maps.js';
 import type { EmbeddedSymbolSource } from './symbol-maps.js';
 import type { WordStyle } from './word-context.js';
@@ -134,11 +135,17 @@ export class WordEmbeddedFonts {
 
 export function decodeWordFontSymbol(font: unknown, code: unknown, style: WordStyle, embedded?: WordEmbeddedFonts,
   slot?: unknown): ReturnType<typeof decodeSymbol> {
-  const value = embedded?.has(font) ? symbolCode(code) : undefined;
-  const source = value !== undefined && isPuaCode(value) ? embedded?.lookup(font, style, slot) : undefined;
+  const value = symbolCode(code);
+  const source = value !== undefined && (value >= 0 && value <= 0xff || isPuaCode(value))
+    ? embedded?.lookup(font, style, slot) : undefined;
   if (source && 'resolver' in source) return decodeSymbol(font, code, source);
   const result = decodeSymbol(font, code);
   if (!source) return result;
-  const { rule: _rule, ...evidence } = result[1];
-  return [undefined, { ...evidence, ...source }];
+  const { rule: _rule, recovery: _recovery, ...evidence } = result[1];
+  return [undefined, { ...evidence, ...source, recovery: recoveryAssessment({ sourceLayer: 'original', derivation: 'unresolved',
+    evidenceStatus: 'unresolved', decision: 'retain-unresolved' }) }];
+}
+
+export function explicitWordSymbolCode(code: unknown): string | undefined {
+  return typeof code === 'string' && /^[\da-f]{4}$/i.test(code.trim()) ? code.trim() : undefined;
 }

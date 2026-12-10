@@ -5,7 +5,6 @@ import { restoredWmfStateIndex, wmfPoint } from './office-metafile-wmf-state.js'
 import {
   collapseDxForRun,
   colorRefToCss,
-  decodeMetafileSymbolRun,
   dibToPngDataUri,
   fillAttrs,
   formatNum,
@@ -361,7 +360,7 @@ export async function wmfToSvg(
         const raw = data.subarray(strOff, strOff + count);
         const decoded = glyphIndex
           ? { text: '\u25a1'.repeat(Math.min(count, 64)), mappedCount: 0, unmappedCount: count, mapVersion: undefined }
-          : decodeMetafileSymbolRun(state.font, raw);
+          : await fontResolver.decodeRun(state.font, raw);
         const dxOff = strOff + count + (count & 1);
         const pdy = Boolean(opts & 0x2000);
         const dxStep = pdy ? 4 : 2;
@@ -396,7 +395,7 @@ export async function wmfToSvg(
         const raw = data.subarray(pos + 8, pos + 8 + count);
         const ty = data.readInt16LE(pos + 8 + padded);
         const tx = data.readInt16LE(pos + 10 + padded);
-        const decoded = decodeMetafileSymbolRun(state.font, raw);
+        const decoded = await fontResolver.decodeRun(state.font, raw);
         const cssFamily = await fontResolver.resolve(state.font, decoded.text, {
           unmappedSymbols: decoded.unmappedCount, mapVersion: decoded.mapVersion,
         });

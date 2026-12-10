@@ -1,4 +1,5 @@
 import { isFontPuaTarget, isPostGlyphName } from './font-glyph-names.js';
+import { currentRecoveryMode, recoveryAssessment, type RecoveryAssessment } from './recovery-policy.js';
 
 export const FONT_PUA_RULES = [
   'reverse-cmap',
@@ -22,7 +23,21 @@ export interface FontPuaCandidateDescription {
 export interface FontPuaCandidate<T> extends FontPuaCandidateDescription {
   evidence: T;
   preference?: readonly number[];
+  admission?: 'normative-decoding' | 'conventional-mapping' | 'nominal-glyph-equivalence';
+  support?: readonly FontPuaSupport[];
+  blocked?: boolean;
+  blocksStrict?: boolean;
 }
+
+export interface FontPuaSupport {
+  domain: string;
+  strength: 'weak' | 'moderate' | 'strong';
+}
+
+export type MathTokenRole = 'operator' | 'number' | 'identifier';
+const tokenShape: Record<MathTokenRole, RegExp> = {
+  operator: /^\p{Sm}+$/u, number: /^\p{N}+$/u, identifier: /^\p{L}[\p{L}\p{M}]*$/u,
+};
 
 export interface FontPuaConflict {
   selected: FontPuaCandidateDescription;
@@ -50,7 +65,7 @@ export function isFontPuaConflict(value: unknown): value is FontPuaConflict {
   if (!isCandidateDescription(selected) || !Array.isArray(alternatives) || !alternatives.length
     || alternatives.length > MAX_FONT_PUA_ALTERNATIVES
     || (omittedAlternatives !== undefined && (!Number.isSafeInteger(omittedAlternatives) || (omittedAlternatives as number) <= 0))) return false;
-  let rank = FONT_PUA_RULES.indexOf(selected.rule);
+  let rank = -1;
   const seen = new Set<string>();
   for (const alternative of alternatives) {
     if (!isCandidateDescription(alternative) || !fontPuaCandidatesDisagree(selected, alternative)) return false;
@@ -96,24 +111,97 @@ function describe({ rule, text, glyphId, glyphName, mappedByte }: FontPuaCandida
     ...(mappedByte !== undefined && { mappedByte }) };
 }
 
-export function selectFontPuaCandidate<T extends FontPuaCandidate<unknown>>(candidates: Iterable<T>,
-  countOmittedAlternatives?: CountOmittedFontPuaAlternatives):
-  { selected: T; conflict?: FontPuaConflict } | undefined {
-  const ranked = [...candidates].sort(compareFontPuaCandidates);
-  const selected = ranked[0];
-  if (selected === undefined) return;
+function buildConflict<T extends FontPuaCandidate<unknown>>(selected: T, ranked: readonly T[],
+  countOmittedAlternatives?: CountOmittedFontPuaAlternatives): FontPuaConflict | undefined {
   let omittedAlternatives = countOmittedAlternatives?.(selected.text) ?? 0;
   const alternatives: FontPuaCandidateDescription[] = [];
   const seen = new Set<string>();
-  for (let i = 1; i < ranked.length; i++) {
-    const candidate = ranked[i]!;
-    if (!fontPuaCandidatesDisagree(selected, candidate)) continue;
+  for (const candidate of ranked) {
+    if (candidate.blocksStrict === false || !fontPuaCandidatesDisagree(selected, candidate)) continue;
     const description = describe(candidate), key = JSON.stringify(description);
     if (seen.has(key)) continue;
     seen.add(key);
     if (alternatives.length < MAX_FONT_PUA_ALTERNATIVES) alternatives.push(description);
     else omittedAlternatives++;
   }
-  if (!alternatives.length) return { selected };
-  return { selected, conflict: { selected: describe(selected), alternatives, ...(omittedAlternatives && { omittedAlternatives }) } };
+  if (alternatives.length) return { selected: describe(selected), alternatives, ...(omittedAlternatives && { omittedAlternatives }) };
+}
+
+const strength = { weak: 1, moderate: 2, strong: 3 } as const;
+const fallbackSupport: Record<FontPuaRule, FontPuaSupport> = {
+  'reverse-cmap': { domain: 'font-program', strength: 'strong' },
+  'reverse-cmap-alias': { domain: 'font-program', strength: 'moderate' },
+  'source-glyph-name': { domain: 'font-program', strength: 'moderate' },
+  'glyph-name': { domain: 'font-program', strength: 'moderate' },
+  'source-symbol-byte': { domain: 'symbol-convention', strength: 'strong' },
+  'declared-font-map': { domain: 'symbol-convention', strength: 'moderate' },
+};
+
+interface Hypothesis<T> {
+  candidate: T;
+  score: number;
+  domains: number;
+  hasCharacterEvidence: boolean;
+}
+
+function scoreHypotheses<T extends FontPuaCandidate<unknown>>(candidates: readonly T[], role?: MathTokenRole): Hypothesis<T>[] {
+  const byText = new Map<string, { candidate: T; domains: Map<string, number> }>();
+  for (const candidate of candidates) {
+    let hypothesis = byText.get(candidate.text);
+    if (!hypothesis) byText.set(candidate.text, hypothesis = { candidate, domains: new Map() });
+    for (const support of candidate.support ?? [fallbackSupport[candidate.rule]]) {
+      const previous = hypothesis.domains.get(support.domain) ?? 0;
+      hypothesis.domains.set(support.domain, Math.max(previous, strength[support.strength]));
+    }
+  }
+  if (role && byText.size > 1) for (const [text, { domains }] of byText) {
+    if (tokenShape[role].test(text)) domains.set('context', Math.max(domains.get('context') ?? 0, strength.weak));
+  }
+  return Array.from(byText.values(), ({ candidate, domains }) => ({
+    candidate, domains: domains.size, score: [...domains.values()].reduce((sum, value) => sum + value, 0),
+    hasCharacterEvidence: [...domains.keys()].some(domain => domain !== 'context'),
+  })).sort((a, b) => b.score - a.score);
+}
+
+interface FontPuaSelection<T> {
+  selected: T;
+  recovery: RecoveryAssessment;
+  conflict?: FontPuaConflict;
+}
+
+export function decideFontPuaCandidate<T extends FontPuaCandidate<unknown>>(candidates: Iterable<T>,
+  countOmittedAlternatives?: CountOmittedFontPuaAlternatives, role?: MathTokenRole): FontPuaSelection<T> | { selected?: undefined; recovery: RecoveryAssessment } {
+  const ranked = [...candidates].filter(candidate => isFontPuaTarget(candidate.text)).sort(compareFontPuaCandidates);
+  const eligible = ranked.filter(candidate => !candidate.blocked);
+  const materialTexts = new Set(eligible.filter(candidate => candidate.admission || candidate.blocksStrict !== false).map(candidate => candidate.text));
+  const admitted = eligible.find(candidate => candidate.admission
+    && materialTexts.size === 1
+    && !countOmittedAlternatives?.(candidate.text));
+  if (admitted) return { selected: admitted, recovery: recoveryAssessment({
+    sourceLayer: 'original', derivation: admitted.admission!, evidenceStatus: 'supported', decision: 'accept',
+  }), ...conflictDetails(admitted, ranked, countOmittedAlternatives) };
+
+  const [best, next] = scoreHypotheses(eligible, currentRecoveryMode() === 'heuristic' ? role : undefined);
+  const omitted = best && countOmittedAlternatives?.(best.candidate.text);
+  if (currentRecoveryMode() === 'heuristic' && best?.hasCharacterEvidence && best.score >= 2 && !omitted
+    && (!next || best.score - next.score >= (best.domains > 1 ? 1 : 2))) {
+    return { selected: best.candidate, recovery: recoveryAssessment({
+      sourceLayer: 'original', derivation: 'heuristic', evidenceStatus: 'supported', decision: 'accept',
+    }), ...conflictDetails(best.candidate, ranked, countOmittedAlternatives) };
+  }
+  return { recovery: recoveryAssessment({ sourceLayer: 'original', derivation: 'unresolved',
+    evidenceStatus: omitted || next ? 'ambiguous' : 'unresolved', decision: 'retain-unresolved',
+  }) };
+}
+
+function conflictDetails<T extends FontPuaCandidate<unknown>>(selected: T, ranked: readonly T[],
+  countOmittedAlternatives: CountOmittedFontPuaAlternatives | undefined): { conflict?: FontPuaConflict } {
+  const conflict = buildConflict(selected, ranked, countOmittedAlternatives);
+  return conflict ? { conflict } : {};
+}
+
+export function selectFontPuaCandidate<T extends FontPuaCandidate<unknown>>(candidates: Iterable<T>,
+  countOmittedAlternatives?: CountOmittedFontPuaAlternatives, role?: MathTokenRole): FontPuaSelection<T> | undefined {
+  const result = decideFontPuaCandidate(candidates, countOmittedAlternatives, role);
+  if (result.selected !== undefined) return { ...result, selected: result.selected };
 }

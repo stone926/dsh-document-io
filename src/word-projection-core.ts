@@ -2,7 +2,7 @@ import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
 import { isStaticImageBackend } from './office-static-image.js';
 import { escapeLine } from './line-escape.js';
-import { normalizeUnicodeCjkText, normalizeWordSoftHyphens } from './unicode-text.js';
+import { normalizeWordSoftHyphens } from './unicode-text.js';
 import type { LineBlock, TableContinuationContext, TableIR } from './grid-types.js';
 import { codeImpact } from './reading-semantics.js';
 import type { AlertImpact, AlertParams, ImageResource, PublishedResource, ReferenceDto, ResourceAlert } from './resource-types.js';
@@ -212,7 +212,7 @@ export function escapeWordText(value: string) {
 }
 
 export function omitWordSoftHyphens(text: string): string {
-  return normalizeUnicodeCjkText(normalizeWordSoftHyphens(text)).text;
+  return normalizeWordSoftHyphens(text);
 }
 
 export const RESERVED_START = new RegExp(

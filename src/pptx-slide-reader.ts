@@ -22,6 +22,7 @@ import { placeholderOf, placeholderType, shapeNonvisual, shapeTreeElement } from
 import { readingOrder } from './pptx-reading-order.js';
 import { detectShapeGrid } from './pptx-shape-grid.js';
 import { PptxStyleParts } from './pptx-style-parts.js';
+import { PptxSymbolAudit } from './pptx-symbol-audit.js';
 import { nativeTable, tableCell, tableRecord } from './pptx-tables.js';
 import { furnitureEvidence, isTitle, paragraphFormulaColumn, paragraphText, shapeParagraphs } from './pptx-text.js';
 import type { DrawingFontTheme, DrawingTextStyles } from './pptx-text-styles.js';
@@ -54,6 +55,7 @@ interface Slide {
   relationships: ReadonlyMap<string, XlsxRelationship>;
   embeddedWords: ReadonlyMap<XmlNode, string>;
   styles: DrawingTextStyles;
+  bullets: PptxSymbolAudit;
   theme?: DrawingFontTheme;
   furniture: PptxText[];
   equationPreviews: Map<PptxText, string>;
@@ -95,8 +97,8 @@ export class PptxSlideReader {
 
   constructor(private readonly pkg: PptxPackage, private readonly pictures: PptxPictures,
     private readonly embeddedWords: PptxEmbeddedWords, private readonly embeddedMath: PptxOleMath,
-    private readonly embeddedDocuments: PptxOleDocuments) {
-    this.styleParts = new PptxStyleParts(pkg, (page, kind, part) => this.optionalUnavailable(page, kind, part));
+    private readonly embeddedDocuments: PptxOleDocuments, normalized: boolean) {
+    this.styleParts = new PptxStyleParts(pkg, (page, kind, part) => this.optionalUnavailable(page, kind, part), normalized);
   }
 
   private text(slide: Slide, label: PptxText['label'], text: string, box: PptxBox | null, sourceObject: string,
@@ -202,6 +204,11 @@ export class PptxSlideReader {
     const items: PptxText[] = [], heading: typeof paragraphs = [];
     for (const paragraph of paragraphs) {
       const source = `${locator}/paragraph-${paragraph.number}`;
+      if (paragraph.bulletSymbols) {
+        const context = { format: 'pptx', part: slide.part, slide: slide.page, sourceId: source };
+        slide.bullets.record('mappings', context, paragraph.bulletSymbols.filter(item => item.decoded !== undefined));
+        slide.bullets.record('unmapped', context, paragraph.bulletSymbols.filter(item => item.decoded === undefined));
+      }
       const evidence = furnitureEvidence(node.element, paragraph.element, slide.styles);
       if (evidence) {
         const bareNumber = evidence.kind === 'placeholder' && evidence.role === 'slide-number'
@@ -266,7 +273,7 @@ export class PptxSlideReader {
       node.box, sourceObject, 'body', { generated: true, xmlFragment });
     if (kind === 'chart') {
       if (relationshipId && this.pkg.archive.size(part) !== undefined) await this.relatedSymbols(slide, root, part);
-      else if (relationshipId) projectSymbols(root, part, this.compatibility.audit, slide.page);
+      else if (relationshipId) projectSymbols(root, part, this.compatibility.audit, slide.page, await this.styleParts.owned(part));
       const title = compactChartTitle(root);
       const table = chartTable(root, slide.page, node.box, locator + '/chart');
       if (!table && chartSheet) this.warnings.add(`PPTX_EMBEDDED_DOCUMENT_UNAVAILABLE: slide ${slide.page} ${sourceObject} (chart cache has no readable values).`);
@@ -502,7 +509,7 @@ export class PptxSlideReader {
       const root = await this.optionalXml(slide.page, relation, 'comments');
       const part = this.pkg.target(relation);
       if (!root || !part) continue;
-      projectSymbols(root, part, this.compatibility.audit, slide.page);
+      projectSymbols(root, part, this.compatibility.audit, slide.page, await this.styleParts.owned(part));
       let number = 0;
       for (const comment of descendants(root)) {
         if (!OPTIONAL_COMMENT_NAMES.has(comment.local)) continue;
@@ -630,7 +637,8 @@ export class PptxSlideReader {
       sourcePart: part, sourceSlide: page, ...(hidden && { hidden }) };
     const structure: PptxStructure = { schema: 'presentation-structure-v1', pages: { [page]: record }, texts: [], tables: [], pictures: [] };
     const slide: Slide = { page, slideNumber: page + this.pkg.directory.firstSlideNumber - 1,
-      part, relationships, embeddedWords, styles, theme, furniture: [], equationPreviews: new Map(), paragraphPreviews: 0, structure };
+      part, relationships, embeddedWords, styles, theme, bullets: new PptxSymbolAudit(this.compatibility.audit),
+      furniture: [], equationPreviews: new Map(), paragraphPreviews: 0, structure };
     const tree = shapeTreeElement(root);
     const items: PptxItem[] = [];
     if (tree) {
@@ -663,6 +671,7 @@ export class PptxSlideReader {
         `PPTX_DIAGRAM_LAYOUT: slide ${page} contains diagram shapes and positioned text; inspect the slide image.`);
     }
     const notes = await this.notes(slide);
+    slide.bullets.finish();
     if (notes) items.push(notes);
     await this.comments(slide, items);
     for (const item of slide.furniture) items.push(item);

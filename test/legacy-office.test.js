@@ -10,6 +10,7 @@ import { unzipSync, zipSync } from 'fflate';
 import { openCfb } from '../dist/cfb-file.js';
 import { DEFAULTS } from '../dist/document-service.js';
 import { legacyOfficeOperation, readOriginalPptTextEvidence } from '../dist/legacy-office.js';
+import { drawingTextReading } from '../dist/pptx-text.js';
 import { projectSymbols } from '../dist/pptx-compat-symbols.js';
 import { pptxFailures } from '../dist/pptx-package.js';
 import { matchOriginalPptText } from '../dist/pptx-ppt-source-text.js';
@@ -245,7 +246,7 @@ test('PPT render prep changes only the latest live hidden-slide flag and keeps s
   assert.deepEqual(after.sourceSlideOrder, [{ order: 1, slideId: 102, persistId: 3, hidden: false }]);
 });
 
-const sourceSymbolText = 'x 😀\uf0ce\ue0ce y';
+const sourceSymbolText = 'x 😀\uf0ce\ue0ce1 y';
 
 function pptTextEvidenceFixture({ brokenRuns = false } = {}) {
   const container = (type, ...atoms) => ppt(type, Buffer.concat(atoms), 0xf);
@@ -264,8 +265,8 @@ function pptTextEvidenceFixture({ brokenRuns = false } = {}) {
     shape(id, true), shape(id + 1, false)))));
   const paragraph = Buffer.concat([ints(sourceSymbolText.length + 1), words(0), ints(0x4aa1),
     words(1, 0x2022), ints(0), words(0, 0)]);
-  const characters = Buffer.concat([ints(4, 0), ints(2, 0x00800000), words(0),
-    ints(sourceSymbolText.length - 5 + Number(brokenRuns), 0)]);
+  const characters = Buffer.concat([ints(4, 0), ints(3, 0x00800000), words(0),
+    ints(sourceSymbolText.length - 6 + Number(brokenRuns), 0)]);
   const document = (font, text, id) => container(0x03e8, fontTable(font),
     container(0x0ff0, ppt(0x03f3, ints(2, 0, 1, id, 0)), ppt(0x0f9f, ints(1)),
       ppt(0x0fa0, Buffer.from(text, 'utf16le')), ppt(0x0fa1, Buffer.concat([paragraph, characters]))),
@@ -299,7 +300,7 @@ test('binary PPT proves character-run fonts in the current edit and retains unsu
   assert.equal(outline.shape.id, 1026);
   assert.deepEqual(outline.shape.anchor.bounds, [200, 100, 600, 700]);
   assert.deepEqual(outline.runs.map(({ start, end, fonts }) => [start, end, fonts]), [
-    [0, 4, {}], [4, 6, { symbolFontRef: 0 }], [6, sourceSymbolText.length, {}],
+    [0, 4, {}], [4, 7, { symbolFontRef: 0 }], [7, sourceSymbolText.length, {}],
   ]);
   assert.equal(direct.storage, 'TextBytesAtom');
   assert.equal(direct.text, 'A\u008eÿ');
@@ -324,19 +325,23 @@ test('binary PPT font restoration requires a unique positioned normalized shape 
   assert.equal(matches.size, 1);
   const [[text, symbols]] = [...matches];
   assert.equal(text.text, suffix);
-  assert.deepEqual([...symbols.keys()], [0]);
-  assert.equal(symbols.get(0).font, 'Symbol');
+  assert.deepEqual([...symbols.keys()], [0, 1]);
+  assert.equal(symbols.get(0).font.name, 'Symbol');
   assert.equal(symbols.get(0).evidence.correspondence, 'client-anchor');
   const sourceAudit = {};
   projectSymbols(root, 'slides/slide1.xml', sourceAudit, 1, undefined, matches);
-  assert.equal(text.text, '∈[U+E0CE] y');
+  assert.equal(text.text, suffix);
+  assert.equal(drawingTextReading(text), '∈[U+E0CE]1 y');
   assert.equal(sourceAudit.mappings[0].originalPptText.shape.id, 1026);
   assert.equal(sourceAudit.unmapped[0].sourceCodepoint, 'U+E0CE');
   const conflicting = await xml(shape(37, suffix, 317520, '<a:rPr><a:sym typeface="Wingdings"/></a:rPr>'));
   const conflictingAudit = {};
   projectSymbols(conflicting, 'slides/slide1.xml', conflictingAudit, 1, undefined, matchOriginalPptText(conflicting, slide, fonts));
-  assert.equal(conflictingAudit.mappings[0].font, 'Wingdings');
-  assert.equal(conflictingAudit.mappings[0].originalPptText, undefined);
+  const conflict = conflictingAudit.unmapped.find(item => item.sourceCodepoint === 'U+F0CE');
+  assert.equal(conflict.font, 'Wingdings');
+  assert.equal(conflict.originalPptText.shape.id, 1026);
+  assert.equal(conflict.originalPptConflict.original, '∈');
+  assert.ok(conflictingAudit.alerts.some(alert => alert.code === 'PPT_SOURCE_SYMBOL_CONFLICT'));
   assert.equal(matchOriginalPptText(await xml(shape(37, suffix) + shape(38, suffix)), slide, fonts).size, 0);
   assert.equal(matchOriginalPptText(await xml(shape(37, suffix, 1000)), slide, fonts).size, 0);
   assert.equal(matchOriginalPptText(await xml(shape(37, suffix.replace('\uf0ce', '\uf06d'))), slide, fonts).size, 0);

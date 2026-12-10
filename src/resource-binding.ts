@@ -15,6 +15,7 @@ import { RECALCULATED_WORKBOOK } from './workbook-routes.js';
 import { embeddedOfficeSource } from './embedded-office-resources.js';
 import { IMAGE_RESOURCE_LEAF_PATTERN, isEmbeddedResourceMount, isImageResourceRoute, isPrivateResourceMount, resourceUri, VERSION_HISTORY_ROUTE, type ParsedResourceUri } from './resource-uri.js';
 import type { Selection } from './grid-types.js';
+import { currentRecoveryMode, RECOVERY_POLICY_VERSION, withRecoveryMode } from './recovery-policy.js';
 
 export const READING_VERSION = 'reading-v5.5.0-native';
 export const WORD_READING_VERSION = 'word-source-graph-v37';
@@ -140,16 +141,14 @@ function archivedSource(original: Source, registered: ResourceState, liveVersion
 interface BindingSnapshot {
   hash: string;
   version?: string;
-  format?: string;
   file?: string;
   readBytes: () => Promise<Buffer>;
-  materialize: () => Promise<SourceSnapshot>;
+  detectFormat: () => Promise<string>;
 }
 
 async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source: ResourceSource, snapshot: BindingSnapshot,
   selectedText: boolean, missingAlias?: { mount: string; error: DocumentError }) {
-  const format = snapshot.format
-    ?? await owner.service.detectSnapshotFormat(await snapshot.materialize(), args.format, args.signal, snapshot.readBytes);
+  const format = await snapshot.detectFormat();
   const selection = normalizeSelection(format, args.selection ?? {}, owner.config);
   if (isEbook(format) && args.intent === 'image' && !args.resourceUri) {
     fail(
@@ -163,6 +162,7 @@ async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source
   const backend = args.intent === 'image' && sharedRoutes ? null : await owner.backendIdentity(format, args.signal);
   const recipe: ReadingRecipe = {
     version: readingVersion(format), selection: sharedRoutes ? null : selection ?? null,
+    recoveryMode: currentRecoveryMode(owner.config.recoveryMode), recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
     lineWidth: format === 'pdf' ? owner.config.lineWidth : owner.config.readMaxLineLength,
     renderDpi: format === 'pdf' ? 0 : owner.config.renderDpi,
     officeInputPolicy: format === 'pdf' ? '' : officeInputPolicy(format),
@@ -211,15 +211,22 @@ async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source
   const selected = await owner.registry.assignAliasVersion(registered, async () => {
     const current = await args.source.stat(args.signal);
     if (!current || current.version !== snapshot.version) fail('SOURCE_CHANGED', 'Source changed before its alias could be registered.');
-  }, args.signal, sharedRoutes && args.intent === 'image', args.source.isArchived);
+  }, args.signal, sharedRoutes && args.intent === 'image', args.source.isArchived,
+  version => register(recipe, `version-${version}`));
   return { ...selected, args: { ...args, format, selection } };
 }
 
-export async function bindResource(owner: ResourceBinding, args: ServiceArgs, selectedText = false): Promise<BoundResource> {
+export function bindResource(owner: ResourceBinding, args: ServiceArgs, selectedText = false): Promise<BoundResource> {
+  const mode = args.recoveryMode ?? currentRecoveryMode(owner.config.recoveryMode);
+  return withRecoveryMode(mode, () => bindInRecoveryMode(owner, args, selectedText));
+}
+
+async function bindInRecoveryMode(owner: ResourceBinding, args: ServiceArgs, selectedText: boolean): Promise<BoundResource> {
   aborted(args.signal);
   const parsed = args.resourceUri ? publicAddress(args.resourceUri, owner.config.maxEmbeddedDepth) : undefined;
   if (parsed?.route === VERSION_HISTORY_ROUTE) fail('RESOURCE_TYPE_MISMATCH', 'The version list is available as a text reading.');
-  const refresh = parsed && args.expectedResourceMount === undefined && followsDocumentAlias(parsed);
+  const followsAlias = parsed && parsed.version === undefined && args.expectedResourceMount === undefined;
+  const refresh = followsAlias && followsDocumentAlias(parsed);
   const borrowed = owner.service.routedSnapshot?.(args.source);
   const verified = !borrowed && typeof owner.service.authorizeVerifiedSource === 'function'
     ? await owner.service.authorizeVerifiedSource(args.source, args.signal)
@@ -246,11 +253,12 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
   const snapshot: BindingSnapshot = {
     hash: verified?.hash ?? initialSnapshot!.hash,
     version: verified?.version ?? initialSnapshot!.version,
-    ...(verified ? { format: verified.format } : {}),
     ...(initialSnapshot ? { file: initialSnapshot.file } : {}),
     readBytes,
-    materialize,
+    detectFormat: async () => verified?.format
+      ?? owner.service.detectSnapshotFormat(await materialize(), args.format, args.signal, readBytes),
   };
+  let revisionSnapshot = snapshot;
   try {
     let source: ResourceSource = { sourcePath: args.source.path, sourceIdentity: args.source.identity, sourceHash: snapshot.hash,
       scope: args.source.scope ?? 'host-private', world: args.source.world ?? 'host-private',
@@ -310,17 +318,28 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
         if (!embedded) archived = state.source.sourceHash !== snapshot.hash;
         const officeInputChanged = args.format !== 'pdf' && state.recipe.officeInputPolicy !== officeInputPolicy(args.format);
         const recipeChanged = state.recipe.version !== readingVersion(args.format);
+        const recoveryChanged = state.recipe.recoveryMode !== currentRecoveryMode()
+          || state.recipe.recoveryPolicyVersion !== RECOVERY_POLICY_VERSION;
         if (officeInputChanged || recipeChanged) {
           if (!refresh) fail('RESOURCE_RECIPE_CHANGED', officeInputChanged
             ? 'The frozen Office representation uses an older input policy. Read the native path to establish a new representation.'
             : 'The frozen reading encoding differs from this deployment. Read the native path to establish a new representation.');
           selected = undefined;
         }
+        if (followsAlias && recoveryChanged) {
+          if (embedded) {
+            const stagedSource = state;
+            revisionSnapshot = { hash: state.source.sourceHash, version: snapshot.version,
+              readBytes: () => owner.registry.bytes(stagedSource, 'source.bin'), detectFormat: async () => stagedSource.format };
+            restoreEmbedded = false;
+          }
+          selected = undefined;
+        }
       }
     }
     const refreshed = !selected && parsed !== undefined;
     if (!selected) {
-      const current = await currentRevision(owner, args, source, snapshot, selectedText, missingAlias);
+      const current = await currentRevision(owner, args, source, revisionSnapshot, selectedText, missingAlias);
       selected = current;
       args = current.args;
       if (parsed && current.state.alias !== parsed.mount) sourceChanged();
@@ -347,8 +366,9 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
     if (parsed?.route.startsWith(RECALCULATED_WORKBOOK) && !isWorkbook(state.format)) {
       fail('INVALID_ARGUMENT', 'Recalculation requires an XLS or XLSX workbook.');
     }
+    const recoveryMode = state.recipe.recoveryMode ?? 'strict';
     if (usesSharedRoutes(args.format) && args.intent !== 'image' && !state.recipe.backend) {
-      const backend = await owner.backendIdentity(args.format, args.signal);
+      const backend = await withRecoveryMode(recoveryMode, () => owner.backendIdentity(args.format, args.signal));
       state = await owner.registry.locked(state.mount, current => {
         current.recipe.backend ??= backend;
         return current;
@@ -365,31 +385,34 @@ export async function bindResource(owner: ResourceBinding, args: ServiceArgs, se
     if (borrowed && !embedded && !archived) owner.service.shareInputSnapshot(frozen, borrowed);
     const useStableAlias = args.modelRead && parsed?.version === undefined
       && !await registry.hasSourceChanged(state.alias ?? state.mount, args.signal);
-    return { state, source: frozen, args: { ...args, source: frozen }, version: selected.version,
+    return { state, source: frozen, args: { ...args, source: frozen, recoveryMode }, version: selected.version,
       ...(useStableAlias && { useStableAlias: true }), ...(refreshed && { refreshed: true }) };
   } finally { if (ownedSnapshot) await rm(ownedSnapshot.directory, { recursive: true, force: true }); }
 }
 
 export async function backendIdentity(owner: BackendIdentity, format: string, signal?: AbortSignal) {
-  if (isEbook(format)) return (await ebookHealth(owner.config)).parseFingerprint;
+  const recoveryMode = currentRecoveryMode(owner.config.recoveryMode);
+  if (isEbook(format)) return (await ebookHealth({ ...owner.config, recoveryMode })).parseFingerprint;
   if (format === 'pdf') {
-    const health = await owner.service.pdfTextHealth(signal);
+    const health = await owner.service.pdfTextHealth(signal, recoveryMode);
     const fingerprint = health.pdfTextFingerprint ?? health.parseFingerprint;
     if (typeof fingerprint !== 'string' || !fingerprint) fail('WORKER_PROTOCOL', 'PDF native backend did not supply its identity.');
     return fingerprint;
   }
   const effectiveFormat = ({ doc: 'docx', ppt: 'pptx', xls: 'xlsx' } as Record<string, string>)[format] ?? format;
-  const healthKey = format === 'doc' ? 'doc' : effectiveFormat;
+  const healthKey = `${format === 'doc' ? 'doc' : effectiveFormat}:${recoveryMode}`;
   const cached = owner.health.get(healthKey);
   if (cached) return cached.fingerprint;
   return owner.flights.run(`backend-health:${healthKey}`, async sharedSignal => {
     let fingerprint: unknown;
     if (effectiveFormat === 'docx') {
-      const word = await owner.service.wordReader.fingerprint(sharedSignal);
+      const word = await withRecoveryMode(recoveryMode, () => owner.service.wordReader.fingerprint(sharedSignal));
       fingerprint = format === 'doc' ? hash(jsonBytes([word, docReadingLimits(owner.config)])) : word;
     }
     else {
-      const health = await (effectiveFormat === 'xlsx' ? owner.service.workbookWorker : owner.service.officeWorker).request('health', { config: owner.config, format: effectiveFormat }, { signal: sharedSignal, timeoutMs: owner.config.metadataTimeoutMs });
+      const health = await (effectiveFormat === 'xlsx' ? owner.service.workbookWorker : owner.service.officeWorker).request('health', {
+        config: owner.config, format: effectiveFormat, recoveryMode,
+      }, { signal: sharedSignal, timeoutMs: owner.config.metadataTimeoutMs });
       fingerprint = effectiveFormat === 'xlsx' ? health.workbookFingerprint : health.parseFingerprint;
     }
     if (typeof fingerprint !== 'string' || !fingerprint) fail('WORKER_PROTOCOL', 'Worker did not supply a parser identity.');

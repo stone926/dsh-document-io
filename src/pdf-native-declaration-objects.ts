@@ -134,6 +134,8 @@ export interface PdfDeclarationFont {
   cff?: PdfCffEncoding;
   cidFont?: PdfCidFont;
   simpleEncoding?: PdfSimpleFontEncoding;
+  forwardEncoding?: PdfSimpleEncodingDeclaration;
+  glyphDifferences?: ReadonlyMap<number, string>;
   unverifiedEncoding?: PdfFontTrustReason;
 }
 
@@ -250,8 +252,9 @@ export class PdfDeclarationFonts {
     const toUnicodeCMap = this.readCMap(font, 'ToUnicode');
     const encoding = this.readCMap(font, 'Encoding');
     const isSimple = subtype === 'Type1' || subtype === 'MMType1' || subtype === 'TrueType';
-    const declaration = isSimple ? readPdfSimpleEncodingDeclaration(font) : undefined;
+    const declaration = isSimple || subtype === 'Type3' ? readPdfSimpleEncodingDeclaration(font) : undefined;
     const descriptor = isSimple ? resolveObject(font, 'FontDescriptor') : undefined;
+    const flags = descriptor instanceof PDFDict ? pdfInteger(resolveObject(descriptor, 'Flags')) ?? 0 : 0;
     const simpleEncoding = isSimple && baseFont ? readPdfSimpleFontEncoding(font, baseFont, subtype, declaration) : undefined;
     const cff = (subtype === 'Type1' || subtype === 'MMType1') && descriptor instanceof PDFDict
       ? readPdfCffEncoding(descriptor, declaration, stream => this.readFontBytes(stream)) : undefined;
@@ -267,7 +270,8 @@ export class PdfDeclarationFonts {
       toUnicodeId: toUnicode instanceof PDFRef ? toUnicode.toString() : toUnicode === undefined ? undefined : `${id}/ToUnicode`,
       type1: subtype === 'Type1' && baseFont && !readObject(font, 'Encoding') ? this.type1Encoding(font, baseFont) : undefined,
       cidFont: subtype === 'Type0' && baseFont ? readPdfCidFont(font, id, encoding, (stream, limit) => this.readFontBytes(stream, limit)) : undefined,
-      simpleEncoding, cff,
+      simpleEncoding, cff, ...(isSimple && declaration?.baseNames && !isSymbolic(flags) && { forwardEncoding: declaration }),
+      ...(declaration?.differences.size && { glyphDifferences: declaration.differences }),
       ...(unverifiedEncoding ? { unverifiedEncoding } : {}) };
     this.fonts.set(id, result);
     return result;

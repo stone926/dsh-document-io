@@ -2,6 +2,7 @@ export interface Selection { sheet?: string; range?: string }
 export interface Rectangle { firstRow: number; firstCol: number; lastRow: number; lastCol: number }
 export interface CellValue {
   kind?: string; value?: unknown; rawNumericText?: string;
+  readingValue?: string;
   normalizedValue?: string;
   hyperlink?: Record<string, unknown>;
   status?: string;

@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { SYMBOL_MAPS_FILE } from './symbol-maps.js';
-import { ADOBE_GLYPH_LIST_FILE } from './font-pua.js';
+import { ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE } from './font-pua.js';
 import { createRequire } from 'node:module';
 import { windowsMetafileBackend } from './office-gdiplus.js';
 import { crossPlatformMetafileBackend } from './office-metafile-svg.js';
 import { sharpInstallationIdentity } from './sharp-installation.js';
 import type { DocumentConfig } from './service-types.js';
+import { currentRecoveryMode, RECOVERY_POLICY_VERSION } from './recovery-policy.js';
 
 const require = createRequire(import.meta.url);
 const root = new URL('./', import.meta.url);
@@ -29,12 +30,14 @@ async function digestModules(): Promise<string> {
   }
   hash.update(await readFile(SYMBOL_MAPS_FILE));
   hash.update(await readFile(ADOBE_GLYPH_LIST_FILE));
+  hash.update(await readFile(ZAPF_DINGBATS_GLYPH_LIST_FILE));
   hash.update(JSON.stringify({ sharp: await sharpInstallationIdentity(), windowsMetafile: windowsMetafileBackend ?? null, crossPlatformMetafile: crossPlatformMetafileBackend }));
   for (const name of ['fflate', 'saxes', 'iconv-lite', 'string-width']) hash.update(name).update(require(name + '/package.json').version);
   hash.update(process.versions.unicode ?? '').update(process.platform).update(process.arch);
   return hash.digest('hex');
 }
-export async function officeParseFingerprint(config: Partial<DocumentConfig>): Promise<string> {
+export async function officeParseFingerprint(config: Partial<DocumentConfig>, recoveryMode = currentRecoveryMode(config.recoveryMode)): Promise<string> {
   const code = await (implementation ??= digestModules().catch(error => { implementation = undefined; throw error; }));
-  return createHash('sha256').update(code).update(JSON.stringify(officeParseConfig(config))).digest('hex');
+  const policy = { config: officeParseConfig(config), recoveryMode, recoveryPolicyVersion: RECOVERY_POLICY_VERSION };
+  return createHash('sha256').update(code).update(JSON.stringify(policy)).digest('hex');
 }

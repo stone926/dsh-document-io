@@ -1,7 +1,8 @@
 import { DocumentError } from './errors.js';
 import { pdfDeclarationLines, pdfSourceLines, type PdfOffsetRange } from './pdf-native-source.js';
 import { type1MathGlyphText } from './pdf-native-type1-encoding.js';
-import { cffGlyphText } from './pdf-native-embedded-font.js';
+import { cffGlyphAdmission, cffGlyphText, type PdfCffGlyphEvidence } from './pdf-native-embedded-font.js';
+import { currentRecoveryMode, RECOVERY_POLICY_VERSION, type RecoveryMode } from './recovery-policy.js';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -94,7 +95,20 @@ function restoreWrapHyphens(text: string, wrapHyphenOffsets: unknown): { restore
   return { restored, offsets };
 }
 
-export function validatePdfDeclarations(text: string, nativeText: unknown, declarations: unknown, wrapHyphenOffsets?: unknown) {
+export function validPdfFontRecovery(value: unknown, mode: RecoveryMode): boolean {
+  return record(value) && value.mode === mode && value.policyVersion === RECOVERY_POLICY_VERSION && value.sourceLayer === 'original'
+    && value.decision === 'accept' && (value.evidenceStatus === 'supported' || value.evidenceStatus === 'verified')
+    && (value.derivation === 'normative-decoding' || value.derivation === 'conventional-mapping' || value.derivation === 'nominal-glyph-equivalence'
+      || value.derivation === 'heuristic' && mode === 'heuristic');
+}
+
+export function validPdfCffRecovery(value: unknown, evidence: Record<string, unknown>, mode: RecoveryMode): boolean {
+  return validPdfFontRecovery(value, mode) && record(value)
+    && value.derivation === (cffGlyphAdmission(evidence as PdfCffGlyphEvidence) ?? 'heuristic');
+}
+
+export function validatePdfDeclarations(text: string, nativeText: unknown, declarations: unknown, wrapHyphenOffsets?: unknown,
+  mode = currentRecoveryMode()) {
   const { restored, offsets } = restoreWrapHyphens(text, wrapHyphenOffsets);
   if (declarations === undefined) {
     requireEvidence(offsets.length ? nativeText === restored : nativeText === undefined);
@@ -113,6 +127,7 @@ export function validatePdfDeclarations(text: string, nativeText: unknown, decla
       && boundary(text, c) && boundary(text, d) && typeof declaration.text === 'string' && d - c === declaration.text.length
       && text.startsWith(declaration.text, c) && native.slice(previousNative, a) === restored.slice(previousLogical, c));
     validateSource(declaration.kind, declaration.source, declaration.text);
+    if (declaration.kind === 'CffEncoding') requireEvidence(record(declaration.source) && validPdfCffRecovery(declaration.recovery, declaration.source, mode));
     if (declaration.kind === 'Type1Encoding' || declaration.kind === 'CffEncoding') requireEvidence([...native.slice(a, b)].length === 1);
     previousNative = b;
     previousLogical = d;

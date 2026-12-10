@@ -174,7 +174,7 @@ export function decodePdfSymbolControlBytes(
     const inActualText = actualIdx < actualTexts.length
       && actualTexts[actualIdx]!.logicalRange[0] <= start
       && actualTexts[actualIdx]!.logicalRange[1] >= end;
-    const decoded = !inActualText && !character.cffGlyphCheck && legacyPdfSymbolByteText(character);
+    const decoded = !inActualText && !character.sourceUnicode && !character.glyphFinding && !character.cffGlyphCheck && legacyPdfSymbolByteText(character);
     if (decoded) {
       replacements.set(start, decoded);
       lines.add(line);

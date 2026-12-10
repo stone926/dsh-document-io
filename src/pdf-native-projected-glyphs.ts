@@ -1,21 +1,18 @@
 import type { PdfiumCharacter } from './pdfium-engine.js';
 import type { InlineSourceRanges } from './pdf-native-inline-order.js';
 import { decodePdfPuaFragment } from './pdf-native-pua.js';
-import type { PdfOffsetRange } from './pdf-native-source.js';
-import { hasPua } from './symbol-maps.js';
-import { normalizeNonHyphenPdfSoftHyphens, normalizeUnicodeCjkText } from './unicode-text.js';
-
-export function normalizePdfProjectedLine(text: string): { text: string; rules: string[] } {
-  const cjk = normalizeUnicodeCjkText(text);
-  const soft = normalizeNonHyphenPdfSoftHyphens(cjk.text);
-  const rules: string[] = [];
-  if (cjk.changed) rules.push('unicode-cjk-normalize');
-  if (soft.changed) rules.push('contextual-soft-hyphen');
-  return { text: soft.text, rules };
-}
+import { sourceScalars, type PdfOffsetRange } from './pdf-native-source.js';
+import { hasPua, isPua } from './symbol-maps.js';
 
 export function pdfSourceLineOffsets(source: string): number[] {
   return [0, ...Array.from(source.matchAll(/\r\n?|\n/g), match => match.index + match[0].length)];
+}
+
+function hasUnresolvedScalar(text: string, start: number, replacements: ReadonlyMap<number, string>): boolean {
+  for (const { character, offset } of sourceScalars(text)) {
+    if (isPua(character) && !replacements.has(start + offset)) return true;
+  }
+  return false;
 }
 
 export function projectedPdfGlyphs(characters: readonly PdfiumCharacter[] | undefined, sourceOffset: number,
@@ -36,26 +33,13 @@ export function projectedPdfGlyphs(characters: readonly PdfiumCharacter[] | unde
     for (let index = start; index < end;) {
       const glyph = byOffset.get(index);
       if (!glyph?.text.length || index + glyph.text.length > end) return;
-      const value = order ? glyph.text : decodePdfPuaFragment(glyph.text, sourceOffset + index, decoded);
-      const bound = glyph.unverifiedFontId && glyph.sourcePua;
-      const verified = bound && 'candidates' in bound && bound.candidates.some(candidate => candidate.text === value);
+      const value = decodePdfPuaFragment(glyph.text, sourceOffset + index, decoded);
       glyphs.push(value === glyph.text ? glyph
-        : { ...glyph, text: value, generated: glyph.generated || hasPua(glyph.text) && value.includes('[U+'),
-          ...(verified && { unverifiedFontId: undefined }) });
+        : { ...glyph, text: value, generated: glyph.generated || glyph.glyphFinding?.reason === 'unresolved-font-code'
+          || hasUnresolvedScalar(glyph.text, sourceOffset + index, decoded) });
       index += glyph.text.length;
     }
   }
   if (glyphs.map(glyph => glyph.text).join('') !== input) return;
   if (input === output) return glyphs;
-  // The reading normalizers substitute individual Unicode scalars. The
-  // geometry remains attached even if a substitute has a new UTF-16 width.
-  const scalars = Array.from(output);
-  let cursor = 0;
-  const projected = glyphs.map(glyph => {
-    const end = cursor + Array.from(glyph.text).length;
-    const value = scalars.slice(cursor, end).join('');
-    cursor = end;
-    return value === glyph.text ? glyph : { ...glyph, text: value };
-  });
-  if (cursor === scalars.length) return projected;
 }

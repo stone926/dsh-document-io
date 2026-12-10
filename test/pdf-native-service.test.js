@@ -455,7 +455,9 @@ function puaFixture() {
   const puaPolicy = pdfPuaPolicy();
   const table = symbolFontTable('Symbol');
   const mapping = { sourceOffsetUtf16: 2, sourceLine: 1, sourceCodepoint: 'U+F0C5', decoded: '⊕', pageTextObjectId: 3,
-    baseFont: 'ABCDEF+Symbol', embeddedFontName: 'Symbol Regular', embeddedFontSha256: 'b'.repeat(64), embedded: true,
+    baseFont: 'ABCDEF+Symbol', embedded: false,
+    recovery: { mode: 'strict', policyVersion: puaPolicy.recoveryPolicyVersion, sourceLayer: 'original',
+      derivation: 'conventional-mapping', evidenceStatus: 'supported', decision: 'accept' },
     sourceFont: 'Symbol', canonicalFont: 'Symbol', mappedByte: 197, mapVersion: table.evidence.mapVersion, mapSha256: table.evidence.mapSha256,
     basis: table.evidence.source, encodingReduction: 'Symbol F000 byte-offset', mappingScope: puaPolicy.mappingScope, rule: 'declared-font-map' };
   fixture.metadata.textPolicy = { puaPolicy };
@@ -507,7 +509,7 @@ test('embedded-glyph PUA validation binds the decoded value to a one-code operan
     for (const field of ['canonicalFont', 'mappedByte', 'mapVersion', 'mapSha256', 'encodingReduction', 'embeddedFontName']) delete mapping[field];
     Object.assign(mapping, {
       rule: 'reverse-cmap', basis: 'reverse-cmap', fontProgramId: '6 0 R', sourceFont: 'ProofGlyphs', baseFont: 'ProofGlyphs', glyphId: 2,
-      cid: 2, cidToGidMap: 'Identity', encoding: 'Identity-H',
+      cid: 2, cidToGidMap: 'Identity', encoding: 'Identity-H', embedded: true, embeddedFontSha256: 'b'.repeat(64),
       source: { pageId: '3 0 R', streamId: '8 0 R', invocation: 'page', offset: 40, operator: 'Tj', fontId: '7 0 R',
         objectPath: [1], stringIndex: 0, operandRange: [30, 38], byteRange: [0, 2], sourceCode: '0002', codeCount: 1 },
     });

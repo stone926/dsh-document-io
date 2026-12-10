@@ -5,7 +5,6 @@ import {
   argbToCss,
   collapseDxForRun,
   colorRefToCss,
-  decodeMetafileSymbolRun,
   dibToPngDataUri,
   fillAttrs,
   formatNum,
@@ -178,7 +177,7 @@ async function replayEmfPlus(
           if (count > 0 && dOff + 28 + count * 2 <= p + rLen) {
             const rawText = data.subarray(dOff + 28, dOff + 28 + count * 2).toString('utf16le');
             const font = fonts.get(fontId) ?? DEFAULT_FONT;
-            const decoded = decodeMetafileSymbolRun(font, rawText);
+            const decoded = await fontResolver.decodeRun(font, rawText);
             const cssFamily = await fontResolver.resolve(font, decoded.text, {
               unmappedSymbols: decoded.unmappedCount, mapVersion: decoded.mapVersion,
             });
@@ -563,7 +562,7 @@ export async function emfToSvg(
           : data.subarray(pos + offString, pos + offString + chars);
         const decoded = glyphIndex
           ? { text: '\u25a1'.repeat(Math.min(chars, 64)), mappedCount: 0, unmappedCount: chars, mapVersion: undefined }
-          : decodeMetafileSymbolRun(state.font, raw);
+          : await fontResolver.decodeRun(state.font, raw);
         const pdy = Boolean(fOptions & 0x2000);
         const dxStep = pdy ? 8 : 4;
         let dx: number[] | undefined;

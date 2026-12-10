@@ -113,7 +113,7 @@ function formatHasTime(format: unknown): boolean {
 
 function typedValue(cell: CellValue, numberFormat?: string): TokenPiece {
   const value = rawValue(cell.value);
-  if (cell.kind === 'string') return piece(value, quoteCell);
+  if (cell.kind === 'string') return piece(cell.readingValue ?? value, quoteCell);
   if (cell.kind === 'number') return piece(cell.rawNumericText ?? value, numberToken);
   if (cell.kind === 'boolean') return cell.value === true ? 'TRUE' : 'FALSE';
   if (cell.kind === 'error') return piece(value, errorToken);
@@ -197,6 +197,7 @@ function portableDateText(cell: CellValue, numberFormat?: string): string {
 
 function portableScalar(cell: CellValue | undefined, numberFormat?: string): string {
   if (!cell) return '';
+  if (cell.kind === 'string') return cell.readingValue ?? rawValue(cell.value);
   if (cell.kind === 'boolean') return cell.value === true ? 'TRUE' : 'FALSE';
   if (cell.kind === 'date') return portableDateText(cell, numberFormat);
   return cell.rawNumericText ?? rawValue(cell.value);

@@ -173,7 +173,8 @@ const POLICY: Readonly<Record<string, Policy>> = {
     return onImage(`a full-page image${coverage} covers this page with little extractable text; read the page image`);
   }),
   PDF_FONT_ENCODING_UNVERIFIED: reader('located', note => onImage(`${counted(note,
-    'embedded font has', 'embedded fonts have')} unverified character encoding; verify extracted text against the page image`)),
+    'text position has an unresolved font code or questionable Unicode declaration',
+    'text positions have unresolved font codes or questionable Unicode declarations')}; verify against the page image`)),
   PDF_SCANNED_TEXT_LAYER: reader('located', () => onImage(
     'this page combines a full-page scan image with an extracted text layer; verify numbers and symbols against the page image')),
   SEARCH_UNREAD_SHEET_MATCH: reader('document', note => {
@@ -194,6 +195,10 @@ const POLICY: Readonly<Record<string, Policy>> = {
     'Search covers the selected worksheet reading only. Check cell or worksheet JSON for content outside the displayed records and previews.'),
   PPTX_OLE_SLIDE_UNVERIFIED: reader('unit', () => onImage(
     'original PPT equations could not be matched to the converted slide; verify equations in the slide image')),
+  PPT_SOURCE_SYMBOL_CONFLICT: reader('unit', () => onImage(
+    'original and converted PowerPoint font bindings disagree; inspect the affected symbol in the slide image')),
+  PPT_BULLET_SYMBOL_UNMAPPED: reader('unit', note =>
+    `${counted(note, 'unresolved bullet symbol uses', 'unresolved bullet symbols use')} a plain list marker.`),
   TABLE_OVERLAY_SHAPES: reader('located', () => onImage(
     'positioned drawing shapes overlap the table; inspect the slide image')),
   TABLE_OVERLAP_DETECTED: reader('located', () => onImage(
@@ -674,7 +679,7 @@ function decodingPart(note: ReadingNote): string {
     case 'PDF_UNICODE_MAPPING_ERRORS':
       return `${counted(note, 'uncertain Unicode mapping', 'uncertain Unicode mappings')}`;
     case 'PDF_FONT_ENCODING_UNVERIFIED':
-      return `${counted(note, 'font', 'fonts')} with unverified character encoding`;
+      return `${counted(note, 'text position', 'text positions')} with unresolved font codes or questionable Unicode declarations`;
     default:
       return note.code;
   }

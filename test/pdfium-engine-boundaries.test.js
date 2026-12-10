@@ -75,18 +75,33 @@ test('characters omitted by the native range retain source indices and produce v
   const bytes = pdfDocumentBytes([['ABCDEF']], { unicode, font: 'Symbol' });
   const { raw, reading, map } = await artifacts(t, bytes);
   assert.equal(raw.text, '𠀀\u0002\u0093\u0085\uf061\u0003');
-  assert.equal(reading, '[page 1]\n<span data-pdf-encoding="unverified">𠀀\\u0002\\u0093\\u0085</span>Ε<span data-pdf-encoding="unverified">\\u0003</span>\n');
+  assert.equal(reading, '[page 1]\n𠀀<span data-pdf-encoding="unverified">\\u0002\\u0093\\u0085</span>Ε<span data-pdf-encoding="unverified">\\u0003</span>\n');
   assert.equal(raw.diagnostics.counts.controlCharacters, 4);
   assert.equal(raw.diagnostics.counts.unicodeMappingErrors, 3);
   const [proof] = map[1].puaMappings;
   assert.equal(proof.sourceOffsetUtf16, 5);
   assert.equal(proof.source.sourceCode, '45');
-  assert.equal(proof.conflict.alternatives[0].text, 'α');
+  assert.equal(proof.conflict, undefined);
   const only = await artifacts(t, pdfDocumentBytes([['B']], { unicode }));
   assert.equal(only.raw.text, '\u0002');
   assert.equal(only.reading, '[page 1]\n<span data-pdf-encoding="unverified">\\u0002</span>\n');
   assert.ok(only.raw.diagnostics.alerts.some(alert => alert.code === 'PDF_FONT_ENCODING_UNVERIFIED'));
   assert.equal(only.raw.diagnostics.semanticQuality, 'known-loss');
+});
+
+test('anomalous unused ToUnicode entries leave ordinary text intact and used disagreements stay local', async t => {
+  const unused = { '71': '\u0002', '72': '\u0003', '73': '\u0004' };
+  const fontEncoding = '/WinAnsiEncoding';
+  const ordinary = await artifacts(t, pdfDocumentBytes([['AAA']], { fontEncoding, unicode: { ...unused, '41': 'A' } }));
+  assert.equal(ordinary.raw.fontTrustIssues[0].reason, 'corrupt-tounicode');
+  assert.equal(ordinary.reading, '[page 1]\nAAA\n');
+  assert.ok(!ordinary.raw.diagnostics.alerts.some(alert => alert.code === 'PDF_FONT_ENCODING_UNVERIFIED'));
+
+  const mixed = await artifacts(t, pdfDocumentBytes([['ABA']], { fontEncoding, unicode: { ...unused, '41': 'A', '42': 'C' } }));
+  assert.equal(mixed.reading, '[page 1]\nA<span data-pdf-encoding="unverified">C</span>A\n');
+  const [proof] = mixed.map[1].glyphReadings;
+  assert.deepEqual([proof.sourceOffsetUtf16, proof.source.sourceCode, proof.declaredText, proof.encodingText], [1, '42', 'C', 'B']);
+  assert.equal(mixed.raw.diagnostics.alerts.find(alert => alert.code === 'PDF_FONT_ENCODING_UNVERIFIED').count, 1);
 });
 
 async function encryptedPdf(userPassword) {

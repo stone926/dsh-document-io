@@ -1,9 +1,10 @@
+import { decodeOriginalPptSymbol } from './legacy-ppt-text.js';
 import { isObjectMarker } from './pptx-compat-objects.js';
 import type { OriginalPptSymbol } from './pptx-ppt-source-text.js';
 import { PptxSymbolAudit } from './pptx-symbol-audit.js';
 import { DrawingTextStyles, drawingFontEvidence } from './pptx-text-styles.js';
-import { isParagraphFormula } from './pptx-text.js';
-import { canonicalSymbolFont, decodeSymbol, hasPua, isPua, symbolMarker } from './symbol-maps.js';
+import { isParagraphFormula, setDrawingTextReading } from './pptx-text.js';
+import { canonicalSymbolFont, hasPua, isPua, symbolMarker } from './symbol-maps.js';
 import type { SymbolEvidence } from './symbol-maps.js';
 import { A, A14, M, child, children, descendants, isNamespace, isXml } from './pptx-xml.js';
 import type { XmlNode } from './word-xml.js';
@@ -38,22 +39,27 @@ export function projectSymbols(root: XmlNode, part: string, audit: Compatibility
     const [runProperties, extraRunProperties] = children(run, A, 'rPr');
     const [fieldProperties, extraFieldProperties] = children(run, A, 'pPr');
     const ambiguous = Boolean(extraRunProperties || extraFieldProperties);
-    const { latin, symbol } = ambiguous ? {} : styles.fonts(paragraph, runProperties, child(fieldProperties, A, 'defRPr'));
-    const decodeBytes = Boolean(canonicalSymbolFont(latin?.typeface));
-    if (!decodeBytes && !hasPua(node.text)) continue;
+    if (!hasPua(node.text)) continue;
+    const { latin, symbol, face } = ambiguous ? {} : styles.fonts(paragraph, runProperties, child(fieldProperties, A, 'defRPr'));
     const pieces: string[] = [], mappings: SymbolEvidence[] = [], unmapped: SymbolEvidence[] = [];
     const original = originalSymbols?.get(node);
     let scalarIndex = 0, offset = 0;
     for (const scalar of node.text) {
-      const pua = isPua(scalar), code = scalar.codePointAt(0)!;
-      if (pua || decodeBytes && code >= 0x20 && code <= 0xff) {
-        const marker = symbolMarker(code), sourceCodepoint = marker.slice(1, -1);
-        const font = pua ? symbol ?? latin : latin;
-        const originalSymbol = pua && !ambiguous && !symbol?.typeface && !decodeBytes ? original?.get(offset) : undefined;
+      if (isPua(scalar)) {
+        const code = scalar.codePointAt(0)!, marker = symbolMarker(code), sourceCodepoint = marker.slice(1, -1);
+        const hex = sourceCodepoint.slice(2), font = symbol ?? latin;
+        const originalSymbol = ambiguous ? undefined : original?.get(offset);
         const proof = originalSymbol?.code === code ? originalSymbol : undefined;
-        const [decoded, evidence] = decodeSymbol(proof?.font ?? font?.typeface, sourceCodepoint.slice(2));
-        const record = { scalarIndex, sourceCodepoint, ...evidence, ...drawingFontEvidence(font),
-          ...(proof && { originalPptText: proof.evidence }) };
+        const normalizedHasBinding = Boolean(symbol || canonicalSymbolFont(font?.typeface) || styles.hasEmbeddedFont(font?.typeface));
+        const [normalized, normalizedEvidence] = styles.decodeFont(font?.typeface, face, hex);
+        const [sourceValue, sourceEvidence] = proof ? decodeOriginalPptSymbol(proof.font, proof.run, hex) : [];
+        const sourceDeclines = proof?.font.embeddedFaces && sourceValue === undefined;
+        const conflict = normalizedHasBinding && normalized !== undefined && sourceValue !== undefined && normalized !== sourceValue;
+        const useSource = proof && (!normalizedHasBinding || sourceDeclines);
+        const decoded = conflict ? undefined : useSource ? sourceValue : normalized;
+        const record = { scalarIndex, sourceCodepoint, ...(useSource ? sourceEvidence : normalizedEvidence), ...drawingFontEvidence(font),
+          ...(proof && { originalPptText: proof.evidence }),
+          ...(conflict && { originalPptConflict: { original: sourceValue, normalized, originalFont: proof?.font.name, normalizedFont: font?.typeface } }) };
         if (decoded === undefined) unmapped.push({ ...record, marker });
         else if (decoded !== scalar) mappings.push({ ...record, decoded });
         pieces.push(decoded ?? marker);
@@ -63,7 +69,7 @@ export function projectSymbols(root: XmlNode, part: string, audit: Compatibility
     }
     const text = pieces.join('');
     if (text === node.text) continue;
-    node.text = text;
+    setDrawingTextReading(node, text);
     const context = { format: 'pptx', part, sourceId, ...(slide !== undefined && { slide }) };
     collector.record('mappings', context, mappings);
     collector.record('unmapped', context, unmapped);

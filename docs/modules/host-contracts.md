@@ -39,3 +39,5 @@
 - `host/source.ts` 通过 `ctx.fs.resolve/stat/readByteRange` 构造有界只读 `Source`，提供 1 字节内容鉴权探针 `authorizeContent`（读取第 1 字节并复核 `stat` 版本与大小），`targetKey`、`resourceNamespace`（world）与会话 `scope`（PDF）共同标识来源；OfficeKit 输出归属 `outputOwner` 在挂载 `subagents` 服务时通过 `subagents.rootOf()` 解析根会话 ID，无服务或 `UNAUTHORIZED` 时回退调用会话 ID。
 - 源字节变化后，新当前版本的首次成功读取在 `<content>` 首行输出变更提示（该别名首次变化时附 `/versions` 用法一行），由文本、搜索、大纲和图像读取共享消费；`/versions` 列表、历史版本读取、导出与失败调用不消费。
 - 所有文档调用异常统一经 `host/errors.ts` 的 `toHostError` 归一为 `HostDocumentError`（单行且 `<= 600` 码点，详细诊断在 `diagnosticDTO` 中）或宿主原生 `FsError`。
+
+插件设置 `recoveryMode` 可选 `strict`（默认）和 `heuristic`。启发式模式仅补充严谨模式留下的未决字符，选定的推测直接参与正文、搜索与阅读导出。设置页告知用户推测可能出错。普通读取保持连续文本。

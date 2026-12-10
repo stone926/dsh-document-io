@@ -13,12 +13,20 @@ interface CmapSubtable {
   ranges: CmapRange[];
 }
 
+interface CmapVariation {
+  selector: number;
+  start: number;
+  end: number;
+  glyphId?: number;
+}
+
 export interface SfntCmap {
   isSymbol: boolean;
   hasUnicode: boolean;
   covers(codePoint: number): boolean;
   coversAll(sample: string): boolean;
   hasSymbolByte(byte: number): boolean;
+  symbolRenderingCode(byte: number): number | undefined;
 }
 
 const MAX_CMAP_SUBTABLES = 32;
@@ -82,7 +90,7 @@ export function parseCmapSubtables(table: Buffer, strict: boolean): CmapSubtable
   if (table.length < 4 || table.readUInt16BE(0) !== 0) return;
   const count = table.readUInt16BE(2);
   const recordsEnd = 4 + count * 8;
-  if (recordsEnd > table.length || (strict && count > MAX_CMAP_SUBTABLES)) return;
+  if (recordsEnd > table.length) return;
   const subtables: CmapSubtable[] = [];
   const seen = new Map<number, CmapSubtable | null>();
   let maxRanges = MAX_CMAP_RANGES;
@@ -103,14 +111,16 @@ export function parseCmapSubtables(table: Buffer, strict: boolean): CmapSubtable
       if (previous) previous.priority = Math.min(previous.priority, priority);
       continue;
     }
-    if (seen.size >= MAX_CMAP_SUBTABLES) break;
+    if (seen.size >= MAX_CMAP_SUBTABLES) {
+      if (strict) return;
+      break;
+    }
     seen.set(key, null);
     if (start < recordsEnd || start + 8 > table.length) {
       if (strict) return;
       continue;
     }
     const format = table.readUInt16BE(start);
-    if (format === 14) continue;
     if (format !== 0 && format !== 4 && format !== 6 && format !== 10 && format !== 12 && format !== 13) {
       if (strict) return;
       continue;
@@ -131,6 +141,68 @@ export function parseCmapSubtables(table: Buffer, strict: boolean): CmapSubtable
   return subtables;
 }
 
+function readVariationRanges(data: Buffer, headerEnd: number, offset: number, selector: number,
+  isDefault: boolean, budget: number): CmapVariation[] | undefined {
+  if (!offset) return [];
+  if (offset < headerEnd || offset + 4 > data.length) return;
+  const count = data.readUInt32BE(offset);
+  const size = isDefault ? 4 : 5;
+  if (count > budget || offset + 4 + count * size > data.length) return;
+  const ranges: CmapVariation[] = [];
+  let previousEnd = -1;
+  for (let index = 0; index < count; index++) {
+    const position = offset + 4 + index * size;
+    const start = data.readUIntBE(position, 3);
+    const end = start + (isDefault ? data[position + 3]! : 0);
+    if (start <= previousEnd || end > 0x10ffff || (start <= 0xdfff && end >= 0xd800)) return;
+    ranges.push({ selector, start, end, ...(isDefault ? {} : { glyphId: data.readUInt16BE(position + 3) }) });
+    previousEnd = end;
+  }
+  return ranges;
+}
+
+export function parseCmapVariations(table: Buffer): CmapVariation[] | undefined {
+  if (table.length < 4 || table.readUInt16BE(0) !== 0) return;
+  const count = table.readUInt16BE(2);
+  const recordsEnd = 4 + count * 8;
+  if (recordsEnd > table.length) return;
+  const variations: CmapVariation[] = [];
+  let subtableOffset: number | undefined;
+  for (let index = 0; index < count; index++) {
+    const record = 4 + 8 * index;
+    if (table.readUInt16BE(record) !== 0 || table.readUInt16BE(record + 2) !== 5) continue;
+    const offset = table.readUInt32BE(record + 4);
+    if (offset === subtableOffset) continue;
+    if (subtableOffset !== undefined || offset < recordsEnd || offset + 10 > table.length || table.readUInt16BE(offset) !== 14) return;
+    subtableOffset = offset;
+    const length = table.readUInt32BE(offset + 2);
+    const selectorCount = table.readUInt32BE(offset + 6);
+    const headerEnd = 10 + 11 * selectorCount;
+    if (selectorCount > MAX_CMAP_RANGES || headerEnd > length || offset + length > table.length) return;
+    const data = table.subarray(offset, offset + length);
+    let previousSelector = -1;
+    for (let selectorIndex = 0; selectorIndex < selectorCount; selectorIndex++) {
+      const position = 10 + 11 * selectorIndex;
+      const selector = data.readUIntBE(position, 3);
+      if (selector <= previousSelector || selector > 0x10ffff || !/\p{Variation_Selector}/u.test(String.fromCodePoint(selector))) return;
+      const defaults = readVariationRanges(data, headerEnd, data.readUInt32BE(position + 3), selector, true, MAX_CMAP_RANGES - variations.length);
+      if (!defaults) return;
+      const additions = readVariationRanges(data, headerEnd, data.readUInt32BE(position + 7), selector, false,
+        MAX_CMAP_RANGES - variations.length - defaults.length);
+      if (!additions) return;
+      let defaultIndex = 0;
+      for (const addition of additions) {
+        while (defaultIndex < defaults.length && defaults[defaultIndex]!.end < addition.start) defaultIndex++;
+        if (defaults[defaultIndex] && defaults[defaultIndex]!.start <= addition.start) return;
+      }
+      for (const variation of defaults) variations.push(variation);
+      for (const variation of additions) variations.push(variation);
+      previousSelector = selector;
+    }
+  }
+  return variations;
+}
+
 export function cmapGlyph(subtable: CmapSubtable, range: CmapRange, code: number): number {
   const { format, data } = subtable;
   if (range.offset !== undefined) {
@@ -143,7 +215,7 @@ export function cmapGlyph(subtable: CmapSubtable, range: CmapRange, code: number
   return format === 12 ? range.value + code - range.start : range.value;
 }
 
-function cmapLookup(subtable: CmapSubtable, code: number): number {
+export function cmapLookup(subtable: CmapSubtable, code: number): number {
   let low = 0;
   let high = subtable.ranges.length - 1;
   while (low <= high) {
@@ -172,6 +244,14 @@ export function parseCmap(table: Buffer | undefined): SfntCmap {
     hasSymbolByte(byte: number): boolean {
       if (byte < 0 || byte > 0xff) return false;
       return symbols.some(subtable => cmapLookup(subtable, 0xf000 + byte) !== 0 || cmapLookup(subtable, byte) !== 0);
+    },
+    symbolRenderingCode(byte: number): number | undefined {
+      if (!Number.isInteger(byte) || byte < 0 || byte > 0xff) return;
+      const codes = [0xf000 + byte, byte];
+      const ids = new Set(codes.flatMap(code => symbols.map(table => cmapLookup(table, code))).filter(Boolean));
+      if (ids.size !== 1) return;
+      return codes.find(code => symbols.some(table => cmapLookup(table, code) !== 0)
+        && unicode.every(table => { const id = cmapLookup(table, code); return !id || ids.has(id); }));
     },
   };
 }

@@ -46,6 +46,8 @@ export interface ReadingLandmark { line: number; label: string }
 export interface TextUnits { kind: UnitKind; total: number; spans: UnitSpan[] }
 export interface ReadingRecipe {
   version: string; selection: Selection | null; lineWidth: number;
+  recoveryMode?: import('./recovery-policy.js').RecoveryMode;
+  recoveryPolicyVersion?: string;
   renderDpi: number; officeInputPolicy: string;
   officeGeneration?: string | null;
   normalizationGeneration?: string | null;

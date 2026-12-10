@@ -14,7 +14,7 @@
 - 每个公开别名维护递增整数版本并指向对应的私有 mount：
   - 首次观察到来源字节变化前，返回地址保持未版本化别名；变化之后默认返回锁定版本号的地址（`docio://<alias>/versions/<N>/<route>`）。
   - `docio://<alias>/versions` 分页列出已提交版本（含状态、触发原因、观测时间、字节大小、短 SHA-256、单元计数与版本根 URI），仅做来源权限探测与索引读取，不触发解析。
-- 绑定状态包含阅读配方（`ReadingRecipe`：`version`、行宽、`renderDpi`、`officeInputPolicy`、`grid`、后端指纹及 Office 代次）。配方变化时原路径可重建新绑定，历史版本保留旧表示。
+- 绑定状态包含阅读配方（`ReadingRecipe`：`version`、行宽、`renderDpi`、`officeInputPolicy`、`grid`、后端指纹及 Office 代次）。恢复模式和字符规则版本也属于配方。从原路径或当前别名访问时，模式切换登记下一版。旧版入口按冻结的配方派生内容，窗口从首次阅读起便返回带版本号的续读地址。
 - PPTX 中的嵌入 Office 文档挂载在 `<parent>/embedded/<name>`，递归深度受 `maxEmbeddedDepth`（默认 `4`）控制，在 `parseResourceUri` 与提取层共享校验，访问时重新授权最外层来源。
 - `parseResourceUri` 将合法 URI 归类为三级节点（Level A 文档/版本/嵌入/基线根、Level B 结构单元/对象容器、Level C 终端叶），折叠路由段多余连续斜线，并对 `<mount>` 中的未编码空格与括号执行幂等重编码匹配；图像叶多 DPI 变体按 `dpi` 保存在 `ImageResource.variants` 中，公开路由统一为规范 `<base>/image.png`。
 
@@ -34,12 +34,13 @@
 
 ## PDF 原生文字管线
 
-- [pdf-worker.ts](../../src/pdf-worker.ts) 使用 `@embedpdf/engine-runtime`（PDFium）提取文字与几何，并结合 `@cantoo/pdf-lib` 沿末次交叉引用解析源声明（`/ActualText`、`/ToUnicode`、MCID 结构树、Type 1 编码及锁定 TeX/AMS 数学字形表 `tex-math-glyph-list.json`、C0 控制字节 Type 1 恢复、嵌入字面 PUA 与 SFNT `name`/`maxp` 核验、原样回显 PUA 的无变更 `/ActualText` 保留锁定符号字体证据、软遮罩区域）；`pdf-native-declaration-objects.ts` 审计字体编码可信度（含损坏的 `ToUnicode`、Symbolic 自定义 `/Differences`、无 `/Encoding` / 有效 `/ToUnicode` / Unicode `cmap` 的 Symbolic TrueType 字体，以及无有效 `/ToUnicode` 映射且无 Unicode `cmap` 的 `Type0` `Identity-H`/`Identity-V` `CIDFontType0`/`CIDFontType2` 字体），命中时记录 `PDF_FONT_ENCODING_UNVERIFIED` 并为对应字符加注 `<span data-pdf-encoding="unverified">`；`pdf-native-source.ts` 通过锁定 `symbol-maps.json` 解码符号字体（Wingdings / Webdings / Symbol 等）中的 C1 控制字节（`0x80`–`0x9F`）与未映射传统单字节（排除 `/ActualText` 范围并从控制字符告警计数中排除已解码字节）。
+- [pdf-worker.ts](../../src/pdf-worker.ts) 使用 PDFium 读取文字与几何，沿源内容流核对 `/ActualText`、`/ToUnicode`、实际字体与编码。有效的范围替代文字优先于该范围的字形读值。普通 PDFium 文本以引擎读值进入严谨模式，异常码和可定位的编码矛盾使用对应的源位置、字体程序及绘制编码调查。相关位置的风险进入现有的诊断与源映射。
 - 原 PDF 整篇读取在单个任务中完成全部物理页并校验后一次发布 `pdf-document-text-v1`；当整篇页数达到 `120` 页且宿主可用并行度 `>= 2` 时，`pdf-native-extraction.ts` 通过 `worker_threads` 复用 `pdf-worker.js` 将连续页区间分发至至多 6 个并行分块并按物理页序流式拼接（输出与单线程逐字节一致）。指定 `page` 仅提取该页（可复用已缓存全文）。每页以生成的 `[page n]` 开头，与物理页图一一对应。
-- 版面投影按需处理：横排中文错序字形重排、单列倒序/编号列表/评分栏流序（`pdf-native-flow-order.ts`）、独立描边分栏小片（`pdf-native-panels.ts`）、填充线条表格（`pdf-native-ruled-table.ts`）、未声明折行软连字符哨兵 `U+FFFE`（`isHyphen`）还原为 `-` 并记录 `wrapHyphenOffsets` / `softHyphens`（保留 `raw.json` 原始 `nativeText` 并由 `pdf-declaration-validation.ts` 逐字核验）、`unicode-text.ts` 执行 CJK 兼容汉字 `NFC` 规范化、汉字词内康熙部首统一与 CJK/数字语境软连字符 `U+00AD` 还原为 `-`、行内样式与软连字符（`pdf-native-inline-styles.ts`）以及图像覆盖率/OCR 层提示（`pdf-native-visual-coverage.ts`）。原 PDF 与 Word 布局 PDF 共用此提取器。
+- 版面投影按需处理：横排中文错序字形重排、单列倒序/编号列表/评分栏流序（`pdf-native-flow-order.ts`）、独立描边分栏小片（`pdf-native-panels.ts`）、填充线条表格（`pdf-native-ruled-table.ts`）、未声明折行软连字符哨兵 `U+FFFE`（`isHyphen`）还原为 `-` 并记录 `wrapHyphenOffsets` / `softHyphens`（保留 `raw.json` 原始 `nativeText` 并由 `pdf-declaration-validation.ts` 逐字核验）、保留作者给出的 CJK 兼容汉字及康熙部首、行内样式与软连字符（`pdf-native-inline-styles.ts`）以及图像覆盖率/OCR 层提示（`pdf-native-visual-coverage.ts`）。原 PDF 与 Word 布局 PDF 共用此提取器。
 
-- `pdf-native-cff.ts` 解析 Type 1C 和 OpenType 的 CFF 1 名称型字体。简单字体的字符码按 PDF Differences、显式基础编码和内嵌编码的相应优先次序绑定。字形恢复证据包含流引用、程序 SHA-256、GID、字形名和编码来源。符号字体或缺少标准基础编码的字体会核对私有字形与 ToUnicode 的实际覆盖范围。无法核实的字符保留在所在行，并用字体告警和 `data-pdf-encoding="unverified"` 标出。
-- 嵌入 CFF 的私用区字符依赖已绑定的源字形证据。已匹配的编码和字形表确认缺字时，读数保留私用区码位标记并记录 `embedded-font-notdef`。程序或来源不可核实时记录 `unverified-embedded-font-glyph`。CFF 中未恢复的控制字节保留为转义文本。
+- `pdf-native-cff.ts` 解析 Type 1C 和 OpenType 的 CFF 1 名称型字体。简单字体的字符码按 PDF Differences、显式基础编码和内嵌编码的相应优先次序绑定。字形证据包括源操作数、流引用、程序 SHA-256、GID、字形名和编码来源。`glyphReadings` 保存实际使用位置的编码问题。ToUnicode 与绘制编码发生具体分歧时，正文保留声明文本，通过 `data-pdf-encoding="unverified"` 标示该位置，源映射同时记录绘制编码读值。只有字体编码的未决位置显示 `[unresolved font code 0x…]`。
+- 有效 ActualText 按范围保留，包括替代文字中的私用区标量。其他私用区位置由 `pdf-native-pua.ts` 结合绑定的字体、适用的符号表和恢复模式生成读值和证据。根据 CID/GID 反查的名义等价需要源私用区标量与绘制编码指向同一 GID，并核查竞争映射。已匹配的编码和字形表确认缺字时记录 `embedded-font-notdef`。程序或来源不可核实时记录 `unverified-embedded-font-glyph`。未决的私用区位置显示原码位。启发式读值直接进入正文、搜索和文本导出，决策记录保存在源映射中。
+- 线框表格保留单元格在源行中的 UTF-16 范围，按范围应用字符恢复。表格行的 `source-table-cells` 证据将读值或未决位置绑定到相应单元格，宿主使用同一源范围重放单元格文字。
 - `pdf-native-script-geometry.ts` 以相邻正文字的字号、水平基线和墨迹边界判定前置或后置角标。`pdf-native-split-script.ts` 以相接字框、共享正文基线及横线位置判定跨物理行的角标。合并映射记录 `mergedSourceLines`、`mergedJoiners` 和 `rejoin-split-script-line`。连续声明以完整的 `declarationRange` 记录，有间隔的声明按原行列入 `sourceLineDeclarationRanges`。物理行和源文本保存在 `raw.json`。粗体数值证据取自 100 至 1000 范围内的字重，显式粗体字体名也参与判定。
 - PDFium 的可见路径按页面和嵌套 Form 的变换矩阵投到同一坐标系。实心或描边箭杆与箭头几何匹配后移出行内横线候选。图元依空间网格聚类，结合箭杆、短标签、斜曲线和复杂轮廓判定图形区域。`raw.json` 的 `vectorDiagramClusters` 记录区域范围，正文给出物理页图入口。达到空间分析预算时附上 `PDF_VECTOR_GEOMETRY_INCOMPLETE`。
 

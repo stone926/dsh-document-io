@@ -2,7 +2,7 @@ import type { WordStyle } from './word-context.js';
 import { contentBearing, isWordMarker, visibleControls, type WordGraphBuilder } from './word-graph-builder.js';
 import { isWord } from './word-package.js';
 import { singlePlainWordLine, wordParagraphSemantics, wordRunDecorations, wordRunScript } from './word-projector.js';
-import { needsWordTextDecoding } from './word-symbols.js';
+import { hasPua } from './symbol-maps.js';
 import type { XmlNode } from './word-xml.js';
 
 const plainStyles = new WeakMap<WordStyle, boolean>();
@@ -39,7 +39,7 @@ export function readPlainWordParagraph(node: XmlNode, builder: WordGraphBuilder,
     for (const item of child.children) {
       if (builder.unsupportedMustUnderstand(item)) return undefined;
       if ((isWord(item, 'rPr') && plainProperties(item)) || isWordMarker(item)) continue;
-      if (!isWord(item, 't') || needsWordTextDecoding(item.text, style)) return undefined;
+      if (!isWord(item, 't') || hasPua(item.text)) return undefined;
       text += item.text;
       texts++;
     }

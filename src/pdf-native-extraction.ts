@@ -18,20 +18,23 @@ import { pdfProjectionPolicy } from './pdf-native-policy.js';
 import type { PdfNativeConfig, PdfProjectionPolicy } from './pdf-native-policy.js';
 import { projectNativePdfPage } from './pdf-native-projection.js';
 import type { PdfLineMapping } from './pdf-native-projection.js';
-import { decodePdfPua, pdfPuaPolicy } from './pdf-native-pua.js';
+import { decodePdfPua, decodePdfPuaFragment, pdfPuaPolicy, pdfReadingReplacements } from './pdf-native-pua.js';
+import { pdfGlyphReadings } from './pdf-native-glyph-readings.js';
 import { pdfRasterRegions } from './pdf-native-raster-regions.js';
 import { collectHorizontalStyleRules } from './pdf-native-inline-styles.js';
 import { analyzePdfVisualCoverage, framedPdfFigures, PDF_VISUAL_GRAPHICS_CODE, pdfVectorBudgetAlert, pdfVectorDiagramAlert } from './pdf-native-visual-coverage.js';
 import { pdfHorizontalArrowShafts, pdfVectorDiagramClusters } from './pdf-native-vector-diagrams.js';
-import { pdfRuledTable, pdfTableSourceRange } from './pdf-native-ruled-table.js';
-import { applyPdfSymbolControlReplacements, decodePdfSymbolControlBytes, exactPageCharacters, normalizePdfWrapHyphens, pdfDeclarationLines, pdfSourceLines, pdfWhitespaceOnly, sourceScalars } from './pdf-native-source.js';
+import { pdfRuledTable, pdfTableCellCovers, pdfTableCellProjector, pdfTableSourceRange } from './pdf-native-ruled-table.js';
+import { pdfSourceLineOffsets } from './pdf-native-projected-glyphs.js';
+import { decodePdfSymbolControlBytes, exactPageCharacters, normalizePdfWrapHyphens, pdfDeclarationLines, pdfSourceLines, pdfWhitespaceOnly } from './pdf-native-source.js';
 import { openPdfiumDocument } from './pdfium-engine.js';
 import type { PdfiumDocument } from './pdfium-engine.js';
 import { readPdfiumSource } from './pdfium-engine-document.js';
 import { pdfiumRuntime, pdfTextStage } from './pdfium-engine-runtime.js';
-import { isPua, SYMBOL_MAPS_FILE, symbolMarker } from './symbol-maps.js';
+import { SYMBOL_MAPS_FILE } from './symbol-maps.js';
 import { ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE } from './font-pua.js';
 import { TEX_MATH_GLYPH_LIST_FILE } from './pdf-native-type1-encoding.js';
+import { currentRecoveryMode, RECOVERY_POLICY_VERSION, type RecoveryMode } from './recovery-policy.js';
 
 export type { PdfNativeConfig } from './pdf-native-policy.js';
 
@@ -68,6 +71,7 @@ export async function nativePdfHealth(config: PdfNativeConfig = {}) {
     throw error;
   })]);
   const textPolicy = { version: TEXT_SCHEMA, extractor: 'pdfium', method: 'FPDFText_GetText', sort: false,
+    recoveryMode: currentRecoveryMode(), recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
     declarations: 'pdf-source-declarations-v1', rasterRegions: 'bounded soft-mask geometry near native text',
     vectorRegions: 'bounded page-space path geometry and diagram topology',
     missingRangeGlyphs: 'recover indexed Unicode or mark unknown', clip: 'page and graphics-state bounds, including rotated pages',
@@ -127,6 +131,7 @@ interface ShardPageMeta {
 
 export interface PdfChunkRequest {
   mode: 'pdf-chunk';
+  recoveryMode: RecoveryMode;
   sharedBytes: SharedArrayBuffer;
   startPage: number;
   endPage: number;
@@ -159,25 +164,39 @@ async function extractSinglePdfPage(
     && declarations.some(declaration => declaration.kind === 'ActualText');
   const declarationLines = pdfDeclarationLines(projectedPage.text, logicalLines, declarations);
   const pua = decodePdfPua(projectedPage.text, characters);
+  const glyphReadings = pdfGlyphReadings(projectedPage.text, characters);
+  const symbolControls = decodePdfSymbolControlBytes(projectedPage.text, characters, declarations);
+  const replacements = pdfReadingReplacements(projectedPage.text, pua.audit, glyphReadings, symbolControls.replacements);
   const { layout, audit } = layoutNativePdfPage(projectedPage, logicalLines, characters, declarationLines);
   const rasterRegions = pdfRasterRegions(native, characters, layout);
   const arrows = pdfHorizontalArrowShafts(native);
   const vector = pdfVectorDiagramClusters(native, arrows.shafts, layout, logicalLines);
   const vectorDiagramClusters = vector.regions;
+  const lineOffsets = pdfSourceLineOffsets(projectedPage.text);
   let table = layout && !layout.panels && characters && native.filledRules
-    ? pdfRuledTable(native.filledRules, characters, logicalLines, Math.min(projectionPolicy.lineWidth, projectionPolicy.maxLineChars))
+    ? pdfRuledTable(native.filledRules, characters, logicalLines, Math.min(projectionPolicy.lineWidth, projectionPolicy.maxLineChars),
+      pdfTableCellProjector(lineOffsets, replacements))
     : undefined;
   if (table && layout) {
     const [start, end] = pdfTableSourceRange(table);
     const slot = layout.order.indexOf(start);
+    const cells = table.flatMap(row => row.cells);
+    const inTable = (line: number) => start <= line && line < end;
+    const ambiguous = (sourceLine: number, sourceOffsetUtf16: number, length: number) => inTable(sourceLine)
+      && !pdfTableCellCovers(cells, sourceLine, sourceOffsetUtf16 - lineOffsets[sourceLine - 1]!, length);
+    const scalarWidth = (offset: number) => projectedPage.text.codePointAt(offset)! > 0xffff ? 2 : 1;
     if (slot < 0 || layout.order.slice(slot, slot + end - start).some((line, index) =>
-      line !== start + index || layout.lines.get(line)?.contentLayer !== 'body')) table = undefined;
+      line !== start + index || layout.lines.get(line)?.contentLayer !== 'body')
+      || [...pua.audit.mappings, ...pua.audit.unmappedMarkers].some(({ sourceLine, sourceOffsetUtf16 }) =>
+        ambiguous(sourceLine, sourceOffsetUtf16, scalarWidth(sourceOffsetUtf16)))
+      || glyphReadings.some(reading => ambiguous(reading.sourceLine, reading.sourceOffsetUtf16,
+        reading.reason === 'unresolved-font-code' ? reading.backendText.length : reading.declaredText.length))
+      || [...symbolControls.lines].some(inTable)) table = undefined;
   }
   if (table) {
     audit.tableRows = table.length;
     audit.boundary += ' Complete filled rules and glyph positions establish table rows and cells.';
   }
-  const symbolControls = decodePdfSymbolControlBytes(projectedPage.text, characters, declarations);
   let resolvedMappingErrors = 0;
   let charOffset = 0;
   for (const character of projectedPage.characters) {
@@ -186,20 +205,13 @@ async function extractSinglePdfPage(
     }
     charOffset += character.text.length;
   }
-  const diagnostics = pdfPageDiagnostics(projectedPage.text, number, pua.audit, audit, resolvedMappingErrors, native.declarationIssues, declaredEmpty, symbolControls.controlOffsets);
+  const diagnostics = pdfPageDiagnostics(projectedPage.text, number, pua.audit, audit, resolvedMappingErrors, native.declarationIssues,
+    declaredEmpty, symbolControls.controlOffsets, glyphReadings);
   const imageCoverage = analyzePdfVisualCoverage(native, characters, diagnostics.counts.nonWhitespaceCharacters, rasterRegions);
   const visualCoverage = vectorDiagramClusters.length
     ? { ...imageCoverage, vectorDiagramCount: vectorDiagramClusters.length }
     : imageCoverage;
   const figures = table ? undefined : framedPdfFigures(native, layout);
-  if (native.fontTrustIssues?.length) {
-    diagnostics.alerts.push({
-      code: 'PDF_FONT_ENCODING_UNVERIFIED',
-      count: native.fontTrustIssues.length,
-      message: 'One or more fonts on this page have unverified or corrupt Unicode encoding mappings; extracted characters may be garbled. Verify the page image.',
-    });
-    diagnostics.semanticQuality = 'known-loss';
-  }
   if (visualCoverage?.sparseOverImagePercent !== undefined) {
     diagnostics.alerts.push({
       code: 'PDF_SPARSE_TEXT_OVER_IMAGE',
@@ -260,26 +272,12 @@ async function extractSinglePdfPage(
   });
   const diagJson = JSON.stringify(diagnostics);
   const horizontalStyleRules = collectHorizontalStyleRules(native.filledRules, native.strokedHorizontalRules, arrows.shafts);
-  let viewText = pua.text;
-  if (symbolControls.replacements.size) {
-    if (!pua.audit.rawPrivateUseCharacters) {
-      viewText = applyPdfSymbolControlReplacements(pua.text, symbolControls.replacements);
-    } else {
-      const decodedPua = new Map(pua.audit.mappings.map(item => [item.sourceOffsetUtf16, item.decoded]));
-      const chunks: string[] = [];
-      for (const { character, offset } of sourceScalars(projectedPage.text)) {
-        const sym = symbolControls.replacements.get(offset);
-        if (sym !== undefined) chunks.push(sym);
-        else if (isPua(character)) chunks.push(decodedPua.get(offset) ?? symbolMarker(character.codePointAt(0)!));
-        else chunks.push(character);
-      }
-      viewText = chunks.join('');
-    }
-  }
+  const viewText = glyphReadings.length || symbolControls.replacements.size
+    ? decodePdfPuaFragment(projectedPage.text, 0, replacements) : pua.text;
   const rows = Array.from(projectNativePdfPage(
     viewText, number, projectionPolicy, pua.audit, layout, declarationLines, declaredEmpty, table,
     rasterRegions, characters, visualCoverage, horizontalStyleRules, native.width, figures, wrapHyphens.lines, symbolControls.lines,
-    projectedPage.text, [...(native.filledRules ?? []), ...(native.strokedHorizontalRules ?? [])], native.cropTop,
+    projectedPage.text, [...(native.filledRules ?? []), ...(native.strokedHorizontalRules ?? [])], native.cropTop, glyphReadings, replacements,
   ));
   return {
     page: number,
@@ -460,6 +458,7 @@ export async function extractNativePdf(source: string, outputDir: string, config
           for (const ext of ['.raw', '.diag', '.view', '.map', '.meta']) shardPaths.push(`${shardPrefix}${ext}`);
           const launched = runChunkWorker({
             mode: 'pdf-chunk',
+            recoveryMode: currentRecoveryMode(),
             sharedBytes,
             startPage,
             endPage,
