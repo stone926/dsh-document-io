@@ -1,7 +1,7 @@
 import type { Ptr } from '@embedpdf/engine-runtime';
 import { DocumentError } from './errors.js';
 import { isPua } from './symbol-maps.js';
-import { pdfiumBaseFont, pdfiumFontEvidence } from './pdfium-engine-font.js';
+import { pdfiumBaseFont, pdfiumFontEvidence, pdfiumUsesCffProgram } from './pdfium-engine-font.js';
 import type { PdfiumFontEvidence } from './pdfium-engine-font.js';
 import { addPointer, pdfTextStage } from './pdfium-engine-runtime.js';
 import type { PdfiumRuntime } from './pdfium-engine-runtime.js';
@@ -12,7 +12,9 @@ import type { PdfDeclarationPage } from './pdf-native-declaration-source.js';
 import { bindPdfDeclarations, hasGlyphDeclaration } from './pdf-native-declaration-bind.js';
 import { structureDeclarationIssues, type PdfLogicalReading } from './pdf-native-declaration-reading.js';
 import { PdfiumDeclarationObjects, type PdfiumMaskedPaint } from './pdfium-engine-objects.js';
+import type { PdfiumArrowhead, PdfiumVectorPrimitive } from './pdfium-engine-vector.js';
 import type { PdfSourcePua } from './pdf-native-pua-evidence.js';
+import { legacyPdfSymbolByteText } from './pdf-native-source.js';
 
 export { pdfiumEngineIdentity } from './pdfium-engine-runtime.js';
 export type { PdfiumIdentity } from './pdfium-engine-runtime.js';
@@ -40,12 +42,14 @@ export interface PdfiumCharacter {
   font?: PdfiumFontEvidence;
   sourcePua?: PdfSourcePua;
   simpleLockedFontCheck?: true;
+  cffGlyphCheck?: true;
 }
 
 export interface PdfiumPage extends PdfLogicalReading {
   width: number;
   height: number;
   rotation: number;
+  cropTop: number;
   text: string;
   characters: PdfiumCharacter[];
   filledRules?: PdfiumBox[];
@@ -53,6 +57,8 @@ export interface PdfiumPage extends PdfLogicalReading {
   strokedFrames?: PdfiumBox[];
   maskedPaints?: PdfiumMaskedPaint[];
   imageObjects?: PdfiumImageObject[];
+  vectorPrimitives?: PdfiumVectorPrimitive[];
+  arrowheads?: PdfiumArrowhead[];
   fontTrustIssues?: PdfFontTrustIssue[];
 }
 
@@ -109,9 +115,9 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
       const objects = source && (source.hasRasterMasks || source.actualText.length
         || source.shows.some(show => hasGlyphDeclaration(show.font) || show.font?.unverifiedEncoding))
         ? new PdfiumDeclarationObjects(runtime, textPage, scratch, source) : undefined;
-      const geometry = count || objects ? pageTextGeometry(runtime, page, scratch, crop, rotation, count > 0 && rotation === 0, objects) : undefined;
+      const geometry = pageTextGeometry(runtime, page, scratch, crop, rotation, rotation === 0, objects);
       objects?.bind(page);
-      const characters = readCharacters(runtime, textPage, scratch, crop, rotation, rangeText, count, visiblePage, geometry?.clips, objects);
+      const characters = readCharacters(runtime, textPage, scratch, crop, rotation, rangeText, count, visiblePage, geometry.clips, objects);
       objects?.markGlyphEvidenceRequirements();
       const text = characters.map(character => character.text).join('');
       let reading: PdfLogicalReading;
@@ -122,10 +128,7 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
           : { unboundActualText: 0, unboundTextShows: 0, sourceInspectionUnavailable: true as const };
         reading = declarationIssues ? { declarationIssues } : {};
       }
-      const filledRules = geometry?.rules;
-      const strokedHorizontalRules = geometry?.strokedHorizontalRules;
-      const strokedFrames = geometry?.frames;
-      const imageObjects = geometry?.imageObjects;
+      const { rules: filledRules, strokedHorizontalRules, frames: strokedFrames, imageObjects, vectorPrimitives, arrowheads } = geometry;
       const maskedPaints = objects?.maskedPaints();
       const fontTrustIssues: PdfFontTrustIssue[] = [];
       if (source) {
@@ -137,10 +140,12 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
           fontTrustIssues.push({ fontId: font.id, ...(font.baseFont ? { baseFont: font.baseFont } : {}), reason: font.unverifiedEncoding });
         }
       }
-      return { width, height, rotation, text, characters, ...(filledRules?.length && { filledRules }),
-        ...(strokedHorizontalRules?.length && { strokedHorizontalRules }),
-        ...(strokedFrames?.length && { strokedFrames }),
-        ...(imageObjects?.length && { imageObjects }),
+      return { width, height, rotation, cropTop: crop[1], text, characters, ...(filledRules.length && { filledRules }),
+        ...(strokedHorizontalRules.length && { strokedHorizontalRules }),
+        ...(strokedFrames.length && { strokedFrames }),
+        ...(imageObjects.length && { imageObjects }),
+        ...(vectorPrimitives.length && { vectorPrimitives }),
+        ...(arrowheads.length && { arrowheads }),
         ...(maskedPaints?.length && { maskedPaints }),
         ...(fontTrustIssues.length && { fontTrustIssues }), ...reading };
     } finally { runtime.free(scratch); }
@@ -232,6 +237,7 @@ function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, cro
   const redTextObjects = new Map<Ptr, boolean>();
   const names = new Map<Ptr, string | undefined>();
   const fontEvidence = new Map<Ptr, PdfiumFontEvidence | undefined>();
+  const cffPrograms = new Map<Ptr, boolean>();
   const clipped = new Set<PdfiumCharacter>();
   for (const { text: char, index, tailIndex, missingRangeMapping } of indexedCharacters(runtime, textPage, text, count)) {
     const hyphen = index >= 0 && api.FPDFText_IsHyphen(textPage, index) === 1;
@@ -275,6 +281,10 @@ function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, cro
     if (!names.has(font)) names.set(font, pdfiumBaseFont(runtime, font));
     const name = names.get(font);
     item.fontName = name;
+    if (legacyPdfSymbolByteText(item)) {
+      if (!cffPrograms.has(font)) cffPrograms.set(font, pdfiumUsesCffProgram(runtime, font));
+      if (cffPrograms.get(font)) item.cffGlyphCheck = true;
+    }
     if (!name || item.unicodeMapError || !isPua(char) || !hasSourceUnicode(runtime, textPage, object, char, index, tailIndex, objects)) continue;
     if (!fontEvidence.has(font)) fontEvidence.set(font, pdfiumFontEvidence(runtime, textPage, index, font, name));
     item.font = fontEvidence.get(font);

@@ -79,6 +79,44 @@ async function service(t, input, config = {}) {
   return { app, args: { source, format: 'pptx' }, calls, workspace };
 }
 
+test('progressive slides retain figure routes and exported images when the deck folds repeated placements', async t => {
+  const parts = unzipSync(file()), pages = [1, 2, 3, 4, 5, 6];
+  parts['ppt/main.xml'] = strToU8(`<p:presentation ${XML}><p:sldIdLst>${pages.map(n => `<p:sldId id="${255+n}" r:id="s${n}"/>`).join('')}</p:sldIdLst></p:presentation>`);
+  parts['ppt/_rels/main.xml.rels'] = strToU8(rels(...pages.map(n => [`s${n}`, 'slide', `slides/step${n}.xml`])));
+  for (const n of pages) {
+    const overlay = shape(9, paragraph(`Step ${n}: position ${n * 5}`), 20, 500);
+    const group = `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="10" name="Layer"${n % 2 ? '' : ' hidden="1"'}/></p:nvGrpSpPr>
+      <p:grpSpPr>${n > 1 && n % 2 ? '<a:effectLst><a:softEdge rad="500000"/></a:effectLst>' : ''}</p:grpSpPr>
+      ${picture(8, 5100)}</p:grpSp>`;
+    const figures = picture(2, 10) + picture(3, 130)
+      + picture(4, 250).replace('Source image 4', `Current point ${n}`)
+      + picture(5, 370).replace('<a:xfrm>', '<a:xfrm flipH="1">') + picture(6, n * 600)
+      + picture(7, 4000).replace('<p:nvPr/>', '<p:nvPr><a:videoFile r:link="video"/></p:nvPr>');
+    parts[`ppt/slides/step${n}.xml`] = strToU8(slide(figures + group + overlay));
+    parts[`ppt/slides/_rels/step${n}.xml.rels`] = strToU8(rels(['image', 'image', '../media/picture.png']));
+  }
+  const deckBytes = Buffer.from(zipSync(parts));
+  const { app, args } = await service(t, deckBytes);
+  const deck = await app.readResource({ ...args, limit: 100 });
+  const lines = deck.lines.map(line => line.text);
+  assert.deepEqual(lines.filter(line => line.includes('[repeated')), pages.slice(1).map(n =>
+    `[repeated figures 1–2; same as slide 1 figures 1–2; see slides/${n}/reading.txt]`));
+  for (const n of pages) {
+    for (const id of [3, 4, 5, 6, 7]) assert.ok(lines.includes(`[figure slides/${n}/figures/${id}/image.png]`));
+    assert.ok(lines.includes(`Step ${n}: position ${n * 5}`));
+  }
+  const leaf = await app.readResource({ ...args, resourceUri: deck.root + '/slides/5/reading.txt' });
+  assert.ok(leaf.lines.some(line => line.text === '[figure slides/5/figures/1/image.png]'));
+  assert.deepEqual((await app.renderResource({ ...args, resourceUri: deck.root + '/slides/5/figures/1/image.png' })).image, png);
+  const exported = await app.exportResource({ ...args, exportFormat: 'html', pages: 'all', include_assets: true });
+  assert.equal(exported.assetRecords.filter(asset => asset.status === 'available').length, 42);
+  assert.equal(exported.mainFiles[0].data.toString().match(/<img /gu)?.length, 42);
+  const narrow = await service(t, deckBytes, { readMaxLineLength: 48 });
+  const narrowView = await narrow.app.readResource({ ...narrow.args, limit: 100 });
+  assert.ok(narrowView.lines.some(line => line.text === '[figure slides/5/figures/1/image.png]'));
+  assert.ok(narrowView.lines.every(line => !line.text.includes('[repeated')));
+});
+
 test('PPTX cover evidence follows layer order and validated opacity', async t => {
   const parts = unzipSync(file());
   const pic = (id, rel, y) => `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Cover"/></p:nvPicPr>

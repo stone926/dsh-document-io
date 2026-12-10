@@ -47,6 +47,9 @@ function mappingEvidence(character: PdfiumPage['characters'][number], point: num
     || !Number.isSafeInteger(textObjectIndex) || textObjectIndex <= 0) return;
   const bound = sourcePua?.sourceText === character.text ? sourcePua : undefined;
   if (bound && 'reason' in bound) return { reason: bound.reason };
+  if ((character.cffGlyphCheck || font?.embedded && font.embeddedFontFormat === 'cff') && !bound?.candidates.length) {
+    return { reason: 'unverified-embedded-font-glyph' };
+  }
   const table = pdfLockedFontTable(font);
   const label = font && table && !unicodeMapError ? pdfLockedPuaCandidate(font, table, point, 'declared-font-map') : undefined;
   if (label && character.simpleLockedFontCheck && !bound?.candidates.length) return { reason: 'unverified-simple-font-encoding' };

@@ -10,8 +10,10 @@ import { pdfPuaPolicy } from '../dist/pdf-native-pua.js';
 import { pdfPuaConflictAlert } from '../dist/pdf-native-diagnostics.js';
 import { symbolFontTable } from '../dist/symbol-maps.js';
 import { pdfPageAlerts } from '../dist/pdf-resources.js';
+import { projectPdfLineText } from '../dist/pdf-native-line-text.js';
+import { PDF_VECTOR_NOTE_REASON, pdfVectorDiagramAlert, pdfVectorDiagramNote } from '../dist/pdf-native-visual-coverage.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
-import { nativePdfHealth, pdfNativeFixture, writePdfNativeFixture } from './pdf-native-fixture.js';
+import { nativePdfHealth, pdfNativeFixture, writePdfNativeFixture } from './pdf-native-worker-fixture.js';
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 function source(extra = {}) {
@@ -295,6 +297,49 @@ function rehash(fixture) {
   }
   fixture.artifacts['manifest.json'] = Buffer.from(JSON.stringify(manifest));
 }
+
+test('PDF vector regions require matching reading notes and raw, page and aggregate alerts', () => {
+  const fixture = pdfNativeFixture({ texts: ['Diagram\n'] });
+  const set = (target, name, value) => { target.artifacts[name] = Buffer.from(JSON.stringify(value)); };
+  const json = name => JSON.parse(fixture.artifacts[name]);
+  const vectorAlert = pdfVectorDiagramAlert(1);
+  const note = pdfVectorDiagramNote(1, 1);
+  const raw = json('raw.json'), diagnostics = json('diagnostics.json');
+  raw.pages[0].vectorDiagramClusters = [[20, 20, 100, 70]];
+  raw.pages[0].diagnostics.alerts = [vectorAlert];
+  diagnostics.pages[0].alerts = [vectorAlert];
+  diagnostics.alerts = [{ page: 1, ...vectorAlert }];
+  set(fixture, 'raw.json', raw);
+  set(fixture, 'diagnostics.json', diagnostics);
+  const map = json('source-map.json'), index = json('page-index.json'), manifest = json('manifest.json');
+  index.pages[0].endLine = index.pages[0].readingRange.endLine = 3;
+  fixture.metadata.totalLines = manifest.totalLines = index.totalLines = map.totalLines = 3;
+  map.lines[1].line = 3;
+  map.lines.splice(1, 0, { line: 2, page: 1, origin: 'generated', reason: PDF_VECTOR_NOTE_REASON });
+  set(fixture, 'page-index.json', index);
+  set(fixture, 'source-map.json', map);
+  set(fixture, 'manifest.json', manifest);
+  fixture.artifacts['reading.txt'] = Buffer.from(`[page 1]\n${note}\nDiagram\n`);
+  rehash(fixture);
+  const validate = ({ metadata, artifacts }) => validateResult('pdf_text_document', metadata, artifacts, DEFAULTS, 'pdf');
+  validate(fixture);
+  for (const [name, change] of [
+    ['raw.json', value => { delete value.pages[0].vectorDiagramClusters; }],
+    ['raw.json', value => { value.pages[0].vectorDiagramClusters = [[100, 20, 20, 70]]; }],
+    ['raw.json', value => { value.pages[0].diagnostics.alerts = []; }],
+    ['diagnostics.json', value => { value.pages[0].alerts = []; }],
+    ['diagnostics.json', value => { value.alerts[0].page = 2; }],
+    ['source-map.json', value => { value.lines[1].reason = 'visual-graphics-note'; }],
+  ]) {
+    const tampered = { metadata: fixture.metadata, artifacts: { ...fixture.artifacts } };
+    const value = json(name);
+    change(value);
+    set(tampered, name, value);
+    rehash(tampered);
+    assert.throws(() => validate(tampered), { code: 'DOCUMENT_WORKER_PROTOCOL' });
+  }
+});
+
 for (const [name, corrupt] of [
   ['incomplete state', value => { value.metadata.sealed = false; }],
   ['incorrect declared digest', value => { value.artifacts['reading.txt'][9] ^= 1; }],
@@ -306,6 +351,103 @@ for (const [name, corrupt] of [
 ]) test(`whole native validation rejects ${name}`, () => {
   const fixture = pdfNativeFixture(); corrupt(fixture);
   assert.throws(() => validateResult('pdf_text_document', fixture.metadata, fixture.artifacts, DEFAULTS, 'pdf'), { code: 'DOCUMENT_WORKER_PROTOCOL' });
+});
+
+test('validates joined PDF source lines, declarations and all wrapped reading parts', () => {
+  const config = { ...DEFAULTS, lineWidth: 64, readMaxLineLength: 64 };
+  const first = 'An instrument measures v2';
+  const last = ' and displays the result on an independent secondary display.';
+  const untouched = 'Unrelated declaration';
+  const source = `${first}\r\n${last}\n${untouched}\n`;
+  const fixture = pdfNativeFixture({ texts: [source], config });
+  const raw = JSON.parse(fixture.artifacts['raw.json']);
+  raw.pages[0].declarations = [first.length - 1, first.length + 3, first.length + last.length + 3].map(offset => ({
+    kind: 'ActualText', text: source[offset], nativeRange: [offset, offset + 1], logicalRange: [offset, offset + 1],
+    source: { pageId: '1 0 R', type: 'marked-content', location: { streamId: '2 0 R', invocation: 'page', offset },
+      showRange: [0, 1], objectPaths: [[1]] },
+  }));
+  fixture.artifacts['raw.json'] = Buffer.from(JSON.stringify(raw));
+  const map = JSON.parse(fixture.artifacts['source-map.json']);
+  const reading = 'An instrument measures v^{2}' + last;
+  const parts = [...projectPdfLineText(reading, fixture.metadata.projectionPolicy, false)];
+  assert.equal(parts.length, 2);
+  const firstPart = { sourceLine: 1, bbox: [20, 10, 130, 20], bboxScope: 'source-native-line-union',
+    contentLayer: 'body', coordinateOrigin: 'TOPLEFT', unit: 'pdf-point',
+    declarationRange: [0, 2], transformationScope: 'source-line-before-wrap' };
+  for (const [index, part] of parts.entries()) {
+    Object.assign(map.lines[index + 1], firstPart, {
+      rules: ['rejoin-split-script-line', 'inline-style-annotation', 'source-declared-text', ...part.rules],
+    });
+  }
+  Object.assign(map.lines[1], { mergedSourceLines: [1, 2], mergedJoiners: [''],
+    inlineStyles: [{ kind: 'super', start: first.length - 1, end: first.length }] });
+  Object.assign(map.lines[3], { sourceLine: 3, rules: ['source-declared-text'],
+    declarationRange: [2, 3], transformationScope: 'source-line-before-wrap' });
+  fixture.artifacts['reading.txt'] = Buffer.from(`[page 1]\n${parts.map(part => part.value).join('\n')}\n${untouched}\n`);
+  const validateMap = value => {
+    fixture.artifacts['source-map.json'] = Buffer.from(JSON.stringify(value));
+    rehash(fixture);
+    return validateResult('pdf_text_document', fixture.metadata, fixture.artifacts, config, 'pdf');
+  };
+  validateMap(map);
+  for (const change of [
+    value => { value.lines[1].mergedSourceLines = [1, 1]; },
+    value => { value.lines[1].mergedJoiners = [' ']; },
+    value => { delete value.lines[1].mergedSourceLines; },
+    value => { value.lines[2].sourceLine = 2; },
+    value => { value.lines[2].rules = value.lines[2].rules.filter(rule => rule !== 'rejoin-split-script-line'); },
+    value => { value.lines[1].declarationRange = [0, 1]; },
+    value => { value.lines[1].declarationRange = [0, 3]; },
+    value => { value.lines[2].declarationRange = [0, 1]; },
+  ]) {
+    const tampered = structuredClone(map);
+    change(tampered);
+    assert.throws(() => validateMap(tampered), { code: 'DOCUMENT_WORKER_PROTOCOL' });
+  }
+});
+
+for (const wrap of [false, true]) test(`validates unstyled PDF glyph reordering${wrap ? ' across wraps' : ''}`, () => {
+  const config = { ...DEFAULTS, lineWidth: 64, readMaxLineLength: 64 };
+  const tail = wrap ? '丁'.repeat(72) : '';
+  const raw = '甲丙 乙' + tail;
+  const reading = '甲乙丙' + tail;
+  const fixture = pdfNativeFixture({ texts: [raw + '\n'], config });
+  const parts = [...projectPdfLineText(reading, fixture.metadata.projectionPolicy, false)];
+  assert.equal(parts.length, wrap ? 2 : 1);
+  const count = parts.length + 1;
+  fixture.metadata.totalLines = count;
+  const map = JSON.parse(fixture.artifacts['source-map.json']);
+  const template = map.lines[1];
+  map.totalLines = count;
+  map.lines = [map.lines[0], ...parts.map(({ rules }, offset) => ({
+    ...template, line: offset + 2, sourceLine: 1, rules: ['horizontal-glyph-order', ...rules],
+  }))];
+  map.lines[1].transformationScope = 'source-line-before-wrap';
+  map.lines[1].inlineSourceRangesUtf16 = [[0, 1], [3, 4], [1, 2], ...(tail ? [[4, raw.length]] : [])];
+  const pageIndex = JSON.parse(fixture.artifacts['page-index.json']);
+  pageIndex.totalLines = count;
+  pageIndex.pages[0].endLine = count;
+  pageIndex.pages[0].readingRange.endLine = count;
+  const manifest = JSON.parse(fixture.artifacts['manifest.json']);
+  manifest.totalLines = count;
+  fixture.artifacts['page-index.json'] = Buffer.from(JSON.stringify(pageIndex));
+  fixture.artifacts['manifest.json'] = Buffer.from(JSON.stringify(manifest));
+  const validate = (records, values) => {
+    fixture.artifacts['source-map.json'] = Buffer.from(JSON.stringify(records));
+    fixture.artifacts['reading.txt'] = Buffer.from(`[page 1]\n${values.join('\n')}\n`);
+    rehash(fixture);
+    return validateResult('pdf_text_document', fixture.metadata, fixture.artifacts, config, 'pdf');
+  };
+  const genuine = parts.map(part => part.value);
+  validate(map, genuine);
+  const wrongFirst = ['wrong text', ...genuine.slice(1)];
+  assert.throws(() => validate(map, wrongFirst), { code: 'DOCUMENT_WORKER_PROTOCOL' });
+  if (wrap) {
+    assert.throws(() => validate(map, [genuine[0], '[continued] forged row']), { code: 'DOCUMENT_WORKER_PROTOCOL' });
+    const missingRule = structuredClone(map);
+    missingRule.lines[2].rules = missingRule.lines[2].rules.filter(rule => rule !== 'horizontal-glyph-order');
+    assert.throws(() => validate(missingRule, genuine), { code: 'DOCUMENT_WORKER_PROTOCOL' });
+  }
 });
 
 function puaFixture() {

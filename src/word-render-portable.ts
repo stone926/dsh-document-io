@@ -6,7 +6,8 @@ import {
   type Context, type Segment, type UriResolver, type WordProjectedBlock, type WordProjectedDocument,
   type WordProjectedTable,
 } from './word-projection-core.js';
-import { projectWordBlocks, projectWordTable, scriptSegments } from './word-projection-model.js';
+import { scriptSegments } from './word-inline-styles.js';
+import { projectWordBlocks, projectWordTable } from './word-projection-model.js';
 import { renderWordTableFlow } from './word-render-text.js';
 import type { WordObject } from './word-types.js';
 

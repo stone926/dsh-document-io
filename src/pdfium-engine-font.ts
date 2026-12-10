@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto';
 import type { Ptr } from '@embedpdf/engine-runtime';
 import { decodePdfFontNameBytes } from './font-charset.js';
 import { inspectFontBuffer } from './font-sfnt.js';
+import { pdfCffProgramFormat } from './pdf-native-cff.js';
 import type { PdfiumRuntime } from './pdfium-engine-runtime.js';
 import { symbolFontTable } from './symbol-maps.js';
 
 export type PdfiumFontEvidence = { sourceFont: string; baseFont: string } & (
-  { embedded: false } | { embedded: true; embeddedFontName: string; embeddedFontSha256: string }
+  { embedded: false } | { embedded: true; embeddedFontName: string; embeddedFontSha256: string; embeddedFontFormat?: 'cff' }
 );
 
 const MAX_FONT_NAME_BYTES = 4096;
@@ -25,6 +26,12 @@ export function pdfiumEmbeddedFontSha256(runtime: PdfiumRuntime, font: Ptr): str
   if (runtime.api.FPDFFont_GetIsEmbedded(font) !== 1) return;
   return withPdfiumFontBytes(runtime, font, (pointer, size) =>
     createHash('sha256').update(runtime.mem.readBytes(pointer, size)).digest('hex'));
+}
+
+export function pdfiumUsesCffProgram(runtime: PdfiumRuntime, font: Ptr): boolean {
+  if (runtime.api.FPDFFont_GetIsEmbedded(font) !== 1) return false;
+  return withPdfiumFontBytes(runtime, font, (pointer, size) =>
+    pdfCffProgramFormat(runtime.mem.readBytes(pointer, Math.min(size, 4))) !== undefined) === true;
 }
 
 function withPdfiumFontBytes<T>(runtime: PdfiumRuntime, font: Ptr,
@@ -127,7 +134,11 @@ export function pdfiumFontEvidence(runtime: PdfiumRuntime, textPage: Ptr, charac
   return withPdfiumFontBytes<PdfiumFontEvidence>(runtime, font, (pointer, size) => {
     if (!embedded) return { sourceFont, baseFont, embedded: false };
     const embeddedFontName = embeddedPostScriptName(runtime, pointer, size, baseFont);
-    if (embeddedFontName) return { sourceFont, baseFont, embedded: true, embeddedFontName,
-      embeddedFontSha256: createHash('sha256').update(runtime.mem.readBytes(pointer, size)).digest('hex') };
+    if (embeddedFontName) {
+      const bytes = runtime.mem.readBytes(pointer, size);
+      return { sourceFont, baseFont, embedded: true, embeddedFontName,
+        embeddedFontSha256: createHash('sha256').update(bytes).digest('hex'),
+        ...(pdfCffProgramFormat(bytes) && { embeddedFontFormat: 'cff' }) };
+    }
   }, !embedded);
 }

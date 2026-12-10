@@ -7,6 +7,7 @@ import { escapeHtml } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { tableHtml } from './resource-projection.js';
 import { canRenderTableAsMarkdown, escapePortableMarkdown, tableMarkdown } from './portable-text.js';
+import { REPEATED_FIGURE_MAPPING } from './pptx-repeated-figures.js';
 
 export interface PortableImageAsset {
   route: string;
@@ -48,6 +49,7 @@ function collapsePortableEntries(
   lines: readonly string[],
   byLine: ReadonlyMap<number, PortableImageAsset[]>,
   tables: ReadonlyMap<number, PortableTable>,
+  repeated: ReadonlySet<number>,
 ): PortableEntry[] {
   const entries: PortableEntry[] = [];
   for (let index = 0; index < lines.length; index++) {
@@ -60,6 +62,10 @@ function collapsePortableEntries(
     }
     const line = lines[index]!;
     const atLine = byLine.get(lineNo) ?? [];
+    if (repeated.has(lineNo) && atLine.length) {
+      for (const image of atLine) entries.push({ kind: 'line', text: `[figure ${image.route}]`, images: [image] });
+      continue;
+    }
     const previous = entries.at(-1);
     if (line.startsWith(PORTABLE_CONTINUATION_PREFIX) && previous?.kind === 'line') {
       previous.text += line.slice(PORTABLE_CONTINUATION_PREFIX.length);
@@ -76,6 +82,7 @@ function renderPortableLines(
   format: string,
   images: readonly PortableImageAsset[],
   tables: ReadonlyMap<number, PortableTable>,
+  repeated: ReadonlySet<number>,
 ): string {
   const byLine = new Map<number, PortableImageAsset[]>();
   const placed = new Set<PortableImageAsset>();
@@ -87,7 +94,7 @@ function renderPortableLines(
       byLine.set(start, list);
     }
   }
-  const entries = collapsePortableEntries(lines, byLine, tables);
+  const entries = collapsePortableEntries(lines, byLine, tables, repeated);
   if (format === 'html') {
     const parts: string[] = [];
     let pending: string[] = [];
@@ -201,5 +208,6 @@ export async function portableResource(
       : `${context ? `${escapePortableMarkdown(context)}\n\n` : ''}${body}`;
     tables.set(block.startLine, { endLine: block.endLine, markup });
   }
-  return renderPortableLines(resource.lines, targetFormat, images, tables);
+  const repeated = new Set((resource.blocks ?? []).filter(block => block.mapping === REPEATED_FIGURE_MAPPING).map(block => block.startLine));
+  return renderPortableLines(resource.lines, targetFormat, images, tables, repeated);
 }

@@ -4,7 +4,7 @@ import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DocumentService } from '../dist/document-service.js';
-import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-fixture.js';
+import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-worker-fixture.js';
 import { hash, jsonBytes } from '../dist/resource-registry.js';
 import { toHostError } from '../dist/host/index.js';
 

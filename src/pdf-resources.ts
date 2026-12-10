@@ -19,6 +19,7 @@ import { loadPdfReading, pdfReadingChunks, pdfReadingDigest, splitPdfReading } f
 import type { PdfReadingWindow } from './pdf-reading-artifact.js';
 import { IMAGE_RESOURCE_LEAF, IMAGE_RESOURCE_LEAF_PATTERN, resourceUri, storedImageRoute } from './resource-uri.js';
 import { buildIssuesLedger, buildPdfIndex, compactSourceMapLines, type CompactSourceMapEntry } from './resource-index.js';
+import { PDF_VECTOR_NOTE_REASON } from './pdf-native-visual-coverage.js';
 
 const representation = 'pdf-document-text-v1';
 const NO_PAGE_IMAGE_CODES = ['DOCUMENT_PAGE_OUT_OF_RANGE', 'DOCUMENT_INVALID_ARGUMENT', 'DOCUMENT_TYPE_MISMATCH'];
@@ -121,7 +122,7 @@ function pdfContextNumbers(blocks: readonly LineBlock[] | undefined, offset: num
 
 const pdfExportImageName = (page: number) => `page-${String(page).padStart(4, '0')}.png`;
 
-const PDF_IMAGE_NOTE_REASONS = new Set(['masked-raster-regions', 'sparse-text-over-image', 'visual-graphics-note']);
+const PDF_IMAGE_NOTE_REASONS = new Set(['masked-raster-regions', 'sparse-text-over-image', 'visual-graphics-note', PDF_VECTOR_NOTE_REASON]);
 
 function exportedPdfLine(line: string, source: SourceMapLine, includeAssets: boolean, assetLinkPrefix: string): string {
   if (source.origin !== 'generated' || !source.reason || !PDF_IMAGE_NOTE_REASONS.has(source.reason)) return line;

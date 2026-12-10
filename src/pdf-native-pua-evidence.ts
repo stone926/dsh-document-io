@@ -1,6 +1,6 @@
 import type { FontPuaCandidate, FontPuaConflict, FontPuaRule } from './font-pua-policy.js';
 import type { PdfGlyphSource } from './pdf-native-declaration-reading.js';
-import type { PdfCidGlyphSource } from './pdf-native-embedded-font.js';
+import type { PdfCffGlyphEvidence, PdfCidGlyphSource } from './pdf-native-embedded-font.js';
 import { withoutPdfFontSubset, type PdfiumFontEvidence } from './pdfium-engine-font.js';
 import { decodeSymbol, symbolFontTable, type SymbolFontTable } from './symbol-maps.js';
 
@@ -9,7 +9,7 @@ type PdfPuaProof = {
   embeddedFontName?: string; embeddedFontSha256?: string;
   fontProgramId?: string; programOffset?: number; canonicalFont?: string;
   mapVersion?: string; mapSha256?: string; encodingReduction?: string; component?: true;
-} & Partial<PdfCidGlyphSource>;
+} & Partial<PdfCidGlyphSource & Pick<PdfCffGlyphEvidence, 'cffGlyphId' | 'cffEncoding'>>;
 
 export type PdfPuaCandidate = FontPuaCandidate<PdfPuaProof>;
 export type PdfBoundPuaFailure = 'embedded-font-notdef' | 'unverified-embedded-font-glyph' | 'unverified-simple-font-encoding';
@@ -25,7 +25,8 @@ export function pdfLockedFontTable(font: PdfiumFontEvidence | undefined): Symbol
   if (!font) return;
   const name = withoutPdfFontSubset(font.sourceFont), table = symbolFontTable(name);
   if (!table || / regular$/i.test(name) || name !== withoutPdfFontSubset(font.baseFont)) return;
-  if (font.embedded && (symbolFontTable(withoutPdfFontSubset(font.embeddedFontName)) !== table || !/^[a-f0-9]{64}$/.test(font.embeddedFontSha256))) return;
+  if (font.embedded && (font.embeddedFontFormat === 'cff' || symbolFontTable(withoutPdfFontSubset(font.embeddedFontName)) !== table
+    || !/^[a-f0-9]{64}$/.test(font.embeddedFontSha256))) return;
   return table;
 }
 

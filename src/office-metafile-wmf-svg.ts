@@ -1,7 +1,7 @@
 import { decodeGdiFaceName, GDI_CHARSET_DEFAULT } from './font-charset.js';
 import type { FontCatalog } from './font-catalog.js';
 import type { MetafileFontReport } from './office-gdi-fonts.js';
-import { restoredWmfStateIndex } from './office-metafile-wmf-state.js';
+import { restoredWmfStateIndex, wmfPoint } from './office-metafile-wmf-state.js';
 import {
   collapseDxForRun,
   colorRefToCss,
@@ -31,7 +31,7 @@ interface WmfState {
   vpOrgY: number;
   vpExtX: number;
   vpExtY: number;
-  hasWindowExt: boolean;
+  hasWindowMapping: boolean;
   hasViewportExt: boolean;
   curX: number;
   curY: number;
@@ -52,7 +52,7 @@ type WmfObject =
   | { kind: 'font'; value: SvgFont }
   | { kind: 'other' };
 
-const DEFAULT_PEN: SvgPen = { style: 0, width: 1, color: 'rgb(0,0,0)' };
+const DEFAULT_PEN: SvgPen = { style: 0, width: 0, color: 'rgb(0,0,0)' };
 const DEFAULT_BRUSH: SvgBrush = { style: 0, color: 'rgb(255,255,255)' };
 const NULL_BRUSH: SvgBrush = { style: 1, color: 'none' };
 const DEFAULT_FONT: SvgFont = {
@@ -100,20 +100,21 @@ export async function wmfToSvg(
   if (placeable) {
     const left = data.readInt16LE(6), top = data.readInt16LE(8), right = data.readInt16LE(10), bottom = data.readInt16LE(12);
     vx = left; vy = top; vw = Math.max(1, right - left); vh = Math.max(1, bottom - top);
-  } else if (options.bounds && options.bounds.length === 4) {
+  } else if (options.bounds?.length === 4) {
     vx = options.bounds[0]!; vy = options.bounds[1]!;
-    vw = Math.max(1, options.bounds[2]! - options.bounds[0]!);
-    vh = Math.max(1, options.bounds[3]! - options.bounds[1]!);
+    vw = Math.max(1, options.bounds[2]! - vx);
+    vh = Math.max(1, options.bounds[3]! - vy);
   }
+  const fixedViewport = placeable || options.bounds?.length === 4;
 
   const end = data.length >= start + 18 ? Math.min(data.length, start + data.readUInt32LE(start + 6) * 2) : data.length;
   const svg = new SvgDocumentBuilder(width, height, [vx, vy, vw, vh]);
   const fontResolver = new SvgFontResolver(options.catalog);
 
   let state: WmfState = {
-    winOrgX: vx, winOrgY: vy, winExtX: vw, winExtY: vh,
+    winOrgX: 0, winOrgY: 0, winExtX: vw, winExtY: vh,
     vpOrgX: vx, vpOrgY: vy, vpExtX: vw, vpExtY: vh,
-    hasWindowExt: false, hasViewportExt: false,
+    hasWindowMapping: false, hasViewportExt: fixedViewport,
     curX: 0, curY: 0,
     pen: { ...DEFAULT_PEN },
     brush: { ...DEFAULT_BRUSH },
@@ -134,15 +135,16 @@ export async function wmfToSvg(
   };
 
   const mapX = (x: number) => {
-    if (!state.hasWindowExt || !state.hasViewportExt || !state.winExtX) return x;
+    if (!state.hasWindowMapping || !state.hasViewportExt || !state.winExtX) return x;
     return (x - state.winOrgX) * (state.vpExtX / state.winExtX) + state.vpOrgX;
   };
   const mapY = (y: number) => {
-    if (!state.hasWindowExt || !state.hasViewportExt || !state.winExtY) return y;
+    if (!state.hasWindowMapping || !state.hasViewportExt || !state.winExtY) return y;
     return (y - state.winOrgY) * (state.vpExtY / state.winExtY) + state.vpOrgY;
   };
-  const scaleX = (dx: number) => (state.hasWindowExt && state.hasViewportExt && state.winExtX ? dx * (state.vpExtX / state.winExtX) : dx);
-  const scaleY = (dy: number) => (state.hasWindowExt && state.hasViewportExt && state.winExtY ? dy * (state.vpExtY / state.winExtY) : dy);
+  const scaleX = (dx: number) => (state.hasWindowMapping && state.hasViewportExt && state.winExtX ? dx * (state.vpExtX / state.winExtX) : dx);
+  const scaleY = (dy: number) => (state.hasWindowMapping && state.hasViewportExt && state.winExtY ? dy * (state.vpExtY / state.winExtY) : dy);
+  const mappedStroke = () => strokeAttrs({ ...state.pen, width: Math.abs(scaleX(state.pen.width)) });
   const clipAttr = (id = state.clip?.id) => (id ? ` clip-path="url(#${id})"` : '');
   const intersectClip = (rect: ClipRect) => {
     const old = state.clip?.bounds;
@@ -163,26 +165,23 @@ export async function wmfToSvg(
     const op = type & 0xff;
 
     if (type === 0x020b && byteLen >= 10) {
-      state.winOrgY = data.readInt16LE(pos + 6);
-      state.winOrgX = data.readInt16LE(pos + 8);
-      if (!placeable && !options.bounds) {
+      [state.winOrgX, state.winOrgY] = wmfPoint(data, pos);
+      state.hasWindowMapping = true;
+      if (!fixedViewport) {
         svg.viewBox[0] = state.winOrgX;
         svg.viewBox[1] = state.winOrgY;
       }
     } else if (type === 0x020c && byteLen >= 10) {
-      state.winExtY = data.readInt16LE(pos + 6);
-      state.winExtX = data.readInt16LE(pos + 8);
-      state.hasWindowExt = true;
-      if (!placeable && !options.bounds && state.winExtX > 0 && state.winExtY > 0) {
+      [state.winExtX, state.winExtY] = wmfPoint(data, pos);
+      state.hasWindowMapping = true;
+      if (!fixedViewport && state.winExtX > 0 && state.winExtY > 0) {
         svg.viewBox[2] = state.winExtX;
         svg.viewBox[3] = state.winExtY;
       }
     } else if (type === 0x020d && byteLen >= 10) {
-      state.vpOrgY = data.readInt16LE(pos + 6);
-      state.vpOrgX = data.readInt16LE(pos + 8);
+      [state.vpOrgX, state.vpOrgY] = wmfPoint(data, pos);
     } else if (type === 0x020e && byteLen >= 10) {
-      state.vpExtY = data.readInt16LE(pos + 6);
-      state.vpExtX = data.readInt16LE(pos + 8);
+      [state.vpExtX, state.vpExtY] = wmfPoint(data, pos);
       state.hasViewportExt = true;
     } else if (type === 0x0412 && byteLen >= 14) {
       const yDen = data.readInt16LE(pos + 6), yNum = data.readInt16LE(pos + 8);
@@ -217,7 +216,7 @@ export async function wmfToSvg(
       const style = data.readUInt16LE(pos + 6);
       const penW = Math.abs(data.readInt16LE(pos + 8));
       const color = colorRefToCss(data.readUInt32LE(pos + 12));
-      allocObject({ kind: 'pen', value: { style, width: penW || 1, color } });
+      allocObject({ kind: 'pen', value: { style, width: penW, color } });
     } else if (type === 0x02fc && byteLen >= 14) {
       const style = data.readUInt16LE(pos + 6);
       const color = colorRefToCss(data.readUInt32LE(pos + 8));
@@ -256,7 +255,7 @@ export async function wmfToSvg(
     } else if (type === 0x0213 && byteLen >= 10) {
       const ny = data.readInt16LE(pos + 6), nx = data.readInt16LE(pos + 8);
       if ((state.pen.style & 0x0f) !== 5) {
-        svg.addElement(`<line x1="${formatNum(mapX(state.curX))}" y1="${formatNum(mapY(state.curY))}" x2="${formatNum(mapX(nx))}" y2="${formatNum(mapY(ny))}" ${strokeAttrs(state.pen)}${clipAttr()}/>`);
+        svg.addElement(`<line x1="${formatNum(mapX(state.curX))}" y1="${formatNum(mapY(state.curY))}" x2="${formatNum(mapX(nx))}" y2="${formatNum(mapY(ny))}" ${mappedStroke()}${clipAttr()}/>`);
       }
       state.curX = nx; state.curY = ny;
     } else if (type === 0x0214 && byteLen >= 10) {
@@ -272,9 +271,9 @@ export async function wmfToSvg(
           pts.push(`${formatNum(px)},${formatNum(py)}`);
         }
         if (type === 0x0325) {
-          svg.addElement(`<polyline points="${pts.join(' ')}" fill="none" ${strokeAttrs(state.pen)}${clipAttr()}/>`);
+          svg.addElement(`<polyline points="${pts.join(' ')}" fill="none" ${mappedStroke()}${clipAttr()}/>`);
         } else {
-          svg.addElement(`<polygon points="${pts.join(' ')}" ${fillAttrs(state.brush, state.polyFillMode)} ${strokeAttrs(state.pen)}${clipAttr()}/>`);
+          svg.addElement(`<polygon points="${pts.join(' ')}" ${fillAttrs(state.brush, state.polyFillMode)} ${mappedStroke()}${clipAttr()}/>`);
         }
       }
     } else if (type === 0x0538 && byteLen >= 8) {
@@ -301,24 +300,24 @@ export async function wmfToSvg(
             if (c > 0) segs.push('Z');
           }
           if (segs.length) {
-            svg.addElement(`<path d="${segs.join(' ')}" ${fillAttrs(state.brush, state.polyFillMode)} ${strokeAttrs(state.pen)}${clipAttr()}/>`);
+            svg.addElement(`<path d="${segs.join(' ')}" ${fillAttrs(state.brush, state.polyFillMode)} ${mappedStroke()}${clipAttr()}/>`);
           }
         }
       }
     } else if (type === 0x041b && byteLen >= 14) {
       const b = mapY(data.readInt16LE(pos + 6)), r = mapX(data.readInt16LE(pos + 8));
       const t = mapY(data.readInt16LE(pos + 10)), l = mapX(data.readInt16LE(pos + 12));
-      svg.addElement(`<rect x="${formatNum(Math.min(l, r))}" y="${formatNum(Math.min(t, b))}" width="${formatNum(Math.abs(r - l))}" height="${formatNum(Math.abs(b - t))}" ${fillAttrs(state.brush, state.polyFillMode)} ${strokeAttrs(state.pen)}${clipAttr()}/>`);
+      svg.addElement(`<rect x="${formatNum(Math.min(l, r))}" y="${formatNum(Math.min(t, b))}" width="${formatNum(Math.abs(r - l))}" height="${formatNum(Math.abs(b - t))}" ${fillAttrs(state.brush, state.polyFillMode)} ${mappedStroke()}${clipAttr()}/>`);
     } else if (type === 0x041f && byteLen >= 18) {
       const eh = Math.abs(scaleY(data.readInt16LE(pos + 6))) / 2;
       const ew = Math.abs(scaleX(data.readInt16LE(pos + 8))) / 2;
       const b = mapY(data.readInt16LE(pos + 10)), r = mapX(data.readInt16LE(pos + 12));
       const t = mapY(data.readInt16LE(pos + 14)), l = mapX(data.readInt16LE(pos + 16));
-      svg.addElement(`<rect x="${formatNum(Math.min(l, r))}" y="${formatNum(Math.min(t, b))}" width="${formatNum(Math.abs(r - l))}" height="${formatNum(Math.abs(b - t))}" rx="${formatNum(ew)}" ry="${formatNum(eh)}" ${fillAttrs(state.brush, state.polyFillMode)} ${strokeAttrs(state.pen)}${clipAttr()}/>`);
+      svg.addElement(`<rect x="${formatNum(Math.min(l, r))}" y="${formatNum(Math.min(t, b))}" width="${formatNum(Math.abs(r - l))}" height="${formatNum(Math.abs(b - t))}" rx="${formatNum(ew)}" ry="${formatNum(eh)}" ${fillAttrs(state.brush, state.polyFillMode)} ${mappedStroke()}${clipAttr()}/>`);
     } else if (type === 0x0418 && byteLen >= 14) {
       const b = mapY(data.readInt16LE(pos + 6)), r = mapX(data.readInt16LE(pos + 8));
       const t = mapY(data.readInt16LE(pos + 10)), l = mapX(data.readInt16LE(pos + 12));
-      svg.addElement(`<ellipse cx="${formatNum((l + r) / 2)}" cy="${formatNum((t + b) / 2)}" rx="${formatNum(Math.abs(r - l) / 2)}" ry="${formatNum(Math.abs(b - t) / 2)}" ${fillAttrs(state.brush, state.polyFillMode)} ${strokeAttrs(state.pen)}${clipAttr()}/>`);
+      svg.addElement(`<ellipse cx="${formatNum((l + r) / 2)}" cy="${formatNum((t + b) / 2)}" rx="${formatNum(Math.abs(r - l) / 2)}" ry="${formatNum(Math.abs(b - t) / 2)}" ${fillAttrs(state.brush, state.polyFillMode)} ${mappedStroke()}${clipAttr()}/>`);
     } else if (type === 0x061d && byteLen >= 18) {
       const rop = data.readUInt32LE(pos + 6);
       const h = scaleY(data.readInt16LE(pos + 10)), w = scaleX(data.readInt16LE(pos + 12));

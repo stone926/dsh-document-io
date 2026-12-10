@@ -11,7 +11,8 @@ import {
   type Context, type Flow, type Segment, type UriResolver, type WordProjectedBlock,
   type WordProjectedDocument, type WordProjectedTable,
 } from './word-projection-core.js';
-import { escapeWordSourceSegments, projectWordTable, scriptSegments } from './word-projection-model.js';
+import { escapeWordSourceSegments, projectWordTable } from './word-projection-model.js';
+import { paintsWordWhitespace, scriptSegments } from './word-inline-styles.js';
 import { wordTableContinuation } from './word-table-continuation.js';
 import type { WordObject } from './word-types.js';
 
@@ -309,7 +310,7 @@ export function appendSegments(flow: Flow, input: Segment[], ctx: Context, uri?:
   if (!input.length) return;
   let line = '', width = 0, scalar = 0;
   let inlineMarker: Segment['inlineMarker'];
-  let decorationDepth = 0, decoratedBlank = false;
+  let blankDecorationDepth = 0, decoratedBlank = false;
   const pending: { ids: string[]; start: number; end: number; generated?: boolean }[] = [];
   const flush = () => {
     if (decoratedBlank || /\S|\u3000/u.test(line)) {
@@ -380,13 +381,13 @@ export function appendSegments(flow: Flow, input: Segment[], ctx: Context, uri?:
         if (!atomic && (width + size > ctx.width || line.length + grapheme.length > ctx.width)) flush();
         const start = scalar;
         line += grapheme; width += size; scalar += Array.from(grapheme).length;
-        if (decorationDepth > 0 && !segment.generated && !/\S/u.test(grapheme)) decoratedBlank = true;
+        if (blankDecorationDepth > 0 && !segment.generated && !/\S/u.test(grapheme)) decoratedBlank = true;
         const previous = pending.at(-1);
         if (previous && previous.generated === segment.generated && previous.end === start && previous.ids.join('\0') === segment.ids.join('\0')) previous.end = scalar;
         else pending.push({ ids: segment.ids, start, end: scalar, generated: segment.generated });
       }
     }
-    if (segment.decorationTag) decorationDepth += segment.decorationTag.closing ? -1 : 1;
+    if (segment.decorationTag && paintsWordWhitespace(segment.decorationTag)) blankDecorationDepth += segment.decorationTag.closing ? -1 : 1;
   }
   if (line || pending.length || !input.some(segment => segment.tableBlock)) flush();
 }

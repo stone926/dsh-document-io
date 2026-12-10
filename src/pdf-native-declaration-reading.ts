@@ -4,6 +4,7 @@ import type { PdfDeclarationIssues } from './pdf-native-diagnostics.js';
 import type { PdfiumCharacter } from './pdfium-engine.js';
 import type { PdfSourcePua } from './pdf-native-pua-evidence.js';
 import { isPua } from './symbol-maps.js';
+import type { PdfCffGlyphEvidence } from './pdf-native-embedded-font.js';
 
 interface ActualTextSource {
   pageId: string; type: PdfActualTextSpan['kind']; location: PdfActualTextSpan['location'];
@@ -19,6 +20,7 @@ export interface PdfGlyphSource {
 export type ToUnicodeSource = PdfGlyphSource & { cmapId: string };
 
 type Declaration = { kind: 'ActualText'; source: ActualTextSource } | { kind: 'ToUnicode'; source: ToUnicodeSource }
+  | { kind: 'CffEncoding'; source: PdfGlyphSource & PdfCffGlyphEvidence }
   | { kind: 'Type1Encoding'; source: PdfGlyphSource & { fontProgramId: string; programOffset: number; glyphName: string } };
 export type PdfLogicalDeclaration = Declaration & { text: string; nativeRange: PdfOffsetRange; logicalRange: PdfOffsetRange };
 export type BoundDeclaration = Declaration & { text: string; start: number; end: number; paintOrder?: number };
@@ -83,7 +85,7 @@ export function logicalReading(records: BoundDeclaration[], native: PdfNativeRan
     declarations.push({ ...declaration, text, nativeRange: [a, b], logicalRange: [offset, offset + text.length] });
     offset += text.length;
     if (offset > maxCharacters) throw declarationBudgetExceeded;
-    if (declaration.kind === 'Type1Encoding') {
+    if (declaration.kind === 'Type1Encoding' || declaration.kind === 'CffEncoding') {
       characters.push({ ...native.characters[cursor++]!, text, unicodeMapError: false });
     } else if (text === native.slice(start, end)) {
       while (cursor < end) {

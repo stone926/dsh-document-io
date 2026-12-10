@@ -75,7 +75,7 @@ test('characters omitted by the native range retain source indices and produce v
   const bytes = pdfDocumentBytes([['ABCDEF']], { unicode, font: 'Symbol' });
   const { raw, reading, map } = await artifacts(t, bytes);
   assert.equal(raw.text, '𠀀\u0002\u0093\u0085\uf061\u0003');
-  assert.equal(reading, '[page 1]\n𠀀\\u0002\\u0093\\u0085Ε\\u0003\n');
+  assert.equal(reading, '[page 1]\n<span data-pdf-encoding="unverified">𠀀\\u0002\\u0093\\u0085</span>Ε<span data-pdf-encoding="unverified">\\u0003</span>\n');
   assert.equal(raw.diagnostics.counts.controlCharacters, 4);
   assert.equal(raw.diagnostics.counts.unicodeMappingErrors, 3);
   const [proof] = map[1].puaMappings;
@@ -84,7 +84,8 @@ test('characters omitted by the native range retain source indices and produce v
   assert.equal(proof.conflict.alternatives[0].text, 'α');
   const only = await artifacts(t, pdfDocumentBytes([['B']], { unicode }));
   assert.equal(only.raw.text, '\u0002');
-  assert.equal(only.reading, '[page 1]\n\\u0002\n');
+  assert.equal(only.reading, '[page 1]\n<span data-pdf-encoding="unverified">\\u0002</span>\n');
+  assert.ok(only.raw.diagnostics.alerts.some(alert => alert.code === 'PDF_FONT_ENCODING_UNVERIFIED'));
   assert.equal(only.raw.diagnostics.semanticQuality, 'known-loss');
 });
 

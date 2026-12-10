@@ -141,14 +141,33 @@ export function union(boxes: readonly (PptxBox | null)[]): PptxBox | null {
   return result;
 }
 
-export function isOpaqueCover(node: PptxShapeNode, opaquePicture: (element: XmlNode) => boolean): boolean {
+function isPlainRectangle(node: PptxShapeNode): boolean {
   if (!node.gridTrusted || ['1', 'true'].includes(get(child(shapeNonvisual(node.element), P, 'cNvPr'), 'hidden') ?? '')) return false;
   const spPr = child(node.element, P, 'spPr');
   const prst = get(child(spPr, A, 'prstGeom'), 'prst');
-  if (child(spPr, A, 'custGeom') || (prst !== undefined && prst !== 'rect') ||
-      ['effectLst', 'effectDag', 'scene3d', 'sp3d'].some(tag => child(spPr, A, tag)?.children.length)) return false;
+  return !child(spPr, A, 'custGeom') && (prst === undefined || prst === 'rect')
+    && !['effectLst', 'effectDag', 'scene3d', 'sp3d'].some(tag => child(spPr, A, tag)?.children.length);
+}
+
+export function isPlainPicturePlacement(node: PptxShapeNode): boolean {
+  const fill = child(node.element, P, 'blipFill'), properties = child(node.element, P, 'spPr');
+  const nonvisual = shapeNonvisual(node.element), info = child(nonvisual, P, 'cNvPr');
+  for (let parent = node.element.parent; parent; parent = parent.parent) {
+    if (!isXml(parent, P, 'grpSp') && !isXml(parent, P, 'spTree')) continue;
+    const group = shapeNonvisual(parent), groupInfo = child(group, P, 'cNvPr');
+    if (['1', 'true'].includes(get(groupInfo, 'hidden') ?? '') || get(groupInfo, 'title') || get(groupInfo, 'descr')
+      || child(groupInfo, A, 'hlinkClick') || child(groupInfo, A, 'hlinkHover') || child(group, P, 'nvPr')?.children.length
+      || child(parent, P, 'grpSpPr')?.children.some(property => !isXml(property, A, 'xfrm'))) return false;
+  }
+  return isPlainRectangle(node) && !child(node.element, P, 'style') && !child(properties, A, 'ln')
+    && !child(fill, A, 'tile') && child(fill, A, 'blip')?.children.length === 0
+    && !child(nonvisual, P, 'nvPr')?.children.length && !child(info, A, 'hlinkClick') && !child(info, A, 'hlinkHover');
+}
+
+export function isOpaqueCover(node: PptxShapeNode, opaquePicture: (element: XmlNode) => boolean): boolean {
+  if (!isPlainRectangle(node)) return false;
   if (isXml(node.element, P, 'sp')) {
-    const solid = child(spPr, A, 'solidFill');
+    const solid = child(child(node.element, P, 'spPr'), A, 'solidFill');
     const color = solid?.children[0];
     return Boolean(color && ['srgbClr', 'scrgbClr', 'hslClr', 'prstClr'].some(tag => isXml(color, A, tag))
       && !color.children.some(transform => transform.local.startsWith('alpha')));

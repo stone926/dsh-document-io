@@ -7,6 +7,7 @@ import type { PdfiumCharacter } from './pdfium-engine.js';
 import type { PdfiumDeclarationObjects, PdfiumPaint } from './pdfium-engine-objects.js';
 import type { PdfiumFontEvidence } from './pdfium-engine-font.js';
 import { isPuaCode } from './symbol-maps.js';
+import { cffGlyphText } from './pdf-native-embedded-font.js';
 
 export class PdfPuaGlyphs {
   readonly positions = new Map<PdfiumCharacter, PdfSourcePua>();
@@ -19,7 +20,7 @@ export class PdfPuaGlyphs {
     const point = sourceText.codePointAt(0), { fontName, font: locked } = character;
     if (!font.baseFont || !fontName || !character.textObjectIndex || point === undefined
       || !isPuaCode(point) || sourceText !== String.fromCodePoint(point)) return;
-    const digest = font.cidFont || font.type1 ? this.embeddedFontSha256(object) : undefined;
+    const digest = font.cidFont || font.type1 || font.cff ? this.embeddedFontSha256(object) : undefined;
     const key = JSON.stringify([source.sourceCode, fontName, locked, digest]);
     this.budget.spend(key.length + sourceText.length);
     let byOperand = this.hypotheses.get(font);
@@ -50,6 +51,17 @@ export class PdfPuaGlyphs {
 function glyphHypotheses(font: PdfDeclarationFont, sourceCode: string, baseFont: string, locked: PdfiumFontEvidence | undefined,
   embeddedDigest: string | undefined): PdfPuaGlyphHypotheses | undefined {
   const common = { sourceFont: font.baseFont!, baseFont };
+  if (font.cff && sourceCode.length === 2) {
+    const code = Number.parseInt(sourceCode, 16);
+    const resolved = font.cff.resolveGlyph(code, embeddedDigest);
+    if (resolved.kind === 'notdef') return { reason: 'embedded-font-notdef' };
+    if (resolved.kind !== 'glyph' || font.unverifiedEncoding) return { reason: 'unverified-embedded-font-glyph' };
+    const glyph = resolved.evidence;
+    const text = cffGlyphText(glyph.glyphName);
+    if (!text) return { reason: 'unverified-embedded-font-glyph' };
+    return { candidates: [{ rule: 'source-glyph-name', text,
+      glyphName: glyph.glyphName, evidence: { ...common, ...glyph, basis: 'glyph-name', embedded: true } }] };
+  }
   const table = pdfLockedFontTable(locked);
   if (font.simpleEncoding && locked && table === font.simpleEncoding.table) {
     const glyph = simplePdfGlyph(font.simpleEncoding, sourceCode, locked.embedded);

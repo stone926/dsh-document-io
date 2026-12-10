@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { DocumentError, aborted, memoryFailure } from './errors.js';
 import { inspectBitmap } from './office-bitmap.js';
 import { windowsMetafileBackend } from './office-gdiplus.js';
-import { isStandardWmf, validateEmf, validatePlaceableWmf, visitWmf } from './office-metafile.js';
-import { restoredWmfStateIndex } from './office-metafile-wmf-state.js';
+import { isStandardWmf, validateEmf, validatePlaceableWmf } from './office-metafile.js';
+import { standardWmfFrame } from './office-metafile-wmf-frame.js';
 import { pngAnimation } from './png-animation.js';
 import { requireSharp, SHARP_UNAVAILABLE } from './sharp-runtime.js';
 
@@ -31,7 +31,7 @@ export type StaticImagePlan =
 const WORD_METAFILE_POLICY = 'word-metafile-300dpi-min256-v1';
 const WORD_METAFILE_DPI = 300;
 const WORD_METAFILE_MIN_LONG_EDGE = 256;
-const WORD_STANDARD_WMF_POLICY = 'word-standard-wmf-window-1024-v2';
+const WORD_STANDARD_WMF_POLICY = 'word-standard-wmf-window-1024-v3';
 const BUDGET_MESSAGE = 'Static image pixel or dimension budget exceeded.';
 
 class Unreadable extends Error {
@@ -69,50 +69,7 @@ function fitBudget(requested: readonly [number, number], limits: StaticImageLimi
 
 function standardWmf(data: Buffer, limits: StaticImageLimits, backend: 'windows-gdiplus' | 'metafile-svg') {
   const unverified = (message: string) => invalid(message, 'identify', 'standard-wmf-frame-or-records-unverified');
-  const mapping = new Set([0x03, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x49]);
-  const preamble = new Set([0x02, 0x03, 0x06, 0x01, 0x2e, 0xfc, 0x2d, 0x26, 0x0b, 0x0c]);
-  let origin: [number, number] | undefined, extent: [number, number] | undefined, mapMode: number | undefined;
-  let savedStates = 0;
-  const { end, padding } = visitWmf(data, 0, unverified, (position, type, size) => {
-    const opcode = type & 0xff;
-    if (opcode === 0x03) {
-      const mode = size === 4 ? data.readUInt16LE(position + 6) : 0;
-      if (type !== 0x0103 || size !== 4 || extent || savedStates || mapMode !== undefined || (mode !== 7 && mode !== 8)) {
-        unverified('Standard WMF mapping changes have no verified frame.');
-      }
-      mapMode = mode;
-      return;
-    }
-    if (mapping.has(opcode)) unverified('Standard WMF mapping changes have no verified frame.');
-    if (!extent && !preamble.has(opcode)) unverified('Standard WMF playback precedes its verified frame.');
-    if (extent && !origin && !preamble.has(opcode)) origin = [0, 0];
-    if (opcode === 0x0b || opcode === 0x0c) {
-      if (type !== (0x0200 | opcode) || size !== 5) unverified('Standard WMF window record is invalid.');
-      const value: [number, number] = [data.readInt16LE(position + 8), data.readInt16LE(position + 6)];
-      if (opcode === 0x0b) {
-        if (origin) unverified('Standard WMF window origin changes have no verified frame.');
-        origin = value;
-      } else {
-        if (extent) unverified('Standard WMF window extent changes have no verified frame.');
-        extent = value;
-      }
-    } else if (opcode === 0x1e) {
-      if (type !== 0x001e || size !== 3) unverified('Standard WMF save record is invalid.');
-      savedStates++;
-    } else if (opcode === 0x27) {
-      if (type !== 0x0127 || size !== 4) unverified('Standard WMF restore record is invalid.');
-      savedStates = restoredWmfStateIndex(data.readInt16LE(position + 6), savedStates);
-      if (savedStates < 0) unverified('Standard WMF restore references a state outside its verified frame.');
-    }
-  });
-  if (!extent || Math.min(...extent) <= 0) {
-    return unverified('Standard WMF has no verified positive logical frame.');
-  }
-  origin ??= [0, 0];
-  const bounds = [origin[0], origin[1], origin[0] + extent[0], origin[1] + extent[1]];
-  if (Math.min(...bounds) < -32768 || Math.max(...bounds) > 32767) {
-    unverified('Standard WMF frame cannot be represented by a placeable wrapper.');
-  }
+  const { end, padding, extent, bounds, windowPhases } = standardWmfFrame(data, unverified);
   if (data[0] !== 1 || Math.floor(extent[0] * 72 / 1000) <= 0 || Math.floor(extent[1] * 72 / 1000) <= 0) {
     unverified('Standard WMF has no frame that the metafile renderer accepts.');
   }
@@ -120,7 +77,7 @@ function standardWmf(data: Buffer, limits: StaticImageLimits, backend: 'windows-
   const requested: [number, number] = [Math.max(1, roundHalfEven(extent[0] * 1024 / longest)), Math.max(1, roundHalfEven(extent[1] * 1024 / longest))];
   const size = fitBudget(requested, limits);
   return { width: size[0], height: size[1], extent, end, bounds, rasterization: {
-    policy: WORD_STANDARD_WMF_POLICY, backend, logicalBounds: bounds, requestedLongEdge: 1024,
+    policy: WORD_STANDARD_WMF_POLICY, backend, logicalBounds: bounds, windowPhases, requestedLongEdge: 1024,
     requestedWidth: requested[0], requestedHeight: requested[1], budgetLimited: size[0] !== requested[0] || size[1] !== requested[1],
     width: size[0], height: size[1], ignoredTrailingZeroPaddingBytes: padding } };
 }

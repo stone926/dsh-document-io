@@ -8,7 +8,7 @@ import { DocumentService } from '../dist/document-service.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
 import { parsePages } from '../dist/export-options.js';
 import { escapePortableMarkdown } from '../dist/portable-text.js';
-import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-fixture.js';
+import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-worker-fixture.js';
 
 function source(text = '%PDF-synthetic', path = 'report.pdf') {
   const bytes = Buffer.from(text);

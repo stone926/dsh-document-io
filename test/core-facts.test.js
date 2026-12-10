@@ -28,7 +28,7 @@ import {
 } from '../dist/reading-semantics.js';
 import { hash, parseResourceUri, ResourceRegistry } from '../dist/resource-registry.js';
 import { projectWord, projectWordResource } from '../dist/word-projector.js';
-import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-fixture.js';
+import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-worker-fixture.js';
 
 const PUBLIC_REFERENCE_KEYS = ['kind', 'label', 'reason', 'status', 'uri'];
 

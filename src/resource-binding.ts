@@ -17,8 +17,8 @@ import { IMAGE_RESOURCE_LEAF_PATTERN, isEmbeddedResourceMount, isImageResourceRo
 import type { Selection } from './grid-types.js';
 
 export const READING_VERSION = 'reading-v5.5.0-native';
-export const WORD_READING_VERSION = 'word-source-graph-v36';
-export const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v5' : isWord(format) ? WORD_READING_VERSION : isWorkbook(format) ? 'workbook-node-v4' : isPresentation(format) ? 'presentation-node-v10' : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
+export const WORD_READING_VERSION = 'word-source-graph-v37';
+export const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v6' : isWord(format) ? WORD_READING_VERSION : isWorkbook(format) ? 'workbook-node-v4' : isPresentation(format) ? 'presentation-node-v11' : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
 const officeInputPolicy = (format: string) => format === 'doc' ? DOC_FIELD_VISIBILITY_PREPARATION : 'source-content-1';
 const usesSharedRoutes = (format: string) => format === 'pdf' || isWorkbook(format) || isPresentation(format);
 

@@ -1,5 +1,6 @@
 import { isPdfWhitespace } from './pdf-native-source.js';
 import type { PdfLayout } from './pdf-native-layout.js';
+import type { PdfDiagnosticAlert } from './pdf-native-diagnostics.js';
 import { PDF_MIN_LINE_WIDTH } from './pdf-native-policy.js';
 import type { PdfRasterRegion } from './pdf-native-raster-regions.js';
 import type { PdfiumBox, PdfiumCharacter, PdfiumImageObject, PdfiumPage } from './pdfium-engine.js';
@@ -9,6 +10,32 @@ export interface PdfVisualCoverage {
   sparseOverImagePercent?: number;
   embeddedVisualCount?: number;
   scannedTextLayer?: true;
+  vectorDiagramCount?: number;
+}
+
+export const PDF_VISUAL_GRAPHICS_CODE = 'PDF_VISUAL_GRAPHICS_PRESENT';
+export const PDF_VECTOR_NOTE_REASON = 'vector-diagram-note';
+export const PDF_VECTOR_BUDGET_CODE = 'PDF_VECTOR_GEOMETRY_INCOMPLETE';
+export const MAX_PDF_VECTOR_REGIONS = 64;
+
+export function pdfVectorDiagramNote(page: number, count: number): string {
+  const route = `pages/${page}/${IMAGE_RESOURCE_LEAF}`;
+  const note = `[Page has ${count} vector diagram region(s). See ${route}]`;
+  return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Vector diagrams. See ${route}]`;
+}
+
+export function pdfVectorDiagramAlert(count: number): PdfDiagnosticAlert {
+  return {
+    code: PDF_VISUAL_GRAPHICS_CODE,
+    severity: 'info',
+    count,
+    params: { vectorRegions: count },
+    message: `Vector drawings (${count} region(s)) appear outside the extracted text layer. Inspect the page image.`,
+  };
+}
+
+export function pdfVectorBudgetAlert(): PdfDiagnosticAlert {
+  return { code: PDF_VECTOR_BUDGET_CODE, severity: 'info', message: 'Vector geometry analysis reached its spatial budget. Inspect the page image for additional drawings.' };
 }
 
 const OCR_FONT_PATTERN = /^(?:\*.+-\d{3,}|.*(?:GlyphLessFont|HiddenHorzOCR).*)$/iu;

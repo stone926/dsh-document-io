@@ -74,10 +74,25 @@ async function readGlyph(bytes) {
   }
 }
 
-for (const format of ['cff', 'pfa', 'pfb']) {
+test('CFF glyph inventory and PDF Differences provide evidence independent of the locked Symbol label', async () => {
+  for (const postScriptName of ['Symbol-Regular', 'Spoofed']) {
+    const data = Buffer.from(cffPrograms[postScriptName], 'base64');
+    const result = await readGlyph(fixture({ embeddedFont: { format: 'cff', data } }));
+    assert.equal(result.text, 'α');
+    assert.equal(result.glyph.font?.embeddedFontName, postScriptName === 'Spoofed' ? undefined : 'Symbol-Regular');
+    const [proof] = result.audit.mappings;
+    assert.equal(proof.rule, 'source-glyph-name');
+    assert.equal(proof.cffEncoding, 'differences');
+    assert.equal(proof.glyphName, 'alpha');
+    assert.equal(proof.source.sourceCode, '61');
+    assert.equal(proof.embeddedFontSha256, createHash('sha256').update(data).digest('hex'));
+  }
+});
+
+for (const format of ['pfa', 'pfb']) {
   test(`embedded ${format} uses the actual font name to admit Symbol encoding`, async () => {
-    const createFont = name => format === 'cff' ? { format, data: Buffer.from(cffPrograms[name], 'base64') } : type1Font(format, name);
-    const postScriptName = format === 'cff' ? 'Symbol-Regular' : 'SymbolMT';
+    const createFont = name => type1Font(format, name);
+    const postScriptName = 'SymbolMT';
     const matchingFont = createFont(postScriptName);
     const admitted = await readGlyph(fixture({ embeddedFont: matchingFont }));
     assert.equal(admitted.text, 'α');
@@ -124,6 +139,7 @@ for (const prefer of ['auto', 'wasm']) {
       assert.equal(name, 'SymbolMT');
       assert.deepEqual(pdfiumFontEvidence(runtime, textPage, 0, font, name), {
         sourceFont: name, baseFont: name, embedded: true, embeddedFontName: 'Symbol-Regular',
+        embeddedFontFormat: 'cff',
         embeddedFontSha256: createHash('sha256').update(data).digest('hex'),
       });
     } finally {

@@ -65,6 +65,8 @@ export interface PptxPicture {
   sourceObject: string;
   sourceOrdinal?: number;
   description?: string;
+  title?: string;
+  plainPlacement?: true;
   sourceImage?: Record<string, unknown>;
   equationPreview?: 'complete' | 'partial';
 }

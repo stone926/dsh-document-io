@@ -6,6 +6,7 @@ import { hasPua } from './symbol-maps.js';
 import type { PdfSourcePua } from './pdf-native-pua-evidence.js';
 import { type1MathGlyphText } from './pdf-native-type1-encoding.js';
 import type { PdfPuaGlyphs } from './pdf-native-pua-glyph.js';
+import { cffGlyphText } from './pdf-native-embedded-font.js';
 
 const decoders = new WeakMap<PdfDeclarationFont, PdfToUnicodeDecoder | undefined>();
 
@@ -40,7 +41,7 @@ function glyphGroups(objects: PdfiumDeclarationObjects, object: PdfiumPaint, cou
   if (groups.length === count) return groups;
 }
 
-function needsType1Recovery(character: { text: string; unicodeMapError?: boolean }): boolean {
+function needsGlyphRecovery(character: { text: string; unicodeMapError?: boolean }): boolean {
   if (character.unicodeMapError) return true;
   if (character.text.length !== 1) return false;
   const code = character.text.charCodeAt(0);
@@ -51,11 +52,14 @@ export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDecla
   records: BoundDeclaration[], pua: PdfPuaGlyphs, budget: PdfDeclarationPageBudget): boolean {
   const object = objects.shows[show.index], font = show.font;
   if (show.conditional || !object || !font) return false;
-  const type1 = font.type1 && object.glyphs.some(glyph => needsType1Recovery(glyph.character)) && objects.usesEmbeddedFont(object)
+  const needsRecovery = (font.type1 || font.cff) && object.glyphs.some(glyph => needsGlyphRecovery(glyph.character));
+  const type1 = font.type1 && needsRecovery && objects.usesEmbeddedFont(object)
     ? font.type1.program()?.glyphs : undefined;
-  const proofCandidates = !!(font.cidFont || font.type1 || font.simpleEncoding);
+  const cff = !font.unverifiedEncoding ? font.cff : undefined;
+  const cffDigest = cff && needsRecovery ? objects.embeddedFontSha256(object) : undefined;
+  const proofCandidates = !!(font.cidFont || font.type1 || font.simpleEncoding || font.cff);
   const nativePua = proofCandidates && object.glyphs.some(glyph => hasPua(glyph.character.text));
-  if (!font.toUnicode && !type1 && !nativePua) return true;
+  if (!font.toUnicode && !type1 && !cffDigest && !nativePua) return true;
   if (!decoders.has(font)) decoders.set(font, pdfToUnicodeDecoder(font));
   const decode = decoders.get(font);
   if (!decode) return false;
@@ -67,7 +71,8 @@ export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDecla
     if (!codes) return false;
     strings.push(codes);
     count += codes.length;
-    if (codes.some(code => code.status === 'mapped' || code.status === 'unmapped' && (nativePua || type1?.has(string.bytes[code.byteOffset]!)))) mapped = true;
+    if (codes.some(code => code.status === 'mapped' || code.status === 'unmapped' &&
+      (nativePua || type1?.has(string.bytes[code.byteOffset]!) || cffDigest && cff?.codeToName.has(string.bytes[code.byteOffset]!)))) mapped = true;
     if (codes.some(code => code.status !== 'mapped' && code.status !== 'unmapped')) complete = false;
   }
   if (!mapped) return complete;
@@ -82,10 +87,14 @@ export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDecla
     let run: (BoundDeclaration & { kind: 'ToUnicode'; source: ToUnicodeSource }) | undefined;
     for (const code of codes) {
       const group = groups[index++]!;
-      const glyph = code.status === 'unmapped' && code.byteLength === 1 && group.length === 1 && needsType1Recovery(group[0]!.character)
-        ? type1?.get(string.bytes[code.byteOffset]!) : undefined;
+      const recover = code.status === 'unmapped' && code.byteLength === 1 && group.length === 1 && needsGlyphRecovery(group[0]!.character);
+      const byte = string.bytes[code.byteOffset]!;
+      const glyph = recover ? type1?.get(byte) : undefined;
       const legacyType1 = glyph && type1MathGlyphText(glyph.name);
-      if (code.status !== 'mapped' && !legacyType1 && !(nativePua && code.status === 'unmapped')) continue;
+      const cffResolution = recover && cffDigest && !hasPua(group[0]!.character.text) ? cff?.resolveGlyph(byte, cffDigest) : undefined;
+      const cffGlyph = cffResolution?.kind === 'glyph' ? cffResolution.evidence : undefined;
+      const cffText = cffGlyph && cffGlyphText(cffGlyph.glyphName);
+      if (code.status !== 'mapped' && !legacyType1 && !cffText && !(nativePua && code.status === 'unmapped')) continue;
       const start = native.positions.get(group[0]!.character), last = native.positions.get(group.at(-1)!.character);
       if (start === undefined && last === undefined) continue;
       if (start === undefined || last === undefined || last - start + 1 !== group.length ||
@@ -123,6 +132,8 @@ export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDecla
       } else if (glyph && legacyType1 && !pua.positions.has(character)) {
         budget.add(records, { kind: 'Type1Encoding', text: glyph.text, start, end, source: { ...source,
           fontProgramId: font.type1!.programId, programOffset: glyph.programOffset, glyphName: glyph.name } });
+      } else if (cffGlyph && cffText) {
+        budget.add(records, { kind: 'CffEncoding', text: cffText, start, end, source: { ...source, ...cffGlyph } });
       }
     }
     if (run) budget.add(records, run);

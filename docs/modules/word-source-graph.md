@@ -27,6 +27,8 @@
 - **原 DOC 桥接**：`word-original-fields.ts` 按转换副本中唯一配对的书签将原始 DOC 的 OLE 公式、EQ 指令与缓存图片（`doc-field-picture.ts`）绑定到归一化 DOCX 段落，保留双向来源定位与诊断；归一化失败时回退到 `word_binary` 原始二进制图与 `provenance.json`。
 - **图片预览、独立绘图渲染与布局 PDF**：无裁剪的受支持源图可直传原字节；需裁剪、BMP 或 WMF/EMF（Windows 经 Office 子进程 GDI+，跨平台经 `metafile-svg` + Sharp）按需生成内容寻址 PNG。对带源 XML 的 `drawing` 绘图对象（`<story>/drawings/<n>/image.png`），`word-drawing-render.ts` 与 `word-resources.ts` 按需构造去除页眉页脚引用并归零浮动定位偏移的隔离单图 DOCX 交由 `ctx.officeKit.renderImages` 渲染，动态加载 Sharp 裁去白边后缓存。Word 布局页经 `ctx.officeKit` 转为布局 PDF 后复用 PDFium 渲染页图与提取页文字（路由位于 `layout/` 下，多 DPI 缓存在规范 `layout/pages/<n>/image.png` 的 `variants` 中）。
 
+Word 阅读、表格单元格和便携 HTML、Markdown 使用同一行内投影。仅含空白的样式段按可见效果保留下划线、删除线和高亮。只划词的下划线对空格无可见效果。角标边缘的普通空白移到标记外并保留来源，带可见装饰的答题空格保留装饰范围。[行内投影](../../src/word-inline-styles.ts)
+
 ## 主要 Word 资源路由
 
 | 路由 | 内容 |

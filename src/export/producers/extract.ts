@@ -20,7 +20,7 @@ import { slideReadingIndex } from '../../resource-binding.js';
 import { ensureWorkbookDetail, ensureWorkbookSelection, recalculateResourceWorkbook, workbookDetail } from '../../workbook-resources.js';
 import { RECALCULATED_WORKBOOK, workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRoute } from '../../workbook-routes.js';
 import { exportWorkbookEvidence } from '../../workbook-evidence.js';
-import { prepareSlideExport, slideExportImage } from '../../pptx-export.js';
+import { prepareSlideExport, slideExportImage, slideFigureExportReferences } from '../../pptx-export.js';
 import { readPresentationEvidence, readPresentationText } from '../../presentation-evidence.js';
 import { resourceUri } from '../../resource-uri.js';
 import { ExportAssetCollector } from '../assets.js';
@@ -250,6 +250,10 @@ export async function produceContentExtract(
   representation = resource.representation ?? representation;
   const alerts: ResourceAlert[] = [...(resource.alerts ?? [])];
   const presentation = isPresentation(state.format);
+  if (presentation && includeAssets) {
+    const figures = slideFigureExportReferences(resource, route => owner.registry.uri(state.mount, route));
+    if (figures.length) resource = { ...resource, references: [...(resource.references ?? []), ...figures] };
+  }
   const defaultName = defaultMainFileName(format, state.source.embedding?.filename ?? activeBound.source.path, state.format);
   const imageArgs: ServiceArgs = {
     ...args,

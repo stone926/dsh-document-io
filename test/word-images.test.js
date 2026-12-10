@@ -5,6 +5,7 @@ import { registerHooks } from 'node:module';
 import sharp from 'sharp';
 import { planWordImage } from '../dist/word-images.js';
 import { windowsMetafileBackend } from '../dist/office-gdiplus.js';
+import { placeableWmf } from '../dist/office-metafile.js';
 import { rasterWordPreview } from '../dist/word-preview.js';
 import { bitmap24, blueEmf, redWmf, standardWmf as std } from './office-image-fixtures.js';
 import { buildLimits } from './word-docx-fixture.js';
@@ -56,8 +57,90 @@ test('标准 WMF 的嵌套设备上下文恢复保留已验证的逻辑窗口', 
   }
 });
 
+const comment = [0x0626, 0x000f, 2, 17];
+const nextOrigin = [0x020b, 10, 20], nextExtent = [0x020c, 300, 600];
+
+test('标准 WMF 在注释之后采用绘制前生效的正窗口', async () => {
+  const origin = [0x020b, 8, 9];
+  for (const [changes, bounds] of [
+    [[nextOrigin, nextExtent], [20, 10, 620, 310]],
+    [[nextExtent, nextOrigin], [20, 10, 620, 310]],
+    [[nextExtent], [9, 8, 609, 308]],
+  ]) {
+    const result = await plan(std([origin, extent, comment, ...changes, draw, eof]));
+    assert.equal(result.status, 'ready');
+    assert.deepEqual(result.provenance.rasterization.logicalBounds, bounds);
+    assert.equal(result.provenance.rasterization.windowPhases, 1);
+  }
+});
+
+test('标准 WMF 的多阶段窗口在两个后端投射到同一画布', async () => {
+  const bytes = std([nextOrigin, extent, [0x02fc, 0, 255, 0, 0], [0x012d, 0],
+    [0x041b, 55, 110, 25, 50], [0x020b, 0, 0], nextExtent, [0x041b, 270, 540, 180, 360], eof]);
+  const maxImageDimension = 300, maxImagePixels = 300 * 150;
+  for (const backend of windowsMetafileBackend ? ['metafile-svg', 'windows-gdiplus'] : ['metafile-svg']) {
+    const result = await plan(bytes, { maxImageDimension, maxImagePixels }, backend);
+    assert.equal(result.status, 'ready');
+    assert.deepEqual(result.provenance.rasterization.logicalBounds, [0, 0, 600, 300]);
+    assert.equal(result.provenance.rasterization.windowPhases, 2);
+    const png = await rasterWordPreview(bytes, { ...result, maxImageBytes: 1024 ** 2, maxImagePixels, maxImageDimension });
+    const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const pixel = (x, y) => [...data.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4)];
+    const red = [255, 0, 0, 255], clear = [0, 0, 0, 0];
+    assert.deepEqual([pixel(40, 20), pixel(80, 40), pixel(200, 100), pixel(260, 130)], [red, red, red, red]);
+    assert.deepEqual([pixel(18, 10), pixel(95, 50), pixel(165, 80), pixel(280, 140)], [clear, clear, clear, clear]);
+  }
+});
+
+test('分阶段绘制时 WMF 逻辑线宽随窗口比例映射', async () => {
+  const bytes = std([nextOrigin, extent, [0x02fa, 0, 10, 0, 255, 0], [0x012d, 0],
+    [0x0214, 50, 60], [0x0213, 50, 160],
+    [0x020b, 0, 0], nextExtent, [0x0214, 180, 360], [0x0213, 180, 490], eof]);
+  const maxImageDimension = 300, maxImagePixels = 300 * 150;
+  for (const backend of windowsMetafileBackend ? ['metafile-svg', 'windows-gdiplus'] : ['metafile-svg']) {
+    const result = await plan(bytes, { maxImageDimension, maxImagePixels }, backend);
+    const png = await rasterWordPreview(bytes, { ...result, maxImageBytes: 1024 ** 2, maxImagePixels, maxImageDimension });
+    const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const strokePixels = x => Array.from({ length: info.height }, (_, y) => data[(y * info.width + x) * 4 + 3])
+      .filter(alpha => alpha > 127).length;
+    assert.deepEqual([strokePixels(80), strokePixels(220)], [10, 5]);
+  }
+});
+
+test('Placeable WMF 的 SVG 隐式视口处理独立的逻辑原点和范围', async () => {
+  const maxImageDimension = 300, maxImagePixels = 300 * 150;
+  for (const [mapping, ink, clear] of [
+    [[], [70, 40], [50, 25]],
+    [[[0x020b, 0, 0]], [90, 50], [70, 35]],
+    [[nextExtent], [48, 25], [34, 18]],
+    [[nextOrigin, nextExtent], [38, 20], [24, 12]],
+  ]) {
+    const logical = std([...mapping, [0x02fc, 0, 255, 0, 0], [0x012d, 0], [0x041b, 120, 240, 40, 80], eof]);
+    const bytes = placeableWmf(logical, [20, 10, 320, 160]);
+    for (const backend of windowsMetafileBackend ? ['metafile-svg', 'windows-gdiplus'] : ['metafile-svg']) {
+      const result = await plan(bytes, { maxImageDimension, maxImagePixels }, backend);
+      const png = await rasterWordPreview(bytes, { ...result, maxImageBytes: 1024 ** 2, maxImagePixels, maxImageDimension });
+      const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const pixel = (x, y) => {
+        const at = (Math.floor(y * info.height / 150) * info.width + Math.floor(x * info.width / 300)) * 4;
+        return [...data.subarray(at, at + 4)];
+      };
+      assert.deepEqual(pixel(...ink), [255, 0, 0, 255], `${backend} ${JSON.stringify(mapping)}`);
+      assert.ok(pixel(...clear)[3] < 128, `${backend} ${JSON.stringify(mapping)}`);
+    }
+  }
+});
+
 for (const [name, records, pad = [0, 0]] of [
   ['缺少边界', [draw, eof]], ['重复边界', [extent, extent, eof]], ['绘制后更改原点', [extent, draw, [0x020b, 5, 5], eof]],
+  ['用坐标后只更改窗口范围', [extent, [0x0214, 2, 5], comment, nextExtent, draw, eof]],
+  ['借 PostScript escape 更改前导范围', [extent, [0x0626, 0x0025, 2, 17], nextExtent, draw, eof]],
+  ['在配对窗口生效前绘制', [extent, draw, nextOrigin, draw, nextExtent, draw, eof]],
+  ['窗口切换后无播放记录', [extent, draw, nextOrigin, nextExtent, eof]],
+  ['绘制窗口比例不一致', [extent, draw, nextOrigin, [0x020c, 299, 600], draw, eof]],
+  ['绘制窗口切换跨保存状态', [extent, draw, [0x001e], nextOrigin, nextExtent, draw, [0x0127, -1], eof]],
+  ['各向同性模式中切换绘制窗口', [[0x0103, 7], extent, draw, nextOrigin, nextExtent, draw, eof]],
+  ['各向同性模式中切换前导窗口', [[0x0103, 7], extent, comment, nextExtent, draw, eof]],
   ['变更 viewport', [extent, [0x020d, 1, 1], eof]], ['非规范 EOF', [extent, [0x0100]]],
   ['建立窗口前保存状态', [[0x001e], extent, [0x0127, -1], eof]],
   ['保存默认原点后更改原点', [extent, [0x001e], [0x020b, 1, 2], [0x0127, -1], eof]],

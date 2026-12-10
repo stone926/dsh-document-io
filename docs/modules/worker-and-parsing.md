@@ -30,6 +30,8 @@
 - 嵌入内容提取：`pptx-ole-documents.ts` 按 `maxEmbeddedDepth` 与宿主容量预算提取嵌套 Office 文档，`pptx-ole-native.ts` 与 `pptx-ole-name-inventory.ts` 核验 Ole10Native 原文件名唯一性，`pptx-embedded-word.ts` 内联单表 Word OLE 对象，`pptx-ole-math.ts` 与 `pptx-xml-fragments.ts` 处理嵌入公式与 XML 片段。
 - 归一化自旧 `.ppt` 的演示稿同时与 `legacy-ppt-text.ts` / `legacy-ppt-ole.ts` 提取的原 PPT 活动文本、字体与 OLE 存储做坐标和摘要交叉核验，以恢复原始符号与公式读法；`legacy-ppt-text.ts` 支持 8/16 字节 `OfficeArtClientAnchor` 与 `SpgrContainer` 编组内 `OfficeArtFSPGR`/`OfficeArtChildAnchor` 线性仿射坐标映射，`pptx-ppt-source-text.ts` 与 `pptx-ppt-source-ole.ts` 递归匹配编组叶形状并按单位换算舍入上界核验精确文本与位置对应。
 
+整篇演示稿的图片折叠在阅读投影阶段使用已发布的图片摘要、源摘要、裁剪参数、位置和无障碍文字。至少五页的文稿中，同一普通矩形图片出现于至少四页且覆盖半数幻灯片时，首次出现保留图片行，后续相邻重复项合为一行，注明首次出现页、两处图号和本页阅读入口。图片和祖先编组的可见性、外观效果及交互属性参与折叠资格判定。单页仍按源顺序分配 `slides/N/figures/K/image.png`。合并行的源映射保留各图片对象与位置，带资产的导出按该映射恢复每个出现位置。[折叠投影](../../src/pptx-repeated-figures.ts)
+
 ## 二进制 DOC 预处理与字段桥接
 
 - `doc-field-visibility-preparation.ts` 在私有副本中清除普通正文上被 LibreOffice 误跳过的 `sprmCFFldVanish=0`，供 DOC 归一化与布局 PDF 共用。

@@ -1,9 +1,15 @@
 import type { TableCell } from './grid-types.js';
 import type { ExtractedObject, ExtractedStructure, ExtractedTable } from './resource-types.js';
+import { IMAGE_RESOURCE_LEAF } from './resource-uri.js';
 
 const KINDS = ['texts', 'tables', 'pictures'] as const;
 type Kind = typeof KINDS[number];
 type SlideRecord = { kind: Kind; item: ExtractedObject | ExtractedTable };
+
+export function slidePictureRoute(id: string): string | undefined {
+  const match = /^slide:(\d+):pictures:(\d+)$/.exec(id);
+  if (match) return `slides/${match[1]}/figures/${match[2]}/${IMAGE_RESOURCE_LEAF}`;
+}
 
 export class SlideObjects {
   private readonly ids = new Map<string, string>();

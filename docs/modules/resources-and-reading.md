@@ -38,6 +38,11 @@
 - 原 PDF 整篇读取在单个任务中完成全部物理页并校验后一次发布 `pdf-document-text-v1`；当整篇页数达到 `120` 页且宿主可用并行度 `>= 2` 时，`pdf-native-extraction.ts` 通过 `worker_threads` 复用 `pdf-worker.js` 将连续页区间分发至至多 6 个并行分块并按物理页序流式拼接（输出与单线程逐字节一致）。指定 `page` 仅提取该页（可复用已缓存全文）。每页以生成的 `[page n]` 开头，与物理页图一一对应。
 - 版面投影按需处理：横排中文错序字形重排、单列倒序/编号列表/评分栏流序（`pdf-native-flow-order.ts`）、独立描边分栏小片（`pdf-native-panels.ts`）、填充线条表格（`pdf-native-ruled-table.ts`）、未声明折行软连字符哨兵 `U+FFFE`（`isHyphen`）还原为 `-` 并记录 `wrapHyphenOffsets` / `softHyphens`（保留 `raw.json` 原始 `nativeText` 并由 `pdf-declaration-validation.ts` 逐字核验）、`unicode-text.ts` 执行 CJK 兼容汉字 `NFC` 规范化、汉字词内康熙部首统一与 CJK/数字语境软连字符 `U+00AD` 还原为 `-`、行内样式与软连字符（`pdf-native-inline-styles.ts`）以及图像覆盖率/OCR 层提示（`pdf-native-visual-coverage.ts`）。原 PDF 与 Word 布局 PDF 共用此提取器。
 
+- `pdf-native-cff.ts` 解析 Type 1C 和 OpenType 的 CFF 1 名称型字体。简单字体的字符码按 PDF Differences、显式基础编码和内嵌编码的相应优先次序绑定。字形恢复证据包含流引用、程序 SHA-256、GID、字形名和编码来源。符号字体或缺少标准基础编码的字体会核对私有字形与 ToUnicode 的实际覆盖范围。无法核实的字符保留在所在行，并用字体告警和 `data-pdf-encoding="unverified"` 标出。
+- 嵌入 CFF 的私用区字符依赖已绑定的源字形证据。已匹配的编码和字形表确认缺字时，读数保留私用区码位标记并记录 `embedded-font-notdef`。程序或来源不可核实时记录 `unverified-embedded-font-glyph`。CFF 中未恢复的控制字节保留为转义文本。
+- `pdf-native-script-geometry.ts` 以相邻正文字的字号、水平基线和墨迹边界判定前置或后置角标。`pdf-native-split-script.ts` 以相接字框、共享正文基线及横线位置判定跨物理行的角标。合并映射记录 `mergedSourceLines`、`mergedJoiners` 和 `rejoin-split-script-line`。连续声明以完整的 `declarationRange` 记录，有间隔的声明按原行列入 `sourceLineDeclarationRanges`。物理行和源文本保存在 `raw.json`。粗体数值证据取自 100 至 1000 范围内的字重，显式粗体字体名也参与判定。
+- PDFium 的可见路径按页面和嵌套 Form 的变换矩阵投到同一坐标系。实心或描边箭杆与箭头几何匹配后移出行内横线候选。图元依空间网格聚类，结合箭杆、短标签、斜曲线和复杂轮廓判定图形区域。`raw.json` 的 `vectorDiagramClusters` 记录区域范围，正文给出物理页图入口。达到空间分析预算时附上 `PDF_VECTOR_GEOMETRY_INCOMPLETE`。
+
 ## 常见资源路由模式
 
 | 路由 | 含义 |

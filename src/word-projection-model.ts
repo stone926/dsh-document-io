@@ -1,55 +1,17 @@
 import type { TableIR } from './grid-types.js';
 import {
   alert, containers, content, conversionReasons, drawingLocatorKey, escapeWordText, excluded, fail, fieldContainsSource, fieldPieces,
-  hasHeading, hasUnsupportedTableChild, html, integer, isFormulaIssue, isMergeContinuation, leaves, marker, markerRef, nontext, omitWordSoftHyphens,
+  hasHeading, hasUnsupportedTableChild, integer, isFormulaIssue, isMergeContinuation, leaves, marker, markerRef, nontext, omitWordSoftHyphens,
   paragraphSemantics, previewAsset, previewMarker, reading, record, ref, reps, tableCells, visualOnly,
   wordInlineEscapeOffsets, wordRunDecorations, wordRunScript,
-  type Context, type Decoration, type ResourceLink, type Segment, type WordListMarker, type WordProjectedBlock,
+  type Context, type ResourceLink, type Segment, type WordListMarker, type WordProjectedBlock,
   type WordProjectedDocument, type WordProjectedGroup, type WordProjectedTable, type WordProjectedTableCell,
   type WordProjectedTableEntry,
 } from './word-projection-core.js';
+import { scriptSegments, wordSegmentVisible } from './word-inline-styles.js';
 import { wordObjectImageRoute } from './word-image-routes.js';
 import { hasSourceXml } from './word-source-xml.js';
 import type { WordObject, WordStory } from './word-types.js';
-
-function decorationBoundary(decoration: Decoration, closing: boolean, ids: string[], preserveWhitespace: boolean): Segment {
-  const tag = decoration.kind === 'underline' ? 'u'
-    : decoration.kind === 'strike' ? 's'
-    : decoration.kind === 'highlight' ? 'mark'
-    : decoration.kind === 'bold' ? 'strong'
-    : decoration.kind === 'italic' ? 'em'
-    : 'span';
-  const attribute = decoration.kind === 'highlight' ? ` data-highlight="${html(decoration.style)}"`
-    : decoration.kind === 'emphasis' ? ` data-emphasis="${html(decoration.style)}"`
-    : decoration.kind === 'color' ? ` data-color="${html(decoration.style)}"`
-    : decoration.kind === 'bold' || decoration.kind === 'italic' ? ''
-    : decoration.style === 'single' ? '' : ` data-style="${html(decoration.style)}"`;
-  return { text: closing ? `</${tag}>` : `<${tag}${attribute}>`, ids, generated: true, decorationTag: { ...decoration, closing, preserveWhitespace } };
-}
-
-export function decorateSegments(input: Segment[]): Segment[] {
-  const decorated: Segment[] = [];
-  for (let index = 0; index < input.length;) {
-    const first = input[index++]!;
-    if (!first.decorations?.length) { decorated.push(first); continue; }
-    const group = [first];
-    while (index < input.length) {
-      const next = input[index]!;
-      if (JSON.stringify(next.decorations) !== JSON.stringify(first.decorations)) break;
-      group.push(next); index++;
-    }
-    if (!group.some(segment => segment.text.length > 0)) {
-      decorated.push(...group.map(({ decorations, ...segment }) => segment));
-      continue;
-    }
-    const ids = [...new Set(group.flatMap(segment => segment.ids))];
-    const preserveWhitespace = group.some(segment => /\s/.test(segment.text));
-    decorated.push(...[...first.decorations].reverse().map(label => decorationBoundary(label, false, ids, preserveWhitespace)));
-    decorated.push(...group.map(({ decorations, ...segment }) => segment));
-    decorated.push(...first.decorations.map(label => decorationBoundary(label, true, ids, preserveWhitespace)));
-  }
-  return decorated;
-}
 
 export function escapeWordSourceSegments(input: Segment[]): Segment[] {
   const isSource = (part: Segment) => !part.generated && !part.math && !part.tableBlock && !part.literalEscapes;
@@ -90,40 +52,6 @@ export function escapeWordSourceSegments(input: Segment[]): Segment[] {
     index = end;
   }
   return result;
-}
-
-export function scriptSegments(input: Segment[]): Segment[] {
-  const result: Segment[] = [];
-  for (let index = 0; index < input.length;) {
-    const part = input[index]!;
-    if (!part.script) { result.push(part); index++; continue; }
-    const group: Segment[] = [];
-    while (index < input.length && input[index]!.script === part.script) group.push(input[index++]!);
-    const uniform = group.every(segment => JSON.stringify(segment.decorations) === JSON.stringify(part.decorations));
-    const parts = group.map(({ script, decorations, ...segment }) => ({ ...segment, ...(!uniform && decorations ? { decorations } : {}) }));
-    const body = uniform ? parts : decorateSegments(parts);
-    if (!uniform || !part.decorations?.length) {
-      for (let i = 0; i < body.length; i++) { body[i]!.text = body[i]!.text.trimStart(); if (body[i]!.text) break; }
-      for (let i = body.length - 1; i >= 0; i--) { body[i]!.text = body[i]!.text.trimEnd(); if (body[i]!.text) break; }
-    }
-    const raw = body.map(segment => segment.text).join('');
-    const value = uniform && part.decorations?.length ? raw : raw.trim();
-    if (!value && !part.decorations?.length) continue;
-    const ids = [...new Set(group.flatMap(segment => segment.ids))];
-    result.push({
-      text: `${part.script === 'super' ? '^' : '_'}{${value}}`, ids, generated: true, scriptGroup: part.script,
-      ...(uniform && part.decorations ? { decorations: part.decorations } : {}), scriptParts: body,
-    });
-  }
-  const decorated = decorateSegments(result), separated: Segment[] = [];
-  let previous: Segment | undefined;
-  for (const part of decorated) {
-    if (part.tableBlock) { separated.push(part); previous = undefined; continue; }
-    if (previous?.mathDelimiter && part.mathDelimiter) separated.push({ text: ' ', ids: [], generated: true });
-    separated.push(part);
-    if (part.text) previous = part;
-  }
-  return separated;
 }
 
 function shortStoryContent(parts: Segment[], limit: number): Segment[] | null {
@@ -215,7 +143,7 @@ function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']>
         if (!root || excluded(root)) continue;
         if (root.kind !== 'paragraph') { allShort = false; break; }
         const parts = segments(root, ctx, new Set([drawing.sourceId]));
-        if (parts.some(part => part.tableBlock || part.decorations?.length || /\S|　/u.test(part.text))) {
+        if (parts.some(wordSegmentVisible)) {
           visibleRoots.push({ root, parts });
         }
       }
@@ -241,8 +169,7 @@ function textboxSegments(owner: WordObject, story: WordStory, ctx: Context, stac
       ? [tableSegment(root, ctx, stack)] : segments(root, ctx, stack);
     return { root, parts };
   });
-  const visible = blocks.filter(({ parts }) => parts.some(part =>
-    part.tableBlock || part.decorations?.length || /\S|\u3000/u.test(part.text)));
+  const visible = blocks.filter(({ parts }) => parts.some(wordSegmentVisible));
   if (!visible.length) return [];
   const newline: Segment = { text: '\n', ids: [owner.sourceId], generated: true };
   const first = visible[0]!;

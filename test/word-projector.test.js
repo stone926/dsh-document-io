@@ -1039,15 +1039,36 @@ test('issue summaries retain counts and prioritize reading failures over repeate
   assert.match(ledger.lines.join('\n'), /nodePath=/);
 });
 
-test('adjacent script runs form one trimmed group while TAB remains a source character', () => {
+test('adjacent script runs keep surrounding source spaces outside the script and retain TAB', () => {
   const g = fixture(); object(g, 'p', 'paragraph'); text(g, 'base', 'p', '10');
   text(g, 'minus', 'p', '-', { style: { vertAlign: 'superscript' } });
   text(g, 'five', 'p', '5 ', { style: { vertAlign: 'superscript' } }); text(g, 'blank', 'p', ' ', { style: { vertAlign: 'superscript' } });
   object(g, 'tab', 'tab', 'p'); text(g, 'next', 'p', 'H'); text(g, 'sub', 'p', '2 ', { style: { vertAlign: 'subscript' } });
   const portable = exportWordPortable(g, 'reading.txt', options);
-  assert.equal(portable.text, '10^{-5}\tH_{2}'); assert.ok(!portable.text.includes('\\u0009')); assert.ok(!portable.text.includes('^{ }'));
-  assert.match(portable.html, /10<sup>-5<\/sup>\tH<sub>2<\/sub>/);
+  assert.equal(portable.text, '10^{-5}  \tH_{2} '); assert.ok(!portable.text.includes('\\u0009')); assert.ok(!portable.text.includes('^{ }'));
+  assert.match(portable.html, /10<sup>-5<\/sup>  \tH<sub>2<\/sub> /);
   const spans = projectWord(g, options).sourceMap.spans; assert.ok(spans.some(span => span.sourceId === 'minus')); assert.ok(spans.some(span => span.sourceId === 'five'));
+});
+
+test('Word projects visible blank ink and preserves word breaks in scripts across reading and portable views', () => {
+  const g = fixture();
+  const colored = { color: 'AF3268', b: true, i: true, emphasisMark: 'dot' };
+  object(g, 'empty', 'paragraph'); text(g, 'paint', 'empty', '   ', { style: colored });
+  object(g, 'line', 'paragraph'); text(g, 'left', 'line', 'Figure');
+  text(g, 'space', 'line', ' ', { style: { ...colored, vertAlign: 'superscript' } });
+  text(g, 'right', 'line', 'A');
+  text(g, 'power', 'line', '2', { style: { vertAlign: 'superscript' } });
+  text(g, 'gap', 'line', ' ', { style: { ...colored, vertAlign: 'superscript' } });
+  text(g, 'end', 'line', 'value');
+  object(g, 'field', 'paragraph'); text(g, 'blank', 'field', '   ', { style: { ...colored, underline: 'single' } });
+  object(g, 'words', 'paragraph'); text(g, 'word-space', 'words', '  ', { style: { underline: 'words' } });
+  object(g, 'highlight', 'paragraph'); text(g, 'marked', 'highlight', '  ', { style: { ...colored, highlight: 'yellow', vertAlign: 'subscript' } });
+  const projected = projectWord(g, options), out = exportWordPortable(g, 'reading.txt', options);
+  assert.deepEqual(projected.lines, ['Figure A^{2} value', '<u>   </u>', '<mark data-highlight="yellow">_{  }</mark>']);
+  for (const view of [out.text, out.html, out.markdown]) assert.doesNotMatch(view, /data-color|data-emphasis|<strong>|<em>/u);
+  assert.match(out.html, /Figure A<sup>2<\/sup> value/u);
+  assert.match(out.markdown, /Figure A\^\{2\} value/u);
+  assert.ok(projected.sourceMap.spans.some(span => span.sourceId === 'space' && !span.generated));
 });
 
 test('discretionary hyphens do not add text or empty scripts to Word reading', () => {

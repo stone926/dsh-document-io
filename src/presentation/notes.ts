@@ -159,12 +159,14 @@ const POLICY: Readonly<Record<string, Policy>> = {
     'control character appears', 'control characters appear')} as \\uXXXX; verify the page image`)),
   PDF_VISUAL_GRAPHICS_PRESENT: reader('located', note => {
     if (note.unit?.kind === 'page' || note.units?.kind === 'page') {
-      return onImage('embedded or masked visual graphics appear outside the text layer; inspect the page image');
+      return onImage('visual graphics appear outside the text layer; inspect the page image');
     }
     const pages = textParam(note, 'pages');
     const where = pages ? `page${note.count === 1 ? '' : 's'} ${quote(pages, 120).slice(1, -1)}` : 'some pages';
-    return `Embedded or masked visual graphics appear outside the text layer on ${where}; inspect with view="image", pages="${pages ?? '1'}".`;
+    return `Visual graphics appear outside the text layer on ${where}; inspect with view="image", pages="${pages ?? '1'}".`;
   }),
+  PDF_VECTOR_GEOMETRY_INCOMPLETE: reader('located', () =>
+    onImage('vector geometry analysis reached its spatial budget; inspect the page image')),
   PDF_SPARSE_TEXT_OVER_IMAGE: reader('located', note => {
     const percent = numberParam(note, 'percent');
     const coverage = percent ? ` (${percent}% of page)` : '';

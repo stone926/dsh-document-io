@@ -44,6 +44,8 @@ DSH tool (read / read_image / export)
 - **图像容器与编码**：`sharp-runtime.ts`、`original-image.ts`、`image-delivery.ts`、`office-static-image.ts`、`office-bitmap.ts`、`office-gdiplus.ts`、`office-metafile-svg.ts`。
 - **底层容器与压缩**：`zip-inflate.ts`、`xlsx-zip.ts`、`opc-paths.ts`、`cfb-file.ts`、`cfb-directory.ts`、`xml-feed.ts`、`stored-text.ts`、`bounded-tasks.ts`。
 
+PDF 文字投影将字体编码、字形几何与绘图路径分别作为证据。Word 共用行内样式投影，演示稿在发布整篇阅读时折叠重复图片，逐页资源仍按源对象编号。标准 WMF 的逻辑窗口由图元记录解析。各条路径与证据字段分别见[固定窗口阅读](modules/resources-and-reading.md)、[Word 源图](modules/word-source-graph.md)、[演示稿解析](modules/worker-and-parsing.md)和[图元渲染](modules/images-and-office.md)。
+
 ## 类型与构建边界
 
 - **领域类型**：`config.ts`（`DocumentConfig`、`GridConfig`）、`service-types.ts`（来源、快照与服务调用）、`worker-types.ts`（JSONL 请求/应答）、`office-types.ts`（Office 适配边界）、`grid-types.ts`（工作簿与表格 IR）、`resource-types.ts`（文本/图像叶、告警、引用、窗口与导出 bundle）、`read-window-types.ts`（候选窗口与规范读值）。

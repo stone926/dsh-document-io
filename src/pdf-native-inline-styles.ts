@@ -1,5 +1,6 @@
 import { isPdfWhitespace } from './pdf-native-source.js';
 import { hasUnescapedPdfControls } from './pdf-native-diagnostics.js';
+import { pdfScriptRuns } from './pdf-native-script-geometry.js';
 import type { PdfiumBox, PdfiumCharacter } from './pdfium-engine.js';
 
 interface LineCharSpan {
@@ -14,34 +15,30 @@ interface Range {
   end: number;
 }
 
-interface ScriptRange extends Range {
-  kind: 'super' | 'sub';
-}
-
 export interface PdfInlineStyle extends Range {
   kind: 'underline' | 'bold' | 'super' | 'sub' | 'red' | 'blank' | 'unverified';
 }
 
 const BOLD_FONT = /bold|black|heavy|semibold|demibold/iu;
-const BASE_GLYPH = /[\p{L}\p{N})\]]/u;
-const FORBIDDEN_SCRIPT_CHAR = /[{}\^_\[\]]/u;
 const HAS_ALNUM = /[\p{L}\p{N}]/u;
 
 function median(values: number[]): number {
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = sorted.length >>> 1;
-  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+  values.sort((a, b) => a - b);
+  const middle = values.length >>> 1;
+  return values.length % 2 ? values[middle]! : (values[middle - 1]! + values[middle]!) / 2;
 }
 
 export function collectHorizontalStyleRules(
   filledRules?: readonly PdfiumBox[],
   strokedHorizontalRules?: readonly PdfiumBox[],
+  arrowShafts?: ReadonlySet<PdfiumBox>,
 ): PdfiumBox[] {
   const rules: PdfiumBox[] = [];
   const vertical = filledRules?.filter(box => box[3] - box[1] > box[2] - box[0]) ?? [];
   for (const source of [filledRules, strokedHorizontalRules]) {
     if (!source) continue;
     for (const box of source) {
+      if (arrowShafts?.has(box)) continue;
       const w = box[2] - box[0], h = box[3] - box[1];
       if (w < 6 || h <= 0 || h > 2.5) continue;
       const crossesTableBorder = vertical.some(post => post[0] <= box[2] + 0.3 && post[2] >= box[0] - 0.3
@@ -85,47 +82,6 @@ export function charactersBySourceLine(text: string, characters: readonly Pdfium
   return result;
 }
 
-function detectScripts(spans: readonly LineCharSpan[], dominantSize: number, dominantBaseline: number): ScriptRange[] {
-  const result: ScriptRange[] = [];
-  let i = 1;
-  while (i < spans.length) {
-    const current = spans[i]!;
-    const ch = current.char;
-    const kind = classifyScript(ch, dominantSize, dominantBaseline);
-    if (!kind) {
-      i++;
-      continue;
-    }
-    const prev = spans[i - 1]!.char;
-    if (isPdfWhitespace(prev.text) || prev.fontSize < dominantSize * 0.85 || !BASE_GLYPH.test(prev.text)) {
-      i++;
-      continue;
-    }
-    let j = i;
-    let text = '';
-    while (j < spans.length && j - i < 10) {
-      const next = spans[j]!.char;
-      if (isPdfWhitespace(next.text) || classifyScript(next, dominantSize, dominantBaseline) !== kind) break;
-      text += next.text;
-      j++;
-    }
-    if (text.length > 0 && !FORBIDDEN_SCRIPT_CHAR.test(text)) {
-      result.push({ start: spans[i]!.start, end: spans[j - 1]!.end, kind });
-    }
-    i = j;
-  }
-  return result;
-}
-
-function classifyScript(ch: PdfiumCharacter, dominantSize: number, dominantBaseline: number): 'super' | 'sub' | undefined {
-  if (ch.generated || isPdfWhitespace(ch.text) || ch.horizontalBaseline === undefined) return undefined;
-  if (!(ch.fontSize > 0) || ch.fontSize > dominantSize * 0.80 || ch.fontSize < dominantSize * 0.35) return undefined;
-  const delta = ch.horizontalBaseline - dominantBaseline;
-  if (delta >= dominantSize * 0.18 && delta <= dominantSize * 0.95) return 'super';
-  if (-delta >= dominantSize * 0.12 && -delta <= dominantSize * 0.65) return 'sub';
-  return undefined;
-}
-
 function detectMixedBold(spans: readonly LineCharSpan[], rawLine: string): Range[] {
   let regularCount = 0, boldCount = 0;
   let minRegularWeight = Infinity, maxBoldWeight = 0;
@@ -136,17 +92,17 @@ function detectMixedBold(spans: readonly LineCharSpan[], rawLine: string): Range
       boldFlags.push(null);
       continue;
     }
-    const isBold = (ch.fontWeight !== undefined && ch.fontWeight >= 600)
-      || (ch.fontName !== undefined && BOLD_FONT.test(ch.fontName));
-    const isRegular = !isBold && ((ch.fontWeight !== undefined && ch.fontWeight > 0 && ch.fontWeight <= 500)
-      || (ch.fontName !== undefined && !BOLD_FONT.test(ch.fontName)));
+    const weight = ch.fontWeight !== undefined && ch.fontWeight >= 100 && ch.fontWeight <= 1000 ? ch.fontWeight : undefined;
+    const namedBold = ch.fontName !== undefined && BOLD_FONT.test(ch.fontName);
+    const isBold = namedBold || weight !== undefined && weight >= 600;
+    const isRegular = !isBold && (ch.fontName !== undefined || weight !== undefined && weight <= 500);
     if (isBold) {
       boldCount++;
-      if (ch.fontWeight && ch.fontWeight > maxBoldWeight) maxBoldWeight = ch.fontWeight;
+      if (weight !== undefined && weight > maxBoldWeight) maxBoldWeight = weight;
       boldFlags.push(true);
     } else if (isRegular) {
       regularCount++;
-      if (ch.fontWeight && ch.fontWeight < minRegularWeight) minRegularWeight = ch.fontWeight;
+      if (weight !== undefined && weight < minRegularWeight) minRegularWeight = weight;
       boldFlags.push(false);
     } else {
       boldFlags.push(null);
@@ -194,7 +150,7 @@ function flaggedRanges(spans: readonly LineCharSpan[], kind: 'red' | 'unverified
     count = 0;
   };
   for (const [index, span] of spans.entries()) {
-    if (isPdfWhitespace(span.char.text)) continue;
+    if (isPdfWhitespace(span.char.text) && (kind !== 'unverified' || !hasUnescapedPdfControls(span.char.text))) continue;
     if (!marked(span.char)) {
       push();
       continue;
@@ -214,11 +170,20 @@ function detectUnderlinesAndBlanks(
   lineRight: number,
   lineBottom: number,
   pageWidth: number,
+  pageTop?: number,
 ): { underlines: Range[]; blanks: number[] } {
   if (!horizontalRules.length) return { underlines: [], blanks: [] };
   const positioned = spans.filter(span => !span.char.generated && span.char.bbox && !isPdfWhitespace(span.char.text));
   if (!positioned.length) return { underlines: [], blanks: [] };
 
+  const fontSizes = positioned.map(span => span.char.fontSize).filter(size => Number.isFinite(size) && size > 0);
+  const dominantSize = fontSizes.length ? median(fontSizes) : 0;
+  const baselines = positioned
+    .filter(span => span.char.fontSize >= dominantSize * 0.85)
+    .map(span => span.char.horizontalBaseline)
+    .filter((value): value is number => value !== undefined && Number.isFinite(value));
+  const baseline = pageTop !== undefined && baselines.length ? pageTop - median(baselines) : lineBottom;
+  const shortPrompt = /(?:[：:(（]|\p{Ll}{2,}|\p{Script=Han}{2,})$/u.test(positioned.map(span => span.char.text).join(''));
   const underlines: Range[] = [];
   const blankSet = new Set<number>();
   for (const rule of horizontalRules) {
@@ -254,7 +219,8 @@ function detectUnderlinesAndBlanks(
       continue;
     }
 
-    if (ruleWidth >= 14 && ruleWidth <= Math.min(220, pageWidth * 0.42)
+    if (ruleWidth >= Math.max(18, dominantSize * 1.6) && ruleWidth <= Math.min(220, pageWidth * 0.42)
+      && ruleCenterY >= baseline - 2 && ruleCenterY <= baseline + 3.5
       && rule[0] >= lineLeft - 6 && rule[2] <= lineRight + 36) {
       let before: LineCharSpan | undefined;
       let after: LineCharSpan | undefined;
@@ -266,6 +232,7 @@ function detectUnderlinesAndBlanks(
           if (!after || box[0] < after.char.bbox![0]) after = span;
         }
       }
+      if (positioned.length < 6 && !(shortPrompt && before && rule[0] - before.char.bbox![2] <= 1.5 * dominantSize)) continue;
       const insertAt = before ? before.end : after ? after.start : undefined;
       if (insertAt !== undefined) blankSet.add(insertAt);
     }
@@ -281,6 +248,7 @@ export function pdfInlineStyles(
   lineChars: readonly PdfiumCharacter[] | undefined,
   horizontalRules: readonly PdfiumBox[],
   pageWidth: number,
+  pageTop?: number,
 ): PdfInlineStyle[] {
   if (!rawLine || !lineChars?.length) return [];
   const spans: LineCharSpan[] = [];
@@ -294,44 +262,29 @@ export function pdfInlineStyles(
   if (offset !== rawLine.length || lineChars.some(char => char.textRenderMode === 3 || char.textRenderMode === 7)
     || lineChars.map(char => char.text).join('') !== rawLine) return [];
 
-  const sizes: number[] = [];
+  let hasPositionedText = false;
   let lineLeft = Infinity, lineRight = -Infinity, lineBottom = -Infinity;
   for (const span of spans) {
     const ch = span.char;
     if (ch.generated || isPdfWhitespace(ch.text)) continue;
-    if (ch.fontSize > 0) sizes.push(ch.fontSize);
+    if (ch.fontSize > 0) hasPositionedText = true;
     if (ch.bbox) {
       lineLeft = Math.min(lineLeft, ch.bbox[0]);
       lineRight = Math.max(lineRight, ch.bbox[2]);
       lineBottom = Math.max(lineBottom, ch.bbox[3]);
     }
   }
-  if (!sizes.length) return [];
-  const dominantSize = median(sizes);
-  const baselines: number[] = [];
-  for (const span of spans) {
-    const ch = span.char;
-    if (ch.generated || isPdfWhitespace(ch.text) || ch.horizontalBaseline === undefined) continue;
-    if (ch.fontSize >= dominantSize * 0.85 && ch.fontSize <= dominantSize * 1.15) {
-      baselines.push(ch.horizontalBaseline);
-    }
-  }
-  const dominantBaseline = baselines.length ? median(baselines) : undefined;
-
-  const scripts = dominantBaseline !== undefined ? detectScripts(spans, dominantSize, dominantBaseline) : [];
+  if (!hasPositionedText) return [];
+  const scripts = pdfScriptRuns(lineChars).map(({ start, end, kind }) =>
+    ({ start: spans[start]!.start, end: spans[end - 1]!.end, kind }));
   const bolds = detectMixedBold(spans, rawLine);
   const { underlines, blanks } = Number.isFinite(lineLeft) && Number.isFinite(lineBottom)
-    ? detectUnderlinesAndBlanks(spans, horizontalRules, lineLeft, lineRight, lineBottom, pageWidth)
+    ? detectUnderlinesAndBlanks(spans, horizontalRules, lineLeft, lineRight, lineBottom, pageWidth, pageTop)
     : { underlines: [], blanks: [] };
-  const unverified = flaggedRanges(spans, 'unverified', char => char.unverifiedFontId !== undefined, 1)
-    .filter(({ start, end }) => Array.from(rawLine.slice(start, end)).some(char =>
-      char !== '\ufffd' && !isPdfWhitespace(char) && !hasUnescapedPdfControls(char)));
-
   const styles: PdfInlineStyle[] = [
     ...scripts,
     ...underlines.map(range => ({ ...range, kind: 'underline' as const })),
     ...flaggedRanges(spans, 'red', char => char.redText === true, 2),
-    ...unverified,
     ...bolds.map(range => ({ ...range, kind: 'bold' as const })),
     ...blanks.map(start => ({ start, end: start, kind: 'blank' as const })),
   ];
@@ -340,6 +293,19 @@ export function pdfInlineStyles(
     if (selected.some(other => style.start < other.start && other.start < style.end && style.end < other.end
       || other.start < style.start && style.start < other.end && other.end < style.end)) continue;
     selected.push(style);
+  }
+  const styledBoundaries = new Set(selected.filter(style => style.kind !== 'blank').flatMap(style => [style.start, style.end]));
+  const bounds = [...styledBoundaries].sort((a, b) => a - b);
+  let index = 0;
+  for (const style of flaggedRanges(spans, 'unverified', char => char.unverifiedFontId !== undefined, 1)) {
+    let start = style.start;
+    while (index < bounds.length && bounds[index]! <= start) index++;
+    while (index < bounds.length && bounds[index]! < style.end) {
+      const end = bounds[index++]!;
+      selected.push({ kind: style.kind, start, end });
+      start = end;
+    }
+    selected.push({ ...style, start });
   }
   return selected.sort((a, b) => a.start - b.start || b.end - a.end);
 }

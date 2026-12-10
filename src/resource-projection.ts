@@ -30,6 +30,7 @@ import type { DocumentResources } from './document-resources.js';
 import { projectWorkbookResources } from './workbook-resources.js';
 import { readWorkbookEvidence } from './workbook-evidence.js';
 import { SlideObjects, sourceSlideRecord, standaloneSlidePictureCount } from './pptx-resource-identity.js';
+import { foldRepeatedFigures, PICTURE_REF, type FigureViewBlock } from './pptx-repeated-figures.js';
 import type { EmbeddedOfficeReference } from './embedded-office-resources.js';
 import { materializeJsonText, materializePresentationEvidence } from './presentation-evidence.js';
 
@@ -41,7 +42,6 @@ const TABLE_IMAGE_CODES = ['TABLE_VISUAL_ONLY', 'TABLE_IMAGE_CELLS'];
 const TABLE_LAYER_CODES = ['TABLE_OVERLAY_SHAPES', 'TABLE_OVERLAP_DETECTED'];
 const TABLE_LOSS_CODES = ['TABLE_SPAN_OVERLAP_REPAIRED', 'TABLE_STRUCTURE_UNVERIFIED', 'TABLE_FORMULA_CELLS_ATTACHED'];
 const INLINE_KNOWN_LOSS = 'Inline source objects were not fully extracted; local markers identify the affected source blocks.';
-const PICTURE_REF = /^#\/pictures\/(\d+)$/;
 function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof projectTable>, route: string, unverified: boolean, slide?: number, showRecordsLegend = false) {
   const { rows, columns, shownRows, lines: body } = grid.preview;
   const dimensions = `${rows}x${columns}`;
@@ -227,14 +227,16 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     };
     const sourceRubyLines = index.rubyLines;
     workbookCoverage = {layout: index.layout};
-    const entries = index.blocks ?? [];
+    const preparedByIndex = new Map(pictureResources.map(item => [item.pictureIndex, item]));
+    const entries: FigureViewBlock[] = presentation && slidePage === undefined && !metadata.selectedSlides
+      ? foldRepeatedFigures(index.blocks ?? [], raw, preparedByIndex, sourceSlideCount(alerts, metadata.pageCount ?? 0), maxLineChars)
+      : index.blocks ?? [];
     if (entries.some(entry => entry.knownLoss)) {
       inlineLoss = alert('KNOWN_LOSS', INLINE_KNOWN_LOSS, 'warning', { params: { condition: 'inline' } });
       alerts.unshift(inlineLoss);
     }
     const replacement = new Map<number, { end: number; lines: string[]; markerOffset: number; tableFormat?: TextResource['tableFormat'] }>();
     const tableAlertsBySourceLine = new Map<number, ResourceAlert[]>();
-    const preparedByIndex = new Map(pictureResources.map(item => [item.pictureIndex, item]));
     const publishFigure = (pictureIndex: number, base: string, slide?: number) => {
       const key = '#/pictures/' + pictureIndex, fallbackId = pictureIndex + 1;
       const id = slideObjects?.ordinal(key, fallbackId) ?? fallbackId;
@@ -248,7 +250,8 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       }
       const reason = imageRoute ? undefined : prepared?.reason ?? 'embedded-image-unavailable';
       const metaRoute = directory + '/meta.json';
-      const meta = { sourcePage: slide ?? null, sourceObject: picture?.sourceObject, description: picture?.description, provenance: picture?.prov ?? [],
+      const meta = { sourcePage: slide ?? null, sourceObject: picture?.sourceObject, description: picture?.description,
+        ...(picture?.title && { title: picture.title }), provenance: picture?.prov ?? [],
         ...(prepared?.sourceImage && { sourceImage: prepared.sourceImage }),
         evidence: imageRoute ? 'embedded-asset' : 'unavailable', ...(imageRoute && { mimeType }), ...(reason ? { limitation: reason } : {}) };
       resources.push([metaRoute, { type: 'text', ...evidenceText(meta), raw: meta, selection: 'figure ' + id + ' provenance', representation: 'figure-metadata-v4', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
@@ -263,6 +266,12 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     for (const entry of entries) {
       const slide = entry.locations?.[0]?.page;
       const base = isPresentation(state.format) && slide ? `slides/${slide}` : 'body';
+      if (entry.repeatedFigures) {
+        for (const picture of entry.repeatedFigures.pictures) publishFigure(picture, base, slide);
+        replacement.set(entry.startLine, { end: entry.endLine, lines: [entry.repeatedFigures.marker], markerOffset: 0 });
+        bind(ref(uri(`${base}/reading.txt`), `Slide ${slide} figures`, 'text'), entry.startLine);
+        continue;
+      }
       const first = original[entry.startLine - 1] ?? '';
       const tableMatch = /^#\/tables\/(\d+)$/.exec(entry.blockId ?? '');
       const pictureMatch = PICTURE_REF.exec(entry.blockId ?? '');
@@ -451,7 +460,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         ...(sourceBlock?.sourceFurniture ? { sourceFurniture: sourceBlock.sourceFurniture } : {}),
         ...(sourceBlock?.knownLoss ? { knownLoss: true } : {}),
         startLine: start, endLine: lines.length, label: sourceBlock?.label ?? 'document block', mapping: replacementBlock?.tableFormat ? `source-table-${replacementBlock.tableFormat}`
-            : sourceBlock ? 'source-block' : 'unavailable' });
+            : sourceBlock?.repeatedFigures ? sourceBlock.mapping : sourceBlock ? 'source-block' : 'unavailable' });
     }
     blocks = blocks.map(({ _sourceIndex, ...entry }) => {
       if (slideObjects && entry.blockId) entry.blockId = slideObjects.id(entry.blockId);

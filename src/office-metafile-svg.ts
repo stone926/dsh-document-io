@@ -5,7 +5,7 @@ import { emfToSvg } from './office-metafile-emf-svg.js';
 import { wmfToSvg } from './office-metafile-wmf-svg.js';
 import { requireSharp } from './sharp-runtime.js';
 
-export const crossPlatformMetafileBackend = 'metafile-svg/v2';
+export const crossPlatformMetafileBackend = 'metafile-svg/v3';
 
 export interface MetafileSvgOptions {
   bounds?: readonly number[];

@@ -9,7 +9,8 @@ import { PdfPuaGlyphs } from './pdf-native-pua-glyph.js';
 
 export type { PdfLogicalDeclaration, PdfLogicalReading } from './pdf-native-declaration-reading.js';
 
-export const hasGlyphDeclaration = (font: PdfDeclarationFont | undefined) => !!(font?.toUnicode || font?.type1 || font?.cidFont || font?.simpleEncoding);
+export const hasGlyphDeclaration = (font: PdfDeclarationFont | undefined) =>
+  !!(font?.toUnicode || font?.type1 || font?.cff || font?.cidFont || font?.simpleEncoding);
 
 export function bindPdfDeclarations(objects: PdfiumDeclarationObjects, characters: PdfiumCharacter[], text: string,
   maxCharacters: number): PdfLogicalReading {

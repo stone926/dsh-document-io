@@ -2,7 +2,7 @@ import type { Ptr } from '@embedpdf/engine-runtime';
 import { isAxisAlignedRectangle, type PdfiumBox } from './pdfium-engine-document.js';
 import { addPointer, type PdfiumRuntime } from './pdfium-engine-runtime.js';
 
-function unconditionalPath(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr): boolean {
+export function unconditionalPath(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr): boolean {
   const { api } = runtime;
   const count = api.FPDFPageObj_CountMarks(object);
   if (count < 0 || count > 128) return false;
@@ -18,7 +18,7 @@ function unconditionalPath(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr): b
   return true;
 }
 
-function rectangularPath(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr, count: number): PdfiumBox | undefined {
+function rectangularPath(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr, count: number, implicitClose = false): PdfiumBox | undefined {
   const { api } = runtime;
   const next = addPointer(scratch, 4);
   if (!api.FPDFPageObj_GetMatrix(object, scratch)) return;
@@ -29,8 +29,10 @@ function rectangularPath(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr, coun
   const points: [number, number][] = [];
   for (let index = 0; index < count; index++) {
     const segment = api.FPDFPath_GetPathSegment(object, index);
-    if (!segment || api.FPDFPathSegment_GetType(segment) !== (index === 0 ? 2 : 0) ||
-      api.FPDFPathSegment_GetClose(segment) !== (index === count - 1) || !api.FPDFPathSegment_GetPoint(segment, scratch, next)) return;
+    const last = index === count - 1;
+    if (!segment || api.FPDFPathSegment_GetType(segment) !== (index === 0 ? 2 : 0)
+      || (!last || !implicitClose) && api.FPDFPathSegment_GetClose(segment) !== last
+      || !api.FPDFPathSegment_GetPoint(segment, scratch, next)) return;
     const point = runtime.view(scratch, 8);
     points.push([point.getFloat32(0, true), point.getFloat32(4, true)]);
   }
@@ -40,14 +42,15 @@ function rectangularPath(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr, coun
   return [Math.min(left, right), Math.max(top, bottom), Math.max(left, right), Math.min(top, bottom)];
 }
 
-export function pdfiumFilledRule(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr): PdfiumBox | undefined {
+export function pdfiumFilledRule(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr, scaleX: number, scaleY: number): PdfiumBox | undefined {
   const { api } = runtime;
   const next = addPointer(scratch, 4), third = addPointer(scratch, 8), last = addPointer(scratch, 12);
   if (!api.FPDFPageObj_GetBounds(object, scratch, next, third, last)) return;
   const values = runtime.view(scratch, 16);
   const left = values.getFloat32(0, true), bottom = values.getFloat32(4, true);
   const right = values.getFloat32(8, true), top = values.getFloat32(12, true);
-  const narrow = Math.min(right - left, top - bottom), long = Math.max(right - left, top - bottom);
+  const width = (right - left) * scaleX, height = (top - bottom) * scaleY;
+  const narrow = Math.min(width, height), long = Math.max(width, height);
   if (![left, bottom, right, top].every(Number.isFinite) || narrow <= 0 || narrow > 2 || long < 6) return;
   if (!api.FPDFPageObj_GetIsActive(object, scratch) || !runtime.view(scratch, 4).getInt32(0, true)) return;
   if (!api.FPDFPath_GetDrawMode(object, scratch, next)) return;
@@ -56,7 +59,8 @@ export function pdfiumFilledRule(runtime: PdfiumRuntime, object: Ptr, scratch: P
   if (!api.FPDFPageObj_GetFillColor(object, scratch, next, third, last)) return;
   const rgba = runtime.view(scratch, 16);
   if (rgba.getUint32(12, true) !== 255 || [0, 4, 8].every(offset => rgba.getUint32(offset, true) === 255)) return;
-  if (api.FPDFPath_CountSegments(object) === 5 && rectangularPath(runtime, object, scratch, 5)
+  const count = api.FPDFPath_CountSegments(object);
+  if ((count === 4 || count === 5) && rectangularPath(runtime, object, scratch, count, true)
     && unconditionalPath(runtime, object, scratch)) return [left, top, right, bottom];
 }
 
@@ -79,14 +83,14 @@ export function pdfiumStrokedFrame(runtime: PdfiumRuntime, object: Ptr, scratch:
   if (box && box[2] - box[0] >= minimumWidth && box[1] - box[3] >= minimumHeight && unconditionalPath(runtime, object, scratch)) return box;
 }
 
-export function pdfiumStrokedHorizontalRule(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr): PdfiumBox | undefined {
+export function pdfiumStrokedHorizontalRule(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr, scaleX: number, scaleY: number): PdfiumBox | undefined {
   const { api } = runtime;
   const next = addPointer(scratch, 4), third = addPointer(scratch, 8), last = addPointer(scratch, 12);
   if (!api.FPDFPageObj_GetBounds(object, scratch, next, third, last)) return;
   const bounds = runtime.view(scratch, 16);
   const left = bounds.getFloat32(0, true), bottom = bounds.getFloat32(4, true);
   const right = bounds.getFloat32(8, true), top = bounds.getFloat32(12, true);
-  if (![left, bottom, right, top].every(Number.isFinite) || right - left < 6 || top - bottom > 2.5) return;
+  if (![left, bottom, right, top].every(Number.isFinite) || (right - left) * scaleX < 6 || (top - bottom) * scaleY > 2.5) return;
   if (!api.FPDFPageObj_GetIsActive(object, scratch) || !runtime.view(scratch, 4).getInt32(0, true)) return;
   if (!api.FPDFPath_GetDrawMode(object, scratch, next)) return;
   const mode = runtime.view(scratch, 8);
@@ -109,9 +113,9 @@ export function pdfiumStrokedHorizontalRule(runtime: PdfiumRuntime, object: Ptr,
   const p1x = runtime.view(scratch, 8).getFloat32(0, true), p1y = runtime.view(scratch, 8).getFloat32(4, true);
   const x0 = a * p0x + c * p0y + e, y0 = b * p0x + d * p0y + f;
   const x1 = a * p1x + c * p1y + e, y1 = b * p1x + d * p1y + f;
-  if (Math.abs(y1 - y0) > 1.0 || Math.abs(x1 - x0) < 6) return;
+  if (Math.abs(y1 - y0) * scaleY > 1.0 || Math.abs(x1 - x0) * scaleX < 6) return;
   if (!unconditionalPath(runtime, object, scratch)) return;
   const yMid = (y0 + y1) / 2;
-  const half = Math.max(0.25, (top - bottom) / 2);
+  const half = Math.max(0.25 / scaleY, (top - bottom) / 2);
   return [Math.min(x0, x1), yMid + half, Math.max(x0, x1), yMid - half];
 }

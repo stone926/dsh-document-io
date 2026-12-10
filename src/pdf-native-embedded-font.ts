@@ -4,6 +4,95 @@ import { parseSfntTableDirectory } from './font-sfnt.js';
 import { PDFArray, PDFDict, PDFRawStream, PDFRef } from './pdf-native-declaration-library.js';
 import { pdfName, readObject, resolveObject } from './pdf-native-declaration-objects.js';
 import type { PdfCMapDeclaration } from './pdf-native-cmap.js';
+import { pdfCffProgramFormat, readPdfCffFont, type PdfCffFont } from './pdf-native-cff.js';
+import type { PdfSimpleEncodingDeclaration } from './pdf-native-simple-font.js';
+import { isFontPuaTarget } from './font-pua.js';
+import { type1GlyphText } from './pdf-native-type1-encoding.js';
+
+export type PdfCffGlyphEvidence = {
+  fontProgramId: string;
+  embeddedFontSha256: string;
+  cffGlyphId: number;
+  glyphName: string;
+  cffEncoding: 'differences' | 'pdf-base' | 'cff-builtin';
+};
+
+type PdfCffGlyphResolution = { kind: 'glyph'; evidence: PdfCffGlyphEvidence } | { kind: 'notdef' | 'unverified' };
+
+export interface PdfCffEncoding {
+  glyphNames: readonly string[];
+  codeToName: ReadonlyMap<number, string>;
+  resolveGlyph(code: number, embeddedDigest: string | undefined): PdfCffGlyphResolution;
+}
+
+const unavailableCffEncoding: PdfCffEncoding = {
+  glyphNames: [], codeToName: new Map(), resolveGlyph: () => ({ kind: 'unverified' }),
+};
+
+export function cffGlyphText(name: unknown): string | undefined {
+  const text = type1GlyphText(name);
+  if (isFontPuaTarget(text)) return text;
+}
+
+type CffProgram = { model: Extract<PdfCffFont, { isCidKeyed: false }>; digest?: string };
+const cffPrograms = new WeakMap<Uint8Array, CffProgram | null>();
+const tagCff = 0x43464620;
+
+function cffProgram(bytes: Uint8Array, format: string): CffProgram | undefined {
+  if (pdfCffProgramFormat(bytes) !== format) return;
+  const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const openType = format === 'OpenType';
+  if (!cffPrograms.has(bytes)) {
+    const entry = openType ? parseSfntTableDirectory(buffer, 0)?.get(tagCff) : undefined;
+    const contents = openType ? entry && buffer.subarray(entry.offset, entry.offset + entry.length) : buffer;
+    const model = contents && readPdfCffFont(contents);
+    cffPrograms.set(bytes, model?.isCidKeyed === false ? { model } : null);
+  }
+  return cffPrograms.get(bytes) ?? undefined;
+}
+
+export function readPdfCffEncoding(descriptor: PDFDict, declaration: PdfSimpleEncodingDeclaration | undefined,
+  loadBytes: (stream: PDFRawStream) => Uint8Array | undefined): PdfCffEncoding | undefined {
+  const raw = readObject(descriptor, 'FontFile3');
+  const stream = descriptor.context.lookup(raw);
+  if (!(stream instanceof PDFRawStream)) return;
+  const format = pdfName(resolveObject(stream.dict, 'Subtype'));
+  if (format !== 'Type1C' && format !== 'OpenType') return;
+  if (readObject(descriptor, 'FontFile') || readObject(descriptor, 'FontFile2')) return unavailableCffEncoding;
+  const bytes = loadBytes(stream);
+  const program = bytes && cffProgram(bytes, format);
+  if (!bytes || !program) return unavailableCffEncoding;
+  const { glyphNames, builtinEncoding } = program.model;
+  const codeToName = new Map<number, string>();
+  if (declaration) {
+    if (!declaration.explicitBase) {
+      for (const [code, gid] of builtinEncoding) codeToName.set(code, glyphNames[gid]!);
+    }
+    for (const [code, name] of declaration.baseNames?.entries() ?? []) {
+      if (name !== '-') codeToName.set(code, name);
+    }
+    for (const [code, name] of declaration.differences) codeToName.set(code, name);
+  }
+  let glyphIds: Map<string, number> | undefined;
+  return {
+    glyphNames, codeToName,
+    resolveGlyph(code, embeddedDigest) {
+      if (!(raw instanceof PDFRef) || !declaration || declaration.explicitBase && !declaration.baseNames || !embeddedDigest) {
+        return { kind: 'unverified' };
+      }
+      program.digest ??= createHash('sha256').update(bytes).digest('hex');
+      if (program.digest !== embeddedDigest) return { kind: 'unverified' };
+      const glyphName = codeToName.get(code);
+      if (!glyphName) return { kind: 'notdef' };
+      glyphIds ??= new Map(glyphNames.map((name, gid) => [name, gid]));
+      const cffGlyphId = glyphIds.get(glyphName);
+      if (!cffGlyphId) return { kind: 'notdef' };
+      const cffEncoding = declaration.differences.has(code) ? 'differences' : declaration.explicitBase ? 'pdf-base' : 'cff-builtin';
+      return { kind: 'glyph',
+        evidence: { fontProgramId: raw.toString(), embeddedFontSha256: program.digest, cffGlyphId, glyphName, cffEncoding } };
+    },
+  };
+}
 
 export interface PdfEmbeddedProgram {
   sha256: string;

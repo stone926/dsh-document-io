@@ -154,7 +154,10 @@ export interface ResourceState {
 export interface BoundResource {
   state: ResourceState; source: Source; args: ServiceArgs; version: number; useStableAlias?: true; refreshed?: true;
 }
-export interface ExtractedObject { prov?: Provenance[]; self_ref?: string; sourceObject?: string; description?: string; sourceOrdinal?: number; equationPreview?: 'complete' | 'partial' }
+export interface ExtractedObject {
+  prov?: Provenance[]; self_ref?: string; sourceObject?: string; description?: string; title?: string;
+  plainPlacement?: true; sourceOrdinal?: number; equationPreview?: 'complete' | 'partial';
+}
 export interface ExtractedTable extends TableIR, PptxTableLayers {
   sourceOrdinal?: number; labelSources?: string[]; formulaSources?: string[];
 }

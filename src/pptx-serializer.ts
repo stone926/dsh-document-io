@@ -2,8 +2,8 @@ import { escapeLine } from './line-escape.js';
 import { SCRIPT_READING_TOKENS } from './pptx-text.js';
 import type { PptxBounds, PptxItem } from './pptx-types.js';
 
-export const PPTX_SERIALIZER_VERSION = 'presentation-view-v5';
-const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|floating image|glyph image|figure|media|textbox|labels|drawing|\d+ drawings|chart|diagram|connections|embedded|furniture|equation|comment|footnote|endnote|notes?|small|code|continued|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
+export const PPTX_SERIALIZER_VERSION = 'presentation-view-v6';
+const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|floating image|glyph image|figure|repeated figures?|media|textbox|labels|drawing|\d+ drawings|chart|diagram|connections|embedded|furniture|equation|comment|footnote|endnote|notes?|small|code|continued|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
 const LINE_PREFIX_RESERVE = 22;
 const CONTINUATION_PREFIX = '[continued] ';
 const MAX_LIST_INDENT = 12;

@@ -6,12 +6,13 @@ import { DocumentError, memoryFailure } from './errors.js';
 import { PDF_CMAP_MAX_BYTES } from './pdf-native-cmap.js';
 import type { PdfCMapDeclaration } from './pdf-native-cmap.js';
 import { parseCmap, sfntTableBuffers } from './font-sfnt.js';
-import { auditPdfToUnicodeCMap, hasPdfToUnicodeMappings } from './pdf-native-tounicode.js';
-import { readPdfByteString, unusablePdfSource } from './pdf-native-declaration-lex.js';
+import { auditPdfToUnicodeCMap, hasPdfToUnicodeMappings, type PdfToUnicodeInvalidReason } from './pdf-native-tounicode.js';
+import { PdfContentLexer, PdfSourceSyntaxError, readPdfByteString, unusablePdfSource } from './pdf-native-declaration-lex.js';
 import { readType1Encoding, type1GlyphText, type Type1Encoding, type Type1Glyph } from './pdf-native-type1-encoding.js';
 import { PDFIUM_MAX_EMBEDDED_FONT_BYTES } from './pdfium-engine-font.js';
-import { readPdfCidFont, type PdfCidFont } from './pdf-native-embedded-font.js';
-import { readPdfSimpleFontEncoding, type PdfSimpleFontEncoding } from './pdf-native-simple-font.js';
+import { readPdfCffEncoding, readPdfCidFont, type PdfCffEncoding, type PdfCidFont } from './pdf-native-embedded-font.js';
+import { readPdfSimpleEncodingDeclaration, readPdfSimpleFontEncoding, type PdfSimpleEncodingDeclaration,
+  type PdfSimpleFontEncoding } from './pdf-native-simple-font.js';
 
 export const exactName = (name: string) => PDFName.of(name.replaceAll('#', '#23'));
 export const readObject = (dict: PDFDict, key: string) => dict.get(exactName(key), true);
@@ -113,7 +114,8 @@ export function readPdfActualText(value: PDFObject | undefined): string | undefi
   return decodePdfActualText(readPdfByteString(Buffer.from(enclosing, 'latin1'), 0)!.bytes);
 }
 
-export type PdfFontTrustReason = 'symbolic-custom-differences' | 'corrupt-tounicode' | 'symbolic-unmapped-truetype' | 'cid-identity-unmapped';
+export type PdfFontTrustReason = PdfToUnicodeInvalidReason | 'symbolic-custom-differences' | 'symbolic-opaque-glyph-names'
+  | 'symbolic-unmapped-truetype' | 'cid-identity-unmapped';
 
 export interface PdfFontTrustIssue {
   fontId: string;
@@ -129,6 +131,7 @@ export interface PdfDeclarationFont {
   toUnicode?: PdfCMapDeclaration;
   toUnicodeId?: string;
   type1?: Type1Encoding;
+  cff?: PdfCffEncoding;
   cidFont?: PdfCidFont;
   simpleEncoding?: PdfSimpleFontEncoding;
   unverifiedEncoding?: PdfFontTrustReason;
@@ -141,22 +144,45 @@ const ASCII_PUNCT_GLYPHS = new Set([
   'asciicircum', 'underscore', 'grave', 'braceleft', 'bar', 'braceright', 'asciitilde',
 ]);
 
-function isSymbolicCustomDifferences(font: PDFDict): boolean {
-  const descriptor = resolveObject(font, 'FontDescriptor');
-  if (!(descriptor instanceof PDFDict)) return false;
-  const flags = pdfInteger(resolveObject(descriptor, 'Flags'));
-  if (flags === undefined || !(flags & 4) || (flags & 32)) return false;
-  const encoding = resolveObject(font, 'Encoding');
-  if (!(encoding instanceof PDFDict) || readObject(encoding, 'BaseEncoding') !== undefined) return false;
-  const differences = resolveObject(encoding, 'Differences');
-  if (!(differences instanceof PDFArray) || differences.size() < 16) return false;
-  let asciiPunct = 0;
-  const limit = Math.min(differences.size(), 512);
-  for (let i = 0; i < limit; i++) {
-    const name = pdfName(differences.lookup(i));
-    if (name && ASCII_PUNCT_GLYPHS.has(name)) asciiPunct++;
+function isSymbolic(flags: number): boolean {
+  return (flags & 4) !== 0 && (flags & 32) === 0;
+}
+
+function declaredCharSet(descriptor: PDFDict): string[] {
+  const text = readPdfActualText(resolveObject(descriptor, 'CharSet'));
+  if (!text || text.length > 256 * 1024 || /[^\x09\x0a\x0c\x0d\x20-\x7e]/.test(text)) return [];
+  try {
+    const lexer = new PdfContentLexer(Buffer.from(text, 'latin1'));
+    const names: string[] = [];
+    for (let token = lexer.read(); token; token = lexer.read()) {
+      if (token.kind !== 'name' || !token.value || token.value.length > 127) return [];
+      names.push(token.value);
+    }
+    return names;
+  } catch (error) {
+    if (error instanceof PdfSourceSyntaxError) return [];
+    throw error;
   }
-  return asciiPunct >= 8;
+}
+
+function auditSimpleFont(descriptor: PDFDict | undefined, declaration: PdfSimpleEncodingDeclaration | undefined,
+  cff: PdfCffEncoding | undefined, toUnicode: PdfCMapDeclaration | undefined): PdfFontTrustReason | undefined {
+  const flags = descriptor ? pdfInteger(resolveObject(descriptor, 'Flags')) ?? 0 : 0;
+  const symbolic = isSymbolic(flags);
+  if (!symbolic && declaration?.baseNames) return auditPdfToUnicodeCMap(toUnicode);
+  const differences = declaration?.differences ?? new Map<number, string>();
+  const names = new Set(differences.values());
+  if (descriptor) for (const name of declaredCharSet(descriptor)) names.add(name);
+  if (cff) for (const name of cff.glyphNames) names.add(name);
+  names.delete('.notdef');
+  const opaqueNames = new Set([...names].filter(name => type1GlyphText(name) === undefined));
+  if (hasPdfToUnicodeMappings(toUnicode)) {
+    const mixed = opaqueNames.size >= 2 && opaqueNames.size < names.size && opaqueNames.size / names.size >= 0.2;
+    return auditPdfToUnicodeCMap(toUnicode, mixed ? { codeToName: cff?.glyphNames.length ? cff.codeToName : differences, opaqueNames } : undefined);
+  }
+  if (opaqueNames.size) return 'symbolic-opaque-glyph-names';
+  if (symbolic && declaration && !declaration.explicitBase && declaration.differenceEntries >= 16
+    && [...differences.values()].filter(name => ASCII_PUNCT_GLYPHS.has(name)).length >= 8) return 'symbolic-custom-differences';
 }
 
 const TAG_CMAP = 0x636d6170;
@@ -223,22 +249,25 @@ export class PdfDeclarationFonts {
     const subtype = pdfName(resolveObject(font, 'Subtype')), baseFont = pdfName(resolveObject(font, 'BaseFont'));
     const toUnicodeCMap = this.readCMap(font, 'ToUnicode');
     const encoding = this.readCMap(font, 'Encoding');
-    const simpleEncoding = (subtype === 'Type1' || subtype === 'MMType1' || subtype === 'TrueType') && baseFont
-      ? readPdfSimpleFontEncoding(font, baseFont, subtype) : undefined;
-    const unverifiedEncoding: PdfFontTrustReason | undefined = toUnicodeCMap && hasPdfToUnicodeMappings(toUnicodeCMap)
-      ? auditPdfToUnicodeCMap(toUnicodeCMap)
-      : (subtype === 'Type1' || subtype === 'MMType1' || subtype === 'TrueType') && isSymbolicCustomDifferences(font)
-        ? 'symbolic-custom-differences'
-        : subtype === 'TrueType' && !simpleEncoding && isUnmappedSymbolicTrueType(font, stream => this.readFontBytes(stream))
+    const isSimple = subtype === 'Type1' || subtype === 'MMType1' || subtype === 'TrueType';
+    const declaration = isSimple ? readPdfSimpleEncodingDeclaration(font) : undefined;
+    const descriptor = isSimple ? resolveObject(font, 'FontDescriptor') : undefined;
+    const simpleEncoding = isSimple && baseFont ? readPdfSimpleFontEncoding(font, baseFont, subtype, declaration) : undefined;
+    const cff = (subtype === 'Type1' || subtype === 'MMType1') && descriptor instanceof PDFDict
+      ? readPdfCffEncoding(descriptor, declaration, stream => this.readFontBytes(stream)) : undefined;
+    const trustIssue = isSimple ? auditSimpleFont(descriptor instanceof PDFDict ? descriptor : undefined, declaration, cff, toUnicodeCMap)
+      : auditPdfToUnicodeCMap(toUnicodeCMap);
+    const unverifiedEncoding: PdfFontTrustReason | undefined = trustIssue ?? (hasPdfToUnicodeMappings(toUnicodeCMap)
+      ? undefined : subtype === 'TrueType' && !simpleEncoding && isUnmappedSymbolicTrueType(font, stream => this.readFontBytes(stream))
           ? 'symbolic-unmapped-truetype'
           : subtype === 'Type0' && isUnmappedIdentityCidFont(font, encoding, stream => this.readFontBytes(stream))
             ? 'cid-identity-unmapped'
-            : undefined;
+            : undefined);
     const result: PdfDeclarationFont = { id, subtype, baseFont, encoding, toUnicode: toUnicodeCMap,
       toUnicodeId: toUnicode instanceof PDFRef ? toUnicode.toString() : toUnicode === undefined ? undefined : `${id}/ToUnicode`,
       type1: subtype === 'Type1' && baseFont && !readObject(font, 'Encoding') ? this.type1Encoding(font, baseFont) : undefined,
       cidFont: subtype === 'Type0' && baseFont ? readPdfCidFont(font, id, encoding, (stream, limit) => this.readFontBytes(stream, limit)) : undefined,
-      simpleEncoding,
+      simpleEncoding, cff,
       ...(unverifiedEncoding ? { unverifiedEncoding } : {}) };
     this.fonts.set(id, result);
     return result;
@@ -264,7 +293,7 @@ export class PdfDeclarationFonts {
     if (!(descriptor instanceof PDFDict) || pdfName(resolveObject(descriptor, 'FontName')) !== name) return;
     const flags = pdfInteger(resolveObject(descriptor, 'Flags'));
     if (flags === undefined || !(flags & 4) || (flags & 32)) return;
-    const charSet = new Set(readPdfActualText(resolveObject(descriptor, 'CharSet'))?.split(/[/\s]+/).filter(type1GlyphText));
+    const charSet = new Set(declaredCharSet(descriptor).filter(type1GlyphText));
     if (!charSet.size) return;
     const file = readObject(descriptor, 'FontFile'), stream = descriptor.context.lookup(file);
     if (!(file instanceof PDFRef) || !(stream instanceof PDFRawStream) || readObject(descriptor, 'FontFile2') || readObject(descriptor, 'FontFile3')) return;

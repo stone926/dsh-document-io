@@ -1,6 +1,7 @@
 import { DocumentError } from './errors.js';
 import { pdfDeclarationLines, pdfSourceLines, type PdfOffsetRange } from './pdf-native-source.js';
 import { type1MathGlyphText } from './pdf-native-type1-encoding.js';
+import { cffGlyphText } from './pdf-native-embedded-font.js';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -17,6 +18,14 @@ function requireEvidence(condition: unknown): asserts condition {
 function boundary(text: string, offset: number) {
   return offset <= text.length && !(offset > 0 && /[\ud800-\udbff]/u.test(text[offset - 1]!)
     && offset < text.length && /[\udc00-\udfff]/u.test(text[offset]!));
+}
+
+export function validCffGlyphEvidence(evidence: Record<string, unknown>, text: unknown): boolean {
+  return typeof text === 'string' && cffGlyphText(evidence.glyphName) === text
+    && typeof evidence.fontProgramId === 'string' && /^[1-9]\d* \d+ R$/.test(evidence.fontProgramId)
+    && typeof evidence.embeddedFontSha256 === 'string' && /^[0-9a-f]{64}$/.test(evidence.embeddedFontSha256)
+    && natural(evidence.cffGlyphId) && evidence.cffGlyphId > 0 && evidence.cffGlyphId < 65535
+    && typeof evidence.cffEncoding === 'string' && ['differences', 'pdf-base', 'cff-builtin'].includes(evidence.cffEncoding);
 }
 
 function validateSource(kind: unknown, source: unknown, text: string) {
@@ -37,6 +46,8 @@ function validateSource(kind: unknown, source: unknown, text: string) {
     if (kind === 'Type1Encoding') {
       requireEvidence(source.codeCount === 1 && source.sourceCode.length === 2 && natural(source.programOffset)
         && identifier(source.fontProgramId) && type1MathGlyphText(source.glyphName) === text);
+    } else if (kind === 'CffEncoding') {
+      requireEvidence(source.codeCount === 1 && source.sourceCode.length === 2 && validCffGlyphEvidence(source, text));
     } else requireEvidence(kind === 'ToUnicode' && identifier(source.cmapId));
   }
 }
@@ -102,7 +113,7 @@ export function validatePdfDeclarations(text: string, nativeText: unknown, decla
       && boundary(text, c) && boundary(text, d) && typeof declaration.text === 'string' && d - c === declaration.text.length
       && text.startsWith(declaration.text, c) && native.slice(previousNative, a) === restored.slice(previousLogical, c));
     validateSource(declaration.kind, declaration.source, declaration.text);
-    if (declaration.kind === 'Type1Encoding') requireEvidence([...native.slice(a, b)].length === 1);
+    if (declaration.kind === 'Type1Encoding' || declaration.kind === 'CffEncoding') requireEvidence([...native.slice(a, b)].length === 1);
     previousNative = b;
     previousLogical = d;
     spans.push({ logicalRange: declaration.logicalRange });

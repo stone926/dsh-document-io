@@ -21,7 +21,7 @@ export class PdfPanelValidation {
   private readonly source: string[];
   private readonly sourceLineOffsets: number[];
   private readonly coverage = new Map<number, PdfOffsetRange[]>();
-  private previous?: { line: number; start: number; end: number };
+  private previous?: { line: number; start: number; end: number; reordered: boolean };
   private projected?: ReturnType<typeof projectPdfLineText>;
   private frames = 0;
   private current?: { box: number[]; hasContent: boolean };
@@ -58,6 +58,7 @@ export class PdfPanelValidation {
     const [start, end] = range;
     const raw = this.source[sourceLine - 1]!;
     const inline = mapping.inlineSourceRangesUtf16 as InlineSourceRanges | undefined;
+    const reordered = Array.isArray(mapping.rules) && mapping.rules.includes('horizontal-glyph-order');
     requirePanel(inline === undefined || !continued && start === 0 && end === raw.length);
     const crossedPair = /[\ud800-\udbff][\udc00-\udfff]/;
     requirePanel((start === 0 || !crossedPair.test(raw.slice(start - 1, start + 1))) && !crossedPair.test(raw.slice(end - 1, end + 1)));
@@ -68,7 +69,8 @@ export class PdfPanelValidation {
         && box[2] <= frame[2]! && box[3] <= frame[3]!);
       this.current!.hasContent = true;
     } else requirePanel(!this.current || this.current.hasContent && this.frames === this.count);
-    if (continued) requirePanel(this.previous?.line === sourceLine && this.previous.start === start && this.previous.end === end);
+    if (continued) requirePanel(this.previous?.line === sourceLine && this.previous.start === start && this.previous.end === end
+      && this.previous.reordered === reordered);
     else {
       this.finishFragment();
       const input = inline?.map(([from, to]) => raw.slice(from, to)).join('')
@@ -82,7 +84,7 @@ export class PdfPanelValidation {
     }
     const projected = this.projected?.next();
     requirePanel(projected && !projected.done && projected.value.value === reading && projected.value.continued === continued);
-    this.previous = { line: sourceLine, start, end };
+    this.previous = { line: sourceLine, start, end, reordered };
   }
 
   finish() {

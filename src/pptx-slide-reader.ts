@@ -8,7 +8,7 @@ import { DocumentError } from './errors.js';
 import type { OriginalPptOleName } from './legacy-ppt-ole.js';
 import { PptxEmbeddedWords } from './pptx-embedded-word.js';
 import { inspectSlideLayout } from './pptx-layout.js';
-import { coveredByOpaqueRects, intersectsBox, isOpaqueCover, shapeTree, union } from './pptx-geometry.js';
+import { coveredByOpaqueRects, intersectsBox, isOpaqueCover, isPlainPicturePlacement, shapeTree, union } from './pptx-geometry.js';
 import type { PptxEmbeddedDocumentReading, PptxOleDocuments } from './pptx-ole-documents.js';
 import { isEquationProgram, type PptxOleMath } from './pptx-ole-math.js';
 import { hiddenSlide, PptxPackage, pptxRelationshipKind } from './pptx-package.js';
@@ -228,10 +228,12 @@ export class PptxSlideReader {
   }
 
   private pictureBlock(slide: Slide, node: PptxShapeNode): Block {
-    const description = get(child(shapeNonvisual(node.element), P, 'cNvPr'), 'descr');
+    const properties = child(shapeNonvisual(node.element), P, 'cNvPr');
+    const description = get(properties, 'descr'), title = get(properties, 'title');
     const record: PptxPicture = { self_ref: `#/pictures/${this.pictureCount++}`, label: 'picture', content_layer: 'body',
       prov: [pptxProvenance(slide.page, node.box)], sourceObject: shapeLocator(slide, node),
-      sourceOrdinal: slide.structure.pictures.length + 1, ...(description && { description }) };
+      sourceOrdinal: slide.structure.pictures.length + 1, ...(description && { description }), ...(title && { title }),
+      ...(isPlainPicturePlacement(node) && { plainPlacement: true }) };
     this.pictures.add(node.element, slide.relationships, slide.part, record);
     slide.structure.pictures.push(record);
     this.layers.add('body');

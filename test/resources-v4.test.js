@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { windowCandidate } from '../dist/resource-window.js';
 import { DocumentService } from '../dist/document-service.js';
 import { parseResourceUri, hash, jsonBytes, journalDigest } from '../dist/resource-registry.js';
-import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-fixture.js';
+import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-worker-fixture.js';
 import { extractionAccounting, extractionAlert } from '../dist/reading-semantics.js';
 import { keepDecodedStructure, takeDecodedStructure } from '../dist/decoded-structure.js';
 import { noteText, resultNotes } from '../dist/presentation/notes.js';

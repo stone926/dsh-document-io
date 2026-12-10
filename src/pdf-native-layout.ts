@@ -17,7 +17,7 @@ interface SourceLine {
 }
 export interface PdfLineLocation {
   bbox: Bounds | null; contentLayer: Layer; coordinateOrigin?: 'TOPLEFT'; unit?: 'pdf-point';
-  bboxScope?: 'source-native-line' | 'source-native-line-fragment'; layoutEvidence?: string;
+  bboxScope?: 'source-native-line' | 'source-native-line-fragment' | 'source-native-line-union'; layoutEvidence?: string;
   inlineSourceRangesUtf16?: InlineSourceRanges;
 }
 export interface PdfLayout { order: number[]; lines: Map<number, PdfLineLocation>; panels?: PdfPanelReading }

@@ -12,6 +12,7 @@ import { pdfRuledTable } from '../dist/pdf-native-ruled-table.js';
 import { logicalReading, PdfNativeRanges } from '../dist/pdf-native-declaration-reading.js';
 import { PdfPuaGlyphs } from '../dist/pdf-native-pua-glyph.js';
 import { PdfDeclarationPageBudget } from '../dist/pdf-native-declaration-reading.js';
+import { normalizePdfProjectedLine, projectedPdfGlyphs } from '../dist/pdf-native-projected-glyphs.js';
 
 function native(text, properties = () => ({})) {
   return { text, rotation: 0, width: 600, height: 800, characters: Array.from(text, (value, index) => ({
@@ -295,8 +296,8 @@ test('formats PDF superscripts, subscripts, mixed-weight bold, token underlines,
 
   const mathLine = 'Bn + ai';
   const mathChars = makeChars(mathLine, (_ch, i) => i === 1
-    ? { fontSize: 6.5, horizontalBaseline: 694 }
-    : i === 6 ? { fontSize: 6.5, horizontalBaseline: 687 } : {});
+    ? { bbox: [28, 97, 33, 106], fontSize: 6.5, horizontalBaseline: 694 }
+    : i === 6 ? { bbox: [68, 104, 73, 113], fontSize: 6.5, horizontalBaseline: 687 } : {});
   assert.equal(applyPdfInlineStyles(mathLine, mathChars, [], 600), 'B^{n} + a_{i}');
 
   const benchLine = 'MMLU 89.1 91.0';
@@ -308,6 +309,138 @@ test('formats PDF superscripts, subscripts, mixed-weight bold, token underlines,
   const blankChars = makeChars(blankLine, (_ch, i) => i === 11 ? { bbox: [220, 100, 224, 110] } : {});
   const blankRule = [120, 110.5, 215, 111.1];
   assert.equal(applyPdfInlineStyles(blankLine, blankChars, [blankRule], 600), '45. Answer [blank] .');
+});
+
+function scriptGlyphs(text, left, { baseline = 700, fontSize = 10, top = 93, bottom = 100, fontName = 'SimHei', fontWeight = 400 } = {}) {
+  const step = fontSize / 2;
+  return Array.from(text, (text, index) => {
+    const x = left + index * step;
+    return { text, fontSize, fontName, fontWeight, horizontalBaseline: baseline,
+      bbox: [x, top, x + step - 0.1, bottom], generated: false, unicodeMapError: false };
+  });
+}
+const raised = { baseline: 704, fontSize: 7, top: 91, bottom: 96 };
+const lowered = { baseline: 699.1, fontSize: 7, top: 97, bottom: 101 };
+
+test('uses adjacent CJK, Latin and mathematical anchors and keeps aligned normal-sized numbers', () => {
+  const glyphs = [
+    ...scriptGlyphs('精神', 10, { fontWeight: 3028 }), ...scriptGlyphs('1', 20, { ...raised, fontWeight: 3028 }),
+    ...scriptGlyphs('  ', 23.5), ...scriptGlyphs('13', 33.5, raised), ...scriptGlyphs('C', 40.5),
+    ...scriptGlyphs(' X', 45.5), ...scriptGlyphs('i', 55.5, lowered),
+    ...scriptGlyphs(' dimensions2', 170, { baseline: 698, top: 95, bottom: 102, fontWeight: 4232 }),
+  ];
+  const raw = glyphs.map(glyph => glyph.text).join('');
+  const normalized = normalizePdfProjectedLine(raw);
+  const characters = projectedPdfGlyphs(glyphs, 0, raw, normalized.text, new Map());
+  const styles = pdfInlineStyles(normalized.text, characters, [], 600);
+  assert.deepEqual(normalized.rules, ['unicode-cjk-normalize']);
+  assert.equal(renderPdfInlineStyles(normalized.text, styles).text, '精神^{1}  ^{13}C X_{i} dimensions2');
+});
+
+test('preserves local scripts alongside a decoded glyph whose Unicode length changes', () => {
+  const glyphs = [...scriptGlyphs('\uf001 ', 10), ...scriptGlyphs('x', 20), ...scriptGlyphs('2', 25, raised)];
+  const raw = glyphs.map(glyph => glyph.text).join('');
+  const decoded = new Map([[0, 'fi']]);
+  const characters = projectedPdfGlyphs(glyphs, 0, 'fi x2', 'fi x2', decoded);
+  const styles = pdfInlineStyles('fi x2', characters, [], 600);
+  assert.deepEqual(styles, [{ start: 4, end: 5, kind: 'super' }]);
+  assert.equal(raw, '\uf001 x2');
+});
+
+test('annotates only a raised and complete bracketed numeric reference', () => {
+  const glyphs = [...scriptGlyphs('成果。', 10), ...scriptGlyphs('［2］', 25, raised),
+    ...scriptGlyphs(' x[2]', 35.5), ...scriptGlyphs('[3', 60.5, raised)];
+  const raw = glyphs.map(glyph => glyph.text).join('');
+  assert.equal(renderPdfInlineStyles(raw, pdfInlineStyles(raw, glyphs, [], 600)).text, '成果。^{［2］} x[2][3');
+});
+
+test('retains the page range inside a raised numeric reference', () => {
+  const glyphs = [...scriptGlyphs('参考。', 10), ...scriptGlyphs('[2]25', 25, raised),
+    ...scriptGlyphs(' ', 42.5, raised), ...scriptGlyphs('－', 44.8, raised),
+    ...scriptGlyphs(' ', 48.3, raised), ...scriptGlyphs('28', 50.5, raised)];
+  const raw = glyphs.map(glyph => glyph.text).join('');
+  assert.equal(renderPdfInlineStyles(raw, pdfInlineStyles(raw, glyphs, [], 600)).text, '参考。^{[2]25 － 28}');
+});
+
+test('recognizes a descended math glyph beside a short lowercase base', () => {
+  const glyphs = [...scriptGlyphs('a', 10, { top: 95 }),
+    ...scriptGlyphs('f', 15, { ...lowered, top: 96, bottom: 103 }),
+    ...scriptGlyphs(' g', 18.5), ...scriptGlyphs('2', 28.5, { ...lowered, top: 92, bottom: 104 })];
+  const raw = glyphs.map(glyph => glyph.text).join('');
+  assert.equal(renderPdfInlineStyles(raw, pdfInlineStyles(raw, glyphs, [], 600)).text, 'a_{f} g2');
+});
+
+test('groups adjacent raised glyphs attached to one base despite different script metrics', () => {
+  const glyphs = [...scriptGlyphs('A', 10), ...scriptGlyphs('2', 15, raised),
+    ...scriptGlyphs('＋', 18.5, { ...raised, fontSize: 5.2, baseline: 706, bottom: 94 }),
+    ...scriptGlyphs('+ 3', 21.1)];
+  const raw = glyphs.map(glyph => glyph.text).join('');
+  assert.equal(renderPdfInlineStyles(raw, pdfInlineStyles(raw, glyphs, [], 600)).text, 'A^{2＋}+ 3');
+});
+
+function geometricPage(rows, rules, declarationLines) {
+  const characters = rows.flatMap((row, index) => index ? [{ text: '\r\n', generated: true }, ...row] : row);
+  const page = { text: characters.map(glyph => glyph.text).join(''), characters, width: 600, height: 800, rotation: 0 };
+  const { layout } = layoutNativePdfPage(page, pdfSourceLines(page.text), characters);
+  const { audit } = decodePdfPua(page.text, characters);
+  return [...projectNativePdfPage(page.text, 1, pdfProjectionPolicy({}), audit, layout, declarationLines, false,
+    undefined, undefined, characters, undefined, [], 600, undefined, undefined, undefined, page.text, rules)];
+}
+
+test('rejoins detached exponents and identifies all contributing source lines', () => {
+  const reading = geometricPage([
+    scriptGlyphs('v in m s', 20),
+    scriptGlyphs('−1', 60, raised),
+    scriptGlyphs('. The instrument returns a steady result.', 67),
+    scriptGlyphs('Different line.', 20, { baseline: 686, top: 107, bottom: 114 }),
+  ]);
+  assert.deepEqual(reading.map(([text]) => text), ['[page 1]', 'v in m s^{−1}. The instrument returns a steady result.', 'Different line.']);
+  assert.deepEqual(reading[1][1].mergedSourceLines, [1, 2, 3]);
+  assert.deepEqual(reading[1][1].mergedJoiners, ['', '']);
+  assert.equal(reading[1][1].bboxScope, 'source-native-line-union');
+});
+
+test('retains source-line declarations when joining scripts', () => {
+  const rows = [scriptGlyphs('s', 20), scriptGlyphs('−1', 25, raised), scriptGlyphs('. The rest', 32)];
+  for (const [references, evidence] of [
+    [new Map([[2, [7, 8]], [3, [8, 10]]]), { declarationRange: [7, 10] }],
+    [new Map([[1, [5, 7]], [2, [6, 8]], [3, [8, 10]]]), { declarationRange: [5, 10] }],
+    [new Map([[1, [5, 6]], [3, [8, 10]]]), { sourceLineDeclarationRanges: [
+      { sourceLine: 1, declarationRange: [5, 6] }, { sourceLine: 3, declarationRange: [8, 10] },
+    ] }],
+  ]) {
+    const [, joined] = geometricPage(rows, [], references);
+    assert.equal(joined[0], 's^{−1}. The rest');
+    assert.deepEqual(joined[1].mergedSourceLines, [1, 2, 3]);
+    assert.ok(joined[1].rules.includes('source-declared-text'));
+    assert.equal(joined[1].transformationScope, 'source-line-before-wrap');
+    assert.deepEqual(joined[1].declarationRange, evidence.declarationRange);
+    assert.deepEqual(joined[1].sourceLineDeclarationRanges, evidence.sourceLineDeclarationRanges);
+  }
+});
+
+test('rejoins a leading isotope when its continuation contains a later wrapped row', () => {
+  const reading = geometricPage([
+    [...scriptGlyphs('e.g. ', 20), ...scriptGlyphs('1', 45, raised)],
+    [...scriptGlyphs('H precedes a long sequence', 48.5),
+      ...scriptGlyphs(' next', 20, { baseline: 686, top: 107, bottom: 114 })],
+  ]);
+  assert.deepEqual(reading.map(([text]) => text), ['[page 1]', 'e.g. ^{1}H precedes a long sequence next']);
+});
+
+test('retains separate fraction rows, cross-column text and separate baselines', () => {
+  const left = [...scriptGlyphs('Bound x', 20), ...scriptGlyphs('1', 55, raised)];
+  const cases = [
+    { right: [...scriptGlyphs('2', 55, lowered), ...scriptGlyphs('.', 58.5)] },
+    { right: [...scriptGlyphs('2', 58.5, lowered), ...scriptGlyphs('.', 62)], rules: [[55, 96, 62, 96.2]] },
+    { right: scriptGlyphs('next column', 190) },
+    { right: scriptGlyphs('next baseline', 59, { baseline: 688, top: 105, bottom: 112 }) },
+  ];
+  for (const { right, rules } of cases) {
+    const reading = geometricPage([left, right], rules);
+    assert.equal(reading.length, 3);
+    assert.ok(reading.every(([, row]) => row.mergedSourceLines === undefined));
+  }
 });
 
 test('maps PDFium discretionary hyphens after style tokens while preserving literal hyphens', () => {

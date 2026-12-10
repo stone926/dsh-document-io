@@ -3,9 +3,10 @@ import { prepareEmbeddedOfficeReferences } from './embedded-office-resources.js'
 import { parsePages } from './export-options.js';
 import { readPresentationEvidence } from './presentation-evidence.js';
 import { presentationPictures, readRegisteredImage } from './presentation-picture-storage.js';
-import { SlideObjects, sourceSlideRecord } from './pptx-resource-identity.js';
+import { SlideObjects, slidePictureRoute, sourceSlideRecord } from './pptx-resource-identity.js';
+import { REPEATED_FIGURE_MAPPING } from './pptx-repeated-figures.js';
 import { parseResourceUri } from './resource-registry.js';
-import { asText, fail } from './resource-projection-utils.js';
+import { asText, fail, ref } from './resource-projection-utils.js';
 import { projectReading } from './resource-projection.js';
 import type { BoundResource, ExtractedStructure, ResourceState, TextResource } from './resource-types.js';
 import { storedImageRoute } from './resource-uri.js';
@@ -17,6 +18,19 @@ interface SlideExport {
   resource: TextResource;
   pages: readonly number[];
   images?: ReadonlyMap<string, Buffer>;
+}
+
+export function slideFigureExportReferences(view: TextResource, uri: (route: string) => string) {
+  const references = [];
+  for (const block of view.blocks ?? []) {
+    if (block.mapping !== REPEATED_FIGURE_MAPPING) continue;
+    for (const id of block.mergedBlockIds ?? []) {
+      const route = slidePictureRoute(id);
+      if (route) references.push({ ...ref(uri(route), `Figure ${id.split(':').at(-1)} embedded-asset`, 'image'),
+        lines: [{ start: block.startLine, end: block.endLine }] });
+    }
+  }
+  return references;
 }
 
 function selectedView(view: TextResource, raw: unknown): TextResource {

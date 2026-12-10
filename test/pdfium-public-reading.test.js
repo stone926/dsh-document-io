@@ -7,6 +7,8 @@ import { PDFDocument, PDFName, PDFString } from '@cantoo/pdf-lib';
 import sharp from 'sharp';
 import { DocumentService } from '../dist/document-service.js';
 import { planSearch } from '../dist/presentation/search.js';
+import { openPdfiumDocument } from '../dist/pdfium-engine.js';
+import { pdfHorizontalArrowShafts, pdfVectorDiagramClusters } from '../dist/pdf-native-vector-diagrams.js';
 import { cidSymbolFontWithUnicodeGlyph, pdfCidPuaBytes, pdfDocumentBytes, pdfRenderCalibration } from './pdf-native-fixture.js';
 
 async function setup(t, bytes, config = {}, workspaceSuffix = '') {
@@ -44,6 +46,82 @@ async function readJson(service, args, resourceUri) {
   const result = await service.readResource({ ...args, resourceUri, limit: 500 });
   return JSON.parse(result.lines.map(line => line.text).join('\n'));
 }
+
+test('PDFium locates vector diagrams through nested Form transforms and keeps clipped paths and outlined text out', async t => {
+  const page = (...commands) => [{ commands: commands.join('\n') }];
+  const drawing = 'q 0.5 0 0 0.5 160 250 cm /Fm Do Q';
+  const denseOutline = (x, y) => Array.from({ length: 40 }, (_, i) =>
+    `${x + i % 7 * 2} ${y + i % 5 * 2} ${i ? 'l' : 'm'}`).join(' ') + ' f';
+  const outlineRow = Array.from({ length: 16 }, (_, i) => denseOutline(120 + (i % 4) * 13, 400 + Math.floor(i / 4) * 11));
+  const zigzag = Array.from({ length: 22 }, (_, i) =>
+    `${20 + i * 3} ${20 + i % 2 * 45} ${i ? 'l' : 'm'}`).join(' ') + ' S';
+  const heading = 'BT /F1 12 Tf 50 740 Td (Illustration) Tj ET';
+  const bytes = pdfDocumentBytes([page(heading, drawing), page(heading, `q 0 0 10 10 re W n ${drawing} Q`, ...outlineRow), page(drawing)], {
+    form: {
+      box: [0, 0, 400, 400], matrix: [1.5, 0, 0, 1.5, 31, 10], commands: '/Fm Do',
+      child: { box: [0, 0, 120, 120], matrix: [0, 1, -1, 0, 130, 0], commands: zigzag },
+    },
+  });
+  const { service, args } = await setup(t, bytes);
+  const reading = await service.readResource({ ...args, page: 1 });
+  assert.equal(reading.lines[1].text, '[Page has 1 vector diagram region(s). See pages/1/image.png]');
+  assert.ok(reading.alerts.some(alert => alert.code === 'PDF_VISUAL_GRAPHICS_PRESENT' && alert.count === 1));
+  assert.ok(reading.references.some(ref => ref.kind === 'image' && ref.uri.endsWith('/pages/1/image.png')));
+  const data = await readJson(service, args, `${reading.root}/pages/1/data.json`);
+  assert.deepEqual(data.pages[0].vectorDiagramClusters, [[224.25, 474.75, 258, 522]]);
+  const control = await service.readResource({ ...args, page: 2 });
+  assert.deepEqual(control.lines.map(line => line.text), ['[page 2]', 'Illustration']);
+  assert.ok(control.alerts.every(alert => alert.code !== 'PDF_VISUAL_GRAPHICS_PRESENT'));
+  const visualOnly = await service.readResource({ ...args, page: 3 });
+  assert.deepEqual(visualOnly.lines.map(line => line.text),
+    ['[page 3]', '[Page has 1 vector diagram region(s). See pages/3/image.png]', '[visual-only page; image read required]']);
+});
+
+test('PDFium recognizes filled, stroked and equilibrium arrow shafts while retaining real text decoration', async t => {
+  const text = (x, y, value) => `BT /F1 10 Tf ${x} ${y} Td (${value}) Tj ET`;
+  const bytes = pdfDocumentBytes([[{ commands: [
+    text(80, 700, 'Reduce'), '80 698.5 m 114 698.5 l 114 699.5 l 80 699.5 l f',
+    '121 699 m 113 696.5 l 115 697 115 701 113 701.5 c 121 699 l f',
+    text(80, 640, 'Other'), '1 w 80 638 m 103 638 l S', '99 635 m 103 638 l 99 641 l S',
+    '80 634 m 103 634 l S',
+    text(80, 580, 'Title'), '80 578 m 99 578 l S',
+    text(80, 540, 'Choose value:'), '150 539 m 173 539 l S',
+    text(80, 500, 'CO2Et'), '112 499 m 135 499 l S',
+  ].join('\n') }]]);
+  const doc = await openPdfiumDocument(bytes);
+  t.after(() => doc.close());
+  const native = doc.readPage(1);
+  const arrows = pdfHorizontalArrowShafts(native);
+  assert.equal(arrows.incomplete, false);
+  assert.deepEqual([...arrows.shafts].map(box => [box[0], (box[1] + box[3]) / 2]), [[80, 93], [80, 154], [80, 158]]);
+  assert.equal(native.filledRules.length, 1);
+  const { service, args } = await setup(t, bytes);
+  const reading = await service.readResource({ ...args, page: 1 });
+  assert.deepEqual(reading.lines.map(line => line.text),
+    ['[page 1]', 'Reduce', 'Other', '<u>Title</u>', 'Choose value: [blank]', 'CO2Et']);
+});
+
+test('PDF vector clustering bounds dense overlap and reports an exhausted spatial budget', () => {
+  const primitive = { bbox: [20, 20, 100, 100], segments: 2, obliqueSegments: 2 };
+  const analyze = vectorPrimitives => pdfVectorDiagramClusters({ vectorPrimitives }, new Set(), undefined, []);
+  assert.deepEqual(analyze(Array.from({ length: 2_000 }, () => primitive)),
+    { regions: [[20, 20, 100, 100]], incomplete: false });
+  assert.deepEqual(analyze([{ ...primitive, bbox: [20, 20, 100, 2_000_000] }]),
+    { regions: [], incomplete: true });
+});
+
+test('PDFium recognizes separate detailed contours without treating rectangular table frames as diagrams', async t => {
+  const text = 'BT /F1 12 Tf 50 740 Td (Geometry control) Tj ET';
+  const outline = '0 0 m 0 30 l 3 34 l 10 34 l 10 30 l 19 30 l 19 34 l 26 34 l 29 30 l 29 0 l 25 -3 l 24 -3 l 23 -3 l 22 -3 l 21 -3 l 20 -3 l 19 -3 l 18 -3 l 5 -3 l h S';
+  const at = (shape, x) => `q 1 0 0 1 ${x} 600 cm ${shape} Q`;
+  const page = shape => [{ commands: [text, at(shape, 100), at(shape, 140)].join('\n') }];
+  const { service, args } = await setup(t, pdfDocumentBytes([page(outline), page('0 0 29 34 re S 0 16 m 29 16 l S')]));
+  const imageReading = await service.readResource({ ...args, page: 1 });
+  assert.ok(imageReading.alerts.some(alert => alert.code === 'PDF_VISUAL_GRAPHICS_PRESENT' && alert.count === 1));
+  const tableReading = await service.readResource({ ...args, page: 2 });
+  assert.deepEqual(tableReading.lines.map(line => line.text), ['[page 2]', 'Geometry control']);
+  assert.ok(tableReading.alerts.every(alert => alert.code !== 'PDF_VISUAL_GRAPHICS_PRESENT'));
+});
 
 test('PDFium maps filled rules, blank cells, and wrapped text into the same physical table row', async t => {
   const text = (x, y, value) => `BT /F1 10 Tf ${x} ${y} Td (${value}) Tj ET`;
@@ -640,8 +718,9 @@ test('PDF embedded recovery keeps declared ActualText, public ToUnicode, and unr
   });
 });
 
-test('interleaved CJK font runs recover one evidenced reading line while preserving native order in JSON', async t => {
+test('interleaved CJK font runs preserve geometry and mixed font weight after reordering', async t => {
   const reading = '国大学生外语能力大';
+  const styledReading = '国大<strong>学</strong>生外<strong>语</strong>能力大';
   const unicode = Object.fromEntries(Array.from(reading, (character, index) => [(0x41 + index).toString(16), character]));
   const commands = [
     'BT /F1 16 Tf 50 740 Td [(AB) -600 (DE) -600 (GHI)] TJ ET',
@@ -659,7 +738,7 @@ test('interleaved CJK font runs recover one evidenced reading line while preserv
   const bytes = pdfDocumentBytes([[{ commands }], [{ commands: framed }]], { unicode, font: 'Courier', fallbackFont: 'Courier-Bold' });
   const { service, args } = await setup(t, bytes);
   const result = await service.readResource({ ...args, page: 1 });
-  assert.deepEqual(result.lines.map(line => line.text), ['[page 1]', reading]);
+  assert.deepEqual(result.lines.map(line => line.text), ['[page 1]', styledReading]);
   const json = await service.exportResource({ ...args, exportFormat: 'json' });
   const raw = JSON.parse(artifact(json, 'data.json')).pages[0];
   assert.equal(raw.text, '国大 生外 能力大 学 语');
@@ -669,12 +748,14 @@ test('interleaved CJK font runs recover one evidenced reading line while preserv
   assert.equal(line.bboxScope, 'source-native-line');
   assert.ok(line.rules.includes('horizontal-glyph-order'));
   assert.equal(line.inlineSourceRangesUtf16.map(([start, end]) => raw.text.slice(start, end)).join(''), reading);
+  assert.deepEqual(line.inlineStyles, [{ start: 2, end: 3, kind: 'bold' }, { start: 5, end: 6, kind: 'bold' }]);
 
   const panel = await service.readResource({ ...args, page: 2 });
-  assert.deepEqual(panel.lines.slice(0, 3).map(line => line.text), ['[page 2]', '[panel 1]', reading]);
+  assert.deepEqual(panel.lines.slice(0, 3).map(line => line.text), ['[page 2]', '[panel 1]', styledReading]);
   const panelMap = await readJson(service, args, `${panel.root}/pages/2/source-map.json`);
   assert.equal(panelMap.entries[2].bboxScope, 'source-native-line-fragment');
   assert.deepEqual(panelMap.entries[2].inlineSourceRangesUtf16, line.inlineSourceRangesUtf16);
+  assert.deepEqual(panelMap.entries[2].inlineStyles, line.inlineStyles);
 });
 
 test('page and artifact budgets bound real extraction before a reading window is served', async t => {

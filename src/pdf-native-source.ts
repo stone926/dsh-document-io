@@ -51,6 +51,29 @@ export function* sourceScalars(text: string) {
 
 export type PdfOffsetRange = [number, number];
 
+export interface PdfLineDeclarationEvidence {
+  declarationRange?: PdfOffsetRange;
+  sourceLineDeclarationRanges?: { sourceLine: number; declarationRange: PdfOffsetRange }[];
+}
+
+export function pdfLineDeclarationEvidence(references: ReadonlyMap<number, PdfOffsetRange> | undefined,
+  sourceLines: readonly number[]): PdfLineDeclarationEvidence | undefined {
+  if (!references?.size) return;
+  const parts: NonNullable<PdfLineDeclarationEvidence['sourceLineDeclarationRanges']> = [];
+  let range: PdfOffsetRange | undefined;
+  let disjoint = false;
+  for (const sourceLine of sourceLines) {
+    const declarationRange = references.get(sourceLine);
+    if (!declarationRange) continue;
+    parts.push({ sourceLine, declarationRange });
+    const [start, end] = declarationRange;
+    if (range && start > range[1]) disjoint = true;
+    range = range ? [Math.min(range[0], start), Math.max(range[1], end)] : declarationRange;
+  }
+  if (disjoint) return { sourceLineDeclarationRanges: parts };
+  if (range) return { declarationRange: range };
+}
+
 export function pdfDeclarationLines(text: string, lines: readonly string[],
   declarations: readonly { logicalRange: PdfOffsetRange }[]): Map<number, PdfOffsetRange> {
   const references = new Map<number, PdfOffsetRange>();
@@ -121,6 +144,14 @@ export function normalizePdfWrapHyphens(
   };
 }
 
+export function legacyPdfSymbolByteText(character: PdfiumCharacter): string | undefined {
+  if (character.generated || character.text.length !== 1 || !character.fontName) return;
+  const code = character.text.charCodeAt(0);
+  if (code >= 0x80 && code <= 0x9f || character.unicodeMapError && code >= 0x20 && code <= 0xff) {
+    return symbolFontTable(withoutPdfFontSubset(character.fontName))?.bytes.get(code);
+  }
+}
+
 export function decodePdfSymbolControlBytes(
   text: string,
   characters: readonly PdfiumCharacter[] | undefined,
@@ -143,19 +174,12 @@ export function decodePdfSymbolControlBytes(
     const inActualText = actualIdx < actualTexts.length
       && actualTexts[actualIdx]!.logicalRange[0] <= start
       && actualTexts[actualIdx]!.logicalRange[1] >= end;
-    if (!inActualText && !character.generated && character.text.length === 1 && character.fontName) {
+    const decoded = !inActualText && !character.cffGlyphCheck && legacyPdfSymbolByteText(character);
+    if (decoded) {
+      replacements.set(start, decoded);
+      lines.add(line);
       const code = character.text.charCodeAt(0);
-      const isC1Control = code >= 0x80 && code <= 0x9f;
-      const isUnmappedLegacyByte = Boolean(character.unicodeMapError) && code >= 0x20 && code <= 0xff;
-      if (isC1Control || isUnmappedLegacyByte) {
-        const table = symbolFontTable(withoutPdfFontSubset(character.fontName));
-        const decoded = table?.bytes.get(code);
-        if (decoded) {
-          replacements.set(start, decoded);
-          lines.add(line);
-          if (isC1Control) controlOffsets.add(start);
-        }
-      }
+      if (code >= 0x80 && code <= 0x9f) controlOffsets.add(start);
     }
     for (const scalar of character.text) {
       if (scalar === '\r' || scalar === '\n' && !previousCr) line++;

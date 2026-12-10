@@ -3,19 +3,28 @@ import { PDFArray, PDFDict } from './pdf-native-declaration-library.js';
 import { pdfInteger, pdfName, readObject, resolveObject } from './pdf-native-declaration-objects.js';
 import { symbolFontTable, type SymbolFontTable } from './symbol-maps.js';
 import { withoutPdfFontSubset } from './pdfium-engine-font.js';
+import { PDF_BASE_ENCODING_NAMES } from './pdf-native-encoding-tables.js';
 
-type Encoding = { differences: ReadonlyMap<number, string>; explicitBase: boolean } | 'unavailable';
+export type PdfSimpleEncodingDeclaration = {
+  differences: ReadonlyMap<number, string>;
+  differenceEntries: number;
+  explicitBase: boolean;
+  baseNames?: readonly string[];
+};
+type Encoding = PdfSimpleEncodingDeclaration | 'unavailable';
 export interface PdfSimpleFontEncoding {
   table: SymbolFontTable;
   base14: boolean;
   encoding?: Encoding;
 }
 
-function readDifferences(encoding: PDFDict): ReadonlyMap<number, string> | undefined {
-  const names = new Map<number, string>();
-  if (readObject(encoding, 'Differences') === undefined) return names;
+const emptyDifferences = { differences: new Map<number, string>() as ReadonlyMap<number, string>, differenceEntries: 0 };
+
+function readDifferences(encoding: PDFDict): typeof emptyDifferences | undefined {
+  if (readObject(encoding, 'Differences') === undefined) return emptyDifferences;
   const array = resolveObject(encoding, 'Differences');
   if (!(array instanceof PDFArray) || array.size() > 512) return;
+  const names = new Map<number, string>();
   let code = -1, needsGlyph = false;
   for (let index = 0; index < array.size(); index++) {
     const item = array.lookup(index), next = pdfInteger(item);
@@ -30,19 +39,31 @@ function readDifferences(encoding: PDFDict): ReadonlyMap<number, string> | undef
       needsGlyph = false;
     }
   }
-  if (!needsGlyph) return names;
+  if (!needsGlyph) return { differences: names, differenceEntries: array.size() };
 }
 
-export function readPdfSimpleFontEncoding(font: PDFDict, baseFont: string, subtype: string): PdfSimpleFontEncoding | undefined {
+export function readPdfSimpleEncodingDeclaration(font: PDFDict): PdfSimpleEncodingDeclaration | undefined {
+  const original = readObject(font, 'Encoding');
+  if (original === undefined) return { ...emptyDifferences, explicitBase: false };
+  const encoding = font.context.lookup(original);
+  if (encoding instanceof PDFDict) {
+    const differences = readDifferences(encoding);
+    if (!differences) return;
+    const base = pdfName(resolveObject(encoding, 'BaseEncoding'));
+    return { ...differences, explicitBase: readObject(encoding, 'BaseEncoding') !== undefined,
+      baseNames: base === undefined ? undefined : PDF_BASE_ENCODING_NAMES.get(base) };
+  }
+  const name = pdfName(encoding);
+  if (name) return { ...emptyDifferences, explicitBase: true, baseNames: PDF_BASE_ENCODING_NAMES.get(name) };
+}
+
+export function readPdfSimpleFontEncoding(font: PDFDict, baseFont: string, subtype: string,
+  encoding: PdfSimpleEncodingDeclaration | undefined): PdfSimpleFontEncoding | undefined {
   const name = withoutPdfFontSubset(baseFont), table = symbolFontTable(name);
   if (!table) return;
   const base14 = subtype === 'Type1' && (name === 'Symbol' || name === 'ZapfDingbats');
-  const original = readObject(font, 'Encoding');
-  if (original === undefined) return { table, base14 };
-  const encoding = font.context.lookup(original);
-  const differences = encoding instanceof PDFDict && readDifferences(encoding);
-  return { table, base14, encoding: differences && encoding instanceof PDFDict
-    ? { differences, explicitBase: readObject(encoding, 'BaseEncoding') !== undefined } : 'unavailable' };
+  if (readObject(font, 'Encoding') === undefined) return { table, base14 };
+  return { table, base14, encoding: resolveObject(font, 'Encoding') instanceof PDFDict && encoding ? encoding : 'unavailable' };
 }
 
 export const requiresSimpleFontCheck = (font: PdfSimpleFontEncoding, embedded: boolean) => font.encoding !== undefined || font.base14 && !embedded;

@@ -342,7 +342,7 @@ test('Host workbook read, navigation and text exports use source content', async
 
 test('export preserves the selected page of a scan in its note and keeps manifest diagnostics portable', async t => {
   const { DocumentService } = await import('../dist/document-service.js');
-  const { nativePdfHealth, writePdfNativeFixture } = await import('./pdf-native-fixture.js');
+  const { nativePdfHealth, writePdfNativeFixture } = await import('./pdf-native-worker-fixture.js');
   const pdfTextWorker = {
     async request(operation, args) {
       if (operation === 'health') return nativePdfHealth(args.config);

@@ -107,13 +107,23 @@ function decodeRule(rule: CMapRule, code: number): string | undefined {
 }
 
 interface UnicodeMap { width: CodeWidth; segments: RuleSegment[][] }
+const parsedUnicodeMaps = new WeakMap<PdfCMapDeclaration, NonNullable<ReturnType<typeof parsePdfCMap>> | null>();
 const unicodeMaps = new WeakMap<PdfCMapDeclaration, UnicodeMap | null>();
+
+function parsedUnicodeMap(declaration: PdfCMapDeclaration | undefined) {
+  if (!declaration) return;
+  const cached = parsedUnicodeMaps.get(declaration);
+  if (cached !== undefined) return cached ?? undefined;
+  const parsed = parsePdfCMap(declaration, true);
+  parsedUnicodeMaps.set(declaration, parsed ?? null);
+  return parsed;
+}
 
 function compiledUnicodeMap(declaration: PdfCMapDeclaration | undefined): UnicodeMap | undefined {
   if (!declaration) return;
   const cached = unicodeMaps.get(declaration);
   if (cached !== undefined) return cached ?? undefined;
-  const map = parsePdfCMap(declaration, true);
+  const map = parsedUnicodeMap(declaration);
   const compiled = map && { width: codeWidth(map.codespaces), segments: Array.from({ length: 4 },
     (_, index) => ruleSegments(map.rules.filter(rule => rule.byteLength === index + 1))) };
   unicodeMaps.set(declaration, compiled ?? null);
@@ -123,14 +133,14 @@ function compiledUnicodeMap(declaration: PdfCMapDeclaration | undefined): Unicod
 const CORRUPT_CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd]/u;
 
 export function hasPdfToUnicodeMappings(declaration: PdfCMapDeclaration | undefined): boolean {
-  if (!declaration || !('stream' in declaration)) return false;
-  const map = parsePdfCMap(declaration, true);
-  return Boolean(map && map.rules.length > 0);
+  return Boolean(parsedUnicodeMap(declaration)?.rules.length);
 }
 
-export function auditPdfToUnicodeCMap(declaration: PdfCMapDeclaration | undefined): 'corrupt-tounicode' | undefined {
-  if (!declaration || !('stream' in declaration)) return undefined;
-  const map = parsePdfCMap(declaration, true);
+export type PdfToUnicodeInvalidReason = 'corrupt-tounicode' | 'partial-symbolic-tounicode';
+
+export function auditPdfToUnicodeCMap(declaration: PdfCMapDeclaration | undefined,
+  simple?: { codeToName: ReadonlyMap<number, string>; opaqueNames: ReadonlySet<string> }): PdfToUnicodeInvalidReason | undefined {
+  const map = parsedUnicodeMap(declaration);
   if (!map || !map.rules.length) return undefined;
   let examined = 0;
   let totalMapped = 0;
@@ -149,7 +159,21 @@ export function auditPdfToUnicodeCMap(declaration: PdfCMapDeclaration | undefine
   if (controlMapped >= 2) return 'corrupt-tounicode';
   if ((targetCounts.get('\u00ff') ?? 0) >= 4) return 'corrupt-tounicode';
   if (totalMapped >= 16 && targetCounts.size / totalMapped < 0.55) return 'corrupt-tounicode';
-  return undefined;
+  const compiled = simple && compiledUnicodeMap(declaration);
+  if (!simple || !compiled) return;
+  let mappedOpaque = 0, missingOpaque = 0, mappedNamed = 0;
+  for (const [code, name] of simple.codeToName) {
+    if (name === '.notdef') continue;
+    const bytes = Uint8Array.of(code);
+    const rule = compiled.width(bytes, 0) === 1 ? ruleFor(compiled.segments[0]!, code)?.rule : undefined;
+    const mapped = rule !== undefined && decodeRule(rule, code) !== undefined;
+    if (!simple.opaqueNames.has(name)) mappedNamed += Number(mapped);
+    else if (mapped) mappedOpaque++;
+    else missingOpaque++;
+  }
+  if (mappedNamed && (map.ordering === 'T1UV' && missingOpaque || missingOpaque >= 2 && !mappedOpaque)) {
+    return 'partial-symbolic-tounicode';
+  }
 }
 
 export function pdfToUnicodeDecoder(font: FontDeclaration): PdfToUnicodeDecoder | undefined {

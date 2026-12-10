@@ -21,7 +21,8 @@ import type { PdfLineMapping } from './pdf-native-projection.js';
 import { decodePdfPua, pdfPuaPolicy } from './pdf-native-pua.js';
 import { pdfRasterRegions } from './pdf-native-raster-regions.js';
 import { collectHorizontalStyleRules } from './pdf-native-inline-styles.js';
-import { analyzePdfVisualCoverage, framedPdfFigures } from './pdf-native-visual-coverage.js';
+import { analyzePdfVisualCoverage, framedPdfFigures, PDF_VISUAL_GRAPHICS_CODE, pdfVectorBudgetAlert, pdfVectorDiagramAlert } from './pdf-native-visual-coverage.js';
+import { pdfHorizontalArrowShafts, pdfVectorDiagramClusters } from './pdf-native-vector-diagrams.js';
 import { pdfRuledTable, pdfTableSourceRange } from './pdf-native-ruled-table.js';
 import { applyPdfSymbolControlReplacements, decodePdfSymbolControlBytes, exactPageCharacters, normalizePdfWrapHyphens, pdfDeclarationLines, pdfSourceLines, pdfWhitespaceOnly, sourceScalars } from './pdf-native-source.js';
 import { openPdfiumDocument } from './pdfium-engine.js';
@@ -68,6 +69,7 @@ export async function nativePdfHealth(config: PdfNativeConfig = {}) {
   })]);
   const textPolicy = { version: TEXT_SCHEMA, extractor: 'pdfium', method: 'FPDFText_GetText', sort: false,
     declarations: 'pdf-source-declarations-v1', rasterRegions: 'bounded soft-mask geometry near native text',
+    vectorRegions: 'bounded page-space path geometry and diagram topology',
     missingRangeGlyphs: 'recover indexed Unicode or mark unknown', clip: 'page and graphics-state bounds, including rotated pages',
     order: 'evidenced-framed-panels-horizontal-flow-numbered-list-or-native-body-with-evidenced-marginal-lines', puaPolicy: pdfPuaPolicy(),
     layout: 'independently framed panels in row-major order; evidenced single horizontal flow or aligned numbered list in vertical order; evidenced horizontal Chinese glyph order; filled-rule table grid; evidenced marginal metadata separated' };
@@ -159,6 +161,9 @@ async function extractSinglePdfPage(
   const pua = decodePdfPua(projectedPage.text, characters);
   const { layout, audit } = layoutNativePdfPage(projectedPage, logicalLines, characters, declarationLines);
   const rasterRegions = pdfRasterRegions(native, characters, layout);
+  const arrows = pdfHorizontalArrowShafts(native);
+  const vector = pdfVectorDiagramClusters(native, arrows.shafts, layout, logicalLines);
+  const vectorDiagramClusters = vector.regions;
   let table = layout && !layout.panels && characters && native.filledRules
     ? pdfRuledTable(native.filledRules, characters, logicalLines, Math.min(projectionPolicy.lineWidth, projectionPolicy.maxLineChars))
     : undefined;
@@ -182,7 +187,10 @@ async function extractSinglePdfPage(
     charOffset += character.text.length;
   }
   const diagnostics = pdfPageDiagnostics(projectedPage.text, number, pua.audit, audit, resolvedMappingErrors, native.declarationIssues, declaredEmpty, symbolControls.controlOffsets);
-  const visualCoverage = analyzePdfVisualCoverage(native, characters, diagnostics.counts.nonWhitespaceCharacters, rasterRegions);
+  const imageCoverage = analyzePdfVisualCoverage(native, characters, diagnostics.counts.nonWhitespaceCharacters, rasterRegions);
+  const visualCoverage = vectorDiagramClusters.length
+    ? { ...imageCoverage, vectorDiagramCount: vectorDiagramClusters.length }
+    : imageCoverage;
   const figures = table ? undefined : framedPdfFigures(native, layout);
   if (native.fontTrustIssues?.length) {
     diagnostics.alerts.push({
@@ -206,23 +214,26 @@ async function extractSinglePdfPage(
       message: 'This page combines a full-page scan image with an embedded OCR text layer; verify critical symbols, digits, and handwriting against the page image.',
     });
   }
-  if (rasterRegions.length) {
+  if (arrows.incomplete || vector.incomplete) diagnostics.alerts.push(pdfVectorBudgetAlert());
+  if (vectorDiagramClusters.length) {
+    diagnostics.alerts.push(pdfVectorDiagramAlert(vectorDiagramClusters.length));
+  } else if (rasterRegions.length) {
     diagnostics.alerts.push({
-      code: 'PDF_VISUAL_GRAPHICS_PRESENT',
+      code: PDF_VISUAL_GRAPHICS_CODE,
       severity: 'info',
       count: rasterRegions.length,
       message: `Masked raster visual graphics (${rasterRegions.length} region(s)) appear outside the extracted text layer. Inspect the page image.`,
     });
   } else if (visualCoverage?.embeddedVisualCount) {
     diagnostics.alerts.push({
-      code: 'PDF_VISUAL_GRAPHICS_PRESENT',
+      code: PDF_VISUAL_GRAPHICS_CODE,
       severity: 'info',
       count: visualCoverage.embeddedVisualCount,
       message: `Embedded visual graphics (${visualCoverage.embeddedVisualCount} image(s)) appear on this page outside the text layer. Inspect the page image.`,
     });
   } else if (figures?.length) {
     diagnostics.alerts.push({
-      code: 'PDF_VISUAL_GRAPHICS_PRESENT',
+      code: PDF_VISUAL_GRAPHICS_CODE,
       severity: 'info',
       count: figures.length,
       message: 'Drawn frames contain source text and embedded graphics. Inspect the page image.',
@@ -241,13 +252,14 @@ async function extractSinglePdfPage(
     ...(declarations.length && { declarations }),
     ...(wrapHyphens.offsets.length && { wrapHyphenOffsets: wrapHyphens.offsets }),
     ...(rasterRegions.length && { rasterRegions }),
+    ...(vectorDiagramClusters.length && { vectorDiagramClusters }),
     ...(native.fontTrustIssues?.length && { fontTrustIssues: native.fontTrustIssues }),
     ...(rawVisualCoverage && { visualCoverage: rawVisualCoverage }),
     ...(figures && { figureFrames: figures.map(figure => figure.bbox) }),
     diagnostics,
   });
   const diagJson = JSON.stringify(diagnostics);
-  const horizontalStyleRules = collectHorizontalStyleRules(native.filledRules, native.strokedHorizontalRules);
+  const horizontalStyleRules = collectHorizontalStyleRules(native.filledRules, native.strokedHorizontalRules, arrows.shafts);
   let viewText = pua.text;
   if (symbolControls.replacements.size) {
     if (!pua.audit.rawPrivateUseCharacters) {
@@ -267,6 +279,7 @@ async function extractSinglePdfPage(
   const rows = Array.from(projectNativePdfPage(
     viewText, number, projectionPolicy, pua.audit, layout, declarationLines, declaredEmpty, table,
     rasterRegions, characters, visualCoverage, horizontalStyleRules, native.width, figures, wrapHyphens.lines, symbolControls.lines,
+    projectedPage.text, [...(native.filledRules ?? []), ...(native.strokedHorizontalRules ?? [])], native.cropTop,
   ));
   return {
     page: number,
