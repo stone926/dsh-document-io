@@ -323,7 +323,15 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
         links.push({ area, record: hyperlink });
         charge({ range: rangeName(area), ...hyperlink });
       } else if (OBJECT_TYPES.has(type) && (type !== 'drawing' || depth === 2)) {
-        const object = { type, relationship: relationshipId(tag) ?? null, coverage: 'not-interpreted' };
+        const progId = type === 'oleObject' ? attr(tag, 'progId')?.trim() : undefined;
+        const objName = type === 'oleObject' ? attr(tag, 'name')?.trim() : undefined;
+        const object = {
+          type,
+          relationship: relationshipId(tag) ?? null,
+          coverage: 'not-interpreted',
+          ...(progId ? { progId } : {}),
+          ...(objName ? { name: objName } : {}),
+        };
         objects.push(object);
         charge(object);
       }

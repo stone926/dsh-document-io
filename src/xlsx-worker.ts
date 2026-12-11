@@ -3,6 +3,7 @@ import { withRecoveryMode, type RecoveryMode } from './recovery-policy.js';
 import { createHash } from 'node:crypto';
 import { readFile, open, stat, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { EMBEDDED_OFFICE_DIRECTORY, EMBEDDED_OFFICE_MANIFEST, EMBEDDED_OFFICE_SCHEMA } from './embedded-office-artifacts.js';
 import { readXlsxWorkbook, inspectXlsx, inspectXlsxSheetNames, prepareXlsxRange } from './xlsx-package.js';
 import { inspectOfficeImageInput } from './office-image-inspection.js';
 import type { WorkbookIR, WorksheetIR, Selection } from './grid-types.js';
@@ -86,12 +87,25 @@ async function run(task: Task): Promise<WorkerResult> {
   if (task.op === 'workbook_inventory') {
     return { format: 'xlsx', sheetNames: await inspectXlsxSheetNames(bytes, task.config), parserFingerprint: task.fingerprint };
   }
-  const { book, warnings, maxCellJsonBytes } = await readXlsxWorkbook(bytes, task.config, task.selection, task.valueOrigin);
+  const { book, warnings, maxCellJsonBytes, embeddedDocuments, embeddedFiles } = await readXlsxWorkbook(bytes, task.config, task.selection, task.valueOrigin);
   await mkdir(task.outputDir, { recursive: true, mode: 0o700 });
   await writeWorkbook(join(task.outputDir, 'workbook.json'), book, task.config.maxArtifactBytes, maxCellJsonBytes);
+  let embeddedManifest: string | undefined;
+  if (embeddedDocuments.length) {
+    await mkdir(join(task.outputDir, EMBEDDED_OFFICE_DIRECTORY), { recursive: true, mode: 0o700 });
+    for (const [file, data] of embeddedFiles) {
+      await writeFile(join(task.outputDir, file), data, { flag: 'wx', mode: 0o600 });
+    }
+    await writeFile(
+      join(task.outputDir, EMBEDDED_OFFICE_MANIFEST),
+      JSON.stringify({ schema: EMBEDDED_OFFICE_SCHEMA, documents: embeddedDocuments }),
+      { flag: 'wx', mode: 0o600 },
+    );
+    embeddedManifest = EMBEDDED_OFFICE_MANIFEST;
+  }
   return { format: 'xlsx', pageCount: null, locationKind: 'worksheet-cell', selection: book.selection ?? {},
     coverage: book.coverage ?? {}, warnings, parserFingerprint: task.fingerprint, serializerVersion: 'xlsx-ir-node-1',
-    artifacts: { document: 'workbook.json' } };
+    artifacts: { document: 'workbook.json', ...(embeddedManifest ? { embeddedDocuments: embeddedManifest } : {}) } };
 }
 
 parentPort!.on('message', async (task: Task) => {

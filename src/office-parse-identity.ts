@@ -22,7 +22,7 @@ export function officeParseConfig(config: Partial<DocumentConfig>) {
 let implementation: Promise<string> | undefined;
 async function digestModules(): Promise<string> {
   const hash = createHash('sha256');
-  const names = (await readdir(root)).filter(name => /^(office-worker|office-parse-identity|font-.+|pptx-.+|embedded-office-artifacts|doc-.+|legacy-.+|cfb-.+|office-math-.+|office-(image-.+|static-.+|bitmap|gdiplus|gdi-fonts|metafile(?:-[^/]+)?)|sharp-(installation|runtime)|package-identity|original-image|image-(exif|delivery)|(?:gif|jpeg|png|webp)-image|png-animation|xlsx-(zip.*|xml.*|budget|opc.*)|word-.+|symbol-maps|table-(semantics|records)|grid|merge-sweep|line-escape|cell-records|picture-resources|config|zip-inflate|xml-feed|opc-paths|digest-file)\.js$/.test(name)).sort();
+  const names = (await readdir(root)).filter(name => /^(office-worker|office-parse-identity|font-.+|pptx-.+|embedded-(?:office-artifacts|document-payload)|doc-.+|legacy-.+|cfb-.+|office-math-.+|office-(image-.+|static-.+|bitmap|gdiplus|gdi-fonts|metafile(?:-[^/]+)?)|sharp-(installation|runtime)|package-identity|original-image|image-(exif|delivery)|(?:gif|jpeg|png|webp)-image|png-animation|xlsx-(zip.*|xml.*|budget|opc.*)|word-.+|symbol-maps|table-(semantics|records)|grid|merge-sweep|line-escape|cell-records|picture-resources|config|zip-inflate|xml-feed|opc-paths|digest-file)\.js$/.test(name)).sort();
   for (let at = 0; at < names.length; at += 12) {
     const batch = names.slice(at, at + 12);
     const buffers = await Promise.all(batch.map(name => readFile(new URL(name, root))));

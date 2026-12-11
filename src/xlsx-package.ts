@@ -1,7 +1,11 @@
-import { DocumentError } from './errors.js';
+import { createHash } from 'node:crypto';
+import { chooseEmbeddedSemanticName, detectEmbeddedDocumentPayload } from './embedded-document-payload.js';
+import { EMBEDDED_OFFICE_DIRECTORY, isEmbeddedOfficePlacement, type EmbeddedOfficePlacement } from './embedded-office-artifacts.js';
+import { DocumentError, isSourceFailure, memoryFailure } from './errors.js';
 import { detectEbookFormat } from './ebook-format.js';
 import { parseRange, worksheetObjectNeedsDiagnostic } from './grid.js';
-import type { Selection, WorkbookIR, WorksheetIR } from './grid-types.js';
+import type { Selection, WorkbookIR, WorksheetIR, WorksheetObject } from './grid-types.js';
+import type { XlsxRelationship } from './xlsx-opc.js';
 import { normalizeSelection } from './selection.js';
 import type { DocumentConfig } from './service-types.js';
 import type { WorkerResult } from './worker-types.js';
@@ -188,8 +192,113 @@ export async function prepareXlsxRange(bytes: Buffer, config: DocumentConfig, se
   return { metadata: { ...metadata, worksheetRenderPreparation: preparation }, prepared };
 }
 
+async function readWorksheetEmbeddedDocuments(
+  archive: XlsxZip,
+  sheetPart: string,
+  sheetIndex: number,
+  relationships: ReadonlyMap<string, XlsxRelationship>,
+  objects: WorksheetObject[],
+  config: DocumentConfig,
+  budget: WorkbookBudget,
+  embeddedDocuments: EmbeddedOfficePlacement[],
+  embeddedFiles: Map<string, Buffer>,
+  signal?: AbortSignal,
+): Promise<void> {
+  let ordinal = 0;
+  let embeddedBytes = 0;
+  const maxEmbeddedBytes = Math.min(config.maxArtifactBytes, config.maxUncompressedBytes);
+  const maxInputBytes = Math.min(config.maxInputBytes, config.maxArtifactBytes);
+  for (const obj of objects) {
+    if (obj.type !== 'oleObject' || !obj.relationship) continue;
+    const rel = relationships.get(obj.relationship);
+    const relKind = rel ? relationshipKind(rel) : undefined;
+    if (!rel || rel.external || (relKind !== 'oleObject' && relKind !== 'package') || !rel.part) continue;
+    const target = archive.physicalName(rel.part);
+    if (!target) continue;
+    const size = archive.size(target);
+    if (size === undefined || size <= 0 || size > maxInputBytes || embeddedBytes + size > maxEmbeddedBytes) continue;
+    budget.check();
+    let raw: Buffer;
+    try {
+      raw = archive.readSync(target, maxInputBytes);
+    } catch (error) {
+      const exhausted = memoryFailure(error);
+      if (exhausted) throw exhausted;
+      if (error instanceof DocumentError && isSourceFailure(error.code, error.reason)) continue;
+      throw error;
+    }
+    let detected: Awaited<ReturnType<typeof detectEmbeddedDocumentPayload>>;
+    try {
+      detected = await detectEmbeddedDocumentPayload(raw, { ...config, maxInputBytes }, signal);
+    } catch (error) {
+      const exhausted = memoryFailure(error);
+      if (exhausted) throw exhausted;
+      if (error instanceof DocumentError && isSourceFailure(error.code, error.reason)) continue;
+      throw error;
+    }
+    if (!detected || detected === 'standalone-chart' || !detected.format) continue;
+    const sha256 = createHash('sha256').update(detected.data).digest('hex');
+    const packageSha256 = detected.wrapper ? createHash('sha256').update(raw).digest('hex') : sha256;
+    const file = `${EMBEDDED_OFFICE_DIRECTORY}/${sha256}.${detected.format}`;
+    const sourceId = `${sheetPart}:oleObject:${ordinal}`;
+    const sourceObject = `${sheetPart}#oleObject-${ordinal}`;
+    ordinal += 1;
+    const semanticName = chooseEmbeddedSemanticName({
+      format: detected.format,
+      digest: sha256,
+      originalFilename: detected.originalFilename,
+      documentTitle: detected.documentTitle,
+      hostTitle: obj.name,
+      sheetNames: detected.sheetNames,
+    });
+    const placement: EmbeddedOfficePlacement = {
+      page: sheetIndex,
+      sourceId,
+      sourceObject,
+      relationshipId: obj.relationship,
+      relatedPart: target,
+      format: detected.format,
+      packageBytes: size,
+      packageSha256,
+      sha256,
+      bytes: detected.data.length,
+      file,
+      ...(detected.wrapper ? { wrapper: detected.wrapper } : {}),
+      ...(detected.originalFilename ? { originalFilename: detected.originalFilename } : {}),
+      ...(detected.documentTitle ? { documentTitle: detected.documentTitle } : {}),
+      ...(obj.name ? { hostTitle: obj.name } : {}),
+      semanticName,
+      ...(detected.sheetNames?.length ? { sheetNames: detected.sheetNames } : {}),
+    };
+    if (!isEmbeddedOfficePlacement(placement, maxInputBytes)) continue;
+    const fresh = !embeddedFiles.has(file);
+    if (fresh) {
+      if (embeddedBytes + detected.data.length > maxEmbeddedBytes) continue;
+      embeddedBytes += detected.data.length;
+      embeddedFiles.set(file, detected.data);
+    }
+    embeddedDocuments.push(placement);
+    obj.coverage = 'embedded-document';
+    obj.embeddedDocument = {
+      sourceId,
+      format: detected.format,
+      relatedPart: target,
+      semanticName,
+      ...(detected.originalFilename ? { originalFilename: detected.originalFilename } : {}),
+      ...(detected.documentTitle ? { documentTitle: detected.documentTitle } : {}),
+      ...(detected.sheetNames?.length ? { sheetNames: detected.sheetNames } : {}),
+    };
+  }
+}
+
 export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, selection?: Selection,
-  valueOrigin: Origin = 'source-file', signal?: AbortSignal): Promise<{ book: WorkbookIR; warnings: string[]; maxCellJsonBytes: number }> {
+  valueOrigin: Origin = 'source-file', signal?: AbortSignal): Promise<{
+    book: WorkbookIR;
+    warnings: string[];
+    maxCellJsonBytes: number;
+    embeddedDocuments: EmbeddedOfficePlacement[];
+    embeddedFiles: Map<string, Buffer>;
+  }> {
   if (valueOrigin !== 'source-file' && valueOrigin !== 'normalized-file') {
     throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Workbook value origin must describe a source or normalized file.', {
       stage: 'parse-workbook', reason: 'origin-invalid', backend: 'workbook',
@@ -210,7 +319,9 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
   const { numberFormats, fontNames, fillColors } = await readWorkbookStyles(archive, relatedPart(archive, relations, 'styles'), budget, signal, themeColors);
   const persons = await readCommentAuthors(archive, relatedPart(archive, relations, COMMENT_PERSON_REL), budget, signal);
   const records: SheetRecord[] = [];
-  for (const { part, ...sheet } of sheets) {
+  const embeddedDocuments: EmbeddedOfficePlacement[] = [];
+  const embeddedFiles = new Map<string, Buffer>();
+  for (const [sheetOffset, { part, ...sheet }] of sheets.entries()) {
     budget.check();
     const expanded = sheet.type === 'worksheet' && (chosen.sheet === undefined ? sheet.state === 'visible' : chosen.sheet === sheet.name);
     const coverage = sheet.type === 'chartsheet' ? 'chartsheet-content-not-interpreted' : 'not-selected';
@@ -229,6 +340,9 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
     if (parsed.objects?.length) {
       await readWorksheetDrawingText(archive, relationships, parsed.objects, range, budget, signal);
       await verifyLegacyCommentDrawings(archive, relationships, parsed.objects, commentAddresses, range, budget, signal);
+      await readWorksheetEmbeddedDocuments(
+        archive, part, sheetOffset + 1, relationships, parsed.objects, config, budget, embeddedDocuments, embeddedFiles, signal,
+      );
     }
     records.push({ ...sheet, expanded, coverage: 'stored-cell-records', ...parsed });
   }
@@ -259,5 +373,5 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
   if (hasUninterpretedObjects) {
     warnings.push('Some workbook objects require visual inspection. Worksheet readings identify affected object types and record available drawing anchors.');
   }
-  return { book, warnings, maxCellJsonBytes: budget.maxCellJsonBytes };
+  return { book, warnings, maxCellJsonBytes: budget.maxCellJsonBytes, embeddedDocuments, embeddedFiles };
 }

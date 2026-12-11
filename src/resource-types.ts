@@ -11,6 +11,7 @@ export interface EmbeddedOfficeOrigin {
   bytes: number;
   parentAlias: string;
   filename?: string;
+  semanticName?: string;
   addressSha256?: string;
 }
 export interface ResourceSource { sourcePath: string; sourceIdentity: string; sourceHash: string; scope: string; world: string; embedding?: EmbeddedOfficeOrigin }

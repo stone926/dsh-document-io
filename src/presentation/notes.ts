@@ -150,7 +150,11 @@ const POLICY: Readonly<Record<string, Policy>> = {
     const total = numberParam(note, 'pageTotal');
     const count = note.count !== undefined && total !== undefined ? ` (${note.count} of ${total})` : '';
     const where = pages ? `page${note.count === 1 ? '' : 's'} ${quote(pages, 120).slice(1, -1)}` : 'some pages';
-    return `No extractable text on ${where}${count}; read with view="image", pages="${pages ?? '1'}".`;
+    if (note.params?.imageVisible === true) {
+      return `No extractable text on ${where}${count}; page ${note.count === 1 ? 'image' : 'images'} already in context.`;
+    }
+    const suggest = textParam(note, 'unseenPages') ?? pages ?? '1';
+    return `No extractable text on ${where}${count}; read with view="image", pages="${suggest}".`;
   }),
   OFFICE_MISSING_FONTS: reader('document', note => {
     const fonts = textParam(note, 'fonts');
@@ -175,7 +179,11 @@ const POLICY: Readonly<Record<string, Policy>> = {
     }
     const pages = textParam(note, 'pages');
     const where = pages ? `page${note.count === 1 ? '' : 's'} ${quote(pages, 120).slice(1, -1)}` : 'some pages';
-    return `Visual graphics appear outside the text layer on ${where}; inspect with view="image", pages="${pages ?? '1'}".`;
+    if (note.params?.imageVisible === true) {
+      return `Visual graphics appear outside the text layer on ${where}; page ${note.count === 1 ? 'image' : 'images'} already in context.`;
+    }
+    const suggest = textParam(note, 'unseenPages') ?? pages ?? '1';
+    return `Visual graphics appear outside the text layer on ${where}; inspect with view="image", pages="${suggest}".`;
   }),
   PDF_VECTOR_GEOMETRY_INCOMPLETE: reader('located', () =>
     onImage('vector geometry analysis reached its spatial budget; inspect the page image')),
@@ -435,6 +443,66 @@ function asNote(alert: ResourceAlert, scope: ReadingNote['scope']): ReadingNote 
   };
 }
 
+function stripTrailingImagePrompt(verify: string): string {
+  return verify.replace(/;\s*(?:read|verify|inspect)\b[^;]*$/iu, '');
+}
+
+function expandDisplayedPageRanges(raw: string): number[] | undefined {
+  if (!raw || raw.includes('more')) return undefined;
+  const pages: number[] = [];
+  for (const part of raw.split(',')) {
+    const trimmed = part.trim();
+    const match = /^([1-9]\d*)(?:-([1-9]\d*))?$/.exec(trimmed);
+    if (!match) return undefined;
+    const start = Number(match[1]!);
+    const end = match[2] ? Number(match[2]) : start;
+    if (end < start || end - start > 500) return undefined;
+    for (let p = start; p <= end; p += 1) pages.push(p);
+  }
+  return pages.length ? pages : undefined;
+}
+
+function applyVisibleImagesToNote(note: ReadingNote, visibleImageUnits: ReadonlySet<string>): ReadingNote {
+  const rendered = POLICIES.get(note.code)?.text?.(note);
+  const isImageSuggestion = Boolean(rendered && typeof rendered !== 'string')
+    || note.code === 'PDF_NO_NATIVE_TEXT'
+    || note.code === 'PDF_VISUAL_GRAPHICS_PRESENT';
+  if (!isImageSuggestion) return note;
+
+  if (note.units && (note.units.kind === 'page' || note.units.kind === 'slide')) {
+    const unseen = note.units.indices.filter(index => !visibleImageUnits.has(`${note.units!.kind}:${index}`));
+    if (unseen.length === 0) {
+      return { ...note, params: { ...(note.params ?? {}), imageVisible: true } };
+    }
+    if (unseen.length < note.units.indices.length) {
+      return { ...note, params: { ...(note.params ?? {}), unseenPages: pageSelectionArg(unseen) } };
+    }
+    return note;
+  }
+
+  if (note.unit && (note.unit.kind === 'page' || note.unit.kind === 'slide')) {
+    if (visibleImageUnits.has(`${note.unit.kind}:${note.unit.index}`)) {
+      return { ...note, params: { ...(note.params ?? {}), imageVisible: true } };
+    }
+    return note;
+  }
+
+  const pagesText = textParam(note, 'pages');
+  if (pagesText) {
+    const expanded = expandDisplayedPageRanges(pagesText);
+    if (expanded) {
+      const unseen = expanded.filter(index => !visibleImageUnits.has(`page:${index}`));
+      if (unseen.length === 0) {
+        return { ...note, params: { ...(note.params ?? {}), imageVisible: true } };
+      }
+      if (unseen.length < expanded.length) {
+        return { ...note, params: { ...(note.params ?? {}), unseenPages: pageSelectionArg(unseen) } };
+      }
+    }
+  }
+  return note;
+}
+
 export function noteText(note: ReadingNote): string | undefined {
   const text = POLICIES.get(note.code)?.text?.(note);
   if (!text) {
@@ -446,13 +514,19 @@ export function noteText(note: ReadingNote): string | undefined {
     if (typeof text === 'string') {
       return prefix + text;
     }
+    if (note.params?.imageVisible === true && (note.units.kind === 'slide' || note.units.kind === 'page')) {
+      return `${prefix}${stripTrailingImagePrompt(text.verify)}; ${note.units.kind} images already in context.`;
+    }
     return note.units.kind === 'slide' || note.units.kind === 'page'
-      ? `${prefix}${text.verify} - view="image", pages="${pageSelectionArg(note.units.indices)}".`
+      ? `${prefix}${text.verify} - view="image", pages="${textParam(note, 'unseenPages') ?? pageSelectionArg(note.units.indices)}".`
       : `${prefix}${text.verify}.`;
   }
   const located = note.unit ? `${note.unit.kind} ${note.unit.index}: ` : '';
   if (typeof text === 'string') {
     return located + text;
+  }
+  if (note.params?.imageVisible === true && (note.unit?.kind === 'slide' || note.unit?.kind === 'page')) {
+    return `${located}${stripTrailingImagePrompt(text.verify)}; ${note.unit.kind} image already in context.`;
   }
   return note.unit?.kind === 'slide' || note.unit?.kind === 'page'
     ? `${text.verify} - view="image", pages="${note.unit.index}".`
@@ -466,6 +540,7 @@ export interface NoteWindows {
   part?: ReadingPart;
   showDocument: boolean;
   showFormulaLegend?: boolean;
+  visibleImageUnits?: ReadonlySet<string>;
 }
 
 function matchesWindow(alert: ResourceAlert, window: NoteWindows, visibleUnits: ReadonlySet<number>): boolean {
@@ -690,7 +765,11 @@ export function notesInWindow(pool: NotePool, window: NoteWindows): ReadingNote[
     merged.set(key, note);
     ordered.push(note);
   }
-  return window.part ? ordered : aggregateCrossUnitNotes(ordered);
+  const result = window.part ? ordered : aggregateCrossUnitNotes(ordered);
+  if (!window.visibleImageUnits?.size) {
+    return result;
+  }
+  return result.map(note => applyVisibleImagesToNote(note, window.visibleImageUnits!));
 }
 
 type OmittedNotes = Pick<ReadingOmissions, 'notes' | 'diagnostics' | 'diagnosticsRoute'>;
@@ -743,7 +822,10 @@ function formatNoteLines(notes: readonly ReadingNote[]): string[] {
         if (emittedPages.has(note.unit.index)) continue;
         emittedPages.add(note.unit.index);
         const summary = group.map(decodingPart).join(', ');
-        lines.push(`(Note: page ${note.unit.index} has text decoding issues (${summary}); verify the page image - view="image", pages="${note.unit.index}".)`);
+        const allVisible = group.every(item => item.params?.imageVisible === true);
+        lines.push(allVisible
+          ? `(Note: page ${note.unit.index} has text decoding issues (${summary}); page image already in context.)`
+          : `(Note: page ${note.unit.index} has text decoding issues (${summary}); verify the page image - view="image", pages="${note.unit.index}".)`);
         continue;
       }
     }

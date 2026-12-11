@@ -542,6 +542,9 @@ function indexResource(ctx: Context, body?: Flow) {
     lines.push('- Original unconverted DOC binary & raw fields: binary/reading.txt | binary/fields/index.txt | provenance.json');
   }
   lines.push(`- Issue ledger: issues.txt (${blocking} blocking, ${degraded} degraded) | Diagnostics & coverage: diagnostics.json | Line-to-object map: source-map.json | All ${ctx.graph.objects.length} objects: objects/index.txt`);
+  if (ctx.options.embeddedDocuments?.size) {
+    lines.push(`- Embedded documents (${ctx.options.embeddedDocuments.size}): embedded-documents/index.txt`);
+  }
 
   const headings = flow.blocks.filter(block => block.heading || block.label === 'title' || block.label === 'section_header');
   if (headings.length) {

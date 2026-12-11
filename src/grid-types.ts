@@ -42,11 +42,24 @@ export interface WorksheetDrawingChart {
   columns?: string[];
   rows?: string[][];
 }
+export interface WorksheetEmbeddedDocument {
+  sourceId: string;
+  format: string;
+  relatedPart: string;
+  semanticName: string;
+  originalFilename?: string;
+  documentTitle?: string;
+  sheetNames?: string[];
+}
+
 export interface WorksheetObject {
   type: string;
   relationship: string | null;
   coverage: string;
+  progId?: string;
+  name?: string;
   drawing?: { part: string; textShapes: WorksheetDrawingText[]; pictures?: WorksheetDrawingPicture[]; charts?: WorksheetDrawingChart[] };
+  embeddedDocument?: WorksheetEmbeddedDocument;
 }
 export interface WorksheetIR {
   name: string; order?: number; expanded?: boolean; state?: string; selectedRange?: string;
@@ -130,4 +143,5 @@ export interface GridOptions extends Partial<GridLimits> {
   selection?: Selection | null; tableId?: string; maxExportBytes?: number; maxLineChars?: number;
   cellPath?: (row: number, column: number) => string;
   workbookFormat?: 'xls' | 'xlsx'; route?: string;
+  embeddedDocuments?: ReadonlyMap<string, { uri: string; format: string; semanticName?: string; originalFilename?: string; documentTitle?: string; sheetNames?: string[] }>;
 }

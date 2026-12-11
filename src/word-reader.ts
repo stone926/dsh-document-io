@@ -26,7 +26,7 @@ async function implementationDigest(): Promise<string> {
     for (const name of names.sort()) hash.update(`${name}\0`).update(await readFile(join(directory, name)));
   };
   const modules = fileURLToPath(new URL('./', workerUrl));
-  await add(modules, (await readdir(modules)).filter(name => /^(word-.*|doc-.*|font-.*|office-worker|office-math-.*|cfb-.*|office-image-.*|office-static-.*|office-bitmap|office-gdiplus|office-gdi-fonts|office-metafile(?:-[^/]+)?|(?:original|gif|jpeg|png|webp)-image|image-(?:delivery|exif)|sharp-(installation|runtime)|package-identity|png-animation|xlsx-zip|zip-inflate|xml-feed|opc-paths|symbol-maps|value-interner)\.js$/.test(name)));
+  await add(modules, (await readdir(modules)).filter(name => /^(word-.*|doc-.*|font-.*|embedded-(?:office-artifacts|document-payload)|legacy-.*|pptx-ole-native|pptx-package|pptx-xml|office-worker|office-math-.*|cfb-.*|office-image-.*|office-static-.*|office-bitmap|office-gdiplus|office-gdi-fonts|office-metafile(?:-[^/]+)?|(?:original|gif|jpeg|png|webp)-image|image-(?:delivery|exif)|sharp-(installation|runtime)|package-identity|png-animation|xlsx-.*|zip-inflate|xml-feed|opc-paths|symbol-maps|value-interner)\.js$/.test(name)));
   for (const asset of [SYMBOL_MAPS_FILE, ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE]) hash.update(await readFile(asset));
   return hash.digest('hex');
 }

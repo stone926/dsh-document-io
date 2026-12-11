@@ -79,7 +79,7 @@ export function worksheetDrawingInRange(drawing: { range?: string }, range?: Rec
   return !range || !!drawing.range && !!intersect(range, parseRange(drawing.range));
 }
 export function worksheetObjectNeedsDiagnostic(object: WorksheetObject) {
-  return !['shape-text', 'picture-anchors', 'shape-text-and-picture-anchors', 'chart-data', 'drawing-content', 'interpreted-via-comments', 'empty'].includes(object.coverage);
+  return !['shape-text', 'picture-anchors', 'shape-text-and-picture-anchors', 'chart-data', 'drawing-content', 'interpreted-via-comments', 'embedded-document', 'empty'].includes(object.coverage);
 }
 function worksheetObjectsInRange(objects: WorksheetObject[] | undefined, range: Rectangle) {
   return objects?.map(object => {
@@ -406,6 +406,7 @@ function worksheetRecords(
   const drawings = sheet?.objects?.flatMap(item => item.drawing?.textShapes ?? []) ?? [];
   const pictures = sheet?.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? [];
   const charts = sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? [];
+  const embeddedObjects = sheet?.objects?.flatMap(item => item.embeddedDocument ? [item.embeddedDocument] : []) ?? [];
   let startLine: number;
   let endLine: number;
   const selectionDetails = omitSheetMarker
@@ -500,6 +501,32 @@ function worksheetRecords(
         [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     }
   }
+  const embeddedLines: { sourceId: string; uri: string; format: string; line: number; inline: boolean }[] = [];
+  for (const embedded of embeddedObjects) {
+    const boundDoc = options.embeddedDocuments?.get(embedded.sourceId);
+    if (!boundDoc) continue;
+    const type = boundDoc.format.toUpperCase();
+    const details: string[] = [];
+    const decodedUri = (() => {
+      try { return decodeURIComponent(boundDoc.uri).toLowerCase(); } catch { return boundDoc.uri.toLowerCase(); }
+    })();
+    if (boundDoc.originalFilename && !decodedUri.includes(`/embedded/${boundDoc.originalFilename.toLowerCase()}`)) {
+      details.push(`name=${JSON.stringify(boundDoc.originalFilename)}`);
+    }
+    if (boundDoc.sheetNames?.length) {
+      const shown = boundDoc.sheetNames.slice(0, 4).map(s => JSON.stringify(s)).join(', ');
+      const more = boundDoc.sheetNames.length > 4 ? ` (+${boundDoc.sheetNames.length - 4} more)` : '';
+      details.push(`sheets: ${shown}${more}`);
+    }
+    const full = details.length ? `[embedded ${type} ${boundDoc.uri}; ${details.join('; ')}]` : `[embedded ${type} ${boundDoc.uri}]`;
+    const bare = `[embedded ${type} ${boundDoc.uri}]`;
+    const line = full.length <= maxLine ? full : bare.length <= maxLine ? bare : `[embedded ${type}]`;
+    const inline = line.includes(boundDoc.uri);
+    const lineNo = trackAppend(line, `sheet:${index}:embedded:${embeddedLines.length + 1}`,
+      [{ sheet: name, range: selection.range ?? range, coordinateSpace: 'worksheet-cell' }]);
+    reading.endLine = lineNo;
+    embeddedLines.push({ sourceId: embedded.sourceId, uri: boundDoc.uri, format: boundDoc.format, line: lineNo, inline });
+  }
   const finalizeEmpty = () => {
     if (omitSheetMarker && startLine === 0) {
       const emptyLine = trackAppend(`[Empty range ${selection.range ?? range ?? 'selection'}]`, `sheet:${index}:empty`,
@@ -512,7 +539,7 @@ function worksheetRecords(
   };
   if (!box) {
     finalizeEmpty();
-    return { reading, cuts: 0, followers: 0, drawingCuts, selectionDetails };
+    return { reading, cuts: 0, followers: 0, drawingCuts, selectionDetails, embeddedLines };
   }
   const byRow = new Map<number, Set<number>>();
   const anchors = new Map<string, GridMerge>();
@@ -597,7 +624,7 @@ function worksheetRecords(
   }
   finalizeEmpty();
   reading.merges.sort((a, b) => a.firstRow - b.firstRow || a.lastRow - b.lastRow);
-  return { reading, cuts, followers, drawingCuts, selectionDetails };
+  return { reading, cuts, followers, drawingCuts, selectionDetails, embeddedLines };
 }
 
 export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
@@ -646,13 +673,15 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
     warnings.push(`Normalization stored style-only blank cell records outside the content extent; they are excluded from the grid extent: ${details.join('; ')}.`);
   }
   const selectionDetails: string[] = [];
+  const embeddedLines: { sourceId: string; uri: string; format: string; line: number; inline: boolean }[] = [];
   for (const sheet of sheets) {
     if (!sheet.expanded) continue;
-    const { reading, cuts, followers, drawingCuts, selectionDetails: details } = worksheetRecords(
+    const { reading, cuts, followers, drawingCuts, selectionDetails: details, embeddedLines: sheetEmbedded } = worksheetRecords(
       sheet, selection, raw.sheets.length, config, prefix, append, explicitRange,
     );
     projected.push(reading);
     if (details.length) selectionDetails.push(...details);
+    if (sheetEmbedded.length) embeddedLines.push(...sheetEmbedded);
     cutCount += cuts;
     followerCount += followers;
     drawingCutCount += drawingCuts;
@@ -665,7 +694,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   if (cutCount) warnings.push('Long cells have explicitly marked previews. Full values and comments are available in the cell JSON resources.');
   if (drawingCutCount) warnings.push('Long drawing paragraphs have explicitly marked previews. Full text is available in the worksheet JSON resources.');
   if (followerCount) warnings.push(`Stored merged follower content remains in cell audit; ${followerCount} stored values are omitted from the reading.`);
-  return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', sheets: projected, unreadSheets, hasFormulas,
+  return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', sheets: projected, unreadSheets, hasFormulas, embeddedLines,
     ...(selectionDetails.length ? { selectionDetails: selectionDetails.join('; ') } : {}),
     index: { serializerVersion: CELL_RECORDS_VERSION, totalLines: lines.length, blocks },
     serializerVersion: CELL_RECORDS_VERSION, warnings, coverage: { ...raw.coverage, projection: 'worksheet-cell-records',

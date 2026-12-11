@@ -172,7 +172,7 @@ test('an unnamed embedded presentation keeps its address across repeated verifie
   const args = { source, format: 'pptx' };
   const page = await service.readResource({ ...args, page: 1 });
   const firstChild = page.references.find(ref => ref.uri?.includes('/embedded/')).uri;
-  assert.match(firstChild, /^docio:\/\/report\.pptx\/embedded\/[a-f0-9]{12}\.pptx\/versions\/1\/reading\.txt$/u);
+  assert.match(firstChild, /^docio:\/\/report\.pptx\/embedded\/[a-f0-9]{6}\.pptx\/versions\/1\/reading\.txt$/u);
   const modelPage = await service.readResource({ ...args, page: 1, modelRead: true });
   const stableChild = firstChild.replace('/versions/1/reading.txt', '');
   assert.ok(modelPage.references.some(reference => reference.uri === stableChild));

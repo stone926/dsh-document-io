@@ -6,12 +6,13 @@ import { jsonBytes, parseResourceUri } from './resource-registry.js';
 import { projectWorkbook, workbookAudit } from './grid.js';
 import { recalculateWorkbook } from './workbook-recalculator.js';
 import { mergeFrozenRangeCells, mergeRecalculatedWorkbook } from './workbook-results.js';
-import { asText, fail, label, readingExtractionAlerts } from './resource-projection-utils.js';
+import { asText, fail, label, readingExtractionAlerts, ref } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
+import { prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from './embedded-office-resources.js';
 import { readWorkbookEvidence, storeWorkbookEvidence } from './workbook-evidence.js';
 import { gridCoverageAlert } from './reading-semantics.js';
 import { takeDecodedStructure } from './decoded-structure.js';
-import type { LineExtent } from './reading-facts.js';
+import { lineRange, type LineExtent } from './reading-facts.js';
 import { followsDocumentAlias, READING_VERSION } from './resource-binding.js';
 import { RECALCULATED_WORKBOOK, workbookAuditRoute, workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRoute,
   worksheetDirectory, worksheetReadingRoute } from './workbook-routes.js';
@@ -23,15 +24,16 @@ import { detailSelection, frozenDetail, normalizeWorkbookSelection, readFrozenSh
 export { workbookDetail } from './workbook-resource-detail.js';
 export { workbookDetailRoute, workbookReadingRoute, workbookRoute, workbookSelectionSidecarRoute, worksheetReadingRoute } from './workbook-routes.js';
 
-type WorkbookSelectionResources = WorkbookReadingResources & Pick<DocumentResources, 'service' | 'flights'>;
+type WorkbookSelectionResources = WorkbookReadingResources & Pick<DocumentResources, 'service' | 'flights' | 'bind'>;
 type WorkbookRecalculationResources = WorkbookSelectionResources & Pick<DocumentResources, 'ensureUnit' | 'project'>;
 
 function workbookGrid(config: DocumentConfig, state: ResourceState, book: WorkbookIR, route: string,
-  alerts: ResourceAlert[], selection: Selection) {
+  alerts: ResourceAlert[], selection: Selection, embeddedById?: ReadonlyMap<string, EmbeddedOfficeReference>) {
   const grid = projectWorkbook(book, { ...(state.recipe.grid ?? config.grid), selection,
     maxLineChars: state.recipe.lineWidth ?? config.readMaxLineLength, maxViewBytes: config.maxViewBytes,
     maxRangeCells: config.maxRangeCells, maxSelectedCells: config.maxSelectedCells, maxAuditBytes: config.maxArtifactBytes,
-    workbookFormat: state.format === 'xlsx' ? 'xlsx' : 'xls', route });
+    workbookFormat: state.format === 'xlsx' ? 'xlsx' : 'xls', route,
+    ...(embeddedById?.size ? { embeddedDocuments: embeddedById } : {}) });
   alerts.push(...grid.warnings.map(gridCoverageAlert));
   if (selection.sheet && grid.hasFormulas) {
     alerts.push({
@@ -60,13 +62,19 @@ function workbookGrid(config: DocumentConfig, state: ResourceState, book: Workbo
 
 export function projectWorkbookResources(
   config: DocumentConfig, state: ResourceState, book: WorkbookIR, prefix: string, alerts: ResourceAlert[],
+  embeddedById?: ReadonlyMap<string, EmbeddedOfficeReference>,
 ) {
-  const { lines, index: { blocks }, coverage, sheets, unreadSheets } =
-    workbookGrid(config, state, book, prefix + 'reading.txt', alerts, {});
+  const { lines, index: { blocks }, coverage, sheets, unreadSheets, embeddedLines } =
+    workbookGrid(config, state, book, prefix + 'reading.txt', alerts, {}, embeddedById);
   const sheetSpans = sheets.map(sheet => ({
     unit: sheet.index, startLine: sheet.startLine, endLine: sheet.endLine, label: sheet.name,
   }));
-  return { lines, blocks, coverage, sheets, unreadSheets, sheetSpans };
+  const embeddedReferences = embeddedLines.map(item => ({
+    ...ref(item.uri, `Embedded ${item.format.toUpperCase()} document`, 'text'),
+    inline: item.inline,
+    lines: [lineRange(item.line)],
+  }));
+  return { lines, blocks, coverage, sheets, unreadSheets, sheetSpans, embeddedReferences };
 }
 
 function assertWorkbookNames(state: ResourceState, names: string[]) {
@@ -132,16 +140,21 @@ function selectionFromRoute(owner: WorkbookReadingResources, state: ResourceStat
 
 function worksheetProjection(
   owner: WorkbookReadingResources, state: ResourceState, book: WorkbookIR, selection: Selection, route: string,
-  alerts: ResourceAlert[],
+  alerts: ResourceAlert[], embeddedById?: ReadonlyMap<string, EmbeddedOfficeReference>,
 ): TextResource {
-  const grid = workbookGrid(owner.config, state, book, route, alerts, selection);
+  const grid = workbookGrid(owner.config, state, book, route, alerts, selection, embeddedById);
   const sheet = grid.sheets[0];
   if (!sheet) fail('RESOURCE_NOT_FOUND', 'The selected workbook object has no worksheet reading.');
+  const references = grid.embeddedLines.map(item => ({
+    ...ref(item.uri, `Embedded ${item.format.toUpperCase()} document`, 'text'),
+    inline: item.inline,
+    lines: [lineRange(item.line)],
+  }));
   return {
     type: 'text', lines: grid.lines, blocks: grid.index.blocks, workbookSheets: grid.sheets,
     ...(grid.unreadSheets.length ? { unreadSheets: grid.unreadSheets } : {}),
     selection: label(state.format, undefined, selection), coverage: grid.coverage,
-    representation: (book.recalculation ? 'recalculated-' : '') + 'worksheet-cell-records-v1', references: [], alerts,
+    representation: (book.recalculation ? 'recalculated-' : '') + 'worksheet-cell-records-v1', references, alerts,
     units: { kind: 'sheet', total: book.sheets.length, spans: [
       { unit: sheet.index, label: sheet.name, startLine: sheet.startLine, endLine: sheet.endLine },
     ] }, processedUnits: 1, totalUnits: 1,
@@ -166,14 +179,15 @@ function worksheetGridLeaf(reading: TextResource): TextResource {
 }
 
 async function freezeWorksheet(owner: WorkbookReadingResources, state: ResourceState, book: WorkbookIR,
-  selection: Selection, prefix: string, metadata?: ParseMetadata, signal?: AbortSignal) {
+  selection: Selection, prefix: string, metadata?: ParseMetadata, signal?: AbortSignal,
+  embeddedById?: ReadonlyMap<string, EmbeddedOfficeReference>) {
   const sheetNames = workbookNames(state, book);
   const index = sheetNames.indexOf(selection.sheet!) + 1;
   if (!index) fail('INVALID_ARGUMENT', 'Requested sheet does not exist. Use an exact name from the workbook inventory.');
   const directory = worksheetDirectory(index, selection.range, prefix);
   const route = directory + 'reading.txt';
   const alerts = metadata ? readingExtractionAlerts(metadata) : [];
-  const reading = worksheetProjection(owner, state, book, selection, route, alerts);
+  const reading = worksheetProjection(owner, state, book, selection, route, alerts, embeddedById);
   const evidence = { ...await storeWorkbookEvidence(owner.registry, state, { ...book, selection }, signal), selection };
   const grid = worksheetGridLeaf(reading);
   reading.workbookEvidence = evidence;
@@ -250,7 +264,7 @@ export async function ensureWorkbookSelection(owner: WorkbookSelectionResources,
     const existingRoute = existingIndex ? routeFor(existingIndex, 'reading.txt') : undefined;
     if (existingRoute && fresh.resources[existingRoute]) return { state: fresh, index: existingIndex };
     assertWorkbookReadingPolicy(owner, fresh);
-    let book: WorkbookIR, metadata: ParseMetadata | undefined;
+    let book: WorkbookIR, metadata: ParseMetadata | undefined, embedded: EmbeddedOfficeReference[] = [];
     if (prefix) {
       if (!fresh.resources[RECALCULATED_WORKBOOK + 'reading.txt']) {
         fail('RESOURCE_NOT_FOUND', 'Read the recalculated worksheet URI to establish its reading.');
@@ -264,7 +278,9 @@ export async function ensureWorkbookSelection(owner: WorkbookSelectionResources,
         parserFingerprint: fresh.recipe.backend ?? undefined, signal: sharedSignal }, { forPublication: true });
       book = takeDecodedStructure(parsed.artifacts['document.json']!) as WorkbookIR;
       metadata = parsed.metadata;
+      embedded = await prepareEmbeddedOfficeReferences(owner, { ...bound, state: fresh }, parsed, sharedSignal);
     }
+    const embeddedById = embedded.length ? new Map(embedded.map(item => [item.sourceId, item])) : undefined;
     const names = workbookNames(fresh, book);
     const resolvedIndex = names.indexOf(selection.sheet!) + 1;
     if (!resolvedIndex) fail('INVALID_ARGUMENT', 'Requested sheet does not exist. Use an exact name from the workbook inventory.');
@@ -277,7 +293,7 @@ export async function ensureWorkbookSelection(owner: WorkbookSelectionResources,
         }
         current.parserFingerprint = metadata.parserFingerprint;
       }
-      await freezeWorksheet(owner, current, book, selection, prefix, metadata, sharedSignal);
+      await freezeWorksheet(owner, current, book, selection, prefix, metadata, sharedSignal, embeddedById);
       return { state: current, index: resolvedIndex };
     }, sharedSignal);
   }, signal).then(result => ({ state: result.state, route: routeFor(result.index, leaf) }));

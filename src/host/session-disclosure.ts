@@ -34,6 +34,13 @@ interface LineSpan {
   end: number;
 }
 
+export interface SeenImageRecord {
+  mount: string;
+  version: number;
+  route: string;
+  dpi?: number;
+}
+
 interface SessionFacts {
   headers: Set<string>;
   explores: Set<string>;
@@ -43,6 +50,7 @@ interface SessionFacts {
   seenVersions: Map<string, Set<number>>;
   versionHistoryHelpShown: boolean;
   seenLineRanges: Map<string, LineSpan[]>;
+  seenImages: Map<string, { dpi?: number }>;
 }
 
 interface ProjectionCache {
@@ -58,6 +66,7 @@ export interface PendingDelivery {
   route: string;
   isDocumentReading: boolean;
   isImage?: boolean;
+  deliveredImages?: SeenImageRecord[];
   disclosedHeader?: boolean;
   headerText?: string;
   hasExplore?: boolean;
@@ -86,6 +95,10 @@ const RESET_AGENT_SOURCES = new Set(['compact', 'clear', 'resume']);
 const ROOT_HEADER_PATTERN = /\(([^\n()]*); root docio:\/\/([^\s)]+)\)/u;
 const FOOTER_URI_PATTERN = /file_path="docio:\/\/([^"\s]+)"/u;
 const IMAGE_HEADER_URI_PATTERN = /; docio:\/\/([^\s)]+)\)/u;
+const SINGLE_IMAGE_PATTERN = /\([^()\n]*?(?: at ([1-9]\d*) DPI)?; docio:\/\/([^\s)]+)\)/u;
+const BATCH_IMAGE_HEADER_PATTERN = /\([^()\n]*?(?: at ([1-9]\d*) DPI)?; root docio:\/\/([^\s)]+)\)/u;
+const BATCH_IMAGE_ITEM_PATTERN = /; ([^\s)]+)\)$/u;
+const UNIT_IMAGE_ROUTE_PATTERN = /^(?:layout\/)?(pages|slides)\/([1-9]\d*)\/image\.png$/u;
 const NUMBERED_LINE_PATTERN = /^([1-9]\d*): /gmu;
 const DOC_FACT_HINT = /\b(?:\d+ (?:pages?|slides?|sheets?|sections?)|read through a converted |visual (?:object|asset)|drawing|without text layer|known losses)\b/u;
 
@@ -99,6 +112,7 @@ function emptyFacts(): SessionFacts {
     seenVersions: new Map(),
     versionHistoryHelpShown: false,
     seenLineRanges: new Map(),
+    seenImages: new Map(),
   };
 }
 
@@ -186,6 +200,72 @@ function addLineSpan(facts: SessionFacts, mount: string, version: number | undef
   facts.seenLineRanges.set(key, list);
 }
 
+function addSeenImage(facts: SessionFacts, mount: string, version: number | undefined, route: string, dpi?: number): void {
+  if (!route) return;
+  const key = `${mount}\0${version ?? 1}\0${route}`;
+  const existing = facts.seenImages.get(key);
+  if (!existing) {
+    facts.seenImages.set(key, dpi !== undefined ? { dpi } : {});
+    return;
+  }
+  if (existing.dpi === undefined || dpi === undefined) {
+    existing.dpi = undefined;
+  } else if (dpi > existing.dpi) {
+    existing.dpi = dpi;
+  }
+}
+
+function countImageBlocks(blocks: readonly ContentBlock[] | undefined): number {
+  if (!blocks?.length) return 0;
+  let count = 0;
+  for (const block of blocks) {
+    if (block.type === 'image') count += 1;
+  }
+  return count;
+}
+
+function absorbImageBlocksFromMessage(facts: SessionFacts, blocks: readonly ContentBlock[] | undefined): void {
+  if (!blocks?.length || countImageBlocks(blocks) === 0) return;
+  const firstText = blocks.find((b): b is Extract<ContentBlock, { type: 'text' }> => b.type === 'text' && typeof b.text === 'string')?.text;
+  if (!firstText || !firstText.includes('<type>image</type>')) return;
+
+  const single = SINGLE_IMAGE_PATTERN.exec(firstText);
+  if (single) {
+    const dpi = single[1] ? Number(single[1]) : undefined;
+    const parsed = parseDocioBody(single[2]!);
+    if (parsed?.route) {
+      addSeenImage(facts, parsed.mount, parsed.version ?? 1, parsed.route, dpi);
+    }
+    return;
+  }
+
+  const batchHeader = BATCH_IMAGE_HEADER_PATTERN.exec(firstText);
+  if (!batchHeader) return;
+  const batchDpi = batchHeader[1] ? Number(batchHeader[1]) : undefined;
+  const parsedRoot = parseDocioBody(batchHeader[2]!);
+  if (!parsedRoot) return;
+  const baseVersion = parsedRoot.version ?? 1;
+
+  for (let i = 0; i < blocks.length - 1; i += 1) {
+    const current = blocks[i];
+    const next = blocks[i + 1];
+    if (!current || current.type !== 'text' || typeof current.text !== 'string' || !next || next.type !== 'image') {
+      continue;
+    }
+    const itemMatch = BATCH_IMAGE_ITEM_PATTERN.exec(current.text.trim());
+    if (!itemMatch) continue;
+    const rawLocation = itemMatch[1]!;
+    if (rawLocation.startsWith('docio://')) {
+      const parsedItem = parseDocioBody(rawLocation.slice('docio://'.length));
+      if (parsedItem?.route) {
+        addSeenImage(facts, parsedItem.mount, parsedItem.version ?? baseVersion, parsedItem.route, batchDpi);
+      }
+    } else {
+      addSeenImage(facts, parsedRoot.mount, baseVersion, rawLocation, batchDpi);
+    }
+  }
+}
+
 function contentText(blocks: readonly ContentBlock[] | undefined): string {
   if (!blocks?.length) return '';
   let text = '';
@@ -202,7 +282,12 @@ function factKey(mount: string, version: number | undefined, routeOrBasis: strin
   return `${mount}\0${version ?? 0}\0${basis}`;
 }
 
-function absorbFromPending(facts: SessionFacts, text: string, pending: PendingDelivery): boolean {
+function absorbFromPending(
+  facts: SessionFacts,
+  text: string,
+  pending: PendingDelivery,
+  blocks?: readonly ContentBlock[],
+): boolean {
   if (!text.includes('<content>')) return false;
   if (pending.hasSourceChanged && !text.includes('(Note: The document content has changed.)')) {
     return false;
@@ -211,7 +296,31 @@ function absorbFromPending(facts: SessionFacts, text: string, pending: PendingDe
   if (pending.hasVersionHistoryHelp && text.includes('/versions')) {
     facts.versionHistoryHelpShown = true;
   }
-  if (pending.isImage) return true;
+  if (pending.isImage) {
+    if (!text.includes('<type>image</type>') || countImageBlocks(blocks) === 0) {
+      return false;
+    }
+    const deliveredCount = countImageBlocks(blocks);
+    if (pending.deliveredImages?.length) {
+      if (pending.deliveredImages.length === 1) {
+        const item = pending.deliveredImages[0]!;
+        if (text.includes(item.route)) {
+          addSeenImage(facts, item.mount, item.version, item.route, item.dpi);
+        }
+      } else if (deliveredCount >= pending.deliveredImages.length) {
+        for (const item of pending.deliveredImages) {
+          if (text.includes(item.route)) {
+            addSeenImage(facts, item.mount, item.version, item.route, item.dpi);
+          }
+        }
+      } else {
+        absorbImageBlocksFromMessage(facts, blocks);
+      }
+    } else {
+      absorbImageBlocksFromMessage(facts, blocks);
+    }
+    return true;
+  }
 
   const key = factKey(pending.mount, pending.version, pending.route);
   if (pending.isDocumentReading) {
@@ -240,7 +349,7 @@ function absorbFromPending(facts: SessionFacts, text: string, pending: PendingDe
   return true;
 }
 
-function absorbFromText(facts: SessionFacts, text: string): void {
+function absorbFromText(facts: SessionFacts, text: string, blocks?: readonly ContentBlock[]): void {
   if (!text.includes('<content>') || !text.includes('docio://')) return;
   if (text.includes('cachedValue{=FORMULA}')) facts.formulaLegend = true;
   if (text.includes('recalculatedValue{=FORMULA}')) facts.recalcFormulaLegend = true;
@@ -260,7 +369,10 @@ function absorbFromText(facts: SessionFacts, text: string): void {
   const version = parsedFooter?.version ?? parsedRoot?.version ?? parsedImage?.version ?? 1;
   addSeenVersion(facts, mount, version);
 
-  if (text.includes('<type>image</type>')) return;
+  if (text.includes('<type>image</type>')) {
+    absorbImageBlocksFromMessage(facts, blocks);
+    return;
+  }
 
   const route = parsedFooter?.route ?? (parsedRoot?.basis ? `${parsedRoot.basis}/reading.txt` : 'reading.txt');
   const basis = parsedRoot?.basis || routeDisclosureBasis(route);
@@ -355,9 +467,9 @@ export class SessionDisclosureTracker {
           if (!text) continue;
           const recorded = msg.toolCallId ? this.deliveredByCallId.get(msg.toolCallId) : undefined;
           if (recorded) {
-            absorbFromPending(cache.facts, text, recorded);
+            absorbFromPending(cache.facts, text, recorded, msg.content);
           } else {
-            absorbFromText(cache.facts, text);
+            absorbFromText(cache.facts, text, msg.content);
           }
         }
         cache.scannedCount = messages.length;
@@ -379,6 +491,7 @@ export class SessionDisclosureTracker {
       hasFormulaLegend?: boolean;
       sheetHeaderLines?: LineSpan;
       forceHeader?: boolean;
+      targetDpi?: number;
     },
   ): DocumentDisclosureFlags {
     const facts = this.resolveFacts(agent, false);
@@ -398,7 +511,42 @@ export class SessionDisclosureTracker {
     const skipWideSheetHeader = Boolean(
       options.sheetHeaderLines && facts && this.hasSeenLinesInFacts(facts, mount, version, route, options.sheetHeaderLines),
     );
-    return { header, explore, notes, formulaLegend, skipWideSheetHeader };
+    const { visibleImageUnits, visibleImageRoutes } = this.visibleImagesInFacts(facts, mount, version, options.targetDpi);
+    return {
+      header,
+      explore,
+      notes,
+      formulaLegend,
+      skipWideSheetHeader,
+      ...(visibleImageUnits.size ? { visibleImageUnits } : {}),
+      ...(visibleImageRoutes.size ? { visibleImageRoutes } : {}),
+    };
+  }
+
+  private visibleImagesInFacts(
+    facts: SessionFacts | undefined,
+    mount: string,
+    version: number | undefined,
+    targetDpi?: number,
+  ): { visibleImageUnits: Set<string>; visibleImageRoutes: Set<string> } {
+    const visibleImageUnits = new Set<string>();
+    const visibleImageRoutes = new Set<string>();
+    if (!facts || facts.seenImages.size === 0) {
+      return { visibleImageUnits, visibleImageRoutes };
+    }
+    const prefix = `${mount}\0${version ?? 1}\0`;
+    for (const [entryKey, record] of facts.seenImages) {
+      if (!entryKey.startsWith(prefix)) continue;
+      if (record.dpi !== undefined && targetDpi !== undefined && record.dpi < targetDpi) continue;
+      const imageRoute = entryKey.slice(prefix.length);
+      visibleImageRoutes.add(imageRoute);
+      const unitMatch = UNIT_IMAGE_ROUTE_PATTERN.exec(imageRoute);
+      if (unitMatch) {
+        const kind = unitMatch[1] === 'slides' ? 'slide' : 'page';
+        visibleImageUnits.add(`${kind}:${unitMatch[2]!}`);
+      }
+    }
+    return { visibleImageUnits, visibleImageRoutes };
   }
 
   private hasSeenLinesInFacts(
@@ -466,14 +614,14 @@ export class SessionDisclosureTracker {
     );
     if (hasLoggedProjection) {
       const probe = emptyFacts();
-      if (absorbFromPending(probe, text, pending)) {
+      if (absorbFromPending(probe, text, pending, blocks)) {
         pending.onDelivered?.();
       }
       return;
     }
 
     const facts = this.memoryBucket(pending.agent, true);
-    if (facts && absorbFromPending(facts, text, pending)) {
+    if (facts && absorbFromPending(facts, text, pending, blocks)) {
       pending.onDelivered?.();
     }
   }

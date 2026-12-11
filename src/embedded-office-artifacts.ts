@@ -7,7 +7,7 @@ export const MAX_EMBEDDED_OFFICE_DEPTH = DEFAULT_CONFIG.maxEmbeddedDepth;
 export const EMBEDDED_OFFICE_MANIFEST = 'embedded-documents.json';
 export const EMBEDDED_OFFICE_DIRECTORY = 'embedded-documents';
 export const EMBEDDED_OFFICE_SCHEMA = 'presentation-embedded-documents-v1';
-export const EMBEDDED_OFFICE_FORMATS = ['pptx', 'ppt', 'docx', 'doc', 'xls', 'xlsx'] as const;
+export const EMBEDDED_OFFICE_FORMATS = ['pptx', 'ppt', 'docx', 'doc', 'xls', 'xlsx', 'pdf'] as const;
 export type EmbeddedOfficeFormat = typeof EMBEDDED_OFFICE_FORMATS[number];
 
 export interface EmbeddedOfficePlacement {
@@ -26,6 +26,10 @@ export interface EmbeddedOfficePlacement {
   wrapper?: string;
   originalFilename?: string;
   uniqueOriginalFilename?: true;
+  documentTitle?: string;
+  hostTitle?: string;
+  semanticName?: string;
+  sheetNames?: string[];
 }
 
 export interface EmbeddedOfficeNameOccurrence {
@@ -66,6 +70,11 @@ export function isEmbeddedOfficePlacement(value: unknown, maxPartBytes = DEFAULT
     && (item.addressSha256 === undefined || typeof item.addressSha256 === 'string' && digest.test(item.addressSha256))
     && (item.originalFilename === undefined || isEmbeddedOfficeFilename(item.originalFilename))
     && (item.uniqueOriginalFilename === undefined || item.uniqueOriginalFilename === true && item.originalFilename !== undefined)
+    && (item.documentTitle === undefined || text(item.documentTitle, 160))
+    && (item.hostTitle === undefined || text(item.hostTitle, 160))
+    && (item.semanticName === undefined || isEmbeddedOfficeFilename(item.semanticName))
+    && (item.sheetNames === undefined || Array.isArray(item.sheetNames) && item.sheetNames.length <= 16
+      && item.sheetNames.every(name => text(name, 80)))
     && typeof item.packageSha256 === 'string' && digest.test(item.packageSha256)
     && item.file === `${EMBEDDED_OFFICE_DIRECTORY}/${item.sha256}.${item.format}`;
 }

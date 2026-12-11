@@ -4,7 +4,7 @@ import { hasZipSignature } from './xlsx-zip.js';
 
 const MAX_NAME_BYTES = 4096;
 const UTF16 = new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true });
-export type OlePackageWrapper = 'ole10native' | 'package-stream';
+export type OlePackageWrapper = 'ole10native' | 'package-stream' | 'contents-stream';
 interface NativePayload { data: Buffer; originalFilename?: string }
 
 function originalBasename(path: string): string | undefined {

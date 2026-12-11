@@ -203,8 +203,16 @@ export class WordDrawings implements DrawingReader {
     const crops = wordPictureCropContext(elements);
     const disposition = ctx.excluded ? 'excluded' : 'unresolved';
     if (embedded.length) {
+      const hostTitle = elements
+        .filter(node => node.local === 'docPr' || node.local === 'cNvPr')
+        .map(node => attr(node, 'title')?.trim() || attr(node, 'descr')?.trim() || attr(node, 'name')?.trim())
+        .find(Boolean)
+        ?.replace(/[\u0000-\u001f\u007f]+/gu, ' ')
+        .trim()
+        .slice(0, 120) || undefined;
       const records = embedded.map(node => ({ ...builder.targetInfo(node), progId: attr(node, 'ProgID') ?? null,
-        objectId: attr(node, 'ObjectID') ?? null, type: attr(node, 'Type') ?? null }));
+        objectId: attr(node, 'ObjectID') ?? null, type: attr(node, 'Type') ?? null,
+        ...(hostTitle ? { hostTitle } : {}) }));
       const object = builder.object(element, 'object', story, builder.fieldParent(story, parent),
         { disposition, excludedFromDefault: ctx.excluded, style: ctx.style, objects: records }, true);
       if (images.length) this.imageAsset(builder, object, images[0]!, 'preview', crops);

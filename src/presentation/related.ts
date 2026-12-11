@@ -1,6 +1,7 @@
 import type { ExploreResource, RelatedResource } from '../read-window-types.js';
 import type { ResourceReference } from '../resource-types.js';
 import { rangeInWindow } from '../reading-facts.js';
+import { parseResourceUri } from '../resource-uri.js';
 import { codePointLength, escapeLine, quote, truncate } from './escape.js';
 
 const RELATED_LIMIT = 6;
@@ -8,10 +9,22 @@ const RELATED_CHARACTERS = 400;
 const EXPLORE_LIMIT = 4;
 const EXPLORE_CHARACTERS = 420;
 
+function isVisibleImageReference(ref: ResourceReference, visibleImageRoutes: ReadonlySet<string> | undefined): boolean {
+  if (!visibleImageRoutes?.size || ref.kind !== 'image' || ref.status !== 'available') {
+    return false;
+  }
+  try {
+    return visibleImageRoutes.has(parseResourceUri(ref.uri).route);
+  } catch {
+    return false;
+  }
+}
+
 export function relatedInWindow(
   references: readonly ResourceReference[],
   first: number,
   last: number,
+  visibleImageRoutes?: ReadonlySet<string>,
 ): RelatedResource[] {
   const related = new Map<string, RelatedResource>();
   if (first > last) {
@@ -19,7 +32,9 @@ export function relatedInWindow(
   }
   for (const ref of references) {
     if (ref.status === 'available' && !ref.inline && ref.role === undefined && ref.scope !== 'document'
-      && ref.lines?.some(range => rangeInWindow(range, first, last)) && !related.has(ref.uri)) {
+      && ref.lines?.some(range => rangeInWindow(range, first, last))
+      && !isVisibleImageReference(ref, visibleImageRoutes)
+      && !related.has(ref.uri)) {
       related.set(ref.uri, { label: ref.label, kind: ref.kind, uri: ref.uri });
     }
   }

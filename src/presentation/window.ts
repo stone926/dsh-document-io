@@ -18,6 +18,8 @@ export interface DocumentDisclosureFlags {
   notes: boolean;
   formulaLegend?: boolean;
   skipWideSheetHeader?: boolean;
+  visibleImageUnits?: ReadonlySet<string>;
+  visibleImageRoutes?: ReadonlySet<string>;
 }
 
 export interface WindowOptions {
@@ -116,8 +118,11 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       : undefined;
     const eligibleNotes = notesInWindow(pool, {
       first: offset, last, units, part, showDocument: showNotes, showFormulaLegend,
+      visibleImageUnits: options.disclosure?.visibleImageUnits,
     });
-    const eligibleRelated = relatedInWindow(candidate.references, offset, last);
+    const eligibleRelated = relatedInWindow(
+      candidate.references, offset, last, options.disclosure?.visibleImageRoutes,
+    );
     const bare = {
       kind: 'docio-text' as const,
       schemaVersion: 5 as const,

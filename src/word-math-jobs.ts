@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { DEFAULT_CONFIG } from './config.js';
+import { chooseEmbeddedSemanticName, detectEmbeddedDocumentPayload } from './embedded-document-payload.js';
 import { equationHash } from './word-equation-stream.js';
 import { EMBEDDED_OBJECT_LIMIT, readEmbeddedObject, type EmbeddedResult } from './word-embedded-object.js';
 import { DocumentError } from './errors.js';
@@ -6,6 +9,7 @@ import { convertEqField } from './word-eq.js';
 import { applyWordOmml } from './word-omml.js';
 import type { Attributes, WordGraphBuilder } from './word-graph-builder.js';
 import type { WordPackage } from './word-package.js';
+import type { WordEmbeddedDocumentInfo } from './word-types.js';
 import { reportWordSymbolConflicts, type Materialized } from './word-symbols.js';
 import { stripWordSpace } from './word-text-space.js';
 
@@ -35,40 +39,84 @@ export function materializeWordEquations(builder: WordGraphBuilder, extra: Mater
 }
 
 export async function materializeEmbeddedObjects(builder: WordGraphBuilder, embedded: readonly EmbeddedJob[], pkg: WordPackage, packageSha256: string): Promise<void> {
-  const decoded = new Map<string, { item: EmbeddedResult; bytes?: number; sha256?: string }>();
+  const decoded = new Map<string, { item: EmbeddedResult; bytes?: number; sha256?: string; docInfo?: WordEmbeddedDocumentInfo }>();
+  const docBudgetBytes = Math.min(DEFAULT_CONFIG.maxInputBytes, 32 * 1024 * 1024);
   for (const job of embedded) {
     const attributes = job.object.attributes;
     const all: Attributes[] = [], math: Attributes[] = [], other: Attributes[] = [], sources: Attributes[] = [], formulas: string[] = [];
     let incomplete = false;
+    let detectedDoc: WordEmbeddedDocumentInfo | undefined;
     for (const evidence of job.evidence) {
-      const { part, record } = evidence, key = JSON.stringify([part, record.progId, record.target]);
+      const { part, record } = evidence, key = JSON.stringify([part, record.progId, record.target, record.hostTitle]);
       let cached = decoded.get(key);
       if (!cached) {
         let payload: Buffer | undefined, sha256: string | undefined;
+        let docPayload: Buffer | undefined;
         const size = part === undefined ? undefined : pkg.partMap.get(part)?.bytes;
         if (part !== undefined && size !== undefined) {
           try {
-            if (size > EMBEDDED_OBJECT_LIMIT) sha256 = await pkg.hashPart(part);
-            else {
+            if (size > EMBEDDED_OBJECT_LIMIT) {
+              sha256 = await pkg.hashPart(part);
+              if (size <= docBudgetBytes) docPayload = pkg.bytesSync(part);
+            } else {
               payload = pkg.bytesSync(part);
+              docPayload = payload;
               sha256 = equationHash(payload);
             }
           } catch (error) { if (!(error instanceof DocumentError) || error.code === 'FS_ABORTED') throw error; }
         }
         const item = readEmbeddedObject(record.progId ?? null, record.target ?? null, sha256 ? size : undefined, payload, sha256,
           builder.origin === 'normalized' ? 'normalized' : 'original');
-        cached = { item, bytes: size, sha256 };
+        let docInfo: WordEmbeddedDocumentInfo | undefined;
+        if (!item.isEquation && docPayload && part !== undefined) {
+          try {
+            const detected = await detectEmbeddedDocumentPayload(docPayload, DEFAULT_CONFIG);
+            if (detected && detected !== 'standalone-chart' && detected.format) {
+              const docSha256 = createHash('sha256').update(detected.data).digest('hex');
+              const hostTitle = typeof record.hostTitle === 'string' ? record.hostTitle : undefined;
+              const semanticName = chooseEmbeddedSemanticName({
+                format: detected.format,
+                digest: docSha256,
+                originalFilename: detected.originalFilename,
+                documentTitle: detected.documentTitle,
+                hostTitle,
+                sheetNames: detected.sheetNames,
+              });
+              docInfo = {
+                format: detected.format,
+                part,
+                sha256: docSha256,
+                bytes: detected.data.length,
+                ...(detected.wrapper ? { wrapper: detected.wrapper } : {}),
+                ...(detected.originalFilename ? { originalFilename: detected.originalFilename } : {}),
+                ...(detected.documentTitle ? { documentTitle: detected.documentTitle } : {}),
+                ...(hostTitle ? { hostTitle } : {}),
+                ...(detected.sheetNames?.length ? { sheetNames: detected.sheetNames } : {}),
+                semanticName,
+              };
+            }
+          } catch (error) {
+            if (!(error instanceof DocumentError) || error.code === 'FS_ABORTED') throw error;
+          }
+        }
+        cached = { item, bytes: size, sha256, ...(docInfo ? { docInfo } : {}) };
         decoded.set(key, cached);
       }
-      const { item } = cached, result = item.result;
-      if (item.issue) Object.assign(evidence.issue, item.issue);
-      else builder.dropped.add(evidence.issue);
-      incomplete ||= item.incomplete;
+      const { item, docInfo } = cached, result = item.result;
+      if (docInfo && !detectedDoc) {
+        detectedDoc = docInfo;
+        builder.dropped.add(evidence.issue);
+      } else if (item.issue) {
+        Object.assign(evidence.issue, item.issue);
+      } else {
+        builder.dropped.add(evidence.issue);
+      }
+      if (!docInfo) incomplete ||= item.incomplete;
       formulas.push(item.formula);
       all.push(result);
       (item.isEquation ? math : other).push(result);
       const axmath = String(evidence.record.progId ?? '').toLowerCase() === 'equation.axmath';
-      if (cached.sha256 && (axmath || (result.diagnostics as unknown[] | undefined)?.length || result.status === 'unavailable')) {
+      if (cached.sha256 && (axmath || docInfo || (result.diagnostics as unknown[] | undefined)?.length || result.status === 'unavailable')) {
         sources.push({ part: evidence.part, origin: builder.origin, packageSha256: packageSha256, bytes: cached.bytes,
           sha256: cached.sha256, mediaType: 'application/octet-stream', encoding: 'package-part' });
       }
@@ -76,8 +124,10 @@ export async function materializeEmbeddedObjects(builder: WordGraphBuilder, embe
     attributes.embeddedMath = math;
     if (other.length) attributes.embeddedObjects = other;
     if (sources.length) attributes.embeddedSources = sources;
+    if (detectedDoc) attributes.embeddedDocument = detectedDoc;
     if (!all.some(result => 'text' in result)) {
       builder.dropped.add(job.representation);
+      if (detectedDoc) attributes.disposition = 'represented';
       continue;
     }
     const last = job.evidence[job.evidence.length - 1]!.issue;

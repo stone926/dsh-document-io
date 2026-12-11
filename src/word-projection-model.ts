@@ -317,6 +317,48 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
         ...parts.map(part => ({ ...part, anchoredTo: anchorParagraphId })),
         { text: '\n', ids: [object.sourceId], generated: true, anchoredTo: anchorParagraphId }];
     };
+    const boundEmbedded = ctx.options.embeddedDocuments?.get(object.sourceId);
+    if (boundEmbedded && !ctx.portable) {
+      const type = boundEmbedded.format.toUpperCase();
+      const details: string[] = [];
+      const decodedUri = (() => {
+        try { return decodeURIComponent(boundEmbedded.uri).toLowerCase(); } catch { return boundEmbedded.uri.toLowerCase(); }
+      })();
+      if (boundEmbedded.originalFilename && !decodedUri.includes(`/embedded/${boundEmbedded.originalFilename.toLowerCase()}`)) {
+        details.push(`name=${JSON.stringify(boundEmbedded.originalFilename)}`);
+      }
+      if (boundEmbedded.sheetNames?.length) {
+        const shown = boundEmbedded.sheetNames.slice(0, 4).map(name => JSON.stringify(name)).join(', ');
+        const more = boundEmbedded.sheetNames.length > 4 ? ` (+${boundEmbedded.sheetNames.length - 4} more)` : '';
+        details.push(`sheets: ${shown}${more}`);
+      }
+      const evidenceUris: string[] = [boundEmbedded.uri];
+      const evidenceRoutes: string[] = [];
+      ctx.refs.set(boundEmbedded.uri, {
+        status: 'available',
+        uri: boundEmbedded.uri,
+        reason: null,
+        label: `Embedded ${type} document`,
+        kind: 'text',
+      });
+      if (asset) {
+        const previewRoute = wordObjectImageRoute(object.route);
+        const previewUri = ref(ctx, previewRoute, `Embedded ${type} preview`, 'image');
+        details.push(`preview ${previewRoute}`);
+        evidenceUris.push(previewUri);
+        evidenceRoutes.push(previewRoute);
+      }
+      const label = details.length
+        ? `[embedded ${type} ${boundEmbedded.uri}; ${details.join('; ')}]`
+        : `[embedded ${type} ${boundEmbedded.uri}]`;
+      return wrapFloating([{
+        text: label,
+        ids: [object.sourceId],
+        generated: true,
+        evidenceUris,
+        ...(evidenceRoutes.length ? { evidenceRoutes } : {}),
+      }]);
+    }
     if (asset) {
       const formula = reasons.some(isFormulaIssue) || Array.isArray(attr.embeddedMath) && attr.embeddedMath.length > 0;
       return wrapFloating([previewMarker(object, ctx, reasons.length ? { message: reasons.join(' | '), formula } : undefined)]);

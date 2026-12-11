@@ -1,5 +1,6 @@
 import { hash, jsonBytes } from './resource-registry.js';
 import { aborted, DocumentError } from './errors.js';
+import { chooseEmbeddedSemanticName } from './embedded-document-payload.js';
 import { EMBEDDED_OFFICE_MANIFEST, MAX_EMBEDDED_OFFICE_DEPTH, embeddedOfficeArtifactKey,
   parseEmbeddedOfficeManifest } from './embedded-office-artifacts.js';
 import type { EmbeddedOfficePlacement } from './embedded-office-artifacts.js';
@@ -41,8 +42,8 @@ export async function displayEmbeddedOfficeLinks(
       for (let number = start; number <= end; number++) {
         const index = number - first;
         const line = lines[index]!;
-        if ((line.startsWith('[embedded ') && line.endsWith(` ${original}]`))
-          || (resource.representation === 'embedded-office-index-v1' && line.endsWith(` ${original}`))) {
+        if ((line.startsWith('[embedded ') && (line.includes(` ${original}]`) || line.includes(` ${original}; `)))
+          || (resource.representation === 'embedded-office-index-v1' && (line.endsWith(` ${original}`) || line.includes(` ${original} (`)))) {
           lines[index] = line.replace(original, uri);
         }
       }
@@ -87,24 +88,43 @@ export async function prepareEmbeddedOfficeReferences(owner: Pick<DocumentResour
   const references: EmbeddedOfficeReference[] = [];
   for (const placement of parseEmbeddedOfficeManifest(manifest, owner.config?.maxInputBytes, owner.config?.maxArchiveEntries)) {
     aborted(signal);
-    const { page, format, sha256, bytes, addressSha256 } = placement;
+    const { page, format, sha256, bytes, addressSha256, relatedPart, sourceId, originalFilename, documentTitle, hostTitle, sheetNames } = placement;
     const ordinal = (ordinals.get(page) ?? 0) + 1;
     ordinals.set(page, ordinal);
     const key = embeddedOfficeArtifactKey(placement);
-    const filename = placement.uniqueOriginalFilename ? placement.originalFilename : undefined;
-    const address = filename ? ['filename', filename] : ['payload', addressSha256 ?? sha256];
+    const filename = placement.uniqueOriginalFilename ? originalFilename : undefined;
+    const semanticName = placement.semanticName ?? chooseEmbeddedSemanticName({
+      format,
+      digest: addressSha256 ?? sha256,
+      originalFilename,
+      documentTitle,
+      hostTitle,
+      sheetNames,
+    });
+    const address = filename
+      ? ['filename', filename]
+      : relatedPart
+        ? ['part', relatedPart]
+        : ['source', sourceId];
     const identity = hash(jsonBytes([parent.sourceIdentity, parentAlias, format, address]));
     let uri = aliases.get(identity);
     if (!uri) {
       const payload = parsed.artifacts[key];
       if (!Buffer.isBuffer(payload)) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Embedded Office source artifact is missing.');
-      const displayLabel = filename ?? `slide ${page} embedded object ${ordinal}.${format}`;
+      const displayLabel = originalFilename ?? semanticName;
       const source: ResourceSource = {
         sourcePath: `${parent.sourcePath} — ${displayLabel}`,
         sourceIdentity: identity,
         sourceHash: sha256, world: parent.world, scope: parent.scope,
-        embedding: { root: { sourcePath, sourceIdentity, sourceHash, world }, depth, bytes, parentAlias,
-          ...(filename && { filename }), ...(addressSha256 && { addressSha256 }) },
+        embedding: {
+          root: { sourcePath, sourceIdentity, sourceHash, world },
+          depth,
+          bytes,
+          parentAlias,
+          ...(filename && { filename }),
+          semanticName,
+          ...(addressSha256 && { addressSha256 }),
+        },
       };
       const registered = await owner.bind({ source: embeddedOfficeSource(bound.source, source, async () => payload), format, signal });
       if (registered.state.format !== format || registered.state.source.sourceIdentity !== identity) {
@@ -113,7 +133,7 @@ export async function prepareEmbeddedOfficeReferences(owner: Pick<DocumentResour
       uri = resourceUri(owner.registry.addressName(registered.state.mount), 'reading.txt', registered.version);
       aliases.set(identity, uri);
     }
-    references.push({ ...placement, ordinal, uri });
+    references.push({ ...placement, semanticName, ordinal, uri });
   }
   return references;
 }

@@ -24,7 +24,8 @@ export function writeWordBuild(graph: WordGraph, request: WordBuildRequest, maxA
   const parts = (graph.inventory as { parts?: WordPart[] } | undefined)?.parts;
   const deferred = request.deferLargeBody && Array.isArray(parts)
     && parts.some(part => part.name === graph.source?.mainPart && part.bytes >= LARGE_WORD_PART_BYTES);
-  if (request.skipReading || deferred) {
+  const hasEmbeddedDocuments = graph.objects.some(object => object.attributes.embeddedDocument !== undefined);
+  if (request.skipReading || deferred || hasEmbeddedDocuments) {
     if (!request.evidence) result.metadataKnownLoss = wordMetadataKnownLoss(graph, wordReadingOptions(request.reading));
     return result;
   }

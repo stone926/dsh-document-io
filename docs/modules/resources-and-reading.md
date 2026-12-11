@@ -15,7 +15,7 @@
   - 首次观察到来源字节变化前，返回地址保持未版本化别名；变化之后默认返回锁定版本号的地址（`docio://<alias>/versions/<N>/<route>`）。
   - `docio://<alias>/versions` 分页列出已提交版本（含状态、触发原因、观测时间、字节大小、短 SHA-256、单元计数与版本根 URI），仅做来源权限探测与索引读取，不触发解析。
 - 绑定状态包含阅读配方（`ReadingRecipe`：`version`、行宽、`renderDpi`、`officeInputPolicy`、`grid`、后端指纹及 Office 代次）。恢复模式和字符规则版本也属于配方。从原路径或当前别名访问时，模式切换登记下一版。旧版入口按冻结的配方派生内容，窗口从首次阅读起便返回带版本号的续读地址。
-- PPTX 中的嵌入 Office 文档挂载在 `<parent>/embedded/<name>`，递归深度受 `maxEmbeddedDepth`（默认 `4`）控制，在 `parseResourceUri` 与提取层共享校验，访问时重新授权最外层来源。
+- PPTX、Word 与 XLSX 中的嵌入 Office/PDF 文档（支持 `pptx`、`ppt`、`docx`、`doc`、`xls`、`xlsx`、`pdf`，含 `Ole10Native`、`Package` 与 CFB `CONTENTS` 流解包）挂载在 `<parent>/embedded/<name>`，递归深度受 `maxEmbeddedDepth`（默认 `4`）控制，在 `parseResourceUri` 与提取层共享校验，访问时重新授权最外层来源。嵌入别名按 `L1 原文件名 → L2 包内文档标题 → L3 宿主对象非默认标题 → L4 非默认工作表名` 依次选取，无有效语义名时使用首次内容的 6 位短指纹；挂载前做大小写不敏感重名检测，不重名直接挂载，重名追加自增序号（`-2`、`-3`），并在注册表持久化 `identity → alias` 指针，同一嵌入件后续内容变化时沿用原挂载别名递增版本号而不重命名。
 - `parseResourceUri` 将合法 URI 归类为三级节点（Level A 文档/版本/嵌入/基线根、Level B 结构单元/对象容器、Level C 终端叶），折叠路由段多余连续斜线，并对 `<mount>` 中的未编码空格与括号执行幂等重编码匹配；图像叶多 DPI 变体按 `dpi` 保存在 `ImageResource.variants` 中，公开路由统一为规范 `<base>/image.png`。
 
 ## 结构化阅读事实与窗口候选

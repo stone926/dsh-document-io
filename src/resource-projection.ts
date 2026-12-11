@@ -169,6 +169,69 @@ function distinctReferences(references: ResourceReference[]): ResourceReference[
   return result;
 }
 
+const GENERIC_EMBEDDED_TITLE = /^(?:object|picture|image|graphic|shape|embedded(?:\s+\w+)?)\s*\d*$/iu;
+
+function cleanEmbeddedTitle(value: string | undefined): string | undefined {
+  const trimmed = value?.replace(/[\r\n\t]+/gu, ' ').trim();
+  if (!trimmed || GENERIC_EMBEDDED_TITLE.test(trimmed)) return undefined;
+  return trimmed.length > 60 ? `${trimmed.slice(0, 59)}…` : trimmed;
+}
+
+function embeddedMetaDetails(
+  doc: EmbeddedOfficeReference,
+  previewRoute: string | undefined,
+  previewUnavailable: boolean,
+  previewTitle?: string,
+): string[] {
+  const parts: string[] = [];
+  const decodedUri = (() => {
+    try { return decodeURIComponent(doc.uri).toLowerCase(); } catch { return doc.uri.toLowerCase(); }
+  })();
+  if (doc.originalFilename && !decodedUri.includes(`/embedded/${doc.originalFilename.toLowerCase()}`)) {
+    parts.push(`name=${JSON.stringify(doc.originalFilename)}`);
+  } else {
+    const title = cleanEmbeddedTitle(doc.documentTitle ?? previewTitle);
+    if (title && !decodedUri.includes(`/embedded/${title.toLowerCase()}`)) {
+      parts.push(`title=${JSON.stringify(title)}`);
+    }
+  }
+  if (doc.sheetNames?.length) {
+    const shown = doc.sheetNames.slice(0, 4).map(name => JSON.stringify(name)).join(', ');
+    const more = doc.sheetNames.length > 4 ? ` (+${doc.sheetNames.length - 4} more)` : '';
+    parts.push(`sheets: ${shown}${more}`);
+  }
+  if (previewRoute) {
+    parts.push(`preview ${previewRoute}`);
+  } else if (previewUnavailable) {
+    parts.push('preview unavailable');
+  }
+  return parts;
+}
+
+function formatEmbeddedMarker(
+  type: string,
+  uriText: string,
+  details: readonly string[],
+  previewRoute: string | undefined,
+  maxLineChars: number,
+): { line: string; uriInline: boolean; previewInline: boolean } {
+  const full = details.length ? `[embedded ${type} ${uriText}; ${details.join('; ')}]` : `[embedded ${type} ${uriText}]`;
+  if (full.length <= maxLineChars) {
+    return { line: full, uriInline: true, previewInline: Boolean(previewRoute) };
+  }
+  if (previewRoute) {
+    const withPreview = `[embedded ${type} ${uriText}; preview ${previewRoute}]`;
+    if (withPreview.length <= maxLineChars) {
+      return { line: withPreview, uriInline: true, previewInline: true };
+    }
+  }
+  const bare = `[embedded ${type} ${uriText}]`;
+  if (bare.length <= maxLineChars) {
+    return { line: bare, uriInline: true, previewInline: false };
+  }
+  return { line: `[embedded ${type}]`, uriInline: false, previewInline: false };
+}
+
 export function projectReading(owner: Pick<DocumentResources, 'config' | 'registry'>, state: ResourceState, parsed: DerivedArtifact,
   pictureResources: PreparedPicture[] = [], prefix = '', slidePage?: number, embedded: EmbeddedOfficeReference[] = []) {
   const raw = takeDecodedStructure(parsed.artifacts['document.json']!) as ExtractedStructure;
@@ -190,24 +253,32 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     return owner.registry.uri(state.mount, full);
   };
   const embeddedById = new Map(embedded.map(item => [item.sourceId, item]));
-  if (embedded.length) {
-    const inventory = (directory: string, items: EmbeddedOfficeReference[]) => {
-      const facts = items.map(({ file: _file, ...source }) => source);
-      const evidence = directory + '/data.json';
-      resources.push([evidence, { type: 'text', ...evidenceText(facts), raw: facts, selection: 'embedded Office source evidence',
-        representation: 'embedded-office-evidence-v1', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
-      resources.push([directory + '/index.txt', { type: 'text',
-        lines: items.map(item => `Slide ${item.page} object ${item.ordinal} (${item.format.toUpperCase()}) ${item.uri}`),
-        selection: 'embedded Office documents', representation: 'embedded-office-index-v1',
-        references: [...items.map((item, index) => ({ ...ref(item.uri, `${item.format.toUpperCase()} document`, 'text'), lines: [lineRange(index + 1)] })),
-          { ...ref(uri(evidence), 'Embedded Office source evidence', 'data'), scope: 'document' }],
-        alerts: [], processedUnits: 1, totalUnits: 1 }]);
-    };
+  const embeddedPreviewMeta = new Map<string, { previewRoute?: string; previewUnavailable?: boolean; previewTitle?: string }>();
+  const publishEmbeddedInventory = () => {
+    if (!embedded.length) return;
     const directory = slidePage === undefined ? 'embedded-documents' : `slides/${slidePage}/embedded-documents`;
-    inventory(directory, embedded);
+    const facts = embedded.map(({ file: _file, ...source }) => {
+      const meta = embeddedPreviewMeta.get(source.sourceId);
+      return { ...source, ...(meta?.previewRoute ? { previewRoute: meta.previewRoute } : {}) };
+    });
+    const evidence = directory + '/data.json';
+    resources.push([evidence, { type: 'text', ...evidenceText(facts), raw: facts, selection: 'embedded Office source evidence',
+      representation: 'embedded-office-evidence-v1', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
+    resources.push([directory + '/index.txt', { type: 'text',
+      lines: embedded.map(item => {
+        const meta = embeddedPreviewMeta.get(item.sourceId);
+        const details = embeddedMetaDetails(item, meta?.previewRoute, Boolean(meta?.previewUnavailable), meta?.previewTitle);
+        const suffix = details.length ? ` (${details.join('; ')})` : '';
+        const unitLabel = isWorkbook(state.format) ? `Sheet ${item.page}` : `Slide ${item.page}`;
+        return `${unitLabel} object ${item.ordinal} (${item.format.toUpperCase()}) ${item.uri}${suffix}`;
+      }),
+      selection: 'embedded Office documents', representation: 'embedded-office-index-v1',
+      references: [...embedded.map((item, index) => ({ ...ref(item.uri, `${item.format.toUpperCase()} document`, 'text'), lines: [lineRange(index + 1)] })),
+        { ...ref(uri(evidence), 'Embedded Office source evidence', 'data'), scope: 'document' }],
+      alerts: [], processedUnits: 1, totalUnits: 1 }]);
     references.push({ ...ref(uri(directory + '/index.txt'), 'Embedded Office documents', 'data'),
       ...(slidePage === undefined ? { scope: 'document' } : { lines: [lineRange(1)] }) });
-  }
+  };
   const compatibilityAudit = parsed.artifacts['compatibility-audit.json']
     ? JSON.parse(parsed.artifacts['compatibility-audit.json'].toString('utf8'))
     : undefined;
@@ -221,8 +292,9 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   const atomicLines = new Set<number>();
   let units: TextUnits | undefined;
   if (isWorkbook(state.format)) {
-    const workbook = projectWorkbookResources(owner.config, state, raw as WorkbookIR, prefix, alerts);
+    const workbook = projectWorkbookResources(owner.config, state, raw as WorkbookIR, prefix, alerts, embeddedById);
     ({ lines, blocks, coverage: workbookCoverage, sheets: workbookSheetFacts, unreadSheets: workbookUnreadSheets, sheetSpans } = workbook);
+    references.push(...workbook.embeddedReferences);
   } else {
     const original = split(parsed.artifacts['view.txt']!.toString('utf8'));
     const index = JSON.parse(parsed.artifacts['line-index.json']!.toString('utf8')) as {
@@ -266,9 +338,47 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       bound.push({ reference, sourceLine, offset: replacement.get(sourceLine)!.lines.length - 1 });
       references.push(reference);
     };
+    const pairedPreviewByEmbedded = new Map<string, { pictureIndex: number; base: string; slide?: number; title?: string }>();
+    const absorbedPreviewLines = new Set<number>();
+    if (presentation && embeddedById.size > 0) {
+      const embeddedBySourceKey = new Map<string, EmbeddedOfficeReference>();
+      for (const entry of entries) {
+        const textMatch = /^#\/texts\/(\d+)$/.exec(entry.blockId ?? '');
+        const doc = textMatch ? embeddedById.get(raw.texts?.[Number(textMatch[1])]?.sourceObject ?? '') : undefined;
+        if (!doc) continue;
+        const slide = entry.locations?.[0]?.page ?? doc.page;
+        const key = `${slide}\0${doc.sourceObject}`;
+        if (!embeddedBySourceKey.has(key)) {
+          embeddedBySourceKey.set(key, doc);
+        }
+      }
+      for (const entry of entries) {
+        if (entry.repeatedFigures || entry.label !== 'picture') continue;
+        const pictureMatch = PICTURE_REF.exec(entry.blockId ?? '');
+        if (!pictureMatch) continue;
+        const pictureIndex = Number(pictureMatch[1]);
+        const picture = raw.pictures?.[pictureIndex];
+        const slide = entry.locations?.[0]?.page;
+        if (!picture?.sourceObject || slide === undefined) continue;
+        const doc = embeddedBySourceKey.get(`${slide}\0${picture.sourceObject}`);
+        if (!doc || pairedPreviewByEmbedded.has(doc.sourceId)) continue;
+        pairedPreviewByEmbedded.set(doc.sourceId, {
+          pictureIndex,
+          base: `slides/${slide}`,
+          slide,
+          title: picture.title ?? picture.description,
+        });
+        absorbedPreviewLines.add(entry.startLine);
+      }
+    }
+
     for (const entry of entries) {
       const slide = entry.locations?.[0]?.page;
       const base = isPresentation(state.format) && slide ? `slides/${slide}` : 'body';
+      if (absorbedPreviewLines.has(entry.startLine)) {
+        replacement.set(entry.startLine, { end: entry.endLine, lines: [], markerOffset: 0 });
+        continue;
+      }
       if (entry.repeatedFigures) {
         for (const picture of entry.repeatedFigures.pictures) publishFigure(picture, base, slide);
         replacement.set(entry.startLine, { end: entry.endLine, lines: [entry.repeatedFigures.marker], markerOffset: 0 });
@@ -282,10 +392,36 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       const embeddedDocument = textMatch && embeddedById.get(raw.texts?.[Number(textMatch[1])]?.sourceObject ?? '');
       if (embeddedDocument) {
         const type = embeddedDocument.format.toUpperCase();
-        const full = `[embedded ${type} ${embeddedDocument.uri}]`;
-        const inline = full.length <= maxLineChars;
-        replacement.set(entry.startLine, { end: entry.endLine, lines: [inline ? full : `[embedded ${type}]`], markerOffset: 0 });
-        bind({ ...ref(embeddedDocument.uri, `Embedded ${type} document`, 'text'), inline }, entry.startLine);
+        const paired = pairedPreviewByEmbedded.get(embeddedDocument.sourceId);
+        const publishedPreview = paired ? publishFigure(paired.pictureIndex, paired.base, paired.slide) : undefined;
+        const previewRoute = publishedPreview?.imageRoute;
+        const previewUnavailable = Boolean(paired && !previewRoute);
+        embeddedPreviewMeta.set(embeddedDocument.sourceId, {
+          ...(previewRoute ? { previewRoute } : {}),
+          ...(previewUnavailable ? { previewUnavailable } : {}),
+          ...(paired?.title ? { previewTitle: paired.title } : {}),
+        });
+        const details = embeddedMetaDetails(embeddedDocument, previewRoute, previewUnavailable, paired?.title);
+        const formatted = formatEmbeddedMarker(type, embeddedDocument.uri, details, previewRoute, maxLineChars);
+        replacement.set(entry.startLine, { end: entry.endLine, lines: [formatted.line], markerOffset: 0 });
+        bind({ ...ref(embeddedDocument.uri, `Embedded ${type} document`, 'text'), inline: formatted.uriInline }, entry.startLine);
+        if (publishedPreview) {
+          if (previewRoute) {
+            bind({
+              ...ref(uri(previewRoute), `Embedded ${type} preview ${publishedPreview.id}`, 'image'),
+              inline: formatted.previewInline,
+            }, entry.startLine);
+          } else {
+            bind({
+              label: `Embedded ${type} preview ${publishedPreview.id}`,
+              uri: null,
+              kind: 'image',
+              status: 'unavailable',
+              reason: publishedPreview.reason!,
+              inline: true,
+            }, entry.startLine);
+          }
+        }
       } else if (tableMatch && (presentation ? entry.label === 'table' : /^\[Table /.test(first))) {
         const source = raw.tables?.[Number(tableMatch[1])];
         if (!source) continue;
@@ -435,6 +571,10 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       const replacementBlock = replacement.get(i);
       const start = lines.length + 1;
       if (replacementBlock) {
+        if (replacementBlock.lines.length === 0) {
+          i = replacementBlock.end;
+          continue;
+        }
         generatedStart.set(i, start);
         if (!presentation || replacementBlock.lines[replacementBlock.markerOffset]!.length <= maxLineChars) {
           atomicLines.add(start + replacementBlock.markerOffset);
@@ -482,6 +622,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       if (generatedReferences.has(references[index]!) && !emitted.has(references[index]!)) references.splice(index, 1);
     }
   }
+  publishEmbeddedInventory();
   const tableMessages = new Set(tableAlertExtents.flatMap(({ facts }) => facts.map(item => item.message)));
   for (let index = alerts.length - 1; index >= 0; index--) {
     const item = alerts[index]!;

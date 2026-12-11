@@ -147,6 +147,7 @@ async function readText(
               hasExploreCandidates: Boolean(frozen.explore?.length),
               recalculated: Boolean(frozen.facts.recalculated),
               forceHeader: Boolean(notice.sourceChanged),
+              targetDpi: caps.renderDpi,
             })
           : { header: docReading, explore: docReading, notes: docReading, formulaLegend: true };
         return request.kind === 'document-search'
@@ -170,6 +171,7 @@ async function readText(
               hasFormulaLegend: hasFormulaAlert,
               sheetHeaderLines,
               forceHeader: Boolean(notice.sourceChanged),
+              targetDpi: caps.renderDpi,
             })
           : { header: docReading, explore: docReading, notes: docReading, formulaLegend: true };
         return planWindow({ ...candidate, ...notice }, { ...plan, disclosure: usedDisclosure });

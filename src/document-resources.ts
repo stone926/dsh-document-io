@@ -196,6 +196,9 @@ export class DocumentResources {
           ({ pictures: pictureResources, images: presentationImages } = await presentationPictures(parsed.artifacts, sharedSignal));
           embedded = await prepareEmbeddedOfficeReferences(this, bound, parsed, sharedSignal);
         }
+        if (isWorkbook(state.format)) {
+          embedded = await prepareEmbeddedOfficeReferences(this, bound, parsed, sharedSignal);
+        }
       } catch (caught) {
         const e = caught as DocumentError;
         const code = typeof e?.code === 'string' ? e.code : 'DOCUMENT_PARSE_FAILED';
@@ -526,7 +529,9 @@ export class DocumentResources {
     if (resource.type === 'image') fail('RESOURCE_TYPE_MISMATCH', 'This resource is not a text view.');
     if (route !== 'reading.txt' || presentation) this.registry.verify(resource);
     const text = await this.materializeEbookText(state, asText(resource), false, window, args.signal);
-    const displayed = presentation && bound.useStableAlias ? await displayEmbeddedOfficeLinks(this.registry, bound, text) : text;
+    const displayed = (presentation || isWorkbook(state.format)) && bound.useStableAlias
+      ? await displayEmbeddedOfficeLinks(this.registry, bound, text)
+      : text;
     return project(state, route, displayed);
   }
   async materializeEbookText(state: ResourceState, resource: TextResource, raw: boolean, window?: { offset: number; limit: number; maxBytes?: number }, signal?: AbortSignal): Promise<TextResource> {

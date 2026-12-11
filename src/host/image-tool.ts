@@ -18,7 +18,7 @@ import { imageExtension } from '../image-delivery.js';
 import { resultNotes } from '../presentation/notes.js';
 import { docioImageContent } from '../presentation/image.js';
 import { IMAGE_PARAMETER_DESCRIPTIONS, imageToolDescription } from '../presentation/guidance.js';
-import { resourceUri } from '../resource-uri.js';
+import { parseResourceUri, resourceUri } from '../resource-uri.js';
 import { HostDocumentError, toHostError } from './errors.js';
 import type { ToolArgs } from './request.js';
 import { parseReadRequest, requireArguments, validatePath } from './request.js';
@@ -249,6 +249,19 @@ export async function renderDocumentImage(
       },
     );
     if (disclosure && disclosureAgent) {
+      const deliveredImages = result.images.flatMap(item => {
+        try {
+          const parsed = parseResourceUri(item.resourceUri);
+          return [{
+            mount: parsed.mount,
+            version: parsed.version ?? result.source.version ?? 1,
+            route: parsed.route,
+            ...(result.dpi !== undefined ? { dpi: result.dpi } : {}),
+          }];
+        } catch {
+          return [];
+        }
+      });
       const pending: PendingDelivery = {
         agent: disclosureAgent,
         mount: result.source.mount,
@@ -256,6 +269,7 @@ export async function renderDocumentImage(
         route: '',
         isDocumentReading: false,
         isImage: true,
+        deliveredImages,
         hasSourceChanged: Boolean(result.sourceChanged),
         hasVersionHistoryHelp: Boolean(result.versionHistoryHelp),
         ...(onConsumeChange ? { onDelivered: onConsumeChange } : {}),

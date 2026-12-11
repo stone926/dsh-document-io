@@ -101,6 +101,66 @@ function lastNonzero(stream: CfbStream): number {
   return -1;
 }
 
+function decodeBoundSheetName(version: number, codepage: number | undefined, bytes: Buffer): string | undefined {
+  if (bytes.length < 8) return undefined;
+  const length = bytes[6]!;
+  if (length < 1 || length > 31) return undefined;
+  if (version === 0x0600) {
+    const wide = bytes[7]!;
+    if (wide > 1 || bytes.length !== 8 + length * (1 + wide)) return undefined;
+    try {
+      return wide ? UTF16.decode(bytes.subarray(8)) : bytes.toString('latin1', 8);
+    } catch {
+      return undefined;
+    }
+  }
+  if (bytes.length !== 7 + length) return undefined;
+  try {
+    return sheetName(bytes.subarray(7), codepage);
+  } catch {
+    return undefined;
+  }
+}
+
+export function inspectBiffSheetNames(stream: CfbStream, maxSheets: number, maxNames = 8): string[] | undefined {
+  const refs: Buffer[] = [];
+  let version = 0;
+  let subtype = 0;
+  let codepage: number | undefined;
+  let records = 0;
+  for (let offset = 0; offset < stream.size;) {
+    if (stream.size - offset < 4) break;
+    const header = stream.read(offset, 4);
+    const kind = header.readUInt16LE(0);
+    const size = header.readUInt16LE(2);
+    const start = offset + 4;
+    const end = start + size;
+    if (size > 8224 || end > stream.size || ++records > MAX_RECORDS) return undefined;
+    if (records === 1) {
+      if (kind !== BOF || size < 4) return undefined;
+      const payload = stream.read(start, 4);
+      version = payload.readUInt16LE(0);
+      subtype = payload.readUInt16LE(2);
+      if (!(version === 0x0500 || version === 0x0600) || subtype !== 5) return undefined;
+    } else if (kind === EOF) {
+      break;
+    } else if (kind === CODEPAGE && size === 2) {
+      codepage = stream.read(start, 2).readUInt16LE(0);
+    } else if (kind === BOUNDSHEET) {
+      if (refs.length >= maxSheets) break;
+      if (size <= 70) refs.push(stream.read(start, size));
+    }
+    offset = end;
+  }
+  const names: string[] = [];
+  for (const bytes of refs) {
+    if (names.length >= maxNames) break;
+    const name = decodeBoundSheetName(version, codepage, bytes)?.trim();
+    if (name && !/[\u0000-\u001f\u007f]/u.test(name)) names.push(name.slice(0, 60));
+  }
+  return names.length ? names : undefined;
+}
+
 export function inspectBiff(stream: CfbStream, maxSheets: number, selected?: string): WorksheetMetadata | null {
   const refs: Buffer[] = [];
   const refOffsets = new Set<number>();

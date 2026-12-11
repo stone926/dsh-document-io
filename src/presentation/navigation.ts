@@ -167,12 +167,13 @@ function navigationNotes(
   selection: NavigationSelection,
   pool: NotePool,
   compact: boolean,
-  disclosure: { header: boolean; explore: boolean; notes: boolean },
+  disclosure: { header: boolean; explore: boolean; notes: boolean; visibleImageUnits?: ReadonlySet<string> },
   zeroMatches = false,
 ): { notes: NavigationNotes; explore: import('../read-window-types.js').ExploreResource[] } {
   const eligible = notesInWindow(pool, {
     first: 1, last: frozen.totalLines, part: frozen.part, units: frozen.units,
     showDocument: disclosure.notes, showFormulaLegend: false,
+    visibleImageUnits: disclosure.visibleImageUnits,
   }).filter(note => {
     if (note.code === 'SEARCH_UNREAD_SHEET_MATCH') return true;
     if (note.code === 'SEARCH_SCANNED_SHEETS') return zeroMatches || disclosure.notes;
@@ -273,6 +274,7 @@ export async function planNavigation(
     header: documentReading && (options.disclosure ? options.disclosure.header : baseDisclose),
     explore: documentReading && (options.disclosure ? options.disclosure.explore : baseDisclose),
     notes: documentReading && (options.disclosure ? options.disclosure.notes : baseDisclose),
+    visibleImageUnits: options.disclosure?.visibleImageUnits,
   };
   const compactDisclosure = documentReading && !disclosure.header;
   const pool = prepareNotes(frozen.alerts, { format: source.format, part, unitTotal: facts.unitTotal });

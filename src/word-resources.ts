@@ -8,7 +8,10 @@ import { exportDelimited } from './grid.js';
 import type { WindowCandidate } from './read-window-types.js';
 import type { FrozenReading, ReadingProjection } from './reading-navigation.js';
 import type { Source } from './service-types.js';
-import type { WordEvidenceRoute, WordGraph, WordObject, WordProjectionOptions } from './word-types.js';
+import { detectEmbeddedDocumentPayload } from './embedded-document-payload.js';
+import { MAX_EMBEDDED_OFFICE_DEPTH } from './embedded-office-artifacts.js';
+import { displayEmbeddedOfficeLinks, embeddedOfficeSource } from './embedded-office-resources.js';
+import type { WordBoundEmbeddedDocument, WordEmbeddedDocumentInfo, WordEvidenceRoute, WordGraph, WordObject, WordProjectionOptions } from './word-types.js';
 import { projectWordReading, projectWordMetadata, projectWordResource, wordResourceProjector, projectWordCoverage, exportWordGraph, prepareWordPortableExport } from './word-projector.js';
 import { scanWord } from './word-scan.js';
 import type { WordScan } from './word-scan.js';
@@ -306,6 +309,80 @@ export class WordResources {
       } finally {if(!this.service.officeWorker.cleanupFailure)await rm(snapshot.directory,{recursive:true,force:true});}
     },bound.args.signal);
   }
+  private async bindEmbeddedDocuments(
+    bound: BoundResource,
+    state: ResourceState,
+    graph: WordGraph,
+  ): Promise<ReadonlyMap<string, WordBoundEmbeddedDocument> | undefined> {
+    const candidates = graph.objects.filter(object => {
+      const doc = object.attributes.embeddedDocument as WordEmbeddedDocumentInfo | undefined;
+      return Boolean(doc && typeof doc.part === 'string' && typeof doc.format === 'string' && typeof doc.sha256 === 'string');
+    });
+    if (!candidates.length) return undefined;
+    const parent = state.source;
+    const depth = (parent.embedding?.depth ?? 0) + 1;
+    const maxDepth = this.service.config.maxEmbeddedDepth ?? MAX_EMBEDDED_OFFICE_DEPTH;
+    if (depth > maxDepth) return undefined;
+
+    const signal = bound.args.signal;
+    const partNames = [...new Set(candidates.map(object => (object.attributes.embeddedDocument as WordEmbeddedDocumentInfo).part))];
+    const partBytes = await this.evidence.parts(state, graph, partNames, signal);
+    const parentAlias = this.registry.addressName(state.mount);
+    const { sourcePath, sourceIdentity, sourceHash, world } = parent.embedding?.root ?? parent;
+    const boundByIdentity = new Map<string, string>();
+    const result = new Map<string, WordBoundEmbeddedDocument>();
+    let ordinal = 0;
+
+    for (const object of candidates) {
+      aborted(signal);
+      const doc = object.attributes.embeddedDocument as WordEmbeddedDocumentInfo;
+      const rawPart = partBytes.bytes.get(doc.part);
+      if (!rawPart) continue;
+      const address = doc.originalFilename ? ['filename', doc.originalFilename, doc.part] : ['part', doc.part];
+      const identity = hash(jsonBytes([parent.sourceIdentity, parentAlias, doc.format, address]));
+      let uri = boundByIdentity.get(identity);
+      if (!uri) {
+        const detected = await detectEmbeddedDocumentPayload(rawPart, this.service.config, signal);
+        if (!detected || detected === 'standalone-chart' || !detected.format) continue;
+        const payload = detected.data;
+        const source: import('./resource-types.js').ResourceSource = {
+          sourcePath: `${parent.sourcePath} — ${doc.originalFilename ?? doc.semanticName}`,
+          sourceIdentity: identity,
+          sourceHash: doc.sha256,
+          world: parent.world,
+          scope: parent.scope,
+          embedding: {
+            root: { sourcePath, sourceIdentity, sourceHash, world },
+            depth,
+            bytes: payload.byteLength,
+            parentAlias,
+            ...(doc.originalFilename ? { filename: doc.originalFilename } : {}),
+            semanticName: doc.semanticName,
+          },
+        };
+        const registered = await this.owner.bind({
+          source: embeddedOfficeSource(bound.source, source, async () => payload),
+          format: doc.format,
+          signal,
+        });
+        uri = resourceUri(this.registry.addressName(registered.state.mount), 'reading.txt', registered.version);
+        boundByIdentity.set(identity, uri);
+      }
+      ordinal += 1;
+      const hasPreview = object.representationIds.some(id => {
+        const rep = graph.representations.find(item => item.id === id);
+        return rep?.kind === 'static-image' || rep?.role === 'preview';
+      });
+      result.set(object.sourceId, {
+        ...doc,
+        uri,
+        ordinal,
+        ...(hasPreview ? { previewRoute: wordObjectImageRoute(object.route) } : {}),
+      });
+    }
+    return result.size ? result : undefined;
+  }
+
   async resource(bound: BoundResource, route: string): Promise<WordLeaf> {
     const uri = (path: string) => this.readingUri(bound, path);
     if (route.startsWith('binary/fields/') || route.startsWith('binary/storages/')) {
@@ -333,6 +410,55 @@ export class WordResources {
     if (route.startsWith('binary/')) return this.binaryResource(bound, route);
     if (route === 'layout/recovery.txt') return this.layoutRecovery(bound);
     if (route.startsWith('layout/')) return this.layoutResource(bound, route);
+    if (route === 'embedded-documents/index.txt' || route === 'embedded-documents/data.json') {
+      const state = await this.ensureGraph(bound);
+      const graph = await this.graph(state);
+      const embeddedDocs = await this.bindEmbeddedDocuments(bound, state, graph);
+      const items = embeddedDocs ? [...embeddedDocs.values()] : [];
+      if (!items.length) fail('RESOURCE_NOT_FOUND', 'This Word document has no readable embedded documents.');
+      if (route === 'embedded-documents/data.json') {
+        const payload = items.map(item => ({
+          ordinal: item.ordinal,
+          format: item.format,
+          relatedPart: item.part,
+          sha256: item.sha256,
+          bytes: item.bytes,
+          uri: item.uri,
+          semanticName: item.semanticName,
+          ...(item.originalFilename ? { originalFilename: item.originalFilename } : {}),
+          ...(item.documentTitle ? { documentTitle: item.documentTitle } : {}),
+          ...(item.sheetNames?.length ? { sheetNames: item.sheetNames } : {}),
+          ...(item.previewRoute ? { previewRoute: item.previewRoute } : {}),
+        }));
+        return { state, resource: text(JSON.stringify(payload, null, 2).split('\n'), payload) };
+      }
+      const lines = items.map(item => {
+        const details: string[] = [];
+        if (item.sheetNames?.length) {
+          const shown = item.sheetNames.slice(0, 4).map(name => JSON.stringify(name)).join(', ');
+          const more = item.sheetNames.length > 4 ? ` (+${item.sheetNames.length - 4} more)` : '';
+          details.push(`sheets: ${shown}${more}`);
+        }
+        if (item.previewRoute) details.push(`preview ${item.previewRoute}`);
+        const suffix = details.length ? ` (${details.join('; ')})` : '';
+        return `Object ${item.ordinal} (${item.format.toUpperCase()}) ${item.uri}${suffix}`;
+      });
+      const res: TextResource = {
+        type: 'text',
+        lines,
+        selection: 'embedded Office documents',
+        representation: 'embedded-office-index-v1',
+        references: [
+          ...items.map((item, idx) => printedReference(`${item.format.toUpperCase()} document`, 'text', item.uri, idx + 1)),
+          navigationReference('Embedded Office source evidence', 'data', uri('embedded-documents/data.json')),
+        ],
+        alerts: [],
+        sealed: true,
+        processedUnits: 1,
+        totalUnits: 1,
+      };
+      return { state, resource: res };
+    }
     if (route === `original.${bound.state.format}`) return { state: bound.state, resource: text(['Original source bytes; use export with format="original" to save the unchanged file.']) };
     if (bound.state.format === 'doc' && ['index.txt', 'provenance.json'].includes(route)) {
       const state = await this.ensureLegacy(bound);
@@ -390,8 +516,10 @@ export class WordResources {
         verifiedMetadata: true };
     }
     const graph = await this.graph(state);
+    const embeddedDocuments = await this.bindEmbeddedDocuments(bound, state, graph);
     let published: string | undefined;
     let options = isStoredWordLeaf(route) ? this.options(state) : { ...this.options(state), uri };
+    if (embeddedDocuments) options = { ...options, embeddedDocuments };
     if (route.endsWith('/source.xml')) {
       const owner = route.slice(0, -'/source.xml'.length), object = graph.objects.find(item => item.route === owner);
       if (object) options = await this.withSourceXml(state, graph, options, [object], bound.args.signal);
@@ -400,6 +528,9 @@ export class WordResources {
     if (!resource) fail('RESOURCE_NOT_FOUND', 'This Word object or representation does not exist; use index.txt or objects/index.txt.');
     if (resource.type === 'image') fail('RESOURCE_TYPE_MISMATCH', 'Use image reading for this Word preview.');
     if (resource.type && resource.type !== 'text') fail('RESOURCE_TYPE_MISMATCH', 'This Word resource has no text representation.');
+    if (embeddedDocuments?.size && isBodyReading(route)) {
+      resource.references.push(navigationReference('Embedded Office documents', 'data', uri('embedded-documents/index.txt')));
+    }
     addWordSourceAlerts(resource, graph, state.format, route, options.uri);
     if (route === 'diagnostics.json' && resource.raw && typeof resource.raw === 'object') {
       const merged = {
@@ -479,16 +610,17 @@ export class WordResources {
       }
     }
     const reported = this.reportReading(bound, route, resource);
+    const linked = bound.useStableAlias ? await displayEmbeddedOfficeLinks(this.registry, bound, reported) : reported;
     const enriched: TextResource = accounting && bodyReading
       ? {
-        ...reported,
+        ...linked,
         sourceAccounting: {
           ...accounting,
           issuesUri: readingUri('issues.txt'),
           coverageUri: readingUri('diagnostics.json'),
         },
       }
-      : reported;
+      : linked;
     const result = project(state, route, enriched);
     if (accounting) {
       if (bodyReading && accounting.knownLossCount > 0) result.facts.quality = 'known-loss';

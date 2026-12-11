@@ -182,19 +182,26 @@ function buildExploreResources(
     if (hasFormulas && !prefix) {
       push('recalculated/reading.txt', 'refresh formulas');
     }
+    const hasEmbedded = Boolean(state.resources['embedded-documents/index.txt'])
+      || resource.references.some(r => r.status === 'available' && r.uri.endsWith('/embedded-documents/index.txt'));
+    if (hasEmbedded) {
+      push('embedded-documents/index.txt', 'embedded documents');
+    }
     if (blockingOrDegraded > 0) {
       push(`${prefix}issues.txt`, `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
     }
   } else if (isWord(state.format)) {
     const externalStories = resource.sourceAccounting?.externalStoryCount ?? 0;
     const hasReview = resource.references.some(r => r.status === 'available' && r.uri.endsWith('/review/reading.txt'));
+    const hasEmbedded = resource.references.some(r => r.status === 'available' && r.uri.endsWith('/embedded-documents/index.txt'));
     const hasVisual = Boolean(resource.sourceAccounting?.visualOnlyObjectCount)
       || resource.alerts.some(a => a.code === 'WORD_NO_SOURCE_TEXT');
     const indexTags: string[] = ['outline'];
     if (externalStories > 0) indexTags.push(`${externalStories} external ${externalStories === 1 ? 'story' : 'stories'}`);
-    if (externalStories > 0 || hasReview || state.format === 'doc' || resource.lines.length > 80) {
+    if (externalStories > 0 || hasReview || hasEmbedded || state.format === 'doc' || resource.lines.length > 80) {
       push('index.txt', indexTags.join(', '));
     }
+    if (hasEmbedded) push('embedded-documents/index.txt', 'embedded documents');
     if (hasReview && !route.startsWith('review/')) push('review/reading.txt', 'revisions & hidden text');
     if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} degraded/blocking`);
     if (state.format === 'doc' && !route.startsWith('binary/')) push('binary/reading.txt', 'original DOC binary');

@@ -430,8 +430,10 @@ export class PptxSlideReader {
           }
         }
       }
+      const nodeProps = child(child(node.element, P, 'nvPicPr') ?? child(node.element, P, 'nvGraphicFramePr'), P, 'cNvPr');
+      const hostTitle = (get(nodeProps, 'title') || get(nodeProps, 'descr') || get(nodeProps, 'name') || undefined)?.replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim().slice(0, 120) || undefined;
       const embedded = binding && await this.embeddedDocuments.read(binding, slide.relationships, slide.page,
-        shapeLocator(slide, node), this.warnings, this.originalNameHints.get(node.element));
+        shapeLocator(slide, node), this.warnings, this.originalNameHints.get(node.element), hostTitle);
       const relationship = slide.embeddedWords.get(node.element);
       const document = embedded?.document;
       if (relationship && !embedded?.fragment && (!document || document.format === 'docx' && !document.wrapper)) {

@@ -47,6 +47,25 @@ export interface WordSourceMap {
     semantics?: { styleId?: string; headingLevel?: number; listLevel?: number; numbering?: Record<string, unknown> } }[];
   generated: { startLine: number; endLine: number; reason: string }[];
 }
+export interface WordEmbeddedDocumentInfo {
+  format: import('./embedded-office-artifacts.js').EmbeddedOfficeFormat;
+  part: string;
+  sha256: string;
+  bytes: number;
+  wrapper?: string;
+  originalFilename?: string;
+  documentTitle?: string;
+  hostTitle?: string;
+  sheetNames?: string[];
+  semanticName: string;
+}
+
+export interface WordBoundEmbeddedDocument extends WordEmbeddedDocumentInfo {
+  uri: string;
+  ordinal: number;
+  previewRoute?: string;
+}
+
 export interface WordProjectionOptions {
   uri: (route: string) => string;
   lineWidth?: number; maxLines?: number; maxOutputBytes?: number; maxObjects?: number;
@@ -54,6 +73,7 @@ export interface WordProjectionOptions {
   review?: boolean; grid?: GridOptions;
   resources?: [string, PublishedResource][];
   sourceXml?: ReadonlyMap<string, string>;
+  embeddedDocuments?: ReadonlyMap<string, WordBoundEmbeddedDocument>;
 }
 export interface WordPictureTransform {
   crop?: OfficeImageCrop;

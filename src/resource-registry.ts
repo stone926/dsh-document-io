@@ -10,6 +10,7 @@ import { addressedDigest, addressedDigestName, addressedName, replaceFile, store
 import { ResourcePayloads, resourceDigest, type PayloadLocator } from './resource-payloads.js';
 import { ebookImageRoute, writeEbookImageBindings, readEbookImageBinding, readEbookTextBinding, loadEbookImageResult, publishEbookImageResult } from './ebook-image-cache.js';
 import { embeddedResourceMount, parseResourceUri, resourceUri } from './resource-uri.js';
+import { withNumericSuffix } from './embedded-document-payload.js';
 import { isEbook } from './document-formats.js';
 import { decodeStoredText, encodeStoredText } from './stored-text.js';
 import { boundedTasks, FILE_TASKS } from './bounded-tasks.js';
@@ -373,21 +374,85 @@ export class ResourceRegistry {
     });
   }
 
-  private embeddedAliases(state: ResourceState): string[] {
-    const { parentAlias, filename, addressSha256 } = state.source.embedding!;
+  private embeddedBaseName(state: ResourceState): string {
+    const { semanticName, filename, addressSha256 } = state.source.embedding!;
     const digest = addressSha256 ?? state.source.sourceHash;
-    const fallback = [12, 24, digest.length].map(length => `${digest.slice(0, length)}.${state.format}`);
-    const mounts = new Set<string>();
-    for (const candidate of filename ? [filename, ...fallback] : fallback) {
+    const shortFingerprint = `${digest.slice(0, 6)}.${state.format}`;
+    for (const candidate of [semanticName, filename, shortFingerprint]) {
+      if (!candidate) continue;
       try {
-        const mount = embeddedResourceMount(parentAlias, candidate);
+        const mount = embeddedResourceMount(state.source.embedding!.parentAlias, candidate);
         parseResourceUri(resourceUri(mount, 'reading.txt'));
-        mounts.add(mount);
+        return candidate;
       } catch (error) {
         if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_INVALID_URI') throw error;
       }
     }
-    return [...mounts];
+    return shortFingerprint;
+  }
+  private embeddedClaimFilename(alias: string): string {
+    return `claim-${hash(alias.normalize('NFC').toLowerCase())}.json`;
+  }
+  private async loadEmbeddedClaim(alias: string): Promise<{ identity: string; alias: string } | undefined> {
+    let bytes: Buffer;
+    try {
+      bytes = await readFile(join(this.root, this.embeddedClaimFilename(alias)));
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT') return undefined;
+      throw error;
+    }
+    try {
+      const record = JSON.parse(bytes.toString()) as { identity?: unknown; alias?: unknown } | null;
+      if (typeof record?.identity === 'string' && typeof record.alias === 'string') {
+        return { identity: record.identity, alias: record.alias };
+      }
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  }
+  private async writeEmbeddedClaim(alias: string, identity: string, signal?: AbortSignal): Promise<void> {
+    const target = join(this.root, this.embeddedClaimFilename(alias));
+    const staging = join(this.root, `.claim-${randomBytes(12).toString('hex')}.json`);
+    await writeFile(staging, jsonBytes({ identity, alias }), { flag: 'wx', mode: 0o600 });
+    try {
+      aborted(signal);
+      await replaceFile(staging, target, signal);
+    } finally {
+      await rm(staging, { force: true });
+    }
+  }
+  private identityAliasFilename(identity: string): string {
+    return `id-${hash(identity)}.json`;
+  }
+  private async loadIdentityAlias(identity: string): Promise<string | undefined> {
+    let bytes: Buffer;
+    try {
+      bytes = await readFile(join(this.root, this.identityAliasFilename(identity)));
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT') return undefined;
+      throw error;
+    }
+    try {
+      const record = JSON.parse(bytes.toString()) as { identity?: unknown; alias?: unknown } | null;
+      if (record?.identity === identity && typeof record.alias === 'string' && record.alias.length > 0) {
+        return record.alias;
+      }
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  }
+  private async writeIdentityAlias(identity: string, alias: string, signal?: AbortSignal): Promise<void> {
+    const target = join(this.root, this.identityAliasFilename(identity));
+    const staging = join(this.root, `.id-${randomBytes(12).toString('hex')}.json`);
+    await writeFile(staging, jsonBytes({ identity, alias }), { flag: 'wx', mode: 0o600 });
+    try {
+      aborted(signal);
+      await replaceFile(staging, target, signal);
+    } finally {
+      await rm(staging, { force: true });
+    }
   }
   private aliasFilename(alias: string, versionOrIndex?: number | string) {
     const key = hash(alias);
@@ -588,11 +653,40 @@ export class ResourceRegistry {
       const parent = clean(basename(dirname(path)));
       const embedded = state.source.embedding;
       const rootHash = embedded?.root.sourceHash;
-      const candidates = embedded ? this.embeddedAliases(state)
+      const pinnedEmbeddedAlias = embedded ? await this.loadIdentityAlias(identity) : undefined;
+      const embeddedBase = embedded ? this.embeddedBaseName(state) : undefined;
+      const candidates = embedded
+        ? [
+            ...(pinnedEmbeddedAlias ? [pinnedEmbeddedAlias] : []),
+            ...(state.alias && state.alias !== pinnedEmbeddedAlias ? [state.alias] : []),
+          ]
         : [...new Set([state.alias, title, parent && parent !== '.' ? `${parent} — ${title}` : undefined].filter((value): value is string => Boolean(value)))];
-      for (let index = 0; index < (embedded ? candidates.length : 10000); index++) {
-        const alias = candidates[index] ?? `${title} (${index - candidates.length + 2})`;
+      const nextEmbeddedAlias = (ordinal: number): string | undefined => {
+        if (!embedded || !embeddedBase) return undefined;
+        const candidateName = withNumericSuffix(embeddedBase, ordinal);
+        try {
+          const mount = embeddedResourceMount(embedded.parentAlias, candidateName);
+          parseResourceUri(resourceUri(mount, 'reading.txt'));
+          return mount;
+        } catch {
+          return undefined;
+        }
+      };
+      for (let index = 0; index < 10000; index++) {
+        let alias: string | undefined;
+        if (index < candidates.length) {
+          alias = candidates[index]!;
+        } else if (embedded) {
+          alias = nextEmbeddedAlias(index - candidates.length + 1);
+          if (!alias || candidates.includes(alias)) continue;
+        } else {
+          alias = `${title} (${index - candidates.length + 2})`;
+        }
         const existing = await this.aliasRecord(alias);
+        if (embedded && !existing) {
+          const claim = await this.loadEmbeddedClaim(alias);
+          if (claim && claim.identity !== identity) continue;
+        }
         let previousHash = existing?.sourceHash;
         let recordedVersion: number | undefined;
         if (existing) {
@@ -681,6 +775,12 @@ export class ResourceRegistry {
           await this.writeAliasRecord(this.aliasFilename(alias, rootHash), versionRecord, true, signal);
         }
         await this.writeAliasRecord(this.aliasFilename(alias), head, existing !== undefined, signal, validate);
+        if (embedded) {
+          if (pinnedEmbeddedAlias !== alias) {
+            await this.writeIdentityAlias(identity, alias, signal);
+          }
+          await this.writeEmbeddedClaim(alias, identity, signal);
+        }
         this.aliases.set(state.mount, alias);
         return { state: updated, version };
       }

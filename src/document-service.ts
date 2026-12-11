@@ -804,16 +804,19 @@ export class DocumentService {
           const { document, pictures: pictureCount } = validateResult(op, result, artifacts, jobConfig, effectiveFormat, page, slidePages);
           if (document !== undefined) keepDecodedStructure(artifacts['document.json']!, document);
           let pictureWarnings: string[] = [];
-          if (effectiveFormat === 'pptx' && op === 'parse') {
+          if ((effectiveFormat === 'pptx' || effectiveFormat === 'xlsx') && op === 'parse') {
             let remaining = jobConfig.maxArtifactBytes - Object.values(artifacts).reduce((sum, bytes) => sum + bytes.length, 0);
-            if (remaining < 0) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Presentation text and source artifacts exceed their total byte budget.');
+            if (remaining < 0) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Document text and source artifacts exceed their total byte budget.');
             if (result.artifacts?.embeddedDocuments !== undefined) {
+              const unitCap = effectiveFormat === 'xlsx'
+                ? Math.max(1, ((document as import('./grid-types.js').WorkbookIR | undefined)?.sheets?.length ?? 1))
+                : result.pageCount!;
               const embedded = await loadEmbeddedOfficeArtifacts(snapshot.outputDir!, result.artifacts.embeddedDocuments, remaining,
-                result.pageCount!, result.selectedSlides, sharedSignal, jobConfig.maxInputBytes);
+                unitCap, effectiveFormat === 'pptx' ? result.selectedSlides : undefined, sharedSignal, jobConfig.maxInputBytes);
               Object.assign(artifacts, embedded);
               remaining -= Object.values(embedded).reduce((sum, bytes) => sum + bytes.length, 0);
             }
-            if (pictureCount || result.artifacts?.pictures !== undefined) {
+            if (effectiveFormat === 'pptx' && (pictureCount || result.artifacts?.pictures !== undefined)) {
               const pictures = await loadPictureArtifacts(snapshot.outputDir, result.artifacts?.pictures, pictureCount ?? 0, remaining, jobConfig, sharedSignal);
               Object.assign(artifacts, pictures.files);
               pictureWarnings = pictures.warnings;

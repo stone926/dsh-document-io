@@ -421,3 +421,86 @@ test('P1-4: directory export receipt avoids repeating the long directory prefix 
   assert.match(rendered, /^Assets: assets \(1 file, 796 bytes\)$/m);
   assert.match(rendered, /^Evidence: E:\\external-audit\\evidence \(manifest: E:\\external-audit\\evidence\\manifest\.json, 2 files\)$/m);
 });
+
+test('image context deduplication suppresses redundant image suggestions only for matching source/version/page/DPI still visible in model context', async t => {
+  const { workspace, makeAgent, callTool, intercept } = await createLoggedHost(t);
+  const pdfPath = join(workspace, 'scans.pdf');
+  // Page 1 has text, page 2 is blank/no-text, page 3 has text, page 4 is blank/no-text.
+  await writeFile(pdfPath, pdfDocumentBytes([
+    ['Page one text'],
+    [],
+    ['Page three text'],
+    [],
+  ]));
+
+  const agentA = makeAgent('img-ctx-a');
+  const agentB = makeAgent('img-ctx-b');
+
+  // 1. Low-DPI thumbnail (36 DPI < default 144 DPI) must NOT satisfy default render conditions.
+  const lowDpi = await callTool(agentA, 'read', { file_path: 'scans.pdf', view: 'image', pages: '2', dpi: 36 });
+  assert.equal(lowDpi.res.isError, false, lowDpi.text);
+  assert.ok(lowDpi.res.content.some(b => b.type === 'image'));
+
+  const afterLowDpi = await callTool(agentA, 'read', { file_path: 'scans.pdf', pages: '2' });
+  assert.equal(afterLowDpi.res.isError, false, afterLowDpi.text);
+  assert.match(afterLowDpi.text, /view="image", pages="2"/u);
+
+  // 2. Policy stripping the image block must NOT count the image as visible.
+  const strippedId = 'strip-image-call';
+  intercept.set(strippedId, {
+    content: [{ type: 'text', text: '<path>scans.pdf</path>\n<type>image</type>\n<content>\n(pdf page 2 of 4, rendered page, 100x100 px at 144 DPI; docio://scans.pdf/pages/2/image.png)\n</content>' }],
+    isError: false,
+  });
+  await callTool(agentA, 'read', { file_path: 'scans.pdf', view: 'image', pages: '2', dpi: 144 }, { callId: strippedId });
+  const afterStripped = await callTool(agentA, 'read', { file_path: 'scans.pdf', pages: '2' });
+  assert.match(afterStripped.text, /view="image", pages="2"/u);
+
+  // 3. Full-DPI render delivered into context suppresses redundant suggestion for page 2,
+  //    and whole-document note suggests only the unseen blank page 4.
+  const fullDpi = await callTool(agentA, 'read', { file_path: 'scans.pdf', view: 'image', pages: '2' });
+  assert.equal(fullDpi.res.isError, false, fullDpi.text);
+  assert.ok(fullDpi.res.content.some(b => b.type === 'image'));
+
+  const page2AfterFull = await callTool(agentA, 'read', { file_path: 'scans.pdf', pages: '2' });
+  assert.equal(page2AfterFull.res.isError, false, page2AfterFull.text);
+  assert.match(page2AfterFull.text, /page image already in context\./u);
+  assert.doesNotMatch(page2AfterFull.text, /view="image", pages="2"/u);
+
+  const wholeAfterPage2 = await callTool(agentA, 'read', { file_path: 'scans.pdf' });
+  assert.equal(wholeAfterPage2.res.isError, false, wholeAfterPage2.text);
+  assert.match(wholeAfterPage2.text, /No extractable text on pages 2, 4 \(2 of 4\); read with view="image", pages="4"\./u);
+  assert.doesNotMatch(wholeAfterPage2.text, /Physical page 2 image/u);
+
+  // 4. Explicit image request for page 2 still delivers the image on demand.
+  const explicitRepeat = await callTool(agentA, 'read', { file_path: 'scans.pdf', view: 'image', pages: '2' });
+  assert.equal(explicitRepeat.res.isError, false, explicitRepeat.text);
+  assert.ok(explicitRepeat.res.content.some(b => b.type === 'image'));
+
+  // 5. Independent session B (even though page 2 image is cached on disk) still gets the suggestion!
+  const bPage2 = await callTool(agentB, 'read', { file_path: 'scans.pdf', pages: '2' });
+  assert.equal(bPage2.res.isError, false, bPage2.text);
+  assert.match(bPage2.text, /view="image", pages="2"/u);
+  assert.doesNotMatch(bPage2.text, /already in context/u);
+
+  // 6. Compaction replacing the image messages restores the image suggestion for session A.
+  const span = [...agentA.session.surface.nodes];
+  agentA.session.append(
+    'user/message',
+    createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Compacted summary without images' }] }),
+    { surfaceOp: { op: 'replace', startSeq: span[0], endSeq: span.at(-1) }, sourceEventSeqs: span },
+  );
+  const afterCompact = await callTool(agentA, 'read', { file_path: 'scans.pdf', pages: '2' });
+  assert.equal(afterCompact.res.isError, false, afterCompact.text);
+  assert.match(afterCompact.text, /view="image", pages="2"/u);
+
+  // 7. Re-render page 2 on v1, then mutate file to v2 -> v1 image must NOT suppress v2 suggestion.
+  await callTool(agentA, 'read', { file_path: 'scans.pdf', view: 'image', pages: '2' });
+  await writeFile(pdfPath, pdfDocumentBytes([
+    ['V2 Page one'],
+    [],
+    ['V2 Page three'],
+  ]));
+  const v2Page2 = await callTool(agentA, 'read', { file_path: 'scans.pdf', pages: '2' });
+  assert.equal(v2Page2.res.isError, false, v2Page2.text);
+  assert.match(v2Page2.text, /view="image", pages="2"/u);
+});
