@@ -115,11 +115,15 @@ function readingContext(resource: TextResource, offset: number): ReadingContext 
   }
   const lines = [{ number: sheet.startLine, text: resource.lines[sheet.startLine - 1]! }];
   if (sheet.header && sheet.header.endLine < offset) {
-    const header = resource.lines.slice(sheet.header.startLine - 1, sheet.header.endLine);
+    const headerLines: ReadingLine[] = [];
+    for (let number = sheet.header.startLine; number <= sheet.header.endLine; number += 1) {
+      if (number === sheet.startLine) continue;
+      headerLines.push({ number, text: resource.lines[number - 1]! });
+    }
     let bytes = 0;
-    for (const [index, text] of header.entries()) bytes += Buffer.byteLength(`${sheet.header.startLine + index}: ${text}\n`);
+    for (const item of headerLines) bytes += Buffer.byteLength(`${item.number}: ${item.text}\n`);
     if (bytes <= 1024 - Buffer.byteLength(`${sheet.startLine}: ${lines[0]!.text}\n`)) {
-      for (const [index, text] of header.entries()) lines.push({ number: sheet.header.startLine + index, text });
+      lines.push(...headerLines);
     }
   }
   const merges = activeMergesForRow(sheet.rows, sheet.merges, offset);

@@ -557,9 +557,11 @@ test('long worksheet JSON remains complete on export and portable HTML/Markdown 
   const read = await service.readResource(input);
   assert.equal(read.route, 'sheets/1/ranges/A1-A1/reading.txt');
   assert.equal(read.part.range, 'A1');
+  assert.equal(read.lines.length, 1);
+  assert.match(read.lines[0].text, /^A1=/u);
   const plain = { ...input, selection: undefined };
-  const continuation = await service.readResource({ ...plain, resourceUri: read.resourceUri, offset: 2, limit: 1 });
-  assert.equal(continuation.lines[0].text, read.lines[1].text);
+  const continuation = await service.readResource({ ...plain, resourceUri: read.resourceUri, offset: 1, limit: 1 });
+  assert.equal(continuation.lines[0].text, read.lines[0].text);
   const whole = await service.readResource(plain);
   assert.equal(whole.root, read.root);
   assert.equal(whole.route, 'reading.txt');
@@ -583,7 +585,7 @@ test('long worksheet JSON remains complete on export and portable HTML/Markdown 
     assert.ok(body.includes(full));
     assert.match(body, exportFormat === 'html' ? /<table>/ : /\| --- \|/);
   }
-  const insideSheet = await service.readResource({ ...input, offset: 2, limit: 1 });
+  const insideSheet = await service.readResource({ ...plain, offset: 2, limit: 1 });
   assert.ok(insideSheet.context.lines.length);
   assert.ok(insideSheet.context.lines.every(line => line.number < insideSheet.offset));
 });

@@ -396,6 +396,7 @@ function worksheetRecords(
   options: GridLimits & GridOptions,
   prefix: string,
   append: AppendRecord,
+  omitSheetMarker = false,
 ) {
   const { sheet, box, index, name } = projected;
   const dataPath = worksheetDataRoute(index, selection.range, prefix);
@@ -405,10 +406,26 @@ function worksheetRecords(
   const drawings = sheet?.objects?.flatMap(item => item.drawing?.textShapes ?? []) ?? [];
   const pictures = sheet?.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? [];
   const charts = sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? [];
-  const marker = `[Sheet ${index}/${total} ${quoteCell(name)} ${range ?? (sheet?.objects?.length ? 'no cell records' : 'empty')}`
-    + (attributes.length ? `; ${attributes.join('; ')}]` : ']');
-  const startLine = append(marker, `sheet:${index}:summary`, [{ sheet: name, range, coordinateSpace: 'worksheet-cell' }]);
-  const reading: WorksheetReading = { index, name, startLine, endLine: startLine, range, rows: [], merges: [], hasFormulas: false };
+  let startLine: number;
+  let endLine: number;
+  const selectionDetails = omitSheetMarker
+    ? attributes.filter(attr => attr !== `range ${selection.range} selected`)
+    : [];
+  if (omitSheetMarker) {
+    startLine = 0;
+    endLine = 0;
+  } else {
+    const marker = `[Sheet ${index}/${total} ${quoteCell(name)} ${range ?? (sheet?.objects?.length ? 'no cell records' : 'empty')}`
+      + (attributes.length ? `; ${attributes.join('; ')}]` : ']');
+    startLine = append(marker, `sheet:${index}:summary`, [{ sheet: name, range, coordinateSpace: 'worksheet-cell' }]);
+    endLine = startLine;
+  }
+  const trackAppend: AppendRecord = (line, id, locations) => {
+    const lineNo = append(line, id, locations);
+    if (startLine === 0) startLine = lineNo;
+    return lineNo;
+  };
+  const reading: WorksheetReading = { index, name, startLine, endLine, range, rows: [], merges: [], hasFormulas: false };
   const maxLine = options.maxLineChars ?? 2000;
   const maxCell = cellRecordLimit(options);
   let drawingCuts = 0;
@@ -422,15 +439,15 @@ function worksheetRecords(
       const { paragraph, paragraphIndex } = nonEmpty[0]!;
       const item = quotedTextRecord(`${label} `, paragraph, maxLine, dataPath);
       if (item.cut) drawingCuts++;
-      reading.endLine = append(item.text, `sheet:${index}:drawing:${shapeIndex + 1}:${paragraphIndex + 1}`,
+      reading.endLine = trackAppend(item.text, `sheet:${index}:drawing:${shapeIndex + 1}:${paragraphIndex + 1}`,
         [{ sheet: name, range: shape.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     } else if (nonEmpty.length > 1) {
-      reading.endLine = append(label, `sheet:${index}:drawing:${shapeIndex + 1}:header`,
+      reading.endLine = trackAppend(label, `sheet:${index}:drawing:${shapeIndex + 1}:header`,
         [{ sheet: name, range: shape.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
       for (const { paragraph, paragraphIndex } of nonEmpty) {
         const item = quotedTextRecord('  ', paragraph, maxLine, dataPath);
         if (item.cut) drawingCuts++;
-        reading.endLine = append(item.text, `sheet:${index}:drawing:${shapeIndex + 1}:${paragraphIndex + 1}`,
+        reading.endLine = trackAppend(item.text, `sheet:${index}:drawing:${shapeIndex + 1}:${paragraphIndex + 1}`,
           [{ sheet: name, range: shape.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
       }
     }
@@ -450,7 +467,7 @@ function worksheetRecords(
       summary = `[Drawing images: ${pictures.length} worksheet image(s); ${hint}]`;
     }
     if (summary.length <= maxLine) {
-      reading.endLine = append(summary, `sheet:${index}:drawing:images`,
+      reading.endLine = trackAppend(summary, `sheet:${index}:drawing:images`,
         [{ sheet: name, range: firstRange, coordinateSpace: 'worksheet-drawing-anchor' }]);
     }
   }
@@ -464,26 +481,39 @@ function worksheetRecords(
     const header = hasData
       ? `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}]`
       : `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}; no cached chart values]`;
-    reading.endLine = append(header, `sheet:${index}:chart:${chartIndex + 1}:header`,
+    reading.endLine = trackAppend(header, `sheet:${index}:chart:${chartIndex + 1}:header`,
       [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     if (!hasData) continue;
     const cols = chart.columns!;
     const headRow = `| ${cols.map(pipeCell).join(' | ')} |`;
     const sepRow = `| ${cols.map(() => '---').join(' | ')} |`;
-    reading.endLine = append(headRow.length <= maxLine ? headRow : headRow.slice(0, Math.max(1, maxLine - 1)) + '…',
+    reading.endLine = trackAppend(headRow.length <= maxLine ? headRow : headRow.slice(0, Math.max(1, maxLine - 1)) + '…',
       `sheet:${index}:chart:${chartIndex + 1}:columns`,
       [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
-    reading.endLine = append(sepRow.length <= maxLine ? sepRow : sepRow.slice(0, Math.max(1, maxLine - 1)) + '…',
+    reading.endLine = trackAppend(sepRow.length <= maxLine ? sepRow : sepRow.slice(0, Math.max(1, maxLine - 1)) + '…',
       `sheet:${index}:chart:${chartIndex + 1}:separator`,
       [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     for (const [rowIndex, rowValues] of chart.rows!.entries()) {
       const rowLine = `| ${rowValues.map(pipeCell).join(' | ')} |`;
-      reading.endLine = append(rowLine.length <= maxLine ? rowLine : rowLine.slice(0, Math.max(1, maxLine - 1)) + '…',
+      reading.endLine = trackAppend(rowLine.length <= maxLine ? rowLine : rowLine.slice(0, Math.max(1, maxLine - 1)) + '…',
         `sheet:${index}:chart:${chartIndex + 1}:row:${rowIndex + 1}`,
         [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     }
   }
-  if (!box) return { reading, cuts: 0, followers: 0, drawingCuts };
+  const finalizeEmpty = () => {
+    if (omitSheetMarker && startLine === 0) {
+      const emptyLine = trackAppend(`[Empty range ${selection.range ?? range ?? 'selection'}]`, `sheet:${index}:empty`,
+        [{ sheet: name, range: selection.range ?? range, coordinateSpace: 'worksheet-cell' }]);
+      reading.startLine = emptyLine;
+      reading.endLine = emptyLine;
+    } else if (omitSheetMarker) {
+      reading.startLine = startLine;
+    }
+  };
+  if (!box) {
+    finalizeEmpty();
+    return { reading, cuts: 0, followers: 0, drawingCuts, selectionDetails };
+  }
   const byRow = new Map<number, Set<number>>();
   const anchors = new Map<string, GridMerge>();
   const add = (row: number, col: number) => {
@@ -497,7 +527,7 @@ function worksheetRecords(
       anchors.set(`${merge.firstRow}:${merge.firstCol}`, merge);
       add(merge.firstRow, merge.firstCol);
     } else if (intersect(box, merge)) {
-      reading.endLine = append(`[Merged ${merge.range} reaches into this range; its anchor ${merge.anchor} is outside the selection]`);
+      reading.endLine = trackAppend(`[Merged ${merge.range} reaches into this range; its anchor ${merge.anchor} is outside the selection]`);
       if (merge.lastRow > merge.firstRow) {
         reading.merges.push({ firstRow: merge.firstRow, lastRow: merge.lastRow, token: `${merge.range} (anchor ${merge.anchor} outside selection)` });
       }
@@ -545,12 +575,12 @@ function worksheetRecords(
         }
       }
       if (line && line.length + 1 + token.length > maxLine) {
-        reading.endLine = append(line);
+        reading.endLine = trackAppend(line);
         line = '';
       }
       line += line ? ` ${token}` : token;
     }
-    if (line) reading.endLine = append(line);
+    if (line) reading.endLine = trackAppend(line);
     if (reading.endLine < firstLine) continue;
     if (values) storedRows++;
     const linesPerRow = reading.endLine - firstLine + 1;
@@ -565,8 +595,9 @@ function worksheetRecords(
       reading.header = { startLine: firstLine, endLine: reading.endLine };
     }
   }
+  finalizeEmpty();
   reading.merges.sort((a, b) => a.firstRow - b.firstRow || a.lastRow - b.lastRow);
-  return { reading, cuts, followers, drawingCuts };
+  return { reading, cuts, followers, drawingCuts, selectionDetails };
 }
 
 export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
@@ -588,12 +619,14 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
     if (id) blocks.push({ blockId: id, startLine: number, endLine: number, locations });
     return number;
   };
+  const explicitSheet = Boolean(selection.sheet);
+  const explicitRange = Boolean(selection.sheet && selection.range);
   const unreadSheets = raw.sheets
     .filter(sheet => sheet.expanded === false || selection.sheet && selection.sheet !== sheet.name)
     .map(sheet => sheet.name);
   const unavailable = raw.sheets.flatMap((sheet, i) => sheet.expanded === false || selection.sheet && selection.sheet !== sheet.name
     ? [`${i + 1} ${quoteCell(sheet.name)}${sheet.state && sheet.state !== 'visible' ? ` ${sheet.state}` : ''}`] : []);
-  if (unavailable.length && (route === 'reading.txt' || route.endsWith('/reading.txt'))) {
+  if (!explicitSheet && unavailable.length && (route === 'reading.txt' || route === 'recalculated/reading.txt')) {
     const names = unavailable.slice(0, 8);
     const inventory = () => `[Workbook: ${raw.sheets.length} sheets; not read: ${names.join(', ')}`
       + (unavailable.length > names.length ? ` (+${unavailable.length - names.length} more)` : '')
@@ -603,7 +636,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   }
   const hasFormulas = sheets.some(sheet => sheet.expanded && sheet.auditCells.some(cell =>
     'kind' in cell && cell.kind === 'formula'));
-  if (hasFormulas) append(formulaLegend(raw, options.workbookFormat, route), 'workbook:formula-legend');
+  if (hasFormulas && !explicitSheet) append(formulaLegend(raw, options.workbookFormat, route), 'workbook:formula-legend');
   if (deferred.length) {
     warnings.push(`The selected cell budget retained the leading stored records of ${deferred.map(quoteCell).join(', ')}; their remaining stored rows are deferred to the canonical selection.`);
   }
@@ -612,10 +645,14 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
       + ` ${item.storedRange ?? 'unknown'} -> ${item.contentRange ?? 'unknown'}`);
     warnings.push(`Normalization stored style-only blank cell records outside the content extent; they are excluded from the grid extent: ${details.join('; ')}.`);
   }
+  const selectionDetails: string[] = [];
   for (const sheet of sheets) {
     if (!sheet.expanded) continue;
-    const { reading, cuts, followers, drawingCuts } = worksheetRecords(sheet, selection, raw.sheets.length, config, prefix, append);
+    const { reading, cuts, followers, drawingCuts, selectionDetails: details } = worksheetRecords(
+      sheet, selection, raw.sheets.length, config, prefix, append, explicitRange,
+    );
     projected.push(reading);
+    if (details.length) selectionDetails.push(...details);
     cutCount += cuts;
     followerCount += followers;
     drawingCutCount += drawingCuts;
@@ -628,7 +665,8 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   if (cutCount) warnings.push('Long cells have explicitly marked previews. Full values and comments are available in the cell JSON resources.');
   if (drawingCutCount) warnings.push('Long drawing paragraphs have explicitly marked previews. Full text is available in the worksheet JSON resources.');
   if (followerCount) warnings.push(`Stored merged follower content remains in cell audit; ${followerCount} stored values are omitted from the reading.`);
-  return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', sheets: projected, unreadSheets,
+  return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', sheets: projected, unreadSheets, hasFormulas,
+    ...(selectionDetails.length ? { selectionDetails: selectionDetails.join('; ') } : {}),
     index: { serializerVersion: CELL_RECORDS_VERSION, totalLines: lines.length, blocks },
     serializerVersion: CELL_RECORDS_VERSION, warnings, coverage: { ...raw.coverage, projection: 'worksheet-cell-records',
       displayEscaping: true, ...(deferred.length ? { selectedCellBudget: 'leading-records-retained; remaining stored rows deferred' } : {}),

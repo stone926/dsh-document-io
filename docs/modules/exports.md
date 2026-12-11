@@ -10,7 +10,7 @@
 
 ## 支持格式与正交参数
 
-必填参数为 `file_path` 与 `format`，可选参数为 `output`、`pages`、`sheet`、`range`、`dpi`、`recalculate`、`assets`、`evidence`。原文件路径与 Level A 的 `docio://` 根 URI（文档根、版本根、嵌入文档根、基线根）均支持传入选择器与 `dpi`/`recalculate`；Level B 结构容器与 Level C 终端叶已固定选区，拒绝叠加选择器（图像叶允许 `dpi`）。
+必填参数为 `file_path` 与 `format`，可选参数为 `output`、`pages`、`sheet`、`range`、`dpi`、`recalculate`、`assets`、`evidence`。原文件路径与 Level A 的 `docio://` 根 URI（文档根、版本根、嵌入文档根、基线根）均支持传入选择器与 `dpi`/`recalculate`；Level B 结构容器与 Level C 终端叶已固定选区，拒绝叠加选择器并在纠错建议中保留已校验的 `format`、选择器、`output`、`dpi`、`recalculate`、`assets`、`evidence` 参数（图像叶允许 `dpi`）。
 
 | 类别 | `format` | 合法单文件扩展名 | 输出语义与适用范围 |
 | --- | --- | --- | --- |
@@ -34,6 +34,6 @@
 - **发布、权限与回滚（`src/host/export-publisher.ts`）**：
   - 所有目标路径均须尚不存在，单文件模式同时校验主文件、外部 `assets` 与外部 `evidence` 互不重叠；校验 `sandboxPolicy`、防符号链接穿越、禁止写入源路径或 `.agents/docio/{cache,resources*}`；对新建的转换或 `original` 二进制主文件通过 `binaryExportIntents` 精准豁免 `mutation-guard`。
   - 全 UTF-8 文本导出直接经 `ctx.fs.writeText` 发布（支持非 `LocalFileSystem` 远程工作区）；含二进制文件时要求 `LocalFileSystem` 并经 `host/binary-publication.ts` 同目录暂存与排他硬链接发布。未提交前失败回滚本次创建的文件与目录，无法清完时在错误 DTO 的 `residualPath` 记录残留路径。
-  - 导出遵守所选内容版本且不消费别名上的内容变化提示；返回值遵循 `export-v6.schema.json`（`schemaVersion: 6`）。
+  - 导出遵守所选内容版本且不消费别名上的内容变化提示；返回值遵循 `export-v6.schema.json`（`schemaVersion: 6`）。目录模式文本回执（`presentation/export.ts`）在首行给出一次目标目录绝对路径，目录内的主文件、其余文件、`assets` 与 `evidence` 使用相对路径并排除已在 `Main file` 列出的入口文件，外部目录路径保留绝对路径。
 
 演示稿的整篇文本导出沿用阅读中的重复图提示。请求图片资产时，导出器根据重复图行的源块编号恢复各次出现的资源路由，HTML 和 Markdown 在各自幻灯片位置引用图片资产。[演示稿导出](../../src/pptx-export.ts)

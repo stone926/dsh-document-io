@@ -1,9 +1,23 @@
+import { isAbsolute, relative } from 'node:path';
 import type { ExportResult } from '../export/types.js';
 import { escapeLine } from './escape.js';
 import { noteText } from './notes.js';
 
 function formatBytes(bytes: number): string {
   return `${bytes.toLocaleString('en-US')} byte${bytes === 1 ? '' : 's'}`;
+}
+
+function relativeInside(rootDir: string, targetPath: string): string | undefined {
+  const rel = relative(rootDir, targetPath).replaceAll('\\', '/');
+  if (!rel || rel === '.' || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) {
+    return undefined;
+  }
+  return rel;
+}
+
+function displayPath(targetPath: string, rootDir?: string): string {
+  const rel = rootDir ? relativeInside(rootDir, targetPath) : undefined;
+  return escapeLine(rel ?? targetPath);
 }
 
 function summaryStats(value: ExportResult, bytes: number, fileCount?: number): string {
@@ -24,27 +38,33 @@ function summaryStats(value: ExportResult, bytes: number, fileCount?: number): s
 export function renderExportText(value: ExportResult): string {
   const label = `${value.recalculated ? 'recalculated ' : ''}${escapeLine(value.format)}`;
   const lines: string[] = [];
+  const rootDir = value.delivery === 'directory' ? value.directory.path : undefined;
 
   if (value.delivery === 'file') {
     lines.push(`Exported ${label} ${summaryStats(value, value.file.bytes)} to ${escapeLine(value.file.path)}`);
   } else {
     const { directory } = value;
-    const paths = directory.files.slice(0, 8).map(file => escapeLine(file.relativePath));
-    if (directory.files.length > paths.length) paths.push(`+${directory.files.length - paths.length} more`);
     lines.push(`Exported ${label} to ${escapeLine(directory.path)} ${summaryStats(value, directory.payloadBytes, directory.fileCount)}`);
+    const mainRel = directory.mainFile ? relativeInside(directory.path, directory.mainFile) : undefined;
     if (directory.mainFile) {
-      lines.push(`Main file: ${escapeLine(directory.mainFile)}`);
+      lines.push(`Main file: ${escapeLine(mainRel ?? directory.mainFile)}`);
     }
-    if (directory.files.length > 1 || !directory.mainFile) {
-      lines.push(`Files: ${directory.files.length} (${paths.join(', ')})`);
+    const listedFiles = mainRel
+      ? directory.files.filter(file => file.relativePath.replaceAll('\\', '/') !== mainRel)
+      : directory.files;
+    if (listedFiles.length > 0) {
+      const paths = listedFiles.slice(0, 8).map(file => escapeLine(file.relativePath));
+      if (listedFiles.length > paths.length) paths.push(`+${listedFiles.length - paths.length} more`);
+      const prefix = mainRel ? 'Other files' : 'Files';
+      lines.push(`${prefix}: ${listedFiles.length} (${paths.join(', ')})`);
     }
   }
 
   if (value.assets) {
-    lines.push(`Assets: ${escapeLine(value.assets.directory)} (${value.assets.fileCount} file${value.assets.fileCount === 1 ? '' : 's'}, ${formatBytes(value.assets.bytes)})`);
+    lines.push(`Assets: ${displayPath(value.assets.directory, rootDir)} (${value.assets.fileCount} file${value.assets.fileCount === 1 ? '' : 's'}, ${formatBytes(value.assets.bytes)})`);
   }
   if (value.evidence) {
-    lines.push(`Evidence: ${escapeLine(value.evidence.directory)} (manifest: ${escapeLine(value.evidence.manifestPath)}, ${value.evidence.fileCount} file${value.evidence.fileCount === 1 ? '' : 's'})`);
+    lines.push(`Evidence: ${displayPath(value.evidence.directory, rootDir)} (manifest: ${displayPath(value.evidence.manifestPath, rootDir)}, ${value.evidence.fileCount} file${value.evidence.fileCount === 1 ? '' : 's'})`);
   }
   for (const note of value.notes) {
     const text = noteText(note);

@@ -195,9 +195,25 @@ export function validateExportOptions(input: ExportRequestInput): { format: Expo
   if (input.isResourceUri && input.nodeLevel !== 'A' && (input.pages !== undefined || input.sheet !== undefined || input.range !== undefined)) {
     const selector = input.pages !== undefined ? 'pages' : input.sheet !== undefined ? 'sheet' : 'range';
     const noun = input.nodeLevel === 'B' ? 'unit' : 'leaf';
-    const hint = input.rootUri
-      ? ` Try export {"file_path":${JSON.stringify(input.rootUri)},"format":${JSON.stringify(format)}${input.pages !== undefined ? `,"pages":${JSON.stringify(input.pages)}` : ''}${input.sheet !== undefined ? `,"sheet":${JSON.stringify(input.sheet)}` : ''}${input.range !== undefined ? `,"range":${JSON.stringify(input.range)}` : ''}}.`
-      : '';
+    if (input.range !== undefined && input.sheet === undefined) {
+      const hint = input.rootUri
+        ? `; pass both sheet and range on root URI ${JSON.stringify(input.rootUri)} (with range=${JSON.stringify(input.range)})`
+        : '';
+      invalid(`${selector} cannot be combined with a ${noun} URI${hint}.`);
+    }
+    let hint = '';
+    if (input.rootUri) {
+      const suggested: Record<string, unknown> = { file_path: input.rootUri, format };
+      if (typeof input.pages === 'string' && input.pages.trim()) suggested.pages = input.pages;
+      if (typeof input.sheet === 'string' && input.sheet.length > 0) suggested.sheet = input.sheet;
+      if (typeof input.range === 'string' && input.range.trim()) suggested.range = input.range;
+      if (input.dpi !== undefined) suggested.dpi = input.dpi;
+      if (typeof input.recalculate === 'boolean') suggested.recalculate = input.recalculate;
+      if (typeof input.output === 'string' && input.output.trim()) suggested.output = input.output;
+      if (typeof input.assets === 'boolean' || (typeof input.assets === 'string' && input.assets.trim())) suggested.assets = input.assets;
+      if (typeof input.evidence === 'boolean' || (typeof input.evidence === 'string' && input.evidence.trim())) suggested.evidence = input.evidence;
+      hint = ` Try export ${JSON.stringify(suggested)}.`;
+    }
     invalid(`${selector} cannot be combined with a ${noun} URI.${hint}`);
   }
 

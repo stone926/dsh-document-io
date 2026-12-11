@@ -70,8 +70,8 @@ test('current workbook ordinal routes refresh from package inventory before pars
   const cellUri = 'docio://ordinals.xlsx/' + 'sheets/1/cells/A1.json';
   source.replace(reorderedWorkbook('Inserted', 170));
   const revisited = await service.readResource({ ...args, resourceUri: rangeUri });
-  assert.ok(revisited.lines.some(line => line.text.startsWith('[Sheet 1/2 "Inserted" A1:A1')));
-  assert.ok(revisited.lines.some(line => line.text === 'A1=170'));
+  assert.equal(revisited.part.label, 'Inserted');
+  assert.equal(revisited.lines[0].text, 'A1=170');
   assert.equal(revisited.resourceUri, revisited.root + '/sheets/1/ranges/A1-A1/reading.txt');
   assert.notEqual(revisited.source.version, initial.source.version);
   assert.deepEqual((await service.readResource({ ...args, resourceUri: initial.resourceUri })).lines, initial.lines);
@@ -148,8 +148,8 @@ test('worksheet drawing text uses package relationships, anchor ranges and saved
   const scoped = workbookAudit(book, { selection });
   assert.deepEqual(selected.sheets[0].objects, scoped.sheets[0].objects);
   assert.equal(selected.sheets[0].objects[0].drawing.textShapes.length, 1);
-  assert.equal(projectWorkbook(selected).lines[1], lines[1]);
-  assert.equal(projectWorkbook(selected).lines[2], lines[2]);
+  assert.equal(projectWorkbook(selected).lines[0], lines[1]);
+  assert.equal(projectWorkbook(selected).lines[1], lines[2]);
   for (const range of ['A1', 'E7', 'D8']) {
     const unrelated = await readXlsxWorkbook(bytes, {}, { sheet: 'Data', range });
     assert.deepEqual(unrelated.book.sheets[0].objects[0].drawing.textShapes, []);

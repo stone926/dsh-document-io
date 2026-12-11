@@ -46,7 +46,7 @@ test('default plan accounts for escaped UTF-8 and snaps back near a unit boundar
   assert.deepEqual(planned.lines, input.lines.slice(0, 6));
   assert.deepEqual(planned.window, { stop: 'window', next: { file_path: input.resourceUri, offset: 7 } });
   assert.deepEqual(planned.units.spans, units.spans.slice(0, 1));
-  assert.match(renderText(planned), /lines 1-6 of 12, sheet 1 of 3/);
+  assert.match(renderText(planned), /Lines 1-6 of 12, sheet 1 of 3/);
 
   const explicit = planWindow(input, { ...options, explicitLimit: 8, targetBytes: 12 });
   assert.deepEqual(explicit.lines, input.lines.slice(0, 8));
@@ -65,7 +65,7 @@ test('hard cap measures final text, preserves prefix and guarantees progress on 
   assert.equal(capped.window.stop, 'cap');
   const text = renderText(capped);
   assert.ok(Buffer.byteLength(text) <= 780);
-  assert.ok(text.includes(`(Output capped. Showing lines 1-2 of 4. Use file_path="${input.resourceUri}" offset=3 to continue.)`));
+  assert.ok(text.includes(`(Output capped. Lines 1-2 of 4. Next: file_path="${input.resourceUri}" offset=3)`));
 
   const overlong = candidate(['正文\r\n'.repeat(100), 'second']);
   const single = planWindow(overlong, { ...options, explicitLimit: 1, maxBytes: 360 });
@@ -94,8 +94,8 @@ test('planner and rendering are pure and native metadata excludes context', () =
   assert.deepEqual(planned, before);
   assert.equal(renderText(planned), printed);
   assert.match(printed, /\(Context from lines 1, 4:\)\n1: \[Sheet 1\/2\]\n4: A4="column"\n\(Merged from above: A1:A5="value"\)/);
-  assert.match(printed, /5: \\ufeffbody\tcolumn\n6: 7: body\n\n\(Showing/);
-  assert.ok(printed.includes(`file_path="${input.resourceUri}" offset=7 to continue`));
+  assert.match(printed, /5: \\ufeffbody\tcolumn\n6: 7: body\n\n\(Lines/);
+  assert.ok(printed.includes(`Next: file_path="${input.resourceUri}" offset=7)`));
   const meta = presentationMeta(planned);
   assert.deepEqual(meta, JSON.parse(JSON.stringify(meta)));
   assert.deepEqual(meta.lines, planned.lines);

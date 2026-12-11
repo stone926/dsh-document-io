@@ -6,12 +6,18 @@ export function footerLimit(uri?: string): number {
   return 300 + (uri ? codePointLength(quote(uri)) : 0);
 }
 
-function locator(units: ReadingUnits | undefined): string {
+function locator(
+  units: ReadingUnits | undefined,
+  part?: Pick<DocioTextValue, 'part'>['part'],
+): string {
   if (!units?.spans.length) {
     return '';
   }
   const first = units.spans[0]!.unit;
   const last = units.spans.at(-1)!.unit;
+  if (part && units.kind === part.kind && first === part.index && last === part.index) {
+    return '';
+  }
   const label = first === last ? `${units.kind} ${first}` : `${units.kind}s ${first}-${last}`;
   return `, ${label} of ${units.total}`;
 }
@@ -28,6 +34,6 @@ export function renderFooter(
     return `(End of ${resourcePart(value) ?? 'document'} - total ${value.totalLines} lines)`;
   }
   const capped = value.window.stop === 'cap' ? 'Output capped. ' : '';
-  const start = `(${capped}Showing lines ${value.offset}-${next.offset - 1} of ${value.totalLines}`;
-  return `${start}${locator(value.units)}. Use ${resumeArguments(next.file_path, next.offset)} to continue.)`;
+  const start = `(${capped}Lines ${value.offset}-${next.offset - 1} of ${value.totalLines}`;
+  return `${start}${locator(value.units, value.part)}. Next: ${resumeArguments(next.file_path, next.offset)})`;
 }

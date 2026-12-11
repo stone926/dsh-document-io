@@ -107,10 +107,14 @@ export interface DocioTextValue extends ReadingAddress {
 export type ReadingNavigation =
   { kind: 'docio-search'; pattern: string } | { kind: 'docio-outline' };
 
+export interface NavigationUnit extends AlertUnit {
+  label?: string;
+}
+
 interface NavigationResult extends ReadingAddress {
   schemaVersion: 5;
   scanned: { from: number; to: number };
-  lines: (ReadingLine & { unit?: AlertUnit })[];
+  lines: (ReadingLine & { unit?: NavigationUnit })[];
   notes: ReadingNote[];
   omitted: ReadingOmissions;
   more: { offset: number } | null;

@@ -375,7 +375,10 @@
                   "scanned": { "type": "integer" },
                   "unread": { "type": "integer" },
                   "percent": { "type": "integer" },
-                  "fonts": { "type": "string" }
+                  "fonts": { "type": "string" },
+                  "recalculated": { "type": "boolean" },
+                  "converted": { "type": "boolean" },
+                  "details": { "type": "string" }
                 },
                 "required": []
               }
@@ -809,7 +812,10 @@
                   "scanned": { "type": "integer" },
                   "unread": { "type": "integer" },
                   "percent": { "type": "integer" },
-                  "fonts": { "type": "string" }
+                  "fonts": { "type": "string" },
+                  "recalculated": { "type": "boolean" },
+                  "converted": { "type": "boolean" },
+                  "details": { "type": "string" }
                 },
                 "required": []
               }

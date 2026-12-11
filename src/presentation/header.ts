@@ -122,7 +122,10 @@ export function renderHeader(
       fields.push(`${facts.drawingsNotExtracted} drawing${facts.drawingsNotExtracted === 1 ? '' : 's'} not extracted`);
     }
     if (facts.pagesWithoutText) {
-      fields.push(`${facts.pagesWithoutText} page${facts.pagesWithoutText === 1 ? '' : 's'} without text layer`);
+      const redundantSinglePage = value.part?.kind === 'page' && notesShown && facts.pagesWithoutText === 1;
+      if (!redundantSinglePage) {
+        fields.push(`${facts.pagesWithoutText} page${facts.pagesWithoutText === 1 ? '' : 's'} without text layer`);
+      }
     }
   }
   if (facts.recalculated) {

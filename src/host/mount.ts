@@ -102,7 +102,7 @@ export function mountAdapters(ctx: Context, service: WorkspaceServices, config: 
         disclosure,
       );
     }
-    return createImageDefinition(ctx, source!.definition, service, protectedTargets, caps);
+    return createImageDefinition(ctx, source!.definition, service, protectedTargets, caps, disclosure);
   }
 
   function install(agent: Agent): void {

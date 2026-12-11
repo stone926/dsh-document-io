@@ -747,7 +747,8 @@ export class DocumentResources {
     let state = bound.state; let recipe: ImageResource | undefined, route: string | undefined;
     if (args.resourceUri) {
       route = parseResourceUri(args.resourceUri).route;
-      if (!state.workbook && isWorkbook(state.format) && route.startsWith('sheets/') && !state.resources[storedImageRoute(state.resources, route)]) {
+      if (!state.workbook && isWorkbook(state.format) && (route.startsWith('sheets/') || route.startsWith('recalculated/sheets/'))
+        && !state.resources[storedImageRoute(state.resources, route)]) {
         state = await ensureWorkbookInventory(this, bound, args.signal);
       }
       if (!state.resources[storedImageRoute(state.resources, route)] && isImageResourceRoute(route) && !pageImageIndex(state.format, route)

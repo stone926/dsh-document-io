@@ -3,7 +3,7 @@ import type { DocumentConfig, DerivedArtifact, ParseMetadata } from './service-t
 import type { ResourceState, TextResource, BoundResource, ResourceAlert } from './resource-types.js';
 import type { WorkbookIR, Selection } from './grid-types.js';
 import { jsonBytes, parseResourceUri } from './resource-registry.js';
-import { formulaLegend, projectWorkbook, workbookAudit } from './grid.js';
+import { projectWorkbook, workbookAudit } from './grid.js';
 import { recalculateWorkbook } from './workbook-recalculator.js';
 import { mergeFrozenRangeCells, mergeRecalculatedWorkbook } from './workbook-results.js';
 import { asText, fail, label, readingExtractionAlerts } from './resource-projection-utils.js';
@@ -33,6 +33,28 @@ function workbookGrid(config: DocumentConfig, state: ResourceState, book: Workbo
     maxRangeCells: config.maxRangeCells, maxSelectedCells: config.maxSelectedCells, maxAuditBytes: config.maxArtifactBytes,
     workbookFormat: state.format === 'xlsx' ? 'xlsx' : 'xls', route });
   alerts.push(...grid.warnings.map(gridCoverageAlert));
+  if (selection.sheet && grid.hasFormulas) {
+    alerts.push({
+      code: 'WORKBOOK_FORMULA_LEGEND',
+      severity: 'info',
+      message: book.recalculation
+        ? 'Formulas shown as recalculatedValue{=FORMULA} (recalculated by Office).'
+        : 'Formulas shown as cachedValue{=FORMULA}; pass recalculate=true to refresh.',
+      params: {
+        ...(book.recalculation ? { recalculated: true } : {}),
+        ...(state.format === 'xls' ? { converted: true } : {}),
+      },
+    });
+  }
+  if (grid.selectionDetails && grid.sheets[0]) {
+    alerts.push({
+      code: 'WORKSHEET_SELECTION_DETAILS',
+      severity: 'info',
+      unit: { kind: 'sheet', index: grid.sheets[0].index },
+      message: grid.selectionDetails,
+      params: { details: grid.selectionDetails },
+    });
+  }
   return grid;
 }
 
@@ -126,11 +148,10 @@ function worksheetProjection(
   };
 }
 
-function worksheetGridLeaf(reading: TextResource, book: WorkbookIR, state: ResourceState, route: string): TextResource {
+function worksheetGridLeaf(reading: TextResource): TextResource {
   const sheet = reading.workbookSheets![0]!;
   const lines = reading.lines.slice(sheet.startLine - 1, sheet.endLine);
-  if (sheet.hasFormulas) lines.unshift(formulaLegend(book, state.format === 'xlsx' ? 'xlsx' : 'xls', route));
-  const shift = (sheet.hasFormulas ? 2 : 1) - sheet.startLine;
+  const shift = 1 - sheet.startLine;
   const move = <T extends LineExtent>(extent: T): T => ({
     ...extent, startLine: extent.startLine + shift, endLine: extent.endLine + shift,
   });
@@ -154,7 +175,7 @@ async function freezeWorksheet(owner: WorkbookReadingResources, state: ResourceS
   const alerts = metadata ? readingExtractionAlerts(metadata) : [];
   const reading = worksheetProjection(owner, state, book, selection, route, alerts);
   const evidence = { ...await storeWorkbookEvidence(owner.registry, state, { ...book, selection }, signal), selection };
-  const grid = worksheetGridLeaf(reading, book, state, directory + 'grid.txt');
+  const grid = worksheetGridLeaf(reading);
   reading.workbookEvidence = evidence;
   grid.workbookEvidence = { metadata: evidence.metadata, sheets: [evidence.sheets[index - 1]!], selection };
   state.workbook ??= { sheetNames };

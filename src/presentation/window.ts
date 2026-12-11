@@ -9,17 +9,27 @@ import { notesInWindow, prepareNotes, renderNotes, selectNotes } from './notes.j
 import { relatedInWindow, renderExplore, renderRelated, selectExplore, selectRelated } from './related.js';
 import {
   assertEnvelope, contextIntro, envelopeBytes, escapeReadingLine, fitPrefix, linePrefixBytes, numberedLineBytes,
-  readingPreamble, selectMerges, textEnvelope, type Envelope,
+  readingPreamble, selectMerges, shouldOmitHeader, textEnvelope, type Envelope,
 } from './text.js';
+
+export interface DocumentDisclosureFlags {
+  header: boolean;
+  explore: boolean;
+  notes: boolean;
+  formulaLegend?: boolean;
+  skipWideSheetHeader?: boolean;
+}
 
 export interface WindowOptions {
   explicitLimit?: number;
   targetBytes: number;
   maxBytes: number;
   discloseDocument?: boolean;
+  disclosure?: DocumentDisclosureFlags;
 }
 
 const CONTEXT_BYTES = 1024;
+const WIDE_SHEET_HEADER_BYTES = 120;
 
 function snapToUnit(candidate: WindowCandidate, count: number): number {
   const { offset, units, totalLines } = candidate;
@@ -37,7 +47,11 @@ function snapToUnit(candidate: WindowCandidate, count: number): number {
   return boundary || count;
 }
 
-function takeContext(context: ReadingContext | undefined, offset: number): ReadingContext | undefined {
+function takeContext(
+  context: ReadingContext | undefined,
+  offset: number,
+  skipWideSheetHeader = false,
+): ReadingContext | undefined {
   if (!context) {
     return undefined;
   }
@@ -52,6 +66,12 @@ function takeContext(context: ReadingContext | undefined, offset: number): Readi
     if (bytes + size <= CONTEXT_BYTES) {
       lines.push(line);
       bytes += size;
+    }
+  }
+  if (skipWideSheetHeader && lines.length > 1 && /^\[Sheet \d+\/\d+ /.test(lines[0]!.text)) {
+    const headerBytes = lines.slice(1).reduce((sum, line) => sum + numberedLineBytes(line), 0);
+    if (headerBytes > WIDE_SHEET_HEADER_BYTES) {
+      lines.splice(1);
     }
   }
   const merges = selectMerges(context.merges);
@@ -69,13 +89,17 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
   const prefix = linePrefixBytes(lines);
   const { changeLength, limit: preambleLimit } = readingPreamble(candidate);
   const documentReading = isDocumentReading(candidate);
-  const showDocument = documentReading && (options.discloseDocument ?? true);
-  const compactDisclosure = documentReading && !showDocument;
+  const baseDisclose = options.discloseDocument ?? true;
+  const showHeader = documentReading && (options.disclosure ? options.disclosure.header : baseDisclose);
+  const showExplore = documentReading && (options.disclosure ? options.disclosure.explore : baseDisclose);
+  const showNotes = documentReading && (options.disclosure ? options.disclosure.notes : baseDisclose);
+  const showFormulaLegend = options.disclosure?.formulaLegend ?? (documentReading ? showNotes : true);
+  const compactDisclosure = documentReading && !showHeader;
   const pool = prepareNotes(candidate.alerts, { format: source.format, part,
     unitTotal: candidate.facts.unitTotal ?? candidate.units?.total });
 
   const facts = { ...candidate.facts };
-  const context = takeContext(candidate.context, offset);
+  const context = takeContext(candidate.context, offset, options.disclosure?.skipWideSheetHeader === true);
   const defaultCount = lines.length ? Math.max(1, fitPrefix(prefix, targetBytes)) : 0;
   const proposed = explicitLimit === undefined ? snapToUnit(candidate, defaultCount)
     : Math.min(lines.length, explicitLimit);
@@ -90,7 +114,9 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
     const units = candidate.units
       ? { ...clipUnits(candidate.units, offset, last), exact: candidate.units.exact }
       : undefined;
-    const eligibleNotes = notesInWindow(pool, { first: offset, last, units, part, showDocument });
+    const eligibleNotes = notesInWindow(pool, {
+      first: offset, last, units, part, showDocument: showNotes, showFormulaLegend,
+    });
     const eligibleRelated = relatedInWindow(candidate.references, offset, last);
     const bare = {
       kind: 'docio-text' as const,
@@ -105,21 +131,30 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       ...(tableContext ? { context: tableContext } : {}),
     };
 
-    const header = renderHeader(bare, false);
+    const selectedSlice = lines.slice(0, count);
     const intro = contextIntro(tableContext);
     const relatedOverflow = renderRelated(root, [], eligibleRelated.length);
+    const mayOmitHeader = shouldOmitHeader({
+      ...bare,
+      explore: showExplore && !compact ? candidate.explore : undefined,
+      notes: eligibleNotes,
+      related: eligibleRelated,
+      omitted: { notes: 0, related: 0, diagnostics: showNotes ? pool.diagnostics : 0, diagnosticsRoute },
+      lines: selectedSlice,
+    }, showNotes);
+    const header = mayOmitHeader ? undefined : renderHeader(bare, eligibleNotes.length > 0);
     const reservedCharacters = [header, intro, relatedOverflow]
       .reduce((sum, line) => sum + (line ? 1 + codePointLength(line) : 0), changeLength);
-    const pickedExplore = showDocument && !compact
+    const pickedExplore = showExplore && !compact
       ? selectExplore(candidate.explore, Math.max(0, preambleLimit - reservedCharacters))
       : [];
     const exploreLine = renderExplore(pickedExplore);
     const exploreCharacters = exploreLine ? 1 + codePointLength(exploreLine) : 0;
     const pickedNotes = selectNotes(
       eligibleNotes, pool.diagnostics, diagnosticsRoute,
-      compact ? 0 : preambleLimit - reservedCharacters - exploreCharacters, showDocument,
+      compact ? 0 : preambleLimit - reservedCharacters - exploreCharacters, showNotes,
     );
-    const noteCharacters = renderNotes(pickedNotes.notes, pickedNotes.omitted, showDocument)
+    const noteCharacters = renderNotes(pickedNotes.notes, pickedNotes.omitted, showNotes)
       .reduce((sum, line) => sum + 1 + codePointLength(line), 0);
     const relatedReserve = relatedOverflow ? 1 + codePointLength(relatedOverflow) : 0;
     const related = selectRelated(
@@ -146,18 +181,23 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
   }
 
   function attempt(count: number, tableContext: ReadingContext | undefined, compact: boolean) {
-    const value = selection(count, tableContext, false, compact);
+    const selected = lines.slice(0, count);
+    const value = { ...selection(count, tableContext, false, compact), lines: selected };
     const envelope = textEnvelope(value);
     const room = maxBytes - envelopeBytes(envelope, count > 0);
     if (prefix[count]! <= room) {
-      return { value: finish(value, envelope, lines.slice(0, count)), room };
+      return { value: finish(value, envelope, selected), room };
     }
     if (count === 1) {
       const capped = selection(count, tableContext, true, compact);
-      const cappedEnvelope = textEnvelope(capped);
+      const cappedEnvelope = textEnvelope({ ...capped, lines: [lines[0]!] });
       const line = fitReadingExcerpt(lines[0]!, maxBytes - envelopeBytes(cappedEnvelope, true));
       if (line) {
-        return { value: finish(capped, cappedEnvelope, [line]), room };
+        const finalValue = { ...capped, lines: [line] };
+        const finalEnvelope = textEnvelope(finalValue);
+        if (numberedLineBytes(line) + envelopeBytes(finalEnvelope, true) <= maxBytes) {
+          return { value: finish(finalValue, finalEnvelope, [line]), room };
+        }
       }
     }
     return { room };

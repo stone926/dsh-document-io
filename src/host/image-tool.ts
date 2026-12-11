@@ -24,6 +24,7 @@ import type { ToolArgs } from './request.js';
 import { parseReadRequest, requireArguments, validatePath } from './request.js';
 import { planReadWithChangeNotice } from './read-change.js';
 import { readV5Schema } from './schemas.js';
+import type { PendingDelivery, SessionDisclosureTracker } from './session-disclosure.js';
 import {
   assertResourceVersion,
   assertSourceVersion,
@@ -91,6 +92,8 @@ export async function renderDocumentImage(
   selection?: Selection,
   pagesSelection?: PageSelection,
   dpi?: number,
+  disclosure?: SessionDisclosureTracker,
+  isExplicitVersion = false,
 ): Promise<ImageReadResult> {
   const recoveryMode = service.config?.recoveryMode ?? caps.recoveryMode;
   const path = args.file_path;
@@ -223,11 +226,46 @@ export async function renderDocumentImage(
       images,
       notes: resultNotes(batch.alerts, batch.source.format),
     };
-    const result = await planReadWithChangeNotice(service, workspace, batch, operation.signal,
-      notice => ({ ...value, ...notice }), async candidate => {
+    const isPtcChild = exec.parent !== undefined;
+    const disclosureAgent = isPtcChild ? undefined : exec.agent;
+    const deferConsume = exec.token !== undefined && !isPtcChild;
+    let onConsumeChange: (() => void) | undefined;
+    const result = await planReadWithChangeNotice(
+      service,
+      workspace,
+      batch,
+      operation.signal,
+      notice => ({ ...value, ...notice }),
+      async candidate => {
         assertDocioRead(candidate);
         await assertSourceVersion(source, operation.signal);
-      });
+      },
+      {
+        disclosure,
+        agent: disclosureAgent,
+        isExplicitVersion,
+        deferConsume,
+        onConsume: fn => { onConsumeChange = fn; },
+      },
+    );
+    if (disclosure && disclosureAgent) {
+      const pending: PendingDelivery = {
+        agent: disclosureAgent,
+        mount: result.source.mount,
+        version: result.source.version,
+        route: '',
+        isDocumentReading: false,
+        isImage: true,
+        hasSourceChanged: Boolean(result.sourceChanged),
+        hasVersionHistoryHelp: Boolean(result.versionHistoryHelp),
+        ...(onConsumeChange ? { onDelivered: onConsumeChange } : {}),
+      };
+      if (exec.token) {
+        disclosure.registerPending(exec.token, pending);
+      } else {
+        disclosure.commitDelivered(undefined, exec.callId, exec.parent, false, docioImageContent(result), pending);
+      }
+    }
     protectedTargets.add(target.targetKey);
     ctx.emit('fs/observed', target, { kind: 'present', version: source.version as FsVersion }, operation.exec);
     return result;
@@ -256,6 +294,7 @@ export function createImageDefinition(
   service: WorkspaceServices,
   protectedTargets: Set<string>,
   caps: AdapterCaps,
+  disclosure?: SessionDisclosureTracker,
 ): ToolDefinition {
   const parameters = {
     ...original.parameters,
@@ -330,10 +369,17 @@ export function createImageDefinition(
       try {
         const request = parseReadRequest({ ...args, view: 'image' }, caps);
         if (request.kind !== 'document-image') throw new HostDocumentError('INVALID_ARGS', 'expected a document image');
-        return await renderDocumentImage(ctx, exec, service, protectedTargets, caps, request.args, request.selection, request.pagesSelection, request.dpi);
+        return await renderDocumentImage(
+          ctx, exec, service, protectedTargets, caps, request.args,
+          request.selection, request.pagesSelection, request.dpi, disclosure, request.parsedResource?.version !== undefined,
+        );
       } catch (error) {
         throw toHostError(error, { args });
       }
+    },
+    finalizeContent: (exec, result) => {
+      disclosure?.commitDelivered(exec.token, exec.callId, exec.parent, result.isError, result.content);
+      return undefined;
     },
   };
 }

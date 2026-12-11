@@ -214,8 +214,8 @@ test('PDF index.txt, issues.txt, diagnostics.json, single-line source-map.json, 
   assert.match(jumpedFull, /\(pdf document, 2 pages; root docio:\/\/paper\.pdf\)/u);
   assert.match(jumpedFull, /\(Explore: index\.txt \[2 pages\]\)/u);
   const jumpedCompact = renderText(planWindow(jumped, { targetBytes: 16384, maxBytes: 51200, discloseDocument: false }));
-  assert.match(jumpedCompact, /\(pdf document; root docio:\/\/paper\.pdf\)/u);
-  assert.doesNotMatch(jumpedCompact, /\(Explore:/u);
+  assert.doesNotMatch(jumpedCompact, /\(pdf document|\(Explore:/u);
+  assert.match(jumpedCompact, /Next: file_path="docio:\/\/paper\.pdf\/versions\/1\/reading\.txt" offset=5/u);
 
   const frozen = await service.readNavigation({ source, format: 'pdf', modelRead: true });
   const outline = renderNavigation(await planOutline(frozen, { offset: 1, targetBytes: 16384, maxBytes: 51200 }));

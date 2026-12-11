@@ -4,7 +4,7 @@ export { numberedLineBytes } from '../reading-facts.js';
 import type { DocioTextValue, ReadingContext, ReadingLine } from '../read-window-types.js';
 import { codePointLength, escapeLine, quote } from './escape.js';
 import { footerLimit, renderFooter } from './footer.js';
-import { displayResourceRoot, isDocumentReading, renderHeader, sourceChangeNotes } from './header.js';
+import { displayResourceRoot, isDocumentReading, isRootReading, renderHeader, sourceChangeNotes } from './header.js';
 import { renderNotes } from './notes.js';
 import { renderExplore, renderRelated } from './related.js';
 
@@ -116,19 +116,49 @@ export function readingPreamble(value: Pick<DocioTextValue, 'root' | 'source' | 
   return { changes, changeLength, limit };
 }
 
+const RELATIVE_RESOURCE_HINT = /(?:\[(?:figure|table|equation|embedded|object|chart|drawing)\b|(?:^|[\s([,;])(?:body|slides|pages|sheets|sections|layout|binary|recalculated|review|embedded-documents|objects)\/|\b(?:index|issues)\.txt\b|\b(?:diagnostics|provenance|source-map|data)\.json\b)/iu;
+
+export function lineNeedsResourceRoot(text: string): boolean {
+  return RELATIVE_RESOURCE_HINT.test(text);
+}
+
+export function shouldOmitHeader(
+  value: Pick<DocioTextValue, 'source' | 'route' | 'part' | 'facts' | 'documentDisclosure' | 'explore' | 'related' | 'omitted' | 'notes' | 'lines' | 'context'>,
+  includeDiagnostics = false,
+): boolean {
+  if (value.documentDisclosure !== 'compact') return false;
+  if (!isRootReading(value) || value.part || value.facts.recalculated) return false;
+  if (value.explore?.length || value.related.length || value.omitted.related) return false;
+  if (value.omitted.notes || (includeDiagnostics && value.omitted.diagnostics && value.omitted.diagnosticsRoute)) return false;
+  if (value.notes.some(note => note.code === 'WORD_EXTERNAL_STORIES' || note.code === 'WORD_BINARY_FALLBACK'
+    || note.code === 'WORD_ORIGINAL_BINARY_SOURCE' || note.code === 'WORD_IMAGE_ONLY_TEXT'
+    || note.code === 'DRAWING_CONTENT_UNSUPPORTED' || note.code === 'DOC_BINARY_OTHER_STORIES'
+    || note.code === 'DOC_INLINE_OBJECT_UNMAPPED' || note.code === 'EBOOK_IMAGE_UNAVAILABLE')) {
+    return false;
+  }
+  for (const line of value.lines) {
+    if (lineNeedsResourceRoot(line.text)) return false;
+  }
+  for (const line of value.context?.lines ?? []) {
+    if (lineNeedsResourceRoot(line.text)) return false;
+  }
+  return true;
+}
+
 export function textEnvelope(value: DocioTextValue): Envelope {
   const { changes, limit } = readingPreamble(value);
   const showDocument = isDocumentReading(value) && value.documentDisclosure !== 'compact';
-  const explore = showDocument ? renderExplore(value.explore) : undefined;
+  const explore = renderExplore(value.explore);
   const notes = renderNotes(value.notes, value.omitted, showDocument);
   const related = renderRelated(value.root, value.related, value.omitted.related);
   const introduction = contextIntro(value.context);
   const merges = renderMerges(value.context?.merges);
+  const header = shouldOmitHeader(value, showDocument) ? undefined : renderHeader(value, value.notes.length > 0);
   return {
     path: value.source.displayPath,
     preamble: [
       ...changes,
-      renderHeader(value, value.notes.length > 0),
+      ...(header ? [header] : []),
       ...(explore ? [explore] : []),
       ...notes,
       ...(related ? [related] : []),
@@ -158,7 +188,7 @@ function invalid(): never {
   throw new DocumentError('DOCUMENT_INTERNAL', 'Document reading produced an invalid text envelope.');
 }
 
-function pluginLine(line: string): boolean {
+export function pluginLine(line: string): boolean {
   return line.startsWith('(') && line.endsWith(')') && escapeLine(line) === line;
 }
 
@@ -183,8 +213,8 @@ function assertNumbered(lines: readonly string[], first: number, last: number): 
 
 export function assertEnvelope(envelope: Envelope, offset: number): void {
   const path = `<path>${escapeLine(envelope.path, { embedded: true })}</path>`;
-  if (!envelope.preamble.length || !envelope.preamble.every(pluginLine)
-    || codePointLength(envelope.preamble.join('\n')) > envelope.preambleLimit
+  if ((envelope.preamble.length > 0 && (!envelope.preamble.every(pluginLine)
+    || codePointLength(envelope.preamble.join('\n')) > envelope.preambleLimit))
     || !pluginLine(envelope.footer) || codePointLength(envelope.footer) > footerLimit(envelope.footerResourceUri)
     || escapeLine(path) !== path) {
     invalid();
@@ -205,6 +235,31 @@ export function renderEnvelope(
   const numbered = lines.map(numberedLine);
   assertNumbered(numbered, offset, total);
   return [...before, ...numbered, ...after].join('\n');
+}
+
+export function renderGroupedEnvelope(
+  envelope: Envelope,
+  entries: readonly ({ kind: 'heading'; text: string } | { kind: 'line'; line: ReadingLine })[],
+  offset: number,
+  total: number,
+): string {
+  assertEnvelope(envelope, offset);
+  const hasBody = entries.length > 0;
+  const { before, after } = envelopeLines(envelope, hasBody);
+  const rendered: string[] = [];
+  const numbered: string[] = [];
+  for (const entry of entries) {
+    if (entry.kind === 'heading') {
+      if (!pluginLine(entry.text)) invalid();
+      rendered.push(entry.text);
+    } else {
+      const line = numberedLine(entry.line);
+      numbered.push(line);
+      rendered.push(line);
+    }
+  }
+  assertNumbered(numbered, offset, total);
+  return [...before, ...rendered, ...after].join('\n');
 }
 
 export function renderText(value: DocioTextValue): string {

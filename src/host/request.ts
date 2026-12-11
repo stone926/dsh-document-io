@@ -103,16 +103,56 @@ type DocumentRead = {
 
 export type ReadRequest = OrdinaryRead | DocumentRead;
 
+const RENDERABLE_UNIT_TEXT_ROUTE = /^(pages\/[1-9]\d*|slides\/[1-9]\d*|(?:recalculated\/)?sheets\/[1-9]\d*(?:\/ranges\/[A-Z]+[1-9]\d*-[A-Z]+[1-9]\d*)?|layout\/pages\/[1-9]\d*)\/reading\.txt$/;
+const PAGED_UNIT_PREFIX = /^(?:(?:pages|slides)|layout\/pages)\/([1-9]\d*)\//;
+const SHEET_UNIT_PREFIX = /^((?:recalculated\/)?sheets\/[1-9]\d*(?:\/ranges\/[A-Z]+[1-9]\d*-[A-Z]+[1-9]\d*)?)\//;
+const FIGURE_UNIT_PREFIX = /^((?:slides\/[1-9]\d*|(?:binary\/)?(?:body|(?:headers|footers|footnotes|endnotes|comments|textboxes)\/-?\d+))\/figures\/[1-9]\d*)\//;
+
+function baseVersionRoot(parsed: ParsedResourceUri): string {
+  const suffix = `/${parsed.route}`;
+  return parsed.canonicalUri.endsWith(suffix)
+    ? parsed.canonicalUri.slice(0, -suffix.length)
+    : parsed.rootUri;
+}
+
+function imageResourceErrorHint(parsed: ParsedResourceUri, dpi?: number): string {
+  const dpiPart = dpi !== undefined ? { dpi } : {};
+  const paged = PAGED_UNIT_PREFIX.exec(parsed.route);
+  if (paged) {
+    const suggested = { file_path: parsed.rootUri, view: 'image', pages: paged[1]!, ...dpiPart };
+    return `view="image" does not apply to text resource "${parsed.route}". Try read ${JSON.stringify(suggested)}.`;
+  }
+  const sheet = SHEET_UNIT_PREFIX.exec(parsed.route);
+  if (sheet) {
+    const suggested = { file_path: `${baseVersionRoot(parsed)}/${sheet[1]!}/image.png`, ...dpiPart };
+    return `view="image" does not apply to text resource "${parsed.route}". Try read ${JSON.stringify(suggested)}.`;
+  }
+  const figure = FIGURE_UNIT_PREFIX.exec(parsed.route);
+  if (figure) {
+    const suggested = { file_path: `${baseVersionRoot(parsed)}/${figure[1]!}/image.png`, ...dpiPart };
+    return `view="image" does not apply to text resource "${parsed.route}". Try read ${JSON.stringify(suggested)}.`;
+  }
+  return `view="image" does not apply to text resource "${parsed.route}". Read ${JSON.stringify(parsed.rootUri)} with view="image" and a page, slide, or sheet selector.`;
+}
+
 function selectorConflictHint(parsed: ParsedResourceUri, args: ToolArgs): string {
   const selectorName = args.pages !== undefined ? 'pages' : args.sheet !== undefined ? 'sheet' : 'range';
   const noun = parsed.nodeLevel === 'B' ? 'unit' : 'leaf';
+  if (args.range !== undefined && args.sheet === undefined) {
+    return `${selectorName} cannot be combined with a ${noun} URI; pass both sheet and range on root URI ${JSON.stringify(parsed.rootUri)} (with range=${JSON.stringify(args.range)}).`;
+  }
   const suggested: Record<string, string | number | boolean> = { file_path: parsed.rootUri };
   if (args.view && args.view !== 'auto') suggested.view = args.view;
-  if (args.pages !== undefined) suggested.pages = args.pages;
-  if (args.sheet !== undefined) suggested.sheet = args.sheet;
-  if (args.range !== undefined) suggested.range = args.range;
-  if (args.dpi !== undefined) suggested.dpi = args.dpi;
-  if (args.recalculate !== undefined) suggested.recalculate = args.recalculate;
+  if (typeof args.pages === 'string' && args.pages.trim()) suggested.pages = args.pages;
+  if (typeof args.sheet === 'string' && args.sheet.length > 0) suggested.sheet = args.sheet;
+  if (typeof args.range === 'string' && args.range.trim()) suggested.range = args.range;
+  if (typeof args.dpi === 'number' && Number.isSafeInteger(args.dpi) && args.dpi >= MIN_RENDER_DPI && args.dpi <= MAX_TOOL_RENDER_DPI) {
+    suggested.dpi = args.dpi;
+  }
+  if (typeof args.recalculate === 'boolean') suggested.recalculate = args.recalculate;
+  if (typeof args.pattern === 'string' && args.pattern.trim()) suggested.pattern = args.pattern.trim();
+  if (typeof args.offset === 'number' && Number.isSafeInteger(args.offset) && args.offset >= 1) suggested.offset = args.offset;
+  if (typeof args.limit === 'number' && Number.isSafeInteger(args.limit) && args.limit >= 1) suggested.limit = args.limit;
   return `${selectorName} cannot be combined with a ${noun} URI. Try read ${JSON.stringify(suggested)}.`;
 }
 
@@ -152,9 +192,9 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
       throw new HostDocumentError('INVALID_ARGS', detail);
     }
   }
-  const args: ToolArgs = parsedResource ? { ...rawArgs, file_path: parsedResource.canonicalUri } : rawArgs;
-  const route = parsedResource?.route;
-  const imageRoute = route !== undefined && isImageResourceRoute(route);
+  let args: ToolArgs = parsedResource ? { ...rawArgs, file_path: parsedResource.canonicalUri } : rawArgs;
+  let route = parsedResource?.route;
+  let imageRoute = route !== undefined && isImageResourceRoute(route);
   const format = isResource ? undefined : documentFormat(args.file_path);
   const imageFile = isResource ? imageRoute : IMAGE_EXTENSIONS.has(extname(args.file_path).toLowerCase());
   const image = view === 'image' || (view === 'auto' && imageFile);
@@ -187,11 +227,19 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
     throw new HostDocumentError('INVALID_ARGS', selectorConflictHint(parsedResource, args));
   }
   if (parsedResource && view === 'image' && parsedResource.nodeLevel !== 'A' && !imageRoute) {
-    const suggested = { file_path: parsedResource.rootUri, view: 'image', ...(args.dpi !== undefined ? { dpi: args.dpi } : {}) };
-    throw new HostDocumentError(
-      'INVALID_ARGS',
-      `view="image" does not apply to text resource "${parsedResource.route}". Try read ${JSON.stringify(suggested)}.`,
-    );
+    const unitMatch = RENDERABLE_UNIT_TEXT_ROUTE.exec(parsedResource.route);
+    if (unitMatch) {
+      const siblingImageUri = `${baseVersionRoot(parsedResource)}/${unitMatch[1]!}/image.png`;
+      parsedResource = parseResourceUri(siblingImageUri, {
+        maxEmbeddedDepth: caps.maxEmbeddedDepth,
+        preferImage: true,
+      });
+      args = { ...args, file_path: parsedResource.canonicalUri };
+      route = parsedResource.route;
+      imageRoute = true;
+    } else {
+      throw new HostDocumentError('INVALID_ARGS', imageResourceErrorHint(parsedResource, args.dpi));
+    }
   }
   if (args.recalculate === true && image) {
     throw new HostDocumentError('INVALID_ARGS', 'recalculate applies only to workbook text views');

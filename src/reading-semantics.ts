@@ -61,10 +61,11 @@ export function withCodeImpact(alert: ResourceAlert): ResourceAlert {
 }
 
 export function readingAlertPriority(alert: ResourceAlert): number {
-  if (alert.impact === 'blocking' || alert.code === 'KNOWN_LOSS' || alert.code === 'PARTIAL_DOCUMENT' || alert.severity === 'error') {
+  if (alert.impact === 'blocking' || alert.code === 'KNOWN_LOSS' || alert.code === 'PARTIAL_DOCUMENT'
+    || alert.code === 'SEARCH_UNREAD_SHEET_MATCH' || alert.severity === 'error') {
     return 0;
   }
-  if (alert.impact === 'degraded' || STRUCTURE_LOSS_CODES.has(alert.code)) {
+  if (alert.impact === 'degraded' || STRUCTURE_LOSS_CODES.has(alert.code) || alert.code === 'SEARCH_SCANNED_SHEETS') {
     return 1;
   }
   if (VISUAL_ONLY_CODES.has(alert.code)) {

@@ -471,6 +471,15 @@
                   },
                   "fonts": {
                     "type": "string"
+                  },
+                  "recalculated": {
+                    "type": "boolean"
+                  },
+                  "converted": {
+                    "type": "boolean"
+                  },
+                  "details": {
+                    "type": "string"
                   }
                 },
                 "required": []
@@ -998,6 +1007,15 @@
                   },
                   "fonts": {
                     "type": "string"
+                  },
+                  "recalculated": {
+                    "type": "boolean"
+                  },
+                  "converted": {
+                    "type": "boolean"
+                  },
+                  "details": {
+                    "type": "string"
                   }
                 },
                 "required": []
@@ -1224,6 +1242,9 @@
                   },
                   "index": {
                     "type": "integer"
+                  },
+                  "label": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -1433,6 +1454,15 @@
                     "type": "integer"
                   },
                   "fonts": {
+                    "type": "string"
+                  },
+                  "recalculated": {
+                    "type": "boolean"
+                  },
+                  "converted": {
+                    "type": "boolean"
+                  },
+                  "details": {
                     "type": "string"
                   }
                 },
@@ -1731,6 +1761,9 @@
                   },
                   "index": {
                     "type": "integer"
+                  },
+                  "label": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -1940,6 +1973,15 @@
                     "type": "integer"
                   },
                   "fonts": {
+                    "type": "string"
+                  },
+                  "recalculated": {
+                    "type": "boolean"
+                  },
+                  "converted": {
+                    "type": "boolean"
+                  },
+                  "details": {
                     "type": "string"
                   }
                 },

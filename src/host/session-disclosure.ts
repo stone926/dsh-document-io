@@ -1,7 +1,19 @@
 import type { Context } from '@deepseek-ai/cordis';
+import type { ContentBlock } from '@deepseek-ai/dsh-llm';
+import type { ToolExecutionToken } from '@deepseek-ai/dsh-tools';
+import type { DocumentDisclosureFlags } from '../presentation/window.js';
+
+interface DerivedMessageLike {
+  role?: string;
+  toolCallId?: string;
+  isError?: boolean;
+  content?: readonly ContentBlock[];
+}
 
 interface SessionLike {
   header?: { id?: string };
+  surface?: { contentGeneration?: number };
+  deriveMessages?: () => readonly DerivedMessageLike[];
 }
 
 interface AgentLike {
@@ -17,6 +29,51 @@ interface DynamicEventContext {
   on(event: string, listener: (...args: unknown[]) => unknown): () => void;
 }
 
+interface LineSpan {
+  start: number;
+  end: number;
+}
+
+interface SessionFacts {
+  headers: Set<string>;
+  explores: Set<string>;
+  notes: Set<string>;
+  formulaLegend: boolean;
+  recalcFormulaLegend: boolean;
+  seenVersions: Map<string, Set<number>>;
+  versionHistoryHelpShown: boolean;
+  seenLineRanges: Map<string, LineSpan[]>;
+}
+
+interface ProjectionCache {
+  generation: number;
+  scannedCount: number;
+  facts: SessionFacts;
+}
+
+export interface PendingDelivery {
+  agent: unknown;
+  mount: string;
+  version: number | undefined;
+  route: string;
+  isDocumentReading: boolean;
+  isImage?: boolean;
+  disclosedHeader?: boolean;
+  headerText?: string;
+  hasExplore?: boolean;
+  disclosedNotes?: boolean;
+  hasDocNotesOrDiagnostics?: boolean;
+  hasFormulaLegend?: boolean;
+  hasRecalcFormulaLegend?: boolean;
+  hasSourceChanged?: boolean;
+  hasVersionHistoryHelp?: boolean;
+  lineSpan?: LineSpan;
+  onDelivered?: () => void;
+}
+
+const MAX_TRACKED_SESSIONS = 256;
+const MAX_CALL_RECORDS = 512;
+
 const COMPACTION_EVENT_TYPES = new Set([
   'compaction/start',
   'compaction/end',
@@ -25,6 +82,25 @@ const COMPACTION_EVENT_TYPES = new Set([
 ]);
 
 const RESET_AGENT_SOURCES = new Set(['compact', 'clear', 'resume']);
+
+const ROOT_HEADER_PATTERN = /\(([^\n()]*); root docio:\/\/([^\s)]+)\)/u;
+const FOOTER_URI_PATTERN = /file_path="docio:\/\/([^"\s]+)"/u;
+const IMAGE_HEADER_URI_PATTERN = /; docio:\/\/([^\s)]+)\)/u;
+const NUMBERED_LINE_PATTERN = /^([1-9]\d*): /gmu;
+const DOC_FACT_HINT = /\b(?:\d+ (?:pages?|slides?|sheets?|sections?)|read through a converted |visual (?:object|asset)|drawing|without text layer|known losses)\b/u;
+
+function emptyFacts(): SessionFacts {
+  return {
+    headers: new Set(),
+    explores: new Set(),
+    notes: new Set(),
+    formulaLegend: false,
+    recalcFormulaLegend: false,
+    seenVersions: new Map(),
+    versionHistoryHelpShown: false,
+    seenLineRanges: new Map(),
+  };
+}
 
 function extractSession(target: unknown): SessionLike | undefined {
   if (!target || typeof target !== 'object') return undefined;
@@ -36,6 +112,10 @@ function extractSession(target: unknown): SessionLike | undefined {
 function sessionIdOf(target: unknown): string | undefined {
   const id = extractSession(target)?.header?.id;
   return typeof id === 'string' && id.length > 0 ? id : undefined;
+}
+
+export function hasLiveSessionProjection(target: unknown): boolean {
+  return typeof extractSession(target)?.deriveMessages === 'function';
 }
 
 export function routeDisclosureBasis(route: string): string {
@@ -53,56 +133,380 @@ export function isCompactionSessionEvent(event: unknown): boolean {
   return false;
 }
 
-export class SessionDisclosureTracker {
-  private readonly byId = new Map<string, Set<string>>();
-  private readonly byObject = new WeakMap<object, Set<string>>();
+function decodeSegmentSafe(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
 
-  private key(mount: string, version: number | undefined, route: string): string {
-    return `${mount}\0${version ?? 0}\0${routeDisclosureBasis(route)}`;
+function parseDocioBody(rawBody: string): {
+  mount: string;
+  version?: number;
+  basis: string;
+  route?: string;
+} | undefined {
+  const parts = rawBody.split('/').filter(Boolean);
+  if (!parts.length) return undefined;
+  const mountParts = [decodeSegmentSafe(parts[0]!)];
+  let index = 1;
+  while (parts[index] === 'embedded' && index + 1 < parts.length) {
+    mountParts.push('embedded', decodeSegmentSafe(parts[index + 1]!));
+    index += 2;
+  }
+  const mount = mountParts.join('/');
+  let version: number | undefined;
+  if (parts[index] === 'versions' && index + 1 < parts.length && /^[1-9]\d*$/.test(parts[index + 1]!)) {
+    version = Number(parts[index + 1]!);
+    index += 2;
+  }
+  const rest = parts.slice(index);
+  const route = rest.length ? rest.join('/') : undefined;
+  const basis = route ? routeDisclosureBasis(route) : '';
+  return { mount, version, basis, route };
+}
+
+function addSeenVersion(facts: SessionFacts, mount: string, version: number | undefined): void {
+  if (version === undefined) return;
+  let set = facts.seenVersions.get(mount);
+  if (!set) {
+    set = new Set();
+    facts.seenVersions.set(mount, set);
+  }
+  set.add(version);
+}
+
+function addLineSpan(facts: SessionFacts, mount: string, version: number | undefined, route: string, span: LineSpan): void {
+  if (span.start > span.end) return;
+  const key = `${mount}\0${version ?? 0}\0${route}`;
+  const list = facts.seenLineRanges.get(key) ?? [];
+  list.push(span);
+  if (list.length > 32) list.shift();
+  facts.seenLineRanges.set(key, list);
+}
+
+function contentText(blocks: readonly ContentBlock[] | undefined): string {
+  if (!blocks?.length) return '';
+  let text = '';
+  for (const block of blocks) {
+    if (block.type === 'text' && typeof block.text === 'string') {
+      text += text ? `\n${block.text}` : block.text;
+    }
+  }
+  return text;
+}
+
+function factKey(mount: string, version: number | undefined, routeOrBasis: string, isBasis = false): string {
+  const basis = isBasis ? routeOrBasis : routeDisclosureBasis(routeOrBasis);
+  return `${mount}\0${version ?? 0}\0${basis}`;
+}
+
+function absorbFromPending(facts: SessionFacts, text: string, pending: PendingDelivery): boolean {
+  if (!text.includes('<content>')) return false;
+  if (pending.hasSourceChanged && !text.includes('(Note: The document content has changed.)')) {
+    return false;
+  }
+  addSeenVersion(facts, pending.mount, pending.version);
+  if (pending.hasVersionHistoryHelp && text.includes('/versions')) {
+    facts.versionHistoryHelpShown = true;
+  }
+  if (pending.isImage) return true;
+
+  const key = factKey(pending.mount, pending.version, pending.route);
+  if (pending.isDocumentReading) {
+    const headerDelivered = Boolean(
+      pending.disclosedHeader && (!pending.headerText || text.includes(pending.headerText)),
+    );
+    if (headerDelivered) facts.headers.add(key);
+    if (pending.hasExplore && text.includes('(Explore:')) {
+      facts.explores.add(key);
+    }
+    if (pending.disclosedNotes) {
+      if (!pending.hasDocNotesOrDiagnostics || text.includes('(Note:') || text.includes('diagnostic')) {
+        facts.notes.add(key);
+      }
+    }
+  }
+  if (pending.hasFormulaLegend && text.includes('cachedValue{=FORMULA}')) {
+    facts.formulaLegend = true;
+  }
+  if (pending.hasRecalcFormulaLegend && text.includes('recalculatedValue{=FORMULA}')) {
+    facts.recalcFormulaLegend = true;
+  }
+  if (pending.lineSpan && text.includes(`${pending.lineSpan.start}: `)) {
+    addLineSpan(facts, pending.mount, pending.version, pending.route, pending.lineSpan);
+  }
+  return true;
+}
+
+function absorbFromText(facts: SessionFacts, text: string): void {
+  if (!text.includes('<content>') || !text.includes('docio://')) return;
+  if (text.includes('cachedValue{=FORMULA}')) facts.formulaLegend = true;
+  if (text.includes('recalculatedValue{=FORMULA}')) facts.recalcFormulaLegend = true;
+  if (text.includes('List versions ') && text.includes('/versions')) {
+    facts.versionHistoryHelpShown = true;
   }
 
-  private bucket(target: unknown, create: boolean): Set<string> | undefined {
+  const rootMatch = ROOT_HEADER_PATTERN.exec(text);
+  const footerMatch = FOOTER_URI_PATTERN.exec(text);
+  const imageMatch = !rootMatch ? IMAGE_HEADER_URI_PATTERN.exec(text) : null;
+  const parsedRoot = rootMatch ? parseDocioBody(rootMatch[2]!) : undefined;
+  const parsedFooter = footerMatch ? parseDocioBody(footerMatch[1]!) : undefined;
+  const parsedImage = imageMatch ? parseDocioBody(imageMatch[1]!) : undefined;
+
+  const mount = parsedRoot?.mount ?? parsedFooter?.mount ?? parsedImage?.mount;
+  if (!mount) return;
+  const version = parsedFooter?.version ?? parsedRoot?.version ?? parsedImage?.version ?? 1;
+  addSeenVersion(facts, mount, version);
+
+  if (text.includes('<type>image</type>')) return;
+
+  const route = parsedFooter?.route ?? (parsedRoot?.basis ? `${parsedRoot.basis}/reading.txt` : 'reading.txt');
+  const basis = parsedRoot?.basis || routeDisclosureBasis(route);
+  const key = factKey(mount, version, basis, true);
+  const hasExplore = text.includes('(Explore:');
+  const headerFields = rootMatch?.[1] ?? '';
+  const isPart = /\b(?:page|slide|sheet|section) \d+/.test(headerFields);
+  const isNav = /\b(?:outline|search ")/.test(headerFields);
+
+  if (!isPart) {
+    if (hasExplore) facts.explores.add(key);
+    if (hasExplore || DOC_FACT_HINT.test(headerFields) || text.includes('diagnostic') || (Boolean(rootMatch) && !isNav)) {
+      facts.headers.add(key);
+      facts.notes.add(key);
+    }
+  }
+
+  let minLine = Infinity;
+  let maxLine = 0;
+  NUMBERED_LINE_PATTERN.lastIndex = 0;
+  let lineMatch: RegExpExecArray | null;
+  while ((lineMatch = NUMBERED_LINE_PATTERN.exec(text)) !== null) {
+    const num = Number(lineMatch[1]!);
+    if (num < minLine) minLine = num;
+    if (num > maxLine) maxLine = num;
+  }
+  if (minLine <= maxLine) {
+    addLineSpan(facts, mount, version, route, { start: minLine, end: maxLine });
+  }
+}
+
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > limit) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+export class SessionDisclosureTracker {
+  private readonly byId = new Map<string, SessionFacts>();
+  private readonly byObject = new WeakMap<object, SessionFacts>();
+  private readonly projections = new WeakMap<object, ProjectionCache>();
+  private readonly pendingByToken = new Map<ToolExecutionToken, PendingDelivery>();
+  private readonly deliveredByCallId = new Map<string, PendingDelivery>();
+
+  private memoryBucket(target: unknown, create: boolean): SessionFacts | undefined {
     const id = sessionIdOf(target);
     if (id !== undefined) {
-      let set = this.byId.get(id);
-      if (!set && create) {
-        set = new Set<string>();
-        this.byId.set(id, set);
+      let facts = this.byId.get(id);
+      if (!facts && create) {
+        facts = emptyFacts();
+        setBounded(this.byId, id, facts, MAX_TRACKED_SESSIONS);
+      } else if (facts) {
+        // Touch for LRU recency
+        this.byId.delete(id);
+        this.byId.set(id, facts);
       }
-      return set;
+      return facts;
     }
     const obj = extractSession(target) ?? (target && typeof target === 'object' ? target : undefined);
     if (!obj) return undefined;
-    let set = this.byObject.get(obj);
-    if (!set && create) {
-      set = new Set<string>();
-      this.byObject.set(obj, set);
+    let facts = this.byObject.get(obj);
+    if (!facts && create) {
+      facts = emptyFacts();
+      this.byObject.set(obj, facts);
     }
-    return set;
+    return facts;
+  }
+
+  private resolveFacts(agent: unknown, create = false): SessionFacts | undefined {
+    if (!agent || typeof agent !== 'object') return undefined;
+    const session = extractSession(agent);
+    if (session && typeof session.deriveMessages === 'function') {
+      const messages = session.deriveMessages();
+      const generation = session.surface?.contentGeneration ?? 0;
+      let cache = this.projections.get(session);
+      if (messages.length === 0 && generation === 0 && !cache) {
+        return this.memoryBucket(agent, create);
+      }
+      if (!cache || cache.generation !== generation || messages.length < cache.scannedCount) {
+        cache = { generation, scannedCount: 0, facts: emptyFacts() };
+        this.projections.set(session, cache);
+      }
+      if (cache.scannedCount < messages.length) {
+        for (let i = cache.scannedCount; i < messages.length; i += 1) {
+          const msg = messages[i];
+          if (!msg || msg.role !== 'tool' || msg.isError) continue;
+          const text = contentText(msg.content);
+          if (!text) continue;
+          const recorded = msg.toolCallId ? this.deliveredByCallId.get(msg.toolCallId) : undefined;
+          if (recorded) {
+            absorbFromPending(cache.facts, text, recorded);
+          } else {
+            absorbFromText(cache.facts, text);
+          }
+        }
+        cache.scannedCount = messages.length;
+      }
+      return cache.facts;
+    }
+    return this.memoryBucket(agent, create);
+  }
+
+  planDisclosure(
+    agent: unknown,
+    mount: string,
+    version: number | undefined,
+    route: string,
+    options: {
+      isDocumentReading: boolean;
+      hasExploreCandidates?: boolean;
+      recalculated?: boolean;
+      hasFormulaLegend?: boolean;
+      sheetHeaderLines?: LineSpan;
+      forceHeader?: boolean;
+    },
+  ): DocumentDisclosureFlags {
+    const facts = this.resolveFacts(agent, false);
+    const key = factKey(mount, version, route);
+    const header = options.isDocumentReading
+      ? (options.forceHeader === true || !facts || !facts.headers.has(key))
+      : false;
+    const explore = options.isDocumentReading
+      ? (options.forceHeader === true || !facts || !facts.explores.has(key))
+      : false;
+    const notes = options.isDocumentReading
+      ? (options.forceHeader === true || !facts || !facts.notes.has(key))
+      : false;
+    const formulaLegend = options.hasFormulaLegend
+      ? (options.recalculated ? !(facts?.recalcFormulaLegend ?? false) : !(facts?.formulaLegend ?? false))
+      : true;
+    const skipWideSheetHeader = Boolean(
+      options.sheetHeaderLines && facts && this.hasSeenLinesInFacts(facts, mount, version, route, options.sheetHeaderLines),
+    );
+    return { header, explore, notes, formulaLegend, skipWideSheetHeader };
+  }
+
+  private hasSeenLinesInFacts(
+    facts: SessionFacts,
+    mount: string,
+    version: number | undefined,
+    route: string,
+    span: LineSpan,
+  ): boolean {
+    const ranges = facts.seenLineRanges.get(`${mount}\0${version ?? 0}\0${route}`);
+    if (!ranges?.length) return false;
+    return ranges.some(seen => seen.start <= span.start && seen.end >= span.end);
   }
 
   shouldDisclose(agent: unknown, mount: string, version: number | undefined, route: string): boolean {
-    if (!agent || typeof agent !== 'object') return true;
-    const set = this.bucket(agent, false);
-    return !set || !set.has(this.key(mount, version, route));
+    const facts = this.resolveFacts(agent, false);
+    if (!facts) return true;
+    return !facts.headers.has(factKey(mount, version, route));
+  }
+
+  hasSeenVersion(agent: unknown, mount: string, version: number | undefined): boolean {
+    if (version === undefined) return false;
+    const facts = this.resolveFacts(agent, false);
+    return Boolean(facts?.seenVersions.get(mount)?.has(version));
+  }
+
+  pendingVersionChange(
+    agent: unknown,
+    mount: string,
+    version: number | undefined,
+  ): 'history-help' | 'change' | undefined {
+    if (version === undefined) return undefined;
+    const facts = this.resolveFacts(agent, false);
+    const seen = facts?.seenVersions.get(mount);
+    if (!seen || seen.size === 0 || seen.has(version)) return undefined;
+    return facts!.versionHistoryHelpShown ? 'change' : 'history-help';
+  }
+
+  registerPending(token: ToolExecutionToken, pending: PendingDelivery): void {
+    this.pendingByToken.set(token, pending);
+  }
+
+  commitDelivered(
+    token: ToolExecutionToken | undefined,
+    callId: string | undefined,
+    parent: ToolExecutionToken | undefined,
+    isError: boolean,
+    blocks: readonly ContentBlock[] | undefined,
+    immediatePending?: PendingDelivery,
+  ): void {
+    const pending = token ? this.pendingByToken.get(token) : immediatePending;
+    if (token) this.pendingByToken.delete(token);
+    if (!pending || parent !== undefined || isError) return;
+    const text = contentText(blocks);
+    if (!text) return;
+
+    if (callId) {
+      setBounded(this.deliveredByCallId, callId, pending, MAX_CALL_RECORDS);
+    }
+
+    const session = extractSession(pending.agent);
+    const hasLoggedProjection = Boolean(
+      session && typeof session.deriveMessages === 'function'
+      && (session.deriveMessages().length > 0 || (session.surface?.contentGeneration ?? 0) > 0),
+    );
+    if (hasLoggedProjection) {
+      const probe = emptyFacts();
+      if (absorbFromPending(probe, text, pending)) {
+        pending.onDelivered?.();
+      }
+      return;
+    }
+
+    const facts = this.memoryBucket(pending.agent, true);
+    if (facts && absorbFromPending(facts, text, pending)) {
+      pending.onDelivered?.();
+    }
   }
 
   markDisclosed(agent: unknown, mount: string, version: number | undefined, route: string): void {
     if (!agent || typeof agent !== 'object') return;
-    const set = this.bucket(agent, true);
-    if (set) set.add(this.key(mount, version, route));
+    const facts = this.memoryBucket(agent, true);
+    if (!facts) return;
+    const key = factKey(mount, version, route);
+    facts.headers.add(key);
+    facts.explores.add(key);
+    facts.notes.add(key);
+    addSeenVersion(facts, mount, version);
   }
 
   resetSession(target: unknown): void {
     const id = sessionIdOf(target);
     if (id !== undefined) this.byId.delete(id);
     const obj = extractSession(target);
-    if (obj) this.byObject.delete(obj);
-    if (target && typeof target === 'object') this.byObject.delete(target);
+    if (obj) {
+      this.byObject.delete(obj);
+      this.projections.delete(obj);
+    }
+    if (target && typeof target === 'object') {
+      this.byObject.delete(target);
+      this.projections.delete(target);
+    }
   }
 
   clear(): void {
     this.byId.clear();
+    this.pendingByToken.clear();
+    this.deliveredByCallId.clear();
   }
 
   attach(ctx: Context): void {

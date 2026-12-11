@@ -57,7 +57,10 @@ function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof proje
   if (grid.format === 'records' && showRecordsLegend) {
     attributes.push('coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)');
   }
-  if (shortened) attributes.push(shownRows ? `rows 1-${shownRows} of ${rows} shown` : `0 of ${rows} rows shown`);
+  if (shortened) {
+    const resume = shownRows > 0 && body.length < grid.lines.length ? `; rest at offset=${body.length + 1}` : '';
+    attributes.push(shownRows ? `rows 1-${shownRows} of ${rows} shown${resume}` : `0 of ${rows} rows shown`);
+  }
   if (reconstructed) attributes.push('rows inferred from positioned content', ...(slide ? [`inspect slides/${slide}/image.png`] : []));
   else if (unverified) attributes.push('structure unverified');
   if (formulaOverlay && slide) attributes.push(formulaOverlay + ' positioned ' + (formulaOverlay === 1 ? 'formula outside' : 'formulas outside') + ' the grid');
@@ -670,7 +673,7 @@ export function projectSlideReading(owner: Pick<DocumentResources, 'config' | 'r
     }]);
     view.references.push({
       ...ref(owner.registry.uri(state.mount, `${base}/notes.txt`), `Slide ${page} speaker notes`, 'text'),
-      inline: false,
+      inline: true,
       lines: [lineRange(1, selectedLines.length)],
     });
   }

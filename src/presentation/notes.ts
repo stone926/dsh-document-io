@@ -124,6 +124,18 @@ const wordMathGap = reader('document', formulasPartial, wordMaterial);
 const fontGap = reader('located', note =>
   `${counted(note, 'character appears', 'characters appear')} as [U+XXXX] because no verified Unicode mapping is available.`);
 
+export const QUERY_SCOPED_NOTE_CODES: ReadonlySet<string> = new Set([
+  'SEARCH_UNREAD_SHEET_MATCH',
+  'SEARCH_SCANNED_SHEETS',
+  'SEARCH_WORKBOOK_PROJECTION',
+]);
+
+export const FORMULA_LEGEND_NOTE_CODE = 'WORKBOOK_FORMULA_LEGEND';
+
+export function isQueryScopedNote(code: string): boolean {
+  return QUERY_SCOPED_NOTE_CODES.has(code);
+}
+
 const POLICY: Readonly<Record<string, Policy>> = {
   COVERAGE_LAYERS: diagnostics,
   OFFICE_SUBPROCESS_DISABLED: diagnostics,
@@ -240,6 +252,19 @@ const POLICY: Readonly<Record<string, Policy>> = {
     return slide ? `Slide ${slide} is hidden in the source presentation.` : 'The slide is hidden in the source presentation.';
   }),
   WORKSHEET_HIDDEN_CONTENT: reader('document', worksheetRevealed),
+  WORKBOOK_FORMULA_LEGEND: reader('document', note => {
+    if (note.params?.recalculated === true) {
+      return 'Formulas shown as recalculatedValue{=FORMULA} (recalculated by Office).';
+    }
+    const copy = note.params?.converted === true ? ' (from converted XLSX copy)' : '';
+    return `Formulas shown as cachedValue{=FORMULA}${copy}; pass recalculate=true to refresh.`;
+  }),
+  WORKSHEET_SELECTION_DETAILS: reader('unit', note => {
+    const details = textParam(note, 'details');
+    return details
+      ? `${escapeLine(truncate(details, 240), { embedded: true })}.`
+      : 'The selected range has additional worksheet metadata.';
+  }),
   PICTURES_DISCARDED: diagnostics,
 
   WORD_BINARY_FALLBACK: reader('document', () =>
@@ -392,7 +417,9 @@ const NOTE_PARAMETERS: Readonly<Record<string, readonly string[]>> = {
   SEARCH_SCANNED_SHEETS: ['scanned', 'total', 'unread'],
   SOURCE_SLIDE_HIDDEN: ['slide'],
   SYMBOL_PUA_CONFLICT: ['selected', 'alternatives'],
+  WORKBOOK_FORMULA_LEGEND: ['recalculated', 'converted'],
   WORKSHEET_HIDDEN_CONTENT: ['visibility', 'rows', 'columns', 'defaultRowsHidden', 'defaultColumnsHidden', 'worksheetFilterRemoved'],
+  WORKSHEET_SELECTION_DETAILS: ['details'],
   WORD_EXTERNAL_STORIES: ['characters'],
 };
 
@@ -438,6 +465,7 @@ export interface NoteWindows {
   units?: ReadingUnits;
   part?: ReadingPart;
   showDocument: boolean;
+  showFormulaLegend?: boolean;
 }
 
 function matchesWindow(alert: ResourceAlert, window: NoteWindows, visibleUnits: ReadonlySet<number>): boolean {
@@ -639,8 +667,15 @@ export function notesInWindow(pool: NotePool, window: NoteWindows): ReadingNote[
   const merged = new Map<string, ReadingNote>();
   const ordered: ReadingNote[] = [];
   for (const { alert, scope } of pool.groups) {
-    const visible = scope === 'document' ? window.showDocument
-      : matchesWindow(alert, window, visibleUnits);
+    let visible: boolean;
+    if (isQueryScopedNote(alert.code)) {
+      visible = true;
+    } else if (alert.code === FORMULA_LEGEND_NOTE_CODE) {
+      visible = window.showFormulaLegend ?? true;
+    } else {
+      visible = scope === 'document' ? window.showDocument
+        : matchesWindow(alert, window, visibleUnits);
+    }
     if (!visible) continue;
     const note = asNote(alert, scope);
     const key = JSON.stringify([note.code, note.scope, note.unit ?? null, note.impact ?? null, note.params ?? null]);

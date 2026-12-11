@@ -20,7 +20,7 @@
 
 | 参数（`read`） | 语义 |
 | --- | --- |
-| `file_path` | provider 路径、支持的 file URI 或绝对 `docio://` URI；遵循三级寻址模型（Level A 根/版本/嵌入/基线 URI 接受 `pages`/`sheet`/`range`/`dpi`/`recalculate`；Level B 单元/对象容器自动归一到默认主叶，可渲染容器在 `view="image"` 下切至 `image.png` 并接受 `dpi`；Level C 终端叶拒绝附加选择器，图像叶接受 `dpi`） |
+| `file_path` | provider 路径、支持的 file URI 或绝对 `docio://` URI；遵循三级寻址模型（Level A 根/版本/嵌入/基线 URI 接受 `pages`/`sheet`/`range`/`dpi`/`recalculate`；Level B 单元/对象容器自动归一到默认主叶，可渲染容器在 `view="image"` 下切至 `image.png` 并接受 `dpi`；Level C 可渲染单元主文字叶 `pages/<N>/reading.txt`、`slides/<N>/reading.txt`、`(recalculated/)?sheets/<N>(/ranges/<R>)?/reading.txt`、`layout/pages/<N>/reading.txt` 在 `view="image"` 且无冲突选择器时直接解析到同版本兄弟 `image.png`，其余终端叶拒绝附加选择器并在报错建议中保留已校验的兼容参数与单元定位） |
 | `view` | `auto` / `text` / `image` / `outline` |
 | `pattern` | 1–200 码点字面搜索词；仅用于文档文本视图，与 `image`/`outline` 互斥 |
 | `offset` / `limit` | 1-based 行偏移与返回行数上限（受 `readLimit` 约束）；图片视图拒绝 |
@@ -30,14 +30,14 @@
 | `recalculate` | 仅 XLS/XLSX 文本视图：通过 Office 引擎重算公式并直接返回 `recalculated/` 路由结果 |
 
 - `read` / `read_image` 返回值为 `schemaVersion: 5` 的 `docio-text`、`docio-search`、`docio-outline` 或 `docio-image`（含不带尾斜线的 `root`、`images[]` 数组、可选 `explore` 文档级入口、`documentDisclosure: "compact"`、`sheetReorderedNote` 及可选 `dpi`/`unitTotal`），由 `contracts.ts` 在执行返回前、渲染前和元数据投影时校验结构与字段不变量；`export` 返回值为 `schemaVersion: 6` 的 `docio-export`（按 `delivery: "file" | "directory"` 区分单文件与目录交付，按需附 `assets` 与 `evidence` 摘要）。参数说明集中在 `presentation/guidance.ts`。
-- 文本输出默认按 `documentReadBytes`（16 KiB）选取窗口，整体响应受 `readMaxBytes`（50 KiB）约束。文档级括号提示（Header 文档规模与文档级事实、`(Explore: ...)`、文档级 `(Note: ...)` 与诊断计数）由 `host/session-disclosure.ts` 按 `session + mount + version + basis` 追踪消费，与 `offset` 无关：同一 session 首次阅读该文档版本（无论正文任意 `offset`、`view="outline"` 或 `pattern` 搜索）时完整披露，同 session 后续再次阅读时标记 `documentDisclosure: "compact"` 仅保留精简定位 Header、当前窗口局部 `(Note: ...)` 与局部 `(Related: ...)`；多 agent / 不同 session 状态严格隔离，文档升级到新版本或 session 发生上下文压缩（`session/event` 压缩事件或 `surfaceOp.op === "replace"`、`agent/created` 为 `compact`/`clear`/`resume`）时自动刷新状态，读子叶或失败调用不消费披露状态。搜索（`presentation/search.ts`）与大纲（`presentation/outline.ts`）复用冻结叶行号与字节预算。
+- 文本输出默认按 `documentReadBytes`（16 KiB）选取窗口，整体响应受 `readMaxBytes`（50 KiB）约束。`host/session-disclosure.ts` 按细粒度语义事实（文档级头信息、`Explore` 入口、文档级告警、工作簿公式图例、已见版本号与已见行范围）追踪会话可见状态：在挂载真实 `Session` 时增量同步 `session.deriveMessages()` 与 `surface.contentGeneration`（自动适配分叉、恢复、压缩替换及策略改写），并通过 `finalizeContent` 钩子在最终模型可见文本交付后确认记账（PTC 嵌套子调用 `exec.parent !== undefined` 与错误/拦截结果不记账）。普通紧凑续读（`documentDisclosure: "compact"`）在当前窗口无相对资源引用、局部选区或基线变化时省略重复根头行，并采用精简页尾；相邻续窗的宽表表头（超过 120 字节）若其行号仍在可见上下文中，仅保留简短 `[Sheet ...]` 标识与跨窗合并锚点。搜索（`presentation/search.ts`）与大纲（`presentation/outline.ts`）复用冻结叶行号与字节预算；整篇搜索命中在模型可见文本中按可靠单元分组输出括号单元头（如 `(slide 138)`、`(page 4)`、`(sheet 2 "...")`），查询作用域覆盖告警（`SEARCH_UNREAD_SHEET_MATCH`、`SEARCH_SCANNED_SHEETS`、`SEARCH_WORKBOOK_PROJECTION`）按当前查询独立披露。
 - 图片查看先经 `assertImageRoute` 核对当前模型 `inputModalities` 含 `image`（不支持图像输入时返回 `MODEL_DOES_NOT_SUPPORT_IMAGES`），按插件预算（`maxReadImages`、`maxReadImageBytes`、`maxImageBytes`、`maxImagePixels`、`maxImageDimension`）与附件服务 `imageLimits` 逐项取较小值约束，超限整体拒绝，再通过 `attachments.saveImages` 批量提交持久化附件（无裁剪的受支持源图尽量保留原始字节）。
 - `read` 与 `read_image` 校验扩展参数 schema 并尊重原工具并发策略（`isConcurrencySafe`），同时提供文档感知的 `presentCall` 卡片视图；`export` 显式声明 `isConcurrencySafe: () => false` 与 `presentCall` 卡片视图。
 
 ## 来源授权与版本提示
 
 - `host/source.ts` 通过 `ctx.fs.resolve/stat/readByteRange` 构造有界只读 `Source`，提供 1 字节内容鉴权探针 `authorizeContent`（读取第 1 字节并复核 `stat` 版本与大小），`targetKey`、`resourceNamespace`（world）与会话 `scope`（PDF）共同标识来源；OfficeKit 输出归属 `outputOwner` 在挂载 `subagents` 服务时通过 `subagents.rootOf()` 解析根会话 ID，无服务或 `UNAUTHORIZED` 时回退调用会话 ID。
-- 源字节变化后，新当前版本的首次成功读取在 `<content>` 首行输出变更提示（该别名首次变化时附 `/versions` 用法一行），由文本、搜索、大纲和图像读取共享消费；`/versions` 列表、历史版本读取、导出与失败调用不消费。
+- 源字节变化后，各会话按自身已见版本独立判断并在首次看到新当前版本时于 `<content>` 首行输出变更提示（首次提示时附 `/versions` 用法一行），由文本、搜索、大纲和图像读取经 `finalizeContent` 确认交付后记录已见版本并消费；`/versions` 列表、显式 `/versions/N` 历史读取、导出、被拦截/改写响应与失败调用不消费。
 - 所有文档调用异常统一经 `host/errors.ts` 的 `toHostError` 归一为 `HostDocumentError`（单行且 `<= 600` 码点，详细诊断在 `diagnosticDTO` 中）或宿主原生 `FsError`。
 
 插件设置 `recoveryMode` 可选 `strict`（默认）和 `heuristic`。启发式模式仅补充严谨模式留下的未决字符，选定的推测直接参与正文、搜索与阅读导出。设置页告知用户推测可能出错。普通读取保持连续文本。

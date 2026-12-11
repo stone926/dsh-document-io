@@ -16,8 +16,8 @@
 
 ## 正文投影、文档表格与资源路由
 
-- **工作簿单元格记录**：以 `[Sheet i/N "Name" A1:F20]` 开头，逐行输出稀疏记录（如 `A1:C4="Header"`、`B3=11{=A1*2}`、`D3="文本"[comment "批注"]`）；超长单元格按 `grid.maxCellCharacters` 优先保留公式/缓存/链接证据并附 `[+N chars sheets/1/cells/K17.json]` 追读路径；工作表跨版本序号变更时，经未版本化别名访问会在首部提示原表名与当前表名。
-- **文档表格（Word / PPTX / Ebook）**：无合并且宽度在预算内的简单多列表输出 Markdown 管道表；含合并跨度、结构疑点（`TABLE_STRUCTURE_UNVERIFIED`）、跨度修复（`TABLE_SPAN_OVERLAP_REPAIRED`）或超宽行时改用 `rNcM` 坐标记录，并在首次出现时附自解释微图例。
+- **工作簿单元格记录**：整本工作簿与整表读取以 `[Sheet i/N "Name" A1:F20]` 开头，逐行输出稀疏记录（如 `A1:C4="Header"`、`B3=11{=A1*2}`、`D3="文本"[comment "批注"]`）；显式 `sheet` + `range` 精确范围选区从第 1 行直接输出选区数据（空范围输出 `[Empty range ...]`），公式表示说明通过 `WORKBOOK_FORMULA_LEGEND` 告警按会话首次披露，选区附加属性通过 `WORKSHEET_SELECTION_DETAILS` 告警呈现；超长单元格按 `grid.maxCellCharacters` 优先保留公式/缓存/链接证据并附 `[+N chars sheets/1/cells/K17.json]` 追读路径；工作表跨版本序号变更时，经未版本化别名访问会在首部提示原表名与当前表名。
+- **文档表格（Word / PPTX / Ebook）**：无合并且宽度在预算内的简单多列表输出 Markdown 管道表；含合并跨度、结构疑点（`TABLE_STRUCTURE_UNVERIFIED`）、跨度修复（`TABLE_SPAN_OVERLAP_REPAIRED`）或超宽行时改用 `rNcM` 坐标记录，并在首次出现时附自解释微图例；父文表格预览被截断时在表格标记中附目标 `grid.txt` 的剩余行起点 `offset`。
 - **冻结证据与惰性路由**：`workbook-evidence.ts` 按内容摘要分别保存工作簿元数据与各工作表记录，单表、范围、单格 JSON 与导出按需读取，无需重复解析。
 
 | 路由 | 内容 |

@@ -537,7 +537,7 @@ function indexResource(ctx: Context, body?: Flow) {
   if (revisions > 0) {
     lines.push(`- Tracked changes & hidden text (${revisions} item${revisions === 1 ? '' : 's'}): review/reading.txt | review/changes.json`);
   }
-  lines.push('- Rendered page images & visual fallback: layout/index.txt (or read root with view="image", pages="1-5")');
+  lines.push('- Rendered page images & visual fallback: layout/index.txt (or read root with view="image", e.g. pages="1")');
   if (isDoc) {
     lines.push('- Original unconverted DOC binary & raw fields: binary/reading.txt | binary/fields/index.txt | provenance.json');
   }

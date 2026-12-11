@@ -105,8 +105,8 @@ test('session-level disclosure deduplicates document header/Explore/notes across
 
   const rereadStart = await execute(agent, 'read', { file_path: 'report.pdf', offset: 1, limit: 2 });
   assert.equal(rereadStart.res.isError, false, rereadStart.text);
-  assert.match(rereadStart.text, /\(pdf document; root docio:\/\/report\.pdf\)/u);
-  assert.doesNotMatch(rereadStart.text, /3 pages|\(Explore:/u);
+  assert.doesNotMatch(rereadStart.text, /\(pdf document; root|3 pages|\(Explore:/u);
+  assert.match(rereadStart.text, /Next: file_path="docio:\/\/report\.pdf\/versions\/1\/reading\.txt" offset=3/u);
   assert.equal(rereadStart.res.value.documentDisclosure, 'compact');
 
   const outline = await execute(agent, 'read', { file_path: 'docio://report.pdf', view: 'outline' });
@@ -144,8 +144,8 @@ test('first read via outline or search discloses once and subsequent body reads 
 
   const body = await execute(agent, 'read', { file_path: 'book.pdf', offset: 1, limit: 3 });
   assert.equal(body.res.isError, false, body.text);
-  assert.match(body.text, /\(pdf document; root docio:\/\/book\.pdf\)/u);
-  assert.doesNotMatch(body.text, /2 pages|\(Explore:/u);
+  assert.doesNotMatch(body.text, /\(pdf document; root|2 pages|\(Explore:/u);
+  assert.match(body.text, /Next: file_path="docio:\/\/book\.pdf\/versions\/1\/reading\.txt" offset=4/u);
   assert.equal(body.res.value.documentDisclosure, 'compact');
 });
 
@@ -166,8 +166,8 @@ test('multi-agent and distinct sessions isolate disclosure state independently',
 
   const parentSecond = await execute(parent, 'read', { file_path: 'shared.xlsx' });
   assert.equal(parentSecond.res.isError, false, parentSecond.text);
-  assert.match(parentSecond.text, /\(xlsx workbook; root docio:\/\/.*shared\.xlsx\)/u);
-  assert.doesNotMatch(parentSecond.text, /\(xlsx workbook, 2 sheets|\(Explore:/u);
+  assert.doesNotMatch(parentSecond.text, /\(xlsx workbook|\(Explore:/u);
+  assert.equal(parentSecond.res.value.documentDisclosure, 'compact');
 
   const childFirst = await execute(child, 'read', { file_path: 'shared.xlsx' });
   assert.equal(childFirst.res.isError, false, childFirst.text);
@@ -202,8 +202,8 @@ test('context compaction refreshes disclosure state only for the compacted sessi
   assert.match(aAfterCompaction.text, /\(Explore: index\.txt \[2 pages\]\)/u);
 
   const bUnaffected = await execute(agentB, 'read', { file_path: 'deck.pdf', offset: 3, limit: 2 });
-  assert.match(bUnaffected.text, /\(pdf document; root docio:\/\/.*deck\.pdf\)/u);
-  assert.doesNotMatch(bUnaffected.text, /\(Explore:/u);
+  assert.doesNotMatch(bUnaffected.text, /\(pdf document|\(Explore:/u);
+  assert.equal(bUnaffected.res.value.documentDisclosure, 'compact');
 
   const aDeduplicatedAgain = await execute(agentA, 'read', { file_path: 'deck.pdf', offset: 1, limit: 2 });
   assert.doesNotMatch(aDeduplicatedAgain.text, /\(Explore:/u);
@@ -274,8 +274,8 @@ test('document-level notes are disclosed on first read (even at offset > 1), omi
 
   const second = await execute(agent, 'read', { file_path: 'scan.pdf', offset: 1, limit: 2 });
   assert.equal(second.res.isError, false, second.text);
-  assert.match(second.text, /\(pdf document; root docio:\/\/scan\.pdf\)/u);
-  assert.doesNotMatch(second.text, /3 pages|without text layer|\(Explore:|No extractable text/u);
+  assert.doesNotMatch(second.text, /\(pdf document|3 pages|without text layer|\(Explore:|No extractable text/u);
+  assert.equal(second.res.value.documentDisclosure, 'compact');
 
   ctx.emit('session/event', agent.session, { type: 'compaction/summary', seq: 4, time: Date.now(), data: {} });
 

@@ -82,7 +82,7 @@ test('paging resumes after the last displayed match and skips no later matches',
   assert.deepEqual(numbers(remaining), [5, 8]);
   assert.deepEqual(remaining.scanned, { from: 3, to: 9 });
   assert.equal(remaining.more, null);
-  assert.ok(renderNavigation(remaining).includes(`Found 2 matching lines in lines 3-9 of 9. Omit pattern and read around a match with file_path="${reading.resourceUri}" offset=5.)`));
+  assert.ok(renderNavigation(remaining).includes(`Found 2 matching lines in lines 3-9 of 9. Context: file_path="${reading.resourceUri}" offset=5.)`));
   const route = 'pages/4/reading.txt';
   const selectedUri = reading.root + route;
   const selected = await search({ ...reading, route, resourceUri: selectedUri }, 'hit', { explicitLimit: 1 });
@@ -148,7 +148,7 @@ test('search notes are shown on later scans and hostile source slots remain on o
   const empty = renderNavigation(noMatch).split('\n');
   assert.ok(codePointLength(empty.at(-2)) <= 300);
   assert.ok(!empty.includes(''));
-  assert.match(empty.at(-2), /No match for /u);
+  assert.match(empty.at(-2), /No match in lines 1-2\./u);
 });
 
 test('the source-change note appears before the header for both navigation views', async () => {
@@ -240,7 +240,7 @@ test('empty ranges have no fabricated text and sparse render validates increasin
   const empty = await search(leaf(['text']), 'missing', { offset: 2 });
   assert.deepEqual(empty.scanned, { from: 2, to: 1 });
   assert.equal(empty.more, null);
-  assert.match(renderNavigation(empty), /No match for "missing" in this empty reading range/u);
+  assert.match(renderNavigation(empty), /No match in this empty reading range\./u);
 
   const value = await search(leaf(['found', 'found']), 'found');
   assert.throws(() => renderNavigation({ ...value, lines: value.lines.toReversed() }),

@@ -10,20 +10,20 @@ import type { DocioNavigationValue, DocioTextValue } from '../read-window-types.
 import type { ImageReadResult, SourceChangeNotice } from '../resource-types.js';
 import { docioImageContent } from '../presentation/image.js';
 import { READ_PARAMETER_DESCRIPTIONS, readLimitDescription, readToolDescription } from '../presentation/guidance.js';
-import { isDocumentReading } from '../presentation/header.js';
+import { isDocumentReading, renderHeader } from '../presentation/header.js';
 import { presentationMeta } from '../presentation/meta.js';
 import { renderNavigation } from '../presentation/navigation.js';
 import { planOutline } from '../presentation/outline.js';
 import { planSearch } from '../presentation/search.js';
-import { renderText } from '../presentation/text.js';
-import { planWindow } from '../presentation/window.js';
+import { renderText, shouldOmitHeader } from '../presentation/text.js';
+import { planWindow, type DocumentDisclosureFlags } from '../presentation/window.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import { HostDocumentError, toHostError } from './errors.js';
 import { renderDocumentImage } from './image-tool.js';
 import { parseReadRequest, type ReadRequest, type ToolArgs } from './request.js';
 import { planReadWithChangeNotice } from './read-change.js';
 import { readArgumentsV5, readV5Schema } from './schemas.js';
-import type { SessionDisclosureTracker } from './session-disclosure.js';
+import type { PendingDelivery, SessionDisclosureTracker } from './session-disclosure.js';
 import { assertResourceVersion, assertSourceVersion, callingWorkspace, deadline, documentFormat, looksLikeDocioPath, resolveReadSource } from './source.js';
 import { isRecord } from './values.js';
 
@@ -80,6 +80,10 @@ async function readText(
   const operation = deadline(exec, caps.totalTimeoutMs);
   const canRestart = request.kind === 'document-text' && !request.isResource
     && (args.offset ?? 1) === 1;
+  const isPtcChild = exec.parent !== undefined;
+  const disclosureAgent = isPtcChild ? undefined : exec.agent;
+  const isExplicitVersion = request.parsedResource?.version !== undefined;
+  const deferConsume = exec.token !== undefined && !isPtcChild;
   let sourcePath: string | undefined;
   let sourceFormat = format;
   const prepare = async () => {
@@ -108,45 +112,120 @@ async function readText(
       explicitLimit: args.limit, targetBytes: caps.documentReadBytes,
       maxBytes: caps.readMaxBytes, offset: serviceArgs.offset, signal: operation.signal,
     };
+    let onConsumeChange: (() => void) | undefined;
     const complete = <T extends DocioTextValue | DocioNavigationValue>(
       candidate: Parameters<typeof planReadWithChangeNotice>[2],
       planner: (notice: SourceChangeNotice) => T | Promise<T>,
-    ) => planReadWithChangeNotice(service, serviceArgs.workspace, candidate, operation.signal, planner, async result => {
-      assertDocioRead(result);
-      assertResourceVersion(args.file_path, result.source);
-      await assertSourceVersion(source, operation.signal);
-    });
+    ) => planReadWithChangeNotice(
+      service,
+      serviceArgs.workspace,
+      candidate,
+      operation.signal,
+      planner,
+      async result => {
+        assertDocioRead(result);
+        assertResourceVersion(args.file_path, result.source);
+        await assertSourceVersion(source, operation.signal);
+      },
+      {
+        disclosure: tool.disclosure,
+        agent: disclosureAgent,
+        isExplicitVersion,
+        deferConsume,
+        onConsume: fn => { onConsumeChange = fn; },
+      },
+    );
     let value: DocioTextValue | DocioNavigationValue;
+    let usedDisclosure: DocumentDisclosureFlags | undefined;
     if (request.kind === 'document-search' || request.kind === 'document-outline') {
       const frozen = authorizedReading(await service.readNavigation(serviceArgs), source.path);
-      const shouldDisclose = !isDocumentReading(frozen)
-        || (tool.disclosure?.shouldDisclose(exec.agent, frozen.source.mount, frozen.source.version, frozen.route) ?? true);
+      const docReading = isDocumentReading(frozen);
       value = await complete(frozen, notice => {
-        const discloseDocument = Boolean(notice.sourceChanged) || shouldDisclose;
+        usedDisclosure = tool.disclosure && disclosureAgent
+          ? tool.disclosure.planDisclosure(disclosureAgent, frozen.source.mount, frozen.source.version, frozen.route, {
+              isDocumentReading: docReading,
+              hasExploreCandidates: Boolean(frozen.explore?.length),
+              recalculated: Boolean(frozen.facts.recalculated),
+              forceHeader: Boolean(notice.sourceChanged),
+            })
+          : { header: docReading, explore: docReading, notes: docReading, formulaLegend: true };
         return request.kind === 'document-search'
-          ? planSearch({ ...frozen, ...notice }, { ...plan, pattern: request.pattern, discloseDocument })
-          : planOutline({ ...frozen, ...notice }, { ...plan, discloseDocument });
+          ? planSearch({ ...frozen, ...notice }, { ...plan, pattern: request.pattern, disclosure: usedDisclosure })
+          : planOutline({ ...frozen, ...notice }, { ...plan, disclosure: usedDisclosure });
       });
     } else {
       const candidate = authorizedReading(await service.readResource(serviceArgs), source.path);
-      const shouldDisclose = !isDocumentReading(candidate)
-        || (tool.disclosure?.shouldDisclose(exec.agent, candidate.source.mount, candidate.source.version, candidate.route) ?? true);
+      const docReading = isDocumentReading(candidate);
+      const sheetHeaderLines = candidate.context && candidate.context.lines.length > 1
+        && /^\[Sheet \d+\/\d+ /.test(candidate.context.lines[0]!.text)
+        ? { start: candidate.context.lines[1]!.number, end: candidate.context.lines.at(-1)!.number }
+        : undefined;
+      const hasFormulaAlert = candidate.alerts.some(alert => alert.code === 'WORKBOOK_FORMULA_LEGEND');
       value = await complete(candidate, notice => {
-        const discloseDocument = Boolean(notice.sourceChanged) || shouldDisclose;
-        return planWindow({ ...candidate, ...notice }, { ...plan, discloseDocument });
+        usedDisclosure = tool.disclosure && disclosureAgent
+          ? tool.disclosure.planDisclosure(disclosureAgent, candidate.source.mount, candidate.source.version, candidate.route, {
+              isDocumentReading: docReading,
+              hasExploreCandidates: Boolean(candidate.explore?.length),
+              recalculated: Boolean(candidate.facts.recalculated),
+              hasFormulaLegend: hasFormulaAlert,
+              sheetHeaderLines,
+              forceHeader: Boolean(notice.sourceChanged),
+            })
+          : { header: docReading, explore: docReading, notes: docReading, formulaLegend: true };
+        return planWindow({ ...candidate, ...notice }, { ...plan, disclosure: usedDisclosure });
       });
     }
-    return { source, target, value };
+    return { source, target, value, usedDisclosure, onConsumeChange };
   };
   try {
-    const { source, target, value } = await prepare().catch(error => {
+    const { source, target, value, usedDisclosure, onConsumeChange } = await prepare().catch(error => {
       if (canRestart && !operation.signal.aborted && isRecord(error) && error.code === 'DOCUMENT_SOURCE_CHANGED') {
         return prepare();
       }
       throw error;
     });
-    if (isDocumentReading(value) && value.documentDisclosure !== 'compact') {
-      tool.disclosure?.markDisclosed(exec.agent, value.source.mount, value.source.version, value.route);
+    if (tool.disclosure && disclosureAgent) {
+      const docReading = isDocumentReading(value);
+      const disclosedHeader = docReading && Boolean(usedDisclosure?.header) && value.documentDisclosure !== 'compact';
+      const headerText = disclosedHeader
+        ? (value.kind === 'docio-text'
+          ? (shouldOmitHeader(value, Boolean(usedDisclosure?.notes)) ? undefined : renderHeader(value, value.notes.length > 0))
+          : undefined)
+        : undefined;
+      const hasDocNotesOrDiagnostics = value.notes.some(note => note.scope === 'document')
+        || Boolean(value.omitted.diagnostics && value.omitted.diagnosticsRoute);
+      const hasFormulaLegend = value.notes.some(note => note.code === 'WORKBOOK_FORMULA_LEGEND' && note.params?.recalculated !== true)
+        || (value.kind === 'docio-text' && value.lines.some(line => line.text.includes('cachedValue{=FORMULA}')));
+      const hasRecalcFormulaLegend = value.notes.some(note => note.code === 'WORKBOOK_FORMULA_LEGEND' && note.params?.recalculated === true)
+        || (value.kind === 'docio-text' && value.lines.some(line => line.text.includes('recalculatedValue{=FORMULA}')));
+      const lineSpan = value.kind === 'docio-text' && value.lines.length > 0
+        ? { start: value.lines[0]!.number, end: value.lines.at(-1)!.number }
+        : undefined;
+      const pending: PendingDelivery = {
+        agent: disclosureAgent,
+        mount: value.source.mount,
+        version: value.source.version,
+        route: value.route,
+        isDocumentReading: docReading,
+        disclosedHeader,
+        ...(headerText ? { headerText } : {}),
+        hasExplore: Boolean(value.explore?.length),
+        disclosedNotes: docReading && Boolean(usedDisclosure?.notes) && value.omitted.notes === 0,
+        hasDocNotesOrDiagnostics,
+        hasFormulaLegend,
+        hasRecalcFormulaLegend,
+        hasSourceChanged: Boolean(value.sourceChanged),
+        hasVersionHistoryHelp: Boolean(value.versionHistoryHelp),
+        ...(lineSpan ? { lineSpan } : {}),
+        ...(onConsumeChange ? { onDelivered: onConsumeChange } : {}),
+      };
+      if (exec.token) {
+        tool.disclosure.registerPending(exec.token, pending);
+      } else {
+        tool.disclosure.commitDelivered(
+          undefined, exec.callId, exec.parent, false, renderValue(tool, args, value as unknown as JsonValue), pending,
+        );
+      }
     }
     tool.protectedTargets.add(target.targetKey);
     ctx.emit('fs/observed', target, { kind: 'present', version: source.version as FsVersion }, operation.exec);
@@ -174,7 +253,10 @@ async function executeRead(tool: ReadTool, input: unknown, exec: ToolRunContext)
     return tool.originalImage.execute({ file_path: args.file_path }, exec);
   }
   if (request.kind === 'document-image') {
-    return renderDocumentImage(tool.ctx, exec, tool.service, tool.protectedTargets, tool.caps, args, request.selection, request.pagesSelection, request.dpi);
+    return renderDocumentImage(
+      tool.ctx, exec, tool.service, tool.protectedTargets, tool.caps, args,
+      request.selection, request.pagesSelection, request.dpi, tool.disclosure, request.parsedResource?.version !== undefined,
+    );
   }
   if (request.kind === 'document-text' || request.kind === 'document-search' || request.kind === 'document-outline') {
     return readText(tool, request, exec);
@@ -284,5 +366,9 @@ export function createReadDefinition(
       return originalImage?.presentResult?.(args, result) ?? original.presentResult?.(args, result);
     },
     execute: (input, exec) => executeRead(tool, input, exec),
+    finalizeContent: (exec, result) => {
+      tool.disclosure?.commitDelivered(exec.token, exec.callId, exec.parent, result.isError, result.content);
+      return undefined;
+    },
   };
 }
