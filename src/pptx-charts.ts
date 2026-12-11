@@ -1,4 +1,4 @@
-import { ooxmlChartData, ooxmlChartTitle } from './ooxml-charts.js';
+import { formatOoxmlChartSummary, ooxmlChartData, ooxmlChartTitle, type OoxmlChartData, type OoxmlChartOptions } from './ooxml-charts.js';
 import { tableCell, tableRecord } from './pptx-tables.js';
 import { paragraphText } from './pptx-text.js';
 import type { PptxBox, PptxTable, PptxTableCell } from './pptx-types.js';
@@ -8,8 +8,18 @@ export function chartTitle(root: XmlNode): string {
   return ooxmlChartTitle(root, paragraph => paragraphText(paragraph));
 }
 
-export function chartTable(root: XmlNode, page: number, box: PptxBox | null, sourceObject: string): PptxTable | undefined {
-  const data = ooxmlChartData(root);
+export function chartSummary(data: Pick<OoxmlChartData, 'chartTypes' | 'grouping' | 'axes'> | undefined): string {
+  return formatOoxmlChartSummary(data);
+}
+
+export function chartTable(
+  root: XmlNode,
+  page: number,
+  box: PptxBox | null,
+  sourceObject: string,
+  options?: OoxmlChartOptions,
+): { table: PptxTable; data: OoxmlChartData } | undefined {
+  const data = ooxmlChartData(root, options);
   if (!data) return;
   const cells: PptxTableCell[] = [];
   for (let col = 0; col < data.columns.length; col++) {
@@ -27,7 +37,8 @@ export function chartTable(root: XmlNode, page: number, box: PptxBox | null, sou
       }));
     }
   }
-  return tableRecord(page, box, data.rows.length + 1, data.columns.length, cells, sourceObject, {
+  const table = tableRecord(page, box, data.rows.length + 1, data.columns.length, cells, sourceObject, {
     reconstruction: { method: 'chart-series-data' }, geometryTrusted: false,
   });
+  return { table, data };
 }

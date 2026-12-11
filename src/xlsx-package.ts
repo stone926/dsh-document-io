@@ -18,6 +18,7 @@ import { COMMENT_PERSON_REL, readCommentAuthors, readWorksheetComments } from '.
 import type { SharedStringEntry } from './xlsx-cell.js';
 import { parseWorksheet } from './xlsx-sheet.js';
 import { readWorksheetDrawingText, verifyLegacyCommentDrawings } from './xlsx-drawings.js';
+import { collectWorkbookMediaImages, readWorkbookRichImages, type WorkbookMediaImageEntry } from './xlsx-rich-images.js';
 import { readWorkbookStyles, readWorkbookThemeColors } from './xlsx-styles.js';
 import { attr, attributeRecord, decodeSpreadsheetText, isSpreadsheetNamespace, SpreadsheetRichText } from './xlsx-xml.js';
 import { hasZipSignature, XlsxZip } from './xlsx-zip.js';
@@ -298,6 +299,8 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
     maxCellJsonBytes: number;
     embeddedDocuments: EmbeddedOfficePlacement[];
     embeddedFiles: Map<string, Buffer>;
+    mediaImages: WorkbookMediaImageEntry[];
+    mediaImageFiles: Map<string, Buffer>;
   }> {
   if (valueOrigin !== 'source-file' && valueOrigin !== 'normalized-file') {
     throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Workbook value origin must describe a source or normalized file.', {
@@ -318,6 +321,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
   const themeColors = await readWorkbookThemeColors(archive, relatedPart(archive, relations, 'theme'), budget, signal);
   const { numberFormats, fontNames, fillColors } = await readWorkbookStyles(archive, relatedPart(archive, relations, 'styles'), budget, signal, themeColors);
   const persons = await readCommentAuthors(archive, relatedPart(archive, relations, COMMENT_PERSON_REL), budget, signal);
+  const richImages = await readWorkbookRichImages(archive, relations, budget, signal);
   const records: SheetRecord[] = [];
   const embeddedDocuments: EmbeddedOfficePlacement[] = [];
   const embeddedFiles = new Map<string, Buffer>();
@@ -336,9 +340,19 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
       if (annotations.some(annotation => annotation.kind === 'note')) commentAddresses.add(address);
     }
     const parsed = await parseWorksheet({ xml: archive.read(part, budget.remaining('xmlBytes')),
-      name: sheet.name, selection: chosen, sharedStrings, numberFormats, fontNames, fillColors, dateSystem, origin: valueOrigin, relationships, comments, budget, signal });
+      name: sheet.name, selection: chosen, sharedStrings, numberFormats, fontNames, fillColors, dateSystem, origin: valueOrigin, relationships, comments, richImages, budget, signal });
     if (parsed.objects?.length) {
-      await readWorksheetDrawingText(archive, relationships, parsed.objects, range, budget, signal);
+      await readWorksheetDrawingText(archive, relationships, parsed.objects, range, budget, signal, {
+        chart: {
+          maxChartCells: config.maxChartCells,
+          date1904: String(dateSystem) === '1904',
+        },
+        diagram: {
+          maxNodes: config.maxDiagramNodes,
+          maxConnections: config.maxDiagramConnections,
+          maxDepth: config.maxDiagramDepth,
+        },
+      });
       await verifyLegacyCommentDrawings(archive, relationships, parsed.objects, commentAddresses, range, budget, signal);
       await readWorksheetEmbeddedDocuments(
         archive, part, sheetOffset + 1, relationships, parsed.objects, config, budget, embeddedDocuments, embeddedFiles, signal,
@@ -346,6 +360,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
     }
     records.push({ ...sheet, expanded, coverage: 'stored-cell-records', ...parsed });
   }
+  const { images: mediaImages, files: mediaImageFiles } = collectWorkbookMediaImages(archive, records, config);
   const source = valueOrigin === 'source-file';
   const book = {
     schema: 'sparse-ooxml-node-1', format: 'xlsx', selection: chosen, dateSystem, calculationSettings, definedNames,
@@ -373,5 +388,5 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
   if (hasUninterpretedObjects) {
     warnings.push('Some workbook objects require visual inspection. Worksheet readings identify affected object types and record available drawing anchors.');
   }
-  return { book, warnings, maxCellJsonBytes: budget.maxCellJsonBytes, embeddedDocuments, embeddedFiles };
+  return { book, warnings, maxCellJsonBytes: budget.maxCellJsonBytes, embeddedDocuments, embeddedFiles, mediaImages, mediaImageFiles };
 }

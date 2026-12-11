@@ -167,7 +167,7 @@ test('selected PPTX slide preserves source numbering and follows only its relate
   assert.equal(document.pages['2'].sourcePart, 'deck/slides/First.xml');
   assert.equal(document.pages['2'].hidden, true);
   assert.deepEqual(document.pages['2'].size, { width: 9144000, height: 6858000 });
-  assert.match(view, /^\[Slide 2\]\n# Hidden title\n\[chart: Quarterly results — inspect slides\/2\/image\.png\]/);
+  assert.match(view, /^\[Slide 2\]\n# Hidden title\n\[chart: Quarterly results; bar — inspect slides\/2\/image\.png\]/);
   assert.match(view, /\[diagram: text only — inspect slides\/2\/image\.png\]\n- Parent level\n  - Child level/);
   assert.match(view, /Geometric lower\n\[notes\] Speaker text\n\[comment\] Editor: Comment text/);
   assert.doesNotMatch(view, /Not a note|First source slide|Inherited prompt/);
@@ -232,7 +232,7 @@ test('live PPTX frames project exact inline and related chart, table and math XM
   ], extraParts: { 'deck/cache.bin': chart, 'deck/invalid.xml': `<!DOCTYPE c:chartSpace>${chart}` } });
   const { dir, source } = await workspace(t, bytes);
   const { metadata, document, view } = await parse(source, join(dir, 'fragments'), DEFAULTS, { start: 2 });
-  assert.match(view, /\[chart: Quarterly results — inspect slides\/2\/image\.png\]/);
+  assert.match(view, /\[chart: Quarterly results; bar — inspect slides\/2\/image\.png\]/);
   assert.equal(document.tables.length, 5);
   const [nativeChart, related, inline, nativeTable, wordTable] = document.tables;
   assert.equal(nativeChart.relatedPart, 'deck/chart.xml');
@@ -434,9 +434,15 @@ test('PPTX projects deterministic stCxn/endCxn connector edges without guessing 
   const { document, view, metadata } = await parse(source, join(dir, 'connections'), DEFAULTS, { start: 2 });
   const lines = view.split('\n');
   assert.ok(lines.includes('[connections]'));
-  assert.ok(lines.includes('- "Input Source" -> "Parser Stage"'));
-  assert.ok(lines.includes('- "Parser Stage" <-> "Output IR"'));
-  assert.ok(lines.includes('- "Output IR" -- "Input Source"'));
+  assert.ok(lines.includes('```mermaid'));
+  assert.ok(lines.includes('  n1["Input Source"] --> n2["Parser Stage"]'));
+  assert.ok(lines.includes('  n2 <--> n3["Output IR"]'));
+  assert.ok(lines.includes('  n3 --- n1'));
+  const plain = await parse(source, join(dir, 'connections-plain'), { ...DEFAULTS, mermaidMaxNodes: 0 }, { start: 2 });
+  const plainLines = plain.view.split('\n');
+  assert.ok(plainLines.includes('- "Input Source" -> "Parser Stage"'));
+  assert.ok(plainLines.includes('- "Parser Stage" <-> "Output IR"'));
+  assert.ok(plainLines.includes('- "Output IR" -- "Input Source"'));
   assert.deepEqual(document.pages[2].diagramConnections.map(({ from, relation, to }) => [from, relation, to]), [
     ['Input Source', '->', 'Parser Stage'],
     ['Parser Stage', '<->', 'Output IR'],

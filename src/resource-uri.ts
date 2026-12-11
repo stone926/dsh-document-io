@@ -99,7 +99,7 @@ export const RESOURCE_ROUTES: readonly RegExp[] = [
   /^pages\/[1-9]\d*\/(reading\.txt|source-map\.json|data\.json|diagnostics\.json)$/,
   /^slides\/[1-9]\d*\/(reading\.txt|notes\.txt|source-map\.json|data\.json|diagnostics\.json)$/,
   /^(?:slides\/[1-9]\d*|body)\/tables\/[1-9]\d*\/(grid\.txt|data\.json|table\.html)$/,
-  routePattern(String.raw`(?:slides\/${INDEX}|body)\/figures\/${INDEX}\/(?:meta\.json|${IMAGE_RESOURCE_LEAF_PATTERN})`),
+  routePattern(String.raw`(?:slides\/${INDEX}|body|(?:recalculated\/)?sheets\/${INDEX})\/figures\/${INDEX}\/(?:meta\.json|${IMAGE_RESOURCE_LEAF_PATTERN})`),
   /^(?:slides\/[1-9]\d*\/)?embedded-documents\/(?:index\.txt|data\.json)$/,
   workbookAuditRoute,
   workbookReadingRoute,
@@ -124,7 +124,7 @@ const RENDERABLE_CONTAINERS: readonly RegExp[] = [
   routePattern(String.raw`layout\/pages\/${INDEX}`),
 ];
 
-const FIGURE_CONTAINER = routePattern(String.raw`(?:slides\/${INDEX}|${WORD_STORY})\/figures\/${INDEX}`);
+const FIGURE_CONTAINER = routePattern(String.raw`(?:slides\/${INDEX}|(?:recalculated\/)?sheets\/${INDEX}|${WORD_STORY})\/figures\/${INDEX}`);
 const TABLE_CONTAINER = routePattern(String.raw`(?:slides\/${INDEX}|${WORD_STORY})\/tables\/${INDEX}`);
 const EQUATION_CONTAINER = routePattern(String.raw`${WORD_STORY}\/equations\/${INDEX}`);
 const WORD_OBJECT_CONTAINER = routePattern(String.raw`${WORD_STORY}\/(?:${WORD_OBJECTS})\/${INDEX}${WORD_NESTED}`);

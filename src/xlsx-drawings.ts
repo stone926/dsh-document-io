@@ -1,7 +1,8 @@
 import { DocumentError } from './errors.js';
 import { columnName, worksheetDrawingInRange } from './grid.js';
-import type { Rectangle, WorksheetDrawingChart, WorksheetDrawingPicture, WorksheetDrawingText, WorksheetObject } from './grid-types.js';
-import { ooxmlChartData, ooxmlChartTitle } from './ooxml-charts.js';
+import type { Rectangle, WorksheetDrawingChart, WorksheetDrawingDiagram, WorksheetDrawingPicture, WorksheetDrawingText, WorksheetObject } from './grid-types.js';
+import { ooxmlChartData, ooxmlChartTitle, type OoxmlChartOptions } from './ooxml-charts.js';
+import { ooxmlDiagramOutline, type OoxmlDiagramOptions } from './ooxml-diagrams.js';
 import { readXmlTree, XmlBudget } from './word-xml.js';
 import { workbookFailures, xlsxCorrupt, xlsxTooLarge, type WorkbookBudget } from './xlsx-budget.js';
 import { readOfficeXml, readRelationships, relationshipKind, type XlsxRelationship } from './xlsx-opc.js';
@@ -20,6 +21,10 @@ const CHARTML = new Set([
   'http://schemas.openxmlformats.org/drawingml/2006/chart',
   'http://purl.oclc.org/ooxml/drawingml/chart',
   'http://schemas.microsoft.com/office/drawing/2014/chartex',
+]);
+const DIAGRAMML = new Set([
+  'http://schemas.openxmlformats.org/drawingml/2006/diagram',
+  'http://purl.oclc.org/ooxml/drawingml/diagram',
 ]);
 const ANCHORS = new Map<string, WorksheetDrawingText['anchor']>([
   ['absoluteAnchor', 'absolute'], ['oneCellAnchor', 'one-cell'], ['twoCellAnchor', 'two-cell'],
@@ -72,10 +77,18 @@ interface GraphicChart {
   record: WorksheetDrawingChart;
   selected: boolean;
   chartId?: string;
+  diagramId?: string;
 }
 
-async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | undefined, budget: WorkbookBudget, signal?: AbortSignal) {
+export interface WorksheetDrawingOptions {
+  chart?: OoxmlChartOptions;
+  diagram?: OoxmlDiagramOptions;
+}
+
+async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | undefined, budget: WorkbookBudget,
+  signal?: AbortSignal, drawingOptions?: WorksheetDrawingOptions) {
   const stack: XlsxXmlTag[] = [], textShapes: WorksheetDrawingText[] = [], pictures: Picture[] = [], charts: GraphicChart[] = [];
+  const diagrams: GraphicChart[] = [];
   const groups: { depth: number; hidden: boolean }[] = [];
   let namespace = '', anchor: Anchor | undefined, shape: Shape | undefined, picture: Picture | undefined, graphicChart: GraphicChart | undefined;
   let interpreted = false, pictureAnchors = false, partial = false, hasChildren = false;
@@ -84,6 +97,7 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
   const isSheetDrawing = (tag: XlsxXmlTag | undefined, name: string) => tag?.uri === namespace && tag.local === name;
   const isDrawing = (tag: XlsxXmlTag | undefined, name: string) => !!tag && DRAWINGML.has(tag.uri) && tag.local === name;
   const isChart = (tag: XlsxXmlTag | undefined, name: string) => !!tag && CHARTML.has(tag.uri) && tag.local === name;
+  const isDiagram = (tag: XlsxXmlTag | undefined, name: string) => !!tag && DIAGRAMML.has(tag.uri) && tag.local === name;
   const enabled = (tag: XlsxXmlTag, name: string) => ['1', 'true'].includes(attr(tag, name) ?? '');
   const appendText = (value: string) => {
     const paragraph = shape!.paragraph!;
@@ -151,6 +165,10 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
           const relId = Object.values(tag.attributes).find(item =>
             item.local === 'id' && item.uri.endsWith('/relationships'))?.value;
           if (relId) graphicChart.chartId = relId;
+        } else if (isDiagram(tag, 'relIds')) {
+          const relId = Object.values(tag.attributes).find(item =>
+            item.local === 'dm' && item.uri.endsWith('/relationships'))?.value;
+          if (relId) graphicChart.diagramId = relId;
         }
       } else if (picture) {
         const offset = depth - picture.depth;
@@ -199,6 +217,8 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
       if (graphicChart && depth === graphicChart.depth) {
         if (graphicChart.chartId) {
           charts.push(graphicChart);
+        } else if (graphicChart.diagramId) {
+          diagrams.push(graphicChart);
         } else {
           partial = true;
         }
@@ -237,7 +257,7 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
       stack.pop();
     },
   }, signal);
-  const needsRels = pictures.some(item => item.embedId) || charts.some(item => item.chartId);
+  const needsRels = pictures.some(item => item.embedId) || charts.some(item => item.chartId) || diagrams.some(item => item.diagramId);
   const drawingRels = needsRels
     ? await readRelationships(archive, part, budget, signal).catch(error => {
       if (error instanceof DocumentError && error.code === 'DOCUMENT_CORRUPT') return undefined;
@@ -275,10 +295,13 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
       budget.add('xmlNodes', xmlBudget.nodes);
       const title = ooxmlChartTitle(root);
       if (title) item.record.title = title;
-      const data = ooxmlChartData(root);
+      const data = ooxmlChartData(root, drawingOptions?.chart);
       if (data) {
         item.record.columns = data.columns;
         item.record.rows = data.rows;
+        item.record.chartTypes = data.chartTypes;
+        if (data.grouping) item.record.grouping = data.grouping;
+        if (data.axes?.length) item.record.axes = data.axes;
         extracted = true;
       }
     } catch (error) {
@@ -292,10 +315,51 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
       chartRecords.push(item.record);
     }
   }
-  const empty = !hasChildren && !partial && !interpreted && !chartInterpreted && !pictureAnchors;
+  const diagramRecords: WorksheetDrawingDiagram[] = [];
+  let diagramInterpreted = false;
+  for (const item of diagrams) {
+    const rel = item.diagramId && drawingRels ? drawingRels.get(item.diagramId) : undefined;
+    const diagramPart = rel?.part && relationshipKind(rel) === 'diagramData'
+      ? archive.physicalName(rel.part) : undefined;
+    if (!diagramPart) {
+      partial = true;
+      continue;
+    }
+    const diagRecord: WorksheetDrawingDiagram = {
+      anchor: item.record.anchor,
+      ...(item.record.range ? { range: item.record.range } : {}),
+      ...(item.record.name ? { name: item.record.name } : {}),
+      ...(item.record.hidden ? { hidden: true } : {}),
+      target: diagramPart,
+    };
+    let extracted = false;
+    try {
+      const xmlLimit = Math.min(budget.remaining('xmlBytes'), 4 * 1024 * 1024);
+      const xmlBudget = new XmlBudget(workbookFailures, Math.min(budget.remaining('xmlNodes'), 100_000), budget.maxDepth, budget.maxTextChars);
+      const root = await readXmlTree(archive.read(diagramPart, xmlLimit), xmlBudget);
+      budget.add('xmlNodes', xmlBudget.nodes);
+      const outline = ooxmlDiagramOutline(root, undefined, drawingOptions?.diagram);
+      if (outline.points.length) {
+        diagRecord.points = outline.points;
+        if (outline.layoutKind) diagRecord.layoutKind = outline.layoutKind;
+        if (outline.truncated) diagRecord.truncated = true;
+        extracted = true;
+      }
+    } catch (error) {
+      if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_CORRUPT') throw error;
+    }
+    if (extracted) diagramInterpreted = true;
+    else partial = true;
+    if (item.selected) {
+      artifactBytes += Buffer.byteLength(JSON.stringify(diagRecord)) + 1;
+      if (artifactBytes > budget.remaining('artifactBytes')) xlsxTooLarge('Worksheet diagram data exceeds its artifact budget.');
+      diagramRecords.push(diagRecord);
+    }
+  }
+  const empty = !hasChildren && !partial && !interpreted && !chartInterpreted && !diagramInterpreted && !pictureAnchors;
   return {
     empty,
-    interpreted,
+    interpreted: interpreted || diagramInterpreted,
     chartInterpreted,
     pictureAnchors,
     partial,
@@ -305,12 +369,14 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
       textShapes,
       ...(pictureRecords.length ? { pictures: pictureRecords } : {}),
       ...(chartRecords.length ? { charts: chartRecords } : {}),
+      ...(diagramRecords.length ? { diagrams: diagramRecords } : {}),
     },
   };
 }
 
 export async function readWorksheetDrawingText(archive: XlsxZip, relationships: ReadonlyMap<string, XlsxRelationship>,
-  objects: readonly WorksheetObject[], range: Rectangle | undefined, budget: WorkbookBudget, signal?: AbortSignal): Promise<void> {
+  objects: readonly WorksheetObject[], range: Rectangle | undefined, budget: WorkbookBudget, signal?: AbortSignal,
+  drawingOptions?: WorksheetDrawingOptions): Promise<void> {
   for (const object of objects) {
     if (object.type !== 'drawing' || !object.relationship) continue;
     const relation = relationships.get(object.relationship);
@@ -318,12 +384,14 @@ export async function readWorksheetDrawingText(archive: XlsxZip, relationships: 
     const part = archive.physicalName(relation.part);
     if (!part) continue;
     try {
-      const { empty, interpreted, chartInterpreted, pictureAnchors, partial, artifactBytes, drawing } = await readDrawing(archive, part, range, budget, signal);
+      const { empty, interpreted, chartInterpreted, pictureAnchors, partial, artifactBytes, drawing } = await readDrawing(
+        archive, part, range, budget, signal, drawingOptions,
+      );
       if (empty) {
         object.coverage = 'empty';
         continue;
       }
-      if (!interpreted && !chartInterpreted && !pictureAnchors && !drawing.pictures?.length && !drawing.charts?.length) continue;
+      if (!interpreted && !chartInterpreted && !pictureAnchors && !drawing.pictures?.length && !drawing.charts?.length && !drawing.diagrams?.length) continue;
       if (chartInterpreted || drawing.charts?.length) {
         object.coverage = partial ? 'partial-drawing' : interpreted || pictureAnchors ? 'drawing-content' : 'chart-data';
       } else if (pictureAnchors) {

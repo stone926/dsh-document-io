@@ -12,6 +12,7 @@ const SHAPE_NAMESPACES: ReadonlySet<string> = new Set([
 ]);
 const CHART_NAMESPACES: ReadonlySet<string> = new Set([
   'http://schemas.openxmlformats.org/drawingml/2006/chart', 'http://purl.oclc.org/ooxml/drawingml/chart',
+  'http://schemas.microsoft.com/office/drawing/2014/chartex',
 ]);
 const DIAGRAM_NAMESPACES: ReadonlySet<string> = new Set([
   'http://schemas.openxmlformats.org/drawingml/2006/diagram', 'http://purl.oclc.org/ooxml/drawingml/diagram',

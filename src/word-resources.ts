@@ -801,7 +801,10 @@ export class WordResources {
       height = dims.height;
     } else {
       const rendered = await this.owner.flights.run(`${state.mount}:word-drawing:${cacheKey}`, async signal => {
-        const xmlMap = await this.evidence.sourceXml(state, graph, [object], signal);
+        const drawingTarget = object.attributes.drawingLocator && typeof object.attributes.drawingLocator === 'object'
+          ? { ...object, locator: object.attributes.drawingLocator as Record<string, unknown> }
+          : object;
+        const xmlMap = await this.evidence.sourceXml(state, graph, [drawingTarget], signal);
         const drawingXml = xmlMap.get(object.sourceId);
         if (!drawingXml) fail('RESOURCE_UNAVAILABLE', 'Source XML for this Word drawing is unavailable.');
         const pkgArtifact = wordPackageArtifact(graph);

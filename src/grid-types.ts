@@ -8,10 +8,16 @@ export interface CellValue {
   status?: string;
   origin?: string; freshness?: string;
 }
+export interface WorkbookCellRichImage {
+  target: string;
+  alt?: string;
+  route?: string;
+}
 export interface WorkbookCell extends CellValue {
   address: string; formula?: string; cached?: CellValue; recalculated?: CellValue;
   numberFormat?: string; formulaKind?: string; formulaRange?: string; comments?: WorkbookComment[];
   fill?: string;
+  richImage?: WorkbookCellRichImage;
 }
 export type WorkbookComment = { text: string; author?: string } & (
   { kind: 'note' } | { kind: 'threaded'; id: string; personId: string; parentId?: string; createdAt?: string; resolved?: boolean }
@@ -30,6 +36,7 @@ export interface WorksheetDrawingPicture {
   name?: string;
   description?: string;
   target?: string;
+  figureRoute?: string;
   hidden?: boolean;
 }
 export interface WorksheetDrawingChart {
@@ -41,6 +48,9 @@ export interface WorksheetDrawingChart {
   hidden?: boolean;
   columns?: string[];
   rows?: string[][];
+  chartTypes?: string[];
+  grouping?: string;
+  axes?: import('./ooxml-charts.js').OoxmlChartAxisInfo[];
 }
 export interface WorksheetEmbeddedDocument {
   sourceId: string;
@@ -52,13 +62,29 @@ export interface WorksheetEmbeddedDocument {
   sheetNames?: string[];
 }
 
+export interface WorksheetDrawingDiagram {
+  anchor: 'absolute' | 'one-cell' | 'two-cell';
+  range?: string;
+  name?: string;
+  target?: string;
+  hidden?: boolean;
+  layoutKind?: import('./ooxml-diagrams.js').OoxmlDiagramLayoutKind;
+  truncated?: boolean;
+  points?: import('./ooxml-diagrams.js').OoxmlDiagramPoint[];
+}
 export interface WorksheetObject {
   type: string;
   relationship: string | null;
   coverage: string;
   progId?: string;
   name?: string;
-  drawing?: { part: string; textShapes: WorksheetDrawingText[]; pictures?: WorksheetDrawingPicture[]; charts?: WorksheetDrawingChart[] };
+  drawing?: {
+    part: string;
+    textShapes: WorksheetDrawingText[];
+    pictures?: WorksheetDrawingPicture[];
+    charts?: WorksheetDrawingChart[];
+    diagrams?: WorksheetDrawingDiagram[];
+  };
   embeddedDocument?: WorksheetEmbeddedDocument;
 }
 export interface WorksheetIR {
@@ -143,5 +169,8 @@ export interface GridOptions extends Partial<GridLimits> {
   selection?: Selection | null; tableId?: string; maxExportBytes?: number; maxLineChars?: number;
   cellPath?: (row: number, column: number) => string;
   workbookFormat?: 'xls' | 'xlsx'; route?: string;
+  mermaidMaxNodes?: number;
+  mermaidMaxEdges?: number;
+  mermaidMaxNodeChars?: number;
   embeddedDocuments?: ReadonlyMap<string, { uri: string; format: string; semanticName?: string; originalFilename?: string; documentTitle?: string; sheetNames?: string[] }>;
 }

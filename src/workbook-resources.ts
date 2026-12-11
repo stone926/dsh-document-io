@@ -21,6 +21,71 @@ import { buildCompactSourceMap, buildIssuesLedger, buildWorkbookIndex } from './
 import { detailSelection, frozenDetail, normalizeWorkbookSelection, readFrozenSheet,
   type WorkbookReadingResources } from './workbook-resource-detail.js';
 
+import { parseWorkbookImagesManifest, WORKBOOK_IMAGES_MANIFEST, workbookImageArtifactKey } from './xlsx-rich-images.js';
+import { imageExtension } from './image-delivery.js';
+import type { ImageResource } from './resource-types.js';
+
+export async function publishWorkbookMediaImages(
+  owner: Pick<DocumentResources, 'registry'>,
+  state: ResourceState,
+  artifacts: Readonly<Record<string, Buffer>>,
+  signal?: AbortSignal,
+): Promise<void> {
+  const manifestBytes = artifacts[WORKBOOK_IMAGES_MANIFEST];
+  if (!manifestBytes) return;
+  const entries = parseWorkbookImagesManifest(manifestBytes);
+  const storedByFile = new Map<string, string>();
+  for (const item of entries) {
+    const key = workbookImageArtifactKey(item);
+    const raw = artifacts[key];
+    if (!raw) continue;
+    let artifact = storedByFile.get(item.file);
+    if (!artifact) {
+      artifact = await owner.registry.putBytes(state, raw, imageExtension(item.mimeType));
+      storedByFile.set(item.file, artifact);
+    }
+    const imageResource: ImageResource = {
+      type: 'image',
+      artifact,
+      imageHash: item.sha256,
+      evidenceKind: 'embedded-asset',
+      selection: `sheet ${item.sheetIndex} figure ${item.figureId}`,
+      metadata: {
+        width: item.width,
+        height: item.height,
+        mimeType: item.mimeType,
+        renderer: 'embedded-asset',
+        warnings: [],
+        pageKind: 'embedded-asset',
+      },
+    };
+    owner.registry.publish(state, item.route, imageResource, true);
+    const metaRoute = item.route.replace(/\/image\.png$/, '/meta.json');
+    const meta = {
+      sheetIndex: item.sheetIndex,
+      figureId: item.figureId,
+      target: item.target,
+      width: item.width,
+      height: item.height,
+      mimeType: item.mimeType,
+      bytes: item.bytes,
+      sha256: item.sha256,
+      ...(item.alt ? { alt: item.alt } : {}),
+      evidence: 'embedded-asset',
+    };
+    owner.registry.publish(state, metaRoute, {
+      type: 'text',
+      lines: JSON.stringify(meta, null, 2).split('\n'),
+      raw: meta,
+      selection: `sheet ${item.sheetIndex} figure ${item.figureId} provenance`,
+      representation: 'figure-metadata-v4',
+      references: [],
+      alerts: [],
+      processedUnits: 1,
+      totalUnits: 1,
+    }, true);
+  }
+}
 export { workbookDetail } from './workbook-resource-detail.js';
 export { workbookDetailRoute, workbookReadingRoute, workbookRoute, workbookSelectionSidecarRoute, worksheetReadingRoute } from './workbook-routes.js';
 
@@ -32,6 +97,7 @@ function workbookGrid(config: DocumentConfig, state: ResourceState, book: Workbo
   const grid = projectWorkbook(book, { ...(state.recipe.grid ?? config.grid), selection,
     maxLineChars: state.recipe.lineWidth ?? config.readMaxLineLength, maxViewBytes: config.maxViewBytes,
     maxRangeCells: config.maxRangeCells, maxSelectedCells: config.maxSelectedCells, maxAuditBytes: config.maxArtifactBytes,
+    mermaidMaxNodes: config.mermaidMaxNodes, mermaidMaxEdges: config.mermaidMaxEdges, mermaidMaxNodeChars: config.mermaidMaxNodeChars,
     workbookFormat: state.format === 'xlsx' ? 'xlsx' : 'xls', route,
     ...(embeddedById?.size ? { embeddedDocuments: embeddedById } : {}) });
   alerts.push(...grid.warnings.map(gridCoverageAlert));
@@ -265,6 +331,7 @@ export async function ensureWorkbookSelection(owner: WorkbookSelectionResources,
     if (existingRoute && fresh.resources[existingRoute]) return { state: fresh, index: existingIndex };
     assertWorkbookReadingPolicy(owner, fresh);
     let book: WorkbookIR, metadata: ParseMetadata | undefined, embedded: EmbeddedOfficeReference[] = [];
+    let parsedArtifacts: Readonly<Record<string, Buffer>> | undefined;
     if (prefix) {
       if (!fresh.resources[RECALCULATED_WORKBOOK + 'reading.txt']) {
         fail('RESOURCE_NOT_FOUND', 'Read the recalculated worksheet URI to establish its reading.');
@@ -278,6 +345,7 @@ export async function ensureWorkbookSelection(owner: WorkbookSelectionResources,
         parserFingerprint: fresh.recipe.backend ?? undefined, signal: sharedSignal }, { forPublication: true });
       book = takeDecodedStructure(parsed.artifacts['document.json']!) as WorkbookIR;
       metadata = parsed.metadata;
+      parsedArtifacts = parsed.artifacts;
       embedded = await prepareEmbeddedOfficeReferences(owner, { ...bound, state: fresh }, parsed, sharedSignal);
     }
     const embeddedById = embedded.length ? new Map(embedded.map(item => [item.sourceId, item])) : undefined;
@@ -293,6 +361,7 @@ export async function ensureWorkbookSelection(owner: WorkbookSelectionResources,
         }
         current.parserFingerprint = metadata.parserFingerprint;
       }
+      if (parsedArtifacts) await publishWorkbookMediaImages(owner, current, parsedArtifacts, sharedSignal);
       await freezeWorksheet(owner, current, book, selection, prefix, metadata, sharedSignal, embeddedById);
       return { state: current, index: resolvedIndex };
     }, sharedSignal);

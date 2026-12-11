@@ -18,8 +18,8 @@ import type { Selection } from './grid-types.js';
 import { currentRecoveryMode, RECOVERY_POLICY_VERSION, withRecoveryMode } from './recovery-policy.js';
 
 export const READING_VERSION = 'reading-v5.5.0-native';
-export const WORD_READING_VERSION = 'word-source-graph-v38';
-export const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v6' : isWord(format) ? WORD_READING_VERSION : isWorkbook(format) ? 'workbook-node-v6' : isPresentation(format) ? 'presentation-node-v14' : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
+export const WORD_READING_VERSION = 'word-source-graph-v39';
+export const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v6' : isWord(format) ? WORD_READING_VERSION : isWorkbook(format) ? 'workbook-node-v7' : isPresentation(format) ? 'presentation-node-v15' : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
 const officeInputPolicy = (format: string) => format === 'doc' ? DOC_FIELD_VISIBILITY_PREPARATION : 'source-content-1';
 const usesSharedRoutes = (format: string) => format === 'pdf' || isWorkbook(format) || isPresentation(format);
 

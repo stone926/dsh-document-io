@@ -106,7 +106,7 @@ export type ReadRequest = OrdinaryRead | DocumentRead;
 const RENDERABLE_UNIT_TEXT_ROUTE = /^(pages\/[1-9]\d*|slides\/[1-9]\d*|(?:recalculated\/)?sheets\/[1-9]\d*(?:\/ranges\/[A-Z]+[1-9]\d*-[A-Z]+[1-9]\d*)?|layout\/pages\/[1-9]\d*)\/reading\.txt$/;
 const PAGED_UNIT_PREFIX = /^(?:(?:pages|slides)|layout\/pages)\/([1-9]\d*)\//;
 const SHEET_UNIT_PREFIX = /^((?:recalculated\/)?sheets\/[1-9]\d*(?:\/ranges\/[A-Z]+[1-9]\d*-[A-Z]+[1-9]\d*)?)\//;
-const FIGURE_UNIT_PREFIX = /^((?:slides\/[1-9]\d*|(?:binary\/)?(?:body|(?:headers|footers|footnotes|endnotes|comments|textboxes)\/-?\d+))\/figures\/[1-9]\d*)\//;
+const FIGURE_UNIT_PREFIX = /^((?:slides\/[1-9]\d*|(?:recalculated\/)?sheets\/[1-9]\d*|(?:binary\/)?(?:body|(?:headers|footers|footnotes|endnotes|comments|textboxes)\/-?\d+))\/figures\/[1-9]\d*)\//;
 
 function baseVersionRoot(parsed: ParsedResourceUri): string {
   const suffix = `/${parsed.route}`;

@@ -55,6 +55,7 @@ import { NodeDocumentJobs } from './node-document-jobs.js';
 import { DEFAULT_CONFIG, resolveConfig } from './config.js';
 import { keepDecodedStructure } from './decoded-structure.js';
 import { loadEmbeddedOfficeArtifacts } from './embedded-office-artifacts.js';
+import { loadWorkbookImageArtifacts } from './xlsx-rich-images.js';
 import { currentRecoveryMode, RECOVERY_POLICY_VERSION } from './recovery-policy.js';
 
 export const DEFAULTS: Readonly<DocumentConfig> = DEFAULT_CONFIG;
@@ -815,6 +816,11 @@ export class DocumentService {
                 unitCap, effectiveFormat === 'pptx' ? result.selectedSlides : undefined, sharedSignal, jobConfig.maxInputBytes);
               Object.assign(artifacts, embedded);
               remaining -= Object.values(embedded).reduce((sum, bytes) => sum + bytes.length, 0);
+            }
+            if (effectiveFormat === 'xlsx' && result.artifacts?.workbookImages !== undefined) {
+              const wbImages = await loadWorkbookImageArtifacts(snapshot.outputDir!, result.artifacts.workbookImages, remaining, jobConfig, sharedSignal);
+              Object.assign(artifacts, wbImages);
+              remaining -= Object.values(wbImages).reduce((sum, bytes) => sum + bytes.length, 0);
             }
             if (effectiveFormat === 'pptx' && (pictureCount || result.artifacts?.pictures !== undefined)) {
               const pictures = await loadPictureArtifacts(snapshot.outputDir, result.artifacts?.pictures, pictureCount ?? 0, remaining, jobConfig, sharedSignal);

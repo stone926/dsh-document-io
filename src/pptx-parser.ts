@@ -74,7 +74,7 @@ export async function parsePresentation(source: string, outputDir: string, confi
   try {
     const embeddedDocuments = new PptxOleDocuments(pkg, config, outputDir, bytes => output.reserveEmbedded(bytes), embeddedDepth, signal, Boolean(original));
     const reader = new PptxSlideReader(pkg, pictures, new PptxEmbeddedWords(pkg, config, signal), new PptxOleMath(pkg, config, Boolean(original)),
-      embeddedDocuments, Boolean(original));
+      embeddedDocuments, Boolean(original), config);
     for (const number of pages) {
       pkg.check();
       const originalSlide = originalSlides.get(number);

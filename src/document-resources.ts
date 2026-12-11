@@ -29,7 +29,7 @@ import {
   pageImageIndex, slideReadingIndex, sourceDto, worksheetImageSelection,
 } from './resource-binding.js';
 import {
-  ensureWorkbookDetail, ensureWorkbookInventory, ensureWorkbookSelection, freezeWorkbook, recalculateResourceWorkbook, workbookDetail,
+  ensureWorkbookDetail, ensureWorkbookInventory, ensureWorkbookSelection, freezeWorkbook, publishWorkbookMediaImages, recalculateResourceWorkbook, workbookDetail,
 } from './workbook-resources.js';
 import { RECALCULATED_WORKBOOK, workbookAuditRoute, workbookDetailRoute, workbookReadingRoute, workbookRoute, workbookSelectionSidecarRoute } from './workbook-routes.js';
 import {
@@ -229,6 +229,7 @@ export class DocumentResources {
           current.sourcePageCount = parsed.metadata.pageCount ?? null;
         }
         if (presentationImages) await storePresentationPictures(this.registry, current, presentationImages, sharedSignal);
+        if (isWorkbook(current.format)) await publishWorkbookMediaImages(this, current, parsed.artifacts, sharedSignal);
         const projection = this.project(current, parsed, pictureResources, '', embedded);
         const projectedRaw = projection.view.raw;
         const presentation = isPresentation(current.format);
@@ -756,10 +757,13 @@ export class DocumentResources {
         && !state.resources[storedImageRoute(state.resources, route)]) {
         state = await ensureWorkbookInventory(this, bound, args.signal);
       }
-      if (!state.resources[storedImageRoute(state.resources, route)] && isImageResourceRoute(route) && !pageImageIndex(state.format, route)
-        && (isPresentation(state.format) || isEbook(state.format))) {
-        const slide = slideReadingIndex(state.format, route);
-        state = slide === undefined ? await this.ensureUnit(bound, args.signal) : await this.ensureSlide(bound, slide, args.signal);
+      if (!state.resources[storedImageRoute(state.resources, route)] && isImageResourceRoute(route) && !pageImageIndex(state.format, route)) {
+        if (isPresentation(state.format) || isEbook(state.format)) {
+          const slide = slideReadingIndex(state.format, route);
+          state = slide === undefined ? await this.ensureUnit(bound, args.signal) : await this.ensureSlide(bound, slide, args.signal);
+        } else if (isWorkbook(state.format) && /^sheets\/[1-9]\d*\/figures\/[1-9]\d*\//.test(route)) {
+          state = await this.ensureUnit(bound, args.signal);
+        }
       }
       const storedRoute = storedImageRoute(state.resources, route);
       recipe = state.resources[storedRoute] as ImageResource | undefined;

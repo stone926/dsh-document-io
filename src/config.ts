@@ -5,6 +5,7 @@ const MEBIBYTE = 1024 * 1024;
 const GIBIBYTE = 1024 * MEBIBYTE;
 export const MAX_TIMEOUT_MS = 2_147_483_647;
 export const MIN_LINE_WIDTH = 64;
+export const MIN_MERMAID_NODE_CHARS = 16;
 export const MIN_RENDER_DPI = 24;
 export const MAX_TOOL_RENDER_DPI = 600;
 export const MAX_RENDER_DPI = 2400;
@@ -47,6 +48,13 @@ export interface DocumentConfig {
   maxSelectedCells: number;
   maxRangeCells: number;
   maxWorkbookObjects: number;
+  maxChartCells: number;
+  maxDiagramNodes: number;
+  maxDiagramConnections: number;
+  maxDiagramDepth: number;
+  mermaidMaxNodes: number;
+  mermaidMaxEdges: number;
+  mermaidMaxNodeChars: number;
   maxSharedStrings: number;
   maxSharedStringBytes: number;
   maxQueuedJobs: number;
@@ -106,6 +114,13 @@ export const DEFAULT_CONFIG: Readonly<DocumentConfig> = Object.freeze({
   maxSelectedCells: 1000000,
   maxRangeCells: 2000000,
   maxWorkbookObjects: 10000,
+  maxChartCells: 20000,
+  maxDiagramNodes: 50000,
+  maxDiagramConnections: 200000,
+  maxDiagramDepth: 64,
+  mermaidMaxNodes: 30,
+  mermaidMaxEdges: 60,
+  mermaidMaxNodeChars: 120,
   maxSharedStrings: 200000,
   maxSharedStringBytes: 32 * MEBIBYTE,
   maxQueuedJobs: 32,
@@ -202,6 +217,20 @@ export const Config = Schema.object({
     .description('Maximum cell area (rows x columns) allowed for an explicit worksheet range selection.'),
   maxWorkbookObjects: positiveInt(DEFAULT_CONFIG.maxWorkbookObjects)
     .description('Maximum number of workbook metadata objects (drawings, comments, tables, charts) processed per workbook.'),
+  maxChartCells: positiveInt(DEFAULT_CONFIG.maxChartCells)
+    .description('Maximum number of data cells (rows x columns) extracted from a single Office chart or modern chartEx object.'),
+  maxDiagramNodes: positiveInt(DEFAULT_CONFIG.maxDiagramNodes)
+    .description('Maximum number of SmartArt diagram nodes parsed from one OOXML diagram part.'),
+  maxDiagramConnections: positiveInt(DEFAULT_CONFIG.maxDiagramConnections)
+    .description('Maximum number of SmartArt parent/sibling connections parsed from one OOXML diagram part.'),
+  maxDiagramDepth: positiveInt(DEFAULT_CONFIG.maxDiagramDepth)
+    .description('Maximum nesting depth followed when projecting a SmartArt diagram hierarchy.'),
+  mermaidMaxNodes: nonnegativeInt(DEFAULT_CONFIG.mermaidMaxNodes)
+    .description('Maximum number of nodes for projecting explicit-topology flowcharts and structured SmartArt as Mermaid (0 disables Mermaid output and uses text outlines/edge lists).'),
+  mermaidMaxEdges: nonnegativeInt(DEFAULT_CONFIG.mermaidMaxEdges)
+    .description('Maximum number of edges for projecting explicit-topology flowcharts and structured SmartArt as Mermaid (0 disables Mermaid output).'),
+  mermaidMaxNodeChars: positiveInt(DEFAULT_CONFIG.mermaidMaxNodeChars, MIN_MERMAID_NODE_CHARS)
+    .description(`Maximum character length of a single node label eligible for Mermaid flowchart projection (minimum ${MIN_MERMAID_NODE_CHARS}; longer nodes fall back to text outline).`),
   maxSharedStrings: positiveInt(DEFAULT_CONFIG.maxSharedStrings)
     .description('Maximum number of entries in an XLSX shared strings table.'),
   maxSharedStringBytes: positiveInt(DEFAULT_CONFIG.maxSharedStringBytes)
@@ -262,6 +291,11 @@ const POSITIVE_KEYS = [
   'maxSelectedCells',
   'maxRangeCells',
   'maxWorkbookObjects',
+  'maxChartCells',
+  'maxDiagramNodes',
+  'maxDiagramConnections',
+  'maxDiagramDepth',
+  'mermaidMaxNodeChars',
   'maxSharedStrings',
   'maxSharedStringBytes',
   'maxQueuedJobs',
@@ -279,6 +313,8 @@ const POSITIVE_KEYS = [
 
 const NONNEGATIVE_KEYS = [
   'maxEmbeddedDepth',
+  'mermaidMaxNodes',
+  'mermaidMaxEdges',
   'workerMemoryLimitMb',
   'decodedStateCacheChars',
 ] as const;
@@ -343,6 +379,9 @@ export function resolveConfig(input: PartialDocumentConfig = {}): DocumentConfig
   }
   if (resolved.lineWidth < MIN_LINE_WIDTH) {
     throw new TypeError(`document-io: lineWidth must be at least ${MIN_LINE_WIDTH}`);
+  }
+  if (resolved.mermaidMaxNodeChars < MIN_MERMAID_NODE_CHARS) {
+    throw new TypeError(`document-io: mermaidMaxNodeChars must be at least ${MIN_MERMAID_NODE_CHARS}`);
   }
   if (resolved.renderDpi < MIN_RENDER_DPI || resolved.renderDpi > MAX_RENDER_DPI) {
     throw new TypeError(`document-io: renderDpi must be an integer from ${MIN_RENDER_DPI} to ${MAX_RENDER_DPI}`);

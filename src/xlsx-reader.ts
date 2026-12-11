@@ -14,11 +14,13 @@ import { currentRecoveryMode, RECOVERY_POLICY_VERSION } from './recovery-policy.
 const workerUrl = new URL('./xlsx-worker.js', import.meta.url);
 const limitKeys = ['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlBytes', 'maxXmlDepth',
   'maxWorkbookSheets', 'maxWorkbookCells', 'maxSelectedCells', 'maxRangeCells', 'maxSharedStrings',
-  'maxSharedStringBytes', 'maxXmlNodes', 'maxXmlTextChars', 'maxWorkbookObjects', 'maxViewBytes', 'maxArtifactBytes', 'readMaxLineLength'] as const;
+  'maxSharedStringBytes', 'maxXmlNodes', 'maxXmlTextChars', 'maxWorkbookObjects', 'maxViewBytes', 'maxArtifactBytes', 'readMaxLineLength',
+  'maxImageBytes', 'maxImagePixels', 'maxImageDimension', 'maxChartCells', 'maxDiagramNodes', 'maxDiagramConnections', 'maxDiagramDepth',
+  'mermaidMaxNodes', 'mermaidMaxEdges', 'mermaidMaxNodeChars'] as const;
 
 async function implementationDigest() {
   const dir = new URL('./', workerUrl);
-  const files = (await readdir(fileURLToPath(dir))).filter(name => /^(xlsx-.*|embedded-(?:office-artifacts|document-payload)|cfb-.*|legacy-.*|pptx-ole-native|zip-inflate|xml-feed|opc-paths|symbol-maps|font-pua-policy)\.js$/.test(name)).sort();
+  const files = (await readdir(fileURLToPath(dir))).filter(name => /^(xlsx-.*|ooxml-.*|mermaid-projection|embedded-(?:office-artifacts|document-payload)|cfb-.*|legacy-.*|pptx-ole-native|zip-inflate|xml-feed|opc-paths|symbol-maps|font-pua-policy)\.js$/.test(name)).sort();
   const hash = createHash('sha256').update(XLSX_PARSER_FINGERPRINT);
   for (const name of files) hash.update(await readFile(new URL(name, dir)));
   hash.update(await readFile(SYMBOL_MAPS_FILE));

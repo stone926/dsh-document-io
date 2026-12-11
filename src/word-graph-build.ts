@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { SHARP_UNAVAILABLE } from './sharp-runtime.js';
 import { integer, WordContext } from './word-context.js';
-import { ooxmlChartData, ooxmlChartTitle } from './ooxml-charts.js';
+import { formatOoxmlChartSummary, ooxmlChartData, ooxmlChartTitle, type OoxmlChartData } from './ooxml-charts.js';
 import { ooxmlDiagramOutline } from './ooxml-diagrams.js';
+import { renderDiagramMermaid } from './mermaid-projection.js';
 import { WordDrawings } from './word-drawings.js';
 import { WordEmbeddedFonts } from './word-fonts.js';
 import { WordGraphBuilder } from './word-graph-builder.js';
@@ -24,7 +25,16 @@ import { attr, lastDescendant } from './word-xml.js';
 import type { XmlNode, XmlVisit } from './word-xml.js';
 import { DocumentError, MEMORY_EXHAUSTED } from './errors.js';
 
-export type WordBuildLimits = WordPackageLimits & WordImageLimits & { maxWordObjects: number };
+export type WordBuildLimits = WordPackageLimits & WordImageLimits & {
+  maxWordObjects: number;
+  maxChartCells?: number;
+  maxDiagramNodes?: number;
+  maxDiagramConnections?: number;
+  maxDiagramDepth?: number;
+  mermaidMaxNodes?: number;
+  mermaidMaxEdges?: number;
+  mermaidMaxNodeChars?: number;
+};
 
 export interface WordBuildOptions {
   origin: 'original' | 'normalized';
@@ -388,27 +398,44 @@ function materializeGraphText(builder: WordGraphBuilder, extra: Materialized, or
   materializeWordEquations(builder, extra);
 }
 
-function formatWordChartText(title: string, columns: readonly string[], rows: readonly (readonly string[])[]): string {
+function formatWordChartText(title: string, data: OoxmlChartData, imageRoute?: string): string {
   const cell = (value: string) => value.replace(/\r\n?|\n/gu, ' ').replaceAll('|', '\\|').trim();
+  const summary = formatOoxmlChartSummary(data);
+  const parts = [title ? `chart: ${title}` : 'chart'];
+  if (summary) parts.push(summary);
+  const head = imageRoute ? `[${parts.join('; ')} — inspect ${imageRoute}]` : `[${parts.join('; ')}]`;
   const lines = [
-    title ? `[chart: ${title}]` : '[chart]',
-    `| ${columns.map(cell).join(' | ')} |`,
-    `| ${columns.map(() => '---').join(' | ')} |`,
-    ...rows.map(row => `| ${row.map(cell).join(' | ')} |`),
+    head,
+    `| ${data.columns.map(cell).join(' | ')} |`,
+    `| ${data.columns.map(() => '---').join(' | ')} |`,
+    ...data.rows.map(row => `| ${row.map(cell).join(' | ')} |`),
   ];
   return lines.join('\n');
 }
 
-async function materializeWordChartsAndDiagrams(pkg: WordPackage, builder: WordGraphBuilder, drawings: WordDrawings): Promise<void> {
+async function materializeWordChartsAndDiagrams(
+  pkg: WordPackage,
+  builder: WordGraphBuilder,
+  drawings: WordDrawings,
+  limits: WordBuildLimits,
+): Promise<void> {
   for (const job of drawings.chartJobs) {
     try {
       const root = await pkg.tree(job.part);
       const title = ooxmlChartTitle(root);
-      const data = ooxmlChartData(root);
+      const data = ooxmlChartData(root, { maxChartCells: limits.maxChartCells });
       if (data) {
-        job.object.attributes.chart = { ...(title ? { title } : {}), columns: data.columns, rows: data.rows };
+        job.object.attributes.chart = {
+          ...(title ? { title } : {}),
+          columns: data.columns,
+          rows: data.rows,
+          chartTypes: data.chartTypes,
+          ...(data.grouping ? { grouping: data.grouping } : {}),
+          ...(data.axes?.length ? { axes: data.axes } : {}),
+        };
         job.object.attributes.disposition = 'represented';
-        builder.representation(job.object, formatWordChartText(title, data.columns, data.rows));
+        const imageRoute = job.object.attributes.drawingLocator ? `${job.object.route}/image.png` : undefined;
+        builder.representation(job.object, formatWordChartText(title, data, imageRoute));
         continue;
       }
       if (title) job.object.attributes.chart = { title };
@@ -420,12 +447,27 @@ async function materializeWordChartsAndDiagrams(pkg: WordPackage, builder: WordG
   for (const job of drawings.diagramJobs) {
     try {
       const root = await pkg.tree(job.part);
-      const outline = ooxmlDiagramOutline(root);
+      const outline = ooxmlDiagramOutline(root, undefined, {
+        maxNodes: limits.maxDiagramNodes,
+        maxConnections: limits.maxDiagramConnections,
+        maxDepth: limits.maxDiagramDepth,
+      });
       if (outline.points.length) {
-        job.object.attributes.diagram = { points: outline.points, truncated: outline.truncated };
+        job.object.attributes.diagram = {
+          points: outline.points,
+          truncated: outline.truncated,
+          ...(outline.layoutKind ? { layoutKind: outline.layoutKind } : {}),
+        };
         job.object.attributes.disposition = 'represented';
-        const lines = ['[diagram: text only]', ...outline.points.map(point => `${'  '.repeat(Math.max(0, point.depth - 1))}- ${point.text}`)];
-        builder.representation(job.object, lines.join('\n'));
+        const imageRoute = job.object.attributes.drawingLocator ? `${job.object.route}/image.png` : undefined;
+        const mermaidLines = renderDiagramMermaid(outline, limits);
+        const layoutTag = outline.layoutKind ? ` (${outline.layoutKind})` : '';
+        const head = mermaidLines
+          ? `[diagram${layoutTag}${imageRoute ? ` — inspect ${imageRoute}` : ''}]`
+          : `[diagram${layoutTag}: text only${imageRoute ? ` — inspect ${imageRoute}` : ''}]`;
+        const bodyLines = mermaidLines
+          ?? outline.points.map(point => `${'  '.repeat(Math.max(0, point.depth - 1))}- ${point.sibTransition ? `[${point.sibTransition}] ` : ''}${point.text}`);
+        builder.representation(job.object, [head, ...bodyLines].join('\n'));
         continue;
       }
     } catch {
@@ -436,9 +478,9 @@ async function materializeWordChartsAndDiagrams(pkg: WordPackage, builder: WordG
 }
 
 async function materializeReading(pkg: WordPackage, builder: WordGraphBuilder, drawings: WordDrawings, extra: Materialized,
-  sourceSha256: string, original?: OriginalDocument): Promise<void> {
+  sourceSha256: string, limits: WordBuildLimits, original?: OriginalDocument): Promise<void> {
   materializeGraphText(builder, extra, original);
-  if (drawings.chartJobs.length || drawings.diagramJobs.length) await materializeWordChartsAndDiagrams(pkg, builder, drawings);
+  if (drawings.chartJobs.length || drawings.diagramJobs.length) await materializeWordChartsAndDiagrams(pkg, builder, drawings, limits);
   if (drawings.embeddedJobs.length) await materializeEmbeddedObjects(builder, drawings.embeddedJobs, pkg, sourceSha256);
 }
 
@@ -513,7 +555,7 @@ export async function readWordBodyBatches(pkg: WordPackage, options: Omit<WordBu
     resolveNotes(builder);
     await planImages(pkg, builder, drawings, options, plans);
     const extra: Materialized = { issues: [], representations: [] };
-    await materializeReading(pkg, builder, drawings, extra, sourceSha256);
+    await materializeReading(pkg, builder, drawings, extra, sourceSha256, options.limits);
     project(finishGraph(pkg, builder, extra, sourceSha256, undefined, false), { lines: plain, paragraphs, texts, hasText });
     builder.drainReadingBatch(stream.story);
     drawings.imageJobs.length = drawings.embeddedJobs.length = drawings.chartJobs.length = drawings.diagramJobs.length = 0;
@@ -581,6 +623,6 @@ export async function buildWordGraph(bytes: Buffer, options: WordBuildOptions, s
       for (let at = builder.equationJobs.length - 1; at >= 0; at--) if (bound.has(builder.equationJobs[at]!.object)) builder.equationJobs.splice(at, 1);
     }
   }
-  await materializeReading(pkg, builder, drawings, extra, sourceSha256, options.original);
+  await materializeReading(pkg, builder, drawings, extra, sourceSha256, options.limits, options.original);
   return finishGraph(pkg, builder, extra, sourceSha256, original);
 }

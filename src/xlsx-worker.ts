@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFile, open, stat, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { EMBEDDED_OFFICE_DIRECTORY, EMBEDDED_OFFICE_MANIFEST, EMBEDDED_OFFICE_SCHEMA } from './embedded-office-artifacts.js';
+import { WORKBOOK_IMAGES_DIRECTORY, WORKBOOK_IMAGES_MANIFEST, WORKBOOK_IMAGES_SCHEMA } from './xlsx-rich-images.js';
 import { readXlsxWorkbook, inspectXlsx, inspectXlsxSheetNames, prepareXlsxRange } from './xlsx-package.js';
 import { inspectOfficeImageInput } from './office-image-inspection.js';
 import type { WorkbookIR, WorksheetIR, Selection } from './grid-types.js';
@@ -87,7 +88,7 @@ async function run(task: Task): Promise<WorkerResult> {
   if (task.op === 'workbook_inventory') {
     return { format: 'xlsx', sheetNames: await inspectXlsxSheetNames(bytes, task.config), parserFingerprint: task.fingerprint };
   }
-  const { book, warnings, maxCellJsonBytes, embeddedDocuments, embeddedFiles } = await readXlsxWorkbook(bytes, task.config, task.selection, task.valueOrigin);
+  const { book, warnings, maxCellJsonBytes, embeddedDocuments, embeddedFiles, mediaImages, mediaImageFiles } = await readXlsxWorkbook(bytes, task.config, task.selection, task.valueOrigin);
   await mkdir(task.outputDir, { recursive: true, mode: 0o700 });
   await writeWorkbook(join(task.outputDir, 'workbook.json'), book, task.config.maxArtifactBytes, maxCellJsonBytes);
   let embeddedManifest: string | undefined;
@@ -103,9 +104,26 @@ async function run(task: Task): Promise<WorkerResult> {
     );
     embeddedManifest = EMBEDDED_OFFICE_MANIFEST;
   }
+  let imagesManifest: string | undefined;
+  if (mediaImages.length) {
+    await mkdir(join(task.outputDir, WORKBOOK_IMAGES_DIRECTORY), { recursive: true, mode: 0o700 });
+    for (const [file, data] of mediaImageFiles) {
+      await writeFile(join(task.outputDir, file), data, { flag: 'wx', mode: 0o600 });
+    }
+    await writeFile(
+      join(task.outputDir, WORKBOOK_IMAGES_MANIFEST),
+      JSON.stringify({ schema: WORKBOOK_IMAGES_SCHEMA, images: mediaImages }),
+      { flag: 'wx', mode: 0o600 },
+    );
+    imagesManifest = WORKBOOK_IMAGES_MANIFEST;
+  }
   return { format: 'xlsx', pageCount: null, locationKind: 'worksheet-cell', selection: book.selection ?? {},
     coverage: book.coverage ?? {}, warnings, parserFingerprint: task.fingerprint, serializerVersion: 'xlsx-ir-node-1',
-    artifacts: { document: 'workbook.json', ...(embeddedManifest ? { embeddedDocuments: embeddedManifest } : {}) } };
+    artifacts: {
+      document: 'workbook.json',
+      ...(embeddedManifest ? { embeddedDocuments: embeddedManifest } : {}),
+      ...(imagesManifest ? { workbookImages: imagesManifest } : {}),
+    } };
 }
 
 parentPort!.on('message', async (task: Task) => {

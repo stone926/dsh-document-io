@@ -369,6 +369,15 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     const known = reps(object, ctx).some(rep => rep.correctness === 'known-error');
     return marker(object, ctx, known ? 'known-error conversion withheld from reading' : 'no admitted text representation');
   }
+  if (object.kind === 'field' && record(attr.formField)) {
+    const ff = attr.formField;
+    if (ff.kind === 'checkbox') {
+      return [{ text: ff.checked === true ? '[x]' : '[ ]', ids: [object.sourceId], generated: true }];
+    }
+    if (ff.kind === 'dropdown' && attr.resultStatus === 'form-field' && typeof ff.selectedText === 'string' && ff.selectedText.length > 0) {
+      return [{ text: ff.selectedText, ids: [object.sourceId], generated: true }];
+    }
+  }
   if (object.kind === 'field' && attr.resultStatus === 'missing') return marker(object, ctx, `${typeof attr.fieldClass === 'string' ? attr.fieldClass + ' field; ' : ''}saved field result unavailable; instruction not executed`);
   if (leaves.has(object.kind)) return marker(object, ctx, 'source text has no admitted representation');
   if (nontext.has(object.kind) || attr.disposition === 'unresolved' && !object.childIds.length) {
@@ -443,6 +452,21 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
         const owners = inside ? [object.sourceId, ...(field && field !== object ? [field.sourceId] : [])] : [];
         result.push({ ...segment, ids: [...owners, ...segment.ids], ...(externalHref && !segment.tableBlock ? { externalHref } : {}) });
       }
+    }
+  }
+  if (object.kind === 'content-control' && record(attr.control)) {
+    const ctrl = attr.control;
+    const combinedText = result.map(part => part.text).join('').trim();
+    if (ctrl.kind === 'checkbox') {
+      const box = ctrl.checked === true ? '[x]' : '[ ]';
+      const onlyBoxGlyph = !combinedText || /^(?:[☐☑☒☐☑☒□■]|\[U\+[0-9A-F]{4,6}\])$/u.test(combinedText);
+      if (onlyBoxGlyph) {
+        return [{ text: box, ids: [object.sourceId], generated: true }];
+      }
+      return [{ text: `${box} `, ids: [object.sourceId], generated: true }, ...result];
+    }
+    if (ctrl.kind === 'date' && !combinedText && typeof ctrl.fullDate === 'string' && ctrl.fullDate.trim()) {
+      return [{ text: ctrl.fullDate.trim().slice(0, 10), ids: [object.sourceId], generated: true }];
     }
   }
   if (object.kind === 'paragraph') {

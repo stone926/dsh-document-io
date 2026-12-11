@@ -401,7 +401,8 @@ function recoveryRoutes(object: WordObject, ctx: Context) {
     routes.push({ route: wordObjectImageRoute(object.route), kind: 'saved-preview',
       containsPayload: originalField ? 'verified' : 'unverified', mapping: originalField ? 'original-doc-field' : 'saved-source-preview' });
   } else if (object.kind === 'drawing' && Boolean(object.attributes.drawingLocator) && hasSourceXml(object)
-    && (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED')) {
+    && (object.attributes.drawingKind === 'chart' || object.attributes.drawingKind === 'diagram'
+      || (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED'))) {
     routes.push({ route: wordObjectImageRoute(object.route), kind: 'isolated-drawing-render',
       containsPayload: 'verified', mapping: 'source-object' });
   }

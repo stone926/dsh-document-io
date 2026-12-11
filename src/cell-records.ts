@@ -144,13 +144,18 @@ function formulaValue(raw: string) {
 }
 
 export function hasStoredValue(cell: WorkbookCell | undefined): cell is WorkbookCell {
-  return !!cell && (cell.kind === 'formula' || cell.kind !== 'blank' && Object.hasOwn(cell, 'value')
+  return !!cell && (cell.kind === 'formula' || cell.richImage !== undefined
+    || cell.kind !== 'blank' && Object.hasOwn(cell, 'value')
     || typeof (cell.hyperlink?.target ?? cell.hyperlink?.location) === 'string');
 }
 
 export function worksheetCellRecord(ref: string, cell: WorkbookCell, max: number, path: string) {
   const parts: TokenPart[] = [cell.kind === 'missing' ? ref : `${ref}=`];
-  if (cell.kind === 'formula') {
+  if (cell.richImage && (cell.kind === 'blank' || cell.kind === 'error' || cell.kind === 'missing' || !Object.hasOwn(cell, 'value'))) {
+    const imgLoc = cell.richImage.route ?? cell.richImage.target;
+    const altPart = cell.richImage.alt ? `; alt=${quoteCell(cell.richImage.alt)}` : '';
+    parts.push(`[image ${imgLoc}${altPart}]`);
+  } else if (cell.kind === 'formula') {
     const cached = cachedValue(cell.cached ?? { status: 'missing' }, cell.numberFormat);
     const current = cell.recalculated ? cachedValue(cell.recalculated, cell.numberFormat, true) : cached;
     const kind = cell.formulaKind === 'array' && /^[A-Z0-9:$]+$/u.test(cell.formulaRange ?? '')

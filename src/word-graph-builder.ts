@@ -137,6 +137,87 @@ function freeze(value: unknown): void {
   for (const item of Object.values(value)) freeze(item);
 }
 
+function parseWordBoolFlag(node: XmlNode | undefined): boolean | undefined {
+  if (!node) return undefined;
+  const raw = attr(node, 'val');
+  if (raw === undefined) return true;
+  if (/^(?:1|true|on)$/iu.test(raw)) return true;
+  if (/^(?:0|false|off)$/iu.test(raw)) return false;
+  return undefined;
+}
+
+function extractSdtControl(properties: XmlNode | undefined): Attributes | undefined {
+  if (!properties) return undefined;
+  const alias = attr(wordChild(properties, 'alias'), 'val')?.trim() || undefined;
+  const tag = attr(wordChild(properties, 'tag'), 'val')?.trim() || undefined;
+  const checkbox = properties.children.find(child => child.local === 'checkbox');
+  if (checkbox) {
+    const checkedNode = checkbox.children.find(child => child.local === 'checked');
+    const checked = parseWordBoolFlag(checkedNode) ?? false;
+    return { kind: 'checkbox', checked, ...(alias ? { alias } : {}), ...(tag ? { tag } : {}) };
+  }
+  const date = wordChild(properties, 'date');
+  if (date) {
+    const fullDate = attr(date, 'fullDate')?.trim() || undefined;
+    return { kind: 'date', ...(fullDate ? { fullDate } : {}), ...(alias ? { alias } : {}), ...(tag ? { tag } : {}) };
+  }
+  const dropdown = wordChild(properties, 'dropDownList') ?? wordChild(properties, 'comboBox');
+  if (dropdown) {
+    const options: { displayText?: string; value?: string }[] = [];
+    for (const item of dropdown.children) {
+      if (!isWord(item, 'listItem')) continue;
+      if (options.length >= 100) break;
+      const displayText = attr(item, 'displayText')?.trim() || undefined;
+      const value = attr(item, 'value')?.trim() || undefined;
+      if (displayText || value) options.push({ ...(displayText ? { displayText } : {}), ...(value ? { value } : {}) });
+    }
+    return {
+      kind: dropdown.local === 'comboBox' ? 'combobox' : 'dropdown',
+      ...(options.length ? { options } : {}),
+      ...(alias ? { alias } : {}),
+      ...(tag ? { tag } : {}),
+    };
+  }
+  if (alias || tag) {
+    return { kind: 'generic', ...(alias ? { alias } : {}), ...(tag ? { tag } : {}) };
+  }
+  return undefined;
+}
+
+function extractLegacyFormField(fldCharElement: XmlNode): Attributes | undefined {
+  const ffData = wordChild(fldCharElement, 'ffData');
+  if (!ffData) return undefined;
+  const name = attr(wordChild(ffData, 'name'), 'val')?.trim() || undefined;
+  const checkBox = wordChild(ffData, 'checkBox');
+  if (checkBox) {
+    const checked = parseWordBoolFlag(wordChild(checkBox, 'checked'))
+      ?? parseWordBoolFlag(wordChild(checkBox, 'default'))
+      ?? false;
+    return { kind: 'checkbox', checked, ...(name ? { name } : {}) };
+  }
+  const ddList = wordChild(ffData, 'ddList');
+  if (ddList) {
+    const options: string[] = [];
+    for (const item of ddList.children) {
+      if (!isWord(item, 'listEntry')) continue;
+      if (options.length >= 100) break;
+      const val = attr(item, 'val');
+      if (val !== undefined) options.push(val);
+    }
+    const rawIdx = attr(wordChild(ddList, 'result'), 'val') ?? attr(wordChild(ddList, 'default'), 'val') ?? '0';
+    const selectedIndex = /^\d+$/.test(rawIdx) ? Number(rawIdx) : 0;
+    const selectedText = options[selectedIndex];
+    return {
+      kind: 'dropdown',
+      selectedIndex,
+      ...(selectedText !== undefined ? { selectedText } : {}),
+      ...(options.length ? { options } : {}),
+      ...(name ? { name } : {}),
+    };
+  }
+  return undefined;
+}
+
 export interface DrawingReader {
   drawing(builder: WordGraphBuilder, element: XmlNode, story: StoryState, parent: BuildObject | null, ctx: WalkContext): void;
 }
@@ -473,6 +554,14 @@ export class WordGraphBuilder {
       return;
     }
     if (attributes.resultStatus === 'saved') return;
+    if (attributes.formField && typeof attributes.formField === 'object') {
+      const ff = attributes.formField as { kind?: string; selectedText?: unknown };
+      if (ff.kind === 'checkbox' || (ff.kind === 'dropdown' && typeof ff.selectedText === 'string')) {
+        attributes.resultStatus = 'form-field';
+        attributes.disposition = 'represented';
+        return;
+      }
+    }
     const nested = (attributes.nestedFieldSourceIds as unknown[] | undefined)?.length;
     if (attributes.resultStatus === 'missing' && (attributes.sourceXmlCompleteness === 'full-span' || attributes.sourceXmlCompleteness === 'full-subtree')
       && /^[ \t\r\n]*QUOTE[ \t\r\n]*$/i.test(instruction) && !nested
@@ -538,8 +627,10 @@ export class WordGraphBuilder {
     const stack = story.fields, action = attr(element, 'fldCharType');
     if (action === 'begin') {
       if (stack.length >= 64) wordFailures.tooLarge('Word field nesting budget exceeded.');
+      const formField = extractLegacyFormField(element);
       const object = this.object(element, 'field', story, this.fieldParent(story, parent), { instruction: '', resultStatus: 'missing',
-        dirty: attr(element, 'dirty') ?? null, locked: attr(element, 'fldLock') ?? null, executed: false, excludedFromDefault: ctx.excluded }, true);
+        dirty: attr(element, 'dirty') ?? null, locked: attr(element, 'fldLock') ?? null, executed: false, excludedFromDefault: ctx.excluded,
+        ...(formField ? { formField } : {}) }, true);
       if (stack.length) append(stack[stack.length - 1]!.object.attributes, 'nestedFieldSourceIds', object.sourceId);
       let paragraph: BuildObject | null | undefined = parent;
       while (paragraph && paragraph.kind !== 'paragraph') paragraph = paragraph.parentId === null ? undefined : this.byId.get(paragraph.parentId);
@@ -847,9 +938,15 @@ export class WordGraphBuilder {
     if (tag === 'drawing' || tag === 'pict' || tag === 'object') return this.drawings.drawing(this, element, story, parent, ctx);
     if (tag === 'sdt') {
       const properties = wordChild(element, 'sdtPr'), content = wordChild(element, 'sdtContent');
-      const object = this.object(element, 'content-control', story, parent, { propertiesLocator: properties ? this.locator(properties) : null }, true);
+      const control = extractSdtControl(properties);
+      const object = this.object(element, 'content-control', story, parent, {
+        propertiesLocator: properties ? this.locator(properties) : null,
+        ...(control ? { control } : {}),
+      }, true);
       if (content) this.walkChildren(content, story, object, ctx);
-      else {
+      else if (control?.kind === 'checkbox' || (control?.kind === 'date' && typeof control.fullDate === 'string')) {
+        object.attributes.disposition = 'represented';
+      } else {
         object.attributes.disposition = 'unresolved';
         this.issue(object, 'CONTENT_CONTROL_EMPTY', 'Content control has no supported content subtree.');
       }

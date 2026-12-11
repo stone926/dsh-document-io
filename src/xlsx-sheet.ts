@@ -1,4 +1,5 @@
 import type { Rectangle, Selection, WorkbookComment, WorksheetIR, WorksheetObject } from './grid-types.js';
+import type { RichCellImageRef } from './xlsx-rich-images.js';
 import { columnName, parseAddress, parseRange, worksheetMergeLayout } from './grid.js';
 import { xlsxCorrupt, xlsxTooLarge } from './xlsx-budget.js';
 import type { WorkbookBudget } from './xlsx-budget.js';
@@ -27,6 +28,7 @@ export interface WorksheetInput {
   origin: 'source-file' | 'normalized-file';
   relationships: ReadonlyMap<string, XlsxRelationship>;
   comments?: Map<string, WorkbookComment[]>;
+  richImages?: ReadonlyMap<number, RichCellImageRef>;
   budget: WorkbookBudget;
   signal?: AbortSignal;
 }
@@ -209,12 +211,18 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
     if (!pending.selected) return;
     const { row, col, address, record } = pending;
     const cell = readCell(address, hiddenRow, record);
+    const vmAttr = attr(record.tag, 'vm');
+    const vm = vmAttr !== undefined && /^[1-9]\d*$/.test(vmAttr) ? Number(vmAttr) : undefined;
+    const richImage = vm !== undefined ? input.richImages?.get(vm) : undefined;
+    if (richImage) {
+      cell.richImage = { ...richImage };
+    }
     const annotations = comments?.get(address);
     if (annotations) {
       cell.comments = annotations;
       comments!.delete(address);
     }
-    if (annotations || record.formula || record.cache || attr(record.tag, 't') === 'inlineStr') {
+    if (annotations || richImage || record.formula || record.cache || attr(record.tag, 't') === 'inlineStr') {
       content = includePoint(content, row, col);
       retainedUnits += 72 + (cell.formula?.length ?? 0) + (cell.numberFormat?.length ?? 0);
       for (const value of [cell.value, cell.cached?.value, cell.rawNumericText]) {

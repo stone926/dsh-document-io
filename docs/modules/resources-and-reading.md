@@ -52,5 +52,5 @@
 | `issues.txt` / `diagnostics.json` / `source-map.json` / `data.json` / `provenance.json` | 按影响度分组问题账本、结构化诊断与覆盖率、按行单调递增紧凑来源映射、结构化 IR、转换/嵌入血统 |
 | `pages/<n>/{reading.txt,image.png,data.json,source-map.json,diagnostics.json}` | PDF 物理页正文、页图（支持按需 `dpi`）与页级证据 |
 | `slides/<n>/{reading.txt,notes.txt,image.png,data.json,source-map.json,diagnostics.json}`, `slides/<n>/figures/<k>/{image.png,meta.json}`, `slides/<n>/tables/<k>/{grid.txt,table.html,data.json}`, `embedded-documents/{index.txt,data.json}` | 演示稿单页正文、演讲者备注、页图、内嵌图、表格与嵌入件清单 |
-| `audit.json`, `sheets/<N>/{reading.txt,grid.txt,image.png,data.json,audit.json,source-map.json,diagnostics.json}`, `sheets/<N>/cells/<A1>.json`, `sheets/<N>/ranges/<A1-B2>/...`, `recalculated/...` | 工作簿审计、工作表/选区正文、网格、区域图、提取 IR、单格详情与同构重算基线 |
+| `audit.json`, `sheets/<N>/{reading.txt,grid.txt,image.png,data.json,audit.json,source-map.json,diagnostics.json}`, `sheets/<N>/figures/<k>/{image.png,meta.json}`, `sheets/<N>/cells/<A1>.json`, `sheets/<N>/ranges/<A1-B2>/...`, `recalculated/...` | 工作簿审计、工作表/选区正文、网格、区域图、工作表内嵌原图（单元格 `richData` 与浮动图）、提取 IR、单格详情与同构重算基线 |
 | `sections/<n>/{reading.txt,meta.json}`, `body/figures/<k>/{image.png,meta.json}`, `body/tables/<k>/{grid.txt,table.html,data.json}` | 电子书章节正文、元数据、内嵌图与表格 |

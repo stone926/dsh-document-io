@@ -6,6 +6,9 @@ import { hasStoredValue, quoteCell, quotedTextRecord, worksheetCellPortable, wor
 import { mergeSweep } from './merge-sweep.js';
 import { renderTableRecords } from './table-records.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
+import { renderDiagramMermaid } from './mermaid-projection.js';
+import { formatOoxmlChartSummary } from './ooxml-charts.js';
+import { worksheetRangeSegment } from './selection.js';
 import { RECALCULATED_WORKBOOK, worksheetAuditRoute, worksheetDataRoute } from './workbook-routes.js';
 
 interface GridRecord { row: number; col: number; cell: WorkbookCell | TableCell; text?: string }
@@ -86,6 +89,7 @@ function worksheetObjectsInRange(objects: WorksheetObject[] | undefined, range: 
     if (!object.drawing) return object;
     const pictures = object.drawing.pictures?.filter(picture => worksheetDrawingInRange(picture, range));
     const charts = object.drawing.charts?.filter(chart => worksheetDrawingInRange(chart, range));
+    const diagrams = object.drawing.diagrams?.filter(diagram => worksheetDrawingInRange(diagram, range));
     return {
       ...object,
       drawing: {
@@ -93,6 +97,7 @@ function worksheetObjectsInRange(objects: WorksheetObject[] | undefined, range: 
         textShapes: object.drawing.textShapes.filter(shape => worksheetDrawingInRange(shape, range)),
         ...(pictures?.length ? { pictures } : {}),
         ...(charts?.length ? { charts } : {}),
+        ...(diagrams?.length ? { diagrams } : {}),
       },
     };
   });
@@ -406,6 +411,7 @@ function worksheetRecords(
   const drawings = sheet?.objects?.flatMap(item => item.drawing?.textShapes ?? []) ?? [];
   const pictures = sheet?.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? [];
   const charts = sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? [];
+  const diagrams = sheet?.objects?.flatMap(item => item.drawing?.diagrams ?? []) ?? [];
   const embeddedObjects = sheet?.objects?.flatMap(item => item.embeddedDocument ? [item.embeddedDocument] : []) ?? [];
   let startLine: number;
   let endLine: number;
@@ -456,7 +462,8 @@ function worksheetRecords(
   if (pictures.length) {
     const shown = pictures.slice(0, 8).map(picture => {
       const loc = picture.range ?? (picture.anchor === 'absolute' ? 'absolute' : 'unanchored');
-      return picture.name && !/^Picture \d+$/iu.test(picture.name) ? `${loc} (${quoteCell(picture.name)})` : loc;
+      const base = picture.name && !/^Picture \d+$/iu.test(picture.name) ? `${loc} (${quoteCell(picture.name)})` : loc;
+      return picture.figureRoute ? `${base} [${picture.figureRoute}]` : base;
     });
     const more = pictures.length > shown.length ? ` (+${pictures.length - shown.length} more)` : '';
     const firstRange = pictures.find(picture => picture.range)?.range;
@@ -479,9 +486,18 @@ function worksheetRecords(
     const titlePart = titleText ? ` ${quoteCell(titleText)}` : '';
     const hiddenPart = chart.hidden ? '; hidden' : '';
     const hasData = Boolean(chart.columns?.length && chart.rows?.length);
+    const summary = hasData ? formatOoxmlChartSummary({
+      chartTypes: chart.chartTypes ?? [],
+      grouping: chart.grouping,
+      axes: chart.axes,
+    }) : '';
+    const summaryPart = summary ? `; ${summary}` : '';
+    const inspectRoute = chart.range
+      ? `${prefix}sheets/${index}/ranges/${worksheetRangeSegment(chart.range)}/image.png`
+      : `${prefix}sheets/${index}/image.png`;
     const header = hasData
-      ? `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}]`
-      : `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}; no cached chart values]`;
+      ? `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}${summaryPart} — inspect ${inspectRoute}]`
+      : `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}; no cached chart values — inspect ${inspectRoute}]`;
     reading.endLine = trackAppend(header, `sheet:${index}:chart:${chartIndex + 1}:header`,
       [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     if (!hasData) continue;
@@ -499,6 +515,37 @@ function worksheetRecords(
       reading.endLine = trackAppend(rowLine.length <= maxLine ? rowLine : rowLine.slice(0, Math.max(1, maxLine - 1)) + '…',
         `sheet:${index}:chart:${chartIndex + 1}:row:${rowIndex + 1}`,
         [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
+    }
+  }
+  for (const [diagIndex, diagram] of diagrams.entries()) {
+    const anchor = diagram.range ? ` ${diagram.range}` : diagram.anchor === 'absolute' ? ' (absolute anchor)' : '';
+    const hiddenPart = diagram.hidden ? '; hidden' : '';
+    const inspectRoute = diagram.range
+      ? `${prefix}sheets/${index}/ranges/${worksheetRangeSegment(diagram.range)}/image.png`
+      : `${prefix}sheets/${index}/image.png`;
+    const points = diagram.points ?? [];
+    const mermaidLines = points.length
+      ? renderDiagramMermaid({ points, truncated: Boolean(diagram.truncated), layoutKind: diagram.layoutKind }, options)
+      : undefined;
+    const layoutTag = diagram.layoutKind ? ` (${diagram.layoutKind})` : '';
+    const modeSuffix = mermaidLines ? '' : points.length ? ': text only' : '; no readable text';
+    const header = `[Diagram ${diagIndex + 1}${anchor}${layoutTag}${hiddenPart}${modeSuffix} — inspect ${inspectRoute}]`;
+    reading.endLine = trackAppend(header, `sheet:${index}:diagram:${diagIndex + 1}:header`,
+      [{ sheet: name, range: diagram.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
+    if (mermaidLines) {
+      for (const [mIdx, line] of mermaidLines.entries()) {
+        reading.endLine = trackAppend(line.length <= maxLine ? line : line.slice(0, Math.max(1, maxLine - 1)) + '…',
+          `sheet:${index}:diagram:${diagIndex + 1}:mermaid:${mIdx + 1}`,
+          [{ sheet: name, range: diagram.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
+      }
+    } else {
+      for (const [pIdx, point] of points.entries()) {
+        const prefixIndent = '  '.repeat(Math.max(0, point.depth - 1));
+        const text = `${prefixIndent}- ${point.sibTransition ? `[${point.sibTransition}] ` : ''}${point.text}`;
+        reading.endLine = trackAppend(text.length <= maxLine ? text : text.slice(0, Math.max(1, maxLine - 1)) + '…',
+          `sheet:${index}:diagram:${diagIndex + 1}:point:${pIdx + 1}`,
+          [{ sheet: name, range: diagram.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
+      }
     }
   }
   const embeddedLines: { sourceId: string; uri: string; format: string; line: number; inline: boolean }[] = [];
