@@ -104,7 +104,7 @@ Verify built-in readers and platform rendering backends:
 docio doctor
 ```
 
-Run the full standalone check suite (comment lint, typecheck, production build check, unit tests, and package acceptance test):
+Run the full standalone check suite (typecheck, production build check, unit tests, and package acceptance test):
 
 ```powershell
 npm ci --ignore-scripts

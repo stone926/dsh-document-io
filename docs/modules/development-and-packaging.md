@@ -6,7 +6,7 @@
 | --- | --- |
 | 配置单一真理源 | [src/config.ts](../../src/config.ts)（`Config`、`DEFAULT_CONFIG`、`resolveConfig`、`resolveWorkerHeapMb`） |
 | 构建与发布脚本 | [scripts/build.mjs](../../scripts/build.mjs)、[scripts/release.mjs](../../scripts/release.mjs)、[package.json](../../package.json) |
-| 注释与打包验收 | [scripts/comment-lint.mjs](../../scripts/comment-lint.mjs)、[scripts/comment-lint-baseline.json](../../scripts/comment-lint-baseline.json)、[scripts/test-package.mjs](../../scripts/test-package.mjs)、[scripts/test-release-install.mjs](../../scripts/test-release-install.mjs) |
+| 注释与打包验收 | [scripts/test-package.mjs](../../scripts/test-package.mjs)、[scripts/test-release-install.mjs](../../scripts/test-release-install.mjs) |
 | 语料审计与CI | [test/audit-documents.mjs](../../test/audit-documents.mjs)、[test/manual-documents.mjs](../../test/manual-documents.mjs)、[test/audit-contracts.js](../../test/audit-contracts.js)、[.github/workflows/check.yml](../../.github/workflows/check.yml) |
 
 ## 构建与打包边界
@@ -19,7 +19,6 @@
 
 | 命令 | 作用 |
 | --- | --- |
-| `npm run lint:comments` / `npm run test:comments` | 扫描源码/配置注释并校验 baseline 回归 |
 | `npm run typecheck` | 严格类型检查及 `test/types` 领域合同编译检查 |
 | `npm run build` / `npm run build:dev` / `npm run dev` | 生产构建 / 开发构建 / 监听构建 |
 | `npm run test:build` | 从干净检出验证生产构建、external 与产物边界 |

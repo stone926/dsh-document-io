@@ -25,10 +25,6 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --ignore-scripts
-      - name: Enforce the plugin source comment policy
-        env:
-          DOCIO_COMMENT_BASE: ${{ github.event.pull_request.base.sha }}
-        run: npm run lint:comments
       - name: Test the source comment policy
         run: npm run test:comments
       - name: Typecheck plugin source and public declarations

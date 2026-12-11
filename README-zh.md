@@ -104,7 +104,7 @@ export(file_path="book.epub", format="html", output="outputs/book-html", evidenc
 docio doctor
 ```
 
-运行完整本地验证（注释检查、类型检查、生产构建检查、单元测试与打包安装验收）：
+运行完整本地验证（类型检查、生产构建检查、单元测试与打包安装验收）：
 
 ```powershell
 npm ci --ignore-scripts
