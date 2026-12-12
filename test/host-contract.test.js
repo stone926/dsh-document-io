@@ -22,18 +22,26 @@ function textValue(path = 'C:/work/a.pdf', version = 1) {
     facts: { quality: 'not-verified' }, references: [], alerts: [],
   };
 }
-function harness({ readResource, readNavigation, renderResource, resolveResource, presentResult, registry, limits = {} } = {}) {
+function harness({ readResource, readNavigation, renderResource, resolveResource, presentResult, registry, limits = {},
+  workingDirectory, text = 'alpha\nbeta\n' } = {}) {
   const file = Buffer.from('%PDF');
   const target = { targetKey: 'provider-target-1', displayPath: 'C:/work/a.pdf' };
+  const resolves = [];
   const fs = {
     config: { resourceNamespace: 'test-fs-v4' },
-    async resolve(path) { return path.startsWith('docio://') ? target : { ...target, displayPath: path }; },
+    async resolve(path, options) {
+      resolves.push({ path, options });
+      return path.startsWith('docio://') ? target : { ...target, displayPath: path };
+    },
     async stat() { return { type: 'file', size: file.length, version: 'v1' }; },
     async readByteRange(_target, { offset, length }) { return file.subarray(offset, offset + length); },
+    async readText() { return text; },
+    processPath(resolved) { return resolved.displayPath; },
   };
   const ctx = {
     fs,
     get(name) {
+      if (name === 'workingDirectory') return workingDirectory;
       if (name === 'attachments') return { imageLimits: { mediaTypes: ['image/png'], maxImageBytes: 1024, maxMessageImageBytes: 1024 }, async saveImage() { return { attachmentId: AttachmentId('a'.repeat(64)), mediaType: 'image/png', bytes: PNG.length, width: 1, height: 1, name: 'page.png' }; } };
       if (name === 'llm') return { async resolveModelInfo() { return { inputModalities: ['text', 'image'] }; } };
     },
@@ -52,7 +60,7 @@ function harness({ readResource, readNavigation, renderResource, resolveResource
   if (presentResult) original.presentResult = presentResult;
   const agent = { session: { header: { id: 'session-1', cwd: 'C:/work' }, requestHeader: () => ({ config: { provider: 'test', model: 'vision' } }) }, options: {} };
   const definition = createReadDefinition(ctx, original, service, new Set(), { ...caps, ...limits }, originalImage);
-  return { definition, calls, agent, ctx };
+  return { definition, calls, agent, ctx, resolves };
 }
 
 test('a derived Word filename in a resource URI retains the original source format during authorization',async()=>{
@@ -462,4 +470,29 @@ test('image and export messages escape source boundaries and replay the committe
     assertDocioRead({ ...image, notes: [note] });
     assert.deepEqual(validateJsonSchemaValue(exportV6Schema, { ...value, format: 'png', category: 'render', notes: [note] }), []);
   }
+});
+
+test('a plain-text read resolves the Session project directory when no working-directory service is mounted', async () => {
+  const h = harness();
+  const signal = new AbortController().signal;
+  const value = await h.definition.execute({ file_path: 'C:/work/plain.txt' }, { agent: h.agent, signal });
+  assertDocioRead(value);
+  assert.deepEqual(value.groups[0].lines.map(line => line.text), ['alpha', 'beta']);
+  assert.equal(h.resolves.at(-1).options.cwd, 'C:/work');
+});
+
+test('a plain-text read resolves the live working directory when its owner is mounted', async () => {
+  const asked = [];
+  const h = harness({
+    text: 'plain\n',
+    workingDirectory: { async ensure(agent, signal) { asked.push([agent, signal instanceof AbortSignal]); return 'C:/work/sub'; } },
+  });
+  const signal = new AbortController().signal;
+  const value = await h.definition.execute({ file_path: 'plain.txt' }, { agent: h.agent, signal });
+  assertDocioRead(value);
+  assert.deepEqual(value.groups[0].lines.map(line => line.text), ['plain']);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0][0], h.agent);
+  assert.equal(asked[0][1], true);
+  assert.equal(h.resolves.at(-1).options.cwd, 'C:/work/sub');
 });

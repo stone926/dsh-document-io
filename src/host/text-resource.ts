@@ -58,7 +58,14 @@ async function* decodeLines(chunks: AsyncIterable<string> | Iterable<string>, ma
 export async function withTextResource<T>(ctx: Context, exec: ToolRunContext, path: string, plan: ViewPlan,
   caps: AdapterCaps, work: (resources: ViewResources) => Promise<T>): Promise<T> {
   const { signal } = exec;
-  const cwd = exec.agent ? await ctx.workingDirectory.ensure(exec.agent, signal) : undefined;
+  // The working-directory owner is optional at runtime: read it through the service
+  // registry so a host without that row falls back to the Session's project directory
+  // instead of failing every plain-text read.
+  const workingDirectory = (ctx.get as ((name: string) => unknown) | undefined)?.('workingDirectory') as
+    { ensure(agent: unknown, signal: AbortSignal): Promise<string> } | undefined;
+  const cwd = exec.agent === undefined ? undefined
+    : workingDirectory === undefined ? exec.agent.session.header.cwd
+    : await workingDirectory.ensure(exec.agent, signal);
   const target = await ctx.fs.resolve(path, { cwd, signal });
   const info = await ctx.fs.stat(target, signal);
   const name = escapeLine(target.displayPath);
