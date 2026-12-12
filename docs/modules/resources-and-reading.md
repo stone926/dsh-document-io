@@ -54,6 +54,7 @@
 ## PDF 原生文字管线
 
 - [pdf-worker.ts](../../src/pdf-worker.ts) 使用 PDFium 读取文字与几何，沿源内容流核对 `/ActualText`、`/ToUnicode`、实际字体与编码。有效的范围替代文字优先于该范围的字形读值。普通 PDFium 文本以引擎读值进入严谨模式，异常码和可定位的编码矛盾使用对应的源位置、字体程序及绘制编码调查。相关位置的风险进入现有的诊断与源映射。
+- [pdf-native-inline-order.ts](../../src/pdf-native-inline-order.ts) 依据横向基线、字号、文字对象内的字形顺序和字形间距，重排跨对象错序的中文行。下划线可出现在中西文混排标识中。全角标点墨迹较窄时以相邻字形起点的距离核对字宽，重排结果保留各段的 UTF-16 源范围。
 - 原 PDF 整篇读取在单个任务中完成全部物理页并校验后一次发布 `pdf-document-text-v1`；当整篇页数达到 `120` 页且宿主可用并行度 `>= 2` 时，`pdf-native-extraction.ts` 通过 `worker_threads` 复用 `pdf-worker.js` 将连续页区间分发至至多 6 个并行分块并按物理页序流式拼接（输出与单线程逐字节一致）。指定 `page` 仅提取该页（可复用已缓存全文）。每页以生成的 `[page n]` 开头，与物理页图一一对应。
 - 版面投影按需处理：横排中文错序字形重排、单列倒序/编号列表/评分栏流序、依据水平基线及相邻正文几何位置归位的独立题号与同行填空栏（`pdf-native-flow-order.ts`）、独立描边分栏小片（`pdf-native-panels.ts`）、填充线条表格（`pdf-native-ruled-table.ts`）、未声明折行软连字符哨兵 `U+FFFE`（`isHyphen`）还原为 `-` 并记录 `wrapHyphenOffsets` / `softHyphens`（保留 `raw.json` 原始 `nativeText` 并由 `pdf-declaration-validation.ts` 逐字核验）、保留作者给出的 CJK 兼容汉字及康熙部首、行内样式与软连字符（`pdf-native-inline-styles.ts`）以及图像覆盖率/OCR 层提示（`pdf-native-visual-coverage.ts`）。原 PDF 与 Word 布局 PDF 共用此提取器。
 

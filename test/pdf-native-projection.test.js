@@ -285,6 +285,26 @@ test('reorders displaced Chinese font runs only for an unambiguous horizontal pr
   ]) assert.equal(project(make(source, change)).view[1], source);
 });
 
+test('Chinese inline order separates full-width punctuation advances from actual gutters', () => {
+  const make = (extra = 0, mark = '，') => {
+    const raw = '的践字 实 队' + mark + '1仿宋_GB';
+    const order = '的实践队字' + mark + '1仿宋_GB';
+    const page = native(raw, (char, index) => {
+      if (char === ' ') return { generated: true };
+      const x = 10 + 15 * order.indexOf(char) + (index > 7 ? extra : 0);
+      return { textObjectIndex: index < 4 ? 1 : index < 7 ? 2 : 3, fontSize: 15, horizontalBaseline: 50,
+        bbox: [x, 40, x + (char === mark ? 1.35 : 14), 54] };
+    });
+    return { page, raw, order };
+  };
+  const { page, raw, order } = make();
+  const { view, rows } = project(page);
+  assert.equal(view[1], order);
+  const ranges = rows[1][1].inlineSourceRangesUtf16;
+  assert.equal(ranges.map(([start, end]) => raw.slice(start, end)).join(''), order);
+  for (const other of [make(12), make(0, ',')]) assert.equal(project(other.page).view[1], other.raw);
+});
+
 test('analyzes sparse-text full-page scans, OCR text layers, and embedded body visuals without false positives', () => {
   const basePage = { width: 600, height: 800, rotation: 0, text: 'Header', characters: [] };
   const sparse = analyzePdfVisualCoverage(

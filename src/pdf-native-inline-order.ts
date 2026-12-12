@@ -2,7 +2,8 @@ import type { PdfiumCharacter } from './pdfium-engine.js';
 
 export type InlineSourceRanges = [number, number][];
 const han = /\p{Script=Han}/u;
-const prose = /^[\p{Script=Han}\p{Script=Latin}\p{Nd}\p{Ps}\p{Pe}\p{Pi}\p{Pf}、。，：；！？．,.:;!?·•\- ]+$/u;
+const prose = /^[\p{Script=Han}\p{Script=Latin}\p{Nd}\p{Ps}\p{Pe}\p{Pi}\p{Pf}、。，：；！？．,.:;!?·•_\- ]+$/u;
+const fullWidthStop = /^[、。，：；！？．]$/u;
 
 export function chineseInlineOrder(line: string, characters: readonly PdfiumCharacter[]): InlineSourceRanges | undefined {
   if (characters.length < 3 || characters.length > 4096 || !han.test(line) || !prose.test(line)) return;
@@ -38,7 +39,11 @@ export function chineseInlineOrder(line: string, characters: readonly PdfiumChar
     let start = glyph.start;
     if (before) {
       const gap = glyph.left - before.right;
-      if (gap < -size * .08 || gap > size * .9) return;
+      if (gap < -size * .08) return;
+      // A full-width stop may paint only a small part of its em. Bound the
+      // advance as well so its white space cannot bridge a column gutter.
+      if (gap > size * .9 && (glyph.left - before.left > size * 1.1
+        || !fullWidthStop.test(line.slice(before.start, before.end)))) return;
       if (before.end < start) {
         let allSkipped = true;
         for (let pos = before.end; pos < start; pos++) {
