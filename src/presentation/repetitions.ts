@@ -58,9 +58,8 @@ export function repetitionHeading(value: DocioTextValue, repeat: ReadingRepetiti
     return '(Lines ' + startLine + '-' + endLine + ' repeat the marker pair for pages '
       + lineRange(page, page + (endLine - startLine - 1) / 2) + ')';
   }
-  const single = startLine === endLine;
-  return (single ? '(Line ' : '(Lines ') + lineRange(startLine, endLine) + (single ? ' repeats' : ' repeat')
-    + ' speaker notes at ' + lineRange(originalLine, originalLine + endLine - startLine) + ')';
+  const original = lineRange(originalLine, originalLine + endLine - startLine);
+  return '(Speaker notes at lines="' + lineRange(startLine, endLine) + '" match ' + original + ')';
 }
 
 export function planRepetitions(value: DocioTextValue, candidate: WindowCandidate): ReadingRepetition[] {

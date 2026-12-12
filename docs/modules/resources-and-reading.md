@@ -32,9 +32,10 @@
 
 ## 模型可见的窗口文本
 
+- [footer.ts](../../src/presentation/footer.ts) 将续读参数渲染为单行 `Next: {...}`。连续正文和分组视图使用 `window.next`，单叶搜索和大纲将 `more.lines` 与续读地址及原 `find` 或 `view="outline"` 组合。JSON 字符串内的行分隔符和方向控制字符使用 Unicode 转义，解码后保留原查询。
 - [view-address.ts](../../src/presentation/view-address.ts) 为根正文打印固定版本的 `root`。其他分组用 `base` 标出同一版本，`Source` 给出叶相对路径，版本清单使用挂载级绝对地址。多页正文在标题标明总页数。空结果按页、幻灯片及原因汇总，范围保留选区缺口。单个工作表或选区保留工作表名、编号与矩形坐标。
 - [view-window.ts](../../src/presentation/view-window.ts) 按当前交付行与单元选择注记。空命中使用实际查询范围，越界行与无命中分开表示。各页完成局部预算选择后，[notes.ts](../../src/presentation/notes.ts) 合并同类单元注记并保留适用的页号和计数。图形与无文字提示覆盖同一页时共用读图动作。[image-guidance.ts](../../src/presentation/image-guidance.ts) 从实际页号中去除已交付且分辨率足够的图像，按默认建议上限、配置上限及宿主单消息图片数的最小值生成页选参数。
-- [repetitions.ts](../../src/presentation/repetitions.ts) 处理未指定 `lines`、`pages` 和 `limit` 的整篇默认正文窗口。演示文稿以 `contentLayer="notes"` 的完整连续块为单位，逐行比较同一窗口内不同幻灯片的备注。PDF 使用精确页跨度、`PDF_NO_NATIVE_TEXT` 与规范页标记共同定位仅有页号和 `[visual-only page]` 的连续页面。首份保留，后续范围在引用更短时显示原行号与对应位置。窗口行预算和续读位置取自展开的行序列。
+- [repetitions.ts](../../src/presentation/repetitions.ts) 处理未指定 `lines`、`pages` 和 `limit` 的整篇默认正文窗口。演示文稿以 `contentLayer="notes"` 的完整连续块为单位，逐行比较同一窗口内不同幻灯片的备注。PDF 使用精确页跨度、`PDF_NO_NATIVE_TEXT` 与规范页标记共同定位仅有页号和 `[visual-only page]` 的连续页面。首份保留，后续范围在引用更短时显示原行号与对应位置。折叠的演讲者备注同时给出展开该段的 `lines` 参数。窗口行预算和续读位置取自展开的行序列。
 - `docio-text.lines` 保存展开内容。`repetitions[]` 用 `startLine`、`endLine` 和 `originalLine` 描述重复区间及其在当前响应里的首份起点。结果校验和渲染复核范围、原文逐行相等性或成对的规范页标记。显式行窗、选页、搜索和大纲按对应的叶行号交付。
 
 ## 结构化阅读事实与窗口候选

@@ -1,28 +1,25 @@
-const PAGES = '1-based pages or slides, e.g. "3", "-5", "1,3-5", "8-" or "1-" for all';
+const PAGES = '1-based pages or slides, e.g. "-2,5,8-" or "1-" for all';
 
-const READ_DESCRIPTION_SUFFIX =
-  ' Reading returns numbered lines ("N: text"); parenthesized lines are tool notes, never document text. '
-  + 'Use lines for ranges or to expand repeated notes and page markers, find to search, and copy Next to continue. '
-  + 'Resolve relative paths under the printed docio root or base. Embedded and /versions/N roots accept all selectors';
+export const SYSTEM_PROMPT_GUIDANCE =
+  'Inspect files with read first. Pass PDFs and Office files directly, e.g. read(file_path="report.pdf"). No prior text extraction needed';
 
-export function readToolDescription(originalDescription: string, _navigation = false): string {
-  return originalDescription + READ_DESCRIPTION_SUFFIX;
-}
+export const READ_TOOL_DESCRIPTION =
+  'Read or search PDF, Word (DOC/DOCX), Excel (XLS/XLSX), PowerPoint (PPT/PPTX), ebooks (EPUB/MOBI/AZW3) and UTF-8 text files';
 
 export const READ_PARAMETER_DESCRIPTIONS = Object.freeze({
-  file_path: 'Native/provider path, supported file URI, or an absolute docio resource URI',
-  view: 'auto (default), text, outline (including Markdown headings), image or image@200 for a specific DPI (24–600)',
-  pages: PAGES + '. Word uses derived Office layout. Excludes range',
-  range: "XLS/XLSX sheet or A1 reference, e.g. Sales, 'Q 1'!A1:F20, Sales!B:D, Sales!3:5, or a list. Quote cell-like names. Omit the sheet only if unambiguous",
-  lines: '1-based lines per selected resource, e.g. "1-5,12,30-", "-8". Restricts both matches and context',
-  find: 'Case-insensitive literal or {text, field?} or {regex, field?, normalize?}. RE2 is case-sensitive unless (?i). Use normalize for NFKC and layout joins. Field selects workbook cell content',
-  context: 'Surrounding lines per match, e.g. 2 for both sides or {"before":2,"after":1}. Omitted sides default to zero',
-  recalculate: 'XLSX/XLS text views only: recalculate formulas via Office before reading',
-  resume: 'Copy Next exactly to continue this query',
+  file_path: 'Original path, file URI or docio:// URI (root or base + /relative/path)',
+  view: 'auto (default), text, outline, image or image@200 (24–600 DPI)',
+  pages: PAGES + '. Word uses Office layout. Excludes range',
+  range: "Excel sheet or A1 reference, e.g. Sales, 'Q 1'!A1:F20, Sales!B:D, Sales!3:5. Lists allowed",
+  lines: '1-based per resource, e.g. "-5,8,12-". Also bounds matches and context',
+  find: 'Literals ignore case. RE2 regex is case-sensitive unless prefixed with (?i). normalize enables NFKC and layout joins. field is Excel-only',
+  context: 'Lines around each match, e.g. 2 for both sides or {"before":2,"after":1}',
+  recalculate: 'Recompute Excel formulas for a text read',
+  resume: 'Only when returned in Next. Copy the entire Next object',
 });
 
 export function readLimitDescription(documentMaxLimit: number): string {
-  return `Max reading lines (up to ${documentMaxLimit} across the view; omitted uses a byte target)`;
+  return `Max lines across results (1–${documentMaxLimit}). Defaults to a byte budget`;
 }
 
 export function imageToolDescription(original: string, _ranges: boolean): string {
@@ -72,6 +69,3 @@ export const EXPORT_PARAMETER_DESCRIPTIONS: Readonly<ExportParameterDescriptions
   assets: 'text/markdown/html/json only. File output: new directory path (omit/false to skip). Directory/omitted output: boolean (defaults true for non-PDF markdown/html)',
   evidence: 'Manifest and audit files. File output: new directory path (omit/false to skip). Directory/omitted output: boolean (default false)',
 });
-
-export const SYSTEM_PROMPT_GUIDANCE =
-  'Use read for text files and documents. Select lines with lines (e.g. \"20-40\" or \"41-\"), search with find, and copy Next to continue. Use view=\"image\" for document images and export to save files';

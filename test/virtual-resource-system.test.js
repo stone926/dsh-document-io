@@ -4,7 +4,8 @@ import test from 'node:test';
 import { resolveAdapterCaps } from '../dist/config.js';
 import { DocumentService } from '../dist/document-service.js';
 import { parseReadRequest } from '../dist/host/request.js';
-import { readToolDescription } from '../dist/presentation/guidance.js';
+import { READ_TOOL_DESCRIPTION, SYSTEM_PROMPT_GUIDANCE, READ_PARAMETER_DESCRIPTIONS } from '../dist/presentation/guidance.js';
+import { DOCUMENT_EXTENSIONS } from '../dist/host/source.js';
 import { renderNavigation } from '../dist/presentation/navigation.js';
 import { planOutline } from '../dist/presentation/outline.js';
 import { planSearch } from '../dist/presentation/search.js';
@@ -77,12 +78,14 @@ async function createService(t, config = {}) {
   return service;
 }
 
-test('touchpoint 1: read tool schema suffix is concise and free of format-specific sidecar dictionaries', () => {
-  const suffix = readToolDescription('', true);
-  assert.ok(suffix.length <= 800, `Expected suffix <= 800 chars, got ${suffix.length}`);
-  for (const banned of ['raw.json', 'coverage.json', 'legacy/fields', 'page-index.json', 'compatibility-audit.json', 'diagnostics.txt', '[image N]']) {
-    assert.ok(!suffix.includes(banned), `Schema suffix must not contain ${banned}`);
-  }
+test('read advertises every supported document extension without front-loading navigation', () => {
+  const words = new Set(READ_TOOL_DESCRIPTION.toLowerCase().split(/[^a-z0-9]+/u));
+  for (const ext of DOCUMENT_EXTENSIONS) assert.ok(words.has(ext.slice(1)), ext);
+  assert.ok(words.has('text'));
+  const intro = SYSTEM_PROMPT_GUIDANCE + READ_TOOL_DESCRIPTION;
+  assert.doesNotMatch(intro, /raw\.json|\.txt|versions|embedded|docio|repeats|\bNext\b/iu);
+  assert.ok(intro.length < 300);
+  assert.ok(Object.values(READ_PARAMETER_DESCRIPTIONS).every(text => !text.endsWith('.')));
 });
 
 test('touchpoint 5: LLM input normalization handles double slashes, unencoded spaces/parens in mount, and Level B containers', () => {
@@ -215,7 +218,7 @@ test('PDF index.txt, issues.txt, diagnostics.json, single-line source-map.json, 
   assert.match(jumpedFull, /\(Explore: index\.txt\)/u);
   const jumpedCompact = renderText(planWindow(jumped, { targetBytes: 16384, maxBytes: 51200, discloseDocument: false }));
   assert.doesNotMatch(jumpedCompact, /\(pdf document|\(Explore:/u);
-  assert.match(jumpedCompact, /Next: file_path="docio:\/\/paper\.pdf\/versions\/1\/reading\.txt" lines="5-"/u);
+  assert.ok(jumpedCompact.includes('Next: {"file_path":"docio://paper.pdf/versions/1/reading.txt","lines":"5-"}'));
 
   const frozen = await service.readNavigation({ source, format: 'pdf', modelRead: true });
   const outline = renderNavigation(await planOutline(frozen, { offset: 1, targetBytes: 16384, maxBytes: 51200 }));

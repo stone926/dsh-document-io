@@ -182,7 +182,9 @@ test('mounted search and outline compose strict schema branches and use the nati
   assert.equal(meta.docio.kind, 'docio-search');
   assert.equal(meta.docio.nextOffset, 3);
   assert.deepEqual(h.definition.presentResult(searchArgs, { meta }), [2]);
-  assert.ok(h.definition.output.render(searchArgs, search)[0].text.includes(`Use file_path="${search.resourceUri}" lines="3-" with the same find to continue`));
+  const text = h.definition.output.render(searchArgs, search)[0].text;
+  assert.deepEqual(JSON.parse(text.match(/Next: (\{.*\})\)\n<\/content>$/u)[1]),
+    { file_path: search.resourceUri, find: 'match', lines: '3-' });
 
   const outlineArgs = { file_path: searchArgs.file_path, view: 'outline' };
   const outline = await h.definition.execute(outlineArgs, exec);

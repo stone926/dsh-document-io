@@ -17,6 +17,8 @@ DSH read → host/request.ts → view/image-spec.ts 或 ViewPlan
 DSH export → host/export-tool.ts → 文档服务及导出管线 → 文件提交
 ```
 
+[guidance.ts](../src/presentation/guidance.ts) 提供 DSH 的 `tool:read` 提示段、工具描述和参数说明。提示段以 PDF 原路径示例说明直接读取，工具描述列出可读格式，窗口渲染器按结果提供续读、读图和资源导航信息。
+
 `src/view/intervals.ts` 解析 `lines` 与 `pages` 的编号区间。文本视图在获取资源总页数后展开页码。图片和导出通过 `src/view/pages.ts` 对已知页码和延伸至末页的区间做有界展开。
 
 `src/view/` 将 `pages`、`range`、`lines`、`find` 与 `context` 编译为文本视图计划。`workbook-view.ts` 在绑定工作簿版本后解析多区域选区，`xlsx-areas.ts` 在 Worker 中按稀疏内容确定整行和整列的边界。`src/presentation/` 负责窗口预算与渲染。文档的连续正文、稀疏导航和按资源分组的输出共享文本窗口入口。分组窗口保留各叶的版本化地址，在模型文本中共用地址前缀和跨页注记。默认正文窗口在选定行后生成重复备注和纯图像页标记的行号引用。会话披露以宿主交付的文本和图像块为依据。普通文件沿用宿主文件系统及其版本观察，文档对象使用带版本的 `docio://` 地址。`DocumentResources` 按需回调 `DocumentService.derive` 和 `render`。

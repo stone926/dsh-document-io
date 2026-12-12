@@ -1,6 +1,7 @@
 import { escapeLine, quote } from './escape.js';
 import { numberedLine } from './text.js';
 import { sourceChangeNotes } from './header.js';
+import { nextHint } from './footer.js';
 import { viewAddress } from './view-address.js';
 import { diagnosticHint } from './disclosed.js';
 import type { ViewGroup, ViewResult } from '../view/result.js';
@@ -120,7 +121,7 @@ export function renderView(value: ViewResult): string {
     const prefix = window.stop === 'cap' ? 'Output capped. ' : '';
     const progress = !source && !search ? detail + ' of ' + groups[0]!.totalLines : detail;
     if (count) out.push('');
-    out.push('(' + prefix + progress + '. Next: ' + escapeLine(JSON.stringify(window.next)) + ')');
+    out.push('(' + prefix + progress + '. ' + nextHint(window.next) + ')');
   } else if (!source && mode === 'text' && count === groups[0]?.totalLines) {
     if (count) out.push('');
     out.push('(End of file - total ' + count + ' lines)');

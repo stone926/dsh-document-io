@@ -22,6 +22,7 @@ function leaf(lines, { format = 'docx', ...rest } = {}) {
 
 const search = (reading, pattern, overrides = {}) => planSearch(reading, { ...settings, pattern, ...overrides });
 const numbers = value => value.lines.map(({ number }) => number);
+const nextRead = value => JSON.parse(renderNavigation(value).match(/Next: (\{.*\})\)\n<\/content>$/u)[1]);
 
 test('search matches literal text using NFKC and full Unicode case folding', async () => {
   const reading = leaf(['Ｓtraße', 'ẞTRASSE', 'ｶﾀｶﾅ', 'ΟΣ', 'ος', 'i I İ', 'ı', 'Ꭰ ꭰ', 'a.*b', 'axb']);
@@ -77,7 +78,7 @@ test('paging resumes after the last displayed match and skips no later matches',
   assert.deepEqual(numbers(one), [2]);
   assert.deepEqual(one.scanned, { from: 1, to: 2 });
   assert.deepEqual(one.more, { lines: '3-' });
-  assert.ok(renderNavigation(one).includes(`Showing 1 matching line; more after line 2. Use file_path="${reading.resourceUri}" lines="3-" with the same find to continue; omit find to read body)`));
+  assert.deepEqual(nextRead(one), { file_path: reading.resourceUri, find: 'hit', lines: '3-' });
   const remaining = await search(reading, 'hit', { offset: Number.parseInt(one.more.lines, 10), explicitLimit: 2 });
   assert.deepEqual(numbers(remaining), [5, 8]);
   assert.deepEqual(remaining.scanned, { from: 3, to: 9 });
@@ -86,7 +87,7 @@ test('paging resumes after the last displayed match and skips no later matches',
   const route = 'pages/4/reading.txt';
   const selectedUri = reading.root + route;
   const selected = await search({ ...reading, route, resourceUri: selectedUri }, 'hit', { explicitLimit: 1 });
-  assert.ok(renderNavigation(selected).includes(`Use file_path="${selectedUri}" lines="3-" with the same find to continue`));
+  assert.deepEqual(nextRead(selected), { file_path: selectedUri, find: 'hit', lines: '3-' });
   assert.equal(presentationMeta(remaining).docio.nextOffset, null);
   assert.deepEqual(presentationMeta(remaining).lines, remaining.lines);
 });
@@ -151,6 +152,18 @@ test('search notes are shown on later scans and hostile source slots remain on o
   assert.match(empty.at(-2), /No match in lines 1-2\)/u);
 });
 
+test('Next round-trips a long literal as JSON even when the search heading is shortened', async () => {
+  const pattern = 'a"\u2028\\u{e0001}\u202e' + 'x'.repeat(170) + 'z';
+  const reading = leaf(['hit', 'hit']);
+  const one = await search(reading, 'hit', { explicitLimit: 1 });
+  const hostile = { ...one, pattern };
+  const printed = renderNavigation(hostile);
+  assert.doesNotMatch(printed, /[\r\u2028\u202e]/u);
+  assert.deepEqual(nextRead(hostile), { file_path: reading.resourceUri, find: pattern, lines: '2-' });
+  const escaped = '\u{e0001}'.repeat(180);
+  assert.equal(nextRead({ ...one, pattern: escaped }).find, escaped);
+});
+
 test('the source-change note appears before the header for both navigation views', async () => {
   const reading = leaf(['# Heading', 'text', '# Heading 2'], { sourceChanged: true, headingStarts: new Set([1, 3]) });
   const maxBytes = 420;
@@ -178,7 +191,7 @@ test('an outline preserves first source-change guidance and its long embedded ve
   assert.ok(physical[5].endsWith(`root ${root})`));
   assert.ok(codePointLength(physical.slice(3, 6).join('\n')) > 1024);
   assert.match(physical[6], /^1: /u);
-  assert.ok(physical.at(-2).includes(`file_path="${reading.resourceUri}" lines="2-"`));
+  assert.deepEqual(nextRead(value), { file_path: reading.resourceUri, view: 'outline', lines: '2-' });
   assert.ok(Buffer.byteLength(physical.join('\n')) <= maxBytes);
   await assert.rejects(planOutline(reading, { ...settings, explicitLimit: 1, maxBytes: 1000 }),
     { code: 'DOCUMENT_TOO_LARGE' });
@@ -199,7 +212,7 @@ test('outlines respect projected unit starts, append an adjacent heading and pag
   ]);
   assert.equal(remaining.more, null);
   assert.ok(renderNavigation(remaining).includes(`Outline: 2 entries for lines 2-6 of 6. Read from an entry with file_path="${reading.resourceUri}" lines="4-")`));
-  assert.ok(renderNavigation(one).includes(`Outline: 1 entry through line 1. Use file_path="${reading.resourceUri}" lines="2-" with view="outline" to continue)`));
+  assert.deepEqual(nextRead(one), { file_path: reading.resourceUri, view: 'outline', lines: '2-' });
 });
 
 test('a section entry shows its label once and never a picture marker as its title', async () => {

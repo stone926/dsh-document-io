@@ -5,7 +5,7 @@ import type { FrozenReading, NavigationLine } from '../reading-navigation.js';
 import { readingContinuationUri } from '../resource-uri.js';
 import { codePointLength, quote } from './escape.js';
 import { fitReadingExcerpt } from './excerpt.js';
-import { footerLimit, resumeArguments } from './footer.js';
+import { footerLimit, nextHint, resumeArguments } from './footer.js';
 import { isDocumentReading, renderHeader } from './header.js';
 import { isQueryScopedNote, notesInWindow, readingNotes, renderNotes, selectNotes, type NotePool } from './notes.js';
 import { renderExplore, selectExplore } from './related.js';
@@ -93,8 +93,8 @@ function footer(value: DocioNavigationValue): string {
     }
     const noun = lines.length === 1 ? 'entry' : 'entries';
     if (more) {
-      return `(Outline: ${lines.length} ${noun} through line ${scanned.to}. `
-        + `Use ${resumeArguments(resourceUri, more.lines)} with view="outline" to continue)`;
+      const next = nextHint({ file_path: resourceUri, view: 'outline', lines: more.lines });
+      return `(Outline: ${lines.length} ${noun} through line ${scanned.to}. ${next})`;
     }
     const listed = `(Outline: ${lines.length} ${noun} for ${range} of ${totalLines}`;
     return start === undefined ? `${listed})`
@@ -102,8 +102,8 @@ function footer(value: DocioNavigationValue): string {
   }
   const matchNoun = lines.length === 1 ? 'matching line' : 'matching lines';
   if (more) {
-    return `(Showing ${lines.length} ${matchNoun}; more after line ${scanned.to}. `
-      + `Use ${resumeArguments(resourceUri, more.lines)} with the same find to continue; omit find to read body)`;
+    const next = nextHint({ file_path: resourceUri, find: value.pattern, lines: more.lines });
+    return `(${lines.length} ${matchNoun} through line ${scanned.to}. ${next})`;
   }
   if (start !== undefined) {
     return `(Found ${lines.length} ${matchNoun} in ${range} of ${totalLines}. `
@@ -152,7 +152,8 @@ function navigationEnvelope(value: DocioNavigationValue): Envelope {
     preambleLimit: limit,
     context: [],
     footer: footer(value),
-    footerResourceUri: value.resourceUri,
+    footerResourceUri: readingContinuationUri(value),
+    footerFind: value.kind === 'docio-search' && value.more ? value.pattern : undefined,
   };
 }
 

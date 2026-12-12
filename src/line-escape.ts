@@ -25,6 +25,12 @@ function escapeMatch(match: string): string {
   return `\\u${codePoint.toString(16).padStart(4, '0')}`;
 }
 
+// JSON only accepts four-digit Unicode escapes. Encode both UTF-16 units of
+// supplementary controls so copied arguments parse back to the original value.
+export function jsonLine(value: string | object): string {
+  return JSON.stringify(value).replace(UNSAFE, match => match.split('').map(escapeMatch).join(''));
+}
+
 export function escapeLine(text: string, options: EscapeLineOptions = {}): string {
   const escaped = text.replace(options.keepTab ? UNSAFE_KEEPING_TAB : UNSAFE, escapeMatch);
   return options.embedded && escaped.startsWith('\uFEFF') ? `\\ufeff${escaped.slice(1)}` : escaped;

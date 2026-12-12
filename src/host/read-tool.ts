@@ -8,7 +8,7 @@ import type { AdapterCaps } from '../config.js';
 import { assertDocioInvariants, assertDocioRead, readSchema } from '../contracts.js';
 import type { ImageReadResult } from '../resource-types.js';
 import { docioImageContent } from '../presentation/image.js';
-import { READ_PARAMETER_DESCRIPTIONS, readLimitDescription, readToolDescription } from '../presentation/guidance.js';
+import { READ_PARAMETER_DESCRIPTIONS, readLimitDescription, READ_TOOL_DESCRIPTION } from '../presentation/guidance.js';
 import { presentationMeta } from '../presentation/meta.js';
 import { renderNavigation } from '../presentation/navigation.js';
 import { renderText } from '../presentation/text.js';
@@ -223,7 +223,7 @@ export function createReadDefinition(
   const parameters = readParameters(caps.readLimit);
   return {
     ...original,
-    description: readToolDescription(original.description, true),
+    description: READ_TOOL_DESCRIPTION,
     parameters,
     isConcurrencySafe: input => {
       if (validateJsonSchemaValue(parameters as unknown as import('@deepseek-ai/dsh-tools').JsonSchemaNode, input).length > 0) {

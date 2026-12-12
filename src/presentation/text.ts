@@ -108,6 +108,7 @@ export interface Envelope {
   context: string[];
   footer: string;
   footerResourceUri?: string;
+  footerFind?: string;
 }
 
 export function readingPreamble(value: Pick<DocioTextValue, 'root' | 'source' | 'sourceChanged' | 'versionHistoryHelp' | 'sheetReorderedNote'>) {
@@ -216,7 +217,7 @@ export function assertEnvelope(envelope: Envelope, offset: number): void {
   const path = `<path>${escapeLine(envelope.path, { embedded: true })}</path>`;
   if ((envelope.preamble.length > 0 && (!envelope.preamble.every(pluginLine)
     || codePointLength(envelope.preamble.join('\n')) > envelope.preambleLimit))
-    || !pluginLine(envelope.footer) || codePointLength(envelope.footer) > footerLimit(envelope.footerResourceUri)
+    || !pluginLine(envelope.footer) || codePointLength(envelope.footer) > footerLimit(envelope.footerResourceUri, envelope.footerFind)
     || escapeLine(path) !== path) {
     invalid();
   }

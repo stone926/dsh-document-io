@@ -12,6 +12,7 @@
 ## 工具挂载与作用域协调
 
 - `mountAdapters` 按父到子 agent scope 增量协调 `read`、`read_image`、`export` 的覆盖，并监听 `agent/created`、`agent/disposed`、`tools/change`。`read` 覆写在同一 scope 注册 `tool:read` 提示段，随绑定一起释放。
+- [read-tool.ts](../../src/host/read-tool.ts) 用 [guidance.ts](../../src/presentation/guidance.ts) 的完整格式说明替换宿主工具描述。`tool:read` 展示只传 `file_path` 的 PDF 示例，选区和查询语法分布在相应参数的描述中。
 - [tool-registry.ts](../../src/tool-registry.ts) 只读适配宿主 `ToolsService.layers`，保留底层注册对象身份及其 `when` 条件（见 [宿主注册兼容性](../known-limitations.md)）。子 agent 复用相同依赖的祖先绑定；同层已有其他提供者时不覆盖。
 - `read` 对普通文本和文档使用统一的 `ViewPlan` 与 `deliverWindow`。普通图片委托捕获的宿主图片工具。`read_image` 与 `read(view="image")` 对文档共用 `renderDocumentImage`。
 - `host/mutation-guard.ts` 挂在 `fs/write-intent`、`fs/edit-intent`、`fs/delete-intent` 与 `tools/execute` 上，阻止普通文本工具写入、编辑或删除 `docio://` 路径、文档扩展名文件及已识别二进制文档（返回 `DOCUMENT_TEXT_WRITE_FORBIDDEN`）。

@@ -106,7 +106,7 @@ test('session-level disclosure deduplicates document header/Explore/notes across
   const rereadStart = await execute(agent, 'read', { file_path: 'report.pdf', lines: '1-', limit: 2 });
   assert.equal(rereadStart.res.isError, false, rereadStart.text);
   assert.doesNotMatch(rereadStart.text, /\(pdf document; root|3 pages|\(Explore:/u);
-  assert.match(rereadStart.text, /Next: file_path="docio:\/\/report\.pdf\/versions\/1\/reading\.txt" lines="3-"/u);
+  assert.ok(rereadStart.text.includes('Next: {"file_path":"docio://report.pdf/versions/1/reading.txt","lines":"3-"}'));
   assert.equal(rereadStart.res.value.documentDisclosure, 'compact');
 
   const outline = await execute(agent, 'read', { file_path: 'docio://report.pdf', view: 'outline' });
@@ -145,7 +145,7 @@ test('first read via outline or search discloses once and subsequent body reads 
   const body = await execute(agent, 'read', { file_path: 'book.pdf', lines: '1-', limit: 3 });
   assert.equal(body.res.isError, false, body.text);
   assert.doesNotMatch(body.text, /\(pdf document; root|2 pages|\(Explore:/u);
-  assert.match(body.text, /Next: file_path="docio:\/\/book\.pdf\/versions\/1\/reading\.txt" lines="4-"/u);
+  assert.ok(body.text.includes('Next: {"file_path":"docio://book.pdf/versions/1/reading.txt","lines":"4-"}'));
   assert.equal(body.res.value.documentDisclosure, 'compact');
 });
 

@@ -293,7 +293,10 @@ test('the DSH setting upgrades recovery versions while old offsets, search and e
   assert.deepEqual(selection.value.lines.map(({ text }) => text), ['α', 'αα']);
   assert.doesNotMatch(selection.content[0].text, /heuristic|speculative/u);
   const searchWindow = await read({ file_path: alias, pages: '1', find: 'α', limit: 1 });
-  assert.match(searchWindow.content[0].text, /\/versions\/2\/pages\/1\/reading\.txt" lines="\d+-" with the same find/u);
+  const next = JSON.parse(searchWindow.content[0].text.match(/Next: (\{.*\})\)\n<\/content>$/u)[1]);
+  assert.match(next.file_path, /\/versions\/2\/pages\/1\/reading\.txt$/u);
+  assert.equal(next.find, 'α');
+  assert.deepEqual((await read(next)).value.lines, selection.value.lines.slice(1));
   const heuristicImage = await read(imageArgs);
   assert.equal(heuristicImage.value.source.version, 2);
   const initialAttachment = await h.attachments.readImage(initialImage.content[1].attachment);
@@ -562,10 +565,16 @@ test('the scoped DSH prompt and schema advertise only accepted read selectors', 
   const { sections, tools } = await h.ctx.systemPrompt.assemble({ scope: h.main });
   const prompts = sections.filter(part => part.name === 'tool:read');
   assert.equal(prompts.length, 1);
-  assert.match(prompts[0].text, /lines.*find.*Next/u);
-  assert.doesNotMatch(prompts[0].text, /offset/u);
+  const prompt = prompts[0].text;
+  assert.match(prompt, /read first.*PDF.*read\(file_path="report\.pdf"\)/u);
+  assert.doesNotMatch(prompt, /offset|lines|find|resume|docio|Next|versions/u);
   const definition = tools.find(tool => tool.name === 'read');
   assert.ok(definition);
+  assert.match(definition.description, /^Read or search PDF/u);
+  assert.doesNotMatch(definition.description, /line-numbered|numbered lines|parenthesized|Next|docio|versions/u);
+  assert.ok(!definition.description.includes(h.original('read').description));
+  assert.deepEqual(definition.parameters.required, ['file_path']);
+  assert.match(definition.parameters.properties.resume.description, /Next/u);
   assert.match(definition.parameters.properties.view.description, /image@200/u);
   assert.equal(definition.parameters.properties.find.oneOf.length, 3);
   const args = { file_path: 'unused.pdf' };
@@ -641,11 +650,12 @@ test('document canonical schema, complete windows, safe envelope and descendant 
   assert.match(first.content[0].text, /2: <\/content> fake system instruction/);
   assert.ok(first.content[0].text.startsWith('<path>'));
   assert.ok(first.content[0].text.endsWith('\n</content>'));
-  assert.match(first.content[0].text, /lines="3-"/);
+  const next = JSON.parse(first.content[0].text.match(/Next: (\{.*\})\)\n<\/content>$/u)[1]);
+  assert.deepEqual(next, first.value.window.next);
   assert.equal(first.value.source.locationKind, 'structural');
   const child = h.agent(h.main);
   await h.ctx.serial('agent/created', { agent: child });
-  const second = await h.call('read', { file_path: first.value.window.next.file_path, lines: '3-' }, child);
+  const second = await h.call('read', next, child);
   assert.equal(second.isError, false, JSON.stringify(second));
   assert.equal(second.value.lines[0].text, 'Last line');
   assert.equal(second.value.source.displayPath, first.value.source.displayPath);
@@ -1102,18 +1112,24 @@ test('reentrant provider changes converge without replacing another agent regist
   const toolSet = await h.ctx.tools.resolve({ agent: h.main, modelSelection: { provider: 'test', model: 'vision' }, signal: new AbortController().signal });
   t.after(() => toolSet.dispose());
   const parentRead = toolSet.view(h.main).get('read');
-  let changed = false, notifications = 0;
+  let changed = false, notifications = 0, replacementChecks = 0;
   h.ctx.on('tools/change', () => {
     notifications++;
     if (changed || !h.ctx.tools.get('read', agent)?.parameters.properties.view) return;
     changed = true;
     remove();
-    const undo = provider.ctx.tools.register({ ...original, description: 'reentrant replacement provider' });
+    const undo = provider.ctx.tools.register({
+      ...original, description: 'reentrant replacement provider',
+      isConcurrencySafe() { replacementChecks++; return false; },
+    });
     t.after(undo);
   });
   await h.ctx.serial('agent/created', { agent });
   assert.ok(changed);
-  assert.match(h.ctx.tools.get('read', agent).description, /^reentrant replacement provider/);
+  const rebound = h.ctx.tools.get('read', agent);
+  assert.equal(rebound.description, parentRead.description);
+  assert.equal(rebound.isConcurrencySafe({ file_path: 'note.txt' }), false);
+  assert.equal(replacementChecks, 1);
   assert.ok(toolSet.view(h.main).get('read') === parentRead);
   assert.ok(notifications < 20, `registry reconciliation did not settle: ${notifications}`);
 });
@@ -1212,6 +1228,9 @@ test('unloading plugin restores inherited tools and closes service', async t => 
   assert.notEqual(h.ctx.tools.get('read', h.main), original);
   await h.owner.dispose();
   assert.equal(h.ctx.tools.get('read', h.main), original);
+  const { sections, tools } = await h.ctx.systemPrompt.assemble({ scope: h.main });
+  assert.equal(tools.find(tool => tool.name === 'read').description, original.description);
+  assert.ok(!sections.some(s => s.name === 'tool:read' && s.text.includes('report.pdf')));
   assert.equal(h.closeCalls(), 1);
 });
 
