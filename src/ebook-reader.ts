@@ -95,7 +95,18 @@ export async function readEbook(source: string, outputDir: string, format: strin
       const cancel = () => done(abortError());
       const timer = setTimeout(() => done(new DocumentError('DOCUMENT_TIMEOUT', 'Electronic book parsing timed out.', { retryable: true, backend: 'node-ebook' })), Math.max(1, config.parseTimeoutMs));
       signal?.addEventListener('abort', cancel, { once: true });
-      active.once('error', error => done(workerFailure('Electronic book worker failed.', error, 'node-ebook')));
+      active.once('error', error => {
+        const oom = memoryFailure(error);
+        if (oom || (error as NodeJS.ErrnoException)?.code === 'ERR_WORKER_OUT_OF_MEMORY') {
+          done(new DocumentError(
+            'DOCUMENT_TOO_LARGE',
+            'Electronic book worker reached its memory limit; increase workerMemoryLimitMb or maxArtifactBytes to parse this book.',
+            { backend: 'node-ebook', reason: 'memory-exhausted' },
+          ));
+          return;
+        }
+        done(workerFailure('Electronic book worker failed.', error, 'node-ebook'));
+      });
       active.once('exit', code => { if (!settled) done(new DocumentError('DOCUMENT_OPERATION_FAILED', `Electronic book worker exited before its result (${code}).`, { backend: 'node-ebook' })); });
       active.once('message', (message: { ok?: boolean; result?: WorkerResult; error?: { code?: string; message?: string; details?: Record<string, unknown> } }) => {
         if (message.ok && message.result?.parserFingerprint === parseFingerprint) done(undefined, message.result);
@@ -121,7 +132,18 @@ export async function renderEbookImage(image: Buffer, dependencies: Record<strin
       const cancel = () => done(abortError());
       const timer = setTimeout(() => done(new DocumentError('DOCUMENT_TIMEOUT', 'Electronic book image rendering timed out.', { retryable: true })), Math.max(1, config.parseTimeoutMs));
       signal?.addEventListener('abort', cancel, { once: true });
-      worker.once('error', error => done(workerFailure('Electronic book image worker failed.', error)));
+      worker.once('error', error => {
+        const oom = memoryFailure(error);
+        if (oom || (error as NodeJS.ErrnoException)?.code === 'ERR_WORKER_OUT_OF_MEMORY') {
+          done(new DocumentError(
+            'DOCUMENT_TOO_LARGE',
+            'Electronic book image worker reached its memory limit; increase workerMemoryLimitMb if needed.',
+            { backend: 'node-ebook', reason: 'memory-exhausted' },
+          ));
+          return;
+        }
+        done(workerFailure('Electronic book image worker failed.', error));
+      });
       worker.once('exit', code => { if (!settled) done(new DocumentError('DOCUMENT_OPERATION_FAILED', `Electronic book image worker exited before its result (${code}).`)); });
       worker.once('message', message => {
         if (!message?.ok) { done(new DocumentError(message?.error?.code ?? 'DOCUMENT_WORKER_PROTOCOL', message?.error?.message ?? 'Invalid electronic book image response.', message?.error?.details)); return; }

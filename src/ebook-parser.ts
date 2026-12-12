@@ -146,19 +146,79 @@ function archivePath(base: string, href: string) {
   if (path === '..' || path.startsWith('../')) fail('EPUB resource reference escapes the archive.');
   return path;
 }
+interface EbookTargetIndex {
+  sectionCount: number;
+  byHref: Map<string, EbookSection>;
+  anchorsBySection: WeakMap<EbookSection, { count: number; byId: Map<string, EbookSection['anchors'][number]> }>;
+  positionsBySection: WeakMap<EbookSection, { count: number; byOffset: Map<number, NonNullable<EbookSection['sourcePositions']>[number]> }>;
+}
+
+const ebookTargetIndices = new WeakMap<EbookDocument, EbookTargetIndex>();
+
+function targetIndexFor(document: EbookDocument): EbookTargetIndex {
+  const existing = ebookTargetIndices.get(document);
+  if (existing && existing.sectionCount === document.sections.length) return existing;
+  const byHref = new Map<string, EbookSection>();
+  for (const section of document.sections) {
+    if (!byHref.has(section.href)) byHref.set(section.href, section);
+  }
+  const index: EbookTargetIndex = {
+    sectionCount: document.sections.length,
+    byHref,
+    anchorsBySection: new WeakMap(),
+    positionsBySection: new WeakMap(),
+  };
+  ebookTargetIndices.set(document, index);
+  return index;
+}
+
+function sectionAnchor(index: EbookTargetIndex, section: EbookSection, id: string): EbookSection['anchors'][number] | undefined {
+  let cached = index.anchorsBySection.get(section);
+  if (!cached || cached.count !== section.anchors.length) {
+    const byId = new Map<string, EbookSection['anchors'][number]>();
+    for (const anchor of section.anchors) {
+      if (!byId.has(anchor.id)) byId.set(anchor.id, anchor);
+    }
+    cached = { count: section.anchors.length, byId };
+    index.anchorsBySection.set(section, cached);
+  }
+  return cached.byId.get(id);
+}
+
+function sectionPosition(
+  index: EbookTargetIndex,
+  section: EbookSection,
+  offset: number,
+): NonNullable<EbookSection['sourcePositions']>[number] | undefined {
+  const positions = section.sourcePositions;
+  if (!positions?.length) return undefined;
+  let cached = index.positionsBySection.get(section);
+  if (!cached || cached.count !== positions.length) {
+    const byOffset = new Map<number, NonNullable<EbookSection['sourcePositions']>[number]>();
+    for (const pos of positions) {
+      if (!byOffset.has(pos.offset)) byOffset.set(pos.offset, pos);
+    }
+    cached = { count: positions.length, byOffset };
+    index.positionsBySection.set(section, cached);
+  }
+  return cached.byOffset.get(offset);
+}
+
 export function resolveEbookTarget(document: EbookDocument, from: string, reference: string): EbookTarget {
+  const index = targetIndexFor(document);
   if (/^(?:kindle|filepos):/i.test(reference)) {
     const mapped = document.linkTargets?.[reference];
     if (mapped?.href && mapped.sourceOffset !== undefined) {
-      const section = document.sections.find(item => item.href === mapped.href), position = section?.sourcePositions?.find(item => item.offset === mapped.sourceOffset);
+      const section = index.byHref.get(mapped.href);
+      const position = section ? sectionPosition(index, section, mapped.sourceOffset) : undefined;
       if (!section || !position || !position.blockId && !position.position) return { kind: 'unresolved', href: reference, reason: 'MOBI file position has no represented source node or reading boundary.' };
       return { kind: 'internal', section: section.order, href: section.href, ...(position.blockId ? { blockId: position.blockId } : {}), ...(position.position ? { position: position.position } : {}) };
     }
     if (!mapped?.href || !mapped.attribute || mapped.value === undefined) return { kind: 'unresolved', href: reference, reason: mapped?.reason ?? 'Source-internal Kindle position has no verified target mapping.' };
-    const section = document.sections.find(item => item.href === mapped.href);
+    const section = index.byHref.get(mapped.href);
     const content = section?.styledContent?.find(item => item.attributes[mapped.attribute!] === mapped.value);
     const anchorId = ['id', 'name'].includes(mapped.attribute) ? mapped.value : content?.attributes.id || (content?.tag === 'a' ? content.attributes.name : undefined);
-    const anchor = anchorId ? section?.anchors.find(item => item.id === anchorId) : undefined;
+    const anchor = anchorId && section ? sectionAnchor(index, section, anchorId) : undefined;
     const blockId = content?.blockId ?? anchor?.blockId;
     const position = content?.position ?? anchor?.position;
     if (!section || !content || !blockId && !position) return { kind: 'unresolved', href: reference, reason: 'Verified Kindle selector has no represented reading target.' };
@@ -171,10 +231,10 @@ export function resolveEbookTarget(document: EbookDocument, from: string, refere
     href = path ? archivePath(from, path) : from;
     fragment = separator < 0 ? '' : decodeURIComponent(reference.slice(separator + 1));
   } catch { return { kind: 'unresolved', href: reference, reason: 'Invalid internal resource reference.' }; }
-  const section = document.sections.find(item => item.href === href);
+  const section = index.byHref.get(href);
   if (!section) return { kind: 'unresolved', href, reason: 'Target is outside the loaded spine/text sections and linked manifest HTML resources.' };
   if (!fragment) return { kind: 'internal', section: section.order, href, ...(section.blocks[0] ? { blockId: section.blocks[0] } : { position: { kind: 'section' } }) };
-  const anchor = section.anchors.find(item => item.id === fragment);
+  const anchor = sectionAnchor(index, section, fragment);
   if (!anchor) return { kind: 'unresolved', href: `${href}#${fragment}`, reason: 'Fragment is absent from the target section.' };
   return { kind: 'internal', section: section.order, href: `${href}#${fragment}`, ...(anchor.blockId ? { blockId: anchor.blockId } : {}), ...(anchor.position ? { position: anchor.position } : {}) };
 }
@@ -330,6 +390,8 @@ export function sectionIssue(section: EbookSectionIssues, code: string, omittedE
     omitted[omittedElement] = (omitted[omittedElement] ?? 0) + 1;
   }
 }
+const EMPTY_NAV_DEPTH: ReadonlyMap<string, number> = new Map();
+
 class Builder {
   readonly document: EbookDocument = { schema: 'ebook-document-v1', metadata: {}, sections: [], texts: [], tables: [], pictures: [] };
   readonly warnings = new Set<string>(); readonly lines: string[] = [];
@@ -338,9 +400,35 @@ class Builder {
   private hasRubyLines = false;
   private readonly stylesheetBudget = (): never => budget('Electronic book stylesheet rule budget exceeded.');
   private readonly stylesheets: EbookStylesheetCache;
+  private navigationDepthByHref?: Map<string, Map<string, number>>;
+  private navigationDepthSource?: readonly EbookNavigationEntry[];
+  private navigationDepthLength = -1;
+  private artifactLowerBoundBytes = 0;
   textBytes = 0; viewBytes = 0; nodes = 0; cells = 0;
   constructor(readonly lim: Limits) {
     this.stylesheets = new EbookStylesheetCache(lim.objects, this.stylesheetBudget);
+  }
+  private navigationDepthFor(href: string): ReadonlyMap<string, number> {
+    const nav = this.document.navigation;
+    if (!nav?.length) return EMPTY_NAV_DEPTH;
+    if (!this.navigationDepthByHref || this.navigationDepthSource !== nav || this.navigationDepthLength !== nav.length) {
+      const byHref = new Map<string, Map<string, number>>();
+      for (const entry of nav) {
+        const separator = entry.href.indexOf('#');
+        if (separator < 0) continue;
+        try {
+          const targetHref = archivePath(entry.sourceHref, entry.href.slice(0, separator));
+          const fragment = decodeURIComponent(entry.href.slice(separator + 1));
+          let map = byHref.get(targetHref);
+          if (!map) byHref.set(targetHref, map = new Map());
+          map.set(fragment, entry.depth);
+        } catch {}
+      }
+      this.navigationDepthByHref = byHref;
+      this.navigationDepthSource = nav;
+      this.navigationDepthLength = nav.length;
+    }
+    return this.navigationDepthByHref.get(href) ?? EMPTY_NAV_DEPTH;
   }
   add(section: EbookSection, label: string, input: string | EbookReadingPiece[], blockId = `ebook:/sections/${section.order}/blocks/${section.blocks.length + 1}`) {
     const parts = (typeof input === 'string' ? [{ text: input }] : input)
@@ -386,13 +474,7 @@ class Builder {
     const visualNodes: Element[] = [];
     const references: { node: Node; value: { blockId?: string; position?: EbookPosition } }[] = [], pictureNodes = new Map<Element, Record<string, unknown>>();
     const styles = new EbookStyles(this.lim.objects, this.stylesheetBudget, this.stylesheets);
-    const navigationDepth = new Map<string, number>();
-    for (const entry of this.document.navigation ?? []) {
-      const separator = entry.href.indexOf('#'); if (separator < 0) continue;
-      try {
-        if (archivePath(entry.sourceHref, entry.href.slice(0, separator)) === href) navigationDepth.set(decodeURIComponent(entry.href.slice(separator + 1)), entry.depth);
-      } catch {}
-    }
+    const navigationDepth = this.navigationDepthFor(href);
     const rubyNodes = new Map<Element, EbookRuby>();
     const styledNodes = new Map<Element, EbookStyledContent>();
     const duokanNotes = new Set<string>();
@@ -790,6 +872,16 @@ class Builder {
       section.title = title ? normalized(nodeText(title)) : `Section ${section.order}`;
     }
     if (!section.blocks.length) { sectionIssue(section, 'EBOOK_EMPTY_SECTION'); this.warnings.add('EBOOK_EMPTY_SECTION: A spine/text section produced no reading blocks; source completeness is unverified.'); }
+    // Conservative strict lower bound of serialized ebook.json + line-index.json bytes for this section.
+    // Never exceeds actual serialized output, so valid books within maxArtifactBytes are unaffected.
+    this.artifactLowerBoundBytes += Buffer.byteLength(html)
+      + section.blocks.length * 80
+      + (section.styledContent?.length ?? 0) * 48
+      + section.links.length * 32
+      + section.anchors.length * 24;
+    if (this.artifactLowerBoundBytes + this.viewBytes > this.lim.text) {
+      budget('Electronic book artifact set exceeds its byte budget.');
+    }
     return section;
   }
   table(section: EbookSection, table: Element, bind: (node: Node, blockId: string | undefined) => void,

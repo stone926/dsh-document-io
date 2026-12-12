@@ -1,6 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { withRecoveryMode } from './recovery-policy.js';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseEbook, EBOOK_SERIALIZER_VERSION, sectionIssue } from './ebook-parser.js';
 import { DocumentError } from './errors.js';
@@ -13,6 +13,64 @@ import { EBOOK_OMITTED_CONTENT, ebookScriptOnly, ebookWarningHasKnownLoss } from
 import { failurePayload, type EbookWorkerOperation } from './ebook-worker-failure.js';
 import { withSharpOperation } from './sharp-runtime.js';
 import { encodeAttachmentImage } from './attachment-image-encoder.js';
+
+const JSON_FLUSH_BYTES = 64 * 1024;
+
+async function writeJsonStreamed(
+  filePath: string,
+  value: Record<string, unknown>,
+  remainingBytes: number,
+  streamArrayKeys: ReadonlySet<string>,
+): Promise<number> {
+  const handle = await open(filePath, 'wx', 0o600);
+  let chunks: string[] = [];
+  let bufferedBytes = 0;
+  let totalBytes = 0;
+  const flush = async () => {
+    if (!chunks.length) return;
+    const text = chunks.join('');
+    chunks = [];
+    bufferedBytes = 0;
+    await handle.writeFile(text, 'utf8');
+  };
+  const write = async (piece: string) => {
+    const bytes = Buffer.byteLength(piece);
+    totalBytes += bytes;
+    if (totalBytes > remainingBytes) {
+      throw new DocumentError('DOCUMENT_TOO_LARGE', 'Electronic book artifact set exceeds its byte budget.');
+    }
+    chunks.push(piece);
+    bufferedBytes += bytes;
+    if (bufferedBytes >= JSON_FLUSH_BYTES) await flush();
+  };
+  try {
+    await write('{');
+    let firstProp = true;
+    for (const [key, entry] of Object.entries(value)) {
+      if (entry === undefined) continue;
+      await write(`${firstProp ? '' : ','}${JSON.stringify(key)}:`);
+      firstProp = false;
+      if (Array.isArray(entry) && streamArrayKeys.has(key)) {
+        await write('[');
+        for (let i = 0; i < entry.length; i++) {
+          await write(`${i ? ',' : ''}${JSON.stringify(entry[i])}`);
+        }
+        await write(']');
+      } else {
+        await write(JSON.stringify(entry));
+      }
+    }
+    await write('}');
+    await flush();
+    return totalBytes;
+  } catch (error) {
+    await handle.close().catch(() => {});
+    await rm(filePath, { force: true }).catch(() => {});
+    throw error;
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
 
 async function run() {
   if (workerData.operation === 'image') {
@@ -102,9 +160,28 @@ async function run() {
       : warning);
   }
   parsed.coverage.semanticQuality = parsed.warnings.some(warning => ebookWarningHasKnownLoss(warning, parsed.document.sections)) ? 'known-loss' : 'not-verified';
-  const files: Record<string, Buffer> = { 'ebook.json': Buffer.from(JSON.stringify(parsed.document)), 'view.txt': Buffer.from(parsed.view), 'line-index.json': Buffer.from(JSON.stringify(parsed.index)), 'ebook-images.json': Buffer.from(JSON.stringify(images)) };
-  if (images.bytes + Object.values(files).reduce((sum, value) => sum + value.length, 0) > config.maxArtifactBytes) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Electronic book artifact set exceeds its byte budget.');
-  for (const [name, value] of Object.entries(files)) await writeFile(join(outputDir, name), value, { mode: 0o600, flag: 'wx' });
+  const viewBuf = Buffer.from(parsed.view);
+  let remainingArtifactBytes = config.maxArtifactBytes - images.bytes - viewBuf.length;
+  if (remainingArtifactBytes < 0) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Electronic book artifact set exceeds its byte budget.');
+  await writeFile(join(outputDir, 'view.txt'), viewBuf, { mode: 0o600, flag: 'wx' });
+  remainingArtifactBytes -= await writeJsonStreamed(
+    join(outputDir, 'ebook-images.json'),
+    images as unknown as Record<string, unknown>,
+    remainingArtifactBytes,
+    new Set(['assets', 'files', 'issues', 'resources', 'packageEntries']),
+  );
+  remainingArtifactBytes -= await writeJsonStreamed(
+    join(outputDir, 'line-index.json'),
+    parsed.index as unknown as Record<string, unknown>,
+    remainingArtifactBytes,
+    new Set(['blocks']),
+  );
+  await writeJsonStreamed(
+    join(outputDir, 'ebook.json'),
+    parsed.document as unknown as Record<string, unknown>,
+    remainingArtifactBytes,
+    new Set(['sections', 'texts', 'tables', 'pictures', 'navigation']),
+  );
   parentPort!.postMessage({ ok: true, result: { artifacts: { document: 'ebook.json', view: 'view.txt', index: 'line-index.json', images: 'ebook-images.json' }, format, parserFingerprint: fingerprint,
     serializerVersion: EBOOK_SERIALIZER_VERSION, totalLines: parsed.index.totalLines, pageCount: null, locationKind: 'ebook-section', processing: 'complete',
     sectionCount: parsed.document.sections.length, sourceSha256: parsed.document.metadata.sourceSha256, coverage: parsed.coverage, warnings: parsed.warnings } });

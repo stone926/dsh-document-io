@@ -11,7 +11,7 @@
 
 ## 容器解析与结构投影
 
-- 支持 `.epub`、`.azw3`、`.mobi`（无 DRM，DRM/加密内容返回 `DOCUMENT_ENCRYPTED`），解析运行在独立 Node Worker 线程（`ebook-worker.ts`，队列由 `NodeDocumentJobs` 按 `maxQueuedJobs` 调度，V8 堆上限由 `resolveWorkerHeapMb(config, 'default' | 'image')` 决定）。
+- 支持 `.epub`、`.azw3`、`.mobi`（无 DRM，DRM/加密内容返回 `DOCUMENT_ENCRYPTED`），解析运行在独立 Node Worker 线程（`ebook-worker.ts`，队列由 `NodeDocumentJobs` 按 `maxQueuedJobs` 调度，V8 堆上限由 `resolveWorkerHeapMb(config, 'default' | 'image')` 决定；触发 Worker V8 内存上限时返回带 `memory-exhausted` 原因的 `DOCUMENT_TOO_LARGE` 诊断）。`ebook-parser.ts` 预索引目录深度与章节/锚点/位置映射表并在章节阶段执行保守序列化下界校验，`ebook-worker.ts` 以 64 KiB 分块流式写出 `ebook.json`、`line-index.json` 与 `ebook-images.json` 并实时校验 `maxArtifactBytes`。
 - **章节来源**：EPUB 按 OPF spine 顺序并按需追加正文/导航实际链接的本包补充 HTML（`supplemental: true`）；MOBI6 从已验证记录按 `pagebreak` 分段并保留 `filepos`；AZW3/KF8 经 `@lingo-reader/mobi-parser` 取 spine 与目录，由 `ebook-kf8-text.ts` 从原始记录与 FDST 重建章节与 `kindle:pos`/`aid` 锚点。
 - **HTML 与阅读语法**：`parse5` 静态解析（EPUB XHTML 预处理非 void 自闭合标签，剥离脚本并拒绝外部加载），投影保留标题、列表、代码块（`[code]`）、Ruby 注音（`基字(读音)`，搜索同时匹配基文与读音）、上下标（`_{…}`/`^{…}`）、局部小字（`[small: …]`）、批注/脚注（`[note: …]`/`[noteref: …]`）、MathML 源片段、共享嵌套表格（`projectTable`）与图片/媒体占位（`[figure body/figures/N/image.png]`，可选 `; alt="..."`，并附 `body/figures/N/meta.json`）；文本保留原有的 CJK 兼容字符与部首。EPUB 在含 PUA 的文本节点上按实际 CSS 字体、字体资源及内嵌字符映射判定读法。适用范围或读值未决时显示 `[U+XXXX]`，章节记录 `SYMBOL_PUA_UNMAPPED`。MOBI/KF8 的 CSS 若明确选用 Kindle FONT 记录，则先按记录编号和编码解出字面。MathML 标记的运算符、数值及标识符角色可为已经存在的竞争读法提供启发式线索。原 XHTML、变更位置、原字符以及已采用字体的原始与解混淆摘要保存在来源数据中。离线 HTML 导出在同一源位置重放该版读值。
 - **资产与字体**：`ebook-images.ts` 与 `original-image.ts` 优先直传受支持原始栅格字节，SVG/需转码资产经 Sharp 按需规范化并由 `ebook-image-cache.ts` 缓存；`ebook-fonts.ts` 与 `ebook-kindle-resources.ts` 执行 IDPF/Adobe 及 Kindle FONT 解混淆并由 `font-sfnt.ts` 校验；`ebook-media.ts` 校验并保留本包音视频原字节供离线 HTML 使用。
