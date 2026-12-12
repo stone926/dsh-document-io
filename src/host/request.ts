@@ -9,7 +9,7 @@ import { fixedSelection, parseReferences, type WorksheetReference } from '../vie
 import type { Selection } from '../service-types.js';
 import { MAX_TOOL_RENDER_DPI, MIN_RENDER_DPI, validToolDpi, type AdapterCaps } from '../config.js';
 import { imageSpec, imageView } from '../view/image-spec.js';
-import { parsePageSelection, type PageSelection } from '../export-options.js';
+import { parsePageSelection, type PageSelection } from '../view/pages.js';
 import { readArgumentsV6 } from './schemas.js';
 import { documentFormat, IMAGE_EXTENSIONS, looksLikeDocioPath } from './source.js';
 import { quote } from '../presentation/escape.js';
@@ -214,7 +214,7 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
   }
   const document = { args, format, isResource, parsedResource };
   if (plan) return { kind: 'document-text', plan, ...document };
-  const pagesSelection = parsePageSelection(args.pages, caps.maxReadImages, 'inspect');
+  const pagesSelection = args.pages === undefined ? undefined : parsePageSelection(args.pages, caps.maxReadImages, 'inspect');
   const refs = args.range === undefined ? undefined : parseReferences(args.range, caps);
   const selection = refs?.length === 1 && !sheetScope ? fixedSelection(refs[0]!) : undefined;
   if (refs && !caps.enableWorksheetRangeImages) {

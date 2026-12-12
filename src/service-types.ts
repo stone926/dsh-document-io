@@ -43,7 +43,7 @@ export interface ServiceArgs {
   resourceUri?: string; intent?: 'image' | 'text'; exportFormat?: string; imageOutput?: 'attachment' | 'png';
   modelRead?: true;
   expectedResourceMount?: string;
-  pages?: string | readonly number[];
+  pages?: string | import('./view/pages.js').PageSelection;
   include_assets?: boolean;
   includeEvidence?: boolean;
   assetLinkPrefix?: string;

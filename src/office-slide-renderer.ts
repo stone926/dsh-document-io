@@ -1,6 +1,6 @@
 import type { PresentationFormat } from './document-formats.js';
 import { aborted, DocumentError } from './errors.js';
-import { allImagePages } from './export-options.js';
+import { ENTIRE_DOCUMENT, isOpenPages, resolvePages, type PageSelection } from './view/pages.js';
 import { officeError } from './office-errors.js';
 import { OFFICE_RENDER_MAX_DIMENSION, OFFICE_RENDER_MAX_IMAGES, OFFICE_RENDER_MAX_PIXELS, type OfficeHost, type OfficeHostBinding } from './office-host.js';
 import { inspectOfficeLayoutInput } from './office-layout-input.js';
@@ -13,7 +13,7 @@ interface PaintSlidesOptions {
   binding: OfficeHostBinding;
   snapshot: OfficeSnapshot;
   format: PresentationFormat;
-  pages: readonly number[] | 'all';
+  pages: PageSelection;
   requirePageOnMultiple?: boolean;
   dpi: number;
   maxInputBytes: number;
@@ -59,17 +59,16 @@ export async function paintOfficeSlides({
   }
   try {
     const pinned = await host.snapshotSource(snapshot, maxInputBytes, signal);
-    const source = { key: pinned.key, version: pinned.version, async read(activeSignal: AbortSignal, providerLimit: number) {
-      const limit = Math.min(maxInputBytes, providerLimit);
+    const prepare = async (activeSignal: AbortSignal, limit: number) => {
       const input = await pinned.read(activeSignal, limit);
       const checked = await inspectOfficeLayoutInput(input, format, activeSignal, limit, true, validate);
       sourceMap = sourceSlideMap(checked.inspection, format);
-      if (requestedPages === 'all') {
+      if (isOpenPages(requestedPages)) {
         if (requirePageOnMultiple && sourceMap.count !== 1) {
           throw new DocumentError('DOCUMENT_PAGE_REQUIRED',
             `Presentation has ${sourceMap.count} slides; specify pages from 1 to ${sourceMap.count}.`, { stage, backend, reason: 'selector-required' });
         }
-        targetPages = allImagePages(sourceMap.count, maxImages, 'render');
+        targetPages = resolvePages(requestedPages, sourceMap.count, maxImages, 'render');
       } else {
         const outOfRange = requestedPages.find(page => page < 1 || page > sourceMap!.count);
         if (outOfRange !== undefined) {
@@ -79,11 +78,23 @@ export async function paintOfficeSlides({
       }
       warnings = checked.inspection?.warnings ?? [];
       return checked.read;
+    };
+    // OfficeKit accepts only concrete page numbers. A partial tail needs the slide map before dispatch.
+    const deferred = isOpenPages(requestedPages);
+    const prepared = deferred && requestedPages.from > 1 ? await prepare(signal, maxInputBytes) : undefined;
+    const source = { key: pinned.key, version: pinned.version, async read(activeSignal: AbortSignal, providerLimit: number) {
+      const limit = Math.min(maxInputBytes, providerLimit);
+      if (!prepared) return prepare(activeSignal, limit);
+      aborted(activeSignal);
+      if (Math.max(pinned.bytes ?? 0, prepared.bytes.length) > limit) {
+        throw Object.assign(new Error('Prepared input exceeds the input budget'), { code: 'input-too-large' });
+      }
+      return prepared;
     } };
     const result = await binding.provider.renderImages({
       extension: format,
       source,
-      ...(requestedPages === 'all' ? {} : { pages: requestedPages }),
+      pages: deferred ? targetPages : requestedPages,
       dpi,
       maxImages: Math.min(maxImages, OFFICE_RENDER_MAX_IMAGES),
       maxPixels: Math.min(maxPixels, OFFICE_RENDER_MAX_PIXELS),
@@ -153,7 +164,7 @@ export async function paintOfficeSlide(options: PaintSlideOptions) {
   const { page: requestedPage, maxBytes, ...rest } = options;
   const painted = await paintOfficeSlides({
     ...rest,
-    pages: requestedPage === undefined ? 'all' : [requestedPage],
+    pages: requestedPage === undefined ? ENTIRE_DOCUMENT : [requestedPage],
     requirePageOnMultiple: requestedPage === undefined,
     maxImages: 1,
     maxSingleBytes: maxBytes,

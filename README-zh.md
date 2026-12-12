@@ -65,7 +65,7 @@ dsh plugin --profile <profile-name> add <tarball>
 
 ## 使用示例
 
-`lines` 使用从 1 开始的闭区间。`-8` 表示开头 8 行，`40-` 表示从第 40 行读到末尾。每个选中页、工作表或矩形拥有自己的行号，`limit` 对整个响应生效。Word 指定页使用 Office 布局文本层。分组结果中的相对 `Source` 路径拼接到开头的 `base`，单独的根正文可以直接用 `root` 回读。`Next` 给出完整续读参数。普通文件在两次调用之间变更时，续读会要求重新查询。
+`pages` 和 `lines` 都从 1 开始计数，区间包含两端。`-8` 选中前 8 项，`40-` 从第 40 项到末尾，`1,4-6,10-` 合并多段并按原顺序读取。`read`、`read_image` 和按页导出均用 `pages="1-"` 选择全部页或幻灯片，受各自的数量和容量上限约束。文本读取省略 `pages` 时使用整篇文档的连续行号。每个选中页、工作表或矩形拥有自己的行号，`limit` 对整个响应生效。Word 指定页使用 Office 布局文本层。分组结果中的相对 `Source` 路径拼接到开头的 `base`，单独的根正文可以直接用 `root` 回读。`Next` 给出完整续读参数。普通文件在两次调用之间变更时，续读会要求重新查询。
 
 默认通读时，跨幻灯片逐字相同的完整演讲备注、连续纯图像 PDF 页的重复标记会保留首份，并用行号指回已展示的内容。可用 `lines="26-30"` 展开对应行，或用 `lines="1-"` 从头展开读取。搜索和显式选页使用原始行。
 
@@ -78,7 +78,7 @@ dsh plugin --profile <profile-name> add <tarball>
 read(file_path="src/index.ts", lines="1-8,25,40-")
 read(file_path="notes.md", find="C++", context=2)
 read(file_path="report.pdf", pages="2,5-7", find={"regex":"收入|利润","normalize":true}, context={"before":1,"after":3})
-read(file_path="notes.docx", pages="2", lines="-8")
+read(file_path="notes.docx", pages="2-", lines="-8")
 read(file_path="budget.xlsx", range=["一月!B2:F18","二月!B:F"], find={"regex":"^=SUM","field":"formula"})
 
 # 读取文档正文窗口与指定页

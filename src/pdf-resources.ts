@@ -3,7 +3,8 @@ import type { BoundResource, ResourceState, TextResource, PdfTextSelection, PdfP
 import type { ExtractExportFormat } from './export/types.js';
 import { ExportAssetCollector, joinAssetLink } from './export/assets.js';
 import { defaultMainFileName, safeExportStem } from './export/capabilities.js';
-import { checkedExportBytes, parsePages } from './export-options.js';
+import { checkedExportBytes } from './export-options.js';
+import { isOpenPages, parsePageSelection, resolvePages, type PageSelection } from './view/pages.js';
 import type { DerivedArtifact } from './service-types.js';
 import type { WindowCandidate } from './read-window-types.js';
 import type { FrozenReading, ReadingProjection } from './reading-navigation.js';
@@ -162,7 +163,7 @@ export const pdfPageAlerts = (values: PdfTextDiagnostics['alerts'], page?: numbe
     ...(value.params ? { params: value.params } : {}) });
 });
 
-function parsePdfPages(value: string | readonly number[], maximum: number): number[] {
+function parsePdfPages(value: string | PageSelection, maximum: number): PageSelection {
   if (Array.isArray(value)) {
     const unique = [...new Set(value)].sort((a, b) => a - b);
     if (!unique.length || unique.some(page => !Number.isSafeInteger(page) || page < 1)) {
@@ -171,7 +172,7 @@ function parsePdfPages(value: string | readonly number[], maximum: number): numb
     if (unique.length > maximum) fail('TOO_LARGE', 'The PDF page selection exceeds its page budget.');
     return unique;
   }
-  return parsePages(value, maximum, 'export')!;
+  return typeof value === 'string' ? parsePageSelection(value, maximum) : value;
 }
 
 export class PdfResources {
@@ -487,8 +488,14 @@ export class PdfResources {
         alerts: [],
         coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: 'not-applicable', semanticQuality: 'not-verified' },
       };
-    } else if (args.pages !== undefined && args.pages !== 'all') {
-      selected = parsePdfPages(args.pages, this.owner.config.maxDocumentPages);
+    } else if (args.pages !== undefined) {
+      const maximum = this.owner.config.maxDocumentPages;
+      const request = parsePdfPages(args.pages, maximum);
+      if (!isOpenPages(request)) selected = [...request];
+      else if (request.from !== 1) {
+        const state = bound.state.sourcePageCount ? bound.state : await this.ensure(bound, request.from);
+        selected = resolvePages(request, state.sourcePageCount ?? undefined, maximum);
+      }
     }
     if (!selected) {
       await this.ensure(bound);

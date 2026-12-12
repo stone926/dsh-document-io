@@ -229,7 +229,12 @@ test('pages handles ordered text leaves, multi-page images, dpi validation and c
   assert.match(multiText.value.groups[1].file_path, /\/versions\/1\/pages\/2\/reading\.txt$/);
   assert.equal(multiText.value.window.next, null);
 
-  const allText = await h.call('read', { file_path: 'multi.pdf', pages: 'all', lines: '2', limit: 2 });
+  for (const [tool, extra] of [['read', {}], ['read', { view: 'image' }], ['read_image', {}], ['export', { format: 'png' }]]) {
+    const bad = await h.call(tool, { file_path: 'multi.pdf', ...extra, pages: 'all' });
+    assert.equal(bad.isError, true, tool);
+    assert.match(bad.error.message, /pages.*1-/u);
+  }
+  const allText = await h.call('read', { file_path: 'multi.pdf', pages: '1-', lines: '2', limit: 2 });
   assert.equal(allText.isError, false, JSON.stringify(allText.error));
   assert.deepEqual(allText.value.groups.map(group => group.lines[0].number), [2, 2]);
   const next = JSON.parse(allText.content[0].text.match(/Next: (\{.*\})\)/)[1]);
@@ -358,6 +363,9 @@ test('multi-page and whole-document PDF rendering returns ordered images, honors
   assert.equal(readV5Schema.oneOf.filter(branch => !validateJsonSchemaValue(branch, all.value).length).length, 1);
   assertDocioRead(all.value);
 
+  const sparse = await h.call('read', { file_path: 'four.pdf', pages: '-1,3-', view: 'image@73' });
+  assert.equal(sparse.isError, false, JSON.stringify(sparse.error));
+  assert.deepEqual(sparse.value.images.map(item => item.label.index), [1, 3, 4]);
   const subsetLowDpi = await h.call('read_image', { file_path: 'four.pdf', pages: '2,4', dpi: 72 });
   assert.equal(subsetLowDpi.isError, false, JSON.stringify(subsetLowDpi.error));
   assert.equal(subsetLowDpi.value.images.length, 2);
@@ -486,7 +494,7 @@ test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with m
   assert.match(memoText.content[0].text, /Derived Office layout/u);
   assert.equal(calls.filter(([name]) => name === 'convert').length, conversions);
 
-  const memoLowDpi = await h.call('read_image', { file_path: 'memo.docx', pages: '1,3', dpi: 72 });
+  const memoLowDpi = await h.call('read_image', { file_path: 'memo.docx', pages: '-1,3-', dpi: 72 });
   assert.equal(memoLowDpi.isError, false, JSON.stringify(memoLowDpi.error));
   assert.equal(memoLowDpi.value.images.length, 2);
   assert.ok(memoLowDpi.value.images[0].image.width < memoAll.value.images[0].image.width);

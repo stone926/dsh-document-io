@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DEFAULT_CONFIG, MAX_RENDER_DPI, MIN_RENDER_DPI } from './config.js';
 import { DocumentError, type DocumentErrorOptions } from './errors.js';
-import { allImagePages } from './export-options.js';
+import { ENTIRE_DOCUMENT, resolvePages, type PageSelection } from './view/pages.js';
 import { openPdfiumDocumentHandle, readPdfiumSource } from './pdfium-engine-document.js';
 import { pdfiumRuntime, pdfRasterStage, type PdfiumRuntime } from './pdfium-engine-runtime.js';
 import { rasterizePdfiumPage } from './pdfium-raster-bitmap.js';
@@ -155,7 +155,7 @@ export async function renderNativePdfPages(
   source: string,
   outputDir: string,
   config: PdfRasterConfig = {},
-  requestedPages: readonly number[] | 'all' = 'all',
+  requestedPages: PageSelection = ENTIRE_DOCUMENT,
   {
     maxImages = DEFAULT_CONFIG.maxReadImages,
     maxTotalBytes = DEFAULT_CONFIG.maxReadImageBytes,
@@ -197,7 +197,7 @@ export async function renderNativePdfPages(
         throw new DocumentError('DOCUMENT_PAGE_MAPPING_UNAVAILABLE', 'Provider PDF page count does not match the source slides.',
           { ...pdfRasterStage, stage: 'export-pdf', reason: 'page-mapping-unavailable', pageCount, expectedPageCount });
       }
-      const pages = requestedPages === 'all' ? allImagePages(pageCount, maxImages, 'render') : [...requestedPages];
+      const pages = resolvePages(requestedPages, pageCount, maxImages, 'render');
       const outOfRange = pages.find(page => page > pageCount);
       if (outOfRange !== undefined) {
         throw new DocumentError('DOCUMENT_PAGE_OUT_OF_RANGE', `Page must be from 1 to ${pageCount}.`, pdfRasterStage);

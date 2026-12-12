@@ -8,6 +8,7 @@ import type { WorkspaceServices } from '../workspace-services.js';
 import type { ExportResult } from '../export/types.js';
 import { supportsAssets } from '../export/capabilities.js';
 import { computeAssetLinkPrefix } from '../export/assets.js';
+import { parsePageSelection } from '../view/pages.js';
 import { validateExportOptions } from '../export/plan.js';
 import { parseResourceUri } from '../resource-registry.js';
 import { normalizeSelection } from '../selection.js';
@@ -90,6 +91,7 @@ export function createExportDefinition(
       const operation = deadline(exec, caps.exportTimeoutMs ?? DEFAULT_CONFIG.exportTimeoutMs);
       try {
         validatePath(args.file_path);
+        const pages = args.pages === undefined ? undefined : parsePageSelection(args.pages, caps.maxDocumentPages);
         const workspace = callingWorkspace(exec);
         const cwd = exec.agent?.session.header.cwd ?? workspace;
         const resolved = await resolveReadSource(ctx, operation.exec, args.file_path, caps, service);
@@ -145,7 +147,7 @@ export function createExportDefinition(
           signal: operation.signal,
           exportFormat: format,
           selection,
-          pages: args.pages,
+          pages,
           dpi: args.dpi,
           recalculate: args.recalculate,
           ...(supportsAssets(format) ? { include_assets: outputPlan.assets.enabled } : {}),

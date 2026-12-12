@@ -1,3 +1,4 @@
+import { resolvePages } from '../dist/view/pages.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
@@ -50,7 +51,7 @@ function backend({ failPage, delay = 0 } = {}) {
       if (op === 'inspect') return { pageCount: 3, warnings: [] };
       if (op === 'render_pages') {
         const pageCount = 3;
-        const selected = data.pages === 'all' ? [1, 2, 3] : [...data.pages];
+        const selected = resolvePages(data.pages, 3, data.maxImages);
         const png = Buffer.alloc(24); Buffer.from('89504e470d0a1a0a', 'hex').copy(png); png.write('IHDR', 12); png.writeUInt32BE(20, 16); png.writeUInt32BE(10, 20);
         const sourceSha256 = hash(await readFile(data.source));
         const renderedPages = [];

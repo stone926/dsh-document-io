@@ -1,3 +1,4 @@
+import { parsePageSelection, resolvePages } from '../dist/view/pages.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -6,7 +7,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DocumentService } from '../dist/document-service.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
-import { parsePages } from '../dist/export-options.js';
 import { escapePortableMarkdown } from '../dist/portable-text.js';
 import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-worker-fixture.js';
 
@@ -50,7 +50,7 @@ function backend() {
       };
       if (op === 'render_pages') {
         const pageCount = 3;
-        const selected = data.pages === 'all' ? [1, 2, 3] : [...data.pages];
+        const selected = resolvePages(data.pages, 3, data.maxImages);
         if (selected.length > data.maxImages) {
           throw Object.assign(new Error(`Document has ${pageCount} pages, exceeding ${data.maxImages}.`), { code: 'DOCUMENT_TOO_LARGE' });
         }
@@ -83,10 +83,17 @@ async function setup(t, config = {}, dependencies = {}) {
 }
 
 test('page selections parse increasing positive ranges and deduplicate page numbers', () => {
-  assert.deepEqual(parsePages('3-5, 1, 3'), [1, 3, 4, 5]);
-  assert.deepEqual(parsePages('10,8-9,10', 3), [8, 9, 10]);
-  assert.throws(() => parsePages('2,4,6', 2), { code: 'INVALID_ARGS' });
-  for (const value of ['', '0', '-1', '2-1', '1,', '1.5', '1-10000000000', [1]]) assert.throws(() => parsePages(value), { code: 'INVALID_ARGS' });
+  assert.deepEqual(parsePageSelection('3-5, 1, 3', 200), [1, 3, 4, 5]);
+  assert.deepEqual(parsePageSelection('10,8-9,10', 3), [8, 9, 10]);
+  for (const [spec, expected] of [['-2', [1, 2]], ['1-', [1, 2, 3, 4]], ['-1,3-', [1, 3, 4]], ['4-, 2-3, 3', [2, 3, 4]]]) {
+    const selection = parsePageSelection(spec, 4);
+    assert.deepEqual(resolvePages(JSON.parse(JSON.stringify(selection)), 4, 4), expected);
+  }
+  assert.throws(() => resolvePages(parsePageSelection('4-', 2), 3, 2), { code: 'DOCUMENT_PAGE_OUT_OF_RANGE' });
+  assert.throws(() => resolvePages(parsePageSelection('1,3-', 2), 4, 2), { code: 'DOCUMENT_TOO_LARGE' });
+  assert.throws(() => parsePageSelection('1,3,5-', 2), { code: 'INVALID_ARGS' });
+  assert.throws(() => parsePageSelection('2,4,6', 2), { code: 'INVALID_ARGS' });
+  for (const value of ['', '0', 'all', '2-1', '1,', '1.5', '1-10000000000', [1]]) assert.throws(() => parsePageSelection(value, 200), { code: 'INVALID_ARGS' });
 });
 
 test('read and multiple exports reuse the same full parse, including when read populates the cache first', async t => {
@@ -158,8 +165,8 @@ test('PNG export renders whole document when pages omitted and preserves dimensi
 test('whole PNG export stops at the page budget while explicit high pages remain selectable', async t => {
   const { service } = await setup(t, { maxDocumentPages: 2 });
   const args = { source: source(), format: 'pdf', exportFormat: 'png' };
-  await assert.rejects(service.exportResource({ ...args, pages: 'all' }), { code: 'DOCUMENT_TOO_LARGE' });
-  const selected = await service.exportResource({ ...args, pages: '2-3' });
+  await assert.rejects(service.exportResource({ ...args, pages: '1-' }), { code: 'DOCUMENT_TOO_LARGE' });
+  const selected = await service.exportResource({ ...args, pages: '2-' });
   assert.deepEqual(selected.mainFiles.map(file => file.page), [2, 3]);
 });
 
@@ -209,7 +216,7 @@ test('workspace routing is lazy and isolated, with no user cache fallback', asyn
 
 test('export counts the complete bundle against its artifact budget', async t => {
   const { service } = await setup(t);
-  const args = { source: source(), format: 'pdf', exportFormat: 'png', pages: 'all' };
+  const args = { source: source(), format: 'pdf', exportFormat: 'png', pages: '1-' };
   const first = await service.exportResource(args);
   const total = first.mainFiles.reduce((sum, file) => sum + file.data.length, 0);
   assert.ok(first.mainFiles.length > 1);

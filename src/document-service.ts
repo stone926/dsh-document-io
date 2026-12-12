@@ -1,3 +1,4 @@
+import { isOpenPages, resolvePages, type PageSelection } from './view/pages.js';
 import type { DocumentConfig, PartialDocumentConfig, Source, SourceSnapshot, ServiceArgs, ServiceDependencies, ParseMetadata, DerivedArtifact, RenderResult, RenderBatchResult, ContainerPreparation, PageRenderResult } from './service-types.js';
 import { DOC_FIELD_VISIBILITY_PREPARATION } from './service-types.js';
 import type { WorkerClient, WorkerResult } from './worker-types.js';
@@ -952,7 +953,7 @@ export class DocumentService {
       ...(pdf.inspection?.docFieldVisibilityPreparation && { docFieldVisibilityPreparation: pdf.inspection.docFieldVisibilityPreparation }), warnings };
   }
 
-  async renderPdfPages(args: ServiceArgs & { pages: readonly number[] | 'all' }): Promise<RenderBatchResult> {
+  async renderPdfPages(args: ServiceArgs & { pages: PageSelection }): Promise<RenderBatchResult> {
     const { source, pages: requestedPages } = args;
     const signal = this.combinedSignal(args.signal);
     await this.ready;
@@ -990,7 +991,7 @@ export class DocumentService {
         backendFingerprint,
       });
       const cachedByPage = new Map<number, PageRenderResult>();
-      let pagesToRender: readonly number[] | 'all' = requestedPages;
+      let pagesToRender: PageSelection = requestedPages;
       if (Array.isArray(requestedPages)) {
         if (requestedPages.length > maxImages) {
           throw new DocumentError('DOCUMENT_TOO_LARGE',
@@ -1006,7 +1007,7 @@ export class DocumentService {
         }
         pagesToRender = missing;
       }
-      if (pagesToRender === 'all' || pagesToRender.length > 0) {
+      if (isOpenPages(pagesToRender) || pagesToRender.length > 0) {
         const batchKey = fingerprint({
           protocol: 2,
           security: this.securityIdentity(source),
@@ -1023,7 +1024,7 @@ export class DocumentService {
         const pending = this.flights.run(batchKey, async sharedSignal => {
           owned = true;
           try {
-            const countHint = pagesToRender === 'all' ? maxImages : pagesToRender.length;
+            const countHint = isOpenPages(pagesToRender) ? maxImages : pagesToRender.length;
             const timeoutMs = Math.min(this.config.totalTimeoutMs, Math.max(this.config.pdfPageRenderTimeoutMs * countHint, this.config.officeRenderTimeoutMs));
             const result = await this.rendererWorker.request('render_pages', {
               source: snapshot.file,
@@ -1056,7 +1057,8 @@ export class DocumentService {
               }
               artifacts[entry.artifact] = png;
             }
-            validateResult('render_pages', result, artifacts, jobConfig, 'pdf', undefined, Array.isArray(pagesToRender) ? pagesToRender : undefined);
+            const expected = resolvePages(pagesToRender, result.pageCount ?? undefined, maxImages, 'render');
+            validateResult('render_pages', result, artifacts, jobConfig, 'pdf', undefined, expected);
             const built: PageRenderResult[] = [];
             for (const entry of entries) {
               const png = artifacts[entry.artifact]!;
@@ -1117,7 +1119,7 @@ export class DocumentService {
     }
   }
 
-  private async renderOfficeSlides(args: ServiceArgs & { pages: readonly number[] | 'all' }, format: PresentationFormat, signal: AbortSignal): Promise<RenderBatchResult> {
+  private async renderOfficeSlides(args: ServiceArgs & { pages: PageSelection }, format: PresentationFormat, signal: AbortSignal): Promise<RenderBatchResult> {
     const { source, pages } = args;
     const config = pageImageConfig(this.config, args);
     const limits = {
@@ -1138,7 +1140,7 @@ export class DocumentService {
     }]);
     const pageKey = (page: number) => fingerprint({ purpose: renderFingerprint, security: this.securityIdentity(source), source: snapshot.hash, format, page });
     const cached = new Map<number, PageRenderResult>();
-    let missing: readonly number[] | 'all' = pages;
+    let missing: PageSelection = pages;
     if (Array.isArray(pages)) {
       if (pages.length > limits.maxImages) {
         await rm(snapshot.directory, { recursive: true, force: true });
@@ -1157,7 +1159,7 @@ export class DocumentService {
     }
     let owned = false;
     try {
-      if (missing === 'all' || missing.length > 0) {
+      if (isOpenPages(missing) || missing.length > 0) {
         const flightKey = fingerprint({ purpose: renderFingerprint, security: this.securityIdentity(source), source: snapshot.hash, format, missing, maxImages: limits.maxImages, maxTotalBytes: limits.maxTotalBytes });
         const painted = await this.flights.run(flightKey, async sharedSignal => {
           owned = true;
@@ -1232,7 +1234,7 @@ export class DocumentService {
     }
   }
 
-  async renderOfficePages(args: ServiceArgs & { pages: readonly number[] | 'all' }): Promise<RenderBatchResult> {
+  async renderOfficePages(args: ServiceArgs & { pages: PageSelection }): Promise<RenderBatchResult> {
     const { source, format, pages } = args;
     if (isEbook(format)) throw new DocumentError('DOCUMENT_UNSUPPORTED_FORMAT', 'Ebooks provide structural text reading; fixed page image rendering is unavailable.');
     if (!isDocumentFormat(format)) throw new DocumentError('DOCUMENT_UNSUPPORTED_FORMAT', 'Unsupported Office format.');

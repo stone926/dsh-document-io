@@ -22,7 +22,7 @@
 | --- | --- |
 | `file_path` | provider 路径、file URI 或绝对 `docio://` URI。文档、版本、嵌入和基线根接受结构选择。工作表容器或其主叶支持表内选区。可渲染的单元主文字叶在图像视图中解析到同版本兄弟 `image.png` |
 | `view` | `auto`、`text`、`outline`、`image` 或 `image@200` 等形式。按次文档光栅化分辨率为 24–600 的整数，默认值取自 `renderDpi` |
-| `pages` | PDF 物理页、幻灯片或 Word 布局页，支持单页、闭区间、逗号列表和 `"all"`。文本还支持开区间。与 `range` 互斥 |
+| `pages` | PDF 物理页、幻灯片、Word 布局页或工作簿打印页图。与 `lines` 共用 `N`、`N-M`、`-M`、`N-` 的逗号列表。`1-` 选中全部页。与 `range` 互斥 |
 | `range` | XLSX/XLS 表名或 A1 引用字符串，也可为非空数组。支持单格、矩形、整行及整列，图像与文本共享选区解析 |
 | `lines` | 从 1 开始，各资源独立应用 `N`、`N-M`、`-M`、`N-` 的逗号列表，排序、去重并裁剪前后文 |
 | `find` | 字符串、`{text, field?}` 或 `{regex, field?, normalize?}`。字面查询去除首尾空白，正则保留空白，长度均为 1–200 码点。可选工作簿字段为 `value`、`formula`、`comment`、`link`，默认匹配全部可搜字段。仅用于正文搜索 |

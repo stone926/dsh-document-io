@@ -745,7 +745,11 @@ test('native durable attachment is saved and replayable; ordinary image branch r
   assert.equal(original.isError, false, JSON.stringify(original));
   assert.equal(original.content[1].type, 'image');
   assert.equal(h.calls(), 1);
-  for (const pages of ['0', '-1', '1.5', '2', '1-2']) {
+  for (const pages of ['-1', '1-', '1,1']) {
+    const result = await h.call('read_image', { file_path: 'extensionless', pages });
+    assert.equal(result.isError, false, JSON.stringify(result.error));
+  }
+  for (const pages of ['0', 'all', '1.5', '2', '1-2']) {
     const result = await h.call('read_image', { file_path: 'extensionless', pages });
     assert.equal(result.isError, true);
   }
@@ -1490,7 +1494,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
   }
   for (const file of ['sample.pdf', 'sample.docx', 'sample-visible.pptx', 'sample.xlsx']) {
     for (const format of ['text', 'markdown', 'html', 'json', 'png']) {
-      const result = await h.call('export', { file_path: join(fixtures, file), format, evidence: true, ...(format === 'png' ? { pages: 'all' } : {}) });
+      const result = await h.call('export', { file_path: join(fixtures, file), format, evidence: true, ...(format === 'png' ? { pages: '1-' } : {}) });
       assert.equal(result.isError, false, `${file} ${format}: ${JSON.stringify(result.error)}`);
       assert.ok(result.value.directory.files.length);
       const manifest = JSON.parse(await readFile(result.value.evidence.manifestPath, 'utf8'));
@@ -1523,7 +1527,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
   }
   for (const file of ['simple.doc', 'SimpleWithFormula.xls', 'basic_test_ppt_file.ppt']) {
     for (const format of ['json', 'png']) {
-      const result = await h.call('export', { file_path: join(legacyDirectory, file), format, evidence: true, ...(format === 'png' ? { pages: 'all' } : {}) });
+      const result = await h.call('export', { file_path: join(legacyDirectory, file), format, evidence: true, ...(format === 'png' ? { pages: '1-' } : {}) });
       assert.equal(result.isError, false, `${file} ${format}: ${JSON.stringify(result.error)}`);
       await rememberDirectoryExport(result.value);
     }

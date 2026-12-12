@@ -28,6 +28,19 @@ async function setup(t, texts, config = {}) {
   return { service, args: { source, format: 'pdf', workspace }, calls, worker, workspace };
 }
 
+test('sparse open PDF export resolves through the final physical page without parsing unselected pages', async t => {
+  const { service, args, calls } = await setup(t, ['First.', 'Second.', 'Third.', 'Fourth.']);
+  const read = pages => service.exportResource({ ...args, exportFormat: 'json', pages });
+  const result = await read('3-,-1');
+  const raw = JSON.parse(result.mainFiles[0].data);
+  assert.deepEqual(raw.pages.map(page => page.page), [1, 3, 4]);
+  assert.deepEqual(raw.selection, { kind: 'pages', pages: [1, 3, 4] });
+  assert.deepEqual(calls.filter(call => call.op.startsWith('pdf_text')).map(call => call.page).sort(), [1, 3, 4]);
+  assert.deepEqual((await read('1,3-4')).mainFiles, result.mainFiles);
+  await assert.rejects(read('5-'), { code: 'DOCUMENT_PAGE_OUT_OF_RANGE' });
+  await assert.rejects(read('all'), { code: 'INVALID_ARGS' });
+});
+
 test('first offset 501 completes the whole PDF and leaves reading offsets stable', async t => {
   const { service, args, calls } = await setup(t, [Array.from({ length: 600 }, (_, i) => `source-${i}`).join('\n'), 'last page\n']);
   const result = await service.readResource({ ...args, offset: 501, limit: 1 });

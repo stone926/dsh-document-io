@@ -155,7 +155,7 @@ async function run() {
   const runRecord = { codeFingerprint: fingerprint, mode: values.mode, releaseEvidence: false,
     ...(values.mode === 'installed' ? { tarballSha256: fingerprint } : {}), startedAt: new Date().toISOString(), smoke: values.smoke,
     boundaries: values.mode === 'installed' ? ['Public read/export tools with a simulated Host boot context.'] : ['Development modules and private worker inspection.'],
-    officeInputPolicy: 'source-content-1', imagePages: values['image-pages'] ?? (values.smoke ? '1' : 'all'), completed: false };
+    officeInputPolicy: 'source-content-1', imagePages: values['image-pages'] ?? (values.smoke ? '1' : '1-'), completed: false };
   report.runs.push(runRecord);
   const save = async () => { await writeFile(reportFile + '.partial', JSON.stringify(report, null, 2)); await rename(reportFile + '.partial', reportFile); };
   const attachmentsParent = join(tmpdir(), 'docio-audit-attachments');

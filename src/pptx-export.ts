@@ -1,6 +1,6 @@
 import type { DocumentResources } from './document-resources.js';
 import { prepareEmbeddedOfficeReferences } from './embedded-office-resources.js';
-import { parsePages } from './export-options.js';
+import { isOpenPages, parsePageSelection, resolvePages } from './view/pages.js';
 import { readPresentationEvidence } from './presentation-evidence.js';
 import { presentationPictures, readRegisteredImage } from './presentation-picture-storage.js';
 import { SlideObjects, slidePictureRoute, sourceSlideRecord } from './pptx-resource-identity.js';
@@ -47,7 +47,9 @@ function records(raw: ExtractedStructure, pages: readonly number[], identities?:
 
 export async function prepareSlideExport(owner: PresentationResources, bound: BoundResource): Promise<SlideExport> {
   const { args } = bound, needsRecords = args.exportFormat === 'json';
-  if (args.pages === 'all') {
+  const maximum = owner.config.maxDocumentPages;
+  const request = typeof args.pages === 'string' ? parsePageSelection(args.pages, maximum) : args.pages!;
+  if (isOpenPages(request) && request.from === 1) {
     const state = await owner.ensureUnit(bound, args.signal);
     const resource = asText(state.resources['reading.txt']);
     owner.registry.verify(resource);
@@ -57,7 +59,10 @@ export async function prepareSlideExport(owner: PresentationResources, bound: Bo
     const raw = needsRecords ? await readPresentationEvidence(owner.registry, state, resource, args.signal) as ExtractedStructure : undefined;
     return { state, pages, resource: selectedView(resource, raw && records(raw, pages)) };
   }
-  const pages = parsePages(args.pages, owner.config.maxDocumentPages)!;
+  const count = isOpenPages(request)
+    ? bound.state.sourcePageCount ?? (await owner.ensureSlide(bound, request.from, args.signal)).sourcePageCount
+    : undefined;
+  const pages = resolvePages(request, count ?? undefined, maximum);
   if (pages.length === 1) {
     const page = pages[0]!;
     const state = await owner.ensureSlide(bound, page, args.signal);

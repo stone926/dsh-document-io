@@ -51,7 +51,7 @@ import { publishPresentationEvidence } from './presentation-evidence.js';
 import { worksheetRangeSegment } from './selection.js';
 import { IMAGE_RESOURCE_LEAF, isImageResourceRoute, resourceUri, storedImageRoute, VERSION_HISTORY_ROUTE } from './resource-uri.js';
 import { readVersionHistory } from './version-list.js';
-import { parsePageSelection } from './export-options.js';
+import { ENTIRE_DOCUMENT, parsePageSelection, type PageSelection } from './view/pages.js';
 import { missingFontsAlert } from './office-export.js';
 import { distinctLeafAlerts } from './reading-facts.js';
 
@@ -631,13 +631,13 @@ export class DocumentResources {
       args.imageLimits?.maxImagesPerMessage ?? baseMaxImages,
     );
     if (args.worksheetReferences && !isWorkbook(format)) fail('INVALID_ARGUMENT', 'range applies only to XLS and XLSX workbooks.');
-    const resolveRequestedPages = (): readonly number[] | 'all' => {
+    const resolveRequestedPages = (): PageSelection => {
       if (args.pages !== undefined) {
-        if (Array.isArray(args.pages)) return args.pages;
-        return parsePageSelection(args.pages, maxImages, args.modelRead ? 'render' : 'export')!;
+        return typeof args.pages === 'string'
+          ? parsePageSelection(args.pages, maxImages, args.modelRead ? 'render' : 'export') : args.pages;
       }
       if (args.page !== undefined) return [args.page];
-      return 'all';
+      return ENTIRE_DOCUMENT;
     };
     if (isWord(format)) {
       const batch = await this.word.renderBatch(bound, resolveRequestedPages());

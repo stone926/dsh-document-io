@@ -65,7 +65,7 @@ Workspace storage is isolated under `.agents/docio/` inside the calling session 
 
 ## Usage Examples
 
-`lines` uses inclusive 1-based ranges. `-8` selects the first eight lines and `40-` starts at line 40. Each selected page, worksheet or rectangle has its own line numbers. `limit` applies across the response. Word page selections use the Office layout text layer. In a grouped result, resolve relative `Source` paths against the printed `base`. A single root reading uses the printed `root` directly. `Next` gives the complete continuation arguments. Changing a plain file invalidates its continuation.
+`pages` and `lines` share inclusive 1-based ranges. `-8` selects the first eight positions, `40-` runs from 40 to the end, and `1,4-6,10-` combines ranges in source order. `pages="1-"` selects every page or slide for `read`, `read_image` and page-based exports, subject to each tool’s limits. Omitting `pages` on a text read uses the document’s continuous line numbers. Each selected page, worksheet or rectangle has its own line numbers. `limit` applies across the response. Word page selections use the Office layout text layer. In a grouped result, resolve relative `Source` paths against the printed `base`. A single root reading uses the printed `root` directly. `Next` gives the complete continuation arguments. Changing a plain file invalidates its continuation.
 
 Default readings can show a line reference for identical speaker notes on different slides or a run of visual-only PDF page markers. The first copy appears in full. Use `lines="26-30"` to expand a referenced range, or `lines="1-"` for an expanded reading from the start. Searches and explicit page selections use the original lines.
 
@@ -78,7 +78,7 @@ A `find` string performs case-insensitive literal search. `{"regex":"…"}` is c
 read(file_path="src/index.ts", lines="1-8,25,40-")
 read(file_path="notes.md", find="C++", context=2)
 read(file_path="report.pdf", pages="2,5-7", find={"regex":"revenue|profit","normalize":true}, context={"before":1,"after":3})
-read(file_path="notes.docx", pages="2", lines="-8")
+read(file_path="notes.docx", pages="2-", lines="-8")
 read(file_path="budget.xlsx", range=["January!B2:F18","February!B:F"], find={"regex":"^=SUM","field":"formula"})
 
 # Read document text and continue with the returned Next arguments

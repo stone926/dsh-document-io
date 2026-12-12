@@ -32,7 +32,8 @@ import { hash, jsonBytes, parseResourceUri } from './resource-registry.js';
 import { IMAGE_RESOURCE_LEAF, resourceUri } from './resource-uri.js';
 import { DocumentError, aborted } from './errors.js';
 import { readArtifact } from './cache.js';
-import { allImagePages, checkedExportBytes } from './export-options.js';
+import { checkedExportBytes } from './export-options.js';
+import { resolvePages, type PageSelection } from './view/pages.js';
 import { missingFontsAlert } from './office-export.js';
 import { rm } from 'node:fs/promises';
 import { compactWordSourceMap, wordReadingJson, wordAccounting, compactWordEvidence, wordOriginalFieldBindings } from './word-export.js';
@@ -964,7 +965,7 @@ export class WordResources {
       alerts: (matchedVariant.metadata.warnings ?? []).map(alert),
     };
   }
-  async renderBatch(bound: BoundResource, requestedPages: readonly number[] | 'all'): Promise<ResourceRenderBatchResult> {
+  async renderBatch(bound: BoundResource, requestedPages: PageSelection): Promise<ResourceRenderBatchResult> {
     const parsedUri = bound.args.resourceUri ? parseResourceUri(bound.args.resourceUri, { preferImage: true }) : undefined;
     if (parsedUri && parsedUri.nodeLevel !== 'A') {
       const single = await this.render(bound, parsedUri.route, bound.args.imageOutput ?? 'attachment');
@@ -992,7 +993,7 @@ export class WordResources {
       bound.args.imageLimits?.maxImagesPerMessage ?? baseMaxImages,
     );
     const stage = bound.args.modelRead ? 'render' : 'export';
-    const pages = requestedPages === 'all' ? allImagePages(layout.pageCount, maxImages, stage) : [...requestedPages];
+    const pages = resolvePages(requestedPages, layout.pageCount, maxImages, stage);
     if (!pages.length) fail('INVALID_ARGUMENT', 'pages must select at least one page.');
     if (pages.length > maxImages) {
       throw new DocumentError('DOCUMENT_TOO_LARGE',

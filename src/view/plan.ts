@@ -41,7 +41,7 @@ function invalid(message: string): never {
 function structuralSelection(args: TextQuery, caps: AdapterCaps): Selector {
   if (args.pages !== undefined) {
     if (args.range !== undefined) invalid('pages and range are mutually exclusive');
-    const intervals = parseIntervals(typeof args.pages === 'string' && args.pages.trim() === 'all' ? '1-' : args.pages, 'pages');
+    const intervals = parseIntervals(args.pages, 'pages');
     const first = intervals[0]!;
     if (intervals.at(-1)!.end !== Infinity) pageNumbers(intervals, caps.maxDocumentPages);
     return { kind: 'pages', intervals, single: intervals.length === 1 && first.start === first.end ? first.start : undefined };

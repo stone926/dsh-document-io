@@ -21,6 +21,7 @@ import { HostDocumentError, toHostError } from './errors.js';
 import type { ReadRequest, ToolArgs } from './request.js';
 import { normalizeSelection } from '../selection.js';
 import { formatReference } from '../view/worksheet-reference.js';
+import { pageNumbers, parseIntervals } from '../view/intervals.js';
 import { imageView } from '../view/image-spec.js';
 import { parseReadRequest, requireArguments, validateDpi, validatePath } from './request.js';
 import { planReadWithChangeNotice } from './read-change.js';
@@ -379,9 +380,12 @@ export function createImageDefinition(
       const args = requireArguments(input, parameters.properties);
       validatePath(args.file_path);
       if (!documentFormat(args.file_path) && !looksLikeDocioPath(args.file_path)) {
-        const normalizedPages = typeof args.pages === 'string' ? args.pages.trim() : args.pages;
-        if ((normalizedPages !== undefined && normalizedPages !== '1') || args.dpi !== undefined || args.sheet !== undefined || args.range !== undefined) {
-          throw new HostDocumentError('INVALID_ARGS', 'ordinary images accept only pages="1"');
+        if (args.dpi !== undefined || args.sheet !== undefined || args.range !== undefined) {
+          throw new HostDocumentError('INVALID_ARGS', 'ordinary images accept only a page selection for page 1');
+        }
+        if (args.pages !== undefined) {
+          try { pageNumbers(parseIntervals(args.pages, 'pages'), 1, 'inspect', 1); }
+          catch (error) { throw toHostError(error); }
         }
         const { pages: _pages, ...nativeArgs } = args;
         return original.execute(nativeArgs, exec);

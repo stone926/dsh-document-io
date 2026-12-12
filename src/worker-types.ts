@@ -16,7 +16,7 @@ export interface WorkerRequestData {
   format?: string;
   backend?: string;
   page?: number;
-  pages?: readonly number[] | 'all';
+  pages?: import('./view/pages.js').PageSelection;
   maxImages?: number;
   maxTotalBytes?: number;
   slidePages?: readonly number[];

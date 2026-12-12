@@ -9,7 +9,7 @@ import { withRecoveryMode } from './recovery-policy.js';
 
 interface Request extends WorkerFrame {
   format?: string; config: PdfNativeConfig & PdfRasterConfig;
-  source?: string; outputDir?: string; page?: number; pages?: readonly number[] | 'all'; maxImages?: number; maxTotalBytes?: number;
+  source?: string; outputDir?: string; page?: number; pages?: import('./view/pages.js').PageSelection; maxImages?: number; maxTotalBytes?: number;
   parserFingerprint?: string;
   backend?: string; renderFingerprint?: string; crop?: Crop; pageLimit?: boolean; expectedPageCount?: number;
 }

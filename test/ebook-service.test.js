@@ -84,7 +84,7 @@ test('ebook extension detection and shared selectors reject unsupported fixed pa
   assert.equal(documentFormat('book.awz3'), undefined);
   await assert.rejects(service.readResource({ ...args, page: 1 }), { code: 'DOCUMENT_PAGE_TEXT_UNAVAILABLE' });
   await assert.rejects(service.renderResource(args), { code: 'DOCUMENT_PAGE_TEXT_UNAVAILABLE' });
-  await assert.rejects(service.exportResource({ ...args, exportFormat: 'png', pages: 'all' }), { code: 'DOCUMENT_PAGE_TEXT_UNAVAILABLE' });
+  await assert.rejects(service.exportResource({ ...args, exportFormat: 'png', pages: '1-' }), { code: 'DOCUMENT_PAGE_TEXT_UNAVAILABLE' });
   await assert.rejects(service.readResource({ ...args, selection: { sheet: 'Sheet1' } }), { code: 'INVALID_ARGS' });
 });
 

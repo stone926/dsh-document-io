@@ -1,3 +1,4 @@
+import { resolvePages } from '../dist/view/pages.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { zipSync, strToU8 } from 'fflate';
@@ -917,7 +918,7 @@ test('layout failure recovery is readable and never retries the failed renderer'
 test('rendered Word PNG export uses unified page naming and audit evidence when requested',async t=>{
  const {service}=await setup(t,undefined,fixtureOffice),input=source();
  service.resources.word.renderBatch=async(bound,requested)=>({
-  items: (requested === 'all' ? [1, 2] : requested).map(page => ({
+  items: resolvePages(requested, 2, 2).map(page => ({
    image: Buffer.from('png'), width: 100, height: 200, page,
    resourceUri: service.resources.registry.uri(bound.state.mount, `layout/pages/${page}/image.png`),
    source: service.resources.sourceDto(bound.state, bound.version),
@@ -947,7 +948,7 @@ test('Word freezes layout pages at document-image resolution and bounds whole PN
  service.rendererWorker=new PdfWorker(service.config,service.root);
  const pdf=pdfDocumentBytes([[],[{commands:'0 0 1 rg 0 0 96 72 re f'}]],{mediaBox:[0,0,96,72]});
  service.officePdf.convert=async()=>({pdf});
- await assert.rejects(service.exportResource({...args,exportFormat:'png',pages:'all'}),{code:'DOCUMENT_TOO_LARGE'});
+ await assert.rejects(service.exportResource({...args,exportFormat:'png',pages:'1-'}),{code:'DOCUMENT_TOO_LARGE'});
  const first=await service.renderResource({...args,page:2,imageLimits:{maxImageDimension:8}});
  assert.deepEqual([first.width,first.height],[96,72]);
  const replay=await service.renderResource({...args,resourceUri:first.resourceUri});
@@ -993,7 +994,7 @@ test('native Word images rebind the existing alias to the current Host and a fro
 
 test('Word PNG export enforces cumulative artifact byte budget during batch render', async t=>{
  const {service}=await setup(t,undefined,fixtureOffice);
- const args={source:source(),format:'docx',exportFormat:'png',pages:'all'};
+ const args={source:source(),format:'docx',exportFormat:'png',pages:'1-'};
  service.resources.word.ensureLayout=async bound=>({...bound.state,word:{...bound.state.word,layout:{pageCount:5,pdfArtifact:'layout.pdf',warnings:[],fingerprint:'fp'}}});
  const originalBytes=service.resources.registry.bytes.bind(service.resources.registry);
  service.resources.registry.bytes=async(state,name,...rest)=>name==='layout.pdf'?Buffer.from('%PDF-synthetic'):originalBytes(state,name,...rest);

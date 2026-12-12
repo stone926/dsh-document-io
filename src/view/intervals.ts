@@ -16,7 +16,7 @@ export function intervalsOf(indices: readonly number[]): Interval[] {
   return ranges;
 }
 
-export function parseIntervals(value: unknown, name: 'lines' | 'pages', stage = 'inspect', closed = false): Interval[] {
+export function parseIntervals(value: unknown, name: 'lines' | 'pages', stage = 'inspect'): Interval[] {
   const invalid = (reason: string): never => {
     throw new DocumentError('INVALID_ARGS', name + ' ' + reason, { stage });
   };
@@ -25,8 +25,8 @@ export function parseIntervals(value: unknown, name: 'lines' | 'pages', stage = 
   }
   const parsed = value.split(',').map(part => {
     const match = /^([1-9]\d*)?(?:\s*-\s*([1-9]\d*)?)?$/u.exec(part.trim());
-    if (!match || (!match[1] && !match[2]) || (closed && (!match[1] || (part.includes('-') && !match[2])))) {
-      return invalid('must contain positive numbers and ' + (closed ? 'closed ' : '') + 'ranges');
+    if (!match || (!match[1] && !match[2])) {
+      return invalid('must use 1-based ranges, e.g. "3", "-5", "2,4-6", "8-" or "1-" for all');
     }
     const start = Number(match[1] ?? 1);
     const open = part.includes('-') && !match[2];

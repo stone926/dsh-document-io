@@ -109,7 +109,7 @@ test('progressive slides retain figure routes and exported images when the deck 
   const leaf = await app.readResource({ ...args, resourceUri: deck.root + '/slides/5/reading.txt' });
   assert.ok(leaf.lines.some(line => line.text === '[figure slides/5/figures/1/image.png]'));
   assert.deepEqual((await app.renderResource({ ...args, resourceUri: deck.root + '/slides/5/figures/1/image.png' })).image, png);
-  const exported = await app.exportResource({ ...args, exportFormat: 'html', pages: 'all', include_assets: true });
+  const exported = await app.exportResource({ ...args, exportFormat: 'html', pages: '1-', include_assets: true });
   assert.equal(exported.assetRecords.filter(asset => asset.status === 'available').length, 42);
   assert.equal(exported.mainFiles[0].data.toString().match(/<img /gu)?.length, 42);
   const narrow = await service(t, deckBytes, { readMaxLineLength: 48 });
@@ -490,13 +490,25 @@ test('cold text and JSON PPTX exports materialize their selected slide without a
   assert.deepEqual(calls, [2]);
 });
 
+test('open slide exports use the source count and preserve full slide records', async t => {
+  const cold = await service(t, file(false, undefined, true));
+  const read = pages => cold.app.exportResource({ ...cold.args, exportFormat: 'json', pages, include_assets: true });
+  const tail = await read('2-');
+  assert.deepEqual(JSON.parse(tail.mainFiles[0].data).slides.map(slide => slide.slide), [2, 3]);
+  assert.deepEqual((await read('2-3')).mainFiles, tail.mainFiles);
+  const mixed = await read('3-,-1');
+  assert.deepEqual(JSON.parse(mixed.mainFiles[0].data).slides.map(slide => slide.slide), [1, 3]);
+  await assert.rejects(read('4-'), { code: 'DOCUMENT_PAGE_OUT_OF_RANGE' });
+  await assert.rejects(read('all'), { code: 'INVALID_ARGS' });
+});
+
 test('all and sparse PPTX exports submit one child parse and preserve isolated single-slide evidence', async t => {
   const whole = await service(t, file());
   await whole.app.resources.bind(whole.args);
   let publications = 0;
   const registry = whole.app.resources.registry, locked = registry.locked.bind(registry);
   registry.locked = async (...args) => { publications++; return locked(...args); };
-  const all = await whole.app.exportResource({ ...whole.args, exportFormat: 'json', pages: 'all', include_assets: true });
+  const all = await whole.app.exportResource({ ...whole.args, exportFormat: 'json', pages: '1-', include_assets: true });
   assert.deepEqual(whole.calls, [undefined]);
   assert.equal(publications, 1);
   assert.deepEqual(JSON.parse(all.mainFiles[0].data).slides.map(slide => slide.slide), [1, 2]);
@@ -518,6 +530,8 @@ test('all and sparse PPTX exports submit one child parse and preserve isolated s
   assert.deepEqual(warm.mainFiles, selected.mainFiles);
   assert.deepEqual(warm.assetFiles, selected.assetFiles);
   assert.deepEqual(childParses, [[1, 3]]);
+  const open = await sparse.app.exportResource({ ...sparse.args, exportFormat: 'json', pages: '-1,3-', include_assets: true });
+  assert.deepEqual(open.mainFiles, selected.mainFiles);
   const singleton = await sparse.app.exportResource({ ...sparse.args, exportFormat: 'json', pages: '3' });
   assert.deepEqual(JSON.parse(singleton.mainFiles[0].data).slides, [records[1]]);
   assert.deepEqual(childParses, [[1, 3], 3]);
@@ -791,7 +805,7 @@ for (const tablePreview of [false, true]) test(`whole-presentation ${tablePrevie
   const second = await service(t, bytes, { maxArtifactBytes: 45 * 1024 });
   const whole = await first.app.readResource({ ...first.args, limit: 200 });
   assert.ok(whole.references.some(item => item.kind === 'image' && item.status === 'unavailable' && item.reason === 'embedded-image-total-byte-budget'));
-  const group = await first.app.exportResource({ ...first.args, exportFormat: 'text', pages: 'all', include_assets: true, includeEvidence: true });
+  const group = await first.app.exportResource({ ...first.args, exportFormat: 'text', pages: '1-', include_assets: true, includeEvidence: true });
   assert.equal(group.coverage.assets, 'partial');
   assert.ok(!group.assetRecords.some(record => record.sourceRoute === 'slides/2/figures/1/image.png' && record.status === 'available'));
   if (tablePreview) {
@@ -806,7 +820,7 @@ for (const tablePreview of [false, true]) test(`whole-presentation ${tablePrevie
   const early = await second.app.readResource({ ...second.args, page: 2, limit: 200 });
   const wholeAfterPage = await second.app.readResource({ ...second.args, limit: 200 });
   assert.deepEqual(wholeAfterPage, whole);
-  const groupAfterPage = await first.app.exportResource({ ...first.args, exportFormat: 'text', pages: 'all', include_assets: true, includeEvidence: true });
+  const groupAfterPage = await first.app.exportResource({ ...first.args, exportFormat: 'text', pages: '1-', include_assets: true, includeEvidence: true });
   assert.deepEqual(groupAfterPage.mainFiles, group.mainFiles);
   assert.deepEqual(groupAfterPage.assetFiles, group.assetFiles);
   assert.deepEqual(early, page);
