@@ -75,8 +75,8 @@ export async function nativePdfHealth(config: PdfNativeConfig = {}) {
     declarations: 'pdf-source-declarations-v1', rasterRegions: 'bounded soft-mask geometry near native text',
     vectorRegions: 'bounded page-space path geometry and diagram topology',
     missingRangeGlyphs: 'recover indexed Unicode or mark unknown', clip: 'page and graphics-state bounds, including rotated pages',
-    order: 'evidenced-framed-panels-horizontal-flow-numbered-list-or-native-body-with-evidenced-marginal-lines', puaPolicy: pdfPuaPolicy(),
-    layout: 'independently framed panels in row-major order; evidenced single horizontal flow or aligned numbered list in vertical order; evidenced horizontal Chinese glyph order; filled-rule table grid; evidenced marginal metadata separated' };
+    order: 'evidenced-framed-panels-horizontal-flow-numbered-list-form-labels-or-native-body-with-evidenced-marginal-lines', puaPolicy: pdfPuaPolicy(),
+    layout: 'independently framed panels in row-major order; evidenced single horizontal flow or aligned numbered list in vertical order; geometrically anchored form labels; evidenced horizontal Chinese glyph order; filled-rule table grid; evidenced marginal metadata separated' };
   const versions = { node: process.versions.node, pdfium: runtime.identity };
   const fingerprint = createHash('sha256').update(JSON.stringify({ versions, runtime: { platform: process.platform, machine: process.arch,
     fontPolicy: runtime.fontPolicy },

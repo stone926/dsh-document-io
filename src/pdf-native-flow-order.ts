@@ -104,6 +104,50 @@ const scoreRow = /^\s*(?:No\.\s*)?(\d{1,3})[.)]?\s+\((\d{1,4})\)\s*$/iu;
 const scoreHeader = /^\s*(?:Questions?|Items?)\s*\((?:pts\.?|points)\)\s+Score\s*$/iu;
 const scoreTotal = /^\s*Total\s*\((\d{1,5})\)\s*$/iu;
 
+const prompt = /^\s*(?:(?:question|problem|exercise|task)\s+\d+[.:)]?|第\s*\d+\s*题[.：:]?)\s*$/iu;
+const fillIn = /^\s*[\p{L}\p{N} ]+[:：]\s*_{3,}/u;
+
+// Forms can paint a label after the prose and diagram it introduces. Move only
+// independently anchored labels; diagram runs stay in their original order.
+export function detachedFormOrder<T extends FlowLine & { text: string }>(native: T[], positioned: PositionedLine<T>[]) {
+  if (native.length !== positioned.length || !native.some(line => prompt.test(line.text))) return;
+  const rows = groupRows(positioned);
+  const indices = new Map(native.map((line, index) => [line, index]));
+  const before = new Map<T, T>(), after = new Map<T, T>();
+  for (const [index, row] of rows.entries()) {
+    const label = row[0]!;
+    if (row.length !== 1 || !prompt.test(label.text) || !isHorizontal(label)) continue;
+    const adjacent = rows[index + 1]?.filter(line => line.bbox[0] < label.bbox[2] && line.bbox[2] > label.bbox[0]);
+    const prose = adjacent?.[0];
+    if (!prose || adjacent.length !== 1 || !isHorizontal(prose) || indices.get(label)! <= indices.get(prose)!) continue;
+    const em = prose.fontSize;
+    if (Math.abs(label.bbox[0] - prose.bbox[0]) > em * .5 || prose.bbox[1] - label.bbox[3] > em * 1.5
+      || prose.bbox[2] - prose.bbox[0] < 8 * em || Math.abs(label.fontSize - em) > em * .25
+      || !/\p{L}{3}/u.test(prose.text) || prompt.test(prose.text)) continue;
+    before.set(prose, label);
+  }
+  if (!before.size) return;
+  for (const row of rows) {
+    if (row.length !== 2) continue;
+    const [title, field] = [...row].sort((a, b) => a.bbox[0] - b.bbox[0]);
+    if (!title || !field || !isHorizontal(title) || !isHorizontal(field) || !fillIn.test(field.text)
+      || title.bbox[2] >= field.bbox[0] || indices.get(field)! <= indices.get(title)! + 1
+      || Math.abs(title.fontSize - field.fontSize) > title.fontSize * .15
+      || Math.abs(title.baseline.low - field.baseline.low) > title.fontSize * .15) continue;
+    after.set(title, field);
+  }
+  const moved = new Set([...before.values(), ...after.values()]);
+  const ordered: T[] = [];
+  for (const line of native) {
+    if (moved.has(line)) continue;
+    const heading = before.get(line), field = after.get(line);
+    if (heading) ordered.push(heading);
+    ordered.push(line);
+    if (field) ordered.push(field);
+  }
+  if (ordered.length === native.length) return { ordered, moved };
+}
+
 export function scoringFormOrder<T extends { text: string } & FlowLine>(native: T[], positioned: PositionedLine<T>[],
   rules: readonly PdfiumBox[] | undefined) {
   if (!rules?.length || native.length !== positioned.length || !positioned.every(isHorizontal)) return;

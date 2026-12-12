@@ -135,7 +135,8 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
     const glyphs = lineCharacters?.get(line);
     const input = lines[line - 1]!;
     if (!location?.bbox || location.contentLayer !== 'body' || location.inlineSourceRangesUtf16
-      || location.layoutEvidence === 'aligned-scoring-form' || location.layoutEvidence === 'aligned-numbered-list'
+      || location.layoutEvidence === 'aligned-scoring-form' || location.layoutEvidence === 'aligned-form-label'
+      || location.layoutEvidence === 'aligned-numbered-list'
       || tableRange && line >= tableRange[0] && line < tableRange[1]
       || symbolControlLines?.has(line)
       || mappings.has(line) || markers.has(line) || glyphFindings.has(line) || !glyphs || glyphs.map(glyph => glyph.text).join('') !== input) return;

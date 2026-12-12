@@ -218,6 +218,27 @@ test('orders a geometrically continuous horizontal flow while retaining native l
   for (const change of incompatible) assert.deepEqual(project(makePage(change)).view, ['[page 1]', ...lines]);
 });
 
+test('a detached prompt follows geometry without sorting diagram labels or crossing ambiguous rows', () => {
+  const lines = ['Worksheet', 'Read carefully.', 'Name:________', 'State your reasoning.', 'b', 'a', 'Exercise 4.'];
+  const boxes = [[10,10,90,20],[10,40,110,50],[250,10,380,20],[10,90,200,100],
+    [240,89,245,99],[20,120,25,130],[10,72,70,82]];
+  function page(change = {}) {
+    let n = 0;
+    return native(lines.join('\n'), value => {
+      if (value === '\n') { n++; return {}; }
+      return { bbox: boxes[n], horizontalBaseline: boxes[n][3], fontSize: 10, ...(n === 6 ? change : {}) };
+    });
+  }
+  const { rows, diagnostics, view } = project(page());
+  assert.deepEqual(view, ['[page 1]', lines[0], lines[2], lines[1], lines[6], lines[3], lines[4], lines[5]]);
+  assert.equal(rows[4][1].sourceLine, 7);
+  assert.equal(rows[4][1].layoutEvidence, 'aligned-form-label');
+  assert.equal(diagnostics.layout.order, 'body-and-aligned-form-labels');
+  for (const change of [{ horizontalBaseline: undefined }, { bbox: [190,72,250,82] }, { bbox: [10,52,70,62] }]) {
+    assert.deepEqual(project(page(change)).view, ['[page 1]', ...lines]);
+  }
+});
+
 test('repositions detached numbered-list labels only where intact rows corroborate their alignment', () => {
   const make = (number = '2', labelLeft = 220) => {
     const texts = ['概覽', '1 開頭', number, '3 結尾', '正文'];
