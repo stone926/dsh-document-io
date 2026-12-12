@@ -1,5 +1,5 @@
 import { createPlainXmlParser, pendingTokenLimit, XmlFeed } from './xml-feed.js';
-import type { XmlFailures } from './xml-feed.js';
+import type { XmlFailures } from './xml-types.js';
 import { WordXmlProperties } from './word-xml-properties.js';
 
 export const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';

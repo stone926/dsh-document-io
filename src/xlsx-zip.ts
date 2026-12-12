@@ -6,7 +6,7 @@ import { DEFAULT_CONFIG } from './config.js';
 import { aborted, DocumentError } from './errors.js';
 import type { DocumentConfig } from './service-types.js';
 import { workbookFailures } from './xlsx-budget.js';
-import type { XmlFailures } from './xml-feed.js';
+import type { XmlFailures } from './xml-types.js';
 import { zipMemberChunks } from './zip-inflate.js';
 
 const LOCAL_SIGNATURE = 0x04034b50;

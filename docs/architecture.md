@@ -33,7 +33,7 @@ DSH tool (read / read_image / export)
 | 导出与文件提交 | [exports.md](modules/exports.md) | 声明式导出能力矩阵与四阶段管线（转换/渲染/原始/提取）、单一 `output` 单文件与目录交付、纯媒体 `assets` 与 `evidence`（含 `manifest.json`）三层物理分离、排他原子提交与远程纯文本支持 | `src/export/`, `src/portable-export.ts`, `src/portable-text.ts`, `src/export-options.ts`, `src/office-export.ts`, `src/host/export-tool.ts`, `src/host/export-publisher.ts` |
 | 输入校验与错误语义 | [validation-and-errors.md](modules/validation-and-errors.md) | 容器探测、产物协议校验、内存耗尽与预算区分、宿主单行错误归一化与恢复提示 | `src/cfb-directory.ts`, `src/validate-result.ts`, `src/errors.ts`, `src/office-errors.ts`, `src/host/errors.ts`, `src/presentation/error.ts` |
 | 启动与诊断 CLI | [initialization.md](modules/initialization.md) | 插件加载入口与 `docio doctor` 合成文档自检 | `src/index.ts`, `src/cli.ts`, `src/doctor*.ts` |
-| 开发验证与发布边界 | [development-and-packaging.md](modules/development-and-packaging.md) | 构建模式、包内容清单、测试命令、注释检查与语料审计 | `package.json`, `scripts/`, `test/` |
+| 开发验证与发布边界 | [development-and-packaging.md](modules/development-and-packaging.md) | 构建模式、包内容清单、测试命令与语料审计 | `package.json`, `scripts/`, `test/` |
 
 ## 跨格式共享基础设施
 

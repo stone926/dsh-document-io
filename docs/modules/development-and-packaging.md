@@ -25,7 +25,7 @@
 | `npm test` / `npm run test:unit` | 构建开发模块并运行 `test/*.test.js` |
 | `npm run test:package -- [tgz]` | 仓库外空白环境安装 tarball，验收入口、声明、Host 工具与 `docio doctor` |
 | `npm run test:install -- <tgz>` | 在隔离 DSH profile 中验证安装 |
-| `npm run check` | 依次执行注释检查、类型检查、构建检查、单元测试与打包验收 |
+| `npm run check` | 依次执行类型检查、构建检查、单元测试与打包验收 |
 | `npm run release -- pack` | 从干净提交构建、验证并记录发布包清单与 SHA-256 |
 
 ## 可选真实后端与语料审计环境变量

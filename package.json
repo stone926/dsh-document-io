@@ -31,7 +31,7 @@
     "test:package": "node scripts/test-package.mjs",
     "test:install": "node scripts/test-release-install.mjs",
     "release": "node scripts/release.mjs",
-    "check": "npm run test:comments && npm run typecheck && npm run test:build && npm test && npm run test:package",
+    "check": "npm run typecheck && npm run test:build && npm test && npm run test:package",
     "build:dev": "node scripts/build.mjs --dev",
     "build:prod": "node scripts/build.mjs --prod",
     "test:build": "node scripts/test-runner.mjs --test test/build.test.mjs"

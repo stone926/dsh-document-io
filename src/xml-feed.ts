@@ -1,9 +1,5 @@
 import { SaxesParser } from 'saxes';
-
-export interface XmlFailures {
-  corrupt(message: string): never;
-  tooLarge(message: string): never;
-}
+import type { XmlFailures } from './xml-types.js';
 
 interface HandlerSlots {
   xmldeclHandler?: undefined; textHandler?: undefined; piHandler?: undefined; doctypeHandler?: undefined;
