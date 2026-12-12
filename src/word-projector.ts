@@ -803,7 +803,8 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
     }
     const lines = [
       `Source issues: ${ctx.graph.issues.length}; grouped by reading impact and code.`,
-      ...summary.map(group => `${group.impact} ${group.severity} ${group.code}: ${group.count} occurrences; ${group.sourceIds.length} source objects`), '', 'Details:',
+      ...summary.map(group => `${group.impact} ${group.severity} ${group.code}: ${group.count} occurrence${group.count === 1 ? '' : 's'}; `
+        + `${group.sourceIds.length} source object${group.sourceIds.length === 1 ? '' : 's'}`), '', 'Details:',
       ...ctx.graph.issues.map(issue => {
         const id = issue.sourceId ?? issue.ownerId ?? 'document', object = ctx.objects.get(id);
         const conflict = symbolConflictDetails(issue);

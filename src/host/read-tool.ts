@@ -15,7 +15,7 @@ import { renderText } from '../presentation/text.js';
 import type { DocumentDisclosureFlags } from '../presentation/window.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import { HostDocumentError, toHostError } from './errors.js';
-import { renderDocumentImage } from './image-tool.js';
+import { imageCountLimit, renderDocumentImage } from './image-tool.js';
 import { parseReadRequest, type ReadRequest } from './request.js';
 import { planReadWithChangeNotice } from './read-change.js';
 import { readArgumentsV6 } from './schemas.js';
@@ -116,7 +116,9 @@ async function readText(
     const value = await withDocumentView(service, serviceArgs, caps, view, window, binding =>
       planReadWithChangeNotice(service, serviceArgs.workspace, binding, operation.signal, notice => {
         usedDisclosure = disclosureFor(binding, notice, tool.disclosure, disclosureAgent, caps.renderDpi);
-        return deliverWindow(binding.view, { ...window, disclosure: usedDisclosure }, notice);
+        usedDisclosure.imageLimit = imageCountLimit(caps, ctx.get('attachments')?.imageLimits?.maxImagesPerMessage);
+        return deliverWindow(binding.view, { ...window, disclosure: usedDisclosure,
+          summarizeRepetitions: args.lines === undefined && args.pages === undefined && args.limit === undefined }, notice);
       }, async result => {
         assertDocioRead(result);
         if (!result.source) throw new TypeError('Missing document source');

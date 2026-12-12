@@ -16,7 +16,8 @@ export async function deliverWindow(view: ReadingView, options: ViewWindowOption
     offset: view.plan.lines[0]!.start, explicitLimit: options.limit,
     maxLines: caps.readLimit, maxBytes: caps.readMaxBytes, targetBytes: caps.documentReadBytes, signal, disclosure,
   };
-  if (view.kind === 'body') return planWindow({ ...view.reading, ...notice }, budget);
+  if (view.kind === 'body') return planWindow({ ...view.reading, ...notice },
+    { ...budget, summarizeRepetitions: options.summarizeRepetitions });
   const { operation } = view.plan;
   const reading = { ...view.reading, ...notice };
   return operation.kind === 'literal' ? planSearch(reading, { ...budget, pattern: operation.pattern })

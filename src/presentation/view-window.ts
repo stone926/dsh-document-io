@@ -6,9 +6,10 @@ import { continuation, type Position, type ViewPlan, type WindowRequest } from '
 import { project, type ViewLine } from '../view/project.js';
 import type { ViewResources, TextLeaf } from '../view/resources.js';
 import type { ViewGroup, ViewResult } from '../view/result.js';
-import { FORMULA_LEGEND_NOTE_CODE, prepareNotes, notesInWindow, selectNotes, renderNotes } from './notes.js';
+import { FORMULA_LEGEND_NOTE_CODE, readingNotes, notesInWindow, selectNotes, renderNotes, sharedPageNotes } from './notes.js';
+import { conversionNotice } from './disclosed.js';
+import { needsWordLayoutNote } from '../word-image-routes.js';
 import { selectRelated, relatedInWindow, renderRelated } from './related.js';
-import { resourcePart } from './header.js';
 import { fitReadingExcerpt } from './excerpt.js';
 import { escapeReadingLine, numberedLineBytes } from './text.js';
 import { renderView } from './view.js';
@@ -45,24 +46,25 @@ function intersects(lines: readonly ViewLine[], { start, end }: { start: number;
   return lo < lines.length && lines[lo]!.number <= end;
 }
 
-function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<string>,
+type PageNotes = Map<ViewGroup, ReturnType<typeof selectNotes>>;
+
+function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<string>, pages: PageNotes,
   disclosure?: DocumentDisclosureFlags): ViewGroup {
   const { evidence } = draft;
   const group: ViewGroup = { file_path: draft.path, totalLines: draft.total, lines, notes: [] };
   if (!lines.length && plan.lines[0]!.start > draft.total) group.outside = true;
   if (!evidence) return group;
-  const { source, part, units, facts, route, root, references } = evidence;
-  const label = resourcePart(evidence);
-  if (label) group.label = label;
+  const { part, units, facts, route, root, references } = evidence;
+  if (part) group.part = part;
   function once(key: string, note: string) {
-    if (shown.has(key)) return;
+    if (shown.has(key) || disclosure?.seenNotice?.(route, note)) return;
     group.notes.push(note);
     shown.add(key);
   }
-  if (route.startsWith('layout/pages/') && lines[0]?.number !== 1) {
+  if (needsWordLayoutNote(route, lines[0])) {
     once('layout', '(Derived Office layout. Source-object mapping unknown.)');
   }
-  if (facts.converted) once('conversion', '(Read through a converted ' + facts.converted.toUpperCase() + ' copy.)');
+  if (facts.converted) once('conversion', conversionNotice(facts.converted));
   if (facts.recalculated) once('recalculated', '(Recalculated values.)');
   const first = lines[0]?.number ?? 1, last = lines.at(-1)?.number ?? 0;
   const selected = (range: { start: number; end: number }) => lines.length ? intersects(lines, range)
@@ -73,17 +75,20 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
   const indices = new Set(visible?.spans.map(span => span.unit));
   const alerts = evidence.alerts.filter(alert => !shown.has(alert.code) && (!alert.lines?.length || alert.lines.some(selected))
     && (!alert.unit || alert.unit.kind !== visible?.kind || indices.has(alert.unit.index)));
-  const pool = prepareNotes(alerts, { format: source.format, part, unitTotal: facts.unitTotal });
+  const pool = readingNotes({ ...evidence, alerts }, disclosure?.seenNotice);
+  const page = part?.kind === 'page' || part?.kind === 'slide';
   const notes = notesInWindow(pool, { first, last, part, selected, showDocument: true,
     showFormulaLegend: disclosure?.formulaLegend !== false && !shown.has(FORMULA_LEGEND_NOTE_CODE),
-    visibleImageUnits: disclosure?.visibleImageUnits,
+    visibleImageUnits: page ? undefined : disclosure?.visibleImageUnits,
+    imageLimit: disclosure?.imageLimit,
     units: visible });
   const picked = selectNotes(notes, pool.diagnostics, evidence.diagnosticsRoute);
   for (const { code } of picked.notes) {
     if (code === FORMULA_LEGEND_NOTE_CODE || code === 'SEARCH_SCANNED_SHEETS' || code === 'SEARCH_UNREAD_SHEET_MATCH') shown.add(code);
   }
-  group.notes.push(...renderNotes(picked.notes, picked.omitted));
-  if (facts.quality === 'known-loss' && !picked.notes.length) group.notes.push('(Known losses in this reading.)');
+  if (page) pages.set(group, picked);
+  else group.notes.push(...renderNotes(picked.notes, picked.omitted));
+  if (!group.outside && facts.quality === 'known-loss' && !picked.notes.length) group.notes.push('(Known losses in this reading.)');
   if (references?.length) {
     const related = selectRelated(root, relatedInWindow(references, first, last, disclosure?.visibleImageRoutes, selected));
     const note = renderRelated(root, related.related, related.omitted);
@@ -104,6 +109,7 @@ function outputLine(row: ViewLine, caps: AdapterCaps, plain: boolean): ViewLine 
 
 export interface ViewWindowOptions extends WindowRequest {
   caps: AdapterCaps;
+  summarizeRepetitions?: boolean;
   signal: AbortSignal;
   notice?: SourceChangeNotice;
   disclosure?: DocumentDisclosureFlags;
@@ -138,10 +144,10 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
     if (lines.length || !pending) {
       drafts.push(groupOf(leaf, lines));
       slots += Math.max(1, lines.length);
-      if (leaf.kind === 'document') bytes += Buffer.byteLength(leaf.path) + 24;
+      if (leaf.kind === 'document' && lines.length) bytes += Buffer.byteLength(leaf.reading.route) + 24;
     }
     if (pending) break;
-    if (leaf.kind === 'document' && leaf.hasNext && (count >= limit || bytes >= target)) {
+    if (leaf.kind === 'document' && leaf.hasNext && (count >= limit || slots >= caps.readLimit || bytes >= target)) {
       pending = { leaf: leaf.index + 1, line: 1 };
       stop = count >= limit ? 'limit' : 'window';
       break;
@@ -156,19 +162,24 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
   function assemble(take: number): ViewResult {
     const groups: ViewGroup[] = [];
     const shown = new Set<string>();
+    const pages: PageNotes = new Map();
     let next = pending;
     for (const draft of drafts) {
       const size = Math.max(1, draft.lines.length);
-      if (take) groups.push(present(draft, draft.lines.slice(0, take), plan, shown, options.disclosure));
+      if (take) groups.push(present(draft, draft.lines.slice(0, take), plan, shown, pages, options.disclosure));
       if (take < size) {
         next = { leaf: draft.index, line: draft.lines[take]?.number ?? 1 };
         break;
       }
       take -= size;
     }
+    const notes = sharedPageNotes([...pages.values()].map(picked => picked.notes),
+      { visibleImageUnits: options.disclosure?.visibleImageUnits, imageLimit: options.disclosure?.imageLimit ?? caps.maxReadImages });
+    for (const [group, picked] of pages) group.notes.push(...renderNotes(picked.notes, picked.omitted));
     return {
       kind: 'docio-view', schemaVersion: 6, path, ...(source && { source }), ...options.notice,
       mode: operation.kind, ...(resume.find && { find: resume.find }),
+      ...(notes.length && { notes }),
       groups, window: { stop: next === pending ? stop : 'cap', next: next ? resume.next(next) : null },
     };
   }

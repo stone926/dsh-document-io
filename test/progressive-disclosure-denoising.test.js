@@ -272,13 +272,13 @@ test('P1-2a: tight-budget drop does not suppress Explore on subsequent short rea
   ]));
 
   const tight = makeAgent('tight-session');
-  const tightSearch = await callTool(tight, 'read', { file_path: 'book.pdf', find: 'x'.repeat(175) });
+  const tightSearch = await callTool(tight, 'read', { file_path: 'book.pdf', find: 'x'.repeat(185) });
   assert.equal(tightSearch.res.isError, false, tightSearch.text);
   assert.doesNotMatch(tightSearch.text, /\(Explore:/u);
 
   const followRead = await callTool(tight, 'read', { file_path: 'book.pdf', limit: 1 });
   assert.equal(followRead.res.isError, false, followRead.text);
-  assert.match(followRead.text, /\(Explore: index\.txt \[2 pages\]\)/u);
+  assert.match(followRead.text, /\(Explore: index\.txt\)/u);
 
   const thirdRead = await callTool(tight, 'read', { file_path: 'book.pdf', lines: '2-', limit: 1 });
   assert.equal(thirdRead.res.isError, false, thirdRead.text);
@@ -415,6 +415,58 @@ test('P1-4: directory export receipt avoids repeating the long directory prefix 
   assert.match(rendered, /^Assets: assets \(1 file, 796 bytes\)$/m);
   assert.match(rendered, /^Evidence: E:\\external-audit\\evidence \(manifest: E:\\external-audit\\evidence\\manifest\.json, 2 files\)$/m);
 });
+
+test('page searches summarize sparse empty runs and suggest only a runnable batch of still-unseen images', async t => {
+  const { workspace, makeAgent, callTool } = await createLoggedHost(t, { maxReadImages: 2, renderDpi: 72 });
+  await writeFile(join(workspace, 'many.pdf'), pdfDocumentBytes(
+    Array.from({ length: 19 }, (_, i) => i % 2 ? ['body ' + i] : [])));
+  const agent = makeAgent('many-scans');
+  const read = async args => {
+    const reply = await callTool(agent, 'read', { file_path: 'many.pdf', ...args });
+    assert.equal(reply.res.isError, false, reply.text);
+    return reply;
+  };
+  const first = await read({ limit: 4 });
+  assert.match(first.text, /No extractable text on pages 1, 3, 5, 7, 9, 11, 13, 15 \+2 more/u);
+  assert.match(first.text, /view="image", pages="1,3"/u);
+  assert.doesNotMatch(first.text, /image read required|scan\/no-text|pages without text layer/u);
+  const pages = '1,3,5,7,9,11,13,15,17,19';
+  const query = { pages, find: 'absent' };
+  const miss = await read(query);
+  assert.equal(miss.res.value.groups.length, 10);
+  for (const [i, group] of miss.res.value.groups.entries()) {
+    assert.equal(group.file_path, 'docio://many.pdf/versions/1/pages/' + (i * 2 + 1) + '/reading.txt');
+    assert.equal(group.part.index, i * 2 + 1);
+    assert.equal(group.totalLines, 2);
+  }
+  assert.equal(miss.text.match(/docio:\/\//gu).length, 1);
+  assert.equal(miss.text.match(/no extractable text/giu).length, 1);
+  assert.ok(miss.text.includes('(No matches on pages ' + pages + ' of 19)'));
+  assert.doesNotMatch(miss.text, /0 matching lines|End of selection|Source file_path/u);
+  const suggested = /view="image", pages="([^"]+)"/u.exec(miss.text)[1];
+  assert.equal(suggested, '1,3');
+  await read({ view: 'image', pages: suggested });
+  const remaining = await read(query);
+  assert.match(remaining.text, /view="image", pages="5,7"/u);
+  const seen = await read({ pages: suggested, find: 'absent' });
+  assert.match(seen.text, /page images already in context/u);
+  assert.doesNotMatch(seen.text, /view="image"/u);
+  const outside = await read({ ...query, lines: '9-' });
+  assert.match(outside.text, /No selected lines on pages/u);
+  assert.doesNotMatch(outside.text, /No matches|view="image"|Known losses/u);
+  const mixed = await read({ pages: '1-5', find: 'body' });
+  assert.match(mixed.text, /view, 19 pages; base/u);
+  assert.match(mixed.text, /\(Source pages\/2\/reading\.txt\)/u);
+  assert.match(mixed.text, /\(Source pages\/4\/reading\.txt\)/u);
+  assert.match(mixed.text, /pages="5"/u);
+  for (const n of [1, 3, 5]) assert.ok(mixed.text.includes('(No matches on page ' + n + ')'));
+  const short = await read({ pages: '1,3,5', lines: '1-2', limit: 2 });
+  assert.doesNotMatch(short.text, /pages 1, 3|pages="5"/u);
+  const next = await read(short.res.value.window.next);
+  assert.equal(next.res.value.groups[0].part.index, 3);
+  assert.match(next.text, /Source pages\/3\/reading\.txt/u);
+});
+
 
 test('image context deduplication suppresses redundant image suggestions only for matching source/version/page/DPI still visible in model context', async t => {
   const { workspace, makeAgent, callTool, intercept } = await createLoggedHost(t);

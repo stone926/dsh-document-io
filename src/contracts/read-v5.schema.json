@@ -73,7 +73,10 @@
         },
         "documentDisclosure": {
           "type": "string",
-          "const": "compact"
+          "enum": [
+            "compact",
+            "conversion-seen"
+          ]
         },
         "part": {
           "type": "object",
@@ -157,6 +160,19 @@
         },
         "offset": {
           "type": "integer"
+        },
+        "repetitions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "startLine": { "type": "integer" },
+              "endLine": { "type": "integer" },
+              "originalLine": { "type": "integer" }
+            },
+            "required": ["startLine", "endLine", "originalLine"]
+          }
         },
         "totalLines": {
           "type": "integer"
@@ -1123,7 +1139,10 @@
         },
         "documentDisclosure": {
           "type": "string",
-          "const": "compact"
+          "enum": [
+            "compact",
+            "conversion-seen"
+          ]
         },
         "part": {
           "type": "object",
@@ -1651,7 +1670,10 @@
         },
         "documentDisclosure": {
           "type": "string",
-          "const": "compact"
+          "enum": [
+            "compact",
+            "conversion-seen"
+          ]
         },
         "part": {
           "type": "object",

@@ -706,7 +706,7 @@ test('a PDF reading presents page spans as units and binds alerts and page image
   assert.ok(tail.references.some(reference => reference.label === 'PDF page index'));
 
   const page = await service.readResource({ ...args, page: 2 });
-  assert.deepEqual(page.lines.map(line => line.text), ['[page 2]', '[visual-only page; image read required]']);
+  assert.deepEqual(page.lines.map(line => line.text), ['[page 2]', '[visual-only page]']);
   assert.deepEqual(page.units, { kind: 'page', total: 3, exact: true, spans: [{ unit: 2, startLine: 1, endLine: 2 }] });
   assert.deepEqual(page.part, { kind: 'page', index: 2, total: 3 });
   assert.deepEqual(page.alerts.map(alert => alert.unit), [{ kind: 'page', index: 2 }]);

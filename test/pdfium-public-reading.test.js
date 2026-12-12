@@ -64,7 +64,7 @@ test('PDFium locates vector diagrams through nested Form transforms and keeps cl
   });
   const { service, args } = await setup(t, bytes);
   const reading = await service.readResource({ ...args, page: 1 });
-  assert.equal(reading.lines[1].text, '[Page has 1 vector diagram region(s). See pages/1/image.png]');
+  assert.equal(reading.lines[1].text, '[1 vector diagram region, pages/1/image.png]');
   assert.ok(reading.alerts.some(alert => alert.code === 'PDF_VISUAL_GRAPHICS_PRESENT' && alert.count === 1));
   assert.ok(reading.references.some(ref => ref.kind === 'image' && ref.uri.endsWith('/pages/1/image.png')));
   const data = await readJson(service, args, `${reading.root}/pages/1/data.json`);
@@ -74,7 +74,7 @@ test('PDFium locates vector diagrams through nested Form transforms and keeps cl
   assert.ok(control.alerts.every(alert => alert.code !== 'PDF_VISUAL_GRAPHICS_PRESENT'));
   const visualOnly = await service.readResource({ ...args, page: 3 });
   assert.deepEqual(visualOnly.lines.map(line => line.text),
-    ['[page 3]', '[Page has 1 vector diagram region(s). See pages/3/image.png]', '[visual-only page; image read required]']);
+    ['[page 3]', '[1 vector diagram region, pages/3/image.png]', '[visual-only page]']);
 });
 
 test('PDFium recognizes filled, stroked and equilibrium arrow shafts while retaining real text decoration', async t => {
@@ -355,7 +355,7 @@ test('PDFium publishes complete text and page maps in a deep workspace', async t
   assert.equal(first.facts.pagesWithoutText, 1);
   const rest = await service.readResource({ ...args, resourceUri: first.resourceUri, offset: 2 });
   assert.deepEqual(rest.lines.map(line => line.text), [
-    'AB', '\\[page 99]', '[page 2]', '[visual-only page; image read required]', '[page 3]', 'last page',
+    'AB', '\\[page 99]', '[page 2]', '[visual-only page]', '[page 3]', 'last page',
   ]);
   assert.deepEqual(rest.units.spans, [
     { unit: 1, startLine: 2, endLine: 3 }, { unit: 2, startLine: 4, endLine: 5 }, { unit: 3, startLine: 6, endLine: 7 },
@@ -858,7 +858,7 @@ test('symbolic TrueType font without Encoding or ToUnicode mappings triggers PDF
   const result = await service.readResource(args);
   assert.ok(result.alerts.some(alert => alert.code === 'PDF_FONT_ENCODING_UNVERIFIED' && alert.unit?.index === 1));
   assert.equal(result.facts.quality, 'known-loss');
-  assert.ok(result.lines.some(line => line.text.includes('[unresolved font code 0x21]')));
+  assert.ok(result.lines.some(line => line.text.includes('[?0x21]')));
 });
 
 test('parallel chunk extraction on a 130-page PDF produces identical ordered output to single-page extraction', async t => {

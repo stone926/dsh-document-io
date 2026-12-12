@@ -1,7 +1,7 @@
 const READ_DESCRIPTION_SUFFIX =
   ' Reading returns numbered lines ("N: text"); parenthesized lines are tool notes, never document text. '
-  + 'Use lines for ranges, find to find text, and copy Next to continue. '
-  + 'Resolve relative paths under the printed docio root. Embedded and /versions/N roots accept all selectors.';
+  + 'Use lines for ranges or to expand repeated notes and page markers, find to search, and copy Next to continue. '
+  + 'Resolve relative paths under the printed docio root or base. Embedded and /versions/N roots accept all selectors.';
 
 export function readToolDescription(originalDescription: string, _navigation = false): string {
   return originalDescription + READ_DESCRIPTION_SUFFIX;

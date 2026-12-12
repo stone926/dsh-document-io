@@ -86,7 +86,7 @@ export function renderExplore(explore: readonly ExploreResource[] | undefined): 
     return undefined;
   }
   const parts = explore.map(({ route, summary }) =>
-    `${escapeLine(route)} [${escapeLine(truncate(summary, 60))}]`);
+    escapeLine(route) + (summary ? ` [${escapeLine(truncate(summary, 60))}]` : ''));
   return `(Explore: ${parts.join('; ')})`;
 }
 

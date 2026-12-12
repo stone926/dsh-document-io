@@ -199,7 +199,7 @@ test('direct text/Markdown/HTML/JSON export shares the native representation wit
   const input = { source: source(), format: 'pdf' };
   await service.readResource(input);
   const text = await service.exportResource({ ...input, exportFormat: 'text' });
-  assert.equal(text.mainFiles[0].data.toString(), '[page 1]\none\n[page 2]\n[visual-only page; image read required]\n\n[page 3]\nthree\n');
+  assert.equal(text.mainFiles[0].data.toString(), '[page 1]\none\n[page 2]\n[visual-only page]\n\n[page 3]\nthree\n');
   const markdown = await service.exportResource({ ...input, exportFormat: 'markdown' });
   assert.match(markdown.mainFiles[0].data.toString(), /^\[page 1\]\none/);
   const html = await service.exportResource({ ...input, exportFormat: 'html' });

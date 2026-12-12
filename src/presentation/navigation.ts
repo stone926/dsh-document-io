@@ -7,13 +7,14 @@ import { codePointLength, quote } from './escape.js';
 import { fitReadingExcerpt } from './excerpt.js';
 import { footerLimit, resumeArguments } from './footer.js';
 import { isDocumentReading, renderHeader } from './header.js';
-import { isQueryScopedNote, notesInWindow, prepareNotes, renderNotes, selectNotes, type NotePool } from './notes.js';
+import { isQueryScopedNote, notesInWindow, readingNotes, renderNotes, selectNotes, type NotePool } from './notes.js';
 import { renderExplore, selectExplore } from './related.js';
 import {
   assertEnvelope, envelopeBytes, escapeReadingLine, fitPrefix, numberedLineBytes, readingPreamble,
   renderEnvelope, renderGroupedEnvelope, type Envelope,
 } from './text.js';
 import type { DocumentDisclosureFlags } from './window.js';
+import { headerDisclosure } from './disclosed.js';
 
 export interface NavigationOptions {
   maxLines?: number;
@@ -113,7 +114,8 @@ function footer(value: DocioNavigationValue): string {
   if (restart) {
     hints.push(`started at line ${scanned.from}; use ${resumeArguments(resourceUri, '1-')} to search from start`);
   }
-  if (value.facts.pagesWithoutText) {
+  if (value.facts.pagesWithoutText && value.documentDisclosure === 'compact'
+    && !value.notes.some(note => note.code === 'PDF_NO_NATIVE_TEXT')) {
     hints.push(`${value.facts.pagesWithoutText} page${value.facts.pagesWithoutText === 1 ? '' : 's'} without text layer`);
   }
   if (value.facts.visualOnlyObjectCount) {
@@ -137,13 +139,13 @@ function footer(value: DocioNavigationValue): string {
 function navigationEnvelope(value: DocioNavigationValue): Envelope {
   const { changes, changeLength, limit } = readingPreamble(value);
   const showDocument = isDocumentReading(value) && value.documentDisclosure !== 'compact';
-  const part = navigationPart(value, renderHeader(value, false), limit - changeLength);
+  const part = navigationPart(value, renderHeader(value), limit - changeLength);
   const explore = renderExplore(value.explore);
   return {
     path: value.source.displayPath,
     preamble: [
       ...changes,
-      renderHeader(value, value.notes.length > 0, part),
+      renderHeader(value, value.notes, part),
       ...(explore ? [explore] : []),
       ...renderNotes(value.notes, value.omitted, showDocument),
     ],
@@ -167,13 +169,14 @@ function navigationNotes(
   selection: NavigationSelection,
   pool: NotePool,
   compact: boolean,
-  disclosure: { header: boolean; explore: boolean; notes: boolean; visibleImageUnits?: ReadonlySet<string> },
+  disclosure: DocumentDisclosureFlags,
   zeroMatches = false,
 ): { notes: NavigationNotes; explore: import('../read-window-types.js').ExploreResource[] } {
   const eligible = notesInWindow(pool, {
     first: 1, last: frozen.totalLines, part: frozen.part, units: frozen.units,
     showDocument: disclosure.notes, showFormulaLegend: false,
     visibleImageUnits: disclosure.visibleImageUnits,
+    imageLimit: disclosure.imageLimit,
   }).filter(note => {
     if (note.code === 'SEARCH_UNREAD_SHEET_MATCH') return true;
     if (note.code === 'SEARCH_SCANNED_SHEETS') return zeroMatches || disclosure.notes;
@@ -186,9 +189,7 @@ function navigationNotes(
   });
   const { changeLength, limit } = readingPreamble(frozen);
   const available = limit - changeLength;
-  const headerValue = isDocumentReading(frozen) && !disclosure.header
-    ? { ...frozen, documentDisclosure: 'compact' as const } : frozen;
-  const header = renderHeader(headerValue, false, navigationPart(selection, renderHeader(headerValue, false), available));
+  const header = renderHeader(frozen, [], navigationPart(selection, renderHeader(frozen), available));
   const afterHeader = available - 1 - codePointLength(header);
   const explore = compact || !disclosure.explore ? [] : selectExplore(frozen.explore, Math.max(0, afterHeader));
   const exploreLine = renderExplore(explore);
@@ -275,9 +276,12 @@ export async function planNavigation(
     explore: documentReading && (options.disclosure ? options.disclosure.explore : baseDisclose),
     notes: documentReading && (options.disclosure ? options.disclosure.notes : baseDisclose),
     visibleImageUnits: options.disclosure?.visibleImageUnits,
+    imageLimit: options.disclosure?.imageLimit,
+    seenNotice: options.disclosure?.seenNotice,
   };
-  const compactDisclosure = documentReading && !disclosure.header;
-  const pool = prepareNotes(frozen.alerts, { format: source.format, part, unitTotal: facts.unitTotal });
+  const headerState = headerDisclosure(frozen, documentReading && !disclosure.header && !disclosure.notes, disclosure.seenNotice);
+  const headerValue = { ...frozen, ...headerState };
+  const pool = readingNotes(frozen, options.disclosure?.seenNotice);
 
   function result(
     shown: NavigationLine[],
@@ -290,7 +294,7 @@ export async function planNavigation(
       ...(sourceChanged && { sourceChanged }),
       ...(versionHistoryHelp && { versionHistoryHelp }),
       ...(frozen.sheetReorderedNote && { sheetReorderedNote: frozen.sheetReorderedNote }),
-      ...(compactDisclosure ? { documentDisclosure: 'compact' as const } : {}),
+      ...headerState,
       ...(details.explore.length ? { explore: details.explore } : {}),
       ...(part ? { part } : {}),
       scanned: { from: offset, to }, lines: shown, notes: details.notes.notes, omitted: { ...details.notes.omitted, related: 0 },
@@ -314,7 +318,7 @@ export async function planNavigation(
   }
 
   const zeroMatches = selection.kind === 'docio-search' && lines.length === 0;
-  const notes = navigationNotes(frozen, selection, pool, false, disclosure, zeroMatches);
+  const notes = navigationNotes(headerValue, selection, pool, false, disclosure, zeroMatches);
   let count = lines.length;
   for (;;) {
     const fitted = attempt(lines.slice(0, count), notes, prefixBytes[count]!);
@@ -327,7 +331,7 @@ export async function planNavigation(
     count = Math.max(1, Math.min(count - 1, fitPrefix(prefixBytes, fitted.room)));
   }
 
-  const deferred = navigationNotes(frozen, selection, pool, true, disclosure, zeroMatches);
+  const deferred = navigationNotes(headerValue, selection, pool, true, disclosure, zeroMatches);
   const compact = attempt(lines.slice(0, count), deferred, prefixBytes[count]!);
   if (compact.value) {
     return compact.value;

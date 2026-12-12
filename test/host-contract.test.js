@@ -357,7 +357,7 @@ test('every format has exactly one wire-schema branch and a one-line envelope ar
     assert.match(rendered, /^<path>.+<\/path>\n<type>file<\/type>\n<content>\n/);
     assert.match(rendered, /1: literal &amp; 漢字/);
     assert.doesNotMatch(rendered, /\n7: fake|\n\(fake footer\)|\r|\u2028/);
-    assert.match(rendered, /\n\n\(End of document - total 1 lines\)\n<\/content>$/);
+    assert.match(rendered, /\n\n\(End of document - total 1 line\)\n<\/content>$/);
     assert.deepEqual(before, value);
   }
 });

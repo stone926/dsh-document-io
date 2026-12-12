@@ -5,6 +5,7 @@ import type { DocumentDisclosureFlags } from '../presentation/window.js';
 import type { PendingDelivery, SessionDisclosureTracker } from './session-disclosure.js';
 import { isDocumentReading, renderHeader } from '../presentation/header.js';
 import { shouldOmitHeader } from '../presentation/text.js';
+import { renderNotes } from '../presentation/notes.js';
 import { parseResourceUri } from '../resource-uri.js';
 
 export function disclosureFor(binding: BoundView, notice: SourceChangeNotice, tracker: SessionDisclosureTracker | undefined,
@@ -37,18 +38,13 @@ export function pendingReading(value: TextResult, flags: DocumentDisclosureFlags
   const document = isDocumentReading(value);
   const disclosedHeader = document && !!flags?.header && value.documentDisclosure !== 'compact';
   const headerText = disclosedHeader && value.kind === 'docio-text' && !shouldOmitHeader(value, !!flags?.notes)
-    ? renderHeader(value, value.notes.length > 0) : undefined;
-  const hasLegend = (recalculated: boolean, text: string) =>
-    value.notes.some(note => note.code === 'WORKBOOK_FORMULA_LEGEND' && (note.params?.recalculated === true) === recalculated)
-    || (value.kind === 'docio-text' && value.lines.some(line => line.text.includes(text)));
+    ? renderHeader(value, value.notes) : undefined;
+  const documentNotes = document && flags?.notes && !value.omitted.notes
+    ? renderNotes(value.notes, value.omitted, value.documentDisclosure !== 'compact') : undefined;
   return {
     ...pending, route: value.route, isDocumentReading: document, disclosedHeader, headerText,
     hasExplore: !!value.explore?.length,
-    disclosedNotes: document && !!flags?.notes && !value.omitted.notes,
-    hasDocNotesOrDiagnostics: value.notes.some(note => note.scope === 'document')
-      || !!(value.omitted.diagnostics && value.omitted.diagnosticsRoute),
-    hasFormulaLegend: hasLegend(false, 'cachedValue{=FORMULA}'),
-    hasRecalcFormulaLegend: hasLegend(true, 'recalculatedValue{=FORMULA}'),
+    documentNotes,
     lineSpan: value.kind === 'docio-text' && value.lines.length
       ? { start: value.lines[0]!.number, end: value.lines.at(-1)!.number } : undefined,
   };

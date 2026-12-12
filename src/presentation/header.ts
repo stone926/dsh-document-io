@@ -1,4 +1,6 @@
-import type { DocioTextValue } from '../read-window-types.js';
+import type { DocioTextValue, ReadingLine, ReadingNote } from '../read-window-types.js';
+import { needsWordLayoutNote } from '../word-image-routes.js';
+import { conversionField } from './disclosed.js';
 import type { SourceChangeNotice, SourceDto } from '../resource-types.js';
 import { isResourceRoute, resourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { codePointLength, escapeLine, quote, truncate } from './escape.js';
@@ -24,7 +26,8 @@ export function sourceChangeNotes(value: SourceChangeNotice & { source: SourceDt
   return notes;
 }
 
-type HeaderValue = Pick<DocioTextValue, 'source' | 'part' | 'route' | 'facts' | 'root' | 'documentDisclosure'>;
+type HeaderValue = Pick<DocioTextValue, 'source' | 'part' | 'route' | 'facts' | 'root' | 'documentDisclosure'>
+  & { lines?: readonly (ReadingLine | string)[] };
 
 export function displayResourceRoot(value: Pick<HeaderValue, 'source' | 'root'>): string {
   const root = value.root.endsWith('/') ? value.root.slice(0, -1) : value.root;
@@ -91,7 +94,7 @@ function documentNoun(format: string): string {
 
 export function renderHeader(
   value: HeaderValue,
-  notesShown: boolean,
+  notes: readonly ReadingNote[] = [],
   viewPart?: string,
 ): string {
   const format = value.source.format;
@@ -99,19 +102,19 @@ export function renderHeader(
   const fields = [
     `${isDocumentFormat(format) ? format : quote(format, 60)} ${documentNoun(format)}`,
   ];
+  const facts = value.facts;
+  if (facts.converted && !value.documentDisclosure) {
+    fields.push(conversionField(facts.converted));
+  }
   const part = resourcePart(value) ?? (compactDocument ? undefined : rootPart(value));
   if (part) {
     fields.push(part);
   }
-  if (value.route.startsWith('layout/pages/')) fields.push('derived Office layout, source-object mapping unknown');
+  if (needsWordLayoutNote(value.route, value.lines?.[0])) fields.push('derived Office layout, source-object mapping unknown');
   if (viewPart) {
     fields.push(viewPart);
   }
-  const facts = value.facts;
   if (!compactDocument) {
-    if (facts.converted) {
-      fields.push(`read through a converted ${facts.converted.toUpperCase()} copy`);
-    }
     if (facts.visualOnlyObjectCount) {
       if (facts.uniqueVisualObjectCount && facts.uniqueVisualObjectCount < facts.visualOnlyObjectCount) {
         fields.push(`${facts.uniqueVisualObjectCount} unique visual asset${facts.uniqueVisualObjectCount === 1 ? '' : 's'} (${facts.visualOnlyObjectCount} inline occurrences) outside the text`);
@@ -122,11 +125,8 @@ export function renderHeader(
     if (facts.drawingsNotExtracted) {
       fields.push(`${facts.drawingsNotExtracted} drawing${facts.drawingsNotExtracted === 1 ? '' : 's'} not extracted`);
     }
-    if (facts.pagesWithoutText) {
-      const redundantSinglePage = value.part?.kind === 'page' && notesShown && facts.pagesWithoutText === 1;
-      if (!redundantSinglePage) {
-        fields.push(`${facts.pagesWithoutText} page${facts.pagesWithoutText === 1 ? '' : 's'} without text layer`);
-      }
+    if (facts.pagesWithoutText && !notes.some(note => note.code === 'PDF_NO_NATIVE_TEXT')) {
+      fields.push(`${facts.pagesWithoutText} page${facts.pagesWithoutText === 1 ? '' : 's'} without text layer`);
     }
   }
   if (facts.recalculated) {
@@ -135,7 +135,7 @@ export function renderHeader(
   if (!compactDocument) {
     const hasFact = facts.converted || facts.visualOnlyObjectCount || facts.drawingsNotExtracted
       || facts.pagesWithoutText || facts.recalculated;
-    if (facts.quality === 'known-loss' && !hasFact && !notesShown) {
+    if (facts.quality === 'known-loss' && !hasFact && !notes.length) {
       fields.push('known losses in this reading');
     }
   }

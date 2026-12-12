@@ -17,7 +17,7 @@ import { PDF_SCRIPT_JOIN_RULE } from './pdf-native-split-script.js';
 import { pdfSoftHyphenGlyph } from './pdf-native-projection.js';
 import { PdfPanelValidation } from './pdf-native-panel-validation.js';
 import { pdfRasterRegionNote } from './pdf-native-raster-regions.js';
-import { MAX_PDF_VECTOR_REGIONS, pdfSparseTextNote, PDF_VECTOR_NOTE_REASON, PDF_VISUAL_GRAPHICS_CODE, pdfVectorDiagramAlert, pdfVectorDiagramNote, pdfVisualGraphicsNote } from './pdf-native-visual-coverage.js';
+import { MAX_PDF_VECTOR_REGIONS, pdfSparseTextNote, PDF_VECTOR_NOTE_REASON, PDF_VISUAL_GRAPHICS_CODE, PDF_VISUAL_ONLY_MARKER, pdfVectorDiagramAlert, pdfVectorDiagramNote, pdfVisualGraphicsNote } from './pdf-native-visual-coverage.js';
 import { pdfTableCellCovers, pdfTableCellProjector, renderPdfTableRow, tableCoversSource, type PdfTableCells, type PdfTableCellSpans } from './pdf-native-ruled-table.js';
 import { validCffGlyphEvidence, validPdfCffRecovery, validPdfFontRecovery, validPdfGlyphSource, validatePdfDeclarationCoverage, validatePdfDeclarations } from './pdf-declaration-validation.js';
 import { decodeSymbol, isPuaCode, symbolFontTable, symbolMarker } from './symbol-maps.js';
@@ -373,7 +373,7 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
         openFigure = undefined;
       }
       else if (mapping.origin === 'generated') requireProtocol((mapping.reason === 'layout-region-marker' && ['page-note', 'page-margin', 'page-metadata'].includes(String(mapping.contentLayer))
-        || mapping.reason === 'visual-only-page' && lines[line - 1] === '[visual-only page; image read required]'
+        || mapping.reason === 'visual-only-page' && lines[line - 1] === PDF_VISUAL_ONLY_MARKER
         || mapping.reason === 'declared-empty-page' && declaredEmpty && lines[line - 1] === '[no reading text; page contains a blank text alternative]')
         && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
       else {

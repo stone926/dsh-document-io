@@ -5,12 +5,9 @@ import type { DrawingFontFace } from './pptx-fonts.js';
 import { levelOf } from './pptx-text-styles.js';
 import type { DrawingTextStyles } from './pptx-text-styles.js';
 import type { XmlNode } from './word-xml.js';
+import { FURNITURE_ROLES } from './pptx-furniture.js';
 
 const DATE_FIELDS = /^(?:datetime|datetime(?:[1-9]|1[0-3]))$/;
-const ROLES = new Map([
-  ['sldNum', ['slide-number', 'SLIDE_NUMBER']], ['ftr', ['footer', 'FOOTER']],
-  ['hdr', ['header', 'HEADER']], ['dt', ['date', 'DATE']],
-]);
 const readingText = new WeakMap<XmlNode, string>();
 
 export function setDrawingTextReading(node: XmlNode, text: string): void {
@@ -261,7 +258,7 @@ export function furnitureEvidence(shape: XmlNode, paragraph: XmlNode, styles: Dr
       inherited = true;
     }
   }
-  const role = ROLES.get(placeholderType(placeholder));
+  const role = FURNITURE_ROLES.get(placeholderType(placeholder));
   if (role) return { kind: 'placeholder', role: role[0], placeholderType: role[1],
     ...(inherited && styles.layout ? { inheritedFrom: styles.layout.part } : {}) };
   const fields = children(paragraph, A, 'fld');

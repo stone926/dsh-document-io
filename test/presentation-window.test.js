@@ -157,6 +157,81 @@ test('source strings in every line slot are contained and cannot become envelope
   assert.ok(physical.every(line => !/[\r\u2028\uFEFF]/u.test(line)));
 });
 
+test('a default view references only complete, identical speaker notes with a full in-window original', () => {
+  const note = ['[notes] Teacher notes', 'Keep brackets [0] and whitespace. '.repeat(8)];
+  const input = candidate(['[Slide 1]', ...note, '[Slide 2]', ...note, '[Slide 3]', ...note,
+    '[Slide 4]', note[0], note[1].trimEnd(), '[Slide 5]', ...note], {
+    source: { ...candidate([]).source, format: 'pptx' },
+    units: { kind: 'slide', total: 5, exact: true, spans: Array.from({ length: 5 }, (_, i) =>
+      ({ unit: i + 1, startLine: 3 * i + 1, endLine: 3 * i + 3 })) },
+    speakerNotes: [2, 5, 11, 14].map(startLine => ({ startLine, endLine: startLine + 1 })),
+  });
+  const budget = { ...options, summarizeRepetitions: true };
+  const compressed = assertDocioRead(planWindow(input, budget));
+  const full = planWindow(input, options);
+  assert.deepEqual(compressed.lines, full.lines);
+  assert.deepEqual(compressed.window, full.window);
+  assert.deepEqual(compressed.repetitions, [
+    { startLine: 5, endLine: 6, originalLine: 2 },
+    { startLine: 14, endLine: 15, originalLine: 2 },
+  ]);
+  const text = renderText(compressed);
+  assert.match(text, /4: \[Slide 2\]\n\(Lines 5-6 repeat speaker notes at 2-3\.\)\n7: \[Slide 3\]/u);
+  assert.match(text, /8: \[notes\] Teacher notes/u, 'untyped identical content remains literal');
+  assert.match(text, /12: Keep brackets/u);
+  assert.ok(Buffer.byteLength(text) < Buffer.byteLength(renderText(full)));
+  assert.match(renderText(planWindow(input, { ...budget, explicitLimit: 15 })), /14: \[notes\] Teacher/u);
+  const partial = planWindow({ ...input, lines: input.lines.slice(0, 5), totalLines: 5 }, budget);
+  assert.equal(partial.repetitions, undefined);
+  assert.match(renderText(partial), /5: \[notes\] Teacher notes/u);
+  const short = planWindow({ ...input, speakerNotes: [{ startLine: 2, endLine: 2 }, { startLine: 5, endLine: 5 }] }, budget);
+  assert.equal(short.repetitions, undefined, 'no inflation for short repeated text');
+  const stale = structuredClone(compressed);
+  stale.lines[5].text = 'Different material';
+  assert.throws(() => assertDocioRead(stale), /repetition/u);
+  assert.throws(() => renderText(stale), { code: 'DOCUMENT_INTERNAL' });
+  const nested = structuredClone(compressed);
+  nested.repetitions[1].originalLine = 5;
+  assert.throws(() => assertDocioRead(nested), /repetition/u);
+});
+
+test('visual-only summaries need typed evidence and stop at every intervening reference or line', () => {
+  const lines = [], spans = [], alerts = [];
+  for (let unit = 1; unit <= 10; unit++) {
+    const startLine = lines.length + 1;
+    lines.push('[page ' + unit + ']');
+    if (unit === 5) lines.push('[1 vector diagram region, pages/5/image.png]');
+    lines.push('[visual-only page]');
+    if (unit !== 10) alerts.push(fact('PDF_NO_NATIVE_TEXT', { unit: { kind: 'page', index: unit } }));
+    spans.push({ startLine, endLine: lines.length, unit });
+  }
+  const input = candidate(lines, { source: { ...candidate([]).source, format: 'pdf' }, alerts,
+    units: { kind: 'page', total: 10, exact: true, spans } });
+  const budget = { ...options, summarizeRepetitions: true };
+  const result = assertDocioRead(planWindow(input, budget));
+  const text = renderText(result);
+  assert.match(text, /Lines 3-8 repeat the marker pair for pages 2-4/u);
+  assert.match(text, /10: \[1 vector diagram region, pages\/5\/image.png\]/u);
+  assert.match(text, /Lines 14-19 repeat the marker pair for pages 7-9/u);
+  assert.match(text, /20: \[page 10\]\n21: \[visual-only page\]/u);
+  assert.equal(planWindow({ ...input, alerts: [] }, budget).repetitions, undefined);
+  assert.equal(planWindow(input, options).repetitions, undefined);
+  const stale = structuredClone(result);
+  stale.lines[4].text = 'Source text';
+  assert.throws(() => assertDocioRead(stale), /repetition/u);
+});
+
+
+test('the layout warning appears once on a complete intro and remains on direct jumps and errors', () => {
+  const attrs = { source: { ...candidate([]).source, format: 'docx' },
+    part: { kind: 'page', index: 3, total: 4 }, route: 'layout/pages/3/reading.txt' };
+  const intro = 'Derived Office layout page 3; text layer of the rendered page; source-object mapping unknown.';
+  const shown = (lines, offset = 1) => renderText(planWindow(candidate(lines, { ...attrs, offset }), options));
+  for (const text of [shown([intro, 'body']), shown(['body'], 2), shown(['Page text extraction failed'])]) {
+    assert.equal(text.match(/source-object mapping unknown/gu).length, 1);
+  }
+});
+
 test('empty and unit resources have distinct end labels and an exact separator', () => {
   const empty = planWindow(candidate([]), options);
   assert.match(renderText(empty), /\n\(End of document - total 0 lines\)\n<\/content>$/u);
@@ -164,7 +239,8 @@ test('empty and unit resources have distinct end labels and an exact separator',
 
   const part = { kind: 'sheet', index: 2, total: 3, label: '财务', range: 'A1:E28' };
   const unit = planWindow(candidate(['sample'], { part }), options);
-  assert.match(renderText(unit), /1: sample\n\n\(End of sheet 2 of 3 "财务" range A1:E28 - total 1 lines\)/u);
+  assert.match(renderText(unit), /1: sample\n\n\(End of range - total 1 line\)/u);
+  assert.equal(renderText(unit).split('sheet 2 of 3 "财务" range A1:E28').length, 2);
   assert.throws(() => renderText({ ...unit, lines: [{ number: 7, text: 'sample' }] }),
     error => error.code === 'DOCUMENT_INTERNAL');
 });
@@ -230,7 +306,9 @@ test('PDF missing text notes merge physical page ranges and word notes preserve 
     alerts: [1, 1, 2, 3, 7, 17].map(index => fact('PDF_NO_NATIVE_TEXT', { unit: { kind: 'page', index } })),
   });
   const rendered = renderText(planWindow(pdf, options));
-  assert.match(rendered, /pdf document, 20 pages, 5 pages without text layer/u);
+  assert.match(rendered, /pdf document, 20 pages; root/u);
+  assert.doesNotMatch(rendered, /pages without text layer/u);
+  assert.match(renderText(planWindow({ ...pdf, alerts: [] }, options)), /5 pages without text layer/u);
   assert.match(rendered, /No extractable text on pages 1-3, 7, 17 \(5 of 20\)/u);
 
   const word = candidate(['text'], {

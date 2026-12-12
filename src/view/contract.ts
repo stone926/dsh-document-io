@@ -10,19 +10,21 @@ const list = (items: unknown) => ({ type: 'array', items });
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) =>
   ({ type: 'object', properties, additionalProperties: false, required });
 
-export function viewSchema(source: unknown, argumentsSchema: { properties: { find: unknown } }): JsonSchemaNode {
+export function viewSchema({ source, part }: { source: unknown; part?: unknown },
+  argumentsSchema: { properties: { find: unknown } }): JsonSchemaNode {
   const unit = object({ kind: { ...string, enum: ['page', 'slide', 'sheet', 'section'] }, index: integer, label: string },
     ['kind', 'index']);
   const line = object({
     number: integer, text: string, role: { ...string, enum: ['body', 'hit', 'context', 'outline'] }, unit,
     forHit: integer, matchStart: integer, matchEnd: integer, cell: string, field: string,
   }, ['number', 'text', 'role']);
-  const group = object({ file_path: string, totalLines: integer, label: string, outside: { type: 'boolean', const: true }, notes: list(string), lines: list(line) },
+  const group = object({ file_path: string, totalLines: integer, part, outside: { type: 'boolean', const: true }, notes: list(string), lines: list(line) },
     ['file_path', 'totalLines', 'notes', 'lines']);
   return object({
     kind: { ...string, const: 'docio-view' }, schemaVersion: { ...integer, const: 6 },
     path: string, source, sourceChanged: { type: 'boolean', const: true }, versionHistoryHelp: { type: 'boolean', const: true },
-    mode: { ...string, enum: ['text', 'outline', 'literal', 'regex'] }, find: argumentsSchema.properties.find, groups: list(group),
+    mode: { ...string, enum: ['text', 'outline', 'literal', 'regex'] }, find: argumentsSchema.properties.find,
+    notes: list(string), groups: list(group),
     window: object({ stop: { ...string, enum: ['end', 'limit', 'window', 'cap'] },
       next: { oneOf: [argumentsSchema, { type: 'null' }] } }),
   }, ['kind', 'schemaVersion', 'path', 'mode', 'groups', 'window']) as JsonSchemaNode;
@@ -55,14 +57,20 @@ export function assertView(value: ViewResult): ViewResult {
     requireValue(resume && next?.mode === filter?.mode && next?.pattern === filter?.pattern
       && next?.field === filter?.field && next?.normalize === filter?.normalize);
   }
+  const safeNote = (note: string) => note.startsWith('(') && note.endsWith(')') && escapeLine(note) === note;
+  if (value.notes) requireValue(source && value.notes.every(safeNote));
   const seen = new Set<string>();
   for (const group of groups) {
     checkPath(group.file_path);
     requireValue(!seen.has(group.file_path) && Number.isSafeInteger(group.totalLines) && group.totalLines >= 0);
     seen.add(group.file_path);
     requireValue(!group.outside || !group.lines.length);
-    requireValue(group.notes.every(note => note.startsWith('(') && note.endsWith(')') && escapeLine(note) === note));
-    requireValue(!group.label || escapeLine(group.label) === group.label);
+    requireValue(group.notes.every(safeNote));
+    if (group.part) {
+      const { index, total } = group.part;
+      requireValue(source && Number.isSafeInteger(index) && index > 0
+        && (total === undefined || Number.isSafeInteger(total) && total >= index));
+    }
     let last = 0;
     for (const line of group.lines) {
       requireValue(Number.isSafeInteger(line.number) && line.number > last && line.number <= group.totalLines);

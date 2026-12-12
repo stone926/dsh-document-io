@@ -365,13 +365,88 @@ test('synthetic selection agrees with an independent set-union oracle at arbitra
   }
 });
 
+test('view chrome preserves source repetitions and separates actual gaps from unit boundaries', async () => {
+  const rows = ['legend', '[Sheet 1/2 "A"]', 'echo', 'echo', 'echo', '[Sheet 2/2 "B"]', 'echo'];
+  const read = document(rows, { units: { kind: 'sheet', total: 2, exact: false, spans: [
+    { startLine: 2, endLine: 5, unit: 1, label: 'A' }, { startLine: 6, endLine: 7, unit: 2, label: 'B' },
+  ] } });
+  const full = renderView(await read({ lines: '1-7' }));
+  assert.equal(full.match(/docio:\/\//gu).length, 1);
+  assert.doesNotMatch(full, /\(Source |End of selection|\(…\)|\(sheet \d/u);
+  assert.deepEqual(full.split('\n').filter(line => /^\d+: /u.test(line)), rows.map((s, i) => (i + 1) + ': ' + s));
+  const sparse = renderView(await read({ lines: '3,5,7' }));
+  assert.equal(sparse.match(/\(sheet 1 "A"\)/gu).length, 1);
+  assert.match(sparse, /3: echo\n\(…\)\n5: echo\n\(sheet 2 "B"\)\n7: echo/u);
+  const { read: plain } = file(['echo\necho\n(+1 diagnostic: diagnostics.json)\n']);
+  assert.match(renderView(await plain({ lines: '1-3' })), /1: echo\n2: echo\n3: \(\+1 diagnostic/u);
+  const joined = renderView(await plain({ find: { regex: 'echo\\necho' } }));
+  assert.match(joined, /\(Match spans 1-2\)/u);
+  assert.doesNotMatch(joined, /Hits 1-2,/u);
+});
+
+test('presentation search skips only the typed furniture prefix and preserves a closing text bracket', async () => {
+  const read = document(['[footer] Topic [2]', '[footer] Topic [2]', 'Topic [2]'], {
+    searchContext: { blocks: [
+      { startLine: 1, endLine: 1, sourceFurniture: { role: 'footer' }, contentLayer: 'furniture' },
+      { startLine: 2, endLine: 2, contentLayer: 'body' },
+    ] },
+  });
+  const match = await read({ find: { regex: '^Topic \\[2\\]$' } });
+  assert.deepEqual(match.groups[0].lines.map(row => row.number), [1, 3]);
+  assert.equal(match.groups[0].lines[0].text, '[footer] Topic [2]');
+  const label = await read({ find: 'footer' });
+  assert.deepEqual(label.groups[0].lines.map(row => row.number), [2]);
+});
+
+
+test('grouped disclosure learns only delivered notices, keeps line roles and expires with the session', () => {
+  const tracker = new SessionDisclosureTracker();
+  const diagnostic = '(+2 diagnostics: issues.txt)';
+  const story = '(Note: 1 story is outside the body reading (1 reading character); see index.txt.)';
+  const conversion = '(Read through a converted DOCX copy.)';
+  const body = ['<path>/a.doc</path>', '<type>file</type>', '<content>', '(doc text view; root docio://a.doc/versions/1)',
+    conversion, diagnostic, story, '1: (+3 diagnostics: issues.txt)', '2: body', '4: tail', '</content>'].join('\n');
+  const blocks = [{ type: 'text', text: body }];
+  const memory = { session: { header: { id: 'notices' } } };
+  const pending = { agent: memory, mount: 'a.doc', version: 1, route: 'reading.txt', isDocumentReading: false, view: true };
+  const plan = (agent, n = 1, version = 1) => tracker.planDisclosure(agent, 'a.doc', version, 'reading.txt',
+    { isDocumentReading: true, sheetHeaderLines: { start: n, end: n } });
+  const seen = (agent, line, version = 1, route = 'reading.txt') => !!plan(agent, 1, version).seenNotice?.(route, line);
+  tracker.commitDelivered(undefined, 'ignored', {}, false, blocks, pending);
+  tracker.commitDelivered(undefined, 'error', undefined, true, blocks, pending);
+  assert.equal(seen(memory, diagnostic), false);
+  tracker.commitDelivered(undefined, 'ok', undefined, false, blocks, pending);
+  const replay = text => ({ session: { deriveMessages: () => [{ role: 'tool', content: [{ type: 'text', text }] }] } });
+  for (const agent of [memory, replay(body)]) {
+    assert.equal(plan(agent).header, true);
+    assert.equal(plan(agent).explore, true);
+    assert.equal(plan(agent).notes, true);
+    assert.equal(plan(agent, 2).skipWideSheetHeader, true);
+    assert.equal(plan(agent, 3).skipWideSheetHeader, false);
+    for (const notice of [diagnostic, conversion, story]) {
+      assert.ok(seen(agent, notice));
+      assert.ok(!seen(agent, notice, 2));
+    }
+    assert.ok(!seen(agent, story, 1, 'review/reading.txt'));
+    assert.ok(!seen(agent, '(+3 diagnostics: issues.txt)'));
+    assert.ok(!seen(agent, '(+2 diagnostics: pages/1/diagnostics.json)'));
+    assert.ok(!seen(agent, '(+1 more note, 2 diagnostics: issues.txt)'));
+  }
+  assert.ok(!seen(replay(body.replace(diagnostic, '')), diagnostic));
+  assert.equal(plan(replay(body.replace('view; root', 'view; base'))).skipWideSheetHeader, false);
+  assert.equal(plan(replay(body.replace('text view', 'regex "echo" view'))).skipWideSheetHeader, false);
+  tracker.resetSession(memory);
+  assert.ok(!seen(memory, diagnostic));
+});
+
+
 test('delivery and session replay keep exact per-resource spans and ignore navigation snippets', async () => {
   const tracker = new SessionDisclosureTracker();
   const a = 'pages/1/reading.txt', b = 'pages/2/reading.txt';
   const body = [
-    '<path>/a.pdf</path>', '<type>file</type>', '<content>', '(pdf text view; root docio://a.pdf/versions/1)',
-    '(Source file_path="docio://a.pdf/versions/1/' + a + '", page 1 of 2)', '1: first', '3: third',
-    '(Source file_path="docio://a.pdf/versions/1/' + b + '", page 2 of 2)', '2: second', '</content>',
+    '<path>/a.pdf</path>', '<type>file</type>', '<content>', '(pdf text view; base docio://a.pdf/versions/1)',
+    '(Source ' + a + ', page 1 of 2)', '1: first', '3: third',
+    '(Source ' + b + ', page 2 of 2)', '2: second', '</content>',
   ].join('\n');
   const blocks = [{ type: 'text', text: body }];
   const memory = { session: { header: { id: 'mem' } } };

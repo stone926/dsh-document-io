@@ -334,7 +334,7 @@ test('multi-sheet views respect workbook order, field boundaries, revisions and 
   assert.equal(old.isError, false, JSON.stringify(old.error));
   assert.equal(old.value.groups.length, 1);
   assert.match(old.value.groups[0].file_path, /\/versions\/1\/sheets\/2\//u);
-  assert.match(old.value.groups[0].label, /Hidden/u);
+  assert.match(old.value.groups[0].part.label, /Hidden/u);
   assert.match(old.content[0].text, /A1=99/u);
 });
 

@@ -13,7 +13,7 @@ export type PdfGlyphFinding = PdfGlyphFindingDetail & { source: PdfGlyphSource }
 export type PdfGlyphReading = PdfGlyphFinding & { sourceLine: number; sourceOffsetUtf16: number };
 
 export function pdfUnknownGlyphMarker(sourceCode: string): string {
-  return `[unresolved font code 0x${sourceCode}]`;
+  return `[?0x${sourceCode}]`;
 }
 
 export function pdfGlyphReadings(text: string, characters: readonly PdfiumCharacter[] | undefined): PdfGlyphReading[] {

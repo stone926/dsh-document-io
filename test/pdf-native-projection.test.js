@@ -109,7 +109,9 @@ test('wraps by UTF-16 units and escapes a source marker created by wrapping', ()
   assert.deepEqual(view, ['[page 1]', 'x'.repeat(63), '[continued] \\[page 999]', ' ' + 'a'.repeat(61) + ' \u00a0']);
   assert.deepEqual(rows[2][1].rules, ['line-wrap', 'reserved-page-marker', 'generated-continuation-prefix']);
   assert.deepEqual(rows[3][1].rules, []);
-  const marker = '[unresolved font code 0x01]';
+  const marker = '[?0x01]';
+  assert.deepEqual(project(native('x'.repeat(60) + marker + marker), { lineWidth: 64 }).view,
+    ['[page 1]', 'x'.repeat(60), '[continued] ' + marker + marker]);
   const sequence = 'a\u0301';
   assert.deepEqual(project(native('x'.repeat(62) + sequence + marker), { lineWidth: 64 }).view,
     ['[page 1]', 'x'.repeat(62), `[continued] ${sequence}${marker}`]);

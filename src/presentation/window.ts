@@ -5,24 +5,28 @@ import { readingContinuationUri } from '../resource-uri.js';
 import { codePointLength } from './escape.js';
 import { fitReadingExcerpt } from './excerpt.js';
 import { isDocumentReading, renderHeader } from './header.js';
-import { notesInWindow, prepareNotes, renderNotes, selectNotes } from './notes.js';
+import { notesInWindow, readingNotes, renderNotes, selectNotes } from './notes.js';
+import { headerDisclosure, type SeenNotice } from './disclosed.js';
+import { planRepetitions } from './repetitions.js';
+import type { ImageGuidance } from './image-guidance.js';
 import { relatedInWindow, renderExplore, renderRelated, selectExplore, selectRelated } from './related.js';
 import {
   assertEnvelope, contextIntro, envelopeBytes, escapeReadingLine, fitPrefix, linePrefixBytes, numberedLineBytes,
   readingPreamble, selectMerges, shouldOmitHeader, textEnvelope, type Envelope,
 } from './text.js';
 
-export interface DocumentDisclosureFlags {
+export interface DocumentDisclosureFlags extends ImageGuidance {
   header: boolean;
   explore: boolean;
   notes: boolean;
   formulaLegend?: boolean;
   skipWideSheetHeader?: boolean;
-  visibleImageUnits?: ReadonlySet<string>;
   visibleImageRoutes?: ReadonlySet<string>;
+  seenNotice?: SeenNotice;
 }
 
 export interface WindowOptions {
+  summarizeRepetitions?: boolean;
   explicitLimit?: number;
   targetBytes: number;
   maxBytes: number;
@@ -96,9 +100,8 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
   const showExplore = documentReading && (options.disclosure ? options.disclosure.explore : baseDisclose);
   const showNotes = documentReading && (options.disclosure ? options.disclosure.notes : baseDisclose);
   const showFormulaLegend = options.disclosure?.formulaLegend ?? (documentReading ? showNotes : true);
-  const compactDisclosure = documentReading && !showHeader;
-  const pool = prepareNotes(candidate.alerts, { format: source.format, part,
-    unitTotal: candidate.facts.unitTotal ?? candidate.units?.total });
+  const headerState = headerDisclosure(candidate, documentReading && !showHeader && !showNotes, options.disclosure?.seenNotice);
+  const pool = readingNotes(candidate, options.disclosure?.seenNotice);
 
   const facts = { ...candidate.facts };
   const context = takeContext(candidate.context, offset, options.disclosure?.skipWideSheetHeader === true);
@@ -119,6 +122,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
     const eligibleNotes = notesInWindow(pool, {
       first: offset, last, units, part, showDocument: showNotes, showFormulaLegend,
       visibleImageUnits: options.disclosure?.visibleImageUnits,
+      imageLimit: options.disclosure?.imageLimit,
     });
     const eligibleRelated = relatedInWindow(
       candidate.references, offset, last, options.disclosure?.visibleImageRoutes,
@@ -130,7 +134,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       ...(candidate.sourceChanged && { sourceChanged: candidate.sourceChanged }),
       ...(candidate.versionHistoryHelp && { versionHistoryHelp: candidate.versionHistoryHelp }),
       ...(candidate.sheetReorderedNote && { sheetReorderedNote: candidate.sheetReorderedNote }),
-      ...(compactDisclosure ? { documentDisclosure: 'compact' as const } : {}),
+      ...headerState,
       ...(part ? { part } : {}),
       ...(units ? { units } : {}),
       ...(tableContext ? { context: tableContext } : {}),
@@ -147,7 +151,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       omitted: { notes: 0, related: 0, diagnostics: showNotes ? pool.diagnostics : 0, diagnosticsRoute },
       lines: selectedSlice,
     }, showNotes);
-    const header = mayOmitHeader ? undefined : renderHeader(bare, eligibleNotes.length > 0);
+    const header = mayOmitHeader ? undefined : renderHeader(bare);
     const reservedCharacters = [header, intro, relatedOverflow]
       .reduce((sum, line) => sum + (line ? 1 + codePointLength(line) : 0), changeLength);
     const pickedExplore = showExplore && !compact
@@ -182,7 +186,12 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
 
   function finish(value: DocioTextValue, envelope: Envelope, selected: ReadingLine[]): DocioTextValue {
     assertEnvelope(envelope, offset);
-    return { ...value, lines: selected };
+    const result = { ...value, lines: selected };
+    if (options.summarizeRepetitions && explicitLimit === undefined && offset === 1) {
+      const repeats = planRepetitions(result, candidate);
+      if (repeats.length) result.repetitions = repeats;
+    }
+    return result;
   }
 
   function attempt(count: number, tableContext: ReadingContext | undefined, compact: boolean) {

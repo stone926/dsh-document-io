@@ -1,21 +1,11 @@
 import { escapeLine, quote } from './escape.js';
 import { numberedLine } from './text.js';
 import { sourceChangeNotes } from './header.js';
-import { resourceUri } from '../resource-uri.js';
-import type { ViewLine } from '../view/project.js';
+import { viewAddress } from './view-address.js';
+import { diagnosticHint } from './disclosed.js';
 import type { ViewGroup, ViewResult } from '../view/result.js';
-import { formatIntervals, type Interval } from '../view/intervals.js';
+import { formatIntervals, intervalsOf } from '../view/intervals.js';
 import { describeFind } from '../view/find.js';
-
-export function rangesOf(lines: readonly ViewLine[]): Interval[] {
-  const spans: Interval[] = [];
-  for (const { number } of lines) {
-    const last = spans.at(-1);
-    if (last?.end === number - 1) last.end = number;
-    else spans.push({ start: number, end: number });
-  }
-  return spans;
-}
 
 function body(group: ViewGroup, search: boolean): string[] {
   const out: string[] = [];
@@ -28,24 +18,56 @@ function body(group: ViewGroup, search: boolean): string[] {
       && lines[last]!.number === lines[last - 1]!.number + 1) last++;
     const block = lines.slice(index, last);
     const details: string[] = [];
-    if (unit && first.role !== 'outline') details.push(unit.kind + ' ' + unit.index + (unit.label ? ' ' + quote(unit.label, 60) : ''));
+    const previous = lines[index - 1]?.unit;
+    if (unit && first.role !== 'outline' && (previous?.kind !== unit.kind || previous.index !== unit.index)) {
+      const marked = unit.kind === 'page' && first.text === '[page ' + unit.index + ']'
+        || unit.kind === 'slide' && first.text === '[Slide ' + unit.index + ']'
+        || unit.kind === 'sheet' && first.text.startsWith('[Sheet ' + unit.index + '/');
+      if (!marked) details.push(unit.kind + ' ' + unit.index + (unit.label ? ' ' + quote(unit.label, 60) : ''));
+    }
     if (search) {
       const hits = block.filter(row => row.role === 'hit');
-      details.push(hits.length ? (hits.length === 1 ? 'Hit ' : 'Hits ') + formatIntervals(rangesOf(hits))
-        : first.forHit ? 'Context for hit at line ' + first.forHit : 'Context');
+      const span = hits[0]?.matchStart && hits[0].matchStart === hits[0].number && hits[0].matchEnd === hits.at(-1)?.number;
+      if (!hits.length) details.push(first.forHit ? 'Context for hit at line ' + first.forHit : 'Context');
+      else if (!span) details.push((hits.length === 1 ? 'Hit ' : 'Hits ') + formatIntervals(intervalsOf(hits.map(hit => hit.number))));
       for (const hit of hits) {
-        if (hit.cell) details.push('L' + hit.number + ' ' + hit.cell + ' ' + hit.field);
+        if (hit.cell) details.push((hits.length === 1 ? '' : 'L' + hit.number + ' ') + hit.cell + ' ' + hit.field);
         if (hit.matchStart && (hit.number === hit.matchStart || hit.number === first.number)) {
-          details.push('match spans ' + hit.matchStart + '-' + hit.matchEnd);
+          details.push((span ? 'Match spans ' : 'match spans ') + hit.matchStart + '-' + hit.matchEnd);
         }
       }
     }
     if (details.length) out.push('(' + details.join(', ') + ')');
-    else if (index && first.role !== 'outline') out.push('(…)');
+    else if (index && first.role !== 'outline' && first.number > lines[index - 1]!.number + 1) out.push('(…)');
     out.push(...block.map(numberedLine));
     index = last;
   }
   return out;
+}
+
+function emptyMessage(group: ViewGroup, mode: ViewResult['mode']): string {
+  if (group.outside || mode === 'text') return 'No selected lines';
+  return mode === 'outline' ? 'No headings' : 'No matches';
+}
+
+// Empty page runs have no local line numbers to disambiguate. Preserve
+// holes in the selection and keep other leaves explicit.
+function emptyPages(groups: readonly ViewGroup[], start: number, mode: ViewResult['mode'], common = false) {
+  const first = groups[start]!;
+  const part = first.part;
+  if (first.lines.length || !part || (part.kind !== 'page' && part.kind !== 'slide')) return;
+  let end = start;
+  while (end + 1 < groups.length) {
+    const next = groups[end + 1]!;
+    if (next.lines.length || next.outside !== first.outside || next.part?.kind !== part.kind
+      || next.part.total !== part.total || next.part.index <= groups[end]!.part!.index) break;
+    end++;
+  }
+  if (groups.length === 1) return;
+  const numbers = groups.slice(start, end + 1).map(group => group.part!.index);
+  const where = part.kind + (numbers.length > 1 ? 's ' : ' ') + formatIntervals(intervalsOf(numbers))
+    + (!common && part.total ? ' of ' + part.total : '');
+  return { end, text: '(' + emptyMessage(first, mode) + ' on ' + where + ')' };
 }
 
 export function renderView(value: ViewResult): string {
@@ -55,35 +77,55 @@ export function renderView(value: ViewResult): string {
   const spec = find && describeFind(find);
   const title = spec ? mode + ' ' + quote(spec.pattern, 120) + (spec.normalize ? ' (normalized)' : '')
     + (spec.field ? ' in ' + spec.field : '') : mode;
-  if (source) {
+  const address = source && viewAddress(source, groups);
+  if (source && address) {
     out.push(...sourceChangeNotes({ ...value, source }));
-    out.push('(' + source.format + ' ' + title + ' view; root ' + resourceUri(source.mount, '', source.version) + ')');
+    out.push('(' + source.format + ' ' + title + ' view' + address.header + ')', ...(value.notes ?? []));
   } else if (mode !== 'text') out.push('(' + title + ' view)');
   let count = 0, hits = 0;
-  for (const group of groups) {
-    if (source) out.push('(Source file_path=' + quote(group.file_path) + (group.label ? ', ' + group.label : '') + ')');
+  for (let i = 0; i < groups.length; i++) {
+    const group = groups[i]!;
+    const empty = emptyPages(groups, i, mode, address?.common);
+    if (empty) {
+      for (let j = i; j <= empty.end; j++) {
+        const leaf = groups[j]!;
+        if (!leaf.notes.length) continue;
+        const marker = address?.marker(leaf);
+        if (marker && !leaf.notes.every(diagnosticHint)) out.push(marker);
+        out.push(...leaf.notes);
+      }
+      out.push(empty.text);
+      i = empty.end;
+      continue;
+    }
+    const marker = address?.marker(group);
+    if (marker) out.push(marker);
     out.push(...group.notes);
     if (!group.lines.length) {
-      const empty = group.outside ? 'No selected lines' : search ? 'No matches' : mode === 'outline' ? 'No headings' : 'No selected lines';
-      if (source || mode !== 'text' || group.totalLines) out.push('(' + empty + ' in selection, ' + group.totalLines + ' source lines)');
+      if (source || mode !== 'text' || group.totalLines) {
+        const scope = group.outside || mode === 'text' ? '' : ' in selection';
+        out.push('(' + emptyMessage(group, mode) + scope + ', ' + group.totalLines
+          + (group.totalLines === 1 ? ' source line)' : ' source lines)'));
+      }
     } else {
       count += group.lines.length;
       hits += group.lines.filter(row => row.role === 'hit').length;
       out.push(...body(group, search));
     }
   }
-  if (count) out.push('');
   const amount = (n: number, label: string) => n + ' ' + label + (n === 1 ? ' line' : ' lines');
   const detail = search ? [hits || !count ? amount(hits, 'matching') : '', count > hits ? amount(count - hits, 'context') : '']
     .filter(Boolean).join(', ') : count + (count === 1 ? ' line' : ' lines');
   if (window.next) {
     const prefix = window.stop === 'cap' ? 'Output capped. ' : '';
     const progress = !source && !search ? detail + ' of ' + groups[0]!.totalLines : detail;
+    if (count) out.push('');
     out.push('(' + prefix + progress + '. Next: ' + escapeLine(JSON.stringify(window.next)) + ')');
   } else if (!source && mode === 'text' && count === groups[0]?.totalLines) {
+    if (count) out.push('');
     out.push('(End of file - total ' + count + ' lines)');
-  } else {
-    out.push('(' + detail + '. End of selection.)');
+  } else if (search && (hits > 1 || count > hits)) {
+    out.push('(' + detail + ')');
   }
   out.push('</content>');
   return out.join('\n');

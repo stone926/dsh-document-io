@@ -1,4 +1,5 @@
 import { assertView, viewSchema } from './view/contract.js';
+import { validRepetitions } from './presentation/repetitions.js';
 import type { ViewResult } from './view/result.js';
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
@@ -22,7 +23,7 @@ export const errorV5Schema: typeof import('./contracts/error-v5.schema.json') =
 export const gridV5Schema: typeof import('./contracts/grid-v5.schema.json') =
   require('./contracts/grid-v5.schema.json');
 const compactText = readV5Schema.oneOf.find(branch => branch.properties.kind.const === 'docio-text')!;
-const groupedText = viewSchema(compactText.properties.source, readArgumentsV6Schema);
+const groupedText = viewSchema(compactText.properties, readArgumentsV6Schema);
 export const readSchema = { oneOf: [...readV5Schema.oneOf as unknown as JsonSchemaNode[], groupedText] };
 type PublicRead = DocioTextValue | DocioNavigationValue | ImageReadResult | ViewResult;
 
@@ -150,6 +151,7 @@ export function assertDocioInvariants<T extends PublicRead>(value: T): T {
     }
     requireValue(!units.exact || end === next - 1, 'Exact reading units must cover the full window.');
   }
+  requireValue(validRepetitions(value), 'Invalid reading repetition.');
   const following = value.window.next;
   if (next > value.totalLines) {
     requireValue(value.window.stop === 'end' && following === null, 'Invalid end of reading.');

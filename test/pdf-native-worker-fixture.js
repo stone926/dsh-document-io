@@ -20,7 +20,7 @@ export function pdfNativeFixture({ texts = ['one\n', 'two\n', 'three\n'], page, 
     lines.push(`[page ${number}]`);
     mappings.push({ line: lines.length, page: number, origin: 'generated', reason: 'page-marker' });
     if (!text.trim()) {
-      lines.push('[visual-only page; image read required]');
+      lines.push('[visual-only page]');
       mappings.push({ line: lines.length, page: number, origin: 'generated', reason: 'visual-only-page', contentLayer: 'visual-only' });
     }
     const sourceLines = text ? text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n') : [];

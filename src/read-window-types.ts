@@ -1,10 +1,15 @@
 import type {
   AlertImpact, AlertParams, AlertUnit, ResourceAlert, ResourceReference, SourceChangeNotice, SourceDto, TextUnits, UnitKind,
 } from './resource-types.js';
+import type { LineExtent } from './reading-facts.js';
 
 export interface ReadingLine {
   number: number;
   text: string;
+}
+
+export interface ReadingRepetition extends LineExtent {
+  originalLine: number;
 }
 
 export interface ReadingPart {
@@ -74,10 +79,11 @@ interface ReadingAddress extends SourceChangeNotice {
   facts: ReadingFacts;
   totalLines: number;
   explore?: ExploreResource[];
-  documentDisclosure?: 'compact';
+  documentDisclosure?: 'compact' | 'conversion-seen';
 }
 
 export interface WindowCandidate extends ReadingAddress {
+  speakerNotes?: LineExtent[];
   sourceHash?: string;
   offset: number;
   lines: ReadingLine[];
@@ -91,6 +97,7 @@ export interface WindowCandidate extends ReadingAddress {
 export interface DocioTextValue extends ReadingAddress {
   kind: 'docio-text';
   schemaVersion: 5;
+  repetitions?: ReadingRepetition[];
   offset: number;
   lines: ReadingLine[];
   units?: ReadingUnits;

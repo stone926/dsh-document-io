@@ -69,6 +69,10 @@ function requireAttachments(ctx: Context) {
   return attachments;
 }
 
+export function imageCountLimit(caps: AdapterCaps, perMessage?: number): number {
+  return Math.min(caps.maxReadImages, perMessage ?? caps.maxReadImages);
+}
+
 async function saveAttachmentBatch(
   attachments: ReturnType<typeof requireAttachments>,
   inputs: readonly SaveImageAttachment[],
@@ -104,7 +108,7 @@ export async function renderDocumentImage(
     const attachments = requireAttachments(ctx);
     await assertImageRoute(ctx, operation.exec, path);
     const limits = attachments.imageLimits;
-    const effectiveMaxImages = Math.min(caps.maxReadImages, limits.maxImagesPerMessage ?? caps.maxReadImages);
+    const effectiveMaxImages = imageCountLimit(caps, limits.maxImagesPerMessage);
     const effectiveMaxTotalBytes = Math.min(caps.maxReadImageBytes, limits.maxMessageImageBytes ?? caps.maxReadImageBytes);
     const effectiveMaxSingleBytes = Math.min(caps.maxImageBytes, limits.maxImageBytes, limits.maxMessageImageBytes ?? limits.maxImageBytes);
     if (Array.isArray(pagesSelection) && pagesSelection.length > effectiveMaxImages) {

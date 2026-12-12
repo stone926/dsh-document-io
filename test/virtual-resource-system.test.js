@@ -206,23 +206,23 @@ test('PDF index.txt, issues.txt, diagnostics.json, single-line source-map.json, 
   const candidate = await service.readResource({ source, format: 'pdf', modelRead: true });
   const planned = planWindow(candidate, { targetBytes: 16384, maxBytes: 51200 });
   const rendered = renderText(planned);
-  assert.match(rendered, /\(Explore: index\.txt \[2 pages\]\)/u);
+  assert.match(rendered, /\(Explore: index\.txt\)/u);
   assert.match(rendered, /; root docio:\/\/paper\.pdf\)/u);
 
   const jumped = await service.readResource({ source, format: 'pdf', resourceUri: candidate.root, offset: 3, limit: 2, modelRead: true });
   const jumpedFull = renderText(planWindow(jumped, { targetBytes: 16384, maxBytes: 51200 }));
   assert.match(jumpedFull, /\(pdf document, 2 pages; root docio:\/\/paper\.pdf\)/u);
-  assert.match(jumpedFull, /\(Explore: index\.txt \[2 pages\]\)/u);
+  assert.match(jumpedFull, /\(Explore: index\.txt\)/u);
   const jumpedCompact = renderText(planWindow(jumped, { targetBytes: 16384, maxBytes: 51200, discloseDocument: false }));
   assert.doesNotMatch(jumpedCompact, /\(pdf document|\(Explore:/u);
   assert.match(jumpedCompact, /Next: file_path="docio:\/\/paper\.pdf\/versions\/1\/reading\.txt" lines="5-"/u);
 
   const frozen = await service.readNavigation({ source, format: 'pdf', modelRead: true });
   const outline = renderNavigation(await planOutline(frozen, { offset: 1, targetBytes: 16384, maxBytes: 51200 }));
-  assert.match(outline, /\(Explore: index\.txt \[2 pages\]\)/u);
+  assert.match(outline, /\(Explore: index\.txt\)/u);
 
   const search = renderNavigation(await planSearch(frozen, { offset: 1, pattern: 'Beta', targetBytes: 16384, maxBytes: 51200 }));
-  assert.match(search, /\(Explore: index\.txt \[2 pages\]\)/u);
+  assert.match(search, /\(Explore: index\.txt\)/u);
 
   const index = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/index.txt` });
   const indexText = index.lines.map(l => l.text).join('\n');
@@ -257,7 +257,7 @@ test('workbook 4-section index.txt, sheets/<N> routes, audit.json/data.json nami
   const source = memorySource('financials.xlsx', v1);
   const first = await service.readResource({ source, format: 'xlsx', modelRead: true });
   const renderedFirst = renderText(planWindow(first, { targetBytes: 16384, maxBytes: 51200 }));
-  assert.match(renderedFirst, /\(Explore: index\.txt \[all 2 sheets, 1 unread\/hidden\]\)/u);
+  assert.match(renderedFirst, /\(Explore: index\.txt \[1 unread\/hidden\]\)/u);
 
   const index = await service.readResource({ source, format: 'xlsx', resourceUri: 'docio://financials.xlsx/index.txt' });
   const indexText = index.lines.map(l => l.text).join('\n');

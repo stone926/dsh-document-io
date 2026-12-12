@@ -1,3 +1,4 @@
+import { furniturePrefix } from '../pptx-furniture.js';
 import type { SearchField } from './find.js';
 import type { RubyLineSpan } from '../resource-types.js';
 import { isWorkbook } from '../document-formats.js';
@@ -68,7 +69,8 @@ const PURE_BANNER = new RegExp(
   + '\\[(?:Workbook:|Sheet \\d+\\/\\d+ |Formulas:|Merged [A-Z]+\\d+:[A-Z]+\\d+ |Drawing images:)'
   + '|\\[Drawing text \\d+\\b[^\\]]*\\]$'
   + '|\\[(?:page \\d+|panel \\d+|page-margin|Slide \\d+|notes|note|\\/note|textbox|\\/textbox|code|\\/code|sidebar|\\/sidebar)\\]$'
-  + '|\\[(?:visual-only page|no reading text|Masked graphics|Page has |Embedded image |diagram layout|cell background |table \\d+x\\d+)\\b[^\\]]*\\]$'
+  + '|\\[(?:visual-only page|no reading text|Masked graphics|Embedded image |diagram layout|cell background |table \\d+x\\d+)\\b[^\\]]*\\]$'
+  + '|\\[\\d+ (?:vector diagram regions?|embedded graphics?), pages/\\d+/image\\.png\\]$'
   + '|\\|(?:\\s*:?-+:?\\s*\\|)+$'
   + ')',
   'iu',
@@ -270,7 +272,7 @@ function extractRecordSegments(line: string, workbook: boolean): MappedText[] | 
 
 const INLINE_OPEN_TAG = /^<(?:u|s|mark|span|strong|em|sup|sub|b|i)(?:\s+(?:data-[a-z-]+|style)="[^"]*")*>/iu;
 const INLINE_CLOSE_TAG = /^<\/(?:u|s|mark|span|strong|em|sup|sub|b|i)>/iu;
-const LINE_PREFIX_MARKER = /^(?:\[continued\] |\[notes\] |\[furniture: )/iu;
+const LINE_PREFIX_MARKER = /^(?:\[continued\] |\[notes\] )/iu;
 const INLINE_WRAPPER_OPEN = /^\[(?:note|small|textbox|footnote \d+|endnote \d+|comment \d+):\s*/iu;
 const STANDALONE_INLINE_MARKER = new RegExp(
   '^\\[(?:image|inline image|floating image|glyph image|figure|equation preview|equation unavailable|equation source|equation object'
@@ -279,7 +281,7 @@ const STANDALONE_INLINE_MARKER = new RegExp(
   'iu',
 );
 
-function stripInlineMarkup(line: string): { text: string; map?: number[]; stripped: boolean } {
+function stripInlineMarkup(line: string, furniture?: unknown): { text: string; map?: number[]; stripped: boolean } {
   if (!/[<[\\]/u.test(line)) {
     return { text: line, stripped: false };
   }
@@ -288,12 +290,10 @@ function stripInlineMarkup(line: string): { text: string; map?: number[]; stripp
   let i = 0;
   let stripped = false;
   let wrapperDepth = 0;
-  let furnitureWrapped = false;
-
-  const leading = LINE_PREFIX_MARKER.exec(line);
+  const marker = furniturePrefix(furniture);
+  const leading = marker && line.startsWith(marker) ? marker : LINE_PREFIX_MARKER.exec(line)?.[0];
   if (leading) {
-    furnitureWrapped = /^\[furniture: /iu.test(leading[0]);
-    i = leading[0].length;
+    i = leading.length;
     stripped = true;
   }
 
@@ -343,8 +343,8 @@ function stripInlineMarkup(line: string): { text: string; map?: number[]; stripp
         continue;
       }
     }
-    if (ch === ']' && (wrapperDepth > 0 || (furnitureWrapped && i === line.length - 1))) {
-      if (wrapperDepth > 0) wrapperDepth -= 1;
+    if (ch === ']' && wrapperDepth > 0) {
+      wrapperDepth -= 1;
       i += 1;
       stripped = true;
       continue;
@@ -411,6 +411,7 @@ export function projectLineForSearch(
   format: string,
   rubySpans?: readonly RubyLineSpan[],
   softHyphens?: readonly number[],
+  furniture?: unknown,
 ): LineProjection {
   if (isGeneratedBannerLine(line)) {
     return { joinable: false, variants: [] };
@@ -428,7 +429,7 @@ export function projectLineForSearch(
     const cells = pipeCellSegments(line);
     if (cells) return { joinable: false, variants: cells };
   }
-  const cleaned = stripInlineMarkup(line);
+  const cleaned = stripInlineMarkup(line, furniture);
   const primary: MappedText = cleaned.stripped
     ? { text: cleaned.text, map: cleaned.map, kind: 'exact' }
     : { text: line, kind: 'exact' };

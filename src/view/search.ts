@@ -254,6 +254,7 @@ export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pi
       frozen.source.format,
       frozen.searchContext?.rubyLines?.[lineNumber],
       frozen.searchContext?.softHyphens?.[lineNumber],
+      block?.startLine === lineNumber ? block.sourceFurniture : undefined,
     );
     const projected = { ...lines, block };
     cache.set(lineNumber, projected);

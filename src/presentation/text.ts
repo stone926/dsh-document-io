@@ -6,6 +6,7 @@ import { codePointLength, escapeLine, quote } from './escape.js';
 import { footerLimit, renderFooter } from './footer.js';
 import { displayResourceRoot, isDocumentReading, isRootReading, renderHeader, sourceChangeNotes } from './header.js';
 import { renderNotes } from './notes.js';
+import { repetitionHeading, validRepetitions } from './repetitions.js';
 import { renderExplore, renderRelated } from './related.js';
 
 const PREAMBLE_LIMIT = 1024;
@@ -153,7 +154,7 @@ export function textEnvelope(value: DocioTextValue): Envelope {
   const related = renderRelated(value.root, value.related, value.omitted.related);
   const introduction = contextIntro(value.context);
   const merges = renderMerges(value.context?.merges);
-  const header = shouldOmitHeader(value, showDocument) ? undefined : renderHeader(value, value.notes.length > 0);
+  const header = shouldOmitHeader(value, showDocument) ? undefined : renderHeader(value, value.notes);
   return {
     path: value.source.displayPath,
     preamble: [
@@ -263,5 +264,17 @@ export function renderGroupedEnvelope(
 }
 
 export function renderText(value: DocioTextValue): string {
+  if (value.repetitions?.length) {
+    if (!validRepetitions(value)) invalid();
+    const entries = [];
+    let cursor = 0;
+    for (const repeat of value.repetitions) {
+      while (cursor < repeat.startLine - value.offset) entries.push({ kind: 'line' as const, line: value.lines[cursor++]! });
+      entries.push({ kind: 'heading' as const, text: repetitionHeading(value, repeat) });
+      cursor = repeat.endLine + 1 - value.offset;
+    }
+    while (cursor < value.lines.length) entries.push({ kind: 'line' as const, line: value.lines[cursor++]! });
+    return renderGroupedEnvelope(textEnvelope(value), entries, value.offset, value.totalLines);
+  }
   return renderEnvelope(textEnvelope(value), value.lines, value.offset, value.totalLines);
 }

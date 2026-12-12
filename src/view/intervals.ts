@@ -5,6 +5,17 @@ import type { LineRange } from '../resource-types.js';
 
 export type Interval = LineRange;
 
+// Turn a strictly increasing sequence of positions into its contiguous runs.
+export function intervalsOf(indices: readonly number[]): Interval[] {
+  const ranges: Interval[] = [];
+  for (const index of indices) {
+    const last = ranges.at(-1);
+    if (last?.end === index - 1) last.end = index;
+    else ranges.push({ start: index, end: index });
+  }
+  return ranges;
+}
+
 export function parseIntervals(value: unknown, name: 'lines' | 'pages', stage = 'inspect', closed = false): Interval[] {
   const invalid = (reason: string): never => {
     throw new DocumentError('INVALID_ARGS', name + ' ' + reason, { stage });

@@ -26,7 +26,7 @@ import { OFFICE_RENDER_MAX_DIMENSION, OFFICE_RENDER_MAX_PIXELS } from './office-
 import { isPngOf } from './office-static-png.js';
 import { WordBodyWindows } from './word-body-windows.js';
 import { WordInventoryWindows, wordInventoryRoute } from './word-inventory-windows.js';
-import { wordLayoutImagePage, wordLayoutImageRoute, wordObjectImageRoute } from './word-image-routes.js';
+import { wordLayoutImagePage, wordLayoutImageRoute, wordLayoutPageIntro, wordObjectImageRoute } from './word-image-routes.js';
 import { hasSourceXml } from './word-source-xml.js';
 import { hash, jsonBytes, parseResourceUri } from './resource-registry.js';
 import { IMAGE_RESOURCE_LEAF, resourceUri } from './resource-uri.js';
@@ -681,7 +681,7 @@ export class WordResources {
       const count = inspected.pageCount;
       if (!Number.isSafeInteger(count) || !count || count < 1) fail('WORKER_PROTOCOL', 'Office layout page count is invalid.');
       const warnings = [...new Set([...(pdf.inspection?.warnings ?? []), ...(pdf.missingFonts?.length ? [`Missing fonts: ${pdf.missingFonts.join(', ')}.`] : []),
-        'Office layout is a renderer view; source-object to page mapping is unknown and visual fidelity is unverified.',
+        'Source-object mapping unknown. Visual fidelity unverified.',
         'Field evaluation is renderer-dependent; Word reading preserves stored results independently.',
         ...(state.format === 'doc' ? ['Original binary Word font coverage and normalization fidelity are unverified.'] : [])])];
       const pdfArtifact = await this.registry.putBytes(state, bytes, 'pdf');
@@ -737,9 +737,17 @@ export class WordResources {
     const state = await this.ensureLayout(bound), layout = state.word!.layout!;
     const alerts = layout.warnings.map(alert);
     const uri = (path: string) => this.readingUri(bound, path);
+    const display = (path: string) => bound.args.modelRead ? path : uri(path);
     if (route === 'layout/index.txt') {
-      const refs = Array.from({length: layout.pageCount}, (_, i) => printedReference(`Rendered page ${i+1}`, 'image', uri(wordLayoutImageRoute(i + 1)), layout.warnings.length + 2 + 2 * i));
-      return { state, resource: {...text([`Layout: ${layout.pageCount} rendered pages. Object-to-page mapping: unknown.`, ...layout.warnings, ...refs.flatMap((r,i) => [`${r.label}: ${r.uri}`, `Derived page reading: ${uri(`layout/pages/${i+1}/reading.txt`)}`])], undefined, alerts), references: refs} };
+      const lines = [`Office layout, ${layout.pageCount} rendered page${layout.pageCount === 1 ? '' : 's'}.`, ...layout.warnings];
+      const references: ResourceReference[] = [];
+      for (let page = 1; page <= layout.pageCount; page++) {
+        const image = wordLayoutImageRoute(page), reading = `layout/pages/${page}/reading.txt`;
+        lines.push(`Page ${page} — ${display(image)} | ${display(reading)}`);
+        references.push(printedReference(`Rendered page ${page}`, 'image', uri(image), lines.length),
+          printedReference(`Derived page ${page} reading`, 'text', uri(reading), lines.length));
+      }
+      return { state, resource: { ...text(lines, undefined, alerts), references } };
     }
     if (route === 'layout/meta.json') {
       const { pageCount, warnings, containerPreparation, docFieldVisibilityPreparation } = layout;
@@ -753,7 +761,7 @@ export class WordResources {
     if (page > layout.pageCount) fail('PAGE_OUT_OF_RANGE', 'Requested layout page does not exist.');
     const imageRoute = wordLayoutImageRoute(page);
     const imageUri = uri(imageRoute);
-    const imageRecovery = `Image recovery: ${imageUri}`;
+    const imageRecovery = `Image recovery: ${display(imageRoute)}`;
     const withImageRecovery = (resource: TextResource): TextResource => ({
       ...resource,
       lines: [...resource.lines.slice(0, -1), imageRecovery],
@@ -772,8 +780,7 @@ export class WordResources {
         : split(result.artifacts['reading.txt']!.toString('utf8')).slice(1);
       const diagnostics = JSON.parse(result.artifacts['diagnostics.json']!.toString('utf8')) as PdfTextDiagnostics;
       const pageAlerts = pdfPageAlerts(diagnostics.pages[0]!.alerts, page);
-      const layer = native ? 'native text in extractor order' : 'text layer of the rendered page';
-      const resource = text([`Derived Office layout page ${page}; ${layer}; source-object mapping unknown.`, ...body, `Image recovery: ${imageRoute}`],
+      const resource = text([wordLayoutPageIntro(page, native), ...body, `Image recovery: ${imageRoute}`],
         raw, [...alerts, ...(result.metadata.warnings ?? []).map(alert), ...pageAlerts]);
       resource.representation = native ? 'word-layout-native-text-v1' : 'word-layout-page-reading-v1';
       resource.selection = `rendered Word page ${page}`;
@@ -786,7 +793,7 @@ export class WordResources {
     } catch (caught) {
       if (bound.args.signal?.aborted || ['FS_ABORTED', 'DOCUMENT_SOURCE_CHANGED', 'DOCUMENT_RESOURCE_SOURCE_CHANGED'].includes(failureCode(caught, ''))) throw caught;
       const failure = `${failureCode(caught, 'DOCUMENT_PARSE_FAILED')}: ${failureSentence(caught, 'Document parsing failed unexpectedly.')}`;
-      return { state, resource: { ...text([`Page text extraction failed: ${failure}`, `Source: ${state.source.sourcePath}; rendered page ${page}`, `Image recovery: ${imageUri}`], undefined, [alert(`Page ${page}: ${failure}`)]),
+      return { state, resource: { ...text([`Page text extraction failed: ${failure}`, `Source: ${state.source.sourcePath}; rendered page ${page}`, imageRecovery], undefined, [alert(`Page ${page}: ${failure}`)]),
         references: [printedReference(`Rendered page ${page}`, 'image', imageUri, 3)] } };
     }
   }

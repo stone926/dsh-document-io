@@ -49,7 +49,7 @@ test('effective page crop removes off-page text while retaining partially visibl
   assert.equal((await readPage(pdfDocumentBytes([[edge]], { mediaBox: [0, 0, 105, 792] }))).text, 'A');
   const outside = await artifacts(t, pdfDocumentBytes([[edge]], { mediaBox: [0, 0, 33, 792] }));
   assert.equal(outside.raw.text, '');
-  assert.equal(outside.reading, '[page 1]\n[visual-only page; image read required]\n');
+  assert.equal(outside.reading, '[page 1]\n[visual-only page]\n');
 });
 
 test('graphics-state clipping follows nested paths and keeps subsequent drawing and OCR', async () => {

@@ -30,6 +30,13 @@
 5. `deliverWindow` 对连续正文、导航及资源序列选用相应窗口规划器。`planViewWindow` 合计所有资源的行数并按完整 UTF-8 响应复核预算。分组保存来源地址、总行数、原行号、正文或命中角色和窗口告警。单元格命中还标明 A1 及字段。跨选区缺口保留原行号。
 6. 分组结果的 `window.next` 是可直接调用的参数对象。`resume` 包含叶序号、下一个待交付行号和摘要，摘要覆盖规范查询、版本身份和位置，`limit` 单独生效。恢复时在原选区内回看后文半径及最大跨行跨度所需的候选起点，仅交付剩余行。文档指向固定版本，版本清单使用别名路径并将当前版本纳入摘要，普通文本重新核对 provider 目标与版本。
 
+## 模型可见的窗口文本
+
+- [view-address.ts](../../src/presentation/view-address.ts) 为根正文打印固定版本的 `root`。其他分组用 `base` 标出同一版本，`Source` 给出叶相对路径，版本清单使用挂载级绝对地址。多页正文在标题标明总页数。空结果按页、幻灯片及原因汇总，范围保留选区缺口。单个工作表或选区保留工作表名、编号与矩形坐标。
+- [view-window.ts](../../src/presentation/view-window.ts) 按当前交付行与单元选择注记。空命中使用实际查询范围，越界行与无命中分开表示。各页完成局部预算选择后，[notes.ts](../../src/presentation/notes.ts) 合并同类单元注记并保留适用的页号和计数。图形与无文字提示覆盖同一页时共用读图动作。[image-guidance.ts](../../src/presentation/image-guidance.ts) 从实际页号中去除已交付且分辨率足够的图像，按默认建议上限、配置上限及宿主单消息图片数的最小值生成页选参数。
+- [repetitions.ts](../../src/presentation/repetitions.ts) 处理未指定 `lines`、`pages` 和 `limit` 的整篇默认正文窗口。演示文稿以 `contentLayer="notes"` 的完整连续块为单位，逐行比较同一窗口内不同幻灯片的备注。PDF 使用精确页跨度、`PDF_NO_NATIVE_TEXT` 与规范页标记共同定位仅有页号和 `[visual-only page]` 的连续页面。首份保留，后续范围在引用更短时显示原行号与对应位置。窗口行预算和续读位置取自展开的行序列。
+- `docio-text.lines` 保存展开内容。`repetitions[]` 用 `startLine`、`endLine` 和 `originalLine` 描述重复区间及其在当前响应里的首份起点。结果校验和渲染复核范围、原文逐行相等性或成对的规范页标记。显式行窗、选页、搜索和大纲按对应的叶行号交付。
+
 ## 结构化阅读事实与窗口候选
 
 文本叶（`TextResource`）除正文行外保存三类结构化事实（定义见 [resource-types.ts](../../src/resource-types.ts)）：
@@ -50,7 +57,7 @@
 - 原 PDF 整篇读取在单个任务中完成全部物理页并校验后一次发布 `pdf-document-text-v1`；当整篇页数达到 `120` 页且宿主可用并行度 `>= 2` 时，`pdf-native-extraction.ts` 通过 `worker_threads` 复用 `pdf-worker.js` 将连续页区间分发至至多 6 个并行分块并按物理页序流式拼接（输出与单线程逐字节一致）。指定 `page` 仅提取该页（可复用已缓存全文）。每页以生成的 `[page n]` 开头，与物理页图一一对应。
 - 版面投影按需处理：横排中文错序字形重排、单列倒序/编号列表/评分栏流序、依据水平基线及相邻正文几何位置归位的独立题号与同行填空栏（`pdf-native-flow-order.ts`）、独立描边分栏小片（`pdf-native-panels.ts`）、填充线条表格（`pdf-native-ruled-table.ts`）、未声明折行软连字符哨兵 `U+FFFE`（`isHyphen`）还原为 `-` 并记录 `wrapHyphenOffsets` / `softHyphens`（保留 `raw.json` 原始 `nativeText` 并由 `pdf-declaration-validation.ts` 逐字核验）、保留作者给出的 CJK 兼容汉字及康熙部首、行内样式与软连字符（`pdf-native-inline-styles.ts`）以及图像覆盖率/OCR 层提示（`pdf-native-visual-coverage.ts`）。原 PDF 与 Word 布局 PDF 共用此提取器。
 
-- `pdf-native-cff.ts` 解析 Type 1C 和 OpenType 的 CFF 1 名称型字体。简单字体的字符码按 PDF Differences、显式基础编码和内嵌编码的相应优先次序绑定。字形证据包括源操作数、流引用、程序 SHA-256、GID、字形名和编码来源。`glyphReadings` 保存实际使用位置的编码问题。ToUnicode 与绘制编码发生具体分歧时，正文保留声明文本，通过 `data-pdf-encoding="unverified"` 标示该位置，源映射同时记录绘制编码读值。只有字体编码的未决位置显示 `[unresolved font code 0x…]`。
+- `pdf-native-cff.ts` 解析 Type 1C 和 OpenType 的 CFF 1 名称型字体。简单字体的字符码按 PDF Differences、显式基础编码和内嵌编码的相应优先次序绑定。字形证据包括源操作数、流引用、程序 SHA-256、GID、字形名和编码来源。`glyphReadings` 保存实际使用位置的编码问题。ToUnicode 与绘制编码发生具体分歧时，正文保留声明文本，通过 `data-pdf-encoding="unverified"` 标示该位置，源映射同时记录绘制编码读值。未决字体编码逐个显示为 `[?0x…]`，十六进制值取自原始字体字符码，折行以整个标记为单位。矢量图和内嵌图形标记保留数量与页图路径。
 - 有效 ActualText 按范围保留，包括替代文字中的私用区标量。其他私用区位置由 `pdf-native-pua.ts` 结合绑定的字体、适用的符号表和恢复模式生成读值和证据。根据 CID/GID 反查的名义等价需要源私用区标量与绘制编码指向同一 GID，并核查竞争映射。已匹配的编码和字形表确认缺字时记录 `embedded-font-notdef`。程序或来源不可核实时记录 `unverified-embedded-font-glyph`。未决的私用区位置显示原码位。启发式读值直接进入正文、搜索和文本导出，决策记录保存在源映射中。
 - 线框表格保留单元格在源行中的 UTF-16 范围，按范围应用字符恢复。表格行的 `source-table-cells` 证据将读值或未决位置绑定到相应单元格，宿主使用同一源范围重放单元格文字。
 - `pdf-native-script-geometry.ts` 以相邻正文字的字号、水平基线和墨迹边界判定前置或后置角标。`pdf-native-split-script.ts` 以相接字框、共享正文基线及横线位置判定跨物理行的角标。合并映射记录 `mergedSourceLines`、`mergedJoiners` 和 `rejoin-split-script-line`。连续声明以完整的 `declarationRange` 记录，有间隔的声明按原行列入 `sourceLineDeclarationRanges`。物理行和源文本保存在 `raw.json`。粗体数值证据取自 100 至 1000 范围内的字重，显式粗体字体名也参与判定。

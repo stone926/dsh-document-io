@@ -1,6 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import type { ToolExecutionToken } from '@deepseek-ai/dsh-tools';
+import { deliveredView, deliveredRoute } from '../presentation/view-address.js';
+import { noticeKey } from '../presentation/disclosed.js';
 import type { DocumentDisclosureFlags } from '../presentation/window.js';
 
 interface DerivedMessageLike {
@@ -45,6 +47,7 @@ interface SessionFacts {
   headers: Set<string>;
   explores: Set<string>;
   notes: Set<string>;
+  notices: Map<string, true>;
   formulaLegend: boolean;
   recalcFormulaLegend: boolean;
   seenVersions: Map<string, Set<number>>;
@@ -70,10 +73,7 @@ export interface PendingDelivery {
   disclosedHeader?: boolean;
   headerText?: string;
   hasExplore?: boolean;
-  disclosedNotes?: boolean;
-  hasDocNotesOrDiagnostics?: boolean;
-  hasFormulaLegend?: boolean;
-  hasRecalcFormulaLegend?: boolean;
+  documentNotes?: string[];
   hasSourceChanged?: boolean;
   hasVersionHistoryHelp?: boolean;
   lineSpan?: LineSpan;
@@ -100,8 +100,6 @@ const SINGLE_IMAGE_PATTERN = /\([^()\n]*?(?: at ([1-9]\d*) DPI)?; docio:\/\/([^\
 const BATCH_IMAGE_HEADER_PATTERN = /\([^()\n]*?(?: at ([1-9]\d*) DPI)?; root docio:\/\/([^\s)]+)\)/u;
 const BATCH_IMAGE_ITEM_PATTERN = /; ([^\s)]+)\)$/u;
 const UNIT_IMAGE_ROUTE_PATTERN = /^(?:layout\/)?(pages|slides)\/([1-9]\d*)\/image\.png$/u;
-const SOURCE_LINE = /^\(Source file_path="docio:\/\/([^"\s]+)"(?:, .*)?\)$/u;
-const VIEW_HEADER = /^\([a-z0-9]+ (text|outline|literal|regex)\b.* view; root docio:\/\/([^\s)]+)\)$/mu;
 const DOC_FACT_HINT = /\b(?:\d+ (?:pages?|slides?|sheets?|sections?)|read through a converted |visual (?:object|asset)|drawing|without text layer|known losses)\b/u;
 
 function emptyFacts(): SessionFacts {
@@ -109,6 +107,7 @@ function emptyFacts(): SessionFacts {
     headers: new Set(),
     explores: new Set(),
     notes: new Set(),
+    notices: new Map(),
     formulaLegend: false,
     recalcFormulaLegend: false,
     seenVersions: new Map(),
@@ -292,19 +291,24 @@ function factKey(mount: string, version: number | undefined, routeOrBasis: strin
   return `${mount}\0${version ?? 0}\0${basis}`;
 }
 
-function recordDeliveredLines(facts: SessionFacts, text: string, mount: string, version: number | undefined,
-  single?: { route: string; bounds?: LineSpan }): void {
-  let route = single?.route;
+function recordReading(facts: SessionFacts, text: string, mount: string, version: number | undefined,
+  options: { route?: string; body: boolean; bounds?: LineSpan }) {
+  const prefix = factKey(mount, version, '');
+  let route = options.route;
   for (const line of text.split('\n')) {
-    if (!single && line.startsWith('(Source ')) {
-      const body = SOURCE_LINE.exec(line)?.[1];
-      const address = body ? parseDocioBody(body) : undefined;
-      route = address && address.mount === mount && address.version === version ? address.route : undefined;
+    if (!options.route && line.startsWith('(Source ')) {
+      route = deliveredRoute(line);
       continue;
     }
-    if (!route || /… \(line truncated: \d+ of \d+ chars\)$/u.test(line)) continue;
+    if (line.startsWith('(')) {
+      const key = noticeKey(route, line);
+      if (key) setBounded(facts.notices, prefix + key, true, MAX_CALL_RECORDS);
+      continue;
+    }
+    if (!route || !options.body || /… \(line truncated: \d+ of \d+ chars\)$/u.test(line)) continue;
     const number = Number(/^([1-9]\d*): /u.exec(line)?.[1]);
-    if (!Number.isSafeInteger(number) || single?.bounds && (number < single.bounds.start || number > single.bounds.end)) continue;
+    const bounds = options.bounds;
+    if (!Number.isSafeInteger(number) || bounds && (number < bounds.start || number > bounds.end)) continue;
     addLineSpan(facts, mount, version, route, { start: number, end: number });
   }
 }
@@ -320,11 +324,10 @@ function absorbFromPending(
     return false;
   }
   if (pending.view) {
-    const header = VIEW_HEADER.exec(text);
-    const root = header && parseDocioBody(header[2]!);
-    if (!root || root.mount !== pending.mount || root.version !== pending.version) return false;
+    const view = deliveredView(text);
+    if (!view || view.mount !== pending.mount || view.version !== pending.version) return false;
     absorbLegends(facts, text);
-    if (header[1] === 'text') recordDeliveredLines(facts, text, pending.mount, pending.version);
+    recordReading(facts, text, view.mount, view.version, { body: view.body, route: view.root ? 'reading.txt' : undefined });
   }
   addSeenVersion(facts, pending.mount, pending.version);
   if (pending.hasVersionHistoryHelp && text.includes('/versions')) {
@@ -362,28 +365,24 @@ function absorbFromPending(
       pending.disclosedHeader && (!pending.headerText || text.includes(pending.headerText)),
     );
     if (headerDelivered) facts.headers.add(key);
-    if (pending.hasExplore && text.includes('(Explore:')) {
+    if (pending.hasExplore && /^\(Explore: .+\)$/mu.test(text)) {
       facts.explores.add(key);
     }
-    if (pending.disclosedNotes) {
-      if (!pending.hasDocNotesOrDiagnostics || text.includes('(Note:') || text.includes('diagnostic')) {
-        facts.notes.add(key);
-      }
+    if (pending.documentNotes) {
+      const delivered = new Set(text.split('\n'));
+      if (pending.documentNotes.every(line => delivered.has(line))) facts.notes.add(key);
     }
   }
-  if (pending.hasFormulaLegend && text.includes('cachedValue{=FORMULA}')) {
-    facts.formulaLegend = true;
-  }
-  if (pending.hasRecalcFormulaLegend && text.includes('recalculatedValue{=FORMULA}')) {
-    facts.recalcFormulaLegend = true;
-  }
-  if (pending.lineSpan) {
-    recordDeliveredLines(facts, text, pending.mount, pending.version, { route: pending.route, bounds: pending.lineSpan });
+  if (!pending.view) {
+    absorbLegends(facts, text);
+    recordReading(facts, text, pending.mount, pending.version,
+      { route: pending.route, body: !!pending.lineSpan, bounds: pending.lineSpan });
   }
   return true;
 }
 
 function absorbLegends(facts: SessionFacts, text: string) {
+  if (!/^\(xlsx? (?:workbook|text|literal|regex|outline)\b/mu.test(text)) return;
   if (/^(?:\(Note: |[1-9]\d*: \[)Formulas shown as cachedValue\{=FORMULA\}/mu.test(text)) facts.formulaLegend = true;
   if (/^(?:\(Note: |[1-9]\d*: \[)Formulas shown as recalculatedValue\{=FORMULA\}/mu.test(text)) facts.recalcFormulaLegend = true;
 }
@@ -391,14 +390,11 @@ function absorbLegends(facts: SessionFacts, text: string) {
 function absorbFromText(facts: SessionFacts, text: string, blocks?: readonly ContentBlock[]): void {
   if (!text.includes('<content>') || !text.includes('docio://')) return;
   if (/^\(List versions .*\/versions/mu.test(text)) facts.versionHistoryHelpShown = true;
-  const view = VIEW_HEADER.exec(text);
+  const view = deliveredView(text);
   if (view) {
-    const root = parseDocioBody(view[2]!);
-    if (root) {
-      absorbLegends(facts, text);
-      addSeenVersion(facts, root.mount, root.version);
-      if (view[1] === 'text') recordDeliveredLines(facts, text, root.mount, root.version);
-    }
+    absorbLegends(facts, text);
+    addSeenVersion(facts, view.mount, view.version);
+    recordReading(facts, text, view.mount, view.version, { body: view.body, route: view.root ? 'reading.txt' : undefined });
     return;
   }
   const rootMatch = ROOT_HEADER_PATTERN.exec(text);
@@ -422,20 +418,20 @@ function absorbFromText(facts: SessionFacts, text: string, blocks?: readonly Con
   const route = parsedFooter?.route ?? (parsedRoot?.basis ? `${parsedRoot.basis}/reading.txt` : 'reading.txt');
   const basis = parsedRoot?.basis || routeDisclosureBasis(route);
   const key = factKey(mount, version, basis, true);
-  const hasExplore = text.includes('(Explore:');
+  const hasExplore = /^\(Explore: .+\)$/mu.test(text);
   const headerFields = rootMatch?.[1] ?? '';
   const isPart = /\b(?:page|slide|sheet|section) \d+/.test(headerFields);
   const isNav = /\b(?:outline|search ")/.test(headerFields);
 
   if (!isPart) {
     if (hasExplore) facts.explores.add(key);
-    if (hasExplore || DOC_FACT_HINT.test(headerFields) || text.includes('diagnostic') || (Boolean(rootMatch) && !isNav)) {
+    if (hasExplore || DOC_FACT_HINT.test(headerFields) || /^\(\+\d+ diagnostics?\b/mu.test(text) || (Boolean(rootMatch) && !isNav)) {
       facts.headers.add(key);
       facts.notes.add(key);
     }
   }
 
-  if (!isNav) recordDeliveredLines(facts, text, mount, version, { route });
+  recordReading(facts, text, mount, version, { route, body: !isNav && (!isPart || !!parsedFooter?.route) });
 }
 
 function setBounded<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
@@ -552,6 +548,12 @@ export class SessionDisclosureTracker {
       notes,
       formulaLegend,
       skipWideSheetHeader,
+      ...(facts?.notices.size && !options.forceHeader ? {
+        seenNotice(leaf: string, text: string) {
+          const notice = noticeKey(leaf, text);
+          return !!notice && facts.notices.has(factKey(mount, version, '') + notice);
+        },
+      } : {}),
       ...(visibleImageUnits.size ? { visibleImageUnits } : {}),
       ...(visibleImageRoutes.size ? { visibleImageRoutes } : {}),
     };

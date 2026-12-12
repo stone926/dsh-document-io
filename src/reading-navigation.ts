@@ -2,7 +2,7 @@ import type { DocioNavigationValue, WindowCandidate } from './read-window-types.
 import type { ReadingLandmark, ResourceState, RubyLineSpan, TextResource } from './resource-types.js';
 import type { LineBlock } from './grid-types.js';
 
-export type FrozenReadingSummary = Omit<WindowCandidate, 'offset' | 'lines' | 'context' | 'references'>;
+export type FrozenReadingSummary = Omit<WindowCandidate, 'offset' | 'lines' | 'context' | 'references' | 'speakerNotes'>;
 
 export const SCAN_CHUNK_LINES = 128;
 

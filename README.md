@@ -65,7 +65,9 @@ Workspace storage is isolated under `.agents/docio/` inside the calling session 
 
 ## Usage Examples
 
-`lines` uses inclusive 1-based ranges. `-8` selects the first eight lines and `40-` starts at line 40. Each selected page, worksheet or rectangle has its own line numbers. `limit` applies across the response. Word page selections use the Office layout text layer. In a grouped result, `Source` identifies the original resource and `Next` gives the complete continuation arguments. Changing a plain file invalidates its continuation.
+`lines` uses inclusive 1-based ranges. `-8` selects the first eight lines and `40-` starts at line 40. Each selected page, worksheet or rectangle has its own line numbers. `limit` applies across the response. Word page selections use the Office layout text layer. In a grouped result, resolve relative `Source` paths against the printed `base`. A single root reading uses the printed `root` directly. `Next` gives the complete continuation arguments. Changing a plain file invalidates its continuation.
+
+Default readings can show a line reference for identical speaker notes on different slides or a run of visual-only PDF page markers. The first copy appears in full. Use `lines="26-30"` to expand a referenced range, or `lines="1-"` for an expanded reading from the start. Searches and explicit page selections use the original lines.
 
 A `find` string performs case-insensitive literal search. `{"regex":"…"}` is case-sensitive by default, with `(?i)` for case-insensitive matches. `normalize: true` applies NFKC and layout recovery to the subject. Regex can match line breaks across up to 16 consecutive selected lines within a joinable block. `context` accepts a symmetric count or `{"before":1,"after":3}`.
 

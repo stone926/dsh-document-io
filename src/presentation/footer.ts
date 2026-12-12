@@ -1,6 +1,6 @@
 import type { DocioTextValue, ReadingUnits } from '../read-window-types.js';
 import { codePointLength, quote } from './escape.js';
-import { resourcePart } from './header.js';
+import { isDocumentReading } from './header.js';
 
 export function footerLimit(uri?: string): number {
   return 300 + (uri ? codePointLength(quote(uri)) : 0);
@@ -31,7 +31,8 @@ export function renderFooter(
 ): string {
   const next = value.window.next;
   if (!next) {
-    return `(End of ${resourcePart(value) ?? 'document'} - total ${value.totalLines} lines)`;
+    const subject = value.part?.range ? 'range' : value.part?.kind ?? (isDocumentReading(value) ? 'document' : 'resource');
+    return `(End of ${subject} - total ${value.totalLines} line${value.totalLines === 1 ? '' : 's'})`;
   }
   const capped = value.window.stop === 'cap' ? 'Output capped. ' : '';
   const start = `(${capped}Lines ${value.offset}-${Number.parseInt(next.lines, 10) - 1} of ${value.totalLines}`;

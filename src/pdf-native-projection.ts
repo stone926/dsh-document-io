@@ -11,7 +11,7 @@ import type { PdfOffsetRange } from './pdf-native-source.js';
 import { pdfTableCellCovers, pdfTableCellProjector, pdfTableSourceRange, renderPdfTableRow, type PdfTableRow } from './pdf-native-ruled-table.js';
 import { pdfRasterRegionNote, type PdfRasterRegion } from './pdf-native-raster-regions.js';
 import { charactersBySourceLine, pdfInlineStyles, renderPdfInlineStyles, type PdfInlineStyle } from './pdf-native-inline-styles.js';
-import { pdfSparseTextNote, pdfVectorDiagramNote, PDF_VECTOR_NOTE_REASON, pdfVisualGraphicsNote, type PdfVisualCoverage } from './pdf-native-visual-coverage.js';
+import { pdfSparseTextNote, pdfVectorDiagramNote, PDF_VECTOR_NOTE_REASON, PDF_VISUAL_ONLY_MARKER, pdfVisualGraphicsNote, type PdfVisualCoverage } from './pdf-native-visual-coverage.js';
 import { PDF_SCRIPT_JOIN_RULE, pdfSplitScriptJoiner, syntheticPdfSpace, unionPdfLineBounds,
   type PdfScriptJoiner, type PdfScriptLine } from './pdf-native-split-script.js';
 
@@ -116,7 +116,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
       yield ['[no reading text; page contains a blank text alternative]', { page, origin: 'generated', reason: 'declared-empty-page' }];
       return;
     }
-    yield ['[visual-only page; image read required]', { page, origin: 'generated', reason: 'visual-only-page', contentLayer: 'visual-only' }];
+    yield [PDF_VISUAL_ONLY_MARKER, { page, origin: 'generated', reason: 'visual-only-page', contentLayer: 'visual-only' }];
   }
   if (!text) return;
 

@@ -14,13 +14,14 @@ export interface PdfVisualCoverage {
 }
 
 export const PDF_VISUAL_GRAPHICS_CODE = 'PDF_VISUAL_GRAPHICS_PRESENT';
+export const PDF_VISUAL_ONLY_MARKER = '[visual-only page]';
 export const PDF_VECTOR_NOTE_REASON = 'vector-diagram-note';
 export const PDF_VECTOR_BUDGET_CODE = 'PDF_VECTOR_GEOMETRY_INCOMPLETE';
 export const MAX_PDF_VECTOR_REGIONS = 64;
 
 export function pdfVectorDiagramNote(page: number, count: number): string {
   const route = `pages/${page}/${IMAGE_RESOURCE_LEAF}`;
-  const note = `[Page has ${count} vector diagram region(s). See ${route}]`;
+  const note = `[${count} vector diagram region${count === 1 ? '' : 's'}, ${route}]`;
   return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Vector diagrams. See ${route}]`;
 }
 
@@ -48,8 +49,8 @@ export function pdfSparseTextNote(page: number, percent: number): string {
 
 export function pdfVisualGraphicsNote(page: number, count: number): string {
   const route = `pages/${page}/${IMAGE_RESOURCE_LEAF}`;
-  const note = `[Page has ${count} embedded graphic(s). See ${route}]`;
-  return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Page has embedded graphics. See ${route}]`;
+  const note = `[${count} embedded graphic${count === 1 ? '' : 's'}, ${route}]`;
+  return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Embedded graphics, ${route}]`;
 }
 
 function boxArea(box: PdfiumBox): number {

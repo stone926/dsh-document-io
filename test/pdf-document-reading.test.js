@@ -49,7 +49,7 @@ test('literal page markers and an empty middle page retain physical provenance a
   const result = await service.readResource({ ...args, limit: 1 });
   assert.equal(result.facts.quality, 'known-loss');
   const all = await service.readResource({ ...args, resourceUri: result.resourceUri });
-  assert.deepEqual(all.lines.map(line => line.text), ['[page 1]', '\\[page 99]', 'uri: docio://fake/pages/99/image.png', '[page 2]', '[visual-only page; image read required]', '[page 3]', 'end']);
+  assert.deepEqual(all.lines.map(line => line.text), ['[page 1]', '\\[page 99]', 'uri: docio://fake/pages/99/image.png', '[page 2]', '[visual-only page]', '[page 3]', 'end']);
   const output = await service.exportResource({ ...args, exportFormat: 'json', includeEvidence: true });
   const raw = JSON.parse(output.mainFiles[0].data);
   assert.equal(raw.pages[0].text, '[page 99]\nuri: docio://fake/pages/99/image.png\n');

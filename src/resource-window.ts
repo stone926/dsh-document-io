@@ -5,7 +5,7 @@ import type {
 import type { FrozenReadingSummary } from './reading-navigation.js';
 import type { WorkbookIR } from './grid-types.js';
 import { extname } from 'node:path';
-import { clipUnits, distinctLeafAlerts, lineRange, numberedLineBytes, pdfUnits, referenceInWindow } from './reading-facts.js';
+import { clipUnits, distinctLeafAlerts, lineRange, mergeRanges, numberedLineBytes, pdfUnits, referenceInWindow } from './reading-facts.js';
 import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.js';
 import { alert, fail, ref } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
@@ -160,7 +160,7 @@ function buildExploreResources(
     || (isWord(state.format) && (route === 'body/reading.txt' || route === 'review/reading.txt' || route === 'binary/reading.txt' || route === 'binary/body/reading.txt'));
   if (!isRoot) return [];
   const explore: ExploreResource[] = [];
-  const push = (rel: string, summary: string) => {
+  const push = (rel: string, summary = '') => {
     if (explore.length >= 4 || explore.some(item => item.route === rel)) return;
     explore.push({ route: rel, summary, uri: resourceUri(mount, rel, shownVersion) });
   };
@@ -172,10 +172,7 @@ function buildExploreResources(
     const unreadCount = resource.unreadSheets?.length ?? 0;
     const prefix = route.startsWith('recalculated/') ? 'recalculated/' : '';
     if (totalSheets > 1 || unreadCount > 0) {
-      const detail = unreadCount > 0
-        ? `all ${totalSheets} sheets, ${unreadCount} unread/hidden`
-        : `all ${totalSheets} sheets`;
-      push(`${prefix}index.txt`, detail);
+      push(`${prefix}index.txt`, unreadCount ? `${unreadCount} unread/hidden` : '');
     }
     const hasFormulas = resource.workbookSheets?.some(s => s.hasFormulas)
       || resource.alerts.some(a => a.code === 'SPREADSHEET_FORMULAS');
@@ -212,9 +209,7 @@ function buildExploreResources(
       || resource.references.some(r => r.status === 'available' && r.uri.endsWith('/embedded-documents/index.txt'));
     const hasNotes = Object.keys(state.resources).some(k => /^slides\/\d+\/notes\.txt$/.test(k));
     if (totalSlides > 1 || hasNotes) {
-      const parts = [`${totalSlides} slides`];
-      if (hasNotes) parts.push('speaker notes');
-      push('index.txt', parts.join(', '));
+      push('index.txt', hasNotes ? 'speaker notes' : '');
     }
     if (hasEmbedded) {
       push('embedded-documents/index.txt', 'embedded documents');
@@ -222,15 +217,11 @@ function buildExploreResources(
     if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
   } else if (state.format === 'pdf') {
     const totalPages = units?.total ?? state.sourcePageCount ?? 0;
-    const noText = new Set(resource.alerts.flatMap(a => a.code === 'PDF_NO_NATIVE_TEXT' && a.unit?.kind === 'page' ? [a.unit.index] : [])).size;
-    if (totalPages > 1 || noText > 0) {
-      const summary = noText > 0 ? `${totalPages} pages, ${noText} scan/no-text` : `${totalPages} pages`;
-      push('index.txt', summary);
-    }
+    if (totalPages > 1 || resource.alerts.some(a => a.code === 'PDF_NO_NATIVE_TEXT')) push('index.txt');
     if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
   } else if (isEbook(state.format)) {
     const totalSections = units?.total ?? 0;
-    if (totalSections > 1) push('index.txt', `TOC & ${totalSections} sections`);
+    if (totalSections > 1) push('index.txt', 'TOC');
     if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
   }
   return explore;
@@ -310,8 +301,13 @@ export function windowCandidate(
     }
   }
   const context = readingContext(resource, offset);
+  const speakerNotes = units?.kind === 'slide' && route === 'reading.txt' && offset === 1
+    ? mergeRanges((resource.blocks ?? []).filter(block => block.contentLayer === 'notes' && block.startLine <= last + 1)
+      .map(block => lineRange(block.startLine, block.endLine))).filter(span => span.end <= last)
+      .map(({ start, end }) => ({ startLine: start, endLine: end })) : undefined;
   return {
     ...summary, offset, lines, references,
+    ...(speakerNotes?.length && { speakerNotes }),
     ...(units ? { units } : {}),
     ...(context ? { context } : {}),
   };
