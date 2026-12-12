@@ -1401,6 +1401,19 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
     assert.equal(text.meta.docio.kind, 'docio-text');
     assert.equal(text.meta.docio.resourceUri, `docio://${file}`);
     if (file.endsWith('.docx')) assert.equal(text.value.source.locationKind, 'structural');
+    if (pageCount > 1) {
+      const args = { file_path: path, pages: '1-2' };
+      const grouped = await h.call('read', args);
+      assert.equal(grouped.isError, false, JSON.stringify(grouped.error));
+      const { groups } = grouped.value;
+      assert.deepEqual(groups.map(group => group.lines[0].number), [1, 1]);
+      const card = h.ctx.tools.get('read', h.main).presentResult(args, grouped);
+      assert.equal(card.card, 'read');
+      assert.equal(card.totalLines, groups[0].totalLines + groups[1].totalLines);
+      assert.equal(card.lines[groups[0].lines.length].number, groups[0].totalLines + 1);
+      assert.deepEqual(replayResult(grouped).meta.lines, card.lines);
+      assert.deepEqual(grouped.meta.docio.groups, groups);
+    }
     const image = await h.call('read', { file_path: path, view: 'image', pages: '1' });
     assert.equal(image.isError, false, `${file}: ${JSON.stringify(image.error)}`);
     assert.equal(image.value.kind, 'docio-image');

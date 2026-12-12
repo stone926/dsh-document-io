@@ -18,6 +18,7 @@ const compiler = join(dirname(require.resolve('typescript/package.json')), 'bin/
 const production = join(root, '.local/production');
 const output = development ? join(root, 'dist') : join(production, 'package/dist');
 const nodeEntries = ['index', 'cli', 'ebook-worker', 'xlsx-worker', 'word-worker', 'pdf-worker', 'office-worker'];
+const bundleEntries = [...nodeEntries, 'client'];
 const slash = value => value.replaceAll('\\', '/');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = async file => JSON.parse(await readFile(file, 'utf8'));
@@ -79,9 +80,17 @@ try {
   tsc(development ? [] : ['--emitDeclarationOnly', '--sourceMap', 'false', '--outDir', output]);
   await contracts();
   await cp(join(root, 'src/assets'), join(output, 'assets'), { recursive: true });
+  const { build, version: esbuildVersion } = await import('esbuild');
+  const manifest = await json(join(root, 'package.json'));
+  const clientOptions = {
+    absWorkingDir: root, entryPoints: ['src/client/index.ts'], outfile: join(output, 'client.js'),
+    platform: 'browser', format: 'iife', globalName: 'docio', target: 'es2022',
+    bundle: true, packages: 'external', minify: !development, sourcemap: 'external', metafile: true,
+    banner: { js: 'window.__ModuleLoader__.load({id:' + JSON.stringify(manifest.name) + ',factory:require=>{' },
+    footer: { js: 'return docio.createClient(require("react"))}});' },
+  };
+  const client = await build(clientOptions);
   if (!development) {
-    const { build, version: esbuildVersion } = await import('esbuild');
-    const manifest = await json(join(root, 'package.json'));
     const packageLock = await json(join(root, 'package-lock.json'));
     const typescriptVersion = require('typescript/package.json').version;
     for (const [name, version] of [['typescript', typescriptVersion], ['esbuild', esbuildVersion]]) {
@@ -96,6 +105,8 @@ try {
       platform: 'node', format: 'esm', target: 'node22.19', charset: 'utf8',
       sourcemap: 'external', sourcesContent: true, metafile: true, legalComments: 'inline',
     });
+    Object.assign(result.metafile.inputs, client.metafile.inputs);
+    Object.assign(result.metafile.outputs, client.metafile.outputs);
     const declared = { ...manifest.dependencies, ...manifest.optionalDependencies, ...manifest.peerDependencies };
     for (const input of Object.keys(result.metafile.inputs)) {
       if (!input.startsWith('src/') || input.split('/').includes('node_modules')) throw new Error(`Third-party or non-source input bundled: ${input}`);
@@ -120,7 +131,7 @@ try {
     for (const field of ['scripts', 'devDependencies', 'docioBuild']) delete shipped[field];
     await writeFile(join(packageRoot, 'package.json'), JSON.stringify(shipped, null, 2) + '\n');
     await mkdir(join(production, 'maps'));
-    for (const entry of nodeEntries) {
+    for (const entry of bundleEntries) {
       const file = join(output, `${entry}.js.map`);
       const map = await json(file);
       map.sources = map.sources.map(source => slash(relative(root, resolve(output, source))));
@@ -150,20 +161,22 @@ try {
         peerDependencies: manifest.peerDependencies, peerDependenciesMeta: manifest.peerDependenciesMeta },
       hostPeers,
       bundles: Object.fromEntries(Object.entries(normalizedOutputs).filter(([name]) => !name.endsWith('.map'))),
-      sourceMaps: await inventory(production, nodeEntries.map(name => `maps/${name}.js.map`)),
+      sourceMaps: await inventory(production, bundleEntries.map(name => `maps/${name}.js.map`)),
       audits: await inventory(production, ['bundle-metafile.json']),
     };
     await writeFile(join(production, 'build-manifest.json'), JSON.stringify(metadata, null, 2) + '\n');
     console.log('Production package: .local/production/package; manifest: .local/production/build-manifest.json');
   } else console.log('Development modules: dist/');
   if (args.includes('--watch')) {
+    const browser = await (await import('esbuild')).context(clientOptions);
+    await browser.watch();
     const watcher = watch(join(root, 'src/contracts'), () => { contracts().catch(error => { console.error(error); process.exitCode = 1; }); });
     const assetsWatcher = watch(join(root, 'src/assets'), () => { cp(join(root, 'src/assets'), join(output, 'assets'), { recursive: true }).catch(error => { console.error(error); process.exitCode = 1; }); });
     const child = spawn(process.execPath, [compiler, '--watch', '--preserveWatchOutput'], { cwd: root, stdio: 'inherit', windowsHide: true });
     const stop = () => child.kill();
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
     try { await new Promise((resolveDone, reject) => { child.once('error', reject); child.once('exit', code => { process.exitCode = code ?? 0; resolveDone(); }); }); }
-    finally { watcher.close(); assetsWatcher.close(); process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); }
+    finally { await browser.dispose(); watcher.close(); assetsWatcher.close(); process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); }
   }
 } finally {
   await rmdir(lock);

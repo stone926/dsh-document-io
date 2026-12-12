@@ -68,7 +68,7 @@ try {
   assert.equal(manifest.peerDependenciesMeta?.['@deepseek-ai/dsh-office-kit']?.optional, true);
   assert.equal(manifest.main, 'dist/index.js');
   assert.equal(manifest.bin?.docio, 'dist/cli.js');
-  assert.deepEqual(Object.keys(manifest.exports).sort(), ['.', './package.json']);
+  assert.deepEqual(Object.keys(manifest.exports).sort(), ['.', './client', './package.json']);
   for (const name of ['prepare', 'prepack', 'install', 'postinstall']) assert.equal(manifest.scripts?.[name], undefined, `${name} lifecycle is forbidden`);
   async function inventory(path, prefix = '') {
     const files = [];
@@ -82,7 +82,7 @@ try {
     return files.sort();
   }
   const files = await inventory(installed);
-  assert.deepEqual(files.filter(name => name.endsWith('.js')), ['dist/cli.js', 'dist/ebook-worker.js', 'dist/index.js', 'dist/office-worker.js', 'dist/pdf-worker.js', 'dist/word-worker.js', 'dist/xlsx-worker.js']);
+  assert.deepEqual(files.filter(name => name.endsWith('.js')), ['dist/cli.js', 'dist/client.js', 'dist/ebook-worker.js', 'dist/index.js', 'dist/office-worker.js', 'dist/pdf-worker.js', 'dist/word-worker.js', 'dist/xlsx-worker.js']);
   for (const needed of [
     'dist/index.d.ts', 'dist/cli.d.ts', 'dist/assets/symbol-maps.json', 'dist/assets/adobe-glyph-list.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
   ]) assert.ok(files.includes(needed), `Missing package file: ${needed}`);

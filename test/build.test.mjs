@@ -91,13 +91,13 @@ test('production build is independent of dist, emits a closed package, and prote
     const dist = join(packageRoot, 'dist');
     const shippedFiles = await treeHashes(packageRoot);
     const jsFiles = [...shippedFiles.keys()].filter(name => name.endsWith('.js'));
-    const entryNames = ['cli', 'ebook-worker', 'index', 'office-worker', 'pdf-worker', 'word-worker', 'xlsx-worker'];
+    const entryNames = ['cli', 'client', 'ebook-worker', 'index', 'office-worker', 'pdf-worker', 'word-worker', 'xlsx-worker'];
     assert.deepEqual(jsFiles.sort(), entryNames.map(name => `dist/${name}.js`));
     assert.ok(shippedFiles.has('dist/index.d.ts'));
     assert.ok(shippedFiles.has('dist/cli.d.ts'));
     const shippedManifest = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
     assert.equal(shippedManifest.bin.docio, 'dist/cli.js');
-    assert.deepEqual(Object.keys(shippedManifest.exports).sort(), ['.', './package.json']);
+    assert.deepEqual(Object.keys(shippedManifest.exports).sort(), ['.', './client', './package.json']);
     assert.ok([...shippedFiles.keys()].some(name => name.startsWith('dist/contracts/') && name.endsWith('.json')));
     assert.ok(shippedFiles.has('dist/assets/symbol-maps.json'));
     assert.ok(shippedFiles.has('dist/assets/adobe-glyph-list.json'));

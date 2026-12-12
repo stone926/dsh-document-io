@@ -9,6 +9,7 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./client": "./dist/client.js",
     "./package.json": "./package.json"
   },
   "files": [
@@ -37,6 +38,10 @@
     "test:build": "node scripts/test-runner.mjs --test test/build.test.mjs"
   },
   "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": ["@deepseek-ai/dsh-client-ui-tool", "@deepseek-ai/dsh-client-ui-attachment"]
+    },
     "bundle": {
       "patch": "./cordis.patch.yml"
     }

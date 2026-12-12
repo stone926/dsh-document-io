@@ -23,6 +23,8 @@ DSH export → host/export-tool.ts → 文档服务及导出管线 → 文件提
 
 `src/view/` 将 `pages`、`range`、`lines`、`find` 与 `context` 编译为文本视图计划。`workbook-view.ts` 在绑定工作簿版本后解析多区域选区，`xlsx-areas.ts` 在 Worker 中按稀疏内容确定整行和整列的边界。`src/presentation/` 负责窗口预算与渲染。文档的连续正文、稀疏导航和按资源分组的输出共享文本窗口入口。分组窗口保留各叶的版本化地址，在模型文本中共用地址前缀和跨页注记。默认正文窗口在选定行后生成重复备注和纯图像页标记的行号引用。会话披露以宿主交付的文本和图像块为依据。普通文件沿用宿主文件系统及其版本观察，文档对象使用带版本的 `docio://` 地址。`DocumentResources` 按需回调 `DocumentService.derive` 和 `render`。
 
+DSH 网页端通过 [client/index.ts](../src/client/index.ts) 注册 `read` 的展示组件。文本由原生阅读卡片展示，[read-card.ts](../src/presentation/read-card.ts) 将分组窗口投影为单调递增的卡片行号。带图片的成功结果复用原生图片行和会话图库。
+
 ## 模块快速导航
 
 | 模块 | 文档 | 核心职责 | 主要源码入口 |
@@ -55,4 +57,4 @@ PDF 文字投影将字体编码、字形几何与绘图路径分别作为证据�
 ## 类型与构建边界
 
 - **领域类型**：`config.ts`（`DocumentConfig`、`GridConfig`）、`service-types.ts`（来源、快照与服务调用）、`worker-types.ts`（JSONL 请求/应答）、`office-types.ts`（Office 适配边界）、`grid-types.ts`（工作簿与表格 IR）、`resource-types.ts`（文本/图像叶、告警、引用、窗口与导出 bundle）、`view/plan.ts`（定位与筛选）、`view/reading.ts`（绑定视图）、`view/result.ts`（分组结果）、`read-window-types.ts`（单资源窗口与导航）。
-- **构建产物**：Node 源码采用严格 TypeScript（`strict`、`noUncheckedIndexedAccess`、ES2022、NodeNext ESM）。开发构建输出模块化 ESM 到 `dist/`；生产构建通过 esbuild 独立打包 Host、CLI 及 5 个 Worker（`ebook-worker.js`、`xlsx-worker.js`、`word-worker.js`、`pdf-worker.js`、`office-worker.js`），第三方依赖保持 external，JSON 合同与符号表随包分发。
+- **构建产物**：Node 源码采用严格 TypeScript（`strict`、`noUncheckedIndexedAccess`、ES2022、NodeNext ESM）。开发构建输出模块化 ESM 到 `dist/`；网页入口由 esbuild 输出为 DSH 浏览器模块。生产构建通过 esbuild 独立打包 Host、CLI 及 5 个 Worker（`ebook-worker.js`、`xlsx-worker.js`、`word-worker.js`、`pdf-worker.js`、`office-worker.js`），第三方依赖保持 external，JSON 合同与符号表随包分发。

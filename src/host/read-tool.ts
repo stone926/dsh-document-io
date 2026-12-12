@@ -9,6 +9,7 @@ import { assertDocioInvariants, assertDocioRead, readSchema } from '../contracts
 import type { ImageReadResult } from '../resource-types.js';
 import { docioImageContent } from '../presentation/image.js';
 import { READ_PARAMETER_DESCRIPTIONS, readLimitDescription, READ_TOOL_DESCRIPTION } from '../presentation/guidance.js';
+import { readCardWindow } from '../presentation/read-card.js';
 import { presentationMeta } from '../presentation/meta.js';
 import { renderNavigation } from '../presentation/navigation.js';
 import { renderText } from '../presentation/text.js';
@@ -241,14 +242,10 @@ export function createReadDefinition(
         if (isDocioValue(value)) {
           const read = assertDocioInvariants(value as unknown as TextResult | ImageReadResult);
           if (read.kind !== 'docio-view') return presentationMeta(read);
-          const group = read.groups[0]!;
-          const flat = {
-            path: read.path, offset: group.lines[0]?.number ?? 1, totalLines: group.totalLines,
-            lines: group.lines.map(({ number, text }) => ({ number, text })),
-          };
+          const flat = { path: read.path, ...readCardWindow(read.groups) };
           const meta = !read.source && original.output.presentationMeta?.(args, flat);
           return {
-            ...(read.groups.length === 1 ? isRecord(meta) ? meta : flat : { path: read.path }),
+            ...(isRecord(meta) ? meta : flat),
             docio: { kind: read.kind, mode: read.mode, groups: read.groups, window: read.window },
           } as unknown as JsonValue;
         }

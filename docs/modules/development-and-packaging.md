@@ -13,6 +13,7 @@
 
 - 源码位于 `src/**/*.ts`（`strict`、`noUncheckedIndexedAccess`、ES2022、NodeNext ESM，源码 import 使用 `.js` 后缀）。
 - `build:dev` 通过 `tsc` 输出模块化 ESM、声明与 JSON 合同到 `dist/`。
+- 开发与生产构建通过 esbuild 将 [client/index.ts](../../src/client/index.ts) 打包为 `dist/client.js`，通过 `exports["./client"]` 和 `dsh.client` 登记为 Web 模块。DSH 的浏览器模块加载器提供 React，开发监听模式同步重建浏览器模块。
 - `build` / `build:prod` 输出独立生产包到 `.local/production/package`（esbuild 独立打包 Host、CLI 及 5 个 Worker，第三方依赖保持 external，附 `build-manifest.json`）；source map 与 metafile 保存在 `maps/` 中，不打入发布 tarball。
 
 ## 常用验证命令
