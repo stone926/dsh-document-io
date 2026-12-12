@@ -141,7 +141,7 @@ test('touchpoint 5: categorized error hints produce actionable Try read JSON cal
     () => parseReadRequest({ file_path: 'docio://book.xlsx/sheets/Budget/reading.txt' }, caps),
     err => err.code === 'INVALID_ARGS'
       && err.message.includes('1-based integer index')
-      && err.message.includes('Try read {"file_path":"docio://book.xlsx","sheet":"Budget"}'),
+      && err.message.includes('Try read {"file_path":"docio://book.xlsx","range":"Budget"}'),
   );
 
   assert.throws(
@@ -155,25 +155,25 @@ test('touchpoint 5: categorized error hints produce actionable Try read JSON cal
 test('three-tier addressing matrix unlocks selectors and dpi on Level A roots for read and export', () => {
   const caps = resolveAdapterCaps({});
 
-  const versionPages = parseReadRequest({ file_path: 'docio://report.pdf/versions/1', view: 'image', pages: '1-3', dpi: 300 }, caps);
+  const versionPages = parseReadRequest({ file_path: 'docio://report.pdf/versions/1', view: 'image@300', pages: '1-3' }, caps);
   assert.equal(versionPages.kind, 'document-image');
   assert.equal(versionPages.dpi, 300);
   assert.deepEqual(versionPages.pagesSelection, [1, 2, 3]);
 
-  const embeddedSheet = parseReadRequest({ file_path: 'docio://deck.pptx/embedded/Model.xlsx', sheet: 'Budget', range: 'A1:C5' }, caps);
+  const embeddedSheet = parseReadRequest({ file_path: 'docio://deck.pptx/embedded/Model.xlsx', range: 'Budget!A1:C5' }, caps);
   assert.equal(embeddedSheet.kind, 'document-text');
   assert.deepEqual(embeddedSheet.plan.selector, { kind: 'sheets', selections: [{ sheet: 'Budget', range: 'A1:C5' }] });
 
-  const recalcRead = parseReadRequest({ file_path: 'book.xlsx', sheet: 'Model', recalculate: true }, caps);
+  const recalcRead = parseReadRequest({ file_path: 'book.xlsx', range: 'Model', recalculate: true }, caps);
   assert.equal(recalcRead.kind, 'document-text');
   assert.equal(recalcRead.plan.recalculate, true);
 
-  const unitImage = parseReadRequest({ file_path: 'docio://report.pdf/pages/2', view: 'image', dpi: 200 }, caps);
+  const unitImage = parseReadRequest({ file_path: 'docio://report.pdf/pages/2', view: 'image@200' }, caps);
   assert.equal(unitImage.kind, 'document-image');
   assert.equal(unitImage.args.file_path, 'docio://report.pdf/pages/2/image.png');
   assert.equal(unitImage.dpi, 200);
 
-  const leafDpi = parseReadRequest({ file_path: 'docio://report.pdf/pages/2/image.png', dpi: 300 }, caps);
+  const leafDpi = parseReadRequest({ file_path: 'docio://report.pdf/pages/2/image.png', view: 'image@300' }, caps);
   assert.equal(leafDpi.kind, 'document-image');
   assert.equal(leafDpi.dpi, 300);
 
@@ -215,7 +215,7 @@ test('PDF index.txt, issues.txt, diagnostics.json, single-line source-map.json, 
   assert.match(jumpedFull, /\(Explore: index\.txt \[2 pages\]\)/u);
   const jumpedCompact = renderText(planWindow(jumped, { targetBytes: 16384, maxBytes: 51200, discloseDocument: false }));
   assert.doesNotMatch(jumpedCompact, /\(pdf document|\(Explore:/u);
-  assert.match(jumpedCompact, /Next: file_path="docio:\/\/paper\.pdf\/versions\/1\/reading\.txt" offset=5/u);
+  assert.match(jumpedCompact, /Next: file_path="docio:\/\/paper\.pdf\/versions\/1\/reading\.txt" lines="5-"/u);
 
   const frozen = await service.readNavigation({ source, format: 'pdf', modelRead: true });
   const outline = renderNavigation(await planOutline(frozen, { offset: 1, targetBytes: 16384, maxBytes: 51200 }));

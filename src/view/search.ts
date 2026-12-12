@@ -1,3 +1,4 @@
+import { sheetReference } from './worksheet-reference.js';
 import type { ViewPlan } from './plan.js';
 import type { FrozenReading } from '../reading-navigation.js';
 import type { LineBlock } from '../grid-types.js';
@@ -6,11 +7,11 @@ import { isEbook, isWorkbook } from '../document-formats.js';
 import { codePointLength } from '../presentation/escape.js';
 import { SCAN_CHUNK_LINES } from '../reading-navigation.js';
 import {
-  displaySpanForMatch, isCjkChar, projectLineForSearch, searchKey, stripLayoutInvisible,
+  displaySpanForMatch, projectLineForSearch, searchKey, stripLayoutInvisible,
   utf16OffsetInSource, type LineProjection, type MappedText, type SearchMatchKind,
 } from './search-projection.js';
-
-export const MAX_JOIN_LINES = 16;
+import { acrossRegex, joinPair, matchRegex, maySpanLines, MAX_JOIN_LINES, type JoinLine } from './search-window.js';
+export { MAX_JOIN_LINES } from './search-window.js';
 
 export interface SearchHit {
   number: number;
@@ -114,21 +115,23 @@ function canJoinNext(
   return !isEbook(frozen.source.format) || nextRaw.startsWith('[continued] ');
 }
 
-function joinPair(left: string, right: string, dropTrailingHyphen: boolean): { separator: string; leftTrimmed: string; rightTrimmed: string } {
-  let leftTrimmed = left.trimEnd();
-  if (dropTrailingHyphen && leftTrimmed.length > 0) {
-    leftTrimmed = leftTrimmed.slice(0, -1);
+function regexLines(frozen: FrozenReading, start: number, last: number, get: (n: number) => SearchLine,
+  regex: Extract<ViewPlan['operation'], { kind: 'regex' }>): SearchHit | undefined {
+  const lines: JoinLine[] = [];
+  for (let n = start; n <= last && lines.length < MAX_JOIN_LINES; n++) {
+    const line = get(n);
+    if (!line.joinable || (n > start && !canJoinNext(frozen, n - 1, n, get(n - 1), line))) break;
+    const primary = line.variants.find(v => v.kind === 'exact' && !v.clipped);
+    if (!primary) break;
+    lines.push({ text: primary.text, soft: line.endsWithSoftHyphen, layoutText: line.joinText });
   }
-  const rightTrimmed = right.trimStart();
-  if (!leftTrimmed || !rightTrimmed) {
-    return { separator: '', leftTrimmed, rightTrimmed };
-  }
-  if (dropTrailingHyphen) {
-    return { separator: '', leftTrimmed, rightTrimmed };
-  }
-  const last = /.$/su.exec(leftTrimmed)![0];
-  const first = /^./su.exec(rightTrimmed)![0];
-  return { separator: isCjkChar(last) && isCjkChar(first) ? '' : ' ', leftTrimmed, rightTrimmed };
+  const hit = acrossRegex(regex, lines);
+  if (!hit) return undefined;
+  const number = start + hit.length - 1;
+  const text = frozen.lines.slice(start - 1, number).join('\n');
+  const position = codePointLength(text.slice(0, hit[0]!.start));
+  const end = text.length - frozen.lines[number - 1]!.length + hit.at(-1)!.end;
+  return { number: start, endNumber: number, kind: 'exact', text, position, length: codePointLength(text.slice(0, end)) - position };
 }
 
 function matchAcrossLines(
@@ -229,7 +232,8 @@ function matchAcrossLines(
 
 // One ordered scanner per leaf, including when the selected lines span many pages or gaps.
 export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pick<ViewPlan, 'operation' | 'field'>) {
-  const regex = filter?.operation.kind === 'regex' ? filter.operation.compiled : undefined;
+  const regex = filter?.operation.kind === 'regex' ? filter.operation : undefined;
+  const multiline = regex && !filter?.field && maySpanLines(regex);
   const foldedPattern = regex ? '' : searchKey(pattern);
   const strippedPattern = stripLayoutInvisible(pattern);
   const patternHasInvisible = Boolean(strippedPattern.map);
@@ -271,12 +275,12 @@ export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pi
       for (const variant of projection.variants) {
         if (filter?.field && variant.field !== filter.field) continue;
         if (regex) {
-          if (variant.kind !== 'exact' || variant.clipped) continue;
-          const match = regex.matcher(variant.text);
-          if (!match.find()) continue;
-          const start = variant.displayStart ?? variant.map?.[match.start()] ?? match.start();
-          const end = variant.displayEnd ?? variant.map?.[match.end()] ?? match.end();
-          yield { number, text: source, cell: variant.cell, field: variant.field, kind: 'exact',
+          if ((!regex.normalize && variant.kind !== 'exact') || variant.clipped) continue;
+          const match = matchRegex(regex, variant.text);
+          if (!match) continue;
+          const start = variant.displayStart ?? variant.map?.[match.start] ?? match.start;
+          const end = variant.displayEnd ?? variant.map?.[match.end] ?? match.end;
+          yield { number, text: source, cell: variant.cell, field: variant.field, kind: variant.kind,
             position: codePointLength(source.slice(0, start)), length: codePointLength(source.slice(start, end)) };
           matched = true;
           break;
@@ -291,6 +295,10 @@ export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pi
           matched = true;
           break;
         }
+      }
+      if (multiline && projection.joinable) {
+        const multi = regexLines(frozen, number, last, getProjection, regex);
+        if (multi) yield multi;
       }
       if (matched) continue;
 
@@ -318,7 +326,7 @@ export function searchScopeAlerts(frozen: FrozenReading, pattern: string | undef
       extra.push({
         code: 'SEARCH_UNREAD_SHEET_MATCH',
         severity: 'info',
-        message: `Sheet "${matched}" is not in this reading; pass sheet="${matched}" to read it.`,
+        message: `Sheet "${matched}" is not in this reading; pass range=${JSON.stringify(sheetReference(matched))} to read it.`,
         params: { sheet: matched },
       });
     } else if (ctx.scannedSheets && ctx.totalSheets) {

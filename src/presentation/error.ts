@@ -1,5 +1,6 @@
 import { narrowingSelectors } from '../document-formats.js';
 import { MEMORY_EXHAUSTED } from '../errors.js';
+import { imageSpec } from '../view/image-spec.js';
 import { codePointLength, escapeLine, truncateEscaped } from './escape.js';
 
 export const ERROR_MESSAGE_CAP = 600;
@@ -77,7 +78,7 @@ function smallerSelection(failed: FailedCall | undefined): string[] {
   }
   const args = failed.args;
   const path = args.file_path;
-  if (args.view === 'image' || typeof path === 'string' && path.startsWith('docio:')) {
+  if (imageSpec(args.view) || typeof path === 'string' && path.startsWith('docio:')) {
     return [];
   }
   return narrowingSelectors(failed.format).filter(name => args[name] === undefined);

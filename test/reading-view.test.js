@@ -56,7 +56,7 @@ function file(chunks, config = caps, changed = false) {
   };
   const read = async (args, abort = signal) => {
     const view = planView(args, config);
-    return withTextResource(ctx, { signal: abort }, '/notes', view, config, args.offset, async resources => {
+    return withTextResource(ctx, { signal: abort }, '/notes', view, config, async resources => {
       const value = await planViewWindow(resources, view, { ...args, caps: config, signal: abort });
       assertDocioRead(value);
       assert.ok(Buffer.byteLength(renderView(value)) <= config.readMaxBytes);
@@ -93,22 +93,22 @@ test('intervals normalize without allocating positions, reject unsafe endpoints 
     assert.throws(() => parseIntervals(bad, 'lines'), { code: 'INVALID_ARGS' });
   }
   for (const args of [
-    { offset: 1, lines: '3' }, { regex: '(?=a)' }, { regex: '(a)\\1' }, { regex: '' }, { pattern: 'x', regex: 'a' },
-    { context: 1 }, { pattern: 'a', after: -1 }, { view: 'outline', before: 1 }, { pages: '1,2', offset: 3 },
-    { sheet: [], range: 'A1' }, { sheet: ['a', 'b'], range: 'A1:XFD1000' }, { resume: 'bad' },
+    { find: {} }, { find: { regex: '(?=a)' } }, { find: { regex: '(a)\\1' } }, { find: { regex: '' } }, { find: { text: 'x', regex: 'a' } },
+    { context: 1 }, { find: 'a', context: { after: -1 } }, { view: 'outline', context: 1 }, { pages: '1,2', range: 'Book' },
+    { range: [] }, { range: ['a!A1:XFD1000', 'b!A1'] }, { resume: 'bad' },
   ]) assert.throws(() => planView(args, caps), { code: 'INVALID_ARGS' });
 });
 
 test('literal matches cover their whole original span and cannot borrow lines outside the selection', async () => {
   const read = document(['before', 'mid alpha', 'beta end', 'after', 'ignored']);
-  const args = { pattern: 'alpha beta', context: 1, limit: 1 };
+  const args = { find: 'alpha beta', context: 1, limit: 1 };
   const lines = await complete(read, args);
   assert.deepEqual(lines.map(l => [l.number, l.role]), [[1,'context'],[2,'hit'],[3,'hit'],[4,'context']]);
   assert.equal(lines[1].text, 'mid alpha');
   assert.equal(lines[2].matchStart, 2);
   assert.equal(lines[2].matchEnd, 3);
   assert.deepEqual(await complete(read, { ...args, lines: '1-2,4' }), []);
-  assert.deepEqual(await complete(read, { regex: 'alpha beta' }), []);
+  assert.deepEqual(await complete(read, { find: { regex: 'alpha beta' } }), []);
 });
 
 test('unit boundaries constrain expansion, while regex anchors act on individual semantic segments', async () => {
@@ -117,10 +117,68 @@ test('unit boundaries constrain expansion, while regex anchors act on individual
       { startLine: 1, endLine: 2, unit: 1 }, { startLine: 3, endLine: 5, unit: 2 },
     ] },
   });
-  const lines = await complete(read, { regex: '(?i)^test$', lines: '1-3,5', context: 4, limit: 1 });
+  const lines = await complete(read, { find: { regex: '(?i)^test$' }, lines: '1-3,5', context: 4, limit: 1 });
   assert.deepEqual(lines.map(l => l.number), [1, 2]);
   assert.ok(lines.every(l => l.unit.index === 1));
-  assert.deepEqual(await complete(read, { regex: 'test' }), []);
+  assert.deepEqual(await complete(read, { find: { regex: 'test' } }), []);
+});
+
+test('explicit line feeds and normalized layout joins keep source spans, roles and continuation scope', async () => {
+  const rows = ['prior', 'Ａlpha', 'be\u00adta', 'next', 'ignored'];
+  const values = result => result.map(({ text, role }) => [text, role]);
+  for (const read of [file([rows.join('\r\n')]).read, document(rows)]) {
+    const full = await complete(read, { find: { regex: 'Ａlpha\\nbe\u00adta' }, context: { before: 1 }, limit: 1 });
+    assert.deepEqual(values(full), [['prior', 'context'], [rows[1], 'hit'], [rows[2], 'hit']]);
+    assert.deepEqual(full.slice(1).map(row => [row.matchStart, row.matchEnd]), [[2, 3], [2, 3]]);
+    const normalized = { find: { regex: '(?i)^alpha beta', normalize: true }, context: { after: 1 }, limit: 1 };
+    const first = await read(normalized);
+    assert.match(renderView(first), /regex .*\(normalized\)/u);
+    assert.deepEqual(first.window.next.find, normalized.find);
+    assert.deepEqual(first.window.next.context, normalized.context);
+    await assert.rejects(read({ ...first.window.next, find: { ...normalized.find, normalize: false } }), { code: 'INVALID_ARGS' });
+    assert.deepEqual(values(await complete(read, normalized)), [[rows[1], 'hit'], [rows[2], 'hit'], ['next', 'context']]);
+    assert.deepEqual(await complete(read, { ...normalized, lines: '1-2,4-' }), []);
+    assert.deepEqual(await complete(read, { find: { regex: '(?i)alpha beta' } }), []);
+    assert.deepEqual(await complete(read, { find: { regex: 'Ａlpha', normalize: true } }), []);
+    assert.deepEqual(await complete(read, { find: { regex: '．', normalize: true } }), []);
+  }
+});
+
+test('regex honors unit boundaries, table fields, and source-confirmed PDF hyphens', async () => {
+  const read = document(['inter-', 'national', 'trade', 'policy', '| x | y |'], {
+    searchContext: { softHyphens: { 1: [5] } },
+    units: { kind: 'page', total: 2, spans: [
+      { startLine: 1, endLine: 3, unit: 1 }, { startLine: 4, endLine: 5, unit: 2 },
+    ] },
+  });
+  const hits = await complete(read, { find: { regex: 'international trade', normalize: true }, limit: 1 });
+  assert.deepEqual(hits.map(row => row.number), [1, 2, 3]);
+  assert.deepEqual(await complete(read, { find: { regex: 'trade\\s+policy', normalize: true } }), []);
+  assert.deepEqual(await complete(read, { find: { regex: '(?s)x.*y', normalize: true } }), []);
+  assert.deepEqual(await complete(read, { find: { regex: 'national\\ntrade' }, lines: '1-2,4' }), []);
+  assert.deepEqual(await complete(read, { find: { regex: 'international' } }), []);
+});
+
+test('nested search, context and area validation rejects ambiguous or unsupported shapes', () => {
+  for (const find of [null, false, 1, [], '  ', {}, { text: 'x', regex: 'y' }, { text: 'x', normalize: true },
+    { text: 'x', field: 'any' }, { regex: 'x', normalize: 1 }, { regex: 'x', flags: 'i' }]) {
+    assert.throws(() => planView({ find }, caps), { code: 'INVALID_ARGS' });
+  }
+  for (const context of [null, '-A1', [], {}, { after: 2, extra: 1 }, { before: null }, { after: -1 }, 1.2]) {
+    assert.throws(() => planView({ find: 'x', context }, caps), { code: 'INVALID_ARGS' });
+  }
+  for (const range of ['A0', 'Sheet!', 'Sheet!B:A', 'Sheet!20:10', 'A1:XFE1', '1048577:1048577', "'Bad!A1", 'a!b!C3',
+    [], ['Data', ''], ['Data', null], 'Table[Revenue]']) {
+    assert.throws(() => planView({ range }, caps), { code: 'INVALID_ARGS' });
+  }
+  const refs = planView({ range: ["'O''Brien'!$B:$F", "'A1'", 'Sales!$3:$4', 'Sales!$A$2:$C$7', 'Sales!a2:c7'] }, caps);
+  assert.deepEqual(refs.selector.selections, [
+    { sheet: "O'Brien", axis: { kind: 'columns', start: 'B', end: 'F' } }, { sheet: 'A1' },
+    { sheet: 'Sales', axis: { kind: 'rows', start: '3', end: '4' } }, { sheet: 'Sales', range: 'A2:C7' },
+  ]);
+  const singleSheet = { ...caps, maxWorkbookSheets: 1, maxRangeCells: 2 };
+  assert.equal(planView({ range: ['Sales!A1', 'Sales!B2'] }, singleSheet).selector.selections.length, 2);
+  assert.throws(() => planView({ range: ['Sales!A1', 'Sales!B2:B3'] }, singleSheet), /budget/u);
 });
 
 test('native stream counts all CRLF lines across chunks, preserves empty lines and guards file observations', async () => {
@@ -132,14 +190,14 @@ test('native stream counts all CRLF lines across chunks, preserves empty lines a
   const invalidated = file(['abc'], caps, true);
   await assert.rejects(invalidated.read({}), { code: 'DOCUMENT_SOURCE_CHANGED' });
   assert.equal(invalidated.events.length, 0);
-  await assert.rejects(read({ offset: 5 }), { code: 'FS_NOT_FOUND' });
+  assert.deepEqual(await complete(read, { lines: '5-' }), []);
   await assert.rejects(read({}, AbortSignal.abort()), { name: 'AbortError' });
-  assert.equal(events.length, 4);
+  assert.equal(events.length, 5);
 });
 
 test('a late plain-text match remains visible even beyond the maximum line preview', async () => {
   const { read } = file(['a'.repeat(20000), '🦆target', 'b'.repeat(200), '\nnext'], resolveConfig({readMaxLineLength: 30}));
-  for (const args of [{ regex: 'target' }, { pattern: 'TARGET' }]) {
+  for (const args of [{ find: { regex: 'target' } }, { find: 'TARGET' }]) {
     const [hit] = await complete(read, args);
     assert.match(hit.text, /🦆target.*excerpt/u);
     assert.equal(hit.number, 1);
@@ -149,9 +207,9 @@ test('a late plain-text match remains visible even beyond the maximum line previ
 
 test('context is independent of the response limit and exhausted pages never prefetch the next resource', async () => {
   const config = resolveConfig({ readLimit: 1, maxContextLines: 3 });
-  assert.throws(() => planView({ pattern: 'x', before: 4 }, config), { code: 'INVALID_ARGS' });
+  assert.throws(() => planView({ find: 'x', context: { before: 4 } }, config), { code: 'INVALID_ARGS' });
   const { read } = file(['a\nb\nc\nx\n'], config);
-  const all = await complete(read, { pattern: 'x', before: 3 });
+  const all = await complete(read, { find: 'x', context: { before: 3 } });
   assert.deepEqual(all.map(row => row.number), [1, 2, 3, 4]);
   assert.equal(all[0].forHit, 4);
   const requests = [];
@@ -173,12 +231,65 @@ test('context is independent of the response limit and exhausted pages never pre
   assert.deepEqual(requests, [1, 3]);
 });
 
+test('RE2 stream probes preserve boundary assertions, overlapping hits, soft joins and empty lines', async () => {
+  const lines = Array.from({ length: 100 }, (_, i) => 'noise-' + i);
+  lines.splice(15, 4, 'AB', 'AB', 'AB', 'AB');
+  lines.splice(30, 2, 'long-' + 'a'.repeat(200) + '－Ｉnter\u00ad', 'national');
+  lines.splice(47, 4, 'first', '', '', 'last');
+  lines.splice(62, 2, 'alpha ', '  beta');
+  lines.splice(78, 2, '漢', '字');
+  const { read } = file([lines.join('\n')], resolveConfig({ readMaxLineLength: 32 }));
+  const cases = [
+    [{ regex: 'AB\\nAB' }, [16,17,18,19]],
+    [{ regex: '(?m)^AB\\nAB$' }, [16,17,18,19]],
+    [{ regex: '(?i)-international', normalize: true }, [31,32]],
+    [{ regex: 'first\\n\\n\\nlast' }, [48,49,50,51]],
+    [{ regex: '(?s)first.{3}last' }, [48,49,50,51]],
+    [{ regex: 'alpha beta', normalize: true }, [63,64]],
+    [{ regex: '漢字', normalize: true }, [79,80]],
+    [{ regex: 'AB\\x0aAB' }, [16,17,18,19]],
+  ];
+  for (const [find, expected] of cases) {
+    for (const limit of [1, 20]) {
+      const rows = await complete(read, { find, limit });
+      assert.deepEqual(rows.map(item => item.number), expected, JSON.stringify(find));
+      if (expected[0] === 31) assert.match(rows[0].text, /－Ｉnter/u);
+    }
+  }
+  const span = n => ({ find: { regex: Array(n).fill('x').join('\\n') } });
+  const repeated = file([Array(18).fill('x').join('\n')]).read;
+  assert.deepEqual(await complete(repeated, span(17)), []);
+  assert.equal((await complete(repeated, span(16))).length, 18);
+});
+
+test('workbook fields project independently, including real cell newlines, links and comments', async () => {
+  const lines = ['A1="Ａ\\nB"[comment "note"][link "https://example.test"] B1=9{=SUM(C1:D1)}', 'A2="next"'];
+  const workbook = { ...source, format: 'xlsx' };
+  const frozen = reading(lines, { source: workbook });
+  const read = async find => {
+    const view = planView({ find }, caps);
+    const resources = documentResources({ source: workbook, freeze: async () => ({ ...frozen }) }, view, undefined, caps);
+    const result = await planViewWindow(resources, view, { caps, signal });
+    assertDocioRead(result);
+    return result.groups[0].lines.map(({ cell, field }) => [cell, field]);
+  };
+  assert.deepEqual(await read({ regex: '^Ａ\\nB$', field: 'value' }), [['A1', 'value']]);
+  assert.deepEqual(await read({ regex: 'A B', normalize: true, field: 'value' }), [['A1', 'value']]);
+  assert.deepEqual(await read({ regex: 'A B', field: 'value' }), []);
+  assert.deepEqual(await read({ text: 'NOTE', field: 'comment' }), [['A1','comment']]);
+  assert.deepEqual(await read({ regex: '^https:', field: 'link' }), [['A1','link']]);
+  assert.deepEqual(await read({ regex: '^=SUM', field: 'formula' }), [['B1','formula']]);
+  for (const regex of ['B.*note', 'note.*https', '9.*SUM', 'SUM.*next']) {
+    assert.deepEqual(await read({ regex: '(?s)' + regex, normalize: true }), []);
+  }
+});
+
 test('a selected input line over the search budget fails explicitly and unselected lines still count', async () => {
   const config = resolveConfig({ maxViewBytes: 256 });
   const { read, events } = file(['a\n', '界'.repeat(100), '\nz'], config);
-  await assert.rejects(read({ regex: '界' }), { code: 'DOCUMENT_TOO_LARGE' });
+  await assert.rejects(read({ find: { regex: '界' } }), { code: 'DOCUMENT_TOO_LARGE' });
   assert.equal(events.length, 0);
-  const result = await read({ lines: '1,3', regex: 'a|z' });
+  const result = await read({ lines: '1,3', find: { regex: 'a|z' } });
   assert.equal(result.groups[0].totalLines, 3);
   assert.deepEqual(result.groups[0].lines.map(row => row.number), [1, 3]);
 });
@@ -191,19 +302,19 @@ test('a zero-hit selection reports the visual-only pages inside its bounds', asy
     alerts: [1,2].map(index => ({ code: 'PDF_NO_NATIVE_TEXT', severity: 'warning',
       message: 'No text', unit: {kind: 'page', index} })),
   });
-  const result = await read({ lines: '2', regex: 'name' });
+  const result = await read({ lines: '2', find: { regex: 'name' } });
   const text = renderView(result);
   assert.match(text, /No matches/u);
   assert.match(text, /pages="2"/u);
   assert.doesNotMatch(text, /pages="1/u);
-  const empty = await read({ lines: '9-', regex: 'name' });
+  const empty = await read({ lines: '9-', find: { regex: 'name' } });
   assert.match(renderView(empty), /No selected lines/u);
 });
 
 test('window byte caps include every header, UTF-8 body and the full replay arguments', async () => {
   const config = resolveConfig({ readMaxBytes: 600 });
   const rows = Array.from({ length: 26 }, (_, n) => (n % 2 ? 'x' : 'y') + '🔎'.repeat(28));
-  const args = { lines: '1-13,15-', regex: 'x|y', context: 3, limit: 25 };
+  const args = { lines: '1-13,15-', find: { regex: 'x|y' }, context: 3, limit: 25 };
   const expected = rows.filter((_, i) => i !== 13);
   for (const read of [file([rows.join('\n')], config).read, a => document(rows)(a, config)]) {
     const all = await complete(read, args);
@@ -211,13 +322,13 @@ test('window byte caps include every header, UTF-8 body and the full replay argu
     const result = await read(args);
     assert.equal(result.window.stop, 'cap');
     assert.ok(result.window.next);
-    await assert.rejects(read({ ...result.window.next, regex: 'x' }), { code: 'INVALID_ARGS' });
+    await assert.rejects(read({ ...result.window.next, find: { regex: 'x' } }), { code: 'INVALID_ARGS' });
   }
 });
 
 test('one-row budgets replay overlapping context with exact roles on both resource kinds', async () => {
   const rows = ['yes','no','no','yes','no','yes','no','no','no','yes','no'];
-  const plan = { lines: '1-2,4-7,9-', regex: '^yes$', context: 2, before: 1 };
+  const plan = { lines: '1-2,4-7,9-', find: { regex: '^yes$' }, context: { before: 1, after: 2 } };
   const expected = [1,-2,4,-5,6,-7,-9,10,-11];
   for (const read of [file([rows.join('\n')]).read, document(rows)]) {
     for (const limit of [1,2,3,7]) {
@@ -233,7 +344,7 @@ test('synthetic selection agrees with an independent set-union oracle at arbitra
   for (let trial = 0; trial < 120; trial++) {
     const lines = Array.from({ length: 25 }, () => roll(4) === 1 ? 'match' : 'miss');
     const before = roll(6), after = roll(6);
-    const plan = planView({ lines: '1-8,10-16,18-', regex: '^match$', before, after }, caps);
+    const plan = planView({ lines: '1-8,10-16,18-', find: { regex: '^match$' }, context: { before, after } }, caps);
     const roles = new Map();
     for (const { start, end } of plan.lines) {
       const last = Math.min(lines.length, end);

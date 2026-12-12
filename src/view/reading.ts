@@ -5,6 +5,8 @@ import type { ServiceArgs } from '../service-types.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import type { AdapterCaps } from '../config.js';
 import { DocumentError } from '../errors.js';
+import { fixedSelection } from './worksheet-reference.js';
+import { parseResourceUri } from '../resource-uri.js';
 import { isMultiple, type ViewPlan, type WindowRequest } from './plan.js';
 import { documentResources, type ViewResources } from './resources.js';
 
@@ -32,13 +34,17 @@ export async function withDocumentView<T>(service: WorkspaceServices, input: Doc
     }
     return work({ view, source: address.source, sourceHash: address.sourceHash });
   }
+  const sheetScope = selector.kind === 'sheets' && input.resourceUri && parseResourceUri(input.resourceUri).nodeLevel !== 'A';
   const target = {
     ...input, recalculate: plan.recalculate,
     page: selector.kind === 'pages' ? selector.single : undefined,
-    selection: selector.kind === 'sheets' && selector.selections.length === 1 ? selector.selections[0] : undefined,
+    selection: selector.kind === 'sheets' && selector.selections.length === 1 && !sheetScope
+      ? fixedSelection(selector.selections[0]!) : undefined,
     limit: request.limit, offset: plan.lines[0]!.start,
   };
-  if (isMultiple(selector) || plan.explicitLines || operation.kind === 'regex' || before || after || field || request.resume) {
+  const contiguousTail = plan.lines.length === 1 && plan.lines[0]!.end === Infinity;
+  if (isMultiple(selector) || !contiguousTail || (selector.kind === 'sheets' && !target.selection)
+    || operation.kind === 'regex' || before || after || field || request.resume) {
     return service.withReading(target, access => bind({
       kind: 'sequence', plan, resources: documentResources(access, plan, input.resourceUri, caps),
     }, access));

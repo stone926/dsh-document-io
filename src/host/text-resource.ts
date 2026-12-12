@@ -56,7 +56,7 @@ async function* decodeLines(chunks: AsyncIterable<string> | Iterable<string>, ma
 }
 
 export async function withTextResource<T>(ctx: Context, exec: ToolRunContext, path: string, plan: ViewPlan,
-  caps: AdapterCaps, offset: number | undefined, work: (resources: ViewResources) => Promise<T>): Promise<T> {
+  caps: AdapterCaps, work: (resources: ViewResources) => Promise<T>): Promise<T> {
   const { signal } = exec;
   const cwd = exec.agent ? await ctx.workingDirectory.ensure(exec.agent, signal) : undefined;
   const target = await ctx.fs.resolve(path, { cwd, signal });
@@ -91,9 +91,6 @@ export async function withTextResource<T>(ctx: Context, exec: ToolRunContext, pa
     async finish() {
       state.counting = true;
       await iterator.next();
-      if (offset !== undefined && offset > leaf.totalLines && !(offset === 1 && !leaf.totalLines)) {
-        throw new FsError('offset ' + offset + ' is out of range for "' + name + '" (' + leaf.totalLines + ' lines)', 'FS_NOT_FOUND');
-      }
     },
   };
   try {

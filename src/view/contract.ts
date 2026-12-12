@@ -1,7 +1,8 @@
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools';
-import { parseResourceUri, resourceUri } from '../resource-uri.js';
+import { parseResourceUri, resourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { escapeLine } from '../line-escape.js';
 import type { ViewResult } from './result.js';
+import { describeFind } from './find.js';
 
 const string = { type: 'string' };
 const integer = { type: 'integer' };
@@ -9,7 +10,7 @@ const list = (items: unknown) => ({ type: 'array', items });
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) =>
   ({ type: 'object', properties, additionalProperties: false, required });
 
-export function viewSchema(source: unknown, argumentsSchema: unknown): JsonSchemaNode {
+export function viewSchema(source: unknown, argumentsSchema: { properties: { find: unknown } }): JsonSchemaNode {
   const unit = object({ kind: { ...string, enum: ['page', 'slide', 'sheet', 'section'] }, index: integer, label: string },
     ['kind', 'index']);
   const line = object({
@@ -21,7 +22,7 @@ export function viewSchema(source: unknown, argumentsSchema: unknown): JsonSchem
   return object({
     kind: { ...string, const: 'docio-view' }, schemaVersion: { ...integer, const: 6 },
     path: string, source, sourceChanged: { type: 'boolean', const: true }, versionHistoryHelp: { type: 'boolean', const: true },
-    mode: { ...string, enum: ['text', 'outline', 'literal', 'regex'] }, query: string, groups: list(group),
+    mode: { ...string, enum: ['text', 'outline', 'literal', 'regex'] }, find: argumentsSchema.properties.find, groups: list(group),
     window: object({ stop: { ...string, enum: ['end', 'limit', 'window', 'cap'] },
       next: { oneOf: [argumentsSchema, { type: 'null' }] } }),
   }, ['kind', 'schemaVersion', 'path', 'mode', 'groups', 'window']) as JsonSchemaNode;
@@ -34,7 +35,8 @@ function requireValue(condition: unknown): asserts condition {
 export function assertView(value: ViewResult): ViewResult {
   const { groups, mode, window, source, path } = value;
   const search = mode === 'literal' || mode === 'regex';
-  requireValue(groups.length && path && (search ? !!value.query : value.query === undefined));
+  const filter = value.find !== undefined ? describeFind(value.find) : undefined;
+  requireValue(groups.length && path && (search ? filter?.mode === mode && filter.pattern : !filter));
   requireValue(!value.versionHistoryHelp || value.sourceChanged);
   requireValue((window.stop === 'end') === (window.next === null));
   if (source) {
@@ -44,11 +46,14 @@ export function assertView(value: ViewResult): ViewResult {
   const checkPath = (uri: string) => {
     if (!source) return requireValue(path === uri);
     const parsed = parseResourceUri(uri);
-    requireValue(parsed.version === source.version && parsed.mount === source.mount);
+    requireValue((parsed.version === source.version || parsed.route === VERSION_HISTORY_ROUTE) && parsed.mount === source.mount);
   };
   if (window.next) {
     checkPath(window.next.file_path);
-    requireValue(window.next.resume && (window.next.regex ?? window.next.pattern) === value.query);
+    const { find, resume } = window.next;
+    const next = find !== undefined ? describeFind(find) : undefined;
+    requireValue(resume && next?.mode === filter?.mode && next?.pattern === filter?.pattern
+      && next?.field === filter?.field && next?.normalize === filter?.normalize);
   }
   const seen = new Set<string>();
   for (const group of groups) {

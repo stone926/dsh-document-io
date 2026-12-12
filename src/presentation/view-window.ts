@@ -71,7 +71,7 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
   // single document note during preparation and lose their individual units.
   const visible = units && { ...units, spans: units.spans.filter(s => selected({ start: s.startLine, end: s.endLine })) };
   const indices = new Set(visible?.spans.map(span => span.unit));
-  const alerts = evidence.alerts.filter(alert => (!alert.lines?.length || alert.lines.some(selected))
+  const alerts = evidence.alerts.filter(alert => !shown.has(alert.code) && (!alert.lines?.length || alert.lines.some(selected))
     && (!alert.unit || alert.unit.kind !== visible?.kind || indices.has(alert.unit.index)));
   const pool = prepareNotes(alerts, { format: source.format, part, unitTotal: facts.unitTotal });
   const notes = notesInWindow(pool, { first, last, part, selected, showDocument: true,
@@ -79,7 +79,9 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
     visibleImageUnits: disclosure?.visibleImageUnits,
     units: visible });
   const picked = selectNotes(notes, pool.diagnostics, evidence.diagnosticsRoute);
-  if (picked.notes.some(note => note.code === FORMULA_LEGEND_NOTE_CODE)) shown.add(FORMULA_LEGEND_NOTE_CODE);
+  for (const { code } of picked.notes) {
+    if (code === FORMULA_LEGEND_NOTE_CODE || code === 'SEARCH_SCANNED_SHEETS' || code === 'SEARCH_UNREAD_SHEET_MATCH') shown.add(code);
+  }
   group.notes.push(...renderNotes(picked.notes, picked.omitted));
   if (facts.quality === 'known-loss' && !picked.notes.length) group.notes.push('(Known losses in this reading.)');
   if (references?.length) {
@@ -166,7 +168,7 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
     }
     return {
       kind: 'docio-view', schemaVersion: 6, path, ...(source && { source }), ...options.notice,
-      mode: operation.kind, ...('pattern' in operation && { query: operation.pattern }),
+      mode: operation.kind, ...(resume.find && { find: resume.find }),
       groups, window: { stop: next === pending ? stop : 'cap', next: next ? resume.next(next) : null },
     };
   }

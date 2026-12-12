@@ -102,7 +102,7 @@ async function runHostChecks() {
   const ordinary = await call('read', { file_path: 'hello.txt' });
   assert.equal(ordinary.isError, false, JSON.stringify(ordinary));
   assert.equal(ordinary.value.kind, 'docio-view');
-  const match = await call('read', { file_path: 'hello.txt', regex: '^installed (package|plugin)', lines: '-2' });
+  const match = await call('read', { file_path: 'hello.txt', find: { regex: '^installed (package|plugin)' }, lines: '-2' });
   assert.equal(match.isError, false, JSON.stringify(match));
   assert.equal(match.value.groups[0].lines[0].role, 'hit');
   assert.match(JSON.stringify(ordinary), /installed package ordinary text fixture/);
@@ -297,9 +297,9 @@ async function runHostChecks() {
   const slideExport = await call('export', { file_path: 'installed.pptx', format: 'text', output: 'slide-export' });
   assert.equal(slideExport.isError, false, JSON.stringify(slideExport));
   assert.match(await readFile(slideExport.value.directory.mainFile, 'utf8'), /Installed native slide/);
-  const invalidSelection = await call('read', { file_path: 'missing.pdf', sheet: 'Sheet1', range: 'A:A' });
+  const invalidSelection = await call('read', { file_path: 'missing.pdf', range: 'Sheet1!B:A' });
   assert.equal(invalidSelection.isError, true);
-  assert.match(invalidSelection.error.message, /range must be one A1 cell or a closed A1/);
+  assert.match(invalidSelection.error.message, /range endpoints must be in increasing order/);
   const pdf = pdfDocumentBytes([['Installed PDFium text']]);
   await writeFile(join(workspace, 'installed.pdf'), pdf);
   const pdfRead = await call('read', { file_path: 'installed.pdf' });
@@ -330,7 +330,7 @@ async function runHostChecks() {
   if (rangeFixture) {
     const bytes = await readFile(rangeFixture);
     await writeFile(join(workspace, 'range-styled.xlsx'), bytes);
-    const result = await call('read', { file_path: 'range-styled.xlsx', view: 'image', sheet: '预算 表', range: 'A1:D6' });
+    const result = await call('read', { file_path: 'range-styled.xlsx', view: 'image', range: "'预算 表'!A1:D6" });
     assert.equal(result.isError, false, JSON.stringify(result));
     assert.equal(result.value.images[0].label.evidence, 'worksheet range');
     assert.equal(result.value.images[0].label.sheet, '预算 表');

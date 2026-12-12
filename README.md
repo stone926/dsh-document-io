@@ -13,12 +13,12 @@ UTF-8 files and documents share the `read` view and window pipeline. Text files 
 
 | Format | Native Text & Search/Outline | Image Rendering (`view="image"`) | Portable Export (`export`) | Backend |
 | --- | --- | --- | --- | --- |
-| **PDF** | Native text from the whole document or selected pages, layout/panel/ruled-table projection, PUA & font-encoding recovery | Single, multi-page (`pages`), or whole-document rasterization with per-call `dpi` | `text`, `markdown`, `html`, `json`, `png`, `original` | Built-in Node PDFium |
-| **DOCX** | Source-anchored WordGraph, tables, headers/footnotes/comments, OMML / EQ / MTEF / AxMath formulas, embedded images | Embedded images (`docio://…/image.png`), single/multi-page or whole-document Office layout pages (`pages`, `dpi`) | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png`, `original`, `xml`, `pdf`, `docx`, `odt` | Built-in Node worker (+ optional `officeKit` for layout/conversion) |
+| **PDF** | Native text from the whole document or selected pages, layout/panel/ruled-table projection, PUA & font-encoding recovery | Single, multi-page (`pages`), or whole-document rasterization with per-call `view="image@144"` | `text`, `markdown`, `html`, `json`, `png`, `original` | Built-in Node PDFium |
+| **DOCX** | Source-anchored WordGraph, tables, headers/footnotes/comments, OMML / EQ / MTEF / AxMath formulas, embedded images | Embedded images (`docio://…/image.png`), single/multi-page or whole-document Office layout pages (`pages`, `view="image@144"`) | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png`, `original`, `xml`, `pdf`, `docx`, `odt` | Built-in Node worker (+ optional `officeKit` for layout/conversion) |
 | **DOC** | Normalized via `officeKit` with field-bookmark recovery, or static binary-story fallback | Embedded/cached pictures & single/multi-page Office layout pages | Same as DOCX | Node worker + optional `officeKit` |
-| **PPTX** | Text from the deck or selected slides, tables, charts, SmartArt, notes, embedded Office docs & OLE math | Single, multi-slide, or whole-deck source slide images (`pages`, `dpi`, including hidden slides) & embedded figures | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png`, `original`, `pdf`, `pptx`, `odp` | Built-in Node worker (+ optional `officeKit` for slide images/conversion) |
-| **PPT** | Container-validated & normalized via `officeKit`, cross-checked against original binary text/OLE evidence | Source slide images (`pages`, `dpi`) & embedded figures | Same as PPTX | Node worker + `officeKit` |
-| **XLSX** | Sparse cell records, cached values, formulas, merges, comments, drawings, hidden sheets, on-demand recalculation (`recalculated/`) | Exact range (`sheet` + `range`), worksheet used area (`sheet`), all visible sheets (omit selectors), or print pages (`pages`, `dpi`) | `text`, `markdown`, `html`, `json`, `csv`, `tsv`, `png`, `original`, `pdf`, `xlsx`, `ods` (supports `recalculate=true`) | Built-in Node worker (+ optional `officeKit` for area images, conversion & recalculation) |
+| **PPTX** | Text from the deck or selected slides, tables, charts, SmartArt, notes, embedded Office docs & OLE math | Single, multi-slide, or whole-deck source slide images (`pages`, `view="image@144"`, including hidden slides) & embedded figures | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png`, `original`, `pdf`, `pptx`, `odp` | Built-in Node worker (+ optional `officeKit` for slide images/conversion) |
+| **PPT** | Container-validated & normalized via `officeKit`, cross-checked against original binary text/OLE evidence | Source slide images (`pages`, `view="image@144"`) & embedded figures | Same as PPTX | Node worker + `officeKit` |
+| **XLSX** | Sparse cell records, cached values, formulas, merges, comments, drawings, hidden sheets, on-demand recalculation (`recalculated/`) | A1 area or worksheet used area (`range`), all visible sheets (omit selectors), or print pages (`pages`, `view="image@144"`) | `text`, `markdown`, `html`, `json`, `csv`, `tsv`, `png`, `original`, `pdf`, `xlsx`, `ods` (supports `recalculate=true`) | Built-in Node worker (+ optional `officeKit` for area images, conversion & recalculation) |
 | **XLS** | Container-validated & normalized via `officeKit` | Worksheet areas & print pages | Same as XLSX | Node worker + `officeKit` |
 | **EPUB / AZW3 / MOBI** | Spine/chapter text, metadata, ruby readings, CSS/style evidence, nested tables, notes, embedded images | Embedded images (`docio://…/image.png`) | `text`, `markdown`, `html` (offline), `json`, `csv`/`tsv` (tables), `png` (image leaves), `original` | Built-in Node worker (non-DRM) |
 
@@ -26,7 +26,7 @@ UTF-8 files and documents share the `read` view and window pipeline. Text files 
 
 ## Key Features
 
-- **Unified `read` interface** with `lines`, literal `pattern`, RE2 `regex`, `before` / `after` / `context`, and `view="outline"`. Literal document search handles case and NFKC folding, soft line breaks, ruby and soft hyphens.
+- **Unified `read` interface** with `lines`, literal or RE2 search via `find`, surrounding lines via `context`, and `view="outline"`.
 - **Stable `docio://` Addressing & Version History**:
   - Documents mount under readable filename aliases (e.g. `docio://report.pdf/reading.txt`, `docio://slides.pptx/slides/2/figures/1/image.png`, `docio://budget.xlsx/sheets/1/ranges/A1-D20/reading.txt`).
   - Content changes increment integer versions automatically, surface a one-time change notice on the next read, and keep prior snapshots accessible via `docio://<alias>/versions` and `docio://<alias>/versions/N/…`.
@@ -67,33 +67,37 @@ Workspace storage is isolated under `.agents/docio/` inside the calling session 
 
 `lines` uses inclusive 1-based ranges. `-8` selects the first eight lines and `40-` starts at line 40. Each selected page, worksheet or rectangle has its own line numbers. `limit` applies across the response. Word page selections use the Office layout text layer. In a grouped result, `Source` identifies the original resource and `Next` gives the complete continuation arguments. Changing a plain file invalidates its continuation.
 
+A `find` string performs case-insensitive literal search. `{"regex":"…"}` is case-sensitive by default, with `(?i)` for case-insensitive matches. `normalize: true` applies NFKC and layout recovery to the subject. Regex can match line breaks across up to 16 consecutive selected lines within a joinable block. `context` accepts a symmetric count or `{"before":1,"after":3}`.
+
+`range` accepts sheet names, A1 references, rows, columns or a list of these. `"'Q 1'!B:F"` selects columns B through F on Q 1. Quote a sheet named A1 as `"'A1'"`. A worksheet URI or a workbook with a single visible worksheet permits an unqualified address. `find.field` can select `value`, `formula`, `comment` or `link`. Use `view="image"` for default resolution or `view="image@144"` for a specific DPI (24–600). `read_image` and `export` have their own `sheet`, `range` and `dpi` arguments.
+
 ```text
 # Text files, selected pages and worksheet ranges
 read(file_path="src/index.ts", lines="1-8,25,40-")
-read(file_path="notes.md", pattern="C++", context=2)
-read(file_path="report.pdf", pages="2,5-7", regex="revenue|profit", before=1, after=3)
+read(file_path="notes.md", find="C++", context=2)
+read(file_path="report.pdf", pages="2,5-7", find={"regex":"revenue|profit","normalize":true}, context={"before":1,"after":3})
 read(file_path="notes.docx", pages="2", lines="-8")
-read(file_path="budget.xlsx", sheet=["January","February"], range="B2:F18", field="formula", regex="^=SUM")
+read(file_path="budget.xlsx", range=["January!B2:F18","February!B:F"], find={"regex":"^=SUM","field":"formula"})
 
-# Read document text and continue with the returned offset and URI
-read(file_path="report.pdf", offset=1, limit=200)
+# Read document text and continue with the returned Next arguments
+read(file_path="report.pdf", limit=200)
 read(file_path="report.pdf", view="text", pages="2")
 read(file_path="notes.docx")
-read(file_path="book.epub", offset=1, limit=120)
+read(file_path="book.epub", limit=120)
 
 # Search and outline navigation
-read(file_path="report.pdf", pattern="quarterly results", limit=20)
+read(file_path="report.pdf", find="quarterly results", limit=20)
 read(file_path="notes.docx", view="outline")
 
 # Inspect single pages, multi-page ranges, whole short documents, embedded figures, and worksheet areas
-read(file_path="report.pdf", view="image", pages="1-3", dpi=144)
+read(file_path="report.pdf", view="image@144", pages="1-3")
 read(file_path="slides.pptx", view="image")
 read(file_path="docio://slides.pptx/slides/2/figures/1/image.png", view="image")
-read(file_path="budget.xlsx", view="image", sheet="Summary")
-read(file_path="budget.xlsx", view="image", sheet="Summary", range="B3:F30")
+read(file_path="budget.xlsx", view="image", range="Summary")
+read(file_path="budget.xlsx", view="image", range="Summary!B3:F30")
 
 # Read specific workbook sheets/ranges and inspect document versions
-read(file_path="budget.xlsx", sheet="Summary", range="B3:F30", offset=1, limit=100)
+read(file_path="budget.xlsx", range="Summary!B3:F30", limit=100)
 read(file_path="docio://report.pdf/versions")
 
 # Export single files, clean directories, converted Office/PDF files, and recalculated workbooks

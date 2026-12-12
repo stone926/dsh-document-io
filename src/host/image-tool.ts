@@ -8,10 +8,8 @@ import type {} from '@deepseek-ai/dsh-agent';
 import type { ImageAttachmentRef, SaveImageAttachment } from '@deepseek-ai/dsh-attachment';
 import type {} from '@deepseek-ai/dsh-llm';
 import type { AdapterCaps } from '../config.js';
-import type { PageSelection } from '../export-options.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import type { ImageReadItem, ImageReadResult, ResourceRenderBatchResult } from '../resource-types.js';
-import type { Selection } from '../service-types.js';
 import { assertDocioInvariants, assertDocioRead } from '../contracts.js';
 import { presentationMeta } from '../presentation/meta.js';
 import { imageExtension } from '../image-delivery.js';
@@ -20,8 +18,11 @@ import { docioImageContent } from '../presentation/image.js';
 import { IMAGE_PARAMETER_DESCRIPTIONS, imageToolDescription } from '../presentation/guidance.js';
 import { parseResourceUri, resourceUri } from '../resource-uri.js';
 import { HostDocumentError, toHostError } from './errors.js';
-import type { ToolArgs } from './request.js';
-import { parseReadRequest, requireArguments, validatePath } from './request.js';
+import type { ReadRequest, ToolArgs } from './request.js';
+import { normalizeSelection } from '../selection.js';
+import { formatReference } from '../view/worksheet-reference.js';
+import { imageView } from '../view/image-spec.js';
+import { parseReadRequest, requireArguments, validateDpi, validatePath } from './request.js';
 import { planReadWithChangeNotice } from './read-change.js';
 import { readV5Schema } from './schemas.js';
 import type { PendingDelivery, SessionDisclosureTracker } from './session-disclosure.js';
@@ -88,13 +89,11 @@ export async function renderDocumentImage(
   service: WorkspaceServices,
   protectedTargets: Set<string>,
   caps: AdapterCaps,
-  args: ToolArgs,
-  selection?: Selection,
-  pagesSelection?: PageSelection,
-  dpi?: number,
+  request: Extract<ReadRequest, { kind: 'document-image' }>,
   disclosure?: SessionDisclosureTracker,
-  isExplicitVersion = false,
 ): Promise<ImageReadResult> {
+  const { args, selection, pagesSelection, dpi, references: worksheetReferences } = request;
+  const isExplicitVersion = request.parsedResource?.version !== undefined;
   const recoveryMode = service.config?.recoveryMode ?? caps.recoveryMode;
   const path = args.file_path;
   const format = documentFormat(path);
@@ -132,6 +131,7 @@ export async function renderDocumentImage(
       maxImages: effectiveMaxImages,
       maxTotalImageBytes: effectiveMaxTotalBytes,
       selection,
+      worksheetReferences,
       imageLimits: limits,
       imageOutput: 'attachment' as const,
       resourceUri: resource?.uri ?? (isDocioPath(path) ? path : undefined),
@@ -216,13 +216,15 @@ export async function renderDocumentImage(
         },
       };
     });
+    const unitTotal = images[0]?.label.unitKind === 'sheet'
+      ? new Set(images.map(item => item.label.sheet)).size : batch.unitTotal;
     const value: ImageReadResult = {
       kind: 'docio-image',
       schemaVersion: 5,
       root: batch.root,
       source: batch.source,
       ...(batch.dpi !== undefined ? { dpi: batch.dpi } : {}),
-      ...(batch.unitTotal !== undefined ? { unitTotal: batch.unitTotal } : {}),
+      ...(unitTotal !== undefined ? { unitTotal } : {}),
       images,
       notes: resultNotes(batch.alerts, batch.source.format),
     };
@@ -381,12 +383,13 @@ export function createImageDefinition(
         return original.execute(nativeArgs, exec);
       }
       try {
-        const request = parseReadRequest({ ...args, view: 'image' }, caps);
+        const selection = normalizeSelection('xlsx', args, caps);
+        const request = parseReadRequest({
+          file_path: args.file_path, pages: args.pages, view: imageView(args.dpi === undefined ? undefined : validateDpi(args.dpi)),
+          ...(selection?.sheet && { range: formatReference(selection) }),
+        }, caps);
         if (request.kind !== 'document-image') throw new HostDocumentError('INVALID_ARGS', 'expected a document image');
-        return await renderDocumentImage(
-          ctx, exec, service, protectedTargets, caps, request.args,
-          request.selection, request.pagesSelection, request.dpi, disclosure, request.parsedResource?.version !== undefined,
-        );
+        return await renderDocumentImage(ctx, exec, service, protectedTargets, caps, request, disclosure);
       } catch (error) {
         throw toHostError(error, { args });
       }

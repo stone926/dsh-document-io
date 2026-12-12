@@ -141,7 +141,7 @@ test('worksheet drawing text uses package relationships, anchor ranges and saved
   assert.equal(lines[2], '  "工作\\nplan"');
   assert.match(lines[3], /^  "长+"…\[\+\d+ chars sheets\/1\/data\.json\]$/u);
   assert.equal(lines[4], '[Drawing text 2 (absolute anchor)] "Absolute note"');
-  assert.equal(lines[5], '[Drawing images: 1 worksheet image(s) anchored at A9; read with view="image", sheet="Data", range="A9"]');
+  assert.equal(lines[5], '[Drawing images: 1 worksheet image(s) anchored at A9; read with view="image", range="Data!A9"]');
   assert.equal(lines[6], 'A1=44562');
   const selection = { sheet: 'Data', range: 'D7' };
   const { book: selected } = await readXlsxWorkbook(bytes, {}, selection);

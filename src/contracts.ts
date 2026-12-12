@@ -56,7 +56,7 @@ function assertSparseNavigation(value: DocioNavigationValue): void {
   if (to === value.totalLines) {
     requireValue(value.more === null, 'Invalid end of document navigation.');
   } else {
-    requireValue(value.more?.offset === to + 1 && value.lines.length > 0 && previous === to,
+    requireValue(value.more?.lines === (to + 1) + '-' && value.lines.length > 0 && previous === to,
       'Invalid document navigation continuation.');
   }
 }
@@ -154,7 +154,7 @@ export function assertDocioInvariants<T extends PublicRead>(value: T): T {
   if (next > value.totalLines) {
     requireValue(value.window.stop === 'end' && following === null, 'Invalid end of reading.');
   } else {
-    requireValue(value.window.stop !== 'end' && following && following.offset === next
+    requireValue(value.window.stop !== 'end' && following && following.lines === next + '-'
       && following.file_path === readingContinuationUri(value),
     'Invalid document continuation.');
   }

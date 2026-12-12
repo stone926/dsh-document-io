@@ -1,6 +1,7 @@
 import type { SourceChangeNotice, SourceDto } from '../resource-types.js';
 import type { ViewLine } from './project.js';
-import type { TextQuery, Operation } from './plan.js';
+import type { TextQuery } from './plan.js';
+import type { Find, Operation } from './find.js';
 
 export interface ViewGroup {
   file_path: string;
@@ -17,7 +18,7 @@ export interface ViewResult extends SourceChangeNotice {
   path: string;
   source?: SourceDto;
   mode: Operation['kind'];
-  query?: string;
+  find?: Find;
   groups: ViewGroup[];
   window: {
     stop: 'end' | 'limit' | 'window' | 'cap';

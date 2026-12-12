@@ -10,6 +10,10 @@ export const MIN_RENDER_DPI = 24;
 export const MAX_TOOL_RENDER_DPI = 600;
 export const MAX_RENDER_DPI = 2400;
 
+export function validToolDpi(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= MIN_RENDER_DPI && value <= MAX_TOOL_RENDER_DPI;
+}
+
 export interface GridConfig {
   maxCellCharacters: number;
   maxMergeChecks: number;
@@ -232,7 +236,7 @@ export const Config = Schema.object({
   maxSelectedCells: positiveInt(DEFAULT_CONFIG.maxSelectedCells)
     .description('Maximum number of stored cells retained for a selected worksheet or range.'),
   maxRangeCells: positiveInt(DEFAULT_CONFIG.maxRangeCells)
-    .description('Maximum cell area (rows x columns) allowed for an explicit worksheet range selection.'),
+    .description('Maximum total cell area (rows x columns) across distinct explicit worksheet ranges in one selection.'),
   maxWorkbookObjects: positiveInt(DEFAULT_CONFIG.maxWorkbookObjects)
     .description('Maximum number of workbook metadata objects (drawings, comments, tables, charts) processed per workbook.'),
   maxChartCells: positiveInt(DEFAULT_CONFIG.maxChartCells)

@@ -52,6 +52,10 @@ export function readSummary(value) {
     stop: value.window?.stop, next: value.window?.next ?? null };
 }
 
+export function auditRange(sheet, area) {
+  return "'" + sheet.replaceAll("'", "''") + "'!" + area;
+}
+
 export class ContinuationTracker {
   constructor({ maxWindows = 512, maxNoProgress = 2 } = {}) {
     this.maxWindows = maxWindows;
@@ -65,12 +69,14 @@ export class ContinuationTracker {
     const value = result.value, next = value?.window?.next;
     if (!next) return null;
     const version = value.source?.version;
+    const root = value.source?.versionRoot ?? `${value.root}/versions/${version}`;
+    const start = Number.parseInt(next.lines, 10);
     if (typeof next.file_path !== 'string' || !next.file_path.startsWith('docio://') ||
-        !Number.isSafeInteger(version) || version < 1 || next.file_path !== value.resourceUri ||
-        !next.file_path.includes(`/versions/${version}/`) || !Number.isSafeInteger(next.offset) || next.offset < 1 ||
-        Object.keys(next).some(key => key !== 'file_path' && key !== 'offset')) throw new Error('AUDIT_INVALID_CONTINUATION');
+        !Number.isSafeInteger(version) || version < 1 || !root.endsWith('/versions/' + version) ||
+        next.file_path !== root + '/' + value.route || !Number.isSafeInteger(start) || start < 1 || next.lines !== start + '-' ||
+        Object.keys(next).some(key => key !== 'file_path' && key !== 'lines')) throw new Error('AUDIT_INVALID_CONTINUATION');
     if (++this.windows > this.maxWindows) throw new Error('AUDIT_WINDOW_BUDGET');
-    const position = value.lines?.at(-1)?.number ?? (value.offset ?? next.offset) - 1;
+    const position = value.lines?.at(-1)?.number ?? (value.offset ?? start) - 1;
     const prior = this.positions.get(next.file_path) ?? 0;
     this.stalled = position > prior ? 0 : this.stalled + 1;
     this.positions.set(next.file_path, Math.max(position, prior));

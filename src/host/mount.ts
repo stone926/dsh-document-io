@@ -164,7 +164,13 @@ export function mountAdapters(ctx: Context, service: WorkspaceServices, config: 
         dirty = true;
         continue;
       }
-      const binding = { registration, source, imageSource, dispose };
+      const prompt = tool === 'read' ? record.scope.ctx.systemPrompt.section({
+        name: 'tool:read',
+        order: ctx.systemPrompt.getSectionOrder('TOOL_READ'),
+        text: ({ scope }) => (ctx.tools.get('read', scope) as WrapperDefinition | undefined)?.[WRAPPER]
+          ? SYSTEM_PROMPT_GUIDANCE : '',
+      }) : undefined;
+      const binding = { registration, source, imageSource, dispose() { prompt?.(); dispose(); } };
       record.bindings.set(tool, binding);
       owned.set(registration, binding);
     }
@@ -233,16 +239,6 @@ export function mountAdapters(ctx: Context, service: WorkspaceServices, config: 
   ctx.on('fs/write-intent', guardIntent, true);
   ctx.on('fs/edit-intent', guardIntent, true);
   ctx.on('fs/delete-intent', guardDeletion, true);
-  ctx.systemPrompt.section({
-    name: 'document-io-guidance',
-    order: ctx.systemPrompt.getSectionOrder('TOOL_READ'),
-    text: ({ scope }) => {
-      if (!(ctx.tools.get('read', scope) as WrapperDefinition | undefined)?.[WRAPPER]) {
-        return '';
-      }
-      return SYSTEM_PROMPT_GUIDANCE;
-    },
-  });
   ctx.effect(() => async () => {
     stopping = true;
     for (const record of scopes.values()) {

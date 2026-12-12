@@ -16,6 +16,8 @@ import { CONTENT_TYPES, identifyOfficePackage, readOfficeXml, readRelationships,
 import type { OfficeZipFormat } from './xlsx-opc.js';
 import { COMMENT_PERSON_REL, readCommentAuthors, readWorksheetComments } from './xlsx-comments.js';
 import type { SharedStringEntry } from './xlsx-cell.js';
+import { resolveAreas } from './xlsx-areas.js';
+import type { WorksheetProbe } from './view/worksheet-reference.js';
 import { parseWorksheet } from './xlsx-sheet.js';
 import { readWorksheetDrawingText, verifyLegacyCommentDrawings } from './xlsx-drawings.js';
 import { collectWorkbookMediaImages, readWorkbookRichImages, type WorkbookMediaImageEntry } from './xlsx-rich-images.js';
@@ -168,9 +170,30 @@ function selectedWorksheet(sheets: SheetPart[], name?: string) {
   return { sheet, worksheet: sheet ? { name: sheet.name, order: sheet.order, state: sheet.state, type: sheet.type } : null };
 }
 
-export async function inspectXlsxSheetNames(bytes: Buffer, config: DocumentConfig, signal?: AbortSignal): Promise<string[]> {
-  const { sheets } = await openWorkbook(bytes, config, new WorkbookBudget(config, signal), signal);
-  return sheets.map(sheet => sheet.name);
+export async function inspectXlsxInventory(bytes: Buffer, config: DocumentConfig, probe?: WorksheetProbe, signal?: AbortSignal) {
+  const budget = new WorkbookBudget(config, signal);
+  const { archive, sheets, relations, dateSystem } = await openWorkbook(bytes, config, budget, signal);
+  const sheetNames = sheets.map(sheet => sheet.name);
+  if (!probe) return { sheetNames };
+  const persons = probe.references.some(ref => ref.axis)
+    ? await readCommentAuthors(archive, relatedPart(archive, relations, COMMENT_PERSON_REL), budget, signal) : new Map<string, string>();
+  const selections = await resolveAreas(sheets, probe, async ({ name, part }, measure) => {
+    const relationships = await readRelationships(archive, part, budget, signal);
+    const comments = await readWorksheetComments(archive, relationships, persons, undefined, budget, signal);
+    for (const address of comments.keys()) measure(parseRange(address));
+    const { objects = [] } = await parseWorksheet({
+      xml: archive.read(part, budget.remaining('xmlBytes')), name, sharedStrings: [], numberFormats: [],
+      dateSystem, origin: 'source-file', relationships, budget, signal, measure,
+    });
+    await readWorksheetDrawingText(archive, relationships, objects, undefined, budget, signal);
+    for (const { drawing } of objects) {
+      if (!drawing) continue;
+      for (const shapes of [drawing.textShapes, drawing.pictures, drawing.charts, drawing.diagrams]) {
+        for (const shape of shapes ?? []) if (shape.range) measure(parseRange(shape.range));
+      }
+    }
+  }, config.maxRangeCells);
+  return { sheetNames, selections };
 }
 
 export async function inspectXlsx(bytes: Buffer, config: DocumentConfig, signal?: AbortSignal, sheetName?: string): Promise<WorkerResult> {

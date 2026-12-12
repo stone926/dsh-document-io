@@ -1,6 +1,6 @@
 import { extname } from 'node:path';
 import { DocumentError } from '../errors.js';
-import { MAX_TOOL_RENDER_DPI, MIN_RENDER_DPI } from '../config.js';
+import { MAX_TOOL_RENDER_DPI, MIN_RENDER_DPI, validToolDpi } from '../config.js';
 import { isOfficeConversionFormat, isWord } from '../document-formats.js';
 import type { ResourceNodeLevel } from '../resource-uri.js';
 import {
@@ -168,7 +168,7 @@ export function validateExportOptions(input: ExportRequestInput): { format: Expo
 
   if (input.dpi !== undefined) {
     if (format !== 'png') invalid('dpi applies only to png exports');
-    if (typeof input.dpi !== 'number' || !Number.isSafeInteger(input.dpi) || input.dpi < MIN_RENDER_DPI || input.dpi > MAX_TOOL_RENDER_DPI) {
+    if (!validToolDpi(input.dpi)) {
       invalid(`dpi must be an integer from ${MIN_RENDER_DPI} to ${MAX_TOOL_RENDER_DPI}`);
     }
   }

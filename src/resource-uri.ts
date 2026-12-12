@@ -1,3 +1,4 @@
+import { sheetReference } from './view/worksheet-reference.js';
 import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
 import {
@@ -263,7 +264,7 @@ function classifyInvalidRoute(
     const rawName = decodeSegment(sheetBase[1]);
     const sheetRoot = mountRootUri(mountParts, version, routeParts[0] === 'recalculated' ? 'recalculated' : undefined);
     throw invalidUri(
-      `worksheet routes take a 1-based integer index (e.g. sheets/1/reading.txt); to select by name, pass sheet=${JSON.stringify(rawName)} on the root URI. Try read {"file_path":${JSON.stringify(sheetRoot)},"sheet":${JSON.stringify(rawName)}}.`,
+      `worksheet routes take a 1-based integer index (e.g. sheets/1/reading.txt); to select by name, pass range=${JSON.stringify(sheetReference(rawName))} on the root URI. Try read {"file_path":${JSON.stringify(sheetRoot)},"range":${JSON.stringify(sheetReference(rawName))}}.`,
     );
   }
   throw invalidUri(

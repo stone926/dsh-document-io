@@ -26,6 +26,7 @@ export interface WorkerRequestData {
   pageLimit?: boolean;
   expectedPageCount?: number;
   selection?: object | null;
+  worksheetProbe?: import('./view/worksheet-reference.js').WorksheetProbe;
   valueOrigin?: string;
   parserFingerprint?: string;
   renderFingerprint?: string;
@@ -41,6 +42,7 @@ export interface WorkerResult {
   pdfTextFingerprint?: string;
   workbookFingerprint?: string;
   sheetNames?: string[];
+  selections?: import('./grid-types.js').Selection[];
   renderFingerprint?: string;
   parserFingerprint?: string;
   serializerVersion?: string;

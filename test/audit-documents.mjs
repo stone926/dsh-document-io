@@ -6,7 +6,7 @@ import { dirname, extname, join, relative, resolve, isAbsolute } from 'node:path
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { assertAuditedRuntime, ContinuationTracker, readSummary, bundleSummary, copyDevelopmentAudit, linkIsolatedPeers, auditSelection } from './audit-contracts.js';
+import { assertAuditedRuntime, auditRange, ContinuationTracker, readSummary, bundleSummary, copyDevelopmentAudit, linkIsolatedPeers, auditSelection } from './audit-contracts.js';
 
 const pluginSource = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const types = ['pdf', 'docx', 'pptx', 'xlsx', 'doc', 'xls', 'ppt'];
@@ -260,7 +260,7 @@ async function run() {
           if (!ref) throw new Error(`${id} missing attachment`);
           const image = await attachments.readImage(ref);
           operation.image = { width: ref.width, height: ref.height, bytes: ref.bytes, sha256: digest(image.data) };
-          operation.document = { resourceUri: result.value.resourceUri, label: result.value.label,
+          operation.document = { resourceUri: result.value.images[0].resourceUri, label: result.value.images[0].label,
             source: result.value.source };
           attachmentChecks.push({ ref, sha256: operation.image.sha256 });
         }
@@ -308,7 +308,7 @@ async function run() {
           file_path: reference.uri, ...(reference.kind === 'image' ? {} : { limit: 80 }),
         });
       }
-      await invoke('read-image', 'read', { view: 'image', page: 1 });
+      await invoke('read-image', 'read', { view: 'image', pages: '1' });
       for (const exported of ['json', 'text', 'markdown', 'html']) {
         if (Object.entries(record.operations).some(([name, operation]) => name.startsWith('read') && ['DOCUMENT_TIMEOUT', 'DOCUMENT_PROCESS_CLEANUP_FAILED'].includes(operation.code))) {
           record.operations[`export-${exported}`] = { status: 'blocked', blockedBy: 'read', classification: 'unreviewed' };
@@ -326,9 +326,10 @@ async function run() {
         const parsed = book ? JSON.parse(await readFile(book, 'utf8')) : null;
         const sheet = parsed?.sheets?.find(item => item.state === 'visible' || item.visibility === 'visible') ?? parsed?.sheets?.[0];
         if (sheet) {
-          await invoke('read-selected', 'read', { sheet: sheet.name, range: 'A1:D6', limit: 40 });
+          const range = auditRange(sheet.name, 'A1:D6');
+          await invoke('read-selected', 'read', { range, limit: 40 });
           await invoke('export-selected-json', 'export', { format: 'json', sheet: sheet.name, range: 'A1:D6', output: join(directory, 'selected-json') });
-          await invoke('read-image-range', 'read', { view: 'image', sheet: sheet.name, range: 'A1:D6' });
+          await invoke('read-image-range', 'read', { view: 'image', range });
         }
       }
       record.sourceUnchanged = digest(await readFile(path)) === sourceSha256;

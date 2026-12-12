@@ -255,13 +255,13 @@
                     "file_path": {
                       "type": "string"
                     },
-                    "offset": {
-                      "type": "integer"
+                    "lines": {
+                      "type": "string"
                     }
                   },
                   "required": [
                     "file_path",
-                    "offset"
+                    "lines"
                   ]
                 },
                 {
@@ -1527,12 +1527,12 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "offset": {
-                  "type": "integer"
+                "lines": {
+                  "type": "string"
                 }
               },
               "required": [
-                "offset"
+                "lines"
               ]
             }
           ]
@@ -2052,12 +2052,12 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "offset": {
-                  "type": "integer"
+                "lines": {
+                  "type": "string"
                 }
               },
               "required": [
-                "offset"
+                "lines"
               ]
             }
           ]

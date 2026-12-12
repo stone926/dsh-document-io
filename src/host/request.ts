@@ -5,11 +5,11 @@ import {
   VERSION_HISTORY_ROUTE,
   type ParsedResourceUri,
 } from '../resource-uri.js';
-import { normalizeSelection } from '../selection.js';
+import { fixedSelection, parseReferences, type WorksheetReference } from '../view/worksheet-reference.js';
 import type { Selection } from '../service-types.js';
-import { MAX_TOOL_RENDER_DPI, MIN_RENDER_DPI, type AdapterCaps } from '../config.js';
+import { MAX_TOOL_RENDER_DPI, MIN_RENDER_DPI, validToolDpi, type AdapterCaps } from '../config.js';
+import { imageSpec, imageView } from '../view/image-spec.js';
 import { parsePageSelection, type PageSelection } from '../export-options.js';
-import { isWorkbook } from '../document-formats.js';
 import { readArgumentsV6 } from './schemas.js';
 import { documentFormat, IMAGE_EXTENSIONS, looksLikeDocioPath } from './source.js';
 import { quote } from '../presentation/escape.js';
@@ -17,7 +17,12 @@ import { HostDocumentError } from './errors.js';
 import { isRecord } from './values.js';
 import { planView, type TextQuery, type ViewPlan } from '../view/plan.js';
 
-export interface ToolArgs extends TextQuery {
+export interface ToolArgs {
+  file_path: string;
+  pages?: string;
+  range?: string;
+  sheet?: string;
+  recalculate?: boolean;
   format?: string;
   dpi?: number;
   output?: string;
@@ -28,9 +33,9 @@ export interface ToolArgs extends TextQuery {
 }
 
 const EXPORT_ONLY_ARGS = new Set(['format', 'output', 'assets', 'evidence']);
-const READ_ONLY_ARGS = new Set(['view', 'offset', 'limit', 'pattern', 'regex', 'context', 'before', 'after', 'field', 'lines', 'resume']);
+const READ_ONLY_ARGS = new Set(['view', 'limit', 'find', 'context', 'lines', 'resume']);
 
-export function requireArguments(input: unknown, declared?: object): ToolArgs {
+export function requireArguments<T extends ToolArgs | TextQuery = ToolArgs>(input: unknown, declared?: object): T {
   if (!isRecord(input) || Array.isArray(input)) {
     throw new HostDocumentError('INVALID_ARGS', 'arguments must be an object');
   }
@@ -56,7 +61,7 @@ export function requireArguments(input: unknown, declared?: object): ToolArgs {
     }
     throw new HostDocumentError('INVALID_ARGS', `${quote(undeclared, 80)} is not a declared argument`);
   }
-  return input as unknown as ToolArgs;
+  return input as unknown as T;
 }
 
 export function positive(value: number, name: string): number {
@@ -67,7 +72,7 @@ export function positive(value: number, name: string): number {
 }
 
 export function validateDpi(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < MIN_RENDER_DPI || value > MAX_TOOL_RENDER_DPI) {
+  if (!validToolDpi(value)) {
     throw new HostDocumentError('INVALID_ARGS', `dpi must be an integer from ${MIN_RENDER_DPI} to ${MAX_TOOL_RENDER_DPI}`);
   }
   return value;
@@ -79,13 +84,13 @@ export function validatePath(path: unknown): asserts path is string {
   }
 }
 
-type OrdinaryRead = { kind: 'ordinary-image'; args: ToolArgs } | { kind: 'ordinary-text'; args: ToolArgs; plan: ViewPlan };
+type OrdinaryRead = { kind: 'ordinary-image'; args: TextQuery } | { kind: 'ordinary-text'; args: TextQuery; plan: ViewPlan };
 type DocumentRead = {
-  args: ToolArgs;
+  args: TextQuery;
   format?: string;
   isResource: boolean;
   parsedResource?: ParsedResourceUri;
-} & ({ kind: 'document-image'; pagesSelection?: PageSelection; selection?: Selection; dpi?: number }
+} & ({ kind: 'document-image'; pagesSelection?: PageSelection; selection?: Selection; references?: WorksheetReference[]; dpi?: number }
   | { kind: 'document-text'; plan: ViewPlan });
 
 export type ReadRequest = OrdinaryRead | DocumentRead;
@@ -103,56 +108,43 @@ function baseVersionRoot(parsed: ParsedResourceUri): string {
 }
 
 function imageResourceErrorHint(parsed: ParsedResourceUri, dpi?: number): string {
-  const dpiPart = dpi !== undefined ? { dpi } : {};
+  const view = imageView(dpi);
   const paged = PAGED_UNIT_PREFIX.exec(parsed.route);
   if (paged) {
-    const suggested = { file_path: parsed.rootUri, view: 'image', pages: paged[1]!, ...dpiPart };
+    const suggested = { file_path: parsed.rootUri, view, pages: paged[1]! };
     return `view="image" does not apply to text resource "${parsed.route}". Try read ${JSON.stringify(suggested)}.`;
   }
   const sheet = SHEET_UNIT_PREFIX.exec(parsed.route);
   if (sheet) {
-    const suggested = { file_path: `${baseVersionRoot(parsed)}/${sheet[1]!}/image.png`, ...dpiPart };
+    const suggested = { file_path: `${baseVersionRoot(parsed)}/${sheet[1]!}/image.png`, view };
     return `view="image" does not apply to text resource "${parsed.route}". Try read ${JSON.stringify(suggested)}.`;
   }
   const figure = FIGURE_UNIT_PREFIX.exec(parsed.route);
   if (figure) {
-    const suggested = { file_path: `${baseVersionRoot(parsed)}/${figure[1]!}/image.png`, ...dpiPart };
+    const suggested = { file_path: `${baseVersionRoot(parsed)}/${figure[1]!}/image.png`, view };
     return `view="image" does not apply to text resource "${parsed.route}". Try read ${JSON.stringify(suggested)}.`;
   }
   return `view="image" does not apply to text resource "${parsed.route}". Read ${JSON.stringify(parsed.rootUri)} with view="image" and a page, slide, or sheet selector.`;
 }
 
-function selectorConflictHint(parsed: ParsedResourceUri, args: ToolArgs): string {
-  const selectorName = args.pages !== undefined ? 'pages' : args.sheet !== undefined ? 'sheet' : 'range';
+function selectorConflictHint(parsed: ParsedResourceUri, args: TextQuery): string {
+  const selector = args.pages !== undefined ? 'pages' : 'range';
   const noun = parsed.nodeLevel === 'B' ? 'unit' : 'leaf';
-  if (args.range !== undefined && args.sheet === undefined) {
-    return `${selectorName} cannot be combined with a ${noun} URI; pass both sheet and range on root URI ${JSON.stringify(parsed.rootUri)} (with range=${JSON.stringify(args.range)}).`;
-  }
-  const suggested: Record<string, unknown> = { file_path: parsed.rootUri };
-  if (args.view && args.view !== 'auto') suggested.view = args.view;
-  if (typeof args.pages === 'string' && args.pages.trim()) suggested.pages = args.pages;
-  if (args.sheet?.length) suggested.sheet = args.sheet;
-  if (typeof args.range === 'string' && args.range.trim()) suggested.range = args.range;
-  if (typeof args.dpi === 'number' && Number.isSafeInteger(args.dpi) && args.dpi >= MIN_RENDER_DPI && args.dpi <= MAX_TOOL_RENDER_DPI) {
-    suggested.dpi = args.dpi;
-  }
-  if (typeof args.recalculate === 'boolean') suggested.recalculate = args.recalculate;
-  if (typeof args.pattern === 'string' && args.pattern.trim()) suggested.pattern = args.pattern.trim();
-  for (const name of ['lines', 'regex', 'field', 'context', 'before', 'after'] as const) {
-    if (args[name] !== undefined) suggested[name] = args[name];
-  }
-  if (typeof args.offset === 'number' && Number.isSafeInteger(args.offset) && args.offset >= 1) suggested.offset = args.offset;
-  if (typeof args.limit === 'number' && Number.isSafeInteger(args.limit) && args.limit >= 1) suggested.limit = args.limit;
-  return `${selectorName} cannot be combined with a ${noun} URI. Try read ${JSON.stringify(suggested)}.`;
+  const { resume: _resume, ...suggested } = args;
+  return `${selector} cannot be combined with a ${noun} URI. Try read ${JSON.stringify({ ...suggested, file_path: parsed.rootUri })}.`;
+}
+
+function parseView(view: unknown = 'auto') {
+  if (view === 'auto' || view === 'text' || view === 'outline') return { kind: view };
+  const image = imageSpec(view);
+  if (image) return { kind: 'image', ...image };
+  throw new HostDocumentError('INVALID_ARGS', `view must be auto, text, outline, image or image@DPI (${MIN_RENDER_DPI} to ${MAX_TOOL_RENDER_DPI}, e.g. image@200)`);
 }
 
 export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest {
-  const rawArgs = requireArguments(input, readArgumentsV6.properties);
+  const rawArgs = requireArguments<TextQuery>(input, readArgumentsV6.properties);
   validatePath(rawArgs.file_path);
-  const view = rawArgs.view ?? 'auto';
-  if (!['auto', 'text', 'image', 'outline'].includes(view)) {
-    throw new HostDocumentError('INVALID_ARGS', 'view must be auto, text, image or outline');
-  }
+  const { kind: view, dpi } = parseView(rawArgs.view);
   if (rawArgs.recalculate !== undefined && typeof rawArgs.recalculate !== 'boolean') {
     throw new HostDocumentError('INVALID_ARGS', 'recalculate must be a boolean');
   }
@@ -171,41 +163,34 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
       throw new HostDocumentError('INVALID_ARGS', detail);
     }
   }
-  let args: ToolArgs = parsedResource ? { ...rawArgs, file_path: parsedResource.canonicalUri } : rawArgs;
-  let route = parsedResource?.route;
-  let imageRoute = route !== undefined && isImageResourceRoute(route);
+  let args: TextQuery = parsedResource ? { ...rawArgs, file_path: parsedResource.canonicalUri } : rawArgs;
+  const route = parsedResource?.route;
+  const imageRoute = route !== undefined && isImageResourceRoute(route);
   const format = isResource ? undefined : documentFormat(args.file_path);
   const imageFile = isResource ? imageRoute : IMAGE_EXTENSIONS.has(extname(args.file_path).toLowerCase());
   const image = view === 'image' || (view === 'auto' && imageFile);
-  const selectors = args.pages !== undefined || args.sheet !== undefined || args.range !== undefined;
-  const navigation = args.pattern !== undefined || args.regex !== undefined || view === 'outline';
-  const enhanced = args.lines !== undefined || args.resume !== undefined || args.context !== undefined
-    || args.before !== undefined || args.after !== undefined || args.field !== undefined;
-  if ((image || imageRoute) && (enhanced || navigation)) {
-    throw new HostDocumentError('INVALID_ARGS', 'search, outline and line selection require a text view');
+  const selectors = args.pages !== undefined || args.range !== undefined;
+  if (args.pages !== undefined && args.range !== undefined) {
+    throw new HostDocumentError('INVALID_ARGS', 'pages and range are mutually exclusive');
   }
-  if (route === VERSION_HISTORY_ROUTE && (enhanced || navigation || image || selectors || args.dpi !== undefined || args.recalculate !== undefined)) {
-    throw new HostDocumentError('INVALID_ARGS', 'Version history requires a text read. Use offset or limit to select entries.');
+  const navigation = args.find !== undefined || args.context !== undefined || view === 'outline';
+  if ((image || imageRoute) && (navigation || args.lines !== undefined || args.resume !== undefined || args.limit !== undefined)) {
+    throw new HostDocumentError('INVALID_ARGS', 'find, context, outline, lines, limit and resume require a text view');
   }
+  if (route === VERSION_HISTORY_ROUTE && (navigation || image || selectors || args.recalculate !== undefined)) {
+    throw new HostDocumentError('INVALID_ARGS', 'Version history requires a text read. Use lines or limit to select entries.');
+  }
+  const plan = image ? undefined : planView(args, caps);
   if (!format && !isResource) {
-    if (args.field !== undefined) throw new HostDocumentError('INVALID_ARGS', 'field requires a workbook text search');
-    if (args.recalculate !== undefined) {
-      throw new HostDocumentError('INVALID_ARGS', 'recalculate applies only to XLS and XLSX workbooks');
+    if (plan?.field) throw new HostDocumentError('INVALID_ARGS', 'find.field requires a workbook text search');
+    if (args.recalculate !== undefined || args.range !== undefined) {
+      throw new HostDocumentError('INVALID_ARGS', 'range and recalculate apply only to XLS and XLSX workbooks');
     }
-    if (selectors || args.dpi !== undefined || (image && (args.limit !== undefined || args.offset !== undefined))) {
-      throw new HostDocumentError('INVALID_ARGS', image
-        ? 'offset, limit, pages, dpi, sheet and range do not apply to ordinary image files'
-        : 'pages, dpi, sheet and range apply only to documents');
-    }
-    return image ? { kind: 'ordinary-image', args } : { kind: 'ordinary-text', args, plan: planView(args, caps) };
+    if (selectors || dpi !== undefined) throw new HostDocumentError('INVALID_ARGS', 'pages and image@DPI apply only to documents');
+    return plan ? { kind: 'ordinary-text', args, plan } : { kind: 'ordinary-image', args };
   }
-  if (format && args.field !== undefined && !isWorkbook(format)) {
-    throw new HostDocumentError('INVALID_ARGS', 'field requires a workbook text search');
-  }
-  if (format && args.recalculate !== undefined && !isWorkbook(format)) {
-    throw new HostDocumentError('INVALID_ARGS', 'recalculate applies only to XLS and XLSX workbooks');
-  }
-  if (parsedResource && parsedResource.nodeLevel !== 'A' && selectors) {
+  const sheetScope = args.range !== undefined && route && /^(?:recalculated\/)?sheets\/[1-9]\d*\/(?:reading\.txt|image\.png)$/u.test(route);
+  if (parsedResource && parsedResource.nodeLevel !== 'A' && selectors && !sheetScope) {
     throw new HostDocumentError('INVALID_ARGS', selectorConflictHint(parsedResource, args));
   }
   if (parsedResource && view === 'image' && parsedResource.nodeLevel !== 'A' && !imageRoute) {
@@ -217,10 +202,8 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
         preferImage: true,
       });
       args = { ...args, file_path: parsedResource.canonicalUri };
-      route = parsedResource.route;
-      imageRoute = true;
     } else {
-      throw new HostDocumentError('INVALID_ARGS', imageResourceErrorHint(parsedResource, args.dpi));
+      throw new HostDocumentError('INVALID_ARGS', imageResourceErrorHint(parsedResource, dpi));
     }
   }
   if (args.recalculate === true && image) {
@@ -229,25 +212,15 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
   if (args.recalculate === false && parsedResource?.basis === 'recalculated') {
     throw new HostDocumentError('INVALID_ARGS', 'recalculate=false conflicts with a recalculated/ resource URI');
   }
-  if (image && (args.offset !== undefined || args.limit !== undefined)) {
-    throw new HostDocumentError('INVALID_ARGS', 'offset and limit apply only to text views');
-  }
-  if (!image && args.dpi !== undefined) {
-    throw new HostDocumentError('INVALID_ARGS', 'dpi applies only to image views');
-  }
-  if (args.pages !== undefined && (args.sheet !== undefined || args.range !== undefined)) {
-    throw new HostDocumentError('INVALID_ARGS', 'pages and sheet/range are mutually exclusive');
-  }
   const document = { args, format, isResource, parsedResource };
-  if (!image) return { kind: 'document-text', plan: planView(args, caps), ...document };
-  const dpi = args.dpi !== undefined ? validateDpi(args.dpi) : undefined;
-  if (Array.isArray(args.sheet)) throw new HostDocumentError('INVALID_ARGS', 'image requires one sheet name');
+  if (plan) return { kind: 'document-text', plan, ...document };
   const pagesSelection = parsePageSelection(args.pages, caps.maxReadImages, 'inspect');
-  const selection = args.sheet !== undefined || args.range !== undefined ? normalizeSelection('xlsx', args, caps) : undefined;
-  if (selection && !caps.enableWorksheetRangeImages) {
+  const refs = args.range === undefined ? undefined : parseReferences(args.range, caps);
+  const selection = refs?.length === 1 && !sheetScope ? fixedSelection(refs[0]!) : undefined;
+  if (refs && !caps.enableWorksheetRangeImages) {
     throw new HostDocumentError('INVALID_ARGS', 'worksheet-range images are not enabled', {
       stage: 'inspect', reason: 'worksheet-render-unavailable',
     });
   }
-  return { kind: 'document-image', ...document, pagesSelection, dpi, selection };
+  return { kind: 'document-image', ...document, pagesSelection, dpi, selection, references: selection ? undefined : refs };
 }

@@ -4,7 +4,7 @@ import { SCAN_CHUNK_LINES, type FrozenReading } from '../reading-navigation.js';
 import { ContextExpansion } from './context.js';
 import { DocumentError } from '../errors.js';
 import { createOutline } from './outline.js';
-import { searchKey, utf16OffsetInSource } from './search-projection.js';
+import { acrossRegex, canProbe, literalMatcher, matchRegex, maySpanLines, probeJoined } from './search-window.js';
 import { MAX_JOIN_LINES, createSearch, searchScopeAlerts } from './search.js';
 import type { DocumentLeaf, FileLeaf, TextLeaf } from './resources.js';
 import type { ViewPlan } from './plan.js';
@@ -22,7 +22,8 @@ export interface ViewLine extends ReadingLine {
 
 // Windows may start inside an expanded hit. Replay only the possible contributing starts.
 function scanStart(plan: ViewPlan, from: number, lo: number): number {
-  const extra = plan.operation.kind === 'literal' ? MAX_JOIN_LINES - 1 : 0;
+  const extra = plan.operation.kind === 'literal' || plan.operation.kind === 'regex' && maySpanLines(plan.operation)
+    ? MAX_JOIN_LINES - 1 : 0;
   return Math.max(lo, from - plan.after - extra);
 }
 
@@ -138,21 +139,48 @@ function hitPreview(text: string, previewLength: number, at: number, width: numb
   return shown;
 }
 
+// Buffer only the possible match span and a bounded ring of context previews.
+// The head of the queue advances by one so that overlapping matches survive.
 async function* fileRows(leaf: FileLeaf, plan: ViewPlan, from: number): AsyncGenerator<ViewLine> {
-  const { operation, before, after, lines } = plan;
-  const literal = operation.kind === 'literal' ? searchKey(operation.pattern) : undefined;
+  const { operation, before, lines } = plan;
+  const literal = operation.kind === 'literal' ? literalMatcher(operation.pattern) : undefined;
+  const regex = operation.kind === 'regex' ? operation : undefined;
+  const lookahead = regex && maySpanLines(regex) ? MAX_JOIN_LINES : 1;
+  const batch = regex && lookahead > 1 && canProbe(regex) ? lookahead : 1;
   const previous: string[] = [];
-  let range = 0;
+  const queue: (ReadingLine & { bytes: number })[] = [];
+  let bytes = 0, range = 0;
   let context: ContextExpansion | undefined;
+
+  function* scan(checkJoined = true): Generator<ViewLine> {
+    const { number, text, bytes: size } = queue[0]!;
+    let spans = regex && checkJoined && queue.length > 1 ? acrossRegex(regex, queue.slice(0, lookahead)) : undefined;
+    if (!spans) {
+      const single = regex ? matchRegex(regex, text) : literal!(text);
+      if (single) spans = [single];
+    }
+    const rows = spans ? context!.hit(number, number + spans.length - 1) : context!.advance(number);
+    for (const item of rows) {
+      const index = item.number - number;
+      const raw = index < 0 ? previous[item.number % before]! : queue[index]!.text;
+      const span = item.role === 'hit' && spans?.[index];
+      yield { ...item, text: span ? hitPreview(raw, leaf.previewLength, span.start, span.end - span.start) : raw };
+    }
+    if (before) previous[number % before] = text.slice(0, leaf.previewLength + 1);
+    bytes -= size;
+    queue.shift();
+  }
+
   for await (const row of leaf.stream) {
     const { number, text } = row;
     while (lines[range] && number > lines[range]!.end) {
+      while (queue.length) yield* scan();
       range++;
       context = undefined;
     }
     const selected = lines[range];
     if (!selected) break;
-    if (number < selected.start || number < from - after) continue;
+    if (number < scanStart(plan, from, selected.start)) continue;
     if (operation.kind === 'text') {
       if (number >= from) yield { ...row, role: 'body' };
       continue;
@@ -161,23 +189,20 @@ async function* fileRows(leaf: FileLeaf, plan: ViewPlan, from: number): AsyncGen
       if (number >= from && /^ {0,3}#{1,6}(?:\s|$)/u.test(text)) yield { ...row, role: 'outline' };
       continue;
     }
-    if (text.length > leaf.maxSearchBytes / 3 && Buffer.byteLength(text) > leaf.maxSearchBytes) {
+    const size = Buffer.byteLength(text);
+    if (size > leaf.maxSearchBytes) {
       throw new DocumentError('DOCUMENT_TOO_LARGE', 'A selected text line exceeds the search input budget.');
     }
+    while (queue.length && bytes + size + queue.length > leaf.maxSearchBytes) yield* scan();
     context ??= new ContextExpansion(plan, Math.max(from, selected.start));
-    const match = operation.kind === 'regex' ? operation.compiled.matcher(text) : undefined;
-    const folded = match ? '' : searchKey(text);
-    const position = match ? (match.find() ? match.start() : -1) : folded.indexOf(literal!);
-    for (const item of position >= 0 ? context.hit(number) : context.advance(number)) {
-      let shown = item.number === number ? text : previous[item.number % before]!;
-      if (item.role === 'hit' && text.length > leaf.previewLength) {
-        const at = match || folded.length === text.length ? position : utf16OffsetInSource(text, position);
-        shown = hitPreview(text, leaf.previewLength, at, match ? match.end() - position : literal!.length);
-      }
-      yield { ...item, text: shown };
+    queue.push({ ...row, bytes: size });
+    bytes += size;
+    if (queue.length === lookahead + batch - 1) {
+      const checkJoined = batch === 1 || probeJoined(regex!, queue);
+      for (let i = 0; i < batch; i++) yield* scan(checkJoined);
     }
-    if (before) previous[number % before] = text.slice(0, leaf.previewLength + 1);
   }
+  while (queue.length) yield* scan();
 }
 
 export async function* project(leaf: TextLeaf, plan: ViewPlan, from: number, limit: number,

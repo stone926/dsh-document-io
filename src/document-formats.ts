@@ -61,13 +61,13 @@ export function conversionTargetsFor(format: string): readonly OfficeConversionE
   return isOfficeFormat(format) ? OFFICE_CONVERSION_TARGETS[format] : [];
 }
 
-export type TextSelector = 'pages' | 'sheet' | 'range';
+export type TextSelector = 'pages' | 'range';
 
 export function narrowingSelectors(format: string): readonly TextSelector[] {
   if (format === 'pdf') {
     return ['pages'];
   }
-  return isWorkbook(format) ? ['sheet', 'range'] : [];
+  return isWorkbook(format) ? ['range'] : [];
 }
 
 export function isDocumentFormat(format: string): format is DocumentFormat {

@@ -93,25 +93,25 @@ function footer(value: DocioNavigationValue): string {
     const noun = lines.length === 1 ? 'entry' : 'entries';
     if (more) {
       return `(Outline: ${lines.length} ${noun} through line ${scanned.to}. `
-        + `Use ${resumeArguments(resourceUri, more.offset)} with view="outline" to continue.)`;
+        + `Use ${resumeArguments(resourceUri, more.lines)} with view="outline" to continue.)`;
     }
     const listed = `(Outline: ${lines.length} ${noun} for ${range} of ${totalLines}.`;
     return start === undefined ? `${listed})`
-      : `${listed} Read from an entry with ${resumeArguments(resourceUri, start)}.)`;
+      : `${listed} Read from an entry with ${resumeArguments(resourceUri, start + '-')}.)`;
   }
   const matchNoun = lines.length === 1 ? 'matching line' : 'matching lines';
   if (more) {
     return `(Showing ${lines.length} ${matchNoun}; more after line ${scanned.to}. `
-      + `Use ${resumeArguments(resourceUri, more.offset)} with the same pattern to continue; omit pattern to read body.)`;
+      + `Use ${resumeArguments(resourceUri, more.lines)} with the same find to continue; omit find to read body.)`;
   }
   if (start !== undefined) {
     return `(Found ${lines.length} ${matchNoun} in ${range} of ${totalLines}. `
-      + `Context: ${resumeArguments(resourceUri, start)}.)`;
+      + `Context: ${resumeArguments(resourceUri, start + '-')}.)`;
   }
   const hints: string[] = [];
   const restart = scanned.from > 1 && scanned.from <= scanned.to;
   if (restart) {
-    hints.push(`started at line ${scanned.from}; use ${resumeArguments(resourceUri, 1)} to search from start`);
+    hints.push(`started at line ${scanned.from}; use ${resumeArguments(resourceUri, '1-')} to search from start`);
   }
   if (value.facts.pagesWithoutText) {
     hints.push(`${value.facts.pagesWithoutText} page${value.facts.pagesWithoutText === 1 ? '' : 's'} without text layer`);
@@ -294,7 +294,7 @@ export async function planNavigation(
       ...(details.explore.length ? { explore: details.explore } : {}),
       ...(part ? { part } : {}),
       scanned: { from: offset, to }, lines: shown, notes: details.notes.notes, omitted: { ...details.notes.omitted, related: 0 },
-      more: more ? { offset: to + 1 } : null,
+      more: more ? { lines: (to + 1) + '-' } : null,
     };
   }
 

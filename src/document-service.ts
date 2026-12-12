@@ -690,7 +690,8 @@ export class DocumentService {
     const combined = this.combinedSignal(signal);
     return this.ebookJobs.run(() => renderEbookImage(image, {}, this.config, combined, mediaType), combined);
   }
-  async workbookSheetNames(source: Source, format: string, expectedHash: string, parserFingerprint?: string, signal?: AbortSignal): Promise<string[]> {
+  async workbookInventory(source: Source, format: string, expectedHash: string, parserFingerprint?: string,
+    signal?: AbortSignal, worksheetProbe?: import('./view/worksheet-reference.js').WorksheetProbe) {
     signal = this.combinedSignal(signal);
     const snapshot = await this.snapshot(source, format, signal);
     try {
@@ -699,8 +700,8 @@ export class DocumentService {
       const normalization = format === 'xls' ? await this.officeFiles.health('normalize', signal) : undefined;
       const normalized = normalization ? await this.normalize(snapshot, source, format, signal, normalization) : undefined;
       const result = await this.workbookWorker.request('workbook_inventory', {
-        source: normalized?.file ?? snapshot.file, format: 'xlsx', parserFingerprint, config: this.config,
-      }, { signal, timeoutMs: this.config.metadataTimeoutMs });
+        source: normalized?.file ?? snapshot.file, format: 'xlsx', parserFingerprint, config: this.config, worksheetProbe,
+      }, { signal, timeoutMs: worksheetProbe ? this.config.parseTimeoutMs : this.config.metadataTimeoutMs });
       const { sheetNames } = result;
       protocol(result.format === 'xlsx' && Array.isArray(sheetNames) && sheetNames.length > 0
         && sheetNames.length <= (this.config.maxWorkbookSheets ?? DEFAULT_CONFIG.maxWorkbookSheets)
@@ -713,7 +714,18 @@ export class DocumentService {
       const current = await source.stat(signal);
       if (!current || current.version !== snapshot.version) throw sourceChanged();
       if (normalization) await this.officeFiles.assertGeneration('normalize', normalization.generation, signal);
-      return sheetNames;
+      const { selections } = result;
+      if (worksheetProbe) {
+        protocol(Array.isArray(selections) && selections.length === worksheetProbe.references.length
+          && selections.every((item, i) => {
+            const ref = worksheetProbe.references[i]!;
+            return item && typeof item.sheet === 'string' && sheetNames.includes(item.sheet)
+              && (ref.sheet === undefined || item.sheet === ref.sheet)
+              && (!worksheetProbe.index || item.sheet === sheetNames[worksheetProbe.index - 1])
+              && (ref.axis ? typeof item.range === 'string' : ref.range === item.range);
+          }));
+      }
+      return { sheetNames, selections };
     } finally {
       if (!this.workbookWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true });
     }
@@ -726,7 +738,7 @@ export class DocumentService {
     if (slidePages !== undefined && (op !== 'parse' || !isPresentation(format) || page !== undefined)) {
       throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'A selected slide set requires a presentation parse.', { stage: 'parse' });
     }
-    if (isEbook(format) && (op !== 'parse' || page !== undefined)) throw new DocumentError('DOCUMENT_PAGE_TEXT_UNAVAILABLE', 'Ebooks use reading order and line windows, without fixed physical pages. Omit page and continue with offset/limit.');
+    if (isEbook(format) && (op !== 'parse' || page !== undefined)) throw new DocumentError('DOCUMENT_PAGE_TEXT_UNAVAILABLE', 'Ebooks use reading order and line windows, without fixed physical pages. Omit pages and use lines or limit.');
     const signal = this.combinedSignal(args.signal);
     const worker = op === 'render_page' ? this.rendererWorker : isWorkbook(format) ? this.workbookWorker : this.officeWorker;
     await this.ready;

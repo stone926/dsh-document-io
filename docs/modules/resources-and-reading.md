@@ -24,11 +24,11 @@
 ## 文本查询的执行
 
 1. `planView` 解析结构选择、叶内行区间、查询方式及上下文。`parseIntervals` 与 `mergeRanges` 将编号列表归并为升序闭区间。`-M` 从 1 开始，`N-` 延伸至末尾。显式选页使用页内行号，显式工作表或矩形使用对应叶的行号。整篇查询的行号来自整篇正文。
-2. `withDocumentView` 按视图所需的数据打开资源。单叶连续正文使用 `WindowCandidate`，单叶字面搜索和大纲使用 `FrozenReading`。组合视图通过 `WorkspaceServices.withReading` 在一次来源快照与版本绑定中访问 `DocumentAccess`。页数取自绑定状态或首个选中单元，表名由工作簿清单解析。各叶按页序或工作簿顺序打开。Word 页号对应 `layout/pages/N/reading.txt` 的排版文字层。
+2. `withDocumentView` 按视图所需的数据打开资源。单叶连续正文使用 `WindowCandidate`，单叶字面搜索和大纲使用 `FrozenReading`。组合视图通过 `WorkspaceServices.withReading` 在一次来源快照与版本绑定中访问 `DocumentAccess`。页数取自绑定状态或首个选中单元，工作簿以 `resolveWorkbookSelections` 解析选区。单个带表名的固定选区可直接绑定。各叶按页序或工作簿顺序打开。Word 页号对应 `layout/pages/N/reading.txt` 的排版文字层。
 3. 普通文本通过 `withTextResource` 提供一个文件叶。已知大小不超过 `readMaxBytes` 时调用 `fs.readText`，其余由 `fs.streamText` 解码。行按 LF 划分，移除行尾 CR，最后一个换行符后不额外生成空行。窗口满后继续计数，正文预览受 `readMaxLineLength` 约束，搜索输入单行受 `maxViewBytes` 约束。
-4. `createSearch` 产生带行号和跨行终点的命中。文档字面搜索使用归一化变体，正则使用 RE2JS 的左端最长匹配，在主要语义片段中独立执行。工作表按值、公式、批注、链接分别匹配。文件直接匹配物理行，文件大纲提取以一至六个 `#` 开头的 Markdown 标题。`ContextExpansion` 在每段选区内合并前后文，文档单元和备注块划分扩展边界。
+4. `createSearch` 产生带行号和跨行终点的命中。文档字面搜索使用归一化变体，正则使用 RE2JS 的左端最长匹配，默认区分大小写。`search-window.ts` 在连续行间以 LF 构造有界输入，至多覆盖 16 行。`find.normalize=true` 使输入经过 NFKC、排版控制字符清理和软换行连接，文档还使用注音、断词和单元格换行变体。表达式源码保持原样，命中位置映射回原始行。工作表按值、公式、批注、链接分别匹配。普通文件按需保留跨行候选和前文预览，候选输入受 `maxViewBytes` 约束。文件大纲提取以一至六个 `#` 开头的 Markdown 标题。`ContextExpansion` 在每段选区内合并前后文，文档单元和备注块划分扩展边界。
 5. `deliverWindow` 对连续正文、导航及资源序列选用相应窗口规划器。`planViewWindow` 合计所有资源的行数并按完整 UTF-8 响应复核预算。分组保存来源地址、总行数、原行号、正文或命中角色和窗口告警。单元格命中还标明 A1 及字段。跨选区缺口保留原行号。
-6. 分组结果的 `window.next` 是可直接调用的参数对象。`resume` 包含叶序号、下一个待交付行号和摘要，摘要覆盖规范查询、版本身份和位置，`limit` 单独生效。恢复时在原选区内回看后文半径及最大跨行跨度所需的候选起点，仅交付剩余行。文档指向固定版本，普通文本重新核对 provider 目标与版本。
+6. 分组结果的 `window.next` 是可直接调用的参数对象。`resume` 包含叶序号、下一个待交付行号和摘要，摘要覆盖规范查询、版本身份和位置，`limit` 单独生效。恢复时在原选区内回看后文半径及最大跨行跨度所需的候选起点，仅交付剩余行。文档指向固定版本，版本清单使用别名路径并将当前版本纳入摘要，普通文本重新核对 provider 目标与版本。
 
 ## 结构化阅读事实与窗口候选
 
@@ -41,8 +41,8 @@
 | 单元 `TextUnits` | `kind` (`page`/`slide`/`sheet`/`section`), `total`, `spans`, `exact` | 标识窗口所处的文档单元范围及大纲起点 |
 
 - `resource-projection.ts` 在长行折行时同步重映射块、单元跨度和引用行号；`resource-index.ts` 在紧凑 `source-map.json` 中透传合并块的 `mergedBlockIds` 与联合外包框。
-- `resource-window.ts` 生成 `WindowCandidate`，按 `offset`/`limit`/`readMaxBytes` 截取正文行、附带跨表格/工作表续读表头上下文、由 `presentation/window.ts` 生成下一次续读的 `window.next.file_path` 与 `offset`；整篇阅读窗口中，`presentation/notes.ts` 将同一告警码、同一单元类型且参数一致的跨单元（`page` / `slide` / `section`）注记聚合为带页码范围的单条注记（同时保留 PDF 单页多原因解码摘要），并在 `view="image", pages="..."` 建议中保持合法页选上限。
-- `readNavigation` 为 `pattern`、`regex` 搜索与 `view="outline"` 提供冻结叶全行序列、单元跨度与标题起点；字面搜索做 NFKC 与大小写折叠、跨行软连接、PDF 软连字符及电子书注音双匹配，命中行保持原行号。
+- `resource-window.ts` 生成 `WindowCandidate`，按内部起始行、`limit` 和 `readMaxBytes` 截取正文行、附带跨表格/工作表续读表头上下文、由 `presentation/window.ts` 生成下一次续读的 `window.next.file_path` 与 `window.next.lines`（`"N-"`）；整篇阅读窗口中，`presentation/notes.ts` 将同一告警码、同一单元类型且参数一致的跨单元（`page` / `slide` / `section`）注记聚合为带页码范围的单条注记（同时保留 PDF 单页多原因解码摘要），并在 `view="image", pages="..."` 建议中保持合法页选上限。
+- `readNavigation` 为 `find` 搜索与 `view="outline"` 提供冻结叶全行序列、单元跨度与标题起点；字面搜索做 NFKC 与大小写折叠、跨行软连接、PDF 软连字符及电子书注音双匹配，命中行保持原行号。
 
 ## PDF 原生文字管线
 
@@ -62,7 +62,7 @@
 | --- | --- |
 | `reading.txt` / `index.txt` / `versions` / `versions/<N>` | 根阅读正文、四段式全景导航单、版本账本、指定历史版本根 |
 | `issues.txt` / `diagnostics.json` / `source-map.json` / `data.json` / `provenance.json` | 按影响度分组问题账本、结构化诊断与覆盖率、按行单调递增紧凑来源映射、结构化 IR、转换/嵌入血统 |
-| `pages/<n>/{reading.txt,image.png,data.json,source-map.json,diagnostics.json}` | PDF 物理页正文、页图（支持按需 `dpi`）与页级证据 |
+| `pages/<n>/{reading.txt,image.png,data.json,source-map.json,diagnostics.json}` | PDF 物理页正文、页图（支持 `view="image@200"`）与页级证据 |
 | `slides/<n>/{reading.txt,notes.txt,image.png,data.json,source-map.json,diagnostics.json}`, `slides/<n>/figures/<k>/{image.png,meta.json}`, `slides/<n>/tables/<k>/{grid.txt,table.html,data.json}`, `embedded-documents/{index.txt,data.json}` | 演示稿单页正文、演讲者备注、页图、内嵌图、表格与嵌入件清单 |
 | `audit.json`, `sheets/<N>/{reading.txt,grid.txt,image.png,data.json,audit.json,source-map.json,diagnostics.json}`, `sheets/<N>/figures/<k>/{image.png,meta.json}`, `sheets/<N>/cells/<A1>.json`, `sheets/<N>/ranges/<A1-B2>/...`, `recalculated/...` | 工作簿审计、工作表/选区正文、网格、区域图、工作表内嵌原图（单元格 `richData` 与浮动图）、提取 IR、单格详情与同构重算基线 |
 | `sections/<n>/{reading.txt,meta.json}`, `body/figures/<k>/{image.png,meta.json}`, `body/tables/<k>/{grid.txt,table.html,data.json}` | 电子书章节正文、元数据、内嵌图与表格 |

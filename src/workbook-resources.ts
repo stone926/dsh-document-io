@@ -161,6 +161,17 @@ function followsWorkbookAlias(bound: BoundResource): boolean {
   return resourceUri !== undefined && followsDocumentAlias(parseResourceUri(resourceUri));
 }
 
+export async function recordWorkbookInventory(owner: WorkbookSelectionResources, state: ResourceState, sheetNames: string[],
+  signal?: AbortSignal) {
+  assertWorkbookNames(state, sheetNames);
+  if (state.workbook) return state;
+  return owner.registry.locked(state.mount, current => {
+    assertWorkbookNames(current, sheetNames);
+    current.workbook ??= { sheetNames };
+    return current;
+  }, signal);
+}
+
 export async function ensureWorkbookInventory(owner: WorkbookSelectionResources, bound: BoundResource,
   signal?: AbortSignal): Promise<ResourceState> {
   const { state } = bound;
@@ -169,13 +180,9 @@ export async function ensureWorkbookInventory(owner: WorkbookSelectionResources,
   return owner.flights.run(mount + ':workbook-inventory', async sharedSignal => {
     const fresh = await owner.registry.load(mount, sharedSignal);
     if (fresh.workbook) return fresh;
-    const sheetNames = await owner.service.workbookSheetNames(bound.source, fresh.format, fresh.source.sourceHash,
+    const { sheetNames } = await owner.service.workbookInventory(bound.source, fresh.format, fresh.source.sourceHash,
       fresh.recipe.backend ?? undefined, sharedSignal);
-    return owner.registry.locked(mount, current => {
-      assertWorkbookNames(current, sheetNames);
-      current.workbook ??= { sheetNames };
-      return current;
-    }, sharedSignal);
+    return recordWorkbookInventory(owner, fresh, sheetNames, sharedSignal);
   }, signal);
 }
 

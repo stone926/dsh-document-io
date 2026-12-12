@@ -123,24 +123,24 @@ test('presentCall, isConcurrencySafe, cross-tool argument guidance, and unavaila
   const imageTool = h.ctx.tools.get('read_image', h.agent);
   const exportTool = h.ctx.tools.get('export', h.agent);
 
-  assert.equal(readTool.isConcurrencySafe({ file_path: 'a.pdf', view: 'image', pages: '1-3', dpi: 96 }), true);
-  assert.equal(readTool.isConcurrencySafe({ file_path: 'a.xlsx', sheet: 'Q1', range: 'A1:D10' }), true);
+  assert.equal(readTool.isConcurrencySafe({ file_path: 'a.pdf', view: 'image@96', pages: '1-3' }), true);
+  assert.equal(readTool.isConcurrencySafe({ file_path: 'a.xlsx', range: 'Q1!A1:D10' }), true);
   assert.equal(readTool.isConcurrencySafe({}), false);
   assert.equal(imageTool.isConcurrencySafe({ file_path: 'a.xlsx', sheet: 'Q1', dpi: 144 }), true);
   assert.equal(imageTool.isConcurrencySafe({}), false);
   assert.equal(exportTool.isConcurrencySafe({ file_path: 'a.xlsx', format: 'pdf' }), false);
 
-  assert.equal(readTool.presentCall({ file_path: 'a.pdf', view: 'image', pages: '1-3', dpi: 96 }).title, 'Render a.pdf (pages 1-3, 96 DPI)');
+  assert.equal(readTool.presentCall({ file_path: 'a.pdf', view: 'image@96', pages: '1-3' }).title, 'Render a.pdf (pages 1-3, 96 DPI)');
   assert.equal(readTool.presentCall({ file_path: 'a.pdf', view: 'outline' }).title, 'Outline a.pdf');
-  assert.equal(readTool.presentCall({ file_path: 'a.pdf', pattern: 'revenue' }).title, 'Search a.pdf for "revenue"');
-  assert.equal(readTool.presentCall({ file_path: 'a.xlsx', sheet: 'Q1', range: 'A1:D10' }).title, 'Read a.xlsx (sheet "Q1" A1:D10)');
+  assert.equal(readTool.presentCall({ file_path: 'a.pdf', find: 'revenue' }).title, 'Search a.pdf for "revenue"');
+  assert.equal(readTool.presentCall({ file_path: 'a.xlsx', range: 'Q1!A1:D10' }).title, 'Read a.xlsx (Q1!A1:D10)');
   assert.equal(imageTool.presentCall({ file_path: 'a.xlsx', sheet: 'Q1', dpi: 144 }).title, 'Render a.xlsx (sheet "Q1", 144 DPI)');
   assert.equal(exportTool.presentCall({ file_path: 'a.xlsx', format: 'pdf', recalculate: true }).title, 'Export a.xlsx as pdf (recalculated)');
 
   await writeFile(join(h.directory, 'a.pdf'), await makePdf(['Alpha']));
   for (const [args, expected] of [
     [{ file_path: 'a.pdf', view: 'image' }, /applies only to read/],
-    [{ file_path: 'a.pdf', offset: 1 }, /applies only to read/],
+    [{ file_path: 'a.pdf', lines: '1-' }, /applies only to read/],
     [{ file_path: 'a.pdf', format: 'pdf' }, /applies only to export/],
     [{ file_path: 'a.pdf', page: 1 }, /use pages/],
   ]) {
@@ -222,7 +222,7 @@ test('one-byte auth fast path avoids redundant snapshots on warm reads while enf
   };
 
   readRanges.length = 0;
-  const continued = await h.call('read', { file_path: first.value.window.next.file_path, offset: first.value.window.next.offset, limit: 2 });
+  const continued = await h.call('read', { file_path: first.value.window.next.file_path, lines: first.value.window.next.lines, limit: 2 });
   assert.equal(continued.isError, false, JSON.stringify(continued.error));
   assert.equal(snapshotCalls, 0);
   assert.deepEqual(readRanges, [{ offset: 0, length: 1 }]);
@@ -234,7 +234,7 @@ test('one-byte auth fast path avoids redundant snapshots on warm reads while enf
   assert.deepEqual(readRanges, [{ offset: 0, length: 1 }]);
 
   readRanges.length = 0;
-  const search = await h.call('read', { file_path: 'report.pdf', pattern: 'Gamma' });
+  const search = await h.call('read', { file_path: 'report.pdf', find: 'Gamma' });
   assert.equal(search.isError, false, JSON.stringify(search.error));
   assert.equal(snapshotCalls, 0);
   assert.deepEqual(readRanges, [{ offset: 0, length: 1 }]);
@@ -243,13 +243,13 @@ test('one-byte auth fast path avoids redundant snapshots on warm reads while enf
   const deniedNative = await h.call('read', { file_path: 'report.pdf' });
   assert.equal(deniedNative.isError, true);
   assert.equal(deniedNative.error.info.code, 'FS_SANDBOX_DENIED');
-  const deniedUri = await h.call('read', { file_path: first.value.resourceUri, offset: 2 });
+  const deniedUri = await h.call('read', { file_path: first.value.resourceUri, lines: '2-' });
   assert.equal(deniedUri.isError, true);
   assert.equal(deniedUri.error.info.code, 'FS_SANDBOX_DENIED');
   denyReads = false;
 
   mutateDuringProbe = true;
-  const midProbe = await h.call('read', { file_path: 'report.pdf', offset: 2 });
+  const midProbe = await h.call('read', { file_path: 'report.pdf', lines: '2-' });
   assert.equal(midProbe.isError, true);
   assert.equal(midProbe.error.info.code, 'DOCUMENT_SOURCE_CHANGED');
 

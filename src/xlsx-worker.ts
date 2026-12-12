@@ -5,14 +5,14 @@ import { readFile, open, stat, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { EMBEDDED_OFFICE_DIRECTORY, EMBEDDED_OFFICE_MANIFEST, EMBEDDED_OFFICE_SCHEMA } from './embedded-office-artifacts.js';
 import { WORKBOOK_IMAGES_DIRECTORY, WORKBOOK_IMAGES_MANIFEST, WORKBOOK_IMAGES_SCHEMA } from './xlsx-rich-images.js';
-import { readXlsxWorkbook, inspectXlsx, inspectXlsxSheetNames, prepareXlsxRange } from './xlsx-package.js';
+import { readXlsxWorkbook, inspectXlsx, inspectXlsxInventory, prepareXlsxRange } from './xlsx-package.js';
 import { inspectOfficeImageInput } from './office-image-inspection.js';
 import type { WorkbookIR, WorksheetIR, Selection } from './grid-types.js';
 import type { DocumentConfig } from './service-types.js';
 import { DocumentError } from './errors.js';
 import type { WorkerResult } from './worker-types.js';
 
-type Task = { op: 'inspect' | 'parse' | 'prepare_range' | 'prepare_slide_pdf' | 'workbook_inventory'; source: string; format?: string; pageLimit?: boolean; outputDir: string; valueOrigin?: 'source-file' | 'normalized-file'; selection?: Selection; config: DocumentConfig; fingerprint: string; recoveryMode: RecoveryMode };
+type Task = { worksheetProbe?: import('./view/worksheet-reference.js').WorksheetProbe; op: 'inspect' | 'parse' | 'prepare_range' | 'prepare_slide_pdf' | 'workbook_inventory'; source: string; format?: string; pageLimit?: boolean; outputDir: string; valueOrigin?: 'source-file' | 'normalized-file'; selection?: Selection; config: DocumentConfig; fingerprint: string; recoveryMode: RecoveryMode };
 
 const WRITE_BLOCK = 64 * 1024;
 const MAX_CELL_BATCH = 256;
@@ -86,7 +86,7 @@ async function run(task: Task): Promise<WorkerResult> {
     return inspectXlsx(bytes, task.config, undefined, task.selection?.sheet);
   }
   if (task.op === 'workbook_inventory') {
-    return { format: 'xlsx', sheetNames: await inspectXlsxSheetNames(bytes, task.config), parserFingerprint: task.fingerprint };
+    return { format: 'xlsx', ...await inspectXlsxInventory(bytes, task.config, task.worksheetProbe), parserFingerprint: task.fingerprint };
   }
   const { book, warnings, maxCellJsonBytes, embeddedDocuments, embeddedFiles, mediaImages, mediaImageFiles } = await readXlsxWorkbook(bytes, task.config, task.selection, task.valueOrigin);
   await mkdir(task.outputDir, { recursive: true, mode: 0o700 });

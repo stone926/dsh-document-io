@@ -1,4 +1,4 @@
-import type { SearchField } from './plan.js';
+import type { SearchField } from './find.js';
 import type { RubyLineSpan } from '../resource-types.js';
 import { isWorkbook } from '../document-formats.js';
 import { codePointLength } from '../presentation/escape.js';
@@ -11,6 +11,21 @@ const ASCII = /^[\x00-\x7f]*$/u;
 const GRAPHEMES = new Intl.Segmenter('und', { granularity: 'grapheme' });
 
 const LAYOUT_INVISIBLE = /[\u00AD\u200B\u2060\uFEFF]/u;
+const ALL_INVISIBLE = new RegExp(LAYOUT_INVISIBLE.source, 'gu');
+
+// Streaming text can contain a single very long line. Recover the few offsets
+// needed for a hit without allocating an index entry for every UTF-16 unit.
+export function cleanLayoutText(text: string) {
+  return LAYOUT_INVISIBLE.test(text) ? text.replace(ALL_INVISIBLE, '') : text;
+}
+
+export function unstrippedOffset(text: string, offset: number): number {
+  for (const match of text.matchAll(ALL_INVISIBLE)) {
+    if (match.index > offset) break;
+    offset++;
+  }
+  return offset;
+}
 
 export type SearchMatchKind = 'exact' | 'layout-controls' | 'dehyphenated' | 'ruby-base' | 'ruby-reading' | 'cell-newline';
 
@@ -424,12 +439,12 @@ export function projectLineForSearch(
     variants.push(projectRubyVariant(line, rubySpans, 'reading'));
   }
 
-  let endsWithSoftHyphen = false;
+  let endsWithSoftHyphen = primary.text.trimEnd().endsWith('\u00ad');
   if (softHyphens?.length) {
     const displayMap = primary.map;
     const offsets = displayMap ? softHyphens.map(offset => displayMap.indexOf(offset)).filter(offset => offset >= 0) : softHyphens;
     if (offsets.length) {
-      endsWithSoftHyphen = offsets.includes(primary.text.trimEnd().length - 1);
+      endsWithSoftHyphen ||= offsets.includes(primary.text.trimEnd().length - 1);
       const dehyphenated = dehyphenateLine(primary.text, offsets);
       if (displayMap && dehyphenated.map) dehyphenated.map = dehyphenated.map.map(offset => displayMap[offset]!);
       variants.push(dehyphenated);
@@ -447,14 +462,13 @@ export function projectLineForSearch(
   };
 }
 
-export function utf16OffsetInSource(text: string, foldedOffset: number): number {
+export function utf16OffsetInSource(text: string, foldedOffset: number, transform = searchKey, roundUp = false): number {
   let consumed = 0;
   let utf16 = 0;
   for (const { segment } of GRAPHEMES.segment(text)) {
-    consumed += searchKey(segment).length;
-    if (consumed > foldedOffset) {
-      break;
-    }
+    if (consumed === foldedOffset) break;
+    consumed += transform(segment).length;
+    if (consumed > foldedOffset) return utf16 + (roundUp ? segment.length : 0);
     utf16 += segment.length;
   }
   return utf16;

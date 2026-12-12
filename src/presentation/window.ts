@@ -173,7 +173,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       ...bare,
       ...(pickedExplore.length ? { explore: pickedExplore } : {}),
       lines: [],
-      window: { stop, next: end ? null : { file_path: readingContinuationUri(candidate), offset: last + 1 } },
+      window: { stop, next: end ? null : { file_path: readingContinuationUri(candidate), lines: (last + 1) + '-' } },
       notes: pickedNotes.notes,
       related: related.related,
       omitted: { ...pickedNotes.omitted, related: related.omitted },

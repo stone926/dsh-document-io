@@ -97,7 +97,7 @@ export interface DocioTextValue extends ReadingAddress {
   context?: ReadingContext;
   window: {
     stop: 'end' | 'window' | 'limit' | 'cap';
-    next: { file_path: string; offset: number } | null;
+    next: { file_path: string; lines: string } | null;
   };
   notes: ReadingNote[];
   related: RelatedResource[];
@@ -117,7 +117,7 @@ interface NavigationResult extends ReadingAddress {
   lines: (ReadingLine & { unit?: NavigationUnit })[];
   notes: ReadingNote[];
   omitted: ReadingOmissions;
-  more: { offset: number } | null;
+  more: { lines: string } | null;
 }
 
 export type DocioNavigationValue = ReadingNavigation & NavigationResult;

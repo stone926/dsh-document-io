@@ -58,7 +58,7 @@ function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof proje
     attributes.push('coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)');
   }
   if (shortened) {
-    const resume = shownRows > 0 && body.length < grid.lines.length ? `; rest at offset=${body.length + 1}` : '';
+    const resume = shownRows > 0 && body.length < grid.lines.length ? `; rest at lines="${body.length + 1}-"` : '';
     attributes.push(shownRows ? `rows 1-${shownRows} of ${rows} shown${resume}` : `0 of ${rows} rows shown`);
   }
   if (reconstructed) attributes.push('rows inferred from positioned content', ...(slide ? [`inspect slides/${slide}/image.png`] : []));

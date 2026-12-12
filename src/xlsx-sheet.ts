@@ -32,6 +32,7 @@ export interface WorksheetInput {
   xml: AsyncIterable<Uint8Array>;
   name: string;
   selection?: Selection;
+  measure?: (area: Rectangle) => void;
   sharedStrings: readonly SharedStringEntry[];
   numberFormats: readonly (string | undefined)[];
   fontNames?: readonly (string | undefined)[];
@@ -170,6 +171,7 @@ interface OpenCell extends Coordinate {
 
 export async function parseWorksheet(input: WorksheetInput): Promise<Partial<WorksheetIR>> {
   const { budget, name, sharedStrings, numberFormats, fontNames, fillColors, dateSystem, origin, comments } = input;
+  const { measure } = input;
   const selection = input.selection?.range;
   const selected = selection ? sheetRange(selection) : undefined;
   const cells: LocatedCell[] = [], merged: Span<MergeRecord>[] = [], links: Span<Hyperlink>[] = [];
@@ -270,6 +272,12 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
       }
       if (current) {
         if (++current.nodes > maxObjects) xlsxTooLarge('Workbook cell XML nodes exceed the per-record object budget.');
+        if (measure) {
+          if (depth === 5 && tag.uri === namespace && (tag.local === 'v' || tag.local === 'f' || tag.local === 'is')) {
+            current.selected = true;
+          }
+          return;
+        }
         if (current.text && depth > 5) xlsxCorrupt('Workbook cell value or formula contains a nested element.');
         if (current.rich) current.rich.open(tag);
         else if (depth === 5 && tag.uri === namespace) {
@@ -313,7 +321,7 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
         seenColumns[coordinate.col] = row;
         lastColumn = coordinate.col;
         stored = includePoint(stored, row, coordinate.col);
-        const inSelection = !selected || contains(selected, row, coordinate.col);
+        const inSelection = !measure && (!selected || contains(selected, row, coordinate.col));
         if (inSelection) budget.add('selectedCells');
         current = { ...coordinate, address, record: { tag }, selected: inSelection, nodes: 1 };
         return;
@@ -322,6 +330,11 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
       if (depth === 3 && together(parent, 'autoFilter') && autoFilter) autoFilter.savedCriteriaPresent = true;
       if (tag.uri !== namespace || inData) return;
       const type = tag.local;
+      if (measure && type !== 'sheetData' && type !== 'drawing') {
+        if (depth === 3 && ((type === 'mergeCell' && together(parent, 'mergeCells'))
+          || (type === 'hyperlink' && together(parent, 'hyperlinks')))) measure(sheetRange(attr(tag, 'ref')));
+        return;
+      }
       if (depth === 2 && type === 'sheetData') {
         if (dataSeen) xlsxCorrupt('Worksheet contains duplicate cell-data sections.');
         dataSeen = inData = true;
@@ -476,7 +489,11 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
         }
         current.text = undefined;
       } else if (current && depth === 4) {
-        storeCell(current);
+        if (measure) {
+          if (current.selected || attr(current.record.tag, 'vm') !== undefined) {
+            measure({ firstRow: current.row, lastRow: current.row, firstCol: current.col, lastCol: current.col });
+          }
+        } else storeCell(current);
         current = undefined;
       } else if (inData && depth === 2) inData = false;
       else if (activeFilterCol && depth === 3) {
@@ -511,6 +528,7 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
     },
   }, input.signal);
 
+  if (measure) return { objects };
   if (comments?.size) {
     const hidden = new Set(hiddenRows);
     for (const [address, annotations] of comments) {

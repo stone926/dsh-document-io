@@ -121,7 +121,7 @@ async function createLoggedHost(t, configOverrides = {}) {
 test('P0-1 & P0-2: unit text leaf resolves to sibling image, non-main leaves preserve unit, and conflict hints preserve valid options', () => {
   const caps = resolveAdapterCaps({});
 
-  const slideImg = parseReadRequest({ file_path: 'docio://deck.pptx/versions/1/slides/15/reading.txt', view: 'image', dpi: 150 }, caps);
+  const slideImg = parseReadRequest({ file_path: 'docio://deck.pptx/versions/1/slides/15/reading.txt', view: 'image@150' }, caps);
   assert.equal(slideImg.kind, 'document-image');
   assert.equal(slideImg.args.file_path, 'docio://deck.pptx/versions/1/slides/15/image.png');
   assert.equal(slideImg.dpi, 150);
@@ -135,12 +135,12 @@ test('P0-1 & P0-2: unit text leaf resolves to sibling image, non-main leaves pre
   assert.equal(sheetRangeImg.args.file_path, 'docio://book.xlsx/versions/1/sheets/2/ranges/A1-B5/image.png');
 
   assert.throws(
-    () => parseReadRequest({ file_path: 'docio://deck.pptx/versions/1/slides/15/notes.txt', view: 'image', dpi: 120 }, caps),
+    () => parseReadRequest({ file_path: 'docio://deck.pptx/versions/1/slides/15/notes.txt', view: 'image@120' }, caps),
     error => {
       assert.equal(error.code, 'INVALID_ARGS');
       assert.match(error.message, /"file_path":"docio:\/\/deck\.pptx\/versions\/1"/);
       assert.match(error.message, /"pages":"15"/);
-      assert.match(error.message, /"dpi":120/);
+      assert.match(error.message, /"view":"image@120"/);
       return true;
     },
   );
@@ -155,15 +155,9 @@ test('P0-1 & P0-2: unit text leaf resolves to sibling image, non-main leaves pre
     },
   );
 
-  assert.throws(
-    () => parseReadRequest({ file_path: 'docio://book.xlsx/versions/1/sheets/2/reading.txt', range: 'AB36' }, caps),
-    error => {
-      assert.equal(error.code, 'INVALID_ARGS');
-      assert.doesNotMatch(error.message, /Try read \{/u);
-      assert.match(error.message, /both sheet and range/u);
-      return true;
-    },
-  );
+  const sheet = parseReadRequest({ file_path: 'docio://book.xlsx/versions/1/sheets/2/reading.txt', range: 'AB36' }, caps);
+  assert.equal(sheet.plan.selector.selections[0].range, 'AB36');
+  assert.equal(sheet.parsedResource.route, 'sheets/2/reading.txt');
 
   assert.throws(
     () => validateExportOptions({
@@ -202,11 +196,11 @@ test('P0-3: hidden worksheet search coverage is disclosed even after body read i
   const body = await callTool(agent, 'read', { file_path: 'hidden.xlsx', limit: 2 });
   assert.equal(body.res.isError, false, body.text);
 
-  const searchHidden = await callTool(agent, 'read', { file_path: 'hidden.xlsx', pattern: 'Forecast' });
+  const searchHidden = await callTool(agent, 'read', { file_path: 'hidden.xlsx', find: 'Forecast' });
   assert.equal(searchHidden.res.isError, false, searchHidden.text);
-  assert.match(searchHidden.text, /Sheet "Forecast" is not in this reading; read it explicitly with sheet="Forecast"/u);
+  assert.match(searchHidden.text, /Sheet "Forecast" is not in this reading; read it explicitly with range="Forecast"/u);
 
-  const searchMissing = await callTool(agent, 'read', { file_path: 'hidden.xlsx', pattern: 'NonExistentKeyword' });
+  const searchMissing = await callTool(agent, 'read', { file_path: 'hidden.xlsx', find: 'NonExistentKeyword' });
   assert.equal(searchMissing.res.isError, false, searchMissing.text);
   assert.match(searchMissing.text, /Searched 1 of 2 worksheets/u);
 });
@@ -254,14 +248,14 @@ test('P0-5: exact workbook range delivers cell data on line 1 even with limit=1 
   ]));
 
   const agent = makeAgent('exact-cell');
-  const firstCell = await callTool(agent, 'read', { file_path: 'calc.xlsx', sheet: 'Model', range: 'B2', limit: 1 });
+  const firstCell = await callTool(agent, 'read', { file_path: 'calc.xlsx', range: 'Model!B2', limit: 1 });
   assert.equal(firstCell.res.isError, false, firstCell.text);
   assert.match(firstCell.text, /\n1: B2=.*\{=SUM\(B1:B1\)\}/u);
   assert.match(firstCell.text, /Formulas shown as cachedValue\{=FORMULA\}/u);
   assert.doesNotMatch(firstCell.text, /\[Workbook:/u);
   assert.doesNotMatch(firstCell.text, /\[Sheet 2\/2/u);
 
-  const secondCell = await callTool(agent, 'read', { file_path: 'calc.xlsx', sheet: 'Model', range: 'B2', limit: 1 });
+  const secondCell = await callTool(agent, 'read', { file_path: 'calc.xlsx', range: 'Model!B2', limit: 1 });
   assert.equal(secondCell.res.isError, false, secondCell.text);
   assert.match(secondCell.text, /\n1: B2=.*\{=SUM\(B1:B1\)\}/u);
   assert.doesNotMatch(secondCell.text, /Formulas shown as cachedValue\{=FORMULA\}/u);
@@ -278,7 +272,7 @@ test('P1-2a: tight-budget drop does not suppress Explore on subsequent short rea
   ]));
 
   const tight = makeAgent('tight-session');
-  const tightSearch = await callTool(tight, 'read', { file_path: 'book.pdf', pattern: 'x'.repeat(175) });
+  const tightSearch = await callTool(tight, 'read', { file_path: 'book.pdf', find: 'x'.repeat(175) });
   assert.equal(tightSearch.res.isError, false, tightSearch.text);
   assert.doesNotMatch(tightSearch.text, /\(Explore:/u);
 
@@ -286,7 +280,7 @@ test('P1-2a: tight-budget drop does not suppress Explore on subsequent short rea
   assert.equal(followRead.res.isError, false, followRead.text);
   assert.match(followRead.text, /\(Explore: index\.txt \[2 pages\]\)/u);
 
-  const thirdRead = await callTool(tight, 'read', { file_path: 'book.pdf', offset: 2, limit: 1 });
+  const thirdRead = await callTool(tight, 'read', { file_path: 'book.pdf', lines: '2-', limit: 1 });
   assert.equal(thirdRead.res.isError, false, thirdRead.text);
   assert.doesNotMatch(thirdRead.text, /\(Explore:/u);
 });
@@ -326,21 +320,21 @@ test('P1-2b: delivery verification handles post-execute interception, multi-sess
   const firstB = await callTool(sessionB, 'read', { file_path: 'shared.xlsx', limit: 2 });
   assert.match(firstB.text, /\(Note: The document content has changed\.\)/u);
 
-  const secondB = await callTool(sessionB, 'read', { file_path: 'shared.xlsx', offset: 3, limit: 2 });
+  const secondB = await callTool(sessionB, 'read', { file_path: 'shared.xlsx', lines: '3-', limit: 2 });
   assert.doesNotMatch(secondB.text, /The document content has changed/u);
   assert.doesNotMatch(secondB.text, /\(Explore:/u);
 
   // Fork inheriting visible messages keeps deduplicated state without re-emitting Explore or change notice.
   const forkedSession = sessions.fork(sessionB.session, sessionB.session.log.length - 1, 'ver-b-fork');
   const forked = makeAgent('ver-b-fork', forkedSession);
-  const afterFork = await callTool(forked, 'read', { file_path: 'shared.xlsx', offset: 3, limit: 2 });
+  const afterFork = await callTool(forked, 'read', { file_path: 'shared.xlsx', lines: '3-', limit: 2 });
   assert.doesNotMatch(afterFork.text, /\(Explore:/u);
   assert.doesNotMatch(afterFork.text, /The document content has changed/u);
 
   // Failed compaction leaves prior messages intact on surface -> does NOT unnecessarily re-disclose.
   sessionB.session.append('compaction/start', { turn: null, compactionId: 'failed-1' });
   sessionB.session.append('compaction/end', { turn: null, compactionId: 'failed-1', error: 'aborted' });
-  const afterFailedCompact = await callTool(sessionB, 'read', { file_path: 'shared.xlsx', offset: 3, limit: 2 });
+  const afterFailedCompact = await callTool(sessionB, 'read', { file_path: 'shared.xlsx', lines: '3-', limit: 2 });
   assert.doesNotMatch(afterFailedCompact.text, /\(Explore:/u);
 
   // Actual compaction replacing all prior surface nodes -> re-discloses Explore on next read.
@@ -350,7 +344,7 @@ test('P1-2b: delivery verification handles post-execute interception, multi-sess
     createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Compacted summary' }] }),
     { surfaceOp: { op: 'replace', startSeq: span[0], endSeq: span.at(-1) }, sourceEventSeqs: span },
   );
-  const afterRealCompact = await callTool(sessionB, 'read', { file_path: 'shared.xlsx', offset: 3, limit: 2 });
+  const afterRealCompact = await callTool(sessionB, 'read', { file_path: 'shared.xlsx', lines: '3-', limit: 2 });
   assert.match(afterRealCompact.text, /\(Explore:/u);
 });
 
@@ -368,14 +362,14 @@ test('P1-5: adjacent continuation omits repeated wide sheet header when still vi
   assert.equal(first.res.isError, false, first.text);
   assert.match(first.text, /ColumnHeaderName_16/u);
 
-  const next = await callTool(sequential, 'read', { file_path: 'wide.xlsx', offset: 4, limit: 1 });
+  const next = await callTool(sequential, 'read', { file_path: 'wide.xlsx', lines: '4-', limit: 1 });
   assert.equal(next.res.isError, false, next.text);
   assert.doesNotMatch(next.text, /ColumnHeaderName_16/u);
   assert.match(next.text, /1: \[Sheet 1\/1 "Metrics"/u);
   assert.match(next.text, /4: A3=100/u);
 
   const jumper = makeAgent('wide-jump');
-  const jumped = await callTool(jumper, 'read', { file_path: 'wide.xlsx', offset: 4, limit: 1 });
+  const jumped = await callTool(jumper, 'read', { file_path: 'wide.xlsx', lines: '4-', limit: 1 });
   assert.equal(jumped.res.isError, false, jumped.text);
   assert.match(jumped.text, /ColumnHeaderName_16/u);
   assert.match(jumped.text, /4: A3=100/u);
@@ -437,7 +431,7 @@ test('image context deduplication suppresses redundant image suggestions only fo
   const agentB = makeAgent('img-ctx-b');
 
   // 1. Low-DPI thumbnail (36 DPI < default 144 DPI) must NOT satisfy default render conditions.
-  const lowDpi = await callTool(agentA, 'read', { file_path: 'scans.pdf', view: 'image', pages: '2', dpi: 36 });
+  const lowDpi = await callTool(agentA, 'read', { file_path: 'scans.pdf', view: 'image@36', pages: '2' });
   assert.equal(lowDpi.res.isError, false, lowDpi.text);
   assert.ok(lowDpi.res.content.some(b => b.type === 'image'));
 
@@ -451,7 +445,7 @@ test('image context deduplication suppresses redundant image suggestions only fo
     content: [{ type: 'text', text: '<path>scans.pdf</path>\n<type>image</type>\n<content>\n(pdf page 2 of 4, rendered page, 100x100 px at 144 DPI; docio://scans.pdf/pages/2/image.png)\n</content>' }],
     isError: false,
   });
-  await callTool(agentA, 'read', { file_path: 'scans.pdf', view: 'image', pages: '2', dpi: 144 }, { callId: strippedId });
+  await callTool(agentA, 'read', { file_path: 'scans.pdf', view: 'image@144', pages: '2' }, { callId: strippedId });
   const afterStripped = await callTool(agentA, 'read', { file_path: 'scans.pdf', pages: '2' });
   assert.match(afterStripped.text, /view="image", pages="2"/u);
 

@@ -5,7 +5,7 @@
 ## 主调用链路
 
 ```text
-DSH read → host/request.ts → ViewPlan
+DSH read → host/request.ts → view/image-spec.ts 或 ViewPlan
   ├─ 普通文本 → host/text-resource.ts → DSH fs 的 UTF-8 行流
   ├─ 文档文本 → WorkspaceServices → DocumentService → DocumentResources
   │             ↕ ResourceRegistry / Worker / OfficeKit
@@ -17,7 +17,7 @@ DSH read → host/request.ts → ViewPlan
 DSH export → host/export-tool.ts → 文档服务及导出管线 → 文件提交
 ```
 
-文本定位与筛选由 `src/view/` 表达。`src/presentation/` 负责窗口预算与渲染。文档的连续正文、稀疏导航和按资源分组的输出共享文本窗口入口。普通文件沿用宿主文件系统及其版本观察，文档对象使用带版本的 `docio://` 地址。`DocumentResources` 按需回调 `DocumentService.derive` 和 `render`。
+`src/view/` 将 `pages`、`range`、`lines`、`find` 与 `context` 编译为文本视图计划。`workbook-view.ts` 在绑定工作簿版本后解析多区域选区，`xlsx-areas.ts` 在 Worker 中按稀疏内容确定整行和整列的边界。`src/presentation/` 负责窗口预算与渲染。文档的连续正文、稀疏导航和按资源分组的输出共享文本窗口入口。普通文件沿用宿主文件系统及其版本观察，文档对象使用带版本的 `docio://` 地址。`DocumentResources` 按需回调 `DocumentService.derive` 和 `render`。
 
 ## 模块快速导航
 

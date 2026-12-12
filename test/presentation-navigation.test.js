@@ -76,17 +76,17 @@ test('paging resumes after the last displayed match and skips no later matches',
   const one = await search(reading, 'hit', { explicitLimit: 1 });
   assert.deepEqual(numbers(one), [2]);
   assert.deepEqual(one.scanned, { from: 1, to: 2 });
-  assert.deepEqual(one.more, { offset: 3 });
-  assert.ok(renderNavigation(one).includes(`Showing 1 matching line; more after line 2. Use file_path="${reading.resourceUri}" offset=3 with the same pattern to continue; omit pattern to read body.)`));
-  const remaining = await search(reading, 'hit', { offset: one.more.offset, explicitLimit: 2 });
+  assert.deepEqual(one.more, { lines: '3-' });
+  assert.ok(renderNavigation(one).includes(`Showing 1 matching line; more after line 2. Use file_path="${reading.resourceUri}" lines="3-" with the same find to continue; omit find to read body.)`));
+  const remaining = await search(reading, 'hit', { offset: Number.parseInt(one.more.lines, 10), explicitLimit: 2 });
   assert.deepEqual(numbers(remaining), [5, 8]);
   assert.deepEqual(remaining.scanned, { from: 3, to: 9 });
   assert.equal(remaining.more, null);
-  assert.ok(renderNavigation(remaining).includes(`Found 2 matching lines in lines 3-9 of 9. Context: file_path="${reading.resourceUri}" offset=5.)`));
+  assert.ok(renderNavigation(remaining).includes(`Found 2 matching lines in lines 3-9 of 9. Context: file_path="${reading.resourceUri}" lines="5-".)`));
   const route = 'pages/4/reading.txt';
   const selectedUri = reading.root + route;
   const selected = await search({ ...reading, route, resourceUri: selectedUri }, 'hit', { explicitLimit: 1 });
-  assert.ok(renderNavigation(selected).includes(`Use file_path="${selectedUri}" offset=3 with the same pattern to continue`));
+  assert.ok(renderNavigation(selected).includes(`Use file_path="${selectedUri}" lines="3-" with the same find to continue`));
   assert.equal(presentationMeta(remaining).docio.nextOffset, null);
   assert.deepEqual(presentationMeta(remaining).lines, remaining.lines);
 });
@@ -96,7 +96,7 @@ test('large search lines have a short source excerpt around the normalized match
   const reading = leaf([line, line, line]);
   const first = await search(reading, 'strasse', { targetBytes: 500 });
   assert.deepEqual(numbers(first), [1]);
-  assert.equal(first.more.offset, 2);
+  assert.equal(first.more.lines, '2-');
   const excerpt = /^…(好*Ｓtraße新*)… \(excerpt: chars (\d+)-(\d+) of 406\)$/u.exec(first.lines[0].text);
   assert.ok(excerpt, first.lines[0].text);
   assert.equal(codePointLength(excerpt[1]), 160);
@@ -105,7 +105,7 @@ test('large search lines have a short source excerpt around the normalized match
   assert.equal(reading.lines[0], line);
   const capped = await search(reading, 'strasse', { explicitLimit: 3, maxBytes: 480 });
   assert.deepEqual(numbers(capped), [1]);
-  assert.equal(capped.more.offset, 2);
+  assert.equal(capped.more.lines, '2-');
   assert.ok(Buffer.byteLength(renderNavigation(capped)) <= 480);
   const short = /^…(好*Ｓtraße新*)… \(excerpt: chars (\d+)-(\d+) of 406\)$/u.exec(capped.lines[0].text);
   assert.ok(short, capped.lines[0].text);
@@ -178,7 +178,7 @@ test('an outline preserves first source-change guidance and its long embedded ve
   assert.ok(physical[5].endsWith(`root ${root})`));
   assert.ok(codePointLength(physical.slice(3, 6).join('\n')) > 1024);
   assert.match(physical[6], /^1: /u);
-  assert.ok(physical.at(-2).includes(`file_path="${reading.resourceUri}" offset=2`));
+  assert.ok(physical.at(-2).includes(`file_path="${reading.resourceUri}" lines="2-"`));
   assert.ok(Buffer.byteLength(physical.join('\n')) <= maxBytes);
   await assert.rejects(planOutline(reading, { ...settings, explicitLimit: 1, maxBytes: 1000 }),
     { code: 'DOCUMENT_TOO_LARGE' });
@@ -192,14 +192,14 @@ test('outlines respect projected unit starts, append an adjacent heading and pag
   });
   const one = await planOutline(reading, { ...settings, explicitLimit: 1 });
   assert.deepEqual(one.lines, [{ number: 1, text: '[slide 1] Leading title', unit: { kind: 'slide', index: 1 } }]);
-  const remaining = await planOutline(reading, { ...settings, offset: one.more.offset });
+  const remaining = await planOutline(reading, { ...settings, offset: Number.parseInt(one.more.lines, 10) });
   assert.deepEqual(remaining.lines, [
     { number: 4, text: 'Structured heading', unit: { kind: 'slide', index: 1 } },
     { number: 5, text: '[slide 2] Next title', unit: { kind: 'slide', index: 2 } },
   ]);
   assert.equal(remaining.more, null);
-  assert.ok(renderNavigation(remaining).includes(`Outline: 2 entries for lines 2-6 of 6. Read from an entry with file_path="${reading.resourceUri}" offset=4.)`));
-  assert.ok(renderNavigation(one).includes(`Outline: 1 entry through line 1. Use file_path="${reading.resourceUri}" offset=2 with view="outline" to continue.)`));
+  assert.ok(renderNavigation(remaining).includes(`Outline: 2 entries for lines 2-6 of 6. Read from an entry with file_path="${reading.resourceUri}" lines="4-".)`));
+  assert.ok(renderNavigation(one).includes(`Outline: 1 entry through line 1. Use file_path="${reading.resourceUri}" lines="2-" with view="outline" to continue.)`));
 });
 
 test('a section entry shows its label once and never a picture marker as its title', async () => {
@@ -323,7 +323,7 @@ test('search handles invisible layout controls, markup boundaries, ruby, soft hy
   assert.match(styledHit.lines[0].text, /lines 1-2.*matched dehyphenated/u);
 
   const workbook = leaf([
-    '[Workbook: 2 sheets; not read: 2 "修订对照" hidden; read one with sheet="name"]',
+    '[Workbook: 2 sheets; not read: 2 "修订对照" hidden; read one with range="name"]',
     '[Sheet 1/2 "Sheet1" A1:T2]',
     '[Drawing text 1 A1:I17] "学习计划正文"',
     'A2="foo" S2="主北202\\n主北202" T2="bar"',

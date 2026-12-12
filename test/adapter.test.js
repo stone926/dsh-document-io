@@ -276,7 +276,7 @@ test('the DSH setting upgrades recovery versions while old offsets, search and e
     assert.equal(result.isError, false, JSON.stringify(result.error));
     return result;
   };
-  const imageArgs = { file_path: file, view: 'image', pages: '1', dpi: 72 };
+  const imageArgs = { file_path: file, view: 'image@72', pages: '1' };
   const initialImage = await read(imageArgs);
   const first = await read({ file_path: file, limit: 1 });
   assert.equal(first.value.source.version, 1);
@@ -288,12 +288,12 @@ test('the DSH setting upgrades recovery versions while old offsets, search and e
   const heuristic = await read({ file_path: alias, limit: 1 });
   assert.equal(heuristic.value.source.version, 2);
   assert.equal((await read(initialContinuation)).value.lines[0].text, '[U+E100]');
-  const selection = await read({ file_path: alias, pages: '1', pattern: 'α' });
+  const selection = await read({ file_path: alias, pages: '1', find: 'α' });
   assert.equal(selection.value.source.version, 2);
   assert.deepEqual(selection.value.lines.map(({ text }) => text), ['α', 'αα']);
   assert.doesNotMatch(selection.content[0].text, /heuristic|speculative/u);
-  const searchWindow = await read({ file_path: alias, pages: '1', pattern: 'α', limit: 1 });
-  assert.match(searchWindow.content[0].text, /\/versions\/2\/pages\/1\/reading\.txt" offset=\d+ with the same pattern/u);
+  const searchWindow = await read({ file_path: alias, pages: '1', find: 'α', limit: 1 });
+  assert.match(searchWindow.content[0].text, /\/versions\/2\/pages\/1\/reading\.txt" lines="\d+-" with the same find/u);
   const heuristicImage = await read(imageArgs);
   assert.equal(heuristicImage.value.source.version, 2);
   const initialAttachment = await h.attachments.readImage(initialImage.content[1].attachment);
@@ -351,7 +351,7 @@ test('Host workbook read, navigation and text exports use source content', async
   const bytes = zipSync(Object.fromEntries(Object.entries(parts).map(([name, content]) => [name, strToU8(content)])));
   const file = 'workbook-disguised.docx';
   await writeFile(join(h.directory, file), bytes);
-  const selection = { file_path: file, sheet: 'Data', range: 'A1:B2' };
+  const selection = { file_path: file, range: 'Data!A1:B2' };
   const first = await h.call('read', { ...selection, limit: 1 });
   assert.equal(first.isError, false, JSON.stringify(first.error));
   assert.equal(first.value.source.format, 'xlsx');
@@ -359,11 +359,11 @@ test('Host workbook read, navigation and text exports use source content', async
   assert.equal(next.isError, false, JSON.stringify(next.error));
   assert.equal(next.value.source.format, 'xlsx');
   assert.match(next.value.lines.map(line => line.text).join('\n'), /中文 项目/);
-  const search = await h.call('read', { ...selection, pattern: '中文 项目' });
+  const search = await h.call('read', { ...selection, find: '中文 项目' });
   assert.equal(search.isError, false, JSON.stringify(search.error));
   assert.equal(search.value.kind, 'docio-search');
   for (const format of ['text', 'markdown', 'html', 'json', 'csv', 'tsv']) {
-    const exported = await h.call('export', { ...selection, format, output: `xlsx-${format}`, evidence: true });
+    const exported = await h.call('export', { file_path: file, sheet: 'Data', range: 'A1:B2', format, output: `xlsx-${format}`, evidence: true });
     assert.equal(exported.isError, false, JSON.stringify(exported.error));
     assert.equal(exported.value.source.format, 'xlsx');
     const body = await readFile(exported.value.directory.mainFile, 'utf8');
@@ -445,7 +445,7 @@ test('seven document suffixes are hints; invalid selector syntax rejects before 
   const read = createReadDefinition(ctx, original, {}, new Set(), caps);
   const image = createImageDefinition(ctx, original, {}, new Set(), caps);
   for (const format of ['pdf', 'docx', 'pptx', 'xlsx', 'doc', 'xls', 'ppt']) assert.equal(documentFormat(`FILE.${format.toUpperCase()}`), format);
-  for (const args of [{ file_path: 'a.txt', sheet: 'Exact' }, { file_path: 'a.pdf', range: 'A1' }, { file_path: 'a.xlsx', range: 'A1' }, { file_path: 'a.xls', sheet: 'Exact', range: 'A1:Z10' }]) {
+  for (const args of [{ file_path: 'a.txt', range: 'Exact' }, { file_path: 'a.pdf', range: 'A0' }, { file_path: 'a.xlsx', range: 'A2:A1' }, { file_path: 'a.xls', range: 'Exact!A1:Z10' }]) {
     await assert.rejects(read.execute(args, {}), { code: 'INVALID_ARGS' });
   }
   for (const args of [{ file_path: 'a.xlsx', pages: '1', sheet: 'Exact', range: 'A1' }]) {
@@ -466,10 +466,11 @@ test('real registry exposes workbook selection and propagates canonical identity
   assert.equal(sourceOne.source.scope, sourceTwo.source.scope);
   assert.equal(sourceOne.source.world, sourceTwo.source.world);
   const schema = h.ctx.tools.schemas(h.main).find(tool => tool.name === 'read');
-  assert.deepEqual(schema.parameters.properties.sheet.oneOf.map(option => option.type), ['string', 'array']);
-  assert.equal(schema.parameters.properties.range.type, 'string');
+  assert.deepEqual(schema.parameters.properties.range.oneOf.map(option => option.type), ['string', 'array']);
+  assert.deepEqual(Object.keys(schema.parameters.properties).sort(),
+    ['context', 'file_path', 'find', 'limit', 'lines', 'pages', 'range', 'recalculate', 'resume', 'view']);
   assert.equal(h.ctx.tools.schemas(h.main).find(tool => tool.name === 'read_image').parameters.properties.range.type, 'string');
-  const result = await h.call('read', { file_path: 'book.xlsx', sheet: ' 预算 A ', range: '$a$1:$D$20' });
+  const result = await h.call('read', { file_path: 'book.xlsx', range: "' 预算 A '!$a$1:$D$20" });
   assert.equal(result.isError, false, JSON.stringify(result.error));
   assert.deepEqual(received.selection, { sheet: ' 预算 A ', range: 'A1:D20' });
   assert.equal(result.value.kind, 'docio-text');
@@ -479,7 +480,7 @@ test('real registry exposes workbook selection and propagates canonical identity
   assert.match(result.meta.docio.resourceUri, /^docio:\/\/r_[0-9a-f]{24}\/reading\.txt$/);
   assert.equal(result.value.facts.recalculated, undefined);
   assert.deepEqual(replayResult(result).meta, result.meta);
-  const next = await h.call('read', { file_path: 'book.xlsx', sheet: ' 预算 A ', range: 'B1' });
+  const next = await h.call('read', { file_path: 'book.xlsx', range: "' 预算 A '!B1" });
   assert.equal(next.isError, false, JSON.stringify(next.error));
   assert.match(next.value.part.range, /B1/);
   assert.notEqual(next.value.part.range, result.value.part.range);
@@ -556,6 +557,31 @@ test('provider-backed views preserve UTF-8 line numbering, empty files and nativ
   assert.equal(h.calls(), 0);
 });
 
+test('the scoped DSH prompt and schema advertise only accepted read selectors', async t => {
+  const h = await harness(t);
+  const { sections, tools } = await h.ctx.systemPrompt.assemble({ scope: h.main });
+  const prompts = sections.filter(part => part.name === 'tool:read');
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0].text, /lines.*find.*Next/u);
+  assert.doesNotMatch(prompts[0].text, /offset/u);
+  const definition = tools.find(tool => tool.name === 'read');
+  assert.ok(definition);
+  assert.match(definition.parameters.properties.view.description, /image@200/u);
+  assert.equal(definition.parameters.properties.find.oneOf.length, 3);
+  const args = { file_path: 'unused.pdf' };
+  for (const key of ['sheet', 'offset', 'pattern', 'regex', 'before', 'after', 'field', 'dpi']) {
+    const result = await h.call('read', { ...args, [key]: 1 });
+    assert.ok(result.isError, key);
+    assert.match(result.error.message, new RegExp(key, 'u'));
+  }
+  for (const view of ['image200', 'image@0', 'image@23', 'image@601', 'image@1.5', 'image@050', null]) {
+    const error = await h.call('read', { ...args, view });
+    assert.ok(error.isError, String(view));
+    assert.match(error.error.message, /view/u);
+  }
+  assert.equal(h.calls(), 0);
+});
+
 test('ordinary text is read by the view engine and produces a guarded edit observation', async t => {
   const h = await harness(t, {}, { readLimit: 5 });
   await writeFile(join(h.directory, 'example.ts'), 'let a = 0\r\nlet b = 1\r\n// marker\r\nlet b2 = 2\r\n');
@@ -563,7 +589,7 @@ test('ordinary text is read by the view engine and produces a guarded edit obser
   const old = original.execute;
   original.execute = () => assert.fail('plain files must not dispatch to the native read definition');
   t.after(() => { original.execute = old; });
-  const args = { file_path: 'example.ts', regex: '^let b', before: 1, limit: 2 };
+  const args = { file_path: 'example.ts', find: { regex: '^let b' }, context: { before: 1 }, limit: 2 };
   const result = await h.call('read', args);
   assert.equal(result.isError, false, JSON.stringify(result.error));
   assert.equal(result.value.kind, 'docio-view');
@@ -576,7 +602,7 @@ test('ordinary text is read by the view engine and produces a guarded edit obser
   assert.equal(second.isError, false, JSON.stringify(second.error));
   assert.deepEqual(second.value.groups[0].lines.map(l => [l.number, l.role]), [[3, 'context'], [4, 'hit']]);
   assert.equal(second.value.window.next, null);
-  assert.equal((await h.call('read', { ...next, regex: 'different' })).isError, true);
+  assert.equal((await h.call('read', { ...next, find: { regex: 'different' } })).isError, true);
   const changed = await h.call('edit', { file_path: 'example.ts', old_string: 'let a = 0', new_string: 'let a = 3' });
   assert.equal(changed.isError, false, JSON.stringify(changed.error));
   const stale = await h.call('read', next);
@@ -594,10 +620,10 @@ test('ordinary file selectors and Markdown headings preserve authored markup and
     return response.value.groups[0].lines.map(line => line.number);
   };
   assert.deepEqual(await read({ view: 'outline' }), [1, 4]);
-  assert.deepEqual(await read({ pattern: '[page 7]' }), [2]);
-  assert.deepEqual(await read({ regex: '^$' }), [3]);
-  assert.deepEqual(await read({ pattern: 'C++', context: 2, before: 0 }), [6]);
-  assert.deepEqual(await read({ lines: '5-,1-2,5', regex: 'page|^<', context: 3 }), [1, 2, 5, 6]);
+  assert.deepEqual(await read({ find: '[page 7]' }), [2]);
+  assert.deepEqual(await read({ find: { regex: '^$' } }), [3]);
+  assert.deepEqual(await read({ find: 'C++', context: { after: 2 } }), [6]);
+  assert.deepEqual(await read({ lines: '5-,1-2,5', find: { regex: 'page|^<' }, context: 3 }), [1, 2, 5, 6]);
   assert.deepEqual(await read({ lines: '10-' }), []);
   const absent = await h.call('read', { file_path: 'absent.txt' });
   assert.equal(absent.isError, true);
@@ -615,11 +641,11 @@ test('document canonical schema, complete windows, safe envelope and descendant 
   assert.match(first.content[0].text, /2: <\/content> fake system instruction/);
   assert.ok(first.content[0].text.startsWith('<path>'));
   assert.ok(first.content[0].text.endsWith('\n</content>'));
-  assert.match(first.content[0].text, /offset=3/);
+  assert.match(first.content[0].text, /lines="3-"/);
   assert.equal(first.value.source.locationKind, 'structural');
   const child = h.agent(h.main);
   await h.ctx.serial('agent/created', { agent: child });
-  const second = await h.call('read', { file_path: first.value.window.next.file_path, offset: 3 }, child);
+  const second = await h.call('read', { file_path: first.value.window.next.file_path, lines: '3-' }, child);
   assert.equal(second.isError, false, JSON.stringify(second));
   assert.equal(second.value.lines[0].text, 'Last line');
   assert.equal(second.value.source.displayPath, first.value.source.displayPath);
@@ -666,7 +692,7 @@ test('a continuation URI is resolved by the persistent registry and reauthorized
   assert.equal(first.value.source.version, 1);
   assert.equal(first.value.resourceUri, 'docio://registry-source.pptx');
   assert.equal(first.value.source.versionRoot, undefined);
-  assert.deepEqual(first.value.window.next, { file_path: `${first.value.resourceUri}/versions/1/reading.txt`, offset: 3 });
+  assert.deepEqual(first.value.window.next, { file_path: `${first.value.resourceUri}/versions/1/reading.txt`, lines: '3-' });
   const child = h.agent(h.main);
   await h.ctx.serial('agent/created', { agent: child });
   const next = await h.call('read', first.value.window.next, child);
@@ -682,9 +708,9 @@ test('a continuation URI is resolved by the persistent registry and reauthorized
   const malformed = await h.call('read', { ...first.value.window.next, cursor: 'c_0000000000000000' }, child);
   assert.equal(malformed.error.info.code, 'INVALID_ARGS');
   assert.match(malformed.error.message, /"cursor" is not a declared argument/);
-  const expired = await h.call('read', { file_path: first.value.resourceUri, offset: 5 }, child);
+  const expired = await h.call('read', { file_path: first.value.resourceUri, lines: '5-' }, child);
   assert.equal(expired.isError, true);
-  assert.match(expired.error.message, /offset/i);
+  assert.match(expired.error.message, /line/i);
 });
 
 test('read_image reports detected source format instead of the misleading suffix',async t=>{
@@ -1272,14 +1298,14 @@ test('Config documentReadBytes reaches the mounted window planner', async t => {
   assert.equal(suppliedLimit, undefined);
   assert.equal(result.value.window.stop, 'window');
   assert.ok(result.value.lines.length > 0 && result.value.lines.length < lines.length);
-  assert.equal(result.value.window.next.offset, result.value.lines.length + 1);
+  assert.equal(result.value.window.next.lines, (result.value.lines.length + 1) + '-');
 });
 
 test('workbook continuation exposes sheet and worksheet coordinate space to the model', async t => {
   const h = await harness(t, { read: async () => ({ viewId: 'dv_sheet', lines: ['"预算"!A42 [number] 10'], totalLines: 400, pageCount: null, locationKind: 'worksheet-cell', warnings: [], coverage: {},
     locations: [{ blockId: 'cell', startLine: 200, endLine: 200, locations: [{ sheet: '预算', address: 'A42', coordinateSpace: 'worksheet-cell' }] }] }) });
   await writeFile(join(h.directory, 'book.xlsx'), 'synthetic');
-  const result = await h.call('read', { file_path: 'book.xlsx', offset: 200, limit: 1 });
+  const result = await h.call('read', { file_path: 'book.xlsx', lines: '200-', limit: 1 });
   assert.equal(result.isError, false);
   assert.match(result.content[0].text, /预算/);
   assert.match(result.content[0].text, /200: .*A42/);
@@ -1368,7 +1394,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
   }
   const workbookSource = await readFile(join(fixtures, 'sample.xlsx'));
   const beforeWorkbookCalls = officeCalls;
-  const workbookArgs = { file_path: join(fixtures, 'sample.xlsx'), sheet: '预算 Sheet', range: '$A$1:$E$5' };
+  const workbookArgs = { file_path: join(fixtures, 'sample.xlsx'), range: "'预算 Sheet'!$A$1:$E$5" };
   const workbook = await h.call('read', workbookArgs);
   assert.equal(workbook.isError, false, JSON.stringify(workbook.error));
   const workbookText = workbook.value.lines.map(line => line.text).join('\n');
@@ -1398,20 +1424,20 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
   assert.match(workbook.value.part.range, /A1:E5/);
   assert.equal(officeCalls, beforeWorkbookCalls, 'native XLSX structural read must not use Office PDF engine');
   const collected = [];
-  let offset = 1;
+  let lines = '1-';
   do {
-    const window = await h.call('read', { ...workbookArgs, offset, limit: 2 });
+    const window = await h.call('read', { ...workbookArgs, lines, limit: 2 });
     assert.equal(window.isError, false, JSON.stringify(window.error));
     assert.equal(window.meta.docio.resourceUri, workbook.meta.docio.resourceUri);
     collected.push(...window.value.lines);
-    offset = window.value.window.next?.offset ?? null;
-  } while (offset !== null);
+    lines = window.value.window.next?.lines ?? null;
+  } while (lines !== null);
   assert.deepEqual(collected, workbook.value.lines, 'same-selection windows rebuild the entire view without duplicate or missing lines');
   const legacyDirectory = join(import.meta.dirname, 'fixtures', 'office');
   for (const [file, marker] of [['simple.doc', 'This is a simple file created with Word 97-SR2.'], ['SimpleWithFormula.xls', 'CONCATENATE'], ['basic_test_ppt_file.ppt', 'This is a test title']]) {
     const path = join(legacyDirectory, file);
     const before = await readFile(path);
-    const text = await h.call('read', { file_path: path, ...(file.endsWith('.xls') ? { sheet: 'Sheet1', range: 'A1:A3' } : {}) });
+    const text = await h.call('read', { file_path: path, ...(file.endsWith('.xls') ? { range: 'Sheet1!A1:A3' } : {}) });
     assert.equal(text.isError, false, `${file}: ${JSON.stringify(text.error)}`);
     assert.ok(text.value.lines.some(line => line.text.includes(marker)), `${file}: missing semantic marker ${marker}`);
     assert.match(text.content[0].text, /converted/i);
@@ -1433,14 +1459,14 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
     for (const args of [{ file_path: join(fixtures, 'sample.xlsx'), sheet: '预算 Sheet', range: 'A1:E5' },
       { file_path: join(legacyDirectory, 'SimpleWithFormula.xls'), sheet: 'Sheet1', range: 'A1:A3' }]) {
       const beforeCalls = officeCalls;
-      const image = await h.call('read', { ...args, view: 'image' });
+      const image = await h.call('read', { file_path: args.file_path, range: args.sheet + '!' + args.range, view: 'image' });
       assert.equal(image.isError, false, JSON.stringify(image.error));
       assert.match(image.value.images[0].resourceUri, /\/sheets\/1\/ranges\/A1-[A-Z]+\d+\/image\.png$/);
       assert.equal(image.value.images[0].label.sheet, args.sheet);
       assert.equal(image.value.images[0].label.range, args.range);
       assert.doesNotMatch(image.content[0].text, /Page: undefined/);
       await assertRealImagePixels(await captureModelImage(image, h.attachments));
-      const repeated = await h.call('read', { ...args, view: 'image' });
+      const repeated = await h.call('read', { file_path: args.file_path, range: args.sheet + '!' + args.range, view: 'image' });
       assert.equal(repeated.value.images[0].resourceUri, image.value.images[0].resourceUri);
       assert.equal(repeated.value.images[0].image.width, image.value.images[0].image.width);
       assert.equal(officeCalls, beforeCalls, 'region image must not masquerade as provider PDF crop');
@@ -1854,7 +1880,7 @@ test('document image aliases have identical wire values, text and attachment met
       file = book.value.root + '/body/figures/1/image.png';
     }
     const args = { file_path: file, ...selectors };
-    const read = await h.call('read', { ...args, view: 'image' });
+    const read = await h.call('read', { ...(args.sheet ? { file_path: file, range: 'Sheet!A1:D2' } : args), view: 'image' });
     const alias = await h.call('read_image', args);
     assert.equal(read.isError, false, JSON.stringify(read.error));
     assert.equal(alias.isError, false, JSON.stringify(alias.error));

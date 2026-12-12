@@ -1,48 +1,22 @@
 const READ_DESCRIPTION_SUFFIX =
   ' Reading returns numbered lines ("N: text"); parenthesized lines are tool notes, never document text. '
-  + 'Use lines for ranges, pattern or regex to find text, and copy Next to continue. '
+  + 'Use lines for ranges, find to find text, and copy Next to continue. '
   + 'Resolve relative paths under the printed docio root. Embedded and /versions/N roots accept all selectors.';
 
 export function readToolDescription(originalDescription: string, _navigation = false): string {
   return originalDescription + READ_DESCRIPTION_SUFFIX;
 }
 
-export interface ReadParameterDescriptions {
-  file_path: string;
-  offset: string;
-  lines: string;
-  regex: string;
-  field: string;
-  context: string;
-  before: string;
-  after: string;
-  resume: string;
-  view: string;
-  pages: string;
-  dpi: string;
-  sheet: string;
-  range: string;
-  pattern: string;
-  recalculate: string;
-}
-
-export const READ_PARAMETER_DESCRIPTIONS: Readonly<ReadParameterDescriptions> = Object.freeze({
+export const READ_PARAMETER_DESCRIPTIONS = Object.freeze({
   file_path: 'Native/provider path, supported file URI, or an absolute docio resource URI.',
-  offset: '1-based starting line of a single resource. Excludes lines.',
+  view: 'auto (default), text, outline (including Markdown headings), image or image@200 for a specific DPI (24–600).',
+  pages: 'Page/slide numbers, e.g. "3", "1-5,9", "3-" or "all". Word uses derived Office layout. Excludes range.',
+  range: "XLS/XLSX sheet or A1 reference, e.g. Sales, 'Q 1'!A1:F20, Sales!B:D, Sales!3:5, or a list. Quote cell-like names. Omit the sheet only if unambiguous.",
   lines: '1-based lines per selected resource, e.g. "1-5,12,30-", "-8". Restricts both matches and context.',
-  regex: 'Case-sensitive RE2 search per line or cell field. Use (?i) to ignore case. Excludes pattern.',
-  field: 'Workbook search field, e.g. formula or value. Defaults to any.',
-  context: 'Lines before and after a search hit.',
-  before: 'Leading context lines, overriding context.',
-  after: 'Trailing context lines, overriding context.',
-  resume: 'Copy Next exactly to continue this query.',
-  view: 'auto: native text/images or document text; image: rendered images; outline: document headings and units or Markdown headings in text files.',
-  pages: '1-based page/slide selector. "3", "1-5", "1,3,5", or "all". Word pages use derived Office layout.',
-  dpi: 'Image views only: 24-600 DPI.',
-  sheet: 'Exact XLSX/XLS worksheet name, or a list of names for text views.',
-  range: 'Closed A1 cell/range on sheet; omit in image views for the used area.',
-  pattern: 'Case-insensitive literal search in the selected text.',
+  find: 'Case-insensitive literal or {text, field?} or {regex, field?, normalize?}. RE2 is case-sensitive unless (?i). Use normalize for NFKC and layout joins. Field selects workbook cell content.',
+  context: 'Surrounding lines per match, e.g. 2 for both sides or {"before":2,"after":1}. Omitted sides default to zero.',
   recalculate: 'XLSX/XLS text views only: recalculate formulas via Office before reading.',
+  resume: 'Copy Next exactly to continue this query.',
 });
 
 export function readLimitDescription(documentMaxLimit: number): string {
@@ -50,7 +24,7 @@ export function readLimitDescription(documentMaxLimit: number): string {
 }
 
 export function imageToolDescription(original: string, _ranges: boolean): string {
-  return original + ' For documents, matches read(view="image") with pages, dpi, and workbook sheet/range.';
+  return original + ' For documents, renders pages or workbook areas. Set dpi for resolution.';
 }
 
 export interface ImageParameterDescriptions {
@@ -98,4 +72,4 @@ export const EXPORT_PARAMETER_DESCRIPTIONS: Readonly<ExportParameterDescriptions
 });
 
 export const SYSTEM_PROMPT_GUIDANCE =
-  'Read documents as numbered text or rendered images with read, and save converted or extracted outputs with export.';
+  'Use read for text files and documents. Select lines with lines (e.g. \"20-40\" or \"41-\"), search with find, and copy Next to continue. Use view=\"image\" for document images and export to save files.';

@@ -10,7 +10,7 @@ for (const read of reads) {
   void version;
   if (read.kind === 'docio-text') {
     read.window.next?.file_path;
-    read.window.next?.offset;
+    read.window.next?.lines;
     // @ts-expect-error Text windows cannot claim delivered image attachments.
     read.images;
   } else {
@@ -20,7 +20,7 @@ for (const read of reads) {
   }
 }
 
-const continuationFields: Record<keyof NonNullable<DocioTextValue['window']['next']>, true> = { file_path: true, offset: true };
+const continuationFields: Record<keyof NonNullable<DocioTextValue['window']['next']>, true> = { file_path: true, lines: true };
 void continuationFields;
 
 const recipe: PublishedResource = { type: 'image', page: 1, selection: 'physical PDF page 1' };

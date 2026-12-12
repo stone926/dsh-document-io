@@ -44,7 +44,7 @@ test('default plan accounts for escaped UTF-8 and snaps back near a unit boundar
   const input = candidate(lines, { units, facts: { quality: 'not-verified', unitTotal: 3 } });
   const planned = planWindow(input, { ...options, targetBytes: 80 });
   assert.deepEqual(planned.lines, input.lines.slice(0, 6));
-  assert.deepEqual(planned.window, { stop: 'window', next: { file_path: input.resourceUri, offset: 7 } });
+  assert.deepEqual(planned.window, { stop: 'window', next: { file_path: input.resourceUri, lines: '7-' } });
   assert.deepEqual(planned.units.spans, units.spans.slice(0, 1));
   assert.match(renderText(planned), /Lines 1-6 of 12, sheet 1 of 3/);
 
@@ -65,12 +65,12 @@ test('hard cap measures final text, preserves prefix and guarantees progress on 
   assert.equal(capped.window.stop, 'cap');
   const text = renderText(capped);
   assert.ok(Buffer.byteLength(text) <= 780);
-  assert.ok(text.includes(`(Output capped. Lines 1-2 of 4. Next: file_path="${input.resourceUri}" offset=3)`));
+  assert.ok(text.includes(`(Output capped. Lines 1-2 of 4. Next: file_path="${input.resourceUri}" lines="3-")`));
 
   const overlong = candidate(['正文\r\n'.repeat(100), 'second']);
   const single = planWindow(overlong, { ...options, explicitLimit: 1, maxBytes: 360 });
   assert.equal(single.window.stop, 'cap');
-  assert.equal(single.window.next.offset, 2);
+  assert.equal(single.window.next.lines, '2-');
   assert.equal(single.lines.length, 1);
   const [prefix, remainder] = single.lines[0].text.split('…');
   assert.match(prefix, /^(?:正文\\u000a)*(?:正|正文)?$/u);
@@ -95,7 +95,7 @@ test('planner and rendering are pure and native metadata excludes context', () =
   assert.equal(renderText(planned), printed);
   assert.match(printed, /\(Context from lines 1, 4:\)\n1: \[Sheet 1\/2\]\n4: A4="column"\n\(Merged from above: A1:A5="value"\)/);
   assert.match(printed, /5: \\ufeffbody\tcolumn\n6: 7: body\n\n\(Lines/);
-  assert.ok(printed.includes(`Next: file_path="${input.resourceUri}" offset=7)`));
+  assert.ok(printed.includes(`Next: file_path="${input.resourceUri}" lines="7-")`));
   const meta = presentationMeta(planned);
   assert.deepEqual(meta, JSON.parse(JSON.stringify(meta)));
   assert.deepEqual(meta.lines, planned.lines);
@@ -121,7 +121,7 @@ test('a long pinned link remains intact beside the first source-change guidance 
   assert.equal(physical[4], '(List versions by reading the displayed URI through /versions. Use /versions/N to read version N.)');
   assert.ok(physical[5].endsWith(`root ${versionRoot})`));
   assert.ok(codePointLength(physical.slice(3, 6).join('\n')) > 1024);
-  assert.ok(physical.at(-2).includes(`file_path="${resourceUri}" offset=2`));
+  assert.ok(physical.at(-2).includes(`file_path="${resourceUri}" lines="2-"`));
   assert.ok(Buffer.byteLength(physical.join('\n')) <= maxBytes);
   assert.equal(presentationMeta(value).docio.sourceChanged, true);
   assert.throws(() => planWindow(input, { ...options, explicitLimit: 1, maxBytes: 1000 }),
@@ -218,7 +218,7 @@ test('document notes, located duplicates, diagnostics and related resources foll
   const second = planWindow({ ...input, offset: 3, lines: input.lines.slice(2) }, { ...options, explicitLimit: 2, discloseDocument: false });
   assert.equal(second.documentDisclosure, 'compact');
   assert.deepEqual(second.notes.map(note => note.code), ['KNOWN_LOSS', 'TABLE_GEOMETRY_UNVERIFIED']);
-  assert.doesNotMatch(renderText(second), /3 slides|\+6 diagnostics|document note at offset=1|more notes/u);
+  assert.doesNotMatch(renderText(second), /3 slides|\+6 diagnostics|document note at lines="1-"|more notes/u);
   assert.match(renderText(second), /^\(pptx document; root docio:\/\/fixture%20%281%29\.xlsx\/versions\/1\)$/mu);
   assert.deepEqual(second.related.map(item => item.uri), [references[3].uri]);
 });

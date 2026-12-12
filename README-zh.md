@@ -13,12 +13,12 @@
 
 | 格式 | 原生文本 / 搜索与大纲 | 图像渲染（`view="image"`） | 便携导出（`export`） | 运行后端 |
 | --- | --- | --- | --- | --- |
-| **PDF** | 整篇或指定多页原生文字、版面/分栏/线条表格投影、PUA 与字体编码恢复 | 单页、多页（`pages`）或整篇光栅化，支持按次 `dpi` | `text`、`markdown`、`html`、`json`、`png`、`original` | 内置 Node PDFium |
-| **DOCX** | 基于源位置的 WordGraph、表格、页眉/脚注/批注、OMML / EQ / MTEF / AxMath 公式、内嵌图片 | 内嵌图片（`docio://…/image.png`）、单页/多页或整篇 Office 布局页（`pages`、`dpi`） | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png`、`original`、`xml`、`pdf`、`docx`、`odt` | 内置 Node worker（布局与转换需可选 `officeKit`） |
+| **PDF** | 整篇或指定多页原生文字、版面/分栏/线条表格投影、PUA 与字体编码恢复 | 单页、多页（`pages`）或整篇光栅化，支持按次 `view="image@144"` | `text`、`markdown`、`html`、`json`、`png`、`original` | 内置 Node PDFium |
+| **DOCX** | 基于源位置的 WordGraph、表格、页眉/脚注/批注、OMML / EQ / MTEF / AxMath 公式、内嵌图片 | 内嵌图片（`docio://…/image.png`）、单页/多页或整篇 Office 布局页（`pages`、`view="image@144"`） | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png`、`original`、`xml`、`pdf`、`docx`、`odt` | 内置 Node worker（布局与转换需可选 `officeKit`） |
 | **DOC** | 经 `officeKit` 归一化并带原始字段书签恢复；无 `officeKit` 时支持静态二进制正文兜底 | 内嵌/缓存图片与单页/多页 Office 布局页 | 同 DOCX | Node worker + 可选 `officeKit` |
-| **PPTX** | 整份或指定多页文本、表格、图表、SmartArt、讲者备注、嵌入 Office 文档与 OLE 数学公式 | 单页、多页或整份源幻灯片图（`pages`、`dpi`，含隐藏页）与内嵌图 | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png`、`original`、`pdf`、`pptx`、`odp` | 内置 Node worker（幻灯片渲染与转换需可选 `officeKit`） |
-| **PPT** | 校验旧式容器并经 `officeKit` 归一化，结合原始二进制文本/OLE 证据交叉核验 | 源幻灯片图（`pages`、`dpi`）与内嵌图 | 同 PPTX | Node worker + `officeKit` |
-| **XLSX** | 稀疏单元格记录、公式表达式与保存缓存、合并区域、批注、绘图、隐藏表、按需重算（`recalculated/`） | 精确选区（`sheet` + `range`）、整表已用区（`sheet`）、全部可见表（省略选择器）与打印页（`pages`、`dpi`） | `text`、`markdown`、`html`、`json`、`csv`、`tsv`、`png`、`original`、`pdf`、`xlsx`、`ods`（支持 `recalculate=true`） | 内置 Node worker（区域图、转换与重算需可选 `officeKit`） |
+| **PPTX** | 整份或指定多页文本、表格、图表、SmartArt、讲者备注、嵌入 Office 文档与 OLE 数学公式 | 单页、多页或整份源幻灯片图（`pages`、`view="image@144"`，含隐藏页）与内嵌图 | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png`、`original`、`pdf`、`pptx`、`odp` | 内置 Node worker（幻灯片渲染与转换需可选 `officeKit`） |
+| **PPT** | 校验旧式容器并经 `officeKit` 归一化，结合原始二进制文本/OLE 证据交叉核验 | 源幻灯片图（`pages`、`view="image@144"`）与内嵌图 | 同 PPTX | Node worker + `officeKit` |
+| **XLSX** | 稀疏单元格记录、公式表达式与保存缓存、合并区域、批注、绘图、隐藏表、按需重算（`recalculated/`） | A1 选区或整表已用区（`range`）、全部可见表（省略选择器）与打印页（`pages`、`view="image@144"`） | `text`、`markdown`、`html`、`json`、`csv`、`tsv`、`png`、`original`、`pdf`、`xlsx`、`ods`（支持 `recalculate=true`） | 内置 Node worker（区域图、转换与重算需可选 `officeKit`） |
 | **XLS** | 校验旧式容器并经 `officeKit` 归一化 | 工作表区域图与打印页 | 同 XLSX | Node worker + `officeKit` |
 | **EPUB / AZW3 / MOBI** | 章节正文、元数据、注音（Ruby）、CSS/样式证据、嵌套表格、批注、内嵌图 | 内嵌图片（`docio://…/image.png`） | `text`、`markdown`、`html`（离线）、`json`、`csv`/`tsv`（表格）、`png`（图片叶）、`original` | 内置 Node worker（不含 DRM） |
 
@@ -26,7 +26,7 @@
 
 ## 核心功能
 
-- **统一 `read` 工具**支持 `lines` 选行、`pattern` 字面搜索、`regex` 正则搜索、`before` / `after` / `context` 前后文及 `view="outline"` 大纲。文档字面搜索包含 NFKC、大小写折叠、跨行软连接、注音与软连字符处理。
+- **统一 `read` 工具**支持 `lines` 选行、`find` 字面或 RE2 正则搜索、`context` 前后文以及 `view="outline"` 大纲。
 - **稳定 `docio://` 寻址与版本历史**：
   - 文档以可读文件名别名挂载（如 `docio://report.pdf/reading.txt`、`docio://slides.pptx/slides/2/figures/1/image.png`、`docio://budget.xlsx/sheets/1/ranges/A1-D20/reading.txt`）。
   - 源文件字节变化后自动递增整数版本号，在下次读取时输出一次性变更提示，并通过 `docio://<alias>/versions` 与 `docio://<alias>/versions/N/…` 保留历史版本可读性。
@@ -67,33 +67,37 @@ dsh plugin --profile <profile-name> add <tarball>
 
 `lines` 使用从 1 开始的闭区间。`-8` 表示开头 8 行，`40-` 表示从第 40 行读到末尾。每个选中页、工作表或矩形拥有自己的行号，`limit` 对整个响应生效。Word 指定页使用 Office 布局文本层。分组结果中的 `Source` 给出原文地址，`Next` 给出完整续读参数。普通文件在两次调用之间变更时，续读会要求重新查询。
 
+`find` 字符串执行忽略大小写的字面搜索。`{"regex":"…"}` 默认区分大小写，`(?i)` 切换为忽略大小写。`normalize: true` 对被搜索文本应用 NFKC 和排版还原。正则可在同一连续选区的最多 16 行中匹配换行，文档按可连接的正文块划界。`context` 接受对称行数或 `{"before":1,"after":3}`。
+
+`range` 接受表名、带表名的 A1 地址、整行、整列及其数组。`"'Q 1'!B:F"` 表示 Q 1 表的 B 至 F 列。名为 A1 的表写作 `"'A1'"`。整张表的 URI 或仅有一张可见工作表的工作簿可省略表名。`find.field` 可限定 `value`、`formula`、`comment`、`link`。图像可用 `view="image"` 或 `view="image@144"` 指定分辨率（24–600 DPI）。`read_image` 和 `export` 使用各自的 `sheet`、`range`、`dpi` 参数。
+
 ```text
 # 普通文本、按页筛选及跨工作表定位
 read(file_path="src/index.ts", lines="1-8,25,40-")
-read(file_path="notes.md", pattern="C++", context=2)
-read(file_path="report.pdf", pages="2,5-7", regex="收入|利润", before=1, after=3)
+read(file_path="notes.md", find="C++", context=2)
+read(file_path="report.pdf", pages="2,5-7", find={"regex":"收入|利润","normalize":true}, context={"before":1,"after":3})
 read(file_path="notes.docx", pages="2", lines="-8")
-read(file_path="budget.xlsx", sheet=["一月","二月"], range="B2:F18", field="formula", regex="^=SUM")
+read(file_path="budget.xlsx", range=["一月!B2:F18","二月!B:F"], find={"regex":"^=SUM","field":"formula"})
 
 # 读取文档正文窗口与指定页
-read(file_path="report.pdf", offset=1, limit=200)
+read(file_path="report.pdf", limit=200)
 read(file_path="report.pdf", view="text", pages="2")
 read(file_path="notes.docx")
-read(file_path="book.epub", offset=1, limit=120)
+read(file_path="book.epub", limit=120)
 
 # 全文搜索与大纲导航
-read(file_path="report.pdf", pattern="季度业绩", limit=20)
+read(file_path="report.pdf", find="季度业绩", limit=20)
 read(file_path="notes.docx", view="outline")
 
 # 查看单页、多页、整篇短文档、内嵌图及工作表区域图
-read(file_path="report.pdf", view="image", pages="1-3", dpi=144)
+read(file_path="report.pdf", view="image@144", pages="1-3")
 read(file_path="slides.pptx", view="image")
 read(file_path="docio://slides.pptx/slides/2/figures/1/image.png", view="image")
-read(file_path="budget.xlsx", view="image", sheet="预算")
-read(file_path="budget.xlsx", view="image", sheet="预算", range="B3:F30")
+read(file_path="budget.xlsx", view="image", range="预算")
+read(file_path="budget.xlsx", view="image", range="预算!B3:F30")
 
 # 读取指定工作表/选区与文档版本历史
-read(file_path="budget.xlsx", sheet="预算", range="B3:F30", offset=1, limit=100)
+read(file_path="budget.xlsx", range="预算!B3:F30", limit=100)
 read(file_path="docio://report.pdf/versions")
 
 # 导出单文件、多文件目录、转换后的 Office/PDF 文件及重算工作簿

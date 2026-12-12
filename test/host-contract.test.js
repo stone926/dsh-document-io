@@ -75,7 +75,7 @@ function navigationValue(path, format = 'pdf') {
 }
 
 for (const [kind, options] of [
-  ['docio-text', {}], ['docio-search', { pattern: 'match' }],
+  ['docio-text', {}], ['docio-search', { find: 'match' }],
   ['docio-outline', { view: 'outline' }], ['docio-image', { view: 'image', pages: '1' }],
 ]) {
   test(`the first changed ${kind} response offers version history once`, async () => {
@@ -142,14 +142,14 @@ for (const [kind, options] of [
 test('navigation arguments reject incompatible plain text selectors, image routes, incompatible views and invalid patterns', async () => {
   const h = harness();
   const cases = [
-    { file_path: 'C:/work/plain.txt', pattern: 'term', regex: 'other' },
+    { file_path: 'C:/work/plain.txt', find: { text: 'term', find: { regex: 'other' } } },
     { file_path: 'C:/work/plain.txt', view: 'outline', context: 1 },
-    { file_path: 'C:/work/a.pdf', view: 'image', pattern: 'term' },
-    { file_path: 'C:/work/a.pdf', view: 'outline', pattern: 'term' },
+    { file_path: 'C:/work/a.pdf', view: 'image', find: 'term' },
+    { file_path: 'C:/work/a.pdf', view: 'outline', find: 'term' },
     { file_path: 'docio://fixture/pages/1/image.png', view: 'outline' },
-    { file_path: 'C:/work/a.pdf', pattern: '\t\n ' },
-    { file_path: 'C:/work/a.pdf', pattern: '漢'.repeat(201) },
-    { file_path: 'C:/work/a.pdf', pattern: 42 },
+    { file_path: 'C:/work/a.pdf', find: '\t\n ' },
+    { file_path: 'C:/work/a.pdf', find: '漢'.repeat(201) },
+    { file_path: 'C:/work/a.pdf', find: 42 },
   ];
   for (const args of cases) {
     await assert.rejects(h.definition.execute(args, { agent: h.agent }), { code: 'INVALID_ARGS' });
@@ -163,18 +163,18 @@ test('mounted search and outline compose strict schema branches and use the nati
     presentResult: (_args, result) => result.meta.lines.map(line => line.number),
   });
   const exec = { agent: h.agent };
-  const searchArgs = { file_path: 'C:/work/a.pdf', pattern: '  match  ', limit: 1 };
+  const searchArgs = { file_path: 'C:/work/a.pdf', find: '  match  ', limit: 1 };
   const search = await h.definition.execute(searchArgs, exec);
   assert.equal(search.kind, 'docio-search');
   assert.equal(search.pattern, 'match');
   assert.equal(search.lines[0].number, 2);
-  assert.deepEqual(search.more, { offset: 3 });
+  assert.deepEqual(search.more, { lines: '3-' });
   assert.equal(h.calls[0][0], 'navigation');
   const meta = h.definition.output.presentationMeta(searchArgs, search);
   assert.equal(meta.docio.kind, 'docio-search');
   assert.equal(meta.docio.nextOffset, 3);
   assert.deepEqual(h.definition.presentResult(searchArgs, { meta }), [2]);
-  assert.ok(h.definition.output.render(searchArgs, search)[0].text.includes(`Use file_path="${search.resourceUri}" offset=3 with the same pattern to continue`));
+  assert.ok(h.definition.output.render(searchArgs, search)[0].text.includes(`Use file_path="${search.resourceUri}" lines="3-" with the same find to continue`));
 
   const outlineArgs = { file_path: searchArgs.file_path, view: 'outline' };
   const outline = await h.definition.execute(outlineArgs, exec);
@@ -191,13 +191,13 @@ test('mounted search and outline compose strict schema branches and use the nati
     { ...search, facts: { ...search.facts, recalculated: false } },
     { ...outline, notes: [{ code: 'SAMPLE', severity: 'warning', scope: 'unit', unit: { kind: 'page', index: 0 } }] },
   ]) assert.throws(() => assertDocioRead(invalid), TypeError);
-  assert.throws(() => assertDocioRead({ ...search, more: { offset: 4 } }), /Invalid document navigation continuation/u);
+  assert.throws(() => assertDocioRead({ ...search, more: { lines: '4-' } }), /Invalid document navigation continuation/u);
   assert.throws(() => assertDocioRead({ ...outline, lines: outline.lines.toReversed() }), /Invalid sparse navigation lines/u);
   assert.throws(() => assertDocioRead({ ...outline, pattern: 'undeclared' }), /invalid read value/u);
 });
 
 test('mounted navigation rejects unauthorized candidate paths and source changes during a scan', async () => {
-  const args = { file_path: 'C:/work/a.pdf', pattern: 'match' };
+  const args = { file_path: 'C:/work/a.pdf', find: 'match' };
   const incorrectPath = harness({ readNavigation: () => navigationValue('C:/elsewhere/other.pdf') });
   await assert.rejects(incorrectPath.definition.execute(args, { agent: incorrectPath.agent }),
     { code: 'DOCUMENT_WORKER_PROTOCOL' });
@@ -236,7 +236,7 @@ for (const checkpoint of ['normalize', 'publish']) {
     h.ctx.fs.stat = async () => ({ type: 'file', size: 4, version });
     h.ctx.emit = (event, target, fact) => observations.push([event, target.targetKey, fact]);
     const file_path = 'C:/work/a.doc';
-    const result = await h.definition.execute({ file_path, offset: 1, limit: 1 }, { agent: h.agent });
+    const result = await h.definition.execute({ file_path, lines: '1-', limit: 1 }, { agent: h.agent });
     const reads = h.calls.map(([, args]) => args);
 
     assert.deepEqual(reads.map(({ source, offset, limit }) => [source.version, offset, limit]),
@@ -255,7 +255,7 @@ test('source-change recovery is bounded and preserves fixed window requests', as
   const native = { file_path: 'C:/work/a.pdf' };
   const cases = [
     [native, 2, 'DOCUMENT_SOURCE_CHANGED'],
-    [{ ...native, offset: 2 }, 1, 'DOCUMENT_SOURCE_CHANGED'],
+    [{ ...native, lines: '2-' }, 1, 'DOCUMENT_SOURCE_CHANGED'],
     [{ file_path: 'docio://a.pdf/versions/1/reading.txt' }, 1, 'DOCUMENT_SOURCE_CHANGED'],
     [native, 1, 'DOCUMENT_RESOURCE_SOURCE_CHANGED'],
   ];
@@ -291,8 +291,8 @@ test('malformed docio locators and unsupported text/image argument combinations 
   const h = harness();
   const exec = { agent: h.agent, signal: new AbortController().signal };
   await assert.rejects(h.definition.execute({ file_path: 'docio://r_0123456789abcdef01234567/pages/1/../secret' }, exec), { code: 'INVALID_ARGS' });
-  await assert.rejects(h.definition.execute({ file_path: 'C:/work/a.pdf', view: 'image', offset: 2 }, exec), { code: 'INVALID_ARGS' });
-  await assert.rejects(h.definition.execute({ file_path: 'C:/work/figure.png', offset: 1 }, exec), { code: 'INVALID_ARGS' });
+  await assert.rejects(h.definition.execute({ file_path: 'C:/work/a.pdf', view: 'image', lines: '2-' }, exec), { code: 'INVALID_ARGS' });
+  await assert.rejects(h.definition.execute({ file_path: 'C:/work/figure.png', lines: '1-' }, exec), { code: 'INVALID_ARGS' });
   await assert.rejects(h.definition.execute({ file_path: 'C:/work/a.pdf', cursor: 'c_0000000000000001' }, exec), { code: 'INVALID_ARGS' });
   for (const key of ['detail', 'detailed']) await assert.rejects(h.definition.execute({ file_path: 'C:/work/a.pdf', [key]: true }, exec), { code: 'INVALID_ARGS' });
   const exporter = createExportDefinition(h.ctx, {}, new Set(), caps);
@@ -326,14 +326,14 @@ test('text reads use the configured byte default, return native card metadata an
   const value = await h.definition.execute(args, { agent: h.agent });
   assert.ok(value.lines.length > 0 && value.lines.length < lines.length);
   assert.equal(value.window.stop, 'window');
-  assert.equal(value.window.next.offset, value.lines.length + 1);
+  assert.equal(value.window.next.lines, (value.lines.length + 1) + '-');
   assert.equal(value.window.next.file_path, value.resourceUri);
   assert.equal(h.calls[0][1].source.scope, 'session-1');
   assert.equal(h.calls[0][1].source.world, 'test-fs-v4');
   const meta = h.definition.output.presentationMeta(args, value);
   assert.equal(meta.path, args.file_path);
   assert.deepEqual(meta.lines, value.lines);
-  assert.deepEqual(meta.docio.nextOffset, value.window.next.offset);
+  assert.deepEqual(meta.docio.nextOffset, Number.parseInt(value.window.next.lines, 10));
   assert.deepEqual(JSON.parse(JSON.stringify(meta)), meta);
 });
 
@@ -370,11 +370,11 @@ test('hard byte clipping preserves the visible physical page span and a contiguo
       { unit: 4, startLine: 21, endLine: 21 }, { unit: 5, startLine: 22, endLine: 22 },
     ] },
   }) });
-  const args = { file_path: 'C:/work/a.pdf', offset: 21, limit: 2 };
+  const args = { file_path: 'C:/work/a.pdf', lines: '21-', limit: 2 };
   const value = await h.definition.execute(args, { agent: h.agent });
   assert.deepEqual(value.units.spans, [{ unit: 4, startLine: 21, endLine: 21 }]);
   assert.equal(value.window.stop, 'cap');
-  assert.equal(value.window.next.offset, 22);
+  assert.equal(value.window.next.lines, '22-');
   const rendered = h.definition.output.render(args, value)[0].text;
   assert.match(rendered, /page 4 of 5/);
   assert.ok(Buffer.byteLength(rendered) <= 650);

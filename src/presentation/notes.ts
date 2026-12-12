@@ -1,3 +1,4 @@
+import { sheetReference } from '../view/worksheet-reference.js';
 import type { ReadingNote, ReadingPart, ReadingUnits, ReadingOmissions } from '../read-window-types.js';
 import type { ResourceAlert, UnitKind } from '../resource-types.js';
 import { mergeRanges, rangeInWindow } from '../reading-facts.js';
@@ -200,7 +201,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
   SEARCH_UNREAD_SHEET_MATCH: reader('document', note => {
     const sheet = textParam(note, 'sheet');
     return sheet
-      ? `Sheet ${quote(sheet, 80)} is not in this reading; read it explicitly with sheet=${quote(sheet, 80)}.`
+      ? `Sheet ${quote(sheet, 80)} is not in this reading; read it explicitly with range=${quote(sheetReference(sheet), 80)}.`
       : 'A matching worksheet is hidden or not selected in this reading.';
   }),
   SEARCH_SCANNED_SHEETS: reader('document', note => {

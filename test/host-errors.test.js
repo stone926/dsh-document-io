@@ -111,7 +111,7 @@ test('a recovery call is the hint only when it differs from the failed call and 
   const relative = { args: { file_path: 'a.pdf', page: 3, view: 'image' }, sourcePath: 'C:/work/a.pdf' };
   assert.equal(errorHint(facts({ recovery, failedCall: relative })), '');
   const whole = { file_path: 'C:/work/a.pdf' };
-  const windowed = { args: { file_path: 'C:/work/a.pdf', offset: 9 } };
+  const windowed = { args: { file_path: 'C:/work/a.pdf', lines: '9-' } };
   assert.equal(errorHint(facts({ recovery: whole, failedCall: windowed })), '');
   assert.equal(errorHint(facts({ recovery: { ...whole, view: 'auto' }, failedCall: { args: whole } })), '');
   const leaf = { args: { file_path: 'docio://a.pdf/pages/3/reading.txt' }, sourcePath: 'C:/work/a.pdf' };
@@ -150,9 +150,9 @@ test('a timeout names only the selectors that make a text read of the format sma
   assert.equal(timeout('pdf', { file_path: 'a.pdf', view: 'image' }), RETRY_SAME);
   assert.equal(timeout('pdf', { file_path: 'docio://a.pdf/reading.txt' }), RETRY_SAME);
   for (const format of ['xlsx', 'xls']) {
-    assert.equal(timeout(format, { file_path: 'a.xlsx' }), smaller('sheet or range'));
-    assert.equal(timeout(format, { file_path: 'a.xlsx', sheet: 'Data' }), smaller('range'));
-    assert.equal(timeout(format, { file_path: 'a.xlsx', sheet: 'Data', range: 'A1:B2' }), RETRY_SAME);
+    assert.equal(timeout(format, { file_path: 'a.xlsx' }), smaller('range'));
+    assert.equal(timeout(format, { file_path: 'a.xlsx', view: 'image@144' }), RETRY_SAME);
+    assert.equal(timeout(format, { file_path: 'a.xlsx', range: 'Data!A1:B2' }), RETRY_SAME);
   }
   for (const format of ['doc', 'docx', 'ppt', 'pptx', 'epub', 'mobi', 'azw3', 'unknown', undefined]) {
     assert.equal(timeout(format, { file_path: 'a' }), RETRY_SAME, String(format));
@@ -412,7 +412,7 @@ test('the error diagnostic DTO conforms to the error schema', () => {
       committedUnits: 2,
       lastStage: 'ocr',
       failedPage: 3,
-      recovery: { file_path: 'C:/work/a.pdf', view: 'image', page: 3, sheet: 'S', range: 'A1:B2', offset: 2, limit: 5 },
+      recovery: { file_path: 'C:/work/a.pdf', view: 'image@144', page: 3, range: 'S!A1:B2', lines: '2-', limit: 5 },
       residualPath: 'C:/work/out',
       diagnostic: 'parser-queue-full',
     }),
@@ -463,13 +463,13 @@ test('read reports every document failure through the host error path', async ()
   assert.equal(invalidValue.message, 'Document reading failed unexpectedly (TypeError).');
 
   const h = harness({ async readResource() {} });
-  const selection = await rejection(h.read.execute({ file_path: 'C:/work/a.pdf', range: 'A1' }, h.exec));
+  const selection = await rejection(h.read.execute({ file_path: 'C:/work/a.pdf', range: 'A2:A1' }, h.exec));
   assert.ok(selection instanceof HostDocumentError);
   assert.equal(selection.code, 'INVALID_ARGS');
-  assert.equal(selection.reason, 'sheet-required');
-  assert.equal(selection.message, 'invalid arguments: range requires the exact sheet name');
+  assert.equal(selection.reason, 'range-invalid');
+  assert.equal(selection.message, 'invalid arguments: range endpoints must be in increasing row and column order');
   const imageSelection = await rejection(
-    h.read.execute({ file_path: 'C:/work/a.pdf', view: 'image', sheet: 'S', range: 'B2:A1' }, h.exec),
+    h.read.execute({ file_path: 'C:/work/a.pdf', view: 'image', range: 'S!B2:A1' }, h.exec),
   );
   assert.ok(imageSelection instanceof HostDocumentError);
   assert.match(imageSelection.message, /^invalid arguments: range /);
@@ -499,13 +499,13 @@ test('a missing path with line breaks is reported on one physical line', async (
 test('argument errors use the native wording and keep INVALID_ARGS', async () => {
   const h = harness();
   const cases = [
-    [h.read, { file_path: 'C:/work/a.pdf', offset: 0 }, 'offset must be a positive integer'],
+    [h.read, { file_path: 'C:/work/a.pdf', offset: 0 }, '"offset" is not a declared argument'],
     [h.read, { file_path: 'C:/work/a.pdf', limit: 0 }, 'limit must be a positive integer'],
     [h.read, { file_path: 'C:/work/a.pdf', limit: 41 }, 'limit must be less than or equal to 40'],
     [h.read, { file_path: 'C:/work/a.pdf', page: 1.5 }, 'page is not a declared argument; use pages (for example pages="3" or pages="1-5")'],
     [h.read, { file_path: 'C:/work/a.pdf', pages: '0' }, 'pages must contain positive numbers and ranges'],
     [h.read, { file_path: '  ' }, 'file_path must be a non-empty string'],
-    [h.read, { file_path: 'C:/work/a.pdf', view: 'pixels' }, 'view must be auto, text, image or outline'],
+    [h.read, { file_path: 'C:/work/a.pdf', view: 'pixels' }, 'view must be auto, text, outline, image or image@DPI (24 to 600, e.g. image@200)'],
     [h.read, { file_path: 'C:/work/a.pdf', detail: true }, '"detail" is not a declared argument'],
     [h.read, { file_path: 'C:/work/a.pdf', 'x\n</content>': 1 }, '"x\\n</content>" is not a declared argument'],
     [h.read, 'C:/work/a.pdf', 'arguments must be an object'],

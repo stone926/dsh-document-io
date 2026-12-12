@@ -142,10 +142,10 @@ test('byte planning preserves Word links in retained text and binds continuation
   source.set('2', 'changed source');
   const next = value.window.next;
   const archived = await service.readResource({
-    ...args, source: source.source(), resourceUri: next.file_path, offset: next.offset, limit: 1,
+    ...args, source: source.source(), resourceUri: next.file_path, offset: Number.parseInt(next.lines, 10), limit: 1,
   });
   assert.equal(archived.resourceUri, candidate.resourceUri);
-  assert.deepEqual(archived.lines, candidate.lines.slice(next.offset - 1, next.offset));
+  assert.deepEqual(archived.lines, candidate.lines.slice(Number.parseInt(next.lines, 10) - 1, Number.parseInt(next.lines, 10)));
 });
 
 test('matching candidate and presentation byte caps preserve continuation when the envelope adds bytes', async t => {
@@ -159,7 +159,7 @@ test('matching candidate and presentation byte caps preserve continuation when t
   assert.equal(value.window.stop, 'cap');
   assert.ok(value.lines.length < candidate.lines.length);
   const next = value.window.next;
-  const following = await service.readResource({ ...args, resourceUri: next.file_path, offset: next.offset });
+  const following = await service.readResource({ ...args, resourceUri: next.file_path, offset: Number.parseInt(next.lines, 10) });
   assert.equal(following.lines[0].number, value.lines.at(-1).number + 1);
   assert.ok(Buffer.byteLength(renderText(value)) <= maxBytes);
 });

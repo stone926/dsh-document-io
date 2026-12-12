@@ -1,3 +1,4 @@
+import { sheetReference } from './view/worksheet-reference.js';
 import type { ResourceState, ResourceSource, ReadingRecipe, PublishedResource, ImageResource } from './resource-types.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -612,7 +613,7 @@ export class ResourceRegistry {
       if (!names) continue;
       const previousName = names[sheetIndex - 1];
       if (previousName !== undefined && previousName !== currentSheetName) {
-        return `Sheet ${sheetIndex} is now ${JSON.stringify(currentSheetName)} (was ${JSON.stringify(previousName)} in version ${v}). Read index.txt or pass sheet=${JSON.stringify(previousName)} on ${resourceUri(alias, '')}.`;
+        return `Sheet ${sheetIndex} is now ${JSON.stringify(currentSheetName)} (was ${JSON.stringify(previousName)} in version ${v}). Read index.txt or pass range=${JSON.stringify(sheetReference(previousName))} on ${resourceUri(alias, '')}.`;
       }
       return undefined;
     }

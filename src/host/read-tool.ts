@@ -16,12 +16,15 @@ import type { DocumentDisclosureFlags } from '../presentation/window.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import { HostDocumentError, toHostError } from './errors.js';
 import { renderDocumentImage } from './image-tool.js';
-import { parseReadRequest, type ReadRequest, type ToolArgs } from './request.js';
+import { parseReadRequest, type ReadRequest } from './request.js';
 import { planReadWithChangeNotice } from './read-change.js';
 import { readArgumentsV6 } from './schemas.js';
 import type { SessionDisclosureTracker } from './session-disclosure.js';
 import { assertResourceVersion, assertSourceVersion, callingWorkspace, deadline, resolveReadSource } from './source.js';
 import { isRecord } from './values.js';
+import type { TextQuery } from '../view/plan.js';
+import { imageSpec } from '../view/image-spec.js';
+import { describeFind } from '../view/find.js';
 import { withDocumentView } from '../view/reading.js';
 import { deliverWindow, type TextResult } from '../presentation/reading.js';
 import { disclosureFor, pendingReading } from './read-disclosure.js';
@@ -71,7 +74,7 @@ async function readText(
   const window = { signal: operation.signal, caps, limit: args.limit, resume: args.resume };
   if (request.kind === 'ordinary-text') {
     try {
-      return await withTextResource(ctx, operation.exec, args.file_path, view, caps, args.offset, async resources => {
+      return await withTextResource(ctx, operation.exec, args.file_path, view, caps, async resources => {
         const value = await deliverWindow({ kind: 'sequence', resources, plan: view }, window);
         assertDocioRead(value);
         return value;
@@ -84,7 +87,7 @@ async function readText(
   }
   const { format } = request;
   const canRestart = view.operation.kind === 'text' && !args.resume && !request.isResource
-    && (args.offset ?? 1) === 1;
+    && view.lines[0]!.start === 1;
   const isPtcChild = exec.parent !== undefined;
   const disclosureAgent = isPtcChild ? undefined : exec.agent;
   const isExplicitVersion = request.parsedResource?.version !== undefined;
@@ -163,10 +166,7 @@ async function executeRead(tool: ReadTool, input: unknown, exec: ToolRunContext)
     return tool.originalImage.execute({ file_path: args.file_path }, exec);
   }
   if (request.kind === 'document-image') {
-    return renderDocumentImage(
-      tool.ctx, exec, tool.service, tool.protectedTargets, tool.caps, args,
-      request.selection, request.pagesSelection, request.dpi, tool.disclosure, request.parsedResource?.version !== undefined,
-    );
+    return renderDocumentImage(tool.ctx, exec, tool.service, tool.protectedTargets, tool.caps, request, tool.disclosure);
   }
   return readText(tool, request, exec);
 }
@@ -181,49 +181,29 @@ function readParameters(maxLimit: number) {
 }
 
 function presentDocumentReadCall(input: unknown, original: ToolDefinition) {
-  const args = isRecord(input) ? input as Partial<ToolArgs> : {};
+  const args = isRecord(input) ? input as Partial<TextQuery> : {};
   const file = typeof args.file_path === 'string' ? args.file_path : '';
-  const hasDocArgs = !!args.lines || !!args.regex || Array.isArray(args.sheet) || args.view === 'image' || args.view === 'outline'
-    || (typeof args.pattern === 'string' && args.pattern.trim().length > 0)
-    || (typeof args.pages === 'string' && args.pages.trim().length > 0)
-    || (typeof args.sheet === 'string' && args.sheet.trim().length > 0)
-    || (typeof args.dpi === 'number' && Number.isSafeInteger(args.dpi))
-    || args.recalculate === true;
-  if (!hasDocArgs) {
-    return original.presentCall?.(input);
-  }
-  const location = file ? { locations: [{ path: file }] } : {};
-  if (args.view === 'image') {
-    const parts: string[] = [];
-    if (typeof args.pages === 'string' && args.pages.trim()) parts.push(`pages ${args.pages.trim()}`);
-    if (typeof args.sheet === 'string' && args.sheet.trim()) {
-      parts.push(typeof args.range === 'string' && args.range.trim()
-        ? `sheet "${args.sheet}" ${args.range.trim()}`
-        : `sheet "${args.sheet}"`);
-    }
-    if (typeof args.dpi === 'number' && Number.isSafeInteger(args.dpi)) parts.push(`${args.dpi} DPI`);
-    const suffix = parts.length ? ` (${parts.join(', ')})` : '';
-    return { card: 'generic' as const, title: `Render ${file}${suffix}`, kind: 'read' as const, ...location };
-  }
-  if (args.view === 'outline') {
-    return { card: 'generic' as const, title: `Outline ${file}`, kind: 'read' as const, ...location };
-  }
-  if (args.regex || (typeof args.pattern === 'string' && args.pattern.trim())) {
-    const query = (args.regex ?? args.pattern!.trim()).slice(0, 60);
-    return { card: 'generic' as const, title: `Search ${file} for "${query}"`, kind: 'read' as const, ...location };
-  }
+  if (!args.lines && !args.find && !args.range && !args.pages && !args.resume && !args.recalculate
+    && (!args.view || args.view === 'text' || args.view === 'auto')) return original.presentCall?.(input);
   const details: string[] = [];
+  if (typeof args.pages === 'string') details.push('pages ' + args.pages.trim());
+  if (typeof args.range === 'string') details.push(args.range);
+  if (Array.isArray(args.range)) details.push(args.range.join(', '));
   if (typeof args.lines === 'string') details.push('lines ' + args.lines);
-  if (Array.isArray(args.sheet)) details.push('sheets ' + args.sheet.join(', '));
-  if (args.recalculate === true) details.push('recalculated');
-  if (typeof args.pages === 'string' && args.pages.trim()) details.push(`pages ${args.pages.trim()}`);
-  if (typeof args.sheet === 'string' && args.sheet.trim()) {
-    details.push(typeof args.range === 'string' && args.range.trim()
-      ? `sheet "${args.sheet}" ${args.range.trim()}`
-      : `sheet "${args.sheet}"`);
-  }
-  const suffix = details.length ? ` (${details.join(', ')})` : '';
-  return { card: 'generic' as const, title: `Read ${file}${suffix}`, kind: 'read' as const, ...location };
+  if (args.recalculate) details.push('recalculated');
+  const image = imageSpec(args.view);
+  if (image?.dpi) details.push(image.dpi + ' DPI');
+  const find = args.find;
+  const spec = typeof find === 'string' || isRecord(find) ? describeFind(find) : undefined;
+  const query = spec?.pattern;
+  if (spec?.normalize) details.push('normalized');
+  if (spec?.field) details.push(spec.field);
+  const title = image ? 'Render ' + file : args.view === 'outline' ? 'Outline ' + file
+    : typeof query === 'string' ? 'Search ' + file + ' for "' + query.slice(0, 60) + '"' : 'Read ' + file;
+  const suffix = details.length ? ' (' + details.join(', ') + ')' : '';
+  const first = typeof args.lines === 'string' && /^(\d+)/u.exec(args.lines);
+  const locations = file ? [{ path: file, ...(first && { line: Number(first[1]) }) }] : [];
+  return { card: 'generic' as const, title: title + suffix, kind: 'read' as const, locations };
 }
 
 export function createReadDefinition(
@@ -248,7 +228,7 @@ export function createReadDefinition(
         return false;
       }
       if (!original.isConcurrencySafe) return true;
-      const args = input as Partial<ToolArgs>;
+      const args = input as Partial<TextQuery>;
       return original.isConcurrencySafe({ file_path: args.file_path });
     },
     output: {

@@ -7,6 +7,7 @@ import type {
   ResourceRenderResult, ResourceRenderBatchResult, PreparedExport, ImageLabel, ImageMetadata, ResourceAlert,
 } from './resource-types.js';
 import type { WindowCandidate } from './read-window-types.js';
+import { renderWorksheetView, resolveWorkbookSelections } from './workbook-view.js';
 import type { DocumentAccess } from './view/resources.js';
 import { headingStarts, type FrozenReading, type ReadingProjection } from './reading-navigation.js';
 import { rm } from 'node:fs/promises';
@@ -370,6 +371,16 @@ export class DocumentResources {
   }
   // A logical read can visit several leaves. Hold one authorized revision for the whole traversal.
   async withReading<T>(input: ServiceArgs, work: (access: DocumentAccess) => Promise<T>): Promise<T> {
+    const uri = input.resourceUri && parseResourceUri(input.resourceUri);
+    if (uri && uri.route === VERSION_HISTORY_ROUTE) {
+      const { state, version } = await readVersionHistory(this.registry, input, uri.mount, { offset: 1, limit: 1 });
+      return work({
+        source: this.sourceDto(state, version, true),
+        read: (_, offset, limit) => this.read({ ...input, offset, limit }),
+        freeze: async () => fail('INVALID_ARGUMENT', 'Version history requires a text read.'),
+        worksheets: async () => fail('INVALID_ARGUMENT', 'Version history has no worksheets.'),
+      });
+    }
     const bound = await this.bind({ ...input, intent: 'text' }, true);
     const { args } = bound;
     const at = (target: Pick<ServiceArgs, 'page' | 'selection'>) => ({ ...args, ...target });
@@ -379,11 +390,7 @@ export class DocumentResources {
       get pageCount() { return isWord(args.format) ? bound.state.word?.layout?.pageCount : bound.state.sourcePageCount ?? undefined; },
       read: (target, offset, limit) => this.read({ ...at(target), offset, limit }, bound),
       freeze: target => this.readNavigation({ ...at(target), offset: 1, limit: undefined }, bound),
-      sheetNames: async () => {
-        if (!isWorkbook(args.format)) fail('INVALID_ARGS', 'sheet applies only to XLS and XLSX workbooks.');
-        bound.state = await ensureWorkbookInventory(this, bound, args.signal);
-        return bound.state.workbook!.sheetNames;
-      },
+      worksheets: refs => resolveWorkbookSelections(this, bound, refs),
     }));
   }
   async read(args: ServiceArgs, session?: BoundResource): Promise<WindowCandidate> {
@@ -428,7 +435,7 @@ export class DocumentResources {
     if (limit > this.config.readLimit) fail('INVALID_ARGUMENT', 'limit exceeds the configured read cap.');
     const address = args.resourceUri && parseResourceUri(args.resourceUri);
     if (address && address.route === VERSION_HISTORY_ROUTE) {
-      if (!windowed) fail('INVALID_ARGUMENT', 'Use a plain text read with offset and limit for the version list.');
+      if (!windowed) fail('INVALID_ARGUMENT', 'Use a plain text read with lines and limit for the version list.');
       const { state, resource, version } = await readVersionHistory(this.registry, args, address.mount, { offset, limit });
       return project(state, address.route, resource, version, offset, limit);
     }
@@ -436,7 +443,7 @@ export class DocumentResources {
     const makeResult: ReadingProjection<Value> = (state, route, resource) => {
       const total = resource.lineWindow?.total ?? resource.lines.length;
       if (session) session.state = state;
-      if (!session && offset > total + 1) fail('OFFSET_OUT_OF_RANGE', `Offset is beyond the ${total}-line selected view.`);
+      if (!session && offset > total + 1) fail('OFFSET_OUT_OF_RANGE', `The first line is beyond the ${total}-line selected view.`);
       return { ...project(state, route, resource, bound.version, Math.min(offset, total + 1), limit, bound.args.modelRead ? bound : undefined),
         ...(!bound.source.isArchived && { sourceHash: state.source.sourceHash }) };
     };
@@ -475,7 +482,7 @@ export class DocumentResources {
     window?: { offset: number; limit: number; maxBytes: number },
   ): Promise<Value> {
     const { args } = bound;
-    if (isEbook(args.format) && args.page !== undefined) fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks use reading order and line windows, without fixed physical pages. Omit pages and continue with offset/limit.');
+    if (isEbook(args.format) && args.page !== undefined) fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks use reading order and line windows, without fixed physical pages. Omit pages and continue with lines or limit.');
     if (args.page !== undefined && args.format !== 'pdf' && !isPresentation(args.format) && !isWord(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no reliable physical page text mapping; use view="image" with pages.');
     let state = bound.state;
     const workbook = isWorkbook(state.format);
@@ -592,7 +599,7 @@ export class DocumentResources {
     const parsedUri = args.resourceUri
       ? parseResourceUri(args.resourceUri, { maxEmbeddedDepth: this.config.maxEmbeddedDepth, preferImage: true })
       : undefined;
-    if (parsedUri && (parsedUri.nodeLevel !== 'A' || isImageResourceRoute(parsedUri.route))) {
+    if (parsedUri && !args.worksheetReferences && (parsedUri.nodeLevel !== 'A' || isImageResourceRoute(parsedUri.route))) {
       const single = await this.render({ ...args, resourceUri: parsedUri.canonicalUri });
       const root = single.source.versionRoot ?? resourceUri(single.source.mount, '');
       return {
@@ -623,6 +630,7 @@ export class DocumentResources {
       args.maxImages ?? baseMaxImages,
       args.imageLimits?.maxImagesPerMessage ?? baseMaxImages,
     );
+    if (args.worksheetReferences && !isWorkbook(format)) fail('INVALID_ARGUMENT', 'range applies only to XLS and XLSX workbooks.');
     const resolveRequestedPages = (): readonly number[] | 'all' => {
       if (args.pages !== undefined) {
         if (Array.isArray(args.pages)) return args.pages;
@@ -652,7 +660,7 @@ export class DocumentResources {
         { reason: 'worksheet-render-unavailable' });
     }
     const batch = worksheetArea
-      ? await this.service.renderWorksheetAreas(bound.args)
+      ? await renderWorksheetView(this, bound, args, maxImages)
       : format === 'pdf'
         ? await this.service.renderPdfPages({ ...bound.args, pages: resolveRequestedPages(), selection: undefined })
         : await this.service.renderOfficePages({ ...bound.args, pages: resolveRequestedPages(), selection: undefined });

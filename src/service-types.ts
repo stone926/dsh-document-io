@@ -38,6 +38,7 @@ export interface ServiceArgs {
   source: Source; format: string; workspace?: string; signal?: AbortSignal;
   recoveryMode?: RecoveryMode;
   page?: number; slidePages?: readonly number[]; selection?: Selection; sheet?: string; range?: string;
+  worksheetReferences?: import('./view/worksheet-reference.js').WorksheetReference[];
   offset?: number; limit?: number; parserFingerprint?: string;
   resourceUri?: string; intent?: 'image' | 'text'; exportFormat?: string; imageOutput?: 'attachment' | 'png';
   modelRead?: true;

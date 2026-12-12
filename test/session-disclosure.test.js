@@ -97,16 +97,16 @@ test('session-level disclosure deduplicates document header/Explore/notes across
 
   const agent = makeAgent('session-offset-first');
 
-  const firstJump = await execute(agent, 'read', { file_path: 'report.pdf', offset: 5, limit: 2 });
+  const firstJump = await execute(agent, 'read', { file_path: 'report.pdf', lines: '5-', limit: 2 });
   assert.equal(firstJump.res.isError, false, firstJump.text);
   assert.match(firstJump.text, /\(pdf document, 3 pages; root docio:\/\/report\.pdf\)/u);
   assert.match(firstJump.text, /\(Explore: index\.txt \[3 pages\]\)/u);
   assert.equal(firstJump.res.value.documentDisclosure, undefined);
 
-  const rereadStart = await execute(agent, 'read', { file_path: 'report.pdf', offset: 1, limit: 2 });
+  const rereadStart = await execute(agent, 'read', { file_path: 'report.pdf', lines: '1-', limit: 2 });
   assert.equal(rereadStart.res.isError, false, rereadStart.text);
   assert.doesNotMatch(rereadStart.text, /\(pdf document; root|3 pages|\(Explore:/u);
-  assert.match(rereadStart.text, /Next: file_path="docio:\/\/report\.pdf\/versions\/1\/reading\.txt" offset=3/u);
+  assert.match(rereadStart.text, /Next: file_path="docio:\/\/report\.pdf\/versions\/1\/reading\.txt" lines="3-"/u);
   assert.equal(rereadStart.res.value.documentDisclosure, 'compact');
 
   const outline = await execute(agent, 'read', { file_path: 'docio://report.pdf', view: 'outline' });
@@ -115,7 +115,7 @@ test('session-level disclosure deduplicates document header/Explore/notes across
   assert.doesNotMatch(outline.text, /3 pages|\(Explore:/u);
   assert.equal(outline.res.value.documentDisclosure, 'compact');
 
-  const search = await execute(agent, 'read', { file_path: 'docio://report.pdf', pattern: 'Target phrase' });
+  const search = await execute(agent, 'read', { file_path: 'docio://report.pdf', find: 'Target phrase' });
   assert.equal(search.res.isError, false, search.text);
   assert.match(search.text, /\(pdf document, search "Target phrase"; root docio:\/\/report\.pdf\)/u);
   assert.doesNotMatch(search.text, /3 pages|\(Explore:/u);
@@ -142,10 +142,10 @@ test('first read via outline or search discloses once and subsequent body reads 
   assert.match(outline.text, /\(Explore: index\.txt \[2 pages\]\)/u);
   assert.equal(outline.res.value.documentDisclosure, undefined);
 
-  const body = await execute(agent, 'read', { file_path: 'book.pdf', offset: 1, limit: 3 });
+  const body = await execute(agent, 'read', { file_path: 'book.pdf', lines: '1-', limit: 3 });
   assert.equal(body.res.isError, false, body.text);
   assert.doesNotMatch(body.text, /\(pdf document; root|2 pages|\(Explore:/u);
-  assert.match(body.text, /Next: file_path="docio:\/\/book\.pdf\/versions\/1\/reading\.txt" offset=4/u);
+  assert.match(body.text, /Next: file_path="docio:\/\/book\.pdf\/versions\/1\/reading\.txt" lines="4-"/u);
   assert.equal(body.res.value.documentDisclosure, 'compact');
 });
 
@@ -192,20 +192,20 @@ test('context compaction refreshes disclosure state only for the compacted sessi
   await execute(agentA, 'read', { file_path: 'deck.pdf', limit: 2 });
   await execute(agentB, 'read', { file_path: 'deck.pdf', limit: 2 });
 
-  const aCompactBefore = await execute(agentA, 'read', { file_path: 'deck.pdf', offset: 3, limit: 2 });
+  const aCompactBefore = await execute(agentA, 'read', { file_path: 'deck.pdf', lines: '3-', limit: 2 });
   assert.doesNotMatch(aCompactBefore.text, /\(Explore:/u);
 
   ctx.emit('session/event', agentA.session, { type: 'compaction/end', seq: 10, time: Date.now(), data: {} });
 
-  const aAfterCompaction = await execute(agentA, 'read', { file_path: 'deck.pdf', offset: 3, limit: 2 });
+  const aAfterCompaction = await execute(agentA, 'read', { file_path: 'deck.pdf', lines: '3-', limit: 2 });
   assert.match(aAfterCompaction.text, /\(pdf document, 2 pages; root docio:\/\/.*deck\.pdf\)/u);
   assert.match(aAfterCompaction.text, /\(Explore: index\.txt \[2 pages\]\)/u);
 
-  const bUnaffected = await execute(agentB, 'read', { file_path: 'deck.pdf', offset: 3, limit: 2 });
+  const bUnaffected = await execute(agentB, 'read', { file_path: 'deck.pdf', lines: '3-', limit: 2 });
   assert.doesNotMatch(bUnaffected.text, /\(pdf document|\(Explore:/u);
   assert.equal(bUnaffected.res.value.documentDisclosure, 'compact');
 
-  const aDeduplicatedAgain = await execute(agentA, 'read', { file_path: 'deck.pdf', offset: 1, limit: 2 });
+  const aDeduplicatedAgain = await execute(agentA, 'read', { file_path: 'deck.pdf', lines: '1-', limit: 2 });
   assert.doesNotMatch(aDeduplicatedAgain.text, /\(Explore:/u);
 
   ctx.emit('session/event', agentA.session, {
@@ -216,11 +216,11 @@ test('context compaction refreshes disclosure state only for the compacted sessi
     data: {},
   });
 
-  const aAfterSurfaceReplace = await execute(agentA, 'read', { file_path: 'deck.pdf', offset: 1, limit: 2 });
+  const aAfterSurfaceReplace = await execute(agentA, 'read', { file_path: 'deck.pdf', lines: '1-', limit: 2 });
   assert.match(aAfterSurfaceReplace.text, /\(Explore: index\.txt \[2 pages\]\)/u);
 
   ctx.emit('agent/created', { agent: agentB, source: 'compact' });
-  const bAfterRestartCompact = await execute(agentB, 'read', { file_path: 'deck.pdf', offset: 1, limit: 2 });
+  const bAfterRestartCompact = await execute(agentB, 'read', { file_path: 'deck.pdf', lines: '1-', limit: 2 });
   assert.match(bAfterRestartCompact.text, /\(Explore: index\.txt \[2 pages\]\)/u);
 });
 
@@ -231,7 +231,7 @@ test('document version update re-discloses, while reading sub-leaves or failed c
 
   const agent = makeAgent('session-subleaf-version');
 
-  const failed = await execute(agent, 'read', { file_path: 'evolving.pdf', offset: 999 });
+  const failed = await execute(agent, 'read', { file_path: 'evolving.pdf', lines: '999-' });
   assert.equal(failed.res.isError, true);
 
   const leafFirst = await execute(agent, 'read', { file_path: 'evolving.pdf', pages: '1' });
@@ -242,7 +242,7 @@ test('document version update re-discloses, while reading sub-leaves or failed c
   assert.match(rootFirst.text, /\(pdf document, 2 pages; root docio:\/\/evolving\.pdf\)/u);
   assert.match(rootFirst.text, /\(Explore: index\.txt \[2 pages\]\)/u);
 
-  const rootSecond = await execute(agent, 'read', { file_path: 'evolving.pdf', offset: 3, limit: 2 });
+  const rootSecond = await execute(agent, 'read', { file_path: 'evolving.pdf', lines: '3-', limit: 2 });
   assert.doesNotMatch(rootSecond.text, /\(Explore:/u);
 
   await writeFile(filePath, pdfDocumentBytes([['V2 Page 1'], ['V2 Page 2'], ['V2 Page 3']]));
@@ -252,7 +252,7 @@ test('document version update re-discloses, while reading sub-leaves or failed c
   assert.match(v2First.text, /\(pdf document, 3 pages; root docio:\/\/evolving\.pdf\/versions\/2\)/u);
   assert.match(v2First.text, /\(Explore: index\.txt \[3 pages\]\)/u);
 
-  const v2Second = await execute(agent, 'read', { file_path: 'evolving.pdf', offset: 3, limit: 2 });
+  const v2Second = await execute(agent, 'read', { file_path: 'evolving.pdf', lines: '3-', limit: 2 });
   assert.doesNotMatch(v2Second.text, /3 pages|\(Explore:|The document content has changed/u);
 });
 
@@ -266,20 +266,20 @@ test('document-level notes are disclosed on first read (even at offset > 1), omi
 
   const agent = makeAgent('session-doc-notes');
 
-  const first = await execute(agent, 'read', { file_path: 'scan.pdf', offset: 3, limit: 2 });
+  const first = await execute(agent, 'read', { file_path: 'scan.pdf', lines: '3-', limit: 2 });
   assert.equal(first.res.isError, false, first.text);
   assert.match(first.text, /3 pages, 1 page without text layer/u);
   assert.match(first.text, /\(Explore: index\.txt \[3 pages, 1 scan\/no-text\]/u);
   assert.match(first.text, /No extractable text on page 2 \(1 of 3\)/u);
 
-  const second = await execute(agent, 'read', { file_path: 'scan.pdf', offset: 1, limit: 2 });
+  const second = await execute(agent, 'read', { file_path: 'scan.pdf', lines: '1-', limit: 2 });
   assert.equal(second.res.isError, false, second.text);
   assert.doesNotMatch(second.text, /\(pdf document|3 pages|without text layer|\(Explore:|No extractable text/u);
   assert.equal(second.res.value.documentDisclosure, 'compact');
 
   ctx.emit('session/event', agent.session, { type: 'compaction/summary', seq: 4, time: Date.now(), data: {} });
 
-  const afterCompact = await execute(agent, 'read', { file_path: 'scan.pdf', offset: 5, limit: 2 });
+  const afterCompact = await execute(agent, 'read', { file_path: 'scan.pdf', lines: '5-', limit: 2 });
   assert.equal(afterCompact.res.isError, false, afterCompact.text);
   assert.match(afterCompact.text, /3 pages, 1 page without text layer/u);
   assert.match(afterCompact.text, /\(Explore: index\.txt \[3 pages, 1 scan\/no-text\]/u);

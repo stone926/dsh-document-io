@@ -52,10 +52,10 @@ test('version history paginates committed revisions and links to their frozen do
   assert.match(reading, /1: v1 \(historical; initial\) \| .* \| docio:\/\/Report%20%28draft%29\.pdf\/versions\/1/u);
   assert.ok(!reading.includes('Revised source text'));
   assert.ok(!reading.includes(revised.sourceHash));
-  assert.deepEqual(first.window.next, { file_path: resourceUri, offset: 2 });
+  assert.deepEqual(first.window.next, { file_path: resourceUri, lines: '2-' });
 
   const next = plan(await service.readResource({ ...args, source: metadataOnly, resourceUri: first.window.next.file_path,
-    offset: first.window.next.offset }));
+    offset: Number.parseInt(first.window.next.lines, 10) }));
   assert.equal(next.lines.length, 1);
   assert.equal(next.lines[0].number, 2);
   assert.match(next.lines[0].text, /^v2 \(current; bytes-changed\) \| .* \| docio:\/\/Report%20%28draft%29\.pdf\/versions\/2$/u);
@@ -114,8 +114,8 @@ test('the DSH adapter requires source read permission for version history and ex
     world: caps.resourceNamespace, format: 'pdf', route: 'versions' }) };
   const exec = { agent: { session: { header: { id: 'session', cwd: process.cwd() } } } };
   await assert.rejects(resolveReadSource({ fs }, exec, file_path, caps, service), { code: 'FS_PERMISSION_DENIED' });
-  for (const selector of [{ view: 'outline' }, { view: 'image' }, { pattern: 'current' }]) {
+  for (const selector of [{ view: 'outline' }, { view: 'image' }, { find: 'current' }]) {
     assert.throws(() => parseReadRequest({ file_path, ...selector }, caps), { code: 'INVALID_ARGS' });
   }
-  assert.equal(parseReadRequest({ file_path, offset: 2, limit: 1 }, caps).kind, 'document-text');
+  assert.equal(parseReadRequest({ file_path, lines: '2-', limit: 1 }, caps).kind, 'document-text');
 });

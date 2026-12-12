@@ -249,7 +249,7 @@ export function buildWorkbookIndex(
     lines.push('- Conversion/embedding provenance: provenance.json');
     addRef('provenance.json', 'Workbook provenance', 'data', lines.length);
   }
-  lines.push(`[Worksheets] (read via ${prefix}sheets/<N>/reading.txt or pass sheet="<exact name>" on root URI)`);
+  lines.push(`[Worksheets] (read via ${prefix}sheets/<N>/reading.txt or pass range="<sheet name>" on root URI)`);
   for (let i = 0; i < sheets.length; i++) {
     const sheet = sheets[i]!;
     const idx = i + 1;

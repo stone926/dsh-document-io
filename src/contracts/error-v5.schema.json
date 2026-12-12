@@ -90,24 +90,16 @@
                 "file_path": {
                   "type": "string"
                 },
-                "offset": {
-                  "type": "integer"
+                "lines": {
+                  "type": "string"
                 },
                 "limit": {
                   "type": "integer"
                 },
                 "view": {
-                  "type": "string",
-                  "enum": [
-                    "auto",
-                    "text",
-                    "image"
-                  ]
-                },
-                "pages": {
                   "type": "string"
                 },
-                "sheet": {
+                "pages": {
                   "type": "string"
                 },
                 "range": {

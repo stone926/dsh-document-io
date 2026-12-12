@@ -5,9 +5,11 @@ import type { ServiceArgs } from '../service-types.js';
 import type { AdapterCaps } from '../config.js';
 import { DocumentError } from '../errors.js';
 import { isWorkbook } from '../document-formats.js';
-import { resourceUri, readingContinuationUri, parseResourceUri } from '../resource-uri.js';
+import { resourceUri, readingContinuationUri, parseResourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { workbookReadingRoute } from '../workbook-routes.js';
 import { pageNumbers } from './intervals.js';
+import type { WorksheetReference } from './worksheet-reference.js';
+import type { Selection } from '../grid-types.js';
 import type { Position, ViewPlan } from './plan.js';
 
 type Target = Pick<ServiceArgs, 'page' | 'selection'>;
@@ -19,7 +21,7 @@ export interface DocumentAccess {
   readonly pageCount?: number;
   read(target: Target, offset: number, limit: number): Promise<WindowCandidate>;
   freeze(target: Target): Promise<FrozenReading>;
-  sheetNames(): Promise<readonly string[]>;
+  worksheets(references: WorksheetReference[]): Promise<Selection[]>;
 }
 
 export interface DocumentLeaf {
@@ -63,7 +65,8 @@ export function documentResources(access: DocumentAccess, plan: ViewPlan, inputU
   const { mount, version } = source;
   const requested = inputUri ? parseResourceUri(inputUri) : undefined;
   const root = resourceUri(mount, '', version);
-  const replayPath = requested?.nodeLevel === 'A' && requested.basis
+  const replayPath = requested?.route === VERSION_HISTORY_ROUTE ? requested.canonicalUri
+    : requested?.nodeLevel === 'A' && requested.basis
     ? root + '/' + requested.basis
     : requested && requested.nodeLevel !== 'A' ? resourceUri(mount, requested.route, version) : root;
 
@@ -72,7 +75,7 @@ export function documentResources(access: DocumentAccess, plan: ViewPlan, inputU
       || reading.source.displayPath !== source.displayPath) sourceMismatch();
     if (plan.field && (!isWorkbook(source.format) || !(workbookReadingRoute.test(reading.route)
       || /^(recalculated\/)?reading\.txt$/u.test(reading.route)))) {
-      throw new DocumentError('INVALID_ARGS', 'field requires a workbook, worksheet or range reading.');
+      throw new DocumentError('INVALID_ARGS', 'find.field requires a workbook, worksheet or range reading.');
     }
     return reading;
   };
@@ -103,19 +106,20 @@ export function documentResources(access: DocumentAccess, plan: ViewPlan, inputU
       return;
     }
     if (selector.kind === 'sheets') {
-      const names = await access.sheetNames();
-      const selected = selector.selections.map(selection => ({ selection, ordinal: names.indexOf(selection.sheet!) }));
-      if (selected.some(item => item.ordinal < 0)) {
-        throw new DocumentError('INVALID_ARGS', 'Unknown worksheet. Read index.txt for the exact worksheet names.');
-      }
-      selected.sort((a, b) => a.ordinal - b.ordinal);
+      const selected = await access.worksheets(selector.selections);
+      const sheets = new Set(selected.map(area => area.sheet!));
       for (let index = start.leaf; index <= selected.length; index++) {
-        const leaf = await openLeaf({ selection: selected[index - 1]!.selection }, index, index === start.leaf ? start.line : 1);
+        const leaf = await openLeaf({ selection: selected[index - 1]! }, index, index === start.leaf ? start.line : 1);
+        const context = 'searchContext' in leaf.reading && leaf.reading.searchContext;
+        if (context && sheets.size > 1) {
+          leaf.reading = { ...leaf.reading, searchContext: { ...context, scannedSheets: [...sheets],
+            unreadSheets: context.unreadSheets?.filter(name => !sheets.has(name)) } };
+        }
         yield { ...leaf, hasNext: index < selected.length };
       }
       return;
     }
     yield await openLeaf({}, 1, start.line);
   }
-  return { path: source.displayPath, identity: replayPath, replayPath, source, open };
+  return { path: source.displayPath, identity: requested?.route === VERSION_HISTORY_ROUTE ? root : replayPath, replayPath, source, open };
 }

@@ -6,15 +6,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const uri = 'docio://example.pdf/versions/1/reading.txt';
-const result = (line, next = { file_path: uri, offset: line + 1 }) => ({ isError: false, value: {
-  resourceUri: uri, source: { version: 1 }, offset: line, lines: [{ number: line, text: 'private source body' }], totalLines: 100,
+const result = (line, next = { file_path: uri, lines: (line + 1) + '-' }) => ({ isError: false, value: {
+  resourceUri: uri, route: 'reading.txt', root: 'docio://example.pdf/versions/1',
+  source: { version: 1, versionRoot: 'docio://example.pdf/versions/1' },
+  offset: line, lines: [{ number: line, text: 'private source body' }], totalLines: 100,
   window: { next, stop: next ? 'limit' : 'end' } } });
 
 test('bounded reading continues through the exact returned call', () => {
   const tracker = new ContinuationTracker();
   const first = result(40);
+  first.value.root = first.value.resourceUri = 'docio://example.pdf';
+  delete first.value.source.versionRoot;
   assert.deepEqual(tracker.next(first), first.value.window.next);
-  assert.deepEqual(tracker.next(result(80)), { file_path: uri, offset: 81 });
+  assert.deepEqual(tracker.next(result(80)), { file_path: uri, lines: '81-' });
   assert.equal(tracker.next(result(100, null)), null);
   assert.equal(JSON.stringify(readSummary(first.value)).includes('private source body'), false);
 });
@@ -27,9 +31,9 @@ test('continuation bounds repeated no-progress windows and total calls', () => {
   const bounded = new ContinuationTracker({ maxWindows: 1 });
   bounded.next(result(1));
   assert.throws(() => bounded.next(result(2)), /AUDIT_WINDOW_BUDGET/);
-  assert.throws(() => new ContinuationTracker().next(result(1, { file_path: 'source.pdf', offset: 2 })), /INVALID_CONTINUATION/);
-  assert.throws(() => new ContinuationTracker().next(result(1, { file_path: uri.replace('/versions/1', '/versions/2'), offset: 2 })), /INVALID_CONTINUATION/);
-  assert.throws(() => new ContinuationTracker().next(result(1, { file_path: uri, offset: 2, cursor: 'old' })), /INVALID_CONTINUATION/);
+  assert.throws(() => new ContinuationTracker().next(result(1, { file_path: 'source.pdf', lines: '2-' })), /INVALID_CONTINUATION/);
+  assert.throws(() => new ContinuationTracker().next(result(1, { file_path: uri.replace('/versions/1', '/versions/2'), lines: '2-' })), /INVALID_CONTINUATION/);
+  assert.throws(() => new ContinuationTracker().next(result(1, { file_path: uri, lines: '2-', cursor: 'old' })), /INVALID_CONTINUATION/);
 });
 
 test('bundle summaries use committed paths and discard reading bodies', () => {

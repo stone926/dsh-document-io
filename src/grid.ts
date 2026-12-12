@@ -1,3 +1,4 @@
+import { sheetReference } from './view/worksheet-reference.js';
 import type { WorkbookCell, WorkbookIR, WorksheetIR, WorksheetObject, TableIR, TableCell, Rectangle, GridLimits, GridOptions,
   GridLocation, LineBlock, WorksheetReading } from './grid-types.js';
 import { DEFAULT_CONFIG } from './config.js';
@@ -499,8 +500,8 @@ function worksheetRecords(
     const more = pictures.length > shown.length ? ` (+${pictures.length - shown.length} more)` : '';
     const firstRange = pictures.find(picture => picture.range)?.range;
     const hint = firstRange
-      ? `read with view="image", sheet=${quoteCell(name)}, range=${quoteCell(firstRange)}`
-      : `inspect with view="image", sheet=${quoteCell(name)}`;
+      ? `read with view="image", range=${quoteCell(sheetReference(name) + '!' + firstRange)}`
+      : `inspect with view="image", range=${quoteCell(sheetReference(name))}`;
     let summary = `[Drawing images: ${pictures.length} worksheet image(s) anchored at ${shown.join(', ')}${more}; ${hint}]`;
     if (summary.length > maxLine) {
       summary = `[Drawing images: ${pictures.length} worksheet image(s); ${hint}]`;
@@ -801,7 +802,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
     const names = unavailable.slice(0, 8);
     const inventory = () => `[Workbook: ${raw.sheets.length} sheets; not read: ${names.join(', ')}`
       + (unavailable.length > names.length ? ` (+${unavailable.length - names.length} more)` : '')
-      + '; read one with sheet="name"]';
+      + '; read one with range="name"]';
     while (names.length && inventory().length > width) names.pop();
     append(inventory(), 'workbook:inventory');
   }

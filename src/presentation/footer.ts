@@ -22,8 +22,8 @@ function locator(
   return `, ${label} of ${units.total}`;
 }
 
-export function resumeArguments(uri: string, offset: number): string {
-  return `file_path=${quote(uri)} offset=${offset}`;
+export function resumeArguments(uri: string, lines: string): string {
+  return `file_path=${quote(uri)} lines=${quote(lines)}`;
 }
 
 export function renderFooter(
@@ -34,6 +34,6 @@ export function renderFooter(
     return `(End of ${resourcePart(value) ?? 'document'} - total ${value.totalLines} lines)`;
   }
   const capped = value.window.stop === 'cap' ? 'Output capped. ' : '';
-  const start = `(${capped}Lines ${value.offset}-${next.offset - 1} of ${value.totalLines}`;
-  return `${start}${locator(value.units, value.part)}. Next: ${resumeArguments(next.file_path, next.offset)})`;
+  const start = `(${capped}Lines ${value.offset}-${Number.parseInt(next.lines, 10) - 1} of ${value.totalLines}`;
+  return `${start}${locator(value.units, value.part)}. Next: ${resumeArguments(next.file_path, next.lines)})`;
 }

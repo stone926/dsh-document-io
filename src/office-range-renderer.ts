@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
-import { DEFAULT_CONFIG, MAX_TOOL_RENDER_DPI, MIN_RENDER_DPI } from './config.js';
+import { DEFAULT_CONFIG, MAX_TOOL_RENDER_DPI, MIN_RENDER_DPI, validToolDpi } from './config.js';
 import { DocumentError, aborted } from './errors.js';
 import { officeError } from './office-errors.js';
 import { OFFICE_RENDER_MAX_DIMENSION, OFFICE_RENDER_MAX_IMAGES, OFFICE_RENDER_MAX_PIXELS, officeFingerprint, type OfficeHost } from './office-host.js';
@@ -119,7 +119,7 @@ export class OfficeRangeRenderer {
     const selection = sheet !== undefined || range !== undefined
       ? normalizeSelection(format, { sheet, range }, { maxRangeCells: this.maxRangeCells })
       : undefined;
-    if (!Number.isSafeInteger(dpi) || dpi < MIN_RENDER_DPI || dpi > MAX_TOOL_RENDER_DPI) {
+    if (!validToolDpi(dpi)) {
       throw failure('range-invalid', `Worksheet raster DPI must be an integer from ${MIN_RENDER_DPI} to ${MAX_TOOL_RENDER_DPI}.`, 'INVALID_ARGS');
     }
     const maxImages = Math.min(

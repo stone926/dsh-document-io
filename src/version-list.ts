@@ -42,7 +42,7 @@ export async function readVersionHistory(
     || (source.size !== undefined && live.size !== source.size)) {
     fail('SOURCE_CHANGED', 'The original file changed during the version history read. Read it again.');
   }
-  if (offset > total + 1) fail('OFFSET_OUT_OF_RANGE', `Offset is beyond the ${total}-line selected view.`);
+  if (offset > total + 1) fail('OFFSET_OUT_OF_RANGE', `The first line is beyond the ${total}-line selected view.`);
 
   const lines = versions.map(entry => {
     const status = entry.current ? 'current' : 'historical';

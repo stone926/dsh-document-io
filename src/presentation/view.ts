@@ -5,6 +5,7 @@ import { resourceUri } from '../resource-uri.js';
 import type { ViewLine } from '../view/project.js';
 import type { ViewGroup, ViewResult } from '../view/result.js';
 import { formatIntervals, type Interval } from '../view/intervals.js';
+import { describeFind } from '../view/find.js';
 
 export function rangesOf(lines: readonly ViewLine[]): Interval[] {
   const spans: Interval[] = [];
@@ -48,10 +49,12 @@ function body(group: ViewGroup, search: boolean): string[] {
 }
 
 export function renderView(value: ViewResult): string {
-  const { source, mode, query, groups, window } = value;
+  const { source, mode, find, groups, window } = value;
   const out = ['<path>' + escapeLine(value.path, { embedded: true }) + '</path>', '<type>file</type>', '<content>'];
   const search = mode === 'literal' || mode === 'regex';
-  const title = mode === 'text' ? 'text' : mode === 'outline' ? 'outline' : mode + ' ' + quote(query!, 120);
+  const spec = find && describeFind(find);
+  const title = spec ? mode + ' ' + quote(spec.pattern, 120) + (spec.normalize ? ' (normalized)' : '')
+    + (spec.field ? ' in ' + spec.field : '') : mode;
   if (source) {
     out.push(...sourceChangeNotes({ ...value, source }));
     out.push('(' + source.format + ' ' + title + ' view; root ' + resourceUri(source.mount, '', source.version) + ')');

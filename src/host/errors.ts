@@ -4,6 +4,7 @@ import type { ErrorMessageFacts, FailedCall } from '../presentation/error.js';
 import { composeErrorMessage, ERROR_MESSAGE_CAP, joinSentences } from '../presentation/error.js';
 import { escapeLine, truncateEscaped } from '../presentation/escape.js';
 import { boundedText, isRecord } from './values.js';
+import { imageSpec } from '../view/image-spec.js';
 
 export type { FailedCall } from '../presentation/error.js';
 
@@ -52,7 +53,6 @@ const STAGES = new Set([
 ]);
 const RETRY_CLASSES = new Set(['none', 'after-capacity', 'resume-with-cache', 'changed-request']);
 const DIAGNOSTIC_SLUG = /^[a-z][a-z0-9-]{0,80}$/;
-const RECOVERY_VIEWS = ['auto', 'text', 'image'];
 const ERROR_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const CANCELLED = 'Document operation cancelled.';
 const RESIDUAL_PATH_CAP = 2048;
@@ -63,27 +63,24 @@ export function safeRecovery(value: unknown): RecoveryCall | null {
     return null;
   }
   const call: Record<string, string | number> = { file_path: value.file_path };
-  for (const key of ['offset', 'limit']) {
-    const candidate = value[key];
-    if (typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate > 0) {
-      call[key] = candidate;
-    }
-  }
+  const image = imageSpec(value.view);
+  if (!image && typeof value.limit === 'number' && Number.isSafeInteger(value.limit) && value.limit > 0) call.limit = value.limit;
   if (typeof value.pages === 'string' && value.pages.trim().length > 0 && value.pages.length <= 256) {
     call.pages = value.pages.trim();
   } else if (typeof value.page === 'number' && Number.isSafeInteger(value.page) && value.page > 0) {
     call.pages = String(value.page);
   }
-  if (typeof value.view === 'string' && RECOVERY_VIEWS.includes(value.view)) {
+  if (typeof value.view === 'string' && (image || value.view === 'auto' || value.view === 'text')) {
     call.view = value.view;
   }
-  for (const key of ['sheet', 'range']) {
+  for (const key of ['lines', 'range']) {
+    if (key === 'lines' ? image : call.pages) continue;
     const candidate = value[key];
     if (typeof candidate === 'string' && candidate.length <= 256) {
       call[key] = candidate;
     }
   }
-  const label = value.view === 'image'
+  const label = image
     ? 'Read the selected page image'
     : 'Continue with the returned document resource';
   return { label, call };
@@ -291,7 +288,7 @@ export function toHostError(caught: unknown, failedCall?: FailedCall): Error {
     return new FsError(boundedLine(error.message, CANCELLED), 'FS_ABORTED', { cause: caught });
   }
   if (error?.code === 'DOCUMENT_OFFSET_OUT_OF_RANGE') {
-    return new FsError(boundedLine(error.message, 'offset is out of range'), 'FS_NOT_FOUND', { cause: caught });
+    return new FsError(boundedLine(error.message, 'line is out of range'), 'FS_NOT_FOUND', { cause: caught });
   }
   if (error && isDocumentCode(error.code)) {
     return documentError(error, error.code, failedCall);

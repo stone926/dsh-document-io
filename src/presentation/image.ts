@@ -28,7 +28,7 @@ function unitTotalLabel(value: ImageReadResult): string {
   if (value.unitTotal === undefined) return '';
   const firstKind = value.images[0]?.label.unitKind;
   if (firstKind === 'slide') return ` of ${value.unitTotal} slide${value.unitTotal === 1 ? '' : 's'}`;
-  if (firstKind === 'sheet') return ` across ${value.unitTotal} visible sheet${value.unitTotal === 1 ? '' : 's'}`;
+  if (firstKind === 'sheet') return ` across ${value.unitTotal} sheet${value.unitTotal === 1 ? '' : 's'}`;
   return ` of ${value.unitTotal} page${value.unitTotal === 1 ? '' : 's'}`;
 }
 

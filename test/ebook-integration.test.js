@@ -422,7 +422,7 @@ test('ebook byte fitting includes only retained image references and omits ebook
   assert.equal(fitted.lines.length, 1);
   assert.deepEqual(fitted.related, []);
   assert.equal(fitted.window.stop, 'cap');
-  assert.equal(fitted.window.next.offset, 2);
+  assert.equal(fitted.window.next.lines, '2-');
 });
 
 test('default image dimension policy does not turn a valid long image into a worker protocol failure', async t => {
