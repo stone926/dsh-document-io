@@ -4,7 +4,7 @@
 
 面向 DeepSeek Harness（DSH）的文档读写插件，通过统一的 `read` 与 `export` 工具，为模型与工作流提供 PDF、Office 文档及电子书的结构化阅读、页面/选区图像渲染、搜索与大纲导航以及便携文件导出能力。
 
-普通文本与普通图片文件继续委托给宿主原有工具处理。`read_image` 作为兼容入口保留；新调用请优先使用 `read(..., view="image")`。
+普通 UTF-8 文件和文档通过同一套 `read` 视图和窗口交付。普通文件由 DSH 文件系统解码，读取会更新宿主的编辑版本记录。普通图片通过宿主图片工具处理。
 
 - **当前版本**：`0.11.3`（适配 DSH `0.2.2-rc.5`、Node `>=22.19.0`、PDFium `@embedpdf/engine-runtime` `3.4.0`）。参见 [宿主注册兼容性](docs/known-limitations.md)。
 - **轻量边界**：宿主依赖均通过 `peerDependencies` 声明，不包含用户配置、凭据、模型权重或第二套 DSH 运行时。
@@ -13,10 +13,10 @@
 
 | 格式 | 原生文本 / 搜索与大纲 | 图像渲染（`view="image"`） | 便携导出（`export`） | 运行后端 |
 | --- | --- | --- | --- | --- |
-| **PDF** | 整篇或单页（`pages="N"`）原生文字、版面/分栏/线条表格投影、PUA 与字体编码恢复 | 单页、多页（`pages`）或整篇光栅化，支持按次 `dpi` | `text`、`markdown`、`html`、`json`、`png`、`original` | 内置 Node PDFium |
+| **PDF** | 整篇或指定多页原生文字、版面/分栏/线条表格投影、PUA 与字体编码恢复 | 单页、多页（`pages`）或整篇光栅化，支持按次 `dpi` | `text`、`markdown`、`html`、`json`、`png`、`original` | 内置 Node PDFium |
 | **DOCX** | 基于源位置的 WordGraph、表格、页眉/脚注/批注、OMML / EQ / MTEF / AxMath 公式、内嵌图片 | 内嵌图片（`docio://…/image.png`）、单页/多页或整篇 Office 布局页（`pages`、`dpi`） | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png`、`original`、`xml`、`pdf`、`docx`、`odt` | 内置 Node worker（布局与转换需可选 `officeKit`） |
 | **DOC** | 经 `officeKit` 归一化并带原始字段书签恢复；无 `officeKit` 时支持静态二进制正文兜底 | 内嵌/缓存图片与单页/多页 Office 布局页 | 同 DOCX | Node worker + 可选 `officeKit` |
-| **PPTX** | 整份或单页（`pages="N"`）文本、表格、图表、SmartArt、讲者备注、嵌入 Office 文档与 OLE 数学公式 | 单页、多页或整份源幻灯片图（`pages`、`dpi`，含隐藏页）与内嵌图 | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png`、`original`、`pdf`、`pptx`、`odp` | 内置 Node worker（幻灯片渲染与转换需可选 `officeKit`） |
+| **PPTX** | 整份或指定多页文本、表格、图表、SmartArt、讲者备注、嵌入 Office 文档与 OLE 数学公式 | 单页、多页或整份源幻灯片图（`pages`、`dpi`，含隐藏页）与内嵌图 | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png`、`original`、`pdf`、`pptx`、`odp` | 内置 Node worker（幻灯片渲染与转换需可选 `officeKit`） |
 | **PPT** | 校验旧式容器并经 `officeKit` 归一化，结合原始二进制文本/OLE 证据交叉核验 | 源幻灯片图（`pages`、`dpi`）与内嵌图 | 同 PPTX | Node worker + `officeKit` |
 | **XLSX** | 稀疏单元格记录、公式表达式与保存缓存、合并区域、批注、绘图、隐藏表、按需重算（`recalculated/`） | 精确选区（`sheet` + `range`）、整表已用区（`sheet`）、全部可见表（省略选择器）与打印页（`pages`、`dpi`） | `text`、`markdown`、`html`、`json`、`csv`、`tsv`、`png`、`original`、`pdf`、`xlsx`、`ods`（支持 `recalculate=true`） | 内置 Node worker（区域图、转换与重算需可选 `officeKit`） |
 | **XLS** | 校验旧式容器并经 `officeKit` 归一化 | 工作表区域图与打印页 | 同 XLSX | Node worker + `officeKit` |
@@ -26,9 +26,9 @@
 
 ## 核心功能
 
-- **统一 `read` 工具**：支持 `view="auto" | "text" | "image" | "outline"`、字面 `pattern` 搜索（支持大小写/NFKC 折叠、跨行匹配、注音与软连字符匹配）以及有界 `offset`/`limit` 续读窗口。
+- **统一 `read` 工具**支持 `lines` 选行、`pattern` 字面搜索、`regex` 正则搜索、`before` / `after` / `context` 前后文及 `view="outline"` 大纲。文档字面搜索包含 NFKC、大小写折叠、跨行软连接、注音与软连字符处理。
 - **稳定 `docio://` 寻址与版本历史**：
-  - 文档以可读文件名别名挂载（如 `docio://report.pdf/reading.txt`、`docio://slides.pptx/slides/2/figures/1/image.png`、`docio://budget.xlsx/sheets/s1/ranges/A1-D20/reading.txt`）。
+  - 文档以可读文件名别名挂载（如 `docio://report.pdf/reading.txt`、`docio://slides.pptx/slides/2/figures/1/image.png`、`docio://budget.xlsx/sheets/1/ranges/A1-D20/reading.txt`）。
   - 源文件字节变化后自动递增整数版本号，在下次读取时输出一次性变更提示，并通过 `docio://<alias>/versions` 与 `docio://<alias>/versions/N/…` 保留历史版本可读性。
 - **可核验的来源保真与证据**：保留源坐标、公式与保存缓存、字体/符号映射与结构化诊断（`diagnostics.txt`、`issues.txt`、`source-map.json`、`data.json`），并阻止普通文本编辑工具误改或误删二进制文档。
 - **纯净单文件与目录 `export`**：通过单一 `output` 参数支持单文件直出（如 `output="report.pdf"`）与多文件目录输出（如 `output="slides"` 或 `output="spec.md/"`），将主产物、纯媒体 `assets` 与按需 `evidence`（含 `manifest.json`、`assets.json` 与取证 sidecar）物理分离；PNG 导出不要求当前对话模型具备图像输入能力。
@@ -65,7 +65,16 @@ dsh plugin --profile <profile-name> add <tarball>
 
 ## 使用示例
 
+`lines` 使用从 1 开始的闭区间。`-8` 表示开头 8 行，`40-` 表示从第 40 行读到末尾。每个选中页、工作表或矩形拥有自己的行号，`limit` 对整个响应生效。Word 指定页使用 Office 布局文本层。分组结果中的 `Source` 给出原文地址，`Next` 给出完整续读参数。普通文件在两次调用之间变更时，续读会要求重新查询。
+
 ```text
+# 普通文本、按页筛选及跨工作表定位
+read(file_path="src/index.ts", lines="1-8,25,40-")
+read(file_path="notes.md", pattern="C++", context=2)
+read(file_path="report.pdf", pages="2,5-7", regex="收入|利润", before=1, after=3)
+read(file_path="notes.docx", pages="2", lines="-8")
+read(file_path="budget.xlsx", sheet=["一月","二月"], range="B2:F18", field="formula", regex="^=SUM")
+
 # 读取文档正文窗口与指定页
 read(file_path="report.pdf", offset=1, limit=200)
 read(file_path="report.pdf", view="text", pages="2")

@@ -55,6 +55,7 @@
     "@deepseek-ai/dsh-tool-fs": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
     "@deepseek-ai/dsh-util-values": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-working-directory": "0.2.2-rc.5",
     "@deepseek-ai/schemastery": "~3.19.0"
   },
   "peerDependenciesMeta": {
@@ -106,6 +107,7 @@
     "fflate": "^0.8.3",
     "iconv-lite": "^0.7.3",
     "parse5": "^8.1.1",
+    "re2js": "2.11.0",
     "saxes": "6.0.0",
     "string-width": "4.2.3"
   },

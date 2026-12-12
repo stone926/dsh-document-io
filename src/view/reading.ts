@@ -1,0 +1,52 @@
+import type { WindowCandidate } from '../read-window-types.js';
+import type { FrozenReading } from '../reading-navigation.js';
+import type { SourceDto } from '../resource-types.js';
+import type { ServiceArgs } from '../service-types.js';
+import type { WorkspaceServices } from '../workspace-services.js';
+import type { AdapterCaps } from '../config.js';
+import { DocumentError } from '../errors.js';
+import { isMultiple, type ViewPlan, type WindowRequest } from './plan.js';
+import { documentResources, type ViewResources } from './resources.js';
+
+export type ReadingView =
+  | { kind: 'body'; plan: ViewPlan; reading: WindowCandidate }
+  | { kind: 'navigation'; plan: ViewPlan; reading: FrozenReading }
+  | { kind: 'sequence'; plan: ViewPlan; resources: ViewResources };
+
+export interface BoundView {
+  view: ReadingView;
+  source: SourceDto;
+  sourceHash?: string;
+}
+
+type DocumentInput = ServiceArgs & { workspace: string };
+
+// One contiguous document slice and one sparse navigation index have compact encodings.
+// For all other shapes, keep the resource binding alive until the window has consumed its inputs.
+export async function withDocumentView<T>(service: WorkspaceServices, input: DocumentInput, caps: AdapterCaps,
+  plan: ViewPlan, request: WindowRequest, work: (binding: BoundView) => Promise<T>): Promise<T> {
+  const { selector, operation, before, after, field } = plan;
+  function bind(view: ReadingView, address: Pick<BoundView, 'source' | 'sourceHash'>) {
+    if (address.source.displayPath !== input.source.path) {
+      throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Document reader source path did not match the authorized provider path');
+    }
+    return work({ view, source: address.source, sourceHash: address.sourceHash });
+  }
+  const target = {
+    ...input, recalculate: plan.recalculate,
+    page: selector.kind === 'pages' ? selector.single : undefined,
+    selection: selector.kind === 'sheets' && selector.selections.length === 1 ? selector.selections[0] : undefined,
+    limit: request.limit, offset: plan.lines[0]!.start,
+  };
+  if (isMultiple(selector) || plan.explicitLines || operation.kind === 'regex' || before || after || field || request.resume) {
+    return service.withReading(target, access => bind({
+      kind: 'sequence', plan, resources: documentResources(access, plan, input.resourceUri, caps),
+    }, access));
+  }
+  if (operation.kind === 'text') {
+    const reading = await service.readResource(target);
+    return bind({ kind: 'body', plan, reading }, reading);
+  }
+  const reading = await service.readNavigation(target);
+  return bind({ kind: 'navigation', plan, reading }, reading);
+}

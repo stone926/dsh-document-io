@@ -139,11 +139,11 @@ for (const [kind, options] of [
   });
 }
 
-test('navigation arguments reject ordinary files, image routes, incompatible views and invalid patterns', async () => {
+test('navigation arguments reject incompatible plain text selectors, image routes, incompatible views and invalid patterns', async () => {
   const h = harness();
   const cases = [
-    { file_path: 'C:/work/plain.txt', pattern: 'term' },
-    { file_path: 'C:/work/plain.txt', view: 'outline' },
+    { file_path: 'C:/work/plain.txt', pattern: 'term', regex: 'other' },
+    { file_path: 'C:/work/plain.txt', view: 'outline', context: 1 },
     { file_path: 'C:/work/a.pdf', view: 'image', pattern: 'term' },
     { file_path: 'C:/work/a.pdf', view: 'outline', pattern: 'term' },
     { file_path: 'docio://fixture/pages/1/image.png', view: 'outline' },
@@ -193,7 +193,7 @@ test('mounted search and outline compose strict schema branches and use the nati
   ]) assert.throws(() => assertDocioRead(invalid), TypeError);
   assert.throws(() => assertDocioRead({ ...search, more: { offset: 4 } }), /Invalid document navigation continuation/u);
   assert.throws(() => assertDocioRead({ ...outline, lines: outline.lines.toReversed() }), /Invalid sparse navigation lines/u);
-  assert.throws(() => assertDocioRead({ ...outline, pattern: 'undeclared' }), /invalid v5 read value/u);
+  assert.throws(() => assertDocioRead({ ...outline, pattern: 'undeclared' }), /invalid read value/u);
 });
 
 test('mounted navigation rejects unauthorized candidate paths and source changes during a scan', async () => {

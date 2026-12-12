@@ -1,6 +1,7 @@
+import type { SearchField } from './plan.js';
 import type { RubyLineSpan } from '../resource-types.js';
 import { isWorkbook } from '../document-formats.js';
-import { codePointLength } from './escape.js';
+import { codePointLength } from '../presentation/escape.js';
 
 const CJK = new RegExp(['Han', 'Hiragana', 'Katakana', 'Hangul', 'Bopomofo']
   .map(script => `\\p{Script_Extensions=${script}}`).join('|'), 'u');
@@ -14,6 +15,9 @@ const LAYOUT_INVISIBLE = /[\u00AD\u200B\u2060\uFEFF]/u;
 export type SearchMatchKind = 'exact' | 'layout-controls' | 'dehyphenated' | 'ruby-base' | 'ruby-reading' | 'cell-newline';
 
 export interface MappedText {
+  cell?: string;
+  field?: SearchField;
+  clipped?: boolean;
   text: string;
   map?: number[];
   displayStart?: number;
@@ -109,12 +113,13 @@ const DRAWING_PREFIX = /^\[Drawing text \d+\b[^\]]*\]\s*/u;
 const WORKBOOK_CELL_START = /^[A-Z]+[1-9]\d*(?::[A-Z]+[1-9]\d*)?(?:=|\[)/u;
 const RECORD_CELL_START = /^r[1-9]\d*c[1-9]\d*(?::r[1-9]\d*c[1-9]\d*)?(?:\[th(?::[a-z]+)?\])?=/u;
 
-function pushCellString(segments: MappedText[], value: string, displayStart: number, displayEnd: number): void {
+function pushCellString(segments: MappedText[], value: string, displayStart: number, displayEnd: number,
+  info?: Pick<MappedText, 'cell' | 'field' | 'clipped'>): void {
   if (!value) return;
-  segments.push({ text: value, displayStart, displayEnd, kind: 'exact' });
+  segments.push({ ...info, text: value, displayStart, displayEnd, kind: 'exact' });
   if (/[\r\n]/u.test(value)) {
     const spaced = value.replace(/(?:\r\n?|\n)+/gu, ' ');
-    segments.push({ text: spaced, displayStart, displayEnd, kind: 'cell-newline' });
+    segments.push({ ...info, text: spaced, displayStart, displayEnd, kind: 'cell-newline' });
   }
 }
 
@@ -173,12 +178,13 @@ function extractRecordSegments(line: string, workbook: boolean): MappedText[] | 
       continue;
     }
     const afterRef = i + match[0].length;
+    const cell = workbook ? match[0].slice(0, -1).split(':')[0] : undefined;
     if (line[afterRef - 1] === '=') {
       i = afterRef;
       if (line[i] === '"') {
         const parsed = parseJsonStringAt(line, i);
         if (parsed) {
-          pushCellString(segments, parsed.value, i, parsed.end);
+          pushCellString(segments, parsed.value, i, parsed.end, { cell, field: 'value', clipped: line[parsed.end] === '…' });
           i = parsed.end;
           if (line[i] === '…') i += 1;
         }
@@ -186,7 +192,7 @@ function extractRecordSegments(line: string, workbook: boolean): MappedText[] | 
         const valStart = i;
         while (i < line.length && line[i] !== ' ' && line[i] !== '{' && line[i] !== '[') i += 1;
         if (i > valStart) {
-          segments.push({ text: line.slice(valStart, i), displayStart: valStart, displayEnd: i, kind: 'exact' });
+          segments.push({ cell, field: 'value', text: line.slice(valStart, i), displayStart: valStart, displayEnd: i, kind: 'exact' });
         }
       }
     } else {
@@ -198,7 +204,7 @@ function extractRecordSegments(line: string, workbook: boolean): MappedText[] | 
         if (line[i + 1] === '"') {
           const parsed = parseJsonStringAt(line, i + 1);
           if (parsed && line[parsed.end] === '}') {
-            pushCellString(segments, parsed.value, fStart, parsed.end + 1);
+            pushCellString(segments, parsed.value, fStart, parsed.end + 1, { cell, field: 'formula' });
             i = parsed.end + 1;
             continue;
           }
@@ -207,7 +213,7 @@ function extractRecordSegments(line: string, workbook: boolean): MappedText[] | 
         if (close < 0) break;
         const rawFormula = line.slice(i + 1, close);
         if (rawFormula && rawFormula !== '=…') {
-          segments.push({ text: rawFormula, displayStart: fStart, displayEnd: close + 1, kind: 'exact' });
+          segments.push({ cell, field: 'formula', text: rawFormula, displayStart: fStart, displayEnd: close + 1, kind: 'exact' });
         }
         i = close + 1;
         continue;
@@ -228,7 +234,7 @@ function extractRecordSegments(line: string, workbook: boolean): MappedText[] | 
             let end = parsed.end;
             if (line[end] === '…') end += 1;
             if (line[end] === ']') end += 1;
-            pushCellString(segments, parsed.value, bStart, end);
+            pushCellString(segments, parsed.value, bStart, end, { cell, field: kind === 'link' ? 'link' : 'comment', clipped: line[parsed.end] === '…' });
             i = end;
             continue;
           }

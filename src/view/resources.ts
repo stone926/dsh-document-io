@@ -1,0 +1,121 @@
+import type { WindowCandidate } from '../read-window-types.js';
+import type { SourceDto } from '../resource-types.js';
+import type { FrozenReading } from '../reading-navigation.js';
+import type { ServiceArgs } from '../service-types.js';
+import type { AdapterCaps } from '../config.js';
+import { DocumentError } from '../errors.js';
+import { isWorkbook } from '../document-formats.js';
+import { resourceUri, readingContinuationUri, parseResourceUri } from '../resource-uri.js';
+import { workbookReadingRoute } from '../workbook-routes.js';
+import { pageNumbers } from './intervals.js';
+import type { Position, ViewPlan } from './plan.js';
+
+type Target = Pick<ServiceArgs, 'page' | 'selection'>;
+
+// All methods refer to one bound revision. Callers iterate targets inside the snapshot lifetime.
+export interface DocumentAccess {
+  source: SourceDto;
+  sourceHash?: string;
+  readonly pageCount?: number;
+  read(target: Target, offset: number, limit: number): Promise<WindowCandidate>;
+  freeze(target: Target): Promise<FrozenReading>;
+  sheetNames(): Promise<readonly string[]>;
+}
+
+export interface DocumentLeaf {
+  kind: 'document';
+  index: number;
+  hasNext: boolean;
+  path: string;
+  totalLines: number;
+  reading: WindowCandidate | FrozenReading;
+  slice(offset: number, limit: number): Promise<WindowCandidate>;
+}
+
+export interface FileLeaf {
+  kind: 'file';
+  index: 1;
+  path: string;
+  totalLines: number;
+  previewLength: number;
+  maxSearchBytes: number;
+  stream: AsyncIterable<{ number: number; text: string }>;
+  finish(): Promise<void>;
+}
+
+export type TextLeaf = DocumentLeaf | FileLeaf;
+
+export interface ViewResources {
+  path: string;
+  source?: SourceDto;
+  identity: string;
+  replayPath: string;
+  open(start: Position): AsyncIterable<TextLeaf>;
+}
+
+function sourceMismatch(): never {
+  throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Reading resource does not belong to this document revision.');
+}
+
+export function documentResources(access: DocumentAccess, plan: ViewPlan, inputUri: string | undefined,
+  caps: AdapterCaps): ViewResources {
+  const { source } = access;
+  const { mount, version } = source;
+  const requested = inputUri ? parseResourceUri(inputUri) : undefined;
+  const root = resourceUri(mount, '', version);
+  const replayPath = requested?.nodeLevel === 'A' && requested.basis
+    ? root + '/' + requested.basis
+    : requested && requested.nodeLevel !== 'A' ? resourceUri(mount, requested.route, version) : root;
+
+  const verify = <T extends WindowCandidate | FrozenReading>(reading: T) => {
+    if (reading.source.mount !== mount || reading.source.version !== version
+      || reading.source.displayPath !== source.displayPath) sourceMismatch();
+    if (plan.field && (!isWorkbook(source.format) || !(workbookReadingRoute.test(reading.route)
+      || /^(recalculated\/)?reading\.txt$/u.test(reading.route)))) {
+      throw new DocumentError('INVALID_ARGS', 'field requires a workbook, worksheet or range reading.');
+    }
+    return reading;
+  };
+
+  async function openLeaf(target: Target, index: number, from: number): Promise<DocumentLeaf> {
+    const first = plan.lines.find(range => range.end >= from);
+    const start = Math.max(from, first?.start ?? 1);
+    const slice = async (offset: number, limit: number) => verify(await access.read(target, offset, limit));
+    const reading = plan.operation.kind === 'text'
+      ? await slice(start, Math.min(caps.readLimit, (first?.end ?? Infinity) - start + 1))
+      : verify(await access.freeze(target));
+    return { kind: 'document', hasNext: false, path: readingContinuationUri(reading), totalLines: reading.totalLines, reading, slice, index };
+  }
+
+  async function* open(start: Position): AsyncIterable<DocumentLeaf> {
+    const { selector } = plan;
+    if (selector.kind === 'pages') {
+      // The first requested unit supplies the actual page count, without forcing a full document extraction.
+      const seed = access.pageCount ? undefined : await openLeaf({ page: selector.intervals[0]!.start }, 1,
+        start.leaf === 1 ? start.line : 1);
+      const count = access.pageCount ?? seed?.reading.units?.total ?? seed?.reading.facts.unitTotal;
+      const pages = pageNumbers(selector.intervals, caps.maxDocumentPages, 'inspect', count);
+      for (let index = start.leaf; index <= pages.length; index++) {
+        const leaf = index === 1 && seed ? seed
+          : await openLeaf({ page: pages[index - 1] }, index, index === start.leaf ? start.line : 1);
+        yield { ...leaf, hasNext: index < pages.length };
+      }
+      return;
+    }
+    if (selector.kind === 'sheets') {
+      const names = await access.sheetNames();
+      const selected = selector.selections.map(selection => ({ selection, ordinal: names.indexOf(selection.sheet!) }));
+      if (selected.some(item => item.ordinal < 0)) {
+        throw new DocumentError('INVALID_ARGS', 'Unknown worksheet. Read index.txt for the exact worksheet names.');
+      }
+      selected.sort((a, b) => a.ordinal - b.ordinal);
+      for (let index = start.leaf; index <= selected.length; index++) {
+        const leaf = await openLeaf({ selection: selected[index - 1]!.selection }, index, index === start.leaf ? start.line : 1);
+        yield { ...leaf, hasNext: index < selected.length };
+      }
+      return;
+    }
+    yield await openLeaf({}, 1, start.line);
+  }
+  return { path: source.displayPath, identity: replayPath, replayPath, source, open };
+}

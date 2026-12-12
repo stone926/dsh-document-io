@@ -162,11 +162,11 @@ test('three-tier addressing matrix unlocks selectors and dpi on Level A roots fo
 
   const embeddedSheet = parseReadRequest({ file_path: 'docio://deck.pptx/embedded/Model.xlsx', sheet: 'Budget', range: 'A1:C5' }, caps);
   assert.equal(embeddedSheet.kind, 'document-text');
-  assert.deepEqual(embeddedSheet.selection, { sheet: 'Budget', range: 'A1:C5' });
+  assert.deepEqual(embeddedSheet.plan.selector, { kind: 'sheets', selections: [{ sheet: 'Budget', range: 'A1:C5' }] });
 
   const recalcRead = parseReadRequest({ file_path: 'book.xlsx', sheet: 'Model', recalculate: true }, caps);
   assert.equal(recalcRead.kind, 'document-text');
-  assert.equal(recalcRead.recalculate, true);
+  assert.equal(recalcRead.plan.recalculate, true);
 
   const unitImage = parseReadRequest({ file_path: 'docio://report.pdf/pages/2', view: 'image', dpi: 200 }, caps);
   assert.equal(unitImage.kind, 'document-image');

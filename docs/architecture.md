@@ -5,24 +5,26 @@
 ## 主调用链路
 
 ```text
-DSH tool (read / read_image / export)
-  → host adapter (src/host/)
-    → WorkspaceServices (src/workspace-services.ts)
-      → DocumentService (src/document-service.ts)
-        ↕ DocumentResources (src/document-resources.ts) ↔ ResourceRegistry (src/resource-registry.ts)
-        ↕ Worker / OfficeKit (PDFium, Office, XLSX, Word, Ebook, ctx.officeKit)
-        ↓ IR / PNG / WordGraph
-        ↓ 文本投影 (src/presentation/) / 持久附件 (ctx.attachments) / 统一导出管线 (src/export/)
+DSH read → host/request.ts → ViewPlan
+  ├─ 普通文本 → host/text-resource.ts → DSH fs 的 UTF-8 行流
+  ├─ 文档文本 → WorkspaceServices → DocumentService → DocumentResources
+  │             ↕ ResourceRegistry / Worker / OfficeKit
+  │             → 版本化正文、页、工作表或明细资源
+  └─ 图片 → host/image-tool.ts → 渲染批次或宿主图片工具
+
+文本资源 → ReadingView → deliverWindow → 结果校验、展示与会话交付确认
+文档图片 → renderDocumentImage → ctx.attachments → 图片响应
+DSH export → host/export-tool.ts → 文档服务及导出管线 → 文件提交
 ```
 
-`DocumentResources` 会按需回调 `DocumentService.derive` / `render`。普通文本与普通图片委托宿主原有工具；`export` 文件提交与图片附件保存分别发生在各自 host adapter 中。
+文本定位与筛选由 `src/view/` 表达。`src/presentation/` 负责窗口预算与渲染。文档的连续正文、稀疏导航和按资源分组的输出共享文本窗口入口。普通文件沿用宿主文件系统及其版本观察，文档对象使用带版本的 `docio://` 地址。`DocumentResources` 按需回调 `DocumentService.derive` 和 `render`。
 
 ## 模块快速导航
 
 | 模块 | 文档 | 核心职责 | 主要源码入口 |
 | --- | --- | --- | --- |
-| 宿主接入、配置与展示 | [host-contracts.md](modules/host-contracts.md) | 统一 `Config` 与默认值、agent scope 工具覆写、参数与权限校验、写保护、窗口规划、搜索/大纲渲染、v5 合同 | `src/index.ts`, `src/config.ts`, `src/tool-registry.ts`, `src/host/`, `src/presentation/`, `src/resource-uri.ts`, `src/contracts.ts` |
-| 资源绑定与固定窗口阅读 | [resources-and-reading.md](modules/resources-and-reading.md) | 稳定别名与版本化挂载、阅读事实（告警/引用/单元）、统一目录/问题账本/单行源映射、PDF 原生整篇与单页提取、搜索与大纲、叶投影 | `src/document-resources.ts`, `src/resource-binding.ts`, `src/resource-window.ts`, `src/resource-index.ts`, `src/resource-projection.ts`, `src/reading-facts.ts`, `src/pdf-resources.ts`, `src/pdf-native-*.ts` |
+| 宿主接入、配置与展示 | [host-contracts.md](modules/host-contracts.md) | 统一 `Config` 与默认值、agent scope 工具覆写、参数与权限校验、写保护、窗口规划、搜索/大纲渲染、输入输出合同 | `src/index.ts`, `src/config.ts`, `src/tool-registry.ts`, `src/host/`, `src/presentation/`, `src/resource-uri.ts`, `src/contracts.ts` |
+| 资源、阅读视图与交付窗口 | [resources-and-reading.md](modules/resources-and-reading.md) | 稳定别名与版本化挂载、阅读事实（告警/引用/单元）、统一目录/问题账本/单行源映射、PDF 原生整篇与单页提取、搜索与大纲、叶投影 | `src/document-resources.ts`, `src/resource-binding.ts`, `src/view/`, `src/resource-window.ts`, `src/resource-index.ts`, `src/resource-projection.ts`, `src/reading-facts.ts`, `src/pdf-resources.ts`, `src/pdf-native-*.ts` |
 | 存储、服务与生命周期 | [storage-and-lifecycle.md](modules/storage-and-lifecycle.md) | Workspace 服务实例、只读快照、SingleFlight、LRU 缓存、跨进程锁、内容寻址 payload 树与内存解码缓存 | `src/workspace-services.ts`, `src/document-service.ts`, `src/resource-registry.ts`, `src/resource-payloads.ts`, `src/decoded-states.ts`, `src/cache.ts`, `src/paths.ts`, `src/addressed-files.ts`, `src/stored-text.ts` |
 | Office 结构提取与子进程 | [worker-and-parsing.md](modules/worker-and-parsing.md) | Node 子进程监督与 JSONL 协议、旧式 CFB/PPT/DOC 校验、PPTX 全文/单页/嵌入对象解析 | `src/worker-supervisor.ts`, `src/node-worker-launch.ts`, `src/node-worker-server.ts`, `src/office-worker*.ts`, `src/pptx-*.ts`, `src/legacy-*.ts`, `src/doc-binary-*.ts` |
 | Word 源图、投影与恢复 | [word-source-graph.md](modules/word-source-graph.md) | DOCX 流式构图、JSONL 源图存储、DOC 原始字段绑定与书签恢复、语义投影、按需证据窗口与布局页 | `src/word-*.ts`, `src/doc-*.ts` |
@@ -42,11 +44,11 @@ DSH tool (read / read_image / export)
 - **字体与符号**：`font-sfnt.ts`（SFNT/TTC/WOFF/WOFF2 解析）、`font-charset.ts`（字符集与跨区域别名）、`font-catalog.ts`（跨平台系统/用户字体索引）、`font-theme.ts`（DrawingML 主题字体）、`symbol-maps.ts`（锁定符号编码表）、`font-pua.ts` 与 `font-pua-policy.ts`（嵌入字面、名义映射与候选消歧）。`recovery-policy.ts` 记录请求的恢复模式、规则版本与决策性质。阅读配方将模式及规则版本绑定到具体文档版本，搜索、续读与阅读导出使用该版本的投影。
 - **表格与阅读语义**：`table-semantics.ts`、`reading-semantics.ts`、`grid.ts`、`cell-records.ts`、`table-records.ts`、`merge-sweep.ts`。
 - **图像容器与编码**：`sharp-runtime.ts`、`original-image.ts`、`image-delivery.ts`、`office-static-image.ts`、`office-bitmap.ts`、`office-gdiplus.ts`、`office-metafile-svg.ts`。
-- **底层容器与压缩**：`zip-inflate.ts`、`xlsx-zip.ts`、`opc-paths.ts`、`cfb-file.ts`、`cfb-directory.ts`、`xml-feed.ts`、`stored-text.ts`、`bounded-tasks.ts`。
+- **底层容器与压缩**：`zip-inflate.ts`、`xlsx-zip.ts`、`opc-paths.ts`、`cfb-file.ts`、`cfb-directory.ts`、`xml-types.ts`（XML 错误接口）、`xml-feed.ts`、`stored-text.ts`、`bounded-tasks.ts`。
 
 PDF 文字投影将字体编码、字形几何与绘图路径分别作为证据。Word 共用行内样式投影，演示稿在发布整篇阅读时折叠重复图片，逐页资源仍按源对象编号。标准 WMF 的逻辑窗口由图元记录解析。各条路径与证据字段分别见[固定窗口阅读](modules/resources-and-reading.md)、[Word 源图](modules/word-source-graph.md)、[演示稿解析](modules/worker-and-parsing.md)和[图元渲染](modules/images-and-office.md)。
 
 ## 类型与构建边界
 
-- **领域类型**：`config.ts`（`DocumentConfig`、`GridConfig`）、`service-types.ts`（来源、快照与服务调用）、`worker-types.ts`（JSONL 请求/应答）、`office-types.ts`（Office 适配边界）、`grid-types.ts`（工作簿与表格 IR）、`resource-types.ts`（文本/图像叶、告警、引用、窗口与导出 bundle）、`read-window-types.ts`（候选窗口与规范读值）。
+- **领域类型**：`config.ts`（`DocumentConfig`、`GridConfig`）、`service-types.ts`（来源、快照与服务调用）、`worker-types.ts`（JSONL 请求/应答）、`office-types.ts`（Office 适配边界）、`grid-types.ts`（工作簿与表格 IR）、`resource-types.ts`（文本/图像叶、告警、引用、窗口与导出 bundle）、`view/plan.ts`（定位与筛选）、`view/reading.ts`（绑定视图）、`view/result.ts`（分组结果）、`read-window-types.ts`（单资源窗口与导航）。
 - **构建产物**：Node 源码采用严格 TypeScript（`strict`、`noUncheckedIndexedAccess`、ES2022、NodeNext ESM）。开发构建输出模块化 ESM 到 `dist/`；生产构建通过 esbuild 独立打包 Host、CLI 及 5 个 Worker（`ebook-worker.js`、`xlsx-worker.js`、`word-worker.js`、`pdf-worker.js`、`office-worker.js`），第三方依赖保持 external，JSON 合同与符号表随包分发。

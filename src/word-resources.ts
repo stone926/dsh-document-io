@@ -654,7 +654,7 @@ export class WordResources {
       entryRefs.push(navigationReference('Original DOC field equations', 'text', this.registry.uri(state.mount, 'binary/fields/reading.txt')));
       if (!route.startsWith('binary/')) entryRefs.push(navigationReference('Original DOC main-story reading', 'text', this.registry.uri(state.mount, 'binary/reading.txt')));
     }
-    if ('references' in result) {
+    if (result.references) {
       const existing = new Set(result.references.map(reference => reference.uri));
       result.references.unshift(...entryRefs.filter(reference => !existing.has(reference.uri)));
     }

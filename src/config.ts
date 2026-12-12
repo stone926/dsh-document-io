@@ -21,6 +21,7 @@ export interface DocumentConfig {
   enableWorksheetRangeImages: boolean;
   documentReadBytes: number;
   readLimit: number;
+  maxContextLines: number;
   readMaxLineLength: number;
   lineWidth: number;
   readMaxBytes: number;
@@ -91,6 +92,7 @@ export const DEFAULT_CONFIG: Readonly<DocumentConfig> = Object.freeze({
   enableWorksheetRangeImages: true,
   documentReadBytes: 16384,
   readLimit: 2000,
+  maxContextLines: 2000,
   readMaxLineLength: 2000,
   lineWidth: 2000,
   readMaxBytes: 51200,
@@ -175,9 +177,11 @@ export const Config = Schema.object({
   enableWorksheetRangeImages: Schema.boolean().default(DEFAULT_CONFIG.enableWorksheetRangeImages)
     .description('Allow rendering exact worksheet cell ranges as images through the shared DSH Office Kit service.'),
   documentReadBytes: positiveInt(DEFAULT_CONFIG.documentReadBytes)
-    .description('Target byte budget for a default document read window when no explicit line limit is requested (bytes).'),
+    .description('Target byte budget for a default text read window when no explicit line limit is requested (bytes).'),
   readLimit: positiveInt(DEFAULT_CONFIG.readLimit)
     .description('Maximum number of lines returned by one read tool call.'),
+  maxContextLines: positiveInt(DEFAULT_CONFIG.maxContextLines)
+    .description('Maximum lines of search context on either side of a hit, independent of the response window.'),
   readMaxLineLength: positiveInt(DEFAULT_CONFIG.readMaxLineLength, 2)
     .description('Maximum length of a single projected reading line in UTF-16 code units (minimum 2).'),
   lineWidth: positiveInt(DEFAULT_CONFIG.lineWidth, MIN_LINE_WIDTH)
@@ -189,7 +193,7 @@ export const Config = Schema.object({
   maxDocumentPages: positiveInt(DEFAULT_CONFIG.maxDocumentPages)
     .description('Maximum number of pages or slides processed in one whole-document read or multi-page export.'),
   maxViewBytes: positiveInt(DEFAULT_CONFIG.maxViewBytes)
-    .description('Maximum byte size of a projected text reading view (bytes).'),
+    .description('Maximum bytes of a projected document view or one plain text line during search.'),
   maxArtifactBytes: positiveInt(DEFAULT_CONFIG.maxArtifactBytes)
     .description('Maximum cumulative byte size of artifacts produced by one parse, projection, or export operation (bytes).'),
   maxEmbeddedDepth: nonnegativeInt(DEFAULT_CONFIG.maxEmbeddedDepth)
@@ -294,6 +298,7 @@ export const Config = Schema.object({
 const POSITIVE_KEYS = [
   'documentReadBytes',
   'readLimit',
+  'maxContextLines',
   'readMaxLineLength',
   'lineWidth',
   'readMaxBytes',

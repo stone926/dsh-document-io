@@ -79,7 +79,7 @@ test('a bare embedded document uses its reading leaf even if the supplied name l
   const caps = { readLimit: 40 };
   for (const address of [resource, resource + '/', resource + '/reading.txt']) {
     assert.equal(parseReadRequest({ file_path: address, limit: 1 }, caps).kind, 'document-text');
-    assert.equal(parseReadRequest({ file_path: address, pattern: 'title' }, caps).kind, 'document-search');
+    assert.equal(parseReadRequest({ file_path: address, pattern: 'title' }, caps).plan.operation.kind, 'literal');
   }
   assert.equal(parseReadRequest({ file_path: resource + '/body/figures/1/image.png' }, caps).kind, 'document-image');
   assert.equal(parseReadRequest({ file_path: 'source.png' }, caps).kind, 'ordinary-image');

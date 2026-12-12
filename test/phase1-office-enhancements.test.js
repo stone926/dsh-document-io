@@ -211,7 +211,7 @@ async function hostHarness(t, { config = {}, provider } = {}) {
   return { ctx, directory, attachments, agent, call, service };
 }
 
-test('merged pages parameter handles single-page text, multi-page image, dpi validation and cross-tool guidance', async t => {
+test('pages handles ordered text leaves, multi-page images, dpi validation and cross-tool guidance', async t => {
   const h = await hostHarness(t);
   await writeFile(join(h.directory, 'multi.pdf'), await makePdf(['Page one alpha', 'Page two beta', 'Page three gamma']));
 
@@ -222,13 +222,31 @@ test('merged pages parameter handles single-page text, multi-page image, dpi val
   assert.ok(page2.value.lines.some(line => line.text.includes('Page two beta')));
 
   const multiText = await h.call('read', { file_path: 'multi.pdf', pages: '1-2' });
-  assert.equal(multiText.isError, true);
-  assert.equal(multiText.error.info.code, 'INVALID_ARGS');
-  assert.match(multiText.error.message, /text views accept a single page/);
+  assert.equal(multiText.isError, false, JSON.stringify(multiText.error));
+  assert.equal(multiText.value.kind, 'docio-view');
+  assert.deepEqual(multiText.value.groups.map(group => group.lines[0].number), [1, 1]);
+  assert.deepEqual(multiText.value.groups.map(group => group.lines[1].text), ['Page one alpha', 'Page two beta']);
+  assert.match(multiText.value.groups[1].file_path, /\/versions\/1\/pages\/2\/reading\.txt$/);
+  assert.equal(multiText.value.window.next, null);
 
-  const allText = await h.call('read', { file_path: 'multi.pdf', pages: 'all' });
-  assert.equal(allText.isError, true);
-  assert.equal(allText.error.info.code, 'INVALID_ARGS');
+  const allText = await h.call('read', { file_path: 'multi.pdf', pages: 'all', lines: '2', limit: 2 });
+  assert.equal(allText.isError, false, JSON.stringify(allText.error));
+  assert.deepEqual(allText.value.groups.map(group => group.lines[0].number), [2, 2]);
+  const next = JSON.parse(allText.content[0].text.match(/Next: (\{.*\})\)/)[1]);
+  assert.deepEqual(next, allText.value.window.next);
+  const finalPage = await h.call('read', next);
+  assert.equal(finalPage.isError, false, JSON.stringify(finalPage.error));
+  assert.deepEqual(finalPage.value.groups[0].lines.map(line => line.text), ['Page three gamma']);
+  const precise = await h.call('read', { file_path: finalPage.value.groups[0].file_path, lines: '2' });
+  assert.deepEqual(precise.value.groups[0].lines, finalPage.value.groups[0].lines);
+  const missingPage = await h.call('read', { file_path: 'multi.pdf', pages: '1,9', limit: 1 });
+  assert.equal(missingPage.isError, true);
+  assert.match(missingPage.error.message, /page.*1.*3/i);
+  const crossPage = await h.call('read', { file_path: 'multi.pdf', pages: '3,1-2,3', regex: 'beta', after: 4 });
+  assert.equal(crossPage.isError, false, JSON.stringify(crossPage.error));
+  assert.deepEqual(crossPage.value.groups.flatMap(group => group.lines.map(line => line.text)), ['Page two beta']);
+  const outline = await h.call('read', { file_path: 'multi.pdf', pages: '2-', view: 'outline' });
+  assert.deepEqual(outline.value.groups.map(group => group.lines[0].text), ['[page 2]', '[page 3]']);
 
   const textDpi = await h.call('read', { file_path: 'multi.pdf', dpi: 96 });
   assert.equal(textDpi.isError, true);
@@ -249,6 +267,37 @@ test('merged pages parameter handles single-page text, multi-page image, dpi val
   const badDpi = await h.call('read_image', { file_path: 'multi.pdf', pages: '1', dpi: 601 });
   assert.equal(badDpi.isError, true);
   assert.match(badDpi.error.message, /24 to 600/);
+});
+
+test('multi-sheet views respect workbook order, field boundaries, revisions and exact source addresses', async t => {
+  const h = await hostHarness(t);
+  const file_path = 'fields.xlsx';
+  await writeFile(join(h.directory, file_path), makeXlsx({ hiddenSheet: true }));
+  const args = { file_path, sheet: ['Hidden', 'Sheet1', 'Sheet1'], range: 'A1:B1' };
+  const first = await h.call('read', { ...args, limit: 1 });
+  assert.equal(first.isError, false, JSON.stringify(first.error));
+  const sheet = first.value.groups[0];
+  assert.match(sheet.file_path, /\/versions\/1\/sheets\/1\/ranges\/A1-B1\/reading\.txt$/u);
+  assert.equal(sheet.lines[0].text, 'A1=5 B1=10{=A1*4}');
+  const formula = await h.call('read', { ...args, field: 'formula', regex: '^=A1' });
+  assert.equal(formula.isError, false, JSON.stringify(formula.error));
+  const hits = formula.value.groups.flatMap(group => group.lines);
+  assert.deepEqual(hits.map(row => [row.cell, row.field]), [['B1', 'formula']]);
+  assert.match(formula.content[0].text, /B1 formula/u);
+  const value = await h.call('read', { ...args, field: 'value', pattern: 'A1' });
+  assert.deepEqual(value.value.groups.flatMap(group => group.lines), []);
+  const noCross = await h.call('read', { ...args, regex: '5.*A1' });
+  assert.deepEqual(noCross.value.groups.flatMap(group => group.lines), []);
+  assert.equal((await h.call('read', { ...args, sheet: ['Sheet1', 'Unknown'], limit: 1 })).isError, true);
+  await writeFile(join(h.directory, file_path), makeXlsx({ cachedB1: '10000' }));
+  const current = await h.call('read', { file_path, sheet: 'Sheet1', range: 'B1' });
+  assert.match(current.content[0].text, /B1=10000/u);
+  const old = await h.call('read', first.value.window.next);
+  assert.equal(old.isError, false, JSON.stringify(old.error));
+  assert.equal(old.value.groups.length, 1);
+  assert.match(old.value.groups[0].file_path, /\/versions\/1\/sheets\/2\//u);
+  assert.match(old.value.groups[0].label, /Hidden/u);
+  assert.match(old.content[0].text, /A1=99/u);
 });
 
 test('multi-page and whole-document PDF rendering returns ordered images, honors dpi, and enforces atomic budgets', async t => {
@@ -386,6 +435,14 @@ test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with m
   assert.equal(memoAll.value.images.length, 3);
   assert.equal(memoAll.value.unitTotal, 3);
   assert.match(memoAll.content[0].text, /docx rendered 3 images of 3 pages at 144 DPI/);
+
+  const conversions = calls.filter(([name]) => name === 'convert').length;
+  const memoText = await h.call('read', { file_path: 'memo.docx', pages: '3,1', regex: '^Word page' });
+  assert.equal(memoText.isError, false, JSON.stringify(memoText.error));
+  assert.deepEqual(memoText.value.groups.map(g => g.lines[0].text), ['Word page 1', 'Word page 3']);
+  assert.match(memoText.value.groups[1].file_path, /\/layout\/pages\/3\/reading\.txt$/u);
+  assert.match(memoText.content[0].text, /Derived Office layout/u);
+  assert.equal(calls.filter(([name]) => name === 'convert').length, conversions);
 
   const memoLowDpi = await h.call('read_image', { file_path: 'memo.docx', pages: '1,3', dpi: 72 });
   assert.equal(memoLowDpi.isError, false, JSON.stringify(memoLowDpi.error));

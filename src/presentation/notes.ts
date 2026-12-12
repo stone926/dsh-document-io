@@ -534,6 +534,7 @@ export function noteText(note: ReadingNote): string | undefined {
 }
 
 export interface NoteWindows {
+  selected?: (range: { start: number; end: number }) => boolean;
   first: number;
   last: number;
   units?: ReadingUnits;
@@ -550,11 +551,11 @@ function matchesWindow(alert: ResourceAlert, window: NoteWindows, visibleUnits: 
       return false;
     }
     if (alert.lines?.length) {
-      return alert.lines.some(range => rangeInWindow(range, window.first, window.last));
+      return alert.lines.some(range => window.selected?.(range) ?? rangeInWindow(range, window.first, window.last));
     }
     return true;
   }
-  if (alert.lines?.some(range => rangeInWindow(range, window.first, window.last))) {
+  if (alert.lines?.some(range => window.selected?.(range) ?? rangeInWindow(range, window.first, window.last))) {
     return true;
   }
   return !!alert.unit && alert.unit.kind === units?.kind && visibleUnits.has(alert.unit.index);

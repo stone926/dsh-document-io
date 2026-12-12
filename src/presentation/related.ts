@@ -25,6 +25,7 @@ export function relatedInWindow(
   first: number,
   last: number,
   visibleImageRoutes?: ReadonlySet<string>,
+  selected?: (range: { start: number; end: number }) => boolean,
 ): RelatedResource[] {
   const related = new Map<string, RelatedResource>();
   if (first > last) {
@@ -32,7 +33,7 @@ export function relatedInWindow(
   }
   for (const ref of references) {
     if (ref.status === 'available' && !ref.inline && ref.role === undefined && ref.scope !== 'document'
-      && ref.lines?.some(range => rangeInWindow(range, first, last))
+      && ref.lines?.some(range => selected?.(range) ?? rangeInWindow(range, first, last))
       && !isVisibleImageReference(ref, visibleImageRoutes)
       && !related.has(ref.uri)) {
       related.set(ref.uri, { label: ref.label, kind: ref.kind, uri: ref.uri });

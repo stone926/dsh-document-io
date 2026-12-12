@@ -7,6 +7,7 @@ import type {
   ResourceRenderResult, ResourceRenderBatchResult, PreparedExport, ImageLabel, ImageMetadata, ResourceAlert,
 } from './resource-types.js';
 import type { WindowCandidate } from './read-window-types.js';
+import type { DocumentAccess } from './view/resources.js';
 import { headingStarts, type FrozenReading, type ReadingProjection } from './reading-navigation.js';
 import { rm } from 'node:fs/promises';
 import { ResourceRegistry, parseResourceUri, hash, jsonBytes } from './resource-registry.js';
@@ -367,11 +368,29 @@ export class DocumentResources {
       }, sharedSignal);
     }, signal);
   }
-  async read(args: ServiceArgs): Promise<WindowCandidate> {
-    return this.readProjection(args, (state, route, resource, version, offset, limit, modelAddress) =>
-      windowCandidate(this, state, route, resource, offset, limit, version, modelAddress), true);
+  // A logical read can visit several leaves. Hold one authorized revision for the whole traversal.
+  async withReading<T>(input: ServiceArgs, work: (access: DocumentAccess) => Promise<T>): Promise<T> {
+    const bound = await this.bind({ ...input, intent: 'text' }, true);
+    const { args } = bound;
+    const at = (target: Pick<ServiceArgs, 'page' | 'selection'>) => ({ ...args, ...target });
+    return withRecoveryMode(args.recoveryMode ?? 'strict', () => work({
+      source: this.sourceDto(bound.state, bound.version, bound.useStableAlias),
+      sourceHash: bound.source.isArchived ? undefined : bound.state.source.sourceHash,
+      get pageCount() { return isWord(args.format) ? bound.state.word?.layout?.pageCount : bound.state.sourcePageCount ?? undefined; },
+      read: (target, offset, limit) => this.read({ ...at(target), offset, limit }, bound),
+      freeze: target => this.readNavigation({ ...at(target), offset: 1, limit: undefined }, bound),
+      sheetNames: async () => {
+        if (!isWorkbook(args.format)) fail('INVALID_ARGS', 'sheet applies only to XLS and XLSX workbooks.');
+        bound.state = await ensureWorkbookInventory(this, bound, args.signal);
+        return bound.state.workbook!.sheetNames;
+      },
+    }));
   }
-  async readNavigation(args: ServiceArgs): Promise<FrozenReading> {
+  async read(args: ServiceArgs, session?: BoundResource): Promise<WindowCandidate> {
+    return this.readProjection(args, (state, route, resource, version, offset, limit, modelAddress) =>
+      windowCandidate(this, state, route, resource, offset, limit, version, modelAddress), true, session);
+  }
+  async readNavigation(args: ServiceArgs, session?: BoundResource): Promise<FrozenReading> {
     return this.readProjection(args, (state, route, resource, version, _offset, _limit, modelAddress) => {
       const summary = readingSummary(this, state, route, resource, version, modelAddress);
       const scannedSheets = resource.workbookSheets?.map(sheet => sheet.name);
@@ -382,6 +401,7 @@ export class DocumentResources {
       return {
         ...summary,
         lines: resource.lines,
+        ...(session && { references: [...resource.references] }),
         headingStarts: headingStarts(resource),
         ...(resource.outlineLandmarks ? { outlineLandmarks: resource.outlineLandmarks } : {}),
         ...(hasSearchContext ? {
@@ -395,13 +415,13 @@ export class DocumentResources {
           },
         } : {}),
       };
-    });
+    }, false, session);
   }
   private async readProjection<Value extends FrozenReading | WindowCandidate>(
     args: ServiceArgs,
     project: (state: ResourceState, route: string, resource: TextResource, version: number,
       offset: number, limit: number, modelAddress?: Pick<BoundResource, 'useStableAlias'>) => Value,
-    windowed = false,
+    windowed = false, session?: BoundResource,
   ): Promise<Value> {
     const offset = positive(args.offset ?? 1, 'offset');
     const limit = positive(args.limit ?? this.config.readLimit, 'limit');
@@ -412,11 +432,12 @@ export class DocumentResources {
       const { state, resource, version } = await readVersionHistory(this.registry, args, address.mount, { offset, limit });
       return project(state, address.route, resource, version, offset, limit);
     }
-    const bound = await this.bind({ ...args, intent: 'text' }, true);
+    const bound = session ? { ...session, args } : await this.bind({ ...args, intent: 'text' }, true);
     const makeResult: ReadingProjection<Value> = (state, route, resource) => {
       const total = resource.lineWindow?.total ?? resource.lines.length;
-      if (offset > total + 1) fail('OFFSET_OUT_OF_RANGE', `Offset is beyond the ${total}-line selected view.`);
-      return { ...project(state, route, resource, bound.version, offset, limit, bound.args.modelRead ? bound : undefined),
+      if (session) session.state = state;
+      if (!session && offset > total + 1) fail('OFFSET_OUT_OF_RANGE', `Offset is beyond the ${total}-line selected view.`);
+      return { ...project(state, route, resource, bound.version, Math.min(offset, total + 1), limit, bound.args.modelRead ? bound : undefined),
         ...(!bound.source.isArchived && { sourceHash: state.source.sourceHash }) };
     };
     const result = await withRecoveryMode(bound.args.recoveryMode ?? 'strict', () =>
@@ -437,7 +458,7 @@ export class DocumentResources {
         if (reorder) result.sheetReorderedNote = reorder;
       }
     }
-    if ('references' in result) {
+    if (result.references) {
       result.references = result.references.map(reference => {
         if (reference.status !== 'available' || !reference.uri.startsWith('docio://')) return reference;
         const address = parseResourceUri(reference.uri);
@@ -455,7 +476,7 @@ export class DocumentResources {
   ): Promise<Value> {
     const { args } = bound;
     if (isEbook(args.format) && args.page !== undefined) fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks use reading order and line windows, without fixed physical pages. Omit pages and continue with offset/limit.');
-    if (args.page !== undefined && args.format !== 'pdf' && !isPresentation(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no reliable physical page text mapping; use view="image" with pages.');
+    if (args.page !== undefined && args.format !== 'pdf' && !isPresentation(args.format) && !isWord(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no reliable physical page text mapping; use view="image" with pages.');
     let state = bound.state;
     const workbook = isWorkbook(state.format);
     if (args.recalculate !== undefined && !workbook) {
@@ -467,7 +488,7 @@ export class DocumentResources {
     let route = parsedUri && !rootLevelUri
       ? parsedUri.route
       : args.page !== undefined
-        ? `${args.format === 'pdf' ? 'pages' : 'slides'}/${positive(args.page, 'page')}/reading.txt`
+        ? `${args.format === 'pdf' ? 'pages' : isWord(args.format) ? 'layout/pages' : 'slides'}/${positive(args.page, 'page')}/reading.txt`
         : `${basePrefix}${parsedUri ? parsedUri.route.replace(/^recalculated\//u, '') : 'reading.txt'}`;
     if (isWord(args.format)) return this.word.read(bound, route, project, window);
     if (args.format === 'pdf') return this.pdf.read(bound, route, project, window);

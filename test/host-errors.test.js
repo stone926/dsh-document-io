@@ -67,7 +67,9 @@ function harness(service = {}) {
       return file.subarray(offset, offset + length);
     },
   };
-  const ctx = { fs, get() {}, emit() {} };
+  fs.readText = async () => { throw new FsError('provider failure\nsecond line', 'FS_NOT_FOUND'); };
+  fs.processPath = target => target.displayPath;
+  const ctx = { fs, get() {}, emit() {}, workingDirectory: { async ensure(agent) { return agent.session.header.cwd; } } };
   const original = {
     description: 'Read text',
     parameters: { type: 'object', required: ['file_path'], properties: { file_path: { type: 'string' } } },
@@ -501,7 +503,7 @@ test('argument errors use the native wording and keep INVALID_ARGS', async () =>
     [h.read, { file_path: 'C:/work/a.pdf', limit: 0 }, 'limit must be a positive integer'],
     [h.read, { file_path: 'C:/work/a.pdf', limit: 41 }, 'limit must be less than or equal to 40'],
     [h.read, { file_path: 'C:/work/a.pdf', page: 1.5 }, 'page is not a declared argument; use pages (for example pages="3" or pages="1-5")'],
-    [h.read, { file_path: 'C:/work/a.pdf', pages: '0' }, 'pages must contain positive page numbers and closed ranges'],
+    [h.read, { file_path: 'C:/work/a.pdf', pages: '0' }, 'pages must contain positive numbers and ranges'],
     [h.read, { file_path: '  ' }, 'file_path must be a non-empty string'],
     [h.read, { file_path: 'C:/work/a.pdf', view: 'pixels' }, 'view must be auto, text, image or outline'],
     [h.read, { file_path: 'C:/work/a.pdf', detail: true }, '"detail" is not a declared argument'],
@@ -510,7 +512,7 @@ test('argument errors use the native wording and keep INVALID_ARGS', async () =>
     [h.read, null, 'arguments must be an object'],
     [h.read, ['C:/work/a.pdf'], 'arguments must be an object'],
     [h.image, undefined, 'arguments must be an object'],
-    [h.image, { file_path: 'C:/work/a.pdf', pages: '0' }, 'pages must contain positive page numbers and closed ranges'],
+    [h.image, { file_path: 'C:/work/a.pdf', pages: '0' }, 'pages must contain positive numbers and closed ranges'],
     [h.image, { file_path: 'C:/work/a.pdf', dpi: 10 }, 'dpi must be an integer from 24 to 600'],
     [h.exporter, 7, 'arguments must be an object'],
     [h.exporter, { file_path: 'C:/work/a.pdf', format: 'json', detailed: 1 }, '"detailed" is not a declared argument'],

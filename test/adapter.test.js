@@ -466,7 +466,7 @@ test('real registry exposes workbook selection and propagates canonical identity
   assert.equal(sourceOne.source.scope, sourceTwo.source.scope);
   assert.equal(sourceOne.source.world, sourceTwo.source.world);
   const schema = h.ctx.tools.schemas(h.main).find(tool => tool.name === 'read');
-  assert.equal(schema.parameters.properties.sheet.type, 'string');
+  assert.deepEqual(schema.parameters.properties.sheet.oneOf.map(option => option.type), ['string', 'array']);
   assert.equal(schema.parameters.properties.range.type, 'string');
   assert.equal(h.ctx.tools.schemas(h.main).find(tool => tool.name === 'read_image').parameters.properties.range.type, 'string');
   const result = await h.call('read', { file_path: 'book.xlsx', sheet: ' 预算 A ', range: '$a$1:$D$20' });
@@ -540,7 +540,7 @@ test('caller cancellation after attachment save retains the native cancellation 
   assert.match(result.error.message, /cancel/i, JSON.stringify(result));
 });
 
-test('real installed registry and FS: ordinary text behavior exactly delegates to original definition', async t => {
+test('provider-backed views preserve UTF-8 line numbering, empty files and native read cards', async t => {
   const h = await harness(t);
   for (const [name, content] of [['text.txt', 'one\r\ntwo\r\n'], ['empty.txt', ''], ['long.txt', 'x'.repeat(2500)]]) {
     await writeFile(join(h.directory, name), content);
@@ -548,10 +548,61 @@ test('real installed registry and FS: ordinary text behavior exactly delegates t
     const original = await h.call('read', { file_path: name }, {});
     const value = await h.original('read').execute({ file_path: name }, { agent: h.main, signal: new AbortController().signal });
     assert.equal(result.isError, false);
+    assert.equal(result.value.kind, 'docio-view');
     assert.deepEqual(result.content, h.original('read').output.render({ file_path: name }, value));
+    assert.deepEqual(result.meta.lines, value.lines);
     assert.equal(original.isError, true);
   }
   assert.equal(h.calls(), 0);
+});
+
+test('ordinary text is read by the view engine and produces a guarded edit observation', async t => {
+  const h = await harness(t, {}, { readLimit: 5 });
+  await writeFile(join(h.directory, 'example.ts'), 'let a = 0\r\nlet b = 1\r\n// marker\r\nlet b2 = 2\r\n');
+  const original = h.original('read');
+  const old = original.execute;
+  original.execute = () => assert.fail('plain files must not dispatch to the native read definition');
+  t.after(() => { original.execute = old; });
+  const args = { file_path: 'example.ts', regex: '^let b', before: 1, limit: 2 };
+  const result = await h.call('read', args);
+  assert.equal(result.isError, false, JSON.stringify(result.error));
+  assert.equal(result.value.kind, 'docio-view');
+  assert.deepEqual(result.value.groups[0].lines.map(l => [l.number, l.role]), [[1, 'context'], [2, 'hit']]);
+  assert.equal(result.meta.lang, 'ts');
+  assert.equal(result.meta.totalLines, 4);
+  assert.equal(h.ctx.tools.get('read', h.main).presentResult(args, result).card, 'read');
+  const next = result.value.window.next;
+  const second = await h.call('read', next);
+  assert.equal(second.isError, false, JSON.stringify(second.error));
+  assert.deepEqual(second.value.groups[0].lines.map(l => [l.number, l.role]), [[3, 'context'], [4, 'hit']]);
+  assert.equal(second.value.window.next, null);
+  assert.equal((await h.call('read', { ...next, regex: 'different' })).isError, true);
+  const changed = await h.call('edit', { file_path: 'example.ts', old_string: 'let a = 0', new_string: 'let a = 3' });
+  assert.equal(changed.isError, false, JSON.stringify(changed.error));
+  const stale = await h.call('read', next);
+  assert.equal(stale.isError, true);
+  assert.match(stale.error.message, /resume/i);
+  assert.equal(h.calls(), 0);
+});
+
+test('ordinary file selectors and Markdown headings preserve authored markup and physical line numbers', async t => {
+  const h = await harness(t);
+  await writeFile(join(h.directory, 'notes.md'), '# Intro\n[page 7]\n\n## Name\n<a>\nC++\n');
+  const read = async args => {
+    const response = await h.call('read', { file_path: 'notes.md', ...args });
+    assert.equal(response.isError, false, JSON.stringify(response.error));
+    return response.value.groups[0].lines.map(line => line.number);
+  };
+  assert.deepEqual(await read({ view: 'outline' }), [1, 4]);
+  assert.deepEqual(await read({ pattern: '[page 7]' }), [2]);
+  assert.deepEqual(await read({ regex: '^$' }), [3]);
+  assert.deepEqual(await read({ pattern: 'C++', context: 2, before: 0 }), [6]);
+  assert.deepEqual(await read({ lines: '5-,1-2,5', regex: 'page|^<', context: 3 }), [1, 2, 5, 6]);
+  assert.deepEqual(await read({ lines: '10-' }), []);
+  const absent = await h.call('read', { file_path: 'absent.txt' });
+  assert.equal(absent.isError, true);
+  const create = await h.call('write', { file_path: 'absent.txt', content: 'new' });
+  assert.equal(create.isError, false, JSON.stringify(create.error));
 });
 
 test('document canonical schema, complete windows, safe envelope and descendant scope agree', async t => {
@@ -1171,8 +1222,8 @@ test('ancestor tool unload/rebind removes revoked closures in root and descendan
   for (const scope of [h.main, child]) {
     const result = await h.call('read', { file_path: 'normal.txt' }, scope);
     assert.equal(result.isError, false, JSON.stringify(result.error));
-    assert.equal(result.value.lines.length, 1);
-    assert.equal(result.value.lines[0].text, 'new');
+    assert.equal(result.value.kind, 'docio-view');
+    assert.deepEqual(result.value.groups[0].lines.map(row => row.text), ['new', 'revision']);
     assert.match(h.ctx.tools.schemas(scope).find(tool => tool.name === 'read').parameters.properties.limit.description, /2000/);
   }
 });

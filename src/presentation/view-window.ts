@@ -1,0 +1,195 @@
+import type { AdapterCaps } from '../config.js';
+import { DocumentError } from '../errors.js';
+import type { SourceChangeNotice } from '../resource-types.js';
+import type { WindowCandidate } from '../read-window-types.js';
+import { continuation, type Position, type ViewPlan, type WindowRequest } from '../view/plan.js';
+import { project, type ViewLine } from '../view/project.js';
+import type { ViewResources, TextLeaf } from '../view/resources.js';
+import type { ViewGroup, ViewResult } from '../view/result.js';
+import { FORMULA_LEGEND_NOTE_CODE, prepareNotes, notesInWindow, selectNotes, renderNotes } from './notes.js';
+import { selectRelated, relatedInWindow, renderRelated } from './related.js';
+import { resourcePart } from './header.js';
+import { fitReadingExcerpt } from './excerpt.js';
+import { escapeReadingLine, numberedLineBytes } from './text.js';
+import { renderView } from './view.js';
+import type { DocumentDisclosureFlags } from './window.js';
+
+type Evidence = Pick<WindowCandidate, 'source' | 'route' | 'root' | 'alerts' | 'facts' | 'part' | 'units' | 'diagnosticsRoute'>
+  & Partial<Pick<WindowCandidate, 'references'>>;
+
+interface Draft {
+  path: string;
+  index: number;
+  total: number;
+  lines: ViewLine[];
+  evidence?: Evidence;
+}
+
+function groupOf(leaf: TextLeaf, lines: ViewLine[]): Draft {
+  const result: Draft = { path: leaf.path, index: leaf.index, total: leaf.totalLines, lines };
+  if (leaf.kind === 'document') {
+    const { source, route, root, alerts, facts, part, units, diagnosticsRoute, references } = leaf.reading;
+    result.evidence = { source, route, root, alerts, facts, part, units, diagnosticsRoute, references };
+  }
+  return result;
+}
+
+// Sparse windows use membership, never the bounding box of the delivered lines.
+function intersects(lines: readonly ViewLine[], { start, end }: { start: number; end: number }): boolean {
+  let lo = 0, hi = lines.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (lines[mid]!.number < start) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < lines.length && lines[lo]!.number <= end;
+}
+
+function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<string>,
+  disclosure?: DocumentDisclosureFlags): ViewGroup {
+  const { evidence } = draft;
+  const group: ViewGroup = { file_path: draft.path, totalLines: draft.total, lines, notes: [] };
+  if (!lines.length && plan.lines[0]!.start > draft.total) group.outside = true;
+  if (!evidence) return group;
+  const { source, part, units, facts, route, root, references } = evidence;
+  const label = resourcePart(evidence);
+  if (label) group.label = label;
+  function once(key: string, note: string) {
+    if (shown.has(key)) return;
+    group.notes.push(note);
+    shown.add(key);
+  }
+  if (route.startsWith('layout/pages/') && lines[0]?.number !== 1) {
+    once('layout', '(Derived Office layout. Source-object mapping unknown.)');
+  }
+  if (facts.converted) once('conversion', '(Read through a converted ' + facts.converted.toUpperCase() + ' copy.)');
+  if (facts.recalculated) once('recalculated', '(Recalculated values.)');
+  const first = lines[0]?.number ?? 1, last = lines.at(-1)?.number ?? 0;
+  const selected = (range: { start: number; end: number }) => lines.length ? intersects(lines, range)
+    : !group.outside && plan.lines.some(part => part.end >= range.start && part.start <= range.end);
+  // Scope alerts before aggregation: page-level text-layer warnings become a
+  // single document note during preparation and lose their individual units.
+  const visible = units && { ...units, spans: units.spans.filter(s => selected({ start: s.startLine, end: s.endLine })) };
+  const indices = new Set(visible?.spans.map(span => span.unit));
+  const alerts = evidence.alerts.filter(alert => (!alert.lines?.length || alert.lines.some(selected))
+    && (!alert.unit || alert.unit.kind !== visible?.kind || indices.has(alert.unit.index)));
+  const pool = prepareNotes(alerts, { format: source.format, part, unitTotal: facts.unitTotal });
+  const notes = notesInWindow(pool, { first, last, part, selected, showDocument: true,
+    showFormulaLegend: disclosure?.formulaLegend !== false && !shown.has(FORMULA_LEGEND_NOTE_CODE),
+    visibleImageUnits: disclosure?.visibleImageUnits,
+    units: visible });
+  const picked = selectNotes(notes, pool.diagnostics, evidence.diagnosticsRoute);
+  if (picked.notes.some(note => note.code === FORMULA_LEGEND_NOTE_CODE)) shown.add(FORMULA_LEGEND_NOTE_CODE);
+  group.notes.push(...renderNotes(picked.notes, picked.omitted));
+  if (facts.quality === 'known-loss' && !picked.notes.length) group.notes.push('(Known losses in this reading.)');
+  if (references?.length) {
+    const related = selectRelated(root, relatedInWindow(references, first, last, disclosure?.visibleImageRoutes, selected));
+    const note = renderRelated(root, related.related, related.omitted);
+    if (note) group.notes.push(note);
+  }
+  return group;
+}
+
+function outputLine(row: ViewLine, caps: AdapterCaps, plain: boolean): ViewLine {
+  let text = row.text;
+  if (plain && row.role !== 'hit' && text.length > caps.readMaxLineLength) {
+    let end = caps.readMaxLineLength;
+    if (/[\uD800-\uDBFF]/u.test(text[end - 1]!)) end--;
+    text = text.slice(0, end) + '... (line truncated to ' + end + ' chars)';
+  }
+  return { ...row, ...escapeReadingLine({ number: row.number, text }) };
+}
+
+export interface ViewWindowOptions extends WindowRequest {
+  caps: AdapterCaps;
+  signal: AbortSignal;
+  notice?: SourceChangeNotice;
+  disclosure?: DocumentDisclosureFlags;
+}
+
+export async function planViewWindow(resources: ViewResources, plan: ViewPlan, options: ViewWindowOptions): Promise<ViewResult> {
+  const { caps, signal } = options;
+  const resume = continuation(plan, options, resources.replayPath, resources.identity);
+  const limit = options.limit ?? caps.readLimit;
+  const target = options.limit === undefined ? Math.min(caps.documentReadBytes, caps.readMaxBytes) : caps.readMaxBytes;
+  const drafts: Draft[] = [];
+  let bytes = 0, count = 0, slots = 0;
+  let pending: Position | undefined;
+  let stop: ViewResult['window']['stop'] = 'end';
+  for await (const leaf of resources.open(resume.start)) {
+    signal.throwIfAborted();
+    const from = leaf.index === resume.start.leaf ? resume.start.line : 1;
+    const lines: ViewLine[] = [];
+    for await (const projected of project(leaf, plan, from, limit, signal)) {
+      const row = outputLine(projected, caps, leaf.kind === 'file');
+      const size = numberedLineBytes(row);
+      if (count >= limit || (count && bytes + size > target)) {
+        pending = { leaf: leaf.index, line: row.number };
+        stop = count >= limit ? 'limit' : target === caps.readMaxBytes ? 'cap' : 'window';
+        break;
+      }
+      bytes += size;
+      count++;
+      lines.push(row);
+    }
+    if (leaf.kind === 'file') await leaf.finish();
+    if (lines.length || !pending) {
+      drafts.push(groupOf(leaf, lines));
+      slots += Math.max(1, lines.length);
+      if (leaf.kind === 'document') bytes += Buffer.byteLength(leaf.path) + 24;
+    }
+    if (pending) break;
+    if (leaf.kind === 'document' && leaf.hasNext && (count >= limit || bytes >= target)) {
+      pending = { leaf: leaf.index + 1, line: 1 };
+      stop = count >= limit ? 'limit' : 'window';
+      break;
+    }
+  }
+  signal.throwIfAborted();
+  if (!slots) throw new DocumentError('INVALID_ARGS', 'The resume position is outside this view.');
+  const { operation } = plan;
+  const { source, path } = resources;
+
+  // Each empty resource also consumes a slot so that a run of empty pages can make progress.
+  function assemble(take: number): ViewResult {
+    const groups: ViewGroup[] = [];
+    const shown = new Set<string>();
+    let next = pending;
+    for (const draft of drafts) {
+      const size = Math.max(1, draft.lines.length);
+      if (take) groups.push(present(draft, draft.lines.slice(0, take), plan, shown, options.disclosure));
+      if (take < size) {
+        next = { leaf: draft.index, line: draft.lines[take]?.number ?? 1 };
+        break;
+      }
+      take -= size;
+    }
+    return {
+      kind: 'docio-view', schemaVersion: 6, path, ...(source && { source }), ...options.notice,
+      mode: operation.kind, ...('pattern' in operation && { query: operation.pattern }),
+      groups, window: { stop: next === pending ? stop : 'cap', next: next ? resume.next(next) : null },
+    };
+  }
+  const width = (value: ViewResult) => Buffer.byteLength(renderView(value));
+  const all = assemble(slots);
+  if (width(all) <= caps.readMaxBytes) return all;
+  let low = 0, high = slots;
+  let best: ViewResult | undefined;
+  while (high - low > 1) {
+    const n = Math.floor((low + high) / 2);
+    const value = assemble(n);
+    if (width(value) > caps.readMaxBytes) high = n;
+    else { low = n; best = value; }
+  }
+  if (best) return best;
+  const minimum = assemble(1);
+  const first = minimum.groups[0]!.lines[0];
+  if (first) {
+    const excerpt = fitReadingExcerpt(first, caps.readMaxBytes - width(minimum) + numberedLineBytes(first));
+    if (excerpt) {
+      first.text = excerpt.text;
+      if (width(minimum) <= caps.readMaxBytes) return minimum;
+    }
+  }
+  throw new DocumentError('DOCUMENT_TOO_LARGE', 'The output byte limit cannot hold this reading and its continuation.');
+}

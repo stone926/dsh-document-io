@@ -92,7 +92,7 @@ try {
     'dist/contracts/export-arguments-v6.schema.json',
     'dist/contracts/export-v6.schema.json',
     'dist/contracts/grid-v5.schema.json',
-    'dist/contracts/read-arguments-v5.schema.json',
+    'dist/contracts/read-arguments-v6.schema.json',
     'dist/contracts/read-v5.schema.json',
   ]);
   assert.equal(files.some(name => /^(src|test|docs|node_modules|\.local|\.agents)\//.test(name) || /(?:^|\/)(?:\.env(?:\.|$)|__pycache__|\.venv|.*\.map$)/.test(name)), false, 'Development or private files entered the package');

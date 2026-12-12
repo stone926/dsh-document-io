@@ -1,4 +1,4 @@
-# 资源与固定窗口阅读
+# 资源、阅读视图与交付窗口
 
 ## 源码导航
 
@@ -7,17 +7,28 @@
 | 资源协调、绑定与版本索引 | [document-resources.ts](../../src/document-resources.ts)、[resource-binding.ts](../../src/resource-binding.ts)、[resource-index.ts](../../src/resource-index.ts)、[version-list.ts](../../src/version-list.ts)、[embedded-office-resources.ts](../../src/embedded-office-resources.ts) | [resources-v4.test.js](../../test/resources-v4.test.js)、[alias-revisions.test.js](../../test/alias-revisions.test.js)、[version-list.test.js](../../test/version-list.test.js)、[virtual-resource-system.test.js](../../test/virtual-resource-system.test.js) |
 | 阅读事实、语义告警与窗口候选 | [reading-facts.ts](../../src/reading-facts.ts)、[reading-semantics.ts](../../src/reading-semantics.ts)、[reading-navigation.ts](../../src/reading-navigation.ts)、[resource-window.ts](../../src/resource-window.ts)、[resource-projection.ts](../../src/resource-projection.ts) | [core-facts.test.js](../../test/core-facts.test.js)、[core-facts-regressions.test.js](../../test/core-facts-regressions.test.js) |
 | PDF 原生文字提取与页级路由 | [pdf-worker-client.ts](../../src/pdf-worker-client.ts)、[pdf-worker.ts](../../src/pdf-worker.ts)、[pdf-resources.ts](../../src/pdf-resources.ts)、[pdf-routes.ts](../../src/pdf-routes.ts)、[pdf-reading-artifact.ts](../../src/pdf-reading-artifact.ts)、[pdf-native-*.ts](../../src/pdf-native-extraction.ts)、[pdfium-engine*.ts](../../src/pdfium-engine.ts) | [pdf-document-reading.test.js](../../test/pdf-document-reading.test.js)、[pdf-native-projection.test.js](../../test/pdf-native-projection.test.js)、[pdf-native-service.test.js](../../test/pdf-native-service.test.js)、[pdfium-public-reading.test.js](../../test/pdfium-public-reading.test.js) |
+| 文本视图与来源映射 | [plan.ts](../../src/view/plan.ts)、[reading.ts](../../src/view/reading.ts)、[resources.ts](../../src/view/resources.ts)、[project.ts](../../src/view/project.ts)、[context.ts](../../src/view/context.ts) | [reading-view.test.js](../../test/reading-view.test.js)、[phase1-office-enhancements.test.js](../../test/phase1-office-enhancements.test.js) |
+| 文件行流与窗口交付 | [text-resource.ts](../../src/host/text-resource.ts)、[reading.ts](../../src/presentation/reading.ts)、[view-window.ts](../../src/presentation/view-window.ts)、[view.ts](../../src/presentation/view.ts) | [adapter.test.js](../../test/adapter.test.js)、[host-contract.test.js](../../test/host-contract.test.js) |
 
 ## 来源绑定与版本寻址
 
 - 文档以文件名别名挂载（`docio://<alias>/<route>`，默认叶为 `reading.txt`）；同工作区内按 `sourceIdentity` + `world`（PDF 另含 `scope`）分配别名，同名文件以父目录或序号消歧。
 - 每个公开别名维护递增整数版本并指向对应的私有 mount：
-  - 首次观察到来源字节变化前，返回地址保持未版本化别名；变化之后默认返回锁定版本号的地址（`docio://<alias>/versions/<N>/<route>`）。
+  - 首次观察到来源字节变化前，单叶响应的展示地址可保持未版本化别名；变化之后默认返回锁定版本号的地址（`docio://<alias>/versions/<N>/<route>`）。
   - `docio://<alias>/versions` 分页列出已提交版本（含状态、触发原因、观测时间、字节大小、短 SHA-256、单元计数与版本根 URI），仅做来源权限探测与索引读取，不触发解析。
 - 绑定状态包含阅读配方（`ReadingRecipe`：`version`、行宽、`renderDpi`、`officeInputPolicy`、`grid`、后端指纹及 Office 代次）。恢复模式和字符规则版本也属于配方。从原路径或当前别名访问时，模式切换登记下一版。旧版入口按冻结的配方派生内容，窗口从首次阅读起便返回带版本号的续读地址。
 - PPTX、Word 与 XLSX 中的嵌入 Office/PDF 文档（支持 `pptx`、`ppt`、`docx`、`doc`、`xls`、`xlsx`、`pdf`，含 `Ole10Native`、`Package` 与 CFB `CONTENTS` 流解包）挂载在 `<parent>/embedded/<name>`，递归深度受 `maxEmbeddedDepth`（默认 `4`）控制，在 `parseResourceUri` 与提取层共享校验，访问时重新授权最外层来源。嵌入别名按 `L1 原文件名 → L2 包内文档标题 → L3 宿主对象非默认标题 → L4 非默认工作表名` 依次选取，无有效语义名时使用首次内容的 6 位短指纹；挂载前做大小写不敏感重名检测，不重名直接挂载，重名追加自增序号（`-2`、`-3`），并在注册表持久化 `identity → alias` 指针，同一嵌入件后续内容变化时沿用原挂载别名递增版本号而不重命名。
 - `parseResourceUri` 将合法 URI 归类为三级节点（Level A 文档/版本/嵌入/基线根、Level B 结构单元/对象容器、Level C 终端叶），折叠路由段多余连续斜线，并对 `<mount>` 中的未编码空格与括号执行幂等重编码匹配；图像叶多 DPI 变体按 `dpi` 保存在 `ImageResource.variants` 中，公开路由统一为规范 `<base>/image.png`。
 - 持久化注册表目录（`.agents/docio/resources-v7`）由 `ResourceRegistry` 按 `resourceStoreMaxBytes`（默认 `2 GiB`，`0` 关闭）执行增量 LRU 回收：超出容量时跳过加锁及当前受保护的 mount 并淘汰最久未使用的 `r_<hex>` 目录（保留 `id-*`/`claim-*` 语义别名指针），后续访问已淘汰来源的原路径时自动重建新 mount。
+
+## 文本查询的执行
+
+1. `planView` 解析结构选择、叶内行区间、查询方式及上下文。`parseIntervals` 与 `mergeRanges` 将编号列表归并为升序闭区间。`-M` 从 1 开始，`N-` 延伸至末尾。显式选页使用页内行号，显式工作表或矩形使用对应叶的行号。整篇查询的行号来自整篇正文。
+2. `withDocumentView` 按视图所需的数据打开资源。单叶连续正文使用 `WindowCandidate`，单叶字面搜索和大纲使用 `FrozenReading`。组合视图通过 `WorkspaceServices.withReading` 在一次来源快照与版本绑定中访问 `DocumentAccess`。页数取自绑定状态或首个选中单元，表名由工作簿清单解析。各叶按页序或工作簿顺序打开。Word 页号对应 `layout/pages/N/reading.txt` 的排版文字层。
+3. 普通文本通过 `withTextResource` 提供一个文件叶。已知大小不超过 `readMaxBytes` 时调用 `fs.readText`，其余由 `fs.streamText` 解码。行按 LF 划分，移除行尾 CR，最后一个换行符后不额外生成空行。窗口满后继续计数，正文预览受 `readMaxLineLength` 约束，搜索输入单行受 `maxViewBytes` 约束。
+4. `createSearch` 产生带行号和跨行终点的命中。文档字面搜索使用归一化变体，正则使用 RE2JS 的左端最长匹配，在主要语义片段中独立执行。工作表按值、公式、批注、链接分别匹配。文件直接匹配物理行，文件大纲提取以一至六个 `#` 开头的 Markdown 标题。`ContextExpansion` 在每段选区内合并前后文，文档单元和备注块划分扩展边界。
+5. `deliverWindow` 对连续正文、导航及资源序列选用相应窗口规划器。`planViewWindow` 合计所有资源的行数并按完整 UTF-8 响应复核预算。分组保存来源地址、总行数、原行号、正文或命中角色和窗口告警。单元格命中还标明 A1 及字段。跨选区缺口保留原行号。
+6. 分组结果的 `window.next` 是可直接调用的参数对象。`resume` 包含叶序号、下一个待交付行号和摘要，摘要覆盖规范查询、版本身份和位置，`limit` 单独生效。恢复时在原选区内回看后文半径及最大跨行跨度所需的候选起点，仅交付剩余行。文档指向固定版本，普通文本重新核对 provider 目标与版本。
 
 ## 结构化阅读事实与窗口候选
 
@@ -30,8 +41,8 @@
 | 单元 `TextUnits` | `kind` (`page`/`slide`/`sheet`/`section`), `total`, `spans`, `exact` | 标识窗口所处的文档单元范围及大纲起点 |
 
 - `resource-projection.ts` 在长行折行时同步重映射块、单元跨度和引用行号；`resource-index.ts` 在紧凑 `source-map.json` 中透传合并块的 `mergedBlockIds` 与联合外包框。
-- `resource-window.ts` 生成 `WindowCandidate`，按 `offset`/`limit`/`readMaxBytes` 截取正文行、附带跨表格/工作表续读表头上下文、并返回下一次续读的 `window.next.file_path` 与 `offset`；整篇阅读窗口中，`presentation/notes.ts` 将同一告警码、同一单元类型且参数一致的跨单元（`page` / `slide` / `section`）注记聚合为带页码范围的单条注记（同时保留 PDF 单页多原因解码摘要），并在 `view="image", pages="..."` 建议中保持合法页选上限。
-- `readNavigation` 为 `pattern` 搜索与 `view="outline"` 提供冻结叶全行序列、单元跨度与标题起点；搜索做 NFKC 与大小写折叠、跨行软连接、PDF 软连字符及电子书注音双匹配，命中行保持原行号。
+- `resource-window.ts` 生成 `WindowCandidate`，按 `offset`/`limit`/`readMaxBytes` 截取正文行、附带跨表格/工作表续读表头上下文、由 `presentation/window.ts` 生成下一次续读的 `window.next.file_path` 与 `offset`；整篇阅读窗口中，`presentation/notes.ts` 将同一告警码、同一单元类型且参数一致的跨单元（`page` / `slide` / `section`）注记聚合为带页码范围的单条注记（同时保留 PDF 单页多原因解码摘要），并在 `view="image", pages="..."` 建议中保持合法页选上限。
+- `readNavigation` 为 `pattern`、`regex` 搜索与 `view="outline"` 提供冻结叶全行序列、单元跨度与标题起点；字面搜索做 NFKC 与大小写折叠、跨行软连接、PDF 软连字符及电子书注音双匹配，命中行保持原行号。
 
 ## PDF 原生文字管线
 

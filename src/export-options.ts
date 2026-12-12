@@ -1,3 +1,4 @@
+import { pageNumbers, parseIntervals } from './view/intervals.js';
 import { DocumentError, sizeBudgetError } from './errors.js';
 
 function invalid(message: string, stage = 'export'): never {
@@ -22,21 +23,7 @@ export function parsePageSelection(value: unknown, maximum = 200, stage = 'expor
 
 export function parsePages(value: unknown, maximum = 200, stage = 'export'): number[] | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== 'string' || !value.trim() || value.length > 4096) {
-    invalid('pages must be a 1-based selection such as "3" or "1,3-5"', stage);
-  }
-  const pages = new Set<number>();
-  for (const part of value.split(',')) {
-    const match = /^\s*([1-9]\d*)(?:\s*-\s*([1-9]\d*))?\s*$/.exec(part);
-    if (!match) invalid('pages must contain positive page numbers and closed ranges', stage);
-    const start = Number(match[1]), end = Number(match[2] ?? match[1]);
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start || end - start + 1 > maximum) {
-      invalid(`pages must be increasing ranges selecting at most ${maximum} pages`, stage);
-    }
-    for (let page = start; page <= end; page++) pages.add(page);
-    if (pages.size > maximum) invalid(`pages must select at most ${maximum} pages`, stage);
-  }
-  return [...pages].sort((a, b) => a - b);
+  return pageNumbers(parseIntervals(value, 'pages', stage, true), maximum, stage);
 }
 
 export function allImagePages(pageCount: number | undefined, maximum: number, stage = 'export'): number[] {

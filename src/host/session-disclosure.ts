@@ -77,6 +77,7 @@ export interface PendingDelivery {
   hasSourceChanged?: boolean;
   hasVersionHistoryHelp?: boolean;
   lineSpan?: LineSpan;
+  view?: boolean;
   onDelivered?: () => void;
 }
 
@@ -92,14 +93,15 @@ const COMPACTION_EVENT_TYPES = new Set([
 
 const RESET_AGENT_SOURCES = new Set(['compact', 'clear', 'resume']);
 
-const ROOT_HEADER_PATTERN = /\(([^\n()]*); root docio:\/\/([^\s)]+)\)/u;
-const FOOTER_URI_PATTERN = /file_path="docio:\/\/([^"\s]+)"/u;
-const IMAGE_HEADER_URI_PATTERN = /; docio:\/\/([^\s)]+)\)/u;
+const ROOT_HEADER_PATTERN = /^\(([^\n]*); root docio:\/\/([^\s)]+)\)$/mu;
+const FOOTER_URI_PATTERN = /^\([^\n]*file_path="docio:\/\/([^"\s]+)"/mu;
+const IMAGE_HEADER_URI_PATTERN = /^\([^\n]*; docio:\/\/([^\s)]+)\)$/mu;
 const SINGLE_IMAGE_PATTERN = /\([^()\n]*?(?: at ([1-9]\d*) DPI)?; docio:\/\/([^\s)]+)\)/u;
 const BATCH_IMAGE_HEADER_PATTERN = /\([^()\n]*?(?: at ([1-9]\d*) DPI)?; root docio:\/\/([^\s)]+)\)/u;
 const BATCH_IMAGE_ITEM_PATTERN = /; ([^\s)]+)\)$/u;
 const UNIT_IMAGE_ROUTE_PATTERN = /^(?:layout\/)?(pages|slides)\/([1-9]\d*)\/image\.png$/u;
-const NUMBERED_LINE_PATTERN = /^([1-9]\d*): /gmu;
+const SOURCE_LINE = /^\(Source file_path="docio:\/\/([^"\s]+)"(?:, .*)?\)$/u;
+const VIEW_HEADER = /^\([a-z0-9]+ (text|outline|literal|regex)\b.* view; root docio:\/\/([^\s)]+)\)$/mu;
 const DOC_FACT_HINT = /\b(?:\d+ (?:pages?|slides?|sheets?|sections?)|read through a converted |visual (?:object|asset)|drawing|without text layer|known losses)\b/u;
 
 function emptyFacts(): SessionFacts {
@@ -195,8 +197,16 @@ function addLineSpan(facts: SessionFacts, mount: string, version: number | undef
   if (span.start > span.end) return;
   const key = `${mount}\0${version ?? 0}\0${route}`;
   const list = facts.seenLineRanges.get(key) ?? [];
-  list.push(span);
-  if (list.length > 32) list.shift();
+  let first = list.length;
+  while (first && list[first - 1]!.end >= span.start - 1) first--;
+  let next = first;
+  let { start, end } = span;
+  while (next < list.length && list[next]!.start <= end + 1) {
+    start = Math.min(start, list[next]!.start);
+    end = Math.max(end, list[next]!.end);
+    next++;
+  }
+  list.splice(first, next - first, { start, end });
   facts.seenLineRanges.set(key, list);
 }
 
@@ -282,6 +292,23 @@ function factKey(mount: string, version: number | undefined, routeOrBasis: strin
   return `${mount}\0${version ?? 0}\0${basis}`;
 }
 
+function recordDeliveredLines(facts: SessionFacts, text: string, mount: string, version: number | undefined,
+  single?: { route: string; bounds?: LineSpan }): void {
+  let route = single?.route;
+  for (const line of text.split('\n')) {
+    if (!single && line.startsWith('(Source ')) {
+      const body = SOURCE_LINE.exec(line)?.[1];
+      const address = body ? parseDocioBody(body) : undefined;
+      route = address && address.mount === mount && address.version === version ? address.route : undefined;
+      continue;
+    }
+    if (!route || /… \(line truncated: \d+ of \d+ chars\)$/u.test(line)) continue;
+    const number = Number(/^([1-9]\d*): /u.exec(line)?.[1]);
+    if (!Number.isSafeInteger(number) || single?.bounds && (number < single.bounds.start || number > single.bounds.end)) continue;
+    addLineSpan(facts, mount, version, route, { start: number, end: number });
+  }
+}
+
 function absorbFromPending(
   facts: SessionFacts,
   text: string,
@@ -291,6 +318,13 @@ function absorbFromPending(
   if (!text.includes('<content>')) return false;
   if (pending.hasSourceChanged && !text.includes('(Note: The document content has changed.)')) {
     return false;
+  }
+  if (pending.view) {
+    const header = VIEW_HEADER.exec(text);
+    const root = header && parseDocioBody(header[2]!);
+    if (!root || root.mount !== pending.mount || root.version !== pending.version) return false;
+    absorbLegends(facts, text);
+    if (header[1] === 'text') recordDeliveredLines(facts, text, pending.mount, pending.version);
   }
   addSeenVersion(facts, pending.mount, pending.version);
   if (pending.hasVersionHistoryHelp && text.includes('/versions')) {
@@ -343,20 +377,30 @@ function absorbFromPending(
   if (pending.hasRecalcFormulaLegend && text.includes('recalculatedValue{=FORMULA}')) {
     facts.recalcFormulaLegend = true;
   }
-  if (pending.lineSpan && text.includes(`${pending.lineSpan.start}: `)) {
-    addLineSpan(facts, pending.mount, pending.version, pending.route, pending.lineSpan);
+  if (pending.lineSpan) {
+    recordDeliveredLines(facts, text, pending.mount, pending.version, { route: pending.route, bounds: pending.lineSpan });
   }
   return true;
 }
 
+function absorbLegends(facts: SessionFacts, text: string) {
+  if (/^(?:\(Note: |[1-9]\d*: \[)Formulas shown as cachedValue\{=FORMULA\}/mu.test(text)) facts.formulaLegend = true;
+  if (/^(?:\(Note: |[1-9]\d*: \[)Formulas shown as recalculatedValue\{=FORMULA\}/mu.test(text)) facts.recalcFormulaLegend = true;
+}
+
 function absorbFromText(facts: SessionFacts, text: string, blocks?: readonly ContentBlock[]): void {
   if (!text.includes('<content>') || !text.includes('docio://')) return;
-  if (text.includes('cachedValue{=FORMULA}')) facts.formulaLegend = true;
-  if (text.includes('recalculatedValue{=FORMULA}')) facts.recalcFormulaLegend = true;
-  if (text.includes('List versions ') && text.includes('/versions')) {
-    facts.versionHistoryHelpShown = true;
+  if (/^\(List versions .*\/versions/mu.test(text)) facts.versionHistoryHelpShown = true;
+  const view = VIEW_HEADER.exec(text);
+  if (view) {
+    const root = parseDocioBody(view[2]!);
+    if (root) {
+      absorbLegends(facts, text);
+      addSeenVersion(facts, root.mount, root.version);
+      if (view[1] === 'text') recordDeliveredLines(facts, text, root.mount, root.version);
+    }
+    return;
   }
-
   const rootMatch = ROOT_HEADER_PATTERN.exec(text);
   const footerMatch = FOOTER_URI_PATTERN.exec(text);
   const imageMatch = !rootMatch ? IMAGE_HEADER_URI_PATTERN.exec(text) : null;
@@ -366,6 +410,7 @@ function absorbFromText(facts: SessionFacts, text: string, blocks?: readonly Con
 
   const mount = parsedRoot?.mount ?? parsedFooter?.mount ?? parsedImage?.mount;
   if (!mount) return;
+  absorbLegends(facts, text);
   const version = parsedFooter?.version ?? parsedRoot?.version ?? parsedImage?.version ?? 1;
   addSeenVersion(facts, mount, version);
 
@@ -390,18 +435,7 @@ function absorbFromText(facts: SessionFacts, text: string, blocks?: readonly Con
     }
   }
 
-  let minLine = Infinity;
-  let maxLine = 0;
-  NUMBERED_LINE_PATTERN.lastIndex = 0;
-  let lineMatch: RegExpExecArray | null;
-  while ((lineMatch = NUMBERED_LINE_PATTERN.exec(text)) !== null) {
-    const num = Number(lineMatch[1]!);
-    if (num < minLine) minLine = num;
-    if (num > maxLine) maxLine = num;
-  }
-  if (minLine <= maxLine) {
-    addLineSpan(facts, mount, version, route, { start: minLine, end: maxLine });
-  }
+  if (!isNav) recordDeliveredLines(facts, text, mount, version, { route });
 }
 
 function setBounded<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {

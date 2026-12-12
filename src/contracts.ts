@@ -1,3 +1,5 @@
+import { assertView, viewSchema } from './view/contract.js';
+import type { ViewResult } from './view/result.js';
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import type { DocioNavigationValue, DocioTextValue } from './read-window-types.js';
@@ -9,8 +11,8 @@ import { parseResourceUri, readingContinuationUri, resourceUri } from './resourc
 const require = createRequire(packagePath('dist', 'index.js'));
 export const readV5Schema: typeof import('./contracts/read-v5.schema.json') =
   require('./contracts/read-v5.schema.json');
-export const readArgumentsV5Schema: typeof import('./contracts/read-arguments-v5.schema.json') =
-  require('./contracts/read-arguments-v5.schema.json');
+export const readArgumentsV6Schema: typeof import('./contracts/read-arguments-v6.schema.json') =
+  require('./contracts/read-arguments-v6.schema.json');
 export const exportV6Schema: typeof import('./contracts/export-v6.schema.json') =
   require('./contracts/export-v6.schema.json');
 export const exportArgumentsV6Schema: typeof import('./contracts/export-arguments-v6.schema.json') =
@@ -19,7 +21,10 @@ export const errorV5Schema: typeof import('./contracts/error-v5.schema.json') =
   require('./contracts/error-v5.schema.json');
 export const gridV5Schema: typeof import('./contracts/grid-v5.schema.json') =
   require('./contracts/grid-v5.schema.json');
-type PublicRead = DocioTextValue | DocioNavigationValue | ImageReadResult;
+const compactText = readV5Schema.oneOf.find(branch => branch.properties.kind.const === 'docio-text')!;
+const groupedText = viewSchema(compactText.properties.source, readArgumentsV6Schema);
+export const readSchema = { oneOf: [...readV5Schema.oneOf as unknown as JsonSchemaNode[], groupedText] };
+type PublicRead = DocioTextValue | DocioNavigationValue | ImageReadResult | ViewResult;
 
 function requireValue(condition: unknown, message: string): asserts condition {
   if (!condition) throw new TypeError(message);
@@ -57,13 +62,13 @@ function assertSparseNavigation(value: DocioNavigationValue): void {
 }
 
 const READ_BRANCHES = new Map<unknown, JsonSchemaNode>(
-  (readV5Schema.oneOf as unknown as (JsonSchemaNode & { properties: { kind: { const: string } } })[])
+  (readSchema.oneOf as unknown as (JsonSchemaNode & { properties: { kind: { const: string } } })[])
     .map(branch => [branch.properties.kind.const, branch]));
 
 function assertReadShape(input: unknown): PublicRead {
   const branch = input !== null && typeof input === 'object' ? READ_BRANCHES.get((input as { kind?: unknown }).kind) : undefined;
   requireValue(branch && !validateJsonSchemaValue(branch, input).length,
-    'Document service returned an invalid v5 read value.');
+    'Document service returned an invalid read value.');
   return input as PublicRead;
 }
 
@@ -71,7 +76,8 @@ export function assertDocioRead(input: unknown): PublicRead {
   return assertDocioInvariants(assertReadShape(input));
 }
 
-export function assertDocioInvariants(value: PublicRead): PublicRead {
+export function assertDocioInvariants<T extends PublicRead>(value: T): T {
+  if (value.kind === 'docio-view') { assertView(value); return value; }
   requireValue(!value.versionHistoryHelp || value.sourceChanged, 'Version history guidance requires a source change.');
   for (const note of value.notes) {
     const validUnits = !note.units || (note.scope === 'unit' && !note.unit

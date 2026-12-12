@@ -333,6 +333,9 @@ export class DocumentService {
     this.detectedFormats.set(hash, format);
   }
   resolveResource(args: { uri: string; workspace?: string; sessionId?: string; signal?: AbortSignal }) { return this.track(() => this.resources.resolveResource(args)); }
+  withReading<T>(args: ServiceArgs, work: (access: import('./view/resources.js').DocumentAccess) => Promise<T>) {
+    return this.track(() => this.resources.withReading({ ...args, signal: this.combinedSignal(args.signal) }, work));
+  }
   readResource(args: ServiceArgs) { return this.track(() => this.resources.read({ ...args, signal: this.combinedSignal(args.signal) })); }
   readNavigation(args: ServiceArgs) {
     return this.track(() => this.resources.readNavigation({ ...args, signal: this.combinedSignal(args.signal) }));

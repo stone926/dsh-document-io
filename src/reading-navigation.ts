@@ -4,6 +4,8 @@ import type { LineBlock } from './grid-types.js';
 
 export type FrozenReadingSummary = Omit<WindowCandidate, 'offset' | 'lines' | 'context' | 'references'>;
 
+export const SCAN_CHUNK_LINES = 128;
+
 export interface SearchContext {
   blocks?: readonly LineBlock[];
   unreadSheets?: readonly string[];
@@ -14,6 +16,7 @@ export interface SearchContext {
 }
 
 export interface FrozenReading extends FrozenReadingSummary {
+  references?: WindowCandidate['references'];
   lines: readonly string[];
   headingStarts: ReadonlySet<number>;
   outlineLandmarks?: readonly ReadingLandmark[];

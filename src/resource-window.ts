@@ -324,7 +324,12 @@ export function readingSummary(
   const pdf = resource.pageSpans
     ? pdfUnits(resource.pageSpans, state.sourcePageCount ?? resource.pageSpans.length)
     : undefined;
-  const leafUnits = pdf ?? resource.units;
+  const layout = /^layout\/pages\/(\d+)\/reading\.txt$/.exec(route);
+  const layoutUnits = layout && state.word?.layout ? {
+    kind: 'page' as const, total: state.word.layout.pageCount,
+    spans: [{ unit: Number(layout[1]), startLine: 1, endLine: resource.lines.length }],
+  } : undefined;
+  const leafUnits = pdf ?? resource.units ?? layoutUnits;
   const alerts = structuredClone(distinctLeafAlerts(resource.alerts));
   const declaredFormat = extname(state.source.sourcePath).slice(1).toLowerCase();
   if (declaredFormat && declaredFormat !== state.format) {
@@ -363,7 +368,7 @@ function readingPart(
 ): ReadingPart | undefined {
   const span = units?.spans[0];
   if (!units || !span) return undefined;
-  const unitLeaf = /^(?:pages|slides|sections)\/\d+\/reading\.txt$/.test(route) || workbookReadingRoute.test(route);
+  const unitLeaf = /^(?:layout\/pages|pages|slides|sections)\/\d+\/reading\.txt$/.test(route) || workbookReadingRoute.test(route);
   if (!unitLeaf) return undefined;
   const range = units.kind === 'sheet'
     ? resource.workbookEvidence?.selection?.range ?? (resource.raw as WorkbookIR | undefined)?.selection?.range

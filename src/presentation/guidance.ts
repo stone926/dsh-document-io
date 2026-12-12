@@ -1,6 +1,6 @@
 const READ_DESCRIPTION_SUFFIX =
-  ' Documents return numbered lines ("N: text"); parenthesized lines are tool notes, never document text. '
-  + 'Continue with the footer file_path and offset; navigate with view="outline" or literal pattern. '
+  ' Reading returns numbered lines ("N: text"); parenthesized lines are tool notes, never document text. '
+  + 'Use lines for ranges, pattern or regex to find text, and copy Next to continue. '
   + 'Resolve relative paths under the printed docio root. Embedded and /versions/N roots accept all selectors.';
 
 export function readToolDescription(originalDescription: string, _navigation = false): string {
@@ -10,6 +10,13 @@ export function readToolDescription(originalDescription: string, _navigation = f
 export interface ReadParameterDescriptions {
   file_path: string;
   offset: string;
+  lines: string;
+  regex: string;
+  field: string;
+  context: string;
+  before: string;
+  after: string;
+  resume: string;
   view: string;
   pages: string;
   dpi: string;
@@ -21,18 +28,25 @@ export interface ReadParameterDescriptions {
 
 export const READ_PARAMETER_DESCRIPTIONS: Readonly<ReadParameterDescriptions> = Object.freeze({
   file_path: 'Native/provider path, supported file URI, or an absolute docio resource URI.',
-  offset: 'Positive 1-based line offset within the selected text view.',
-  view: 'auto: native text/images or document text; image: rendered images; outline: document headings and units.',
-  pages: '1-based page/slide selector. Text: one page (e.g. "3"). Image: "3", "1-5", "1,3,5", or "all" (omit to render all within limits).',
+  offset: '1-based starting line of a single resource. Excludes lines.',
+  lines: '1-based lines per selected resource, e.g. "1-5,12,30-", "-8". Restricts both matches and context.',
+  regex: 'Case-sensitive RE2 search per line or cell field. Use (?i) to ignore case. Excludes pattern.',
+  field: 'Workbook search field, e.g. formula or value. Defaults to any.',
+  context: 'Lines before and after a search hit.',
+  before: 'Leading context lines, overriding context.',
+  after: 'Trailing context lines, overriding context.',
+  resume: 'Copy Next exactly to continue this query.',
+  view: 'auto: native text/images or document text; image: rendered images; outline: document headings and units or Markdown headings in text files.',
+  pages: '1-based page/slide selector. "3", "1-5", "1,3,5", or "all". Word pages use derived Office layout.',
   dpi: 'Image views only: 24-600 DPI.',
-  sheet: 'Exact XLSX/XLS worksheet name.',
+  sheet: 'Exact XLSX/XLS worksheet name, or a list of names for text views.',
   range: 'Closed A1 cell/range on sheet; omit in image views for the used area.',
-  pattern: 'Case-insensitive literal search in the selected document text.',
+  pattern: 'Case-insensitive literal search in the selected text.',
   recalculate: 'XLSX/XLS text views only: recalculate formulas via Office before reading.',
 });
 
 export function readLimitDescription(documentMaxLimit: number): string {
-  return `Max reading lines (up to ${documentMaxLimit} for documents; omitted uses a byte target).`;
+  return `Max reading lines (up to ${documentMaxLimit} across the view; omitted uses a byte target).`;
 }
 
 export function imageToolDescription(original: string, _ranges: boolean): string {

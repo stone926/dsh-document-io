@@ -12,6 +12,11 @@ The optional Windows metafile bindings `@koromix/koffi-win32-arm64` and
 `@koromix/koffi-win32-x64` are separately installed MIT-licensed Koffi prebuilds.
 Their upstream project is https://koffi.dev/.
 
+## Text search
+
+Regular expression views use the separately installed `re2js` package (MIT).
+Its license is distributed with the package.
+
 ## Spreadsheet parsing
 
 The Node workbook reader uses the separately installed XML parser `saxes` (ISC)

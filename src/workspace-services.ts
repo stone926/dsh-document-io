@@ -32,6 +32,9 @@ export class WorkspaceServices {
   async resolveResource(args: { uri: string; workspace: string; sessionId?: string; signal?: AbortSignal }) {
     return this.forWorkspace(args.workspace).resolveResource(args);
   }
+  withReading<T>(input: WorkspaceArgs, work: (access: import('./view/resources.js').DocumentAccess) => Promise<T>) {
+    return this.dispatch(input, (service, args) => service.withReading(args, work));
+  }
   async readResource(input: WorkspaceArgs) {
     return this.dispatch(input, (service, args) => service.readResource(args));
   }

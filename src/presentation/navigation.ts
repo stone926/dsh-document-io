@@ -16,6 +16,7 @@ import {
 import type { DocumentDisclosureFlags } from './window.js';
 
 export interface NavigationOptions {
+  maxLines?: number;
   offset: number;
   explicitLimit?: number;
   targetBytes: number;
@@ -29,7 +30,6 @@ export interface NavigationHit extends ReadingLine {
   shorter?: (fits: (text: string) => boolean) => string | undefined;
 }
 
-export const SCAN_CHUNK_LINES = 128;
 export type NavigationScan = Iterable<NavigationHit | undefined>;
 type NavigationSelection = ReadingNavigation & { hits: NavigationScan };
 type NavigationNotes = ReturnType<typeof selectNotes>;
@@ -254,7 +254,7 @@ export async function planNavigation(
       ? Buffer.byteLength(unitHeading(unit)) + 1
       : 0;
     const bytes = prefixBytes.at(-1)! + headingBytes + numberedLineBytes(line);
-    if (lines.length > 0 && (lines.length >= (explicitLimit ?? Infinity) || bytes > maxBytes
+    if (lines.length > 0 && (lines.length >= (explicitLimit ?? options.maxLines ?? Infinity) || bytes > maxBytes
       || (explicitLimit === undefined && bytes > targetBytes))) {
       stopped = true;
       break;

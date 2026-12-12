@@ -5,27 +5,28 @@ import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import type { JsonValue } from '@deepseek-ai/dsh-util-values';
 import type { AdapterCaps } from '../config.js';
-import { assertDocioInvariants, assertDocioRead } from '../contracts.js';
-import type { DocioNavigationValue, DocioTextValue } from '../read-window-types.js';
-import type { ImageReadResult, SourceChangeNotice } from '../resource-types.js';
+import { assertDocioInvariants, assertDocioRead, readSchema } from '../contracts.js';
+import type { ImageReadResult } from '../resource-types.js';
 import { docioImageContent } from '../presentation/image.js';
 import { READ_PARAMETER_DESCRIPTIONS, readLimitDescription, readToolDescription } from '../presentation/guidance.js';
-import { isDocumentReading, renderHeader } from '../presentation/header.js';
 import { presentationMeta } from '../presentation/meta.js';
 import { renderNavigation } from '../presentation/navigation.js';
-import { planOutline } from '../presentation/outline.js';
-import { planSearch } from '../presentation/search.js';
-import { renderText, shouldOmitHeader } from '../presentation/text.js';
-import { planWindow, type DocumentDisclosureFlags } from '../presentation/window.js';
+import { renderText } from '../presentation/text.js';
+import type { DocumentDisclosureFlags } from '../presentation/window.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import { HostDocumentError, toHostError } from './errors.js';
 import { renderDocumentImage } from './image-tool.js';
 import { parseReadRequest, type ReadRequest, type ToolArgs } from './request.js';
 import { planReadWithChangeNotice } from './read-change.js';
-import { readArgumentsV5, readV5Schema } from './schemas.js';
-import type { PendingDelivery, SessionDisclosureTracker } from './session-disclosure.js';
-import { assertResourceVersion, assertSourceVersion, callingWorkspace, deadline, documentFormat, looksLikeDocioPath, resolveReadSource } from './source.js';
+import { readArgumentsV6 } from './schemas.js';
+import type { SessionDisclosureTracker } from './session-disclosure.js';
+import { assertResourceVersion, assertSourceVersion, callingWorkspace, deadline, resolveReadSource } from './source.js';
 import { isRecord } from './values.js';
+import { withDocumentView } from '../view/reading.js';
+import { deliverWindow, type TextResult } from '../presentation/reading.js';
+import { disclosureFor, pendingReading } from './read-disclosure.js';
+import { withTextResource } from './text-resource.js';
+import { renderView } from '../presentation/view.js';
 
 interface ReadTool {
   ctx: Context;
@@ -51,34 +52,38 @@ function renderValue(tool: ReadTool, args: unknown, value: JsonValue): ContentBl
   try {
     const read = assertDocioRead(value);
     if (read.kind === 'docio-image') return docioImageContent(read);
-    const text = read.kind === 'docio-text' ? renderText(read) : renderNavigation(read);
+    const text = read.kind === 'docio-view' ? renderView(read) : read.kind === 'docio-text' ? renderText(read) : renderNavigation(read);
     return [{ type: 'text', text }];
   } catch (error) {
     throw toHostError(error);
   }
 }
 
-function authorizedReading<T extends { source: { displayPath: string }; lines: readonly unknown[] }>(
-  candidate: T, path: string,
-): T {
-  if (!candidate?.source || !Array.isArray(candidate.lines)) throw new TypeError('Invalid reading candidate.');
-  if (candidate.source.displayPath !== path) {
-    throw new HostDocumentError('DOCUMENT_WORKER_PROTOCOL',
-      'Document reader source path did not match the authorized provider path');
-  }
-  return candidate;
-}
-
 async function readText(
   tool: ReadTool,
-  request: Extract<ReadRequest, { isResource: boolean }>,
+  request: Extract<ReadRequest, { kind: 'document-text' | 'ordinary-text' }>,
   exec: ToolRunContext,
-): Promise<DocioTextValue | DocioNavigationValue> {
-  const { args, format, selection } = request;
+): Promise<TextResult> {
+  const { args, plan: view } = request;
   const { ctx, service, caps } = tool;
   const recoveryMode = service.config?.recoveryMode ?? caps.recoveryMode;
   const operation = deadline(exec, caps.totalTimeoutMs);
-  const canRestart = request.kind === 'document-text' && !request.isResource
+  const window = { signal: operation.signal, caps, limit: args.limit, resume: args.resume };
+  if (request.kind === 'ordinary-text') {
+    try {
+      return await withTextResource(ctx, operation.exec, args.file_path, view, caps, args.offset, async resources => {
+        const value = await deliverWindow({ kind: 'sequence', resources, plan: view }, window);
+        assertDocioRead(value);
+        return value;
+      });
+    } catch (error) {
+      throw toHostError(operation.error(error), { args });
+    } finally {
+      operation.close();
+    }
+  }
+  const { format } = request;
+  const canRestart = view.operation.kind === 'text' && !args.resume && !request.isResource
     && (args.offset ?? 1) === 1;
   const isPtcChild = exec.parent !== undefined;
   const disclosureAgent = isPtcChild ? undefined : exec.agent;
@@ -101,82 +106,23 @@ async function readText(
       workspace: callingWorkspace(exec),
       modelRead: true as const,
       signal: operation.signal,
-      offset: args.offset ?? 1,
-      limit: args.limit,
-      page: request.page,
-      recalculate: request.recalculate,
-      selection,
       resourceUri: request.isResource ? args.file_path : undefined,
     };
-    const plan = {
-      explicitLimit: args.limit, targetBytes: caps.documentReadBytes,
-      maxBytes: caps.readMaxBytes, offset: serviceArgs.offset, signal: operation.signal,
-    };
     let onConsumeChange: (() => void) | undefined;
-    const complete = <T extends DocioTextValue | DocioNavigationValue>(
-      candidate: Parameters<typeof planReadWithChangeNotice>[2],
-      planner: (notice: SourceChangeNotice) => T | Promise<T>,
-    ) => planReadWithChangeNotice(
-      service,
-      serviceArgs.workspace,
-      candidate,
-      operation.signal,
-      planner,
-      async result => {
+    let usedDisclosure: DocumentDisclosureFlags | undefined;
+    const value = await withDocumentView(service, serviceArgs, caps, view, window, binding =>
+      planReadWithChangeNotice(service, serviceArgs.workspace, binding, operation.signal, notice => {
+        usedDisclosure = disclosureFor(binding, notice, tool.disclosure, disclosureAgent, caps.renderDpi);
+        return deliverWindow(binding.view, { ...window, disclosure: usedDisclosure }, notice);
+      }, async result => {
         assertDocioRead(result);
+        if (!result.source) throw new TypeError('Missing document source');
         assertResourceVersion(args.file_path, result.source);
         await assertSourceVersion(source, operation.signal);
-      },
-      {
-        disclosure: tool.disclosure,
-        agent: disclosureAgent,
-        isExplicitVersion,
-        deferConsume,
+      }, {
+        disclosure: tool.disclosure, agent: disclosureAgent, isExplicitVersion, deferConsume,
         onConsume: fn => { onConsumeChange = fn; },
-      },
-    );
-    let value: DocioTextValue | DocioNavigationValue;
-    let usedDisclosure: DocumentDisclosureFlags | undefined;
-    if (request.kind === 'document-search' || request.kind === 'document-outline') {
-      const frozen = authorizedReading(await service.readNavigation(serviceArgs), source.path);
-      const docReading = isDocumentReading(frozen);
-      value = await complete(frozen, notice => {
-        usedDisclosure = tool.disclosure && disclosureAgent
-          ? tool.disclosure.planDisclosure(disclosureAgent, frozen.source.mount, frozen.source.version, frozen.route, {
-              isDocumentReading: docReading,
-              hasExploreCandidates: Boolean(frozen.explore?.length),
-              recalculated: Boolean(frozen.facts.recalculated),
-              forceHeader: Boolean(notice.sourceChanged),
-              targetDpi: caps.renderDpi,
-            })
-          : { header: docReading, explore: docReading, notes: docReading, formulaLegend: true };
-        return request.kind === 'document-search'
-          ? planSearch({ ...frozen, ...notice }, { ...plan, pattern: request.pattern, disclosure: usedDisclosure })
-          : planOutline({ ...frozen, ...notice }, { ...plan, disclosure: usedDisclosure });
-      });
-    } else {
-      const candidate = authorizedReading(await service.readResource(serviceArgs), source.path);
-      const docReading = isDocumentReading(candidate);
-      const sheetHeaderLines = candidate.context && candidate.context.lines.length > 1
-        && /^\[Sheet \d+\/\d+ /.test(candidate.context.lines[0]!.text)
-        ? { start: candidate.context.lines[1]!.number, end: candidate.context.lines.at(-1)!.number }
-        : undefined;
-      const hasFormulaAlert = candidate.alerts.some(alert => alert.code === 'WORKBOOK_FORMULA_LEGEND');
-      value = await complete(candidate, notice => {
-        usedDisclosure = tool.disclosure && disclosureAgent
-          ? tool.disclosure.planDisclosure(disclosureAgent, candidate.source.mount, candidate.source.version, candidate.route, {
-              isDocumentReading: docReading,
-              hasExploreCandidates: Boolean(candidate.explore?.length),
-              recalculated: Boolean(candidate.facts.recalculated),
-              hasFormulaLegend: hasFormulaAlert,
-              sheetHeaderLines,
-              forceHeader: Boolean(notice.sourceChanged),
-              targetDpi: caps.renderDpi,
-            })
-          : { header: docReading, explore: docReading, notes: docReading, formulaLegend: true };
-        return planWindow({ ...candidate, ...notice }, { ...plan, disclosure: usedDisclosure });
-      });
-    }
+      }));
     return { source, target, value, usedDisclosure, onConsumeChange };
   };
   try {
@@ -187,47 +133,10 @@ async function readText(
       throw error;
     });
     if (tool.disclosure && disclosureAgent) {
-      const docReading = isDocumentReading(value);
-      const disclosedHeader = docReading && Boolean(usedDisclosure?.header) && value.documentDisclosure !== 'compact';
-      const headerText = disclosedHeader
-        ? (value.kind === 'docio-text'
-          ? (shouldOmitHeader(value, Boolean(usedDisclosure?.notes)) ? undefined : renderHeader(value, value.notes.length > 0))
-          : undefined)
-        : undefined;
-      const hasDocNotesOrDiagnostics = value.notes.some(note => note.scope === 'document')
-        || Boolean(value.omitted.diagnostics && value.omitted.diagnosticsRoute);
-      const hasFormulaLegend = value.notes.some(note => note.code === 'WORKBOOK_FORMULA_LEGEND' && note.params?.recalculated !== true)
-        || (value.kind === 'docio-text' && value.lines.some(line => line.text.includes('cachedValue{=FORMULA}')));
-      const hasRecalcFormulaLegend = value.notes.some(note => note.code === 'WORKBOOK_FORMULA_LEGEND' && note.params?.recalculated === true)
-        || (value.kind === 'docio-text' && value.lines.some(line => line.text.includes('recalculatedValue{=FORMULA}')));
-      const lineSpan = value.kind === 'docio-text' && value.lines.length > 0
-        ? { start: value.lines[0]!.number, end: value.lines.at(-1)!.number }
-        : undefined;
-      const pending: PendingDelivery = {
-        agent: disclosureAgent,
-        mount: value.source.mount,
-        version: value.source.version,
-        route: value.route,
-        isDocumentReading: docReading,
-        disclosedHeader,
-        ...(headerText ? { headerText } : {}),
-        hasExplore: Boolean(value.explore?.length),
-        disclosedNotes: docReading && Boolean(usedDisclosure?.notes) && value.omitted.notes === 0,
-        hasDocNotesOrDiagnostics,
-        hasFormulaLegend,
-        hasRecalcFormulaLegend,
-        hasSourceChanged: Boolean(value.sourceChanged),
-        hasVersionHistoryHelp: Boolean(value.versionHistoryHelp),
-        ...(lineSpan ? { lineSpan } : {}),
-        ...(onConsumeChange ? { onDelivered: onConsumeChange } : {}),
-      };
-      if (exec.token) {
-        tool.disclosure.registerPending(exec.token, pending);
-      } else {
-        tool.disclosure.commitDelivered(
-          undefined, exec.callId, exec.parent, false, renderValue(tool, args, value as unknown as JsonValue), pending,
-        );
-      }
+      const pending = pendingReading(value, usedDisclosure, disclosureAgent, onConsumeChange);
+      if (exec.token) tool.disclosure.registerPending(exec.token, pending);
+      else tool.disclosure.commitDelivered(undefined, exec.callId, exec.parent, false,
+        renderValue(tool, args, value as unknown as JsonValue), pending);
     }
     tool.protectedTargets.add(target.targetKey);
     ctx.emit('fs/observed', target, { kind: 'present', version: source.version as FsVersion }, operation.exec);
@@ -247,7 +156,6 @@ async function executeRead(tool: ReadTool, input: unknown, exec: ToolRunContext)
     throw toHostError(error, { args: isRecord(input) ? input : {} });
   }
   const { args } = request;
-  if (request.kind === 'ordinary-text') return tool.original.execute(args, exec);
   if (request.kind === 'ordinary-image') {
     if (!tool.originalImage || tool.canReadOriginalImage && !tool.canReadOriginalImage(exec)) {
       throw new HostDocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'The native image reader is unavailable for this step');
@@ -260,16 +168,14 @@ async function executeRead(tool: ReadTool, input: unknown, exec: ToolRunContext)
       request.selection, request.pagesSelection, request.dpi, tool.disclosure, request.parsedResource?.version !== undefined,
     );
   }
-  if (request.kind === 'document-text' || request.kind === 'document-search' || request.kind === 'document-outline') {
-    return readText(tool, request, exec);
-  }
+  return readText(tool, request, exec);
 }
 
 function readParameters(maxLimit: number) {
   const descriptions: Record<string, string> = { ...READ_PARAMETER_DESCRIPTIONS, limit: readLimitDescription(maxLimit) };
   return {
-    ...readArgumentsV5,
-    properties: Object.fromEntries(Object.entries(readArgumentsV5.properties)
+    ...readArgumentsV6,
+    properties: Object.fromEntries(Object.entries(readArgumentsV6.properties)
       .map(([name, schema]) => [name, { ...schema, description: descriptions[name] }])),
   };
 }
@@ -277,7 +183,7 @@ function readParameters(maxLimit: number) {
 function presentDocumentReadCall(input: unknown, original: ToolDefinition) {
   const args = isRecord(input) ? input as Partial<ToolArgs> : {};
   const file = typeof args.file_path === 'string' ? args.file_path : '';
-  const hasDocArgs = args.view === 'image' || args.view === 'outline'
+  const hasDocArgs = !!args.lines || !!args.regex || Array.isArray(args.sheet) || args.view === 'image' || args.view === 'outline'
     || (typeof args.pattern === 'string' && args.pattern.trim().length > 0)
     || (typeof args.pages === 'string' && args.pages.trim().length > 0)
     || (typeof args.sheet === 'string' && args.sheet.trim().length > 0)
@@ -302,14 +208,13 @@ function presentDocumentReadCall(input: unknown, original: ToolDefinition) {
   if (args.view === 'outline') {
     return { card: 'generic' as const, title: `Outline ${file}`, kind: 'read' as const, ...location };
   }
-  if (typeof args.pattern === 'string' && args.pattern.trim()) {
-    const query = args.pattern.trim().slice(0, 60);
+  if (args.regex || (typeof args.pattern === 'string' && args.pattern.trim())) {
+    const query = (args.regex ?? args.pattern!.trim()).slice(0, 60);
     return { card: 'generic' as const, title: `Search ${file} for "${query}"`, kind: 'read' as const, ...location };
   }
-  if (!documentFormat(file) && !looksLikeDocioPath(file)) {
-    return original.presentCall?.(input);
-  }
   const details: string[] = [];
+  if (typeof args.lines === 'string') details.push('lines ' + args.lines);
+  if (Array.isArray(args.sheet)) details.push('sheets ' + args.sheet.join(', '));
   if (args.recalculate === true) details.push('recalculated');
   if (typeof args.pages === 'string' && args.pages.trim()) details.push(`pages ${args.pages.trim()}`);
   if (typeof args.sheet === 'string' && args.sheet.trim()) {
@@ -332,7 +237,7 @@ export function createReadDefinition(
   disclosure?: SessionDisclosureTracker,
 ): ToolDefinition {
   const tool = { ctx, original, service, protectedTargets, caps, originalImage, canReadOriginalImage, disclosure };
-  const nativeSchemas = [original.output.schema, ...(originalImage ? [originalImage.output.schema] : [])];
+  const nativeSchemas = originalImage ? [originalImage.output.schema] : [];
   const parameters = readParameters(caps.readLimit);
   return {
     ...original,
@@ -348,12 +253,22 @@ export function createReadDefinition(
     },
     output: {
       ...original.output,
-      schema: { oneOf: [...nativeSchemas, ...readV5Schema.oneOf] },
+      schema: { oneOf: [...nativeSchemas, ...readSchema.oneOf] },
       render: (args, value) => renderValue(tool, args, value),
       presentationMeta: (args, value) => {
         if (isDocioValue(value)) {
-          const read = assertDocioInvariants(value as unknown as DocioTextValue | DocioNavigationValue | ImageReadResult);
-          return presentationMeta(read);
+          const read = assertDocioInvariants(value as unknown as TextResult | ImageReadResult);
+          if (read.kind !== 'docio-view') return presentationMeta(read);
+          const group = read.groups[0]!;
+          const flat = {
+            path: read.path, offset: group.lines[0]?.number ?? 1, totalLines: group.totalLines,
+            lines: group.lines.map(({ number, text }) => ({ number, text })),
+          };
+          const meta = !read.source && original.output.presentationMeta?.(args, flat);
+          return {
+            ...(read.groups.length === 1 ? isRecord(meta) ? meta : flat : { path: read.path }),
+            docio: { kind: read.kind, mode: read.mode, groups: read.groups, window: read.window },
+          } as unknown as JsonValue;
         }
         return nativeOwner(tool, value).output.presentationMeta?.(args, value) ?? null;
       },
@@ -362,7 +277,7 @@ export function createReadDefinition(
     presentResult: (args, result) => {
       if (isRecord(result.meta) && isRecord(result.meta.docio)) {
         const kind = result.meta.docio.kind;
-        return kind === 'docio-text' || kind === 'docio-search' || kind === 'docio-outline'
+        return kind === 'docio-text' || kind === 'docio-search' || kind === 'docio-outline' || kind === 'docio-view'
           ? original.presentResult?.(args, result) : undefined;
       }
       return originalImage?.presentResult?.(args, result) ?? original.presentResult?.(args, result);

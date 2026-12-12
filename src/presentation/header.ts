@@ -103,6 +103,7 @@ export function renderHeader(
   if (part) {
     fields.push(part);
   }
+  if (value.route.startsWith('layout/pages/')) fields.push('derived Office layout, source-object mapping unknown');
   if (viewPart) {
     fields.push(viewPart);
   }
