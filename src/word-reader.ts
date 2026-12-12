@@ -76,7 +76,8 @@ function builtGraph(value: unknown): WordBuiltGraph {
   return { sourceSha256: result.sourceSha256, graph: builtFile(result.graph),
     ...(typeof result.originalSha256 === 'string' && { originalSha256: result.originalSha256 }),
     ...(typeof result.metadataKnownLoss === 'boolean' && { metadataKnownLoss: result.metadataKnownLoss }),
-    ...(result.reading && { reading: builtFile(result.reading) }) };
+    ...(result.reading && { reading: builtFile(result.reading) }),
+    ...(result.index && { index: builtFile(result.index) }) };
 }
 
 export class WordReader implements WordReaderClient {

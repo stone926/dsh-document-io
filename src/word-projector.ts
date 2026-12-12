@@ -516,8 +516,92 @@ function paragraphOrdinal(route: string): number | undefined {
   return match ? Number(match[1]) : undefined;
 }
 
+interface IndexHeadingEntry {
+  startLine: number;
+  text: string;
+}
+
+interface IndexRouteSpan {
+  startLine: number;
+  endLine: number;
+  kind: 'paragraph' | 'table' | 'figure' | 'equation';
+  para?: number;
+  route: string;
+}
+
+function classifyIndexSpan(route: string): Pick<IndexRouteSpan, 'kind' | 'para'> | undefined {
+  if (!route.startsWith('body/')) return undefined;
+  const para = paragraphOrdinal(route);
+  if (para !== undefined) return { kind: 'paragraph', para };
+  if (/^body\/tables\/[1-9]\d*$/.test(route)) return { kind: 'table' };
+  if (/^body\/figures\/[1-9]\d*$/.test(route)) return { kind: 'figure' };
+  if (/^body\/equations\/[1-9]\d*$/.test(route)) return { kind: 'equation' };
+  return undefined;
+}
+
+function collectIndexBodyStats(ctx: Context, body?: Flow): {
+  totalLines: number;
+  headings: IndexHeadingEntry[];
+  spans: IndexRouteSpan[];
+} {
+  const headings: IndexHeadingEntry[] = [];
+  const spans: IndexRouteSpan[] = [];
+  if (body) {
+    for (const block of body.blocks) {
+      if (block.heading || block.label === 'title' || block.label === 'section_header') {
+        headings.push({
+          startLine: block.startLine,
+          text: (body.lines[block.startLine - 1] ?? '').trim().slice(0, 120),
+        });
+      }
+    }
+    for (const span of body.spans) {
+      const classified = classifyIndexSpan(span.route);
+      if (classified) {
+        spans.push({ startLine: span.startLine, endLine: span.endLine, route: span.route, ...classified });
+      }
+    }
+    return { totalLines: body.lines.length, headings, spans };
+  }
+
+  // Stream root blocks one by one so large documents do not materialize the entire body AST or full lines[] in RAM.
+  const flow = newFlow();
+  let tableLegendSentinel: Flow['generated'][number] | undefined;
+  for (const id of rootIds(ctx)) {
+    const baseLine = flow.lineCount;
+    const blocks = projectWordBlocks([id], ctx);
+    renderWordBlocksToFlow(blocks, ctx, flow);
+    for (const block of flow.blocks) {
+      if (block.heading || block.label === 'title' || block.label === 'section_header') {
+        const localIdx = block.startLine - 1 - baseLine;
+        headings.push({
+          startLine: block.startLine,
+          text: (flow.lines[localIdx] ?? '').trim().slice(0, 120),
+        });
+      }
+    }
+    for (const span of flow.spans) {
+      const classified = classifyIndexSpan(span.route);
+      if (classified) {
+        spans.push({ startLine: span.startLine, endLine: span.endLine, route: span.route, ...classified });
+      }
+    }
+    if (!tableLegendSentinel) {
+      tableLegendSentinel = flow.generated.find(entry => entry.reason === 'table coordinate legend');
+    }
+    flow.lines.length = 0;
+    flow.blocks.length = 0;
+    flow.spans.length = 0;
+    flow.tableContexts.length = 0;
+    flow.referenceLines?.clear();
+    flow.generated.length = 0;
+    if (tableLegendSentinel) flow.generated.push(tableLegendSentinel);
+  }
+  return { totalLines: flow.lineCount, headings, spans };
+}
+
 function indexResource(ctx: Context, body?: Flow) {
-  const flow = body ?? flowFor(rootIds(ctx), ctx).flow;
+  const { totalLines, headings, spans } = collectIndexBodyStats(ctx, body);
   const format = String(ctx.graph.source?.originalFormat ?? ctx.graph.source?.format ?? 'docx').toUpperCase();
   const isDoc = format === 'DOC';
   const normalizedNote = isDoc
@@ -532,7 +616,7 @@ function indexResource(ctx: Context, body?: Flow) {
   const quality = knownLoss ? `known-loss (${blocking} blocking, ${degraded} degraded)` : 'not-verified';
   const revisions = ctx.graph.objects.filter(object => excluded(object) || object.attributes.revision).length;
   const lines: string[] = [
-    `[Summary] ${format} document${normalizedNote} | body reading: ${flow.lines.length} lines | quality: ${quality}`,
+    `[Summary] ${format} document${normalizedNote} | body reading: ${totalLines} lines | quality: ${quality}`,
     '[Explore & Provenance]',
   ];
   if (revisions > 0) {
@@ -547,42 +631,55 @@ function indexResource(ctx: Context, body?: Flow) {
     lines.push(`- Embedded documents (${ctx.options.embeddedDocuments.size}): embedded-documents/index.txt`);
   }
 
-  const headings = flow.blocks.filter(block => block.heading || block.label === 'title' || block.label === 'section_header');
   if (headings.length) {
     lines.push('[Outline & Line-to-Paragraph Bridge]');
-    for (let i = 0; i < headings.length; i++) {
-      const heading = headings[i]!;
-      const startLine = heading.startLine;
-      const endLine = i + 1 < headings.length ? headings[i + 1]!.startLine - 1 : flow.lines.length;
-      const headingText = (flow.lines[startLine - 1] ?? '').trim().slice(0, 120);
-      let firstPara = Infinity;
-      let lastPara = 0;
-      const tables = new Set<string>();
-      const figures = new Set<string>();
-      const equations = new Set<string>();
-      for (const span of flow.spans) {
-        if (span.endLine < startLine || span.startLine > endLine) continue;
-        const p = paragraphOrdinal(span.route);
-        if (p !== undefined) {
-          if (p < firstPara) firstPara = p;
-          if (p > lastPara) lastPara = p;
-        } else if (/^body\/tables\/[1-9]\d*$/.test(span.route)) {
-          tables.add(span.route);
-        } else if (/^body\/figures\/[1-9]\d*$/.test(span.route)) {
-          figures.add(span.route);
-        } else if (/^body\/equations\/[1-9]\d*$/.test(span.route)) {
-          equations.add(span.route);
+    const buckets = headings.map((heading, i) => ({
+      startLine: heading.startLine,
+      endLine: i + 1 < headings.length ? headings[i + 1]!.startLine - 1 : totalLines,
+      headingText: heading.text,
+      firstPara: Infinity,
+      lastPara: 0,
+      tables: new Set<string>(),
+      figures: new Set<string>(),
+      equations: new Set<string>(),
+    }));
+    // Binary-search starting heading for each filtered span instead of O(H * S) nested scan.
+    for (const span of spans) {
+      let lo = 0;
+      let hi = buckets.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (buckets[mid]!.endLine < span.startLine) lo = mid + 1;
+        else hi = mid;
+      }
+      for (let i = lo; i < buckets.length; i++) {
+        const bucket = buckets[i]!;
+        if (bucket.startLine > span.endLine) break;
+        if (span.endLine < bucket.startLine || span.startLine > bucket.endLine) continue;
+        if (span.kind === 'paragraph') {
+          if (span.para! < bucket.firstPara) bucket.firstPara = span.para!;
+          if (span.para! > bucket.lastPara) bucket.lastPara = span.para!;
+        } else if (span.kind === 'table') {
+          bucket.tables.add(span.route);
+        } else if (span.kind === 'figure') {
+          bucket.figures.add(span.route);
+        } else {
+          bucket.equations.add(span.route);
         }
       }
-      const paraBridge = firstPara <= lastPara
-        ? firstPara === lastPara ? ` (body/paragraphs/${firstPara})` : ` (body/paragraphs/${firstPara}..${lastPara})`
+    }
+    for (const bucket of buckets) {
+      const paraBridge = bucket.firstPara <= bucket.lastPara
+        ? bucket.firstPara === bucket.lastPara
+          ? ` (body/paragraphs/${bucket.firstPara})`
+          : ` (body/paragraphs/${bucket.firstPara}..${bucket.lastPara})`
         : '';
       const extras: string[] = [];
-      if (tables.size) extras.push(`${tables.size} table${tables.size === 1 ? '' : 's'}`);
-      if (figures.size) extras.push(`${figures.size} figure${figures.size === 1 ? '' : 's'}`);
-      if (equations.size) extras.push(`${equations.size} equation${equations.size === 1 ? '' : 's'}`);
+      if (bucket.tables.size) extras.push(`${bucket.tables.size} table${bucket.tables.size === 1 ? '' : 's'}`);
+      if (bucket.figures.size) extras.push(`${bucket.figures.size} figure${bucket.figures.size === 1 ? '' : 's'}`);
+      if (bucket.equations.size) extras.push(`${bucket.equations.size} equation${bucket.equations.size === 1 ? '' : 's'}`);
       const extraTag = extras.length ? ` [${extras.join(', ')}]` : '';
-      lines.push(`- ${headingText} — lines ${startLine}-${endLine}${paraBridge}${extraTag}`);
+      lines.push(`- ${bucket.headingText} — lines ${bucket.startLine}-${bucket.endLine}${paraBridge}${extraTag}`);
     }
   }
 

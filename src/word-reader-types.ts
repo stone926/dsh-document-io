@@ -41,6 +41,7 @@ export interface WordBuiltGraph {
   originalSha256?: string;
   graph: WordBuiltFile;
   reading?: WordBuiltFile;
+  index?: WordBuiltFile;
   metadataKnownLoss?: boolean;
 }
 

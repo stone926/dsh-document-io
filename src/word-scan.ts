@@ -33,6 +33,7 @@ export function validateWordGraph(value: unknown): asserts value is WordGraph {
 export interface WordScan {
   graphArtifact: string;
   readingArtifact?: string;
+  indexArtifact?: string;
   evidence?: { route: WordEvidenceRoute; identity: string; artifact: string };
   evidenceFailure?: { route: WordEvidenceRoute; error: unknown };
   metadataKnownLoss?: boolean;
@@ -159,7 +160,8 @@ export async function scanWord(service: DocumentService, target: WordScanTarget,
       const graphArtifact = await registry.putFile(state, snapshot.outputDir!, built.graph.file, built.graph.sha256, WORD_GRAPH_SUFFIX);
       scan = { graphArtifact, origin: normalized ? 'normalized' : 'original',
         ...(typeof built.metadataKnownLoss === 'boolean' && { metadataKnownLoss: built.metadataKnownLoss }),
-        ...(built.reading && { readingArtifact: await registry.putFile(state, snapshot.outputDir!, built.reading.file, built.reading.sha256, 'json') }) };
+        ...(built.reading && { readingArtifact: await registry.putFile(state, snapshot.outputDir!, built.reading.file, built.reading.sha256, 'json') }),
+        ...(built.index && { indexArtifact: await registry.putFile(state, snapshot.outputDir!, built.index.file, built.index.sha256, 'json') }) };
       if (evidenceRoute) {
         try {
           if (built.evidenceError) throw built.evidenceError;

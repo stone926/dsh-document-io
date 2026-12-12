@@ -67,6 +67,7 @@ export interface DocumentConfig {
   workerThreads: number;
   workerMemoryLimitMb: number;
   cacheMaxBytes: number;
+  resourceStoreMaxBytes: number;
   decodedStateCacheChars: number;
   parseTimeoutMs: number;
   officeRenderTimeoutMs: number;
@@ -139,6 +140,7 @@ export const DEFAULT_CONFIG: Readonly<DocumentConfig> = Object.freeze({
   workerThreads: 2,
   workerMemoryLimitMb: 0,
   cacheMaxBytes: 2 * GIBIBYTE,
+  resourceStoreMaxBytes: 2 * GIBIBYTE,
   decodedStateCacheChars: 16 * MEBIBYTE,
   parseTimeoutMs: 180000,
   officeRenderTimeoutMs: 120000,
@@ -267,6 +269,8 @@ export const Config = Schema.object({
     .description('V8 old-space heap limit for document workers in MiB (0 derives automatically from artifact budgets).'),
   cacheMaxBytes: positiveInt(DEFAULT_CONFIG.cacheMaxBytes)
     .description('Maximum disk size of the per-workspace parsed and rendered artifact LRU cache (bytes).'),
+  resourceStoreMaxBytes: nonnegativeInt(DEFAULT_CONFIG.resourceStoreMaxBytes)
+    .description('Maximum disk size of the per-workspace persisted docio resource registry store (resources-v7) before oldest unreferenced mounts are evicted by LRU (bytes; 0 disables automatic eviction).'),
   decodedStateCacheChars: nonnegativeInt(DEFAULT_CONFIG.decodedStateCacheChars)
     .description('In-memory character budget for caching decoded resource registry states across reads (0 disables caching).'),
   parseTimeoutMs: positiveInt(DEFAULT_CONFIG.parseTimeoutMs, 1, MAX_TIMEOUT_MS)
@@ -346,6 +350,7 @@ const NONNEGATIVE_KEYS = [
   'connectorSnapToleranceEmu',
   'connectorLabelDistanceEmu',
   'workerMemoryLimitMb',
+  'resourceStoreMaxBytes',
   'decodedStateCacheChars',
 ] as const;
 

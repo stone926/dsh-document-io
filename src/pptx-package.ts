@@ -129,13 +129,19 @@ export async function readSlideDirectory(archive: XlsxZip, main: string, budget:
       sections.push({ name: sec.name, slides: resolvedSlides });
     }
   }
+  const DEFAULT_SECTION_NAME = /^(?:默认节|default\s+section|untitled\s+section)$/iu;
+  const meaningfulSections = sections.length === 1
+    && sections[0]!.slides.length === slides.length
+    && DEFAULT_SECTION_NAME.test(sections[0]!.name.trim())
+    ? []
+    : sections;
   return {
     slides,
     slideIndexByPart,
     liveSlideCount: seen.size,
     firstSlideNumber,
     size,
-    ...(sections.length ? { sections } : {}),
+    ...(meaningfulSections.length ? { sections: meaningfulSections } : {}),
     relations,
   };
 }

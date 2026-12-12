@@ -271,6 +271,7 @@ export class WordResources {
         if (current.word?.graphArtifact) return current;
         const projections = current.word?.projections ?? {};
         if (scan.readingArtifact) projections['reading.txt'] = projections['body/reading.txt'] = scan.readingArtifact;
+        if (scan.indexArtifact) projections['index.txt'] = scan.indexArtifact;
         current.word = { ...current.word, graphArtifact: scan.graphArtifact, generation: hash(jsonBytes([current.key,scan.graphArtifact,'word-v2'])), projections };
         if (scan.evidence) (current.word.evidence ??= {})[scan.evidence.route] = { identity: scan.evidence.identity, artifact: scan.evidence.artifact };
         if (scan.metadataKnownLoss !== undefined) current.word.metadataQuality = { graphArtifact: scan.graphArtifact, knownLoss: scan.metadataKnownLoss };
@@ -464,15 +465,23 @@ export class WordResources {
       const state = await this.ensureLegacy(bound);
       const legacy = JSON.parse((await this.registry.bytes(state, state.word!.legacyArtifact!)).toString()) as { objects: LegacyObjectEvidence[]; fieldEvidence?: LegacyFieldInventory };
       if (route === 'index.txt') {
-        const graph = state.word?.graphArtifact ? await this.graph(state) : undefined;
-        const normalized = graph ? projectWordResource(graph, 'index.txt', { ...this.options(state), uri }) as TextResource : null;
-        if (normalized) {
-          if (legacy.objects.length) {
-            normalized.lines.push(
-              '[Original Binary Storages]',
-              ...legacy.objects.map((o, i) => `- Storage ${i + 1}: ${o.route}/data.json`),
-            );
-          }
+        const cachedIndex = state.word?.projections?.['index.txt'];
+        const normalizedBase = cachedIndex
+          ? await this.projection(state, cachedIndex)
+          : state.word?.graphArtifact
+            ? projectWordResource(await this.graph(state), 'index.txt', { ...this.options(state), uri }) as TextResource
+            : null;
+        if (normalizedBase) {
+          const normalized = legacy.objects.length
+            ? {
+              ...normalizedBase,
+              lines: [
+                ...normalizedBase.lines,
+                '[Original Binary Storages]',
+                ...legacy.objects.map((o, i) => `- Storage ${i + 1}: ${o.route}/data.json`),
+              ],
+            }
+            : normalizedBase;
           return { state, resource: normalized };
         }
         return {

@@ -111,7 +111,7 @@ export class DocumentResources {
   constructor(service: DocumentService, decodedStates?: import('./decoded-states.js').DecodedStates) {
     this.service = service;
     this.config = service.config;
-    this.registry = new ResourceRegistry(service.workspace, this.config.maxArtifactBytes, this.config.lockTimeoutMs, decodedStates, this.config.maxInputBytes);
+    this.registry = new ResourceRegistry(service.workspace, this.config.maxArtifactBytes, this.config.lockTimeoutMs, decodedStates, this.config.maxInputBytes, this.config.resourceStoreMaxBytes);
     this.flights = new SingleFlight(this.config.maxQueuedJobs + 1);
     this.health = new Map();
     this.word = new WordResources(this);
@@ -934,5 +934,5 @@ export class DocumentResources {
   async portable(state: ResourceState, resource: TextResource, format: string, images?: readonly PortableImageAsset[], signal?: AbortSignal) {
     return portableResource(this, state, resource, format, images, signal);
   }
-  async close() { await this.flights.close(); this.word.clear(); }
+  async close() { await this.flights.close(); await this.registry.flushPrune(); this.word.clear(); }
 }

@@ -1,7 +1,7 @@
 import type { ResourceState, ResourceSource, ReadingRecipe, PublishedResource, ImageResource } from './resource-types.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { copyFile, mkdir, open, readFile, writeFile, rename, rm, link, lstat, realpath } from 'node:fs/promises';
+import { copyFile, mkdir, open, readdir, readFile, writeFile, rename, rm, link, lstat, realpath } from 'node:fs/promises';
 import { join, resolve, basename, dirname } from 'node:path';
 import { DocumentError, aborted } from './errors.js';
 import { retryLockOpen } from './lock-file.js';
@@ -132,6 +132,10 @@ export class ResourceRegistry {
   workspace: string; root: string; maxBytes: number; waitMs: number; ready: Promise<void>;
   aliases = new Map<string, string>();
   private workbookSources = new Map<string, { mount: string; payload: string; source: ResourceSource }>();
+  private readonly lastTouched = new Map<string, number>();
+  private writtenSincePrune = 0;
+  private activePrune?: Promise<{ removed: number; reclaimedBytes: number }>;
+  private readonly resourceStoreMaxBytes: number;
 
   private rememberWorkbookSource(state: ResourceState, payload: string) {
     if (state.format !== 'xlsx' || !state.alias) return;
@@ -152,13 +156,93 @@ export class ResourceRegistry {
     aborted(signal);
     return record?.version === 6 && record.mount === known.mount && record.payload === known.payload ? { ...known.source } : undefined;
   }
-  constructor(workspace: string, maxBytes = 256 * 1024 * 1024, waitMs = 120000, private readonly decoded = new DecodedStates(), private readonly maxInputBytes = maxBytes) {
+  constructor(
+    workspace: string,
+    maxBytes = 256 * 1024 * 1024,
+    waitMs = 120000,
+    private readonly decoded = new DecodedStates(),
+    private readonly maxInputBytes = maxBytes,
+    resourceStoreMaxBytes = 2 * 1024 * 1024 * 1024,
+  ) {
     this.workspace = resolve(workspace);
     this.root = join(this.workspace, ...NAMESPACE_PARTS);
     this.maxBytes = maxBytes;
     this.waitMs = waitMs;
+    this.resourceStoreMaxBytes = resourceStoreMaxBytes;
     this.ready = this.prepare();
     this.ready.catch(() => {});
+  }
+  private touchMount(mount: string) {
+    this.lastTouched.set(mount, Date.now());
+  }
+  private schedulePrune(protectedMount: string, writtenBytes: number) {
+    if (this.resourceStoreMaxBytes <= 0) return;
+    this.writtenSincePrune += Math.max(0, writtenBytes);
+    const threshold = Math.min(64 * 1024 * 1024, Math.max(256 * 1024, Math.floor(this.resourceStoreMaxBytes / 4)));
+    if (this.writtenSincePrune < threshold || this.activePrune) return;
+    this.writtenSincePrune = 0;
+    const task = this.pruneMounts(protectedMount).catch(() => ({ removed: 0, reclaimedBytes: 0 }));
+    this.activePrune = task;
+    task.finally(() => { if (this.activePrune === task) this.activePrune = undefined; });
+  }
+  async flushPrune(): Promise<void> {
+    await this.activePrune?.catch(() => {});
+  }
+  async pruneMounts(protectedMount?: string): Promise<{ removed: number; reclaimedBytes: number }> {
+    if (this.resourceStoreMaxBytes <= 0) return { removed: 0, reclaimedBytes: 0 };
+    await this.ready;
+    const entries = await readdir(this.root, { withFileTypes: true }).catch(() => []);
+    const mountDirs: { mount: string; dir: string; bytes: number; touchedMs: number; locked: boolean }[] = [];
+    const dirBytes = async (dir: string): Promise<number> => {
+      let sum = 0;
+      const children = await readdir(dir, { withFileTypes: true }).catch(() => []);
+      for (const child of children) {
+        const full = join(dir, child.name);
+        if (child.isDirectory()) sum += await dirBytes(full);
+        else {
+          const st = await lstat(full).catch(() => undefined);
+          if (st?.isFile()) sum += st.size;
+        }
+      }
+      return sum;
+    };
+    let totalBytes = 0;
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !/^r_[0-9a-f]{24}$/.test(entry.name)) continue;
+      const dir = join(this.root, entry.name);
+      const lockStat = await lstat(join(dir, '.lock.json')).catch(() => undefined);
+      const regStat = await lstat(join(dir, 'registry.json')).catch(() => undefined);
+      const dirStat = await lstat(dir).catch(() => undefined);
+      const bytes = await dirBytes(dir);
+      totalBytes += bytes;
+      const touchedMs = Math.max(
+        this.lastTouched.get(entry.name) ?? 0,
+        regStat?.mtimeMs ?? 0,
+        dirStat?.mtimeMs ?? 0,
+      );
+      mountDirs.push({ mount: entry.name, dir, bytes, touchedMs, locked: Boolean(lockStat) });
+    }
+    if (totalBytes <= this.resourceStoreMaxBytes || mountDirs.length <= 1) {
+      return { removed: 0, reclaimedBytes: 0 };
+    }
+    mountDirs.sort((a, b) => a.touchedMs - b.touchedMs);
+    let removed = 0;
+    let reclaimedBytes = 0;
+    let remaining = mountDirs.length;
+    for (const item of mountDirs) {
+      if (totalBytes <= this.resourceStoreMaxBytes || remaining <= 1) break;
+      if (item.locked || item.mount === protectedMount) continue;
+      // Double-check no lock appeared before removing
+      const lockNow = await lstat(join(item.dir, '.lock.json')).catch(() => undefined);
+      if (lockNow) continue;
+      await rm(item.dir, { recursive: true, force: true }).catch(() => {});
+      this.lastTouched.delete(item.mount);
+      totalBytes -= item.bytes;
+      reclaimedBytes += item.bytes;
+      removed++;
+      remaining--;
+    }
+    return { removed, reclaimedBytes };
   }
   async prepare() {
     await mkdir(this.workspace, { recursive: true, mode: 0o700 });
@@ -289,6 +373,7 @@ export class ResourceRegistry {
       this.decoded.keep(directory, payload, state);
     }
     if (state.alias) this.aliases.set(mount, state.alias);
+    this.touchMount(mount);
     this.rememberWorkbookSource(state, payload);
     return state;
   }
@@ -331,15 +416,28 @@ export class ResourceRegistry {
       const state = textRoute === undefined ? await this.load(mount) : await this.loadText(mount, textRoute);
       if (state.key !== key) throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Resource index identity mismatch.');
       return state;
-    } catch (e) { if (errorCode(e) !== 'ENOENT') throw e; }
+    } catch (e) {
+      if (e instanceof DocumentError && e.code === 'DOCUMENT_RESOURCE_EXPIRED') {
+        await rm(index, { force: true }).catch(() => {});
+      } else if (errorCode(e) !== 'ENOENT') {
+        throw e;
+      }
+    }
     const mount = `r_${randomBytes(12).toString('hex')}`;
     const directory = join(this.root, mount);
     await mkdir(directory, { mode: 0o700 });
     const state: ResourceState = { version: 6, mount, key, source, format, recipe, resources: {}, pages: {}, journal: { lines: [], blocks: [], references: [], alerts: [], processedUnits: 0, totalUnits: null, sealed: false }, failures: {} };
     try {
       const target = join(directory, 'source.bin');
-      if (typeof snapshot === 'object' && 'file' in snapshot) await copyFile(snapshot.file, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
-      else await writeFile(target, typeof snapshot === 'function' ? await snapshot() : snapshot, { flag: 'wx', mode: 0o600 });
+      let writtenBytes = 0;
+      if (typeof snapshot === 'object' && 'file' in snapshot) {
+        await copyFile(snapshot.file, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+        writtenBytes = (await lstat(target).catch(() => undefined))?.size ?? 0;
+      } else {
+        const data = typeof snapshot === 'function' ? await snapshot() : snapshot;
+        writtenBytes = data.byteLength;
+        await writeFile(target, data, { flag: 'wx', mode: 0o600 });
+      }
       await writeRegistryState(directory, state, this.maxBytes);
       const indexStaging = join(directory, 'index.json');
       await writeFile(indexStaging, JSON.stringify({ mount }), { flag: 'wx', mode: 0o600 });
@@ -349,6 +447,8 @@ export class ResourceRegistry {
         await rm(directory, { recursive: true, force: true });
         return this.load((JSON.parse(await readFile(index, 'utf8')) as { mount: string }).mount);
       }
+      this.touchMount(mount);
+      this.schedulePrune(mount, writtenBytes);
       return state;
     } catch (error) {
       await rm(directory, { recursive: true, force: true });
@@ -922,7 +1022,10 @@ export class ResourceRegistry {
   async putBytes(state: ResourceState, bytes: Buffer, extension = 'bin') {
     if (bytes.length > this.maxBytes) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Resource artifact exceeds its budget.');
     const name = addressedName(bytes, extension);
-    await storeAddressed(await this.directory(state.mount), name, isStoredTextArtifact(name) ? await encodeStoredText(bytes) : bytes);
+    const encoded = isStoredTextArtifact(name) ? await encodeStoredText(bytes) : bytes;
+    await storeAddressed(await this.directory(state.mount), name, encoded);
+    this.touchMount(state.mount);
+    this.schedulePrune(state.mount, encoded.byteLength);
     return name;
   }
   async putFile(state: ResourceState, directory: string, filename: string, sha256: string, extension: string) {
@@ -930,7 +1033,11 @@ export class ResourceRegistry {
       throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'A produced artifact does not have its stated content digest.');
     }
     const name = addressedDigestName(sha256, extension);
-    await storeAddressedFile(await this.directory(state.mount), name, join(directory, filename));
+    const sourceFile = join(directory, filename);
+    const size = (await lstat(sourceFile).catch(() => undefined))?.size ?? 0;
+    await storeAddressedFile(await this.directory(state.mount), name, sourceFile);
+    this.touchMount(state.mount);
+    this.schedulePrune(state.mount, size);
     return name;
   }
 }

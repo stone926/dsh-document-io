@@ -7,12 +7,17 @@ const prose = /^[\p{Script=Han}\p{Script=Latin}\p{Nd}\p{Ps}\p{Pe}\p{Pi}\p{Pf}、
 export function chineseInlineOrder(line: string, characters: readonly PdfiumCharacter[]): InlineSourceRanges | undefined {
   if (characters.length < 3 || characters.length > 4096 || !han.test(line) || !prose.test(line)) return;
   const glyphs: { start: number; end: number; left: number; right: number }[] = [];
+  const skippedSpaces = new Set<number>();
   const objectEnds = new Map<number, number>();
   let offset = 0, baseline: number | undefined, size = 0, previous = -Infinity, displaced = false;
   for (const char of characters) {
     const start = offset;
     offset += char.text.length;
-    if (char.generated && char.text === ' ') continue;
+    if (char.generated && char.text === ' ') {
+      skippedSpaces.add(start);
+      continue;
+    }
+    if (offset <= start) return;
     const box = char.bbox;
     if (char.generated || char.unicodeMapError || !box || !char.textObjectIndex || char.horizontalBaseline === undefined
       || !Number.isFinite(char.horizontalBaseline) || char.fontSize <= 0 || box[2] <= box[0]) return;
@@ -34,7 +39,13 @@ export function chineseInlineOrder(line: string, characters: readonly PdfiumChar
     if (before) {
       const gap = glyph.left - before.right;
       if (gap < -size * .08 || gap > size * .9) return;
-      if (before.end < start && /^ +$/.test(line.slice(before.end, start))) start = before.end;
+      if (before.end < start) {
+        let allSkipped = true;
+        for (let pos = before.end; pos < start; pos++) {
+          if (!skippedSpaces.has(pos)) { allSkipped = false; break; }
+        }
+        if (allSkipped) start = before.end;
+      }
     }
     const last = spans.at(-1);
     if (last?.[1] === start) last[1] = glyph.end;
