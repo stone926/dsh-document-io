@@ -1,6 +1,6 @@
 {
   "name": "dsh-document-io",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "description": "Document and workbook reading, page rendering and portable file exports for DSH",
   "type": "module",
   "main": "dist/index.js",

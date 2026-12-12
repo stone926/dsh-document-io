@@ -6,7 +6,7 @@
 
 普通 UTF-8 文件和文档通过同一套 `read` 视图和窗口交付。普通文件由 DSH 文件系统解码，读取会更新宿主的编辑版本记录。普通图片通过宿主图片工具处理。
 
-- **当前版本**：`0.11.3`（适配 DSH `0.2.2-rc.5`、Node `>=22.19.0`、PDFium `@embedpdf/engine-runtime` `3.4.0`）。参见 [宿主注册兼容性](docs/known-limitations.md)。
+- **当前版本**：`0.12.0`（适配 DSH `0.2.2-rc.5`、Node `>=22.19.0`、PDFium `@embedpdf/engine-runtime` `3.4.0`）。参见 [宿主注册兼容性](docs/known-limitations.md)。
 - **轻量边界**：宿主依赖均通过 `peerDependencies` 声明，不包含用户配置、凭据、模型权重或第二套 DSH 运行时。
 
 ## 支持格式与能力
