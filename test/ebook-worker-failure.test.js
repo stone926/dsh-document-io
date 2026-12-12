@@ -66,7 +66,7 @@ test('a posted ebook worker failure reaches the model as its fixed sentence only
     assert.equal(received.reason, payload.details.reason);
     assert.equal(received.details.exception, `TypeError: ${HOSTILE}`);
     const host = toHostError(received);
-    assert.equal(host.message, payload.message);
+    assert.equal(host.message, payload.message.replace(/\.$/u, ''));
     assert.doesNotMatch(JSON.stringify(host.diagnosticDTO), /SYSTEM|content>|Unexpected token/);
   }
 });
@@ -81,7 +81,7 @@ test('an exception inside the ebook image worker thread reports the image senten
   assert.equal(error.reason, 'ebook-image-exception');
   assert.equal(error.backend, 'node-ebook');
   assert.match(error.details.exception, /^TypeError: /);
-  assert.equal(toHostError(error).message, 'Electronic book image rendering failed.');
+  assert.equal(toHostError(error).message, 'Electronic book image rendering failed');
 });
 
 test('an ebook worker error event becomes a fixed sentence with the event as a hidden cause', () => {
@@ -100,7 +100,7 @@ test('an ebook worker error event becomes a fixed sentence with the event as a h
     assert.equal(Object.prototype.propertyIsEnumerable.call(failure, 'cause'), false);
     assert.doesNotMatch(JSON.stringify({ ...failure, details: failure.details }), /SYSTEM|content>/);
     const host = toHostError(failure);
-    assert.equal(host.message, sentence);
+    assert.equal(host.message, sentence.replace(/\.$/u, ''));
     assert.equal(host.cause, failure);
   }
 });

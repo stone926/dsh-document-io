@@ -1,3 +1,4 @@
+import { diagnosticText } from '../diagnostic-text.js';
 import { narrowingSelectors } from '../document-formats.js';
 import { MEMORY_EXHAUSTED } from '../errors.js';
 import { imageSpec } from '../view/image-spec.js';
@@ -7,10 +8,10 @@ export const ERROR_MESSAGE_CAP = 600;
 
 const HINT_CAP = 320;
 const ARGUMENT_PREFIX = 'invalid arguments: ';
-const EMPTY_SENTENCE = 'Document operation failed.';
-const RETRY_SHORTLY = ' Retry the same call shortly.';
-const RETRY_SAME = ' Retry the same call.';
-const USER_ACTION = ' Resolve the reported condition before retrying.';
+const EMPTY_SENTENCE = 'Document operation failed';
+const RETRY_SHORTLY = ' Retry the same call shortly';
+const RETRY_SAME = ' Retry the same call';
+const USER_ACTION = ' Resolve the reported condition before retrying';
 const SENTENCE_END = /[.!?。！？…]$/u;
 
 export type RecoveryArguments = Readonly<Record<string, string | number>>;
@@ -68,7 +69,7 @@ function recoveryHint(facts: ErrorMessageFacts): string {
   if (!facts.recovery || facts.category === 'input' || repeatsFailedCall(facts.recovery, facts.failedCall)) {
     return '';
   }
-  const hint = escapeLine(` Try read ${JSON.stringify(facts.recovery)}.`);
+  const hint = escapeLine(` Try read ${JSON.stringify(facts.recovery)}`);
   return codePointLength(hint) <= HINT_CAP ? hint : '';
 }
 
@@ -90,11 +91,11 @@ function retryHint(facts: ErrorMessageFacts): string {
   }
   if (facts.code === 'DOCUMENT_TIMEOUT' || facts.reason === MEMORY_EXHAUSTED) {
     const selectors = smallerSelection(facts.failedCall);
-    return selectors.length ? ` Retry, or select a smaller part with ${selectors.join(' or ')}.` : RETRY_SAME;
+    return selectors.length ? ` Retry, or select a smaller part with ${selectors.join(' or ')}` : RETRY_SAME;
   }
   const committed = facts.committedUnits ?? 0;
   if (facts.retryClass === 'resume-with-cache' && committed > 0) {
-    return ` Retry the same call; ${committed} completed units are cached.`;
+    return ` Retry the same call; ${committed} completed units are cached`;
   }
   return '';
 }
@@ -127,7 +128,7 @@ export function composeErrorMessage(facts: ErrorMessageFacts): string {
   const hint = errorHint(facts);
   const sentence = escapeLine(errorSentence(facts));
   if (!hint) {
-    return truncateEscaped(sentence, ERROR_MESSAGE_CAP);
+    return truncateEscaped(diagnosticText(sentence), ERROR_MESSAGE_CAP);
   }
   const budget = ERROR_MESSAGE_CAP - codePointLength(hint);
   const terminated = SENTENCE_END.test(sentence) ? sentence : `${sentence}.`;

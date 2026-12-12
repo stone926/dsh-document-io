@@ -1,3 +1,4 @@
+import { diagnosticWriter } from './diagnostic-text.js';
 import type { LineBlock, WorkbookIR, WorksheetReading } from './grid-types.js';
 import type {
   AlertImpact,
@@ -136,7 +137,7 @@ function impactBucket(alert: ResourceAlert): AlertImpact {
 export function buildIssuesLedger(alerts: readonly ResourceAlert[]): { lines: string[]; counts: Record<AlertImpact, number> } {
   const counts: Record<AlertImpact, number> = { blocking: 0, degraded: 0, 'deferred-visual': 0, none: 0 };
   if (!alerts.length) {
-    return { lines: ['No reading issues recorded.'], counts };
+    return { lines: ['No reading issues recorded'], counts };
   }
   const grouped = new Map<AlertImpact, ResourceAlert[]>();
   for (const item of alerts) {
@@ -147,8 +148,9 @@ export function buildIssuesLedger(alerts: readonly ResourceAlert[]): { lines: st
     grouped.set(bucket, list);
   }
   const lines: string[] = [
-    `[Summary] ${alerts.length} issue(s) (blocking: ${counts.blocking}, degraded: ${counts.degraded}, deferred-visual: ${counts['deferred-visual']}, info: ${counts.none})`,
+    `[Summary] ${alerts.length} issue${alerts.length === 1 ? '' : 's'} (blocking: ${counts.blocking}, degraded: ${counts.degraded}, deferred-visual: ${counts['deferred-visual']}, info: ${counts.none})`,
   ];
+  const add = diagnosticWriter(lines);
   const order: AlertImpact[] = ['blocking', 'degraded', 'deferred-visual', 'none'];
   for (const impact of order) {
     const bucket = grouped.get(impact);
@@ -164,7 +166,9 @@ export function buildIssuesLedger(alerts: readonly ResourceAlert[]): { lines: st
       }
       if (item.source) location.push(item.source);
       const where = location.length ? ` (${location.join('; ')})` : '';
-      lines.push(`- ${item.code}${where}: ${item.message}`);
+      const prefix = item.unit?.kind === 'page' ? `Physical page ${item.unit.index}: ` : '';
+      const detail = prefix && item.message.startsWith(prefix) ? item.message.slice(prefix.length) : item.message;
+      add(`- ${item.code}${where}`, item.code, detail);
     }
   }
   return { lines, counts };

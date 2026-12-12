@@ -1,3 +1,4 @@
+import { buildIssuesLedger } from '../dist/resource-index.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -811,9 +812,18 @@ test('a Word layout failure without a code is stored and printed as a fixed sent
   const recovery = await service.readResource({ ...args, resourceUri: uri('layout/recovery.txt') });
   assert.equal(
     recovery.lines[0].text,
-    'Layout failed: DOCUMENT_RENDER_FAILED: Document layout rendering failed unexpectedly.',
+    'Layout failed: DOCUMENT_RENDER_FAILED: Document layout rendering failed unexpectedly',
   );
   assert.doesNotMatch(JSON.stringify(recovery), /private path/);
+});
+
+test('page diagnostics keep each affected location and link only identical explanations', () => {
+  const issue = (index, code = 'PDF_X') => ({ code, severity: 'warning', unit: { kind: 'page', index },
+    message: 'Physical page ' + index + ': A long explanation for this page.' });
+  const { lines } = buildIssuesLedger([issue(2), issue(4), issue(5, 'PDF_Y')]);
+  assert.equal(lines[2], '- PDF_X (page 2): A long explanation for this page');
+  assert.equal(lines[3], '- PDF_X (page 4): see line 3');
+  assert.equal(lines[4], '- PDF_Y (page 5): A long explanation for this page');
 });
 
 test('Word issue alerts carry impact, count and the lines of their source objects', () => {

@@ -8,6 +8,7 @@ import type { ViewResources, TextLeaf } from '../view/resources.js';
 import type { ViewGroup, ViewResult } from '../view/result.js';
 import { FORMULA_LEGEND_NOTE_CODE, readingNotes, notesInWindow, selectNotes, renderNotes, sharedPageNotes } from './notes.js';
 import { conversionNotice } from './disclosed.js';
+import { WORD_LAYOUT_FIELD } from './header.js';
 import { needsWordLayoutNote } from '../word-image-routes.js';
 import { selectRelated, relatedInWindow, renderRelated } from './related.js';
 import { fitReadingExcerpt } from './excerpt.js';
@@ -61,11 +62,9 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
     group.notes.push(note);
     shown.add(key);
   }
-  if (needsWordLayoutNote(route, lines[0])) {
-    once('layout', '(Derived Office layout. Source-object mapping unknown.)');
-  }
+  if (needsWordLayoutNote(route, lines[0])) shown.add('layout');
   if (facts.converted) once('conversion', conversionNotice(facts.converted));
-  if (facts.recalculated) once('recalculated', '(Recalculated values.)');
+  if (facts.recalculated) once('recalculated', '(Recalculated values)');
   const first = lines[0]?.number ?? 1, last = lines.at(-1)?.number ?? 0;
   const selected = (range: { start: number; end: number }) => lines.length ? intersects(lines, range)
     : !group.outside && plan.lines.some(part => part.end >= range.start && part.start <= range.end);
@@ -88,7 +87,7 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
   }
   if (page) pages.set(group, picked);
   else group.notes.push(...renderNotes(picked.notes, picked.omitted));
-  if (!group.outside && facts.quality === 'known-loss' && !picked.notes.length) group.notes.push('(Known losses in this reading.)');
+  if (!group.outside && facts.quality === 'known-loss' && !picked.notes.length) group.notes.push('(Known losses in this reading)');
   if (references?.length) {
     const related = selectRelated(root, relatedInWindow(references, first, last, disclosure?.visibleImageRoutes, selected));
     const note = renderRelated(root, related.related, related.omitted);
@@ -175,6 +174,7 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
     }
     const notes = sharedPageNotes([...pages.values()].map(picked => picked.notes),
       { visibleImageUnits: options.disclosure?.visibleImageUnits, imageLimit: options.disclosure?.imageLimit ?? caps.maxReadImages });
+    if (shown.has('layout')) notes.unshift('(' + WORD_LAYOUT_FIELD[0]!.toUpperCase() + WORD_LAYOUT_FIELD.slice(1) + ')');
     for (const [group, picked] of pages) group.notes.push(...renderNotes(picked.notes, picked.omitted));
     return {
       kind: 'docio-view', schemaVersion: 6, path, ...(source && { source }), ...options.notice,

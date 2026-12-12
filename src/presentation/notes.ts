@@ -54,13 +54,13 @@ function counted(note: ReadingNote, singular: string, plural: string): string {
 
 function formulasPartial(note: ReadingNote): string {
   const count = note.count ?? numberParam(note, 'partialMath');
-  return count === 1 ? '1 formula was converted only partially.'
-    : `${count ?? 'Some'} formulas were converted only partially.`;
+  return count === 1 ? '1 formula was converted only partially'
+    : `${count ?? 'Some'} formulas were converted only partially`;
 }
 
 function formulasUnread(note: ReadingNote): string {
-  return note.count === 1 ? '1 formula has no readable source and was not converted.'
-    : `${note.count ?? 'Some'} formulas have no readable source and were not converted.`;
+  return note.count === 1 ? '1 formula has no readable source and was not converted'
+    : `${note.count ?? 'Some'} formulas have no readable source and were not converted`;
 }
 
 function worksheetRevealed(note: ReadingNote): string {
@@ -69,18 +69,18 @@ function worksheetRevealed(note: ReadingNote): string {
   const { defaultRowsHidden, defaultColumnsHidden, worksheetFilterRemoved } = note.params ?? {};
   const sentences: string[] = [];
   if (visibility === 'hidden' || visibility === 'veryHidden') {
-    sentences.push(`The selected worksheet is ${visibility === 'hidden' ? 'hidden' : 'very hidden'} in the source workbook.`);
+    sentences.push(`The selected worksheet is ${visibility === 'hidden' ? 'hidden' : 'very hidden'} in the source workbook`);
   }
   const dimensions: string[] = [];
   if (rows) dimensions.push(`${rows} hidden ${rows === 1 ? 'row' : 'rows'}`);
   if (columns) dimensions.push(`${columns} hidden column ${columns === 1 ? 'span' : 'spans'}`);
-  if (dimensions.length) sentences.push(`The image reveals ${dimensions.join(' and ')}.`);
+  if (dimensions.length) sentences.push(`The image reveals ${dimensions.join(' and ')}`);
   if (defaultRowsHidden === true || defaultColumnsHidden === true) {
     const axes = defaultRowsHidden === true && defaultColumnsHidden === true ? 'rows and columns' : defaultRowsHidden === true ? 'rows' : 'columns';
-    sentences.push(`The image shows ${axes} hidden by default.`);
+    sentences.push(`The image shows ${axes} hidden by default`);
   }
-  if (worksheetFilterRemoved === true) sentences.push('The image includes rows affected by the saved worksheet filter.');
-  return sentences.join(' ') || 'The worksheet image includes saved hidden content.';
+  if (worksheetFilterRemoved === true) sentences.push('The image includes rows affected by the saved worksheet filter');
+  return sentences.join('. ') || 'The worksheet image includes saved hidden content';
 }
 
 const AGGREGATABLE_UNIT_KINDS = new Set<UnitKind>(['page', 'slide', 'section']);
@@ -102,7 +102,7 @@ const mathGap = reader('located', formulasPartial);
 const mathUnread = reader('located', formulasUnread);
 const wordMathGap = reader('document', formulasPartial, wordMaterial);
 const fontGap = reader('located', note =>
-  `${counted(note, 'character appears', 'characters appear')} as [U+XXXX] because no verified Unicode mapping is available.`);
+  `${counted(note, 'character appears', 'characters appear')} as [U+XXXX] because no verified Unicode mapping is available`);
 
 export const QUERY_SCOPED_NOTE_CODES: ReadonlySet<string> = new Set([
   'SEARCH_UNREAD_SHEET_MATCH',
@@ -121,6 +121,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
   OFFICE_SUBPROCESS_DISABLED: diagnostics,
   LEGACY_NORMALIZATION: header,
   WORD_NORMALIZED_SOURCE: header,
+  WORD_LAYOUT_WARNING: header,
 
   PDF_NO_NATIVE_TEXT: reader('document', note => {
     if (note.unit?.kind === 'page' || note.units?.kind === 'page') {
@@ -131,16 +132,16 @@ const POLICY: Readonly<Record<string, Policy>> = {
     const count = note.count !== undefined && total !== undefined && note.count !== total ? ` (${note.count} of ${total})` : '';
     const where = pages ? `page${note.count === 1 ? '' : 's'} ${quote(pages, 120).slice(1, -1)}` : 'some pages';
     if (note.params?.imageVisible === true) {
-      return `No extractable text on ${where}${count}; page ${note.count === 1 ? 'image' : 'images'} already in context.`;
+      return `No extractable text on ${where}${count}; page ${note.count === 1 ? 'image' : 'images'} already in context`;
     }
     const suggest = textParam(note, 'unseenPages') ?? pages ?? '1';
-    return `No extractable text on ${where}${count}; read with view="image", pages="${suggest}".`;
+    return `No extractable text on ${where}${count}; read with view="image", pages="${suggest}"`;
   }),
   OFFICE_MISSING_FONTS: reader('document', note => {
     const fonts = textParam(note, 'fonts');
     return fonts
-      ? `Fonts not installed and substituted: ${escapeLine(truncate(fonts, 240), { embedded: true })}.`
-      : 'Some requested fonts are not installed and were substituted.';
+      ? `Fonts not installed and substituted: ${escapeLine(truncate(fonts, 240), { embedded: true })}`
+      : 'Some requested fonts are not installed and were substituted';
   }),
   PDF_REPLACEMENT_CHARACTERS: reader('located', note => onImage(`${counted(note,
     'character could not be decoded and appears', 'characters could not be decoded and appear')} as U+FFFD; `
@@ -160,10 +161,10 @@ const POLICY: Readonly<Record<string, Policy>> = {
     const pages = textParam(note, 'pages');
     const where = pages ? `page${note.count === 1 ? '' : 's'} ${quote(pages, 120).slice(1, -1)}` : 'some pages';
     if (note.params?.imageVisible === true) {
-      return `Visual graphics appear outside the text layer on ${where}; page ${note.count === 1 ? 'image' : 'images'} already in context.`;
+      return `Visual graphics appear outside the text layer on ${where}; page ${note.count === 1 ? 'image' : 'images'} already in context`;
     }
     const suggest = textParam(note, 'unseenPages') ?? pages ?? '1';
-    return `Visual graphics appear outside the text layer on ${where}; inspect with view="image", pages="${suggest}".`;
+    return `Visual graphics appear outside the text layer on ${where}; inspect with view="image", pages="${suggest}"`;
   }),
   PDF_VECTOR_GEOMETRY_INCOMPLETE: reader('located', () =>
     onImage('vector geometry analysis reached its spatial budget; inspect the page image')),
@@ -180,25 +181,25 @@ const POLICY: Readonly<Record<string, Policy>> = {
   SEARCH_UNREAD_SHEET_MATCH: reader('document', note => {
     const sheet = textParam(note, 'sheet');
     return sheet
-      ? `Sheet ${quote(sheet, 80)} is not in this reading; read it explicitly with range=${quote(sheetReference(sheet), 80)}.`
-      : 'A matching worksheet is hidden or not selected in this reading.';
+      ? `Sheet ${quote(sheet, 80)} is not in this reading; read it explicitly with range=${quote(sheetReference(sheet), 80)}`
+      : 'A matching worksheet is hidden or not selected in this reading';
   }),
   SEARCH_SCANNED_SHEETS: reader('document', note => {
     const scanned = numberParam(note, 'scanned');
     const total = numberParam(note, 'total');
     const unread = numberParam(note, 'unread');
     return scanned !== undefined && total !== undefined
-      ? `Searched ${scanned} of ${total} worksheets (${unread ?? Math.max(0, total - scanned)} hidden or unselected not searched).`
-      : 'Some hidden or unselected worksheets were not searched.';
+      ? `Searched ${scanned} of ${total} worksheets (${unread ?? Math.max(0, total - scanned)} hidden or unselected not searched)`
+      : 'Some hidden or unselected worksheets were not searched';
   }),
   SEARCH_WORKBOOK_PROJECTION: reader('document', () =>
-    'Search covers the selected worksheet reading only. Check cell or worksheet JSON for content outside the displayed records and previews.'),
+    'Search covers the selected worksheet reading only. Check cell or worksheet JSON for content outside the displayed records and previews'),
   PPTX_OLE_SLIDE_UNVERIFIED: reader('unit', () => onImage(
     'original PPT equations could not be matched to the converted slide; verify equations in the slide image')),
   PPT_SOURCE_SYMBOL_CONFLICT: reader('unit', () => onImage(
     'original and converted PowerPoint font bindings disagree; inspect the affected symbol in the slide image')),
   PPT_BULLET_SYMBOL_UNMAPPED: reader('unit', note =>
-    `${counted(note, 'unresolved bullet symbol uses', 'unresolved bullet symbols use')} a plain list marker.`),
+    `${counted(note, 'unresolved bullet symbol uses', 'unresolved bullet symbols use')} a plain list marker`),
   TABLE_OVERLAY_SHAPES: reader('located', () => onImage(
     'positioned drawing shapes overlap the table; inspect the slide image')),
   TABLE_OVERLAP_DETECTED: reader('located', () => onImage(
@@ -212,67 +213,67 @@ const POLICY: Readonly<Record<string, Policy>> = {
     const declared = textParam(note, 'declaredFormat');
     const detected = textParam(note, 'detectedFormat');
     return declared && detected
-      ? `The file name ends in ${quote('.' + declared, 60)} but the content is ${quote(detected.toUpperCase(), 60)}.`
-      : 'The file name extension differs from the detected content format.';
+      ? `The file name ends in ${quote('.' + declared, 60)} but the content is ${quote(detected.toUpperCase(), 60)}`
+      : 'The file name extension differs from the detected content format';
   }),
   PARTIAL_DOCUMENT: reader('document', () =>
-    'This reading covers part of the source; read or export explicit pages for the remainder.'),
+    'This reading covers part of the source; read or export explicit pages for the remainder'),
   KNOWN_LOSS: reader('located', (note) => textParam(note, 'condition') === 'table'
     ? onImage('Table cells or spans are unverified; inspect the source image')
-    : 'Some source content is missing or only partially represented.'),
+    : 'Some source content is missing or only partially represented'),
   PPTX_COMPAT_NORMALIZED: reader('document', formulasPartial, alert => Number(alert.params?.partialMath) > 0),
   PPTX_COMPAT_FAILED: reader('document', () =>
-    'Some source tables or equations could not be normalized; inspect the slide image when needed.'),
-  PPTX_EMBEDDED_WORD_LIMIT: reader('document', () => 'Embedded Word objects reached the reading budget.'),
+    'Some source tables or equations could not be normalized; inspect the slide image when needed'),
+  PPTX_EMBEDDED_WORD_LIMIT: reader('document', () => 'Embedded Word objects reached the reading budget'),
   PPTX_EMBEDDED_WORD_PARTIAL: reader('unit', () => onImage('embedded Word table content requires visual evidence')),
   PPTX_EMBEDDED_WORD_UNAVAILABLE: reader('unit', () => onImage('an embedded Word package could not be read')),
-  PPTX_EMBEDDED_DOCUMENT_LIMIT: reader('document', () => 'Some embedded Office objects exceed the extraction budget.'),
+  PPTX_EMBEDDED_DOCUMENT_LIMIT: reader('document', () => 'Some embedded Office objects exceed the extraction budget'),
   PPTX_EMBEDDED_DOCUMENT_UNAVAILABLE: reader('unit', () => onImage('an embedded Office object could not be read as structured content')),
   PRESENTATION_SLIDES_TRUNCATED: reader('document', note => {
     const omitted = numberParam(note, 'omittedSlides');
-    return omitted ? `${omitted} source slides are outside this reading.`
-      : 'Some source slides are outside this reading.';
+    return omitted ? `${omitted} source slides are outside this reading`
+      : 'Some source slides are outside this reading';
   }),
   PRESENTATION_SLIDE_MAP_UNAVAILABLE: reader('document', () =>
-    'Source slide order or hidden-slide metadata is unverified.'),
+    'Source slide order or hidden-slide metadata is unverified'),
   SOURCE_SLIDE_HIDDEN: reader('document', note => {
     const slide = numberParam(note, 'slide');
-    return slide ? `Slide ${slide} is hidden in the source presentation.` : 'The slide is hidden in the source presentation.';
+    return slide ? `Slide ${slide} is hidden in the source presentation` : 'The slide is hidden in the source presentation';
   }),
   WORKSHEET_HIDDEN_CONTENT: reader('document', worksheetRevealed),
   WORKBOOK_FORMULA_LEGEND: reader('document', note => {
     if (note.params?.recalculated === true) {
-      return 'Formulas shown as recalculatedValue{=FORMULA} (recalculated by Office).';
+      return 'Formulas shown as recalculatedValue{=FORMULA} (recalculated by Office)';
     }
     const copy = note.params?.converted === true ? ' (from converted XLSX copy)' : '';
-    return `Formulas shown as cachedValue{=FORMULA}${copy}; pass recalculate=true to refresh.`;
+    return `Formulas shown as cachedValue{=FORMULA}${copy}; pass recalculate=true to refresh`;
   }),
   WORKSHEET_SELECTION_DETAILS: reader('unit', note => {
     const details = textParam(note, 'details');
     return details
-      ? `${escapeLine(truncate(details, 240), { embedded: true })}.`
-      : 'The selected range has additional worksheet metadata.';
+      ? escapeLine(truncate(details, 240), { embedded: true })
+      : 'The selected range has additional worksheet metadata';
   }),
   PICTURES_DISCARDED: diagnostics,
 
   WORD_BINARY_FALLBACK: reader('document', () =>
-    'Reading uses original DOC text and selected fields; source layout and unbound inline objects remain unresolved. '
-    + 'See provenance.json.'),
+    'Original DOC text and selected fields. Superscripts and subscripts may be flattened. Layout and unbound objects unresolved. '
+    + 'See provenance.json'),
   WORD_ORIGINAL_BINARY_SOURCE: reader('document', () =>
-    'Reading uses original DOC main-story text, selected fields and saved previews; see index.txt for other stories.'),
+    'Original DOC main story with selected fields and previews. Superscripts and subscripts may be flattened. Revision visibility unverified'),
   WORD_IMAGE_ONLY_TEXT: reader('document', () =>
-    'No usable source text was extracted; rendered pages and derived reading are listed in layout/index.txt.'),
+    'No usable source text was extracted; rendered pages and derived reading are listed in layout/index.txt'),
   WORD_EXTERNAL_STORIES: reader('document', note => {
     const characters = numberParam(note, 'characters');
     const amount = characters === undefined ? '' : ` (${characters} reading character${characters === 1 ? '' : 's'})`;
-    return `${counted(note, 'story is', 'stories are')} outside the body reading${amount}; see index.txt.`;
+    return `${counted(note, 'story is', 'stories are')} outside the body reading${amount}; see index.txt`;
   }),
   DRAWING_CONTENT_UNSUPPORTED: reader('document', () =>
-    'Some drawing content requires the rendered pages in layout/index.txt. Text boxes and available picture previews are listed separately.', wordMaterial),
+    'Some drawing content requires the rendered pages in layout/index.txt. Text boxes and available picture previews are listed separately', wordMaterial),
   DOC_BINARY_OTHER_STORIES: reader('document', () =>
-    'Text outside the original DOC main-story range remains in the source streams; see index.txt.', wordMaterial),
+    'Other DOC stories remain in the source streams', wordMaterial),
   DOC_INLINE_OBJECT_UNMAPPED: reader('document', note =>
-    `${counted(note, 'inline object was', 'inline objects were')} retained as source evidence; see index.txt.`,
+    `${counted(note, 'inline object was', 'inline objects were')} retained as source evidence`,
   wordMaterial),
   DOC_FIELD_MATH_PARTIAL: wordMathGap,
   AXMATH_LATEX_PARTIAL: wordMathGap,
@@ -288,7 +289,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
   MATH_OBJECT_NOT_DECODED: reader('located', note =>
     onImage(`${counted(note, 'equation object was', 'equation objects were')} not decoded`)),
   MATH_KNOWN_ERROR: reader('located', note =>
-    `${counted(note, 'source equation is', 'source equations are')} marked with a mathematical error.`),
+    `${counted(note, 'source equation is', 'source equations are')} marked with a mathematical error`),
   EQ_FIELD_PARTIAL: wordMathGap,
   EQ_FIELD_STRUCTURE_UNRESOLVED: diagnostics,
   SYMBOL_PUA_CONFLICT: reader('located', note => {
@@ -298,9 +299,9 @@ const POLICY: Readonly<Record<string, Policy>> = {
       const competing = escapeLine(truncate(alternatives, 140), { embedded: true });
       const disagreement = note.count && note.count > 1 ? `Font mappings disagree for ${note.count} characters. For one occurrence, reading uses`
         : 'Font mappings disagree. Reading uses';
-      return `${disagreement} ${used}. Other candidates include ${competing}.`;
+      return `${disagreement} ${used}. Other candidates include ${competing}`;
     }
-    return 'Font mappings disagree for the same source character. Reading uses the selected mapping.';
+    return 'Font mappings disagree for the same source character. Reading uses the selected mapping';
   }),
   SYMBOL_PUA_UNMAPPED: fontGap,
 
@@ -317,37 +318,37 @@ const POLICY: Readonly<Record<string, Policy>> = {
 
   EBOOK_ACTIVE_CONTENT_OMITTED: reader('located', note => {
     const elements = textParam(note, 'elements');
-    return elements ? `embedded elements were omitted (${quote(elements, 60)}).`
-      : 'active or embedded content was omitted.';
+    return elements ? `embedded elements were omitted (${quote(elements, 60)})`
+      : 'active or embedded content was omitted';
   }, alert => alert.params?.scriptOnly !== true),
-  WORD_EMBEDDED_SOURCE_EXPORT_FAILED: reader('document', () => 'An embedded source could not be exported; see evidence/issues.json.'),
-  WORD_EVIDENCE_EXPORT_FAILED: reader('document', () => 'Some source evidence could not be exported; see evidence/issues.json.'),
-  WORD_PREVIEW_EXPORT_FAILED: reader('document', () => 'Some picture previews could not be exported; enable evidence for assets.json.'),
-  OPTIONAL_ASSET_UNAVAILABLE: reader('document', () => 'Some assets could not be exported; enable evidence for assets.json.'),
+  WORD_EMBEDDED_SOURCE_EXPORT_FAILED: reader('document', () => 'An embedded source could not be exported; see evidence/issues.json'),
+  WORD_EVIDENCE_EXPORT_FAILED: reader('document', () => 'Some source evidence could not be exported; see evidence/issues.json'),
+  WORD_PREVIEW_EXPORT_FAILED: reader('document', () => 'Some picture previews could not be exported; enable evidence for assets.json'),
+  OPTIONAL_ASSET_UNAVAILABLE: reader('document', () => 'Some assets could not be exported; enable evidence for assets.json'),
   ASSETS_OMITTED: reader('document', note =>
-    `${counted(note, 'image asset was', 'image assets were')} not exported; pass assets=true (for directory exports) or an assets directory path (for file exports) to include them.`),
+    `${counted(note, 'image asset was', 'image assets were')} not exported; pass assets=true (for directory exports) or an assets directory path (for file exports) to include them`),
   EBOOK_EXPORT_SOURCE_HTML_UNAVAILABLE: reader('document', () =>
-    'The original HTML of a selected chapter is missing; its exported file contains a diagnostic.'),
+    'The original HTML of a selected chapter is missing; its exported file contains a diagnostic'),
   EBOOK_EXPORT_RESOURCE_UNAVAILABLE: reader('document', () =>
-    'A referenced resource is missing from the offline book; enable evidence for ebook-chapters.json.'),
+    'A referenced resource is missing from the offline book; enable evidence for ebook-chapters.json'),
   EBOOK_EXPORT_SOURCE_RESOURCE_MISSING: reader('document', () =>
-    'The source archive is missing a referenced stylesheet; chapter styling is incomplete.'),
-  EBOOK_EXPORT_STYLESHEET_UNAVAILABLE: reader('document', () => 'A stylesheet could not be retained in the export.'),
-  EBOOK_EXPORT_LINK_TARGET_OMITTED: reader('document', () => 'An exported link points outside the selected chapters.'),
-  EBOOK_EXPORT_LINK_TARGET_UNAVAILABLE: reader('document', () => 'A source anchor is missing from the exported HTML.'),
-  EBOOK_EXPORT_LINK_UNRESOLVED: reader('document', () => 'An internal link has no verified destination in the export.'),
-  EBOOK_EXPORT_IMAGE_UNAVAILABLE: reader('document', () => 'An embedded picture is unavailable in the export.'),
-  EBOOK_EMPTY_SECTION: reader('located', () => 'this section produced no reading text; it may be image-only.'),
-  EBOOK_FORMULA_UNVERIFIED: reader('located', () => 'formula text has unverified mathematical structure.'),
-  EBOOK_NESTED_TABLE_FLATTENED: reader('located', () => 'nested tables were flattened into the reading.'),
-  EBOOK_TABLE_IMAGES_OMITTED: reader('located', () => 'images in table cells were omitted from the reading.'),
+    'The source archive is missing a referenced stylesheet; chapter styling is incomplete'),
+  EBOOK_EXPORT_STYLESHEET_UNAVAILABLE: reader('document', () => 'A stylesheet could not be retained in the export'),
+  EBOOK_EXPORT_LINK_TARGET_OMITTED: reader('document', () => 'An exported link points outside the selected chapters'),
+  EBOOK_EXPORT_LINK_TARGET_UNAVAILABLE: reader('document', () => 'A source anchor is missing from the exported HTML'),
+  EBOOK_EXPORT_LINK_UNRESOLVED: reader('document', () => 'An internal link has no verified destination in the export'),
+  EBOOK_EXPORT_IMAGE_UNAVAILABLE: reader('document', () => 'An embedded picture is unavailable in the export'),
+  EBOOK_EMPTY_SECTION: reader('located', () => 'this section produced no reading text; it may be image-only'),
+  EBOOK_FORMULA_UNVERIFIED: reader('located', () => 'formula text has unverified mathematical structure'),
+  EBOOK_NESTED_TABLE_FLATTENED: reader('located', () => 'nested tables were flattened into the reading'),
+  EBOOK_TABLE_IMAGES_OMITTED: reader('located', () => 'images in table cells were omitted from the reading'),
   EBOOK_CONTROL_CHARACTERS_REMOVED: reader('located', () =>
-    'invisible or direction-changing source controls were removed.'),
-  EBOOK_NO_READABLE_CONTENT: reader('document', () => 'The selected book content produced no readable text.'),
-  EBOOK_IMAGE_UNAVAILABLE: reader('located', () => 'Some embedded images are unavailable; see data.json.'),
-  EBOOK_MEDIA_STATIC_PLACEHOLDER: reader('located', () => 'Embedded media appear as text placeholders.'),
+    'invisible or direction-changing source controls were removed'),
+  EBOOK_NO_READABLE_CONTENT: reader('document', () => 'The selected book content produced no readable text'),
+  EBOOK_IMAGE_UNAVAILABLE: reader('located', () => 'Some embedded images are unavailable; see data.json'),
+  EBOOK_MEDIA_STATIC_PLACEHOLDER: reader('located', () => 'Embedded media appear as text placeholders'),
   EBOOK_MULTIPLE_RENDITIONS: reader('document', () =>
-    'Only the selected package rendition is included in this reading.'),
+    'Only the selected package rendition is included in this reading'),
 };
 
 const DIAGNOSTIC_CODES = [
@@ -447,22 +448,22 @@ export function noteText(note: ReadingNote, identifyUnit = false): string | unde
       return prefix + text;
     }
     if (note.params?.imageVisible === true && (note.units.kind === 'slide' || note.units.kind === 'page')) {
-      return `${prefix}${stripTrailingImagePrompt(text.verify)}; ${note.units.kind} images already in context.`;
+      return `${prefix}${stripTrailingImagePrompt(text.verify)}; ${note.units.kind} images already in context`;
     }
     return note.units.kind === 'slide' || note.units.kind === 'page'
-      ? `${prefix}${text.verify} - view="image", pages="${textParam(note, 'unseenPages') ?? pageSelectionArg(note.units.indices)}".`
-      : `${prefix}${text.verify}.`;
+      ? `${prefix}${text.verify} - view="image", pages="${textParam(note, 'unseenPages') ?? pageSelectionArg(note.units.indices)}"`
+      : `${prefix}${text.verify}`;
   }
   const located = note.unit ? `${note.unit.kind} ${note.unit.index}: ` : '';
   if (typeof text === 'string') {
     return located + text;
   }
   if (note.params?.imageVisible === true && (note.unit?.kind === 'slide' || note.unit?.kind === 'page')) {
-    return `${located}${stripTrailingImagePrompt(text.verify)}; ${note.unit.kind} image already in context.`;
+    return `${located}${stripTrailingImagePrompt(text.verify)}; ${note.unit.kind} image already in context`;
   }
   return note.unit?.kind === 'slide' || note.unit?.kind === 'page'
-    ? `${identifyUnit ? located : ''}${text.verify} - view="image", pages="${note.unit.index}".`
-    : `${located}${text.verify}.`;
+    ? `${identifyUnit ? located : ''}${text.verify} - view="image", pages="${note.unit.index}"`
+    : `${located}${text.verify}`;
 }
 
 export interface NoteWindows extends ImageGuidance {
@@ -779,7 +780,7 @@ function graphicCoveredByScan(note: ReadingNote, notes: readonly ReadingNote[]):
     }
     return !!other.count && other.count === other.params?.pageTotal;
   });
-  if (covered) return '(Note: Graphics on ' + (pages.length === 1 ? 'page ' : 'pages ') + pageRanges(pages) + '.)';
+  if (covered) return '(Note: Graphics on ' + (pages.length === 1 ? 'page ' : 'pages ') + pageRanges(pages) + ')';
 }
 
 function formatNoteLines(notes: readonly ReadingNote[], identifyUnit = false): string[] {
@@ -802,8 +803,8 @@ function formatNoteLines(notes: readonly ReadingNote[], identifyUnit = false): s
         const summary = group.map(decodingPart).join(', ');
         const allVisible = group.every(item => item.params?.imageVisible === true);
         lines.push(allVisible
-          ? `(Note: page ${note.unit.index} has text decoding issues (${summary}); page image already in context.)`
-          : `(Note: page ${note.unit.index} has text decoding issues (${summary}); verify the page image - view="image", pages="${note.unit.index}".)`);
+          ? `(Note: page ${note.unit.index} has text decoding issues (${summary}); page image already in context)`
+          : `(Note: page ${note.unit.index} has text decoding issues (${summary}); verify the page image - view="image", pages="${note.unit.index}")`);
         continue;
       }
     }
@@ -838,11 +839,13 @@ export function selectNotes(
   diagnosticsRoute: string | undefined,
   characters: number = NOTES_CHARACTERS,
   includeDiagnostics = true,
+  explore?: readonly { route: string }[],
 ): { notes: ReadingNote[]; omitted: Omit<ReadingOmissions, 'related'> } {
   const cap = Math.min(characters, NOTES_CHARACTERS);
   const notes: ReadingNote[] = [];
+  const listed = explore?.some(item => item.route === diagnosticsRoute);
   const omitted = { notes: eligible.length, diagnostics: diagnosticsCount,
-    ...(diagnosticsRoute ? { diagnosticsRoute } : {}) };
+    ...(diagnosticsRoute && !listed ? { diagnosticsRoute } : {}) };
   for (const note of eligible) {
     if (notes.length === NOTES_LIMIT) {
       break;

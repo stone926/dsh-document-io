@@ -361,7 +361,7 @@ for (const [name, rejection] of [['null', null], ['undefined', undefined]]) {
     const route = 'layout/pages/1/reading.txt';
     const result = await word.layoutResource(bound, route);
     assert.deepEqual(result.resource.lines, [
-      'Page text extraction failed: DOCUMENT_PARSE_FAILED: Document parsing failed unexpectedly.',
+      'Page text extraction failed: DOCUMENT_PARSE_FAILED: Document parsing failed unexpectedly',
       'Source: sample.docx; rendered page 1',
       'Image recovery: docio://sample.docx/versions/1/layout/pages/1/image.png',
     ]);
@@ -450,7 +450,7 @@ test('a Word layout recovery leaf updates within its source version', async t =>
   const before = await service.readResource({ ...args, resourceUri: uri('layout/recovery.txt') });
   const again = await service.readResource({ ...args, resourceUri: before.resourceUri });
   assert.deepEqual(again, before);
-  assert.equal(before.lines[0].text, 'Layout has not failed or has not been requested.');
+  assert.equal(before.lines[0].text, 'Layout has not failed or has not been requested');
 
   service.officePdf = {
     convert: async () => {

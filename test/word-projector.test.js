@@ -7,6 +7,21 @@ const options = { uri, lineWidth: 120 };
 const evidenced = node => { node.attributes.sourceXmlKind ??= 'reserialized-fragment'; return node; };
 const withXml = entries => ({ ...options, sourceXml: new Map(Object.entries(entries)) });
 
+test('a repeated Word diagnostic keeps its locator, exact first message and complete source records', () => {
+  const g = fixture();
+  object(g, 'p', 'paragraph', null, {}, 'body/paragraphs/1');
+  object(g, 'q', 'paragraph', null, {}, 'body/paragraphs/2');
+  const message = 'Drawing placement remains in the original package.';
+  g.issues = ['p', 'q'].map(sourceId => ({ sourceId, code: 'DRAWING_LAYOUT_NOT_RECONSTRUCTED', message }));
+  const ledger = projectWordResource(g, 'issues.txt', options);
+  const first = ledger.lines.findIndex(line => line.includes('Drawing placement'));
+  assert.ok(first > 0);
+  assert.equal(ledger.lines.filter(line => line.includes('Drawing placement')).length, 1);
+  assert.ok(ledger.lines.at(-1).includes('body/paragraphs/2'));
+  assert.ok(ledger.lines.at(-1).endsWith('see line ' + (first + 1)));
+  assert.deepEqual(ledger.raw.issues.map(issue => issue.message), [message, message]);
+});
+
 test('floating textbox follows its source anchor paragraph in every reading projection',()=>{
   const g=fixture(); object(g,'p','paragraph');
   object(g,'box','textbox','p',{storyRef:'textbox',layout:{kind:'floating',anchorParagraphId:'p',mapping:'source-paragraph-anchor'}});

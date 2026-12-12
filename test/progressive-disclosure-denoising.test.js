@@ -314,11 +314,11 @@ test('P1-2b: delivery verification handles post-execute interception, multi-sess
   assert.equal(blocked.text, '[policy redacted tool output]');
 
   const retryA = await callTool(sessionA, 'read', { file_path: 'shared.xlsx', limit: 2 });
-  assert.match(retryA.text, /\(Note: The document content has changed\.\)/u);
+  assert.match(retryA.text, /\(Note: The document content has changed\)/u);
 
   // Session B (which also read v1) independently receives the v2 change notice even after A read v2!
   const firstB = await callTool(sessionB, 'read', { file_path: 'shared.xlsx', limit: 2 });
-  assert.match(firstB.text, /\(Note: The document content has changed\.\)/u);
+  assert.match(firstB.text, /\(Note: The document content has changed\)/u);
 
   const secondB = await callTool(sessionB, 'read', { file_path: 'shared.xlsx', lines: '3-', limit: 2 });
   assert.doesNotMatch(secondB.text, /The document content has changed/u);
@@ -509,12 +509,12 @@ test('image context deduplication suppresses redundant image suggestions only fo
 
   const page2AfterFull = await callTool(agentA, 'read', { file_path: 'scans.pdf', pages: '2' });
   assert.equal(page2AfterFull.res.isError, false, page2AfterFull.text);
-  assert.match(page2AfterFull.text, /page image already in context\./u);
+  assert.match(page2AfterFull.text, /page image already in context\)/u);
   assert.doesNotMatch(page2AfterFull.text, /view="image", pages="2"/u);
 
   const wholeAfterPage2 = await callTool(agentA, 'read', { file_path: 'scans.pdf' });
   assert.equal(wholeAfterPage2.res.isError, false, wholeAfterPage2.text);
-  assert.match(wholeAfterPage2.text, /No extractable text on pages 2, 4 \(2 of 4\); read with view="image", pages="4"\./u);
+  assert.match(wholeAfterPage2.text, /No extractable text on pages 2, 4 \(2 of 4\); read with view="image", pages="4"\)/u);
   assert.doesNotMatch(wholeAfterPage2.text, /Physical page 2 image/u);
 
   // 4. Explicit image request for page 2 still delivers the image on demand.

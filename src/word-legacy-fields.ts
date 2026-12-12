@@ -1,3 +1,4 @@
+import { diagnosticText } from './diagnostic-text.js';
 import type { ResourceAlert, ResourceReference, TextResource } from './resource-types.js';
 import { DocumentError } from './errors.js';
 import { lineRange } from './reading-facts.js';
@@ -35,9 +36,9 @@ export function legacyFieldResource(inventory: LegacyFieldInventory | undefined,
     const equation=field.equation;
     const lines: string[]=[];
     if (typeof equation?.text === 'string' && equation.text) lines.push(latexOnly ? equation.text : `$${equation.text}$`);
-    else lines.push(`${latexOnly ? '% ' : ''}No decoded equation is available; inspect field details.`);
+    else lines.push(`${latexOnly ? '% ' : ''}No decoded equation is available; inspect field details`);
     for (const diagnostic of [...(field.diagnostics ?? []),...(equation?.diagnostics ?? []),...(equation?.code ? [equation] : [])]) {
-      lines.push(`${latexOnly ? '% ' : ''}${diagnostic.code ?? 'DOC_FIELD_DIAGNOSTIC'}: ${diagnostic.message ?? 'Uninterpreted original source.'}`);
+      lines.push(`${latexOnly ? '% ' : ''}${diagnostic.code ?? 'DOC_FIELD_DIAGNOSTIC'}: ${diagnosticText(diagnostic.message ?? 'Uninterpreted original source')}`);
     }
     if (equation?.sourceCoverage === 'partial' || equation?.status === 'partial' || equation?.diagnostics?.length) {
       alerts.push({code:'DOC_FIELD_MATH_PARTIAL',severity:'warning',message:`${field.route}: original equation decoding is partial; source diagnostics remain available.`});
@@ -46,11 +47,11 @@ export function legacyFieldResource(inventory: LegacyFieldInventory | undefined,
   };
   if (['binary/fields/index.txt','binary/fields/reading.txt','binary/fields/data.json'].includes(route)) {
     if (route.endsWith('data.json')) return result(JSON.stringify(inventory ?? {entries:[],status:'unavailable'},null,2).split('\n'),inventory ?? {entries:[]},'original DOC field inventory');
-    const lines = [`Original DOC main-story fields: ${entries.length}`,boundary];
-    if (!inventory) lines.push('Original field mapping evidence is unavailable.');
+    const lines = [`Original DOC main-story fields: ${entries.length}`,diagnosticText(boundary)];
+    if (!inventory) lines.push('Original field mapping evidence is unavailable');
     const groups=new Map<string,{message:string;count:number}>();
     for (const issue of inventory?.issues ?? []) {
-      const message=`${issue.code ?? 'DOC_FIELD_DIAGNOSTIC'}: ${issue.message ?? 'Original field mapping is incomplete.'}`;
+      const message=`${issue.code ?? 'DOC_FIELD_DIAGNOSTIC'}: ${diagnosticText(issue.message ?? 'Original field mapping is incomplete')}`;
       const group=groups.get(message);
       if (group) group.count++; else groups.set(message,{message,count:1});
     }
@@ -77,7 +78,7 @@ export function legacyFieldResource(inventory: LegacyFieldInventory | undefined,
   if (match![2]==='data.json') return result(JSON.stringify(field,null,2).split('\n'),field,field.route);
   const latexOnly=match![2]==='latex.txt';
   if (latexOnly && !field.equation?.text) throw new DocumentError('DOCUMENT_RESOURCE_UNAVAILABLE','The original DOC field has no decoded equation; inspect its data resource.');
-  const lines=[`${latexOnly ? '% ' : ''}${caption(field)}`,`${latexOnly ? '% ' : ''}${boundary}`,...formula(field,latexOnly)];
+  const lines=[`${latexOnly ? '% ' : ''}${caption(field)}`,`${latexOnly ? '% ' : ''}${diagnosticText(boundary)}`,...formula(field,latexOnly)];
   lines.push(`${latexOnly ? '% ' : ''}Details: ${ref(`${field.route}/data.json`,'Original DOC field details','data')}`);
   if (field.storageRoute) lines.push(`${latexOnly ? '% ' : ''}Stored source: ${ref(`${field.storageRoute}/data.json`,'Original DOC stored payload','data')}`);
   bindRange(0,1,lines.length);

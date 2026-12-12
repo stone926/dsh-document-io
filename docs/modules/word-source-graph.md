@@ -26,7 +26,8 @@
 - **公式、符号与嵌入文档**：读取线程内同步解码 OMML（`word-omml.ts`）、无缓存 EQ 字段（`word-eq.ts`）、嵌入 CFB 的 MathType/Equation Editor（`word-mtef*.ts`）与 AxMath（`word-axmath.ts`）；对非公式的嵌入 OLE 部件经共享 `embedded-document-payload.ts` 识别可读的 Office/PDF 文档并由 `word-resources.ts` 挂载至 `<word>/embedded/<name>`，在正文投影中按来源与对应预览图合并输出 `[embedded ...]` 标记并在 `embedded-documents/{index.txt,data.json}` 暴露清单；其余未注册静态解码器的 OLE 嵌入件经 `CompObj` 与已知 CLSID（如 ChemDraw `41BA6D21-A02E-11CE-8FD9-0020AFD1F20C`）识别对象类型；字体绑定符号与嵌入字体 PUA 共用 `symbol-maps.ts` + `font-pua-policy.ts`；`font-charset.ts` 对繁体中文 GDI 字符集使用 `big5-hkscs` 解码；正文投影经 `unicode-text.ts` 在拉丁词断行语境省略软连字符 `U+00AD`、在 CJK/数字语境还原为 `-`，CJK 兼容汉字与部首保留其源字符。
 - **原 DOC 桥接**：`word-original-fields.ts` 按转换副本中唯一配对的书签将原始 DOC 的 OLE 公式、EQ 指令与缓存图片（`doc-field-picture.ts`）绑定到归一化 DOCX 段落，保留双向来源定位与诊断。`doc-binary-symbol-anchors.ts` 从正文片段与 CHPX 记录提取可解码的私用区符号。`word-original-symbols.ts` 在原件和转换件都能唯一定位的段落内按原字符偏移绑定该证据，填补转换件的未决读值并保留原始 CP、流偏移及字体槽。归一化失败时回退到 `word_binary` 原始二进制图与 `provenance.json`。
 - **图片预览、独立绘图渲染与布局 PDF**：无裁剪的受支持源图可直传原字节；需裁剪、BMP 或 WMF/EMF（Windows 经 Office 子进程 GDI+，跨平台经 `metafile-svg` + Sharp）按需生成内容寻址 PNG。对带源 XML 的 `drawing` 绘图对象（`<story>/drawings/<n>/image.png`），`word-drawing-render.ts` 与 `word-resources.ts` 按需构造去除页眉页脚引用并归零浮动定位偏移的隔离单图 DOCX 交由 `ctx.officeKit.renderImages` 渲染，动态加载 Sharp 裁去白边后缓存。Word 布局页经 `ctx.officeKit` 转为布局 PDF 后复用 PDFium 渲染页图与提取页文字（路由位于 `layout/` 下，多 DPI 缓存在规范 `layout/pages/<n>/image.png` 的 `variants` 中）。
-- `layout/index.txt` 每页一行，列出相对根地址的页图和文本路径，两项结构化引用都保留完整 URI。布局页首行标明 Office 派生布局及源内容映射状态。当前窗口未包含完整首行时，提示区补充这项说明。
+- 原始 DOC 的正文、目录、修订、对象与问题引用使用 `binary/` 前缀。问题数取自源清单的记录数。原始正文视图说明普通文本中上下标可能展平，以及修订可见性的核验状态。
+- `layout/index.txt` 每页一行，列出相对根地址的页图和文本路径，两项结构化引用都保留完整 URI。模型读取的首行使用页标，窗口内共享 Office 派生布局和源对象映射说明。`layout/meta.json` 记录布局级告警，`layout/pages/<n>/diagnostics.json` 记录当前物理页的 PDF 文字诊断和提取警告。独立导出的布局页文字在首行包含派生布局说明。
 
 Word 阅读、表格单元格和便携 HTML、Markdown 使用同一行内投影。仅含空白的样式段按可见效果保留下划线、删除线和高亮。只划词的下划线对空格无可见效果。角标边缘的普通空白移到标记外并保留来源，带可见装饰的答题空格保留装饰范围。[行内投影](../../src/word-inline-styles.ts)
 
@@ -39,5 +40,5 @@ Word 阅读、表格单元格和便携 HTML、Markdown 使用同一行内投影�
 | `review/reading.txt`, `review/changes.json` | 修订与隐藏内容视图及源属性 |
 | `body/{paragraphs,tables,equations,figures,drawings,objects,fields,unresolved,...}/<n>/{reading.txt,data.json,source.xml,image.png,latex.txt,candidate.txt,recovery.txt}` | 对象级局部阅读、XML 证据、公式、预览与恢复入口 |
 | `{footnotes,endnotes,comments,headers,footers,textboxes}/<id>/reading.txt` | 附属 story 独立阅读叶 |
-| `layout/{index.txt,meta.json,recovery.txt}`, `layout/pages/<n>/{image.png,reading.txt}` | Office 布局页目录、页图与派生页文字 |
-| `binary/{reading.txt,index.txt,issues.txt,diagnostics.json,data.json,source-map.json}`, `binary/fields/*`, `binary/storages/<n>/*` | 原始 DOC 二进制兜底正文、原始字段公式与 CFB ObjectPool 证据 |
+| `layout/{index.txt,meta.json,recovery.txt}`, `layout/pages/<n>/{image.png,reading.txt,native.txt,diagnostics.json}` | Office 布局页目录、页图与派生页文字 |
+| `binary/{reading.txt,index.txt,issues.txt,diagnostics.json,data.json,source-map.json,objects/index.txt}`, `binary/fields/*`, `binary/storages/<n>/*` | 原始 DOC 二进制兜底正文、原始字段公式与 CFB ObjectPool 证据 |

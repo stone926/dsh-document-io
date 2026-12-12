@@ -7,6 +7,7 @@ import type { TableIR } from './grid-types.js';
 import { exportDelimited } from './grid.js';
 import type { WindowCandidate } from './read-window-types.js';
 import type { FrozenReading, ReadingProjection } from './reading-navigation.js';
+import { diagnosticText } from './diagnostic-text.js';
 import type { Source } from './service-types.js';
 import { detectEmbeddedDocumentPayload, isStandaloneBiffChart } from './embedded-document-payload.js';
 import { MAX_EMBEDDED_OFFICE_DEPTH } from './embedded-office-artifacts.js';
@@ -26,7 +27,7 @@ import { OFFICE_RENDER_MAX_DIMENSION, OFFICE_RENDER_MAX_PIXELS } from './office-
 import { isPngOf } from './office-static-png.js';
 import { WordBodyWindows } from './word-body-windows.js';
 import { WordInventoryWindows, wordInventoryRoute } from './word-inventory-windows.js';
-import { wordLayoutImagePage, wordLayoutImageRoute, wordLayoutPageIntro, wordObjectImageRoute } from './word-image-routes.js';
+import { wordLayoutImagePage, wordLayoutImageRoute, wordLayoutPageIntro, wordLayoutTextPage, wordObjectImageRoute } from './word-image-routes.js';
 import { hasSourceXml } from './word-source-xml.js';
 import { hash, jsonBytes, parseResourceUri } from './resource-registry.js';
 import { IMAGE_RESOURCE_LEAF, resourceUri } from './resource-uri.js';
@@ -215,7 +216,7 @@ export class WordResources {
       uri(/^(?:binary\/|layout\/|original\.|provenance\.json)/.test(route) ? route : `binary/${route}`) };
   }
   binaryRoute(route: string) {
-    return ['binary/reading.txt','binary/body/reading.txt','binary/data.json','binary/source-map.json','binary/index.txt','binary/diagnostics.json','binary/issues.txt','binary/review/reading.txt','binary/review/changes.json'].includes(route) ? route.slice(7) : route;
+    return ['binary/reading.txt','binary/body/reading.txt','binary/data.json','binary/source-map.json','binary/index.txt','binary/objects/index.txt','binary/diagnostics.json','binary/issues.txt','binary/review/reading.txt','binary/review/changes.json'].includes(route) ? route.slice(7) : route;
   }
   async ensureBinaryGraph(bound: BoundResource) {
     if (bound.state.format!=='doc') fail('RESOURCE_UNAVAILABLE','Original binary reading requires a binary DOC source.');
@@ -247,7 +248,7 @@ export class WordResources {
     const projected=selected==='reading.txt'||selected==='body/reading.txt' ? projectWordReading(graph,options) : projectWordResource(graph,selected,options);
     if (!projected || projected.type==='image') fail('RESOURCE_NOT_FOUND','This original DOC reading resource is unavailable.');
     const resource=projected as TextResource;
-    resource.alerts.unshift({code:'WORD_ORIGINAL_BINARY_SOURCE',severity:'warning',impact:'degraded',message:'Reading uses original DOC main-story text, admitted field equations and saved cached-image previews. Outside those fields, hidden/deleted text and formatting are not resolved; unmapped objects and other stories remain partial. This reading is independent of Office normalization.'});
+    if (selected === 'reading.txt' || selected === 'body/reading.txt') resource.alerts.unshift({code:'WORD_ORIGINAL_BINARY_SOURCE',severity:'warning',impact:'degraded',message:'Reading uses original DOC main-story text, admitted field equations and saved cached-image previews. Outside those fields, hidden/deleted text and formatting are not resolved; unmapped objects and other stories remain partial. This reading is independent of Office normalization.'});
     return this.graphLeaf(state, resource, graph);
   }
   async ensureGraph(bound: BoundResource, evidence?: WordEvidenceRoute): Promise<ResourceState> {
@@ -399,7 +400,7 @@ export class WordResources {
         const math = item.embeddedMath ?? [];
         if (!math.length) throw new DocumentError('DOCUMENT_RESOURCE_UNAVAILABLE', 'This original DOC storage has no recognized formula stream; inspect its data and recovery resources.', { reason: 'legacy-math-unavailable' });
         const alerts: ResourceAlert[] = [{ code: 'DOC_STORAGE_MATH_EVIDENCE', severity: 'warning', message: 'Original storage equations are evidence only; live use and correspondence to body occurrences remain unverified.' }];
-        const lines = ['% Original DOC storage evidence; live use and body position are unverified.'];
+        const lines = ['% Original DOC storage evidence; live use and body position are unverified'];
         for (const entry of math) {
           lines.push(`% Stream: ${JSON.stringify(entry.path)}; status=${entry.status}`, entry.text ?? `% Conversion unavailable: ${entry.code}: ${entry.message}`);
           for (const diagnostic of entry.diagnostics ?? []) lines.push(`% ${diagnostic.code}: ${diagnostic.message}; decoder byte ${diagnostic.offset}; stream byte ${diagnostic.streamOffset ?? 'unknown'}`);
@@ -407,7 +408,7 @@ export class WordResources {
         }
         return { state, resource: text(lines, item, alerts) };
       }
-      return { state, resource: route.endsWith('data.json') ? text(JSON.stringify(item, null, 2).split('\n'), item) : text(['Storage existence is known; live use and source instance correspondence are unknown.', `Document layout discovery: read ${JSON.stringify({ file_path: uri('layout/index.txt') })}`], item) };
+      return { state, resource: route.endsWith('data.json') ? text(JSON.stringify(item, null, 2).split('\n'), item) : text(['Storage existence is known; live use and source instance correspondence are unknown', `Document layout discovery: read ${JSON.stringify({ file_path: uri('layout/index.txt') })}`], item) };
     }
     if (route.startsWith('binary/')) return this.binaryResource(bound, route);
     if (route === 'layout/recovery.txt') return this.layoutRecovery(bound);
@@ -461,7 +462,7 @@ export class WordResources {
       };
       return { state, resource: res };
     }
-    if (route === `original.${bound.state.format}`) return { state: bound.state, resource: text(['Original source bytes; use export with format="original" to save the unchanged file.']) };
+    if (route === `original.${bound.state.format}`) return { state: bound.state, resource: text(['Original source bytes; use export with format="original" to save the unchanged file']) };
     if (bound.state.format === 'doc' && ['index.txt', 'provenance.json'].includes(route)) {
       const state = await this.ensureLegacy(bound);
       const legacy = JSON.parse((await this.registry.bytes(state, state.word!.legacyArtifact!)).toString()) as { objects: LegacyObjectEvidence[]; fieldEvidence?: LegacyFieldInventory };
@@ -710,10 +711,10 @@ export class WordResources {
     const state = await this.registry.load(bound.state.mount);
     const uri = (route: string) => this.readingUri(bound, route);
     const failure = state.failures.layout;
-    const lines = [failure ? `Layout failed: ${failure.code}: ${failure.message}` : 'Layout has not failed or has not been requested.',
+    const lines = [failure ? `Layout failed: ${failure.code}: ${diagnosticText(failure.message)}` : 'Layout has not failed or has not been requested',
       `Source: ${state.source.sourcePath}`,
       `Saved source: export ${JSON.stringify({file_path:uri(`original.${state.format}`),format:'original'})}`,
-      'The original is downloadable source evidence. It is not an image resource.',
+      'The original is downloadable source evidence. It is not an image resource',
       `Text and object recovery: ${uri('reading.txt')}`,
       `Complete source issues: ${uri('issues.txt')}`];
     const references: TextResource['references'] = [];
@@ -730,17 +731,18 @@ export class WordResources {
         references.push(printedReference(`Saved preview ${object.route}`,'image',address,lines.length));
       }
     }
-    if (!references.length) lines.push('No saved static previews are currently available. Export the original for a local document reader; no image recovery is claimed.');
+    if (!references.length) lines.push('No saved static previews are currently available. Export the original for a local document reader; no image recovery is claimed');
     const resource = {...text(lines, {failure:failure ?? null}, failure ? [{code:failure.code,severity:'warning',message:failure.message}] : []), references};
     return this.graphLeaf(state, resource, graph);
   }
   async layoutResource(bound: BoundResource, route: string): Promise<WordLeaf> {
     const state = await this.ensureLayout(bound), layout = state.word!.layout!;
-    const alerts = layout.warnings.map(alert);
+    // Layout-wide caveats are disclosed once with the link to layout/meta.json.
+    const alerts: ResourceAlert[] = layout.warnings.map(message => ({ code: 'WORD_LAYOUT_WARNING', message, severity: 'warning' }));
     const uri = (path: string) => this.readingUri(bound, path);
     const display = (path: string) => bound.args.modelRead ? path : uri(path);
     if (route === 'layout/index.txt') {
-      const lines = [`Office layout, ${layout.pageCount} rendered page${layout.pageCount === 1 ? '' : 's'}.`, ...layout.warnings];
+      const lines = [`Office layout, ${layout.pageCount} rendered page${layout.pageCount === 1 ? '' : 's'}`, ...layout.warnings.map(diagnosticText)];
       const references: ResourceReference[] = [];
       for (let page = 1; page <= layout.pageCount; page++) {
         const image = wordLayoutImageRoute(page), reading = `layout/pages/${page}/reading.txt`;
@@ -756,33 +758,41 @@ export class WordResources {
         mapping: 'unknown', visualMatch: 'not-verified', containerPreparation, docFieldVisibilityPreparation };
       return { state, resource: text(JSON.stringify(metadata, null, 2).split('\n'), layout, alerts) };
     }
-    const match = /^layout\/pages\/([1-9]\d*)\/(native|reading)\.txt$/.exec(route);
-    if (!match) fail('RESOURCE_TYPE_MISMATCH', 'This layout resource is an image.');
-    const page = Number(match[1]);
+    const target = wordLayoutTextPage(route);
+    if (!target) fail('RESOURCE_TYPE_MISMATCH', 'This layout resource is an image.');
+    const { page, native } = target;
     if (page > layout.pageCount) fail('PAGE_OUT_OF_RANGE', 'Requested layout page does not exist.');
     const imageRoute = wordLayoutImageRoute(page);
     const imageUri = uri(imageRoute);
     const imageRecovery = `Image recovery: ${display(imageRoute)}`;
-    const withImageRecovery = (resource: TextResource): TextResource => ({
+    const intro = bound.args.modelRead
+      ? `[page ${page}${native ? ', native text in extractor order' : ''}]`
+      : wordLayoutPageIntro(page, native);
+    const withPageContext = (resource: TextResource): TextResource => target.diagnostics ? resource : ({
       ...resource,
-      lines: [...resource.lines.slice(0, -1), imageRecovery],
+      lines: [intro, ...resource.lines.slice(1, -1), imageRecovery],
       references: [printedReference(`Rendered page ${page}`, 'image', imageUri, resource.lines.length)],
     });
     const existing = state.word!.projections[route];
-    if (existing) return { state, resource: withImageRecovery(await this.projection(state, existing)) };
+    if (existing) return { state, resource: withPageContext(await this.projection(state, existing)) };
     const source = this.pdfSource(bound, await this.registry.bytes(state, layout.pdfArtifact));
     try {
       const result = await this.service.derivePdfDocumentText({ source, format: 'pdf', page, signal: bound.args.signal });
       if (result.metadata.pageCount !== layout.pageCount) fail('PAGE_MAPPING_UNAVAILABLE', 'The extracted PDF page count differs from the frozen Word layout.');
-      const native = match[2] === 'native';
+      const diagnostics = JSON.parse(result.artifacts['diagnostics.json']!.toString('utf8')) as PdfTextDiagnostics;
+      const detail = diagnostics.pages[0]!;
+      const warnings = result.metadata.warnings ?? [];
+      if (target.diagnostics) {
+        const data = { ...detail, warnings };
+        return { state, resource: text(JSON.stringify(data, null, 2).split('\n'), data) };
+      }
       const raw = native ? (JSON.parse(result.artifacts['raw.json']!.toString('utf8')) as { pages: { page: number; text: string; nativeText?: string }[] }).pages[0] : undefined;
       const body = raw ? safeLines(split((raw.nativeText ?? raw.text).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f؜‎‏‪-‮⁦-⁩￾￿]/gu, character =>
         `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)), this.service.config.readMaxLineLength).lines
         : split(result.artifacts['reading.txt']!.toString('utf8')).slice(1);
-      const diagnostics = JSON.parse(result.artifacts['diagnostics.json']!.toString('utf8')) as PdfTextDiagnostics;
-      const pageAlerts = pdfPageAlerts(diagnostics.pages[0]!.alerts, page);
+      const pageAlerts = pdfPageAlerts(detail.alerts, page);
       const resource = text([wordLayoutPageIntro(page, native), ...body, `Image recovery: ${imageRoute}`],
-        raw, [...alerts, ...(result.metadata.warnings ?? []).map(alert), ...pageAlerts]);
+        raw, [...alerts, ...warnings.map(alert), ...pageAlerts]);
       resource.representation = native ? 'word-layout-native-text-v1' : 'word-layout-page-reading-v1';
       resource.selection = `rendered Word page ${page}`;
       resource.semanticQuality = diagnostics.semanticQuality;
@@ -790,11 +800,11 @@ export class WordResources {
       const artifact = await this.registry.putBytes(state, jsonBytes(resource), 'json');
       await this.current(bound, 'layout-page-text-publish');
       const published = await this.registry.locked(state.mount, current => current.word!.projections[route] ??= artifact, bound.args.signal);
-      return { state, resource: withImageRecovery(published === artifact ? resource : await this.projection(state, published)) };
+      return { state, resource: withPageContext(published === artifact ? resource : await this.projection(state, published)) };
     } catch (caught) {
-      if (bound.args.signal?.aborted || ['FS_ABORTED', 'DOCUMENT_SOURCE_CHANGED', 'DOCUMENT_RESOURCE_SOURCE_CHANGED'].includes(failureCode(caught, ''))) throw caught;
+      if (target.diagnostics || bound.args.signal?.aborted || ['FS_ABORTED', 'DOCUMENT_SOURCE_CHANGED', 'DOCUMENT_RESOURCE_SOURCE_CHANGED'].includes(failureCode(caught, ''))) throw caught;
       const failure = `${failureCode(caught, 'DOCUMENT_PARSE_FAILED')}: ${failureSentence(caught, 'Document parsing failed unexpectedly.')}`;
-      return { state, resource: { ...text([`Page text extraction failed: ${failure}`, `Source: ${state.source.sourcePath}; rendered page ${page}`, imageRecovery], undefined, [alert(`Page ${page}: ${failure}`)]),
+      return { state, resource: { ...text([`Page text extraction failed: ${diagnosticText(failure)}`, `Source: ${state.source.sourcePath}; rendered page ${page}`, imageRecovery], undefined, [alert(`Page ${page}: ${failure}`)]),
         references: [printedReference(`Rendered page ${page}`, 'image', imageUri, 3)] } };
     }
   }

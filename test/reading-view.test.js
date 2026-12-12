@@ -402,8 +402,8 @@ test('presentation search skips only the typed furniture prefix and preserves a 
 test('grouped disclosure learns only delivered notices, keeps line roles and expires with the session', () => {
   const tracker = new SessionDisclosureTracker();
   const diagnostic = '(+2 diagnostics: issues.txt)';
-  const story = '(Note: 1 story is outside the body reading (1 reading character); see index.txt.)';
-  const conversion = '(Read through a converted DOCX copy.)';
+  const story = '(Note: 1 story is outside the body reading (1 reading character); see index.txt)';
+  const conversion = '(Read through a converted DOCX copy)';
   const body = ['<path>/a.doc</path>', '<type>file</type>', '<content>', '(doc text view; root docio://a.doc/versions/1)',
     conversion, diagnostic, story, '1: (+3 diagnostics: issues.txt)', '2: body', '4: tail', '</content>'].join('\n');
   const blocks = [{ type: 'text', text: body }];

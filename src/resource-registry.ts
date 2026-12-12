@@ -613,7 +613,7 @@ export class ResourceRegistry {
       if (!names) continue;
       const previousName = names[sheetIndex - 1];
       if (previousName !== undefined && previousName !== currentSheetName) {
-        return `Sheet ${sheetIndex} is now ${JSON.stringify(currentSheetName)} (was ${JSON.stringify(previousName)} in version ${v}). Read index.txt or pass range=${JSON.stringify(sheetReference(previousName))} on ${resourceUri(alias, '')}.`;
+        return `Sheet ${sheetIndex} is now ${JSON.stringify(currentSheetName)} (was ${JSON.stringify(previousName)} in version ${v}). Read index.txt or pass range=${JSON.stringify(sheetReference(previousName))} on ${resourceUri(alias, '')}`;
       }
       return undefined;
     }

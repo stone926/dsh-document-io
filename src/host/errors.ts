@@ -1,3 +1,4 @@
+import { diagnosticText } from '../diagnostic-text.js';
 import { FsError } from '@deepseek-ai/dsh-fs';
 import { HarnessError } from '@deepseek-ai/dsh-llm';
 import type { ErrorMessageFacts, FailedCall } from '../presentation/error.js';
@@ -54,9 +55,9 @@ const STAGES = new Set([
 const RETRY_CLASSES = new Set(['none', 'after-capacity', 'resume-with-cache', 'changed-request']);
 const DIAGNOSTIC_SLUG = /^[a-z][a-z0-9-]{0,80}$/;
 const ERROR_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
-const CANCELLED = 'Document operation cancelled.';
+const CANCELLED = 'Document operation cancelled';
 const RESIDUAL_PATH_CAP = 2048;
-const RESIDUAL_NOTICE = 'An incomplete export remains in the output directory; choose a new directory for retry.';
+const RESIDUAL_NOTICE = 'An incomplete export remains in the output directory; choose a new directory for retry';
 
 export function safeRecovery(value: unknown): RecoveryCall | null {
   if (!isRecord(value) || typeof value.file_path !== 'string' || !value.file_path.length) {
@@ -243,7 +244,7 @@ function isFsCode(code: unknown): boolean {
 
 function boundedLine(message: unknown, fallback: string): string {
   const text = typeof message === 'string' && message.trim() ? message : fallback;
-  return truncateEscaped(escapeLine(text), ERROR_MESSAGE_CAP);
+  return truncateEscaped(escapeLine(diagnosticText(text)), ERROR_MESSAGE_CAP);
 }
 
 function documentError(error: CaughtError, code: string, failedCall: FailedCall | undefined): HostDocumentError {

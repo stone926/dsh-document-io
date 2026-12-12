@@ -21,10 +21,10 @@ import { composeErrorMessage, ERROR_MESSAGE_CAP, errorHint, joinSentences } from
 import { escapeLine } from '../dist/presentation/escape.js';
 import { ResourceRegistry } from '../dist/resource-registry.js';
 
-const USER_ACTION = ' Resolve the reported condition before retrying.';
-const RETRY_SHORTLY = ' Retry the same call shortly.';
-const RETRY_SAME = ' Retry the same call.';
-const RESIDUAL_NOTICE = 'An incomplete export remains in the output directory; choose a new directory for retry.';
+const USER_ACTION = ' Resolve the reported condition before retrying';
+const RETRY_SHORTLY = ' Retry the same call shortly';
+const RETRY_SAME = ' Retry the same call';
+const RESIDUAL_NOTICE = 'An incomplete export remains in the output directory; choose a new directory for retry';
 const SUFFIX = /category:|stage:|reason:|retry:|retryable|progress:|recovery:|residual_path|diagnostic:/;
 const caps = {
   readLimit: 40,
@@ -100,11 +100,11 @@ async function rejection(promise) {
 
 test('a recovery call is the hint only when it differs from the failed call and is not a range error', () => {
   const recovery = { file_path: 'C:/work/a.pdf', page: 3, view: 'image' };
-  assert.equal(errorHint(facts({ recovery })), ' Try read {"file_path":"C:/work/a.pdf","page":3,"view":"image"}.');
+  assert.equal(errorHint(facts({ recovery })), ' Try read {"file_path":"C:/work/a.pdf","page":3,"view":"image"}');
   const differing = { args: { file_path: 'C:/work/a.pdf', page: 3 } };
   assert.equal(
     errorHint(facts({ recovery, failedCall: differing })),
-    ' Try read {"file_path":"C:/work/a.pdf","page":3,"view":"image"}.',
+    ' Try read {"file_path":"C:/work/a.pdf","page":3,"view":"image"}',
   );
   const repeated = { args: { file_path: 'C:/work/a.pdf', page: 3, view: 'image', limit: 5 } };
   assert.equal(errorHint(facts({ recovery, failedCall: repeated })), '');
@@ -115,7 +115,7 @@ test('a recovery call is the hint only when it differs from the failed call and 
   assert.equal(errorHint(facts({ recovery: whole, failedCall: windowed })), '');
   assert.equal(errorHint(facts({ recovery: { ...whole, view: 'auto' }, failedCall: { args: whole } })), '');
   const leaf = { args: { file_path: 'docio://a.pdf/pages/3/reading.txt' }, sourcePath: 'C:/work/a.pdf' };
-  assert.equal(errorHint(facts({ recovery: whole, failedCall: leaf })), ' Try read {"file_path":"C:/work/a.pdf"}.');
+  assert.equal(errorHint(facts({ recovery: whole, failedCall: leaf })), ' Try read {"file_path":"C:/work/a.pdf"}');
   for (const code of ['DOCUMENT_PAGE_OUT_OF_RANGE', 'DOCUMENT_INVALID_ARGUMENT', 'INVALID_ARGS']) {
     assert.equal(errorHint(facts({ code, category: 'input', recovery })), '', code);
   }
@@ -131,7 +131,7 @@ test('hint selection takes the first applicable class: recovery, retry, user act
   assert.equal(errorHint(facts({ code: 'DOCUMENT_TIMEOUT', retryClass: 'after-capacity' })), RETRY_SHORTLY);
   assert.equal(
     errorHint(facts({ retryClass: 'resume-with-cache', committedUnits: 7 })),
-    ' Retry the same call; 7 completed units are cached.',
+    ' Retry the same call; 7 completed units are cached',
   );
   assert.equal(errorHint(facts({ retryClass: 'resume-with-cache', committedUnits: 0 })), '');
   assert.equal(errorHint(facts({ retryClass: 'resume-with-cache' })), '');
@@ -144,7 +144,7 @@ test('hint selection takes the first applicable class: recovery, retry, user act
 
 test('a timeout names only the selectors that make a text read of the format smaller', () => {
   const timeout = (format, args) => errorHint(facts({ code: 'DOCUMENT_TIMEOUT', failedCall: { args, format } }));
-  const smaller = selectors => ` Retry, or select a smaller part with ${selectors}.`;
+  const smaller = selectors => ` Retry, or select a smaller part with ${selectors}`;
   assert.equal(timeout('pdf', { file_path: 'a.pdf' }), smaller('pages'));
   assert.equal(timeout('pdf', { file_path: 'a.pdf', pages: '3' }), RETRY_SAME);
   assert.equal(timeout('pdf', { file_path: 'a.pdf', view: 'image' }), RETRY_SAME);
@@ -164,12 +164,15 @@ test('a timeout names only the selectors that make a text read of the format sma
 });
 
 test('the composed message is the sentence plus one hint and never the diagnostic fields', () => {
-  assert.equal(composeErrorMessage(facts()), 'The document could not be parsed.');
+  for (const sentence of ['Wait...', 'Try again!', '结束。', 'Input: "a.b."', 'Use 1.5']) {
+    assert.equal(composeErrorMessage(facts({ sentence })), sentence);
+  }
+  assert.equal(composeErrorMessage(facts()), 'The document could not be parsed');
   assert.equal(
     composeErrorMessage(facts({ sentence: 'Document tool total deadline exceeded', code: 'DOCUMENT_TIMEOUT' })),
     `Document tool total deadline exceeded.${RETRY_SAME}`,
   );
-  assert.equal(composeErrorMessage(facts({ sentence: '  ' })), 'Document operation failed.');
+  assert.equal(composeErrorMessage(facts({ sentence: '  ' })), 'Document operation failed');
   assert.equal(joinSentences('First', 'Second.'), 'First. Second.');
   assert.equal(joinSentences(' First! ', 'Second.'), 'First! Second.');
   assert.equal(joinSentences('文档已更改。', 'Second.'), '文档已更改。 Second.');
@@ -212,7 +215,7 @@ test('the message is one physical line of at most 600 code points', () => {
   const recovery = { file_path: 'C:/work/第一章\n.pdf', page: 2, view: 'image' };
   const hinted = composeErrorMessage(facts({ sentence: '\u{1f600}'.repeat(900), recovery }));
   assert.equal(codePoints(hinted), ERROR_MESSAGE_CAP);
-  assert.ok(hinted.endsWith('\u{1f600}… Try read {"file_path":"C:/work/第一章\\n.pdf","page":2,"view":"image"}.'));
+  assert.ok(hinted.endsWith('\u{1f600}… Try read {"file_path":"C:/work/第一章\\n.pdf","page":2,"view":"image"}'));
   for (let length = 590; length <= 600; length += 1) {
     const cut = composeErrorMessage(facts({ sentence: `${'a'.repeat(length)}\n\n\n\nz` }));
     assert.ok(codePoints(cut) <= ERROR_MESSAGE_CAP);
@@ -229,7 +232,7 @@ test('an error without a document or host code becomes DOCUMENT_INTERNAL and its
   const host = toHostError(thrown);
   assert.ok(host instanceof HostDocumentError);
   assert.equal(host.code, 'DOCUMENT_INTERNAL');
-  assert.equal(host.message, 'Document reading failed unexpectedly (Error).');
+  assert.equal(host.message, 'Document reading failed unexpectedly (Error)');
   assert.equal(host.cause, thrown);
   assert.equal(host.diagnosticDTO.message, 'Document reading failed unexpectedly (Error).');
   assert.doesNotMatch(JSON.stringify(host.diagnosticDTO), /Traceback|content>|SYSTEM/);
@@ -249,7 +252,7 @@ test('an error without a document or host code becomes DOCUMENT_INTERNAL and its
   for (const [value, name] of named) {
     const converted = toHostError(value);
     assert.equal(converted.code, 'DOCUMENT_INTERNAL');
-    assert.equal(converted.message, `Document reading failed unexpectedly (${name}).`);
+    assert.equal(converted.message, `Document reading failed unexpectedly (${name})`);
     assert.equal(converted.cause, value);
   }
   const residual = toHostError(Object.assign(new Error('x'), { residualPath: 'C:/work/out' }));
@@ -258,7 +261,7 @@ test('an error without a document or host code becomes DOCUMENT_INTERNAL and its
   assert.equal(residual.message, `Document reading failed unexpectedly (Error). ${RESIDUAL_NOTICE}`);
   const unusable = toHostError(Object.assign(new Error('x'), { residualPath: 7 }));
   assert.equal(unusable.diagnosticDTO.residualPath, null);
-  assert.equal(unusable.message, 'Document reading failed unexpectedly (Error).');
+  assert.equal(unusable.message, 'Document reading failed unexpectedly (Error)');
 });
 
 test('an incomplete export is announced without its directory, which stays on the error and in the DTO', () => {
@@ -277,7 +280,7 @@ test('an incomplete export is announced without its directory, which stays on th
 
   const busy = new HostDocumentError('DOCUMENT_BUSY', 'Parser temporarily busy', { retryClass: 'after-capacity' });
   noteResidualExport(busy, directory);
-  assert.equal(busy.message, `Parser temporarily busy. ${RESIDUAL_NOTICE}${RETRY_SHORTLY}`);
+  assert.equal(busy.message, `Parser temporarily busy. ${RESIDUAL_NOTICE}.${RETRY_SHORTLY}`);
   const long = new HostDocumentError('DOCUMENT_EXPORT_FAILED', 'e'.repeat(900));
   noteResidualExport(long, directory);
   assert.equal(codePoints(long.message), ERROR_MESSAGE_CAP);
@@ -330,12 +333,12 @@ test('cancellation and offset errors keep their host filesystem codes', () => {
   const cancelled = toHostError(abort);
   assert.ok(cancelled instanceof FsError);
   assert.equal(cancelled.code, 'FS_ABORTED');
-  assert.equal(cancelled.message, 'Document operation cancelled.');
+  assert.equal(cancelled.message, 'Document operation cancelled');
   assert.equal(cancelled.cause, abort);
   const service = toHostError(new DocumentError('FS_ABORTED', 'Document service is closed.'));
   assert.ok(service instanceof FsError);
   assert.equal(service.code, 'FS_ABORTED');
-  assert.equal(service.message, 'Document service is closed.');
+  assert.equal(service.message, 'Document service is closed');
   const native = new FsError('Document operation cancelled.', 'FS_ABORTED');
   assert.equal(toHostError(native), native);
   const beyond = new DocumentError('DOCUMENT_OFFSET_OUT_OF_RANGE', 'Offset is beyond the 12-line selected view.');
@@ -343,7 +346,7 @@ test('cancellation and offset errors keep their host filesystem codes', () => {
   assert.equal(offset.cause, beyond);
   assert.ok(offset instanceof FsError);
   assert.equal(offset.code, 'FS_NOT_FOUND');
-  assert.equal(offset.message, 'Offset is beyond the 12-line selected view.');
+  assert.equal(offset.message, 'Offset is beyond the 12-line selected view');
   for (let length = 590; length <= 600; length += 1) {
     const hostile = `${'a'.repeat(length)}\n\n${String.fromCodePoint(0xe0001)}\nz`;
     for (const code of ['DOCUMENT_OFFSET_OUT_OF_RANGE', 'FS_ABORTED']) {
@@ -370,7 +373,7 @@ test('service errors with a document code keep their structure and lose it from 
   assert.ok(read instanceof HostDocumentError);
   assert.equal(read.cause, service);
   const call = '{"file_path":"C:/work/a.pdf","pages":"2","view":"image"}';
-  assert.equal(read.message, `Page text extraction failed. Try read ${call}.`);
+  assert.equal(read.message, `Page text extraction failed. Try read ${call}`);
   assert.equal(read.stage, 'pdf-text');
   assert.equal(read.reason, 'page-failed');
   assert.equal(read.diagnostic, 'pdf-page-failed');
@@ -378,14 +381,14 @@ test('service errors with a document code keep their structure and lose it from 
   assert.equal(read.details, read.diagnosticDTO);
   const imageCall = { args: { file_path: 'a.pdf', pages: '2', view: 'image' }, sourcePath: 'C:/work/a.pdf' };
   const image = toHostError(service, imageCall);
-  assert.equal(image.message, 'Page text extraction failed.');
+  assert.equal(image.message, 'Page text extraction failed');
   assert.deepEqual(image.diagnosticDTO, read.diagnosticDTO);
   const range = new DocumentError('DOCUMENT_PAGE_OUT_OF_RANGE', 'Page must be from 1 to 2.', {
     stage: 'pdf-text',
     recovery: { file_path: 'C:/work/a.pdf', view: 'image', page: 99 },
   });
   const outOfRange = toHostError(range, { args: { file_path: 'C:/work/a.pdf', page: 99 } });
-  assert.equal(outOfRange.message, 'Page must be from 1 to 2.');
+  assert.equal(outOfRange.message, 'Page must be from 1 to 2');
   const action = toHostError(new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'Restore the configured provider.', { requiresUserAction: true }));
   assert.equal(action.message, `Restore the configured provider.${USER_ACTION}`);
   const residual = new DocumentError('DOCUMENT_EXPORT_FAILED', 'Export failed.');
@@ -450,7 +453,7 @@ test('read reports every document failure through the host error path', async ()
   const internal = await rejection(failing.read.execute({ file_path: 'C:/work/a.pdf' }, failing.exec));
   assert.ok(internal instanceof HostDocumentError);
   assert.equal(internal.code, 'DOCUMENT_INTERNAL');
-  assert.equal(internal.message, 'Document reading failed unexpectedly (Error).');
+  assert.equal(internal.message, 'Document reading failed unexpectedly (Error)');
   assert.match(internal.cause.message, /worker stderr line/);
 
   const contract = harness({
@@ -460,7 +463,7 @@ test('read reports every document failure through the host error path', async ()
   });
   const invalidValue = await rejection(contract.read.execute({ file_path: 'C:/work/a.pdf' }, contract.exec));
   assert.equal(invalidValue.code, 'DOCUMENT_INTERNAL');
-  assert.equal(invalidValue.message, 'Document reading failed unexpectedly (TypeError).');
+  assert.equal(invalidValue.message, 'Document reading failed unexpectedly (TypeError)');
 
   const h = harness({ async readResource() {} });
   const selection = await rejection(h.read.execute({ file_path: 'C:/work/a.pdf', range: 'A2:A1' }, h.exec));
@@ -553,7 +556,7 @@ test('export reports a missing file before the format and names a missing or unk
   const call = { file_path: 'C:/work/a.pdf', format: 'text' };
   const internal = await rejection(unexpected.exporter.execute(call, unexpected.exec));
   assert.equal(internal.code, 'DOCUMENT_INTERNAL');
-  assert.equal(internal.message, 'Document reading failed unexpectedly (SyntaxError).');
+  assert.equal(internal.message, 'Document reading failed unexpectedly (SyntaxError)');
 });
 
 test('an unregistered docio alias is a not-found resource with a recovery sentence', async t => {
@@ -572,7 +575,7 @@ test('an unregistered docio alias is a not-found resource with a recovery senten
     assert.equal(error.retryable, false);
     assert.equal(error.message, sentence);
     const host = toHostError(error, { args: { file_path: 'docio://no-such-document.pdf/reading.txt' } });
-    assert.equal(host.message, sentence);
+    assert.equal(host.message, sentence.replace(/\.$/u, ''));
     assert.equal(host.diagnosticDTO.category, 'resource');
     assert.equal(host.diagnosticDTO.retryClass, 'none');
   }

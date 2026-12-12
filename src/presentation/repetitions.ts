@@ -56,11 +56,11 @@ export function repetitionHeading(value: DocioTextValue, repeat: ReadingRepetiti
   if (value.units?.kind === 'page') {
     const page = value.units.spans.find(span => span.startLine === startLine)!.unit;
     return '(Lines ' + startLine + '-' + endLine + ' repeat the marker pair for pages '
-      + lineRange(page, page + (endLine - startLine - 1) / 2) + '.)';
+      + lineRange(page, page + (endLine - startLine - 1) / 2) + ')';
   }
   const single = startLine === endLine;
   return (single ? '(Line ' : '(Lines ') + lineRange(startLine, endLine) + (single ? ' repeats' : ' repeat')
-    + ' speaker notes at ' + lineRange(originalLine, originalLine + endLine - startLine) + '.)';
+    + ' speaker notes at ' + lineRange(originalLine, originalLine + endLine - startLine) + ')';
 }
 
 export function planRepetitions(value: DocioTextValue, candidate: WindowCandidate): ReadingRepetition[] {

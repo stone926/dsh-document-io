@@ -125,8 +125,8 @@ for (const [kind, options] of [
       return [value, ...h.definition.output.render(args, value)[0].text.split('\n').slice(3, 5)];
     };
     const [first, note, help] = await read();
-    assert.equal(note, '(Note: The document content has changed.)');
-    assert.equal(help, '(List versions with file_path="docio://a.pdf/versions". Append /N to that URI to read version N.)');
+    assert.equal(note, '(Note: The document content has changed)');
+    assert.equal(help, '(List versions with file_path="docio://a.pdf/versions". Append /N to that URI to read version N)');
     assert.equal(first.versionHistoryHelp, true);
     assert.equal(h.definition.output.presentationMeta(args, first).docio.versionHistoryHelp, true);
     assert.equal((await read())[0].sourceChanged, undefined);
@@ -307,7 +307,7 @@ test('structured recovery diagnostics preserve retry class, committed progress, 
     assert.equal(e.diagnosticDTO.retryClass, 'after-capacity');
     assert.equal(e.diagnosticDTO.progress.committedUnits, 2);
     assert.deepEqual(e.diagnosticDTO.recovery.call, { file_path: 'C:/work/a.pdf', view: 'image', pages: '3' });
-    assert.equal(e.message, 'Parser temporarily busy. Try read {"file_path":"C:/work/a.pdf","pages":"3","view":"image"}.');
+    assert.equal(e.message, 'Parser temporarily busy. Try read {"file_path":"C:/work/a.pdf","pages":"3","view":"image"}');
     return true;
   });
 });

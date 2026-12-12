@@ -7,13 +7,19 @@ export const wordLayoutImageRoute = (page: number) => `layout/pages/${page}/${IM
 
 export function wordLayoutPageIntro(page: number, native: boolean) {
   const layer = native ? 'native text in extractor order' : 'text layer of the rendered page';
-  return `Derived Office layout page ${page}; ${layer}; source-object mapping unknown.`;
+  return `Derived Office layout page ${page}; ${layer}; source-object mapping unknown`;
+}
+
+export function wordLayoutTextPage(route: string) {
+  const match = /^layout\/pages\/([1-9]\d*)\/(reading\.txt|native\.txt|diagnostics\.json)$/u.exec(route);
+  if (!match) return;
+  return { page: Number(match[1]), native: match[2] === 'native.txt', diagnostics: match[2] === 'diagnostics.json' };
 }
 
 export function needsWordLayoutNote(route: string, first?: ReadingLine | string): boolean {
-  const page = /^layout\/pages\/([1-9]\d*)\/(reading|native)\.txt$/u.exec(route);
-  return !!page && (typeof first === 'string' || first?.number !== 1
-    || first.text !== wordLayoutPageIntro(Number(page[1]), page[2] === 'native'));
+  const target = wordLayoutTextPage(route);
+  return !!target && !target.diagnostics && (typeof first === 'string' || first?.number !== 1
+    || first.text !== wordLayoutPageIntro(target.page, target.native));
 }
 
 const layoutImageRoute = new RegExp(String.raw`^layout/pages/([1-9]\d*)/${IMAGE_RESOURCE_LEAF_PATTERN}$`);

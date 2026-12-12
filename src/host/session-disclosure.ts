@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import type { ToolExecutionToken } from '@deepseek-ai/dsh-tools';
 import { deliveredView, deliveredRoute } from '../presentation/view-address.js';
+import { SOURCE_CHANGE_NOTE } from '../presentation/header.js';
 import { noticeKey } from '../presentation/disclosed.js';
 import type { DocumentDisclosureFlags } from '../presentation/window.js';
 
@@ -320,7 +321,7 @@ function absorbFromPending(
   blocks?: readonly ContentBlock[],
 ): boolean {
   if (!text.includes('<content>')) return false;
-  if (pending.hasSourceChanged && !text.includes('(Note: The document content has changed.)')) {
+  if (pending.hasSourceChanged && !text.includes(SOURCE_CHANGE_NOTE)) {
     return false;
   }
   if (pending.view) {

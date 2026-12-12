@@ -1,3 +1,4 @@
+import { wordLayoutTextPage } from './word-image-routes.js';
 import type { ResourceState, TextResource, TextUnits } from './resource-types.js';
 import type {
   ExploreResource, ReadingContext, ReadingFacts, ReadingLine, ReadingPart, WindowCandidate,
@@ -130,8 +131,13 @@ function readingContext(resource: TextResource, offset: number): ReadingContext 
   return { lines, ...(merges.length ? { merges } : {}) };
 }
 
-function diagnosticsRoute(format: string, route: string): string {
+function diagnosticsRoute(format: string, route: string): string | undefined {
   if (isWord(format)) {
+    if (route.startsWith('layout/')) {
+      const target = wordLayoutTextPage(route);
+      if (target && !target.diagnostics) return 'layout/pages/' + target.page + '/diagnostics.json';
+      return;
+    }
     if (route.startsWith('binary/fields/')) return 'binary/fields/data.json';
     if (route.startsWith('binary/storages/')) return 'provenance.json';
     if (route.startsWith('binary/')) return 'binary/issues.txt';
@@ -188,6 +194,7 @@ function buildExploreResources(
       push(`${prefix}issues.txt`, `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
     }
   } else if (isWord(state.format)) {
+    const prefix = route.startsWith('binary/') ? 'binary/' : '';
     const externalStories = resource.sourceAccounting?.externalStoryCount ?? 0;
     const hasReview = resource.references.some(r => r.status === 'available' && r.uri.endsWith('/review/reading.txt'));
     const hasEmbedded = resource.references.some(r => r.status === 'available' && r.uri.endsWith('/embedded-documents/index.txt'));
@@ -196,12 +203,15 @@ function buildExploreResources(
     const indexTags: string[] = ['outline'];
     if (externalStories > 0) indexTags.push(`${externalStories} external ${externalStories === 1 ? 'story' : 'stories'}`);
     if (externalStories > 0 || hasReview || hasEmbedded || state.format === 'doc' || resource.lines.length > 80) {
-      push('index.txt', indexTags.join(', '));
+      push(prefix + 'index.txt', indexTags.join(', '));
     }
     if (hasEmbedded) push('embedded-documents/index.txt', 'embedded documents');
-    if (hasReview && !route.startsWith('review/')) push('review/reading.txt', 'revisions & hidden text');
-    if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} degraded/blocking`);
-    if (state.format === 'doc' && !route.startsWith('binary/')) push('binary/reading.txt', 'original DOC binary');
+    if (hasReview && !route.startsWith(prefix + 'review/')) push(prefix + 'review/reading.txt', 'revisions & hidden text');
+    if (blockingOrDegraded > 0) {
+      const count = resource.sourceAccounting?.issueCount;
+      if (count !== 0) push(prefix + 'issues.txt', count ? count + (count === 1 ? ' issue' : ' issues') : '');
+    }
+    if (state.format === 'doc' && !prefix) push('binary/reading.txt', 'original DOC binary');
     else if (hasVisual) push('layout/index.txt', 'page images');
   } else if (isPresentation(state.format)) {
     const totalSlides = units?.total ?? state.sourcePageCount ?? 0;

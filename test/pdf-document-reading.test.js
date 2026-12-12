@@ -267,7 +267,7 @@ test('a page beyond the document carries no recovery call at the host boundary',
       assert.equal(host.diagnosticDTO.recovery, null);
       assert.equal(host.diagnosticDTO.category, 'input');
       assert.doesNotMatch(host.message, / Try read /);
-      assert.match(host.message, /^Page must be from 1 to 2\./);
+      assert.equal(host.message, 'Page must be from 1 to 2');
     }
     return true;
   });
@@ -290,7 +290,7 @@ test('a PDF extraction exception without a code is stored as a fixed code and se
   await assert.rejects(service.readResource({ ...args, limit: 1 }), error => {
     const host = toHostError(error);
     assert.equal(host.code, 'DOCUMENT_INTERNAL');
-    assert.equal(host.message, 'Document reading failed unexpectedly (TypeError).');
+    assert.equal(host.message, 'Document reading failed unexpectedly (TypeError)');
     return true;
   });
   const bound = await service.resources.bind({ ...args, intent: 'text' });
@@ -303,7 +303,7 @@ test('a PDF extraction exception without a code is stored as a fixed code and se
   await assert.rejects(replayed, error => {
     const host = toHostError(error);
     assert.equal(host.code, 'DOCUMENT_PARSE_FAILED');
-    assert.match(host.message, /^Document parsing failed unexpectedly\./);
+    assert.equal(host.message, 'Document parsing failed unexpectedly. Try read {"file_path":"physical.pdf"}');
     assert.doesNotMatch(host.message, /Cannot read properties|content>/);
     return true;
   });

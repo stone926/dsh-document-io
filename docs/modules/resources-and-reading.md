@@ -51,6 +51,8 @@
 - `resource-window.ts` 生成 `WindowCandidate`，按内部起始行、`limit` 和 `readMaxBytes` 截取正文行、附带跨表格/工作表续读表头上下文、由 `presentation/window.ts` 生成下一次续读的 `window.next.file_path` 与 `window.next.lines`（`"N-"`）；整篇阅读窗口中，`presentation/notes.ts` 将同一告警码、同一单元类型且参数一致的跨单元（`page` / `slide` / `section`）注记聚合为带页码范围的单条注记（同时保留 PDF 单页多原因解码摘要），并在 `view="image", pages="..."` 建议中保持合法页选上限。
 - `readNavigation` 为 `find` 搜索与 `view="outline"` 提供冻结叶全行序列、单元跨度与标题起点；字面搜索做 NFKC 与大小写折叠、跨行软连接、PDF 软连字符及电子书注音双匹配，命中行保持原行号。
 
+[diagnostic-text.ts](../../src/diagnostic-text.ts) 在问题清单中保留每个位置和代码。相同代码的逐字相同解释在引用更短时指向首份解释的行号。页码已列在位置中时，正文里的同一物理页前缀省略。已在导航区显示的诊断地址只列一次，结构化问题记录保留完整消息。
+
 ## PDF 原生文字管线
 
 - [pdf-worker.ts](../../src/pdf-worker.ts) 使用 PDFium 读取文字与几何，沿源内容流核对 `/ActualText`、`/ToUnicode`、实际字体与编码。有效的范围替代文字优先于该范围的字形读值。普通 PDFium 文本以引擎读值进入严谨模式，异常码和可定位的编码矛盾使用对应的源位置、字体程序及绘制编码调查。相关位置的风险进入现有的诊断与源映射。

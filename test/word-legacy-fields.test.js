@@ -34,7 +34,7 @@ test('field inventory groups repeated diagnostics while retaining exact evidence
   const input={entries:[field()],issues:[issue,{...issue,beginCp:1185}]};
   const reading=legacyFieldResource(input,'binary/fields/reading.txt',uri);
   assert.equal(reading.lines.filter(line=>line.includes('DOC_FIELD_SPRM_UNSUPPORTED')).length,1);
-  assert.match(reading.lines.join('\n'),/Unknown property\. \(2 occurrences\)/);
+  assert.match(reading.lines.join('\n'),/Unknown property \(2 occurrences\)/);
   assert.deepEqual(legacyFieldResource(input,'binary/fields/data.json',uri).raw.issues,input.issues);
   const local=legacyFieldResource(input,'binary/fields/reading.txt',uri,path=>`evidence/${path}`);
   assert.ok(local.lines.includes('Resources: evidence/binary/fields/1/data.json; evidence/binary/fields/1/latex.txt'));

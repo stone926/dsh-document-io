@@ -6,7 +6,8 @@ import { isResourceRoute, resourceUri, VERSION_HISTORY_ROUTE } from '../resource
 import { codePointLength, escapeLine, quote, truncate } from './escape.js';
 import { isDocumentFormat, isEbook, isPresentation, isWord, isWorkbook } from '../document-formats.js';
 
-const SOURCE_CHANGE_NOTE = '(Note: The document content has changed.)';
+export const WORD_LAYOUT_FIELD = 'derived Office layout, source-object mapping unknown (layout/meta.json)';
+export const SOURCE_CHANGE_NOTE = '(Note: The document content has changed)';
 
 export function sourceChangeNotes(value: SourceChangeNotice & { source: SourceDto }): string[] {
   const notes: string[] = [];
@@ -15,8 +16,8 @@ export function sourceChangeNotes(value: SourceChangeNotice & { source: SourceDt
     if (value.versionHistoryHelp) {
       const history = quote(resourceUri(value.source.mount, VERSION_HISTORY_ROUTE));
       const help = codePointLength(history) <= 160
-        ? `(List versions with file_path=${history}. Append /N to that URI to read version N.)`
-        : '(List versions by reading the displayed URI through /versions. Use /versions/N to read version N.)';
+        ? `(List versions with file_path=${history}. Append /N to that URI to read version N)`
+        : '(List versions by reading the displayed URI through /versions. Use /versions/N to read version N)';
       notes.push(help);
     }
   }
@@ -110,7 +111,7 @@ export function renderHeader(
   if (part) {
     fields.push(part);
   }
-  if (needsWordLayoutNote(value.route, value.lines?.[0])) fields.push('derived Office layout, source-object mapping unknown');
+  if (needsWordLayoutNote(value.route, value.lines?.[0])) fields.push(WORD_LAYOUT_FIELD);
   if (viewPart) {
     fields.push(viewPart);
   }

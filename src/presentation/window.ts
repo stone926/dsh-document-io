@@ -161,7 +161,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
     const exploreCharacters = exploreLine ? 1 + codePointLength(exploreLine) : 0;
     const pickedNotes = selectNotes(
       eligibleNotes, pool.diagnostics, diagnosticsRoute,
-      compact ? 0 : preambleLimit - reservedCharacters - exploreCharacters, showNotes,
+      compact ? 0 : preambleLimit - reservedCharacters - exploreCharacters, showNotes, pickedExplore,
     );
     const noteCharacters = renderNotes(pickedNotes.notes, pickedNotes.omitted, showNotes)
       .reduce((sum, line) => sum + 1 + codePointLength(line), 0);

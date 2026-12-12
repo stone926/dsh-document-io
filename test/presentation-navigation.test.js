@@ -77,12 +77,12 @@ test('paging resumes after the last displayed match and skips no later matches',
   assert.deepEqual(numbers(one), [2]);
   assert.deepEqual(one.scanned, { from: 1, to: 2 });
   assert.deepEqual(one.more, { lines: '3-' });
-  assert.ok(renderNavigation(one).includes(`Showing 1 matching line; more after line 2. Use file_path="${reading.resourceUri}" lines="3-" with the same find to continue; omit find to read body.)`));
+  assert.ok(renderNavigation(one).includes(`Showing 1 matching line; more after line 2. Use file_path="${reading.resourceUri}" lines="3-" with the same find to continue; omit find to read body)`));
   const remaining = await search(reading, 'hit', { offset: Number.parseInt(one.more.lines, 10), explicitLimit: 2 });
   assert.deepEqual(numbers(remaining), [5, 8]);
   assert.deepEqual(remaining.scanned, { from: 3, to: 9 });
   assert.equal(remaining.more, null);
-  assert.ok(renderNavigation(remaining).includes(`Found 2 matching lines in lines 3-9 of 9. Context: file_path="${reading.resourceUri}" lines="5-".)`));
+  assert.ok(renderNavigation(remaining).includes(`Found 2 matching lines in lines 3-9 of 9. Context: file_path="${reading.resourceUri}" lines="5-")`));
   const route = 'pages/4/reading.txt';
   const selectedUri = reading.root + route;
   const selected = await search({ ...reading, route, resourceUri: selectedUri }, 'hit', { explicitLimit: 1 });
@@ -148,7 +148,7 @@ test('search notes are shown on later scans and hostile source slots remain on o
   const empty = renderNavigation(noMatch).split('\n');
   assert.ok(codePointLength(empty.at(-2)) <= 300);
   assert.ok(!empty.includes(''));
-  assert.match(empty.at(-2), /No match in lines 1-2\./u);
+  assert.match(empty.at(-2), /No match in lines 1-2\)/u);
 });
 
 test('the source-change note appears before the header for both navigation views', async () => {
@@ -156,7 +156,7 @@ test('the source-change note appears before the header for both navigation views
   const maxBytes = 420;
   for (const value of [await search(reading, 'heading', { maxBytes }), await planOutline(reading, { ...settings, maxBytes })]) {
     const output = renderNavigation(value);
-    assert.match(output, /<content>\n\(Note: The document content has changed\.\)\n\(docx document,/u);
+    assert.match(output, /<content>\n\(Note: The document content has changed\)\n\(docx document,/u);
     assert.equal(presentationMeta(value).docio.sourceChanged, true);
     assert.ok(Buffer.byteLength(output) <= maxBytes);
   }
@@ -173,7 +173,7 @@ test('an outline preserves first source-change guidance and its long embedded ve
   const maxBytes = 2200;
   const value = await planOutline(reading, { ...settings, explicitLimit: 1, maxBytes });
   const physical = renderNavigation(value).split('\n');
-  assert.equal(physical[3], '(Note: The document content has changed.)');
+  assert.equal(physical[3], '(Note: The document content has changed)');
   assert.match(physical[4], /reading the displayed URI through \/versions/u);
   assert.ok(physical[5].endsWith(`root ${root})`));
   assert.ok(codePointLength(physical.slice(3, 6).join('\n')) > 1024);
@@ -198,8 +198,8 @@ test('outlines respect projected unit starts, append an adjacent heading and pag
     { number: 5, text: '[slide 2] Next title', unit: { kind: 'slide', index: 2 } },
   ]);
   assert.equal(remaining.more, null);
-  assert.ok(renderNavigation(remaining).includes(`Outline: 2 entries for lines 2-6 of 6. Read from an entry with file_path="${reading.resourceUri}" lines="4-".)`));
-  assert.ok(renderNavigation(one).includes(`Outline: 1 entry through line 1. Use file_path="${reading.resourceUri}" lines="2-" with view="outline" to continue.)`));
+  assert.ok(renderNavigation(remaining).includes(`Outline: 2 entries for lines 2-6 of 6. Read from an entry with file_path="${reading.resourceUri}" lines="4-")`));
+  assert.ok(renderNavigation(one).includes(`Outline: 1 entry through line 1. Use file_path="${reading.resourceUri}" lines="2-" with view="outline" to continue)`));
 });
 
 test('a section entry shows its label once and never a picture marker as its title', async () => {
@@ -240,7 +240,7 @@ test('empty ranges have no fabricated text and sparse render validates increasin
   const empty = await search(leaf(['text']), 'missing', { offset: 2 });
   assert.deepEqual(empty.scanned, { from: 2, to: 1 });
   assert.equal(empty.more, null);
-  assert.match(renderNavigation(empty), /No match in this empty reading range\./u);
+  assert.match(renderNavigation(empty), /No match in this empty reading range\)/u);
 
   const value = await search(leaf(['found', 'found']), 'found');
   assert.throws(() => renderNavigation({ ...value, lines: value.lines.toReversed() }),

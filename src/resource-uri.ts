@@ -63,6 +63,7 @@ function routePattern(body: string): RegExp {
 }
 
 const BINARY_LEAVES = [
+  String.raw`objects\/index\.txt`,
   String.raw`(?:data|source-map|diagnostics)\.json`,
   String.raw`(?:reading|index|issues)\.txt`,
   String.raw`review\/(?:reading\.txt|changes\.json)`,
@@ -92,7 +93,7 @@ export const RESOURCE_ROUTES: readonly RegExp[] = [
   /^original\.(doc|docx|ppt|pptx|xls|xlsx|pdf|epub|azw3|mobi)$/,
   /^objects\/index\.txt$/,
   /^review\/(reading\.txt|changes\.json)$/,
-  routePattern(String.raw`layout\/(?:index\.txt|recovery\.txt|meta\.json|pages\/${INDEX}\/(?:${IMAGE_RESOURCE_LEAF_PATTERN}|reading\.txt|native\.txt))`),
+  routePattern(String.raw`layout\/(?:index\.txt|recovery\.txt|meta\.json|pages\/${INDEX}\/(?:${IMAGE_RESOURCE_LEAF_PATTERN}|reading\.txt|native\.txt|diagnostics\.json))`),
   routePattern(String.raw`binary\/(?:${BINARY_LEAVES})`),
   routePattern(String.raw`${WORD_STORY}\/(?:reading\.txt|${WORD_OBJECT})`),
   /^sections\/[1-9]\d*\/(reading\.txt|meta\.json)$/,
@@ -133,7 +134,7 @@ const WORD_STORY_CONTAINER = routePattern(WORD_STORY);
 const SECTION_CONTAINER = routePattern(String.raw`sections\/${INDEX}`);
 const BINARY_FIELD_CONTAINER = routePattern(String.raw`binary\/fields\/${INDEX}`);
 const BINARY_STORAGE_CONTAINER = routePattern(String.raw`binary\/storages\/${INDEX}`);
-const INDEX_CONTAINER = routePattern(String.raw`(?:embedded-documents|slides\/${INDEX}\/embedded-documents|layout|binary\/fields|objects)`);
+const INDEX_CONTAINER = routePattern(String.raw`(?:embedded-documents|slides\/${INDEX}\/embedded-documents|layout|binary\/fields|(?:binary\/)?objects)`);
 
 function invalidUri(message: string): DocumentError {
   return new DocumentError('DOCUMENT_INVALID_URI', message);

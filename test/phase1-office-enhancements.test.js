@@ -477,9 +477,13 @@ test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with m
   assert.equal(calls.filter(entry => entry[0] === 'renderImages' && entry[1] === 'pptx').length, 1);
   assert.ok(deck.value.notes.some(note => note.code === 'OFFICE_MISSING_FONTS'));
   assert.ok(deck.value.notes.some(note => note.code === 'SOURCE_SLIDE_HIDDEN'));
-  assert.match(deck.content[0].text, /Fonts not installed and substituted: Calibri, Arial Narrow\./);
+  assert.match(deck.content[0].text, /Fonts not installed and substituted: Calibri, Arial Narrow\)/);
   assert.match(deck.content[3].text, /\(slide 2 of 3, rendered page, 64x36 px; slides\/2\/image\.png\)/);
 
+  const suffix = await h.call('read_image', { file_path: 'deck.pptx', pages: '2-', dpi: 75 });
+  assert.equal(suffix.isError, false, JSON.stringify(suffix.error));
+  assert.deepEqual(suffix.value.images.map(item => item.label.index), [2, 3]);
+  assert.deepEqual(calls.find(entry => entry[0] === 'renderImages' && entry[5] === 75)?.[2], [2, 3]);
   const memoAll = await h.call('read_image', { file_path: 'memo.docx' });
   assert.equal(memoAll.isError, false, JSON.stringify(memoAll.error));
   assert.equal(memoAll.value.images.length, 3);
@@ -487,6 +491,11 @@ test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with m
   assert.match(memoAll.content[0].text, /docx rendered 3 images of 3 pages at 144 DPI/);
 
   const conversions = calls.filter(([name]) => name === 'convert').length;
+  const markers = await h.call('read', { file_path: 'memo.docx', pages: '1-', lines: '1' });
+  assert.deepEqual(markers.value.groups.map(g => g.lines[0].text), ['[page 1]', '[page 2]', '[page 3]']);
+  assert.equal(markers.content[0].text.match(/source-object mapping unknown/giu).length, 1);
+  assert.equal(markers.content[0].text.match(/layout\/meta\.json/gu).length, 1);
+  assert.doesNotMatch(markers.content[0].text, /diagnostics?: issues\.txt/u);
   const memoText = await h.call('read', { file_path: 'memo.docx', pages: '3,1', find: { regex: '^Word page' } });
   assert.equal(memoText.isError, false, JSON.stringify(memoText.error));
   assert.deepEqual(memoText.value.groups.map(g => g.lines[0].text), ['Word page 1', 'Word page 3']);
@@ -504,7 +513,7 @@ test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with m
   assert.equal(sheetFragments.value.images.length, 2);
   assert.match(sheetFragments.content[0].text, /across 1 sheet at/);
   assert.deepEqual(sheetFragments.value.images.map(item => item.label.range), ['A1:H20', 'A21:H40']);
-  assert.match(sheetFragments.content[0].text, /Fonts not installed and substituted: Aptos\./);
+  assert.match(sheetFragments.content[0].text, /Fonts not installed and substituted: Aptos\)/);
   assert.match(sheetFragments.content[1].text, /sheet "Sheet1" range A1:H20/);
 
   const hiddenSheet = await h.call('read_image', { file_path: 'book.xlsx', sheet: 'Hidden' });
@@ -596,7 +605,7 @@ test('export converts Office documents, recalculates workbooks, validates output
   assert.equal(docxToPdf.value.format, 'pdf');
   assert.deepEqual(await readFile(docxToPdf.value.file.path), convertedPdf);
   assert.match(docxToPdf.value.file.path, /report\.pdf$/);
-  assert.match(docxToPdf.content[0].text, /Fonts not installed and substituted: MissingFont\./);
+  assert.match(docxToPdf.content[0].text, /Fonts not installed and substituted: MissingFont\)/);
   assert.deepEqual(validateJsonSchemaValue(exportV6Schema, docxToPdf.value), []);
 
   const blockedTextWrite = await h.call('write', { file_path: docxToPdf.value.file.path, content: 'overwrite attempt' });

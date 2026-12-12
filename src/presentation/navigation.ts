@@ -89,25 +89,25 @@ function footer(value: DocioNavigationValue): string {
   const start = lines[0]?.number;
   if (kind === 'docio-outline') {
     if (scanned.to < scanned.from) {
-      return '(Outline: 0 entries in this empty reading range.)';
+      return '(Outline: 0 entries in this empty reading range)';
     }
     const noun = lines.length === 1 ? 'entry' : 'entries';
     if (more) {
       return `(Outline: ${lines.length} ${noun} through line ${scanned.to}. `
-        + `Use ${resumeArguments(resourceUri, more.lines)} with view="outline" to continue.)`;
+        + `Use ${resumeArguments(resourceUri, more.lines)} with view="outline" to continue)`;
     }
-    const listed = `(Outline: ${lines.length} ${noun} for ${range} of ${totalLines}.`;
+    const listed = `(Outline: ${lines.length} ${noun} for ${range} of ${totalLines}`;
     return start === undefined ? `${listed})`
-      : `${listed} Read from an entry with ${resumeArguments(resourceUri, start + '-')}.)`;
+      : `${listed}. Read from an entry with ${resumeArguments(resourceUri, start + '-')})`;
   }
   const matchNoun = lines.length === 1 ? 'matching line' : 'matching lines';
   if (more) {
     return `(Showing ${lines.length} ${matchNoun}; more after line ${scanned.to}. `
-      + `Use ${resumeArguments(resourceUri, more.lines)} with the same find to continue; omit find to read body.)`;
+      + `Use ${resumeArguments(resourceUri, more.lines)} with the same find to continue; omit find to read body)`;
   }
   if (start !== undefined) {
     return `(Found ${lines.length} ${matchNoun} in ${range} of ${totalLines}. `
-      + `Context: ${resumeArguments(resourceUri, start + '-')}.)`;
+      + `Context: ${resumeArguments(resourceUri, start + '-')})`;
   }
   const hints: string[] = [];
   const restart = scanned.from > 1 && scanned.from <= scanned.to;
@@ -127,11 +127,11 @@ function footer(value: DocioNavigationValue): string {
     : value.part?.kind === 'section' ? `section ${value.part.index} (${range})`
     : range;
   const location = scanned.from <= scanned.to ? `in ${scopeLabel}` : 'in this empty reading range';
-  let suffix = hints.length ? `; ${hints.join('; ')}.` : '.';
+  let suffix = hints.length ? `; ${hints.join('; ')}` : '';
   const baseCost = codePointLength(`(No match ${location}${suffix})`);
   const limit = footerLimit(restart ? resourceUri : undefined);
   if (baseCost > limit) {
-    suffix = '.';
+    suffix = '';
   }
   return `(No match ${location}${suffix})`;
 }
@@ -202,7 +202,7 @@ function navigationNotes(
       pool.diagnostics,
       frozen.diagnosticsRoute,
       compact ? (compactEligible.length ? Math.max(0, afterHeader) : 0) : Math.max(0, afterHeader - exploreCost),
-      disclosure.notes,
+      disclosure.notes, explore,
     ),
   };
 }

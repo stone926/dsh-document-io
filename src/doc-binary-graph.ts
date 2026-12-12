@@ -332,7 +332,7 @@ export async function scanBinaryDoc(source: OriginalDocSource, parsed: DocTextPi
     const banner = body.object('paragraph', undefined, [], 0, 0, undefined, { generated: true });
     const message = `${failure.code ?? 'unknown'}: ${failure.message ?? 'No failure message was supplied.'}`
       .replace(/[\x00-\x1f\x7f-\x9f]/g, char => '\\u' + hex(char.charCodeAt(0), 4));
-    body.object('text', `[DOC original binary text fallback; normalization failure ${message}; partial main-story reading. Unmapped objects, table structure, ordinary-text formatting and revisions, other stories and pagination remain unresolved.]`,
+    body.object('text', `[DOC original binary text fallback; normalization failure ${message}; partial main-story reading. Unmapped objects, table structure, ordinary-text formatting and revisions, other stories and pagination remain unresolved]`,
       [], 0, 0, banner, { generated: true });
   }
   for (const warning of source.file.warnings) body.issue('DOC_CFB_RECOVERY', warning);

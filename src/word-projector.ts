@@ -1,3 +1,4 @@
+import { diagnosticWriter } from './diagnostic-text.js';
 import { escapeHtml } from './resource-projection-utils.js';
 import { DocumentError } from './errors.js';
 import { describeFontPuaConflict } from './font-pua-diagnostics.js';
@@ -435,9 +436,9 @@ function recovery(object: WordObject, ctx: Context) {
   const plain = (text: string): PrintedEntry => ({ text });
   const body = printedLines([
     plain(`Source object: ${object.route}`), ...reasons.map(reason => plain(`Conversion: ${reason}`)), ...evidence.map(plain),
-    ...(typeof object.attributes.savedPage === 'number' ? [plain(`Saved pagination evidence: saved-page ${object.attributes.savedPage} (from explicit Word pagination marks; rendered layout pagination may differ).`)] : []),
-    plain('Document layout is an unverified fallback; object-to-page mapping is unknown and rendering may omit this object.'),
-    ...(typeof object.attributes.instruction === 'string' && object.attributes.instruction.trim() ? [plain('Field instruction is retained in object.attributes.instruction in data.json; it is not executed.')] : []),
+    ...(typeof object.attributes.savedPage === 'number' ? [plain(`Saved pagination evidence: saved-page ${object.attributes.savedPage} (from explicit Word pagination marks; rendered layout pagination may differ)`)] : []),
+    plain('Document layout is an unverified fallback; object-to-page mapping is unknown and rendering may omit this object'),
+    ...(typeof object.attributes.instruction === 'string' && object.attributes.instruction.trim() ? [plain('Field instruction is retained in object.attributes.instruction in data.json; it is not executed')] : []),
     { text: `Executable recovery: read ${JSON.stringify({ file_path: target })}`, uris: [target] },
     ...targets.map(item => ({ text: `${item.kind}: read ${JSON.stringify({ file_path: item.uri })}; payload=${item.containsPayload}; mapping=${item.mapping}`, uris: [item.uri] })),
     { text: `Object details: ${data}`, uris: [data] },
@@ -494,13 +495,14 @@ function sourceAlerts(ctx: Context) {
 }
 
 function objectsIndexResource(ctx: Context) {
+  const prefix = ctx.graph.source?.origin === 'original-binary' ? 'binary/' : '';
   const lines = [
-    `[Summary] Word source objects ledger | ${ctx.graph.objects.length} total objects | ${ctx.graph.stories.length} stories`,
-    'URI numbering identifies source occurrences; it is not a source display label.',
+    `[Summary] Word source objects ledger | ${ctx.graph.objects.length} total objects | ${ctx.graph.stories.length} ${ctx.graph.stories.length === 1 ? 'story' : 'stories'}`,
+    'URI numbering identifies source occurrences; it is not a source display label',
     '[Stories]',
   ];
   for (const story of ctx.graph.stories) {
-    lines.push(`- ${story.kind}: ${story.route}/reading.txt (${story.rootIds.length} source roots)`);
+    lines.push(`- ${story.kind}: ${prefix}${story.route}/reading.txt (${story.rootIds.length} source root${story.rootIds.length === 1 ? '' : 's'})`);
   }
   lines.push('[Objects]');
   for (const object of ctx.graph.objects) {
@@ -604,9 +606,10 @@ function indexResource(ctx: Context, body?: Flow) {
   const { totalLines, headings, spans } = collectIndexBodyStats(ctx, body);
   const format = String(ctx.graph.source?.originalFormat ?? ctx.graph.source?.format ?? 'docx').toUpperCase();
   const isDoc = format === 'DOC';
+  const prefix = ctx.graph.source?.origin === 'original-binary' ? 'binary/' : '';
   const normalizedNote = isDoc
     ? (ctx.graph.source?.origin === 'original-binary'
-      ? ' (original binary fallback)'
+      ? ' (original binary)'
       : ' (read via normalized DOCX; original binary retained)')
     : '';
   const summary = issueSummary(ctx);
@@ -620,13 +623,13 @@ function indexResource(ctx: Context, body?: Flow) {
     '[Explore & Provenance]',
   ];
   if (revisions > 0) {
-    lines.push(`- Tracked changes & hidden text (${revisions} item${revisions === 1 ? '' : 's'}): review/reading.txt | review/changes.json`);
+    lines.push(`- Tracked changes & hidden text (${revisions} item${revisions === 1 ? '' : 's'}): ${prefix}review/reading.txt | ${prefix}review/changes.json`);
   }
   lines.push('- Rendered page images & visual fallback: layout/index.txt (or read root with view="image", e.g. pages="1")');
   if (isDoc) {
     lines.push('- Original unconverted DOC binary & raw fields: binary/reading.txt | binary/fields/index.txt | provenance.json');
   }
-  lines.push(`- Issue ledger: issues.txt (${blocking} blocking, ${degraded} degraded) | Diagnostics & coverage: diagnostics.json | Line-to-object map: source-map.json | All ${ctx.graph.objects.length} objects: objects/index.txt`);
+  lines.push(`- Issue ledger: ${prefix}issues.txt (${blocking} blocking, ${degraded} degraded) | Diagnostics & coverage: ${prefix}diagnostics.json | Line-to-object map: ${prefix}source-map.json | All ${ctx.graph.objects.length} objects: ${prefix}objects/index.txt`);
   if (ctx.options.embeddedDocuments?.size) {
     lines.push(`- Embedded documents (${ctx.options.embeddedDocuments.size}): embedded-documents/index.txt`);
   }
@@ -671,8 +674,8 @@ function indexResource(ctx: Context, body?: Flow) {
     for (const bucket of buckets) {
       const paraBridge = bucket.firstPara <= bucket.lastPara
         ? bucket.firstPara === bucket.lastPara
-          ? ` (body/paragraphs/${bucket.firstPara})`
-          : ` (body/paragraphs/${bucket.firstPara}..${bucket.lastPara})`
+          ? ` (${prefix}body/paragraphs/${bucket.firstPara})`
+          : ` (${prefix}body/paragraphs/${bucket.firstPara}..${bucket.lastPara})`
         : '';
       const extras: string[] = [];
       if (bucket.tables.size) extras.push(`${bucket.tables.size} table${bucket.tables.size === 1 ? '' : 's'}`);
@@ -799,22 +802,25 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
   if (route === 'issues.txt') {
     const summary = issueSummary(ctx);
     if (!ctx.graph.issues.length) {
-      return textResource(['No reading issues recorded.'], ctx, { summary, issues: [] });
+      return textResource(['No reading issues recorded'], ctx, { summary, issues: [] });
     }
     const lines = [
-      `Source issues: ${ctx.graph.issues.length}; grouped by reading impact and code.`,
+      `Source issues: ${ctx.graph.issues.length}; grouped by reading impact and code`,
       ...summary.map(group => `${group.impact} ${group.severity} ${group.code}: ${group.count} occurrence${group.count === 1 ? '' : 's'}; `
         + `${group.sourceIds.length} source object${group.sourceIds.length === 1 ? '' : 's'}`), '', 'Details:',
-      ...ctx.graph.issues.map(issue => {
-        const id = issue.sourceId ?? issue.ownerId ?? 'document', object = ctx.objects.get(id);
-        const conflict = symbolConflictDetails(issue);
-        const selection = conflict && conflict.count > 1 ? 'For one occurrence, reading uses' : 'Reading uses';
-        const message = conflict
-          ? `${conflict.count} conflicting source ${conflict.count === 1 ? 'character' : 'characters'}. ${selection} ${conflict.params.selected}${conflict.point ? ` for ${conflict.point}` : ''}. Other candidates include ${conflict.params.alternatives}.`
-          : issue.message;
-        return `${issue.severity ?? 'warning'} ${issue.code} ${id}${object ? ` [${object.route}; nodePath=${JSON.stringify(object.locator.nodePath ?? null)}]` : ''}: ${message}`;
-      }),
     ];
+    const add = diagnosticWriter(lines);
+    for (const issue of ctx.graph.issues) {
+      const id = issue.sourceId ?? issue.ownerId ?? 'document', object = ctx.objects.get(id);
+      const conflict = symbolConflictDetails(issue);
+      const selection = conflict && conflict.count > 1 ? 'For one occurrence, reading uses' : 'Reading uses';
+      const message = conflict
+        ? `${conflict.count} conflicting source ${conflict.count === 1 ? 'character' : 'characters'}. ${selection} ${conflict.params.selected}${conflict.point ? ` for ${conflict.point}` : ''}. Other candidates include ${conflict.params.alternatives}`
+        : issue.message;
+      const location = object?.locator.nodePath ? '; nodePath=' + JSON.stringify(object.locator.nodePath) : '';
+      const address = object ? ` [${object.route}${location}]` : '';
+      add(`${issue.severity ?? 'warning'} ${issue.code} ${id}${address}`, issue.code, message);
+    }
     return textResource(boundedText(lines.join('\n'), ctx), ctx, { summary, issues: ctx.graph.issues });
   }
   if (route === 'review/changes.json') return jsonResource(ctx.graph.objects.filter(object => excluded(object) || object.attributes.revision).map(object => ({ sourceId: object.sourceId, route: object.route, attributes: object.attributes })), ctx);
@@ -822,7 +828,7 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
     const reviewCtx = { ...ctx, options: { ...ctx.options, review: true } }, { flow } = flowFor(rootIds(ctx), reviewCtx);
     return textResource(flow.lines, reviewCtx, { graph: ctx.graph, projection: 'review' }, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
   }
-  if (route === 'layout/index.txt') return textResource(boundedText('Document layout has not been materialized. Request this resource through the Office layout provider; object-to-page correspondence remains unknown.', ctx), ctx, { state: 'not-requested', materialize: 'document-layout', mapping: 'unknown' });
+  if (route === 'layout/index.txt') return textResource(boundedText('Document layout has not been materialized. Request this resource through the Office layout provider; object-to-page correspondence remains unknown', ctx), ctx, { state: 'not-requested', materialize: 'document-layout', mapping: 'unknown' });
   const story = ctx.graph.stories.find(item => route === `${item.route}/reading.txt`);
   if (story) {
     const { flow } = flowFor(story.rootIds, ctx);
@@ -873,7 +879,7 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
   }
   if (leaf === 'candidate.txt') {
     const candidates = reps(object, ctx).filter(rep => content(rep) !== undefined && (!isAdmittedWordRepresentation(rep) || rep.role === 'candidate'));
-    return textResource(boundedText(candidates.length ? candidates.map(rep => `[Diagnostic candidate ${rep.id}; admission=${rep.admission}; correctness=${rep.correctness ?? 'not-independently-verified'}; excluded from normal reading]\n${content(rep)}`).join('\n\n') : 'No diagnostic candidate was generated.', ctx), ctx, { sourceId: object.sourceId, candidates });
+    return textResource(boundedText(candidates.length ? candidates.map(rep => `[Diagnostic candidate ${rep.id}; admission=${rep.admission}; correctness=${rep.correctness ?? 'not-independently-verified'}; excluded from normal reading]\n${content(rep)}`).join('\n\n') : 'No diagnostic candidate was generated', ctx), ctx, { sourceId: object.sourceId, candidates });
   }
   if (leaf === 'reading.txt' || leaf === 'grid.txt') {
     if (leaf === 'grid.txt' && object.kind !== 'table') return null;

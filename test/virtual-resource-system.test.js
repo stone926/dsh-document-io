@@ -233,7 +233,7 @@ test('PDF index.txt, issues.txt, diagnostics.json, single-line source-map.json, 
   assert.match(indexText, /pages\/2\/reading\.txt/u);
 
   const issues = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/issues.txt` });
-  assert.equal(issues.lines[0].text, 'No reading issues recorded.');
+  assert.equal(issues.lines[0].text, 'No reading issues recorded');
 
   const diagnostics = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/diagnostics.json` });
   const parsedDiag = JSON.parse(diagnostics.lines.map(l => l.text).join('\n'));

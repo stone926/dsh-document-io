@@ -14,7 +14,7 @@ export function conversionField(format: Converted): string {
 
 export function conversionNotice(format: Converted): string {
   const field = conversionField(format);
-  return '(' + field[0]!.toUpperCase() + field.slice(1) + '.)';
+  return '(' + field[0]!.toUpperCase() + field.slice(1) + ')';
 }
 
 export function headerDisclosure(reading: Pick<DocioTextValue, 'facts' | 'route'>, compact: boolean, seen?: SeenNotice)

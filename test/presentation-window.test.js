@@ -6,7 +6,7 @@ import test from 'node:test';
 import { assertDocioRead } from '../dist/contracts.js';
 import { codePointLength } from '../dist/presentation/escape.js';
 import { presentationMeta } from '../dist/presentation/meta.js';
-import { hasNotePolicy } from '../dist/presentation/notes.js';
+import { hasNotePolicy, noteText } from '../dist/presentation/notes.js';
 import { renderText } from '../dist/presentation/text.js';
 import { planWindow } from '../dist/presentation/window.js';
 import { warningFamilyCodes } from '../dist/reading-semantics.js';
@@ -28,6 +28,33 @@ function candidate(items, override = {}) {
     references: [], alerts: [], diagnosticsRoute: 'diagnostics.json', ...override,
   };
 }
+
+test('tool notes omit final stops and preserve literal punctuation in reading data', () => {
+  const body = ['A sentence.', '(Note: source text.)', '1.20', 'report.v2.pdf', '...'];
+  const viewed = renderText(planWindow(candidate(body), options));
+  for (const [index, line] of body.entries()) assert.ok(viewed.includes((index + 1) + ': ' + line + '\n'));
+  for (const code of ['WORD_ORIGINAL_BINARY_SOURCE', 'WORD_BINARY_FALLBACK']) {
+    assert.match(noteText({ code }), /Superscripts and subscripts may be flattened\./u);
+  }
+  const font = fonts => noteText({ code: 'OFFICE_MISSING_FONTS', params: { fonts } });
+  assert.equal(font('Sans'), 'Fonts not installed and substituted: Sans');
+  assert.equal(font('Acme Inc.'), 'Fonts not installed and substituted: Acme Inc.');
+  assert.equal(noteText({ code: 'WORD_EXTERNAL_STORIES', count: 1 }), '1 story is outside the body reading; see index.txt');
+  assert.equal(noteText({ code: 'WORKSHEET_HIDDEN_CONTENT', params: { visibility: 'hidden', rows: 1 } }),
+    'The selected worksheet is hidden in the source workbook. The image reveals 1 hidden row');
+});
+
+test('an issue pointer is printed once even when offered by both navigation and omitted notes', () => {
+  const pointer = { route: 'issues.txt', uri: root + '/issues.txt', summary: '2 issues' };
+  const next = attrs => planWindow(candidate(['line.'], {
+    alerts: [fact('COVERAGE_LAYERS')], diagnosticsRoute: 'issues.txt', ...attrs,
+  }), options);
+  const withNavigation = next({ explore: [pointer] });
+  assert.equal(withNavigation.omitted.diagnostics, 1);
+  assert.equal(renderText(withNavigation).match(/issues\.txt/gu).length, 1);
+  assert.match(renderText(withNavigation), /Explore: issues\.txt \[2 issues\]/u);
+  assert.match(renderText(next({})), /\+1 diagnostic: issues\.txt/u);
+});
 
 function reference(uri, first, last = first, extra = {}) {
   return { label: 'Exhibit', kind: 'image', uri, status: 'available', reason: null,
@@ -117,8 +144,8 @@ test('a long pinned link remains intact beside the first source-change guidance 
   const maxBytes = 2200;
   const value = planWindow(input, { ...options, explicitLimit: 1, maxBytes });
   const physical = renderText(value).split('\n');
-  assert.equal(physical[3], '(Note: The document content has changed.)');
-  assert.equal(physical[4], '(List versions by reading the displayed URI through /versions. Use /versions/N to read version N.)');
+  assert.equal(physical[3], '(Note: The document content has changed)');
+  assert.equal(physical[4], '(List versions by reading the displayed URI through /versions. Use /versions/N to read version N)');
   assert.ok(physical[5].endsWith(`root ${versionRoot})`));
   assert.ok(codePointLength(physical.slice(3, 6).join('\n')) > 1024);
   assert.ok(physical.at(-2).includes(`file_path="${resourceUri}" lines="2-"`));
@@ -176,7 +203,7 @@ test('a default view references only complete, identical speaker notes with a fu
     { startLine: 14, endLine: 15, originalLine: 2 },
   ]);
   const text = renderText(compressed);
-  assert.match(text, /4: \[Slide 2\]\n\(Lines 5-6 repeat speaker notes at 2-3\.\)\n7: \[Slide 3\]/u);
+  assert.match(text, /4: \[Slide 2\]\n\(Lines 5-6 repeat speaker notes at 2-3\)\n7: \[Slide 3\]/u);
   assert.match(text, /8: \[notes\] Teacher notes/u, 'untyped identical content remains literal');
   assert.match(text, /12: Keep brackets/u);
   assert.ok(Buffer.byteLength(text) < Buffer.byteLength(renderText(full)));
@@ -225,7 +252,7 @@ test('visual-only summaries need typed evidence and stop at every intervening re
 test('the layout warning appears once on a complete intro and remains on direct jumps and errors', () => {
   const attrs = { source: { ...candidate([]).source, format: 'docx' },
     part: { kind: 'page', index: 3, total: 4 }, route: 'layout/pages/3/reading.txt' };
-  const intro = 'Derived Office layout page 3; text layer of the rendered page; source-object mapping unknown.';
+  const intro = 'Derived Office layout page 3; text layer of the rendered page; source-object mapping unknown';
   const shown = (lines, offset = 1) => renderText(planWindow(candidate(lines, { ...attrs, offset }), options));
   for (const text of [shown([intro, 'body']), shown(['body'], 2), shown(['Page text extraction failed'])]) {
     assert.equal(text.match(/source-object mapping unknown/gu).length, 1);
@@ -352,8 +379,8 @@ test('PDF characters without a usable Unicode value are located losses; directio
   assert.deepEqual(rest.notes.map(note => [note.code, note.unit.index, note.count]),
     [['PDF_CONTROL_CHARACTERS', 2, 2], ['PDF_NONCHARACTERS', 2, 1], ['PDF_REPLACEMENT_CHARACTERS', 3, 1]]);
   const rendered = renderText(rest);
-  assert.match(rendered, /\(Note: page 2 has text decoding issues \(2 control characters as \\uXXXX, 1 Unicode noncharacter as \\uXXXX\); verify the page image - view="image", pages="2"\.\)/u);
-  assert.match(rendered, /\(Note: 1 character could not be decoded and appears as U\+FFFD; verify the page image - view="image", pages="3"\.\)/u);
+  assert.match(rendered, /\(Note: page 2 has text decoding issues \(2 control characters as \\uXXXX, 1 Unicode noncharacter as \\uXXXX\); verify the page image - view="image", pages="2"\)/u);
+  assert.match(rendered, /\(Note: 1 character could not be decoded and appears as U\+FFFD; verify the page image - view="image", pages="3"\)/u);
   assert.doesNotMatch(rendered, /known losses in this reading/u);
 });
 
@@ -449,9 +476,9 @@ test('repeated cross-unit notes aggregate within the visible window while preser
   assert.deepEqual(planned.notes.find(note => note.code === 'PPTX_EMBEDDED_DOCUMENT_UNAVAILABLE').units, { kind: 'slide', indices: [2, 4, 5, 6, 7] });
   assert.equal(planned.notes.find(note => note.code === 'TABLE_IMAGE_CELLS').count, 7);
   const rendered = renderText(planned);
-  assert.match(rendered, /\(Note: slides 2, 4-7: an embedded Office object could not be read as structured content - view="image", pages="2,4-7"\.\)/u);
-  assert.match(rendered, /\(Note: slides 2-25: original PPT equations could not be matched to the converted slide; verify equations in the slide image - view="image", pages="2-21"\.\)/u);
-  assert.match(rendered, /\(Note: slides 3, 8: 7 table cells contain visual content - view="image", pages="3,8"\.\)/u);
+  assert.match(rendered, /\(Note: slides 2, 4-7: an embedded Office object could not be read as structured content - view="image", pages="2,4-7"\)/u);
+  assert.match(rendered, /\(Note: slides 2-25: original PPT equations could not be matched to the converted slide; verify equations in the slide image - view="image", pages="2-21"\)/u);
+  assert.match(rendered, /\(Note: slides 3, 8: 7 table cells contain visual content - view="image", pages="3,8"\)/u);
 
   const singleSlide = assertDocioRead(planWindow(candidate(['only slide 2'], {
     source: pptSource,
@@ -479,6 +506,6 @@ test('repeated cross-unit notes aggregate within the visible window while preser
   });
   const pdfPlanned = assertDocioRead(planWindow(pdf, options));
   const pdfRendered = renderText(pdfPlanned);
-  assert.match(pdfRendered, /\(Note: page 1 has text decoding issues \(2 control characters as \\uXXXX, 1 Unicode noncharacter as \\uXXXX\); verify the page image - view="image", pages="1"\.\)/u);
-  assert.match(pdfRendered, /\(Note: pages 2-3: 7 Unicode noncharacters appear as \\uXXXX; verify the page image - view="image", pages="2-3"\.\)/u);
+  assert.match(pdfRendered, /\(Note: page 1 has text decoding issues \(2 control characters as \\uXXXX, 1 Unicode noncharacter as \\uXXXX\); verify the page image - view="image", pages="1"\)/u);
+  assert.match(pdfRendered, /\(Note: pages 2-3: 7 Unicode noncharacters appear as \\uXXXX; verify the page image - view="image", pages="2-3"\)/u);
 });

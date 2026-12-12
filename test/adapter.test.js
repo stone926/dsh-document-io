@@ -1744,7 +1744,7 @@ test('a listener failure after manifest publication preserves the committed dire
   });
   const result = await h.call('export', { file_path: 'report.pdf', format: 'text', evidence: true });
   assert.equal(result.isError, true, JSON.stringify(result));
-  assert.equal(result.error.message, 'Document reading failed unexpectedly (Error).');
+  assert.equal(result.error.message, 'Document reading failed unexpectedly (Error)');
   assert.equal(result.error.info.code, 'DOCUMENT_INTERNAL');
   const exportRoot = join(h.directory, '.agents', 'docio', 'export');
   const [bundle] = await readdir(exportRoot);
@@ -1846,7 +1846,7 @@ test('an export that leaves foreign files behind reports the residue without pri
   assert.equal(
     failed.error.message,
     'Source changed before the document result was published; read it again. '
-      + 'An incomplete export remains in the output directory; choose a new directory for retry.',
+      + 'An incomplete export remains in the output directory; choose a new directory for retry',
   );
   assert.equal(failed.error.info.code, 'DOCUMENT_SOURCE_CHANGED');
   assert.deepEqual(await readdir(partial), ['foreign.txt']);
