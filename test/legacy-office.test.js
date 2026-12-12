@@ -200,6 +200,8 @@ test('BIFF sheet evidence preserves legacy codepages, Unicode names, chart type,
     const { source } = await temp(t, miniContainer([['Workbook', workbook(version, bytes, opts)]]), `sheet-${index}.xls`);
     const out = await legacyOfficeOperation('inspect', source, 'xls', undefined, config, true, { sheet: name });
     assert.deepEqual(out.worksheet, { name, order: 1, state, type });
+    const inventory = await legacyOfficeOperation('inspect', source, 'xls', undefined, config, true);
+    assert.deepEqual(inventory.sourceChartSheets, opts.kind === 2 ? [{ name, order: 1 }] : undefined);
     const missing = await legacyOfficeOperation('inspect', source, 'xls', undefined, config, true, { sheet: 'missing' });
     assert.equal(missing.worksheet, null);
   }

@@ -471,7 +471,8 @@ export class DocumentService {
       await assertOfficeFileSource(source, snapshot.version, 'normalize', activeSignal);
       await this.officeFiles.assertGeneration('normalize', health.generation, activeSignal);
     };
-    const key = fingerprint({ protocol: 2, op: 'normalize', inputPolicy: format === 'doc' ? DOC_FIELD_VISIBILITY_PREPARATION : 'native-cfb-1',
+    const key = fingerprint({ protocol: 2, op: 'normalize', inputPolicy: format === 'doc' ? DOC_FIELD_VISIBILITY_PREPARATION
+      : format === 'xls' ? 'biff-chart-sheets-1' : 'native-cfb-1',
       security: this.securityIdentity(source), source: snapshot.hash, format, health });
     const expected = LEGACY[format];
     const destination = expected && join(snapshot.directory, `normalized.${expected}`);
@@ -509,6 +510,7 @@ export class DocumentService {
           const bytes = await readArtifact(directory, normalizedName, this.config.maxArtifactBytes);
           const inspected = await this.inspectWorker(expected!).request('inspect', { source: normalized.file, format: expected, config: this.config }, { signal: sharedSignal, timeoutMs: this.config.metadataTimeoutMs });
           const metadata = { ...normalized.manifest, sourceFormat: format, normalizedFormat: expected, sourceSha256: snapshot.hash, sourceVersion: snapshot.version,
+            ...(format === 'xls' && inspection.sourceChartSheets?.length && { sourceChartSheets: inspection.sourceChartSheets }),
             normalizedSha256: digest(bytes), normalizerFingerprint: normalized.fingerprint, explicitRecalculation: false,
             warnings: [...new Set([...(inspection.warnings ?? []), ...(inspected.warnings ?? []), ...(normalized.manifest?.warnings ?? []), ...this.preparationWarnings(prepared.containerPreparation)])],
             ...(prepared.containerPreparation && { containerPreparation: prepared.containerPreparation }),

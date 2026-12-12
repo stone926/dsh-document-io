@@ -1,6 +1,6 @@
 import { DocumentError } from './errors.js';
 import { columnName, worksheetDrawingInRange } from './grid.js';
-import type { Rectangle, WorksheetDrawingChart, WorksheetDrawingDiagram, WorksheetDrawingPicture, WorksheetDrawingText, WorksheetObject } from './grid-types.js';
+import type { Rectangle, WorksheetDrawingAnchor, WorksheetDrawingChart, WorksheetDrawingDiagram, WorksheetDrawingPicture, WorksheetDrawingText, WorksheetObject } from './grid-types.js';
 import { collectOoxmlChartFormulas, ooxmlChartData, ooxmlChartTitle, type OoxmlChartOptions } from './ooxml-charts.js';
 import { enrichOoxmlDiagramWithDrawing, ooxmlDiagramDataModelDrawingRelId, ooxmlDiagramOutline, type OoxmlDiagramOptions } from './ooxml-diagrams.js';
 import { readXmlTree, XmlBudget } from './word-xml.js';
@@ -40,6 +40,7 @@ interface Anchor {
   kind: WorksheetDrawingText['anchor'];
   from: Coordinate;
   to: Coordinate;
+  extent?: { width: number; height: number };
 }
 interface Shape {
   depth: number;
@@ -63,6 +64,24 @@ function anchorRange(anchor: Anchor): string | undefined {
   const lastRow = to.rowOff === 0 && to.row > from.row ? to.row - 1 : to.row;
   if (lastCol === from.col && lastRow === from.row) return address;
   return `${address}:${columnName(lastCol)}${lastRow}`;
+}
+
+// A one-cell anchor supplies an origin and a physical size. Use nominal
+// 64 x 20 px cells at 96 DPI plus a cell of margin only for the preview hint.
+// Selection and source coordinates continue to use the actual anchor.
+function drawingAnchor(anchor: Anchor): WorksheetDrawingAnchor {
+  const result: WorksheetDrawingAnchor = { anchor: anchor.kind, range: anchorRange(anchor) };
+  const { from, extent } = anchor;
+  if (anchor.kind !== 'one-cell' || !extent || !result.range || !from.row || !from.col) return result;
+  const x = from.colOff ?? 0, y = from.rowOff ?? 0;
+  if (x < 0 || y < 0) return result;
+  const emuPerPixel = 9525;
+  const col = from.col + Math.ceil((extent.width + x) / (64 * emuPerPixel));
+  const row = from.row + Math.ceil((extent.height + y) / (20 * emuPerPixel));
+  if (col <= COORDINATE_LIMITS.col && row <= COORDINATE_LIMITS.row) {
+    result.previewRange = result.range + ':' + columnName(col) + row;
+  }
+  return result;
 }
 
 interface Picture {
@@ -122,6 +141,12 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
           anchor = { kind, from: {}, to: {} };
         } else partial = true;
       } else if (anchor && !shape && !picture && !graphicChart) {
+        if (depth === 3 && anchor.kind === 'one-cell' && isSheetDrawing(tag, 'ext')) {
+          const width = Number(attr(tag, 'cx')), height = Number(attr(tag, 'cy'));
+          if (Number.isSafeInteger(width) && Number.isSafeInteger(height) && width > 0 && height > 0) {
+            anchor.extent = { width, height };
+          }
+        }
         if (coordinate && depth > 4) coordinate = undefined;
         if (depth === 4 && tag.uri === namespace && (tag.local === 'row' || tag.local === 'col' || tag.local === 'rowOff' || tag.local === 'colOff')) {
           const target = isSheetDrawing(parent, 'from') ? anchor.from : isSheetDrawing(parent, 'to') ? anchor.to : undefined;
@@ -141,12 +166,12 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
           shape = { depth, record, selected: worksheetDrawingInRange(record, range), hasText: false, textBox: false, nodes: 1, bytes: 0 };
         } else if (isSheetDrawing(tag, 'pic')) {
           budget.add('objects');
-          const record: WorksheetDrawingPicture = { anchor: anchor.kind, range: anchorRange(anchor) };
+          const record: WorksheetDrawingPicture = drawingAnchor(anchor);
           if (group?.hidden) record.hidden = true;
           picture = { depth, record, selected: worksheetDrawingInRange(record, range) };
         } else if (isSheetDrawing(tag, 'graphicFrame')) {
           budget.add('objects');
-          const record: WorksheetDrawingChart = { anchor: anchor.kind, range: anchorRange(anchor) };
+          const record: WorksheetDrawingChart = drawingAnchor(anchor);
           if (group?.hidden) record.hidden = true;
           graphicChart = { depth, record, selected: worksheetDrawingInRange(record, range) };
         } else if (isSheetDrawing(tag, 'grpSp')) {
@@ -333,6 +358,7 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
     const diagRecord: WorksheetDrawingDiagram = {
       anchor: item.record.anchor,
       ...(item.record.range ? { range: item.record.range } : {}),
+      ...(item.record.previewRange ? { previewRange: item.record.previewRange } : {}),
       ...(item.record.name ? { name: item.record.name } : {}),
       ...(item.record.hidden ? { hidden: true } : {}),
       target: diagramPart,

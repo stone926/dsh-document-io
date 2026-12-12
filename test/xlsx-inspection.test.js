@@ -141,7 +141,7 @@ test('worksheet drawing text uses package relationships, anchor ranges and saved
   assert.equal(lines[2], '  "工作\\nplan"');
   assert.match(lines[3], /^  "长+"…\[\+\d+ chars sheets\/1\/data\.json\]$/u);
   assert.equal(lines[4], '[Drawing text 2 (absolute anchor)] "Absolute note"');
-  assert.equal(lines[5], '[Drawing images: 1 worksheet image(s) anchored at A9; read with view="image", range="Data!A9"]');
+  assert.equal(lines[5], '[Drawing images: 1 at A9]');
   assert.equal(lines[6], 'A1=44562');
   const selection = { sheet: 'Data', range: 'D7' };
   const { book: selected } = await readXlsxWorkbook(bytes, {}, selection);
@@ -477,7 +477,7 @@ test('workbooks emit conditional warnings, verify comment-only VML and empty dra
   assert.doesNotMatch(projected.lines[0], /legacyDrawing/);
   assert.doesNotMatch(projected.lines[0], /objects.*interpreted/);
   assert.match(projected.lines[0], /A1:D2/);
-  assert.ok(projected.lines.some(line => line.includes('[Drawing images: 1 worksheet image(s) anchored at F8 ("Signature")')));
+  assert.ok(projected.lines.some(line => line.includes('[Drawing images: 1 at F8 ("Signature")')));
   assert.ok(projected.lines.some(line => line.includes('…[+124 chars sheets/1/cells/A1.json]')));
   assert.ok(projected.warnings.some(warning => warning.startsWith('Long cells')));
 
@@ -522,7 +522,7 @@ test('XLSX embedded charts project cached OOXML series data and preserve no-cach
     + `<xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>`
     + `<xdr:xfrm/><a:graphic><a:graphicData><c:chart r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`
     + `<xdr:oneCellAnchor><xdr:from><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>16</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>`
-    + `<xdr:ext cx="1000" cy="1000"/><xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="3" name="Chart 2"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>`
+    + `<xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="3" name="Chart 2"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>`
     + `<xdr:xfrm/><a:graphic><a:graphicData><c:chart r:id="rId2"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor>`
     + `</xdr:wsDr>`;
   const drawingRels = `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
@@ -559,7 +559,17 @@ test('XLSX embedded charts project cached OOXML series data and preserve no-cach
   assert.ok(projected.lines.includes('[Chart 1 E2:K14 "Quarterly Revenue"; bar — inspect sheets/1/ranges/E2-K14/image.png]'));
   assert.ok(projected.lines.includes('|  | North |'));
   assert.ok(projected.lines.includes('| Q1 | 100 |'));
-  assert.ok(projected.lines.includes('[Chart 2 E17 "Empty Cache Chart"; no cached chart values; refs: Sheet1!B2:B3 — inspect sheets/1/ranges/E17-E17/image.png]'));
+  assert.ok(projected.lines.includes('[Chart 2 E17 "Empty Cache Chart"; no cached chart values; refs: Sheet1!B2:B3]'));
+  const withSize = unzipSync(bytes);
+  withSize['xl/drawings/drawing1.xml'] = strToU8(drawing.replace('</xdr:from><xdr:graphicFrame>',
+    '</xdr:from><xdr:ext cx="5400000" cy="2700000"/><xdr:graphicFrame>'));
+  const sized = (await readXlsxWorkbook(Buffer.from(zipSync(withSize)), {})).book;
+  const second = sized.sheets[0].objects[0].drawing.charts[1];
+  assert.equal(second.range, 'E17');
+  assert.equal(second.previewRange, 'E17:N32');
+  assert.match(projectWorkbook(sized).text, /estimated preview sheets\/1\/ranges\/E17-N32\/image\.png/u);
+  assert.doesNotMatch(projectWorkbook(sized, { enableWorksheetRangeImages: false }).text, /image\.png/u);
+  assert.doesNotMatch(projectWorkbook(sized, { maxRangeCells: 10 }).text, /image\.png/u);
   const md = exportWorkbookPortable(parsed.book, {}, 'markdown');
   const html = exportWorkbookPortable(parsed.book, {}, 'html');
   assert.match(md, /### Quarterly Revenue \(E2:K14\)/);

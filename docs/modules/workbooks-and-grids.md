@@ -16,6 +16,9 @@
 
 ## 正文投影、文档表格与资源路由
 
+- [legacy-xls.ts](../../src/legacy-xls.ts) 依据 BIFF 的 `BOUNDSHEET` 类型和同版本子流 `BOF` 类型识别独立图表页。归一化元数据的 `sourceChartSheets` 记录名称与顺序，`takeWorkbookStructure` 对照转换后的工作表身份设置 `sourceChartSheet`。整本、选表和重算阅读保留图表数据并标注 `chart sheet`，普通工作表截图提示仅用于具备工作表坐标的对象。
+- [xlsx-drawings.ts](../../src/xlsx-drawings.ts) 分别记录绘图锚点 `range` 和可选的 `previewRange`。两格锚点按实际矩形生成图片地址。单格锚点依据 DrawingML 尺寸和偏移量，按 96 DPI、64×20 像素的名义单元格及一格边距计算估算预览区。显示时标为 `estimated preview`，选区相交检查与位置记录仍使用原始锚点。预览地址受工作表范围读图开关、表格边界和单元格数量预算约束。图片已有 `figureRoute` 时在图片清单中直接显示资源路径。
+
 - `read.range` 支持表名、`Sales!$B$2:$F$18`、`'Q 1'!C:C`、`'O''Brien'!2:8` 及数组。可与单元格混淆的表名用单引号表示。省略表名的地址按工作表 URI 或唯一可见 worksheet 解析，多候选时返回表名提示。
 - `workbook_inventory` 按需检查行列范围。`parseWorksheet` 的坐标扫描覆盖值、公式、内联文本、合并区域和链接。批注与绘图的位置也计入边界。`xlsx-areas.ts` 按相交的记录确定开放维度的起止坐标，空选区以首个坐标生成空范围读数。确定的区域使用闭合 A1 资源路由。
 - 文本与图像选择按工作簿顺序取表，同表内按请求顺序取区。相同选区归并一次，独立矩形合计面积受 `maxRangeCells` 约束。`range` 在每张表内使用原始 A1 坐标，`lines` 在各个工作表或选区的阅读叶内解释。`view/search-projection.ts` 将单元格记录拆为值、公式、批注和链接片段，各片段带单元格位置。带筛选的分组窗口保留整行及首个命中字段，合并跨入提示按原选区显示。

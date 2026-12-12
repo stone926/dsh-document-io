@@ -42,6 +42,7 @@ export interface WorkerResult {
   pdfTextFingerprint?: string;
   workbookFingerprint?: string;
   sheetNames?: string[];
+  sourceChartSheets?: { name: string; order: number }[];
   selections?: import('./grid-types.js').Selection[];
   renderFingerprint?: string;
   parserFingerprint?: string;

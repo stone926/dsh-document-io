@@ -1,6 +1,5 @@
-import { sheetReference } from './view/worksheet-reference.js';
 import type { WorkbookCell, WorkbookIR, WorksheetIR, WorksheetObject, TableIR, TableCell, Rectangle, GridLimits, GridOptions,
-  GridLocation, LineBlock, WorksheetReading } from './grid-types.js';
+  GridLocation, LineBlock, WorksheetDrawingAnchor, WorksheetReading } from './grid-types.js';
 import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
 import { hasStoredValue, quoteCell, quotedTextRecord, worksheetCellPortable, worksheetCellRecord, worksheetPortableValue } from './cell-records.js';
@@ -103,8 +102,11 @@ function worksheetObjectsInRange(objects: WorksheetObject[] | undefined, range: 
     };
   });
 }
+function exceedsArea(box: Rectangle, limit: number): boolean {
+  return box.lastRow - box.firstRow + 1 > Math.floor(limit / (box.lastCol - box.firstCol + 1));
+}
 function checkArea(box: Rectangle | null, limit: number) {
-  if (box && box.lastRow - box.firstRow + 1 > Math.floor(limit / (box.lastCol - box.firstCol + 1))) failure('Selection area exceeds the grid budget; choose a smaller closed range.', true);
+  if (box && exceedsArea(box, limit)) failure('Selection area exceeds the grid budget; choose a smaller closed range.', true);
 }
 function includeExtent(box: Rectangle | null, firstRow: number, firstCol: number, lastRow = firstRow, lastCol = firstCol): Rectangle {
   if (!box) return { firstRow, firstCol, lastRow, lastCol };
@@ -444,6 +446,14 @@ function worksheetRecords(
   const pictures = sheet?.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? [];
   const charts = sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? [];
   const diagrams = sheet?.objects?.flatMap(item => item.drawing?.diagrams ?? []) ?? [];
+  const imageHint = (item: WorksheetDrawingAnchor) => {
+    if (sheet?.sourceChartSheet || options.enableWorksheetRangeImages === false) return '';
+    const estimated = item.anchor === 'one-cell';
+    const area = estimated ? item.previewRange : item.range;
+    if (!area || exceedsArea(parseRange(area), options.maxRangeCells)) return '';
+    const route = `${prefix}sheets/${index}/ranges/${worksheetRangeSegment(area)}/image.png`;
+    return (estimated ? ' — estimated preview ' : ' — inspect ') + route;
+  };
   const embeddedObjects = sheet?.objects?.flatMap(item => item.embeddedDocument ? [item.embeddedDocument] : []) ?? [];
   let startLine: number;
   let endLine: number;
@@ -454,7 +464,8 @@ function worksheetRecords(
     startLine = 0;
     endLine = 0;
   } else {
-    const marker = `[Sheet ${index}/${total} ${quoteCell(name)} ${range ?? (sheet?.objects?.length ? 'no cell records' : 'empty')}`
+    const extent = sheet?.sourceChartSheet ? 'chart sheet' : range ?? (sheet?.objects?.length ? 'no cell records' : 'empty');
+    const marker = `[Sheet ${index}/${total} ${quoteCell(name)} ${extent}`
       + (attributes.length ? `; ${attributes.join('; ')}]` : ']');
     startLine = append(marker, `sheet:${index}:summary`, [{ sheet: name, range, coordinateSpace: 'worksheet-cell' }]);
     endLine = startLine;
@@ -499,12 +510,13 @@ function worksheetRecords(
     });
     const more = pictures.length > shown.length ? ` (+${pictures.length - shown.length} more)` : '';
     const firstRange = pictures.find(picture => picture.range)?.range;
-    const hint = firstRange
-      ? `read with view="image", range=${quoteCell(sheetReference(name) + '!' + firstRange)}`
-      : `inspect with view="image", range=${quoteCell(sheetReference(name))}`;
-    let summary = `[Drawing images: ${pictures.length} worksheet image(s) anchored at ${shown.join(', ')}${more}; ${hint}]`;
+    const hint = pictures.slice(0, 8).filter(picture => !picture.figureRoute).map(imageHint).find(Boolean) ?? '';
+    const count = pictures.length;
+    let summary = `[Drawing images: ${count} at ${shown.join(', ')}${more}${hint}]`;
     if (summary.length > maxLine) {
-      summary = `[Drawing images: ${pictures.length} worksheet image(s); ${hint}]`;
+      const first = pictures[0]!.figureRoute;
+      summary = `[Drawing images: ${count}${first ? ' — inspect ' + first : hint}]`;
+      if (summary.length > maxLine) summary = `[Drawing images: ${count}]`;
     }
     if (summary.length <= maxLine) {
       reading.endLine = trackAppend(summary, `sheet:${index}:drawing:images`,
@@ -513,7 +525,7 @@ function worksheetRecords(
   }
   const pipeCell = (value: string) => value.replace(/\r\n?|\n/g, ' ').replaceAll('|', '\\|').trim();
   for (const [chartIndex, chart] of charts.entries()) {
-    const anchor = chart.range ? ` ${chart.range}` : chart.anchor === 'absolute' ? ' (absolute anchor)' : '';
+    const anchor = sheet?.sourceChartSheet ? '' : chart.range ? ` ${chart.range}` : chart.anchor === 'absolute' ? ' (absolute anchor)' : '';
     const titleText = chart.title ?? (chart.name && !/^Chart \d+$/iu.test(chart.name) ? chart.name : undefined);
     const titlePart = titleText ? ` ${quoteCell(titleText)}` : '';
     const hiddenPart = chart.hidden ? '; hidden' : '';
@@ -529,12 +541,8 @@ function worksheetRecords(
       : !hasData && chart.formulas?.length
         ? `; refs: ${chart.formulas.slice(0, 3).join(', ')}`
         : '';
-    const inspectRoute = chart.range
-      ? `${prefix}sheets/${index}/ranges/${worksheetRangeSegment(chart.range)}/image.png`
-      : `${prefix}sheets/${index}/image.png`;
-    const header = hasData
-      ? `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}${summaryPart}${sourcePart} — inspect ${inspectRoute}]`
-      : `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}; no cached chart values${sourcePart} — inspect ${inspectRoute}]`;
+    const data = hasData ? summaryPart : '; no cached chart values';
+    const header = `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}${data}${sourcePart}${imageHint(chart)}]`;
     reading.endLine = trackAppend(header, `sheet:${index}:chart:${chartIndex + 1}:header`,
       [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     if (!hasData) continue;
@@ -557,9 +565,6 @@ function worksheetRecords(
   for (const [diagIndex, diagram] of diagrams.entries()) {
     const anchor = diagram.range ? ` ${diagram.range}` : diagram.anchor === 'absolute' ? ' (absolute anchor)' : '';
     const hiddenPart = diagram.hidden ? '; hidden' : '';
-    const inspectRoute = diagram.range
-      ? `${prefix}sheets/${index}/ranges/${worksheetRangeSegment(diagram.range)}/image.png`
-      : `${prefix}sheets/${index}/image.png`;
     const points = diagram.points ?? [];
     const mermaidLines = points.length && diagram.source !== 'drawing-fallback'
       ? renderDiagramMermaid({ points, truncated: Boolean(diagram.truncated), layoutKind: diagram.layoutKind }, options)
@@ -568,7 +573,7 @@ function worksheetRecords(
     const imageNote = diagram.embeddedImageCount ? `; ${diagram.embeddedImageCount} embedded image${diagram.embeddedImageCount === 1 ? '' : 's'}` : '';
     const sourceNote = diagram.source === 'drawing-fallback' ? '; from drawing fallback' : '';
     const modeSuffix = mermaidLines ? '' : points.length ? ': text only' : '; no readable text';
-    const header = `[Diagram ${diagIndex + 1}${anchor}${layoutTag}${hiddenPart}${modeSuffix}${imageNote}${sourceNote} — inspect ${inspectRoute}]`;
+    const header = `[Diagram ${diagIndex + 1}${anchor}${layoutTag}${hiddenPart}${modeSuffix}${imageNote}${sourceNote}${imageHint(diagram)}]`;
     reading.endLine = trackAppend(header, `sheet:${index}:diagram:${diagIndex + 1}:header`,
       [{ sheet: name, range: diagram.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     if (mermaidLines) {

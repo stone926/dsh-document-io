@@ -60,6 +60,7 @@ export function mergeRecalculatedWorkbook(source: WorkbookIR, output: WorkbookIR
         if (!calculated.has(cell.address) && (cell.kind === 'blank' || cell.comments?.length)) cells.push(structuredClone(cell));
       }
       return { ...structuredClone(next), order: sheet.order, cells, objects: structuredClone(sheet.objects),
+        ...(sheet.sourceChartSheet && { sourceChartSheet: true as const }),
         formulaRanges: structuredClone(sheet.formulaRanges ?? next.formulaRanges),
         contentRange: commentExtent(next.contentRange, cells) };
     }),

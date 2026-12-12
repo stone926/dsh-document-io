@@ -92,9 +92,21 @@ export { workbookDetailRoute, workbookReadingRoute, workbookRoute, workbookSelec
 type WorkbookSelectionResources = WorkbookReadingResources & Pick<DocumentResources, 'service' | 'flights' | 'bind'>;
 type WorkbookRecalculationResources = WorkbookSelectionResources & Pick<DocumentResources, 'ensureUnit' | 'project'>;
 
+// Office can materialize a BIFF chart sheet as a worksheet with a synthetic
+// drawing anchor. That anchor has no corresponding cells in the source.
+export function takeWorkbookStructure(parsed: DerivedArtifact): WorkbookIR {
+  const book = takeDecodedStructure(parsed.artifacts['document.json']!) as WorkbookIR;
+  for (const { name, order } of parsed.metadata.normalization?.sourceChartSheets ?? []) {
+    const sheet = book.sheets[order - 1];
+    if (sheet?.name === name) sheet.sourceChartSheet = true;
+  }
+  return book;
+}
+
 function workbookGrid(config: DocumentConfig, state: ResourceState, book: WorkbookIR, route: string,
   alerts: ResourceAlert[], selection: Selection, embeddedById?: ReadonlyMap<string, EmbeddedOfficeReference>) {
   const grid = projectWorkbook(book, { ...(state.recipe.grid ?? config.grid), selection,
+    enableWorksheetRangeImages: config.enableWorksheetRangeImages,
     maxLineChars: state.recipe.lineWidth ?? config.readMaxLineLength, maxViewBytes: config.maxViewBytes,
     maxRangeCells: config.maxRangeCells, maxSelectedCells: config.maxSelectedCells, maxAuditBytes: config.maxArtifactBytes,
     mermaidMaxNodes: config.mermaidMaxNodes, mermaidMaxEdges: config.mermaidMaxEdges, mermaidMaxNodeChars: config.mermaidMaxNodeChars,
@@ -350,7 +362,7 @@ export async function ensureWorkbookSelection(owner: WorkbookSelectionResources,
     } else {
       const parsed = await owner.service.derive('parse', { ...bound.args, page: undefined, selection,
         parserFingerprint: fresh.recipe.backend ?? undefined, signal: sharedSignal }, { forPublication: true });
-      book = takeDecodedStructure(parsed.artifacts['document.json']!) as WorkbookIR;
+      book = takeWorkbookStructure(parsed);
       metadata = parsed.metadata;
       parsedArtifacts = parsed.artifacts;
       embedded = await prepareEmbeddedOfficeReferences(owner, { ...bound, state: fresh }, parsed, sharedSignal);

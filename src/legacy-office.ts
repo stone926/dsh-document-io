@@ -47,8 +47,8 @@ function inspectLegacy(file: CfbFile, config: DocumentConfig, pageLimit: boolean
       rejectLegacy('worksheet-mapping-unavailable', 'The active BIFF workbook globals could not be verified.',
         'DOCUMENT_PAGE_MAPPING_UNAVAILABLE');
     }
-    const worksheet = inspectBiff(stream, config.maxWorkbookSheets, sheet);
-    if (sheet !== undefined) result.worksheet = worksheet;
+    const inventory = inspectBiff(stream, config.maxWorkbookSheets, sheet);
+    if (!(workbook && book)) Object.assign(result, inventory);
   } else {
     const stream = file.stream('PowerPoint Document');
     if (!stream) corruptLegacy('PowerPoint record stream is missing.');

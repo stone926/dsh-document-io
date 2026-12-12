@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { projectWorkbook, projectTable, exportDelimited, exportWorkbookPortable, workbookAudit, parseAddress, parseRange } from '../dist/grid.js';
 import { tableCellRecord, worksheetCellRecord } from '../dist/cell-records.js';
 import { mergeRecalculatedWorkbook } from '../dist/workbook-results.js';
+import { takeWorkbookStructure } from '../dist/workbook-resources.js';
 
 function book(cells, extra = {}, workbook = {}) {
   return { schema: 'sparse-ooxml-3', dateSystem: '1900', valueOrigin: 'source-file', selection: {},
@@ -11,6 +12,28 @@ function book(cells, extra = {}, workbook = {}) {
 }
 const cell = (address, kind, value, extra = {}) => ({ address, kind, ...(value === undefined ? {} : { value }), ...extra });
 const errorCode = code => error => error.code === code;
+
+test('a converted chart sheet keeps chart values without advertising a synthetic worksheet range', () => {
+  const chart = { range: 'A2:J38', title: 'Growth', chartTypes: ['line'], columns: ['n', 'value'], rows: [['1', '2']] };
+  const input = book([], { name: 'Chart1', objects: [{ type: 'drawing', drawing: { charts: [chart] } }] });
+  const load = sourceChartSheets => takeWorkbookStructure({
+    metadata: { normalization: { sourceChartSheets } },
+    artifacts: { 'document.json': Buffer.from(JSON.stringify(input)) },
+  });
+  const chartBook = load([{ name: 'Chart1', order: 1 }]);
+  for (const raw of [chartBook, mergeRecalculatedWorkbook(chartBook, input, {})]) {
+    for (const selection of [{}, { sheet: 'Chart1' }]) {
+      const view = projectWorkbook(raw, { selection }).text;
+      assert.match(view, /"Chart1" chart sheet/u);
+      assert.match(view, /\[Chart 1 "Growth"/u);
+      assert.match(view, /\| 1 \| 2 \|/u);
+      assert.doesNotMatch(view, /image\.png|A2:J38/u);
+    }
+  }
+  for (const raw of [input, load([{ name: 'Other', order: 1 }]), load([{ name: 'Chart1', order: 2 }])]) {
+    assert.match(projectWorkbook(raw).text, /inspect sheets\/1\/ranges\/A2-J38\/image\.png/u);
+  }
+});
 
 test('date and clock formula records keep the saved and recalculated display values', () => {
   const cached = (raw, normalized) => ({

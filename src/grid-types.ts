@@ -23,25 +23,24 @@ export type WorkbookComment = { text: string; author?: string } & (
   { kind: 'note' } | { kind: 'threaded'; id: string; personId: string; parentId?: string; createdAt?: string; resolved?: boolean }
 );
 export interface WorkbookMerge { range: string; anchor?: string }
-export interface WorksheetDrawingText {
+export interface WorksheetDrawingAnchor {
   anchor: 'absolute' | 'one-cell' | 'two-cell';
   range?: string;
+  previewRange?: string;
+}
+export interface WorksheetDrawingText extends WorksheetDrawingAnchor {
   name?: string;
   hidden?: boolean;
   paragraphs: string[];
 }
-export interface WorksheetDrawingPicture {
-  anchor: 'absolute' | 'one-cell' | 'two-cell';
-  range?: string;
+export interface WorksheetDrawingPicture extends WorksheetDrawingAnchor {
   name?: string;
   description?: string;
   target?: string;
   figureRoute?: string;
   hidden?: boolean;
 }
-export interface WorksheetDrawingChart {
-  anchor: 'absolute' | 'one-cell' | 'two-cell';
-  range?: string;
+export interface WorksheetDrawingChart extends WorksheetDrawingAnchor {
   name?: string;
   title?: string;
   target?: string;
@@ -64,9 +63,7 @@ export interface WorksheetEmbeddedDocument {
   sheetNames?: string[];
 }
 
-export interface WorksheetDrawingDiagram {
-  anchor: 'absolute' | 'one-cell' | 'two-cell';
-  range?: string;
+export interface WorksheetDrawingDiagram extends WorksheetDrawingAnchor {
   name?: string;
   target?: string;
   hidden?: boolean;
@@ -173,6 +170,7 @@ export interface WorksheetObject {
   embeddedDocument?: WorksheetEmbeddedDocument;
 }
 export interface WorksheetIR {
+  sourceChartSheet?: true;
   name: string; order?: number; expanded?: boolean; state?: string; selectedRange?: string;
   contentRange?: string; storedRange?: string; trimmedStyleOnlyBlankCells?: number; extentCoverage?: string;
   cells?: WorkbookCell[]; merges?: WorkbookMerge[]; hiddenRows?: unknown[]; hiddenColumns?: unknown[];
@@ -258,6 +256,7 @@ export interface GridOptions extends Partial<GridLimits> {
   selection?: Selection | null; tableId?: string; maxExportBytes?: number; maxLineChars?: number;
   cellPath?: (row: number, column: number) => string;
   workbookFormat?: 'xls' | 'xlsx'; route?: string;
+  enableWorksheetRangeImages?: boolean;
   mermaidMaxNodes?: number;
   mermaidMaxEdges?: number;
   mermaidMaxNodeChars?: number;

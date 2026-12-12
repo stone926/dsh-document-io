@@ -27,7 +27,7 @@ import {
   alert, asText, escapeHtml, fail, label, linesBytes, readingExtractionAlerts, ref, safeLines, split,
 } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
-import { projectWorkbookResources } from './workbook-resources.js';
+import { projectWorkbookResources, takeWorkbookStructure } from './workbook-resources.js';
 import { readWorkbookEvidence } from './workbook-evidence.js';
 import { SlideObjects, sourceSlideRecord, standaloneSlidePictureCount } from './pptx-resource-identity.js';
 import { foldRepeatedFigures, PICTURE_REF, type FigureViewBlock } from './pptx-repeated-figures.js';
@@ -234,7 +234,8 @@ function formatEmbeddedMarker(
 
 export function projectReading(owner: Pick<DocumentResources, 'config' | 'registry'>, state: ResourceState, parsed: DerivedArtifact,
   pictureResources: PreparedPicture[] = [], prefix = '', slidePage?: number, embedded: EmbeddedOfficeReference[] = []) {
-  const raw = takeDecodedStructure(parsed.artifacts['document.json']!) as ExtractedStructure;
+  const raw = (isWorkbook(state.format) ? takeWorkbookStructure(parsed)
+    : takeDecodedStructure(parsed.artifacts['document.json']!)) as ExtractedStructure;
   const book = isEbook(state.format) ? raw as unknown as EbookDocument : undefined;
   const metadata = parsed.metadata;
   const presentation = isPresentation(state.format);

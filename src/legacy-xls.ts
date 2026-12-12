@@ -1,4 +1,5 @@
 import iconv from 'iconv-lite';
+import { DocumentError } from './errors.js';
 import type { CfbStream } from './cfb-file.js';
 import { cfbBudget } from './cfb-source.js';
 import { corruptLegacy, encryptedLegacy, rejectLegacy } from './legacy-office-errors.js';
@@ -132,12 +133,11 @@ interface SheetRef {
 
 function resolveSheetRefs(
   size: number, version: number, subtype: number, codepage: number | undefined, refs: readonly Buffer[],
-  selected: string,
-): SheetRef | undefined {
+): SheetRef[] {
   if (!(version === 0x0500 || version === 0x0600) || subtype !== 5 || !refs.length) unavailable();
   const names = new Set<string>();
   const offsets = new Set<number>();
-  let matched: SheetRef | undefined;
+  const sheets: SheetRef[] = [];
   for (const [index, bytes] of refs.entries()) {
     if (bytes.length < 8) unavailable();
     const offset = bytes.readUInt32LE(0);
@@ -162,9 +162,9 @@ function resolveSheetRefs(
     if (names.has(key)) unavailable();
     names.add(key);
     offsets.add(offset);
-    if (name === selected) matched = { offset, order: index + 1, kind, name, state };
+    sheets.push({ offset, order: index + 1, kind, name, state });
   }
-  return matched;
+  return sheets;
 }
 
 function lastNonzero(stream: CfbStream): number {
@@ -239,10 +239,16 @@ export function inspectBiffSheetNames(stream: CfbStream, maxSheets: number, maxN
   return names.length ? names : undefined;
 }
 
-export function inspectBiff(stream: CfbStream, maxSheets: number, selected?: string): WorksheetMetadata | null {
+interface BiffInspection {
+  worksheet?: WorksheetMetadata | null;
+  sourceChartSheets?: { name: string; order: number }[];
+}
+
+export function inspectBiff(stream: CfbStream, maxSheets: number, selected?: string): BiffInspection {
   const refs: Buffer[] = [];
   const refOffsets = new Set<number>();
   const sheetBofs = new Map<number, Buffer>();
+  let inventoryComplete = true;
   let firstBof = false;
   let inGlobals = true;
   let version = 0;
@@ -276,12 +282,14 @@ export function inspectBiff(stream: CfbStream, maxSheets: number, selected?: str
       }
     }
     if (kind === FILEPASS) encryptedLegacy('Encrypted BIFF workbooks are unsupported.');
-    if (selected !== undefined && inGlobals) {
+    if (inGlobals) {
       if (kind === EOF) inGlobals = false;
       else if (kind === CODEPAGE && size === 2) {
         codepage = stream.read(start, 2).readUInt16LE(0);
+      } else if (kind === BOUNDSHEET && refs.length >= maxSheets) {
+        if (selected !== undefined) cfbBudget('BIFF worksheet metadata exceeds its count budget.');
+        inventoryComplete = false;
       } else if (kind === BOUNDSHEET) {
-        if (refs.length >= maxSheets) cfbBudget('BIFF worksheet metadata exceeds its count budget.');
         const ref = stream.read(start, size <= 70 ? size : 0);
         refs.push(ref);
         if (ref.length >= 4) refOffsets.add(ref.readUInt32LE(0));
@@ -291,12 +299,28 @@ export function inspectBiff(stream: CfbStream, maxSheets: number, selected?: str
     offset = end;
   }
   if (!firstBof) corruptLegacy('BIFF workbook BOF is missing.');
-  if (selected === undefined) return null;
+  if (selected === undefined && (!inventoryComplete || inGlobals || !refs.some(ref => ref[5] === 2))) return {};
   if (inGlobals) unavailable();
-  const sheetRef = resolveSheetRefs(stream.size, version, subtype, codepage, refs, selected);
-  if (!sheetRef) return null;
+  let sheets: SheetRef[];
+  try {
+    sheets = resolveSheetRefs(stream.size, version, subtype, codepage, refs);
+  } catch (error) {
+    // Whole-workbook inspection can still normalize files without a reliable
+    // sheet map. Rendering a named range requires verified identity.
+    if (selected === undefined && error instanceof DocumentError && error.code === 'DOCUMENT_PAGE_MAPPING_UNAVAILABLE') return {};
+    throw error;
+  }
+  if (selected === undefined) {
+    const sourceChartSheets = sheets.flatMap(({ name, order, offset, kind }) => {
+      const bof = sheetBofs.get(offset);
+      return kind === 2 && bof?.readUInt16LE(0) === version && bof.readUInt16LE(2) === 0x0020 ? [{ name, order }] : [];
+    });
+    return sourceChartSheets.length ? { sourceChartSheets } : {};
+  }
+  const sheetRef = sheets.find(sheet => sheet.name === selected);
+  if (!sheetRef) return { worksheet: null };
   const payload = sheetBofs.get(sheetRef.offset);
   if (!payload || payload.readUInt16LE(0) !== version) unavailable();
-  return { name: sheetRef.name, order: sheetRef.order, state: sheetRef.state,
-    type: sheetRef.kind === 0 && payload.readUInt16LE(2) === 0x0010 ? 'worksheet' : 'other' };
+  return { worksheet: { name: sheetRef.name, order: sheetRef.order, state: sheetRef.state,
+    type: sheetRef.kind === 0 && payload.readUInt16LE(2) === 0x0010 ? 'worksheet' : 'other' } };
 }
