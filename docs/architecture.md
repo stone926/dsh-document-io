@@ -21,7 +21,7 @@ DSH export → host/export-tool.ts → 文档服务及导出管线 → 文件提
 
 `src/view/intervals.ts` 解析 `lines` 与 `pages` 的编号区间。文本视图在获取资源总页数后展开页码。图片和导出通过 `src/view/pages.ts` 对已知页码和延伸至末页的区间做有界展开。
 
-`src/view/` 将 `pages`、`range`、`lines`、`find` 与 `context` 编译为文本视图计划。`workbook-view.ts` 在绑定工作簿版本后解析多区域选区，`xlsx-areas.ts` 在 Worker 中按稀疏内容确定整行和整列的边界。`src/presentation/` 负责窗口预算与渲染。文档的连续正文、稀疏导航和按资源分组的输出共享文本窗口入口。分组窗口保留各叶的版本化地址，在模型文本中共用地址前缀和跨页注记。默认正文窗口在选定行后生成重复备注和纯图像页标记的行号引用。会话披露以宿主交付的文本和图像块为依据。普通文件沿用宿主文件系统及其版本观察，文档对象使用带版本的 `docio://` 地址。`DocumentResources` 按需回调 `DocumentService.derive` 和 `render`。
+`src/view/` 将 `pages`、`range`、`lines`、`find` 与 `context` 编译为文本视图计划。`workbook-view.ts` 在绑定工作簿版本后解析多区域选区，`xlsx-areas.ts` 在 Worker 中按稀疏内容确定整行和整列的边界。`src/presentation/` 负责窗口预算与渲染。文档的连续正文、稀疏导航和按资源分组的输出共享文本窗口入口。分组窗口保留各叶的版本化地址，在模型文本中共用地址前缀和跨页注记。默认正文窗口在选定行后生成重复备注和纯图像页标记的行号引用。会话披露以宿主交付的文本和图像块为依据。普通文本每次打开当前文件，续读绑定文件系统目标、查询和位置。首次文件状态查询提供宿主写入保护所需的观察记录。文档对象使用带版本的 `docio://` 地址。`DocumentResources` 按需回调 `DocumentService.derive` 和 `render`。
 
 DSH 网页端通过 [client/index.ts](../src/client/index.ts) 注册 `read` 的展示组件。文本由原生阅读卡片展示，[read-card.ts](../src/presentation/read-card.ts) 将分组窗口投影为单调递增的卡片行号。带图片的成功结果复用原生图片行和会话图库。
 

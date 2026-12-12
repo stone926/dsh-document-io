@@ -4,7 +4,6 @@ import { FsError } from '@deepseek-ai/dsh-fs';
 import type {} from '@deepseek-ai/dsh-working-directory';
 import { setImmediate } from 'node:timers/promises';
 import type { AdapterCaps } from '../config.js';
-import { DocumentError } from '../errors.js';
 import { escapeLine } from '../line-escape.js';
 import type { FileLeaf, ViewResources } from '../view/resources.js';
 import type { ReadingLine } from '../read-window-types.js';
@@ -78,7 +77,7 @@ export async function withTextResource<T>(ctx: Context, exec: ToolRunContext, pa
   const small = info.size !== undefined && info.size <= caps.readMaxBytes;
   const state = { total: 0, counting: false };
   const search = plan.operation.kind === 'literal' || plan.operation.kind === 'regex';
-  // Open lazily so a stale query can be rejected before requesting provider content.
+  // Validate the continuation before requesting provider content.
   async function* stream() {
     const chunks = small
       ? [await ctx.fs.readText(target, signal)] : await ctx.fs.streamText(target, signal);
@@ -102,15 +101,12 @@ export async function withTextResource<T>(ctx: Context, exec: ToolRunContext, pa
   };
   try {
     const result = await work({
-      path: file, replayPath: file, identity: JSON.stringify([target.targetKey, info.version]),
+      path: file, replayPath: file, identity: target.targetKey,
       async *open() { yield leaf; },
     });
     signal.throwIfAborted();
-    const current = await ctx.fs.stat(target, signal);
-    if (!current || current.type !== 'file' || current.version !== info.version || current.size !== info.size) {
-      throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Text file changed while it was being read. Read it again.');
-    }
-    signal.throwIfAborted();
+    // As in native read, the initial stat is for guarded mutations. A provider
+    // may synthesize a different version on every stat of the same text.
     ctx.emit('fs/observed', target, { kind: 'present', version: info.version }, exec);
     return result;
   } finally {

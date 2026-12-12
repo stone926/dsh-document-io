@@ -91,7 +91,7 @@ export function continuation(view: ViewPlan, request: WindowRequest, path: strin
     start.leaf = Number(leaf);
     start.line = Number(line);
     if (!Number.isSafeInteger(start.leaf) || !Number.isSafeInteger(start.line) || key !== digest(start)) {
-      invalid('The file version, query or resume position changed. Repeat the query without resume.');
+      invalid('The source, query or resume position changed. Repeat the query without resume.');
     }
   }
   return {

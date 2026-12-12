@@ -612,11 +612,15 @@ test('ordinary text is read by the view engine and produces a guarded edit obser
   assert.deepEqual(second.value.groups[0].lines.map(l => [l.number, l.role]), [[3, 'context'], [4, 'hit']]);
   assert.equal(second.value.window.next, null);
   assert.equal((await h.call('read', { ...next, find: { regex: 'different' } })).isError, true);
-  const changed = await h.call('edit', { file_path: 'example.ts', old_string: 'let a = 0', new_string: 'let a = 3' });
+  const changed = await h.call('edit', { file_path: 'example.ts', old_string: 'let b2 = 2', new_string: 'let b2 = 123' });
   assert.equal(changed.isError, false, JSON.stringify(changed.error));
-  const stale = await h.call('read', next);
-  assert.equal(stale.isError, true);
-  assert.match(stale.error.message, /resume/i);
+  const resumed = await h.call('read', next);
+  assert.equal(resumed.isError, false, JSON.stringify(resumed.error));
+  assert.deepEqual(resumed.meta.lines, [{ number: 3, text: '// marker' }, { number: 4, text: 'let b2 = 123' }]);
+  await writeFile(join(h.directory, 'other.ts'), 'let b = 1');
+  const other = await h.call('read', { ...next, file_path: 'other.ts' });
+  assert.equal(other.isError, true);
+  assert.match(other.error.message, /resume/i);
   assert.equal(h.calls(), 0);
 });
 

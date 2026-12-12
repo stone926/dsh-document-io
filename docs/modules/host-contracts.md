@@ -47,7 +47,7 @@
 
 ## 来源授权与版本提示
 
-- 普通文本经服务注册表取得 `workingDirectory` 服务并使用其 `ensure` 解析会话目录；未挂载该服务时回退到会话头记录的工程目录。随后经 `ctx.fs.resolve/stat` 检查目标。缺失时发出 `fs/observed` 的 `absent` 事件。成功时在读取和结果校验后复核版本与大小，发出 `present` 事件。宿主编辑与写入策略使用这一观察记录。
+- 普通文本经服务注册表取得 `workingDirectory` 服务并使用其 `ensure` 解析会话目录；未挂载该服务时回退到会话头记录的工程目录。经 `ctx.fs.resolve` 解析目标后，每次读取调用一次 `ctx.fs.stat` 检查文件类型并按大小选择读取方式。缺失时发出 `fs/observed` 的 `absent` 事件。读取与结果校验成功后，使用这次查询的版本发出 `present` 事件，供宿主编辑与写入策略使用。
 
 - `host/source.ts` 通过 `ctx.fs.resolve/stat/readByteRange` 构造有界只读 `Source`，提供 1 字节内容鉴权探针 `authorizeContent`（读取第 1 字节并复核 `stat` 版本与大小），`targetKey`、`resourceNamespace`（world）与会话 `scope`（PDF）共同标识来源；OfficeKit 输出归属 `outputOwner` 在挂载 `subagents` 服务时通过 `subagents.rootOf()` 解析根会话 ID，无服务或 `UNAUTHORIZED` 时回退调用会话 ID。
 - 源字节变化后，各会话按自身已见版本独立判断并在首次看到新当前版本时于 `<content>` 首行输出变更提示（首次提示时附 `/versions` 用法一行），由文本、搜索、大纲和图像读取经 `finalizeContent` 确认交付后记录已见版本并消费；`/versions` 列表、显式 `/versions/N` 历史读取、导出、被拦截/改写响应与失败调用不消费。

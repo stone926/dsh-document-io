@@ -40,7 +40,7 @@ function document(lines, extra) {
   };
 }
 
-function file(chunks, config = caps, changed = false) {
+function file(chunks, config = caps, size) {
   const events = [];
   const target = { targetKey: 'id', displayPath: '/notes' };
   let stats = 0;
@@ -49,9 +49,16 @@ function file(chunks, config = caps, changed = false) {
     fs: {
       resolve: async () => target,
       processPath: () => '/notes',
-      stat: async () => ({ type: 'file', version: changed && stats++ ? 'v2' : 'v1' }),
-      async streamText() { return (async function* () { yield* chunks; })(); },
-      async readText() { assert.fail('unknown-size text must be streamed'); },
+      // Electron ASAR entries get a new synthetic inode on each stat.
+      stat: async () => ({ type: 'file', version: 'v' + ++stats, size }),
+      async streamText() {
+        assert.equal(size, undefined);
+        return (async function* () { yield* chunks; })();
+      },
+      async readText() {
+        assert.notEqual(size, undefined, 'unknown-size text must be streamed');
+        return chunks.join('');
+      },
     },
   };
   const read = async (args, abort = signal) => {
@@ -63,7 +70,7 @@ function file(chunks, config = caps, changed = false) {
       return value;
     });
   };
-  return { events, read };
+  return { events, read, stats: () => stats };
 }
 
 async function complete(read, initial) {
@@ -186,13 +193,27 @@ test('native stream counts all CRLF lines across chunks, preserves empty lines a
   const rows = await complete(read, { limit: 1 });
   assert.deepEqual(rows.map(l => l.text), ['a', '', 'b', 'tail']);
   assert.equal(events.length, 4);
-  assert.ok(events.every(([key, event]) => key === 'fs/observed' && event.version === 'v1'));
-  const invalidated = file(['abc'], caps, true);
-  await assert.rejects(invalidated.read({}), { code: 'DOCUMENT_SOURCE_CHANGED' });
-  assert.equal(invalidated.events.length, 0);
+  assert.deepEqual(events, [1, 2, 3, 4].map(n => ['fs/observed', { kind: 'present', version: 'v' + n }]));
   assert.deepEqual(await complete(read, { lines: '5-' }), []);
   await assert.rejects(read({}, AbortSignal.abort()), { name: 'AbortError' });
   assert.equal(events.length, 5);
+});
+
+test('plain reads and continuations use one stat even for ASAR-style synthetic versions', async () => {
+  const content = '# First\ntext\n# Second\n';
+  for (const size of [Buffer.byteLength(content), undefined]) {
+    const { read, events, stats } = file([content], caps, size);
+    const first = await read({ view: 'outline', limit: 1 });
+    assert.equal(stats(), 1);
+    const next = first.window.next;
+    assert.equal(next.file_path, '/notes');
+    const second = await read(next);
+    assert.equal(stats(), 2);
+    assert.deepEqual(second.groups[0].lines.map(line => line.text), ['# Second']);
+    assert.deepEqual(events.map(([, event]) => event.version), ['v1', 'v2']);
+    await assert.rejects(read({ ...next, view: 'text' }), { code: 'INVALID_ARGS' });
+    assert.equal(events.length, 2);
+  }
 });
 
 test('a late plain-text match remains visible even beyond the maximum line preview', async () => {
