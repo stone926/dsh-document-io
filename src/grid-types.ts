@@ -51,6 +51,8 @@ export interface WorksheetDrawingChart {
   chartTypes?: string[];
   grouping?: string;
   axes?: import('./ooxml-charts.js').OoxmlChartAxisInfo[];
+  valueSource?: 'cache' | 'formula-fallback';
+  formulas?: string[];
 }
 export interface WorksheetEmbeddedDocument {
   sourceId: string;
@@ -71,7 +73,90 @@ export interface WorksheetDrawingDiagram {
   layoutKind?: import('./ooxml-diagrams.js').OoxmlDiagramLayoutKind;
   truncated?: boolean;
   points?: import('./ooxml-diagrams.js').OoxmlDiagramPoint[];
+  source?: 'data' | 'drawing-fallback';
+  embeddedImageCount?: number;
 }
+
+export interface WorksheetAutoFilterColumn {
+  colId: number;
+  column?: string;
+  values?: string[];
+  blank?: boolean;
+  custom?: { operator?: string; val?: string }[];
+  customAnd?: boolean;
+  dynamicType?: string;
+  top10?: { top?: boolean; percent?: boolean; val?: string };
+}
+
+export interface WorksheetAutoFilter {
+  range: string | null;
+  savedCriteriaPresent: boolean;
+  applied: 'not-reexecuted';
+  columns?: WorksheetAutoFilterColumn[];
+}
+
+export interface WorksheetTableInfo {
+  name: string;
+  displayName: string;
+  ref: string;
+  headerRowCount: number;
+  totalsRowCount: number;
+  columns: string[];
+  part?: string;
+}
+
+export interface WorksheetPivotFieldSummary {
+  name: string;
+  subtotal?: string;
+}
+
+export interface WorksheetPivotFilterSummary {
+  field: string;
+  selected?: string[];
+  excluded?: string[];
+  multipleSelected?: boolean;
+}
+
+export interface WorksheetPivotTableInfo {
+  name: string;
+  ref?: string;
+  sourceRange?: string;
+  sourceSheet?: string;
+  rowFields?: string[];
+  colFields?: string[];
+  dataFields?: WorksheetPivotFieldSummary[];
+  pageFilters?: WorksheetPivotFilterSummary[];
+  part?: string;
+}
+
+export interface WorksheetDataValidation {
+  sqref: string;
+  type: string;
+  operator?: string;
+  allowBlank?: boolean;
+  formula1?: string;
+  formula2?: string;
+  promptTitle?: string;
+  prompt?: string;
+  errorTitle?: string;
+  error?: string;
+}
+
+export interface WorksheetConditionalFormatRule {
+  type: string;
+  operator?: string;
+  priority?: number;
+  text?: string;
+  dxfId?: number;
+  stopIfTrue?: boolean;
+  formulas?: string[];
+}
+
+export interface WorksheetConditionalFormatting {
+  sqref: string;
+  rules: WorksheetConditionalFormatRule[];
+}
+
 export interface WorksheetObject {
   type: string;
   relationship: string | null;
@@ -91,7 +176,11 @@ export interface WorksheetIR {
   name: string; order?: number; expanded?: boolean; state?: string; selectedRange?: string;
   contentRange?: string; storedRange?: string; trimmedStyleOnlyBlankCells?: number; extentCoverage?: string;
   cells?: WorkbookCell[]; merges?: WorkbookMerge[]; hiddenRows?: unknown[]; hiddenColumns?: unknown[];
-  formulaRanges?: unknown[]; objects?: WorksheetObject[]; autoFilter?: unknown; hyperlinks?: unknown[];
+  formulaRanges?: unknown[]; objects?: WorksheetObject[]; autoFilter?: WorksheetAutoFilter | unknown; hyperlinks?: unknown[];
+  tables?: WorksheetTableInfo[];
+  pivotTables?: WorksheetPivotTableInfo[];
+  dataValidations?: WorksheetDataValidation[];
+  conditionalFormattings?: WorksheetConditionalFormatting[];
 }
 export interface WorkbookIR {
   recalculation?: Record<string, unknown>;

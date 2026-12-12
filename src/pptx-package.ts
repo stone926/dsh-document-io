@@ -13,6 +13,7 @@ import { XlsxZip } from './xlsx-zip.js';
 const RELATIONSHIP_NAMESPACES = new Set([
   'http://schemas.microsoft.com/office/2018/10/relationships',
   'http://schemas.microsoft.com/office/2014/relationships',
+  'http://schemas.microsoft.com/office/2007/relationships',
 ]);
 const MAX_SLIDE_DIRECTORY_OBJECTS = 100_000;
 export const PPTX_MAPPING_VERSION = 'pptx-source-order-1';
@@ -42,11 +43,18 @@ export function hiddenSlide(ns: string, local: string, show: string | undefined)
   throw slideMappingUnavailable();
 }
 
+export interface PresentationSection {
+  name: string;
+  slides: number[];
+}
+
 export interface SlideDirectory {
   slides: string[];
+  slideIndexByPart: Map<string, number>;
   liveSlideCount: number;
   firstSlideNumber: number;
   size?: { width: number; height: number };
+  sections?: PresentationSection[];
   relations: Map<string, XlsxRelationship>;
 }
 
@@ -54,11 +62,18 @@ export async function readSlideDirectory(archive: XlsxZip, main: string, budget:
   limit: number, signal?: AbortSignal): Promise<SlideDirectory> {
   const relations = await readRelationships(archive, main, budget, signal);
   const slides: string[] = [], seen = new Set<string>(), identifiers = new Set<string>();
+  const slideIndexById = new Map<string, number>();
+  const slideIndexByPart = new Map<string, number>();
+  const rawSections: { name: string; slideIds: string[] }[] = [];
+  let activeSection: { name: string; slideIds: string[] } | undefined;
+  let sectionListDepth = 0;
   const path: string[] = [];
+  const rawLocals: string[] = [];
   let listFound = false, firstSlideNumber = 1, size: SlideDirectory['size'];
   await readOfficeXml(archive, main, budget, {
     open(tag) {
       path.push(isNamespace(tag.uri, P) ? tag.local : '');
+      rawLocals.push(tag.local);
       if (path[0] !== 'presentation') throw slideMappingUnavailable();
       if (path.length === 1) firstSlideNumber = xmlInteger(attr(tag, 'firstSlideNum')) ?? 1;
       if (path.length === 2 && path[1] === 'sldSz') {
@@ -75,13 +90,54 @@ export async function readSlideDirectory(archive: XlsxZip, main: string, budget:
           throw slideMappingUnavailable();
         }
         seen.add(part);
-        if (id !== undefined) identifiers.add(id);
-        if (slides.length < limit) slides.push(part);
+        const slideIndex = seen.size;
+        if (id !== undefined) {
+          identifiers.add(id);
+          slideIndexById.set(id, slideIndex);
+        }
+        if (slides.length < limit) {
+          slides.push(part);
+          slideIndexByPart.set(part.toLowerCase(), slideIndex);
+        }
+      } else if (tag.local === 'sectionLst' && path[1] === 'extLst') {
+        sectionListDepth = rawLocals.length;
+      } else if (sectionListDepth > 0 && rawLocals.length === sectionListDepth + 1 && tag.local === 'section') {
+        const name = (attr(tag, 'name') ?? '').replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim();
+        activeSection = { name: name || `Section ${rawSections.length + 1}`, slideIds: [] };
+        rawSections.push(activeSection);
+      } else if (activeSection && tag.local === 'sldId' && rawLocals.at(-2) === 'sldIdLst') {
+        const sid = attr(tag, 'id');
+        if (sid) activeSection.slideIds.push(sid);
       }
     },
-    close() { path.pop(); },
+    close() {
+      const depth = rawLocals.length;
+      const closed = rawLocals.pop();
+      path.pop();
+      if (sectionListDepth > 0) {
+        if (depth === sectionListDepth) sectionListDepth = 0;
+        else if (depth === sectionListDepth + 1 && closed === 'section') activeSection = undefined;
+      }
+    },
   }, signal);
-  return { slides, liveSlideCount: seen.size, firstSlideNumber, size, relations };
+  const sections: PresentationSection[] = [];
+  for (const sec of rawSections) {
+    const resolvedSlides = sec.slideIds
+      .map(id => slideIndexById.get(id))
+      .filter((n): n is number => n !== undefined && n <= slides.length);
+    if (resolvedSlides.length) {
+      sections.push({ name: sec.name, slides: resolvedSlides });
+    }
+  }
+  return {
+    slides,
+    slideIndexByPart,
+    liveSlideCount: seen.size,
+    firstSlideNumber,
+    size,
+    ...(sections.length ? { sections } : {}),
+    relations,
+  };
 }
 
 export function pptxRelationshipKind(relation: XlsxRelationship): string | undefined {

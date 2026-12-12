@@ -5,7 +5,7 @@ import { isEmbeddedOfficeFilename, type EmbeddedOfficeFormat } from './embedded-
 import { DocumentError } from './errors.js';
 import { inspectDoc } from './legacy-office.js';
 import { inspectPptRecords } from './legacy-ppt.js';
-import { inspectBiff, inspectBiffSheetNames, standaloneBiffChart } from './legacy-xls.js';
+import { inspectBiff, inspectBiffSheetNames, inspectStandaloneBiffChart, standaloneBiffChart, type StandaloneBiffChartSummary } from './legacy-xls.js';
 import { compoundPackagePayload, type OlePackageWrapper } from './pptx-ole-native.js';
 import { pptxFailures } from './pptx-package.js';
 import { isXml, P } from './pptx-xml.js';
@@ -36,6 +36,18 @@ export interface DetectedEmbeddedPayload {
   originalFilename?: string;
   documentTitle?: string;
   sheetNames?: string[];
+}
+
+export interface DetectedStandaloneBiffChart {
+  standaloneChart: true;
+  chartTitle?: string;
+  seriesLabels?: string[];
+}
+
+export function isStandaloneBiffChart(
+  value: DetectedEmbeddedPayload | DetectedStandaloneBiffChart | undefined,
+): value is DetectedStandaloneBiffChart {
+  return Boolean(value && 'standaloneChart' in value && value.standaloneChart === true);
 }
 
 export interface EmbeddedNamingInput {
@@ -198,7 +210,10 @@ async function zipPayload(
   };
 }
 
-function cfbFormat(file: CfbFile, config: DocumentConfig): { format: EmbeddedOfficeFormat; sheetNames?: string[] } | 'standalone-chart' {
+function cfbFormat(
+  file: CfbFile,
+  config: DocumentConfig,
+): { format: EmbeddedOfficeFormat; sheetNames?: string[] } | DetectedStandaloneBiffChart {
   const format = identifyCfbDocument(file, true);
   const missing = () => new DocumentError('DOCUMENT_CORRUPT', 'Embedded Office CFB has no readable main stream.', { stage: 'parse' });
   let sheetNames: string[] | undefined;
@@ -206,7 +221,14 @@ function cfbFormat(file: CfbFile, config: DocumentConfig): { format: EmbeddedOff
   else if (format === 'xls') {
     const stream = file.stream('Workbook') ?? file.stream('Book');
     if (!stream) throw missing();
-    if (standaloneBiffChart(stream)) return 'standalone-chart';
+    if (standaloneBiffChart(stream)) {
+      const summary: StandaloneBiffChartSummary | undefined = inspectStandaloneBiffChart(stream);
+      return {
+        standaloneChart: true,
+        ...(summary?.title ? { chartTitle: summary.title } : {}),
+        ...(summary?.seriesLabels.length ? { seriesLabels: summary.seriesLabels } : {}),
+      };
+    }
     inspectBiff(stream, config.maxWorkbookSheets);
     sheetNames = inspectBiffSheetNames(stream, config.maxWorkbookSheets);
   } else {
@@ -235,7 +257,7 @@ export async function detectEmbeddedDocumentPayload(
   data: Buffer,
   config: DocumentConfig,
   signal?: AbortSignal,
-): Promise<DetectedEmbeddedPayload | 'standalone-chart' | undefined> {
+): Promise<DetectedEmbeddedPayload | DetectedStandaloneBiffChart | undefined> {
   if (hasPdfSignature(data)) {
     const documentTitle = extractPdfTitle(data);
     return { format: 'pdf', data, ...(documentTitle ? { documentTitle } : {}) };
@@ -250,7 +272,7 @@ export async function detectEmbeddedDocumentPayload(
   try {
     try {
       const detected = cfbFormat(compound, config);
-      return detected === 'standalone-chart' ? detected : { ...detected, data };
+      return 'standaloneChart' in detected ? detected : { ...detected, data };
     } catch (error) {
       if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_TYPE_MISMATCH') throw error;
     }
@@ -269,7 +291,7 @@ export async function detectEmbeddedDocumentPayload(
       const nested = openCfb(payload, { maxInputBytes: config.maxInputBytes, maxEntries: config.maxArchiveEntries });
       try {
         const detected = cfbFormat(nested, config);
-        return detected === 'standalone-chart' ? detected : { ...content, ...detected };
+        return 'standaloneChart' in detected ? detected : { ...content, ...detected };
       } finally {
         nested.close();
       }

@@ -17,12 +17,15 @@ export interface OoxmlDiagramPoint {
   id?: string;
   parentId?: string;
   sibTransition?: string;
+  hasImage?: true;
 }
 
 export interface OoxmlDiagramOutline {
   points: OoxmlDiagramPoint[];
   truncated: boolean;
   layoutKind?: OoxmlDiagramLayoutKind;
+  source?: 'data' | 'drawing-fallback';
+  embeddedImageCount?: number;
 }
 
 interface PointSource {
@@ -71,6 +74,94 @@ function detectDiagramLayoutKind(root: XmlNode): OoxmlDiagramLayoutKind | undefi
 export function ooxmlDiagramRelationship(frame: XmlNode): string | undefined {
   const reference = descendants(frame, DGM, 'relIds').next().value;
   return qattr(reference, R, 'dm');
+}
+
+export function ooxmlDiagramDataModelDrawingRelId(root: XmlNode): string | undefined {
+  for (const node of descendants(root)) {
+    if (node.local === 'dataModelExt') {
+      const relId = get(node, 'relId') ?? qattr(node, R, 'id');
+      if (relId) return relId;
+    }
+  }
+  return undefined;
+}
+
+export function ooxmlDiagramDrawingFallback(
+  drawingRoot: XmlNode,
+  formatParagraph: (paragraph: XmlNode) => string = plainParagraphText,
+  options: OoxmlDiagramOptions = {},
+): { points: OoxmlDiagramPoint[]; truncated: boolean; imageModelIds: Set<string>; embeddedImageCount: number } {
+  const maxPoints = positiveConfigValue(options.maxNodes, DEFAULT_CONFIG.maxDiagramNodes);
+  const points: OoxmlDiagramPoint[] = [];
+  const imageModelIds = new Set<string>();
+  const seenImages = new Set<string>();
+  let ordinal = 0;
+  let truncated = false;
+
+  for (const node of descendants(drawingRoot)) {
+    if (node.local !== 'sp') continue;
+    const modelId = get(node, 'modelId');
+    let hasImage = false;
+    for (const blip of descendants(node, A, 'blip')) {
+      const embed = qattr(blip, R, 'embed') ?? qattr(blip, R, 'link');
+      if (embed) {
+        hasImage = true;
+        seenImages.add(embed);
+        if (modelId) imageModelIds.add(modelId);
+      }
+    }
+    const text = Array.from(descendants(node, A, 'p'), paragraph => formatParagraph(paragraph).trim())
+      .filter(Boolean)
+      .join(' ');
+    if (!text) continue;
+    if (++ordinal > maxPoints) {
+      truncated = true;
+      break;
+    }
+    points.push({
+      depth: 1,
+      text,
+      ordinal,
+      ...(modelId ? { id: modelId } : {}),
+      ...(hasImage ? { hasImage: true as const } : {}),
+    });
+  }
+  // Also count standalone blips outside sp (e.g., pic elements in drawing*.xml)
+  for (const blip of descendants(drawingRoot, A, 'blip')) {
+    const embed = qattr(blip, R, 'embed') ?? qattr(blip, R, 'link');
+    if (embed) seenImages.add(embed);
+  }
+  return { points, truncated, imageModelIds, embeddedImageCount: seenImages.size };
+}
+
+export function enrichOoxmlDiagramWithDrawing(
+  outline: OoxmlDiagramOutline | undefined,
+  drawingRoot: XmlNode | undefined,
+  formatParagraph: (paragraph: XmlNode) => string = plainParagraphText,
+  options: OoxmlDiagramOptions = {},
+): OoxmlDiagramOutline | undefined {
+  if (!drawingRoot) return outline;
+  const fallback = ooxmlDiagramDrawingFallback(drawingRoot, formatParagraph, options);
+  if (!outline || outline.points.length === 0) {
+    if (!fallback.points.length && fallback.embeddedImageCount === 0) return outline;
+    return {
+      points: fallback.points,
+      truncated: Boolean(outline?.truncated || fallback.truncated),
+      ...(outline?.layoutKind ? { layoutKind: outline.layoutKind } : {}),
+      source: 'drawing-fallback',
+      ...(fallback.embeddedImageCount > 0 ? { embeddedImageCount: fallback.embeddedImageCount } : {}),
+    };
+  }
+  const mergedImageCount = Math.max(outline.embeddedImageCount ?? 0, fallback.embeddedImageCount);
+  if (fallback.imageModelIds.size > 0) {
+    for (const point of outline.points) {
+      if (point.id && fallback.imageModelIds.has(point.id)) point.hasImage = true;
+    }
+  }
+  return {
+    ...outline,
+    ...(mergedImageCount > 0 ? { embeddedImageCount: mergedImageCount } : {}),
+  };
 }
 
 export function ooxmlDiagramOutline(
@@ -160,5 +251,25 @@ export function ooxmlDiagramOutline(
   };
   for (const id of points.keys()) if (!hasParent.has(id)) visit(id);
   for (const id of points.keys()) visit(id);
-  return { points: outline, truncated, ...(layoutKind ? { layoutKind } : {}) };
+  const dataBlips = new Set<string>();
+  const dataImageModelIds = new Set<string>();
+  for (const [id, src] of points) {
+    for (const blip of descendants(src.node, A, 'blip')) {
+      const embed = qattr(blip, R, 'embed') ?? qattr(blip, R, 'link');
+      if (embed) {
+        dataBlips.add(embed);
+        dataImageModelIds.add(id);
+      }
+    }
+  }
+  for (const point of outline) {
+    if (point.id && dataImageModelIds.has(point.id)) point.hasImage = true;
+  }
+  return {
+    points: outline,
+    truncated,
+    ...(layoutKind ? { layoutKind } : {}),
+    source: 'data',
+    ...(dataBlips.size > 0 ? { embeddedImageCount: dataBlips.size } : {}),
+  };
 }

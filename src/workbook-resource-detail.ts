@@ -49,6 +49,18 @@ function encloses(have: ReturnType<typeof parseRange>, want: ReturnType<typeof p
     && want.firstCol >= have.firstCol && want.lastCol <= have.lastCol;
 }
 
+function sqrefContainsCell(sqref: string, want: ReturnType<typeof parseRange>): boolean {
+  for (const token of sqref.trim().split(/\s+/u)) {
+    if (!token) continue;
+    try {
+      if (encloses(parseRange(token), want)) return true;
+    } catch {
+      // ignore non-A1 or unsupported sqref token
+    }
+  }
+  return false;
+}
+
 export async function frozenDetail(owner: WorkbookReadingResources, state: ResourceState,
   request: ReturnType<typeof detailSelection>, signal?: AbortSignal) {
   const { prefix, index, selection } = request;
@@ -101,6 +113,8 @@ export async function workbookDetail(owner: WorkbookReadingResources, state: Res
     const want = parseRange(address);
     const anchoredImages = (sheet.objects ?? []).flatMap(obj => obj.drawing?.pictures ?? []).filter(picture =>
       picture.range && encloses(parseRange(picture.range), want));
+    const validations = (sheet.dataValidations ?? []).filter(rule => sqrefContainsCell(rule.sqref, want));
+    const conditionalFormats = (sheet.conditionalFormattings ?? []).filter(cf => sqrefContainsCell(cf.sqref, want));
     let recalculatedValue: unknown;
     if (!prefix) {
       const recalcSheet = await readFrozenSheet(owner, state, `${RECALCULATED_WORKBOOK}reading.txt`, index, signal)
@@ -112,6 +126,8 @@ export async function workbookDetail(owner: WorkbookReadingResources, state: Res
       ...baseCell,
       ...(recalculatedValue !== undefined ? { recalculatedValue } : {}),
       ...(anchoredImages.length ? { anchoredImages } : {}),
+      ...(validations.length ? { dataValidations: validations } : {}),
+      ...(conditionalFormats.length ? { conditionalFormattings: conditionalFormats } : {}),
     };
   } else {
     raw = workbookAudit(book, { selection, maxRangeCells: owner.config.maxRangeCells });

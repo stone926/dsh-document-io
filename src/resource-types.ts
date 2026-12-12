@@ -164,8 +164,14 @@ export interface ExtractedObject {
 export interface ExtractedTable extends TableIR, PptxTableLayers {
   sourceOrdinal?: number; labelSources?: string[]; formulaSources?: string[];
 }
+export interface PresentationSectionRef {
+  name: string;
+  slides: number[];
+}
+
 export interface ExtractedStructure extends Partial<WorkbookIR>, TableIR {
   tables?: ExtractedTable[]; pictures?: ExtractedObject[]; texts?: ExtractedObject[]; pages?: Record<string, unknown>;
+  sections?: PresentationSectionRef[];
 }
 interface PictureEvidence {
   mimeType?: ImageAttachmentData['mimeType'];

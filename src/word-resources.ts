@@ -8,7 +8,7 @@ import { exportDelimited } from './grid.js';
 import type { WindowCandidate } from './read-window-types.js';
 import type { FrozenReading, ReadingProjection } from './reading-navigation.js';
 import type { Source } from './service-types.js';
-import { detectEmbeddedDocumentPayload } from './embedded-document-payload.js';
+import { detectEmbeddedDocumentPayload, isStandaloneBiffChart } from './embedded-document-payload.js';
 import { MAX_EMBEDDED_OFFICE_DEPTH } from './embedded-office-artifacts.js';
 import { displayEmbeddedOfficeLinks, embeddedOfficeSource } from './embedded-office-resources.js';
 import type { WordBoundEmbeddedDocument, WordEmbeddedDocumentInfo, WordEvidenceRoute, WordGraph, WordObject, WordProjectionOptions } from './word-types.js';
@@ -343,7 +343,7 @@ export class WordResources {
       let uri = boundByIdentity.get(identity);
       if (!uri) {
         const detected = await detectEmbeddedDocumentPayload(rawPart, this.service.config, signal);
-        if (!detected || detected === 'standalone-chart' || !detected.format) continue;
+        if (!detected || isStandaloneBiffChart(detected) || !detected.format) continue;
         const payload = detected.data;
         const source: import('./resource-types.js').ResourceSource = {
           sourcePath: `${parent.sourcePath} — ${doc.originalFilename ?? doc.semanticName}`,

@@ -161,6 +161,21 @@ function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']>
   return result;
 }
 
+function textboxChainSuffix(story: WordStory): string {
+  const chainId = story.attributes?.textboxChainId;
+  const chainLength = story.attributes?.chainLength;
+  const chainIndex = story.attributes?.chainIndex;
+  if (typeof chainId !== 'string' || typeof chainLength !== 'number' || chainLength < 2 || typeof chainIndex !== 'number') {
+    return '';
+  }
+  const parts = [`chain ${chainId} part ${chainIndex}/${chainLength}`];
+  const prev = story.attributes?.prevTextboxRoute;
+  const next = story.attributes?.nextTextboxRoute;
+  if (typeof prev === 'string') parts.push(`prev ${prev}/reading.txt`);
+  if (typeof next === 'string') parts.push(`next ${next}/reading.txt`);
+  return parts.join('; ');
+}
+
 function textboxSegments(owner: WordObject, story: WordStory, ctx: Context, stack: Set<string>): Segment[] {
   if (drawingLabelGroups(ctx).swallowedAnchors.has(owner.sourceId)) return [];
   const blocks = story.rootIds.map(id => {
@@ -170,19 +185,30 @@ function textboxSegments(owner: WordObject, story: WordStory, ctx: Context, stac
     return { root, parts };
   });
   const visible = blocks.filter(({ parts }) => parts.some(wordSegmentVisible));
-  if (!visible.length) return [];
+  const chainNote = textboxChainSuffix(story);
   const newline: Segment = { text: '\n', ids: [owner.sourceId], generated: true };
+  if (!visible.length) {
+    if (story.attributes?.linkedContinuation === true && chainNote) {
+      const headRoute = typeof story.attributes?.chainHeadRoute === 'string' ? `${story.attributes.chainHeadRoute}/reading.txt` : undefined;
+      const headSuffix = headRoute ? `; head ${headRoute}` : '';
+      return [newline, { text: `[textbox continuation: ${chainNote}${headSuffix}]`, ids: [owner.sourceId], generated: true }, newline];
+    }
+    return [];
+  }
   const first = visible[0]!;
-  const short = !ctx.portable && blocks.length === 1 && first.root.kind === 'paragraph'
+  const short = !ctx.portable && !chainNote && blocks.length === 1 && first.root.kind === 'paragraph'
     ? shortStoryContent(first.parts, 80) : null;
   const route = `${story.route}/reading.txt`;
   const link: ResourceLink | undefined = ctx.portable ? {
     kind: 'story', route, uri: ref(ctx, route, 'Textbox source story', 'story'),
     title: 'Textbox source story',
   } : undefined;
+  const openText = link
+    ? `[textbox: ${story.route}${chainNote ? `; ${chainNote}` : ''}]`
+    : chainNote ? `[textbox: ${story.route}; ${chainNote}]` : '[textbox]';
   const opening: Segment[] = short ? inlineStoryMarker('textbox', short, owner) : [
     {
-      text: link ? `[textbox: ${story.route}]` : '[textbox]', ids: [owner.sourceId], generated: true,
+      text: openText, ids: [owner.sourceId], generated: true,
       ...(link ? { resourceLink: link } : {}),
     },
   ];
@@ -207,7 +233,14 @@ function noteSegments(owner: WordObject, story: WordStory, ctx: Context): Segmen
   const kind = ['footnote', 'endnote', 'comment'].includes(story.kind) ? story.kind : 'note';
   const noteId = story.attributes?.noteId ?? owner.attributes.noteId ?? story.route.split('/').at(-1);
   const number = typeof noteId === 'string' || typeof noteId === 'number' ? String(noteId) : '';
-  const label = /^-?\d+$/u.test(number) ? `${kind} ${number}` : kind;
+  const baseLabel = /^-?\d+$/u.test(number) ? `${kind} ${number}` : kind;
+  const statusTags: string[] = [];
+  if (kind === 'comment') {
+    const parentId = story.attributes?.parentCommentId;
+    if (typeof parentId === 'string' || typeof parentId === 'number') statusTags.push(`reply to ${parentId}`);
+    if (story.attributes?.resolved === true) statusTags.push('resolved');
+  }
+  const label = statusTags.length ? `${baseLabel} (${statusTags.join(', ')})` : baseLabel;
   const short = ctx.portable ? null : shortNoteContent(story, ctx);
   const route = `${story.route}/reading.txt`;
   const uri = markerRef(ctx, owner, route, `${kind} story`, 'story');
@@ -267,6 +300,15 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     return marker(object, ctx, 'referenced source story is unavailable');
   }
   if (object.kind === 'note') return marker(object, ctx, 'referenced note story is unavailable');
+  if (attr.altChunkKind === 'docx' && ctx.options.embeddedDocuments?.has(object.sourceId)) {
+    const embeddedDoc = ctx.options.embeddedDocuments.get(object.sourceId)!;
+    return [{
+      text: `[embedded ${embeddedDoc.format.toUpperCase()} altChunk: ${embeddedDoc.uri}]`,
+      ids: [object.sourceId],
+      generated: true,
+      evidenceUris: [embeddedDoc.uri],
+    }];
+  }
   if (admitted) {
     const math = admitted.kind === 'latex' || typeof admitted.latex === 'string';
     const sourceText = content(admitted)!;

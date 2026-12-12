@@ -15,8 +15,8 @@ const workerUrl = new URL('./xlsx-worker.js', import.meta.url);
 const limitKeys = ['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlBytes', 'maxXmlDepth',
   'maxWorkbookSheets', 'maxWorkbookCells', 'maxSelectedCells', 'maxRangeCells', 'maxSharedStrings',
   'maxSharedStringBytes', 'maxXmlNodes', 'maxXmlTextChars', 'maxWorkbookObjects', 'maxViewBytes', 'maxArtifactBytes', 'readMaxLineLength',
-  'maxImageBytes', 'maxImagePixels', 'maxImageDimension', 'maxChartCells', 'maxDiagramNodes', 'maxDiagramConnections', 'maxDiagramDepth',
-  'mermaidMaxNodes', 'mermaidMaxEdges', 'mermaidMaxNodeChars'] as const;
+  'maxImageBytes', 'maxImagePixels', 'maxImageDimension', 'maxChartCells', 'maxChartFallbackBytes', 'maxDiagramNodes', 'maxDiagramConnections', 'maxDiagramDepth',
+  'mermaidMaxNodes', 'mermaidMaxEdges', 'mermaidMaxNodeChars', 'maxWorksheetRules', 'maxDefinedNamesInIndex'] as const;
 
 async function implementationDigest() {
   const dir = new URL('./', workerUrl);

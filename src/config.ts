@@ -49,12 +49,18 @@ export interface DocumentConfig {
   maxRangeCells: number;
   maxWorkbookObjects: number;
   maxChartCells: number;
+  maxChartFallbackBytes: number;
   maxDiagramNodes: number;
   maxDiagramConnections: number;
   maxDiagramDepth: number;
   mermaidMaxNodes: number;
   mermaidMaxEdges: number;
   mermaidMaxNodeChars: number;
+  maxAltChunkBytes: number;
+  maxWorksheetRules: number;
+  maxDefinedNamesInIndex: number;
+  connectorSnapToleranceEmu: number;
+  connectorLabelDistanceEmu: number;
   maxSharedStrings: number;
   maxSharedStringBytes: number;
   maxQueuedJobs: number;
@@ -115,12 +121,18 @@ export const DEFAULT_CONFIG: Readonly<DocumentConfig> = Object.freeze({
   maxRangeCells: 2000000,
   maxWorkbookObjects: 10000,
   maxChartCells: 20000,
+  maxChartFallbackBytes: 8 * MEBIBYTE,
   maxDiagramNodes: 50000,
   maxDiagramConnections: 200000,
   maxDiagramDepth: 64,
   mermaidMaxNodes: 30,
   mermaidMaxEdges: 60,
   mermaidMaxNodeChars: 120,
+  maxAltChunkBytes: 2 * MEBIBYTE,
+  maxWorksheetRules: 5000,
+  maxDefinedNamesInIndex: 50,
+  connectorSnapToleranceEmu: 180000,
+  connectorLabelDistanceEmu: 270000,
   maxSharedStrings: 200000,
   maxSharedStringBytes: 32 * MEBIBYTE,
   maxQueuedJobs: 32,
@@ -219,6 +231,8 @@ export const Config = Schema.object({
     .description('Maximum number of workbook metadata objects (drawings, comments, tables, charts) processed per workbook.'),
   maxChartCells: positiveInt(DEFAULT_CONFIG.maxChartCells)
     .description('Maximum number of data cells (rows x columns) extracted from a single Office chart or modern chartEx object.'),
+  maxChartFallbackBytes: nonnegativeInt(DEFAULT_CONFIG.maxChartFallbackBytes)
+    .description('Maximum byte size of an embedded chart workbook parsed as a fallback when chart XML omits cached series values (bytes; 0 disables embedded workbook fallback).'),
   maxDiagramNodes: positiveInt(DEFAULT_CONFIG.maxDiagramNodes)
     .description('Maximum number of SmartArt diagram nodes parsed from one OOXML diagram part.'),
   maxDiagramConnections: positiveInt(DEFAULT_CONFIG.maxDiagramConnections)
@@ -231,6 +245,16 @@ export const Config = Schema.object({
     .description('Maximum number of edges for projecting explicit-topology flowcharts and structured SmartArt as Mermaid (0 disables Mermaid output).'),
   mermaidMaxNodeChars: positiveInt(DEFAULT_CONFIG.mermaidMaxNodeChars, MIN_MERMAID_NODE_CHARS)
     .description(`Maximum character length of a single node label eligible for Mermaid flowchart projection (minimum ${MIN_MERMAID_NODE_CHARS}; longer nodes fall back to text outline).`),
+  maxAltChunkBytes: nonnegativeInt(DEFAULT_CONFIG.maxAltChunkBytes)
+    .description('Maximum byte size of an internal Word altChunk part (static HTML, plain text, or DOCX) extracted inline (bytes; 0 disables altChunk extraction).'),
+  maxWorksheetRules: positiveInt(DEFAULT_CONFIG.maxWorksheetRules)
+    .description('Maximum number of structured worksheet metadata rules (data validations, conditional formatting rules, filter columns, pivot tables, tables) retained per worksheet.'),
+  maxDefinedNamesInIndex: nonnegativeInt(DEFAULT_CONFIG.maxDefinedNamesInIndex)
+    .description('Maximum number of non-builtin workbook defined names disclosed in the workbook index.txt (0 hides defined names from index.txt).'),
+  connectorSnapToleranceEmu: nonnegativeInt(DEFAULT_CONFIG.connectorSnapToleranceEmu)
+    .description('Maximum geometric distance (in EMU; 914400 EMU = 1 inch) for inferring unbound PPTX arrow connector endpoints against unique shape borders (0 disables inferred connections).'),
+  connectorLabelDistanceEmu: nonnegativeInt(DEFAULT_CONFIG.connectorLabelDistanceEmu)
+    .description('Maximum distance (in EMU) from a PPTX connector midpoint to attach a standalone short text label as an edge label (0 disables edge label attachment).'),
   maxSharedStrings: positiveInt(DEFAULT_CONFIG.maxSharedStrings)
     .description('Maximum number of entries in an XLSX shared strings table.'),
   maxSharedStringBytes: positiveInt(DEFAULT_CONFIG.maxSharedStringBytes)
@@ -296,6 +320,7 @@ const POSITIVE_KEYS = [
   'maxDiagramConnections',
   'maxDiagramDepth',
   'mermaidMaxNodeChars',
+  'maxWorksheetRules',
   'maxSharedStrings',
   'maxSharedStringBytes',
   'maxQueuedJobs',
@@ -313,8 +338,13 @@ const POSITIVE_KEYS = [
 
 const NONNEGATIVE_KEYS = [
   'maxEmbeddedDepth',
+  'maxChartFallbackBytes',
   'mermaidMaxNodes',
   'mermaidMaxEdges',
+  'maxAltChunkBytes',
+  'maxDefinedNamesInIndex',
+  'connectorSnapToleranceEmu',
+  'connectorLabelDistanceEmu',
   'workerMemoryLimitMb',
   'decodedStateCacheChars',
 ] as const;

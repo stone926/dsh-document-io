@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { DEFAULT_CONFIG } from './config.js';
-import { chooseEmbeddedSemanticName, detectEmbeddedDocumentPayload } from './embedded-document-payload.js';
+import { chooseEmbeddedSemanticName, detectEmbeddedDocumentPayload, isStandaloneBiffChart } from './embedded-document-payload.js';
 import { equationHash } from './word-equation-stream.js';
 import { EMBEDDED_OBJECT_LIMIT, readEmbeddedObject, type EmbeddedResult } from './word-embedded-object.js';
 import { DocumentError } from './errors.js';
@@ -71,7 +71,12 @@ export async function materializeEmbeddedObjects(builder: WordGraphBuilder, embe
         if (!item.isEquation && docPayload && part !== undefined) {
           try {
             const detected = await detectEmbeddedDocumentPayload(docPayload, DEFAULT_CONFIG);
-            if (detected && detected !== 'standalone-chart' && detected.format) {
+            if (isStandaloneBiffChart(detected)) {
+              record.standaloneChart = {
+                ...(detected.chartTitle ? { title: detected.chartTitle } : {}),
+                ...(detected.seriesLabels?.length ? { seriesLabels: detected.seriesLabels } : {}),
+              };
+            } else if (detected && detected.format) {
               const docSha256 = createHash('sha256').update(detected.data).digest('hex');
               const hostTitle = typeof record.hostTitle === 'string' ? record.hostTitle : undefined;
               const semanticName = chooseEmbeddedSemanticName({

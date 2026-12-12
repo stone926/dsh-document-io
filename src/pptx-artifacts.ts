@@ -4,7 +4,7 @@ import type { FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pptxFailures } from './pptx-package.js';
 import { PPTX_SERIALIZER_VERSION, slideView, viewLines } from './pptx-serializer.js';
-import type { PptxItem, PptxPage, PptxStructure } from './pptx-types.js';
+import type { PptxItem, PptxPage, PptxSection, PptxStructure } from './pptx-types.js';
 import type { DocumentConfig } from './service-types.js';
 
 const BUFFER_BYTES = 64 * 1024;
@@ -136,12 +136,13 @@ export class PptxArtifacts {
     }
   }
 
-  async finish(audit?: object): Promise<number> {
+  async finish(audit?: object, sections?: readonly PptxSection[]): Promise<number> {
     await this.doc.add('],"tables":[');
     if (this.tableCount) await this.doc.copy(this.tables);
     await this.doc.add('],"pictures":[');
     if (this.pictureCount) await this.doc.copy(this.pictures);
-    await this.doc.add('],"pages":' + JSON.stringify(this.pages) + '}');
+    const sectionsJson = sections?.length ? ',"sections":' + JSON.stringify(sections) : '';
+    await this.doc.add('],"pages":' + JSON.stringify(this.pages) + sectionsJson + '}');
     await this.index.add('],"totalLines":' + this.totalLines + '}');
     if (audit && Object.keys(audit).length) {
       const text = JSON.stringify(audit);

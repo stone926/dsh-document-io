@@ -1,8 +1,8 @@
 import { DocumentError } from './errors.js';
 import { columnName, worksheetDrawingInRange } from './grid.js';
 import type { Rectangle, WorksheetDrawingChart, WorksheetDrawingDiagram, WorksheetDrawingPicture, WorksheetDrawingText, WorksheetObject } from './grid-types.js';
-import { ooxmlChartData, ooxmlChartTitle, type OoxmlChartOptions } from './ooxml-charts.js';
-import { ooxmlDiagramOutline, type OoxmlDiagramOptions } from './ooxml-diagrams.js';
+import { collectOoxmlChartFormulas, ooxmlChartData, ooxmlChartTitle, type OoxmlChartOptions } from './ooxml-charts.js';
+import { enrichOoxmlDiagramWithDrawing, ooxmlDiagramDataModelDrawingRelId, ooxmlDiagramOutline, type OoxmlDiagramOptions } from './ooxml-diagrams.js';
 import { readXmlTree, XmlBudget } from './word-xml.js';
 import { workbookFailures, xlsxCorrupt, xlsxTooLarge, type WorkbookBudget } from './xlsx-budget.js';
 import { readOfficeXml, readRelationships, relationshipKind, type XlsxRelationship } from './xlsx-opc.js';
@@ -293,7 +293,7 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
       const xmlBudget = new XmlBudget(workbookFailures, Math.min(budget.remaining('xmlNodes'), 100_000), budget.maxDepth, budget.maxTextChars);
       const root = await readXmlTree(archive.read(chartPart, xmlLimit), xmlBudget);
       budget.add('xmlNodes', xmlBudget.nodes);
-      const title = ooxmlChartTitle(root);
+      const title = ooxmlChartTitle(root, undefined, drawingOptions?.chart?.resolveFormula);
       if (title) item.record.title = title;
       const data = ooxmlChartData(root, drawingOptions?.chart);
       if (data) {
@@ -302,7 +302,12 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
         item.record.chartTypes = data.chartTypes;
         if (data.grouping) item.record.grouping = data.grouping;
         if (data.axes?.length) item.record.axes = data.axes;
+        if (data.valueSource) item.record.valueSource = data.valueSource;
+        if (data.formulas?.length) item.record.formulas = data.formulas;
         extracted = true;
+      } else {
+        const formulas = collectOoxmlChartFormulas(root);
+        if (formulas.length) item.record.formulas = formulas;
       }
     } catch (error) {
       if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_CORRUPT') throw error;
@@ -338,11 +343,51 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
       const xmlBudget = new XmlBudget(workbookFailures, Math.min(budget.remaining('xmlNodes'), 100_000), budget.maxDepth, budget.maxTextChars);
       const root = await readXmlTree(archive.read(diagramPart, xmlLimit), xmlBudget);
       budget.add('xmlNodes', xmlBudget.nodes);
-      const outline = ooxmlDiagramOutline(root, undefined, drawingOptions?.diagram);
+      let outline = ooxmlDiagramOutline(root, undefined, drawingOptions?.diagram);
+      const drawingRelId = ooxmlDiagramDataModelDrawingRelId(root);
+      let companionDrawingPart: string | undefined;
+      if (drawingRelId && drawingRels?.get(drawingRelId)?.part) {
+        companionDrawingPart = archive.physicalName(drawingRels.get(drawingRelId)!.part!);
+      }
+      if (!companionDrawingPart) {
+        const dataRels = await readRelationships(archive, diagramPart, budget, signal).catch(() => undefined);
+        if (drawingRelId && dataRels?.get(drawingRelId)?.part) {
+          companionDrawingPart = archive.physicalName(dataRels.get(drawingRelId)!.part!);
+        }
+        if (!companionDrawingPart && dataRels) {
+          for (const dRel of dataRels.values()) {
+            if (!dRel.external && dRel.part && dRel.type.endsWith('/diagramDrawing')) {
+              companionDrawingPart = archive.physicalName(dRel.part);
+              break;
+            }
+          }
+        }
+      }
+      if (!companionDrawingPart && drawingRels) {
+        for (const dRel of drawingRels.values()) {
+          if (!dRel.external && dRel.part && dRel.type.endsWith('/diagramDrawing')) {
+            companionDrawingPart = archive.physicalName(dRel.part);
+            break;
+          }
+        }
+      }
+      if (companionDrawingPart) {
+        try {
+          const dXmlLimit = Math.min(budget.remaining('xmlBytes'), 4 * 1024 * 1024);
+          const dXmlBudget = new XmlBudget(workbookFailures, Math.min(budget.remaining('xmlNodes'), 100_000), budget.maxDepth, budget.maxTextChars);
+          const drawingRoot = await readXmlTree(archive.read(companionDrawingPart, dXmlLimit), dXmlBudget);
+          budget.add('xmlNodes', dXmlBudget.nodes);
+          outline = enrichOoxmlDiagramWithDrawing(outline, drawingRoot, undefined, drawingOptions?.diagram) ?? outline;
+        } catch {
+          // ignore malformed companion diagram drawing
+        }
+      }
       if (outline.points.length) {
         diagRecord.points = outline.points;
         if (outline.layoutKind) diagRecord.layoutKind = outline.layoutKind;
         if (outline.truncated) diagRecord.truncated = true;
+        if (outline.source) diagRecord.source = outline.source;
+        if (outline.embeddedImageCount) diagRecord.embeddedImageCount = outline.embeddedImageCount;
         extracted = true;
       }
     } catch (error) {

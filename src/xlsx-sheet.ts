@@ -1,4 +1,16 @@
-import type { Rectangle, Selection, WorkbookComment, WorksheetIR, WorksheetObject } from './grid-types.js';
+import { DEFAULT_CONFIG, positiveConfigValue } from './config.js';
+import type {
+  Rectangle,
+  Selection,
+  WorkbookComment,
+  WorksheetAutoFilter,
+  WorksheetAutoFilterColumn,
+  WorksheetConditionalFormatRule,
+  WorksheetConditionalFormatting,
+  WorksheetDataValidation,
+  WorksheetIR,
+  WorksheetObject,
+} from './grid-types.js';
 import type { RichCellImageRef } from './xlsx-rich-images.js';
 import { columnName, parseAddress, parseRange, worksheetMergeLayout } from './grid.js';
 import { xlsxCorrupt, xlsxTooLarge } from './xlsx-budget.js';
@@ -29,6 +41,7 @@ export interface WorksheetInput {
   relationships: ReadonlyMap<string, XlsxRelationship>;
   comments?: Map<string, WorkbookComment[]>;
   richImages?: ReadonlyMap<number, RichCellImageRef>;
+  maxWorksheetRules?: number;
   budget: WorkbookBudget;
   signal?: AbortSignal;
 }
@@ -46,7 +59,6 @@ interface SharedAnchor extends Coordinate {
   translator?: FormulaTranslation | null;
 }
 interface Hyperlink { target?: string; external?: boolean; location?: string; display?: string; tooltip?: string }
-interface SavedFilter { range: string | null; savedCriteriaPresent: boolean; applied: string }
 interface WorksheetEvidence extends Partial<WorksheetIR> { coverage: string }
 
 function sheetAddress(value: string | undefined): Coordinate {
@@ -171,7 +183,17 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
   let namespace = '', stored: Rectangle | undefined, content: Rectangle | undefined;
   let retainedUnits = 0, anchorUnits = 0;
   let row = 0, lastColumn = 0, hiddenRow = false, dataSeen = false, inData = false;
-  let current: OpenCell | undefined, autoFilter: SavedFilter | undefined;
+  let current: OpenCell | undefined, autoFilter: WorksheetAutoFilter | undefined;
+  let autoFilterStartCol = 1;
+  let activeFilterCol: WorksheetAutoFilterColumn | undefined;
+  const dataValidations: WorksheetDataValidation[] = [];
+  let activeValidation: WorksheetDataValidation | undefined;
+  let activeValidationField: { key: 'formula1' | 'formula2'; chunks: string[] } | undefined;
+  const conditionalFormattings: WorksheetConditionalFormatting[] = [];
+  let activeCf: WorksheetConditionalFormatting | undefined;
+  let activeCfRule: WorksheetConditionalFormatRule | undefined;
+  let activeCfFormula: string[] | undefined;
+  const maxRules = positiveConfigValue(input.maxWorksheetRules, DEFAULT_CONFIG.maxWorksheetRules);
   const { maxObjects } = budget;
   const charge = (value: unknown) => budget.add('artifactBytes', Buffer.byteLength(JSON.stringify(value)) + 1);
   const together = (tag: XlsxXmlTag | undefined, local: string) => tag?.uri === namespace && tag.local === local;
@@ -304,7 +326,94 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
         if (dataSeen) xlsxCorrupt('Worksheet contains duplicate cell-data sections.');
         dataSeen = inData = true;
       } else if (depth === 2 && type === 'autoFilter') {
-        autoFilter = { range: attr(tag, 'ref') ?? null, savedCriteriaPresent: false, applied: 'not-reexecuted' };
+        const ref = attr(tag, 'ref') ?? null;
+        if (ref) {
+          try { autoFilterStartCol = parseRange(ref).firstCol; } catch { autoFilterStartCol = 1; }
+        }
+        autoFilter = { range: ref, savedCriteriaPresent: false, applied: 'not-reexecuted' };
+      } else if (autoFilter && depth === 3 && type === 'filterColumn' && together(parent, 'autoFilter')) {
+        const colIdRaw = attr(tag, 'colId');
+        const colId = colIdRaw !== undefined && /^\d+$/u.test(colIdRaw) ? Number(colIdRaw) : undefined;
+        if (colId !== undefined && (autoFilter.columns?.length ?? 0) < maxRules) {
+          const absCol = autoFilterStartCol + colId;
+          activeFilterCol = {
+            colId,
+            ...(absCol >= 1 && absCol <= MAX_COLUMN ? { column: columnName(absCol) } : {}),
+          };
+        }
+      } else if (activeFilterCol && depth === 4 && type === 'filters') {
+        if (['1', 'true'].includes(attr(tag, 'blank') ?? '')) activeFilterCol.blank = true;
+      } else if (activeFilterCol && depth === 5 && type === 'filter' && together(parent, 'filters')) {
+        const val = attr(tag, 'val');
+        if (val !== undefined) {
+          const vals = (activeFilterCol.values ??= []);
+          if (vals.length < 64) vals.push(val);
+        }
+      } else if (activeFilterCol && depth === 4 && type === 'customFilters') {
+        if (['1', 'true'].includes(attr(tag, 'and') ?? '')) activeFilterCol.customAnd = true;
+      } else if (activeFilterCol && depth === 5 && type === 'customFilter' && together(parent, 'customFilters')) {
+        const op = attr(tag, 'operator') ?? 'equal';
+        const val = attr(tag, 'val');
+        const list = (activeFilterCol.custom ??= []);
+        if (list.length < 16) list.push({ operator: op, ...(val !== undefined ? { val } : {}) });
+      } else if (activeFilterCol && depth === 4 && type === 'dynamicFilter') {
+        const dynType = attr(tag, 'type');
+        if (dynType) activeFilterCol.dynamicType = dynType;
+      } else if (activeFilterCol && depth === 4 && type === 'top10') {
+        activeFilterCol.top10 = {
+          top: attr(tag, 'top') !== '0' && attr(tag, 'top') !== 'false',
+          percent: ['1', 'true'].includes(attr(tag, 'percent') ?? ''),
+          ...(attr(tag, 'val') !== undefined ? { val: attr(tag, 'val') } : {}),
+        };
+      } else if (depth === 3 && type === 'dataValidation' && together(parent, 'dataValidations')) {
+        if (dataValidations.length < maxRules) {
+          const sqref = attr(tag, 'sqref')?.trim();
+          const vType = attr(tag, 'type')?.trim() || 'none';
+          if (sqref) {
+            const operator = attr(tag, 'operator')?.trim();
+            const allowBlankRaw = attr(tag, 'allowBlank');
+            const promptTitle = attr(tag, 'promptTitle')?.trim();
+            const prompt = attr(tag, 'prompt')?.trim();
+            const errorTitle = attr(tag, 'errorTitle')?.trim();
+            const error = attr(tag, 'error')?.trim();
+            activeValidation = {
+              sqref,
+              type: vType,
+              ...(operator ? { operator } : {}),
+              ...(allowBlankRaw !== undefined ? { allowBlank: allowBlankRaw === '1' || allowBlankRaw === 'true' } : {}),
+              ...(promptTitle ? { promptTitle } : {}),
+              ...(prompt ? { prompt } : {}),
+              ...(errorTitle ? { errorTitle } : {}),
+              ...(error ? { error } : {}),
+            };
+          }
+        }
+      } else if (activeValidation && depth === 4 && (type === 'formula1' || type === 'formula2') && together(parent, 'dataValidation')) {
+        activeValidationField = { key: type, chunks: [] };
+      } else if (depth === 2 && type === 'conditionalFormatting') {
+        const sqref = attr(tag, 'sqref')?.trim();
+        if (sqref && conditionalFormattings.length < maxRules) {
+          activeCf = { sqref, rules: [] };
+        }
+      } else if (activeCf && depth === 3 && type === 'cfRule' && together(parent, 'conditionalFormatting')) {
+        if (activeCf.rules.length < maxRules) {
+          const rType = attr(tag, 'type')?.trim() || 'expression';
+          const operator = attr(tag, 'operator')?.trim();
+          const priorityRaw = attr(tag, 'priority')?.trim();
+          const dxfIdRaw = attr(tag, 'dxfId')?.trim();
+          const textVal = attr(tag, 'text')?.trim();
+          const stopIfTrue = ['1', 'true'].includes(attr(tag, 'stopIfTrue') ?? '');
+          activeCfRule = {
+            type: rType,
+            ...(operator ? { operator } : {}),
+            ...(priorityRaw && /^\d+$/u.test(priorityRaw) ? { priority: Number(priorityRaw) } : {}),
+            ...(dxfIdRaw && /^\d+$/u.test(dxfIdRaw) ? { dxfId: Number(dxfIdRaw) } : {}),
+            ...(textVal ? { text: textVal } : {}),
+            ...(stopIfTrue ? { stopIfTrue: true } : {}),
+          };
+        }
+      } else if (activeCfRule && depth === 4 && type === 'formula' && together(parent, 'cfRule')) {
+        activeCfFormula = [];
       } else if (depth === 3 && type === 'col' && together(parent, 'cols')) {
         const first = xmlInteger(attr(tag, 'min') ?? '0'), last = xmlInteger(attr(tag, 'max') ?? '0');
         if (!(first >= 1 && first <= last && last <= MAX_COLUMN)) {
@@ -347,6 +456,8 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
     text(value) {
       if (current?.rich) current.rich.text(value);
       else if (current?.text && stack.length === 5 && value) current.text.chunks.push(value);
+      else if (activeValidationField && stack.length === 4 && value) activeValidationField.chunks.push(value);
+      else if (activeCfFormula && stack.length === 4 && value) activeCfFormula.push(value);
     },
     close(tag) {
       const depth = stack.length;
@@ -368,6 +479,34 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
         storeCell(current);
         current = undefined;
       } else if (inData && depth === 2) inData = false;
+      else if (activeFilterCol && depth === 3) {
+        if (activeFilterCol.values?.length || activeFilterCol.blank || activeFilterCol.custom?.length
+          || activeFilterCol.dynamicType || activeFilterCol.top10) {
+          (autoFilter!.columns ??= []).push(activeFilterCol);
+        }
+        activeFilterCol = undefined;
+      } else if (activeValidationField && depth === 4) {
+        const joined = activeValidationField.chunks.join('').trim();
+        if (joined && activeValidation) activeValidation[activeValidationField.key] = joined.slice(0, 1024);
+        activeValidationField = undefined;
+      } else if (activeValidation && depth === 3) {
+        dataValidations.push(activeValidation);
+        charge(activeValidation);
+        activeValidation = undefined;
+      } else if (activeCfFormula && depth === 4) {
+        const joined = activeCfFormula.join('').trim();
+        if (joined && activeCfRule) (activeCfRule.formulas ??= []).push(joined.slice(0, 1024));
+        activeCfFormula = undefined;
+      } else if (activeCfRule && depth === 3) {
+        if (activeCf) activeCf.rules.push(activeCfRule);
+        activeCfRule = undefined;
+      } else if (activeCf && depth === 2) {
+        if (activeCf.rules.length) {
+          conditionalFormattings.push(activeCf);
+          charge(activeCf);
+        }
+        activeCf = undefined;
+      }
       stack.pop();
     },
   }, input.signal);
@@ -425,7 +564,9 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
     }
   }
   const metadata: WorksheetEvidence = { coverage: 'stored-cell-records-and-comment-anchors', selectedRange: selection,
-    contentRange: content ? rangeName(content) : undefined, autoFilter };
+    contentRange: content ? rangeName(content) : undefined, autoFilter,
+    ...(dataValidations.length ? { dataValidations } : {}),
+    ...(conditionalFormattings.length ? { conditionalFormattings } : {}) };
   if (trimmed && stored) {
     metadata.storedRange = rangeName(stored);
     metadata.trimmedStyleOnlyBlankCells = trimmed;

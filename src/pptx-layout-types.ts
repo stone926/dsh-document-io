@@ -8,6 +8,8 @@ export interface PptxOverlayShape {
   endShape?: number;
   headArrow?: true;
   tailArrow?: true;
+  flipH?: true;
+  flipV?: true;
 }
 
 export interface PptxDiagramConnection {
@@ -17,6 +19,8 @@ export interface PptxDiagramConnection {
   from: string;
   to: string;
   relation: '->' | '<-' | '<->' | '--';
+  label?: string;
+  inferred?: true;
 }
 
 export interface PptxTableLayers {

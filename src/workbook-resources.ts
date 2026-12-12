@@ -423,7 +423,7 @@ async function publishRecalculation(owner: WorkbookRecalculationResources, bound
     owner.registry.publish(current, target, view);
     const uri = (r: string) => owner.registry.uri(current.mount, r);
     owner.registry.publish(current, `${RECALCULATED_WORKBOOK}index.txt`, buildWorkbookIndex(
-      current.format, raw, view.workbookSheets, view.lines.length, uri, RECALCULATED_WORKBOOK,
+      current.format, raw, view.workbookSheets, view.lines.length, uri, RECALCULATED_WORKBOOK, false, owner.config.maxDefinedNamesInIndex,
     ));
     const issues = buildIssuesLedger(view.alerts);
     owner.registry.publish(current, `${RECALCULATED_WORKBOOK}issues.txt`, worksheetSidecar(view, 'issues-v5', issues.lines, {

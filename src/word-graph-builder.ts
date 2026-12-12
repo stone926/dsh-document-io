@@ -662,17 +662,56 @@ export class WordGraphBuilder {
     sections.push({ index: sections.length + 1, locator: this.locator(element), references });
   }
 
-  textboxAnchor(element: XmlNode, story: StoryState, parent: BuildObject | null, ctx: WalkContext): BuildObject {
+  textboxAnchor(
+    element: XmlNode,
+    story: StoryState,
+    parent: BuildObject | null,
+    ctx: WalkContext,
+    chain?: { id: string; seq: number },
+  ): BuildObject {
     return this.unsupportedMustUnderstand(element)
       ? this.unresolved(element, story, parent, ctx, 'COMPATIBILITY_UNRESOLVED', 'Unknown MustUnderstand namespace; subtree interpretation is unresolved.')
-      : this.textbox(element, story, parent, ctx);
+      : this.textbox(element, story, parent, ctx, chain);
   }
 
-  private textbox(element: XmlNode, story: StoryState, parent: BuildObject | null, ctx: WalkContext): BuildObject {
+  linkedTextboxAnchor(
+    element: XmlNode,
+    story: StoryState,
+    parent: BuildObject | null,
+    ctx: WalkContext,
+    chainId: string,
+    seq: number,
+  ): BuildObject {
+    const object = this.object(element, 'textbox', story, this.fieldParent(story, parent), {
+      disposition: ctx.excluded ? 'excluded' : 'represented',
+      excludedFromDefault: ctx.excluded,
+      textboxChainId: chainId,
+      textboxChainSeq: seq,
+      linkedContinuation: true,
+    }, true);
+    const { story: nested } = this.beginStory(element, 'textbox', undefined, {
+      anchorId: object.sourceId,
+      excludedFromDefault: Boolean(object.attributes.excludedFromDefault),
+      textboxChainId: chainId,
+      textboxChainSeq: seq,
+      linkedContinuation: true,
+    });
+    object.attributes.storyRef = nested.value.id;
+    return object;
+  }
+
+  private textbox(
+    element: XmlNode,
+    story: StoryState,
+    parent: BuildObject | null,
+    ctx: WalkContext,
+    chain?: { id: string; seq: number },
+  ): BuildObject {
+    const chainAttrs = chain ? { textboxChainId: chain.id, textboxChainSeq: chain.seq } : {};
     const object = this.object(element, 'textbox', story, this.fieldParent(story, parent),
-      { disposition: ctx.excluded ? 'excluded' : 'represented', excludedFromDefault: ctx.excluded }, true);
+      { disposition: ctx.excluded ? 'excluded' : 'represented', excludedFromDefault: ctx.excluded, ...chainAttrs }, true);
     const nested = this.story(element, 'textbox', undefined,
-      { anchorId: object.sourceId, excludedFromDefault: Boolean(object.attributes.excludedFromDefault) });
+      { anchorId: object.sourceId, excludedFromDefault: Boolean(object.attributes.excludedFromDefault), ...chainAttrs });
     object.attributes.storyRef = nested.value.id;
     return object;
   }
@@ -965,8 +1004,12 @@ export class WordGraphBuilder {
     }
     if ((tag === 'separator' || tag === 'continuationSeparator') && story.value.attributes.excludedFromDefault) return;
     if (tag === 'altChunk') {
+      const info = this.targetInfo(element);
       const object = this.unresolved(element, story, parent, ctx, 'ALTCHUNK_UNSUPPORTED', 'Imported altChunk content was inventoried but not executed or interpreted.');
-      Object.assign(object.attributes, this.targetInfo(element));
+      Object.assign(object.attributes, info);
+      if (!info.external && typeof info.target === 'string' && this.pkg.partMap.has(info.target)) {
+        object.attributes.altChunkPart = info.target;
+      }
       return;
     }
     this.unresolved(element, story, parent, ctx);

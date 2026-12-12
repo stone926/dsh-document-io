@@ -1,5 +1,8 @@
 import { DEFAULT_CONFIG } from './config.js';
 import { renderConnectionsMermaid, renderDiagramMermaid } from './mermaid-projection.js';
+import { resolveEmbeddedChartWorkbookFormula } from './ooxml-chart-fallback.js';
+import { collectOoxmlChartFormulas, ooxmlChartTitle } from './ooxml-charts.js';
+import { enrichOoxmlDiagramWithDrawing, ooxmlDiagramDataModelDrawingRelId } from './ooxml-diagrams.js';
 import type { DocumentConfig } from './service-types.js';
 import { chartSummary, chartTable, chartTitle } from './pptx-charts.js';
 import { pptxMathFallbackText, pptxMathLatex, renderPptxOmml } from './pptx-compat-math.js';
@@ -27,11 +30,11 @@ import { detectShapeGrid } from './pptx-shape-grid.js';
 import { PptxStyleParts } from './pptx-style-parts.js';
 import { PptxSymbolAudit } from './pptx-symbol-audit.js';
 import { nativeTable, tableCell, tableRecord } from './pptx-tables.js';
-import { furnitureEvidence, isTitle, paragraphFormulaColumn, paragraphText, shapeParagraphs } from './pptx-text.js';
+import { extractShapeHyperlink, furnitureEvidence, isTitle, paragraphFormulaColumn, paragraphText, shapeParagraphs, type HyperlinkResolver } from './pptx-text.js';
 import type { DrawingFontTheme, DrawingTextStyles } from './pptx-text-styles.js';
 import { pptxProvenance } from './pptx-types.js';
 import type { PptxBox, PptxItem, PptxPage, PptxPicture, PptxShapeNode, PptxStructure, PptxTable, PptxText } from './pptx-types.js';
-import { A, C, CX, DGM, P, R, child, children, descendants, get, isXml, qattr } from './pptx-xml.js';
+import { A, C, CX, DGM, DSP, P, P14, R, child, children, descendants, get, isXml, qattr } from './pptx-xml.js';
 import { inlinePptxXmlFragment, type PptxXmlFragment } from './pptx-xml-fragments.js';
 import type { XmlNode } from './word-xml.js';
 import type { XlsxRelationship } from './xlsx-opc.js';
@@ -41,7 +44,7 @@ const MAX_PARAGRAPH_PREVIEWS_PER_SLIDE = 8;
 const OPTIONAL_COMMENT_NAMES = new Set(['cm', 'comment', 'reply']);
 const AUTHOR_NAMES = new Set(['cmAuthor', 'author']);
 type Grid = NonNullable<ReturnType<typeof detectShapeGrid>>;
-type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'xmlFragment' | 'formulaColumnRows'>>;
+type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'xmlFragment' | 'formulaColumnRows' | 'media'>>;
 
 interface Block extends PositionedReading {
   box: PptxBox | null;
@@ -76,13 +79,23 @@ function firstRelationship(relationships: ReadonlyMap<string, XlsxRelationship>,
 
 function shapeLocator(slide: Slide, node: PptxShapeNode): string { return `${slide.part}#shape-${node.shapeId}`; }
 
-function compactChartTitle(root: XmlNode): string {
+function compactChartTitle(root: XmlNode, resolveFormula?: import('./ooxml-charts.js').OoxmlChartFormulaResolver): string {
   let title = '', scalars = 0;
-  for (const scalar of chartTitle(root).replace(/\s+/gu, ' ')) {
+  const raw = resolveFormula ? ooxmlChartTitle(root, paragraph => paragraphText(paragraph), resolveFormula) : chartTitle(root);
+  for (const scalar of raw.replace(/\s+/gu, ' ')) {
     title += scalar;
     if (++scalars === MAX_MARKER_TITLE_CHARS) break;
   }
   return title.trimEnd();
+}
+
+function cleanLinkTarget(raw: string): string {
+  return raw.replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim().slice(0, 240);
+}
+
+function basenameOfTarget(target: string): string {
+  const clean = target.replace(/\\/g, '/').split('?')[0]?.split('#')[0] ?? target;
+  return clean.split('/').at(-1)?.trim() || clean;
 }
 
 export class PptxSlideReader {
@@ -200,10 +213,93 @@ export class PptxSlideReader {
     }
   }
 
+  private hyperlinkResolver(slide: Slide): HyperlinkResolver {
+    return (hlink: XmlNode) => {
+      const action = get(hlink, 'action')?.trim() ?? '';
+      const relId = qattr(hlink, R, 'id');
+      const rel = relId ? slide.relationships.get(relId) : undefined;
+      if (action.toLowerCase().startsWith('ppaction://hlinksldjump')) {
+        const part = this.pkg.target(rel);
+        const targetSlide = part ? this.pkg.directory.slideIndexByPart.get(part.toLowerCase()) : undefined;
+        return targetSlide !== undefined ? `[link -> slide ${targetSlide}]` : undefined;
+      }
+      const showJump = /^ppaction:\/\/hlinkshowjump\?jump=(nextslide|previousslide|firstslide|lastslide)$/iu.exec(action);
+      if (showJump) return `[link -> ${showJump[1]!.toLowerCase()}]`;
+      if (rel?.external && rel.target) {
+        const target = cleanLinkTarget(rel.target);
+        if (target) return `[link ${JSON.stringify(target)}]`;
+      }
+      if (!rel?.external && rel?.part) {
+        const part = this.pkg.target(rel);
+        const targetSlide = part ? this.pkg.directory.slideIndexByPart.get(part.toLowerCase()) : undefined;
+        if (targetSlide !== undefined) return `[link -> slide ${targetSlide}]`;
+      }
+      return undefined;
+    };
+  }
+
+  private detectMedia(slide: Slide, element: XmlNode): PptxText['media'] | undefined {
+    const nvPr = child(shapeNonvisual(element), P, 'nvPr');
+    if (!nvPr) return undefined;
+    const videoNode = child(nvPr, A, 'videoFile') ?? child(nvPr, A, 'quickTimeFile');
+    const audioNode = child(nvPr, A, 'audioFile') ?? child(nvPr, A, 'wavAudioFile');
+    let p14Media: XmlNode | undefined;
+    for (const node of descendants(nvPr)) {
+      if (node.local === 'media' && (node.ns === P14 || node.ns.includes('/powerpoint/'))) {
+        p14Media = node;
+        break;
+      }
+    }
+    if (!videoNode && !audioNode && !p14Media) return undefined;
+    const relId = qattr(p14Media, R, 'embed')
+      ?? qattr(p14Media, R, 'link')
+      ?? qattr(videoNode, R, 'link')
+      ?? qattr(videoNode, R, 'embed')
+      ?? qattr(audioNode, R, 'link')
+      ?? qattr(audioNode, R, 'embed');
+    const rel = relId ? slide.relationships.get(relId) : undefined;
+    const kind: 'audio' | 'video' = videoNode ? 'video'
+      : audioNode ? 'audio'
+      : (rel?.type.toLowerCase().includes('audio') || /\.(?:mp3|wav|m4a|wma|ogg|aac|flac)$/iu.test(rel?.target ?? '')) ? 'audio' : 'video';
+    const rawTarget = rel?.target?.trim();
+    const name = rawTarget ? basenameOfTarget(rawTarget) : undefined;
+    return {
+      kind,
+      ...(name ? { name } : {}),
+      ...(rel?.external ? { external: true } : {}),
+      ...(rawTarget ? { target: cleanLinkTarget(rawTarget) } : {}),
+    };
+  }
+
+  private async readChartEmbeddedWorkbook(chartPart: string): Promise<{ part: string; bytes: Buffer } | undefined> {
+    let rels: Map<string, XlsxRelationship>;
+    try {
+      rels = await this.pkg.relations(chartPart);
+    } catch {
+      return undefined;
+    }
+    for (const rel of rels.values()) {
+      if (rel.external) continue;
+      const kind = pptxRelationshipKind(rel);
+      const target = this.pkg.target(rel);
+      if (!target) continue;
+      if (kind === 'package' || kind === 'oleObject' || /\.xlsx?$/iu.test(target)) {
+        const size = this.pkg.archive.size(target);
+        const maxBytes = this.config.maxChartFallbackBytes;
+        if (size === undefined || size === 0 || size > maxBytes) return { part: target, bytes: Buffer.alloc(0) };
+        return { part: target, bytes: this.pkg.archive.readSync(target, maxBytes) };
+      }
+    }
+    return undefined;
+  }
+
   private textBlock(slide: Slide, node: PptxShapeNode): Block | undefined {
-    const paragraphs = shapeParagraphs(node.element, slide.styles, slide.slideNumber);
-    if (!paragraphs.length) return;
-    if (isObjectMarker(node.element)) return { box: node.box, items: [this.marker(slide, node, 'embedded-object', paragraphs[0]!.text)] };
+    const resolveLink = this.hyperlinkResolver(slide);
+    const paragraphs = shapeParagraphs(node.element, slide.styles, slide.slideNumber, resolveLink);
+    const shapeLink = extractShapeHyperlink(node.element, resolveLink);
+    const media = this.detectMedia(slide, node.element);
+    if (!paragraphs.length && !media) return;
+    if (paragraphs.length && isObjectMarker(node.element)) return { box: node.box, items: [this.marker(slide, node, 'embedded-object', paragraphs[0]!.text)] };
     const locator = shapeLocator(slide, node), title = isTitle(node.element);
     const items: PptxText[] = [], heading: typeof paragraphs = [];
     for (const paragraph of paragraphs) {
@@ -231,6 +327,14 @@ export class PptxSlideReader {
     }
     if (heading.length) items.unshift(this.text(slide, 'title', heading.map(value => value.text.trim()).join(' '), node.box,
       `${locator}/paragraph-${heading[0]!.number}`));
+    if (shapeLink && items.length) {
+      const last = items.at(-1)!;
+      if (!last.text.includes(shapeLink)) last.text = `${last.text} ${shapeLink}`;
+    }
+    if (media) {
+      const mediaLabel = `[media ${media.kind}${media.name ? `: ${media.name}` : ''}${media.external ? ' (external)' : ''}]`;
+      items.push(this.text(slide, 'object_marker', mediaLabel, node.box, `${locator}/media`, 'body', { generated: true, media }));
+    }
     if (!items.length) return;
     const separated = items.length > 1 && items.length === paragraphs.length && paragraphs.every((paragraph, index) =>
       !paragraph.text.includes('\n') && (!index || paragraph.number > paragraphs[index - 1]!.number + 1));
@@ -241,14 +345,26 @@ export class PptxSlideReader {
   private pictureBlock(slide: Slide, node: PptxShapeNode): Block {
     const properties = child(shapeNonvisual(node.element), P, 'cNvPr');
     const description = get(properties, 'descr'), title = get(properties, 'title');
+    const shapeLink = extractShapeHyperlink(node.element, this.hyperlinkResolver(slide));
+    const media = this.detectMedia(slide, node.element);
+    const locator = shapeLocator(slide, node);
     const record: PptxPicture = { self_ref: `#/pictures/${this.pictureCount++}`, label: 'picture', content_layer: 'body',
-      prov: [pptxProvenance(slide.page, node.box)], sourceObject: shapeLocator(slide, node),
+      prov: [pptxProvenance(slide.page, node.box)], sourceObject: locator,
       sourceOrdinal: slide.structure.pictures.length + 1, ...(description && { description }), ...(title && { title }),
       ...(isPlainPicturePlacement(node) && { plainPlacement: true }) };
     this.pictures.add(node.element, slide.relationships, slide.part, record);
     slide.structure.pictures.push(record);
     this.layers.add('body');
-    return { box: node.box, items: [record] };
+    const items: PptxItem[] = [record];
+    if (media) {
+      const mediaMeta = { ...media, previewPicture: record.self_ref };
+      const previewRoute = `slides/${slide.page}/figures/${record.sourceOrdinal}/image.png`;
+      const mediaLabel = `[media ${media.kind}${media.name ? `: ${media.name}` : ''}${media.external ? ' (external)' : ''}; preview ${previewRoute}]`;
+      items.push(this.text(slide, 'object_marker', mediaLabel, node.box, `${locator}/media`, 'body', { generated: true, media: mediaMeta }));
+    } else if (shapeLink) {
+      items.push(this.text(slide, 'object_marker', shapeLink, node.box, `${locator}/link`, 'body', { generated: true }));
+    }
+    return { box: node.box, items };
   }
 
   private gridBlock(slide: Slide, node: PptxShapeNode, grid: Grid): Block {
@@ -364,11 +480,25 @@ export class PptxSlideReader {
       const part = this.pkg.target(relation);
       if (root && part) await this.relatedSymbols(slide, root, part);
       if (!root && !relation) this.optionalUnavailable(slide.page, 'chart', locator);
-      const title = root && compactChartTitle(root);
-      const extracted = root && chartTable(root, slide.page, node.box, locator + '/chart', { maxChartCells: this.config.maxChartCells });
+      const fallback = root && part
+        ? await resolveEmbeddedChartWorkbookFormula(root, part, p => this.readChartEmbeddedWorkbook(p), this.config)
+        : {};
+      const title = root && compactChartTitle(root, fallback.resolveFormula);
+      const extracted = root && chartTable(root, slide.page, node.box, locator + '/chart', {
+        maxChartCells: this.config.maxChartCells,
+        resolveFormula: fallback.resolveFormula,
+      });
       const table = extracted?.table;
       const summary = chartSummary(extracted?.data);
-      const marker = this.marker(slide, node, 'chart', `[chart${title ? ': ' + title : ''}${summary ? '; ' + summary : ''} — inspect slides/${slide.page}/image.png]`);
+      const sourceNotes: string[] = [];
+      if (extracted?.data.valueSource === 'formula-fallback') sourceNotes.push('from embedded workbook');
+      else if (!table && root) {
+        const formulas = collectOoxmlChartFormulas(root);
+        if (formulas.length) sourceNotes.push(`refs: ${formulas.slice(0, 3).join(', ')}`);
+        if (fallback.sourceWorkbookPart) sourceNotes.push(`workbook ${basenameOfTarget(fallback.sourceWorkbookPart)}`);
+      }
+      const extraSuffix = sourceNotes.length ? `; ${sourceNotes.join('; ')}` : '';
+      const marker = this.marker(slide, node, 'chart', `[chart${title ? ': ' + title : ''}${summary ? '; ' + summary : ''}${extraSuffix} — inspect slides/${slide.page}/image.png]`);
       if (table) table.relatedPart = part;
       return { box: node.box, items: table ? [marker, this.table(slide, table)] : [marker] };
     }
@@ -380,24 +510,44 @@ export class PptxSlideReader {
       const part = this.pkg.target(relation);
       if (root && part) await this.relatedSymbols(slide, root, part);
       if (!root && !relation) this.optionalUnavailable(slide.page, 'diagram data', locator);
-      const outline = root && diagramOutline(root, {
+      const diagramOpts = {
         maxNodes: this.config.maxDiagramNodes,
         maxConnections: this.config.maxDiagramConnections,
         maxDepth: this.config.maxDiagramDepth,
-      });
+      };
+      let outline = root && diagramOutline(root, diagramOpts);
+      // Look up companion diagrams/drawing*.xml via dataModelExt/@relId or slide diagramDrawing relationship
+      const drawingRelId = root ? ooxmlDiagramDataModelDrawingRelId(root) : undefined;
+      let drawingRel = drawingRelId ? slide.relationships.get(drawingRelId) : undefined;
+      if (!drawingRel && part) {
+        try {
+          const dataRels = await this.pkg.relations(part);
+          drawingRel = drawingRelId ? dataRels.get(drawingRelId) : firstRelationship(dataRels, 'diagramDrawing');
+        } catch {
+          // ignore missing diagram data rels
+        }
+      }
+      if (!drawingRel) drawingRel = firstRelationship(slide.relationships, 'diagramDrawing');
+      const drawingRoot = drawingRel ? await this.optionalXml(slide.page, drawingRel, 'diagram drawing', 'drawing', DSP) : undefined;
+      if (drawingRoot) {
+        outline = enrichOoxmlDiagramWithDrawing(outline, drawingRoot, paragraph => paragraphText(paragraph), diagramOpts);
+      }
       if (outline?.truncated) this.warnings.add(`PPTX_DIAGRAM_LIMIT: slide ${slide.page} ${locator} exceeds the SmartArt reading budget.`);
-      const mermaidLines = outline ? renderDiagramMermaid(outline, this.config) : undefined;
+      const mermaidLines = outline && outline.source !== 'drawing-fallback' ? renderDiagramMermaid(outline, this.config) : undefined;
       const layoutTag = outline?.layoutKind ? ` (${outline.layoutKind})` : '';
+      const imageNote = outline?.embeddedImageCount ? `; ${outline.embeddedImageCount} embedded image${outline.embeddedImageCount === 1 ? '' : 's'}` : '';
+      const sourceNote = outline?.source === 'drawing-fallback' ? '; from drawing fallback' : '';
       const modeSuffix = mermaidLines ? '' : outline?.points.length ? ': text only' : '';
       const items: PptxItem[] = [this.marker(slide, node, 'diagram',
-        `[diagram${layoutTag}${modeSuffix} — inspect slides/${slide.page}/image.png]`)];
+        `[diagram${layoutTag}${modeSuffix}${imageNote}${sourceNote} — inspect slides/${slide.page}/image.png]`)];
       const source = part ?? locator + '/diagram';
       if (mermaidLines) {
         items.push(this.text(slide, 'object_marker', mermaidLines.join('\n'), node.box, `${source}#mermaid`, 'body', { generated: true }));
       } else {
         for (const point of outline?.points ?? []) {
-          const text = point.sibTransition ? `[${point.sibTransition}] ${point.text}` : point.text;
-          items.push(this.text(slide, 'list_item', text, node.box,
+          const prefix = point.sibTransition ? `[${point.sibTransition}] ` : '';
+          const suffix = point.hasImage ? ' [image]' : '';
+          items.push(this.text(slide, 'list_item', `${prefix}${point.text}${suffix}`, node.box,
             `${source}#point-${point.ordinal}`, 'body', { marker: '-', depth: point.depth }));
         }
       }
@@ -476,7 +626,11 @@ export class PptxSlideReader {
         }, block);
       } else if (binding && (embedded?.unsupportedChart || /^Excel\.Chart(?:\.\d+)?$/i.test(binding.program))) {
         const preview = block?.items?.filter(item => item.label === 'picture') ?? [];
-        const marker = this.text(slide, 'object_marker', `[embedded Excel chart — inspect slides/${slide.page}/image.png]`,
+        const chartTitleText = embedded?.unsupportedChart && embedded.chartTitle ? `: ${embedded.chartTitle}` : '';
+        const seriesText = embedded?.unsupportedChart && embedded.seriesLabels?.length
+          ? `; series: ${embedded.seriesLabels.slice(0, 6).join(', ')}`
+          : '';
+        const marker = this.text(slide, 'object_marker', `[embedded Excel chart${chartTitleText}${seriesText} — inspect slides/${slide.page}/image.png]`,
           node.box, binding.sourceId, 'body', { generated: true });
         this.optionalUnavailable(slide.page, 'embedded Excel chart data', embedded?.relatedPart ?? shapeLocator(slide, node));
         block = { box: node.box, items: [marker, ...preview] };
@@ -635,7 +789,9 @@ export class PptxSlideReader {
         blocks.push(await this.fragmentBlock(slide, node, embedded.fragment, { part: embedded.relatedPart, relationshipId }));
       } else if (embedded?.unsupportedChart) {
         audit.resolution = 'recovered-source-chart-marker';
-        const marker = this.text(slide, 'object_marker', `[embedded chart — inspect slides/${slide.page}/image.png]`, bounds,
+        const chartTitleText = embedded.chartTitle ? `: ${embedded.chartTitle}` : '';
+        const seriesText = embedded.seriesLabels?.length ? `; series: ${embedded.seriesLabels.slice(0, 6).join(', ')}` : '';
+        const marker = this.text(slide, 'object_marker', `[embedded chart${chartTitleText}${seriesText} — inspect slides/${slide.page}/image.png]`, bounds,
           sourceId, 'body', { generated: true });
         blocks.push({ box: bounds, items: [marker] });
       } else audit.resolution = 'source-object-uninterpreted';
@@ -670,44 +826,72 @@ export class PptxSlideReader {
       const shapes = shapeTree(tree, [layout?.root, master?.root]);
       const recovered = original?.ole?.length ? await this.originalOleBlocks(slide, root, shapes, original, originalPairing) : [];
       this.appendOrdered(slide, positionMath([...(await this.blocks(slide, shapes, true)), ...recovered]), items, true);
-      inspectSlideLayout(record, shapes, structure.tables, structure.texts);
+      inspectSlideLayout(record, shapes, structure.tables, structure.texts, this.config);
       if (record.diagramConnections?.length) {
-        const mermaidLines = renderConnectionsMermaid(
-          record.diagramConnections.map(edge => ({
-            fromId: String(edge.fromShape),
-            toId: String(edge.toShape),
-            fromText: edge.from,
-            toText: edge.to,
-            relation: edge.relation,
-          })),
-          this.config,
-        );
-        items.push({
-          self_ref: `slide:${page}:connections`,
-          label: 'object_marker',
-          text: '[connections]',
-          content_layer: 'body',
-          prov: [{ page_no: page }],
-          generated: true,
-        });
-        if (mermaidLines) {
-          items.push(this.text(
-            slide,
-            'object_marker',
-            mermaidLines.join('\n'),
-            null,
-            `slide:${page}:connections:mermaid`,
-            'body',
-            { generated: true },
-          ));
-        } else {
-          for (const edge of record.diagramConnections) {
+        const explicitEdges = record.diagramConnections.filter(edge => !edge.inferred);
+        const inferredEdges = record.diagramConnections.filter(edge => edge.inferred);
+        if (explicitEdges.length) {
+          const mermaidLines = renderConnectionsMermaid(
+            explicitEdges.map(edge => ({
+              fromId: String(edge.fromShape),
+              toId: String(edge.toShape),
+              fromText: edge.from,
+              toText: edge.to,
+              relation: edge.relation,
+              ...(edge.label ? { label: edge.label } : {}),
+            })),
+            this.config,
+          );
+          items.push({
+            self_ref: `slide:${page}:connections`,
+            label: 'object_marker',
+            text: '[connections]',
+            content_layer: 'body',
+            prov: [{ page_no: page }],
+            generated: true,
+          });
+          if (mermaidLines) {
+            items.push(this.text(
+              slide,
+              'object_marker',
+              mermaidLines.join('\n'),
+              null,
+              `slide:${page}:connections:mermaid`,
+              'body',
+              { generated: true },
+            ));
+          } else {
+            for (const edge of explicitEdges) {
+              const labelPart = edge.label ? ` [${edge.label}]` : '';
+              items.push(this.text(
+                slide,
+                'list_item',
+                `${JSON.stringify(edge.from)} ${edge.relation}${labelPart} ${JSON.stringify(edge.to)}`,
+                null,
+                `${edge.sourceObject}/connection`,
+                'body',
+                { marker: '-', depth: 1 },
+              ));
+            }
+          }
+        }
+        if (inferredEdges.length) {
+          items.push({
+            self_ref: `slide:${page}:inferred-connections`,
+            label: 'object_marker',
+            text: `[inferred connections — inspect slides/${page}/image.png]`,
+            content_layer: 'body',
+            prov: [{ page_no: page }],
+            generated: true,
+          });
+          for (const edge of inferredEdges) {
+            const labelPart = edge.label ? ` [${edge.label}]` : '';
             items.push(this.text(
               slide,
               'list_item',
-              `${JSON.stringify(edge.from)} ${edge.relation} ${JSON.stringify(edge.to)}`,
+              `${JSON.stringify(edge.from)} ${edge.relation}${labelPart} ${JSON.stringify(edge.to)} [inferred]`,
               null,
-              `${edge.sourceObject}/connection`,
+              `${edge.sourceObject}/inferred-connection`,
               'body',
               { marker: '-', depth: 1 },
             ));

@@ -240,16 +240,29 @@ export class WordDrawings implements DrawingReader {
           'Saved previews retain source pixels and crop. Effects and drawing placement remain in the drawing evidence.');
       }
     }
-    if (boxes.length) {
+    const linkedTxbxNodes = elements.filter(node => node.local === 'linkedTxbx' && SHAPE_NAMESPACES.has(node.ns));
+    if (boxes.length || linkedTxbxNodes.length) {
       const floating = elements.some(node => node.local === 'anchor' && DRAWING_NAMESPACES.has(node.ns)
         || node.ns === VML_NAMESPACE && ABSOLUTE_POSITION.test(plainAttr(node, 'style') ?? ''));
       const layout = floating && floatingLayout(builder, parent);
       for (const box of boxes) {
-        const anchor = builder.textboxAnchor(box, story, parent, ctx);
+        const txbxParent = box.parent?.local === 'txbx' && SHAPE_NAMESPACES.has(box.parent.ns) ? box.parent : undefined;
+        const chainId = txbxParent ? plainAttr(txbxParent, 'id')?.trim() : undefined;
+        const chain = chainId ? { id: chainId, seq: 0 } : undefined;
+        const anchor = builder.textboxAnchor(box, story, parent, ctx, chain);
         anchor.attributes.drawingLocator = builder.locator(element);
         if (layout) anchor.attributes.layout = layout;
         builder.issue(anchor, 'DRAWING_LAYOUT_NOT_RECONSTRUCTED',
           'Textbox content is retained as a story; surrounding shape and absolute placement are not reconstructed.');
+      }
+      for (const linked of linkedTxbxNodes) {
+        const chainId = plainAttr(linked, 'id')?.trim();
+        const seqRaw = plainAttr(linked, 'seq')?.trim();
+        const seq = seqRaw !== undefined && /^\d+$/u.test(seqRaw) ? Number(seqRaw) : 1;
+        if (!chainId) continue;
+        const anchor = builder.linkedTextboxAnchor(linked, story, parent, ctx, chainId, seq);
+        anchor.attributes.drawingLocator = builder.locator(element);
+        if (layout) anchor.attributes.layout = layout;
       }
     }
     if (images.length && boxes.length) {
@@ -285,8 +298,8 @@ export class WordDrawings implements DrawingReader {
       if (!ctx.excluded) this.diagramJobs.push({ object, part: target });
       resolvedStructured.push(diagram);
     }
-    const residual = this.remainder(builder, element, elements, [...boxes, ...images, ...resolvedStructured], story, parent, ctx);
-    if (!images.length && !boxes.length && !resolvedStructured.length && !residual) {
+    const residual = this.remainder(builder, element, elements, [...boxes, ...linkedTxbxNodes, ...images, ...resolvedStructured], story, parent, ctx);
+    if (!images.length && !boxes.length && !linkedTxbxNodes.length && !resolvedStructured.length && !residual) {
       const object = builder.drawing(element, story, parent, ctx, 'DRAWING_UNSUPPORTED', 'Drawing has no supported static image or textbox representation.');
       this.opaquePlacement(builder, object, element, parent);
     }

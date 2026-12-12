@@ -2,7 +2,7 @@ import { createHash, hash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { hasCfbSignature, openCfb } from './cfb-file.js';
-import { detectEmbeddedDocumentPayload, type DetectedEmbeddedPayload } from './embedded-document-payload.js';
+import { detectEmbeddedDocumentPayload, isStandaloneBiffChart, type DetectedEmbeddedPayload, type DetectedStandaloneBiffChart } from './embedded-document-payload.js';
 import { EMBEDDED_OFFICE_DIRECTORY, EMBEDDED_OFFICE_MANIFEST, EMBEDDED_OFFICE_SCHEMA, MAX_EMBEDDED_OFFICE_DEPTH,
   embeddedOfficeFilenameKey, isEmbeddedOfficeFilename, isEmbeddedOfficePlacement,
   type EmbeddedOfficeNameOccurrence, type EmbeddedOfficePlacement } from './embedded-office-artifacts.js';
@@ -32,7 +32,7 @@ export interface PptxEmbeddedDocumentReading {
 }
 type EmbeddedReading = PptxEmbeddedDocumentReading
   | BoundPptxXmlFragment & { document?: never; unsupportedChart?: never; charts?: never }
-  | { unsupportedChart: true; relatedPart: string; document?: never; fragment?: never; charts?: never };
+  | { unsupportedChart: true; relatedPart: string; chartTitle?: string; seriesLabels?: string[]; document?: never; fragment?: never; charts?: never };
 
 function sourceFailure(error: unknown): error is DocumentError {
   const exhausted = memoryFailure(error);
@@ -44,7 +44,7 @@ export type OriginalEmbeddedOfficeNames = () => Promise<readonly EmbeddedOfficeN
 
 export class PptxOleDocuments {
   private readonly documents: EmbeddedOfficePlacement[] = [];
-  private readonly parts = new Map<string, StoredPayload | 'standalone-chart' | { unavailable: string }>();
+  private readonly parts = new Map<string, StoredPayload | DetectedStandaloneBiffChart | { unavailable: string }>();
   private readonly chartSummaries = new Map<string, EmbeddedWorkbookCharts | null>();
   private readonly files = new Set<string>();
   private readonly nameOrigins = new Map<string, string>();
@@ -90,7 +90,14 @@ export class PptxOleDocuments {
       return result?.charts ?? [];
     };
     const cached = this.parts.get(key);
-    if (cached === 'standalone-chart') return { unsupportedChart: true, relatedPart };
+    if (cached && 'standaloneChart' in cached) {
+      return {
+        unsupportedChart: true,
+        relatedPart,
+        ...(cached.chartTitle ? { chartTitle: cached.chartTitle } : {}),
+        ...(cached.seriesLabels?.length ? { seriesLabels: cached.seriesLabels } : {}),
+      };
+    }
     if (cached) {
       if ('unavailable' in cached) { unavailable(cached.unavailable); return; }
       const document = this.namedPlacement(cached, placement, nameHint, original);
@@ -106,7 +113,7 @@ export class PptxOleDocuments {
     if (this.probes >= maxProbes || this.probeBytes + size > maxTotalProbeBytes) { overallLimit(); return; }
     this.probes++;
     this.probeBytes += size;
-    let raw: Buffer, payload: Payload | 'standalone-chart' | undefined;
+    let raw: Buffer, payload: Payload | DetectedStandaloneBiffChart | undefined;
     try {
       raw = bytes();
       payload = await detectEmbeddedDocumentPayload(raw, this.limits, this.signal);
@@ -117,9 +124,14 @@ export class PptxOleDocuments {
       return;
     }
     this.pkg.check();
-    if (payload === 'standalone-chart') {
+    if (isStandaloneBiffChart(payload)) {
       this.parts.set(key, payload);
-      return { unsupportedChart: true, relatedPart };
+      return {
+        unsupportedChart: true,
+        relatedPart,
+        ...(payload.chartTitle ? { chartTitle: payload.chartTitle } : {}),
+        ...(payload.seriesLabels?.length ? { seriesLabels: payload.seriesLabels } : {}),
+      };
     }
     if (!payload?.format) {
       const fragment = await readPptxXmlFragment(payload?.data ?? raw, this.limits);
@@ -214,7 +226,7 @@ export class PptxOleDocuments {
       if (file.entry('\x01Ole10Native')?.type !== 'stream') return;
     } finally { file.close(); }
     const payload = await detectEmbeddedDocumentPayload(data, this.limits, this.signal);
-    if (payload && payload !== 'standalone-chart' && payload.format && payload.originalFilename) {
+    if (payload && !isStandaloneBiffChart(payload) && payload.format && payload.originalFilename) {
       return { originalFilename: payload.originalFilename, sha256: hash('sha256', payload.data, 'hex') };
     }
   }

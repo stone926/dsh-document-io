@@ -55,6 +55,13 @@ export interface PptxText {
   partlyOccluded?: true;
   readingText?: string;
   positionedOverText?: string;
+  media?: {
+    kind: 'audio' | 'video';
+    name?: string;
+    external?: boolean;
+    target?: string;
+    previewPicture?: string;
+  };
 }
 
 export interface PptxPicture {
@@ -118,9 +125,15 @@ export interface PptxPage {
   diagramConnections?: PptxDiagramConnection[];
 }
 
+export interface PptxSection {
+  name: string;
+  slides: number[];
+}
+
 export interface PptxStructure {
   schema: 'presentation-structure-v1';
   pages: Record<string, PptxPage>;
+  sections?: PptxSection[];
   texts: PptxText[];
   tables: PptxTable[];
   pictures: PptxPicture[];

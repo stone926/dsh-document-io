@@ -210,6 +210,7 @@ export function buildWorkbookIndex(
   uri: (route: string) => string,
   prefix = '',
   hasProvenance = false,
+  maxDefinedNamesInIndex = 50,
 ): TextResource {
   const sheets = book.sheets ?? [];
   const visibleCount = sheets.filter(s => !s.state || s.state === 'visible').length;
@@ -258,12 +259,36 @@ export function buildWorkbookIndex(
     const location = rootInfo ? `lines ${rootInfo.startLine}-${rootInfo.endLine}` : 'not in root reading';
     const features: string[] = [];
     if (rootInfo?.hasFormulas || sheet.cells?.some(c => c.kind === 'formula')) features.push('formulas');
-    const drawings = sheet.objects?.length ?? 0;
+    if (sheet.pivotTables?.length) features.push(`${sheet.pivotTables.length} pivot table${sheet.pivotTables.length === 1 ? '' : 's'}`);
+    if (sheet.tables?.length) features.push(`${sheet.tables.length} table${sheet.tables.length === 1 ? '' : 's'}`);
+    const drawings = sheet.objects?.filter(o => o.type !== 'tablePart' && o.type !== 'pivotTablePart').length ?? 0;
     if (drawings > 0) features.push(`${drawings} drawing/object${drawings === 1 ? '' : 's'} (inspect ${prefix}sheets/${idx}/image.png)`);
     const route = `${prefix}sheets/${idx}/reading.txt`;
     const featureText = features.length ? ` | ${features.join(', ')}` : '';
     lines.push(`- Sheet ${idx} ${quote(sheet.name, 80)} | ${visibility} | ${range} | ${location}${featureText} | ${route}`);
     addRef(route, `Sheet ${idx} ${sheet.name}`, 'text', lines.length);
+  }
+  const rawDefinedNames = Array.isArray(book.definedNames) ? book.definedNames as Record<string, unknown>[] : [];
+  const userDefinedNames = rawDefinedNames.filter(item => {
+    const name = typeof item?.name === 'string' ? item.name.trim() : '';
+    return Boolean(name) && !name.startsWith('_xlnm.');
+  });
+  if (userDefinedNames.length && maxDefinedNamesInIndex > 0) {
+    lines.push(`[Defined Names] (${userDefinedNames.length} non-builtin)`);
+    for (const item of userDefinedNames.slice(0, maxDefinedNamesInIndex)) {
+      const name = String(item.name).trim();
+      const expr = typeof item.expression === 'string' ? item.expression.trim()
+        : typeof item.formula === 'string' ? item.formula.trim()
+        : typeof item.value === 'string' ? item.value.trim()
+        : '';
+      const hidden = item.hidden === '1' || item.hidden === 'true' || item.hidden === true ? ' [hidden]' : '';
+      const localSheet = item.localSheetId !== undefined ? ` (sheet #${Number(item.localSheetId) + 1})` : '';
+      lines.push(`- ${name}${localSheet}${hidden}${expr ? ` = ${expr.slice(0, 120)}` : ''}`);
+    }
+    if (userDefinedNames.length > maxDefinedNamesInIndex) {
+      lines.push(`- ... +${userDefinedNames.length - maxDefinedNamesInIndex} more defined names in ${prefix}data.json`);
+      addRef(`${prefix}data.json`, 'Workbook full IR', 'data', lines.length);
+    }
   }
   return {
     type: 'text',
@@ -331,7 +356,7 @@ export function buildPresentationIndex(
     list.push(item);
     embeddedBySlide.set(item.page, list);
   }
-  for (let slide = 1; slide <= totalSlides; slide++) {
+  const emitSlideEntry = (slide: number) => {
     const span = spansBySlide.get(slide);
     const pageRecord = pages[String(slide)] as { hidden?: boolean } | undefined;
     const blocks = blocksBySlide.get(slide) ?? [];
@@ -361,6 +386,32 @@ export function buildPresentationIndex(
     lines.push(`- Slide ${slide} (${lineSpan})${title}${hidden}${suffix} | slides/${slide}/reading.txt`);
     addRef(`slides/${slide}/reading.txt`, `Slide ${slide}`, 'text', lines.length);
     if (hasNotes) addRef(`slides/${slide}/notes.txt`, `Slide ${slide} notes`, 'text', lines.length);
+  };
+  const validSections = (raw.sections ?? []).filter(s => s.slides.some(n => n >= 1 && n <= totalSlides));
+  if (validSections.length) {
+    const emitted = new Set<number>();
+    for (const section of validSections) {
+      const sectionSlides = section.slides.filter(n => n >= 1 && n <= totalSlides && !emitted.has(n));
+      if (!sectionSlides.length) continue;
+      const first = sectionSlides[0]!;
+      const last = sectionSlides.at(-1)!;
+      const rangeText = first === last ? `slide ${first}` : `slides ${first}-${last}`;
+      lines.push(`## ${section.name} (${rangeText})`);
+      for (const slide of sectionSlides) {
+        emitted.add(slide);
+        emitSlideEntry(slide);
+      }
+    }
+    const remaining: number[] = [];
+    for (let slide = 1; slide <= totalSlides; slide++) if (!emitted.has(slide)) remaining.push(slide);
+    if (remaining.length) {
+      lines.push('## Unsectioned');
+      for (const slide of remaining) emitSlideEntry(slide);
+    }
+  } else {
+    for (let slide = 1; slide <= totalSlides; slide++) {
+      emitSlideEntry(slide);
+    }
   }
   if (embedded.length) {
     lines.push('[Embedded Documents]');

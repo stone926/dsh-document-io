@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import { SHARP_UNAVAILABLE } from './sharp-runtime.js';
 import { integer, WordContext } from './word-context.js';
-import { formatOoxmlChartSummary, ooxmlChartData, ooxmlChartTitle, type OoxmlChartData } from './ooxml-charts.js';
-import { ooxmlDiagramOutline } from './ooxml-diagrams.js';
+import { formatOoxmlChartSummary, ooxmlChartData, ooxmlChartTitle, collectOoxmlChartFormulas, type OoxmlChartData } from './ooxml-charts.js';
+import { resolveEmbeddedChartWorkbookFormula } from './ooxml-chart-fallback.js';
+import { enrichOoxmlDiagramWithDrawing, ooxmlDiagramDataModelDrawingRelId, ooxmlDiagramOutline } from './ooxml-diagrams.js';
 import { renderDiagramMermaid } from './mermaid-projection.js';
+import { materializeWordAltChunks } from './word-altchunk.js';
 import { WordDrawings } from './word-drawings.js';
 import { WordEmbeddedFonts } from './word-fonts.js';
 import { WordGraphBuilder } from './word-graph-builder.js';
@@ -28,12 +30,14 @@ import { DocumentError, MEMORY_EXHAUSTED } from './errors.js';
 export type WordBuildLimits = WordPackageLimits & WordImageLimits & {
   maxWordObjects: number;
   maxChartCells?: number;
+  maxChartFallbackBytes?: number;
   maxDiagramNodes?: number;
   maxDiagramConnections?: number;
   maxDiagramDepth?: number;
   mermaidMaxNodes?: number;
   mermaidMaxEdges?: number;
   mermaidMaxNodeChars?: number;
+  maxAltChunkBytes?: number;
 };
 
 export interface WordBuildOptions {
@@ -196,6 +200,66 @@ function noteDefinition(node: XmlNode, kind: NoteKind) {
   return { id, type, separator };
 }
 
+function collectCommentParaIds(node: XmlNode): string[] {
+  const ids: string[] = [];
+  const stack: XmlNode[] = [node];
+  while (stack.length) {
+    const cur = stack.pop()!;
+    if (isWord(cur, 'p')) {
+      for (let i = 0; i < cur.attrs.length; i += 2) {
+        const name = cur.attrs[i]!;
+        if (name === 'paraId' || name.endsWith(':paraId')) {
+          const val = cur.attrs[i + 1]?.trim();
+          if (val) ids.push(val);
+        }
+      }
+    }
+    for (let i = cur.children.length - 1; i >= 0; i--) stack.push(cur.children[i]!);
+  }
+  return ids;
+}
+
+interface CommentExtendedRecord {
+  paraId: string;
+  paraIdParent?: string;
+  done: boolean;
+}
+
+async function readCommentsExtended(pkg: WordPackage, builder: WordGraphBuilder): Promise<CommentExtendedRecord[]> {
+  const parts = new Set<string>();
+  for (const relation of pkg.related(pkg.main, 'commentsExtended')) {
+    if (!relation.external && relation.part && pkg.isXml(relation.part)) parts.add(relation.part);
+  }
+  for (const [name] of pkg.partMap) {
+    if (name.toLowerCase().endsWith('/commentsextended.xml') && pkg.isXml(name)) parts.add(name);
+  }
+  const records: CommentExtendedRecord[] = [];
+  for (const part of parts) {
+    builder.usedParts.add(part);
+    try {
+      const root = await pkg.tree(part);
+      for (const childNode of root.children) {
+        if (childNode.local !== 'commentEx') continue;
+        let paraId: string | undefined;
+        let paraIdParent: string | undefined;
+        let done = false;
+        for (let i = 0; i < childNode.attrs.length; i += 2) {
+          const key = childNode.attrs[i]!;
+          const local = key.includes(':') ? key.slice(key.indexOf(':') + 1) : key;
+          const val = childNode.attrs[i + 1]?.trim();
+          if (local === 'paraId' && val) paraId = val;
+          else if (local === 'paraIdParent' && val) paraIdParent = val;
+          else if (local === 'done') done = val === '1' || val === 'true';
+        }
+        if (paraId) records.push({ paraId, ...(paraIdParent ? { paraIdParent } : {}), done });
+      }
+    } catch {
+      // Best-effort metadata read for commentsExtended.xml
+    }
+  }
+  return records;
+}
+
 async function readNotes(pkg: WordPackage, builder: WordGraphBuilder,
   prepared?: ReadonlyMap<string, XmlNode>): Promise<void> {
   for (const kind of NOTE_KINDS) {
@@ -214,12 +278,66 @@ async function readNotes(pkg: WordPackage, builder: WordGraphBuilder,
           return;
         }
         const { id, type, separator } = noteDefinition(node, kind);
+        const paraIds = kind === 'comment' ? collectCommentParaIds(node) : [];
         builder.story(node, kind, id === undefined ? undefined : `${kind}s/${id}`, { noteId: id ?? null, noteType: type ?? null,
-          author: attr(node, 'author') ?? null, date: attr(node, 'date') ?? null, excludedFromDefault: separator });
+          author: attr(node, 'author') ?? null, date: attr(node, 'date') ?? null, excludedFromDefault: separator,
+          ...(paraIds.length ? { paraIds } : {}) });
       };
       const saved = prepared?.get(part);
       if (saved) for (const child of saved.children) element(child);
       else await pkg.stream(part, { open: node => node.parent ? 'keep' : 'stream', element });
+    }
+  }
+  const extended = await readCommentsExtended(pkg, builder);
+  if (extended.length) {
+    const commentByParaId = new Map<string, (typeof builder.stories)[number]>();
+    for (const story of builder.stories) {
+      if (story.kind !== 'comment') continue;
+      const ids = story.attributes.paraIds;
+      if (Array.isArray(ids)) {
+        for (const pid of ids) {
+          if (typeof pid === 'string') commentByParaId.set(pid.toUpperCase(), story);
+        }
+      }
+    }
+    for (const rec of extended) {
+      const target = commentByParaId.get(rec.paraId.toUpperCase());
+      if (!target) continue;
+      target.attributes.resolved = rec.done;
+      if (rec.paraIdParent) {
+        const parent = commentByParaId.get(rec.paraIdParent.toUpperCase());
+        if (parent && parent !== target) {
+          target.attributes.parentCommentId = parent.attributes.noteId ?? null;
+          target.attributes.parentCommentRoute = parent.route;
+          const replies = (parent.attributes.replyRoutes ??= []) as string[];
+          if (!replies.includes(target.route)) replies.push(target.route);
+        }
+      }
+    }
+  }
+}
+
+function resolveTextboxChains(builder: WordGraphBuilder): void {
+  const byChain = new Map<string, (typeof builder.stories)[number][]>();
+  for (const story of builder.stories) {
+    if (story.kind !== 'textbox') continue;
+    const chainId = story.attributes.textboxChainId;
+    if (typeof chainId !== 'string' || !chainId) continue;
+    const list = byChain.get(chainId) ?? [];
+    list.push(story);
+    byChain.set(chainId, list);
+  }
+  for (const [, chain] of byChain) {
+    if (chain.length < 2) continue;
+    chain.sort((a, b) => Number(a.attributes.textboxChainSeq ?? 0) - Number(b.attributes.textboxChainSeq ?? 0));
+    const headRoute = chain[0]!.route;
+    for (let i = 0; i < chain.length; i++) {
+      const story = chain[i]!;
+      story.attributes.chainLength = chain.length;
+      story.attributes.chainIndex = i + 1;
+      story.attributes.chainHeadRoute = headRoute;
+      if (i > 0) story.attributes.prevTextboxRoute = chain[i - 1]!.route;
+      if (i + 1 < chain.length) story.attributes.nextTextboxRoute = chain[i + 1]!.route;
     }
   }
 }
@@ -419,11 +537,45 @@ async function materializeWordChartsAndDiagrams(
   drawings: WordDrawings,
   limits: WordBuildLimits,
 ): Promise<void> {
+  const readWordChartEmbeddedWorkbook = async (chartPart: string): Promise<{ part: string; bytes: Buffer } | undefined> => {
+    const rels = pkg.relationships.get(chartPart);
+    if (!rels) return undefined;
+    for (const rel of rels.values()) {
+      if (rel.external || !rel.part) continue;
+      const part = rel.part;
+      const isWorkbook = rel.type.endsWith('/package') || rel.type.endsWith('/oleObject') || /\.xlsx?$/iu.test(part);
+      if (!isWorkbook || !pkg.partMap.has(part)) continue;
+      const info = pkg.partMap.get(part)!;
+      const maxBytes = limits.maxChartFallbackBytes ?? 8 * 1024 * 1024;
+      if (info.bytes === 0 || info.bytes > maxBytes) return { part, bytes: Buffer.alloc(0) };
+      return { part, bytes: pkg.bytesSync(part) };
+    }
+    return undefined;
+  };
+
   for (const job of drawings.chartJobs) {
     try {
       const root = await pkg.tree(job.part);
-      const title = ooxmlChartTitle(root);
-      const data = ooxmlChartData(root, { maxChartCells: limits.maxChartCells });
+      const fallback = await resolveEmbeddedChartWorkbookFormula(
+        root,
+        job.part,
+        readWordChartEmbeddedWorkbook,
+        {
+          maxChartFallbackBytes: limits.maxChartFallbackBytes,
+          maxChartCells: limits.maxChartCells,
+          maxXmlBytes: limits.maxXmlBytes,
+          maxXmlDepth: limits.maxXmlDepth,
+          maxXmlNodes: limits.maxXmlNodes,
+          maxXmlTextChars: limits.maxXmlTextChars,
+          maxArchiveEntries: limits.maxArchiveEntries,
+          maxUncompressedBytes: limits.maxUncompressedBytes,
+        },
+      );
+      const title = ooxmlChartTitle(root, undefined, fallback.resolveFormula);
+      const data = ooxmlChartData(root, {
+        maxChartCells: limits.maxChartCells,
+        resolveFormula: fallback.resolveFormula,
+      });
       if (data) {
         job.object.attributes.chart = {
           ...(title ? { title } : {}),
@@ -432,13 +584,22 @@ async function materializeWordChartsAndDiagrams(
           chartTypes: data.chartTypes,
           ...(data.grouping ? { grouping: data.grouping } : {}),
           ...(data.axes?.length ? { axes: data.axes } : {}),
+          ...(data.valueSource ? { valueSource: data.valueSource } : {}),
+          ...(fallback.sourceWorkbookPart ? { sourceWorkbookPart: fallback.sourceWorkbookPart } : {}),
         };
         job.object.attributes.disposition = 'represented';
         const imageRoute = job.object.attributes.drawingLocator ? `${job.object.route}/image.png` : undefined;
         builder.representation(job.object, formatWordChartText(title, data, imageRoute));
         continue;
       }
-      if (title) job.object.attributes.chart = { title };
+      const formulas = collectOoxmlChartFormulas(root);
+      if (title || formulas.length || fallback.sourceWorkbookPart) {
+        job.object.attributes.chart = {
+          ...(title ? { title } : {}),
+          ...(formulas.length ? { formulas } : {}),
+          ...(fallback.sourceWorkbookPart ? { sourceWorkbookPart: fallback.sourceWorkbookPart } : {}),
+        };
+      }
     } catch {
     }
     builder.issue(job.object, 'DRAWING_CONTENT_UNSUPPORTED',
@@ -447,26 +608,57 @@ async function materializeWordChartsAndDiagrams(
   for (const job of drawings.diagramJobs) {
     try {
       const root = await pkg.tree(job.part);
-      const outline = ooxmlDiagramOutline(root, undefined, {
+      const diagramOpts = {
         maxNodes: limits.maxDiagramNodes,
         maxConnections: limits.maxDiagramConnections,
         maxDepth: limits.maxDiagramDepth,
-      });
+      };
+      let outline = ooxmlDiagramOutline(root, undefined, diagramOpts);
+      const drawingRelId = ooxmlDiagramDataModelDrawingRelId(root);
+      let drawingPart: string | undefined;
+      const dataRels = pkg.relationships.get(job.part);
+      const mainRels = pkg.relationships.get(pkg.main);
+      if (drawingRelId) {
+        drawingPart = dataRels?.get(drawingRelId)?.part ?? mainRels?.get(drawingRelId)?.part ?? undefined;
+      }
+      if (!drawingPart && dataRels) {
+        for (const rel of dataRels.values()) {
+          if (!rel.external && rel.part && rel.type.endsWith('/diagramDrawing')) { drawingPart = rel.part; break; }
+        }
+      }
+      if (!drawingPart && mainRels) {
+        for (const rel of mainRels.values()) {
+          if (!rel.external && rel.part && rel.type.endsWith('/diagramDrawing')) { drawingPart = rel.part; break; }
+        }
+      }
+      if (drawingPart && pkg.partMap.has(drawingPart)) {
+        try {
+          builder.usedParts.add(drawingPart);
+          const drawingRoot = await pkg.tree(drawingPart);
+          outline = enrichOoxmlDiagramWithDrawing(outline, drawingRoot, undefined, diagramOpts) ?? outline;
+        } catch {
+          // ignore malformed companion drawing*.xml
+        }
+      }
       if (outline.points.length) {
         job.object.attributes.diagram = {
           points: outline.points,
           truncated: outline.truncated,
           ...(outline.layoutKind ? { layoutKind: outline.layoutKind } : {}),
+          ...(outline.source ? { source: outline.source } : {}),
+          ...(outline.embeddedImageCount ? { embeddedImageCount: outline.embeddedImageCount } : {}),
         };
         job.object.attributes.disposition = 'represented';
         const imageRoute = job.object.attributes.drawingLocator ? `${job.object.route}/image.png` : undefined;
-        const mermaidLines = renderDiagramMermaid(outline, limits);
+        const mermaidLines = outline.source !== 'drawing-fallback' ? renderDiagramMermaid(outline, limits) : undefined;
         const layoutTag = outline.layoutKind ? ` (${outline.layoutKind})` : '';
+        const imageNote = outline.embeddedImageCount ? `; ${outline.embeddedImageCount} embedded image${outline.embeddedImageCount === 1 ? '' : 's'}` : '';
+        const sourceNote = outline.source === 'drawing-fallback' ? '; from drawing fallback' : '';
         const head = mermaidLines
-          ? `[diagram${layoutTag}${imageRoute ? ` — inspect ${imageRoute}` : ''}]`
-          : `[diagram${layoutTag}: text only${imageRoute ? ` — inspect ${imageRoute}` : ''}]`;
+          ? `[diagram${layoutTag}${imageNote}${imageRoute ? ` — inspect ${imageRoute}` : ''}]`
+          : `[diagram${layoutTag}: text only${imageNote}${sourceNote}${imageRoute ? ` — inspect ${imageRoute}` : ''}]`;
         const bodyLines = mermaidLines
-          ?? outline.points.map(point => `${'  '.repeat(Math.max(0, point.depth - 1))}- ${point.sibTransition ? `[${point.sibTransition}] ` : ''}${point.text}`);
+          ?? outline.points.map(point => `${'  '.repeat(Math.max(0, point.depth - 1))}- ${point.sibTransition ? `[${point.sibTransition}] ` : ''}${point.text}${point.hasImage ? ' [image]' : ''}`);
         builder.representation(job.object, [head, ...bodyLines].join('\n'));
         continue;
       }
@@ -482,6 +674,7 @@ async function materializeReading(pkg: WordPackage, builder: WordGraphBuilder, d
   materializeGraphText(builder, extra, original);
   if (drawings.chartJobs.length || drawings.diagramJobs.length) await materializeWordChartsAndDiagrams(pkg, builder, drawings, limits);
   if (drawings.embeddedJobs.length) await materializeEmbeddedObjects(builder, drawings.embeddedJobs, pkg, sourceSha256);
+  await materializeWordAltChunks(pkg, builder, limits);
 }
 
 const BODY_BATCH_OBJECTS = 8192;
@@ -611,6 +804,7 @@ export async function buildWordGraph(bytes: Buffer, options: WordBuildOptions, s
   await readHeadersAndFooters(pkg, builder, stream);
   await readNotes(pkg, builder);
   resolveNotes(builder);
+  resolveTextboxChains(builder);
   classifyParts(pkg, builder);
   await planImages(pkg, builder, drawings, options);
   const extra: Materialized = { issues: [], representations: [] };

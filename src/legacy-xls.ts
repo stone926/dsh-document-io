@@ -7,10 +7,16 @@ const MAX_RECORDS = 1_000_000;
 const BOF = 0x0809;
 const CODEPAGE = 0x0042;
 const BOUNDSHEET = 0x0085;
+const SERIES_TEXT = 0x100d;
 const EOF = 0x000a;
 const FILEPASS = 0x002f;
 const UTF16 = new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true });
 const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+export interface StandaloneBiffChartSummary {
+  title?: string;
+  seriesLabels: string[];
+}
 
 export function standaloneBiffChart(stream: CfbStream): boolean {
   if (stream.size < 8) return false;
@@ -18,6 +24,78 @@ export function standaloneBiffChart(stream: CfbStream): boolean {
   const length = header.readUInt16LE(2), version = header.readUInt16LE(4);
   return header.readUInt16LE(0) === BOF && length >= 4 && length + 4 <= stream.size
     && (version === 0x0500 || version === 0x0600) && header.readUInt16LE(6) === 0x0020;
+}
+
+function decodeBiffShortString(version: number, codepage: number | undefined, payload: Buffer, startOffset: number): string | undefined {
+  if (startOffset >= payload.length) return undefined;
+  const charCount = payload[startOffset]!;
+  if (charCount === 0) return undefined;
+  if (version === 0x0600) {
+    if (startOffset + 2 > payload.length) return undefined;
+    const flags = payload[startOffset + 1]!;
+    const wide = (flags & 0x01) !== 0;
+    const byteLen = charCount * (wide ? 2 : 1);
+    const dataStart = startOffset + 2;
+    if (dataStart + byteLen > payload.length) return undefined;
+    try {
+      const text = wide
+        ? UTF16.decode(payload.subarray(dataStart, dataStart + byteLen))
+        : payload.toString('latin1', dataStart, dataStart + byteLen);
+      const cleaned = text.replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim();
+      return cleaned || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  const dataStart = startOffset + 1;
+  if (dataStart + charCount > payload.length) return undefined;
+  try {
+    const cleaned = sheetName(payload.subarray(dataStart, dataStart + charCount), codepage)
+      .replace(/[\u0000-\u001f\u007f]+/gu, ' ')
+      .trim();
+    return cleaned || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function inspectStandaloneBiffChart(stream: CfbStream, maxLabels = 32): StandaloneBiffChartSummary | undefined {
+  if (!standaloneBiffChart(stream)) return undefined;
+  let version = 0;
+  let codepage: number | undefined;
+  let records = 0;
+  const labels: string[] = [];
+  const seen = new Set<string>();
+  for (let offset = 0; offset < stream.size;) {
+    if (stream.size - offset < 4) break;
+    const header = stream.read(offset, 4);
+    const kind = header.readUInt16LE(0);
+    const size = header.readUInt16LE(2);
+    const start = offset + 4;
+    const end = start + size;
+    if (size > 8224 || end > stream.size || ++records > MAX_RECORDS) break;
+    if (records === 1) {
+      if (kind !== BOF || size < 4) return undefined;
+      version = stream.read(start, 4).readUInt16LE(0);
+    } else if (kind === FILEPASS) {
+      return undefined;
+    } else if (kind === EOF) {
+      break;
+    } else if (kind === CODEPAGE && size === 2) {
+      codepage = stream.read(start, 2).readUInt16LE(0);
+    } else if (kind === SERIES_TEXT && size >= 4 && labels.length < maxLabels) {
+      // BIFF SeriesText: [2-byte id=0][short string]
+      const payload = stream.read(start, size);
+      const text = decodeBiffShortString(version, codepage, payload, 2);
+      if (text && !seen.has(text)) {
+        seen.add(text);
+        labels.push(text.slice(0, 120));
+      }
+    }
+    offset = end;
+  }
+  const [title, ...rest] = labels;
+  return { ...(title ? { title } : {}), seriesLabels: rest };
 }
 
 function unavailable(): never {

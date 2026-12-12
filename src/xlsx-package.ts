@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { chooseEmbeddedSemanticName, detectEmbeddedDocumentPayload } from './embedded-document-payload.js';
+import { chooseEmbeddedSemanticName, detectEmbeddedDocumentPayload, isStandaloneBiffChart } from './embedded-document-payload.js';
 import { EMBEDDED_OFFICE_DIRECTORY, isEmbeddedOfficePlacement, type EmbeddedOfficePlacement } from './embedded-office-artifacts.js';
 import { DocumentError, isSourceFailure, memoryFailure } from './errors.js';
 import { detectEbookFormat } from './ebook-format.js';
@@ -19,6 +19,8 @@ import type { SharedStringEntry } from './xlsx-cell.js';
 import { parseWorksheet } from './xlsx-sheet.js';
 import { readWorksheetDrawingText, verifyLegacyCommentDrawings } from './xlsx-drawings.js';
 import { collectWorkbookMediaImages, readWorkbookRichImages, type WorkbookMediaImageEntry } from './xlsx-rich-images.js';
+import { createWorkbookFormulaResolver } from './ooxml-charts.js';
+import { readWorksheetPivotTables, readWorksheetTables } from './xlsx-structured-metadata.js';
 import { readWorkbookStyles, readWorkbookThemeColors } from './xlsx-styles.js';
 import { attr, attributeRecord, decodeSpreadsheetText, isSpreadsheetNamespace, SpreadsheetRichText } from './xlsx-xml.js';
 import { hasZipSignature, XlsxZip } from './xlsx-zip.js';
@@ -237,7 +239,7 @@ async function readWorksheetEmbeddedDocuments(
       if (error instanceof DocumentError && isSourceFailure(error.code, error.reason)) continue;
       throw error;
     }
-    if (!detected || detected === 'standalone-chart' || !detected.format) continue;
+    if (!detected || isStandaloneBiffChart(detected) || !detected.format) continue;
     const sha256 = createHash('sha256').update(detected.data).digest('hex');
     const packageSha256 = detected.wrapper ? createHash('sha256').update(raw).digest('hex') : sha256;
     const file = `${EMBEDDED_OFFICE_DIRECTORY}/${sha256}.${detected.format}`;
@@ -323,6 +325,13 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
   const persons = await readCommentAuthors(archive, relatedPart(archive, relations, COMMENT_PERSON_REL), budget, signal);
   const richImages = await readWorkbookRichImages(archive, relations, budget, signal);
   const records: SheetRecord[] = [];
+  const expandedMeta: {
+    record: SheetRecord;
+    part: string;
+    sheetIndex: number;
+    relationships: Map<string, XlsxRelationship>;
+    commentAddresses: Set<string>;
+  }[] = [];
   const embeddedDocuments: EmbeddedOfficePlacement[] = [];
   const embeddedFiles = new Map<string, Buffer>();
   for (const [sheetOffset, { part, ...sheet }] of sheets.entries()) {
@@ -340,25 +349,40 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
       if (annotations.some(annotation => annotation.kind === 'note')) commentAddresses.add(address);
     }
     const parsed = await parseWorksheet({ xml: archive.read(part, budget.remaining('xmlBytes')),
-      name: sheet.name, selection: chosen, sharedStrings, numberFormats, fontNames, fillColors, dateSystem, origin: valueOrigin, relationships, comments, richImages, budget, signal });
-    if (parsed.objects?.length) {
-      await readWorksheetDrawingText(archive, relationships, parsed.objects, range, budget, signal, {
-        chart: {
-          maxChartCells: config.maxChartCells,
-          date1904: String(dateSystem) === '1904',
-        },
-        diagram: {
-          maxNodes: config.maxDiagramNodes,
-          maxConnections: config.maxDiagramConnections,
-          maxDepth: config.maxDiagramDepth,
-        },
-      });
-      await verifyLegacyCommentDrawings(archive, relationships, parsed.objects, commentAddresses, range, budget, signal);
-      await readWorksheetEmbeddedDocuments(
-        archive, part, sheetOffset + 1, relationships, parsed.objects, config, budget, embeddedDocuments, embeddedFiles, signal,
-      );
+      name: sheet.name, selection: chosen, sharedStrings, numberFormats, fontNames, fillColors, dateSystem, origin: valueOrigin,
+      relationships, comments, richImages, maxWorksheetRules: config.maxWorksheetRules, budget, signal });
+    const record: SheetRecord = { ...sheet, expanded, coverage: 'stored-cell-records', ...parsed };
+    if (record.objects?.length) {
+      const tables = await readWorksheetTables(archive, relationships, record.objects, budget, config.maxWorksheetRules);
+      if (tables.length) record.tables = tables;
+      const pivotTables = await readWorksheetPivotTables(archive, relationships, record.objects, budget, config.maxWorksheetRules, signal);
+      if (pivotTables.length) record.pivotTables = pivotTables;
     }
-    records.push({ ...sheet, expanded, coverage: 'stored-cell-records', ...parsed });
+    records.push(record);
+    expandedMeta.push({ record, part, sheetIndex: sheetOffset + 1, relationships, commentAddresses });
+  }
+  const lookupSheets = records
+    .filter(s => s.expanded && Array.isArray(s.cells))
+    .map(s => ({ name: s.name, cells: s.cells }));
+  for (const { record, part, sheetIndex, relationships, commentAddresses } of expandedMeta) {
+    if (!record.objects?.length) continue;
+    const resolveFormula = lookupSheets.length ? createWorkbookFormulaResolver(lookupSheets, record.name) : undefined;
+    await readWorksheetDrawingText(archive, relationships, record.objects, range, budget, signal, {
+      chart: {
+        maxChartCells: config.maxChartCells,
+        date1904: String(dateSystem) === '1904',
+        resolveFormula,
+      },
+      diagram: {
+        maxNodes: config.maxDiagramNodes,
+        maxConnections: config.maxDiagramConnections,
+        maxDepth: config.maxDiagramDepth,
+      },
+    });
+    await verifyLegacyCommentDrawings(archive, relationships, record.objects, commentAddresses, range, budget, signal);
+    await readWorksheetEmbeddedDocuments(
+      archive, part, sheetIndex, relationships, record.objects, config, budget, embeddedDocuments, embeddedFiles, signal,
+    );
   }
   const { images: mediaImages, files: mediaImageFiles } = collectWorkbookMediaImages(archive, records, config);
   const source = valueOrigin === 'source-file';

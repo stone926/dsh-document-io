@@ -716,6 +716,22 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       }
       notesBySlide.set(slideNo, list);
     }
+    if (raw.sections?.length && view.units?.spans?.length) {
+      const spanBySlide = new Map(view.units.spans.map(span => [span.unit, span]));
+      const landmarks: { line: number; label: string }[] = [];
+      for (const section of raw.sections) {
+        if (!section.slides.length) continue;
+        const firstSlide = section.slides[0]!;
+        const lastSlide = section.slides.at(-1)!;
+        const firstSpan = spanBySlide.get(firstSlide);
+        if (!firstSpan) continue;
+        const rangeLabel = firstSlide === lastSlide ? `slide ${firstSlide}` : `slides ${firstSlide}-${lastSlide}`;
+        landmarks.push({ line: firstSpan.startLine, label: `Section: ${section.name} (${rangeLabel})` });
+      }
+      if (landmarks.length) {
+        view.outlineLandmarks = [...(view.outlineLandmarks ?? []), ...landmarks].sort((a, b) => a.line - b.line);
+      }
+    }
     for (const [slideNo, noteLines] of notesBySlide) {
       resources.push([`slides/${slideNo}/notes.txt`, {
         type: 'text',

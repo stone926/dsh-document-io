@@ -14,8 +14,9 @@ const root = new URL('./', import.meta.url);
 const semanticKeys = ['maxInputBytes', 'maxDocumentPages', 'maxImagePixels', 'maxImageBytes', 'maxImageDimension', 'maxArtifactBytes',
   'readMaxLineLength', 'maxViewBytes', 'maxXmlBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlDepth', 'maxXmlNodes',
   'maxXmlTextChars', 'maxWorkbookSheets', 'maxWorkbookObjects', 'maxRangeCells', 'maxWordObjects', 'maxEmbeddedDepth',
-  'maxChartCells', 'maxDiagramNodes', 'maxDiagramConnections', 'maxDiagramDepth',
-  'mermaidMaxNodes', 'mermaidMaxEdges', 'mermaidMaxNodeChars'] as const;
+  'maxChartCells', 'maxChartFallbackBytes', 'maxDiagramNodes', 'maxDiagramConnections', 'maxDiagramDepth',
+  'mermaidMaxNodes', 'mermaidMaxEdges', 'mermaidMaxNodeChars', 'maxAltChunkBytes', 'maxWorksheetRules',
+  'maxDefinedNamesInIndex', 'connectorSnapToleranceEmu', 'connectorLabelDistanceEmu'] as const;
 
 export function officeParseConfig(config: Partial<DocumentConfig>) {
   return Object.fromEntries(semanticKeys.flatMap(key => config[key] === undefined ? [] : [[key, config[key]]]));

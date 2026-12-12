@@ -272,6 +272,7 @@ export class DocumentResources {
             uri,
             '',
             Boolean(provenance),
+            this.config.maxDefinedNamesInIndex,
           ));
         } else if (presentation) {
           this.registry.publish(current, 'index.txt', buildPresentationIndex(

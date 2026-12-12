@@ -102,7 +102,10 @@ export async function parsePresentation(source: string, outputDir: string, confi
     if (alternateCount || mathCount || mathPartial || reader.shapeGrids) reader.warnings.add(
       `PPTX reading normalized ${alternateCount} AlternateContent branch(es) and ${mathCount} Office Math object(s) (${mathPartial} partial math conversion(s)), and detected ${reader.shapeGrids} grouped text table(s).`);
     if (!output.hasSourceReadings) reader.warnings.add('No structural text was extracted. Slide image evidence can help confirm the source content.');
-    const remaining = await output.finish({ ...audit, ...(originalPptText && { originalPptText }), ...(originalPptOle && { originalPptOle }) });
+    const remaining = await output.finish(
+      { ...audit, ...(originalPptText && { originalPptText }), ...(originalPptOle && { originalPptOle }) },
+      pkg.directory.sections,
+    );
     const manifest = await pictures.write(outputDir, remaining);
     if (manifest) output.names.pictures = manifest;
     const embeddedManifest = await embeddedDocuments.write(original && (async () =>

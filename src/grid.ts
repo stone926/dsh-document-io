@@ -82,7 +82,7 @@ export function worksheetDrawingInRange(drawing: { range?: string }, range?: Rec
   return !range || !!drawing.range && !!intersect(range, parseRange(drawing.range));
 }
 export function worksheetObjectNeedsDiagnostic(object: WorksheetObject) {
-  return !['shape-text', 'picture-anchors', 'shape-text-and-picture-anchors', 'chart-data', 'drawing-content', 'interpreted-via-comments', 'embedded-document', 'empty'].includes(object.coverage);
+  return !['shape-text', 'picture-anchors', 'shape-text-and-picture-anchors', 'chart-data', 'drawing-content', 'interpreted-via-comments', 'embedded-document', 'table-metadata', 'pivot-metadata', 'empty'].includes(object.coverage);
 }
 function worksheetObjectsInRange(objects: WorksheetObject[] | undefined, range: Rectangle) {
   return objects?.map(object => {
@@ -366,6 +366,35 @@ function hiddenRuns(items: readonly unknown[], render: (value: number) => string
   return shown.join(',') + (runs.length > 12 ? ` +${runs.length - 12} more (${path})` : '');
 }
 
+function summarizeAutoFilter(filter: unknown): string | undefined {
+  if (!filter || typeof filter !== 'object') return undefined;
+  const rec = filter as import('./grid-types.js').WorksheetAutoFilter;
+  const cols = rec.columns;
+  if (!Array.isArray(cols) || !cols.length) return undefined;
+  const parts: string[] = [];
+  for (const col of cols.slice(0, 6)) {
+    const label = col.column ?? `col#${col.colId + 1}`;
+    if (col.values?.length || col.blank) {
+      const items = [
+        ...(col.values ?? []).slice(0, 4).map(v => quoteCell(v)),
+        ...(col.blank ? ['(blank)'] : []),
+      ];
+      const more = (col.values?.length ?? 0) > 4 ? ` +${col.values!.length - 4}` : '';
+      parts.push(`${label} in [${items.join(', ')}${more}]`);
+    } else if (col.custom?.length) {
+      const joiner = col.customAnd ? ' AND ' : ' OR ';
+      parts.push(`${label}: ${col.custom.map(c => `${c.operator ?? '='} ${quoteCell(c.val ?? '')}`).join(joiner)}`);
+    } else if (col.dynamicType) {
+      parts.push(`${label}: ${col.dynamicType}`);
+    } else if (col.top10) {
+      parts.push(`${label}: ${col.top10.top === false ? 'bottom' : 'top'} ${col.top10.val ?? 10}${col.top10.percent ? '%' : ''}`);
+    }
+  }
+  if (!parts.length) return undefined;
+  const moreCols = cols.length > 6 ? ` +${cols.length - 6} more` : '';
+  return `active filters (${rec.range ?? 'autoFilter'}): ${parts.join('; ')}${moreCols}`;
+}
+
 function markerAttributes(projected: ProjectedSheet, selection: import('./grid-types.js').Selection, path: string) {
   const { sheet, deferredAfter } = projected;
   const attributes: string[] = [];
@@ -375,6 +404,8 @@ function markerAttributes(projected: ProjectedSheet, selection: import('./grid-t
   const columns = hiddenRuns(sheet?.hiddenColumns ?? [], columnName, path);
   if (rows) attributes.push(`hidden rows ${rows}`);
   if (columns) attributes.push(`hidden columns ${columns}`);
+  const filterSummary = summarizeAutoFilter(sheet?.autoFilter);
+  if (filterSummary) attributes.push(filterSummary);
   if (sheet?.objects?.length) {
     const counts = new Map<string, number>();
     let partialDrawing = false;
@@ -492,12 +523,17 @@ function worksheetRecords(
       axes: chart.axes,
     }) : '';
     const summaryPart = summary ? `; ${summary}` : '';
+    const sourcePart = chart.valueSource === 'formula-fallback'
+      ? '; from worksheet cells'
+      : !hasData && chart.formulas?.length
+        ? `; refs: ${chart.formulas.slice(0, 3).join(', ')}`
+        : '';
     const inspectRoute = chart.range
       ? `${prefix}sheets/${index}/ranges/${worksheetRangeSegment(chart.range)}/image.png`
       : `${prefix}sheets/${index}/image.png`;
     const header = hasData
-      ? `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}${summaryPart} — inspect ${inspectRoute}]`
-      : `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}; no cached chart values — inspect ${inspectRoute}]`;
+      ? `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}${summaryPart}${sourcePart} — inspect ${inspectRoute}]`
+      : `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}; no cached chart values${sourcePart} — inspect ${inspectRoute}]`;
     reading.endLine = trackAppend(header, `sheet:${index}:chart:${chartIndex + 1}:header`,
       [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     if (!hasData) continue;
@@ -524,12 +560,14 @@ function worksheetRecords(
       ? `${prefix}sheets/${index}/ranges/${worksheetRangeSegment(diagram.range)}/image.png`
       : `${prefix}sheets/${index}/image.png`;
     const points = diagram.points ?? [];
-    const mermaidLines = points.length
+    const mermaidLines = points.length && diagram.source !== 'drawing-fallback'
       ? renderDiagramMermaid({ points, truncated: Boolean(diagram.truncated), layoutKind: diagram.layoutKind }, options)
       : undefined;
     const layoutTag = diagram.layoutKind ? ` (${diagram.layoutKind})` : '';
+    const imageNote = diagram.embeddedImageCount ? `; ${diagram.embeddedImageCount} embedded image${diagram.embeddedImageCount === 1 ? '' : 's'}` : '';
+    const sourceNote = diagram.source === 'drawing-fallback' ? '; from drawing fallback' : '';
     const modeSuffix = mermaidLines ? '' : points.length ? ': text only' : '; no readable text';
-    const header = `[Diagram ${diagIndex + 1}${anchor}${layoutTag}${hiddenPart}${modeSuffix} — inspect ${inspectRoute}]`;
+    const header = `[Diagram ${diagIndex + 1}${anchor}${layoutTag}${hiddenPart}${modeSuffix}${imageNote}${sourceNote} — inspect ${inspectRoute}]`;
     reading.endLine = trackAppend(header, `sheet:${index}:diagram:${diagIndex + 1}:header`,
       [{ sheet: name, range: diagram.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     if (mermaidLines) {
@@ -541,12 +579,60 @@ function worksheetRecords(
     } else {
       for (const [pIdx, point] of points.entries()) {
         const prefixIndent = '  '.repeat(Math.max(0, point.depth - 1));
-        const text = `${prefixIndent}- ${point.sibTransition ? `[${point.sibTransition}] ` : ''}${point.text}`;
+        const text = `${prefixIndent}- ${point.sibTransition ? `[${point.sibTransition}] ` : ''}${point.text}${point.hasImage ? ' [image]' : ''}`;
         reading.endLine = trackAppend(text.length <= maxLine ? text : text.slice(0, Math.max(1, maxLine - 1)) + '…',
           `sheet:${index}:diagram:${diagIndex + 1}:point:${pIdx + 1}`,
           [{ sheet: name, range: diagram.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
       }
     }
+  }
+  const selectionBox = selection.range ? parseRange(selection.range) : undefined;
+  for (const [pivotIndex, pivot] of (sheet?.pivotTables ?? []).entries()) {
+    if (selectionBox && pivot.ref) {
+      try {
+        if (!intersect(selectionBox, parseRange(pivot.ref))) continue;
+      } catch { /* retain */ }
+    }
+    const parts: string[] = [`PivotTable ${quoteCell(pivot.name)}${pivot.ref ? ` at ${pivot.ref}` : ''}`];
+    if (pivot.sourceSheet || pivot.sourceRange) {
+      const src = pivot.sourceSheet && pivot.sourceRange ? `${pivot.sourceSheet}!${pivot.sourceRange}`
+        : pivot.sourceRange ?? pivot.sourceSheet!;
+      parts.push(`source ${src}`);
+    }
+    if (pivot.rowFields?.length) parts.push(`rows: ${pivot.rowFields.join(', ')}`);
+    if (pivot.colFields?.length) parts.push(`cols: ${pivot.colFields.join(', ')}`);
+    if (pivot.dataFields?.length) {
+      parts.push(`values: ${pivot.dataFields.map(df => `${(df.subtotal ?? 'sum').toUpperCase()}(${df.name})`).join(', ')}`);
+    }
+    if (pivot.pageFilters?.length) {
+      const filterStrs = pivot.pageFilters.map(f => {
+        if (f.selected?.length) return `${f.field}=${f.selected.map(v => quoteCell(v)).join('|')}`;
+        if (f.excluded?.length) return `${f.field}!=${f.excluded.map(v => quoteCell(v)).join('|')}`;
+        return f.field;
+      });
+      parts.push(`filter ${filterStrs.join('; ')}`);
+    }
+    const line = `[${parts.join('; ')}]`;
+    reading.endLine = trackAppend(line.length <= maxLine ? line : line.slice(0, Math.max(1, maxLine - 1)) + '…',
+      `sheet:${index}:pivot:${pivotIndex + 1}`,
+      [{ sheet: name, range: pivot.ref, coordinateSpace: 'worksheet-cell' }]);
+  }
+  for (const [tableIndex, tbl] of (sheet?.tables ?? []).entries()) {
+    if (selectionBox && tbl.ref) {
+      try {
+        if (!intersect(selectionBox, parseRange(tbl.ref))) continue;
+      } catch { /* retain */ }
+    }
+    const parts: string[] = [`Table ${quoteCell(tbl.displayName)} at ${tbl.ref}`];
+    if (tbl.columns.length) {
+      const shown = tbl.columns.slice(0, 12).join(', ');
+      parts.push(`columns: ${shown}${tbl.columns.length > 12 ? ` (+${tbl.columns.length - 12} more)` : ''}`);
+    }
+    if (tbl.totalsRowCount > 0) parts.push('totals row');
+    const line = `[${parts.join('; ')}]`;
+    reading.endLine = trackAppend(line.length <= maxLine ? line : line.slice(0, Math.max(1, maxLine - 1)) + '…',
+      `sheet:${index}:table:${tableIndex + 1}`,
+      [{ sheet: name, range: tbl.ref, coordinateSpace: 'worksheet-cell' }]);
   }
   const embeddedLines: { sourceId: string; uri: string; format: string; line: number; inline: boolean }[] = [];
   for (const embedded of embeddedObjects) {
@@ -612,6 +698,17 @@ function worksheetRecords(
   const filter = sheet?.autoFilter;
   const filterRow = filter && typeof filter === 'object' && 'range' in filter && typeof filter.range === 'string'
     ? parseRange(filter.range).firstRow : undefined;
+  let tableHeaderRow: number | undefined;
+  for (const tbl of sheet?.tables ?? []) {
+    if (tbl.headerRowCount <= 0 || !tbl.ref) continue;
+    try {
+      const area = parseRange(tbl.ref);
+      if (intersect(box, area)) {
+        tableHeaderRow = tableHeaderRow === undefined ? area.firstRow : Math.min(tableHeaderRow, area.firstRow);
+      }
+    } catch { /* ignore malformed table ref */ }
+  }
+  const explicitHeaderRow = tableHeaderRow ?? filterRow;
   const usedColumns = box.lastCol - box.firstCol + 1;
   let cuts = 0, followers = 0, storedRows = 0;
   for (const [row, columns] of [...byRow].sort((a, b) => a[0] - b[0])) {
@@ -664,8 +761,8 @@ function worksheetRecords(
     } else {
       reading.rows.push({ startLine: firstLine, firstRow: row, rowCount: 1, linesPerRow });
     }
-    if (!reading.header && (filterRow === row
-      || filterRow === undefined && storedRows <= 10 && strings * 2 >= usedColumns)) {
+    if (!reading.header && (explicitHeaderRow === row
+      || explicitHeaderRow === undefined && storedRows <= 10 && strings * 2 >= usedColumns)) {
       reading.header = { startLine: firstLine, endLine: reading.endLine };
     }
   }

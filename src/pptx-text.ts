@@ -1,4 +1,4 @@
-import { A, P, child, children, descendants, get, isNamespace, isXml, xmlInteger } from './pptx-xml.js';
+import { A, P, R, child, children, descendants, get, isNamespace, isXml, qattr, xmlInteger } from './pptx-xml.js';
 import { canonicalSymbolFont, isPuaCode, symbolMarker, type SymbolEvidence } from './symbol-maps.js';
 import { TITLE_TYPES, matchingPlaceholder, placeholderOf, placeholderType } from './pptx-placeholders.js';
 import type { DrawingFontFace } from './pptx-fonts.js';
@@ -64,16 +64,32 @@ function escapeScriptText(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 
-export function paragraphText(paragraph: XmlNode, lineBreak = ' ', slideNumber?: number): string {
+export type HyperlinkResolver = (hlink: XmlNode) => string | undefined;
+
+export function paragraphText(
+  paragraph: XmlNode,
+  lineBreak = ' ',
+  slideNumber?: number,
+  resolveHyperlink?: HyperlinkResolver,
+): string {
   const defaults = get(child(child(paragraph, A, 'pPr'), A, 'defRPr'), 'baseline');
   const output: string[] = [], pending: string[] = [];
   let tag: ScriptTag | undefined;
+  let activeLinkKey: string | undefined;
+  let activeLinkLabel: string | undefined;
   const flush = () => {
     if (!pending.length) return;
     const text = pending.join('');
     output.push(tag ? `<${tag}>${escapeScriptText(text)}</${tag}>` : text.replace(scriptMarkup, escapeScriptText));
     pending.length = 0;
     tag = undefined;
+  };
+  const flushLink = () => {
+    if (!activeLinkLabel) return;
+    flush();
+    output.push(` ${activeLinkLabel}`);
+    activeLinkKey = undefined;
+    activeLinkLabel = undefined;
   };
   const append = (text: string, nextTag?: ScriptTag) => {
     if (tag !== nextTag) flush();
@@ -82,12 +98,25 @@ export function paragraphText(paragraph: XmlNode, lineBreak = ' ', slideNumber?:
   };
 
   for (const run of paragraph.children) {
-    if (isXml(run, A, 'br')) { append(lineBreak); continue; }
-    if (isParagraphFormula(run)) { flush(); output.push(textNodes(run)); continue; }
+    if (isXml(run, A, 'br')) { flushLink(); append(lineBreak); continue; }
+    if (isParagraphFormula(run)) { flushLink(); flush(); output.push(textNodes(run)); continue; }
     const field = isXml(run, A, 'fld');
-    if (!field && !isXml(run, A, 'r')) { if (tag) flush(); continue; }
+    if (!field && !isXml(run, A, 'r')) { flushLink(); if (tag) flush(); continue; }
+    const rPr = child(run, A, 'rPr');
+    const hlink = resolveHyperlink ? child(rPr, A, 'hlinkClick') : undefined;
+    const linkKey = hlink ? `${qattr(hlink, R, 'id') ?? ''}\0${get(hlink, 'action') ?? ''}` : undefined;
+    if (linkKey !== activeLinkKey) {
+      flushLink();
+      if (hlink && resolveHyperlink) {
+        const label = resolveHyperlink(hlink);
+        if (label) {
+          activeLinkKey = linkKey;
+          activeLinkLabel = label;
+        }
+      }
+    }
     const text = field && slideNumber !== undefined && fieldType(run) === 'slidenum' ? String(slideNumber) : textNodes(run);
-    const script = scriptTag(get(child(run, A, 'rPr'), 'baseline') ?? defaults);
+    const script = scriptTag(get(rPr, 'baseline') ?? defaults);
     if (field && tag) flush();
     if (!script) { if (text) append(text); continue; }
 
@@ -96,8 +125,16 @@ export function paragraphText(paragraph: XmlNode, lineBreak = ' ', slideNumber?:
     }
     if (field && tag) flush();
   }
+  flushLink();
   flush();
   return output.join('');
+}
+
+export function extractShapeHyperlink(shape: XmlNode, resolveHyperlink: HyperlinkResolver): string | undefined {
+  const nonvisual = child(shape, P, 'nvSpPr') ?? child(shape, P, 'nvPicPr') ?? child(shape, P, 'nvGraphicFramePr');
+  const cNvPr = child(nonvisual, P, 'cNvPr');
+  const hlink = child(cNvPr, A, 'hlinkClick');
+  return hlink ? resolveHyperlink(hlink) : undefined;
 }
 
 export function joinedParagraphs(body: XmlNode | undefined, slideNumber?: number): string {
@@ -172,10 +209,15 @@ export interface PptxParagraph {
   bulletSymbols?: SymbolEvidence[];
 }
 
-export function shapeParagraphs(shape: XmlNode, styles: DrawingTextStyles, slideNumber?: number): PptxParagraph[] {
+export function shapeParagraphs(
+  shape: XmlNode,
+  styles: DrawingTextStyles,
+  slideNumber?: number,
+  resolveHyperlink?: HyperlinkResolver,
+): PptxParagraph[] {
   const result: PptxParagraph[] = [], openLists: { level: number; counter: bigint }[] = [];
   for (const [index, element] of children(child(shape, P, 'txBody'), A, 'p').entries()) {
-    const text = paragraphText(element, '\n', slideNumber);
+    const text = paragraphText(element, '\n', slideNumber, resolveHyperlink);
     if (!text.trim()) continue;
     const marker = listMarker(styles, element);
     const record = { number: index + 1, element, text, isList: Boolean(marker) };

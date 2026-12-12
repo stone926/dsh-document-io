@@ -10,6 +10,8 @@ export const DGM = 'http://schemas.openxmlformats.org/drawingml/2006/diagram';
 export const M = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
 export const MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
 export const A14 = 'http://schemas.microsoft.com/office/drawing/2010/main';
+export const P14 = 'http://schemas.microsoft.com/office/powerpoint/2010/main';
+export const DSP = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
 
 const STRICT = new Map([
   [A, 'http://purl.oclc.org/ooxml/drawingml/main'], [P, 'http://purl.oclc.org/ooxml/presentationml/main'],
