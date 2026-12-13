@@ -31,6 +31,14 @@ export interface DocumentConfig {
   readMaxBytes: number;
   maxInputBytes: number;
   maxDocumentPages: number;
+  pdfFirstPageThreshold: number;
+  pdfWindowPages: number;
+  pdfGlyphRunMin: number;
+  pdfPagesPerWorker: number;
+  pdfMaxWorkers: number;
+  maxPdfStructureNodes: number;
+  maxPdfStructureDepth: number;
+  maxPdfStructureBytes: number;
   maxViewBytes: number;
   maxArtifactBytes: number;
   maxEmbeddedDepth: number;
@@ -104,6 +112,14 @@ export const DEFAULT_CONFIG: Readonly<DocumentConfig> = Object.freeze({
   readMaxBytes: 51200,
   maxInputBytes: 256 * MEBIBYTE,
   maxDocumentPages: 2000,
+  pdfFirstPageThreshold: 300,
+  pdfWindowPages: 2,
+  pdfGlyphRunMin: 4,
+  pdfPagesPerWorker: 60,
+  pdfMaxWorkers: 6,
+  maxPdfStructureNodes: 100000,
+  maxPdfStructureDepth: 64,
+  maxPdfStructureBytes: 8 * MEBIBYTE,
   maxViewBytes: 128 * MEBIBYTE,
   maxArtifactBytes: 256 * MEBIBYTE,
   maxEmbeddedDepth: 4,
@@ -198,6 +214,22 @@ export const Config = Schema.object({
     .description('Maximum byte size of a single read tool text response (bytes).'),
   maxInputBytes: positiveInt(DEFAULT_CONFIG.maxInputBytes)
     .description('Maximum source document file size accepted for reading, rendering, or export (bytes).'),
+  pdfFirstPageThreshold: nonnegativeInt(DEFAULT_CONFIG.pdfFirstPageThreshold)
+    .description('At this PDF page count, default text reads use page-local windows and a page continuation (0 disables).'),
+  pdfWindowPages: positiveInt(DEFAULT_CONFIG.pdfWindowPages)
+    .description('Maximum physical pages per automatic long-PDF text window and its open-ended continuations.'),
+  pdfGlyphRunMin: nonnegativeInt(DEFAULT_CONFIG.pdfGlyphRunMin)
+    .description('Minimum adjacent unresolved PDF glyphs in one font run to group as hex codes (0 disables grouping).'),
+  pdfPagesPerWorker: positiveInt(DEFAULT_CONFIG.pdfPagesPerWorker)
+    .description('Minimum average page count per parallel PDF text task. Parallel extraction starts at twice this count.'),
+  pdfMaxWorkers: positiveInt(DEFAULT_CONFIG.pdfMaxWorkers, 1, 256)
+    .description('Maximum simultaneous PDF text tasks including the main worker (1 runs sequentially).'),
+  maxPdfStructureNodes: positiveInt(DEFAULT_CONFIG.maxPdfStructureNodes)
+    .description('Maximum nodes visited for PDF destinations, bookmarks, annotations and form fields.'),
+  maxPdfStructureDepth: positiveInt(DEFAULT_CONFIG.maxPdfStructureDepth)
+    .description('Maximum depth of PDF navigation and field trees.'),
+  maxPdfStructureBytes: positiveInt(DEFAULT_CONFIG.maxPdfStructureBytes)
+    .description('Maximum serialized bytes for PDF navigation, annotation and form records.'),
   maxDocumentPages: positiveInt(DEFAULT_CONFIG.maxDocumentPages)
     .description('Maximum number of pages or slides processed in one whole-document read or multi-page export.'),
   maxViewBytes: positiveInt(DEFAULT_CONFIG.maxViewBytes)
@@ -316,6 +348,12 @@ const POSITIVE_KEYS = [
   'readMaxBytes',
   'maxInputBytes',
   'maxDocumentPages',
+  'pdfWindowPages',
+  'pdfPagesPerWorker',
+  'pdfMaxWorkers',
+  'maxPdfStructureNodes',
+  'maxPdfStructureDepth',
+  'maxPdfStructureBytes',
   'maxViewBytes',
   'maxArtifactBytes',
   'renderDpi',
@@ -359,6 +397,8 @@ const POSITIVE_KEYS = [
 
 const NONNEGATIVE_KEYS = [
   'maxEmbeddedDepth',
+  'pdfGlyphRunMin',
+  'pdfFirstPageThreshold',
   'maxChartFallbackBytes',
   'mermaidMaxNodes',
   'mermaidMaxEdges',
@@ -440,6 +480,9 @@ export function resolveConfig(input: PartialDocumentConfig = {}): DocumentConfig
   }
   if (resolved.renderDpi < MIN_RENDER_DPI || resolved.renderDpi > MAX_RENDER_DPI) {
     throw new TypeError(`document-io: renderDpi must be an integer from ${MIN_RENDER_DPI} to ${MAX_RENDER_DPI}`);
+  }
+  if (resolved.pdfMaxWorkers > 256) {
+    throw new TypeError('document-io: pdfMaxWorkers must be an integer from 1 to 256');
   }
   if (resolved.workerThreads > 256) {
     throw new TypeError('document-io: workerThreads must be an integer from 1 to 256');

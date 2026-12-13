@@ -4,6 +4,7 @@ import type { FrozenReading } from '../reading-navigation.js';
 import type { ServiceArgs } from '../service-types.js';
 import type { AdapterCaps } from '../config.js';
 import { DocumentError } from '../errors.js';
+import { documentField, fieldRoute } from '../document-fields.js';
 import { isWorkbook } from '../document-formats.js';
 import { resourceUri, readingContinuationUri, parseResourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { workbookReadingRoute } from '../workbook-routes.js';
@@ -12,13 +13,14 @@ import type { WorksheetReference } from './worksheet-reference.js';
 import type { Selection } from '../grid-types.js';
 import type { Position, ViewPlan } from './plan.js';
 
-type Target = Pick<ServiceArgs, 'page' | 'selection'>;
+type Target = Pick<ServiceArgs, 'page' | 'selection' | 'resourceUri'>;
 
 // All methods refer to one bound revision. Callers iterate targets inside the snapshot lifetime.
 export interface DocumentAccess {
   source: SourceDto;
   sourceHash?: string;
   readonly pageCount?: number;
+  pdfPageCount?(): Promise<number>;
   read(target: Target, offset: number, limit: number): Promise<WindowCandidate>;
   freeze(target: Target): Promise<FrozenReading>;
   worksheets(references: WorksheetReference[]): Promise<Selection[]>;
@@ -73,14 +75,19 @@ export function documentResources(access: DocumentAccess, plan: ViewPlan, inputU
   const verify = <T extends WindowCandidate | FrozenReading>(reading: T) => {
     if (reading.source.mount !== mount || reading.source.version !== version
       || reading.source.displayPath !== source.displayPath) sourceMismatch();
-    if (plan.field && (!isWorkbook(source.format) || !(workbookReadingRoute.test(reading.route)
+    if (plan.field && documentField(reading.route) !== plan.field && (!isWorkbook(source.format) || !(workbookReadingRoute.test(reading.route)
       || /^(recalculated\/)?reading\.txt$/u.test(reading.route)))) {
-      throw new DocumentError('INVALID_ARGS', 'find.field requires a workbook, worksheet or range reading.');
+      throw new DocumentError('INVALID_ARGS', 'find.field requires a workbook, worksheet or range reading, or comment/link on a PDF, Word document or presentation.');
     }
     return reading;
   };
 
   async function openLeaf(target: Target, index: number, from: number): Promise<DocumentLeaf> {
+    if (plan.field && !isWorkbook(source.format)) {
+      const route = fieldRoute(source.format, requested?.route || 'reading.txt', plan.field, target.page);
+      if (!route) throw new DocumentError('INVALID_ARGS', 'This document or resource does not expose the requested search field.');
+      target = { ...target, resourceUri: resourceUri(mount, route, version) };
+    }
     const first = plan.lines.find(range => range.end >= from);
     const start = Math.max(from, first?.start ?? 1);
     const slice = async (offset: number, limit: number) => verify(await access.read(target, offset, limit));

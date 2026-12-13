@@ -186,7 +186,8 @@ export function validateExportOptions(input: ExportRequestInput): { format: Expo
   if (input.pages !== undefined && (input.sheet !== undefined || input.range !== undefined)) {
     invalid('pages and sheet/range are mutually exclusive');
   }
-  if (isOfficeConversionFormat(format) && (input.pages !== undefined || input.sheet !== undefined || input.range !== undefined)) {
+  const pdfSelection = format === 'pdf' && (input.sourceFormat ?? input.hintFormat) === 'pdf';
+  if (isOfficeConversionFormat(format) && ((!pdfSelection && input.pages !== undefined) || input.sheet !== undefined || input.range !== undefined)) {
     invalid(`${format} conversion exports the entire document and cannot be combined with pages, sheet, or range`);
   }
   if ((format === 'original' || format === 'xml') && (input.pages !== undefined || input.sheet !== undefined || input.range !== undefined)) {
@@ -224,7 +225,7 @@ export function validateExportOptions(input: ExportRequestInput): { format: Expo
     if (format === 'xml' && !isWord(input.sourceFormat)) {
       invalid('xml export applies only to Word (DOC/DOCX) object resources');
     }
-    if (isOfficeConversionFormat(format)) {
+    if (isOfficeConversionFormat(format) && !pdfSelection) {
       const accepted = conversionTargets(input.sourceFormat);
       if (!accepted.length) {
         invalid(`${input.sourceFormat.toUpperCase()} documents do not support ${format} format conversion`);

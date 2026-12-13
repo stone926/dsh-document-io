@@ -13,7 +13,7 @@
 
 | 格式 | 原生文本 / 搜索与大纲 | 图像渲染（`view="image"`） | 便携导出（`export`） | 运行后端 |
 | --- | --- | --- | --- | --- |
-| **PDF** | 整篇或指定多页原生文字、版面/分栏/线条表格投影、PUA 与字体编码恢复 | 单页、多页（`pages`）或整篇光栅化，支持按次 `view="image@144"` | `text`、`markdown`、`html`、`json`、`png`、`original` | 内置 Node PDFium |
+| **PDF** | 整篇或指定多页原生文字、版面/分栏/线条表格投影、PUA 与字体编码恢复 | 单页、多页（`pages`）或整篇光栅化，支持按次 `view="image@144"` | `text`、`markdown`、`html`、`json`、`png`、`pdf`（选页）、`original` | 内置 Node PDFium |
 | **DOCX** | 基于源位置的 WordGraph、表格、页眉/脚注/批注、OMML / EQ / MTEF / AxMath 公式、内嵌图片 | 内嵌图片（`docio://…/image.png`）、单页/多页或整篇 Office 布局页（`pages`、`view="image@144"`） | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png`、`original`、`xml`、`pdf`、`docx`、`odt` | 内置 Node worker（布局与转换需可选 `officeKit`） |
 | **DOC** | 经 `officeKit` 归一化并带原始字段书签恢复；无 `officeKit` 时支持静态二进制正文兜底 | 内嵌/缓存图片与单页/多页 Office 布局页 | 同 DOCX | Node worker + 可选 `officeKit` |
 | **PPTX** | 整份或指定多页文本、表格、图表、SmartArt、讲者备注、嵌入 Office 文档与 OLE 数学公式 | 单页、多页或整份源幻灯片图（`pages`、`view="image@144"`，含隐藏页）与内嵌图 | `text`、`markdown`、`html`、`json`、`csv`/`tsv`（表格）、`png`、`original`、`pdf`、`pptx`、`odp` | 内置 Node worker（幻灯片渲染与转换需可选 `officeKit`） |
@@ -67,13 +67,13 @@ dsh plugin --profile <profile-name> add <tarball>
 
 直接传入原文件路径即可读取，例如 `read(file_path="report.pdf")`。遇到含图形的页面时，响应会按需提示 `view="image"` 和对应页码。
 
-`pages` 和 `lines` 都从 1 开始计数，区间包含两端。`-8` 选中前 8 项，`40-` 从第 40 项到末尾，`1,4-6,10-` 合并多段并按原顺序读取。`read`、`read_image` 和按页导出均用 `pages="1-"` 选择全部页或幻灯片，受各自的数量和容量上限约束。文本读取省略 `pages` 时使用整篇文档的连续行号。每个选中页、工作表或矩形拥有自己的行号，`limit` 对整个响应生效。Word 指定页使用 Office 布局文本层。分组结果中的相对 `Source` 路径拼接到开头的 `base`，单独的根正文可以直接用 `root` 回读。续读时，将 `Next:` 后的 JSON 对象直接作为 `read` 的参数。普通文本按保存的行号续读当前文件。若编辑导致行号变化，可重新查询。
+`pages` 和 `lines` 都从 1 开始计数，区间包含两端。`-8` 选中前 8 项，`40-` 从第 40 项到末尾，`1,4-6,10-` 合并多段并按原顺序读取。`read`、`read_image` 和按页导出均用 `pages="1-"` 选择全部页或幻灯片，受各自的数量和容量上限约束。默认读取达到 300 页的 PDF 时，每个窗口最多显示两页，使用页内行号和版本化续读。门槛与窗口大小均可配置。`lines="1-"` 使用整篇文档的连续行号。每个选中页、工作表或矩形拥有自己的行号，`limit` 对整个响应生效。Word 指定页使用 Office 布局文本层。分组结果中的相对 `Source` 路径拼接到开头的 `base`，单独的根正文可以直接用 `root` 回读。续读时，将 `Next:` 后的 JSON 对象直接作为 `read` 的参数。普通文本按保存的行号续读当前文件。若编辑导致行号变化，可重新查询。
 
 默认通读时，跨幻灯片逐字相同的完整演讲备注、连续纯图像 PDF 页的重复标记会保留首份，并用行号指回已展示的内容。可用 `lines="26-30"` 展开对应行，或用 `lines="1-"` 从头展开读取。搜索和显式选页使用原始行。
 
 `find` 字符串执行忽略大小写的字面搜索。`{"regex":"…"}` 默认区分大小写，`(?i)` 切换为忽略大小写。`normalize: true` 对被搜索文本应用 NFKC 和排版还原。正则可在同一连续选区的最多 16 行中匹配换行，文档按可连接的正文块划界。`context` 接受对称行数或 `{"before":1,"after":3}`。
 
-`range` 接受表名、带表名的 A1 地址、整行、整列及其数组。`"'Q 1'!B:F"` 表示 Q 1 表的 B 至 F 列。名为 A1 的表写作 `"'A1'"`。整张表的 URI 或仅有一张可见工作表的工作簿可省略表名。`find.field` 可限定 `value`、`formula`、`comment`、`link`。图像可用 `view="image"` 或 `view="image@144"` 指定分辨率（24–600 DPI）。`read_image` 和 `export` 使用各自的 `sheet`、`range`、`dpi` 参数。
+`range` 接受表名、带表名的 A1 地址、整行、整列及其数组。`"'Q 1'!B:F"` 表示 Q 1 表的 B 至 F 列。名为 A1 的表写作 `"'A1'"`。整张表的 URI 或仅有一张可见工作表的工作簿可省略表名。工作簿 `find.field` 可限定 `value`、`formula`、`comment`、`link`，配合 `range="*"` 搜索包括隐藏表的全部工作表。PDF、Word 和演示文稿的 `comment` 与 `link` 搜索定位到 `comments.txt` 和 `links.txt`。PDF 还提供 `bookmarks.txt`、`forms.txt` 与 `structure.json`。图像可用 `view="image"` 或 `view="image@144"` 指定分辨率（24–600 DPI）。`read_image` 和 `export` 使用各自的 `sheet`、`range`、`dpi` 参数。
 
 ```text
 # 普通文本、按页筛选及跨工作表定位
@@ -107,6 +107,7 @@ read(file_path="docio://report.pdf/versions")
 # 导出单文件、多文件目录、转换后的 Office/PDF 文件及重算工作簿
 export(file_path="notes.docx", format="pdf", output="deliverables/notes.pdf")
 export(file_path="notes.docx", format="markdown", output="docs/notes.md", assets="docs/notes-assets")
+export(file_path="report.pdf", format="pdf", pages="2,5-7", output="outputs/excerpt.pdf")
 export(file_path="report.pdf", format="png", pages="1,3-5", dpi=144, output="outputs/pages")
 export(file_path="budget.xlsx", format="xlsx", recalculate=true, output="outputs/budget-recalc.xlsx")
 export(file_path="budget.xlsx", format="csv", sheet="预算", range="A1:F30", output="outputs/budget.csv")

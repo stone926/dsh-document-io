@@ -3,9 +3,18 @@ import { DocumentError } from './errors.js';
 import type { DocumentConfig } from './service-types.js';
 
 export type PdfNativeConfig = Partial<Pick<DocumentConfig,
+  'pdfGlyphRunMin' | 'pdfPagesPerWorker' | 'pdfMaxWorkers' | 'maxPdfStructureNodes' | 'maxPdfStructureDepth' | 'maxPdfStructureBytes' |
   'maxInputBytes' | 'maxDocumentPages' | 'maxArtifactBytes' | 'maxViewBytes' | 'readMaxLineLength' | 'lineWidth' | 'maxXmlTextChars'>> & {
   maxLineChars?: number;
 };
+
+export function pdfStructurePolicy(config: PdfNativeConfig) {
+  return {
+    maxPdfStructureNodes: config.maxPdfStructureNodes ?? DEFAULT_CONFIG.maxPdfStructureNodes,
+    maxPdfStructureDepth: config.maxPdfStructureDepth ?? DEFAULT_CONFIG.maxPdfStructureDepth,
+    maxPdfStructureBytes: config.maxPdfStructureBytes ?? DEFAULT_CONFIG.maxPdfStructureBytes,
+  };
+}
 
 export const PDF_MIN_LINE_WIDTH = MIN_LINE_WIDTH;
 
@@ -16,6 +25,7 @@ export function pdfProjectionPolicy(config: PdfNativeConfig) {
     throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', `PDF projection widths must be integers of at least ${PDF_MIN_LINE_WIDTH}.`, { stage: 'pdf-text' });
   }
   return { version: 'pdf-native-projection-v7', lineWidth, maxLineChars,
+    pdfGlyphRunMin: config.pdfGlyphRunMin ?? DEFAULT_CONFIG.pdfGlyphRunMin,
     counting: 'utf16-code-units', continuationPrefix: '[continued] ' } as const;
 }
 

@@ -142,7 +142,7 @@ export interface ResourceState {
   failures: Record<string, ResourceFailure>;
   parserFingerprint?: string; sourcePageCount?: number | null;
   presentationPictures?: Record<string, import('./artifact-packs.js').PackLocation>;
-  pdf?: { selections: Record<string, PdfTextSelection> };
+  pdf?: { selections: Record<string, PdfTextSelection>; structure?: string };
   workbook?: { sheetNames: string[] };
   word?: { graphArtifact?: string; binaryGraphArtifact?: string; legacyArtifact?: string; generation: string; projections: Record<string, string>;
     bodyIndex?: string | false;

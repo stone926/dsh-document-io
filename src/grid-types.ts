@@ -224,6 +224,7 @@ export interface GridLocation {
 export interface LineBlock {
   blockId?: string; mergedBlockIds?: string[]; startLine: number; endLine: number; locations?: GridLocation[];
   heading?: boolean;
+  fieldStart?: number;
   generated?: boolean;
   tablePictures?: TablePictureFact[];
   label?: string; knownLoss?: boolean; _sourceIndex?: number; contentLayer?: unknown; sourceFurniture?: unknown; mapping?: string; start?: number; end?: number;

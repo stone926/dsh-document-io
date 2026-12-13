@@ -1,0 +1,70 @@
+import { fieldReading } from './document-fields.js';
+import type { PdfAnnotation, PdfBookmark, PdfStructure } from './pdf-structure.js';
+import type { DocumentConfig } from './service-types.js';
+import type { ResourceReference, TextResource } from './resource-types.js';
+import { alert, ref } from './resource-projection-utils.js';
+
+export function pdfStructureRoute(route: string) {
+  return /^(?:bookmarks\.txt|structure\.json|(?:pages\/([1-9]\d*)\/)?(comments|links|forms)\.txt)$/u.exec(route);
+}
+
+export function bookmarkLine(bookmark: PdfBookmark) {
+  const indent = '  '.repeat(Math.min(bookmark.depth - 1, 12));
+  const target = bookmark.page ? 'pages/' + bookmark.page + '/reading.txt' : '[page target unavailable]';
+  return indent + '- ' + bookmark.title + ' — ' + target;
+}
+
+function kind(item: PdfAnnotation) {
+  return item.type === 'Link' ? 'links' : item.type === 'Widget' ? 'forms' : 'comments';
+}
+
+function format(item: PdfAnnotation) {
+  const where = item.page ? 'page ' + item.page : 'document';
+  const id = item.id ? ' ' + item.id : '';
+  if (item.type === 'Link') {
+    const target = item.uri ?? 'pages/' + item.destination + '/reading.txt';
+    return { prefix: '[' + where + '] ', content: target + (item.contents ? ' · ' + item.contents : '') };
+  }
+  if (item.type === 'Widget') return '[' + where + '] ' + item.name + ' = ' + (item.value ?? '[unset]');
+  const reply = item.replyTo ? ' reply to ' + item.replyTo : '';
+  const location = item.rect ? ' rect ' + item.rect.join(',') : '';
+  return { prefix: '[' + where + ' ' + item.type + id + reply + location + '] ',
+    content: [item.author, item.modified, item.contents].filter(Boolean).join(' · ') };
+}
+
+export function structureReading(route: string, structure: PdfStructure | undefined, config: DocumentConfig): TextResource {
+  const [, number, group] = pdfStructureRoute(route)!;
+  const alerts = structure?.incomplete ? [alert('PDF_STRUCTURE_INCOMPLETE',
+    'PDF navigation, fields or annotations could only be read in part. Inspect the source for additional records.')] : [];
+  if (!group) {
+    const lines = (structure?.bookmarks ?? []).map(bookmarkLine);
+    return fieldReading('PDF bookmarks', lines, config, alerts);
+  }
+  const fields = structure?.annotations.filter(item => (!number || item.page === Number(number)) && kind(item) === group) ?? [];
+  return fieldReading('PDF ' + group, fields.map(format), config, alerts);
+}
+
+export function structureReferences(structure: PdfStructure | undefined, uri: (route: string) => string) {
+  const scopes = new Map<number, Set<string>>();
+  const labels: Record<string, string> = { bookmarks: 'PDF bookmarks', forms: 'Form values', links: 'PDF links', comments: 'PDF annotations' };
+  const root = new Set<string>();
+  scopes.set(0, root);
+  if (structure?.bookmarks.length) root.add('bookmarks');
+  for (const item of structure?.annotations ?? []) {
+    const leaf = kind(item);
+    root.add(leaf);
+    if (!item.page) continue;
+    const group = scopes.get(item.page) ?? new Set<string>();
+    group.add(leaf);
+    scopes.set(item.page, group);
+  }
+  return (page = 0): ResourceReference[] => {
+    const prefix = page ? 'pages/' + page + '/' : '';
+    const group = scopes.get(page);
+    const references: ResourceReference[] = [];
+    for (const key of group ?? []) {
+      references.push({ ...ref(uri(prefix + key + '.txt'), labels[key]!), inline: false, scope: 'document', role: 'navigation' });
+    }
+    return references;
+  };
+}

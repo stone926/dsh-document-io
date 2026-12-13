@@ -1,3 +1,5 @@
+import { documentField } from './document-fields.js';
+import { commentHeader, wordFields } from './office-field-readings.js';
 import { diagnosticWriter } from './diagnostic-text.js';
 import { escapeHtml } from './resource-projection-utils.js';
 import { DocumentError } from './errors.js';
@@ -778,6 +780,8 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
     return textResource(flow.lines, ctx, ctx.graph, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
   }
   if (route === 'index.txt') return indexResource(ctx, body);
+  const field = documentField(route);
+  if (field && !route.includes('/')) return wordFields(ctx, field, roots => flowFor(roots, ctx).flow.lines);
   if (route === 'objects/index.txt') return objectsIndexResource(ctx);
   if (route === 'data.json') return jsonResource(ctx.graph, ctx);
   if (route === 'provenance.json') return projectWordMetadata(ctx.graph, ctx.options, textKnownLoss(ctx));
@@ -839,16 +843,8 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
     const { flow } = flowFor(story.rootIds, ctx);
     const headerLines: string[] = [];
     if (story.kind === 'comment') {
-      const meta: string[] = [];
-      const id = story.attributes?.noteId;
-      if (id !== undefined && id !== null) meta.push(`comment ${id}`);
-      if (typeof story.attributes?.author === 'string' && story.attributes.author) meta.push(`by ${story.attributes.author}`);
-      if (typeof story.attributes?.date === 'string' && story.attributes.date) meta.push(story.attributes.date);
-      if (typeof story.attributes?.parentCommentRoute === 'string') meta.push(`reply to ${story.attributes.parentCommentRoute}/reading.txt`);
-      if (story.attributes?.resolved === true) meta.push('[resolved]');
-      const replies = Array.isArray(story.attributes?.replyRoutes) ? (story.attributes.replyRoutes as string[]) : [];
-      if (replies.length) meta.push(`replies: ${replies.map(r => `${r}/reading.txt`).join(', ')}`);
-      if (meta.length) headerLines.push(`[${meta.join(' | ')}]`);
+      const header = commentHeader(story);
+      if (header) headerLines.push(header);
     } else if (story.kind === 'textbox' && typeof story.attributes?.chainLength === 'number' && story.attributes.chainLength >= 2) {
       const parts = [`linked textbox chain ${story.attributes.textboxChainId} part ${story.attributes.chainIndex}/${story.attributes.chainLength}`];
       if (typeof story.attributes.prevTextboxRoute === 'string') parts.push(`prev: ${story.attributes.prevTextboxRoute}/reading.txt`);

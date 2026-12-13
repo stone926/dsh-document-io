@@ -12,6 +12,7 @@ import { posix } from 'node:path';
 import { pdfLineDeclarationEvidence, pdfSourceLines, pdfWhitespaceOnly, sourceScalars,
   type PdfLineDeclarationEvidence } from './pdf-native-source.js';
 import { hasUnescapedPdfControls, PDF_PUA_CONFLICT_CODE, pdfPuaConflictAlert, type PdfDiagnosticAlert } from './pdf-native-diagnostics.js';
+import { validPdfStructure } from './pdf-structure.js';
 import { pdfProjectionPolicy } from './pdf-native-policy.js';
 import { renderPdfInlineStyles, validPdfInlineStyles } from './pdf-native-inline-styles.js';
 import { projectPdfLineText } from './pdf-native-line-text.js';
@@ -28,7 +29,7 @@ import { isFontPuaTarget, glyphNameToUnicode } from './font-pua.js';
 import { isFontPuaConflict } from './font-pua-policy.js';
 import { decodePdfPuaFragment, PDF_PUA_MARKER_REASONS, pdfPuaPolicy, pdfReadingReplacements } from './pdf-native-pua.js';
 import type { PdfPuaAudit, PuaMapping } from './pdf-native-pua.js';
-import type { PdfGlyphReading } from './pdf-native-glyph-readings.js';
+import { compactPdfGlyphRuns, type PdfGlyphReading } from './pdf-native-glyph-readings.js';
 import type { RecoveryMode } from './recovery-policy.js';
 import { pdfiumFontNamesMatch, withoutPdfFontSubset } from './pdfium-engine-font.js';
 import { simplePdfGlyphName } from './pdf-native-simple-font.js';
@@ -235,6 +236,7 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
   const sourceMap = parseJson(artifacts['source-map.json']);
   const diagnostics = parseJson(artifacts['diagnostics.json']);
   requireProtocol(object(index) && index.schema === 'pdf-page-index-v1' && index.pageCount === pageCount && index.totalLines === lines.length && Array.isArray(index.pages) && index.pages.length === selected.length);
+  requireProtocol(index.structure === undefined || validPdfStructure(index.structure, pageCount, config.maxPdfStructureBytes));
   requireProtocol(object(raw) && raw.schema === 'pdf-native-text-v1' && raw.pageCount === pageCount && validSelection(raw.selection) && Array.isArray(raw.pages) && raw.pages.length === selected.length);
   requireProtocol(object(sourceMap) && sourceMap.schema === 'pdf-source-map-v1' && sourceMap.totalLines === lines.length && Array.isArray(sourceMap.lines) && sourceMap.lines.length === lines.length);
   requireProtocol(object(diagnostics) && diagnostics.schema === 'pdf-text-diagnostics-v1' && diagnostics.semanticQuality === metadata.coverage.semanticQuality && Array.isArray(diagnostics.pages) && diagnostics.pages.length === selected.length && Array.isArray(diagnostics.alerts));
@@ -468,7 +470,10 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
             const styles = mapping.inlineStyles;
             requireProtocol(styles === undefined || validPdfInlineStyles(styles, input));
             const styled = renderPdfInlineStyles(input, styles ?? []);
-            for (const [i, part] of Array.from(projectPdfLineText(styled.text, expectedPolicy, false)).entries()) {
+            const grouped = reordered || mapping.rules.includes('symbol-control-byte-decode') ? styled.text
+              : compactPdfGlyphRuns(styled.text, mapping.glyphReadings as PdfGlyphReading[] | undefined, expectedPolicy.pdfGlyphRunMin);
+            requireProtocol(mapping.rules.includes('group-unresolved-font-codes') === (grouped !== styled.text));
+            for (const [i, part] of Array.from(projectPdfLineText(grouped, expectedPolicy, false)).entries()) {
               const nextMapping = sourceMap.lines[line + i - 1];
               requireProtocol(line + i <= entry.endLine && lines[line + i - 1] === part.value
                 && nextMapping?.origin === 'source' && nextMapping.sourceLine === sourceLine && Array.isArray(nextMapping.rules)

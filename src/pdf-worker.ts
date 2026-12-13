@@ -1,6 +1,7 @@
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { DocumentError, memoryFailure } from './errors.js';
 import { serveWorker, ownedPath, type WorkerFrame } from './node-worker-server.js';
+import { copyPdfPages } from './pdf-native-page-export.js';
 import { extractNativePdf, extractNativePdfChunk, nativePdfHealth, type PdfChunkRequest, type PdfNativeConfig } from './pdf-native-extraction.js';
 import { inspectNativePdf, nativePdfInspectHealth, nativePdfRasterHealth, renderNativePdfPage, renderNativePdfPages, type PdfRasterConfig } from './pdfium-raster.js';
 import type { Crop } from './resource-types.js';
@@ -28,6 +29,7 @@ async function run(task: Request, root: string) {
   if (task.op === 'inspect') return inspectNativePdf(source, task.config, task.pageLimit);
   const output = await ownedPath(root, task.outputDir, true);
   if (source === output) throw protocolError();
+  if (task.op === 'pdf_copy_pages' && task.pages) return copyPdfPages(source, output, task.pages, task.config);
   if (task.op === 'render_page') return renderNativePdfPage(source, output, task.config, task.page, task.crop, task.renderFingerprint, task.expectedPageCount);
   if (task.op === 'render_pages') return renderNativePdfPages(source, output, task.config, task.pages, {
     maxImages: task.maxImages,

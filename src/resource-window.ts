@@ -164,7 +164,8 @@ function buildExploreResources(
   const isRoot = route === 'reading.txt'
     || route === 'recalculated/reading.txt'
     || (isWord(state.format) && (route === 'body/reading.txt' || route === 'review/reading.txt' || route === 'binary/reading.txt' || route === 'binary/body/reading.txt'));
-  if (!isRoot) return [];
+  const pdfPage = state.format === 'pdf' && /^pages\/\d+\/reading\.txt$/.test(route);
+  if (!isRoot && !pdfPage) return [];
   const explore: ExploreResource[] = [];
   const push = (rel: string, summary = '') => {
     if (explore.length >= 4 || explore.some(item => item.route === rel)) return;
@@ -227,7 +228,12 @@ function buildExploreResources(
     if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
   } else if (state.format === 'pdf') {
     const totalPages = units?.total ?? state.sourcePageCount ?? 0;
-    if (totalPages > 1 || resource.alerts.some(a => a.code === 'PDF_NO_NATIVE_TEXT')) push('index.txt');
+    if (isRoot && (totalPages > 1 || state.pdf?.structure || resource.alerts.some(a => a.code === 'PDF_NO_NATIVE_TEXT'))) push('index.txt');
+    for (const reference of resource.references) {
+      const field = reference.uri?.match(/\/(?:pages\/\d+\/)?(?:comments|links|forms|bookmarks)\.txt$/u);
+      if (field) push(field[0].slice(1));
+    }
+    if (!isRoot) return explore;
     if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
   } else if (isEbook(state.format)) {
     const totalSections = units?.total ?? 0;

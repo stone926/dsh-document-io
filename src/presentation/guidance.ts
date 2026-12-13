@@ -10,9 +10,9 @@ export const READ_PARAMETER_DESCRIPTIONS = Object.freeze({
   file_path: 'Original path, file URI or docio:// URI (root or base + /relative/path)',
   view: 'auto (default), text, outline, image or image@200 (24–600 DPI)',
   pages: PAGES + '. Word uses Office layout. Excludes range',
-  range: "Excel sheet or A1 reference, e.g. Sales, 'Q 1'!A1:F20, Sales!B:D, Sales!3:5. Lists allowed",
+  range: "Excel sheet or A1 reference, e.g. Sales, 'Q 1'!A1:F20, Sales!B:D, Sales!3:5. Lists allowed. With find, * searches every sheet including hidden sheets",
   lines: '1-based per resource, e.g. "-5,8,12-". Also bounds matches and context',
-  find: 'Literals ignore case. RE2 regex is case-sensitive unless prefixed with (?i). normalize enables NFKC and layout joins. field is Excel-only',
+  find: 'Literals ignore case. RE2 regex is case-sensitive unless prefixed with (?i). normalize enables NFKC and layout joins. field selects Excel values, formulas, comments or links. PDF, Word and slides expose comment and link records',
   context: 'Lines around each match, e.g. 2 for both sides or {"before":2,"after":1}',
   recalculate: 'Recompute Excel formulas for a text read',
   resume: 'Only when returned in Next. Copy the entire Next object',
@@ -42,7 +42,7 @@ export const IMAGE_PARAMETER_DESCRIPTIONS: Readonly<ImageParameterDescriptions> 
 
 export const EXPORT_TOOL_DESCRIPTION =
   'Export a document or docio resource to a new file or directory (target must not already exist). '
-  + 'Office conversions export the whole document';
+  + 'Office conversions export the whole document. Use format="pdf" with pages to copy selected PDF pages';
 
 export interface ExportParameterDescriptions {
   file_path: string;
@@ -61,7 +61,7 @@ export const EXPORT_PARAMETER_DESCRIPTIONS: Readonly<ExportParameterDescriptions
   file_path: 'Native/provider path or an absolute docio resource URI',
   format: 'Convert: pdf/docx/odt (Word), pdf/xlsx/ods (Excel), pdf/pptx/odp (PowerPoint). Extract: text/markdown/html/json/csv/tsv. Image: png. Raw: original/xml',
   output: 'Matching extension: single file. Trailing "/" or other path: new directory. Omit for managed placement under .agents/docio/export/',
-  pages: PAGES + '. Omit on png to render all within limits',
+  pages: PAGES + '. Select physical pages for PDF-to-PDF export. Omit on png to render all within limits',
   sheet: 'XLSX/XLS exact worksheet name. Excludes pages',
   range: 'XLSX/XLS closed A1 cell/range; requires sheet',
   dpi: 'PNG exports only: 24-600 DPI',

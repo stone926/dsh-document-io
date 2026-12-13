@@ -72,7 +72,8 @@ async function readText(
   const { ctx, service, caps } = tool;
   const recoveryMode = service.config?.recoveryMode ?? caps.recoveryMode;
   const operation = deadline(exec, caps.totalTimeoutMs);
-  const window = { signal: operation.signal, caps, limit: args.limit, resume: args.resume };
+  const window = { signal: operation.signal, caps, limit: args.limit, resume: args.resume,
+    defaultReading: args.lines === undefined && args.pages === undefined && args.limit === undefined };
   if (request.kind === 'ordinary-text') {
     try {
       return await withTextResource(ctx, operation.exec, args.file_path, view, caps, async resources => {
@@ -119,7 +120,7 @@ async function readText(
         usedDisclosure = disclosureFor(binding, notice, tool.disclosure, disclosureAgent, caps.renderDpi);
         usedDisclosure.imageLimit = imageCountLimit(caps, ctx.get('attachments')?.imageLimits?.maxImagesPerMessage);
         return deliverWindow(binding.view, { ...window, disclosure: usedDisclosure,
-          summarizeRepetitions: args.lines === undefined && args.pages === undefined && args.limit === undefined }, notice);
+          summarizeRepetitions: window.defaultReading }, notice);
       }, async result => {
         assertDocioRead(result);
         if (!result.source) throw new TypeError('Missing document source');

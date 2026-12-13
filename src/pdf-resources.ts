@@ -1,3 +1,6 @@
+import type { PdfStructure } from './pdf-structure.js';
+import { pdfStructureRoute, structureReading, structureReferences } from './pdf-structure-reading.js';
+import { rm } from 'node:fs/promises';
 import type { DocumentResources } from './document-resources.js';
 import type { BoundResource, ResourceState, TextResource, PdfTextSelection, PdfPageIndexEntry, ResourceAlert, ResourceReference, PreparedExport, ExportFile } from './resource-types.js';
 import type { ExtractExportFormat } from './export/types.js';
@@ -29,7 +32,7 @@ const fail = (code: string, message: string): never => { throw new DocumentError
 interface PdfTextAlert { code: string; message: string; severity?: string; count?: number; params?: Record<string, string | number> }
 export interface PdfTextDiagnostics { semanticQuality: 'known-loss' | 'not-verified'; alerts: (PdfTextAlert & { page?: number })[]; pages: { page: number; semanticQuality: 'known-loss' | 'not-verified'; alerts: PdfTextAlert[] }[] }
 interface Raw { schema: string; pageCount: number; selection: unknown; pages: { page: number; text: string; diagnostics: unknown }[] }
-interface PageIndex { pageCount: number; totalLines: number; pages: PdfPageIndexEntry[] }
+interface PageIndex { structure?: PdfStructure; pageCount: number; totalLines: number; pages: PdfPageIndexEntry[] }
 interface SourceMapLine {
   line: number;
   page: number;
@@ -183,6 +186,23 @@ export class PdfResources {
     const current = await bound.source.stat(bound.args.signal);
     if (!current || current.version !== bound.source.version) fail('SOURCE_CHANGED', 'The PDF source changed during this read; read its native path again.');
   }
+  async pageCount(bound: BoundResource) {
+    if (bound.state.sourcePageCount) return bound.state.sourcePageCount;
+    const { service, config } = this.owner;
+    const { signal } = bound.args;
+    const worker = service.pdfTextWorker;
+    const snapshot = await service.snapshot(bound.source, 'pdf', signal);
+    try {
+      if (snapshot.hash !== bound.state.source.sourceHash) fail('SOURCE_CHANGED', 'PDF changed during page count inspection.');
+      const result = await worker.request('inspect', { source: snapshot.file, format: 'pdf', pageLimit: false },
+        { signal, timeoutMs: config.metadataTimeoutMs });
+      if (!result.pageCount || !Number.isSafeInteger(result.pageCount) || result.pageCount < 1) fail('WORKER_PROTOCOL', 'Invalid PDF page count.');
+      await this.checkSource(bound);
+      return result.pageCount!;
+    } finally {
+      if (!worker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true });
+    }
+  }
   async ensure(bound: BoundResource, page?: number): Promise<ResourceState> {
     const key = page ?? 'all';
     const published = (state: ResourceState) => Boolean(page ? state.resources[`pages/${page}/reading.txt`] : state.journal.sealed);
@@ -222,8 +242,11 @@ export class PdfResources {
         if (!value) fail('WORKER_PROTOCOL', `Missing PDF text artifact ${name}.`);
         return value!;
       };
-      const index = JSON.parse(artifact('page-index.json').toString()) as PageIndex;
+      const { structure, ...index } = JSON.parse(artifact('page-index.json').toString()) as PageIndex;
+      const structureFile = structure && (current.pdf?.structure ?? await this.registry.putBytes(current, Buffer.from(JSON.stringify(structure)), 'json'));
+
       const diagnostic = JSON.parse(artifact('diagnostics.json').toString()) as PdfTextDiagnostics;
+      const byPage = new Map(diagnostic.pages.map(detail => [detail.page, detail]));
       const reading = artifact('reading.txt'), readingChunks = pdfReadingChunks(reading, index.totalLines);
       const stored: Record<string, string> = {};
       for (const name of ['reading.txt', 'raw.json', 'source-map.json', 'diagnostics.json']) {
@@ -243,12 +266,21 @@ export class PdfResources {
       current = await this.registry.locked(current.mount, state => {
         if (published(state)) return state;
         state.pdf ??= { selections: {} };
+        if (structureFile) state.pdf.structure = structureFile;
         state.pdf.selections[key] = selection;
         state.sourcePageCount = index.pageCount;
         const rootUri = this.registry.uri(state.mount, '');
         const uri = (route: string) => route && /^[a-z0-9/_.-]+$/i.test(route) && !route.startsWith('/') && !route.includes('//')
           ? `${rootUri}/${route}`
           : this.registry.uri(state.mount, route);
+        const fieldRefs = structureReferences(structure, uri);
+        const landmarks = new Map<number, string[]>();
+        for (const { title, page: target, depth } of structure?.bookmarks ?? []) {
+          if (!target) continue;
+          const labels = landmarks.get(target) ?? [];
+          labels.push((depth > 1 ? '› '.repeat(Math.min(depth - 1, 12)) : '') + title);
+          landmarks.set(target, labels);
+        }
         const reference = (route: string, label: string, kind = 'data'): ResourceReference => ({ label, kind, status: 'available', uri: uri(route), reason: null, inline: false, scope: 'document' });
         const pageImage = (page: number, length: number): ResourceReference => ({ label: `Physical page ${page} image`, kind: 'image', status: 'available', uri: uri(`pages/${page}/${IMAGE_RESOURCE_LEAF}`), reason: null, inline: true, lines: [lineRange(1, Math.max(1, length))] });
         const sidecar = (route: string, filename: string, title: string) => this.registry.publish(state, route, {
@@ -258,16 +290,18 @@ export class PdfResources {
         for (const item of index.pages) {
           const prefix = `pages/${item.page}/`;
           if (state.resources[`${prefix}reading.txt`]) continue;
-          const detail = diagnostic.pages.find(value => value.page === item.page)!;
+          const detail = byPage.get(item.page)!;
           const length = item.endLine - item.startLine + 1;
           const references = [
-            pageImage(item.page, length),
+            pageImage(item.page, length), ...fieldRefs(item.page),
+            ...(item.page === 1 && structure?.bookmarks.length ? [reference('bookmarks.txt', 'PDF bookmarks', 'text')] : []),
             reference(`${prefix}data.json`, 'Original native page text'),
             reference(`${prefix}source-map.json`, 'Page source map'),
             reference(`${prefix}diagnostics.json`, 'Page text diagnostics'),
           ];
           this.registry.publish(state, `${prefix}reading.txt`, {
             type: 'text', lines: [], pdfSlice: { artifact: stored['reading.txt']!, startLine: item.startLine, endLine: item.endLine },
+            ...(landmarks.has(item.page) && { outlineLandmarks: landmarks.get(item.page)!.map(label => ({ line: 1, label })) }),
             pageSpans: [{ page: item.page, startLine: 1, endLine: length }], representation, selection: `physical PDF page ${item.page}`,
             references, alerts: pdfPageAlerts(detail.alerts, item.page), processedUnits: 1, totalUnits: 1, sealed: true, semanticQuality: detail.semanticQuality,
             sourceAccounting: extractionAccounting(pdfPageAlerts(detail.alerts, item.page), detail.alerts.some(item => item.code === 'PDF_NO_NATIVE_TEXT') ? 1 : 0,
@@ -290,18 +324,21 @@ export class PdfResources {
           const references = [
             { ...reference('index.txt', 'PDF page index', 'text'), role: 'navigation' as const },
             { ...reference('issues.txt', 'PDF issue ledger', 'text'), role: 'navigation' as const },
+            ...fieldRefs(),
             reference('source-map.json', 'Reading source map'),
             reference('data.json', 'Original native text'),
             reference('diagnostics.json', 'Whole PDF text diagnostics'),
           ];
           state.journal = { lines: [], representation, selection: 'all physical PDF pages', references, alerts: allAlerts,
             digest: pdfReadingDigest(reading, readingChunks), pdfSlice: { artifact: stored['reading.txt']!, startLine: 1, endLine: index.totalLines },
+            ...(landmarks.size && { outlineLandmarks: index.pages.flatMap(item =>
+              (landmarks.get(item.page) ?? []).map(label => ({ line: item.startLine, label }))) }),
             pageSpans: index.pages.map(({ page, startLine, endLine }) => ({ page, startLine, endLine })),
             processedUnits: index.pageCount, totalUnits: index.pageCount, sealed: true, semanticQuality: diagnostic.semanticQuality };
           state.journal.sourceAccounting = extractionAccounting(allAlerts, diagnostic.pages.filter(item => item.alerts.some(value => value.code === 'PDF_NO_NATIVE_TEXT')).length,
             'all physical PDF pages', uri('issues.txt'), uri('diagnostics.json'));
           for (const [route, file] of PDF_DOCUMENT_SIDECARS) sidecar(route, file, route);
-          this.registry.publish(state, 'index.txt', buildPdfIndex(index, allReadingLines, diagnostic, uri));
+          this.registry.publish(state, 'index.txt', buildPdfIndex(index, allReadingLines, diagnostic, uri, structure));
           const issues = buildIssuesLedger(allAlerts);
           this.registry.publish(state, 'issues.txt', {
             type: 'text', lines: issues.lines, selection: 'PDF issue ledger', representation: 'issues-v5',
@@ -325,6 +362,15 @@ export class PdfResources {
   async json(state: ResourceState, selection: PdfTextSelection, name: string) { return JSON.parse((await this.registry.bytes(state, selection.artifacts[name]!)).toString('utf8')); }
   async resource(bound: BoundResource, route: string, window?: PdfReadingWindow): Promise<TextResource> {
     const { state, args: { signal } } = bound;
+    if (pdfStructureRoute(route)) {
+      const structure = state.pdf?.structure
+        ? JSON.parse((await this.registry.bytes(state, state.pdf.structure)).toString('utf8')) as PdfStructure : undefined;
+      if (route === 'structure.json') return sidecarText({
+        type: 'text', lines: [], representation: 'pdf-structure-v1', selection: 'PDF document structure',
+        references: [], alerts: [], processedUnits: 1, totalUnits: 1,
+      }, structure ?? { bookmarks: [], annotations: [] }, window);
+      return structureReading(route, structure, this.owner.config);
+    }
     const resource = route === 'reading.txt' ? state.journal : state.resources[route];
     if (!resource || route !== 'reading.txt' && resource.type !== 'text') fail('RESOURCE_TYPE_MISMATCH', 'This PDF resource is not text.');
     const value = resource as TextResource;
@@ -440,7 +486,11 @@ export class PdfResources {
   }
   private async ensureLeaf(bound: BoundResource, route: string) {
     const leaf = pdfPageTextLeaf(route);
-    if (isPdfDocumentLeaf(route)) await this.ensure(bound);
+    const fields = pdfStructureRoute(route);
+    if (fields) {
+      if (!bound.state.pdf || !Object.keys(bound.state.pdf.selections).length) await this.ensure(bound, Number(fields[1] ?? 1));
+      if (fields[1] && Number(fields[1]) > (bound.state.sourcePageCount ?? 0)) fail('PAGE_OUT_OF_RANGE', 'Page exceeds the PDF page count.');
+    } else if (isPdfDocumentLeaf(route)) await this.ensure(bound);
     else if (leaf && !bound.state.resources[route]) await this.ensure(bound, leaf.page);
     else if (!bound.state.resources[route]) fail('RESOURCE_NOT_FOUND', 'The resource has not been registered.');
   }
@@ -470,6 +520,9 @@ export class PdfResources {
       await this.ensureLeaf(bound, route);
       const resource = await this.resource(bound, route);
       if (!['text', 'json'].includes(format)) fail('RESOURCE_TYPE_MISMATCH', 'PDF sidecars export as text or JSON.');
+      if (format === 'json' && !route.endsWith('.json')) {
+        fail('RESOURCE_TYPE_MISMATCH', 'Export PDF text indexes as text or use structure.json for structured records.');
+      }
       const data = bytes(resource.lines);
       if (format === 'json') JSON.parse(data.toString());
       checkedExportBytes(data.length, this.owner.config.maxArtifactBytes);

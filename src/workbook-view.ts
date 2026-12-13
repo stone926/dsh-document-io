@@ -18,7 +18,12 @@ export async function resolveWorkbookSelections(owner: WorkbookSelectionResource
   const match = uri && /^(?:recalculated\/)?sheets\/([1-9]\d*)\//u.exec(parseResourceUri(uri).route);
   const index = match ? Number(match[1]) : undefined;
   let names: string[], selections: Selection[];
-  if (index !== undefined || references.some(ref => !ref.sheet || ref.axis)) {
+  if (references[0]?.allSheets) {
+    if (index !== undefined || references.length !== 1) invalidSelection('range-invalid', 'Search all worksheets from the workbook root.');
+    bound.state = await ensureWorkbookInventory(owner, bound, args.signal);
+    names = bound.state.workbook!.sheetNames;
+    selections = names.map(sheet => ({ sheet }));
+  } else if (index !== undefined || references.some(ref => !ref.sheet || ref.axis)) {
     const result = await owner.service.workbookInventory(bound.source, state.format, state.source.sourceHash,
       state.recipe.backend ?? undefined, args.signal, { references, index });
     names = result.sheetNames;

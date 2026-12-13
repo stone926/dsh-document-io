@@ -6,6 +6,9 @@ import { decodedDeclarationStream, decodePdfActualText, maxDecodedPage, PdfDecla
 import type { PdfDeclarationFont } from './pdf-native-declaration-objects.js';
 import { parsePdfDeclarationObjects } from './pdf-native-declaration-xref.js';
 import { indexPdfStructureText } from './pdf-native-declaration-structure.js';
+import { readPdfStructure } from './pdf-native-structure.js';
+import type { PdfNativeConfig } from './pdf-native-policy.js';
+import type { PdfStructure } from './pdf-structure.js';
 import { PdfRasterMasks, type PdfRasterMask } from './pdf-native-raster-mask.js';
 
 export type { PdfDeclarationFont } from './pdf-native-declaration-objects.js';
@@ -59,6 +62,7 @@ export interface PdfDeclarationPage {
 }
 
 export interface PdfDeclarationSource {
+  structure(config: PdfNativeConfig): PdfStructure | undefined;
   pageCount: number;
   readPage(pageNumber: number): PdfDeclarationPage | undefined;
 }
@@ -142,6 +146,7 @@ export async function openPdfDeclarationSource(bytes: Uint8Array): Promise<PdfDe
     const fonts = new PdfDeclarationFonts();
     return {
       pageCount: pages.length,
+      structure: config => readPdfStructure(catalog, pages, config),
       readPage(pageNumber) {
         const page = pages[pageNumber - 1];
         if (!page) return;

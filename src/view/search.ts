@@ -1,3 +1,4 @@
+import { documentField } from '../document-fields.js';
 import { sheetReference } from './worksheet-reference.js';
 import type { ViewPlan } from './plan.js';
 import type { FrozenReading } from '../reading-navigation.js';
@@ -233,6 +234,7 @@ function matchAcrossLines(
 // One ordered scanner per leaf, including when the selected lines span many pages or gaps.
 export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pick<ViewPlan, 'operation' | 'field'>) {
   const regex = filter?.operation.kind === 'regex' ? filter.operation : undefined;
+  const detail = documentField(frozen.route);
   const multiline = regex && !filter?.field && maySpanLines(regex);
   const foldedPattern = regex ? '' : searchKey(pattern);
   const strippedPattern = stripLayoutInvisible(pattern);
@@ -249,7 +251,11 @@ export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pi
     const raw = frozen.lines[lineNumber - 1] ?? '';
     const block = blockAt(lineNumber);
     const layoutNote = frozen.route.startsWith('layout/pages/') && (lineNumber === 1 || lineNumber === frozen.totalLines);
-    const lines = block?.generated || layoutNote ? { variants: [], joinable: false } : projectLineForSearch(
+    const start = block?.fieldStart ?? 0;
+    const lines: LineProjection = block?.generated || layoutNote ? { variants: [], joinable: false }
+      : detail ? { variants: [{ text: raw.slice(start), kind: 'exact', field: detail,
+        ...(start && { map: Array.from({ length: raw.length - start + 1 }, (_, i) => i + start) }) }], joinable: false }
+      : projectLineForSearch(
       raw,
       frozen.source.format,
       frozen.searchContext?.rubyLines?.[lineNumber],

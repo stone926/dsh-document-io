@@ -182,7 +182,7 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
   }
   const plan = image ? undefined : planView(args, caps);
   if (!format && !isResource) {
-    if (plan?.field) throw new HostDocumentError('INVALID_ARGS', 'find.field requires a workbook text search');
+    if (plan?.field) throw new HostDocumentError('INVALID_ARGS', 'find.field requires a workbook or a document with comment or link fields');
     if (args.recalculate !== undefined || args.range !== undefined) {
       throw new HostDocumentError('INVALID_ARGS', 'range and recalculate apply only to XLS and XLSX workbooks');
     }

@@ -17,6 +17,8 @@ import { IMAGE_RESOURCE_LEAF } from './resource-uri.js';
 import {
   ebookSectionAlerts, ebookSectionLeafAlerts, ebookSectionUnit, projectEbookResources,
 } from './ebook-projection.js';
+import { presentationFields } from './office-field-readings.js';
+import type { PptxStructure } from './pptx-types.js';
 import { EBOOK_SOURCES, unpackEbook } from './ebook-packing.js';
 import type { EbookDocument } from './ebook-parser.js';
 import { EBOOK_READING_REPRESENTATION } from './ebook-image-cache.js';
@@ -708,6 +710,9 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       if (section && resource.type === 'text') resource.alerts = leafAlerts(Number(section[1]), resource.lines.length);
     }
     alerts.splice(0, alerts.length, ...ebookSectionAlerts(book, parserAlerts, view.blocks ?? []));
+  }
+  if (presentation) {
+    for (const entry of presentationFields(raw as unknown as PptxStructure, owner.config, slidePage)) resources.push(entry);
   }
   if (presentation && slidePage === undefined) {
     const notesBySlide = new Map<number, string[]>();

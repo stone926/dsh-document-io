@@ -15,6 +15,7 @@ import { ResourceRegistry, parseResourceUri, hash, jsonBytes } from './resource-
 import { SingleFlight } from './cache.js';
 import { DocumentError, aborted, isSourceFailure } from './errors.js';
 import { presentationPictures, readRegisteredImage, storePresentationPictures } from './presentation-picture-storage.js';
+import { documentField, fieldReading } from './document-fields.js';
 import { WordResources } from './word-resources.js';
 import { PdfResources } from './pdf-resources.js';
 import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.js';
@@ -378,6 +379,7 @@ export class DocumentResources {
     return withRecoveryMode(args.recoveryMode ?? 'strict', () => work({
       source: this.sourceDto(bound.state, bound.version, bound.useStableAlias),
       sourceHash: bound.source.isArchived ? undefined : bound.state.source.sourceHash,
+      ...(args.format === 'pdf' && { pdfPageCount: () => this.pdf.pageCount(bound) }),
       get pageCount() { return isWord(args.format) ? bound.state.word?.layout?.pageCount : bound.state.sourcePageCount ?? undefined; },
       read: (target, offset, limit) => this.read({ ...at(target), offset, limit }, bound),
       freeze: target => this.readNavigation({ ...at(target), offset: 1, limit: undefined }, bound),
@@ -539,6 +541,10 @@ export class DocumentResources {
       ? { ...state.journal, selection: label(state.format, undefined, state.recipe.selection) }
       : state.resources[route] ?? (detail ? await workbookDetail(this, state, route, args.signal) : undefined);
     if (!resource) {
+      const field = documentField(route);
+      if (presentation && field && !route.startsWith('pages/')) {
+        return project(state, route, fieldReading('presentation ' + field + 's', [], this.config));
+      }
       const notesMatch = presentation ? /^slides\/([1-9]\d*)\/notes\.txt$/.exec(route) : null;
       if (notesMatch) {
         const root = resourceUri(state.alias ?? state.mount, '', bound.useStableAlias ? undefined : bound.version);

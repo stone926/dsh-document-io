@@ -26,7 +26,7 @@
 | `pages` | PDF 物理页、幻灯片、Word 布局页或工作簿打印页图。与 `lines` 共用 `N`、`N-M`、`-M`、`N-` 的逗号列表。`1-` 选中全部页。与 `range` 互斥 |
 | `range` | XLSX/XLS 表名或 A1 引用字符串，也可为非空数组。支持单格、矩形、整行及整列，图像与文本共享选区解析 |
 | `lines` | 从 1 开始，各资源独立应用 `N`、`N-M`、`-M`、`N-` 的逗号列表，排序、去重并裁剪前后文 |
-| `find` | 字符串、`{text, field?}` 或 `{regex, field?, normalize?}`。字面查询去除首尾空白，正则保留空白，长度均为 1–200 码点。可选工作簿字段为 `value`、`formula`、`comment`、`link`，默认匹配全部可搜字段。仅用于正文搜索 |
+| `find` | 字符串、`{text, field?}` 或 `{regex, field?, normalize?}`。字面查询去除首尾空白，正则保留空白，长度均为 1–200 码点。可选工作簿字段为 `value`、`formula`、`comment`、`link`，默认匹配全部可搜字段。`range="*"` 与 `find` 共同选择含隐藏表的全部工作表。Word、演示文稿和 PDF 的 `comment`、`link` 查询定位各自的 `comments.txt`、`links.txt`，搜索和上下文按这些叶的行号交付 |
 | `context` | 搜索前后文行数。整数双向生效，`{before?, after?}` 至少指定一侧，省略侧为 0。每侧范围为 0 至 `maxContextLines`（默认 2000） |
 | `limit` | 整个窗口的输出行数上限，含搜索前后文，最大值为 `readLimit` |
 | `recalculate` | XLS/XLSX 文本视图通过 Office 引擎重算公式并返回 `recalculated/` 路由结果 |

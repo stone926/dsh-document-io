@@ -1,3 +1,4 @@
+import { pdfStructurePolicy } from './pdf-native-policy.js';
 import { nodeWorkerLaunch } from './node-worker-launch.js';
 import { WorkerSupervisor } from './worker-supervisor.js';
 import type { DocumentConfig } from './service-types.js';
@@ -18,6 +19,8 @@ export class PdfWorker extends WorkerSupervisor {
     return super.request(op, { ...data, format: 'pdf', recoveryMode, config: {
       maxInputBytes, maxDocumentPages, maxArtifactBytes, maxViewBytes, readMaxLineLength, lineWidth,
       renderDpi, maxImagePixels, maxImageDimension, maxImageBytes, maxXmlTextChars,
+      ...pdfStructurePolicy(merged), pdfGlyphRunMin: merged.pdfGlyphRunMin,
+      pdfMaxWorkers: merged.pdfMaxWorkers, pdfPagesPerWorker: merged.pdfPagesPerWorker,
     } }, options);
   }
 }

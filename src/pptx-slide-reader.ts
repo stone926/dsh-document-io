@@ -66,6 +66,7 @@ interface Slide {
   furniture: PptxText[];
   equationPreviews: Map<PptxText, string>;
   paragraphPreviews: number;
+  links: Map<XmlNode, string>;
   structure: PptxStructure;
 }
 
@@ -215,24 +216,28 @@ export class PptxSlideReader {
 
   private hyperlinkResolver(slide: Slide): HyperlinkResolver {
     return (hlink: XmlNode) => {
+      const link = (target: string, external = false) => {
+        slide.links.set(hlink, target);
+        return external ? '[link ' + JSON.stringify(target) + ']' : '[link -> ' + target + ']';
+      };
       const action = get(hlink, 'action')?.trim() ?? '';
       const relId = qattr(hlink, R, 'id');
       const rel = relId ? slide.relationships.get(relId) : undefined;
       if (action.toLowerCase().startsWith('ppaction://hlinksldjump')) {
         const part = this.pkg.target(rel);
         const targetSlide = part ? this.pkg.directory.slideIndexByPart.get(part.toLowerCase()) : undefined;
-        return targetSlide !== undefined ? `[link -> slide ${targetSlide}]` : undefined;
+        return targetSlide !== undefined ? link('slide ' + targetSlide) : undefined;
       }
       const showJump = /^ppaction:\/\/hlinkshowjump\?jump=(nextslide|previousslide|firstslide|lastslide)$/iu.exec(action);
-      if (showJump) return `[link -> ${showJump[1]!.toLowerCase()}]`;
+      if (showJump) return link(showJump[1]!.toLowerCase());
       if (rel?.external && rel.target) {
         const target = cleanLinkTarget(rel.target);
-        if (target) return `[link ${JSON.stringify(target)}]`;
+        if (target) return link(target, true);
       }
       if (!rel?.external && rel?.part) {
         const part = this.pkg.target(rel);
         const targetSlide = part ? this.pkg.directory.slideIndexByPart.get(part.toLowerCase()) : undefined;
-        if (targetSlide !== undefined) return `[link -> slide ${targetSlide}]`;
+        if (targetSlide !== undefined) return link('slide ' + targetSlide);
       }
       return undefined;
     };
@@ -819,7 +824,7 @@ export class PptxSlideReader {
     const structure: PptxStructure = { schema: 'presentation-structure-v1', pages: { [page]: record }, texts: [], tables: [], pictures: [] };
     const slide: Slide = { page, slideNumber: page + this.pkg.directory.firstSlideNumber - 1,
       part, relationships, embeddedWords, styles, theme, bullets: new PptxSymbolAudit(this.compatibility.audit),
-      furniture: [], equationPreviews: new Map(), paragraphPreviews: 0, structure };
+      links: new Map(), furniture: [], equationPreviews: new Map(), paragraphPreviews: 0, structure };
     const tree = shapeTreeElement(root);
     const items: PptxItem[] = [];
     if (tree) {
@@ -905,6 +910,7 @@ export class PptxSlideReader {
     slide.bullets.finish();
     if (notes) items.push(notes);
     await this.comments(slide, items);
+    if (slide.links.size) record.links = [...slide.links.values()];
     for (const item of slide.furniture) items.push(item);
     return { page: record, structure, items, equationPreviews: slide.equationPreviews };
   }

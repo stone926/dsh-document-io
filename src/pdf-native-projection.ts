@@ -1,5 +1,6 @@
 import type { PdfLayout, PdfLineLocation } from './pdf-native-layout.js';
 import type { PdfiumBox, PdfiumCharacter } from './pdfium-engine.js';
+import { compactPdfGlyphRuns } from './pdf-native-glyph-readings.js';
 import { projectPdfLineText } from './pdf-native-line-text.js';
 import { pdfSourceLineOffsets, projectedPdfGlyphs } from './pdf-native-projected-glyphs.js';
 import type { PdfPanelLine } from './pdf-native-panels.js';
@@ -235,8 +236,11 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
     const styled = renderPdfInlineStyles(input, inlineStyles, lineHyphens(glyphs));
     if (inlineStyles.length) rules.push('inline-style-annotation');
     if (styled.sourceEscaped) rules.push('reserved-inline-style-marker');
-    for (const part of projectPdfLineText(styled.text, policy, Boolean(panels))) {
-      const partHyphens = !part.continued && styled.offsets.length && !part.rules.includes('expand-tabs')
+    const grouped = panels || inlineSourceRangesUtf16 || symbolControlDecoded ? styled.text
+      : compactPdfGlyphRuns(styled.text, glyphEvidence, policy.pdfGlyphRunMin);
+    if (grouped !== styled.text) rules.push('group-unresolved-font-codes');
+    for (const part of projectPdfLineText(grouped, policy, Boolean(panels))) {
+      const partHyphens = grouped === styled.text && !part.continued && styled.offsets.length && !part.rules.includes('expand-tabs')
         && !part.rules.includes('visible-control-escape') && !part.rules.includes('line-wrap')
         && !part.rules.includes('reserved-page-marker') && !part.rules.includes('reserved-panel-marker')
         ? styled.offsets.filter(offset => pdfSoftHyphenGlyph.test(part.value[offset] ?? ''))

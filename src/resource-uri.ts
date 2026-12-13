@@ -88,7 +88,8 @@ const IMAGE_OWNER = String.raw`(?:pages\/${INDEX}|slides\/${INDEX}|(?:recalculat
 
 export const RESOURCE_ROUTES: readonly RegExp[] = [
   routePattern(VERSION_HISTORY_ROUTE),
-  /^(reading|index|issues)\.txt$/,
+  /^(reading|index|issues|bookmarks|forms|comments|links)\.txt$/,
+  /^structure\.json$/,
   /^(data|source-map|diagnostics|provenance)\.json$/,
   /^original\.(doc|docx|ppt|pptx|xls|xlsx|pdf|epub|azw3|mobi)$/,
   /^objects\/index\.txt$/,
@@ -98,8 +99,8 @@ export const RESOURCE_ROUTES: readonly RegExp[] = [
   routePattern(String.raw`${WORD_STORY}\/(?:reading\.txt|${WORD_OBJECT})`),
   /^sections\/[1-9]\d*\/(reading\.txt|meta\.json)$/,
   /^recalculated\/(?:reading\.txt|index\.txt|issues\.txt|diagnostics\.json|source-map\.json|data\.json)$/,
-  /^pages\/[1-9]\d*\/(reading\.txt|source-map\.json|data\.json|diagnostics\.json)$/,
-  /^slides\/[1-9]\d*\/(reading\.txt|notes\.txt|source-map\.json|data\.json|diagnostics\.json)$/,
+  /^pages\/[1-9]\d*\/((?:reading|comments|links|forms)\.txt|source-map\.json|data\.json|diagnostics\.json)$/,
+  /^slides\/[1-9]\d*\/((?:reading|comments|links)\.txt|notes\.txt|source-map\.json|data\.json|diagnostics\.json)$/,
   /^(?:slides\/[1-9]\d*|body)\/tables\/[1-9]\d*\/(grid\.txt|data\.json|table\.html)$/,
   routePattern(String.raw`(?:slides\/${INDEX}|body|(?:recalculated\/)?sheets\/${INDEX})\/figures\/${INDEX}\/(?:meta\.json|${IMAGE_RESOURCE_LEAF_PATTERN})`),
   /^(?:slides\/[1-9]\d*\/)?embedded-documents\/(?:index\.txt|data\.json)$/,

@@ -42,6 +42,18 @@ export async function withDocumentView<T>(service: WorkspaceServices, input: Doc
       ? fixedSelection(selector.selections[0]!) : undefined,
     limit: request.limit, offset: plan.lines[0]!.start,
   };
+  if (caps.pdfFirstPageThreshold && request.defaultReading && input.format === 'pdf' && !input.resourceUri
+    && operation.kind === 'text' && selector.kind === 'resource' && !request.resume) {
+    return service.withReading(target, async access => {
+      const total = await access.pdfPageCount?.();
+      if (total && total >= caps.pdfFirstPageThreshold && total <= caps.maxDocumentPages) {
+        const paged: ViewPlan = { ...plan, selector: { kind: 'pages', intervals: [{ start: 1, end: Infinity }] } };
+        return bind({ kind: 'sequence', plan: paged, resources: documentResources(access, paged, input.resourceUri, caps) }, access);
+      }
+      const reading = await access.read({}, 1, caps.readLimit);
+      return bind({ kind: 'body', plan, reading }, reading);
+    });
+  }
   const contiguousTail = plan.lines.length === 1 && plan.lines[0]!.end === Infinity;
   if (isMultiple(selector) || !contiguousTail || (selector.kind === 'sheets' && !target.selection)
     || operation.kind === 'regex' || before || after || field || request.resume) {

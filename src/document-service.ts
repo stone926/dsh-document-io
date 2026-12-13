@@ -29,7 +29,7 @@ import { join, resolve, relative, sep } from 'node:path';
 import { workspacePaths, prepareWorkspaceCache } from './paths.js';
 import { ArtifactCache, SingleFlight, hashArtifact, readArtifact, readArtifactsWithin } from './cache.js';
 import { PdfWorker, sharePdfWorkers } from './pdf-worker-client.js';
-import { pdfProjectionPolicy } from './pdf-native-policy.js';
+import { pdfProjectionPolicy, pdfStructurePolicy } from './pdf-native-policy.js';
 import { OfficeWorker } from './office-worker-client.js';
 import { DocumentError, aborted, abortError } from './errors.js';
 import { validateResult } from './validate-result.js';
@@ -567,13 +567,13 @@ export class DocumentService {
 
   async pdfTextHealth(signal?: AbortSignal, recoveryMode = currentRecoveryMode(this.config.recoveryMode)): Promise<WorkerResult> {
     const worker = this.pdfTextWorker;
-    const policy = fingerprint([this.pdfTextProjectionPolicy(), recoveryMode, RECOVERY_POLICY_VERSION]);
+    const policy = fingerprint([this.pdfTextProjectionPolicy(), pdfStructurePolicy(this.config), recoveryMode, RECOVERY_POLICY_VERSION]);
     const generation = worker.generation ?? 0;
     const previous = this.nativeHealth.get(recoveryMode);
     if (previous?.generation === generation && previous.policy === policy) return previous.result;
     return this.nativeHealthFlights.run(`${generation}:${policy}`, async sharedSignal => {
       const result = await worker.request('health', { format: 'pdf', backend: 'pdf-text', recoveryMode,
-        config: { readMaxLineLength: this.config.readMaxLineLength, lineWidth: this.config.lineWidth } },
+        config: { ...pdfStructurePolicy(this.config), pdfGlyphRunMin: this.config.pdfGlyphRunMin, readMaxLineLength: this.config.readMaxLineLength, lineWidth: this.config.lineWidth } },
       { signal: sharedSignal, timeoutMs: this.config.metadataTimeoutMs });
       protocol(typeof result.pdfTextFingerprint === 'string' && result.pdfTextFingerprint.length > 0);
       protocol(fingerprint(result.projectionPolicy) === fingerprint(this.pdfTextProjectionPolicy()));
@@ -657,6 +657,8 @@ export class DocumentService {
           const op = args.page === undefined ? 'pdf_text_document' : 'pdf_text_page';
           const result = await worker.request(op, { source: snapshot.file, outputDir: snapshot.outputDir, format: 'pdf', parserFingerprint: health.pdfTextFingerprint, recoveryMode,
             ...(args.page === undefined ? {} : { page: args.page }), config: { maxInputBytes: this.config.maxInputBytes,
+              ...pdfStructurePolicy(config), pdfGlyphRunMin: config.pdfGlyphRunMin, pdfMaxWorkers: config.pdfMaxWorkers, pdfPagesPerWorker: config.pdfPagesPerWorker,
+              maxXmlTextChars: config.maxXmlTextChars,
               maxDocumentPages: this.config.maxDocumentPages, maxArtifactBytes: this.config.maxArtifactBytes, maxViewBytes: this.config.maxViewBytes,
               readMaxLineLength: this.config.readMaxLineLength, lineWidth: this.config.lineWidth } },
           { signal: sharedSignal, timeoutMs: this.config.pdfTextTimeoutMs });

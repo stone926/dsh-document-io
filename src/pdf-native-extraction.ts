@@ -14,7 +14,7 @@ import { PDF_DECLARATION_PACKAGE, pdfDeclarationDistribution, pdfDeclarationPack
 import { hasInvalidUtf16, pdfPageDiagnostics } from './pdf-native-diagnostics.js';
 import type { PdfCharacterCounts, PdfDiagnosticAlert, PdfSemanticQuality } from './pdf-native-diagnostics.js';
 import { layoutNativePdfPage } from './pdf-native-layout.js';
-import { pdfProjectionPolicy } from './pdf-native-policy.js';
+import { pdfProjectionPolicy, pdfStructurePolicy } from './pdf-native-policy.js';
 import type { PdfNativeConfig, PdfProjectionPolicy } from './pdf-native-policy.js';
 import { projectNativePdfPage } from './pdf-native-projection.js';
 import type { PdfLineMapping } from './pdf-native-projection.js';
@@ -46,7 +46,7 @@ const bufferSha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).d
 
 async function implementationDigest() {
   const directory = new URL('./', import.meta.url);
-  const modules = (await readdir(directory)).filter(name => /^(?:pdf-worker|pdf-native-.+|pdfium-engine(?:-.+)?|pdfium-(?:wasm|linux)-fonts|pdfium-system-font-files|font-(?:sfnt|charset|catalog|pua(?:-.+)?|cmap|post|glyph-names)|symbol-maps|unicode-text)\.js$/.test(name)).sort();
+  const modules = (await readdir(directory)).filter(name => /^(?:pdf-worker|pdf-structure|pdf-native-.+|pdfium-engine(?:-.+)?|pdfium-(?:wasm|linux)-fonts|pdfium-system-font-files|font-(?:sfnt|charset|catalog|pua(?:-.+)?|cmap|post|glyph-names)|symbol-maps|unicode-text)\.js$/.test(name)).sort();
   const hash = createHash('sha256');
   for (const name of modules) hash.update(`${name}\0`).update(await readFile(new URL(name, directory)));
   const parser = await resolvedPackage(PDF_DECLARATION_PACKAGE, fileURLToPath(pdfDeclarationPackageEntry()));
@@ -72,7 +72,7 @@ export async function nativePdfHealth(config: PdfNativeConfig = {}) {
   })]);
   const textPolicy = { version: TEXT_SCHEMA, extractor: 'pdfium', method: 'FPDFText_GetText', sort: false,
     recoveryMode: currentRecoveryMode(), recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
-    declarations: 'pdf-source-declarations-v1', rasterRegions: 'bounded soft-mask geometry near native text',
+    structures: pdfStructurePolicy(config), declarations: 'pdf-source-declarations-v1', rasterRegions: 'bounded soft-mask geometry near native text',
     vectorRegions: 'bounded page-space path geometry and diagram topology',
     missingRangeGlyphs: 'recover indexed Unicode or mark unknown', clip: 'page and graphics-state bounds, including rotated pages',
     order: 'evidenced-framed-panels-horizontal-flow-numbered-list-form-labels-or-native-body-with-evidenced-marginal-lines', puaPolicy: pdfPuaPolicy(),
@@ -107,9 +107,10 @@ async function appendReading(files: PdfNativeArtifacts, rows: Iterable<[string, 
   return lineCount;
 }
 
-const PARALLEL_PAGE_THRESHOLD = 120;
-const MIN_PAGES_PER_WORKER = 60;
-const MAX_CHUNK_WORKERS = 6;
+export function pdfParallelism(pageCount: number, config: PdfNativeConfig, available = availableParallelism()) {
+  const pages = config.pdfPagesPerWorker ?? DEFAULT_CONFIG.pdfPagesPerWorker;
+  return Math.max(1, Math.min(config.pdfMaxWorkers ?? DEFAULT_CONFIG.pdfMaxWorkers, available, Math.floor(pageCount / pages)));
+}
 
 interface ExtractedPageRecord {
   page: number;
@@ -401,6 +402,7 @@ export async function extractNativePdf(source: string, outputDir: string, config
     if (page !== undefined && (!Number.isSafeInteger(page) || page < 1 || page > pageCount)) {
       throw pdfTextError('PAGE_OUT_OF_RANGE', `Page must be from 1 to ${pageCount}.`);
     }
+    const structure = document.structure?.(config);
     const selection = page === undefined ? { kind: 'all' } : { kind: 'pages', pages: [page] };
     files = await PdfNativeArtifacts.create(outputDir, maxArtifactBytes, maxViewBytes);
     const rawPrefix = JSON.stringify({ schema: TEXT_SCHEMA, pageCount, selection }).slice(0, -1);
@@ -438,9 +440,7 @@ export async function extractNativePdf(source: string, outputDir: string, config
       checkedPages++;
     };
 
-    const parallelism = page === undefined && pageCount >= PARALLEL_PAGE_THRESHOLD
-      ? Math.min(MAX_CHUNK_WORKERS, availableParallelism(), Math.floor(pageCount / MIN_PAGES_PER_WORKER))
-      : 1;
+    const parallelism = page === undefined ? pdfParallelism(pageCount, config) : 1;
 
     if (parallelism >= 2) {
       const sharedBytes = new SharedArrayBuffer(bytes.byteLength);
@@ -552,7 +552,7 @@ export async function extractNativePdf(source: string, outputDir: string, config
     await files.append(names.sourceMap, `],"totalLines":${totalLines}}`);
     const summary = JSON.stringify({ semanticQuality, counts, alerts }).slice(1);
     await files.append(names.diagnostics, `],${summary}`);
-    await files.append(names.pageIndex, JSON.stringify({ schema: 'pdf-page-index-v1', pageCount, totalLines, selection, pages: entries }));
+    await files.append(names.pageIndex, JSON.stringify({ schema: 'pdf-page-index-v1', pageCount, totalLines, selection, pages: entries, structure }));
 
     const metadata = { format: 'pdf', representation, sealed: true, processing: 'complete', sourceSha256,
       parserFingerprint: backend.pdfTextFingerprint, pdfTextFingerprint: backend.pdfTextFingerprint, serializerVersion: backend.serializerVersion,

@@ -30,6 +30,7 @@ export interface ViewPlan extends Filter {
 }
 
 export interface WindowRequest {
+  defaultReading?: boolean;
   limit?: number;
   resume?: string;
 }
@@ -46,11 +47,15 @@ function structuralSelection(args: TextQuery, caps: AdapterCaps): Selector {
     if (intervals.at(-1)!.end !== Infinity) pageNumbers(intervals, caps.maxDocumentPages);
     return { kind: 'pages', intervals, single: intervals.length === 1 && first.start === first.end ? first.start : undefined };
   }
+  if (args.range === '*') {
+    if (args.find === undefined) invalid('range="*" searches all worksheets including hidden ones and requires find');
+    return { kind: 'sheets', selections: [{ allSheets: true }] };
+  }
   return args.range === undefined ? { kind: 'resource' } : { kind: 'sheets', selections: parseReferences(args.range, caps) };
 }
 
 export function isMultiple(selector: Selector): boolean {
-  return selector.kind === 'pages' ? selector.single === undefined : selector.kind === 'sheets' && selector.selections.length > 1;
+  return selector.kind === 'pages' ? selector.single === undefined : selector.kind === 'sheets' && (selector.selections.length > 1 || selector.selections[0]?.allSheets === true);
 }
 
 export function planView(args: TextQuery, caps: AdapterCaps): ViewPlan {

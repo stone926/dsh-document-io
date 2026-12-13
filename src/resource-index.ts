@@ -1,3 +1,6 @@
+import type { PdfStructure } from './pdf-structure.js';
+import { bookmarkLine, structureReferences } from './pdf-structure-reading.js';
+
 import { diagnosticWriter } from './diagnostic-text.js';
 import type { LineBlock, WorkbookIR, WorksheetReading } from './grid-types.js';
 import type {
@@ -441,6 +444,7 @@ export function buildPdfIndex(
   readingLines: readonly string[],
   diagnostics: { pages: { page: number; semanticQuality: string; alerts: { code: string; message: string; params?: Record<string, string | number> }[] }[] },
   uri: (route: string) => string,
+  structure?: PdfStructure,
 ): TextResource {
   const byPage = new Map(diagnostics.pages.map(p => [p.page, p]));
   const noTextPages = diagnostics.pages.filter(p => p.alerts.some(a => a.code === 'PDF_NO_NATIVE_TEXT')).length;
@@ -466,6 +470,21 @@ export function buildPdfIndex(
   addRef('diagnostics.json', 'PDF diagnostics', 'data', lines.length);
   addRef('source-map.json', 'PDF source map', 'data', lines.length);
   addRef('data.json', 'PDF native text', 'data', lines.length);
+  if (structure) {
+    for (const item of structureReferences(structure, uri)()) {
+      const route = item.uri!.split('/').at(-1)!;
+      lines.push('- ' + item.label + ' — ' + route);
+      addRef(route, item.label, 'text', lines.length);
+    }
+    lines.push('- PDF navigation and annotation records — structure.json');
+    addRef('structure.json', 'PDF navigation and annotations', 'data', lines.length);
+    if (structure.incomplete) lines.push('[Partial PDF structure: some records were unavailable or exceeded the inspection budget.]');
+    if (structure.bookmarks.length) lines.push('[Bookmarks]');
+    for (const item of structure.bookmarks) {
+      lines.push(bookmarkLine(item));
+      if (item.page) addRef('pages/' + item.page + '/reading.txt', item.title, 'text', lines.length);
+    }
+  }
   lines.push('[Pages] (text: pages/<N>/reading.txt | visual: pages/<N>/image.png or view="image", pages="<N>")');
   for (const entry of pageIndex.pages) {
     const diag = byPage.get(entry.page);

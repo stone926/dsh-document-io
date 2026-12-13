@@ -10,14 +10,14 @@ import { FORMULA_LEGEND_NOTE_CODE, readingNotes, notesInWindow, selectNotes, ren
 import { conversionNotice } from './disclosed.js';
 import { WORD_LAYOUT_FIELD } from './header.js';
 import { needsWordLayoutNote } from '../word-image-routes.js';
-import { selectRelated, relatedInWindow, renderRelated } from './related.js';
+import { renderExplore, selectRelated, relatedInWindow, renderRelated } from './related.js';
 import { fitReadingExcerpt } from './excerpt.js';
 import { escapeReadingLine, numberedLineBytes } from './text.js';
 import { renderView } from './view.js';
 import type { DocumentDisclosureFlags } from './window.js';
 
 type Evidence = Pick<WindowCandidate, 'source' | 'route' | 'root' | 'alerts' | 'facts' | 'part' | 'units' | 'diagnosticsRoute'>
-  & Partial<Pick<WindowCandidate, 'references'>>;
+  & Partial<Pick<WindowCandidate, 'references' | 'explore'>>;
 
 interface Draft {
   path: string;
@@ -30,8 +30,8 @@ interface Draft {
 function groupOf(leaf: TextLeaf, lines: ViewLine[]): Draft {
   const result: Draft = { path: leaf.path, index: leaf.index, total: leaf.totalLines, lines };
   if (leaf.kind === 'document') {
-    const { source, route, root, alerts, facts, part, units, diagnosticsRoute, references } = leaf.reading;
-    result.evidence = { source, route, root, alerts, facts, part, units, diagnosticsRoute, references };
+    const { source, route, root, alerts, facts, part, units, diagnosticsRoute, references, explore } = leaf.reading;
+    result.evidence = { source, route, root, alerts, facts, part, units, diagnosticsRoute, references, explore };
   }
   return result;
 }
@@ -61,6 +61,10 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
     if (shown.has(key) || disclosure?.seenNotice?.(route, note)) return;
     group.notes.push(note);
     shown.add(key);
+  }
+  if (evidence.source.format === 'pdf' && plan.operation.kind === 'text' && lines[0]?.number === 1) {
+    const explore = renderExplore(evidence.explore);
+    if (explore) once(route + ':explore', explore);
   }
   if (needsWordLayoutNote(route, lines[0])) shown.add('layout');
   if (facts.converted) once('conversion', conversionNotice(facts.converted));
@@ -146,7 +150,12 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
       if (leaf.kind === 'document' && lines.length) bytes += Buffer.byteLength(leaf.reading.route) + 24;
     }
     if (pending) break;
-    if (leaf.kind === 'document' && leaf.hasNext && (count >= limit || slots >= caps.readLimit || bytes >= target)) {
+    const longPdf = leaf.kind === 'document' && leaf.reading.source.format === 'pdf' && caps.pdfFirstPageThreshold > 0
+      && (leaf.reading.facts.unitTotal ?? 0) >= caps.pdfFirstPageThreshold && plan.operation.kind === 'text'
+      && plan.selector.kind === 'pages' && plan.selector.intervals.length === 1 && plan.selector.intervals[0]!.end === Infinity
+      && plan.selector.intervals[0]!.start === 1 && options.limit === undefined && (options.defaultReading || !!options.resume);
+    if (leaf.kind === 'document' && leaf.hasNext && (count >= limit || slots >= caps.readLimit || bytes >= target
+      || longPdf && drafts.length >= caps.pdfWindowPages)) {
       pending = { leaf: leaf.index + 1, line: 1 };
       stop = count >= limit ? 'limit' : 'window';
       break;

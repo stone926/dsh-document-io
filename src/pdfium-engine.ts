@@ -8,7 +8,7 @@ import type { PdfiumRuntime } from './pdfium-engine-runtime.js';
 import { displayBox, intersectsBox, pageTextGeometry, retainPageCharacters, type PdfiumClip, type PdfiumImageObject } from './pdfium-engine-clip.js';
 import { openPdfiumDocumentHandle, pdfiumPageGeometry, type PdfiumBox } from './pdfium-engine-document.js';
 import type { PdfFontTrustIssue } from './pdf-native-declaration-objects.js';
-import type { PdfDeclarationPage } from './pdf-native-declaration-source.js';
+import type { PdfDeclarationPage, PdfDeclarationSource } from './pdf-native-declaration-source.js';
 import { bindPdfDeclarations, hasGlyphDeclaration } from './pdf-native-declaration-bind.js';
 import { structureDeclarationIssues, type PdfLogicalReading } from './pdf-native-declaration-reading.js';
 import { PdfiumDeclarationObjects, type PdfiumMaskedPaint } from './pdfium-engine-objects.js';
@@ -69,6 +69,7 @@ export interface PdfiumPage extends PdfLogicalReading {
 export interface PdfiumDocument {
   pageCount: number;
   hasDeclarationSource?: boolean;
+  structure?: PdfDeclarationSource['structure'];
   readPage(page: number, maxCharacters?: number): PdfiumPage;
   close(): void;
 }
@@ -86,6 +87,7 @@ export async function openPdfiumDocument(bytes: Uint8Array, password?: string, s
     return {
       pageCount: document.pageCount,
       hasDeclarationSource: source !== undefined,
+      structure: source?.pageCount === document.pageCount ? source.structure : undefined,
       readPage(page, maxCharacters) {
         return document.withPage(page, handle => readPage(document.runtime, handle, page,
           maxCharacters ?? DEFAULT_PAGE_CHARACTERS,

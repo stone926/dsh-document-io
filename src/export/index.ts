@@ -7,6 +7,7 @@ import { RECALCULATED_WORKBOOK } from '../workbook-routes.js';
 import { fail } from '../resource-projection-utils.js';
 import { defaultAssetsEnabled, exportCategoryFor, isExportFormat, supportsAssets, supportsRecalculateFormat } from './capabilities.js';
 import { assertExportTotalBudget } from './package.js';
+import { producePdfPages } from './producers/pdf-pages.js';
 import { produceOfficeConversion } from './producers/convert.js';
 import { produceContentExtract, type ExtractOwner } from './producers/extract.js';
 import { produceRawExport } from './producers/raw.js';
@@ -40,7 +41,8 @@ export async function prepareDocumentExport(owner: ExtractOwner, args: ServiceAr
   if (args.pages !== undefined && args.selection?.sheet) {
     fail('INVALID_ARGUMENT', 'pages and sheet/range are mutually exclusive.');
   }
-  if ((category === 'convert' || category === 'raw') && (args.pages !== undefined || args.selection?.sheet || args.selection?.range)) {
+  const pdfSelection = format === 'pdf' && args.format === 'pdf';
+  if ((category === 'convert' || category === 'raw') && ((!pdfSelection && args.pages !== undefined) || args.selection?.sheet || args.selection?.range)) {
     fail('INVALID_ARGUMENT', `${format} export cannot be combined with pages, sheet, or range.`);
   }
 
@@ -76,7 +78,10 @@ async function produceBoundExport(owner: ExtractOwner, bound: BoundResource, for
   const evidenceLinkPrefix = boundArgs.evidenceLinkPrefix ?? 'evidence';
 
   let prepared: PreparedExport;
-  if (isOfficeConversionFormat(format)) {
+  if (format === 'pdf' && boundArgs.format === 'pdf') {
+    prepared = await producePdfPages(owner, bound, requestedRoute);
+  } else if (isOfficeConversionFormat(format)) {
+    if (boundArgs.pages !== undefined) fail('INVALID_ARGUMENT', 'Office conversion exports the entire document.');
     const allowedRoute = requestedRoute === undefined
       || requestedRoute === 'reading.txt'
       || (isWorkbook(boundArgs.format) && requestedRoute === `${RECALCULATED_WORKBOOK}reading.txt`);

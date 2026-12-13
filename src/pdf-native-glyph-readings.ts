@@ -16,6 +16,40 @@ export function pdfUnknownGlyphMarker(sourceCode: string): string {
   return `[?0x${sourceCode}]`;
 }
 
+// Only group runs whose markers and source evidence agree one for one.
+// In particular a literal marker in source text must never become a glyph.
+export function compactPdfGlyphRuns(line: string, readings: readonly PdfGlyphReading[] | undefined, minimum: number) {
+  if (!minimum || !readings || readings.length < minimum) return line;
+  const glyphs = readings.filter(glyph => glyph.reason === 'unresolved-font-code');
+  if (glyphs.length < minimum) return line;
+  const markers = Array.from(line.matchAll(/\[\?0x([0-9A-F]{2,8})\]/gu));
+  if (markers.length !== glyphs.length || markers.some((m, i) => m[1] !== glyphs[i]!.source.sourceCode)) return line;
+  const parts: string[] = [];
+  let cursor = 0;
+  for (let start = 0; start < markers.length;) {
+    let end = start + 1;
+    for (; end < markers.length; end++) {
+      const previous = glyphs[end - 1]!, next = glyphs[end]!;
+      const a = previous.source, b = next.source;
+      if (previous.sourceLine !== next.sourceLine || previous.reason !== 'unresolved-font-code'
+        || previous.sourceOffsetUtf16 + previous.backendText.length !== next.sourceOffsetUtf16
+        || a.fontId !== b.fontId || a.streamId !== b.streamId || a.invocation !== b.invocation || a.offset !== b.offset
+        || markers[end - 1]!.index + markers[end - 1]![0].length !== markers[end]!.index) break;
+    }
+    if (end - start >= minimum && end > start + 1) {
+      const codes = markers.slice(start, end).map(match => match[1]).join(' ');
+      const combined = '[?' + (end - start) + ' hex codes: ' + codes + ']';
+      const after = markers[end - 1]!.index + markers[end - 1]![0].length;
+      if (combined.length < after - markers[start]!.index) {
+        parts.push(line.slice(cursor, markers[start]!.index), combined);
+        cursor = after;
+      }
+    }
+    start = end;
+  }
+  return cursor ? parts.join('') + line.slice(cursor) : line;
+}
+
 export function pdfGlyphReadings(text: string, characters: readonly PdfiumCharacter[] | undefined): PdfGlyphReading[] {
   const byOffset = new Map<number, PdfGlyphFinding>();
   let offset = 0;

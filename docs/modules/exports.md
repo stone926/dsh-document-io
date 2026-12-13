@@ -14,7 +14,7 @@
 
 | 类别 | `format` | 合法单文件扩展名 | 输出语义与适用范围 |
 | --- | --- | --- | --- |
-| **文档转换（`convert`）** | `pdf`、`docx`、`odt`、`xlsx`、`ods`、`pptx`、`odp` | 与格式同名（`.pdf` 等） | 通过 `ctx.officeKit` 转换整份 Office 文档并校验容器与文件头（Word → `pdf`/`docx`/`odt`；Excel → `pdf`/`xlsx`/`ods`；PowerPoint → `pdf`/`pptx`/`odp`）；缺失字体记入 `notes`；拒绝与 `pages`/`sheet`/`range`/`assets`/`dpi` 组合 |
+| **文档转换（`convert`）** | `pdf`、`docx`、`odt`、`xlsx`、`ods`、`pptx`、`odp` | 与格式同名（`.pdf` 等） | 通过 `ctx.officeKit` 转换整份 Office 文档并校验容器与文件头（Word → `pdf`/`docx`/`odt`；Excel → `pdf`/`xlsx`/`ods`；PowerPoint → `pdf`/`pptx`/`odp`）；缺失字体记入 `notes`。PDF 源配合 `pages` 或单页阅读 URI 时，[pdf-pages.ts](../../src/export/producers/pdf-pages.ts) 使用 PDFium 在隔离进程中导入所选物理页并重新打开输出校验页数及可读性，结果带有文档级书签、签名、表单和跨页链接提示 |
 | **结构提取（`extract`）** | `text`、`markdown`、`html`、`json`、`csv`、`tsv` | `.txt`、`.md`/`.markdown`、`.html`/`.htm`、`.json`、`.csv`、`.tsv` | 输出完整干净正文/结构（不向正文拼接诊断文本）；HTML 使用完整 HTML5 壳层；`csv`/`tsv` 适用于工作簿、单张工作表/选区或任意格式（含 Word、演示稿与电子书）的单张表格资源；电子书 `html` 输出离线多章 `index.html` + `chapters/*.html` |
 | **视觉渲染（`render`）** | `png` | `.png` | 经 `DocumentResources.renderBatch` 批量光栅化页图、幻灯片图、工作表区域图或导出图像叶（支持 `dpi` 24–600）；省略 `pages` 与 `sheet`/`range` 时在 `maxDocumentPages` 与 `maxArtifactBytes` 预算内渲染整篇或全部可见工作表；命名统一为 `page-0001.png`（PDF/Word/Excel 打印页）、`slide-0001.png`（PPT/PPTX）、`sheet-01[-range].png`（工作表区域）、`image.png`（单图叶）；不要求视觉模型路由 |
 | **原始提取（`raw`）** | `original`、`xml` | `original`：源文档或嵌入对象实际扩展名；`xml`：`.xml` | `original` 对所有格式导出源文档、历史版本 `/versions/N/` 或嵌入文档 `/embedded/<name>/` 的原始字节；`xml` 导出 Word 对象的命名空间完整 `source.xml` 子树 |

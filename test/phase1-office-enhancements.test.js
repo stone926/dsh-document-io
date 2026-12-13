@@ -15,7 +15,9 @@ import { apply as applyFs, Config as FsConfig } from '@deepseek-ai/dsh-tool-fs';
 import { apply as applyEditor } from '@deepseek-ai/dsh-tool-str-replace-editor';
 import { ToolRuntime, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
-import { zipSync, strToU8 } from 'fflate';
+import { pdfWithStructure } from './pdf-structure-fixture.js';
+import { docx, R, W, relationships } from './word-docx-fixture.js';
+import { zipSync, strToU8, unzipSync } from 'fflate';
 import sharp from 'sharp';
 import { assertDocioRead, exportV6Schema, readV5Schema } from '../dist/contracts.js';
 import { mountAdapters } from '../dist/host/mount.js';
@@ -329,6 +331,12 @@ test('multi-sheet views respect workbook order, field boundaries, revisions and 
   assert.doesNotMatch(formula.content[0].text, /hidden or unselected not searched/u);
   const value = await h.call('read', { ...args, find: { text: 'A1', field: 'value' } });
   assert.deepEqual(value.value.groups.flatMap(group => group.lines), []);
+  const all = await h.call('read', { file_path, range: '*', find: { text: '99', field: 'value' } });
+  assert.equal(all.isError, false, JSON.stringify(all.error));
+  assert.equal(all.value.groups.length, 2);
+  assert.match(all.value.groups[1].file_path, /sheets\/2\/reading.txt$/);
+  assert.match(all.value.groups[1].lines[0].text, /A1=99/);
+  assert.equal((await h.call('read', { file_path, range: '*' })).isError, true);
   const noCross = await h.call('read', { ...args, find: { regex: '5.*A1' } });
   assert.deepEqual(noCross.value.groups.flatMap(group => group.lines), []);
   assert.equal((await h.call('read', { ...args, range: ['Sheet1', 'Unknown'], limit: 1 })).isError, true);
@@ -679,4 +687,115 @@ test('export converts Office documents, recalculates workbooks, validates output
     'content.xml': strToU8('<!DOCTYPE foo><doc/>'),
   }));
   await assert.rejects(validateOpenDocument(badOdf, 'ods'), { code: 'DOCUMENT_INVALID_OUTPUT' });
+});
+
+test('PDF outline and structured leaf searches bind to physical pages and ignore unrelated body text', async t => {
+  const h = await hostHarness(t);
+  const file_path = 'agenda.pdf';
+  await writeFile(join(h.directory, file_path), await pdfWithStructure());
+  const comments = await h.call('read', { file_path, find: { text: 'Tuesday', field: 'comment' }, context: 1 });
+  assert.equal(comments.isError, false, JSON.stringify(comments.error));
+  assert.match(comments.value.groups[0].file_path, /\/versions\/1\/comments\.txt$/);
+  assert.match(comments.content[0].text, /Tuesday deadline/);
+  assert.match(comments.content[0].text, /reply to .*Confirm time/);
+  assert.doesNotMatch(comments.content[0].text, /Tuesday body|example\.org/);
+  const root = comments.value.groups[0].file_path.replace(/comments\.txt$/, '');
+  const forms = await h.call('read', { file_path: root + 'forms.txt' });
+  assert.match(forms.content[0].text, /Complete = \[x\] Yes/);
+  assert.match(forms.content[0].text, /Other = \[ \]/);
+  assert.match(forms.content[0].text, /Party\.Name = 张三/);
+  assert.match(forms.content[0].text, /Options = A, B/);
+  assert.doesNotMatch(forms.content[0].text, /secret-value/);
+  const links = await h.call('read', { file_path, pages: '1-2', find: { regex: '^https:', field: 'link' } });
+  assert.equal(links.isError, false, JSON.stringify(links.error));
+  assert.equal(links.value.groups[0].lines.length, 1);
+  assert.equal(links.value.groups[1].lines.length, 0);
+  assert.match(links.content[0].text, /example.org\/Tuesday/);
+  const index = await h.call('read', { file_path: root + 'index.txt' });
+  assert.match(index.content[0].text, /  - 讨论 — pages\/2\/reading.txt/);
+  const outline = await h.call('read', { file_path, view: 'outline' });
+  assert.match(outline.content[0].text, /3: \[page 2\].*讨论/);
+  assert.match(outline.content[0].text, /5: \[page 3\].*Conclusion/);
+  const records = await h.call('read', { file_path: root + 'structure.json' });
+  assert.doesNotMatch(records.content[0].text, /no-script|secret-value/);
+  assert.match(records.content[0].text, /"destination": 2/);
+});
+
+test('Word and presentation semantic searches read relationship and comment records only', async t => {
+  const h = await hostHarness(t);
+  const target = 'https://example.org/notes';
+  const word = docx('<w:p><w:hyperlink r:id="web"><w:r><w:t>site</w:t></w:r></w:hyperlink>'
+    + '<w:r><w:t>ordinary notes [link fake]</w:t><w:commentReference w:id="1"/></w:r></w:p>', {
+    rels: [['web', R + 'hyperlink', target, true], ['comments', R + 'comments', 'comments.xml']],
+    extra: { 'word/comments.xml': '<w:comments xmlns:w="' + W + '"><w:comment w:id="1" w:author="Ann"><w:p><w:r><w:t>check notes</w:t></w:r></w:p></w:comment></w:comments>' },
+    contentTypes: { 'word/comments.xml': 'application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml' },
+  });
+  await writeFile(join(h.directory, 'sample.docx'), word);
+  const ppt = unzipSync(makePptx([{ text: 'ordinary notes' }, { text: 'no link' }]));
+  const slide = 'ppt/slides/slide1.xml';
+  ppt[slide] = strToU8(new TextDecoder().decode(ppt[slide]).replace('<a:r>', '<a:r><a:rPr><a:hlinkClick xmlns:r="' + R.slice(0, -1) + '" r:id="web"/></a:rPr>'));
+  ppt['ppt/slides/_rels/slide1.xml.rels'] = strToU8(relationships([
+    ['web', R + 'hyperlink', target, true], ['comments', R + 'comments', '../comments/comment1.xml'],
+  ]));
+  ppt['ppt/comments/comment1.xml'] = strToU8('<p:cmLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cm idx="1"><p:text>check notes</p:text></p:cm></p:cmLst>');
+  await writeFile(join(h.directory, 'sample.pptx'), zipSync(ppt));
+  for (const request of [{ file_path: 'sample.docx' }, { file_path: 'sample.pptx', pages: '1' }, { file_path: 'sample.pptx' }]) {
+    for (const field of ['comment', 'link']) {
+      const response = await h.call('read', { ...request, find: { text: 'notes', field } });
+      assert.equal(response.isError, false, JSON.stringify(response.error));
+      const rows = response.value.groups.flatMap(group => group.lines);
+      assert.equal(rows.length, 1, response.content[0].text);
+      assert.ok(rows[0].text.includes(field === 'link' ? target : 'check notes'), rows[0].text);
+      assert.doesNotMatch(rows[0].text, /ordinary/);
+    }
+  }
+});
+
+test('long PDF defaults resume at physical pages while explicit lines, search and outline retain global numbering', async t => {
+  const h = await hostHarness(t, { config: { pdfFirstPageThreshold: 3, pdfWindowPages: 1, pdfMaxWorkers: 1 } });
+  const file_path = 'long.pdf';
+  await writeFile(join(h.directory, file_path), await pdfWithStructure());
+  const first = await h.call('read', { file_path });
+  assert.equal(first.isError, false, JSON.stringify(first.error));
+  assert.equal(first.value.groups.length, 1);
+  assert.equal(first.value.window.next.pages, '1-');
+  assert.match(first.content[0].text, /bookmarks\.txt/);
+  const second = await h.call('read', first.value.window.next);
+  assert.equal(second.value.groups[0].part.index, 2);
+  assert.match(second.content[0].text, /Second page/);
+  const end = await h.call('read', second.value.window.next);
+  assert.equal(end.value.groups[0].part.index, 3);
+  assert.equal(end.value.window.next, null);
+  const explicit = await h.call('read', { file_path, lines: '4-4' });
+  assert.match(explicit.content[0].text, /4: Second page/);
+  const find = await h.call('read', { file_path, find: 'Third' });
+  assert.match(find.content[0].text, /6: Third page/);
+  const outline = await h.call('read', { file_path, view: 'outline' });
+  assert.match(outline.content[0].text, /5: \[page 3\].*Conclusion/);
+});
+
+test('PDF export copies native pages in canonical order and validates selectors and publication', async t => {
+  const h = await hostHarness(t);
+  const file_path = 'book.pdf';
+  const bytes = await makePdf(['One', 'Two', 'Three', 'Four']);
+  const source = join(h.directory, file_path);
+  await writeFile(source, bytes);
+  const input = { file_path, format: 'pdf', pages: '4,2,4-', output: 'selected.pdf' };
+  const exported = await h.call('export', input);
+  assert.equal(exported.isError, false, JSON.stringify(exported.error));
+  assert.equal(exported.value.pageCount, 2);
+  assert.match(exported.content[0].text, /cross-page links/);
+  const pdf = await PDFDocument.load(await readFile(exported.value.file.path));
+  assert.equal(pdf.getPageCount(), 2);
+  const read = await h.call('read', { file_path: 'selected.pdf' });
+  assert.deepEqual(read.value.lines.map(row => row.text), ['[page 1]', 'Two', '[page 2]', 'Four']);
+  const single = await h.call('export', { file_path: 'docio://book.pdf/versions/1/pages/2/reading.txt', format: 'pdf', output: 'one.pdf' });
+  assert.equal(single.isError, false, JSON.stringify(single.error));
+  assert.equal(single.value.pageCount, 1);
+  for (const pages of ['0', '5', '1-5', undefined]) {
+    const result = await h.call('export', { ...input, pages, output: 'invalid.pdf' });
+    assert.equal(result.isError, true);
+  }
+  assert.equal((await h.call('export', input)).isError, true);
+  assert.deepEqual(await readFile(source), bytes);
 });

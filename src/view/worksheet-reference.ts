@@ -12,6 +12,7 @@ type Axis = { kind: 'rows' | 'columns'; start: string; end: string };
 // Only closed, sheet-qualified selections can become resource routes. Open axes
 // and implicit sheets stay in the view until the workbook revision is bound.
 export interface WorksheetReference {
+  allSheets?: true;
   sheet?: string;
   range?: string;
   axis?: Axis;
@@ -25,7 +26,8 @@ export function sheetReference(name: string): string {
     ? name : "'" + name.replaceAll("'", "''") + "'";
 }
 
-export function formatReference({ sheet, range, axis }: WorksheetReference): string {
+export function formatReference({ sheet, range, axis, allSheets }: WorksheetReference): string {
+  if (allSheets) return '*';
   const address = axis ? axis.start + ':' + axis.end : range;
   return sheet === undefined ? address! : sheetReference(sheet) + (address ? '!' + address : '');
 }
