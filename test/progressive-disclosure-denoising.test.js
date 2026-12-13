@@ -4,11 +4,11 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Context, Service } from '@deepseek-ai/cordis';
-import { SessionStore } from '@deepseek-ai/dsh-session';
+import { createSession, forkSession } from './session-fixture.js';
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
 import { createScope } from '@deepseek-ai/dsh-scope';
 import { ToolRuntime } from '@deepseek-ai/dsh-tools';
-import { apply as applyNativeExecutor } from '@deepseek-ai/dsh-tool-executor-native';
+import { apply as applyNativeRegistry } from '@deepseek-ai/dsh-tool-registry-native';
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt';
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
 import { LocalAttachmentStore } from '@deepseek-ai/dsh-attachment-local';
@@ -33,10 +33,9 @@ async function createLoggedHost(t, configOverrides = {}) {
   await mkdir(dshHome, { recursive: true });
 
   const ctx = new Context();
-  const sessions = new SessionStore(ctx);
-  new SystemPrompt(ctx, {});
+  new SystemPrompt(ctx, SystemPrompt.Config({}));
   new ToolRuntime(ctx);
-  applyNativeExecutor(ctx);
+  applyNativeRegistry(ctx);
   new LocalFileSystem(ctx, LocalFileSystem.Config({ cwd: workspace }));
   new LocalAttachmentStore(ctx, LocalAttachmentStore.Config({ dshHome }));
 
@@ -72,7 +71,7 @@ async function createLoggedHost(t, configOverrides = {}) {
 
   let turnCounter = 0;
   const makeAgent = (id, session) => {
-    const owned = session ?? sessions.create(id, { meta: { cwd: workspace } });
+    const owned = session ?? createSession(id, { cwd: workspace });
     const agent = {
       session: owned,
       options: { provider: 'test', model: 'vision' },
@@ -115,7 +114,7 @@ async function createLoggedHost(t, configOverrides = {}) {
     return { res, text, callId: id };
   };
 
-  return { ctx, sessions, workspace, makeAgent, callTool, intercept };
+  return { ctx, workspace, makeAgent, callTool, intercept };
 }
 
 test('P0-1 & P0-2: unit text leaf resolves to sibling image, non-main leaves preserve unit, and conflict hints preserve valid options', () => {
@@ -286,7 +285,7 @@ test('P1-2a: tight-budget drop does not suppress Explore on subsequent short rea
 });
 
 test('P1-2b: delivery verification handles post-execute interception, multi-session XLSX version change, fork, failed compaction, and real compaction', async t => {
-  const { sessions, workspace, makeAgent, callTool, intercept } = await createLoggedHost(t);
+  const { workspace, makeAgent, callTool, intercept } = await createLoggedHost(t);
   const xlsxPath = join(workspace, 'shared.xlsx');
   await writeFile(xlsxPath, fixtureWorkbook([
     { name: 'Summary', rows: [{ cells: ['Rev', 100] }, { cells: ['Cost', 50] }] },
@@ -325,7 +324,7 @@ test('P1-2b: delivery verification handles post-execute interception, multi-sess
   assert.doesNotMatch(secondB.text, /\(Explore:/u);
 
   // Fork inheriting visible messages keeps deduplicated state without re-emitting Explore or change notice.
-  const forkedSession = sessions.fork(sessionB.session, sessionB.session.log.length - 1, 'ver-b-fork');
+  const forkedSession = forkSession(sessionB.session, 'ver-b-fork');
   const forked = makeAgent('ver-b-fork', forkedSession);
   const afterFork = await callTool(forked, 'read', { file_path: 'shared.xlsx', lines: '3-', limit: 2 });
   assert.doesNotMatch(afterFork.text, /\(Explore:/u);

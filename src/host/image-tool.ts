@@ -331,6 +331,7 @@ export function createImageDefinition(
   };
   return {
     ...original,
+    host: undefined,
     description: imageToolDescription(original.description, Boolean(caps.enableWorksheetRangeImages)),
     parameters,
     isConcurrencySafe: input => {

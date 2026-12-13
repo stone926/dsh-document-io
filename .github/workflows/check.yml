@@ -76,7 +76,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       matrix:
-        node: ['24.15.0', '24', '26']
+        node: ['24.22.3', '24', '26']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -105,7 +105,7 @@ jobs:
           name: native-office-test-results-node-${{ matrix.node }}
           path: native-office.xml
 
-  wasm-office:
+  linux-office:
     if: github.event_name == 'workflow_dispatch' && inputs.run_real_backends
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -113,19 +113,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.19.0'
+          node-version: '24.22.3'
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci --ignore-scripts
       - run: npm run build:dev
-      - name: Require shared Host worksheet range integration with the WASM engine
+      - name: Require shared Host worksheet range integration on Linux
         env:
           DSH_DOCUMENT_RANGE_REAL: '1'
         run: |
-          node --test --test-reporter=spec --test-reporter=junit --test-reporter-destination=stdout --test-reporter-destination=wasm-office.xml test/office-range.test.js
-          node scripts/check-junit.mjs wasm-office.xml 9
+          node --test --test-reporter=spec --test-reporter=junit --test-reporter-destination=stdout --test-reporter-destination=linux-office.xml test/office-range.test.js
+          node scripts/check-junit.mjs linux-office.xml 9
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: wasm-office-test-results
-          path: wasm-office.xml
+          name: linux-office-test-results
+          path: linux-office.xml

@@ -8,8 +8,7 @@ import type { PartialDocumentConfig } from '../service-types.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import { resolveAdapterCaps } from '../config.js';
 import { createFiberTeardownCheck } from '../fiber-lifecycle.js';
-import { createToolRegistrationLookup, type ToolRegistration } from '../tool-registry.js';
-import { SYSTEM_PROMPT_GUIDANCE } from '../presentation/guidance.js';
+import { createToolRegistrationLookup } from '../tool-registry.js';
 import { isBinaryExportIntent } from './export-publisher.js';
 import { createExportDefinition } from './export-tool.js';
 import { createImageDefinition } from './image-tool.js';
@@ -24,9 +23,9 @@ type ToolName = (typeof TOOLS)[number];
 type WrapperDefinition = ToolDefinition & { [WRAPPER]?: boolean };
 
 interface Binding {
-  registration: ToolRegistration;
-  source: ToolRegistration | undefined;
-  imageSource: ToolRegistration | undefined;
+  registration: ToolDefinition;
+  source: ToolDefinition | undefined;
+  imageSource: ToolDefinition | undefined;
   dispose(): void;
 }
 
@@ -35,8 +34,8 @@ interface AgentScope {
   bindings: Map<ToolName, Binding>;
 }
 
-function isWrapper(registration: ToolRegistration | undefined): boolean {
-  return Boolean((registration?.definition as WrapperDefinition | undefined)?.[WRAPPER]);
+function isWrapper(registration: ToolDefinition | undefined): boolean {
+  return Boolean((registration as WrapperDefinition | undefined)?.[WRAPPER]);
 }
 
 export function mountAdapters(ctx: Context, service: WorkspaceServices, config: PartialDocumentConfig): void {
@@ -47,10 +46,10 @@ export function mountAdapters(ctx: Context, service: WorkspaceServices, config: 
   disclosure.attach(ctx);
   const registry = createToolRegistrationLookup(ctx.tools);
   const scopes = new Map<Agent, AgentScope>();
-  const owned = new WeakMap<ToolRegistration, Binding>();
+  const owned = new WeakMap<ToolDefinition, Binding>();
   const knownAgents = new WeakSet<object>();
   const disposedAgents = new WeakSet<Agent>();
-  const isOwned = (registration: ToolRegistration): boolean => owned.has(registration);
+  const isOwned = (registration: ToolDefinition): boolean => owned.has(registration);
   let refreshing = false;
   let dirty = false;
   let stopping = false;
@@ -70,22 +69,26 @@ export function mountAdapters(ctx: Context, service: WorkspaceServices, config: 
     binding.dispose();
   }
 
-  function canReadOriginalImage(exec: ToolRunContext, imageSource: ToolRegistration | undefined): boolean {
+  function canReadOriginalImage(exec: ToolRunContext, imageSource: ToolDefinition | undefined): boolean {
     if (!exec.agent || !imageSource || registry.resolve('read_image', exec.agent, isOwned) !== imageSource) {
       return false;
     }
     const visible = registry.resolve('read_image', exec.agent, () => false);
-    const executable = ctx.tools.executable('read_image', exec.agent, exec.toolSet);
-    if (!visible || executable !== visible.definition) {
-      return false;
+    if (!visible) return false;
+    if (!exec.parent) {
+      const entry = ctx.tools.get('read_image', exec.agent);
+      if (!entry || (exec.toolStep && !exec.toolStep.declares(entry))) return false;
+      let provider = entry;
+      while (provider !== visible && provider.origin) provider = provider.origin;
+      if (provider !== visible) return false;
     }
     return visible === imageSource || owned.get(visible)?.source === imageSource;
   }
 
   function createDefinition(
     tool: ToolName,
-    source: ToolRegistration | undefined,
-    imageSource: ToolRegistration | undefined,
+    source: ToolDefinition | undefined,
+    imageSource: ToolDefinition | undefined,
   ): ToolDefinition {
     if (tool === 'export') {
       return createExportDefinition(ctx, service, protectedTargets, caps);
@@ -93,16 +96,16 @@ export function mountAdapters(ctx: Context, service: WorkspaceServices, config: 
     if (tool === 'read') {
       return createReadDefinition(
         ctx,
-        source!.definition,
+        source!,
         service,
         protectedTargets,
         caps,
-        imageSource?.definition,
+        imageSource,
         exec => canReadOriginalImage(exec, imageSource),
         disclosure,
       );
     }
-    return createImageDefinition(ctx, source!.definition, service, protectedTargets, caps, disclosure);
+    return createImageDefinition(ctx, source!, service, protectedTargets, caps, disclosure);
   }
 
   function install(agent: Agent): void {
@@ -153,24 +156,18 @@ export function mountAdapters(ctx: Context, service: WorkspaceServices, config: 
       }
       const definition = createDefinition(tool, source, imageSource);
       (definition as WrapperDefinition)[WRAPPER] = true;
-      const dispose = record.scope.ctx.tools.register(definition, { when: source?.when });
+      const dispose = record.scope.ctx.tools.register(definition);
       if (retired()) {
         dispose();
         return;
       }
       const registration = registry.own(tool, agent);
-      if (!registration || registration.definition !== definition) {
+      if (registration !== definition) {
         dispose();
         dirty = true;
         continue;
       }
-      const prompt = tool === 'read' ? record.scope.ctx.systemPrompt.section({
-        name: 'tool:read',
-        order: ctx.systemPrompt.getSectionOrder('TOOL_READ'),
-        text: ({ scope }) => (ctx.tools.get('read', scope) as WrapperDefinition | undefined)?.[WRAPPER]
-          ? SYSTEM_PROMPT_GUIDANCE : '',
-      }) : undefined;
-      const binding = { registration, source, imageSource, dispose() { prompt?.(); dispose(); } };
+      const binding = { registration, source, imageSource, dispose };
       record.bindings.set(tool, binding);
       owned.set(registration, binding);
     }

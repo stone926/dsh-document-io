@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Context, Service } from '@deepseek-ai/cordis';
 import { createScope } from '@deepseek-ai/dsh-scope';
 import { ToolRuntime } from '@deepseek-ai/dsh-tools';
-import { apply as applyNativeExecutor } from '@deepseek-ai/dsh-tool-executor-native';
+import { apply as applyNativeRegistry } from '@deepseek-ai/dsh-tool-registry-native';
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt';
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
 import { LocalAttachmentStore } from '@deepseek-ai/dsh-attachment-local';
@@ -33,9 +33,9 @@ async function createHost(t) {
   const services = new WorkspaceServices(config);
   const agentList = [];
 
-  new SystemPrompt(ctx, {});
+  new SystemPrompt(ctx, SystemPrompt.Config({}));
   new ToolRuntime(ctx);
-  applyNativeExecutor(ctx);
+  applyNativeRegistry(ctx);
   new LocalFileSystem(ctx, LocalFileSystem.Config({ cwd: workspace }));
   new LocalAttachmentStore(ctx, LocalAttachmentStore.Config({ dshHome }));
 

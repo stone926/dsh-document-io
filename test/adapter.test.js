@@ -1,3 +1,4 @@
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, readFile, rm, writeFile, mkdir, readdir, symlink } from 'node:fs/promises';
@@ -9,7 +10,7 @@ import { strToU8, zipSync } from 'fflate';
 import { Context, Service } from '@deepseek-ai/cordis';
 import { createScope } from '@deepseek-ai/dsh-scope';
 import { ToolRuntime } from '@deepseek-ai/dsh-tools';
-import { apply as applyNativeExecutor } from '@deepseek-ai/dsh-tool-executor-native';
+import { apply as applyNativeRegistry } from '@deepseek-ai/dsh-tool-registry-native';
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt';
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
 import { LocalAttachmentStore } from '@deepseek-ai/dsh-attachment-local';
@@ -26,7 +27,7 @@ import { nativeOfficeTest } from './native-office-scratch.js';
 import { DocumentResources } from '../dist/document-resources.js';
 import { hash } from '../dist/resource-registry.js';
 import { officeError } from '../dist/office-errors.js';
-import { Session, SessionId } from '@deepseek-ai/dsh-session';
+import { createSession } from './session-fixture.js';
 import { createToolResultMessage, createAssistantMessage } from '@deepseek-ai/dsh-llm';
 import { customCffAlphaPdf } from './pdf-native-fixture.js';
 
@@ -44,13 +45,13 @@ function pngChunk(type, data) {
 const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(1, 0); ihdr.writeUInt32BE(1, 4); ihdr[8] = 8; ihdr[9] = 6;
 const PNG = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', ihdr), pngChunk('IDAT', deflateSync(Buffer.from([0, 30, 100, 200, 255]))), pngChunk('IEND', Buffer.alloc(0))]);
 function replayResult(result) {
-  const session = Session.create(SessionId('document-adapter-replay'));
+  const session = createSession('document-adapter-replay');
   const event = session.append('tool/result', {
     turn: 1, step: 1,
     message: createToolResultMessage({ callId: 'document-result', content: result.content, isError: false }),
     meta: result.meta,
   }, { surfaceOp: 'append' });
-  const restored = Session.create(session.id, JSON.parse(JSON.stringify([event])), session.header);
+  const restored = createSession(session.id, { events: JSON.parse(JSON.stringify([event])), header: session.header });
   return { message: restored.deriveMessages()[0], meta: JSON.parse(JSON.stringify(event)).data.meta };
 }
 async function captureModelImage(result, attachments, toolName = 'read') {
@@ -66,7 +67,7 @@ async function captureModelImage(result, attachments, toolName = 'read') {
     return stream;
   };
   const piProvider = { id: model.provider, name: 'Synthetic capture', getModels: () => [model], auth: { apiKey: { resolve: async () => ({ auth: { apiKey: 'synthetic-fixture-only' } }) } }, stream: transport, streamSimple: transport };
-  const profile = { provider: model.provider, displayName: 'Synthetic capture', piProvider, modelErrors: new Map(), configuredMaxTokens: new Map(), streamIdleTimeoutMs: 30000, maxRequestImageBytes: 16 * 1024 * 1024, requestImagePixelBudget: 4 * 1024 * 1024, requestImageMaxBytes: 4 * 1024 * 1024 };
+  const profile = { provider: model.provider, displayName: 'Synthetic capture', piProvider, modelErrors: new Map(), configuredMaxTokens: new Map(), streamIdleTimeoutMs: 30000, maxRequestImageBytes: 16 * 1024 * 1024, requestImagePixelBudget: 4 * 1024 * 1024, maxImageBytes: 4 * 1024 * 1024, requestImageBudgetCount: 2, maxRequestImages: 20, imageOffloadCountQuantum: 1 };
   const profiles = new Map([[model.provider, profile]]);
   const adapter = new PiAiAdapter({ profiles: () => profiles, resolveApiKey: async () => 'synthetic-fixture-only', resolveAttachments: () => attachments,
     auth: { credentials: new InMemoryCredentialStore(), authContext: { env: async () => undefined, fileExists: async () => false } } });
@@ -85,13 +86,17 @@ async function captureModelImage(result, attachments, toolName = 'read') {
 async function assertRealImagePixels(image) {
   assert.ok(await imageHasVariation(Buffer.from(image.data, 'base64')), 'fixture image delivered to model adapter must have visible, nonuniform pixels');
 }
+function admittedEntries(tools, step) {
+  return new Map(tools.getAll(step.agent).filter(tool => step.declares(tool)).map(tool => [tool.name, tool]));
+}
+
 async function harness(t, overrides = {}, config = {}, plugin) {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-document-adapter-'));
   const ctx = new Context();
   t.after(async () => { await ctx.fiber.dispose(); await rm(directory, { recursive: true, force: true }); });
-  new SystemPrompt(ctx, {});
+  new SystemPrompt(ctx, SystemPrompt.Config({}));
   new ToolRuntime(ctx);
-  applyNativeExecutor(ctx);
+  applyNativeRegistry(ctx);
   new LocalFileSystem(ctx, LocalFileSystem.Config({ cwd: directory }));
   const attachments = new LocalAttachmentStore(ctx, LocalAttachmentStore.Config({ dshHome: directory }));
   const llm = new Service(ctx, 'llm');
@@ -220,13 +225,13 @@ async function harness(t, overrides = {}, config = {}, plugin) {
   const main = agent();
   await ctx.serial('agent/created', { agent: main });
   let id = 0;
-  const call = async (name, arguments_, scope = main, toolSet) => {
+  const call = async (name, arguments_, scope = main, toolStep) => {
     const callId = `adapter-${++id}`;
     const batch = await ctx.tools.execute({
       calls: [{ type: 'tool-call', id: callId, name, arguments: JSON.stringify(arguments_) }],
       signal: new AbortController().signal,
       agent: scope,
-      ...(toolSet ? { toolSet } : {}),
+      ...(toolStep ? { toolStep } : {}),
     });
     return batch.results[0].result;
   };
@@ -468,11 +473,11 @@ test('real registry exposes workbook selection and propagates canonical identity
   const sourceTwo = await resolveSource(h.ctx, sourceExec, 'book.xlsx', 1024);
   assert.equal(sourceOne.source.scope, sourceTwo.source.scope);
   assert.equal(sourceOne.source.world, sourceTwo.source.world);
-  const schema = h.ctx.tools.schemas(h.main).find(tool => tool.name === 'read');
+  const schema = h.ctx.tools.getAll(h.main).find(tool => tool.name === 'read');
   assert.deepEqual(schema.parameters.properties.range.oneOf.map(option => option.type), ['string', 'array']);
   assert.deepEqual(Object.keys(schema.parameters.properties).sort(),
     ['context', 'file_path', 'find', 'limit', 'lines', 'pages', 'range', 'recalculate', 'resume', 'view']);
-  assert.equal(h.ctx.tools.schemas(h.main).find(tool => tool.name === 'read_image').parameters.properties.range.type, 'string');
+  assert.equal(h.ctx.tools.getAll(h.main).find(tool => tool.name === 'read_image').parameters.properties.range.type, 'string');
   const result = await h.call('read', { file_path: 'book.xlsx', range: "' 预算 A '!$a$1:$D$20" });
   assert.equal(result.isError, false, JSON.stringify(result.error));
   assert.deepEqual(received.selection, { sheet: ' 预算 A ', range: 'A1:D20' });
@@ -663,7 +668,7 @@ test('document canonical schema, complete windows, safe envelope and descendant 
   assert.equal(second.isError, false, JSON.stringify(second));
   assert.equal(second.value.lines[0].text, 'Last line');
   assert.equal(second.value.source.displayPath, first.value.source.displayPath);
-  const schema = h.ctx.tools.schemas(child).find(tool => tool.name === 'read_image');
+  const schema = h.ctx.tools.getAll(child).find(tool => tool.name === 'read_image');
   assert.equal(schema.parameters.properties.pages.type, 'string');
   assert.equal(schema.parameters.properties.dpi.type, 'integer');
   assert.ok(h.ctx.tools.get('read', child).output.schema.oneOf.some(branch => branch.properties?.kind?.const === 'docio-text'));
@@ -881,35 +886,32 @@ test('unrelated registry changes preserve step-admitted document tool registrati
   const h = await harness(t);
   await writeFile(join(h.directory, 'normal.txt'), 'stable admitted read');
   const signal = new AbortController().signal;
-  const toolSet = await h.ctx.tools.resolve({ agent: h.main, modelSelection: { provider: 'test', model: 'vision' }, signal });
-  t.after(() => toolSet.dispose());
-  const admitted = new Map(toolSet.view(h.main));
+  const toolStep = ToolStep.capture(h.ctx.tools, h.main);
+  const admitted = admittedEntries(h.ctx.tools, toolStep);
   const undo = h.ctx.tools.register({ ...h.original('read'), name: 'unrelated-registry-probe' });
   t.after(undo);
   const batch = await h.ctx.tools.execute({
     calls: [{ type: 'tool-call', id: 'admitted-read-after-change', name: 'read', arguments: JSON.stringify({ file_path: 'normal.txt' }) }],
-    agent: h.main, signal, toolSet,
+    agent: h.main, signal, toolStep,
   });
   assert.equal(batch.results[0].result.isError, false, JSON.stringify(batch.results[0].result.error));
   for (const name of ['read', 'read_image', 'export']) {
     assert.equal(h.ctx.tools.get(name, h.main), admitted.get(name), `${name} definition must retain identity`);
-    assert.equal(toolSet.view(h.main).get(name), admitted.get(name), `${name} registration must remain step-admitted`);
+    assert.equal(admittedEntries(h.ctx.tools, toolStep).get(name), admitted.get(name), `${name} registration must remain step-admitted`);
   }
   undo();
-  for (const name of ['read', 'read_image', 'export']) assert.equal(toolSet.view(h.main).get(name), admitted.get(name));
+  for (const name of ['read', 'read_image', 'export']) assert.equal(admittedEntries(h.ctx.tools, toolStep).get(name), admitted.get(name));
 });
 
 test('creating and disposing a descendant does not revoke the parent step tools', async t => {
   const h = await harness(t);
-  const signal = new AbortController().signal;
-  const toolSet = await h.ctx.tools.resolve({ agent: h.main, modelSelection: { provider: 'test', model: 'vision' }, signal });
-  t.after(() => toolSet.dispose());
-  const admitted = new Map(toolSet.view(h.main));
+  const toolStep = ToolStep.capture(h.ctx.tools, h.main);
+  const admitted = admittedEntries(h.ctx.tools, toolStep);
   const child = h.agent(h.main);
   await h.ctx.serial('agent/created', { agent: child });
-  for (const name of ['read', 'read_image', 'export']) assert.equal(toolSet.view(h.main).get(name), admitted.get(name), `parent ${name} admission after child creation`);
+  for (const name of ['read', 'read_image', 'export']) assert.equal(admittedEntries(h.ctx.tools, toolStep).get(name), admitted.get(name), `parent ${name} admission after child creation`);
   await h.ctx.serial('agent/disposed', { agent: child });
-  for (const name of ['read', 'read_image', 'export']) assert.equal(toolSet.view(h.main).get(name), admitted.get(name), `parent ${name} admission after child disposal`);
+  for (const name of ['read', 'read_image', 'export']) assert.equal(admittedEntries(h.ctx.tools, toolStep).get(name), admitted.get(name), `parent ${name} admission after child disposal`);
 });
 
 test('a real provider re-registration revokes only dependent step tools even with the same definition', async t => {
@@ -923,80 +925,75 @@ test('a real provider re-registration revokes only dependent step tools even wit
   t.after(() => removeRead());
   const agent = h.agent(providerKey);
   await h.ctx.serial('agent/created', { agent });
-  const signal = new AbortController().signal;
-  const toolSet = await h.ctx.tools.resolve({ agent, modelSelection: { provider: 'test', model: 'vision' }, signal });
-  t.after(() => toolSet.dispose());
-  const image = toolSet.view(agent).get('read_image'), exported = toolSet.view(agent).get('export');
+  const toolStep = ToolStep.capture(h.ctx.tools, agent);
+  const image = admittedEntries(h.ctx.tools, toolStep).get('read_image'), exported = admittedEntries(h.ctx.tools, toolStep).get('export');
   removeRead();
   removeRead = provider.ctx.tools.register(definition);
-  assert.equal(toolSet.view(agent).has('read'), false, 'removed registration must not be resurrected by the same definition object');
-  assert.ok(toolSet.view(agent).get('read_image') === image, 'unchanged image registration must stay admitted');
-  assert.ok(toolSet.view(agent).get('export') === exported, 'independent export registration must stay admitted');
-  const revoked = await h.call('read', { file_path: 'normal.txt' }, agent, toolSet);
+  assert.equal(admittedEntries(h.ctx.tools, toolStep).has('read'), false, 'removed registration must not be resurrected by the same definition object');
+  assert.ok(admittedEntries(h.ctx.tools, toolStep).get('read_image') === image, 'unchanged image registration must stay admitted');
+  assert.ok(admittedEntries(h.ctx.tools, toolStep).get('export') === exported, 'independent export registration must stay admitted');
+  const revoked = await h.call('read', { file_path: 'normal.txt' }, agent, toolStep);
   assert.equal(revoked.error?.info?.code, 'UNKNOWN_TOOL');
   assert.equal((await h.call('read', { file_path: 'normal.txt' }, agent)).isError, false);
 });
 
 test('agent restrictions revoke inherited read without replacing independent tools', async t => {
   const h = await harness(t);
-  const signal = new AbortController().signal;
-  const toolSet = await h.ctx.tools.resolve({ agent: h.main, modelSelection: { provider: 'test', model: 'vision' }, signal });
-  t.after(() => toolSet.dispose());
-  const image = toolSet.view(h.main).get('read_image'), exported = toolSet.view(h.main).get('export');
+  const toolStep = ToolStep.capture(h.ctx.tools, h.main);
+  const image = admittedEntries(h.ctx.tools, toolStep).get('read_image'), exported = admittedEntries(h.ctx.tools, toolStep).get('export');
   const restrictionOwner = createScope(h.ctx, h.main);
   t.after(() => restrictionOwner.dispose());
   const lift = restrictionOwner.ctx.tools.restrict({ deny: ['read'] });
   t.after(lift);
   assert.equal(h.ctx.tools.get('read', h.main), undefined, 'own wrapper must not bypass the agent restriction on its provider');
-  assert.equal(toolSet.view(h.main).has('read'), false);
-  assert.ok(toolSet.view(h.main).get('read_image') === image);
-  assert.ok(toolSet.view(h.main).get('export') === exported);
+  assert.equal(admittedEntries(h.ctx.tools, toolStep).has('read'), false);
+  assert.ok(admittedEntries(h.ctx.tools, toolStep).get('read_image') === image);
+  assert.ok(admittedEntries(h.ctx.tools, toolStep).get('export') === exported);
   lift();
   assert.ok(h.ctx.tools.get('read', h.main));
-  assert.equal(toolSet.view(h.main).has('read'), false, 'lifting a restriction does not revive a revoked step registration');
+  assert.equal(admittedEntries(h.ctx.tools, toolStep).has('read'), false, 'lifting a restriction does not revive a revoked step registration');
 });
 
-test('document overrides retain the original provider step activation condition', async t => {
+test('document overrides follow active provider inclusions for the requesting scope', async t => {
   const h = await harness(t);
-  const providerKey = {}, provider = createScope(h.ctx, providerKey, { parent: h.presetKey });
+  const key = {}, provider = createScope(h.ctx, key, { parent: h.presetKey });
   t.after(() => provider.dispose());
-  let enabled = false;
-  provider.ctx.tools.register({ ...h.original('read') }, { when: () => enabled });
-  const agent = h.agent(providerKey);
+  const agent = h.agent(key);
+  const original = h.original('read');
+  const included = { ...original, isConcurrencySafe: () => false };
+  const remove = provider.ctx.tools.include({
+    get: (name, scope) => scope === agent && name === 'read' ? included : undefined,
+    getAll: scope => scope === agent || !scope ? [included] : [],
+  });
   await h.ctx.serial('agent/created', { agent });
-  const context = { agent, modelSelection: { provider: 'test', model: 'vision' }, signal: new AbortController().signal };
-  const denied = await h.ctx.tools.resolve(context);
-  t.after(() => denied.dispose());
-  assert.equal(denied.view(agent).has('read'), false, 'disabled provider must not be exposed by an unconditional wrapper');
-  enabled = true;
-  const admitted = await h.ctx.tools.resolve(context);
-  t.after(() => admitted.dispose());
-  assert.ok(admitted.view(agent).has('read'));
+  const step = ToolStep.capture(h.ctx.tools, agent);
+  const active = h.ctx.tools.get('read', agent);
+  assert.equal(active.isConcurrencySafe({ file_path: 'example.txt' }), false);
+  assert.notEqual(active, included);
+  remove();
+  assert.equal(step.declares(h.ctx.tools.get('read', agent)), false);
 });
 
 test('disposed agents still present in the agents list are not remounted by registry events', async t => {
   const h = await harness(t);
   const other = h.agent();
   await h.ctx.serial('agent/created', { agent: other });
-  const signal = new AbortController().signal;
-  const toolSet = await h.ctx.tools.resolve({ agent: h.main, modelSelection: { provider: 'test', model: 'vision' }, signal });
-  t.after(() => toolSet.dispose());
-  const read = toolSet.view(h.main).get('read');
+  const toolStep = ToolStep.capture(h.ctx.tools, h.main);
+  const read = admittedEntries(h.ctx.tools, toolStep).get('read');
   await h.ctx.serial('agent/disposed', { agent: other });
   assert.equal(h.ctx.tools.get('export', other), undefined, 'disposed agent must not get a fresh export registration');
-  assert.ok(toolSet.view(h.main).get('read') === read, 'another agent disposal must retain the parent registration');
+  assert.ok(admittedEntries(h.ctx.tools, toolStep).get('read') === read, 'another agent disposal must retain the parent registration');
   const remove = h.ctx.tools.register({ ...h.original('read'), name: 'after-disposal-probe' });
   t.after(remove);
   assert.equal(h.ctx.tools.get('export', other), undefined);
-  assert.ok(toolSet.view(h.main).get('read') === read);
+  assert.ok(admittedEntries(h.ctx.tools, toolStep).get('read') === read);
 });
 
 test('parallel calls retain their admitted read while another registration changes in pre-execute', async t => {
   const h = await harness(t);
   await writeFile(join(h.directory, 'normal.txt'), 'parallel stable registration');
   const signal = new AbortController().signal;
-  const toolSet = await h.ctx.tools.resolve({ agent: h.main, modelSelection: { provider: 'test', model: 'vision' }, signal });
-  t.after(() => toolSet.dispose());
+  const toolStep = ToolStep.capture(h.ctx.tools, h.main);
   let changed = false;
   h.ctx.on('tools/pre-execute', async (_exec, next) => {
     if (!changed) {
@@ -1008,7 +1005,7 @@ test('parallel calls retain their admitted read while another registration chang
   });
   const batch = await h.ctx.tools.execute({
     calls: Array.from({ length: 4 }, (_, i) => ({ type: 'tool-call', id: `parallel-read-${i}`, name: 'read', arguments: JSON.stringify({ file_path: 'normal.txt' }) })),
-    agent: h.main, signal, toolSet, maxParallelToolCalls: 4,
+    agent: h.main, signal, toolStep, maxParallelToolCalls: 4,
   });
   assert.ok(changed);
   assert.equal(batch.results.length, 4);
@@ -1039,31 +1036,17 @@ test('an exact agent-owned read is left intact instead of conflicting with its o
   assert.ok(h.ctx.tools.get('read', other) === native);
 });
 
-test('ordinary image fallback respects the image provider step condition without re-running it', async t => {
+test('ordinary image delegation requires the current image entry in the model step', async t => {
   const h = await harness(t);
   await writeFile(join(h.directory, 'native.png'), PNG);
-  const key = {}, provider = createScope(h.ctx, key, { parent: h.presetKey });
-  t.after(() => provider.dispose());
-  let enabled = false, checks = 0;
-  provider.ctx.tools.register({ ...h.original('read_image') }, { when: () => { checks++; return enabled; } });
-  const agent = h.agent(key);
-  await h.ctx.serial('agent/created', { agent });
-  const context = { agent, modelSelection: { provider: 'test', model: 'vision' }, signal: new AbortController().signal };
-  const denied = await h.ctx.tools.resolve(context);
-  t.after(() => denied.dispose());
-  assert.equal(checks, 1);
-  assert.ok(denied.view(agent).has('read'));
-  assert.equal(denied.view(agent).has('read_image'), false);
-  const blocked = await h.call('read', { file_path: 'native.png' }, agent, denied);
+  const agent = h.main;
+  const read = h.ctx.tools.get('read', agent);
+  const partial = ToolStep.capture({ getAll: () => [read] }, agent);
+  const args = { file_path: 'native.png' };
+  const blocked = await h.call('read', args, agent, partial);
   assert.equal(blocked.error?.info?.code, 'DOCUMENT_BACKEND_UNAVAILABLE');
-  assert.equal(checks, 1, 'read fallback must not re-evaluate the step condition');
-  enabled = true;
-  const admitted = await h.ctx.tools.resolve(context);
-  t.after(() => admitted.dispose());
-  assert.equal(checks, 2);
-  assert.equal((await h.call('read', { file_path: 'native.png' }, agent, admitted)).isError, false);
-  assert.equal(checks, 2);
-  assert.equal((await h.call('read', { file_path: 'native.png' }, agent)).isError, true, 'a conditional image provider is unavailable outside admitted steps');
+  const step = ToolStep.capture(h.ctx.tools, agent);
+  assert.equal((await h.call('read', args, agent, step)).isError, false);
 });
 
 test('an image provider replacement revokes dependent read but preserves export admission', async t => {
@@ -1074,35 +1057,27 @@ test('an image provider replacement revokes dependent read but preserves export 
   t.after(() => remove());
   const agent = h.agent(key);
   await h.ctx.serial('agent/created', { agent });
-  const toolSet = await h.ctx.tools.resolve({ agent, modelSelection: { provider: 'test', model: 'vision' }, signal: new AbortController().signal });
-  t.after(() => toolSet.dispose());
-  const exported = toolSet.view(agent).get('export');
+  const toolStep = ToolStep.capture(h.ctx.tools, agent);
+  const exported = admittedEntries(h.ctx.tools, toolStep).get('export');
   remove();
   remove = provider.ctx.tools.register({ ...h.original('read_image') });
-  assert.equal(toolSet.view(agent).has('read'), false);
-  assert.equal(toolSet.view(agent).has('read_image'), false);
-  assert.ok(toolSet.view(agent).get('export') === exported);
+  assert.equal(admittedEntries(h.ctx.tools, toolStep).has('read'), false);
+  assert.equal(admittedEntries(h.ctx.tools, toolStep).has('read_image'), false);
+  assert.ok(admittedEntries(h.ctx.tools, toolStep).get('export') === exported);
 });
 
-test('a provider removed while activation waits cannot be restored by the late condition result', async t => {
+test('a provider removed after capture cannot be called by the old step', async t => {
   const h = await harness(t);
   const key = {}, provider = createScope(h.ctx, key, { parent: h.presetKey });
   t.after(() => provider.dispose());
-  let enter, release;
-  const entered = new Promise(resolve => { enter = resolve; });
-  const gate = new Promise(resolve => { release = resolve; });
-  const remove = provider.ctx.tools.register({ ...h.original('read') }, { when: async () => { enter(); return gate; } });
-  t.after(remove);
+  const remove = provider.ctx.tools.register({ ...h.original('read') });
   const agent = h.agent(key);
   await h.ctx.serial('agent/created', { agent });
-  const pending = h.ctx.tools.resolve({ agent, modelSelection: { provider: 'test', model: 'vision' }, signal: new AbortController().signal });
-  await entered;
+  const step = ToolStep.capture(h.ctx.tools, agent);
   remove();
-  release(true);
-  const toolSet = await pending;
-  t.after(() => toolSet.dispose());
-  assert.equal(toolSet.view(agent).has('read'), false);
-  assert.ok(h.ctx.tools.get('read', agent), 'new provider is available only to a new step');
+  assert.ok(h.ctx.tools.get('read', agent));
+  const revoked = await h.call('read', { file_path: 'notes.md' }, agent, step);
+  assert.equal(revoked.error?.info?.code, 'UNKNOWN_TOOL');
 });
 
 test('reentrant provider changes converge without replacing another agent registration', async t => {
@@ -1113,9 +1088,8 @@ test('reentrant provider changes converge without replacing another agent regist
   const remove = provider.ctx.tools.register({ ...original });
   t.after(remove);
   const agent = h.agent(key);
-  const toolSet = await h.ctx.tools.resolve({ agent: h.main, modelSelection: { provider: 'test', model: 'vision' }, signal: new AbortController().signal });
-  t.after(() => toolSet.dispose());
-  const parentRead = toolSet.view(h.main).get('read');
+  const toolStep = ToolStep.capture(h.ctx.tools, h.main);
+  const parentRead = admittedEntries(h.ctx.tools, toolStep).get('read');
   let changed = false, notifications = 0, replacementChecks = 0;
   h.ctx.on('tools/change', () => {
     notifications++;
@@ -1134,20 +1108,20 @@ test('reentrant provider changes converge without replacing another agent regist
   assert.equal(rebound.description, parentRead.description);
   assert.equal(rebound.isConcurrencySafe({ file_path: 'note.txt' }), false);
   assert.equal(replacementChecks, 1);
-  assert.ok(toolSet.view(h.main).get('read') === parentRead);
+  assert.ok(admittedEntries(h.ctx.tools, toolStep).get('read') === parentRead);
   assert.ok(notifications < 20, `registry reconciliation did not settle: ${notifications}`);
 });
 
 test('registry inspection fails explicitly on an incompatible host instead of probing by unregistering', () => {
   assert.throws(() => createToolRegistrationLookup({}), /incompatible DSH tool registry/);
-  const global = { tools: { get: () => undefined }, admits: () => true };
+  const global = { candidate: () => undefined, admits: () => true };
   const malformed = { tools: { get: () => undefined } };
-  const lookup = createToolRegistrationLookup({ layers: { global, chainLayers: () => [malformed], peek: () => malformed } });
+  const lookup = createToolRegistrationLookup({ read: fn => fn(), layers: { global, chainLayers: () => [malformed], peek: () => malformed } });
   assert.throws(() => lookup.resolve('read', {}, () => false), /incompatible DSH scoped tool layer/);
-  const invalidWhen = { definition: { name: 'read' }, when: true };
-  const own = { tools: { get: () => invalidWhen }, admits: () => true };
-  const invalid = createToolRegistrationLookup({ layers: { global, chainLayers: () => [own], peek: () => own } });
-  assert.throws(() => invalid.own('read', {}), /incompatible DSH tool registration/);
+  const ambiguous = { definitions: [{ name: 'read' }, { name: 'read' }] };
+  const own = { candidate: () => ambiguous, admits: () => true };
+  const invalid = createToolRegistrationLookup({ read: fn => fn(), layers: { global, chainLayers: () => [own], peek: () => own } });
+  assert.throws(() => invalid.own('read', {}), /ambiguous or incompatible DSH tool registration/);
 });
 
 test('agent disposal during an earlier snapshot entry prevents remounting the retired later entry', async t => {
@@ -1190,40 +1164,22 @@ test('a descendant image restriction cannot be bypassed through the inherited re
   t.after(() => policy.dispose());
   policy.ctx.tools.restrict({ deny: ['read_image'] });
   await h.ctx.serial('agent/created', { agent: child });
-  const toolSet = await h.ctx.tools.resolve({ agent: child, modelSelection: { provider: 'test', model: 'vision' }, signal: new AbortController().signal });
-  t.after(() => toolSet.dispose());
-  assert.ok(toolSet.view(child).has('read'));
-  assert.equal(toolSet.view(child).has('read_image'), false);
-  const result = await h.call('read', { file_path: 'native.png' }, child, toolSet);
+  const toolStep = ToolStep.capture(h.ctx.tools, child);
+  assert.ok(admittedEntries(h.ctx.tools, toolStep).has('read'));
+  assert.equal(admittedEntries(h.ctx.tools, toolStep).has('read_image'), false);
+  const result = await h.call('read', { file_path: 'native.png' }, child, toolStep);
   assert.equal(result.error?.info?.code, 'DOCUMENT_BACKEND_UNAVAILABLE');
 });
 
-test('provider condition rejection and cancellation remain host activation failures', async t => {
+test('host guards can deny a read after tool step capture', async t => {
   const h = await harness(t);
-  const key = {}, provider = createScope(h.ctx, key, { parent: h.presetKey });
-  t.after(() => provider.dispose());
-  let enter;
-  const entered = new Promise(resolve => { enter = resolve; });
-  let wait = false;
-  provider.ctx.tools.register({ ...h.original('read') }, { when: async ({ signal }) => {
-    if (!wait) throw new Error('provider activation rejected');
-    enter();
-    return new Promise((_, reject) => {
-      if (signal.aborted) reject(signal.reason);
-      else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-    });
-  } });
-  const agent = h.agent(key);
-  await h.ctx.serial('agent/created', { agent });
-  const modelSelection = { provider: 'test', model: 'vision' };
-  await assert.rejects(h.ctx.tools.resolve({ agent, modelSelection, signal: new AbortController().signal }), error => error.name === 'ToolActivationError');
-  wait = true;
-  const controller = new AbortController();
-  t.after(() => controller.abort());
-  const pending = h.ctx.tools.resolve({ agent, modelSelection, signal: controller.signal });
-  await entered;
-  controller.abort(new Error('provider activation cancelled'));
-  await assert.rejects(pending, /provider activation cancelled/);
+  const step = ToolStep.capture(h.ctx.tools, h.main);
+  const undo = h.ctx.tools.guard(exec => exec.name === 'read' ? 'blocked by scoped policy' : undefined);
+  t.after(undo);
+  const result = await h.call('read', { file_path: 'sample.docx' }, h.main, step);
+  assert.equal(result.isError, true);
+  assert.match(result.error.message, /blocked by scoped policy/);
+  assert.equal(h.calls(), 0);
 });
 
 test('unloading plugin restores inherited tools and closes service', async t => {
@@ -1277,7 +1233,7 @@ test('ancestor tool unload/rebind removes revoked closures in root and descendan
     assert.equal(result.isError, false, JSON.stringify(result.error));
     assert.equal(result.value.kind, 'docio-view');
     assert.deepEqual(result.value.groups[0].lines.map(row => row.text), ['new', 'revision']);
-    assert.match(h.ctx.tools.schemas(scope).find(tool => tool.name === 'read').parameters.properties.limit.description, /2000/);
+    assert.match(h.ctx.tools.getAll(scope).find(tool => tool.name === 'read').parameters.properties.limit.description, /2000/);
   }
 });
 
@@ -1292,7 +1248,7 @@ test('optional range selector has a distinct native result and rejects mixed or 
     return { image: PNG, renderer: 'test-range', renderId: 'range-fixture', coordinateSpace: 'css-pixels-96dpi', rectangle: { x: 0, y: 0, width: 1, height: 1 }, warnings: [] };
   } }, { enableWorksheetRangeImages: true });
   await writeFile(join(h.directory, 'book.xlsx'), 'synthetic');
-  const schema = h.ctx.tools.schemas(h.main).find(tool => tool.name === 'read_image');
+  const schema = h.ctx.tools.getAll(h.main).find(tool => tool.name === 'read_image');
   assert.ok(schema.parameters.properties.sheet && schema.parameters.properties.range);
   for (const args of [{ range: 'A1:D2' }, { sheet: ' 预算 ', range: 'A1:D2', pages: '1' }, { sheet: ' 预算 ', range: 'A:A' }]) {
     assert.equal((await h.call('read_image', { file_path: 'book.xlsx', ...args })).isError, true);
@@ -1780,7 +1736,7 @@ test('a listener failure after manifest publication preserves the committed dire
   });
   const result = await h.call('export', { file_path: 'report.pdf', format: 'text', evidence: true });
   assert.equal(result.isError, true, JSON.stringify(result));
-  assert.equal(result.error.message, 'Document reading failed unexpectedly (Error)');
+  assert.equal(result.error.message, 'Document reading failed unexpectedly (AggregateError)');
   assert.equal(result.error.info.code, 'DOCUMENT_INTERNAL');
   const exportRoot = join(h.directory, '.agents', 'docio', 'export');
   const [bundle] = await readdir(exportRoot);

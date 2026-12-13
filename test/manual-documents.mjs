@@ -60,7 +60,7 @@ async function run() {
       const requireRuntime = createRequire(join(runtime, 'package.json'));
       const modules = resolve(dirname(requireRuntime.resolve('@deepseek-ai/cordis/package.json')), '..', '..');
       const copied = join(fixture, 'plugin');
-      await copyDevelopmentAudit(sourceRoot, copied, ['manual-documents.mjs', 'image-pixels.js']);
+      await copyDevelopmentAudit(sourceRoot, copied, ['manual-documents.mjs', 'image-pixels.js', 'session-fixture.js']);
       await linkIsolatedPeers({ runtimeModules: modules, pluginSource: sourceRoot, target: copied });
       const result = spawnSync(process.execPath, [join(copied, 'test/manual-documents.mjs')], { stdio: 'inherit', windowsHide: true, env: { ...process.env, DSH_DOCUMENT_MANUAL_CHILD: '1', DSH_RUNTIME_ROOT: runtime } });
       process.exitCode = result.status ?? 1;
@@ -69,8 +69,8 @@ async function run() {
   }
   const requireHost = createRequire(join(sourceRoot, 'package.json'));
   const host = async name => import(pathToFileURL(requireHost.resolve(name)).href);
-  const [{ Context, Service }, { ToolRuntime }, { apply: applyNativeExecutor }, { SystemPrompt }, { LocalFileSystem }, { LocalAttachmentStore }, fsPlugin, { createScope }, { Session, SessionId }, { createToolResultMessage }, { WorkspaceServices }, { mountAdapters }, { resolveSource }, observations] = await Promise.all([
-    host('@deepseek-ai/cordis'), host('@deepseek-ai/dsh-tools'), host('@deepseek-ai/dsh-tool-executor-native'), host('@deepseek-ai/dsh-system-prompt'), host('@deepseek-ai/dsh-fs-local'), host('@deepseek-ai/dsh-attachment-local'), host('@deepseek-ai/dsh-tool-fs'), host('@deepseek-ai/dsh-scope'), host('@deepseek-ai/dsh-session'), host('@deepseek-ai/dsh-llm'), import('../dist/workspace-services.js'), import('../dist/index.js'), import('../dist/host/index.js'), host('@deepseek-ai/dsh-fs-observation-policy'),
+  const [{ Context, Service }, { ToolRuntime }, { apply: applyNativeRegistry }, { SystemPrompt }, { LocalFileSystem }, { LocalAttachmentStore }, fsPlugin, { createScope }, { createSession }, { createToolResultMessage }, { WorkspaceServices }, { mountAdapters }, { resolveSource }, observations] = await Promise.all([
+    host('@deepseek-ai/cordis'), host('@deepseek-ai/dsh-tools'), host('@deepseek-ai/dsh-tool-registry-native'), host('@deepseek-ai/dsh-system-prompt'), host('@deepseek-ai/dsh-fs-local'), host('@deepseek-ai/dsh-attachment-local'), host('@deepseek-ai/dsh-tool-fs'), host('@deepseek-ai/dsh-scope'), import('./session-fixture.js'), host('@deepseek-ai/dsh-llm'), import('../dist/workspace-services.js'), import('../dist/index.js'), import('../dist/host/index.js'), host('@deepseek-ai/dsh-fs-observation-policy'),
   ]);
   const { OfficeKit } = await host('@deepseek-ai/dsh-office-kit');
   const privateRoot = await mkdtemp(join(tmpdir(), 'dsh-document-manual-data-'));
@@ -81,7 +81,7 @@ async function run() {
   const service = services.forWorkspace(resolve(input));
   const cases = [];
   try {
-    new SystemPrompt(ctx, {}); new ToolRuntime(ctx); applyNativeExecutor(ctx);
+    new SystemPrompt(ctx, SystemPrompt.Config({})); new ToolRuntime(ctx); applyNativeRegistry(ctx);
     new LocalFileSystem(ctx, LocalFileSystem.Config({ cwd: resolve(input) }));
     const attachments = new LocalAttachmentStore(ctx, LocalAttachmentStore.Config({ dshHome: join(privateRoot, 'attachments') }));
     const llm = new Service(ctx, 'llm'); llm.resolveModelInfo = async () => ({ inputModalities: ['text', 'image'] });
@@ -185,7 +185,7 @@ async function run() {
             Object.assign(imageMetric, { width: ref.width, height: ref.height, bytes: ref.bytes, nonuniformPixels: await imageHasVariation(stored.data), differentFromPreviousPage: previous ? previous.hash !== hash : null });
             const session = Session.create(SessionId(`manual-replay-${item.id}-${page}`));
             const event = session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({ callId: `manual-image-${item.id}-${page}`, content: result.content, isError: false }), meta: result.meta }, { surfaceOp: 'append' });
-            const restored = Session.create(session.id, JSON.parse(JSON.stringify([event])), session.header);
+            const restored = createSession(session.id, { events: JSON.parse(JSON.stringify([event])), header: session.header });
             imageMetric.nativeAttachmentReplay = Boolean((await attachments.readImage(restored.deriveMessages()[0].content.find(block => block.type === 'image').attachment)).data.length);
           }
           console.log(JSON.stringify({ event: 'image-check', id: item.id, ...imageMetric }));
@@ -222,9 +222,9 @@ async function run() {
           if (phase === 'image') {
             const ref = result.content.find(block => block.type === 'image')?.attachment;
             metric.imageEvidenceKind = result.value.images[0].label.evidence; metric.width = ref?.width; metric.height = ref?.height; metric.imageBytes = ref?.bytes;
-            const session = Session.create(SessionId(`manual-replay-${item.id}`));
+            const session = createSession(`manual-replay-${item.id}`);
             const event = session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({ callId: `manual-image-${item.id}`, content: result.content, isError: false }), meta: result.meta }, { surfaceOp: 'append' });
-            const restored = Session.create(session.id, JSON.parse(JSON.stringify([event])), session.header);
+            const restored = createSession(session.id, { events: JSON.parse(JSON.stringify([event])), header: session.header });
             const replayRef = restored.deriveMessages()[0].content.find(block => block.type === 'image')?.attachment;
             metric.nativeAttachmentReplay = Boolean(replayRef && (await attachments.readImage(replayRef)).data.length);
             metric.nonuniformPixels = await imageHasVariation((await attachments.readImage(replayRef)).data);

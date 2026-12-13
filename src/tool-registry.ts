@@ -1,63 +1,57 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { ScopeKey } from '@deepseek-ai/dsh-scope';
-import type { ToolDefinition, ToolRegistrationOptions } from '@deepseek-ai/dsh-tools';
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 
-export interface ToolRegistration {
-  readonly definition: ToolDefinition;
-  readonly when?: ToolRegistrationOptions['when'];
-}
 interface ToolLayer {
-  readonly tools: { get(name: string): ToolRegistration | undefined };
+  candidate(name: string, scope: ScopeKey): unknown;
   admits(name: string): boolean;
 }
 interface ToolLayers {
   readonly global: ToolLayer;
-  peek(scope: ScopeKey | undefined): ToolLayer | undefined;
-  chainLayers(scope: ScopeKey | undefined): ToolLayer[];
+  peek(scope: ScopeKey): ToolLayer | undefined;
+  chainLayers(scope: ScopeKey): ToolLayer[];
 }
 
+// The public registry returns the selected root's entries. To replace a
+// registration underneath our own wrapper (including a PTC binding), look
+// through the same layers and live inclusions as ToolsService.registered.
 export function createToolRegistrationLookup(tools: Context['tools']) {
-  const layers = (tools as unknown as { layers?: ToolLayers }).layers;
-  if (!layers || typeof layers.peek !== 'function' || typeof layers.chainLayers !== 'function'
-    || typeof layers.global?.tools?.get !== 'function' || typeof layers.global.admits !== 'function') {
+  const service = tools as unknown as { layers?: ToolLayers; read<T>(fn: () => T): T };
+  const { layers } = service;
+  if (!layers || typeof service.read !== 'function' || typeof layers.peek !== 'function'
+    || typeof layers.chainLayers !== 'function' || typeof layers.global?.candidate !== 'function') {
     throw new TypeError('document-io: incompatible DSH tool registry; expected scoped layers');
   }
-  const assertLayer = (layer: ToolLayer | undefined) => {
-    if (layer && (typeof layer.tools?.get !== 'function' || typeof layer.admits !== 'function')) {
+  function candidate(layer: ToolLayer | undefined, name: string, scope: ScopeKey) {
+    if (!layer) return;
+    if (typeof layer.candidate !== 'function' || typeof layer.admits !== 'function') {
       throw new TypeError('document-io: incompatible DSH scoped tool layer');
     }
-  };
-  const checked = (name: string, registration: ToolRegistration | undefined) => {
-    if (registration !== undefined && (!registration || registration.definition?.name !== name
-      || (registration.when !== undefined && typeof registration.when !== 'function'))) {
-      throw new TypeError('document-io: incompatible DSH tool registration');
+    const tool = layer.candidate(name, scope) as ToolDefinition | undefined;
+    if (tool !== undefined && (tool?.name !== name || typeof tool.execute !== 'function')) {
+      throw new TypeError('document-io: ambiguous or incompatible DSH tool registration for ' + name);
     }
-    return registration;
-  };
+    return tool;
+  }
   return {
     own(name: string, scope: ScopeKey) {
-      const layer = layers.peek(scope);
-      assertLayer(layer);
-      return checked(name, layer?.tools.get(name));
+      return service.read(() => candidate(layers.peek(scope), name, scope));
     },
-    resolve(name: string, scope: ScopeKey, exclude: (registration: ToolRegistration) => boolean): ToolRegistration | undefined {
-      const chain = layers.chainLayers(scope);
-      if (!Array.isArray(chain)) throw new TypeError('document-io: incompatible DSH tool scope chain');
-      const own = layers.peek(scope);
-      assertLayer(own);
-      const included = (candidate: ToolRegistration | undefined) => {
-        const registration = checked(name, candidate);
-        return registration && !exclude(registration) ? registration : undefined;
-      };
-      let inherited = included(layers.global.tools.get(name));
-      for (const layer of chain) {
-        assertLayer(layer);
-        if (layer === own) continue;
-        const registration = included(layer.tools.get(name));
-        if (registration) inherited = registration;
-      }
-      if (!chain.every(layer => layer.admits(name))) inherited = undefined;
-      return included(own?.tools.get(name)) ?? inherited;
+    resolve(name: string, scope: ScopeKey, exclude: (tool: ToolDefinition) => boolean) {
+      return service.read(() => {
+        const own = layers.peek(scope);
+        const local = candidate(own, name, scope);
+        if (local && !exclude(local)) return local;
+        const chain = layers.chainLayers(scope);
+        if (!chain.every(layer => layer.admits(name))) return;
+        for (const layer of chain.slice().reverse()) {
+          if (layer === own) continue;
+          const tool = candidate(layer, name, scope);
+          if (tool && !exclude(tool)) return tool;
+        }
+        const global = candidate(layers.global, name, scope);
+        return global && !exclude(global) ? global : undefined;
+      });
     },
   };
 }

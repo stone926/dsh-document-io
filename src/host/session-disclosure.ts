@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
-import type { ToolExecutionToken } from '@deepseek-ai/dsh-tools';
+import type { ToolCallParent, ToolExecutionToken } from '@deepseek-ai/dsh-tools';
 import { deliveredView, deliveredRoute } from '../presentation/view-address.js';
 import { SOURCE_CHANGE_NOTE } from '../presentation/header.js';
 import { noticeKey } from '../presentation/disclosed.js';
@@ -629,7 +629,7 @@ export class SessionDisclosureTracker {
   commitDelivered(
     token: ToolExecutionToken | undefined,
     callId: string | undefined,
-    parent: ToolExecutionToken | undefined,
+    parent: ToolCallParent | undefined,
     isError: boolean,
     blocks: readonly ContentBlock[] | undefined,
     immediatePending?: PendingDelivery,

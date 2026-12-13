@@ -132,7 +132,7 @@ apply(context, Config({ enableWorksheetRangeImages: false }));
   }, include: ['smoke.ts'] }));
   const compiler = join(dirname(require.resolve('typescript/package.json')), 'bin/tsc');
   node([compiler, '-p', join(consumer, 'tsconfig.json')], consumer);
-  const hostFixtures = ['@deepseek-ai/dsh-tool-executor-native', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-fs-local', '@deepseek-ai/dsh-attachment-local', '@deepseek-ai/dsh-fs-observation-policy', '@deepseek-ai/dsh-office-kit', '@deepseek-ai/dsh-package-manifest', '@deepseek-ai/dsh-api-workspace-files'];
+  const hostFixtures = ['@deepseek-ai/dsh-tool-registry-native', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-fs-local', '@deepseek-ai/dsh-attachment-local', '@deepseek-ai/dsh-fs-observation-policy', '@deepseek-ai/dsh-office-kit', '@deepseek-ai/dsh-package-manifest', '@deepseek-ai/dsh-api-workspace-files'];
   npm(['install', '--ignore-scripts', '--no-audit', '--no-fund', ...hostFixtures.map(name => {
     const version = manifest.peerDependencies?.[name] ?? sourceManifest.devDependencies?.[name];
     assert.ok(version, `Missing test host fixture version: ${name}`);

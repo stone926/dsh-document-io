@@ -98,7 +98,7 @@ async function bootstrapInstalled() {
     npmRun(['install', '--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', candidate]);
     const installedManifest = JSON.parse(await readFile(join(fixture, 'node_modules/dsh-document-io/package.json'), 'utf8'));
     const sourceManifest = JSON.parse(await readFile(join(pluginSource, 'package.json'), 'utf8'));
-    const fixtures = ['@deepseek-ai/dsh-tool-executor-native', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-fs-local', '@deepseek-ai/dsh-attachment-local', '@deepseek-ai/dsh-fs-observation-policy', '@deepseek-ai/dsh-office-kit', '@deepseek-ai/dsh-api-workspace-files'];
+    const fixtures = ['@deepseek-ai/dsh-tool-registry-native', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-fs-local', '@deepseek-ai/dsh-attachment-local', '@deepseek-ai/dsh-fs-observation-policy', '@deepseek-ai/dsh-office-kit', '@deepseek-ai/dsh-api-workspace-files'];
     npmRun(['install', '--ignore-scripts', '--no-audit', '--no-fund', ...fixtures.map(name => {
       const version = installedManifest.peerDependencies?.[name] ?? sourceManifest.devDependencies?.[name];
       if (!version) throw new Error(`Missing audit Host fixture version: ${name}`);
@@ -135,9 +135,9 @@ function failure(result) {
 async function run() {
   const require = createRequire(import.meta.url);
   const host = name => import(pathToFileURL(require.resolve(name)).href);
-  const [{ Context, Service }, { ToolRuntime }, { apply: applyNativeExecutor }, { SystemPrompt }, { LocalFileSystem }, { LocalAttachmentStore }, { createScope }, fsPlugin, observations,
+  const [{ Context, Service }, { ToolRuntime }, { apply: applyNativeRegistry }, { SystemPrompt }, { LocalFileSystem }, { LocalAttachmentStore }, { createScope }, fsPlugin, observations,
     { OfficeKit }, privateApi, plugin] = await Promise.all([
-    host('@deepseek-ai/cordis'), host('@deepseek-ai/dsh-tools'), host('@deepseek-ai/dsh-tool-executor-native'), host('@deepseek-ai/dsh-system-prompt'), host('@deepseek-ai/dsh-fs-local'),
+    host('@deepseek-ai/cordis'), host('@deepseek-ai/dsh-tools'), host('@deepseek-ai/dsh-tool-registry-native'), host('@deepseek-ai/dsh-system-prompt'), host('@deepseek-ai/dsh-fs-local'),
     host('@deepseek-ai/dsh-attachment-local'), host('@deepseek-ai/dsh-scope'), host('@deepseek-ai/dsh-tool-fs'), host('@deepseek-ai/dsh-fs-observation-policy'),
     host('@deepseek-ai/dsh-office-kit'), values.mode === 'development' ? Promise.all([import('../dist/workspace-services.js'), import('../dist/host/index.js')]) : null,
     values.mode === 'development' ? import('../dist/index.js') : import('dsh-document-io'),
@@ -169,7 +169,7 @@ async function run() {
   const attachmentChecks = [];
   let serial = 0;
   try {
-    new SystemPrompt(ctx, {}); new ToolRuntime(ctx); applyNativeExecutor(ctx);
+    new SystemPrompt(ctx, SystemPrompt.Config({})); new ToolRuntime(ctx); applyNativeRegistry(ctx);
     new LocalFileSystem(ctx, LocalFileSystem.Config({ cwd: workspace }));
     const attachments = new LocalAttachmentStore(ctx, LocalAttachmentStore.Config({ dshHome: attachmentRoot }));
     const llm = new Service(ctx, 'llm'); llm.resolveModelInfo = async () => ({ inputModalities: ['text', 'image'] });

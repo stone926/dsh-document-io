@@ -1,10 +1,11 @@
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline';
 import assert from 'node:assert/strict';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { Context, Service } from '@deepseek-ai/cordis';
 import { ToolRuntime } from '@deepseek-ai/dsh-tools';
-import { apply as applyNativeExecutor } from '@deepseek-ai/dsh-tool-executor-native';
+import { apply as applyNativeRegistry } from '@deepseek-ai/dsh-tool-registry-native';
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt';
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
 import { LocalAttachmentStore } from '@deepseek-ai/dsh-attachment-local';
@@ -22,9 +23,8 @@ const rangeFixture = process.env.DSH_DOCUMENT_PACKAGED_RANGE_FIXTURE;
 await mkdir(workspace);
 process.env.DSH_HOME = join(process.cwd(), 'test-home');
 const ctx = new Context();
-let toolSet;
 async function runHostChecks() {
-  new SystemPrompt(ctx, {}); new ToolRuntime(ctx); applyNativeExecutor(ctx);
+  new SystemPrompt(ctx, SystemPrompt.Config({})); new ToolRuntime(ctx); applyNativeRegistry(ctx);
   if (rangeFixture) {
     const { OfficeKit } = await import('@deepseek-ai/dsh-office-kit');
     new OfficeKit(ctx, OfficeKit.Config({ outputDirectory: join(process.cwd(), 'office-output') }));
@@ -47,8 +47,8 @@ async function runHostChecks() {
   if (rangeFixture) assert.equal(typeof ctx.officeKit?.renderImages, 'function');
   const owner = ctx.plugin({ name: 'installed-docio-acceptance', apply: scope => apply(scope, Config({})) });
   await owner.await();
-  toolSet = await ctx.tools.resolve({ agent, modelSelection: { provider: 'package-test', model: 'vision' }, signal: new AbortController().signal });
-  const admittedRead = toolSet.view(agent).get('read');
+  const toolStep = ToolStep.capture(ctx.tools, agent);
+  const admittedRead = ctx.tools.get('read', agent);
   const removeProbe = ctx.tools.register({ ...ctx.tools.get('read', presetKey), name: 'package-admission-probe' });
   const child = { session: agent.session, options: {} };
   child.ctx = createScope(ctx, child, { parent: agent }).ctx;
@@ -56,12 +56,12 @@ async function runHostChecks() {
   await ctx.serial('agent/created', { agent: child });
   await ctx.serial('agent/disposed', { agent: child });
   removeProbe();
-  assert.ok(toolSet.view(agent).get('read') === admittedRead, 'installed plugin revoked read after unrelated registration or child lifecycle');
+  assert.ok(toolStep.declares(admittedRead) && ctx.tools.get('read', agent) === admittedRead, 'installed plugin revoked read after unrelated registration or child lifecycle');
   const call = async (name, args) => {
     const batch = await ctx.tools.execute({
       calls: [{ type: 'tool-call', id: `package-${name}`, name, arguments: JSON.stringify(args) }],
       agent,
-      toolSet,
+      toolStep,
       signal: new AbortController().signal,
     });
     return batch.results[0].result;
@@ -351,4 +351,4 @@ async function runHostChecks() {
   }
   console.log(JSON.stringify({ publicApply: true, toolRegistration: true, stepAdmissionStable: true, agentLifecycleDuringStep: true, textDelegation: true, ebookReadingAndExport: true, wordReadingAndExport: true, wordMathReadingAndExport: true, wordPreview: true, wordOleAndBitmap: true, pptxReadingAndExport: true, binaryDocReading: true, selectionContract: true, pdfImage: true, pdfExport: true, ...(windowsMetafile && { nativeWindowsMetafilePixels: true }), ...(rangeFixture && { worksheetRange: true }) }));
 }
-try { await runHostChecks(); } finally { toolSet?.dispose(); await ctx.fiber.dispose(); }
+try { await runHostChecks(); } finally { await ctx.fiber.dispose(); }
