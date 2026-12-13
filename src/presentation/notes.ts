@@ -327,6 +327,8 @@ const POLICY: Readonly<Record<string, Policy>> = {
   WORD_PREVIEW_EXPORT_FAILED: reader('document', () => 'Some picture previews could not be exported; enable evidence for assets.json'),
   OPTIONAL_ASSET_UNAVAILABLE: reader('document', () => 'Some assets could not be exported; enable evidence for assets.json'),
   PDF_PAGE_SELECTION: reader('document', () => 'Copied physical pages. Bookmarks, form behavior, signatures and cross-page links may change.'),
+  WORD_LINK_TARGET_UNRESOLVED: reader('document', note => counted(note, 'Word hyperlink target could not be verified',
+    'Word hyperlink targets could not be verified')),
   PDF_STRUCTURE_INCOMPLETE: reader('document', () => 'Some PDF bookmarks, fields or annotations could not be inspected.'),
   ASSETS_OMITTED: reader('document', note =>
     `${counted(note, 'image asset was', 'image assets were')} not exported; pass assets=true (for directory exports) or an assets directory path (for file exports) to include them`),

@@ -3,6 +3,7 @@ import { fieldReading, type FieldEntry, type DocumentField } from './document-fi
 import type { PptxStructure } from './pptx-types.js';
 import type { PublishedResource } from './resource-types.js';
 import type { WordStory } from './word-types.js';
+import { alert } from './resource-projection-utils.js';
 import { excluded, type Context } from './word-projection-core.js';
 
 export function commentHeader(story: WordStory) {
@@ -19,6 +20,7 @@ export function commentHeader(story: WordStory) {
 }
 
 export function wordFields(ctx: Context, field: DocumentField, render: (roots: string[]) => string[]) {
+  let unresolved = 0;
   function* entries(): Generator<FieldEntry> {
     if (field === 'comment') {
       for (const story of ctx.graph.stories) {
@@ -28,14 +30,20 @@ export function wordFields(ctx: Context, field: DocumentField, render: (roots: s
       }
     } else {
       for (const object of ctx.graph.objects) {
-        if (object.kind !== 'link' || excluded(object)) continue;
+        const hyperlink = object.kind === 'field' && object.attributes.fieldType === 'HYPERLINK';
+        if ((!hyperlink && object.kind !== 'link') || excluded(object)) continue;
         const { target, anchor } = object.attributes;
         const address = (typeof target === 'string' ? target : '') + (typeof anchor === 'string' && anchor ? '#' + anchor : '');
         if (address) yield { prefix: '[' + object.route + '/data.json] ', content: address };
+        else unresolved++;
       }
     }
   }
-  return fieldReading('Word ' + field + 's', entries(), { readMaxLineLength: ctx.width, maxViewBytes: ctx.maxBytes });
+  const reading = fieldReading('Word ' + field + 's', entries(), { readMaxLineLength: ctx.width, maxViewBytes: ctx.maxBytes });
+  if (unresolved) reading.alerts.push(alert('WORD_LINK_TARGET_UNRESOLVED',
+    'Some hyperlink targets could not be verified from saved relationships or literal field instructions.',
+    'warning', { count: unresolved }));
+  return reading;
 }
 
 export function presentationFields(raw: PptxStructure, config: DocumentConfig, slide?: number) {

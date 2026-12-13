@@ -3,6 +3,7 @@ import { DocumentError } from './errors.js';
 import { isWordOmmlMetadata, OMML_NAMESPACES } from './office-math-omml-properties.js';
 import { canonicalSymbolFont, isPua } from './symbol-maps.js';
 import { Interner } from './value-interner.js';
+import { staticWordHyperlink } from './word-hyperlink.js';
 import { directWordCellBackground } from './word-cell-shading.js';
 import { integer, WordContext } from './word-context.js';
 import type { WordStyle } from './word-context.js';
@@ -99,7 +100,7 @@ const FIELD_CLASSES: Record<string, string> = {
   PAGE: 'numbering', NUMPAGES: 'numbering', REF: 'cross-reference', PAGEREF: 'cross-reference', NOTEREF: 'cross-reference',
   INCLUDETEXT: 'external', INCLUDEPICTURE: 'external', DDE: 'external', DDEAUTO: 'external', LINK: 'external',
   DATABASE: 'external', RD: 'external', DATE: 'date', TIME: 'date', CREATEDATE: 'date', SAVEDATE: 'date', PRINTDATE: 'date',
-  QUOTE: 'literal',
+  QUOTE: 'literal', HYPERLINK: 'hyperlink',
 };
 const HIDDEN_CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f؜‎‏‪-‮⁦-⁩]/g;
 
@@ -553,6 +554,10 @@ export class WordGraphBuilder {
       attributes.disposition = 'excluded';
       return;
     }
+    if (attributes.fieldType === 'HYPERLINK' && this.hasLiteralInstruction(attributes)) {
+      const hyperlink = staticWordHyperlink(instruction);
+      if (hyperlink) Object.assign(attributes, hyperlink);
+    }
     if (attributes.resultStatus === 'saved') return;
     if (attributes.formField && typeof attributes.formField === 'object') {
       const ff = attributes.formField as { kind?: string; selectedText?: unknown };
@@ -584,6 +589,20 @@ export class WordGraphBuilder {
     const issue = this.issue(object, 'EQ_FIELD_PARTIAL',
       'EQ mathematical content has no complete admitted interpretation; the source instruction is retained only as diagnostic evidence.', { fallback: false });
     this.eqJobs.push({ object, ...assembled, structureUnresolved, source, latex, issue });
+  }
+
+  private hasLiteralInstruction(attributes: Attributes) {
+    if (attributes.sourceXmlCompleteness === 'full-subtree') return true;
+    if (attributes.sourceXmlCompleteness !== 'full-span' || attributes.paragraphBoundaryStatus === 'partial'
+      || (attributes.uninterpretedInstructionSourceIds as unknown[] | undefined)?.length) return false;
+    const runs = attributes.instructionRuns as Attributes[] | undefined;
+    return runs?.every(run => {
+      const part = this.byId.get(run.sourceId as string)?.attributes;
+      const revision = part?.revision as Attributes | undefined;
+      const style = part?.style as WordStyle | undefined;
+      return part?.nodeKind === 'instrText' && revision?.kind !== 'del' && revision?.kind !== 'moveFrom'
+        && !style?.hidden && !style?.webHidden;
+    });
   }
 
   private eqInstruction(object: BuildObject): { instruction: string; runs: Attributes[] | null } {
