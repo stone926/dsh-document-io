@@ -165,12 +165,22 @@ function buildExploreResources(
     || route === 'recalculated/reading.txt'
     || (isWord(state.format) && (route === 'body/reading.txt' || route === 'review/reading.txt' || route === 'binary/reading.txt' || route === 'binary/body/reading.txt'));
   const pdfPage = state.format === 'pdf' && /^pages\/\d+\/reading\.txt$/.test(route);
-  if (!isRoot && !pdfPage) return [];
+  const mediaSlide = state.format === 'pptx' && /^(slides\/[1-9]\d*\/)reading\.txt$/u.exec(route);
+  if (!isRoot && !pdfPage && !mediaSlide) return [];
   const explore: ExploreResource[] = [];
   const push = (rel: string, summary = '') => {
     if (explore.length >= 4 || explore.some(item => item.route === rel)) return;
     explore.push({ route: rel, summary, uri: resourceUri(mount, rel, shownVersion) });
   };
+  if (mediaSlide) {
+    const index = mediaSlide[1] + 'media/index.txt';
+    if (state.resources[index]) push(index, 'audio and video');
+    return explore;
+  }
+  if (isRoot && (state.resources['media/index.txt'] ||
+    resource.references.some(r => r.status === 'available' && r.uri.endsWith('/media/index.txt')))) {
+    push('media/index.txt', 'audio and video');
+  }
   const blockingOrDegraded = resource.alerts.filter(item =>
     item.impact === 'blocking' || item.impact === 'degraded').length;
 

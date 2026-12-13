@@ -1,3 +1,4 @@
+import { mediaIndexRoute, mediaOriginalRoute } from './ooxml-media.js';
 import { sheetReference } from './view/worksheet-reference.js';
 import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
@@ -88,6 +89,7 @@ const IMAGE_OWNER = String.raw`(?:pages\/${INDEX}|slides\/${INDEX}|(?:recalculat
 
 export const RESOURCE_ROUTES: readonly RegExp[] = [
   routePattern(VERSION_HISTORY_ROUTE),
+  mediaIndexRoute, mediaOriginalRoute,
   /^(reading|index|issues|bookmarks|forms|comments|links)\.txt$/,
   /^structure\.json$/,
   /^(data|source-map|diagnostics|provenance)\.json$/,

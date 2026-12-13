@@ -1,3 +1,4 @@
+import { mediaContentTypes } from '../../media-containers.js';
 import { extname } from 'node:path';
 import type { DocumentResources } from '../../document-resources.js';
 import type {
@@ -66,13 +67,7 @@ const EBOOK_ASSET_MEDIA_TYPES: Readonly<Record<string, string>> = {
   '.ttf': 'font/ttf',
   '.otf': 'font/otf',
   '.css': 'text/css',
-  '.mp3': 'audio/mpeg',
-  '.mp4': 'video/mp4',
-  '.m4a': 'audio/mp4',
-  '.ogg': 'audio/ogg',
-  '.ogv': 'video/ogg',
-  '.webm': 'video/webm',
-  '.wav': 'audio/wav',
+  ...mediaContentTypes,
 };
 
 function mediaTypeForEbookAsset(name: string): string {

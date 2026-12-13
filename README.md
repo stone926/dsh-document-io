@@ -79,6 +79,8 @@ PDF attachments are listed in `embedded-documents/index.txt`. Follow the returne
 
 To export chart series, pass the `grid.txt` URI shown next to the chart to `export` with `format="csv"` or `format="tsv"`. The file contains the series labels and values, including empty data points.
 
+For embedded audio and video, open `media/index.txt` on a DOCX or PPTX, or `slides/3/media/index.txt` on slide 3. Pass the listed URI to `export` with `format="original"` to save the packaged file. The index groups repeated references to the same media part.
+
 ```text
 # Text files, selected pages and worksheet ranges
 read(file_path="src/index.ts", lines="1-8,25,40-")

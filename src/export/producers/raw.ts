@@ -1,3 +1,5 @@
+import { mediaOriginalRoute } from '../../ooxml-media.js';
+import { originalOfficeMedia } from './office-media.js';
 import type { DocumentResources } from '../../document-resources.js';
 import type { BoundResource, ExportFile, ResourceAlert } from '../../resource-types.js';
 import { isWord } from '../../document-formats.js';
@@ -9,7 +11,7 @@ import { defaultMainFileName } from '../capabilities.js';
 import type { PreparedExport, RawExportFormat } from '../types.js';
 
 export async function produceRawExport(
-  owner: Pick<DocumentResources, 'config' | 'registry' | 'sourceDto' | 'word'>,
+  owner: Pick<DocumentResources, 'config' | 'registry' | 'sourceDto' | 'word' | 'ensureSlide'>,
   bound: BoundResource,
   format: RawExportFormat,
   requestedRoute: string | undefined,
@@ -62,24 +64,28 @@ export async function produceRawExport(
     };
   }
 
-  const allowedOriginalRoute = requestedRoute === undefined
+  const media = requestedRoute && mediaOriginalRoute.test(requestedRoute)
+    ? await originalOfficeMedia(owner, bound, requestedRoute) : undefined;
+  const allowedOriginalRoute = media || requestedRoute === undefined
     || requestedRoute === 'reading.txt'
     || requestedRoute === `original.${state.format}`;
   if (!allowedOriginalRoute) {
-    fail('INVALID_ARGUMENT', 'original export requires a document path, document root URI (reading.txt), version root, or embedded document URI.');
+    fail('INVALID_ARGUMENT', 'original export requires a document path, a document root, an embedded document or an audio/video resource URI.');
   }
 
-  const data = await owner.registry.bytes(state, 'source.bin');
+  const data = media?.data ?? await owner.registry.bytes(state, 'source.bin');
   checkedExportBytes(data.length, owner.config.maxArtifactBytes);
   const embeddedFilename = state.source.embedding?.filename;
-  const fileName = defaultMainFileName('original', source.path, state.format, requestedRoute, embeddedFilename);
+  const fileName = media?.fileName ?? defaultMainFileName('original', source.path, state.format, requestedRoute, embeddedFilename);
+  const representation = media ? 'office-media-original-v1' : 'original-source-bytes-v2';
   const evidenceFiles: ExportFile[] = [];
   if (includeEvidence) {
     evidenceFiles.push({
       name: 'coverage.json',
       data: jsonBytes({
         scope: fileName,
-        representation: 'original-source-bytes-v2',
+        ...(media && { part: media.part, resource: requestedRoute }),
+        representation,
         semanticFidelity: 'not-proven',
         originalBytesPreserved: true,
       }),
@@ -90,8 +96,8 @@ export async function produceRawExport(
     format: 'original',
     category: 'raw',
     source: owner.sourceDto(state, bound.version),
-    representation: 'original-source-bytes-v2',
-    selection: `original ${state.format} bytes`,
+    representation,
+    selection: media?.part ?? `original ${state.format} bytes`,
     defaultFileName: fileName,
     main: fileName,
     mainFiles: [{ name: fileName, data, encoding: 'binary' }],

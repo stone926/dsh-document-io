@@ -116,6 +116,7 @@ export interface PptxTable extends TableIR, PptxTableLayers {
 }
 
 export interface PptxPage {
+  media?: import('./ooxml-media.js').OfficeMedia[];
   links?: string[];
   page_no: number;
   size?: { width: number; height: number };

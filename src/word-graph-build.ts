@@ -1,3 +1,4 @@
+import { wordPackageMedia, type OfficeMedia } from './ooxml-media.js';
 import { createHash } from 'node:crypto';
 import { SHARP_UNAVAILABLE } from './sharp-runtime.js';
 import { integer, WordContext } from './word-context.js';
@@ -363,7 +364,7 @@ function classifyParts(pkg: WordPackage, builder: WordGraphBuilder): void {
   for (const part of pkg.parts) {
     const name = part.name.toLowerCase(), type = (part.contentType ?? '').toLowerCase();
     if (builder.usedParts.has(part.name)) part.disposition = part.storyIds.length ? 'story' : 'context-or-asset';
-    else if ((part.contentType ?? '').startsWith('image/')) part.disposition = part.referencedBy.length ? 'media-evidence' : 'unreferenced-media';
+    else if (/^(?:image|audio|video)\//u.test(type)) part.disposition = part.referencedBy.length ? 'media-evidence' : 'unreferenced-media';
     else if (['core-properties', 'extended-properties', 'custom-properties', 'fonttable', 'theme'].some(token => type.includes(token))) {
       part.disposition = 'metadata-evidence';
     } else if (type.includes('oleobject') || name.includes('/embeddings/')) part.disposition = 'embedded-evidence';
@@ -428,7 +429,7 @@ async function planImages(pkg: WordPackage, builder: WordGraphBuilder, drawings:
 interface OriginalFacts { legacy: Attributes; bindings?: Attributes }
 
 function finishGraph(pkg: Pick<WordPackage, 'main' | 'parts' | 'relationships'>, builder: WordGraphBuilder, extra: Materialized, sourceSha256: string,
-  original?: OriginalFacts, includeInventory = true): WordGraph {
+  original?: OriginalFacts, includeInventory = true, media?: OfficeMedia[]): WordGraph {
   const { dropped } = builder;
   const issues = builder.issues.filter(issue => !dropped.has(issue));
   for (const [index, issue] of issues.entries()) issue.id = `issue-${index + 1}`;
@@ -475,6 +476,7 @@ function finishGraph(pkg: Pick<WordPackage, 'main' | 'parts' | 'relationships'>,
     representations: representations as unknown as WordRepresentation[],
     issues: issues as unknown as WordIssue[],
     ...(inventory && { inventory }),
+    ...(media?.length && { media }),
     coverage: { status: 'accounted-with-limitations', responsibilityCount: responsibility, dispositions,
       unexplainedPartCount: includeInventory ? pkg.parts.filter(part => part.disposition === 'unexplained').length : 0,
       sourceCoverage: 'accounted', semanticFidelity: 'not-proven' },
@@ -720,6 +722,7 @@ export async function readWordBodyBatches(pkg: WordPackage, options: Omit<WordBu
   project: (graph: WordGraph, plain: PlainWordBodyBatch) => void): Promise<number | undefined> {
   const drawings = new WordDrawings(), plans = new Map<string, WordImagePlan>();
   const builder = new WordGraphBuilder(pkg, options.origin, options.limits.maxWordObjects, drawings, false);
+  const media = wordPackageMedia(pkg);
   const plain = new Map<number, string[]>();
   let paragraphs = 0, texts = 0, hasText = false;
   const stream = new StoryStream(builder, (node, story) => {
@@ -750,7 +753,7 @@ export async function readWordBodyBatches(pkg: WordPackage, options: Omit<WordBu
     await planImages(pkg, builder, drawings, options, plans);
     const extra: Materialized = { issues: [], representations: [] };
     await materializeReading(pkg, builder, drawings, extra, sourceSha256, options.limits);
-    project(finishGraph(pkg, builder, extra, sourceSha256, undefined, false), { lines: plain, paragraphs, texts, hasText });
+    project(finishGraph(pkg, builder, extra, sourceSha256, undefined, false, media), { lines: plain, paragraphs, texts, hasText });
     builder.drainReadingBatch(stream.story);
     drawings.imageJobs.length = drawings.embeddedJobs.length = drawings.chartJobs.length = drawings.diagramJobs.length = 0;
     plain.clear();
@@ -819,5 +822,5 @@ export async function buildWordGraph(bytes: Buffer, options: WordBuildOptions, s
     }
   }
   await materializeReading(pkg, builder, drawings, extra, sourceSha256, options.limits, options.original);
-  return finishGraph(pkg, builder, extra, sourceSha256, original);
+  return finishGraph(pkg, builder, extra, sourceSha256, original, true, options.origin === 'original' ? wordPackageMedia(pkg) : undefined);
 }

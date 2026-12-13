@@ -98,7 +98,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
   const baseDisclose = options.discloseDocument ?? true;
   const showHeader = documentReading && (options.disclosure ? options.disclosure.header : baseDisclose);
   const showExplore = documentReading ? (options.disclosure ? options.disclosure.explore : baseDisclose)
-    : candidate.source.format === 'pdf' && offset === 1 && !!candidate.explore?.length;
+    : offset === 1 && !!candidate.explore?.length;
   const showNotes = documentReading && (options.disclosure ? options.disclosure.notes : baseDisclose);
   const showFormulaLegend = options.disclosure?.formulaLegend ?? (documentReading ? showNotes : true);
   const headerState = headerDisclosure(candidate, documentReading && !showHeader && !showNotes, options.disclosure?.seenNotice);

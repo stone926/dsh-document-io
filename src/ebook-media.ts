@@ -1,3 +1,4 @@
+import { matchesMediaContainer } from './media-containers.js';
 import { posix } from 'node:path';
 import { DEFAULT_CONFIG, positiveConfigValue } from './config.js';
 import { DocumentError } from './errors.js';
@@ -26,44 +27,7 @@ export function ebookMediaByteBudget(config: Pick<DocumentConfig, 'maxInputBytes
 
 export function ebookMediaType(bytes: Uint8Array, declaredMime: string): EbookMediaType | undefined {
   const type = declaredEbookMediaType(declaredMime); if (!type) return;
-  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (type.extension === 'mp3') {
-    let start = 0;
-    if (data.length >= 10 && data.toString('ascii', 0, 3) === 'ID3') {
-      if (data[3]! < 2 || data[3]! > 4 || data.subarray(6, 10).some(value => value & 0x80)) return;
-      start = 10 + (data[6]! << 21 | data[7]! << 14 | data[8]! << 7 | data[9]!);
-      if (start >= data.length) return;
-    }
-    for (let at = start; at + 4 <= Math.min(data.length, start + 65_536); at++) {
-      if (data[at] === 0xff && (data[at + 1]! & 0xe0) === 0xe0 && (data[at + 1]! & 0x18) !== 0x08
-          && (data[at + 1]! & 6) === 2 && (data[at + 2]! & 0xf0) !== 0xf0 && (data[at + 2]! & 0x0c) !== 0x0c) return type;
-    }
-    return;
-  }
-  if (type.extension === 'mp4' || type.extension === 'm4a') {
-    let at = 0;
-    for (let boxes = 0; boxes < 16 && at + 8 <= Math.min(data.length, 65_536); boxes++) {
-      const size = data.readUInt32BE(at), name = data.toString('ascii', at + 4, at + 8);
-      if (size < 8 || at + size > data.length) return;
-      if (name === 'ftyp') {
-        if (size < 16 || (size - 16) % 4) return;
-        const supported = (brand: string) => /^(?:isom|iso[2-9]|mp4[12]|avc1|dash|M4[ABVP] |MSNV)$/.test(brand);
-        if (supported(data.toString('ascii', at + 8, at + 12))) return type;
-        for (let i = at + 16; i + 4 <= Math.min(at + size, at + 4096); i += 4) if (supported(data.toString('ascii', i, i + 4))) return type;
-        return;
-      }
-      at += size;
-    }
-    return;
-  }
-  if (type.extension === 'wav') return data.length >= 12 && data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WAVE' && data.readUInt32LE(4) + 8 <= data.length ? type : undefined;
-  if (type.extension === 'ogg' || type.extension === 'ogv') {
-    if (data.length < 27 || data.toString('ascii', 0, 4) !== 'OggS' || data[4] !== 0 || !data[26] || 27 + data[26]! > data.length) return;
-    const body = data.subarray(27, 27 + data[26]!).reduce((sum, value) => sum + value, 0);
-    return body && 27 + data[26]! + body <= data.length ? type : undefined;
-  }
-  if (type.extension === 'webm') return data.length >= 8 && data.readUInt32BE(0) === 0x1a45dfa3 && data.subarray(4, Math.min(data.length, 4096)).includes(Buffer.from('webm')) ? type : undefined;
-  return;
+  return matchesMediaContainer(bytes, type.extension) ? type : undefined;
 }
 
 function entities(value: string): string {

@@ -1,3 +1,4 @@
+import { wordMediaResource } from './office-media-resources.js';
 import { chartGrid } from './office-chart-grid.js';
 import { documentField } from './document-fields.js';
 import { commentHeader, wordFields } from './office-field-readings.js';
@@ -776,6 +777,8 @@ function flowFor(ids: string[], ctx: Context, plain?: ReadonlyMap<number, readon
 
 function publicResource(route: string, ctx: Context, body?: Flow): PublishedResource | null {
   if (ctx.assets.has(route)) return ctx.assets.get(route)!;
+  if (route.startsWith('media/')) return wordMediaResource(ctx.graph.media ?? [], route, ctx.options.uri,
+    { lineWidth: ctx.width, maxViewBytes: ctx.maxBytes }) ?? null;
   if (route === '' || route === 'reading.txt' || route === 'body/reading.txt') {
     const flow = body ?? flowFor(rootIds(ctx), ctx).flow;
     return textResource(flow.lines, ctx, ctx.graph, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
@@ -930,6 +933,7 @@ function readingContext(graph: WordGraph, options: WordProjectionOptions, plain?
     ref(ctx, 'issues.txt', 'Complete issue ledger', 'issues'),
     ref(ctx, 'diagnostics.json', 'Diagnostics and coverage', 'data'),
   ];
+  if (graph.media?.length) documentReferenceUris.push(ref(ctx, 'media/index.txt', 'Embedded audio and video', 'text'));
   if (graph.objects.some(object => object.attributes.revision || excluded(object))) {
     documentReferenceUris.push(ref(ctx, 'review/reading.txt', 'Source revisions and hidden content', 'review'));
     alert(ctx, 'WORD_CURRENT_CONTENT_VIEW', graph.source?.origin === 'original-binary'

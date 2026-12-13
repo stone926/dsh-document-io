@@ -59,7 +59,7 @@ export interface ExportParameterDescriptions {
 
 export const EXPORT_PARAMETER_DESCRIPTIONS: Readonly<ExportParameterDescriptions> = Object.freeze({
   file_path: 'Native/provider path or an absolute docio resource URI',
-  format: 'Convert: pdf/docx/odt (Word), pdf/xlsx/ods (Excel), pdf/pptx/odp (PowerPoint). Extract: text/markdown/html/json/csv/tsv (including chart grid.txt). Image: png. Raw: original/xml',
+  format: 'Convert: pdf/docx/odt (Word), pdf/xlsx/ods (Excel), pdf/pptx/odp (PowerPoint). Extract: text/markdown/html/json/csv/tsv (including chart grid.txt). Image: png. Raw: original (document or media file)/xml',
   output: 'Matching extension: single file. Trailing "/" or other path: new directory. Omit for managed placement under .agents/docio/export/',
   pages: PAGES + '. Select physical pages for PDF-to-PDF export. Omit on png to render all within limits',
   sheet: 'XLSX/XLS exact worksheet name. Excludes pages',

@@ -33,7 +33,7 @@ async function implementationIdentity(name: string) {
 }
 const implementationModules = [
   'document-formats', 'ebook-packing', 'value-interner', 'ebook-parser', 'ebook-reading', 'ebook-format', 'ebook-mobi', 'ebook-kf8-text', 'ebook-archive',
-  'ebook-styles', 'ebook-images', 'ebook-package', 'ebook-xml', 'ebook-fonts', 'font-sfnt', 'font-cmap', 'ebook-media',
+  'ebook-styles', 'ebook-images', 'ebook-package', 'ebook-xml', 'ebook-fonts', 'font-sfnt', 'font-cmap', 'ebook-media', 'media-containers',
   'ebook-kindle-resources', 'ebook-css-resources', 'ebook-warning-policy', 'ebook-text-encoding', 'png-animation',
   'ebook-character-recovery', 'font-pua', 'font-pua-policy', 'font-pua-diagnostics', 'font-glyph-names', 'font-post',
   'symbol-maps', 'recovery-policy',

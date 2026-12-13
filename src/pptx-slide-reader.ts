@@ -1,3 +1,4 @@
+import { officeMedia } from './ooxml-media.js';
 import { DEFAULT_CONFIG } from './config.js';
 import { renderConnectionsMermaid, renderDiagramMermaid } from './mermaid-projection.js';
 import { resolveEmbeddedChartWorkbookFormula } from './ooxml-chart-fallback.js';
@@ -114,7 +115,7 @@ export class PptxSlideReader {
 
   constructor(private readonly pkg: PptxPackage, private readonly pictures: PptxPictures,
     private readonly embeddedWords: PptxEmbeddedWords, private readonly embeddedMath: PptxOleMath,
-    private readonly embeddedDocuments: PptxOleDocuments, normalized: boolean,
+    private readonly embeddedDocuments: PptxOleDocuments, private readonly normalized: boolean,
     private readonly config: DocumentConfig = DEFAULT_CONFIG) {
     this.styleParts = new PptxStyleParts(pkg, (page, kind, part) => this.optionalUnavailable(page, kind, part), normalized);
   }
@@ -821,6 +822,14 @@ export class PptxSlideReader {
       }));
     const record: PptxPage = { page_no: page, ...(this.pkg.directory.size && { size: this.pkg.directory.size }),
       sourcePart: part, sourceSlide: page, ...(hidden && { hidden }) };
+    if (!this.normalized) {
+      const media = officeMedia(relationships.values(), part => {
+        const name = this.pkg.archive.physicalName(part);
+        const bytes = name ? this.pkg.archive.size(name) : undefined;
+        return name && bytes ? { name, bytes } : undefined;
+      });
+      if (media.length) record.media = media;
+    }
     const structure: PptxStructure = { schema: 'presentation-structure-v1', pages: { [page]: record }, texts: [], tables: [], pictures: [] };
     const slide: Slide = { page, slideNumber: page + this.pkg.directory.firstSlideNumber - 1,
       part, relationships, embeddedWords, styles, theme, bullets: new PptxSymbolAudit(this.compatibility.audit),

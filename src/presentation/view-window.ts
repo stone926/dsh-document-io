@@ -62,7 +62,7 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
     group.notes.push(note);
     shown.add(key);
   }
-  if (evidence.source.format === 'pdf' && plan.operation.kind === 'text' && lines[0]?.number === 1) {
+  if (evidence.explore?.length && plan.operation.kind === 'text' && lines[0]?.number === 1) {
     const explore = renderExplore(evidence.explore);
     if (explore) once(route + ':explore', explore);
   }

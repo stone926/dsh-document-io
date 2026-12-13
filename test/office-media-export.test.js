@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { join } from 'node:path';
+import { readFile, writeFile, stat } from 'node:fs/promises';
+import { hostHarness } from './host-document-fixture.js';
+import { wave, wordWithMedia, slidesWithMedia } from './office-media-fixture.js';
+import { validFileExtensions } from '../dist/export/capabilities.js';
+import { parseResourceUri } from '../dist/resource-uri.js';
+
+test('Word and presentation media originals preserve bytes and deduplicate internal relationships', async t => {
+  const h = await hostHarness(t);
+  for (const [ext, file] of [['docx', wordWithMedia()], ['pptx', slidesWithMedia()]]) {
+    const path = 'talk.' + ext;
+    await writeFile(join(h.directory, path), file);
+    const root = 'docio://' + path + '/versions/1/';
+    const body = await h.call('read', { file_path: path });
+    assert.match(body.content[0].text, /media\/index\.txt/);
+    const list = await h.call('read', { file_path: root + 'media/index.txt' });
+    assert.equal(list.isError, false, JSON.stringify(list.error));
+    const text = list.content[0].text;
+    assert.doesNotMatch(text, /orphan|external|example\.org|\.mp4/);
+    assert.equal(text.match(/original\.wav/gu)?.length, 1);
+    if (ext === 'pptx') assert.match(text, /Slides 1, 2/);
+    const route = text.match(/(?:slides\/\d+\/)?media\/1\/original\.wav/u)[0];
+    const file_path = root + route;
+    assert.deepEqual(validFileExtensions('original', ext, route), ['.wav']);
+    const leaf = await h.call('read', { file_path });
+    assert.match(leaf.content[0].text, /46 bytes/);
+    const exported = await h.call('export', { file_path, format: 'original', output: ext + '.wav' });
+    assert.equal(exported.isError, false, JSON.stringify(exported.error));
+    assert.deepEqual(await readFile(exported.value.file.path), wave());
+    for (const bad of [file_path.replace('.wav', '.mp4'), file_path.replace('/media/1/', '/media/2/')]) {
+      const badResult = await h.call('export', { file_path: bad, format: 'original' });
+      assert.equal(badResult.isError, true);
+    }
+    const whole = await h.call('export', { file_path: root, format: 'original', output: 'copy.' + ext });
+    assert.deepEqual(await readFile(whole.value.file.path), file);
+  }
+});
+
+test('media handles bind to a known revision, reject malformed streams and leave the destination unused', async t => {
+  const h = await hostHarness(t);
+  const file_path = 'sound.pptx';
+  const path = join(h.directory, file_path);
+  await writeFile(path, slidesWithMedia());
+  const slide = await h.call('read', { file_path, pages: '2' });
+  assert.match(slide.content[0].text, /slides\/2\/media\/index\.txt/);
+  const select = version => 'docio://sound.pptx/versions/' + version + '/slides/2/media/1/original.wav';
+  assert.throws(() => parseResourceUri(select(1).replace('.wav', '.exe')));
+  await writeFile(path, slidesWithMedia(Buffer.from('file with wrong signature')));
+  await h.call('read', { file_path, pages: '2' });
+  const failed = await h.call('export', { file_path: select(2), format: 'original', output: 'bad.wav' });
+  assert.equal(failed.isError, true);
+  assert.match(failed.content[0].text, /container/);
+  await assert.rejects(stat(join(h.directory, 'bad.wav')), { code: 'ENOENT' });
+  const previous = await h.call('export', { file_path: select(1), format: 'original', output: 'old.wav' });
+  assert.equal(previous.isError, false, JSON.stringify(previous.error));
+  assert.deepEqual(await readFile(previous.value.file.path), wave());
+});

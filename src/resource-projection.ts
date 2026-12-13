@@ -1,3 +1,4 @@
+import { presentationMediaResources } from './office-media-resources.js';
 import { jsonLines } from './resource-payloads.js';
 import type { DerivedArtifact } from './service-types.js';
 import { takeDecodedStructure } from './decoded-structure.js';
@@ -712,7 +713,16 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     alerts.splice(0, alerts.length, ...ebookSectionAlerts(book, parserAlerts, view.blocks ?? []));
   }
   if (presentation) {
-    for (const entry of presentationFields(raw as unknown as PptxStructure, owner.config, slidePage)) resources.push(entry);
+    const slides = raw as unknown as PptxStructure;
+    for (const entry of presentationFields(slides, owner.config, slidePage)) resources.push(entry);
+    if (state.format === 'pptx') {
+      const media = presentationMediaResources(slides, uri, { lineWidth: maxLineChars, maxViewBytes: owner.config.maxViewBytes }, slidePage);
+      for (const entry of media) resources.push(entry);
+      if (media.length) {
+        const path = slidePage ? 'slides/' + slidePage + '/media/index.txt' : 'media/index.txt';
+        view.references.push({ ...ref(uri(path), 'Embedded audio and video'), inline: false, role: 'navigation' });
+      }
+    }
   }
   if (presentation && slidePage === undefined) {
     const notesBySlide = new Map<number, string[]>();

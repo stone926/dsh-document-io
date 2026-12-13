@@ -1,3 +1,4 @@
+import { mediaOriginalRoute } from '../ooxml-media.js';
 import { basename, extname } from 'node:path';
 import {
   conversionTargetsFor,
@@ -74,6 +75,8 @@ export function validFileExtensions(
   if (format !== 'original') {
     return FIXED_FORMAT_EXTENSIONS[format];
   }
+  const media = route && mediaOriginalRoute.exec(route);
+  if (media) return ['.' + media[3]];
   const exts = new Set<string>();
   if (sourceFormat) exts.add(`.${sourceFormat.toLowerCase()}`);
   const embeddedExt = embeddedFilename ? extname(embeddedFilename).toLowerCase() : '';
