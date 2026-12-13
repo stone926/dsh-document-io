@@ -1,10 +1,11 @@
+import type { MediaPart } from './media-containers.js';
 import { posix } from 'node:path';
-import { mediaPath, type OfficeMedia } from './ooxml-media.js';
+import { mediaPath } from './ooxml-media.js';
 import type { PptxStructure } from './pptx-types.js';
 import { ref, safeLines, linesByteLength, fail } from './resource-projection-utils.js';
 import type { ResourceReference, TextResource } from './resource-types.js';
 
-type MediaFile = { item: OfficeMedia; path: string; slides?: number[] };
+type MediaFile = { item: MediaPart; path: string; slides?: number[] };
 type Limits = { lineWidth: number; maxViewBytes: number };
 type Uri = (route: string) => string;
 type Resource = [string, TextResource];
@@ -33,7 +34,7 @@ function handle(file: MediaFile, limits: Limits): TextResource {
   return { ...common, alerts: [], lines, references: [], representation: 'office-media-original-v1', selection: file.path, raw: file.item };
 }
 
-export function wordMediaResource(items: OfficeMedia[], route: string, uri: Uri, limits: Limits) {
+export function wordMediaResource(items: MediaPart[], route: string, uri: Uri, limits: Limits) {
   if (!items.length) return;
   const files = items.map((item, i) => ({ item, path: mediaPath(item, i + 1) }));
   if (route === 'media/index.txt') return catalog(files, uri, limits);

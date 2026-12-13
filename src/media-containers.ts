@@ -1,3 +1,10 @@
+export interface MediaPart {
+  part: string;
+  bytes: number;
+  extension: string;
+  kind: 'audio' | 'video';
+}
+
 export const mediaContentTypes: Readonly<Record<string, string>> = Object.freeze({
   '.mp3': 'audio/mpeg',
   '.mp4': 'video/mp4',

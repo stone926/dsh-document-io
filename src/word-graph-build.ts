@@ -1,4 +1,5 @@
-import { wordPackageMedia, type OfficeMedia } from './ooxml-media.js';
+import type { MediaPart } from './media-containers.js';
+import { wordPackageMedia } from './ooxml-media.js';
 import { createHash } from 'node:crypto';
 import { SHARP_UNAVAILABLE } from './sharp-runtime.js';
 import { integer, WordContext } from './word-context.js';
@@ -429,7 +430,7 @@ async function planImages(pkg: WordPackage, builder: WordGraphBuilder, drawings:
 interface OriginalFacts { legacy: Attributes; bindings?: Attributes }
 
 function finishGraph(pkg: Pick<WordPackage, 'main' | 'parts' | 'relationships'>, builder: WordGraphBuilder, extra: Materialized, sourceSha256: string,
-  original?: OriginalFacts, includeInventory = true, media?: OfficeMedia[]): WordGraph {
+  original?: OriginalFacts, includeInventory = true, media?: MediaPart[]): WordGraph {
   const { dropped } = builder;
   const issues = builder.issues.filter(issue => !dropped.has(issue));
   for (const [index, issue] of issues.entries()) issue.id = `issue-${index + 1}`;

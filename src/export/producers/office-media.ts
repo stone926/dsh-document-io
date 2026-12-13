@@ -1,8 +1,8 @@
 import { basename } from 'node:path';
 import type { DocumentResources } from '../../document-resources.js';
 import { checkedExportBytes } from '../../export-options.js';
-import { matchesMediaContainer } from '../../media-containers.js';
-import { mediaOriginalRoute, type OfficeMedia } from '../../ooxml-media.js';
+import { matchesMediaContainer, type MediaPart } from '../../media-containers.js';
+import { mediaOriginalRoute } from '../../ooxml-media.js';
 import { fail } from '../../resource-projection-utils.js';
 import type { BoundResource, PublishedResource } from '../../resource-types.js';
 import { XlsxZip } from '../../xlsx-zip.js';
@@ -23,7 +23,7 @@ export async function originalOfficeMedia(owner: Pick<DocumentResources, 'config
     resource = (await owner.word.resource(bound, route)).resource;
   }
   const item = resource?.type === 'text' && resource.representation === 'office-media-original-v1'
-    ? resource.raw as OfficeMedia | undefined : undefined;
+    ? resource.raw as MediaPart | undefined : undefined;
   if (!item || item.extension !== extension || !item.part.toLowerCase().endsWith('.' + extension)) {
     fail('RESOURCE_NOT_FOUND', 'Select the exact audio or video resource from media/index.txt.');
   }

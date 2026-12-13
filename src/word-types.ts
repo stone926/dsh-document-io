@@ -24,7 +24,7 @@ export interface WordIssue {
   message: string; knownLoss?: boolean; [key: string]: unknown;
 }
 export interface WordGraph {
-  media?: import('./ooxml-media.js').OfficeMedia[];
+  media?: import('./media-containers.js').MediaPart[];
   schemaVersion: 'word-graph-v1'; objects: WordObject[]; stories: WordStory[];
   representations: WordRepresentation[]; issues: WordIssue[];
   source?: Record<string, unknown>; inventory?: unknown; coverage?: Record<string, unknown>;
