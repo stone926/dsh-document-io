@@ -702,9 +702,9 @@ export class PptxSlideReader {
         const plain = localChild(comment, 'text'), body = localChild(comment, 'txBody');
         const text = plain?.text.trim() ?? (body
           ? Array.from(descendants(body, A, 'p'), paragraph => paragraphText(paragraph).trim()).filter(Boolean).join(' ') : '');
-        if (!text) continue;
         const authorId = get(comment, 'authorId'), author = authorId && (await this.authorNames(slide.page)).get(authorId);
         const created = get(comment, 'dt') || get(comment, 'created') || get(comment, 'createdDate');
+        if (!text && !author && !created) continue;
         items.push(this.text(slide, 'comment', text, null, `${part}#comment-${number}`, 'notes',
           { ...(author && { author }), ...(created && { created }) }));
       }

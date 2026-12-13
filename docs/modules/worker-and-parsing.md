@@ -17,6 +17,7 @@
 - 文本任务传递已绑定的字符恢复模式，PDF 全文提取的分页线程沿用同一模式。Word、XLSX 和电子书线程在处理各自任务时使用对应的模式。文本后端指纹纳入模式、规则版本与所用映射资源。
 - PDFium 文本与渲染两条调度队列在空闲时可互借进程；开始非 PDF 解析、Word 线程或旧 Office 归一化时主动释放空闲 PDF 进程。
 - [ooxml-media.ts](../../src/ooxml-media.ts) 根据 DOCX 包内关系和 PPTX 的幻灯片关系登记内部音视频部件。`office-media-resources.ts` 在 `media/index.txt` 中按部件合并重复引用，列出源文件名、长度、涉及的幻灯片与原件地址。演示稿单页阅读同时提供 `slides/<N>/media/index.txt`。
+- PPTX 批注记录保留作者、创建时间和正文。正文为空而带有作者或日期的记录参与批注字段检索，幻灯片阅读按有文字的批注生成正文行。
 - PPTX 公式的保存预览按源图序号发布。解码完整的公式在正文显示数学内容，`slides/<N>/figures/<K>/image.png` 与 `meta.json` 保留预览和来源，单元格中的公式沿用表格证据路径。
 - [pdf-native-page-cache.ts](../../src/pdf-native-page-cache.ts) 在串行 PDF 子进程中按本次源文件 SHA-256 复用一份交叉引用、页树和结构文本索引。每次单页任务重新打开 PDFium 文档并建立独立的字体、CMap 和内容流解析状态。空闲期由 `workerIdleMs` 控制，堆与外部内存合计达到 `pdfPageCacheMemoryMb`（默认 192 MiB）、配置为零、解析失败、切换文档或开始其他文档任务时释放索引。
 - [pdf-job.ts](../../src/pdf-job.ts) 为 PDF 页数检查、选页复制、附件和独立位图任务绑定输入快照与请求时限，并校验源版本及页数。`pdf_attachments` 读取附件流并生成带 SHA-256 的清单，`pdf_figure` 将指定图像写入独立临时目录。并行正文分片按原始数据、诊断、阅读文本、映射和元数据累计字节，合并时按最终文件再次检查总量。

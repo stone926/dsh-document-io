@@ -569,6 +569,19 @@ test('PDF outline and structured leaf searches bind to physical pages and ignore
   assert.match(records.content[0].text, /"destination": 2/);
 });
 
+test('PDF field searches disclose incomplete inspection even when there are no matches', async t => {
+  const h = await hostHarness(t);
+  const file_path = 'unavailable.pdf';
+  const original = (await pdfWithStructure({ compressed: false })).toString('latin1');
+  const malformed = original.replace('00000 n', '65536 n');
+  assert.notEqual(original, malformed);
+  await writeFile(join(h.directory, file_path), Buffer.from(malformed, 'latin1'));
+  const missing = await h.call('read', { file_path, find: { text: 'Tuesday', field: 'link' } });
+  assert.equal(missing.isError, false, JSON.stringify(missing.error));
+  assert.match(missing.content[0].text, /Some PDF bookmarks, fields or annotations could not be inspected/);
+  assert.match(missing.content[0].text, /No matches/);
+});
+
 test('Word and presentation semantic searches read relationship and comment records only', async t => {
   const h = await hostHarness(t);
   const target = 'https://example.org/notes';
@@ -585,8 +598,11 @@ test('Word and presentation semantic searches read relationship and comment reco
   ppt['ppt/slides/_rels/slide1.xml.rels'] = strToU8(relationships([
     ['web', R + 'hyperlink', target, true], ['comments', R + 'comments', '../comments/comment1.xml'],
   ]));
-  ppt['ppt/comments/comment1.xml'] = strToU8('<p:cmLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cm idx="1"><p:text>check notes</p:text></p:cm></p:cmLst>');
+  ppt['ppt/comments/comment1.xml'] = strToU8('<p:cmLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cm idx="1"><p:text>check notes</p:text></p:cm>'
+    + '<p:cm idx="2" dt="2025-09-15T13:48:57.854"><p:text/></p:cm></p:cmLst>');
   await writeFile(join(h.directory, 'sample.pptx'), zipSync(ppt));
+  const metadata = await h.call('read', { file_path: 'sample.pptx', pages: '1', find: { text: '2025', field: 'comment' } });
+  assert.match(metadata.content[0].text, /2025-09-15T13:48:57.854/);
   for (const request of [{ file_path: 'sample.docx' }, { file_path: 'sample.pptx', pages: '1' }, { file_path: 'sample.pptx' }]) {
     for (const field of ['comment', 'link']) {
       const response = await h.call('read', { ...request, find: { text: 'notes', field } });

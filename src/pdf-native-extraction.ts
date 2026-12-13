@@ -416,7 +416,8 @@ export async function extractNativePdf(source: string, outputDir: string, config
     if (page !== undefined && (!Number.isSafeInteger(page) || page < 1 || page > pageCount)) {
       throw pdfTextError('PAGE_OUT_OF_RANGE', `Page must be from 1 to ${pageCount}.`);
     }
-    const structure = document.structure?.(config);
+    const structure = document.structure ? document.structure(config)
+      : { bookmarks: [], annotations: [], incomplete: true };
     const maxPdfPageImages = config.maxPdfPageImages ?? DEFAULT_CONFIG.maxPdfPageImages;
     const selection = page === undefined ? { kind: 'all' } : { kind: 'pages', pages: [page] };
     files = await PdfNativeArtifacts.create(outputDir, maxArtifactBytes, maxViewBytes);

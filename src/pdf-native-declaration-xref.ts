@@ -12,6 +12,13 @@ type CrossReference = { kind: 'free' } | { kind: 'direct'; offset: number; gener
 
 const keywords = Object.fromEntries(['xref', 'trailer', 'obj', 'endobj'].map(word => [word, [...Buffer.from(word)]]));
 
+// Entry zero heads the free list. Its generation is never used to bind
+// a reference. Some producers write 65536 here instead of 65535.
+function uncompressedEntry(number: number, free: boolean, offset: number, generation: number): CrossReference {
+  if (generation > 65_535 && (!free || number !== 0)) unusablePdfSource();
+  return free ? { kind: 'free' } : { kind: 'direct', offset, generation };
+}
+
 function verifyGeneration(active: CrossReference, previous?: CrossReference): void {
   if (active.kind !== 'free' && previous?.kind === 'direct' &&
       (active.kind === 'compressed' ? 0 : active.generation) < previous.generation) unusablePdfSource();
@@ -207,11 +214,7 @@ class DeclarationParser extends PDFParser {
         const row = Buffer.from(this.source.subarray(offset, offset + 20)).toString('latin1');
         const fields = /^(\d{10}) (\d{5}) ([nf])(?: [\r\n]|\r\n)$/.exec(row);
         if (!fields) unusablePdfSource();
-        const generation = Number(fields[2]);
-        if (generation > 65_535) unusablePdfSource();
-        const entry: CrossReference = fields[3] === 'n' ? { kind: 'direct', offset: Number(fields[1]), generation }
-          : { kind: 'free' };
-        add(number, entry);
+        add(number, uncompressedEntry(number, fields[3] === 'f', Number(fields[1]), Number(fields[2])));
         this.bytes.moveTo(offset + 20);
       }
       this.skipWhitespaceAndComments();
@@ -251,8 +254,7 @@ class DeclarationParser extends PDFParser {
       for (let number = start; number < start + count; number++) {
         const kind = widths[0] ? read(widths[0]) : 1;
         const field = read(widths[1]!), generationOrIndex = read(widths[2]!);
-        if (kind === 0 && generationOrIndex <= 65_535) add(number, { kind: 'free' });
-        else if (kind === 1 && generationOrIndex <= 65_535) add(number, { kind: 'direct', offset: field, generation: generationOrIndex });
+        if (kind === 0 || kind === 1) add(number, uncompressedEntry(number, kind === 0, field, generationOrIndex));
         else if (kind === 2) add(number, { kind: 'compressed', stream: field, index: generationOrIndex });
         else unusablePdfSource();
       }

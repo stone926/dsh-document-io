@@ -16,6 +16,18 @@ function appendTable(pdf, number, entry, objects = '') {
 const xrefEntry = (offset, generation = 0) => `${String(offset).padStart(10, '0')} ${String(generation).padStart(5, '0')} n `;
 const textCommands = label => `/Span << /ActualText (${label}) >> BDC BT /F1 12 Tf 20 60 Td (X) Tj ET EMC`;
 
+test('a free-list head generation outside the object range leaves live PDF references verifiable', async () => {
+  const original = pdfDocumentBytes([[{ commands: textCommands('source') }]]).toString('latin1');
+  const padded = original.replace('0000000000 65535 f', '0000000000 65536 f');
+  assert.notEqual(original, padded);
+  const source = await openPdfDeclarationSource(Buffer.from(padded, 'latin1'));
+  assert.equal(source.readPage(1).actualText[0].text, 'source');
+  for (const invalid of [padded.replace('65536 f', '65536 n'),
+    padded.replace('00000 n', '65536 n'), appendTable(original, 5, '0000000000 65536 f ')]) {
+    assert.equal(await openPdfDeclarationSource(Buffer.from(invalid, 'latin1')), undefined);
+  }
+});
+
 test('incremental PDF reading follows the active xref when a contents object is reselected', async () => {
   const original = pdfDocumentBytes([[{ commands: textCommands('first') }]]).toString('latin1');
   const contentId = Number(/\/Contents (\d+) 0 R/.exec(original)[1]);
