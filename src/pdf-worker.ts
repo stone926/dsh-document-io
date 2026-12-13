@@ -1,6 +1,7 @@
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { DocumentError, memoryFailure } from './errors.js';
 import { serveWorker, ownedPath, type WorkerFrame } from './node-worker-server.js';
+import { PdfPageCache } from './pdf-native-page-cache.js';
 import { extractPdfFigure } from './pdfium-figure.js';
 import { copyPdfPages } from './pdf-native-page-export.js';
 import { extractNativePdf, extractNativePdfChunk, nativePdfHealth, type PdfChunkRequest, type PdfNativeConfig } from './pdf-native-extraction.js';
@@ -18,7 +19,10 @@ interface Request extends WorkerFrame {
 
 const protocolError = () => new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Invalid PDF worker request.', { stage: 'ipc' });
 
+const pageCache = new PdfPageCache();
+
 async function run(task: Request, root: string) {
+  if (task.op !== 'pdf_text_page' && task.op !== 'health') pageCache.clear();
   if (task.format !== 'pdf') throw protocolError();
   if (task.op === 'health') {
     if (task.backend === 'rasterize') return nativePdfRasterHealth(task.config);
@@ -44,7 +48,15 @@ async function run(task: Request, root: string) {
     expectedPageCount: task.expectedPageCount,
   });
   if (!['pdf_text_document', 'pdf_text_page'].includes(task.op) || (task.op === 'pdf_text_page') !== (task.page !== undefined)) throw protocolError();
-  return extractNativePdf(source, output, task.config, task.page, task.parserFingerprint);
+  try {
+    const result = await extractNativePdf(source, output, task.config, task.page, task.parserFingerprint,
+      task.op === 'pdf_text_page' ? pageCache : undefined);
+    pageCache.release(task.config);
+    return result;
+  } catch (error) {
+    pageCache.clear();
+    throw error;
+  }
 }
 
 if (!isMainThread && workerData && typeof workerData === 'object' && (workerData as { mode?: unknown }).mode === 'pdf-chunk') {

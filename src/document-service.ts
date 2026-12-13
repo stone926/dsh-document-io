@@ -43,6 +43,7 @@ import { convertOfficeDocument } from './office-conversion.js';
 import type { OfficeConversionResult } from './office-export.js';
 import { normalizeSelection } from './selection.js';
 import { DocumentResources } from './document-resources.js';
+import { InputSnapshots } from './input-snapshots.js';
 import { ReaderThread } from './reader-thread.js';
 import { EBOOK_SOURCES } from './ebook-packing.js';
 import { ebookHealth, readEbook, renderEbookImage, detectEbookFormat } from './ebook-reader.js';
@@ -65,7 +66,6 @@ export const DEFAULTS: Readonly<DocumentConfig> = DEFAULT_CONFIG;
 const LEGACY: Readonly<Record<string, string>> = Object.freeze({ doc: 'docx', xls: 'xlsx', ppt: 'pptx' });
 
 function digest(value: string | Uint8Array) { return createHash('sha256').update(value).digest('hex'); }
-const routedSnapshots = new WeakMap<Source, SourceSnapshot>();
 const PDF_HEADER = Buffer.from('%PDF-');
 const MAX_VERIFIED_SOURCES = 256;
 
@@ -109,6 +109,7 @@ export class DocumentService {
   officeFiles: HostOfficeFiles; normalizer: OfficeNormalizer; rangeRenderer: OfficeRangeRenderer; officePdf: OfficePdfAdapter;
   flights: SingleFlight; normalizationFlights: SingleFlight; closed: boolean; closing: Promise<void> | null;
   activeSnapshots: number; operations: Set<Promise<unknown>>; controller: AbortController;
+  private readonly routedSnapshots = new InputSnapshots();
   detectedFormats = new Map<string, { format: string; mainPartBytes?: number }>();
   private nativeWorker?: WorkerClient;
   private readonly releaseIdlePdf?: () => Promise<void>;
@@ -171,6 +172,11 @@ export class DocumentService {
 
   async snapshot(source: Source, format: string, signal?: AbortSignal) {
     aborted(signal);
+    return this.stageSource(source, format, signal, await this.routedSnapshots.resolve(source, signal));
+  }
+
+  private async stageSource(source: Source, format: string, signal?: AbortSignal, staged?: SourceSnapshot) {
+    aborted(signal);
     if (!isDocumentFormat(format)) throw new DocumentError('DOCUMENT_UNSUPPORTED_FORMAT', 'Unsupported document format.');
     if (this.activeSnapshots >= this.config.maxQueuedJobs + 1) throw new DocumentError('DOCUMENT_BUSY', 'Document input queue is full.', { retryable: true });
     this.activeSnapshots++;
@@ -186,7 +192,6 @@ export class DocumentService {
       const file = join(directory, `source.${format}`);
       const outputDir = join(directory, 'output');
       await mkdir(outputDir, { mode: 0o700 });
-      const staged = routedSnapshots.get(source);
       const { hash, size, cfb } = staged && staged.version === before.version && await this.linkStaged(staged, file)
         || await this.copySource(source, file, signal);
       aborted(signal);
@@ -262,8 +267,11 @@ export class DocumentService {
     if (format) this.rememberFormat(snapshot.hash, format);
     return format?.format ?? hint;
   }
-  shareInputSnapshot(source: Source, snapshot: SourceSnapshot) { routedSnapshots.set(source, snapshot); }
-  routedSnapshot(source: Source) { return routedSnapshots.get(source); }
+  shareInputSnapshot(source: Source, snapshot: SourceSnapshot) { this.routedSnapshots.set(source, snapshot); }
+  routedSnapshot(source: Source) { return this.routedSnapshots.get(source); }
+  withReadingInput<T>(source: Source, format: string, hash: string, work: () => Promise<T>) {
+    return this.routedSnapshots.withLazyInput(source, hash, signal => this.stageSource(source, format, signal), work);
+  }
 
   private verifiedSourceKey(source: Source): string | undefined {
     if (source.isArchived || source.embedding) return undefined;
@@ -324,13 +332,13 @@ export class DocumentService {
       const snapshot = await this.snapshot(args.source, args.format, signal);
       const source: Source = { ...args.source, version: snapshot.version,
         open: async function* (active?: AbortSignal) { aborted(active); yield* createReadStream(snapshot.file, { signal: active }); } };
-      routedSnapshots.set(source, snapshot);
+      this.routedSnapshots.set(source, snapshot);
       try {
         const format = await this.formatJobs.run(() => this.detectSnapshotFormat(snapshot, args.format, signal), signal);
         this.rememberVerifiedSource(args.source, snapshot, format);
         return await action({ ...args, source, format, signal });
       } finally {
-        routedSnapshots.delete(source);
+        this.routedSnapshots.delete(source);
         await rm(snapshot.directory, { recursive: true, force: true });
       }
     });

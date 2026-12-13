@@ -144,12 +144,13 @@ export async function produceContentExtract(
     fail('INVALID_ARGUMENT', DELIMITED_SOURCE);
   }
   if (args.format === 'pdf') {
-    return owner.pdf.exportContent(activeBound, requestedRoute ?? 'reading.txt', {
-      format,
-      includeAssets,
-      includeEvidence,
-      assetLinkPrefix,
-    });
+    return owner.service.withReadingInput(bound.source, args.format, bound.state.source.sourceHash, () =>
+      owner.pdf.exportContent(activeBound, requestedRoute ?? 'reading.txt', {
+        format,
+        includeAssets,
+        includeEvidence,
+        assetLinkPrefix,
+      }));
   }
 
   let state = activeBound.state;

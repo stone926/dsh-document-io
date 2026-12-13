@@ -3,7 +3,7 @@ import { DocumentError } from './errors.js';
 import type { DocumentConfig } from './service-types.js';
 
 export type PdfNativeConfig = Partial<Pick<DocumentConfig,
-  'maxPdfAttachmentTextBytes' | 'maxPdfPageImages' | 'pdfGlyphRunMin' | 'pdfPagesPerWorker' | 'pdfMaxWorkers' | 'maxPdfStructureNodes' | 'maxPdfStructureDepth' | 'maxPdfStructureBytes' |
+  'pdfPageCacheMemoryMb' | 'workerIdleMs' | 'maxPdfAttachmentTextBytes' | 'maxPdfPageImages' | 'pdfGlyphRunMin' | 'pdfPagesPerWorker' | 'pdfMaxWorkers' | 'maxPdfStructureNodes' | 'maxPdfStructureDepth' | 'maxPdfStructureBytes' |
   'maxInputBytes' | 'maxDocumentPages' | 'maxArtifactBytes' | 'maxViewBytes' | 'readMaxLineLength' | 'lineWidth' | 'maxXmlTextChars'>> & {
   maxLineChars?: number;
 };

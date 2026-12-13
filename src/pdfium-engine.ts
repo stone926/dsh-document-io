@@ -80,10 +80,15 @@ function corrupt(message: string, details?: { page?: number; pdfiumError?: numbe
   return new DocumentError('DOCUMENT_CORRUPT', message, { ...pdfTextStage, ...details });
 }
 
-export async function openPdfiumDocument(bytes: Uint8Array, password?: string, skipDeclarations = false): Promise<PdfiumDocument> {
+async function readDeclarations(bytes: Uint8Array) {
+  return (await import('./pdf-native-declaration-source.js')).openPdfDeclarationSource(bytes);
+}
+
+export async function openPdfiumDocument(bytes: Uint8Array, password?: string,
+  declarations: typeof readDeclarations | null = readDeclarations): Promise<PdfiumDocument> {
   const document = await openPdfiumDocumentHandle(bytes, pdfTextStage, password);
   try {
-    const source = skipDeclarations ? undefined : await (await import('./pdf-native-declaration-source.js')).openPdfDeclarationSource(bytes);
+    const source = await declarations?.(bytes);
     return {
       pageCount: document.pageCount,
       hasDeclarationSource: source !== undefined,

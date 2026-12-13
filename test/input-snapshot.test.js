@@ -1,7 +1,7 @@
 import { compoundFile, rootWith } from './cfb-fixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
@@ -58,6 +58,51 @@ test('a source outside a staged call is copied and digested, and a changed sourc
     await assert.rejects(service.snapshot(routed.source, 'pdf'), error => error.code === 'DOCUMENT_SOURCE_CHANGED');
     state.version = 'v1';
   });
+});
+
+test('a registered reading creates its shared input only on the first job, including concurrent page requests', async t => {
+  const { service, source, state, sha256, workspace } = await setup(t);
+  const jobs = join(service.root, 'jobs');
+  await service.ready;
+  await service.withReadingInput(source, 'pdf', sha256, async () => {});
+  assert.equal(state.opened, 0);
+  const snapshots = await service.withReadingInput(source, 'pdf', sha256, async () => {
+    const pages = await Promise.all([service.snapshot(source, 'pdf'), service.snapshot(source, 'pdf')]);
+    assert.notEqual(pages[0].directory, pages[1].directory);
+    assert.equal((await stat(pages[0].file, { bigint: true })).ino, (await stat(pages[1].file, { bigint: true })).ino);
+    state.version = 'v2';
+    await assert.rejects(service.snapshot(source, 'pdf'), { code: 'DOCUMENT_SOURCE_CHANGED' });
+    state.version = 'v1';
+    return pages;
+  });
+  assert.equal(state.opened, 1);
+  for (const page of snapshots) {
+    assert.equal((await stat(page.file)).isFile(), true);
+    await rm(page.directory, { recursive: true });
+  }
+  assert.deepEqual(await readdir(jobs), []);
+  await service.withInputSnapshot({ source, format: 'pdf', workspace }, async routed =>
+    service.withReadingInput(routed.source, 'pdf', sha256, async () => {
+      const job = await service.snapshot(routed.source, 'pdf');
+      assert.equal(state.opened, 2);
+      await rm(job.directory, { recursive: true });
+    }));
+  assert.deepEqual(await readdir(jobs), []);
+});
+
+test('failed or canceled shared input jobs release their staging directory', async t => {
+  const { service, state, source, sha256 } = await setup(t);
+  await assert.rejects(service.withReadingInput(source, 'pdf', 'different', () => service.snapshot(source, 'pdf')),
+    { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
+  const controller = new AbortController();
+  const cancel = { ...source, open: async function* (signal) {
+    controller.abort();
+    yield* source.open(signal);
+  } };
+  await assert.rejects(service.withReadingInput(cancel, 'pdf', sha256, () =>
+    service.snapshot(cancel, 'pdf', controller.signal)), { code: 'FS_ABORTED' });
+  assert.equal(state.opened, 2);
+  assert.deepEqual(await readdir(join(service.root, 'jobs')), []);
 });
 
 test('PDF recognition uses the authorized stream prefix even when it spans multiple chunks', async t => {

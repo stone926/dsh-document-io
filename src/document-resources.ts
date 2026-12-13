@@ -377,7 +377,7 @@ export class DocumentResources {
     const bound = await this.bind({ ...input, intent: 'text' }, true);
     const { args } = bound;
     const at = (target: Pick<ServiceArgs, 'page' | 'selection'>) => ({ ...args, ...target });
-    return withRecoveryMode(args.recoveryMode ?? 'strict', () => work({
+    const read = () => withRecoveryMode(args.recoveryMode ?? 'strict', () => work({
       source: this.sourceDto(bound.state, bound.version, bound.useStableAlias),
       sourceHash: bound.source.isArchived ? undefined : bound.state.source.sourceHash,
       ...(args.format === 'pdf' && { pdfPageCount: () => this.pdf.pageCount(bound) }),
@@ -386,6 +386,9 @@ export class DocumentResources {
       freeze: target => this.readNavigation({ ...at(target), offset: 1, limit: undefined }, bound),
       worksheets: refs => resolveWorkbookSelections(this, bound, refs),
     }));
+    return args.format === 'pdf'
+      ? this.service.withReadingInput(bound.source, args.format, bound.state.source.sourceHash, read)
+      : read();
   }
   async read(args: ServiceArgs, session?: BoundResource): Promise<WindowCandidate> {
     return this.readProjection(args, (state, route, resource, version, offset, limit, modelAddress) =>

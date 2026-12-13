@@ -14,6 +14,7 @@ import { PDF_DECLARATION_PACKAGE, pdfDeclarationDistribution, pdfDeclarationPack
 import { hasInvalidUtf16, pdfPageDiagnostics } from './pdf-native-diagnostics.js';
 import type { PdfCharacterCounts, PdfDiagnosticAlert, PdfSemanticQuality } from './pdf-native-diagnostics.js';
 import { layoutNativePdfPage } from './pdf-native-layout.js';
+import type { PdfPageCache } from './pdf-native-page-cache.js';
 import { pdfProjectionPolicy, pdfStructurePolicy } from './pdf-native-policy.js';
 import type { PdfNativeConfig, PdfProjectionPolicy } from './pdf-native-policy.js';
 import { projectNativePdfPage } from './pdf-native-projection.js';
@@ -305,7 +306,7 @@ export async function extractNativePdfChunk(request: PdfChunkRequest): Promise<v
   const metaHandle = await open(`${request.shardPrefix}.meta`, 'wx', 0o600);
   try {
     const bytes = new Uint8Array(request.sharedBytes);
-    document = await openPdfiumDocument(bytes, undefined, request.skipDeclarations);
+    document = await openPdfiumDocument(bytes, undefined, request.skipDeclarations ? null : undefined);
     let viewBytes = 0;
     let artifactBytes = 0;
     let rawBuf = '', diagBuf = '', viewBuf = '', mapBuf = '';
@@ -391,7 +392,8 @@ function runChunkWorker(request: PdfChunkRequest): { worker: Worker; done: Promi
   return { worker, done };
 }
 
-export async function extractNativePdf(source: string, outputDir: string, config: PdfNativeConfig = {}, page?: number, expectedFingerprint?: string) {
+export async function extractNativePdf(source: string, outputDir: string, config: PdfNativeConfig = {}, page?: number, expectedFingerprint?: string,
+  pageCache?: PdfPageCache) {
   let document: PdfiumDocument | undefined, files: PdfNativeArtifacts | undefined, failedPage: number | null = null, checkedPages = 0;
   const activeWorkers: Worker[] = [];
   const shardPaths: string[] = [];
@@ -405,7 +407,7 @@ export async function extractNativePdf(source: string, outputDir: string, config
       throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'Native PDF text backend changed before extraction.', { stage: 'pdf-text', retryable: true });
     }
     const sourceSha256 = bufferSha256(bytes);
-    document = await openPdfiumDocument(bytes);
+    document = await openPdfiumDocument(bytes, undefined, pageCache && (input => pageCache.open(input, sourceSha256)));
     const pageCount = document.pageCount;
     if (!Number.isSafeInteger(pageCount) || pageCount < 1) throw pdfTextError('CORRUPT', 'PDF has no physical pages.');
     if (page === undefined && pageCount > maxDocumentPages) {

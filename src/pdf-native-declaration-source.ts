@@ -137,25 +137,33 @@ function pageStreams(page: SourcePage): Stream[] {
 }
 
 export async function openPdfDeclarationSource(bytes: Uint8Array): Promise<PdfDeclarationSource | undefined> {
+  return (await preparePdfDeclarations(bytes))?.();
+}
+
+// Only immutable cross-reference, page and structure indexes are shared.
+// Font/CMap budgets and page scans are local to each extraction.
+export async function preparePdfDeclarations(bytes: Uint8Array): Promise<(() => PdfDeclarationSource) | undefined> {
   try {
     const context = await parsePdfDeclarationObjects(bytes);
     const catalog = context.lookup(context.trailerInfo.Root);
     if (!(catalog instanceof PDFDict)) return;
     const pages = sourcePages(catalog);
     const structure = indexPdfStructureText(catalog, new Set(pages.map(page => page.id)));
-    const fonts = new PdfDeclarationFonts();
-    return {
-      pageCount: pages.length,
-      structure: (config, attachments) => readPdfStructure(catalog, pages, config, attachments),
-      readPage(pageNumber) {
-        const page = pages[pageNumber - 1];
-        if (!page) return;
-        try {
-          return new DeclarationScan(page, fonts).read(structure);
-        } catch (error) {
-          preservePdfSourceFailure(error);
-        }
-      },
+    return () => {
+      const fonts = new PdfDeclarationFonts();
+      return {
+        pageCount: pages.length,
+        structure: (config, attachments) => readPdfStructure(catalog, pages, config, attachments),
+        readPage(pageNumber) {
+          const page = pages[pageNumber - 1];
+          if (!page) return;
+          try {
+            return new DeclarationScan(page, fonts).read(structure);
+          } catch (error) {
+            preservePdfSourceFailure(error);
+          }
+        },
+      };
     };
   } catch (error) {
     preservePdfSourceFailure(error);

@@ -21,6 +21,7 @@ export class PdfWorker extends WorkerSupervisor {
       maxInputBytes, maxDocumentPages, maxArtifactBytes, maxViewBytes, readMaxLineLength, lineWidth,
       renderDpi, maxImagePixels, maxImageDimension, maxImageBytes, maxXmlTextChars,
       ...pdfStructurePolicy(merged), pdfGlyphRunMin: merged.pdfGlyphRunMin,
+      pdfPageCacheMemoryMb: merged.pdfPageCacheMemoryMb, workerIdleMs: merged.workerIdleMs,
       pdfMaxWorkers: merged.pdfMaxWorkers, pdfPagesPerWorker: merged.pdfPagesPerWorker,
     } }, options);
   }

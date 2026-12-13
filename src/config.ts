@@ -31,6 +31,7 @@ export interface DocumentConfig {
   readMaxBytes: number;
   maxInputBytes: number;
   maxDocumentPages: number;
+  pdfPageCacheMemoryMb: number;
   maxPdfPageImages: number;
   maxPdfAttachmentTextBytes: number;
   pdfFirstPageThreshold: number;
@@ -114,6 +115,7 @@ export const DEFAULT_CONFIG: Readonly<DocumentConfig> = Object.freeze({
   readMaxBytes: 51200,
   maxInputBytes: 256 * MEBIBYTE,
   maxDocumentPages: 2000,
+  pdfPageCacheMemoryMb: 192,
   maxPdfPageImages: 256,
   maxPdfAttachmentTextBytes: 2 * MEBIBYTE,
   pdfFirstPageThreshold: 300,
@@ -220,6 +222,8 @@ export const Config = Schema.object({
     .description('Maximum source document file size accepted for reading, rendering, or export (bytes).'),
   maxPdfAttachmentTextBytes: nonnegativeInt(DEFAULT_CONFIG.maxPdfAttachmentTextBytes)
     .description('Total source bytes for plain text attachments exposed per PDF (0 disables text attachments).'),
+  pdfPageCacheMemoryMb: nonnegativeInt(DEFAULT_CONFIG.pdfPageCacheMemoryMb)
+    .description('Retain one parsed PDF declaration index between page reads below this combined worker heap and external memory usage (MiB, 0 disables).'),
   maxPdfPageImages: positiveInt(DEFAULT_CONFIG.maxPdfPageImages)
     .description('Maximum active image objects recorded per PDF page, including nested forms.'),
   pdfFirstPageThreshold: nonnegativeInt(DEFAULT_CONFIG.pdfFirstPageThreshold)
@@ -320,7 +324,7 @@ export const Config = Schema.object({
   workerMemoryLimitMb: nonnegativeInt(DEFAULT_CONFIG.workerMemoryLimitMb)
     .description('V8 old-space heap limit for document workers in MiB (0 derives automatically from artifact budgets).'),
   workerIdleMs: nonnegativeInt(DEFAULT_CONFIG.workerIdleMs, MAX_TIMEOUT_MS)
-    .description('Idle lifetime for Word, workbook and ebook parser threads (ms, 0 disables reuse).'),
+    .description('Idle lifetime for Word, workbook and ebook parser threads and the PDF page index (ms, 0 disables reuse).'),
   workerIdleMemoryMb: nonnegativeInt(DEFAULT_CONFIG.workerIdleMemoryMb)
     .description('Retire a parser thread at this combined V8 heap and external memory usage (MiB, 0 disables reuse).'),
   cacheMaxBytes: positiveInt(DEFAULT_CONFIG.cacheMaxBytes)
@@ -408,6 +412,7 @@ const NONNEGATIVE_KEYS = [
   'maxEmbeddedDepth',
   'pdfGlyphRunMin',
   'pdfFirstPageThreshold',
+  'pdfPageCacheMemoryMb',
   'maxPdfAttachmentTextBytes',
   'maxChartFallbackBytes',
   'mermaidMaxNodes',

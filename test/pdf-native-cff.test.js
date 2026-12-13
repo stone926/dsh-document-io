@@ -253,7 +253,7 @@ test('embedded CFF symbol labels and control bytes require a bound source glyph'
     const bytes = pdfDocumentBytes([['a']], {
       unicode: { 61: point }, font, embeddedFont: { data: cff({ fontName: font }), format: 'cff' },
     });
-    const doc = await openPdfiumDocument(bytes, undefined, true);
+    const doc = await openPdfiumDocument(bytes, undefined, null);
     try {
       const page = doc.readPage(1);
       assert.equal(page.text, point);
