@@ -1,6 +1,6 @@
 import type { PdfiumBox, PdfiumCharacter } from './pdfium-engine.js';
 
-interface FlowLine {
+export interface FlowLine {
   sourceLine: number;
   bbox?: PdfiumBox;
   fontSize: number;
@@ -11,12 +11,12 @@ interface FlowLine {
 type PositionedLine<T> = T & { bbox: PdfiumBox };
 type HorizontalLine<T> = PositionedLine<T> & { baseline: NonNullable<FlowLine['baseline']> };
 
-function isHorizontal<T extends FlowLine>(line: T): line is HorizontalLine<T> {
+export function isHorizontal<T extends FlowLine>(line: T): line is HorizontalLine<T> {
   return Boolean(line.bbox && line.baseline && !line.incompleteGeometry && line.fontSize > 0
     && line.baseline.high - line.baseline.low <= line.fontSize * 0.15);
 }
 
-function groupRows<T extends PositionedLine<FlowLine>>(positioned: readonly T[]): T[][] {
+export function groupRows<T extends PositionedLine<FlowLine>>(positioned: readonly T[]): T[][] {
   const visualRows: T[][] = [];
   let bottom = -Infinity;
   for (const line of positioned) {

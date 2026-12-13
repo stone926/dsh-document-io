@@ -154,6 +154,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
     'Unicode noncharacter appears', 'Unicode noncharacters appear')} as \\uXXXX; verify the page image`)),
   PDF_CONTROL_CHARACTERS: reader('located', note => onImage(`${counted(note,
     'control character appears', 'control characters appear')} as \\uXXXX; verify the page image`)),
+  PDF_INLINE_GRAPHICS: reader('located', () => onImage('inline vector shapes marked [graphic] may contain text or symbols')),
   PDF_VISUAL_GRAPHICS_PRESENT: reader('located', note => {
     if (note.unit?.kind === 'page' || note.units?.kind === 'page') {
       return onImage('graphics outside the text layer');

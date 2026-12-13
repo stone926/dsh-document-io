@@ -76,8 +76,8 @@ export async function nativePdfHealth(config: PdfNativeConfig = {}) {
     structures: pdfStructurePolicy(config), declarations: 'pdf-source-declarations-v1', rasterRegions: 'bounded soft-mask geometry near native text',
     vectorRegions: 'bounded page-space path geometry and diagram topology',
     missingRangeGlyphs: 'recover indexed Unicode or mark unknown', clip: 'page and graphics-state bounds, including rotated pages',
-    order: 'evidenced-framed-panels-horizontal-flow-numbered-list-form-labels-or-native-body-with-evidenced-marginal-lines', puaPolicy: pdfPuaPolicy(),
-    layout: 'independently framed panels in row-major order; evidenced single horizontal flow or aligned numbered list in vertical order; geometrically anchored form labels; evidenced horizontal Chinese glyph order; filled-rule table grid; evidenced marginal metadata separated' };
+    order: 'evidenced-framed-panels-horizontal-flow-numbered-list-printed-line-numbers-form-labels-or-native-body-with-evidenced-marginal-lines', puaPolicy: pdfPuaPolicy(),
+    layout: 'independently framed panels in row-major order; evidenced single horizontal flow or aligned numbered list in vertical order; monospaced code lines with sequential gutter numbers on shared baselines; geometrically anchored form labels; evidenced horizontal Chinese glyph order; filled-rule table grid; evidenced marginal metadata separated' };
   const versions = { node: process.versions.node, pdfium: runtime.identity };
   const fingerprint = createHash('sha256').update(JSON.stringify({ versions, runtime: { platform: process.platform, machine: process.arch,
     fontPolicy: runtime.fontPolicy },
@@ -263,6 +263,22 @@ async function extractSinglePdfPage(
       ...(visualCoverage.embeddedVisualCount !== undefined ? { embeddedVisualCount: visualCoverage.embeddedVisualCount } : {}),
     }
     : undefined;
+  const horizontalStyleRules = collectHorizontalStyleRules(native.filledRules, native.strokedHorizontalRules, arrows.shafts);
+  const viewText = glyphReadings.length || symbolControls.replacements.size
+    ? decodePdfPuaFragment(projectedPage.text, 0, replacements) : pua.text;
+  const rows = Array.from(projectNativePdfPage(
+    viewText, number, projectionPolicy, pua.audit, layout, declarationLines, declaredEmpty, table,
+    rasterRegions, characters, visualCoverage, horizontalStyleRules, native.width, figures, wrapHyphens.lines, symbolControls.lines,
+    projectedPage.text, [...(native.filledRules ?? []), ...(native.strokedHorizontalRules ?? [])], native.cropTop, glyphReadings, replacements,
+  ));
+  let inlineGraphics = 0;
+  for (const [, mapping] of rows) if ('inlineStyles' in mapping) {
+    for (const style of mapping.inlineStyles ?? []) if (style.kind === 'graphic') inlineGraphics++;
+  }
+  if (inlineGraphics) diagnostics.alerts.push({
+    code: 'PDF_INLINE_GRAPHICS', count: inlineGraphics, severity: 'info',
+    message: 'Inline vector graphics appear as [graphic]. Inspect the page image for their content.',
+  });
   const rawJson = JSON.stringify({
     page: number,
     text: projectedPage.text,
@@ -277,14 +293,6 @@ async function extractSinglePdfPage(
     diagnostics,
   });
   const diagJson = JSON.stringify(diagnostics);
-  const horizontalStyleRules = collectHorizontalStyleRules(native.filledRules, native.strokedHorizontalRules, arrows.shafts);
-  const viewText = glyphReadings.length || symbolControls.replacements.size
-    ? decodePdfPuaFragment(projectedPage.text, 0, replacements) : pua.text;
-  const rows = Array.from(projectNativePdfPage(
-    viewText, number, projectionPolicy, pua.audit, layout, declarationLines, declaredEmpty, table,
-    rasterRegions, characters, visualCoverage, horizontalStyleRules, native.width, figures, wrapHyphens.lines, symbolControls.lines,
-    projectedPage.text, [...(native.filledRules ?? []), ...(native.strokedHorizontalRules ?? [])], native.cropTop, glyphReadings, replacements,
-  ));
   return {
     page: number,
     rawJson,

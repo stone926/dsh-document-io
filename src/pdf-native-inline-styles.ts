@@ -1,3 +1,4 @@
+import type { PdfInlineGraphics } from './pdf-native-inline-graphics.js';
 import { isPdfWhitespace } from './pdf-native-source.js';
 import { hasUnescapedPdfControls } from './pdf-native-diagnostics.js';
 import { pdfScriptRuns } from './pdf-native-script-geometry.js';
@@ -16,7 +17,8 @@ interface Range {
 }
 
 export interface PdfInlineStyle extends Range {
-  kind: 'underline' | 'bold' | 'super' | 'sub' | 'red' | 'blank' | 'unverified';
+  kind: 'underline' | 'bold' | 'super' | 'sub' | 'red' | 'blank' | 'graphic' | 'unverified';
+  bbox?: PdfiumBox;
 }
 
 const BOLD_FONT = /bold|black|heavy|semibold|demibold/iu;
@@ -249,6 +251,7 @@ export function pdfInlineStyles(
   horizontalRules: readonly PdfiumBox[],
   pageWidth: number,
   pageTop?: number,
+  graphics?: PdfInlineGraphics,
 ): PdfInlineStyle[] {
   if (!rawLine || !lineChars?.length) return [];
   const spans: LineCharSpan[] = [];
@@ -281,12 +284,15 @@ export function pdfInlineStyles(
   const { underlines, blanks } = Number.isFinite(lineLeft) && Number.isFinite(lineBottom)
     ? detectUnderlinesAndBlanks(spans, horizontalRules, lineLeft, lineRight, lineBottom, pageWidth, pageTop)
     : { underlines: [], blanks: [] };
+  const markers = graphics ? [...graphics.markers(spans)] : [];
+  const marked = markers.length ? new Set(markers.map(item => item.start)) : undefined;
   const styles: PdfInlineStyle[] = [
     ...scripts,
     ...underlines.map(range => ({ ...range, kind: 'underline' as const })),
     ...flaggedRanges(spans, 'red', char => char.redText === true, 2),
     ...bolds.map(range => ({ ...range, kind: 'bold' as const })),
-    ...blanks.map(start => ({ start, end: start, kind: 'blank' as const })),
+    ...markers,
+    ...blanks.filter(start => !marked?.has(start)).map(start => ({ start, end: start, kind: 'blank' as const })),
   ];
   const selected: PdfInlineStyle[] = [];
   for (const style of styles) {
@@ -294,7 +300,7 @@ export function pdfInlineStyles(
       || other.start < style.start && style.start < other.end && other.end < style.end)) continue;
     selected.push(style);
   }
-  const styledBoundaries = new Set(selected.filter(style => style.kind !== 'blank').flatMap(style => [style.start, style.end]));
+  const styledBoundaries = new Set(selected.filter(style => style.start !== style.end).flatMap(style => [style.start, style.end]));
   const bounds = [...styledBoundaries].sort((a, b) => a - b);
   let index = 0;
   for (const style of flaggedRanges(spans, 'unverified', char => char.unverifiedFontId !== undefined, 1)) {
@@ -319,7 +325,7 @@ const styleTokens = {
   unverified: ['<span data-pdf-encoding="unverified">', '</span>'],
 } as const;
 
-const reservedInlineSource = /(?:<\/?(?:u|strong|span)>|<span (?:style="color:red"|data-pdf-encoding="unverified")>|\[blank\])/giu;
+const reservedInlineSource = /(?:<\/?(?:u|strong|span)>|<span (?:style="color:red"|data-pdf-encoding="unverified")>|\[(?:blank|graphic)\])/giu;
 
 export function escapePdfInlineSource(text: string): string {
   return text.replace(reservedInlineSource, '\\$&');
@@ -335,10 +341,14 @@ export function validPdfInlineStyles(value: unknown, text: string): value is Pdf
     const { start, end, kind } = item;
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start < previousStart
       || end < start || end > text.length || splitsPair(start) || splitsPair(end)) return false;
-    if (kind === 'blank' ? start !== end : (typeof kind !== 'string' || !Object.hasOwn(styleTokens, kind) || start === end)) return false;
+    if (kind === 'graphic') {
+      const box = item.bbox;
+      if (start !== end || !start || end === text.length || !Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite)
+        || box[0] < 0 || box[1] < 0 || box[0] >= box[2] || box[1] >= box[3]) return false;
+    } else if (kind === 'blank' ? start !== end : (typeof kind !== 'string' || !Object.hasOwn(styleTokens, kind) || start === end)) return false;
     while (opened.length && opened.at(-1)! <= start) opened.pop();
     if (opened.length && end > opened.at(-1)!) return false;
-    if (kind !== 'blank') opened.push(end);
+    if (start !== end) opened.push(end);
     previousStart = start;
   }
   return true;
@@ -349,11 +359,11 @@ export function renderPdfInlineStyles(rawLine: string, styles: readonly PdfInlin
   if (!styles.length && !sourceEscapes.size) return { text: rawLine, offsets: sourceOffsets, sourceEscaped: false };
   const opens = new Map<number, string[]>();
   const closes = new Map<number, string[]>();
-  const blankPositions = new Set<number>();
+  const markers = new Map<number, string>();
 
   for (const { start, end, kind } of styles) {
-    if (kind === 'blank') {
-      blankPositions.add(start);
+    if (kind === 'blank' || kind === 'graphic') {
+      markers.set(start, '[' + kind + ']');
       continue;
     }
     const [open, close] = styleTokens[kind];
@@ -371,12 +381,13 @@ export function renderPdfInlineStyles(rawLine: string, styles: readonly PdfInlin
   for (let pos = 0; pos <= rawLine.length; pos++) {
     const closeTokens = closes.get(pos);
     if (closeTokens) text += closeTokens.join('');
-    if (blankPositions.has(pos)) {
+    const marker = markers.get(pos);
+    if (marker) {
       const prevChar = rawLine[pos - 1];
       const nextChar = rawLine[pos];
       const lead = prevChar && !isPdfWhitespace(prevChar) ? ' ' : '';
       const trail = nextChar && !isPdfWhitespace(nextChar) ? ' ' : '';
-      text += `${lead}[blank]${trail}`;
+      text += `${lead}${marker}${trail}`;
     }
     const openTokens = opens.get(pos);
     if (openTokens) text += openTokens.join('');

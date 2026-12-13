@@ -17,6 +17,7 @@ import { pdfProjectionPolicy } from './pdf-native-policy.js';
 import { renderPdfInlineStyles, validPdfInlineStyles } from './pdf-native-inline-styles.js';
 import { projectPdfLineText } from './pdf-native-line-text.js';
 import { pdfSourceLineOffsets } from './pdf-native-projected-glyphs.js';
+import { PDF_NUMBER_JOIN_RULE, printedNumber } from './pdf-native-line-numbers.js';
 import { PDF_SCRIPT_JOIN_RULE } from './pdf-native-split-script.js';
 import { pdfSoftHyphenGlyph } from './pdf-native-projection.js';
 import { PdfPanelValidation } from './pdf-native-panel-validation.js';
@@ -342,6 +343,7 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
     let rawLines: string[] | undefined, rawLineOffsets: number[] | undefined;
     const mergedSourceLines = new Set<number>();
     let mergedContinuationThrough = 0;
+    let mergedRule: string | undefined;
     let mergedDeclarationEvidence: PdfLineDeclarationEvidence | undefined;
     let reorderedContinuationThrough = 0;
     const frames = source.figureFrames;
@@ -362,9 +364,13 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
         : sourceLine === undefined ? undefined : pdfLineDeclarationEvidence(declarationLines, [sourceLine]);
       requireProtocol(sourceLine === undefined || !mergedSourceLines.has(sourceLine));
       const merged = mapping.mergedSourceLines !== undefined;
-      requireProtocol((!merged || sourceLine !== undefined && line > mergedContinuationThrough)
-        && merged === (mapping.mergedJoiners !== undefined)
-        && (merged || line <= mergedContinuationThrough) === (Array.isArray(mapping.rules) && mapping.rules.includes(PDF_SCRIPT_JOIN_RULE)));
+      const scriptJoin = Array.isArray(mapping.rules) && mapping.rules.includes(PDF_SCRIPT_JOIN_RULE);
+      const printedJoin = Array.isArray(mapping.rules) && mapping.rules.includes(PDF_NUMBER_JOIN_RULE);
+      const rule = printedJoin ? PDF_NUMBER_JOIN_RULE : scriptJoin ? PDF_SCRIPT_JOIN_RULE : undefined;
+      requireProtocol(!(scriptJoin && printedJoin) && merged === (mapping.mergedJoiners !== undefined)
+        && (merged ? sourceLine !== undefined && line > mergedContinuationThrough && rule !== undefined
+          : rule === (line <= mergedContinuationThrough ? mergedRule : undefined)));
+      if (merged) mergedRule = rule;
       if (sourceLine !== undefined) ordinarySourceLines.add(sourceLine);
       if (sourceLine !== undefined && declarationLines?.has(sourceLine)) seenDeclarationLines.add(sourceLine);
       if (line === next) requireProtocol(mapping.origin === 'generated' && mapping.reason === 'page-marker' && mapping.bbox === undefined && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
@@ -450,9 +456,18 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
               && mapping.contentLayer === 'body' && Array.isArray(bounds) && mapping.bboxScope === 'source-native-line-union'
               && mapping.inlineSourceRangesUtf16 === undefined && mapping.puaMappings === undefined && mapping.unmappedPuaMarkers === undefined
               && Array.isArray(sourceNumbers) && sourceNumbers[0] === sourceLine && sourceNumbers.length >= 2
-              && sourceLine >= 1 && sourceLine + sourceNumbers.length - 1 <= rawLines.length
-              && sourceNumbers.every((value, index) => value === sourceLine + index)
-              && Array.isArray(joiners) && joiners.length === sourceNumbers.length - 1 && joiners.every(value => value === '' || value === ' '));
+              && sourceLine >= 1 && sourceLine <= rawLines.length
+              && Array.isArray(joiners) && joiners.length === sourceNumbers.length - 1);
+            if (printedJoin) {
+              const content = sourceNumbers[1];
+              requireProtocol(mapping.layoutEvidence === 'printed-line-number-column' && printedNumber.test(rawLines[sourceLine - 1]!)
+                && sourceNumbers.length === 2 && Number.isSafeInteger(content) && content > 0 && content <= rawLines.length
+                && rawLines[content - 1]!.trim() && typeof joiners[0] === 'string' && /^ {1,48}$/u.test(joiners[0]));
+            } else {
+              requireProtocol(sourceLine + sourceNumbers.length - 1 <= rawLines.length
+                && sourceNumbers.every((value, index) => value === sourceLine + index)
+                && joiners.every(value => value === '' || value === ' '));
+            }
             expectedDeclarations = mergedDeclarationEvidence = pdfLineDeclarationEvidence(declarationLines, sourceNumbers);
             for (const successor of sourceNumbers.slice(1)) {
               requireProtocol(!ordinarySourceLines.has(successor) && !mergedSourceLines.has(successor));

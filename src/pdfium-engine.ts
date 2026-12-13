@@ -62,6 +62,7 @@ export interface PdfiumPage extends PdfLogicalReading {
   maskedPaints?: PdfiumMaskedPaint[];
   imageObjects?: PdfiumImageObject[];
   vectorPrimitives?: PdfiumVectorPrimitive[];
+  smallContours?: PdfiumBox[];
   arrowheads?: PdfiumArrowhead[];
   fontTrustIssues?: PdfFontTrustIssue[];
 }
@@ -139,7 +140,7 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
           : { unboundActualText: 0, unboundTextShows: 0, sourceInspectionUnavailable: true as const };
         reading = declarationIssues ? { declarationIssues } : {};
       }
-      const { rules: filledRules, strokedHorizontalRules, frames: strokedFrames, imageObjects, vectorPrimitives, arrowheads } = geometry;
+      const { rules: filledRules, strokedHorizontalRules, frames: strokedFrames, imageObjects, vectorPrimitives, smallContours, arrowheads } = geometry;
       const maskedPaints = objects?.maskedPaints();
       const fontTrustIssues: PdfFontTrustIssue[] = [];
       if (source) {
@@ -156,6 +157,7 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
         ...(strokedFrames.length && { strokedFrames }),
         ...(imageObjects.length && { imageObjects }),
         ...(vectorPrimitives.length && { vectorPrimitives }),
+        ...(smallContours.length && { smallContours }),
         ...(arrowheads.length && { arrowheads }),
         ...(maskedPaints?.length && { maskedPaints }),
         ...(fontTrustIssues.length && { fontTrustIssues }), ...reading };

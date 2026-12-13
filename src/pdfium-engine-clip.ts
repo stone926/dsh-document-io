@@ -92,6 +92,7 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
   const frames: PdfiumBox[] = [];
   const imageObjects: PdfiumImageObject[] = [];
   const vectorPrimitives: PdfiumVectorPrimitive[] = [];
+  const smallContours: PdfiumBox[] = [];
   const arrowheads: PdfiumArrowhead[] = [];
   let remaining = maxGeometryEntries;
   function budget(entries: number) {
@@ -179,7 +180,14 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
     const bbox = displayObjectBounds(object, matrix);
     if (!bbox || !intersectsBox(bbox, limit)) return;
     const width = bbox[2] - bbox[0], height = bbox[3] - bbox[1];
-    if (width < 0.7 || height < 0.7 || count >= 32 && width <= 15 && height <= 15) return;
+    if (width < 0.7 || height < 0.7) return;
+    if (count >= 32 && width <= 15 && height <= 15) {
+      if (collectRules && smallContours.length < 4096 && bbox[0] >= limit[0] && bbox[1] >= limit[1]
+        && bbox[2] <= limit[2] && bbox[3] <= limit[3] && paintsVectorPath(runtime, object, scratch)?.fill) {
+        smallContours.push(bbox);
+      }
+      return;
+    }
     const paint = paintsVectorPath(runtime, object, scratch);
     const transform = paint && objectTransform(runtime, object, scratch, matrix);
     if (!paint || !transform) return;
@@ -261,6 +269,7 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
     frames: frames.length <= 128 ? frames : [],
     imageObjects,
     vectorPrimitives,
+    smallContours,
     arrowheads,
   };
 }

@@ -353,6 +353,39 @@ for (const [name, corrupt] of [
   assert.throws(() => validateResult('pdf_text_document', fixture.metadata, fixture.artifacts, DEFAULTS, 'pdf'), { code: 'DOCUMENT_WORKER_PROTOCOL' });
 });
 
+test('printed line number joins require real source digits and replay every wrapped part', () => {
+  const config = { ...DEFAULTS, lineWidth: 64, readMaxLineLength: 64 };
+  const code = 'longIdentifier;'.repeat(5);
+  const fixture = pdfNativeFixture({ texts: [code + '\n21\n'], config });
+  const map = JSON.parse(fixture.artifacts['source-map.json']);
+  const parts = [...projectPdfLineText('21    ' + code, fixture.metadata.projectionPolicy, false)];
+  assert.equal(parts.length, 2);
+  for (const [index, part] of parts.entries()) Object.assign(map.lines[index + 1], {
+    sourceLine: 2, layoutEvidence: 'printed-line-number-column', bbox: [20, 10, 180, 20], bboxScope: 'source-native-line-union',
+    contentLayer: 'body', coordinateOrigin: 'TOPLEFT', unit: 'pdf-point', transformationScope: 'source-line-before-wrap',
+    rules: ['align-printed-line-number', ...part.rules],
+  });
+  Object.assign(map.lines[1], { mergedSourceLines: [2, 1], mergedJoiners: ['    '] });
+  fixture.artifacts['reading.txt'] = Buffer.from('[page 1]\n' + parts.map(part => part.value).join('\n') + '\n');
+  const check = value => {
+    fixture.artifacts['source-map.json'] = Buffer.from(JSON.stringify(value));
+    rehash(fixture);
+    return validateResult('pdf_text_document', fixture.metadata, fixture.artifacts, config, 'pdf');
+  };
+  check(map);
+  for (const corrupt of [
+    item => { item.lines[1].mergedJoiners = ['XX']; },
+    item => { item.lines[1].mergedSourceLines = [2, 2]; },
+    item => { item.lines[1].mergedSourceLines = [2, 3]; },
+    item => { item.lines[1].sourceLine = 1; item.lines[1].mergedSourceLines = [1, 2]; },
+    item => { item.lines[2].rules[0] = 'rejoin-split-script-line'; },
+  ]) {
+    const tampered = structuredClone(map);
+    corrupt(tampered);
+    assert.throws(() => check(tampered), { code: 'DOCUMENT_WORKER_PROTOCOL' });
+  }
+});
+
 test('validates joined PDF source lines, declarations and all wrapped reading parts', () => {
   const config = { ...DEFAULTS, lineWidth: 64, readMaxLineLength: 64 };
   const first = 'An instrument measures v2';

@@ -49,6 +49,11 @@ interface SourceMapLine {
 }
 interface SourceMap { lines: SourceMapLine[] }
 
+function compactPdfEntry(entry: SourceMapLine): CompactSourceMapEntry {
+  return { ...entry, lines: [entry.line, entry.line], unit: entry.page,
+    ...(entry.unit === 'pdf-point' && { bboxUnit: entry.unit }) };
+}
+
 function extractPdfLineMetadata(map: SourceMap): { blocks?: LineBlock[]; softHyphens?: Record<number, number[]> } {
   const blocks: LineBlock[] = [];
   const softHyphens: Record<number, number[]> = {};
@@ -429,11 +434,7 @@ export class PdfResources {
       const data = JSON.parse((await this.registry.bytes(state, value.artifactText)).toString('utf8'));
       if (route === 'source-map.json') {
         const map = data as SourceMap & { schema?: string; totalLines?: number };
-        const entries: CompactSourceMapEntry[] = map.lines.map(entry => ({
-          ...entry,
-          lines: [entry.line, entry.line],
-          unit: entry.page,
-        }));
+        const entries = map.lines.map(compactPdfEntry);
         const allLines = compactSourceMapLines(
           { schema: map.schema ?? 'pdf-source-map-v1', totalLines: map.totalLines ?? map.lines.length },
           entries,
@@ -464,11 +465,7 @@ export class PdfResources {
         const map = await this.json(state, selection, 'source-map.json') as SourceMap & { schema?: string };
         const entry = selection.pages.find(item => item.page === page)!;
         const pageLines = map.lines.slice(entry.startLine - 1, entry.endLine).map(line => ({ ...line, line: line.line - entry.startLine + 1 }));
-        const entries: CompactSourceMapEntry[] = pageLines.map(item => ({
-          ...item,
-          lines: [item.line, item.line],
-          unit: item.page,
-        }));
+        const entries = pageLines.map(compactPdfEntry);
         const allLines = compactSourceMapLines(
           { schema: map.schema ?? 'pdf-source-map-v1', page, totalLines: entry.endLine - entry.startLine + 1 },
           entries,

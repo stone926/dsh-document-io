@@ -6,6 +6,7 @@ import { layoutNativePdfPage } from '../dist/pdf-native-layout.js';
 import { pdfPageDiagnostics } from '../dist/pdf-native-diagnostics.js';
 import { pdfProjectionPolicy } from '../dist/pdf-native-policy.js';
 import { projectNativePdfPage } from '../dist/pdf-native-projection.js';
+import { PdfInlineGraphics } from '../dist/pdf-native-inline-graphics.js';
 import { pdfInlineStyles, renderPdfInlineStyles, validPdfInlineStyles } from '../dist/pdf-native-inline-styles.js';
 import { analyzePdfVisualCoverage, framedPdfFigures } from '../dist/pdf-native-visual-coverage.js';
 import { pdfRuledTable } from '../dist/pdf-native-ruled-table.js';
@@ -265,6 +266,36 @@ test('repositions detached numbered-list labels only where intact rows corrobora
   for (const page of [make('8'), make('2', 340)]) assert.deepEqual(project(page).view, ['[page 1]', ...pdfSourceLines(page.text)]);
 });
 
+test('monospaced code follows printed line numbers, including blank rows, headings and measured indents', () => {
+  const make = (patch = () => ({}), body = ['a();', '  next();', 'if (ok) {', 'run();', '}']) => {
+    const lines = ['End', ...body, '21', '22', '23', '24', '25', '26'];
+    const visual = [7,0,1,3,4,5,0,1,2,3,4,5];
+    let row = 0, column = 0;
+    return native(lines.join('\n'), value => {
+      if (value === '\n') { row++; column = 0; return { generated: true }; }
+      const y = visual[row] * 14;
+      const x = (row >= 6 ? 20 : row === 4 || row === 2 ? 60 : 40) + (row === 2 ? -10 : 0) + column++ * 5;
+      return { fontName: 'LiberationMono', fontSize: 10, bbox: [x, y, x + 4, y + 7], horizontalBaseline: 790 - y,
+        ...patch(row, column) };
+    });
+  };
+  const page = make();
+  const declarations = new Map([[7, [20, 22]], [2, [0, 4]]]);
+  const { view, rows } = project(page, {}, declarations);
+  assert.deepEqual(view, ['[page 1]', '21 a();', '22     next();', '23', '24 if (ok) {', '25     run();', '26 }', 'End']);
+  assert.deepEqual(rows[1][1].mergedSourceLines, [7, 2]);
+  assert.deepEqual(rows[1][1].sourceLineDeclarationRanges, [{ sourceLine: 7, declarationRange: [20, 22] },
+    { sourceLine: 2, declarationRange: [0, 4] }]);
+  assert.deepEqual(rows[2][1].mergedJoiners, ['   ']);
+  assert.equal(rows[3][1].mergedSourceLines, undefined);
+  for (const ambiguous of [
+    make(row => row === 7 ? { horizontalBaseline: 760 } : {}),
+    make(row => row >= 6 ? { fontName: 'Times' } : {}),
+    make(row => row === 8 ? { generated: true } : {}),
+    make(undefined, ['Index','Item','Cost','Tax','Sum']),
+  ]) assert.deepEqual(project(ambiguous).view, ['[page 1]', ...pdfSourceLines(ambiguous.text)]);
+});
+
 test('reorders displaced Chinese font runs only for an unambiguous horizontal prose line', () => {
   const make = (text = '甲丙 乙', change = () => ({})) => native(text, (char, index) => {
     if (char === ' ') return { generated: true };
@@ -331,6 +362,29 @@ test('analyzes sparse-text full-page scans, OCR text layers, and embedded body v
     1, [],
   );
   assert.deepEqual(diagram, { embeddedVisualCount: 1 });
+});
+
+test('inline filled contours mark a bounded text gap and keep authored graphic tokens distinct', () => {
+  const text = 'x= .';
+  const chars = native(text, (c, index) => {
+    const left = [10, 15, 38, 40][index];
+    return { bbox: [left, 22, left + 4, 30], horizontalBaseline: 770, fontSize: 10, generated: c === ' ' };
+  }).characters;
+  const graphics = [[21, 22, 26, 30], [27, 21, 32, 30], [33, 25, 38, 30]];
+  const styles = boxes => pdfInlineStyles(text, chars, [], 600, 800, new PdfInlineGraphics(boxes, 800));
+  assert.deepEqual(styles(graphics), [{ kind: 'graphic', start: 2, end: 2, bbox: [21, 21, 38, 30] }]);
+  assert.ok(validPdfInlineStyles(styles(graphics), text));
+  assert.equal(renderPdfInlineStyles(text, styles(graphics)).text, 'x= [graphic] .');
+  assert.equal(renderPdfInlineStyles('[graphic]', []).text, '\\[graphic]');
+  for (const boxes of [[], graphics.slice(0, 1), [[0, 20, 40, 30]], [[21, 20, 23, 29], [36, 24, 39, 29]],
+    [[22, 13, 26, 18], [26, 13, 32, 18]], [[21, 21, 26, 22], [26, 20, 31, 21]]]) {
+    assert.deepEqual(styles(boxes), []);
+  }
+  for (const bbox of [undefined, [-1, 0, 1, 1], [3, 5, 2, 7], [0, 1, NaN, 9]]) {
+    assert.equal(validPdfInlineStyles([{ ...styles(graphics)[0], bbox }], text), false);
+  }
+  chars[3].horizontalBaseline -= 5;
+  assert.deepEqual(styles(graphics), []);
 });
 
 test('formats PDF superscripts, subscripts, mixed-weight bold, token underlines, and fill-in blanks', () => {

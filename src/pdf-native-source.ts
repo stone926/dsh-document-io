@@ -67,7 +67,7 @@ export function pdfLineDeclarationEvidence(references: ReadonlyMap<number, PdfOf
     if (!declarationRange) continue;
     parts.push({ sourceLine, declarationRange });
     const [start, end] = declarationRange;
-    if (range && start > range[1]) disjoint = true;
+    if (range && (start > range[1] || end < range[0])) disjoint = true;
     range = range ? [Math.min(range[0], start), Math.max(range[1], end)] : declarationRange;
   }
   if (disjoint) return { sourceLineDeclarationRanges: parts };
