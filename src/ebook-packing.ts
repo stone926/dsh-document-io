@@ -1,5 +1,6 @@
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import type { EbookBlock, EbookDocument, EbookLocation, EbookParseResult, EbookSection } from './ebook-parser.js';
+import { EbookAssetInputs } from './ebook-css-resources.js';
 import { Interner } from './value-interner.js';
 import type { EbookStyle, EbookStylesheet } from './ebook-styles.js';
 import type { DocumentConfig } from './service-types.js';
@@ -57,14 +58,45 @@ class ChapterCache {
   }
 }
 
+// Chapter slices live until publication. Allocate their storage separately
+// from the Node buffer pool shared with transient ZIP, UTF-8 and zlib buffers.
+class ChapterBytes implements Iterable<Buffer> {
+  private readonly complete: Buffer[] = [];
+  private block = Buffer.alloc(0);
+  private used = 0;
+  size = 0;
+
+  append(input: string | Buffer) {
+    const length = typeof input === 'string' ? Buffer.byteLength(input) : input.length;
+    if (this.used + length > this.block.length) {
+      if (this.used) this.complete.push(this.block.subarray(0, this.used));
+      const capacity = Math.min(512 * 1024, Math.max(16 * 1024, this.block.length * 2));
+      this.block = Buffer.allocUnsafeSlow(Math.max(length, capacity));
+      this.used = 0;
+    }
+    const part = this.block.subarray(this.used, this.used + length);
+    if (typeof input === 'string') {
+      if (part.write(input) !== length) invalid();
+    } else part.set(input);
+    this.size += length;
+    this.used += length;
+    return part;
+  }
+
+  *[Symbol.iterator]() {
+    yield* this.complete;
+    if (this.used) yield this.block.subarray(0, this.used);
+  }
+}
+
 export class EbookPacking {
   private readonly cache: ChapterCache;
   private readonly styles: Interner<Style>;
   private readonly spans: SourceSpan[] = [];
   private readonly rows: Row[] = [];
-  private readonly views: Buffer[] = [];
-  readonly sources: Buffer[] = [];
-  sourceBytes = 0;
+  readonly views = new ChapterBytes();
+  readonly sources = new ChapterBytes();
+  readonly assets = new EbookAssetInputs();
   private expanded = 0;
   lines = 0;
 
@@ -74,8 +106,10 @@ export class EbookPacking {
   }
 
   get blocks() { return this.rows.length; }
+  get sourceBytes() { return this.sources.size; }
 
   finishSection(section: EbookSection, lines: string[], blocks: Index['blocks'], texts: EbookBlock[]) {
+    this.assets.add(section);
     const data = Buffer.from(JSON.stringify(Object.fromEntries(sourceKeys.map(key => {
       if (key !== 'styles' && key !== 'stylesheets') return [key, section[key]];
       return [key, section[key]?.map(style => {
@@ -87,13 +121,12 @@ export class EbookPacking {
     if (this.expanded > this.config.maxUncompressedBytes) {
       throw new DocumentError('DOCUMENT_TOO_LARGE', 'Electronic book source evidence exceeds its expanded byte budget.');
     }
-    const compressed = deflateRawSync(data, { level: 1 });
-    this.sourceBytes += compressed.length;
-    if (this.sourceBytes > this.config.maxArtifactBytes) {
+    const encoded = deflateRawSync(data, { level: 1 });
+    if (encoded.length > this.config.maxArtifactBytes - this.sourceBytes) {
       throw new DocumentError('DOCUMENT_TOO_LARGE', 'Electronic book artifact set exceeds its byte budget.');
     }
+    const compressed = this.sources.append(encoded);
     this.spans.push([compressed.length, data.length]);
-    this.sources.push(compressed);
     this.cache.bind(section, compressed, data.length);
     for (const [i, block] of blocks.entries()) {
       const { label, text } = texts[i]!;
@@ -101,12 +134,10 @@ export class EbookPacking {
       if (block.startLine !== block.endLine || text !== lines[block.startLine - this.lines - 1]) row.push(text);
       this.rows.push(row);
     }
-    if (lines.length) this.views.push(Buffer.from(lines.join('\n') + '\n'));
+    if (lines.length) this.views.append(lines.join('\n') + '\n');
     this.lines += lines.length;
     lines.length = blocks.length = texts.length = 0;
   }
-
-  view() { return Buffer.concat(this.views); }
 
   index(index: Index) {
     return { ...index, codec, sources: this.spans, stylePool: this.styles.values, blocks: this.rows };

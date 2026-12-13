@@ -111,14 +111,12 @@ async function parse({ source, outputDir, format, config, fingerprint, resourceD
     }
     packageStyles.set(resource.href, css);
   }
-  const css = collectEbookCssReferences(parsed.document, packageStyles, config);
+  const css = collectEbookCssReferences(packing.assets, packageStyles, config);
   const fonts = format === 'epub' ? undefined : await extractKindleFontResources(sourceBytes, outputDir, [...new Set(css.map(reference => reference.source).filter(source => /^kindle:embed:/i.test(source)))], config);
   const fontSources = new Set(fonts?.resources.map(resource => resource.href) ?? []);
   const declaredImages = css.filter(reference => !fontSources.has(reference.source) && /^(?:kindle:embed:|data:image\/)|\.(?:png|jpe?g|gif|webp|svg|tiff?|bmp)(?:[?#]|$)/i.test(reference.source));
   for (const reference of declaredImages) parsed.document.pictures.push({ ...reference, kind: 'img', usage: 'stylesheet', alt: 'Stylesheet image resource' });
-  for (const section of parsed.document.sections) for (const node of section.styledContent ?? []) if (node.tag === 'video' && node.attributes.poster) {
-    parsed.document.pictures.push({ source: node.attributes.poster, href: section.href, section: section.order, kind: 'img', usage: 'poster', alt: 'Video poster', ...(node.blockId ? { blockId: node.blockId } : {}) });
-  }
+  for (const poster of packing.assets.posters) parsed.document.pictures.push(poster);
   const images = await extractEbookImages({ deferSourceImages, bytes: sourceBytes, archive, format, assetDir: outputDir, config,
     references: parsed.document.pictures.flatMap((picture, index) => ['img', 'image', 'svg'].includes(String(picture.kind)) ? [{ key: String(index), source: String(picture.source ?? ''), href: String(picture.href ?? ''), section: Number(picture.section), alt: String(picture.alt ?? ''), ...(typeof picture.inlineSvg === 'string' ? { inlineSvg: picture.inlineSvg } : {}) }] : []) });
   const packageFiles = new Set(images.files.map(file => file.path));
@@ -173,12 +171,11 @@ async function parse({ source, outputDir, format, config, fingerprint, resourceD
       : warning);
   }
   parsed.coverage.semanticQuality = parsed.warnings.some(warning => ebookWarningHasKnownLoss(warning, parsed.document.sections)) ? 'known-loss' : 'not-verified';
-  const viewBuf = packing.view();
   const storedAssets = images.files.reduce((sum, file) => sum + (deferSourceImages && file.sourceRange ? 0 : file.bytes), 0);
-  let remainingArtifactBytes = config.maxArtifactBytes - storedAssets - viewBuf.length - packing.sourceBytes;
+  let remainingArtifactBytes = config.maxArtifactBytes - storedAssets - packing.views.size - packing.sourceBytes;
   if (remainingArtifactBytes < 0) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Electronic book artifact set exceeds its byte budget.');
-  await writeFile(join(outputDir, EBOOK_SOURCES), Buffer.concat(packing.sources, packing.sourceBytes), { mode: 0o600, flag: 'wx' });
-  await writeFile(join(outputDir, 'view.txt'), viewBuf, { mode: 0o600, flag: 'wx' });
+  await writeFile(join(outputDir, EBOOK_SOURCES), packing.sources, { mode: 0o600, flag: 'wx' });
+  await writeFile(join(outputDir, 'view.txt'), packing.views, { mode: 0o600, flag: 'wx' });
   remainingArtifactBytes -= await writeJsonStreamed(
     join(outputDir, 'ebook-images.json'),
     images as unknown as Record<string, unknown>,

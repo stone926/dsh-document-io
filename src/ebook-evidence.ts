@@ -7,7 +7,7 @@ import type { EbookDocument, EbookSection } from './ebook-parser.js';
 import { buildCompactSourceMap } from './resource-index.js';
 import type { DocumentConfig } from './service-types.js';
 import { checkedExportBytes } from './export-options.js';
-import { jsonLines } from './resource-payloads.js';
+import { prettyJson } from './resource-payloads.js';
 import { fail } from './resource-projection-utils.js';
 import type { ResourceRegistry } from './resource-registry.js';
 import type { PublishedResource, ResourceState, TextResource } from './resource-types.js';
@@ -53,29 +53,35 @@ class BookIndex {
 
 function* record(
   writer: EvidenceWriter, value: unknown, prefix: string, indent: string, comma: boolean,
-  capture?: (range: EvidenceRange) => void, alternate?: EvidenceLines, skipPrefix = false, alternateIndent = SECTION_INDENT,
+  capture?: (range: EvidenceRange) => void, alternate?: EvidenceLines, skipPrefix = false,
 ): Generator<Buffer> {
   const start = writer.offset + (skipPrefix ? Buffer.byteLength(prefix) : 0);
-  let left = prefix;
-  let batch = '';
-  function* flush(lastComma: boolean): Generator<Buffer> {
-    if (!batch) return;
-    yield* writer.rows(batch, alternate ? { lines: alternate, indent: alternateIndent, lastComma } : undefined);
-    batch = '';
+  const alternateIndent = indent.length;
+  let batch = prefix;
+  const pieces = prettyJson(value, indent.length / 2);
+  for (;;) {
+    const piece = pieces.next();
+    batch += piece.done ? (comma ? ',\n' : '\n') : piece.value;
+    let from = 0;
+    while (batch.length - from >= EVIDENCE_BATCH_CHARS || (piece.done && from < batch.length)) {
+      const limit = Math.min(batch.length, from + EVIDENCE_BATCH_CHARS);
+      let newline = batch.lastIndexOf('\n', limit - 1);
+      if (newline < from) {
+        // A single long JSON string stays on the scalar-safe streaming path.
+        newline = batch.indexOf('\n', limit);
+        if (newline < 0) break;
+        const trailing = piece.done && comma && newline === batch.length - 1;
+        yield* writer.line(batch.slice(from, newline), alternate ? { lines: alternate,
+          text: batch.slice(from + alternateIndent, newline - Number(trailing)), indent: alternateIndent } : undefined);
+      } else {
+        yield* writer.rows(batch.slice(from, newline + 1), alternate ? { lines: alternate, indent: alternateIndent,
+          lastComma: Boolean(piece.done && comma && newline === batch.length - 1) } : undefined);
+      }
+      from = newline + 1;
+    }
+    if (piece.done) break;
+    if (from) batch = batch.slice(from);
   }
-  const lines = jsonLines(value);
-  for (let item = lines.next(); !item.done;) {
-    const following = lines.next();
-    const suffix = following.done && comma ? ',' : '';
-    const text = left + item.value + suffix;
-    if (batch.length && batch.length + text.length >= EVIDENCE_BATCH_CHARS) yield* flush(false);
-    if (text.length >= EVIDENCE_BATCH_CHARS) {
-      yield* writer.line(text, alternate ? { lines: alternate, text: item.value, indent: alternateIndent } : undefined);
-    } else batch += text + '\n';
-    left = indent;
-    item = following;
-  }
-  yield* flush(comma);
   const end = writer.offset - (comma ? 2 : 1);
   capture?.([start, end]);
   if (alternate) alternate.end = end;
@@ -189,7 +195,7 @@ export async function freezeEbookEvidence(
       for (const resource of figureMetas) {
         const lines = evidenceLines();
         figureLines.push(lines);
-        yield* record(writer, resource.raw, '', '', false, undefined, lines, false, 0);
+        yield* record(writer, resource.raw, '', '', false, undefined, lines);
       }
     }, signal);
     for (let i = 0; i < figureMetas.length; i++) {

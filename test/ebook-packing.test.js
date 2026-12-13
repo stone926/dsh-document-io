@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { resolveConfig } from '../dist/config.js';
 import { ReaderThread } from '../dist/reader-thread.js';
 import { readEbook } from '../dist/ebook-reader.js';
+import { EbookPacking, unpackEbook } from '../dist/ebook-packing.js';
+import { collectEbookCssReferences } from '../dist/ebook-css-resources.js';
 import { parseEbook } from '../dist/ebook-parser.js';
 import { takeDecodedStructure } from '../dist/decoded-structure.js';
 import { validateResult } from '../dist/validate-result.js';
@@ -55,6 +57,39 @@ for (const format of ['epub', 'mobi']) {
     assert.throws(() => corrupt.sections[0].sourceHtml, invalid);
   });
 }
+
+test('packed chapters retain independent bounded storage and discover poster and CSS inputs without re-inflating', () => {
+  const config = resolveConfig({});
+  const packing = new EbookPacking(config);
+  const sections = [], lines = [];
+  for (let i = 0; i < 800; i++) {
+    const blockId = 'b' + i, text = '第' + i + '章 🫖' + (i === 421 ? '雪'.repeat(200000) : '');
+    const section = {
+      order: i + 1, href: 'text/' + i + '.xhtml', blocks: [blockId],
+      sourceHtml: '<p>' + text + '</p>', styles: [], stylesheets: [],
+      styledContent: i === 100 ? [
+        { tag: 'span', attributes: { style: 'background:url(bg.png)' } },
+        { tag: 'video', attributes: { style: 'background:url(bg.png)', poster: 'image.png' }, blockId },
+      ] : [],
+    };
+    lines.push(text);
+    sections.push(section);
+    packing.finishSection(section, [text], [{ startLine: i + 1, endLine: i + 1 }], [{ label: 'paragraph', text }]);
+  }
+  const packed = packing.document({ sections, texts: [] });
+  const index = packing.index({ blocks: [] });
+  const source = Buffer.concat([...packing.sources]);
+  assert.equal(source.length, packing.sourceBytes);
+  assert.deepEqual(Buffer.concat([...packing.views]), Buffer.from(lines.join('\n') + '\n'));
+  assert.ok([...packing.sources].length > 1 && [...packing.sources].length < 10);
+  assert.ok([...packing.sources].reduce((n, part) => n + part.buffer.byteLength, 0) < source.length * 3);
+  unpackEbook(packed, index, lines, source, config);
+  for (const i of [0, 421, 799, 100]) assert.equal(packed.sections[i].sourceHtml, '<p>' + lines[i] + '</p>');
+  assert.equal(packing.assets.sections.length, 1);
+  assert.deepEqual(collectEbookCssReferences(packing.assets), [{ href: 'text/100.xhtml', source: 'bg.png', section: 101 }]);
+  assert.deepEqual(packing.assets.posters, [{ href: 'text/100.xhtml', source: 'image.png', section: 101,
+    kind: 'img', usage: 'poster', alt: 'Video poster', blockId: 'b100' }]);
+});
 
 test('serial ebook worker keeps request state isolated and retires on failure, memory pressure and idle expiry', async t => {
   const { source, directory } = await fixture(t, epubFixture({ html }));

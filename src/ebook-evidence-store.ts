@@ -1,7 +1,7 @@
 import { StringDecoder } from 'node:string_decoder';
 import { createHash } from 'node:crypto';
-import { setImmediate as yieldLoop } from 'node:timers/promises';
-import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { deflateRaw, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { readPackedRange, type PackedRange } from './artifact-packs.js';
 import { boundedTasks, FILE_TASKS } from './bounded-tasks.js';
 import { aborted } from './errors.js';
@@ -11,6 +11,7 @@ import { fail, linePieces } from './resource-projection-utils.js';
 import type { ResourceRegistry } from './resource-registry.js';
 import type { ResourceState } from './resource-types.js';
 
+const compress = promisify(deflateRaw);
 const CHUNK_BYTES = 128 * 1024;
 const PACK_BYTES = 2 * 1024 * 1024;
 const PENDING_PACK_BYTES = FILE_TASKS * PACK_BYTES;
@@ -179,7 +180,7 @@ export async function storeEvidence(
   const packLimit = Math.min(PACK_BYTES, registry.maxBytes);
   const pending = Math.min(fileTasks, Math.max(1, Math.floor(PENDING_PACK_BYTES / packLimit)));
   await boundedTasks(pending, async start => {
-    let pack: Buffer[] = [], size = 0, inputBytes = 0;
+    let pack: Buffer[] = [], size = 0;
     const flush = async () => {
       if (!pack.length) return;
       const records = chunks.slice(-pack.length);
@@ -192,14 +193,8 @@ export async function storeEvidence(
         for (const record of records) record.file = file;
       });
     };
-    const save = async (bytes: Buffer) => {
-      inputBytes += bytes.length;
-      if (inputBytes >= CHUNK_BYTES * FILE_TASKS) {
-        await yieldLoop();
-        inputBytes = 0;
-      }
+    const save = async (compressed: Buffer) => {
       aborted(signal);
-      const compressed = deflateRawSync(bytes, { level: 1 });
       storedBytes += compressed.length;
       if (storedBytes > maxBytes || compressed.length > packLimit) fail('TOO_LARGE', 'Resource artifact exceeds its budget.');
       if (size + compressed.length > packLimit) await flush();
@@ -207,9 +202,25 @@ export async function storeEvidence(
       pack.push(compressed);
       size += compressed.length;
     };
-    for (const bytes of serialize(writer)) await save(bytes);
+    // Compress complete frames in parallel, but assign ranges in serialization order.
+    const batch: Promise<Buffer>[] = [];
+    const drain = async () => {
+      const frames = await Promise.all(batch);
+      batch.length = 0;
+      for (const frame of frames) await save(frame);
+    };
+    try {
+      for (const bytes of serialize(writer)) {
+        aborted(signal);
+        batch.push(compress(bytes, { level: 1 }));
+        if (batch.length === pending) await drain();
+      }
+      if (batch.length) await drain();
+    } finally {
+      if (batch.length) await Promise.allSettled(batch);
+    }
     const tail = writer.lastChunk();
-    if (tail.length) await save(tail);
+    if (tail.length) await save(deflateRawSync(tail, { level: 1 }));
     await flush();
   });
   aborted(signal);

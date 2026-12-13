@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { positiveConfigValue } from './config.js';
-import type { EbookDocument } from './ebook-parser.js';
+import type { EbookSection } from './ebook-parser.js';
 import { DocumentError } from './errors.js';
 import type { DocumentConfig } from './service-types.js';
 
@@ -163,7 +163,32 @@ function packagePath(base: string, reference: string): string | undefined {
 }
 function opaque(source: string) { return /^(?:kindle:|data:)/i.test(source) && !/[\\\u0000-\u001f\u007f]/u.test(source); }
 
-export function collectEbookCssReferences(document: EbookDocument, packageStyles: Map<string, string> = new Map(), config?: CssBudgetConfig): EbookCssReference[] {
+type CssSection = Pick<EbookSection, 'order' | 'href' | 'stylesheets'> & {
+  styledContent?: { attributes: { style?: string } }[];
+};
+
+// Capture only the fields required after package CSS and fonts become available.
+// Keep first-occurrence order for attribute styles and document order for posters.
+export class EbookAssetInputs {
+  readonly sections: CssSection[] = [];
+  readonly posters: Record<string, unknown>[] = [];
+
+  add(section: EbookSection) {
+    const { order, href, stylesheets } = section;
+    let inline: Set<string> | undefined;
+    for (const node of section.styledContent ?? []) {
+      if (node.attributes.style) (inline ??= new Set()).add(node.attributes.style);
+      if (node.tag === 'video' && node.attributes.poster) {
+        this.posters.push({ source: node.attributes.poster, href, section: order, kind: 'img', usage: 'poster',
+          alt: 'Video poster', ...(node.blockId ? { blockId: node.blockId } : {}) });
+      }
+    }
+    if (stylesheets?.length || inline) this.sections.push({ order, href, stylesheets,
+      ...(inline && { styledContent: Array.from(inline, style => ({ attributes: { style } })) }) });
+  }
+}
+
+export function collectEbookCssReferences(document: { sections: readonly CssSection[] }, packageStyles: Map<string, string> = new Map(), config?: CssBudgetConfig): EbookCssReference[] {
   const maxSheetBytes = positiveConfigValue(config?.maxXmlBytes, MAX_SHEET_BYTES);
   const maxTotalBytes = positiveConfigValue(config?.maxArtifactBytes, MAX_TOTAL_BYTES);
   const maxReferences = positiveConfigValue(config?.maxXmlNodes, MAX_REFERENCES);

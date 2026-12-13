@@ -50,6 +50,25 @@ test('long source HTML is UTF-8 encoded in bounded pieces across scalar and file
   assert.ok(largestString <= 128 * 1024, `allocated from a ${largestString}-character string`);
 });
 
+test('parallel evidence compression publishes the same ordered byte ranges and checkpoints as a single lane', async () => {
+  const maxBytes = 8 * 1024 * 1024;
+  const state = { recipe: { lineWidth: 160 } };
+  const write = async lanes => {
+    const registry = { maxBytes, async putBytes(_, bytes) {
+      return createHash('sha256').update(bytes).digest('hex') + '.ebjson';
+    } };
+    return storeEvidence(registry, state, maxBytes, function* (writer) {
+      for (let i = 0; i < 1800; i++) {
+        const text = i % 400 < 200 ? 'a'.repeat(1200) : ('编号' + i + ' 🫖').repeat(120);
+        yield* writer.line(JSON.stringify(text));
+      }
+    }, undefined, lanes);
+  };
+  const serial = await write(1);
+  assert.ok(serial.bytes.chunks.length > 8);
+  assert.deepEqual(await write(8), serial);
+});
+
 test('packing highly compressible frames gives host cancellation a turn before finishing the input', async () => {
   const maxBytes = 8 * 1024 * 1024;
   const registry = { maxBytes, putBytes: async () => 'frame.ebjson' };
