@@ -15,7 +15,7 @@ import { apply as applyFs, Config as FsConfig } from '@deepseek-ai/dsh-tool-fs';
 import { apply as applyEditor } from '@deepseek-ai/dsh-tool-str-replace-editor';
 import { ToolRuntime, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
-import { pdfWithStructure } from './pdf-structure-fixture.js';
+import { pdfWithAssets, pdfWithStructure } from './pdf-structure-fixture.js';
 import { docx, R, W, relationships } from './word-docx-fixture.js';
 import { zipSync, strToU8, unzipSync } from 'fflate';
 import sharp from 'sharp';
@@ -798,4 +798,64 @@ test('PDF export copies native pages in canonical order and validates selectors 
   }
   assert.equal((await h.call('export', input)).isError, true);
   assert.deepEqual(await readFile(source), bytes);
+});
+
+test('PDF attachment navigation mounts supported payloads and reads inert XML on demand', async t => {
+  const h = await hostHarness(t);
+  const file_path = 'packet.pdf', base = 'docio://packet.pdf/versions/1/';
+  await writeFile(join(h.directory, file_path), await pdfWithAssets());
+  const page = await h.call('read', { file_path, pages: '1' });
+  assert.match(page.content[0].text, /embedded-documents\/index\.txt/);
+  assert.doesNotMatch(page.content[0].text, /invoice|议程|Document inside/);
+  const index = await h.call('read', { file_path: base + 'embedded-documents/index.txt' });
+  assert.equal(index.isError, false, JSON.stringify(index.error));
+  const listing = index.content[0].text;
+  assert.doesNotMatch(listing, /english\.pdf/);
+  assert.match(listing, /unsupported\.bin.*\[unsupported or over budget\]/);
+  assert.match(listing, /invalid\.txt.*\[unsupported or over budget\]/);
+  for (const [file, expected] of [['memo.docx', /Document inside a PDF/], ['议程.pdf', /Second page/],
+    ['invoice.xml', /2: <invoice>票据001<\/invoice>/]]) {
+    const line = listing.split('\n').find(row => row.includes('"' + file + '"'));
+    const uri = line?.match(/docio:\/\/\S+\/reading\.txt/u)?.[0];
+    assert.ok(uri, listing);
+    assert.match(uri, /\/versions\/1\//);
+    const response = await h.call('read', { file_path: uri });
+    assert.equal(response.isError, false, JSON.stringify(response.error));
+    assert.match(response.content[0].text, expected);
+  }
+  const records = await h.call('read', { file_path: base + 'embedded-documents/data.json' });
+  assert.match(records.content[0].text, /"format": "xml"/);
+  assert.match(records.content[0].text, /"sha256": "[a-f0-9]{64}"/);
+  assert.equal((await h.call('read', { file_path: base + 'embedded-documents/99/reading.txt' })).isError, true);
+});
+
+test('PDF figure resources preserve source pixel dimensions, content and extraction limits', async t => {
+  const h = await hostHarness(t), file_path = 'image.pdf';
+  const bytes = await pdfWithAssets();
+  const base = 'docio://image.pdf/versions/1/', figures = base + 'pages/1/figures/';
+  await writeFile(join(h.directory, file_path), bytes);
+  const page = await h.call('read', { file_path });
+  assert.match(page.content[0].text, /pages\/1\/figures\/index\.txt/);
+  const index = await h.call('read', { file_path: figures + 'index.txt' });
+  assert.match(index.content[0].text, /31×23 px/);
+  const meta = await h.call('read', { file_path: figures + '1/meta.json' });
+  assert.match(meta.content[0].text, /"clippedBounds"/);
+  const asset = await h.call('read_image', { file_path: figures + '1/image.png' });
+  assert.equal(asset.isError, false, JSON.stringify(asset.error));
+  assert.match(asset.content[0].text, /embedded image, 31x23 px/);
+  assert.equal(asset.content[1].type, 'image');
+  const exported = await h.call('export', { file_path: figures + '1/image.png', format: 'png', output: 'figure.png' });
+  assert.equal(exported.isError, false, JSON.stringify(exported.error));
+  const { data, info } = await sharp(await readFile(exported.value.file.path)).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  assert.deepEqual([info.width, info.height, ...data.subarray(0, 3)], [31, 23, 181, 35, 90]);
+  assert.equal((await h.call('read_image', { file_path: figures + '2/image.png' })).isError, true);
+  const small = await hostHarness(t, { config: { maxImagePixels: 100, maxEmbeddedDepth: 0 } });
+  await writeFile(join(small.directory, file_path), bytes);
+  await small.call('read', { file_path, pages: '1' });
+  const limited = await small.call('read_image', { file_path: figures + '1/image.png' });
+  assert.equal(limited.isError, true);
+  assert.equal(limited.error.info.code, 'DOCUMENT_TOO_LARGE');
+  const inventory = await small.call('read', { file_path: base + 'embedded-documents/index.txt' });
+  assert.match(inventory.content[0].text, /memo\.docx.*depth limit/);
+  assert.doesNotMatch(inventory.content[0].text, /\/embedded\//);
 });

@@ -19,7 +19,13 @@ export interface PdfAnnotation {
   value?: string;
 }
 
+export interface PdfAttachment {
+  name: string;
+  page?: number;
+}
+
 export interface PdfStructure {
+  attachments?: PdfAttachment[];
   bookmarks: PdfBookmark[];
   annotations: PdfAnnotation[];
   incomplete?: true;
@@ -31,7 +37,12 @@ export function validPdfStructure(value: unknown, pageCount: number, maxBytes: n
   const data = value as PdfStructure;
   const page = (n?: number) => n === undefined || Number.isSafeInteger(n) && n > 0 && n <= pageCount;
   return data && Array.isArray(data.bookmarks) && Array.isArray(data.annotations)
-    && (Buffer.byteLength(JSON.stringify(data)) <= maxBytes || data.incomplete && !data.bookmarks.length && !data.annotations.length) && (data.incomplete === undefined || data.incomplete === true)
+    && (data.incomplete === undefined || data.incomplete === true)
+    && (Buffer.byteLength(JSON.stringify(data)) <= maxBytes ||
+      data.incomplete && !data.bookmarks.length && !data.annotations.length && !data.attachments?.length
+      && Object.keys(data).every(key => ['bookmarks', 'annotations', 'incomplete', 'attachments'].includes(key)))
+    && (data.attachments === undefined || Array.isArray(data.attachments) && data.attachments.every(
+      item => item && typeof item.name === 'string' && item.name && page(item.page)))
     && data.bookmarks.every(item => item && typeof item.title === 'string' && item.title
       && Number.isSafeInteger(item.depth) && item.depth >= 1 && page(item.page))
     && data.annotations.every(item => item && typeof item.type === 'string' && page(item.page) && page(item.destination)

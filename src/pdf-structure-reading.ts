@@ -1,8 +1,8 @@
 import { fieldReading } from './document-fields.js';
 import type { PdfAnnotation, PdfBookmark, PdfStructure } from './pdf-structure.js';
 import type { DocumentConfig } from './service-types.js';
-import type { ResourceReference, TextResource } from './resource-types.js';
-import { alert, ref } from './resource-projection-utils.js';
+import type { TextResource } from './resource-types.js';
+import { alert } from './resource-projection-utils.js';
 
 export function pdfStructureRoute(route: string) {
   return /^(?:bookmarks\.txt|structure\.json|(?:pages\/([1-9]\d*)\/)?(comments|links|forms)\.txt)$/u.exec(route);
@@ -44,7 +44,7 @@ export function structureReading(route: string, structure: PdfStructure | undefi
   return fieldReading('PDF ' + group, fields.map(format), config, alerts);
 }
 
-export function structureReferences(structure: PdfStructure | undefined, uri: (route: string) => string) {
+export function structureRoutes(structure: PdfStructure | undefined) {
   const scopes = new Map<number, Set<string>>();
   const labels: Record<string, string> = { bookmarks: 'PDF bookmarks', forms: 'Form values', links: 'PDF links', comments: 'PDF annotations' };
   const root = new Set<string>();
@@ -58,12 +58,16 @@ export function structureReferences(structure: PdfStructure | undefined, uri: (r
     group.add(leaf);
     scopes.set(item.page, group);
   }
-  return (page = 0): ResourceReference[] => {
+  const attachmentPages = new Set(structure?.attachments?.map(item => item.page));
+  return (page = 0) => {
     const prefix = page ? 'pages/' + page + '/' : '';
     const group = scopes.get(page);
-    const references: ResourceReference[] = [];
+    const references: { route: string; label: string }[] = [];
+    if (attachmentPages.size && (!page || page === 1 || attachmentPages.has(page))) {
+      references.push({ route: 'embedded-documents/index.txt', label: 'PDF attachments' });
+    }
     for (const key of group ?? []) {
-      references.push({ ...ref(uri(prefix + key + '.txt'), labels[key]!), inline: false, scope: 'document', role: 'navigation' });
+      references.push({ route: prefix + key + '.txt', label: labels[key]! });
     }
     return references;
   };

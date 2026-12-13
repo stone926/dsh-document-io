@@ -62,7 +62,7 @@ export interface PdfDeclarationPage {
 }
 
 export interface PdfDeclarationSource {
-  structure(config: PdfNativeConfig): PdfStructure | undefined;
+  structure(config: PdfNativeConfig, attachments?: PDFRawStream[]): PdfStructure | undefined;
   pageCount: number;
   readPage(pageNumber: number): PdfDeclarationPage | undefined;
 }
@@ -146,7 +146,7 @@ export async function openPdfDeclarationSource(bytes: Uint8Array): Promise<PdfDe
     const fonts = new PdfDeclarationFonts();
     return {
       pageCount: pages.length,
-      structure: config => readPdfStructure(catalog, pages, config),
+      structure: (config, attachments) => readPdfStructure(catalog, pages, config, attachments),
       readPage(pageNumber) {
         const page = pages[pageNumber - 1];
         if (!page) return;

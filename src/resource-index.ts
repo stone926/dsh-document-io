@@ -1,5 +1,5 @@
 import type { PdfStructure } from './pdf-structure.js';
-import { bookmarkLine, structureReferences } from './pdf-structure-reading.js';
+import { bookmarkLine, structureRoutes } from './pdf-structure-reading.js';
 
 import { diagnosticWriter } from './diagnostic-text.js';
 import type { LineBlock, WorkbookIR, WorksheetReading } from './grid-types.js';
@@ -471,8 +471,8 @@ export function buildPdfIndex(
   addRef('source-map.json', 'PDF source map', 'data', lines.length);
   addRef('data.json', 'PDF native text', 'data', lines.length);
   if (structure) {
-    for (const item of structureReferences(structure, uri)()) {
-      const route = item.uri!.split('/').at(-1)!;
+    for (const item of structureRoutes(structure)()) {
+      const { route } = item;
       lines.push('- ' + item.label + ' — ' + route);
       addRef(route, item.label, 'text', lines.length);
     }
@@ -501,6 +501,7 @@ export function buildPdfIndex(
     }
     const notes: string[] = [];
     if (snippet) notes.push(snippet);
+    if (entry.images?.length) notes.push(entry.images.length + ' image(s) — pages/' + entry.page + '/figures/index.txt');
     if (rebuiltTables) notes.push(`${rebuiltTables} ruled table${rebuiltTables === 1 ? '' : 's'}`);
     if (noText) {
       notes.push(`[NO NATIVE TEXT] -> read pages/${entry.page}/image.png`);

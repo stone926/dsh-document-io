@@ -31,6 +31,8 @@ export interface DocumentConfig {
   readMaxBytes: number;
   maxInputBytes: number;
   maxDocumentPages: number;
+  maxPdfPageImages: number;
+  maxPdfAttachmentTextBytes: number;
   pdfFirstPageThreshold: number;
   pdfWindowPages: number;
   pdfGlyphRunMin: number;
@@ -112,6 +114,8 @@ export const DEFAULT_CONFIG: Readonly<DocumentConfig> = Object.freeze({
   readMaxBytes: 51200,
   maxInputBytes: 256 * MEBIBYTE,
   maxDocumentPages: 2000,
+  maxPdfPageImages: 256,
+  maxPdfAttachmentTextBytes: 2 * MEBIBYTE,
   pdfFirstPageThreshold: 300,
   pdfWindowPages: 2,
   pdfGlyphRunMin: 4,
@@ -214,6 +218,10 @@ export const Config = Schema.object({
     .description('Maximum byte size of a single read tool text response (bytes).'),
   maxInputBytes: positiveInt(DEFAULT_CONFIG.maxInputBytes)
     .description('Maximum source document file size accepted for reading, rendering, or export (bytes).'),
+  maxPdfAttachmentTextBytes: nonnegativeInt(DEFAULT_CONFIG.maxPdfAttachmentTextBytes)
+    .description('Total source bytes for plain text attachments exposed per PDF (0 disables text attachments).'),
+  maxPdfPageImages: positiveInt(DEFAULT_CONFIG.maxPdfPageImages)
+    .description('Maximum active image objects recorded per PDF page, including nested forms.'),
   pdfFirstPageThreshold: nonnegativeInt(DEFAULT_CONFIG.pdfFirstPageThreshold)
     .description('At this PDF page count, default text reads use page-local windows and a page continuation (0 disables).'),
   pdfWindowPages: positiveInt(DEFAULT_CONFIG.pdfWindowPages)
@@ -348,6 +356,7 @@ const POSITIVE_KEYS = [
   'readMaxBytes',
   'maxInputBytes',
   'maxDocumentPages',
+  'maxPdfPageImages',
   'pdfWindowPages',
   'pdfPagesPerWorker',
   'pdfMaxWorkers',
@@ -399,6 +408,7 @@ const NONNEGATIVE_KEYS = [
   'maxEmbeddedDepth',
   'pdfGlyphRunMin',
   'pdfFirstPageThreshold',
+  'maxPdfAttachmentTextBytes',
   'maxChartFallbackBytes',
   'mermaidMaxNodes',
   'mermaidMaxEdges',

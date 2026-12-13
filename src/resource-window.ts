@@ -230,6 +230,9 @@ function buildExploreResources(
     const totalPages = units?.total ?? state.sourcePageCount ?? 0;
     if (isRoot && (totalPages > 1 || state.pdf?.structure || resource.alerts.some(a => a.code === 'PDF_NO_NATIVE_TEXT'))) push('index.txt');
     for (const reference of resource.references) {
+      if (reference.uri?.endsWith('/embedded-documents/index.txt')) push('embedded-documents/index.txt');
+      const figures = reference.uri?.match(/pages\/[1-9]\d*\/figures\/index\.txt$/u);
+      if (figures) push(figures[0]);
       const field = reference.uri?.match(/\/(?:pages\/\d+\/)?(?:comments|links|forms|bookmarks)\.txt$/u);
       if (field) push(field[0].slice(1));
     }

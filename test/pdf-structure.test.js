@@ -4,6 +4,7 @@ import { pdfWithStructure } from './pdf-structure-fixture.js';
 import { openPdfDeclarationSource } from '../dist/pdf-native-declaration-source.js';
 import { compactPdfGlyphRuns } from '../dist/pdf-native-glyph-readings.js';
 import { pdfParallelism } from '../dist/pdf-native-extraction.js';
+import { attachmentText } from '../dist/pdf-native-text-attachment.js';
 import { validPdfStructure } from '../dist/pdf-structure.js';
 import { resolveConfig } from '../dist/config.js';
 
@@ -28,6 +29,19 @@ test('catalog follows destination names and reply identities without evaluating 
   assert.equal(cycle.incomplete, true);
   assert.equal(cycle.bookmarks.length, 3);
   assert.ok(cycle.annotations.length);
+});
+
+test('PDF text attachment decoding respects Unicode BOMs, unsupported encodings and binary data', () => {
+  const xml = '<?xml version="1.0" encoding="UTF-16"?>\n<item>目录</item>';
+  const le = Buffer.from('\ufeff' + xml, 'utf16le');
+  assert.equal(attachmentText('name.xml', le), xml);
+  assert.equal(attachmentText('name.xml', Buffer.from(le).swap16()), xml);
+  assert.equal(attachmentText('name.xml', Buffer.from(xml)), undefined);
+  assert.equal(attachmentText('name.txt', Buffer.from('a\0b')), undefined);
+  assert.equal(attachmentText('name.csv', Buffer.from('a\r\nb')), 'a\nb');
+  assert.equal(attachmentText('name.tsv', Buffer.from('a\tb')), 'a\tb');
+  assert.throws(() => resolveConfig({ maxPdfAttachmentTextBytes: -1 }));
+  assert.equal(resolveConfig({ maxPdfAttachmentTextBytes: 0 }).maxPdfAttachmentTextBytes, 0);
 });
 
 test('PDF parallelism includes the calling lane and honors both scheduling controls', () => {

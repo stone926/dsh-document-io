@@ -1,6 +1,9 @@
 import type { PdfStructure } from './pdf-structure.js';
-import { pdfStructureRoute, structureReading, structureReferences } from './pdf-structure-reading.js';
-import { rm } from 'node:fs/promises';
+import { pdfStructureRoute, structureReading, structureRoutes } from './pdf-structure-reading.js';
+import { pdfJob } from './pdf-job.js';
+import { ensurePdfFigure, figureIndex, pdfFigurePage } from './pdf-figure-resources.js';
+import { linesByteLength, safeLines, split } from './resource-projection-utils.js';
+import { ensurePdfAttachments, pdfAttachmentRoute } from './pdf-attachment-resources.js';
 import type { DocumentResources } from './document-resources.js';
 import type { BoundResource, ResourceState, TextResource, PdfTextSelection, PdfPageIndexEntry, ResourceAlert, ResourceReference, PreparedExport, ExportFile } from './resource-types.js';
 import type { ExtractExportFormat } from './export/types.js';
@@ -188,20 +191,8 @@ export class PdfResources {
   }
   async pageCount(bound: BoundResource) {
     if (bound.state.sourcePageCount) return bound.state.sourcePageCount;
-    const { service, config } = this.owner;
-    const { signal } = bound.args;
-    const worker = service.pdfTextWorker;
-    const snapshot = await service.snapshot(bound.source, 'pdf', signal);
-    try {
-      if (snapshot.hash !== bound.state.source.sourceHash) fail('SOURCE_CHANGED', 'PDF changed during page count inspection.');
-      const result = await worker.request('inspect', { source: snapshot.file, format: 'pdf', pageLimit: false },
-        { signal, timeoutMs: config.metadataTimeoutMs });
-      if (!result.pageCount || !Number.isSafeInteger(result.pageCount) || result.pageCount < 1) fail('WORKER_PROTOCOL', 'Invalid PDF page count.');
-      await this.checkSource(bound);
-      return result.pageCount!;
-    } finally {
-      if (!worker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true });
-    }
+    return pdfJob(this.owner.service, bound, 'inspect', { pageLimit: false }, this.owner.config.metadataTimeoutMs,
+      async result => result.pageCount!);
   }
   async ensure(bound: BoundResource, page?: number): Promise<ResourceState> {
     const key = page ?? 'all';
@@ -273,7 +264,10 @@ export class PdfResources {
         const uri = (route: string) => route && /^[a-z0-9/_.-]+$/i.test(route) && !route.startsWith('/') && !route.includes('//')
           ? `${rootUri}/${route}`
           : this.registry.uri(state.mount, route);
-        const fieldRefs = structureReferences(structure, uri);
+        const fieldRoutes = structureRoutes(structure);
+        const fieldRefs = (page?: number) => fieldRoutes(page).map(({ route, label }) => ({
+          ...reference(route, label, 'text'), role: 'navigation' as const,
+        }));
         const landmarks = new Map<number, string[]>();
         for (const { title, page: target, depth } of structure?.bookmarks ?? []) {
           if (!target) continue;
@@ -290,10 +284,12 @@ export class PdfResources {
         for (const item of index.pages) {
           const prefix = `pages/${item.page}/`;
           if (state.resources[`${prefix}reading.txt`]) continue;
+          if (item.images?.length) this.registry.publish(state, prefix + 'figures/index.txt', figureIndex(item, uri, this.owner.config.maxPdfPageImages));
           const detail = byPage.get(item.page)!;
           const length = item.endLine - item.startLine + 1;
           const references = [
             pageImage(item.page, length), ...fieldRefs(item.page),
+            ...(item.images?.length ? [reference(prefix + 'figures/index.txt', 'PDF embedded images', 'text')] : []),
             ...(item.page === 1 && structure?.bookmarks.length ? [reference('bookmarks.txt', 'PDF bookmarks', 'text')] : []),
             reference(`${prefix}data.json`, 'Original native page text'),
             reference(`${prefix}source-map.json`, 'Page source map'),
@@ -325,6 +321,8 @@ export class PdfResources {
             { ...reference('index.txt', 'PDF page index', 'text'), role: 'navigation' as const },
             { ...reference('issues.txt', 'PDF issue ledger', 'text'), role: 'navigation' as const },
             ...fieldRefs(),
+            ...(index.pageCount === 1 && index.pages[0]?.images?.length
+              ? [reference('pages/1/figures/index.txt', 'PDF embedded images', 'text')] : []),
             reference('source-map.json', 'Reading source map'),
             reference('data.json', 'Original native text'),
             reference('diagnostics.json', 'Whole PDF text diagnostics'),
@@ -421,6 +419,12 @@ export class PdfResources {
         ...(window && { lineWindow: { start: window.offset, total: endLine - startLine + 1, ...(context?.length ? { context } : {}) } }),
       };
     }
+    if (value.artifactText && value.representation === 'pdf-attachment-text-v1') {
+      const text = (await this.registry.bytes(state, value.artifactText)).toString('utf8');
+      const { lines } = safeLines(split(text), state.recipe.lineWidth);
+      if (linesByteLength(lines) > this.owner.config.maxViewBytes) fail('TOO_LARGE', 'PDF attachment exceeds the reading budget.');
+      return { ...value, lines };
+    }
     if (value.artifactText) {
       const data = JSON.parse((await this.registry.bytes(state, value.artifactText)).toString('utf8'));
       if (route === 'source-map.json') {
@@ -487,7 +491,13 @@ export class PdfResources {
   private async ensureLeaf(bound: BoundResource, route: string) {
     const leaf = pdfPageTextLeaf(route);
     const fields = pdfStructureRoute(route);
-    if (fields) {
+    if (pdfFigurePage(route)) {
+      bound.state = await ensurePdfFigure(this, bound, route);
+    } else if (pdfAttachmentRoute(route)) {
+      if (!bound.state.pdf || !Object.keys(bound.state.pdf.selections).length) await this.ensure(bound, 1);
+      bound.state = await ensurePdfAttachments(this.owner, bound);
+      if (!bound.state.resources[route]) fail('RESOURCE_NOT_FOUND', 'This attachment has no text view. Read embedded-documents/index.txt.');
+    } else if (fields) {
       if (!bound.state.pdf || !Object.keys(bound.state.pdf.selections).length) await this.ensure(bound, Number(fields[1] ?? 1));
       if (fields[1] && Number(fields[1]) > (bound.state.sourcePageCount ?? 0)) fail('PAGE_OUT_OF_RANGE', 'Page exceeds the PDF page count.');
     } else if (isPdfDocumentLeaf(route)) await this.ensure(bound);

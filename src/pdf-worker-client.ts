@@ -13,6 +13,7 @@ export class PdfWorker extends WorkerSupervisor {
 
   override request(op: WorkerOperation, data: WorkerRequestData = {}, options: WorkerRequestOptions = {}) {
     const merged = { ...this.limits, ...data.config };
+    if (op === 'pdf_attachments') return super.request(op, { ...data, format: 'pdf', config: merged }, options);
     const text = op === 'pdf_text_document' || op === 'pdf_text_page' || op === 'health' && data.backend === 'pdf-text';
     const recoveryMode = text ? data.recoveryMode ?? currentRecoveryMode(merged.recoveryMode) : 'strict';
     const { maxInputBytes, maxDocumentPages, maxArtifactBytes, maxViewBytes, readMaxLineLength, lineWidth, renderDpi, maxImagePixels, maxImageDimension, maxImageBytes, maxXmlTextChars } = merged;

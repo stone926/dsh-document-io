@@ -248,6 +248,11 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
     const page = selected[position], entry = index.pages[position], source = raw.pages[position], pageDiagnostics = diagnostics.pages[position];
     requireProtocol(object(entry) && entry.page === page && entry.startLine === next && entry.markerLine === next && Number.isSafeInteger(entry.endLine) && typeof entry.endLine === 'number' && entry.endLine >= next && entry.endLine <= lines.length);
     requireProtocol(object(entry.readingRange) && entry.readingRange.startLine === next && entry.readingRange.endLine === entry.endLine && entry.mapping === 'physical-page-only' && entry.sourceTextArtifact === 'raw.json' && entry.sourceTextPointer === `/pages/${position}/text`);
+    if (entry.images !== undefined) {
+      requireProtocol(Array.isArray(entry.images) && entry.images.length <= config.maxPdfPageImages
+        && entry.images.every(item => object(item) && Array.isArray(item.bbox) && item.bbox.length === 4 && item.bbox.every(Number.isFinite)
+          && [item.pixelWidth, item.pixelHeight].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)));
+    }
     requireProtocol(lines[next - 1] === `[page ${page}]`);
     requireProtocol(object(source) && source.page === page && typeof source.text === 'string' && object(source.diagnostics));
     const declarations: PdfLogicalDeclaration[] = Array.isArray(source.declarations) ? source.declarations : [];

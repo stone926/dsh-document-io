@@ -1,4 +1,5 @@
 import type { Ptr } from '@embedpdf/engine-runtime';
+import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
 import type { PdfiumBox, PdfiumCharacter } from './pdfium-engine.js';
 import { isAxisAlignedRectangle } from './pdfium-engine-document.js';
@@ -81,7 +82,8 @@ export function rasterAlphaBounds([left, top, right, bottom]: PdfiumBox, placeme
 }
 
 export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr, crop: PdfiumBox, rotation: number,
-  collectRules: boolean, visitor?: PdfiumPaintVisitor) {
+  collectRules: boolean, visitor?: PdfiumPaintVisitor, maxImages = DEFAULT_CONFIG.maxPdfPageImages,
+  onImage?: (object: Ptr, ordinal: number) => void) {
   const { api } = runtime;
   const pageBox = displayBox(crop[0], crop[3], crop[2], crop[1], crop, rotation);
   const clips = new Map<Ptr, PdfiumClip>();
@@ -214,7 +216,7 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
       const bounds = needsClip || rule || strokedRule || frame ? objectClip(object, matrix, clip, !relevant && !visitor?.needsBounds, trackRaster) : clip;
       const limit = bounds.box ? intersection(pageBox, bounds.box) : pageBox;
       if (vectorPath && !rule && !strokedRule && !frame && bounds.rectangular) collectVectorPath(object, matrix, limit);
-      if (type === imageObject && imageObjects.length < 256) {
+      if (type === imageObject && imageObjects.length < maxImages) {
         const rawBox = api.FPDFPageObj_GetIsActive(object, scratch) && runtime.view(scratch, 4).getInt32(0, true)
           && displayObjectBounds(object, matrix);
         if (rawBox) {
@@ -226,6 +228,7 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
               pixelHeight = runtime.view(scratch, 8).getUint32(4, true);
             }
             imageObjects.push({ bbox: clipped, pixelWidth, pixelHeight });
+            onImage?.(object, imageObjects.length);
           }
         }
       }

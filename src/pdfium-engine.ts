@@ -70,7 +70,7 @@ export interface PdfiumDocument {
   pageCount: number;
   hasDeclarationSource?: boolean;
   structure?: PdfDeclarationSource['structure'];
-  readPage(page: number, maxCharacters?: number): PdfiumPage;
+  readPage(page: number, maxCharacters?: number, maxImages?: number): PdfiumPage;
   close(): void;
 }
 
@@ -88,10 +88,10 @@ export async function openPdfiumDocument(bytes: Uint8Array, password?: string, s
       pageCount: document.pageCount,
       hasDeclarationSource: source !== undefined,
       structure: source?.pageCount === document.pageCount ? source.structure : undefined,
-      readPage(page, maxCharacters) {
+      readPage(page, maxCharacters, maxImages) {
         return document.withPage(page, handle => readPage(document.runtime, handle, page,
           maxCharacters ?? DEFAULT_PAGE_CHARACTERS,
-          source?.pageCount === document.pageCount ? source.readPage(page) : undefined));
+          source?.pageCount === document.pageCount ? source.readPage(page) : undefined, maxImages));
       },
       close: () => document.close(),
     };
@@ -101,7 +101,7 @@ export async function openPdfiumDocument(bytes: Uint8Array, password?: string, s
   }
 }
 
-function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacters: number, declarationSource?: PdfDeclarationPage): PdfiumPage {
+function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacters: number, declarationSource?: PdfDeclarationPage, maxImages?: number): PdfiumPage {
   const { api } = runtime;
   const source = declarationSource && String(api.EPDFPage_GetObjectNumber(page)) === declarationSource.pageId.split(' ')[0]
     ? declarationSource : undefined;
@@ -121,7 +121,7 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
       const objects = source && (source.hasRasterMasks || source.actualText.length
         || source.shows.some(show => hasGlyphDeclaration(show.font) || show.font?.unverifiedEncoding))
         ? new PdfiumDeclarationObjects(runtime, textPage, scratch, source) : undefined;
-      const geometry = pageTextGeometry(runtime, page, scratch, crop, rotation, rotation === 0, objects);
+      const geometry = pageTextGeometry(runtime, page, scratch, crop, rotation, rotation === 0, objects, maxImages);
       objects?.bind(page);
       const characters = readCharacters(runtime, textPage, scratch, crop, rotation, rangeText, count, visiblePage, geometry.clips, objects);
       objects?.markGlyphEvidenceRequirements();

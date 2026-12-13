@@ -75,6 +75,8 @@ dsh plugin --profile <profile-name> add <tarball>
 
 `range` 接受表名、带表名的 A1 地址、整行、整列及其数组。`"'Q 1'!B:F"` 表示 Q 1 表的 B 至 F 列。名为 A1 的表写作 `"'A1'"`。整张表的 URI 或仅有一张可见工作表的工作簿可省略表名。工作簿 `find.field` 可限定 `value`、`formula`、`comment`、`link`，配合 `range="*"` 搜索包括隐藏表的全部工作表。PDF、Word 和演示文稿的 `comment` 与 `link` 搜索定位到 `comments.txt` 和 `links.txt`。PDF 还提供 `bookmarks.txt`、`forms.txt` 与 `structure.json`。图像可用 `view="image"` 或 `view="image@144"` 指定分辨率（24–600 DPI）。`read_image` 和 `export` 使用各自的 `sheet`、`range`、`dpi` 参数。
 
+PDF 附件清单位于 `embedded-documents/index.txt`。清单中的 URI 可直接读取内嵌 Office 文档、PDF 或 Unicode 文本附件。第 3 页的独立图片列在 `pages/3/figures/index.txt`，图片 URI 可交给 `read_image`。独立 PNG 使用源像素尺寸，整页图包含页面裁剪、遮罩与叠加内容。
+
 ```text
 # 普通文本、按页筛选及跨工作表定位
 read(file_path="src/index.ts", lines="1-8,25,40-")

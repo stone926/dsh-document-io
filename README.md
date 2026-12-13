@@ -75,6 +75,8 @@ A `find` string performs case-insensitive literal search. `{"regex":"…"}` is c
 
 `range` accepts sheet names, A1 references, rows, columns or a list of these. `"'Q 1'!B:F"` selects columns B through F on Q 1. Quote a sheet named A1 as `"'A1'"`. A worksheet URI or a workbook with a single visible worksheet permits an unqualified address. Excel `find.field` selects `value`, `formula`, `comment` or `link`. With `find`, `range="*"` includes hidden worksheets. PDF, Word and presentations expose `comment` and `link` searches on `comments.txt` and `links.txt`. PDF also exposes `bookmarks.txt`, `forms.txt` and `structure.json`. Use `view="image"` for default resolution or `view="image@144"` for a specific DPI (24–600). `read_image` and `export` have their own `sheet`, `range` and `dpi` arguments.
 
+PDF attachments are listed in `embedded-documents/index.txt`. Follow the returned URI to read an embedded Office document, PDF or Unicode text attachment. For pictures on page 3, open `pages/3/figures/index.txt` and pass an image URI to `read_image`. The PNG uses the source pixel dimensions. Page rendering includes clipping, masks and overlays.
+
 ```text
 # Text files, selected pages and worksheet ranges
 read(file_path="src/index.ts", lines="1-8,25,40-")

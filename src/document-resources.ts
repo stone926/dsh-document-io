@@ -17,6 +17,7 @@ import { DocumentError, aborted, isSourceFailure } from './errors.js';
 import { presentationPictures, readRegisteredImage, storePresentationPictures } from './presentation-picture-storage.js';
 import { documentField, fieldReading } from './document-fields.js';
 import { WordResources } from './word-resources.js';
+import { ensurePdfFigure, pdfFigurePage } from './pdf-figure-resources.js';
 import { PdfResources } from './pdf-resources.js';
 import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.js';
 import type { EbookImageManifest } from './ebook-images.js';
@@ -785,7 +786,9 @@ export class DocumentResources {
         state = await ensureWorkbookInventory(this, bound, args.signal);
       }
       if (!state.resources[storedImageRoute(state.resources, route)] && isImageResourceRoute(route) && !pageImageIndex(state.format, route)) {
-        if (isPresentation(state.format) || isEbook(state.format)) {
+        if (state.format === 'pdf' && pdfFigurePage(route)) {
+          state = await ensurePdfFigure(this.pdf, bound, route);
+        } else if (isPresentation(state.format) || isEbook(state.format)) {
           const slide = slideReadingIndex(state.format, route);
           state = slide === undefined ? await this.ensureUnit(bound, args.signal) : await this.ensureSlide(bound, slide, args.signal);
         } else if (isWorkbook(state.format) && /^sheets\/[1-9]\d*\/figures\/[1-9]\d*\//.test(route)) {

@@ -37,3 +37,25 @@ export async function pdfWithStructure({ cycle = false, compressed = true } = {}
   pdf.catalog.set(PDFName.of('AcroForm'), c.obj({ Fields: [nameRef, checkbox, empty, choice, password] }));
   return Buffer.from(await pdf.save({ useObjectStreams: compressed, updateFieldAppearances: false }));
 }
+
+export async function pdfWithAssets() {
+  const pdf = await PDFDocument.create();
+  const page = pdf.addPage([300, 300]);
+  const { default: sharp } = await import('sharp');
+  const image = await pdf.embedPng(await sharp({ create: { width: 31, height: 23, channels: 3, background: '#b5235a' } }).png().toBuffer());
+  page.drawImage(image, { x: 25, y: 30, width: 180, height: 120 });
+  page.drawText('parent', { x: 30, y: 240 });
+  const c = pdf.context;
+  const child = await pdfWithStructure();
+  const file = c.register(c.flateStream(child, { Type: 'EmbeddedFile' }));
+  const spec = c.register(c.obj({ Type: 'Filespec', F: PDFString.of('english.pdf'), UF: PDFHexString.fromText('议程.pdf'), EF: { F: file } }));
+  const note = c.register(c.obj({ Type: 'Annot', Subtype: 'FileAttachment', Rect: [10, 10, 30, 30], FS: spec }));
+  page.node.set(PDFName.of('Annots'), c.obj([note]));
+  const { docx } = await import('./word-docx-fixture.js');
+  const memo = docx('<w:p><w:r><w:t>Document inside a PDF</w:t></w:r></w:p>');
+  await pdf.attach(memo, 'memo.docx');
+  await pdf.attach(Buffer.from('hello'), '../unsupported.bin');
+  await pdf.attach(Buffer.from('<?xml version="1.0" encoding="UTF-8"?>\r\n<invoice>票据001</invoice>'), 'invoice.xml');
+  await pdf.attach(Buffer.from([0xc0, 0x80]), 'invalid.txt');
+  return Buffer.from(await pdf.save());
+}

@@ -1,6 +1,6 @@
-import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFRef, PDFString, type PDFObject } from './pdf-native-declaration-library.js';
+import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, type PDFObject } from './pdf-native-declaration-library.js';
 import { pdfInteger, pdfName, preservePdfSourceFailure, readObject, readPdfActualText, resolveObject } from './pdf-native-declaration-objects.js';
-import { PDF_COMMENTS, type PdfAnnotation, type PdfStructure } from './pdf-structure.js';
+import { PDF_COMMENTS, type PdfAnnotation, type PdfAttachment, type PdfStructure } from './pdf-structure.js';
 import { pdfStructurePolicy, type PdfNativeConfig } from './pdf-native-policy.js';
 
 function clean(text?: string) {
@@ -34,12 +34,14 @@ class CatalogReader {
   readonly result: PdfStructure = { bookmarks: [], annotations: [] };
   private readonly numbers = new Map<PDFDict, number>();
   private readonly destinations = new Map<string, PDFObject>();
+  private readonly files = new Map<PDFDict, PdfAttachment>();
   private readonly fields = new Set<PDFDict>();
   private readonly limits;
   private visits = 0;
   private bytes = 0;
 
-  constructor(private readonly catalog: PDFDict, private readonly pages: readonly { dictionary: PDFDict }[], config: PdfNativeConfig) {
+  constructor(private readonly catalog: PDFDict, private readonly pages: readonly { dictionary: PDFDict }[], config: PdfNativeConfig,
+    private readonly attachments?: PDFRawStream[]) {
     this.limits = pdfStructurePolicy(config);
     pages.forEach(({ dictionary }, i) => this.numbers.set(dictionary, i + 1));
   }
@@ -63,10 +65,39 @@ class CatalogReader {
     }
   }
 
-  private readNames() {
+  private attachment(spec: PDFObject | undefined, page?: number, fallback?: string) {
+    if (!(spec instanceof PDFDict)) return;
+    const known = this.files.get(spec);
+    if (known) {
+      if (page && !known.page) known.page = page;
+      return;
+    }
+    const embedded = resolveObject(spec, 'EF');
+    if (!(embedded instanceof PDFDict)) return;
+    const stream = resolveObject(embedded, 'UF') ?? resolveObject(embedded, 'F');
+    if (!(stream instanceof PDFRawStream)) return;
+    const name = text(resolveObject(spec, 'UF')) || text(resolveObject(spec, 'F')) || fallback || 'attachment';
+    const attachment = { name, page };
+    if (!this.result.attachments) this.bytes += Buffer.byteLength(',"attachments":[]');
+    this.bytes += 24; // A page reference can also follow a name-tree entry.
+    this.add(this.result.attachments ??= [], attachment);
+    this.files.set(spec, attachment);
+    this.attachments?.push(stream);
+  }
+
+  private associated(owner: PDFDict, page?: number) {
+    const files = resolveObject(owner, 'AF');
+    if (!(files instanceof PDFArray)) return;
+    for (let i = 0; i < files.size(); i++) {
+      this.visit();
+      this.attachment(files.lookup(i), page);
+    }
+  }
+
+  private readNames(tree: 'Dests' | 'EmbeddedFiles') {
     const names = resolveObject(this.catalog, 'Names');
     if (!(names instanceof PDFDict)) return;
-    const root = resolveObject(names, 'Dests');
+    const root = resolveObject(names, tree);
     const seen = new Set<PDFDict>();
     const pending = [{ node: root, depth: 1 }];
     while (pending.length) {
@@ -78,8 +109,12 @@ class CatalogReader {
       const entries = resolveObject(node, 'Names');
       if (entries instanceof PDFArray) for (let i = 0; i + 1 < entries.size(); i += 2) {
         this.visit();
-        const key = nameKey(entries.lookup(i));
         const entry = entries.lookup(i + 1);
+        if (tree === 'EmbeddedFiles') {
+          this.attachment(entry, undefined, text(entries.lookup(i)));
+          continue;
+        }
+        const key = nameKey(entries.lookup(i));
         if (key && entry && !this.destinations.has(key)) this.destinations.set(key, entry);
       }
       const kids = resolveObject(node, 'Kids');
@@ -171,6 +206,7 @@ class CatalogReader {
 
   private annotation(item: PDFDict, id: string | undefined, page: number) {
     const type = pdfName(resolveObject(item, 'Subtype'));
+    if (type === 'FileAttachment') return this.attachment(resolveObject(item, 'FS'), page);
     if (type === 'Widget') return this.field(item, id, page);
     if (type === 'Link') {
       const action = resolveObject(item, 'A');
@@ -211,9 +247,12 @@ class CatalogReader {
   read(): PdfStructure | undefined {
     this.bytes = Buffer.byteLength(JSON.stringify({ ...this.result, incomplete: true }));
     try {
-      this.inspect(() => this.readNames());
+      this.inspect(() => this.readNames('Dests'));
+      this.inspect(() => this.readNames('EmbeddedFiles'));
+      this.inspect(() => this.associated(this.catalog));
       this.inspect(() => this.outlines());
       for (const [number, page] of this.pages.entries()) {
+        this.inspect(() => this.associated(page.dictionary, number + 1));
         const annotations = resolveObject(page.dictionary, 'Annots');
         if (!(annotations instanceof PDFArray)) continue;
         for (let i = 0; i < annotations.size(); i++) {
@@ -229,10 +268,11 @@ class CatalogReader {
       preservePdfSourceFailure(error);
       this.result.incomplete = true;
     }
-    return this.result.bookmarks.length || this.result.annotations.length || this.result.incomplete ? this.result : undefined;
+    return this.result.bookmarks.length || this.result.annotations.length || this.result.attachments?.length || this.result.incomplete ? this.result : undefined;
   }
 }
 
-export function readPdfStructure(catalog: PDFDict, pages: readonly { dictionary: PDFDict }[], config: PdfNativeConfig) {
-  return new CatalogReader(catalog, pages, config).read();
+export function readPdfStructure(catalog: PDFDict, pages: readonly { dictionary: PDFDict }[], config: PdfNativeConfig,
+  attachments?: PDFRawStream[]) {
+  return new CatalogReader(catalog, pages, config, attachments).read();
 }

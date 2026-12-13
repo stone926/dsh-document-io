@@ -3,13 +3,15 @@ import { DocumentError } from './errors.js';
 import type { DocumentConfig } from './service-types.js';
 
 export type PdfNativeConfig = Partial<Pick<DocumentConfig,
-  'pdfGlyphRunMin' | 'pdfPagesPerWorker' | 'pdfMaxWorkers' | 'maxPdfStructureNodes' | 'maxPdfStructureDepth' | 'maxPdfStructureBytes' |
+  'maxPdfAttachmentTextBytes' | 'maxPdfPageImages' | 'pdfGlyphRunMin' | 'pdfPagesPerWorker' | 'pdfMaxWorkers' | 'maxPdfStructureNodes' | 'maxPdfStructureDepth' | 'maxPdfStructureBytes' |
   'maxInputBytes' | 'maxDocumentPages' | 'maxArtifactBytes' | 'maxViewBytes' | 'readMaxLineLength' | 'lineWidth' | 'maxXmlTextChars'>> & {
   maxLineChars?: number;
 };
 
 export function pdfStructurePolicy(config: PdfNativeConfig) {
   return {
+    maxPdfAttachmentTextBytes: config.maxPdfAttachmentTextBytes ?? DEFAULT_CONFIG.maxPdfAttachmentTextBytes,
+    maxPdfPageImages: config.maxPdfPageImages ?? DEFAULT_CONFIG.maxPdfPageImages,
     maxPdfStructureNodes: config.maxPdfStructureNodes ?? DEFAULT_CONFIG.maxPdfStructureNodes,
     maxPdfStructureDepth: config.maxPdfStructureDepth ?? DEFAULT_CONFIG.maxPdfStructureDepth,
     maxPdfStructureBytes: config.maxPdfStructureBytes ?? DEFAULT_CONFIG.maxPdfStructureBytes,
