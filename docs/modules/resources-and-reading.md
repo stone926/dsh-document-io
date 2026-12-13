@@ -61,6 +61,7 @@
 - 默认路径读取达到 `pdfFirstPageThreshold`（默认 300 页，0 关闭）且处于 `maxDocumentPages` 范围的 PDF 时，宿主先检查页数，再按页读取。每个默认窗口最多 `pdfWindowPages` 页（默认 2），续读参数记录 `pages="1-"` 和版本化位置。显式行号与全书搜索、大纲仍使用全文行号。
 - [pdf-native-structure.ts](../../src/pdf-native-structure.ts) 从已解析的 PDF 目录和物理页字典提取书签、命名目标、批注、回复、链接与表单，受 `maxPdfStructureNodes`、`maxPdfStructureDepth`、`maxPdfStructureBytes` 限制。密码字段显示占位符。页索引与大纲将已解析的书签绑定到物理页。单页读取也发布文档级结构，`bookmarks.txt`、`forms.txt`、`comments.txt`、`links.txt` 和 `structure.json` 复用同一份记录。后三种文本字段可按页读取。结构检索使用对应叶的行号。
 - 工作簿检索按表保留命中、行号和续读位置。隐藏表的匹配组显示可见性，完整工作表的连续空结果在文本中按表号区间合并，带范围的选择保留各自地址。
+- PDF、演示文稿、电子书和工作簿的 `issues.txt` 导航与清单共用影响级别分类。存在阻断或降级项时，导航标注清单总条数，清单按影响级别分组。
 - PDF 目录的 `Names/EmbeddedFiles`、关联文件 `AF` 与页面 `FileAttachment` 提供附件清单。访问 `embedded-documents/index.txt` 或 `data.json` 时，[pdf-attachment-resources.ts](../../src/pdf-attachment-resources.ts) 在 `maxEmbeddedDepth` 内按需取出文件流，校验长度和摘要，复用嵌入文档挂载与命名逻辑。文件名以 `UF` 优先，原名可用且后缀符合内容格式时参与地址生成。清单为每个支持的 Office 或 PDF 子文档列出版本化 URI。
 - XML、JSON、TXT、CSV、TSV 附件以 `embedded-documents/<N>/reading.txt` 提供原文。解码采用严格 UTF-8 或带字节序标记的 UTF-16，统一换行，原始字节总量由 `maxPdfAttachmentTextBytes` 限制。达到嵌套深度上限时清单显示名称和限制信息。页面内位图的 `pages/<N>/figures/index.txt` 列出源像素尺寸和图片路径，`figures/<K>/meta.json` 记录尺寸与裁剪边界。
 - `pdfGlyphRunMin`（默认 4，0 关闭）控制未决码合并。在源位置连续、同字体且属于同一绘制指令的普通文本行中，多个标记合并为包含全部十六进制码的标记，逐码证据仍在源映射和诊断中。

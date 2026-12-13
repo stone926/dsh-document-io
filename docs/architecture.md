@@ -57,6 +57,7 @@ DSH 网页端通过 [client/index.ts](../src/client/index.ts) 注册 `read` 的�
 跨表搜索由 [workbook-resources.ts](../src/workbook-resources.ts) 批量冻结单表证据。PDF 结构记录由 [pdf-native-structure.ts](../src/pdf-native-structure.ts) 读取，书签和位图清单绑定到物理页，附件通过 [pdf-attachment-resources.ts](../src/pdf-attachment-resources.ts) 按需挂载，跨格式批注和链接搜索通过 [document-fields.ts](../src/document-fields.ts) 定位。PDF 文字投影将字体编码、字形几何与绘图路径分别作为证据。Word 共用行内样式投影，演示稿在发布整篇阅读时折叠重复图片，逐页资源仍按源对象编号。标准 WMF 的逻辑窗口由图元记录解析。各条路径与证据字段分别见[固定窗口阅读](modules/resources-and-reading.md)、[Word 源图](modules/word-source-graph.md)、[演示稿解析](modules/worker-and-parsing.md)和[图元渲染](modules/images-and-office.md)。
 Word 和 Excel 图表由 [office-chart-grid.ts](../src/office-chart-grid.ts) 投影到文档表格，演示稿的图表表格由 [pptx-charts.ts](../src/pptx-charts.ts) 生成。三者共用 [grid.ts](../src/grid.ts) 的分隔文本导出。
 [ooxml-media.ts](../src/ooxml-media.ts) 编目 DOCX 与 PPTX 的音视频关系，容器识别与电子书共用 [media-containers.ts](../src/media-containers.ts)。
+[word-mtef-reader.ts](../src/word-mtef-reader.ts) 解析旧式公式中的成对分段条件，[word-mtef-render.ts](../src/word-mtef-render.ts) 输出 LaTeX 的 `cases` 环境。
 
 ## 类型与构建边界
 

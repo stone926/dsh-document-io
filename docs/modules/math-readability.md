@@ -14,7 +14,7 @@
 | --- | --- | --- | --- |
 | Word / PPTX OMML | `office-math-omml.ts` + `word-omml.ts` | `omml-latex-v8` / `omml-recursive-text-v4` | 单公式深度 `128`、源 XML 字节 `1 MB`；未知节点输出 `\text{[OMML …]}` 并附节点路径诊断，失败时回退线性源文本 |
 | DOCX / 原 DOC EQ 域 | `word-eq.ts` / `doc-eq.ts` | `word-eq-static-v2` | 仅在无保存结果时静态解释；保留源指令与诊断 |
-| MathType / Equation Editor | `word-mtef-reader.ts` + `word-mtef-render.ts` | `mtef-static-latex-v5` | 区分 v3 / v5 记录头，映射 MTCode 间距与 `fnFUNCTION=2` 白名单函数名，未知记录保留字节偏移诊断 |
+| MathType / Equation Editor | `word-mtef-reader.ts` + `word-mtef-render.ts` | `mtef-static-latex-v7` | 区分 v3 / v5 记录头，按连续的两行左大括号和空运算符上下限槽组合分段表达式，映射 MTCode 间距与 `fnFUNCTION=2` 白名单函数名，未知记录保留字节偏移诊断 |
 | AxMath | `word-axmath.ts` | `axmath-static-latex-v2` | 解码私有记录槽位，未解析字节保留诊断 |
 
 - 所有公式转换器共享 `office-math-latex.ts`（`latex-readability-v4`）做安全的 TeX 词法整理：合并相邻同样式字母/数字分组、在安全边界去除无参数命令的空 `{}` 与单 ASCII 脚标花括号、解包命令引导单原子脚标基座（如 `{\lim}_{n\to\infty}`、`{\pi}^2`、`{\mathrm{H}}_3`）、保持数学函数后的组可递归整理、规范化定界符与数学字母字体（普通斜体输出基字符，粗斜体输出 `\boldsymbol{…}`，去重字符与运行叠加样式）。

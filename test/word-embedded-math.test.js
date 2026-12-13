@@ -41,6 +41,30 @@ test('native MTEF decodes v3 template slots and preserves v5 future-record evide
   assert.equal(result.issue.code, 'EMBEDDED_MATH_PARTIAL');
 });
 
+test('legacy adjacent brace and empty-operator limits pair rows in visual order only with complete evidence', () => {
+  const source = (...parts) => packet(bytes(3, 1, 1, 3, 0), v3Line(...parts), bytes(0));
+  const brace = (glyph = 123, extra = []) => packet(bytes(3, 2, 1, 0, 4, 1, 1),
+    v3Line(v3Char('x')), v3Line(v3Char('y')), ...extra, bytes(0, 2, 150, glyph, 0, 0));
+  const limits = (lower = v3Line(v3Char('b')), tail = v3Line()) => packet(bytes(3, 42, 2, 0, 17, 11), lower,
+    v3Line(v3Char('a')), bytes(13), tail, bytes(0));
+  const parsed = parseMtef(source(brace(), limits()));
+  const withPadding = parseMtef(packet(bytes(3, 1, 1, 3, 0, 4, 1, 1), v3Line(brace(), limits()), v3Line(), bytes(0, 0)));
+  assert.equal(withPadding.text, parsed.text);
+  assert.equal(withPadding.sourceCoverage, 'accounted');
+  assert.equal(parsed.sourceCoverage, 'accounted');
+  assert.equal(parsed.text, '\\begin{cases}x & a\\\\y & b\\end{cases}');
+  assert.match(parsed.provenance.layoutNotes.at(-1), /brace.*offsets/);
+  for (const malformed of [
+    [brace(), v3Char('z'), limits()], [brace(91), limits()], [brace(123, [v3Line(v3Char('z'))]), limits()],
+    [brace(), limits(v3Line())], [brace(), limits(undefined, v3Line(v3Char('q')))], [limits()],
+  ]) {
+    const partial = parseMtef(source(...malformed));
+    assert.equal(partial.sourceCoverage, 'partial');
+    assert.doesNotMatch(partial.text, /\\begin\{cases\}/);
+    assert.ok(partial.diagnostics.some(entry => entry.code === 'MTEF_LEGACY_TEMPLATE_UNSUPPORTED'));
+  }
+});
+
 test('MTEF separates a declared MTCode from optional font positions in both modes', () => {
   const symbolFont = packet(bytes(17, 3), Buffer.from('Symbol\0'));
   const unknownFont = packet(bytes(17, 2), Buffer.from('Wingdings\0'));

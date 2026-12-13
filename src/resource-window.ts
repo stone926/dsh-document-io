@@ -1,3 +1,4 @@
+import { impactBucket, issueCountLabel } from './resource-index.js';
 import { wordLayoutTextPage } from './word-image-routes.js';
 import type { ResourceState, TextResource, TextUnits } from './resource-types.js';
 import type {
@@ -181,8 +182,11 @@ function buildExploreResources(
     resource.references.some(r => r.status === 'available' && r.uri.endsWith('/media/index.txt')))) {
     push('media/index.txt', 'audio and video');
   }
-  const blockingOrDegraded = resource.alerts.filter(item =>
-    item.impact === 'blocking' || item.impact === 'degraded').length;
+  const hasIssue = resource.alerts.some(item => {
+    const impact = impactBucket(item);
+    return impact === 'blocking' || impact === 'degraded';
+  });
+  const issueSummary = issueCountLabel(resource.alerts.length);
 
   if (isWorkbook(state.format)) {
     const totalSheets = units?.total ?? state.workbook?.sheetNames.length ?? 0;
@@ -201,8 +205,8 @@ function buildExploreResources(
     if (hasEmbedded) {
       push('embedded-documents/index.txt', 'embedded documents');
     }
-    if (blockingOrDegraded > 0) {
-      push(`${prefix}issues.txt`, `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
+    if (hasIssue) {
+      push(`${prefix}issues.txt`, issueSummary);
     }
   } else if (isWord(state.format)) {
     const prefix = route.startsWith('binary/') ? 'binary/' : '';
@@ -218,9 +222,9 @@ function buildExploreResources(
     }
     if (hasEmbedded) push('embedded-documents/index.txt', 'embedded documents');
     if (hasReview && !route.startsWith(prefix + 'review/')) push(prefix + 'review/reading.txt', 'revisions & hidden text');
-    if (blockingOrDegraded > 0) {
+    if (hasIssue) {
       const count = resource.sourceAccounting?.issueCount;
-      if (count !== 0) push(prefix + 'issues.txt', count ? count + (count === 1 ? ' issue' : ' issues') : '');
+      if (count !== 0) push(prefix + 'issues.txt', count ? issueCountLabel(count) : '');
     }
     if (state.format === 'doc' && !prefix) push('binary/reading.txt', 'original DOC binary');
     else if (hasVisual) push('layout/index.txt', 'page images');
@@ -235,7 +239,7 @@ function buildExploreResources(
     if (hasEmbedded) {
       push('embedded-documents/index.txt', 'embedded documents');
     }
-    if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
+    if (hasIssue) push('issues.txt', issueSummary);
   } else if (state.format === 'pdf') {
     const totalPages = units?.total ?? state.sourcePageCount ?? 0;
     if (isRoot && (totalPages > 1 || state.pdf?.structure || resource.alerts.some(a => a.code === 'PDF_NO_NATIVE_TEXT'))) push('index.txt');
@@ -247,11 +251,11 @@ function buildExploreResources(
       if (field) push(field[0].slice(1));
     }
     if (!isRoot) return explore;
-    if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
+    if (hasIssue) push('issues.txt', issueSummary);
   } else if (isEbook(state.format)) {
     const totalSections = units?.total ?? 0;
     if (totalSections > 1) push('index.txt', 'TOC');
-    if (blockingOrDegraded > 0) push('issues.txt', `${blockingOrDegraded} issue${blockingOrDegraded === 1 ? '' : 's'}`);
+    if (hasIssue) push('issues.txt', issueSummary);
   }
   return explore;
 }

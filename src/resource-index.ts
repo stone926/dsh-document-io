@@ -130,11 +130,15 @@ function impactRank(impact: AlertImpact | undefined): number {
   }
 }
 
-function impactBucket(alert: ResourceAlert): AlertImpact {
+export function impactBucket(alert: ResourceAlert): AlertImpact {
   if (alert.impact) return alert.impact;
   if (alert.severity === 'error') return 'blocking';
   if (alert.severity === 'warning') return 'degraded';
   return 'none';
+}
+
+export function issueCountLabel(count: number) {
+  return count + (count === 1 ? ' issue' : ' issues');
 }
 
 export function buildIssuesLedger(alerts: readonly ResourceAlert[]): { lines: string[]; counts: Record<AlertImpact, number> } {
@@ -151,7 +155,7 @@ export function buildIssuesLedger(alerts: readonly ResourceAlert[]): { lines: st
     grouped.set(bucket, list);
   }
   const lines: string[] = [
-    `[Summary] ${alerts.length} issue${alerts.length === 1 ? '' : 's'} (blocking: ${counts.blocking}, degraded: ${counts.degraded}, deferred-visual: ${counts['deferred-visual']}, info: ${counts.none})`,
+    `[Summary] ${issueCountLabel(alerts.length)} (blocking: ${counts.blocking}, degraded: ${counts.degraded}, deferred-visual: ${counts['deferred-visual']}, info: ${counts.none})`,
   ];
   const add = diagnosticWriter(lines);
   const order: AlertImpact[] = ['blocking', 'degraded', 'deferred-visual', 'none'];

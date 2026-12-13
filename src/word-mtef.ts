@@ -62,7 +62,7 @@ export function parseMtef(data: Buffer, sourceLayer?: RecoveryAssessment['source
     trailingDiagnostic.equationBodyTextEnd = readable.text.length - trailingMarker.length;
   }
   return { text: readable.text, diagnostics: reader.diagnostics, sourceCoverage: partial ? 'partial' : 'accounted',
-    provenance: { backend: 'mtef-static-latex', version: 'mtef-static-latex-v6', mtefVersion: version, platform: header[1], product: header[2],
+    provenance: { backend: 'mtef-static-latex', version: 'mtef-static-latex-v7', mtefVersion: version, platform: header[1], product: header[2],
       readability: { ...readable.provenance, sourceFunctions: reader.sourceFunctions, sourceSpacing: reader.sourceSpacing },
       productVersion: `${header[3]}.${header[4]}`, application,
       inline: version === 5 ? Boolean(options & 1) : null, bytes: data.length, sha256: equationHash(data), consumedBytes: reader.pos,

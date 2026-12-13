@@ -93,7 +93,19 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
       }
       return value;
     }
-    if (node.tag === 'pile') return '\\begin{gathered}' + node.children.map(render).join('\\\\') + '\\end{gathered}';
+    if (node.tag === 'pile') {
+      const trailing = node.children.at(-1);
+      if (reader.version === 3 && node.children.length === 2 && trailing?.tag === 'line' && !trailing.children.length
+        && node.children[0]?.tag === 'line' && node.children[0].children.length) {
+        reader.layoutNotes.push('A final empty line after a single equation was omitted from the pile layout.');
+        return render(node.children[0]);
+      }
+      return '\\begin{gathered}' + node.children.map(render).join('\\\\') + '\\end{gathered}';
+    }
+    if (node.tag === 'cases') {
+      const rows = node.rows.map(([value, condition]) => render(value) + ' & ' + render(condition));
+      return '\\begin{cases}' + rows.join('\\\\') + '\\end{cases}';
+    }
     if (node.tag === 'matrix') {
       const cells = node.children.map(render);
       if (!node.rows || !node.columns || cells.length !== node.rows * node.columns) return unknown(`MTEF matrix dimensions ${node.rows}x${node.columns}, ${cells.length} cells`, node) + '{' + cells.join(' ; ') + '}';

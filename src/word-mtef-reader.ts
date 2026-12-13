@@ -7,6 +7,7 @@ export type MtefNode = { tag: 'unknown'; text: string } | { tag: 'line' | 'pile'
   | { tag: 'char'; code: number | null; face: number; fontPosition: number | null; functionStart?: boolean;
     fontCharacter?: string; legacySpace?: 'small' | 'medium'; embellishments: Node[] }
   | { tag: 'template'; selector: number; variation: number; options: number; children: Node[] }
+  | { tag: 'cases'; rows: [Node, Node][] }
   | { tag: 'matrix'; rows: number; columns: number; children: Node[] }
   | { tag: 'embellishment'; value: number };
 export type Node = MtefNode & { start?: number; end?: number };
@@ -91,15 +92,19 @@ export class MtefReader extends EquationReader {
         const tag = this.u8();
         if (!tag) break;
         this.count++;
-        const node = this.record(tag, start, depth);
+        const node = this.record(tag, start, depth, result.at(-1));
         this.counted(tag);
-        if (node) result.push({ ...node, start, end: this.pos });
+        if (node?.tag === 'cases') {
+          const brace = result.pop()!;
+          this.layoutNotes.push('Legacy two-row brace and adjoining upper/lower conditions at offsets ' + brace.start + ' and ' + start + ' form a cases layout.');
+          result.push({ ...node, start: brace.start, end: this.pos });
+        } else if (node) result.push({ ...node, start, end: this.pos });
       } catch (error) { result.push({ tag: 'unknown', text: this.failure(error, start), start, end: this.pos }); }
     }
     return result;
   }
 
-  private record(raw: number, start: number, depth: number): MtefNode | undefined {
+  private record(raw: number, start: number, depth: number, previous?: Node): MtefNode | undefined {
     const old = this.version === 3, tag = old ? raw & 15 : raw;
     let flags = old ? raw >> 4 : 0;
     if (tag >= 100) {
@@ -186,6 +191,10 @@ export class MtefReader extends EquationReader {
         let variation = this.u8();
         if (!old && variation & 128) variation = (variation & 127) | this.u8() << 8;
         const options = this.u8(), children = sub();
+        if (old && raw === 3 && selector === 42 && variation === 2 && !options && previous?.end === start) {
+          const pair = this.legacyCases(previous, children);
+          if (pair) return pair;
+        }
         return old ? this.legacyTemplate(selector, variation, options, children, start) : { tag: 'template', selector, variation, options, children };
       }
       case 4: this.take(2); ruler(); return { tag: 'pile', children: sub() };
@@ -198,6 +207,23 @@ export class MtefReader extends EquationReader {
       }
       default: return { tag: 'embellishment', value: this.u8() };
     }
+  }
+
+  // Equation Editor places a right-hand pair of limits after a left brace.
+  // Require the two adjacent, unshifted templates, an explicit brace glyph,
+  // and exactly two populated lines on each side before pairing their rows.
+  private legacyCases(left: Node, slots: Node[]): MtefNode | undefined {
+    if (left.tag !== 'template' || left.selector !== 2 || left.variation !== 1 || left.options ||
+      left.start === undefined || this.data[left.start] !== 3 || left.children.length !== 2 || slots.length !== 4) return;
+    const [pile, brace] = left.children;
+    if (brace?.tag !== 'char' || brace.face !== 22 || brace.code !== 0x7b || brace.embellishments.length ||
+      pile?.tag !== 'pile' || pile.children.length !== 2 || pile.start === undefined || this.data[pile.start] !== 4) return;
+    const [main, lower, upper, operator] = slots;
+    if (main?.tag !== 'line' || main.children.length || operator?.tag !== 'line' || operator.children.length) return;
+    const [first, second] = pile.children;
+    if (![first, second, lower, upper].every(line => line?.tag === 'line' && line.children.length &&
+      line.start !== undefined && this.data[line.start] === 1)) return;
+    return { tag: 'cases', rows: [[first!, upper!], [second!, lower!]] };
   }
 
   private legacyTemplate(selector: number, variation: number, options: number, children: Node[], start: number): MtefNode {

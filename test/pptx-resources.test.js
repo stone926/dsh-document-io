@@ -231,6 +231,13 @@ test('positioned decoded equation previews remain available as table cell eviden
   assert.equal(data.formulaOverlaySources.length, 1);
   const image = await app.renderResource({ ...args, resourceUri: `${reading.root}/${path}` });
   assert.deepEqual(image.image, png);
+  const overlayImage = await app.renderResource({ ...args, resourceUri: reading.root + '/slides/1/figures/4/image.png' });
+  assert.deepEqual(overlayImage.image, png);
+  const full = await app.readResource({ ...args, limit: 100 });
+  const ledger = await app.readResource({ ...args, resourceUri: reading.root + '/issues.txt', limit: 1 });
+  const count = ledger.lines[0].text.match(/(\d+ issues?)/u)?.[1];
+  assert.ok(count);
+  assert.equal(full.explore.find(item => item.route === 'issues.txt').summary, count);
   const exported = await app.exportResource({ ...args, pages: '1', exportFormat: 'html' });
   assert.ok(exported.assetRecords.some(entry => entry.sourceRoute === path && entry.status === 'available'));
   assert.ok(!exported.mainFiles[0].data.toString().includes(path));

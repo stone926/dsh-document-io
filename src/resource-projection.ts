@@ -320,10 +320,12 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     }
     const replacement = new Map<number, { end: number; lines: string[]; markerOffset: number; tableFormat?: TextResource['tableFormat'] }>();
     const tableAlertsBySourceLine = new Map<number, ResourceAlert[]>();
+    const savedEquations = new Set<number>();
     const publishFigure = (pictureIndex: number, base: string, slide?: number) => {
       const key = '#/pictures/' + pictureIndex, fallbackId = pictureIndex + 1;
       const id = slideObjects?.ordinal(key, fallbackId) ?? fallbackId;
       const picture = raw.pictures?.[pictureIndex], prepared = preparedByIndex.get(pictureIndex);
+      if (picture?.equationPreview === 'complete') savedEquations.add(pictureIndex);
       const mimeType = prepared?.mimeType ?? 'image/png';
       const directory = base + '/figures/' + id;
       const imageRoute = prepared?.evidenceKind === 'embedded-asset' ? `${directory}/${IMAGE_RESOURCE_LEAF}` : undefined;
@@ -569,6 +571,13 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         if (imageRoute) bind({ ...ref(uri(imageRoute), `${eqPreview ? 'Equation preview' : 'Figure'} ${id} embedded-asset`, 'image'), inline: !compact }, entry.startLine);
         else bind({ label: `${eqPreview ? 'Equation preview' : 'Figure'} ${id}`, uri: null, kind: 'image', status: 'unavailable', reason: reason!, inline: true }, entry.startLine);
       }
+    }
+    // A complete equation replaces its poster in the text, but the poster
+    // remains addressable by the slide's original picture ordinal.
+    if (presentation) for (const [i, picture] of (raw.pictures ?? []).entries()) {
+      if (picture.equationPreview !== 'complete' || savedEquations.has(i)) continue;
+      const slide = picture.prov?.[0]?.page_no;
+      if (slide) publishFigure(i, 'slides/' + slide, slide);
     }
     lines = []; blocks = [];
     const generatedStart = new Map<number, number>();
