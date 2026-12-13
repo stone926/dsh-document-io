@@ -516,11 +516,12 @@ function materializeGraphText(builder: WordGraphBuilder, extra: Materialized, or
   materializeWordEquations(builder, extra);
 }
 
-function formatWordChartText(title: string, data: OoxmlChartData, imageRoute?: string): string {
+function formatWordChartText(title: string, data: OoxmlChartData, route: string, imageRoute?: string): string {
   const cell = (value: string) => value.replace(/\r\n?|\n/gu, ' ').replaceAll('|', '\\|').trim();
   const summary = formatOoxmlChartSummary(data);
   const parts = [title ? `chart: ${title}` : 'chart'];
   if (summary) parts.push(summary);
+  parts.push(route + '/grid.txt');
   const head = imageRoute ? `[${parts.join('; ')} — inspect ${imageRoute}]` : `[${parts.join('; ')}]`;
   const lines = [
     head,
@@ -589,7 +590,7 @@ async function materializeWordChartsAndDiagrams(
         };
         job.object.attributes.disposition = 'represented';
         const imageRoute = job.object.attributes.drawingLocator ? `${job.object.route}/image.png` : undefined;
-        builder.representation(job.object, formatWordChartText(title, data, imageRoute));
+        builder.representation(job.object, formatWordChartText(title, data, job.object.route, imageRoute));
         continue;
       }
       const formulas = collectOoxmlChartFormulas(root);

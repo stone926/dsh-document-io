@@ -1,3 +1,4 @@
+import { chartGrid } from './office-chart-grid.js';
 import type { Selection } from './grid-types.js';
 import { parseRange, workbookAudit, worksheetDetailExtent } from './grid.js';
 import { normalizeSelection } from './selection.js';
@@ -36,12 +37,12 @@ export function detailSelection(owner: WorkbookReadingResources, state: Resource
   }
   const match = workbookDetailRoute.exec(route);
   if (!match) fail('RESOURCE_NOT_FOUND', 'The worksheet detail route does not exist.');
-  const [, prefix = '', rawIndex, address, start, end] = match;
+  const [, prefix = '', rawIndex, address, start, end, chart] = match;
   const index = Number(rawIndex);
   const sheet = state.workbook?.sheetNames[index - 1];
   if (!sheet) fail('RESOURCE_NOT_FOUND', 'The worksheet route is outside the frozen workbook inventory.');
   const selection = normalizeWorkbookSelection(owner, state, { sheet, range: start && end ? start + ':' + end : address });
-  return { prefix, index, selection, address, workbookAuditOnly: false as const };
+  return { prefix, index, selection, address, chart: chart ? Number(chart) : undefined, workbookAuditOnly: false as const };
 }
 
 function encloses(have: ReturnType<typeof parseRange>, want: ReturnType<typeof parseRange>): boolean {
@@ -79,7 +80,8 @@ export async function frozenDetail(owner: WorkbookReadingResources, state: Resou
     ...(selection.range ? [worksheetReadingRoute(index, selection.range, prefix)] : []),
     worksheetReadingRoute(index, undefined, prefix), prefix + 'reading.txt',
   ];
-  if (want) {
+  if (request.chart && selection.range) candidates.splice(1);
+  if (want && !request.chart) {
     const folder = `${prefix}sheets/${index}/ranges/`;
     for (const route of Object.keys(state.resources).sort()) {
       if (!route.startsWith(folder) || candidates.includes(route)) continue;
@@ -91,6 +93,7 @@ export async function frozenDetail(owner: WorkbookReadingResources, state: Resou
     const stored = await readFrozenSheet(owner, state, route, index, signal);
     if (!stored) continue;
     const { leaf, sheet } = stored;
+    if (request.chart && !sheet.objects?.flatMap(item => item.drawing?.charts ?? [])[request.chart - 1]?.rows?.length) continue;
     const frozen = leaf.workbookEvidence?.selection?.range ?? sheet.selectedRange;
     const sheetRange = leaf.workbookSheets?.find(item => item.index === index)?.range;
     const have = frozen ? parseRange(frozen) : worksheetDetailExtent(sheet, sheetRange);
@@ -105,6 +108,14 @@ export async function workbookDetail(owner: WorkbookReadingResources, state: Res
   if (!frozen) fail('RESOURCE_NOT_FOUND', 'The requested worksheet, cell or range is outside the frozen workbook readings.');
   const { book, sheet } = frozen;
   const { address, selection, prefix, index } = request;
+  if (!request.workbookAuditOnly && request.chart) {
+    const chart = sheet?.objects?.flatMap(item => item.drawing?.charts ?? [])[request.chart - 1];
+    const value = chartGrid(chart, route, { ...owner.config.grid, maxLineChars: state.recipe.lineWidth,
+      maxRangeCells: owner.config.maxRangeCells, maxSelectedCells: owner.config.maxSelectedCells,
+      maxViewBytes: owner.config.maxViewBytes, cellPath: () => frozen.route.replace(/reading\.txt$/, 'data.json') });
+    if (!value) fail('RESOURCE_NOT_FOUND', 'No chart series data is available at this location.');
+    return { ...value, digest: resourceDigest(value) };
+  }
   let raw: unknown;
   if (request.workbookAuditOnly) {
     raw = workbookAudit(book, { selection: {}, maxRangeCells: owner.config.maxRangeCells });

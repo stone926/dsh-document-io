@@ -9,7 +9,7 @@ import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTabl
 import { renderDiagramMermaid } from './mermaid-projection.js';
 import { formatOoxmlChartSummary } from './ooxml-charts.js';
 import { worksheetRangeSegment } from './selection.js';
-import { RECALCULATED_WORKBOOK, worksheetAuditRoute, worksheetDataRoute } from './workbook-routes.js';
+import { RECALCULATED_WORKBOOK, worksheetAuditRoute, worksheetChartRoute, worksheetDataRoute } from './workbook-routes.js';
 
 interface GridRecord { row: number; col: number; cell: WorkbookCell | TableCell; text?: string }
 interface GridMerge extends Rectangle { anchor: string; range: string; raw: import('./grid-types.js').WorkbookMerge | TableCell }
@@ -543,8 +543,10 @@ function worksheetRecords(
         ? `; refs: ${chart.formulas.slice(0, 3).join(', ')}`
         : '';
     const data = hasData ? summaryPart : '; no cached chart values';
-    const header = `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}${data}${sourcePart}${imageHint(chart)}]`;
-    reading.endLine = trackAppend(header, `sheet:${index}:chart:${chartIndex + 1}:header`,
+    const chartGrid = hasData ? '; ' + worksheetChartRoute(index, chartIndex + 1, selection.range, prefix) : '';
+    const header = `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}${data}${sourcePart}${chartGrid}${imageHint(chart)}]`;
+    const compactHeader = '[Chart ' + (chartIndex + 1) + chartGrid + ']';
+    reading.endLine = trackAppend(header.length <= maxLine ? header : compactHeader, `sheet:${index}:chart:${chartIndex + 1}:header`,
       [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     if (!hasData) continue;
     const cols = chart.columns!;

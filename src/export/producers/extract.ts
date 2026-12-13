@@ -33,8 +33,8 @@ export type ExtractOwner = Pick<
   | 'flights' | 'portable' | 'project' | 'registry' | 'render' | 'renderBatch' | 'service' | 'sourceDto' | 'word'
 >;
 
-const DELIMITED_SOURCE = 'CSV/TSV export applies to a workbook, a worksheet or cell range, or one table resource '
-  + '(a tables/N/grid.txt path of a Word document, presentation, or book); export this selection as text, markdown, html, or json.';
+const DELIMITED_SOURCE = 'CSV/TSV export applies to a workbook, a worksheet or cell range, or one table or chart resource '
+  + '(use its grid.txt path); export this selection as text, markdown, html, or json.';
 
 const ASSET_EXPORT_FAILURES = [
   'FS_ABORTED', 'DOCUMENT_TOO_LARGE', 'DOCUMENT_SOURCE_CHANGED',

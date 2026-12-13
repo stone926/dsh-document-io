@@ -53,7 +53,7 @@ function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof proje
   const visualOverlay = Boolean(table.visualOverlays?.length || table.overlappingTables?.length);
   const reconstructed = table.reconstruction?.method === 'positioned-overlay-grid';
   const shortened = shownRows < rows;
-  if (grid.format === 'pipe' && !shortened && !unverified && !table.visualOnly && !imageCells && !visualOverlay && !grid.cuts && rows <= 10) {
+  if (table.reconstruction?.method !== 'chart-series-data' && grid.format === 'pipe' && !shortened && !unverified && !table.visualOnly && !imageCells && !visualOverlay && !grid.cuts && rows <= 10) {
     return { marker: `[table ${dimensions}]`, body, hasPath: false };
   }
   const attributes = [dimensions];

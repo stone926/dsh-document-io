@@ -1,3 +1,4 @@
+import { chartGrid } from './office-chart-grid.js';
 import { documentField } from './document-fields.js';
 import { commentHeader, wordFields } from './office-field-readings.js';
 import { diagnosticWriter } from './diagnostic-text.js';
@@ -883,6 +884,10 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
     return textResource(boundedText(candidates.length ? candidates.map(rep => `[Diagnostic candidate ${rep.id}; admission=${rep.admission}; correctness=${rep.correctness ?? 'not-independently-verified'}; excluded from normal reading]\n${content(rep)}`).join('\n\n') : 'No diagnostic candidate was generated', ctx), ctx, { sourceId: object.sourceId, candidates });
   }
   if (leaf === 'reading.txt' || leaf === 'grid.txt') {
+    if (leaf === 'grid.txt' && object.kind === 'drawing' && object.attributes.drawingKind === 'chart') {
+      return chartGrid(object.attributes.chart, route, { ...ctx.options.grid, maxLineChars: ctx.width,
+        maxViewBytes: ctx.maxBytes, cellPath: () => base + '/data.json' }) ?? null;
+    }
     if (leaf === 'grid.txt' && object.kind !== 'table') return null;
     if (object.kind === 'field') ctx.fieldScope = object.sourceId;
     const { flow } = flowFor([object.sourceId], ctx);

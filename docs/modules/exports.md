@@ -20,6 +20,7 @@
 | **原始提取（`raw`）** | `original`、`xml` | `original`：源文档或嵌入对象实际扩展名；`xml`：`.xml` | `original` 对所有格式导出源文档、历史版本 `/versions/N/` 或嵌入文档 `/embedded/<name>/` 的原始字节；`xml` 导出 Word 对象的命名空间完整 `source.xml` 子树 |
 
 - **`recalculate` 与 `recalculated/` 路由**：适用于 XLS 与 XLSX 工作簿（转换族的 `xlsx`/`ods`/`pdf` 及提取族的 `csv`/`tsv`/`text`/`markdown`/`html`/`json`）。提取格式重算统一经 `recalculateResourceWorkbook` 与 `mergeRecalculatedWorkbook` 保留源表达式/原缓存并合并 Office 引擎重算结果（`valueOrigin: "recalculated-file"`）；`docio://<alias>/recalculated/...` 在未显式传 `recalculate=false` 时自动按需重算。
+- Office 图表的系列可通过正文给出的 `grid.txt` 资源导出 CSV 或 TSV。Word 使用图形对象地址，PowerPoint 使用幻灯片表格地址，Excel 使用工作表或选区下的图表地址。`exportDelimited` 编码已解析的系列列名、格式化值与空字段，证据中的 `valueOrigin` 标记缓存或单元格回退来源。
 
 - `pages` 通过 `view/intervals.ts` 与 `view/pages.ts` 解析和归并页码。PDF 和演示稿内容提取对 `1-` 使用整篇资源。部分选区以 `N-` 结尾且源页数未知时，从选中的起始页取得页数，再按选区提取。PNG 导出在图像管线中解析末页。
 

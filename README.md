@@ -77,6 +77,8 @@ A `find` string performs case-insensitive literal search. `{"regex":"…"}` is c
 
 PDF attachments are listed in `embedded-documents/index.txt`. Follow the returned URI to read an embedded Office document, PDF or Unicode text attachment. For pictures on page 3, open `pages/3/figures/index.txt` and pass an image URI to `read_image`. The PNG uses the source pixel dimensions. Page rendering includes clipping, masks and overlays.
 
+To export chart series, pass the `grid.txt` URI shown next to the chart to `export` with `format="csv"` or `format="tsv"`. The file contains the series labels and values, including empty data points.
+
 ```text
 # Text files, selected pages and worksheet ranges
 read(file_path="src/index.ts", lines="1-8,25,40-")

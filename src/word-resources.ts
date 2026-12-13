@@ -1222,20 +1222,25 @@ export class WordResources {
 
     if (format === 'csv' || format === 'tsv') {
       let table: TableIR | undefined;
-      const fromResource = resource.raw && typeof resource.raw === 'object' ? (resource.raw as { table?: TableIR }).table : undefined;
+      const tableData = (value: TextResource | null) => {
+        const raw = value?.raw as (TableIR & { table?: TableIR }) | undefined;
+        return raw?.data?.table_cells ? raw : raw?.table;
+      };
+      const fromResource = tableData(resource);
       if (fromResource?.data?.table_cells) {
         table = fromResource;
       } else if (graph) {
         const ownerRoute = projectionRoute.replace(/\/(?:grid\.txt|reading\.txt|data\.json|table\.html)$/, '');
-        const tableObj = graph.objects.find(object => object.kind === 'table' && object.route === ownerRoute);
+        const tableObj = graph.objects.find(object => object.route === ownerRoute && (object.kind === 'table'
+          || object.kind === 'drawing' && object.attributes.drawingKind === 'chart'));
         if (tableObj) {
           const projected = projectWordResource(graph, `${tableObj.route}/grid.txt`, projectionOptions) as TextResource | null;
-          const candidate = projected?.raw && typeof projected.raw === 'object' ? (projected.raw as { table?: TableIR }).table : undefined;
+          const candidate = tableData(projected);
           if (candidate?.data?.table_cells) table = candidate;
         }
       }
       if (!table?.data?.table_cells?.length) {
-        fail('INVALID_ARGUMENT', 'CSV/TSV export for Word documents requires a single table resource URI (such as body/tables/1/grid.txt).');
+        fail('INVALID_ARGUMENT', 'CSV/TSV export for Word documents requires a single table or chart resource URI (such as body/tables/1/grid.txt or body/drawings/1/grid.txt).');
       }
       const cells = table.data.table_cells;
       const numRows = table.data.num_rows ?? cells.reduce((max, cell) => Math.max(max, (cell.start_row_offset_idx ?? 0) + (cell.row_span ?? 1)), 0);

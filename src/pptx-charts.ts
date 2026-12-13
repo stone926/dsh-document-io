@@ -38,7 +38,7 @@ export function chartTable(
     }
   }
   const table = tableRecord(page, box, data.rows.length + 1, data.columns.length, cells, sourceObject, {
-    reconstruction: { method: 'chart-series-data' }, geometryTrusted: false,
+    reconstruction: { method: 'chart-series-data' }, geometryTrusted: false, valueOrigin: data.valueSource,
   });
   return { table, data };
 }

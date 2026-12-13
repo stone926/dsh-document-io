@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { chartFiles } from './office-chart-fixture.js';
+import { hostHarness } from './host-document-fixture.js';
+
+const expected = {
+  csv: ',Units\r\n"Q1, east",10\r\n"Q2 ""west""",\r\nQ3 | 北,101\r\n',
+  tsv: '\tUnits\r\nQ1, east\t10\r\n"Q2 ""west"""\t\r\nQ3 | 北\t101\r\n',
+};
+
+test('Office series expose an address and export unescaped chart data including blank points and quotes', async t => {
+  const h = await hostHarness(t);
+  const files = chartFiles();
+  for (const [ext, data] of Object.entries(files)) {
+    const path = 'sales.' + ext;
+    await writeFile(join(h.directory, path), data);
+    const parent = await h.call('read', { file_path: path });
+    assert.equal(parent.isError, false, JSON.stringify(parent.error));
+    const route = parent.content[0].text.match(/(?:body|slides\/1|sheets\/1)\/(?:drawings|tables|charts)\/1\/grid\.txt/u)?.[0];
+    assert.ok(route, parent.content[0].text);
+    const file_path = 'docio://' + path + '/versions/1/' + route;
+    const grid = await h.call('read', { file_path });
+    assert.match(grid.content[0].text, /Q3 \\\| 北 \| 101/);
+    for (const format of ['csv', 'tsv']) {
+      const output = ext + '.' + format;
+      const result = await h.call('export', { file_path, format, output });
+      assert.equal(result.isError, false, JSON.stringify(result.error));
+      assert.deepEqual(await readFile(result.value.file.path), Buffer.from(expected[format]), output);
+    }
+  }
+});
+
+test('worksheet chart ordinals are scoped to the selected range and reject missing series', async t => {
+  const h = await hostHarness(t);
+  await writeFile(join(h.directory, 'range.xlsx'), chartFiles().xlsx);
+  const parent = await h.call('read', { file_path: 'range.xlsx', range: 'Sheet1!D1:G6' });
+  const route = 'sheets/1/ranges/D1-G6/charts/1/grid.txt';
+  assert.ok(parent.content[0].text.includes(route), parent.content[0].text);
+  const file_path = 'docio://range.xlsx/versions/1/' + route;
+  const result = await h.call('export', { file_path, format: 'csv', output: 'range.csv' });
+  assert.equal(result.isError, false, JSON.stringify(result.error));
+  assert.deepEqual(await readFile(result.value.file.path), Buffer.from(expected.csv));
+  assert.equal((await h.call('export', { file_path: file_path.replace('charts/1', 'charts/2'), format: 'csv' })).isError, true);
+});
