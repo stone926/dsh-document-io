@@ -106,6 +106,10 @@ export function decodePdfActualText(bytes: Uint8Array): string | undefined {
   }
 }
 
+export function cleanPdfLabel(text?: string) {
+  return text?.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]+/gu, ' ').trim();
+}
+
 export function readPdfActualText(value: PDFObject | undefined): string | undefined {
   if (!(value instanceof PDFString || value instanceof PDFHexString)) return;
   const raw = value.asString();

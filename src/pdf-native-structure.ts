@@ -1,11 +1,8 @@
 import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, type PDFObject } from './pdf-native-declaration-library.js';
-import { pdfInteger, pdfName, preservePdfSourceFailure, readObject, readPdfActualText, resolveObject } from './pdf-native-declaration-objects.js';
+import { cleanPdfLabel as clean, pdfInteger, pdfName, preservePdfSourceFailure, readObject, readPdfActualText, resolveObject } from './pdf-native-declaration-objects.js';
+import { PdfFormValues } from './pdf-native-form-values.js';
 import { PDF_COMMENTS, type PdfAnnotation, type PdfAttachment, type PdfStructure } from './pdf-structure.js';
 import { pdfStructurePolicy, type PdfNativeConfig } from './pdf-native-policy.js';
-
-function clean(text?: string) {
-  return text?.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]+/gu, ' ').trim();
-}
 
 function text(value: PDFObject | undefined) {
   return clean(readPdfActualText(value));
@@ -36,6 +33,7 @@ class CatalogReader {
   private readonly destinations = new Map<string, PDFObject>();
   private readonly files = new Map<PDFDict, PdfAttachment>();
   private readonly fields = new Set<PDFDict>();
+  private readonly values = new PdfFormValues(() => this.visit(), bytes => this.checkBytes(bytes));
   private readonly limits;
   private visits = 0;
   private bytes = 0;
@@ -50,9 +48,14 @@ class CatalogReader {
     if (++this.visits > this.limits.maxPdfStructureNodes || depth > this.limits.maxPdfStructureDepth) throw stopped;
   }
 
+  private checkBytes(bytes: number) {
+    if (this.bytes + bytes > this.limits.maxPdfStructureBytes) throw stopped;
+  }
+
   private add<T extends object>(target: T[], item: T) {
-    this.bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
-    if (this.bytes > this.limits.maxPdfStructureBytes) throw stopped;
+    const bytes = Buffer.byteLength(JSON.stringify(item)) + 1;
+    this.checkBytes(bytes);
+    this.bytes += bytes;
     target.push(item);
   }
 
@@ -185,23 +188,13 @@ class CatalogReader {
     if (type === 'Btn' && (bits & 1 << 16)) return; // Push buttons carry actions, not a selection.
     const name = names.reverse().join('.') || text(resolveObject(node, 'TU'));
     if (!name) return;
-    let current: string | undefined;
-    if (type === 'Tx' && (bits & 1 << 13)) current = '[password]';
-    else if (type === 'Btn') {
-      const selected = clean(pdfName(value) ?? text(value) ?? pdfName(resolveObject(node, 'AS')));
-      if (selected) current = selected === 'Off' ? '[ ]' : (bits & 1 << 15) ? selected : '[x] ' + selected;
-    } else if (value instanceof PDFArray) {
-      const values = [];
-      for (let i = 0; i < value.size(); i++) {
-        this.visit();
-        const entry = text(value.lookup(i));
-        if (entry !== undefined) values.push(entry);
-      }
-      current = values.join(', ');
-    } else current = text(value);
+    const parent = !readObject(node, 'T') && resolveObject(node, 'Parent');
+    const field = parent instanceof PDFDict ? parent : node;
+    const fieldId = field === node ? undefined : refId(readObject(node, 'Parent'));
+    const selection = this.values.read(field, node, type, bits, value);
     const owner = resolveObject(node, 'P');
     page ??= owner instanceof PDFDict ? this.numbers.get(owner) : undefined;
-    this.add(this.result.annotations, { type: 'Widget', name, value: current, id, page, rect: rect(node) });
+    this.add(this.result.annotations, { type: 'Widget', name, ...selection, fieldId, id, page, rect: rect(node) });
   }
 
   private annotation(item: PDFDict, id: string | undefined, page: number) {

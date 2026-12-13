@@ -25,7 +25,12 @@ function format(item: PdfAnnotation) {
     const target = item.uri ?? 'pages/' + item.destination + '/reading.txt';
     return { prefix: '[' + where + '] ', content: target + (item.contents ? ' · ' + item.contents : '') };
   }
-  if (item.type === 'Widget') return '[' + where + '] ' + item.name + ' = ' + (item.value ?? '[unset]');
+  if (item.type === 'Widget') {
+    const label = '[' + where + '] ' + item.name + ' = ';
+    if (item.displayValue) return label + item.displayValue + ' [value ' + JSON.stringify(item.value) + ']';
+    const exported = item.exportValue ? ' [export ' + JSON.stringify(item.exportValue) + ']' : '';
+    return label + (item.value ?? '[unset]') + exported;
+  }
   const reply = item.replyTo ? ' reply to ' + item.replyTo : '';
   const location = item.rect ? ' rect ' + item.rect.join(',') : '';
   return { prefix: '[' + where + ' ' + item.type + id + reply + location + '] ',
@@ -40,7 +45,15 @@ export function structureReading(route: string, structure: PdfStructure | undefi
     const lines = (structure?.bookmarks ?? []).map(bookmarkLine);
     return fieldReading('PDF bookmarks', lines, config, alerts);
   }
-  const fields = structure?.annotations.filter(item => (!number || item.page === Number(number)) && kind(item) === group) ?? [];
+  const shown = new Set<string>();
+  const fields = structure?.annotations.filter(item => {
+    if (number && item.page !== Number(number) || kind(item) !== group) return false;
+    if (item.type !== 'Widget' || !item.fieldId) return true;
+    const key = JSON.stringify([item.fieldId, item.page, item.name, item.value, item.exportValue, item.displayValue]);
+    if (shown.has(key)) return false;
+    shown.add(key);
+    return true;
+  }) ?? [];
   return fieldReading('PDF ' + group, fields.map(format), config, alerts);
 }
 

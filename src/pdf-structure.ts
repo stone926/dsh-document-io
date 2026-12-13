@@ -16,7 +16,10 @@ export interface PdfAnnotation {
   uri?: string;
   destination?: number;
   name?: string;
+  fieldId?: string;
   value?: string;
+  exportValue?: string;
+  displayValue?: string;
 }
 
 export interface PdfAttachment {

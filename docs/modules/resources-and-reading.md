@@ -60,6 +60,7 @@
 - [pdf-native-inline-order.ts](../../src/pdf-native-inline-order.ts) 依据横向基线、字号、文字对象内的字形顺序和字形间距，重排跨对象错序的中文行。下划线可出现在中西文混排标识中。全角标点墨迹较窄时以相邻字形起点的距离核对字宽，重排结果保留各段的 UTF-16 源范围。
 - 默认路径读取达到 `pdfFirstPageThreshold`（默认 300 页，0 关闭）且处于 `maxDocumentPages` 范围的 PDF 时，宿主先检查页数，再按页读取。每个默认窗口最多 `pdfWindowPages` 页（默认 2），续读参数记录 `pages="1-"` 和版本化位置。显式行号与全书搜索、大纲使用全文行号。同一窗口的页面共享[输入快照](storage-and-lifecycle.md)，每个单页任务在[子进程](worker-and-parsing.md)中校验源摘要并取得独立解析状态。
 - [pdf-native-structure.ts](../../src/pdf-native-structure.ts) 从已解析的 PDF 目录和物理页字典提取书签、命名目标、批注、回复、链接与表单，受 `maxPdfStructureNodes`、`maxPdfStructureDepth`、`maxPdfStructureBytes` 限制。密码字段显示占位符。页索引与大纲将已解析的书签绑定到物理页。单页读取也发布文档级结构，`bookmarks.txt`、`forms.txt`、`comments.txt`、`links.txt` 和 `structure.json` 复用同一份记录。后三种文本字段可按页读取。结构检索使用对应叶的行号。交叉引用按对象号、偏移和代号核验，空闲链表头（对象 0）的代号仅作占位。目录解析不可用、页数不一致或达到结构预算时，字段读取和检索显示范围不完整的提示。
+- [pdf-native-form-values.ts](../../src/pdf-native-form-values.ts) 根据按钮状态、控件顺序和 `Opt` 读取导出值。选择框按保存值和相符的选项索引解析显示文字，索引无法核实时采用能唯一对应的名称。`forms.txt` 将同页同一父字段的相同读值合并为一行，`structure.json` 保留各控件的对象号、坐标和字段信息。
 - [office-field-readings.ts](../../src/office-field-readings.ts) 按 Word 批注故事和演示稿批注记录生成 `comments.txt`。Word 关系及静态 `HYPERLINK` 域和演示稿的超链接动作生成 `links.txt`。检索按字段内容匹配，保留用于定位的对象路径或幻灯片页号。
 - 工作簿检索按表保留命中、行号和续读位置。隐藏表的匹配组显示可见性，完整工作表的连续空结果在文本中按表号区间合并，带范围的选择保留各自地址。
 - PDF、演示文稿、电子书和工作簿的 `issues.txt` 导航与清单共用影响级别分类。存在阻断或降级项时，导航标注清单总条数，清单按影响级别分组。
