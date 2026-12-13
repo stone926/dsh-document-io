@@ -323,6 +323,10 @@ export function searchScopeAlerts(frozen: FrozenReading, pattern: string | undef
   const extra: ResourceAlert[] = [];
   const ctx = frozen.searchContext;
   if (!isWorkbook(frozen.source.format)) return extra;
+  if (ctx?.sheetVisibility) {
+    extra.push({ code: 'WORKSHEET_HIDDEN_CONTENT', severity: 'info', message: 'The worksheet is hidden in the source workbook.',
+      params: { visibility: ctx.sheetVisibility } });
+  }
   if (ctx?.unreadSheets?.length) {
     const folded = pattern && searchKey(pattern);
     const matched = folded && ctx.unreadSheets.find(name => {

@@ -143,7 +143,7 @@ export interface ResourceState {
   parserFingerprint?: string; sourcePageCount?: number | null;
   presentationPictures?: Record<string, import('./artifact-packs.js').PackLocation>;
   pdf?: { selections: Record<string, PdfTextSelection>; structure?: string };
-  workbook?: { sheetNames: string[] };
+  workbook?: { sheetNames: string[]; chartSheets?: number[] };
   word?: { graphArtifact?: string; binaryGraphArtifact?: string; legacyArtifact?: string; generation: string; projections: Record<string, string>;
     bodyIndex?: string | false;
     inventoryWindows?: Partial<Record<import('./word-inventory-windows.js').WordInventoryRoute, string>>;

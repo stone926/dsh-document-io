@@ -55,7 +55,7 @@ export class XlsxReader implements WorkerClient {
     if (data.parserFingerprint && data.parserFingerprint !== fingerprint) throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'Workbook parser changed before reading.', { retryable: true });
     const layout = op === 'prepare_range' || op === 'prepare_slide_pdf' || op === 'inspect';
     const task = { op, source: data.source, outputDir: data.outputDir, format: data.format, pageLimit: data.pageLimit, recoveryMode: layout ? 'strict' : recoveryMode,
-      worksheetProbe: data.worksheetProbe, selection: data.selection, valueOrigin: data.valueOrigin, config: { ...limits, maxDocumentPages: this.config.maxDocumentPages,
+      worksheetProbe: data.worksheetProbe, allWorksheets: data.allWorksheets, selection: data.selection, valueOrigin: data.valueOrigin, config: { ...limits, maxDocumentPages: this.config.maxDocumentPages,
         parseTimeoutMs: this.config.parseTimeoutMs, metadataTimeoutMs: this.config.metadataTimeoutMs }, fingerprint };
     return this.jobs.run(async () => {
       aborted(signal);

@@ -13,7 +13,7 @@ import type { DocumentConfig } from './service-types.js';
 import { DocumentError } from './errors.js';
 import type { WorkerResult } from './worker-types.js';
 
-type Task = { worksheetProbe?: import('./view/worksheet-reference.js').WorksheetProbe; op: 'inspect' | 'parse' | 'prepare_range' | 'prepare_slide_pdf' | 'workbook_inventory'; source: string; format?: string; pageLimit?: boolean; outputDir: string; valueOrigin?: 'source-file' | 'normalized-file'; selection?: Selection; config: DocumentConfig; fingerprint: string; recoveryMode: RecoveryMode };
+type Task = { allWorksheets?: true; worksheetProbe?: import('./view/worksheet-reference.js').WorksheetProbe; op: 'inspect' | 'parse' | 'prepare_range' | 'prepare_slide_pdf' | 'workbook_inventory'; source: string; format?: string; pageLimit?: boolean; outputDir: string; valueOrigin?: 'source-file' | 'normalized-file'; selection?: Selection; config: DocumentConfig; fingerprint: string; recoveryMode: RecoveryMode };
 
 const WRITE_BLOCK = 64 * 1024;
 const MAX_CELL_BATCH = 256;
@@ -89,7 +89,7 @@ async function run(task: Task): Promise<WorkerResult> {
   if (task.op === 'workbook_inventory') {
     return { format: 'xlsx', ...await inspectXlsxInventory(bytes, task.config, task.worksheetProbe), parserFingerprint: task.fingerprint };
   }
-  const { book, warnings, maxCellJsonBytes, embeddedDocuments, embeddedFiles, mediaImages, mediaImageFiles } = await readXlsxWorkbook(bytes, task.config, task.selection, task.valueOrigin);
+  const { book, warnings, maxCellJsonBytes, embeddedDocuments, embeddedFiles, mediaImages, mediaImageFiles } = await readXlsxWorkbook(bytes, task.config, task.selection, task.valueOrigin, undefined, task.allWorksheets);
   await mkdir(task.outputDir, { recursive: true, mode: 0o700 });
   await writeWorkbook(join(task.outputDir, 'workbook.json'), book, task.config.maxArtifactBytes, maxCellJsonBytes);
   let embeddedManifest: string | undefined;

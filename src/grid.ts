@@ -476,6 +476,7 @@ function worksheetRecords(
     return lineNo;
   };
   const reading: WorksheetReading = { index, name, startLine, endLine, range, rows: [], merges: [], hasFormulas: false };
+  if (sheet?.state === 'hidden' || sheet?.state === 'veryHidden') reading.visibility = sheet.state;
   const maxLine = options.maxLineChars ?? 2000;
   const maxCell = cellRecordLimit(options);
   let drawingCuts = 0;

@@ -54,7 +54,7 @@ DSH 网页端通过 [client/index.ts](../src/client/index.ts) 注册 `read` 的�
 - **图像容器与编码**：`sharp-runtime.ts`、`original-image.ts`、`image-delivery.ts`、`office-static-image.ts`、`office-bitmap.ts`、`office-gdiplus.ts`、`office-metafile-svg.ts`。
 - **底层容器与压缩**：`zip-inflate.ts`、`xlsx-zip.ts`、`opc-paths.ts`、`cfb-file.ts`、`cfb-directory.ts`、`xml-types.ts`（XML 错误接口）、`xml-feed.ts`、`stored-text.ts`、`bounded-tasks.ts`。
 
-PDF 结构记录由 [pdf-native-structure.ts](../src/pdf-native-structure.ts) 读取，书签和位图清单绑定到物理页，附件通过 [pdf-attachment-resources.ts](../src/pdf-attachment-resources.ts) 按需挂载，跨格式批注和链接搜索通过 [document-fields.ts](../src/document-fields.ts) 定位。PDF 文字投影将字体编码、字形几何与绘图路径分别作为证据。Word 共用行内样式投影，演示稿在发布整篇阅读时折叠重复图片，逐页资源仍按源对象编号。标准 WMF 的逻辑窗口由图元记录解析。各条路径与证据字段分别见[固定窗口阅读](modules/resources-and-reading.md)、[Word 源图](modules/word-source-graph.md)、[演示稿解析](modules/worker-and-parsing.md)和[图元渲染](modules/images-and-office.md)。
+跨表搜索由 [workbook-resources.ts](../src/workbook-resources.ts) 批量冻结单表证据。PDF 结构记录由 [pdf-native-structure.ts](../src/pdf-native-structure.ts) 读取，书签和位图清单绑定到物理页，附件通过 [pdf-attachment-resources.ts](../src/pdf-attachment-resources.ts) 按需挂载，跨格式批注和链接搜索通过 [document-fields.ts](../src/document-fields.ts) 定位。PDF 文字投影将字体编码、字形几何与绘图路径分别作为证据。Word 共用行内样式投影，演示稿在发布整篇阅读时折叠重复图片，逐页资源仍按源对象编号。标准 WMF 的逻辑窗口由图元记录解析。各条路径与证据字段分别见[固定窗口阅读](modules/resources-and-reading.md)、[Word 源图](modules/word-source-graph.md)、[演示稿解析](modules/worker-and-parsing.md)和[图元渲染](modules/images-and-office.md)。
 
 ## 类型与构建边界
 

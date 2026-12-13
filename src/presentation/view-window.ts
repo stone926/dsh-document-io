@@ -76,7 +76,8 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
   // single document note during preparation and lose their individual units.
   const visible = units && { ...units, spans: units.spans.filter(s => selected({ start: s.startLine, end: s.endLine })) };
   const indices = new Set(visible?.spans.map(span => span.unit));
-  const alerts = evidence.alerts.filter(alert => !shown.has(alert.code) && (!alert.lines?.length || alert.lines.some(selected))
+  const alerts = evidence.alerts.filter(alert => (lines.length || alert.code !== 'WORKSHEET_HIDDEN_CONTENT')
+    && !shown.has(alert.code) && (!alert.lines?.length || alert.lines.some(selected))
     && (!alert.unit || alert.unit.kind !== visible?.kind || indices.has(alert.unit.index)));
   const pool = readingNotes({ ...evidence, alerts }, disclosure?.seenNotice);
   const page = part?.kind === 'page' || part?.kind === 'slide';

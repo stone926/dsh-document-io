@@ -27,6 +27,7 @@ export interface WorkerRequestData {
   pageLimit?: boolean;
   expectedPageCount?: number;
   selection?: object | null;
+  allWorksheets?: true;
   worksheetProbe?: import('./view/worksheet-reference.js').WorksheetProbe;
   valueOrigin?: string;
   parserFingerprint?: string;

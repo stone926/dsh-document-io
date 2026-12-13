@@ -10,6 +10,7 @@ export interface SearchContext {
   blocks?: readonly LineBlock[];
   unreadSheets?: readonly string[];
   scannedSheets?: readonly string[];
+  sheetVisibility?: 'hidden' | 'veryHidden';
   totalSheets?: number;
   rubyLines?: Readonly<Record<number, readonly RubyLineSpan[]>>;
   softHyphens?: Readonly<Record<number, readonly number[]>>;

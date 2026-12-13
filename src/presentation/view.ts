@@ -51,17 +51,17 @@ function emptyMessage(group: ViewGroup, mode: ViewResult['mode']): string {
   return mode === 'outline' ? 'No headings' : 'No matches';
 }
 
-// Empty page runs have no local line numbers to disambiguate. Preserve
-// holes in the selection and keep other leaves explicit.
-function emptyPages(groups: readonly ViewGroup[], start: number, mode: ViewResult['mode'], common = false) {
+// Only combine whole units. Range selections keep their local addresses.
+function emptyUnits(groups: readonly ViewGroup[], start: number, mode: ViewResult['mode'], common = false) {
   const first = groups[start]!;
   const part = first.part;
-  if (first.lines.length || !part || (part.kind !== 'page' && part.kind !== 'slide')) return;
+  const sheet = part?.kind === 'sheet' && !part.range && (mode === 'literal' || mode === 'regex');
+  if (first.lines.length || !part || (!sheet && part.kind !== 'page' && part.kind !== 'slide')) return;
   let end = start;
   while (end + 1 < groups.length) {
     const next = groups[end + 1]!;
     if (next.lines.length || next.outside !== first.outside || next.part?.kind !== part.kind
-      || next.part.total !== part.total || next.part.index <= groups[end]!.part!.index) break;
+      || next.part.range || next.part.total !== part.total || next.part.index <= groups[end]!.part!.index) break;
     end++;
   }
   if (groups.length === 1) return;
@@ -86,7 +86,7 @@ export function renderView(value: ViewResult): string {
   let count = 0, hits = 0;
   for (let i = 0; i < groups.length; i++) {
     const group = groups[i]!;
-    const empty = emptyPages(groups, i, mode, address?.common);
+    const empty = emptyUnits(groups, i, mode, address?.common);
     if (empty) {
       for (let j = i; j <= empty.end; j++) {
         const leaf = groups[j]!;

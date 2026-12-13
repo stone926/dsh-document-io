@@ -7,7 +7,7 @@ import { fail } from './resource-projection-utils.js';
 import { closedRange, invalidSelection } from './selection.js';
 import { checkAreaBudget, type WorksheetReference } from './view/worksheet-reference.js';
 import { normalizeWorkbookSelection } from './workbook-resource-detail.js';
-import { ensureWorkbookInventory, recordWorkbookInventory } from './workbook-resources.js';
+import { ensureWorkbookInventory, ensureWorkbookSheets, recordWorkbookInventory } from './workbook-resources.js';
 
 type WorkbookSelectionResources = Pick<DocumentResources, 'config' | 'registry' | 'service' | 'flights' | 'bind'>;
 
@@ -20,9 +20,11 @@ export async function resolveWorkbookSelections(owner: WorkbookSelectionResource
   let names: string[], selections: Selection[];
   if (references[0]?.allSheets) {
     if (index !== undefined || references.length !== 1) invalidSelection('range-invalid', 'Search all worksheets from the workbook root.');
-    bound.state = await ensureWorkbookInventory(owner, bound, args.signal);
-    names = bound.state.workbook!.sheetNames;
-    selections = names.map(sheet => ({ sheet }));
+    bound.state = await ensureWorkbookSheets(owner, bound, args.signal);
+    const { sheetNames, chartSheets } = bound.state.workbook!;
+    names = sheetNames;
+    selections = names.flatMap((sheet, i) => chartSheets?.includes(i + 1) ? [] : [{ sheet }]);
+    if (!selections.length) invalidSelection('sheet-invalid', 'This workbook has no searchable worksheets.');
   } else if (index !== undefined || references.some(ref => !ref.sheet || ref.axis)) {
     const result = await owner.service.workbookInventory(bound.source, state.format, state.source.sourceHash,
       state.recipe.backend ?? undefined, args.signal, { references, index });

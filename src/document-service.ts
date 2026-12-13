@@ -99,6 +99,8 @@ function officeImageWarnings(format: string, missingFonts: string[], operation: 
   ];
 }
 
+interface ParseOptions { forPublication: boolean; allWorksheets?: true }
+
 export class DocumentService {
   config: DocumentConfig; cacheRoot: string; workspace: string; root: string; ready: Promise<unknown>;
   cache: ArtifactCache<ParseMetadata>; officeWorker: WorkerClient; workbookWorker: WorkerClient; rendererWorker: WorkerClient; resources: DocumentResources;
@@ -739,9 +741,9 @@ export class DocumentService {
       if (!this.workbookWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true });
     }
   }
-  derive(op: 'parse', args: ServiceArgs, options?: { forPublication: boolean }): Promise<DerivedArtifact>;
+  derive(op: 'parse', args: ServiceArgs, options?: ParseOptions): Promise<DerivedArtifact>;
   derive(op: 'render_page', args: ServiceArgs): Promise<PageRenderResult>;
-  async derive(op: 'parse' | 'render_page', args: ServiceArgs, options?: { forPublication: boolean }): Promise<DerivedArtifact | PageRenderResult> {
+  async derive(op: 'parse' | 'render_page', args: ServiceArgs, options?: ParseOptions): Promise<DerivedArtifact | PageRenderResult> {
     const { source, format, page, slidePages } = args;
     const recoveryMode = op === 'parse' ? args.recoveryMode ?? currentRecoveryMode(this.config.recoveryMode) : 'strict';
     if (slidePages !== undefined && (op !== 'parse' || !isPresentation(format) || page !== undefined)) {
@@ -752,6 +754,10 @@ export class DocumentService {
     const worker = op === 'render_page' ? this.rendererWorker : isWorkbook(format) ? this.workbookWorker : this.officeWorker;
     await this.ready;
     const selection = op === 'parse' ? normalizeSelection(format, args.selection ?? args, this.config) : undefined;
+    const allWorksheets = options?.allWorksheets;
+    if (allWorksheets && (!selection || selection.sheet || !options.forPublication)) {
+      throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'All-sheet extraction requires a workbook without a sheet selector.');
+    }
     if (op === 'render_page' && page !== undefined && (!Number.isSafeInteger(page) || page < 1)) throw new DocumentError('DOCUMENT_PAGE_OUT_OF_RANGE', 'page must be a positive integer.');
     const snapshot = await this.snapshot(source, format, signal);
     let owned = false;
@@ -759,7 +765,7 @@ export class DocumentService {
       const jobConfig = op === 'render_page' ? pageImageConfig(this.config, args) : { ...this.config, recoveryMode };
       const semanticOptions = op === 'parse'
         ? { recoveryMode, recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
-          ...(isWorkbook(format) ? { workbookSchema: 1, selection } : {}), readMaxLineLength: jobConfig.readMaxLineLength,
+          ...(isWorkbook(format) ? { workbookSchema: 1, selection, allWorksheets } : {}), readMaxLineLength: jobConfig.readMaxLineLength,
           ...(isPresentation(format) ? { ...(slidePages && { slidePages }), embeddedDepth: source.embedding?.depth ?? 0,
             maxEmbeddedDepth: jobConfig.maxEmbeddedDepth,
             maxDocumentPages: jobConfig.maxDocumentPages, maxViewBytes: jobConfig.maxViewBytes, maxArtifactBytes: jobConfig.maxArtifactBytes,
@@ -795,7 +801,7 @@ export class DocumentService {
             ? await this.ebookJobs.run(() => readEbook(snapshot.file, snapshot.outputDir!, effectiveFormat, jobConfig, sharedSignal, args.parserFingerprint, this.ebookThread, options?.forPublication), sharedSignal)
             : await worker.request(op, {
             source: normalized?.file ?? snapshot.file, outputDir: snapshot.outputDir, format: effectiveFormat,
-            ...(selection ? { selection } : {}), ...(effectiveFormat === 'xlsx' ? { valueOrigin: normalized ? 'normalized-file' : 'source-file' } : {}),
+            ...(selection ? { selection, allWorksheets } : {}), ...(effectiveFormat === 'xlsx' ? { valueOrigin: normalized ? 'normalized-file' : 'source-file' } : {}),
             ...(format === 'ppt' && normalized && { originalPpt: { file: snapshot.file, sha256: snapshot.hash } }),
             ...(effectiveFormat === 'pptx' && source.embedding && { embeddedDepth: source.embedding.depth }),
             ...(page === undefined ? {} : { page }), ...(slidePages && { slidePages }), config: jobConfig, recoveryMode,

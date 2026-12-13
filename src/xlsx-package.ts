@@ -3,7 +3,8 @@ import { chooseEmbeddedSemanticName, detectEmbeddedDocumentPayload, isStandalone
 import { EMBEDDED_OFFICE_DIRECTORY, isEmbeddedOfficePlacement, type EmbeddedOfficePlacement } from './embedded-office-artifacts.js';
 import { DocumentError, isSourceFailure, memoryFailure } from './errors.js';
 import { detectEbookFormat } from './ebook-format.js';
-import { parseRange, worksheetObjectNeedsDiagnostic } from './grid.js';
+import { parseRange } from './grid.js';
+import { unselectedWorksheet, workbookWarnings } from './xlsx-projections.js';
 import type { Selection, WorkbookIR, WorksheetIR, WorksheetObject } from './grid-types.js';
 import type { XlsxRelationship } from './xlsx-opc.js';
 import { normalizeSelection } from './selection.js';
@@ -318,7 +319,7 @@ async function readWorksheetEmbeddedDocuments(
 }
 
 export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, selection?: Selection,
-  valueOrigin: Origin = 'source-file', signal?: AbortSignal): Promise<{
+  valueOrigin: Origin = 'source-file', signal?: AbortSignal, allWorksheets = false): Promise<{
     book: WorkbookIR;
     warnings: string[];
     maxCellJsonBytes: number;
@@ -359,10 +360,9 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
   const embeddedFiles = new Map<string, Buffer>();
   for (const [sheetOffset, { part, ...sheet }] of sheets.entries()) {
     budget.check();
-    const expanded = sheet.type === 'worksheet' && (chosen.sheet === undefined ? sheet.state === 'visible' : chosen.sheet === sheet.name);
-    const coverage = sheet.type === 'chartsheet' ? 'chartsheet-content-not-interpreted' : 'not-selected';
+    const expanded = sheet.type === 'worksheet' && (chosen.sheet === undefined ? allWorksheets || sheet.state === 'visible' : chosen.sheet === sheet.name);
     if (!expanded) {
-      records.push({ ...sheet, expanded, coverage });
+      records.push(unselectedWorksheet(sheet));
       continue;
     }
     const relationships = await readRelationships(archive, part, budget, signal);
@@ -389,7 +389,9 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
     .map(s => ({ name: s.name, cells: s.cells }));
   for (const { record, part, sheetIndex, relationships, commentAddresses } of expandedMeta) {
     if (!record.objects?.length) continue;
-    const resolveFormula = lookupSheets.length ? createWorkbookFormulaResolver(lookupSheets, record.name) : undefined;
+    // A batch produces the same per-sheet evidence as separate selections.
+    const scope = allWorksheets ? [record] : lookupSheets;
+    const resolveFormula = scope.length ? createWorkbookFormulaResolver(scope, record.name) : undefined;
     await readWorksheetDrawingText(archive, relationships, record.objects, range, budget, signal, {
       chart: {
         maxChartCells: config.maxChartCells,
@@ -423,17 +425,6 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
       charts: 'not-interpreted', images: 'not-interpreted', pivots: 'not-interpreted',
     },
   };
-  const hasFormulas = records.some(sheet => sheet.expanded && sheet.cells?.some(cell => cell.kind === 'formula'));
-  const hasUninterpretedObjects = records.some(sheet => sheet.type === 'chartsheet'
-    || (sheet.expanded && sheet.objects?.some(worksheetObjectNeedsDiagnostic)));
-  const warnings: string[] = [];
-  if (hasFormulas) {
-    warnings.push(source
-      ? 'Formula caches are saved results with unverified freshness; no recalculation was performed.'
-      : 'Normalized artifact caches have unverified freshness; no explicit recalculation was requested, but import/export may change caches.');
-  }
-  if (hasUninterpretedObjects) {
-    warnings.push('Some workbook objects require visual inspection. Worksheet readings identify affected object types and record available drawing anchors.');
-  }
+  const warnings = workbookWarnings(book);
   return { book, warnings, maxCellJsonBytes: budget.maxCellJsonBytes, embeddedDocuments, embeddedFiles, mediaImages, mediaImageFiles };
 }

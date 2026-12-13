@@ -10,6 +10,7 @@ export interface WorkbookEvidence {
   text?: true;
 }
 
+export type SharedSheetFiles = WeakMap<WorksheetIR, { name: string; size: number }>;
 type WorkbookStorage = Pick<ResourceRegistry, 'bytes' | 'maxBytes' | 'putBytes'>;
 
 function storageLimit(): never {
@@ -17,17 +18,23 @@ function storageLimit(): never {
 }
 
 export async function storeWorkbookEvidence(registry: WorkbookStorage, state: ResourceState, book: WorkbookIR,
-  signal?: AbortSignal): Promise<WorkbookEvidence> {
+  signal?: AbortSignal, shared?: SharedSheetFiles): Promise<WorkbookEvidence> {
   const header = Buffer.from(JSON.stringify({ ...book, sheets: [] }));
   const metadata = await registry.putBytes(state, header, 'json');
   let total = header.length + Math.max(0, book.sheets.length - 1);
   const sheets: string[] = [];
   for (const sheet of book.sheets) {
     aborted(signal);
-    const data = Buffer.from(JSON.stringify(sheet));
-    total += data.length;
+    let file = shared?.get(sheet);
+    if (!file) {
+      const data = Buffer.from(JSON.stringify(sheet));
+      if (total + data.length > registry.maxBytes) storageLimit();
+      file = { name: await registry.putBytes(state, data, 'json'), size: data.length };
+      shared?.set(sheet, file);
+    }
+    total += file.size;
     if (total > registry.maxBytes) storageLimit();
-    sheets.push(await registry.putBytes(state, data, 'json'));
+    sheets.push(file.name);
   }
   return { metadata, sheets };
 }

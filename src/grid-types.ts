@@ -170,6 +170,8 @@ export interface WorksheetObject {
   embeddedDocument?: WorksheetEmbeddedDocument;
 }
 export interface WorksheetIR {
+  type?: 'worksheet' | 'chartsheet';
+  coverage?: string;
   sourceChartSheet?: true;
   name: string; order?: number; expanded?: boolean; state?: string; selectedRange?: string;
   contentRange?: string; storedRange?: string; trimmedStyleOnlyBlankCells?: number; extentCoverage?: string;
@@ -244,6 +246,7 @@ export interface TableContinuationContext {
   merges?: WorksheetMergeContext[];
 }
 export interface WorksheetReading {
+  visibility?: 'hidden' | 'veryHidden';
   index: number; name: string; startLine: number; endLine: number; range?: string;
   header?: { startLine: number; endLine: number };
   rows: WorksheetRowRun[]; merges: WorksheetMergeContext[]; hasFormulas: boolean;

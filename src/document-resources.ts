@@ -410,6 +410,8 @@ export class DocumentResources {
             ...(resource.blocks?.length ? { blocks: resource.blocks } : {}),
             ...(unreadSheets?.length ? { unreadSheets } : {}),
             ...(scannedSheets?.length ? { scannedSheets } : {}),
+            ...(summary.part?.kind === 'sheet' && !summary.part.range && resource.workbookSheets?.[0]?.visibility
+              ? { sheetVisibility: resource.workbookSheets[0].visibility } : {}),
             ...(totalSheets !== undefined ? { totalSheets } : {}),
             ...(resource.rubyLines ? { rubyLines: resource.rubyLines } : {}),
             ...(resource.softHyphens ? { softHyphens: resource.softHyphens } : {}),
