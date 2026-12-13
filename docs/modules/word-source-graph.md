@@ -12,9 +12,9 @@
 
 ## 读取线程、分批正文与源图存储
 
-- `WordReader` 串行运行 `word-worker.ts` 线程（队列取 `maxQueuedJobs`，超时取 `parseTimeoutMs`，V8 老生代堆上限由 `resolveWorkerHeapMb(config, 'word')` 计算，空闲且堆占用 `< 64 MiB` 时保留 2 秒复用）。
+- `WordReader` 串行运行 `word-worker.ts` 线程（队列取 `maxQueuedJobs`，超时取 `parseTimeoutMs`，V8 老生代堆上限由 `resolveWorkerHeapMb(config, 'word')` 计算，空闲时间与内存条件由 `ReaderThread` 管理）。
 - 包与 XML 预算全部取自宿主 `Config`（`maxInputBytes`、`maxArchiveEntries`、`maxUncompressedBytes`、`maxXmlBytes`、`maxXmlDepth`、`maxXmlNodes`、`maxXmlTextChars`、`maxWordObjects`、`maxChartCells`、`maxChartFallbackBytes`、`maxDiagramNodes`、`maxDiagramConnections`、`maxDiagramDepth`、`mermaidMaxNodes`、`mermaidMaxEdges`、`mermaidMaxNodeChars`、`maxAltChunkBytes`、`maxArtifactBytes`、`maxViewBytes`）。
-- **大文档分批正文与目录索引**：主 XML 解压达到 `1 MiB` 且满足简单故事条件时，`word-body.ts` 分批流式投影并写出约 128 KiB 分块的 `.wordlines` 文件，窗口读取只载入相交块。`word-projector.ts` 的 `indexResource` 对无预先 `body` 的 `index.txt` 采用按根块流式投影与二分标题区间归并；不含嵌入文档且进入大文档延迟正文或跳过正文构建分支时（`word-build-output.ts`），Worker 线程在源图驻留期间同步预投影 `index.txt` 并持久化至 `projections['index.txt']`，读取 `index.txt` 时直接复用而无需在主线程解码全量 `WordGraph`。
+- **大文档分批正文与目录索引**：主 XML 解压达到 `1 MiB` 且满足简单故事条件时，`word-body.ts` 分批流式投影并写出约 128 KiB 分块的 `.wordlines` 文件，窗口读取只载入相交块。`word-projector.ts` 的 `indexResource` 对无预先 `body` 的 `index.txt` 采用按根块流式投影与二分标题区间归并；不含嵌入文档且进入大文档延迟正文或跳过正文构建分支时（`word-build-output.ts`），Worker 线程在源图驻留期间同步预投影 `index.txt` 并持久化至 `projections['index.txt']`，读取 `index.txt` 时复用已存投影。已校验的 DOCX 分块正文清单中无标题时，目录投影直接采用清单的正文总行数。
 - **行式源图（`word-graph-rows-v1`，`.jsonl`）**：`word-graph-store.ts` 首行保存图头，后续分块以模板压缩编码对象、表示与 issue；读取 `provenance.json` 可只解首行同时校验全文件摘要。源图不拷贝 XML 正文与嵌入二进制载荷，按需经 `word-source-evidence.ts` / `word-source-xml.ts` 从已存包读取。
 - **进程内缓存**：`WordResources` 按 mount + artifact 摘要缓存至多 8 份深度冻结的源图或投影，累计计费上限为 `min(cacheMaxBytes, maxArtifactBytes)`，每次复用仍复核磁盘文件摘要。
 

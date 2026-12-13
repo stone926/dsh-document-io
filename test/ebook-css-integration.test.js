@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { zipSync, strToU8 } from 'fflate';
 import sharp from 'sharp';
 import { DEFAULTS } from '../dist/document-service.js';
+import { validateResult } from '../dist/validate-result.js';
 import { readEbook } from '../dist/ebook-reader.js';
 import { buildEbookHtmlExport } from '../dist/ebook-export.js';
 
@@ -26,8 +27,10 @@ async function exportedBackground(t, bytes) {
   t.after(() => rm(directory, { recursive: true, force: true }));
   const source = join(directory, 'book.epub');
   await writeFile(source, bytes);
-  await readEbook(source, directory, 'epub', config);
-  const document = JSON.parse(await readFile(join(directory, 'ebook.json'), 'utf8'));
+  const parsed = await readEbook(source, directory, 'epub', config);
+  const { document } = validateResult('parse', parsed, Object.fromEntries(await Promise.all(
+    Object.entries(parsed.artifacts).map(async ([key, name]) => [key === 'document' ? 'document.json' : name, await readFile(join(directory, name))]),
+  )), config, 'epub');
   const manifest = JSON.parse(await readFile(join(directory, 'ebook-images.json'), 'utf8'));
   const artifacts = Object.fromEntries(await Promise.all(manifest.files.map(async file => [file.path, await readFile(join(directory, file.path))])));
   const result = await buildEbookHtmlExport(document, manifest, artifacts, config);

@@ -4,13 +4,14 @@ import { DocumentError } from './errors.js';
 import type { EbookImageManifest } from './ebook-images.js';
 import type { DocumentConfig } from './service-types.js';
 import { ebookMediaByteBudget, ebookMediaType } from './ebook-media.js';
+import { decodeEbookZipMember } from './ebook-archive.js';
 import { ebookImageRangeSize, type EbookImageOriginal } from './ebook-image-source.js';
 import { inspectOriginalImage, type OriginalImageInfo } from './original-image.js';
 import type { PreparedPicture } from './resource-types.js';
 
 export const ebookAssetByteLimit = (name: string, config: DocumentConfig) => name.endsWith('.css') ? config.maxXmlBytes : /\.original\.(?:mp3|mp4|m4a|ogg|ogv|webm|wav)$/.test(name) ? ebookMediaByteBudget(config) : config.maxImageBytes;
 
-export async function loadEbookAssets(manifestBytes: Buffer, read: (name: string) => Promise<Buffer>, config: DocumentConfig, source?: { size: number; format: string }): Promise<Record<string, Buffer>> {
+export async function loadEbookAssets(manifestBytes: Buffer, read: (name: string) => Promise<Buffer>, config: DocumentConfig, source?: { size: number; format: string; snapshotBytes?: () => Promise<Buffer> }): Promise<Record<string, Buffer>> {
   const fail = (): never => { throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid electronic book image artifact inventory.'); };
   let manifest: EbookImageManifest;
   try { manifest = JSON.parse(manifestBytes.toString('utf8')); } catch { return fail(); }
@@ -29,10 +30,18 @@ export async function loadEbookAssets(manifestBytes: Buffer, read: (name: string
     return value;
   };
   for (const file of manifest.files) {
+    if (!file || typeof file.path !== 'string' || verified.has(file.path)) fail();
     if (file.sourceRange !== undefined) {
       const format = source?.format ?? (file.sourceRange?.kind === 'epub' ? 'epub' : 'mobi');
       const size = ebookImageRangeSize(file.sourceRange, source?.size ?? config.maxInputBytes, format);
       if (size === undefined || size !== file.bytes || !/\.original\.(?:png|jpg|gif|webp|tiff|bmp|svg)$/.test(file.path)) fail();
+    }
+    if (file.sourceRange && source?.snapshotBytes) {
+      const { offset, length } = file.sourceRange;
+      const snapshot = await source.snapshotBytes();
+      const data = snapshot.subarray(offset, offset + length);
+      files[file.path] = file.sourceRange.kind === 'epub' ? decodeEbookZipMember(data, file.sourceRange, config.maxImageBytes) : data;
+      total += files[file.path]!.length;
     }
     const bytes = await load(file.path, file.sha256, file.bytes);
     if (/\.original\.(?:mp3|mp4|m4a|ogg|ogv|webm|wav)$/.test(file.path) && file.mimeType !== 'application/octet-stream' && !ebookMediaType(bytes, file.mimeType)) fail();
@@ -74,6 +83,7 @@ export async function loadEbookAssets(manifestBytes: Buffer, read: (name: string
     }
   }
   if (total !== manifest.bytes) fail();
+  if (source?.snapshotBytes) for (const file of manifest.files) if (file.sourceRange) delete files[file.path];
   return files;
 }
 

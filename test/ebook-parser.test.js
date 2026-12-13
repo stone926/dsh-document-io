@@ -113,7 +113,7 @@ test('worker produces verified artifact roles, detects fingerprint drift and hon
   const { source, directory } = await parseFixture(t, epubFixture());
   const health = await ebookHealth(DEFAULTS);
   const result = await readEbook(source, join(directory, 'out'), 'epub', DEFAULTS, undefined, health.parseFingerprint);
-  assert.deepEqual(result.artifacts, { document: 'ebook.json', view: 'view.txt', index: 'line-index.json', images: 'ebook-images.json' });
+  assert.deepEqual(result.artifacts, { document: 'ebook.json', sources: 'ebook-sections.bin', view: 'view.txt', index: 'line-index.json', images: 'ebook-images.json' });
   assert.equal(result.pageCount, null); assert.equal(result.locationKind, 'ebook-section');
   assert.match(await readFile(join(directory, 'out', 'view.txt'), 'utf8'), /body tail/);
   await assert.rejects(readEbook(source, join(directory, 'bad'), 'epub', DEFAULTS, undefined, 'stale'), { code: 'DOCUMENT_BACKEND_UNAVAILABLE' });

@@ -52,33 +52,27 @@ async function readContent<T>(directory: string, name: string, suffix: string, m
 interface ImageBindings {
   schema: 'ebook-image-bindings-v1'; payload: string;
   header: Pick<ResourceState, 'version' | 'mount' | 'alias' | 'key' | 'source' | 'format' | 'recipe' | 'parserFingerprint' | 'sourcePageCount'>;
-  images: Record<string, string>;
+  images: Record<string, PayloadLocator>;
   texts: Record<string, PayloadLocator>;
 }
-export async function writeEbookImageBindings(directory: string, state: ResourceState, payload: string, maxBytes: number, signal?: AbortSignal, textPayloads = new Map<object, PayloadLocator | undefined>()): Promise<string | undefined> {
+export async function writeEbookImageBindings(directory: string, state: ResourceState, payload: string, maxBytes: number, signal: AbortSignal | undefined, locators: Map<object, PayloadLocator | undefined>): Promise<string | undefined> {
   if (!ebook(state.format)) return;
-  const images: Record<string, string> = {}, texts: Record<string, PayloadLocator> = {};
-  for (const [route, resource] of Object.entries(state.resources)) if (resource.type === 'text') {
-    const pointer = textPayloads.get(resource);
-    if (pointer) texts[route] = pointer;
-  }
-  const stored = new Map<string, string>();
-  const verified = new WeakSet<object>();
-  for (const [route, recipe] of Object.entries(state.resources)) if (ebookImageRoute(route) && recipe.type === 'image') {
-    if (!verified.has(recipe)) {
-      verifyEbookImageRecipe(recipe);
-      verified.add(recipe);
-    }
-    let name = stored.get(recipe.digest!);
-    if (name === undefined) {
-      name = await content(directory, recipe, 'ebook-image-recipe', maxBytes, signal);
-      stored.set(recipe.digest!, name);
-    }
-    images[route] = name;
+  const images: Record<string, PayloadLocator> = {}, texts: Record<string, PayloadLocator> = {};
+  for (const [route, resource] of Object.entries(state.resources)) {
+    const pointer = locators.get(resource);
+    if (!pointer) return mismatch('Missing electronic book resource locator.');
+    if (resource.type === 'text') texts[route] = pointer;
+    else if (ebookImageRoute(route)) images[route] = pointer;
   }
   const { version, mount, alias, key, source, format, recipe, parserFingerprint, sourcePageCount } = state;
   return content(directory, { schema: 'ebook-image-bindings-v1', payload, header: { version, mount, alias, key, source, format, recipe, parserFingerprint, sourcePageCount }, images, texts } satisfies ImageBindings, 'ebook-image-bindings', maxBytes, signal);
 }
+function loadBinding(payloads: ResourcePayloads, locator?: PayloadLocator) {
+  if (!locator || typeof locator !== 'object' || typeof locator.payload !== 'string' ||
+    locator.key !== undefined && typeof locator.key !== 'string' && !Number.isSafeInteger(locator.key)) return mismatch('Invalid electronic book resource locator.');
+  return payloads.load(locator.payload, locator.key);
+}
+
 export async function readEbookTextBinding(directory: string, pointer: string, payload: string, mount: string, route: string, maxBytes: number, signal?: AbortSignal): Promise<ResourceState | undefined> {
   aborted(signal);
   const index = await readContent<ImageBindings>(directory, pointer, 'ebook-image-bindings', maxBytes);
@@ -91,9 +85,7 @@ export async function readEbookTextBinding(directory: string, pointer: string, p
   const payloads = new ResourcePayloads(directory, maxBytes, signal);
   async function readText(path: string) {
     const locator = index.texts[path];
-    if (!locator || typeof locator !== 'object' || typeof locator.payload !== 'string' ||
-      locator.key !== undefined && typeof locator.key !== 'string' && !Number.isSafeInteger(locator.key)) return mismatch('Invalid electronic book text locator.');
-    const resource = await payloads.load(locator.payload, locator.key) as import('./resource-types.js').TextResource;
+    const resource = await loadBinding(payloads, locator) as import('./resource-types.js').TextResource;
     if (!resource || resource.type !== 'text' || !resource.digest) mismatch('Invalid electronic book text binding.');
     const { digest, ...body } = resource;
     if (digest !== resourceDigest(body)) mismatch('Electronic book text changed after publication.');
@@ -111,7 +103,7 @@ export async function readEbookImageBinding(directory: string, pointer: string, 
   if (!index || index.schema !== 'ebook-image-bindings-v1' || index.payload !== payload || index.header?.mount !== mount || index.header.version !== 6 || !ebook(index.header.format) || !index.header.source || !index.header.recipe || !index.images || typeof index.images !== 'object') mismatch('Invalid electronic book image index.');
   const pointerForRoute = index.images[storedImageRoute(index.images, canonicalImageRoute(route))];
   if (!pointerForRoute) throw new DocumentError('DOCUMENT_RESOURCE_NOT_FOUND', 'The image resource was not registered; use a returned reference.');
-  const recipe = await readContent<ImageResource>(directory, pointerForRoute, 'ebook-image-recipe', maxBytes);
+  const recipe = await loadBinding(new ResourcePayloads(directory, maxBytes, signal), pointerForRoute) as ImageResource;
   verifyEbookImageRecipe(recipe); aborted(signal);
   return { ...index.header, resources: { [route]: recipe }, pages: {}, failures: {}, journal: { lines: [], references: [], alerts: [], processedUnits: 0, totalUnits: null, sealed: false } };
 }

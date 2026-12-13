@@ -47,6 +47,7 @@ export interface ExtractEbookImagesOptions {
   bytes: Buffer; format: string; references: EbookImageReference[]; assetDir: string;
   config: Pick<DocumentConfig, 'maxArchiveEntries' | 'maxUncompressedBytes' | 'maxImageBytes' | 'maxImagePixels' | 'maxImageDimension' | 'maxArtifactBytes'> & Partial<Pick<DocumentConfig, 'maxXmlNodes'>>;
   archive?: EbookArchive;
+  deferSourceImages?: boolean;
   mobiCore?: MobiImageCore;
 }
 function error(code: string, message: string): never { throw new DocumentError(code, message, { backend: 'node-ebook-images' }); }
@@ -300,7 +301,7 @@ export async function extractEbookImages(options: ExtractEbookImagesOptions): Pr
       return;
     }
     if (result.bytes + content.length > maxTotal) error('DOCUMENT_TOO_LARGE', 'Electronic book image artifacts exceed their byte budget.');
-    await writeFile(join(assetDir, name), content);
+    if (!sourceRange || !options.deferSourceImages) await writeFile(join(assetDir, name), content);
     const file: EbookAssetFile = { path: name, sha256, bytes: content.length, mimeType: ebookImageType(content)?.mime ?? 'application/octet-stream', ...(sourceRange && { sourceRange }) };
     result.bytes += content.length; written.set(name, file); result.files.push(file);
   };

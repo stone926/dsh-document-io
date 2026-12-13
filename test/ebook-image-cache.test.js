@@ -33,7 +33,11 @@ async function registryFixture(t) {
 
 test('ebook image binding reads hash-pinned header and selected recipe without loading the reading payload', async t => {
   const { registry, state, directory } = await registryFixture(t), load = ResourcePayloads.prototype.load;
-  ResourcePayloads.prototype.load = async () => { throw new Error('An image must not load the whole book payload'); };
+  const root = JSON.parse(await readFile(join(directory, 'registry.json'))).payload;
+  ResourcePayloads.prototype.load = async function (name, key) {
+    assert.notEqual(name, root, 'An image must not load the whole book payload');
+    return load.call(this, name, key);
+  };
   try {
     const selected = await registry.loadImage(state.alias, route);
     assert.deepEqual(Object.keys(selected.resources), [route]);

@@ -112,6 +112,12 @@ export class WordBodyWindows {
     return preview;
   }
 
+  async headinglessLines(state: ResourceState) {
+    if (!state.word?.bodyIndex) return;
+    const { manifest: { summary } } = await this.manifest(state);
+    return summary.blocks.some(block => block.heading) ? undefined : summary.totalLines;
+  }
+
   private async manifest(state: ResourceState) {
     const revision = state.word?.bodyIndex;
     if (typeof revision !== 'string' || !/^[a-f0-9]{64}\.json$/.test(revision)) throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'Invalid Word body index identity.');

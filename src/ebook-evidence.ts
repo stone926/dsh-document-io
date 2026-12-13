@@ -5,7 +5,7 @@ import {
 } from './ebook-evidence-store.js';
 import type { EbookDocument, EbookSection } from './ebook-parser.js';
 import { buildCompactSourceMap } from './resource-index.js';
-import type { LineBlock } from './grid-types.js';
+import type { DocumentConfig } from './service-types.js';
 import { checkedExportBytes } from './export-options.js';
 import { jsonLines } from './resource-payloads.js';
 import { fail } from './resource-projection-utils.js';
@@ -157,10 +157,10 @@ async function jsonEvidence(
 
 export async function freezeEbookEvidence(
   registry: ResourceRegistry, state: ResourceState, root: TextResource, resources: [string, PublishedResource][],
-  sourceMap: unknown, maxBytes: number, signal?: AbortSignal,
+  { maxArtifactBytes: maxBytes, maxUncompressedBytes }: DocumentConfig, signal?: AbortSignal,
 ): Promise<void> {
   const book = root.raw as EbookDocument, index = new BookIndex();
-  const data = await storeEvidence(registry, state, maxBytes, writer => bookLines(writer, book, index), signal);
+  const data = await storeEvidence(registry, state, maxBytes, writer => bookLines(writer, book, index), signal, FILE_TASKS, maxUncompressedBytes);
   root.ebookEvidence = { kind: 'book' };
   delete root.raw;
   const figureMetas: TextResource[] = [];
@@ -199,12 +199,7 @@ export async function freezeEbookEvidence(
       delete resource.raw;
     }
   }
-  const mapInput = sourceMap as { serializerVersion?: string; totalLines?: number; blocks?: LineBlock[] };
-  const compact = buildCompactSourceMap(
-    mapInput.serializerVersion ?? EBOOK_SOURCE_MAP_SERIALIZER_VERSION,
-    mapInput.totalLines ?? root.lines.length,
-    mapInput.blocks ?? root.blocks,
-  );
+  const compact = buildCompactSourceMap(EBOOK_SOURCE_MAP_SERIALIZER_VERSION, root.lines.length, root.blocks);
   const storedMap = await storeEvidence(registry, state, maxBytes, function* (writer) {
     for (const line of compact.lines) yield* writer.line(line);
   }, signal);

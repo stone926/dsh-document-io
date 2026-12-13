@@ -32,6 +32,7 @@ export interface WordBuildRequest {
   normalization?: Record<string, unknown>;
   evidence?: WordEvidenceRoute;
   skipReading?: boolean;
+  headinglessLines?: number;
   deferLargeBody?: boolean;
   reading: WordReadingRequest;
 }

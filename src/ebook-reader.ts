@@ -1,3 +1,6 @@
+import { ReaderThread } from './reader-thread.js';
+import type { EbookRequest } from './ebook-worker.js';
+import type { EbookWorkerFailure } from './ebook-worker-failure.js';
 import { Worker } from 'node:worker_threads';
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment';
 import { inspectOriginalImage } from './original-image.js';
@@ -29,7 +32,7 @@ async function implementationIdentity(name: string) {
   throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', `Electronic book dependency identity is unavailable: ${name}.`);
 }
 const implementationModules = [
-  'document-formats', 'ebook-parser', 'ebook-reading', 'ebook-format', 'ebook-mobi', 'ebook-kf8-text', 'ebook-archive',
+  'document-formats', 'ebook-packing', 'value-interner', 'ebook-parser', 'ebook-reading', 'ebook-format', 'ebook-mobi', 'ebook-kf8-text', 'ebook-archive',
   'ebook-styles', 'ebook-images', 'ebook-package', 'ebook-xml', 'ebook-fonts', 'font-sfnt', 'font-cmap', 'ebook-media',
   'ebook-kindle-resources', 'ebook-css-resources', 'ebook-warning-policy', 'ebook-text-encoding', 'png-animation',
   'ebook-character-recovery', 'font-pua', 'font-pua-policy', 'font-pua-diagnostics', 'font-glyph-names', 'font-post',
@@ -73,49 +76,52 @@ export async function ebookHealth(config: DocumentConfig): Promise<{ parseFinger
   }
 }
 
-export async function readEbook(source: string, outputDir: string, format: string, config: DocumentConfig, signal?: AbortSignal, expectedFingerprint?: string): Promise<WorkerResult> {
+export async function readEbook(
+  source: string, outputDir: string, format: string, config: DocumentConfig, signal?: AbortSignal, expectedFingerprint?: string,
+  thread = new ReaderThread({ workerIdleMemoryMb: 0, workerIdleMs: 0 }), deferSourceImages = false,
+): Promise<WorkerResult> {
   aborted(signal);
   const { parseFingerprint } = await ebookHealth(config);
   if (expectedFingerprint !== undefined && expectedFingerprint !== parseFingerprint) throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'Electronic book parser fingerprint changed before parsing.');
   const resourceDir = await mkdtemp(join(tmpdir(), 'dsh-ebook-'));
   let worker: Worker | undefined;
+  let usedBytes: number | undefined;
   try {
-    aborted(signal);
-    worker = new Worker(workerUrl, { workerData: { source, outputDir, format, config, fingerprint: parseFingerprint, resourceDir },
-      resourceLimits: { maxOldGenerationSizeMb: resolveWorkerHeapMb(config, 'default'), maxYoungGenerationSizeMb: 32, stackSizeMb: 4 },
-      execArgv: [] });
-    const active = worker;
+    const request: EbookRequest = { source, outputDir, format, config, fingerprint: parseFingerprint, resourceDir, deferSourceImages };
+    const limits = { maxOldGenerationSizeMb: resolveWorkerHeapMb(config, 'default'), maxYoungGenerationSizeMb: 32, stackSizeMb: 4 };
+    const active = worker = await thread.acquire(workerUrl, limits, signal, parseFingerprint);
     return await new Promise<WorkerResult>((resolve, reject) => {
-      let settled = false;
-      const done = (error?: Error, result?: WorkerResult) => {
-        if (settled) return; settled = true;
-        clearTimeout(timer); signal?.removeEventListener('abort', cancel);
-        if (error) reject(error); else resolve(result!);
-      };
       const cancel = () => done(abortError());
-      const timer = setTimeout(() => done(new DocumentError('DOCUMENT_TIMEOUT', 'Electronic book parsing timed out.', { retryable: true, backend: 'node-ebook' })), Math.max(1, config.parseTimeoutMs));
+      const timer = setTimeout(() => done(new DocumentError('DOCUMENT_TIMEOUT', 'Electronic book parsing timed out.',
+        { retryable: true, backend: 'node-ebook' })), config.parseTimeoutMs);
+      const failed = (error: Error & { code?: string }) => {
+        if (memoryFailure(error) || error.code === 'ERR_WORKER_OUT_OF_MEMORY') {
+          done(new DocumentError('DOCUMENT_TOO_LARGE', 'Electronic book worker reached its memory limit; increase workerMemoryLimitMb to parse this book.',
+            { backend: 'node-ebook', reason: 'memory-exhausted' }));
+        } else done(workerFailure('Electronic book worker failed.', error, 'node-ebook'));
+      };
+      const exited = (code: number) => done(new DocumentError('DOCUMENT_OPERATION_FAILED',
+        `Electronic book worker exited before its result (${code}).`, { backend: 'node-ebook' }));
+      const message = (reply: { ok?: boolean; result?: WorkerResult; error?: EbookWorkerFailure; usedBytes?: number }) => {
+        if (reply?.ok && reply.result?.parserFingerprint === parseFingerprint) {
+          usedBytes = reply.usedBytes;
+          done(undefined, reply.result);
+        } else done(new DocumentError(reply?.error?.code ?? 'DOCUMENT_WORKER_PROTOCOL',
+          reply?.error?.message ?? 'Invalid electronic book worker result.', reply?.error?.details));
+      };
+      function done(error?: Error, result?: WorkerResult) {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', cancel);
+        active.off('error', failed).off('exit', exited).off('message', message);
+        if (error) reject(error); else resolve(result!);
+      }
+      active.once('error', failed).once('exit', exited).once('message', message);
       signal?.addEventListener('abort', cancel, { once: true });
-      active.once('error', error => {
-        const oom = memoryFailure(error);
-        if (oom || (error as NodeJS.ErrnoException)?.code === 'ERR_WORKER_OUT_OF_MEMORY') {
-          done(new DocumentError(
-            'DOCUMENT_TOO_LARGE',
-            'Electronic book worker reached its memory limit; increase workerMemoryLimitMb or maxArtifactBytes to parse this book.',
-            { backend: 'node-ebook', reason: 'memory-exhausted' },
-          ));
-          return;
-        }
-        done(workerFailure('Electronic book worker failed.', error, 'node-ebook'));
-      });
-      active.once('exit', code => { if (!settled) done(new DocumentError('DOCUMENT_OPERATION_FAILED', `Electronic book worker exited before its result (${code}).`, { backend: 'node-ebook' })); });
-      active.once('message', (message: { ok?: boolean; result?: WorkerResult; error?: { code?: string; message?: string; details?: Record<string, unknown> } }) => {
-        if (message.ok && message.result?.parserFingerprint === parseFingerprint) done(undefined, message.result);
-        else done(new DocumentError(message.error?.code ?? 'DOCUMENT_WORKER_PROTOCOL', message.error?.message ?? 'Invalid electronic book worker result.', message.error?.details));
-      });
       if (signal?.aborted) cancel();
+      else try { active.postMessage(request); } catch (error) { failed(error as Error); }
     });
   } finally {
-    if (worker) await worker.terminate();
+    if (worker) await thread.release(worker, signal?.aborted ? undefined : usedBytes);
     await rm(resourceDir, { recursive: true, force: true });
   }
 }

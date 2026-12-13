@@ -140,8 +140,10 @@ export class WordResources {
   readingRequest(state: ResourceState): WordReadingRequest {
     return { alias: this.registry.addressName(state.mount), format: state.format, limits: this.projectionLimits() };
   }
-  private scan(state: ResourceState, bound: BoundResource, signal: AbortSignal, originalBinary = false, evidence?: WordEvidenceRoute): Promise<WordScan> {
-    return scanWord(this.service, { registry: this.registry, state, reading: this.readingRequest(state), evidence }, { ...bound.args, signal }, originalBinary);
+  private async scan(state: ResourceState, bound: BoundResource, signal: AbortSignal, originalBinary = false, evidence?: WordEvidenceRoute): Promise<WordScan> {
+    const headinglessLines = !originalBinary && !evidence && state.format === 'docx'
+      ? await this.bodyWindows.headinglessLines(state) : undefined;
+    return scanWord(this.service, { registry: this.registry, state, reading: this.readingRequest(state), evidence, headinglessLines }, { ...bound.args, signal }, originalBinary);
   }
   private parsedKey(state: ResourceState, artifact: string) {
     return /^[0-9a-f]{64}\.jsonl?$/.test(artifact) ? `${state.mount}:${artifact}` : undefined;

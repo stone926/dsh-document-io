@@ -43,6 +43,8 @@ import { convertOfficeDocument } from './office-conversion.js';
 import type { OfficeConversionResult } from './office-export.js';
 import { normalizeSelection } from './selection.js';
 import { DocumentResources } from './document-resources.js';
+import { ReaderThread } from './reader-thread.js';
+import { EBOOK_SOURCES } from './ebook-packing.js';
 import { ebookHealth, readEbook, renderEbookImage, detectEbookFormat } from './ebook-reader.js';
 import { isDocumentFormat, isEbook, isPresentation, isWorkbook, type OfficeConversionExportFormat, type OfficeFormat, type PresentationFormat } from './document-formats.js';
 import { loadEbookAssets, ebookAssetByteLimit } from './ebook-assets.js';
@@ -113,12 +115,14 @@ export class DocumentService {
   private verifiedSources = new Map<string, VerifiedSourceRecord>();
   private readonly authorizedSources = new WeakMap<Source, VerifiedSourceRecord>();
   private ebookJobs: NodeDocumentJobs;
+  private readonly ebookThread: ReaderThread;
   private formatJobs: NodeDocumentJobs;
   get pdfTextWorker(): WorkerClient {
     return this.nativeWorker ??= new PdfWorker(this.config, this.root);
   }
   constructor(config: PartialDocumentConfig = {}, dependencies: ServiceDependencies = {} as ServiceDependencies) {
     this.config = resolveConfig(config);
+    this.ebookThread = new ReaderThread(this.config);
     this.ebookJobs = new NodeDocumentJobs(this.config.maxQueuedJobs);
     this.formatJobs = new NodeDocumentJobs(this.config.maxQueuedJobs);
     this.cacheRoot = workspacePaths(dependencies.workspace).cache;
@@ -786,7 +790,7 @@ export class DocumentService {
           }
           const timeoutMs = op === 'parse' ? this.config.parseTimeoutMs : format === 'pdf' ? this.config.pdfPageRenderTimeoutMs : this.config.officeRenderTimeoutMs;
           const result = isEbook(effectiveFormat)
-            ? await this.ebookJobs.run(() => readEbook(snapshot.file, snapshot.outputDir!, effectiveFormat, jobConfig, sharedSignal, args.parserFingerprint), sharedSignal)
+            ? await this.ebookJobs.run(() => readEbook(snapshot.file, snapshot.outputDir!, effectiveFormat, jobConfig, sharedSignal, args.parserFingerprint, this.ebookThread, options?.forPublication), sharedSignal)
             : await worker.request(op, {
             source: normalized?.file ?? snapshot.file, outputDir: snapshot.outputDir, format: effectiveFormat,
             ...(selection ? { selection } : {}), ...(effectiveFormat === 'xlsx' ? { valueOrigin: normalized ? 'normalized-file' : 'source-file' } : {}),
@@ -814,10 +818,13 @@ export class DocumentService {
             if (result.artifacts?.compatibilityAudit) artifacts['compatibility-audit.json'] = await readArtifact(snapshot.outputDir, result.artifacts.compatibilityAudit, this.config.maxArtifactBytes);
             if (isEbook(effectiveFormat)) {
               protocol(result.sourceSha256 === snapshot.hash);
+              artifacts[EBOOK_SOURCES] = await readArtifact(snapshot.outputDir, result.artifacts?.sources, jobConfig.maxArtifactBytes);
               const manifest = await readArtifact(snapshot.outputDir, result.artifacts?.images, jobConfig.maxArtifactBytes);
               const { size } = await lstat(snapshot.file);
+              let sourceBytes: Buffer | undefined;
+              const snapshotBytes = async () => sourceBytes ??= await readFile(snapshot.file, { signal: sharedSignal });
               Object.assign(artifacts, await loadEbookAssets(manifest, name => readArtifact(snapshot.outputDir!, name, ebookAssetByteLimit(name, jobConfig)), jobConfig,
-                { size, format: effectiveFormat }));
+                { size, format: effectiveFormat, snapshotBytes: options?.forPublication ? snapshotBytes : undefined }));
             }
           } else artifacts['page.png'] = await readArtifact(snapshot.outputDir, result.artifacts?.image, this.config.maxImageBytes);
           const { document, pictures: pictureCount } = validateResult(op, result, artifacts, jobConfig, effectiveFormat, page, slidePages);
@@ -1486,6 +1493,7 @@ export class DocumentService {
       await this.nativeHealthFlights.close();
       await this.officePdf.dispose?.();
       await this.wordReader.dispose();
+      await this.ebookThread.dispose();
       for (const worker of new Set([this.officeWorker, this.workbookWorker, this.rendererWorker, this.nativeWorker].filter((value): value is WorkerClient => !!value))) await worker.dispose();
       await Promise.allSettled([...this.operations]);
       await this.ready;

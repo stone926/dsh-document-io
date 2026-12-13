@@ -1,3 +1,4 @@
+import { boundedTasks, FILE_TASKS } from './bounded-tasks.js';
 import { aborted, DocumentError } from './errors.js';
 import { numberedLineBytes } from './reading-facts.js';
 import { readPackedRange, type PackedRange } from './artifact-packs.js';
@@ -29,16 +30,22 @@ export class LineChunkEncoder {
 
 export async function storeLines(registry: ResourceRegistry, state: ResourceState, lines: readonly string[], signal?: AbortSignal): Promise<StoredLines> {
   const chunks: LineChunk[] = [], encoder = new LineChunkEncoder(registry.maxBytes);
-  async function save(block: { bytes: Buffer; count: number }) {
-    aborted(signal);
-    chunks.push({ file: await registry.putBytes(state, block.bytes, 'lines'), count: block.count });
-  }
-  for (const line of lines) {
-    const block = encoder.append(line);
-    if (block) await save(block);
-  }
-  const last = encoder.flush();
-  if (last) await save(last);
+  await boundedTasks(FILE_TASKS, async start => {
+    const save = (block: { bytes: Buffer; count: number }) => {
+      const entry = { file: '', count: block.count };
+      chunks.push(entry);
+      return start(async () => {
+        aborted(signal);
+        entry.file = await registry.putBytes(state, block.bytes, 'lines');
+      });
+    };
+    for (const line of lines) {
+      const block = encoder.append(line);
+      if (block) await save(block);
+    }
+    const last = encoder.flush();
+    if (last) await save(last);
+  });
   return { skip: 0, total: lines.length, chunks };
 }
 

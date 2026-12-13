@@ -43,7 +43,7 @@ const embeddedObject = '<x:r><x:object><o:OLEObject ProgID="Equation.3" Type="Em
 const oleDocument = () => docx('<x:p>' + embeddedObject + '</x:p>');
 
 async function threadStarted(reader) {
-  while (!reader.live) await new Promise(resolve => setImmediate(resolve));
+  while (!reader.thread.live) await new Promise(resolve => setImmediate(resolve));
 }
 
 const png = (width, height) => sharp({ create: { width, height, channels: 3, background: { r: 200, g: 20, b: 20 } } }).png().toBuffer();
@@ -214,7 +214,7 @@ test('a cancelled request stops its thread and the next request is answered', as
   await threadStarted(reader);
   during.abort();
   await pending;
-  assert.equal(reader.live, undefined);
+  assert.equal(reader.thread.live, undefined);
   assert.ok((await reader.build(await request(bytes))).reading);
   const source = await stored('package.docx', bytes);
   assert.equal((await reader.parts(source, ['word/document.xml']))[0].length > 0, true);

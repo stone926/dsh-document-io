@@ -41,7 +41,7 @@ export interface WordScan {
   retryNormalization?: boolean;
 }
 
-export interface WordScanTarget { registry: ResourceRegistry; state: ResourceState; reading: WordReadingRequest; evidence?: WordEvidenceRoute }
+export interface WordScanTarget { registry: ResourceRegistry; state: ResourceState; reading: WordReadingRequest; evidence?: WordEvidenceRoute; headinglessLines?: number }
 
 async function collectBinary(service: DocumentService, directory: string, manifestPath: string | undefined) {
   const manifest = JSON.parse((await readArtifact(directory, manifestPath, service.config.maxArtifactBytes)).toString()) as { schemaVersion: string; files: {path: string; bytes: number; sha256: string}[] };
@@ -150,6 +150,7 @@ export async function scanWord(service: DocumentService, target: WordScanTarget,
       const built = await service.wordReader.build({ source: normalized?.file ?? snapshot.file, outputDir: snapshot.outputDir!,
         origin: normalized ? 'normalized' : 'original', reading: target.reading,
         ...(evidenceRoute && { evidence: evidenceRoute }),
+        ...(target.headinglessLines !== undefined && { headinglessLines: target.headinglessLines }),
         ...((evidenceRoute || state.word?.bodyIndex) && { skipReading: true }),
         ...(state.format === 'docx' && service.wordReader.body && state.word?.bodyIndex === undefined && { deferLargeBody: true }),
         ...(legacy && { original: { legacy: await registry.storedFile(state, legacy),

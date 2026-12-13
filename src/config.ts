@@ -71,6 +71,8 @@ export interface DocumentConfig {
   maxQueuedJobs: number;
   workerThreads: number;
   workerMemoryLimitMb: number;
+  workerIdleMs: number;
+  workerIdleMemoryMb: number;
   cacheMaxBytes: number;
   resourceStoreMaxBytes: number;
   decodedStateCacheChars: number;
@@ -145,6 +147,8 @@ export const DEFAULT_CONFIG: Readonly<DocumentConfig> = Object.freeze({
   maxQueuedJobs: 32,
   workerThreads: 2,
   workerMemoryLimitMb: 0,
+  workerIdleMs: 2000,
+  workerIdleMemoryMb: 64,
   cacheMaxBytes: 2 * GIBIBYTE,
   resourceStoreMaxBytes: 2 * GIBIBYTE,
   decodedStateCacheChars: 16 * MEBIBYTE,
@@ -275,6 +279,10 @@ export const Config = Schema.object({
     .description('Number of native worker threads (OMP_NUM_THREADS) passed to document worker subprocesses (1-256).'),
   workerMemoryLimitMb: nonnegativeInt(DEFAULT_CONFIG.workerMemoryLimitMb)
     .description('V8 old-space heap limit for document workers in MiB (0 derives automatically from artifact budgets).'),
+  workerIdleMs: nonnegativeInt(DEFAULT_CONFIG.workerIdleMs, MAX_TIMEOUT_MS)
+    .description('Idle lifetime for Word, workbook and ebook parser threads (ms, 0 disables reuse).'),
+  workerIdleMemoryMb: nonnegativeInt(DEFAULT_CONFIG.workerIdleMemoryMb)
+    .description('Retire a parser thread at this combined V8 heap and external memory usage (MiB, 0 disables reuse).'),
   cacheMaxBytes: positiveInt(DEFAULT_CONFIG.cacheMaxBytes)
     .description('Maximum disk size of the per-workspace parsed and rendered artifact LRU cache (bytes).'),
   resourceStoreMaxBytes: nonnegativeInt(DEFAULT_CONFIG.resourceStoreMaxBytes)
@@ -359,11 +367,14 @@ const NONNEGATIVE_KEYS = [
   'connectorSnapToleranceEmu',
   'connectorLabelDistanceEmu',
   'workerMemoryLimitMb',
+  'workerIdleMs',
+  'workerIdleMemoryMb',
   'resourceStoreMaxBytes',
   'decodedStateCacheChars',
 ] as const;
 
 const TIMEOUT_KEYS = [
+  'workerIdleMs',
   'parseTimeoutMs',
   'officeRenderTimeoutMs',
   'pdfPageRenderTimeoutMs',

@@ -8,7 +8,7 @@ import { lineRange, shiftRanges, singleUnit } from './reading-facts.js';
 import { IMAGE_RESOURCE_LEAF } from './resource-uri.js';
 
 export function ebookSectionUnit(raw: EbookDocument, order: number | undefined): AlertUnit | undefined {
-  const section = order === undefined ? undefined : raw.sections.find(item => item.order === order);
+  const section = order === undefined ? undefined : raw.sections[order - 1];
   return section && !section.supplemental ? { kind: 'section', index: section.order } : undefined;
 }
 

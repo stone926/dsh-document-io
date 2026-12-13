@@ -24,7 +24,7 @@ import { readEbookImageInputs } from './ebook-image-source.js';
 import { inspectOriginalImage } from './original-image.js';
 import { attachmentMediaType } from './image-delivery.js';
 import { freezeEbookBody } from './ebook-body-storage.js';
-import { EBOOK_SOURCE_MAP_SERIALIZER_VERSION, freezeEbookEvidence } from './ebook-evidence.js';
+import { freezeEbookEvidence } from './ebook-evidence.js';
 import { alert, asText, fail, label, positive } from './resource-projection-utils.js';
 import {
   backendIdentity, bindResource, READING_VERSION, resolveResource,
@@ -254,17 +254,8 @@ export class DocumentResources {
             totalUnits: 1,
           });
         }
-        const compactMap = buildCompactSourceMap(
-          ebook ? EBOOK_SOURCE_MAP_SERIALIZER_VERSION : READING_VERSION,
-          projection.view.lines.length,
-          projection.view.blocks,
-        );
-        const sourceMap = {
-          serializerVersion: ebook ? EBOOK_SOURCE_MAP_SERIALIZER_VERSION : READING_VERSION,
-          totalLines: projection.view.lines.length,
-          entries: compactMap.raw.entries,
-          blocks: projection.view.blocks,
-        };
+        const compactMap = ebook || presentation ? undefined
+          : buildCompactSourceMap(READING_VERSION, projection.view.lines.length, projection.view.blocks);
         if (workbook) {
           this.registry.publish(current, 'index.txt', buildWorkbookIndex(
             current.format,
@@ -287,7 +278,7 @@ export class DocumentResources {
           ));
         }
         if (ebook) {
-          await freezeEbookEvidence(this.registry, current, projection.view, projection.resources, sourceMap, this.config.maxArtifactBytes, sharedSignal);
+          await freezeEbookEvidence(this.registry, current, projection.view, projection.resources, this.config, sharedSignal);
           await freezeEbookBody(this.registry, current, projection.view, projection.resources, sharedSignal);
         }
         if (workbook) await freezeWorkbook(this, current, projection.view, sharedSignal);
@@ -301,7 +292,7 @@ export class DocumentResources {
         current.journal = frozenRoot ? { type: 'text', lines: [], references: [], alerts: [], processedUnits: 1, totalUnits: 1, sealed: true }
           : { ...projection.view, processedUnits: 1, totalUnits: 1, sealed: true };
         delete current.failures.all;
-        if (!ebook && !presentation) {
+        if (compactMap) {
           const mapArtifact = await this.registry.putBytes(current, Buffer.from(compactMap.lines.join('\n') + '\n'), 'json');
           this.registry.publish(current, 'source-map.json', {
             type: 'text',

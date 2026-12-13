@@ -4,6 +4,9 @@ import type { LineBlock } from './grid-types.js';
 import { DocumentError } from './errors.js';
 import { createHash } from 'node:crypto';
 import { isEbook } from './document-formats.js';
+import { unpackEbook, EBOOK_SOURCES } from './ebook-packing.js';
+import type { EbookDocument } from './ebook-parser.js';
+import { keepDecodedStructure } from './decoded-structure.js';
 import { EBOOK_READING_LINE_LIMIT } from './ebook-reading.js';
 import { posix } from 'node:path';
 import { pdfLineDeclarationEvidence, pdfSourceLines, pdfWhitespaceOnly, sourceScalars,
@@ -120,6 +123,12 @@ export function validateResult(op: string, metadata: WorkerResult, artifacts: Re
     requireProtocol(lines.every(line => line.length <= readingLineLimit));
     const index = parseJson(artifacts['line-index.json']) as { blocks: (LineBlock & { blockId: string; locations: import('./grid-types.js').GridLocation[] })[]; totalLines: number };
     requireProtocol(object(index) && Array.isArray(index.blocks) && index.totalLines === lines.length && metadata.totalLines === lines.length);
+    if (isEbook(format) && (artifacts[EBOOK_SOURCES] || 'codec' in index)) {
+      requireProtocol(artifacts[EBOOK_SOURCES]);
+      unpackEbook(document as unknown as EbookDocument, index, lines, artifacts[EBOOK_SOURCES], config);
+      keepDecodedStructure(artifacts['line-index.json']!, index);
+      keepDecodedStructure(artifacts['view.txt']!, lines);
+    }
     for (const entry of index.blocks) {
       requireProtocol(object(entry) && typeof entry.blockId === 'string' && Array.isArray(entry.locations));
       requireProtocol(Number.isSafeInteger(entry.startLine) && Number.isSafeInteger(entry.endLine) && entry.startLine >= 1 && entry.startLine <= entry.endLine && entry.endLine <= lines.length);

@@ -13,6 +13,7 @@
 
 - Office 与 PDFium 各自运行在受 `WorkerSupervisor` 管理的独立串行 Node 子进程中，队列长度受 `maxQueuedJobs` 约束，进程数/堆内存受 `workerThreads` 与 `resolveWorkerHeapMb` 控制；Electron 桌面宿主经 `DSH_PRIMARY_RUNTIME` 启动独立 Node。
 - 通信采用 `protocolVersion=3` JSONL（单帧上限 `64 KiB`）；大体积元数据、IR、图片与输入经私有作业目录文件传递（超 60 KiB 的 Office 应答通过临时 JSON 产物传递后删除）。
+- [reader-thread.ts](../../src/reader-thread.ts) 管理各工作区 Word、工作簿和电子书解析线程的空闲复用。成功返回后 V8 已用堆与外部内存之和低于 `workerIdleMemoryMb`（默认 64 MiB）时，线程最多保留 `workerIdleMs`（默认 2000 毫秒）。任一配置为零、请求失败、取消、工作区释放或电子书解析指纹变化时回收线程。电子书图像处理使用单独线程。
 - 文本任务传递已绑定的字符恢复模式，PDF 全文提取的分页线程沿用同一模式。Word、XLSX 和电子书线程在处理各自任务时使用对应的模式。文本后端指纹纳入模式、规则版本与所用映射资源。
 - PDFium 文本与渲染两条调度队列在空闲时可互借进程；开始非 PDF 解析、Word 线程或旧 Office 归一化时主动释放空闲 PDF 进程。
 

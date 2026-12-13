@@ -3,7 +3,7 @@ import { addressedDigestName } from './addressed-files.js';
 import { DocumentError } from './errors.js';
 import { resourceUri } from './resource-uri.js';
 import { WORD_GRAPH_SUFFIX, writeWordGraphStore } from './word-graph-store.js';
-import { projectWordReading, projectWordResource, wordMetadataKnownLoss } from './word-projector.js';
+import { projectWordReading, projectWordIndex, wordMetadataKnownLoss } from './word-projector.js';
 import { LARGE_WORD_PART_BYTES, type WordPart } from './word-package.js';
 import type { WordBuildRequest, WordBuildResult, WordBuiltFile, WordReadingRequest } from './word-reader-types.js';
 import { addWordSourceAlerts, storedWordView, writeStoredView } from './word-reading-view.js';
@@ -33,7 +33,7 @@ export function writeWordBuild(graph: WordGraph, request: WordBuildRequest, maxA
 
   if (!hasEmbeddedDocuments && !request.evidence && (deferred || request.skipReading)) {
     try {
-      const projectedIndex = projectWordResource(graph, 'index.txt', options);
+      const projectedIndex = projectWordIndex(graph, options, request.headinglessLines);
       if (projectedIndex && projectedIndex.type === 'text') {
         const indexRes = projectedIndex as TextResource;
         addWordSourceAlerts(indexRes, graph, format, 'index.txt', options.uri);

@@ -13,7 +13,7 @@ import type { ResourceState } from './resource-types.js';
 
 const CHUNK_BYTES = 128 * 1024;
 const PACK_BYTES = 2 * 1024 * 1024;
-const PENDING_PACK_BYTES = 2 * 1024 * 1024;
+const PENDING_PACK_BYTES = FILE_TASKS * PACK_BYTES;
 const PACK_SUFFIX = 'ebjson';
 const INITIAL_CHUNK_BYTES = 4 * 1024;
 const CHECKPOINT_LINES = 128;
@@ -171,9 +171,10 @@ export class EvidenceWriter {
 export async function storeEvidence(
   registry: ResourceRegistry, state: ResourceState, maxBytes: number,
   serialize: (writer: EvidenceWriter) => Iterable<Buffer>, signal?: AbortSignal,
-  fileTasks = FILE_TASKS,
+  fileTasks = FILE_TASKS, expandedLimit = maxBytes,
 ): Promise<{ bytes: EvidenceBytes; lines: EvidenceLines }> {
-  const writer = new EvidenceWriter(state.recipe.lineWidth, maxBytes);
+  const writer = new EvidenceWriter(state.recipe.lineWidth, expandedLimit);
+  let storedBytes = 0;
   const chunks: PackedRange[] = [];
   const packLimit = Math.min(PACK_BYTES, registry.maxBytes);
   const pending = Math.min(fileTasks, Math.max(1, Math.floor(PENDING_PACK_BYTES / packLimit)));
@@ -199,7 +200,8 @@ export async function storeEvidence(
       }
       aborted(signal);
       const compressed = deflateRawSync(bytes, { level: 1 });
-      if (compressed.length > packLimit) fail('TOO_LARGE', 'Resource artifact exceeds its budget.');
+      storedBytes += compressed.length;
+      if (storedBytes > maxBytes || compressed.length > packLimit) fail('TOO_LARGE', 'Resource artifact exceeds its budget.');
       if (size + compressed.length > packLimit) await flush();
       chunks.push({ file: '', offset: size, bytes: compressed.length, sha256: createHash('sha256').update(compressed).digest('hex') });
       pack.push(compressed);

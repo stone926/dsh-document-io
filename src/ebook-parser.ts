@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { posix } from 'node:path';
+import type { EbookPacking } from './ebook-packing.js';
 import { EbookArchive } from './ebook-archive.js';
 import { ebookEncodingFailure } from './ebook-text-encoding.js';
 import { prepareEbookMetadataXml } from './ebook-xml.js';
@@ -403,9 +404,10 @@ class Builder {
   private navigationDepthByHref?: Map<string, Map<string, number>>;
   private navigationDepthSource?: readonly EbookNavigationEntry[];
   private navigationDepthLength = -1;
-  private artifactLowerBoundBytes = 0;
+  private get lineCount() { return (this.packing?.lines ?? 0) + this.lines.length; }
+  private get blockCount() { return (this.packing?.blocks ?? 0) + this.blocks.length; }
   textBytes = 0; viewBytes = 0; nodes = 0; cells = 0;
-  constructor(readonly lim: Limits) {
+  constructor(readonly lim: Limits, private readonly packing?: EbookPacking) {
     this.stylesheets = new EbookStylesheetCache(lim.objects, this.stylesheetBudget);
   }
   private navigationDepthFor(href: string): ReadonlyMap<string, number> {
@@ -436,22 +438,23 @@ class Builder {
     const text = parts.map(part => part.text).join('');
     if (!text.trim()) return;
     this.textBytes += Buffer.byteLength(text);
-    if (this.textBytes > this.lim.text || this.blocks.length >= this.lim.objects) budget('Electronic book text/object budget exceeded.');
+    if (this.textBytes > this.lim.text || this.blockCount >= this.lim.objects) budget('Electronic book text/object budget exceeded.');
     const locations: EbookLocation[] = [{ section: section.order, href: section.href, coordinateSpace: section.supplemental ? 'ebook-linked-resource' : 'ebook-spine' }];
-    const startLine = this.lines.length + 1;
+    const startLine = this.lineCount + 1;
     const reading = label === 'code'
       ? [ebookMarker('[code]'), { text: `\n${text}\n` }, ebookMarker('[/code]')]
       : parts;
     for (const wrapped of wrapEbookPieces(reading, this.lim.width, EBOOK_CONTINUATION_MARKER)) {
       this.viewBytes += Buffer.byteLength(wrapped.text) + 1;
-      if (this.viewBytes > this.lim.view || this.lines.length >= this.lim.lines) budget('Electronic book reading view exceeds its budget.');
-      const number = this.lines.push(wrapped.text);
+      if (this.viewBytes > this.lim.view || this.lineCount >= this.lim.lines) budget('Electronic book reading view exceeds its budget.');
+      this.lines.push(wrapped.text);
+      const number = this.lineCount;
       if (wrapped.rubySpans?.length) {
         this.rubyLines[number] = wrapped.rubySpans;
         this.hasRubyLines = true;
       }
     }
-    this.blocks.push({ blockId, label, startLine, endLine: this.lines.length, locations });
+    this.blocks.push({ blockId, label, startLine, endLine: this.lineCount, locations });
     section.blocks.push(blockId); this.document.texts.push({ blockId, label, text, locations });
     return blockId;
   }
@@ -872,14 +875,8 @@ class Builder {
       section.title = title ? normalized(nodeText(title)) : `Section ${section.order}`;
     }
     if (!section.blocks.length) { sectionIssue(section, 'EBOOK_EMPTY_SECTION'); this.warnings.add('EBOOK_EMPTY_SECTION: A spine/text section produced no reading blocks; source completeness is unverified.'); }
-    // Conservative strict lower bound of serialized ebook.json + line-index.json bytes for this section.
-    // Never exceeds actual serialized output, so valid books within maxArtifactBytes are unaffected.
-    this.artifactLowerBoundBytes += Buffer.byteLength(html)
-      + section.blocks.length * 80
-      + (section.styledContent?.length ?? 0) * 48
-      + section.links.length * 32
-      + section.anchors.length * 24;
-    if (this.artifactLowerBoundBytes + this.viewBytes > this.lim.text) {
+    this.packing?.finishSection(section, this.lines, this.blocks, this.document.texts);
+    if ((this.packing?.sourceBytes ?? 0) + this.viewBytes > this.lim.text) {
       budget('Electronic book artifact set exceeds its byte budget.');
     }
     return section;
@@ -974,12 +971,12 @@ class Builder {
       const section = this.document.sections[item.target.section - 1];
       if (section && section.title === `Section ${section.order}` && item.target.blockId === section.blocks[0]) section.title = item.text;
     }
-    if (!this.document.texts.length && !this.document.pictures.length) this.warnings.add('EBOOK_NO_READABLE_CONTENT: The selected book content produced no reading text or image placeholders; source completeness is unverified.');
+    if (!this.blockCount && !this.document.pictures.length) this.warnings.add('EBOOK_NO_READABLE_CONTENT: The selected book content produced no reading text or image placeholders; source completeness is unverified.');
     const hasKnownLoss = [...this.warnings].some(warning => ebookWarningHasKnownLoss(warning, this.document.sections));
     const coverage = { processing: 'complete', unit: 'ebook-section', processedUnits: count, totalUnits: count, sourceCompleteness: 'not-verified', semanticQuality: hasKnownLoss ? 'known-loss' : 'not-verified', visualPixelsIncluded: false,
       ...(this.document.sections.some(section => section.spineOrdinal !== undefined) ? { originalSpineSections: this.document.sections.filter(section => section.spineOrdinal !== undefined).length, linkedResourceSections: this.document.sections.filter(section => section.supplemental).length } : {}),
       scope: 'EPUB package spine and actually linked manifest HTML resources, or MOBI/KF8 text sections; static HTML text and tables', limitations: ['Static type/class/id child/descendant CSS cascades preserve semantic styles; full CSS layout, conditional rules, pseudo-selectors and visibility are retained in source without rendering.', 'Fixed page numbers are not available.', 'External resources and active content are not fetched or executed.'] };
-    return { document: this.document, view: this.lines.length ? this.lines.join('\n') + '\n' : '', index: { serializerVersion: EBOOK_SERIALIZER_VERSION, totalLines: this.lines.length, blocks: this.blocks, ...(this.hasRubyLines ? { rubyLines: this.rubyLines } : {}) }, warnings: [...this.warnings], coverage };
+    return { document: this.document, view: this.lines.length ? this.lines.join('\n') + '\n' : '', index: { serializerVersion: EBOOK_SERIALIZER_VERSION, totalLines: this.lineCount, blocks: this.blocks, ...(this.hasRubyLines ? { rubyLines: this.rubyLines } : {}) }, warnings: [...this.warnings], coverage };
   }
 }
 
@@ -1131,14 +1128,14 @@ function parseEpub(archive: EbookArchive, builder: Builder) {
   if (rootfiles.length > 1) builder.warnings.add('EBOOK_MULTIPLE_RENDITIONS: Only the selected package rendition is read.');
 }
 
-export async function parseEbook(source: string, format: string, config: DocumentConfig, resourceDir: string): Promise<EbookParseResult & { bytes: Buffer; archive?: EbookArchive }> {
+export async function parseEbook(source: string, format: string, config: DocumentConfig, resourceDir: string, packing?: EbookPacking): Promise<EbookParseResult & { bytes: Buffer; archive?: EbookArchive }> {
   if (!isEbook(format)) throw new DocumentError('DOCUMENT_UNSUPPORTED_FORMAT', `Unsupported electronic book format: ${format}.`);
   const info = await stat(source);
   if (!info.isFile() || info.size <= 0) fail('Electronic book input is not a nonempty regular file.');
   if (info.size > config.maxInputBytes) budget('Electronic book input exceeds its byte budget.');
   const bytes = await readFile(source);
   if (bytes.length !== info.size || bytes.length > config.maxInputBytes) fail('Electronic book input changed during reading.');
-  const builder = new Builder(limits(config));
+  const builder = new Builder(limits(config), packing);
   const archive = format === 'epub' ? new EbookArchive(bytes, config) : undefined;
   if (archive) parseEpub(archive, builder);
   else await parseMobi(bytes, format, builder, resourceDir, kindleFontLookup(bytes, builder.lim.entries, builder.lim.text));

@@ -1,3 +1,4 @@
+import { readerMemoryBytes } from './reader-thread.js';
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
@@ -36,7 +37,7 @@ export type WordTask =
 
 export interface WireError { code: string; message: string; details: Record<string, unknown> }
 export type WordWorkerInput = { task: WordTask; config: WordWorkerConfig; recoveryMode: RecoveryMode };
-export type WordWorkerOutput = { graphReady: WordBuiltGraph } | { result: unknown; reusable: boolean } | { error: WireError };
+export type WordWorkerOutput = { graphReady: WordBuiltGraph } | { result: unknown; usedBytes: number } | { error: WireError };
 
 const port = parentPort!;
 async function fileBytes(file: string, maxBytes: number, subject: string): Promise<Buffer> {
@@ -150,7 +151,7 @@ async function run(task: WordTask, config: WordWorkerConfig): Promise<{ result: 
 
 port.on('message', (input: WordWorkerInput) => {
   withRecoveryMode(input.recoveryMode ?? 'strict', () => withSharpOperation(() => run(input.task, input.config))).then(({ result, transfer }) => {
-    port.postMessage({ result, reusable: process.memoryUsage().heapUsed < 64 * 1024 ** 2 } satisfies WordWorkerOutput, transfer);
+    port.postMessage({ result, usedBytes: readerMemoryBytes() } satisfies WordWorkerOutput, transfer);
   }, (error: unknown) => {
     const failure = error instanceof DocumentError ? error
       : new DocumentError('DOCUMENT_OPERATION_FAILED', 'Word document processing failed.', { stage: 'parse', backend: 'node-word' });

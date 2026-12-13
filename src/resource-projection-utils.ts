@@ -10,6 +10,7 @@ import { isWorkbook } from './document-formats.js';
 export const escapeHtml = (value: unknown) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
 export const split = (value: string | undefined) => value ? value.replace(/\n$/, '').split('\n') : [];
+export const linesByteLength = (lines: readonly string[]) => lines.reduce((bytes, line) => bytes + Buffer.byteLength(line) + 1, 0);
 export const linesBytes = (lines: string[]) => Buffer.from(lines.join('\n') + (lines.length ? '\n' : ''));
 
 export const label = (format: string, page?: number, selection?: Selection | null) => selection?.sheet ? `worksheet ${selection.sheet}${selection.range ? ` ${selection.range}` : ''}` : page ? `${format === 'pdf' ? 'physical PDF page' : 'source slide'} ${page}` : isWorkbook(format) ? 'visible worksheets and worksheet inventory' : 'document body';

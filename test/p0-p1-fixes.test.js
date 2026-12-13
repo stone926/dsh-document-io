@@ -211,6 +211,17 @@ test('P1-1: Streaming Word index.txt and worker pre-projected index.txt match fu
   const largeGraph = await service.resources.word.graph(largeState);
   const largeFullIdx = wordResourceProjector(largeGraph, service.resources.word.options(largeState))('index.txt');
   assert.equal(largeIdx.lines.map(l => l.text).join('\n'), largeFullIdx.lines.join('\n'));
+
+  const plain = memorySource('plain-large.docx', docx(largePad));
+  const body = await service.readResource({ source: plain, format: 'docx', limit: 2 });
+  const indexUri = body.resourceUri.replace(/reading\.txt$/, 'index.txt');
+  const build = t.mock.method(service.wordReader, 'build');
+  const plainIndex = await service.readResource({ source: plain, format: 'docx', resourceUri: indexUri, limit: 50 });
+  assert.equal(build.mock.calls[0].arguments[0].headinglessLines, body.totalLines);
+  const plainState = await service.resources.registry.load(body.source.mount);
+  const plainGraph = await service.resources.word.graph(plainState);
+  const expected = projectWordResource(plainGraph, 'index.txt', service.resources.word.options(plainState));
+  assert.deepEqual(plainIndex.lines.map(line => line.text), expected.lines);
 });
 
 test('P1-2: ResourceRegistry enforces configurable resourceStoreMaxBytes via LRU eviction and transparently rebuilds evicted sources', async t => {

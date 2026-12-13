@@ -114,10 +114,10 @@ export function journalDigest(lines: Iterable<string>) {
   return digest.digest('hex');
 }
 async function writeRegistryState(directory: string, state: ResourceState, maxBytes: number, signal?: AbortSignal) {
-  const textPayloads = new Map<object, PayloadLocator | undefined>();
-  if (isEbook(state.format)) for (const resource of Object.values(state.resources)) if (resource.type === 'text') textPayloads.set(resource, undefined);
-  const payload = await new ResourcePayloads(directory, maxBytes, signal, textPayloads).save(state);
-  const ebookImages = await writeEbookImageBindings(directory, state, payload, maxBytes, signal, textPayloads);
+  const locators = new Map<object, PayloadLocator | undefined>();
+  if (isEbook(state.format)) for (const resource of Object.values(state.resources)) locators.set(resource, undefined);
+  const payload = await new ResourcePayloads(directory, maxBytes, signal, locators).save(state);
+  const ebookImages = await writeEbookImageBindings(directory, state, payload, maxBytes, signal, locators);
   const bytes = jsonBytes({ version: 6, mount: state.mount, payload, ...(ebookImages ? { ebookImages } : {}) });
   if (bytes.length > maxBytes) throw registryTooLarge('registry-budget-exceeded');
   const staging = join(directory, `.registry-${randomBytes(8).toString('hex')}.json`);

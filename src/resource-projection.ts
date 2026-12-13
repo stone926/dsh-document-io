@@ -17,6 +17,7 @@ import { IMAGE_RESOURCE_LEAF } from './resource-uri.js';
 import {
   ebookSectionAlerts, ebookSectionLeafAlerts, ebookSectionUnit, projectEbookResources,
 } from './ebook-projection.js';
+import { EBOOK_SOURCES, unpackEbook } from './ebook-packing.js';
 import type { EbookDocument } from './ebook-parser.js';
 import { EBOOK_READING_REPRESENTATION } from './ebook-image-cache.js';
 import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE } from './picture-resources.js';
@@ -24,7 +25,7 @@ import { materializeEbookBody } from './ebook-body-storage.js';
 import { materializeEbookEvidence } from './ebook-evidence.js';
 import type { EvidenceWindow } from './ebook-evidence-store.js';
 import {
-  alert, asText, escapeHtml, fail, label, linesBytes, readingExtractionAlerts, ref, safeLines, split,
+  alert, asText, escapeHtml, fail, label, linesByteLength, readingExtractionAlerts, ref, safeLines, split,
 } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { projectWorkbookResources, takeWorkbookStructure } from './workbook-resources.js';
@@ -297,10 +298,13 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     ({ lines, blocks, coverage: workbookCoverage, sheets: workbookSheetFacts, unreadSheets: workbookUnreadSheets, sheetSpans } = workbook);
     references.push(...workbook.embeddedReferences);
   } else {
-    const original = split(parsed.artifacts['view.txt']!.toString('utf8'));
-    const index = JSON.parse(parsed.artifacts['line-index.json']!.toString('utf8')) as {
+    const original = takeDecodedStructure(parsed.artifacts['view.txt']!, data => split(data.toString('utf8'))) as string[];
+    const index = takeDecodedStructure(parsed.artifacts['line-index.json']!) as {
       blocks?: LineBlock[]; layout?: unknown; rubyLines?: Record<number, RubyLineSpan[]>;
     };
+    if (book && 'codec' in index) {
+      unpackEbook(book, index, original, parsed.artifacts[EBOOK_SOURCES]!, owner.config);
+    }
     const sourceRubyLines = index.rubyLines;
     workbookCoverage = {layout: index.layout};
     const preparedByIndex = new Map(pictureResources.map(item => [item.pictureIndex, item]));
@@ -653,7 +657,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     const total = sourceSlideCount(alerts, recorded);
     if (total > 0) units = { kind: 'slide', total, spans };
   }
-  if (linesBytes(lines).length > owner.config.maxViewBytes) fail('TOO_LARGE', 'Reading projection exceeds its budget.');
+  if (linesByteLength(lines) > owner.config.maxViewBytes) fail('TOO_LARGE', 'Reading projection exceeds its budget.');
   const selection = label(state.format, undefined, state.recipe.selection);
   if (wrapped.unsplittable.length) alerts.push(alert('PROVENANCE_WRAPPED', `A wrapped source line splits ${wrapped.unsplittable.length} resource URI(s) across lines; those references are no longer resolvable from the text and the complete source structure remains available through the recorded data resources.`, 'warning', { count: wrapped.unsplittable.length }));
   const view: TextResource = { type: 'text', lines, blocks, selection, representation: isWorkbook(state.format) ? 'worksheet-cell-records-v1' : 'structural-reading-v4', ...(workbookCoverage ? { coverage: workbookCoverage } : {}),

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Worker } from 'node:worker_threads';
+import { ReaderThread } from './reader-thread.js';
 import { DEFAULT_CONFIG, resolveWorkerHeapMb } from './config.js';
 import { DocumentError, aborted, abortError } from './errors.js';
 import { ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE } from './font-pua.js';
@@ -82,14 +82,13 @@ function builtGraph(value: unknown): WordBuiltGraph {
 
 export class WordReader implements WordReaderClient {
   private implementation?: Promise<string>;
-  private live?: Worker;
-  private idle?: NodeJS.Timeout;
-  private stopping?: Promise<void>;
+  private readonly thread: ReaderThread;
   private readonly controller = new AbortController();
   private readonly jobs: NodeDocumentJobs;
   private readonly settings: WordWorkerConfig;
 
   constructor(private readonly config: DocumentConfig, private readonly releaseIdlePdf?: () => Promise<void>) {
+    this.thread = new ReaderThread(config);
     this.jobs = new NodeDocumentJobs(config.maxQueuedJobs);
     this.settings = wordWorkerConfig(config);
   }
@@ -171,19 +170,10 @@ export class WordReader implements WordReaderClient {
         await this.releaseIdlePdf();
         aborted(signal);
       }
-      clearTimeout(this.idle);
-      await this.stopping;
-      aborted(signal);
-      const worker = this.live ?? new Worker(workerUrl, { execArgv: [], resourceLimits: {
+      const worker = await this.thread.acquire(workerUrl, {
         maxOldGenerationSizeMb: resolveWorkerHeapMb(this.config, 'word'), maxYoungGenerationSizeMb: 48, stackSizeMb: 4,
-      } });
-      if (!this.live) {
-        this.live = worker;
-        worker.on('error', () => { if (this.live === worker) this.live = undefined; });
-        worker.once('exit', () => { if (this.live === worker) this.live = undefined; });
-      }
-      worker.ref();
-      let reusable = false;
+      }, signal);
+      let usedBytes: number | undefined;
       try {
         return await new Promise<unknown>((resolve, reject) => {
           const post = (input: WordWorkerInput, list: ArrayBuffer[] = []) => {
@@ -210,7 +200,7 @@ export class WordReader implements WordReaderClient {
               }
             } else if ('error' in reply) finish(new DocumentError(reply.error.code, reply.error.message, reply.error.details));
             else if ('result' in reply) {
-              reusable = reply.reusable === true;
+              usedBytes = reply.usedBytes;
               finish(undefined, reply.result);
             } else finish(new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid Word reader result.'));
           };
@@ -229,25 +219,13 @@ export class WordReader implements WordReaderClient {
           else post({ task, config: this.settings, recoveryMode }, transfer);
         });
       } finally {
-        if (reusable && !signal.aborted && this.live === worker) {
-          this.idle = setTimeout(() => { void this.retire(worker); }, 2000);
-          this.idle.unref();
-          worker.unref();
-        } else await this.retire(worker);
+        await this.thread.release(worker, signal.aborted ? undefined : usedBytes);
       }
     }, signal);
   }
 
-  private retire(worker: Worker): Promise<void> {
-    if (this.live === worker) this.live = undefined;
-    this.stopping = worker.terminate().then(() => {});
-    return this.stopping;
-  }
-
-  async dispose(): Promise<void> {
+  async dispose() {
     this.controller.abort();
-    clearTimeout(this.idle);
-    if (this.live) await this.retire(this.live);
-    else await this.stopping;
+    await this.thread.dispose();
   }
 }

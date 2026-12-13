@@ -1,4 +1,4 @@
-import { Worker } from 'node:worker_threads';
+import { ReaderThread } from './reader-thread.js';
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -27,17 +27,18 @@ async function implementationDigest() {
   return hash.digest('hex');
 }
 
-interface Reply { reusable?: boolean; result?: WorkerResult; error?: { code: string; message: string; details: Record<string, unknown> } }
+interface Reply { usedBytes?: number; result?: WorkerResult; error?: { code: string; message: string; details: Record<string, unknown> } }
 
 export class XlsxReader implements WorkerClient {
   readonly cleanupFailure = null;
   private identity?: Promise<string>;
-  private live?: Worker;
-  private idle?: NodeJS.Timeout;
-  private stopping?: Promise<void>;
+  private readonly thread: ReaderThread;
   private controller = new AbortController();
   private jobs: NodeDocumentJobs;
-  constructor(private config: DocumentConfig) { this.jobs = new NodeDocumentJobs(config.maxQueuedJobs); }
+  constructor(private config: DocumentConfig) {
+    this.thread = new ReaderThread(config);
+    this.jobs = new NodeDocumentJobs(config.maxQueuedJobs);
+  }
 
   async request(op: WorkerOperation, data: WorkerRequestData = {}, options: WorkerRequestOptions = {}): Promise<WorkerResult> {
     const signal = options.signal ? AbortSignal.any([options.signal, this.controller.signal]) : this.controller.signal;
@@ -58,19 +59,10 @@ export class XlsxReader implements WorkerClient {
         parseTimeoutMs: this.config.parseTimeoutMs, metadataTimeoutMs: this.config.metadataTimeoutMs }, fingerprint };
     return this.jobs.run(async () => {
       aborted(signal);
-      clearTimeout(this.idle);
-      await this.stopping;
-      aborted(signal);
-      const worker = this.live ?? new Worker(workerUrl, { execArgv: [], resourceLimits: {
+      const worker = await this.thread.acquire(workerUrl, {
         maxOldGenerationSizeMb: resolveWorkerHeapMb(this.config, 'default'), maxYoungGenerationSizeMb: 24,
-      } });
-      if (!this.live) {
-        this.live = worker;
-        worker.on('error', () => { if (this.live === worker) this.live = undefined; });
-        worker.once('exit', () => { if (this.live === worker) this.live = undefined; });
-      }
-      worker.ref();
-      let reusable = false;
+      }, signal);
+      let usedBytes: number | undefined;
       try {
         return await new Promise<WorkerResult>((resolve, reject) => {
           const cancel = () => finish(abortError());
@@ -82,7 +74,7 @@ export class XlsxReader implements WorkerClient {
           const exited = () => finish(new DocumentError('DOCUMENT_OPERATION_FAILED', 'Workbook worker exited before returning its result.', { stage: op }));
           const message = (reply: Reply) => {
             if (reply.error) finish(new DocumentError(reply.error.code, reply.error.message, reply.error.details));
-            else if (reply.result) { reusable = reply.reusable === true; finish(undefined, reply.result); }
+            else if (reply.result) { usedBytes = reply.usedBytes; finish(undefined, reply.result); }
             else finish(new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid workbook worker result.'));
           };
           function finish(error?: Error, value?: WorkerResult) {
@@ -97,25 +89,13 @@ export class XlsxReader implements WorkerClient {
           else { try { worker.postMessage(task); } catch { exited(); } }
         });
       } finally {
-        if (reusable && !signal.aborted && this.live === worker) {
-          this.idle = setTimeout(() => { void this.retire(worker); }, 2000);
-          this.idle.unref();
-          worker.unref();
-        } else await this.retire(worker);
+        await this.thread.release(worker, signal.aborted ? undefined : usedBytes);
       }
     }, signal);
   }
 
-  private retire(worker: Worker) {
-    if (this.live === worker) this.live = undefined;
-    this.stopping = worker.terminate().then(() => {});
-    return this.stopping;
-  }
-
   async dispose() {
     this.controller.abort();
-    clearTimeout(this.idle);
-    if (this.live) await this.retire(this.live);
-    else await this.stopping;
+    await this.thread.dispose();
   }
 }

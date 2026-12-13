@@ -1,3 +1,4 @@
+import { readerMemoryBytes } from './reader-thread.js';
 import { parentPort } from 'node:worker_threads';
 import { withRecoveryMode, type RecoveryMode } from './recovery-policy.js';
 import { createHash } from 'node:crypto';
@@ -129,7 +130,7 @@ async function run(task: Task): Promise<WorkerResult> {
 parentPort!.on('message', async (task: Task) => {
   try {
     const result = await withRecoveryMode(task.recoveryMode ?? 'strict', () => run(task));
-    parentPort!.postMessage({ result, reusable: process.memoryUsage().heapUsed < 48 * 1024 ** 2 });
+    parentPort!.postMessage({ result, usedBytes: readerMemoryBytes() });
   } catch (error) {
     const failure = error instanceof DocumentError ? error : new DocumentError('DOCUMENT_OPERATION_FAILED', 'Workbook processing failed.', { stage: 'parse', backend: 'node-xlsx' });
     parentPort!.postMessage({ error: { code: failure.code, message: failure.message, details: { ...failure.details, stage: failure.stage, retryable: failure.retryable } } });

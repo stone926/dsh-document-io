@@ -602,8 +602,13 @@ function collectIndexBodyStats(ctx: Context, body?: Flow): {
   return { totalLines: flow.lineCount, headings, spans };
 }
 
-function indexResource(ctx: Context, body?: Flow) {
-  const { totalLines, headings, spans } = collectIndexBodyStats(ctx, body);
+export function projectWordIndex(graph: WordGraph, options: WordProjectionOptions, headinglessLines?: number) {
+  return indexResource(buildContext(graph, options), undefined, headinglessLines);
+}
+
+function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
+  const { totalLines, headings, spans } = headinglessLines === undefined ? collectIndexBodyStats(ctx, body)
+    : { totalLines: headinglessLines, headings: [], spans: [] };
   const format = String(ctx.graph.source?.originalFormat ?? ctx.graph.source?.format ?? 'docx').toUpperCase();
   const isDoc = format === 'DOC';
   const prefix = ctx.graph.source?.origin === 'original-binary' ? 'binary/' : '';

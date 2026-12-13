@@ -4,7 +4,7 @@ import { normalizeSelection } from './selection.js';
 import type { ResourceState, TextResource } from './resource-types.js';
 import type { DocumentResources } from './document-resources.js';
 import { jsonLines, resourceDigest } from './resource-payloads.js';
-import { asText, fail, label, linesBytes, safeLines } from './resource-projection-utils.js';
+import { asText, fail, label, linesByteLength, safeLines } from './resource-projection-utils.js';
 import { readWorkbookEvidence } from './workbook-evidence.js';
 import { RECALCULATED_WORKBOOK, workbookAuditRoute, workbookDetailRoute, workbookReadingRoute, worksheetReadingRoute } from './workbook-routes.js';
 
@@ -133,7 +133,7 @@ export async function workbookDetail(owner: WorkbookReadingResources, state: Res
     raw = workbookAudit(book, { selection, maxRangeCells: owner.config.maxRangeCells });
   }
   const lines = safeLines(Array.from(jsonLines(raw)), state.recipe.lineWidth).lines;
-  if (linesBytes(lines).length > owner.config.maxViewBytes) fail('TOO_LARGE', 'Worksheet JSON exceeds its view budget.');
+  if (linesByteLength(lines) > owner.config.maxViewBytes) fail('TOO_LARGE', 'Worksheet JSON exceeds its view budget.');
   const value: TextResource = {
     type: 'text', lines, raw,
     selection: request.workbookAuditOnly ? 'workbook audit' : address ? 'cell ' + address : label(state.format, undefined, selection),

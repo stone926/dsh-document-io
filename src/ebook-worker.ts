@@ -1,7 +1,9 @@
-import { parentPort, workerData } from 'node:worker_threads';
+import { readerMemoryBytes } from './reader-thread.js';
+import { parentPort, workerData as imageInput } from 'node:worker_threads';
 import { withRecoveryMode } from './recovery-policy.js';
 import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { EbookPacking, EBOOK_SOURCES } from './ebook-packing.js';
 import { parseEbook, EBOOK_SERIALIZER_VERSION, sectionIssue } from './ebook-parser.js';
 import { DocumentError } from './errors.js';
 import type { DocumentConfig } from './service-types.js';
@@ -72,19 +74,30 @@ async function writeJsonStreamed(
   }
 }
 
-async function run() {
-  if (workerData.operation === 'image') {
-    if (workerData.targetMediaType) {
-      const result = await encodeAttachmentImage(Buffer.from(workerData.image), workerData.targetMediaType, workerData.config);
-      parentPort!.postMessage({ ok: true, result });
-      return;
-    }
-    const dependencies = Object.fromEntries(Object.entries(workerData.dependencies as Record<string, Uint8Array>).map(([key, value]) => [key, Buffer.from(value)]));
-    const result = await normalizeEbookImage(Buffer.from(workerData.image), workerData.config, { dependencies });
-    parentPort!.postMessage({ ok: true, result: { image: result.bytes, width: result.width, height: result.height, frames: result.frames, orientation: result.orientation } }); return;
+async function render(workerData: typeof imageInput) {
+  if (workerData.targetMediaType) {
+    const result = await encodeAttachmentImage(Buffer.from(workerData.image), workerData.targetMediaType, workerData.config);
+    parentPort!.postMessage({ ok: true, result });
+    return;
   }
-  const { source, outputDir, format, config, fingerprint, resourceDir } = workerData as { source: string; outputDir: string; format: string; config: DocumentConfig; fingerprint: string; resourceDir: string };
-  const parsed = await parseEbook(source, format, config, resourceDir);
+  const dependencies = Object.fromEntries(Object.entries(workerData.dependencies as Record<string, Uint8Array>).map(([key, value]) => [key, Buffer.from(value)]));
+  const result = await normalizeEbookImage(Buffer.from(workerData.image), workerData.config, { dependencies });
+  parentPort!.postMessage({ ok: true, result: { image: result.bytes, width: result.width, height: result.height, frames: result.frames, orientation: result.orientation } });
+}
+
+export interface EbookRequest {
+  source: string;
+  outputDir: string;
+  format: string;
+  config: DocumentConfig;
+  fingerprint: string;
+  resourceDir: string;
+  deferSourceImages: boolean;
+}
+
+async function parse({ source, outputDir, format, config, fingerprint, resourceDir, deferSourceImages }: EbookRequest) {
+  const packing = new EbookPacking(config);
+  const parsed = await parseEbook(source, format, config, resourceDir, packing);
   const { bytes: sourceBytes, archive } = parsed;
   await mkdir(outputDir, { recursive: true, mode: 0o700 });
   const packageAssets: EbookImageManifest = { schema: 'ebook-images-v1', assets: [], files: [], issues: [], bytes: 0 };
@@ -106,7 +119,7 @@ async function run() {
   for (const section of parsed.document.sections) for (const node of section.styledContent ?? []) if (node.tag === 'video' && node.attributes.poster) {
     parsed.document.pictures.push({ source: node.attributes.poster, href: section.href, section: section.order, kind: 'img', usage: 'poster', alt: 'Video poster', ...(node.blockId ? { blockId: node.blockId } : {}) });
   }
-  const images = await extractEbookImages({ bytes: sourceBytes, archive, format, assetDir: outputDir, config,
+  const images = await extractEbookImages({ deferSourceImages, bytes: sourceBytes, archive, format, assetDir: outputDir, config,
     references: parsed.document.pictures.flatMap((picture, index) => ['img', 'image', 'svg'].includes(String(picture.kind)) ? [{ key: String(index), source: String(picture.source ?? ''), href: String(picture.href ?? ''), section: Number(picture.section), alt: String(picture.alt ?? ''), ...(typeof picture.inlineSvg === 'string' ? { inlineSvg: picture.inlineSvg } : {}) }] : []) });
   const packageFiles = new Set(images.files.map(file => file.path));
   for (const file of packageAssets.files) if (!packageFiles.has(file.path)) { images.files.push(file); images.bytes += file.bytes; packageFiles.add(file.path); }
@@ -160,9 +173,11 @@ async function run() {
       : warning);
   }
   parsed.coverage.semanticQuality = parsed.warnings.some(warning => ebookWarningHasKnownLoss(warning, parsed.document.sections)) ? 'known-loss' : 'not-verified';
-  const viewBuf = Buffer.from(parsed.view);
-  let remainingArtifactBytes = config.maxArtifactBytes - images.bytes - viewBuf.length;
+  const viewBuf = packing.view();
+  const storedAssets = images.files.reduce((sum, file) => sum + (deferSourceImages && file.sourceRange ? 0 : file.bytes), 0);
+  let remainingArtifactBytes = config.maxArtifactBytes - storedAssets - viewBuf.length - packing.sourceBytes;
   if (remainingArtifactBytes < 0) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Electronic book artifact set exceeds its byte budget.');
+  await writeFile(join(outputDir, EBOOK_SOURCES), Buffer.concat(packing.sources, packing.sourceBytes), { mode: 0o600, flag: 'wx' });
   await writeFile(join(outputDir, 'view.txt'), viewBuf, { mode: 0o600, flag: 'wx' });
   remainingArtifactBytes -= await writeJsonStreamed(
     join(outputDir, 'ebook-images.json'),
@@ -172,20 +187,27 @@ async function run() {
   );
   remainingArtifactBytes -= await writeJsonStreamed(
     join(outputDir, 'line-index.json'),
-    parsed.index as unknown as Record<string, unknown>,
+    packing.index(parsed.index),
     remainingArtifactBytes,
-    new Set(['blocks']),
+    new Set(['blocks', 'sources', 'stylePool']),
   );
   await writeJsonStreamed(
     join(outputDir, 'ebook.json'),
-    parsed.document as unknown as Record<string, unknown>,
+    packing.document(parsed.document),
     remainingArtifactBytes,
     new Set(['sections', 'texts', 'tables', 'pictures', 'navigation']),
   );
-  parentPort!.postMessage({ ok: true, result: { artifacts: { document: 'ebook.json', view: 'view.txt', index: 'line-index.json', images: 'ebook-images.json' }, format, parserFingerprint: fingerprint,
+  parentPort!.postMessage({ ok: true, usedBytes: readerMemoryBytes(), result: { artifacts: { document: 'ebook.json', sources: EBOOK_SOURCES, view: 'view.txt', index: 'line-index.json', images: 'ebook-images.json' }, format, parserFingerprint: fingerprint,
     serializerVersion: EBOOK_SERIALIZER_VERSION, totalLines: parsed.index.totalLines, pageCount: null, locationKind: 'ebook-section', processing: 'complete',
     sectionCount: parsed.document.sections.length, sourceSha256: parsed.document.metadata.sourceSha256, coverage: parsed.coverage, warnings: parsed.warnings } });
 }
-const operation: EbookWorkerOperation = workerData.operation === 'image' ? 'image' : 'parse';
-withRecoveryMode(workerData.config?.recoveryMode ?? 'strict', () => withSharpOperation(run))
-  .catch(error => parentPort!.postMessage({ ok: false, error: failurePayload(error, operation) })).finally(() => parentPort!.close());
+function execute(config: DocumentConfig, operation: EbookWorkerOperation, work: () => Promise<void>) {
+  return withRecoveryMode(config.recoveryMode ?? 'strict', () => withSharpOperation(work))
+    .catch(error => parentPort!.postMessage({ ok: false, error: failurePayload(error, operation) }));
+}
+
+if (imageInput?.operation === 'image') {
+  void execute(imageInput.config, 'image', () => render(imageInput)).finally(() => parentPort!.close());
+} else {
+  parentPort!.on('message', (request: EbookRequest) => { void execute(request.config, 'parse', () => parse(request)); });
+}
