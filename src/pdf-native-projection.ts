@@ -3,6 +3,7 @@ import type { PdfiumBox, PdfiumCharacter } from './pdfium-engine.js';
 import { compactPdfGlyphRuns } from './pdf-native-glyph-readings.js';
 import { projectPdfLineText } from './pdf-native-line-text.js';
 import { pdfSourceLineOffsets, projectedPdfGlyphs } from './pdf-native-projected-glyphs.js';
+import { PDF_FIGURE_LABELS, positionedFigureRows, type PdfFigureLabel } from './pdf-native-figure-labels.js';
 import type { PdfPanelLine } from './pdf-native-panels.js';
 import type { PdfProjectionPolicy } from './pdf-native-policy.js';
 import { decodePdfPuaFragment, pdfReadingReplacements, type PdfPuaAudit, type PuaMapping, type PuaMarker } from './pdf-native-pua.js';
@@ -12,7 +13,7 @@ import type { PdfOffsetRange } from './pdf-native-source.js';
 import { pdfTableCellCovers, pdfTableCellProjector, pdfTableSourceRange, renderPdfTableRow, type PdfTableRow } from './pdf-native-ruled-table.js';
 import { pdfRasterRegionNote, type PdfRasterRegion } from './pdf-native-raster-regions.js';
 import { charactersBySourceLine, pdfInlineStyles, renderPdfInlineStyles, type PdfInlineStyle } from './pdf-native-inline-styles.js';
-import { pdfSparseTextNote, pdfVectorDiagramNote, PDF_VECTOR_NOTE_REASON, PDF_VISUAL_ONLY_MARKER, pdfVisualGraphicsNote, type PdfVisualCoverage } from './pdf-native-visual-coverage.js';
+import { pdfFigureStart, type PdfFigureRegion, pdfSparseTextNote, pdfVectorDiagramNote, PDF_VECTOR_NOTE_REASON, PDF_VISUAL_ONLY_MARKER, pdfVisualGraphicsNote, type PdfVisualCoverage } from './pdf-native-visual-coverage.js';
 import { PdfInlineGraphics } from './pdf-native-inline-graphics.js';
 import { PDF_NUMBER_JOIN_RULE } from './pdf-native-line-numbers.js';
 import { PDF_SCRIPT_JOIN_RULE, pdfSplitScriptJoiner, syntheticPdfSpace, unionPdfLineBounds,
@@ -30,6 +31,7 @@ type SourceMapping = Partial<PdfLineLocation> & PdfLineDeclarationEvidence & Fon
   inlineStyles?: PdfInlineStyle[];
   mergedSourceLines?: number[];
   mergedJoiners?: string[];
+  figureLabels?: PdfFigureLabel[];
 };
 type TableMapping = PdfTableRow & FontEvidence & {
   page: number; origin: 'source'; mapping: 'physical-page-only'; rules: string[]; contentLayer: 'body';
@@ -38,7 +40,7 @@ type TableMapping = PdfTableRow & FontEvidence & {
 };
 export type PdfLineMapping = SourceMapping | TableMapping
   | { page: number; origin: 'generated'; reason: GeneratedReason; contentLayer?: string }
-  | { page: number; origin: 'generated'; reason: 'figure-text-start'; figure: number; bbox: PdfiumBox; coordinateOrigin: 'TOPLEFT'; unit: 'pdf-point' }
+  | { page: number; origin: 'generated'; reason: 'figure-text-start'; figure: number; composite?: true; labelSourceRange?: PdfOffsetRange; bbox: PdfiumBox; coordinateOrigin: 'TOPLEFT'; unit: 'pdf-point' }
   | { page: number; origin: 'generated'; reason: 'figure-text-end'; figure: number }
   | { page: number; origin: 'generated'; reason: 'panel-marker'; panel: number; bbox: PdfiumBox; coordinateOrigin: 'TOPLEFT'; unit: 'pdf-point' };
 
@@ -96,7 +98,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
   table?: readonly PdfTableRow[], rasterRegions?: readonly PdfRasterRegion[],
   characters?: readonly PdfiumCharacter[], visualCoverage?: PdfVisualCoverage,
   horizontalStyleRules?: readonly PdfiumBox[], pageWidth = 0,
-  figures?: readonly { bbox: PdfiumBox; start: number; end: number }[],
+  figures?: readonly PdfFigureRegion[],
   wrapHyphenLines?: ReadonlySet<number>,
   symbolControlLines?: ReadonlySet<number>,
   sourceText = text, fractionRules = horizontalStyleRules ?? [], pageTop?: number, glyphReadings: readonly PdfGlyphReading[] = [],
@@ -197,8 +199,33 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
     }
     const framed = figures?.[figure];
     if (framed?.start === ordinal) {
-      yield [`[figure ${figure + 1} text]`, { page, origin: 'generated', reason: 'figure-text-start',
-        figure: figure + 1, bbox: framed.bbox, coordinateOrigin: 'TOPLEFT', unit: 'pdf-point' }];
+      const rows = framed.composite && layout && positionedFigureRows(layout.order.slice(ordinal, framed.end + 1), scriptLine, fractionRules);
+      yield [pdfFigureStart(page, figure + 1, framed.composite), { page, origin: 'generated', reason: 'figure-text-start',
+        figure: figure + 1, ...(framed.composite && { composite: true }),
+        ...(rows && { labelSourceRange: [sourceLine, sourceAt(framed.end) + 1] as PdfOffsetRange }),
+        bbox: framed.bbox, coordinateOrigin: 'TOPLEFT', unit: 'pdf-point' }];
+      if (rows) {
+        for (const row of rows) {
+          const sources = [...new Set(row.labels.flatMap(label => label.spans.map(span => span[0])))];
+          const declaration = pdfLineDeclarationEvidence(declarationLines, sources);
+          const styles = pdfInlineStyles(row.text, row.glyphs, horizontalStyleRules ?? [], pageWidth, pageTop);
+          const styled = renderPdfInlineStyles(row.text, styles);
+          const rules = [PDF_FIGURE_LABELS];
+          if (normalized) rules.push('normalize-newlines');
+          if (declaration) rules.push('source-declared-text');
+          if (styles.length) rules.push('inline-style-annotation');
+          if (styled.sourceEscaped) rules.push('reserved-inline-style-marker');
+          for (const part of projectPdfLineText(styled.text, policy, false)) {
+            yield [part.value, { page, origin: 'source', mapping: 'physical-page-only', sourceLine: sources[0]!,
+              rules: rules.concat(part.rules), contentLayer: 'body', bbox: row.bbox, coordinateOrigin: 'TOPLEFT',
+              unit: 'pdf-point', bboxScope: 'source-figure-labels', transformationScope: 'source-line-before-wrap',
+              ...declaration, ...(!part.continued && { figureLabels: row.labels, ...(styles.length && { inlineStyles: styles }) }) }];
+          }
+        }
+        ordinal = framed.end;
+        yield ['[end figure text]', { page, origin: 'generated', reason: 'figure-text-end', figure: ++figure }];
+        continue;
+      }
     }
     const puaMappings = fragmentEvidence(mappings.get(sourceLine), fragment), unmappedPuaMarkers = fragmentEvidence(markers.get(sourceLine), fragment);
     const glyphEvidence = fragmentEvidence(glyphFindings.get(sourceLine), fragment);

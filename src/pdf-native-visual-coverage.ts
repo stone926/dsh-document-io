@@ -1,3 +1,4 @@
+import { unionVectorBoxes } from './pdfium-engine-vector.js';
 import { isPdfWhitespace } from './pdf-native-source.js';
 import type { PdfLayout } from './pdf-native-layout.js';
 import type { PdfDiagnosticAlert } from './pdf-native-diagnostics.js';
@@ -61,11 +62,17 @@ function contains(frame: PdfiumBox, box: PdfiumBox) {
   return frame[0] <= box[0] && frame[1] <= box[1] && frame[2] >= box[2] && frame[3] >= box[3];
 }
 
+export function pdfFigureStart(page: number, figure: number, composite?: boolean) {
+  return composite ? '[figure text, see pages/' + page + '/' + IMAGE_RESOURCE_LEAF + ']' : '[figure ' + figure + ' text]';
+}
+
+export interface PdfFigureRegion { bbox: PdfiumBox; start: number; end: number; composite?: true }
+
 export function framedPdfFigures(page: PdfiumPage, layout: PdfLayout | undefined) {
-  if (!layout || layout.panels || !page.strokedFrames?.length || !page.imageObjects?.length) return undefined;
-  const regions: { bbox: PdfiumBox; start: number; end: number }[] = [];
+  if (!layout || layout.panels || !page.imageObjects?.length || !page.strokedFrames?.length && !layout.figureFrames?.size) return;
+  const regions: PdfFigureRegion[] = [];
   const area = page.width * page.height;
-  for (const frame of page.strokedFrames) {
+  for (const frame of page.strokedFrames ?? []) {
     if (boxArea(frame) > area * 0.8 || !page.imageObjects.some(image =>
       contains(frame, image.bbox) && boxArea(image.bbox) >= area * 0.018 && image.pixelWidth >= 120 && image.pixelHeight >= 80)) continue;
     const indices = layout.order.map((line, index) => {
@@ -75,6 +82,27 @@ export function framedPdfFigures(page: PdfiumPage, layout: PdfLayout | undefined
     const start = indices[0], end = indices.at(-1);
     if (start === undefined || end === undefined || indices.length < 2 || end - start + 1 !== indices.length) continue;
     regions.push({ bbox: frame, start, end });
+  }
+  if (layout.figureFrames?.size && regions.length < 128) {
+    const groups = new Map<PdfiumBox, { bbox: PdfiumBox; start: number; end: number; count: number }>();
+    for (const [i, line] of layout.order.entries()) {
+      const frame = layout.figureFrames.get(line);
+      if (!frame) continue;
+      const box = layout.lines.get(line)?.bbox;
+      if (!box) continue;
+      const group = groups.get(frame) ?? { bbox: frame, start: i, end: i, count: 0 };
+      group.bbox = unionVectorBoxes(group.bbox, box);
+      group.end = i;
+      group.count++;
+      groups.set(frame, group);
+    }
+    for (const [frame, { bbox, start, end, count }] of groups) {
+      if (count < 4 || count !== end - start + 1 || boxArea(frame) < area * .02 || boxArea(bbox) > area * .65
+        || bbox[0] < 0 || bbox[1] < 0 || bbox[2] > page.width || bbox[3] > page.height
+        || regions.some(region => region.start <= end && region.end >= start)) continue;
+      regions.push({ bbox, start, end, composite: true });
+      if (regions.length === 128) break;
+    }
   }
   regions.sort((a, b) => a.start - b.start);
   if (!regions.length || regions.some((region, i) => i > 0 && region.start <= regions[i - 1]!.end)) return undefined;

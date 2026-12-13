@@ -29,6 +29,7 @@ export interface PdfiumCharacter {
   text: string;
   bbox: PdfiumBox | null;
   rectangularClip?: PdfiumBox;
+  figureFrame?: PdfiumBox;
   fontName: string | undefined;
   fontSize: number;
   fontWeight?: number;
@@ -59,6 +60,7 @@ export interface PdfiumPage extends PdfLogicalReading {
   filledRules?: PdfiumBox[];
   strokedHorizontalRules?: PdfiumBox[];
   strokedFrames?: PdfiumBox[];
+  shortBars?: PdfiumBox[];
   maskedPaints?: PdfiumMaskedPaint[];
   imageObjects?: PdfiumImageObject[];
   vectorPrimitives?: PdfiumVectorPrimitive[];
@@ -129,7 +131,7 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
         ? new PdfiumDeclarationObjects(runtime, textPage, scratch, source) : undefined;
       const geometry = pageTextGeometry(runtime, page, scratch, crop, rotation, rotation === 0, objects, maxImages);
       objects?.bind(page);
-      const characters = readCharacters(runtime, textPage, scratch, crop, rotation, rangeText, count, visiblePage, geometry.clips, objects);
+      const characters = readCharacters(runtime, textPage, scratch, crop, rotation, rangeText, count, visiblePage, geometry.clips, objects, geometry.figureObjects);
       objects?.markGlyphEvidenceRequirements();
       const text = characters.map(character => character.text).join('');
       let reading: PdfLogicalReading;
@@ -155,6 +157,7 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
       return { width, height, rotation, cropTop: crop[1], text, characters, ...(filledRules.length && { filledRules }),
         ...(strokedHorizontalRules.length && { strokedHorizontalRules }),
         ...(strokedFrames.length && { strokedFrames }),
+        ...(geometry.shortBars.length && { shortBars: geometry.shortBars }),
         ...(imageObjects.length && { imageObjects }),
         ...(vectorPrimitives.length && { vectorPrimitives }),
         ...(smallContours.length && { smallContours }),
@@ -242,7 +245,8 @@ function hasSourceUnicode(runtime: PdfiumRuntime, textPage: Ptr, object: Ptr, ch
 }
 
 function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, crop: PdfiumBox, rotation: number,
-  text: string, count: number, visiblePage: PdfiumBox, clips?: ReadonlyMap<Ptr, PdfiumClip>, objects?: PdfiumDeclarationObjects) {
+  text: string, count: number, visiblePage: PdfiumBox, clips?: ReadonlyMap<Ptr, PdfiumClip>, objects?: PdfiumDeclarationObjects,
+  figureObjects?: ReadonlyMap<Ptr, PdfiumBox>) {
   const { api } = runtime;
   const characters: PdfiumCharacter[] = [];
   const objectIndices = new Map<Ptr, number>();
@@ -269,6 +273,7 @@ function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, cro
       continue;
     }
     if (clip?.rectangular && clip.box) item.rectangularClip = clip.box;
+    if (figureObjects?.size && figureObjects.has(object)) item.figureFrame = figureObjects.get(object);
     readCharacterMetrics(runtime, textPage, index, scratch, item);
     const weight = api.FPDFText_GetFontWeight(textPage, index);
     if (weight > 0) item.fontWeight = weight;

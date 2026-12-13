@@ -14,14 +14,21 @@ type Bounds = NonNullable<PdfiumPage['characters'][number]['bbox']>;
 type Layer = 'body' | 'page-note' | 'page-metadata' | 'page-margin';
 interface SourceLine {
   text: string; sourceLine: number; bbox?: Bounds; fontSize: number; contentLayer: Layer; layoutEvidence?: string;
-  baseline?: { low: number; high: number }; incompleteGeometry?: boolean;
+  baseline?: { low: number; high: number }; incompleteGeometry?: boolean; figureFrame?: Bounds;
 }
 export interface PdfLineLocation {
   bbox: Bounds | null; contentLayer: Layer; coordinateOrigin?: 'TOPLEFT'; unit?: 'pdf-point';
-  bboxScope?: 'source-native-line' | 'source-native-line-fragment' | 'source-native-line-union'; layoutEvidence?: string;
+  bboxScope?: 'source-native-line' | 'source-native-line-fragment' | 'source-native-line-union' | 'source-figure-labels'; layoutEvidence?: string;
   inlineSourceRangesUtf16?: InlineSourceRanges;
 }
-export interface PdfLayout { order: number[]; lines: Map<number, PdfLineLocation>; panels?: PdfPanelReading; printedRows?: ReadonlyMap<number, NumberedRow>; smallContours?: Bounds[] }
+export interface PdfLayout {
+  order: number[];
+  lines: Map<number, PdfLineLocation>;
+  panels?: PdfPanelReading;
+  printedRows?: ReadonlyMap<number, NumberedRow>;
+  smallContours?: Bounds[];
+  figureFrames?: ReadonlyMap<number, Bounds>;
+}
 export interface PdfLayoutAudit { version: string; order: string; admitted: boolean; separatedLines?: number; tableRows?: number; panelCount?: number; boundary: string; reason?: string }
 
 function withBounds(line: SourceLine, bounds: Bounds, size: number) {
@@ -53,6 +60,8 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
       if (scalar !== '\r' && scalar !== '\n') chineseLines[lineIndex]?.push(character);
       if (!character.generated && !isPdfWhitespace(scalar)) {
         const line = lines[lineIndex]!, bounds = character.bbox, baseline = character.horizontalBaseline;
+        if (!line.bbox) line.figureFrame = character.figureFrame;
+        else if (line.figureFrame !== character.figureFrame) line.figureFrame = undefined;
         if (bounds?.every(Number.isFinite) && bounds[0] <= bounds[2] && bounds[1] <= bounds[3]) {
           withBounds(line, bounds, character.fontSize ?? 0);
         } else line.incompleteGeometry = true;
@@ -99,7 +108,9 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
   if (form) for (const line of form.moved) line.layoutEvidence = 'aligned-form-label';
   const ordered = (flow ?? numbered ?? printed?.ordered ?? scoring?.ordered ?? form?.ordered ?? body).concat(separated);
   const locations = new Map<number, PdfLineLocation>();
-  for (const { sourceLine, bbox, contentLayer, layoutEvidence } of ordered) {
+  const figureFrames = new Map<number, Bounds>();
+  for (const { sourceLine, bbox, contentLayer, layoutEvidence, figureFrame, incompleteGeometry } of ordered) {
+    if (figureFrame && !incompleteGeometry && contentLayer === 'body') figureFrames.set(sourceLine, figureFrame);
     const glyphs = chineseLines[sourceLine - 1];
     const inlineOrder = glyphs && chineseInlineOrder(sourceLines[sourceLine - 1]!, glyphs);
     locations.set(sourceLine, { bbox: bbox ?? null, contentLayer,
@@ -116,7 +127,7 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
     if ([...(declarationLines?.keys() ?? [])].some(line => !covered.has(line))
       || [...locations].some(([line, location]) => location.inlineSourceRangesUtf16 && !intact.has(line))) panels = undefined;
   }
-  const layout = { order: ordered.map(line => line.sourceLine), lines: locations, panels, smallContours: page.smallContours, ...(!panels && printed && { printedRows: printed.pairs }) };
+  const layout = { order: ordered.map(line => line.sourceLine), lines: locations, panels, figureFrames, smallContours: page.smallContours, ...(!panels && printed && { printedRows: printed.pairs }) };
   if (panels) return { layout,
     audit: { version: VERSION, order: 'framed-panels-row-major', admitted: true, panelCount: panels.frames.length,
       boundary: 'Independent drawn frames establish panel reading order. Glyph positions separate native line fragments. Repeated footers follow the content of their panel.' } };

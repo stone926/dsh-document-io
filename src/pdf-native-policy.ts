@@ -18,6 +18,7 @@ export function pdfStructurePolicy(config: PdfNativeConfig) {
   };
 }
 
+export const maxSpatialChecks = 250_000;
 export const PDF_MIN_LINE_WIDTH = MIN_LINE_WIDTH;
 
 export function pdfProjectionPolicy(config: PdfNativeConfig) {
@@ -26,7 +27,7 @@ export function pdfProjectionPolicy(config: PdfNativeConfig) {
   if (![maxLineChars, lineWidth].every(width => Number.isSafeInteger(width) && width >= PDF_MIN_LINE_WIDTH)) {
     throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', `PDF projection widths must be integers of at least ${PDF_MIN_LINE_WIDTH}.`, { stage: 'pdf-text' });
   }
-  return { version: 'pdf-native-projection-v8', lineWidth, maxLineChars,
+  return { version: 'pdf-native-projection-v9', lineWidth, maxLineChars,
     pdfGlyphRunMin: config.pdfGlyphRunMin ?? DEFAULT_CONFIG.pdfGlyphRunMin,
     counting: 'utf16-code-units', continuationPrefix: '[continued] ' } as const;
 }

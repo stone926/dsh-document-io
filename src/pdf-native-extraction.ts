@@ -77,7 +77,7 @@ export async function nativePdfHealth(config: PdfNativeConfig = {}) {
     vectorRegions: 'bounded page-space path geometry and diagram topology',
     missingRangeGlyphs: 'recover indexed Unicode or mark unknown', clip: 'page and graphics-state bounds, including rotated pages',
     order: 'evidenced-framed-panels-horizontal-flow-numbered-list-printed-line-numbers-form-labels-or-native-body-with-evidenced-marginal-lines', puaPolicy: pdfPuaPolicy(),
-    layout: 'independently framed panels in row-major order; evidenced single horizontal flow or aligned numbered list in vertical order; monospaced code lines with sequential gutter numbers on shared baselines; geometrically anchored form labels; evidenced horizontal Chinese glyph order; filled-rule table grid; evidenced marginal metadata separated' };
+    layout: 'independently framed panels in row-major order; evidenced single horizontal flow or aligned numbered list in vertical order; monospaced code lines with sequential gutter numbers on shared baselines; geometrically anchored form labels; positioned labels inside composite figure objects; evidenced horizontal Chinese glyph order; filled-rule table grid; evidenced marginal metadata separated' };
   const versions = { node: process.versions.node, pdfium: runtime.identity };
   const fingerprint = createHash('sha256').update(JSON.stringify({ versions, runtime: { platform: process.platform, machine: process.arch,
     fontPolicy: runtime.fontPolicy },
@@ -254,7 +254,7 @@ async function extractSinglePdfPage(
       code: PDF_VISUAL_GRAPHICS_CODE,
       severity: 'info',
       count: figures.length,
-      message: 'Drawn frames contain source text and embedded graphics. Inspect the page image.',
+      message: 'Text labels and embedded graphics share a figure. Inspect the page image for spatial relationships.',
     });
   }
   const rawVisualCoverage = visualCoverage && (visualCoverage.sparseOverImagePercent !== undefined || visualCoverage.embeddedVisualCount !== undefined)
@@ -269,7 +269,7 @@ async function extractSinglePdfPage(
   const rows = Array.from(projectNativePdfPage(
     viewText, number, projectionPolicy, pua.audit, layout, declarationLines, declaredEmpty, table,
     rasterRegions, characters, visualCoverage, horizontalStyleRules, native.width, figures, wrapHyphens.lines, symbolControls.lines,
-    projectedPage.text, [...(native.filledRules ?? []), ...(native.strokedHorizontalRules ?? [])], native.cropTop, glyphReadings, replacements,
+    projectedPage.text, [...(native.filledRules ?? []), ...(native.strokedHorizontalRules ?? []), ...(native.shortBars ?? [])], native.cropTop, glyphReadings, replacements,
   ));
   let inlineGraphics = 0;
   for (const [, mapping] of rows) if ('inlineStyles' in mapping) {

@@ -5,7 +5,7 @@ import type { PdfiumBox, PdfiumCharacter } from './pdfium-engine.js';
 import { isAxisAlignedRectangle } from './pdfium-engine-document.js';
 import { addPointer, pdfTextStage, type PdfiumRuntime } from './pdfium-engine-runtime.js';
 import { pdfiumFilledRule, pdfiumStrokedFrame, pdfiumStrokedHorizontalRule, unconditionalPath } from './pdfium-engine-rule.js';
-import { paintsVectorPath, readPdfiumVectorPath, type PdfiumArrowhead, type PdfiumVectorPrimitive } from './pdfium-engine-vector.js';
+import { paintsVectorPath, readPdfiumVectorPath, unionVectorBoxes, type PdfiumArrowhead, type PdfiumVectorPrimitive } from './pdfium-engine-vector.js';
 
 export interface PdfiumImageObject {
   bbox: PdfiumBox;
@@ -90,6 +90,8 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
   const rules: PdfiumBox[] = [];
   const strokedHorizontalRules: PdfiumBox[] = [];
   const frames: PdfiumBox[] = [];
+  const shortBars: PdfiumBox[] = [];
+  const figureObjects = new Map<Ptr, PdfiumBox>();
   const imageObjects: PdfiumImageObject[] = [];
   const vectorPrimitives: PdfiumVectorPrimitive[] = [];
   const smallContours: PdfiumBox[] = [];
@@ -203,6 +205,8 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
     [{ holder: page, isPage: true, matrix: identity, clip: { rectangular: true }, unconditional: true }];
   while (stack.length) {
     const { holder, isPage, matrix, clip, unconditional } = stack.pop()!;
+    const formText = !isPage && collectRules && unconditional && clip.rectangular ? [] as Ptr[] : undefined;
+    const firstImage = imageObjects.length;
     const count = isPage ? api.FPDFPage_CountObjects(holder) : api.FPDFFormObj_CountObjects(holder);
     budget(count);
     for (let index = 0; index < count; index++) {
@@ -251,19 +255,34 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
         ? { matrix: imageMatrix, clip: limit, paths: bounds.rasterPaths ?? [], crop, rotation } : undefined);
       if (type === textObject) {
         if (bounds.box) clips.set(object, bounds);
+        if (bounds.rectangular) formText?.push(object);
       } else if (type === formObject) {
         const next = objectTransform(runtime, object, scratch, matrix);
         if (next) stack.push({ holder: object, isPage: false, matrix: next, clip: bounds,
           unconditional: unconditional && !!api.FPDFPageObj_GetIsActive(object, scratch) && !!runtime.view(scratch, 4).getInt32(0, true)
             && unconditionalPath(runtime, object, scratch) });
       } else if (bounds.rectangular && (rule || strokedRule)) {
-        const clipped = intersection(displayAxisAlignedBox((rule || strokedRule)!, matrix), limit);
-        if (clipped[0] < clipped[2] && clipped[1] < clipped[3]) (rule ? rules : strokedHorizontalRules).push(clipped);
+        const visible = displayAxisAlignedBox((rule || strokedRule)!, matrix);
+        const clipped = intersection(visible, limit);
+        if (clipped[0] < clipped[2] && clipped[1] < clipped[3]) {
+          const width = clipped[2] - clipped[0], height = clipped[3] - clipped[1];
+          if (visible[2] - visible[0] < 6 && visible[3] - visible[1] < 6) {
+            if (width >= 5 * height && shortBars.length <= 2048) shortBars.push(clipped);
+          } else (rule ? rules : strokedHorizontalRules).push(clipped);
+        }
       }
+    }
+    // A composite illustration can be a single Form XObject. Keep its own
+    // text objects separate from surrounding prose, captions and page headers.
+    if (formText && formText.length >= 2 && imageObjects.length >= firstImage + 2) {
+      const images = imageObjects.slice(firstImage).filter(image => image.pixelWidth >= 120 && image.pixelHeight >= 80);
+      if (images.length < 2) continue;
+      const frame = images.map(image => image.bbox).reduce(unionVectorBoxes);
+      for (const object of formText) figureObjects.set(object, frame);
     }
   }
   return {
-    clips,
+    clips, figureObjects, shortBars: shortBars.length <= 2048 ? shortBars : [],
     rules: rules.length <= 4096 ? rules : [],
     strokedHorizontalRules: strokedHorizontalRules.length <= 2048 ? strokedHorizontalRules : [],
     frames: frames.length <= 128 ? frames : [],

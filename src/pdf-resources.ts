@@ -60,7 +60,7 @@ function extractPdfLineMetadata(map: SourceMap): { blocks?: LineBlock[]; softHyp
   let hasHyphens = false;
   let openPanel: { startLine: number; endLine: number; page: number; panel: number } | undefined;
   let openTable: { startLine: number; endLine: number; page: number } | undefined;
-  let openFigure: { startLine: number; figure: number } | undefined;
+  let openFigure: { startLine: number; figure: number; label: string } | undefined;
   const closePanel = () => {
     if (openPanel) {
       blocks.push({ startLine: openPanel.startLine, endLine: openPanel.endLine, mapping: 'pdf-panel', label: `panel ${openPanel.panel}` });
@@ -78,9 +78,9 @@ function extractPdfLineMetadata(map: SourceMap): { blocks?: LineBlock[]; softHyp
       blocks.push({ startLine: entry.line, endLine: entry.line, generated: true });
     }
     if (entry.reason === 'figure-text-start' && entry.figure !== undefined) {
-      openFigure = { startLine: entry.line, figure: entry.figure };
+      openFigure = { startLine: entry.line, figure: entry.figure, label: entry.composite ? 'figure text' : `figure ${entry.figure}` };
     } else if (entry.reason === 'figure-text-end' && openFigure && entry.figure === openFigure.figure) {
-      blocks.push({ startLine: openFigure.startLine, endLine: entry.line - 1, mapping: 'pdf-figure', label: `figure ${openFigure.figure}` });
+      blocks.push({ startLine: openFigure.startLine, endLine: entry.line - 1, mapping: 'pdf-figure', label: openFigure.label });
       openFigure = undefined;
     }
     if (entry.softHyphens?.length) {

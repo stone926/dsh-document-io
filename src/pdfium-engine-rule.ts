@@ -51,7 +51,8 @@ export function pdfiumFilledRule(runtime: PdfiumRuntime, object: Ptr, scratch: P
   const right = values.getFloat32(8, true), top = values.getFloat32(12, true);
   const width = (right - left) * scaleX, height = (top - bottom) * scaleY;
   const narrow = Math.min(width, height), long = Math.max(width, height);
-  if (![left, bottom, right, top].every(Number.isFinite) || narrow <= 0 || narrow > 2 || long < 6) return;
+  const smallBar = width >= 2.5 && width >= 5 * height;
+  if (![left, bottom, right, top].every(Number.isFinite) || narrow <= 0 || narrow > 2 || long < 6 && !smallBar) return;
   if (!api.FPDFPageObj_GetIsActive(object, scratch) || !runtime.view(scratch, 4).getInt32(0, true)) return;
   if (!api.FPDFPath_GetDrawMode(object, scratch, next)) return;
   const mode = runtime.view(scratch, 8);
@@ -90,7 +91,7 @@ export function pdfiumStrokedHorizontalRule(runtime: PdfiumRuntime, object: Ptr,
   const bounds = runtime.view(scratch, 16);
   const left = bounds.getFloat32(0, true), bottom = bounds.getFloat32(4, true);
   const right = bounds.getFloat32(8, true), top = bounds.getFloat32(12, true);
-  if (![left, bottom, right, top].every(Number.isFinite) || (right - left) * scaleX < 6 || (top - bottom) * scaleY > 2.5) return;
+  if (![left, bottom, right, top].every(Number.isFinite) || (right - left) * scaleX < 2.5 || (top - bottom) * scaleY > 2.5) return;
   if (!api.FPDFPageObj_GetIsActive(object, scratch) || !runtime.view(scratch, 4).getInt32(0, true)) return;
   if (!api.FPDFPath_GetDrawMode(object, scratch, next)) return;
   const mode = runtime.view(scratch, 8);
@@ -113,7 +114,7 @@ export function pdfiumStrokedHorizontalRule(runtime: PdfiumRuntime, object: Ptr,
   const p1x = runtime.view(scratch, 8).getFloat32(0, true), p1y = runtime.view(scratch, 8).getFloat32(4, true);
   const x0 = a * p0x + c * p0y + e, y0 = b * p0x + d * p0y + f;
   const x1 = a * p1x + c * p1y + e, y1 = b * p1x + d * p1y + f;
-  if (Math.abs(y1 - y0) * scaleY > 1.0 || Math.abs(x1 - x0) * scaleX < 6) return;
+  if (Math.abs(y1 - y0) * scaleY > 1.0 || Math.abs(x1 - x0) * scaleX < 2.5) return;
   if (!unconditionalPath(runtime, object, scratch)) return;
   const yMid = (y0 + y1) / 2;
   const half = Math.max(0.25 / scaleY, (top - bottom) / 2);

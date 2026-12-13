@@ -1,9 +1,8 @@
+import { maxSpatialChecks } from './pdf-native-policy.js';
 import type { PdfLayout } from './pdf-native-layout.js';
 import { MAX_PDF_VECTOR_REGIONS } from './pdf-native-visual-coverage.js';
 import type { PdfiumBox, PdfiumPage } from './pdfium-engine.js';
 import { unionVectorBoxes, type PdfiumArrowhead, type PdfiumVectorPrimitive } from './pdfium-engine-vector.js';
-
-const maxSpatialChecks = 250_000;
 
 export function pdfHorizontalArrowShafts(page: PdfiumPage) {
   const shafts = new Set<PdfiumBox>();
