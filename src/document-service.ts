@@ -58,7 +58,8 @@ import type { WordReaderClient } from './word-reader-types.js';
 import { detectZipDocument } from './xlsx-package.js';
 import { detectCfbDocument, hasCfbSignature } from './cfb-directory.js';
 import { NodeDocumentJobs } from './node-document-jobs.js';
-import { DEFAULT_CONFIG, resolveConfig } from './config.js';
+import { DEFAULT_CONFIG, DEFAULT_HOST_MAX_READ_IMAGES, resolveConfig } from './config.js';
+import { PDF_PHYSICAL_MAX_DIMENSION } from './pdf-native-policy.js';
 import { keepDecodedStructure } from './decoded-structure.js';
 import { loadEmbeddedOfficeArtifacts } from './embedded-office-artifacts.js';
 import { loadWorkbookImageArtifacts } from './xlsx-rich-images.js';
@@ -81,14 +82,16 @@ export interface VerifiedSourceRecord {
 
 function pageImageConfig(config: DocumentConfig, { dpi, imageLimits, maxImages, maxTotalImageBytes, modelRead }: ServiceArgs) {
   const capped = (value: number, limit?: number) => typeof limit === 'number' && Number.isFinite(limit) ? Math.min(value, limit) : value;
-  const baseMaxImages = modelRead ? config.maxReadImages : (typeof maxImages === 'number' ? Math.min(config.maxDocumentPages, maxImages) : config.maxReadImages);
-  const baseMaxBytes = modelRead ? config.maxReadImageBytes : (typeof maxTotalImageBytes === 'number' ? Math.min(config.maxArtifactBytes, maxTotalImageBytes) : config.maxReadImageBytes);
+  const hostImages = imageLimits?.maxImagesPerMessage ?? DEFAULT_HOST_MAX_READ_IMAGES;
+  const baseMaxImages = modelRead ? hostImages : (typeof maxImages === 'number' ? Math.min(config.maxDocumentPages, maxImages) : config.maxDocumentPages);
+  const hostBytes = imageLimits?.maxMessageImageBytes ?? config.maxArtifactBytes;
+  const baseMaxBytes = modelRead ? hostBytes : (typeof maxTotalImageBytes === 'number' ? Math.min(config.maxArtifactBytes, maxTotalImageBytes) : config.maxArtifactBytes);
   return { ...config, renderDpi: dpi ?? config.renderDpi,
     maxReadImages: capped(capped(baseMaxImages, maxImages), imageLimits?.maxImagesPerMessage),
     maxReadImageBytes: capped(capped(baseMaxBytes, maxTotalImageBytes), imageLimits?.maxMessageImageBytes),
     maxImageBytes: capped(capped(config.maxImageBytes, imageLimits?.maxImageBytes), imageLimits?.maxMessageImageBytes),
     maxImagePixels: capped(config.maxImagePixels, imageLimits?.maxImagePixels),
-    maxImageDimension: capped(config.maxImageDimension, imageLimits?.maxImageDimension) };
+    maxImageDimension: capped(PDF_PHYSICAL_MAX_DIMENSION, imageLimits?.maxImageDimension) };
 }
 
 function officeImageWarnings(format: string, missingFonts: string[], operation: string) {
@@ -155,9 +158,9 @@ export class DocumentService {
       maxArchiveEntries: this.config.maxArchiveEntries, maxUncompressedBytes: this.config.maxUncompressedBytes });
     this.rangeRenderer = dependencies.rangeRenderer || new OfficeRangeRenderer({ host: this.officeHost, enabled: this.config.enableWorksheetRangeImages,
       maxInputBytes: this.config.maxInputBytes, maxOutputBytes: this.config.maxImageBytes,
-      maxReadImages: this.config.maxReadImages, maxReadImageBytes: this.config.maxReadImageBytes,
+      maxReadImages: DEFAULT_HOST_MAX_READ_IMAGES, maxReadImageBytes: this.config.maxArtifactBytes,
       maxImagePixels: this.config.maxImagePixels,
-      maxImageDimension: this.config.maxImageDimension, renderDpi: this.config.renderDpi, maxRangeCells: this.config.maxRangeCells });
+      maxImageDimension: PDF_PHYSICAL_MAX_DIMENSION, renderDpi: this.config.renderDpi, maxRangeCells: this.config.maxRangeCells });
     this.officePdf = dependencies.officePdf || new OfficePdfAdapter({
       host: this.officeHost,
       maxInputBytes: this.config.maxInputBytes, maxOutputBytes: this.config.maxArtifactBytes,
@@ -392,7 +395,7 @@ export class DocumentService {
     if (![9, 12].includes(shift) || size % (2 ** shift) === 0) return snapshot;
     const outputDir = join(snapshot.directory, 'prepared-container');
     await mkdir(outputDir, { mode: 0o700 });
-    const result = await this.officeWorker.request('prepare_legacy', { source: snapshot.file, outputDir, format, config: this.config }, { signal, timeoutMs: this.config.metadataTimeoutMs });
+    const result = await this.officeWorker.request('prepare_legacy', { source: snapshot.file, outputDir, format, config: this.config }, { signal, timeoutMs: this.config.totalTimeoutMs });
     if (result.modified !== true || result.format !== format || result.sourceSha256 !== snapshot.hash ||
         typeof result.paddingBytes !== 'number' || !Number.isSafeInteger(result.paddingBytes) || result.paddingBytes < 1 || result.paddingBytes >= 512) {
       throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid legacy container preparation proof.');
@@ -426,7 +429,7 @@ export class DocumentService {
     const outputDir = join(snapshot.directory, 'prepared-field-visibility');
     await mkdir(outputDir, { mode: 0o700 });
     const result = await this.officeWorker.request('prepare_doc_field_visibility', { source: prepared.file, outputDir, format, config: this.config },
-      { signal, timeoutMs: this.config.metadataTimeoutMs });
+      { signal, timeoutMs: this.config.totalTimeoutMs });
     if (result.modified === false) {
       protocol(!result.artifacts?.source);
       return prepared;
@@ -460,7 +463,7 @@ export class DocumentService {
       const outputDir = join(directory, 'slide-view');
       const inspection = await worker.request(sourceSlides ? 'prepare_slide_pdf' : 'inspect', {
         source: prepared.file, format, config: this.config, ...(sourceSlides && { outputDir, pageLimit: false }),
-      }, { signal, timeoutMs: this.config.metadataTimeoutMs });
+      }, { signal, timeoutMs: this.config.totalTimeoutMs });
       const { artifacts, ...metadata } = inspection;
       let preparedBytes: Uint8Array | undefined;
       if (sourceSlides) {
@@ -520,12 +523,12 @@ export class DocumentService {
             aborted(sharedSignal);
           }
           const prepared = await this.prepareOfficeConversion({ ...snapshot, file, directory, outputDir: join(directory, 'output') }, format, sharedSignal);
-          const inspection = await this.inspectWorker(format).request('inspect', { source: prepared.file, format, config: this.config }, { signal: sharedSignal, timeoutMs: this.config.metadataTimeoutMs });
+          const inspection = await this.inspectWorker(format).request('inspect', { source: prepared.file, format, config: this.config }, { signal: sharedSignal, timeoutMs: this.config.totalTimeoutMs });
           const normalized = await this.normalizer.normalize(prepared, format, { source, expectedGeneration: health.generation, sourceIdentity: fingerprint(this.securityIdentity(source)), signal: sharedSignal });
           if (normalized.format !== expected) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Normalizer returned the wrong output format.');
           const normalizedName = normalized.file.slice(directory.length + 1).replaceAll('\\', '/');
           const bytes = await readArtifact(directory, normalizedName, this.config.maxArtifactBytes);
-          const inspected = await this.inspectWorker(expected!).request('inspect', { source: normalized.file, format: expected, config: this.config }, { signal: sharedSignal, timeoutMs: this.config.metadataTimeoutMs });
+          const inspected = await this.inspectWorker(expected!).request('inspect', { source: normalized.file, format: expected, config: this.config }, { signal: sharedSignal, timeoutMs: this.config.totalTimeoutMs });
           const metadata = { ...normalized.manifest, sourceFormat: format, normalizedFormat: expected, sourceSha256: snapshot.hash, sourceVersion: snapshot.version,
             ...(format === 'xls' && inspection.sourceChartSheets?.length && { sourceChartSheets: inspection.sourceChartSheets }),
             normalizedSha256: digest(bytes), normalizerFingerprint: normalized.fingerprint, explicitRecalculation: false,
@@ -585,8 +588,8 @@ export class DocumentService {
     if (previous?.generation === generation && previous.policy === policy) return previous.result;
     return this.nativeHealthFlights.run(`${generation}:${policy}`, async sharedSignal => {
       const result = await worker.request('health', { format: 'pdf', backend: 'pdf-text', recoveryMode,
-        config: { ...pdfStructurePolicy(this.config), pdfGlyphRunMin: this.config.pdfGlyphRunMin, readMaxLineLength: this.config.readMaxLineLength, lineWidth: this.config.lineWidth } },
-      { signal: sharedSignal, timeoutMs: this.config.metadataTimeoutMs });
+        config: { ...pdfStructurePolicy(this.config), readMaxLineLength: this.config.readMaxLineLength } },
+      { signal: sharedSignal, timeoutMs: this.config.totalTimeoutMs });
       protocol(typeof result.pdfTextFingerprint === 'string' && result.pdfTextFingerprint.length > 0);
       protocol(fingerprint(result.projectionPolicy) === fingerprint(this.pdfTextProjectionPolicy()));
       this.nativeHealth.set(recoveryMode, { generation: worker.generation ?? 0, policy, result });
@@ -647,7 +650,7 @@ export class DocumentService {
           const hit = await this.cache.get(key, undefined, entry => {
             const bytes = Object.values(entry.sizes).reduce((sum, size) => sum + size, 0);
             if (args.page === undefined && Number(entry.metadata.pageCount) > this.config.maxDocumentPages ||
-              bytes > this.config.maxArtifactBytes || (entry.sizes['reading.txt'] ?? 0) > this.config.maxViewBytes) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Cached complete PDF text exceeds the current processing budget.');
+              bytes > this.config.maxArtifactBytes) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Cached complete PDF text exceeds the current processing budget.');
           });
           aborted(sharedSignal);
           if (hit) {
@@ -669,18 +672,17 @@ export class DocumentService {
           const op = args.page === undefined ? 'pdf_text_document' : 'pdf_text_page';
           const result = await worker.request(op, { source: snapshot.file, outputDir: snapshot.outputDir, format: 'pdf', parserFingerprint: health.pdfTextFingerprint, recoveryMode,
             ...(args.page === undefined ? {} : { page: args.page }), config: { maxInputBytes: this.config.maxInputBytes,
-              ...pdfStructurePolicy(config), pdfGlyphRunMin: config.pdfGlyphRunMin, pdfMaxWorkers: config.pdfMaxWorkers, pdfPagesPerWorker: config.pdfPagesPerWorker,
-              maxXmlTextChars: config.maxXmlTextChars,
-              maxDocumentPages: this.config.maxDocumentPages, maxArtifactBytes: this.config.maxArtifactBytes, maxViewBytes: this.config.maxViewBytes,
-              readMaxLineLength: this.config.readMaxLineLength, lineWidth: this.config.lineWidth } },
-          { signal: sharedSignal, timeoutMs: this.config.pdfTextTimeoutMs });
+              ...pdfStructurePolicy(config), pdfMaxWorkers: config.pdfMaxWorkers,
+              maxDocumentPages: this.config.maxDocumentPages, maxArtifactBytes: this.config.maxArtifactBytes,
+              readMaxLineLength: this.config.readMaxLineLength } },
+          { signal: sharedSignal, timeoutMs: this.config.totalTimeoutMs });
           aborted(sharedSignal);
           if (result.parserFingerprint !== health.pdfTextFingerprint) throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'PDF text backend changed during processing; read the source again.', { retryable: true });
           protocol(result.sourceSha256 === snapshot.hash);
           if (record(health.textPolicy) && health.textPolicy.puaPolicy !== undefined) protocol(fingerprint(result.textPolicy) === fingerprint(health.textPolicy));
           const names: Record<string, string> = { view: 'reading.txt', raw: 'raw.json', pageIndex: 'page-index.json', sourceMap: 'source-map.json', diagnostics: 'diagnostics.json', manifest: 'manifest.json' };
           const artifacts = await readArtifactsWithin(snapshot.outputDir!, Object.entries(names).map(([role, name]) => ({
-            name, filename: result.artifacts?.[role], maxBytes: role === 'view' ? this.config.maxViewBytes : this.config.maxArtifactBytes,
+            name, filename: result.artifacts?.[role], maxBytes: this.config.maxArtifactBytes,
           })), this.config.maxArtifactBytes, 'PDF text artifacts');
           validateResult(op, result, artifacts, config, 'pdf', args.page);
           protocol(fingerprint(result.projectionPolicy) === fingerprint(this.pdfTextProjectionPolicy()));
@@ -722,10 +724,9 @@ export class DocumentService {
       const normalized = normalization ? await this.normalize(snapshot, source, format, signal, normalization) : undefined;
       const result = await this.workbookWorker.request('workbook_inventory', {
         source: normalized?.file ?? snapshot.file, format: 'xlsx', parserFingerprint, config: this.config, worksheetProbe,
-      }, { signal, timeoutMs: worksheetProbe ? this.config.parseTimeoutMs : this.config.metadataTimeoutMs });
+      }, { signal, timeoutMs: this.config.totalTimeoutMs });
       const { sheetNames } = result;
       protocol(result.format === 'xlsx' && Array.isArray(sheetNames) && sheetNames.length > 0
-        && sheetNames.length <= (this.config.maxWorkbookSheets ?? DEFAULT_CONFIG.maxWorkbookSheets)
         && sheetNames.every(name => typeof name === 'string' && name.length > 0)
         && new Set(sheetNames.map(name => name.toUpperCase())).size === sheetNames.length);
       if (parserFingerprint && result.parserFingerprint !== parserFingerprint) {
@@ -778,9 +779,9 @@ export class DocumentService {
           ...(isWorkbook(format) ? { workbookSchema: 1, selection, allWorksheets } : {}), readMaxLineLength: jobConfig.readMaxLineLength,
           ...(isPresentation(format) ? { ...(slidePages && { slidePages }), embeddedDepth: source.embedding?.depth ?? 0,
             maxEmbeddedDepth: jobConfig.maxEmbeddedDepth,
-            maxDocumentPages: jobConfig.maxDocumentPages, maxViewBytes: jobConfig.maxViewBytes, maxArtifactBytes: jobConfig.maxArtifactBytes,
-            maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels, maxImageDimension: jobConfig.maxImageDimension } : {}) }
-        : { renderDpi: jobConfig.renderDpi, maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels, maxImageDimension: jobConfig.maxImageDimension };
+            maxDocumentPages: jobConfig.maxDocumentPages, maxArtifactBytes: jobConfig.maxArtifactBytes,
+            maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels } : {}) }
+        : { renderDpi: jobConfig.renderDpi, maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels };
       const normalization = op === 'parse' && LEGACY[format] ? await this.officeFiles.health('normalize', signal) : undefined;
       const identity = { protocol: 2, security: this.securityIdentity(source), source: snapshot.hash, op, format, page: page ?? null, options: semanticOptions,
         ...(args.crop ? { crop: args.crop } : {}),
@@ -795,7 +796,7 @@ export class DocumentService {
           const boundParser = op === 'parse' ? args.parserFingerprint : undefined;
           const health: WorkerResult = isEbook(effectiveFormat) && (!options?.forPublication || !boundParser) ? await ebookHealth(jobConfig)
             : boundParser ? { parseFingerprint: boundParser, workbookFingerprint: boundParser }
-            : await worker.request('health', { config: jobConfig, format: effectiveFormat, recoveryMode, ...(op === 'render_page' ? { backend: 'rasterize' } : {}) }, { signal: sharedSignal, timeoutMs: this.config.metadataTimeoutMs });
+            : await worker.request('health', { config: jobConfig, format: effectiveFormat, recoveryMode, ...(op === 'render_page' ? { backend: 'rasterize' } : {}) }, { signal: sharedSignal, timeoutMs: this.config.totalTimeoutMs });
           const backendFingerprint = op === 'parse' ? effectiveFormat === 'xlsx' ? health.workbookFingerprint : health.parseFingerprint : health.renderFingerprint;
           if (typeof backendFingerprint !== 'string' || !backendFingerprint) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker did not report a backend fingerprint.');
           const key = fingerprint({ ...identity, backendFingerprint, ...(normalized ? { normalizedSha256: normalized.hash, normalizerFingerprint: normalized.manifest.normalizerFingerprint } : {}) });
@@ -806,7 +807,7 @@ export class DocumentService {
             await this.releaseIdlePdf();
             aborted(sharedSignal);
           }
-          const timeoutMs = op === 'parse' ? this.config.parseTimeoutMs : format === 'pdf' ? this.config.pdfPageRenderTimeoutMs : this.config.officeRenderTimeoutMs;
+          const timeoutMs = this.config.totalTimeoutMs;
           const result = isEbook(effectiveFormat)
             ? await this.ebookJobs.run(() => readEbook(snapshot.file, snapshot.outputDir!, effectiveFormat, jobConfig, sharedSignal, args.parserFingerprint, this.ebookThread, options?.forPublication), sharedSignal)
             : await worker.request(op, {
@@ -830,7 +831,7 @@ export class DocumentService {
           if (op === 'parse') {
             artifacts['document.json'] = await readArtifact(snapshot.outputDir, result.artifacts?.document, this.config.maxArtifactBytes);
             if (effectiveFormat !== 'xlsx') {
-              artifacts['view.txt'] = await readArtifact(snapshot.outputDir, result.artifacts?.view, this.config.maxViewBytes);
+              artifacts['view.txt'] = await readArtifact(snapshot.outputDir, result.artifacts?.view, this.config.maxArtifactBytes);
               artifacts['line-index.json'] = await readArtifact(snapshot.outputDir, result.artifacts?.index, this.config.maxArtifactBytes);
             }
             if (result.artifacts?.compatibilityAudit) artifacts['compatibility-audit.json'] = await readArtifact(snapshot.outputDir, result.artifacts.compatibilityAudit, this.config.maxArtifactBytes);
@@ -997,7 +998,7 @@ export class DocumentService {
       const health = await this.rendererWorker.request(
         'health',
         { config: jobConfig, format: 'pdf', backend: 'rasterize' },
-        { signal, timeoutMs: this.config.metadataTimeoutMs },
+        { signal, timeoutMs: this.config.totalTimeoutMs },
       );
       const backendFingerprint = health.renderFingerprint;
       if (typeof backendFingerprint !== 'string' || !backendFingerprint) {
@@ -1049,8 +1050,7 @@ export class DocumentService {
         const pending = this.flights.run(batchKey, async sharedSignal => {
           owned = true;
           try {
-            const countHint = isOpenPages(pagesToRender) ? maxImages : pagesToRender.length;
-            const timeoutMs = Math.min(this.config.totalTimeoutMs, Math.max(this.config.pdfPageRenderTimeoutMs * countHint, this.config.officeRenderTimeoutMs));
+            const timeoutMs = this.config.totalTimeoutMs;
             const result = await this.rendererWorker.request('render_pages', {
               source: snapshot.file,
               outputDir: snapshot.outputDir,
@@ -1471,7 +1471,7 @@ export class DocumentService {
       const health = await this.rangeRenderer.health(signal);
       const key = fingerprint({ protocol: 3, op: WORKSHEET_REVEAL_SCHEMA, inputPolicy: 'source-content-1', security: this.securityIdentity(args.source), source: snapshot.hash, format: args.format,
         selection, renderer: health.fingerprint, generation: health.generation, dpi: args.dpi ?? this.config.renderDpi, imageLimits: args.imageLimits ?? {},
-        maxImageBytes: this.config.maxImageBytes, maxImagePixels: this.config.maxImagePixels, maxImageDimension: this.config.maxImageDimension });
+        maxImageBytes: this.config.maxImageBytes, maxImagePixels: this.config.maxImagePixels });
       const pending = this.flights.run(key, async sharedSignal => {
         owned = true;
         try {

@@ -141,7 +141,7 @@ async function readOpcCoreTitle(archive: XlsxZip, config: DocumentConfig): Promi
   try {
     const root = await readXmlTree(
       archive.read(corePart, Math.min(size, MAX_CORE_XML_BYTES)),
-      new XmlBudget(pptxFailures, 256, Math.min(config.maxXmlDepth ?? 64, 32), 4096),
+      new XmlBudget(pptxFailures, 256, Math.min(config.maxNestingDepth ?? 64, 32), 4096),
     );
     const stack = [root];
     while (stack.length) {
@@ -171,10 +171,10 @@ async function zipPayload(
   const { format, part } = identified;
   let valid = false, observed = 0;
   const sheetNames: string[] = [];
-  const maxNodes = format === 'xlsx' ? Math.min(config.maxXmlNodes ?? 2000, 2000) : 1;
+  const maxNodes = format === 'xlsx' ? 2000 : 1;
   try {
     await readXml(archive.read(part, config.maxUncompressedBytes ?? DEFAULT_CONFIG.maxUncompressedBytes),
-      new XmlBudget(pptxFailures, maxNodes, config.maxXmlDepth, 64 * 1024), {
+      new XmlBudget(pptxFailures, maxNodes, config.maxNestingDepth, 64 * 1024), {
         open(node) {
           if (!valid) {
             valid = format === 'docx' ? isWord(node, 'document') : format === 'pptx' ? isXml(node, P, 'presentation')
@@ -194,7 +194,7 @@ async function zipPayload(
         },
       }, bytes => {
         observed += bytes;
-        if (observed > (config.maxXmlBytes ?? DEFAULT_CONFIG.maxXmlBytes)) pptxFailures.tooLarge('Embedded Office main XML header exceeds its byte budget.');
+        if (observed > (config.maxUncompressedBytes ?? DEFAULT_CONFIG.maxUncompressedBytes)) pptxFailures.tooLarge('Embedded Office main XML header exceeds its byte budget.');
       });
   } catch (error) {
     if (!valid || !(error instanceof DocumentError) || error.code !== 'DOCUMENT_TOO_LARGE') throw error;
@@ -229,8 +229,8 @@ function cfbFormat(
         ...(summary?.seriesLabels.length ? { seriesLabels: summary.seriesLabels } : {}),
       };
     }
-    inspectBiff(stream, config.maxWorkbookSheets);
-    sheetNames = inspectBiffSheetNames(stream, config.maxWorkbookSheets);
+    inspectBiff(stream, Number.MAX_SAFE_INTEGER);
+    sheetNames = inspectBiffSheetNames(stream, Number.MAX_SAFE_INTEGER);
   } else {
     const stream = file.stream('PowerPoint Document');
     if (!stream) throw missing();

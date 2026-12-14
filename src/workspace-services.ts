@@ -1,6 +1,6 @@
 import type { DocumentConfig, PartialDocumentConfig, ServiceDependencies, ServiceArgs } from './service-types.js';
 import { resolve } from 'node:path';
-import { resolveConfig } from './config.js';
+import { resolveConfig, resolveDecodedStateCacheChars } from './config.js';
 import { DocumentService } from './document-service.js';
 import { DecodedStates } from './decoded-states.js';
 import { workspacePaths } from './paths.js';
@@ -13,7 +13,7 @@ export class WorkspaceServices {
   config: DocumentConfig; dependencies: WorkspaceDependencies; services: Map<string, DocumentService>; closed: boolean;
   constructor(config: PartialDocumentConfig, dependencies: WorkspaceDependencies = {}) {
     this.config = resolveConfig(config);
-    this.dependencies = { ...dependencies, decodedStates: dependencies.decodedStates ?? new DecodedStates(this.config.decodedStateCacheChars) };
+    this.dependencies = { ...dependencies, decodedStates: dependencies.decodedStates ?? new DecodedStates(resolveDecodedStateCacheChars(this.config.workerIdleMemoryMb)) };
     this.services = new Map();
     this.closed = false;
   }

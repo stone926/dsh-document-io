@@ -9,7 +9,7 @@ import { ebookImageRangeSize, type EbookImageOriginal } from './ebook-image-sour
 import { inspectOriginalImage, type OriginalImageInfo } from './original-image.js';
 import type { PreparedPicture } from './resource-types.js';
 
-export const ebookAssetByteLimit = (name: string, config: DocumentConfig) => name.endsWith('.css') ? config.maxXmlBytes : /\.original\.(?:mp3|mp4|m4a|ogg|ogv|webm|wav)$/.test(name) ? ebookMediaByteBudget(config) : config.maxImageBytes;
+export const ebookAssetByteLimit = (name: string, config: DocumentConfig) => name.endsWith('.css') ? config.maxArtifactBytes : /\.original\.(?:mp3|mp4|m4a|ogg|ogv|webm|wav)$/.test(name) ? ebookMediaByteBudget(config) : config.maxImageBytes;
 
 export async function loadEbookAssets(manifestBytes: Buffer, read: (name: string) => Promise<Buffer>, config: DocumentConfig, source?: { size: number; format: string; snapshotBytes?: () => Promise<Buffer> }): Promise<Record<string, Buffer>> {
   const fail = (): never => { throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid electronic book image artifact inventory.'); };
@@ -61,8 +61,7 @@ export async function loadEbookAssets(manifestBytes: Buffer, read: (name: string
   for (const asset of manifest.assets) {
     verify(asset.originalPath);
     const original = await load(asset.originalPath, asset.sourceSha256, asset.originalBytes);
-    const maxDimension = config.maxImageDimension ?? DEFAULT_CONFIG.maxImageDimension;
-    if (asset.normalizationDeferred && (!Number.isSafeInteger(asset.width) || !Number.isSafeInteger(asset.height) || !asset.width || !asset.height || asset.width * asset.height > config.maxImagePixels || Math.max(asset.width, asset.height) > maxDimension)) fail();
+    if (asset.normalizationDeferred && (!Number.isSafeInteger(asset.width) || !Number.isSafeInteger(asset.height) || !asset.width || !asset.height || asset.width * asset.height > config.maxImagePixels)) fail();
     if (asset.originalMediaType !== undefined) {
       if (asset.originalMediaType !== asset.sourceMimeType || !asset.normalizationDeferred || asset.dependencies?.length) fail();
       const image = originalImages.get(asset.originalPath) ?? inspectOriginalImage(original, config, asset.originalMediaType);
@@ -74,7 +73,7 @@ export async function loadEbookAssets(manifestBytes: Buffer, read: (name: string
     if (asset.pngPath) {
       verify(asset.pngPath);
       const png = await load(asset.pngPath, asset.pngSha256!, asset.pngBytes);
-      if (png.length < 24 || png.toString('hex', 0, 8) !== '89504e470d0a1a0a' || png.readUInt32BE(16) !== asset.width || png.readUInt32BE(20) !== asset.height || !asset.width || !asset.height || asset.width * asset.height > config.maxImagePixels || Math.max(asset.width, asset.height) > maxDimension) fail();
+      if (png.length < 24 || png.toString('hex', 0, 8) !== '89504e470d0a1a0a' || png.readUInt32BE(16) !== asset.width || png.readUInt32BE(20) !== asset.height || !asset.width || !asset.height || asset.width * asset.height > config.maxImagePixels) fail();
     }
     for (const dependency of asset.dependencies ?? []) {
       verify(dependency.originalPath);

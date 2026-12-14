@@ -1,3 +1,4 @@
+import { DEFAULT_HOST_MAX_READ_IMAGES } from './config.js';
 import { jsonLines, resourceDigest } from './resource-payloads.js';
 import type { DocumentService } from './document-service.js';
 import { withRecoveryMode } from './recovery-policy.js';
@@ -118,7 +119,7 @@ export class DocumentResources {
   constructor(service: DocumentService, decodedStates?: import('./decoded-states.js').DecodedStates) {
     this.service = service;
     this.config = service.config;
-    this.registry = new ResourceRegistry(service.workspace, this.config.maxArtifactBytes, this.config.lockTimeoutMs, decodedStates, this.config.maxInputBytes, this.config.resourceStoreMaxBytes);
+    this.registry = new ResourceRegistry(service.workspace, this.config.maxArtifactBytes, this.config.totalTimeoutMs, decodedStates, this.config.maxInputBytes, this.config.cacheMaxBytes);
     this.flights = new SingleFlight(this.config.maxQueuedJobs + 1);
     this.health = new Map();
     this.word = new WordResources(this);
@@ -140,7 +141,7 @@ export class DocumentResources {
     return projectReading(this, state, parsed, pictureResources, prefix, undefined, embedded);
   }
   private assertReadingPolicy(state: ResourceState) {
-    if (state.recipe.lineWidth !== this.config.readMaxLineLength || JSON.stringify(state.recipe.grid) !== JSON.stringify(this.config.grid)) {
+    if (state.recipe.lineWidth !== this.config.readMaxLineLength) {
       fail('RESOURCE_RECIPE_CHANGED', 'The frozen reading policy differs from this deployment. Read the native path to establish a new representation.');
     }
   }
@@ -270,7 +271,7 @@ export class DocumentResources {
             uri,
             '',
             Boolean(provenance),
-            this.config.maxDefinedNamesInIndex,
+            Number.MAX_SAFE_INTEGER,
           ));
         } else if (presentation) {
           this.registry.publish(current, 'index.txt', buildPresentationIndex(
@@ -629,10 +630,10 @@ export class DocumentResources {
       fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks have no fixed physical page numbers. Read an embedded image URI returned by the reading view.');
     }
     const baseMaxImages = args.modelRead
-      ? this.config.maxReadImages
+      ? (args.imageLimits?.maxImagesPerMessage ?? DEFAULT_HOST_MAX_READ_IMAGES)
       : (typeof args.maxImages === 'number'
         ? Math.min(this.config.maxDocumentPages, args.maxImages)
-        : this.config.maxReadImages);
+        : this.config.maxDocumentPages);
     const maxImages = Math.min(
       baseMaxImages,
       args.maxImages ?? baseMaxImages,

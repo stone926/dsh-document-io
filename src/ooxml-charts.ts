@@ -437,7 +437,7 @@ function extractTxTitle(
     const f = child(child(tx, CX, 'txData'), CX, 'f')?.text?.trim();
     return (f && resolveFormula?.(f, 16)?.values[0]?.trim()) || '';
   }
-  return cachedPoints(tx, DEFAULT_CONFIG.maxChartCells, false, resolveFormula)?.points.values.get(0)?.trim() ?? '';
+  return cachedPoints(tx, Number.MAX_SAFE_INTEGER, false, resolveFormula)?.points.values.get(0)?.trim() ?? '';
 }
 
 function extractChartAxes(plot: XmlNode | undefined): OoxmlChartAxisInfo[] {
@@ -767,7 +767,7 @@ export function formatOoxmlChartSummary(
 }
 
 export function ooxmlChartData(root: XmlNode, options: OoxmlChartOptions = {}): OoxmlChartData | undefined {
-  const maxCells = positiveConfigValue(options.maxChartCells, DEFAULT_CONFIG.maxChartCells);
+  const maxCells = positiveConfigValue(options.maxChartCells, Number.MAX_SAFE_INTEGER);
   const date1904 = options.date1904 === true;
   const resolveFormula = options.resolveFormula;
 

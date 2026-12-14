@@ -482,7 +482,7 @@ test('whole-document failure never publishes a prefix; an explicit retry and ima
 
 test('a root byte cap cannot make an independently selected page inaccessible', async t => {
   const { worker, workspace, args } = await setup(t);
-  const bounded = new DocumentService({ maxViewBytes: 45 }, { workspace, officeWorker: worker, pdfTextWorker: worker, rendererWorker: worker }); t.after(() => bounded.close());
+  const bounded = new DocumentService({ maxArtifactBytes: 2800 }, { workspace, officeWorker: worker, pdfTextWorker: worker, rendererWorker: worker }); t.after(() => bounded.close());
   await assert.rejects(bounded.readResource(args));
   const second = await bounded.readResource({ ...args, page: 2 });
   assert.ok(second.lines.some(line => line.text.includes('Source page 2')));

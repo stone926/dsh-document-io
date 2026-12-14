@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolveConfig } from '../dist/config.js';
+import { DEFAULT_HOST_MAX_READ_IMAGES, resolveConfig } from '../dist/config.js';
 import { assertDocioRead } from '../dist/contracts.js';
 import { diagnosticText, diagnosticWriter } from '../dist/diagnostic-text.js';
 import { validateExportOptions } from '../dist/export/plan.js';
@@ -88,8 +88,8 @@ test('a long location summary never enters a selector, including root summaries 
   const text = formatNoteLines(resultNotes(alerts, 'pdf')).join('\n');
   assert.match(text, /\+\d+ more.*first batch/u);
   const [selector] = selectors(text);
-  assert.deepEqual(selector.split(',').map(Number), indices.slice(0, caps.maxReadImages));
-  assert.equal(parseReadRequest({ file_path: root, view: 'image', pages: selector }, caps).pagesSelection.length, caps.maxReadImages);
+  assert.deepEqual(selector.split(',').map(Number), indices.slice(0, DEFAULT_HOST_MAX_READ_IMAGES));
+  assert.equal(parseReadRequest({ file_path: root, view: 'image', pages: selector }, caps).pagesSelection.length, DEFAULT_HOST_MAX_READ_IMAGES);
 });
 
 test('real indexed routes share an exact list only inside the window. Delivery covers subsets and expires by version', async () => {
@@ -188,7 +188,7 @@ test('export keeps warnings and limits image suggestions to unseen pages at the 
   const { pdfDocumentBytes } = await import('./pdf-native-fixture.js');
   const { join } = await import('node:path');
   const { writeFile } = await import('node:fs/promises');
-  const h = await hostHarness(t, { config: { maxReadImages: 1 } });
+  const h = await hostHarness(t, { attachmentConfig: { maxImagesPerMessage: 1 } });
   const file_path = 'scan.pdf';
   const file = join(h.directory, file_path);
   await writeFile(file, pdfDocumentBytes([[], [], ['Body']]));

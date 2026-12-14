@@ -333,7 +333,7 @@ test('semantic annotation tables expose their cell text and table resource in pu
 });
 
 test('ebook table rows preserve explicit breaks and cut whole picture and annotation markers', async t => {
-  const prefix = 'x'.repeat(972);
+  const prefix = 'x'.repeat(1940);
   const picture = '[figure body/figures/1/image.png; alt="Description of a butterfly wing"]';
   const note = '[note: seasonal pattern in the wings]';
   const chapter = '<table><tr><td>North<br/>South<br/></td><td>A &lt;br&gt; B</td></tr></table>'
@@ -371,7 +371,7 @@ test('pictures hidden by cell previews remain related to their own row and resol
     + '</table><table>' + row(['First line<br/>' + img('below break')])
     + row(['Next']).repeat(40) + row([img('beyond table preview')]) + '</table>';
   const { root, route, read, service, args } = await setup(t, [chapter], { 'OPS/wing.png': png },
-    { grid: { maxCellCharacters: 96 } });
+    { readMaxLineLength: 160 });
   const aliases = [1, 2, 3, 4].map(index => route('body/figures/' + index + '/image.png'));
   for (const resource of [root.resourceUri, route('sections/1/reading.txt'), route('body/tables/1/grid.txt')]) {
     const full = await read(resource);

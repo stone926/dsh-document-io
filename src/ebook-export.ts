@@ -34,7 +34,7 @@ function contentsTree(entries: readonly EbookNavigationEntry[]): ContentsItem[] 
   }
   return roots;
 }
-type ExportConfig = Pick<DocumentConfig, 'maxArtifactBytes' | 'maxXmlBytes' | 'maxArchiveEntries'> & Partial<Pick<DocumentConfig, 'maxImageBytes' | 'maxImagePixels' | 'maxImageDimension'>>;
+type ExportConfig = Pick<DocumentConfig, 'maxArtifactBytes' | 'maxArchiveEntries'> & Partial<Pick<DocumentConfig, 'maxImageBytes' | 'maxImagePixels' | 'maxUncompressedBytes'>>;
 const digest = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 const escape = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 const attr = (node: Element, name: string) => node.attrs.find(item => item.name === name)?.value ?? '';
@@ -84,7 +84,7 @@ function sectionHtml(section: EbookSection) {
 export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookImageManifest | undefined, artifacts: Record<string, Buffer>, config: ExportConfig, options: { signal?: AbortSignal; renderImage?: (bytes: Buffer, dependencies: Record<string, Buffer>) => Promise<Buffer> } = {}): Promise<EbookHtmlExport> {
   aborted(options.signal);
   const maxBytes = positiveConfigValue(config.maxArtifactBytes, DEFAULT_CONFIG.maxArtifactBytes);
-  const maxXml = positiveConfigValue(config.maxXmlBytes, DEFAULT_CONFIG.maxXmlBytes);
+  const maxXml = positiveConfigValue(config.maxUncompressedBytes, maxBytes);
   const maxCount = positiveConfigValue(config.maxArchiveEntries, DEFAULT_CONFIG.maxArchiveEntries);
   if (raw.sections.length > maxCount) limit('Electronic book export section count exceeds its budget.');
   const result: EbookHtmlExport = { main: 'index.html', files: [], assetFiles: [], issues: [], chaptersEvidence: {} };
@@ -188,7 +188,7 @@ export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookIm
       if (bytes && digest(bytes) === dependency.sourceSha256) dependencyBytes[dependency.reference ?? dependency.source] = bytes;
     }
     try {
-      const png = options.renderImage ? await options.renderImage(original, dependencyBytes) : (await normalizeEbookImage(original, { maxImageBytes: Math.min(config.maxImageBytes ?? DEFAULT_CONFIG.maxImageBytes, maxBytes), maxImagePixels: config.maxImagePixels ?? DEFAULT_CONFIG.maxImagePixels, maxImageDimension: config.maxImageDimension ?? DEFAULT_CONFIG.maxImageDimension }, { dependencies: dependencyBytes })).bytes;
+      const png = options.renderImage ? await options.renderImage(original, dependencyBytes) : (await normalizeEbookImage(original, { maxImageBytes: Math.min(config.maxImageBytes ?? DEFAULT_CONFIG.maxImageBytes, maxBytes), maxImagePixels: config.maxImagePixels ?? DEFAULT_CONFIG.maxImagePixels }, { dependencies: dependencyBytes })).bytes;
       aborted(options.signal);
       normalized.set(normalizationKey(asset), png);
       addAsset(`${digest(png)}.png`, png);

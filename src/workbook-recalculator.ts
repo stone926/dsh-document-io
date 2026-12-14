@@ -89,9 +89,9 @@ export async function recalculateWorkbookFile(
       : snapshot;
     const inspection = sourceFormat === 'xlsx'
       ? await service.workbookWorker.request('inspect', { source: prepared.file, format: 'xlsx', config: service.config },
-          { signal: activeSignal, timeoutMs: service.config.metadataTimeoutMs })
+          { signal: activeSignal, timeoutMs: service.config.totalTimeoutMs })
       : await service.inspectWorker(sourceFormat).request('inspect', { source: prepared.file, format: sourceFormat, config: service.config },
-          { signal: activeSignal, timeoutMs: service.config.metadataTimeoutMs });
+          { signal: activeSignal, timeoutMs: service.config.totalTimeoutMs });
     aborted(activeSignal);
     const { bytes: output, missingFonts } = await service.officeFiles.run({
       operation: 'recalculate',
@@ -122,7 +122,7 @@ export async function recalculateWorkbookFile(
       const outputPath = join(snapshot.directory, `recalculated-${targetFormat}.xlsx`);
       await writeFile(outputPath, output, { flag: 'wx', mode: 0o600, signal: activeSignal });
       const outputInspection = await service.workbookWorker.request('inspect', { source: outputPath, format: 'xlsx', config: service.config },
-        { signal: activeSignal, timeoutMs: service.config.metadataTimeoutMs });
+        { signal: activeSignal, timeoutMs: service.config.totalTimeoutMs });
       outputWarnings = outputInspection.warnings ?? [];
     }
     await service.officeFiles.assertGeneration('recalculate', health.generation, activeSignal);
@@ -179,7 +179,7 @@ export async function recalculateWorkbook(service: DocumentService, source: Sour
     await writeFile(outputPath, recalculated.bytes, { flag: 'wx', mode: 0o600, signal: activeSignal });
     const result = await worker.request('parse', { source: outputPath, outputDir: snapshot.outputDir, format: 'xlsx',
       ...(normalizedSelection ? { selection: normalizedSelection } : {}), valueOrigin: 'normalized-file', config: service.config, recoveryMode },
-    { signal: activeSignal, timeoutMs: service.config.parseTimeoutMs });
+    { signal: activeSignal, timeoutMs: service.config.totalTimeoutMs });
     aborted(activeSignal);
     const artifacts = {
       'document.json': await readArtifact(snapshot.outputDir!, result.artifacts?.document, service.config.maxArtifactBytes),

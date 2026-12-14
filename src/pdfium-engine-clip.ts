@@ -82,7 +82,7 @@ export function rasterAlphaBounds([left, top, right, bottom]: PdfiumBox, placeme
 }
 
 export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr, crop: PdfiumBox, rotation: number,
-  collectRules: boolean, visitor?: PdfiumPaintVisitor, maxImages = DEFAULT_CONFIG.maxPdfPageImages,
+  collectRules: boolean, visitor?: PdfiumPaintVisitor, maxImages = Number.MAX_SAFE_INTEGER,
   onImage?: (object: Ptr, ordinal: number) => void) {
   const { api } = runtime;
   const pageBox = displayBox(crop[0], crop[3], crop[2], crop[1], crop, rotation);

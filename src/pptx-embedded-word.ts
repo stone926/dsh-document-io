@@ -121,7 +121,7 @@ export class PptxEmbeddedWords {
   constructor(private readonly pkg: PptxPackage, private readonly config: DocumentConfig, private readonly signal?: AbortSignal) {}
 
   private admit(warnings: Set<string>): number | undefined {
-    const maxObjects = this.config.maxWordObjects ?? DEFAULT_CONFIG.maxWordObjects;
+    const maxObjects = Number.MAX_SAFE_INTEGER;
     const maxEmbeddings = this.config.maxArchiveEntries ?? DEFAULT_CONFIG.maxArchiveEntries;
     if (this.attempts >= maxEmbeddings || this.objects >= maxObjects) {
       warnings.add('PPTX_EMBEDDED_WORD_LIMIT: embedded Word extraction reached the presentation budget.');
@@ -174,7 +174,7 @@ export class PptxEmbeddedWords {
     this.bytes += size;
     const limits = {
       ...config, maxInputBytes: limit,
-      maxImageDimension: config.maxImageDimension ?? DEFAULT_CONFIG.maxImageDimension, maxWordObjects: maxObjects,
+      maxWordObjects: maxObjects,
     };
     try {
       const { buildWordGraph } = await import('./word-graph-build.js');

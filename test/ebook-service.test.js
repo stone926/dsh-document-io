@@ -133,9 +133,9 @@ test('ebook worker queue waits for cleanup, bounds admission and removes cancele
 
 test('an ebook timeout does not freeze a failure into subsequent reads', async t => {
   const { service, args } = await setup(t);
-  service.config.parseTimeoutMs = 1;
+  service.config.totalTimeoutMs = 1;
   await assert.rejects(service.readResource(args), error => error.code === 'DOCUMENT_TIMEOUT' && error.retryable);
-  service.config.parseTimeoutMs = 30000;
+  service.config.totalTimeoutMs = 30000;
   const result = await service.readResource(args);
   assert.ok(result.lines.some(line => line.text.includes('第一章')));
 });

@@ -14,7 +14,7 @@ import { fixtureWorkbook } from '../scripts/fixture-workbook.mjs';
 import { sessionHostHarness } from './host-document-fixture.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';
 
-const createLoggedHost = (t, configOverrides = {}) => sessionHostHarness(t, { configOverrides, prefix: 'docio-pdd-', logged: true });
+const createLoggedHost = (t, configOverrides = {}, attachmentConfig = {}) => sessionHostHarness(t, { configOverrides, attachmentConfig, prefix: 'docio-pdd-', logged: true });
 
 test('unit text leaf resolves to sibling image, non-main leaves preserve unit, and conflict hints preserve valid options', () => {
   const caps = resolveAdapterCaps({});
@@ -315,7 +315,7 @@ test('directory export receipt avoids repeating the long directory prefix while 
 });
 
 test('page searches summarize sparse empty runs and suggest only a runnable batch of still-unseen images', async t => {
-  const { workspace, makeAgent, callTool } = await createLoggedHost(t, { maxReadImages: 2, renderDpi: 72 });
+  const { workspace, makeAgent, callTool } = await createLoggedHost(t, { renderDpi: 72 }, { maxImagesPerMessage: 2 });
   await writeFile(join(workspace, 'many.pdf'), pdfDocumentBytes(
     Array.from({ length: 19 }, (_, i) => i % 2 ? ['body ' + i] : [])));
   const agent = makeAgent('many-scans');

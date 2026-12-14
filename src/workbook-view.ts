@@ -58,7 +58,7 @@ export async function renderWorksheetView(owner: WorkbookSelectionResources, bou
   if (selections.length > maxImages) fail('TOO_LARGE', 'Select fewer worksheet areas to stay within the image count limit.');
   const items: RenderBatchResult['items'] = [];
   const missingFonts = new Set<string>();
-  let remaining = args.maxTotalImageBytes ?? owner.config.maxReadImageBytes;
+  let remaining = args.maxTotalImageBytes ?? owner.config.maxArtifactBytes;
   for (const selection of selections) {
     if (remaining < 1 || items.length >= maxImages) fail('TOO_LARGE', 'The worksheet renders exceed the image budget.');
     const batch = await owner.service.renderWorksheetAreas({ ...bound.args, selection, worksheetReferences: undefined,

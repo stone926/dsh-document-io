@@ -1,4 +1,3 @@
-import { DEFAULT_CONFIG } from './config.js';
 import type { OoxmlDiagramOutline } from './ooxml-diagrams.js';
 
 export interface MermaidProjectionLimits {
@@ -18,9 +17,9 @@ export interface ExplicitGraphEdge {
 
 function resolveMermaidLimits(limits: MermaidProjectionLimits = {}) {
   return {
-    maxNodes: limits.mermaidMaxNodes ?? DEFAULT_CONFIG.mermaidMaxNodes,
-    maxEdges: limits.mermaidMaxEdges ?? DEFAULT_CONFIG.mermaidMaxEdges,
-    maxNodeChars: limits.mermaidMaxNodeChars ?? DEFAULT_CONFIG.mermaidMaxNodeChars,
+    maxNodes: limits.mermaidMaxNodes ?? Number.MAX_SAFE_INTEGER,
+    maxEdges: limits.mermaidMaxEdges ?? Number.MAX_SAFE_INTEGER,
+    maxNodeChars: limits.mermaidMaxNodeChars ?? Number.MAX_SAFE_INTEGER,
   };
 }
 

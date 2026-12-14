@@ -75,18 +75,15 @@ function parseReference(raw: unknown, maxCells: number): WorksheetReference {
   return axis ? { sheet, axis } : { sheet, range: closedRange(address, maxCells).address };
 }
 
-export function parseReferences(input: string | string[], caps: Pick<AdapterCaps, 'maxWorkbookSheets' | 'maxRangeCells'>): WorksheetReference[] {
+export function parseReferences(input: string | string[], caps: Pick<AdapterCaps, 'maxRangeCells'>): WorksheetReference[] {
   const values = Array.isArray(input) ? input : [input];
   const unique = new Map<string, WorksheetReference>();
-  const sheets = new Set<string>();
   let fixedCells = 0;
   for (const raw of values) {
     const ref = parseReference(raw, caps.maxRangeCells);
     const key = formatReference(ref);
     if (unique.has(key)) continue;
     if (ref.sheet) {
-      sheets.add(ref.sheet);
-      if (sheets.size > caps.maxWorkbookSheets) invalid('range-invalid', 'Too many worksheets (maximum ' + caps.maxWorkbookSheets + ')');
       if (ref.range) fixedCells += closedRange(ref.range, caps.maxRangeCells).cells;
       checkAreaBudget(fixedCells, caps.maxRangeCells);
     }

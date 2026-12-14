@@ -7,7 +7,7 @@ import { standardWmfFrame } from './office-metafile-wmf-frame.js';
 import { pngAnimation } from './png-animation.js';
 import { requireSharp, SHARP_UNAVAILABLE } from './sharp-runtime.js';
 
-export interface StaticImageLimits { maxImagePixels: number; maxImageDimension: number }
+export interface StaticImageLimits { maxImagePixels: number; maxImageDimension?: number }
 
 export type StaticImageBackend = 'sharp' | 'bmp' | 'windows-gdiplus' | 'metafile-svg';
 export type MetafileRendererOption = boolean | 'windows-gdiplus' | 'metafile-svg';
@@ -44,7 +44,8 @@ function invalid(message: string, stage: 'identify' | 'decode' = 'identify', rea
 }
 
 function checkBudget(width: number, height: number, limits: StaticImageLimits): void {
-  if (width <= 0 || height <= 0 || width * height > limits.maxImagePixels || Math.max(width, height) > limits.maxImageDimension) {
+  const maxDimension = limits.maxImageDimension ?? 65535;
+  if (width <= 0 || height <= 0 || width * height > limits.maxImagePixels || Math.max(width, height) > maxDimension) {
     throw new OverBudget(BUDGET_MESSAGE);
   }
 }
@@ -55,7 +56,8 @@ function roundHalfEven(value: number): number {
 }
 
 function fitBudget(requested: readonly [number, number], limits: StaticImageLimits): [number, number] {
-  const { maxImagePixels: pixels, maxImageDimension: dimension } = limits;
+  const pixels = limits.maxImagePixels;
+  const dimension = limits.maxImageDimension ?? 65535;
   if (pixels < 1 || dimension < 1) throw new OverBudget(BUDGET_MESSAGE);
   const factor = Math.min(1, dimension / Math.max(...requested), Math.sqrt(pixels / (requested[0] * requested[1])));
   const size: [number, number] = [Math.max(1, Math.trunc(requested[0] * factor)), Math.max(1, Math.trunc(requested[1] * factor))];

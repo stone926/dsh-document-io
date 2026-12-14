@@ -30,7 +30,7 @@ import type { XmlNode, XmlVisit } from './word-xml.js';
 import { DocumentError, MEMORY_EXHAUSTED } from './errors.js';
 
 export type WordBuildLimits = WordPackageLimits & WordImageLimits & {
-  maxWordObjects: number;
+  maxWordObjects?: number;
   maxChartCells?: number;
   maxChartFallbackBytes?: number;
   maxDiagramNodes?: number;
@@ -565,14 +565,10 @@ async function materializeWordChartsAndDiagrams(
         job.part,
         readWordChartEmbeddedWorkbook,
         {
-          maxChartFallbackBytes: limits.maxChartFallbackBytes,
-          maxChartCells: limits.maxChartCells,
-          maxXmlBytes: limits.maxXmlBytes,
-          maxXmlDepth: limits.maxXmlDepth,
-          maxXmlNodes: limits.maxXmlNodes,
-          maxXmlTextChars: limits.maxXmlTextChars,
+          maxNestingDepth: limits.maxNestingDepth,
           maxArchiveEntries: limits.maxArchiveEntries,
           maxUncompressedBytes: limits.maxUncompressedBytes,
+          maxArtifactBytes: limits.maxArtifactBytes,
         },
       );
       const title = ooxmlChartTitle(root, undefined, fallback.resolveFormula);
@@ -722,7 +718,7 @@ export async function readWordBodyBatches(pkg: WordPackage, options: Omit<WordBu
   sourceSha256: string, lineWidth: number,
   project: (graph: WordGraph, plain: PlainWordBodyBatch) => void): Promise<number | undefined> {
   const drawings = new WordDrawings(), plans = new Map<string, WordImagePlan>();
-  const builder = new WordGraphBuilder(pkg, options.origin, options.limits.maxWordObjects, drawings, false);
+  const builder = new WordGraphBuilder(pkg, options.origin, options.limits.maxWordObjects ?? Number.MAX_SAFE_INTEGER, drawings, false);
   const media = wordPackageMedia(pkg);
   const plain = new Map<number, string[]>();
   let paragraphs = 0, texts = 0, hasText = false;
@@ -802,7 +798,7 @@ export async function buildWordGraph(bytes: Buffer, options: WordBuildOptions, s
   const pkg = await WordPackage.open(bytes, options.limits, signal);
   const sourceSha256 = createHash('sha256').update(bytes).digest('hex');
   const drawings = new WordDrawings();
-  const builder = new WordGraphBuilder(pkg, options.origin, options.limits.maxWordObjects, drawings);
+  const builder = new WordGraphBuilder(pkg, options.origin, options.limits.maxWordObjects ?? Number.MAX_SAFE_INTEGER, drawings);
   await readContext(pkg, builder);
   const stream = new StoryStream(builder);
   await readBody(pkg, builder, stream, undefined, options.inspectBodyBlock);

@@ -6,8 +6,11 @@ import type { DocumentConfig } from './service-types.js';
 
 export interface EbookCssReference { source: string; href: string; section: number }
 interface CssTarget { source: string; kind: 'resource' | 'import'; urlSyntax: boolean }
-const MAX_SHEET_BYTES = 16 << 20, MAX_TOTAL_BYTES = 64 << 20, MAX_REFERENCES = 100_000, MAX_IMPORT_DEPTH = 32;
-type CssBudgetConfig = Partial<Pick<DocumentConfig, 'maxXmlBytes' | 'maxArtifactBytes' | 'maxXmlDepth' | 'maxXmlNodes'>>;
+const MAX_SHEET_BYTES = 16 << 20, MAX_TOTAL_BYTES = 64 << 20, MAX_REFERENCES = Number.MAX_SAFE_INTEGER, MAX_IMPORT_DEPTH = 32;
+type CssBudgetConfig = Partial<Pick<DocumentConfig, 'maxUncompressedBytes' | 'maxArtifactBytes' | 'maxNestingDepth'>> & {
+  maxXmlBytes?: number;
+  maxXmlNodes?: number;
+};
 const asciiWhitespace = (value: string | undefined) => value !== undefined && /^[\t\n\f\r ]$/.test(value);
 const trimAscii = (value: string) => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
 function budget(message: string): never { throw new DocumentError('DOCUMENT_TOO_LARGE', message, { backend: 'node-ebook-css' }); }
@@ -147,7 +150,7 @@ function targets(css: string, maxSheetBytes = MAX_SHEET_BYTES, maxReferences = M
 }
 
 export function ebookCssUrls(css: string, config?: CssBudgetConfig): string[] {
-  const maxSheetBytes = positiveConfigValue(config?.maxXmlBytes, MAX_SHEET_BYTES);
+  const maxSheetBytes = positiveConfigValue(config?.maxXmlBytes ?? config?.maxUncompressedBytes, MAX_SHEET_BYTES);
   const maxReferences = positiveConfigValue(config?.maxXmlNodes, MAX_REFERENCES);
   return targets(css, maxSheetBytes, maxReferences).filter(value => value.urlSyntax).map(value => value.source);
 }
@@ -189,10 +192,10 @@ export class EbookAssetInputs {
 }
 
 export function collectEbookCssReferences(document: { sections: readonly CssSection[] }, packageStyles: Map<string, string> = new Map(), config?: CssBudgetConfig): EbookCssReference[] {
-  const maxSheetBytes = positiveConfigValue(config?.maxXmlBytes, MAX_SHEET_BYTES);
+  const maxSheetBytes = positiveConfigValue(config?.maxXmlBytes ?? config?.maxUncompressedBytes, MAX_SHEET_BYTES);
   const maxTotalBytes = positiveConfigValue(config?.maxArtifactBytes, MAX_TOTAL_BYTES);
   const maxReferences = positiveConfigValue(config?.maxXmlNodes, MAX_REFERENCES);
-  const maxImportDepth = positiveConfigValue(config?.maxXmlDepth, MAX_IMPORT_DEPTH);
+  const maxImportDepth = positiveConfigValue(config?.maxNestingDepth, MAX_IMPORT_DEPTH);
   const found = new Map<string, EbookCssReference>(), parsed = new Map<string, CssTarget[]>(), visited = new Map<string, Set<string>>();
   let totalBytes = 0, visits = 0;
   const add = (value: string, href: string, section: number) => {

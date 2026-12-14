@@ -44,8 +44,8 @@ function chartIds(drawing: XmlNode): (string | undefined)[] {
 export async function readEmbeddedWorkbookCharts(archive: XlsxZip, main: string, config: DocumentConfig, reserve: (bytes: number) => boolean,
   signal?: AbortSignal): Promise<EmbeddedWorkbookCharts | undefined> {
   const budget = new WorkbookBudget(config, signal, true);
-  const maxChartSheets = config.maxWorkbookSheets;
-  const maxCharts = config.maxWorkbookObjects;
+  const maxChartSheets = Number.MAX_SAFE_INTEGER;
+  const maxCharts = Number.MAX_SAFE_INTEGER;
   const relationships = (part: string) => readRelationships(archive, part, budget, signal);
   const result: EmbeddedWorkbookCharts = { charts: [], unavailable: 0 };
 

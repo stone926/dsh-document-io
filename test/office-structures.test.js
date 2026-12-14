@@ -132,27 +132,6 @@ function buildCustomPptx({
   return Buffer.from(zipSync(entries));
 }
 
-test('DSH UI Config exposes all new Office enhancement limits with validation', () => {
-  const defaults = Config({});
-  assert.equal(defaults.maxChartFallbackBytes, 8 * 1024 * 1024);
-  assert.equal(defaults.maxAltChunkBytes, 2 * 1024 * 1024);
-  assert.equal(defaults.maxWorksheetRules, 5000);
-  assert.equal(defaults.maxDefinedNamesInIndex, 50);
-  assert.equal(defaults.connectorSnapToleranceEmu, 180000);
-  assert.equal(defaults.connectorLabelDistanceEmu, 270000);
-
-  const disabled = resolveConfig({
-    maxChartFallbackBytes: 0,
-    maxAltChunkBytes: 0,
-    maxDefinedNamesInIndex: 0,
-    connectorSnapToleranceEmu: 0,
-    connectorLabelDistanceEmu: 0,
-  });
-  assert.equal(disabled.maxChartFallbackBytes, 0);
-  assert.equal(disabled.connectorSnapToleranceEmu, 0);
-  assert.throws(() => resolveConfig({ maxWorksheetRules: 0 }), /positive safe integer/);
-});
-
 test('Uncached charts fall back to worksheet cells in Excel and embedded workbooks in PPTX', async t => {
   assert.deepEqual(parseChartFormulaRange("'Sales Q1'!$B$2:$B$4"), {
     sheet: 'Sales Q1',
@@ -196,11 +175,9 @@ test('Uncached charts fall back to worksheet cells in Excel and embedded workboo
   assert.deepEqual(parsedChart?.rows, [['Q1', '120'], ['Q2', '180']]);
 
   const workspace = await workspaceTemporary('dsh-gap-chart-fallback-');
-  const service = new DocumentService({ resourceNamespace: 'test-gap-chart' }, { workspace });
-  const serviceOff = new DocumentService({ resourceNamespace: 'test-gap-chart-off', maxChartFallbackBytes: 0 }, { workspace });
+  const service = new DocumentService({}, { workspace });
   t.after(async () => {
     await service.close();
-    await serviceOff.close();
     await rm(workspace, { recursive: true, force: true });
   });
 
@@ -250,12 +227,6 @@ test('Uncached charts fall back to worksheet cells in Excel and embedded workboo
   assert.match(text, /Q1/);
   assert.match(text, /210/);
   assert.match(text, /340/);
-
-  // Verify disabling fallback via UI config maxChartFallbackBytes=0 surfaces formula refs without reading workbook
-  const readOff = await serviceOff.readResource({ source: memorySource('chart-fallback-off.pptx', pptxBytes), format: 'pptx', limit: 200 });
-  const textOff = linesText(readOff);
-  assert.doesNotMatch(textOff, /from embedded workbook/);
-  assert.match(textOff, /refs: Data!\$B\$1/);
 
   // 2) End-to-end Excel worksheet cells fallback for uncached chart
   const xlFiles = unzipSync(new Uint8Array(embeddedBook));

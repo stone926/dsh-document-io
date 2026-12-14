@@ -80,7 +80,7 @@ test('every schema leaf is live, labeled and grouped exactly once, with a short 
   const source = initial();
   assert.equal(source.settings.size, expected.length);
   assert.equal(groups.length, new Set(groups.map(g => g.id)).size);
-  assert.ok(groups[0].sections.flatMap(s => s.fields).length <= 6);
+  assert.ok(groups[0].sections.flatMap(s => s.fields).length <= 8);
   for (const field of source.settings.values()) {
     assert.ok(field.label.zh && field.label.en && field.help && field.english);
     assert.equal(field.defaultValue, field.value);
@@ -90,7 +90,7 @@ test('every schema leaf is live, labeled and grouped exactly once, with a short 
     assert.equal(check(field, edit, 'zh').value, field.value);
     assert.equal(changes({ source, edits: new Map([[field.key, edit]]) }, 'zh').dirty.size, 0);
   }
-  const state = { status: 'ready', revision: 1, value: { ...DEFAULT_CONFIG, grid: {} } };
+  const state = { status: 'ready', revision: 1, value: { ...DEFAULT_CONFIG, readLimit: 'bad' } };
   assert.equal(readSnapshot(state, Config.toJSON()), undefined);
 });
 
@@ -111,20 +111,19 @@ test('schema bounds, units, safe integer precision, zero values, filtering, and 
   assert.equal(input('documentReadBytes', '1.5', 1024).value, 1536);
   assert.equal(input('workerIdleMs', '0.001', 1000).value, 1);
   assert.ok(input('workerIdleMs', '0.0001', 1000).error);
-  assert.ok(input('resourceNamespace', ' ').error);
   assert.ok(input('recoveryMode', 'bad').error);
   assert.equal(input('enableWorksheetRangeImages', 'false').value, false);
   const find = query => visibleGroups(source, 'common', query, new Set())
     .flatMap(g => g.sections.flatMap(s => s.fields.map(f => f.key)));
-  assert.deepEqual(find('GRID.maxCellCharacters'), ['grid.maxCellCharacters']);
-  assert.ok(find('超时 PDF').includes('pdfTextTimeoutMs'));
-  assert.deepEqual(find('arrow snap'), ['connectorSnapToleranceEmu']);
+  assert.deepEqual(find('readMaxLineLength'), ['readMaxLineLength']);
+  assert.ok(find('超时').includes('totalTimeoutMs'));
+  assert.deepEqual(find('工作表区域截图'), ['enableWorksheetRangeImages']);
   assert.deepEqual(find('noSuchSetting'), []);
-  const edits = new Map([['readLimit', { text: '0', factor: 1 }], ['grid.maxMergeChecks', { text: '8080', factor: 1 }]]);
+  const edits = new Map([['readLimit', { text: '0', factor: 1 }], ['maxNestingDepth', { text: '512', factor: 1 }]]);
   const { errors, operations, dirty } = changes({ source, edits }, 'en');
   assert.equal(errors.size, 1);
   assert.equal(dirty.size, 2);
-  assert.deepEqual(operations, [{ op: 'set', path: ['grid', 'maxMergeChecks'], value: 8080 }]);
+  assert.deepEqual(operations, [{ op: 'set', path: ['maxNestingDepth'], value: 512 }]);
   assert.equal(visibleGroups(source, 'modified', '', dirty).length, 2);
 });
 
@@ -164,7 +163,7 @@ test('real SettingsForms and Loader update and reset every field with revision c
   const edits = new Map();
   for (const [key, field] of original.settings) {
     const value = typeof field.value === 'number' ? field.value + 1
-      : key === 'recoveryMode' ? 'heuristic' : key === 'resourceNamespace' ? 'test-namespace' : false;
+      : key === 'recoveryMode' ? 'heuristic' : false;
     edits.set(key, { text: String(value), factor: 1 });
   }
   const { operations, errors } = changes({ source: original, edits }, 'zh');
@@ -181,9 +180,9 @@ test('real SettingsForms and Loader update and reset every field with revision c
     assert.equal(field.overridden, true);
     assert.equal(String(field.value), edits.get(key).text);
   }
-  assert.equal(currentConfig(live).grid.maxCellCharacters, DEFAULT_CONFIG.grid.maxCellCharacters + 1);
+  assert.equal(currentConfig(live).readMaxLineLength, DEFAULT_CONFIG.readMaxLineLength + 1);
   await assert.rejects(settings.mutate(label, operations, original.revision), { code: 'SETTINGS_CONFLICT' });
-  await assert.rejects(settings.mutate(label, [{ op: 'set', path: ['workerThreads'], value: -1 }], saved.revision));
+  await assert.rejects(settings.mutate(label, [{ op: 'set', path: ['pdfMaxWorkers'], value: -1 }], saved.revision));
   assert.equal(read().revision, saved.revision);
   await settings.mutate(label, changes(resetAll(saved), 'en').operations, saved.revision);
   assert.deepEqual(currentConfig(live), DEFAULT_CONFIG);

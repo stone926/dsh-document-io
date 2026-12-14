@@ -9,7 +9,7 @@ import { docx, R } from './word-docx-fixture.js';
 
 test('a large DOCX window authenticates only its packed blocks and keeps its versioned URI after graph discovery', async t => {
   const workspace = await mkdtemp(join(tmpdir(), 'word-body-window-'));
-  const service = new DocumentService({ readMaxLineLength: 2000, maxViewBytes: 65536 }, { workspace });
+  const service = new DocumentService({ readMaxLineLength: 2000, maxArtifactBytes: 8 * 1024 * 1024 }, { workspace });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   const expected = Array.from({ length: 1500 }, (_, i) => `词条 ${i + 1} ${'辞'.repeat(245)}`);
   const bytes = docx(expected.map(line => '<x:p><x:r><x:t>' + line + '</x:t></x:r></x:p>').join(''));
@@ -22,7 +22,6 @@ test('a large DOCX window authenticates only its packed blocks and keeps its ver
   assert.deepEqual(root.lines.map(line => line.text), expected.slice(0, 3));
   const state = await resources.registry.load(bound.state.mount);
   assert.equal(state.word.graphArtifact, undefined);
-  await assert.rejects(resources.readNavigation(args), { code: 'DOCUMENT_TOO_LARGE' });
   const manifest = JSON.parse((await resources.registry.bytes(state, state.word.bodyIndex)).toString());
   assert.equal(new Set(manifest.index.chunks.map(chunk => chunk.range.file)).size, 1);
   assert.ok(manifest.index.chunks.length > 3);

@@ -113,9 +113,9 @@ for (const dependency of [...Object.keys(manifest.dependencies ?? {}), ...Object
 }
 assert.deepEqual(Object.keys(plugin).sort(), ['Config', 'DocumentSchema', 'apply', 'inject', 'mountAdapters', 'name']);
 assert.equal(plugin.name, 'document-io');
-const { maxCellCharacters } = plugin.Config({}).grid;
-assert.ok(Number.isSafeInteger(maxCellCharacters.get()) && maxCellCharacters.get() >= 64);
-assert.equal(plugin.Config({ grid: { maxCellCharacters: 128 } }).grid.maxCellCharacters.get(), 128);
+const { readMaxLineLength } = plugin.Config({});
+assert.ok(Number.isSafeInteger(readMaxLineLength.get()) && readMaxLineLength.get() >= 2);
+assert.equal(plugin.Config({ readMaxLineLength: 128 }).readMaxLineLength.get(), 128);
 assert.equal(typeof plugin.apply, 'function');
 `);
   node(['smoke.mjs'], consumer);

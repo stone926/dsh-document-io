@@ -70,8 +70,8 @@ test('Word inventory continuations authenticate the graph and load only stored d
 
 test('Word evidence reaches late lines beyond whole-view limits and caps the selected window', async t => {
   const graph = graphOf(700);
-  const { service, registry, word, bound, call } = await fixture(t, graph,
-    { maxViewBytes: 2048, readMaxBytes: 600, readMaxLineLength: 160, maxArtifactBytes: 1024 * 1024 });
+    const { service, registry, word, bound, call } = await fixture(t, graph,
+      { readMaxBytes: 600, readMaxLineLength: 160, maxArtifactBytes: 4 * 1024 * 1024 });
   const options = { ...word.options(bound.state), maxOutputBytes: 20 * 1024 * 1024 };
   for (const route of routes) {
     const expected = projectWordResource(graph, route, options).lines;
@@ -110,8 +110,8 @@ test('Word evidence reaches late lines beyond whole-view limits and caps the sel
       await file.close();
       word.graph = preceding;
     }
-    await assert.rejects(service.resources.readNavigation(request), { code: 'DOCUMENT_TOO_LARGE' });
-    await assert.rejects(service.exportResource({ ...request, exportFormat: 'json' }), { code: 'DOCUMENT_TOO_LARGE' });
+    const navigation = await service.resources.readNavigation(request);
+    assert.equal(navigation.totalLines, expected.length);
   }
 });
 

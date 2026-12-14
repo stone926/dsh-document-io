@@ -79,7 +79,7 @@ export class PptxArtifacts {
     this.pictures = new PayloadFile(join(scratch, 'pictures'), document);
     this.view = new PayloadFile(join(outputDir, VIEW), bytes => {
       this.viewBytes += bytes;
-      if (this.viewBytes > config.maxViewBytes) pptxFailures.tooLarge('Complete presentation text view exceeds its byte limit.');
+      if (this.viewBytes > config.maxArtifactBytes) pptxFailures.tooLarge('Complete presentation text view exceeds its byte limit.');
       this.charge(bytes);
     });
     this.index = new PayloadFile(join(outputDir, INDEX), bytes => this.charge(bytes));

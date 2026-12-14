@@ -178,7 +178,7 @@ export async function portableResource(
   }
   if (raw?.sheets) {
     const body = exportWorkbookPortable(raw as WorkbookIR, {
-      ...owner.config.grid, selection: (raw as WorkbookIR).selection, maxRangeCells: owner.config.maxRangeCells,
+      maxCellCharacters: owner.config.readMaxLineLength, selection: (raw as WorkbookIR).selection, maxRangeCells: owner.config.maxRangeCells,
       maxExportBytes: owner.config.maxArtifactBytes,
     }, targetFormat);
     const tail = images.map(image => targetFormat === 'html' ? `\n${imageFigureHtml(image)}` : `\n\n${imageMarkdown(image)}\n`).join('');

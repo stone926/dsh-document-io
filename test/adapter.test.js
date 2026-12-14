@@ -286,10 +286,10 @@ test('live DocIO configuration reaches mounted tools and only renews changed dec
   const first = await select();
   assert.equal(first.isError, false, JSON.stringify(first.error));
   const current = h.owner.effectiveConfig;
-  const candidate = Config({ renderDpi: 72, grid: { maxCellCharacters: 456 } });
+  const candidate = Config({ renderDpi: 72, readMaxLineLength: 456 });
   updateVolatile(current.renderDpi, candidate.renderDpi);
-  updateVolatile(current.grid.maxCellCharacters, candidate.grid.maxCellCharacters);
-  h.owner.ctx.emit('loader/volatile-update', [['renderDpi'], ['grid', 'maxCellCharacters']]);
+  updateVolatile(current.readMaxLineLength, candidate.readMaxLineLength);
+  h.owner.ctx.emit('loader/volatile-update', [['renderDpi'], ['readMaxLineLength']]);
   const second = await select();
   assert.equal(second.isError, false, JSON.stringify(second.error));
   assert.ok(first.content[1].attachment.width > second.content[1].attachment.width);
@@ -709,12 +709,12 @@ test('document canonical schema, complete windows, safe envelope and descendant 
 });
 
 test('a continuation URI is resolved by the persistent registry and reauthorized through child FS scope', async t => {
-  const config = { documentReadBytes: 16384, resourceNamespace: 'test-local-v4', readMaxLineLength: 2000, renderDpi: 144, grid: {}, maxQueuedJobs: 2, maxArtifactBytes: 1024 * 1024, readMaxBytes: 51200, maxViewBytes: 1024 * 1024, readLimit: 2000 };
+  const config = { documentReadBytes: 16384, readMaxLineLength: 2000, renderDpi: 144, maxQueuedJobs: 2, maxArtifactBytes: 1024 * 1024, readMaxBytes: 51200, readLimit: 2000, totalTimeoutMs: 60000, cacheMaxBytes: 1024 * 1024 * 64, maxInputBytes: 1024 * 1024 };
   const h = await harness(t, {}, config);
   const filePath = join(h.directory, 'registry-source.pptx');
   await writeFile(filePath, 'PK fixture source');
   const sourceExec = { agent: h.main, signal: new AbortController().signal };
-  const { source } = await resolveSource(h.ctx, sourceExec, filePath, 1024, config.resourceNamespace);
+  const { source } = await resolveSource(h.ctx, sourceExec, filePath, 1024);
   const worker = { async request(op, _args) { assert.equal(op, 'health'); return { parseFingerprint: 'fixture-parser' }; } };
   const resourceService = {
     workspace: h.directory, config, officeWorker: worker,

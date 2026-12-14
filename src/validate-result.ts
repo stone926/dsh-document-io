@@ -37,7 +37,6 @@ function assertPngArtifact(bytes: Buffer | undefined, expectedWidth: unknown, ex
   requireProtocol(bytes.length >= 24 && bytes.subarray(0, 8).equals(PNG_SIGNATURE) && bytes.subarray(12, 16).toString() === 'IHDR');
   const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20);
   requireProtocol(width === expectedWidth && height === expectedHeight && width > 0 && height > 0 && width * height <= config.maxImagePixels);
-  requireProtocol(!config.maxImageDimension || Math.max(width, height) <= config.maxImageDimension);
   requireProtocol(bytes.length <= config.maxImageBytes);
   return bytes.length;
 }
@@ -160,7 +159,7 @@ export function validateResult(op: string, metadata: WorkerResult, artifacts: Re
     if (requestedSlides) {
       requireProtocol(items.length === requestedSlides.length && items.every((item, index) => item.page === requestedSlides[index]));
     }
-    requireProtocol(totalBytes <= Math.max(config.maxReadImageBytes, config.maxArtifactBytes));
+    requireProtocol(totalBytes <= config.maxArtifactBytes);
     return {};
   }
   requireProtocol(Number.isSafeInteger(metadata.pageCount) && typeof metadata.pageCount === 'number' && metadata.pageCount >= 1);

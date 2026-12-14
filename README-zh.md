@@ -61,7 +61,7 @@ dsh plugin --profile <profile-name> add <tarball>
     recoveryMode: strict           # 默认严谨模式。heuristic 可推测未决字符，读值可能与图像不同
     maxInputBytes: 268435456       # 单文件输入上限（默认 256 MiB）
     maxDocumentPages: 2000         # 整篇读取/多页导出页数上限
-    maxXmlDepth: 256               # XML/HTML/CSS 嵌套深度上限
+    maxNestingDepth: 256           # XML/HTML/CSS/图表/PDF 结构最大嵌套深度
     maxEmbeddedDepth: 4            # 嵌入 Office 文档递归提取深度（0 为禁用）
     enableWorksheetRangeImages: true
     renderDpi: 144                 # 渲染分辨率（24–2400 DPI）

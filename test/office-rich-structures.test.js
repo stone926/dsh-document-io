@@ -98,20 +98,6 @@ const PROCESS_DIAGRAM_XML = `<dgm:dataModel xmlns:dgm="${DGM}" xmlns:a="${A}">
   </dgm:cxnLst>
 </dgm:dataModel>`;
 
-test('Config exposes chart, diagram, and Mermaid limits to DSH UI and enforces bounds', () => {
-  const defaults = Config({});
-  assert.equal(defaults.maxChartCells, 20000);
-  assert.equal(defaults.maxDiagramNodes, 50000);
-  assert.equal(defaults.maxDiagramConnections, 200000);
-  assert.equal(defaults.maxDiagramDepth, 64);
-  assert.equal(defaults.mermaidMaxNodes, 30);
-  assert.equal(defaults.mermaidMaxEdges, 60);
-  assert.equal(defaults.mermaidMaxNodeChars, 120);
-  assert.equal(resolveConfig({ mermaidMaxNodes: 0, mermaidMaxEdges: 0 }).mermaidMaxNodes, 0);
-  assert.throws(() => resolveConfig({ mermaidMaxNodeChars: 8 }), /mermaidMaxNodeChars/);
-  assert.throws(() => resolveConfig({ maxChartCells: 0 }), /maxChartCells/);
-});
-
 test('ooxmlChartData parses chartEx waterfall, combo charts with union categories, axis units, dates, percentages, and honors maxChartCells', async () => {
   const waterfallRoot = await parseXml(WATERFALL_CHARTEX_XML);
   assert.equal(ooxmlChartTitle(waterfallRoot), 'Margin Bridge');

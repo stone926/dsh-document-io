@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DEFAULT_CONFIG, MAX_RENDER_DPI, MIN_RENDER_DPI } from './config.js';
+import { DEFAULT_CONFIG, DEFAULT_HOST_MAX_READ_IMAGES, MAX_RENDER_DPI, MIN_RENDER_DPI } from './config.js';
+import { PDF_PHYSICAL_MAX_DIMENSION } from './pdf-native-policy.js';
 import { DocumentError, type DocumentErrorOptions } from './errors.js';
 import { ENTIRE_DOCUMENT, resolvePages, type PageSelection } from './view/pages.js';
 import { openPdfiumDocumentHandle, readPdfiumSource } from './pdfium-engine-document.js';
@@ -14,7 +15,9 @@ import { SYMBOL_MAPS_FILE } from './symbol-maps.js';
 
 export type { PdfRasterCrop } from './pdfium-raster-geometry.js';
 export type PdfRasterConfig = Partial<Pick<DocumentConfig,
-  'maxInputBytes' | 'maxDocumentPages' | 'renderDpi' | 'maxImagePixels' | 'maxImageDimension' | 'maxImageBytes'>>;
+  'maxInputBytes' | 'maxDocumentPages' | 'renderDpi' | 'maxImagePixels' | 'maxImageBytes'>> & {
+  maxImageDimension?: number;
+};
 
 const inspectStage = { ...pdfRasterStage, stage: 'inspect' };
 const image = 'page.png';
@@ -31,7 +34,7 @@ function rasterLimits(config: PdfRasterConfig) {
   return {
     dpi: positive(config.renderDpi, 'renderDpi', DEFAULT_CONFIG.renderDpi, MAX_RENDER_DPI, pdfRasterStage, MIN_RENDER_DPI),
     pixels: positive(config.maxImagePixels, 'maxImagePixels', DEFAULT_CONFIG.maxImagePixels),
-    dimension: positive(config.maxImageDimension, 'maxImageDimension', DEFAULT_CONFIG.maxImageDimension),
+    dimension: positive(config.maxImageDimension, 'maxImageDimension', PDF_PHYSICAL_MAX_DIMENSION),
     bytes: positive(config.maxImageBytes, 'maxImageBytes', DEFAULT_CONFIG.maxImageBytes),
   };
 }
@@ -157,14 +160,14 @@ export async function renderNativePdfPages(
   config: PdfRasterConfig = {},
   requestedPages: PageSelection = ENTIRE_DOCUMENT,
   {
-    maxImages = DEFAULT_CONFIG.maxReadImages,
-    maxTotalBytes = DEFAULT_CONFIG.maxReadImageBytes,
+    maxImages = DEFAULT_HOST_MAX_READ_IMAGES,
+    maxTotalBytes = DEFAULT_CONFIG.maxArtifactBytes,
     expectedFingerprint,
     expectedPageCount,
   }: { maxImages?: number; maxTotalBytes?: number; expectedFingerprint?: string; expectedPageCount?: number } = {},
 ) {
-  positive(maxImages, 'maxImages', DEFAULT_CONFIG.maxReadImages);
-  positive(maxTotalBytes, 'maxTotalBytes', DEFAULT_CONFIG.maxReadImageBytes);
+  positive(maxImages, 'maxImages', DEFAULT_HOST_MAX_READ_IMAGES);
+  positive(maxTotalBytes, 'maxTotalBytes', DEFAULT_CONFIG.maxArtifactBytes);
   if (expectedPageCount !== undefined) positive(expectedPageCount, 'expectedPageCount', 1);
   if (Array.isArray(requestedPages)) {
     if (!requestedPages.length) {

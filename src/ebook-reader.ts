@@ -93,7 +93,7 @@ export async function readEbook(
     return await new Promise<WorkerResult>((resolve, reject) => {
       const cancel = () => done(abortError());
       const timer = setTimeout(() => done(new DocumentError('DOCUMENT_TIMEOUT', 'Electronic book parsing timed out.',
-        { retryable: true, backend: 'node-ebook' })), config.parseTimeoutMs);
+        { retryable: true, backend: 'node-ebook' })), config.totalTimeoutMs);
       const failed = (error: Error & { code?: string }) => {
         if (memoryFailure(error) || error.code === 'ERR_WORKER_OUT_OF_MEMORY') {
           done(new DocumentError('DOCUMENT_TOO_LARGE', 'Electronic book worker reached its memory limit; increase workerMemoryLimitMb to parse this book.',
@@ -136,7 +136,7 @@ export async function renderEbookImage(image: Buffer, dependencies: Record<strin
       let settled = false;
       const done = (error?: Error, result?: EbookRaster) => { if (settled) return; settled = true; clearTimeout(timer); signal?.removeEventListener('abort', cancel); if (error) reject(error); else resolve(result!); };
       const cancel = () => done(abortError());
-      const timer = setTimeout(() => done(new DocumentError('DOCUMENT_TIMEOUT', 'Electronic book image rendering timed out.', { retryable: true })), Math.max(1, config.parseTimeoutMs));
+      const timer = setTimeout(() => done(new DocumentError('DOCUMENT_TIMEOUT', 'Electronic book image rendering timed out.', { retryable: true })), Math.max(1, config.totalTimeoutMs));
       signal?.addEventListener('abort', cancel, { once: true });
       worker.once('error', error => {
         const oom = memoryFailure(error);

@@ -212,7 +212,7 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
   }
   const document = { args, format, isResource, parsedResource };
   if (plan) return { kind: 'document-text', plan, ...document };
-  const pagesSelection = args.pages === undefined ? undefined : parsePageSelection(args.pages, caps.maxReadImages, 'inspect');
+  const pagesSelection = args.pages === undefined ? undefined : parsePageSelection(args.pages, caps.maxDocumentPages, 'inspect');
   const refs = args.range === undefined ? undefined : parseReferences(args.range, caps);
   const selection = refs?.length === 1 && !sheetScope ? fixedSelection(refs[0]!) : undefined;
   if (refs && !caps.enableWorksheetRangeImages) {

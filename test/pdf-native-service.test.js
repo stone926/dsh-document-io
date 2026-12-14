@@ -66,7 +66,7 @@ test('direct PDF read completes every page before returning a first-line window;
   assert.deepEqual(middle.lines, [{ number: 7, text: 'three' }]);
   assert.equal(middle.source.version, first.source.version);
   assert.equal(native.calls.filter(call => call.op === 'pdf_text_document').length, 1);
-  assert.equal(native.calls.find(call => call.op === 'pdf_text_document').options.timeoutMs, 120000);
+  assert.equal(native.calls.find(call => call.op === 'pdf_text_document').options.timeoutMs, 240000);
   assert.deepEqual(structural.calls, []);
   assert.deepEqual((await service.readResource({ source: source(), format: 'pdf', offset: 8 })).lines, []);
   await assert.rejects(service.readResource({ source: source(), format: 'pdf', offset: 9 }), { code: 'DOCUMENT_OFFSET_OUT_OF_RANGE' });
@@ -92,9 +92,6 @@ test('a cached native result over the current byte budgets is refused before its
   service.config.maxArtifactBytes = total - 1;
   await assert.rejects(service.derivePdfDocumentText({ source: source(), format: 'pdf' }), { code: 'DOCUMENT_TOO_LARGE' });
   service.config.maxArtifactBytes = total;
-  service.config.maxViewBytes = sizes['reading.txt'] - 1;
-  await assert.rejects(service.derivePdfDocumentText({ source: source(), format: 'pdf' }), { code: 'DOCUMENT_TOO_LARGE' });
-  service.config.maxViewBytes = sizes['reading.txt'];
   await assert.rejects(service.derivePdfDocumentText({ source: source(), format: 'pdf' }), { code: 'ENOENT' });
   assert.equal(native.calls.filter(call => call.op === 'pdf_text_document').length, 1);
 });
@@ -116,8 +113,6 @@ test('native text artifacts are read within what the earlier artifacts left of t
   assert.ok(Math.max(sizes[view], sizes[raw]) < sizes[view] + sizes[raw] - 1);
   await assert.rejects(derive(sizes[view] + sizes[raw] - 1),
     refused(sizes[view] + sizes[raw], sizes[view] + sizes[raw] - 1, /total byte budget/));
-  await assert.rejects(derive(total, { maxViewBytes: sizes[view] - 1 }),
-    refused(sizes[view], sizes[view] - 1, /Worker artifact exceeds its size budget/));
 });
 
 test('native page selection is independent from whole-document cache and source authorization', async t => {
@@ -213,12 +208,12 @@ test('direct text/Markdown/HTML/JSON export shares the native representation wit
 });
 
 test('text identity includes effective UTF-16 projection widths and excludes render settings', async t => {
-  const a = await setup(t, { renderDpi: 72, pdfTextTimeoutMs: 10000 });
-  const b = await setup(t, { renderDpi: 300, pdfPageRenderTimeoutMs: 20000 });
+  const a = await setup(t, { renderDpi: 72, totalTimeoutMs: 10000 });
+  const b = await setup(t, { renderDpi: 300, totalTimeoutMs: 20000 });
   const x = await a.service.derivePdfDocumentText({ source: source(), format: 'pdf' });
   const y = await b.service.derivePdfDocumentText({ source: source(), format: 'pdf' });
   assert.equal(x.metadata.derivedId, y.metadata.derivedId);
-  a.service.config.lineWidth = 1000;
+  a.service.config.readMaxLineLength = 1000;
   const narrower = await a.service.derivePdfDocumentText({ source: source(), format: 'pdf' });
   assert.notEqual(narrower.metadata.derivedId, x.metadata.derivedId);
   assert.equal(narrower.metadata.projectionPolicy.lineWidth, 1000);

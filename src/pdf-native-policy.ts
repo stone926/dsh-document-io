@@ -2,19 +2,27 @@ import { DEFAULT_CONFIG, MIN_LINE_WIDTH } from './config.js';
 import { DocumentError } from './errors.js';
 import type { DocumentConfig } from './service-types.js';
 
+export const PDF_DEFAULT_GLYPH_RUN_MIN = 4;
+export const PDF_DEFAULT_PAGES_PER_WORKER = 60;
+export const PDF_PHYSICAL_MAX_DIMENSION = 65535;
+
 export type PdfNativeConfig = Partial<Pick<DocumentConfig,
-  'pdfPageCacheMemoryMb' | 'workerIdleMs' | 'maxPdfAttachmentTextBytes' | 'maxPdfPageImages' | 'pdfGlyphRunMin' | 'pdfPagesPerWorker' | 'pdfMaxWorkers' | 'maxPdfStructureNodes' | 'maxPdfStructureDepth' | 'maxPdfStructureBytes' |
-  'maxInputBytes' | 'maxDocumentPages' | 'maxArtifactBytes' | 'maxViewBytes' | 'readMaxLineLength' | 'lineWidth' | 'maxXmlTextChars'>> & {
+  'workerIdleMemoryMb' | 'workerIdleMs' | 'pdfMaxWorkers' | 'maxNestingDepth' |
+  'maxInputBytes' | 'maxDocumentPages' | 'maxArtifactBytes' | 'readMaxLineLength'>> & {
   maxLineChars?: number;
+  lineWidth?: number;
+  pdfGlyphRunMin?: number;
+  pdfPagesPerWorker?: number;
+  maxPdfPageImages?: number;
+  maxPdfStructureNodes?: number;
+  maxPdfStructureBytes?: number;
 };
 
 export function pdfStructurePolicy(config: PdfNativeConfig) {
   return {
-    maxPdfAttachmentTextBytes: config.maxPdfAttachmentTextBytes ?? DEFAULT_CONFIG.maxPdfAttachmentTextBytes,
-    maxPdfPageImages: config.maxPdfPageImages ?? DEFAULT_CONFIG.maxPdfPageImages,
-    maxPdfStructureNodes: config.maxPdfStructureNodes ?? DEFAULT_CONFIG.maxPdfStructureNodes,
-    maxPdfStructureDepth: config.maxPdfStructureDepth ?? DEFAULT_CONFIG.maxPdfStructureDepth,
-    maxPdfStructureBytes: config.maxPdfStructureBytes ?? DEFAULT_CONFIG.maxPdfStructureBytes,
+    maxNestingDepth: config.maxNestingDepth ?? DEFAULT_CONFIG.maxNestingDepth,
+    maxPdfStructureNodes: config.maxPdfStructureNodes ?? Number.MAX_SAFE_INTEGER,
+    maxPdfStructureBytes: config.maxPdfStructureBytes ?? (config.maxArtifactBytes ?? DEFAULT_CONFIG.maxArtifactBytes),
   };
 }
 
@@ -28,7 +36,7 @@ export function pdfProjectionPolicy(config: PdfNativeConfig) {
     throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', `PDF projection widths must be integers of at least ${PDF_MIN_LINE_WIDTH}.`, { stage: 'pdf-text' });
   }
   return { version: 'pdf-native-projection-v11', lineWidth, maxLineChars,
-    pdfGlyphRunMin: config.pdfGlyphRunMin ?? DEFAULT_CONFIG.pdfGlyphRunMin,
+    pdfGlyphRunMin: config.pdfGlyphRunMin ?? PDF_DEFAULT_GLYPH_RUN_MIN,
     counting: 'utf16-code-units', continuationPrefix: '[continued] ' } as const;
 }
 

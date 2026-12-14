@@ -647,7 +647,7 @@ test('a graph that is tampered with right after its publication fails the first 
 
 test('a body reading that exceeds its limits leaves the graph stored and fails where it is read',async t=>{
  const {service,calls}=await setup(t),input=source();
- service.config.maxViewBytes=8;
+ service.config.maxArtifactBytes=8;
  await assert.rejects(service.readResource({source:input,format:'docx'}),{code:'DOCUMENT_TOO_LARGE'});
  const bound=await service.resources.bind({source:input,format:'docx',intent:'text'});
  const state=await service.resources.registry.load(bound.state.mount);

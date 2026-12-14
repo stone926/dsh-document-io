@@ -7,14 +7,9 @@ import { styles } from './styles.js';
 const icons: Record<Filter | 'search', string> = {
   common: 'M3 6h6m4 0h4M3 14h3m4 0h7M13 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M10 14a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   modified: 'M4 16l3.5-.8L17 5.7 14.3 3l-9.5 9.5L4 16Zm8-10.6 2.7 2.7M10 17h7',
-  reading: 'M10 5C8 3 5 3 2 4v12c3-1 6-1 8 1 2-2 5-2 8-1V4c-3-1-6-1-8 1Zm0 0v12',
-  pdf: 'M11 2H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7l-5-5Zm0 0v5h5M7 11h6m-6 3h4',
-  images: 'M4 3h12q1.5 0 1.5 1.5v11Q17.5 17 16 17H4q-1.5 0-1.5-1.5v-11Q2.5 3 4 3Zm-1.5 11 4-4 3 3 4-5 4 5M8 7a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
-  tables: 'M4 3h12q1.5 0 1.5 1.5v11Q17.5 17 16 17H4q-1.5 0-1.5-1.5v-11Q2.5 3 4 3Zm-1 5h14M3 12.5h14M8 8v9',
-  office: 'M3 3v14h14M7 13V9m4 4V4m4 9V7',
+  limits: 'M10 2 3 5v5c0 4 3 6 7 8 4-2 7-4 7-8V5l-7-3ZM7 10l2 2 4-4',
   performance: 'M4 15a7.5 7.5 0 1 1 12 0H4ZM10 12l4-5M5 10h1m4-5v1',
   timeouts: 'M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M10 6v4l3 2',
-  limits: 'M10 2 3 5v5c0 4 3 6 7 8 4-2 7-4 7-8V5l-7-3ZM7 10l2 2 4-4',
   search: 'M14.5 8.5a6 6 0 1 1-12 0 6 6 0 1 1 12 0Zm-1.5 4.5 4.5 4.5',
 };
 
@@ -135,8 +130,7 @@ export function createSettingsPage(React: typeof import('react'), ctx: SettingsC
           {item('common', groups[0]!.title[lang], ...counts('common'))}
           {item('modified', zh ? '已自定义' : 'Customized', modified.length, !!errors.size)}
           {groups.slice(1).map(group => <React.Fragment key={group.id}>
-            {group.id === 'reading' && <div className="dio-category">{zh ? '文档处理' : 'Documents'}</div>}
-            {group.id === 'performance' && <div className="dio-category">{zh ? '高级' : 'Advanced'}</div>}
+            {group.id === 'limits' && <div className="dio-category">{zh ? '边界与性能' : 'Limits & Runtime'}</div>}
             {item(group.id, group.title[lang], ...counts(group.id))}
           </React.Fragment>)}
           <button type="button" className="dio-reset" disabled={locked || conflict || !modified.length}

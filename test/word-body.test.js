@@ -117,7 +117,7 @@ test('Word body leaves cross-story note resolution to the full graph and enforce
     rels: [['note', R + 'footnotes', 'notes.xml', false]],
   });
   assert.equal(await project(linkedSeparator), undefined);
-  await assert.rejects(project(docx(paragraph('one') + paragraph('two')), { config: { maxWordObjects: 3 } }),
+  await assert.rejects(project(docx(paragraph('one') + paragraph('two')), { config: { maxNestingDepth: 2 } }),
     { code: 'DOCUMENT_TOO_LARGE' });
   await assert.rejects(project(docx(paragraph('malformed') + '<bad:unexpected/>')), { code: 'DOCUMENT_CORRUPT' });
   const filler = Array.from({ length: 6500 }, (_, index) => paragraph(`Earlier source ${index}`)).join('');

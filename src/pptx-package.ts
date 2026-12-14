@@ -166,7 +166,7 @@ export class PptxPackage {
       bytes = await file.readFile({ signal });
     } finally { await file.close(); }
     const archive = await XlsxZip.open(bytes, config, signal, false, pptxFailures);
-    const budget = new WorkbookBudget({ ...config, maxWorkbookObjects: MAX_SLIDE_DIRECTORY_OBJECTS }, signal);
+    const budget = new WorkbookBudget(config, signal);
     const pkg = await identifyOfficePackage(archive, budget, signal);
     if (pkg?.format !== 'pptx') {
       throw new DocumentError('DOCUMENT_TYPE_MISMATCH', 'The Office package has a different main document type.', parseDiagnostic);

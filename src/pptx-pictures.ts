@@ -143,7 +143,7 @@ export class PptxPictures {
 
   constructor(private readonly archive: XlsxZip, config: DocumentConfig, private readonly signal?: AbortSignal) {
     this.renderer = new WindowsMetafileRenderer(signal, METAFILE_CACHE_BYTES);
-    const maxImageDimension = config.maxImageDimension ?? DEFAULT_CONFIG.maxImageDimension;
+    const maxImageDimension = 65535;
     this.limits = { maxImageBytes: config.maxImageBytes, maxImagePixels: config.maxImagePixels, maxImageDimension };
     this.sourceLimit = Math.min(config.maxInputBytes ?? DEFAULT_CONFIG.maxInputBytes, Math.max(config.maxImageBytes, config.maxImageBytes * 4));
     this.compatibilityBytes = Math.max(COMPATIBILITY_BYTES, config.maxImageBytes);

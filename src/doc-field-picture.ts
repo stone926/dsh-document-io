@@ -12,7 +12,7 @@ export async function publishDocFieldPicture(graph: WordGraph, object: WordObjec
   if (!picture || role?.status !== 'verified' || role.role !== 'primary-display-pib') {
     throw new CachedWordPictureError('picture-display-role-unverified');
   }
-  const limits = { maxImagePixels: config.maxImagePixels ?? DEFAULT_CONFIG.maxImagePixels, maxImageDimension: config.maxImageDimension ?? DEFAULT_CONFIG.maxImageDimension };
+  const limits = { maxImagePixels: config.maxImagePixels ?? DEFAULT_CONFIG.maxImagePixels };
   const { artifact, provenance: imageProvenance } = await cachedWordPictureArtifact(picture, field.sourceId, config.maxWordPictureBytes ?? config.maxImageBytes ?? DEFAULT_CONFIG.maxImageBytes, limits);
   const id = object.sourceId + ':original-field-preview';
   const provenance = { backend: 'original-doc-cached-picture', activation: 'none', sourceKind: 'cached-picture',

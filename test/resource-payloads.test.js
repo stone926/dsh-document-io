@@ -334,9 +334,9 @@ test('values outside plain JSON data keep their member-by-member chunks', () => 
   for (const value of values) assert.equal([...prettyJson(value)].join(''), [...members(value)].join(''));
 });
 
-test('ResourceRegistry enforces configurable resourceStoreMaxBytes via LRU eviction and transparently rebuilds evicted sources', async t => {
-  assert.equal(Config({}).resourceStoreMaxBytes, 2 * 1024 * 1024 * 1024);
-  assert.equal(resolveConfig({ resourceStoreMaxBytes: 0 }).resourceStoreMaxBytes, 0);
+test('ResourceRegistry enforces configurable cacheMaxBytes via LRU eviction and transparently rebuilds evicted sources', async t => {
+  assert.equal(Config({}).cacheMaxBytes, 2 * 1024 * 1024 * 1024);
+  assert.equal(resolveConfig({ cacheMaxBytes: 0 }).cacheMaxBytes, 0);
 
   const workspace = await workspaceTemporary('dsh-registry-prune-');
   const registry = new ResourceRegistry(workspace, 16 * 1024 * 1024, 30_000, undefined, 16 * 1024 * 1024, 300 * 1024);

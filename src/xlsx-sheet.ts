@@ -195,7 +195,7 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
   let activeCf: WorksheetConditionalFormatting | undefined;
   let activeCfRule: WorksheetConditionalFormatRule | undefined;
   let activeCfFormula: string[] | undefined;
-  const maxRules = positiveConfigValue(input.maxWorksheetRules, DEFAULT_CONFIG.maxWorksheetRules);
+  const maxRules = positiveConfigValue(input.maxWorksheetRules, Number.MAX_SAFE_INTEGER);
   const { maxObjects } = budget;
   const charge = (value: unknown) => budget.add('artifactBytes', Buffer.byteLength(JSON.stringify(value)) + 1);
   const together = (tag: XlsxXmlTag | undefined, local: string) => tag?.uri === namespace && tag.local === local;

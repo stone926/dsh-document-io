@@ -22,7 +22,7 @@ async function loadTexts(owner: DocumentResources, state: ResourceState, version
   directory: string, artifacts: Record<string, Buffer>, signal: AbortSignal) {
   const { registry, config } = owner;
   const texts = new Map<number, PdfTextAttachment & { artifact: string; route: string; uri: string; format: string }>();
-  let remaining = Math.min(config.maxPdfAttachmentTextBytes, config.maxArtifactBytes -
+  let remaining = Math.max(0, config.maxArtifactBytes -
     Object.values(artifacts).reduce((n, file) => n + file.length, 0));
   const { textFiles } = JSON.parse(artifacts[EMBEDDED_OFFICE_MANIFEST]!.toString('utf8')) as { textFiles: PdfTextAttachment[] };
   if (!Array.isArray(textFiles) || textFiles.length > attachments.length) fail('WORKER_PROTOCOL', 'Invalid PDF text attachment manifest.');
@@ -38,7 +38,7 @@ async function loadTexts(owner: DocumentResources, state: ResourceState, version
     const text = attachmentText(name, data);
     if (!text || data.length !== file.bytes || hash(data) !== file.sha256) fail('WORKER_PROTOCOL', 'Invalid PDF text attachment data.');
     remaining -= file.bytes;
-    if (Buffer.byteLength(text) > config.maxViewBytes) continue;
+    if (Buffer.byteLength(text) > config.maxArtifactBytes) continue;
     const route = 'embedded-documents/' + file.ordinal + '/reading.txt';
     const artifact = await registry.putBytes(state, Buffer.from(text), 'txt');
     texts.set(file.ordinal, { ...file, artifact, route, uri: resourceUri(registry.addressName(state.mount), route, version),
@@ -58,7 +58,7 @@ export async function ensurePdfAttachments(owner: DocumentResources, bound: Boun
       ? JSON.parse((await registry.bytes(state, state.pdf.structure)).toString('utf8')) : undefined;
     if (!structure?.attachments?.length) fail('RESOURCE_NOT_FOUND', 'This PDF has no registered file attachments.');
     const attachments = structure.attachments;
-    const parsed = atDepthLimit ? undefined : await pdfJob(service, { ...bound, state }, 'pdf_attachments', {}, config.parseTimeoutMs,
+    const parsed = atDepthLimit ? undefined : await pdfJob(service, { ...bound, state }, 'pdf_attachments', {}, config.totalTimeoutMs,
       async (result, directory) => {
         if (!result.artifacts?.embeddedDocuments) fail('WORKER_PROTOCOL', 'Missing PDF attachment inventory.');
         const artifacts = await loadEmbeddedOfficeArtifacts(directory, result.artifacts.embeddedDocuments, config.maxArtifactBytes,

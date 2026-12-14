@@ -39,8 +39,13 @@ export const wordFailures: ZipFailures & { mismatch(message: string): never } = 
   mismatch: message => wordError('DOCUMENT_TYPE_MISMATCH', message),
 };
 
-export type WordPackageLimits = Pick<DocumentConfig, 'maxInputBytes' | 'maxArtifactBytes' | 'maxXmlBytes' | 'maxXmlDepth'>
-  & Pick<Partial<DocumentConfig>, 'maxArchiveEntries' | 'maxUncompressedBytes' | 'maxXmlNodes' | 'maxXmlTextChars'>;
+export type WordPackageLimits = Pick<DocumentConfig, 'maxInputBytes' | 'maxArtifactBytes' | 'maxNestingDepth'>
+  & Pick<Partial<DocumentConfig>, 'maxArchiveEntries' | 'maxUncompressedBytes'> & {
+    maxXmlBytes?: number;
+    maxXmlDepth?: number;
+    maxXmlNodes?: number;
+    maxXmlTextChars?: number;
+  };
 
 export interface WordPart {
   name: string;
@@ -85,12 +90,13 @@ export class WordPackage {
   main = '';
 
   private constructor(private readonly archive: XlsxZip, private readonly limits: WordPackageLimits) {
-    this.budget = new XmlBudget(wordFailures, limits.maxXmlNodes ?? DEFAULT_CONFIG.maxXmlNodes,
-      limits.maxXmlDepth, limits.maxXmlTextChars ?? DEFAULT_CONFIG.maxXmlTextChars);
+    this.budget = new XmlBudget(wordFailures, limits.maxXmlNodes ?? Number.MAX_SAFE_INTEGER,
+      limits.maxNestingDepth ?? limits.maxXmlDepth ?? DEFAULT_CONFIG.maxNestingDepth,
+      limits.maxXmlTextChars ?? limits.maxArtifactBytes);
   }
 
   static async open(bytes: Buffer, limits: WordPackageLimits, signal?: AbortSignal): Promise<WordPackage> {
-    const archive = await XlsxZip.open(bytes, limits as DocumentConfig, signal, false, wordFailures);
+    const archive = await XlsxZip.open(bytes, limits as unknown as DocumentConfig, signal, false, wordFailures);
     const opened = new WordPackage(archive, limits);
     for (const name of archive.physicalNames) {
       if (name.endsWith('/')) continue;
@@ -144,7 +150,7 @@ export class WordPackage {
   }
 
   private xmlSource(name: string) {
-    const size = this.archive.size(name), limit = this.limits.maxXmlBytes;
+    const size = this.archive.size(name), limit = this.limits.maxXmlBytes ?? this.limits.maxUncompressedBytes ?? DEFAULT_CONFIG.maxUncompressedBytes;
     if (size !== undefined && size > limit) wordFailures.tooLarge(`Word XML byte budget exceeded (actual=${size} bytes; limit=${limit} bytes).`);
     return this.archive.read(name, limit);
   }

@@ -45,7 +45,7 @@ test('idle, oversized, disabled and failed page cache entries are not reused', a
     return () => ({ pageCount: builds });
   });
   const open = () => cache.open(Buffer.of(0), 'source');
-  for (const limits of [{ workerIdleMs: 0 }, { pdfPageCacheMemoryMb: 0 }, { pdfPageCacheMemoryMb: 1 }]) {
+  for (const limits of [{ workerIdleMs: 0 }, { workerIdleMemoryMb: 0 }, { workerIdleMemoryMb: 1 }]) {
     const first = await open();
     cache.release({ ...retain, ...limits });
     assert.ok((await open()).pageCount > first.pageCount);
@@ -60,6 +60,6 @@ test('idle, oversized, disabled and failed page cache entries are not reused', a
   assert.equal(await cache.open(Buffer.of(2), 'unknown'), undefined);
   assert.equal(await cache.open(Buffer.of(2), 'unknown'), undefined);
   assert.equal(builds, previous + 4);
-  assert.throws(() => resolveConfig({ pdfPageCacheMemoryMb: -1 }));
-  assert.equal(resolveConfig({ pdfPageCacheMemoryMb: 0 }).pdfPageCacheMemoryMb, 0);
+  assert.throws(() => resolveConfig({ workerIdleMemoryMb: -1 }));
+  assert.equal(resolveConfig({ workerIdleMemoryMb: 0 }).workerIdleMemoryMb, 0);
 });

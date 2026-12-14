@@ -50,15 +50,16 @@ function fail(message: string): never { throw new DocumentError('DOCUMENT_CORRUP
 function budget(message: string): never { throw new DocumentError('DOCUMENT_TOO_LARGE', message, { backend: 'node-ebook' }); }
 function limits(config: DocumentConfig) {
   const artifacts = positiveConfigValue(config.maxArtifactBytes, DEFAULT_CONFIG.maxArtifactBytes);
+  const expanded = positiveConfigValue(config.maxUncompressedBytes, DEFAULT_CONFIG.maxUncompressedBytes);
   return {
     entries: positiveConfigValue(config.maxArchiveEntries, DEFAULT_CONFIG.maxArchiveEntries),
-    expanded: positiveConfigValue(config.maxUncompressedBytes, DEFAULT_CONFIG.maxUncompressedBytes),
-    xml: positiveConfigValue(config.maxXmlBytes, DEFAULT_CONFIG.maxXmlBytes),
-    depth: positiveConfigValue(config.maxXmlDepth, DEFAULT_CONFIG.maxXmlDepth),
-    objects: Math.max(positiveConfigValue(config.maxXmlNodes, DEFAULT_CONFIG.maxXmlNodes), Math.floor(artifacts / 256)),
+    expanded,
+    xml: expanded,
+    depth: positiveConfigValue(config.maxNestingDepth, DEFAULT_CONFIG.maxNestingDepth),
+    objects: Number.MAX_SAFE_INTEGER,
     cells: positiveConfigValue(config.maxRangeCells, DEFAULT_CONFIG.maxRangeCells),
     text: artifacts,
-    view: positiveConfigValue(config.maxViewBytes, DEFAULT_CONFIG.maxViewBytes),
+    view: artifacts,
     lines: Number.MAX_SAFE_INTEGER,
     width: positiveConfigValue(config.readMaxLineLength, DEFAULT_CONFIG.readMaxLineLength),
   };

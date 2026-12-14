@@ -19,11 +19,11 @@ interface ProjectedSheet { name: string; id: string; index: number; sheet?: Work
 
 const CELL_RECORDS_VERSION = 'source-cell-records-v1';
 export const GRID_DEFAULTS = Object.freeze({
-  maxCellCharacters: DEFAULT_CONFIG.grid.maxCellCharacters,
-  maxViewBytes: DEFAULT_CONFIG.maxViewBytes,
+  maxCellCharacters: DEFAULT_CONFIG.readMaxLineLength,
+  maxViewBytes: DEFAULT_CONFIG.maxArtifactBytes,
   maxRangeCells: DEFAULT_CONFIG.maxRangeCells,
-  maxSelectedCells: DEFAULT_CONFIG.maxSelectedCells,
-  maxMergeChecks: DEFAULT_CONFIG.grid.maxMergeChecks,
+  maxSelectedCells: Number.MAX_SAFE_INTEGER,
+  maxMergeChecks: Number.MAX_SAFE_INTEGER,
   maxAuditBytes: DEFAULT_CONFIG.maxArtifactBytes,
 });
 const own = (object: object, key: PropertyKey) => Object.prototype.hasOwnProperty.call(object, key);
@@ -35,7 +35,7 @@ function failure(message: string, large = false): never {
 function policy(options: GridOptions): GridLimits & GridOptions {
   const result = { ...GRID_DEFAULTS, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) };
   for (const key of Object.keys(GRID_DEFAULTS)) if (!positive(result[key as keyof GridLimits])) throw new TypeError(`${key} must be a positive integer`);
-  if (result.maxCellCharacters < 64 || options.maxLineChars !== undefined && !positive(options.maxLineChars)) {
+  if (options.maxLineChars !== undefined && !positive(options.maxLineChars)) {
     throw new TypeError('Cell preview and line limits must be positive safe integers.');
   }
   return result;

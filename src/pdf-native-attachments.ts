@@ -24,7 +24,7 @@ export async function extractPdfAttachments(source: string, output: string, conf
   if (attachments.length > config.maxArchiveEntries) throw tooLarge();
   const documents: EmbeddedOfficePlacement[] = [];
   const textFiles: PdfTextAttachment[] = [];
-  let textBudget = config.maxPdfAttachmentTextBytes;
+  let textBudget = config.maxArtifactBytes;
   const names = new Map<string, number>();
   const saved = new Set<string>();
   let remaining = config.maxArtifactBytes, storedBytes = 0;

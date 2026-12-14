@@ -5,7 +5,7 @@ import type { FsTarget } from '@deepseek-ai/dsh-fs';
 import { FsError } from '@deepseek-ai/dsh-fs';
 import type {} from '@deepseek-ai/dsh-agent';
 import type { AdapterCaps } from '../config.js';
-import { DEFAULT_CONFIG } from '../config.js';
+import { DEFAULT_CONFIG, DEFAULT_RESOURCE_NAMESPACE } from '../config.js';
 import type { Source } from '../service-types.js';
 import type { SourceDto } from '../resource-types.js';
 import type { WorkspaceServices } from '../workspace-services.js';
@@ -149,7 +149,7 @@ export function assertResourceVersion(path: string, source: SourceDto): void {
 
 function executionWorld(ctx: Context, resourceNamespace: string | undefined): string {
   const provider = ctx.fs as unknown as { config?: { resourceNamespace?: string } };
-  return provider.config?.resourceNamespace ?? resourceNamespace ?? DEFAULT_CONFIG.resourceNamespace;
+  return provider.config?.resourceNamespace ?? resourceNamespace ?? DEFAULT_RESOURCE_NAMESPACE;
 }
 
 export async function resolveSource(
@@ -239,7 +239,7 @@ export async function resolveReadSource(
   service: WorkspaceServices,
 ): Promise<ResolvedReadSource> {
   if (!isDocioPath(path)) {
-    return resolveSource(ctx, exec, path, caps.maxInputBytes, caps.resourceNamespace);
+    return resolveSource(ctx, exec, path, caps.maxInputBytes);
   }
   let normalizedUri: string;
   try {
@@ -265,7 +265,7 @@ export async function resolveReadSource(
   if (!resource || typeof resource.sourcePath !== 'string') {
     throw new HostDocumentError('DOCUMENT_RESOURCE_UNAVAILABLE', 'Document resource could not be resolved');
   }
-  const resolved = await resolveSource(ctx, exec, resource.sourcePath, caps.maxInputBytes, caps.resourceNamespace);
+  const resolved = await resolveSource(ctx, exec, resource.sourcePath, caps.maxInputBytes);
   if (resolved.target.targetKey !== resource.sourceIdentity) {
     throw new HostDocumentError(
       'DOCUMENT_RESOURCE_UNAVAILABLE',

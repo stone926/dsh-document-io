@@ -68,7 +68,7 @@ export function planView(args: TextQuery, caps: AdapterCaps): ViewPlan {
     invalid('Use the complete resume value from the preceding result');
   }
   return {
-    ...parseFilter(args, caps.maxContextLines), selector, recalculate: args.recalculate,
+    ...parseFilter(args, caps.readLimit), selector, recalculate: args.recalculate,
     lines: args.lines === undefined ? [{ start: 1, end: Infinity }] : parseIntervals(args.lines, 'lines'),
   };
 }

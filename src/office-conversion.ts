@@ -203,7 +203,7 @@ export async function convertOfficeDocument(
         const inspection = await service.inspectWorker(format).request(
           'inspect',
           { source: prepared.file, format, config: service.config },
-          { signal: sharedSignal, timeoutMs: service.config.metadataTimeoutMs },
+          { signal: sharedSignal, timeoutMs: service.config.exportTimeoutMs },
         );
         const runResult = await service.officeFiles.run({
           operation: 'convert',

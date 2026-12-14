@@ -200,7 +200,7 @@ test('multi-sheet views respect workbook order, field boundaries, revisions and 
 });
 
 test('multi-page and whole-document PDF rendering returns ordered images, honors dpi, and enforces atomic budgets', async t => {
-  const h = await hostHarness(t, { config: { maxReadImages: 4 } });
+  const h = await hostHarness(t, { attachmentConfig: { maxImagesPerMessage: 4 } });
   await writeFile(join(h.directory, 'four.pdf'), await makePdf(['One', 'Two', 'Three', 'Four']));
 
   const all = await h.call('read', { file_path: 'four.pdf', view: 'image' });
@@ -241,7 +241,7 @@ test('multi-page and whole-document PDF rendering returns ordered images, honors
   assert.equal(uriWithDpi.value.images[0].resourceUri, single.value.images[0].resourceUri);
   assert.ok(uriWithDpi.value.images[0].image.width < single.value.images[0].image.width);
 
-  const tight = await hostHarness(t, { config: { maxReadImages: 2 } });
+  const tight = await hostHarness(t, { attachmentConfig: { maxImagesPerMessage: 2 } });
   await writeFile(join(tight.directory, 'four.pdf'), await makePdf(['One', 'Two', 'Three', 'Four']));
   const tooManyAll = await tight.call('read_image', { file_path: 'four.pdf' });
   assert.equal(tooManyAll.isError, true);
@@ -250,9 +250,9 @@ test('multi-page and whole-document PDF rendering returns ordered images, honors
 
   const tooManyExplicit = await tight.call('read_image', { file_path: 'four.pdf', pages: '1-3' });
   assert.equal(tooManyExplicit.isError, true);
-  assert.equal(tooManyExplicit.error.info.code, 'INVALID_ARGS');
+  assert.equal(tooManyExplicit.error.info.code, 'DOCUMENT_TOO_LARGE');
 
-  const tinyBytes = await hostHarness(t, { config: { maxReadImageBytes: 256 } });
+  const tinyBytes = await hostHarness(t, { attachmentConfig: { maxMessageImageBytes: 256 } });
   await writeFile(join(tinyBytes.directory, 'four.pdf'), await makePdf(['One', 'Two', 'Three', 'Four']));
   const overBudget = await tinyBytes.call('read_image', { file_path: 'four.pdf', pages: '1-2' });
   assert.equal(overBudget.isError, true);
@@ -617,7 +617,7 @@ test('Word and presentation semantic searches read relationship and comment reco
 });
 
 test('long PDF defaults resume at physical pages while explicit lines, search and outline retain global numbering', async t => {
-  const h = await hostHarness(t, { config: { pdfFirstPageThreshold: 3, pdfWindowPages: 1, pdfMaxWorkers: 1 } });
+  const h = await hostHarness(t, { config: { pdfFirstPageThreshold: 3, documentReadBytes: 50, pdfMaxWorkers: 1 } });
   const file_path = 'long.pdf';
   await writeFile(join(h.directory, file_path), await pdfWithStructure());
   const first = await h.call('read', { file_path });
@@ -635,7 +635,7 @@ test('long PDF defaults resume at physical pages while explicit lines, search an
   assert.match(explicit.content[0].text, /4: Second page/);
   const find = await h.call('read', { file_path, find: 'Third' });
   assert.match(find.content[0].text, /6: Third page/);
-  const outline = await h.call('read', { file_path, view: 'outline' });
+  const outline = await h.call('read', { file_path, view: 'outline', limit: 20 });
   assert.match(outline.content[0].text, /5: \[page 3\].*Conclusion/);
 });
 

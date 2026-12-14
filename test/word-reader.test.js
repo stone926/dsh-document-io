@@ -155,9 +155,9 @@ test('a package that is not a Word document fails with the code of its defect', 
     { code: 'DOCUMENT_OPERATION_FAILED', message: 'Word document processing failed.' });
 });
 
-test('a graph beyond the object limit is refused and a body reading beyond its limits leaves the graph', async t => {
+test('a graph beyond the nesting depth limit is refused and a body reading beyond its limits leaves the graph', async t => {
   const body = Array.from({ length: 40 }, (_, index) => `<x:p><x:r><x:t>line ${index}</x:t></x:r></x:p>`).join('');
-  const small = await setup(t, { config: { maxWordObjects: 10 } });
+  const small = await setup(t, { config: { maxNestingDepth: 2 } });
   await assert.rejects(small.reader.build(await small.request(docx(body))), { code: 'DOCUMENT_TOO_LARGE' });
   const { reader, request } = await setup(t);
   const built = await reader.build(await request(docx(body), { reading: { ...reading, limits: { ...limits, maxOutputBytes: 16 } } }));
@@ -221,7 +221,7 @@ test('a cancelled request stops its thread and the next request is answered', as
 });
 
 test('a request that exceeds its deadline fails as retryable and does not block the next one', async t => {
-  const { reader, request } = await setup(t, { config: { parseTimeoutMs: 30000 } });
+  const { reader, request } = await setup(t, { config: { totalTimeoutMs: 30000 } });
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const timeout = assert.rejects(reader.build(await request(oleDocument())),
     { code: 'DOCUMENT_TIMEOUT', retryable: true });
@@ -243,7 +243,7 @@ test('disposing a reader rejects its running and later requests', async t => {
 });
 
 test('a document that exhausts the heap of its thread is refused as too large without harming the host', async t => {
-  const { reader, request } = await setup(t, { config: { maxWordObjects: 16 } });
+  const { reader, request } = await setup(t, { config: { workerMemoryLimitMb: 64 } });
   const elements = Array.from({ length: 3_000_000 }, (_, index) => `<x:proofErr x:type="s${index}"/>`).join('');
   const parts = packageParts(`<x:p>${elements}</x:p>`);
   const bytes = Buffer.from(zipSync(Object.fromEntries(Object.entries(parts).map(([name, value]) => [name, strToU8(value)])), { level: 1 }));
@@ -256,8 +256,8 @@ test('the reader fingerprints the code and settings it uses', async t => {
   const base = await fingerprint({});
   assert.match(base, /^[0-9a-f]{64}$/);
   assert.equal(await fingerprint({}), base);
-  assert.equal(await fingerprint({ maxOutputBytes: 1234 }), base, 'a setting the reader does not use leaves its identity');
-  assert.notEqual(await fingerprint({ maxWordObjects: 1000 }), base);
+  assert.equal(await fingerprint({ totalTimeoutMs: 1234 }), base, 'a setting the reader does not use leaves its identity');
+  assert.notEqual(await fingerprint({ maxNestingDepth: 128 }), base);
   const aborted = new AbortController();
   aborted.abort();
   await assert.rejects((await setup(t)).reader.fingerprint(aborted.signal), { code: 'FS_ABORTED' });

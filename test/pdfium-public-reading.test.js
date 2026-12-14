@@ -875,15 +875,11 @@ test('partial symbolic TrueType declarations only verify codes that were actuall
 });
 
 test('symbolic TrueType font without Encoding or ToUnicode mappings triggers PDF_FONT_ENCODING_UNVERIFIED', async t => {
-  const { service, args, saved } = await symbolicSubset(t);
+  const { service, args } = await symbolicSubset(t);
   const result = await service.readResource(args);
   assert.ok(result.alerts.some(alert => alert.code === 'PDF_FONT_ENCODING_UNVERIFIED' && alert.unit?.index === 1));
   assert.equal(result.facts.quality, 'known-loss');
   assert.ok(result.lines.some(line => line.text.includes('[?4 hex codes: 21 22 23 24]')), JSON.stringify(result.lines));
-  const detailed = await setup(t, saved, { pdfGlyphRunMin: 0 });
-  const literal = await detailed.service.readResource(detailed.args);
-  assert.ok(literal.lines.some(line => line.text.includes('[?0x21][?0x22][?0x23][?0x24]')));
-  assert.equal(literal.facts.quality, 'known-loss');
 });
 
 test('parallel chunk extraction on a 130-page PDF produces identical ordered output to single-page extraction', async t => {

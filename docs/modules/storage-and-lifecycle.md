@@ -29,9 +29,9 @@
 
 ## 注册表提交与内容寻址存储
 
-- **跨进程锁**：`ResourceRegistry.locked` 在文件锁内读写注册表指针，等待上限由 `lockTimeoutMs` 控制（超时返回 retryable `DOCUMENT_BUSY`）。死锁回收通过独立 reaper 锁并核对 owner 代次。
+- **跨进程锁**：`ResourceRegistry.locked` 在文件锁内读写注册表指针，等待上限继承 `totalTimeoutMs`（超时返回 retryable `DOCUMENT_BUSY`）。死锁回收通过独立 reaper 锁并核对 owner 代次。
 - **分块 Payload 树（`resource-payloads.ts`）**：`registry.json` 仅保存根 payload 引用，状态树按逻辑边界拆分为内容寻址的 `<sha256>.payload` 节点，节点写入由 `addressed-files.ts` 经暂存文件原子重命名并限制并发（`FILE_TASKS = 8`）；大文本与 JSON 经 `stored-text.ts` 透明 gzip 压缩。
-- **内存状态缓存（`decoded-states.ts`）**：按 mount 绝对路径与根 payload 摘要缓存已校验状态的紧凑 JSON 文本，读取时解析出独立可变对象；总字符预算由 `decodedStateCacheChars`（默认 `16 MiB` 字符，`0` 为禁用）控制，超限时按 LRU 淘汰。
+- **内存状态缓存（`decoded-states.ts`）**：按 mount 绝对路径与根 payload 摘要缓存已校验状态的紧凑 JSON 文本，读取时解析出独立可变对象；总字符预算由 `workerIdleMemoryMb`（`0` 为禁用）推导，超限时按 LRU 淘汰。
 - **演示稿打包证据**：`presentation-picture-storage.ts` 与 `presentation-evidence.ts` 将小图片和小证据块分别合并到有界的 `pptimg` / `pptevidence` 内容寻址分包中，读取时按偏移与 SHA-256 校验单片。
 
 字符恢复模式、规则版本与依赖映射参与阅读配方与文本解析缓存身份。请求按开始时的配置绑定，显式的历史地址则使用对应版本的配方。恢复模式切换后返回原模式可以复用兼容的派生产物，别名的版本号继续递增。

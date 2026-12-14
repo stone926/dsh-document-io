@@ -61,7 +61,7 @@ A profile patch can also supply these settings.
     recoveryMode: strict           # Set to heuristic to infer unresolved characters. Guesses can differ from the image
     maxInputBytes: 268435456       # 256 MiB source file limit
     maxDocumentPages: 2000         # Whole-document page/slide limit
-    maxXmlDepth: 256               # XML/HTML/CSS nesting depth limit
+    maxNestingDepth: 256           # XML/HTML/CSS/diagram/PDF structure nesting depth limit
     maxEmbeddedDepth: 4            # Recursive embedded Office depth (0 disables)
     enableWorksheetRangeImages: true
     renderDpi: 144                 # 24–2400 DPI

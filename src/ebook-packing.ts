@@ -101,7 +101,7 @@ export class EbookPacking {
   lines = 0;
 
   constructor(private readonly config: DocumentConfig) {
-    this.styles = new Interner(config.maxXmlNodes, config.maxXmlTextChars, config.maxXmlTextChars);
+    this.styles = new Interner(Number.MAX_SAFE_INTEGER, config.maxArtifactBytes, config.maxArtifactBytes);
     this.cache = new ChapterCache(this.styles.values);
   }
 
@@ -155,7 +155,7 @@ export function unpackEbook(book: EbookDocument, value: unknown, lines: string[]
   const index = value as Index & { codec?: string; sources?: SourceSpan[]; stylePool?: Style[] };
   if (!Buffer.isBuffer(bytes) || index?.codec !== codec || !Array.isArray(index.sources) || index.sources.length !== book.sections.length
     || !Array.isArray(book.texts) || book.texts.length || !Array.isArray(index.blocks)) invalid();
-  if (!Array.isArray(index.stylePool) || index.stylePool.length > config.maxXmlNodes) invalid();
+  if (!Array.isArray(index.stylePool)) invalid();
   const cache = new ChapterCache(index.stylePool);
   const rows = index.blocks as unknown as Row[];
   const blocks: Index['blocks'] = [];

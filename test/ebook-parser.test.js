@@ -62,9 +62,9 @@ test('EPUB refuses missing spine resources, DTDs, traversal, depth/entry/expande
     [epubFixture({ spine: '<itemref idref="missing"/>' }), {}],
     [epubFixture({ extra: { 'META-INF/container.xml': '<!DOCTYPE container [<!ENTITY x SYSTEM "file:///private">]><container/>' } }), {}],
     [epubFixture({ extra: { '../outside': 'x' } }), {}],
-    [epubFixture({ html: '<div>'.repeat(20) + 'text' + '</div>'.repeat(20) }), { maxXmlDepth: 10 }],
+    [epubFixture({ html: '<div>'.repeat(20) + 'text' + '</div>'.repeat(20) }), { maxNestingDepth: 10 }],
     [epubFixture(), { maxArchiveEntries: 1 }], [epubFixture(), { maxUncompressedBytes: 8 }],
-    [epubFixture({ html: '<p>' + 'long'.repeat(100) + '</p>' }), { maxViewBytes: 16 }],
+    [epubFixture({ html: '<p>' + 'long'.repeat(100) + '</p>' }), { maxArtifactBytes: 16 }],
     [falsifyZipExpandedSize(epubFixture({ html: '<p>' + 'long'.repeat(4000) + '</p>' }), 'OPS/chapter.xhtml', '<html><body><p>'), {}],
   ]) await assert.rejects(parseFixture(t, bytes, 'epub', config), error => ['DOCUMENT_CORRUPT', 'DOCUMENT_TOO_LARGE'].includes(error.code));
 });
@@ -120,7 +120,7 @@ test('worker produces verified artifact roles, detects fingerprint drift and hon
   assert.match(await readFile(join(directory, 'out', 'view.txt'), 'utf8'), /body tail/);
   await assert.rejects(readEbook(source, join(directory, 'bad'), 'epub', DEFAULTS, undefined, 'stale'), { code: 'DOCUMENT_BACKEND_UNAVAILABLE' });
   await assert.rejects(readEbook(source, join(directory, 'abort'), 'epub', DEFAULTS, AbortSignal.abort()), { code: 'FS_ABORTED' });
-  await assert.rejects(readEbook(source, join(directory, 'timeout'), 'epub', { ...DEFAULTS, parseTimeoutMs: 1 }), { code: 'DOCUMENT_TIMEOUT' });
+  await assert.rejects(readEbook(source, join(directory, 'timeout'), 'epub', { ...DEFAULTS, totalTimeoutMs: 1 }), { code: 'DOCUMENT_TIMEOUT' });
 });
 
 test('available external Alice corpus reads actual EPUB, MOBI6 and KF8 without publishing fixtures', async t => {

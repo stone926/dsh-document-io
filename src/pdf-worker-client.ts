@@ -7,7 +7,7 @@ import { currentRecoveryMode } from './recovery-policy.js';
 
 export class PdfWorker extends WorkerSupervisor {
   constructor(private readonly limits: DocumentConfig, root: string) {
-    super({ root, maxQueuedJobs: limits.maxQueuedJobs, workerThreads: limits.workerThreads },
+    super({ root, maxQueuedJobs: limits.maxQueuedJobs },
       nodeWorkerLaunch(new URL('./pdf-worker.js', import.meta.url), 'PDF', limits, { windowsProcessTree: false }));
   }
 
@@ -16,13 +16,13 @@ export class PdfWorker extends WorkerSupervisor {
     if (op === 'pdf_attachments') return super.request(op, { ...data, format: 'pdf', config: merged }, options);
     const text = op === 'pdf_text_document' || op === 'pdf_text_page' || op === 'health' && data.backend === 'pdf-text';
     const recoveryMode = text ? data.recoveryMode ?? currentRecoveryMode(merged.recoveryMode) : 'strict';
-    const { maxInputBytes, maxDocumentPages, maxArtifactBytes, maxViewBytes, readMaxLineLength, lineWidth, renderDpi, maxImagePixels, maxImageDimension, maxImageBytes, maxXmlTextChars } = merged;
+    const { maxInputBytes, maxDocumentPages, maxArtifactBytes, readMaxLineLength, renderDpi, maxImagePixels, maxImageBytes } = merged;
     return super.request(op, { ...data, format: 'pdf', recoveryMode, config: {
-      maxInputBytes, maxDocumentPages, maxArtifactBytes, maxViewBytes, readMaxLineLength, lineWidth,
-      renderDpi, maxImagePixels, maxImageDimension, maxImageBytes, maxXmlTextChars,
-      ...pdfStructurePolicy(merged), pdfGlyphRunMin: merged.pdfGlyphRunMin,
-      pdfPageCacheMemoryMb: merged.pdfPageCacheMemoryMb, workerIdleMs: merged.workerIdleMs,
-      pdfMaxWorkers: merged.pdfMaxWorkers, pdfPagesPerWorker: merged.pdfPagesPerWorker,
+      maxInputBytes, maxDocumentPages, maxArtifactBytes, readMaxLineLength,
+      renderDpi, maxImagePixels, maxImageBytes,
+      ...pdfStructurePolicy(merged),
+      workerIdleMemoryMb: merged.workerIdleMemoryMb, workerIdleMs: merged.workerIdleMs,
+      pdfMaxWorkers: merged.pdfMaxWorkers,
     } }, options);
   }
 }

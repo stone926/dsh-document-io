@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, nonnegativeConfigValue } from './config.js';
+import { DEFAULT_CONFIG, positiveConfigValue } from './config.js';
 import {
   createWorkbookFormulaResolver,
   ooxmlChartNeedsFormulaFallback,
@@ -22,8 +22,7 @@ export async function resolveEmbeddedChartWorkbookFormula(
   signal?: AbortSignal,
 ): Promise<ChartFallbackResolverResult> {
   if (!ooxmlChartNeedsFormulaFallback(chartRoot)) return {};
-  const maxBytes = nonnegativeConfigValue(config.maxChartFallbackBytes, DEFAULT_CONFIG.maxChartFallbackBytes);
-  if (maxBytes === 0) return {};
+  const maxBytes = positiveConfigValue(config.maxUncompressedBytes, DEFAULT_CONFIG.maxUncompressedBytes);
 
   const embedded = await readEmbeddedWorkbook(chartPart).catch(() => undefined);
   if (!embedded || embedded.bytes.byteLength === 0 || embedded.bytes.byteLength > maxBytes) {

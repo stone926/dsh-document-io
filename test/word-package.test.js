@@ -136,7 +136,7 @@ test('an XML part is read in bounded pieces and never as a whole member', async 
   assert.ok(pieces.length > 5);
 });
 
-for (const [limits, label] of [[{ maxXmlDepth: 3 }, 'depth'], [{ maxXmlNodes: 3 }, 'node'], [{ maxXmlTextChars: 3 }, 'text node']]) {
+for (const [limits, label] of [[{ maxNestingDepth: 3 }, 'depth'], [{ maxXmlNodes: 3 }, 'node'], [{ maxXmlTextChars: 3 }, 'text node']]) {
   test(`XML beyond the ${label} budget is refused while the parts of a package are read`, async () => {
     await assert.rejects(readTrees(docx('<x:p><x:r><x:t>1234</x:t></x:r></x:p>'), limits),
       { code: 'DOCUMENT_TOO_LARGE', message: new RegExp(`Word XML ${label}.*budget exceeded`) });

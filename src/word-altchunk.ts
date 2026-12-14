@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { DEFAULT_CONFIG, nonnegativeConfigValue } from './config.js';
+import { DEFAULT_CONFIG, positiveConfigValue } from './config.js';
 import { chooseEmbeddedSemanticName, detectEmbeddedDocumentPayload, isStandaloneBiffChart } from './embedded-document-payload.js';
 import type { WordBuildLimits } from './word-graph-build.js';
 import type { WordGraphBuilder } from './word-graph-builder.js';
@@ -77,8 +77,7 @@ export async function materializeWordAltChunks(
   builder: WordGraphBuilder,
   limits: WordBuildLimits,
 ): Promise<void> {
-  const maxBytes = nonnegativeConfigValue(limits.maxAltChunkBytes, DEFAULT_CONFIG.maxAltChunkBytes);
-  if (maxBytes === 0) return;
+  const maxBytes = positiveConfigValue(limits.maxUncompressedBytes, DEFAULT_CONFIG.maxUncompressedBytes);
 
   for (const object of builder.objects) {
     const part = typeof object.attributes.altChunkPart === 'string' ? object.attributes.altChunkPart : undefined;
@@ -106,7 +105,7 @@ export async function materializeWordAltChunks(
     };
 
     if (kind === 'text' || kind === 'html') {
-      const maxTextChars = Math.min(limits.maxXmlTextChars ?? DEFAULT_CONFIG.maxXmlTextChars, maxBytes);
+      const maxTextChars = Math.min(limits.maxArtifactBytes ?? DEFAULT_CONFIG.maxArtifactBytes, maxBytes);
       const rawStr = raw.toString('utf8');
       const extracted = kind === 'html'
         ? extractStaticHtmlText(rawStr, maxTextChars)

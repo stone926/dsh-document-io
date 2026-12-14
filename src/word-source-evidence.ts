@@ -137,7 +137,7 @@ export class WordSourceEvidence {
       await mkdir(outputDir, { mode: 0o700 });
       await writeFile(source, bytes, { flag: 'wx', mode: 0o600, signal });
       const result = await officeWorker.request('render_static_image', { source, outputDir, imagePlan, format: 'docx' },
-        { signal, timeoutMs: config.parseTimeoutMs });
+        { signal, timeoutMs: config.totalTimeoutMs });
       const { width, height } = imagePlan;
       if (result.artifacts?.image !== 'image.png' || result.width !== width || result.height !== height) {
         throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Office static image result does not match its source plan.', { stage: 'render' });

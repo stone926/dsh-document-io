@@ -2,7 +2,7 @@ import type { Selection } from './grid-types.js';
 import type { Crop, EmbeddedOfficeOrigin, WorksheetRenderPreparation, WorksheetVisibility } from './resource-types.js';
 export type { Selection } from './grid-types.js';
 export type { Crop } from './resource-types.js';
-export type { DocumentConfig, GridConfig, PartialDocumentConfig } from './config.js';
+export type { DocumentConfig, PartialDocumentConfig } from './config.js';
 import type { WorkerResult, WorkerClient } from './worker-types.js';
 import type { OfficeNormalizer } from './office-normalizer.js';
 import type { OfficePdfAdapter } from './office-pdf-adapter.js';

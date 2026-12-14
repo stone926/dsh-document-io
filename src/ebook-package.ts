@@ -1,3 +1,4 @@
+import { DEFAULT_CONFIG, positiveConfigValue } from './config.js';
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -17,8 +18,9 @@ export async function extractEbookPackage(archive: EbookArchive, outputDir: stri
   if (typeof metadata.packagePath === 'string') {
     const packageEntry = entryMap.get(metadata.packagePath);
     if (!packageEntry) throw new DocumentError('DOCUMENT_CORRUPT', 'Selected EPUB media package is absent.');
-    const source = decodeEpubPackageText(archive.read(packageEntry, config.maxXmlBytes));
-    for (const declaration of epubMediaDeclarations(source, metadata.packagePath, config.maxXmlBytes, config.maxArchiveEntries)) {
+    const maxPackageBytes = positiveConfigValue(config.maxUncompressedBytes, DEFAULT_CONFIG.maxUncompressedBytes);
+    const source = decodeEpubPackageText(archive.read(packageEntry, maxPackageBytes));
+    for (const declaration of epubMediaDeclarations(source, metadata.packagePath, maxPackageBytes, config.maxArchiveEntries)) {
       const entry = entryMap.get(declaration.href);
       if (!entry) { manifest.issues.push({ key: `media:${declaration.href}`, source: declaration.href, code: 'EBOOK_MEDIA_RESOURCE_MISSING', message: 'Declared media is absent from the EPUB archive.' }); continue; }
       const previous = media.get(entry.name);
@@ -49,7 +51,7 @@ export async function extractEbookPackage(archive: EbookArchive, outputDir: stri
   for (const entry of entries) {
     const encrypted = obfuscation.get(entry.name), multimedia = media.get(entry.name), extension = /\.(css|ttf|otf|woff2?)$/i.exec(entry.name)?.[1]?.toLowerCase();
     if (!extension && !encrypted && !multimedia) continue;
-    const content = archive.read(entry, multimedia && !encrypted ? ebookMediaByteBudget(config) : extension === 'css' ? config.maxXmlBytes : config.maxImageBytes);
+    const content = archive.read(entry, multimedia && !encrypted ? ebookMediaByteBudget(config) : extension === 'css' ? positiveConfigValue(config.maxArtifactBytes, DEFAULT_CONFIG.maxArtifactBytes) : config.maxImageBytes);
     if (encrypted) {
       const source = await save(content, extension && extension !== 'css' ? extension : 'ttf', 'application/octet-stream');
       try {

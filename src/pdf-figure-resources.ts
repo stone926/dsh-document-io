@@ -10,9 +10,8 @@ import { lineRange } from './reading-facts.js';
 
 const figure = new RegExp('^pages/([1-9]\\d*)/figures/([1-9]\\d*)/(' + IMAGE_RESOURCE_LEAF_PATTERN + '|meta\\.json)$');
 
-export function figureIndex(page: PdfPageIndexEntry, uri: (path: string) => string, limit: number): TextResource {
+export function figureIndex(page: PdfPageIndexEntry, uri: (path: string) => string): TextResource {
   const lines = ['[Source bitmaps in pixels. Clipping, masks and overlays may change their appearance]'];
-  if (page.images?.length === limit) lines.push('[Inventory limit reached. More images may be present]');
   const references = [];
   for (const [i, image] of (page.images ?? []).entries()) {
     if (!image.pixelWidth || !image.pixelHeight) {
@@ -58,7 +57,7 @@ export async function ensurePdfFigure(pdf: PdfResources, bound: BoundResource, r
   }
   return owner.flights.run(state.mount + ':' + prefix, async signal => {
     const png = await pdfJob(service, { ...bound, state }, 'pdf_figure', { page, figure: ordinal },
-      config.pdfPageRenderTimeoutMs, async (result, directory) => {
+      config.totalTimeoutMs, async (result, directory) => {
         const bytes = await readArtifact(directory, result.artifacts?.image, Math.min(config.maxImageBytes, config.maxArtifactBytes));
         const info = inspectOriginalImage(bytes, config, 'image/png');
         if (!info || result.page !== page || result.figure !== ordinal || result.preparedSha256 !== hash(bytes)

@@ -20,7 +20,7 @@ test('catalog follows destination names and reply identities without evaluating 
     assert.ok(validPdfStructure(JSON.parse(JSON.stringify(data)), 3, 8192));
     assert.ok(!validPdfStructure({ ...data, bookmarks: [{ title: 'bad', page: 4, depth: 1 }] }, 3, 8192));
     assert.equal(source.structure({ maxPdfStructureNodes: 1 }).incomplete, true);
-    assert.equal(source.structure({ maxPdfStructureDepth: 1 }).incomplete, true);
+    assert.equal(source.structure({ maxNestingDepth: 1 }).incomplete, true);
     const small = source.structure({ maxPdfStructureBytes: 160 });
     assert.ok(Buffer.byteLength(JSON.stringify(small)) <= 160);
     assert.equal(small.incomplete, true);
@@ -40,18 +40,15 @@ test('PDF text attachment decoding respects Unicode BOMs, unsupported encodings 
   assert.equal(attachmentText('name.txt', Buffer.from('a\0b')), undefined);
   assert.equal(attachmentText('name.csv', Buffer.from('a\r\nb')), 'a\nb');
   assert.equal(attachmentText('name.tsv', Buffer.from('a\tb')), 'a\tb');
-  assert.throws(() => resolveConfig({ maxPdfAttachmentTextBytes: -1 }));
-  assert.equal(resolveConfig({ maxPdfAttachmentTextBytes: 0 }).maxPdfAttachmentTextBytes, 0);
 });
 
-test('PDF parallelism includes the calling lane and honors both scheduling controls', () => {
+test('PDF parallelism includes the calling lane and honors pdfMaxWorkers', () => {
   assert.equal(pdfParallelism(119, {}, 10), 1);
   assert.equal(pdfParallelism(120, {}, 10), 2);
   assert.equal(pdfParallelism(1200, {}, 10), 6);
   assert.equal(pdfParallelism(12, { pdfPagesPerWorker: 2, pdfMaxWorkers: 3 }, 8), 3);
   assert.equal(pdfParallelism(12, { pdfPagesPerWorker: 2 }, 2), 2);
   assert.throws(() => resolveConfig({ pdfMaxWorkers: 257 }));
-  assert.throws(() => resolveConfig({ pdfPagesPerWorker: 0 }));
 });
 
 test('glyph summaries preserve all unresolved codes and split on font, positioning, literal markers and gaps', () => {

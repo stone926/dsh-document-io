@@ -11,12 +11,9 @@ import { currentRecoveryMode, RECOVERY_POLICY_VERSION } from './recovery-policy.
 
 const require = createRequire(import.meta.url);
 const root = new URL('./', import.meta.url);
-const semanticKeys = ['maxInputBytes', 'maxDocumentPages', 'maxImagePixels', 'maxImageBytes', 'maxImageDimension', 'maxArtifactBytes',
-  'readMaxLineLength', 'maxViewBytes', 'maxXmlBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlDepth', 'maxXmlNodes',
-  'maxXmlTextChars', 'maxWorkbookSheets', 'maxWorkbookObjects', 'maxRangeCells', 'maxWordObjects', 'maxEmbeddedDepth',
-  'maxChartCells', 'maxChartFallbackBytes', 'maxDiagramNodes', 'maxDiagramConnections', 'maxDiagramDepth',
-  'mermaidMaxNodes', 'mermaidMaxEdges', 'mermaidMaxNodeChars', 'maxAltChunkBytes', 'maxWorksheetRules',
-  'maxDefinedNamesInIndex', 'connectorSnapToleranceEmu', 'connectorLabelDistanceEmu'] as const;
+const semanticKeys = ['maxInputBytes', 'maxDocumentPages', 'maxImagePixels', 'maxImageBytes', 'maxArtifactBytes',
+  'readMaxLineLength', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxNestingDepth',
+  'maxRangeCells', 'maxEmbeddedDepth'] as const;
 
 export function officeParseConfig(config: Partial<DocumentConfig>) {
   return Object.fromEntries(semanticKeys.flatMap(key => config[key] === undefined ? [] : [[key, config[key]]]));

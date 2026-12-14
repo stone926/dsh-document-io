@@ -85,7 +85,7 @@ async function picturePayload(outputDir: string, entries: Entry[], maxBytes: num
   }
 }
 
-type PngLimits = Pick<DocumentConfig, 'maxImageBytes' | 'maxImagePixels' | 'maxImageDimension'>;
+type PngLimits = Pick<DocumentConfig, 'maxImageBytes' | 'maxImagePixels'>;
 
 export function isStaticPng(bytes: Buffer, config: PngLimits): boolean {
   try {
@@ -108,7 +108,7 @@ export async function loadPictureArtifacts(outputDir: string, manifestName: unkn
   protocol(entries.length === pictureCount);
   const payload = await picturePayload(outputDir, entries, config.maxArtifactBytes);
   aborted(signal);
-  const limits = { maxImageBytes: config.maxImageBytes, maxImagePixels: config.maxImagePixels, maxImageDimension: config.maxImageDimension ?? DEFAULT_CONFIG.maxImageDimension };
+  const limits = { maxImageBytes: config.maxImageBytes, maxImagePixels: config.maxImagePixels };
   const files: Record<string, Buffer> = {};
   const images = new Map<string, Image | { reason: string }>();
   const discarded = new Map<string, number>();

@@ -120,7 +120,7 @@ export function makePptx(slides) {
   return Buffer.from(zipSync(files));
 }
 
-export async function hostHarness(t, { config = {}, provider, modalities = ['text', 'image'], subagents, sessionId = 'session-phase1', prefix = 'dsh-host-' } = {}) {
+export async function hostHarness(t, { config = {}, attachmentConfig = {}, provider, modalities = ['text', 'image'], subagents, sessionId = 'session-phase1', prefix = 'dsh-host-' } = {}) {
   const directory = await mkdtemp(join(tmpdir(), prefix));
   const ctx = new Context();
   const service = new WorkspaceServices(config, { getOfficeProvider: () => provider });
@@ -133,7 +133,7 @@ export async function hostHarness(t, { config = {}, provider, modalities = ['tex
   new ToolRuntime(ctx);
   applyNativeRegistry(ctx);
   const fs = new LocalFileSystem(ctx, LocalFileSystem.Config({ cwd: directory }));
-  const attachments = new LocalAttachmentStore(ctx, LocalAttachmentStore.Config({ dshHome: directory }));
+  const attachments = new LocalAttachmentStore(ctx, LocalAttachmentStore.Config({ dshHome: directory, ...attachmentConfig }));
   const llm = new Service(ctx, 'llm');
   llm.resolveModelInfo = async () => ({ inputModalities: modalities });
   if (subagents) {
@@ -175,7 +175,7 @@ export async function hostHarness(t, { config = {}, provider, modalities = ['tex
   return { ctx, fs, directory, attachments, agent, call, service };
 }
 
-export async function sessionHostHarness(t, { configOverrides = {}, prefix = 'docio-session-', logged = false } = {}) {
+export async function sessionHostHarness(t, { configOverrides = {}, attachmentConfig = {}, prefix = 'docio-session-', logged = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), prefix));
   const workspace = join(dir, 'workspace');
   const dshHome = join(dir, 'home');
@@ -187,7 +187,7 @@ export async function sessionHostHarness(t, { configOverrides = {}, prefix = 'do
   new ToolRuntime(ctx);
   applyNativeRegistry(ctx);
   new LocalFileSystem(ctx, LocalFileSystem.Config({ cwd: workspace }));
-  new LocalAttachmentStore(ctx, LocalAttachmentStore.Config({ dshHome }));
+  new LocalAttachmentStore(ctx, LocalAttachmentStore.Config({ dshHome, ...attachmentConfig }));
 
   const llm = new Service(ctx, 'llm');
   llm.resolveModelInfo = async () => ({ inputModalities: ['text', 'image'] });

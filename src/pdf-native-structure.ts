@@ -45,7 +45,7 @@ class CatalogReader {
   }
 
   private visit(depth = 1) {
-    if (++this.visits > this.limits.maxPdfStructureNodes || depth > this.limits.maxPdfStructureDepth) throw stopped;
+    if (++this.visits > this.limits.maxPdfStructureNodes || depth > this.limits.maxNestingDepth) throw stopped;
   }
 
   private checkBytes(bytes: number) {

@@ -70,15 +70,15 @@ test('cancellation before the alias commit preserves the previous public pointer
 
 test('table previews retain complete reference tokens and can be followed',async t=>{
   const g=graph();object(g,'table','table',null,{},'body/tables/1');
-  for(let i=1;i<=2;i++){object(g,`cell${i}`,'cell','table',{row:1,column:i,rowSpan:1,columnSpan:1},`body/tables/1/cells/${i}`);text(g,`t${i}`,`cell${i}`,i===1?'x'.repeat(1100):'B');}
+  for(let i=1;i<=2;i++){object(g,`cell${i}`,'cell','table',{row:1,column:i,rowSpan:1,columnSpan:1},`body/tables/1/cells/${i}`);text(g,`t${i}`,`cell${i}`,i===1?'x'.repeat(2100):'B');}
   const {service}=await setup(t,()=>g),f=sourceFactory('long-filename-contract.docx'),input=f.source();
   const read=await service.readResource({source:input,format:'docx'});
   const reference=read.references.find(r=>r.label==='Full rich cell');assert.ok(reference);
   assert.ok(read.lines.some(line=>line.text.includes('body/tables/1/cells/1/reading.txt]')), 'a relative recovery path remains complete on one line');
   const full=await service.readResource({source:input,format:'docx',resourceUri:reference.uri});
-  assert.equal(full.lines.map(l=>l.text).join(''),'x'.repeat(1100));
+  assert.equal(full.lines.map(l=>l.text).join(''),'x'.repeat(2100));
   const out=await service.exportResource({source:input,format:'docx',exportFormat:'text'});
-  assert.deepEqual(out.mainFiles.find(f=>f.name===out.main).data.toString().match(/x{2,}/g),['x'.repeat(1100)]);
+  assert.deepEqual(out.mainFiles.find(f=>f.name===out.main).data.toString().match(/x{2,}/g),['x'.repeat(2100)]);
 });
 
 test('selected export omits outside source text from inventory and sidecars',async t=>{
@@ -119,7 +119,7 @@ test('first source graph publication preserves pre-existing layout text projecti
 test('byte planning preserves Word links in retained text and binds continuation to the source revision',async t=>{
   const g=graph();object(g,'table','table',null,{},'body/tables/1');
   for(let i=1;i<=2;i++){object(g,`header${i}`,'cell','table',{row:1,column:i,rowSpan:1,columnSpan:1},`body/tables/1/cells/h${i}`);text(g,`h${i}`,`header${i}`,`Header ${i}`);}
-  for(let i=1;i<=2;i++){object(g,`cell${i}`,'cell','table',{row:2,column:i,rowSpan:1,columnSpan:1},`body/tables/1/cells/${i}`);text(g,`t${i}`,`cell${i}`,i===1?'x'.repeat(1100):'B');}
+  for(let i=1;i<=2;i++){object(g,`cell${i}`,'cell','table',{row:2,column:i,rowSpan:1,columnSpan:1},`body/tables/1/cells/${i}`);text(g,`t${i}`,`cell${i}`,i===1?'x'.repeat(2100):'B');}
   object(g, 'p', 'paragraph', null, {}, 'body/paragraphs/1');
   text(g, 'tail', 'p', Array.from({ length: 30 }, (_, i) => `Line ${i}: ${'z'.repeat(400)}`).join('\n'));
   const { service } = await setup(t, () => g);

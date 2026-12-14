@@ -39,7 +39,7 @@ export function wordFields(ctx: Context, field: DocumentField, render: (roots: s
       }
     }
   }
-  const reading = fieldReading('Word ' + field + 's', entries(), { readMaxLineLength: ctx.width, maxViewBytes: ctx.maxBytes });
+  const reading = fieldReading('Word ' + field + 's', entries(), { readMaxLineLength: ctx.width, maxArtifactBytes: ctx.maxBytes });
   if (unresolved) reading.alerts.push(alert('WORD_LINK_TARGET_UNRESOLVED',
     'Some hyperlink targets could not be verified from saved relationships or literal field instructions.',
     'warning', { count: unresolved }));

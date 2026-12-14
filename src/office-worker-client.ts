@@ -10,13 +10,13 @@ import { currentRecoveryMode } from './recovery-policy.js';
 
 export class OfficeWorker extends WorkerSupervisor {
   constructor(private readonly limits: DocumentConfig, root: string) {
-    super({ root, maxQueuedJobs: limits.maxQueuedJobs, idleMs: 2500, workerThreads: limits.workerThreads },
+    super({ root, maxQueuedJobs: limits.maxQueuedJobs, idleMs: 2500 },
       nodeWorkerLaunch(new URL('./office-worker.js', import.meta.url), 'Office', limits, { windowsProcessTree: false }));
   }
   override async request(op: WorkerOperation, data: WorkerRequestData = {}, options: WorkerRequestOptions = {}) {
     const limits = { ...this.limits, ...data.config };
     const recoveryMode = data.recoveryMode ?? currentRecoveryMode(limits.recoveryMode);
-    const config = { ...officeParseConfig(limits), ...(data.format === 'doc' && docReadingLimits(limits)), parseTimeoutMs: limits.parseTimeoutMs, metadataTimeoutMs: limits.metadataTimeoutMs };
+    const config = { ...officeParseConfig(limits), ...(data.format === 'doc' && docReadingLimits(limits)), totalTimeoutMs: limits.totalTimeoutMs };
     if (op === 'health') {
       aborted(options.signal);
       const parseFingerprint = await officeParseFingerprint(config, recoveryMode);

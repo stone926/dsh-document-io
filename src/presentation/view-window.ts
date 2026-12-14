@@ -158,12 +158,7 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
       }
     }
     if (pending) break;
-    const longPdf = leaf.kind === 'document' && leaf.reading.source.format === 'pdf' && caps.pdfFirstPageThreshold > 0
-      && (leaf.reading.facts.unitTotal ?? 0) >= caps.pdfFirstPageThreshold && plan.operation.kind === 'text'
-      && plan.selector.kind === 'pages' && plan.selector.intervals.length === 1 && plan.selector.intervals[0]!.end === Infinity
-      && plan.selector.intervals[0]!.start === 1 && options.limit === undefined && (options.defaultReading || !!options.resume);
-    if (leaf.kind === 'document' && leaf.hasNext && (count >= limit || slots >= caps.readLimit || bytes >= target
-      || longPdf && drafts.length >= caps.pdfWindowPages)) {
+    if (leaf.kind === 'document' && leaf.hasNext && (count >= limit || slots >= caps.readLimit || bytes >= target)) {
       pending = { leaf: leaf.index + 1, line: 1 };
       stop = count >= limit ? 'limit' : 'window';
       break;
@@ -190,7 +185,7 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
       take -= size;
     }
     const notes = renderViewHints(hints, { visibleImageUnits: options.disclosure?.visibleImageUnits,
-      imageLimit: options.disclosure?.imageLimit ?? caps.maxReadImages }, options.disclosure?.seenNotice);
+      imageLimit: options.disclosure?.imageLimit }, options.disclosure?.seenNotice);
     if (shown.has('layout')) notes.unshift('(' + WORD_LAYOUT_FIELD[0]!.toUpperCase() + WORD_LAYOUT_FIELD.slice(1) + ')');
     return {
       kind: 'docio-view', schemaVersion: 6, path, ...(source && { source }), ...options.notice,

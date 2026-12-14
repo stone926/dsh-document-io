@@ -226,11 +226,11 @@ test('a late plain-text match remains visible even beyond the maximum line previ
   }
 });
 
-test('context is independent of the response limit and exhausted pages never prefetch the next resource', async () => {
-  const config = resolveConfig({ readLimit: 1, maxContextLines: 3 });
+test('context respects readLimit and exhausted pages never prefetch the next resource', async () => {
+  const config = resolveConfig({ readLimit: 3 });
   assert.throws(() => planView({ find: 'x', context: { before: 4 } }, config), { code: 'INVALID_ARGS' });
   const { read } = file(['a\nb\nc\nx\n'], config);
-  const all = await complete(read, { find: 'x', context: { before: 3 } });
+  const all = await complete(read, { find: 'x', context: { before: 3 }, limit: 1 });
   assert.deepEqual(all.map(row => row.number), [1, 2, 3, 4]);
   assert.equal(all[0].forHit, 4);
   const requests = [];
@@ -244,11 +244,12 @@ test('context is independent of the response limit and exhausted pages never pre
       });
     },
   };
-  const view = planView({ pages: '1,3-' }, config);
-  const resources = documentResources(access, view, undefined, config);
-  const first = await planViewWindow(resources, view, { caps: config, signal });
+  const singlePageConfig = resolveConfig({ readLimit: 1 });
+  const view = planView({ pages: '1,3-' }, singlePageConfig);
+  const resources = documentResources(access, view, undefined, singlePageConfig);
+  const first = await planViewWindow(resources, view, { caps: singlePageConfig, signal });
   assert.deepEqual(requests, [1]);
-  await planViewWindow(resources, view, { caps: config, signal, resume: first.window.next.resume });
+  await planViewWindow(resources, view, { caps: singlePageConfig, signal, resume: first.window.next.resume });
   assert.deepEqual(requests, [1, 3]);
 });
 
@@ -306,7 +307,7 @@ test('workbook fields project independently, including real cell newlines, links
 });
 
 test('a selected input line over the search budget fails explicitly and unselected lines still count', async () => {
-  const config = resolveConfig({ maxViewBytes: 256 });
+  const config = resolveConfig({ maxArtifactBytes: 256 });
   const { read, events } = file(['a\n', '界'.repeat(100), '\nz'], config);
   await assert.rejects(read({ find: { regex: '界' } }), { code: 'DOCUMENT_TOO_LARGE' });
   assert.equal(events.length, 0);

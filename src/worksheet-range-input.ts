@@ -40,7 +40,7 @@ function verification(inspection: WorkerResult, snapshot: SourceSnapshot, import
 
 export async function prepareWorksheetRaster(service: RangePreparation, source: Source, snapshot: SourceSnapshot, format: string,
   selection: Selection & { sheet: string }, signal: AbortSignal) {
-  const workerOptions = { signal, timeoutMs: service.config.metadataTimeoutMs };
+  const workerOptions = { signal, timeoutMs: service.config.totalTimeoutMs };
   const { sheet } = selection;
   let legacy: WorkerResult | undefined;
   let legacyIdentity: ReturnType<typeof worksheetIdentity> | undefined;

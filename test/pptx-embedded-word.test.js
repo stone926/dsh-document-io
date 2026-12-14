@@ -141,25 +141,18 @@ test('PPTX retains the preview when Word table visibility or tracked table struc
   });
 });
 
-test('PPTX keeps the preview when a Word target is malformed, external, or outside the Word object budget', async t => {
+test('PPTX keeps the preview when a Word target is malformed or external', async t => {
   for (const [label, options, overrides, reason] of [
     ['malformed', { bytes: Buffer.from('invalid zip') }, {}, /DOCUMENT_CORRUPT/],
     ['external', { external: true }, {}, /package unavailable/],
     ['non-package', { relation: 'image' }, {}, /package unavailable/],
-    ['object limit', {}, { maxWordObjects: 1 }, /DOCUMENT_TOO_LARGE/],
   ]) await t.test(label, async t => {
-    const read = await fixture(t, { ...options, second: label === 'object limit' });
+    const read = await fixture(t, options);
     const { metadata, view, document } = await read({ ...DEFAULTS, ...overrides });
-    const expected = label === 'object limit' ? /Before\n\[Figure #\/pictures\/0\]\n\[embedded DOCX document\]\nAfter/
-      : /Before\n\[Figure #\/pictures\/0\]\nAfter/;
-    assert.match(view, expected);
+    assert.match(view, /Before\n\[Figure #\/pictures\/0\]\nAfter/);
     assert.equal(document.tables.length, 0);
     const warning = metadata.warnings.find(value => value.startsWith('PPTX_EMBEDDED_WORD_UNAVAILABLE:'));
     assert.match(warning, reason);
-    if (label === 'object limit') {
-      assert.equal(metadata.warnings.filter(value => value.startsWith('PPTX_EMBEDDED_WORD_UNAVAILABLE:')).length, 1);
-      assert.ok(metadata.warnings.some(value => value.startsWith('PPTX_EMBEDDED_WORD_LIMIT:')));
-    }
   });
 });
 

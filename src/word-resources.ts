@@ -1,3 +1,4 @@
+import { DEFAULT_HOST_MAX_READ_IMAGES } from './config.js';
 import type { DocumentResources } from './document-resources.js';
 import type { BoundResource, ResourceState, TextResource, ResourceRenderResult, ResourceRenderBatchResult, ImageResource, ImageVariant, ResourceAlert, ResourceReference, PreparedExport } from './resource-types.js';
 import type { ExtractExportFormat } from './export/types.js';
@@ -107,8 +108,8 @@ export class WordResources {
   get registry() { return this.owner.registry; }
   private projectionLimits(): WordProjectionLimits {
     const { config } = this.service;
-    return { lineWidth: config.readMaxLineLength, maxOutputBytes: config.maxViewBytes, maxTableRowBytes: Math.floor(config.readMaxBytes / 2),
-      grid: { ...config.grid, maxRangeCells: config.maxRangeCells } };
+    return { lineWidth: config.readMaxLineLength, maxOutputBytes: config.maxArtifactBytes, maxTableRowBytes: Math.floor(config.readMaxBytes / 2),
+      grid: { maxCellCharacters: config.readMaxLineLength, maxRangeCells: config.maxRangeCells } };
   }
   private pinnedUri(bound: BoundResource, route: string) {
     return resourceUri(bound.state.alias ?? bound.state.mount, route, bound.version);
@@ -300,7 +301,7 @@ export class WordResources {
       if(state.word?.legacyArtifact)return state;
       const snapshot=await this.service.snapshot(bound.source,'doc',signal);
       try {
-        const result=await this.service.officeWorker.request('word_legacy',{source:snapshot.file,format:'doc',outputDir:snapshot.outputDir,config:this.service.config},{signal,timeoutMs:this.service.config.metadataTimeoutMs});
+        const result=await this.service.officeWorker.request('word_legacy',{source:snapshot.file,format:'doc',outputDir:snapshot.outputDir,config:this.service.config},{signal,timeoutMs:this.service.config.totalTimeoutMs});
         if(result.sourceSha256!==snapshot.hash)fail('WORKER_PROTOCOL','Original DOC inventory identity mismatch.');
         const bytes=await readArtifact(snapshot.outputDir!,result.artifacts?.inventory,this.service.config.maxArtifactBytes);
         const artifact=await this.registry.putBytes(state,bytes,'json');await this.current(bound,'legacy-inventory-publish',signal);
@@ -674,7 +675,7 @@ export class WordResources {
       const source = this.pdfSource(bound, bytes);
       const snapshot = await this.service.snapshot(source, 'pdf', signal);
       let inspected;
-      try { inspected = await this.service.rendererWorker.request('inspect', {source: snapshot.file, format: 'pdf', pageLimit: false, config: this.service.config}, {signal, timeoutMs: this.service.config.pdfPageRenderTimeoutMs}); }
+      try { inspected = await this.service.rendererWorker.request('inspect', {source: snapshot.file, format: 'pdf', pageLimit: false, config: this.service.config}, {signal, timeoutMs: this.service.config.totalTimeoutMs}); }
       finally { if (!this.service.rendererWorker.cleanupFailure) await rm(snapshot.directory, {recursive: true, force: true}); }
       const count = inspected.pageCount;
       if (!Number.isSafeInteger(count) || !count || count < 1) fail('WORKER_PROTOCOL', 'Office layout page count is invalid.');
@@ -841,7 +842,7 @@ export class WordResources {
           dpi,
           maxImages: 1,
           maxPixels: Math.min(this.service.config.maxImagePixels, OFFICE_RENDER_MAX_PIXELS),
-          maxDimension: Math.min(this.service.config.maxImageDimension, OFFICE_RENDER_MAX_DIMENSION),
+          maxDimension: OFFICE_RENDER_MAX_DIMENSION,
           maxBytes: this.service.config.maxImageBytes,
           source: {
             key: `word-drawing:${state.mount}:${cacheKey}`,
@@ -989,10 +990,10 @@ export class WordResources {
     const layout = state.word!.layout!;
     const dpi = bound.args.dpi ?? state.recipe.renderDpi;
     const baseMaxImages = bound.args.modelRead
-      ? this.service.config.maxReadImages
+      ? (bound.args.imageLimits?.maxImagesPerMessage ?? DEFAULT_HOST_MAX_READ_IMAGES)
       : (typeof bound.args.maxImages === 'number'
         ? Math.min(this.service.config.maxDocumentPages, bound.args.maxImages)
-        : this.service.config.maxReadImages);
+        : this.service.config.maxDocumentPages);
     const maxImages = Math.min(
       baseMaxImages,
       bound.args.maxImages ?? baseMaxImages,

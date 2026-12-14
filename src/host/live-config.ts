@@ -5,8 +5,7 @@ import { isRecord } from './values.js';
 type References<T> = { [K in keyof T]: T[K] extends object ? References<T[K]> : { get(): T[K] } };
 export type LiveConfig = References<DocumentConfig>;
 
-// Only declared leaves belong to Settings. In particular a patch of one grid
-// option must preserve its sibling and any unrelated entries in the profile.
+// Only declared leaves belong to Settings; unrelated entries in the profile are preserved.
 function editable(node: Schema): Schema {
   if (node.type !== 'object') return node.volatile();
   const form = Schema.object(Object.fromEntries(

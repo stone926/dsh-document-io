@@ -12,11 +12,9 @@ import { XLSX_PARSER_FINGERPRINT } from './xlsx-package.js';
 import { currentRecoveryMode, RECOVERY_POLICY_VERSION } from './recovery-policy.js';
 
 const workerUrl = new URL('./xlsx-worker.js', import.meta.url);
-const limitKeys = ['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlBytes', 'maxXmlDepth',
-  'maxWorkbookSheets', 'maxWorkbookCells', 'maxSelectedCells', 'maxRangeCells', 'maxSharedStrings',
-  'maxSharedStringBytes', 'maxXmlNodes', 'maxXmlTextChars', 'maxWorkbookObjects', 'maxViewBytes', 'maxArtifactBytes', 'readMaxLineLength',
-  'maxImageBytes', 'maxImagePixels', 'maxImageDimension', 'maxChartCells', 'maxChartFallbackBytes', 'maxDiagramNodes', 'maxDiagramConnections', 'maxDiagramDepth',
-  'mermaidMaxNodes', 'mermaidMaxEdges', 'mermaidMaxNodeChars', 'maxWorksheetRules', 'maxDefinedNamesInIndex'] as const;
+const limitKeys = ['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxNestingDepth',
+  'maxRangeCells', 'maxArtifactBytes', 'readMaxLineLength',
+  'maxImageBytes', 'maxImagePixels', 'maxEmbeddedDepth'] as const;
 
 async function implementationDigest() {
   const dir = new URL('./', workerUrl);
@@ -56,7 +54,7 @@ export class XlsxReader implements WorkerClient {
     const layout = op === 'prepare_range' || op === 'prepare_slide_pdf' || op === 'inspect';
     const task = { op, source: data.source, outputDir: data.outputDir, format: data.format, pageLimit: data.pageLimit, recoveryMode: layout ? 'strict' : recoveryMode,
       worksheetProbe: data.worksheetProbe, allWorksheets: data.allWorksheets, selection: data.selection, valueOrigin: data.valueOrigin, config: { ...limits, maxDocumentPages: this.config.maxDocumentPages,
-        parseTimeoutMs: this.config.parseTimeoutMs, metadataTimeoutMs: this.config.metadataTimeoutMs }, fingerprint };
+        totalTimeoutMs: this.config.totalTimeoutMs }, fingerprint };
     return this.jobs.run(async () => {
       aborted(signal);
       const worker = await this.thread.acquire(workerUrl, {
@@ -66,7 +64,7 @@ export class XlsxReader implements WorkerClient {
       try {
         return await new Promise<WorkerResult>((resolve, reject) => {
           const cancel = () => finish(abortError());
-          const deadline = setTimeout(() => finish(new DocumentError('DOCUMENT_TIMEOUT', 'Workbook processing exceeded its deadline.', { stage: op, retryable: true })), options.timeoutMs ?? this.config.parseTimeoutMs);
+          const deadline = setTimeout(() => finish(new DocumentError('DOCUMENT_TIMEOUT', 'Workbook processing exceeded its deadline.', { stage: op, retryable: true })), options.timeoutMs ?? this.config.totalTimeoutMs);
           const failed = (error: Error & { code?: string }) => {
             const exhausted = error.code === 'ERR_WORKER_OUT_OF_MEMORY';
             finish(new DocumentError(exhausted ? 'DOCUMENT_TOO_LARGE' : 'DOCUMENT_OPERATION_FAILED', exhausted ? 'Workbook exceeds the worker memory limit.' : 'Workbook worker failed.', { stage: op }));

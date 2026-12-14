@@ -54,7 +54,8 @@ export function planOfficeImageCrop(sourceWidth: number, sourceHeight: number, c
   if (!x || !y) return undefined;
   const { start: left, extent: cropWidth, visibleStart: x1, visibleEnd: x2 } = x;
   const { start: top, extent: cropHeight, visibleStart: y1, visibleEnd: y2 } = y;
-  const scale = Math.min(1, limits.maxImageDimension / Math.max(cropWidth, cropHeight), Math.sqrt(limits.maxImagePixels / (cropWidth * cropHeight)));
+  const maxDimension = limits.maxImageDimension ?? 65535;
+  const scale = Math.min(1, maxDimension / Math.max(cropWidth, cropHeight), Math.sqrt(limits.maxImagePixels / (cropWidth * cropHeight)));
   let width = Math.max(1, Math.floor(cropWidth * scale)), height = Math.max(1, Math.floor(cropHeight * scale));
   if (width * height > limits.maxImagePixels) {
     if (width >= height) width = Math.max(1, Math.floor(limits.maxImagePixels / height));

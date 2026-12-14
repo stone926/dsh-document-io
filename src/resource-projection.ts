@@ -474,7 +474,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         }
         const directory = `${base}/tables/${id}`;
         const route = `${directory}/grid.txt`, dataRoute = `${directory}/data.json`;
-        const grid = projectTable(table, { ...owner.config.grid, tableId: id, maxViewBytes: owner.config.maxViewBytes,
+        const grid = projectTable(table, { maxCellCharacters: owner.config.readMaxLineLength, tableId: id, maxViewBytes: owner.config.maxArtifactBytes,
           maxLineChars: presentation ? Math.max(maxLineChars, dataRoute.length + TABLE_RECORD_OVERHEAD) : maxLineChars,
           cellPath: () => dataRoute });
         const nestedTableData: TableIR[] = [];
@@ -669,7 +669,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     const total = sourceSlideCount(alerts, recorded);
     if (total > 0) units = { kind: 'slide', total, spans };
   }
-  if (linesByteLength(lines) > owner.config.maxViewBytes) fail('TOO_LARGE', 'Reading projection exceeds its budget.');
+  if (linesByteLength(lines) > owner.config.maxArtifactBytes) fail('TOO_LARGE', 'Reading projection exceeds its budget.');
   const selection = label(state.format, undefined, state.recipe.selection);
   if (wrapped.unsplittable.length) alerts.push(alert('PROVENANCE_WRAPPED', `A wrapped source line splits ${wrapped.unsplittable.length} resource URI(s) across lines; those references are no longer resolvable from the text and the complete source structure remains available through the recorded data resources.`, 'warning', { count: wrapped.unsplittable.length }));
   const view: TextResource = { type: 'text', lines, blocks, selection, representation: isWorkbook(state.format) ? 'worksheet-cell-records-v1' : 'structural-reading-v4', ...(workbookCoverage ? { coverage: workbookCoverage } : {}),
@@ -725,7 +725,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     const slides = raw as unknown as PptxStructure;
     for (const entry of presentationFields(slides, owner.config, slidePage)) resources.push(entry);
     if (state.format === 'pptx') {
-      const media = presentationMediaResources(slides, uri, { lineWidth: maxLineChars, maxViewBytes: owner.config.maxViewBytes }, slidePage);
+      const media = presentationMediaResources(slides, uri, { lineWidth: maxLineChars, maxViewBytes: owner.config.maxArtifactBytes }, slidePage);
       for (const entry of media) resources.push(entry);
       if (media.length) {
         const path = slidePage ? 'slides/' + slidePage + '/media/index.txt' : 'media/index.txt';

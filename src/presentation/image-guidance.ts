@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG } from '../config.js';
+import { DEFAULT_HOST_MAX_READ_IMAGES } from '../config.js';
 import type { ReadingNote } from '../read-window-types.js';
 import { formatIntervals, intervalsOf, parseIntervals, type Interval } from '../view/intervals.js';
 import { mergeRanges } from '../reading-facts.js';
@@ -43,14 +43,14 @@ export function imageGuidance(note: ReadingNote, options: ImageGuidance, noTextP
   const visible = options.visibleImageUnits;
   const unseen = visible?.size ? indices.filter(n => !visible.has(kind + ':' + n)) : indices;
   if (!unseen.length) return { ...note, params: { ...note.params, imageVisible: true } };
-  const limit = Math.min(options.imageLimit ?? Infinity, DEFAULT_CONFIG.maxReadImages);
+  const limit = Math.min(options.imageLimit ?? Infinity, DEFAULT_HOST_MAX_READ_IMAGES);
   const subset = !where || unseen.length !== indices.length;
-  if (!subset && limit === DEFAULT_CONFIG.maxReadImages) return note;
+  if (!subset && limit === DEFAULT_HOST_MAX_READ_IMAGES) return note;
   // A root no-text summary has no unit list. Keep a runnable, bounded
   // selection separately from its human-readable (possibly elided) range.
   const saved = subset && selection(intervalsOf(unseen), limit);
   return { ...note, params: { ...note.params,
-    ...(limit !== DEFAULT_CONFIG.maxReadImages && { imageLimit: limit }),
+    ...(limit !== DEFAULT_HOST_MAX_READ_IMAGES && { imageLimit: limit }),
     ...(saved && { unseenPages: saved.pages }),
     ...(saved && saved.truncated && { moreImages: true }) } };
 }
@@ -71,14 +71,14 @@ function candidates(note: ReadingNote): Interval[] {
 }
 
 export function imageBatch(notes: readonly ReadingNote[]) {
-  let limit = DEFAULT_CONFIG.maxReadImages;
+  let limit = DEFAULT_HOST_MAX_READ_IMAGES;
   const ranges: Interval[] = [];
   let partial = false, more = false;
   for (const note of notes) {
     const kind = note.units?.kind ?? note.unit?.kind;
     if ((kind && kind !== 'page' && kind !== 'slide') || note.params?.imageVisible === true) continue;
     const max = note.params?.imageLimit;
-    limit = Math.min(limit, typeof max === 'number' ? max : DEFAULT_CONFIG.maxReadImages);
+    limit = Math.min(limit, typeof max === 'number' ? max : DEFAULT_HOST_MAX_READ_IMAGES);
     if (note.params?.moreImages === true) more = true;
     if (note.params?.unseenPages !== undefined && (note.unit || note.units)) partial = true;
     for (const range of candidates(note)) ranges.push(range);

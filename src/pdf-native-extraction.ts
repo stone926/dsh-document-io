@@ -16,7 +16,7 @@ import { hasInvalidUtf16, pdfPageDiagnostics } from './pdf-native-diagnostics.js
 import type { PdfCharacterCounts, PdfDiagnosticAlert, PdfSemanticQuality } from './pdf-native-diagnostics.js';
 import { layoutNativePdfPage } from './pdf-native-layout.js';
 import type { PdfPageCache } from './pdf-native-page-cache.js';
-import { pdfProjectionPolicy, pdfStructurePolicy } from './pdf-native-policy.js';
+import { PDF_DEFAULT_PAGES_PER_WORKER, pdfProjectionPolicy, pdfStructurePolicy } from './pdf-native-policy.js';
 import type { PdfNativeConfig, PdfProjectionPolicy } from './pdf-native-policy.js';
 import { projectNativePdfPage } from './pdf-native-projection.js';
 import type { PdfLineMapping } from './pdf-native-projection.js';
@@ -111,7 +111,7 @@ async function appendReading(files: PdfNativeArtifacts, rows: Iterable<[string, 
 }
 
 export function pdfParallelism(pageCount: number, config: PdfNativeConfig, available = availableParallelism()) {
-  const pages = config.pdfPagesPerWorker ?? DEFAULT_CONFIG.pdfPagesPerWorker;
+  const pages = config.pdfPagesPerWorker ?? PDF_DEFAULT_PAGES_PER_WORKER;
   return Math.max(1, Math.min(config.pdfMaxWorkers ?? DEFAULT_CONFIG.pdfMaxWorkers, available, Math.floor(pageCount / pages)));
 }
 
@@ -418,8 +418,9 @@ export async function extractNativePdf(source: string, outputDir: string, config
   const shardPaths: string[] = [];
   try {
     const { maxInputBytes = DEFAULT_CONFIG.maxInputBytes, maxArtifactBytes = DEFAULT_CONFIG.maxArtifactBytes,
-      maxViewBytes = DEFAULT_CONFIG.maxViewBytes, maxDocumentPages = DEFAULT_CONFIG.maxDocumentPages,
-      maxXmlTextChars = DEFAULT_CONFIG.maxXmlTextChars } = config;
+      maxDocumentPages = DEFAULT_CONFIG.maxDocumentPages } = config;
+    const maxViewBytes = maxArtifactBytes;
+    const maxXmlTextChars = maxArtifactBytes;
     const bytes = await readPdfiumSource(source, maxInputBytes, pdfTextStage);
     const backend = await nativePdfHealth(config);
     if (expectedFingerprint !== undefined && backend.pdfTextFingerprint !== expectedFingerprint) {
@@ -437,7 +438,7 @@ export async function extractNativePdf(source: string, outputDir: string, config
     }
     const structure = document.structure ? document.structure(config)
       : { bookmarks: [], annotations: [], incomplete: true };
-    const maxPdfPageImages = config.maxPdfPageImages ?? DEFAULT_CONFIG.maxPdfPageImages;
+    const maxPdfPageImages = config.maxPdfPageImages ?? Number.MAX_SAFE_INTEGER;
     const selection = page === undefined ? { kind: 'all' } : { kind: 'pages', pages: [page] };
     files = await PdfNativeArtifacts.create(outputDir, maxArtifactBytes, maxViewBytes);
     const rawPrefix = JSON.stringify({ schema: TEXT_SCHEMA, pageCount, selection }).slice(0, -1);

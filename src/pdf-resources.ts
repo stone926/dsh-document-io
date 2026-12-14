@@ -212,7 +212,7 @@ export class PdfResources {
   }
   async pageCount(bound: BoundResource) {
     if (bound.state.sourcePageCount) return bound.state.sourcePageCount;
-    return pdfJob(this.owner.service, bound, 'inspect', { pageLimit: false }, this.owner.config.metadataTimeoutMs,
+    return pdfJob(this.owner.service, bound, 'inspect', { pageLimit: false }, this.owner.config.totalTimeoutMs,
       async result => result.pageCount!);
   }
   async ensure(bound: BoundResource, page?: number): Promise<ResourceState> {
@@ -230,7 +230,7 @@ export class PdfResources {
       if (bound.args.resourceUri && previousFailure && isSourceFailure(previousFailure.code)) {
         throw new DocumentError(previousFailure.code, previousFailure.message, { ...previousFailure, retryClass: 'changed-request' });
       }
-      if (current.recipe.lineWidth !== this.owner.config.lineWidth) fail('RESOURCE_RECIPE_CHANGED', 'The PDF projection policy changed; read its native path again.');
+      if (current.recipe.lineWidth !== this.owner.config.readMaxLineLength) fail('RESOURCE_RECIPE_CHANGED', 'The PDF projection policy changed; read its native path again.');
       let parsed: DerivedArtifact;
       try {
         parsed = await this.owner.service.derivePdfDocumentText({ ...bound.args, page, signal, parserFingerprint: current.recipe.backend ?? undefined });
@@ -244,7 +244,7 @@ export class PdfResources {
           if (error === caught) error.details = { ...error.details, recovery, committedUnits: 0, retryClass: 'changed-request' };
           if (!code || isSourceFailure(code, error.reason)) await this.registry.locked(current.mount, state => {
             state.failures[key] = { unit: key, code: code ?? 'DOCUMENT_PARSE_FAILED', message: code && typeof error.message === 'string' ? error.message : 'Document parsing failed unexpectedly.', stage: error.stage ?? 'pdf-text', committedUnits: 0, recovery,
-              budget: { maxDocumentPages: this.owner.config.maxDocumentPages, maxViewBytes: this.owner.config.maxViewBytes, maxArtifactBytes: this.owner.config.maxArtifactBytes, pdfTextTimeoutMs: this.owner.config.pdfTextTimeoutMs }, backend: state.recipe.backend ?? undefined };
+              budget: { maxDocumentPages: this.owner.config.maxDocumentPages, maxArtifactBytes: this.owner.config.maxArtifactBytes, totalTimeoutMs: this.owner.config.totalTimeoutMs }, backend: state.recipe.backend ?? undefined };
           });
         }
         throw caught;
@@ -305,7 +305,7 @@ export class PdfResources {
         for (const item of index.pages) {
           const prefix = `pages/${item.page}/`;
           if (state.resources[`${prefix}reading.txt`]) continue;
-          if (item.images?.length) this.registry.publish(state, prefix + 'figures/index.txt', figureIndex(item, uri, this.owner.config.maxPdfPageImages));
+          if (item.images?.length) this.registry.publish(state, prefix + 'figures/index.txt', figureIndex(item, uri));
           const detail = byPage.get(item.page)!;
           const length = item.endLine - item.startLine + 1;
           const references = [
@@ -443,7 +443,7 @@ export class PdfResources {
     if (value.artifactText && value.representation === 'pdf-attachment-text-v1') {
       const text = (await this.registry.bytes(state, value.artifactText)).toString('utf8');
       const { lines } = safeLines(split(text), state.recipe.lineWidth);
-      if (linesByteLength(lines) > this.owner.config.maxViewBytes) fail('TOO_LARGE', 'PDF attachment exceeds the reading budget.');
+      if (linesByteLength(lines) > this.owner.config.maxArtifactBytes) fail('TOO_LARGE', 'PDF attachment exceeds the reading budget.');
       return { ...value, lines };
     }
     if (value.artifactText) {

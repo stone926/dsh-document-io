@@ -197,7 +197,7 @@ test('PPTX source order and slide limit are shared with image inspection', async
   assert.equal(document.pages['1'].sourcePart, 'deck/slides/Last.xml');
   assert.match(view, /^\[Slide 1\]\nFirst source slide\n\\\[Slide 99\]\n\[Slide 2\]/);
   await assert.rejects(parse(source, join(dir, 'out-of-range'), config, { start: 3 }), { code: 'DOCUMENT_PAGE_OUT_OF_RANGE' });
-  await assert.rejects(parse(source, join(dir, 'view-limit'), { ...config, maxViewBytes: 20 }), { code: 'DOCUMENT_TOO_LARGE' });
+  await assert.rejects(parse(source, join(dir, 'view-limit'), { ...config, maxArtifactBytes: 20 }), { code: 'DOCUMENT_TOO_LARGE' });
   const inspected = await inspectOfficeImageInput(bytes, 'pptx', config, false, true);
   assert.equal(inspected.metadata.pageCount, 3);
   assert.deepEqual(inspected.metadata.hiddenSlides, [2]);
@@ -438,11 +438,6 @@ test('PPTX projects deterministic stCxn/endCxn connector edges without guessing 
   assert.ok(lines.includes('  n1["Input Source"] --> n2["Parser Stage"]'));
   assert.ok(lines.includes('  n2 <--> n3["Output IR"]'));
   assert.ok(lines.includes('  n3 --- n1'));
-  const plain = await parse(source, join(dir, 'connections-plain'), { ...DEFAULTS, mermaidMaxNodes: 0 }, { start: 2 });
-  const plainLines = plain.view.split('\n');
-  assert.ok(plainLines.includes('- "Input Source" -> "Parser Stage"'));
-  assert.ok(plainLines.includes('- "Parser Stage" <-> "Output IR"'));
-  assert.ok(plainLines.includes('- "Output IR" -- "Input Source"'));
   assert.deepEqual(document.pages[2].diagramConnections.map(({ from, relation, to }) => [from, relation, to]), [
     ['Input Source', '->', 'Parser Stage'],
     ['Parser Stage', '<->', 'Output IR'],

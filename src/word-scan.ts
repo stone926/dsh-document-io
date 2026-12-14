@@ -126,7 +126,7 @@ export async function scanWord(service: DocumentService, target: WordScanTarget,
     let scan: WordScan;
     if (failure || originalBinary) {
       const result = await service.officeWorker.request('word_binary', { source: snapshot.file, format: 'doc', outputDir: snapshot.outputDir,
-        ...(failure ? {failure} : {}), config: service.config }, { signal: args.signal, timeoutMs: service.config.parseTimeoutMs });
+        ...(failure ? {failure} : {}), config: service.config }, { signal: args.signal, timeoutMs: service.config.totalTimeoutMs });
       const { graph, artifacts } = await collectBinary(service, snapshot.outputDir!, result.artifacts?.manifest);
       if (graph.source?.sha256 !== snapshot.hash || graph.source.originalSha256 !== snapshot.hash) throw mismatch();
       if (failure) graph.normalization = {execution:'blocked-or-failed',failure,fallback:'original-binary-static',mapping:'unknown'};
@@ -197,7 +197,7 @@ async function prepareOriginalFields(service: DocumentService, snapshot: SourceS
   await mkdir(directory,{mode:0o700});
   const result=await service.officeWorker.request('word_prepare_doc',{source:snapshot.file,format:'doc',outputDir:directory,
     config:service.config,originalDocSha256:snapshot.hash},
-    {signal,timeoutMs:service.config.parseTimeoutMs});
+    {signal,timeoutMs:service.config.totalTimeoutMs});
   const bytes=await readArtifact(directory,result.artifacts?.preparation,service.config.maxArtifactBytes);
   const {preparedPath:_preparedPath,normalizationPath:_normalizationPath,...metadata}=JSON.parse(bytes.toString()) as Record<string,unknown>;
   if (metadata.schema!=='doc-field-bookmarks-v1' || result.sourceSha256!==snapshot.hash || metadata.originalSha256!==snapshot.hash || metadata.changed!==result.modified

@@ -51,7 +51,7 @@ export function docx(body, options) {
 }
 
 export function buildLimits(config = {}) {
-  return wordWorkerConfig({ ...DEFAULTS, ...config }).limits;
+  return { ...wordWorkerConfig({ ...DEFAULTS, ...config }).limits, ...config };
 }
 
 export async function buildGraph(bytes, { limits = {}, origin = 'original', metafileRenderer = true, original, signal } = {}) {

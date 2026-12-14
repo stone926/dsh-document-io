@@ -102,33 +102,25 @@ test('snapshot detects drift, unknown-size oversized inputs, and malformed worke
   assert.deepEqual(await readdir(join(service.root, 'jobs')), []);
 });
 
-test('page rendering intersects attachment and plugin dimension budgets before health, render and cache lookup', async t => {
+test('page rendering intersects attachment and plugin pixel budgets before health, render and cache lookup', async t => {
   const workspace = await temporary(t);
   const worker = fakeBackend(), request = worker.request.bind(worker), observed = [];
   worker.request = async (op, data, options) => {
-    assert.ok(Number.isInteger(data.config.maxImageDimension));
-    observed.push([op, data.config.maxImageDimension]);
+    assert.ok(Number.isInteger(data.config.maxImagePixels));
+    observed.push([op, data.config.maxImagePixels, data.config.maxImageDimension]);
     return request(op, data, options);
   };
   const service = new DocumentService({}, { workspace, rendererWorker: worker });
   t.after(() => service.close());
   const args = { source: source(), format: 'pdf', page: 1, derivation: { wordLayout: 'fixture-layout' } };
-  await service.derive('render_page', { ...args, imageLimits: { maxImageDimension: 100000 } });
-  assert.deepEqual(observed, [['health', 16384], ['render_page', 16384]]);
+  await service.derive('render_page', { ...args, imageLimits: { maxImagePixels: 64 * 1024 * 1024, maxImageDimension: 100000 } });
+  assert.deepEqual(observed, [['health', 32 * 1024 * 1024, 65535], ['render_page', 32 * 1024 * 1024, 65535]]);
   observed.length = 0;
-  await service.derive('render_page', { ...args, imageLimits: { maxImageDimension: 16384 } });
-  assert.deepEqual(observed, [['health', 16384]], 'equivalent effective budgets reuse the rendered artifact');
+  await service.derive('render_page', { ...args, imageLimits: { maxImagePixels: 32 * 1024 * 1024, maxImageDimension: 65535 } });
+  assert.deepEqual(observed, [['health', 32 * 1024 * 1024, 65535]], 'equivalent effective budgets reuse the rendered artifact');
   observed.length = 0;
-  await service.derive('render_page', { ...args, imageLimits: { maxImageDimension: 1024 } });
-  assert.deepEqual(observed, [['health', 1024], ['render_page', 1024]]);
-
-  for (const [configured, expected] of [[512, 512], [32768, 32768]]) {
-    const scoped = new DocumentService({ maxImageDimension: configured }, { workspace, rendererWorker: worker });
-    t.after(() => scoped.close());
-    observed.length = 0;
-    await scoped.derive('render_page', { ...args, imageLimits: { maxImageDimension: 65536 } });
-    assert.deepEqual(observed, [['health', expected], ['render_page', expected]]);
-  }
+  await service.derive('render_page', { ...args, imageLimits: { maxImagePixels: 1024 * 1024 } });
+  assert.deepEqual(observed, [['health', 1024 * 1024, 65535], ['render_page', 1024 * 1024, 65535]]);
 });
 
 for (const snapshotDelay of [0, 60]) test(`cancelled initiating caller preserves a joined waiter's snapshot (snapshot delay ${snapshotDelay}ms)`, { timeout: 10000 }, async t => {

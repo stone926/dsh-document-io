@@ -91,7 +91,7 @@ function ooxmlDiagramDrawingFallback(
   formatParagraph: (paragraph: XmlNode) => string = plainParagraphText,
   options: OoxmlDiagramOptions = {},
 ): { points: OoxmlDiagramPoint[]; truncated: boolean; imageModelIds: Set<string>; embeddedImageCount: number } {
-  const maxPoints = positiveConfigValue(options.maxNodes, DEFAULT_CONFIG.maxDiagramNodes);
+  const maxPoints = positiveConfigValue(options.maxNodes, Number.MAX_SAFE_INTEGER);
   const points: OoxmlDiagramPoint[] = [];
   const imageModelIds = new Set<string>();
   const seenImages = new Set<string>();
@@ -169,9 +169,9 @@ export function ooxmlDiagramOutline(
   formatParagraph: (paragraph: XmlNode) => string = plainParagraphText,
   options: OoxmlDiagramOptions = {},
 ): OoxmlDiagramOutline {
-  const maxPoints = positiveConfigValue(options.maxNodes, DEFAULT_CONFIG.maxDiagramNodes);
-  const maxConnections = positiveConfigValue(options.maxConnections, DEFAULT_CONFIG.maxDiagramConnections);
-  const maxDepth = positiveConfigValue(options.maxDepth, DEFAULT_CONFIG.maxDiagramDepth);
+  const maxPoints = positiveConfigValue(options.maxNodes, Number.MAX_SAFE_INTEGER);
+  const maxConnections = positiveConfigValue(options.maxConnections, Number.MAX_SAFE_INTEGER);
+  const maxDepth = positiveConfigValue(options.maxDepth, DEFAULT_CONFIG.maxNestingDepth);
 
   const layoutKind = detectDiagramLayoutKind(root);
   const points = new Map<string, PointSource>();

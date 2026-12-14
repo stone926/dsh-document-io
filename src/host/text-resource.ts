@@ -81,11 +81,11 @@ export async function withTextResource<T>(ctx: Context, exec: ToolRunContext, pa
   async function* stream() {
     const chunks = small
       ? [await ctx.fs.readText(target, signal)] : await ctx.fs.streamText(target, signal);
-    yield* decodeLines(chunks, search ? caps.maxViewBytes : caps.readMaxLineLength, state, signal);
+    yield* decodeLines(chunks, search ? caps.maxArtifactBytes : caps.readMaxLineLength, state, signal);
   }
   const iterator = stream();
   const leaf: FileLeaf = {
-    index: 1, kind: 'file', path: file, previewLength: caps.readMaxLineLength, maxSearchBytes: caps.maxViewBytes,
+    index: 1, kind: 'file', path: file, previewLength: caps.readMaxLineLength, maxSearchBytes: caps.maxArtifactBytes,
     get totalLines() { return state.total; },
     stream: (async function* () {
       for (;;) {

@@ -7,7 +7,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values';
 import type {} from '@deepseek-ai/dsh-agent';
 import type { ImageAttachmentRef, SaveImageAttachment } from '@deepseek-ai/dsh-attachment';
 import type {} from '@deepseek-ai/dsh-llm';
-import type { AdapterCaps } from '../config.js';
+import { DEFAULT_HOST_MAX_READ_IMAGES, type AdapterCaps } from '../config.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import type { AdapterRuntime } from './adapter-runtime.js';
 import type { ImageReadItem, ImageReadResult, ResourceRenderBatchResult } from '../resource-types.js';
@@ -71,12 +71,12 @@ function requireAttachments(ctx: Context) {
   return attachments;
 }
 
-function imageCountLimit(caps: AdapterCaps, perMessage?: number): number {
-  return Math.min(caps.maxReadImages, perMessage ?? caps.maxReadImages);
+function imageCountLimit(perMessage?: number): number {
+  return perMessage ?? DEFAULT_HOST_MAX_READ_IMAGES;
 }
 
-export function imageHintLimit(ctx: Context, caps: AdapterCaps) {
-  return imageCountLimit(caps, ctx.get('attachments')?.imageLimits?.maxImagesPerMessage);
+export function imageHintLimit(ctx: Context, _caps: AdapterCaps) {
+  return imageCountLimit(ctx.get('attachments')?.imageLimits?.maxImagesPerMessage);
 }
 
 async function saveAttachmentBatch(
@@ -114,8 +114,8 @@ export async function renderDocumentImage(
     const attachments = requireAttachments(ctx);
     await assertImageRoute(ctx, operation.exec, path);
     const limits = attachments.imageLimits;
-    const effectiveMaxImages = imageCountLimit(caps, limits.maxImagesPerMessage);
-    const effectiveMaxTotalBytes = Math.min(caps.maxReadImageBytes, limits.maxMessageImageBytes ?? caps.maxReadImageBytes);
+    const effectiveMaxImages = imageCountLimit(limits.maxImagesPerMessage);
+    const effectiveMaxTotalBytes = limits.maxMessageImageBytes ?? caps.maxImageBytes * effectiveMaxImages;
     const effectiveMaxSingleBytes = Math.min(caps.maxImageBytes, limits.maxImageBytes, limits.maxMessageImageBytes ?? limits.maxImageBytes);
     if (Array.isArray(pagesSelection) && pagesSelection.length > effectiveMaxImages) {
       throw new HostDocumentError(

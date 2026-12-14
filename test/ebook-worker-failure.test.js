@@ -72,7 +72,7 @@ test('a posted ebook worker failure reaches the model as its fixed sentence only
 });
 
 test('an exception inside the ebook image worker thread reports the image sentence and keeps its details', async () => {
-  const config = { maxImageBytes: 1024, maxArtifactBytes: 4096, maxImagePixels: 1000, parseTimeoutMs: 30000 };
+  const config = { maxImageBytes: 1024, maxArtifactBytes: 4096, maxImagePixels: 1000, totalTimeoutMs: 30000 };
   const rendering = renderEbookImage(Buffer.from('synthetic'), { broken: 5 }, config);
   const error = await rendering.then(() => assert.fail('expected the rendering to reject'), caught => caught);
   assert.ok(error instanceof DocumentError);

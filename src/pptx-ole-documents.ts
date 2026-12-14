@@ -194,7 +194,7 @@ export class PptxOleDocuments {
   }
 
   private reserveChart(bytes: number): boolean {
-    if (this.chartBytes + bytes > Math.min(this.limits.maxArtifactBytes, this.limits.maxXmlBytes)) return false;
+    if (this.chartBytes + bytes > Math.min(this.limits.maxArtifactBytes, this.limits.maxUncompressedBytes)) return false;
     this.chartBytes += bytes;
     return true;
   }

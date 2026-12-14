@@ -294,7 +294,7 @@ export class PptxSlideReader {
       if (!target) continue;
       if (kind === 'package' || kind === 'oleObject' || /\.xlsx?$/iu.test(target)) {
         const size = this.pkg.archive.size(target);
-        const maxBytes = this.config.maxChartFallbackBytes;
+        const maxBytes = this.config.maxUncompressedBytes;
         if (size === undefined || size === 0 || size > maxBytes) return { part: target, bytes: Buffer.alloc(0) };
         return { part: target, bytes: this.pkg.archive.readSync(target, maxBytes) };
       }
@@ -404,7 +404,7 @@ export class PptxSlideReader {
       if (relationshipId && this.pkg.archive.size(part) !== undefined) await this.relatedSymbols(slide, root, part);
       else if (relationshipId) projectSymbols(root, part, this.compatibility.audit, slide.page, await this.styleParts.owned(part));
       const title = compactChartTitle(root);
-      const extracted = chartTable(root, slide.page, node.box, locator + '/chart', { maxChartCells: this.config.maxChartCells });
+      const extracted = chartTable(root, slide.page, node.box, locator + '/chart', {});
       const table = extracted?.table;
       const summary = chartSummary(extracted?.data);
       const label = `chart${title ? ': ' + title : ''}${summary ? '; ' + summary : ''}`;
@@ -494,7 +494,6 @@ export class PptxSlideReader {
         : {};
       const title = root && compactChartTitle(root, fallback.resolveFormula);
       const extracted = root && chartTable(root, slide.page, node.box, locator + '/chart', {
-        maxChartCells: this.config.maxChartCells,
         resolveFormula: fallback.resolveFormula,
       });
       const table = extracted?.table;
@@ -520,9 +519,7 @@ export class PptxSlideReader {
       if (root && part) await this.relatedSymbols(slide, root, part);
       if (!root && !relation) this.optionalUnavailable(slide.page, 'diagram data', locator);
       const diagramOpts = {
-        maxNodes: this.config.maxDiagramNodes,
-        maxConnections: this.config.maxDiagramConnections,
-        maxDepth: this.config.maxDiagramDepth,
+        maxDepth: this.config.maxNestingDepth,
       };
       let outline = root && diagramOutline(root, diagramOpts);
       // Look up companion diagrams/drawing*.xml via dataModelExt/@relId or slide diagramDrawing relationship
@@ -542,7 +539,7 @@ export class PptxSlideReader {
         outline = enrichOoxmlDiagramWithDrawing(outline, drawingRoot, paragraph => paragraphText(paragraph), diagramOpts);
       }
       if (outline?.truncated) this.warnings.add(`PPTX_DIAGRAM_LIMIT: slide ${slide.page} ${locator} exceeds the SmartArt reading budget.`);
-      const mermaidLines = outline && outline.source !== 'drawing-fallback' ? renderDiagramMermaid(outline, this.config) : undefined;
+      const mermaidLines = outline && outline.source !== 'drawing-fallback' ? renderDiagramMermaid(outline) : undefined;
       const layoutTag = outline?.layoutKind ? ` (${outline.layoutKind})` : '';
       const imageNote = outline?.embeddedImageCount ? `; ${outline.embeddedImageCount} embedded image${outline.embeddedImageCount === 1 ? '' : 's'}` : '';
       const sourceNote = outline?.source === 'drawing-fallback' ? '; from drawing fallback' : '';
@@ -843,7 +840,7 @@ export class PptxSlideReader {
       const shapes = shapeTree(tree, [layout?.root, master?.root]);
       const recovered = original?.ole?.length ? await this.originalOleBlocks(slide, root, shapes, original, originalPairing) : [];
       this.appendOrdered(slide, positionMath([...(await this.blocks(slide, shapes, true)), ...recovered]), items, true);
-      inspectSlideLayout(record, shapes, structure.tables, structure.texts, this.config);
+      inspectSlideLayout(record, shapes, structure.tables, structure.texts);
       if (record.diagramConnections?.length) {
         const explicitEdges = record.diagramConnections.filter(edge => !edge.inferred);
         const inferredEdges = record.diagramConnections.filter(edge => edge.inferred);
@@ -857,7 +854,6 @@ export class PptxSlideReader {
               relation: edge.relation,
               ...(edge.label ? { label: edge.label } : {}),
             })),
-            this.config,
           );
           items.push({
             self_ref: `slide:${page}:connections`,

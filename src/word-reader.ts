@@ -34,21 +34,10 @@ async function implementationDigest(): Promise<string> {
 export function wordWorkerConfig(config: DocumentConfig): WordWorkerConfig {
   return {
     limits: {
-      maxInputBytes: config.maxInputBytes, maxArtifactBytes: config.maxArtifactBytes, maxXmlBytes: config.maxXmlBytes,
-      maxXmlDepth: config.maxXmlDepth, maxArchiveEntries: config.maxArchiveEntries ?? DEFAULT_CONFIG.maxArchiveEntries,
+      maxInputBytes: config.maxInputBytes, maxArtifactBytes: config.maxArtifactBytes,
+      maxNestingDepth: config.maxNestingDepth, maxArchiveEntries: config.maxArchiveEntries ?? DEFAULT_CONFIG.maxArchiveEntries,
       maxUncompressedBytes: config.maxUncompressedBytes ?? DEFAULT_CONFIG.maxUncompressedBytes,
-      maxXmlNodes: config.maxXmlNodes ?? DEFAULT_CONFIG.maxXmlNodes, maxXmlTextChars: config.maxXmlTextChars ?? DEFAULT_CONFIG.maxXmlTextChars,
-      maxImagePixels: config.maxImagePixels, maxImageDimension: config.maxImageDimension ?? DEFAULT_CONFIG.maxImageDimension,
-      maxWordObjects: config.maxWordObjects ?? DEFAULT_CONFIG.maxWordObjects,
-      maxChartCells: config.maxChartCells ?? DEFAULT_CONFIG.maxChartCells,
-      maxChartFallbackBytes: config.maxChartFallbackBytes ?? DEFAULT_CONFIG.maxChartFallbackBytes,
-      maxDiagramNodes: config.maxDiagramNodes ?? DEFAULT_CONFIG.maxDiagramNodes,
-      maxDiagramConnections: config.maxDiagramConnections ?? DEFAULT_CONFIG.maxDiagramConnections,
-      maxDiagramDepth: config.maxDiagramDepth ?? DEFAULT_CONFIG.maxDiagramDepth,
-      mermaidMaxNodes: config.mermaidMaxNodes ?? DEFAULT_CONFIG.mermaidMaxNodes,
-      mermaidMaxEdges: config.mermaidMaxEdges ?? DEFAULT_CONFIG.mermaidMaxEdges,
-      mermaidMaxNodeChars: config.mermaidMaxNodeChars ?? DEFAULT_CONFIG.mermaidMaxNodeChars,
-      maxAltChunkBytes: config.maxAltChunkBytes ?? DEFAULT_CONFIG.maxAltChunkBytes,
+      maxImagePixels: config.maxImagePixels,
     },
     maxImageBytes: config.maxImageBytes,
     metafileRenderer: true,
@@ -181,7 +170,7 @@ export class WordReader implements WordReaderClient {
           };
           const cancel = () => finish(abortError());
           const deadline = setTimeout(() => finish(new DocumentError('DOCUMENT_TIMEOUT', 'Word document processing exceeded its deadline.',
-            { stage: task.op, retryable: true })), this.config.parseTimeoutMs);
+            { stage: task.op, retryable: true })), this.config.totalTimeoutMs);
           const failed = (error: Error & { code?: string }) => {
             const exhausted = error.code === 'ERR_WORKER_OUT_OF_MEMORY';
             finish(new DocumentError(exhausted ? 'DOCUMENT_TOO_LARGE' : 'DOCUMENT_OPERATION_FAILED',

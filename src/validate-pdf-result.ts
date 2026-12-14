@@ -56,7 +56,7 @@ export function validatePdfText(op: string, metadata: WorkerResult, artifacts: R
   requireProtocol(!hasUnescapedPdfControls(text!));
   const lines = text!.slice(0, -1).split('\n');
   requireProtocol(lines.every(line => line.length <= Math.min(expectedPolicy.lineWidth, expectedPolicy.maxLineChars)) && metadata.totalLines === lines.length);
-  requireProtocol(artifacts['reading.txt']!.length <= config.maxViewBytes);
+  requireProtocol(artifacts['reading.txt']!.length <= config.maxArtifactBytes);
   requireProtocol(Object.values(artifacts).reduce((sum, bytes) => sum + bytes.length, 0) <= config.maxArtifactBytes);
   const manifest = parseJson(artifacts['manifest.json']);
   requireProtocol(object(manifest) && manifest.schema === 'pdf-native-manifest-v1' && manifest.representation === metadata.representation && manifest.sealed === true && manifest.processing === 'complete');
@@ -80,7 +80,7 @@ export function validatePdfText(op: string, metadata: WorkerResult, artifacts: R
   const sourceMap = parseJson(artifacts['source-map.json']);
   const diagnostics = parseJson(artifacts['diagnostics.json']);
   requireProtocol(object(index) && index.schema === 'pdf-page-index-v1' && index.pageCount === pageCount && index.totalLines === lines.length && Array.isArray(index.pages) && index.pages.length === selected.length);
-  requireProtocol(index.structure === undefined || validPdfStructure(index.structure, pageCount, config.maxPdfStructureBytes));
+  requireProtocol(index.structure === undefined || validPdfStructure(index.structure, pageCount, config.maxArtifactBytes));
   requireProtocol(object(raw) && raw.schema === 'pdf-native-text-v1' && raw.pageCount === pageCount && validSelection(raw.selection) && Array.isArray(raw.pages) && raw.pages.length === selected.length);
   requireProtocol(object(sourceMap) && sourceMap.schema === 'pdf-source-map-v1' && sourceMap.totalLines === lines.length && Array.isArray(sourceMap.lines) && sourceMap.lines.length === lines.length);
   requireProtocol(object(diagnostics) && diagnostics.schema === 'pdf-text-diagnostics-v1' && diagnostics.semanticQuality === metadata.coverage.semanticQuality && Array.isArray(diagnostics.pages) && diagnostics.pages.length === selected.length && Array.isArray(diagnostics.alerts));
@@ -93,7 +93,7 @@ export function validatePdfText(op: string, metadata: WorkerResult, artifacts: R
     requireProtocol(object(entry) && entry.page === page && entry.startLine === next && entry.markerLine === next && Number.isSafeInteger(entry.endLine) && typeof entry.endLine === 'number' && entry.endLine >= next && entry.endLine <= lines.length);
     requireProtocol(object(entry.readingRange) && entry.readingRange.startLine === next && entry.readingRange.endLine === entry.endLine && entry.mapping === 'physical-page-only' && entry.sourceTextArtifact === 'raw.json' && entry.sourceTextPointer === `/pages/${position}/text`);
     if (entry.images !== undefined) {
-      requireProtocol(Array.isArray(entry.images) && entry.images.length <= config.maxPdfPageImages
+      requireProtocol(Array.isArray(entry.images)
         && entry.images.every(item => object(item) && Array.isArray(item.bbox) && item.bbox.length === 4 && item.bbox.every(Number.isFinite)
           && [item.pixelWidth, item.pixelHeight].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)));
     }

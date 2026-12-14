@@ -18,9 +18,8 @@ function pixels(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr, config: Parti
   const view = runtime.view(scratch, 8);
   const width = view.getUint32(0, true), height = view.getUint32(4, true);
   if (!width || !height) throw invalid();
-  if (Math.max(width, height) > (config.maxImageDimension ?? DEFAULT_CONFIG.maxImageDimension)
-    || width * height > (config.maxImagePixels ?? DEFAULT_CONFIG.maxImagePixels)) {
-    throw new DocumentError('DOCUMENT_TOO_LARGE', 'Embedded PDF image exceeds the pixel or dimension budget.', pdfRasterStage);
+  if (width * height > (config.maxImagePixels ?? DEFAULT_CONFIG.maxImagePixels)) {
+    throw new DocumentError('DOCUMENT_TOO_LARGE', 'Embedded PDF image exceeds the pixel budget.', pdfRasterStage);
   }
   const bitmap = api.FPDFImageObj_GetBitmap(object);
   if (!bitmap) throw invalid();
@@ -58,7 +57,7 @@ export async function extractPdfFigure(source: string, outputDir: string, page: 
       try {
         const { box, rotation } = pdfiumPageGeometry(runtime, handle, scratch, page, pdfRasterStage);
         let found = runtime.nullPointer;
-        pageTextGeometry(runtime, handle, scratch, box, rotation, false, undefined, config.maxPdfPageImages,
+        pageTextGeometry(runtime, handle, scratch, box, rotation, false, undefined, undefined,
           (object, index) => { if (index === figure) found = object; });
         if (!found) throw new DocumentError('DOCUMENT_RESOURCE_NOT_FOUND', 'Unknown PDF figure on this page.', pdfRasterStage);
         return pixels(runtime, found, scratch, config);

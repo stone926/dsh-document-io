@@ -163,10 +163,10 @@ async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source
   const recipe: ReadingRecipe = {
     version: readingVersion(format), selection: sharedRoutes ? null : selection ?? null,
     recoveryMode: currentRecoveryMode(owner.config.recoveryMode), recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
-    lineWidth: format === 'pdf' ? owner.config.lineWidth : owner.config.readMaxLineLength,
+    lineWidth: owner.config.readMaxLineLength,
     renderDpi: format === 'pdf' ? 0 : owner.config.renderDpi,
     officeInputPolicy: format === 'pdf' ? '' : officeInputPolicy(format),
-    grid: format === 'pdf' ? {} : owner.config.grid, backend, intent: 'text',
+    grid: {}, backend, intent: 'text',
   };
   if (isWord(format)) {
     const generation = async (capability: 'convert' | 'convertTo') => {
@@ -412,7 +412,7 @@ export async function backendIdentity(owner: BackendIdentity, format: string, si
     else {
       const health = await (effectiveFormat === 'xlsx' ? owner.service.workbookWorker : owner.service.officeWorker).request('health', {
         config: owner.config, format: effectiveFormat, recoveryMode,
-      }, { signal: sharedSignal, timeoutMs: owner.config.metadataTimeoutMs });
+      }, { signal: sharedSignal, timeoutMs: owner.config.totalTimeoutMs });
       fingerprint = effectiveFormat === 'xlsx' ? health.workbookFingerprint : health.parseFingerprint;
     }
     if (typeof fingerprint !== 'string' || !fingerprint) fail('WORKER_PROTOCOL', 'Worker did not supply a parser identity.');

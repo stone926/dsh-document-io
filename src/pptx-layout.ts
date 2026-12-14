@@ -165,10 +165,10 @@ export function inspectSlideLayout(
   trees: readonly PptxShapeNode[],
   sourceTables: readonly PptxTable[],
   sourceTexts: readonly PptxText[] = [],
-  config?: Partial<Pick<DocumentConfig, 'connectorSnapToleranceEmu' | 'connectorLabelDistanceEmu'>>,
+  config?: { connectorSnapToleranceEmu?: number; connectorLabelDistanceEmu?: number },
 ): void {
-  const snapTolerance = nonnegativeConfigValue(config?.connectorSnapToleranceEmu, DEFAULT_CONFIG.connectorSnapToleranceEmu);
-  const labelDistance = nonnegativeConfigValue(config?.connectorLabelDistanceEmu, DEFAULT_CONFIG.connectorLabelDistanceEmu);
+  const snapTolerance = nonnegativeConfigValue(config?.connectorSnapToleranceEmu, 180000);
+  const labelDistance = nonnegativeConfigValue(config?.connectorLabelDistanceEmu, 270000);
   const shapes = Array.from(visibleShapes(trees), (node, index) => shapeInfo(node, page.sourcePart, index));
   const ordered = new Map(shapes.map(shape => [shape.sourceObject, shape]));
   const tables = sourceTables.flatMap(table => {

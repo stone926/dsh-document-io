@@ -13,14 +13,14 @@
 
 - `read` 的图像视图、`read_image` 与 PNG 导出共享 [页选择](../../src/view/pages.ts)。已闭合区间在请求入口展开。末尾的 `N-` 以起始页和前面已选的页码传递，在 PDFium 获取物理页数、Word 获取布局页数或 Office 获取源幻灯片数后确定末页。OfficeKit 直绘部分后缀时复用调用前检查过的输入，返回图像的页号、顺序与总数逐项核验。
 
-- 虚拟图像叶统一使用 `image.png` 路由；模型查看受 `renderDpi`（`read` 的 `view="image@200"` 或 `read_image` 的 `dpi` 可按次指定 24–600）、`maxReadImages`、`maxReadImageBytes`、`maxImageBytes`、`maxImagePixels`、`maxImageDimension` 及宿主附件服务 `imageLimits` 共同约束，任一项超限即原子拒绝。
+- 虚拟图像叶统一使用 `image.png` 路由；模型查看受 `renderDpi`（`read` 的 `view="image@200"` 或 `read_image` 的 `dpi` 可按次指定 24–600）、单图上限（`maxImageBytes`、`maxImagePixels`）及宿主附件服务 `imageLimits`（消息图数、消息总字节、单图限制）共同约束，任一项超限即原子拒绝。
 - 多图结果以单次总览头块与逐图 `[位置/尺寸/相对路径标签, 图像块]` 交替输出，缺失字体通过 `OFFICE_MISSING_FONTS` 告警输出到模型可见注记。
 - 无需裁剪的受支持内嵌源图（PNG/JPEG/WebP/GIF）优先直传原始字节与实际 MIME；需要裁剪、应用 EXIF 方向或格式转换时按需加载 Sharp 生成 PNG；显式 PNG 导出直接写出渲染 PNG，不依赖模型视觉能力。
 
 ## PDF 页图与图元渲染
 
 - **PDF 物理页图**：原 PDF、Word 布局 PDF、演示稿布局 PDF 与工作簿打印 PDF 共用 PDFium 渲染管线（支持单页 `render_page` 与单文档句柄多页批量 `render_pages`，按屏幕语义绘制有效 CropBox、旋转、可见注释与静态表单）；单图超像素或字节预算时逐步缩小重试，多页渲染实时校验累计字节预算。通过 `font-catalog.ts` + `font-sfnt.ts` 跨平台发现经 cmap 校验的 CJK 与数学/符号回退字体，并在渲染前后核对缺失字体告警。
-- [pdfium-figure.ts](../../src/pdfium-figure.ts) 复用页面几何遍历顺序，按页和序号读取 PDFium 位图，以源像素尺寸转码 PNG。单页清单受 `maxPdfPageImages` 限制，独立图像受像素、尺寸和编码字节限制。图片资源表示独立解码结果，整页渲染包含页面裁剪、遮罩与叠加对象。
+- [pdfium-figure.ts](../../src/pdfium-figure.ts) 复用页面几何遍历顺序，按页和序号读取 PDFium 位图，以源像素尺寸转码 PNG。独立图像受像素和编码字节限制。图片资源表示独立解码结果，整页渲染包含页面裁剪、遮罩与叠加对象。
 - **WMF / EMF 静态预览**：`office-metafile.ts` 与 `office-static-image.ts` 校验标准/可放置 WMF（含前导 `META_SETMAPMODE(MM_ISOTROPIC/MM_ANISOTROPIC)` 及有界 `META_ESCAPE` 注释/PostScript 直通记录 `0x000F`/`0x0025`/`0x0026`）与 EMF（含递归校验嵌入 WMF 流的 `EMR_COMMENT_WINDOWS_METAFILE` 公有注释）；Windows x64/ARM64 上由 Office 子进程经可选 Koffi 绑定调用 GDI+（配合 `office-gdi-fonts.ts` 进程私有字体注册与缺失符号字体重写）；其他平台或显式选择 `metafile-svg` 时转为有界 SVG 经 Sharp 栅格化。BMP 由纯 TypeScript（`office-bitmap.ts`）解码。
 
 标准 WMF 的逻辑画框由 `office-metafile-wmf-frame.ts` 从播放记录中确定。可验证注释之后、开始依赖窗口绘制之前，窗口原点和正尺寸可重新设定。对于跨阶段绘制，状态机核对成对的原点和范围、相等纵横比及设备上下文状态，将绘图阶段数写入 `rasterization.windowPhases`。SVG 播放器将各阶段坐标和逻辑笔宽映射到目标视口。

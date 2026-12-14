@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
-import { DEFAULT_CONFIG, MAX_TOOL_RENDER_DPI, MIN_RENDER_DPI, validToolDpi } from './config.js';
+import { DEFAULT_CONFIG, DEFAULT_HOST_MAX_READ_IMAGES, MAX_TOOL_RENDER_DPI, MIN_RENDER_DPI, validToolDpi } from './config.js';
+import { PDF_PHYSICAL_MAX_DIMENSION } from './pdf-native-policy.js';
 import { DocumentError, aborted } from './errors.js';
 import { officeError } from './office-errors.js';
 import { OFFICE_RENDER_MAX_DIMENSION, OFFICE_RENDER_MAX_IMAGES, OFFICE_RENDER_MAX_PIXELS, officeFingerprint, type OfficeHost } from './office-host.js';
@@ -78,9 +79,9 @@ export class OfficeRangeRenderer {
   private readonly maxRangeCells: number;
 
   constructor({ host, enabled = DEFAULT_CONFIG.enableWorksheetRangeImages, maxInputBytes = DEFAULT_CONFIG.maxInputBytes,
-    maxOutputBytes = DEFAULT_CONFIG.maxImageBytes, maxReadImages = DEFAULT_CONFIG.maxReadImages,
-    maxReadImageBytes = DEFAULT_CONFIG.maxReadImageBytes, maxImagePixels = DEFAULT_CONFIG.maxImagePixels,
-    maxImageDimension = DEFAULT_CONFIG.maxImageDimension, renderDpi = DEFAULT_CONFIG.renderDpi,
+    maxOutputBytes = DEFAULT_CONFIG.maxImageBytes, maxReadImages = DEFAULT_HOST_MAX_READ_IMAGES,
+    maxReadImageBytes = DEFAULT_CONFIG.maxArtifactBytes, maxImagePixels = DEFAULT_CONFIG.maxImagePixels,
+    maxImageDimension = PDF_PHYSICAL_MAX_DIMENSION, renderDpi = DEFAULT_CONFIG.renderDpi,
     maxRangeCells = DEFAULT_CONFIG.maxRangeCells }: RangeRendererOptions = {}) {
     this.host = host;
     this.enabled = enabled;

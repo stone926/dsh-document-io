@@ -26,7 +26,7 @@ export function fieldRoute(format: string, route: string, field: SearchField, pa
 
 export interface FieldEntry { prefix: string; content: string }
 export function fieldReading(selection: string, entries: Iterable<string | FieldEntry>,
-  config: Pick<DocumentConfig, 'readMaxLineLength' | 'maxViewBytes'>, alerts: ResourceAlert[] = []): TextResource {
+  config: Pick<DocumentConfig, 'readMaxLineLength' | 'maxArtifactBytes'>, alerts: ResourceAlert[] = []): TextResource {
   let bytes = 0;
   const lines: string[] = [], blocks: NonNullable<TextResource['blocks']> = [];
   const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]+/gu, ' ');
@@ -36,7 +36,7 @@ export function fieldReading(selection: string, entries: Iterable<string | Field
     for (const { start, end, prefix } of linePieces(line, config.readMaxLineLength)) {
       const part = prefix + line.slice(start, end);
       bytes += Buffer.byteLength(part) + 1;
-      if (bytes > config.maxViewBytes) fail('TOO_LARGE', 'Document field text exceeds the reading budget.');
+      if (bytes > config.maxArtifactBytes) fail('TOO_LARGE', 'Document field text exceeds the reading budget.');
       const number = lines.push(part);
       const fieldStart = prefix.length + Math.max(0, label.length - start);
       if (fieldStart) blocks.push({ startLine: number, endLine: number, fieldStart, ...(fieldStart >= part.length && { generated: true }) });

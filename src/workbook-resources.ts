@@ -106,11 +106,12 @@ export function takeWorkbookStructure(parsed: DerivedArtifact): WorkbookIR {
 
 function workbookGrid(config: DocumentConfig, state: ResourceState, book: WorkbookIR, route: string,
   alerts: ResourceAlert[], selection: Selection, embeddedById?: ReadonlyMap<string, EmbeddedOfficeReference>) {
-  const grid = projectWorkbook(book, { ...(state.recipe.grid ?? config.grid), selection,
+  const lineWidth = state.recipe.lineWidth ?? config.readMaxLineLength;
+  const grid = projectWorkbook(book, { selection,
+    maxCellCharacters: lineWidth,
     enableWorksheetRangeImages: config.enableWorksheetRangeImages,
-    maxLineChars: state.recipe.lineWidth ?? config.readMaxLineLength, maxViewBytes: config.maxViewBytes,
-    maxRangeCells: config.maxRangeCells, maxSelectedCells: config.maxSelectedCells, maxAuditBytes: config.maxArtifactBytes,
-    mermaidMaxNodes: config.mermaidMaxNodes, mermaidMaxEdges: config.mermaidMaxEdges, mermaidMaxNodeChars: config.mermaidMaxNodeChars,
+    maxLineChars: lineWidth, maxViewBytes: config.maxArtifactBytes,
+    maxRangeCells: config.maxRangeCells, maxAuditBytes: config.maxArtifactBytes,
     workbookFormat: state.format === 'xlsx' ? 'xlsx' : 'xls', route,
     ...(embeddedById?.size ? { embeddedDocuments: embeddedById } : {}) });
   alerts.push(...grid.warnings.map(gridCoverageAlert));
@@ -307,8 +308,7 @@ function worksheetSidecar(reading: TextResource, representation: string, lines: 
 }
 
 function assertWorkbookReadingPolicy(owner: WorkbookReadingResources, state: ResourceState) {
-  if (state.recipe.lineWidth !== owner.config.readMaxLineLength
-    || JSON.stringify(state.recipe.grid) !== JSON.stringify(owner.config.grid)) {
+  if (state.recipe.lineWidth !== owner.config.readMaxLineLength) {
     fail('RESOURCE_RECIPE_CHANGED', 'The frozen reading policy differs from this deployment. Read the native path to establish a new representation.');
   }
 }
@@ -476,7 +476,7 @@ async function publishRecalculation(owner: WorkbookRecalculationResources, bound
     owner.registry.publish(current, target, view);
     const uri = (r: string) => owner.registry.uri(current.mount, r);
     owner.registry.publish(current, `${RECALCULATED_WORKBOOK}index.txt`, buildWorkbookIndex(
-      current.format, raw, view.workbookSheets, view.lines.length, uri, RECALCULATED_WORKBOOK, false, owner.config.maxDefinedNamesInIndex,
+      current.format, raw, view.workbookSheets, view.lines.length, uri, RECALCULATED_WORKBOOK, false, Number.MAX_SAFE_INTEGER,
     ));
     const issues = buildIssuesLedger(view.alerts);
     owner.registry.publish(current, `${RECALCULATED_WORKBOOK}issues.txt`, worksheetSidecar(view, 'issues-v5', issues.lines, {

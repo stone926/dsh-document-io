@@ -53,7 +53,10 @@ export function sizeBudgetError(message: string, actual: number, limit: number, 
 }
 
 export function aborted(signal?: AbortSignal) {
-  if (signal?.aborted) throw abortError();
+  if (!signal?.aborted) return;
+  const reason = signal.reason as { name?: unknown } | undefined;
+  if (reason?.name === 'TimeoutError') throw workerTimeoutError();
+  throw abortError();
 }
 
 export function abortError(): DocumentError {

@@ -52,24 +52,36 @@ export class WorkbookBudget {
   readonly maxSheets: number;
   readonly maxObjects: number;
 
-  constructor(config: Partial<DocumentConfig>, private readonly signal?: AbortSignal, metadataOnly = false) {
-    this.deadline = performance.now() + (metadataOnly ? config.metadataTimeoutMs ?? DEFAULT_CONFIG.metadataTimeoutMs
-      : config.parseTimeoutMs ?? DEFAULT_CONFIG.parseTimeoutMs);
-    this.maxDepth = boundedWorkbookLimit(config.maxXmlDepth, DEFAULT_CONFIG.maxXmlDepth);
-    this.maxTextChars = boundedWorkbookLimit(config.maxXmlTextChars, DEFAULT_CONFIG.maxXmlTextChars);
-    this.maxSheets = boundedWorkbookLimit(config.maxWorkbookSheets, DEFAULT_CONFIG.maxWorkbookSheets);
-    this.maxObjects = boundedWorkbookLimit(config.maxWorkbookObjects, DEFAULT_CONFIG.maxWorkbookObjects);
-    const xmlBytes = boundedWorkbookLimit(config.maxXmlBytes, DEFAULT_CONFIG.maxXmlBytes);
+  constructor(config: Partial<DocumentConfig> & {
+    maxXmlDepth?: number;
+    maxXmlTextChars?: number;
+    maxWorkbookSheets?: number;
+    maxWorkbookObjects?: number;
+    maxXmlBytes?: number;
+    maxXmlNodes?: number;
+    maxWorkbookCells?: number;
+    maxSelectedCells?: number;
+    maxSharedStrings?: number;
+    maxSharedStringBytes?: number;
+  }, private readonly signal?: AbortSignal, _metadataOnly = false) {
+    this.deadline = performance.now() + (config.totalTimeoutMs ?? DEFAULT_CONFIG.totalTimeoutMs);
+    const uncompressed = boundedWorkbookLimit(config.maxUncompressedBytes, DEFAULT_CONFIG.maxUncompressedBytes);
+    const artifacts = boundedWorkbookLimit(config.maxArtifactBytes, DEFAULT_CONFIG.maxArtifactBytes);
+    this.maxDepth = boundedWorkbookLimit(config.maxNestingDepth ?? config.maxXmlDepth, DEFAULT_CONFIG.maxNestingDepth);
+    this.maxTextChars = boundedWorkbookLimit(config.maxXmlTextChars, artifacts);
+    this.maxSheets = boundedWorkbookLimit(config.maxWorkbookSheets, Number.MAX_SAFE_INTEGER);
+    this.maxObjects = boundedWorkbookLimit(config.maxWorkbookObjects, Number.MAX_SAFE_INTEGER);
+    const xmlBytes = boundedWorkbookLimit(config.maxXmlBytes, uncompressed);
     this.counters = {
       xmlBytes,
-      xmlNodes: boundedWorkbookLimit(config.maxXmlNodes, DEFAULT_CONFIG.maxXmlNodes),
+      xmlNodes: boundedWorkbookLimit(config.maxXmlNodes, Number.MAX_SAFE_INTEGER),
       objects: this.maxObjects,
-      storedCells: boundedWorkbookLimit(config.maxWorkbookCells, DEFAULT_CONFIG.maxWorkbookCells),
-      selectedCells: boundedWorkbookLimit(config.maxSelectedCells, DEFAULT_CONFIG.maxSelectedCells),
-      expandedFormulaBytes: boundedWorkbookLimit(config.maxViewBytes, DEFAULT_CONFIG.maxViewBytes),
-      artifactBytes: boundedWorkbookLimit(config.maxArtifactBytes, DEFAULT_CONFIG.maxArtifactBytes),
-      sharedStrings: boundedWorkbookLimit(config.maxSharedStrings, DEFAULT_CONFIG.maxSharedStrings),
-      sharedStringBytes: boundedWorkbookLimit(config.maxSharedStringBytes, DEFAULT_CONFIG.maxSharedStringBytes),
+      storedCells: boundedWorkbookLimit(config.maxWorkbookCells, Number.MAX_SAFE_INTEGER),
+      selectedCells: boundedWorkbookLimit(config.maxSelectedCells, Number.MAX_SAFE_INTEGER),
+      expandedFormulaBytes: artifacts,
+      artifactBytes: artifacts,
+      sharedStrings: boundedWorkbookLimit(config.maxSharedStrings, Number.MAX_SAFE_INTEGER),
+      sharedStringBytes: boundedWorkbookLimit(config.maxSharedStringBytes, uncompressed),
     };
   }
 

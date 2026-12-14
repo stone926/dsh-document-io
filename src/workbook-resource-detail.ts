@@ -110,9 +110,9 @@ export async function workbookDetail(owner: WorkbookReadingResources, state: Res
   const { address, selection, prefix, index } = request;
   if (!request.workbookAuditOnly && request.chart) {
     const chart = sheet?.objects?.flatMap(item => item.drawing?.charts ?? [])[request.chart - 1];
-    const value = chartGrid(chart, route, { ...owner.config.grid, maxLineChars: state.recipe.lineWidth,
-      maxRangeCells: owner.config.maxRangeCells, maxSelectedCells: owner.config.maxSelectedCells,
-      maxViewBytes: owner.config.maxViewBytes, cellPath: () => frozen.route.replace(/reading\.txt$/, 'data.json') });
+    const value = chartGrid(chart, route, { maxCellCharacters: state.recipe.lineWidth, maxLineChars: state.recipe.lineWidth,
+      maxRangeCells: owner.config.maxRangeCells,
+      maxViewBytes: owner.config.maxArtifactBytes, cellPath: () => frozen.route.replace(/reading\.txt$/, 'data.json') });
     if (!value) fail('RESOURCE_NOT_FOUND', 'No chart series data is available at this location.');
     return { ...value, digest: resourceDigest(value) };
   }
@@ -144,7 +144,7 @@ export async function workbookDetail(owner: WorkbookReadingResources, state: Res
     raw = workbookAudit(book, { selection, maxRangeCells: owner.config.maxRangeCells });
   }
   const lines = safeLines(Array.from(jsonLines(raw)), state.recipe.lineWidth).lines;
-  if (linesByteLength(lines) > owner.config.maxViewBytes) fail('TOO_LARGE', 'Worksheet JSON exceeds its view budget.');
+  if (linesByteLength(lines) > owner.config.maxArtifactBytes) fail('TOO_LARGE', 'Worksheet JSON exceeds its view budget.');
   const value: TextResource = {
     type: 'text', lines, raw,
     selection: request.workbookAuditOnly ? 'workbook audit' : address ? 'cell ' + address : label(state.format, undefined, selection),

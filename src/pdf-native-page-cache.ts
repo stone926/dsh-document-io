@@ -31,7 +31,7 @@ export class PdfPageCache {
   release(config: PdfNativeConfig) {
     if (!this.entry) return;
     const lifetime = config.workerIdleMs ?? DEFAULT_CONFIG.workerIdleMs;
-    const threshold = config.pdfPageCacheMemoryMb ?? DEFAULT_CONFIG.pdfPageCacheMemoryMb;
+    const threshold = config.workerIdleMemoryMb ?? DEFAULT_CONFIG.workerIdleMemoryMb;
     if (!lifetime || !threshold || readerMemoryBytes() >= threshold * 1024 ** 2) return this.clear();
     this.idle = setTimeout(() => this.clear(), lifetime);
     this.idle.unref();

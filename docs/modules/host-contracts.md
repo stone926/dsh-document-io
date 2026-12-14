@@ -35,7 +35,7 @@
 | `range` | XLSX/XLS 表名或 A1 引用字符串，也可为非空数组。支持单格、矩形、整行及整列，图像与文本共享选区解析 |
 | `lines` | 从 1 开始，各资源独立应用 `N`、`N-M`、`-M`、`N-` 的逗号列表，排序、去重并裁剪前后文 |
 | `find` | 字符串、`{text, field?}` 或 `{regex, field?, normalize?}`。字面查询去除首尾空白，正则保留空白，长度均为 1–200 码点。可选工作簿字段为 `value`、`formula`、`comment`、`link`，默认匹配全部可搜字段。`range="*"` 与 `find` 共同选择含隐藏表的全部工作表。Word、演示文稿和 PDF 的 `comment`、`link` 查询定位各自的 `comments.txt`、`links.txt`，搜索和上下文按这些叶的行号交付 |
-| `context` | 搜索前后文行数。整数双向生效，`{before?, after?}` 至少指定一侧，省略侧为 0。每侧范围为 0 至 `maxContextLines`（默认 2000） |
+| `context` | 搜索前后文行数。整数双向生效，`{before?, after?}` 至少指定一侧，省略侧为 0。每侧范围为 0 至 `readLimit`（默认 2000） |
 | `limit` | 整个窗口的输出行数上限，含搜索前后文，最大值为 `readLimit` |
 | `recalculate` | XLS/XLSX 文本视图通过 Office 引擎重算公式并返回 `recalculated/` 路由结果 |
 | `resume` | 分组窗口的续读凭据，绑定来源、查询和位置 |
@@ -49,7 +49,7 @@
 - 文本结果的 `documentDisclosure` 可取 `compact` 或 `conversion-seen`。前者缩短已披露的整篇信息，后者仅省略已交付的转换来源提示。`facts.converted` 记录转换格式。默认通读的 `docio-text` 可附带 `repetitions`，结构化行与卡片数据保留展开内容。
 - [disclosed.ts](../../src/presentation/disclosed.ts) 按挂载与版本记录转换说明、含明确路径及数量的诊断入口和带源叶的 Word 正文外故事提示。会话最多保留 512 个提示键。实际送达的分组入口按明确编号展开为单项键，后续子集共用这些记录。交付核对和会话恢复共用视图地址解析，正文行以实际出现的编号记账。分组窗口与紧凑单叶共享这些提示记录。页内解码、搜索范围、缺失内容、未展开注记数和重算状态按当前结果呈现。
 - 文本输出默认按 `documentReadBytes`（16 KiB）选取窗口，整体响应受 `readMaxBytes`（50 KiB）约束。`host/session-disclosure.ts` 按细粒度语义事实（文档级头信息、`Explore` 入口、文档级告警、工作簿公式图例、已见版本号、已见行范围与已见图像 `(mount, version, route, dpi)`）追踪会话可见状态：在挂载真实 `Session` 时增量同步 `session.deriveMessages()` 与 `surface.contentGeneration`（自动适配分叉、恢复、压缩替换及策略改写），并通过 `finalizeContent` 钩子在最终模型可见文本与图像块交付后确认记账。分组正文按实际交付的资源地址与行号并集记录，搜索和大纲片段独立于正文已读范围（PTC 嵌套子调用 `exec.parent !== undefined`、错误结果与被剥离图像块的拦截结果不记账）。当同来源、同版本、同页/对象且渲染 DPI 不低于默认 `renderDpi` 的图片仍在模型可见上下文中时，阅读和导出结果中的自动看图告警省略重复的 `view="image"` 催促（多页聚合仅建议尚未查看的页码）且 `(Related: ...)` 跳过已可见图片引用；显式看图请求仍按请求交付。普通紧凑续读（`documentDisclosure: "compact"`）在当前窗口无相对资源引用、局部选区或基线变化时省略重复根头行，并采用精简页尾；相邻续窗的宽表表头（超过 120 字节）若其行号仍在可见上下文中，仅保留简短 `[Sheet ...]` 标识与跨窗合并锚点。搜索（`presentation/search.ts`）与大纲（`presentation/outline.ts`）复用冻结叶行号与字节预算；整篇搜索命中在模型可见文本中按可靠单元分组输出括号单元头（如 `(slide 138)`、`(page 4)`、`(sheet 2 "...")`），查询作用域覆盖告警（`SEARCH_UNREAD_SHEET_MATCH`、`SEARCH_SCANNED_SHEETS`、`SEARCH_WORKBOOK_PROJECTION`）按当前查询独立披露。
-- 图片查看先经 `assertImageRoute` 核对当前模型 `inputModalities` 含 `image`（不支持图像输入时返回 `MODEL_DOES_NOT_SUPPORT_IMAGES`），按插件预算（`maxReadImages`、`maxReadImageBytes`、`maxImageBytes`、`maxImagePixels`、`maxImageDimension`）与附件服务 `imageLimits` 逐项取较小值约束，超限整体拒绝，再通过 `attachments.saveImages` 批量提交持久化附件（无裁剪的受支持源图尽量保留原始字节）。
+- 图片查看先经 `assertImageRoute` 核对当前模型 `inputModalities` 含 `image`（不支持图像输入时返回 `MODEL_DOES_NOT_SUPPORT_IMAGES`），单消息图片数量与总字节遵循宿主附件服务 `imageLimits`，单张图片同时受 `maxImageBytes` 与 `maxImagePixels` 约束，超限整体拒绝，再通过 `attachments.saveImages` 批量提交持久化附件（无裁剪的受支持源图尽量保留原始字节）。
 - 成批交付的页图共用来源、页数与 DPI，尺寸相同时在标题显示一次，尺寸不同时逐图标注。每张图片前保留位置及地址。隐藏幻灯片按编号合并，工作表隐藏信息随表名显示。
 - 工具与配置说明、窗口提示、图片注记、导出提示与宿主错误文案省略末尾句号，多个句子之间保留分隔。PDF 诊断消息也省略末尾句号。诊断文本的展示处理限于生成的说明，正文行、路径、参数值和结构化证据按各自的数据规则交付。
 - `read` 与 `read_image` 校验扩展参数 schema 并尊重原工具并发策略（`isConcurrencySafe`），同时提供文档感知的 `presentCall` 卡片视图；`export` 显式声明 `isConcurrencySafe: () => false` 与 `presentCall` 卡片视图。
@@ -58,7 +58,7 @@
 
 - 普通文本经服务注册表取得 `workingDirectory` 服务并使用其 `ensure` 解析会话目录；未挂载该服务时回退到会话头记录的工程目录。经 `ctx.fs.resolve` 解析目标后，每次读取调用一次 `ctx.fs.stat` 检查文件类型并按大小选择读取方式。缺失时发出 `fs/observed` 的 `absent` 事件。读取与结果校验成功后，使用这次查询的版本发出 `present` 事件，供宿主编辑与写入策略使用。
 
-- `host/source.ts` 通过 `ctx.fs.resolve/stat/readByteRange` 构造有界只读 `Source`，提供 1 字节内容鉴权探针 `authorizeContent`（读取第 1 字节并复核 `stat` 版本与大小），`targetKey`、`resourceNamespace`（world）与会话 `scope`（PDF）共同标识来源；OfficeKit 输出归属 `outputOwner` 在挂载 `subagents` 服务时通过 `subagents.rootOf()` 解析根会话 ID，无服务或 `UNAUTHORIZED` 时回退调用会话 ID。
+- `host/source.ts` 通过 `ctx.fs.resolve/stat/readByteRange` 构造有界只读 `Source`，提供 1 字节内容鉴权探针 `authorizeContent`（读取第 1 字节并复核 `stat` 版本与大小），`targetKey`、执行世界标识（优先取宿主 `ctx.fs` 命名空间，默认 `dsh-local-v4`）与会话 `scope`（PDF）共同标识来源；OfficeKit 输出归属 `outputOwner` 在挂载 `subagents` 服务时通过 `subagents.rootOf()` 解析根会话 ID，无服务或 `UNAUTHORIZED` 时回退调用会话 ID。
 - 源字节变化后，各会话按自身已见版本独立判断并在首次看到新当前版本时于 `<content>` 首行输出变更提示（首次提示时附 `/versions` 用法一行），由文本、搜索、大纲和图像读取经 `finalizeContent` 确认交付后记录已见版本并消费；`/versions` 列表、显式 `/versions/N` 历史读取、导出、被拦截/改写响应与失败调用不消费。
 - 所有文档调用异常统一经 `host/errors.ts` 的 `toHostError` 归一为 `HostDocumentError`（单行且 `<= 600` 码点，详细诊断在 `diagnosticDTO` 中）或宿主原生 `FsError`。
 

@@ -43,11 +43,11 @@ function inspectLegacy(file: CfbFile, config: DocumentConfig, pageLimit: boolean
     const stream = workbook ?? book;
     if (!stream) corruptLegacy('BIFF workbook stream is missing.');
     if (sheet !== undefined && workbook && book) {
-      inspectBiff(stream, config.maxWorkbookSheets);
+      inspectBiff(stream, Number.MAX_SAFE_INTEGER);
       rejectLegacy('worksheet-mapping-unavailable', 'The active BIFF workbook globals could not be verified.',
         'DOCUMENT_PAGE_MAPPING_UNAVAILABLE');
     }
-    const inventory = inspectBiff(stream, config.maxWorkbookSheets, sheet);
+    const inventory = inspectBiff(stream, Number.MAX_SAFE_INTEGER, sheet);
     if (!(workbook && book)) Object.assign(result, inventory);
   } else {
     const stream = file.stream('PowerPoint Document');

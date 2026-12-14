@@ -103,7 +103,7 @@ export async function runDoctor(): Promise<void> {
         const imagePlan = { bytes: doctorWmf.length, sha256: doctorWmfSha, width: 64, height: 32 };
         await writeFile(source, doctorWmf);
         const result = await nativeOffice.request('render_static_image', { format: 'docx', source, outputDir, imagePlan,
-          config: { maxImageDimension: 64 } }, { timeoutMs: 30000 });
+          config: { maxImagePixels: 64 * 32 } }, { timeoutMs: 30000 });
         if (result.artifacts?.image !== 'image.png' || result.width !== imagePlan.width || result.height !== imagePlan.height) {
           throw new Error('Windows metafile diagnostic dimensions failed');
         }
@@ -119,7 +119,7 @@ export async function runDoctor(): Promise<void> {
       const imagePlan = { bytes: doctorWmf.length, sha256: doctorWmfSha, width: 64, height: 32, backend: 'metafile-svg' as const };
       await writeFile(source, doctorWmf);
       const result = await nativeOffice.request('render_static_image', { format: 'docx', source, outputDir, imagePlan,
-        config: { maxImageDimension: 64 } }, { timeoutMs: 30000 });
+        config: { maxImagePixels: 64 * 32 } }, { timeoutMs: 30000 });
       if (result.artifacts?.image !== 'image.png' || result.width !== imagePlan.width || result.height !== imagePlan.height) {
         throw new Error('Cross-platform metafile SVG diagnostic dimensions failed');
       }

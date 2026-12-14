@@ -51,7 +51,7 @@ export async function readWorksheetTables(
   budget: WorkbookBudget,
   maxRules?: number,
 ): Promise<WorksheetTableInfo[]> {
-  const limit = positiveConfigValue(maxRules, DEFAULT_CONFIG.maxWorksheetRules);
+  const limit = positiveConfigValue(maxRules, Number.MAX_SAFE_INTEGER);
   const tables: WorksheetTableInfo[] = [];
 
   for (const obj of objects) {
@@ -171,7 +171,7 @@ export async function readWorksheetPivotTables(
   maxRules?: number,
   signal?: AbortSignal,
 ): Promise<WorksheetPivotTableInfo[]> {
-  const limit = positiveConfigValue(maxRules, DEFAULT_CONFIG.maxWorksheetRules);
+  const limit = positiveConfigValue(maxRules, Number.MAX_SAFE_INTEGER);
   const pivots: WorksheetPivotTableInfo[] = [];
 
   for (const obj of objects) {

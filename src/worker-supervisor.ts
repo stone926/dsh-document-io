@@ -6,8 +6,7 @@ import { DocumentError, aborted, abortError, workerTimeoutError } from './errors
 import { WORKER_REQUEST_TIMEOUT_MS } from './worker-types.js';
 import type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOptions, WorkerResult } from './worker-types.js';
 export type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOptions, WorkerResult } from './worker-types.js';
-interface WorkerConfig { workerThreads?: number }
-interface SupervisorOptions extends WorkerConfig { root: string; maxQueuedJobs?: number; idleMs?: number }
+interface SupervisorOptions { root: string; maxQueuedJobs?: number; idleMs?: number }
 interface WorkerLaunch { windowsProcessTree?: boolean; executable: string; args: string[]; cwd: string; startupMessage?: string }
 interface QueueItem {
   op: WorkerOperation; data: WorkerRequestData; signal?: AbortSignal;
@@ -60,13 +59,13 @@ const MAX_MESSAGE_BYTES = 64 * 1024;
 const IDLE_MS = 120_000;
 export const WORKER_PROTOCOL_VERSION = 3;
 
-export function workerEnvironment(root: string, config: WorkerConfig = {}) {
+export function workerEnvironment(root: string) {
   const env: NodeJS.ProcessEnv = {};
   for (const key of ['SystemRoot', 'WINDIR', 'COMSPEC', 'PATH', 'PATHEXT', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'LANG']) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
   return Object.assign(env, {
-    DO_NOT_TRACK: '1', OMP_NUM_THREADS: String(config.workerThreads ?? 2),
+    DO_NOT_TRACK: '1',
     DSH_DOCUMENT_WORKER_ROOT: resolve(root),
     TEMP: resolve(root), TMP: resolve(root), TMPDIR: resolve(root),
   });
@@ -75,7 +74,6 @@ export function workerEnvironment(root: string, config: WorkerConfig = {}) {
 export class WorkerSupervisor implements WorkerClient {
   generation = 0;
   root: string;
-  config: WorkerConfig;
   launch: WorkerLaunch;
   maxQueuedJobs: number;
   idleMs: number;
@@ -87,9 +85,8 @@ export class WorkerSupervisor implements WorkerClient {
   failure: Promise<void> | null = null;
   cleanupFailure: unknown = null;
   private idle?: ReturnType<typeof setTimeout>;
-  constructor({ root, maxQueuedJobs = 32, idleMs = IDLE_MS, ...config }: SupervisorOptions, launch: WorkerLaunch) {
+  constructor({ root, maxQueuedJobs = 32, idleMs = IDLE_MS }: SupervisorOptions, launch: WorkerLaunch) {
     this.root = root;
-    this.config = config;
     this.launch = launch;
     this.maxQueuedJobs = maxQueuedJobs;
     this.idleMs = idleMs;
@@ -134,7 +131,7 @@ export class WorkerSupervisor implements WorkerClient {
     if (this.stopping) await this.stopping;
     if (this.child) return;
     const child = spawn(this.launch.executable, this.launch.args, {
-      cwd: this.launch.cwd, env: workerEnvironment(this.root, this.config),
+      cwd: this.launch.cwd, env: workerEnvironment(this.root),
       windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.child = child;

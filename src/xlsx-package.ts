@@ -373,12 +373,12 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
     }
     const parsed = await parseWorksheet({ xml: archive.read(part, budget.remaining('xmlBytes')),
       name: sheet.name, selection: chosen, sharedStrings, numberFormats, fontNames, fillColors, dateSystem, origin: valueOrigin,
-      relationships, comments, richImages, maxWorksheetRules: config.maxWorksheetRules, budget, signal });
+      relationships, comments, richImages, budget, signal });
     const record: SheetRecord = { ...sheet, expanded, coverage: 'stored-cell-records', ...parsed };
     if (record.objects?.length) {
-      const tables = await readWorksheetTables(archive, relationships, record.objects, budget, config.maxWorksheetRules);
+      const tables = await readWorksheetTables(archive, relationships, record.objects, budget);
       if (tables.length) record.tables = tables;
-      const pivotTables = await readWorksheetPivotTables(archive, relationships, record.objects, budget, config.maxWorksheetRules, signal);
+      const pivotTables = await readWorksheetPivotTables(archive, relationships, record.objects, budget, undefined, signal);
       if (pivotTables.length) record.pivotTables = pivotTables;
     }
     records.push(record);
@@ -394,14 +394,11 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
     const resolveFormula = scope.length ? createWorkbookFormulaResolver(scope, record.name) : undefined;
     await readWorksheetDrawingText(archive, relationships, record.objects, range, budget, signal, {
       chart: {
-        maxChartCells: config.maxChartCells,
         date1904: String(dateSystem) === '1904',
         resolveFormula,
       },
       diagram: {
-        maxNodes: config.maxDiagramNodes,
-        maxConnections: config.maxDiagramConnections,
-        maxDepth: config.maxDiagramDepth,
+        maxDepth: config.maxNestingDepth,
       },
     });
     await verifyLegacyCommentDrawings(archive, relationships, record.objects, commentAddresses, range, budget, signal);
