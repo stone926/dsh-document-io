@@ -432,7 +432,7 @@ export function markerRef(ctx: Context, owner: WordObject, route: string, label:
   return uri;
 }
 
-export function unresolvedKind(object: WordObject, ctx: Context) {
+function unresolvedKind(object: WordObject, ctx: Context) {
   switch (object.kind) {
     case 'picture': case 'ole': case 'object': {
       const floating = record(object.attributes.layout) && object.attributes.layout.kind === 'floating';

@@ -102,7 +102,7 @@ export function compareFontPuaCandidates(a: FontPuaCandidate<unknown>, b: FontPu
     || (a.mappedByte ?? -1) - (b.mappedByte ?? -1) || compareText(a.glyphName ?? '', b.glyphName ?? '');
 }
 
-export function fontPuaCandidatesDisagree(a: FontPuaCandidateDescription, b: FontPuaCandidateDescription): boolean {
+function fontPuaCandidatesDisagree(a: FontPuaCandidateDescription, b: FontPuaCandidateDescription): boolean {
   return a.text !== b.text;
 }
 

@@ -106,7 +106,7 @@ export function merge(...layers: WordStyle[]): WordStyle {
   return result;
 }
 
-export function styleLayers(base: WordStyle, layers: readonly WordStyle[]): WordStyle {
+function styleLayers(base: WordStyle, layers: readonly WordStyle[]): WordStyle {
   let result = merge(base);
   for (const layer of layers) {
     const absolute = { ...layer };
@@ -122,7 +122,7 @@ export function styleLayers(base: WordStyle, layers: readonly WordStyle[]): Word
   return result;
 }
 
-export function characterFontSlot(code: number, style: WordStyle): string | undefined {
+function characterFontSlot(code: number, style: WordStyle): string | undefined {
   if (style.cs || style.rtl) return 'cs';
   const fonts = (isRecord(style.fonts) ? style.fonts : {}) as Fonts;
   if (fonts.eastAsia === 'Times New Roman' && fonts.ascii && fonts.ascii === fonts.hAnsi

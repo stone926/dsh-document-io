@@ -4,20 +4,20 @@ import { decodeJohab } from './font-johab.js';
 export const GDI_CHARSET_ANSI = 0;
 export const GDI_CHARSET_DEFAULT = 1;
 export const GDI_CHARSET_SYMBOL = 2;
-export const GDI_CHARSET_SHIFTJIS = 128;
-export const GDI_CHARSET_HANGEUL = 129;
-export const GDI_CHARSET_JOHAB = 130;
-export const GDI_CHARSET_GB2312 = 134;
+const GDI_CHARSET_SHIFTJIS = 128;
+const GDI_CHARSET_HANGEUL = 129;
+const GDI_CHARSET_JOHAB = 130;
+const GDI_CHARSET_GB2312 = 134;
 export const GDI_CHARSET_CHINESEBIG5 = 136;
-export const GDI_CHARSET_GREEK = 161;
-export const GDI_CHARSET_TURKISH = 162;
-export const GDI_CHARSET_VIETNAMESE = 163;
-export const GDI_CHARSET_HEBREW = 177;
-export const GDI_CHARSET_ARABIC = 178;
-export const GDI_CHARSET_BALTIC = 186;
-export const GDI_CHARSET_RUSSIAN = 204;
-export const GDI_CHARSET_THAI = 222;
-export const GDI_CHARSET_EASTEUROPE = 238;
+const GDI_CHARSET_GREEK = 161;
+const GDI_CHARSET_TURKISH = 162;
+const GDI_CHARSET_VIETNAMESE = 163;
+const GDI_CHARSET_HEBREW = 177;
+const GDI_CHARSET_ARABIC = 178;
+const GDI_CHARSET_BALTIC = 186;
+const GDI_CHARSET_RUSSIAN = 204;
+const GDI_CHARSET_THAI = 222;
+const GDI_CHARSET_EASTEUROPE = 238;
 
 const CHARSET_TO_CODEPAGE = new Map<number, number>([
   [GDI_CHARSET_ANSI, 1252],
@@ -111,7 +111,7 @@ for (const group of FAMILY_EQUIVALENT_GROUPS) {
   for (const name of group) GROUP_LOOKUP.set(name, group);
 }
 
-export function stripSubsetPrefix(name: string): string {
+function stripSubsetPrefix(name: string): string {
   return name.replace(/^[A-Z]{6}\+/, '');
 }
 

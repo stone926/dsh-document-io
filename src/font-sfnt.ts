@@ -3,10 +3,10 @@ import { parseCmap, type SfntCmap } from './font-cmap.js';
 
 export { parseCmap, type SfntCmap } from './font-cmap.js';
 
-export const SFNT_TRUETYPE = 0x00010000;
-export const SFNT_CFF = 0x4f54544f;
-export const SFNT_APPLE = 0x74727565;
-export const TTC_TAG = 0x74746366;
+const SFNT_TRUETYPE = 0x00010000;
+const SFNT_CFF = 0x4f54544f;
+const SFNT_APPLE = 0x74727565;
+const TTC_TAG = 0x74746366;
 
 const TAG_CMAP = 0x636d6170;
 const TAG_NAME = 0x6e616d65;
@@ -60,7 +60,7 @@ export interface SfntFaceHeader {
   hasUnicode: boolean;
 }
 
-export function isSfntTag(tag: number): boolean {
+function isSfntTag(tag: number): boolean {
   return tag === SFNT_TRUETYPE || tag === SFNT_CFF || tag === SFNT_APPLE;
 }
 
@@ -183,7 +183,7 @@ export function extractTtcFace(data: Buffer, faceIndex = 0): Buffer | undefined 
   return out;
 }
 
-export function embeddingPermissionOf(fsType: number): FontEmbeddingPermission {
+function embeddingPermissionOf(fsType: number): FontEmbeddingPermission {
   const lower = fsType & 0x0f;
   if (lower & 0x08) return 'editable';
   if (lower & 0x04) return 'preview-and-print';
@@ -191,7 +191,7 @@ export function embeddingPermissionOf(fsType: number): FontEmbeddingPermission {
   return 'installable';
 }
 
-export function parseOs2Info(table: Buffer | undefined): SfntOs2Info {
+function parseOs2Info(table: Buffer | undefined): SfntOs2Info {
   if (!table || table.length < 64) {
     return { weight: 400, italic: false, bold: false, fsType: 0, embeddingPermission: 'installable', noSubsetting: false, bitmapOnly: false, codePageRange1: 0, codePageRange2: 0 };
   }
@@ -214,7 +214,7 @@ export function parseOs2Info(table: Buffer | undefined): SfntOs2Info {
   };
 }
 
-export function parseSfntNames(table: Buffer | undefined): SfntNameSet {
+function parseSfntNames(table: Buffer | undefined): SfntNameSet {
   const families = new Set<string>();
   const fullNames = new Set<string>();
   const postScriptNames = new Set<string>();

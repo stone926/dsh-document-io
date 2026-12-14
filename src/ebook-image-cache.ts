@@ -17,7 +17,7 @@ export const EBOOK_TEXT_BINDING_VERSION = 'ebook-reading-v20';
 export const EBOOK_READING_REPRESENTATION = 'ebook-reading-v6';
 const ebookImagePattern = new RegExp(String.raw`^body/figures/[1-9]\d*/${IMAGE_RESOURCE_LEAF_PATTERN}$`);
 export const ebookImageRoute = (route: string) => ebookImagePattern.test(canonicalImageRoute(route));
-export function verifyEbookImageRecipe(recipe: ImageResource) {
+function verifyEbookImageRecipe(recipe: ImageResource) {
   if (!recipe || recipe.type !== 'image' || !recipe.digest) mismatch('Invalid electronic book image binding.');
   const { digest, ...body } = recipe;
   if (digest !== resourceDigest(body)) mismatch('Electronic book image recipe changed after publication.');

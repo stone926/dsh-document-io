@@ -11,13 +11,13 @@ import type { ExportCategory, ExportFormat } from './types.js';
 
 export const SOURCE_FORMAT_HINT = 'Use format="original" for raw bytes or format="xml" for Word object XML';
 
-export const EXTRACT_EXPORT_FORMATS = Object.freeze([
+const EXTRACT_EXPORT_FORMATS = Object.freeze([
   'text', 'markdown', 'html', 'json', 'csv', 'tsv',
 ] as const);
 
-export const RENDER_EXPORT_FORMATS = Object.freeze(['png'] as const);
+const RENDER_EXPORT_FORMATS = Object.freeze(['png'] as const);
 
-export const RAW_EXPORT_FORMATS = Object.freeze(['original', 'xml'] as const);
+const RAW_EXPORT_FORMATS = Object.freeze(['original', 'xml'] as const);
 
 export const ALL_EXPORT_FORMATS: readonly ExportFormat[] = Object.freeze([
   ...OFFICE_CONVERSION_EXPORT_FORMATS,
@@ -26,8 +26,8 @@ export const ALL_EXPORT_FORMATS: readonly ExportFormat[] = Object.freeze([
   ...RAW_EXPORT_FORMATS,
 ]);
 
-export const ASSET_CAPABLE_FORMATS = new Set<ExportFormat>(['text', 'markdown', 'html', 'json']);
-export const DEFAULT_ASSET_FORMATS = new Set<ExportFormat>(['markdown', 'html']);
+const ASSET_CAPABLE_FORMATS = new Set<ExportFormat>(['text', 'markdown', 'html', 'json']);
+const DEFAULT_ASSET_FORMATS = new Set<ExportFormat>(['markdown', 'html']);
 export const TABLE_EXPORT_FORMATS = new Set<ExportFormat>(['csv', 'tsv']);
 
 const FIXED_FORMAT_EXTENSIONS: Readonly<Record<Exclude<ExportFormat, 'original'>, readonly string[]>> = Object.freeze({
@@ -86,7 +86,7 @@ export function validFileExtensions(
   return [...exts];
 }
 
-export function defaultFileExtension(
+function defaultFileExtension(
   format: ExportFormat,
   sourceFormat?: string,
   route?: string,

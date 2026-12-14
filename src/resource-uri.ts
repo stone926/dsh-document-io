@@ -88,7 +88,7 @@ const WORD_OBJECT = String.raw`(?:${WORD_OBJECTS})\/${INDEX}${WORD_NESTED}\/(?:$
 
 const IMAGE_OWNER = String.raw`(?:pages\/${INDEX}|slides\/${INDEX}|(?:recalculated\/)?sheets\/${INDEX}(?:\/ranges\/${RANGE})?)`;
 
-export const RESOURCE_ROUTES: readonly RegExp[] = [
+const RESOURCE_ROUTES: readonly RegExp[] = [
   routePattern(VERSION_HISTORY_ROUTE),
   mediaIndexRoute, mediaOriginalRoute,
   /^(reading|index|issues|bookmarks|forms|comments|links)\.txt$/,
@@ -188,7 +188,7 @@ export function isResourceRoute(route: string): boolean {
 const UNENCODED_SUB_DELIMITERS = /[!'()*]/g;
 const percentEncoded = (character: string) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`;
 
-export function encodeAlias(alias: string): string {
+function encodeAlias(alias: string): string {
   return alias
     .replace(/[\x00-\x7f\s\p{C}]/gu, character => encodeURIComponent(character))
     .replace(UNENCODED_SUB_DELIMITERS, percentEncoded);

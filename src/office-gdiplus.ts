@@ -113,7 +113,7 @@ function startGdiPlus() {
 
 let render: ReturnType<typeof startGdiPlus> | undefined;
 
-export function rasterizeWindowsMetafile(data: Buffer, width: number, height: number, maxBytes: number): Buffer {
+function rasterizeWindowsMetafile(data: Buffer, width: number, height: number, maxBytes: number): Buffer {
   try { return (render ??= startGdiPlus())(data, width, height, maxBytes); }
   catch (error) {
     if (error instanceof DocumentError) throw error;

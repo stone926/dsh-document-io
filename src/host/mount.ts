@@ -1,5 +1,5 @@
 import type { FsTarget } from '@deepseek-ai/dsh-fs';
-import type { Context } from '@deepseek-ai/cordis';
+import type { Context, Fiber } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-system-prompt';
@@ -7,7 +7,6 @@ import { createScope, scopeChainOf } from '@deepseek-ai/dsh-scope';
 import type { PartialDocumentConfig } from '../service-types.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import { resolveAdapterCaps } from '../config.js';
-import { createFiberTeardownCheck } from '../fiber-lifecycle.js';
 import { createToolRegistrationLookup } from '../tool-registry.js';
 import { isBinaryExportIntent } from './export-publisher.js';
 import { createExportDefinition } from './export-tool.js';
@@ -19,6 +18,14 @@ import { AdapterRuntime } from './adapter-runtime.js';
 
 const WRAPPER = Symbol('document-io-wrapper');
 const TOOLS = ['read_image', 'read', 'export'] as const;
+
+function createFiberTeardownCheck(fiber: Fiber): () => boolean {
+  const activation = fiber.inertia;
+  return () => {
+    const { uid, inertia } = fiber;
+    return uid === null || (inertia !== undefined && inertia !== activation);
+  };
+}
 
 type ToolName = (typeof TOOLS)[number];
 type WrapperDefinition = ToolDefinition & { [WRAPPER]?: boolean };

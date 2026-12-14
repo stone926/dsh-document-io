@@ -9,7 +9,7 @@ function sha256Hex(data: Buffer): string {
   return createHash('sha256').update(data).digest('hex');
 }
 
-export function normalizeLinkPrefix(prefix: string | undefined): string {
+function normalizeLinkPrefix(prefix: string | undefined): string {
   if (!prefix) return '';
   const cleaned = prefix.replaceAll('\\', '/').replace(/\/+$/g, '');
   if (!cleaned || cleaned === '.') return '';

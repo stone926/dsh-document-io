@@ -31,7 +31,7 @@ export const pptxFailures = {
   },
 };
 
-export function slideMappingUnavailable() {
+function slideMappingUnavailable() {
   return new DocumentError('DOCUMENT_PAGE_MAPPING_UNAVAILABLE', 'The source presentation does not identify an unambiguous ordered slide list.',
     { stage: 'inspect', reason: 'page-mapping-unavailable' });
 }

@@ -9,7 +9,7 @@ import { currentRecoveryMode, RECOVERY_POLICY_VERSION, type RecoveryMode } from 
 import type { PdfGlyphSource } from './pdf-native-declaration-reading.js';
 import { pdfUnknownGlyphMarker, type PdfGlyphReading } from './pdf-native-glyph-readings.js';
 
-export const PDF_PUA_POLICY_VERSION = 'pdf-font-pua-v5';
+const PDF_PUA_POLICY_VERSION = 'pdf-font-pua-v5';
 const MAX_AUDIT_CHARACTERS = 100_000;
 const SCOPE = 'source glyph and embedded font or declared font and locked table';
 

@@ -9,15 +9,10 @@ import { HarnessError } from '@deepseek-ai/dsh-llm';
 import { assertSupportedJsonSchema, ToolArgsError, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { errorV5Schema } from '../dist/contracts.js';
 import { DocumentError } from '../dist/errors.js';
-import {
-  createExportDefinition,
-  createImageDefinition,
-  createReadDefinition,
-  errorDiagnostic,
-  HostDocumentError,
-  toHostError,
-} from '../dist/host/index.js';
-import { noteResidualExport } from '../dist/host/errors.js';
+import { errorDiagnostic, HostDocumentError, noteResidualExport, toHostError } from '../dist/host/errors.js';
+import { createExportDefinition } from '../dist/host/export-tool.js';
+import { createImageDefinition } from '../dist/host/image-tool.js';
+import { createReadDefinition } from '../dist/host/read-tool.js';
 import { composeErrorMessage, ERROR_MESSAGE_CAP, errorHint, joinSentences } from '../dist/presentation/error.js';
 import { escapeLine } from '../dist/presentation/escape.js';
 import { ResourceRegistry } from '../dist/resource-registry.js';

@@ -7,7 +7,7 @@ export const MAX_EMBEDDED_OFFICE_DEPTH = DEFAULT_CONFIG.maxEmbeddedDepth;
 export const EMBEDDED_OFFICE_MANIFEST = 'embedded-documents.json';
 export const EMBEDDED_OFFICE_DIRECTORY = 'embedded-documents';
 export const EMBEDDED_OFFICE_SCHEMA = 'presentation-embedded-documents-v1';
-export const EMBEDDED_OFFICE_FORMATS = ['pptx', 'ppt', 'docx', 'doc', 'xls', 'xlsx', 'pdf'] as const;
+const EMBEDDED_OFFICE_FORMATS = ['pptx', 'ppt', 'docx', 'doc', 'xls', 'xlsx', 'pdf'] as const;
 export type EmbeddedOfficeFormat = typeof EMBEDDED_OFFICE_FORMATS[number];
 
 export interface EmbeddedOfficePlacement {
@@ -56,7 +56,7 @@ export function embeddedOfficeFilenameKey(name: string): string {
   return name.normalize('NFC').toLowerCase().normalize('NFC');
 }
 
-export function isEmbeddedOfficeFormat(value: unknown): value is EmbeddedOfficeFormat {
+function isEmbeddedOfficeFormat(value: unknown): value is EmbeddedOfficeFormat {
   return typeof value === 'string' && (EMBEDDED_OFFICE_FORMATS as readonly string[]).includes(value);
 }
 

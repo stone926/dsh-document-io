@@ -6,7 +6,7 @@ export const OMML_NAMESPACES: ReadonlySet<string> = new Set([
   'http://schemas.openxmlformats.org/officeDocument/2006/math', 'http://purl.oclc.org/ooxml/officeDocument/math',
 ]);
 
-export const WORD_2010_NAMESPACE = 'http://schemas.microsoft.com/office/word/2010/wordml';
+const WORD_2010_NAMESPACE = 'http://schemas.microsoft.com/office/word/2010/wordml';
 
 function childSets(entries: Record<string, string>): ReadonlyMap<string, ReadonlySet<string>> {
   return new Map(Object.entries(entries).map(([name, children]) => [name, new Set(children ? children.split(' ') : [])]));

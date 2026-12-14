@@ -95,7 +95,7 @@ const fontGap = reader('located', note => {
   return note.unit?.kind === 'page' || note.units?.kind === 'page' ? onImage(message) : message;
 });
 
-export const QUERY_SCOPED_NOTE_CODES: ReadonlySet<string> = new Set([
+const QUERY_SCOPED_NOTE_CODES: ReadonlySet<string> = new Set([
   'SEARCH_UNREAD_SHEET_MATCH',
   'SEARCH_SCANNED_SHEETS',
   'SEARCH_WORKBOOK_PROJECTION',
@@ -390,7 +390,7 @@ export const PDF_DECODING_NOTES = new Set([
   'PDF_FONT_ENCODING_UNVERIFIED',
 ]);
 
-export function decodingPart(note: ReadingNote): string {
+function decodingPart(note: ReadingNote): string {
   switch (note.code) {
     case 'PDF_REPLACEMENT_CHARACTERS':
       return `${counted(note, 'undecoded character', 'undecoded characters')} as U+FFFD`;

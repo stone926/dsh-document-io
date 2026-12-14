@@ -70,7 +70,7 @@ async function run() {
   const requireHost = createRequire(join(sourceRoot, 'package.json'));
   const host = async name => import(pathToFileURL(requireHost.resolve(name)).href);
   const [{ Context, Service }, { ToolRuntime }, { apply: applyNativeRegistry }, { SystemPrompt }, { LocalFileSystem }, { LocalAttachmentStore }, fsPlugin, { createScope }, { createSession }, { createToolResultMessage }, { WorkspaceServices }, { mountAdapters }, { resolveSource }, observations] = await Promise.all([
-    host('@deepseek-ai/cordis'), host('@deepseek-ai/dsh-tools'), host('@deepseek-ai/dsh-tool-registry-native'), host('@deepseek-ai/dsh-system-prompt'), host('@deepseek-ai/dsh-fs-local'), host('@deepseek-ai/dsh-attachment-local'), host('@deepseek-ai/dsh-tool-fs'), host('@deepseek-ai/dsh-scope'), import('./session-fixture.js'), host('@deepseek-ai/dsh-llm'), import('../dist/workspace-services.js'), import('../dist/index.js'), import('../dist/host/index.js'), host('@deepseek-ai/dsh-fs-observation-policy'),
+    host('@deepseek-ai/cordis'), host('@deepseek-ai/dsh-tools'), host('@deepseek-ai/dsh-tool-registry-native'), host('@deepseek-ai/dsh-system-prompt'), host('@deepseek-ai/dsh-fs-local'), host('@deepseek-ai/dsh-attachment-local'), host('@deepseek-ai/dsh-tool-fs'), host('@deepseek-ai/dsh-scope'), import('./session-fixture.js'), host('@deepseek-ai/dsh-llm'), import('../dist/workspace-services.js'), import('../dist/index.js'), import('../dist/host/source.js'), host('@deepseek-ai/dsh-fs-observation-policy'),
   ]);
   const { OfficeKit } = await host('@deepseek-ai/dsh-office-kit');
   const privateRoot = await mkdtemp(join(tmpdir(), 'dsh-document-manual-data-'));

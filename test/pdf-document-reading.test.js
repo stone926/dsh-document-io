@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DocumentService } from '../dist/document-service.js';
 import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-worker-fixture.js';
 import { hash, jsonBytes } from '../dist/resource-registry.js';
-import { toHostError } from '../dist/host/index.js';
+import { toHostError } from '../dist/host/errors.js';
 
 async function setup(t, texts, config = {}) {
   const workspace = await mkdtemp(join(tmpdir(), 'pdf-document-'));

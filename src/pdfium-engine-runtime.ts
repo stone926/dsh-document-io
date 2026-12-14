@@ -207,6 +207,6 @@ async function initialize() {
   }
 }
 
-export async function pdfiumEngineIdentity() {
+async function pdfiumEngineIdentity() {
   return (await pdfiumRuntime()).identity;
 }

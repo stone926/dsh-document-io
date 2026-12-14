@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { zipSync, strToU8 } from 'fflate';
 import { DocumentService } from '../dist/document-service.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
-import { documentFormat } from '../dist/host/index.js';
+import { documentFormat } from '../dist/host/source.js';
 import { NodeDocumentJobs } from '../dist/node-document-jobs.js';
 
 function book({ missing = false } = {}) {

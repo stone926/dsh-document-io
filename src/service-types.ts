@@ -4,7 +4,9 @@ export type { Selection } from './grid-types.js';
 export type { Crop } from './resource-types.js';
 export type { DocumentConfig, GridConfig, PartialDocumentConfig } from './config.js';
 import type { WorkerResult, WorkerClient } from './worker-types.js';
-import type { OfficeNormalizer, OfficePdfAdapter, OfficeRangeRenderer } from './office-adapter.js';
+import type { OfficeNormalizer } from './office-normalizer.js';
+import type { OfficePdfAdapter } from './office-pdf-adapter.js';
+import type { OfficeRangeRenderer } from './office-range-renderer.js';
 import type { WordReaderClient } from './word-reader-types.js';
 import type { RecoveryMode } from './recovery-policy.js';
 

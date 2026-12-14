@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, readdir, rm, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { OfficePdfAdapter } from '../dist/office-adapter.js';
+import { OfficePdfAdapter } from '../dist/office-pdf-adapter.js';
 import { SingleFlight } from '../dist/cache.js';
 import zlib, { crc32, deflateRawSync } from 'node:zlib';
 import { syncBuiltinESMExports } from 'node:module';

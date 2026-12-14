@@ -2,17 +2,17 @@ import { createHash } from 'node:crypto';
 import { open, writeFile, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DEFAULT_CONFIG } from './config.js';
-import { DocumentError, aborted, isSourceFailure, memoryFailure } from './errors.js';
+import { DocumentError, MEMORY_EXHAUSTED, aborted, isSourceFailure, memoryFailure } from './errors.js';
 import { imageExtension } from './image-delivery.js';
-import { parseDrawingImageCrop } from './office-image-crop.js';
+import { applyOfficeImageCrop, parseDrawingImageCrop, planOfficeImageCrop, type OfficeImageCrop } from './office-image-crop.js';
+import type { MetafileFontReport } from './office-gdi-fonts.js';
 import { WindowsMetafileRenderer } from './office-metafile.js';
-import { planStaticImage, rasterImageProvenance } from './office-static-image.js';
-import { staticImageInput } from './office-static-png.js';
+import { orientedStaticImageDimensions, planStaticImage, rasterImageProvenance, type StaticImageLimits, type StaticImageReady } from './office-static-image.js';
+import { encodeStaticPng, staticImageInput } from './office-static-png.js';
 import { inspectOriginalImage, type OriginalImageInfo } from './original-image.js';
-import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE, PICTURE_ASSET_HEADER_BYTES, PICTURE_ASSETS, PICTURE_MANIFEST } from './picture-resources.js';
+import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE, PICTURE_ASSET_HEADER_BYTES, PICTURE_ASSETS, PICTURE_MANIFEST, isStaticPng } from './picture-resources.js';
 import { pngAlphaRows, pngChunk } from './png-image.js';
 import type { PptxPicture } from './pptx-types.js';
-import { pptxPicturePng, type PptxCrop } from './pptx-picture-pixels.js';
 import { A, P, R, child, get, qattr } from './pptx-xml.js';
 import type { DocumentConfig } from './service-types.js';
 import { SHARP_UNAVAILABLE } from './sharp-runtime.js';
@@ -28,6 +28,34 @@ const PARAGRAPH_PREVIEW_PIXELS = 2_000_000;
 const TOTAL_BUDGET = 'embedded-image-total-byte-budget';
 const INVALID = 'embedded-image-invalid';
 const UNAVAILABLE = 'embedded-image-unavailable';
+
+const MAX_SHRINK_STEPS = 12;
+const MIN_SHRUNK_EDGE = 64;
+type PptxCrop = OfficeImageCrop;
+interface PngLimits extends StaticImageLimits { maxImageBytes: number }
+
+async function pptxPicturePng(bytes: Buffer, plan: StaticImageReady, crop: PptxCrop | undefined, fillRect: PptxCrop | undefined,
+  limits: PngLimits, renderer: WindowsMetafileRenderer, signal?: AbortSignal): Promise<{ png: Buffer; width: number; height: number; fontReport?: MetafileFontReport } | { reason: string }> {
+  const { width, height } = orientedStaticImageDimensions(plan);
+  const geometry = planOfficeImageCrop(width, height, crop, limits, fillRect);
+  if (!geometry) return { reason: 'embedded-image-crop-invalid' };
+  const input = await staticImageInput(bytes, plan, limits.maxImagePixels, true, signal, renderer);
+  const report = input.fontReport && (input.fontReport.fonts.length > 0 || input.fontReport.warnings.length > 0) ? input.fontReport : undefined;
+  if (!crop && !fillRect && input.nativePng && isStaticPng(input.nativePng, limits)) return { png: input.nativePng, width, height, ...(report && { fontReport: report }) };
+  let { width: w, height: h } = geometry;
+  for (let attempt = 0; attempt < MAX_SHRINK_STEPS; attempt++) {
+    aborted(signal);
+    const source = applyOfficeImageCrop(input.open(), geometry, w, h);
+    try { return { png: await encodeStaticPng(source, w, h, limits.maxImageBytes, signal), width: w, height: h, ...(report && { fontReport: report }) }; }
+    catch (error) {
+      if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_TOO_LARGE' || error.reason === MEMORY_EXHAUSTED) throw error;
+      if (Math.min(w, h) <= MIN_SHRUNK_EDGE) break;
+      w = Math.max(1, Math.floor(w * 0.8));
+      h = Math.max(1, Math.floor(h * 0.8));
+    }
+  }
+  return { reason: 'embedded-image-byte-budget' };
+}
 
 interface PictureGeometry { crop?: PptxCrop; fillRect?: PptxCrop }
 interface Source extends PictureGeometry { owner: string; object: string; page?: number; relationship?: string; part?: string }

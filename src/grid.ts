@@ -17,7 +17,7 @@ interface GridMerge extends Rectangle { anchor: string; range: string; raw: impo
 interface ProjectedSheet { name: string; id: string; index: number; sheet?: WorksheetIR; table?: TableIR; box: Rectangle | null;
   records: Map<string, GridRecord>; merges: GridMerge[]; auditCells: (WorkbookCell | TableCell)[]; expanded: boolean; deferredAfter?: number }
 
-export const CELL_RECORDS_VERSION = 'source-cell-records-v1';
+const CELL_RECORDS_VERSION = 'source-cell-records-v1';
 export const GRID_DEFAULTS = Object.freeze({
   maxCellCharacters: DEFAULT_CONFIG.grid.maxCellCharacters,
   maxViewBytes: DEFAULT_CONFIG.maxViewBytes,

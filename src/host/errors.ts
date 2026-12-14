@@ -59,7 +59,7 @@ const CANCELLED = 'Document operation cancelled';
 const RESIDUAL_PATH_CAP = 2048;
 const RESIDUAL_NOTICE = 'An incomplete export remains in the output directory; choose a new directory for retry';
 
-export function safeRecovery(value: unknown): RecoveryCall | null {
+function safeRecovery(value: unknown): RecoveryCall | null {
   if (!isRecord(value) || typeof value.file_path !== 'string' || !value.file_path.length) {
     return null;
   }
@@ -87,7 +87,7 @@ export function safeRecovery(value: unknown): RecoveryCall | null {
   return { label, call };
 }
 
-export function errorCategory(code: string, stage?: string): string {
+function errorCategory(code: string, stage?: string): string {
   if (code === 'FS_ABORTED') {
     return 'cancelled';
   }

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Context } from '@deepseek-ai/cordis';
 import { OfficeKitError } from '@deepseek-ai/dsh-office-kit';
 import { OfficeHost } from '../dist/office-host.js';
-import { OfficeRangeRenderer } from '../dist/office-adapter.js';
+import { OfficeRangeRenderer } from '../dist/office-range-renderer.js';
 import { Config, resolveAdapterCaps } from '../dist/config.js';
 import { DocumentService } from '../dist/document-service.js';
 import { generateRangeFixtures } from '../scripts/generate-office-range.mjs';

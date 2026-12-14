@@ -213,7 +213,7 @@ export function currentWindowsFontEnvironmentDigest(): string {
   return environmentDigest;
 }
 
-export function unregisterWindowsPrivateFonts(): void {
+function unregisterWindowsPrivateFonts(): void {
   const api = gdi32Api();
   if (api) {
     for (const { path } of registeredPrivateFonts.values()) {

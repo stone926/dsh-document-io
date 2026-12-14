@@ -139,7 +139,7 @@ async function run() {
     { OfficeKit }, privateApi, plugin] = await Promise.all([
     host('@deepseek-ai/cordis'), host('@deepseek-ai/dsh-tools'), host('@deepseek-ai/dsh-tool-registry-native'), host('@deepseek-ai/dsh-system-prompt'), host('@deepseek-ai/dsh-fs-local'),
     host('@deepseek-ai/dsh-attachment-local'), host('@deepseek-ai/dsh-scope'), host('@deepseek-ai/dsh-tool-fs'), host('@deepseek-ai/dsh-fs-observation-policy'),
-    host('@deepseek-ai/dsh-office-kit'), values.mode === 'development' ? Promise.all([import('../dist/workspace-services.js'), import('../dist/host/index.js')]) : null,
+    host('@deepseek-ai/dsh-office-kit'), values.mode === 'development' ? Promise.all([import('../dist/workspace-services.js'), import('../dist/host/source.js')]) : null,
     values.mode === 'development' ? import('../dist/index.js') : import('dsh-document-io'),
   ]);
   const { DocumentSchema: Config, apply, mountAdapters } = plugin;

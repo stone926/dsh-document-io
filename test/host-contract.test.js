@@ -1,7 +1,8 @@
 import { AdapterRuntime } from '../dist/host/adapter-runtime.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createReadDefinition, createExportDefinition } from '../dist/host/index.js';
+import { createExportDefinition } from '../dist/host/export-tool.js';
+import { createReadDefinition } from '../dist/host/read-tool.js';
 import { AttachmentId } from '@deepseek-ai/dsh-attachment';
 import { assertDocioRead } from '../dist/contracts.js';
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';

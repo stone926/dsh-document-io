@@ -17,7 +17,7 @@ export interface PdfVisualCoverage {
 export const PDF_VISUAL_GRAPHICS_CODE = 'PDF_VISUAL_GRAPHICS_PRESENT';
 export const PDF_VISUAL_ONLY_MARKER = '[visual-only page]';
 export const PDF_VECTOR_NOTE_REASON = 'vector-diagram-note';
-export const PDF_VECTOR_BUDGET_CODE = 'PDF_VECTOR_GEOMETRY_INCOMPLETE';
+const PDF_VECTOR_BUDGET_CODE = 'PDF_VECTOR_GEOMETRY_INCOMPLETE';
 export const MAX_PDF_VECTOR_REGIONS = 64;
 
 export function pdfVectorDiagramNote(page: number, count: number): string {

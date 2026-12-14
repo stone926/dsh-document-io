@@ -1,7 +1,7 @@
 import { cfbBudget, cfbError, CfbProofError, hasCfbSignature, type CfbMode, type CfbSource } from './cfb-source.js';
 
 export const CFB_HEADER_BYTES = 512;
-export const CFB_MINI_SHIFT = 6;
+const CFB_MINI_SHIFT = 6;
 export const CFB_MINI_SIZE = 1 << CFB_MINI_SHIFT;
 export const CFB_FREE = 0xffffffff;
 export const CFB_END = 0xfffffffe;

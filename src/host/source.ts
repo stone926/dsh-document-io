@@ -57,7 +57,7 @@ export function looksLikeDocioPath(path: unknown): boolean {
   return typeof path === 'string' && /^docio:/i.test(path);
 }
 
-export function sessionNamespace(exec: ToolExecution): string {
+function sessionNamespace(exec: ToolExecution): string {
   const value = exec.agent?.session?.header?.id;
   return typeof value === 'string' ? value : String(value ?? 'host-session');
 }

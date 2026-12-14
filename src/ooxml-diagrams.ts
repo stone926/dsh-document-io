@@ -48,7 +48,7 @@ function plainParagraphText(paragraph: XmlNode): string {
   return parts.join('');
 }
 
-export function classifyDiagramLayout(layoutId: string | undefined): OoxmlDiagramLayoutKind | undefined {
+function classifyDiagramLayout(layoutId: string | undefined): OoxmlDiagramLayoutKind | undefined {
   if (!layoutId) return undefined;
   const tail = layoutId.split('/').at(-1)?.toLowerCase() ?? layoutId.toLowerCase();
   if (/cycle|radial|gear/u.test(tail)) return 'cycle';
@@ -86,7 +86,7 @@ export function ooxmlDiagramDataModelDrawingRelId(root: XmlNode): string | undef
   return undefined;
 }
 
-export function ooxmlDiagramDrawingFallback(
+function ooxmlDiagramDrawingFallback(
   drawingRoot: XmlNode,
   formatParagraph: (paragraph: XmlNode) => string = plainParagraphText,
   options: OoxmlDiagramOptions = {},

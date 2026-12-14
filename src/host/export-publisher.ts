@@ -250,25 +250,24 @@ function validateFileBatch(files: readonly ExportFile[], disallowReserved: boole
   return result;
 }
 
-export async function publishExport(
-  ctx: Context,
-  exec: ExportExecution,
-  { source, workspace, prepared, outputPlan, imageGuidance, assertFresh }: PublishExportOptions,
-): Promise<ExportResult> {
-  if (typeof workspace !== 'string' || !isAbsolute(workspace) || typeof assertFresh !== 'function') {
-    throw new HostDocumentError('INVALID_ARGS', 'export requires a workspace and source freshness guard');
-  }
-  const signal = exec.signal;
-  const cwd = exec.agent?.session.header.cwd ?? workspace;
-  const policy = sandboxPolicyFor(ctx, exec);
+interface ExportLocationPlan {
+  delivery: ExportDeliveryKind;
+  mainAbsPath?: string;
+  dirAbsPath?: string;
+  assetsAbsDir?: string;
+  evidenceAbsDir?: string;
+  distinctRoots: { label: string; absPath: string; isFile: boolean; requireAbsent: boolean }[];
+}
 
-  const mainBatch = validateFileBatch(prepared.mainFiles ?? [], true);
-  if (!mainBatch.length) {
-    throw new HostDocumentError('INVALID_ARGS', 'missing required export artifact');
-  }
-  const assetBatch = outputPlan.assets.enabled ? validateFileBatch(prepared.assetFiles ?? [], true) : [];
-  const evidencePayloadBatch = outputPlan.evidence.enabled ? validateFileBatch(prepareEvidenceFiles(prepared), true) : [];
-
+function resolveExportLocations(
+  source: ExportSource,
+  workspace: string,
+  cwd: string,
+  prepared: PreparedExport,
+  outputPlan: ExportOutputPlan,
+  mainBatch: readonly ExportFile[],
+  assetBatch: readonly ExportFile[],
+): ExportLocationPlan {
   let delivery: ExportDeliveryKind;
   let mainAbsPath: string | undefined;
   let dirAbsPath: string | undefined;
@@ -316,7 +315,7 @@ export async function publishExport(
     }
   }
 
-  const distinctRoots: { label: string; absPath: string; isFile: boolean; requireAbsent: boolean }[] = [];
+  const distinctRoots: ExportLocationPlan['distinctRoots'] = [];
   if (delivery === 'file') {
     distinctRoots.push({ label: 'output', absPath: mainAbsPath!, isFile: true, requireAbsent: true });
     if (outputPlan.assets.enabled && outputPlan.assets.externalDir) {
@@ -342,62 +341,18 @@ export async function publishExport(
     distinctRoots.push({ label: 'output', absPath: dirAbsPath!, isFile: false, requireAbsent: true });
   }
 
-  const privateFolders = ['cache', 'resources', 'resources-v5', 'resources-v6', RESOURCE_NAMESPACE];
-  const privateRoots = await Promise.all(
-    privateFolders.map(folder => ctx.fs.resolve(join(workspace, '.agents', 'docio', folder), { cwd, signal })),
-  );
+  return { delivery, mainAbsPath, dirAbsPath, assetsAbsDir, evidenceAbsDir, distinctRoots };
+}
 
-  const resolvedTargets = new Map<string, FsTarget>();
-  for (const root of distinctRoots) {
-    if (policy?.mode === 'workspace-write') {
-      assertWithin(resolve(policy.workspaceRoot), root.absPath, 'Export path is outside the current workspace-write root.');
-    }
-    await assertNoSymlinkComponents(ctx, root.absPath, cwd);
-    const target = await ctx.fs.resolve(root.absPath, { cwd, signal });
-    if (privateRoots.some(privateRoot => ctx.fs.contains(privateRoot, target))) {
-      throw fsError('FS_SANDBOX_DENIED', 'Export cannot overwrite private document resources.');
-    }
-    if (source.identity && target.targetKey === source.identity) {
-      throw fsError('FS_SANDBOX_DENIED', 'Export cannot replace its source.');
-    }
-    if (root.requireAbsent && await ctx.fs.stat(target, signal)) {
-      throw fsError(
-        'FS_NOT_OBSERVED',
-        root.isFile
-          ? `Export file already exists: ${escapeLine(target.displayPath)}`
-          : `Export directory already exists: ${escapeLine(target.displayPath)}`,
-      );
-    }
-    resolvedTargets.set(root.absPath, target);
-  }
-
-  const mainDisplayTarget = delivery === 'file' ? resolvedTargets.get(mainAbsPath!)! : resolvedTargets.get(dirAbsPath!)!;
-  const assetsDisplayTarget = assetsAbsDir
-    ? (resolvedTargets.get(assetsAbsDir) ?? await ctx.fs.resolve(assetsAbsDir, { cwd, signal }))
-    : undefined;
-  const evidenceDisplayTarget = evidenceAbsDir
-    ? (resolvedTargets.get(evidenceAbsDir) ?? await ctx.fs.resolve(evidenceAbsDir, { cwd, signal }))
-    : undefined;
-
-  const mainBundleFiles: BundleFile[] = delivery === 'file'
-    ? [toBundleFile(basename(mainAbsPath!), mainBatch[0]!.data)]
-    : mainBatch.map(file => toBundleFile(file.name, file.data));
-  const assetBundleFiles: BundleFile[] = assetBatch.map(file => toBundleFile(file.name, file.data));
-  const evidencePayloadBundleFiles: BundleFile[] = evidencePayloadBatch.map(file => toBundleFile(file.name, file.data));
-
-  let manifestBuffer: Buffer | undefined;
-  if (evidenceAbsDir) {
-    manifestBuffer = buildEvidenceManifest({
-      prepared,
-      delivery,
-      outputPath: mainDisplayTarget.displayPath,
-      mainFiles: mainBundleFiles,
-      ...(assetsDisplayTarget ? { assetDirectory: assetsDisplayTarget.displayPath } : {}),
-      assetFiles: assetBundleFiles,
-      evidenceFiles: evidencePayloadBundleFiles,
-    });
-  }
-
+function buildPlannedWrites(
+  location: ExportLocationPlan,
+  prepared: PreparedExport,
+  mainBatch: readonly ExportFile[],
+  assetBatch: readonly ExportFile[],
+  evidencePayloadBatch: readonly ExportFile[],
+  manifestBuffer: Buffer | undefined,
+): PlannedWrite[] {
+  const { delivery, mainAbsPath, dirAbsPath, assetsAbsDir, evidenceAbsDir } = location;
   const plannedWrites: PlannedWrite[] = [];
   if (assetsAbsDir) {
     for (const entry of assetBatch) {
@@ -470,6 +425,225 @@ export async function publishExport(
       isCommitManifest: true,
     });
   }
+  return plannedWrites;
+}
+
+function buildExportReceipt(
+  delivery: ExportDeliveryKind,
+  prepared: PreparedExport,
+  mainBatch: readonly ExportFile[],
+  mainBundleFiles: BundleFile[],
+  assetBundleFiles: BundleFile[],
+  evidencePayloadBundleFiles: BundleFile[],
+  manifestBuffer: Buffer | undefined,
+  mainDisplayTarget: FsTarget,
+  assetsDisplayTarget: FsTarget | undefined,
+  evidenceDisplayTarget: FsTarget | undefined,
+  imageGuidance: PublishExportOptions['imageGuidance'],
+): ExportResult {
+  const assetsSummary: ExportAssetsSummary | undefined = assetsDisplayTarget && assetBundleFiles.length
+    ? {
+        directory: assetsDisplayTarget.displayPath,
+        fileCount: assetBundleFiles.length,
+        bytes: assetBundleFiles.reduce((sum, file) => sum + file.bytes, 0),
+        files: assetBundleFiles,
+      }
+    : undefined;
+
+  const evidenceBundleFiles: BundleFile[] = manifestBuffer
+    ? [...evidencePayloadBundleFiles, toBundleFile('manifest.json', manifestBuffer)]
+    : [];
+  const evidenceSummary: ExportEvidenceSummary | undefined = evidenceDisplayTarget && manifestBuffer
+    ? {
+        directory: evidenceDisplayTarget.displayPath,
+        manifestPath: join(evidenceDisplayTarget.displayPath, 'manifest.json'),
+        fileCount: evidenceBundleFiles.length,
+        bytes: evidenceBundleFiles.reduce((sum, file) => sum + file.bytes, 0),
+        files: evidenceBundleFiles,
+      }
+    : undefined;
+
+  const status: 'complete' | 'partial-assets' = prepared.coverage.assets === 'partial' ? 'partial-assets' : 'complete';
+  const base = {
+    kind: 'docio-export' as const,
+    schemaVersion: 6 as const,
+    status,
+    source: prepared.source,
+    format: prepared.format,
+    category: prepared.category,
+    representation: prepared.representation,
+    selection: prepared.selection,
+    ...(prepared.recalculated ? { recalculated: true as const } : {}),
+    ...(prepared.pageCount !== undefined ? { pageCount: prepared.pageCount } : {}),
+    ...(prepared.dpi !== undefined ? { dpi: prepared.dpi } : {}),
+    ...(assetsSummary ? { assets: assetsSummary } : {}),
+    ...(evidenceSummary ? { evidence: evidenceSummary } : {}),
+    coverage: prepared.coverage,
+    notes: resultNotes(prepared.alerts, prepared.source.format, imageGuidance),
+  };
+
+  if (delivery === 'file') {
+    const only = mainBatch[0]!;
+    const result: FileExportResult = {
+      ...base,
+      delivery: 'file',
+      file: {
+        path: mainDisplayTarget.displayPath,
+        bytes: only.data.length,
+        sha256: fileDigest(only.data),
+      },
+    };
+    return result;
+  }
+
+  const payloadBytes = mainBundleFiles.reduce((sum, file) => sum + file.bytes, 0);
+  const totalBytes = payloadBytes + (assetsSummary?.bytes ?? 0) + (evidenceSummary?.bytes ?? 0);
+  const result: DirectoryExportResult = {
+    ...base,
+    delivery: 'directory',
+    directory: {
+      path: mainDisplayTarget.displayPath,
+      ...(prepared.main ? { mainFile: join(mainDisplayTarget.displayPath, prepared.main) } : {}),
+      fileCount: mainBundleFiles.length,
+      payloadBytes,
+      totalBytes,
+      files: mainBundleFiles,
+    },
+  };
+  return result;
+}
+
+async function rollbackPublishedExport(
+  ctx: Context,
+  cwd: string,
+  isLocal: boolean,
+  markers: readonly MarkerState[],
+  written: readonly WrittenFile[],
+  createdSubDirs: ReadonlySet<string>,
+  createdExclusiveDirs: readonly { processPath: string; displayPath: string }[],
+  error: unknown,
+): Promise<void> {
+  const ownedDirs = new Set<string>();
+  for (const marker of markers) {
+    try {
+      if ((await readFile(marker.path, 'utf8')) === marker.token) {
+        ownedDirs.add(marker.directory);
+      }
+    } catch {
+    }
+  }
+  for (const file of [...written].reverse()) {
+    try {
+      if (isLocal) {
+        await assertNoSymlinkComponents(ctx, file.path, cwd, { allowMissing: true });
+      }
+      const info = await ctx.fs.stat(file.target);
+      if (!info || (file.version !== undefined && info.version !== file.version)) continue;
+      if (file.binaryId && !await isPublishedFile(file.path, file.binaryId)) continue;
+      if (!isLocal || (await readFile(file.path)).equals(file.bytes)) {
+        await ctx.fs.deleteFile(file.target, { version: info.version });
+      }
+    } catch {
+    }
+  }
+  if (isLocal) {
+    for (const folder of [...createdSubDirs].sort((a, b) => b.length - a.length)) {
+      await rmdir(folder).catch(() => {});
+    }
+    for (const marker of markers) {
+      if (ownedDirs.has(marker.directory)) {
+        await rm(marker.path, { force: true }).catch(() => {});
+      }
+    }
+    for (const dir of [...createdExclusiveDirs].reverse()) {
+      if (!ownedDirs.has(dir.processPath)) continue;
+      try {
+        await rmdir(dir.processPath);
+      } catch {
+        noteResidualExport(error, dir.displayPath);
+      }
+    }
+  }
+}
+
+export async function publishExport(
+  ctx: Context,
+  exec: ExportExecution,
+  { source, workspace, prepared, outputPlan, imageGuidance, assertFresh }: PublishExportOptions,
+): Promise<ExportResult> {
+  if (typeof workspace !== 'string' || !isAbsolute(workspace) || typeof assertFresh !== 'function') {
+    throw new HostDocumentError('INVALID_ARGS', 'export requires a workspace and source freshness guard');
+  }
+  const signal = exec.signal;
+  const cwd = exec.agent?.session.header.cwd ?? workspace;
+  const policy = sandboxPolicyFor(ctx, exec);
+
+  const mainBatch = validateFileBatch(prepared.mainFiles ?? [], true);
+  if (!mainBatch.length) {
+    throw new HostDocumentError('INVALID_ARGS', 'missing required export artifact');
+  }
+  const assetBatch = outputPlan.assets.enabled ? validateFileBatch(prepared.assetFiles ?? [], true) : [];
+  const evidencePayloadBatch = outputPlan.evidence.enabled ? validateFileBatch(prepareEvidenceFiles(prepared), true) : [];
+
+  const location = resolveExportLocations(source, workspace, cwd, prepared, outputPlan, mainBatch, assetBatch);
+  const { delivery, mainAbsPath, dirAbsPath, assetsAbsDir, evidenceAbsDir, distinctRoots } = location;
+
+  const privateFolders = ['cache', 'resources', 'resources-v5', 'resources-v6', RESOURCE_NAMESPACE];
+  const privateRoots = await Promise.all(
+    privateFolders.map(folder => ctx.fs.resolve(join(workspace, '.agents', 'docio', folder), { cwd, signal })),
+  );
+
+  const resolvedTargets = new Map<string, FsTarget>();
+  for (const root of distinctRoots) {
+    if (policy?.mode === 'workspace-write') {
+      assertWithin(resolve(policy.workspaceRoot), root.absPath, 'Export path is outside the current workspace-write root.');
+    }
+    await assertNoSymlinkComponents(ctx, root.absPath, cwd);
+    const target = await ctx.fs.resolve(root.absPath, { cwd, signal });
+    if (privateRoots.some(privateRoot => ctx.fs.contains(privateRoot, target))) {
+      throw fsError('FS_SANDBOX_DENIED', 'Export cannot overwrite private document resources.');
+    }
+    if (source.identity && target.targetKey === source.identity) {
+      throw fsError('FS_SANDBOX_DENIED', 'Export cannot replace its source.');
+    }
+    if (root.requireAbsent && await ctx.fs.stat(target, signal)) {
+      throw fsError(
+        'FS_NOT_OBSERVED',
+        root.isFile
+          ? `Export file already exists: ${escapeLine(target.displayPath)}`
+          : `Export directory already exists: ${escapeLine(target.displayPath)}`,
+      );
+    }
+    resolvedTargets.set(root.absPath, target);
+  }
+
+  const mainDisplayTarget = delivery === 'file' ? resolvedTargets.get(mainAbsPath!)! : resolvedTargets.get(dirAbsPath!)!;
+  const assetsDisplayTarget = assetsAbsDir
+    ? (resolvedTargets.get(assetsAbsDir) ?? await ctx.fs.resolve(assetsAbsDir, { cwd, signal }))
+    : undefined;
+  const evidenceDisplayTarget = evidenceAbsDir
+    ? (resolvedTargets.get(evidenceAbsDir) ?? await ctx.fs.resolve(evidenceAbsDir, { cwd, signal }))
+    : undefined;
+
+  const mainBundleFiles: BundleFile[] = delivery === 'file'
+    ? [toBundleFile(basename(mainAbsPath!), mainBatch[0]!.data)]
+    : mainBatch.map(file => toBundleFile(file.name, file.data));
+  const assetBundleFiles: BundleFile[] = assetBatch.map(file => toBundleFile(file.name, file.data));
+  const evidencePayloadBundleFiles: BundleFile[] = evidencePayloadBatch.map(file => toBundleFile(file.name, file.data));
+
+  const manifestBuffer = evidenceAbsDir
+    ? buildEvidenceManifest({
+        prepared,
+        delivery,
+        outputPath: mainDisplayTarget.displayPath,
+        mainFiles: mainBundleFiles,
+        ...(assetsDisplayTarget ? { assetDirectory: assetsDisplayTarget.displayPath } : {}),
+        assetFiles: assetBundleFiles,
+        evidenceFiles: evidencePayloadBundleFiles,
+      })
+    : undefined;
+
+  const plannedWrites = buildPlannedWrites(location, prepared, mainBatch, assetBatch, evidencePayloadBatch, manifestBuffer);
 
   const hasBinary = plannedWrites.some(item => item.binaryEntry);
   const isLocal = await detectLocalProvider(ctx);
@@ -564,119 +738,13 @@ export async function publishExport(
       await rm(marker.path, { force: true }).catch(() => {});
     }
 
-    const assetsSummary: ExportAssetsSummary | undefined = assetsDisplayTarget && assetBundleFiles.length
-      ? {
-          directory: assetsDisplayTarget.displayPath,
-          fileCount: assetBundleFiles.length,
-          bytes: assetBundleFiles.reduce((sum, file) => sum + file.bytes, 0),
-          files: assetBundleFiles,
-        }
-      : undefined;
-
-    const evidenceBundleFiles: BundleFile[] = manifestBuffer
-      ? [...evidencePayloadBundleFiles, toBundleFile('manifest.json', manifestBuffer)]
-      : [];
-    const evidenceSummary: ExportEvidenceSummary | undefined = evidenceDisplayTarget && manifestBuffer
-      ? {
-          directory: evidenceDisplayTarget.displayPath,
-          manifestPath: join(evidenceDisplayTarget.displayPath, 'manifest.json'),
-          fileCount: evidenceBundleFiles.length,
-          bytes: evidenceBundleFiles.reduce((sum, file) => sum + file.bytes, 0),
-          files: evidenceBundleFiles,
-        }
-      : undefined;
-
-    const status: 'complete' | 'partial-assets' = prepared.coverage.assets === 'partial' ? 'partial-assets' : 'complete';
-    const base = {
-      kind: 'docio-export' as const,
-      schemaVersion: 6 as const,
-      status,
-      source: prepared.source,
-      format: prepared.format,
-      category: prepared.category,
-      representation: prepared.representation,
-      selection: prepared.selection,
-      ...(prepared.recalculated ? { recalculated: true as const } : {}),
-      ...(prepared.pageCount !== undefined ? { pageCount: prepared.pageCount } : {}),
-      ...(prepared.dpi !== undefined ? { dpi: prepared.dpi } : {}),
-      ...(assetsSummary ? { assets: assetsSummary } : {}),
-      ...(evidenceSummary ? { evidence: evidenceSummary } : {}),
-      coverage: prepared.coverage,
-      notes: resultNotes(prepared.alerts, prepared.source.format, imageGuidance),
-    };
-
-    if (delivery === 'file') {
-      const only = mainBatch[0]!;
-      const result: FileExportResult = {
-        ...base,
-        delivery: 'file',
-        file: {
-          path: mainDisplayTarget.displayPath,
-          bytes: only.data.length,
-          sha256: fileDigest(only.data),
-        },
-      };
-      return result;
-    }
-
-    const payloadBytes = mainBundleFiles.reduce((sum, file) => sum + file.bytes, 0);
-    const totalBytes = payloadBytes + (assetsSummary?.bytes ?? 0) + (evidenceSummary?.bytes ?? 0);
-    const result: DirectoryExportResult = {
-      ...base,
-      delivery: 'directory',
-      directory: {
-        path: mainDisplayTarget.displayPath,
-        ...(prepared.main ? { mainFile: join(mainDisplayTarget.displayPath, prepared.main) } : {}),
-        fileCount: mainBundleFiles.length,
-        payloadBytes,
-        totalBytes,
-        files: mainBundleFiles,
-      },
-    };
-    return result;
+    return buildExportReceipt(
+      delivery, prepared, mainBatch, mainBundleFiles, assetBundleFiles, evidencePayloadBundleFiles,
+      manifestBuffer, mainDisplayTarget, assetsDisplayTarget, evidenceDisplayTarget, imageGuidance,
+    );
   } catch (error) {
     if (!committed) {
-      const ownedDirs = new Set<string>();
-      for (const marker of markers) {
-        try {
-          if ((await readFile(marker.path, 'utf8')) === marker.token) {
-            ownedDirs.add(marker.directory);
-          }
-        } catch {
-        }
-      }
-      for (const file of [...written].reverse()) {
-        try {
-          if (isLocal) {
-            await assertNoSymlinkComponents(ctx, file.path, cwd, { allowMissing: true });
-          }
-          const info = await ctx.fs.stat(file.target);
-          if (!info || (file.version !== undefined && info.version !== file.version)) continue;
-          if (file.binaryId && !await isPublishedFile(file.path, file.binaryId)) continue;
-          if (!isLocal || (await readFile(file.path)).equals(file.bytes)) {
-            await ctx.fs.deleteFile(file.target, { version: info.version });
-          }
-        } catch {
-        }
-      }
-      if (isLocal) {
-        for (const folder of [...createdSubDirs].sort((a, b) => b.length - a.length)) {
-          await rmdir(folder).catch(() => {});
-        }
-        for (const marker of markers) {
-          if (ownedDirs.has(marker.directory)) {
-            await rm(marker.path, { force: true }).catch(() => {});
-          }
-        }
-        for (const dir of [...createdExclusiveDirs].reverse()) {
-          if (!ownedDirs.has(dir.processPath)) continue;
-          try {
-            await rmdir(dir.processPath);
-          } catch {
-            noteResidualExport(error, dir.displayPath);
-          }
-        }
-      }
+      await rollbackPublishedExport(ctx, cwd, isLocal, markers, written, createdSubDirs, createdExclusiveDirs, error);
     }
     throw error;
   }

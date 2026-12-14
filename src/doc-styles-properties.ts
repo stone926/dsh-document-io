@@ -36,7 +36,7 @@ const STYLE_CHAR_INERT = new Set([
 const EQ_PARA = new Set([0x6412, 0x4457, 0x845D, 0x845E, 0x8460]);
 const EQ_CHAR = new Set([0x6A09, 0x4A30]);
 
-export function parseDocLineSpacing(operand: Buffer): Record<string, unknown> {
+function parseDocLineSpacing(operand: Buffer): Record<string, unknown> {
   if (operand.length !== 4) throw new RangeError('LSPD operand must be exactly 4 bytes.');
   const dyaLineRaw = operand.readUInt16LE(0), fMultLinespace = operand.readUInt16LE(2);
   if (fMultLinespace > 1 || (dyaLineRaw > 0x7bc0 && dyaLineRaw < 0x8440)) throw new RangeError('LSPD is outside its specified bounds.');

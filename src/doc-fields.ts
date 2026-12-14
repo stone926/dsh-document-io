@@ -9,7 +9,7 @@ import { wordTokens } from './word-text-space.js';
 
 export type { DocFieldConfig, DocFieldEntry, DocFieldResult, DocFieldSource } from './doc-fields-types.js';
 export const DEFAULT_MAX_BINARY_FIELDS = 200_000;
-export const DEFAULT_FIELD_CONTROL_SCAN_CHARACTERS = 100 * 1024 ** 2;
+const DEFAULT_FIELD_CONTROL_SCAN_CHARACTERS = 100 * 1024 ** 2;
 const OLE_TYPES = new Map([[0x38, 'LINK'], [0x3A, 'EMBED'], [0x57, 'CONTROL']]);
 const CONTROL_TAGS = new Set([0x13, 0x14, 0x15]);
 const CONTROL_NAMES = ['beginCp', 'separatorCp', 'endCp'] as const;

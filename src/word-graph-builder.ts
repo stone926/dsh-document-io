@@ -111,7 +111,7 @@ export function visibleControls(text: string): string {
     : text;
 }
 
-export function classifyField(instruction: string): { fieldType: string; fieldClass: string } {
+function classifyField(instruction: string): { fieldType: string; fieldClass: string } {
   const name = /^\s*([A-Za-z]+|=)/.exec(instruction)?.[1]?.toUpperCase() ?? '';
   return { fieldType: name, fieldClass: FIELD_CLASSES[name] ?? 'unknown' };
 }

@@ -306,7 +306,7 @@ export function renderWordTableFlow(table: WordProjectedTable, ctx: Context, flo
   if (!flow.mapOnly) flow.blocks.push({ blockId: object.sourceId, startLine, endLine: flow.lineCount, label: object.route, mapping: 'source-table-row-records', locations: [{ table: object.route, coordinateSpace: 'word-source-grid' }] });
 }
 
-export function appendSegments(flow: Flow, input: Segment[], ctx: Context, uri?: UriResolver) {
+function appendSegments(flow: Flow, input: Segment[], ctx: Context, uri?: UriResolver) {
   if (!input.length) return;
   let line = '', width = 0, scalar = 0;
   let inlineMarker: Segment['inlineMarker'];

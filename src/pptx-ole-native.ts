@@ -18,7 +18,7 @@ function unicodePath(bytes: Buffer): string | undefined {
   catch { return undefined; }
 }
 
-export function ole10NativePayload(stream: Buffer): NativePayload | undefined {
+function ole10NativePayload(stream: Buffer): NativePayload | undefined {
   if (stream.length < 8 || stream.readUInt32LE(0) !== stream.length - 4) return;
   const native = stream.subarray(4);
   if (hasZipSignature(native) || hasCfbSignature(native) || native.readUInt16LE(0) !== 2) return { data: native };

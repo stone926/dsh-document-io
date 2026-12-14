@@ -71,7 +71,7 @@ function inTableCell(object: WordObject, ctx: Context): boolean {
   return false;
 }
 
-export function shortNoteContent(story: WordStory, ctx: Context): Segment[] | null {
+function shortNoteContent(story: WordStory, ctx: Context): Segment[] | null {
   if (ctx.shortNotes.has(story.id)) return ctx.shortNotes.get(story.id)!;
   const root = story.rootIds.length === 1 ? ctx.objects.get(story.rootIds[0]!) : undefined;
   let value: Segment[] | null = null;
@@ -253,7 +253,7 @@ function noteSegments(owner: WordObject, story: WordStory, ctx: Context): Segmen
   return [segment];
 }
 
-export function scopedFieldParts(object: WordObject, ctx: Context, stack: Set<string>): Segment[][] {
+function scopedFieldParts(object: WordObject, ctx: Context, stack: Set<string>): Segment[][] {
   const scope = ctx.fieldScope, range = ctx.fieldRange;
   ctx.fieldScope = undefined;
   ctx.fieldRange = object;

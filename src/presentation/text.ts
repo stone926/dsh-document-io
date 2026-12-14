@@ -120,7 +120,7 @@ export function readingPreamble(value: Pick<DocioTextValue, 'root' | 'source' | 
 
 const RELATIVE_RESOURCE_HINT = /(?:\[(?:figure|table|equation|embedded|object|chart|drawing)\b|(?:^|[\s([,;])(?:body|slides|pages|sheets|sections|layout|binary|recalculated|review|embedded-documents|objects)\/|\b(?:index|issues)\.txt\b|\b(?:diagnostics|provenance|source-map|data)\.json\b)/iu;
 
-export function lineNeedsResourceRoot(text: string): boolean {
+function lineNeedsResourceRoot(text: string): boolean {
   return RELATIVE_RESOURCE_HINT.test(text);
 }
 
@@ -173,7 +173,7 @@ export function textEnvelope(value: DocioTextValue): Envelope {
   };
 }
 
-export function envelopeLines(envelope: Envelope, hasBody: boolean) {
+function envelopeLines(envelope: Envelope, hasBody: boolean) {
   const before = [
     `<path>${escapeLine(envelope.path, { embedded: true })}</path>`, ...TAGS, ...envelope.preamble, ...envelope.context,
   ];
@@ -190,7 +190,7 @@ function invalid(): never {
   throw new DocumentError('DOCUMENT_INTERNAL', 'Document reading produced an invalid text envelope.');
 }
 
-export function pluginLine(line: string): boolean {
+function pluginLine(line: string): boolean {
   return line.startsWith('(') && line.endsWith(')') && escapeLine(line) === line;
 }
 

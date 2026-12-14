@@ -17,7 +17,7 @@ interface PdfReader { source: Source; signal?: AbortSignal }
 interface InspectionEntry { alias: string; readers: Set<PdfReader>; complete: boolean; inspection?: OfficeInspection }
 export interface OfficePdfResult extends HostPdf { inspection?: OfficeInspection; backend: string; fingerprint: string }
 
-export async function readOfficeSource(source: Source, signal: AbortSignal | undefined, maxBytes: number): Promise<OfficeReadResult> {
+async function readOfficeSource(source: Source, signal: AbortSignal | undefined, maxBytes: number): Promise<OfficeReadResult> {
   aborted(signal);
   const before = await source.stat(signal);
   if (!before || before.kind !== 'file') throw new DocumentError('FS_NOT_REGULAR_FILE', 'Office source must be a regular file.');

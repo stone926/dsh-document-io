@@ -13,7 +13,7 @@ import { encodeWordGraphStore, WORD_GRAPH_SUFFIX } from './word-graph-store.js';
 import { publishWordEvidence, wordEvidenceIdentity } from './word-evidence-output.js';
 import type { WordReadingRequest } from './word-reader-types.js';
 
-export function validateWordGraph(value: unknown): asserts value is WordGraph {
+function validateWordGraph(value: unknown): asserts value is WordGraph {
   const graph = value as WordGraph;
   if (!graph || graph.schemaVersion !== 'word-graph-v1' || !Array.isArray(graph.objects) || !Array.isArray(graph.stories) || !Array.isArray(graph.representations) || !Array.isArray(graph.issues)) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid Word graph schema.');
   const ids = new Set(graph.objects.map(o => o.sourceId));

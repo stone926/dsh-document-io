@@ -7,10 +7,10 @@ import type { MetafileFontEntryReport, MetafileFontReport } from './office-gdi-f
 import { requireSharp } from './sharp-runtime.js';
 import { canonicalSymbolFont, decodeSymbol, isPuaCode, symbolFontTable } from './symbol-maps.js';
 
-export const MAX_SVG_ELEMENTS = 50_000;
-export const MAX_SVG_BYTES = 16 * 1024 * 1024;
+const MAX_SVG_ELEMENTS = 50_000;
+const MAX_SVG_BYTES = 16 * 1024 * 1024;
 export const MAX_EMBEDDED_DIBS = 64;
-export const MAX_EMBEDDED_DIB_PIXELS = 4_000_000;
+const MAX_EMBEDDED_DIB_PIXELS = 4_000_000;
 
 export interface SvgPen {
   style: number;
@@ -69,7 +69,7 @@ export function formatNum(value: number): string {
   return Object.is(rounded, -0) ? '0' : String(rounded);
 }
 
-export function escapeXml(text: string): string {
+function escapeXml(text: string): string {
   return text
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
@@ -93,7 +93,7 @@ export function argbToCss(argb: number): { color: string; opacity: number } {
   return { color: `rgb(${r},${g},${b})`, opacity: Math.round(a * 1000) / 1000 };
 }
 
-export function penDashArray(style: number, width: number): string | undefined {
+function penDashArray(style: number, width: number): string | undefined {
   const unit = Math.max(1, width);
   switch (style & 0x0f) {
     case 1: return `${formatNum(unit * 4)},${formatNum(unit * 2)}`;
@@ -104,7 +104,7 @@ export function penDashArray(style: number, width: number): string | undefined {
   }
 }
 
-export function genericFamilyForPitch(pitchAndFamily: number): string {
+function genericFamilyForPitch(pitchAndFamily: number): string {
   const family = pitchAndFamily & 0xf0;
   if (family === 0x10) return 'serif';
   if (family === 0x20) return 'sans-serif';

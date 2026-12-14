@@ -19,7 +19,7 @@ function isSeries(raw: unknown): raw is Series {
 
 // A chart's series are already formatted by the OOXML parser. Keep the full
 // strings here, including fields that were shortened or escaped for display.
-export function chartTableData(raw: unknown, source: string): TableIR | undefined {
+function chartTableData(raw: unknown, source: string): TableIR | undefined {
   if (!isSeries(raw)) return;
   const cells: TableCell[] = [];
   for (const [row, fields] of [raw.columns, ...raw.rows].entries()) {

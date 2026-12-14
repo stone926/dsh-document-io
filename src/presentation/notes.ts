@@ -115,7 +115,7 @@ export interface NotePool {
   noTextPages?: number[];
 }
 
-export function prepareNotes(alerts: readonly ResourceAlert[], context: NoteContext): NotePool {
+function prepareNotes(alerts: readonly ResourceAlert[], context: NoteContext): NotePool {
   const groups = new Map<string, ScopedAlert>();
   const noTextPages: ResourceAlert[] = [];
   const word = isWord(context.format);

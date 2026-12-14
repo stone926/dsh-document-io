@@ -146,7 +146,7 @@ function unresolvedFontStyle(css: string) {
   return /(?:^|;)\s*(?:font|font-(?:stretch|variation-settings|feature-settings|variant(?:-[\w-]+)?)|all)\s*:/i.test(css);
 }
 
-export function cssFamilyName(value: string): string | undefined {
+function cssFamilyName(value: string): string | undefined {
   const family = value.trim();
   const quoted = /^(?:"([^"\\]+)"|'([^'\\]+)')$/u.exec(family);
   return (quoted ? quoted[1] ?? quoted[2] : /^[\p{L}\p{N}_-]+(?:\s+[\p{L}\p{N}_-]+)*$/u.test(family) ? family : undefined)?.toLowerCase();

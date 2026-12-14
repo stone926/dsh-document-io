@@ -69,7 +69,7 @@ function resolveOptionalPath(value: string, label: string): string {
   return value;
 }
 
-export function planExportOutput(
+function planExportOutput(
   format: ExportFormat,
   options: {
     output?: unknown;

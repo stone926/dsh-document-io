@@ -4,7 +4,7 @@ import { codePointLength } from './escape.js';
 const GRAPHEMES = new Intl.Segmenter('und', { granularity: 'grapheme' });
 const ESCAPED_TOKENS = /\\u(?:[0-9a-f]{4}|\{[0-9a-f]{5,6}\})|./gu;
 
-export function truncationNote(shown: number, total: number): string {
+function truncationNote(shown: number, total: number): string {
   return `… (line truncated: ${shown} of ${total} chars)`;
 }
 

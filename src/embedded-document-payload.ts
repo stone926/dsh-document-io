@@ -59,7 +59,7 @@ export interface EmbeddedNamingInput {
   sheetNames?: readonly string[];
 }
 
-export function hasPdfSignature(data: Buffer): boolean {
+function hasPdfSignature(data: Buffer): boolean {
   if (data.length < 32) return false;
   const headerWindow = data.subarray(0, Math.min(1024, data.length));
   const at = headerWindow.indexOf(PDF_SIGNATURE);
@@ -303,7 +303,7 @@ export async function detectEmbeddedDocumentPayload(
   }
 }
 
-export function sanitizeSemanticStem(raw: string | undefined, format: EmbeddedOfficeFormat): string | undefined {
+function sanitizeSemanticStem(raw: string | undefined, format: EmbeddedOfficeFormat): string | undefined {
   if (!raw) return undefined;
   let cleaned = raw
     .replace(/[<>:"/\\|?*\p{Cc}\p{Cs}]+/gu, ' ')

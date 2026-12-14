@@ -12,7 +12,7 @@ import { projectWordBlocks, projectWordTable } from './word-projection-model.js'
 import { renderWordTableFlow } from './word-render-text.js';
 import type { WordObject } from './word-types.js';
 
-export const markdownText = (text: string) => text.replace(/([\\`*\[\]<>|])/g, '\\$1');
+const markdownText = (text: string) => text.replace(/([\\`*\[\]<>|])/g, '\\$1');
 
 function safeMarkdownListMarker(marker: string): string {
   const escaped = markdownText(marker);
@@ -126,7 +126,7 @@ function generatedHtml(input: Segment[], ctx: Context, uri?: UriResolver, rebuil
   }).join('');
 }
 
-export function renderWordHtmlTable(table: WordProjectedTable, ctx: Context, uri?: UriResolver): string {
+function renderWordHtmlTable(table: WordProjectedTable, ctx: Context, uri?: UriResolver): string {
   if (table.unsupportedChild || table.ambiguousMerge) {
     const flow = newFlow();
     const bind = ctx.htmlReferences;
@@ -283,7 +283,7 @@ function generatedMarkdown(input: Segment[], ctx: Context, uri?: UriResolver, re
   }).join('');
 }
 
-export function renderWordMarkdownTable(table: WordProjectedTable, ctx: Context, uri?: UriResolver): string {
+function renderWordMarkdownTable(table: WordProjectedTable, ctx: Context, uri?: UriResolver): string {
   if (table.unsupportedChild || !table.validGrid || !integer(table.columns) || table.columns > 256 || table.hasMerges || table.hasNestedTable) {
     return renderWordHtmlTable(table, ctx, uri);
   }

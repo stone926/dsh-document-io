@@ -13,7 +13,7 @@ import type { ResourceRegistry } from './resource-registry.js';
 import type { PublishedResource, ResourceState, TextResource } from './resource-types.js';
 
 const SECTION_INDENT = 4;
-export const EBOOK_SOURCE_MAP_SERIALIZER_VERSION = 'ebook-reading-v13';
+const EBOOK_SOURCE_MAP_SERIALIZER_VERSION = 'ebook-reading-v13';
 
 interface JsonEvidence {
   kind: 'json';

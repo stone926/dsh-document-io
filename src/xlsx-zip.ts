@@ -52,7 +52,7 @@ export function hasZipSignature(bytes: Buffer) {
   return bytes.length >= 4 && bytes.readUInt32LE(0) === LOCAL_SIGNATURE;
 }
 
-export function zipEnd(bytes: Buffer, failures: ZipFailures = workbookFailures): number {
+function zipEnd(bytes: Buffer, failures: ZipFailures = workbookFailures): number {
   for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 65_557); at--) {
     if (bytes.readUInt32LE(at) === END_SIGNATURE && at + 22 + bytes.readUInt16LE(at + 20) === bytes.length) return at;
   }

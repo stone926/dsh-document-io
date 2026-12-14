@@ -3,14 +3,13 @@ import { DEFAULT_CONFIG } from './config.js';
 import { renderConnectionsMermaid, renderDiagramMermaid } from './mermaid-projection.js';
 import { resolveEmbeddedChartWorkbookFormula } from './ooxml-chart-fallback.js';
 import { collectOoxmlChartFormulas, ooxmlChartTitle } from './ooxml-charts.js';
-import { enrichOoxmlDiagramWithDrawing, ooxmlDiagramDataModelDrawingRelId } from './ooxml-diagrams.js';
+import { enrichOoxmlDiagramWithDrawing, ooxmlDiagramDataModelDrawingRelId, ooxmlDiagramOutline, ooxmlDiagramRelationship, type OoxmlDiagramOptions, type OoxmlDiagramOutline } from './ooxml-diagrams.js';
 import type { DocumentConfig } from './service-types.js';
 import { chartSummary, chartTable, chartTitle } from './pptx-charts.js';
 import { pptxMathFallbackText, pptxMathLatex, renderPptxOmml } from './pptx-compat-math.js';
 import { sourceXmlPath } from './pptx-compat-tree.js';
 import { projectSymbols } from './pptx-compat-symbols.js';
 import { isObjectMarker, PptxCompatibility } from './pptx-compat.js';
-import { diagramOutline, diagramRelationship } from './pptx-diagrams.js';
 import { DocumentError } from './errors.js';
 import type { OriginalPptOleName } from './legacy-ppt-ole.js';
 import { PptxEmbeddedWords } from './pptx-embedded-word.js';
@@ -33,6 +32,10 @@ import { PptxSymbolAudit } from './pptx-symbol-audit.js';
 import { nativeTable, tableCell, tableRecord } from './pptx-tables.js';
 import { extractShapeHyperlink, furnitureEvidence, isTitle, paragraphFormulaColumn, paragraphText, shapeParagraphs, type HyperlinkResolver } from './pptx-text.js';
 import type { DrawingFontTheme, DrawingTextStyles } from './pptx-text-styles.js';
+
+const diagramRelationship = (frame: XmlNode): string | undefined => ooxmlDiagramRelationship(frame);
+const diagramOutline = (root: XmlNode, options?: OoxmlDiagramOptions): OoxmlDiagramOutline =>
+  ooxmlDiagramOutline(root, paragraph => paragraphText(paragraph), options);
 import { pptxProvenance } from './pptx-types.js';
 import type { PptxBox, PptxItem, PptxPage, PptxPicture, PptxShapeNode, PptxStructure, PptxTable, PptxText } from './pptx-types.js';
 import { A, C, CX, DGM, DSP, P, P14, R, child, children, descendants, get, isXml, qattr } from './pptx-xml.js';

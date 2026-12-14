@@ -135,14 +135,14 @@ export function hasLiveSessionProjection(target: unknown): boolean {
   return typeof extractSession(target)?.deriveMessages === 'function';
 }
 
-export function routeDisclosureBasis(route: string): string {
+function routeDisclosureBasis(route: string): string {
   if (route.startsWith('recalculated/')) return 'recalculated';
   if (route.startsWith('review/')) return 'review';
   if (route.startsWith('binary/')) return 'binary';
   return '';
 }
 
-export function isCompactionSessionEvent(event: unknown): boolean {
+function isCompactionSessionEvent(event: unknown): boolean {
   if (!event || typeof event !== 'object') return false;
   const record = event as SessionEventLike;
   if (typeof record.type === 'string' && COMPACTION_EVENT_TYPES.has(record.type)) return true;

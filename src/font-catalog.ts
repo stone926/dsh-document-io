@@ -109,7 +109,7 @@ async function discoverOfficeVendorDirsWindows(): Promise<string[]> {
   return found;
 }
 
-export async function platformFontDirectories(extraDirectories: readonly string[] = []): Promise<string[]> {
+async function platformFontDirectories(extraDirectories: readonly string[] = []): Promise<string[]> {
   const home = homedir();
   const candidates: (string | undefined)[] = [...extraDirectories];
   if (process.platform === 'win32') {
@@ -194,7 +194,7 @@ async function linuxFontconfigFiles(): Promise<string[]> {
   }
 }
 
-export async function readBoundedFontFile(path: string, maxBytes = MAX_FONT_FILE_BYTES): Promise<Buffer | undefined> {
+async function readBoundedFontFile(path: string, maxBytes = MAX_FONT_FILE_BYTES): Promise<Buffer | undefined> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     handle = await open(path, 'r');

@@ -19,7 +19,6 @@ import { jsonBytes, hash } from './resource-registry.js';
 import { extractionAccounting, withCodeImpact } from './reading-semantics.js';
 import { distinctLeafAlerts, lineRange, numberedLineBytes } from './reading-facts.js';
 import type { LineBlock } from './grid-types.js';
-import { isPdfDocumentLeaf, PDF_DOCUMENT_SIDECARS, PDF_PAGE_SIDECARS, pdfPageTextLeaf } from './pdf-routes.js';
 import { pdfPortableText } from './pdf-portable-text.js';
 import { jsonLines } from './resource-payloads.js';
 import { loadPdfReading, pdfReadingChunks, pdfReadingDigest, splitPdfReading } from './pdf-reading-artifact.js';
@@ -29,6 +28,23 @@ import { buildIssuesLedger, buildPdfIndex, compactSourceMapLines, type CompactSo
 import { PDF_VECTOR_NOTE_REASON } from './pdf-native-visual-coverage.js';
 
 const representation = 'pdf-document-text-v1';
+const PDF_DOCUMENT_SIDECARS: ReadonlyMap<string, string> = new Map([
+  ['source-map.json', 'source-map.json'],
+  ['data.json', 'raw.json'],
+  ['diagnostics.json', 'diagnostics.json'],
+]);
+const PDF_PAGE_SIDECARS: readonly string[] = ['data.json', 'source-map.json', 'diagnostics.json'];
+function pdfPageTextLeaf(route: string): { page: number; name: string } | undefined {
+  const match = /^pages\/([1-9]\d*)\/([^/]+)$/.exec(route);
+  if (!match || (match[2] !== 'reading.txt' && !PDF_PAGE_SIDECARS.includes(match[2]!))) return undefined;
+  return { page: Number(match[1]), name: match[2]! };
+}
+function isPdfDocumentLeaf(route: string): boolean {
+  return route === 'reading.txt'
+    || route === 'index.txt'
+    || route === 'issues.txt'
+    || PDF_DOCUMENT_SIDECARS.has(route);
+}
 const NO_PAGE_IMAGE_CODES = ['DOCUMENT_PAGE_OUT_OF_RANGE', 'DOCUMENT_INVALID_ARGUMENT', 'DOCUMENT_TYPE_MISMATCH'];
 const bytes = (lines: string[]) => Buffer.from(lines.join('\n') + (lines.length ? '\n' : ''));
 const fail = (code: string, message: string): never => { throw new DocumentError(`DOCUMENT_${code}`, message, { stage: 'pdf-text' }); };

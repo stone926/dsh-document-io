@@ -41,7 +41,7 @@ import {
 import { isRecord } from './values.js';
 
 
-export async function assertImageRoute(ctx: Context, exec: ToolRunContext, path: string): Promise<void> {
+async function assertImageRoute(ctx: Context, exec: ToolRunContext, path: string): Promise<void> {
   const routed = exec.agent?.session.requestHeader()?.config;
   const provider = routed?.provider ?? exec.agent?.options.provider;
   const model = routed?.model ?? exec.agent?.options.model;
@@ -71,7 +71,7 @@ function requireAttachments(ctx: Context) {
   return attachments;
 }
 
-export function imageCountLimit(caps: AdapterCaps, perMessage?: number): number {
+function imageCountLimit(caps: AdapterCaps, perMessage?: number): number {
   return Math.min(caps.maxReadImages, perMessage ?? caps.maxReadImages);
 }
 

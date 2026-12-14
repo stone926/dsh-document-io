@@ -82,7 +82,7 @@ function mergedBbox(locations: readonly (NonNullable<LineBlock['locations']>[num
   };
 }
 
-export function blockSourceMapEntries(blocks: readonly LineBlock[] | undefined): CompactSourceMapEntry[] {
+function blockSourceMapEntries(blocks: readonly LineBlock[] | undefined): CompactSourceMapEntry[] {
   if (!blocks?.length) return [];
   const entries: CompactSourceMapEntry[] = [];
   for (const block of blocks) {

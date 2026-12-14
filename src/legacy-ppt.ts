@@ -2,7 +2,7 @@ import type { CfbStream } from './cfb-file.js';
 import { cfbBudget } from './cfb-source.js';
 import { corruptLegacy, encryptedLegacy, rejectLegacy } from './legacy-office-errors.js';
 
-export const PPT_MAPPING_VERSION = 'ppt-live-persist-1';
+const PPT_MAPPING_VERSION = 'ppt-live-persist-1';
 export const PPT_COMPLETE_SLIDE_BUDGET = 100_000;
 const MAX_RECORDS = 1_000_000;
 const PACKAGE_ATOM = 0x0428;
