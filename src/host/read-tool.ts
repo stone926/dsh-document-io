@@ -5,6 +5,7 @@ import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import type { JsonValue } from '@deepseek-ai/dsh-util-values';
 import type { AdapterCaps } from '../config.js';
+import type { AdapterRuntime } from './adapter-runtime.js';
 import { assertDocioInvariants, assertDocioRead, readSchema } from '../contracts.js';
 import type { ImageReadResult } from '../resource-types.js';
 import { docioImageContent } from '../presentation/image.js';
@@ -43,7 +44,8 @@ interface ReadTool {
   disclosure?: SessionDisclosureTracker;
 }
 
-function nativeOwner(tool: ReadTool, value: unknown): ToolDefinition {
+type NativeTools = Pick<ReadTool, 'original' | 'originalImage'>;
+function nativeOwner(tool: NativeTools, value: unknown): ToolDefinition {
   return isRecord(value) && value.image && tool.originalImage ? tool.originalImage : tool.original;
 }
 
@@ -51,7 +53,7 @@ function isDocioValue(value: unknown): boolean {
   return isRecord(value) && typeof value.kind === 'string' && value.kind.startsWith('docio-');
 }
 
-function renderValue(tool: ReadTool, args: unknown, value: JsonValue): ContentBlock[] {
+function renderValue(tool: NativeTools, args: unknown, value: JsonValue): ContentBlock[] {
   if (!isDocioValue(value)) return nativeOwner(tool, value).output.render(args, value);
   try {
     const read = assertDocioRead(value);
@@ -213,16 +215,15 @@ function presentDocumentReadCall(input: unknown, original: ToolDefinition) {
 export function createReadDefinition(
   ctx: Context,
   original: ToolDefinition,
-  service: WorkspaceServices,
+  runtime: AdapterRuntime,
   protectedTargets: Set<string>,
-  caps: AdapterCaps,
   originalImage?: ToolDefinition,
   canReadOriginalImage?: (exec: ToolRunContext) => boolean,
   disclosure?: SessionDisclosureTracker,
 ): ToolDefinition {
-  const tool = { ctx, original, service, protectedTargets, caps, originalImage, canReadOriginalImage, disclosure };
+  const tool = { ctx, original, protectedTargets, originalImage, canReadOriginalImage, disclosure };
   const nativeSchemas = originalImage ? [originalImage.output.schema] : [];
-  const parameters = readParameters(caps.readLimit);
+  const parameters = readParameters(runtime.caps.readLimit);
   return {
     ...original,
     host: undefined,
@@ -264,7 +265,7 @@ export function createReadDefinition(
       }
       return originalImage?.presentResult?.(args, result) ?? original.presentResult?.(args, result);
     },
-    execute: (input, exec) => executeRead(tool, input, exec),
+    execute: runtime.bind(({ service, caps }, input, exec) => executeRead({ ...tool, service, caps }, input, exec)),
     finalizeContent: (exec, result) => {
       tool.disclosure?.commitDelivered(exec.token, exec.callId, exec.parent, result.isError, result.content);
       return undefined;

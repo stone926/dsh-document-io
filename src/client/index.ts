@@ -1,5 +1,8 @@
 import { readCardWindow } from '../presentation/read-card.js';
 import { isRecord } from '../host/values.js';
+import { ACTION_SLOT, ROW_KEY, ROW_SLOT, type SettingsContext } from './settings/model.js';
+import { createSettingsAction, type ActionProps } from './settings/action.js';
+import { createSettingsPage, type PageProps } from './settings/page.js';
 
 // Narrow browser-only surfaces provided by DSH's module loader and slot registry.
 // The Host bundle does not import React or initialize the Web client.
@@ -25,6 +28,8 @@ interface Slots {
     inject?: ToolEntry['inject'];
     locale?: string;
   }, row: Row): () => void;
+  register(options: { name: typeof ROW_SLOT; key: string }, row: (props: PageProps) => unknown): () => void;
+  register(options: { name: typeof ACTION_SLOT; id: string }, row: (props: ActionProps) => unknown): () => void;
 }
 
 interface React {
@@ -57,10 +62,14 @@ function replayText(block: RowProps['block']) {
   return { ...block, meta: { ...meta, ...readCardWindow(groups) } };
 }
 
-export function createClient(react: React) {
+export function createClient(react: React & typeof import('react')) {
   return {
-    inject: ['slots'],
-    apply({ slots }: { slots: Slots }) {
+    inject: ['slots', 'configForms', 'locale'],
+    apply(ctx: SettingsContext & { slots: Slots }) {
+      const { slots } = ctx;
+      const Page = createSettingsPage(react, ctx);
+      slots.inject(ROW_SLOT, () => slots.register({ name: ROW_SLOT, key: ROW_KEY }, Page));
+      slots.inject(ACTION_SLOT, () => slots.register({ name: ACTION_SLOT, id: ROW_KEY }, createSettingsAction(react, ctx, Page)));
       // The image row owns this child slot. Bind only while both native rows
       // exist, and release our override together with the gallery declaration.
       slots.inject('tool.call.images', () => {

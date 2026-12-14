@@ -27,6 +27,8 @@ DSH export → host/export-tool.ts → 文档服务及导出管线 → 文件提
 
 DSH 网页端通过 [client/index.ts](../src/client/index.ts) 注册 `read` 的展示组件。文本由原生阅读卡片展示，[read-card.ts](../src/presentation/read-card.ts) 将分组窗口投影为单调递增的卡片行号。带图片的成功结果复用原生图片行和会话图库。
 
+[配置页面](../src/client/settings/page.tsx) 通过 `plugins.row.config` 注册到 `dsh-document-io#document-io`。宿主的 [可编辑配置](../src/host/live-config.ts) 从 [配置定义](../src/config.ts) 派生，DSH 负责修订号校验和持久化。[AdapterRuntime](../src/host/adapter-runtime.ts) 在工具执行期间持有一组服务和参数。配置更新和服务释放流程见[宿主接入](modules/host-contracts.md)。
+
 ## 模块快速导航
 
 | 模块 | 文档 | 核心职责 | 主要源码入口 |

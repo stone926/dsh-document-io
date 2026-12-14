@@ -6,7 +6,7 @@ A DeepSeek Harness (DSH) plugin that adds structured document reading, page/regi
 
 UTF-8 files and documents share the `read` view and window pipeline. Text files use the DSH filesystem for decoding and record the version used by guarded edits. Ordinary images use the host image reader.
 
-- **Version**: `0.13.1` (for DSH `0.3.0-rc.2`, Node `^24.22.3 || >=26.13.1`, PDFium via `@embedpdf/engine-runtime` `3.4.0`). See [Host Registry Compatibility](docs/known-limitations.md).
+- **Version**: `0.14.0` (for DSH `0.3.0-rc.2`, Node `^24.22.3 || >=26.13.1`, PDFium via `@embedpdf/engine-runtime` `3.4.0`). See [Host Registry Compatibility](docs/known-limitations.md).
 - **Zero hidden runtime**: Host packages are declared as peer dependencies; no bundled credentials, model weights, or second DSH runtime.
 
 ## Supported Formats
@@ -46,7 +46,14 @@ dsh plugin --profile <profile-name> add <tarball>
 
 Enable the shared `office-kit` service in the same DSH profile if you need legacy Office normalization (`.doc`/`.xls`/`.ppt`), Word/spreadsheet layout PDFs, slide/worksheet-range rendering, or XLSX recalculation.
 
-All settings can be modified in the DSH UI or via a profile config patch:
+In Desktop or Web, enable the plugin and open **Plugins → Installed → dsh-document-io**. Choose **Configure** at the top right or select the **dsh-document-io ›** component below the README to open a separate settings page.
+
+- General covers character recovery, resolution, worksheet images and read windows. Search across all categories by label, description or configuration key.
+- Edits across categories share one draft. **Save** applies them to new requests. Leaving the page discards unsaved edits.
+- **Customized** lists explicit overrides and pending edits. Reset removes overrides to restore inherited values or plugin defaults. Save to apply a reset.
+- The form can display sizes and durations in different units. The underlying profile uses integer bytes and milliseconds, and MiB for memory fields ending in `Mb`.
+
+A profile patch can also supply these settings.
 
 ```yaml
 - id: document-io

@@ -1,3 +1,4 @@
+import { AdapterRuntime } from '../dist/host/adapter-runtime.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -81,11 +82,12 @@ function harness(service = {}) {
   const session = { header: { id: 'session-1', cwd: 'C:/work' }, requestHeader: () => undefined };
   const agent = { session, options: {} };
   const exec = { agent, signal: new AbortController().signal };
+  const runtime = new AdapterRuntime(service, caps, assert.fail);
   return {
     exec,
-    read: createReadDefinition(ctx, original, service, new Set(), caps),
-    image: createImageDefinition(ctx, original, service, new Set(), caps),
-    exporter: createExportDefinition(ctx, service, new Set(), caps),
+    read: createReadDefinition(ctx, original, runtime, new Set()),
+    image: createImageDefinition(ctx, original, runtime, new Set()),
+    exporter: createExportDefinition(ctx, runtime, new Set()),
   };
 }
 

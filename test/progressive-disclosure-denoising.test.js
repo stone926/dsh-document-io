@@ -14,7 +14,7 @@ import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
 import { LocalAttachmentStore } from '@deepseek-ai/dsh-attachment-local';
 import { apply as applyFs, Config as FsConfig } from '@deepseek-ai/dsh-tool-fs';
 import { apply as applyObservations } from '@deepseek-ai/dsh-fs-observation-policy';
-import { Config, mountAdapters } from '../dist/index.js';
+import { DocumentSchema as Config, mountAdapters } from '../dist/index.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
 import { parseReadRequest } from '../dist/host/request.js';
 import { validateExportOptions } from '../dist/export/plan.js';

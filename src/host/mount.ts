@@ -15,6 +15,7 @@ import { createImageDefinition } from './image-tool.js';
 import { assertTextMutationAllowed, guardMutation } from './mutation-guard.js';
 import { createReadDefinition } from './read-tool.js';
 import { SessionDisclosureTracker } from './session-disclosure.js';
+import { AdapterRuntime } from './adapter-runtime.js';
 
 const WRAPPER = Symbol('document-io-wrapper');
 const TOOLS = ['read_image', 'read', 'export'] as const;
@@ -23,6 +24,7 @@ type ToolName = (typeof TOOLS)[number];
 type WrapperDefinition = ToolDefinition & { [WRAPPER]?: boolean };
 
 interface Binding {
+  parameterSetting?: number | boolean;
   registration: ToolDefinition;
   source: ToolDefinition | undefined;
   imageSource: ToolDefinition | undefined;
@@ -38,9 +40,14 @@ function isWrapper(registration: ToolDefinition | undefined): boolean {
   return Boolean((registration as WrapperDefinition | undefined)?.[WRAPPER]);
 }
 
+// This public entry can be returned directly from a Cordis plugin apply hook.
 export function mountAdapters(ctx: Context, service: WorkspaceServices, config: PartialDocumentConfig): void {
+  mountLiveAdapters(ctx, service, config);
+}
+
+export function mountLiveAdapters(ctx: Context, service: WorkspaceServices, config: PartialDocumentConfig) {
   const isFiberTearingDown = createFiberTeardownCheck(ctx.fiber);
-  const caps = resolveAdapterCaps(config);
+  const runtime = new AdapterRuntime(service, resolveAdapterCaps(config), error => ctx.logger.warn(error));
   const protectedTargets = new Set<string>();
   const disclosure = new SessionDisclosureTracker();
   disclosure.attach(ctx);
@@ -91,21 +98,20 @@ export function mountAdapters(ctx: Context, service: WorkspaceServices, config: 
     imageSource: ToolDefinition | undefined,
   ): ToolDefinition {
     if (tool === 'export') {
-      return createExportDefinition(ctx, service, protectedTargets, caps, disclosure);
+      return createExportDefinition(ctx, runtime, protectedTargets, disclosure);
     }
     if (tool === 'read') {
       return createReadDefinition(
         ctx,
         source!,
-        service,
+        runtime,
         protectedTargets,
-        caps,
         imageSource,
         exec => canReadOriginalImage(exec, imageSource),
         disclosure,
       );
     }
-    return createImageDefinition(ctx, source!, service, protectedTargets, caps, disclosure);
+    return createImageDefinition(ctx, source!, runtime, protectedTargets, disclosure);
   }
 
   function install(agent: Agent): void {
@@ -143,7 +149,11 @@ export function mountAdapters(ctx: Context, service: WorkspaceServices, config: 
         remove(record, tool);
         continue;
       }
-      if (previous && previous.source === source && previous.imageSource === imageSource) {
+      // Keep step-admitted registrations unless the tool's declaration changes.
+      const parameterSetting = tool === 'read' ? runtime.caps.readLimit
+        : tool === 'read_image' ? runtime.caps.enableWorksheetRangeImages : undefined;
+      if (previous && previous.source === source && previous.imageSource === imageSource
+        && previous.parameterSetting === parameterSetting) {
         continue;
       }
       remove(record, tool);
@@ -167,7 +177,7 @@ export function mountAdapters(ctx: Context, service: WorkspaceServices, config: 
         dirty = true;
         continue;
       }
-      const binding = { registration, source, imageSource, dispose };
+      const binding = { registration, source, imageSource, parameterSetting, dispose };
       record.bindings.set(tool, binding);
       owned.set(registration, binding);
     }
@@ -244,7 +254,13 @@ export function mountAdapters(ctx: Context, service: WorkspaceServices, config: 
     scopes.clear();
     protectedTargets.clear();
     disclosure.clear();
-    await service.close();
+    await runtime.close();
   }, 'document-io.lifecycle');
   refresh();
+  function replace(next: WorkspaceServices, settings: PartialDocumentConfig) {
+    const { readLimit, enableWorksheetRangeImages } = runtime.caps;
+    runtime.replace(next, resolveAdapterCaps(settings));
+    if (runtime.caps.readLimit !== readLimit || runtime.caps.enableWorksheetRangeImages !== enableWorksheetRangeImages) refresh();
+  }
+  return { replace };
 }

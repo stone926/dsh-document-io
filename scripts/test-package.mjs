@@ -112,11 +112,11 @@ for (const dependency of [...Object.keys(manifest.dependencies ?? {}), ...Object
   const inside = relative(join(process.cwd(), 'node_modules'), runtimeRequire.resolve(dependency));
   assert.ok(inside && !inside.startsWith('..') && !isAbsolute(inside), dependency + ' escaped the clean installation');
 }
-assert.deepEqual(Object.keys(plugin).sort(), ['Config', 'apply', 'inject', 'mountAdapters', 'name']);
+assert.deepEqual(Object.keys(plugin).sort(), ['Config', 'DocumentSchema', 'apply', 'inject', 'mountAdapters', 'name']);
 assert.equal(plugin.name, 'document-io');
 const { maxCellCharacters } = plugin.Config({}).grid;
-assert.ok(Number.isSafeInteger(maxCellCharacters) && maxCellCharacters >= 64);
-assert.equal(plugin.Config({ grid: { maxCellCharacters: 128 } }).grid.maxCellCharacters, 128);
+assert.ok(Number.isSafeInteger(maxCellCharacters.get()) && maxCellCharacters.get() >= 64);
+assert.equal(plugin.Config({ grid: { maxCellCharacters: 128 } }).grid.maxCellCharacters.get(), 128);
 assert.equal(typeof plugin.apply, 'function');
 `);
   node(['smoke.mjs'], consumer);

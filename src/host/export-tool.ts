@@ -2,9 +2,8 @@ import { resolve } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import type { JsonSchemaNode, ToolDefinition } from '@deepseek-ai/dsh-tools';
 import type { FsVersion } from '@deepseek-ai/dsh-fs';
-import type { AdapterCaps } from '../config.js';
 import { DEFAULT_CONFIG } from '../config.js';
-import type { WorkspaceServices } from '../workspace-services.js';
+import type { AdapterRuntime } from './adapter-runtime.js';
 import type { ExportResult } from '../export/types.js';
 import { supportsAssets } from '../export/capabilities.js';
 import { computeAssetLinkPrefix } from '../export/assets.js';
@@ -34,9 +33,8 @@ import {
 
 export function createExportDefinition(
   ctx: Context,
-  service: WorkspaceServices,
+  runtime: AdapterRuntime,
   protectedTargets: Set<string>,
-  caps: AdapterCaps,
   disclosure?: SessionDisclosureTracker,
 ): ToolDefinition {
   const properties = exportArgumentsV6.properties as Record<string, JsonSchemaNode>;
@@ -92,7 +90,7 @@ export function createExportDefinition(
         ...(file ? { locations: [{ path: file }] } : {}),
       };
     },
-    async execute(input, exec) {
+    execute: runtime.bind(async ({ service, caps }, input, exec) => {
       const recoveryMode = service.config?.recoveryMode ?? caps.recoveryMode;
       const args = requireArguments(input, properties);
       const operation = deadline(exec, caps.exportTimeoutMs ?? DEFAULT_CONFIG.exportTimeoutMs);
@@ -187,6 +185,6 @@ export function createExportDefinition(
       } finally {
         operation.close();
       }
-    },
+    }),
   };
 }

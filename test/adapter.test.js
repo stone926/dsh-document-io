@@ -1,3 +1,4 @@
+import { AdapterRuntime } from '../dist/host/adapter-runtime.js';
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -8,6 +9,7 @@ import { deflateSync } from 'node:zlib';
 import { imageHasVariation } from './image-pixels.js';
 import { strToU8, zipSync } from 'fflate';
 import { Context, Service } from '@deepseek-ai/cordis';
+import { updateVolatile } from '@deepseek-ai/cosmokit';
 import { createScope } from '@deepseek-ai/dsh-scope';
 import { ToolRuntime } from '@deepseek-ai/dsh-tools';
 import { apply as applyNativeRegistry } from '@deepseek-ai/dsh-tool-registry-native';
@@ -271,6 +273,34 @@ test('real ebook Node output satisfies Host read/export schemas', async t => {
   }
 });
 
+test('live DocIO configuration reaches mounted tools and only renews changed declarations', async t => {
+  const h = await harness(t, {}, {}, { name: 'live-config-test', Config, apply });
+  const file = 'configuration.pdf';
+  await writeFile(join(h.directory, file), customCffAlphaPdf());
+  const tool = name => h.ctx.tools.get(name, h.main);
+  const originals = ['read', 'read_image', 'export'].map(tool);
+  const select = () => h.call('read', { file_path: file, pages: '1', view: 'image' });
+  const first = await select();
+  assert.equal(first.isError, false, JSON.stringify(first.error));
+  const current = h.owner.effectiveConfig;
+  const candidate = Config({ renderDpi: 72, grid: { maxCellCharacters: 456 } });
+  updateVolatile(current.renderDpi, candidate.renderDpi);
+  updateVolatile(current.grid.maxCellCharacters, candidate.grid.maxCellCharacters);
+  h.owner.ctx.emit('loader/volatile-update', [['renderDpi'], ['grid', 'maxCellCharacters']]);
+  const second = await select();
+  assert.equal(second.isError, false, JSON.stringify(second.error));
+  assert.ok(first.content[1].attachment.width > second.content[1].attachment.width);
+  for (const definition of originals) assert.equal(tool(definition.name), definition);
+  await h.owner.update({ readLimit: 17, enableWorksheetRangeImages: false });
+  assert.match(tool('read').parameters.properties.limit.description, /1–17/);
+  assert.equal(tool('read_image').parameters.properties.range, undefined);
+  assert.equal(tool('export'), originals[2]);
+  assert.equal((await h.call('read', { file_path: file, limit: 18 })).isError, true);
+  await h.owner.update({});
+  assert.ok(tool('read_image').parameters.properties.range);
+  assert.equal((await h.call('read', { file_path: file, limit: 18 })).isError, false);
+});
+
 test('the DSH setting upgrades recovery versions while old offsets, search and exports keep their text', async t => {
   const h = await harness(t, {}, {}, { name: 'recovery-mode-test', Config, apply });
   const file = 'alpha.pdf';
@@ -450,8 +480,9 @@ test('seven document suffixes are hints; invalid selector syntax rejects before 
   const original = { description: '', parameters: { properties: {} }, output: { schema: { properties: {} } }, execute() { throw new Error('ordinary route unexpectedly reached'); } };
   const ctx = { fs: { resolve() { throw new Error('FS unexpectedly reached'); } }, get() { throw new Error('provider unexpectedly reached'); } };
   const caps = { readLimit: 2000, maxRangeCells: 50 };
-  const read = createReadDefinition(ctx, original, {}, new Set(), caps);
-  const image = createImageDefinition(ctx, original, {}, new Set(), caps);
+  const runtime = new AdapterRuntime({}, caps, assert.fail);
+  const read = createReadDefinition(ctx, original, runtime, new Set());
+  const image = createImageDefinition(ctx, original, runtime, new Set());
   for (const format of ['pdf', 'docx', 'pptx', 'xlsx', 'doc', 'xls', 'ppt']) assert.equal(documentFormat(`FILE.${format.toUpperCase()}`), format);
   for (const args of [{ file_path: 'a.txt', range: 'Exact' }, { file_path: 'a.pdf', range: 'A0' }, { file_path: 'a.xlsx', range: 'A2:A1' }, { file_path: 'a.xls', range: 'Exact!A1:Z10' }]) {
     await assert.rejects(read.execute(args, {}), { code: 'INVALID_ARGS' });
@@ -1274,7 +1305,7 @@ test('Config documentReadBytes reaches the mounted window planner', async t => {
   const h = await harness(t, { async read({limit}) {
     suppliedLimit = limit;
     return { lines, totalLines: lines.length };
-  } }, { documentReadBytes: config.documentReadBytes });
+  } }, { documentReadBytes: config.documentReadBytes.get() });
   await writeFile(join(h.directory, 'short.xlsx'), 'model input');
   const result = await h.call('read', {file_path: 'short.xlsx'});
   assert.equal(result.isError, false, JSON.stringify(result.error));

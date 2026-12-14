@@ -59,7 +59,7 @@ assert.equal(installed.name, ${JSON.stringify(name)});
 assert.equal(installed.version, ${JSON.stringify(version)});
 assert.equal(installed.main, 'dist/index.js');
 assert.equal(withinInstall(fileURLToPath(import.meta.resolve(${JSON.stringify(name)})), name), join(${JSON.stringify(name)}, 'dist', 'index.js'));
-assert.equal(typeof Config({}).resourceNamespace, 'string');
+assert.equal(typeof Config({}).resourceNamespace.get(), 'string');
 const installedRequire = createRequire(manifestPath);
 for (const dependency of ${JSON.stringify(expectedDependencies)}) withinInstall(installedRequire.resolve(dependency), dependency);
 `);

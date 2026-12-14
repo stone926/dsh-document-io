@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { zipSync, strToU8 } from 'fflate';
-import { Config } from '../dist/index.js';
+import { DocumentSchema as Config } from '../dist/index.js';
 import {
   DEFAULT_CONFIG,
   MAX_RENDER_DPI,

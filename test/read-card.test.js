@@ -39,7 +39,7 @@ const image = {
 function mount(client, rows = [read, image]) {
   let row;
   client.apply({ slots: {
-    inject: (key, run) => { assert.equal(key, 'tool.call.images'); run(); },
+    inject: (key, run) => { if (key === 'tool.call.images') run(); },
     entriesOfSlot: key => { assert.equal(key, 'tool.call.toolview'); return rows; },
     register(options, component) {
       assert.equal(options.key, 'read');

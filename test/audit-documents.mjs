@@ -142,7 +142,7 @@ async function run() {
     host('@deepseek-ai/dsh-office-kit'), values.mode === 'development' ? Promise.all([import('../dist/workspace-services.js'), import('../dist/host/index.js')]) : null,
     values.mode === 'development' ? import('../dist/index.js') : import('dsh-document-io'),
   ]);
-  const { Config, apply, mountAdapters } = plugin;
+  const { DocumentSchema: Config, apply, mountAdapters } = plugin;
   const WorkspaceServices = privateApi?.[0].WorkspaceServices, resolveSource = privateApi?.[1].resolveSource;
   await mkdir(output, { recursive: true });
   const reportFile = join(output, 'audit.json');

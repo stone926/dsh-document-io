@@ -9,6 +9,7 @@ import type { ImageAttachmentRef, SaveImageAttachment } from '@deepseek-ai/dsh-a
 import type {} from '@deepseek-ai/dsh-llm';
 import type { AdapterCaps } from '../config.js';
 import type { WorkspaceServices } from '../workspace-services.js';
+import type { AdapterRuntime } from './adapter-runtime.js';
 import type { ImageReadItem, ImageReadResult, ResourceRenderBatchResult } from '../resource-types.js';
 import { assertDocioInvariants, assertDocioRead } from '../contracts.js';
 import { presentationMeta } from '../presentation/meta.js';
@@ -316,18 +317,18 @@ function imageCallDetail(args: Partial<ToolArgs>): string {
 export function createImageDefinition(
   ctx: Context,
   original: ToolDefinition,
-  service: WorkspaceServices,
+  runtime: AdapterRuntime,
   protectedTargets: Set<string>,
-  caps: AdapterCaps,
   disclosure?: SessionDisclosureTracker,
 ): ToolDefinition {
+  const { enableWorksheetRangeImages } = runtime.caps;
   const parameters = {
     ...original.parameters,
     properties: {
       ...(original.parameters.properties as Record<string, JsonSchemaNode>),
       pages: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.pages },
       dpi: { type: 'integer', description: IMAGE_PARAMETER_DESCRIPTIONS.dpi },
-      ...(caps.enableWorksheetRangeImages ? {
+      ...(enableWorksheetRangeImages ? {
         sheet: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.sheet },
         range: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.range },
       } : {}),
@@ -336,7 +337,7 @@ export function createImageDefinition(
   return {
     ...original,
     host: undefined,
-    description: imageToolDescription(original.description, Boolean(caps.enableWorksheetRangeImages)),
+    description: imageToolDescription(original.description, enableWorksheetRangeImages),
     parameters,
     isConcurrencySafe: input => {
       if (validateJsonSchemaValue(parameters as unknown as JsonSchemaNode, input).length > 0) {
@@ -381,7 +382,7 @@ export function createImageDefinition(
       if (isRecord(result.meta) && isRecord(result.meta.docio)) return undefined;
       return original.presentResult?.(args, result);
     },
-    async execute(input, exec) {
+    execute: runtime.bind(async ({ service, caps }, input, exec) => {
       const args = requireArguments(input, parameters.properties);
       validatePath(args.file_path);
       if (!documentFormat(args.file_path) && !looksLikeDocioPath(args.file_path)) {
@@ -406,7 +407,7 @@ export function createImageDefinition(
       } catch (error) {
         throw toHostError(error, { args });
       }
-    },
+    }),
     finalizeContent: (exec, result) => {
       disclosure?.commitDelivered(exec.token, exec.callId, exec.parent, result.isError, result.content);
       return undefined;

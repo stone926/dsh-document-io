@@ -9,6 +9,14 @@
 | 工具入口、参数与来源授权 | [host/read-tool.ts](../../src/host/read-tool.ts)、[host/image-tool.ts](../../src/host/image-tool.ts)、[host/export-tool.ts](../../src/host/export-tool.ts)、[host/request.ts](../../src/host/request.ts)、[host/source.ts](../../src/host/source.ts)、[host/session-disclosure.ts](../../src/host/session-disclosure.ts) | [host-contract.test.js](../../test/host-contract.test.js)、[session-disclosure.test.js](../../test/session-disclosure.test.js) |
 | 展示规划、渲染与合同 | [presentation/](../../src/presentation/window.ts)、[resource-uri.ts](../../src/resource-uri.ts)、[contracts.ts](../../src/contracts.ts)、[contracts/](../../src/contracts/read-v5.schema.json) | [host-errors.test.js](../../test/host-errors.test.js)、[presentation-escape.test.js](../../test/presentation-escape.test.js)、[export-v6-redesign.test.js](../../test/export-v6-redesign.test.js) |
 
+## 配置页面与运行时更新
+
+- [config.ts](../../src/config.ts) 的普通配置 schema 以 `DocumentSchema` 从包入口导出。[host/live-config.ts](../../src/host/live-config.ts) 逐叶添加 Schemastery 的 `volatile()` 并以 `Config` 导出。DSH Loader 在更新中保留引用，宿主按一批引用的当前值生成配置快照。
+- [client/index.ts](../../src/client/index.ts) 在插件管理器的 `plugins.row.config` 插槽注册 `dsh-document-io#document-io`。[action.tsx](../../src/client/settings/action.tsx) 在 `plugins.detail.actions` 中为启用的 DocIO 组合包显示配置按钮。它打开的对话框和独立组件页使用同一编辑器与 `document-io` 配置表单。
+- [catalog.ts](../../src/client/settings/catalog.ts) 定义分类、分节和中英文文案。[model.ts](../../src/client/settings/model.ts) 解析 DSH 表单提供的 schema、有效值、继承值、用户覆盖与修订号，按字段路径生成 `set` 和 `unset` 操作。容量与时长先换算成整数再按 schema 校验。
+- [page.tsx](../../src/client/settings/page.tsx) 在分类和搜索结果之间共享草稿，保存时调用 `form.mutate(ops, revision)`。只读、校验失败和修订冲突时保留已输入的内容。重置单项或全部设置对应移除用户覆盖。退出页面时释放草稿。
+- [index.ts](../../src/index.ts) 处理 `loader/volatile-update` 和 `internal/update`。单独更改恢复模式时沿用现有工作区服务。其他有效值改变时建立新的 `WorkspaceServices`，由 [adapter-runtime.ts](../../src/host/adapter-runtime.ts) 将新请求交给新服务，旧服务在最后一个使用它的调用结束后关闭。插件卸载时关闭全部服务。读取行数上限和工作表区域截图开关分别影响 `read` 和 `read_image` 的工具声明，发生变化时重新注册相应工具。
+
 ## 工具挂载与作用域协调
 
 - `mountAdapters` 按父到子 agent scope 增量协调 `read`、`read_image`、`export` 的覆盖，并监听 `agent/created`、`agent/disposed`、`tools/change`。`read` 覆写在同一 scope 注册 `tool:read` 提示段，随绑定一起释放。

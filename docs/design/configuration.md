@@ -13,7 +13,7 @@
 
 ### 1. 配置单一事实来源 + 100% DSH UI 可见
 
-- **决策**：`src/config.ts` 中的 `DEFAULT_CONFIG` 与 `Config`（Schemastery `Schema.object`）是全部运行时配置的唯一定义；每个字段都有非空英文说明（含单位）与整数/范围校验，且全部在 DSH UI 可见可改。
+- `src/config.ts` 中的 `DEFAULT_CONFIG` 与 `Config`（Schemastery `Schema.object`）定义配置默认值、英文说明与校验规则。包入口以 `DocumentSchema` 提供普通值，另以 `Config` 提供逐字段的即时引用。DSH 插件管理器中的组件配置页按用途分组，读取宿主的表单元数据进行展示与校验。
 - **取舍**：放弃维持 `maxLines`/`maxLineChars`/`maxOutputBytes`/`maxSourceBytes` 等历史双套命名，统一收敛为与 `dsh-tool-fs` 及自身 Schema 一致的规范键名（`readLimit`/`readMaxLineLength`/`readMaxBytes`/`maxInputBytes`）。这样消除适配层转换逻辑，让 UI 看到的键名与内部生效键名完全一致。
 - **底层微参数的处理**：二进制 DOC 解析内部有数十个极细粒度的格式记录计数（如 FKP 页缓存、BTE 记录、PRC 记录）。把它们全部塞入 UI 会产生严重噪音；因此这些底层限制从用户可见的顶层预算（`maxInputBytes`、`maxUncompressedBytes`、`maxArtifactBytes`、`maxImageBytes`、`maxImagePixels`、`maxXmlDepth`、`maxWordObjects`）自然派生，仅保留模块级可选参数用于单元测试边界验证。
 

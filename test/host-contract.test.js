@@ -1,3 +1,4 @@
+import { AdapterRuntime } from '../dist/host/adapter-runtime.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createReadDefinition, createExportDefinition } from '../dist/host/index.js';
@@ -59,7 +60,7 @@ function harness({ readResource, readNavigation, renderResource, resolveResource
   const originalImage = { output: { schema: { type: 'object', additionalProperties: false, properties: { path: { type: 'string' }, image: { type: 'object' } }, required: ['path', 'image'] }, render: (_args, value) => [{ type: 'image', attachment: value.image }] }, async execute() { return { path: 'ordinary.png', image: { attachmentId: AttachmentId('b'.repeat(64)), mediaType: 'image/png', bytes: 10, width: 1, height: 1 } }; } };
   if (presentResult) original.presentResult = presentResult;
   const agent = { session: { header: { id: 'session-1', cwd: 'C:/work' }, requestHeader: () => ({ config: { provider: 'test', model: 'vision' } }) }, options: {} };
-  const definition = createReadDefinition(ctx, original, service, new Set(), { ...caps, ...limits }, originalImage);
+  const definition = createReadDefinition(ctx, original, new AdapterRuntime(service, { ...caps, ...limits }, assert.fail), new Set(), originalImage);
   return { definition, calls, agent, ctx, resolves };
 }
 
@@ -305,7 +306,7 @@ test('malformed docio locators and unsupported text/image argument combinations 
   await assert.rejects(h.definition.execute({ file_path: 'C:/work/figure.png', lines: '1-' }, exec), { code: 'INVALID_ARGS' });
   await assert.rejects(h.definition.execute({ file_path: 'C:/work/a.pdf', cursor: 'c_0000000000000001' }, exec), { code: 'INVALID_ARGS' });
   for (const key of ['detail', 'detailed']) await assert.rejects(h.definition.execute({ file_path: 'C:/work/a.pdf', [key]: true }, exec), { code: 'INVALID_ARGS' });
-  const exporter = createExportDefinition(h.ctx, {}, new Set(), caps);
+  const exporter = createExportDefinition(h.ctx, new AdapterRuntime({}, caps, assert.fail), new Set());
   for (const key of ['detail', 'detailed']) await assert.rejects(exporter.execute({ file_path: 'C:/work/a.pdf', format: 'json', [key]: true }, exec), { code: 'INVALID_ARGS' });
 });
 
