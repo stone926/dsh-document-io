@@ -6,9 +6,33 @@ import { viewAddress } from './view-address.js';
 import { diagnosticHint } from './disclosed.js';
 import type { ViewGroup, ViewResult } from '../view/result.js';
 import { formatIntervals, intervalsOf } from '../view/intervals.js';
+import { selectionCell } from '../selection.js';
 import { describeFind } from '../view/find.js';
 
-function body(group: ViewGroup, search: boolean): string[] {
+// A rectangular label would imply extra matches for gaps, diagonals or
+// reordered cells. Only compress a verified one-to-one run of hit lines.
+function cellRun(hits: ViewGroup['lines'], field?: string): string | undefined {
+  const first = hits[0];
+  if (hits.length < 2 || !first?.cell || !first.field) return;
+  if (hits.some((hit, i) => !hit.cell || hit.field !== first.field || hit.number !== first.number + i
+    || hit.matchStart !== undefined)) return;
+  try {
+    const start = selectionCell(first.cell);
+    const next = selectionCell(hits[1]!.cell!);
+    const down = next.row - start.row, across = next.column - start.column;
+    if (down < 0 || across < 0 || down + across !== 1) return;
+    for (let i = 2; i < hits.length; i++) {
+      const cell = selectionCell(hits[i]!.cell!);
+      if (cell.row !== start.row + down * i || cell.column !== start.column + across * i) return;
+    }
+    return first.cell + ':' + hits.at(-1)!.cell + (field === first.field ? '' : ' ' + first.field);
+  } catch {
+    // Other cell labels, e.g. merged areas, keep their individual locators.
+    return;
+  }
+}
+
+function body(group: ViewGroup, search: boolean, field?: string): string[] {
   const out: string[] = [];
   const { lines } = group;
   for (let index = 0; index < lines.length;) {
@@ -31,8 +55,10 @@ function body(group: ViewGroup, search: boolean): string[] {
       const span = hits[0]?.matchStart && hits[0].matchStart === hits[0].number && hits[0].matchEnd === hits.at(-1)?.number;
       if (!hits.length) details.push(first.forHit ? 'Context for hit at line ' + first.forHit : 'Context');
       else if (!span) details.push((hits.length === 1 ? 'Hit ' : 'Hits ') + formatIntervals(intervalsOf(hits.map(hit => hit.number))));
+      const cells = cellRun(hits, field);
+      if (cells) details.push(cells);
       for (const hit of hits) {
-        if (hit.cell) details.push((hits.length === 1 ? '' : 'L' + hit.number + ' ') + hit.cell + ' ' + hit.field);
+        if (hit.cell && !cells) details.push((hits.length === 1 ? '' : 'L' + hit.number + ' ') + hit.cell + ' ' + hit.field);
         if (hit.matchStart && (hit.number === hit.matchStart || hit.number === first.number)) {
           details.push((span ? 'Match spans ' : 'match spans ') + hit.matchStart + '-' + hit.matchEnd);
         }
@@ -75,7 +101,7 @@ export function renderView(value: ViewResult): string {
   const { source, mode, find, groups, window } = value;
   const out = ['<path>' + escapeLine(value.path, { embedded: true }) + '</path>', '<type>file</type>', '<content>'];
   const search = mode === 'literal' || mode === 'regex';
-  const spec = find && describeFind(find);
+  const spec = find ? describeFind(find) : undefined;
   const title = spec ? mode + ' ' + quote(spec.pattern, 120) + (spec.normalize ? ' (normalized)' : '')
     + (spec.field ? ' in ' + spec.field : '') : mode;
   const address = source && viewAddress(source, groups);
@@ -111,7 +137,7 @@ export function renderView(value: ViewResult): string {
     } else {
       count += group.lines.length;
       hits += group.lines.filter(row => row.role === 'hit').length;
-      out.push(...body(group, search));
+      out.push(...body(group, search, spec?.field));
     }
   }
   const amount = (n: number, label: string) => n + ' ' + label + (n === 1 ? ' line' : ' lines');

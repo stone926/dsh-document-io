@@ -11,12 +11,12 @@ import { lineRange } from './reading-facts.js';
 const figure = new RegExp('^pages/([1-9]\\d*)/figures/([1-9]\\d*)/(' + IMAGE_RESOURCE_LEAF_PATTERN + '|meta\\.json)$');
 
 export function figureIndex(page: PdfPageIndexEntry, uri: (path: string) => string, limit: number): TextResource {
-  const lines = ['[Embedded bitmaps in source pixel coordinates. Page clipping, masks and overlays can change their appearance.]'];
-  if (page.images?.length === limit) lines.push('[Image inventory limit reached. The page may contain additional images.]');
+  const lines = ['[Source bitmaps in pixels. Clipping, masks and overlays may change their appearance]'];
+  if (page.images?.length === limit) lines.push('[Inventory limit reached. More images may be present]');
   const references = [];
   for (const [i, image] of (page.images ?? []).entries()) {
     if (!image.pixelWidth || !image.pixelHeight) {
-      lines.push((i + 1) + '. [Source dimensions unavailable. Inspect the page image.]');
+      lines.push((i + 1) + '. [Source dimensions unknown. See page image]');
       continue;
     }
     const path = 'pages/' + page.page + '/figures/' + (i + 1) + '/' + IMAGE_RESOURCE_LEAF;

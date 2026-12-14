@@ -1,9 +1,10 @@
+import { CACHED_LEGEND, RECALCULATED_LEGEND } from '../formula-legend.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import type { ToolCallParent, ToolExecutionToken } from '@deepseek-ai/dsh-tools';
 import { deliveredView, deliveredRoute } from '../presentation/view-address.js';
 import { SOURCE_CHANGE_NOTE } from '../presentation/header.js';
-import { noticeKey } from '../presentation/disclosed.js';
+import { deliveredNoticeKeys, noticeKey } from '../presentation/disclosed.js';
 import type { DocumentDisclosureFlags } from '../presentation/window.js';
 
 interface DerivedMessageLike {
@@ -302,8 +303,9 @@ function recordReading(facts: SessionFacts, text: string, mount: string, version
       continue;
     }
     if (line.startsWith('(')) {
-      const key = noticeKey(route, line);
-      if (key) setBounded(facts.notices, prefix + key, true, MAX_CALL_RECORDS);
+      for (const key of deliveredNoticeKeys(route, line, MAX_CALL_RECORDS)) {
+        setBounded(facts.notices, prefix + key, true, MAX_CALL_RECORDS);
+      }
       continue;
     }
     if (!route || !options.body || /… \(line truncated: \d+ of \d+ chars\)$/u.test(line)) continue;
@@ -384,8 +386,10 @@ function absorbFromPending(
 
 function absorbLegends(facts: SessionFacts, text: string) {
   if (!/^\(xlsx? (?:workbook|text|literal|regex|outline)\b/mu.test(text)) return;
-  if (/^(?:\(Note: |[1-9]\d*: \[)Formulas shown as cachedValue\{=FORMULA\}/mu.test(text)) facts.formulaLegend = true;
-  if (/^(?:\(Note: |[1-9]\d*: \[)Formulas shown as recalculatedValue\{=FORMULA\}/mu.test(text)) facts.recalcFormulaLegend = true;
+  for (const match of text.matchAll(/^(?:\(Note: |[1-9]\d*: \[)(Formulas shown as [^\n]*)/gmu)) {
+    if (match[1]!.startsWith(CACHED_LEGEND)) facts.formulaLegend = true;
+    if (match[1]!.startsWith(RECALCULATED_LEGEND)) facts.recalcFormulaLegend = true;
+  }
 }
 
 function absorbFromText(facts: SessionFacts, text: string, blocks?: readonly ContentBlock[]): void {

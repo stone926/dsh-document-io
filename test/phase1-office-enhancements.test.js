@@ -109,7 +109,7 @@ test('pages handles ordered text leaves, multi-page images, dpi validation and c
 
   const legacyPage = await h.call('read', { file_path: 'multi.pdf', page: 1 });
   assert.equal(legacyPage.isError, true);
-  assert.match(legacyPage.error.message, /use pages/);
+  assert.match(legacyPage.error.message, /Use pages="1"/);
 
   const wrongTool = await h.call('read', { file_path: 'multi.pdf', format: 'pdf' });
   assert.equal(wrongTool.isError, true);
@@ -210,10 +210,10 @@ test('multi-page and whole-document PDF rendering returns ordered images, honors
   assert.equal(all.value.unitTotal, 4);
   assert.equal(all.value.dpi, 144);
   assert.equal(all.content.length, 9);
-  assert.match(all.content[0].text, /pdf rendered 4 images of 4 pages at 144 DPI; root docio:\/\/four\.pdf/);
-  assert.match(all.content[1].text, /\(page 1 of 4, rendered page, \d+x\d+ px; pages\/1\/image\.png\)/);
+  assert.match(all.content[0].text, /pdf rendered 4 of 4 pages, \d+x\d+ px each at 144 DPI; root docio:\/\/four\.pdf/);
+  assert.match(all.content[1].text, /\(page 1; pages\/1\/image\.png\)/);
   assert.equal(all.content[2].type, 'image');
-  assert.match(all.content[7].text, /\(page 4 of 4, rendered page, \d+x\d+ px; pages\/4\/image\.png\)/);
+  assert.match(all.content[7].text, /\(page 4; pages\/4\/image\.png\)/);
   assert.equal(all.content[8].type, 'image');
   assert.equal(all.meta.docio.imageCount, 4);
   assert.equal(readV5Schema.oneOf.filter(branch => !validateJsonSchemaValue(branch, all.value).length).length, 1);
@@ -334,7 +334,7 @@ test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with m
   assert.ok(deck.value.notes.some(note => note.code === 'OFFICE_MISSING_FONTS'));
   assert.ok(deck.value.notes.some(note => note.code === 'SOURCE_SLIDE_HIDDEN'));
   assert.match(deck.content[0].text, /Fonts not installed and substituted: Calibri, Arial Narrow\)/);
-  assert.match(deck.content[3].text, /\(slide 2 of 3, rendered page, 64x36 px; slides\/2\/image\.png\)/);
+  assert.match(deck.content[3].text, /\(slide 2; slides\/2\/image\.png\)/);
 
   const suffix = await h.call('read_image', { file_path: 'deck.pptx', pages: '2-', dpi: 75 });
   assert.equal(suffix.isError, false, JSON.stringify(suffix.error));
@@ -344,7 +344,7 @@ test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with m
   assert.equal(memoAll.isError, false, JSON.stringify(memoAll.error));
   assert.equal(memoAll.value.images.length, 3);
   assert.equal(memoAll.value.unitTotal, 3);
-  assert.match(memoAll.content[0].text, /docx rendered 3 images of 3 pages at 144 DPI/);
+  assert.match(memoAll.content[0].text, /docx rendered 3 of 3 pages, 720x400 px each at 144 DPI/);
 
   const conversions = calls.filter(([name]) => name === 'convert').length;
   const markers = await h.call('read', { file_path: 'memo.docx', pages: '1-', lines: '1' });
@@ -382,7 +382,8 @@ test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with m
   assert.equal(regions.isError, false, JSON.stringify(regions.error));
   assert.deepEqual(regions.value.images.map(item => item.label.sheet), ['Sheet1', 'Sheet1', 'Hidden']);
   assert.match(regions.content[0].text, /3 images across 2 sheets at 122 DPI/);
-  assert.ok(regions.value.notes.some(note => note.code === 'WORKSHEET_HIDDEN_CONTENT'));
+  assert.ok(regions.value.notes.some(note => note.code === 'WORKSHEET_HIDDEN_CONTENT' && note.params.sheet === 'Hidden'));
+  assert.match(regions.content[0].text, /Sheet "Hidden" is hidden in the source workbook/u);
   const scoped = await h.call('read', { file_path: 'docio://book.xlsx/sheets/1', view: 'image@122', range: 'A:A' });
   assert.equal(scoped.isError, false, JSON.stringify(scoped.error));
   assert.equal(scoped.value.images[0].resourceUri, regions.value.images[1].resourceUri);

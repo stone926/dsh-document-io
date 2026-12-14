@@ -1,3 +1,4 @@
+import { suggestCall } from './diagnostic-text.js';
 import { mediaIndexRoute, mediaOriginalRoute } from './ooxml-media.js';
 import { sheetReference } from './view/worksheet-reference.js';
 import { DEFAULT_CONFIG } from './config.js';
@@ -250,6 +251,11 @@ function resolveContainerRoute(candidate: string): { defaultRoute: string; image
   return undefined;
 }
 
+export function figureImageRoute(route: string): string | undefined {
+  const owner = route.slice(0, route.lastIndexOf('/'));
+  return FIGURE_CONTAINER.test(owner) ? owner + '/' + IMAGE_RESOURCE_LEAF : undefined;
+}
+
 function classifyInvalidRoute(
   routeParts: string[],
   mountParts: string[],
@@ -258,24 +264,19 @@ function classifyInvalidRoute(
 ): never {
   const baseRoot = mountRootUri(mountParts, version, basis);
   if (version !== undefined && routeParts[0] === EMBEDDED_DIRECTORY && routeParts[1]) {
-    const childAlias = decodeSegment(routeParts[1]);
-    const embeddedRoot = mountRootUri([...mountParts, EMBEDDED_DIRECTORY, childAlias]);
     const listUri = `${mountRootUri(mountParts, version)}/embedded-documents/index.txt`;
-    throw invalidUri(
-      `embedded documents belong to the mount before /versions/. Try read {"file_path":${JSON.stringify(listUri)}} or {"file_path":${JSON.stringify(embeddedRoot)}}.`,
-    );
+    throw invalidUri(suggestCall('read', 'embedded documents belong to the mount before /versions/',
+      { file_path: listUri }, 'See embedded-documents/index.txt'));
   }
   const sheetBase = routeParts[0] === 'recalculated' ? routeParts.slice(1) : routeParts;
   if (sheetBase[0] === 'sheets' && sheetBase[1] && !VERSION.test(sheetBase[1])) {
     const rawName = decodeSegment(sheetBase[1]);
     const sheetRoot = mountRootUri(mountParts, version, routeParts[0] === 'recalculated' ? 'recalculated' : undefined);
-    throw invalidUri(
-      `worksheet routes take a 1-based integer index (e.g. sheets/1/reading.txt); to select by name, pass range=${JSON.stringify(sheetReference(rawName))} on the root URI. Try read {"file_path":${JSON.stringify(sheetRoot)},"range":${JSON.stringify(sheetReference(rawName))}}.`,
-    );
+    throw invalidUri(suggestCall('read', 'worksheet routes take a 1-based integer index',
+      { file_path: sheetRoot, range: sheetReference(rawName) }, 'Select sheets by name with range on the root URI'));
   }
-  throw invalidUri(
-    `The docio URI is not a supported resource route. Try read {"file_path":${JSON.stringify(`${baseRoot}/index.txt`)}}.`,
-  );
+  throw invalidUri(suggestCall('read', 'Unsupported docio resource route',
+    { file_path: `${baseRoot}/index.txt` }, 'See index.txt'));
 }
 
 export function parseResourceUri(uri: unknown, options: ParseResourceUriOptions = {}): ParsedResourceUri {
@@ -284,7 +285,8 @@ export function parseResourceUri(uri: unknown, options: ParseResourceUriOptions 
   }
   if (/[?#]/.test(uri)) {
     const suggested = encodeSuggestedUri(uri);
-    throw invalidUri(`"#" and "?" in document aliases must be percent-encoded. Try read {"file_path":${JSON.stringify(suggested)}}.`);
+    throw invalidUri(suggestCall('read', '"#" and "?" in document aliases must be percent-encoded',
+      { file_path: suggested }, 'Use %23 and %3F'));
   }
   if (FORBIDDEN_CONTROL.test(uri)) {
     throw invalidUri('Invalid docio resource URI.');
@@ -348,7 +350,8 @@ export function parseResourceUri(uri: unknown, options: ParseResourceUriOptions 
   }
   if (version !== undefined && routeParts.length === 1 && routeParts[0] === VERSION_HISTORY_ROUTE) {
     const historyUri = `${mountRootUri(mount)}/${VERSION_HISTORY_ROUTE}`;
-    throw invalidUri(`Version history belongs to the document mount without /versions/N. Try read {"file_path":${JSON.stringify(historyUri)}}.`);
+    throw invalidUri(suggestCall('read', 'Version history belongs to the document mount without /versions/N',
+      { file_path: historyUri }, 'Read versions on the mount'));
   }
   const firstSegment = routeParts[0]!;
   const basis = BASIS_SET.has(firstSegment as ResourceBasis) ? firstSegment as ResourceBasis : undefined;

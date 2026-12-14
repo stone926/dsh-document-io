@@ -331,8 +331,8 @@ test('single-file and directory exports enforce three-layer separation, clean bo
   for (const [legacyArgs, pattern] of [
     [{ file_path: 'spec.docx', format: 'markdown', output_dir: 'x' }, /use output/],
     [{ file_path: 'spec.docx', format: 'markdown', output_path: 'x.md' }, /use output/],
-    [{ file_path: 'spec.docx', format: 'markdown', include_assets: false }, /use assets/],
-    [{ file_path: 'spec.docx', format: 'markdown', include_evidence: true }, /use evidence/],
+    [{ file_path: 'spec.docx', format: 'markdown', include_assets: false }, /Use assets \(boolean\)/],
+    [{ file_path: 'spec.docx', format: 'markdown', include_evidence: true }, /Use evidence \(boolean\)/],
   ]) {
     const res = await h.call('export', legacyArgs);
     assert.equal(res.isError, true);

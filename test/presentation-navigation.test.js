@@ -356,5 +356,5 @@ test('search handles invisible layout controls, markup boundaries, ruby, soft hy
   const unreadMiss = await search(workbook, '修订对照');
   assert.deepEqual(numbers(unreadMiss), []);
   assert.equal(unreadMiss.notes[0]?.code, 'SEARCH_UNREAD_SHEET_MATCH');
-  assert.match(renderNavigation(unreadMiss), /Sheet "修订对照" is not in this reading/u);
+  assert.match(renderNavigation(unreadMiss), /Unsearched sheet\. Read with range="修订对照"/u);
 });

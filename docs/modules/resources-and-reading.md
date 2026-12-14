@@ -33,8 +33,10 @@
 ## 模型可见的窗口文本
 
 - [footer.ts](../../src/presentation/footer.ts) 将续读参数渲染为单行 `Next: {...}`。连续正文和分组视图使用 `window.next`，单叶搜索和大纲将 `more.lines` 与续读地址及原 `find` 或 `view="outline"` 组合。JSON 字符串内的行分隔符和方向控制字符使用 Unicode 转义，解码后保留原查询。
-- [view-address.ts](../../src/presentation/view-address.ts) 为根正文打印固定版本的 `root`。其他分组用 `base` 标出同一版本，`Source` 给出叶相对路径，版本清单使用挂载级绝对地址。多页正文在标题标明总页数。空结果按页、幻灯片及原因汇总，范围保留选区缺口。单个工作表或选区保留工作表名、编号与矩形坐标。
-- [view-window.ts](../../src/presentation/view-window.ts) 按当前交付行与单元选择注记。空命中使用实际查询范围，越界行与无命中分开表示。各页完成局部预算选择后，[notes.ts](../../src/presentation/notes.ts) 合并同类单元注记并保留适用的页号和计数。图形与无文字提示覆盖同一页时共用读图动作。[image-guidance.ts](../../src/presentation/image-guidance.ts) 从实际页号中去除已交付且分辨率足够的图像，按默认建议上限、配置上限及宿主单消息图片数的最小值生成页选参数。
+- [view-address.ts](../../src/presentation/view-address.ts) 为根正文打印固定版本的 `root`。其他分组用 `base` 标出同一版本，`Source` 给出叶相对路径，版本清单使用挂载级绝对地址。多页读数在标题标明总页数，规范的页面和幻灯片正文可使用默认指向 `reading.txt` 的 `pages/N`、`slides/N` 短地址。空结果按单元与原因汇总，范围保留选区缺口。工作表选区保留名称、编号与矩形坐标。
+- [view-window.ts](../../src/presentation/view-window.ts) 按实际交付行选择注记，区分越界行与无命中。各叶完成局部预算选择后，[view-hints.ts](../../src/presentation/view-hints.ts) 把相同路径结构和摘要的导航入口、各页数量相同的诊断入口合并为路径模板和确切编号集合。单个入口使用具体地址。
+- [notes.ts](../../src/presentation/notes.ts) 依据单元类型、风险及参数聚合同类问题。PDF 大图覆盖页共用稀疏文字说明，覆盖率齐全时给出同一数值或最小至最大值。页内标记保留各页覆盖率和图片地址。多种字符解码问题按实际共同出现的页面合并。
+- [note-lines.ts](../../src/presentation/note-lines.ts) 保留每种原因的影响范围。[image-guidance.ts](../../src/presentation/image-guidance.ts) 从实际单元编号中排除会话内分辨率足够的图片，合并余下范围，按默认建议上限、插件配置及宿主单次图片上限的最小值给出一条 `view="image"` 建议。超出上限时标明首批。供阅读的位置摘要和可执行页选分别生成。
 - [repetitions.ts](../../src/presentation/repetitions.ts) 处理未指定 `lines`、`pages` 和 `limit` 的整篇默认正文窗口。演示文稿以 `contentLayer="notes"` 的完整连续块为单位，逐行比较同一窗口内不同幻灯片的备注。PDF 使用精确页跨度、`PDF_NO_NATIVE_TEXT` 与规范页标记共同定位仅有页号和 `[visual-only page]` 的连续页面。首份保留，后续范围在引用更短时显示原行号与对应位置。折叠的演讲者备注同时给出展开该段的 `lines` 参数。窗口行预算和续读位置取自展开的行序列。
 - `docio-text.lines` 保存展开内容。`repetitions[]` 用 `startLine`、`endLine` 和 `originalLine` 描述重复区间及其在当前响应里的首份起点。结果校验和渲染复核范围、原文逐行相等性或成对的规范页标记。显式行窗、选页、搜索和大纲按对应的叶行号交付。
 
@@ -49,14 +51,14 @@
 | 单元 `TextUnits` | `kind` (`page`/`slide`/`sheet`/`section`), `total`, `spans`, `exact` | 标识窗口所处的文档单元范围及大纲起点 |
 
 - `resource-projection.ts` 在长行折行时同步重映射块、单元跨度和引用行号；`resource-index.ts` 在紧凑 `source-map.json` 中透传合并块的 `mergedBlockIds` 与联合外包框。
-- `resource-window.ts` 生成 `WindowCandidate`，按内部起始行、`limit` 和 `readMaxBytes` 截取正文行、附带跨表格/工作表续读表头上下文、由 `presentation/window.ts` 生成下一次续读的 `window.next.file_path` 与 `window.next.lines`（`"N-"`）；整篇阅读窗口中，`presentation/notes.ts` 将同一告警码、同一单元类型且参数一致的跨单元（`page` / `slide` / `section`）注记聚合为带页码范围的单条注记（同时保留 PDF 单页多原因解码摘要），并在 `view="image", pages="..."` 建议中保持合法页选上限。
+- `resource-window.ts` 生成 `WindowCandidate`，按内部起始行、`limit` 和 `readMaxBytes` 截取正文行，附带跨表格或工作表续读的表头上下文。`presentation/window.ts` 生成下一次续读的 `window.next.file_path` 与 `window.next.lines`。单叶正文、搜索和大纲共享注记选择与动作合并逻辑。
 - `readNavigation` 为 `find` 搜索与 `view="outline"` 提供冻结叶全行序列、单元跨度与标题起点；字面搜索做 NFKC 与大小写折叠、跨行软连接、PDF 软连字符及电子书注音双匹配，命中行保持原行号。
 
 [diagnostic-text.ts](../../src/diagnostic-text.ts) 在问题清单中保留每个位置和代码。相同代码的逐字相同解释在引用更短时指向首份解释的行号。页码已列在位置中时，正文里的同一物理页前缀省略。已在导航区显示的诊断地址只列一次，结构化问题记录保留完整消息。
 
 ## PDF 原生文字管线
 
-- [pdf-worker.ts](../../src/pdf-worker.ts) 使用 PDFium 读取文字与几何，沿源内容流核对 `/ActualText`、`/ToUnicode`、实际字体与编码。有效的范围替代文字优先于该范围的字形读值。普通 PDFium 文本以引擎读值进入严谨模式，异常码和可定位的编码矛盾使用对应的源位置、字体程序及绘制编码调查。相关位置的风险进入现有的诊断与源映射。
+- [pdf-worker.ts](../../src/pdf-worker.ts) 使用 PDFium 读取文字与几何，沿源内容流核对 `/ActualText`、`/ToUnicode`、实际字体与编码。有效的范围替代文字优先于该范围的字形读值。普通 PDFium 文本以引擎读值进入严谨模式，异常码和可定位的编码矛盾使用对应的源位置、字体程序及绘制编码调查。符号 TrueType 字体在实际字符码缺少映射时按需检查内嵌 Unicode cmap。部分有效的映射逐码生效，未决位置在读数中以原码标记表示，并写入诊断和源映射。
 - [pdf-native-inline-order.ts](../../src/pdf-native-inline-order.ts) 依据横向基线、字号、文字对象内的字形顺序和字形间距，重排跨对象错序的中文行。下划线可出现在中西文混排标识中。全角标点墨迹较窄时以相邻字形起点的距离核对字宽，重排结果保留各段的 UTF-16 源范围。
 - 默认路径读取达到 `pdfFirstPageThreshold`（默认 300 页，0 关闭）且处于 `maxDocumentPages` 范围的 PDF 时，宿主先检查页数，再按页读取。每个默认窗口最多 `pdfWindowPages` 页（默认 2），续读参数记录 `pages="1-"` 和版本化位置。显式行号与全书搜索、大纲使用全文行号。同一窗口的页面共享[输入快照](storage-and-lifecycle.md)，每个单页任务在[子进程](worker-and-parsing.md)中校验源摘要并取得独立解析状态。
 - [pdf-native-structure.ts](../../src/pdf-native-structure.ts) 从已解析的 PDF 目录和物理页字典提取书签、命名目标、批注、回复、链接与表单，受 `maxPdfStructureNodes`、`maxPdfStructureDepth`、`maxPdfStructureBytes` 限制。密码字段显示占位符。页索引与大纲将已解析的书签绑定到物理页。单页读取也发布文档级结构，`bookmarks.txt`、`forms.txt`、`comments.txt`、`links.txt` 和 `structure.json` 复用同一份记录。后三种文本字段可按页读取。结构检索使用对应叶的行号。交叉引用按对象号、偏移和代号核验，空闲链表头（对象 0）的代号仅作占位。目录解析不可用、页数不一致或达到结构预算时，字段读取和检索显示范围不完整的提示。

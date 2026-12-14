@@ -136,8 +136,7 @@ test('touchpoint 5: categorized error hints produce actionable Try read JSON cal
     () => parseReadRequest({ file_path: 'docio://deck.pptx/versions/2/embedded/Forecast.xlsx' }, caps),
     err => err.code === 'INVALID_ARGS'
       && err.message.includes('embedded documents belong to the mount before /versions/')
-      && err.message.includes('docio://deck.pptx/versions/2/embedded-documents/index.txt')
-      && err.message.includes('docio://deck.pptx/embedded/Forecast.xlsx'),
+      && err.message.endsWith('Try read {"file_path":"docio://deck.pptx/versions/2/embedded-documents/index.txt"}'),
   );
 
   assert.throws(

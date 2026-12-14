@@ -7,6 +7,8 @@ import { lineRange, type LineExtent } from './reading-facts.js';
 import type { ParseMetadata } from './service-types.js';
 import { isWorkbook } from './document-formats.js';
 
+export const EXPORT_ORIGINAL = 'Use export with format="original"';
+
 export const escapeHtml = (value: unknown) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
 export const split = (value: string | undefined) => value ? value.replace(/\n$/, '').split('\n') : [];

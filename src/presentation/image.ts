@@ -2,7 +2,7 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import { AttachmentId } from '@deepseek-ai/dsh-attachment';
 import type { ImageReadItem, ImageReadResult } from '../resource-types.js';
 import { escapeLine, quote } from './escape.js';
-import { noteText } from './notes.js';
+import { formatNoteLines } from './note-lines.js';
 import { displayResourceRoot, sourceChangeNotes } from './header.js';
 
 function relativeResource(uri: string, root: string): string {
@@ -32,14 +32,24 @@ function unitTotalLabel(value: ImageReadResult): string {
   return ` of ${value.unitTotal} page${value.unitTotal === 1 ? '' : 's'}`;
 }
 
-function docioImageHeaderText(value: ImageReadResult): string {
+// Uniform page batches describe their shared provenance and size once.
+function pageBatch(value: ImageReadResult) {
+  const first = value.images[0];
+  if (value.images.length < 2 || !first || !value.unitTotal) return;
+  const { unitKind } = first.label;
+  if (unitKind !== 'page' && unitKind !== 'slide') return;
+  if (!value.images.every(({ label }) => label.unitKind === unitKind && label.evidence === 'rendered page'
+    && label.total === value.unitTotal && label.index !== undefined && !label.range && !label.sheet)) return;
+  const { width, height } = first.image;
+  const uniform = value.images.every(({ image }) => image.width === width && image.height === height);
+  return { unitKind, dimensions: uniform ? `, ${width}x${height} px each` : '' };
+}
+
+function docioImageHeaderText(value: ImageReadResult, batch: ReturnType<typeof pageBatch>): string {
   const header = value.images.length === 1
     ? itemDescription(value.images[0]!, true, value.dpi)
-    : `(${escapeLine(value.source.format)} rendered ${value.images.length} images${unitTotalLabel(value)}${value.dpi !== undefined ? ` at ${value.dpi} DPI` : ''}; root ${displayResourceRoot(value)})`;
-  const notes = value.notes.flatMap(note => {
-    const text = noteText(note);
-    return text ? ['(Note: ' + escapeLine(text) + ')'] : [];
-  });
+    : `(${escapeLine(value.source.format)} rendered ${value.images.length}${batch ? '' : ' images'}${unitTotalLabel(value)}${batch?.dimensions ?? ''}${value.dpi !== undefined ? ` at ${value.dpi} DPI` : ''}; root ${displayResourceRoot(value)})`;
+  const notes = formatNoteLines(value.notes, { image: true }).map(line => escapeLine(line));
   const envelope = [
     '<path>' + escapeLine(value.source.displayPath, { embedded: true }) + '</path>', '<type>image</type>',
     '<content>', ...sourceChangeNotes(value), header, ...notes, '</content>',
@@ -67,13 +77,17 @@ function imageBlock(item: ImageReadItem): ContentBlock {
 }
 
 export function docioImageContent(value: ImageReadResult): ContentBlock[] {
-  const blocks: ContentBlock[] = [{ type: 'text', text: docioImageHeaderText(value) }];
+  const batch = pageBatch(value);
+  const blocks: ContentBlock[] = [{ type: 'text', text: docioImageHeaderText(value, batch) }];
   if (value.images.length === 1) {
     blocks.push(imageBlock(value.images[0]!));
     return blocks;
   }
   for (const item of value.images) {
-    const line = itemDescription(item, false, undefined, relativeResource(item.resourceUri, value.root));
+    const route = relativeResource(item.resourceUri, value.root);
+    const size = batch && !batch.dimensions ? `, ${item.image.width}x${item.image.height} px` : '';
+    const line = batch ? `(${batch.unitKind} ${item.label.index}${size}; ${escapeLine(route)})`
+      : itemDescription(item, false, undefined, route);
     if (/[\r\n\u2028\u2029]/u.test(line)) {
       throw new TypeError('Image presentation contains an unescaped line boundary.');
     }

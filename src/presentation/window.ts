@@ -9,7 +9,7 @@ import { notesInWindow, readingNotes, renderNotes, selectNotes } from './notes.j
 import { headerDisclosure, type SeenNotice } from './disclosed.js';
 import { planRepetitions } from './repetitions.js';
 import type { ImageGuidance } from './image-guidance.js';
-import { relatedInWindow, renderExplore, renderRelated, selectExplore, selectRelated } from './related.js';
+import { relatedInWindow, renderExplore, renderRelated, selectExplore, selectRelated, undisclosedExplore } from './related.js';
 import {
   assertEnvelope, contextIntro, envelopeBytes, escapeReadingLine, fitPrefix, linePrefixBytes, numberedLineBytes,
   readingPreamble, selectMerges, shouldOmitHeader, textEnvelope, type Envelope,
@@ -99,6 +99,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
   const showHeader = documentReading && (options.disclosure ? options.disclosure.header : baseDisclose);
   const showExplore = documentReading ? (options.disclosure ? options.disclosure.explore : baseDisclose)
     : offset === 1 && !!candidate.explore?.length;
+  const explore = showExplore ? undisclosedExplore(candidate, options.disclosure?.seenNotice) : [];
   const showNotes = documentReading && (options.disclosure ? options.disclosure.notes : baseDisclose);
   const showFormulaLegend = options.disclosure?.formulaLegend ?? (documentReading ? showNotes : true);
   const headerState = headerDisclosure(candidate, documentReading && !showHeader && !showNotes, options.disclosure?.seenNotice);
@@ -146,7 +147,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
     const relatedOverflow = renderRelated(root, [], eligibleRelated.length);
     const mayOmitHeader = shouldOmitHeader({
       ...bare,
-      explore: showExplore && !compact ? candidate.explore : undefined,
+      explore: showExplore && !compact ? explore : undefined,
       notes: eligibleNotes,
       related: eligibleRelated,
       omitted: { notes: 0, related: 0, diagnostics: showNotes ? pool.diagnostics : 0, diagnosticsRoute },
@@ -156,7 +157,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
     const reservedCharacters = [header, intro, relatedOverflow]
       .reduce((sum, line) => sum + (line ? 1 + codePointLength(line) : 0), changeLength);
     const pickedExplore = showExplore && !compact
-      ? selectExplore(candidate.explore, Math.max(0, preambleLimit - reservedCharacters))
+      ? selectExplore(explore, Math.max(0, preambleLimit - reservedCharacters))
       : [];
     const exploreLine = renderExplore(pickedExplore);
     const exploreCharacters = exploreLine ? 1 + codePointLength(exploreLine) : 0;

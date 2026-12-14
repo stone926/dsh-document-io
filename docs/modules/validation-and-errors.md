@@ -32,4 +32,4 @@ PDF 行映射校验从物理行重放字符恢复、拼接、行内样式与折�
   - `DOCUMENT_*` / `INVALID_ARGS` / `MODEL_DOES_NOT_SUPPORT_IMAGES` → `HostDocumentError`（保留 `diagnosticDTO`、`retryClass`、`recovery`、`residualPath` 等结构化字段）
   - 宿主原生 `HarnessError` / `FS_*` → 原样透传
   - 其余异常 → `HostDocumentError('DOCUMENT_INTERNAL')`
-- **模型可见消息格式（`presentation/error.ts`）**：单个物理行、`<= 600` 码点（经 `escapeLine` 与 `truncateEscaped` 处理，不在转义序列中间截断），主体句子后按优先级附至多一条提示：安全校验后的 `Try read {JSON}.` → 重试或缩小选择器建议 → 用户操作提示。导出残留目录时附加残留提示，路径仅保留在 `residualPath`。
+- [presentation/error.ts](../../src/presentation/error.ts) 将宿主错误投影为最多 600 个码点的单行消息。`escapeLine` 与 `truncateEscaped` 保持转义单元完整。主体后按恢复调用、重试建议、用户操作的优先顺序选取一条提示。[diagnostic-text.ts](../../src/diagnostic-text.ts) 为参数错误选择一份完整的 `Try read` 或 `Try export` JSON，过长时给出操作说明。图像请求指向插图文字资源时优先定位对应图片。导出残留提示的路径保存在 `residualPath`。

@@ -16,6 +16,7 @@ import { SingleFlight } from './cache.js';
 import { DocumentError, aborted, isSourceFailure } from './errors.js';
 import { presentationPictures, readRegisteredImage, storePresentationPictures } from './presentation-picture-storage.js';
 import { documentField, fieldReading } from './document-fields.js';
+import { suggestCall } from './diagnostic-text.js';
 import { WordResources } from './word-resources.js';
 import { ensurePdfFigure, pdfFigurePage } from './pdf-figure-resources.js';
 import { PdfResources } from './pdf-resources.js';
@@ -27,7 +28,7 @@ import { inspectOriginalImage } from './original-image.js';
 import { attachmentMediaType } from './image-delivery.js';
 import { freezeEbookBody } from './ebook-body-storage.js';
 import { freezeEbookEvidence } from './ebook-evidence.js';
-import { alert, asText, fail, label, positive } from './resource-projection-utils.js';
+import { alert, asText, EXPORT_ORIGINAL, fail, label, positive } from './resource-projection-utils.js';
 import {
   backendIdentity, bindResource, READING_VERSION, resolveResource,
   pageImageIndex, slideReadingIndex, sourceDto, worksheetImageSelection,
@@ -94,15 +95,18 @@ function imageAlerts(metadata?: ImageMetadata) {
   alerts.push(...(metadata?.warnings ?? []).map(message => alert('RENDER_WARNING', message)));
   if (metadata?.sourceSlideHidden && metadata.page !== undefined) {
     alerts.push(alert('SOURCE_SLIDE_HIDDEN', 'The source presentation marks this slide hidden.', 'info',
-      { source: `slides/${metadata.page}`, params: { slide: metadata.page } }));
+      { unit: { kind: 'slide', index: metadata.page }, source: `slides/${metadata.page}` }));
   }
   const preparation = metadata?.worksheetRenderPreparation;
   if (preparation?.schema === WORKSHEET_REVEAL_SCHEMA) {
     const { hiddenSheetRevealed, revealedRowRecords: rows, revealedColumnSpans: columns,
       defaultRowsHidden, defaultColumnsHidden, worksheetFilterRemoved } = preparation;
     if (hiddenSheetRevealed || rows || columns || defaultRowsHidden || defaultColumnsHidden || worksheetFilterRemoved) {
+      const sheet = metadata?.selection?.sheet;
       alerts.push(alert('WORKSHEET_HIDDEN_CONTENT', 'The worksheet image includes saved hidden content.', 'info', {
-        params: { visibility: metadata?.worksheetVisibility ?? 'visible', rows, columns, defaultRowsHidden, defaultColumnsHidden, worksheetFilterRemoved },
+        ...(sheet && { source: sheet }),
+        params: { ...(sheet && { sheet }), visibility: metadata?.worksheetVisibility ?? 'visible',
+          rows, columns, defaultRowsHidden, defaultColumnsHidden, worksheetFilterRemoved },
       }));
     }
   }
@@ -501,7 +505,7 @@ export class DocumentResources {
     if (route === `original.${state.format}`) {
       return project(state, route, {
         type: 'text',
-        lines: [`Original ${state.format.toUpperCase()} source bytes; use export with format="original" to save the unchanged file.`],
+        lines: [`Original ${state.format.toUpperCase()} source bytes. ${EXPORT_ORIGINAL}`],
         selection: `original ${state.format} bytes`,
         representation: 'original-source-handle-v5',
         references: [],
@@ -554,10 +558,12 @@ export class DocumentResources {
       const notesMatch = presentation ? /^slides\/([1-9]\d*)\/notes\.txt$/.exec(route) : null;
       if (notesMatch) {
         const root = resourceUri(state.alias ?? state.mount, '', bound.useStableAlias ? undefined : bound.version);
-        fail('RESOURCE_NOT_FOUND', `Slide ${notesMatch[1]} has no speaker notes resource in this revision. Try read {"file_path":${JSON.stringify(`${root}/index.txt`)}}.`);
+        fail('RESOURCE_NOT_FOUND', suggestCall('read', `Slide ${notesMatch[1]} has no speaker notes in this revision`,
+          { file_path: `${root}/index.txt` }, 'See index.txt'));
       }
       const root = resourceUri(state.alias ?? state.mount, '', bound.useStableAlias ? undefined : bound.version);
-      fail('RESOURCE_NOT_FOUND', `The resource "${route}" has not been registered for this revision. Try read {"file_path":${JSON.stringify(`${root}/index.txt`)}}.`);
+      fail('RESOURCE_NOT_FOUND', suggestCall('read', `Unknown resource "${route}" in this revision`,
+        { file_path: `${root}/index.txt` }, 'See index.txt'));
     }
     if (resource.type === 'image') fail('RESOURCE_TYPE_MISMATCH', 'This resource is not a text view.');
     if (route !== 'reading.txt' || presentation) this.registry.verify(resource);

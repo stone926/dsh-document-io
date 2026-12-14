@@ -464,7 +464,7 @@ test('image and export messages escape source boundaries and replay the committe
     { code: 'WORKSHEET_HIDDEN_CONTENT', severity: 'info', scope: 'document', params: {
       visibility: 'veryHidden', rows: 2, columns: 1, defaultRowsHidden: true, defaultColumnsHidden: false, worksheetFilterRemoved: true,
     } },
-    { code: 'SOURCE_SLIDE_HIDDEN', severity: 'info', scope: 'document', params: { slide: 2 } },
+    { code: 'SOURCE_SLIDE_HIDDEN', severity: 'info', scope: 'unit', unit: { kind: 'slide', index: 2 } },
   ];
   assertSupportedJsonSchema(readV5Schema);
   assertSupportedJsonSchema(exportV6Schema);

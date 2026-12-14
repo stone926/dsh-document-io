@@ -142,7 +142,7 @@ test('presentCall, isConcurrencySafe, cross-tool argument guidance, and unavaila
     [{ file_path: 'a.pdf', view: 'image' }, /applies only to read/],
     [{ file_path: 'a.pdf', lines: '1-' }, /applies only to read/],
     [{ file_path: 'a.pdf', format: 'pdf' }, /applies only to export/],
-    [{ file_path: 'a.pdf', page: 1 }, /use pages/],
+    [{ file_path: 'a.pdf', page: 1 }, /Use pages="1"/],
   ]) {
     const res = await h.call('read_image', args);
     assert.equal(res.isError, true);

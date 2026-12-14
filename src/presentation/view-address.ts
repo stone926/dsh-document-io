@@ -3,6 +3,16 @@ import { isResourceRoute, parseResourceUri, resourceUri, VERSION_HISTORY_ROUTE }
 import type { ViewGroup } from '../view/result.js';
 import { resourcePart } from './header.js';
 
+// These two exact containers resolve to their reading.txt leaf. Keep the
+// address independent of any marker that happens to appear in the body.
+const PAGE_CONTAINER = /^(?:pages|slides)\/[1-9]\d*$/u;
+export function unitAddress(route: string, part: ViewGroup['part']): string | undefined {
+  if (!part || part.range || (part.kind !== 'page' && part.kind !== 'slide')) return;
+  const container = part.kind + 's/' + part.index;
+  if (route === container + '/reading.txt' && PAGE_CONTAINER.test(container)) return container;
+  return;
+}
+
 // The header names either the reading itself or the base for explicit leaves.
 // Keep these distinct so a filtered-out Source line cannot credit the root.
 export function viewAddress(source: SourceDto, groups: readonly ViewGroup[]) {
@@ -18,6 +28,10 @@ export function viewAddress(source: SourceDto, groups: readonly ViewGroup[]) {
     common,
     marker(group: ViewGroup) {
       if (root) return undefined;
+      if (common && group.file_path.startsWith(base + '/')) {
+        const short = unitAddress(group.file_path.slice(base.length + 1), group.part);
+        if (short) return '(Source ' + short + ')';
+      }
       const { route } = parseResourceUri(group.file_path);
       const address = route === VERSION_HISTORY_ROUTE ? group.file_path : route;
       const label = common ? undefined : resourcePart({ source, route, part: group.part });
@@ -42,5 +56,6 @@ export function deliveredView(text: string) {
 
 export function deliveredRoute(line: string): string | undefined {
   const route = /^\(Source ([^,\s)]+)(?:, .*)?\)$/u.exec(line)?.[1];
+  if (route && PAGE_CONTAINER.test(route)) return route + '/reading.txt';
   return route && isResourceRoute(route) && route !== VERSION_HISTORY_ROUTE ? route : undefined;
 }

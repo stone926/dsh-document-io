@@ -197,7 +197,7 @@ test('P0-3: hidden worksheet search coverage is disclosed even after body read i
 
   const searchHidden = await callTool(agent, 'read', { file_path: 'hidden.xlsx', find: 'Forecast' });
   assert.equal(searchHidden.res.isError, false, searchHidden.text);
-  assert.match(searchHidden.text, /Sheet "Forecast" is not in this reading; read it explicitly with range="Forecast"/u);
+  assert.match(searchHidden.text, /Unsearched sheet\. Read with range="Forecast"/u);
 
   const searchMissing = await callTool(agent, 'read', { file_path: 'hidden.xlsx', find: 'NonExistentKeyword' });
   assert.equal(searchMissing.res.isError, false, searchMissing.text);
@@ -426,7 +426,7 @@ test('page searches summarize sparse empty runs and suggest only a runnable batc
     return reply;
   };
   const first = await read({ limit: 4 });
-  assert.match(first.text, /No extractable text on pages 1, 3, 5, 7, 9, 11, 13, 15 \+2 more/u);
+  assert.match(first.text, /No extractable text on pages 1,3,5,7,9,11,13,15,17,19/u);
   assert.match(first.text, /view="image", pages="1,3"/u);
   assert.doesNotMatch(first.text, /image read required|scan\/no-text|pages without text layer/u);
   const pages = '1,3,5,7,9,11,13,15,17,19';
@@ -455,8 +455,8 @@ test('page searches summarize sparse empty runs and suggest only a runnable batc
   assert.doesNotMatch(outside.text, /No matches|view="image"|Known losses/u);
   const mixed = await read({ pages: '1-5', find: 'body' });
   assert.match(mixed.text, /view, 19 pages; base/u);
-  assert.match(mixed.text, /\(Source pages\/2\/reading\.txt\)/u);
-  assert.match(mixed.text, /\(Source pages\/4\/reading\.txt\)/u);
+  assert.match(mixed.text, /\(Source pages\/2\)/u);
+  assert.match(mixed.text, /\(Source pages\/4\)/u);
   assert.match(mixed.text, /pages="5"/u);
   for (const n of [1, 3, 5]) assert.ok(mixed.text.includes('(No matches on page ' + n + ')'));
   const short = await read({ pages: '1,3,5', lines: '1-2', limit: 2 });
@@ -513,7 +513,7 @@ test('image context deduplication suppresses redundant image suggestions only fo
 
   const wholeAfterPage2 = await callTool(agentA, 'read', { file_path: 'scans.pdf' });
   assert.equal(wholeAfterPage2.res.isError, false, wholeAfterPage2.text);
-  assert.match(wholeAfterPage2.text, /No extractable text on pages 2, 4 \(2 of 4\); read with view="image", pages="4"\)/u);
+  assert.match(wholeAfterPage2.text, /No extractable text on pages 2,4 \(2 of 4\) - view="image", pages="4"\)/u);
   assert.doesNotMatch(wholeAfterPage2.text, /Physical page 2 image/u);
 
   // 4. Explicit image request for page 2 still delivers the image on demand.

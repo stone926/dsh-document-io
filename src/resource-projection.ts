@@ -65,12 +65,12 @@ function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof proje
     const resume = shownRows > 0 && body.length < grid.lines.length ? `; rest at lines="${body.length + 1}-"` : '';
     attributes.push(shownRows ? `rows 1-${shownRows} of ${rows} shown${resume}` : `0 of ${rows} rows shown`);
   }
-  if (reconstructed) attributes.push('rows inferred from positioned content', ...(slide ? [`inspect slides/${slide}/image.png`] : []));
+  if (reconstructed) attributes.push('rows inferred from positioned content');
   else if (unverified) attributes.push('structure unverified');
   if (formulaOverlay && slide) attributes.push(formulaOverlay + ' positioned ' + (formulaOverlay === 1 ? 'formula outside' : 'formulas outside') + ' the grid');
   if (table.visualOverlays?.length) attributes.push('positioned drawing overlays');
   if (table.overlappingTables?.length) attributes.push('overlaps another table');
-  if ((formulaOverlay || visualOverlay) && slide) attributes.push(`inspect slides/${slide}/image.png`);
+  if ((reconstructed || formulaOverlay || visualOverlay) && slide) attributes.push(`inspect slides/${slide}/image.png`);
   if (table.visualOnly) attributes.push('visual only');
   if (imageCells) attributes.push(`${imageCells} image cell${imageCells === 1 ? '' : 's'}`);
   return { marker: `[table ${route}; ${attributes.join('; ')}]`, body, hasPath: true };

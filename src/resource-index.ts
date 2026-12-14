@@ -248,7 +248,7 @@ export function buildWorkbookIndex(
   );
   lines.push('[Explore & Provenance]');
   if (hasFormulas && !prefix) {
-    lines.push('- Recalculate formulas: recalculated/reading.txt (or pass recalculate=true)');
+    lines.push('- Recalculate formulas: recalculated/reading.txt');
     addRef('recalculated/reading.txt', 'Recalculated workbook', 'text', lines.length);
   }
   lines.push(`- Coverage & truncation audit: ${prefix}audit.json | Full IR: ${prefix}data.json | Issues: ${prefix}issues.txt | Diagnostics: ${prefix}diagnostics.json`);
@@ -260,7 +260,7 @@ export function buildWorkbookIndex(
     lines.push('- Conversion/embedding provenance: provenance.json');
     addRef('provenance.json', 'Workbook provenance', 'data', lines.length);
   }
-  lines.push(`[Worksheets] (read via ${prefix}sheets/<N>/reading.txt or pass range="<sheet name>" on root URI)`);
+  lines.push(`[Worksheets] (${prefix}sheets/<N>/reading.txt)`);
   for (let i = 0; i < sheets.length; i++) {
     const sheet = sheets[i]!;
     const idx = i + 1;
@@ -482,14 +482,14 @@ export function buildPdfIndex(
     }
     lines.push('- PDF navigation and annotation records — structure.json');
     addRef('structure.json', 'PDF navigation and annotations', 'data', lines.length);
-    if (structure.incomplete) lines.push('[Partial PDF structure: some records were unavailable or exceeded the inspection budget.]');
+    if (structure.incomplete) lines.push('[Partial PDF structure. Records unavailable or inspection limit reached]');
     if (structure.bookmarks.length) lines.push('[Bookmarks]');
     for (const item of structure.bookmarks) {
       lines.push(bookmarkLine(item));
       if (item.page) addRef('pages/' + item.page + '/reading.txt', item.title, 'text', lines.length);
     }
   }
-  lines.push('[Pages] (text: pages/<N>/reading.txt | visual: pages/<N>/image.png or view="image", pages="<N>")');
+  lines.push('[Pages] (images: pages/<N>/image.png)');
   for (const entry of pageIndex.pages) {
     const diag = byPage.get(entry.page);
     const pageAlerts = diag?.alerts ?? [];
@@ -508,10 +508,10 @@ export function buildPdfIndex(
     if (entry.images?.length) notes.push(entry.images.length + ' image(s) — pages/' + entry.page + '/figures/index.txt');
     if (rebuiltTables) notes.push(`${rebuiltTables} ruled table${rebuiltTables === 1 ? '' : 's'}`);
     if (noText) {
-      notes.push(`[NO NATIVE TEXT] -> read pages/${entry.page}/image.png`);
+      notes.push(`[NO NATIVE TEXT] pages/${entry.page}/image.png`);
     } else if (visualGraphics) {
       const pct = visualGraphics.params?.percent;
-      notes.push(`visual graphics outside text${pct ? ` (${pct}% area)` : ''} -> verify pages/${entry.page}/image.png`);
+      notes.push(`graphics outside text${pct ? ` (${pct}% area)` : ''} — pages/${entry.page}/image.png`);
     }
     const detail = notes.length ? ` | ${notes.join(' | ')}` : '';
     lines.push(`- Page ${entry.page}: lines ${entry.startLine}-${entry.endLine}${detail} | pages/${entry.page}/reading.txt`);

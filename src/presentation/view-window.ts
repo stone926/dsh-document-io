@@ -1,18 +1,20 @@
 import type { AdapterCaps } from '../config.js';
 import { DocumentError } from '../errors.js';
 import type { SourceChangeNotice } from '../resource-types.js';
-import type { WindowCandidate } from '../read-window-types.js';
+import type { ReadingNote, WindowCandidate } from '../read-window-types.js';
 import { continuation, type Position, type ViewPlan, type WindowRequest } from '../view/plan.js';
 import { project, type ViewLine } from '../view/project.js';
 import type { ViewResources, TextLeaf } from '../view/resources.js';
 import type { ViewGroup, ViewResult } from '../view/result.js';
-import { FORMULA_LEGEND_NOTE_CODE, readingNotes, notesInWindow, selectNotes, renderNotes, sharedPageNotes } from './notes.js';
+import { FORMULA_LEGEND_NOTE_CODE, readingNotes, notesInWindow, selectNotes } from './notes.js';
+import { renderViewHints, type ViewHints } from './view-hints.js';
 import { conversionNotice } from './disclosed.js';
 import { WORD_LAYOUT_FIELD } from './header.js';
 import { needsWordLayoutNote } from '../word-image-routes.js';
-import { renderExplore, selectRelated, relatedInWindow, renderRelated } from './related.js';
+import { selectRelated, relatedInWindow, renderRelated, undisclosedExplore } from './related.js';
 import { fitReadingExcerpt } from './excerpt.js';
 import { escapeReadingLine, numberedLineBytes } from './text.js';
+import { unitAddress } from './view-address.js';
 import { renderView } from './view.js';
 import type { DocumentDisclosureFlags } from './window.js';
 
@@ -47,9 +49,11 @@ function intersects(lines: readonly ViewLine[], { start, end }: { start: number;
   return lo < lines.length && lines[lo]!.number <= end;
 }
 
-type PageNotes = Map<ViewGroup, ReturnType<typeof selectNotes>>;
+function sharedKey({ code, params }: Pick<ReadingNote, 'code' | 'params'>): string {
+  return code === 'SEARCH_UNREAD_SHEET_MATCH' ? code + ':' + params?.sheet : code;
+}
 
-function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<string>, pages: PageNotes,
+function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<string>, hints: ViewHints,
   disclosure?: DocumentDisclosureFlags): ViewGroup {
   const { evidence } = draft;
   const group: ViewGroup = { file_path: draft.path, totalLines: draft.total, lines, notes: [] };
@@ -62,10 +66,9 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
     group.notes.push(note);
     shown.add(key);
   }
-  if (evidence.explore?.length && plan.operation.kind === 'text' && lines[0]?.number === 1) {
-    const explore = renderExplore(evidence.explore);
-    if (explore) once(route + ':explore', explore);
-  }
+  const explore = plan.operation.kind === 'text' && lines[0]?.number === 1 && !shown.has(route + ':explore')
+    ? undisclosedExplore(evidence, disclosure?.seenNotice) : [];
+  if (explore.length) shown.add(route + ':explore');
   if (needsWordLayoutNote(route, lines[0])) shown.add('layout');
   if (facts.converted) once('conversion', conversionNotice(facts.converted));
   if (facts.recalculated) once('recalculated', '(Recalculated values)');
@@ -77,22 +80,22 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
   const visible = units && { ...units, spans: units.spans.filter(s => selected({ start: s.startLine, end: s.endLine })) };
   const indices = new Set(visible?.spans.map(span => span.unit));
   const alerts = evidence.alerts.filter(alert => (lines.length || alert.code !== 'WORKSHEET_HIDDEN_CONTENT')
-    && !shown.has(alert.code) && (!alert.lines?.length || alert.lines.some(selected))
+    && !shown.has(sharedKey(alert)) && (!alert.lines?.length || alert.lines.some(selected))
     && (!alert.unit || alert.unit.kind !== visible?.kind || indices.has(alert.unit.index)));
   const pool = readingNotes({ ...evidence, alerts }, disclosure?.seenNotice);
   const page = part?.kind === 'page' || part?.kind === 'slide';
   const notes = notesInWindow(pool, { first, last, part, selected, showDocument: true,
     showFormulaLegend: disclosure?.formulaLegend !== false && !shown.has(FORMULA_LEGEND_NOTE_CODE),
     visibleImageUnits: page ? undefined : disclosure?.visibleImageUnits,
-    imageLimit: disclosure?.imageLimit,
+    imageLimit: page ? undefined : disclosure?.imageLimit,
     units: visible });
-  const picked = selectNotes(notes, pool.diagnostics, evidence.diagnosticsRoute);
-  for (const { code } of picked.notes) {
-    if (code === FORMULA_LEGEND_NOTE_CODE || code === 'SEARCH_SCANNED_SHEETS' || code === 'SEARCH_UNREAD_SHEET_MATCH') shown.add(code);
+  const picked = selectNotes(notes, pool.diagnostics, evidence.diagnosticsRoute, undefined, true, explore);
+  for (const note of picked.notes) {
+    if (note.code === FORMULA_LEGEND_NOTE_CODE || note.code === 'SEARCH_SCANNED_SHEETS'
+      || note.code === 'SEARCH_UNREAD_SHEET_MATCH') shown.add(sharedKey(note));
   }
-  if (page) pages.set(group, picked);
-  else group.notes.push(...renderNotes(picked.notes, picked.omitted));
-  if (!group.outside && facts.quality === 'known-loss' && !picked.notes.length) group.notes.push('(Known losses in this reading)');
+  const knownLoss = !group.outside && facts.quality === 'known-loss' && !picked.notes.length;
+  hints.set(group, { ...picked, explore: [...explore], knownLoss });
   if (references?.length) {
     const related = selectRelated(root, relatedInWindow(references, first, last, disclosure?.visibleImageRoutes, selected));
     const note = renderRelated(root, related.related, related.omitted);
@@ -148,7 +151,11 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
     if (lines.length || !pending) {
       drafts.push(groupOf(leaf, lines));
       slots += Math.max(1, lines.length);
-      if (leaf.kind === 'document' && lines.length) bytes += Buffer.byteLength(leaf.reading.route) + 24;
+      if (leaf.kind === 'document' && lines.length) {
+        const { route, part } = leaf.reading;
+        const short = unitAddress(route, part);
+        bytes += short ? Buffer.byteLength('(Source ' + short + ')\n') : Buffer.byteLength(route) + 24;
+      }
     }
     if (pending) break;
     const longPdf = leaf.kind === 'document' && leaf.reading.source.format === 'pdf' && caps.pdfFirstPageThreshold > 0
@@ -171,21 +178,20 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
   function assemble(take: number): ViewResult {
     const groups: ViewGroup[] = [];
     const shown = new Set<string>();
-    const pages: PageNotes = new Map();
+    const hints: ViewHints = new Map();
     let next = pending;
     for (const draft of drafts) {
       const size = Math.max(1, draft.lines.length);
-      if (take) groups.push(present(draft, draft.lines.slice(0, take), plan, shown, pages, options.disclosure));
+      if (take) groups.push(present(draft, draft.lines.slice(0, take), plan, shown, hints, options.disclosure));
       if (take < size) {
         next = { leaf: draft.index, line: draft.lines[take]?.number ?? 1 };
         break;
       }
       take -= size;
     }
-    const notes = sharedPageNotes([...pages.values()].map(picked => picked.notes),
-      { visibleImageUnits: options.disclosure?.visibleImageUnits, imageLimit: options.disclosure?.imageLimit ?? caps.maxReadImages });
+    const notes = renderViewHints(hints, { visibleImageUnits: options.disclosure?.visibleImageUnits,
+      imageLimit: options.disclosure?.imageLimit ?? caps.maxReadImages }, options.disclosure?.seenNotice);
     if (shown.has('layout')) notes.unshift('(' + WORD_LAYOUT_FIELD[0]!.toUpperCase() + WORD_LAYOUT_FIELD.slice(1) + ')');
-    for (const [group, picked] of pages) group.notes.push(...renderNotes(picked.notes, picked.omitted));
     return {
       kind: 'docio-view', schemaVersion: 6, path, ...(source && { source }), ...options.notice,
       mode: operation.kind, ...(resume.find && { find: resume.find }),

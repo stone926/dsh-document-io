@@ -17,6 +17,8 @@
 
 ## 正文投影、文档表格与资源路由
 
+[formula-legend.ts](../../src/formula-legend.ts) 区分保存缓存、转换副本与 Office 重算结果。整本图例提供 `recalculated/reading.txt`，单表或选区图例提供 `recalculate=true`。搜索结果中，连续命中行与同一字段的连续单行或单列单元格一一对应时，位置说明使用 A1 范围。其他命中保留各自的位置和字段。
+
 - [legacy-xls.ts](../../src/legacy-xls.ts) 依据 BIFF 的 `BOUNDSHEET` 类型和同版本子流 `BOF` 类型识别独立图表页。归一化元数据的 `sourceChartSheets` 记录名称与顺序，`takeWorkbookStructure` 对照转换后的工作表身份设置 `sourceChartSheet`。整本、选表和重算阅读保留图表数据并标注 `chart sheet`，普通工作表截图提示仅用于具备工作表坐标的对象。
 - [xlsx-drawings.ts](../../src/xlsx-drawings.ts) 分别记录绘图锚点 `range` 和可选的 `previewRange`。两格锚点按实际矩形生成图片地址。单格锚点依据 DrawingML 尺寸和偏移量，按 96 DPI、64×20 像素的名义单元格及一格边距计算估算预览区。显示时标为 `estimated preview`，选区相交检查与位置记录仍使用原始锚点。预览地址受工作表范围读图开关、表格边界和单元格数量预算约束。图片已有 `figureRoute` 时在图片清单中直接显示资源路径。
 - 系列数据完整的图表在标题行给出 `sheets/<N>/charts/<K>/grid.txt`。闭合选区的图表地址包含 `ranges/<A1>-<B2>/`，序号对应该选区中的绘图顺序。[workbook-resource-detail.ts](../../src/workbook-resource-detail.ts) 从冻结的单表证据读取系列。[office-chart-grid.ts](../../src/office-chart-grid.ts) 将列名与数据行投影为 `TableIR`，使用表格阅读与导出的同一套单元格处理函数。

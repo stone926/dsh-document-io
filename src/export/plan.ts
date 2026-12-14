@@ -1,3 +1,4 @@
+import { suggestCall } from '../diagnostic-text.js';
 import { extname } from 'node:path';
 import { DocumentError } from '../errors.js';
 import { MAX_TOOL_RENDER_DPI, MIN_RENDER_DPI, validToolDpi } from '../config.js';
@@ -5,6 +6,7 @@ import { isOfficeConversionFormat, isWord } from '../document-formats.js';
 import type { ResourceNodeLevel } from '../resource-uri.js';
 import {
   ALL_EXPORT_FORMATS,
+  SOURCE_FORMAT_HINT,
   conversionTargets,
   defaultAssetsEnabled,
   isExportFormat,
@@ -100,7 +102,7 @@ export function planExportOutput(
   if (supportsAssets(format)) {
     if (kind === 'file') {
       if (assetsInput === true) {
-        invalid('When output is a file path, pass an explicit directory path for assets (for example assets="docs/spec-assets") or omit it.');
+        invalid('For file output, set assets to a new directory path or omit it');
       }
       if (typeof assetsInput === 'string') {
         assetsEnabled = true;
@@ -108,7 +110,7 @@ export function planExportOutput(
       }
     } else {
       if (typeof assetsInput === 'string') {
-        invalid('Directory exports always store assets in <output>/assets; pass a boolean (true or false) or omit assets.');
+        invalid('For directory or managed output, assets must be a boolean');
       }
       assetsEnabled = assetsInput ?? defaultAssetsEnabled(format, options.sourceFormat);
     }
@@ -122,7 +124,7 @@ export function planExportOutput(
   let evidenceExternalDir: string | undefined;
   if (kind === 'file') {
     if (evidenceInput === true) {
-      invalid('When output is a file path, pass an explicit directory path for evidence (for example evidence="audit/evidence") or omit it.');
+      invalid('For file output, set evidence to a new directory path or omit it');
     }
     if (typeof evidenceInput === 'string') {
       evidenceEnabled = true;
@@ -130,7 +132,7 @@ export function planExportOutput(
     }
   } else {
     if (typeof evidenceInput === 'string') {
-      invalid('Directory exports always store evidence in <output>/evidence; pass a boolean (true or false) or omit evidence.');
+      invalid('For directory or managed output, evidence must be a boolean');
     }
     evidenceEnabled = evidenceInput === true;
   }
@@ -160,7 +162,7 @@ export function validateExportOptions(input: ExportRequestInput): { format: Expo
   }
   if (!isExportFormat(input.format)) {
     if (input.format === 'source') {
-      invalid('format="source" has been replaced: use format="original" for raw source bytes or format="xml" for Word object XML.');
+      invalid(SOURCE_FORMAT_HINT);
     }
     invalid(`format must be one of ${choices}`);
   }
@@ -196,13 +198,10 @@ export function validateExportOptions(input: ExportRequestInput): { format: Expo
   if (input.isResourceUri && input.nodeLevel !== 'A' && (input.pages !== undefined || input.sheet !== undefined || input.range !== undefined)) {
     const selector = input.pages !== undefined ? 'pages' : input.sheet !== undefined ? 'sheet' : 'range';
     const noun = input.nodeLevel === 'B' ? 'unit' : 'leaf';
+    const reason = `${selector} cannot be combined with a ${noun} URI`;
     if (input.range !== undefined && input.sheet === undefined) {
-      const hint = input.rootUri
-        ? `; pass both sheet and range on root URI ${JSON.stringify(input.rootUri)} (with range=${JSON.stringify(input.range)})`
-        : '';
-      invalid(`${selector} cannot be combined with a ${noun} URI${hint}.`);
+      invalid(reason + '. Pass both sheet and range on the document root');
     }
-    let hint = '';
     if (input.rootUri) {
       const suggested: Record<string, unknown> = { file_path: input.rootUri, format };
       if (typeof input.pages === 'string' && input.pages.trim()) suggested.pages = input.pages;
@@ -213,9 +212,9 @@ export function validateExportOptions(input: ExportRequestInput): { format: Expo
       if (typeof input.output === 'string' && input.output.trim()) suggested.output = input.output;
       if (typeof input.assets === 'boolean' || (typeof input.assets === 'string' && input.assets.trim())) suggested.assets = input.assets;
       if (typeof input.evidence === 'boolean' || (typeof input.evidence === 'string' && input.evidence.trim())) suggested.evidence = input.evidence;
-      hint = ` Try export ${JSON.stringify(suggested)}.`;
+      invalid(suggestCall('export', reason, suggested, 'Use selectors on the document root'));
     }
-    invalid(`${selector} cannot be combined with a ${noun} URI.${hint}`);
+    invalid(reason);
   }
 
   if (input.sourceFormat) {

@@ -2,14 +2,14 @@ import { wordMediaResource } from './office-media-resources.js';
 import { chartGrid } from './office-chart-grid.js';
 import { documentField } from './document-fields.js';
 import { commentHeader, wordFields } from './office-field-readings.js';
-import { diagnosticWriter } from './diagnostic-text.js';
+import { diagnosticText, diagnosticWriter } from './diagnostic-text.js';
 import { escapeHtml } from './resource-projection-utils.js';
 import { DocumentError } from './errors.js';
 import { describeFontPuaConflict } from './font-pua-diagnostics.js';
 import { isFontPuaConflict } from './font-pua-policy.js';
 import { jsonLines } from './resource-payloads.js';
 import { JsonArray } from './virtual-json-lines.js';
-import { escapeLine } from './line-escape.js';
+import { escapeLine, jsonLine } from './line-escape.js';
 import type { LineBlock } from './grid-types.js';
 import { emptyReadingImpact } from './reading-semantics.js';
 import { lineRange, mergeRanges } from './reading-facts.js';
@@ -431,7 +431,12 @@ function dataFor(object: WordObject, ctx: Context) {
 function recovery(object: WordObject, ctx: Context) {
   const routes = recoveryRoutes(object, ctx), primary = routes[0]!, route = primary.route;
   const targets = routes.map(item => ({ ...item, uri: ref(ctx, item.route, item.kind, item.kind === 'saved-preview' || item.kind === 'isolated-drawing-render' ? 'image' : item.route.endsWith('.json') ? 'data' : 'text') }));
-  const target = targets[0]!.uri;
+  const byUri = new Map<string, string[]>();
+  for (const { uri, kind, containsPayload, mapping } of targets) {
+    const labels = byUri.get(uri) ?? [];
+    labels.push(`${kind} (payload=${containsPayload}, mapping=${mapping})`);
+    byUri.set(uri, labels);
+  }
   const source = hasSourceXml(object) ? ref(ctx, `${object.route}/source.xml`, 'Reserialized source fragment', 'source') : undefined;
   const reasons = conversionReasons(object, ctx);
   const sourceData = Array.isArray(object.attributes.embeddedSources) ? object.attributes.embeddedSources.filter(record) : [];
@@ -439,13 +444,14 @@ function recovery(object: WordObject, ctx: Context) {
   const evidence = sourceData.map(item => `Embedded source: ${String(item.part)}; ${String(item.bytes)} bytes; SHA-256 ${String(item.sha256)}; ${item.encoding === 'base64' ? 'exact bytes in embeddedSources[].data (base64) in object data.json' : item.encoding === 'package-part' ? 'exact bytes are this part of the source package and are copied into object/document export bundles' : String(item.reason ?? 'retained in original package')}`);
   const plain = (text: string): PrintedEntry => ({ text });
   const body = printedLines([
-    plain(`Source object: ${object.route}`), ...reasons.map(reason => plain(`Conversion: ${reason}`)), ...evidence.map(plain),
+    plain(`Source object: ${object.route}`), ...reasons.map(reason => plain(`Conversion: ${diagnosticText(reason)}`)), ...evidence.map(plain),
     ...(typeof object.attributes.savedPage === 'number' ? [plain(`Saved pagination evidence: saved-page ${object.attributes.savedPage} (from explicit Word pagination marks; rendered layout pagination may differ)`)] : []),
     plain('Document layout is an unverified fallback; object-to-page mapping is unknown and rendering may omit this object'),
     ...(typeof object.attributes.instruction === 'string' && object.attributes.instruction.trim() ? [plain('Field instruction is retained in object.attributes.instruction in data.json; it is not executed')] : []),
-    { text: `Executable recovery: read ${JSON.stringify({ file_path: target })}`, uris: [target] },
-    ...targets.map(item => ({ text: `${item.kind}: read ${JSON.stringify({ file_path: item.uri })}; payload=${item.containsPayload}; mapping=${item.mapping}`, uris: [item.uri] })),
-    { text: `Object details: ${data}`, uris: [data] },
+    ...Array.from(byUri, ([uri, labels], i) => ({
+      text: labels.join(', ') + ': ' + (i === 0 ? 'read ' + jsonLine({ file_path: uri }) : uri), uris: [uri],
+    })),
+    ...(!byUri.has(data) ? [{ text: `Object details: ${data}`, uris: [data] }] : []),
     { text: `Source evidence: ${source ? source + ' (reserialized fragment, not original byte slice)' : 'unavailable'}`, uris: [source] },
   ], ctx);
   return textResource(body.lines, ctx, { sourceId: object.sourceId, target: route, mapping: primary.mapping, routes: targets, reasons, embeddedSources: sourceData.map(({ data: _data, ...metadata }) => metadata) }, undefined, undefined, body.printed);
@@ -634,7 +640,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   if (revisions > 0) {
     lines.push(`- Tracked changes & hidden text (${revisions} item${revisions === 1 ? '' : 's'}): ${prefix}review/reading.txt | ${prefix}review/changes.json`);
   }
-  lines.push('- Rendered page images & visual fallback: layout/index.txt (or read root with view="image", e.g. pages="1")');
+  lines.push('- Rendered pages: layout/index.txt');
   if (isDoc) {
     lines.push('- Original unconverted DOC binary & raw fields: binary/reading.txt | binary/fields/index.txt | provenance.json');
   }

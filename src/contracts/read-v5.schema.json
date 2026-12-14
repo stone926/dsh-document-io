@@ -500,6 +500,10 @@
                   "imageVisible": {
                     "type": "boolean"
                   },
+                  "minPercent": { "type": "integer" },
+                  "maxPercent": { "type": "integer" },
+                  "imageLimit": { "type": "integer" },
+                  "moreImages": { "type": "boolean" },
                   "unseenPages": {
                     "type": "string"
                   }
@@ -1042,6 +1046,10 @@
                   "imageVisible": {
                     "type": "boolean"
                   },
+                  "minPercent": { "type": "integer" },
+                  "maxPercent": { "type": "integer" },
+                  "imageLimit": { "type": "integer" },
+                  "moreImages": { "type": "boolean" },
                   "unseenPages": {
                     "type": "string"
                   }
@@ -1499,6 +1507,10 @@
                   "imageVisible": {
                     "type": "boolean"
                   },
+                  "minPercent": { "type": "integer" },
+                  "maxPercent": { "type": "integer" },
+                  "imageLimit": { "type": "integer" },
+                  "moreImages": { "type": "boolean" },
                   "unseenPages": {
                     "type": "string"
                   }
@@ -2027,6 +2039,10 @@
                   "imageVisible": {
                     "type": "boolean"
                   },
+                  "minPercent": { "type": "integer" },
+                  "maxPercent": { "type": "integer" },
+                  "imageLimit": { "type": "integer" },
+                  "moreImages": { "type": "boolean" },
                   "unseenPages": {
                     "type": "string"
                   }

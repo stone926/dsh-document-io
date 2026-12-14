@@ -810,11 +810,11 @@ test('unlocated structure claims retain their diagnostics on pages with no eligi
   assert.ok(raw.diagnostics.alerts.some(alert => alert.code === 'PDF_DECLARATION_COVERAGE'));
 });
 
-test('symbolic TrueType font without Encoding or ToUnicode mappings triggers PDF_FONT_ENCODING_UNVERIFIED', async t => {
+async function symbolicSubset(t, mappings = []) {
   const document = await PDFDocument.create({ updateMetadata: false });
   const page = document.addPage([400, 200]);
   const { context } = document;
-  const emptyCMap = context.flateStream([
+  const cmap = context.flateStream([
     '/CIDInit /ProcSet findresource begin',
     '12 dict begin',
     'begincmap',
@@ -824,12 +824,13 @@ test('symbolic TrueType font without Encoding or ToUnicode mappings triggers PDF
     '1 begincodespacerange',
     '<00><FF>',
     'endcodespacerange',
+    ...(mappings.length ? [mappings.length + ' beginbfchar', ...mappings, 'endbfchar'] : []),
     'endcmap',
     'CMapName currentdict /CMap defineresource pop',
     'end',
     'end',
   ].join('\n'));
-  const cmapRef = context.register(emptyCMap);
+  const cmapRef = context.register(cmap);
   const descriptorRef = context.register(context.obj({
     Type: 'FontDescriptor',
     FontName: PDFName.of('AAAAAC+SimHei'),
@@ -855,7 +856,21 @@ test('symbolic TrueType font without Encoding or ToUnicode mappings triggers PDF
   const stream = context.flateStream('BT /TT2 16 Tf 50 120 Td (!"#$) Tj ET');
   page.node.set(PDFName.of('Contents'), context.register(stream));
   const saved = await document.save({ useObjectStreams: false });
-  const { service, args } = await setup(t, saved);
+  return { ...await setup(t, saved), saved };
+}
+
+test('partial symbolic TrueType declarations only verify codes that were actually mapped', async t => {
+  const { service, args } = await symbolicSubset(t, ['<21><0041>', '<23><0023>', '<31><0042>']);
+  const reading = await service.readResource(args);
+  assert.equal(reading.alerts.find(a => a.code === 'PDF_FONT_ENCODING_UNVERIFIED').count, 2);
+  assert.equal(reading.lines[1].text, 'A[?0x22]#[?0x24]');
+  const json = await service.exportResource({ ...args, exportFormat: 'json' });
+  const [raw] = JSON.parse(artifact(json, 'data.json')).pages;
+  assert.deepEqual(raw.diagnostics.glyphReadings.map(entry => entry.source.sourceCode), ['22', '24']);
+});
+
+test('symbolic TrueType font without Encoding or ToUnicode mappings triggers PDF_FONT_ENCODING_UNVERIFIED', async t => {
+  const { service, args, saved } = await symbolicSubset(t);
   const result = await service.readResource(args);
   assert.ok(result.alerts.some(alert => alert.code === 'PDF_FONT_ENCODING_UNVERIFIED' && alert.unit?.index === 1));
   assert.equal(result.facts.quality, 'known-loss');

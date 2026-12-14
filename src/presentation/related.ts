@@ -1,3 +1,4 @@
+import type { SeenNotice } from './disclosed.js';
 import type { ExploreResource, RelatedResource } from '../read-window-types.js';
 import type { ResourceReference } from '../resource-types.js';
 import { rangeInWindow } from '../reading-facts.js';
@@ -88,6 +89,11 @@ export function renderExplore(explore: readonly ExploreResource[] | undefined): 
   const parts = explore.map(({ route, summary }) =>
     escapeLine(route) + (summary ? ` [${escapeLine(truncate(summary, 60))}]` : ''));
   return `(Explore: ${parts.join('; ')})`;
+}
+
+export function undisclosedExplore(reading: { route: string; explore?: ExploreResource[] }, seen?: SeenNotice) {
+  const items = reading.explore ?? [];
+  return seen ? items.filter(item => !seen(reading.route, renderExplore([item])!)) : items;
 }
 
 export function selectExplore(

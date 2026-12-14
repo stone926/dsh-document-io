@@ -1,7 +1,7 @@
 import { isAbsolute, relative } from 'node:path';
-import type { ExportResult } from '../export/types.js';
+import type { ExportResult, OutputTargetKind } from '../export/types.js';
 import { escapeLine } from './escape.js';
-import { noteText } from './notes.js';
+import { formatNoteLines } from './note-lines.js';
 
 function formatBytes(bytes: number): string {
   return `${bytes.toLocaleString('en-US')} byte${bytes === 1 ? '' : 's'}`;
@@ -35,7 +35,7 @@ function summaryStats(value: ExportResult, bytes: number, fileCount?: number): s
   return `(${parts.join(', ')})`;
 }
 
-export function renderExportText(value: ExportResult): string {
+export function renderExportText(value: ExportResult, target: OutputTargetKind = value.delivery): string {
   const label = `${value.recalculated ? 'recalculated ' : ''}${escapeLine(value.format)}`;
   const lines: string[] = [];
   const rootDir = value.delivery === 'directory' ? value.directory.path : undefined;
@@ -66,9 +66,6 @@ export function renderExportText(value: ExportResult): string {
   if (value.evidence) {
     lines.push(`Evidence: ${displayPath(value.evidence.directory, rootDir)} (manifest: ${displayPath(value.evidence.manifestPath, rootDir)}, ${value.evidence.fileCount} file${value.evidence.fileCount === 1 ? '' : 's'})`);
   }
-  for (const note of value.notes) {
-    const text = noteText(note);
-    if (text) lines.push(`(Note: ${escapeLine(text)})`);
-  }
+  lines.push(...formatNoteLines(value.notes, { target, evidence: !!value.evidence }).map(line => escapeLine(line)));
   return lines.join('\n');
 }

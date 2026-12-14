@@ -1,6 +1,19 @@
+import { escapeLine, jsonLine } from './line-escape.js';
+
+export const ERROR_MESSAGE_CAP = 600;
+export const ARGUMENT_PREFIX = 'invalid arguments: ';
+
+// Keep a correction executable even with long paths or selectors. Never
+// present a truncated JSON object as a runnable call.
+export function suggestCall(tool: 'read' | 'export', reason: string, args: object, fallback: string): string {
+  const call = 'Try ' + tool + ' ' + jsonLine(args);
+  const prefix = diagnosticText(reason) + '. ';
+  return prefix + (ARGUMENT_PREFIX.length + escapeLine(prefix).length + call.length <= ERROR_MESSAGE_CAP ? call : fallback);
+}
+
 // Diagnostic prose only. Document text, identifiers and structured evidence stay verbatim.
 export function diagnosticText(message: string): string {
-  return message.replace(/(?<=[^\s.])\.$/u, '');
+  return message.replace(/(?<=[^\s.。])[.。]$/u, '');
 }
 
 // The first full message stays addressable within this resource. Locators and

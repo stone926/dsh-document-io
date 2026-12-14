@@ -69,7 +69,9 @@ function glyphFinding(font: PdfDeclarationFont, code: PdfToUnicodeCode, characte
     return;
   }
   if (hasPua(character.text) || /[\r\n]/u.test(character.text)) return;
-  const unknownEncoding = font.unverifiedEncoding === 'cid-identity-unmapped' || font.unverifiedEncoding === 'symbolic-unmapped-truetype';
+  const unknownEncoding = font.unverifiedEncoding === 'cid-identity-unmapped'
+    || font.unverifiedEncoding === 'symbolic-unmapped-truetype'
+    || code.status === 'unmapped' && font.unresolvedFallback?.();
   const opaqueGlyph = glyphName && !cffGlyphText(glyphName);
   if (needsGlyphRecovery(character) || unknownEncoding || opaqueGlyph || code.status === 'invalid' || code.status === 'ambiguous') {
     return { reason: 'unresolved-font-code', backendText: character.text, ...(glyphName && { glyphName }) };

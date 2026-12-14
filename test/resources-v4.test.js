@@ -250,7 +250,7 @@ test('worksheet and source slide visibility notes survive direct reads, image le
         defaultRowsHidden: false, defaultColumnsHidden: false, worksheetFilterRemoved: false } };
   for (const [format, selector, code, message] of [
     ['xlsx', { selection }, 'WORKSHEET_HIDDEN_CONTENT', /very hidden.*2 hidden rows and 1 hidden column span/],
-    ['pptx', { page: 2 }, 'SOURCE_SLIDE_HIDDEN', /Slide 2 is hidden in the source presentation/],
+    ['pptx', { page: 2 }, 'SOURCE_SLIDE_HIDDEN', /slide 2: hidden in the source presentation/],
   ]) {
     const path = `sample.${format}`;
     const args = { workspace: service.workspace, source: { ...source('mocked ' + path), identity: path, path }, format };

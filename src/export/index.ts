@@ -5,7 +5,7 @@ import { isOfficeConversionFormat, isWorkbook } from '../document-formats.js';
 import { parseResourceUri } from '../resource-registry.js';
 import { RECALCULATED_WORKBOOK } from '../workbook-routes.js';
 import { fail } from '../resource-projection-utils.js';
-import { defaultAssetsEnabled, exportCategoryFor, isExportFormat, supportsAssets, supportsRecalculateFormat } from './capabilities.js';
+import { defaultAssetsEnabled, exportCategoryFor, isExportFormat, SOURCE_FORMAT_HINT, supportsAssets, supportsRecalculateFormat } from './capabilities.js';
 import { assertExportTotalBudget } from './package.js';
 import { producePdfPages } from './producers/pdf-pages.js';
 import { produceOfficeConversion } from './producers/convert.js';
@@ -19,7 +19,7 @@ export async function prepareDocumentExport(owner: ExtractOwner, args: ServiceAr
   const rawFormat = args.exportFormat;
   if (!isExportFormat(rawFormat)) {
     if (rawFormat === 'source') {
-      fail('INVALID_ARGUMENT', 'format="source" has been replaced: use format="original" for raw source bytes or format="xml" for Word object XML.');
+      fail('INVALID_ARGUMENT', SOURCE_FORMAT_HINT);
     }
     fail('INVALID_ARGUMENT', 'Unsupported export format.');
   }

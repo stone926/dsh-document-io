@@ -44,14 +44,14 @@ const OCR_FONT_PATTERN = /^(?:\*.+-\d{3,}|.*(?:GlyphLessFont|HiddenHorzOCR).*)$/
 
 export function pdfSparseTextNote(page: number, percent: number): string {
   const route = `pages/${page}/${IMAGE_RESOURCE_LEAF}`;
-  const note = `[Full-page image (${percent}%), sparse text. See ${route}]`;
-  return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Full-page image, sparse text. See ${route}]`;
+  const note = `[Image ${percent}%, sparse text, ${route}]`;
+  return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Image, sparse text, ${route}]`;
 }
 
 export function pdfVisualGraphicsNote(page: number, count: number): string {
   const route = `pages/${page}/${IMAGE_RESOURCE_LEAF}`;
-  const note = `[${count} embedded graphic${count === 1 ? '' : 's'}, ${route}]`;
-  return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Embedded graphics, ${route}]`;
+  const note = `[${count} large graphic${count === 1 ? '' : 's'}, ${route}]`;
+  return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Large graphics, ${route}]`;
 }
 
 function boxArea(box: PdfiumBox): number {

@@ -1,13 +1,13 @@
-import { diagnosticText } from '../diagnostic-text.js';
+import { ARGUMENT_PREFIX, diagnosticText, ERROR_MESSAGE_CAP } from '../diagnostic-text.js';
 import { narrowingSelectors } from '../document-formats.js';
 import { MEMORY_EXHAUSTED } from '../errors.js';
 import { imageSpec } from '../view/image-spec.js';
+import { jsonLine } from '../line-escape.js';
 import { codePointLength, escapeLine, truncateEscaped } from './escape.js';
 
-export const ERROR_MESSAGE_CAP = 600;
+export { ERROR_MESSAGE_CAP };
 
 const HINT_CAP = 320;
-const ARGUMENT_PREFIX = 'invalid arguments: ';
 const EMPTY_SENTENCE = 'Document operation failed';
 const RETRY_SHORTLY = ' Retry the same call shortly';
 const RETRY_SAME = ' Retry the same call';
@@ -69,7 +69,7 @@ function recoveryHint(facts: ErrorMessageFacts): string {
   if (!facts.recovery || facts.category === 'input' || repeatsFailedCall(facts.recovery, facts.failedCall)) {
     return '';
   }
-  const hint = escapeLine(` Try read ${JSON.stringify(facts.recovery)}`);
+  const hint = ` Try read ${jsonLine(facts.recovery)}`;
   return codePointLength(hint) <= HINT_CAP ? hint : '';
 }
 

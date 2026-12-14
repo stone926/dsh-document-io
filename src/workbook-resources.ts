@@ -6,6 +6,7 @@ import { jsonBytes, parseResourceUri } from './resource-registry.js';
 import { projectWorkbook, workbookAudit } from './grid.js';
 import { recalculateWorkbook } from './workbook-recalculator.js';
 import { mergeFrozenRangeCells, mergeRecalculatedWorkbook } from './workbook-results.js';
+import { formulaLegend } from './formula-legend.js';
 import { asText, fail, label, readingExtractionAlerts, ref } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from './embedded-office-resources.js';
@@ -115,15 +116,14 @@ function workbookGrid(config: DocumentConfig, state: ResourceState, book: Workbo
     ...(embeddedById?.size ? { embeddedDocuments: embeddedById } : {}) });
   alerts.push(...grid.warnings.map(gridCoverageAlert));
   if (selection.sheet && grid.hasFormulas) {
+    const converted = state.format === 'xls' || book.valueOrigin === 'normalized-file';
     alerts.push({
       code: 'WORKBOOK_FORMULA_LEGEND',
       severity: 'info',
-      message: book.recalculation
-        ? 'Formulas shown as recalculatedValue{=FORMULA} (recalculated by Office).'
-        : 'Formulas shown as cachedValue{=FORMULA}; pass recalculate=true to refresh.',
+      message: formulaLegend({ recalculated: !!book.recalculation, converted }),
       params: {
         ...(book.recalculation ? { recalculated: true } : {}),
-        ...(state.format === 'xls' ? { converted: true } : {}),
+        ...(converted ? { converted: true } : {}),
       },
     });
   }

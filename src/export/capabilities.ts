@@ -9,6 +9,8 @@ import {
 } from '../document-formats.js';
 import type { ExportCategory, ExportFormat } from './types.js';
 
+export const SOURCE_FORMAT_HINT = 'Use format="original" for raw bytes or format="xml" for Word object XML';
+
 export const EXTRACT_EXPORT_FORMATS = Object.freeze([
   'text', 'markdown', 'html', 'json', 'csv', 'tsv',
 ] as const);

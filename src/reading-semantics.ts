@@ -60,7 +60,7 @@ export function withCodeImpact(alert: ResourceAlert): ResourceAlert {
   return impact ? { ...alert, impact } : alert;
 }
 
-export function readingAlertPriority(alert: ResourceAlert): number {
+export function readingAlertPriority(alert: Pick<ResourceAlert, 'code' | 'severity' | 'impact'>): number {
   if (alert.impact === 'blocking' || alert.code === 'KNOWN_LOSS' || alert.code === 'PARTIAL_DOCUMENT'
     || alert.code === 'SEARCH_UNREAD_SHEET_MATCH' || alert.severity === 'error') {
     return 0;

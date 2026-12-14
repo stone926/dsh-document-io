@@ -58,7 +58,11 @@ export function createExportDefinition(
     },
     output: {
       schema: exportV6Schema,
-      render: (_args, output) => [{ type: 'text', text: renderExportText(output as unknown as ExportResult) }],
+      render: (args, output) => {
+        const value = output as unknown as ExportResult;
+        const target = (args as Partial<ToolArgs>)?.output === undefined ? 'managed' : value.delivery;
+        return [{ type: 'text', text: renderExportText(value, target) }];
+      },
       presentationMeta: (_args, value) => value,
     },
     isConcurrencySafe: () => false,

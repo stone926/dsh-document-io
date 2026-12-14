@@ -203,7 +203,7 @@ test('a default view references only complete, identical speaker notes with a fu
     { startLine: 14, endLine: 15, originalLine: 2 },
   ]);
   const text = renderText(compressed);
-  assert.match(text, /4: \[Slide 2\]\n\(Speaker notes at lines="5-6" match 2-3\)\n7: \[Slide 3\]/u);
+  assert.match(text, /4: \[Slide 2\]\n\(Speaker notes L5-6 match L2-3\)\n7: \[Slide 3\]/u);
   assert.match(text, /8: \[notes\] Teacher notes/u, 'untyped identical content remains literal');
   assert.match(text, /12: Keep brackets/u);
   assert.ok(Buffer.byteLength(text) < Buffer.byteLength(renderText(full)));
@@ -336,7 +336,7 @@ test('PDF missing text notes merge physical page ranges and word notes preserve 
   assert.match(rendered, /pdf document, 20 pages; root/u);
   assert.doesNotMatch(rendered, /pages without text layer/u);
   assert.match(renderText(planWindow({ ...pdf, alerts: [] }, options)), /5 pages without text layer/u);
-  assert.match(rendered, /No extractable text on pages 1-3, 7, 17 \(5 of 20\)/u);
+  assert.match(rendered, /No extractable text on pages 1-3,7,17 \(5 of 20\)/u);
 
   const word = candidate(['text'], {
     source: { displayPath: 'fixture.docx', format: 'docx', mount: 'fixture', locationKind: 'document' },
@@ -351,9 +351,9 @@ test('PDF missing text notes merge physical page ranges and word notes preserve 
   const planned = planWindow(word, options);
   assert.deepEqual(planned.notes.find(note => note.code === 'WORD_EXTERNAL_STORIES').params, { characters: 103 });
   assert.equal(planned.notes[0].code, 'DRAWING_CONTENT_UNSUPPORTED');
-  assert.match(renderText(planned), /2 characters appear as \[U\+XXXX\] because no verified Unicode mapping is available/u);
+  assert.match(renderText(planned), /2 unmapped characters marked \[U\+XXXX\]/u);
   assert.match(renderText(planned), /1 story is outside the body reading \(103 reading characters\); see index\.txt/u);
-  assert.match(renderText(planned), /rendered pages in layout\/index\.txt/u);
+  assert.match(renderText(planned), /Check drawings in layout\/index\.txt/u);
 });
 
 test('PDF characters without a usable Unicode value are located losses; direction controls are diagnostics', () => {
@@ -379,8 +379,9 @@ test('PDF characters without a usable Unicode value are located losses; directio
   assert.deepEqual(rest.notes.map(note => [note.code, note.unit.index, note.count]),
     [['PDF_CONTROL_CHARACTERS', 2, 2], ['PDF_NONCHARACTERS', 2, 1], ['PDF_REPLACEMENT_CHARACTERS', 3, 1]]);
   const rendered = renderText(rest);
-  assert.match(rendered, /\(Note: page 2 has text decoding issues \(2 control characters as \\uXXXX, 1 Unicode noncharacter as \\uXXXX\); verify the page image - view="image", pages="2"\)/u);
-  assert.match(rendered, /\(Note: 1 character could not be decoded and appears as U\+FFFD; verify the page image - view="image", pages="3"\)/u);
+  assert.match(rendered, /\(Note: page 2: 2 control characters as \\uXXXX, 1 Unicode noncharacter as \\uXXXX\)/u);
+  assert.match(rendered, /\(Note: page 3: 1 undecoded character as U\+FFFD\)/u);
+  assert.deepEqual(rendered.match(/view="image", pages="[^"]+"/gu), ['view="image", pages="2-3"']);
   assert.doesNotMatch(rendered, /known losses in this reading/u);
 });
 
@@ -476,9 +477,10 @@ test('repeated cross-unit notes aggregate within the visible window while preser
   assert.deepEqual(planned.notes.find(note => note.code === 'PPTX_EMBEDDED_DOCUMENT_UNAVAILABLE').units, { kind: 'slide', indices: [2, 4, 5, 6, 7] });
   assert.equal(planned.notes.find(note => note.code === 'TABLE_IMAGE_CELLS').count, 7);
   const rendered = renderText(planned);
-  assert.match(rendered, /\(Note: slides 2, 4-7: an embedded Office object could not be read as structured content - view="image", pages="2,4-7"\)/u);
-  assert.match(rendered, /\(Note: slides 2-25: original PPT equations could not be matched to the converted slide; verify equations in the slide image - view="image", pages="2-21"\)/u);
-  assert.match(rendered, /\(Note: slides 3, 8: 7 table cells contain visual content - view="image", pages="3,8"\)/u);
+  assert.match(rendered, /\(Note: slides 2,4-7: an embedded Office object could not be read as structured content\)/u);
+  assert.match(rendered, /\(Note: slides 2-25: original PPT equations unmatched after conversion\)/u);
+  assert.match(rendered, /\(Note: slides 3,8: 7 table cells contain visual content\)/u);
+  assert.deepEqual(rendered.match(/view="image", pages="[^"]+" \(first batch\)/gu), ['view="image", pages="2-21" (first batch)']);
 
   const singleSlide = assertDocioRead(planWindow(candidate(['only slide 2'], {
     source: pptSource,
@@ -506,6 +508,7 @@ test('repeated cross-unit notes aggregate within the visible window while preser
   });
   const pdfPlanned = assertDocioRead(planWindow(pdf, options));
   const pdfRendered = renderText(pdfPlanned);
-  assert.match(pdfRendered, /\(Note: page 1 has text decoding issues \(2 control characters as \\uXXXX, 1 Unicode noncharacter as \\uXXXX\); verify the page image - view="image", pages="1"\)/u);
-  assert.match(pdfRendered, /\(Note: pages 2-3: 7 Unicode noncharacters appear as \\uXXXX; verify the page image - view="image", pages="2-3"\)/u);
+  assert.match(pdfRendered, /\(Note: page 1: 2 control characters as \\uXXXX, 1 Unicode noncharacter as \\uXXXX\)/u);
+  assert.match(pdfRendered, /\(Note: pages 2-3: 7 Unicode noncharacters as \\uXXXX\)/u);
+  assert.deepEqual(pdfRendered.match(/view="image", pages="[^"]+"/gu), ['view="image", pages="1-3"']);
 });

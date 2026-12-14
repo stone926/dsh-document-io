@@ -164,9 +164,10 @@ test('a timeout names only the selectors that make a text read of the format sma
 });
 
 test('the composed message is the sentence plus one hint and never the diagnostic fields', () => {
-  for (const sentence of ['Wait...', 'Try again!', '结束。', 'Input: "a.b."', 'Use 1.5']) {
+  for (const sentence of ['Wait...', 'Try again!', 'Input: "a.b."', 'Use 1.5']) {
     assert.equal(composeErrorMessage(facts({ sentence })), sentence);
   }
+  assert.equal(composeErrorMessage(facts({ sentence: '第一句。结束。' })), '第一句。结束');
   assert.equal(composeErrorMessage(facts()), 'The document could not be parsed');
   assert.equal(
     composeErrorMessage(facts({ sentence: 'Document tool total deadline exceeded', code: 'DOCUMENT_TIMEOUT' })),
@@ -505,7 +506,7 @@ test('argument errors use the native wording and keep INVALID_ARGS', async () =>
     [h.read, { file_path: 'C:/work/a.pdf', offset: 0 }, '"offset" is not a declared argument'],
     [h.read, { file_path: 'C:/work/a.pdf', limit: 0 }, 'limit must be a positive integer'],
     [h.read, { file_path: 'C:/work/a.pdf', limit: 41 }, 'limit must be less than or equal to 40'],
-    [h.read, { file_path: 'C:/work/a.pdf', page: 1.5 }, 'page is not a declared argument; use pages (for example pages="3" or pages="1-5")'],
+    [h.read, { file_path: 'C:/work/a.pdf', page: 1.5 }, 'Unknown page argument. Use pages="1-5"'],
     [h.read, { file_path: 'C:/work/a.pdf', pages: '0' }, 'pages must use 1-based ranges, e.g. "3", "-5", "2,4-6", "8-" or "1-" for all'],
     [h.read, { file_path: '  ' }, 'file_path must be a non-empty string'],
     [h.read, { file_path: 'C:/work/a.pdf', view: 'pixels' }, 'view must be auto, text, outline, image or image@DPI (24 to 600, e.g. image@200)'],

@@ -141,6 +141,7 @@ export interface PdfDeclarationFont {
   forwardEncoding?: PdfSimpleEncodingDeclaration;
   glyphDifferences?: ReadonlyMap<number, string>;
   unverifiedEncoding?: PdfFontTrustReason;
+  unresolvedFallback?: () => boolean;
 }
 
 const ASCII_PUNCT_GLYPHS = new Set([
@@ -193,22 +194,13 @@ function auditSimpleFont(descriptor: PDFDict | undefined, declaration: PdfSimple
 
 const TAG_CMAP = 0x636d6170;
 
-function isUnmappedSymbolicTrueType(
-  font: PDFDict,
-  readFontBytes: (stream: PDFRawStream) => Uint8Array | undefined,
-): boolean {
-  if (readObject(font, 'Encoding') !== undefined) return false;
-  const descriptor = resolveObject(font, 'FontDescriptor');
-  if (!(descriptor instanceof PDFDict)) return false;
-  const flags = pdfInteger(resolveObject(descriptor, 'Flags'));
-  if (flags === undefined || !(flags & 4) || (flags & 32)) return false;
+function hasUnicodeCmap(descriptor: PDFDict, readFontBytes: (stream: PDFRawStream) => Uint8Array | undefined) {
   const fontFile = resolveObject(descriptor, 'FontFile2');
-  if (!(fontFile instanceof PDFRawStream)) return true;
+  if (!(fontFile instanceof PDFRawStream)) return false;
   const bytes = readFontBytes(fontFile);
-  if (!bytes) return true;
-  const cmapTable = sfntTableBuffers(Buffer.from(bytes), 0).get(TAG_CMAP);
-  const cmap = cmapTable ? parseCmap(cmapTable) : undefined;
-  return !cmap?.hasUnicode;
+  if (!bytes) return false;
+  const tables = sfntTableBuffers(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), 0);
+  return parseCmap(tables.get(TAG_CMAP)).hasUnicode;
 }
 
 function isUnmappedIdentityCidFont(
@@ -229,13 +221,7 @@ function isUnmappedIdentityCidFont(
   if (descendantSubtype === 'CIDFontType0') return true;
   const descriptor = resolveObject(descendant, 'FontDescriptor');
   if (!(descriptor instanceof PDFDict)) return true;
-  const fontFile = resolveObject(descriptor, 'FontFile2');
-  if (!(fontFile instanceof PDFRawStream)) return true;
-  const bytes = readFontBytes(fontFile);
-  if (!bytes) return true;
-  const cmapTable = sfntTableBuffers(Buffer.from(bytes), 0).get(TAG_CMAP);
-  const cmap = cmapTable ? parseCmap(cmapTable) : undefined;
-  return !cmap?.hasUnicode;
+  return !hasUnicodeCmap(descriptor, readFontBytes);
 }
 
 export class PdfDeclarationFonts {
@@ -264,18 +250,25 @@ export class PdfDeclarationFonts {
       ? readPdfCffEncoding(descriptor, declaration, stream => this.readFontBytes(stream)) : undefined;
     const trustIssue = isSimple ? auditSimpleFont(descriptor instanceof PDFDict ? descriptor : undefined, declaration, cff, toUnicodeCMap)
       : auditPdfToUnicodeCMap(toUnicodeCMap);
-    const unverifiedEncoding: PdfFontTrustReason | undefined = trustIssue ?? (hasPdfToUnicodeMappings(toUnicodeCMap)
-      ? undefined : subtype === 'TrueType' && !simpleEncoding && isUnmappedSymbolicTrueType(font, stream => this.readFontBytes(stream))
-          ? 'symbolic-unmapped-truetype'
-          : subtype === 'Type0' && isUnmappedIdentityCidFont(font, encoding, stream => this.readFontBytes(stream))
-            ? 'cid-identity-unmapped'
-            : undefined);
+    // ToUnicode can describe a different subset of codes from the one
+    // actually painted. Inspect the font only if a used code lacks a mapping.
+    const mapped = hasPdfToUnicodeMappings(toUnicodeCMap);
+    let noUnicode: boolean | undefined;
+    const unresolvedFallback = subtype === 'TrueType' && isSymbolic(flags) && !simpleEncoding
+      && descriptor instanceof PDFDict && readObject(font, 'Encoding') === undefined
+      ? () => noUnicode ??= !hasUnicodeCmap(descriptor, stream => this.readFontBytes(stream))
+      : undefined;
+    const unverifiedEncoding: PdfFontTrustReason | undefined = trustIssue ?? (mapped
+      ? undefined : unresolvedFallback?.() ? 'symbolic-unmapped-truetype'
+        : subtype === 'Type0' && isUnmappedIdentityCidFont(font, encoding, stream => this.readFontBytes(stream))
+          ? 'cid-identity-unmapped' : undefined);
     const result: PdfDeclarationFont = { id, subtype, baseFont, encoding, toUnicode: toUnicodeCMap,
       toUnicodeId: toUnicode instanceof PDFRef ? toUnicode.toString() : toUnicode === undefined ? undefined : `${id}/ToUnicode`,
       type1: subtype === 'Type1' && baseFont && !readObject(font, 'Encoding') ? this.type1Encoding(font, baseFont) : undefined,
       cidFont: subtype === 'Type0' && baseFont ? readPdfCidFont(font, id, encoding, (stream, limit) => this.readFontBytes(stream, limit)) : undefined,
       simpleEncoding, cff, ...(isSimple && declaration?.baseNames && !isSymbolic(flags) && { forwardEncoding: declaration }),
       ...(declaration?.differences.size && { glyphDifferences: declaration.differences }),
+      ...(mapped && unresolvedFallback && { unresolvedFallback }),
       ...(unverifiedEncoding ? { unverifiedEncoding } : {}) };
     this.fonts.set(id, result);
     return result;

@@ -1,5 +1,7 @@
 import { extname } from 'node:path';
+import { suggestCall } from '../diagnostic-text.js';
 import {
+  figureImageRoute,
   isImageResourceRoute,
   parseResourceUri,
   VERSION_HISTORY_ROUTE,
@@ -42,16 +44,17 @@ export function requireArguments<T extends ToolArgs | TextQuery = ToolArgs>(inpu
   const undeclared = declared && Object.keys(input).find(key => !Object.hasOwn(declared, key));
   if (undeclared !== undefined) {
     if (undeclared === 'page') {
-      throw new HostDocumentError('INVALID_ARGS', 'page is not a declared argument; use pages (for example pages="3" or pages="1-5")');
+      const page = input.page;
+      const value = typeof page === 'number' && Number.isSafeInteger(page) && page > 0 ? page : '1-5';
+      throw new HostDocumentError('INVALID_ARGS', `Unknown page argument. Use pages="${value}"`);
     }
     if (undeclared === 'output_dir' || undeclared === 'output_path' || undeclared === 'output_file') {
       throw new HostDocumentError('INVALID_ARGS', `${quote(undeclared, 80)} is not a declared argument; use output (a file path or directory path)`);
     }
-    if (undeclared === 'include_assets') {
-      throw new HostDocumentError('INVALID_ARGS', '"include_assets" is not a declared argument; use assets (a directory path for file outputs, or true/false for directory outputs)');
-    }
-    if (undeclared === 'include_evidence') {
-      throw new HostDocumentError('INVALID_ARGS', '"include_evidence" is not a declared argument; use evidence (a directory path for file outputs, or true/false for directory outputs)');
+    if (undeclared === 'include_assets' || undeclared === 'include_evidence') {
+      const option = undeclared.slice('include_'.length);
+      const mode = typeof input.output === 'string' ? 'a path for file output, boolean for directory output' : 'boolean';
+      throw new HostDocumentError('INVALID_ARGS', `Unknown ${undeclared}. Use ${option} (${mode})`);
     }
     if (EXPORT_ONLY_ARGS.has(undeclared)) {
       throw new HostDocumentError('INVALID_ARGS', `${quote(undeclared, 80)} is not a declared argument; it applies only to export`);
@@ -98,7 +101,6 @@ export type ReadRequest = OrdinaryRead | DocumentRead;
 const RENDERABLE_UNIT_TEXT_ROUTE = /^(pages\/[1-9]\d*|slides\/[1-9]\d*|(?:recalculated\/)?sheets\/[1-9]\d*(?:\/ranges\/[A-Z]+[1-9]\d*-[A-Z]+[1-9]\d*)?|layout\/pages\/[1-9]\d*)\/reading\.txt$/;
 const PAGED_UNIT_PREFIX = /^(?:(?:pages|slides)|layout\/pages)\/([1-9]\d*)\//;
 const SHEET_UNIT_PREFIX = /^((?:recalculated\/)?sheets\/[1-9]\d*(?:\/ranges\/[A-Z]+[1-9]\d*-[A-Z]+[1-9]\d*)?)\//;
-const FIGURE_UNIT_PREFIX = /^((?:slides\/[1-9]\d*|(?:recalculated\/)?sheets\/[1-9]\d*|(?:binary\/)?(?:body|(?:headers|footers|footnotes|endnotes|comments|textboxes)\/-?\d+))\/figures\/[1-9]\d*)\//;
 
 function baseVersionRoot(parsed: ParsedResourceUri): string {
   const suffix = `/${parsed.route}`;
@@ -109,29 +111,25 @@ function baseVersionRoot(parsed: ParsedResourceUri): string {
 
 function imageResourceErrorHint(parsed: ParsedResourceUri, dpi?: number): string {
   const view = imageView(dpi);
+  const reason = 'This is a text resource';
+  const path = figureImageRoute(parsed.route) ?? SHEET_UNIT_PREFIX.exec(parsed.route)?.[1]?.concat('/image.png');
+  if (path) {
+    return suggestCall('read', reason, { file_path: `${baseVersionRoot(parsed)}/${path}`, view }, 'Read the sibling image.png');
+  }
   const paged = PAGED_UNIT_PREFIX.exec(parsed.route);
   if (paged) {
-    const suggested = { file_path: parsed.rootUri, view, pages: paged[1]! };
-    return `view="image" does not apply to text resource "${parsed.route}". Try read ${JSON.stringify(suggested)}.`;
+    return suggestCall('read', reason, { file_path: parsed.rootUri, view, pages: paged[1]! },
+      `Read the document root with view="${view}", pages="${paged[1]}"`);
   }
-  const sheet = SHEET_UNIT_PREFIX.exec(parsed.route);
-  if (sheet) {
-    const suggested = { file_path: `${baseVersionRoot(parsed)}/${sheet[1]!}/image.png`, view };
-    return `view="image" does not apply to text resource "${parsed.route}". Try read ${JSON.stringify(suggested)}.`;
-  }
-  const figure = FIGURE_UNIT_PREFIX.exec(parsed.route);
-  if (figure) {
-    const suggested = { file_path: `${baseVersionRoot(parsed)}/${figure[1]!}/image.png`, view };
-    return `view="image" does not apply to text resource "${parsed.route}". Try read ${JSON.stringify(suggested)}.`;
-  }
-  return `view="image" does not apply to text resource "${parsed.route}". Read ${JSON.stringify(parsed.rootUri)} with view="image" and a page, slide, or sheet selector.`;
+  return `${reason}. Use view="${view}" on the document root with a page, slide or sheet selector`;
 }
 
 function selectorConflictHint(parsed: ParsedResourceUri, args: TextQuery): string {
   const selector = args.pages !== undefined ? 'pages' : 'range';
   const noun = parsed.nodeLevel === 'B' ? 'unit' : 'leaf';
   const { resume: _resume, ...suggested } = args;
-  return `${selector} cannot be combined with a ${noun} URI. Try read ${JSON.stringify({ ...suggested, file_path: parsed.rootUri })}.`;
+  return suggestCall('read', `${selector} cannot be combined with a ${noun} URI`,
+    { ...suggested, file_path: parsed.rootUri }, 'Use the selector on the document root');
 }
 
 function parseView(view: unknown = 'auto') {

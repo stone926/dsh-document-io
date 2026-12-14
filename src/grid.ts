@@ -9,6 +9,7 @@ import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTabl
 import { renderDiagramMermaid } from './mermaid-projection.js';
 import { formatOoxmlChartSummary } from './ooxml-charts.js';
 import { worksheetRangeSegment } from './selection.js';
+import { formulaLegend } from './formula-legend.js';
 import { RECALCULATED_WORKBOOK, worksheetAuditRoute, worksheetChartRoute, worksheetDataRoute } from './workbook-routes.js';
 
 interface GridRecord { row: number; col: number; cell: WorkbookCell | TableCell; text?: string }
@@ -338,14 +339,6 @@ function tableSheet(table: TableIR, options: GridLimits & GridOptions, warnings:
 function cellRecordLimit(options: GridLimits & GridOptions) {
   const width = options.maxLineChars ?? 2000;
   return Math.min(options.maxCellCharacters, width > 64 ? width - 64 : width);
-}
-
-export function formulaLegend(raw: WorkbookIR, format: GridOptions['workbookFormat'], route: string) {
-  if (raw.recalculation) return '[Formulas shown as recalculatedValue{=FORMULA}; recalculated by the Office engine]';
-  if (format === 'xls' || raw.valueOrigin === 'normalized-file') {
-    return `[Formulas shown as cachedValue{=FORMULA} (from converted XLSX copy); read ${RECALCULATED_WORKBOOK}${route} or pass recalculate=true to refresh]`;
-  }
-  return `[Formulas shown as cachedValue{=FORMULA}; read ${RECALCULATED_WORKBOOK}${route} or pass recalculate=true to refresh]`;
 }
 
 function hiddenRuns(items: readonly unknown[], render: (value: number) => string, path: string) {
@@ -816,7 +809,10 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   }
   const hasFormulas = sheets.some(sheet => sheet.expanded && sheet.auditCells.some(cell =>
     'kind' in cell && cell.kind === 'formula'));
-  if (hasFormulas && !explicitSheet) append(formulaLegend(raw, options.workbookFormat, route), 'workbook:formula-legend');
+  if (hasFormulas && !explicitSheet) {
+    const converted = options.workbookFormat === 'xls' || raw.valueOrigin === 'normalized-file';
+    append('[' + formulaLegend({ recalculated: !!raw.recalculation, converted, workbook: true }) + ']', 'workbook:formula-legend');
+  }
   if (deferred.length) {
     warnings.push(`The selected cell budget retained the leading stored records of ${deferred.map(quoteCell).join(', ')}; their remaining stored rows are deferred to the canonical selection.`);
   }

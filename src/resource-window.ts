@@ -192,13 +192,10 @@ function buildExploreResources(
     const totalSheets = units?.total ?? state.workbook?.sheetNames.length ?? 0;
     const unreadCount = resource.unreadSheets?.length ?? 0;
     const prefix = route.startsWith('recalculated/') ? 'recalculated/' : '';
-    if (totalSheets > 1 || unreadCount > 0) {
-      push(`${prefix}index.txt`, unreadCount ? `${unreadCount} unread/hidden` : '');
-    }
     const hasFormulas = resource.workbookSheets?.some(s => s.hasFormulas)
       || resource.alerts.some(a => a.code === 'SPREADSHEET_FORMULAS');
-    if (hasFormulas && !prefix) {
-      push('recalculated/reading.txt', 'refresh formulas');
+    if (totalSheets > 1 || unreadCount > 0 || hasFormulas) {
+      push(`${prefix}index.txt`, unreadCount ? `${unreadCount} unread/hidden` : '');
     }
     const hasEmbedded = Boolean(state.resources['embedded-documents/index.txt'])
       || resource.references.some(r => r.status === 'available' && r.uri.endsWith('/embedded-documents/index.txt'));

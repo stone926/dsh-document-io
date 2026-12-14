@@ -59,7 +59,7 @@ export function repetitionHeading(value: DocioTextValue, repeat: ReadingRepetiti
       + lineRange(page, page + (endLine - startLine - 1) / 2) + ')';
   }
   const original = lineRange(originalLine, originalLine + endLine - startLine);
-  return '(Speaker notes at lines="' + lineRange(startLine, endLine) + '" match ' + original + ')';
+  return '(Speaker notes L' + lineRange(startLine, endLine) + ' match L' + original + ')';
 }
 
 export function planRepetitions(value: DocioTextValue, candidate: WindowCandidate): ReadingRepetition[] {

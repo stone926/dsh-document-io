@@ -41,7 +41,7 @@ import { compactWordSourceMap, wordReadingJson, wordAccounting, compactWordEvide
 import { legacyFieldResource, type LegacyFieldInventory, type LegacyFieldEvidence } from './word-legacy-fields.js';
 import { distinctLeafAlerts, lineRange, publicAlerts } from './reading-facts.js';
 import { pdfPageAlerts, type PdfTextDiagnostics } from './pdf-resources.js';
-import { safeLines, split } from './resource-projection-utils.js';
+import { EXPORT_ORIGINAL, safeLines, split } from './resource-projection-utils.js';
 import { escapePortableMarkdown, renderPlainHtmlDocument } from './portable-text.js';
 
 function fail(code: string, message: string): never { throw new DocumentError(`DOCUMENT_${code}`, message); }
@@ -464,7 +464,7 @@ export class WordResources {
       };
       return { state, resource: res };
     }
-    if (route === `original.${bound.state.format}`) return { state: bound.state, resource: text(['Original source bytes; use export with format="original" to save the unchanged file']) };
+    if (route === `original.${bound.state.format}`) return { state: bound.state, resource: text([`Original source bytes. ${EXPORT_ORIGINAL}`]) };
     if (bound.state.format === 'doc' && ['index.txt', 'provenance.json'].includes(route)) {
       const state = await this.ensureLegacy(bound);
       const legacy = JSON.parse((await this.registry.bytes(state, state.word!.legacyArtifact!)).toString()) as { objects: LegacyObjectEvidence[]; fieldEvidence?: LegacyFieldInventory };

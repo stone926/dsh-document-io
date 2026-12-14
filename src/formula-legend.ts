@@ -1,0 +1,14 @@
+import { RECALCULATED_WORKBOOK } from './workbook-routes.js';
+
+// Both the workbook's numbered legend and the worksheet notice use this
+// vocabulary. A recalculated value is distinct from a converted XLS cache.
+export const CACHED_LEGEND = 'Formulas shown as cachedValue{=FORMULA}';
+export const RECALCULATED_LEGEND = 'Formulas shown as recalculatedValue{=FORMULA}';
+
+export function formulaLegend({ recalculated, converted, workbook }: {
+  recalculated: boolean; converted: boolean; workbook?: boolean;
+}): string {
+  if (recalculated) return RECALCULATED_LEGEND + ' (Office)';
+  const refresh = workbook ? 'Read ' + RECALCULATED_WORKBOOK + 'reading.txt to refresh' : 'Refresh with recalculate=true';
+  return CACHED_LEGEND + (converted ? ' (converted XLSX)' : '') + '. ' + refresh;
+}

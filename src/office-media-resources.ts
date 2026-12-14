@@ -2,7 +2,7 @@ import type { MediaPart } from './media-containers.js';
 import { posix } from 'node:path';
 import { mediaPath } from './ooxml-media.js';
 import type { PptxStructure } from './pptx-types.js';
-import { ref, safeLines, linesByteLength, fail } from './resource-projection-utils.js';
+import { EXPORT_ORIGINAL, ref, safeLines, linesByteLength, fail } from './resource-projection-utils.js';
 import type { ResourceReference, TextResource } from './resource-types.js';
 
 type MediaFile = { item: MediaPart; path: string; slides?: number[] };
@@ -19,7 +19,7 @@ function summary({ item, slides }: MediaFile) {
 const common = { type: 'text', sealed: true, processedUnits: 1, totalUnits: 1 } as const;
 function catalog(files: MediaFile[], uri: Uri, limits: Limits): TextResource {
   const references: ResourceReference[] = [];
-  const rows = ['[Use export with format="original" on the listed media resource.]'];
+  const rows = [`[${EXPORT_ORIGINAL} on a listed file]`];
   for (const file of files) {
     const line = rows.push(summary(file) + ' — ' + file.path);
     references.push(ref(uri(file.path), file.item.kind + ' file', 'text', line));
@@ -30,7 +30,7 @@ function catalog(files: MediaFile[], uri: Uri, limits: Limits): TextResource {
 }
 
 function handle(file: MediaFile, limits: Limits): TextResource {
-  const lines = safeLines([summary(file), 'Use export with format="original" on this resource to save the media file.'], limits.lineWidth).lines;
+  const lines = safeLines([summary(file), EXPORT_ORIGINAL], limits.lineWidth).lines;
   return { ...common, alerts: [], lines, references: [], representation: 'office-media-original-v1', selection: file.path, raw: file.item };
 }
 
