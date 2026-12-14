@@ -16,6 +16,8 @@ import { renderExportText } from '../presentation/export.js';
 import { EXPORT_PARAMETER_DESCRIPTIONS, EXPORT_TOOL_DESCRIPTION } from '../presentation/guidance.js';
 import { HostDocumentError, toHostError } from './errors.js';
 import { publishExport } from './export-publisher.js';
+import { imageHintLimit } from './image-tool.js';
+import type { SessionDisclosureTracker } from './session-disclosure.js';
 import type { ToolArgs } from './request.js';
 import { requireArguments, validatePath } from './request.js';
 import { exportArgumentsV6, exportV6Schema } from './schemas.js';
@@ -35,6 +37,7 @@ export function createExportDefinition(
   service: WorkspaceServices,
   protectedTargets: Set<string>,
   caps: AdapterCaps,
+  disclosure?: SessionDisclosureTracker,
 ): ToolDefinition {
   const properties = exportArgumentsV6.properties as Record<string, JsonSchemaNode>;
   return {
@@ -167,11 +170,16 @@ export function createExportDefinition(
         await assertSourceVersion(source, operation.signal);
         ctx.emit('fs/observed', target, { kind: 'present', version: source.version as FsVersion }, operation.exec);
         protectedTargets.add(target.targetKey);
+        const visibleImageUnits = prepared.alerts.length && exec.parent === undefined && exec.agent
+          ? disclosure?.planDisclosure(exec.agent, prepared.source.mount, prepared.source.version, route ?? 'reading.txt', {
+            isDocumentReading: false, targetDpi: caps.renderDpi,
+          }).visibleImageUnits : undefined;
         return await publishExport(ctx, operation.exec, {
           source,
           workspace,
           prepared,
           outputPlan,
+          imageGuidance: { visibleImageUnits, imageLimit: imageHintLimit(ctx, caps) },
           assertFresh: () => assertSourceVersion(source, operation.signal),
         });
       } catch (error) {

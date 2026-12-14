@@ -359,8 +359,9 @@ export function selectNotes(
 export function resultNotes(
   alerts: readonly ResourceAlert[],
   format: string,
+  options: ImageGuidance = {},
 ): ReadingNote[] {
   const pool = prepareNotes(alerts, { format });
   const notes = aggregateCrossUnitNotes(pool.groups.map(({ alert, scope }) => asNote(alert, scope)));
-  return selectNotes(notes.map(note => withImageHint(note, {}, pool.noTextPages)), 0, undefined).notes;
+  return selectNotes(notes.map(note => withImageHint(note, options, pool.noTextPages)), 0, undefined).notes;
 }

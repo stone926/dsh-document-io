@@ -19,7 +19,7 @@ DSH export → host/export-tool.ts → 文档服务及导出管线 → 文件提
 
 在 DSH `0.3.0-rc.1` 中，[mount.ts](../src/host/mount.ts) 按作用域注册工具定义。宿主通过 `ToolStep` 捕获模型步骤的工具声明，`read` 的 `guidance` 随定义注册和释放。
 
-[guidance.ts](../src/presentation/guidance.ts) 提供 DSH 的工具说明和参数示例。读数、图片和导出回执共用 [note-policy.ts](../src/presentation/note-policy.ts) 的告警语义与 [note-lines.ts](../src/presentation/note-lines.ts) 的提示渲染。单元位置、原因和后续动作分开处理，同一窗口的读图建议合并为一组可直接使用的页码。续读参数包含版本化地址与查询条件。
+[guidance.ts](../src/presentation/guidance.ts) 提供 DSH 的工具说明和参数示例。读数、图片和导出回执共用 [note-policy.ts](../src/presentation/note-policy.ts) 的告警语义与 [note-lines.ts](../src/presentation/note-lines.ts) 的提示渲染。单元位置、原因和后续动作分开处理，同一窗口的读图建议合并为一组可直接使用的页码。阅读与导出按同一会话的来源、版本、页图和分辨率记录筛选所需页码。续读参数包含版本化地址与查询条件。
 
 `src/view/intervals.ts` 解析 `lines` 与 `pages` 的编号区间。文本视图在获取资源总页数后展开页码。图片和导出通过 `src/view/pages.ts` 对已知页码和延伸至末页的区间做有界展开。
 

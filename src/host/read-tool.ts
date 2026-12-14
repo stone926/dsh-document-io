@@ -16,7 +16,7 @@ import { renderText } from '../presentation/text.js';
 import type { DocumentDisclosureFlags } from '../presentation/window.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import { HostDocumentError, toHostError } from './errors.js';
-import { imageCountLimit, renderDocumentImage } from './image-tool.js';
+import { imageHintLimit, renderDocumentImage } from './image-tool.js';
 import { parseReadRequest, type ReadRequest } from './request.js';
 import { planReadWithChangeNotice } from './read-change.js';
 import { readArgumentsV6 } from './schemas.js';
@@ -118,7 +118,7 @@ async function readText(
     const value = await withDocumentView(service, serviceArgs, caps, view, window, binding =>
       planReadWithChangeNotice(service, serviceArgs.workspace, binding, operation.signal, notice => {
         usedDisclosure = disclosureFor(binding, notice, tool.disclosure, disclosureAgent, caps.renderDpi);
-        usedDisclosure.imageLimit = imageCountLimit(caps, ctx.get('attachments')?.imageLimits?.maxImagesPerMessage);
+        usedDisclosure.imageLimit = imageHintLimit(ctx, caps);
         return deliverWindow(binding.view, { ...window, disclosure: usedDisclosure,
           summarizeRepetitions: window.defaultReading }, notice);
       }, async result => {

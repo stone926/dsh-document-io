@@ -91,7 +91,7 @@ export function mountAdapters(ctx: Context, service: WorkspaceServices, config: 
     imageSource: ToolDefinition | undefined,
   ): ToolDefinition {
     if (tool === 'export') {
-      return createExportDefinition(ctx, service, protectedTargets, caps);
+      return createExportDefinition(ctx, service, protectedTargets, caps, disclosure);
     }
     if (tool === 'read') {
       return createReadDefinition(

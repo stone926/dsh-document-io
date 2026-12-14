@@ -183,6 +183,34 @@ test('cell hints compress only straight runs with consistent fields and a one-to
   }
 });
 
+test('export keeps warnings and limits image suggestions to unseen pages at the requested version and DPI', async t => {
+  const { hostHarness } = await import('./host-document-fixture.js');
+  const { pdfDocumentBytes } = await import('./pdf-native-fixture.js');
+  const { join } = await import('node:path');
+  const { writeFile } = await import('node:fs/promises');
+  const h = await hostHarness(t, { config: { maxReadImages: 1 } });
+  const file_path = 'scan.pdf';
+  const file = join(h.directory, file_path);
+  await writeFile(file, pdfDocumentBytes([[], [], ['Body']]));
+  const output = async () => {
+    const result = await h.call('export', { file_path, format: 'text' });
+    assert.equal(result.isError, false, JSON.stringify(result.error));
+    assert.match(result.content[0].text, /No extractable text on pages 1-2/u);
+    return result.content[0].text;
+  };
+  assert.deepEqual(selectors(await output()), ['1']);
+  assert.equal((await h.call('read_image', { file_path, pages: '1', dpi: 72 })).isError, false);
+  assert.deepEqual(selectors(await output()), ['1']);
+  assert.equal((await h.call('read', { file_path, view: 'image', pages: '1' })).isError, false);
+  assert.deepEqual(selectors(await output()), ['2']);
+  assert.equal((await h.call('read_image', { file_path, pages: '2' })).isError, false);
+  const seen = await output();
+  assert.deepEqual(selectors(seen), []);
+  assert.match(seen, /page images already in context/u);
+  await writeFile(file, pdfDocumentBytes([[], [], ['Changed body']]));
+  assert.deepEqual(selectors(await output()), ['1']);
+});
+
 test('asset and evidence hints follow the input target, including managed single-file delivery', () => {
   const notes = ['ASSETS_OMITTED', 'WORD_EVIDENCE_EXPORT_FAILED', 'WORD_EMBEDDED_SOURCE_EXPORT_FAILED',
     'WORD_PREVIEW_EXPORT_FAILED'].map(code => ({ code, scope: 'document', count: 1 }));

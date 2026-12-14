@@ -74,6 +74,10 @@ export function imageCountLimit(caps: AdapterCaps, perMessage?: number): number 
   return Math.min(caps.maxReadImages, perMessage ?? caps.maxReadImages);
 }
 
+export function imageHintLimit(ctx: Context, caps: AdapterCaps) {
+  return imageCountLimit(caps, ctx.get('attachments')?.imageLimits?.maxImagesPerMessage);
+}
+
 async function saveAttachmentBatch(
   attachments: ReturnType<typeof requireAttachments>,
   inputs: readonly SaveImageAttachment[],

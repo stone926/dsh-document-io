@@ -24,6 +24,7 @@ import { safeExportStem } from '../export/capabilities.js';
 import { assertSingleFileDeliverable, buildEvidenceManifest, fileDigest, prepareEvidenceFiles, toBundleFile } from '../export/package.js';
 import { RESOURCE_NAMESPACE } from '../resource-registry.js';
 import { resultNotes } from '../presentation/notes.js';
+import type { ImageGuidance } from '../presentation/image-guidance.js';
 import { escapeLine } from '../presentation/escape.js';
 import { HostDocumentError, noteResidualExport } from './errors.js';
 import { isPublishedFile, publishLocalBinary, type PublishedFileId } from './binary-publication.js';
@@ -41,6 +42,7 @@ export interface PublishExportOptions {
   workspace: string;
   prepared: PreparedExport;
   outputPlan: ExportOutputPlan;
+  imageGuidance?: ImageGuidance;
   assertFresh: (signal?: AbortSignal) => void | Promise<void>;
 }
 
@@ -251,7 +253,7 @@ function validateFileBatch(files: readonly ExportFile[], disallowReserved: boole
 export async function publishExport(
   ctx: Context,
   exec: ExportExecution,
-  { source, workspace, prepared, outputPlan, assertFresh }: PublishExportOptions,
+  { source, workspace, prepared, outputPlan, imageGuidance, assertFresh }: PublishExportOptions,
 ): Promise<ExportResult> {
   if (typeof workspace !== 'string' || !isAbsolute(workspace) || typeof assertFresh !== 'function') {
     throw new HostDocumentError('INVALID_ARGS', 'export requires a workspace and source freshness guard');
@@ -600,7 +602,7 @@ export async function publishExport(
       ...(assetsSummary ? { assets: assetsSummary } : {}),
       ...(evidenceSummary ? { evidence: evidenceSummary } : {}),
       coverage: prepared.coverage,
-      notes: resultNotes(prepared.alerts, prepared.source.format),
+      notes: resultNotes(prepared.alerts, prepared.source.format, imageGuidance),
     };
 
     if (delivery === 'file') {
