@@ -1,7 +1,10 @@
 import type { PdfDeclarationFont, PdfDeclarationShow } from './pdf-native-declaration-source.js';
 import { pdfToUnicodeDecoder, type PdfToUnicodeCode, type PdfToUnicodeDecoder } from './pdf-native-tounicode.js';
-import { PdfDeclarationPageBudget, PdfNativeRanges, type BoundDeclaration, type PdfGlyphSource, type ToUnicodeSource } from './pdf-native-declaration-reading.js';
+import { glyphSource, PdfDeclarationPageBudget, PdfNativeRanges, type BoundDeclaration, type PdfGlyphSource } from './pdf-native-declaration-reading.js';
 import type { ObjectCharacter, PdfiumDeclarationObjects, PdfiumPaint } from './pdfium-engine-objects.js';
+import { possibleMarkPlacement } from './pdf-native-emphasis.js';
+import { isPdfiumWrapHyphen } from './pdf-native-source.js';
+import { recoveryAssessment } from './recovery-policy.js';
 import { hasPua } from './symbol-maps.js';
 import { type1MathGlyphText } from './pdf-native-type1-encoding.js';
 import type { PdfPuaGlyphs } from './pdf-native-pua-glyph.js';
@@ -12,16 +15,6 @@ import type { PdfGlyphFinding, PdfGlyphFindingDetail } from './pdf-native-glyph-
 import type { PdfiumCharacter } from './pdfium-engine.js';
 
 const decoders = new WeakMap<PdfDeclarationFont, PdfToUnicodeDecoder | undefined>();
-
-function glyphSource(pageId: string, show: PdfDeclarationShow, objectPath: number[], fontId: string,
-  stringIndex: number, code: PdfToUnicodeCode): PdfGlyphSource {
-  const string = show.strings[stringIndex]!;
-  return { pageId, streamId: show.streamId, invocation: show.invocation, offset: show.offset,
-    operator: show.operator, fontName: show.fontName, fontId, objectPath, stringIndex,
-    ...(string.streamId && string.streamId !== show.streamId && { operandStreamId: string.streamId }),
-    operandRange: [string.range.start, string.range.end], byteRange: [code.byteOffset, code.byteOffset + code.byteLength],
-    sourceCode: code.sourceCode, codeCount: 1 };
-}
 
 function glyphGroups(objects: PdfiumDeclarationObjects, object: PdfiumPaint, count: number, vertical: boolean): ObjectCharacter[][] | undefined {
   const { glyphs } = object;
@@ -89,7 +82,8 @@ export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDecla
     && !(font.subtype === 'Type3' && font.glyphDifferences?.size)) return true;
   const type1Program = font.type1 && needsRecovery && objects.usesEmbeddedFont(object) ? font.type1.program() : undefined;
   const cff = font.cff;
-  const digest = cff || type1Program ? objects.embeddedFontSha256(object) : undefined;
+  const embedded = !!font.trueType && objects.usesEmbeddedFont(object);
+  const digest = cff || type1Program || embedded ? objects.embeddedFontSha256(object) : undefined;
   const type1 = type1Program && type1Program.sha256 === digest ? type1Program.glyphs : undefined;
   if (!decoders.has(font)) decoders.set(font, pdfToUnicodeDecoder(font));
   const decode = decoders.get(font);
@@ -102,7 +96,6 @@ export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDecla
     if (!codes) return false;
     strings.push(codes);
     count += codes.length;
-    if (codes.some(code => code.status !== 'mapped' && code.status !== 'unmapped')) complete = false;
   }
   if (!count) return complete;
   budget.spend(object.glyphs.length);
@@ -113,7 +106,7 @@ export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDecla
   let index = 0;
   for (const [stringIndex, codes] of strings.entries()) {
     const string = show.strings[stringIndex]!;
-    let run: (BoundDeclaration & { kind: 'ToUnicode'; source: ToUnicodeSource }) | undefined;
+    let run: (BoundDeclaration & { kind: 'ToUnicode' | 'TrueTypeEncoding' }) | undefined;
     for (const code of codes) {
       const group = groups[index++]!;
       const byte = string.bytes[code.byteOffset]!;
@@ -128,13 +121,45 @@ export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDecla
       const cffRecovery = cffGlyph && cffText && selectFontPuaCandidate([{ rule: 'source-glyph-name', text: cffText,
         admission: cffGlyphAdmission(cffGlyph), evidence: cffGlyph }]);
       const start = native.positions.get(group[0]!.character), last = native.positions.get(group.at(-1)!.character);
-      if (start === undefined && last === undefined) continue;
+      if (start === undefined && last === undefined) {
+        if (code.status !== 'mapped' && code.status !== 'unmapped') complete = false;
+        continue;
+      }
       if (start === undefined || last === undefined || last - start + 1 !== group.length ||
           group.some((glyph, i) => native.positions.get(glyph.character) !== start + i)) {
         complete = false;
         continue;
       }
       const end = last + 1;
+      const wrapHyphen = byte === 0x2d && isPdfiumWrapHyphen(character);
+      const decoded = wrapHyphen ? '-' : character.text;
+      const repair = code.status === 'invalid' && group.length === 1 && code.byteLength === 1
+        && !character.generated && font.trueType?.(byte, decoded, embedded, digest);
+      if (repair && !possibleMarkPlacement(native, character)) {
+        // A PDFium sentinel has its own native-to-logical substitution. Keep
+        // it separate so adjacent characters retain their original geometry.
+        if (!wrapHyphen && run?.kind === 'TrueTypeEncoding' && !run.source.wrapHyphen
+          && run.end === start && run.source.byteRange[1] === code.byteOffset) {
+          run.end = end;
+          run.text += character.text;
+          run.source.byteRange[1]++;
+          run.source.sourceCode += code.sourceCode;
+          run.source.codeCount++;
+          if (run.source.embedded && repair.embedded) run.source.glyphIds.push(repair.glyphIds[0]!);
+          budget.spend(4);
+        } else {
+          if (run) budget.add(records, run);
+          const at = glyphSource(objects.source.pageId, show, object.path, font.id, stringIndex, code);
+          run = { kind: 'TrueTypeEncoding', text: decoded, start, end, source: {
+            ...at, ...repair, cmapId: font.toUnicodeId!, encoding: 'WinAnsiEncoding',
+            issue: 'codespace-width-mismatch', codespaceBytes: 2, ...(wrapHyphen && { wrapHyphen: true }),
+          }, recovery: recoveryAssessment({ sourceLayer: 'original', decision: 'accept',
+            evidenceStatus: repair.embedded ? 'verified' : 'supported',
+            derivation: repair.embedded ? 'normative-decoding' : 'heuristic' }) };
+        }
+        continue;
+      }
+      if (code.status !== 'mapped' && code.status !== 'unmapped') complete = false;
       const privateUseText = code.status === 'mapped' ? code.text : character.text;
       let source: PdfGlyphSource | undefined;
       if (proofCandidates && group.length === 1 && (code.status === 'mapped' || code.status === 'unmapped') && hasPua(privateUseText)) {
@@ -144,7 +169,7 @@ export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDecla
       const detail = group.length === 1 && glyphFinding(font, code, character, byte, cffGlyph);
       const ordinary = code.status === 'mapped' && group.length === 1 && code.text === character.text
         && !detail && !hasPua(code.text);
-      if (code.status === 'mapped' && ordinary && run && run.end === start && run.source.byteRange[1] === code.byteOffset) {
+      if (code.status === 'mapped' && ordinary && run?.kind === 'ToUnicode' && run.end === start && run.source.byteRange[1] === code.byteOffset) {
         run.end = end;
         run.text += code.text;
         run.source.byteRange[1] += code.byteLength;

@@ -1,13 +1,16 @@
 import type { PdfActualTextSpan, PdfDeclarationPage, PdfDeclarationShow } from './pdf-native-declaration-source.js';
+import type { PdfToUnicodeCode } from './pdf-native-tounicode.js';
 import type { PdfOffsetRange } from './pdf-native-source.js';
 import type { PdfDeclarationIssues } from './pdf-native-diagnostics.js';
 import type { PdfiumCharacter } from './pdfium-engine.js';
 import type { PdfSourcePua } from './pdf-native-pua-evidence.js';
+import type { MarkEvidence } from './pdf-native-emphasis.js';
+import type { TrueTypeEvidence } from './pdf-native-truetype.js';
 import type { PdfCffGlyphEvidence } from './pdf-native-embedded-font.js';
 import type { PdfGlyphFinding } from './pdf-native-glyph-readings.js';
 import type { RecoveryAssessment } from './recovery-policy.js';
 
-interface ActualTextSource {
+export interface ActualTextSource {
   pageId: string; type: PdfActualTextSpan['kind']; location: PdfActualTextSpan['location'];
   objectPaths: number[][]; showRange: PdfOffsetRange; paintRange?: PdfActualTextSpan['paintRange'];
   mcids?: PdfActualTextSpan['mcids'];
@@ -18,9 +21,23 @@ export interface PdfGlyphSource {
   fontName?: string; fontId: string; objectPath: number[]; stringIndex: number; operandStreamId?: string;
   operandRange: PdfOffsetRange; byteRange: PdfOffsetRange; sourceCode: string; codeCount: number;
 }
+export function glyphSource(pageId: string, show: PdfDeclarationShow, objectPath: number[], fontId: string,
+  stringIndex: number, code: Pick<PdfToUnicodeCode, 'sourceCode' | 'byteOffset' | 'byteLength'>): PdfGlyphSource {
+  const string = show.strings[stringIndex]!;
+  return { pageId, streamId: show.streamId, invocation: show.invocation, offset: show.offset,
+    operator: show.operator, fontName: show.fontName, fontId, objectPath, stringIndex,
+    ...(string.streamId && string.streamId !== show.streamId && { operandStreamId: string.streamId }),
+    operandRange: [string.range.start, string.range.end], byteRange: [code.byteOffset, code.byteOffset + code.byteLength],
+    sourceCode: code.sourceCode, codeCount: 1 };
+}
+
 export type ToUnicodeSource = PdfGlyphSource & { cmapId: string };
 
 type Declaration = { kind: 'ActualText'; source: ActualTextSource } | { kind: 'ToUnicode'; source: ToUnicodeSource }
+  | { kind: 'EmphasisMark'; source: MarkEvidence }
+  | { kind: 'TrueTypeEncoding'; source: ToUnicodeSource & TrueTypeEvidence & {
+      encoding: 'WinAnsiEncoding'; issue: 'codespace-width-mismatch'; codespaceBytes: 2; wrapHyphen?: true;
+    }; recovery: RecoveryAssessment }
   | { kind: 'CffEncoding'; source: PdfGlyphSource & PdfCffGlyphEvidence; recovery: RecoveryAssessment }
   | { kind: 'Type1Encoding'; source: PdfGlyphSource & { fontProgramId: string; programOffset: number; glyphName: string } };
 export type PdfLogicalDeclaration = Declaration & { text: string; nativeRange: PdfOffsetRange; logicalRange: PdfOffsetRange };
@@ -28,6 +45,39 @@ export type BoundDeclaration = Declaration & { text: string; start: number; end:
 export interface PdfLogicalReading {
   logical?: { text: string; characters: PdfiumCharacter[]; declarations: PdfLogicalDeclaration[] };
   declarationIssues?: PdfDeclarationIssues;
+}
+
+// One diagnostic per font. Each range of painted bytes, including the
+// individual glyph ids, remains addressable in the declarations.
+export function fontCodeRepairs(declarations: readonly PdfLogicalDeclaration[]) {
+  const byFont = new Map<string, {
+    fontId: string; cmapId: string; encoding: string; issue: string; codespaceBytes: number;
+    count: number; recovery: RecoveryAssessment; fontProgramId?: string; embeddedFontSha256?: string;
+  }>();
+  for (const entry of declarations) {
+    if (entry.kind !== 'TrueTypeEncoding') continue;
+    const { source, recovery } = entry;
+    const current = byFont.get(source.fontId);
+    if (current) current.count += source.codeCount;
+    else byFont.set(source.fontId, {
+      fontId: source.fontId, cmapId: source.cmapId, encoding: source.encoding, issue: source.issue,
+      codespaceBytes: source.codespaceBytes, count: source.codeCount, recovery,
+      ...(source.embedded && { fontProgramId: source.fontProgramId, embeddedFontSha256: source.embeddedFontSha256 }),
+    });
+  }
+  return byFont.size ? [...byFont.values()] : undefined;
+}
+
+export function emphasisEvidence(declarations: readonly PdfLogicalDeclaration[]) {
+  let count = 0;
+  const alternates: { declaration: number; anchor: number; text: string }[] = [];
+  for (const [index, entry] of declarations.entries()) {
+    if (entry.kind !== 'EmphasisMark') continue;
+    count++;
+    const { anchor, alternate } = entry.source;
+    if (alternate) alternates.push({ declaration: index, anchor, text: alternate.text });
+  }
+  return count ? { count, ...(alternates.length && { alternates }) } : undefined;
 }
 
 export function structureDeclarationIssues(source: PdfDeclarationPage): PdfLogicalReading['declarationIssues'] {
@@ -72,28 +122,32 @@ export class PdfNativeRanges {
 }
 
 export function logicalReading(records: BoundDeclaration[], native: PdfNativeRanges, maxCharacters: number,
-  sourcePua: ReadonlyMap<PdfiumCharacter, PdfSourcePua>): PdfLogicalReading['logical'] {
+  sourcePua: ReadonlyMap<PdfiumCharacter, PdfSourcePua>, dots?: ReadonlySet<PdfiumCharacter>): PdfLogicalReading['logical'] {
   if (!records.length) return;
   records.sort((left, right) => left.start - right.start || left.end - right.end || (left.paintOrder ?? 0) - (right.paintOrder ?? 0));
   const characters: PdfiumCharacter[] = [], declarations: PdfLogicalDeclaration[] = [];
+  const decorated = (c: PdfiumCharacter) => dots?.has(c) ? { ...c, underDot: true as const } : c;
   let cursor = 0, offset = 0;
   for (const { start, end, text, paintOrder, finding, ...declaration } of records) {
     const a = native.offsets[start]!, b = native.offsets[end]!;
     if (start < cursor) throw new Error('Overlapping bound PDF declarations.');
-    while (cursor < start) characters.push(native.characters[cursor++]!);
+    while (cursor < start) characters.push(decorated(native.characters[cursor++]!));
     const previous = declarations.at(-1);
     offset += a - (previous?.nativeRange[1] ?? 0);
     declarations.push({ ...declaration, text, nativeRange: [a, b], logicalRange: [offset, offset + text.length] });
     offset += text.length;
     if (offset > maxCharacters) throw declarationBudgetExceeded;
-    const flags = declaration.kind === 'ActualText' ? { actualText: true as const, textObjectIndex: undefined, font: undefined,
+    const flags = declaration.kind === 'TrueTypeEncoding' ? { sourceUnicode: true as const, unicodeMapError: false }
+      : declaration.kind === 'ActualText' ? { actualText: true as const, textObjectIndex: undefined, font: undefined,
       unverifiedFontId: undefined, unicodeMapError: false, isHyphen: undefined } : { sourceUnicode: true as const };
-    if (declaration.kind === 'Type1Encoding' || declaration.kind === 'CffEncoding') {
+    if (declaration.kind === 'EmphasisMark') {
+      cursor = end;
+    } else if (declaration.kind === 'Type1Encoding' || declaration.kind === 'CffEncoding') {
       characters.push({ ...native.characters[cursor++]!, text, unicodeMapError: false });
     } else if (text === native.slice(start, end)) {
       while (cursor < end) {
         const original = native.characters[cursor++]!;
-        characters.push({ ...original, ...flags, sourcePua: sourcePua.get(original),
+        characters.push({ ...decorated(original), ...flags, sourcePua: sourcePua.get(original),
           ...(finding && cursor === start + 1 && { glyphFinding: finding, unverifiedFontId: finding.source.fontId }) });
       }
     } else if (end - start === 1 && ([...text].length === 1 || sourcePua.has(native.characters[start]!))) {

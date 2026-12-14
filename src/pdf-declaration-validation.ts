@@ -1,5 +1,7 @@
 import { DocumentError } from './errors.js';
-import { pdfDeclarationLines, pdfSourceLines, type PdfOffsetRange } from './pdf-native-source.js';
+import { PDFIUM_WRAP_HYPHEN, pdfDeclarationLines, pdfSourceLines, type PdfOffsetRange } from './pdf-native-source.js';
+import { alignedUnderDot, sameMarkScope, type MarkEvidence } from './pdf-native-emphasis.js';
+import { winAnsiCharacter } from './pdf-native-truetype.js';
 import { type1MathGlyphText } from './pdf-native-type1-encoding.js';
 import { cffGlyphAdmission, cffGlyphText, type PdfCffGlyphEvidence } from './pdf-native-embedded-font.js';
 import { currentRecoveryMode, RECOVERY_POLICY_VERSION, type RecoveryMode } from './recovery-policy.js';
@@ -49,6 +51,33 @@ function validateSource(kind: unknown, source: unknown, text: string) {
         && identifier(source.fontProgramId) && type1MathGlyphText(source.glyphName) === text);
     } else if (kind === 'CffEncoding') {
       requireEvidence(source.codeCount === 1 && source.sourceCode.length === 2 && validCffGlyphEvidence(source, text));
+    } else if (kind === 'EmphasisMark') {
+      const box = (b: unknown) => Array.isArray(b) && b.length === 4 && b.every(Number.isFinite);
+      const nominal = winAnsiCharacter(Number.parseInt(source.sourceCode, 16));
+      requireEvidence(!text && source.codeCount === 1 && source.sourceCode.length === 2 && nominal && /^[a-z0-9]$/iu.test(nominal)
+        && source.shape === 'filled-circle' && validCffGlyphEvidence(source, nominal) && source.cffEncoding === 'pdf-base'
+        && natural(source.showIndex) && identifier(source.cmapId) && natural(source.anchor) && box(source.anchorBox) && box(source.markBox)
+        && Number.isFinite(source.em) && Number.isFinite(source.baselineGap));
+      if (source.alternate !== undefined) {
+        const alternate = source.alternate;
+        requireEvidence(record(alternate) && typeof alternate.text === 'string' && alternate.text.length >= 2
+          && alternate.text.length <= 64 && alternate.text === nominal.repeat(alternate.text.length));
+        validateSource('ActualText', alternate.source, alternate.text);
+      }
+    } else if (kind === 'TrueTypeEncoding') {
+      requireEvidence(identifier(source.cmapId) && source.encoding === 'WinAnsiEncoding'
+        && source.issue === 'codespace-width-mismatch' && source.codespaceBytes === 2 && source.codeCount === text.length
+        && source.sourceCode.length === 2 * text.length && typeof source.embedded === 'boolean');
+      for (let i = 0; i < text.length; i++) {
+        const byte = Number.parseInt(source.sourceCode.slice(2 * i, 2 * i + 2), 16);
+        requireEvidence(winAnsiCharacter(byte) === text[i]);
+      }
+      if (source.embedded) {
+        requireEvidence(identifier(source.fontProgramId) && /^[1-9]\d* \d+ R$/.test(source.fontProgramId)
+          && identifier(source.embeddedFontSha256) && /^[0-9a-f]{64}$/.test(source.embeddedFontSha256)
+          && Array.isArray(source.glyphIds) && source.glyphIds.length === text.length
+          && source.glyphIds.every(id => natural(id) && id > 0 && id < 65535));
+      } else requireEvidence(source.fontProgramId === undefined && source.embeddedFontSha256 === undefined && source.glyphIds === undefined);
     } else requireEvidence(kind === 'ToUnicode' && identifier(source.cmapId));
   }
 }
@@ -88,7 +117,7 @@ function restoreWrapHyphens(text: string, wrapHyphenOffsets: unknown): { restore
     requireEvidence(natural(offset) && offset < text.length && (index === 0 || offset > offsets[index - 1]!)
       && text[offset] === '-');
     offsets.push(offset);
-    restored += text.slice(cursor, offset) + '￾';
+    restored += text.slice(cursor, offset) + PDFIUM_WRAP_HYPHEN;
     cursor = offset + 1;
   }
   restored += text.slice(cursor);
@@ -127,6 +156,23 @@ export function validatePdfDeclarations(text: string, nativeText: unknown, decla
       && boundary(text, c) && boundary(text, d) && typeof declaration.text === 'string' && d - c === declaration.text.length
       && text.startsWith(declaration.text, c) && native.slice(previousNative, a) === restored.slice(previousLogical, c));
     validateSource(declaration.kind, declaration.source, declaration.text);
+    if (declaration.kind === 'EmphasisMark') {
+      const mark = declaration.source as MarkEvidence;
+      const nominal = mark.alternate?.text ?? cffGlyphText(mark.glyphName);
+      requireEvidence((!mark.alternate || sameMarkScope(mark, mark.alternate.source))
+        && mark.anchor < a && boundary(native, mark.anchor)
+        && alignedUnderDot(String.fromCodePoint(native.codePointAt(mark.anchor)!), mark)
+        && native.slice(a, b).trim() === nominal && /^[ ]?[a-z0-9]+(?: |\r?\n|\r)?$/iu.test(native.slice(a, b)));
+    }
+    if (declaration.kind === 'TrueTypeEncoding') {
+      const { source, recovery } = declaration;
+      requireEvidence(record(source) && record(recovery) && validPdfFontRecovery(recovery, mode)
+        && (source.wrapHyphen === true
+          ? declaration.text === '-' && source.sourceCode === '2D' && native.slice(a, b) === PDFIUM_WRAP_HYPHEN
+          : source.wrapHyphen === undefined && native.slice(a, b) === declaration.text)
+        && recovery.derivation === (source.embedded ? 'normative-decoding' : 'heuristic')
+        && recovery.evidenceStatus === (source.embedded ? 'verified' : 'supported'));
+    }
     if (declaration.kind === 'CffEncoding') requireEvidence(record(declaration.source) && validPdfCffRecovery(declaration.recovery, declaration.source, mode));
     if (declaration.kind === 'Type1Encoding' || declaration.kind === 'CffEncoding') requireEvidence([...native.slice(a, b)].length === 1);
     previousNative = b;

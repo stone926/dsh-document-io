@@ -35,6 +35,7 @@ export interface PdfiumCharacter {
   fontWeight?: number;
   textRenderMode?: number;
   redText?: boolean;
+  underDot?: true;
   unverifiedFontId?: string;
   horizontalBaseline?: number;
   generated: boolean;

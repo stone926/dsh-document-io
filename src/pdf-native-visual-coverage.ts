@@ -32,12 +32,12 @@ export function pdfVectorDiagramAlert(count: number): PdfDiagnosticAlert {
     severity: 'info',
     count,
     params: { vectorRegions: count },
-    message: `Vector drawings (${count} region(s)) appear outside the extracted text layer. Inspect the page image.`,
+    message: `Vector drawings (${count} region(s)) appear outside the extracted text layer. Inspect the page image`,
   };
 }
 
 export function pdfVectorBudgetAlert(): PdfDiagnosticAlert {
-  return { code: PDF_VECTOR_BUDGET_CODE, severity: 'info', message: 'Vector geometry analysis reached its spatial budget. Inspect the page image for additional drawings.' };
+  return { code: PDF_VECTOR_BUDGET_CODE, severity: 'info', message: 'Vector geometry analysis reached its spatial budget. Inspect the page image for additional drawings' };
 }
 
 const OCR_FONT_PATTERN = /^(?:\*.+-\d{3,}|.*(?:GlyphLessFont|HiddenHorzOCR).*)$/iu;

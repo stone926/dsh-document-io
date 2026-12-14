@@ -25,6 +25,8 @@
 
 - `pages` 通过 `view/intervals.ts` 与 `view/pages.ts` 解析和归并页码。PDF 和演示稿内容提取对 `1-` 使用整篇资源。部分选区以 `N-` 结尾且源页数未知时，从选中的起始页取得页数，再按选区提取。PNG 导出在图像管线中解析末页。
 
+[PDF 文本导出](../../src/pdf-resources.ts) 根据来源映射中的生成原因，将图形说明里的页图路径换成导出资产路径或省略说明。原文中的路径按原值保留。[pdf-portable-text.ts](../../src/pdf-portable-text.ts) 从源行和 `inlineStyles` 重放行内标记。重放结果与阅读行相符时，HTML 生成对应样式，含着重号的 Markdown 行使用相同的 HTML 表达。其他行按目标格式转义。PDF 与 Word 共用 [text-emphasis.ts](../../src/text-emphasis.ts) 的着重样式和位置。
+
 ## 单一 `output` 判定与三层分离提交
 
 - **`output` 形态推断（`src/export/plan.ts`）**：

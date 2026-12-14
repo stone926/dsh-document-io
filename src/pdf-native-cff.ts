@@ -1,8 +1,9 @@
+import { circularMarkOutline } from './pdf-native-mark-contour.js';
 import { CFF_CHARSETS, CFF_ENCODINGS, CFF_STANDARD_STRINGS } from './pdf-native-encoding-tables.js';
 
 export type PdfCffFont =
   | { isCidKeyed: true }
-  | { isCidKeyed: false; glyphNames: readonly string[]; builtinEncoding: ReadonlyMap<number, number> };
+  | { isCidKeyed: false; roundMarkId?: number; glyphNames: readonly string[]; builtinEncoding: ReadonlyMap<number, number> };
 
 const MAX_SID = 64999;
 const MAX_NAME_LENGTH = 127;
@@ -190,5 +191,10 @@ export function readPdfCffFont(input: Uint8Array): PdfCffFont | undefined {
   if (encodingStart > 1) sections.push({ start: encodingStart, end: encoding.end });
   sections.sort((left, right) => left.start - right.start);
   if (sections.some((section, index) => index > 0 && section.start < sections[index - 1]!.end)) return;
-  return { isCidKeyed: false, glyphNames, builtinEncoding: encoding.codes };
+  // A dedicated mark subset has only one printable glyph. Ordinary text
+  // fonts, including fonts containing normal punctuation, stay on the text path.
+  const visible = glyphNames.length <= 3 ? glyphNames.filter(name => name !== '.notdef' && name !== 'space') : [];
+  const id = visible.length === 1 ? glyphNames.indexOf(visible[0]!) : 0;
+  const roundMarkId = id && circularMarkOutline(charStrings.get(id)) ? id : undefined;
+  return { isCidKeyed: false, glyphNames, builtinEncoding: encoding.codes, ...(roundMarkId && { roundMarkId }) };
 }

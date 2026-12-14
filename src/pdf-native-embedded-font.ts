@@ -21,6 +21,7 @@ export type PdfCffGlyphEvidence = {
 type PdfCffGlyphResolution = { kind: 'glyph'; evidence: PdfCffGlyphEvidence } | { kind: 'notdef' | 'unverified' };
 
 export interface PdfCffEncoding {
+  roundMarkId?: number;
   glyphNames: readonly string[];
   codeToName: ReadonlyMap<number, string>;
   resolveGlyph(code: number, embeddedDigest: string | undefined): PdfCffGlyphResolution;
@@ -84,7 +85,7 @@ export function readPdfCffEncoding(descriptor: PDFDict, declaration: PdfSimpleEn
   }
   let glyphIds: Map<string, number> | undefined;
   return {
-    glyphNames, codeToName,
+    glyphNames, codeToName, roundMarkId: program.model.roundMarkId,
     resolveGlyph(code, embeddedDigest) {
       if (!(raw instanceof PDFRef) || !declaration || declaration.explicitBase && !declaration.baseNames || !embeddedDigest) {
         return { kind: 'unverified' };
@@ -125,7 +126,7 @@ export interface PdfCidFont {
 const MAX_CID_MAP_BYTES = 2 * 65536;
 const programs = new WeakMap<Uint8Array, PdfEmbeddedProgram>();
 
-function sfntGlyphCount(bytes: Buffer): number | undefined {
+export function sfntGlyphCount(bytes: Buffer): number | undefined {
   if (bytes.length > FONT_PUA_MAX_BYTES) return;
   const tables = parseSfntTableDirectory(bytes, 0);
   if (!tables) return;

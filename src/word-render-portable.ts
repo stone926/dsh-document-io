@@ -1,3 +1,4 @@
+import { emphasisCss } from './text-emphasis.js';
 import { lineRange } from './reading-facts.js';
 import type { LineRange } from './resource-types.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator } from './table-semantics.js';
@@ -58,10 +59,7 @@ function decorationHtml(tag: NonNullable<Segment['decorationTag']>) {
     return `<mark data-highlight="${html(tag.style)}"${styles.length ? ` style="${html(styles.join(';'))}"` : ''}>`;
   }
   if (tag.kind === 'emphasis') {
-    const eastAsian = /^(ja|zh-(?:CN|SG|Hans))/i.test(tag.language ?? '');
-    const circleComma = /^(ko|zh-(?:TW|HK|MO|Hant))/i.test(tag.language ?? '');
-    const mark = new Map([['dot', 'filled dot'], ['underDot', 'filled dot'], ['circle', 'open circle'], ['comma', circleComma ? 'open circle' : "'、'"]]).get(tag.style);
-    if (mark) styles.push(`text-emphasis-style:${mark}`, `text-emphasis-position:${tag.style === 'underDot' || tag.style === 'dot' && eastAsian ? 'under' : 'over'} right`);
+    styles.push(...emphasisCss(tag.style, tag.language));
     return `<span data-emphasis="${html(tag.style)}"${tag.language ? ` lang="${html(tag.language)}"` : ''}${styles.length ? ` style="${html(styles.join(';'))}"` : ''}>`;
   }
   const style = tag.style === 'double' ? 'double' : /wave|wavy/i.test(tag.style) ? 'wavy' : /dot/i.test(tag.style) ? 'dotted' : /dash/i.test(tag.style) ? 'dashed' : 'solid';

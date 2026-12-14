@@ -9,7 +9,7 @@ import type { EbookDocument } from './ebook-parser.js';
 import { keepDecodedStructure } from './decoded-structure.js';
 import { EBOOK_READING_LINE_LIMIT } from './ebook-reading.js';
 import { posix } from 'node:path';
-import { pdfLineDeclarationEvidence, pdfSourceLines, pdfWhitespaceOnly, sourceScalars,
+import { PDFIUM_WRAP_HYPHEN, pdfLineDeclarationEvidence, pdfSourceLines, pdfWhitespaceOnly, sourceScalars,
   type PdfLineDeclarationEvidence } from './pdf-native-source.js';
 import { hasUnescapedPdfControls, PDF_PUA_CONFLICT_CODE, pdfPuaConflictAlert, type PdfDiagnosticAlert } from './pdf-native-diagnostics.js';
 import { validPdfStructure } from './pdf-structure.js';
@@ -37,7 +37,7 @@ import type { RecoveryMode } from './recovery-policy.js';
 import { pdfiumFontNamesMatch, withoutPdfFontSubset } from './pdfium-engine-font.js';
 import { simplePdfGlyphName } from './pdf-native-simple-font.js';
 import { type1GlyphText } from './pdf-native-type1-encoding.js';
-import type { PdfLogicalDeclaration } from './pdf-native-declaration-reading.js';
+import { emphasisEvidence, fontCodeRepairs, type PdfLogicalDeclaration } from './pdf-native-declaration-reading.js';
 
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 function canonicalValue(value: unknown): unknown {
@@ -322,11 +322,20 @@ function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<s
       && canonicalJson(source.diagnostics.alerts.filter(vectorAlert)) === expectedVectorAlerts
       && canonicalJson(pageDiagnostics.alerts.filter(vectorAlert)) === expectedVectorAlerts);
     if (pageVectorAlert) requireProtocol(pageDiagnostics.alerts.filter(alert => object(alert) && alert.code === PDF_VISUAL_GRAPHICS_CODE).length === 1);
+    const dots = emphasisEvidence(declarations);
+    const dotAlerts = pageDiagnostics.alerts.filter(item => object(item) && item.code === 'PDF_EMPHASIS_ALTERNATE');
+    requireProtocol(canonicalJson(pageDiagnostics.underDots) === canonicalJson(dots)
+      && canonicalJson(source.diagnostics.underDots) === canonicalJson(dots)
+      && (dots?.alternates?.length ? dotAlerts.length === 1 && dotAlerts[0].count === dots.alternates.length
+        && pageDiagnostics.semanticQuality === 'known-loss' : dotAlerts.length === 0));
+    const repairs = canonicalJson(fontCodeRepairs(declarations));
+    requireProtocol(canonicalJson(pageDiagnostics.fontCodeRepairs) === repairs && canonicalJson(source.diagnostics.fontCodeRepairs) === repairs);
     validatePdfDeclarationCoverage(pageDiagnostics.declarationIssues, pageDiagnostics.alerts);
     requireProtocol(canonicalJson(pageDiagnostics.declarationIssues) === canonicalJson(source.diagnostics.declarationIssues));
     const puaPolicy = object(metadata.textPolicy) ? metadata.textPolicy.puaPolicy : undefined;
     const pageMappings = sourceMap.lines.slice(next - 1, entry.endLine);
-    const glyphReadings = validateGlyphReadings(source.text, declarations, source.diagnostics, pageDiagnostics, pageMappings);
+    const glyphReadings = validateGlyphReadings(source.text, declarations, source.diagnostics, pageDiagnostics, pageMappings,
+      source.wrapHyphenOffsets as number[] | undefined);
     let replacements = new Map<number, string>();
     if (puaPolicy !== undefined) {
       const conflict = validatePuaEvidence(puaPolicy, source.text, source.diagnostics, pageDiagnostics,
@@ -858,13 +867,16 @@ function validatePdfFontEvidencePlacement(mapping: Record<string, unknown>, evid
 }
 
 function validateGlyphReadings(text: string, declarations: readonly PdfLogicalDeclaration[], raw: Record<string, unknown>,
-  diagnostics: Record<string, unknown>, lines: unknown[]): PdfGlyphReading[] {
+  diagnostics: Record<string, unknown>, lines: unknown[], wrapHyphenOffsets: number[] | undefined): PdfGlyphReading[] {
   const readings = diagnostics.glyphReadings;
   requireProtocol(canonicalJson(raw.glyphReadings) === canonicalJson(readings)
     && (readings === undefined || Array.isArray(readings) && readings.length > 0));
   const entries = new Map<number, { line: number; proof: string }>();
   let declarationIndex = 0, prior = -1;
   const offsets = readings === undefined ? [] : pdfSourceLineOffsets(text);
+  // validatePdfDeclarations already checked these logical offsets against
+  // the native text. A finding preserves the original PDFium character.
+  const wrapHyphens = wrapHyphenOffsets && new Set(wrapHyphenOffsets);
   for (const value of readings ?? []) {
     requireProtocol(object(value) && nonnegativeInteger(value.sourceOffsetUtf16) && value.sourceOffsetUtf16 > prior
       && value.sourceOffsetUtf16 < text.length && nonnegativeInteger(value.sourceLine) && value.sourceLine > 0
@@ -876,7 +888,7 @@ function validateGlyphReadings(text: string, declarations: readonly PdfLogicalDe
     if (value.reason === 'unresolved-font-code') {
       const point = text.codePointAt(offset)!;
       requireProtocol((!declaration || declaration.logicalRange[0] > offset) && !isPuaCode(point)
-        && typeof value.backendText === 'string' && value.backendText === String.fromCodePoint(point));
+        && value.backendText === (wrapHyphens?.has(offset) ? PDFIUM_WRAP_HYPHEN : String.fromCodePoint(point)));
     } else {
       requireProtocol(declaration?.kind === 'ToUnicode' && declaration.logicalRange[0] === offset && declaration.text === value.declaredText);
       const { cmapId, ...operand } = declaration.source;

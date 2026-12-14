@@ -137,6 +137,8 @@ const POLICY: Readonly<Record<string, Policy>> = {
     return onImage('sparse text over ' + (note.units ? 'images' : 'an image') + (coverage ? ' (' + coverage + '% coverage)' : ''));
   }),
   PDF_FONT_ENCODING_UNVERIFIED: pdfDecoding,
+  PDF_EMPHASIS_ALTERNATE: reader('located', note =>
+    onImage(counted(note, 'emphasis dot conflicts', 'emphasis dots conflict') + ' with ActualText')),
   PDF_SCANNED_TEXT_LAYER: reader('located', () => onImage('scan with a text layer. Verify numbers and symbols')),
   SEARCH_UNREAD_SHEET_MATCH: reader('document', note => {
     const sheet = textParam(note, 'sheet');

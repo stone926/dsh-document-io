@@ -176,6 +176,36 @@ export function auditPdfToUnicodeCMap(declaration: PdfCMapDeclaration | undefine
   }
 }
 
+const misplacedTargets = new WeakMap<PdfCMapDeclaration, ((byte: number) => string | undefined) | null>();
+
+// A one-byte simple font may carry a two-byte codespace with one-byte
+// bfchar/bfrange entries. Keep those entries out of normal Unicode decoding.
+// They can only corroborate a separately proven single-byte reading.
+export function misplacedByteTargets(declaration: PdfCMapDeclaration | undefined) {
+  if (!declaration) return;
+  if (!misplacedTargets.has(declaration)) misplacedTargets.set(declaration, compileMisplacedTargets(declaration) ?? null);
+  return misplacedTargets.get(declaration) ?? undefined;
+}
+
+function compileMisplacedTargets(declaration: PdfCMapDeclaration) {
+  const map = parsedUnicodeMap(declaration);
+  if (map?.codespaces.length !== 1 || map.codespaces[0]!.low.length !== 2
+    || cmapCodeValue(map.codespaces[0]!.low) !== 0 || cmapCodeValue(map.codespaces[0]!.high) !== 0xffff
+    || !map.rules.some(rule => rule.byteLength === 1)
+    || map.rules.some(rule => rule.byteLength > 2 || rule.high > 0xff || !rule.destination)) return;
+  const compiled = compiledUnicodeMap(declaration);
+  if (!compiled) return;
+  return (byte: number) => {
+    const one = ruleFor(compiled.segments[0]!, byte)?.rule;
+    if (!one) return;
+    const text = decodeRule(one, byte);
+    if (text?.length !== 1) return;
+    const padded = ruleFor(compiled.segments[1]!, byte);
+    if (padded && (!padded.rule || decodeRule(padded.rule, byte) !== text)) return;
+    return text;
+  };
+}
+
 export function pdfToUnicodeDecoder(font: FontDeclaration): PdfToUnicodeDecoder | undefined {
   const encoding = encodingWidth(font);
   if (!encoding) return;

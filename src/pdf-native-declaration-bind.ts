@@ -1,4 +1,5 @@
 import { actualTextClaims, PdfActualTextRanges } from './pdf-native-declaration-actual.js';
+import { bindUnderDots } from './pdf-native-emphasis.js';
 import { bindFontGlyphs } from './pdf-native-declaration-glyphs.js';
 import type { PdfDeclarationFont } from './pdf-native-declaration-objects.js';
 import { declarationBudgetExceeded, logicalReading, PdfDeclarationPageBudget, PdfNativeRanges, structureDeclarationIssues,
@@ -24,6 +25,8 @@ export function bindPdfDeclarations(objects: PdfiumDeclarationObjects, character
     const records: BoundDeclaration[] = [];
     const pua = new PdfPuaGlyphs(objects, budget);
     const findings = new Map<PdfiumCharacter, PdfGlyphFinding>();
+    const alternates = new Map<number, Extract<BoundDeclaration, { kind: 'ActualText' }>>();
+    const pending: typeof source.shows[number][] = [];
     const marked = new Int32Array(source.shows.length + 1);
     if (source.actualText.length) {
       const ranges = new PdfActualTextRanges(objects, native, budget);
@@ -33,16 +36,45 @@ export function bindPdfDeclarations(objects: PdfiumDeclarationObjects, character
         marked[span.showStart]!++;
         marked[span.showEnd]!--;
         const record = !conflicts.has(claim) && ranges.bind(claim);
-        if (record) budget.add(records, record);
-        else issues.unboundActualText++;
+        if (record) {
+          budget.add(records, record);
+          if (record.kind === 'ActualText' && span.showEnd === span.showStart + 1) alternates.set(span.showStart, record);
+        } else issues.unboundActualText++;
       }
     }
     let active = 0;
     for (const show of source.shows) {
       active += marked[show.index]!;
-      if (!active && hasGlyphDeclaration(show.font) && !bindFontGlyphs(objects, show, native, records, pua, findings, budget)) issues.unboundTextShows++;
+      if (show.font?.cff?.roundMarkId && (!active || active === 1 && alternates.has(show.index))) {
+        pending.push(show);
+      } else if (!active && hasGlyphDeclaration(show.font) && !bindFontGlyphs(objects, show, native, records, pua, findings, budget)) {
+        issues.unboundTextShows++;
+      }
     }
-    const logical = logicalReading(records, native, maxCharacters, pua.positions);
+    // A mark can precede its owner in the content stream. Resolve the owner
+    // after all ordinary declarations, including replacement text, are known.
+    const replaced = new Set<BoundDeclaration>();
+    const dots = new Set<PdfiumCharacter>();
+    if (pending.length) {
+      const blocked = new Uint8Array(characters.length);
+      for (const record of records) {
+        if (record.kind === 'ToUnicode' && !record.finding && record.text === native.slice(record.start, record.end)) continue;
+        blocked.fill(1, record.start, record.end);
+      }
+      for (const show of pending) {
+        const alternate = alternates.get(show.index);
+        const marks = bindUnderDots(objects, show, native, alternate);
+        if (marks && marks.owners.every(owner => !blocked[native.positions.get(owner)!] && !dots.has(owner) && !findings.has(owner))) {
+          for (const record of marks.records) budget.add(records, record);
+          for (const owner of marks.owners) dots.add(owner);
+          if (alternate) replaced.add(alternate);
+        } else if (!alternate && !bindFontGlyphs(objects, show, native, records, pua, findings, budget)) {
+          issues.unboundTextShows++;
+        }
+      }
+    }
+    const accepted = replaced.size ? records.filter(record => !replaced.has(record)) : records;
+    const logical = logicalReading(accepted, native, maxCharacters, pua.positions, dots.size ? dots : undefined);
     for (const [character, proof] of pua.positions) character.sourcePua = proof;
     for (const [character, finding] of findings) character.glyphFinding = finding;
     return { ...(logical && { logical }),

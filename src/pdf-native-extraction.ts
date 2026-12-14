@@ -11,6 +11,7 @@ import { DocumentError, memoryFailure } from './errors.js';
 import { resolvedPackage } from './package-identity.js';
 import { PDF_NATIVE_ARTIFACTS as names, PdfNativeArtifacts } from './pdf-native-artifacts.js';
 import { PDF_DECLARATION_PACKAGE, pdfDeclarationDistribution, pdfDeclarationPackageEntry } from './pdf-native-declaration-package.js';
+import { emphasisEvidence, fontCodeRepairs } from './pdf-native-declaration-reading.js';
 import { hasInvalidUtf16, pdfPageDiagnostics } from './pdf-native-diagnostics.js';
 import type { PdfCharacterCounts, PdfDiagnosticAlert, PdfSemanticQuality } from './pdf-native-diagnostics.js';
 import { layoutNativePdfPage } from './pdf-native-layout.js';
@@ -211,8 +212,18 @@ async function extractSinglePdfPage(
     }
     charOffset += character.text.length;
   }
-  const diagnostics = pdfPageDiagnostics(projectedPage.text, number, pua.audit, audit, resolvedMappingErrors, native.declarationIssues,
-    declaredEmpty, symbolControls.controlOffsets, glyphReadings);
+  const diagnostics = {
+    ...pdfPageDiagnostics(projectedPage.text, number, pua.audit, audit, resolvedMappingErrors, native.declarationIssues,
+      declaredEmpty, symbolControls.controlOffsets, glyphReadings),
+    fontCodeRepairs: fontCodeRepairs(declarations),
+    underDots: emphasisEvidence(declarations),
+  };
+  const conflicts = diagnostics.underDots?.alternates;
+  if (conflicts?.length) {
+    diagnostics.semanticQuality = 'known-loss';
+    diagnostics.alerts.push({ code: 'PDF_EMPHASIS_ALTERNATE', count: conflicts.length,
+      message: 'An emphasis dot carries a conflicting ActualText value. See underDots.alternates' });
+  }
   const imageCoverage = analyzePdfVisualCoverage(native, characters, diagnostics.counts.nonWhitespaceCharacters, rasterRegions);
   const visualCoverage = vectorDiagramClusters.length
     ? { ...imageCoverage, vectorDiagramCount: vectorDiagramClusters.length }
@@ -222,14 +233,14 @@ async function extractSinglePdfPage(
     diagnostics.alerts.push({
       code: 'PDF_SPARSE_TEXT_OVER_IMAGE',
       params: { percent: visualCoverage.sparseOverImagePercent },
-      message: `Page has a full-page image (${visualCoverage.sparseOverImagePercent}% of page) with little extracted text; inspect the page image.`,
+      message: `Sparse text over an image (${visualCoverage.sparseOverImagePercent}% coverage). Inspect the page image`,
     });
   }
   if (visualCoverage?.scannedTextLayer) {
     diagnostics.alerts.push({
       code: 'PDF_SCANNED_TEXT_LAYER',
       severity: 'info',
-      message: 'This page combines a full-page scan image with an embedded OCR text layer; verify critical symbols, digits, and handwriting against the page image.',
+      message: 'This page combines a scan with OCR text. Verify symbols, digits and handwriting against the page image',
     });
   }
   if (arrows.incomplete || vector.incomplete) diagnostics.alerts.push(pdfVectorBudgetAlert());
@@ -240,21 +251,21 @@ async function extractSinglePdfPage(
       code: PDF_VISUAL_GRAPHICS_CODE,
       severity: 'info',
       count: rasterRegions.length,
-      message: `Masked raster visual graphics (${rasterRegions.length} region(s)) appear outside the extracted text layer. Inspect the page image.`,
+      message: `Masked raster visual graphics (${rasterRegions.length} region(s)) appear outside the extracted text layer. Inspect the page image`,
     });
   } else if (visualCoverage?.embeddedVisualCount) {
     diagnostics.alerts.push({
       code: PDF_VISUAL_GRAPHICS_CODE,
       severity: 'info',
       count: visualCoverage.embeddedVisualCount,
-      message: `Embedded visual graphics (${visualCoverage.embeddedVisualCount} image(s)) appear on this page outside the text layer. Inspect the page image.`,
+      message: `Embedded visual graphics (${visualCoverage.embeddedVisualCount} image(s)) appear on this page outside the text layer. Inspect the page image`,
     });
   } else if (figures?.length) {
     diagnostics.alerts.push({
       code: PDF_VISUAL_GRAPHICS_CODE,
       severity: 'info',
       count: figures.length,
-      message: 'Text labels and embedded graphics share a figure. Inspect the page image for spatial relationships.',
+      message: 'Text labels and embedded graphics share a figure. Inspect the page image for spatial relationships',
     });
   }
   const rawVisualCoverage = visualCoverage && (visualCoverage.sparseOverImagePercent !== undefined || visualCoverage.embeddedVisualCount !== undefined)
@@ -277,7 +288,7 @@ async function extractSinglePdfPage(
   }
   if (inlineGraphics) diagnostics.alerts.push({
     code: 'PDF_INLINE_GRAPHICS', count: inlineGraphics, severity: 'info',
-    message: 'Inline vector graphics appear as [graphic]. Inspect the page image for their content.',
+    message: 'Inline vector graphics appear as [graphic]. Inspect the page image for their content',
   });
   const rawJson = JSON.stringify({
     page: number,

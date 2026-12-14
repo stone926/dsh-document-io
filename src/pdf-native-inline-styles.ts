@@ -1,3 +1,4 @@
+import { emphasisCss } from './text-emphasis.js';
 import type { PdfInlineGraphics } from './pdf-native-inline-graphics.js';
 import { isPdfWhitespace } from './pdf-native-source.js';
 import { hasUnescapedPdfControls } from './pdf-native-diagnostics.js';
@@ -17,7 +18,7 @@ interface Range {
 }
 
 export interface PdfInlineStyle extends Range {
-  kind: 'underline' | 'bold' | 'super' | 'sub' | 'red' | 'blank' | 'graphic' | 'unverified';
+  kind: 'underDot' | 'underline' | 'bold' | 'super' | 'sub' | 'red' | 'blank' | 'graphic' | 'unverified';
   bbox?: PdfiumBox;
 }
 
@@ -142,7 +143,7 @@ function detectMixedBold(spans: readonly LineCharSpan[], rawLine: string): Range
   return ranges.length <= 6 ? ranges : [];
 }
 
-function flaggedRanges(spans: readonly LineCharSpan[], kind: 'red' | 'unverified',
+function flaggedRanges(spans: readonly LineCharSpan[], kind: 'red' | 'unverified' | 'underDot',
   marked: (char: PdfiumCharacter) => boolean, minimum: number): PdfInlineStyle[] {
   const ranges: PdfInlineStyle[] = [];
   let first = -1, last = -1, count = 0;
@@ -152,7 +153,7 @@ function flaggedRanges(spans: readonly LineCharSpan[], kind: 'red' | 'unverified
     count = 0;
   };
   for (const [index, span] of spans.entries()) {
-    if (isPdfWhitespace(span.char.text) && (kind !== 'unverified' || !hasUnescapedPdfControls(span.char.text))) continue;
+    if (kind !== 'underDot' && isPdfWhitespace(span.char.text) && (kind !== 'unverified' || !hasUnescapedPdfControls(span.char.text))) continue;
     if (!marked(span.char)) {
       push();
       continue;
@@ -287,6 +288,7 @@ export function pdfInlineStyles(
   const markers = graphics ? [...graphics.markers(spans)] : [];
   const marked = markers.length ? new Set(markers.map(item => item.start)) : undefined;
   const styles: PdfInlineStyle[] = [
+    ...flaggedRanges(spans, 'underDot', char => char.underDot === true, 1),
     ...scripts,
     ...underlines.map(range => ({ ...range, kind: 'underline' as const })),
     ...flaggedRanges(spans, 'red', char => char.redText === true, 2),
@@ -317,6 +319,7 @@ export function pdfInlineStyles(
 }
 
 const styleTokens = {
+  underDot: ['<span data-emphasis="underDot">', '</span>'],
   underline: ['<u>', '</u>'],
   bold: ['<strong>', '</strong>'],
   super: ['^{', '}'],
@@ -325,7 +328,14 @@ const styleTokens = {
   unverified: ['<span data-pdf-encoding="unverified">', '</span>'],
 } as const;
 
-const reservedInlineSource = /(?:<\/?(?:u|strong|span)>|<span (?:style="color:red"|data-pdf-encoding="unverified")>|\[(?:blank|graphic)\])/giu;
+const htmlTokens: Record<keyof typeof styleTokens, readonly [string, string]> = {
+  ...styleTokens,
+  underDot: ['<span data-emphasis="underDot" style="' + emphasisCss('underDot').join(';') + '">', '</span>'],
+  super: ['<sup>', '</sup>'],
+  sub: ['<sub>', '</sub>'],
+};
+
+const reservedInlineSource = /(?:<\/?(?:u|strong|span)>|<span (?:style="color:red"|data-emphasis="underDot"|data-pdf-encoding="unverified")>|\[(?:blank|graphic)\])/giu;
 
 export function escapePdfInlineSource(text: string): string {
   return text.replace(reservedInlineSource, '\\$&');
@@ -354,9 +364,10 @@ export function validPdfInlineStyles(value: unknown, text: string): value is Pdf
   return true;
 }
 
-export function renderPdfInlineStyles(rawLine: string, styles: readonly PdfInlineStyle[], sourceOffsets: readonly number[] = []) {
-  const sourceEscapes = new Set([...rawLine.matchAll(reservedInlineSource)].map(match => match.index));
-  if (!styles.length && !sourceEscapes.size) return { text: rawLine, offsets: sourceOffsets, sourceEscaped: false };
+export function renderPdfInlineStyles(rawLine: string, styles: readonly PdfInlineStyle[], sourceOffsets: readonly number[] = [],
+  encodeHtml?: (text: string) => string) {
+  const sourceEscapes = new Set(encodeHtml ? [] : [...rawLine.matchAll(reservedInlineSource)].map(match => match.index));
+  if (!styles.length && !sourceEscapes.size) return { text: encodeHtml ? encodeHtml(rawLine) : rawLine, offsets: sourceOffsets, sourceEscaped: false };
   const opens = new Map<number, string[]>();
   const closes = new Map<number, string[]>();
   const markers = new Map<number, string>();
@@ -366,7 +377,7 @@ export function renderPdfInlineStyles(rawLine: string, styles: readonly PdfInlin
       markers.set(start, '[' + kind + ']');
       continue;
     }
-    const [open, close] = styleTokens[kind];
+    const [open, close] = (encodeHtml ? htmlTokens : styleTokens)[kind];
     const opening = opens.get(start);
     if (opening) opening.push(open);
     else opens.set(start, [open]);
@@ -396,7 +407,10 @@ export function renderPdfInlineStyles(rawLine: string, styles: readonly PdfInlin
       offsets.push(text.length);
       nextOffset++;
     }
-    if (pos < rawLine.length) text += rawLine[pos]!;
+    if (pos < rawLine.length) {
+      const ch = rawLine[pos]!;
+      text += encodeHtml && (ch === '<' || ch === '>' || ch === '&' || ch === '"') ? encodeHtml(ch) : ch;
+    }
   }
   return { text, offsets, sourceEscaped: sourceEscapes.size > 0 };
 }

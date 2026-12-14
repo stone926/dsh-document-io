@@ -44,7 +44,7 @@ export function pdfPuaConflictAlert(mappings: readonly PuaConflictMapping[]): Pd
   }
   if (!first?.conflict) return;
   const params = describeFontPuaConflict(first.conflict);
-  return { code: PDF_PUA_CONFLICT_CODE, count, message: `Font mappings disagree for ${first.sourceCodepoint}. Reading uses ${params.selected}. Other candidates include ${params.alternatives}.`,
+  return { code: PDF_PUA_CONFLICT_CODE, count, message: `Font mappings disagree for ${first.sourceCodepoint}. Reading uses ${params.selected}. Other candidates include ${params.alternatives}`,
     params };
 }
 
@@ -72,28 +72,28 @@ export function pdfPageDiagnostics(text: string, page: number, pua: PdfPuaAudit,
   }
   const alerts: PdfDiagnosticAlert[] = [];
   if (!counts.nonWhitespaceCharacters && !declaredEmpty) alerts.push({ code: 'PDF_NO_NATIVE_TEXT',
-    message: 'The native text layer is empty. Inspect the page image for visual content.' });
+    message: 'The native text layer is empty. Inspect the page image for visual content' });
   const losses: [number, string, string][] = [
-    [counts.replacementCharacters, 'PDF_REPLACEMENT_CHARACTERS', 'Replacement characters are present in the page reading. Verify the page image.'],
-    [counts.unresolvedPrivateUseCharacters, 'SYMBOL_PUA_UNMAPPED', 'Private-use characters without admitted font mappings appear as code-point markers. Verify the page image.'],
-    [counts.controlCharacters, 'PDF_CONTROL_CHARACTERS', 'Control characters in the page reading appear as \\uXXXX escapes. Inspect the page image and available source declarations.'],
-    [counts.noncharacters, 'PDF_NONCHARACTERS', 'Unicode noncharacters in the page reading appear as \\uXXXX escapes. Verify the page image.'],
-    [counts.unicodeMappingErrors, 'PDF_UNICODE_MAPPING_ERRORS', 'The native text backend encountered invalid or missing Unicode mappings. Verify the page image.'],
+    [counts.replacementCharacters, 'PDF_REPLACEMENT_CHARACTERS', 'Replacement characters are present in the page reading. Verify the page image'],
+    [counts.unresolvedPrivateUseCharacters, 'SYMBOL_PUA_UNMAPPED', 'Private-use characters without admitted font mappings appear as code-point markers. Verify the page image'],
+    [counts.controlCharacters, 'PDF_CONTROL_CHARACTERS', 'Control characters in the page reading appear as \\uXXXX escapes. Inspect the page image and available source declarations'],
+    [counts.noncharacters, 'PDF_NONCHARACTERS', 'Unicode noncharacters in the page reading appear as \\uXXXX escapes. Verify the page image'],
+    [counts.unicodeMappingErrors, 'PDF_UNICODE_MAPPING_ERRORS', 'The native text backend encountered invalid or missing Unicode mappings. Verify the page image'],
   ];
   for (const [count, code, message] of losses) if (count) alerts.push({ count, code, message });
   if (glyphReadings.length) alerts.push({ code: 'PDF_FONT_ENCODING_UNVERIFIED', count: glyphReadings.length,
-    message: 'Some text positions have unresolved font codes or questionable Unicode declarations. Verify the page image and source map.' });
+    message: 'Some text positions have unresolved font codes or questionable Unicode declarations. Verify the page image and source map' });
   const semanticQuality: PdfSemanticQuality = alerts.length ? 'known-loss' : 'not-verified';
   if (counts.directionControls) alerts.push({ code: 'PDF_DIRECTION_CONTROLS', severity: 'info', count: counts.directionControls,
-    message: 'Direction controls in the page reading appear as \\uXXXX escapes.' });
+    message: 'Direction controls in the page reading appear as \\uXXXX escapes' });
   if (pua.mappings.some(mapping => mapping.recovery?.derivation !== 'heuristic')) alerts.push({ code: 'SYMBOL_PUA_DECODED', severity: 'info',
-    message: 'Private-use characters were decoded using source font evidence. The raw text and mapping evidence are retained.' });
+    message: 'Private-use characters were decoded using source font evidence. The raw text and mapping evidence are retained' });
   const conflict = pdfPuaConflictAlert(pua.mappings);
   if (conflict) alerts.push(conflict);
   if (declarationIssues) alerts.push({ code: 'PDF_DECLARATION_COVERAGE', severity: 'info',
     message: declarationIssues.sourceInspectionUnavailable
-      ? 'Source declaration inspection was unavailable for this page. The reading uses the native extraction.'
-      : 'Some text declarations could not be independently located. The page diagnostics give the extent of declaration coverage.' });
+      ? 'Source declaration inspection was unavailable for this page. The reading uses the native extraction'
+      : 'Some text declarations could not be independently located. The page diagnostics give the extent of declaration coverage' });
   return { page, semanticQuality, counts, alerts, pua, layout, ...(declarationIssues && { declarationIssues }),
     ...(glyphReadings.length && { glyphReadings }) };
 }

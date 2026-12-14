@@ -41,7 +41,7 @@ export class PdfiumDeclarationObjects implements PdfiumPaintVisitor {
   private readonly fontDigests = new Map<Ptr, string | undefined>();
 
   constructor(readonly runtime: PdfiumRuntime, readonly textPage: Ptr, readonly scratch: Ptr, readonly source: PdfDeclarationPage) {
-    this.needsBounds = source.actualText.length > 0;
+    this.needsBounds = source.actualText.length > 0 || source.shows.some(show => !!show.font?.cff?.roundMarkId);
     this.needsRasterBounds = source.hasRasterMasks === true;
   }
 

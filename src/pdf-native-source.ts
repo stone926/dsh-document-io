@@ -100,6 +100,12 @@ export function pdfDeclarationLines(text: string, lines: readonly string[],
   return references;
 }
 
+export const PDFIUM_WRAP_HYPHEN = '\ufffe';
+
+export function isPdfiumWrapHyphen(character: PdfiumCharacter): boolean {
+  return character.text === PDFIUM_WRAP_HYPHEN && character.isHyphen === true;
+}
+
 export function normalizePdfWrapHyphens(
   text: string,
   characters: readonly PdfiumCharacter[] | undefined,
@@ -107,7 +113,7 @@ export function normalizePdfWrapHyphens(
 ): { text: string; characters: PdfiumCharacter[] | undefined; lines: Set<number>; offsets: number[] } {
   const lines = new Set<number>();
   const offsets: number[] = [];
-  if (!characters || !text.includes('￾')) {
+  if (!characters || !text.includes(PDFIUM_WRAP_HYPHEN)) {
     return { text, characters: characters ? [...characters] : undefined, lines, offsets };
   }
   let declaredIndex = 0;
@@ -124,7 +130,7 @@ export function normalizePdfWrapHyphens(
       && declarations[declaredIndex]!.logicalRange[0] <= start
       && declarations[declaredIndex]!.logicalRange[1] >= end;
     offset = end;
-    const result = character.text === '￾' && character.isHyphen && !declared
+    const result = isPdfiumWrapHyphen(character) && !declared
       ? (offsets.push(start), lines.add(line), { ...character, text: '-' })
       : character;
     for (const scalar of character.text) {

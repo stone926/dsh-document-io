@@ -66,8 +66,13 @@ test('PDFium locates vector diagrams through nested Form transforms and keeps cl
   const reading = await service.readResource({ ...args, page: 1 });
   assert.equal(reading.lines[1].text, '[1 vector diagram region, pages/1/image.png]');
   assert.ok(reading.alerts.some(alert => alert.code === 'PDF_VISUAL_GRAPHICS_PRESENT' && alert.count === 1));
+  const plain = await service.exportResource({ ...args, exportFormat: 'text', pages: '1' });
+  assert.match(artifact(plain, 'reading.txt'), /1 vector diagram region, page image omitted/u);
+  const portable = await service.exportResource({ ...args, exportFormat: 'markdown', pages: '1', include_assets: true });
+  assert.ok(artifact(portable, 'document.md').includes('[1 vector diagram region, See assets/page-0001.png]'));
   assert.ok(reading.references.some(ref => ref.kind === 'image' && ref.uri.endsWith('/pages/1/image.png')));
   const data = await readJson(service, args, `${reading.root}/pages/1/data.json`);
+  assert.ok(data.pages[0].diagnostics.alerts.every(item => !/[.。]$/u.test(item.message)));
   assert.deepEqual(data.pages[0].vectorDiagramClusters, [[224.25, 474.75, 258, 522]]);
   const control = await service.readResource({ ...args, page: 2 });
   assert.deepEqual(control.lines.map(line => line.text), ['[page 2]', 'Illustration']);

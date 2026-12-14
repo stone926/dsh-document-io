@@ -20,7 +20,7 @@ import { extractionAccounting, withCodeImpact } from './reading-semantics.js';
 import { distinctLeafAlerts, lineRange, numberedLineBytes } from './reading-facts.js';
 import type { LineBlock } from './grid-types.js';
 import { isPdfDocumentLeaf, PDF_DOCUMENT_SIDECARS, PDF_PAGE_SIDECARS, pdfPageTextLeaf } from './pdf-routes.js';
-import { escapePortableMarkdown, renderPlainHtmlDocument } from './portable-text.js';
+import { pdfPortableText } from './pdf-portable-text.js';
 import { jsonLines } from './resource-payloads.js';
 import { loadPdfReading, pdfReadingChunks, pdfReadingDigest, splitPdfReading } from './pdf-reading-artifact.js';
 import type { PdfReadingWindow } from './pdf-reading-artifact.js';
@@ -134,12 +134,12 @@ function pdfContextNumbers(blocks: readonly LineBlock[] | undefined, offset: num
 
 const pdfExportImageName = (page: number) => `page-${String(page).padStart(4, '0')}.png`;
 
-const PDF_IMAGE_NOTE_REASONS = new Set(['masked-raster-regions', 'sparse-text-over-image', 'visual-graphics-note', PDF_VECTOR_NOTE_REASON]);
+const PDF_IMAGE_NOTE_REASONS = new Set(['masked-raster-regions', 'sparse-text-over-image', 'visual-graphics-note', 'figure-text-start', PDF_VECTOR_NOTE_REASON]);
 
 function exportedPdfLine(line: string, source: SourceMapLine, includeAssets: boolean, assetLinkPrefix: string): string {
   if (source.origin !== 'generated' || !source.reason || !PDF_IMAGE_NOTE_REASONS.has(source.reason)) return line;
-  return line.replace(new RegExp(`See pages/${source.page}/${IMAGE_RESOURCE_LEAF_PATTERN}`), includeAssets
-    ? `See ${joinAssetLink(assetLinkPrefix, pdfExportImageName(source.page))}` : `Source page ${source.page} image omitted from this export`);
+  return line.replace(new RegExp(`(?:[Ss]ee )?pages/${source.page}/${IMAGE_RESOURCE_LEAF_PATTERN}`), () => includeAssets
+    ? `See ${joinAssetLink(assetLinkPrefix, pdfExportImageName(source.page))}` : 'page image omitted');
 }
 
 function sidecarText(resource: TextResource, raw: unknown, window?: PdfReadingWindow): TextResource {
@@ -614,13 +614,13 @@ export class PdfResources {
     } else if (format === 'json') {
       mainData = jsonBytes(raw);
     } else if (format === 'html') {
-      const html = renderPlainHtmlDocument(reading.toString(), safeExportStem(bound.source.path));
+      const html = pdfPortableText('html', safeExportStem(bound.source.path), lines, mapLines, rawPages);
       const links = includeAssets
         ? selected.map(page => `<li><a href="${joinAssetLink(assetLinkPrefix, pdfExportImageName(page))}">Page ${page}</a></li>`).join('\n')
         : '';
       mainData = Buffer.from(links ? html.replace('\n</body>', `\n<section><h2>Page images</h2><ul>\n${links}\n</ul></section>\n</body>`) : html, 'utf8');
     } else {
-      const escapedBody = escapePortableMarkdown(reading.toString());
+      const escapedBody = pdfPortableText('markdown', '', lines, mapLines, rawPages);
       const links = includeAssets
         ? selected.map(page => `- [Page ${page}](${joinAssetLink(assetLinkPrefix, pdfExportImageName(page))})`).join('\n')
         : '';
