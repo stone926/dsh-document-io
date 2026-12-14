@@ -16,6 +16,7 @@ import { enrichOoxmlDiagramWithDrawing, ooxmlDiagramOutline } from '../dist/ooxm
 import { extractStaticHtmlText } from '../dist/word-altchunk.js';
 import { readXmlTree, XmlBudget } from '../dist/word-xml.js';
 import { fixtureWorkbook } from '../scripts/fixture-workbook.mjs';
+import { compoundFileWithStream } from './cfb-fixture.js';
 import { memorySource } from './core-facts-fixtures.js';
 import { docx } from './word-docx-fixture.js';
 import { workspaceTemporary } from './workspace-temporary.js';
@@ -48,56 +49,6 @@ async function parseXml(xml) {
 
 function linesText(reading) {
   return reading.lines.map(l => l.text).join('\n');
-}
-
-function buildMinimalCfb(streamName, payload) {
-  // Pad to >= 4096 bytes so the stream uses regular FAT sectors cleanly (above mini-stream cutoff).
-  const paddedSize = Math.max(4096, Math.ceil(payload.length / 512) * 512);
-  const dataSectors = paddedSize / 512;
-  const header = Buffer.alloc(512, 0);
-  Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).copy(header, 0);
-  header.writeUInt16LE(0x003e, 24);
-  header.writeUInt16LE(0x0003, 26);
-  header.writeUInt16LE(0xfffe, 28);
-  header.writeUInt16LE(9, 30);
-  header.writeUInt16LE(6, 32);
-  header.writeUInt32LE(1, 44);
-  header.writeUInt32LE(1, 48);
-  header.writeUInt32LE(4096, 56);
-  header.writeInt32LE(-2, 60);
-  header.writeUInt32LE(0, 64);
-  header.writeInt32LE(-2, 68);
-  header.writeUInt32LE(0, 72);
-  header.writeUInt32LE(0, 76);
-  for (let i = 1; i < 109; i++) header.writeInt32LE(-1, 76 + i * 4);
-
-  const fat = Buffer.alloc(512, 0xff);
-  fat.writeInt32LE(-3, 0);
-  fat.writeInt32LE(-2, 4);
-  for (let s = 0; s < dataSectors; s++) {
-    const sectorId = 2 + s;
-    fat.writeInt32LE(s + 1 < dataSectors ? sectorId + 1 : -2, sectorId * 4);
-  }
-
-  const dir = Buffer.alloc(512, 0);
-  const writeDirEntry = (offset, name, type, startSector, size, childId = -1) => {
-    const nameBuf = Buffer.from(name + '\0', 'utf16le');
-    nameBuf.copy(dir, offset);
-    dir.writeUInt16LE(nameBuf.length, offset + 64);
-    dir.writeUInt8(type, offset + 66);
-    dir.writeUInt8(1, offset + 67);
-    dir.writeInt32LE(-1, offset + 68);
-    dir.writeInt32LE(-1, offset + 72);
-    dir.writeInt32LE(childId, offset + 76);
-    dir.writeUInt32LE(startSector, offset + 116);
-    dir.writeUInt32LE(size, offset + 120);
-  };
-  writeDirEntry(0, 'Root Entry', 5, 0xfffffffe, 0, 1);
-  writeDirEntry(128, streamName, 2, 2, paddedSize, -1);
-
-  const dataBuf = Buffer.alloc(paddedSize, 0);
-  payload.copy(dataBuf, 0);
-  return Buffer.concat([header, fat, dir, dataBuf]);
 }
 
 function buildStandaloneBiff8ChartStream(title, seriesNames) {
@@ -349,7 +300,7 @@ test('Uncached charts fall back to worksheet cells in Excel and embedded workboo
 
 test('Standalone BIFF8 chart stream extracts title and series labels instead of discarding them', async () => {
   const biffStream = buildStandaloneBiff8ChartStream('Quarterly Growth', ['North', 'South']);
-  const cfbBytes = buildMinimalCfb('Workbook', biffStream);
+  const cfbBytes = compoundFileWithStream('Workbook', biffStream);
 
   const fakeStream = {
     size: biffStream.length,

@@ -1,5 +1,4 @@
-import type { OfficeConversionExportFormat, OpenDocumentFormat } from './document-formats.js';
-import { isOpenDocumentFormat } from './document-formats.js';
+import type { OfficeConversionExportFormat } from './document-formats.js';
 import type { ResourceAlert } from './resource-types.js';
 import { safeExportStem } from './export/capabilities.js';
 
@@ -29,8 +28,4 @@ export function missingFontsAlert(missingFonts: readonly string[]): ResourceAler
 
 export function isBinaryOfficeFormat(format: string): boolean {
   return format === 'doc' || format === 'xls' || format === 'ppt';
-}
-
-export function isOdfOutput(format: OfficeConversionExportFormat): format is OpenDocumentFormat {
-  return isOpenDocumentFormat(format);
 }

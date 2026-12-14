@@ -1073,7 +1073,3 @@ export function contentBearing(node: XmlNode, parent?: XmlNode): boolean {
   for (const child of node.children) if (contentBearing(child, node)) return true;
   return false;
 }
-
-export function invalidPackage(message: string): never {
-  throw new DocumentError('DOCUMENT_CORRUPT', message, { stage: 'inspect' });
-}

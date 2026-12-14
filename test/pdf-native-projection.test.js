@@ -15,6 +15,7 @@ import { logicalReading, PdfNativeRanges } from '../dist/pdf-native-declaration-
 import { PdfPuaGlyphs } from '../dist/pdf-native-pua-glyph.js';
 import { PdfDeclarationPageBudget } from '../dist/pdf-native-declaration-reading.js';
 import { projectedPdfGlyphs } from '../dist/pdf-native-projected-glyphs.js';
+import { chineseInlineOrder } from '../dist/pdf-native-inline-order.js';
 
 test('PDF glyph provenance distinguishes an accepted marker-shaped sequence from an unresolved scalar', () => {
   const glyph = [{ text: '\ue110', generated: false }];
@@ -689,6 +690,43 @@ test('ActualText protects PUA and an embedded CID font without a verified symbol
   assert.deepEqual(bound.candidates, []);
   subsetChar.sourcePua = bound;
   assert.equal(decodePdfPua('', [subsetChar]).text, '[U+F0AE]');
+});
+
+test('chineseInlineOrder never merges non-generated displaced spaces into overlapping spans', () => {
+  // Source order: "答"(0) "案"(1) "："(2) "市"(3) "一"(4) "棺"(5) " "(6, non-generated displaced left) "终"(7)
+  // Plus a generated space between index 2 and 3.
+  const line = '答案： 市一棺 终';
+  const mk = (text, left, obj, generated = false, width = 10) => ({
+    text,
+    generated,
+    unicodeMapError: false,
+    textObjectIndex: obj,
+    horizontalBaseline: 100,
+    fontSize: 12,
+    bbox: [left, 90, left + width, 102],
+  });
+  const chars = [
+    mk('答', 10, 1),
+    mk('案', 20, 1),
+    mk('：', 30, 1),
+    mk(' ', 40, 1, true, 2),
+    mk('市', 50, 2),
+    mk('一', 60, 2),
+    mk('棺', 70, 2),
+    mk(' ', 43, 3, false, 4),
+    mk('终', 80, 2),
+  ];
+  const spans = chineseInlineOrder(line, chars);
+  assert.ok(spans && spans.length > 0);
+  const sorted = [...spans].sort((a, b) => a[0] - b[0]);
+  let offset = 0;
+  for (const [start, end] of sorted) {
+    assert.ok(start < end, `empty span [${start}, ${end}]`);
+    assert.ok(start >= offset, `overlapping span [${start}, ${end}] after ${offset}`);
+    assert.match(line.slice(offset, start), /^ *$/);
+    offset = end;
+  }
+  assert.match(line.slice(offset), /^ *$/);
 });
 
 

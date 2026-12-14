@@ -1,7 +1,7 @@
 import { resolvePages } from '../dist/view/pages.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { zipSync, strToU8 } from 'fflate';
+import { zipSync, unzipSync, strToU8 } from 'fflate';
 
 function documentPackage() {
  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument';
@@ -26,6 +26,9 @@ import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-worker-fixt
 import {binaryGraphBytes,fixtureGraphBytes,fixtureWordReader,storedOnlyWordReader} from './word-fixture-reader.js';
 import {docx, R} from './word-docx-fixture.js';
 import {docCachedPictureFixture,docPicfPngFixture} from './doc-fields-fixture.js';
+import { projectWordResource, wordResourceProjector } from '../dist/word-projector.js';
+import { memorySource } from './core-facts-fixtures.js';
+import { workspaceTemporary } from './workspace-temporary.js';
 import sharp from 'sharp';
 const putGraph=(registry,state,value)=>registry.putBytes(state,fixtureGraphBytes(value),'jsonl');
 const place=object=>JSON.stringify(object.locator);
@@ -1346,4 +1349,122 @@ test('a Word resource whose alias record disappeared is rebuilt from its source 
   assert.ok(calls.filter(call => call === 'word_build').length >= graphs);
   const again = await service.readResource({ source: input, format: 'docx', resourceUri: rebuilt.resourceUri });
   assert.deepEqual(again.lines, first.lines);
+});
+
+test('Streaming Word index.txt and worker pre-projected index.txt match full-body projection byte-for-byte', async t => {
+  const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+  const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const PKG = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+  const WPS = 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape';
+  const W14 = 'http://schemas.microsoft.com/office/word/2010/wordml';
+  const W15 = 'http://schemas.microsoft.com/office/word/2012/wordml';
+  const bodyXml = `
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Chapter 1 Overview</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Intro paragraph with comment.</w:t></w:r><w:r><w:commentReference w:id="1"/></w:r></w:p>
+    <w:tbl><w:tr><w:tc><w:p><w:r><w:t>ColA</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>ColB</w:t></w:r></w:p></w:tc></w:tr>
+      <w:tr><w:tc><w:p><w:r><w:t>V1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>V2</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Chapter 2 Details</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Second section body text.</w:t></w:r></w:p>
+    <w:p>
+      <w:r><w:drawing><wp:inline><a:graphic><a:graphicData uri="${WPS}"><wps:wsp><wps:txbx id="3"><w:txbxContent><w:p><w:r><w:t>Box part 1</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>
+      <w:r><w:drawing><wp:inline><a:graphic><a:graphicData uri="${WPS}"><wps:wsp><wps:linkedTxbx id="3" seq="1"/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>
+    </w:p>
+  `;
+  const base = docx(bodyXml);
+  const files = unzipSync(base);
+  const docXml = Buffer.from(files['word/document.xml']).toString('utf8');
+  const needed = [['wp', WP], ['a', A], ['wps', WPS], ['r', REL]]
+    .filter(([prefix]) => !docXml.includes(`xmlns:${prefix}=`)).map(([p, uri]) => `xmlns:${p}="${uri}"`).join(' ');
+  files['word/document.xml'] = strToU8(docXml.replace(/<([a-z]+:document)\s/, `<$1 ${needed} `));
+  files['word/styles.xml'] = strToU8(`<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="${W}">
+  <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>
+</w:styles>`);
+  files['word/_rels/document.xml.rels'] = strToU8(`<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="${PKG}">
+  <Relationship Id="rIdStyles" Type="${REL}/styles" Target="styles.xml"/>
+  <Relationship Id="rIdComments" Type="${REL}/comments" Target="comments.xml"/>
+  <Relationship Id="rIdCommentsEx" Type="http://schemas.microsoft.com/office/2011/relationships/commentsExtended" Target="commentsExtended.xml"/>
+</Relationships>`);
+  files['word/comments.xml'] = strToU8(`<?xml version="1.0" encoding="UTF-8"?>
+<w:comments xmlns:w="${W}" xmlns:w14="${W14}">
+  <w:comment w:id="1" w:author="Reviewer"><w:p w14:paraId="AAAAAAAA"><w:r><w:t>Looks good.</w:t></w:r></w:p></w:comment>
+</w:comments>`);
+  files['word/commentsExtended.xml'] = strToU8(`<?xml version="1.0" encoding="UTF-8"?>
+<w15:commentsEx xmlns:w15="${W15}"><w15:commentEx w15:paraId="AAAAAAAA" w15:done="1"/></w15:commentsEx>`);
+  files['[Content_Types].xml'] = strToU8(Buffer.from(files['[Content_Types].xml']).toString('utf8').replace(
+    '</Types>',
+    `<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+     <Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>
+     <Override PartName="/word/commentsExtended.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml"/></Types>`,
+  ));
+
+  const workspace = await workspaceTemporary('dsh-word-idx-');
+  const svc = new DocumentService({ resourceNamespace: 'word-idx' }, { workspace });
+  t.after(async () => {
+    await svc.close();
+    await rm(workspace, { recursive: true, force: true });
+  });
+
+  const src = memorySource('multi-chapter.docx', Buffer.from(zipSync(files)));
+  const reading = await svc.readResource({ source: src, format: 'docx', limit: 200 });
+  const rootUri = reading.resourceUri.replace(/\/reading\.txt$/, '');
+  const liveIdx = await svc.readResource({ source: src, format: 'docx', resourceUri: `${rootUri}/index.txt`, limit: 200 });
+
+  const bound = await svc.resources.bind({ source: src, format: 'docx', resourceUri: `${rootUri}/index.txt` });
+  const state = await svc.resources.registry.load(bound.state.mount);
+
+  const g = await svc.resources.word.graph(state);
+  const opts = svc.resources.word.options(state);
+  const streamedIdx = projectWordResource(g, 'index.txt', opts);
+  const projector = wordResourceProjector(g, opts);
+  const fullBodyIdx = projector('index.txt');
+  assert.ok(streamedIdx && streamedIdx.type === 'text');
+  assert.ok(fullBodyIdx && fullBodyIdx.type === 'text');
+
+  const expectedText = fullBodyIdx.lines.join('\n');
+  assert.equal(streamedIdx.lines.join('\n'), expectedText);
+  assert.equal(liveIdx.lines.map(l => l.text).join('\n'), expectedText);
+  assert.match(expectedText, /Chapter 1 Overview — lines .*\[1 table\]/);
+  assert.match(expectedText, /Chapter 2 Details — lines /);
+  assert.match(expectedText, /\[Comments\] \(1 total: 0 open, 1 resolved\)/);
+  assert.match(expectedText, /\[Linked Textbox Chains\]/);
+
+  const largePad = ('<w:p><w:r><w:t>' + 'Word '.repeat(250) + '</w:t></w:r></w:p>').repeat(900);
+  const largeDocx = docx(
+    `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Large Section</w:t></w:r></w:p>${largePad}`,
+    {
+      extra: {
+        'word/styles.xml': `<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="${W}">
+  <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>
+</w:styles>`,
+      },
+      rels: [['rIdStyles', `${REL}/styles`, 'styles.xml', false]],
+      contentTypes: { 'word/styles.xml': 'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml' },
+    },
+  );
+  const largeSrc = memorySource('large-doc.docx', largeDocx);
+  const largeRead = await svc.readResource({ source: largeSrc, format: 'docx', limit: 20 });
+  const largeRoot = largeRead.resourceUri.replace(/\/reading\.txt$/, '');
+  const largeIdx = await svc.readResource({ source: largeSrc, format: 'docx', resourceUri: `${largeRoot}/index.txt`, limit: 50 });
+  const largeBound = await svc.resources.bind({ source: largeSrc, format: 'docx', resourceUri: `${largeRoot}/index.txt` });
+  const largeState = await svc.resources.registry.load(largeBound.state.mount);
+  assert.ok(largeState.word?.projections?.['index.txt'], 'large Word build should pre-project index.txt in worker');
+  const largeGraph = await svc.resources.word.graph(largeState);
+  const largeFullIdx = wordResourceProjector(largeGraph, svc.resources.word.options(largeState))('index.txt');
+  assert.equal(largeIdx.lines.map(l => l.text).join('\n'), largeFullIdx.lines.join('\n'));
+
+  const plain = memorySource('plain-large.docx', docx(largePad));
+  const body = await svc.readResource({ source: plain, format: 'docx', limit: 2 });
+  const indexUri = body.resourceUri.replace(/reading\.txt$/, 'index.txt');
+  const build = t.mock.method(svc.wordReader, 'build');
+  const plainIndex = await svc.readResource({ source: plain, format: 'docx', resourceUri: indexUri, limit: 50 });
+  assert.equal(build.mock.calls[0].arguments[0].headinglessLines, body.totalLines);
+  const plainState = await svc.resources.registry.load(body.source.mount);
+  const plainGraph = await svc.resources.word.graph(plainState);
+  const expected = projectWordResource(plainGraph, 'index.txt', svc.resources.word.options(plainState));
+  assert.deepEqual(plainIndex.lines.map(line => line.text), expected.lines);
 });

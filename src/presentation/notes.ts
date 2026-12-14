@@ -10,7 +10,7 @@ import { isWord } from '../document-formats.js';
 import { asNote, FORMULA_LEGEND_NOTE_CODE, isQueryScopedNote, PDF_DECODING_NOTES, POLICIES, wordMaterial, type NoteContext } from './note-policy.js';
 import { formatNoteLines, noteLine } from './note-lines.js';
 
-export { FORMULA_LEGEND_NOTE_CODE, isQueryScopedNote, hasNotePolicy, QUERY_SCOPED_NOTE_CODES, type NoteContext } from './note-policy.js';
+export { FORMULA_LEGEND_NOTE_CODE, isQueryScopedNote, hasNotePolicy, type NoteContext } from './note-policy.js';
 export { noteText } from './note-lines.js';
 
 const NOTES_LIMIT = 6;

@@ -49,3 +49,41 @@ export function compoundFile(entries, { shift = 9, change } = {}) {
   const file = Buffer.concat([header, table, body]);
   return change ? change(file, { size, directory: 2 * size, table: size }) ?? file : file;
 }
+
+export function compoundFileWithStream(streamName, payload) {
+  const paddedSize = Math.max(4096, Math.ceil(payload.length / 512) * 512);
+  const dataSectors = paddedSize / 512;
+  const header = Buffer.alloc(512, 0);
+  Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).copy(header, 0);
+  header.writeUInt16LE(0x003e, 24);
+  header.writeUInt16LE(0x0003, 26);
+  header.writeUInt16LE(0xfffe, 28);
+  header.writeUInt16LE(9, 30);
+  header.writeUInt16LE(6, 32);
+  header.writeUInt32LE(1, 44);
+  header.writeUInt32LE(1, 48);
+  header.writeUInt32LE(4096, 56);
+  header.writeInt32LE(-2, 60);
+  header.writeUInt32LE(0, 64);
+  header.writeInt32LE(-2, 68);
+  header.writeUInt32LE(0, 72);
+  header.writeUInt32LE(0, 76);
+  for (let i = 1; i < 109; i++) header.writeInt32LE(-1, 76 + i * 4);
+
+  const fat = Buffer.alloc(512, 0xff);
+  fat.writeInt32LE(-3, 0);
+  fat.writeInt32LE(-2, 4);
+  for (let s = 0; s < dataSectors; s++) {
+    const sectorId = 2 + s;
+    fat.writeInt32LE(s + 1 < dataSectors ? sectorId + 1 : -2, sectorId * 4);
+  }
+
+  const dir = Buffer.concat([
+    entry({ name: 'Root Entry', type: ROOT, start: END, child: 1 }),
+    entry({ name: streamName, type: STREAM, start: 2, streamSize: paddedSize }),
+    Buffer.alloc(256),
+  ]);
+  const dataBuf = Buffer.alloc(paddedSize, 0);
+  payload.copy(dataBuf, 0);
+  return Buffer.concat([header, fat, dir, dataBuf]);
+}

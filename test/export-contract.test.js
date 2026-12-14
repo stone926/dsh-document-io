@@ -4,38 +4,19 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { Context, Service } from '@deepseek-ai/cordis';
-import { LocalAttachmentStore } from '@deepseek-ai/dsh-attachment-local';
-import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
-import { apply as applyObservations } from '@deepseek-ai/dsh-fs-observation-policy';
-import { createScope } from '@deepseek-ai/dsh-scope';
-import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt';
-import { apply as applyNativeRegistry } from '@deepseek-ai/dsh-tool-registry-native';
-import { apply as applyFs, Config as FsConfig } from '@deepseek-ai/dsh-tool-fs';
-import { apply as applyEditor } from '@deepseek-ai/dsh-tool-str-replace-editor';
-import { assertSupportedJsonSchema, ToolRuntime, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
-import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
+import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { zipSync, strToU8 } from 'fflate';
 import sharp from 'sharp';
 import { exportArgumentsV6Schema, exportV6Schema } from '../dist/contracts.js';
-import { mountAdapters } from '../dist/host/mount.js';
 import { publishExport } from '../dist/host/export-publisher.js';
 import { classifyOutputPath, validateExportOptions } from '../dist/export/plan.js';
 import { portableResource } from '../dist/portable-export.js';
-import { WorkspaceServices } from '../dist/workspace-services.js';
+import { hostHarness, makePdf as makeFixturePdf } from './host-document-fixture.js';
 
 const RELS_NS = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const DOC_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-
-async function makePdf(pages) {
-  const doc = await PDFDocument.create();
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  for (const label of pages) {
-    const page = doc.addPage([300, 180]);
-    page.drawText(label, { x: 24, y: 110, size: 16, font });
-  }
-  return Buffer.from(await doc.save());
-}
+const makePdf = pages => makeFixturePdf(pages, { width: 300, height: 180, y: 110 });
+const createHost = (t, options = {}) => hostHarness(t, { sessionId: 'export-v6-session', prefix: 'dsh-export-v6-', ...options });
 
 async function makePng(width = 8, height = 6, color = { r: 40, g: 140, b: 220, alpha: 1 }) {
   return sharp({ create: { width, height, channels: 4, background: color } }).png().toBuffer();
@@ -114,61 +95,6 @@ function makeXlsx({ cachedB1 = '10' } = {}) {
       + '</sheetData></worksheet>',
     ),
   }));
-}
-
-async function createHost(t, { provider } = {}) {
-  const directory = await mkdtemp(join(tmpdir(), 'dsh-export-v6-'));
-  const ctx = new Context();
-  const service = new WorkspaceServices({}, { getOfficeProvider: () => provider });
-  t.after(async () => {
-    await ctx.fiber.dispose();
-    await service.close();
-    await rm(directory, { recursive: true, force: true });
-  });
-  new SystemPrompt(ctx, SystemPrompt.Config({}));
-  new ToolRuntime(ctx);
-  applyNativeRegistry(ctx);
-  new LocalFileSystem(ctx, LocalFileSystem.Config({ cwd: directory }));
-  new LocalAttachmentStore(ctx, LocalAttachmentStore.Config({ dshHome: directory }));
-  const llm = new Service(ctx, 'llm');
-  llm.resolveModelInfo = async () => ({ inputModalities: ['text', 'image'] });
-  const agents = new Service(ctx, 'agents');
-  const live = [];
-  agents.list = () => [...live];
-  const presetKey = {};
-  const workingDirectory = new Service(ctx, 'workingDirectory');
-  workingDirectory.ensure = async agent => agent.session.header.cwd;
-  workingDirectory.get = session => session.header.cwd;
-  const preset = createScope(ctx, presetKey);
-  preset.ctx.inject(['workingDirectory'], toolCtx => {
-    applyFs(toolCtx, FsConfig({}));
-    applyEditor(toolCtx, {});
-  });
-  applyObservations(ctx);
-  await ctx.fiber.await();
-  const owner = ctx.plugin({ name: 'export-v6-owner', apply(pluginCtx) { mountAdapters(pluginCtx, service, {}); } });
-  await owner.await();
-  const agent = {
-    session: {
-      id: 'export-v6-session',
-      header: { id: 'export-v6-session', cwd: directory },
-      requestHeader: () => ({ config: { provider: 'test', model: 'vision' } }),
-    },
-    options: {},
-  };
-  agent.ctx = createScope(ctx, agent, { parent: presetKey }).ctx;
-  live.push(agent);
-  await ctx.serial('agent/created', { agent });
-  let id = 0;
-  const call = async (name, arguments_) => {
-    const batch = await ctx.tools.execute({
-      calls: [{ type: 'tool-call', id: `v6-${++id}`, name, arguments: JSON.stringify(arguments_) }],
-      signal: new AbortController().signal,
-      agent,
-    });
-    return batch.results[0].result;
-  };
-  return { ctx, directory, agent, call, service };
 }
 
 test('v6 schemas satisfy DSH supported JSON Schema and output path classification follows exact rules', () => {

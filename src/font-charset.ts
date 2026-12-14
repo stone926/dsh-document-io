@@ -132,12 +132,6 @@ export function cjkCharsetForFontName(name: string): number | undefined {
   return CJK_BASE_FONTS.find(([, , pattern]) => pattern.test(family))?.[0];
 }
 
-export function cjkLocaleForFontName(name: string): string | undefined {
-  const family = stripSubsetPrefix(name).trim();
-  if (!family) return undefined;
-  return CJK_BASE_FONTS.find(([, , pattern]) => pattern.test(family))?.[1];
-}
-
 export function asciiAliasForCjkFont(name: string): string | undefined {
   const key = normalizeFontName(name);
   const direct = ASCII_CJK_ALIASES.get(key);

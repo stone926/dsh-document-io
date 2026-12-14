@@ -7,6 +7,8 @@ import { gunzipSync } from 'node:zlib';
 import { ResourcePayloads, jsonLines, prettyJson, resourceDigest } from '../dist/resource-payloads.js';
 import { ResourceRegistry, hash, jsonBytes } from '../dist/resource-registry.js';
 import { DecodedStates } from '../dist/decoded-states.js';
+import { Config, resolveConfig } from '../dist/config.js';
+import { workspaceTemporary } from './workspace-temporary.js';
 
 async function setup(t, budget = 4096) {
   const directory = await mkdtemp(join(tmpdir(), 'docio-payload-'));
@@ -330,4 +332,44 @@ test('values outside plain JSON data keep their member-by-member chunks', () => 
     Array.from({ length: 2000 }, (_, index) => index % 400 ? `line ${index}` : exotic()[index % 9]),
     { large: 'x'.repeat(40000), members: exotic() }, Object.assign(Object.create(null), { bare: [1, 2], text: 'plain' })];
   for (const value of values) assert.equal([...prettyJson(value)].join(''), [...members(value)].join(''));
+});
+
+test('ResourceRegistry enforces configurable resourceStoreMaxBytes via LRU eviction and transparently rebuilds evicted sources', async t => {
+  assert.equal(Config({}).resourceStoreMaxBytes, 2 * 1024 * 1024 * 1024);
+  assert.equal(resolveConfig({ resourceStoreMaxBytes: 0 }).resourceStoreMaxBytes, 0);
+
+  const workspace = await workspaceTemporary('dsh-registry-prune-');
+  const registry = new ResourceRegistry(workspace, 16 * 1024 * 1024, 30_000, undefined, 16 * 1024 * 1024, 300 * 1024);
+  t.after(async () => {
+    await registry.flushPrune();
+    await rm(workspace, { recursive: true, force: true });
+  });
+  const mkSource = (name, byteVal) => ({
+    sourcePath: name,
+    sourceIdentity: `id:${name}`,
+    sourceHash: byteVal.toString(16).repeat(64).slice(0, 64),
+    world: 'prune-test',
+    scope: 's1',
+  });
+  const recipe = { format: 'docx', version: 'v1', backend: null, lineWidth: 2000, recoveryMode: 'strict' };
+
+  const s1 = await registry.findOrCreate('k1', mkSource('doc1.docx', 1), 'docx', recipe, Buffer.alloc(180 * 1024, 1));
+  await new Promise(r => setTimeout(r, 20));
+  const s2 = await registry.findOrCreate('k2', mkSource('doc2.docx', 2), 'docx', recipe, Buffer.alloc(180 * 1024, 2));
+  await new Promise(r => setTimeout(r, 20));
+  const s3 = await registry.findOrCreate('k3', mkSource('doc3.docx', 3), 'docx', recipe, Buffer.alloc(180 * 1024, 3));
+
+  await registry.flushPrune();
+  await registry.pruneMounts(s3.mount);
+
+  const dirs = (await readdir(registry.root, { withFileTypes: true })).filter(e => e.isDirectory() && /^r_[0-9a-f]{24}$/.test(e.name));
+  assert.equal(dirs.length, 1);
+  assert.equal(dirs[0].name, s3.mount);
+
+  await assert.rejects(() => registry.directory(s1.mount), err => err.code === 'DOCUMENT_RESOURCE_EXPIRED');
+  await assert.rejects(() => registry.directory(s2.mount), err => err.code === 'DOCUMENT_RESOURCE_EXPIRED');
+
+  const rebuilt = await registry.findOrCreate('k1', mkSource('doc1.docx', 1), 'docx', recipe, Buffer.alloc(180 * 1024, 1));
+  assert.notEqual(rebuilt.mount, s1.mount);
+  assert.equal(rebuilt.key, 'k1');
 });

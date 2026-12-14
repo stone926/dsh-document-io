@@ -89,7 +89,6 @@ export async function publishWorkbookMediaImages(
   }
 }
 export { workbookDetail } from './workbook-resource-detail.js';
-export { workbookDetailRoute, workbookReadingRoute, workbookRoute, workbookSelectionSidecarRoute, worksheetReadingRoute } from './workbook-routes.js';
 
 type WorkbookSelectionResources = WorkbookReadingResources & Pick<DocumentResources, 'service' | 'flights' | 'bind'>;
 type WorkbookRecalculationResources = WorkbookSelectionResources & Pick<DocumentResources, 'ensureUnit' | 'project'>;

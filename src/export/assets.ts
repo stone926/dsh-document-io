@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { dirname, posix, relative, sep } from 'node:path';
+import { dirname, relative, sep } from 'node:path';
 import { imageExtension, type ImageMediaType } from '../image-delivery.js';
 import type { ExportFile } from '../resource-types.js';
 import { checkedExportBytes } from '../export-options.js';
@@ -25,10 +25,6 @@ export function joinAssetLink(prefix: string | undefined, relativeName: string):
 export function computeAssetLinkPrefix(mainFileAbsPath: string, assetsDirAbsPath: string): string {
   const rel = relative(dirname(mainFileAbsPath), assetsDirAbsPath).split(sep).join('/');
   return normalizeLinkPrefix(rel);
-}
-
-export function joinPosixAssetPath(baseDir: string, relativeName: string): string {
-  return posix.normalize(joinAssetLink(baseDir, relativeName));
 }
 
 export class ExportAssetCollector {

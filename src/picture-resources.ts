@@ -12,8 +12,6 @@ import { inspectOriginalImage } from './original-image.js';
 export const PICTURE_MANIFEST = 'picture-resources.json';
 export const PICTURE_ASSETS = 'picture-assets.bin';
 export const PICTURE_ASSET_HEADER_BYTES = 4;
-export const PICTURE_MANIFEST_BYTES = 8 * 1024 * 1024;
-export const MAX_PICTURES = 10000;
 export const EMBEDDED_IMAGE_RENDERER_UNAVAILABLE = 'embedded-image-renderer-unavailable';
 type PictureSource = { sourceImage?: Record<string, unknown> };
 type Embedded = PictureSource & { pictureIndex: number; evidenceKind: 'embedded-asset'; artifact: string; mimeType: ImageMediaType; width: number; height: number };

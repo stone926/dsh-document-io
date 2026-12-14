@@ -17,7 +17,6 @@ import type { PdfSourcePua } from './pdf-native-pua-evidence.js';
 import type { PdfGlyphFinding } from './pdf-native-glyph-readings.js';
 import { legacyPdfSymbolByteText } from './pdf-native-source.js';
 
-export { pdfiumEngineIdentity } from './pdfium-engine-runtime.js';
 export type { PdfiumIdentity } from './pdfium-engine-runtime.js';
 export type { PdfiumFontEvidence } from './pdfium-engine-font.js';
 

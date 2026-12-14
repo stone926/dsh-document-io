@@ -7,7 +7,10 @@ import { createHash } from 'node:crypto';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import sharp from 'sharp';
 import { DocumentService } from '../dist/document-service.js';
+import { planOutline } from '../dist/presentation/outline.js';
 import { publishPresentationEvidence } from '../dist/presentation-evidence.js';
+import { memorySource } from './core-facts-fixtures.js';
+import { workspaceTemporary } from './workspace-temporary.js';
 import { frame, namedOlePackage, object } from './pptx-ole-fixture.js';
 import { mathTypeOle } from './embedded-equation-fixture.js';
 import { docx } from './word-docx-fixture.js';
@@ -852,4 +855,51 @@ for (const tablePreview of [false, true]) test(`whole-presentation ${tablePrevie
   const png = explicit.mainFiles.find(file => file.name === 'image.png').data;
   assert.equal((await sharp(png).metadata()).format, 'png');
   assert.deepEqual(await sharp(png).raw().toBuffer(), await sharp(jpeg[1]).raw().toBuffer());
+});
+
+test('PPTX filters single default whole-deck section while keeping meaningful sections', async t => {
+  const P14 = 'http://schemas.microsoft.com/office/powerpoint/2010/main';
+  const buildDeck = (sectionName) => Buffer.from(zipSync({
+    '[Content_Types].xml': strToU8(`<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
+  <Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
+  <Override PartName="/ppt/slides/slide2.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
+</Types>`),
+    '_rels/.rels': strToU8(`<Relationships xmlns="${PKG}"><Relationship Id="rId1" Type="${R}/officeDocument" Target="ppt/presentation.xml"/></Relationships>`),
+    'ppt/_rels/presentation.xml.rels': strToU8(`<Relationships xmlns="${PKG}">
+      <Relationship Id="rId1" Type="${R}/slide" Target="slides/slide1.xml"/>
+      <Relationship Id="rId2" Type="${R}/slide" Target="slides/slide2.xml"/>
+    </Relationships>`),
+    'ppt/presentation.xml': strToU8(`<p:presentation xmlns:a="${A}" xmlns:r="${R}" xmlns:p="${P}">
+      <p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/></p:sldIdLst>
+      <p:sldSz cx="9144000" cy="6858000"/>
+      <p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}">
+        <p14:sectionLst xmlns:p14="${P14}">
+          <p14:section name="${sectionName}" id="{S1}"><p14:sldIdLst><p14:sldId id="256"/><p14:sldId id="257"/></p14:sldIdLst></p14:section>
+        </p14:sectionLst>
+      </p:ext></p:extLst>
+    </p:presentation>`),
+    'ppt/slides/slide1.xml': strToU8(`<p:sld xmlns:a="${A}" xmlns:p="${P}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="T"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>One</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`),
+    'ppt/slides/slide2.xml': strToU8(`<p:sld xmlns:a="${A}" xmlns:p="${P}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="T"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>Two</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`),
+  }));
+
+  const workspace = await workspaceTemporary('dsh-pptx-sec-');
+  const svc = new DocumentService({ resourceNamespace: 'pptx-sec' }, { workspace });
+  t.after(async () => {
+    await svc.close();
+    await rm(workspace, { recursive: true, force: true });
+  });
+
+  const defaultSrc = memorySource('default-sec.pptx', buildDeck('默认节'));
+  const r1 = await svc.readResource({ source: defaultSrc, format: 'pptx', limit: 50 });
+  const out1 = await planOutline(await svc.readNavigation({ source: defaultSrc, format: 'pptx', resourceUri: r1.resourceUri }), { offset: 1, limit: 50, maxBytes: 16384 });
+  assert.doesNotMatch(out1.lines.map(l => l.text).join('\n'), /默认节/);
+
+  const namedSrc = memorySource('named-sec.pptx', buildDeck('Core Topics'));
+  const r2 = await svc.readResource({ source: namedSrc, format: 'pptx', limit: 50 });
+  const out2 = await planOutline(await svc.readNavigation({ source: namedSrc, format: 'pptx', resourceUri: r2.resourceUri }), { offset: 1, limit: 50, maxBytes: 16384 });
+  assert.match(out2.lines.map(l => l.text).join('\n'), /Section: Core Topics \(slides 1-2\)/);
 });

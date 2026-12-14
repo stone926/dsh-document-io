@@ -1,90 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Context, Service } from '@deepseek-ai/cordis';
-import { createScope } from '@deepseek-ai/dsh-scope';
-import { ToolRuntime } from '@deepseek-ai/dsh-tools';
-import { apply as applyNativeRegistry } from '@deepseek-ai/dsh-tool-registry-native';
-import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt';
-import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
-import { LocalAttachmentStore } from '@deepseek-ai/dsh-attachment-local';
-import { apply as applyFs, Config as FsConfig } from '@deepseek-ai/dsh-tool-fs';
-import { apply as applyObservations } from '@deepseek-ai/dsh-fs-observation-policy';
-import { DocumentSchema as Config, mountAdapters } from '../dist/index.js';
-import { WorkspaceServices } from '../dist/workspace-services.js';
 import { renderNavigation } from '../dist/presentation/navigation.js';
 import { renderText } from '../dist/presentation/text.js';
 import { fixtureWorkbook } from '../scripts/fixture-workbook.mjs';
+import { sessionHostHarness } from './host-document-fixture.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';
 
-async function createHost(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'docio-session-disclosure-'));
-  const workspace = join(dir, 'workspace');
-  const dshHome = join(dir, 'home');
-  await writeFile(join(dir, 'keep'), '');
-  const { mkdir } = await import('node:fs/promises');
-  await mkdir(workspace, { recursive: true });
-  await mkdir(dshHome, { recursive: true });
-
-  const ctx = new Context();
-  const config = Config({});
-  const services = new WorkspaceServices(config);
-  const agentList = [];
-
-  new SystemPrompt(ctx, SystemPrompt.Config({}));
-  new ToolRuntime(ctx);
-  applyNativeRegistry(ctx);
-  new LocalFileSystem(ctx, LocalFileSystem.Config({ cwd: workspace }));
-  new LocalAttachmentStore(ctx, LocalAttachmentStore.Config({ dshHome }));
-
-  const llm = new Service(ctx, 'llm');
-  llm.resolveModelInfo = async () => ({ inputModalities: ['text', 'image'] });
-  const agents = new Service(ctx, 'agents');
-  agents.list = () => agentList;
-  const workingDirectory = new Service(ctx, 'workingDirectory');
-  workingDirectory.ensure = async agent => agent.session.header.cwd;
-  workingDirectory.get = session => session.header.cwd;
-
-  const presetKey = {};
-  const preset = createScope(ctx, presetKey);
-  applyFs(preset.ctx, FsConfig({}));
-  applyObservations(ctx);
-
-  const makeAgent = (id, parent = presetKey) => {
-    const agent = {
-      session: { header: { id, cwd: workspace }, requestHeader: () => ({ config: { provider: 'test', model: 'vision' } }) },
-      options: {},
-    };
-    agent.ctx = createScope(ctx, agent, { parent }).ctx;
-    agentList.push(agent);
-    ctx.emit('agent/created', { agent, source: 'startup' });
-    return agent;
-  };
-
-  await ctx.fiber.await();
-  await ctx.plugin({ name: 'docio-session-test', apply: scope => mountAdapters(scope, services, config) }).await();
-
-  t.after(async () => {
-    await ctx.fiber.dispose();
-    await services.close();
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  const execute = async (agent, name, args) => {
-    const batch = await ctx.tools.execute({
-      calls: [{ type: 'tool-call', id: `call-${Math.random().toString(36).slice(2)}`, name, arguments: JSON.stringify(args) }],
-      agent,
-      signal: new AbortController().signal,
-    });
-    const res = batch.results[0].result;
-    const text = res.content?.find(block => block.type === 'text')?.text ?? '';
-    return { res, text };
-  };
-
-  return { ctx, workspace, makeAgent, execute };
-}
+const createHost = t => sessionHostHarness(t, { prefix: 'docio-session-disclosure-' });
 
 test('session-level disclosure deduplicates document header/Explore/notes across offsets, outline, and search regardless of first offset', async t => {
   const { workspace, makeAgent, execute } = await createHost(t);

@@ -11,14 +11,6 @@ export function preformattedHtml(body: string, title: string): string {
   return `<!doctype html>\n<html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body>\n<pre>${body}</pre>\n</body></html>\n`;
 }
 
-export function renderFencedTextMarkdown(text: string): string {
-  let fenceLength = 3;
-  for (const match of text.matchAll(/`+/g)) fenceLength = Math.max(fenceLength, match[0].length + 1);
-  const fence = '`'.repeat(fenceLength);
-  const body = text.endsWith('\n') ? text : `${text}\n`;
-  return `${fence}text\n${body}${fence}\n`;
-}
-
 function escapeHtmlText(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }

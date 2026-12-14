@@ -102,7 +102,7 @@ test('a structure decoded by validation is handed to one projection; every other
   assert.notEqual(takeDecodedStructure(Buffer.from(bytes)), structure);
 });
 
-test('journal digest is incremental and byte-compatible with the legacy JSON digest', () => {
+test('journal digest is incremental and matches full JSON serialization digest', () => {
   for (const lines of [[], ['first'], ['first', '', '中文 "quoted"'], Array.from({ length: 1000 }, (_, index) => `line ${index} ${'x'.repeat(index % 40)}`)]) {
     assert.equal(journalDigest(lines), hash(jsonBytes(lines)));
   }

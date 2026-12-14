@@ -91,7 +91,6 @@ try {
     'dist/contracts/error-v5.schema.json',
     'dist/contracts/export-arguments-v6.schema.json',
     'dist/contracts/export-v6.schema.json',
-    'dist/contracts/grid-v5.schema.json',
     'dist/contracts/read-arguments-v6.schema.json',
     'dist/contracts/read-v5.schema.json',
   ]);

@@ -7,7 +7,7 @@ import { parseSfntTableDirectory } from './font-sfnt.js';
 import type { RecoveryAssessment } from './recovery-policy.js';
 import { isPuaCode } from './symbol-maps.js';
 
-export { ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE, glyphNameMapping, glyphNameToUnicode, isFontPuaTarget } from './font-glyph-names.js';
+export { ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE, glyphNameToUnicode, isFontPuaTarget } from './font-glyph-names.js';
 
 export const FONT_PUA_ALGORITHM = 'embedded-sfnt-v3';
 export const FONT_PUA_MAX_BYTES = 16 * 1024 ** 2;

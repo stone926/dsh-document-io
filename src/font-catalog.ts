@@ -443,7 +443,3 @@ let sharedCatalog: FontCatalog | undefined;
 export function sharedFontCatalog(): FontCatalog {
   return sharedCatalog ??= new FontCatalog();
 }
-
-export function resetSharedFontCatalog(): void {
-  sharedCatalog = undefined;
-}

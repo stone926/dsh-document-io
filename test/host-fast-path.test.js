@@ -1,94 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Context, Service } from '@deepseek-ai/cordis';
-import { LocalAttachmentStore } from '@deepseek-ai/dsh-attachment-local';
 import { FsError } from '@deepseek-ai/dsh-fs';
-import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
-import { apply as applyObservations } from '@deepseek-ai/dsh-fs-observation-policy';
-import { createScope } from '@deepseek-ai/dsh-scope';
-import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt';
-import { apply as applyNativeRegistry } from '@deepseek-ai/dsh-tool-registry-native';
-import { apply as applyFs, Config as FsConfig } from '@deepseek-ai/dsh-tool-fs';
-import { apply as applyEditor } from '@deepseek-ai/dsh-tool-str-replace-editor';
-import { ToolRuntime, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
-import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
+import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { errorV5Schema } from '../dist/contracts.js';
-import { mountAdapters } from '../dist/host/mount.js';
 import { resolveSource } from '../dist/host/source.js';
 import { OfficeHost } from '../dist/office-host.js';
-import { WorkspaceServices } from '../dist/workspace-services.js';
+import { hostHarness, makePdf } from './host-document-fixture.js';
 
-async function makePdf(lines) {
-  const doc = await PDFDocument.create();
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  for (const text of lines) {
-    const page = doc.addPage([360, 200]);
-    page.drawText(text, { x: 24, y: 120, size: 16, font });
-  }
-  return Buffer.from(await doc.save());
-}
-
-async function createHost(t, { modalities = ['text', 'image'], provider, subagents } = {}) {
-  const directory = await mkdtemp(join(tmpdir(), 'dsh-fast-path-'));
-  const ctx = new Context();
-  const service = new WorkspaceServices({}, { getOfficeProvider: () => provider });
-  t.after(async () => {
-    await ctx.fiber.dispose();
-    await service.close();
-    await rm(directory, { recursive: true, force: true });
-  });
-  new SystemPrompt(ctx, SystemPrompt.Config({}));
-  new ToolRuntime(ctx);
-  applyNativeRegistry(ctx);
-  const fs = new LocalFileSystem(ctx, LocalFileSystem.Config({ cwd: directory }));
-  new LocalAttachmentStore(ctx, LocalAttachmentStore.Config({ dshHome: directory }));
-  const llm = new Service(ctx, 'llm');
-  llm.resolveModelInfo = async () => ({ inputModalities: modalities });
-  if (subagents) {
-    const sub = new Service(ctx, 'subagents');
-    sub.rootOf = subagents.rootOf;
-  }
-  const agents = new Service(ctx, 'agents');
-  const live = [];
-  agents.list = () => [...live];
-  const presetKey = {};
-  const workingDirectory = new Service(ctx, 'workingDirectory');
-  workingDirectory.ensure = async agent => agent.session.header.cwd;
-  workingDirectory.get = session => session.header.cwd;
-  const preset = createScope(ctx, presetKey);
-  preset.ctx.inject(['workingDirectory'], toolCtx => {
-    applyFs(toolCtx, FsConfig({}));
-    applyEditor(toolCtx, {});
-  });
-  applyObservations(ctx);
-  await ctx.fiber.await();
-  const owner = ctx.plugin({ name: 'fast-path-owner', apply(pluginCtx) { mountAdapters(pluginCtx, service, {}); } });
-  await owner.await();
-  const agent = {
-    session: {
-      id: 'session-child',
-      header: { id: 'session-child', cwd: directory },
-      requestHeader: () => ({ config: { provider: 'test', model: 'text-only-or-vision' } }),
-    },
-    options: {},
-  };
-  agent.ctx = createScope(ctx, agent, { parent: presetKey }).ctx;
-  live.push(agent);
-  await ctx.serial('agent/created', { agent });
-  let id = 0;
-  const call = async (name, arguments_) => {
-    const batch = await ctx.tools.execute({
-      calls: [{ type: 'tool-call', id: `fp-${++id}`, name, arguments: JSON.stringify(arguments_) }],
-      signal: new AbortController().signal,
-      agent,
-    });
-    return batch.results[0].result;
-  };
-  return { ctx, fs, directory, agent, call, service };
-}
+const createHost = (t, options = {}) => hostHarness(t, { sessionId: 'session-child', prefix: 'dsh-fast-path-', ...options });
 
 test('non-vision route fails with MODEL_DOES_NOT_SUPPORT_IMAGES and valid capability diagnostic', async t => {
   const h = await createHost(t, { modalities: ['text'] });

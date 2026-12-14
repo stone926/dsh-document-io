@@ -1,11 +1,9 @@
 export type { AdapterCaps } from '../config.js';
-export { errorCategory, errorDiagnostic, HostDocumentError, safeRecovery, toHostError } from './errors.js';
+export { errorDiagnostic, HostDocumentError, toHostError } from './errors.js';
 export type { DiagnosticInput, ErrorDiagnostic, FailedCall, RecoveryCall } from './errors.js';
-export { isBinaryExportIntent, publishExport } from './export-publisher.js';
 export { createExportDefinition } from './export-tool.js';
-export { assertImageRoute, createImageDefinition, renderDocumentImage } from './image-tool.js';
+export { createImageDefinition } from './image-tool.js';
 export { mountAdapters } from './mount.js';
-export { assertTextMutationAllowed, guardMutation } from './mutation-guard.js';
 export { createReadDefinition } from './read-tool.js';
 export type { ToolArgs } from './request.js';
-export { assertSourceVersion, deadline, documentFormat, resolveReadSource, resolveSource } from './source.js';
+export { deadline, documentFormat, resolveSource } from './source.js';

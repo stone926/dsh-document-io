@@ -222,7 +222,3 @@ export async function readWorkbookThemeColors(
   }
   return schemeCount === 1 ? colors : new Map();
 }
-
-export async function readNumberFormats(archive: XlsxZip, part: string | undefined, budget: WorkbookBudget, signal?: AbortSignal): Promise<string[]> {
-  return (await readWorkbookStyles(archive, part, budget, signal)).numberFormats;
-}

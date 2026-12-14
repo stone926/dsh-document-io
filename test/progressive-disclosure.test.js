@@ -1,21 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Context, Service } from '@deepseek-ai/cordis';
-import { createSession, forkSession } from './session-fixture.js';
-import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
-import { createScope } from '@deepseek-ai/dsh-scope';
-import { ToolRuntime } from '@deepseek-ai/dsh-tools';
-import { apply as applyNativeRegistry } from '@deepseek-ai/dsh-tool-registry-native';
-import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt';
-import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
-import { LocalAttachmentStore } from '@deepseek-ai/dsh-attachment-local';
-import { apply as applyFs, Config as FsConfig } from '@deepseek-ai/dsh-tool-fs';
-import { apply as applyObservations } from '@deepseek-ai/dsh-fs-observation-policy';
-import { DocumentSchema as Config, mountAdapters } from '../dist/index.js';
-import { WorkspaceServices } from '../dist/workspace-services.js';
+import { createUserMessage } from '@deepseek-ai/dsh-llm';
+import { forkSession } from './session-fixture.js';
 import { parseReadRequest } from '../dist/host/request.js';
 import { validateExportOptions } from '../dist/export/plan.js';
 import { renderExportText } from '../dist/presentation/export.js';
@@ -23,101 +11,12 @@ import { renderNavigation } from '../dist/presentation/navigation.js';
 import { planSearch } from '../dist/presentation/search.js';
 import { resolveAdapterCaps } from '../dist/config.js';
 import { fixtureWorkbook } from '../scripts/fixture-workbook.mjs';
+import { sessionHostHarness } from './host-document-fixture.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';
 
-async function createLoggedHost(t, configOverrides = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'docio-pdd-'));
-  const workspace = join(dir, 'workspace');
-  const dshHome = join(dir, 'home');
-  await mkdir(workspace, { recursive: true });
-  await mkdir(dshHome, { recursive: true });
+const createLoggedHost = (t, configOverrides = {}) => sessionHostHarness(t, { configOverrides, prefix: 'docio-pdd-', logged: true });
 
-  const ctx = new Context();
-  new SystemPrompt(ctx, SystemPrompt.Config({}));
-  new ToolRuntime(ctx);
-  applyNativeRegistry(ctx);
-  new LocalFileSystem(ctx, LocalFileSystem.Config({ cwd: workspace }));
-  new LocalAttachmentStore(ctx, LocalAttachmentStore.Config({ dshHome }));
-
-  const llm = new Service(ctx, 'llm');
-  llm.resolveModelInfo = async () => ({ inputModalities: ['text', 'image'] });
-  const agents = new Service(ctx, 'agents');
-  const agentList = [];
-  agents.list = () => agentList;
-  const workingDirectory = new Service(ctx, 'workingDirectory');
-  workingDirectory.ensure = async agent => agent.session.header.cwd;
-  workingDirectory.get = session => session.header.cwd;
-
-  const presetKey = {};
-  const preset = createScope(ctx, presetKey);
-  applyFs(preset.ctx, FsConfig({}));
-  applyObservations(ctx);
-
-  await ctx.fiber.await();
-  const config = Config(configOverrides);
-  const services = new WorkspaceServices(config);
-  await ctx.plugin({ name: 'docio-pdd-test', apply: scope => mountAdapters(scope, services, config) }).await();
-
-  const intercept = new Map();
-  ctx.on('tools/post-execute', (exec, _result, next) => (
-    intercept.has(exec.callId) ? intercept.get(exec.callId) : next()
-  ), true);
-
-  t.after(async () => {
-    await ctx.fiber.dispose();
-    await services.close();
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  let turnCounter = 0;
-  const makeAgent = (id, session) => {
-    const owned = session ?? createSession(id, { cwd: workspace });
-    const agent = {
-      session: owned,
-      options: { provider: 'test', model: 'vision' },
-    };
-    agent.ctx = createScope(ctx, agent, { parent: presetKey }).ctx;
-    agentList.push(agent);
-    ctx.emit('agent/created', { agent, source: 'startup' });
-    return agent;
-  };
-
-  const callTool = async (agent, name, args, { callId, logged = true, parent } = {}) => {
-    const id = callId ?? `call-${++turnCounter}-${Math.random().toString(36).slice(2, 7)}`;
-    const turn = ++turnCounter;
-    const step = 1;
-    const call = { type: 'tool-call', id, name, arguments: JSON.stringify(args) };
-    if (logged) {
-      agent.session.append('turn/start', { turn });
-      agent.session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: `turn ${turn}` }] }), { surfaceOp: 'append' });
-      agent.session.append('step/start', { turn, step });
-      agent.session.append('assistant/message', {
-        turn,
-        step,
-        stream: [],
-        message: createAssistantMessage({ source: { provider: 'test', model: 'vision' }, content: [call] }),
-      }, { surfaceOp: 'append' });
-    }
-    const batch = await ctx.tools.execute({
-      agent,
-      calls: [call],
-      signal: AbortSignal.timeout(30000),
-      ...(logged ? { log: { turn, step } } : {}),
-      ...(parent ? { parent } : {}),
-    });
-    if (logged) {
-      agent.session.append('step/end', { turn, step });
-      agent.session.append('turn/end', { turn, reason: { kind: 'completed' } });
-    }
-    const res = batch.results[0].result;
-    const text = (res.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
-    return { res, text, callId: id };
-  };
-
-  return { ctx, workspace, makeAgent, callTool, intercept };
-}
-
-test('P0-1 & P0-2: unit text leaf resolves to sibling image, non-main leaves preserve unit, and conflict hints preserve valid options', () => {
+test('unit text leaf resolves to sibling image, non-main leaves preserve unit, and conflict hints preserve valid options', () => {
   const caps = resolveAdapterCaps({});
 
   const slideImg = parseReadRequest({ file_path: 'docio://deck.pptx/versions/1/slides/15/reading.txt', view: 'image@150' }, caps);
@@ -184,7 +83,7 @@ test('P0-1 & P0-2: unit text leaf resolves to sibling image, non-main leaves pre
   );
 });
 
-test('P0-3: hidden worksheet search coverage is disclosed even after body read in the same session', async t => {
+test('hidden worksheet search coverage is disclosed even after body read in the same session', async t => {
   const { workspace, makeAgent, callTool } = await createLoggedHost(t);
   await writeFile(join(workspace, 'hidden.xlsx'), fixtureWorkbook([
     { name: 'Summary', rows: [{ cells: ['Revenue', 120] }, { cells: ['Cost', 40] }] },
@@ -204,7 +103,7 @@ test('P0-3: hidden worksheet search coverage is disclosed even after body read i
   assert.match(searchMissing.text, /Searched 1 of 2 worksheets/u);
 });
 
-test('P0-4: search results render unit headings in model-visible text and keep exact byte budgets', async () => {
+test('search results render unit headings in model-visible text and keep exact byte budgets', async () => {
   const root = 'docio://deck.pptx/versions/1';
   const reading = {
     resourceUri: `${root}/reading.txt`,
@@ -233,7 +132,7 @@ test('P0-4: search results render unit headings in model-visible text and keep e
   assert.equal(text.match(/\(slide 138\)/g)?.length, 1);
 });
 
-test('P0-5: exact workbook range delivers cell data on line 1 even with limit=1 and deduplicates formula legend across selections', async t => {
+test('exact workbook range delivers cell data on line 1 even with limit=1 and deduplicates formula legend across selections', async t => {
   const { workspace, makeAgent, callTool } = await createLoggedHost(t);
   await writeFile(join(workspace, 'calc.xlsx'), fixtureWorkbook([
     { name: 'Other', rows: [{ cells: ['A', 1] }] },
@@ -260,7 +159,7 @@ test('P0-5: exact workbook range delivers cell data on line 1 even with limit=1 
   assert.doesNotMatch(secondCell.text, /Formulas shown as cachedValue\{=FORMULA\}/u);
 });
 
-test('P1-2a: tight-budget drop does not suppress Explore on subsequent short read', async t => {
+test('tight-budget drop does not suppress Explore on subsequent short read', async t => {
   const { workspace, makeAgent, callTool } = await createLoggedHost(t, {
     readMaxBytes: 400,
     documentReadBytes: 200,
@@ -284,7 +183,7 @@ test('P1-2a: tight-budget drop does not suppress Explore on subsequent short rea
   assert.doesNotMatch(thirdRead.text, /\(Explore:/u);
 });
 
-test('P1-2b: delivery verification handles post-execute interception, multi-session XLSX version change, fork, failed compaction, and real compaction', async t => {
+test('delivery verification handles post-execute interception, multi-session XLSX version change, fork, failed compaction, and real compaction', async t => {
   const { workspace, makeAgent, callTool, intercept } = await createLoggedHost(t);
   const xlsxPath = join(workspace, 'shared.xlsx');
   await writeFile(xlsxPath, fixtureWorkbook([
@@ -347,7 +246,7 @@ test('P1-2b: delivery verification handles post-execute interception, multi-sess
   assert.match(afterRealCompact.text, /\(Explore:/u);
 });
 
-test('P1-5: adjacent continuation omits repeated wide sheet header when still visible in context, while random jump retains it', async t => {
+test('adjacent continuation omits repeated wide sheet header when still visible in context, while random jump retains it', async t => {
   const { workspace, makeAgent, callTool } = await createLoggedHost(t);
   const wideHeader = Array.from({ length: 16 }, (_, idx) => `ColumnHeaderName_${idx + 1}`);
   const row1 = Array.from({ length: 16 }, (_, idx) => idx + 10);
@@ -374,7 +273,7 @@ test('P1-5: adjacent continuation omits repeated wide sheet header when still vi
   assert.match(jumped.text, /4: A3=100/u);
 });
 
-test('P1-4: directory export receipt avoids repeating the long directory prefix while keeping external dirs absolute', () => {
+test('directory export receipt avoids repeating the long directory prefix while keeping external dirs absolute', () => {
   const dirPath = 'E:\\workspace\\.agents\\docio\\export\\long-sample-folder';
   const rendered = renderExportText({
     kind: 'docio-export',

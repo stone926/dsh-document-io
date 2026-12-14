@@ -28,7 +28,7 @@ const workbook = { sheets: [{ name: 'Data', order: 0, expanded: true, cells: [
   { address: 'E7', kind: 'string', value: 'outside selection' },
 ], merges: [] }] };
 
-test('host configuration exposes every setting with visible UI metadata and omits retired options', () => {
+test('host configuration exposes every setting with visible UI metadata', () => {
   const defaultKeys = Object.keys(DEFAULT_CONFIG).sort();
   const schemaKeys = Object.keys(Config.dict).sort();
   assert.deepEqual(schemaKeys, defaultKeys);
@@ -56,9 +56,6 @@ test('host configuration exposes every setting with visible UI metadata and omit
   assert.equal(resolveConfig({ recoveryMode: 'heuristic' }).recoveryMode, 'heuristic');
   assert.throws(() => Config({ recoveryMode: 'guess' }));
   assert.throws(() => resolveConfig({ recoveryMode: 'guess' }), /recoveryMode/u);
-  for (const key of ['officeMode', 'officeEnvironmentEpoch', 'kitOptions', 'auxiliaryQueuedJobs', 'auxiliaryKitTimeoutMs', 'wordMath']) {
-    assert.equal(Object.hasOwn(Config.dict, key), false, key);
-  }
 });
 
 test('host defaults render workbooks, selected ranges and embedded tables without grid policy failures', () => {

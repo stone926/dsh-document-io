@@ -57,15 +57,6 @@ export function looksLikeDocioPath(path: unknown): boolean {
   return typeof path === 'string' && /^docio:/i.test(path);
 }
 
-export function isValidDocioPath(path: unknown, maxEmbeddedDepth?: number): boolean {
-  try {
-    parseResourceUri(path, { maxEmbeddedDepth });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function sessionNamespace(exec: ToolExecution): string {
   const value = exec.agent?.session?.header?.id;
   return typeof value === 'string' ? value : String(value ?? 'host-session');

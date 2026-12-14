@@ -21,7 +21,6 @@ import { DocumentError } from './errors.js';
 import { ebookWarningHasKnownLoss } from './ebook-warning-policy.js';
 
 export const EBOOK_SERIALIZER_VERSION = 'ebook-reading-v6';
-export const EBOOK_PARSER_VERSION = 'ebook-parser-v6';
 import { isEbook } from './document-formats.js';
 export { detectEbookFormat } from './ebook-format.js';
 type Node = DefaultTreeAdapterMap['node'];

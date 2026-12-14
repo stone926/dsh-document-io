@@ -1,15 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, rm, access } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, rm, access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { zipSync, strToU8 } from 'fflate';
+import { resolveConfig } from '../dist/config.js';
 import { DEFAULTS } from '../dist/document-service.js';
-import { parseEbook } from '../dist/ebook-parser.js';
+import { parseEbook, resolveEbookTarget } from '../dist/ebook-parser.js';
 import { readEbook, ebookHealth, detectEbookFormat } from '../dist/ebook-reader.js';
 import { isEbook } from '../dist/document-formats.js';
 import { epubFixture, mobiFixture, falsifyZipExpandedSize } from './ebook-fixtures.js';
+import { workspaceTemporary } from './workspace-temporary.js';
 
 async function parseFixture(t, bytes, format = 'epub', config = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'ebook-parser-test-'));
@@ -130,4 +132,73 @@ test('available external Alice corpus reads actual EPUB, MOBI6 and KF8 without p
     assert.match(parsed.view, /CHAPTER I/); assert.match(parsed.view, /CHAPTER XII/);
     assert.match(parsed.view, /wonderful dream/); assert.ok(parsed.document.sections.length >= 10);
   }
+});
+
+test('EPUB indexed target resolution, pre-indexed navigation depth, and streamed JSON artifacts match JSON.stringify byte-for-byte', async t => {
+  const dir = await workspaceTemporary('dsh-epub-indexed-');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const epubBytes = Buffer.from(zipSync({
+    mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+    'META-INF/container.xml': strToU8(`<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`),
+    'OEBPS/content.opf': strToU8(`<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Indexed Book</dc:title><dc:language>en</dc:language></metadata>
+  <manifest>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine toc="ncx"><itemref idref="c1"/><itemref idref="c2"/></spine>
+</package>`),
+    'OEBPS/toc.ncx': strToU8(`<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <navMap>
+    <navPoint id="n1" playOrder="1"><navLabel><text>Part One</text></navLabel><content src="ch1.xhtml#h1"/>
+      <navPoint id="n2" playOrder="2"><navLabel><text>Part Two</text></navLabel><content src="ch2.xhtml#dup"/></navPoint>
+    </navPoint>
+  </navMap>
+</ncx>`),
+    'OEBPS/ch1.xhtml': strToU8(`<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Ch1</title></head><body>
+  <h1 id="h1">Chapter One</h1>
+  <p>See <a href="ch2.xhtml#dup">target anchor</a>.</p>
+</body></html>`),
+    'OEBPS/ch2.xhtml': strToU8(`<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Ch2</title></head><body>
+  <p id="dup">First duplicate anchor target.</p>
+  <p id="dup">Second duplicate anchor target.</p>
+</body></html>`),
+  }));
+
+  const epubPath = join(dir, 'indexed.epub');
+  const outDir = join(dir, 'out');
+  await writeFile(epubPath, epubBytes);
+  await mkdir(outDir, { recursive: true });
+
+  const result = await readEbook(epubPath, outDir, 'epub', resolveConfig());
+  assert.equal(result.sectionCount, 2);
+
+  for (const name of ['ebook.json', 'line-index.json', 'ebook-images.json']) {
+    const raw = await readFile(join(outDir, name), 'utf8');
+    assert.equal(raw, JSON.stringify(JSON.parse(raw)), `${name} streamed JSON must match JSON.stringify byte-for-byte`);
+  }
+
+  const doc = JSON.parse(await readFile(join(outDir, 'ebook.json'), 'utf8'));
+  const resolved = resolveEbookTarget(doc, 'OEBPS/ch1.xhtml', 'ch2.xhtml#dup');
+  assert.equal(resolved.kind, 'internal');
+  assert.equal(resolved.section, 2);
+  assert.equal(resolved.blockId, doc.sections[1].blocks[0]);
+  assert.equal(doc.sections[0].links[0].target.blockId, doc.sections[1].blocks[0]);
+  assert.equal(doc.navigation[1].target.blockId, doc.sections[1].blocks[0]);
+
+  const tinyOut = join(dir, 'out-tiny');
+  await mkdir(tinyOut, { recursive: true });
+  await assert.rejects(
+    () => readEbook(epubPath, tinyOut, 'epub', resolveConfig({ maxArtifactBytes: 256 })),
+    err => err.code === 'DOCUMENT_TOO_LARGE',
+  );
 });

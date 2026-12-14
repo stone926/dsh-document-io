@@ -12,10 +12,6 @@ export const OFFICE_CONVERSION_EXPORT_FORMATS: readonly OfficeConversionExportFo
   'pdf', 'docx', 'odt', 'xlsx', 'ods', 'pptx', 'odp',
 ]);
 
-export const RECALCULATION_EXPORT_FORMATS: readonly RecalculationExportFormat[] = Object.freeze([
-  'xlsx', 'ods',
-]);
-
 export const OFFICE_CONVERSION_TARGETS: Readonly<Record<OfficeFormat, readonly OfficeConversionExportFormat[]>> = Object.freeze({
   doc: Object.freeze(['pdf', 'docx', 'odt'] as const),
   docx: Object.freeze(['pdf', 'docx', 'odt'] as const),

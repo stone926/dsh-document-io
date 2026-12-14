@@ -20,8 +20,6 @@ export const exportArgumentsV6Schema: typeof import('./contracts/export-argument
   require('./contracts/export-arguments-v6.schema.json');
 export const errorV5Schema: typeof import('./contracts/error-v5.schema.json') =
   require('./contracts/error-v5.schema.json');
-export const gridV5Schema: typeof import('./contracts/grid-v5.schema.json') =
-  require('./contracts/grid-v5.schema.json');
 const compactText = readV5Schema.oneOf.find(branch => branch.properties.kind.const === 'docio-text')!;
 const groupedText = viewSchema(compactText.properties, readArgumentsV6Schema);
 export const readSchema = { oneOf: [...readV5Schema.oneOf as unknown as JsonSchemaNode[], groupedText] };

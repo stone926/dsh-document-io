@@ -1,10 +1,9 @@
-import type { SaxesAttributeNS, SaxesTagNS } from 'saxes';
+import type { SaxesTagNS } from 'saxes';
 import { aborted } from './errors.js';
 import { xlsxCorrupt, xlsxTooLarge } from './xlsx-budget.js';
 import type { WorkbookBudget } from './xlsx-budget.js';
 import { createNamespaceXmlParser, pendingTokenLimit, XmlFeed } from './xml-feed.js';
 
-export type XlsxXmlAttribute = SaxesAttributeNS;
 export type XlsxXmlTag = SaxesTagNS;
 export interface XlsxXmlHandlers {
   open?(tag: XlsxXmlTag, end: number): void;

@@ -58,7 +58,6 @@ import { ENTIRE_DOCUMENT, parsePageSelection, type PageSelection } from './view/
 import { missingFontsAlert } from './office-export.js';
 import { distinctLeafAlerts } from './reading-facts.js';
 
-export { READING_VERSION, WORD_READING_VERSION } from './resource-binding.js';
 function imageLabel(format: string, metadata: ImageMetadata, recipe?: ImageResource): ImageLabel {
   const selection = recipe?.selectionArgs ?? metadata.selection;
   if (metadata.pageKind === 'worksheet-range' || selection?.sheet || selection?.range) {

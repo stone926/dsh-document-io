@@ -42,7 +42,7 @@ async function setup(t,makeGraph=plain,config={}) {
   return {service,calls,wordReader};
 }
 
-test('R6: a late stale bind cannot replace the new version alias or invalidate its URI',async t=>{
+test('a late stale bind cannot replace the new version alias or invalidate its URI',async t=>{
   const {service}=await setup(t),f=sourceFactory();
   let release,arrived;const gate=new Promise(r=>release=r),enter=new Promise(r=>arrived=r);
   const original=service.resources.registry.findOrCreate.bind(service.resources.registry);let first=true;
@@ -56,7 +56,7 @@ test('R6: a late stale bind cannot replace the new version alias or invalidate i
   assert.equal(next.lines[0].text,'new second');
 });
 
-test('R6: cancellation before the alias commit preserves the previous public pointer',async t=>{
+test('cancellation before the alias commit preserves the previous public pointer',async t=>{
   const {service}=await setup(t),f=sourceFactory();
   const old=await service.readResource({source:f.source(),format:'docx'});
   const before=await service.resources.registry.load(parseResourceUri(old.resourceUri).mount);
@@ -68,7 +68,7 @@ test('R6: cancellation before the alias commit preserves the previous public poi
   assert.equal(after.mount,before.mount);
 });
 
-test('R5: table previews retain complete reference tokens and can be followed',async t=>{
+test('table previews retain complete reference tokens and can be followed',async t=>{
   const g=graph();object(g,'table','table',null,{},'body/tables/1');
   for(let i=1;i<=2;i++){object(g,`cell${i}`,'cell','table',{row:1,column:i,rowSpan:1,columnSpan:1},`body/tables/1/cells/${i}`);text(g,`t${i}`,`cell${i}`,i===1?'x'.repeat(1100):'B');}
   const {service}=await setup(t,()=>g),f=sourceFactory('long-filename-contract.docx'),input=f.source();
@@ -81,7 +81,7 @@ test('R5: table previews retain complete reference tokens and can be followed',a
   assert.deepEqual(out.mainFiles.find(f=>f.name===out.main).data.toString().match(/x{2,}/g),['x'.repeat(1100)]);
 });
 
-test('R7: selected export omits outside source text from inventory and sidecars',async t=>{
+test('selected export omits outside source text from inventory and sidecars',async t=>{
   const g=graph();object(g,'public','paragraph',null,{},'body/paragraphs/1');text(g,'publicText','public','PUBLIC');
   const p=object(g,'private','paragraph',null,{},'body/paragraphs/2');text(g,'privateText','private','SECRET_TEXT');p.attributes.sourceXmlKind='reserialized-fragment';
   g.issues=[{id:'i',sourceId:'private',code:'MATH_SOURCE_UNSUPPORTED',message:'unsupported',details:{profile:{sourceText:'SECRET_FORMULA'}}}];p.issueIds=['i'];
@@ -96,7 +96,7 @@ test('R7: selected export omits outside source text from inventory and sidecars'
   const raw=JSON.parse(exported.mainFiles.find(f=>f.name===exported.main).data.toString());assert.equal(raw.schemaVersion,'word-reading-v1');assert.deepEqual(raw.blocks.map(o=>o.sourceId),['public']);
 });
 
-test('R7: one admitted latex resource export cannot copy other objects issue source text',async t=>{
+test('one admitted latex resource export cannot copy other objects issue source text',async t=>{
   const g=graph();object(g,'p','paragraph',null,{},'body/paragraphs/1');
   const e=object(g,'publicEquation','equation','p',{},'body/equations/1');e.representationIds=['latex'];
   g.representations=[{id:'latex',sourceId:e.sourceId,kind:'latex',role:'reading',status:'ready',admission:'accepted',text:'x'}];
