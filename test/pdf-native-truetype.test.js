@@ -128,6 +128,29 @@ test('both modes decline unreliable font data, other encodings, custom overrides
   });
 });
 
+test('collapsed blanks never hide a font conflict or shift the evidence for neighboring glyphs', async () => {
+  const options = { first: 32, program: null, bytes: 'AA   A.A  A', mappings: ['<20><0020>', '<41><0041>', '<2E><0021>'] };
+  const input = await sample(options);
+  const strict = await input.read('strict');
+  assert.equal(strict.text, 'AA A!A A');
+  assert.equal(strict.logical, undefined);
+  assert.deepEqual(strict.characters.filter(c => c.glyphFinding).map(c => c.glyphFinding.source.byteRange[0]),
+    [0, 1, 5, 6, 7, 10]);
+  const page = await input.read('heuristic');
+  assert.equal(page.declarationIssues.unboundTextShows, 1);
+  assert.deepEqual(page.logical.declarations.map(d => d.source.byteRange), [[0, 2], [5, 6], [7, 8], [10, 11]]);
+  assert.equal(page.logical.characters[4].glyphFinding.source.sourceCode, '2E');
+  assert.equal(page.logical.characters[4].glyphFinding.reason, 'unresolved-font-code');
+  validatePdfDeclarations(page.logical.text, page.text, page.logical.declarations, undefined, 'heuristic');
+  for (const settings of [
+    { mappings: ['<41><0041>', '<2E><0021>'] }, { mappings: ['<20><0020>', '<41><0041>'] },
+    { encoding: { BaseEncoding: 'WinAnsiEncoding', Differences: [32, 'bullet'] } },
+  ]) {
+    const rejected = await (await sample({ ...options, ...settings })).read('heuristic');
+    assert.ok(!rejected.logical?.declarations.some(d => d.kind === 'TrueTypeEncoding'));
+  }
+});
+
 test('a post name disagreement and aliases between two WinAnsi characters block repair', async () => {
   const named = Buffer.concat([puaFont, Buffer.alloc(8)]);
   const entry = named.indexOf('post');

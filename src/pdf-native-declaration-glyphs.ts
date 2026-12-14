@@ -1,5 +1,5 @@
 import type { PdfDeclarationFont, PdfDeclarationShow } from './pdf-native-declaration-source.js';
-import { pdfToUnicodeDecoder, type PdfToUnicodeCode, type PdfToUnicodeDecoder } from './pdf-native-tounicode.js';
+import { misplacedByteTargets, pdfToUnicodeDecoder, type PdfToUnicodeCode, type PdfToUnicodeDecoder } from './pdf-native-tounicode.js';
 import { glyphSource, PdfDeclarationPageBudget, PdfNativeRanges, type BoundDeclaration, type PdfGlyphSource } from './pdf-native-declaration-reading.js';
 import type { ObjectCharacter, PdfiumDeclarationObjects, PdfiumPaint } from './pdfium-engine-objects.js';
 import { possibleMarkPlacement } from './pdf-native-emphasis.js';
@@ -35,6 +35,40 @@ function glyphGroups(objects: PdfiumDeclarationObjects, object: PdfiumPaint, cou
     previous = at;
   }
   if (groups.length === count) return groups;
+}
+
+// PDFium can report a single blank for several literal spaces in one
+// operand. Recover exact positions on either side only when the entire
+// object aligns. Leave the blank unbound: it has no unique source byte.
+function groupsAcrossSpaces(objects: PdfiumDeclarationObjects, object: PdfiumPaint, show: PdfDeclarationShow,
+  native: PdfNativeRanges, count: number, budget: PdfDeclarationPageBudget): (ObjectCharacter[] | undefined)[] | undefined {
+  const { font } = show;
+  if (font?.subtype !== 'TrueType' || font.unverifiedEncoding || font.forwardEncoding?.baseNames?.[32] !== 'space'
+    || font.glyphDifferences?.has(32) || !object.glyphs.length || object.glyphs.length >= count) return;
+  const target = misplacedByteTargets(font.toUnicode);
+  if (!target || target(32) !== ' ') return;
+  budget.spend(count);
+  const drawn = glyphGroups(objects, object, object.glyphs.length, false);
+  if (!drawn) return;
+  const start = native.positions.get(drawn[0]![0]!.character);
+  if (start === undefined) return;
+  const aligned: (ObjectCharacter[] | undefined)[] = [];
+  let i = 0;
+  for (const { bytes } of show.strings) {
+    for (let j = 0; j < bytes.length; j++) {
+      const byte = bytes[j]!;
+      if (byte === 32 && bytes[j - 1] === 32) {
+        aligned.push(undefined);
+        continue;
+      }
+      const group = drawn[i], c = group?.[0]?.character;
+      if (!c || c.generated || native.positions.get(c) !== start + i || c.text !== target(byte)
+        || (c.text === ' ') !== (byte === 32)) return;
+      i++;
+      aligned.push(byte === 32 && bytes[j + 1] === 32 ? undefined : group);
+    }
+  }
+  if (i === drawn.length && aligned.length === count) return aligned;
 }
 
 function needsGlyphRecovery(character: { text: string; unicodeMapError?: boolean }): boolean {
@@ -100,7 +134,8 @@ export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDecla
   if (!count) return complete;
   budget.spend(object.glyphs.length);
   const vertical = !!font.encoding && 'name' in font.encoding && font.encoding.name.endsWith('-V');
-  const groups = glyphGroups(objects, object, count, vertical);
+  const groups = glyphGroups(objects, object, count, vertical)
+    ?? groupsAcrossSpaces(objects, object, show, native, count, budget);
   if (!groups) return false;
 
   let index = 0;
@@ -108,7 +143,8 @@ export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDecla
     const string = show.strings[stringIndex]!;
     let run: (BoundDeclaration & { kind: 'ToUnicode' | 'TrueTypeEncoding' }) | undefined;
     for (const code of codes) {
-      const group = groups[index++]!;
+      const group = groups[index++];
+      if (!group) { complete = false; continue; }
       const byte = string.bytes[code.byteOffset]!;
       const character = group[0]!.character;
       const recover = code.status === 'unmapped' && code.byteLength === 1 && group.length === 1 && needsGlyphRecovery(character);
