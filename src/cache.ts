@@ -2,7 +2,13 @@ import { constants } from 'node:fs';
 import { copyFile, mkdir, open, readFile, writeFile, rename, rm, lstat, realpath } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { DocumentError, abortError, aborted, sizeBudgetError } from './errors.js';
+import { DocumentError, abortError, aborted, assertWorkerProtocol, sizeBudgetError } from './errors.js';
+
+export function cachedArtifact(value: { artifacts: Record<string, Buffer> }, name: string): Buffer {
+  const bytes = value.artifacts[name];
+  assertWorkerProtocol(Buffer.isBuffer(bytes));
+  return bytes;
+}
 
 export function inside(root: string, filename: string) {
   const remainder = relative(resolve(root), resolve(filename));

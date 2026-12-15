@@ -66,3 +66,7 @@ export function abortError(): DocumentError {
 export function workerTimeoutError(): DocumentError {
   return new DocumentError('DOCUMENT_TIMEOUT', 'Document processing exceeded its time budget.', { retryable: true });
 }
+
+export function assertWorkerProtocol(condition: unknown): asserts condition {
+  if (!condition) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker produced an invalid or incomplete document artifact.');
+}

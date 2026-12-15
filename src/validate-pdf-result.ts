@@ -32,7 +32,15 @@ import { type1GlyphText } from './pdf-native-type1-encoding.js';
 import { emphasisEvidence, fontCodeRepairs, type PdfLogicalDeclaration } from './pdf-native-declaration-reading.js';
 import { canonicalJson, isProtocolObject as object, parseProtocolJson as parseJson, requireProtocol } from './validate-result.js';
 
-export function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<string, Buffer>, config: DocumentConfig, requestedPage?: number) {
+const vectorAlert = (alert: unknown) => object(alert) && object(alert.params) && alert.params.vectorRegions !== undefined;
+
+function validatePdfManifestAndArtifacts(
+  op: string,
+  metadata: WorkerResult,
+  artifacts: Record<string, Buffer>,
+  config: DocumentConfig,
+  requestedPage?: number,
+) {
   const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
   const pageCount = metadata.pageCount;
   requireProtocol(metadata.format === 'pdf' && metadata.representation === 'pdf-document-text-v1' && metadata.sealed === true && metadata.processing === 'complete');
@@ -84,339 +92,396 @@ export function validatePdfText(op: string, metadata: WorkerResult, artifacts: R
   requireProtocol(object(raw) && raw.schema === 'pdf-native-text-v1' && raw.pageCount === pageCount && validSelection(raw.selection) && Array.isArray(raw.pages) && raw.pages.length === selected.length);
   requireProtocol(object(sourceMap) && sourceMap.schema === 'pdf-source-map-v1' && sourceMap.totalLines === lines.length && Array.isArray(sourceMap.lines) && sourceMap.lines.length === lines.length);
   requireProtocol(object(diagnostics) && diagnostics.schema === 'pdf-text-diagnostics-v1' && diagnostics.semanticQuality === metadata.coverage.semanticQuality && Array.isArray(diagnostics.pages) && diagnostics.pages.length === selected.length && Array.isArray(diagnostics.alerts));
-  const conflictAlerts: (PdfDiagnosticAlert & { page: number })[] = [];
-  const vectorAlerts: (PdfDiagnosticAlert & { page: number })[] = [];
-  const vectorAlert = (alert: unknown) => object(alert) && object(alert.params) && alert.params.vectorRegions !== undefined;
-  let next = 1;
-  for (let position = 0; position < selected.length; position++) {
-    const page = selected[position]!, entry = index.pages[position], source = raw.pages[position], pageDiagnostics = diagnostics.pages[position];
-    requireProtocol(object(entry) && entry.page === page && entry.startLine === next && entry.markerLine === next && Number.isSafeInteger(entry.endLine) && typeof entry.endLine === 'number' && entry.endLine >= next && entry.endLine <= lines.length);
-    requireProtocol(object(entry.readingRange) && entry.readingRange.startLine === next && entry.readingRange.endLine === entry.endLine && entry.mapping === 'physical-page-only' && entry.sourceTextArtifact === 'raw.json' && entry.sourceTextPointer === `/pages/${position}/text`);
-    if (entry.images !== undefined) {
-      requireProtocol(Array.isArray(entry.images)
-        && entry.images.every(item => object(item) && Array.isArray(item.bbox) && item.bbox.length === 4 && item.bbox.every(Number.isFinite)
-          && [item.pixelWidth, item.pixelHeight].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)));
+  return {
+    selected,
+    expectedPolicy,
+    lines,
+    indexPages: index.pages as unknown[],
+    rawPages: raw.pages as unknown[],
+    sourceMapLines: sourceMap.lines as unknown[],
+    diagnostics: diagnostics as Record<string, unknown> & { pages: unknown[]; alerts: unknown[] },
+  };
+}
+
+function validatePdfPageHeaderNotes(
+  page: number,
+  entryEndLine: number,
+  next: number,
+  source: Record<string, unknown>,
+  sourceText: string,
+  vectorAlerts: (PdfDiagnosticAlert & { page: number })[],
+): { headerNotes: { reason: string; text: string }[]; pageVectorAlert: PdfDiagnosticAlert | undefined } {
+  let rasterNote: string | undefined;
+  if (source.rasterRegions !== undefined) {
+    const regions = source.rasterRegions, sourceLines = pdfSourceLines(sourceText).length;
+    requireProtocol(page !== undefined && Array.isArray(regions) && regions.length > 0 && regions.length <= 64 && entryEndLine > next);
+    let above = 0;
+    for (const region of regions) {
+      requireProtocol(object(region) && Array.isArray(region.bbox) && region.bbox.length === 4
+        && region.bbox.every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)
+        && region.bbox[0] < region.bbox[2] && region.bbox[1] < region.bbox[3]
+        && Array.isArray(region.maskPixels) && region.maskPixels.length === 2
+        && region.maskPixels.every(value => Number.isInteger(value) && value > 0 && value <= 32768)
+        && Array.isArray(region.objectPath) && region.objectPath.length > 0 && region.objectPath.length <= 33
+        && region.objectPath.every(value => Number.isSafeInteger(value) && value > 0)
+        && typeof region.objectId === 'string' && /^\d+ \d+ R$/.test(region.objectId)
+        && typeof region.streamId === 'string' && region.streamId.length > 0 && region.streamId.length <= 4096
+        && typeof region.offset === 'number' && Number.isSafeInteger(region.offset) && region.offset >= 0);
+      if (region.placement === 'above-text') {
+        requireProtocol(region.sourceLine === undefined);
+        above++;
+      } else requireProtocol(region.placement === 'next-to-text' && typeof region.sourceLine === 'number'
+        && Number.isSafeInteger(region.sourceLine) && region.sourceLine > 0 && region.sourceLine <= sourceLines);
     }
-    requireProtocol(lines[next - 1] === `[page ${page}]`);
-    requireProtocol(object(source) && source.page === page && typeof source.text === 'string' && object(source.diagnostics));
-    const declarations: PdfLogicalDeclaration[] = Array.isArray(source.declarations) ? source.declarations : [];
-    const declarationLines = validatePdfDeclarations(source.text, source.nativeText, source.declarations, source.wrapHyphenOffsets, config.recoveryMode);
-    let rasterNote: string | undefined;
-    if (source.rasterRegions !== undefined) {
-      const regions = source.rasterRegions, sourceLines = pdfSourceLines(source.text).length;
-      requireProtocol(page !== undefined && Array.isArray(regions) && regions.length > 0 && regions.length <= 64 && entry.endLine > next);
-      let above = 0;
-      for (const region of regions) {
-        requireProtocol(object(region) && Array.isArray(region.bbox) && region.bbox.length === 4
-          && region.bbox.every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)
-          && region.bbox[0] < region.bbox[2] && region.bbox[1] < region.bbox[3]
-          && Array.isArray(region.maskPixels) && region.maskPixels.length === 2
-          && region.maskPixels.every(value => Number.isInteger(value) && value > 0 && value <= 32768)
-          && Array.isArray(region.objectPath) && region.objectPath.length > 0 && region.objectPath.length <= 33
-          && region.objectPath.every(value => Number.isSafeInteger(value) && value > 0)
-          && typeof region.objectId === 'string' && /^\d+ \d+ R$/.test(region.objectId)
-          && typeof region.streamId === 'string' && region.streamId.length > 0 && region.streamId.length <= 4096
-          && typeof region.offset === 'number' && Number.isSafeInteger(region.offset) && region.offset >= 0);
-        if (region.placement === 'above-text') {
-          requireProtocol(region.sourceLine === undefined);
-          above++;
-        } else requireProtocol(region.placement === 'next-to-text' && typeof region.sourceLine === 'number'
-          && Number.isSafeInteger(region.sourceLine) && region.sourceLine > 0 && region.sourceLine <= sourceLines);
+    rasterNote = pdfRasterRegionNote(page, above, regions.length - above);
+  }
+  const headerNotes: { reason: string; text: string }[] = [];
+  if (rasterNote !== undefined) headerNotes.push({ reason: 'masked-raster-regions', text: rasterNote });
+  if (source.visualCoverage !== undefined) {
+    requireProtocol(object(source.visualCoverage) && page !== undefined);
+    const { sparseOverImagePercent, embeddedVisualCount } = source.visualCoverage;
+    if (sparseOverImagePercent !== undefined) {
+      requireProtocol(typeof sparseOverImagePercent === 'number' && Number.isSafeInteger(sparseOverImagePercent)
+        && sparseOverImagePercent >= 1 && sparseOverImagePercent <= 100);
+      headerNotes.push({ reason: 'sparse-text-over-image', text: pdfSparseTextNote(page, sparseOverImagePercent) });
+    } else if (embeddedVisualCount !== undefined) {
+      requireProtocol(rasterNote === undefined && typeof embeddedVisualCount === 'number'
+        && Number.isSafeInteger(embeddedVisualCount) && embeddedVisualCount >= 1 && embeddedVisualCount <= 256);
+      headerNotes.push({ reason: 'visual-graphics-note', text: pdfVisualGraphicsNote(page, embeddedVisualCount) });
+    } else {
+      requireProtocol(false);
+    }
+  }
+  const vectors = source.vectorDiagramClusters;
+  let pageVectorAlert: PdfDiagnosticAlert | undefined;
+  if (vectors !== undefined) {
+    requireProtocol(page !== undefined && Array.isArray(vectors) && vectors.length >= 1 && vectors.length <= MAX_PDF_VECTOR_REGIONS
+      && vectors.every(box => Array.isArray(box) && box.length === 4
+        && box.every(coord => typeof coord === 'number' && Number.isFinite(coord) && coord >= 0)
+        && box[0] < box[2] && box[1] < box[3]));
+    headerNotes.push({ reason: PDF_VECTOR_NOTE_REASON, text: pdfVectorDiagramNote(page, vectors.length) });
+    pageVectorAlert = pdfVectorDiagramAlert(vectors.length);
+    vectorAlerts.push({ page, ...pageVectorAlert });
+  }
+  return { headerNotes, pageVectorAlert };
+}
+
+function validatePdfPage(params: {
+  position: number;
+  page: number;
+  next: number;
+  entry: unknown;
+  source: unknown;
+  pageDiagnostics: unknown;
+  lines: readonly string[];
+  sourceMapLines: readonly unknown[];
+  metadata: WorkerResult;
+  expectedPolicy: ReturnType<typeof pdfProjectionPolicy>;
+  config: DocumentConfig;
+  conflictAlerts: (PdfDiagnosticAlert & { page: number })[];
+  vectorAlerts: (PdfDiagnosticAlert & { page: number })[];
+}): number {
+  const { position, page, next, entry, source, pageDiagnostics, lines, sourceMapLines, metadata, expectedPolicy, config, conflictAlerts, vectorAlerts } = params;
+  requireProtocol(object(entry) && entry.page === page && entry.startLine === next && entry.markerLine === next && Number.isSafeInteger(entry.endLine) && typeof entry.endLine === 'number' && entry.endLine >= next && entry.endLine <= lines.length);
+  requireProtocol(object(entry.readingRange) && entry.readingRange.startLine === next && entry.readingRange.endLine === entry.endLine && entry.mapping === 'physical-page-only' && entry.sourceTextArtifact === 'raw.json' && entry.sourceTextPointer === `/pages/${position}/text`);
+  if (entry.images !== undefined) {
+    requireProtocol(Array.isArray(entry.images)
+      && entry.images.every(item => object(item) && Array.isArray(item.bbox) && item.bbox.length === 4 && item.bbox.every(Number.isFinite)
+        && [item.pixelWidth, item.pixelHeight].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)));
+  }
+  requireProtocol(lines[next - 1] === `[page ${page}]`);
+  requireProtocol(object(source) && source.page === page && typeof source.text === 'string' && object(source.diagnostics));
+  const declarations: PdfLogicalDeclaration[] = Array.isArray(source.declarations) ? source.declarations : [];
+  const declarationLines = validatePdfDeclarations(source.text, source.nativeText, source.declarations, source.wrapHyphenOffsets, config.recoveryMode);
+  const { headerNotes, pageVectorAlert } = validatePdfPageHeaderNotes(page, entry.endLine, next, source, source.text, vectorAlerts);
+  const declaredEmpty = declarationLines !== undefined && pdfWhitespaceOnly(source.text)
+    && Array.isArray(source.declarations) && source.declarations.some((item: unknown) => object(item) && item.kind === 'ActualText');
+  const seenDeclarationLines = new Set<number>();
+  const ordinarySourceLines = new Set<number>();
+  requireProtocol(object(pageDiagnostics) && pageDiagnostics.page === page && ['known-loss', 'not-verified'].includes(String(pageDiagnostics.semanticQuality)) && Array.isArray(pageDiagnostics.alerts));
+  const expectedVectorAlerts = canonicalJson(pageVectorAlert ? [pageVectorAlert] : []);
+  requireProtocol(Array.isArray(source.diagnostics.alerts)
+    && canonicalJson(source.diagnostics.alerts.filter(vectorAlert)) === expectedVectorAlerts
+    && canonicalJson(pageDiagnostics.alerts.filter(vectorAlert)) === expectedVectorAlerts);
+  if (pageVectorAlert) requireProtocol(pageDiagnostics.alerts.filter(alert => object(alert) && alert.code === PDF_VISUAL_GRAPHICS_CODE).length === 1);
+  const dots = emphasisEvidence(declarations);
+  const dotAlerts = pageDiagnostics.alerts.filter(item => object(item) && item.code === 'PDF_EMPHASIS_ALTERNATE');
+  requireProtocol(canonicalJson(pageDiagnostics.underDots) === canonicalJson(dots)
+    && canonicalJson(source.diagnostics.underDots) === canonicalJson(dots)
+    && (dots?.alternates?.length ? dotAlerts.length === 1 && dotAlerts[0].count === dots.alternates.length
+      && pageDiagnostics.semanticQuality === 'known-loss' : dotAlerts.length === 0));
+  const repairs = canonicalJson(fontCodeRepairs(declarations));
+  requireProtocol(canonicalJson(pageDiagnostics.fontCodeRepairs) === repairs && canonicalJson(source.diagnostics.fontCodeRepairs) === repairs);
+  validatePdfDeclarationCoverage(pageDiagnostics.declarationIssues, pageDiagnostics.alerts);
+  requireProtocol(canonicalJson(pageDiagnostics.declarationIssues) === canonicalJson(source.diagnostics.declarationIssues));
+  const puaPolicy = object(metadata.textPolicy) ? metadata.textPolicy.puaPolicy : undefined;
+  const pageMappings = sourceMapLines.slice(next - 1, entry.endLine);
+  const glyphReadings = validateGlyphReadings(source.text, declarations, source.diagnostics, pageDiagnostics, pageMappings,
+    source.wrapHyphenOffsets as number[] | undefined);
+  let replacements = new Map<number, string>();
+  if (puaPolicy !== undefined) {
+    const conflict = validatePuaEvidence(puaPolicy, source.text, source.diagnostics, pageDiagnostics,
+      pageMappings, declarations, config.recoveryMode);
+    if (conflict && page !== undefined) conflictAlerts.push({ ...conflict, page });
+    replacements = pdfReadingReplacements(source.text, pageDiagnostics.pua as PdfPuaAudit, glyphReadings);
+  }
+  const panelCount = object(pageDiagnostics.layout) ? pageDiagnostics.layout.panelCount : undefined;
+  requireProtocol(panelCount === (object(source.diagnostics.layout) ? source.diagnostics.layout.panelCount : undefined));
+  requireProtocol(panelCount === undefined || typeof panelCount === 'number');
+  let panelValidation: PdfPanelValidation | undefined;
+  if (panelCount !== undefined) {
+    requireProtocol(puaPolicy !== undefined && object(pageDiagnostics.pua) && Array.isArray(pageDiagnostics.pua.mappings));
+    panelValidation = new PdfPanelValidation(source.text, panelCount, expectedPolicy, replacements);
+  }
+  let rawLines: string[] | undefined, rawLineOffsets: number[] | undefined;
+  const mergedSourceLines = new Set<number>();
+  let mergedContinuationThrough = 0;
+  let mergedRule: string | undefined;
+  let mergedDeclarationEvidence: PdfLineDeclarationEvidence | undefined;
+  let reorderedContinuationThrough = 0;
+  const frames = source.figureFrames;
+  requireProtocol(frames === undefined || Array.isArray(frames) && frames.length >= 1 && frames.length <= 128
+    && frames.every(bbox => Array.isArray(bbox) && bbox.length === 4
+      && bbox.every(coord => typeof coord === 'number' && Number.isFinite(coord) && coord >= 0)
+      && bbox[0] < bbox[2] && bbox[1] < bbox[3]));
+  let nextFigure = 0, openFigure: number[] | undefined, figureLines = 0;
+  let figureValidation: PdfFigureValidation | undefined, labelContinuationThrough = 0;
+  let tableRows = 0;
+  let tableStart = Infinity, tableEnd = 0;
+  const tableCells: PdfTableCells = [];
+  let previousTableRow: { line: number; remaining: number[]; bbox: number[] } | undefined;
+  for (let line = next; line <= entry.endLine; line++) {
+    const mapping = sourceMapLines[line - 1];
+    requireProtocol(object(mapping) && mapping.line === line && mapping.page === page);
+    const sourceLine = mapping.origin === 'source' && typeof mapping.sourceLine === 'number' ? mapping.sourceLine : undefined;
+    let expectedDeclarations = line <= mergedContinuationThrough ? mergedDeclarationEvidence
+      : sourceLine === undefined ? undefined : pdfLineDeclarationEvidence(declarationLines, [sourceLine]);
+    requireProtocol(sourceLine === undefined || !mergedSourceLines.has(sourceLine));
+    const merged = mapping.mergedSourceLines !== undefined;
+    const scriptJoin = Array.isArray(mapping.rules) && mapping.rules.includes(PDF_SCRIPT_JOIN_RULE);
+    const printedJoin = Array.isArray(mapping.rules) && mapping.rules.includes(PDF_NUMBER_JOIN_RULE);
+    const rule = printedJoin ? PDF_NUMBER_JOIN_RULE : scriptJoin ? PDF_SCRIPT_JOIN_RULE : undefined;
+    requireProtocol(!(scriptJoin && printedJoin) && merged === (mapping.mergedJoiners !== undefined)
+      && (merged ? sourceLine !== undefined && line > mergedContinuationThrough && rule !== undefined
+        : rule === (line <= mergedContinuationThrough ? mergedRule : undefined)));
+    if (merged) mergedRule = rule;
+    const label = Array.isArray(mapping.rules) && mapping.rules.includes(PDF_FIGURE_LABELS);
+    requireProtocol(label || mapping.figureLabels === undefined && line > labelContinuationThrough);
+    if (sourceLine !== undefined && !label) ordinarySourceLines.add(sourceLine);
+    if (sourceLine !== undefined && declarationLines?.has(sourceLine)) seenDeclarationLines.add(sourceLine);
+    if (line === next) requireProtocol(mapping.origin === 'generated' && mapping.reason === 'page-marker' && mapping.bbox === undefined && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
+    else if (line > next && line <= next + headerNotes.length) {
+      const expectedNote = headerNotes[line - next - 1]!;
+      requireProtocol(mapping.origin === 'generated' && mapping.reason === expectedNote.reason
+        && lines[line - 1] === expectedNote.text && mapping.bbox === undefined && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
+    }
+    else if (mapping.origin === 'generated' && mapping.reason === 'panel-marker') {
+      requireProtocol(panelValidation);
+      panelValidation.marker(mapping, lines[line - 1]!);
+    }
+    else if (mapping.origin === 'generated' && mapping.reason === 'figure-text-start') {
+      requireProtocol(!openFigure && !panelValidation && frames?.[nextFigure] && mapping.figure === nextFigure + 1
+        && canonicalJson(mapping.bbox) === canonicalJson(frames[nextFigure]) && mapping.coordinateOrigin === 'TOPLEFT'
+        && mapping.unit === 'pdf-point' && (mapping.composite === undefined || mapping.composite === true)
+        && lines[line - 1] === pdfFigureStart(page, nextFigure + 1, mapping.composite === true));
+      if (mapping.labelSourceRange !== undefined) {
+        requireProtocol(mapping.composite === true);
+        rawLines ??= pdfSourceLines(source.text);
+        figureValidation = new PdfFigureValidation(rawLines, mapping.labelSourceRange);
       }
-      rasterNote = pdfRasterRegionNote(page, above, regions.length - above);
+      openFigure = frames[nextFigure++];
+      figureLines = 0;
     }
-    const headerNotes: { reason: string; text: string }[] = [];
-    if (rasterNote !== undefined) headerNotes.push({ reason: 'masked-raster-regions', text: rasterNote });
-    if (source.visualCoverage !== undefined) {
-      requireProtocol(object(source.visualCoverage) && page !== undefined);
-      const { sparseOverImagePercent, embeddedVisualCount } = source.visualCoverage;
-      if (sparseOverImagePercent !== undefined) {
-        requireProtocol(typeof sparseOverImagePercent === 'number' && Number.isSafeInteger(sparseOverImagePercent)
-          && sparseOverImagePercent >= 1 && sparseOverImagePercent <= 100);
-        headerNotes.push({ reason: 'sparse-text-over-image', text: pdfSparseTextNote(page, sparseOverImagePercent) });
-      } else if (embeddedVisualCount !== undefined) {
-        requireProtocol(rasterNote === undefined && typeof embeddedVisualCount === 'number'
-          && Number.isSafeInteger(embeddedVisualCount) && embeddedVisualCount >= 1 && embeddedVisualCount <= 256);
-        headerNotes.push({ reason: 'visual-graphics-note', text: pdfVisualGraphicsNote(page, embeddedVisualCount) });
-      } else {
-        requireProtocol(false);
+    else if (mapping.origin === 'generated' && mapping.reason === 'figure-text-end') {
+      requireProtocol(openFigure && figureLines >= 2 && mapping.figure === nextFigure && lines[line - 1] === '[end figure text]');
+      if (figureValidation) {
+        for (const n of figureValidation.finish()) {
+          requireProtocol(!ordinarySourceLines.has(n) && !mergedSourceLines.has(n));
+          mergedSourceLines.add(n);
+        }
+        figureValidation = undefined;
       }
+      openFigure = undefined;
     }
-    const vectors = source.vectorDiagramClusters;
-    let pageVectorAlert: PdfDiagnosticAlert | undefined;
-    if (vectors !== undefined) {
-      requireProtocol(page !== undefined && Array.isArray(vectors) && vectors.length >= 1 && vectors.length <= MAX_PDF_VECTOR_REGIONS
-        && vectors.every(box => Array.isArray(box) && box.length === 4
-          && box.every(coord => typeof coord === 'number' && Number.isFinite(coord) && coord >= 0)
-          && box[0] < box[2] && box[1] < box[3]));
-      headerNotes.push({ reason: PDF_VECTOR_NOTE_REASON, text: pdfVectorDiagramNote(page, vectors.length) });
-      pageVectorAlert = pdfVectorDiagramAlert(vectors.length);
-      vectorAlerts.push({ page, ...pageVectorAlert });
-    }
-    const declaredEmpty = declarationLines !== undefined && pdfWhitespaceOnly(source.text)
-      && Array.isArray(source.declarations) && source.declarations.some((item: unknown) => object(item) && item.kind === 'ActualText');
-    const seenDeclarationLines = new Set<number>();
-    const ordinarySourceLines = new Set<number>();
-    requireProtocol(object(pageDiagnostics) && pageDiagnostics.page === page && ['known-loss', 'not-verified'].includes(String(pageDiagnostics.semanticQuality)) && Array.isArray(pageDiagnostics.alerts));
-    const expectedVectorAlerts = canonicalJson(pageVectorAlert ? [pageVectorAlert] : []);
-    requireProtocol(Array.isArray(source.diagnostics.alerts)
-      && canonicalJson(source.diagnostics.alerts.filter(vectorAlert)) === expectedVectorAlerts
-      && canonicalJson(pageDiagnostics.alerts.filter(vectorAlert)) === expectedVectorAlerts);
-    if (pageVectorAlert) requireProtocol(pageDiagnostics.alerts.filter(alert => object(alert) && alert.code === PDF_VISUAL_GRAPHICS_CODE).length === 1);
-    const dots = emphasisEvidence(declarations);
-    const dotAlerts = pageDiagnostics.alerts.filter(item => object(item) && item.code === 'PDF_EMPHASIS_ALTERNATE');
-    requireProtocol(canonicalJson(pageDiagnostics.underDots) === canonicalJson(dots)
-      && canonicalJson(source.diagnostics.underDots) === canonicalJson(dots)
-      && (dots?.alternates?.length ? dotAlerts.length === 1 && dotAlerts[0].count === dots.alternates.length
-        && pageDiagnostics.semanticQuality === 'known-loss' : dotAlerts.length === 0));
-    const repairs = canonicalJson(fontCodeRepairs(declarations));
-    requireProtocol(canonicalJson(pageDiagnostics.fontCodeRepairs) === repairs && canonicalJson(source.diagnostics.fontCodeRepairs) === repairs);
-    validatePdfDeclarationCoverage(pageDiagnostics.declarationIssues, pageDiagnostics.alerts);
-    requireProtocol(canonicalJson(pageDiagnostics.declarationIssues) === canonicalJson(source.diagnostics.declarationIssues));
-    const puaPolicy = object(metadata.textPolicy) ? metadata.textPolicy.puaPolicy : undefined;
-    const pageMappings = sourceMap.lines.slice(next - 1, entry.endLine);
-    const glyphReadings = validateGlyphReadings(source.text, declarations, source.diagnostics, pageDiagnostics, pageMappings,
-      source.wrapHyphenOffsets as number[] | undefined);
-    let replacements = new Map<number, string>();
-    if (puaPolicy !== undefined) {
-      const conflict = validatePuaEvidence(puaPolicy, source.text, source.diagnostics, pageDiagnostics,
-        pageMappings, declarations, config.recoveryMode);
-      if (conflict && page !== undefined) conflictAlerts.push({ ...conflict, page });
-      replacements = pdfReadingReplacements(source.text, pageDiagnostics.pua as PdfPuaAudit, glyphReadings);
-    }
-    const panelCount = object(pageDiagnostics.layout) ? pageDiagnostics.layout.panelCount : undefined;
-    requireProtocol(panelCount === (object(source.diagnostics.layout) ? source.diagnostics.layout.panelCount : undefined));
-    requireProtocol(panelCount === undefined || typeof panelCount === 'number');
-    let panelValidation: PdfPanelValidation | undefined;
-    if (panelCount !== undefined) {
-      requireProtocol(puaPolicy !== undefined && object(pageDiagnostics.pua) && Array.isArray(pageDiagnostics.pua.mappings));
-      panelValidation = new PdfPanelValidation(source.text, panelCount, expectedPolicy, replacements);
-    }
-    let rawLines: string[] | undefined, rawLineOffsets: number[] | undefined;
-    const mergedSourceLines = new Set<number>();
-    let mergedContinuationThrough = 0;
-    let mergedRule: string | undefined;
-    let mergedDeclarationEvidence: PdfLineDeclarationEvidence | undefined;
-    let reorderedContinuationThrough = 0;
-    const frames = source.figureFrames;
-    requireProtocol(frames === undefined || Array.isArray(frames) && frames.length >= 1 && frames.length <= 128
-      && frames.every(bbox => Array.isArray(bbox) && bbox.length === 4
-        && bbox.every(coord => typeof coord === 'number' && Number.isFinite(coord) && coord >= 0)
-        && bbox[0] < bbox[2] && bbox[1] < bbox[3]));
-    let nextFigure = 0, openFigure: number[] | undefined, figureLines = 0;
-    let figureValidation: PdfFigureValidation | undefined, labelContinuationThrough = 0;
-    let tableRows = 0;
-    let tableStart = Infinity, tableEnd = 0;
-    const tableCells: PdfTableCells = [];
-    let previousTableRow: { line: number; remaining: number[]; bbox: number[] } | undefined;
-    for (let line = next; line <= entry.endLine; line++) {
-      const mapping = sourceMap.lines[line - 1];
-      requireProtocol(object(mapping) && mapping.line === line && mapping.page === page);
-      const sourceLine = mapping.origin === 'source' && typeof mapping.sourceLine === 'number' ? mapping.sourceLine : undefined;
-      let expectedDeclarations = line <= mergedContinuationThrough ? mergedDeclarationEvidence
-        : sourceLine === undefined ? undefined : pdfLineDeclarationEvidence(declarationLines, [sourceLine]);
-      requireProtocol(sourceLine === undefined || !mergedSourceLines.has(sourceLine));
-      const merged = mapping.mergedSourceLines !== undefined;
-      const scriptJoin = Array.isArray(mapping.rules) && mapping.rules.includes(PDF_SCRIPT_JOIN_RULE);
-      const printedJoin = Array.isArray(mapping.rules) && mapping.rules.includes(PDF_NUMBER_JOIN_RULE);
-      const rule = printedJoin ? PDF_NUMBER_JOIN_RULE : scriptJoin ? PDF_SCRIPT_JOIN_RULE : undefined;
-      requireProtocol(!(scriptJoin && printedJoin) && merged === (mapping.mergedJoiners !== undefined)
-        && (merged ? sourceLine !== undefined && line > mergedContinuationThrough && rule !== undefined
-          : rule === (line <= mergedContinuationThrough ? mergedRule : undefined)));
-      if (merged) mergedRule = rule;
-      const label = Array.isArray(mapping.rules) && mapping.rules.includes(PDF_FIGURE_LABELS);
-      requireProtocol(label || mapping.figureLabels === undefined && line > labelContinuationThrough);
-      if (sourceLine !== undefined && !label) ordinarySourceLines.add(sourceLine);
-      if (sourceLine !== undefined && declarationLines?.has(sourceLine)) seenDeclarationLines.add(sourceLine);
-      if (line === next) requireProtocol(mapping.origin === 'generated' && mapping.reason === 'page-marker' && mapping.bbox === undefined && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
-      else if (line > next && line <= next + headerNotes.length) {
-        const expectedNote = headerNotes[line - next - 1]!;
-        requireProtocol(mapping.origin === 'generated' && mapping.reason === expectedNote.reason
-          && lines[line - 1] === expectedNote.text && mapping.bbox === undefined && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
+    else if (mapping.origin === 'generated') requireProtocol((mapping.reason === 'layout-region-marker' && ['page-note', 'page-margin', 'page-metadata'].includes(String(mapping.contentLayer))
+      || mapping.reason === 'visual-only-page' && lines[line - 1] === PDF_VISUAL_ONLY_MARKER
+      || mapping.reason === 'declared-empty-page' && declaredEmpty && lines[line - 1] === '[no reading text; page contains a blank text alternative]')
+      && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
+    else {
+      const bounds = mapping.bbox;
+      requireProtocol(mapping.origin === 'source' && mapping.mapping === 'physical-page-only' && (bounds === null || Array.isArray(bounds) && bounds.length === 4 && bounds.every(value => typeof value === 'number' && Number.isFinite(value)) && bounds[0] <= bounds[2] && bounds[1] <= bounds[3] && mapping.coordinateOrigin === 'TOPLEFT' && mapping.unit === 'pdf-point') && Array.isArray(mapping.rules) && mapping.rules.every(rule => typeof rule === 'string'));
+      if (openFigure) {
+        requireProtocol(Array.isArray(bounds) && mapping.contentLayer === 'body'
+          && bounds[0] >= openFigure[0]! && bounds[1] >= openFigure[1]! && bounds[2] <= openFigure[2]! && bounds[3] <= openFigure[3]!);
+        if (!mapping.rules.includes('generated-continuation-prefix')) figureLines++;
       }
-      else if (mapping.origin === 'generated' && mapping.reason === 'panel-marker') {
-        requireProtocol(panelValidation);
-        panelValidation.marker(mapping, lines[line - 1]!);
+      if (mapping.rules.includes('ruled-table-row')) {
+        requireProtocol(sourceLine === undefined && Array.isArray(bounds) && bounds[0] < bounds[2] && bounds[1] < bounds[3]
+          && mapping.bboxScope === 'source-table-row' && mapping.contentLayer === 'body');
+        rawLines ??= pdfSourceLines(source.text);
+        rawLineOffsets ??= pdfSourceLineOffsets(source.text);
+        const projectCell = pdfTableCellProjector(rawLineOffsets, replacements);
+        const { first, end, cells, remaining } = verifyTableRow(rawLines, lines[line - 1]!, mapping, projectCell, previousTableRow?.remaining);
+        requireProtocol(mapping.openTop === undefined || mapping.openTop === true && !previousTableRow);
+        if (previousTableRow) {
+          requireProtocol(previousTableRow.line + 1 === line && previousTableRow.remaining.length === cells.length
+            && previousTableRow.bbox[0] === bounds[0] && previousTableRow.bbox[2] === bounds[2]);
+          const gap = bounds[1] - previousTableRow.bbox[3]!;
+          const empty = mapping.emptyRowsBefore;
+          requireProtocol(empty === undefined ? gap === 0 : typeof empty === 'number' && Number.isSafeInteger(empty)
+            && empty >= 1 && empty <= 254 && gap >= 4 * empty && previousTableRow.remaining.every(count => count === 0));
+        } else requireProtocol(mapping.emptyRowsBefore === undefined);
+        tableStart = Math.min(tableStart, first);
+        tableEnd = Math.max(tableEnd, end);
+        for (const cell of cells) tableCells.push(cell);
+        previousTableRow = { line, remaining, bbox: bounds };
+        tableRows++;
+      } else requireProtocol(mapping.cells === undefined && mapping.sourceLineRange === undefined && mapping.cellSpans === undefined
+        && mapping.cellLineContinuations === undefined && mapping.emptyRowsBefore === undefined && mapping.openTop === undefined);
+      const continued = mapping.rules.includes('generated-continuation-prefix');
+      let figureText: string | undefined;
+      if (label) {
+        requireProtocol(openFigure && figureValidation && !merged && sourceLine !== undefined
+          && continued === (line <= labelContinuationThrough) && !mapping.rules.includes('symbol-control-byte-decode'));
+        const row = figureValidation.row(mapping, continued);
+        if (!continued) figureText = row.text;
+        expectedDeclarations = pdfLineDeclarationEvidence(declarationLines, row.sources);
+        for (const n of row.sources) if (declarationLines?.has(n)) seenDeclarationLines.add(n);
+      } else requireProtocol(!figureValidation);
+      const reordered = mapping.rules.includes('horizontal-glyph-order');
+      const inlineOrder = mapping.inlineSourceRangesUtf16;
+      requireProtocol((inlineOrder !== undefined) === (reordered && !continued));
+      if (continued && !panelValidation) requireProtocol(reordered === (line <= reorderedContinuationThrough));
+      if (inlineOrder !== undefined) {
+        requireProtocol(sourceLine !== undefined && Number.isSafeInteger(sourceLine) && sourceLine > 0
+          && mapping.transformationScope === 'source-line-before-wrap');
+        rawLines ??= pdfSourceLines(source.text);
+        verifyInlineOrder(rawLines[sourceLine - 1], inlineOrder);
       }
-      else if (mapping.origin === 'generated' && mapping.reason === 'figure-text-start') {
-        requireProtocol(!openFigure && !panelValidation && frames?.[nextFigure] && mapping.figure === nextFigure + 1
-          && canonicalJson(mapping.bbox) === canonicalJson(frames[nextFigure]) && mapping.coordinateOrigin === 'TOPLEFT'
-          && mapping.unit === 'pdf-point' && (mapping.composite === undefined || mapping.composite === true)
-          && lines[line - 1] === pdfFigureStart(page, nextFigure + 1, mapping.composite === true));
-        if (mapping.labelSourceRange !== undefined) {
-          requireProtocol(mapping.composite === true);
+      const annotated = mapping.rules.includes('inline-style-annotation');
+      requireProtocol((mapping.inlineStyles !== undefined) === (annotated && !continued));
+      const hasReadings = mapping.glyphReadings !== undefined || mapping.puaMappings !== undefined || mapping.unmappedPuaMarkers !== undefined;
+      if (figureText !== undefined || mapping.inlineStyles !== undefined || merged || inlineOrder !== undefined
+        || hasReadings && !mapping.rules.includes('ruled-table-row') && !mapping.rules.includes('symbol-control-byte-decode')) {
+        requireProtocol(sourceLine !== undefined && Number.isSafeInteger(sourceLine)
+          && mapping.transformationScope === 'source-line-before-wrap'
+          && !mapping.rules.includes('symbol-control-byte-decode'));
+        if (merged) {
+          const sourceNumbers = mapping.mergedSourceLines;
+          const joiners = mapping.mergedJoiners;
           rawLines ??= pdfSourceLines(source.text);
-          figureValidation = new PdfFigureValidation(rawLines, mapping.labelSourceRange);
-        }
-        openFigure = frames[nextFigure++];
-        figureLines = 0;
-      }
-      else if (mapping.origin === 'generated' && mapping.reason === 'figure-text-end') {
-        requireProtocol(openFigure && figureLines >= 2 && mapping.figure === nextFigure && lines[line - 1] === '[end figure text]');
-        if (figureValidation) {
-          for (const n of figureValidation.finish()) {
-            requireProtocol(!ordinarySourceLines.has(n) && !mergedSourceLines.has(n));
-            mergedSourceLines.add(n);
+          requireProtocol(!continued && !panelValidation && !openFigure && !mapping.rules.includes('ruled-table-row')
+            && mapping.contentLayer === 'body' && Array.isArray(bounds) && mapping.bboxScope === 'source-native-line-union'
+            && mapping.inlineSourceRangesUtf16 === undefined && mapping.puaMappings === undefined && mapping.unmappedPuaMarkers === undefined
+            && Array.isArray(sourceNumbers) && sourceNumbers[0] === sourceLine && sourceNumbers.length >= 2
+            && sourceLine >= 1 && sourceLine <= rawLines.length
+            && Array.isArray(joiners) && joiners.length === sourceNumbers.length - 1);
+          if (printedJoin) {
+            const content = sourceNumbers[1];
+            requireProtocol(mapping.layoutEvidence === 'printed-line-number-column' && printedNumber.test(rawLines[sourceLine - 1]!)
+              && sourceNumbers.length === 2 && Number.isSafeInteger(content) && content > 0 && content <= rawLines.length
+              && rawLines[content - 1]!.trim() && typeof joiners[0] === 'string' && /^ {1,48}$/u.test(joiners[0]));
+          } else {
+            requireProtocol(sourceLine + sourceNumbers.length - 1 <= rawLines.length
+              && sourceNumbers.every((value, index) => value === sourceLine + index)
+              && joiners.every(value => value === '' || value === ' '));
           }
-          figureValidation = undefined;
+          expectedDeclarations = mergedDeclarationEvidence = pdfLineDeclarationEvidence(declarationLines, sourceNumbers);
+          for (const successor of sourceNumbers.slice(1)) {
+            requireProtocol(!ordinarySourceLines.has(successor) && !mergedSourceLines.has(successor));
+            ordinarySourceLines.add(successor);
+            mergedSourceLines.add(successor);
+            if (declarationLines?.has(successor)) seenDeclarationLines.add(successor);
+          }
         }
-        openFigure = undefined;
-      }
-      else if (mapping.origin === 'generated') requireProtocol((mapping.reason === 'layout-region-marker' && ['page-note', 'page-margin', 'page-metadata'].includes(String(mapping.contentLayer))
-        || mapping.reason === 'visual-only-page' && lines[line - 1] === PDF_VISUAL_ONLY_MARKER
-        || mapping.reason === 'declared-empty-page' && declaredEmpty && lines[line - 1] === '[no reading text; page contains a blank text alternative]')
-        && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
-      else {
-        const bounds = mapping.bbox;
-        requireProtocol(mapping.origin === 'source' && mapping.mapping === 'physical-page-only' && (bounds === null || Array.isArray(bounds) && bounds.length === 4 && bounds.every(value => typeof value === 'number' && Number.isFinite(value)) && bounds[0] <= bounds[2] && bounds[1] <= bounds[3] && mapping.coordinateOrigin === 'TOPLEFT' && mapping.unit === 'pdf-point') && Array.isArray(mapping.rules) && mapping.rules.every(rule => typeof rule === 'string'));
-        if (openFigure) {
-          requireProtocol(Array.isArray(bounds) && mapping.contentLayer === 'body'
-            && bounds[0] >= openFigure[0]! && bounds[1] >= openFigure[1]! && bounds[2] <= openFigure[2]! && bounds[3] <= openFigure[3]!);
-          if (!mapping.rules.includes('generated-continuation-prefix')) figureLines++;
-        }
-        if (mapping.rules.includes('ruled-table-row')) {
-          requireProtocol(sourceLine === undefined && Array.isArray(bounds) && bounds[0] < bounds[2] && bounds[1] < bounds[3]
-            && mapping.bboxScope === 'source-table-row' && mapping.contentLayer === 'body');
+        if (!panelValidation) {
           rawLines ??= pdfSourceLines(source.text);
           rawLineOffsets ??= pdfSourceLineOffsets(source.text);
-          const projectCell = pdfTableCellProjector(rawLineOffsets, replacements);
-          const { first, end, cells, remaining } = verifyTableRow(rawLines, lines[line - 1]!, mapping, projectCell, previousTableRow?.remaining);
-          requireProtocol(mapping.openTop === undefined || mapping.openTop === true && !previousTableRow);
-          if (previousTableRow) {
-            requireProtocol(previousTableRow.line + 1 === line && previousTableRow.remaining.length === cells.length
-              && previousTableRow.bbox[0] === bounds[0] && previousTableRow.bbox[2] === bounds[2]);
-            const gap = bounds[1] - previousTableRow.bbox[3]!;
-            const empty = mapping.emptyRowsBefore;
-            requireProtocol(empty === undefined ? gap === 0 : typeof empty === 'number' && Number.isSafeInteger(empty)
-              && empty >= 1 && empty <= 254 && gap >= 4 * empty && previousTableRow.remaining.every(count => count === 0));
-          } else requireProtocol(mapping.emptyRowsBefore === undefined);
-          tableStart = Math.min(tableStart, first);
-          tableEnd = Math.max(tableEnd, end);
-          for (const cell of cells) tableCells.push(cell);
-          previousTableRow = { line, remaining, bbox: bounds };
-          tableRows++;
-        } else requireProtocol(mapping.cells === undefined && mapping.sourceLineRange === undefined && mapping.cellSpans === undefined
-          && mapping.cellLineContinuations === undefined && mapping.emptyRowsBefore === undefined && mapping.openTop === undefined);
-        const continued = mapping.rules.includes('generated-continuation-prefix');
-        let figureText: string | undefined;
-        if (label) {
-          requireProtocol(openFigure && figureValidation && !merged && sourceLine !== undefined
-            && continued === (line <= labelContinuationThrough) && !mapping.rules.includes('symbol-control-byte-decode'));
-          const row = figureValidation.row(mapping, continued);
-          if (!continued) figureText = row.text;
-          expectedDeclarations = pdfLineDeclarationEvidence(declarationLines, row.sources);
-          for (const n of row.sources) if (declarationLines?.has(n)) seenDeclarationLines.add(n);
-        } else requireProtocol(!figureValidation);
-        const reordered = mapping.rules.includes('horizontal-glyph-order');
-        const inlineOrder = mapping.inlineSourceRangesUtf16;
-        requireProtocol((inlineOrder !== undefined) === (reordered && !continued));
-        if (continued && !panelValidation) requireProtocol(reordered === (line <= reorderedContinuationThrough));
-        if (inlineOrder !== undefined) {
-          requireProtocol(sourceLine !== undefined && Number.isSafeInteger(sourceLine) && sourceLine > 0
-            && mapping.transformationScope === 'source-line-before-wrap');
-          rawLines ??= pdfSourceLines(source.text);
-          verifyInlineOrder(rawLines[sourceLine - 1], inlineOrder);
-        }
-        const annotated = mapping.rules.includes('inline-style-annotation');
-        requireProtocol((mapping.inlineStyles !== undefined) === (annotated && !continued));
-        const hasReadings = mapping.glyphReadings !== undefined || mapping.puaMappings !== undefined || mapping.unmappedPuaMarkers !== undefined;
-        if (figureText !== undefined || mapping.inlineStyles !== undefined || merged || inlineOrder !== undefined
-          || hasReadings && !mapping.rules.includes('ruled-table-row') && !mapping.rules.includes('symbol-control-byte-decode')) {
-          requireProtocol(sourceLine !== undefined && Number.isSafeInteger(sourceLine)
-            && mapping.transformationScope === 'source-line-before-wrap'
-            && !mapping.rules.includes('symbol-control-byte-decode'));
-          if (merged) {
-            const sourceNumbers = mapping.mergedSourceLines;
-            const joiners = mapping.mergedJoiners;
-            rawLines ??= pdfSourceLines(source.text);
-            requireProtocol(!continued && !panelValidation && !openFigure && !mapping.rules.includes('ruled-table-row')
-              && mapping.contentLayer === 'body' && Array.isArray(bounds) && mapping.bboxScope === 'source-native-line-union'
-              && mapping.inlineSourceRangesUtf16 === undefined && mapping.puaMappings === undefined && mapping.unmappedPuaMarkers === undefined
-              && Array.isArray(sourceNumbers) && sourceNumbers[0] === sourceLine && sourceNumbers.length >= 2
-              && sourceLine >= 1 && sourceLine <= rawLines.length
-              && Array.isArray(joiners) && joiners.length === sourceNumbers.length - 1);
-            if (printedJoin) {
-              const content = sourceNumbers[1];
-              requireProtocol(mapping.layoutEvidence === 'printed-line-number-column' && printedNumber.test(rawLines[sourceLine - 1]!)
-                && sourceNumbers.length === 2 && Number.isSafeInteger(content) && content > 0 && content <= rawLines.length
-                && rawLines[content - 1]!.trim() && typeof joiners[0] === 'string' && /^ {1,48}$/u.test(joiners[0]));
-            } else {
-              requireProtocol(sourceLine + sourceNumbers.length - 1 <= rawLines.length
-                && sourceNumbers.every((value, index) => value === sourceLine + index)
-                && joiners.every(value => value === '' || value === ' '));
-            }
-            expectedDeclarations = mergedDeclarationEvidence = pdfLineDeclarationEvidence(declarationLines, sourceNumbers);
-            for (const successor of sourceNumbers.slice(1)) {
-              requireProtocol(!ordinarySourceLines.has(successor) && !mergedSourceLines.has(successor));
-              ordinarySourceLines.add(successor);
-              mergedSourceLines.add(successor);
-              if (declarationLines?.has(successor)) seenDeclarationLines.add(successor);
-            }
-          }
-          if (!panelValidation) {
-            rawLines ??= pdfSourceLines(source.text);
-            rawLineOffsets ??= pdfSourceLineOffsets(source.text);
-            const rawLine = rawLines[sourceLine - 1];
-            requireProtocol(rawLine !== undefined);
-            const decode = (from: number, to: number) => decodePdfPuaFragment(rawLine.slice(from, to),
-              rawLineOffsets![sourceLine - 1]! + from, replacements);
-            const input = figureText !== undefined ? figureText : merged
-              ? (mapping.mergedSourceLines as number[]).map((number, index) =>
-                ((mapping.mergedJoiners as string[])[index - 1] ?? '') + rawLines![number - 1]).join('')
-              : inlineOrder?.map(([start, end]) => decode(start, end)).join('') ?? decode(0, rawLine.length);
-            const styles = mapping.inlineStyles;
-            requireProtocol(styles === undefined || validPdfInlineStyles(styles, input));
-            const styled = renderPdfInlineStyles(input, styles ?? []);
-            const grouped = reordered || mapping.rules.includes('symbol-control-byte-decode') ? styled.text
-              : compactPdfGlyphRuns(styled.text, mapping.glyphReadings as PdfGlyphReading[] | undefined, expectedPolicy.pdfGlyphRunMin);
-            requireProtocol(mapping.rules.includes('group-unresolved-font-codes') === (grouped !== styled.text));
-            for (const [i, part] of Array.from(projectPdfLineText(grouped, expectedPolicy, false)).entries()) {
-              const nextMapping = sourceMap.lines[line + i - 1];
-              requireProtocol(line + i <= entry.endLine && lines[line + i - 1] === part.value
-                && nextMapping?.origin === 'source' && nextMapping.sourceLine === sourceLine && Array.isArray(nextMapping.rules)
-                && nextMapping.rules.includes('horizontal-glyph-order') === reordered
-                && nextMapping.rules.includes('generated-continuation-prefix') === part.continued);
-              if (figureText !== undefined) labelContinuationThrough = line + i;
-              if (merged) mergedContinuationThrough = line + i;
-              if (reordered) reorderedContinuationThrough = line + i;
-            }
+          const rawLine = rawLines[sourceLine - 1];
+          requireProtocol(rawLine !== undefined);
+          const decode = (from: number, to: number) => decodePdfPuaFragment(rawLine.slice(from, to),
+            rawLineOffsets![sourceLine - 1]! + from, replacements);
+          const input = figureText !== undefined ? figureText : merged
+            ? (mapping.mergedSourceLines as number[]).map((number, index) =>
+              ((mapping.mergedJoiners as string[])[index - 1] ?? '') + rawLines![number - 1]).join('')
+            : inlineOrder?.map(([start, end]) => decode(start, end)).join('') ?? decode(0, rawLine.length);
+          const styles = mapping.inlineStyles;
+          requireProtocol(styles === undefined || validPdfInlineStyles(styles, input));
+          const styled = renderPdfInlineStyles(input, styles ?? []);
+          const grouped = reordered || mapping.rules.includes('symbol-control-byte-decode') ? styled.text
+            : compactPdfGlyphRuns(styled.text, mapping.glyphReadings as PdfGlyphReading[] | undefined, expectedPolicy.pdfGlyphRunMin);
+          requireProtocol(mapping.rules.includes('group-unresolved-font-codes') === (grouped !== styled.text));
+          for (const [i, part] of Array.from(projectPdfLineText(grouped, expectedPolicy, false)).entries()) {
+            const nextMapping = sourceMapLines[line + i - 1];
+            requireProtocol(line + i <= entry.endLine && lines[line + i - 1] === part.value
+              && object(nextMapping) && nextMapping.origin === 'source' && nextMapping.sourceLine === sourceLine && Array.isArray(nextMapping.rules)
+              && nextMapping.rules.includes('horizontal-glyph-order') === reordered
+              && nextMapping.rules.includes('generated-continuation-prefix') === part.continued);
+            if (figureText !== undefined) labelContinuationThrough = line + i;
+            if (merged) mergedContinuationThrough = line + i;
+            if (reordered) reorderedContinuationThrough = line + i;
           }
         }
-        if (mapping.softHyphens !== undefined) {
-          const projectedLine = lines[line - 1]!;
-          requireProtocol(sourceLine !== undefined && !continued && Array.isArray(mapping.softHyphens)
-            && mapping.softHyphens.length > 0 && mapping.softHyphens.every((offset, i, offsets) =>
-              Number.isSafeInteger(offset) && offset >= 0 && (i === 0 || offset > offsets[i - 1])
-              && pdfSoftHyphenGlyph.test(projectedLine[offset] ?? '')));
-        }
-        if (panelValidation) {
-          requireProtocol(mapping.rules.includes('framed-panel-fragment'));
-          panelValidation.fragment(mapping, sourceLine, continued, lines[line - 1]!);
-        } else requireProtocol(mapping.sourceRangeUtf16 === undefined && mapping.panel === undefined);
       }
-      const expectedRange = expectedDeclarations?.declarationRange;
-      const expectedPerLine = expectedDeclarations?.sourceLineDeclarationRanges;
-      requireProtocol((mapping.declarationRange === expectedRange
-          || canonicalJson(mapping.declarationRange) === canonicalJson(expectedRange))
-        && (mapping.sourceLineDeclarationRanges === expectedPerLine
-          || canonicalJson(mapping.sourceLineDeclarationRanges) === canonicalJson(expectedPerLine))
-        && Boolean(expectedDeclarations) === (Array.isArray(mapping.rules) && mapping.rules.includes('source-declared-text'))
-        && (!expectedDeclarations || mapping.transformationScope === 'source-line-before-wrap'));
-      if (line !== next) requireProtocol(!/^\s*\[page [1-9]\d*\]\s*$/.test(lines[line - 1]!));
-    }
-    if (previousTableRow) {
-      requireProtocol(previousTableRow.remaining.every(count => count === 0) && tableCoversSource(tableCells, [tableStart, tableEnd], rawLines!));
-      for (let native = tableStart; native < tableEnd; native++) {
-        requireProtocol(!ordinarySourceLines.has(native));
-        if (declarationLines?.has(native)) seenDeclarationLines.add(native);
+      if (mapping.softHyphens !== undefined) {
+        const projectedLine = lines[line - 1]!;
+        requireProtocol(sourceLine !== undefined && !continued && Array.isArray(mapping.softHyphens)
+          && mapping.softHyphens.length > 0 && mapping.softHyphens.every((offset, i, offsets) =>
+            Number.isSafeInteger(offset) && offset >= 0 && (i === 0 || offset > offsets[i - 1])
+            && pdfSoftHyphenGlyph.test(projectedLine[offset] ?? '')));
       }
+      if (panelValidation) {
+        requireProtocol(mapping.rules.includes('framed-panel-fragment'));
+        panelValidation.fragment(mapping, sourceLine, continued, lines[line - 1]!);
+      } else requireProtocol(mapping.sourceRangeUtf16 === undefined && mapping.panel === undefined);
     }
-    requireProtocol(!openFigure && nextFigure === (frames?.length ?? 0));
-    requireProtocol(tableRows === (object(pageDiagnostics.layout) ? pageDiagnostics.layout.tableRows ?? 0 : 0));
-    requireProtocol(tableRows === (object(source.diagnostics.layout) ? source.diagnostics.layout.tableRows ?? 0 : 0));
-    panelValidation?.finish();
-    requireProtocol(declaredEmpty || seenDeclarationLines.size === (declarationLines?.size ?? 0));
-    next = entry.endLine + 1;
+    const expectedRange = expectedDeclarations?.declarationRange;
+    const expectedPerLine = expectedDeclarations?.sourceLineDeclarationRanges;
+    requireProtocol((mapping.declarationRange === expectedRange
+        || canonicalJson(mapping.declarationRange) === canonicalJson(expectedRange))
+      && (mapping.sourceLineDeclarationRanges === expectedPerLine
+        || canonicalJson(mapping.sourceLineDeclarationRanges) === canonicalJson(expectedPerLine))
+      && Boolean(expectedDeclarations) === (Array.isArray(mapping.rules) && mapping.rules.includes('source-declared-text'))
+      && (!expectedDeclarations || mapping.transformationScope === 'source-line-before-wrap'));
+    if (line !== next) requireProtocol(!/^\s*\[page [1-9]\d*\]\s*$/.test(lines[line - 1]!));
+  }
+  if (previousTableRow) {
+    requireProtocol(previousTableRow.remaining.every(count => count === 0) && tableCoversSource(tableCells, [tableStart, tableEnd], rawLines!));
+    for (let native = tableStart; native < tableEnd; native++) {
+      requireProtocol(!ordinarySourceLines.has(native));
+      if (declarationLines?.has(native)) seenDeclarationLines.add(native);
+    }
+  }
+  requireProtocol(!openFigure && nextFigure === (frames?.length ?? 0));
+  requireProtocol(tableRows === (object(pageDiagnostics.layout) ? pageDiagnostics.layout.tableRows ?? 0 : 0));
+  requireProtocol(tableRows === (object(source.diagnostics.layout) ? source.diagnostics.layout.tableRows ?? 0 : 0));
+  panelValidation?.finish();
+  requireProtocol(declaredEmpty || seenDeclarationLines.size === (declarationLines?.size ?? 0));
+  return entry.endLine + 1;
+}
+
+export function validatePdfText(op: string, metadata: WorkerResult, artifacts: Record<string, Buffer>, config: DocumentConfig, requestedPage?: number) {
+  const { selected, expectedPolicy, lines, indexPages, rawPages, sourceMapLines, diagnostics } =
+    validatePdfManifestAndArtifacts(op, metadata, artifacts, config, requestedPage);
+  const conflictAlerts: (PdfDiagnosticAlert & { page: number })[] = [];
+  const vectorAlerts: (PdfDiagnosticAlert & { page: number })[] = [];
+  let next = 1;
+  for (let position = 0; position < selected.length; position++) {
+    next = validatePdfPage({
+      position,
+      page: selected[position]!,
+      next,
+      entry: indexPages[position],
+      source: rawPages[position],
+      pageDiagnostics: diagnostics.pages[position],
+      lines,
+      sourceMapLines,
+      metadata,
+      expectedPolicy,
+      config,
+      conflictAlerts,
+      vectorAlerts,
+    });
   }
   requireProtocol(next === lines.length + 1);
   requireProtocol(canonicalJson(diagnostics.alerts.filter(vectorAlert)) === canonicalJson(vectorAlerts));

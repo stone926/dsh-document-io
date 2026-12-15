@@ -1,46 +1,24 @@
-import { isOpenPages, resolvePages, type PageSelection } from './view/pages.js';
+import type { PageSelection } from './view/pages.js';
 import type { DocumentConfig, PartialDocumentConfig, Source, SourceSnapshot, ServiceArgs, ServiceDependencies, ParseMetadata, DerivedArtifact, RenderResult, RenderBatchResult, ContainerPreparation, PageRenderResult } from './service-types.js';
 import { DOC_FIELD_VISIBILITY_PREPARATION } from './service-types.js';
 import type { WorkerClient, WorkerResult } from './worker-types.js';
 import { OfficeHost, officeFingerprint as fingerprint } from './office-host.js';
 import { assertOfficeFileSource, HostOfficeFiles } from './host-office-files.js';
-function protocol(condition: unknown): asserts condition {
-  if (!condition) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker produced an invalid or incomplete document artifact.');
-}
-function cachedArtifact(value: DerivedArtifact, name: string): Buffer {
-  const bytes = value.artifacts[name];
-  protocol(Buffer.isBuffer(bytes));
-  return bytes;
-}
-function renderedImage(value: DerivedArtifact, pageRequired: true): PageRenderResult;
-function renderedImage(value: DerivedArtifact, pageRequired: false): RenderResult;
-function renderedImage(value: DerivedArtifact, pageRequired: boolean): RenderResult {
-  const meta = value.metadata;
-  protocol(typeof meta.width === 'number' && Number.isSafeInteger(meta.width) && meta.width > 0 && typeof meta.height === 'number' && Number.isSafeInteger(meta.height) && meta.height > 0);
-  const result: RenderResult = { ...meta, page: typeof meta.page === 'number' ? meta.page : undefined, pageCount: typeof meta.pageCount === 'number' ? meta.pageCount : undefined,
-    pageKind: typeof meta.pageKind === 'string' ? meta.pageKind : undefined, width: meta.width, height: meta.height, renderId: meta.derivedId, image: Buffer.from(cachedArtifact(value, 'page.png')) };
-  if (pageRequired) protocol(typeof result.pageCount === 'number' && typeof result.page === 'number' && typeof result.renderer === 'string' && typeof result.renderFingerprint === 'string');
-  return result;
-}
-function record(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value); }
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, rm, writeFile, copyFile, readFile, link, lstat } from 'node:fs/promises';
 import { join, resolve, relative, sep } from 'node:path';
 import { workspacePaths, prepareWorkspaceCache } from './paths.js';
-import { ArtifactCache, SingleFlight, hashArtifact, readArtifact, readArtifactsWithin } from './cache.js';
+import { ArtifactCache, SingleFlight, cachedArtifact, hashArtifact, readArtifact } from './cache.js';
 import { PdfWorker, sharePdfWorkers } from './pdf-worker-client.js';
 import { pdfProjectionPolicy, pdfStructurePolicy } from './pdf-native-policy.js';
 import { OfficeWorker } from './office-worker-client.js';
-import { DocumentError, aborted, abortError } from './errors.js';
+import { DocumentError, aborted, abortError, assertWorkerProtocol as protocol } from './errors.js';
 import { validateResult } from './validate-result.js';
 import { loadPictureArtifacts } from './picture-resources.js';
 import { OfficePdfAdapter } from './office-pdf-adapter.js';
 import { OfficeNormalizer } from './office-normalizer.js';
 import { OfficeRangeRenderer } from './office-range-renderer.js';
-import { prepareWorksheetRaster } from './worksheet-range-input.js';
-import { WORKSHEET_REVEAL_SCHEMA } from './worksheet-reveal.js';
 import { sourceSlideMap, slideMappingError } from './office-slide-map.js';
-import { paintOfficeSlide, paintOfficeSlides } from './office-slide-renderer.js';
 import { convertOfficeDocument } from './office-conversion.js';
 import type { OfficeConversionResult } from './office-export.js';
 import { normalizeSelection } from './selection.js';
@@ -49,7 +27,7 @@ import { InputSnapshots } from './input-snapshots.js';
 import { ReaderThread } from './reader-thread.js';
 import { EBOOK_SOURCES } from './ebook-packing.js';
 import { ebookHealth, readEbook, renderEbookImage, detectEbookFormat } from './ebook-reader.js';
-import { isDocumentFormat, isEbook, isPresentation, isWorkbook, type OfficeConversionExportFormat, type OfficeFormat, type PresentationFormat } from './document-formats.js';
+import { isDocumentFormat, isEbook, isPresentation, isWorkbook, type OfficeConversionExportFormat, type OfficeFormat } from './document-formats.js';
 import { loadEbookAssets, ebookAssetByteLimit } from './ebook-assets.js';
 import { createReadStream } from 'node:fs';
 import { XlsxReader } from './xlsx-reader.js';
@@ -64,6 +42,8 @@ import { keepDecodedStructure } from './decoded-structure.js';
 import { loadEmbeddedOfficeArtifacts } from './embedded-office-artifacts.js';
 import { loadWorkbookImageArtifacts } from './xlsx-rich-images.js';
 import { currentRecoveryMode, RECOVERY_POLICY_VERSION } from './recovery-policy.js';
+import { pageImageConfig, renderedImage, renderOffice as renderOfficeImpl, renderPdfPages as renderPdfPagesImpl, renderOfficePages as renderOfficePagesImpl, renderWorksheetAreas as renderWorksheetAreasImpl, renderRange as renderRangeImpl } from './document-render-service.js';
+import { derivePdfDocumentText as derivePdfDocumentTextImpl } from './pdf-document-service.js';
 
 export const DEFAULTS: Readonly<DocumentConfig> = DEFAULT_CONFIG;
 const LEGACY: Readonly<Record<string, string>> = Object.freeze({ doc: 'docx', xls: 'xlsx', ppt: 'pptx' });
@@ -78,30 +58,6 @@ export interface VerifiedSourceRecord {
   version: string;
   size: number;
   cfb?: boolean;
-}
-
-function pageImageConfig(config: DocumentConfig, { dpi, imageLimits, maxImages, maxTotalImageBytes, modelRead }: ServiceArgs) {
-  const capped = (value: number, limit?: number) => typeof limit === 'number' && Number.isFinite(limit) ? Math.min(value, limit) : value;
-  const hostImages = imageLimits?.maxImagesPerMessage ?? DEFAULT_HOST_MAX_READ_IMAGES;
-  const baseMaxImages = modelRead ? hostImages : (typeof maxImages === 'number' ? Math.min(config.maxDocumentPages, maxImages) : config.maxDocumentPages);
-  const hostBytes = imageLimits?.maxMessageImageBytes ?? config.maxArtifactBytes;
-  const baseMaxBytes = modelRead ? hostBytes : (typeof maxTotalImageBytes === 'number' ? Math.min(config.maxArtifactBytes, maxTotalImageBytes) : config.maxArtifactBytes);
-  return { ...config, renderDpi: dpi ?? config.renderDpi,
-    maxReadImages: capped(capped(baseMaxImages, maxImages), imageLimits?.maxImagesPerMessage),
-    maxReadImageBytes: capped(capped(baseMaxBytes, maxTotalImageBytes), imageLimits?.maxMessageImageBytes),
-    maxImageBytes: capped(capped(config.maxImageBytes, imageLimits?.maxImageBytes), imageLimits?.maxMessageImageBytes),
-    maxImagePixels: capped(config.maxImagePixels, imageLimits?.maxImagePixels),
-    maxImageDimension: capped(PDF_PHYSICAL_MAX_DIMENSION, imageLimits?.maxImageDimension) };
-}
-
-function officeImageWarnings(format: string, missingFonts: string[], operation: string) {
-  const missingSummary = missingFonts.length
-    ? `${missingFonts.slice(0, 12).join(', ')}${missingFonts.length > 12 ? ` (+${missingFonts.length - 12} more)` : ''}` : '';
-  return [
-    ...(missingSummary ? [`${operation} reports missing fonts (${missingSummary}); layout may differ.`] : []),
-    ...(LEGACY[format] ? ['Binary Office font coverage is unknown, including when missingFonts is empty.'] : []),
-    ...(isWorkbook(format) ? ['Print/export view may omit non-printing cells. Formula rendering is engine-loaded and may differ from saved cached values. Cell/sheet-to-page mapping is unavailable.'] : []),
-  ];
 }
 
 interface ParseOptions { forPublication: boolean; allWorksheets?: true }
@@ -597,112 +553,8 @@ export class DocumentService {
     }, signal);
   }
 
-  private pdfPageFromDocument(document: DerivedArtifact, page: number, config: DocumentConfig): DerivedArtifact {
-    const readJson = (name: string) => JSON.parse(cachedArtifact(document, name).toString('utf8'));
-    const raw = readJson('raw.json'), index = readJson('page-index.json'), mappings = readJson('source-map.json'), diagnostics = readJson('diagnostics.json');
-    const entry = index.pages.find((entry: { page: number }) => entry.page === page);
-    if (!entry) throw new DocumentError('DOCUMENT_PAGE_OUT_OF_RANGE', `Page must be from 1 to ${document.metadata.pageCount}.`);
-    const selection = { kind: 'pages' as const, pages: [page] }, totalLines = entry.endLine - entry.startLine + 1;
-    const startLine = entry.startLine;
-    const diagnostic = diagnostics.pages.find((entry: { page: number }) => entry.page === page);
-    const metadata: ParseMetadata = { ...document.metadata, page, selection, totalLines,
-      coverage: { ...document.metadata.coverage, processedUnits: 1, totalUnits: 1, semanticQuality: diagnostic.semanticQuality } };
-    delete metadata.derivedId;
-    const bytes = (value: unknown) => Buffer.from(JSON.stringify(value));
-    const artifacts: Record<string, Buffer> = {
-      'reading.txt': Buffer.from(cachedArtifact(document, 'reading.txt').toString('utf8').slice(0, -1).split('\n').slice(entry.startLine - 1, entry.endLine).join('\n') + '\n'),
-      'raw.json': bytes({ ...raw, selection, pages: raw.pages.filter((entry: { page: number }) => entry.page === page) }),
-      'page-index.json': bytes({ ...index, selection, totalLines, pages: [{ ...entry, markerLine: 1, startLine: 1, endLine: totalLines,
-        readingRange: { startLine: 1, endLine: totalLines }, sourceTextPointer: '/pages/0/text' }] }),
-      'source-map.json': bytes({ ...mappings, totalLines, lines: mappings.lines.filter((entry: { page: number }) => entry.page === page)
-        .map((entry: { line: number }) => ({ ...entry, line: entry.line - startLine + 1 })) }),
-      'diagnostics.json': bytes({ ...diagnostics, semanticQuality: diagnostic.semanticQuality, counts: diagnostic.counts,
-        alerts: diagnostics.alerts.filter((entry: { page: number }) => entry.page === page), pages: [diagnostic] }),
-    };
-    const names: Record<string, string> = { view: 'reading.txt', raw: 'raw.json', pageIndex: 'page-index.json', sourceMap: 'source-map.json', diagnostics: 'diagnostics.json' };
-    artifacts['manifest.json'] = bytes({ schema: 'pdf-native-manifest-v1', ...metadata,
-      artifacts: Object.fromEntries(Object.entries(names).map(([role, path]) => [role, { path, bytes: artifacts[path]!.length, sha256: digest(artifacts[path]!) }])) });
-    validateResult('pdf_text_page', metadata, artifacts, config, 'pdf', page);
-    return { metadata, artifacts };
-  }
-
   async derivePdfDocumentText(args: ServiceArgs): Promise<DerivedArtifact> {
-    const recoveryMode = args.recoveryMode ?? currentRecoveryMode(this.config.recoveryMode);
-    const config = { ...this.config, recoveryMode };
-    if (args.format !== 'pdf') throw new DocumentError('DOCUMENT_UNSUPPORTED_FORMAT', 'Native PDF text requires a PDF source.');
-    if (args.page !== undefined && (!Number.isSafeInteger(args.page) || args.page < 1)) throw new DocumentError('DOCUMENT_PAGE_OUT_OF_RANGE', 'page must be a positive integer.');
-    const signal = this.combinedSignal(args.signal);
-    const worker = this.pdfTextWorker;
-    await this.ready;
-    const snapshot = await this.snapshot(args.source, 'pdf', signal);
-    let owned = false;
-    try {
-      const health = await this.pdfTextHealth(signal, recoveryMode);
-      if (args.parserFingerprint && args.parserFingerprint !== health.pdfTextFingerprint) throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'The fixed PDF text backend changed; read the original source again.', { retryable: true });
-      const identity = { protocol: 3, representation: 'pdf-document-text-v1', security: this.securityIdentity(args.source),
-        recoveryMode, recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
-        source: snapshot.hash, backendFingerprint: health.pdfTextFingerprint, textPolicy: health.textPolicy,
-        projectionPolicy: this.pdfTextProjectionPolicy(), selection: args.page === undefined ? { kind: 'all' } : { kind: 'pages', pages: [args.page] } };
-      const key = fingerprint(identity);
-      const pending = this.flights.run(key, async sharedSignal => {
-        owned = true;
-        try {
-          const hit = await this.cache.get(key, undefined, entry => {
-            const bytes = Object.values(entry.sizes).reduce((sum, size) => sum + size, 0);
-            if (args.page === undefined && Number(entry.metadata.pageCount) > this.config.maxDocumentPages ||
-              bytes > this.config.maxArtifactBytes) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Cached complete PDF text exceeds the current processing budget.');
-          });
-          aborted(sharedSignal);
-          if (hit) {
-            validateResult(args.page === undefined ? 'pdf_text_document' : 'pdf_text_page', hit.metadata, hit.artifacts, config, 'pdf', args.page);
-            return hit;
-          }
-          if (args.page !== undefined) {
-            const complete = await this.cache.get(fingerprint({ ...identity, selection: { kind: 'all' } }));
-            if (complete) {
-              const selected = this.pdfPageFromDocument(complete, args.page, config);
-              selected.metadata.derivedId = key;
-              const current = await args.source.stat(sharedSignal);
-              if (!current || current.version !== snapshot.version) throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Source changed during PDF selection; read it again.', { retryable: true });
-              aborted(sharedSignal);
-              await this.cache.put(key, selected.metadata, selected.artifacts);
-              return selected;
-            }
-          }
-          const op = args.page === undefined ? 'pdf_text_document' : 'pdf_text_page';
-          const result = await worker.request(op, { source: snapshot.file, outputDir: snapshot.outputDir, format: 'pdf', parserFingerprint: health.pdfTextFingerprint, recoveryMode,
-            ...(args.page === undefined ? {} : { page: args.page }), config: { maxInputBytes: this.config.maxInputBytes,
-              ...pdfStructurePolicy(config), pdfMaxWorkers: config.pdfMaxWorkers,
-              maxDocumentPages: this.config.maxDocumentPages, maxArtifactBytes: this.config.maxArtifactBytes,
-              readMaxLineLength: this.config.readMaxLineLength } },
-          { signal: sharedSignal, timeoutMs: this.config.totalTimeoutMs });
-          aborted(sharedSignal);
-          if (result.parserFingerprint !== health.pdfTextFingerprint) throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'PDF text backend changed during processing; read the source again.', { retryable: true });
-          protocol(result.sourceSha256 === snapshot.hash);
-          if (record(health.textPolicy) && health.textPolicy.puaPolicy !== undefined) protocol(fingerprint(result.textPolicy) === fingerprint(health.textPolicy));
-          const names: Record<string, string> = { view: 'reading.txt', raw: 'raw.json', pageIndex: 'page-index.json', sourceMap: 'source-map.json', diagnostics: 'diagnostics.json', manifest: 'manifest.json' };
-          const artifacts = await readArtifactsWithin(snapshot.outputDir!, Object.entries(names).map(([role, name]) => ({
-            name, filename: result.artifacts?.[role], maxBytes: this.config.maxArtifactBytes,
-          })), this.config.maxArtifactBytes, 'PDF text artifacts');
-          validateResult(op, result, artifacts, config, 'pdf', args.page);
-          protocol(fingerprint(result.projectionPolicy) === fingerprint(this.pdfTextProjectionPolicy()));
-          const current = await args.source.stat(sharedSignal);
-          if (!current || current.version !== snapshot.version) throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Source changed during PDF extraction; read it again.', { retryable: true });
-          aborted(sharedSignal);
-          const metadata: ParseMetadata = { ...result, derivedId: key, sourceFormat: 'pdf', sourceVersion: snapshot.version };
-          delete metadata.artifacts;
-          await this.cache.put(key, metadata, artifacts);
-          return { metadata, artifacts };
-        } finally { if (!worker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true }); }
-      }, signal);
-      pending.catch(() => {});
-      if (!owned) await rm(snapshot.directory, { recursive: true, force: true });
-      const value = await pending;
-      aborted(signal);
-      const current = await args.source.stat(signal);
-      if (!current || current.version !== snapshot.version) throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Source changed during PDF extraction; read it again.', { retryable: true });
-      return value;
-    } finally { if (!owned) await rm(snapshot.directory, { recursive: true, force: true }); }
+    return derivePdfDocumentTextImpl(this, args);
   }
 
   async renderEbookAsset(image: Buffer, dependencies: Record<string, Buffer>, signal?: AbortSignal) {
@@ -896,603 +748,24 @@ export class DocumentService {
     }
   }
 
-  private async renderOfficeSlide(args: ServiceArgs, format: PresentationFormat, signal: AbortSignal) {
-    const { source, page } = args;
-    const config = pageImageConfig(this.config, args);
-    const limits = { dpi: config.renderDpi, maxPixels: config.maxImagePixels,
-      maxDimension: config.maxImageDimension, maxBytes: config.maxImageBytes };
-    const binding = await this.officeHost.bind('renderImages', signal);
-    const snapshot = await this.snapshot(source, format, signal);
-    const renderFingerprint = fingerprint(['office-direct-slide-1', binding.fingerprint, limits]);
-    const key = fingerprint({ purpose: renderFingerprint, security: this.securityIdentity(source), source: snapshot.hash, format, page });
-    let owned = false;
-    try {
-      const value = await this.flights.run(key, async sharedSignal => {
-        owned = true;
-        try {
-          const hit = await this.cache.get(key, ['page.png']);
-          if (hit) return hit;
-          const painted = await paintOfficeSlide({ host: this.officeHost, binding, snapshot, format, page,
-            ...limits, maxInputBytes: config.maxInputBytes, signal: sharedSignal,
-            validate: (bytes, extension, active, sourceSlides) => this.inspectOfficeBytes(bytes, extension, active, sourceSlides) });
-          const metadata: ParseMetadata = { derivedId: key, renderFingerprint, renderer: 'dsh-office-kit-slide',
-            backend: 'dsh-office-kit', generation: binding.generation, format, sourceFormat: format, sourceVersion: snapshot.version,
-            page: painted.page, pageCount: painted.count, pageKind: 'slide', mapping: 'source-order-and-render-count-verified',
-            sourceSlideHidden: painted.hidden, width: painted.width, height: painted.height, dpi: limits.dpi,
-            missingFonts: painted.missingFonts,
-            warnings: [...painted.warnings, ...officeImageWarnings(format, painted.missingFonts, 'Office slide renderer')] };
-          const artifacts = { 'page.png': painted.image };
-          await this.cache.put(key, metadata, artifacts);
-          return { metadata, artifacts };
-        } finally { if (!this.officeWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true }); }
-      }, signal);
-      await assertOfficeFileSource(source, snapshot.version, 'rasterize', signal);
-      await this.officeHost.assertCurrent(binding, signal);
-      return renderedImage(value, true);
-    } finally {
-      if (!owned && !this.officeWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true });
-    }
-  }
-
   async renderOffice(args: ServiceArgs): Promise<PageRenderResult> {
-    const { source, format, page } = args;
-    if (isEbook(format)) throw new DocumentError('DOCUMENT_UNSUPPORTED_FORMAT', 'Ebooks provide structural text reading; fixed page image rendering is unavailable.');
-    if (!isDocumentFormat(format)) throw new DocumentError('DOCUMENT_UNSUPPORTED_FORMAT', 'Unsupported Office format.');
-    if (page !== undefined && (!Number.isSafeInteger(page) || page < 1)) throw new DocumentError('DOCUMENT_PAGE_OUT_OF_RANGE', 'page must be a positive integer.');
-    if (isWorkbook(format) && page === undefined) throw new DocumentError('DOCUMENT_PAGE_REQUIRED', 'Workbook images require an explicit printed page; sheet order is not printed page order.', { reason: 'selector-required', stage: 'export-pdf' });
-    const signal = this.combinedSignal(args.signal);
-    await this.ready;
-    const sourceVersion = this.routedSnapshot(source)?.version ?? source.version;
-    const sourceSlides = isPresentation(format);
-    const dpi = args.dpi ?? this.config.renderDpi;
-    if (sourceSlides && !args.crop && Number.isSafeInteger(dpi) && dpi >= 24 && dpi <= 600) {
-      try { return await this.renderOfficeSlide(args, format, signal); }
-      catch (error) {
-        if (!(error instanceof DocumentError) || !(error.code === 'DOCUMENT_BACKEND_UNAVAILABLE'
-          || error.code === 'DOCUMENT_UNSUPPORTED_FORMAT' || error.reason === 'output-too-large')) throw error;
-      }
-    }
-    const pdf = await this.officePdf.convert({ source, format, signal, sourceSlides });
-    const slides = sourceSlides ? sourceSlideMap(pdf.inspection, format) : undefined;
-    aborted(signal);
-    if (!(pdf.pdf instanceof Uint8Array) || pdf.pdf.length > this.config.maxArtifactBytes) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Converted PDF exceeds the artifact limit.', { stage: 'export-pdf' });
-    if (!Buffer.from(pdf.pdf).subarray(0, 5).equals(Buffer.from('%PDF-'))) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Office provider returned invalid PDF bytes.', { stage: 'export-pdf', reason: 'invalid-output' });
-    const renderedSource = {
-      ...source,
-      stat: async (activeSignal?: AbortSignal) => {
-        const current = await source.stat(activeSignal);
-        return current && { ...current, size: pdf.pdf.length };
-      },
-      open: async function* (activeSignal?: AbortSignal) { aborted(activeSignal); yield pdf.pdf; },
-    };
-    const rendered = await this.derive('render_page', { ...args, source: renderedSource, format: 'pdf', signal, expectedPageCount: slides?.count,
-      derivation: { format, provider: pdf.backend, cacheKey: pdf.cacheKey, generation: pdf.generation, fingerprint: pdf.fingerprint } });
-    await assertOfficeFileSource(source, sourceVersion, 'rasterize', signal);
-    const warnings = [...(rendered.warnings ?? []), ...(pdf.inspection?.warnings ?? []),
-      ...officeImageWarnings(format, pdf.missingFonts ?? [], 'Office export')];
-    return { ...rendered, sourceFormat: format, sourceVersion, renderer: `${pdf.backend} + ${rendered.renderer}`,
-      generation: pdf.generation, backend: pdf.backend, dpi,
-      missingFonts: [...(pdf.missingFonts ?? [])],
-      pageKind: slides ? 'slide' : isWorkbook(format) ? 'printed-page' : 'rendered-page',
-      mapping: slides ? 'source-order-and-export-count-verified' : isWorkbook(format) ? 'unavailable' : 'rendered-pages',
-      ...(slides && { sourceSlideHidden: slides.hidden.includes(rendered.page) }),
-      ...(pdf.inspection?.docFieldVisibilityPreparation && { docFieldVisibilityPreparation: pdf.inspection.docFieldVisibilityPreparation }), warnings };
+    return renderOfficeImpl(this, args);
   }
 
   async renderPdfPages(args: ServiceArgs & { pages: PageSelection }): Promise<RenderBatchResult> {
-    const { source, pages: requestedPages } = args;
-    const signal = this.combinedSignal(args.signal);
-    await this.ready;
-    const jobConfig = pageImageConfig(this.config, args);
-    const maxImages = jobConfig.maxReadImages;
-    const maxTotalBytes = jobConfig.maxReadImageBytes;
-    const snapshot = await this.snapshot(source, 'pdf', signal);
-    let owned = false;
-    try {
-      const semanticOptions = {
-        renderDpi: jobConfig.renderDpi,
-        maxImageBytes: jobConfig.maxImageBytes,
-        maxImagePixels: jobConfig.maxImagePixels,
-        maxImageDimension: jobConfig.maxImageDimension,
-      };
-      const health = await this.rendererWorker.request(
-        'health',
-        { config: jobConfig, format: 'pdf', backend: 'rasterize' },
-        { signal, timeoutMs: this.config.totalTimeoutMs },
-      );
-      const backendFingerprint = health.renderFingerprint;
-      if (typeof backendFingerprint !== 'string' || !backendFingerprint) {
-        throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker did not report a backend fingerprint.');
-      }
-      const pageCacheKey = (page: number) => fingerprint({
-        protocol: 2,
-        security: this.securityIdentity(source),
-        source: snapshot.hash,
-        op: 'render_page',
-        format: 'pdf',
-        page,
-        options: semanticOptions,
-        ...(args.expectedPageCount !== undefined && { expectedPageCount: args.expectedPageCount }),
-        ...(args.derivation ? { derivation: args.derivation } : {}),
-        backendFingerprint,
-      });
-      const cachedByPage = new Map<number, PageRenderResult>();
-      let pagesToRender: PageSelection = requestedPages;
-      if (Array.isArray(requestedPages)) {
-        if (requestedPages.length > maxImages) {
-          throw new DocumentError('DOCUMENT_TOO_LARGE',
-            `Selected ${requestedPages.length} pages, exceeding the ${maxImages}-image limit per read. Specify fewer pages.`,
-            { stage: 'rasterize', reason: 'output-too-large' });
-        }
-        const missing: number[] = [];
-        for (const page of requestedPages) {
-          const hit = await this.cache.get(pageCacheKey(page), ['page.png']);
-          aborted(signal);
-          if (hit) cachedByPage.set(page, renderedImage(hit, true));
-          else missing.push(page);
-        }
-        pagesToRender = missing;
-      }
-      if (isOpenPages(pagesToRender) || pagesToRender.length > 0) {
-        const batchKey = fingerprint({
-          protocol: 2,
-          security: this.securityIdentity(source),
-          source: snapshot.hash,
-          op: 'render_pages',
-          pages: pagesToRender,
-          options: semanticOptions,
-          maxImages,
-          maxTotalBytes,
-          ...(args.expectedPageCount !== undefined && { expectedPageCount: args.expectedPageCount }),
-          ...(args.derivation ? { derivation: args.derivation } : {}),
-          backendFingerprint,
-        });
-        const pending = this.flights.run(batchKey, async sharedSignal => {
-          owned = true;
-          try {
-            const timeoutMs = this.config.totalTimeoutMs;
-            const result = await this.rendererWorker.request('render_pages', {
-              source: snapshot.file,
-              outputDir: snapshot.outputDir,
-              format: 'pdf',
-              pages: pagesToRender,
-              maxImages,
-              maxTotalBytes,
-              config: jobConfig,
-              renderFingerprint: backendFingerprint,
-              expectedPageCount: args.expectedPageCount,
-            }, { signal: sharedSignal, timeoutMs });
-            aborted(sharedSignal);
-            if (result.renderFingerprint !== backendFingerprint) {
-              throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'Document backend changed during processing; read the source again.', { retryable: true });
-            }
-            protocol(result.sourceSha256 === snapshot.hash);
-            if (args.expectedPageCount !== undefined && result.pageCount !== args.expectedPageCount) throw slideMappingError();
-            const entries = result.renderedPages;
-            protocol(Array.isArray(entries) && entries.length >= 1);
-            const artifacts: Record<string, Buffer> = {};
-            let renderedBytes = 0;
-            for (const entry of entries) {
-              const png = await readArtifact(snapshot.outputDir!, entry.artifact, jobConfig.maxImageBytes);
-              renderedBytes += png.byteLength;
-              if (renderedBytes > maxTotalBytes) {
-                throw new DocumentError('DOCUMENT_TOO_LARGE',
-                  `Rendered pages exceed the ${maxTotalBytes}-byte total image budget; select fewer pages or lower dpi.`,
-                  { stage: 'rasterize', reason: 'output-too-large' });
-              }
-              artifacts[entry.artifact] = png;
-            }
-            const expected = resolvePages(pagesToRender, result.pageCount ?? undefined, maxImages, 'render');
-            validateResult('render_pages', result, artifacts, jobConfig, 'pdf', undefined, expected);
-            const built: PageRenderResult[] = [];
-            for (const entry of entries) {
-              const png = artifacts[entry.artifact]!;
-              const key = pageCacheKey(entry.page);
-              const pageMeta: ParseMetadata = {
-                derivedId: key,
-                sourceFormat: 'pdf',
-                sourceVersion: snapshot.version,
-                sourceSha256: snapshot.hash,
-                page: entry.page,
-                pageCount: result.pageCount,
-                width: entry.width,
-                height: entry.height,
-                dpi: jobConfig.renderDpi,
-                crop: entry.crop ?? null,
-                renderer: result.renderer,
-                renderFingerprint: result.renderFingerprint,
-                pageKind: 'physical-page',
-                warnings: entry.warnings,
-              };
-              await this.cache.put(key, pageMeta, { 'page.png': png });
-              built.push(renderedImage({ metadata: pageMeta, artifacts: { 'page.png': png } }, true));
-            }
-            return built;
-          } finally {
-            if (!this.rendererWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true });
-          }
-        }, signal);
-        pending.catch(() => {});
-        if (!owned) await rm(snapshot.directory, { recursive: true, force: true });
-        const fresh = await pending;
-        for (const item of fresh) cachedByPage.set(item.page, item);
-      }
-      aborted(signal);
-      const current = await source.stat(signal);
-      if (!current || current.version !== snapshot.version) {
-        throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Source changed during PDF rendering; read it again.', { retryable: true });
-      }
-      const ordered = Array.isArray(requestedPages)
-        ? requestedPages.map(page => cachedByPage.get(page)!)
-        : [...cachedByPage.values()].sort((a, b) => a.page - b.page);
-      protocol(ordered.length > 0 && ordered.every(Boolean));
-      const totalBytes = ordered.reduce((sum, item) => sum + item.image.byteLength, 0);
-      if (totalBytes > maxTotalBytes) {
-        throw new DocumentError('DOCUMENT_TOO_LARGE',
-          `Rendered pages exceed the ${maxTotalBytes}-byte total image budget; select fewer pages or lower dpi.`,
-          { stage: 'rasterize', reason: 'output-too-large' });
-      }
-      const warnings = [...new Set(ordered.flatMap(item => item.warnings ?? []))];
-      return {
-        items: ordered,
-        pageCount: ordered[0]!.pageCount,
-        dpi: jobConfig.renderDpi,
-        warnings,
-      };
-    } finally {
-      if (!owned && !this.rendererWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true });
-    }
-  }
-
-  private async renderOfficeSlides(args: ServiceArgs & { pages: PageSelection }, format: PresentationFormat, signal: AbortSignal): Promise<RenderBatchResult> {
-    const { source, pages } = args;
-    const config = pageImageConfig(this.config, args);
-    const limits = {
-      dpi: config.renderDpi,
-      maxImages: config.maxReadImages,
-      maxSingleBytes: config.maxImageBytes,
-      maxTotalBytes: config.maxReadImageBytes,
-      maxPixels: config.maxImagePixels,
-      maxDimension: config.maxImageDimension,
-    };
-    const binding = await this.officeHost.bind('renderImages', signal);
-    const snapshot = await this.snapshot(source, format, signal);
-    const renderFingerprint = fingerprint(['office-direct-slide-1', binding.fingerprint, {
-      dpi: limits.dpi,
-      maxPixels: limits.maxPixels,
-      maxDimension: limits.maxDimension,
-      maxBytes: limits.maxSingleBytes,
-    }]);
-    const pageKey = (page: number) => fingerprint({ purpose: renderFingerprint, security: this.securityIdentity(source), source: snapshot.hash, format, page });
-    const cached = new Map<number, PageRenderResult>();
-    let missing: PageSelection = pages;
-    if (Array.isArray(pages)) {
-      if (pages.length > limits.maxImages) {
-        await rm(snapshot.directory, { recursive: true, force: true });
-        throw new DocumentError('DOCUMENT_TOO_LARGE',
-          `Selected ${pages.length} slides, exceeding the ${limits.maxImages}-image limit per read. Specify fewer pages.`,
-          { stage: 'rasterize', reason: 'output-too-large' });
-      }
-      const uncached: number[] = [];
-      for (const page of pages) {
-        const hit = await this.cache.get(pageKey(page), ['page.png']);
-        aborted(signal);
-        if (hit) cached.set(page, renderedImage(hit, true));
-        else uncached.push(page);
-      }
-      missing = uncached;
-    }
-    let owned = false;
-    try {
-      if (isOpenPages(missing) || missing.length > 0) {
-        const flightKey = fingerprint({ purpose: renderFingerprint, security: this.securityIdentity(source), source: snapshot.hash, format, missing, maxImages: limits.maxImages, maxTotalBytes: limits.maxTotalBytes });
-        const painted = await this.flights.run(flightKey, async sharedSignal => {
-          owned = true;
-          try {
-            const batch = await paintOfficeSlides({
-              host: this.officeHost,
-              binding,
-              snapshot,
-              format,
-              pages: missing,
-              ...limits,
-              maxInputBytes: config.maxInputBytes,
-              signal: sharedSignal,
-              validate: (bytes, extension, active, sourceSlides) => this.inspectOfficeBytes(bytes, extension, active, sourceSlides),
-            });
-            const items: PageRenderResult[] = [];
-            for (const slide of batch.slides) {
-              const key = pageKey(slide.page);
-              const metadata: ParseMetadata = {
-                derivedId: key,
-                renderFingerprint,
-                renderer: 'dsh-office-kit-slide',
-                backend: 'dsh-office-kit',
-                generation: binding.generation,
-                format,
-                sourceFormat: format,
-                sourceVersion: snapshot.version,
-                page: slide.page,
-                pageCount: batch.count,
-                pageKind: 'slide',
-                mapping: 'source-order-and-render-count-verified',
-                sourceSlideHidden: slide.hidden,
-                width: slide.width,
-                height: slide.height,
-                dpi: batch.dpi,
-                missingFonts: batch.missingFonts,
-                warnings: [...batch.warnings, ...officeImageWarnings(format, batch.missingFonts, 'Office slide renderer')],
-              };
-              await this.cache.put(key, metadata, { 'page.png': slide.image });
-              items.push(renderedImage({ metadata, artifacts: { 'page.png': slide.image } }, true));
-            }
-            return items;
-          } finally {
-            if (!this.officeWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true });
-          }
-        }, signal);
-        for (const item of painted) cached.set(item.page, item);
-      }
-      await assertOfficeFileSource(source, snapshot.version, 'rasterize', signal);
-      await this.officeHost.assertCurrent(binding, signal);
-      const ordered = Array.isArray(pages)
-        ? pages.map(page => cached.get(page)!)
-        : [...cached.values()].sort((a, b) => a.page - b.page);
-      protocol(ordered.length > 0 && ordered.every(Boolean));
-      const totalBytes = ordered.reduce((sum, item) => sum + item.image.byteLength, 0);
-      if (totalBytes > limits.maxTotalBytes) {
-        throw new DocumentError('DOCUMENT_TOO_LARGE',
-          `Rendered slides exceed the ${limits.maxTotalBytes}-byte total image budget; select fewer pages or lower dpi.`,
-          { stage: 'rasterize', reason: 'output-too-large' });
-      }
-      const missingFonts = [...new Set(ordered.flatMap(item => item.missingFonts ?? []))];
-      const warnings = [...new Set(ordered.flatMap(item => item.warnings ?? []))];
-      return {
-        items: ordered,
-        pageCount: ordered[0]!.pageCount,
-        dpi: limits.dpi,
-        missingFonts,
-        warnings,
-      };
-    } finally {
-      if (!owned && !this.officeWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true });
-    }
+    return renderPdfPagesImpl(this, args);
   }
 
   async renderOfficePages(args: ServiceArgs & { pages: PageSelection }): Promise<RenderBatchResult> {
-    const { source, format, pages } = args;
-    if (isEbook(format)) throw new DocumentError('DOCUMENT_UNSUPPORTED_FORMAT', 'Ebooks provide structural text reading; fixed page image rendering is unavailable.');
-    if (!isDocumentFormat(format)) throw new DocumentError('DOCUMENT_UNSUPPORTED_FORMAT', 'Unsupported Office format.');
-    const signal = this.combinedSignal(args.signal);
-    await this.ready;
-    const sourceVersion = this.routedSnapshot(source)?.version ?? source.version;
-    const sourceSlides = isPresentation(format);
-    const dpi = args.dpi ?? this.config.renderDpi;
-    if (sourceSlides && !args.crop && Number.isSafeInteger(dpi) && dpi >= 24 && dpi <= 600) {
-      try {
-        return await this.renderOfficeSlides(args, format, signal);
-      } catch (error) {
-        if (!(error instanceof DocumentError) || !(error.code === 'DOCUMENT_BACKEND_UNAVAILABLE'
-          || error.code === 'DOCUMENT_UNSUPPORTED_FORMAT' || error.reason === 'output-too-large')) throw error;
-      }
-    }
-    const pdf = await this.officePdf.convert({ source, format, signal, sourceSlides });
-    const slides = sourceSlides ? sourceSlideMap(pdf.inspection, format) : undefined;
-    aborted(signal);
-    if (!(pdf.pdf instanceof Uint8Array) || pdf.pdf.length > this.config.maxArtifactBytes) {
-      throw new DocumentError('DOCUMENT_TOO_LARGE', 'Converted PDF exceeds the artifact limit.', { stage: 'export-pdf' });
-    }
-    if (!Buffer.from(pdf.pdf).subarray(0, 5).equals(Buffer.from('%PDF-'))) {
-      throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Office provider returned invalid PDF bytes.', { stage: 'export-pdf', reason: 'invalid-output' });
-    }
-    const renderedSource = {
-      ...source,
-      stat: async (activeSignal?: AbortSignal) => {
-        const current = await source.stat(activeSignal);
-        return current && { ...current, size: pdf.pdf.length };
-      },
-      open: async function* (activeSignal?: AbortSignal) { aborted(activeSignal); yield pdf.pdf; },
-    };
-    const batch = await this.renderPdfPages({
-      ...args,
-      source: renderedSource,
-      format: 'pdf',
-      pages,
-      signal,
-      expectedPageCount: slides?.count,
-      derivation: { format, provider: pdf.backend, cacheKey: pdf.cacheKey, generation: pdf.generation, fingerprint: pdf.fingerprint },
-    });
-    await assertOfficeFileSource(source, sourceVersion, 'rasterize', signal);
-    const sharedWarnings = [...(pdf.inspection?.warnings ?? []), ...officeImageWarnings(format, pdf.missingFonts ?? [], 'Office export')];
-    const items = batch.items.map(rendered => ({
-      ...rendered,
-      sourceFormat: format,
-      sourceVersion,
-      renderer: `${pdf.backend} + ${rendered.renderer}`,
-      generation: pdf.generation,
-      backend: pdf.backend,
-      dpi,
-      missingFonts: [...(pdf.missingFonts ?? [])],
-      pageKind: slides ? 'slide' : isWorkbook(format) ? 'printed-page' : 'rendered-page',
-      mapping: slides ? 'source-order-and-export-count-verified' : isWorkbook(format) ? 'unavailable' : 'rendered-pages',
-      ...(slides && rendered.page !== undefined ? { sourceSlideHidden: slides.hidden.includes(rendered.page) } : {}),
-      ...(pdf.inspection?.docFieldVisibilityPreparation ? { docFieldVisibilityPreparation: pdf.inspection.docFieldVisibilityPreparation } : {}),
-      warnings: [...new Set([...(rendered.warnings ?? []), ...sharedWarnings])],
-    }));
-    return {
-      items,
-      pageCount: batch.pageCount,
-      dpi,
-      missingFonts: [...(pdf.missingFonts ?? [])],
-      warnings: [...new Set([...(batch.warnings ?? []), ...sharedWarnings])],
-    };
+    return renderOfficePagesImpl(this, args);
   }
 
   async renderWorksheetAreas(args: ServiceArgs): Promise<RenderBatchResult> {
-    if (args.page !== undefined || args.pages !== undefined) {
-      throw new DocumentError('INVALID_ARGS', 'pages and sheet/range are mutually exclusive', { reason: 'range-invalid' });
-    }
-    const selection = args.selection?.sheet || args.selection?.range
-      ? normalizeSelection(args.format, args.selection, this.config)
-      : undefined;
-    const jobConfig = pageImageConfig(this.config, args);
-    const signal = this.combinedSignal(args.signal);
-    const snapshot = await this.snapshot(args.source, args.format, signal);
-    let owned = false;
-    try {
-      const health = await this.rangeRenderer.health(signal);
-      const key = fingerprint({
-        protocol: 4,
-        op: selection?.sheet ? WORKSHEET_REVEAL_SCHEMA : 'worksheet-areas-all-1',
-        inputPolicy: 'source-content-1',
-        security: this.securityIdentity(args.source),
-        source: snapshot.hash,
-        format: args.format,
-        selection: selection ?? null,
-        renderer: health.fingerprint,
-        generation: health.generation,
-        dpi: jobConfig.renderDpi,
-        maxImages: jobConfig.maxReadImages,
-        maxTotalBytes: jobConfig.maxReadImageBytes,
-        maxImageBytes: jobConfig.maxImageBytes,
-        maxImagePixels: jobConfig.maxImagePixels,
-        maxImageDimension: jobConfig.maxImageDimension,
-      });
-      const pending = this.flights.run(key, async sharedSignal => {
-        owned = true;
-        try {
-          const hit = await this.cache.get(key);
-          aborted(sharedSignal);
-          if (hit) return hit;
-          let rasterSource: SourceSnapshot = snapshot;
-          let prepMeta: Record<string, unknown> = {};
-          let prepWarnings: string[] = [];
-          if (selection?.sheet) {
-            const prepared = await prepareWorksheetRaster(this, args.source, snapshot, args.format, { ...selection, sheet: selection.sheet }, sharedSignal);
-            rasterSource = prepared.rasterSource;
-            prepMeta = prepared.metadata;
-            prepWarnings = prepared.warnings;
-          } else if (args.format === 'xls') {
-            const prepared = await this.prepareLegacySnapshot(snapshot, args.format, sharedSignal);
-            rasterSource = prepared;
-            prepWarnings = this.preparationWarnings(prepared.containerPreparation);
-            if (prepared.containerPreparation) prepMeta = { containerPreparation: prepared.containerPreparation };
-          }
-          const rendered = await this.rangeRenderer.renderAreas(rasterSource, {
-            ...(selection?.sheet !== undefined ? { sheet: selection.sheet } : {}),
-            ...(selection?.range !== undefined ? { range: selection.range } : {}),
-            expectedGeneration: health.generation,
-            format: args.format,
-            signal: sharedSignal,
-            imageLimits: args.imageLimits,
-            dpi: jobConfig.renderDpi,
-            maxImages: jobConfig.maxReadImages,
-            maxTotalBytes: jobConfig.maxReadImageBytes,
-          });
-          const artifacts: Record<string, Buffer> = {};
-          const imageEntries = rendered.images.map((item, index) => {
-            const name = `area-${index + 1}.png`;
-            artifacts[name] = item.image;
-            return { artifact: name, width: item.width, height: item.height, sheet: item.sheet, range: item.range, imageSha256: item.imageSha256 };
-          });
-          const metadata: ParseMetadata = {
-            ...prepMeta,
-            sourceSha256: snapshot.hash,
-            sourceVersion: snapshot.version,
-            sourceFormat: args.format,
-            derivedId: key,
-            generation: health.generation,
-            renderer: rendered.renderer,
-            renderFingerprint: rendered.renderFingerprint,
-            representation: rendered.representation,
-            pageKind: rendered.pageKind,
-            pageCount: rendered.pageCount,
-            dpi: rendered.dpi,
-            missingFonts: rendered.missingFonts,
-            imageEntries,
-            warnings: [...new Set([...rendered.warnings, ...prepWarnings])],
-          };
-          aborted(sharedSignal);
-          await this.cache.put(key, metadata, artifacts);
-          return { metadata, artifacts };
-        } finally {
-          if (!this.officeWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true });
-        }
-      }, signal);
-      pending.catch(() => {});
-      if (!owned) await rm(snapshot.directory, { recursive: true, force: true });
-      const result = await pending;
-      aborted(signal);
-      const current = await args.source.stat(signal);
-      if (!current || current.version !== snapshot.version) {
-        throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Source changed during worksheet rendering.', { retryable: true });
-      }
-      await this.rangeRenderer.assertGeneration(health.generation, signal);
-      const meta = result.metadata;
-      const entries = meta.imageEntries as { artifact: string; width: number; height: number; sheet: string; range: string; imageSha256: string }[] | undefined;
-      protocol(Array.isArray(entries) && entries.length > 0);
-      const items: RenderResult[] = entries.map(entry => ({
-        ...meta,
-        page: undefined,
-        image: Buffer.from(cachedArtifact(result, entry.artifact)),
-        width: entry.width,
-        height: entry.height,
-        dpi: typeof meta.dpi === 'number' ? meta.dpi : jobConfig.renderDpi,
-        pageCount: typeof meta.pageCount === 'number' ? meta.pageCount : undefined,
-        pageKind: 'worksheet-range',
-        selection: { sheet: entry.sheet, ...(entry.range ? { range: entry.range } : {}) },
-        missingFonts: Array.isArray(meta.missingFonts) ? [...(meta.missingFonts as string[])] : [],
-      }));
-      return {
-        items,
-        pageCount: typeof meta.pageCount === 'number' ? meta.pageCount : undefined,
-        dpi: typeof meta.dpi === 'number' ? meta.dpi : jobConfig.renderDpi,
-        missingFonts: Array.isArray(meta.missingFonts) ? [...(meta.missingFonts as string[])] : [],
-        warnings: Array.isArray(meta.warnings) ? [...meta.warnings] : [],
-      };
-    } finally {
-      if (!owned && !this.officeWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true });
-    }
+    return renderWorksheetAreasImpl(this, args);
   }
 
   async renderRange(args: ServiceArgs): Promise<RenderResult> {
-    if (args.page !== undefined) throw new DocumentError('INVALID_ARGS', 'page and sheet/range are mutually exclusive', { reason: 'range-invalid' });
-    const selection = normalizeSelection(args.format, args.selection, this.config);
-    if (!selection?.sheet || !selection.range) throw new DocumentError('INVALID_ARGS', 'worksheet images require both an exact sheet and a closed range', { reason: 'selector-required' });
-    const sheet = selection.sheet;
-    const signal = this.combinedSignal(args.signal);
-    const snapshot = await this.snapshot(args.source, args.format, signal);
-    let owned = false;
-    try {
-      const health = await this.rangeRenderer.health(signal);
-      const key = fingerprint({ protocol: 3, op: WORKSHEET_REVEAL_SCHEMA, inputPolicy: 'source-content-1', security: this.securityIdentity(args.source), source: snapshot.hash, format: args.format,
-        selection, renderer: health.fingerprint, generation: health.generation, dpi: args.dpi ?? this.config.renderDpi, imageLimits: args.imageLimits ?? {},
-        maxImageBytes: this.config.maxImageBytes, maxImagePixels: this.config.maxImagePixels });
-      const pending = this.flights.run(key, async sharedSignal => {
-        owned = true;
-        try {
-          const hit = await this.cache.get(key, ['page.png']);
-          aborted(sharedSignal);
-          if (hit) return hit;
-          const prepared = await prepareWorksheetRaster(this, args.source, snapshot, args.format, { ...selection, sheet }, sharedSignal);
-          const rendered = await this.rangeRenderer.render(prepared.rasterSource, { ...selection, expectedGeneration: health.generation, format: args.format, signal: sharedSignal, imageLimits: args.imageLimits, dpi: args.dpi });
-          const { image, ...metadata } = rendered;
-          const value = { metadata: { ...metadata, ...prepared.metadata, sourceSha256: snapshot.hash, sourceVersion: snapshot.version, sourceFormat: args.format, derivedId: key,
-            generation: health.generation, selection, warnings: [...new Set([...metadata.warnings, ...prepared.warnings])] }, artifacts: { 'page.png': image } };
-          aborted(sharedSignal);
-          await this.cache.put(key, value.metadata, value.artifacts);
-          return value;
-        } finally { if (!this.officeWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true }); }
-      }, signal);
-      pending.catch(() => {});
-      if (!owned) await rm(snapshot.directory, { recursive: true, force: true });
-      const result = await pending;
-      aborted(signal);
-      const current = await args.source.stat(signal);
-      if (!current || current.version !== snapshot.version) throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Source changed during worksheet rendering.', { retryable: true });
-      await this.rangeRenderer.assertGeneration(health.generation, signal);
-      return renderedImage(result, false);
-    } finally { if (!owned) await rm(snapshot.directory, { recursive: true, force: true }); }
+    return renderRangeImpl(this, args);
   }
 
   close() {
