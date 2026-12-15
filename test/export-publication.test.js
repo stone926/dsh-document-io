@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, readFile, readdir, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
@@ -10,14 +10,21 @@ import { HostDocumentError } from '../dist/host/errors.js';
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
 import { publishExport } from '../dist/host/export-publisher.js';
 
-async function fixture(t, data) {
-  const workspace = await mkdtemp(join(tmpdir(), 'docio-publication-'));
+const linkDirectory = (path, link) => symlink(path, link, process.platform === 'win32' ? 'junction' : 'dir');
+
+async function fixture(t, data, { alias = false } = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'docio-publication-'));
+  const workspace = alias ? join(root, 'alias', 'workspace') : root;
   const host = new Context();
-  const fs = new LocalFileSystem(host, LocalFileSystem.Config({ cwd: workspace }));
   t.after(async () => {
     await host.fiber.dispose();
-    await rm(workspace, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true });
   });
+  if (alias) {
+    await mkdir(join(root, 'physical', 'workspace'), { recursive: true });
+    await linkDirectory(join(root, 'physical'), join(root, 'alias'));
+  }
+  const fs = new LocalFileSystem(host, LocalFileSystem.Config({ cwd: workspace }));
   const outputDir = join(workspace, 'export');
   const ctx = {
     fs: new Proxy(fs, {
@@ -58,7 +65,7 @@ async function fixture(t, data) {
       coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: 'not-applicable', semanticQuality: 'not-verified' },
     },
   };
-  return { ctx, fs, options, outputDir, save: () => publishExport(ctx, {}, options) };
+  return { ctx, fs, options, root, workspace, outputDir, save: () => publishExport(ctx, {}, options) };
 }
 
 test('binary publication through the public local filesystem preserves exact bytes', async t => {
@@ -69,6 +76,48 @@ test('binary publication through the public local filesystem preserves exact byt
   assert.deepEqual(await readFile(join(outputDir, 'page.png')), data);
   assert.deepEqual((await readdir(outputDir)).sort(), ['evidence', 'page.png']);
   assert.deepEqual(await readdir(join(outputDir, 'evidence')), ['manifest.json']);
+});
+
+test('exports keep the session path through an aliased workspace parent and reject links below the root', async t => {
+  const data = Buffer.from([0, 255, 13, 10]);
+  const { ctx, root, workspace, options, outputDir, save } = await fixture(t, data, { alias: true });
+  ctx.get = () => ({ resolve: () => ({ mode: 'workspace-write', workspaceRoot: workspace }) });
+  options.outputPlan.rawOutput = 'export';
+  const result = await save();
+  assert.equal(result.directory.path, outputDir);
+  assert.deepEqual(await readFile(join(root, 'physical', 'workspace', 'export', 'page.png')), data);
+  assert.deepEqual(await readdir(join(outputDir, 'evidence')), ['manifest.json']);
+
+  const outside = join(root, 'outside');
+  await mkdir(outside);
+  await linkDirectory(outside, join(workspace, 'redirect'));
+  options.outputPlan.rawOutput = join('redirect', 'new');
+  await assert.rejects(save(), { code: 'FS_NOT_REGULAR_FILE' });
+  options.outputPlan.rawOutput = join(outside, 'new');
+  await assert.rejects(save(), { code: 'FS_SANDBOX_DENIED' });
+  assert.deepEqual(await readdir(outside), []);
+});
+
+test('an alias and the physical workspace cannot disguise overlapping output and evidence paths', async t => {
+  const { workspace, options, save } = await fixture(t, Buffer.from('payload'), { alias: true });
+  options.outputPlan.kind = 'file';
+  options.outputPlan.rawOutput = join('shared', 'page.png');
+  options.outputPlan.evidence.externalDir = join(await realpath(workspace), 'shared');
+  await assert.rejects(save(), { code: 'INVALID_ARGS', message: /output and evidence paths must not overlap/ });
+  assert.deepEqual(await readdir(workspace), []);
+});
+
+test('changing the workspace alias during publication aborts the write and rolls back the bound directory', async t => {
+  const { root, options, save } = await fixture(t, Buffer.from('payload'), { alias: true });
+  const replacement = join(root, 'replacement');
+  await mkdir(join(replacement, 'workspace'), { recursive: true });
+  options.assertFresh = async () => {
+    await unlink(join(root, 'alias'));
+    await linkDirectory(replacement, join(root, 'alias'));
+  };
+  await assert.rejects(save(), { code: 'FS_SANDBOX_DENIED' });
+  assert.deepEqual(await readdir(join(replacement, 'workspace')), []);
+  assert.deepEqual(await readdir(join(root, 'physical', 'workspace')), []);
 });
 
 test('a competing guarded text create keeps its file even when its bytes equal the proposed binary', async t => {

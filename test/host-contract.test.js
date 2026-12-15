@@ -1,5 +1,6 @@
 import { AdapterRuntime } from '../dist/host/adapter-runtime.js';
 import assert from 'node:assert/strict';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { createExportDefinition } from '../dist/host/export-tool.js';
 import { createReadDefinition } from '../dist/host/read-tool.js';
@@ -13,8 +14,10 @@ import { exportSchema, readBaseSchema } from '../dist/contracts.js';
 import { DocumentError } from '../dist/errors.js';
 
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const workspace = resolve('/work');
+const pdfPath = join(workspace, 'a.pdf');
 const caps = { readLimit: 40, readMaxLineLength: 2000, readMaxBytes: 51200, totalTimeoutMs: 1000, maxRangeCells: 1000, maxInputBytes: 1024, resourceNamespace: 'test-fs-v4' };
-function textValue(path = 'C:/work/a.pdf', version = 1) {
+function textValue(path = pdfPath, version = 1) {
   const mount = 'a.pdf';
   const root = `docio://${mount}/versions/${version}`;
   return {
@@ -27,7 +30,7 @@ function textValue(path = 'C:/work/a.pdf', version = 1) {
 function harness({ readResource, readNavigation, renderResource, resolveResource, presentResult, registry, limits = {},
   workingDirectory, text = 'alpha\nbeta\n' } = {}) {
   const file = Buffer.from('%PDF');
-  const target = { targetKey: 'provider-target-1', displayPath: 'C:/work/a.pdf' };
+  const target = { targetKey: 'provider-target-1', displayPath: pdfPath };
   const resolves = [];
   const fs = {
     config: { resourceNamespace: 'test-fs-v4' },
@@ -55,22 +58,28 @@ function harness({ readResource, readNavigation, renderResource, resolveResource
     async readResource(args) { calls.push(['read', args]); return readResource ? readResource(args) : textValue(args.source.path); },
     async readNavigation(args) { calls.push(['navigation', args]); return readNavigation?.(args); },
     async renderResource(args) { calls.push(['render', args]); return renderResource?.(args) ?? { image: PNG, resourceUri: 'docio://a.pdf/versions/1/pages/1/image.png', source: textValue().source, label: { format: 'pdf', unitKind: 'page', index: 1, total: 1, evidence: 'rendered page' }, selectionLabel: 'page 1', evidenceKind: 'rendered-page', alerts: [] }; },
-    async resolveResource(args) { calls.push(['resolve', args]); return resolveResource?.(args) ?? { sourcePath: 'C:/work/a.pdf', sourceIdentity: 'provider-target-1', sourceHash: 'source-hash', format: 'pdf', scope: 'session-1', world: 'test-fs-v4', uri: args.uri }; },
+    async resolveResource(args) { calls.push(['resolve', args]); return resolveResource?.(args) ?? { sourcePath: pdfPath, sourceIdentity: 'provider-target-1', sourceHash: 'source-hash', format: 'pdf', scope: 'session-1', world: 'test-fs-v4', uri: args.uri }; },
   };
   const original = { description: 'Read text', parameters: { type: 'object', required: ['file_path'], additionalProperties: false, properties: { file_path: { type: 'string' }, offset: { type: 'integer' }, limit: { type: 'integer' } } }, output: { schema: { type: 'object', additionalProperties: false, required: ['path', 'lines'], properties: { path: { type: 'string' }, lines: { type: 'array' } } }, render: (_args, value) => [{ type: 'text', text: value.path }] }, async execute() { return { path: 'ordinary', lines: [] }; } };
   const originalImage = { output: { schema: { type: 'object', additionalProperties: false, properties: { path: { type: 'string' }, image: { type: 'object' } }, required: ['path', 'image'] }, render: (_args, value) => [{ type: 'image', attachment: value.image }] }, async execute() { return { path: 'ordinary.png', image: { attachmentId: AttachmentId('b'.repeat(64)), mediaType: 'image/png', bytes: 10, width: 1, height: 1 } }; } };
   if (presentResult) original.presentResult = presentResult;
-  const agent = { session: { header: { id: 'session-1', cwd: 'C:/work' }, requestHeader: () => ({ config: { provider: 'test', model: 'vision' } }) }, options: {} };
+  const agent = { session: { header: { id: 'session-1', cwd: workspace }, requestHeader: () => ({ config: { provider: 'test', model: 'vision' } }) }, options: {} };
   const definition = createReadDefinition(ctx, original, new AdapterRuntime(service, { ...caps, ...limits }, assert.fail), new Set(), originalImage);
   return { definition, calls, agent, ctx, resolves };
 }
 
-test('a derived Word filename in a resource URI retains the original source format during authorization',async()=>{
-  const h=harness({resolveResource:()=>({sourcePath:'C:/work/a.doc',sourceIdentity:'provider-target-1',format:'doc'}),readResource:args=>{
-    assert.equal(args.format,'doc');const value=textValue(args.source.path);value.source.format='doc';return value;
-  }});
-  await h.definition.execute({file_path:'docio://a.doc/original.doc'},{agent:h.agent,signal:new AbortController().signal});
-  assert.equal(h.calls.find(([name])=>name==='read')[1].format,'doc');
+test('a derived Word filename in a resource URI retains the original source format during authorization', async () => {
+  const h = harness({
+    resolveResource: () => ({ sourcePath: join(workspace, 'a.doc'), sourceIdentity: 'provider-target-1', format: 'doc' }),
+    readResource(args) {
+      assert.equal(args.format, 'doc');
+      const value = textValue(args.source.path);
+      value.source.format = 'doc';
+      return value;
+    },
+  });
+  await h.definition.execute({ file_path: 'docio://a.doc/original.doc' }, { agent: h.agent, signal: new AbortController().signal });
+  assert.equal(h.calls.find(([name]) => name === 'read')[1].format, 'doc');
 });
 
 function navigationValue(path, format = 'pdf') {
@@ -128,7 +137,7 @@ for (const [kind, options] of [
     assert.equal(archived.sourceChanged, undefined);
     assert.equal(pending, 'history-help');
 
-    const args = { file_path: 'C:/work/a.pdf', ...options };
+    const args = { file_path: pdfPath, ...options };
     const read = async () => {
       const value = await h.definition.execute(args, exec);
       assert.equal(value.kind, kind);
@@ -152,14 +161,14 @@ for (const [kind, options] of [
 test('navigation arguments reject incompatible plain text selectors, image routes, incompatible views and invalid patterns', async () => {
   const h = harness();
   const cases = [
-    { file_path: 'C:/work/plain.txt', find: { text: 'term', find: { regex: 'other' } } },
-    { file_path: 'C:/work/plain.txt', view: 'outline', context: 1 },
-    { file_path: 'C:/work/a.pdf', view: 'image', find: 'term' },
-    { file_path: 'C:/work/a.pdf', view: 'outline', find: 'term' },
+    { file_path: join(workspace, 'plain.txt'), find: { text: 'term', find: { regex: 'other' } } },
+    { file_path: join(workspace, 'plain.txt'), view: 'outline', context: 1 },
+    { file_path: pdfPath, view: 'image', find: 'term' },
+    { file_path: pdfPath, view: 'outline', find: 'term' },
     { file_path: 'docio://fixture/pages/1/image.png', view: 'outline' },
-    { file_path: 'C:/work/a.pdf', find: '\t\n ' },
-    { file_path: 'C:/work/a.pdf', find: '漢'.repeat(201) },
-    { file_path: 'C:/work/a.pdf', find: 42 },
+    { file_path: pdfPath, find: '\t\n ' },
+    { file_path: pdfPath, find: '漢'.repeat(201) },
+    { file_path: pdfPath, find: 42 },
   ];
   for (const args of cases) {
     await assert.rejects(h.definition.execute(args, { agent: h.agent }), { code: 'INVALID_ARGS' });
@@ -173,7 +182,7 @@ test('mounted search and outline compose strict schema branches and use the nati
     presentResult: (_args, result) => result.meta.lines.map(line => line.number),
   });
   const exec = { agent: h.agent };
-  const searchArgs = { file_path: 'C:/work/a.pdf', find: '  match  ', limit: 1 };
+  const searchArgs = { file_path: pdfPath, find: '  match  ', limit: 1 };
   const search = await h.definition.execute(searchArgs, exec);
   assert.equal(search.kind, 'docio-search');
   assert.equal(search.pattern, 'match');
@@ -209,8 +218,8 @@ test('mounted search and outline compose strict schema branches and use the nati
 });
 
 test('mounted navigation rejects unauthorized candidate paths and source changes during a scan', async () => {
-  const args = { file_path: 'C:/work/a.pdf', find: 'match' };
-  const incorrectPath = harness({ readNavigation: () => navigationValue('C:/elsewhere/other.pdf') });
+  const args = { file_path: pdfPath, find: 'match' };
+  const incorrectPath = harness({ readNavigation: () => navigationValue(resolve('elsewhere', 'other.pdf')) });
   await assert.rejects(incorrectPath.definition.execute(args, { agent: incorrectPath.agent }),
     { code: 'DOCUMENT_WORKER_PROTOCOL' });
   let version = 'v1';
@@ -247,14 +256,14 @@ for (const checkpoint of ['normalize', 'publish']) {
     };
     h.ctx.fs.stat = async () => ({ type: 'file', size: 4, version });
     h.ctx.emit = (event, target, fact) => observations.push([event, target.targetKey, fact]);
-    const file_path = 'C:/work/a.doc';
+    const file_path = join(workspace, 'a.doc');
     const result = await h.definition.execute({ file_path, lines: '1-', limit: 1 }, { agent: h.agent });
     const reads = h.calls.map(([, args]) => args);
 
     assert.deepEqual(reads.map(({ source, offset, limit }) => [source.version, offset, limit]),
       [['v1', 1, 1], ['v2', 1, 1]]);
     assert.deepEqual(resolutions, Array.from({ length: 2 }, () => ({
-      path: file_path, cwd: 'C:/work', signal: reads[0].signal,
+      path: file_path, cwd: workspace, signal: reads[0].signal,
     })));
     assert.equal(reads[1].signal, reads[0].signal);
     assert.deepEqual(result.lines, [{ number: 1, text: 'v2' }]);
@@ -264,7 +273,7 @@ for (const checkpoint of ['normalize', 'publish']) {
 }
 
 test('source-change recovery is bounded and preserves fixed window requests', async () => {
-  const native = { file_path: 'C:/work/a.pdf' };
+  const native = { file_path: pdfPath };
   const cases = [
     [native, 2, 'DOCUMENT_SOURCE_CHANGED'],
     [{ ...native, lines: '2-' }, 1, 'DOCUMENT_SOURCE_CHANGED'],
@@ -282,18 +291,18 @@ test('source-change recovery is bounded and preserves fixed window requests', as
 });
 
 test('docio URI is re-resolved through provider and identity mismatch fails closed', async () => {
-  const h = harness({ resolveResource: () => ({ sourcePath: 'C:/work/a.pdf', sourceIdentity: 'wrong-target', format: 'pdf', uri: 'docio://r_0123456789abcdef01234567/reading.txt' }) });
+  const h = harness({ resolveResource: () => ({ sourcePath: pdfPath, sourceIdentity: 'wrong-target', format: 'pdf', uri: 'docio://r_0123456789abcdef01234567/reading.txt' }) });
   await assert.rejects(h.definition.execute({ file_path: 'docio://r_0123456789abcdef01234567/reading.txt' }, { agent: h.agent, signal: new AbortController().signal }), { code: 'DOCUMENT_RESOURCE_UNAVAILABLE' });
   assert.equal(h.calls.filter(([kind]) => kind === 'read').length, 0);
 });
 
 test('image view persists the attachment before rendering a native DSH image block', async () => {
   const h = harness();
-  const value = await h.definition.execute({ file_path: 'C:/work/a.pdf', view: 'image', pages: '1' }, { agent: h.agent, signal: new AbortController().signal });
+  const value = await h.definition.execute({ file_path: pdfPath, view: 'image', pages: '1' }, { agent: h.agent, signal: new AbortController().signal });
   assert.equal(value.kind, 'docio-image');
   assert.equal(value.images.length, 1);
   assert.equal(value.images[0].image.bytes, PNG.length);
-  const content = h.definition.output.render({ file_path: 'C:/work/a.pdf', view: 'image', pages: '1' }, value);
+  const content = h.definition.output.render({ file_path: pdfPath, view: 'image', pages: '1' }, value);
   assert.equal(content[1].type, 'image');
   assert.equal(content[1].attachment.bytes, PNG.length);
   assert.equal(String(content[1].attachment.attachmentId), 'a'.repeat(64));
@@ -303,23 +312,23 @@ test('malformed docio locators and unsupported text/image argument combinations 
   const h = harness();
   const exec = { agent: h.agent, signal: new AbortController().signal };
   await assert.rejects(h.definition.execute({ file_path: 'docio://r_0123456789abcdef01234567/pages/1/../secret' }, exec), { code: 'INVALID_ARGS' });
-  await assert.rejects(h.definition.execute({ file_path: 'C:/work/a.pdf', view: 'image', lines: '2-' }, exec), { code: 'INVALID_ARGS' });
-  await assert.rejects(h.definition.execute({ file_path: 'C:/work/figure.png', lines: '1-' }, exec), { code: 'INVALID_ARGS' });
-  await assert.rejects(h.definition.execute({ file_path: 'C:/work/a.pdf', cursor: 'c_0000000000000001' }, exec), { code: 'INVALID_ARGS' });
-  for (const key of ['detail', 'detailed']) await assert.rejects(h.definition.execute({ file_path: 'C:/work/a.pdf', [key]: true }, exec), { code: 'INVALID_ARGS' });
+  await assert.rejects(h.definition.execute({ file_path: pdfPath, view: 'image', lines: '2-' }, exec), { code: 'INVALID_ARGS' });
+  await assert.rejects(h.definition.execute({ file_path: join(workspace, 'figure.png'), lines: '1-' }, exec), { code: 'INVALID_ARGS' });
+  await assert.rejects(h.definition.execute({ file_path: pdfPath, cursor: 'c_0000000000000001' }, exec), { code: 'INVALID_ARGS' });
+  for (const key of ['detail', 'detailed']) await assert.rejects(h.definition.execute({ file_path: pdfPath, [key]: true }, exec), { code: 'INVALID_ARGS' });
   const exporter = createExportDefinition(h.ctx, new AdapterRuntime({}, caps, assert.fail), new Set());
-  for (const key of ['detail', 'detailed']) await assert.rejects(exporter.execute({ file_path: 'C:/work/a.pdf', format: 'json', [key]: true }, exec), { code: 'INVALID_ARGS' });
+  for (const key of ['detail', 'detailed']) await assert.rejects(exporter.execute({ file_path: pdfPath, format: 'json', [key]: true }, exec), { code: 'INVALID_ARGS' });
 });
 
 test('structured recovery diagnostics preserve retry class, committed progress, and a safe next call', async () => {
   const error = Object.assign(new Error('Parser temporarily busy'), { code: 'DOCUMENT_BUSY', stage: 'parse', retryable: true,
-    details: { retryClass: 'after-capacity', committedUnits: 2, lastStage: 'ocr', failedPage: 3, recovery: { file_path: 'C:/work/a.pdf', view: 'image', page: 3 } } });
+    details: { retryClass: 'after-capacity', committedUnits: 2, lastStage: 'ocr', failedPage: 3, recovery: { file_path: pdfPath, view: 'image', page: 3 } } });
   const h = harness({ readResource: () => { throw error; } });
-  await assert.rejects(h.definition.execute({ file_path: 'C:/work/a.pdf' }, { agent: h.agent, signal: new AbortController().signal }), e => {
+  await assert.rejects(h.definition.execute({ file_path: pdfPath }, { agent: h.agent, signal: new AbortController().signal }), e => {
     assert.equal(e.diagnosticDTO.retryClass, 'after-capacity');
     assert.equal(e.diagnosticDTO.progress.committedUnits, 2);
-    assert.deepEqual(e.diagnosticDTO.recovery.call, { file_path: 'C:/work/a.pdf', view: 'image', pages: '3' });
-    assert.equal(e.message, 'Parser temporarily busy. Try read {"file_path":"C:/work/a.pdf","pages":"3","view":"image"}');
+    assert.deepEqual(e.diagnosticDTO.recovery.call, { file_path: pdfPath, view: 'image', pages: '3' });
+    assert.equal(e.message, 'Parser temporarily busy. Try read ' + JSON.stringify({ file_path: pdfPath, pages: '3', view: 'image' }));
     return true;
   });
 });
@@ -334,7 +343,7 @@ test('text reads use the configured byte default, return native card metadata an
       return { ...textValue(args.source.path), lines, totalLines: lines.length };
     },
   });
-  const args = { file_path: 'C:/work/a.pdf' };
+  const args = { file_path: pdfPath };
   const value = await h.definition.execute(args, { agent: h.agent });
   assert.ok(value.lines.length > 0 && value.lines.length < lines.length);
   assert.equal(value.window.stop, 'window');
@@ -359,7 +368,7 @@ test('every format has exactly one wire-schema branch and a one-line envelope ar
       value.lines[0].text = raw;
       return value;
     } });
-    const args = { file_path: 'C:/work/a.' + format };
+    const args = { file_path: join(workspace, 'a.' + format) };
     const value = await h.definition.execute(args, { agent: h.agent });
     assert.equal(readBaseSchema.oneOf.filter(s => !validateJsonSchemaValue(s, value).length).length, 1, format);
     assert.equal(readBaseSchema.oneOf.filter(s => !validateJsonSchemaValue(s, {path: args.file_path, lines: []}).length).length, 0);
@@ -382,7 +391,7 @@ test('hard byte clipping preserves the visible physical page span and a contiguo
       { unit: 4, startLine: 21, endLine: 21 }, { unit: 5, startLine: 22, endLine: 22 },
     ] },
   }) });
-  const args = { file_path: 'C:/work/a.pdf', lines: '21-', limit: 2 };
+  const args = { file_path: pdfPath, lines: '21-', limit: 2 };
   const value = await h.definition.execute(args, { agent: h.agent });
   assert.deepEqual(value.units.spans, [{ unit: 4, startLine: 21, endLine: 21 }]);
   assert.equal(value.window.stop, 'cap');
@@ -479,17 +488,17 @@ test('image and export messages escape source boundaries and replay the committe
 test('a plain-text read resolves the Session project directory when no working-directory service is mounted', async () => {
   const h = harness();
   const signal = new AbortController().signal;
-  const value = await h.definition.execute({ file_path: 'C:/work/plain.txt' }, { agent: h.agent, signal });
+  const value = await h.definition.execute({ file_path: join(workspace, 'plain.txt') }, { agent: h.agent, signal });
   assertDocioRead(value);
   assert.deepEqual(value.groups[0].lines.map(line => line.text), ['alpha', 'beta']);
-  assert.equal(h.resolves.at(-1).options.cwd, 'C:/work');
+  assert.equal(h.resolves.at(-1).options.cwd, workspace);
 });
 
 test('a plain-text read resolves the live working directory when its owner is mounted', async () => {
   const asked = [];
   const h = harness({
     text: 'plain\n',
-    workingDirectory: { async ensure(agent, signal) { asked.push([agent, signal instanceof AbortSignal]); return 'C:/work/sub'; } },
+    workingDirectory: { async ensure(agent, signal) { asked.push([agent, signal instanceof AbortSignal]); return join(workspace, 'sub'); } },
   });
   const signal = new AbortController().signal;
   const value = await h.definition.execute({ file_path: 'plain.txt' }, { agent: h.agent, signal });
@@ -498,5 +507,5 @@ test('a plain-text read resolves the live working directory when its owner is mo
   assert.equal(asked.length, 1);
   assert.equal(asked[0][0], h.agent);
   assert.equal(asked[0][1], true);
-  assert.equal(h.resolves.at(-1).options.cwd, 'C:/work/sub');
+  assert.equal(h.resolves.at(-1).options.cwd, join(workspace, 'sub'));
 });

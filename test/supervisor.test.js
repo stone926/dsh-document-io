@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promises';
 import { DEFAULTS } from '../dist/document-service.js';
 import { PdfWorker } from '../dist/pdf/pdf-worker-client.js';
 import { WorkerSupervisor, WORKER_PROTOCOL_VERSION } from '../dist/worker-supervisor.js';
@@ -47,9 +48,13 @@ async function setup(t, options = {}) {
   return { directory, supervisor };
 }
 async function waitForPids(directory) {
-  for (let i = 0; i < 100; i++) {
+  const deadline = performance.now() + 10_000;
+  while (performance.now() < deadline) {
     try { return JSON.parse(await readFile(join(directory, 'pids.json'), 'utf8')); }
-    catch { await new Promise(resolve => setTimeout(resolve, 20)); }
+    catch (error) {
+      if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+      await delay(20);
+    }
   }
   throw new Error('Fixture process did not start');
 }
@@ -85,9 +90,12 @@ test('timeout terminates owned worker and descendant; next request starts a fres
   const { directory, supervisor } = await setup(t);
   assert.equal(WORKER_PROTOCOL_VERSION, 3);
   const initialGeneration = supervisor.generation;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const request = supervisor.request('hang', {}, { timeoutMs: 1000 });
   const rejection = assert.rejects(request, { code: 'DOCUMENT_TIMEOUT' });
   const pids = await waitForPids(directory);
+  t.mock.timers.tick(1000);
+  t.mock.timers.reset();
   await rejection;
   assert.ok(supervisor.generation > initialGeneration);
   const stoppedGeneration = supervisor.generation;
@@ -111,6 +119,24 @@ test('queued cancellation does not kill running work; close waits for active can
   await supervisor.dispose();
   await rejected;
   assert.ok(pids.every(exited));
+});
+
+test('POSIX cleanup waits for group disappearance after the leader exits', { skip: process.platform === 'win32' }, async t => {
+  const { supervisor } = await setup(t);
+  await supervisor.request('health');
+  const child = supervisor.child;
+  const kill = process.kill;
+  let probes = 0;
+  t.mock.method(process, 'kill', (pid, signal) => {
+    if (pid === -child.pid && signal === 0) {
+      assert.ok(child.exitCode !== null || child.signalCode !== null);
+      if (++probes === 1) return true; // The last descendant is still being reaped.
+    }
+    return kill(pid, signal);
+  });
+  await supervisor.stopProcess();
+  assert.ok(probes >= 2);
+  assert.equal(supervisor.child, null);
 });
 
 test('队列中的请求超时后释放槽位，不终止当前进程', async t => {
@@ -152,7 +178,7 @@ test('late events of a replaced worker process do not touch the request of its s
   replaced.emit('exit', 3, null);
   replaced.stdin.emit('error', new Error('write EPIPE'));
   replaced.emit('error', new Error('late process error'));
-  await new Promise(resolve => setTimeout(resolve, 100));
+  await nextTurn();
   assert.equal(supervisor.current?.op, 'hang');
   assert.equal(exited(pids[0]), false);
   controller.abort();
@@ -161,35 +187,43 @@ test('late events of a replaced worker process do not touch the request of its s
 
 test('a worker that serves no request for its idle time is stopped; requests in between keep it', async t => {
   const { supervisor } = await setup(t, { idleMs: 600 });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   assert.equal((await supervisor.request('health')).healthy, true);
   const first = supervisor.child;
   for (let round = 0; round < 4; round++) {
-    await new Promise(resolve => setTimeout(resolve, 250));
+    await nextTurn();
+    t.mock.timers.tick(supervisor.idleMs - 1);
     assert.equal((await supervisor.request('health')).healthy, true);
     assert.equal(supervisor.child, first);
   }
   const generation = supervisor.generation;
-  for (let waited = 0; supervisor.child && waited < 10000; waited += 50) await new Promise(resolve => setTimeout(resolve, 50));
+  await nextTurn();
+  t.mock.timers.tick(supervisor.idleMs);
+  assert.ok(supervisor.stopping);
+  await supervisor.stopping;
   assert.equal(supervisor.child, null);
   assert.ok(exited(first.pid), 'the idle process is gone');
   assert.ok(supervisor.generation > generation);
   assert.equal((await supervisor.request('health')).healthy, true);
   assert.notEqual(supervisor.child, first);
   const second = supervisor.child;
-  for (let waited = 0; !supervisor.stopping && waited < 10000; waited += 5) await new Promise(resolve => setTimeout(resolve, 5));
+  await nextTurn();
+  t.mock.timers.tick(supervisor.idleMs);
   assert.ok(supervisor.stopping, 'the idle stop began');
+  t.mock.timers.reset();
   assert.equal((await supervisor.request('health')).healthy, true);
   assert.notEqual(supervisor.child, second);
 });
 
 test('a running request is not stopped by the idle time', async t => {
   const { directory, supervisor } = await setup(t, { idleMs: 200 });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   assert.equal((await supervisor.request('health')).healthy, true);
   const controller = new AbortController();
   const running = supervisor.request('hang', {}, { signal: controller.signal, timeoutMs: 20000 });
   const rejected = assert.rejects(running, { code: 'FS_ABORTED' });
   const pids = await waitForPids(directory);
-  await new Promise(resolve => setTimeout(resolve, 700));
+  t.mock.timers.tick(supervisor.idleMs * 2);
   assert.equal(supervisor.current?.op, 'hang');
   assert.equal(exited(pids[0]), false);
   controller.abort();

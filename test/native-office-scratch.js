@@ -24,7 +24,9 @@ function scratchError(path, cause) {
   const windows = process.platform === 'win32'
     ? ' On Windows, run the test from a normal Medium-integrity terminal and use an Office engine installation accessible from that terminal.'
     : '';
-  return new Error(`${location} ${configuration}${windows}`, { cause });
+  // The Node 22 TAP reporter prints the top-level message without Error.cause.
+  const detail = cause instanceof Error && cause.message ? ` ${cause.message}` : '';
+  return new Error(`${location}${detail} ${configuration}${windows}`, { cause });
 }
 
 export function nativeOfficeTest(name, options, run) {

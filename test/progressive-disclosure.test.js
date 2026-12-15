@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { forkSession } from './session-fixture.js';
 import { parseReadRequest } from '../dist/host/request.js';
@@ -160,8 +161,9 @@ test('exact workbook range delivers cell data on line 1 even with limit=1 and de
 });
 
 test('tight-budget drop does not suppress Explore on subsequent short read', async t => {
+  const readMaxBytes = 512 + Buffer.byteLength(tmpdir());
   const { workspace, makeAgent, callTool } = await createLoggedHost(t, {
-    readMaxBytes: 400,
+    readMaxBytes,
     documentReadBytes: 200,
   });
   await writeFile(join(workspace, 'book.pdf'), pdfDocumentBytes([
@@ -169,10 +171,18 @@ test('tight-budget drop does not suppress Explore on subsequent short read', asy
     ['Beta heading', 'Second body line'],
   ]));
 
+  // Measure the same mount and UTF-8 path without adding the hint to the session history.
   const tight = makeAgent('tight-session');
-  const tightSearch = await callTool(tight, 'read', { file_path: 'book.pdf', find: 'x'.repeat(185) });
+  const probe = await callTool(tight, 'read', { file_path: 'book.pdf', find: 'x' }, { logged: false });
+  assert.equal(probe.res.isError, false, probe.text);
+  const explore = '(Explore: index.txt)\n';
+  assert.ok(probe.text.includes(explore), probe.text);
+  const room = readMaxBytes - Buffer.byteLength(probe.text) + 1;
+  const find = '界'.repeat(Math.floor(room / 3)) + 'x'.repeat(room % 3 + 1);
+  const tightSearch = await callTool(tight, 'read', { file_path: 'book.pdf', find });
   assert.equal(tightSearch.res.isError, false, tightSearch.text);
   assert.doesNotMatch(tightSearch.text, /\(Explore:/u);
+  assert.equal(Buffer.byteLength(tightSearch.text + explore), readMaxBytes + 1);
 
   const followRead = await callTool(tight, 'read', { file_path: 'book.pdf', limit: 1 });
   assert.equal(followRead.res.isError, false, followRead.text);
@@ -274,7 +284,9 @@ test('adjacent continuation omits repeated wide sheet header when still visible 
 });
 
 test('directory export receipt avoids repeating the long directory prefix while keeping external dirs absolute', () => {
-  const dirPath = 'E:\\workspace\\.agents\\docio\\export\\long-sample-folder';
+  const dirPath = resolve('workspace', '.agents', 'docio', 'export', 'long-sample-folder');
+  const evidenceDir = resolve('external-audit', 'evidence');
+  const manifestPath = join(evidenceDir, 'manifest.json');
   const rendered = renderExportText({
     kind: 'docio-export',
     schemaVersion: 6,
@@ -287,20 +299,20 @@ test('directory export receipt avoids repeating the long directory prefix while 
       path: dirPath,
       fileCount: 2,
       payloadBytes: 1289,
-      mainFile: `${dirPath}\\index.html`,
+      mainFile: join(dirPath, 'index.html'),
       files: [
         { relativePath: 'chapters/00001.html', bytes: 800 },
         { relativePath: 'index.html', bytes: 489 },
       ],
     },
     assets: {
-      directory: `${dirPath}\\assets`,
+      directory: join(dirPath, 'assets'),
       fileCount: 1,
       bytes: 796,
     },
     evidence: {
-      directory: 'E:\\external-audit\\evidence',
-      manifestPath: 'E:\\external-audit\\evidence\\manifest.json',
+      directory: evidenceDir,
+      manifestPath,
       fileCount: 2,
       bytes: 512,
     },
@@ -311,7 +323,7 @@ test('directory export receipt avoids repeating the long directory prefix while 
   assert.match(rendered, /^Main file: index\.html$/m);
   assert.match(rendered, /^Other files: 1 \(chapters\/00001\.html\)$/m);
   assert.match(rendered, /^Assets: assets \(1 file, 796 bytes\)$/m);
-  assert.match(rendered, /^Evidence: E:\\external-audit\\evidence \(manifest: E:\\external-audit\\evidence\\manifest\.json, 2 files\)$/m);
+  assert.equal(rendered.split('\n').at(-1), `Evidence: ${evidenceDir} (manifest: ${manifestPath}, 2 files)`);
 });
 
 test('page searches summarize sparse empty runs and suggest only a runnable batch of still-unseen images', async t => {

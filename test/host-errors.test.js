@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { FsError } from '@deepseek-ai/dsh-fs';
 import { HarnessError } from '@deepseek-ai/dsh-llm';
 import { assertSupportedJsonSchema, ToolArgsError, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
@@ -74,7 +74,7 @@ function harness(service = {}) {
       throw new Error('provider failure\nsecond line');
     },
   };
-  const session = { header: { id: 'session-1', cwd: 'C:/work' }, requestHeader: () => undefined };
+  const session = { header: { id: 'session-1', cwd: resolve('/work') }, requestHeader: () => undefined };
   const agent = { session, options: {} };
   const exec = { agent, signal: new AbortController().signal };
   const runtime = new AdapterRuntime(service, caps, assert.fail);

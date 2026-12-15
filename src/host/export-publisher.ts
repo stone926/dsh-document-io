@@ -1,11 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rm, rmdir, readFile, writeFile } from 'node:fs/promises';
-import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
-import { symbols } from '@deepseek-ai/cordis';
-import { FsError } from '@deepseek-ai/dsh-fs';
+import { rm, rmdir, readFile, writeFile } from 'node:fs/promises';
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { HarnessError } from '@deepseek-ai/dsh-llm';
 import type { Context } from '@deepseek-ai/cordis';
-import type { FsTarget, FsInfo, FsWriteIntent, FsErrorCode } from '@deepseek-ai/dsh-fs';
+import type { FsTarget, FsInfo, FsWriteIntent } from '@deepseek-ai/dsh-fs';
 import type { ToolExecution } from '@deepseek-ai/dsh-tools';
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy';
 import type { Source } from '../service-types.js';
@@ -28,6 +26,7 @@ import type { ImageGuidance } from '../presentation/image-guidance.js';
 import { escapeLine } from '../presentation/escape.js';
 import { HostDocumentError, noteResidualExport } from './errors.js';
 import { isPublishedFile, publishLocalBinary, type PublishedFileId } from './binary-publication.js';
+import { assertWithin, bindExportPaths, fsError, type ExportPaths } from './export-paths.js';
 
 type ExportExecution = Pick<ToolExecution, 'agent'> & { signal?: AbortSignal };
 
@@ -91,8 +90,6 @@ async function withBinaryExportIntent<T>(actor: object, target: FsTarget, work: 
   }
 }
 
-const fsError = (code: FsErrorCode, message: string) => new FsError(message, code);
-
 function safeStem(source?: ExportSource): string {
   return safeExportStem(source?.path ?? source?.target?.displayPath ?? source?.displayPath);
 }
@@ -124,97 +121,6 @@ function sandboxPolicyFor(ctx: Context, exec: ExportExecution) {
     throw fsError('FS_SANDBOX_DENIED', 'Document export is not permitted under the current read-only policy.');
   }
   return policy;
-}
-
-function assertWithin(root: string, child: string, message: string): void {
-  const rel = relative(root, child);
-  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-    throw fsError('FS_SANDBOX_DENIED', message);
-  }
-}
-
-function pathsOverlap(first: string, second: string): boolean {
-  const a = resolve(first);
-  const b = resolve(second);
-  const relAB = relative(a, b);
-  const relBA = relative(b, a);
-  const insideAB = relAB === '' || (!relAB.startsWith(`..${sep}`) && relAB !== '..' && !isAbsolute(relAB));
-  const insideBA = relBA === '' || (!relBA.startsWith(`..${sep}`) && relBA !== '..' && !isAbsolute(relBA));
-  return insideAB || insideBA;
-}
-
-async function assertNoSymlinkComponents(
-  ctx: Context,
-  absolutePath: string,
-  cwd: string | undefined,
-  { allowMissing = true, allowMissingParents = allowMissing, finalType }: { allowMissing?: boolean; allowMissingParents?: boolean; finalType?: 'file' | 'directory' } = {},
-) {
-  if (typeof ctx.fs.lstat !== 'function') return undefined;
-  const full = resolve(absolutePath);
-  const root = parse(full).root;
-  const pieces = relative(root, full).split(sep).filter(Boolean);
-  let current = root;
-  for (let i = 0; i < pieces.length; i++) {
-    current = join(current, pieces[i]!);
-    const leaf = i === pieces.length - 1;
-    const info = await ctx.fs.lstat(current, { cwd }, undefined);
-    if (!info) {
-      if (!(leaf ? allowMissing : allowMissingParents)) {
-        throw fsError('FS_NOT_FOUND', `Export path does not exist: ${escapeLine(current)}`);
-      }
-      continue;
-    }
-    if (info.type === 'symlink') {
-      throw fsError('FS_NOT_REGULAR_FILE', `Export path contains a symbolic link: ${escapeLine(current)}`);
-    }
-    if (!leaf && info.type !== 'directory') {
-      throw fsError('FS_NOT_REGULAR_FILE', `Export parent is not a directory: ${escapeLine(current)}`);
-    }
-    if (leaf && finalType && info.type !== finalType) {
-      throw fsError('FS_NOT_REGULAR_FILE', `Export target is not a ${finalType}: ${escapeLine(current)}`);
-    }
-    if (leaf) return info;
-  }
-  return undefined;
-}
-
-async function detectLocalProvider(ctx: Context): Promise<boolean> {
-  const provider = (ctx.fs as Context['fs'] & { [key: symbol]: unknown })[symbols.original] ?? ctx.fs;
-  try {
-    const { LocalFileSystem } = await import('@deepseek-ai/dsh-fs-local');
-    return provider instanceof LocalFileSystem;
-  } catch {
-    return false;
-  }
-}
-
-async function makeLocalDirectories(
-  ctx: Context,
-  absPath: string,
-  cwd: string | undefined,
-  signal?: AbortSignal,
-  { exclusive = false }: { exclusive?: boolean } = {},
-): Promise<boolean> {
-  abort(signal);
-  const existing = await assertNoSymlinkComponents(ctx, absPath, cwd, { finalType: exclusive ? undefined : 'directory' });
-  if (!exclusive && existing?.type === 'directory') return false;
-  const directoryTarget = await ctx.fs.resolve(absPath, { cwd, signal });
-  const processPath = ctx.fs.processPath(directoryTarget);
-  if (exclusive) {
-    if (await ctx.fs.stat(directoryTarget, signal)) {
-      throw fsError('FS_NOT_OBSERVED', `Export directory already exists: ${escapeLine(directoryTarget.displayPath)}`);
-    }
-    await mkdir(processPath);
-  } else {
-    await mkdir(processPath, { recursive: true });
-  }
-  try {
-    await assertNoSymlinkComponents(ctx, absPath, cwd, { allowMissing: false, finalType: 'directory' });
-  } catch (error) {
-    if (exclusive) await rm(processPath, { recursive: true, force: true }).catch(() => {});
-    throw error;
-  }
-  return true;
 }
 
 function assertCreateIntent(intent: FsWriteIntent, info: FsInfo | undefined, target: FsTarget): void {
@@ -327,16 +233,6 @@ function resolveExportLocations(
       });
     }
     if (evidenceAbsDir) distinctRoots.push({ label: 'evidence', absPath: evidenceAbsDir, isFile: false, requireAbsent: true });
-    for (let i = 0; i < distinctRoots.length; i++) {
-      for (let j = i + 1; j < distinctRoots.length; j++) {
-        if (pathsOverlap(distinctRoots[i]!.absPath, distinctRoots[j]!.absPath)) {
-          throw new HostDocumentError(
-            'INVALID_ARGS',
-            `${distinctRoots[i]!.label} and ${distinctRoots[j]!.label} paths must not overlap.`,
-          );
-        }
-      }
-    }
   } else {
     distinctRoots.push({ label: 'output', absPath: dirAbsPath!, isFile: false, requireAbsent: true });
   }
@@ -515,14 +411,14 @@ function buildExportReceipt(
 
 async function rollbackPublishedExport(
   ctx: Context,
-  cwd: string,
-  isLocal: boolean,
+  paths: ExportPaths,
   markers: readonly MarkerState[],
   written: readonly WrittenFile[],
   createdSubDirs: ReadonlySet<string>,
   createdExclusiveDirs: readonly { processPath: string; displayPath: string }[],
   error: unknown,
 ): Promise<void> {
+  const { isLocal } = paths;
   const ownedDirs = new Set<string>();
   for (const marker of markers) {
     try {
@@ -535,7 +431,7 @@ async function rollbackPublishedExport(
   for (const file of [...written].reverse()) {
     try {
       if (isLocal) {
-        await assertNoSymlinkComponents(ctx, file.path, cwd, { allowMissing: true });
+        await paths.check(file.path);
       }
       const info = await ctx.fs.stat(file.target);
       if (!info || (file.version !== undefined && info.version !== file.version)) continue;
@@ -587,6 +483,19 @@ export async function publishExport(
 
   const location = resolveExportLocations(source, workspace, cwd, prepared, outputPlan, mainBatch, assetBatch);
   const { delivery, mainAbsPath, dirAbsPath, assetsAbsDir, evidenceAbsDir, distinctRoots } = location;
+  const confinedRoot = policy?.mode === 'workspace-write' ? resolve(policy.workspaceRoot) : undefined;
+  const paths = await bindExportPaths(ctx, cwd, confinedRoot ?? workspace, signal);
+  const { isLocal } = paths;
+  for (const [index, root] of distinctRoots.entries()) {
+    if (confinedRoot) {
+      assertWithin(confinedRoot, root.absPath, 'Export path is outside the current workspace-write root.');
+    }
+    for (const other of distinctRoots.slice(index + 1)) {
+      if (paths.overlap(root.absPath, other.absPath)) {
+        throw new HostDocumentError('INVALID_ARGS', `${root.label} and ${other.label} paths must not overlap.`);
+      }
+    }
+  }
 
   const privateFolders = ['cache', 'resources', 'resources-v5', 'resources-v6', RESOURCE_NAMESPACE];
   const privateRoots = await Promise.all(
@@ -595,11 +504,8 @@ export async function publishExport(
 
   const resolvedTargets = new Map<string, FsTarget>();
   for (const root of distinctRoots) {
-    if (policy?.mode === 'workspace-write') {
-      assertWithin(resolve(policy.workspaceRoot), root.absPath, 'Export path is outside the current workspace-write root.');
-    }
-    await assertNoSymlinkComponents(ctx, root.absPath, cwd);
-    const target = await ctx.fs.resolve(root.absPath, { cwd, signal });
+    await paths.check(root.absPath);
+    const target = await paths.target(root.absPath);
     if (privateRoots.some(privateRoot => ctx.fs.contains(privateRoot, target))) {
       throw fsError('FS_SANDBOX_DENIED', 'Export cannot overwrite private document resources.');
     }
@@ -619,10 +525,10 @@ export async function publishExport(
 
   const mainDisplayTarget = delivery === 'file' ? resolvedTargets.get(mainAbsPath!)! : resolvedTargets.get(dirAbsPath!)!;
   const assetsDisplayTarget = assetsAbsDir
-    ? (resolvedTargets.get(assetsAbsDir) ?? await ctx.fs.resolve(assetsAbsDir, { cwd, signal }))
+    ? (resolvedTargets.get(assetsAbsDir) ?? await paths.target(assetsAbsDir))
     : undefined;
   const evidenceDisplayTarget = evidenceAbsDir
-    ? (resolvedTargets.get(evidenceAbsDir) ?? await ctx.fs.resolve(evidenceAbsDir, { cwd, signal }))
+    ? (resolvedTargets.get(evidenceAbsDir) ?? await paths.target(evidenceAbsDir))
     : undefined;
 
   const mainBundleFiles: BundleFile[] = delivery === 'file'
@@ -646,7 +552,6 @@ export async function publishExport(
   const plannedWrites = buildPlannedWrites(location, prepared, mainBatch, assetBatch, evidencePayloadBatch, manifestBuffer);
 
   const hasBinary = plannedWrites.some(item => item.binaryEntry);
-  const isLocal = await detectLocalProvider(ctx);
   if (hasBinary && !isLocal) {
     throw new HostDocumentError(
       'DOCUMENT_BACKEND_UNAVAILABLE',
@@ -661,10 +566,8 @@ export async function publishExport(
   let committed = false;
 
   const ensureExclusiveLocalDir = async (absDir: string, displayPath: string) => {
-    await makeLocalDirectories(ctx, dirname(absDir), cwd, signal);
-    await makeLocalDirectories(ctx, absDir, cwd, signal, { exclusive: true });
-    const dirTarget = await ctx.fs.resolve(absDir, { cwd, signal });
-    const processPath = ctx.fs.processPath(dirTarget);
+    await paths.makeDirectory(dirname(absDir));
+    const processPath = await paths.makeDirectory(absDir, { exclusive: true });
     createdExclusiveDirs.push({ processPath, displayPath });
     const token = randomUUID();
     const markerPath = join(processPath, '.docio-incomplete');
@@ -677,7 +580,7 @@ export async function publishExport(
       if (delivery === 'directory') {
         await ensureExclusiveLocalDir(dirAbsPath!, mainDisplayTarget.displayPath);
       } else {
-        await makeLocalDirectories(ctx, dirname(mainAbsPath!), cwd, signal);
+        await paths.makeDirectory(dirname(mainAbsPath!));
         if (assetsAbsDir) await ensureExclusiveLocalDir(assetsAbsDir, assetsDisplayTarget!.displayPath);
         if (evidenceAbsDir) await ensureExclusiveLocalDir(evidenceAbsDir, evidenceDisplayTarget!.displayPath);
       }
@@ -688,15 +591,14 @@ export async function publishExport(
       await assertFresh(signal);
       if (isLocal) {
         const parentAbs = dirname(item.absPath);
-        await makeLocalDirectories(ctx, parentAbs, cwd, signal);
-        const rootProcessDir = ctx.fs.processPath(await ctx.fs.resolve(item.rootAbsDir, { cwd, signal }));
-        let folder = ctx.fs.processPath(await ctx.fs.resolve(parentAbs, { cwd, signal }));
+        let folder = await paths.makeDirectory(parentAbs);
+        const rootProcessDir = parentAbs === item.rootAbsDir ? folder : ctx.fs.processPath(await paths.target(item.rootAbsDir));
         while (folder !== rootProcessDir && folder !== dirname(folder)) {
           createdSubDirs.add(folder);
           folder = dirname(folder);
         }
       }
-      const fileTarget = await ctx.fs.resolve(item.absPath, { cwd, signal });
+      const fileTarget = await paths.target(item.absPath);
       const info = await ctx.fs.stat(fileTarget, signal);
       if (info) throw fsError('FS_NOT_OBSERVED', 'An export artifact was concurrently created.');
       ctx.emit('fs/observed', fileTarget, { kind: 'absent' }, exec);
@@ -712,8 +614,8 @@ export async function publishExport(
         target: fileTarget,
         bytes: item.data,
       };
+      if (isLocal) await paths.check(item.absPath, { allowMissingParents: false });
       if (item.binaryEntry) {
-        await assertNoSymlinkComponents(ctx, item.absPath, cwd, { allowMissingParents: false });
         await publishLocalBinary(ctx.fs.processPath(fileTarget), item.data, signal, id => {
           record.binaryId = id;
           written.push(record);
@@ -744,7 +646,7 @@ export async function publishExport(
     );
   } catch (error) {
     if (!committed) {
-      await rollbackPublishedExport(ctx, cwd, isLocal, markers, written, createdSubDirs, createdExclusiveDirs, error);
+      await rollbackPublishedExport(ctx, paths, markers, written, createdSubDirs, createdExclusiveDirs, error);
     }
     throw error;
   }

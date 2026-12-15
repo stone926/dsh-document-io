@@ -427,9 +427,17 @@ test('declared ActualText replaces text objects in a nested marked span once', a
   const raw = JSON.parse(artifact(bundle, 'data.json'));
   assert.deepEqual(raw.selection, { kind: 'pages', pages: [1, 2] });
   assert.deepEqual(raw.pages[0], entry);
+  // Some PDFium builds omit the supplementary character from the native span.
+  // Inspect the same PDF without declaration binding to verify the exact native evidence.
+  const native = await openPdfiumDocument(bytes, undefined, null);
+  t.after(() => native.close());
+  const nativePage = native.readPage(2).text;
+  assert.match(nativePage, /^\[Named (?:𝑥)?\]$/u);
+  assert.equal(raw.pages[1].nativeText ?? raw.pages[1].text, nativePage);
+  assert.equal(raw.pages[1].text, `[${namedReplacement}]`);
   assert.deepEqual(declarationSpans(raw.pages[1]), [{
-    kind: 'ActualText', nativeRange: [1, 1 + namedReplacement.length], logicalRange: [1, 1 + namedReplacement.length],
-    native: namedReplacement, logical: namedReplacement,
+    kind: 'ActualText', nativeRange: [1, nativePage.length - 1], logicalRange: [1, 1 + namedReplacement.length],
+    native: nativePage.slice(1, -1), logical: namedReplacement,
   }]);
   const map = JSON.parse(artifact(bundle, 'source-map.json'));
   assert.deepEqual(map.lines.map(line => [line.page, line.line, line.declarationRange]), [

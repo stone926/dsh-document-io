@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 能力矩阵、参数规划、资产收集与打包校验 | [export/types.ts](../../src/export/types.ts)、[export/capabilities.ts](../../src/export/capabilities.ts)、[export/plan.ts](../../src/export/plan.ts)、[export/assets.ts](../../src/export/assets.ts)、[export/package.ts](../../src/export/package.ts)、[export/index.ts](../../src/export/index.ts) | [export-contract.test.js](../../test/export-contract.test.js)、[export-service.test.js](../../test/export-service.test.js) |
 | 四类 Producer 与格式辅助 | [export/producers/convert.ts](../../src/export/producers/convert.ts)、[export/producers/render.ts](../../src/export/producers/render.ts)、[export/producers/raw.ts](../../src/export/producers/raw.ts)、[export/producers/extract.ts](../../src/export/producers/extract.ts)、[portable-export.ts](../../src/portable-export.ts)、[portable-text.ts](../../src/portable-text.ts)、[office-conversion.ts](../../src/office/office-conversion.ts)、[ebook-export.ts](../../src/ebook/ebook-export.ts) | [export-contract.test.js](../../test/export-contract.test.js)、[ebook-export.test.js](../../test/ebook-export.test.js)、[document-selectors.test.js](../../test/document-selectors.test.js) |
-| 宿主 `export` 工具、双模式提交与展示 | [host/export-tool.ts](../../src/host/export-tool.ts)、[host/export-publisher.ts](../../src/host/export-publisher.ts)、[host/binary-publication.ts](../../src/host/binary-publication.ts)、[presentation/export.ts](../../src/presentation/export.ts) | [export-publication.test.js](../../test/export-publication.test.js)、[adapter.test.js](../../test/adapter.test.js) |
+| 宿主 `export` 工具、双模式提交与展示 | [host/export-tool.ts](../../src/host/export-tool.ts)、[host/export-publisher.ts](../../src/host/export-publisher.ts)、[host/export-paths.ts](../../src/host/export-paths.ts)、[host/binary-publication.ts](../../src/host/binary-publication.ts)、[presentation/export.ts](../../src/presentation/export.ts) | [export-publication.test.js](../../test/export-publication.test.js)、[adapter.test.js](../../test/adapter.test.js) |
 
 ## 支持格式与正交参数
 
@@ -39,8 +39,9 @@
 - **主产物 / 纯媒体资产 / 审计证据三层分离**：
   - **`assets`（`boolean | string`，仅 `text`/`markdown`/`html`/`json`）**：单文件输出时须显式传独立目录路径（不传或 `false` 则不导出，传 `true` 报 `INVALID_ARGS`），主文档自动计算相对路径链接；目录或省略 `output` 时只接受布尔开关（非 PDF 的 `markdown`/`html` 默认 `true`，`text`/`json` 与 PDF 默认 `false`），存放于 `<output>/assets`；资产目录只放纯媒体文件（统一 1-based `image-001.<ext>` 并按 SHA-256 去重；无图时不建空目录）。
   - **`evidence`（`boolean | string`，全格式通用）**：单文件输出时须显式传独立目录路径（不传或 `false` 则不产出，传 `true` 报 `INVALID_ARGS`）；目录或省略 `output` 时只接受布尔开关（默认 `false`），存放于 `<output>/evidence`。`evidence` 目录收纳唯一的 `manifest.json`（`schemaVersion: 6`，含去重后的公开告警，单文件模式 `files[0].relativePath` 为文件名）、统一 Schema v6 的 `assets.json`（存在资产记录时，含按实际媒体类型记录的 `mediaType`）及格式专属取证 JSON（如 `source-map.json`、`page-index.json`、`raw.json`、`issues.json`、`coverage.json`、`semantics.json`、`ebook-chapters.json`、Word `objects/...` 与 `reading.txt` 等）；Word 开启 `evidence` 时，正文中的 `objects/...` 引用自动重写为指向 `evidence` 目录的相对路径。
-- **发布、权限与回滚（`src/host/export-publisher.ts`）**：
-  - 所有目标路径均须尚不存在，单文件模式同时校验主文件、外部 `assets` 与外部 `evidence` 互不重叠；校验 `sandboxPolicy`、防符号链接穿越、禁止写入源路径或 `.agents/docio/{cache,resources*}`；对新建的转换或 `original` 二进制主文件通过 `binaryExportIntents` 精准豁免 `mutation-guard`。
+- **发布、权限与回滚**
+  - [export-publisher.ts](../../src/host/export-publisher.ts) 校验 `sandboxPolicy`、来源标识、私有资源目录和目标占用状态。单文件模式还检查主文件、外部 `assets` 与外部 `evidence` 的路径重叠。新建转换或 `original` 二进制主文件时，`binaryExportIntents` 为当前调用和目标登记写入意图。
+  - [export-paths.ts](../../src/host/export-paths.ts) 为本地发布绑定 DSH 工作区的物理路径。`workspace-write` 模式使用策略指定的根目录。根目录内的目标按相对路径拼接到物理根目录，逐段通过 `lstat` 检查符号链接，再核对宿主解析的目标路径。重叠检查使用绑定后的路径，回执使用宿主提供的显示路径。
   - 全 UTF-8 文本导出直接经 `ctx.fs.writeText` 发布（支持非 `LocalFileSystem` 远程工作区）；含二进制文件时要求 `LocalFileSystem` 并经 `host/binary-publication.ts` 同目录暂存与排他硬链接发布。未提交前失败回滚本次创建的文件与目录，无法清完时在错误 DTO 的 `residualPath` 记录残留路径。
   - 导出遵守所选内容版本且不消费别名上的内容变化提示；返回值遵循 `export.schema.json`（`schemaVersion: 6`）。目录模式文本回执（`presentation/export.ts`）在首行给出一次目标目录绝对路径，目录内的主文件、其余文件、`assets` 与 `evidence` 使用相对路径并排除已在 `Main file` 列出的入口文件，外部目录路径保留绝对路径。资产和证据的补充提示依据调用时的目标类型生成。显式文件目标使用目录路径，目录及托管目标使用布尔值。有证据目录时回执列出相关证据文件，同一文件只列一次。
 

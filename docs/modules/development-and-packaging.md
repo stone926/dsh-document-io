@@ -16,6 +16,12 @@
 - 开发与生产构建通过 esbuild 将 [client/index.ts](../../src/client/index.ts) 打包为 `dist/client.js`，通过 `exports["./client"]` 和 `dsh.client` 登记为 Web 模块。DSH 的浏览器模块加载器提供 React，开发监听模式同步重建浏览器模块。
 - `build` / `build:prod` 输出独立生产包到 `.local/production/package`（esbuild 以 ESM 代码分割打包 Host、CLI 及 5 个 Worker，公共模块提取到 `dist/chunks/`，第三方依赖保持 external，附 `build-manifest.json`）；source map 与 metafile 保存在 `maps/` 中，不打入发布 tarball。
 
+## 跨平台验证
+
+- [check.yml](../../.github/workflows/check.yml) 在 Windows、Ubuntu 和 macOS 上使用 Node 24 验证类型、构建、单元测试和安装包。Ubuntu 另有 Node 22 兼容性作业及独立的 PDFium 读图和文本测试。
+- [test-package.mjs](../../scripts/test-package.mjs) 在系统临时目录的真实路径下建立隔离安装目录。原生模块位置、安装边界和清理范围共用这一物理路径。npm 请求的超时为 20 秒，临时网络错误可重试一次。
+- [supervisor.test.js](../../test/supervisor.test.js) 在子进程报告进程号后推进超时时钟，按空闲期限触发回收并等待停止操作完成。[pdfium-public-reading.test.js](../../test/pdfium-public-reading.test.js) 分别核对 PDFium 原生字符范围和文档 `ActualText` 声明的逻辑字符范围。
+
 ## 常用验证命令
 
 | 命令 | 作用 |

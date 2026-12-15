@@ -22,7 +22,7 @@ async function fixture(t) {
   const child = join(root, 'fixture.mjs');
   async function run(source, officeRoot) {
     await writeFile(child, source);
-    const result = spawnSync(process.execPath, [runner, '--test', child], {
+    const result = spawnSync(process.execPath, [runner, '--test', '--test-reporter=tap', child], {
       cwd: root, encoding: 'utf8', windowsHide: true,
       env: { ...env, DSH_DOCUMENT_TEST_TEMP_ROOT: officeRoot },
     });

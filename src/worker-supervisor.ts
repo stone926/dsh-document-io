@@ -1,9 +1,9 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { DocumentError, aborted, abortError } from './errors.js';
 import { IdleTimer, NodeDocumentJobs } from './node-document-jobs.js';
+import { terminateWorker } from './worker-termination.js';
 import { WORKER_REQUEST_TIMEOUT_MS } from './worker-types.js';
 import type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOptions, WorkerResult } from './worker-types.js';
 export type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOptions, WorkerResult } from './worker-types.js';
@@ -260,30 +260,7 @@ export class WorkerSupervisor implements WorkerClient {
     if (this.stopping) return this.stopping;
     const child = this.child;
     if (!child) return;
-    this.stopping = (async () => {
-      if (!child.pid) return;
-      const alreadyExited = child.exitCode !== null || child.signalCode !== null;
-      const exited = alreadyExited ? Promise.resolve() : once(child, 'exit').catch(() => {});
-      if (process.platform === 'win32' && this.launch.windowsProcessTree === false) {
-        if (!alreadyExited) child.kill();
-      } else if (process.platform === 'win32') {
-        if (alreadyExited) return;
-        await new Promise<void>(resolveKill => {
-          const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-          const timer = setTimeout(() => { killer.kill(); child.kill(); resolveKill(); }, 5000);
-          killer.once('error', () => { clearTimeout(timer); child.kill(); resolveKill(); });
-          killer.once('exit', code => { clearTimeout(timer); if (code !== 0 && child.exitCode === null) child.kill(); resolveKill(); });
-        });
-      } else {
-        try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
-      }
-      let deadline: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([exited, new Promise((_, reject) => {
-          deadline = setTimeout(() => reject(new DocumentError('DOCUMENT_PROCESS_CLEANUP_FAILED', 'Owned worker did not exit after termination; its private artifacts were retained for cleanup.')), 10000);
-        })]);
-      } finally { clearTimeout(deadline); }
-    })();
+    this.stopping = terminateWorker(child, this.launch.windowsProcessTree);
     try {
       await this.stopping;
       if (this.child === child) { this.child = null; this.generation++; }

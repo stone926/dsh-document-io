@@ -3,12 +3,11 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { copyFile, mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fixtureWorkbook } from './fixture-workbook.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const scratch = resolve(tmpdir());
 const npmCli = process.env.npm_execpath;
 const require = createRequire(import.meta.url);
 if (!npmCli || !/npm-cli\.(?:js|cjs)$/.test(npmCli)) throw new Error('Run this check with npm run test:package -- [tarball]');
@@ -21,9 +20,15 @@ function node(args, cwd, env = process.env) {
   assert.equal(result.status, 0, [result.stdout, result.stderr].filter(Boolean).join('\n') || 'Package check failed');
   return result.stdout;
 }
-const npm = (args, cwd = root) => node([npmCli, '--cache', process.env.DSH_DOCUMENT_TEST_NPM_CACHE || join(directory, 'npm-cache'), '--fetch-retries=0', '--fetch-timeout=20000', ...args], cwd);
+const npm = (args, cwd = root) => node([
+  npmCli, '--cache', process.env.DSH_DOCUMENT_TEST_NPM_CACHE || join(directory, 'npm-cache'),
+  '--fetch-retries=1', '--fetch-retry-mintimeout=1000', '--fetch-timeout=20000', ...args,
+], cwd);
 const sourceManifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-await mkdir(scratch, { recursive: true });
+const tempRoot = resolve(tmpdir());
+await mkdir(tempRoot, { recursive: true });
+// Native modules in require.cache and child process.cwd() use physical paths.
+const scratch = await realpath(tempRoot);
 const directory = await mkdtemp(join(scratch, 'docio-package-test-'));
 try {
   let tarball;
