@@ -51,7 +51,8 @@ const modules = {
 export async function hashDistModules(hash: Hash, backend: keyof typeof modules, root = distRoot): Promise<void> {
   // Ebook health requires a readable worker even when there are no separate modules.
   const candidates = new Set<string>(backend === 'ebook' ? ['ebook-worker.js'] : []);
-  for await (const file of glob(modules[backend].map(pattern => pattern + '.js'), { cwd: root })) {
+  const patterns = [...modules[backend].map(pattern => pattern + '.js'), 'chunks/*.js'];
+  for await (const file of glob(patterns, { cwd: root })) {
     candidates.add(file.split(sep).join('/'));
   }
   const ordered = [...candidates].sort();

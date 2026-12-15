@@ -7,7 +7,7 @@
 | 插件注册与统一配置 | [index.ts](../../src/index.ts)、[config.ts](../../src/config.ts) | [config.test.js](../../test/config.test.js)、[types/host-config.ts](../../test/types/host-config.ts) |
 | 作用域挂载、只读注册表与变更保护 | [host/mount.ts](../../src/host/mount.ts)、[tool-registry.ts](../../src/tool-registry.ts)、[host/mutation-guard.ts](../../src/host/mutation-guard.ts) | [adapter.test.js](../../test/adapter.test.js) |
 | 工具入口、参数与来源授权 | [host/read-tool.ts](../../src/host/read-tool.ts)、[host/image-tool.ts](../../src/host/image-tool.ts)、[host/export-tool.ts](../../src/host/export-tool.ts)、[host/request.ts](../../src/host/request.ts)、[host/source.ts](../../src/host/source.ts)、[host/session-disclosure.ts](../../src/host/session-disclosure.ts) | [host-contract.test.js](../../test/host-contract.test.js)、[session-disclosure.test.js](../../test/session-disclosure.test.js) |
-| 展示规划、渲染与合同 | [presentation/](../../src/presentation/window.ts)、[resource-uri.ts](../../src/resource-uri.ts)、[contracts.ts](../../src/contracts.ts)、[contracts/](../../src/contracts/read-v5.schema.json) | [host-errors.test.js](../../test/host-errors.test.js)、[presentation-escape.test.js](../../test/presentation-escape.test.js)、[export-contract.test.js](../../test/export-contract.test.js) |
+| 展示规划、渲染与合同 | [presentation/](../../src/presentation/window.ts)、[resource-uri.ts](../../src/resource-uri.ts)、[contracts.ts](../../src/contracts.ts)、[contracts/](../../src/contracts/read.schema.json) | [host-errors.test.js](../../test/host-errors.test.js)、[presentation-escape.test.js](../../test/presentation-escape.test.js)、[export-contract.test.js](../../test/export-contract.test.js) |
 
 ## 配置页面与运行时更新
 
@@ -42,7 +42,7 @@
 
 `read_image` 与 `export` 使用独立的 `sheet`、闭合 `range` 和 `dpi` 参数。`read_image` 的文档选择经适配后使用同一渲染管线。
 
-- `read` 的输入由 [read-arguments-v6.schema.json](../../src/contracts/read-arguments-v6.schema.json) 描述。普通文本、有限或不连续行集合、多叶、动态工作表选区、正则、字段过滤及前后文走 `schemaVersion: 6` 的 `docio-view` 分组合同（[view/contract.ts](../../src/view/contract.ts)）。每组含可独立读取的 `file_path`、`totalLines`、`lines` 和 `notes`。可选 `part` 记录单元种类、编号、总数、标签及选区。视图级 `notes` 保存当前窗口跨组共享的注记。搜索结果保存规范化的 `find` 参数，标题标明正则增强和工作簿字段。`window.next` 为完整参数对象或 `null`。单组结果投影到宿主阅读卡片，普通文件保留语言提示。
+- `read` 的输入由 [read-arguments.schema.json](../../src/contracts/read-arguments.schema.json) 描述。普通文本、有限或不连续行集合、多叶、动态工作表选区、正则、字段过滤及前后文走 `schemaVersion: 6` 的 `docio-view` 分组合同（[view/contract.ts](../../src/view/contract.ts)）。每组含可独立读取的 `file_path`、`totalLines`、`lines` 和 `notes`。可选 `part` 记录单元种类、编号、总数、标签及选区。视图级 `notes` 保存当前窗口跨组共享的注记。搜索结果保存规范化的 `find` 参数，标题标明正则增强和工作簿字段。`window.next` 为完整参数对象或 `null`。单组结果投影到宿主阅读卡片，普通文件保留语言提示。
 - `read` / `read_image` 的紧凑单叶和图片结果包含 `schemaVersion: 5` 的 `docio-text`、`docio-search`、`docio-outline` 或 `docio-image`（含不带尾斜线的 `root`、`images[]` 数组、可选 `explore` 文档级入口、`documentDisclosure: "compact"`、`sheetReorderedNote` 及可选 `dpi`/`unitTotal`），由 `contracts.ts` 在执行返回前、渲染前和元数据投影时校验结构与字段不变量；`export` 返回值为 `schemaVersion: 6` 的 `docio-export`（按 `delivery: "file" | "directory"` 区分单文件与目录交付，按需附 `assets` 与 `evidence` 摘要）。参数说明集中在 `presentation/guidance.ts`。
 - [read-card.ts](../../src/presentation/read-card.ts) 将 `docio-view` 的各组投影为 DSH 阅读卡片的 `offset`、`lines` 和 `totalLines`。组内行号加上前面各组的总行数，保留稀疏选区的间隔。多组首行按需补页、幻灯片或工作表选区标记。`meta.docio.groups` 和交付模型的文本保留每组的局部行号。
 - [client/index.ts](../../src/client/index.ts) 在 `tool.call.images` 声明存续期间注册 `tool.call.toolview` 的 `read` 项。原生文本行使用卡片元数据，回放仅有分组数据的记录时按同一规则还原窗口。成功且含图片块的记录在展示副本中使用 `read_image` 调用名，由原生图片行校验附件，通过 `conversation.images.content` 和会话提供的加载器展示。会话记录保持原调用名。

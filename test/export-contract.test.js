@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { zipSync, strToU8 } from 'fflate';
 import sharp from 'sharp';
-import { exportArgumentsV6Schema, exportV6Schema } from '../dist/contracts.js';
+import { exportArgumentsSchema, exportSchema } from '../dist/contracts.js';
 import { publishExport } from '../dist/host/export-publisher.js';
 import { classifyOutputPath, validateExportOptions } from '../dist/export/plan.js';
 import { portableResource } from '../dist/portable-export.js';
@@ -98,8 +98,8 @@ function makeXlsx({ cachedB1 = '10' } = {}) {
 }
 
 test('v6 schemas satisfy DSH supported JSON Schema and output path classification follows exact rules', () => {
-  assertSupportedJsonSchema(exportArgumentsV6Schema);
-  assertSupportedJsonSchema(exportV6Schema);
+  assertSupportedJsonSchema(exportArgumentsSchema);
+  assertSupportedJsonSchema(exportSchema);
 
   assert.equal(classifyOutputPath('spec.md/', 'markdown', 'docx'), 'directory');
   assert.equal(classifyOutputPath('spec.md\\', 'markdown', 'docx'), 'directory');
@@ -147,7 +147,7 @@ test('single-file and directory exports enforce three-layer separation, clean bo
 
   const cleanSingle = await h.call('export', { file_path: 'spec.docx', format: 'markdown', output: 'docs/spec.md' });
   assert.equal(cleanSingle.isError, false, JSON.stringify(cleanSingle.error));
-  assert.deepEqual(validateJsonSchemaValue(exportV6Schema, cleanSingle.value), []);
+  assert.deepEqual(validateJsonSchemaValue(exportSchema, cleanSingle.value), []);
   assert.equal(cleanSingle.value.delivery, 'file');
   assert.equal(cleanSingle.value.assets, undefined);
   assert.equal(cleanSingle.value.evidence, undefined);
@@ -166,7 +166,7 @@ test('single-file and directory exports enforce three-layer separation, clean bo
     evidence: 'audit/spec-ev',
   });
   assert.equal(separated.isError, false, JSON.stringify(separated.error));
-  assert.deepEqual(validateJsonSchemaValue(exportV6Schema, separated.value), []);
+  assert.deepEqual(validateJsonSchemaValue(exportSchema, separated.value), []);
   assert.equal(separated.value.delivery, 'file');
   assert.deepEqual(await readdir(join(h.directory, 'out/spec-media')), ['image-001.png']);
   const linkedBody = await readFile(join(h.directory, 'out/spec.md'), 'utf8');
@@ -230,7 +230,7 @@ test('single-file and directory exports enforce three-layer separation, clean bo
 
   const dirWithEvidence = await h.call('export', { file_path: 'two-pages.pdf', format: 'png', output: 'pages-ev', evidence: true });
   assert.equal(dirWithEvidence.isError, false, JSON.stringify(dirWithEvidence.error));
-  assert.deepEqual(validateJsonSchemaValue(exportV6Schema, dirWithEvidence.value), []);
+  assert.deepEqual(validateJsonSchemaValue(exportSchema, dirWithEvidence.value), []);
   assert.deepEqual((await readdir(join(h.directory, 'pages-ev'))).sort(), ['evidence', 'page-0001.png', 'page-0002.png']);
   assert.ok((await readdir(join(h.directory, 'pages-ev/evidence'))).includes('manifest.json'));
 

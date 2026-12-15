@@ -92,7 +92,10 @@ test('production build is independent of dist, emits a closed package, and prote
     const shippedFiles = await treeHashes(packageRoot);
     const jsFiles = [...shippedFiles.keys()].filter(name => name.endsWith('.js'));
     const entryNames = ['cli', 'client', 'ebook-worker', 'index', 'office-worker', 'pdf-worker', 'word-worker', 'xlsx-worker'];
-    assert.deepEqual(jsFiles.sort(), entryNames.map(name => `dist/${name}.js`));
+    const entryJs = jsFiles.filter(name => !name.startsWith('dist/chunks/'));
+    const chunkJs = jsFiles.filter(name => name.startsWith('dist/chunks/'));
+    assert.deepEqual(entryJs.sort(), entryNames.map(name => `dist/${name}.js`));
+    assert.ok(chunkJs.length > 0 && chunkJs.every(name => /^dist\/chunks\/[A-Za-z0-9._-]+\.js$/.test(name)));
     assert.ok(shippedFiles.has('dist/index.d.ts'));
     assert.ok(shippedFiles.has('dist/cli.d.ts'));
     const shippedManifest = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
@@ -110,25 +113,30 @@ test('production build is independent of dist, emits a closed package, and prote
     const metafile = JSON.parse(await readFile(join(production, 'bundle-metafile.json'), 'utf8'));
     assert.deepEqual(Object.keys(metafile.inputs).sort(), Object.keys(metafile.inputs).filter(name => name.startsWith('src/')).sort());
     assert.ok(Object.keys(metafile.inputs).length > 0);
+    const outputKeys = new Set(Object.keys(metafile.outputs));
     for (const [name, info] of Object.entries(metafile.outputs)) {
       if (name.endsWith('.js')) assert.ok(jsFiles.includes(name.replace(/^package\//, '')), name);
       for (const imported of info.imports) {
-        assert.equal(imported.external, true, `${name}: ${imported.path}`);
+        if (!imported.external) {
+          assert.ok(outputKeys.has(imported.path) && imported.path.includes('/dist/chunks/'), `${name}: ${imported.path}`);
+          continue;
+        }
         assert.doesNotMatch(imported.path, /^@deepseek-ai\/libreoffice-kit(?:$|[-/])/);
       }
     }
     const packageBundleNames = Object.keys(manifest.bundles).filter(name => name.endsWith('.js')).sort();
-    assert.deepEqual(packageBundleNames, jsFiles.map(name => `package/${name}`));
-    assert.deepEqual(manifest.sourceMaps.map(item => item.path).sort(), entryNames.map(name => `maps/${name}.js.map`));
+    assert.deepEqual(packageBundleNames, jsFiles.map(name => `package/${name}`).sort());
+    const expectedMaps = jsFiles.map(name => `maps/${name.slice('dist/'.length)}.map`).sort();
+    assert.deepEqual(manifest.sourceMaps.map(item => item.path).sort(), expectedMaps);
     for (const entry of manifest.sourceMaps) {
       const bytes = await readFile(join(production, entry.path));
       assert.equal(sha256(bytes), entry.sha256, `${entry.path} hash`);
       assert.equal(bytes.length, entry.size, `${entry.path} size`);
       const map = JSON.parse(bytes.toString('utf8'));
       assert.equal(map.sourceRoot, '');
-      assert.ok(map.sources.length > 0);
+      if (!entry.path.startsWith('maps/chunks/')) assert.ok(map.sources.length > 0, `${entry.path} sources`);
       assert.ok(map.sources.every(source => source.startsWith('src/')), `${entry.path} sources`);
-      assert.equal(map.sources.length, map.sourcesContent.length);
+      assert.equal(map.sources.length, (map.sourcesContent ?? []).length);
     }
 
     const arbitraryCwd = join(temporaryParent, 'unrelated-cwd');

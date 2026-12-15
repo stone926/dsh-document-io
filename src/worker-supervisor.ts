@@ -2,21 +2,26 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
-import { DocumentError, aborted, abortError, workerTimeoutError } from './errors.js';
+import { DocumentError, aborted, abortError } from './errors.js';
+import { IdleTimer, NodeDocumentJobs } from './node-document-jobs.js';
 import { WORKER_REQUEST_TIMEOUT_MS } from './worker-types.js';
 import type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOptions, WorkerResult } from './worker-types.js';
 export type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOptions, WorkerResult } from './worker-types.js';
+
 interface SupervisorOptions { root: string; maxQueuedJobs?: number; idleMs?: number }
 interface WorkerLaunch { windowsProcessTree?: boolean; executable: string; args: string[]; cwd: string; startupMessage?: string }
-interface QueueItem {
-  op: WorkerOperation; data: WorkerRequestData; signal?: AbortSignal;
-  resolve: (value: WorkerResult) => void; reject: (reason: unknown) => void; id: string;
-  cancel: () => void; timer?: ReturnType<typeof setTimeout>; settling?: boolean;
+interface ActiveRequest {
+  op: WorkerOperation;
+  id: string;
+  resolve: (value: WorkerResult) => void;
+  reject: (reason: unknown) => void;
+  settling?: boolean;
 }
+
 function isRecord(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value); }
 const WORKER_SENTENCE_CAP = 300;
 const WORKER_FAILURE_SENTENCE = 'Document worker reported a failure.';
-const WORKER_SENTENCE_CONTROL = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/u;
+const WORKER_SENTENCE_CONTROL = /[\u0000-\u001F\u007F-\u009F\u{2028}\u{2029}]/u;
 function isWorkerSentence(message: string): boolean {
   return message.length > 0 && message.length <= WORKER_SENTENCE_CAP && !WORKER_SENTENCE_CONTROL.test(message);
 }
@@ -54,7 +59,6 @@ function readResult(value: unknown): WorkerResult {
   return value as WorkerResult;
 }
 
-
 const MAX_MESSAGE_BYTES = 64 * 1024;
 const IDLE_MS = 120_000;
 export const WORKER_PROTOCOL_VERSION = 3;
@@ -77,54 +81,93 @@ export class WorkerSupervisor implements WorkerClient {
   launch: WorkerLaunch;
   maxQueuedJobs: number;
   idleMs: number;
-  queue: QueueItem[] = [];
-  current: QueueItem | null = null;
+  current: ActiveRequest | null = null;
   child: ChildProcessWithoutNullStreams | null = null;
   closed = false;
   stopping: Promise<void> | null = null;
   failure: Promise<void> | null = null;
   cleanupFailure: unknown = null;
-  private idle?: ReturnType<typeof setTimeout>;
+  private readonly jobs: NodeDocumentJobs;
+  private readonly idleTimer = new IdleTimer();
+
   constructor({ root, maxQueuedJobs = 32, idleMs = IDLE_MS }: SupervisorOptions, launch: WorkerLaunch) {
     this.root = root;
     this.launch = launch;
     this.maxQueuedJobs = maxQueuedJobs;
     this.idleMs = idleMs;
-    this.queue = [];
-    this.current = null;
-    this.child = null;
-    this.closed = false;
-    this.stopping = null;
-    this.failure = null;
-    this.cleanupFailure = null;
+    this.jobs = new NodeDocumentJobs(maxQueuedJobs, {
+      busyMessage: 'Document queue is full; retry after current work finishes.',
+    });
   }
 
-  request(op: WorkerOperation, data: WorkerRequestData = {}, { signal, timeoutMs = WORKER_REQUEST_TIMEOUT_MS }: WorkerRequestOptions = {}): Promise<WorkerResult> {
+  get isIdle(): boolean {
+    return !this.current && this.jobs.idle;
+  }
+
+  request(
+    op: WorkerOperation,
+    data: WorkerRequestData = {},
+    { signal, timeoutMs = WORKER_REQUEST_TIMEOUT_MS }: WorkerRequestOptions = {},
+  ): Promise<WorkerResult> {
     try {
       aborted(signal);
       if (this.cleanupFailure) throw this.cleanupFailure;
       if (this.closed) throw abortError();
-      if (this.current && this.queue.length >= this.maxQueuedJobs) {
-        throw new DocumentError('DOCUMENT_BUSY', 'Document queue is full; retry after current work finishes.', { retryable: true });
-      }
-    } catch (error) { return Promise.reject(error); }
-    return new Promise((resolveRequest, reject) => {
-      const item: QueueItem = { op, data, signal, resolve: resolveRequest, reject, id: randomUUID(), cancel: () => {} };
-      const interrupt = (error: DocumentError) => {
-        if (item === this.current) { void this.failCurrent(error); return; }
-        const index = this.queue.indexOf(item);
-        if (index < 0) return;
-        this.queue.splice(index, 1);
-        clearTimeout(item.timer);
-        signal?.removeEventListener('abort', item.cancel);
-        reject(error);
-      };
-      item.cancel = () => interrupt(abortError());
-      item.timer = setTimeout(() => interrupt(workerTimeoutError()), timeoutMs);
-      signal?.addEventListener('abort', item.cancel, { once: true });
-      this.queue.push(item);
-      void this.drain();
-    });
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return this.jobs.run(async jobSignal => {
+      if (this.cleanupFailure) throw this.cleanupFailure;
+      if (this.closed) throw abortError();
+      if (this.stopping) await this.stopping.catch(() => {});
+      if (this.cleanupFailure) throw this.cleanupFailure;
+      if (this.closed) throw abortError();
+      if (jobSignal.aborted) throw jobSignal.reason;
+
+      this.idleTimer.cancel();
+      return await new Promise<WorkerResult>((resolveRequest, rejectRequest) => {
+        const item: ActiveRequest = { op, id: randomUUID(), resolve: resolveRequest, reject: rejectRequest };
+        this.current = item;
+        const onAbort = () => {
+          if (item === this.current && !item.settling) {
+            void this.failCurrent(jobSignal.reason ?? abortError());
+          }
+        };
+        const finishWithCleanup = (error: unknown, result?: WorkerResult) => {
+          jobSignal.removeEventListener('abort', onAbort);
+          if (error) rejectRequest(error);
+          else if (result) resolveRequest(result);
+        };
+        item.resolve = result => finishWithCleanup(null, result);
+        item.reject = error => finishWithCleanup(error);
+        jobSignal.addEventListener('abort', onAbort, { once: true });
+
+        void (async () => {
+          try {
+            await this.start();
+            if (item !== this.current || item.settling) return;
+            if (jobSignal.aborted) {
+              await this.failCurrent(jobSignal.reason ?? abortError());
+              return;
+            }
+            const message = JSON.stringify({ ...data, id: item.id, protocolVersion: WORKER_PROTOCOL_VERSION, op });
+            if (Buffer.byteLength(message) > MAX_MESSAGE_BYTES) {
+              throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker request exceeded protocol budget.');
+            }
+            if (!this.child) throw new Error('Worker missing after start');
+            this.child.stdin.write(message + '\n');
+          } catch (error) {
+            if (item === this.current && !item.settling) {
+              await this.failCurrent(
+                error instanceof DocumentError
+                  ? error
+                  : new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', this.launch.startupMessage ?? 'Document worker could not start. Run docio doctor.'),
+              );
+            }
+          }
+        })();
+      });
+    }, { signal, timeoutMs });
   }
 
   async start() {
@@ -143,7 +186,7 @@ export class WorkerSupervisor implements WorkerClient {
       if (!owned()) return;
       buffer = Buffer.concat([buffer, chunk]);
       if (buffer.length > MAX_MESSAGE_BYTES) {
-        this.failCurrent(new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker response exceeded protocol budget.'));
+        void this.failCurrent(new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker response exceeded protocol budget.'));
         return;
       }
       let newline;
@@ -164,7 +207,7 @@ export class WorkerSupervisor implements WorkerClient {
             else this.finish(item, error);
           } else this.finish(item, null, readResult(message.result));
         } catch {
-          this.failCurrent(new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker sent an invalid protocol response.'));
+          void this.failCurrent(new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker sent an invalid protocol response.'));
         }
       }
     });
@@ -181,45 +224,20 @@ export class WorkerSupervisor implements WorkerClient {
     });
   }
 
-  async drain(): Promise<void> {
-    if (this.current || this.closed) return;
-    if (this.stopping) {
-      await this.stopping.catch(() => {});
-      return this.drain();
-    }
-    const item = this.queue.shift();
-    if (!item) {
-      this.stopWhenIdle();
-      return;
-    }
-    clearTimeout(this.idle);
-    this.current = item;
-    try {
-      await this.start();
-      if (item !== this.current || item.settling) return;
-      aborted(item.signal);
-      const message = JSON.stringify({ ...item.data, id: item.id, protocolVersion: WORKER_PROTOCOL_VERSION, op: item.op });
-      if (Buffer.byteLength(message) > MAX_MESSAGE_BYTES) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker request exceeded protocol budget.');
-      if (!this.child) throw new Error('Worker missing after start');
-      this.child.stdin.write(message + '\n');
-    } catch (error) {
-      if (item === this.current && !item.settling) await this.failCurrent(error instanceof DocumentError ? error : new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', this.launch.startupMessage ?? 'Document worker could not start. Run docio doctor.'));
-    }
-  }
-
-  finish(item: QueueItem, error: unknown, result?: WorkerResult) {
+  private finish(item: ActiveRequest, error: unknown, result?: WorkerResult) {
     if (item !== this.current) return;
-    clearTimeout(item.timer);
-    item.signal?.removeEventListener('abort', item.cancel);
     this.current = null;
-    if (error) item.reject(error); else if (result) item.resolve(result);
-    queueMicrotask(() => void this.drain());
+    if (error) item.reject(error);
+    else if (result) item.resolve(result);
+    if (!this.jobs.queuedCount && !this.closed) {
+      this.stopWhenIdle();
+    }
   }
 
   async failCurrent(error: unknown): Promise<void> {
     if (this.failure) return this.failure;
     const item = this.current;
-    if (item) { item.settling = true; clearTimeout(item.timer); }
+    if (item) item.settling = true;
     this.failure = (async () => {
       let failure = error;
       try { await this.stopProcess(); }
@@ -231,16 +249,14 @@ export class WorkerSupervisor implements WorkerClient {
   }
 
   private stopWhenIdle() {
-    clearTimeout(this.idle);
     if (!this.child) return;
-    this.idle = setTimeout(() => {
-      if (!this.current && !this.queue.length && !this.closed) void this.stopProcess().catch(() => {});
-    }, this.idleMs);
-    this.idle.unref();
+    this.idleTimer.arm(this.idleMs, () => {
+      if (this.isIdle && !this.closed) void this.stopProcess().catch(() => {});
+    });
   }
 
   async stopProcess(): Promise<void> {
-    clearTimeout(this.idle);
+    this.idleTimer.cancel();
     if (this.stopping) return this.stopping;
     const child = this.child;
     if (!child) return;
@@ -275,22 +291,14 @@ export class WorkerSupervisor implements WorkerClient {
     } catch (error) {
       this.cleanupFailure = error;
       this.closed = true;
-      for (const item of this.queue.splice(0)) {
-        clearTimeout(item.timer);
-        item.signal?.removeEventListener('abort', item.cancel);
-        item.reject(error);
-      }
+      this.jobs.abortPending(error);
       throw error;
     } finally { this.stopping = null; }
   }
 
   async dispose() {
     this.closed = true;
-    for (const item of this.queue.splice(0)) {
-      clearTimeout(item.timer);
-      item.signal?.removeEventListener('abort', item.cancel);
-      item.reject(abortError());
-    }
+    this.jobs.abortPending(abortError());
     if (this.current) await this.failCurrent(abortError()); else await this.stopProcess();
   }
 }

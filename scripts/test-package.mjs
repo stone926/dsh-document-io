@@ -82,17 +82,21 @@ try {
     return files.sort();
   }
   const files = await inventory(installed);
-  assert.deepEqual(files.filter(name => name.endsWith('.js')), ['dist/cli.js', 'dist/client.js', 'dist/ebook-worker.js', 'dist/index.js', 'dist/office-worker.js', 'dist/pdf-worker.js', 'dist/word-worker.js', 'dist/xlsx-worker.js']);
+  const jsFiles = files.filter(name => name.endsWith('.js'));
+  const entryJs = jsFiles.filter(name => !name.startsWith('dist/chunks/'));
+  const chunkJs = jsFiles.filter(name => name.startsWith('dist/chunks/'));
+  assert.deepEqual(entryJs, ['dist/cli.js', 'dist/client.js', 'dist/ebook-worker.js', 'dist/index.js', 'dist/office-worker.js', 'dist/pdf-worker.js', 'dist/word-worker.js', 'dist/xlsx-worker.js']);
+  assert.ok(chunkJs.length > 0 && chunkJs.every(name => /^dist\/chunks\/[A-Za-z0-9._-]+\.js$/.test(name)), 'Expected shared production ESM chunks under dist/chunks/');
   for (const needed of [
     'dist/index.d.ts', 'dist/cli.d.ts', 'dist/assets/symbol-maps.json', 'dist/assets/adobe-glyph-list.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
   ]) assert.ok(files.includes(needed), `Missing package file: ${needed}`);
   assert.ok(!files.some(name => name.startsWith('worker/') || /(?:\.py[co]?$|(?:pyproject\.toml|uv\.lock)$)/.test(name)));
   assert.deepEqual(files.filter(name => name.startsWith('dist/contracts/')), [
-    'dist/contracts/error-v5.schema.json',
-    'dist/contracts/export-arguments-v6.schema.json',
-    'dist/contracts/export-v6.schema.json',
-    'dist/contracts/read-arguments-v6.schema.json',
-    'dist/contracts/read-v5.schema.json',
+    'dist/contracts/error.schema.json',
+    'dist/contracts/export-arguments.schema.json',
+    'dist/contracts/export.schema.json',
+    'dist/contracts/read-arguments.schema.json',
+    'dist/contracts/read.schema.json',
   ]);
   assert.equal(files.some(name => /^(src|test|docs|node_modules|\.local|\.agents)\//.test(name) || /(?:^|\/)(?:\.env(?:\.|$)|__pycache__|\.venv|.*\.map$)/.test(name)), false, 'Development or private files entered the package');
   for (const name of ['scripts/build.mjs', 'scripts/test-package.mjs', 'scripts/test-runner.mjs', 'tsconfig.json']) assert.ok(!files.includes(name), `${name} should not be shipped`);

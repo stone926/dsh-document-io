@@ -100,7 +100,7 @@ try {
     }
     const result = await build({
       absWorkingDir: root, entryPoints: Object.fromEntries(nodeEntries.map(name => [name, `src/${name}.ts`])),
-      outdir: output, bundle: true, minify: true, keepNames: true, packages: 'external',
+      outdir: output, bundle: true, splitting: true, chunkNames: 'chunks/[name]-[hash]', minify: true, keepNames: true, packages: 'external',
 
       platform: 'node', format: 'esm', target: 'node22.19', charset: 'utf8',
       sourcemap: 'external', sourcesContent: true, metafile: true, legalComments: 'inline',
@@ -114,9 +114,16 @@ try {
       const inside = relative(await realpath(join(root, 'src')), resolvedInput);
       if (inside.startsWith('..') || isAbsolute(inside)) throw new Error('Bundled source escapes src');
     }
+    const outputKeys = new Set(Object.keys(result.metafile.outputs));
     for (const info of Object.values(result.metafile.outputs)) {
       for (const imported of info.imports) {
-        if (!imported.external) throw new Error(`Unexpected bundle import: ${imported.path}`);
+        if (!imported.external) {
+          const normalized = slash(imported.path);
+          if (!outputKeys.has(imported.path) || !normalized.includes('/dist/chunks/')) {
+            throw new Error(`Unexpected bundle import: ${imported.path}`);
+          }
+          continue;
+        }
         const name = imported.path.startsWith('@') ? imported.path.split('/').slice(0, 2).join('/') : imported.path.split('/')[0];
         if (!isBuiltin(imported.path) && !declared[name]) throw new Error(`Undeclared external: ${imported.path}`);
       }
@@ -131,19 +138,27 @@ try {
     for (const field of ['scripts', 'devDependencies', 'docioBuild']) delete shipped[field];
     await writeFile(join(packageRoot, 'package.json'), JSON.stringify(shipped, null, 2) + '\n');
     await mkdir(join(production, 'maps'));
-    for (const entry of bundleEntries) {
-      const file = join(output, `${entry}.js.map`);
+    const mapFiles = (await filesIn(output)).filter(name => name.endsWith('.js.map'));
+    for (const mapRel of mapFiles) {
+      const file = join(output, mapRel);
       const map = await json(file);
-      map.sources = map.sources.map(source => slash(relative(root, resolve(output, source))));
+      map.sources = map.sources.map(source => slash(relative(root, resolve(dirname(file), source))));
       map.sourceRoot = '';
-      await writeFile(join(production, 'maps', `${entry}.js.map`), JSON.stringify(map));
+      const target = join(production, 'maps', mapRel);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, JSON.stringify(map));
       await unlink(file);
     }
     const normalizedOutputs = Object.fromEntries(await Promise.all(Object.entries(result.metafile.outputs).map(async ([key, value]) => {
       const path = slash(relative(production, resolve(root, key)));
-      if (!path.endsWith('.map')) return [path, value];
-      const archivedPath = path.replace('package/dist/', 'maps/');
-      return [archivedPath, { ...value, bytes: (await readFile(join(production, archivedPath))).length }];
+      if (path.endsWith('.map')) {
+        const archivedPath = path.replace('package/dist/', 'maps/');
+        return [archivedPath, { ...value, bytes: (await readFile(join(production, archivedPath))).length }];
+      }
+      const imports = value.imports.map(imported => (
+        imported.external ? imported : { ...imported, path: slash(relative(production, resolve(root, imported.path))) }
+      ));
+      return [path, { ...value, imports }];
     })));
     await writeFile(join(production, 'bundle-metafile.json'), JSON.stringify({ ...result.metafile, outputs: normalizedOutputs }, null, 2) + '\n');
     const hostPeers = {};
@@ -161,7 +176,7 @@ try {
         peerDependencies: manifest.peerDependencies, peerDependenciesMeta: manifest.peerDependenciesMeta },
       hostPeers,
       bundles: Object.fromEntries(Object.entries(normalizedOutputs).filter(([name]) => !name.endsWith('.map'))),
-      sourceMaps: await inventory(production, bundleEntries.map(name => `maps/${name}.js.map`)),
+      sourceMaps: await inventory(production, mapFiles.map(name => `maps/${name}`)),
       audits: await inventory(production, ['bundle-metafile.json']),
     };
     await writeFile(join(production, 'build-manifest.json'), JSON.stringify(metadata, null, 2) + '\n');

@@ -9,7 +9,7 @@ import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai
 import { planWindow } from '../dist/presentation/window.js';
 import { renderExportText } from '../dist/presentation/export.js';
 import { docioImageContent } from '../dist/presentation/image.js';
-import { exportV6Schema, readV5Schema } from '../dist/contracts.js';
+import { exportSchema, readBaseSchema } from '../dist/contracts.js';
 import { DocumentError } from '../dist/errors.js';
 
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -194,7 +194,7 @@ test('mounted search and outline compose strict schema branches and use the nati
   assert.deepEqual(outline.lines.map(line => line.number), [1, 4]);
   assert.equal(outline.more, null);
   for (const value of [search, outline]) {
-    assert.equal(readV5Schema.oneOf.filter(branch => !validateJsonSchemaValue(branch, value).length).length, 1);
+    assert.equal(readBaseSchema.oneOf.filter(branch => !validateJsonSchemaValue(branch, value).length).length, 1);
     assert.equal(assertDocioRead(value), value);
   }
   for (const invalid of [
@@ -361,8 +361,8 @@ test('every format has exactly one wire-schema branch and a one-line envelope ar
     } });
     const args = { file_path: 'C:/work/a.' + format };
     const value = await h.definition.execute(args, { agent: h.agent });
-    assert.equal(readV5Schema.oneOf.filter(s => !validateJsonSchemaValue(s, value).length).length, 1, format);
-    assert.equal(readV5Schema.oneOf.filter(s => !validateJsonSchemaValue(s, {path: args.file_path, lines: []}).length).length, 0);
+    assert.equal(readBaseSchema.oneOf.filter(s => !validateJsonSchemaValue(s, value).length).length, 1, format);
+    assert.equal(readBaseSchema.oneOf.filter(s => !validateJsonSchemaValue(s, {path: args.file_path, lines: []}).length).length, 0);
     const before = structuredClone(value);
     const rendered = h.definition.output.render(args, value)[0].text;
     assert.equal(rendered.split('\n').filter(line => line === '</content>').length, 1);
@@ -437,7 +437,7 @@ test('image and export messages escape source boundaries and replay the committe
     }],
     notes: [],
   };
-  const branches = readV5Schema.oneOf.filter(branch => validateJsonSchemaValue(branch, image).length === 0);
+  const branches = readBaseSchema.oneOf.filter(branch => validateJsonSchemaValue(branch, image).length === 0);
   assert.equal(branches.length, 1);
   assertDocioRead(image);
   const rendered = docioImageContent(image)[0].text;
@@ -450,7 +450,7 @@ test('image and export messages escape source boundaries and replay the committe
   const value = { kind: 'docio-export', schemaVersion: 6, status: 'complete', delivery: 'directory', source: image.source, format: 'text',
     category: 'extract', selection: 'whole', representation: 'test', coverage: {selectedProcessingComplete:true, projectionComplete:true,
       assets:'not-requested',semanticQuality:'not-verified'}, directory, notes: [] };
-  assert.deepEqual(validateJsonSchemaValue(exportV6Schema, value), []);
+  assert.deepEqual(validateJsonSchemaValue(exportSchema, value), []);
   const lines = renderExportText(value).split('\n');
   assert.equal(lines.length, 3);
   assert.equal(lines[1], 'Main file: reading.txt');
@@ -460,7 +460,7 @@ test('image and export messages escape source boundaries and replay the committe
     category: 'convert', selection: 'docx to pdf', representation: 'office-converted-export-v2', pageCount: 4,
     file: { path: 'proposal.pdf', bytes: 142800, sha256: 'a'.repeat(64) },
     coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: 'not-applicable', semanticQuality: 'not-verified' }, notes: [] };
-  assert.deepEqual(validateJsonSchemaValue(exportV6Schema, fileValue), []);
+  assert.deepEqual(validateJsonSchemaValue(exportSchema, fileValue), []);
   assert.equal(renderExportText(fileValue), 'Exported pdf (4 pages, 142,800 bytes) to proposal.pdf');
   const visibilityNotes = [
     { code: 'WORKSHEET_HIDDEN_CONTENT', severity: 'info', scope: 'document', params: {
@@ -468,11 +468,11 @@ test('image and export messages escape source boundaries and replay the committe
     } },
     { code: 'SOURCE_SLIDE_HIDDEN', severity: 'info', scope: 'unit', unit: { kind: 'slide', index: 2 } },
   ];
-  assertSupportedJsonSchema(readV5Schema);
-  assertSupportedJsonSchema(exportV6Schema);
+  assertSupportedJsonSchema(readBaseSchema);
+  assertSupportedJsonSchema(exportSchema);
   for (const note of visibilityNotes) {
     assertDocioRead({ ...image, notes: [note] });
-    assert.deepEqual(validateJsonSchemaValue(exportV6Schema, { ...value, format: 'png', category: 'render', notes: [note] }), []);
+    assert.deepEqual(validateJsonSchemaValue(exportSchema, { ...value, format: 'png', category: 'render', notes: [note] }), []);
   }
 });
 

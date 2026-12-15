@@ -7,14 +7,14 @@
 | 配置单一真理源 | [src/config.ts](../../src/config.ts)（`Config`、`DEFAULT_CONFIG`、`resolveConfig`、`resolveWorkerHeapMb`） |
 | 构建与发布脚本 | [scripts/build.mjs](../../scripts/build.mjs)、[scripts/release.mjs](../../scripts/release.mjs)、[package.json](../../package.json) |
 | 注释与打包验收 | [scripts/test-package.mjs](../../scripts/test-package.mjs)、[scripts/test-release-install.mjs](../../scripts/test-release-install.mjs) |
-| 语料审计与CI | [test/audit-documents.mjs](../../test/audit-documents.mjs)、[test/manual-documents.mjs](../../test/manual-documents.mjs)、[test/audit-contracts.js](../../test/audit-contracts.js)、[.github/workflows/check.yml](../../.github/workflows/check.yml) |
+| 语料审计与CI | [test/audit-documents.mjs](../../test/audit-documents.mjs)、[test/manual-documents.mjs](../../test/manual-documents.mjs)、[test/audit-contracts.js](../../test/audit-contracts.js)、[.github/workflows/check.yml](../../.github/workflows/check.yml)、[.github/workflows/release.yml](../../.github/workflows/release.yml) |
 
 ## 构建与打包边界
 
 - 源码位于 `src/**/*.ts`（`strict`、`noUncheckedIndexedAccess`、ES2022、NodeNext ESM，源码 import 使用 `.js` 后缀）。
 - `build:dev` 通过 `tsc` 输出模块化 ESM、声明与 JSON 合同到 `dist/`。
 - 开发与生产构建通过 esbuild 将 [client/index.ts](../../src/client/index.ts) 打包为 `dist/client.js`，通过 `exports["./client"]` 和 `dsh.client` 登记为 Web 模块。DSH 的浏览器模块加载器提供 React，开发监听模式同步重建浏览器模块。
-- `build` / `build:prod` 输出独立生产包到 `.local/production/package`（esbuild 独立打包 Host、CLI 及 5 个 Worker，第三方依赖保持 external，附 `build-manifest.json`）；source map 与 metafile 保存在 `maps/` 中，不打入发布 tarball。
+- `build` / `build:prod` 输出独立生产包到 `.local/production/package`（esbuild 以 ESM 代码分割打包 Host、CLI 及 5 个 Worker，公共模块提取到 `dist/chunks/`，第三方依赖保持 external，附 `build-manifest.json`）；source map 与 metafile 保存在 `maps/` 中，不打入发布 tarball。
 
 ## 常用验证命令
 

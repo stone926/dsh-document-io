@@ -12,7 +12,7 @@ import type { Selection } from '../service-types.js';
 import { MAX_TOOL_RENDER_DPI, MIN_RENDER_DPI, validToolDpi, type AdapterCaps } from '../config.js';
 import { imageSpec, imageView } from '../view/image-spec.js';
 import { parsePageSelection, type PageSelection } from '../view/pages.js';
-import { readArgumentsV6 } from './schemas.js';
+import { readArguments } from './schemas.js';
 import { documentFormat, IMAGE_EXTENSIONS, looksLikeDocioPath } from './source.js';
 import { quote } from '../presentation/escape.js';
 import { HostDocumentError } from './errors.js';
@@ -140,7 +140,7 @@ function parseView(view: unknown = 'auto') {
 }
 
 export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest {
-  const rawArgs = requireArguments<TextQuery>(input, readArgumentsV6.properties);
+  const rawArgs = requireArguments<TextQuery>(input, readArguments.properties);
   validatePath(rawArgs.file_path);
   const { kind: view, dpi } = parseView(rawArgs.view);
   if (rawArgs.recalculate !== undefined && typeof rawArgs.recalculate !== 'boolean') {

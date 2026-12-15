@@ -235,7 +235,8 @@ test('sequential PDF operations reuse a warm process while overlapping lanes rem
   const calls = [];
   const blocked = Promise.withResolvers();
   const fake = name => ({
-    child: null, queue: [], current: null, generation: 0,
+    child: null, current: null, generation: 0,
+    get isIdle() { return !this.current; },
     async request(op) {
       if (!this.child) { this.child = { exitCode: null, signalCode: null }; this.generation++; }
       calls.push(`${name}:${op}`);
@@ -267,8 +268,8 @@ test('sequential PDF operations reuse a warm process while overlapping lanes rem
 test('overlapping idle PDF release requests share the in-progress shutdown', async () => {
   const stopped = Promise.withResolvers();
   let stopCalls = 0, secondReleased = false;
-  const worker = { child: {}, queue: [], stopProcess() { stopCalls++; return this.stopping = stopped.promise; } };
-  const shared = sharePdfWorkers(worker, { child: null });
+  const worker = { child: {}, isIdle: true, stopProcess() { stopCalls++; return this.stopping = stopped.promise; } };
+  const shared = sharePdfWorkers(worker, { child: null, isIdle: true });
   const first = shared.releaseIdle();
   const second = shared.releaseIdle().then(() => { secondReleased = true; });
   await new Promise(resolve => setImmediate(resolve));

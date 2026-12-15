@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { FsError } from '@deepseek-ai/dsh-fs';
 import { HarnessError } from '@deepseek-ai/dsh-llm';
 import { assertSupportedJsonSchema, ToolArgsError, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
-import { errorV5Schema } from '../dist/contracts.js';
+import { errorSchema } from '../dist/contracts.js';
 import { DocumentError } from '../dist/errors.js';
 import { errorDiagnostic, HostDocumentError, noteResidualExport, toHostError } from '../dist/host/errors.js';
 import { createExportDefinition } from '../dist/host/export-tool.js';
@@ -274,7 +274,7 @@ test('an incomplete export is announced without its directory, which stays on th
   assert.equal(host.details.residualPath, directory);
   assert.equal(host.diagnosticDTO.message, 'Source changed; read it again');
   assert.equal(toHostError(host), host);
-  assert.deepEqual(validateJsonSchemaValue(errorV5Schema, host.diagnosticDTO), []);
+  assert.deepEqual(validateJsonSchemaValue(errorSchema, host.diagnosticDTO), []);
 
   const busy = new HostDocumentError('DOCUMENT_BUSY', 'Parser temporarily busy', { retryClass: 'after-capacity' });
   noteResidualExport(busy, directory);
@@ -402,7 +402,7 @@ test('service errors with a document code keep their structure and lose it from 
 });
 
 test('the error diagnostic DTO conforms to the error schema', () => {
-  assertSupportedJsonSchema(errorV5Schema);
+  assertSupportedJsonSchema(errorSchema);
   const errors = [
     new HostDocumentError('INVALID_ARGS', 'offset must be a positive integer'),
     new HostDocumentError('DOCUMENT_SETUP_REQUIRED', 'Prepare the document environment.', { requiresUserAction: true }),
@@ -428,18 +428,18 @@ test('the error diagnostic DTO conforms to the error schema', () => {
   ];
   const categories = new Set();
   for (const error of errors.filter(candidate => candidate instanceof HostDocumentError)) {
-    assert.deepEqual(validateJsonSchemaValue(errorV5Schema, error.diagnosticDTO), [], error.code);
-    assert.deepEqual(validateJsonSchemaValue(errorV5Schema, JSON.parse(JSON.stringify(error.details))), []);
+    assert.deepEqual(validateJsonSchemaValue(errorSchema, error.diagnosticDTO), [], error.code);
+    assert.deepEqual(validateJsonSchemaValue(errorSchema, JSON.parse(JSON.stringify(error.details))), []);
     categories.add(error.diagnosticDTO.category);
   }
-  assert.deepEqual(validateJsonSchemaValue(errorV5Schema, errorDiagnostic('FS_ABORTED', 'cancelled')), []);
+  assert.deepEqual(validateJsonSchemaValue(errorSchema, errorDiagnostic('FS_ABORTED', 'cancelled')), []);
   assert.deepEqual(
     [...categories].sort(),
     ['busy', 'capability', 'conversion', 'input', 'permission', 'policy', 'resource', 'write'],
   );
   assert.equal(errors[2].diagnosticDTO.diagnostic, 'parser-queue-full');
   assert.equal(Object.hasOwn(errors[6].diagnosticDTO, 'diagnostic'), false);
-  assert.notDeepEqual(validateJsonSchemaValue(errorV5Schema, { ...errors[0].diagnosticDTO, extra: true }), []);
+  assert.notDeepEqual(validateJsonSchemaValue(errorSchema, { ...errors[0].diagnosticDTO, extra: true }), []);
 });
 
 test('read reports every document failure through the host error path', async () => {

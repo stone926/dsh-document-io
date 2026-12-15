@@ -1,0 +1,71 @@
+name: Release Document IO
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build, pack, and verify release artifacts without publishing a GitHub Release
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --ignore-scripts
+      - name: Verify source, build, and unit suite
+        run: |
+          npm run typecheck
+          npm run test:build
+          npm run test:unit
+      - name: Pack and verify deterministic release tarball from clean commit
+        id: pack
+        run: |
+          out=$(npm run --silent release -- pack)
+          echo "$out"
+          tarball=$(node -e 'console.log(JSON.parse(process.argv[1]).path)' "$out")
+          digest=$(node -e 'console.log(JSON.parse(process.argv[1]).sha256)' "$out")
+          npm run release -- verify "$tarball"
+          npm run test:package -- "$tarball"
+          mkdir -p release-dist
+          cp "$tarball" release-dist/
+          cp "$(dirname "$tarball")/provenance.json" release-dist/
+          (cd release-dist && sha256sum "$(basename "$tarball")" provenance.json > SHA256SUMS.txt)
+          echo "tarball=release-dist/$(basename "$tarball")" >> "$GITHUB_OUTPUT"
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+      - name: Verify tag matches package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          pkg_version=$(node -p "JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version")
+          tag_version="${GITHUB_REF_NAME#v}"
+          if [ "$pkg_version" != "$tag_version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version $pkg_version" >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docio-release-artifacts
+          path: release-dist/
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release-dist/* \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes

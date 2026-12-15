@@ -20,7 +20,7 @@ import { HostDocumentError, toHostError } from './errors.js';
 import { imageHintLimit, renderDocumentImage } from './image-tool.js';
 import { parseReadRequest, type ReadRequest } from './request.js';
 import { planReadWithChangeNotice } from './read-change.js';
-import { readArgumentsV6 } from './schemas.js';
+import { readArguments } from './schemas.js';
 import type { SessionDisclosureTracker } from './session-disclosure.js';
 import { assertResourceVersion, assertSourceVersion, callingWorkspace, deadline, resolveReadSource } from './source.js';
 import { isRecord } from './values.js';
@@ -180,8 +180,8 @@ async function executeRead(tool: ReadTool, input: unknown, exec: ToolRunContext)
 function readParameters(maxLimit: number) {
   const descriptions: Record<string, string> = { ...READ_PARAMETER_DESCRIPTIONS, limit: readLimitDescription(maxLimit) };
   return {
-    ...readArgumentsV6,
-    properties: Object.fromEntries(Object.entries(readArgumentsV6.properties)
+    ...readArguments,
+    properties: Object.fromEntries(Object.entries(readArguments.properties)
       .map(([name, schema]) => [name, { ...schema, description: descriptions[name] }])),
   };
 }

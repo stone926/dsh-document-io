@@ -19,7 +19,7 @@ import { imageHintLimit } from './image-tool.js';
 import type { SessionDisclosureTracker } from './session-disclosure.js';
 import type { ToolArgs } from './request.js';
 import { requireArguments, validatePath } from './request.js';
-import { exportArgumentsV6, exportV6Schema } from './schemas.js';
+import { exportArguments, exportSchema } from './schemas.js';
 import {
   assertResourceVersion,
   assertSourceVersion,
@@ -37,12 +37,12 @@ export function createExportDefinition(
   protectedTargets: Set<string>,
   disclosure?: SessionDisclosureTracker,
 ): ToolDefinition {
-  const properties = exportArgumentsV6.properties as Record<string, JsonSchemaNode>;
+  const properties = exportArguments.properties as Record<string, JsonSchemaNode>;
   return {
     name: 'export',
     description: EXPORT_TOOL_DESCRIPTION,
     parameters: {
-      ...exportArgumentsV6,
+      ...exportArguments,
       properties: {
         ...properties,
         file_path: { ...properties.file_path, description: EXPORT_PARAMETER_DESCRIPTIONS.file_path },
@@ -58,7 +58,7 @@ export function createExportDefinition(
       },
     },
     output: {
-      schema: exportV6Schema,
+      schema: exportSchema,
       render: (args, output) => {
         const value = output as unknown as ExportResult;
         const target = (args as Partial<ToolArgs>)?.output === undefined ? 'managed' : value.delivery;

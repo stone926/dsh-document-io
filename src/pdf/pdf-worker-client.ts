@@ -32,7 +32,7 @@ export function sharePdfWorkers(textWorker: PdfWorker, rendererWorker: PdfWorker
   const workers = [textWorker, rendererWorker] as const;
   const lanes: [PdfWorker, PdfWorker] = [...workers];
   let closing: Promise<void> | undefined;
-  const idle = (worker: PdfWorker) => !worker.closed && !worker.current && !worker.queue.length && !worker.failure;
+  const idle = (worker: PdfWorker) => !worker.closed && worker.isIdle && !worker.failure;
   const lane = (index: 0 | 1, sibling: 0 | 1): WorkerClient => {
     let last = lanes[index], generation = last.generation, revision = 0;
     return {

@@ -1,5 +1,6 @@
 import { Worker, type ResourceLimits } from 'node:worker_threads';
 import { aborted } from './errors.js';
+import { IdleTimer } from './node-document-jobs.js';
 import type { DocumentConfig } from './service-types.js';
 
 // Owned by one serial NodeDocumentJobs queue. The caller marks a thread
@@ -7,13 +8,13 @@ import type { DocumentConfig } from './service-types.js';
 export class ReaderThread {
   live?: Worker;
   private key?: string;
-  private idle?: NodeJS.Timeout;
+  private readonly idleTimer = new IdleTimer();
   private stopping?: Promise<void>;
 
   constructor(private readonly config: Pick<DocumentConfig, 'workerIdleMs' | 'workerIdleMemoryMb'>) {}
 
   async acquire(url: URL, limits: ResourceLimits, signal?: AbortSignal, key = '') {
-    clearTimeout(this.idle);
+    this.idleTimer.cancel();
     if (this.live && key !== this.key) await this.dispose();
     await this.stopping;
     aborted(signal);
@@ -23,7 +24,7 @@ export class ReaderThread {
       this.key = key;
       const reset = () => {
         if (this.live === worker) {
-          clearTimeout(this.idle);
+          this.idleTimer.cancel();
           this.live = undefined;
         }
       };
@@ -38,13 +39,12 @@ export class ReaderThread {
     if (!this.config.workerIdleMs || !usedBytes || !Number.isSafeInteger(usedBytes) || usedBytes < 0 || usedBytes >= this.config.workerIdleMemoryMb * 1024 ** 2) {
       return this.dispose();
     }
-    this.idle = setTimeout(() => { void this.dispose(); }, this.config.workerIdleMs);
-    this.idle.unref();
+    this.idleTimer.arm(this.config.workerIdleMs, () => { void this.dispose(); });
     worker.unref();
   }
 
   async dispose() {
-    clearTimeout(this.idle);
+    this.idleTimer.cancel();
     const worker = this.live;
     this.live = undefined;
     if (worker) this.stopping = worker.terminate().then(() => {});

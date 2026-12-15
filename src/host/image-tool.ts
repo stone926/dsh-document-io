@@ -26,7 +26,7 @@ import { pageNumbers, parseIntervals } from '../view/intervals.js';
 import { imageView } from '../view/image-spec.js';
 import { parseReadRequest, requireArguments, validateDpi, validatePath } from './request.js';
 import { planReadWithChangeNotice } from './read-change.js';
-import { readV5Schema } from './schemas.js';
+import { readBaseSchema } from './schemas.js';
 import type { PendingDelivery, SessionDisclosureTracker } from './session-disclosure.js';
 import {
   assertResourceVersion,
@@ -346,7 +346,7 @@ export function createImageDefinition(
     },
     output: {
       ...original.output,
-      schema: { oneOf: [original.output.schema, readV5Schema.oneOf[1]!] },
+      schema: { oneOf: [original.output.schema, readBaseSchema.oneOf[1]!] },
       render: (args, value) => {
         if (isRecord(value) && value.kind === 'docio-image') {
           const image = assertDocioRead(value);

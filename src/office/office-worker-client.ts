@@ -28,7 +28,7 @@ export class OfficeWorker extends WorkerSupervisor {
     const result = await unpackOfficeResult(await super.request(op, { ...data, config, recoveryMode: reading ? recoveryMode : 'strict' }, options), data.source);
     const completedDeck = op === 'parse' && data.page === undefined;
     const handingOffToOffice = op === 'inspect' || op === 'prepare_slide_pdf';
-    if ((completedDeck || handingOffToOffice) && !this.current && !this.queue.length) await this.stopProcess();
+    if ((completedDeck || handingOffToOffice) && this.isIdle) await this.stopProcess();
     return result;
   }
 }

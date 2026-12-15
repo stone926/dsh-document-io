@@ -10,19 +10,19 @@ import { packagePath } from './package-root.js';
 import { parseResourceUri, readingContinuationUri, resourceUri } from './resource-uri.js';
 
 const require = createRequire(packagePath('dist', 'index.js'));
-export const readV5Schema: typeof import('./contracts/read-v5.schema.json') =
-  require('./contracts/read-v5.schema.json');
-export const readArgumentsV6Schema: typeof import('./contracts/read-arguments-v6.schema.json') =
-  require('./contracts/read-arguments-v6.schema.json');
-export const exportV6Schema: typeof import('./contracts/export-v6.schema.json') =
-  require('./contracts/export-v6.schema.json');
-export const exportArgumentsV6Schema: typeof import('./contracts/export-arguments-v6.schema.json') =
-  require('./contracts/export-arguments-v6.schema.json');
-export const errorV5Schema: typeof import('./contracts/error-v5.schema.json') =
-  require('./contracts/error-v5.schema.json');
-const compactText = readV5Schema.oneOf.find(branch => branch.properties.kind.const === 'docio-text')!;
-const groupedText = viewSchema(compactText.properties, readArgumentsV6Schema);
-export const readSchema = { oneOf: [...readV5Schema.oneOf as unknown as JsonSchemaNode[], groupedText] };
+export const readBaseSchema: typeof import('./contracts/read.schema.json') =
+  require('./contracts/read.schema.json');
+export const readArgumentsSchema: typeof import('./contracts/read-arguments.schema.json') =
+  require('./contracts/read-arguments.schema.json');
+export const exportSchema: typeof import('./contracts/export.schema.json') =
+  require('./contracts/export.schema.json');
+export const exportArgumentsSchema: typeof import('./contracts/export-arguments.schema.json') =
+  require('./contracts/export-arguments.schema.json');
+export const errorSchema: typeof import('./contracts/error.schema.json') =
+  require('./contracts/error.schema.json');
+const compactText = readBaseSchema.oneOf.find(branch => branch.properties.kind.const === 'docio-text')!;
+const groupedText = viewSchema(compactText.properties, readArgumentsSchema);
+export const readSchema = { oneOf: [...readBaseSchema.oneOf as unknown as JsonSchemaNode[], groupedText] };
 type PublicRead = DocioTextValue | DocioNavigationValue | ImageReadResult | ViewResult;
 
 function requireValue(condition: unknown, message: string): asserts condition {

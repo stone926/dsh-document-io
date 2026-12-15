@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FsError } from '@deepseek-ai/dsh-fs';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
-import { errorV5Schema } from '../dist/contracts.js';
+import { errorSchema } from '../dist/contracts.js';
 import { resolveSource } from '../dist/host/source.js';
 import { OfficeHost } from '../dist/office/office-host.js';
 import { hostHarness, makePdf } from './host-document-fixture.js';
@@ -32,7 +32,7 @@ test('non-vision route fails with MODEL_DOES_NOT_SUPPORT_IMAGES and valid capabi
       assert.equal(error.code, 'MODEL_DOES_NOT_SUPPORT_IMAGES');
       assert.equal(error.diagnosticDTO.category, 'capability');
       assert.equal(error.diagnosticDTO.reason, 'model-does-not-support-images');
-      assert.deepEqual(validateJsonSchemaValue(errorV5Schema, error.diagnosticDTO), []);
+      assert.deepEqual(validateJsonSchemaValue(errorSchema, error.diagnosticDTO), []);
       return true;
     },
   );

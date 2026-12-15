@@ -10,7 +10,7 @@ import { pdfWithAssets, pdfWithStructure } from './pdf-structure-fixture.js';
 import { docx, R, W, relationships } from './word-docx-fixture.js';
 import { zipSync, strToU8, unzipSync } from 'fflate';
 import sharp from 'sharp';
-import { assertDocioRead, exportV6Schema, readV5Schema } from '../dist/contracts.js';
+import { assertDocioRead, exportSchema, readBaseSchema } from '../dist/contracts.js';
 import { validateOpenDocument } from '../dist/office/office-normalizer.js';
 import { hostHarness, makeXlsx, makePptx } from './host-document-fixture.js';
 
@@ -216,7 +216,7 @@ test('multi-page and whole-document PDF rendering returns ordered images, honors
   assert.match(all.content[7].text, /\(page 4; pages\/4\/image\.png\)/);
   assert.equal(all.content[8].type, 'image');
   assert.equal(all.meta.docio.imageCount, 4);
-  assert.equal(readV5Schema.oneOf.filter(branch => !validateJsonSchemaValue(branch, all.value).length).length, 1);
+  assert.equal(readBaseSchema.oneOf.filter(branch => !validateJsonSchemaValue(branch, all.value).length).length, 1);
   assertDocioRead(all.value);
 
   const sparse = await h.call('read', { file_path: 'four.pdf', pages: '-1,3-', view: 'image@73' });
@@ -463,7 +463,7 @@ test('export converts Office documents, recalculates workbooks, validates output
   assert.deepEqual(await readFile(docxToPdf.value.file.path), convertedPdf);
   assert.match(docxToPdf.value.file.path, /report\.pdf$/);
   assert.match(docxToPdf.content[0].text, /Fonts not installed and substituted: MissingFont\)/);
-  assert.deepEqual(validateJsonSchemaValue(exportV6Schema, docxToPdf.value), []);
+  assert.deepEqual(validateJsonSchemaValue(exportSchema, docxToPdf.value), []);
 
   const blockedTextWrite = await h.call('write', { file_path: docxToPdf.value.file.path, content: 'overwrite attempt' });
   assert.equal(blockedTextWrite.isError, true);

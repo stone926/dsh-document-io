@@ -42,6 +42,6 @@
 - **发布、权限与回滚（`src/host/export-publisher.ts`）**：
   - 所有目标路径均须尚不存在，单文件模式同时校验主文件、外部 `assets` 与外部 `evidence` 互不重叠；校验 `sandboxPolicy`、防符号链接穿越、禁止写入源路径或 `.agents/docio/{cache,resources*}`；对新建的转换或 `original` 二进制主文件通过 `binaryExportIntents` 精准豁免 `mutation-guard`。
   - 全 UTF-8 文本导出直接经 `ctx.fs.writeText` 发布（支持非 `LocalFileSystem` 远程工作区）；含二进制文件时要求 `LocalFileSystem` 并经 `host/binary-publication.ts` 同目录暂存与排他硬链接发布。未提交前失败回滚本次创建的文件与目录，无法清完时在错误 DTO 的 `residualPath` 记录残留路径。
-  - 导出遵守所选内容版本且不消费别名上的内容变化提示；返回值遵循 `export-v6.schema.json`（`schemaVersion: 6`）。目录模式文本回执（`presentation/export.ts`）在首行给出一次目标目录绝对路径，目录内的主文件、其余文件、`assets` 与 `evidence` 使用相对路径并排除已在 `Main file` 列出的入口文件，外部目录路径保留绝对路径。资产和证据的补充提示依据调用时的目标类型生成。显式文件目标使用目录路径，目录及托管目标使用布尔值。有证据目录时回执列出相关证据文件，同一文件只列一次。
+  - 导出遵守所选内容版本且不消费别名上的内容变化提示；返回值遵循 `export.schema.json`（`schemaVersion: 6`）。目录模式文本回执（`presentation/export.ts`）在首行给出一次目标目录绝对路径，目录内的主文件、其余文件、`assets` 与 `evidence` 使用相对路径并排除已在 `Main file` 列出的入口文件，外部目录路径保留绝对路径。资产和证据的补充提示依据调用时的目标类型生成。显式文件目标使用目录路径，目录及托管目标使用布尔值。有证据目录时回执列出相关证据文件，同一文件只列一次。
 
 演示稿的整篇文本导出沿用阅读中的重复图提示。请求图片资产时，导出器根据重复图行的源块编号恢复各次出现的资源路由，HTML 和 Markdown 在各自幻灯片位置引用图片资产。[演示稿导出](../../src/pptx/pptx-export.ts)
