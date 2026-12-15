@@ -17,7 +17,6 @@ export function validToolDpi(value: unknown): value is number {
 
 export interface DocumentConfig {
   recoveryMode: RecoveryMode;
-  enableWorksheetRangeImages: boolean;
   renderDpi: number;
   documentReadBytes: number;
   readLimit: number;
@@ -49,7 +48,6 @@ export type AdapterCaps = DocumentConfig;
 
 export const DEFAULT_CONFIG: Readonly<DocumentConfig> = Object.freeze({
   recoveryMode: DEFAULT_RECOVERY_MODE,
-  enableWorksheetRangeImages: true,
   renderDpi: 144,
   documentReadBytes: 16384,
   readLimit: 2000,
@@ -87,8 +85,6 @@ function nonnegativeInt(defaultValue: number, max = Number.MAX_SAFE_INTEGER) {
 export const Config = Schema.object({
   recoveryMode: Schema.union([Schema.const('strict'), Schema.const('heuristic')]).default(DEFAULT_CONFIG.recoveryMode)
     .description('Strict uses supported source readings and font mappings. Heuristic also infers unresolved characters. These readings can be wrong or differ from the rendered document. Use the page or object image for visual verification where available'),
-  enableWorksheetRangeImages: Schema.boolean().default(DEFAULT_CONFIG.enableWorksheetRangeImages)
-    .description('Allow rendering exact worksheet cell ranges as images through the shared DSH Office Kit service'),
   renderDpi: positiveInt(DEFAULT_CONFIG.renderDpi, MIN_RENDER_DPI, MAX_RENDER_DPI)
     .description(`Default rasterization resolution for PDF pages, slides, and worksheet ranges (DPI, ${MIN_RENDER_DPI}-${MAX_RENDER_DPI}).`),
   documentReadBytes: positiveInt(DEFAULT_CONFIG.documentReadBytes)
@@ -187,9 +183,6 @@ export function resolveConfig(input: PartialDocumentConfig = {}): DocumentConfig
   };
   if (resolved.recoveryMode !== 'strict' && resolved.recoveryMode !== 'heuristic') {
     throw new TypeError('document-io: recoveryMode must be strict or heuristic');
-  }
-  if (typeof resolved.enableWorksheetRangeImages !== 'boolean') {
-    throw new TypeError('document-io: enableWorksheetRangeImages must be a boolean');
   }
   for (const key of POSITIVE_KEYS) {
     const value = resolved[key];

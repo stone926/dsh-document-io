@@ -321,23 +321,20 @@ export function createImageDefinition(
   protectedTargets: Set<string>,
   disclosure?: SessionDisclosureTracker,
 ): ToolDefinition {
-  const { enableWorksheetRangeImages } = runtime.caps;
   const parameters = {
     ...original.parameters,
     properties: {
       ...(original.parameters.properties as Record<string, JsonSchemaNode>),
       pages: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.pages },
       dpi: { type: 'integer', description: IMAGE_PARAMETER_DESCRIPTIONS.dpi },
-      ...(enableWorksheetRangeImages ? {
-        sheet: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.sheet },
-        range: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.range },
-      } : {}),
+      sheet: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.sheet },
+      range: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.range },
     },
   };
   return {
     ...original,
     host: undefined,
-    description: imageToolDescription(original.description, enableWorksheetRangeImages),
+    description: imageToolDescription(original.description),
     parameters,
     isConcurrencySafe: input => {
       if (validateJsonSchemaValue(parameters as unknown as JsonSchemaNode, input).length > 0) {

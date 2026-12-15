@@ -52,13 +52,8 @@ async function fixture(t, change) {
   return { snapshot, provider, host, renderer: new OfficeRangeRenderer({ host }) };
 }
 
-test('R refuses disabled or missing shared service and invalid selection before host work', async t => {
+test('R refuses missing shared service and invalid selection before host work', async t => {
   const f = await fixture(t);
-  assert.equal(Config({}).enableWorksheetRangeImages, true);
-  assert.equal(resolveAdapterCaps({}).enableWorksheetRangeImages, true);
-  assert.equal(resolveAdapterCaps(Config({ enableWorksheetRangeImages: false })).enableWorksheetRangeImages, false);
-  const disabled = new OfficeRangeRenderer({ host: f.host, enabled: false });
-  await assert.rejects(disabled.render(f.snapshot, { sheet: '预算 表', range: 'A1:D6' }), error => error.details.reason === 'worksheet-render-unavailable');
   await assert.rejects(new OfficeRangeRenderer().health(), { code: 'DOCUMENT_BACKEND_UNAVAILABLE' });
   await assert.rejects(f.renderer.render(f.snapshot, { sheet: '预算 表', range: 'A:A' }), { code: 'INVALID_ARGS' });
   await assert.rejects(f.renderer.render(f.snapshot, { range: 'A1:D6' }), { code: 'INVALID_ARGS' });
@@ -211,7 +206,7 @@ nativeOfficeTest('real Host R preserves styled Chinese sheet selection, legitima
 
 nativeOfficeTest('real shared range service renders the exact saved hidden worksheet, row and column with original provenance', { skip: !real && 'Set DSH_DOCUMENT_RANGE_REAL=1 with the pinned Host provider', timeout: 240000 }, async (t, root) => {
   const provider = await realProvider(t, root);
-  const service = new DocumentService({ enableWorksheetRangeImages: true }, { workspace: root, getOfficeProvider: () => provider });
+  const service = new DocumentService({}, { workspace: root, getOfficeProvider: () => provider });
   t.after(() => service.close());
   await generateRangeFixtures(root);
   async function source(file) {

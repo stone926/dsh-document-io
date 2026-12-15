@@ -109,7 +109,6 @@ function workbookGrid(config: DocumentConfig, state: ResourceState, book: Workbo
   const lineWidth = state.recipe.lineWidth ?? config.readMaxLineLength;
   const grid = projectWorkbook(book, { selection,
     maxCellCharacters: lineWidth,
-    enableWorksheetRangeImages: config.enableWorksheetRangeImages,
     maxLineChars: lineWidth, maxViewBytes: config.maxArtifactBytes,
     maxRangeCells: config.maxRangeCells, maxAuditBytes: config.maxArtifactBytes,
     workbookFormat: state.format === 'xlsx' ? 'xlsx' : 'xls', route,

@@ -10,7 +10,7 @@ import type { ImageLimits } from './service-types.js';
 import type { OfficeSnapshot } from './office-types.js';
 
 interface RangeRendererOptions {
-  host?: OfficeHost; enabled?: boolean;
+  host?: OfficeHost;
   maxInputBytes?: number; maxOutputBytes?: number; maxReadImages?: number; maxReadImageBytes?: number;
   maxImagePixels?: number; maxImageDimension?: number;
   renderDpi?: number; maxRangeCells?: number;
@@ -68,7 +68,6 @@ function normalizeReturnedRange(range: string): string {
 
 export class OfficeRangeRenderer {
   private readonly host?: OfficeHost;
-  private readonly enabled: boolean;
   private readonly maxInputBytes: number;
   private readonly maxOutputBytes: number;
   private readonly maxReadImages: number;
@@ -78,13 +77,12 @@ export class OfficeRangeRenderer {
   private readonly renderDpi: number;
   private readonly maxRangeCells: number;
 
-  constructor({ host, enabled = DEFAULT_CONFIG.enableWorksheetRangeImages, maxInputBytes = DEFAULT_CONFIG.maxInputBytes,
+  constructor({ host, maxInputBytes = DEFAULT_CONFIG.maxInputBytes,
     maxOutputBytes = DEFAULT_CONFIG.maxImageBytes, maxReadImages = DEFAULT_HOST_MAX_READ_IMAGES,
     maxReadImageBytes = DEFAULT_CONFIG.maxArtifactBytes, maxImagePixels = DEFAULT_CONFIG.maxImagePixels,
     maxImageDimension = PDF_PHYSICAL_MAX_DIMENSION, renderDpi = DEFAULT_CONFIG.renderDpi,
     maxRangeCells = DEFAULT_CONFIG.maxRangeCells }: RangeRendererOptions = {}) {
     this.host = host;
-    this.enabled = enabled;
     this.maxInputBytes = maxInputBytes;
     this.maxOutputBytes = maxOutputBytes;
     this.maxReadImages = maxReadImages;
@@ -97,7 +95,6 @@ export class OfficeRangeRenderer {
 
   private async bind(signal?: AbortSignal, expectedGeneration?: string) {
     aborted(signal);
-    if (!this.enabled) throw failure('worksheet-render-unavailable', 'Worksheet range images are disabled in this profile.', 'DOCUMENT_BACKEND_UNAVAILABLE');
     const host = this.host;
     if (!host) throw failure('worksheet-render-unavailable', 'Worksheet range images require the shared DSH Office Kit service.', 'DOCUMENT_BACKEND_UNAVAILABLE');
     const binding = await host.bind('renderImages', signal);

@@ -28,8 +28,8 @@ export function readLimitDescription(documentMaxLimit: number): string {
   return `Total lines (1–${documentMaxLimit}). Defaults to a byte budget`;
 }
 
-export function imageToolDescription(original: string, ranges: boolean): string {
-  return original + (ranges ? ' Also renders document pages and Excel areas' : ' Also renders document pages');
+export function imageToolDescription(original: string): string {
+  return original + ' Also renders document pages and Excel areas';
 }
 
 export const IMAGE_PARAMETER_DESCRIPTIONS = Object.freeze({

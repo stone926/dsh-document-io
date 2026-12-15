@@ -169,7 +169,6 @@ export async function runDoctor(): Promise<void> {
       provider: 'dsh-office-kit',
       status: 'requires-target-host',
       message: 'Check Office conversion, recalculation and rendering inside the target DSH Host.',
-      worksheetRangeImage: { enabledByDefault: DEFAULTS.enableWorksheetRangeImages },
     };
     const hostReady = Object.values(hostPeers).every(peer => peer.optional || peer.installed !== null);
     process.stdout.write(`${JSON.stringify({

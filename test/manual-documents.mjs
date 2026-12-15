@@ -41,7 +41,7 @@ async function pdfLanguage(worker, snapshot, pageCount, config) {
       const outputDir = join(snapshot.directory, `language-page-${page}`);
       await mkdir(outputDir);
       await worker.request('pdf_text_page', { source: snapshot.file, outputDir, format: 'pdf', page,
-        config: { ...config, maxArtifactBytes: 16 * 1024 ** 2, maxViewBytes: 1024 ** 2 } }, { timeoutMs: 10000 });
+        config: { ...config, maxArtifactBytes: 16 * 1024 ** 2 } }, { timeoutMs: 10000 });
       text += (await readFile(join(outputDir, 'reading.txt'), 'utf8')).slice(0, 20000);
     }
     if ((text.match(/[\u4e00-\u9fff]/g)?.length ?? 0) >= 20) return 'Chinese-text-present';
@@ -75,9 +75,8 @@ async function run() {
   const { OfficeKit } = await host('@deepseek-ai/dsh-office-kit');
   const privateRoot = await mkdtemp(join(tmpdir(), 'dsh-document-manual-data-'));
   const ctx = new Context();
-  const enableWorksheetRangeImages = process.env.DSH_DOCUMENT_RANGE_SAMPLE === '1';
-  const config = { enableWorksheetRangeImages };
-  const services = new WorkspaceServices(config, { getOfficeProvider: () => ctx.officeKit });
+  const sampleWorksheetRanges = process.env.DSH_DOCUMENT_RANGE_SAMPLE === '1';
+  const services = new WorkspaceServices({}, { getOfficeProvider: () => ctx.officeKit });
   const service = services.forWorkspace(resolve(input));
   const cases = [];
   try {
@@ -95,7 +94,7 @@ async function run() {
     agent.ctx = createScope(ctx, agent, { parent: presetKey }).ctx;
     fsPlugin.apply(preset.ctx, fsPlugin.Config({})); observations.apply(ctx);
     await ctx.fiber.await();
-    const owner = ctx.plugin({ name: 'manual-document-adapters', apply: scoped => mountAdapters(scoped, services, config) });
+    const owner = ctx.plugin({ name: 'manual-document-adapters', apply: scoped => mountAdapters(scoped, services, {}) });
     await owner.await();
     new OfficeKit(ctx, OfficeKit.Config({ outputDirectory: join(privateRoot, 'office-output'), maxConcurrentConversions: 1,
       maxInputBytes: service.config.maxInputBytes, maxOutputBytes: service.config.maxInputBytes }));
@@ -237,7 +236,7 @@ async function run() {
         const reread = await call('read', { file_path: item.path, limit: 40 });
         metric.textStableAfterImage = !reread.isError && JSON.stringify(reread.value.lines) === JSON.stringify(item.read.value.lines) && reread.value.resourceUri === item.read.value.resourceUri;
       }
-      if (enableWorksheetRangeImages && ['xlsx', 'xls'].includes(item.format) && metric.coldRead === 'ok') {
+      if (sampleWorksheetRanges && ['xlsx', 'xls'].includes(item.format) && metric.coldRead === 'ok') {
         const rawExport = await service.exportResource({ source: (await resolveSource(ctx, { agent, signal: new AbortController().signal }, item.path, service.config.maxInputBytes)).source,
           format: item.format, exportFormat: 'json', workspace: resolve(input), signal: new AbortController().signal });
         const rawFile = rawExport.files.find(file => file.name === rawExport.main);

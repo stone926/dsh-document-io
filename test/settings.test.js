@@ -112,12 +112,11 @@ test('schema bounds, units, safe integer precision, zero values, filtering, and 
   assert.equal(input('workerIdleMs', '0.001', 1000).value, 1);
   assert.ok(input('workerIdleMs', '0.0001', 1000).error);
   assert.ok(input('recoveryMode', 'bad').error);
-  assert.equal(input('enableWorksheetRangeImages', 'false').value, false);
   const find = query => visibleGroups(source, 'common', query, new Set())
     .flatMap(g => g.sections.flatMap(s => s.fields.map(f => f.key)));
   assert.deepEqual(find('readMaxLineLength'), ['readMaxLineLength']);
   assert.ok(find('超时').includes('totalTimeoutMs'));
-  assert.deepEqual(find('工作表区域截图'), ['enableWorksheetRangeImages']);
+  assert.deepEqual(find('默认渲染分辨率'), ['renderDpi']);
   assert.deepEqual(find('noSuchSetting'), []);
   const edits = new Map([['readLimit', { text: '0', factor: 1 }], ['maxNestingDepth', { text: '512', factor: 1 }]]);
   const { errors, operations, dirty } = changes({ source, edits }, 'en');

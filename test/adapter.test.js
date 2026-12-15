@@ -294,9 +294,9 @@ test('live DocIO configuration reaches mounted tools and only renews changed dec
   assert.equal(second.isError, false, JSON.stringify(second.error));
   assert.ok(first.content[1].attachment.width > second.content[1].attachment.width);
   for (const definition of originals) assert.equal(tool(definition.name), definition);
-  await h.owner.update({ readLimit: 17, enableWorksheetRangeImages: false });
+  await h.owner.update({ readLimit: 17 });
   assert.match(tool('read').parameters.properties.limit.description, /1–17/);
-  assert.equal(tool('read_image').parameters.properties.range, undefined);
+  assert.equal(tool('read_image'), originals[1]);
   assert.equal(tool('export'), originals[2]);
   assert.equal((await h.call('read', { file_path: file, limit: 18 })).isError, true);
   await h.owner.update({});
@@ -1280,7 +1280,7 @@ test('optional range selector has a distinct native result and rejects mixed or 
     assert.equal(page, undefined);
     lastSelection = selection;
     return { image: PNG, renderer: 'test-range', renderId: 'range-fixture', coordinateSpace: 'css-pixels-96dpi', rectangle: { x: 0, y: 0, width: 1, height: 1 }, warnings: [] };
-  } }, { enableWorksheetRangeImages: true });
+  } });
   await writeFile(join(h.directory, 'book.xlsx'), 'synthetic');
   const schema = h.ctx.tools.getAll(h.main).find(tool => tool.name === 'read_image');
   assert.ok(schema.parameters.properties.sheet && schema.parameters.properties.range);
@@ -1329,25 +1329,24 @@ test('workbook continuation exposes sheet and worksheet coordinate space to the 
   assert.equal(result.value.source.locationKind, 'worksheet');
 });
 
-function realOfficeHarness(t, service, enableWorksheetRangeImages) {
-  const config = { enableWorksheetRangeImages };
-  return harness(t, {}, config, { name: 'real-office-test', apply: ctx => mountAdapters(ctx, service, config) });
+function realOfficeHarness(t, service) {
+  return harness(t, {}, {}, { name: 'real-office-test', apply: ctx => mountAdapters(ctx, service, {}) });
 }
 
 nativeOfficeTest('real Host XLSX images and PNG bundles work', {
   skip: !process.env.DSH_DOCUMENT_TEST_FIXTURES && 'Set DSH_DOCUMENT_TEST_FIXTURES for native image integration', timeout: 240000,
 }, async (t, root) => {
   const { default: sharp } = await import('sharp');
-  const enableWorksheetRangeImages = process.env.DSH_DOCUMENT_RANGE_REAL === '1';
+  const testRange = process.env.DSH_DOCUMENT_RANGE_REAL === '1';
   let provider;
-  const service = new WorkspaceServices({ enableWorksheetRangeImages }, { getOfficeProvider: () => provider });
-  const h = await realOfficeHarness(t, service, enableWorksheetRangeImages);
+  const service = new WorkspaceServices({}, { getOfficeProvider: () => provider });
+  const h = await realOfficeHarness(t, service);
   const { default: OfficeKit } = await import('@deepseek-ai/dsh-office-kit');
   provider = new OfficeKit(h.ctx, OfficeKit.Config({ outputDirectory: join(root, 'office-outputs'), maxConcurrentConversions: 1 }));
   const book = 'native-visual.xlsx';
   await writeFile(join(h.directory, book), await readFile(join(process.env.DSH_DOCUMENT_TEST_FIXTURES, 'sample.xlsx')));
   const cases = [{ label: 'print', read: { pages: '1' }, export: { pages: '1' }, kind: 'page' }];
-  if (enableWorksheetRangeImages) {
+  if (testRange) {
     const selection = { sheet: '预算 Sheet', range: 'A1:E5' };
     cases.push({ label: 'range', read: selection, export: selection, kind: 'sheet' });
   }
@@ -1377,10 +1376,10 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
   const manifest = JSON.parse(await readFile(join(fixtures, 'fixture-manifest.json'), 'utf8'));
   assert.equal(manifest.generatedBy, 'dsh-document-io synthetic fixtures v2', 'Native integration checks use repository synthetic and pinned licensed fixtures');
   let provider;
-  const enableWorksheetRangeImages = process.env.DSH_DOCUMENT_RANGE_REAL === '1';
-  const service = new WorkspaceServices({ enableWorksheetRangeImages }, { getOfficeProvider: () => provider });
+  const testRange = process.env.DSH_DOCUMENT_RANGE_REAL === '1';
+  const service = new WorkspaceServices({}, { getOfficeProvider: () => provider });
   t.after(() => service.close());
-  const h = await realOfficeHarness(t, service, enableWorksheetRangeImages);
+  const h = await realOfficeHarness(t, service);
   const { default: OfficeKit } = await import('@deepseek-ai/dsh-office-kit');
   provider = new OfficeKit(h.ctx, OfficeKit.Config({ outputDirectory: join(root, 'office-outputs'), maxConcurrentConversions: 1, maxInputBytes: 16 * 1024 * 1024, maxOutputBytes: 32 * 1024 * 1024 }));
   let officeCalls = 0;
@@ -1485,7 +1484,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
   assert.match(workbookImage.value.images[0].resourceUri, /\/pages\/1\/image\.png$/);
   await assertRealImagePixels(await captureModelImage(workbookImage, h.attachments));
   assert.deepEqual(await readFile(join(fixtures, 'sample.xlsx')), workbookSource);
-  if (enableWorksheetRangeImages) {
+  if (testRange) {
     for (const args of [{ file_path: join(fixtures, 'sample.xlsx'), sheet: '预算 Sheet', range: 'A1:E5' },
       { file_path: join(legacyDirectory, 'SimpleWithFormula.xls'), sheet: 'Sheet1', range: 'A1:A3' }]) {
       const beforeCalls = officeCalls;
@@ -1558,7 +1557,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
       await rememberDirectoryExport(result.value);
     }
   }
-  if (enableWorksheetRangeImages) {
+  if (testRange) {
     const result = await h.call('export', { file_path: join(fixtures, 'sample.xlsx'), format: 'png', sheet: '预算 Sheet', range: 'A1:E5' });
     assert.equal(result.isError, false, JSON.stringify(result.error));
     assert.equal(result.value.delivery, 'file');
@@ -1780,7 +1779,7 @@ test('a listener failure after manifest publication preserves the committed dire
 });
 
 test('workbook PNG page export uses the ordinary page renderer without a worksheet range', async t => {
-  const h = await harness(t, {}, { enableWorksheetRangeImages: true });
+  const h = await harness(t);
   await writeFile(join(h.directory, 'book.xlsx'), 'controlled workbook input');
   const config = { maxQueuedJobs: 2, maxArtifactBytes: 1024 * 1024, maxDocumentPages: 20, readMaxBytes: 51200,
     maxViewBytes: 1024 * 1024, readLimit: 2000, documentReadBytes: 16384, readMaxLineLength: 2000, renderDpi: 96,
@@ -1896,7 +1895,7 @@ test('native tool errors retain the curated backend diagnostic without exposing 
 });
 
 test('document image aliases have identical wire values, text and attachment metadata', async t => {
-  const h = await harness(t, {}, { enableWorksheetRangeImages: true });
+  const h = await harness(t);
   const selections = [
     ['a.pdf', { pages: '1' }], ['a.docx', { pages: '1' }], ['a.pptx', { pages: '1' }],
     ['a.xlsx', { sheet: 'Sheet', range: 'A1:D2' }], ['a.epub', {}],

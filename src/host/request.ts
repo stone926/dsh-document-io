@@ -215,10 +215,5 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
   const pagesSelection = args.pages === undefined ? undefined : parsePageSelection(args.pages, caps.maxDocumentPages, 'inspect');
   const refs = args.range === undefined ? undefined : parseReferences(args.range, caps);
   const selection = refs?.length === 1 && !sheetScope ? fixedSelection(refs[0]!) : undefined;
-  if (refs && !caps.enableWorksheetRangeImages) {
-    throw new HostDocumentError('INVALID_ARGS', 'worksheet-range images are not enabled', {
-      stage: 'inspect', reason: 'worksheet-render-unavailable',
-    });
-  }
   return { kind: 'document-image', ...document, pagesSelection, dpi, selection, references: selection ? undefined : refs };
 }

@@ -157,8 +157,7 @@ export function mountLiveAdapters(ctx: Context, service: WorkspaceServices, conf
         continue;
       }
       // Keep step-admitted registrations unless the tool's declaration changes.
-      const parameterSetting = tool === 'read' ? runtime.caps.readLimit
-        : tool === 'read_image' ? runtime.caps.enableWorksheetRangeImages : undefined;
+      const parameterSetting = tool === 'read' ? runtime.caps.readLimit : undefined;
       if (previous && previous.source === source && previous.imageSource === imageSource
         && previous.parameterSetting === parameterSetting) {
         continue;
@@ -265,9 +264,9 @@ export function mountLiveAdapters(ctx: Context, service: WorkspaceServices, conf
   }, 'document-io.lifecycle');
   refresh();
   function replace(next: WorkspaceServices, settings: PartialDocumentConfig) {
-    const { readLimit, enableWorksheetRangeImages } = runtime.caps;
+    const { readLimit } = runtime.caps;
     runtime.replace(next, resolveAdapterCaps(settings));
-    if (runtime.caps.readLimit !== readLimit || runtime.caps.enableWorksheetRangeImages !== enableWorksheetRangeImages) refresh();
+    if (runtime.caps.readLimit !== readLimit) refresh();
   }
   return { replace };
 }

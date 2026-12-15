@@ -222,23 +222,6 @@ test('PDF filenames and page evidence stay semantic, distinct, and resolvable af
   }
 });
 
-test('a cached worksheet selection uses the current range image setting for reads and PNG exports', async t => {
-  const { workspace, args, worker } = await setup(t);
-  const input = { ...args, source: { ...source('mock worksheet bytes'), path: 'book.xlsx' }, format: 'xlsx' };
-  const selection = { sheet: 'Budget', range: 'A1:B2' };
-  const enabled = new DocumentService({ enableWorksheetRangeImages: true }, { workspace, officeWorker: worker });
-  const disabled = new DocumentService({ enableWorksheetRangeImages: false }, { workspace, officeWorker: worker });
-  t.after(() => Promise.all([enabled.close(), disabled.close()]));
-  enabled.render = async () => ({
-    image: Buffer.from('range pixels'), width: 20, height: 10, selection, pageKind: 'worksheet-range',
-    renderFingerprint: 'range-renderer', generation: 1,
-  });
-  const { resourceUri } = await enabled.renderResource({ ...input, selection });
-  const expected = { code: 'DOCUMENT_BACKEND_UNAVAILABLE', reason: 'worksheet-render-unavailable' };
-  await assert.rejects(disabled.renderResource({ ...input, resourceUri }), expected);
-  await assert.rejects(disabled.exportResource({ ...input, resourceUri, exportFormat: 'png' }), expected);
-});
-
 test('worksheet and source slide visibility notes survive direct reads, image leaf replay and PNG export', async t => {
   const { service } = await setup(t);
   const selection = { sheet: 'Budget', range: 'B2:D5' };

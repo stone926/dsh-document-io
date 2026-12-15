@@ -63,7 +63,6 @@ dsh plugin --profile <profile-name> add <tarball>
     maxDocumentPages: 2000         # 整篇读取/多页导出页数上限
     maxNestingDepth: 256           # XML/HTML/CSS/图表/PDF 结构最大嵌套深度
     maxEmbeddedDepth: 4            # 嵌入 Office 文档递归提取深度（0 为禁用）
-    enableWorksheetRangeImages: true
     renderDpi: 144                 # 渲染分辨率（24–2400 DPI）
     workerMemoryLimitMb: 0         # Worker V8 堆内存 MiB（0 表示按产物预算自动推导）
 ```

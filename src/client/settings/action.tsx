@@ -78,7 +78,7 @@ dialog.docio-dialog::backdrop { background: #0007 }
   cursor: pointer; color: var(--dsw-alias-label-secondary); display: grid; place-items: center;
 }
 .docio-dialog .dio-body {
-  overflow-y: auto; overscroll-behavior: contain; margin-top: 12px; padding: 0 var(--dio-inset) 24px; flex: 1;
+  overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior: contain; margin-top: 12px; padding: 0 var(--dio-inset) 24px; flex: 1;
 }
 .docio-dialog .dio-body .dio-toolbar { margin-top: 0 }
 `;

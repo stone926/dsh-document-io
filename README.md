@@ -63,7 +63,6 @@ A profile patch can also supply these settings.
     maxDocumentPages: 2000         # Whole-document page/slide limit
     maxNestingDepth: 256           # XML/HTML/CSS/diagram/PDF structure nesting depth limit
     maxEmbeddedDepth: 4            # Recursive embedded Office depth (0 disables)
-    enableWorksheetRangeImages: true
     renderDpi: 144                 # 24–2400 DPI
     workerMemoryLimitMb: 0         # 0 = automatic from artifact budgets
 ```

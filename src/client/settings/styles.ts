@@ -9,7 +9,7 @@ export const styles = `
   --ink: var(--dsw-alias-label-primary);
   container: docio / inline-size;
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 20px;
   min-width: 0;
   color: var(--ink);
 }
@@ -26,7 +26,7 @@ export const styles = `
 .docio-settings .dio-toolbar {
   position: sticky; top: 0; z-index: 2; background: var(--dsw-alias-bg-base);
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  margin-top: -12px; padding: 12px 0 16px; border-bottom: 1px solid var(--edge);
+  margin-top: -12px; padding: 12px 0 16px; box-shadow: inset 0 -1px 0 var(--edge);
 }
 .docio-settings .dio-search, .docio-settings .dio-input {
   display: flex; align-items: center; gap: 8px; padding: 0 10px;
@@ -39,29 +39,34 @@ export const styles = `
 .docio-settings .dio-actions, .docio-settings .dio-notice { display: flex; align-items: center; gap: 10px }
 .docio-settings .dio-actions span { color: var(--muted); font-size: 13px; white-space: nowrap }
 .docio-settings .dio-button {
-  height: 34px; padding: 0 15px; border-radius: 9px;
-  font-weight: 500; background: var(--hover); white-space: nowrap;
+  height: 34px; line-height: 20px; padding: 0 15px; border-radius: 9px;
+  font-weight: 500; background-color: var(--hover); white-space: nowrap;
 }
-.docio-settings .dio-button:hover:enabled { background: var(--dsw-alias-interactive-bg-active) }
-.docio-settings .dio-primary { color: var(--dsw-alias-label-primary-foreground); background: var(--dsw-alias-button-primary-fill); min-width: 74px }
-.docio-settings .dio-primary:hover:enabled { background: var(--dsw-alias-button-primary-hover) }
+@media (hover: hover) {
+  .docio-settings .dio-button:hover:enabled { background-color: var(--dsw-alias-interactive-bg-active) }
+  .docio-settings .dio-primary:hover:enabled { background-color: var(--dsw-alias-button-primary-hover) }
+}
+.docio-settings .dio-primary { color: var(--dsw-alias-label-primary-foreground); background-color: var(--dsw-alias-button-primary-fill); min-width: 74px }
 .docio-settings .dio-notice { padding: 12px; margin: 14px 0 0; border-radius: 10px; background: var(--hover); flex-wrap: wrap }
 .docio-settings .dio-notice span { flex: 1 1 218px }
 .docio-settings .dio-layout { display: grid; grid-template-columns: 174px minmax(0, 1fr); gap: clamp(18px, 3cqw, 36px); margin-top: 20px }
-.docio-settings nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 82px; align-self: start }
+.docio-settings nav { display: flex; flex-direction: column; gap: 4px; position: sticky; top: 80px; align-self: start; contain: layout style }
 .docio-settings nav button {
-  display: flex; gap: 10px; align-items: center; padding: 8px 10px;
-  text-align: start; border-radius: 9px; color: var(--muted); font-size: 14px;
+  display: flex; gap: 10px; align-items: center; width: 100%; height: 36px; padding: 0 10px;
+  text-align: start; border-radius: 9px; color: var(--muted); font-size: 14px; line-height: 20px;
+  font-weight: 400; background-color: transparent; corner-shape: round;
 }
-.docio-settings nav button:hover:enabled { background: var(--hover); color: var(--ink) }
-.docio-settings nav button[aria-current] { color: var(--ink); background: var(--dsw-alias-interactive-bg-active); font-weight: 500 }
-.docio-settings nav button span { flex: 1 }
+@media (hover: hover) {
+  .docio-settings nav button:hover:enabled { background-color: var(--hover); color: var(--ink) }
+}
+.docio-settings nav button[aria-current] { color: var(--ink); background-color: var(--dsw-alias-interactive-bg-active) }
+.docio-settings nav button span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .docio-settings nav small {
   font-size: 11px; line-height: 18px; padding: 0 5px; border-radius: 6px;
-  background: var(--hover); font-variant-numeric: tabular-nums; min-width: 18px; text-align: center;
+  background: var(--hover); font-variant-numeric: tabular-nums; min-width: 18px; text-align: center; flex-shrink: 0;
 }
 .docio-settings nav .dio-reset { margin-top: 12px; font-size: 13px }
-.docio-settings .dio-category { margin: 14px 10px 4px; font-size: 12px; color: var(--soft) }
+.docio-settings .dio-category { margin: 14px 10px 4px; font-size: 12px; line-height: 18px; color: var(--soft) }
 .docio-settings h4 { font-size: 15px; line-height: 22px; font-weight: 550; margin: 4px 0 10px }
 .docio-settings h4 span { color: var(--muted); font-weight: 400 }
 .docio-settings section + section { margin-top: 24px }
@@ -98,9 +103,9 @@ export const styles = `
 .docio-settings .dio-switch[aria-checked=true] { background: var(--ink); justify-content: flex-end }
 .docio-settings .dio-switch[aria-checked=true] span { background: var(--dsw-alias-label-primary-foreground) }
 .docio-settings .dio-modes { display: flex; padding: 3px; border-radius: 10px; background: var(--hover) }
-.docio-settings .dio-modes button { color: var(--muted); border-radius: 7px; min-width: 76px; padding: 5px 9px; font-size: 13px }
+.docio-settings .dio-modes button { color: var(--muted); border-radius: 7px; min-width: 76px; height: 28px; line-height: 20px; padding: 0 9px; font-size: 13px; font-weight: 400 }
 .docio-settings .dio-modes button[aria-pressed=true] {
-  color: var(--ink); font-weight: 500; background: var(--dsw-alias-bg-layer-2);
+  color: var(--ink); background: var(--dsw-alias-bg-layer-2);
   box-shadow: inset 0 0 0 1px var(--edge), 0 1px 3px #0001;
 }
 .docio-settings .dio-baseline { display: flex; align-items: center; gap: 10px; color: var(--soft); font-size: 12px; flex-wrap: wrap; max-width: 205px }
@@ -111,8 +116,8 @@ export const styles = `
 @media (max-height: 745px) { .docio-settings nav { position: static } }
 @container docio (width < 740px) {
   .docio-settings .dio-layout { grid-template-columns: minmax(0,1fr); gap: 16px; margin-top: 12px }
-  .docio-settings nav { position: static; flex-direction: row; flex-wrap: wrap; gap: 2px }
-  .docio-settings nav button { font-size: 13px; padding: 6px 9px; gap: 5px }
+  .docio-settings nav { position: static; flex-direction: row; flex-wrap: wrap; gap: 4px }
+  .docio-settings nav button { width: auto; height: 32px; font-size: 13px; padding: 0 10px; gap: 5px }
   .docio-settings nav .dio-category, .docio-settings nav svg { display: none }
   .docio-settings nav .dio-reset { margin: 0 }
 }

@@ -156,7 +156,7 @@ export class DocumentService {
     this.officeFiles = new HostOfficeFiles(this.officeHost, { maxInputBytes: this.config.maxInputBytes, maxOutputBytes: this.config.maxArtifactBytes });
     this.normalizer = dependencies.normalizer ?? new OfficeNormalizer({ files: this.officeFiles,
       maxArchiveEntries: this.config.maxArchiveEntries, maxUncompressedBytes: this.config.maxUncompressedBytes });
-    this.rangeRenderer = dependencies.rangeRenderer || new OfficeRangeRenderer({ host: this.officeHost, enabled: this.config.enableWorksheetRangeImages,
+    this.rangeRenderer = dependencies.rangeRenderer || new OfficeRangeRenderer({ host: this.officeHost,
       maxInputBytes: this.config.maxInputBytes, maxOutputBytes: this.config.maxImageBytes,
       maxReadImages: DEFAULT_HOST_MAX_READ_IMAGES, maxReadImageBytes: this.config.maxArtifactBytes,
       maxImagePixels: this.config.maxImagePixels,
@@ -1329,9 +1329,6 @@ export class DocumentService {
   }
 
   async renderWorksheetAreas(args: ServiceArgs): Promise<RenderBatchResult> {
-    if (!this.config.enableWorksheetRangeImages) {
-      throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'Worksheet range images are disabled.', { reason: 'worksheet-render-unavailable' });
-    }
     if (args.page !== undefined || args.pages !== undefined) {
       throw new DocumentError('INVALID_ARGS', 'pages and sheet/range are mutually exclusive', { reason: 'range-invalid' });
     }
@@ -1459,7 +1456,6 @@ export class DocumentService {
   }
 
   async renderRange(args: ServiceArgs): Promise<RenderResult> {
-    if (!this.config.enableWorksheetRangeImages) throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'Worksheet range images are disabled.', { reason: 'worksheet-render-unavailable' });
     if (args.page !== undefined) throw new DocumentError('INVALID_ARGS', 'page and sheet/range are mutually exclusive', { reason: 'range-invalid' });
     const selection = normalizeSelection(args.format, args.selection, this.config);
     if (!selection?.sheet || !selection.range) throw new DocumentError('INVALID_ARGS', 'worksheet images require both an exact sheet and a closed range', { reason: 'selector-required' });

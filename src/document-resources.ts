@@ -663,11 +663,6 @@ export class DocumentResources {
       };
     }
     const worksheetArea = isWorkbook(format) && args.pages === undefined && args.page === undefined;
-    if (worksheetArea && !this.config.enableWorksheetRangeImages) {
-      throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE',
-        'Worksheet area images are disabled; specify pages (for example pages="1") to render printed pages.',
-        { reason: 'worksheet-render-unavailable' });
-    }
     const batch = worksheetArea
       ? await renderWorksheetView(this, bound, args, maxImages)
       : format === 'pdf'
@@ -819,8 +814,6 @@ export class DocumentResources {
       this.registry.verify(recipe);
       if (isWorkbook(state.format) && (recipe.selectionArgs?.range || recipe.metadata?.selection?.range
         || recipe.metadata?.pageKind === 'worksheet-range')) {
-        if (!this.config.enableWorksheetRangeImages) throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE',
-          'Worksheet range images are disabled.', { reason: 'worksheet-render-unavailable' });
         if (recipe.artifact && recipe.metadata?.worksheetRenderPreparation?.schema !== WORKSHEET_REVEAL_SCHEMA) {
           const selection = recipe.selectionArgs ?? recipe.metadata?.selection;
           if (!selection?.sheet || !selection.range) fail('RESOURCE_EXPIRED', 'Select the original worksheet and range to render this image again.');

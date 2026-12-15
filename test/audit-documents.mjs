@@ -162,7 +162,7 @@ async function run() {
   await mkdir(attachmentsParent, { recursive: true });
   const attachmentRoot = await mkdtemp(join(attachmentsParent, 'corpus-'));
   const ctx = new Context();
-  const config = Config({ enableWorksheetRangeImages: true });
+  const config = Config({});
   const services = values.mode === 'development' ? new WorkspaceServices(config, { getOfficeProvider: () => ctx.officeKit }) : null;
   const service = services?.forWorkspace(workspace);
   const limits = service?.config ?? config;

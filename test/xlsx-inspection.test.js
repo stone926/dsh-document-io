@@ -567,7 +567,6 @@ test('XLSX embedded charts project cached OOXML series data and preserve no-cach
   assert.equal(second.range, 'E17');
   assert.equal(second.previewRange, 'E17:N32');
   assert.match(projectWorkbook(sized).text, /estimated preview sheets\/1\/ranges\/E17-N32\/image\.png/u);
-  assert.doesNotMatch(projectWorkbook(sized, { enableWorksheetRangeImages: false }).text, /image\.png/u);
   assert.doesNotMatch(projectWorkbook(sized, { maxRangeCells: 10 }).text, /image\.png/u);
   const md = exportWorkbookPortable(parsed.book, {}, 'markdown');
   const html = exportWorkbookPortable(parsed.book, {}, 'html');

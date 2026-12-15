@@ -123,7 +123,7 @@ assert.equal(typeof plugin.apply, 'function');
 import { Config, apply } from 'dsh-document-io';
 import type { Context } from '@deepseek-ai/cordis';
 declare const context: Context;
-apply(context, Config({ enableWorksheetRangeImages: false }));
+apply(context, Config({ renderDpi: 96 }));
 `);
   await writeFile(join(consumer, 'tsconfig.json'), JSON.stringify({ compilerOptions: {
     target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext', strict: true,

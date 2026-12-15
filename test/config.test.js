@@ -43,7 +43,6 @@ test('host configuration exposes every setting with visible UI metadata', () => 
   }
   const serialized = Config.toJSON();
   assert.deepEqual(Object.keys(serialized.refs[serialized.uid].dict).sort(), defaultKeys);
-  assert.equal(Config({ enableWorksheetRangeImages: false }).enableWorksheetRangeImages, false);
   assert.equal(Config({}).recoveryMode, 'strict');
   assert.equal(Config({ recoveryMode: 'heuristic' }).recoveryMode, 'heuristic');
   assert.equal(resolveConfig({ recoveryMode: 'heuristic' }).recoveryMode, 'heuristic');

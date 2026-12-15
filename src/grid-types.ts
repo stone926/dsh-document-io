@@ -260,7 +260,6 @@ export interface GridOptions extends Partial<GridLimits> {
   selection?: Selection | null; tableId?: string; maxExportBytes?: number; maxLineChars?: number;
   cellPath?: (row: number, column: number) => string;
   workbookFormat?: 'xls' | 'xlsx'; route?: string;
-  enableWorksheetRangeImages?: boolean;
   mermaidMaxNodes?: number;
   mermaidMaxEdges?: number;
   mermaidMaxNodeChars?: number;

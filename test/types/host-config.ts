@@ -3,7 +3,7 @@ import { Config, DocumentSchema, apply } from '../../src/index.js';
 import type { DocumentConfig, PartialDocumentConfig } from '../../src/service-types.js';
 
 declare const ctx: Context;
-const config = Config({ enableWorksheetRangeImages: false, maxEmbeddedDepth: 6, maxImageBytes: 16 * 1024 * 1024, workerMemoryLimitMb: 4096 });
+const config = Config({ maxEmbeddedDepth: 6, maxImageBytes: 16 * 1024 * 1024, workerMemoryLimitMb: 4096 });
 apply(ctx, config);
 const complete: DocumentConfig = DocumentSchema({});
 const supplied: PartialDocumentConfig = complete;

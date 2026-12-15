@@ -440,7 +440,7 @@ function worksheetRecords(
   const charts = sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? [];
   const diagrams = sheet?.objects?.flatMap(item => item.drawing?.diagrams ?? []) ?? [];
   const imageHint = (item: WorksheetDrawingAnchor) => {
-    if (sheet?.sourceChartSheet || options.enableWorksheetRangeImages === false) return '';
+    if (sheet?.sourceChartSheet) return '';
     const estimated = item.anchor === 'one-cell';
     const area = estimated ? item.previewRange : item.range;
     if (!area || exceedsArea(parseRange(area), options.maxRangeCells)) return '';

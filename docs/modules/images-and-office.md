@@ -32,6 +32,6 @@
 | `convert` | `office-pdf-adapter.ts` | Office 转布局/打印 PDF（DOC 共用 `doc-field-visibility-preparation.ts` 副本），按 `generation` 缓存 |
 | `convertTo` | `office-normalizer.ts`、`office-conversion.ts` | 旧式 DOC/XLS/PPT 归一化为 OOXML 及 `export` 整文档格式转换（`pdf`/`docx`/`odt`/`xlsx`/`ods`/`pptx`/`odp`），经 `validateNormalizedOffice` / `validateOpenDocument` / `%PDF-` 校验输出完整性 |
 | `recalculate` | `workbook-recalculator.ts`、`office-conversion.ts` | `recalculated/` 路由与 `export(recalculate=true)` 对 XLS/XLSX 副本重算为 `xlsx`/`ods`（可串联转 `pdf`），按内容与代次缓存，保留原公式与缓存对照 |
-| `renderImages` | `office-slide-renderer.ts`、`office-range-renderer.ts` | 单页或批量源幻灯片直接绘制（含隐藏页恢复与页数核验，受引擎协议上限 `10_000` 图 / `16_777_216` 像素与边长约束，不可用或超单图预算时回退布局 PDF）与工作表区域图（支持精确 `sheet`+`range`、仅 `sheet` 已用区域、省略选择器全可见表及自动分片，受 `enableWorksheetRangeImages` 开关控制，指定 `sheet` 时揭示隐藏工作表/行列与筛选器） |
+| `renderImages` | `office-slide-renderer.ts`、`office-range-renderer.ts` | 单页或批量源幻灯片直接绘制（含隐藏页恢复与页数核验，受引擎协议上限 `10_000` 图 / `16_777_216` 像素与边长约束，不可用或超单图预算时回退布局 PDF）与工作表区域图（支持精确 `sheet`+`range`、仅 `sheet` 已用区域、省略选择器全可见表及自动分片，指定 `sheet` 时揭示隐藏工作表/行列与筛选器） |
 
 GDI 图元按活动 LOGFONT 的字符集解码字节。129 使用 CP949，130 使用 Johab（CP1361）的音节、单个字母与 KS X 1001 符号和汉字映射。带 `ETO_GLYPH_INDEX` 的记录保留字形索引语义。SVG 回退渲染未知符号字体的字节时，以匹配字面的实际符号槽位绘制，缺少绑定的槽位显示为方块。[字符集分派](../../src/font-charset.ts) · [Johab 解码](../../src/font-johab.ts)
