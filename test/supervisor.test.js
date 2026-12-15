@@ -131,12 +131,32 @@ test('POSIX cleanup waits for group disappearance after the leader exits', { ski
     if (pid === -child.pid && signal === 0) {
       assert.ok(child.exitCode !== null || child.signalCode !== null);
       if (++probes === 1) return true; // The last descendant is still being reaped.
+      if (probes === 2) throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
     }
     return kill(pid, signal);
   });
   await supervisor.stopProcess();
-  assert.ok(probes >= 2);
+  assert.ok(probes >= 3, 'a denied probe cannot confirm group disappearance');
   assert.equal(supervisor.child, null);
+});
+
+test('POSIX permission denial when sending SIGKILL fails cleanup and blocks reuse', { skip: process.platform === 'win32' }, async t => {
+  const { supervisor } = await setup(t);
+  await supervisor.request('health');
+  const child = supervisor.child;
+  const denied = Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+  const kill = process.kill;
+  const stub = t.mock.method(process, 'kill', (pid, signal) => {
+    if (pid === -child.pid && signal === 'SIGKILL') throw denied;
+    return kill(pid, signal);
+  });
+  try {
+    await assert.rejects(supervisor.stopProcess(), { code: 'DOCUMENT_PROCESS_CLEANUP_FAILED', cause: denied });
+    assert.equal(supervisor.child, child);
+    await assert.rejects(supervisor.request('health'), { code: 'DOCUMENT_PROCESS_CLEANUP_FAILED' });
+  } finally {
+    stub.mock.restore();
+  }
 });
 
 test('队列中的请求超时后释放槽位，不终止当前进程', async t => {
@@ -224,6 +244,7 @@ test('a running request is not stopped by the idle time', async t => {
   const rejected = assert.rejects(running, { code: 'FS_ABORTED' });
   const pids = await waitForPids(directory);
   t.mock.timers.tick(supervisor.idleMs * 2);
+  t.mock.timers.reset();
   assert.equal(supervisor.current?.op, 'hang');
   assert.equal(exited(pids[0]), false);
   controller.abort();

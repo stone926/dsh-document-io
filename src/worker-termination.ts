@@ -22,7 +22,11 @@ function processGroupExists(pid: number): boolean {
     process.kill(-pid, 0);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ESRCH') return false;
+    // macOS can deny a signal-0 probe during teardown. Keep waiting for ESRCH
+    // under the same deadline; permission errors sending SIGKILL still fail.
+    if (code === 'EPERM') return true;
     throw error;
   }
 }
