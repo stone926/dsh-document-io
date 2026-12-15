@@ -40,7 +40,7 @@ Word 阅读、表格单元格和便携 HTML、Markdown 使用同一行内投影�
 | --- | --- |
 | `reading.txt`, `body/reading.txt`, `index.txt`, `objects/index.txt` | 主正文、四段式目录（含标题到段落路由区间桥接与外部故事清单）与全量源对象账本 |
 | `issues.txt`, `diagnostics.json`, `provenance.json`, `source-map.json`, `data.json` | 问题账本、结构化诊断与覆盖率、来源与归一化血统、按行有序来源映射与完整源图 IR |
-| `review/reading.txt`, `review/changes.json` | 修订与隐藏内容视图及源属性 |
+| `review/reading.txt`, `review/changes.json` | 修订与隐藏内容视图及源属性。正文导航通过 `review/reading.txt` 展示修订入口。`WORD_CURRENT_CONTENT_VIEW` 归入阅读头部信息，`issues.txt` 的诊断数单独计算。 |
 | `body/{paragraphs,tables,equations,figures,drawings,objects,fields,unresolved,...}/<n>/{reading.txt,data.json,source.xml,image.png,latex.txt,candidate.txt,recovery.txt}` | 对象级局部阅读、XML 证据、公式、预览与恢复入口。恢复文本按 URI 汇集各用途、内容核对状态和映射依据，首个目标附带完整调用参数 |
 | `{footnotes,endnotes,comments,headers,footers,textboxes}/<id>/reading.txt` | 附属 story 独立阅读叶 |
 | `layout/{index.txt,meta.json,recovery.txt}`, `layout/pages/<n>/{image.png,reading.txt,native.txt,diagnostics.json}` | Office 布局页目录、页图与派生页文字 |

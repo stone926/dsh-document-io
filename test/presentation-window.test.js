@@ -56,6 +56,22 @@ test('an issue pointer is printed once even when offered by both navigation and 
   assert.match(renderText(next({})), /\+1 diagnostic: issues\.txt/u);
 });
 
+test('Word review navigation is separate from the source issue count', () => {
+  const root = 'docio://review.docx/versions/1';
+  const review = 'review/reading.txt';
+  const read = issues => renderText(planWindow(candidate(['current text'], {
+    root, resourceUri: root + '/reading.txt',
+    source: { displayPath: 'review.docx', format: 'docx', mount: 'review.docx', locationKind: 'structural' },
+    explore: [{ route: review, uri: root + '/' + review, summary: 'revisions & hidden text' }],
+    diagnosticsRoute: 'issues.txt',
+    alerts: [...issues, fact('WORD_CURRENT_CONTENT_VIEW', { severity: 'info' })],
+  }), options));
+  const clean = read([]);
+  assert.match(clean, /review\/reading\.txt \[revisions & hidden text\]/u);
+  assert.doesNotMatch(clean, /issues\.txt/u);
+  assert.match(read([fact('DRAWING_LAYOUT_NOT_RECONSTRUCTED', { impact: 'none' })]), /\+1 diagnostic: issues\.txt/u);
+});
+
 function reference(uri, first, last = first, extra = {}) {
   return { label: 'Exhibit', kind: 'image', uri, status: 'available', reason: null,
     inline: false, lines: [{ start: first, end: last }], ...extra };
