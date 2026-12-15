@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import sharp from 'sharp';
 import { zipSync } from 'fflate';
-import { collectEbookCssReferences, ebookCssUrls } from '../dist/ebook-css-resources.js';
-import { extractEbookImages } from '../dist/ebook-images.js';
+import { collectEbookCssReferences, ebookCssUrls } from '../dist/ebook/ebook-css-resources.js';
+import { extractEbookImages } from '../dist/ebook/ebook-images.js';
 
 function document(sheets, { href = 'OPS/Text/chapter.xhtml', inline = [] } = {}) {
   return { schema: 'ebook-document-v1', metadata: {}, texts: [], tables: [], pictures: [], sections: [{ href, order: 1, stylesheets: sheets.map(([href, source]) => ({ href, source })), styledContent: inline.map(style => ({ attributes: { style } })) }] };

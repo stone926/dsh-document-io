@@ -3,10 +3,10 @@ import test from 'node:test';
 import { createHash } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import sharp from 'sharp';
-import { planWordImage } from '../dist/word-images.js';
-import { windowsMetafileBackend } from '../dist/office-gdiplus.js';
-import { placeableWmf } from '../dist/office-metafile.js';
-import { rasterWordPreview } from '../dist/word-preview.js';
+import { planWordImage } from '../dist/word/word-images.js';
+import { windowsMetafileBackend } from '../dist/office/office-gdiplus.js';
+import { placeableWmf } from '../dist/office/office-metafile.js';
+import { rasterWordPreview } from '../dist/word/word-preview.js';
 import { bitmap24, blueEmf, redWmf, standardWmf as std } from './office-image-fixtures.js';
 import { buildLimits } from './word-docx-fixture.js';
 

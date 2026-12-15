@@ -1,12 +1,12 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DocumentError } from './errors.js';
-import { legacyOfficeOperation } from './legacy-office.js';
+import { legacyOfficeOperation } from './office/legacy-office.js';
 import { ownedPath, serveWorker, type WorkerFrame } from './node-worker-server.js';
-import { packOfficeResult } from './office-result.js';
-import { officeParseFingerprint } from './office-parse-identity.js';
-import { disableSharpCache, withSharpOperation } from './sharp-runtime.js';
-import { MAX_EMBEDDED_OFFICE_DEPTH } from './embedded-office-artifacts.js';
+import { packOfficeResult } from './office/office-result.js';
+import { officeParseFingerprint } from './office/office-parse-identity.js';
+import { disableSharpCache, withSharpOperation } from './image/sharp-runtime.js';
+import { MAX_EMBEDDED_OFFICE_DEPTH } from './office/embedded-office-artifacts.js';
 import type { DocumentConfig, Selection } from './service-types.js';
 import type { WorkerRequestData } from './worker-types.js';
 
@@ -31,11 +31,11 @@ await serveWorker('Office', (task: Request, root) => withSharpOperation(async ()
     return packOfficeResult(await legacyOfficeOperation(op, source, format, output, config, task.pageLimit !== false, task.selection, task.page), source);
   }
   if (format === 'doc' && output && op === 'prepare_doc_field_visibility') {
-    const { prepareDocFieldVisibility } = await import('./doc-field-visibility-preparation.js');
+    const { prepareDocFieldVisibility } = await import('./doc/doc-field-visibility-preparation.js');
     return prepareDocFieldVisibility(source, output, config);
   }
   if (format === 'doc' && output && (op === 'word_binary' || op === 'word_legacy' || op === 'word_prepare_doc')) {
-    const { docBinaryOperation } = await import('./doc-binary-operations.js');
+    const { docBinaryOperation } = await import('./doc/doc-binary-operations.js');
     return packOfficeResult(await docBinaryOperation(op, source, output, config, task.failure, task.originalDocSha256), source);
   }
   if (op === 'render_static_image' && format === 'docx' && output) {
@@ -44,7 +44,7 @@ await serveWorker('Office', (task: Request, root) => withSharpOperation(async ()
       throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Invalid Office static image plan.', { stage: 'ipc' });
     }
     if (input.size !== plan.bytes) throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'The saved image byte count differs from its source plan.', { stage: 'render' });
-    const { rasterWordPreview } = await import('./word-preview.js');
+    const { rasterWordPreview } = await import('./word/word-preview.js');
     const backend = plan.backend === 'metafile-svg' ? 'metafile-svg' : 'windows-gdiplus';
     const png = await rasterWordPreview(await readFile(source), { ...config, ...plan, backend });
     const image = 'image.png';
@@ -71,7 +71,7 @@ await serveWorker('Office', (task: Request, root) => withSharpOperation(async ()
     if (file === source) throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Presentation snapshots must be distinct.', { stage: 'ipc' });
     originalPpt = { file, sha256: task.originalPpt.sha256 };
   }
-  const { parsePresentation } = await import('./pptx-parser.js');
+  const { parsePresentation } = await import('./pptx/pptx-parser.js');
   const result = await parsePresentation(source, output, config, fingerprint,
     slidePages ? { pages: slidePages } : page === undefined ? undefined : { start: page, end: page }, undefined, originalPpt, embeddedDepth);
   return packOfficeResult(result, source);

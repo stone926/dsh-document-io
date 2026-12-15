@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isWord, WordPackage, wordFailures } from '../dist/word-package.js';
-import { readSourceXml } from '../dist/word-source-xml.js';
-import { eachNode, nodePath, readXml, readXmlTree, serializeXmlFragment, XmlBudget } from '../dist/word-xml.js';
-import { XlsxZip } from '../dist/xlsx-zip.js';
+import { isWord, WordPackage, wordFailures } from '../dist/word/word-package.js';
+import { readSourceXml } from '../dist/word/word-source-xml.js';
+import { eachNode, nodePath, readXml, readXmlTree, serializeXmlFragment, XmlBudget } from '../dist/word/word-xml.js';
+import { XlsxZip } from '../dist/xlsx/xlsx-zip.js';
 import { MC, W, buildGraph, buildLimits, docx, objectsOf, sourceXmlOf } from './word-docx-fixture.js';
 
 

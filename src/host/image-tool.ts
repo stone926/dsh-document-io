@@ -13,7 +13,7 @@ import type { AdapterRuntime } from './adapter-runtime.js';
 import type { ImageReadItem, ImageReadResult, ResourceRenderBatchResult } from '../resource-types.js';
 import { assertDocioInvariants, assertDocioRead } from '../contracts.js';
 import { presentationMeta } from '../presentation/meta.js';
-import { imageExtension } from '../image-delivery.js';
+import { imageExtension } from '../image/image-delivery.js';
 import { resultNotes } from '../presentation/notes.js';
 import { docioImageContent } from '../presentation/image.js';
 import { IMAGE_PARAMETER_DESCRIPTIONS, imageToolDescription } from '../presentation/guidance.js';

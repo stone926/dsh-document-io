@@ -1,0 +1,754 @@
+import type { TableIR } from '../grid-types.js';
+import {
+  alert, containers, content, conversionReasons, drawingLocatorKey, escapeWordText, excluded, fail, fieldContainsSource, fieldPieces,
+  hasHeading, hasUnsupportedTableChild, integer, isFormulaIssue, isMergeContinuation, leaves, marker, markerRef, nontext, omitWordSoftHyphens,
+  paragraphSemantics, previewAsset, previewMarker, reading, record, ref, reps, tableCells, visualOnly,
+  wordInlineEscapeOffsets, wordRunDecorations, wordRunScript,
+  type Context, type ResourceLink, type Segment, type WordListMarker, type WordProjectedBlock,
+  type WordProjectedDocument, type WordProjectedGroup, type WordProjectedTable, type WordProjectedTableCell,
+  type WordProjectedTableEntry,
+} from './word-projection-core.js';
+import { scriptSegments, wordSegmentVisible } from './word-inline-styles.js';
+import { wordObjectImageRoute } from './word-image-routes.js';
+import { hasSourceXml } from './word-source-xml.js';
+import type { WordObject, WordStory } from './word-types.js';
+
+export function escapeWordSourceSegments(input: Segment[]): Segment[] {
+  const isSource = (part: Segment) => !part.generated && !part.math && !part.tableBlock && !part.literalEscapes;
+  const result: Segment[] = [];
+  let atLineStart = true;
+  const record = (text: string) => {
+    const newline = text.lastIndexOf('\n');
+    if (newline >= 0) atLineStart = !text.slice(newline + 1).trim();
+    else if (text.trim()) atLineStart = false;
+  };
+  for (let index = 0; index < input.length;) {
+    const first = input[index]!;
+    if (!isSource(first)) {
+      result.push(first);
+      if (first.tableBlock) atLineStart = true;
+      else record(first.text);
+      index++;
+      continue;
+    }
+    let end = index + 1;
+    while (end < input.length && isSource(input[end]!)) end++;
+    const parts = input.slice(index, end);
+    const source = parts.map(part => part.text).join('');
+    const offsets = wordInlineEscapeOffsets(source, atLineStart);
+    let base = 0, next = 0;
+    for (const part of parts) {
+      const limit = base + part.text.length;
+      let escaped = '', start = 0;
+      while (next < offsets.length && offsets[next]! < limit) {
+        const offset = offsets[next++]! - base;
+        escaped += `${part.text.slice(start, offset)}\\`;
+        start = offset;
+      }
+      result.push(escaped ? { ...part, text: escaped + part.text.slice(start), literalEscapes: true } : part);
+      base = limit;
+    }
+    record(source);
+    index = end;
+  }
+  return result;
+}
+
+function shortStoryContent(parts: Segment[], limit: number): Segment[] | null {
+  if (parts.some(part => part.tableBlock || part.resourceLink || part.text.includes('\n')
+    || part.generated && !part.structural && part.text.trim())) return null;
+  const rendered = scriptSegments(parts);
+  const text = rendered.map(part => part.text).join('');
+  return /\S|\u3000/u.test(text) && Array.from(text).length <= limit ? rendered : null;
+}
+
+function inTableCell(object: WordObject, ctx: Context): boolean {
+  for (let parentId = object.parentId; parentId !== null;) {
+    const parent = ctx.objects.get(parentId)!;
+    if (parent.kind === 'cell') return true;
+    parentId = parent.parentId;
+  }
+  return false;
+}
+
+function shortNoteContent(story: WordStory, ctx: Context): Segment[] | null {
+  if (ctx.shortNotes.has(story.id)) return ctx.shortNotes.get(story.id)!;
+  const root = story.rootIds.length === 1 ? ctx.objects.get(story.rootIds[0]!) : undefined;
+  let value: Segment[] | null = null;
+  if (root?.kind === 'paragraph' && story.attributes?.excludedFromDefault !== true && story.attributes?.excluded !== true) {
+    const containsStoryReference = (object: WordObject): boolean => typeof object.attributes.storyRef === 'string'
+      || object.childIds.some(id => containsStoryReference(ctx.objects.get(id)!));
+    if (!containsStoryReference(root)) value = shortStoryContent(segments(root, ctx), 200);
+  }
+  ctx.shortNotes.set(story.id, value);
+  return value;
+}
+
+function inlineStoryMarker(label: string, parts: Segment[], owner: WordObject): Segment[] {
+  const start = `[${label}: `;
+  const body = parts.map(part => ({ ...part, text: part.text.replace(/[\]|]/gu, '\\$&') }));
+  const inlineMarker = { text: `${start}${body.map(part => part.text).join('')}]` };
+  return [
+    { text: start, ids: [owner.sourceId], generated: true, inlineMarker },
+    ...body.map(part => ({ ...part, ids: [owner.sourceId, ...part.ids], inlineMarker })),
+    { text: ']', ids: [owner.sourceId], generated: true, inlineMarker },
+  ];
+}
+
+function tableSegment(object: WordObject, ctx: Context, stack: Set<string>): Segment {
+  const table = projectWordTable(object, ctx, stack);
+  return { text: '', ids: [object.sourceId], tableBlock: { sourceId: object.sourceId, ancestors: [...stack], table } };
+}
+
+function floatingAnchor(object: WordObject): string | undefined {
+  const layout = object.attributes.layout;
+  if (record(layout) && layout.kind === 'floating' && typeof layout.anchorParagraphId === 'string') return layout.anchorParagraphId;
+}
+
+function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']> {
+  if (ctx.drawingGroups) return ctx.drawingGroups;
+  const result: NonNullable<Context['drawingGroups']> = { byDrawingId: new Map(), swallowedAnchors: new Set() };
+  ctx.drawingGroups = result;
+  if (ctx.portable || ctx.options.review) return result;
+  const drawingByLocator = new Map<string, WordObject | null>();
+  for (const object of ctx.objects.values()) {
+    if (object.kind !== 'drawing' || excluded(object)) continue;
+    const locator = drawingLocatorKey(object.attributes.drawingLocator);
+    if (!locator) continue;
+    const isDrawing = (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED');
+    if (!isDrawing) continue;
+    drawingByLocator.set(locator, drawingByLocator.has(locator) ? null : object);
+  }
+  if (!drawingByLocator.size) return result;
+  const anchorsByLocator = new Map<string, { anchor: WordObject; story: WordStory }[]>();
+  for (const object of ctx.objects.values()) {
+    if (excluded(object) || typeof object.attributes.storyRef !== 'string') continue;
+    const locator = drawingLocatorKey(object.attributes.drawingLocator);
+    if (!locator || !drawingByLocator.get(locator)) continue;
+    const story = ctx.stories.get(object.attributes.storyRef);
+    if (!story || story.kind !== 'textbox') continue;
+    const list = anchorsByLocator.get(locator) ?? [];
+    list.push({ anchor: object, story });
+    anchorsByLocator.set(locator, list);
+  }
+  for (const [locator, anchors] of anchorsByLocator) {
+    if (anchors.length < 2) continue;
+    const drawing = drawingByLocator.get(locator)!;
+    const labels: string[] = [];
+    let allShort = true;
+    for (const { story } of anchors) {
+      const visibleRoots: { root: WordObject; parts: Segment[] }[] = [];
+      for (const rootId of story.rootIds) {
+        const root = ctx.objects.get(rootId);
+        if (!root || excluded(root)) continue;
+        if (root.kind !== 'paragraph') { allShort = false; break; }
+        const parts = segments(root, ctx, new Set([drawing.sourceId]));
+        if (parts.some(wordSegmentVisible)) {
+          visibleRoots.push({ root, parts });
+        }
+      }
+      if (!allShort || visibleRoots.length !== 1) { allShort = false; break; }
+      const short = shortStoryContent(visibleRoots[0]!.parts, 40);
+      if (!short) { allShort = false; break; }
+      const text = short.map(part => part.text).join('').trim();
+      if (!text) { allShort = false; break; }
+      labels.push(text);
+    }
+    if (!allShort || labels.length < 2) continue;
+    result.byDrawingId.set(drawing.sourceId, labels);
+    for (const { anchor } of anchors) result.swallowedAnchors.add(anchor.sourceId);
+  }
+  return result;
+}
+
+function textboxChainSuffix(story: WordStory): string {
+  const chainId = story.attributes?.textboxChainId;
+  const chainLength = story.attributes?.chainLength;
+  const chainIndex = story.attributes?.chainIndex;
+  if (typeof chainId !== 'string' || typeof chainLength !== 'number' || chainLength < 2 || typeof chainIndex !== 'number') {
+    return '';
+  }
+  const parts = [`chain ${chainId} part ${chainIndex}/${chainLength}`];
+  const prev = story.attributes?.prevTextboxRoute;
+  const next = story.attributes?.nextTextboxRoute;
+  if (typeof prev === 'string') parts.push(`prev ${prev}/reading.txt`);
+  if (typeof next === 'string') parts.push(`next ${next}/reading.txt`);
+  return parts.join('; ');
+}
+
+function textboxSegments(owner: WordObject, story: WordStory, ctx: Context, stack: Set<string>): Segment[] {
+  if (drawingLabelGroups(ctx).swallowedAnchors.has(owner.sourceId)) return [];
+  const blocks = story.rootIds.map(id => {
+    const root = ctx.objects.get(id)!;
+    const parts = root.kind === 'table' && (!excluded(root) || ctx.options.review)
+      ? [tableSegment(root, ctx, stack)] : segments(root, ctx, stack);
+    return { root, parts };
+  });
+  const visible = blocks.filter(({ parts }) => parts.some(wordSegmentVisible));
+  const chainNote = textboxChainSuffix(story);
+  const newline: Segment = { text: '\n', ids: [owner.sourceId], generated: true };
+  if (!visible.length) {
+    if (story.attributes?.linkedContinuation === true && chainNote) {
+      const headRoute = typeof story.attributes?.chainHeadRoute === 'string' ? `${story.attributes.chainHeadRoute}/reading.txt` : undefined;
+      const headSuffix = headRoute ? `; head ${headRoute}` : '';
+      return [newline, { text: `[textbox continuation: ${chainNote}${headSuffix}]`, ids: [owner.sourceId], generated: true }, newline];
+    }
+    return [];
+  }
+  const first = visible[0]!;
+  const short = !ctx.portable && !chainNote && blocks.length === 1 && first.root.kind === 'paragraph'
+    ? shortStoryContent(first.parts, 80) : null;
+  const route = `${story.route}/reading.txt`;
+  const link: ResourceLink | undefined = ctx.portable ? {
+    kind: 'story', route, uri: ref(ctx, route, 'Textbox source story', 'story'),
+    title: 'Textbox source story',
+  } : undefined;
+  const openText = link
+    ? `[textbox: ${story.route}${chainNote ? `; ${chainNote}` : ''}]`
+    : chainNote ? `[textbox: ${story.route}; ${chainNote}]` : '[textbox]';
+  const opening: Segment[] = short ? inlineStoryMarker('textbox', short, owner) : [
+    {
+      text: openText, ids: [owner.sourceId], generated: true,
+      ...(link ? { resourceLink: link } : {}),
+    },
+  ];
+  if (link) ctx.resourceMarkers.set(route, opening[0]!);
+  const result = [newline, ...opening, newline];
+  if (!short) {
+    for (const { parts } of visible) {
+      result.push(...parts.map(part => ({ ...part, ids: [owner.sourceId, ...part.ids] })), newline);
+    }
+    if (!ctx.portable) result.push({ text: '[/textbox]', ids: [owner.sourceId], generated: true }, newline);
+  }
+  const anchorParagraphId = floatingAnchor(owner);
+  if (anchorParagraphId) {
+    alert(ctx, 'READING_ORDER_ANCHORED',
+      'Floating textbox content follows its source anchor paragraph; absolute placement remains unverified.', 'info');
+    return result.map(part => ({ ...part, anchoredTo: anchorParagraphId }));
+  }
+  return result;
+}
+
+function noteSegments(owner: WordObject, story: WordStory, ctx: Context): Segment[] {
+  const kind = ['footnote', 'endnote', 'comment'].includes(story.kind) ? story.kind : 'note';
+  const noteId = story.attributes?.noteId ?? owner.attributes.noteId ?? story.route.split('/').at(-1);
+  const number = typeof noteId === 'string' || typeof noteId === 'number' ? String(noteId) : '';
+  const baseLabel = /^-?\d+$/u.test(number) ? `${kind} ${number}` : kind;
+  const statusTags: string[] = [];
+  if (kind === 'comment') {
+    const parentId = story.attributes?.parentCommentId;
+    if (typeof parentId === 'string' || typeof parentId === 'number') statusTags.push(`reply to ${parentId}`);
+    if (story.attributes?.resolved === true) statusTags.push('resolved');
+  }
+  const label = statusTags.length ? `${baseLabel} (${statusTags.join(', ')})` : baseLabel;
+  const short = ctx.portable ? null : shortNoteContent(story, ctx);
+  const route = `${story.route}/reading.txt`;
+  const uri = markerRef(ctx, owner, route, `${kind} story`, 'story');
+  if (short) return inlineStoryMarker(label, short, owner);
+  const segment: Segment = {
+    text: `[${label} ${route}]`, ids: [owner.sourceId], generated: true,
+    resourceLink: { kind: 'story', route, uri, title: `${kind} source story` },
+  };
+  ctx.resourceMarkers.set(route, segment);
+  return [segment];
+}
+
+function scopedFieldParts(object: WordObject, ctx: Context, stack: Set<string>): Segment[][] {
+  const scope = ctx.fieldScope, range = ctx.fieldRange;
+  ctx.fieldScope = undefined;
+  ctx.fieldRange = object;
+  try {
+    return fieldPieces(object, ctx).map(piece => {
+      const parts = segments(piece, ctx, stack);
+      const paragraph = ctx.objects.get(String(piece.attributes.paragraphId ?? ''));
+      return parts.map(part => ({ ...part, ids: [object.sourceId, ...(paragraph ? [paragraph.sourceId] : []), ...part.ids] }));
+    }).filter(parts => parts.length > 0);
+  } finally { ctx.fieldScope = scope; ctx.fieldRange = range; }
+}
+
+export function segments(object: WordObject, ctx: Context, stack = new Set<string>()): Segment[] {
+  if (stack.has(object.sourceId) || stack.size >= 128) fail('Word source traversal is cyclic or too deep.');
+  const next = new Set(stack).add(object.sourceId), attr = object.attributes;
+  if (ctx.fieldRange && object !== ctx.fieldRange && (!object.childIds.length || nontext.has(object.kind) || reading(object, ctx)) && !fieldContainsSource(ctx.fieldRange, object)) return [];
+  if (object.sourceId === ctx.fieldScope) {
+    const result: Segment[] = [];
+    for (const parts of scopedFieldParts(object, ctx, stack)) {
+      if (result.length) result.push({ text: '\n', ids: [object.sourceId, parts[0]!.ids.at(-1)!], generated: true });
+      result.push(...parts);
+    }
+    return result;
+  }
+  if (excluded(object) && !ctx.options.review) {
+    const field = object.kind === 'field' ? object : object.kind === 'field-fragment' && typeof attr.fieldId === 'string' ? ctx.objects.get(attr.fieldId) : undefined;
+    if (field && record(field.attributes.sourceSpan)) return object.childIds.flatMap(id => segments(ctx.objects.get(id)!, ctx, next))
+      .filter(part => !fieldContainsSource(field, ctx.objects.get(part.ids.at(-1)!)!));
+    if (attr.hidden === true || record(attr.style) && attr.style.hidden === true) {
+      const route = `${object.route}/data.json`;
+      const uri = markerRef(ctx, object, route, 'Hidden source content', 'data');
+      const text = ctx.portable ? `[Hidden content: ${escapeWordText(uri)}]` : `[hidden ${route}]`;
+      return [{ text, ids: [object.sourceId], generated: true, evidenceUris: [uri], evidenceRoutes: [route], hiddenRoute: route }];
+    }
+    return [];
+  }
+  const admitted = reading(object, ctx);
+  if (ctx.options.review && excluded(object) && object.kind === 'text' && typeof attr.text === 'string') {
+    return [{ text: `[Excluded source${attr.fieldInstruction ? ' field instruction; not executed' : ''}: ${escapeWordText(attr.text)}]`, ids: [object.sourceId], generated: true }];
+  }
+  if (typeof attr.storyRef === 'string') {
+    const story = ctx.stories.get(attr.storyRef);
+    if (story) return story.kind === 'textbox' ? textboxSegments(object, story, ctx, next) : noteSegments(object, story, ctx);
+    return marker(object, ctx, 'referenced source story is unavailable');
+  }
+  if (object.kind === 'note') return marker(object, ctx, 'referenced note story is unavailable');
+  if (attr.altChunkKind === 'docx' && ctx.options.embeddedDocuments?.has(object.sourceId)) {
+    const embeddedDoc = ctx.options.embeddedDocuments.get(object.sourceId)!;
+    return [{
+      text: `[embedded ${embeddedDoc.format.toUpperCase()} altChunk: ${embeddedDoc.uri}]`,
+      ids: [object.sourceId],
+      generated: true,
+      evidenceUris: [embeddedDoc.uri],
+    }];
+  }
+  if (admitted) {
+    const math = admitted.kind === 'latex' || typeof admitted.latex === 'string';
+    const sourceText = content(admitted)!;
+    const displayText = math ? sourceText : omitWordSoftHyphens(sourceText);
+    let text = escapeWordText(displayText);
+    const style = record(attr.style) ? attr.style : {};
+    const script = wordRunScript(style), decorations = wordRunDecorations(style, Boolean(ctx.portable));
+    const mathDelimiter = math && !script ? attr.display === true ? '$$' : '$' : undefined;
+    if (mathDelimiter) text = `${mathDelimiter}${text}${mathDelimiter}`;
+    if (ctx.options.review && excluded(object)) text = `[Excluded source: ${text}]`;
+    const result: Segment[] = [];
+    if (!sourceText || displayText) result.push({
+      text, ids: [object.sourceId],
+      ...(decorations.length ? { decorations } : {}),
+      ...(attr.generatedDiagnostic === true ? { generated: true } : {}),
+      ...(math ? { math: true } : {}),
+      ...(mathDelimiter ? { mathDelimiter } : {}),
+      ...(script ? { script } : {}),
+    });
+    if (math && admitted.sourceCoverage === 'partial') {
+      const diagnostic = `partial mathematical conversion; ${conversionReasons(object, ctx).join(' | ') || 'inspect source diagnostics'}`;
+      const asset = previewAsset(object, ctx);
+      const label = ` [equation source incomplete ${object.route}/recovery.txt]`;
+      result.push(...(asset?.type === 'image' ? [previewMarker(object, ctx, { message: diagnostic, formula: true })] : marker(object, ctx, diagnostic, label)));
+    }
+    if (!math && admitted.sourceCoverage === 'partial' && attr.binaryTextOnly === true && attr.generatedDiagnostic !== true) {
+      const reasons = (ctx.issuesByOwner.get(object.sourceId) ?? []).map(issue => `${issue.code}: ${issue.message}`);
+      result.push(...marker(object, ctx, `partial binary source extraction; ${reasons.join(' | ') || 'original stream ranges are retained; text or object interpretation is incomplete'}`));
+    }
+    if (!math && admitted.sourceCoverage === 'partial' && object.kind === 'field') {
+      result.push(...marker(object, ctx, 'partial field instruction; mathematical meaning is unresolved; inspect the complete source evidence'));
+    }
+    return result;
+  }
+  if (object.kind === 'tab') return [{ text: '\t', ids: [object.sourceId] }];
+  if (['break', 'line-break'].includes(object.kind)) return [{ text: '\n', ids: [object.sourceId] }];
+  if (object.kind === 'no-break-hyphen') return [{ text: '‑', ids: [object.sourceId] }];
+  if (object.kind === 'soft-hyphen') return [];
+  if (object.kind === 'picture' || object.kind === 'ole' || object.kind === 'object') {
+    const asset = previewAsset(object, ctx);
+    const reasons = conversionReasons(object, ctx, !asset);
+    const anchorParagraphId = floatingAnchor(object);
+    const wrapFloating = (parts: Segment[]) => {
+      if (!anchorParagraphId) return parts;
+      alert(ctx, 'READING_ORDER_ANCHORED',
+        'Floating drawing or picture follows its source anchor paragraph; absolute placement remains unverified.', 'info');
+      return [{ text: '\n', ids: [object.sourceId], generated: true, anchoredTo: anchorParagraphId },
+        ...parts.map(part => ({ ...part, anchoredTo: anchorParagraphId })),
+        { text: '\n', ids: [object.sourceId], generated: true, anchoredTo: anchorParagraphId }];
+    };
+    const boundEmbedded = ctx.options.embeddedDocuments?.get(object.sourceId);
+    if (boundEmbedded && !ctx.portable) {
+      const type = boundEmbedded.format.toUpperCase();
+      const details: string[] = [];
+      const decodedUri = (() => {
+        try { return decodeURIComponent(boundEmbedded.uri).toLowerCase(); } catch { return boundEmbedded.uri.toLowerCase(); }
+      })();
+      if (boundEmbedded.originalFilename && !decodedUri.includes(`/embedded/${boundEmbedded.originalFilename.toLowerCase()}`)) {
+        details.push(`name=${JSON.stringify(boundEmbedded.originalFilename)}`);
+      }
+      if (boundEmbedded.sheetNames?.length) {
+        const shown = boundEmbedded.sheetNames.slice(0, 4).map(name => JSON.stringify(name)).join(', ');
+        const more = boundEmbedded.sheetNames.length > 4 ? ` (+${boundEmbedded.sheetNames.length - 4} more)` : '';
+        details.push(`sheets: ${shown}${more}`);
+      }
+      const evidenceUris: string[] = [boundEmbedded.uri];
+      const evidenceRoutes: string[] = [];
+      ctx.refs.set(boundEmbedded.uri, {
+        status: 'available',
+        uri: boundEmbedded.uri,
+        reason: null,
+        label: `Embedded ${type} document`,
+        kind: 'text',
+      });
+      if (asset) {
+        const previewRoute = wordObjectImageRoute(object.route);
+        const previewUri = ref(ctx, previewRoute, `Embedded ${type} preview`, 'image');
+        details.push(`preview ${previewRoute}`);
+        evidenceUris.push(previewUri);
+        evidenceRoutes.push(previewRoute);
+      }
+      const label = details.length
+        ? `[embedded ${type} ${boundEmbedded.uri}; ${details.join('; ')}]`
+        : `[embedded ${type} ${boundEmbedded.uri}]`;
+      return wrapFloating([{
+        text: label,
+        ids: [object.sourceId],
+        generated: true,
+        evidenceUris,
+        ...(evidenceRoutes.length ? { evidenceRoutes } : {}),
+      }]);
+    }
+    if (asset) {
+      const formula = reasons.some(isFormulaIssue) || Array.isArray(attr.embeddedMath) && attr.embeddedMath.length > 0;
+      return wrapFloating([previewMarker(object, ctx, reasons.length ? { message: reasons.join(' | '), formula } : undefined)]);
+    }
+    if (reasons.length) return wrapFloating(marker(object, ctx, reasons.join(' | ')));
+  }
+  if (object.kind === 'equation' || object.kind === 'symbol') {
+    const known = reps(object, ctx).some(rep => rep.correctness === 'known-error');
+    return marker(object, ctx, known ? 'known-error conversion withheld from reading' : 'no admitted text representation');
+  }
+  if (object.kind === 'field' && record(attr.formField)) {
+    const ff = attr.formField;
+    if (ff.kind === 'checkbox') {
+      return [{ text: ff.checked === true ? '[x]' : '[ ]', ids: [object.sourceId], generated: true }];
+    }
+    if (ff.kind === 'dropdown' && attr.resultStatus === 'form-field' && typeof ff.selectedText === 'string' && ff.selectedText.length > 0) {
+      return [{ text: ff.selectedText, ids: [object.sourceId], generated: true }];
+    }
+  }
+  if (object.kind === 'field' && attr.resultStatus === 'missing') return marker(object, ctx, `${typeof attr.fieldClass === 'string' ? attr.fieldClass + ' field; ' : ''}saved field result unavailable; instruction not executed`);
+  if (leaves.has(object.kind)) return marker(object, ctx, 'source text has no admitted representation');
+  if (nontext.has(object.kind) || attr.disposition === 'unresolved' && !object.childIds.length) {
+    let customLabel: string | undefined;
+    const isDrawing = object.kind === 'drawing'
+      && (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED');
+    const renderableDrawing = isDrawing && Boolean(drawingLocatorKey(attr.drawingLocator)) && hasSourceXml(object);
+    if (isDrawing && !ctx.portable && !ctx.options.review) {
+      const details: string[] = [];
+      if (typeof attr.savedPage === 'number' && Number.isSafeInteger(attr.savedPage) && attr.savedPage >= 1) {
+        details.push(`saved-page ${attr.savedPage}`);
+      }
+      const grouped = drawingLabelGroups(ctx).byDrawingId.get(object.sourceId);
+      if (grouped?.length) {
+        details.push(`labels: ${grouped.map(text => JSON.stringify(text)).join(', ')}`);
+      }
+      if (renderableDrawing) {
+        const imageRoute = wordObjectImageRoute(object.route);
+        customLabel = details.length
+          ? `[drawing ${imageRoute}; ${details.join('; ')}]`
+          : `[drawing ${imageRoute}]`;
+      } else if (details.length) {
+        customLabel = `[drawing not rendered ${object.route}/recovery.txt; ${details.join('; ')}]`;
+      }
+    }
+    const parts = marker(object, ctx, 'source content is unresolved or unsupported', customLabel);
+    if (renderableDrawing) {
+      const imageRoute = wordObjectImageRoute(object.route);
+      const imageUri = markerRef(ctx, object, imageRoute, 'Drawing preview', 'image');
+      if (parts[0]) {
+        parts[0].evidenceRoutes = [...(parts[0].evidenceRoutes ?? []), imageRoute];
+        parts[0].evidenceUris = [...(parts[0].evidenceUris ?? []), imageUri];
+      }
+    }
+    const anchoredTo = (object.kind === 'drawing' || object.kind === 'unresolved' || object.kind === 'picture' || object.kind === 'ole' || object.kind === 'object')
+      ? floatingAnchor(object) : undefined;
+    if (anchoredTo) {
+      alert(ctx, 'READING_ORDER_ANCHORED',
+        'Floating drawing or picture follows its source anchor paragraph; absolute placement remains unverified.', 'info');
+      return parts.map(part => ({ ...part, anchoredTo }));
+    }
+    return parts;
+  }
+  if (!object.childIds.length && !['paragraph', 'table', 'row', 'cell', 'body', 'story'].includes(object.kind) && !containers.has(object.kind)) return marker(object, ctx, 'source kind is unsupported');
+  const result: Segment[] = [];
+  if (object.kind === 'paragraph' && ctx.structuralRevisionSourceIds.has(object.sourceId)) {
+    const detailsRoute = `${object.route}/data.json`;
+    const reviewRoute = 'review/reading.txt';
+    const details = markerRef(ctx, object, detailsRoute, 'Structural revision source', 'data');
+    const review = ref(ctx, reviewRoute, 'Review source revisions', 'text');
+    const text = ctx.portable ? `[结构修订未完整解释; Details: ${details}; Review: ${review}] `
+      : `[revision ${detailsRoute}; 结构修订未完整解释] `;
+    result.push({
+      text, ids: [object.sourceId], generated: true,
+      evidenceUris: [details, review], evidenceRoutes: [detailsRoute, reviewRoute],
+      revisionRoutes: { details: detailsRoute, review: reviewRoute },
+    });
+  }
+  const externalHref = ctx.portable && object.kind === 'link' && attr.external === true
+    && typeof attr.target === 'string' && /^(?:https?:|mailto:)/i.test(attr.target.trim()) ? attr.target.trim() : undefined;
+  for (const id of object.childIds) {
+    const child = ctx.objects.get(id)!;
+    if (child.kind === 'table') {
+      result.push(tableSegment(child, ctx, next));
+    } else {
+      const children = segments(child, ctx, next);
+      if (child.kind === 'paragraph' && result.length && children.length) result.push({ text: '\n', ids: [object.sourceId], generated: true });
+      const field = object.kind === 'field' ? object : object.kind === 'field-fragment' && typeof attr.fieldId === 'string' ? ctx.objects.get(attr.fieldId) : undefined;
+      for (const segment of children) {
+        const source = ctx.objects.get(segment.ids.at(-1)!)!;
+        const inside = !field || fieldContainsSource(field, source);
+        const owners = inside ? [object.sourceId, ...(field && field !== object ? [field.sourceId] : [])] : [];
+        result.push({ ...segment, ids: [...owners, ...segment.ids], ...(externalHref && !segment.tableBlock ? { externalHref } : {}) });
+      }
+    }
+  }
+  if (object.kind === 'content-control' && record(attr.control)) {
+    const ctrl = attr.control;
+    const combinedText = result.map(part => part.text).join('').trim();
+    if (ctrl.kind === 'checkbox') {
+      const box = ctrl.checked === true ? '[x]' : '[ ]';
+      const onlyBoxGlyph = !combinedText || /^(?:[☐☑☒☐☑☒□■]|\[U\+[0-9A-F]{4,6}\])$/u.test(combinedText);
+      if (onlyBoxGlyph) {
+        return [{ text: box, ids: [object.sourceId], generated: true }];
+      }
+      return [{ text: `${box} `, ids: [object.sourceId], generated: true }, ...result];
+    }
+    if (ctrl.kind === 'date' && !combinedText && typeof ctrl.fullDate === 'string' && ctrl.fullDate.trim()) {
+      return [{ text: ctrl.fullDate.trim().slice(0, 10), ids: [object.sourceId], generated: true }];
+    }
+  }
+  if (object.kind === 'paragraph') {
+    const { heading, numbering, level } = paragraphSemantics(object);
+    const originalLength = result.length;
+    if (heading) {
+      let retained = 0;
+      for (const part of result) {
+        const source = part.resourceLink?.kind === 'unresolved' ? ctx.objects.get(part.ids.at(-1)!) : undefined;
+        if (source?.storyId === object.storyId && source.attributes.drawingDecoration) continue;
+        result[retained++] = part;
+      }
+      result.length = retained;
+    }
+    const anchored = result.filter(part => part.anchoredTo === object.sourceId);
+    if (anchored.length) {
+      const body = result.filter(part => part.anchoredTo !== object.sourceId);
+      for (const { anchoredTo, ...part } of anchored) {
+        if (part.resourceLink?.kind === 'unresolved' && body.length && !body.at(-1)!.text.endsWith('\n')) {
+          body.push({ text: '\n', ids: part.ids, generated: true });
+        }
+        body.push(part);
+      }
+      result.splice(0, result.length, ...body);
+    }
+    const hasText = result.some(part => part.text.trim());
+    const hasNumbering = numbering?.status === 'unresolved' || typeof attr.resolvedMarker === 'string' && attr.resolvedMarker.length > 0;
+    const prefix: Segment[] = [];
+    if (heading && (hasText || result.length === originalLength && hasNumbering) && !inTableCell(object, ctx)) {
+      prefix.push({ text: `${'#'.repeat(heading)} `, ids: [object.sourceId], generated: true, structural: 'heading' });
+    }
+    if (numbering?.status === 'unresolved') {
+      if (level) prefix.push({ text: '  '.repeat(level), ids: [object.sourceId], generated: true, structural: 'list' });
+      if (ctx.portable) {
+        prefix.push(...marker(object, ctx, 'Automatic numbering requires source numbering evidence.', '[list number unresolved]'));
+      } else {
+        prefix.push({ text: '[list number unresolved]', ids: [object.sourceId], generated: true });
+      }
+      prefix.push({ text: ' ', ids: [object.sourceId], generated: true });
+    } else if (typeof attr.resolvedMarker === 'string' && attr.resolvedMarker) {
+      prefix.push({ text: `${'  '.repeat(level)}${escapeWordText(attr.resolvedMarker)} `, ids: [object.sourceId], generated: true, structural: 'list' });
+    } else if (hasText && numbering && numbering.status !== 'resolved') {
+      prefix.push({ text: `${'  '.repeat(level)}- `, ids: [object.sourceId], generated: true, structural: 'list' });
+    }
+    result.unshift(...prefix);
+  }
+  if (ctx.options.review && attr.revision) {
+    const revision = record(attr.revision) ? attr.revision.kind ?? 'unknown' : attr.revision;
+    result.unshift({ text: `[Revision ${escapeWordText(String(revision))}] `, ids: [object.sourceId], generated: true });
+  }
+  if (object.kind === 'ruby') {
+    alert(ctx, 'WORD_RUBY_UNSUPPORTED', `${object.route}: ruby relationship is retained in data; reading contains source children.`, 'warning', { sourceIds: [object.sourceId] });
+    result.unshift({ text: '[Ruby structure — see source data] ', ids: [object.sourceId], generated: true });
+  }
+  return result;
+}
+
+export function visibleSourceIds(roots: string[], ctx: Context) {
+  const ids = new Set<string>();
+  const visit = (id: string) => {
+    if (ids.has(id)) return;
+    const object = ctx.objects.get(id)!;
+    if (excluded(object)) return;
+    ids.add(id);
+    if (typeof object.attributes.storyRef === 'string') {
+      const story = ctx.stories.get(object.attributes.storyRef);
+      if (story && (story.kind === 'textbox' || shortNoteContent(story, ctx))) story.rootIds.forEach(visit);
+      return;
+    }
+    if (reading(object, ctx) || nontext.has(object.kind)) return;
+    object.childIds.forEach(visit);
+  };
+  roots.forEach(visit);
+  return ids;
+}
+
+function buildTableEvidence(object: WordObject, ctx: Context, cellRawParts?: Map<string, Segment[]>): TableIR {
+  const offset = object.attributes.coordinateBase === 0 ? 1 : 0;
+  const cells = tableCells(object, ctx).map(cell => {
+    const ids = visibleSourceIds([cell.sourceId], ctx);
+    const pictures = [...ids].map(id => ctx.objects.get(id)!).filter(item => visualOnly(item, ctx));
+    const rawParts = cellRawParts?.get(cell.sourceId) ?? segments(cell, ctx, new Set());
+    const rawText = rawParts.filter(part => !part.generated || part.text === '\n').map(part => part.text).join('');
+    return {
+      text: rawText, rawText, sourceObject: cell.sourceId,
+      ...(typeof cell.attributes.backgroundColor === 'string' && { backgroundColor: cell.attributes.backgroundColor }),
+      start_row_offset_idx: Number(cell.attributes.row) + offset - 1,
+      start_col_offset_idx: Number(cell.attributes.column ?? cell.attributes.col) + offset - 1,
+      row_span: Number(cell.attributes.rowSpan ?? 1), col_span: Number(cell.attributes.columnSpan ?? cell.attributes.colSpan ?? 1),
+      visualOnly: pictures.length > 0 && !rawText.trim(),
+      imageSources: pictures.map(item => ({ sourceObject: item.sourceId, route: item.route })),
+      latexEscaping: 'raw',
+      ...([...ids].find(id => ctx.objects.get(id)!.kind === 'equation') ? { formulaSource: [...ids].find(id => ctx.objects.get(id)!.kind === 'equation'), associationConfidence: 'source-cell-containment' } : {}),
+    };
+  });
+  return {
+    self_ref: object.route, sourceObject: object.sourceId,
+    visualOnly: cells.some(cell => cell.visualOnly) && cells.every(cell => !cell.rawText.trim()),
+    imageCells: cells.filter(cell => cell.imageSources.length).map(cell => ({ row: cell.start_row_offset_idx, column: cell.start_col_offset_idx, sourceObject: cell.sourceObject, imageSources: cell.imageSources })),
+    data: { table_cells: cells }, ...(ctx.tableContracts.has(object.sourceId) ? { projection: ctx.tableContracts.get(object.sourceId) } : {}),
+  };
+}
+
+export function wordTableEvidence(object: WordObject, ctx: Context): TableIR {
+  return buildTableEvidence(object, ctx);
+}
+
+export function projectWordTable(object: WordObject, ctx: Context, stack = new Set<string>()): WordProjectedTable {
+  if (stack.has(object.sourceId) || stack.size >= 128) fail('Word table traversal is cyclic or too deep.');
+  const next = new Set(stack).add(object.sourceId);
+  const rawCells = tableCells(object, ctx);
+  const offset = object.attributes.coordinateBase === 0 ? 1 : 0;
+  const unsupportedChild = hasUnsupportedTableChild(object, ctx);
+  const rawPartsByCell = new Map<string, Segment[]>();
+  const cells: WordProjectedTableCell[] = [];
+  let columns = 0;
+  let validGrid = rawCells.length > 0;
+  let hasMerges = false;
+  let hasNestedTable = false;
+  let ambiguousMerge = false;
+  for (const cell of rawCells) {
+    const attr = cell.attributes;
+    const row = Number(attr.row) + offset;
+    const col = Number(attr.column ?? attr.col) + offset;
+    const rowSpan = Number(attr.rowSpan ?? 1);
+    const colSpan = Number(attr.columnSpan ?? attr.colSpan ?? 1);
+    const continuation = isMergeContinuation(attr);
+    const rawParts = segments(cell, ctx, next);
+    rawPartsByCell.set(cell.sourceId, rawParts);
+    const parts = scriptSegments(ctx.portable ? rawParts : escapeWordSourceSegments(rawParts));
+    const nested = parts.some(part => !!part.tableBlock);
+    const hasText = rawParts.some(part => !!part.tableBlock || part.text.length > 0);
+    if (![row, col, rowSpan, colSpan].every(integer)) validGrid = false;
+    else columns = Math.max(columns, col + colSpan - 1);
+    if (rowSpan > 1 || colSpan > 1 || attr.merge) hasMerges = true;
+    if (nested) hasNestedTable = true;
+    if (continuation && hasText) ambiguousMerge = true;
+    cells.push({ object: cell, row, col, rowSpan, colSpan, continuation, parts, hasNestedTable: nested, hasText });
+  }
+  const cellById = new Map(cells.map(cell => [cell.object.sourceId, cell]));
+  const entries: WordProjectedTableEntry[] = [];
+  const walkEntries = (item: WordObject) => {
+    for (const id of item.childIds) {
+      const child = ctx.objects.get(id)!;
+      if (child.kind === 'row') { walkEntries(child); continue; }
+      if (child.kind === 'cell') {
+        const projected = cellById.get(child.sourceId);
+        if (projected) entries.push({ kind: 'cell', cell: projected });
+        continue;
+      }
+      entries.push({
+        kind: 'unsupported',
+        warning: marker(object, ctx, 'table grid structure is unsupported; ordered source cells follow'),
+        blocks: projectWordBlocks([child.sourceId], ctx, next),
+      });
+    }
+  };
+  walkEntries(object);
+  const evidence = buildTableEvidence(object, ctx, rawPartsByCell);
+  return { object, cells, entries, evidence, unsupportedChild, ambiguousMerge, hasMerges, hasNestedTable, validGrid, columns, stack: [...next] };
+}
+
+function classifyListMarker(object: WordObject, parts: Segment[], numbering: Record<string, unknown>): WordListMarker {
+  if (numbering.status === 'unresolved') {
+    const unresolvedSegments = parts.filter(part => part.ids.at(-1) === object.sourceId && part.generated && part.structural !== 'list'
+      && (part.resourceLink?.kind === 'unresolved' || part.text === '[list number unresolved]'));
+    return { kind: 'unresolved', segments: unresolvedSegments };
+  }
+  const resolved = typeof object.attributes.resolvedMarker === 'string' ? object.attributes.resolvedMarker : '';
+  if (resolved) return { kind: 'resolved', text: resolved };
+  if (numbering.status === 'resolved') return { kind: 'empty' };
+  return { kind: 'fallback-bullet' };
+}
+
+export function projectWordBlocks(ids: string[], ctx: Context, stack = new Set<string>()): WordProjectedBlock[] {
+  const blocks: WordProjectedBlock[] = [];
+  for (const id of ids) projectObjectInto(ctx.objects.get(id)!, ctx, blocks, stack);
+  return blocks;
+}
+
+function projectObjectInto(object: WordObject, ctx: Context, out: WordProjectedBlock[], stack: Set<string>) {
+  if (stack.has(object.sourceId) || stack.size >= 128) fail('Word source traversal is cyclic or too deep.');
+  if (object.sourceId === ctx.fieldScope) {
+    out.push({ kind: 'field-scope', object, paragraphs: scopedFieldParts(object, ctx, stack) });
+    return;
+  }
+  if (excluded(object) && !ctx.options.review) {
+    const parts = segments(object, ctx, stack);
+    if (parts.length) out.push({ kind: 'inline', object, parts });
+    return;
+  }
+  if (object.kind === 'table') {
+    out.push({ kind: 'table', object, table: projectWordTable(object, ctx, stack) });
+    return;
+  }
+  if (object.kind === 'paragraph') {
+    const parts = segments(object, ctx, stack);
+    const { heading: sourceHeading, numbering, level } = paragraphSemantics(object);
+    const heading = hasHeading(parts, object) ? sourceHeading : undefined;
+    if (heading) {
+      out.push({ kind: 'heading', object, level: heading, parts });
+      return;
+    }
+    if (numbering) {
+      const numFmt = typeof numbering.numFmt === 'string' ? numbering.numFmt : undefined;
+      const ordered = numFmt !== 'bullet';
+      const tag = ordered ? 'ol' : 'ul';
+      const counters = record(numbering.numberingState) ? numbering.numberingState : {};
+      const startValue = Number(counters[String(level)]);
+      const start = ordered && integer(startValue) ? startValue : undefined;
+      const listKey = `${numbering.numId ?? ''}:${level}:${tag}`;
+      const listMarker = classifyListMarker(object, parts, numbering);
+      out.push({
+        kind: 'list-item', object, listKey, ordered, ...(start !== undefined ? { start } : {}),
+        level, ...(numFmt !== undefined ? { numFmt } : {}),
+        ...(typeof numbering.status === 'string' ? { numberingStatus: numbering.status } : {}),
+        marker: listMarker, parts,
+      });
+      return;
+    }
+    out.push({ kind: 'paragraph', object, parts });
+    return;
+  }
+  if (object.childIds.length === 0 || nontext.has(object.kind) || reading(object, ctx)) {
+    out.push({ kind: 'inline', object, parts: segments(object, ctx, stack) });
+    return;
+  }
+  const next = new Set(stack).add(object.sourceId);
+  for (const childId of object.childIds) projectObjectInto(ctx.objects.get(childId)!, ctx, out, next);
+}
+
+export function projectWordDocument(ids: string[], ctx: Context): WordProjectedDocument {
+  const groups: WordProjectedGroup[] = [];
+  const blocks: WordProjectedBlock[] = [];
+  for (const id of ids) {
+    const groupBlocks: WordProjectedBlock[] = [];
+    projectObjectInto(ctx.objects.get(id)!, ctx, groupBlocks, new Set());
+    groups.push({ id, blocks: groupBlocks });
+    blocks.push(...groupBlocks);
+  }
+  const occurrences = [...ctx.resourceMarkers.entries()].map(([key, segment]) => ({ key, segment }));
+  return { groups, blocks, occurrences };
+}

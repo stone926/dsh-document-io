@@ -1,5 +1,5 @@
 import { impactBucket, issueCountLabel } from './resource-index.js';
-import { wordLayoutTextPage } from './word-image-routes.js';
+import { wordLayoutTextPage } from './word/word-image-routes.js';
 import type { ResourceState, TextResource, TextUnits } from './resource-types.js';
 import type {
   ExploreResource, ReadingContext, ReadingFacts, ReadingLine, ReadingPart, WindowCandidate,
@@ -11,7 +11,7 @@ import { clipUnits, distinctLeafAlerts, lineRange, mergeRanges, numberedLineByte
 import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.js';
 import { alert, fail, ref } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
-import { workbookReadingRoute } from './workbook-routes.js';
+import { workbookReadingRoute } from './xlsx/workbook-routes.js';
 import { IMAGE_RESOURCE_LEAF, resourceUri, storedImageRoute, VERSION_HISTORY_ROUTE } from './resource-uri.js';
 
 type ReadingWindow = Pick<DocumentResources, 'config' | 'registry' | 'sourceDto'>;

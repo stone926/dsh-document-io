@@ -1,4 +1,4 @@
-import { presentationMediaResources } from './office-media-resources.js';
+import { presentationMediaResources } from './office/office-media-resources.js';
 import { jsonLines } from './resource-payloads.js';
 import type { DerivedArtifact } from './service-types.js';
 import { takeDecodedStructure } from './decoded-structure.js';
@@ -17,26 +17,26 @@ import { isEbook, isPresentation, isWorkbook } from './document-formats.js';
 import { IMAGE_RESOURCE_LEAF } from './resource-uri.js';
 import {
   ebookSectionAlerts, ebookSectionLeafAlerts, ebookSectionUnit, projectEbookResources,
-} from './ebook-projection.js';
-import { presentationFields } from './office-field-readings.js';
-import type { PptxStructure } from './pptx-types.js';
-import { EBOOK_SOURCES, unpackEbook } from './ebook-packing.js';
-import type { EbookDocument } from './ebook-parser.js';
-import { EBOOK_READING_REPRESENTATION } from './ebook-image-cache.js';
-import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE } from './picture-resources.js';
-import { materializeEbookBody } from './ebook-body-storage.js';
-import { materializeEbookEvidence } from './ebook-evidence.js';
-import type { EvidenceWindow } from './ebook-evidence-store.js';
+} from './ebook/ebook-projection.js';
+import { presentationFields } from './office/office-field-readings.js';
+import type { PptxStructure } from './pptx/pptx-types.js';
+import { EBOOK_SOURCES, unpackEbook } from './ebook/ebook-packing.js';
+import type { EbookDocument } from './ebook/ebook-parser.js';
+import { EBOOK_READING_REPRESENTATION } from './ebook/ebook-image-cache.js';
+import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE } from './image/picture-resources.js';
+import { materializeEbookBody } from './ebook/ebook-body-storage.js';
+import { materializeEbookEvidence } from './ebook/ebook-evidence.js';
+import type { EvidenceWindow } from './ebook/ebook-evidence-store.js';
 import {
   alert, asText, escapeHtml, fail, label, linesByteLength, readingExtractionAlerts, ref, safeLines, split,
 } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
-import { projectWorkbookResources, takeWorkbookStructure } from './workbook-resources.js';
-import { readWorkbookEvidence } from './workbook-evidence.js';
-import { SlideObjects, sourceSlideRecord, standaloneSlidePictureCount } from './pptx-resource-identity.js';
-import { foldRepeatedFigures, PICTURE_REF, type FigureViewBlock } from './pptx-repeated-figures.js';
-import type { EmbeddedOfficeReference } from './embedded-office-resources.js';
-import { materializeJsonText, materializePresentationEvidence } from './presentation-evidence.js';
+import { projectWorkbookResources, takeWorkbookStructure } from './xlsx/workbook-resources.js';
+import { readWorkbookEvidence } from './xlsx/workbook-evidence.js';
+import { SlideObjects, sourceSlideRecord, standaloneSlidePictureCount } from './pptx/pptx-resource-identity.js';
+import { foldRepeatedFigures, PICTURE_REF, type FigureViewBlock } from './pptx/pptx-repeated-figures.js';
+import type { EmbeddedOfficeReference } from './office/embedded-office-resources.js';
+import { materializeJsonText, materializePresentationEvidence } from './pptx/presentation-evidence.js';
 
 const tableAlert = (message: string, facts: Partial<ResourceAlert> = {}): ResourceAlert => message.startsWith('TABLE_SPAN_OVERLAP_REPAIRED') ? alert('TABLE_SPAN_OVERLAP_REPAIRED', message, 'warning', facts)
   : /^(TABLE_STRUCTURE_UNVERIFIED|TABLE_VISUAL_ONLY|TABLE_IMAGE_CELLS):/.test(message) ? alert(message.split(':')[0]!, message, 'warning', facts) : alert('TABLE_STRUCTURE', message, 'warning', facts);

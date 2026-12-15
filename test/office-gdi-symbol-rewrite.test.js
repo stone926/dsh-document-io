@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { prepareWindowsMetafile } from '../dist/office-gdi-fonts.js';
-import { rewriteEmfMissingSymbolFonts } from '../dist/office-metafile-symbol-rewrite.js';
+import { prepareWindowsMetafile } from '../dist/office/office-gdi-fonts.js';
+import { rewriteEmfMissingSymbolFonts } from '../dist/office/office-metafile-symbol-rewrite.js';
 
 function record(type, size) {
   const bytes = Buffer.alloc(size);

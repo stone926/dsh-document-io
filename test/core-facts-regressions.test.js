@@ -6,8 +6,8 @@ import { strToU8, zipSync } from 'fflate';
 import { DocumentService } from '../dist/document-service.js';
 import { distinctLeafAlerts, rangeInWindow, referenceInWindow } from '../dist/reading-facts.js';
 import { hash, jsonBytes } from '../dist/resource-registry.js';
-import { projectWordResource } from '../dist/word-projector.js';
-import { WordResources } from '../dist/word-resources.js';
+import { projectWordResource } from '../dist/word/word-projector.js';
+import { WordResources } from '../dist/word/word-resources.js';
 import { binaryGraphBytes } from './word-fixture-reader.js';
 import {
   memorySource,

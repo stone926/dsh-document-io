@@ -5,12 +5,12 @@ import { mkdtemp, readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zipSync } from 'fflate';
-import { decodeEpubFont, IDPF_FONT_OBFUSCATION as IDPF, ADOBE_FONT_OBFUSCATION as ADOBE } from '../dist/ebook-fonts.js';
-import { EbookArchive } from '../dist/ebook-archive.js';
-import { extractEbookPackage } from '../dist/ebook-package.js';
-import { parseEbook } from '../dist/ebook-parser.js';
-import { loadEbookAssets } from '../dist/ebook-assets.js';
-import { buildEbookHtmlExport } from '../dist/ebook-export.js';
+import { decodeEpubFont, IDPF_FONT_OBFUSCATION as IDPF, ADOBE_FONT_OBFUSCATION as ADOBE } from '../dist/ebook/ebook-fonts.js';
+import { EbookArchive } from '../dist/ebook/ebook-archive.js';
+import { extractEbookPackage } from '../dist/ebook/ebook-package.js';
+import { parseEbook } from '../dist/ebook/ebook-parser.js';
+import { loadEbookAssets } from '../dist/ebook/ebook-assets.js';
+import { buildEbookHtmlExport } from '../dist/ebook/ebook-export.js';
 import { withRecoveryMode } from '../dist/recovery-policy.js';
 import { fontWithCmap } from './word-embedded-font-fixture.js';
 

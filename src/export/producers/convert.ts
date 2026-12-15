@@ -9,7 +9,7 @@ import {
 import type { BoundResource, ResourceAlert } from '../../resource-types.js';
 import { checkedExportBytes } from '../../export-options.js';
 import { distinctLeafAlerts } from '../../reading-facts.js';
-import { isBinaryOfficeFormat, missingFontsAlert, safeExportStem } from '../../office-export.js';
+import { isBinaryOfficeFormat, missingFontsAlert, safeExportStem } from '../../office/office-export.js';
 import { DocumentError } from '../../errors.js';
 import { alert } from '../../resource-projection-utils.js';
 import type { PreparedExport } from '../types.js';

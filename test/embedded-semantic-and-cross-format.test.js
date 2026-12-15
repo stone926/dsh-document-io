@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises';
 import test from 'node:test';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { DocumentService } from '../dist/document-service.js';
-import { chooseEmbeddedSemanticName, withNumericSuffix } from '../dist/embedded-document-payload.js';
+import { chooseEmbeddedSemanticName, withNumericSuffix } from '../dist/office/embedded-document-payload.js';
 import { fixtureWorkbook } from '../scripts/fixture-workbook.mjs';
 import { memorySource } from './core-facts-fixtures.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';

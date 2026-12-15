@@ -4,25 +4,25 @@
 
 | 职责 | 源码入口 | 代表测试 |
 | --- | --- | --- |
-| LaTeX 可读性整理与共享 OMML 转换 | [office-math-latex.ts](../../src/office-math-latex.ts)、[office-math-omml.ts](../../src/office-math-omml.ts)、[office-math-omml-properties.ts](../../src/office-math-omml-properties.ts) | [office-math.test.js](../../test/office-math.test.js) |
-| Word / PPTX 公式解码（OMML / EQ / MTEF / AxMath） | [word-omml.ts](../../src/word-omml.ts)、[word-omml-text.ts](../../src/word-omml-text.ts)、[word-eq.ts](../../src/word-eq.ts)、[word-mtef.ts](../../src/word-mtef.ts)、[word-mtef-reader.ts](../../src/word-mtef-reader.ts)、[word-mtef-render.ts](../../src/word-mtef-render.ts)、[word-axmath.ts](../../src/word-axmath.ts)、[pptx-ole-math.ts](../../src/pptx-ole-math.ts) | [word-omml.test.js](../../test/word-omml.test.js)、[word-embedded-math.test.js](../../test/word-embedded-math.test.js) |
-| 字体绑定符号与字符恢复 | [symbol-maps.ts](../../src/symbol-maps.ts)、[font-pua.ts](../../src/font-pua.ts)、[font-cmap.ts](../../src/font-cmap.ts)、[font-glyph-names.ts](../../src/font-glyph-names.ts)、[font-pua-policy.ts](../../src/font-pua-policy.ts)、[recovery-policy.ts](../../src/recovery-policy.ts)、[assets/symbol-maps.json](../../src/assets/symbol-maps.json) | [pdf-native-service.test.js](../../test/pdf-native-service.test.js)、[font-pua.test.js](../../test/font-pua.test.js) |
+| LaTeX 可读性整理与共享 OMML 转换 | [office-math-latex.ts](../../src/office/office-math-latex.ts)、[office-math-omml.ts](../../src/office/office-math-omml.ts)、[office-math-omml-properties.ts](../../src/office/office-math-omml-properties.ts) | [office-math.test.js](../../test/office-math.test.js) |
+| Word / PPTX 公式解码（OMML / EQ / MTEF / AxMath） | [word-omml.ts](../../src/word/word-omml.ts)、[word-omml-text.ts](../../src/word/word-omml-text.ts)、[word-eq.ts](../../src/word/word-eq.ts)、[word-mtef.ts](../../src/word/word-mtef.ts)、[word-mtef-reader.ts](../../src/word/word-mtef-reader.ts)、[word-mtef-render.ts](../../src/word/word-mtef-render.ts)、[word-axmath.ts](../../src/word/word-axmath.ts)、[pptx-ole-math.ts](../../src/pptx/pptx-ole-math.ts) | [word-omml.test.js](../../test/word-omml.test.js)、[word-embedded-math.test.js](../../test/word-embedded-math.test.js) |
+| 字体绑定符号与字符恢复 | [symbol-maps.ts](../../src/font/symbol-maps.ts)、[font-pua.ts](../../src/font/font-pua.ts)、[font-cmap.ts](../../src/font/font-cmap.ts)、[font-glyph-names.ts](../../src/font/font-glyph-names.ts)、[font-pua-policy.ts](../../src/font/font-pua-policy.ts)、[recovery-policy.ts](../../src/recovery-policy.ts)、[assets/symbol-maps.json](../../src/assets/symbol-maps.json) | [pdf-native-service.test.js](../../test/pdf-native-service.test.js)、[font-pua.test.js](../../test/font-pua.test.js) |
 
 ## 公式转换管线与版本标识
 
 | 源格式 | 转换入口 | 转换版本 | 降级与诊断 |
 | --- | --- | --- | --- |
-| Word / PPTX OMML | `office-math-omml.ts` + `word-omml.ts` | `omml-latex-v8` / `omml-recursive-text-v4` | 单公式深度 `128`、源 XML 字节 `1 MB`；未知节点输出 `\text{[OMML …]}` 并附节点路径诊断，失败时回退线性源文本 |
-| DOCX / 原 DOC EQ 域 | `word-eq.ts` / `doc-eq.ts` | `word-eq-static-v2` | 仅在无保存结果时静态解释；保留源指令与诊断 |
-| MathType / Equation Editor | `word-mtef-reader.ts` + `word-mtef-render.ts` | `mtef-static-latex-v7` | 区分 v3 / v5 记录头，按连续的两行左大括号和空运算符上下限槽组合分段表达式，映射 MTCode 间距与 `fnFUNCTION=2` 白名单函数名，未知记录保留字节偏移诊断 |
-| AxMath | `word-axmath.ts` | `axmath-static-latex-v2` | 解码私有记录槽位，未解析字节保留诊断 |
+| Word / PPTX OMML | `office/office-math-omml.ts` + `word/word-omml.ts` | `omml-latex-v8` / `omml-recursive-text-v4` | 单公式深度 `128`、源 XML 字节 `1 MB`；未知节点输出 `\text{[OMML …]}` 并附节点路径诊断，失败时回退线性源文本 |
+| DOCX / 原 DOC EQ 域 | `word/word-eq.ts` / `doc/doc-eq.ts` | `word-eq-static-v2` | 仅在无保存结果时静态解释；保留源指令与诊断 |
+| MathType / Equation Editor | `word/word-mtef-reader.ts` + `word/word-mtef-render.ts` | `mtef-static-latex-v7` | 区分 v3 / v5 记录头，按连续的两行左大括号和空运算符上下限槽组合分段表达式，映射 MTCode 间距与 `fnFUNCTION=2` 白名单函数名，未知记录保留字节偏移诊断 |
+| AxMath | `word/word-axmath.ts` | `axmath-static-latex-v2` | 解码私有记录槽位，未解析字节保留诊断 |
 
-- 所有公式转换器共享 `office-math-latex.ts`（`latex-readability-v4`）做安全的 TeX 词法整理：合并相邻同样式字母/数字分组、在安全边界去除无参数命令的空 `{}` 与单 ASCII 脚标花括号、解包命令引导单原子脚标基座（如 `{\lim}_{n\to\infty}`、`{\pi}^2`、`{\mathrm{H}}_3`）、保持数学函数后的组可递归整理、规范化定界符与数学字母字体（普通斜体输出基字符，粗斜体输出 `\boldsymbol{…}`，去重字符与运行叠加样式）。
+- 所有公式转换器共享 `office/office-math-latex.ts`（`latex-readability-v4`）做安全的 TeX 词法整理：合并相邻同样式字母/数字分组、在安全边界去除无参数命令的空 `{}` 与单 ASCII 脚标花括号、解包命令引导单原子脚标基座（如 `{\lim}_{n\to\infty}`、`{\pi}^2`、`{\mathrm{H}}_3`）、保持数学函数后的组可递归整理、规范化定界符与数学字母字体（普通斜体输出基字符，粗斜体输出 `\boldsymbol{…}`，去重字符与运行叠加样式）。
 - 整理器输入边界为 1,000,000 字符、100,000 token、128 层分组；遇不配对括号或未知宏时跳过整理并保留原串（`status=skipped`）。
 
 ## 字体绑定符号与字符恢复
 
-- `symbol-maps.ts` 对显式符号码及受支持的传统符号槽位查询锁定字表（Symbol、Wingdings、Webdings、Zapf Dingbats、Monotype Sorts 等）。内嵌字面的 Unicode `cmap` 使用准确码点，Windows 符号 `cmap` 使用适用的槽位约定。实际符号 `cmap` 确认历史字表中的槽位时，通用自定义 `post` 名称按槽位标签处理。内嵌字面的可靠映射与历史字表矛盾时，字表证据记录 `contradicted`。
-- `font-pua.ts` 按源私用码与实际 SFNT 字面中的 GID 建立名义映射。唯一性的检查包含普通 Unicode 子表、多对一映射、format 14 的默认与非默认变体序列以及候选覆盖范围。已绑定的 `uniXXXX`、`uXXXXX` 和标准 `post` 索引名称提供约定证据。通用自定义 `post` 名称提供启发式证据，Zapf Dingbats 专用名称在对应命名域内解析。
-- `font-pua-policy.ts` 在 `strict` 模式接受适用且无实质竞争解释的规范解码、约定映射或名义字形等价。`heuristic` 模式继承这些结果，并在未决位置按证据域合并支持。同源线索在一个候选上取最高支持，分差不足或候选展示覆盖不全时保留未决。已选择的字符直接进入阅读文本，未决私用码沿用 `[U+XXXX]`。
+- `font/symbol-maps.ts` 对显式符号码及受支持的传统符号槽位查询锁定字表（Symbol、Wingdings、Webdings、Zapf Dingbats、Monotype Sorts 等）。内嵌字面的 Unicode `cmap` 使用准确码点，Windows 符号 `cmap` 使用适用的槽位约定。实际符号 `cmap` 确认历史字表中的槽位时，通用自定义 `post` 名称按槽位标签处理。内嵌字面的可靠映射与历史字表矛盾时，字表证据记录 `contradicted`。
+- `font/font-pua.ts` 按源私用码与实际 SFNT 字面中的 GID 建立名义映射。唯一性的检查包含普通 Unicode 子表、多对一映射、format 14 的默认与非默认变体序列以及候选覆盖范围。已绑定的 `uniXXXX`、`uXXXXX` 和标准 `post` 索引名称提供约定证据。通用自定义 `post` 名称提供启发式证据，Zapf Dingbats 专用名称在对应命名域内解析。
+- `font/font-pua-policy.ts` 在 `strict` 模式接受适用且无实质竞争解释的规范解码、约定映射或名义字形等价。`heuristic` 模式继承这些结果，并在未决位置按证据域合并支持。同源线索在一个候选上取最高支持，分差不足或候选展示覆盖不全时保留未决。已选择的字符直接进入阅读文本，未决私用码沿用 `[U+XXXX]`。
 - 字体恢复证据分别记录来源层、推导方式、证据状态、投影决策、恢复模式及规则版本。候选排序和最多 8 项的冲突列表用于复现与展示。

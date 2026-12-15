@@ -1,5 +1,5 @@
 import type { DocioTextValue, ReadingLine, ReadingNote } from '../read-window-types.js';
-import { needsWordLayoutNote } from '../word-image-routes.js';
+import { needsWordLayoutNote } from '../word/word-image-routes.js';
 import { conversionField } from './disclosed.js';
 import type { SourceChangeNotice, SourceDto } from '../resource-types.js';
 import { isResourceRoute, resourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';

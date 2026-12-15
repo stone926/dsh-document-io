@@ -8,8 +8,8 @@ import { DocumentService } from '../dist/document-service.js';
 import { columnName, exportWorkbookPortable, projectWorkbook, workbookAudit } from '../dist/grid.js';
 import { gridCoverageAlert } from '../dist/reading-semantics.js';
 import { resourceUri } from '../dist/resource-uri.js';
-import { inspectXlsx, prepareXlsxRange, readXlsxWorkbook } from '../dist/xlsx-package.js';
-import { XlsxReader } from '../dist/xlsx-reader.js';
+import { inspectXlsx, prepareXlsxRange, readXlsxWorkbook } from '../dist/xlsx/xlsx-package.js';
+import { XlsxReader } from '../dist/xlsx/xlsx-reader.js';
 import { memorySource } from './core-facts-fixtures.js';
 import { workspaceTemporary } from './workspace-temporary.js';
 

@@ -10,9 +10,9 @@ import { DocumentService } from '../dist/document-service.js';
 import { renderText } from '../dist/presentation/text.js';
 import { planWindow } from '../dist/presentation/window.js';
 import { withRecoveryMode } from '../dist/recovery-policy.js';
-import { WordEmbeddedFonts, decodeWordFontSymbol } from '../dist/word-fonts.js';
-import { WordPackage } from '../dist/word-package.js';
-import { projectWord } from '../dist/word-projector.js';
+import { WordEmbeddedFonts, decodeWordFontSymbol } from '../dist/word/word-fonts.js';
+import { WordPackage } from '../dist/word/word-package.js';
+import { projectWord } from '../dist/word/word-projector.js';
 import { buildGraph, buildLimits, objectsOf, zip } from './word-docx-fixture.js';
 import { BOLD_PART, embeddedWordParts, fontWithCmap, FONT_TABLE_PART, rankedSymbolWordParts, REGULAR_PART } from './word-embedded-font-fixture.js';
 

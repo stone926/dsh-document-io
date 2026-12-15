@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { projectTable } from '../dist/grid.js';
-import { isObjectMarker, PptxCompatibility } from '../dist/pptx-compat.js';
-import { shapeTree } from '../dist/pptx-geometry.js';
-import { detectShapeGrid } from '../dist/pptx-shape-grid.js';
-import { fillPptxTableCells } from '../dist/pptx-table-fill.js';
-import { nativeTable, tableCell, tableRecord } from '../dist/pptx-tables.js';
-import { furnitureEvidence, paragraphFormulaColumn, shapeParagraphs } from '../dist/pptx-text.js';
-import { DrawingTextStyles } from '../dist/pptx-text-styles.js';
-import { pptxProvenance } from '../dist/pptx-types.js';
-import { A, A14, M, MC, P, R, descendants } from '../dist/pptx-xml.js';
-import { readXmlTree, XmlBudget } from '../dist/word-xml.js';
+import { isObjectMarker, PptxCompatibility } from '../dist/pptx/pptx-compat.js';
+import { shapeTree } from '../dist/pptx/pptx-geometry.js';
+import { detectShapeGrid } from '../dist/pptx/pptx-shape-grid.js';
+import { fillPptxTableCells } from '../dist/pptx/pptx-table-fill.js';
+import { nativeTable, tableCell, tableRecord } from '../dist/pptx/pptx-tables.js';
+import { furnitureEvidence, paragraphFormulaColumn, shapeParagraphs } from '../dist/pptx/pptx-text.js';
+import { DrawingTextStyles } from '../dist/pptx/pptx-text-styles.js';
+import { pptxProvenance } from '../dist/pptx/pptx-types.js';
+import { A, A14, M, MC, P, R, descendants } from '../dist/pptx/pptx-xml.js';
+import { readXmlTree, XmlBudget } from '../dist/word/word-xml.js';
 
 const SLIDE = 'ppt/slides/slide7.xml';
 const fail = message => { throw new Error(message); };

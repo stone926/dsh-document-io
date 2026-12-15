@@ -7,7 +7,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULTS } from '../dist/document-service.js';
-import { loadPictureArtifacts, PICTURE_ASSET_HEADER_BYTES, PICTURE_ASSETS, preparedPictures } from '../dist/picture-resources.js';
+import { loadPictureArtifacts, PICTURE_ASSET_HEADER_BYTES, PICTURE_ASSETS, preparedPictures } from '../dist/image/picture-resources.js';
 
 const manifestName = 'picture-resources.json';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { auditPdfToUnicodeCMap, pdfToUnicodeDecoder } from '../dist/pdf-native-tounicode.js';
+import { auditPdfToUnicodeCMap, pdfToUnicodeDecoder } from '../dist/pdf/pdf-native-tounicode.js';
 
 const cmap = (codespaces, mappings = '', dictionary = {}) => ({ stream: Buffer.from(`
 /CIDInit /ProcSet findresource begin

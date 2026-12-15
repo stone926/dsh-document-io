@@ -8,27 +8,27 @@ import type {
   ResourceRenderResult, ResourceRenderBatchResult, PreparedExport, ImageLabel, ImageMetadata, ResourceAlert,
 } from './resource-types.js';
 import type { WindowCandidate } from './read-window-types.js';
-import { renderWorksheetView, resolveWorkbookSelections } from './workbook-view.js';
+import { renderWorksheetView, resolveWorkbookSelections } from './xlsx/workbook-view.js';
 import type { DocumentAccess } from './view/resources.js';
 import { headingStarts, type FrozenReading, type ReadingProjection } from './reading-navigation.js';
 import { rm } from 'node:fs/promises';
 import { ResourceRegistry, parseResourceUri, hash, jsonBytes } from './resource-registry.js';
 import { SingleFlight } from './cache.js';
 import { DocumentError, aborted, isSourceFailure } from './errors.js';
-import { presentationPictures, readRegisteredImage, storePresentationPictures } from './presentation-picture-storage.js';
+import { presentationPictures, readRegisteredImage, storePresentationPictures } from './pptx/presentation-picture-storage.js';
 import { documentField, fieldReading } from './document-fields.js';
 import { suggestCall } from './diagnostic-text.js';
-import { WordResources } from './word-resources.js';
-import { ensurePdfFigure, pdfFigurePage } from './pdf-figure-resources.js';
-import { PdfResources } from './pdf-resources.js';
+import { WordResources } from './word/word-resources.js';
+import { ensurePdfFigure, pdfFigurePage } from './pdf/pdf-figure-resources.js';
+import { PdfResources } from './pdf/pdf-resources.js';
 import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.js';
-import type { EbookImageManifest } from './ebook-images.js';
-import { prepareEbookPictures } from './ebook-assets.js';
-import { readEbookImageInputs } from './ebook-image-source.js';
-import { inspectOriginalImage } from './original-image.js';
-import { attachmentMediaType } from './image-delivery.js';
-import { freezeEbookBody } from './ebook-body-storage.js';
-import { freezeEbookEvidence } from './ebook-evidence.js';
+import type { EbookImageManifest } from './ebook/ebook-images.js';
+import { prepareEbookPictures } from './ebook/ebook-assets.js';
+import { readEbookImageInputs } from './ebook/ebook-image-source.js';
+import { inspectOriginalImage } from './image/original-image.js';
+import { attachmentMediaType } from './image/image-delivery.js';
+import { freezeEbookBody } from './ebook/ebook-body-storage.js';
+import { freezeEbookEvidence } from './ebook/ebook-evidence.js';
 import { alert, asText, EXPORT_ORIGINAL, fail, label, positive } from './resource-projection-utils.js';
 import {
   backendIdentity, bindResource, READING_VERSION, resolveResource,
@@ -36,8 +36,8 @@ import {
 } from './resource-binding.js';
 import {
   ensureWorkbookDetail, ensureWorkbookInventory, ensureWorkbookSelection, freezeWorkbook, publishWorkbookMediaImages, recalculateResourceWorkbook, workbookDetail,
-} from './workbook-resources.js';
-import { RECALCULATED_WORKBOOK, workbookAuditRoute, workbookDetailRoute, workbookReadingRoute, workbookRoute, workbookSelectionSidecarRoute } from './workbook-routes.js';
+} from './xlsx/workbook-resources.js';
+import { RECALCULATED_WORKBOOK, workbookAuditRoute, workbookDetailRoute, workbookReadingRoute, workbookRoute, workbookSelectionSidecarRoute } from './xlsx/workbook-routes.js';
 import {
   buildCompactSourceMap,
   buildIssuesLedger,
@@ -49,14 +49,14 @@ import { materializeReadingText, projectReading, projectSlideReading } from './r
 import { readingSummary, windowCandidate } from './resource-window.js';
 import { portableResource, type PortableImageAsset } from './portable-export.js';
 import { prepareDocumentExport } from './export/index.js';
-import { WORKSHEET_REVEAL_SCHEMA } from './worksheet-reveal.js';
-import { displayEmbeddedOfficeLinks, prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from './embedded-office-resources.js';
-import { publishPresentationEvidence } from './presentation-evidence.js';
+import { WORKSHEET_REVEAL_SCHEMA } from './xlsx/worksheet-reveal.js';
+import { displayEmbeddedOfficeLinks, prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from './office/embedded-office-resources.js';
+import { publishPresentationEvidence } from './pptx/presentation-evidence.js';
 import { worksheetRangeSegment } from './selection.js';
 import { IMAGE_RESOURCE_LEAF, isImageResourceRoute, resourceUri, storedImageRoute, VERSION_HISTORY_ROUTE } from './resource-uri.js';
 import { readVersionHistory } from './version-list.js';
 import { ENTIRE_DOCUMENT, parsePageSelection, type PageSelection } from './view/pages.js';
-import { missingFontsAlert } from './office-export.js';
+import { missingFontsAlert } from './office/office-export.js';
 import { distinctLeafAlerts } from './reading-facts.js';
 
 function imageLabel(format: string, metadata: ImageMetadata, recipe?: ImageResource): ImageLabel {

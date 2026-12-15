@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { resolveConfig } from '../dist/config.js';
-import { openPdfDeclarationSource, preparePdfDeclarations } from '../dist/pdf-native-declaration-source.js';
-import { PdfPageCache } from '../dist/pdf-native-page-cache.js';
+import { openPdfDeclarationSource, preparePdfDeclarations } from '../dist/pdf/pdf-native-declaration-source.js';
+import { PdfPageCache } from '../dist/pdf/pdf-native-page-cache.js';
 import { pdfWithStructure } from './pdf-structure-fixture.js';
 
 const retain = { workerIdleMs: 60_000, pdfPageCacheMemoryMb: 16_384 };

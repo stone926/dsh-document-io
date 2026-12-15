@@ -5,9 +5,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
-import { decodeKindleFont, extractKindleFontResources, kindleResourceRecord } from '../dist/ebook-kindle-resources.js';
+import { decodeKindleFont, extractKindleFontResources, kindleResourceRecord } from '../dist/ebook/ebook-kindle-resources.js';
 import { DEFAULTS } from '../dist/document-service.js';
-import { parseEbook } from '../dist/ebook-parser.js';
+import { parseEbook } from '../dist/ebook/ebook-parser.js';
 import { fontWithCmap } from './word-embedded-font-fixture.js';
 import { mobiFixture } from './ebook-fixtures.js';
 

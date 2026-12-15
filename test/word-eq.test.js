@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { convertEq, convertEqField } from '../dist/word-eq.js';
+import { convertEq, convertEqField } from '../dist/word/word-eq.js';
 
 const eq = String.raw;
 

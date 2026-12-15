@@ -1,5 +1,5 @@
-import { loadPdfDeclarationLibrary } from '../dist/pdf-native-declaration-package.js';
-import { PdfDeclarationFonts } from '../dist/pdf-native-declaration-objects.js';
+import { loadPdfDeclarationLibrary } from '../dist/pdf/pdf-native-declaration-package.js';
+import { PdfDeclarationFonts } from '../dist/pdf/pdf-native-declaration-objects.js';
 
 const { PDFDocument, PDFString } = loadPdfDeclarationLibrary();
 const header = [1, 0, 4, 4];

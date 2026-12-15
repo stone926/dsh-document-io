@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import { DocumentService } from '../dist/document-service.js';
 import { DocumentError } from '../dist/errors.js';
 import { hash } from '../dist/resource-registry.js';
-import { projectWordResource } from '../dist/word-projector.js';
+import { projectWordResource } from '../dist/word/word-projector.js';
 import { loadVirtualJsonLines } from '../dist/virtual-json-lines.js';
-import { publishWordEvidence, writeWordEvidence } from '../dist/word-evidence-output.js';
+import { publishWordEvidence, writeWordEvidence } from '../dist/word/word-evidence-output.js';
 import { docx } from './word-docx-fixture.js';
 import { fixtureWordReader } from './word-fixture-reader.js';
 

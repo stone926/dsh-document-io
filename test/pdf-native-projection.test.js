@@ -1,21 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodePdfPua } from '../dist/pdf-native-pua.js';
-import { applyPdfSymbolControlReplacements, decodePdfSymbolControlBytes, exactPageCharacters, pdfSourceLines } from '../dist/pdf-native-source.js';
-import { layoutNativePdfPage } from '../dist/pdf-native-layout.js';
-import { pdfPageDiagnostics } from '../dist/pdf-native-diagnostics.js';
-import { pdfProjectionPolicy } from '../dist/pdf-native-policy.js';
-import { projectNativePdfPage } from '../dist/pdf-native-projection.js';
-import { PdfInlineGraphics } from '../dist/pdf-native-inline-graphics.js';
-import { pdfInlineStyles, renderPdfInlineStyles, validPdfInlineStyles } from '../dist/pdf-native-inline-styles.js';
-import { analyzePdfVisualCoverage, framedPdfFigures } from '../dist/pdf-native-visual-coverage.js';
-import { pdfRuledTable } from '../dist/pdf-native-ruled-table.js';
+import { decodePdfPua } from '../dist/pdf/pdf-native-pua.js';
+import { applyPdfSymbolControlReplacements, decodePdfSymbolControlBytes, exactPageCharacters, pdfSourceLines } from '../dist/pdf/pdf-native-source.js';
+import { layoutNativePdfPage } from '../dist/pdf/pdf-native-layout.js';
+import { pdfPageDiagnostics } from '../dist/pdf/pdf-native-diagnostics.js';
+import { pdfProjectionPolicy } from '../dist/pdf/pdf-native-policy.js';
+import { projectNativePdfPage } from '../dist/pdf/pdf-native-projection.js';
+import { PdfInlineGraphics } from '../dist/pdf/pdf-native-inline-graphics.js';
+import { pdfInlineStyles, renderPdfInlineStyles, validPdfInlineStyles } from '../dist/pdf/pdf-native-inline-styles.js';
+import { analyzePdfVisualCoverage, framedPdfFigures } from '../dist/pdf/pdf-native-visual-coverage.js';
+import { pdfRuledTable } from '../dist/pdf/pdf-native-ruled-table.js';
 
-import { logicalReading, PdfNativeRanges } from '../dist/pdf-native-declaration-reading.js';
-import { PdfPuaGlyphs } from '../dist/pdf-native-pua-glyph.js';
-import { PdfDeclarationPageBudget } from '../dist/pdf-native-declaration-reading.js';
-import { projectedPdfGlyphs } from '../dist/pdf-native-projected-glyphs.js';
-import { chineseInlineOrder } from '../dist/pdf-native-inline-order.js';
+import { logicalReading, PdfNativeRanges } from '../dist/pdf/pdf-native-declaration-reading.js';
+import { PdfPuaGlyphs } from '../dist/pdf/pdf-native-pua-glyph.js';
+import { PdfDeclarationPageBudget } from '../dist/pdf/pdf-native-declaration-reading.js';
+import { projectedPdfGlyphs } from '../dist/pdf/pdf-native-projected-glyphs.js';
+import { chineseInlineOrder } from '../dist/pdf/pdf-native-inline-order.js';
 
 test('PDF glyph provenance distinguishes an accepted marker-shaped sequence from an unresolved scalar', () => {
   const glyph = [{ text: '\ue110', generated: false }];

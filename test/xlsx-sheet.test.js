@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { WorkbookBudget } from '../dist/xlsx-budget.js';
-import { unknownExcelFormat } from '../dist/xlsx-cell-date.js';
-import { parseWorksheet } from '../dist/xlsx-sheet.js';
+import { WorkbookBudget } from '../dist/xlsx/xlsx-budget.js';
+import { unknownExcelFormat } from '../dist/xlsx/xlsx-cell-date.js';
+import { parseWorksheet } from '../dist/xlsx/xlsx-sheet.js';
 import v8 from 'node:v8';
-import { parseXlsxXml, SpreadsheetRichText } from '../dist/xlsx-xml.js';
+import { parseXlsxXml, SpreadsheetRichText } from '../dist/xlsx/xlsx-xml.js';
 import { createNamespaceXmlParser, createPlainXmlParser } from '../dist/xml-feed.js';
 
 const namespace = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';

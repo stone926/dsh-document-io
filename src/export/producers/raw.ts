@@ -1,4 +1,4 @@
-import { mediaOriginalRoute } from '../../ooxml-media.js';
+import { mediaOriginalRoute } from '../../office/ooxml-media.js';
 import { originalOfficeMedia } from './office-media.js';
 import type { DocumentResources } from '../../document-resources.js';
 import type { BoundResource, ExportFile, ResourceAlert } from '../../resource-types.js';

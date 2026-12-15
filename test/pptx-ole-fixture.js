@@ -1,4 +1,4 @@
-import { A, C, MC, P, R } from '../dist/pptx-xml.js';
+import { A, C, MC, P, R } from '../dist/pptx/pptx-xml.js';
 import { embeddedStream } from './embedded-equation-fixture.js';
 import { relationships, zip } from './word-docx-fixture.js';
 

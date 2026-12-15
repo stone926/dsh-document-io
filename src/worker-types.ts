@@ -1,6 +1,6 @@
 import type { DocumentConfig, ContainerPreparation } from './service-types.js';
-import type { StaticImageBackend } from './office-static-image.js';
-import type { WordPictureTransform } from './word-types.js';
+import type { StaticImageBackend } from './office/office-static-image.js';
+import type { WordPictureTransform } from './word/word-types.js';
 import type { RecoveryMode } from './recovery-policy.js';
 
 export const WORKER_REQUEST_TIMEOUT_MS = 180_000;

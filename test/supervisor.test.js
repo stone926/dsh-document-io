@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DEFAULTS } from '../dist/document-service.js';
-import { PdfWorker } from '../dist/pdf-worker-client.js';
+import { PdfWorker } from '../dist/pdf/pdf-worker-client.js';
 import { WorkerSupervisor, WORKER_PROTOCOL_VERSION } from '../dist/worker-supervisor.js';
 
 const fixture = `

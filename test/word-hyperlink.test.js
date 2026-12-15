@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { staticWordHyperlink } from '../dist/word-hyperlink.js';
-import { projectWordResource } from '../dist/word-projector.js';
+import { staticWordHyperlink } from '../dist/word/word-hyperlink.js';
+import { projectWordResource } from '../dist/word/word-projector.js';
 import { build, objectsOf, R } from './word-docx-fixture.js';
 
 test('static hyperlink fields parse quoted and unquoted targets and only use the bookmark switch for location', () => {

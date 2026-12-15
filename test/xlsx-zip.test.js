@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { zipSync } from 'fflate';
 import iconv from 'iconv-lite';
-import { XlsxZip } from '../dist/xlsx-zip.js';
+import { XlsxZip } from '../dist/xlsx/xlsx-zip.js';
 
 function streamedMember({ wide, signed }) {
   const content = Buffer.from('Office ZIP streamed member');

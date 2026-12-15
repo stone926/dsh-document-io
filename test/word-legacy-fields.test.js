@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { legacyFieldResource } from '../dist/word-legacy-fields.js';
+import { legacyFieldResource } from '../dist/word/word-legacy-fields.js';
 
 const uri=route=>`docio://source.doc/${route}`;
 const field=(extra={})=>({sourceId:'legacy-field-1117',route:'binary/fields/1',beginCp:1117,separatorCp:1137,endCp:1139,

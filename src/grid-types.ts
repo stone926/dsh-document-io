@@ -49,7 +49,7 @@ export interface WorksheetDrawingChart extends WorksheetDrawingAnchor {
   rows?: string[][];
   chartTypes?: string[];
   grouping?: string;
-  axes?: import('./ooxml-charts.js').OoxmlChartAxisInfo[];
+  axes?: import('./office/ooxml-charts.js').OoxmlChartAxisInfo[];
   valueSource?: 'cache' | 'formula-fallback';
   formulas?: string[];
 }
@@ -67,9 +67,9 @@ export interface WorksheetDrawingDiagram extends WorksheetDrawingAnchor {
   name?: string;
   target?: string;
   hidden?: boolean;
-  layoutKind?: import('./ooxml-diagrams.js').OoxmlDiagramLayoutKind;
+  layoutKind?: import('./office/ooxml-diagrams.js').OoxmlDiagramLayoutKind;
   truncated?: boolean;
-  points?: import('./ooxml-diagrams.js').OoxmlDiagramPoint[];
+  points?: import('./office/ooxml-diagrams.js').OoxmlDiagramPoint[];
   source?: 'data' | 'drawing-fallback';
   embeddedImageCount?: number;
 }

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { pdfProjectionPolicy } from '../dist/pdf-native-policy.js';
+import { pdfProjectionPolicy } from '../dist/pdf/pdf-native-policy.js';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 export function nativePdfHealth(config = {}, fingerprint = 'native-test-1') {

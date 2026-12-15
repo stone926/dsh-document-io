@@ -6,7 +6,7 @@ import { FsError } from '@deepseek-ai/dsh-fs';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { errorV5Schema } from '../dist/contracts.js';
 import { resolveSource } from '../dist/host/source.js';
-import { OfficeHost } from '../dist/office-host.js';
+import { OfficeHost } from '../dist/office/office-host.js';
 import { hostHarness, makePdf } from './host-document-fixture.js';
 
 const createHost = (t, options = {}) => hostHarness(t, { sessionId: 'session-child', prefix: 'dsh-fast-path-', ...options });

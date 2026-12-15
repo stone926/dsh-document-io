@@ -3,10 +3,10 @@ import { withRecoveryMode } from '../dist/recovery-policy.js';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { createPdfRuntime, NULL_PTR } from '@embedpdf/engine-runtime';
-import { openPdfiumDocument } from '../dist/pdfium-engine.js';
-import { PdfiumRuntime } from '../dist/pdfium-engine-runtime.js';
-import { pdfiumBaseFont, pdfiumFontEvidence } from '../dist/pdfium-engine-font.js';
-import { decodePdfPua } from '../dist/pdf-native-pua.js';
+import { openPdfiumDocument } from '../dist/pdf/pdfium-engine.js';
+import { PdfiumRuntime } from '../dist/pdf/pdfium-engine-runtime.js';
+import { pdfiumBaseFont, pdfiumFontEvidence } from '../dist/pdf/pdfium-engine-font.js';
+import { decodePdfPua } from '../dist/pdf/pdf-native-pua.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';
 
 const cffPrograms = {

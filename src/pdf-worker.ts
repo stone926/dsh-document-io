@@ -1,13 +1,13 @@
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { DocumentError, memoryFailure } from './errors.js';
 import { serveWorker, ownedPath, type WorkerFrame } from './node-worker-server.js';
-import { PdfPageCache } from './pdf-native-page-cache.js';
-import { extractPdfFigure } from './pdfium-figure.js';
-import { copyPdfPages } from './pdf-native-page-export.js';
-import { extractNativePdf, extractNativePdfChunk, nativePdfHealth, type PdfChunkRequest, type PdfNativeConfig } from './pdf-native-extraction.js';
-import { inspectNativePdf, nativePdfInspectHealth, nativePdfRasterHealth, renderNativePdfPage, renderNativePdfPages, type PdfRasterConfig } from './pdfium-raster.js';
+import { PdfPageCache } from './pdf/pdf-native-page-cache.js';
+import { extractPdfFigure } from './pdf/pdfium-figure.js';
+import { copyPdfPages } from './pdf/pdf-native-page-export.js';
+import { extractNativePdf, extractNativePdfChunk, nativePdfHealth, type PdfChunkRequest, type PdfNativeConfig } from './pdf/pdf-native-extraction.js';
+import { inspectNativePdf, nativePdfInspectHealth, nativePdfRasterHealth, renderNativePdfPage, renderNativePdfPages, type PdfRasterConfig } from './pdf/pdfium-raster.js';
 import type { Crop } from './resource-types.js';
-import { withSharpOperation } from './sharp-runtime.js';
+import { withSharpOperation } from './image/sharp-runtime.js';
 import { withRecoveryMode } from './recovery-policy.js';
 
 interface Request extends WorkerFrame {
@@ -36,7 +36,7 @@ async function run(task: Request, root: string) {
   if (source === output) throw protocolError();
   if (task.op === 'pdf_figure' && task.page && task.figure) return extractPdfFigure(source, output, task.page, task.figure, task.config);
   if (task.op === 'pdf_attachments') {
-    const { extractPdfAttachments } = await import('./pdf-native-attachments.js');
+    const { extractPdfAttachments } = await import('./pdf/pdf-native-attachments.js');
     return extractPdfAttachments(source, output, task.config as import('./service-types.js').DocumentConfig);
   }
   if (task.op === 'pdf_copy_pages' && task.pages) return copyPdfPages(source, output, task.pages, task.config);

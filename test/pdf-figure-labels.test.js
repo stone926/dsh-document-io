@@ -3,10 +3,10 @@ import test from 'node:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { hostHarness } from './host-document-fixture.js';
-import { PdfFigureValidation } from '../dist/pdf-native-figure-validation.js';
-import { positionedFigureRows } from '../dist/pdf-native-figure-labels.js';
-import { projectPdfLineText } from '../dist/pdf-native-line-text.js';
-import { pdfProjectionPolicy } from '../dist/pdf-native-policy.js';
+import { PdfFigureValidation } from '../dist/pdf/pdf-native-figure-validation.js';
+import { positionedFigureRows } from '../dist/pdf/pdf-native-figure-labels.js';
+import { projectPdfLineText } from '../dist/pdf/pdf-native-line-text.js';
+import { pdfProjectionPolicy } from '../dist/pdf/pdf-native-policy.js';
 import { PDFDocument, StandardFonts, rgb } from '@cantoo/pdf-lib';
 import sharp from 'sharp';
 

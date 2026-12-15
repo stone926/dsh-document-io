@@ -5,7 +5,7 @@
 | 职责 | 源码入口 | 代表测试 |
 | --- | --- | --- |
 | 能力矩阵、参数规划、资产收集与打包校验 | [export/types.ts](../../src/export/types.ts)、[export/capabilities.ts](../../src/export/capabilities.ts)、[export/plan.ts](../../src/export/plan.ts)、[export/assets.ts](../../src/export/assets.ts)、[export/package.ts](../../src/export/package.ts)、[export/index.ts](../../src/export/index.ts) | [export-contract.test.js](../../test/export-contract.test.js)、[export-service.test.js](../../test/export-service.test.js) |
-| 四类 Producer 与格式辅助 | [export/producers/convert.ts](../../src/export/producers/convert.ts)、[export/producers/render.ts](../../src/export/producers/render.ts)、[export/producers/raw.ts](../../src/export/producers/raw.ts)、[export/producers/extract.ts](../../src/export/producers/extract.ts)、[portable-export.ts](../../src/portable-export.ts)、[portable-text.ts](../../src/portable-text.ts)、[office-conversion.ts](../../src/office-conversion.ts)、[ebook-export.ts](../../src/ebook-export.ts) | [export-contract.test.js](../../test/export-contract.test.js)、[ebook-export.test.js](../../test/ebook-export.test.js)、[document-selectors.test.js](../../test/document-selectors.test.js) |
+| 四类 Producer 与格式辅助 | [export/producers/convert.ts](../../src/export/producers/convert.ts)、[export/producers/render.ts](../../src/export/producers/render.ts)、[export/producers/raw.ts](../../src/export/producers/raw.ts)、[export/producers/extract.ts](../../src/export/producers/extract.ts)、[portable-export.ts](../../src/portable-export.ts)、[portable-text.ts](../../src/portable-text.ts)、[office-conversion.ts](../../src/office/office-conversion.ts)、[ebook-export.ts](../../src/ebook/ebook-export.ts) | [export-contract.test.js](../../test/export-contract.test.js)、[ebook-export.test.js](../../test/ebook-export.test.js)、[document-selectors.test.js](../../test/document-selectors.test.js) |
 | 宿主 `export` 工具、双模式提交与展示 | [host/export-tool.ts](../../src/host/export-tool.ts)、[host/export-publisher.ts](../../src/host/export-publisher.ts)、[host/binary-publication.ts](../../src/host/binary-publication.ts)、[presentation/export.ts](../../src/presentation/export.ts) | [export-publication.test.js](../../test/export-publication.test.js)、[adapter.test.js](../../test/adapter.test.js) |
 
 ## 支持格式与正交参数
@@ -21,11 +21,11 @@
 
 - **`recalculate` 与 `recalculated/` 路由**：适用于 XLS 与 XLSX 工作簿（转换族的 `xlsx`/`ods`/`pdf` 及提取族的 `csv`/`tsv`/`text`/`markdown`/`html`/`json`）。提取格式重算统一经 `recalculateResourceWorkbook` 与 `mergeRecalculatedWorkbook` 保留源表达式/原缓存并合并 Office 引擎重算结果（`valueOrigin: "recalculated-file"`）；`docio://<alias>/recalculated/...` 在未显式传 `recalculate=false` 时自动按需重算。
 - Office 图表的系列可通过正文给出的 `grid.txt` 资源导出 CSV 或 TSV。Word 使用图形对象地址，PowerPoint 使用幻灯片表格地址，Excel 使用工作表或选区下的图表地址。`exportDelimited` 编码已解析的系列列名、格式化值与空字段，证据中的 `valueOrigin` 标记缓存或单元格回退来源。
-- `format="original"` 支持 DOCX 的 `media/<K>/original.<ext>` 和 PPTX 的 `slides/<N>/media/<K>/original.<ext>`。`export/producers/office-media.ts` 按注册的部件名从固定版本的源 ZIP 读取一个成员，核对字节数、CRC 与 `media-containers.ts` 识别的格式，输出成员原字节。读出量受输入、制品和解压上限约束。
+- `format="original"` 支持 DOCX 的 `media/<K>/original.<ext>` 和 PPTX 的 `slides/<N>/media/<K>/original.<ext>`。`export/producers/office-media.ts` 按注册的部件名从固定版本的源 ZIP 读取一个成员，核对字节数、CRC 与 `image/media-containers.ts` 识别的格式，输出成员原字节。读出量受输入、制品和解压上限约束。
 
 - `pages` 通过 `view/intervals.ts` 与 `view/pages.ts` 解析和归并页码。PDF 和演示稿内容提取对 `1-` 使用整篇资源。部分选区以 `N-` 结尾且源页数未知时，从选中的起始页取得页数，再按选区提取。PNG 导出在图像管线中解析末页。
 
-[PDF 文本导出](../../src/pdf-resources.ts) 根据来源映射中的生成原因，将图形说明里的页图路径换成导出资产路径或省略说明。原文中的路径按原值保留。[pdf-portable-text.ts](../../src/pdf-portable-text.ts) 从源行和 `inlineStyles` 重放行内标记。重放结果与阅读行相符时，HTML 生成对应样式，含着重号的 Markdown 行使用相同的 HTML 表达。其他行按目标格式转义。PDF 与 Word 共用 [text-emphasis.ts](../../src/text-emphasis.ts) 的着重样式和位置。
+[PDF 文本导出](../../src/pdf/pdf-resources.ts) 根据来源映射中的生成原因，将图形说明里的页图路径换成导出资产路径或省略说明。原文中的路径按原值保留。[pdf-portable-text.ts](../../src/pdf/pdf-portable-text.ts) 从源行和 `inlineStyles` 重放行内标记。重放结果与阅读行相符时，HTML 生成对应样式，含着重号的 Markdown 行使用相同的 HTML 表达。其他行按目标格式转义。PDF 与 Word 共用 [text-emphasis.ts](../../src/text-emphasis.ts) 的着重样式和位置。
 
 [导出工具](../../src/host/export-tool.ts) 与阅读工具共用会话中的页图交付记录。导出结果按来源、版本、页码或幻灯片号以及默认渲染分辨率筛选需查看的图片，合并后按插件与附件服务中较小的单次图片数上限生成参数。导出范围内的内容告警保留在结果中。证据清单记录源告警，页图交付状态只进入本次工具的 `notes`。
 
@@ -44,4 +44,4 @@
   - 全 UTF-8 文本导出直接经 `ctx.fs.writeText` 发布（支持非 `LocalFileSystem` 远程工作区）；含二进制文件时要求 `LocalFileSystem` 并经 `host/binary-publication.ts` 同目录暂存与排他硬链接发布。未提交前失败回滚本次创建的文件与目录，无法清完时在错误 DTO 的 `residualPath` 记录残留路径。
   - 导出遵守所选内容版本且不消费别名上的内容变化提示；返回值遵循 `export-v6.schema.json`（`schemaVersion: 6`）。目录模式文本回执（`presentation/export.ts`）在首行给出一次目标目录绝对路径，目录内的主文件、其余文件、`assets` 与 `evidence` 使用相对路径并排除已在 `Main file` 列出的入口文件，外部目录路径保留绝对路径。资产和证据的补充提示依据调用时的目标类型生成。显式文件目标使用目录路径，目录及托管目标使用布尔值。有证据目录时回执列出相关证据文件，同一文件只列一次。
 
-演示稿的整篇文本导出沿用阅读中的重复图提示。请求图片资产时，导出器根据重复图行的源块编号恢复各次出现的资源路由，HTML 和 Markdown 在各自幻灯片位置引用图片资产。[演示稿导出](../../src/pptx-export.ts)
+演示稿的整篇文本导出沿用阅读中的重复图提示。请求图片资产时，导出器根据重复图行的源块编号恢复各次出现的资源路由，HTML 和 Markdown 在各自幻灯片位置引用图片资产。[演示稿导出](../../src/pptx/pptx-export.ts)

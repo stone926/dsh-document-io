@@ -10,7 +10,7 @@ import { FORMULA_LEGEND_NOTE_CODE, readingNotes, notesInWindow, selectNotes } fr
 import { renderViewHints, type ViewHints } from './view-hints.js';
 import { conversionNotice } from './disclosed.js';
 import { WORD_LAYOUT_FIELD } from './header.js';
-import { needsWordLayoutNote } from '../word-image-routes.js';
+import { needsWordLayoutNote } from '../word/word-image-routes.js';
 import { selectRelated, relatedInWindow, renderRelated, undisclosedExplore } from './related.js';
 import { fitReadingExcerpt } from './excerpt.js';
 import { escapeReadingLine, numberedLineBytes } from './text.js';

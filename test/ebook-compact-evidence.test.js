@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zipSync, strToU8 } from 'fflate';
 import { DocumentService } from '../dist/document-service.js';
-import { exportEbookEvidence } from '../dist/ebook-evidence.js';
-import { readEvidence } from '../dist/ebook-evidence-store.js';
+import { exportEbookEvidence } from '../dist/ebook/ebook-evidence.js';
+import { readEvidence } from '../dist/ebook/ebook-evidence-store.js';
 import { safeLines } from '../dist/resource-projection-utils.js';
 import { traceEvidenceReads } from './ebook-fixtures.js';
 

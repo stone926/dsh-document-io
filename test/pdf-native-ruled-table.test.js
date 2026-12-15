@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pdfRuledTable, pdfTableSourceRange, renderPdfTableRow } from '../dist/pdf-native-ruled-table.js';
-import { pdfSourceLines } from '../dist/pdf-native-source.js';
+import { pdfRuledTable, pdfTableSourceRange, renderPdfTableRow } from '../dist/pdf/pdf-native-ruled-table.js';
+import { pdfSourceLines } from '../dist/pdf/pdf-native-source.js';
 
 function extract(rules, rows) {
   const text = rows.map(row => row.map(([text]) => text).join('')).join('\n');

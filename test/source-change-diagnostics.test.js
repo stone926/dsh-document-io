@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { toHostError } from '../dist/host/errors.js';
-import { WordResources } from '../dist/word-resources.js';
+import { WordResources } from '../dist/word/word-resources.js';
 
 function shortHash(value) {
   return createHash('sha256').update(value).digest('hex').slice(0, 12);

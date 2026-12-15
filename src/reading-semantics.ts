@@ -1,5 +1,5 @@
 import type { AlertImpact, AlertParams, AlertUnit, ResourceAlert, SourceAccounting } from './resource-types.js';
-import { ebookInformationalCode } from './ebook-warning-policy.js';
+import { ebookInformationalCode } from './ebook/ebook-warning-policy.js';
 
 export function emptyReadingImpact(): NonNullable<SourceAccounting['readingImpact']> {
   return { blocking: 0, degraded: 0, 'deferred-visual': 0, none: 0 };

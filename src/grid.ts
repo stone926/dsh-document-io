@@ -7,10 +7,10 @@ import { mergeSweep } from './merge-sweep.js';
 import { renderTableRecords } from './table-records.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
 import { renderDiagramMermaid } from './mermaid-projection.js';
-import { formatOoxmlChartSummary } from './ooxml-charts.js';
+import { formatOoxmlChartSummary } from './office/ooxml-charts.js';
 import { worksheetRangeSegment } from './selection.js';
 import { formulaLegend } from './formula-legend.js';
-import { RECALCULATED_WORKBOOK, worksheetAuditRoute, worksheetChartRoute, worksheetDataRoute } from './workbook-routes.js';
+import { RECALCULATED_WORKBOOK, worksheetAuditRoute, worksheetChartRoute, worksheetDataRoute } from './xlsx/workbook-routes.js';
 
 interface GridRecord { row: number; col: number; cell: WorkbookCell | TableCell; text?: string }
 interface GridMerge extends Rectangle { anchor: string; range: string; raw: import('./grid-types.js').WorkbookMerge | TableCell }

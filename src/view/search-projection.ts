@@ -1,4 +1,4 @@
-import { furniturePrefix } from '../pptx-furniture.js';
+import { furniturePrefix } from '../pptx/pptx-furniture.js';
 import type { SearchField } from './find.js';
 import type { RubyLineSpan } from '../resource-types.js';
 import { isWorkbook } from '../document-formats.js';

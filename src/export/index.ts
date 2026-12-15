@@ -3,7 +3,7 @@ import type { BoundResource } from '../resource-types.js';
 import { aborted, DocumentError } from '../errors.js';
 import { isOfficeConversionFormat, isWorkbook } from '../document-formats.js';
 import { parseResourceUri } from '../resource-registry.js';
-import { RECALCULATED_WORKBOOK } from '../workbook-routes.js';
+import { RECALCULATED_WORKBOOK } from '../xlsx/workbook-routes.js';
 import { fail } from '../resource-projection-utils.js';
 import { defaultAssetsEnabled, exportCategoryFor, isExportFormat, SOURCE_FORMAT_HINT, supportsAssets, supportsRecalculateFormat } from './capabilities.js';
 import { assertExportTotalBudget } from './package.js';

@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { projectWorkbook, projectTable, exportDelimited, exportWorkbookPortable, workbookAudit, parseAddress, parseRange } from '../dist/grid.js';
 import { tableCellRecord, worksheetCellRecord } from '../dist/cell-records.js';
-import { mergeRecalculatedWorkbook } from '../dist/workbook-results.js';
-import { takeWorkbookStructure } from '../dist/workbook-resources.js';
+import { mergeRecalculatedWorkbook } from '../dist/xlsx/workbook-results.js';
+import { takeWorkbookStructure } from '../dist/xlsx/workbook-resources.js';
 
 function book(cells, extra = {}, workbook = {}) {
   return { schema: 'sparse-ooxml-3', dateSystem: '1900', valueOrigin: 'source-file', selection: {},

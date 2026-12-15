@@ -8,7 +8,7 @@ import { strToU8, unzipSync, zipSync } from 'fflate';
 import sharp from 'sharp';
 import { DocumentService } from '../dist/document-service.js';
 import { planOutline } from '../dist/presentation/outline.js';
-import { publishPresentationEvidence } from '../dist/presentation-evidence.js';
+import { publishPresentationEvidence } from '../dist/pptx/presentation-evidence.js';
 import { memorySource } from './core-facts-fixtures.js';
 import { workspaceTemporary } from './workspace-temporary.js';
 import { frame, namedOlePackage, object } from './pptx-ole-fixture.js';

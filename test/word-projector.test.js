@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { projectWord, projectWordReading, projectWordResource, wordResourceProjector, exportWordGraph, exportWordPortable, singlePlainWordLine } from '../dist/word-projector.js';
+import { projectWord, projectWordReading, projectWordResource, wordResourceProjector, exportWordGraph, exportWordPortable, singlePlainWordLine } from '../dist/word/word-projector.js';
 
 const uri = route => `docio://fixture.docx/${route}`;
 const options = { uri, lineWidth: 120 };

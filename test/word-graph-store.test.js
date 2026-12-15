@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {encodeWordGraphStore,decodeWordGraphStore,writeWordGraphStore,wordGraphStoreLines,WORD_GRAPH_STORE} from '../dist/word-graph-store.js';
+import {encodeWordGraphStore,decodeWordGraphStore,writeWordGraphStore,wordGraphStoreLines,WORD_GRAPH_STORE} from '../dist/word/word-graph-store.js';
 import {hash} from '../dist/resource-registry.js';
 
 const MAX=64*1024*1024;

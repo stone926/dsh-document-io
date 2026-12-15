@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { crc32 } from 'node:zlib';
-import { inspectOriginalImage, sniffOriginalImageMediaType } from '../dist/original-image.js';
+import { inspectOriginalImage, sniffOriginalImageMediaType } from '../dist/image/original-image.js';
 
 const fixtures = {
   png: 'iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWP4z8AAQVDqPwMDAEHSBfsYFwTiAAAAAElFTkSuQmCC',

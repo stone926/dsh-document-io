@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { projectWord, projectWordResource, projectWordCoverage, exportWordGraph } from '../dist/word-projector.js';
-import { wordAccounting } from '../dist/word-export.js';
-import { WordResources } from '../dist/word-resources.js';
+import { projectWord, projectWordResource, projectWordCoverage, exportWordGraph } from '../dist/word/word-projector.js';
+import { wordAccounting } from '../dist/word/word-export.js';
+import { WordResources } from '../dist/word/word-resources.js';
 
 const options = {uri: route => `docio://coverage.docx/${route}`};
 function graph() {

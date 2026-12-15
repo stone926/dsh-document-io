@@ -1,4 +1,4 @@
-import type { OoxmlDiagramOutline } from './ooxml-diagrams.js';
+import type { OoxmlDiagramOutline } from './office/ooxml-diagrams.js';
 
 export interface MermaidProjectionLimits {
   mermaidMaxNodes?: number;

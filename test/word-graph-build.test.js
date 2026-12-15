@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MC, W_STRICT, W, R, R_STRICT, build, buildGraph, docx, issueCodes, objectsOf, sourceXmlOf, textOf } from './word-docx-fixture.js';
-import { exportWordPortable, projectWord, projectWordResource } from '../dist/word-projector.js';
+import { exportWordPortable, projectWord, projectWordResource } from '../dist/word/word-projector.js';
 
 
 test('相同的段落和 run 格式共享不可变样式，编号计数属于各自出现位置', async () => {
@@ -214,11 +214,11 @@ test('Word groups single-paragraph textbox labels under their parent drawingLoca
   const result = projectWord(graph, options);
   assert.ok(result.lines.some(line => line.includes('[drawing body/drawings/1/image.png; saved-page 2; labels: "A", "B"]')));
   assert.ok(!result.lines.some(line => line === '[textbox: A]' || line === '[textbox: B]'));
-  const { projectWordResource } = await import('../dist/word-projector.js');
+  const { projectWordResource } = await import('../dist/word/word-projector.js');
   const rec = projectWordResource(graph, 'body/drawings/1/recovery.txt', options);
   assert.ok(rec.lines.some(line => line.includes('Saved pagination evidence: saved-page 2')));
   assert.ok(rec.lines.some(line => line.includes('body/drawings/1/image.png')));
-  const { buildIsolatedDrawingDocx, normalizeDrawingForIsolatedCanvas } = await import('../dist/word-drawing-render.js');
+  const { buildIsolatedDrawingDocx, normalizeDrawingForIsolatedCanvas } = await import('../dist/word/word-drawing-render.js');
   const { unzipSync, zipSync, strFromU8, strToU8 } = await import('fflate');
   const entries = unzipSync(new Uint8Array(bytes));
   const rawXml = strFromU8(entries['word/document.xml']).replace('</x:body>', '<x:sectPr><x:footerReference x:type="default" r:id="rId9"/></x:sectPr></x:body>');

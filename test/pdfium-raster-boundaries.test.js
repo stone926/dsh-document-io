@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import sharp from 'sharp';
-import { inspectNativePdf, nativePdfRasterHealth, renderNativePdfPage } from '../dist/pdfium-raster.js';
+import { inspectNativePdf, nativePdfRasterHealth, renderNativePdfPage } from '../dist/pdf/pdfium-raster.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';
 
 async function snapshot(t, bytes) {

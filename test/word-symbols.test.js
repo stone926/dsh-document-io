@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeSymbol, symbolFontTable } from '../dist/symbol-maps.js';
-import { materializeSymbol, materializeText } from '../dist/word-symbols.js';
-import { omitWordSoftHyphens } from '../dist/word-projection-core.js';
+import { decodeSymbol, symbolFontTable } from '../dist/font/symbol-maps.js';
+import { materializeSymbol, materializeText } from '../dist/word/word-symbols.js';
+import { omitWordSoftHyphens } from '../dist/word/word-projection-core.js';
 import { build, objectsOf } from './word-docx-fixture.js';
 
 for (const [font, byte, expected] of [

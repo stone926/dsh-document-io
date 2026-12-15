@@ -3,18 +3,18 @@ import { parentPort, workerData as imageInput } from 'node:worker_threads';
 import { withRecoveryMode } from './recovery-policy.js';
 import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { EbookPacking, EBOOK_SOURCES } from './ebook-packing.js';
-import { parseEbook, EBOOK_SERIALIZER_VERSION, sectionIssue } from './ebook-parser.js';
+import { EbookPacking, EBOOK_SOURCES } from './ebook/ebook-packing.js';
+import { parseEbook, EBOOK_SERIALIZER_VERSION, sectionIssue } from './ebook/ebook-parser.js';
 import { DocumentError } from './errors.js';
 import type { DocumentConfig } from './service-types.js';
-import { extractEbookImages, normalizeEbookImage, type EbookImageManifest } from './ebook-images.js';
-import { extractEbookPackage } from './ebook-package.js';
-import { collectEbookCssReferences } from './ebook-css-resources.js';
-import { extractKindleFontResources } from './ebook-kindle-resources.js';
-import { EBOOK_OMITTED_CONTENT, ebookScriptOnly, ebookWarningHasKnownLoss } from './ebook-warning-policy.js';
-import { failurePayload, type EbookWorkerOperation } from './ebook-worker-failure.js';
-import { withSharpOperation } from './sharp-runtime.js';
-import { encodeAttachmentImage } from './attachment-image-encoder.js';
+import { extractEbookImages, normalizeEbookImage, type EbookImageManifest } from './ebook/ebook-images.js';
+import { extractEbookPackage } from './ebook/ebook-package.js';
+import { collectEbookCssReferences } from './ebook/ebook-css-resources.js';
+import { extractKindleFontResources } from './ebook/ebook-kindle-resources.js';
+import { EBOOK_OMITTED_CONTENT, ebookScriptOnly, ebookWarningHasKnownLoss } from './ebook/ebook-warning-policy.js';
+import { failurePayload, type EbookWorkerOperation } from './ebook/ebook-worker-failure.js';
+import { withSharpOperation } from './image/sharp-runtime.js';
+import { encodeAttachmentImage } from './image/attachment-image-encoder.js';
 
 const JSON_FLUSH_BYTES = 64 * 1024;
 

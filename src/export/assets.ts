@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { dirname, relative, sep } from 'node:path';
-import { imageExtension, type ImageMediaType } from '../image-delivery.js';
+import { imageExtension, type ImageMediaType } from '../image/image-delivery.js';
 import type { ExportFile } from '../resource-types.js';
 import { checkedExportBytes } from '../export-options.js';
 import type { ExportAssetRecord, ExportAssetsManifest } from './types.js';

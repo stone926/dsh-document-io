@@ -1,6 +1,6 @@
 import type { OfficeKit } from '@deepseek-ai/dsh-office-kit';
 import type { OfficeSourceKey } from '@deepseek-ai/dsh-office-kit/types';
-import type { OfficeProvider } from '../../src/office-provider.js';
+import type { OfficeProvider } from '../../src/office/office-provider.js';
 
 type Capability = 'convert' | 'convertTo' | 'recalculate' | 'renderImages';
 type Request<K extends Capability> = Parameters<OfficeProvider[K]>[0];

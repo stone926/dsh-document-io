@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compactWordEvidence } from '../dist/word-export.js';
+import { compactWordEvidence } from '../dist/word/word-export.js';
 import { hash, jsonBytes } from '../dist/resource-registry.js';
 
 const payload = Buffer.from([0xff, 0xfe, 0, 0x80]), sha256 = hash(payload);

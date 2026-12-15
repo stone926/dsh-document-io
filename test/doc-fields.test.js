@@ -3,12 +3,12 @@ import { createHash } from 'node:crypto';
 import { syncBuiltinESMExports } from 'node:module';
 import test from 'node:test';
 import zlib, { deflateSync } from 'node:zlib';
-import { openCfb } from '../dist/cfb-file.js';
-import { readDocPieces } from '../dist/doc-binary-pieces.js';
-import { docEqInstructionSha256 } from '../dist/doc-eq.js';
-import { readDocFields } from '../dist/doc-fields.js';
-import { decodeDocPicfPng, DocPictureError } from '../dist/doc-picf.js';
-import { applyDocFieldVisibility } from '../dist/doc-styles.js';
+import { openCfb } from '../dist/cfb/cfb-file.js';
+import { readDocPieces } from '../dist/doc/doc-binary-pieces.js';
+import { docEqInstructionSha256 } from '../dist/doc/doc-eq.js';
+import { readDocFields } from '../dist/doc/doc-fields.js';
+import { decodeDocPicfPng, DocPictureError } from '../dist/doc/doc-picf.js';
+import { applyDocFieldVisibility } from '../dist/doc/doc-styles.js';
 import { docBookmarkFixture } from './doc-bookmark-fixture.js';
 import { docCachedPictureFixture, docEqFieldFixture, docPicfPngFixture, docSprm } from './doc-fields-fixture.js';
 

@@ -5,11 +5,11 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zipSync } from 'fflate';
-import { ebookMediaType, ebookMediaByteBudget, epubMediaDeclarations } from '../dist/ebook-media.js';
-import { EbookArchive } from '../dist/ebook-archive.js';
-import { extractEbookPackage } from '../dist/ebook-package.js';
-import { parseEbook } from '../dist/ebook-parser.js';
-import { buildEbookHtmlExport } from '../dist/ebook-export.js';
+import { ebookMediaType, ebookMediaByteBudget, epubMediaDeclarations } from '../dist/ebook/ebook-media.js';
+import { EbookArchive } from '../dist/ebook/ebook-archive.js';
+import { extractEbookPackage } from '../dist/ebook/ebook-package.js';
+import { parseEbook } from '../dist/ebook/ebook-parser.js';
+import { buildEbookHtmlExport } from '../dist/ebook/ebook-export.js';
 import { DocumentService } from '../dist/document-service.js';
 import sharp from 'sharp';
 

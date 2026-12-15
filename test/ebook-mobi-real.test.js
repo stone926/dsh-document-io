@@ -4,9 +4,9 @@ import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { registerHooks } from 'node:module';
-import { decodeMobiText } from '../dist/ebook-mobi.js';
-import { Kf8Text } from '../dist/ebook-kf8-text.js';
-import { parseEbook } from '../dist/ebook-parser.js';
+import { decodeMobiText } from '../dist/ebook/ebook-mobi.js';
+import { Kf8Text } from '../dist/ebook/ebook-kf8-text.js';
+import { parseEbook } from '../dist/ebook/ebook-parser.js';
 import { DEFAULTS } from '../dist/document-service.js';
 import { mobiFixture } from './ebook-fixtures.js';
 
@@ -85,7 +85,7 @@ export async function initKf8File() { return Object.freeze({getSpine: () => ${JS
     return next(specifier, context);
   } });
   try {
-    const { parseMobi } = await import('../dist/ebook-mobi.js?public-spine-test');
+    const { parseMobi } = await import('../dist/ebook/ebook-mobi.js?public-spine-test');
     const picture = { source: 'kindle:flow:0002?mime=image/svg+xml' };
     const document = { metadata: {}, pictures: [picture] };
     const sections = [];

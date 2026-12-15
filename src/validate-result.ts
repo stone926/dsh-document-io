@@ -4,11 +4,11 @@ import type { WorkerResult } from './worker-types.js';
 import type { LineBlock } from './grid-types.js';
 import { DocumentError } from './errors.js';
 import { isEbook } from './document-formats.js';
-import { unpackEbook, EBOOK_SOURCES } from './ebook-packing.js';
-import type { EbookDocument } from './ebook-parser.js';
+import { unpackEbook, EBOOK_SOURCES } from './ebook/ebook-packing.js';
+import type { EbookDocument } from './ebook/ebook-parser.js';
 import { keepDecodedStructure } from './decoded-structure.js';
-import { EBOOK_READING_LINE_LIMIT } from './ebook-reading.js';
-import { validatePdfText } from './validate-pdf-result.js';
+import { EBOOK_READING_LINE_LIMIT } from './ebook/ebook-reading.js';
+import { validatePdfText } from './pdf/validate-pdf-result.js';
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 

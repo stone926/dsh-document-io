@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { EvidenceWriter, evidenceLines, storeEvidence } from '../dist/ebook-evidence-store.js';
+import { EvidenceWriter, evidenceLines, storeEvidence } from '../dist/ebook/ebook-evidence-store.js';
 
 test('batched Unicode rows preserve bytes, wrapped checkpoints, and section-relative line indexes', () => {
   const source = JSON.stringify({

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { openPdfDeclarationSource } from '../dist/pdf-native-declaration-source.js';
-import { openPdfiumDocument } from '../dist/pdfium-engine.js';
+import { openPdfDeclarationSource } from '../dist/pdf/pdf-native-declaration-source.js';
+import { openPdfiumDocument } from '../dist/pdf/pdfium-engine.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';
 
 const startXref = pdf => Number(/startxref\s+(\d+)\s+%%EOF\s*$/.exec(pdf)[1]);

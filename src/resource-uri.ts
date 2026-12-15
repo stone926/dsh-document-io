@@ -1,5 +1,5 @@
 import { suggestCall } from './diagnostic-text.js';
-import { mediaIndexRoute, mediaOriginalRoute } from './ooxml-media.js';
+import { mediaIndexRoute, mediaOriginalRoute } from './office/ooxml-media.js';
 import { sheetReference } from './view/worksheet-reference.js';
 import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
@@ -8,7 +8,7 @@ import {
   workbookDetailRoute,
   workbookReadingRoute,
   workbookSelectionSidecarRoute,
-} from './workbook-routes.js';
+} from './xlsx/workbook-routes.js';
 
 export type ResourceNodeLevel = 'A' | 'B' | 'C';
 export type ResourceBasis = 'recalculated' | 'review' | 'binary';

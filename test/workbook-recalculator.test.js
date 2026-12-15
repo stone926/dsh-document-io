@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { DocumentService } from '../dist/document-service.js';
-import { recalculateWorkbook } from '../dist/workbook-recalculator.js';
+import { recalculateWorkbook } from '../dist/xlsx/workbook-recalculator.js';
 import { parseResourceUri } from '../dist/resource-registry.js';
-import { mergeRecalculatedWorkbook } from '../dist/workbook-results.js';
+import { mergeRecalculatedWorkbook } from '../dist/xlsx/workbook-results.js';
 
 function archive() {
   const entries = [

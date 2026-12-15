@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { DocumentService } from '../dist/document-service.js';
 import { SingleFlight, readArtifact, hashArtifact, ArtifactCache } from '../dist/cache.js';
-import { sharePdfWorkers } from '../dist/pdf-worker-client.js';
+import { sharePdfWorkers } from '../dist/pdf/pdf-worker-client.js';
 import { workerEnvironment, WorkerSupervisor } from '../dist/worker-supervisor.js';
 import { DocumentError } from '../dist/errors.js';
 

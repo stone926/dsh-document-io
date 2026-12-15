@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pdfWithStructure } from './pdf-structure-fixture.js';
-import { openPdfDeclarationSource } from '../dist/pdf-native-declaration-source.js';
-import { compactPdfGlyphRuns } from '../dist/pdf-native-glyph-readings.js';
-import { pdfParallelism } from '../dist/pdf-native-extraction.js';
-import { attachmentText } from '../dist/pdf-native-text-attachment.js';
-import { validPdfStructure } from '../dist/pdf-structure.js';
+import { openPdfDeclarationSource } from '../dist/pdf/pdf-native-declaration-source.js';
+import { compactPdfGlyphRuns } from '../dist/pdf/pdf-native-glyph-readings.js';
+import { pdfParallelism } from '../dist/pdf/pdf-native-extraction.js';
+import { attachmentText } from '../dist/pdf/pdf-native-text-attachment.js';
+import { validPdfStructure } from '../dist/pdf/pdf-structure.js';
 import { resolveConfig } from '../dist/config.js';
 
 test('catalog follows destination names and reply identities without evaluating actions or disclosing password fields', async () => {

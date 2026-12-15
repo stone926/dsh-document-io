@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DocumentService, DEFAULTS } from '../dist/document-service.js';
 import { validateResult } from '../dist/validate-result.js';
-import { pdfPuaPolicy } from '../dist/pdf-native-pua.js';
-import { pdfPuaConflictAlert } from '../dist/pdf-native-diagnostics.js';
-import { symbolFontTable } from '../dist/symbol-maps.js';
-import { pdfPageAlerts } from '../dist/pdf-resources.js';
-import { projectPdfLineText } from '../dist/pdf-native-line-text.js';
-import { PDF_VECTOR_NOTE_REASON, pdfVectorDiagramAlert, pdfVectorDiagramNote } from '../dist/pdf-native-visual-coverage.js';
+import { pdfPuaPolicy } from '../dist/pdf/pdf-native-pua.js';
+import { pdfPuaConflictAlert } from '../dist/pdf/pdf-native-diagnostics.js';
+import { symbolFontTable } from '../dist/font/symbol-maps.js';
+import { pdfPageAlerts } from '../dist/pdf/pdf-resources.js';
+import { projectPdfLineText } from '../dist/pdf/pdf-native-line-text.js';
+import { PDF_VECTOR_NOTE_REASON, pdfVectorDiagramAlert, pdfVectorDiagramNote } from '../dist/pdf/pdf-native-visual-coverage.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
 import { nativePdfHealth, pdfNativeFixture, writePdfNativeFixture } from './pdf-native-worker-fixture.js';
 

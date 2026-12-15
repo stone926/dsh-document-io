@@ -9,8 +9,8 @@ import sharp from 'sharp';
 import { DEFAULTS, DocumentService } from '../dist/document-service.js';
 import { DocumentError } from '../dist/errors.js';
 import { hash } from '../dist/resource-registry.js';
-import { decodeWordGraphStore } from '../dist/word-graph-store.js';
-import { WordReader } from '../dist/word-reader.js';
+import { decodeWordGraphStore } from '../dist/word/word-graph-store.js';
+import { WordReader } from '../dist/word/word-reader.js';
 import { R, docx, packageParts, zip } from './word-docx-fixture.js';
 
 

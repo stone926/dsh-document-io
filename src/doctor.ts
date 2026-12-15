@@ -6,14 +6,14 @@ import { join } from 'node:path';
 import { DOCTOR_DOC_TEXT, doctorBinaryDocument } from './doctor-binary-doc.js';
 import { writeDoctorWorkbook } from './doctor-workbook.js';
 import { DOCTOR_SLIDE_TEXT, writeDoctorPresentation } from './doctor-presentation.js';
-import { XlsxReader } from './xlsx-reader.js';
-import { PdfWorker } from './pdf-worker-client.js';
-import { OfficeWorker } from './office-worker-client.js';
+import { XlsxReader } from './xlsx/xlsx-reader.js';
+import { PdfWorker } from './pdf/pdf-worker-client.js';
+import { OfficeWorker } from './office/office-worker-client.js';
 import { DEFAULTS } from './document-service.js';
 import { packagePath } from './package-root.js';
-import { windowsMetafileBackend } from './office-gdiplus.js';
+import { windowsMetafileBackend } from './office/office-gdiplus.js';
 import { DocumentError } from './errors.js';
-import { requireSharp, SHARP_UNAVAILABLE } from './sharp-runtime.js';
+import { requireSharp, SHARP_UNAVAILABLE } from './image/sharp-runtime.js';
 
 type JsonRecord = Record<string, unknown>;
 function isRecord(value: unknown): value is JsonRecord {

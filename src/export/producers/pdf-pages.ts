@@ -1,4 +1,4 @@
-import { pdfJob } from '../../pdf-job.js';
+import { pdfJob } from '../../pdf/pdf-job.js';
 import { readArtifact } from '../../cache.js';
 import { DocumentError } from '../../errors.js';
 import { hash } from '../../resource-registry.js';

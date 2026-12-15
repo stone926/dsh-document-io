@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { parse } from 'parse5';
 import sharp from 'sharp';
-import { buildEbookHtmlExport } from '../dist/ebook-export.js';
+import { buildEbookHtmlExport } from '../dist/ebook/ebook-export.js';
 
 const config = { maxArtifactBytes: 4 << 20, maxXmlBytes: 1 << 20, maxArchiveEntries: 1000 };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');

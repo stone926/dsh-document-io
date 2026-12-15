@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createFontPuaResolver, glyphNameToUnicode, isFontPuaTarget } from '../dist/font-pua.js';
-import { decodeGdiText, GDI_CHARSET_CHINESEBIG5 } from '../dist/font-charset.js';
-import { isFontPuaConflict, MAX_FONT_PUA_ALTERNATIVES, selectFontPuaCandidate } from '../dist/font-pua-policy.js';
+import { createFontPuaResolver, glyphNameToUnicode, isFontPuaTarget } from '../dist/font/font-pua.js';
+import { decodeGdiText, GDI_CHARSET_CHINESEBIG5 } from '../dist/font/font-charset.js';
+import { isFontPuaConflict, MAX_FONT_PUA_ALTERNATIVES, selectFontPuaCandidate } from '../dist/font/font-pua-policy.js';
 import { currentRecoveryMode, withRecoveryMode } from '../dist/recovery-policy.js';
-import { decodeSymbol, symbolFontTable } from '../dist/symbol-maps.js';
+import { decodeSymbol, symbolFontTable } from '../dist/font/symbol-maps.js';
 
 function cmapGroups(groups, format = 12) {
   const data = Buffer.alloc(16 + 12 * groups.length);

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import sharp from 'sharp';
 import { zipSync, strToU8 } from 'fflate';
-import { parseEbook, EBOOK_SERIALIZER_VERSION } from '../dist/ebook-parser.js';
+import { parseEbook, EBOOK_SERIALIZER_VERSION } from '../dist/ebook/ebook-parser.js';
 import { DEFAULTS, DocumentService } from '../dist/document-service.js';
 import { validateResult } from '../dist/validate-result.js';
 

@@ -1,9 +1,9 @@
 import { zipSync, strToU8 } from 'fflate';
 import { DEFAULTS } from '../dist/document-service.js';
-import { buildWordGraph } from '../dist/word-graph-build.js';
-import { wordWorkerConfig } from '../dist/word-reader.js';
-import { WordPackage } from '../dist/word-package.js';
-import { readSourceXml } from '../dist/word-source-xml.js';
+import { buildWordGraph } from '../dist/word/word-graph-build.js';
+import { wordWorkerConfig } from '../dist/word/word-reader.js';
+import { WordPackage } from '../dist/word/word-package.js';
+import { readSourceXml } from '../dist/word/word-source-xml.js';
 
 
 export const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';

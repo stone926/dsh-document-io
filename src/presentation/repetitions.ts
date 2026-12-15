@@ -1,5 +1,5 @@
 import { isPresentation } from '../document-formats.js';
-import { PDF_VISUAL_ONLY_MARKER } from '../pdf-native-visual-coverage.js';
+import { PDF_VISUAL_ONLY_MARKER } from '../pdf/pdf-native-visual-coverage.js';
 import { numberedLineBytes } from '../reading-facts.js';
 import type { DocioTextValue, ReadingRepetition, WindowCandidate } from '../read-window-types.js';
 

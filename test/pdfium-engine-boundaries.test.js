@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openPdfiumDocument } from '../dist/pdfium-engine.js';
-import { extractNativePdf } from '../dist/pdf-native-extraction.js';
-import { pdfiumRuntime } from '../dist/pdfium-engine-runtime.js';
+import { openPdfiumDocument } from '../dist/pdf/pdfium-engine.js';
+import { extractNativePdf } from '../dist/pdf/pdf-native-extraction.js';
+import { pdfiumRuntime } from '../dist/pdf/pdfium-engine-runtime.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';
 
 function textAt(text, x, y, mode = 0) {

@@ -7,8 +7,8 @@ import { zipSync, strToU8 } from 'fflate';
 import sharp from 'sharp';
 import { DEFAULTS } from '../dist/document-service.js';
 import { validateResult } from '../dist/validate-result.js';
-import { readEbook } from '../dist/ebook-reader.js';
-import { buildEbookHtmlExport } from '../dist/ebook-export.js';
+import { readEbook } from '../dist/ebook/ebook-reader.js';
+import { buildEbookHtmlExport } from '../dist/ebook/ebook-export.js';
 
 const config = { ...DEFAULTS, maxArtifactBytes: 4 << 20, maxXmlBytes: 1 << 20, maxImageBytes: 1 << 20, maxImagePixels: 100_000, parseTimeoutMs: 30_000 };
 function epub({ cssHref, cssPath, imageName, image, imageMime }) {

@@ -1,5 +1,5 @@
 import { copyFile } from 'node:fs/promises';
-import { openCfb } from '../dist/cfb-file.js';
+import { openCfb } from '../dist/cfb/cfb-file.js';
 
 export async function hideLegacyFixtureSheet(source, target) {
   await copyFile(source, target);

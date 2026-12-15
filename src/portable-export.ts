@@ -2,12 +2,12 @@ import type { ResourceState, TextResource, ResourceReference, ExtractedStructure
 import type { WorkbookIR, TableIR } from './grid-types.js';
 import { parseResourceUri } from './resource-registry.js';
 import { exportWorkbookPortable } from './grid.js';
-import { readEbookRaw } from './ebook-evidence.js';
+import { readEbookRaw } from './ebook/ebook-evidence.js';
 import { escapeHtml } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { tableHtml } from './resource-projection.js';
 import { canRenderTableAsMarkdown, escapePortableMarkdown, tableMarkdown } from './portable-text.js';
-import { REPEATED_FIGURE_MAPPING } from './pptx-repeated-figures.js';
+import { REPEATED_FIGURE_MAPPING } from './pptx/pptx-repeated-figures.js';
 
 export interface PortableImageAsset {
   route: string;

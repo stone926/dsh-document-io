@@ -3,8 +3,8 @@ import test from 'node:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PDFDocument, PDFHexString, PDFName } from '@cantoo/pdf-lib';
-import { openPdfDeclarationSource } from '../dist/pdf-native-declaration-source.js';
-import { validPdfStructure } from '../dist/pdf-structure.js';
+import { openPdfDeclarationSource } from '../dist/pdf/pdf-native-declaration-source.js';
+import { validPdfStructure } from '../dist/pdf/pdf-structure.js';
 import { hostHarness } from './host-document-fixture.js';
 
 const text = s => PDFHexString.fromText(s);

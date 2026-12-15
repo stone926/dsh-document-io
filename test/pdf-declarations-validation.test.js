@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { validatePdfDeclarationCoverage, validatePdfDeclarations } from '../dist/pdf-declaration-validation.js';
+import { validatePdfDeclarationCoverage, validatePdfDeclarations } from '../dist/pdf/pdf-declaration-validation.js';
 
 const source = { pageId: '3 0 R', type: 'marked-content',
   location: { streamId: '7 0 R', invocation: 'page', offset: 14 }, objectPaths: [[1]], showRange: [0, 1] };

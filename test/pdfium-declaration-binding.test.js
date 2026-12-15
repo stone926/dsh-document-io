@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PDFDocument, PDFName, PDFString } from '@cantoo/pdf-lib';
-import { openPdfiumDocument } from '../dist/pdfium-engine.js';
-import { PdfDeclarationPageBudget } from '../dist/pdf-native-declaration-reading.js';
-import { PdfPuaGlyphs } from '../dist/pdf-native-pua-glyph.js';
-import { symbolFontTable } from '../dist/symbol-maps.js';
+import { openPdfiumDocument } from '../dist/pdf/pdfium-engine.js';
+import { PdfDeclarationPageBudget } from '../dist/pdf/pdf-native-declaration-reading.js';
+import { PdfPuaGlyphs } from '../dist/pdf/pdf-native-pua-glyph.js';
+import { symbolFontTable } from '../dist/font/symbol-maps.js';
 
 function addPage(document, commands, { form, alpha, hidden, font } = {}) {
   const { context } = document;

@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, readdir, rm, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { OfficePdfAdapter } from '../dist/office-pdf-adapter.js';
+import { OfficePdfAdapter } from '../dist/office/office-pdf-adapter.js';
 import { SingleFlight } from '../dist/cache.js';
 import zlib, { crc32, deflateRawSync } from 'node:zlib';
 import { syncBuiltinESMExports } from 'node:module';
 import { createHash } from 'node:crypto';
-import { HostOfficeFiles } from '../dist/host-office-files.js';
-import { OfficeHost } from '../dist/office-host.js';
-import { OfficeNormalizer, validateNormalizedOffice } from '../dist/office-normalizer.js';
+import { HostOfficeFiles } from '../dist/office/host-office-files.js';
+import { OfficeHost } from '../dist/office/office-host.js';
+import { OfficeNormalizer, validateNormalizedOffice } from '../dist/office/office-normalizer.js';
 import { zipMemberChunks } from '../dist/zip-inflate.js';
 
 const pdf = Buffer.from('%PDF-1.7\nsynthetic');

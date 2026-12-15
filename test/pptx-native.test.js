@@ -6,11 +6,11 @@ import test from 'node:test';
 import { crc32, deflateSync } from 'node:zlib';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { DEFAULTS } from '../dist/document-service.js';
-import { inspectOfficeImageInput } from '../dist/office-image-inspection.js';
-import { parsePresentation } from '../dist/pptx-parser.js';
+import { inspectOfficeImageInput } from '../dist/office/office-image-inspection.js';
+import { parsePresentation } from '../dist/pptx/pptx-parser.js';
 import { withRecoveryMode } from '../dist/recovery-policy.js';
 import { validateResult } from '../dist/validate-result.js';
-import { readXmlTree, XmlBudget } from '../dist/word-xml.js';
+import { readXmlTree, XmlBudget } from '../dist/word/word-xml.js';
 import { fontWithCmap } from './word-embedded-font-fixture.js';
 
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';

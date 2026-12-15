@@ -7,7 +7,7 @@ import { DocumentError } from '../errors.js';
 import { documentField, fieldRoute } from '../document-fields.js';
 import { isWorkbook } from '../document-formats.js';
 import { resourceUri, readingContinuationUri, parseResourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
-import { workbookReadingRoute } from '../workbook-routes.js';
+import { workbookReadingRoute } from '../xlsx/workbook-routes.js';
 import { pageNumbers } from './intervals.js';
 import type { WorksheetReference } from './worksheet-reference.js';
 import type { Selection } from '../grid-types.js';

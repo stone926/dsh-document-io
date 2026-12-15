@@ -1,9 +1,9 @@
 import type { ReadingNote } from './read-window-types.js';
 import type { GridOptions, Selection, LineBlock, WorksheetReading, TableContinuationContext, WorkbookIR, TableIR, Provenance } from './grid-types.js';
 import type { ContainerPreparation, DocFieldVisibilityPreparation, ServiceArgs, Source } from './service-types.js';
-import type { WordEvidenceRoute, WordPreviewPlan } from './word-types.js';
-import type { EbookImageInputs } from './ebook-image-source.js';
-import type { PptxTableLayers } from './pptx-layout-types.js';
+import type { WordEvidenceRoute, WordPreviewPlan } from './word/word-types.js';
+import type { EbookImageInputs } from './ebook/ebook-image-source.js';
+import type { PptxTableLayers } from './pptx/pptx-layout-types.js';
 
 export interface EmbeddedOfficeOrigin {
   root: { sourcePath: string; sourceIdentity: string; sourceHash: string; world: string };
@@ -80,18 +80,18 @@ export interface TextResource {
   artifactText?: string;
   rawArtifact?: string;
   jsonText?: true;
-  ebookEvidence?: import('./ebook-evidence.js').EbookEvidence;
-  workbookEvidence?: import('./workbook-evidence.js').WorkbookEvidence;
-  presentationEvidence?: import('./presentation-evidence.js').PresentationEvidence;
+  ebookEvidence?: import('./ebook/ebook-evidence.js').EbookEvidence;
+  workbookEvidence?: import('./xlsx/workbook-evidence.js').WorkbookEvidence;
+  presentationEvidence?: import('./pptx/presentation-evidence.js').PresentationEvidence;
   pdfSlice?: { artifact: string; startLine: number; endLine: number };
   pageSpans?: PdfPageSpan[];
 }
 export interface PdfPageSpan { page: number; startLine: number; endLine: number }
-export interface PdfPageIndexEntry extends PdfPageSpan { images?: import('./pdfium-engine.js').PdfiumImageObject[]; markerLine: number; readingRange: { startLine: number; endLine: number }; sourceTextArtifact: string; sourceTextPointer: string; mapping: string }
+export interface PdfPageIndexEntry extends PdfPageSpan { images?: import('./pdf/pdfium-engine.js').PdfiumImageObject[]; markerLine: number; readingRange: { startLine: number; endLine: number }; sourceTextArtifact: string; sourceTextPointer: string; mapping: string }
 export interface PdfTextSelection {
   pageCount: number; totalLines: number; pages: PdfPageIndexEntry[];
   artifacts: Record<string, string>; semanticQuality: 'known-loss' | 'not-verified';
-  readingChunks?: import('./pdf-reading-artifact.js').PdfReadingChunk[];
+  readingChunks?: import('./pdf/pdf-reading-artifact.js').PdfReadingChunk[];
   blocks?: LineBlock[];
   softHyphens?: Record<number, number[]>;
 }
@@ -146,7 +146,7 @@ export interface ResourceState {
   workbook?: { sheetNames: string[]; chartSheets?: number[] };
   word?: { graphArtifact?: string; binaryGraphArtifact?: string; legacyArtifact?: string; generation: string; projections: Record<string, string>;
     bodyIndex?: string | false;
-    inventoryWindows?: Partial<Record<import('./word-inventory-windows.js').WordInventoryRoute, string>>;
+    inventoryWindows?: Partial<Record<import('./word/word-inventory-windows.js').WordInventoryRoute, string>>;
     evidence?: Partial<Record<WordEvidenceRoute, { identity: string; artifact: string }>>;
     metadataQuality?: { graphArtifact: string; knownLoss: boolean };
     previews?: Record<string, string>;

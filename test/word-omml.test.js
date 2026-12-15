@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { OMML_LATEX_VERSION, parseOmml } from '../dist/office-math-omml.js';
-import { applyWordOmml, interpretWordOmml } from '../dist/word-omml.js';
-import { recursiveWordOmmlText, WORD_OMML_TEXT_VERSION } from '../dist/word-omml-text.js';
-import { projectWordReading } from '../dist/word-projector.js';
-import { readXmlTree, XmlBudget } from '../dist/word-xml.js';
+import { OMML_LATEX_VERSION, parseOmml } from '../dist/office/office-math-omml.js';
+import { applyWordOmml, interpretWordOmml } from '../dist/word/word-omml.js';
+import { recursiveWordOmmlText, WORD_OMML_TEXT_VERSION } from '../dist/word/word-omml-text.js';
+import { projectWordReading } from '../dist/word/word-projector.js';
+import { readXmlTree, XmlBudget } from '../dist/word/word-xml.js';
 import { M, R, W, build, objectsOf } from './word-docx-fixture.js';
 
 const run = text => `<m:r><m:t>${text}</m:t></m:r>`;

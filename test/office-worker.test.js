@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { DocumentService, DEFAULTS } from '../dist/document-service.js';
 import { writeDoctorPresentation } from '../dist/doctor-presentation.js';
-import { OfficeWorker } from '../dist/office-worker-client.js';
-import { packOfficeResult, unpackOfficeResult } from '../dist/office-result.js';
+import { OfficeWorker } from '../dist/office/office-worker-client.js';
+import { packOfficeResult, unpackOfficeResult } from '../dist/office/office-result.js';
 
 test('Office metadata exceeding a frame retains the full diagnostics and removes the private artifact', async t => {
   const root = await mkdtemp(join(tmpdir(), 'docio-office-metadata-'));

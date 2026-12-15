@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { zipSync, strToU8 } from 'fflate';
-import { readEbookZipEntry } from '../dist/ebook-archive.js';
-import { inspectEbookZip } from '../dist/ebook-format.js';
+import { readEbookZipEntry } from '../dist/ebook/ebook-archive.js';
+import { inspectEbookZip } from '../dist/ebook/ebook-format.js';
 
 const LIMITS = { maxArchiveEntries: 100, maxUncompressedBytes: 64 * 1024 * 1024 };
 

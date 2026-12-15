@@ -1,19 +1,19 @@
 import { rm } from 'node:fs/promises';
 import { isOpenPages, resolvePages, type PageSelection } from './view/pages.js';
 import type { DocumentConfig, Source, SourceSnapshot, ServiceArgs, ParseMetadata, DerivedArtifact, RenderResult, RenderBatchResult, PageRenderResult } from './service-types.js';
-import { officeFingerprint as fingerprint } from './office-host.js';
-import { assertOfficeFileSource } from './host-office-files.js';
+import { officeFingerprint as fingerprint } from './office/office-host.js';
+import { assertOfficeFileSource } from './office/host-office-files.js';
 import { cachedArtifact, readArtifact } from './cache.js';
 import { DocumentError, aborted, assertWorkerProtocol as protocol } from './errors.js';
 import { validateResult } from './validate-result.js';
-import { prepareWorksheetRaster } from './worksheet-range-input.js';
-import { WORKSHEET_REVEAL_SCHEMA } from './worksheet-reveal.js';
-import { sourceSlideMap, slideMappingError } from './office-slide-map.js';
-import { paintOfficeSlide, paintOfficeSlides } from './office-slide-renderer.js';
+import { prepareWorksheetRaster } from './xlsx/worksheet-range-input.js';
+import { WORKSHEET_REVEAL_SCHEMA } from './xlsx/worksheet-reveal.js';
+import { sourceSlideMap, slideMappingError } from './office/office-slide-map.js';
+import { paintOfficeSlide, paintOfficeSlides } from './office/office-slide-renderer.js';
 import { normalizeSelection } from './selection.js';
 import { isDocumentFormat, isEbook, isPresentation, isWorkbook, type PresentationFormat } from './document-formats.js';
 import { DEFAULT_HOST_MAX_READ_IMAGES } from './config.js';
-import { PDF_PHYSICAL_MAX_DIMENSION } from './pdf-native-policy.js';
+import { PDF_PHYSICAL_MAX_DIMENSION } from './pdf/pdf-native-policy.js';
 import type { DocumentService } from './document-service.js';
 
 const PDF_HEADER = Buffer.from('%PDF-');

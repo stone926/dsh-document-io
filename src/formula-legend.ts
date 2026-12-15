@@ -1,4 +1,4 @@
-import { RECALCULATED_WORKBOOK } from './workbook-routes.js';
+import { RECALCULATED_WORKBOOK } from './xlsx/workbook-routes.js';
 
 // Both the workbook's numbered legend and the worksheet notice use this
 // vocabulary. A recalculated value is distinct from a converted XLS cache.

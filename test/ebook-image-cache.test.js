@@ -8,7 +8,7 @@ import { zipSync, strToU8 } from 'fflate';
 import { ResourceRegistry, hash } from '../dist/resource-registry.js';
 import { ResourcePayloads } from '../dist/resource-payloads.js';
 import { DocumentService } from '../dist/document-service.js';
-import { EBOOK_TEXT_BINDING_VERSION } from '../dist/ebook-image-cache.js';
+import { EBOOK_TEXT_BINDING_VERSION } from '../dist/ebook/ebook-image-cache.js';
 import { DEFAULT_RECOVERY_MODE, RECOVERY_POLICY_VERSION } from '../dist/recovery-policy.js';
 
 const route = 'body/figures/1/image.png';

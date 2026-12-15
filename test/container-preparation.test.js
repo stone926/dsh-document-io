@@ -5,8 +5,8 @@ import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DocumentService } from '../dist/document-service.js';
-import { OfficeHost } from '../dist/office-host.js';
-import { OfficePdfAdapter } from '../dist/office-pdf-adapter.js';
+import { OfficeHost } from '../dist/office/office-host.js';
+import { OfficePdfAdapter } from '../dist/office/office-pdf-adapter.js';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 function input(bytes) {

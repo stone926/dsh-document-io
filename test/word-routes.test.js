@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isResourceRoute, resourceUri } from '../dist/resource-uri.js';
-import { projectWordMetadata, projectWordReading, projectWordResource } from '../dist/word-projector.js';
+import { projectWordMetadata, projectWordReading, projectWordResource } from '../dist/word/word-projector.js';
 import { R, W, buildGraph, packageParts, zip } from './word-docx-fixture.js';
 
 

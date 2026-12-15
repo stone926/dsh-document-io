@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { LATEX_READABILITY_VERSION, latexText, mathFence, normalizeLatex, rootIndex, scriptBase } from '../dist/office-math-latex.js';
-import { convertOmml, OMML_MAX_DEPTH, OMML_NAMESPACES, OmmlSourceError, renderOmml } from '../dist/office-math-omml.js';
-import { readXmlTree, serializeXmlFragment, XmlBudget, xmlFragmentExceedsByteLimit } from '../dist/word-xml.js';
+import { LATEX_READABILITY_VERSION, latexText, mathFence, normalizeLatex, rootIndex, scriptBase } from '../dist/office/office-math-latex.js';
+import { convertOmml, OMML_MAX_DEPTH, OMML_NAMESPACES, OmmlSourceError, renderOmml } from '../dist/office/office-math-omml.js';
+import { readXmlTree, serializeXmlFragment, XmlBudget, xmlFragmentExceedsByteLimit } from '../dist/word/word-xml.js';
 
 const [M, M_STRICT] = OMML_NAMESPACES;
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';

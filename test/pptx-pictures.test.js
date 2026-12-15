@@ -9,11 +9,11 @@ import test from 'node:test';
 import { zipSync } from 'fflate';
 import sharp from 'sharp';
 import { DEFAULTS } from '../dist/document-service.js';
-import { loadPictureArtifacts, PICTURE_ASSETS, preparedPictures } from '../dist/picture-resources.js';
-import { PptxPictures } from '../dist/pptx-pictures.js';
-import { A, P, R } from '../dist/pptx-xml.js';
-import { XmlNode } from '../dist/word-xml.js';
-import { XlsxZip } from '../dist/xlsx-zip.js';
+import { loadPictureArtifacts, PICTURE_ASSETS, preparedPictures } from '../dist/image/picture-resources.js';
+import { PptxPictures } from '../dist/pptx/pptx-pictures.js';
+import { A, P, R } from '../dist/pptx/pptx-xml.js';
+import { XmlNode } from '../dist/word/word-xml.js';
+import { XlsxZip } from '../dist/xlsx/xlsx-zip.js';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const slide = 'custom/slides/source.xml';

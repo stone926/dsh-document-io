@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
-import { restoreOriginalFields } from '../dist/word-original-fields.js';
-import { WordPackage } from '../dist/word-package.js';
+import { restoreOriginalFields } from '../dist/word/word-original-fields.js';
+import { WordPackage } from '../dist/word/word-package.js';
 import { R, buildGraph, buildLimits, docx, objectsOf, sourceXmlOf } from './word-docx-fixture.js';
 
 const pixels = await sharp({ create: { width: 2, height: 3, channels: 3, background: '#1864d2' } }).png().toBuffer();

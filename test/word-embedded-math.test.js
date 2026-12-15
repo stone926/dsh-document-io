@@ -3,9 +3,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import test from 'node:test';
 import sharp from 'sharp';
 import { withRecoveryMode } from '../dist/recovery-policy.js';
-import { parseAxmathContents } from '../dist/word-axmath.js';
-import { readEmbeddedObject } from '../dist/word-embedded-object.js';
-import { parseMtef } from '../dist/word-mtef.js';
+import { parseAxmathContents } from '../dist/word/word-axmath.js';
+import { readEmbeddedObject } from '../dist/word/word-embedded-object.js';
+import { parseMtef } from '../dist/word/word-mtef.js';
 import { axChar, axmath, embeddedStream, mathTypeOle } from './embedded-equation-fixture.js';
 import { build, issueCodes, objectsOf, R } from './word-docx-fixture.js';
 

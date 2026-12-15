@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DigestFile } from '../dist/digest-file.js';
 import { hash } from '../dist/resource-registry.js';
-import { wordReadingOptions, writeWordBuild } from '../dist/word-build-output.js';
-import { decodeWordGraphStore } from '../dist/word-graph-store.js';
-import { projectWordReading } from '../dist/word-projector.js';
-import { addWordSourceAlerts, hasOriginalFieldEquations, isBodyReading, isStoredWordLeaf, storedViewBytes, storedWordView, writeStoredView } from '../dist/word-reading-view.js';
+import { wordReadingOptions, writeWordBuild } from '../dist/word/word-build-output.js';
+import { decodeWordGraphStore } from '../dist/word/word-graph-store.js';
+import { projectWordReading } from '../dist/word/word-projector.js';
+import { addWordSourceAlerts, hasOriginalFieldEquations, isBodyReading, isStoredWordLeaf, storedViewBytes, storedWordView, writeStoredView } from '../dist/word/word-reading-view.js';
 
 
 const MAX = 16 * 1024 * 1024;

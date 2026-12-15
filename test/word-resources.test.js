@@ -15,7 +15,7 @@ import {mkdtemp, mkdir, writeFile, rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DocumentService} from '../dist/document-service.js';
-import {PdfWorker} from '../dist/pdf-worker-client.js';
+import {PdfWorker} from '../dist/pdf/pdf-worker-client.js';
 import {hash,jsonBytes,parseResourceUri} from '../dist/resource-registry.js';
 import {resourceUri} from '../dist/resource-uri.js';
 import {windowCandidate} from '../dist/resource-window.js';
@@ -26,7 +26,7 @@ import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-worker-fixt
 import {binaryGraphBytes,fixtureGraphBytes,fixtureWordReader,storedOnlyWordReader} from './word-fixture-reader.js';
 import {docx, R} from './word-docx-fixture.js';
 import {docCachedPictureFixture,docPicfPngFixture} from './doc-fields-fixture.js';
-import { projectWordResource, wordResourceProjector } from '../dist/word-projector.js';
+import { projectWordResource, wordResourceProjector } from '../dist/word/word-projector.js';
 import { memorySource } from './core-facts-fixtures.js';
 import { workspaceTemporary } from './workspace-temporary.js';
 import sharp from 'sharp';

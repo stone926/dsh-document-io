@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import test from 'node:test';
-import { ebookHealth, renderEbookImage, workerFailure } from '../dist/ebook-reader.js';
-import { failurePayload } from '../dist/ebook-worker-failure.js';
+import { ebookHealth, renderEbookImage, workerFailure } from '../dist/ebook/ebook-reader.js';
+import { failurePayload } from '../dist/ebook/ebook-worker-failure.js';
 import { DocumentError } from '../dist/errors.js';
 import { toHostError } from '../dist/host/errors.js';
 

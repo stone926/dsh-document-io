@@ -4,8 +4,8 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mobiFixture } from './ebook-fixtures.js';
-import { parseEbook } from '../dist/ebook-parser.js';
-import { buildEbookHtmlExport } from '../dist/ebook-export.js';
+import { parseEbook } from '../dist/ebook/ebook-parser.js';
+import { buildEbookHtmlExport } from '../dist/ebook/ebook-export.js';
 import { DEFAULTS } from '../dist/document-service.js';
 
 async function sample(t, bom = '') {

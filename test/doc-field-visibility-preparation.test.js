@@ -3,9 +3,9 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { openCfb } from '../dist/cfb-file.js';
+import { openCfb } from '../dist/cfb/cfb-file.js';
 import { DEFAULTS } from '../dist/document-service.js';
-import { OfficeWorker } from '../dist/office-worker-client.js';
+import { OfficeWorker } from '../dist/office/office-worker-client.js';
 import { docSprm, fieldFixture } from './doc-fields-fixture.js';
 import { workspaceTemporary } from './workspace-temporary.js';
 

@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { PDFDocument, PDFName, StandardFonts } from '@cantoo/pdf-lib';
-import { extractNativePdf } from '../dist/pdf-native-extraction.js';
-import { rasterAlphaBounds } from '../dist/pdfium-engine-clip.js';
+import { extractNativePdf } from '../dist/pdf/pdf-native-extraction.js';
+import { rasterAlphaBounds } from '../dist/pdf/pdfium-engine-clip.js';
 
 test('a transformed soft mask is bounded only when it fits its convex clip', () => {
   const placement = { matrix: [20, 0, 0, 20, 10, 10], clip: [0, 0, 50, 50],

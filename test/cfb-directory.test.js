@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { detectCfbDocument, hasCfbSignature } from '../dist/cfb-directory.js';
+import { detectCfbDocument, hasCfbSignature } from '../dist/cfb/cfb-directory.js';
 import { compoundFile, rootWith, END, NONE, ROOT, STORAGE } from './cfb-fixture.js';
 
 const config = { maxArchiveEntries: 50000 };

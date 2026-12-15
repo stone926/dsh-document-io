@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { DEFAULTS } from '../dist/document-service.js';
 import { projectTable } from '../dist/grid.js';
-import { parsePresentation } from '../dist/pptx-parser.js';
-import { A, MC, P, R } from '../dist/pptx-xml.js';
+import { parsePresentation } from '../dist/pptx/pptx-parser.js';
+import { A, MC, P, R } from '../dist/pptx/pptx-xml.js';
 import { extractionAlert } from '../dist/reading-semantics.js';
 import { docx, relationships, zip } from './word-docx-fixture.js';
 

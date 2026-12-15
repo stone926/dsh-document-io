@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatNumber, WordContext } from '../dist/word-context.js';
-import { wordFailures } from '../dist/word-package.js';
-import { readXmlTree, XmlBudget } from '../dist/word-xml.js';
+import { formatNumber, WordContext } from '../dist/word/word-context.js';
+import { wordFailures } from '../dist/word/word-package.js';
+import { readXmlTree, XmlBudget } from '../dist/word/word-xml.js';
 import { W, buildLimits } from './word-docx-fixture.js';
 
 

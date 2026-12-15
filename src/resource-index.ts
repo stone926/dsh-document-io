@@ -1,5 +1,5 @@
-import type { PdfStructure } from './pdf-structure.js';
-import { bookmarkLine, structureRoutes } from './pdf-structure-reading.js';
+import type { PdfStructure } from './pdf/pdf-structure.js';
+import { bookmarkLine, structureRoutes } from './pdf/pdf-structure-reading.js';
 
 import { diagnosticWriter } from './diagnostic-text.js';
 import type { LineBlock, WorkbookIR, WorksheetReading } from './grid-types.js';
@@ -12,7 +12,7 @@ import type {
   ResourceState,
   TextResource,
 } from './resource-types.js';
-import type { EmbeddedOfficeReference } from './embedded-office-resources.js';
+import type { EmbeddedOfficeReference } from './office/embedded-office-resources.js';
 import type { ParseMetadata } from './service-types.js';
 import { lineRange } from './reading-facts.js';
 import { quote } from './presentation/escape.js';

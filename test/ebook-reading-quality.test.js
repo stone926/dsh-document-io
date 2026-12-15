@@ -4,8 +4,8 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULTS } from '../dist/document-service.js';
-import { parseEbook, resolveEbookTarget } from '../dist/ebook-parser.js';
-import { kf8PositionSelector } from '../dist/ebook-mobi.js';
+import { parseEbook, resolveEbookTarget } from '../dist/ebook/ebook-parser.js';
+import { kf8PositionSelector } from '../dist/ebook/ebook-mobi.js';
 import { epubFixture } from './ebook-fixtures.js';
 
 async function reading(t, html, extra = {}, config = {}) {

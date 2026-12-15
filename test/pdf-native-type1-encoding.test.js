@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadPdfDeclarationLibrary } from '../dist/pdf-native-declaration-package.js';
-import { PdfDeclarationFonts } from '../dist/pdf-native-declaration-objects.js';
-import { bindPdfDeclarations } from '../dist/pdf-native-declaration-bind.js';
-import { validatePdfDeclarations } from '../dist/pdf-declaration-validation.js';
-import { decodePdfPua } from '../dist/pdf-native-pua.js';
+import { loadPdfDeclarationLibrary } from '../dist/pdf/pdf-native-declaration-package.js';
+import { PdfDeclarationFonts } from '../dist/pdf/pdf-native-declaration-objects.js';
+import { bindPdfDeclarations } from '../dist/pdf/pdf-native-declaration-bind.js';
+import { validatePdfDeclarations } from '../dist/pdf/pdf-declaration-validation.js';
+import { decodePdfPua } from '../dist/pdf/pdf-native-pua.js';
 import { withRecoveryMode } from '../dist/recovery-policy.js';
 
 const { PDFDocument, PDFString } = loadPdfDeclarationLibrary();

@@ -7,8 +7,8 @@ import { PDFDocument, PDFName, PDFString } from '@cantoo/pdf-lib';
 import sharp from 'sharp';
 import { DocumentService } from '../dist/document-service.js';
 import { planSearch } from '../dist/presentation/search.js';
-import { openPdfiumDocument } from '../dist/pdfium-engine.js';
-import { pdfHorizontalArrowShafts, pdfVectorDiagramClusters } from '../dist/pdf-native-vector-diagrams.js';
+import { openPdfiumDocument } from '../dist/pdf/pdfium-engine.js';
+import { pdfHorizontalArrowShafts, pdfVectorDiagramClusters } from '../dist/pdf/pdf-native-vector-diagrams.js';
 import { cidSymbolFontWithUnicodeGlyph, pdfCidPuaBytes, pdfDocumentBytes, pdfRenderCalibration } from './pdf-native-fixture.js';
 
 async function setup(t, bytes, config = {}, workspaceSuffix = '') {
@@ -900,7 +900,7 @@ test('parallel chunk extraction on a 130-page PDF produces identical ordered out
 });
 
 test('TeX CMEX10 Type1 math glyph table maps standard extensible delimiter and operator names', async () => {
-  const { type1MathGlyphText } = await import('../dist/pdf-native-type1-encoding.js');
+  const { type1MathGlyphText } = await import('../dist/pdf/pdf-native-type1-encoding.js');
   assert.equal(type1MathGlyphText('parenlefttp'), '⎛');
   assert.equal(type1MathGlyphText('parenleftbt'), '⎝');
   assert.equal(type1MathGlyphText('parenrighttp'), '⎞');

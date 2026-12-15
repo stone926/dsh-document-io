@@ -4,9 +4,9 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zipSync } from 'fflate';
-import { EbookArchive } from '../dist/ebook-archive.js';
-import { extractEbookPackage } from '../dist/ebook-package.js';
-import { loadEbookAssets } from '../dist/ebook-assets.js';
+import { EbookArchive } from '../dist/ebook/ebook-archive.js';
+import { extractEbookPackage } from '../dist/ebook/ebook-package.js';
+import { loadEbookAssets } from '../dist/ebook/ebook-assets.js';
 import { DEFAULTS } from '../dist/document-service.js';
 
 async function invalidMedia(t) {

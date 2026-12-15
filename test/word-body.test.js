@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { resourceUri } from '../dist/resource-uri.js';
-import { projectDocxBody } from '../dist/word-body.js';
-import { wordAccounting } from '../dist/word-export.js';
-import { WordPackage } from '../dist/word-package.js';
-import { projectWordReading } from '../dist/word-projector.js';
-import { addWordSourceAlerts } from '../dist/word-reading-view.js';
+import { projectDocxBody } from '../dist/word/word-body.js';
+import { wordAccounting } from '../dist/word/word-export.js';
+import { WordPackage } from '../dist/word/word-package.js';
+import { projectWordReading } from '../dist/word/word-projector.js';
+import { addWordSourceAlerts } from '../dist/word/word-reading-view.js';
 import { buildGraph, buildLimits, docx, R, W } from './word-docx-fixture.js';
 
 const REQUEST = { alias: '分批.docx', format: 'docx', limits: { lineWidth: 120, maxOutputBytes: 1024 ** 2, maxTableRowBytes: 65536, grid: {} } };

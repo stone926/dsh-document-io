@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { bindPdfDeclarations } from '../dist/pdf-native-declaration-bind.js';
-import { PdfNativeRanges, emphasisEvidence } from '../dist/pdf-native-declaration-reading.js';
-import { bindUnderDots, possibleMarkPlacement } from '../dist/pdf-native-emphasis.js';
-import { pdfInlineStyles, renderPdfInlineStyles, escapePdfInlineSource } from '../dist/pdf-native-inline-styles.js';
-import { circularMarkOutline } from '../dist/pdf-native-mark-contour.js';
-import { validatePdfDeclarations } from '../dist/pdf-declaration-validation.js';
+import { bindPdfDeclarations } from '../dist/pdf/pdf-native-declaration-bind.js';
+import { PdfNativeRanges, emphasisEvidence } from '../dist/pdf/pdf-native-declaration-reading.js';
+import { bindUnderDots, possibleMarkPlacement } from '../dist/pdf/pdf-native-emphasis.js';
+import { pdfInlineStyles, renderPdfInlineStyles, escapePdfInlineSource } from '../dist/pdf/pdf-native-inline-styles.js';
+import { circularMarkOutline } from '../dist/pdf/pdf-native-mark-contour.js';
+import { validatePdfDeclarations } from '../dist/pdf/pdf-declaration-validation.js';
 import { withRecoveryMode } from '../dist/recovery-policy.js';
-import { pdfPortableText } from '../dist/pdf-portable-text.js';
+import { pdfPortableText } from '../dist/pdf/pdf-portable-text.js';
 import { cff, declare } from './pdf-cff-fixture.js';
 
 // A small independent Type 2 drawing: four tangent cubic arcs, radius 90.

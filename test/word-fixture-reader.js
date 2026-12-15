@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { writeWordBuild } from '../dist/word-build-output.js';
-import { encodeWordGraphStore } from '../dist/word-graph-store.js';
+import { writeWordBuild } from '../dist/word/word-build-output.js';
+import { encodeWordGraphStore } from '../dist/word/word-graph-store.js';
 
 const MAX_BYTES = 256 * 1024 * 1024;
 

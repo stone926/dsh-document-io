@@ -6,10 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
 import { Context } from '@deepseek-ai/cordis';
 import { OfficeKit } from '@deepseek-ai/dsh-office-kit';
-import { OfficeHost } from '../dist/office-host.js';
-import { HostOfficeFiles } from '../dist/host-office-files.js';
-import { OfficeNormalizer } from '../dist/office-normalizer.js';
-import { OfficePdfAdapter } from '../dist/office-pdf-adapter.js';
+import { OfficeHost } from '../dist/office/office-host.js';
+import { HostOfficeFiles } from '../dist/office/host-office-files.js';
+import { OfficeNormalizer } from '../dist/office/office-normalizer.js';
+import { OfficePdfAdapter } from '../dist/office/office-pdf-adapter.js';
 import { nativeOfficeTest } from './native-office-scratch.js';
 
 const enabled = process.env.DSH_DOCUMENT_OFFICE_REAL === '1';

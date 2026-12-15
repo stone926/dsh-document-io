@@ -31,7 +31,7 @@ import { epubFixture, mobiFixture } from './ebook-fixtures.js';
 import { nativeOfficeTest } from './native-office-scratch.js';
 import { DocumentResources } from '../dist/document-resources.js';
 import { hash } from '../dist/resource-registry.js';
-import { officeError } from '../dist/office-errors.js';
+import { officeError } from '../dist/office/office-errors.js';
 import { createSession } from './session-fixture.js';
 import { createToolResultMessage, createAssistantMessage } from '@deepseek-ai/dsh-llm';
 import { customCffAlphaPdf } from './pdf-native-fixture.js';

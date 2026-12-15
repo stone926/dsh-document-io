@@ -6,15 +6,15 @@ import { tmpdir } from 'node:os';
 import { zipSync, strToU8 } from 'fflate';
 import sharp from 'sharp';
 import { DEFAULTS, DocumentService } from '../dist/document-service.js';
-import { extractEbookImages } from '../dist/ebook-images.js';
-import { loadEbookAssets } from '../dist/ebook-assets.js';
+import { extractEbookImages } from '../dist/ebook/ebook-images.js';
+import { loadEbookAssets } from '../dist/ebook/ebook-assets.js';
 import { planWindow } from '../dist/presentation/window.js';
 import { planSearch } from '../dist/presentation/search.js';
 import { planOutline } from '../dist/presentation/outline.js';
 import { renderText } from '../dist/presentation/text.js';
 import { assertDocioRead } from '../dist/contracts.js';
-import { projectEbookResources } from '../dist/ebook-projection.js';
-import { buildEbookHtmlExport } from '../dist/ebook-export.js';
+import { projectEbookResources } from '../dist/ebook/ebook-projection.js';
+import { buildEbookHtmlExport } from '../dist/ebook/ebook-export.js';
 import { traceEvidenceReads } from './ebook-fixtures.js';
 
 test('selected Kindle chapter HTML retains its verified aid destination instead of linking to chapter top', async () => {

@@ -1,4 +1,4 @@
-import { mediaContentTypes } from '../../media-containers.js';
+import { mediaContentTypes } from '../../image/media-containers.js';
 import { extname } from 'node:path';
 import type { DocumentResources } from '../../document-resources.js';
 import type {
@@ -6,8 +6,8 @@ import type {
 } from '../../resource-types.js';
 import type { ServiceArgs, Source } from '../../service-types.js';
 import type { WorkbookIR } from '../../grid-types.js';
-import type { EbookDocument } from '../../ebook-parser.js';
-import type { EbookImageManifest } from '../../ebook-images.js';
+import type { EbookDocument } from '../../ebook/ebook-parser.js';
+import type { EbookImageManifest } from '../../ebook/ebook-images.js';
 import type { PortableImageAsset } from '../../portable-export.js';
 import { DocumentError } from '../../errors.js';
 import { checkedExportBytes } from '../../export-options.js';
@@ -16,13 +16,13 @@ import { exportDelimited, isDelimitedSource } from '../../grid.js';
 import { distinctLeafAlerts } from '../../reading-facts.js';
 import { parseResourceUri, jsonBytes } from '../../resource-registry.js';
 import { alert, asText, escapeHtml, fail, label, linesBytes } from '../../resource-projection-utils.js';
-import { exportEbookEvidence, readEbookRaw } from '../../ebook-evidence.js';
+import { exportEbookEvidence, readEbookRaw } from '../../ebook/ebook-evidence.js';
 import { slideReadingIndex } from '../../resource-binding.js';
-import { ensureWorkbookDetail, ensureWorkbookSelection, recalculateResourceWorkbook, workbookDetail } from '../../workbook-resources.js';
-import { RECALCULATED_WORKBOOK, workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRoute } from '../../workbook-routes.js';
-import { exportWorkbookEvidence } from '../../workbook-evidence.js';
-import { prepareSlideExport, slideExportImage, slideFigureExportReferences } from '../../pptx-export.js';
-import { readPresentationEvidence, readPresentationText } from '../../presentation-evidence.js';
+import { ensureWorkbookDetail, ensureWorkbookSelection, recalculateResourceWorkbook, workbookDetail } from '../../xlsx/workbook-resources.js';
+import { RECALCULATED_WORKBOOK, workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRoute } from '../../xlsx/workbook-routes.js';
+import { exportWorkbookEvidence } from '../../xlsx/workbook-evidence.js';
+import { prepareSlideExport, slideExportImage, slideFigureExportReferences } from '../../pptx/pptx-export.js';
+import { readPresentationEvidence, readPresentationText } from '../../pptx/presentation-evidence.js';
 import { resourceUri } from '../../resource-uri.js';
 import { ExportAssetCollector } from '../assets.js';
 import { defaultMainFileName, safeExportStem } from '../capabilities.js';
@@ -301,7 +301,7 @@ async function exportEbookHtml(params: {
   });
   const raw = resource.raw as EbookDocument;
   const manifest = JSON.parse(parsed.artifacts['ebook-images.json']!.toString('utf8')) as EbookImageManifest;
-  const { buildEbookHtmlExport } = await import('../../ebook-export.js');
+  const { buildEbookHtmlExport } = await import('../../ebook/ebook-export.js');
   const output = await buildEbookHtmlExport(raw, includeAssets ? manifest : undefined, parsed.artifacts, owner.config, {
     signal: args.signal,
     renderImage: async (bytes, dependencies) => (await owner.service.renderEbookAsset(bytes, dependencies, args.signal)).image,

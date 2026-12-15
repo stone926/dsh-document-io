@@ -14,12 +14,12 @@ import {
   resolveWorkerHeapMb,
 } from '../dist/config.js';
 import { projectWorkbook, projectTable, exportDelimited } from '../dist/grid.js';
-import { WorkbookBudget } from '../dist/xlsx-budget.js';
-import { XlsxZip } from '../dist/xlsx-zip.js';
-import { pdfProjectionPolicy } from '../dist/pdf-native-policy.js';
-import { nativePdfRasterHealth } from '../dist/pdfium-raster.js';
-import { officeParseConfig } from '../dist/office-parse-identity.js';
-import { ebookMediaByteBudget } from '../dist/ebook-media.js';
+import { WorkbookBudget } from '../dist/xlsx/xlsx-budget.js';
+import { XlsxZip } from '../dist/xlsx/xlsx-zip.js';
+import { pdfProjectionPolicy } from '../dist/pdf/pdf-native-policy.js';
+import { nativePdfRasterHealth } from '../dist/pdf/pdfium-raster.js';
+import { officeParseConfig } from '../dist/office/office-parse-identity.js';
+import { ebookMediaByteBudget } from '../dist/ebook/ebook-media.js';
 import { DecodedStates } from '../dist/decoded-states.js';
 
 const workbook = { sheets: [{ name: 'Data', order: 0, expanded: true, cells: [

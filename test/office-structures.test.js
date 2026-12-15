@@ -5,16 +5,16 @@ import { strToU8, unzipSync, zipSync } from 'fflate';
 import { Config, resolveConfig } from '../dist/config.js';
 import { DocumentService } from '../dist/document-service.js';
 import { planOutline } from '../dist/presentation/outline.js';
-import { detectEmbeddedDocumentPayload, isStandaloneBiffChart } from '../dist/embedded-document-payload.js';
-import { inspectStandaloneBiffChart } from '../dist/legacy-xls.js';
+import { detectEmbeddedDocumentPayload, isStandaloneBiffChart } from '../dist/office/embedded-document-payload.js';
+import { inspectStandaloneBiffChart } from '../dist/xlsx/legacy-xls.js';
 import {
   createWorkbookFormulaResolver,
   ooxmlChartData,
   parseChartFormulaRange,
-} from '../dist/ooxml-charts.js';
-import { enrichOoxmlDiagramWithDrawing, ooxmlDiagramOutline } from '../dist/ooxml-diagrams.js';
-import { extractStaticHtmlText } from '../dist/word-altchunk.js';
-import { readXmlTree, XmlBudget } from '../dist/word-xml.js';
+} from '../dist/office/ooxml-charts.js';
+import { enrichOoxmlDiagramWithDrawing, ooxmlDiagramOutline } from '../dist/office/ooxml-diagrams.js';
+import { extractStaticHtmlText } from '../dist/word/word-altchunk.js';
+import { readXmlTree, XmlBudget } from '../dist/word/word-xml.js';
 import { fixtureWorkbook } from '../scripts/fixture-workbook.mjs';
 import { compoundFileWithStream } from './cfb-fixture.js';
 import { memorySource } from './core-facts-fixtures.js';

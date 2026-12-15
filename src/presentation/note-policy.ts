@@ -2,7 +2,7 @@ import type { ReadingNote, ReadingPart } from '../read-window-types.js';
 import type { ResourceAlert } from '../resource-types.js';
 import { formulaLegend } from '../formula-legend.js';
 import { isPresentation } from '../document-formats.js';
-import { pdfUnknownGlyphMarker } from '../pdf-native-glyph-readings.js';
+import { pdfUnknownGlyphMarker } from '../pdf/pdf-native-glyph-readings.js';
 import { sheetReference } from '../view/worksheet-reference.js';
 import { escapeLine, quote, truncate } from './escape.js';
 

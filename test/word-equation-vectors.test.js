@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { parseAxmathContents } from '../dist/word-axmath.js';
-import { parseMtef } from '../dist/word-mtef.js';
+import { parseAxmathContents } from '../dist/word/word-axmath.js';
+import { parseMtef } from '../dist/word/word-mtef.js';
 
 const vectors = JSON.parse(readFileSync(new URL('./fixtures/word-equation-vectors.json', import.meta.url), 'utf8'));
 const diagnosticKeys = new Set(['code', 'offset', 'recordStatus', 'recordTag', 'recordKind', 'payloadOffset', 'payloadByteLength', 'typeface', 'fontName']);

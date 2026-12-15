@@ -1,11 +1,11 @@
 import { basename } from 'node:path';
 import type { DocumentResources } from '../../document-resources.js';
 import { checkedExportBytes } from '../../export-options.js';
-import { matchesMediaContainer, type MediaPart } from '../../media-containers.js';
-import { mediaOriginalRoute } from '../../ooxml-media.js';
+import { matchesMediaContainer, type MediaPart } from '../../image/media-containers.js';
+import { mediaOriginalRoute } from '../../office/ooxml-media.js';
 import { fail } from '../../resource-projection-utils.js';
 import type { BoundResource, PublishedResource } from '../../resource-types.js';
-import { XlsxZip } from '../../xlsx-zip.js';
+import { XlsxZip } from '../../xlsx/xlsx-zip.js';
 import { safeExportStem } from '../capabilities.js';
 
 export async function originalOfficeMedia(owner: Pick<DocumentResources, 'config' | 'registry' | 'word' | 'ensureSlide'>,

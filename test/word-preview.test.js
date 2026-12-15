@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
-import { isPngOf, rasterWordPreview } from '../dist/word-preview.js';
+import { isPngOf, rasterWordPreview } from '../dist/word/word-preview.js';
 
 
 const limits = { maxImagePixels: 1_000_000, maxImageBytes: 1024 * 1024 };

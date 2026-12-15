@@ -7,9 +7,9 @@ import { createHash } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import sharp from 'sharp';
 import { zipSync } from 'fflate';
-import { extractEbookImages, normalizeEbookImage, createMobiImageReader, assertSafeEbookSvg } from '../dist/ebook-images.js';
-import { prepareEbookPictures } from '../dist/ebook-assets.js';
-import { readEbookImageInputs } from '../dist/ebook-image-source.js';
+import { extractEbookImages, normalizeEbookImage, createMobiImageReader, assertSafeEbookSvg } from '../dist/ebook/ebook-images.js';
+import { prepareEbookPictures } from '../dist/ebook/ebook-assets.js';
+import { readEbookImageInputs } from '../dist/ebook/ebook-image-source.js';
 import { mobiFixture, falsifyZipExpandedSize } from './ebook-fixtures.js';
 
 const config = { maxImageBytes: 1 << 20, maxImagePixels: 100_000, maxArtifactBytes: 4 << 20, maxImageDimension: 1024 };

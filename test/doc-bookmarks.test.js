@@ -4,12 +4,12 @@ import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { openCfb } from '../dist/cfb-file.js';
-import { prepareDocBookmarks } from '../dist/doc-bookmarks.js';
-import { readDocPieces } from '../dist/doc-binary-pieces.js';
-import { readBookmarkTables } from '../dist/doc-bookmark-tables.js';
-import { readDocFields } from '../dist/doc-fields.js';
-import { applyDocFieldVisibility } from '../dist/doc-styles.js';
+import { openCfb } from '../dist/cfb/cfb-file.js';
+import { prepareDocBookmarks } from '../dist/doc/doc-bookmarks.js';
+import { readDocPieces } from '../dist/doc/doc-binary-pieces.js';
+import { readBookmarkTables } from '../dist/doc/doc-bookmark-tables.js';
+import { readDocFields } from '../dist/doc/doc-fields.js';
+import { applyDocFieldVisibility } from '../dist/doc/doc-styles.js';
 import { docBookmarkFixture } from './doc-bookmark-fixture.js';
 import { docCachedPictureFixture, docEqFieldFixture, docPicfPngFixture, docSprm } from './doc-fields-fixture.js';
 

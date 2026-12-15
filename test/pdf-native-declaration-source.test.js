@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PDFDocument, PDFHexString, PDFName, PDFString } from '@cantoo/pdf-lib';
-import { openPdfDeclarationSource } from '../dist/pdf-native-declaration-source.js';
+import { openPdfDeclarationSource } from '../dist/pdf/pdf-native-declaration-source.js';
 
 async function openDeclarationFixture(makePage) {
   const document = await PDFDocument.create({ updateMetadata: false });

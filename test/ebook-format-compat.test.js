@@ -4,9 +4,9 @@ import iconv from 'iconv-lite';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { inspectEbookZip } from '../dist/ebook-format.js';
-import { prepareEbookMetadataXml } from '../dist/ebook-xml.js';
-import { parseEbook } from '../dist/ebook-parser.js';
+import { inspectEbookZip } from '../dist/ebook/ebook-format.js';
+import { prepareEbookMetadataXml } from '../dist/ebook/ebook-xml.js';
+import { parseEbook } from '../dist/ebook/ebook-parser.js';
 
 function crc32(bytes) {
   let crc = 0xffffffff;

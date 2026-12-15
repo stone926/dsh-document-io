@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OfficeKitError } from '@deepseek-ai/dsh-office-kit';
 import { DocumentError } from '../dist/errors.js';
-import { officeError } from '../dist/office-errors.js';
+import { officeError } from '../dist/office/office-errors.js';
 
 const known = [
   ['invalid-document', 'Legacy Office input has an invalid or truncated compound-file header.', 'cfb-header-or-sector-layout', /sector size/],
