@@ -22,15 +22,7 @@ export function officeParseConfig(config: Partial<DocumentConfig>) {
 let implementation: Promise<string> | undefined;
 async function digestModules(): Promise<string> {
   const hash = createHash('sha256');
-  await hashDistModules(hash, {
-    entries: ['office-worker.js'],
-    directories: ['office', 'pptx', 'doc', 'word', 'cfb', 'font', 'image', 'xlsx'],
-    rootFiles: [
-      'mermaid-projection.js', 'table-semantics.js', 'table-records.js', 'grid.js',
-      'merge-sweep.js', 'line-escape.js', 'cell-records.js', 'config.js',
-      'zip-inflate.js', 'xml-feed.js', 'opc-paths.js', 'digest-file.js',
-    ],
-  });
+  await hashDistModules(hash, 'office');
   hash.update(await readFile(SYMBOL_MAPS_FILE));
   hash.update(await readFile(ADOBE_GLYPH_LIST_FILE));
   hash.update(await readFile(ZAPF_DINGBATS_GLYPH_LIST_FILE));

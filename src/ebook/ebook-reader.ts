@@ -40,11 +40,7 @@ async function ebookImplementation() {
     Promise.all(['@lingo-reader/mobi-parser', 'fflate', 'parse5', 'iconv-lite'].map(implementationIdentity)),
     sharpInstallationIdentity(),
     Promise.all([ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE, SYMBOL_MAPS_FILE].map(file => readFile(file))),
-    hashDistModules(implementation, {
-      entries: ['ebook-worker.js'],
-      directories: ['ebook', 'font', 'image'],
-      rootFiles: ['document-formats.js', 'value-interner.js', 'recovery-policy.js', 'package-identity.js'],
-    }),
+    hashDistModules(implementation, 'ebook'),
   ]);
   for (const mapping of mappings) implementation.update(mapping);
   return { implementation, dependencies, sharp };

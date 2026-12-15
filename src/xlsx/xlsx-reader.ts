@@ -19,11 +19,7 @@ const limitKeys = ['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes',
 
 async function implementationDigest() {
   const hash = createHash('sha256').update(XLSX_PARSER_FINGERPRINT);
-  await hashDistModules(hash, {
-    entries: ['xlsx-worker.js'],
-    directories: ['xlsx', 'office', 'cfb', 'font', 'pptx'],
-    rootFiles: ['mermaid-projection.js', 'zip-inflate.js', 'xml-feed.js', 'opc-paths.js'],
-  });
+  await hashDistModules(hash, 'xlsx');
   hash.update(await readFile(SYMBOL_MAPS_FILE));
   return hash.digest('hex');
 }

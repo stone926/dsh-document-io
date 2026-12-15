@@ -50,10 +50,7 @@ const bufferSha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).d
 
 async function implementationDigest() {
   const hash = createHash('sha256');
-  await hashDistModules(hash, {
-    entries: ['pdf-worker.js'],
-    directories: ['pdf', 'font'],
-  });
+  await hashDistModules(hash, 'pdfText');
   const parser = await resolvedPackage(PDF_DECLARATION_PACKAGE, fileURLToPath(pdfDeclarationPackageEntry()));
   if (!parser || parser.version !== '2.11.1') throw pdfTextError('BACKEND_UNAVAILABLE', 'PDF source parser package metadata is unavailable or the version is unsupported. Reinstall the document plugin and its dependencies.');
   const distribution = await readFile(pdfDeclarationDistribution()).catch(error => {

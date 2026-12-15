@@ -22,11 +22,7 @@ const workerUrl = distUrl('word-worker.js');
 
 async function implementationDigest(): Promise<string> {
   const hash = createHash('sha256');
-  await hashDistModules(hash, {
-    entries: ['word-worker.js'],
-    directories: ['word', 'doc', 'font', 'office', 'cfb', 'image', 'pptx', 'xlsx'],
-    rootFiles: ['mermaid-projection.js', 'zip-inflate.js', 'xml-feed.js', 'opc-paths.js', 'value-interner.js'],
-  });
+  await hashDistModules(hash, 'word');
   for (const asset of [SYMBOL_MAPS_FILE, ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE]) hash.update(await readFile(asset));
   return hash.digest('hex');
 }

@@ -42,10 +42,7 @@ function rasterLimits(config: PdfRasterConfig) {
 
 async function implementationDigest() {
   const hash = createHash('sha256');
-  await hashDistModules(hash, {
-    entries: ['pdf-worker.js'],
-    directories: ['pdf', 'font', 'image'],
-  });
+  await hashDistModules(hash, 'pdfRaster');
   hash.update(await readFile(SYMBOL_MAPS_FILE));
   return hash.digest('hex');
 }

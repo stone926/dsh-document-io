@@ -13,7 +13,10 @@ test('ebook parser identity rechecks installed worker bytes between requests', a
   const read = fs.readFile;
   let revision = 1;
   const mock = t.mock.method(fs, 'readFile', async (path, ...args) => {
-    if (path instanceof URL && path.pathname.endsWith('/ebook-worker.js')) return Buffer.of(revision);
+    if (path instanceof URL && path.pathname.endsWith('/ebook-worker.js')) {
+      if (revision === undefined) throw Object.assign(new Error('missing worker'), { code: 'ENOENT' });
+      return Buffer.of(revision);
+    }
     return read(path, ...args);
   });
   syncBuiltinESMExports();
@@ -21,6 +24,10 @@ test('ebook parser identity rechecks installed worker bytes between requests', a
   const first = await ebookHealth({});
   revision++;
   assert.notEqual((await ebookHealth({})).parseFingerprint, first.parseFingerprint);
+  revision = undefined;
+  await assert.rejects(ebookHealth({}), { code: 'DOCUMENT_BACKEND_UNAVAILABLE' });
+  revision = 1;
+  assert.equal((await ebookHealth({})).parseFingerprint, first.parseFingerprint);
 });
 
 test('a DocumentError thrown in the ebook worker keeps its code, sentence and details', () => {

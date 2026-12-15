@@ -1,60 +1,63 @@
 import type { Hash } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { distRoot, distUrl } from './package-root.js';
+import { glob, readFile } from 'node:fs/promises';
+import { join, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { distRoot } from './package-root.js';
 
-export interface DistModuleSelection {
-  /** Bundled worker entry files at dist/ root (hashed in both dev and prod). */
-  entries?: readonly string[];
-  /** Domain directories under dist/ recursively hashed for .js files in dev mode. */
-  directories?: readonly string[];
-  /** Shared root .js modules under dist/ hashed in dev mode. */
-  rootFiles?: readonly string[];
-}
+// Development builds split worker implementations across domain and shared modules.
+// Production builds carry their code in the worker entries at the root.
+const images = [
+  'image/{gif,jpeg,original,png,webp}-image', 'image/image-{delivery,exif}', 'image/png-animation',
+  'image/media-containers', 'image/sharp-{installation,runtime}', 'package-identity',
+];
+const officeContainers = [
+  'cfb/cfb-*', 'office/{legacy-*,ooxml-*,embedded-office-artifacts,embedded-document-payload}',
+  'pptx/legacy-*', 'xlsx/legacy-*', 'mermaid-projection', 'zip-inflate', 'xml-feed', 'opc-paths',
+];
+const wordAndOffice = [
+  ...officeContainers, ...images, 'word-worker', 'office-worker', 'word/word-*', 'doc/doc-*',
+  'font/{font-*,symbol-maps}', 'office/office-{math-*,image-*,static-*,bitmap,gdiplus,gdi-fonts,metafile*}',
+];
+const pdfium = [
+  'pdf-worker', 'pdf/pdfium-{engine,engine-*,wasm-fonts,linux-fonts,system-font-files}',
+  'font/{font-sfnt,font-cmap,font-charset,font-catalog,symbol-maps}',
+];
+const modules = {
+  word: [
+    ...wordAndOffice, 'xlsx-worker', 'xlsx/xlsx-*', 'value-interner',
+    'office/office-{media-resources,chart-grid}', 'pptx/pptx-{ole-native,package,xml}',
+  ],
+  office: [
+    ...wordAndOffice, 'office/office-parse-identity', 'pptx/pptx-*', 'xlsx/xlsx-{zip*,xml*,budget,opc*}',
+    'image/picture-resources', 'table-semantics', 'table-records', 'grid', 'merge-sweep', 'line-escape',
+    'cell-records', 'config', 'digest-file',
+  ],
+  xlsx: [
+    ...officeContainers, 'xlsx-worker', 'xlsx/xlsx-*', 'pptx/pptx-ole-native', 'font/{font-pua-policy,symbol-maps}',
+  ],
+  ebook: [
+    ...images, 'document-formats', 'value-interner', 'recovery-policy',
+    'ebook/ebook-{packing,parser,reading,format,mobi,kf8-text,archive,styles,images,package,xml,fonts,media}',
+    'ebook/ebook-{kindle-resources,css-resources,warning-policy,text-encoding,character-recovery}',
+    'font/font-{sfnt,cmap,pua,pua-policy,pua-diagnostics,glyph-names,post}', 'font/symbol-maps',
+  ],
+  pdfText: [
+    ...pdfium, 'pdf/pdf-structure', 'pdf/pdfium-figure', 'pdf/pdf-native-*',
+    'font/font-{pua,pua-*,post,glyph-names}', 'font/unicode-text',
+  ],
+  pdfRaster: [...pdfium, 'pdf/pdfium-{raster,raster-*}', 'image/sharp-runtime'],
+};
 
-async function collectJsFiles(directory: string, prefix: string): Promise<string[]> {
-  let entries;
-  try {
-    entries = await readdir(directory, { withFileTypes: true });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
-  }
-  const files: string[] = [];
-  for (const entry of entries) {
-    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) {
-      files.push(...await collectJsFiles(join(directory, entry.name), relative));
-    } else if (entry.isFile() && entry.name.endsWith('.js')) {
-      files.push(relative);
-    }
-  }
-  return files;
-}
-
-export async function hashDistModules(hash: Hash, selection: DistModuleSelection): Promise<void> {
-  const candidates = new Set<string>();
-  for (const entry of selection.entries ?? []) candidates.add(entry);
-  for (const file of selection.rootFiles ?? []) candidates.add(file);
-  for (const dir of selection.directories ?? []) {
-    for (const file of await collectJsFiles(join(distRoot, dir), dir)) {
-      candidates.add(file);
-    }
+export async function hashDistModules(hash: Hash, backend: keyof typeof modules, root = distRoot): Promise<void> {
+  // Ebook health requires a readable worker even when there are no separate modules.
+  const candidates = new Set<string>(backend === 'ebook' ? ['ebook-worker.js'] : []);
+  for await (const file of glob(modules[backend].map(pattern => pattern + '.js'), { cwd: root })) {
+    candidates.add(file.split(sep).join('/'));
   }
   const ordered = [...candidates].sort();
   for (let at = 0; at < ordered.length; at += 12) {
     const batch = ordered.slice(at, at + 12);
-    const buffers = await Promise.all(batch.map(async relative => {
-      try {
-        return await readFile(distUrl(relative));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-        throw error;
-      }
-    }));
-    batch.forEach((relative, index) => {
-      const content = buffers[index];
-      if (content) hash.update(`${relative}\0`).update(content);
-    });
+    const buffers = await Promise.all(batch.map(relative => readFile(pathToFileURL(join(root, relative)))));
+    batch.forEach((relative, index) => hash.update(`${relative}\0`).update(buffers[index]!));
   }
 }
