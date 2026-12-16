@@ -18,6 +18,7 @@ export interface ReadingPart {
   total?: number;
   label?: string;
   range?: string;
+  visibility?: 'hidden' | 'veryHidden';
 }
 
 export interface ReadingFacts {

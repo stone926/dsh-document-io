@@ -77,7 +77,7 @@ function* segments(reading: FrozenReading, ranges: readonly Interval[]) {
 }
 
 async function* documentRows(leaf: DocumentLeaf, plan: ViewPlan, from: number, limit: number,
-  signal: AbortSignal): AsyncGenerator<ViewLine> {
+  signal: AbortSignal, allowImageGuidance = true): AsyncGenerator<ViewLine> {
   const reading = leaf.reading;
   if ('offset' in reading) {
     let batch = reading;
@@ -105,7 +105,7 @@ async function* documentRows(leaf: DocumentLeaf, plan: ViewPlan, from: number, l
     return;
   }
   if (plan.operation.kind === 'outline') {
-    const entries = createOutline(reading);
+    const entries = createOutline(reading, { allowImageGuidance });
     for (const range of plan.lines) {
       const start = Math.max(from, range.start), end = Math.min(range.end, leaf.totalLines);
       if (start > end) continue;
@@ -206,13 +206,13 @@ async function* fileRows(leaf: FileLeaf, plan: ViewPlan, from: number): AsyncGen
 }
 
 export async function* project(leaf: TextLeaf, plan: ViewPlan, from: number, limit: number,
-  signal: AbortSignal): AsyncGenerator<ViewLine> {
+  signal: AbortSignal, allowImageGuidance = true): AsyncGenerator<ViewLine> {
   if (leaf.kind === 'file') {
     yield* fileRows(leaf, plan, from);
     return;
   }
   let cursor = 0;
-  for await (const row of documentRows(leaf, plan, from, limit, signal)) {
+  for await (const row of documentRows(leaf, plan, from, limit, signal, allowImageGuidance)) {
     const units = leaf.reading.units;
     if (units && !leaf.reading.part) {
       while (units.spans[cursor] && units.spans[cursor]!.endLine < row.number) cursor++;

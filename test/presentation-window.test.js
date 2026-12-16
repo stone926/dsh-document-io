@@ -397,7 +397,7 @@ test('PDF characters without a usable Unicode value are located losses; directio
   const rendered = renderText(rest);
   assert.match(rendered, /\(Note: page 2: 2 control characters as \\uXXXX, 1 Unicode noncharacter as \\uXXXX\)/u);
   assert.match(rendered, /\(Note: page 3: 1 undecoded character as U\+FFFD\)/u);
-  assert.deepEqual(rendered.match(/view="image", pages="[^"]+"/gu), ['view="image", pages="2-3"']);
+  assert.deepEqual(rendered.match(/read_image\(pages="[^"]+"\)/gu), ['read_image(pages="2-3")']);
   assert.doesNotMatch(rendered, /known losses in this reading/u);
 });
 
@@ -496,7 +496,7 @@ test('repeated cross-unit notes aggregate within the visible window while preser
   assert.match(rendered, /\(Note: slides 2,4-7: an embedded Office object could not be read as structured content\)/u);
   assert.match(rendered, /\(Note: slides 2-25: original PPT equations unmatched after conversion\)/u);
   assert.match(rendered, /\(Note: slides 3,8: 7 table cells contain visual content\)/u);
-  assert.deepEqual(rendered.match(/view="image", pages="[^"]+" \(first batch\)/gu), ['view="image", pages="2-21" (first batch)']);
+  assert.deepEqual(rendered.match(/read_image\(pages="[^"]+"\) \(first batch\)/gu), ['read_image(pages="2-21") (first batch)']);
 
   const singleSlide = assertDocioRead(planWindow(candidate(['only slide 2'], {
     source: pptSource,
@@ -526,5 +526,5 @@ test('repeated cross-unit notes aggregate within the visible window while preser
   const pdfRendered = renderText(pdfPlanned);
   assert.match(pdfRendered, /\(Note: page 1: 2 control characters as \\uXXXX, 1 Unicode noncharacter as \\uXXXX\)/u);
   assert.match(pdfRendered, /\(Note: pages 2-3: 7 Unicode noncharacters as \\uXXXX\)/u);
-  assert.deepEqual(pdfRendered.match(/view="image", pages="[^"]+"/gu), ['view="image", pages="1-3"']);
+  assert.deepEqual(pdfRendered.match(/read_image\(pages="[^"]+"\)/gu), ['read_image(pages="1-3")']);
 });

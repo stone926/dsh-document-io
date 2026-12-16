@@ -740,7 +740,7 @@ test('a failed PDF read offers a page image only when the file can have one', as
   const slow = await second.service.readResource({ ...args, source: memorySource('slow.pdf', '%PDF-slow') })
     .catch(error => error);
   assert.equal(slow.code, 'DOCUMENT_TIMEOUT');
-  assert.deepEqual(slow.details.recovery, { file_path: 'slow.pdf', view: 'image', pages: '1' });
+  assert.deepEqual(slow.details.recovery, { tool: 'read_image', file_path: 'slow.pdf', pages: '1' });
 });
 
 test('a primitive thrown by the PDF text worker is stored as a fixed parse failure', async t => {
@@ -820,8 +820,8 @@ test('page diagnostics keep each affected location and link only identical expla
   const issue = (index, code = 'PDF_X') => ({ code, severity: 'warning', unit: { kind: 'page', index },
     message: 'Physical page ' + index + ': A long explanation for this page.' });
   const { lines } = buildIssuesLedger([issue(2), issue(4), issue(5, 'PDF_Y')]);
-  assert.equal(lines[1], '- degraded PDF_X ×2 (pages="2,4" view="image"): A long explanation for this page');
-  assert.equal(lines[2], '- degraded PDF_Y (pages="5" view="image"): A long explanation for this page');
+  assert.equal(lines[1], '- degraded PDF_X ×2 (read_image pages="2,4"): A long explanation for this page');
+  assert.equal(lines[2], '- degraded PDF_Y (read_image pages="5"): A long explanation for this page');
 });
 
 test('issue counts use alert records independently of the affected character count', () => {

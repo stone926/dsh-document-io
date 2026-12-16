@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
-import type { JsonSchemaNode, ToolDefinition } from '@deepseek-ai/dsh-tools';
+import type { JsonSchemaNode, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools';
 import type { FsVersion } from '@deepseek-ai/dsh-fs';
 import { DEFAULT_CONFIG } from '../config.js';
 import type { AdapterRuntime } from './adapter-runtime.js';
@@ -10,7 +10,7 @@ import { computeAssetLinkPrefix } from '../export/assets.js';
 import { parsePageSelection } from '../view/pages.js';
 import { validateExportOptions } from '../export/plan.js';
 import { parseResourceUri } from '../resource-registry.js';
-import { normalizeSelection } from '../selection.js';
+import { fixedSelection, parseReferences } from '../view/worksheet-reference.js';
 import { renderExportText } from '../presentation/export.js';
 import { EXPORT_PARAMETER_DESCRIPTIONS, EXPORT_TOOL_DESCRIPTION } from '../presentation/guidance.js';
 import { HostDocumentError, toHostError } from './errors.js';
@@ -35,6 +35,7 @@ export function createExportDefinition(
   ctx: Context,
   runtime: AdapterRuntime,
   protectedTargets: Set<string>,
+  canUseImageTool?: (exec: ToolRunContext) => boolean,
   disclosure?: SessionDisclosureTracker,
 ): ToolDefinition {
   const properties = exportArguments.properties as Record<string, JsonSchemaNode>;
@@ -49,7 +50,6 @@ export function createExportDefinition(
         format: { ...properties.format, description: EXPORT_PARAMETER_DESCRIPTIONS.format },
         output: { ...properties.output, description: EXPORT_PARAMETER_DESCRIPTIONS.output },
         pages: { ...properties.pages, description: EXPORT_PARAMETER_DESCRIPTIONS.pages },
-        sheet: { ...properties.sheet, description: EXPORT_PARAMETER_DESCRIPTIONS.sheet },
         range: { ...properties.range, description: EXPORT_PARAMETER_DESCRIPTIONS.range },
         dpi: { ...properties.dpi, description: EXPORT_PARAMETER_DESCRIPTIONS.dpi },
         recalculate: { ...properties.recalculate, description: EXPORT_PARAMETER_DESCRIPTIONS.recalculate },
@@ -74,11 +74,7 @@ export function createExportDefinition(
       const details: string[] = [];
       if (args?.recalculate === true) details.push('recalculated');
       if (typeof args?.pages === 'string' && args.pages.trim()) details.push(`pages ${args.pages.trim()}`);
-      if (typeof args?.sheet === 'string' && args.sheet.trim()) {
-        details.push(typeof args.range === 'string' && args.range.trim()
-          ? `sheet "${args.sheet}" ${args.range.trim()}`
-          : `sheet "${args.sheet}"`);
-      }
+      if (typeof args?.range === 'string' && args.range.trim()) details.push(args.range.trim());
       if (typeof args?.dpi === 'number' && Number.isSafeInteger(args.dpi)) details.push(`${args.dpi} DPI`);
       if (args?.evidence === true || typeof args?.evidence === 'string') details.push('with evidence');
       const suffix = details.length ? ` (${details.join(', ')})` : '';
@@ -92,6 +88,7 @@ export function createExportDefinition(
     },
     execute: runtime.bind(async ({ service, caps }, input, exec) => {
       const recoveryMode = service.config?.recoveryMode ?? caps.recoveryMode;
+      const allowImageGuidance = canUseImageTool ? canUseImageTool(exec) : true;
       const args = requireArguments(input, properties);
       const operation = deadline(exec, caps.exportTimeoutMs ?? DEFAULT_CONFIG.exportTimeoutMs);
       try {
@@ -116,7 +113,6 @@ export function createExportDefinition(
           format: args.format,
           output: args.output,
           pages: args.pages,
-          sheet: args.sheet,
           range: args.range,
           dpi: args.dpi,
           recalculate: args.recalculate,
@@ -130,9 +126,9 @@ export function createExportDefinition(
           nodeLevel: parsedUri?.nodeLevel,
           rootUri: parsedUri?.rootUri,
         });
-        const selection = args.sheet !== undefined || args.range !== undefined
-          ? normalizeSelection(resource?.format ?? 'xlsx', args, caps)
-          : undefined;
+        const refs = typeof args.range === 'string' ? parseReferences(args.range, caps) : undefined;
+        const selection = refs?.length === 1 ? fixedSelection(refs[0]!) : undefined;
+        const worksheetReferences = selection ? undefined : refs;
         if (typeof service.exportResource !== 'function') {
           throw new HostDocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'The document exporter is not available');
         }
@@ -152,6 +148,7 @@ export function createExportDefinition(
           signal: operation.signal,
           exportFormat: format,
           selection,
+          worksheetReferences,
           pages,
           dpi: args.dpi,
           recalculate: args.recalculate,
@@ -177,11 +174,11 @@ export function createExportDefinition(
           workspace,
           prepared,
           outputPlan,
-          imageGuidance: { visibleImageUnits, imageLimit: imageHintLimit(ctx, caps) },
+          imageGuidance: { visibleImageUnits, imageLimit: imageHintLimit(ctx, caps), allowImageGuidance },
           assertFresh: () => assertSourceVersion(source, operation.signal),
         });
       } catch (error) {
-        throw toHostError(operation.error(error), { args });
+        throw toHostError(operation.error(error), { args, tool: 'export', allowImageGuidance });
       } finally {
         operation.close();
       }

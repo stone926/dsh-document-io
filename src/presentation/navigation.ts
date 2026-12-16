@@ -178,6 +178,7 @@ function navigationNotes(
     showDocument: disclosure.notes, showFormulaLegend: false,
     visibleImageUnits: disclosure.visibleImageUnits,
     imageLimit: disclosure.imageLimit,
+    allowImageGuidance: disclosure.allowImageGuidance,
   }).filter(note => {
     if (note.code === 'SEARCH_UNREAD_SHEET_MATCH') return true;
     if (note.code === 'SEARCH_SCANNED_SHEETS') return zeroMatches || disclosure.notes;
@@ -278,6 +279,7 @@ export async function planNavigation(
     notes: documentReading && (options.disclosure ? options.disclosure.notes : baseDisclose),
     visibleImageUnits: options.disclosure?.visibleImageUnits,
     imageLimit: options.disclosure?.imageLimit,
+    allowImageGuidance: options.disclosure?.allowImageGuidance,
     seenNotice: options.disclosure?.seenNotice,
   };
   const headerState = headerDisclosure(frozen, documentReading && !disclosure.header && !disclosure.notes, disclosure.seenNotice);

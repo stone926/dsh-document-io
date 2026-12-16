@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import test from 'node:test';
 import { resolveAdapterCaps } from '../dist/config.js';
 import { DocumentService } from '../dist/document-service.js';
-import { parseReadRequest } from '../dist/host/request.js';
+import { parseImageRequest, parseReadRequest } from '../dist/host/request.js';
 import { READ_TOOL_DESCRIPTION, SYSTEM_PROMPT_GUIDANCE, READ_PARAMETER_DESCRIPTIONS } from '../dist/presentation/guidance.js';
 import { DOCUMENT_EXTENSIONS } from '../dist/host/source.js';
 import { renderNavigation } from '../dist/presentation/navigation.js';
@@ -90,7 +90,8 @@ test('read advertises every supported document extension without front-loading n
   assert.ok(words.has('text'));
   const intro = SYSTEM_PROMPT_GUIDANCE + READ_TOOL_DESCRIPTION;
   assert.doesNotMatch(intro, /raw\.json|\.txt|versions|embedded|docio|repeats|\bNext\b/iu);
-  assert.ok(intro.length < 300);
+  assert.ok(intro.length < 500);
+  assert.match(SYSTEM_PROMPT_GUIDANCE, /\bread\b.*\bread_image\b.*\bexport\b/u);
   assert.ok(Object.values(READ_PARAMETER_DESCRIPTIONS).every(text => !text.endsWith('.')));
 });
 
@@ -155,10 +156,10 @@ test('invalid selectors and URIs include a concrete read call', () => {
   );
 });
 
-test('three-tier addressing matrix unlocks selectors and dpi on Level A roots for read and export', () => {
+test('three-tier addressing matrix unlocks selectors and dpi on Level A roots for read, read_image and export', () => {
   const caps = resolveAdapterCaps({});
 
-  const versionPages = parseReadRequest({ file_path: 'docio://report.pdf/versions/1', view: 'image@300', pages: '1-3' }, caps);
+  const versionPages = parseImageRequest({ file_path: 'docio://report.pdf/versions/1', dpi: 300, pages: '1-3' }, caps);
   assert.equal(versionPages.kind, 'document-image');
   assert.equal(versionPages.dpi, 300);
   assert.deepEqual(versionPages.pagesSelection, [1, 2, 3]);
@@ -171,18 +172,18 @@ test('three-tier addressing matrix unlocks selectors and dpi on Level A roots fo
   assert.equal(recalcRead.kind, 'document-text');
   assert.equal(recalcRead.plan.recalculate, true);
 
-  const unitImage = parseReadRequest({ file_path: 'docio://report.pdf/pages/2', view: 'image@200' }, caps);
+  const unitImage = parseImageRequest({ file_path: 'docio://report.pdf/pages/2', dpi: 200 }, caps);
   assert.equal(unitImage.kind, 'document-image');
   assert.equal(unitImage.args.file_path, 'docio://report.pdf/pages/2/image.png');
   assert.equal(unitImage.dpi, 200);
 
-  const leafDpi = parseReadRequest({ file_path: 'docio://report.pdf/pages/2/image.png', view: 'image@300' }, caps);
+  const leafDpi = parseImageRequest({ file_path: 'docio://report.pdf/pages/2/image.png', dpi: 300 }, caps);
   assert.equal(leafDpi.kind, 'document-image');
   assert.equal(leafDpi.dpi, 300);
 
   const exportRoot = validateExportOptions({
     format: 'csv',
-    sheet: 'Budget',
+    range: 'Budget',
     isResourceUri: true,
     nodeLevel: 'A',
     rootUri: 'docio://deck.pptx/embedded/Model.xlsx',

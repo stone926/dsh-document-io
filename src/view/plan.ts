@@ -48,7 +48,6 @@ function structuralSelection(args: TextQuery, caps: AdapterCaps): Selector {
     return { kind: 'pages', intervals, single: intervals.length === 1 && first.start === first.end ? first.start : undefined };
   }
   if (args.range === '*') {
-    if (args.find === undefined) invalid('range="*" searches all worksheets including hidden ones and requires find');
     return { kind: 'sheets', selections: [{ allSheets: true }] };
   }
   return args.range === undefined ? { kind: 'resource' } : { kind: 'sheets', selections: parseReferences(args.range, caps) };

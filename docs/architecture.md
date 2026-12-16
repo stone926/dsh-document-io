@@ -5,15 +5,17 @@
 ## 主调用链路
 
 ```text
-DSH read → host/request.ts → view/image-spec.ts 或 ViewPlan
+DSH read → host/request.ts → ViewPlan
   ├─ 普通文本 → host/text-resource.ts → DSH fs 的 UTF-8 行流
-  ├─ 文档文本 → WorkspaceServices → DocumentService → DocumentResources
-  │             ↕ ResourceRegistry / Worker / OfficeKit
-  │             → 版本化正文、页、工作表或明细资源
-  └─ 图片 → host/image-tool.ts → 渲染批次或宿主图片工具
+  └─ 文档文本 → WorkspaceServices → DocumentService → DocumentResources
+                ↕ ResourceRegistry / Worker / OfficeKit
+                → 版本化正文、页、工作表或明细资源
+
+DSH read_image → host/request.ts (parseImageRequest) → host/image-tool.ts
+  ├─ 普通图片 → 宿主图片工具
+  └─ 文档图片 → renderDocumentImage → ctx.attachments → 图片响应
 
 文本资源 → ReadingView → deliverWindow → 结果校验、展示与会话交付确认
-文档图片 → renderDocumentImage → ctx.attachments → 图片响应
 DSH export → host/export-tool.ts → 文档服务及导出管线 → 文件提交
 ```
 

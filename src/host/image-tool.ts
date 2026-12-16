@@ -19,14 +19,10 @@ import { docioImageContent } from '../presentation/image.js';
 import { IMAGE_PARAMETER_DESCRIPTIONS, imageToolDescription } from '../presentation/guidance.js';
 import { parseResourceUri, resourceUri } from '../resource-uri.js';
 import { HostDocumentError, toHostError } from './errors.js';
-import type { ReadRequest, ToolArgs } from './request.js';
-import { normalizeSelection } from '../selection.js';
-import { formatReference } from '../view/worksheet-reference.js';
-import { pageNumbers, parseIntervals } from '../view/intervals.js';
-import { imageView } from '../view/image-spec.js';
-import { parseReadRequest, requireArguments, validateDpi, validatePath } from './request.js';
+import type { ImageRequest, ToolArgs } from './request.js';
+import { parseImageRequest } from './request.js';
 import { planReadWithChangeNotice } from './read-change.js';
-import { readBaseSchema } from './schemas.js';
+import { imageReadSchema } from './schemas.js';
 import type { PendingDelivery, SessionDisclosureTracker } from './session-disclosure.js';
 import {
   assertResourceVersion,
@@ -99,7 +95,7 @@ export async function renderDocumentImage(
   service: WorkspaceServices,
   protectedTargets: Set<string>,
   caps: AdapterCaps,
-  request: Extract<ReadRequest, { kind: 'document-image' }>,
+  request: Extract<ImageRequest, { kind: 'document-image' }>,
   disclosure?: SessionDisclosureTracker,
 ): Promise<ImageReadResult> {
   const { args, selection, pagesSelection, dpi, references: worksheetReferences } = request;
@@ -296,7 +292,7 @@ export async function renderDocumentImage(
     ctx.emit('fs/observed', target, { kind: 'present', version: source.version as FsVersion }, operation.exec);
     return result;
   } catch (error) {
-    throw toHostError(operation.error(error), { args, sourcePath, format: sourceFormat });
+    throw toHostError(operation.error(error), { args, sourcePath, format: sourceFormat, tool: 'read_image' });
   } finally {
     operation.close();
   }
@@ -305,11 +301,8 @@ export async function renderDocumentImage(
 function imageCallDetail(args: Partial<ToolArgs>): string {
   const parts: string[] = [];
   if (typeof args.pages === 'string' && args.pages.trim()) parts.push(`pages ${args.pages.trim()}`);
-  if (typeof args.sheet === 'string' && args.sheet.trim()) {
-    parts.push(typeof args.range === 'string' && args.range.trim()
-      ? `sheet "${args.sheet}" ${args.range.trim()}`
-      : `sheet "${args.sheet}"`);
-  }
+  if (typeof args.range === 'string' && args.range.trim()) parts.push(args.range.trim());
+  else if (Array.isArray(args.range) && args.range.length) parts.push(args.range.join(', '));
   if (typeof args.dpi === 'number' && Number.isSafeInteger(args.dpi)) parts.push(`${args.dpi} DPI`);
   return parts.length ? ` (${parts.join(', ')})` : '';
 }
@@ -327,8 +320,13 @@ export function createImageDefinition(
       ...(original.parameters.properties as Record<string, JsonSchemaNode>),
       pages: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.pages },
       dpi: { type: 'integer', description: IMAGE_PARAMETER_DESCRIPTIONS.dpi },
-      sheet: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.sheet },
-      range: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.range },
+      range: {
+        oneOf: [
+          { type: 'string' },
+          { type: 'array', items: { type: 'string' } },
+        ],
+        description: IMAGE_PARAMETER_DESCRIPTIONS.range,
+      },
     },
   };
   return {
@@ -346,7 +344,7 @@ export function createImageDefinition(
     },
     output: {
       ...original.output,
-      schema: { oneOf: [original.output.schema, readBaseSchema.oneOf[1]!] },
+      schema: { oneOf: [original.output.schema, imageReadSchema] },
       render: (args, value) => {
         if (isRecord(value) && value.kind === 'docio-image') {
           const image = assertDocioRead(value);
@@ -380,30 +378,16 @@ export function createImageDefinition(
       return original.presentResult?.(args, result);
     },
     execute: runtime.bind(async ({ service, caps }, input, exec) => {
-      const args = requireArguments(input, parameters.properties);
-      validatePath(args.file_path);
-      if (!documentFormat(args.file_path) && !looksLikeDocioPath(args.file_path)) {
-        if (args.dpi !== undefined || args.sheet !== undefined || args.range !== undefined) {
-          throw new HostDocumentError('INVALID_ARGS', 'ordinary images accept only a page selection for page 1');
-        }
-        if (args.pages !== undefined) {
-          try { pageNumbers(parseIntervals(args.pages, 'pages'), 1, 'inspect', 1); }
-          catch (error) { throw toHostError(error); }
-        }
-        const { pages: _pages, ...nativeArgs } = args;
-        return original.execute(nativeArgs, exec);
-      }
+      let request: ImageRequest;
       try {
-        const selection = normalizeSelection('xlsx', args, caps);
-        const request = parseReadRequest({
-          file_path: args.file_path, pages: args.pages, view: imageView(args.dpi === undefined ? undefined : validateDpi(args.dpi)),
-          ...(selection?.sheet && { range: formatReference(selection) }),
-        }, caps);
-        if (request.kind !== 'document-image') throw new HostDocumentError('INVALID_ARGS', 'expected a document image');
-        return await renderDocumentImage(ctx, exec, service, protectedTargets, caps, request, disclosure);
+        request = parseImageRequest(input, caps, parameters.properties);
       } catch (error) {
-        throw toHostError(error, { args });
+        throw toHostError(error, { args: isRecord(input) ? input : {}, tool: 'read_image' });
       }
+      if (request.kind === 'ordinary-image') {
+        return original.execute(request.nativeArgs, exec);
+      }
+      return renderDocumentImage(ctx, exec, service, protectedTargets, caps, request, disclosure);
     }),
     finalizeContent: (exec, result) => {
       disclosure?.commitDelivered(exec.token, exec.callId, exec.parent, result.isError, result.content);

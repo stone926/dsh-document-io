@@ -23,6 +23,15 @@ export const errorSchema: typeof import('./contracts/error.schema.json') =
 const compactText = readBaseSchema.oneOf.find(branch => branch.properties.kind.const === 'docio-text')!;
 const groupedText = viewSchema(compactText.properties, readArgumentsSchema);
 export const readSchema = { oneOf: [...readBaseSchema.oneOf as unknown as JsonSchemaNode[], groupedText] };
+export const readTextSchema = {
+  oneOf: [
+    ...(readBaseSchema.oneOf as unknown as (JsonSchemaNode & { properties: { kind: { const: string } } })[])
+      .filter(branch => branch.properties.kind.const !== 'docio-image'),
+    groupedText,
+  ],
+};
+export const imageReadSchema = (readBaseSchema.oneOf as unknown as (JsonSchemaNode & { properties: { kind: { const: string } } })[])
+  .find(branch => branch.properties.kind.const === 'docio-image')!;
 type PublicRead = DocioTextValue | DocioNavigationValue | ImageReadResult | ViewResult;
 
 function requireValue(condition: unknown, message: string): asserts condition {

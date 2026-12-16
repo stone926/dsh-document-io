@@ -304,11 +304,11 @@ async function run() {
         'page-image': /\/(?:pages|slides)\/\d+\/image\.png$/,
       })) {
         const reference = references.find(ref => pattern.test(ref.uri ?? ''));
-        if (reference) await invoke(`read-resource-${kind}`, 'read', {
+        if (reference) await invoke(`read-resource-${kind}`, reference.kind === 'image' ? 'read_image' : 'read', {
           file_path: reference.uri, ...(reference.kind === 'image' ? {} : { limit: 80 }),
         });
       }
-      await invoke('read-image', 'read', { view: 'image', pages: '1' });
+      await invoke('read-image', 'read_image', { pages: '1' });
       for (const exported of ['json', 'text', 'markdown', 'html']) {
         if (Object.entries(record.operations).some(([name, operation]) => name.startsWith('read') && ['DOCUMENT_TIMEOUT', 'DOCUMENT_PROCESS_CLEANUP_FAILED'].includes(operation.code))) {
           record.operations[`export-${exported}`] = { status: 'blocked', blockedBy: 'read', classification: 'unreviewed' };
@@ -319,7 +319,7 @@ async function run() {
       const images = await invoke('export-png', 'export', { format: 'png', pages: selection.imagePages, output: join(directory, 'png') });
       const imageFiles = !images.isError ? (images.value.delivery === 'directory' ? images.value.directory.files : []) : [];
       const lastImagePage = Math.max(0, ...imageFiles.map(item => /(?:page|slide)-(\d+)\.png$/.exec(item.relativePath)?.[1] ?? 0).map(Number));
-      if (lastImagePage > 1) await invoke('read-image-last', 'read', { view: 'image', pages: String(lastImagePage) });
+      if (lastImagePage > 1) await invoke('read-image-last', 'read_image', { pages: String(lastImagePage) });
       if (!read.isError && ['xls', 'xlsx'].includes(format)) {
         const exportResult = record.operations['export-json']?.result;
         const book = exportResult?.delivery === 'file' ? exportResult.file?.path : exportResult?.directory?.mainFile ?? null;
@@ -328,8 +328,8 @@ async function run() {
         if (sheet) {
           const range = auditRange(sheet.name, 'A1:D6');
           await invoke('read-selected', 'read', { range, limit: 40 });
-          await invoke('export-selected-json', 'export', { format: 'json', sheet: sheet.name, range: 'A1:D6', output: join(directory, 'selected-json') });
-          await invoke('read-image-range', 'read', { view: 'image', range });
+          await invoke('export-selected-json', 'export', { format: 'json', range, output: join(directory, 'selected-json') });
+          await invoke('read-image-range', 'read_image', { range });
         }
       }
       record.sourceUnchanged = digest(await readFile(path)) === sourceSha256;

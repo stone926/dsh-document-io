@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { createExportDefinition } from '../dist/host/export-tool.js';
+import { createImageDefinition } from '../dist/host/image-tool.js';
 import { createReadDefinition } from '../dist/host/read-tool.js';
 import { AttachmentId } from '@deepseek-ai/dsh-attachment';
 import { assertDocioRead } from '../dist/contracts.js';
@@ -61,11 +62,14 @@ function harness({ readResource, readNavigation, renderResource, resolveResource
     async resolveResource(args) { calls.push(['resolve', args]); return resolveResource?.(args) ?? { sourcePath: pdfPath, sourceIdentity: 'provider-target-1', sourceHash: 'source-hash', format: 'pdf', scope: 'session-1', world: 'test-fs-v4', uri: args.uri }; },
   };
   const original = { description: 'Read text', parameters: { type: 'object', required: ['file_path'], additionalProperties: false, properties: { file_path: { type: 'string' }, offset: { type: 'integer' }, limit: { type: 'integer' } } }, output: { schema: { type: 'object', additionalProperties: false, required: ['path', 'lines'], properties: { path: { type: 'string' }, lines: { type: 'array' } } }, render: (_args, value) => [{ type: 'text', text: value.path }] }, async execute() { return { path: 'ordinary', lines: [] }; } };
-  const originalImage = { output: { schema: { type: 'object', additionalProperties: false, properties: { path: { type: 'string' }, image: { type: 'object' } }, required: ['path', 'image'] }, render: (_args, value) => [{ type: 'image', attachment: value.image }] }, async execute() { return { path: 'ordinary.png', image: { attachmentId: AttachmentId('b'.repeat(64)), mediaType: 'image/png', bytes: 10, width: 1, height: 1 } }; } };
+  const originalImage = { description: 'Read image', parameters: { type: 'object', required: ['file_path'], additionalProperties: false, properties: { file_path: { type: 'string' } } }, output: { schema: { type: 'object', additionalProperties: false, properties: { path: { type: 'string' }, image: { type: 'object' } }, required: ['path', 'image'] }, render: (_args, value) => [{ type: 'image', attachment: value.image }] }, async execute() { return { path: 'ordinary.png', image: { attachmentId: AttachmentId('b'.repeat(64)), mediaType: 'image/png', bytes: 10, width: 1, height: 1 } }; } };
   if (presentResult) original.presentResult = presentResult;
   const agent = { session: { header: { id: 'session-1', cwd: workspace }, requestHeader: () => ({ config: { provider: 'test', model: 'vision' } }) }, options: {} };
-  const definition = createReadDefinition(ctx, original, new AdapterRuntime(service, { ...caps, ...limits }, assert.fail), new Set(), originalImage);
-  return { definition, calls, agent, ctx, resolves };
+  const runtime = new AdapterRuntime(service, { ...caps, ...limits }, assert.fail);
+  const protectedTargets = new Set();
+  const definition = createReadDefinition(ctx, original, runtime, protectedTargets);
+  const imageDefinition = createImageDefinition(ctx, originalImage, runtime, protectedTargets);
+  return { definition, imageDefinition, calls, agent, ctx, resolves };
 }
 
 test('a derived Word filename in a resource URI retains the original source format during authorization', async () => {
@@ -93,9 +97,9 @@ function navigationValue(path, format = 'pdf') {
   };
 }
 
-for (const [kind, options] of [
-  ['docio-text', {}], ['docio-search', { find: 'match' }],
-  ['docio-outline', { view: 'outline' }], ['docio-image', { view: 'image', pages: '1' }],
+for (const [kind, options, useImage] of [
+  ['docio-text', {}, false], ['docio-search', { find: 'match' }, false],
+  ['docio-outline', { view: 'outline' }, false], ['docio-image', { pages: '1' }, true],
 ]) {
   test(`the first changed ${kind} response offers version history once`, async () => {
     let pending = 'history-help';
@@ -138,16 +142,17 @@ for (const [kind, options] of [
     assert.equal(pending, 'history-help');
 
     const args = { file_path: pdfPath, ...options };
+    const tool = useImage ? h.imageDefinition : h.definition;
     const read = async () => {
-      const value = await h.definition.execute(args, exec);
+      const value = await tool.execute(args, exec);
       assert.equal(value.kind, kind);
-      return [value, ...h.definition.output.render(args, value)[0].text.split('\n').slice(3, 5)];
+      return [value, ...tool.output.render(args, value)[0].text.split('\n').slice(3, 5)];
     };
     const [first, note, help] = await read();
     assert.equal(note, '(Note: The document content has changed)');
     assert.equal(help, '(List versions with file_path="docio://a.pdf/versions". Append /N to that URI to read version N)');
     assert.equal(first.versionHistoryHelp, true);
-    assert.equal(h.definition.output.presentationMeta(args, first).docio.versionHistoryHelp, true);
+    assert.equal(tool.output.presentationMeta(args, first).docio.versionHistoryHelp, true);
     assert.equal((await read())[0].sourceChanged, undefined);
 
     pending = 'change';
@@ -298,11 +303,11 @@ test('docio URI is re-resolved through provider and identity mismatch fails clos
 
 test('image view persists the attachment before rendering a native DSH image block', async () => {
   const h = harness();
-  const value = await h.definition.execute({ file_path: pdfPath, view: 'image', pages: '1' }, { agent: h.agent, signal: new AbortController().signal });
+  const value = await h.imageDefinition.execute({ file_path: pdfPath, pages: '1' }, { agent: h.agent, signal: new AbortController().signal });
   assert.equal(value.kind, 'docio-image');
   assert.equal(value.images.length, 1);
   assert.equal(value.images[0].image.bytes, PNG.length);
-  const content = h.definition.output.render({ file_path: pdfPath, view: 'image', pages: '1' }, value);
+  const content = h.imageDefinition.output.render({ file_path: pdfPath, pages: '1' }, value);
   assert.equal(content[1].type, 'image');
   assert.equal(content[1].attachment.bytes, PNG.length);
   assert.equal(String(content[1].attachment.attachmentId), 'a'.repeat(64));
@@ -322,13 +327,14 @@ test('malformed docio locators and unsupported text/image argument combinations 
 
 test('structured recovery diagnostics preserve retry class, committed progress, and a safe next call', async () => {
   const error = Object.assign(new Error('Parser temporarily busy'), { code: 'DOCUMENT_BUSY', stage: 'parse', retryable: true,
-    details: { retryClass: 'after-capacity', committedUnits: 2, lastStage: 'ocr', failedPage: 3, recovery: { file_path: pdfPath, view: 'image', page: 3 } } });
+    details: { retryClass: 'after-capacity', committedUnits: 2, lastStage: 'ocr', failedPage: 3, recovery: { tool: 'read_image', file_path: pdfPath, page: 3 } } });
   const h = harness({ readResource: () => { throw error; } });
   await assert.rejects(h.definition.execute({ file_path: pdfPath }, { agent: h.agent, signal: new AbortController().signal }), e => {
     assert.equal(e.diagnosticDTO.retryClass, 'after-capacity');
     assert.equal(e.diagnosticDTO.progress.committedUnits, 2);
-    assert.deepEqual(e.diagnosticDTO.recovery.call, { file_path: pdfPath, view: 'image', pages: '3' });
-    assert.equal(e.message, 'Parser temporarily busy. Try read ' + JSON.stringify({ file_path: pdfPath, pages: '3', view: 'image' }));
+    assert.equal(e.diagnosticDTO.recovery.tool, 'read_image');
+    assert.deepEqual(e.diagnosticDTO.recovery.call, { file_path: pdfPath, pages: '3' });
+    assert.equal(e.message, 'Parser temporarily busy. Try read_image ' + JSON.stringify({ file_path: pdfPath, pages: '3' }));
     return true;
   });
 });

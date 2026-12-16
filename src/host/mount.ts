@@ -34,7 +34,6 @@ interface Binding {
   parameterSetting?: number | boolean;
   registration: ToolDefinition;
   source: ToolDefinition | undefined;
-  imageSource: ToolDefinition | undefined;
   dispose(): void;
 }
 
@@ -83,29 +82,29 @@ export function mountLiveAdapters(ctx: Context, service: WorkspaceServices, conf
     binding.dispose();
   }
 
-  function canReadOriginalImage(exec: ToolRunContext, imageSource: ToolDefinition | undefined): boolean {
-    if (!exec.agent || !imageSource || registry.resolve('read_image', exec.agent, isOwned) !== imageSource) {
-      return false;
+  function canUseImageTool(exec: ToolRunContext): boolean {
+    if (!exec.agent) {
+      return true;
     }
     const visible = registry.resolve('read_image', exec.agent, () => false);
-    if (!visible) return false;
+    if (!visible) {
+      return false;
+    }
     if (!exec.parent) {
       const entry = ctx.tools.get('read_image', exec.agent);
-      if (!entry || (exec.toolStep && !exec.toolStep.declares(entry))) return false;
-      let provider = entry;
-      while (provider !== visible && provider.origin) provider = provider.origin;
-      if (provider !== visible) return false;
+      if (!entry || (exec.toolStep && !exec.toolStep.declares(entry))) {
+        return false;
+      }
     }
-    return visible === imageSource || owned.get(visible)?.source === imageSource;
+    return true;
   }
 
   function createDefinition(
     tool: ToolName,
     source: ToolDefinition | undefined,
-    imageSource: ToolDefinition | undefined,
   ): ToolDefinition {
     if (tool === 'export') {
-      return createExportDefinition(ctx, runtime, protectedTargets, disclosure);
+      return createExportDefinition(ctx, runtime, protectedTargets, canUseImageTool, disclosure);
     }
     if (tool === 'read') {
       return createReadDefinition(
@@ -113,8 +112,7 @@ export function mountLiveAdapters(ctx: Context, service: WorkspaceServices, conf
         source!,
         runtime,
         protectedTargets,
-        imageSource,
-        exec => canReadOriginalImage(exec, imageSource),
+        canUseImageTool,
         disclosure,
       );
     }
@@ -138,7 +136,6 @@ export function mountLiveAdapters(ctx: Context, service: WorkspaceServices, conf
         continue;
       }
       const source = tool === 'export' ? undefined : registry.resolve(tool, agent, isOwned);
-      const imageSource = tool === 'read' ? registry.resolve('read_image', agent, isOwned) : undefined;
       if (tool !== 'export' && (!source || isWrapper(source))) {
         remove(record, tool);
         continue;
@@ -150,15 +147,14 @@ export function mountLiveAdapters(ctx: Context, service: WorkspaceServices, conf
       const inherited = registry.resolve(tool, agent, candidate => candidate === previous?.registration);
       const inheritedBinding = inherited && owned.get(inherited);
       const sameInherited = inheritedBinding
-        && inheritedBinding.source === source
-        && inheritedBinding.imageSource === imageSource;
+        && inheritedBinding.source === source;
       if (sameInherited || (isWrapper(inherited) && !inheritedBinding)) {
         remove(record, tool);
         continue;
       }
       // Keep step-admitted registrations unless the tool's declaration changes.
       const parameterSetting = tool === 'read' ? runtime.caps.readLimit : undefined;
-      if (previous && previous.source === source && previous.imageSource === imageSource
+      if (previous && previous.source === source
         && previous.parameterSetting === parameterSetting) {
         continue;
       }
@@ -170,7 +166,7 @@ export function mountLiveAdapters(ctx: Context, service: WorkspaceServices, conf
         record = { scope: createScope(ctx, agent), bindings: new Map() };
         scopes.set(agent, record);
       }
-      const definition = createDefinition(tool, source, imageSource);
+      const definition = createDefinition(tool, source);
       (definition as WrapperDefinition)[WRAPPER] = true;
       const dispose = record.scope.ctx.tools.register(definition);
       if (retired()) {
@@ -183,7 +179,7 @@ export function mountLiveAdapters(ctx: Context, service: WorkspaceServices, conf
         dirty = true;
         continue;
       }
-      const binding = { registration, source, imageSource, parameterSetting, dispose };
+      const binding = { registration, source, parameterSetting, dispose };
       record.bindings.set(tool, binding);
       owned.set(registration, binding);
     }

@@ -37,7 +37,7 @@
 - [view-address.ts](../../src/presentation/view-address.ts) 为根正文打印固定版本的 `root`。其他分组用 `base` 标出同一版本，`Source` 给出叶相对路径，版本清单使用挂载级绝对地址。多页读数在标题标明总页数，规范的页面和幻灯片正文可使用默认指向 `reading.txt` 的 `pages/N`、`slides/N` 短地址。空结果按单元与原因汇总，范围保留选区缺口。工作表选区保留名称、编号与矩形坐标。
 - [view-window.ts](../../src/presentation/view-window.ts) 按实际交付行选择注记，区分越界行与无命中。各叶完成局部预算选择后，[view-hints.ts](../../src/presentation/view-hints.ts) 把相同路径结构和摘要的导航入口、各页数量相同的诊断入口合并为路径模板和确切编号集合。单个入口使用具体地址。
 - [notes.ts](../../src/presentation/notes.ts) 依据单元类型、风险及参数聚合同类问题。PDF 大图覆盖页共用稀疏文字说明，覆盖率齐全时给出同一数值或最小至最大值。页内标记保留各页覆盖率和图片地址。多种字符解码问题按实际共同出现的页面合并。
-- [note-lines.ts](../../src/presentation/note-lines.ts) 保留每种原因的影响范围。[image-guidance.ts](../../src/presentation/image-guidance.ts) 从实际单元编号中排除会话内分辨率足够的图片，合并余下范围，按默认建议上限、插件配置及宿主单次图片上限的最小值给出一条 `view="image"` 建议。超出上限时标明首批。供阅读的位置摘要和可执行页选分别生成。
+- [note-lines.ts](../../src/presentation/note-lines.ts) 保留每种原因的影响范围。[image-guidance.ts](../../src/presentation/image-guidance.ts) 从实际单元编号中排除会话内分辨率足够的图片，合并余下范围，按默认建议上限、插件配置及宿主单次图片上限的最小值给出一条 `read_image` 建议（作用域无可用 `read_image` 时省略动作建议）。超出上限时标明首批。供阅读的位置摘要和可执行页选分别生成。
 - [repetitions.ts](../../src/presentation/repetitions.ts) 处理未指定 `lines`、`pages` 和 `limit` 的整篇默认正文窗口。演示文稿以 `contentLayer="notes"` 的完整连续块为单位，逐行比较同一窗口内不同幻灯片的备注。PDF 使用精确页跨度、`PDF_NO_NATIVE_TEXT` 与规范页标记共同定位仅有页号和 `[visual-only page]` 的连续页面。首份保留，后续范围在引用更短时显示原行号与对应位置。折叠的演讲者备注同时给出展开该段的 `lines` 参数。窗口行预算和续读位置取自展开的行序列。
 - `docio-text.lines` 保存展开内容。`repetitions[]` 用 `startLine`、`endLine` 和 `originalLine` 描述重复区间及其在当前响应里的首份起点。结果校验和渲染复核范围、原文逐行相等性或成对的规范页标记。显式行窗、选页、搜索和大纲按对应的叶行号交付。
 
@@ -98,6 +98,6 @@
 | `meta/report.json`、`meta/source-map.json`、`meta/ir.json` | 报告、逐行映射和结构数据。页、幻灯片、工作表及范围的单元路径位于 `meta/` 与文件名之间 |
 | `meta/…/record.json`、`meta/…/table.html`、`meta/objects/…/source.xml`、`meta/objects/…/payload.bin` | 对象记录、表格 HTML、Word 源片段与嵌入字节 |
 
-`index.txt` 依次列出 `[Summary]`、`[Units]` 与 `[Sub-resources]`。PDF 与演示稿的索引、大纲在单元内优先取标题，缺少标题时取首条可读正文，正文候选中完整文字的优先级高于孤立字符。纯图页的大纲提供 `view="image"` 和页码。`issues.txt` 的 `[Actionable Gaps]` 按影响和问题代码分组，列出位置、查看参数与代表性说明，`[Summary]` 汇总计数，`[Machine Evidence]` 指向报告及源映射。`Explore` 最多显示四项，包含已列出的账本时省略重复诊断入口。
+`index.txt` 依次列出 `[Summary]`、`[Units]` 与 `[Sub-resources]`。PDF 与演示稿的索引、大纲在单元内优先取标题，缺少标题时取首条可读正文，正文候选中完整文字的优先级高于孤立字符。纯图页的大纲在可用 `read_image` 时提供 `read_image(pages="...")`，否则显示 `[visual-only page]`。`issues.txt` 的 `[Actionable Gaps]` 按影响和问题代码分组，列出位置、查看参数与代表性说明，`[Summary]` 汇总计数，`[Machine Evidence]` 指向报告及源映射。`Explore` 最多显示四项，包含已列出的账本时省略重复诊断入口。
 
 [resource-report.ts](../../src/resource-report.ts) 生成 `docio-report-v1`，含 `source`、`coverage` 与 `issues`，并按来源附加 `provenance`、`diagnostics`、`compatibility`、`workbook`、`layout` 或 `embedded`。`recalculated/` 与 `binary/` 基线出现在 `meta/` 之前。

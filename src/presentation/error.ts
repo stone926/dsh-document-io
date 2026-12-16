@@ -1,7 +1,6 @@
 import { ARGUMENT_PREFIX, diagnosticText, ERROR_MESSAGE_CAP } from '../diagnostic-text.js';
 import { narrowingSelectors } from '../document-formats.js';
 import { MEMORY_EXHAUSTED } from '../errors.js';
-import { imageSpec } from '../view/image-spec.js';
 import { jsonLine } from '../line-escape.js';
 import { codePointLength, escapeLine, truncateEscaped } from './escape.js';
 
@@ -20,6 +19,8 @@ export interface FailedCall {
   args: unknown;
   sourcePath?: string;
   format?: string;
+  tool?: 'read' | 'read_image' | 'export';
+  allowImageGuidance?: boolean;
 }
 
 export interface ErrorMessageFacts {
@@ -31,6 +32,7 @@ export interface ErrorMessageFacts {
   committedUnits: number | null;
   requiresUserAction: boolean;
   recovery: RecoveryArguments | null;
+  recoveryTool?: 'read' | 'read_image';
   failedCall?: FailedCall;
 }
 
@@ -39,7 +41,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function explicitView(view: unknown): unknown {
-  return view === 'auto' ? undefined : view;
+  return view === 'text' ? undefined : view;
 }
 
 function failedPaths(args: Record<string, unknown>, sourcePath: string | undefined): unknown[] {
@@ -48,8 +50,11 @@ function failedPaths(args: Record<string, unknown>, sourcePath: string | undefin
   return sourcePath === undefined || isResource ? [path] : [path, sourcePath];
 }
 
-function repeatsFailedCall(recovery: RecoveryArguments, failed: FailedCall | undefined): boolean {
+function repeatsFailedCall(recovery: RecoveryArguments, recoveryTool: 'read' | 'read_image', failed: FailedCall | undefined): boolean {
   if (!failed || !isRecord(failed.args)) {
+    return false;
+  }
+  if (failed.tool && failed.tool !== recoveryTool) {
     return false;
   }
   const args = failed.args;
@@ -66,10 +71,13 @@ function repeatsFailedCall(recovery: RecoveryArguments, failed: FailedCall | und
 }
 
 function recoveryHint(facts: ErrorMessageFacts): string {
-  if (!facts.recovery || facts.category === 'input' || repeatsFailedCall(facts.recovery, facts.failedCall)) {
+  const tool = facts.recoveryTool ?? 'read';
+  if (!facts.recovery || facts.category === 'input'
+    || (tool === 'read_image' && facts.failedCall?.allowImageGuidance === false)
+    || repeatsFailedCall(facts.recovery, tool, facts.failedCall)) {
     return '';
   }
-  const hint = ` Try read ${jsonLine(facts.recovery)}`;
+  const hint = ` Try ${tool} ${jsonLine(facts.recovery)}`;
   return codePointLength(hint) <= HINT_CAP ? hint : '';
 }
 
@@ -79,7 +87,7 @@ function smallerSelection(failed: FailedCall | undefined): string[] {
   }
   const args = failed.args;
   const path = args.file_path;
-  if (imageSpec(args.view) || typeof path === 'string' && path.startsWith('docio:')) {
+  if (failed.tool === 'read_image' || typeof path === 'string' && path.startsWith('docio:')) {
     return [];
   }
   return narrowingSelectors(failed.format).filter(name => args[name] === undefined);

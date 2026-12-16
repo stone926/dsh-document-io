@@ -11,9 +11,9 @@
 
 ## 图像交付与预算规则
 
-- `read` 的图像视图、`read_image` 与 PNG 导出共享 [页选择](../../src/view/pages.ts)。已闭合区间在请求入口展开。末尾的 `N-` 以起始页和前面已选的页码传递，在 PDFium 获取物理页数、Word 获取布局页数或 Office 获取源幻灯片数后确定末页。OfficeKit 直绘部分后缀时复用调用前检查过的输入，返回图像的页号、顺序与总数逐项核验。
+- `read_image` 与 PNG 导出共享 [页选择](../../src/view/pages.ts)。已闭合区间在请求入口展开。末尾的 `N-` 以起始页和前面已选的页码传递，在 PDFium 获取物理页数、Word 获取布局页数或 Office 获取源幻灯片数后确定末页。OfficeKit 直绘部分后缀时复用调用前检查过的输入，返回图像的页号、顺序与总数逐项核验。
 
-- 虚拟图像叶统一使用 `image.png` 路由；模型查看受 `renderDpi`（`read` 的 `view="image@200"` 或 `read_image` 的 `dpi` 可按次指定 24–600）、单图上限（`maxImageBytes`、`maxImagePixels`）及宿主附件服务 `imageLimits`（消息图数、消息总字节、单图限制）共同约束，任一项超限即原子拒绝。
+- 虚拟图像叶统一使用 `image.png` 路由；模型查看受 `renderDpi`（`read_image` 的 `dpi` 可按次指定 24–600）、单图上限（`maxImageBytes`、`maxImagePixels`）及宿主附件服务 `imageLimits`（消息图数、消息总字节、单图限制）共同约束，任一项超限即原子拒绝。
 - 多图结果以单次总览头块与逐图 `[位置/尺寸/相对路径标签, 图像块]` 交替输出，缺失字体通过 `OFFICE_MISSING_FONTS` 告警输出到模型可见注记。
 - 无需裁剪的受支持内嵌源图（PNG/JPEG/WebP/GIF）优先直传原始字节与实际 MIME；需要裁剪、应用 EXIF 方向或格式转换时按需加载 Sharp 生成 PNG；显式 PNG 导出直接写出渲染 PNG，不依赖模型视觉能力。
 

@@ -38,7 +38,7 @@ function notices(notes: readonly ReadingNote[]): Notice[] {
     const reason = typeof item === 'string' ? item : item.text;
     const where = location(note);
     const scope = note.units ?? note.unit ?? note.params?.pages;
-    const key = action === 'image' ? JSON.stringify([action, scope ?? note.code, note.params?.imageVisible])
+    const key = action === 'image' ? JSON.stringify([action, scope ?? note.code, note.params?.imageVisible, note.params?.imageHidden])
       : action ? action : JSON.stringify([scope, reason]);
     const group: Notice = groups.get(key) ?? { action, reasons: new Set<string>(), sources: [], where, details: new Set<string>() };
     group.reasons.add(reason);
@@ -60,11 +60,11 @@ function exportHint(group: Notice, output: NoteOutput) {
 
 function messages(notes: readonly ReadingNote[], output: NoteOutput) {
   const groups = notices(notes);
-  const visual = groups.filter(g => g.action === 'image' && g.where && !output.image);
+  const visual = groups.filter(g => g.action === 'image' && g.where && !output.image && g.sources[0]!.params?.imageHidden !== true);
   const targets = visual.filter(g => g.sources[0]!.params?.imageVisible !== true);
   const batch = output.image ? undefined : imageBatch(targets.flatMap(group => group.sources));
   const action = batch && (targets.length < visual.length ? 'Unseen: ' : '')
-    + 'view="image", pages="' + batch.pages + '"' + (batch.truncated ? ' (first batch)' : '');
+    + 'read_image(pages="' + batch.pages + '")' + (batch.truncated ? ' (first batch)' : '');
   const messages: string[] = [];
   for (const group of groups) {
     const { where, reasons, sources } = group;
@@ -74,7 +74,7 @@ function messages(notes: readonly ReadingNote[], output: NoteOutput) {
       ? 'No extractable text on ' + where : where + ': ' + reason;
     if (group.action === 'assets' || group.action === 'evidence') {
       messages.push(located + '. ' + exportHint(group, output));
-    } else if (group.action !== 'image' || !where || output.image || visual.length > 1) {
+    } else if (group.action !== 'image' || !where || output.image || first.params?.imageHidden === true || visual.length > 1) {
       messages.push(located);
     } else if (first.params?.imageVisible === true) {
       const noun = first.units?.kind ?? first.unit?.kind ?? 'page';

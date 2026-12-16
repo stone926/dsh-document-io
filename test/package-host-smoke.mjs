@@ -89,7 +89,7 @@ async function runHostChecks() {
         assert.match(provenance.value.lines.map(line => line.text).join('\n'), /embedded-asset/);
       }
     }
-    const preview = await call('read', { file_path: 'installed.pdf', view: 'image', pages: '1' });
+    const preview = await call('read_image', { file_path: 'installed.pdf', pages: '1' });
     assert.equal(preview.isError, true, 'Missing Sharp should be reported for PDF image encoding');
     assert.match(JSON.stringify(preview), /DOCUMENT_BACKEND_UNAVAILABLE/);
     const text = await call('read', { file_path: 'installed.pdf' });
@@ -272,7 +272,7 @@ async function runHostChecks() {
     try {
       attachments.imageLimits = { ...imageLimits, mediaTypes: ['image/' + format] };
       attachments.saveImages = inputs => { submitted = inputs[0]; return saveImages(inputs); };
-      const shown = await call('read', { file_path: uri });
+      const shown = await call('read_image', { file_path: uri });
       assert.equal(shown.isError, false, JSON.stringify(shown));
       assert.equal(submitted.mediaType, 'image/' + format);
       assert.ok(submitted.name.endsWith('.' + extension));
@@ -309,7 +309,7 @@ async function runHostChecks() {
 
   const calibration = pdfRenderCalibration();
   await writeFile(join(workspace, 'calibration.pdf'), calibration.bytes);
-  const pdfImage = await call('read', { file_path: 'calibration.pdf', view: 'image', pages: '1' });
+  const pdfImage = await call('read_image', { file_path: 'calibration.pdf', pages: '1' });
   assert.equal(pdfImage.isError, false, JSON.stringify(pdfImage));
   const attachment = pdfImage.content.find(block => block.type === 'image')?.attachment;
   assert.ok(attachment);
@@ -330,7 +330,7 @@ async function runHostChecks() {
   if (rangeFixture) {
     const bytes = await readFile(rangeFixture);
     await writeFile(join(workspace, 'range-styled.xlsx'), bytes);
-    const result = await call('read', { file_path: 'range-styled.xlsx', view: 'image', range: "'预算 表'!A1:D6" });
+    const result = await call('read_image', { file_path: 'range-styled.xlsx', range: "'预算 表'!A1:D6" });
     assert.equal(result.isError, false, JSON.stringify(result));
     assert.equal(result.value.images[0].label.evidence, 'worksheet range');
     assert.equal(result.value.images[0].label.sheet, '预算 表');

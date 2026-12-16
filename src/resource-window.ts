@@ -344,11 +344,13 @@ function readingPart(
   const range = units.kind === 'sheet'
     ? resource.workbookEvidence?.selection?.range ?? (resource.raw as WorkbookIR | undefined)?.selection?.range
     : undefined;
+  const visibility = units.kind === 'sheet' ? resource.workbookSheets?.[0]?.visibility : undefined;
   return {
     kind: units.kind,
     index: span.unit,
     total: units.total,
     ...(span.label === undefined ? {} : { label: span.label }),
     ...(range ? { range } : {}),
+    ...(visibility ? { visibility } : {}),
   };
 }

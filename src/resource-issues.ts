@@ -60,7 +60,7 @@ export function buildIssuesLedger(alerts: readonly ResourceAlert[], prefix = '',
     const first = group[0]!;
     const pages = [...new Set(group.flatMap(a => a.unit && ['page', 'slide'].includes(a.unit.kind) ? [a.unit.index] : []))];
     const line = first.lines?.[0];
-    const where = pages.length ? 'pages="' + formatIntervals(intervalsOf(pages.sort((a, b) => a - b))) + '" view="image"'
+    const where = pages.length ? 'read_image pages="' + formatIntervals(intervalsOf(pages.sort((a, b) => a - b))) + '"'
       : first.unit?.kind === 'sheet' ? prefix + 'sheets/' + first.unit.index + '/reading.txt'
       : first.unit?.kind === 'section' ? 'sections/' + first.unit.index + '/reading.txt'
       : line ? 'lines="' + line.start + '-' + line.end + '"'

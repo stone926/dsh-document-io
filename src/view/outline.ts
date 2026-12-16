@@ -31,7 +31,7 @@ export function unitTitle(lines: readonly string[], start: number, end: number, 
   return first;
 }
 
-export function createOutline(frozen: FrozenReading) {
+export function createOutline(frozen: FrozenReading, options?: { allowImageGuidance?: boolean }) {
   const unitStarts = new Map(frozen.units?.spans.map(span => [span.startLine, span]));
   const landmarks = new Map<number, string[]>();
   for (const { line, label } of frozen.outlineLandmarks ?? []) {
@@ -41,6 +41,7 @@ export function createOutline(frozen: FrozenReading) {
   }
   const heading = (number: number) => frozen.headingStarts.has(number);
   const paged = frozen.units?.kind === 'page' || frozen.units?.kind === 'slide';
+  const allowImageGuidance = options?.allowImageGuidance !== false;
 
   let scanned = 0;
   return function* scan(offset: number, last = frozen.totalLines, allowedStart = 1): Generator<ReadingLine | undefined> {
@@ -73,7 +74,8 @@ export function createOutline(frozen: FrozenReading) {
         const marker = UNIT_MARKER.test(text) ? text : '[' + frozen.units!.kind + ' ' + span.unit + ']';
         const title = unitTitle(frozen.lines, number, Math.min(last, span.endLine), heading);
         titleLine = title.line;
-        const label = title.text ? leadingExcerpt(title.text, ENTRY_CHARACTERS) : `view="image" pages="${span.unit}"`;
+        const label = title.text ? leadingExcerpt(title.text, ENTRY_CHARACTERS)
+          : allowImageGuidance ? `read_image(pages="${span.unit}")` : '[visual-only page]';
         yield { number, text: marker + ' ' + label + description };
         continue;
       }

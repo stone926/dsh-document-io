@@ -16,6 +16,7 @@ import { produceRawExport } from './producers/raw.js';
 import { producePngRender } from './producers/render.js';
 import type { ExportFormat, ExtractExportFormat, PreparedExport, RawExportFormat } from './types.js';
 import { withRecoveryMode } from '../recovery-policy.js';
+import { resolveWorkbookSelections } from '../xlsx/workbook-view.js';
 
 export async function prepareDocumentExport(owner: ExtractOwner, args: ServiceArgs): Promise<PreparedExport> {
   const rawFormat = args.exportFormat;
@@ -31,7 +32,8 @@ export async function prepareDocumentExport(owner: ExtractOwner, args: ServiceAr
   const parsedUri = args.resourceUri
     ? parseResourceUri(args.resourceUri, { maxEmbeddedDepth: owner.config.maxEmbeddedDepth, preferImage: format === 'png' })
     : undefined;
-  if (parsedUri && parsedUri.nodeLevel !== 'A' && (args.pages !== undefined || args.selection?.sheet || args.selection?.range)) {
+  const hasRangeSelection = Boolean(args.selection?.sheet || args.selection?.range || args.worksheetReferences?.length);
+  if (parsedUri && parsedUri.nodeLevel !== 'A' && (args.pages !== undefined || hasRangeSelection)) {
     fail('INVALID_ARGUMENT', `Selectors cannot be combined with a ${parsedUri.nodeLevel === 'B' ? 'unit' : 'leaf'} URI; pass them on ${parsedUri.rootUri}.`);
   }
   if (args.include_assets !== undefined && !supportsAssets(format)) {
@@ -40,15 +42,22 @@ export async function prepareDocumentExport(owner: ExtractOwner, args: ServiceAr
   if (args.dpi !== undefined && format !== 'png') {
     fail('INVALID_ARGUMENT', 'dpi applies only to png exports.');
   }
-  if (args.pages !== undefined && args.selection?.sheet) {
-    fail('INVALID_ARGUMENT', 'pages and sheet/range are mutually exclusive.');
+  if (args.pages !== undefined && hasRangeSelection) {
+    fail('INVALID_ARGUMENT', 'pages and range are mutually exclusive.');
   }
   const pdfSelection = format === 'pdf' && args.format === 'pdf';
-  if ((category === 'convert' || category === 'raw') && ((!pdfSelection && args.pages !== undefined) || args.selection?.sheet || args.selection?.range)) {
-    fail('INVALID_ARGUMENT', `${format} export cannot be combined with pages, sheet, or range.`);
+  if ((category === 'convert' || category === 'raw') && ((!pdfSelection && args.pages !== undefined) || hasRangeSelection)) {
+    fail('INVALID_ARGUMENT', `${format} export cannot be combined with pages or range.`);
   }
 
   const bound = await owner.bind({ ...args, ...(parsedUri ? { resourceUri: parsedUri.canonicalUri } : {}), intent: format === 'png' ? 'image' : 'text' });
+  if (bound.args.worksheetReferences?.length && !bound.args.selection?.sheet) {
+    const selections = await resolveWorkbookSelections(owner, bound, bound.args.worksheetReferences);
+    if (selections.length !== 1) {
+      fail('INVALID_ARGUMENT', 'export range must select a single worksheet or area.');
+    }
+    bound.args = { ...bound.args, selection: selections[0], worksheetReferences: undefined };
+  }
   return withRecoveryMode(bound.args.recoveryMode ?? 'strict', () =>
     produceBoundExport(owner, bound, format, bound.args.resourceUri ? parseResourceUri(bound.args.resourceUri).route : undefined, args.source));
 }

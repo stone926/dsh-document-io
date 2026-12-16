@@ -5,7 +5,6 @@ import type { ErrorMessageFacts, FailedCall } from '../presentation/error.js';
 import { composeErrorMessage, ERROR_MESSAGE_CAP, joinSentences } from '../presentation/error.js';
 import { escapeLine, truncateEscaped } from '../presentation/escape.js';
 import { boundedText, isRecord } from './values.js';
-import { imageSpec } from '../view/image-spec.js';
 
 export type { FailedCall } from '../presentation/error.js';
 
@@ -24,7 +23,7 @@ export interface DiagnosticInput {
   requiresUserAction?: boolean;
   recovery?: unknown;
   cause?: unknown;
-  diagnosticDTO?: { reason?: string; recovery?: { call: unknown } };
+  diagnosticDTO?: { reason?: string; recovery?: { tool?: 'read' | 'read_image'; call: unknown } };
   failedCall?: FailedCall;
 }
 
@@ -42,6 +41,7 @@ interface CaughtError {
 
 export interface RecoveryCall {
   label: string;
+  tool?: 'read' | 'read_image';
   call: Record<string, string | number>;
 }
 
@@ -64,14 +64,15 @@ function safeRecovery(value: unknown): RecoveryCall | null {
     return null;
   }
   const call: Record<string, string | number> = { file_path: value.file_path };
-  const image = imageSpec(value.view);
+  const image = value.tool === 'read_image' || value.view === 'image';
   if (!image && typeof value.limit === 'number' && Number.isSafeInteger(value.limit) && value.limit > 0) call.limit = value.limit;
+  if (image && typeof value.dpi === 'number' && Number.isSafeInteger(value.dpi) && value.dpi > 0) call.dpi = value.dpi;
   if (typeof value.pages === 'string' && value.pages.trim().length > 0 && value.pages.length <= 256) {
     call.pages = value.pages.trim();
   } else if (typeof value.page === 'number' && Number.isSafeInteger(value.page) && value.page > 0) {
     call.pages = String(value.page);
   }
-  if (typeof value.view === 'string' && (image || value.view === 'auto' || value.view === 'text')) {
+  if (!image && (value.view === 'text' || value.view === 'outline')) {
     call.view = value.view;
   }
   for (const key of ['lines', 'range']) {
@@ -84,7 +85,7 @@ function safeRecovery(value: unknown): RecoveryCall | null {
   const label = image
     ? 'Read the selected page image'
     : 'Continue with the returned document resource';
-  return { label, call };
+  return { label, ...(image ? { tool: 'read_image' as const } : {}), call };
 }
 
 function errorCategory(code: string, stage?: string): string {
@@ -158,7 +159,14 @@ export function errorDiagnostic(code: string, message: string, details: Diagnost
     retryClass: retryClassOf(details),
     requiresUserAction: details.requiresUserAction === true,
     progress: progressOf(details),
-    recovery: safeRecovery(details.recovery ?? details.diagnosticDTO?.recovery?.call),
+    recovery: safeRecovery(
+      details.recovery
+      ?? (details.diagnosticDTO?.recovery
+        ? (isRecord(details.diagnosticDTO.recovery.call)
+          ? { ...details.diagnosticDTO.recovery.call, ...(details.diagnosticDTO.recovery.tool ? { tool: details.diagnosticDTO.recovery.tool } : {}) }
+          : details.diagnosticDTO.recovery.call)
+        : undefined),
+    ),
     residualPath,
     ...(diagnostic ? { diagnostic } : {}),
   };
@@ -183,6 +191,7 @@ function messageFacts(dto: ErrorDiagnostic, sentence: string, failedCall: Failed
     committedUnits: dto.progress?.committedUnits ?? null,
     requiresUserAction: dto.requiresUserAction,
     recovery: dto.recovery?.call ?? null,
+    recoveryTool: dto.recovery?.tool,
     failedCall,
   };
 }

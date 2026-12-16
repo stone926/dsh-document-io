@@ -4,7 +4,7 @@ import { DEFAULT_HOST_MAX_READ_IMAGES, resolveConfig } from '../dist/config.js';
 import { assertDocioRead } from '../dist/contracts.js';
 import { diagnosticText, diagnosticWriter } from '../dist/diagnostic-text.js';
 import { validateExportOptions } from '../dist/export/plan.js';
-import { parseReadRequest } from '../dist/host/request.js';
+import { parseImageRequest, parseReadRequest } from '../dist/host/request.js';
 import { SessionDisclosureTracker } from '../dist/host/session-disclosure.js';
 import { renderExportText } from '../dist/presentation/export.js';
 import { docioImageContent } from '../dist/presentation/image.js';
@@ -24,7 +24,7 @@ const sparse = 'PDF_SPARSE_TEXT_OVER_IMAGE', graphic = 'PDF_VISUAL_GRAPHICS_PRES
 const alert = (code, index, params, count) => ({
   code, unit: { kind: 'page', index }, severity: 'warning', message: 'Diagnostic.', params, count,
 });
-const selectors = text => [...text.matchAll(/view="image", pages="([^"]+)"/gu)].map(match => match[1]);
+const selectors = text => [...text.matchAll(/read_image\(pages="([^"]+)"\)/gu)].map(match => match[1]);
 
 async function pages(alarms, args, disclosure, entries = () => ({})) {
   const access = {
@@ -80,6 +80,10 @@ test('sparse scans retain measured ranges and share one executable selector with
   const disabled = await pages(scans, args, { imageLimit: 0 });
   assert.deepEqual(selectors(disabled.text), []);
   assert.match(disabled.text, /71–83%/u);
+  const hidden = await pages(alerts, args, { allowImageGuidance: false });
+  assert.deepEqual(selectors(hidden.text), []);
+  assert.doesNotMatch(hidden.text, /read_image/u);
+  assert.match(hidden.text, /71–83%/u);
 });
 
 test('a long location summary never enters a selector, including root summaries of pages without text', () => {
@@ -89,7 +93,7 @@ test('a long location summary never enters a selector, including root summaries 
   assert.match(text, /\+\d+ more.*first batch/u);
   const [selector] = selectors(text);
   assert.deepEqual(selector.split(',').map(Number), indices.slice(0, DEFAULT_HOST_MAX_READ_IMAGES));
-  assert.equal(parseReadRequest({ file_path: root, view: 'image', pages: selector }, caps).pagesSelection.length, DEFAULT_HOST_MAX_READ_IMAGES);
+  assert.equal(parseImageRequest({ file_path: root, pages: selector }, caps).pagesSelection.length, DEFAULT_HOST_MAX_READ_IMAGES);
 });
 
 test('real indexed routes share an exact list only inside the window. Delivery covers subsets and expires by version', async () => {
@@ -201,7 +205,7 @@ test('export keeps warnings and limits image suggestions to unseen pages at the 
   assert.deepEqual(selectors(await output()), ['1']);
   assert.equal((await h.call('read_image', { file_path, pages: '1', dpi: 72 })).isError, false);
   assert.deepEqual(selectors(await output()), ['1']);
-  assert.equal((await h.call('read', { file_path, view: 'image', pages: '1' })).isError, false);
+  assert.equal((await h.call('read_image', { file_path, pages: '1' })).isError, false);
   assert.deepEqual(selectors(await output()), ['2']);
   assert.equal((await h.call('read_image', { file_path, pages: '2' })).isError, false);
   const seen = await output();
@@ -241,16 +245,20 @@ test('read and export corrections are single, copyable, version-pinned and never
     return message;
   };
   const correction = (args, tool = 'read') => {
-    const message = failure(() => tool === 'read' ? parseReadRequest(args, caps) : validateExportOptions(args));
+    const message = failure(() => tool === 'read'
+      ? parseReadRequest(args, caps)
+      : tool === 'read_image'
+        ? parseImageRequest(args, caps)
+        : validateExportOptions(args));
     const [, json, ...extra] = message.split('Try ' + tool + ' ');
     assert.ok(json && !extra.length);
     return JSON.parse(json);
   };
   for (const container of ['pages/7', 'slides/7', 'sheets/3']) {
     const path = root + '/' + container + '/figures/2';
-    const suggested = correction({ file_path: root + '/meta/' + container + '/figures/2/record.json', view: 'image@90' });
-    assert.deepEqual(suggested, { file_path: path + '/image.png', view: 'image@90' });
-    assert.equal(parseReadRequest(suggested, caps).kind, 'document-image');
+    const suggested = correction({ file_path: root + '/meta/' + container + '/figures/2/record.json', dpi: 90 }, 'read_image');
+    assert.deepEqual(suggested, { file_path: path + '/image.png', dpi: 90 });
+    assert.equal(parseImageRequest(suggested, caps).kind, 'document-image');
   }
   const book = 'docio://report.xlsx/versions/9';
   const name = "2025 sales' \u{e0001}";

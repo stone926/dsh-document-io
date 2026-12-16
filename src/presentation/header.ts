@@ -58,12 +58,13 @@ export function resourcePart(value: ReadingRoute): string | undefined {
     return isRootReading(value) ? undefined : resourceRoute(value.route);
   }
   const label = part.label === undefined ? '' : ` ${quote(part.label, 60)}`;
+  const visibility = part.kind === 'sheet' && part.visibility ? ` [${part.visibility}]` : '';
   const total = part.total === undefined ? '' : ` of ${part.total}`;
   if (part.kind === 'sheet' && part.range) {
     const range = /^[A-Z]+[1-9]\d*(?::[A-Z]+[1-9]\d*)?$/u.test(part.range) ? part.range : quote(part.range, 60);
-    return `sheet ${part.index}${total}${label} range ${range}`;
+    return `sheet ${part.index}${total}${label}${visibility} range ${range}`;
   }
-  return `${part.kind} ${part.index}${total}${part.kind === 'sheet' ? label : ''}`;
+  return `${part.kind} ${part.index}${total}${part.kind === 'sheet' ? label + visibility : ''}`;
 }
 
 export function resourceRoute(route: string): string {

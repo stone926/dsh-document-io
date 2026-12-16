@@ -177,7 +177,7 @@ test('public page navigation matches its manifest digest and long diagnostics re
   const archivedImage = root.root + '/pages/120/image.png';
   const lastPage = JSON.parse(indexBytes).pages[119];
   assert.equal(lastPage.imageUri, archivedImage);
-  assert.deepEqual(lastPage.imageRead, { file_path: archivedImage, view: 'image' });
+  assert.deepEqual(lastPage.imageRead, { file_path: archivedImage });
   const diagnostics = await service.readResource({ ...args, resourceUri: root.resourceUri.replace('reading.txt', 'meta/report.json'), limit: 20 });
   assert.equal(diagnostics.lines.length, 20); assert.ok(diagnostics.totalLines > diagnostics.lines.length);
 
@@ -204,7 +204,8 @@ test('later native failure retains extraction stage, physical failed page and im
     const host = toHostError(error);
     assert.equal(host.details.stage, 'pdf-text');
     assert.equal(host.details.progress.failedPage, 2);
-    assert.deepEqual(host.details.recovery.call, { file_path: 'physical.pdf', pages: '2', view: 'image' });
+    assert.equal(host.details.recovery.tool, 'read_image');
+    assert.deepEqual(host.details.recovery.call, { file_path: 'physical.pdf', pages: '2' });
     return true;
   });
 });

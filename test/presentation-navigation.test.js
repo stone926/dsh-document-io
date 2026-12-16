@@ -257,7 +257,9 @@ test('PDF outlines distinguish readable headings from graphics prompts and isola
     ] },
   });
   const result = await planOutline(reading, settings);
-  assert.deepEqual(result.lines.map(line => line.text), ['[page 1] Pipeline stages', '[page 2] view="image" pages="2"']);
+  assert.deepEqual(result.lines.map(line => line.text), ['[page 1] Pipeline stages', '[page 2] read_image(pages="2")']);
+  const hidden = await planOutline(reading, { ...settings, disclosure: { header: true, explore: true, notes: true, allowImageGuidance: false } });
+  assert.deepEqual(hidden.lines.map(line => line.text), ['[page 1] Pipeline stages', '[page 2] [visual-only page]']);
 });
 
 test('empty ranges have no fabricated text and sparse render validates increasing line numbers', async () => {

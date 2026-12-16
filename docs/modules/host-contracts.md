@@ -20,27 +20,27 @@
 ## 工具挂载与作用域协调
 
 - `mountAdapters` 按父到子 agent scope 增量协调 `read`、`read_image`、`export` 的覆盖，并监听 `agent/created`、`agent/disposed`、`tools/change`。`read` 覆写在同一 scope 注册 `tool:read` 提示段，随绑定一起释放。
-- [read-tool.ts](../../src/host/read-tool.ts) 用 [guidance.ts](../../src/presentation/guidance.ts) 的完整格式说明替换宿主工具描述。`tool:read` 展示只传 `file_path` 的 PDF 示例，选区和查询语法分布在相应参数的描述中。
+- [read-tool.ts](../../src/host/read-tool.ts) 用 [guidance.ts](../../src/presentation/guidance.ts) 的完整格式说明替换宿主工具描述。`tool:read` 概括 `read`、`read_image` 与 `export` 的分工与长文档定位流程，选区和查询语法分布在相应参数的描述中。
 - [tool-registry.ts](../../src/tool-registry.ts) 只读适配宿主 `ToolsService.layers`，通过 `candidate(name, scope)` 查找直接注册和动态引入的定义，按 `admits` 过滤继承工具，保留底层定义身份（见 [宿主注册兼容性](../known-limitations.md)）。子 agent 复用相同依赖的祖先绑定；同层已有其他提供者时不覆盖。
-- `read` 对普通文本和文档使用统一的 `ViewPlan` 与 `deliverWindow`。普通图片委托捕获的宿主图片工具，模型直接调用时检查当前根注册表和 `ToolStep` 中的定义身份。文档工具使用本机文件系统。`read_image` 与 `read(view="image")` 对文档共用 `renderDocumentImage`。
+- `read` 处理普通文本和文档的文本/大纲读取，使用统一的 `ViewPlan` 与 `deliverWindow`，拒绝图片文件与 `docio://` 图像叶并按作用域权限提示使用 `read_image`。`read_image` 处理普通图片（透传宿主图片工具）与文档页图、插图及工作表区域渲染（`renderDocumentImage`）。当当前作用域或模型步骤无可用 `read_image` 时，`read` 与 `export` 的注记、纯图页大纲与错误恢复提示隐藏 `read_image` 建议。文档工具使用本机文件系统。
 - `host/mutation-guard.ts` 挂在 `fs/write-intent`、`fs/edit-intent`、`fs/delete-intent` 与 `tools/execute` 上，阻止普通文本工具写入、编辑或删除 `docio://` 路径、文档扩展名文件及已识别二进制文档（返回 `DOCUMENT_TEXT_WRITE_FORBIDDEN`）。
 
 ## 工具参数与返回值合同
 
 | 参数（`read`） | 语义 |
 | --- | --- |
-| `file_path` | provider 路径、file URI 或绝对 `docio://` URI。文档、版本、嵌入和基线根接受结构选择。工作表容器或其主叶支持表内选区。可渲染的单元主文字叶在图像视图中解析到同版本兄弟 `image.png` |
-| `view` | `auto`、`text`、`outline`、`image` 或 `image@200` 等形式。按次文档光栅化分辨率为 24–600 的整数，默认值取自 `renderDpi` |
-| `pages` | PDF 物理页、幻灯片、Word 布局页或工作簿打印页图。与 `lines` 共用 `N`、`N-M`、`-M`、`N-` 的逗号列表。`1-` 选中全部页。与 `range` 互斥 |
-| `range` | XLSX/XLS 表名或 A1 引用字符串，也可为非空数组。支持单格、矩形、整行及整列，图像与文本共享选区解析 |
+| `file_path` | provider 路径、file URI 或绝对 `docio://` URI。文档、版本、嵌入和基线根接受结构选择。工作表容器或其主叶支持表内选区 |
+| `view` | `text`（默认）或 `outline` |
+| `pages` | PDF 物理页、幻灯片或 Word 布局页。与 `lines` 共用 `N`、`N-M`、`-M`、`N-` 的逗号列表。`1-` 选中全部页。与 `range` 互斥 |
+| `range` | XLSX/XLS 表名或 A1 引用字符串，也可为非空数组或 `"*"`（全部非图表工作表，含隐藏与极度隐藏表并在单元标题标明可见性）。支持单格、矩形、整行及整列，与 `pages` 互斥 |
 | `lines` | 从 1 开始，各资源独立应用 `N`、`N-M`、`-M`、`N-` 的逗号列表，排序、去重并裁剪前后文 |
-| `find` | 字符串、`{text, field?}` 或 `{regex, field?, normalize?}`。字面查询去除首尾空白，正则保留空白，长度均为 1–200 码点。可选工作簿字段为 `value`、`formula`、`comment`、`link`，默认匹配全部可搜字段。`range="*"` 与 `find` 共同选择含隐藏表的全部工作表。Word、演示文稿和 PDF 的 `comment`、`link` 查询定位各自的 `comments.txt`、`links.txt`，搜索和上下文按这些叶的行号交付 |
-| `context` | 搜索前后文行数。整数双向生效，`{before?, after?}` 至少指定一侧，省略侧为 0。每侧范围为 0 至 `readLimit`（默认 2000） |
+| `find` | 字符串、`{text, field?}` 或 `{regex, field?, normalize?}`。字面查询去除首尾空白，正则保留空白，长度均为 1–200 码点。可选工作簿字段为 `value`、`formula`、`comment`、`link`，默认匹配全部可搜字段。Word、演示文稿和 PDF 的 `comment`、`link` 查询定位各自的 `comments.txt`、`links.txt`，搜索和上下文按这些叶的行号交付 |
+| `context` | 搜索前后文对称行数，非负整数，范围为 0 至 `readLimit`（默认 2000） |
 | `limit` | 整个窗口的输出行数上限，含搜索前后文，最大值为 `readLimit` |
 | `recalculate` | XLS/XLSX 文本视图通过 Office 引擎重算公式并返回 `recalculated/` 路由结果 |
 | `resume` | 分组窗口的续读凭据，绑定来源、查询和位置 |
 
-`read_image` 与 `export` 使用独立的 `sheet`、闭合 `range` 和 `dpi` 参数。`read_image` 的文档选择经适配后使用同一渲染管线。
+`read_image` 接受 `pages`、`range`（与 `read` 同语法，支持字符串、数组与 `"*"`，并与 `pages` 互斥）和 `dpi`（24–600 整数）；可渲染的单元主文字叶在 `read_image` 中解析到同版本兄弟 `image.png`。`export` 接受 `pages`、单个工作表/区域 `range` 字符串（与 `pages` 互斥）和 `dpi`（仅 `png`）。
 
 - `read` 的输入由 [read-arguments.schema.json](../../src/contracts/read-arguments.schema.json) 描述。普通文本、有限或不连续行集合、多叶、动态工作表选区、正则、字段过滤及前后文走 `schemaVersion: 6` 的 `docio-view` 分组合同（[view/contract.ts](../../src/view/contract.ts)）。每组含可独立读取的 `file_path`、`totalLines`、`lines` 和 `notes`。可选 `part` 记录单元种类、编号、总数、标签及选区。视图级 `notes` 保存当前窗口跨组共享的注记。搜索结果保存规范化的 `find` 参数，标题标明正则增强和工作簿字段。`window.next` 为完整参数对象或 `null`。单组结果投影到宿主阅读卡片，普通文件保留语言提示。
 - `read` / `read_image` 的紧凑单叶和图片结果包含 `schemaVersion: 5` 的 `docio-text`、`docio-search`、`docio-outline` 或 `docio-image`（含不带尾斜线的 `root`、`images[]` 数组、可选 `explore` 文档级入口、`documentDisclosure: "compact"`、`sheetReorderedNote` 及可选 `dpi`/`unitTotal`），由 `contracts.ts` 在执行返回前、渲染前和元数据投影时校验结构与字段不变量；`export` 返回值为 `schemaVersion: 6` 的 `docio-export`（按 `delivery: "file" | "directory"` 区分单文件与目录交付，按需附 `assets` 与 `evidence` 摘要）。参数说明集中在 `presentation/guidance.ts`。
@@ -48,7 +48,7 @@
 - [client/index.ts](../../src/client/index.ts) 在 `tool.call.images` 声明存续期间注册 `tool.call.toolview` 的 `read` 项。原生文本行使用卡片元数据，回放仅有分组数据的记录时按同一规则还原窗口。成功且含图片块的记录在展示副本中使用 `read_image` 调用名，由原生图片行校验附件，通过 `conversation.images.content` 和会话提供的加载器展示。会话记录保持原调用名。
 - 文本结果的 `documentDisclosure` 可取 `compact` 或 `conversion-seen`。前者缩短已披露的整篇信息，后者仅省略已交付的转换来源提示。`facts.converted` 记录转换格式。默认通读的 `docio-text` 可附带 `repetitions`，结构化行与卡片数据保留展开内容。
 - [disclosed.ts](../../src/presentation/disclosed.ts) 按挂载与版本记录转换说明、含明确路径及数量的诊断入口和带源叶的 Word 正文外故事提示。会话最多保留 512 个提示键。实际送达的分组入口按明确编号展开为单项键，后续子集共用这些记录。交付核对和会话恢复共用视图地址解析，正文行以实际出现的编号记账。分组窗口与紧凑单叶共享这些提示记录。页内解码、搜索范围、缺失内容、未展开注记数和重算状态按当前结果呈现。
-- 文本输出默认按 `documentReadBytes`（16 KiB）选取窗口，整体响应受 `readMaxBytes`（50 KiB）约束。`host/session-disclosure.ts` 按细粒度语义事实（文档级头信息、`Explore` 入口、文档级告警、工作簿公式图例、已见版本号、已见行范围与已见图像 `(mount, version, route, dpi)`）追踪会话可见状态：在挂载真实 `Session` 时增量同步 `session.deriveMessages()` 与 `surface.contentGeneration`（自动适配分叉、恢复、压缩替换及策略改写），并通过 `finalizeContent` 钩子在最终模型可见文本与图像块交付后确认记账。分组正文按实际交付的资源地址与行号并集记录，搜索和大纲片段独立于正文已读范围（PTC 嵌套子调用 `exec.parent !== undefined`、错误结果与被剥离图像块的拦截结果不记账）。当同来源、同版本、同页/对象且渲染 DPI 不低于默认 `renderDpi` 的图片仍在模型可见上下文中时，阅读和导出结果中的自动看图告警省略重复的 `view="image"` 催促（多页聚合仅建议尚未查看的页码）且 `(Related: ...)` 跳过已可见图片引用；显式看图请求仍按请求交付。普通紧凑续读（`documentDisclosure: "compact"`）在当前窗口无相对资源引用、局部选区或基线变化时省略重复根头行，并采用精简页尾；相邻续窗的宽表表头（超过 120 字节）若其行号仍在可见上下文中，仅保留简短 `[Sheet ...]` 标识与跨窗合并锚点。搜索（`presentation/search.ts`）与大纲（`presentation/outline.ts`）复用冻结叶行号与字节预算；整篇搜索命中在模型可见文本中按可靠单元分组输出括号单元头（如 `(slide 138)`、`(page 4)`、`(sheet 2 "...")`），查询作用域覆盖告警（`SEARCH_UNREAD_SHEET_MATCH`、`SEARCH_SCANNED_SHEETS`、`SEARCH_WORKBOOK_PROJECTION`）按当前查询独立披露。
+- 文本输出默认按 `documentReadBytes`（16 KiB）选取窗口，整体响应受 `readMaxBytes`（50 KiB）约束。`host/session-disclosure.ts` 按细粒度语义事实（文档级头信息、`Explore` 入口、文档级告警、工作簿公式图例、已见版本号、已见行范围与已见图像 `(mount, version, route, dpi)`）追踪会话可见状态：在挂载真实 `Session` 时增量同步 `session.deriveMessages()` 与 `surface.contentGeneration`（自动适配分叉、恢复、压缩替换及策略改写），并通过 `finalizeContent` 钩子在最终模型可见文本与图像块交付后确认记账。分组正文按实际交付的资源地址与行号并集记录，搜索和大纲片段独立于正文已读范围（PTC 嵌套子调用 `exec.parent !== undefined`、错误结果与被剥离图像块的拦截结果不记账）。当同来源、同版本、同页/对象且渲染 DPI 不低于默认 `renderDpi` 的图片仍在模型可见上下文中时，阅读和导出结果中的自动看图告警省略重复的 `read_image` 催促（多页聚合仅建议尚未查看的页码）且 `(Related: ...)` 跳过已可见图片引用；显式看图请求仍按请求交付。普通紧凑续读（`documentDisclosure: "compact"`）在当前窗口无相对资源引用、局部选区或基线变化时省略重复根头行，并采用精简页尾；相邻续窗的宽表表头（超过 120 字节）若其行号仍在可见上下文中，仅保留简短 `[Sheet ...]` 标识与跨窗合并锚点。搜索（`presentation/search.ts`）与大纲（`presentation/outline.ts`）复用冻结叶行号与字节预算；整篇搜索命中在模型可见文本中按可靠单元分组输出括号单元头（如 `(slide 138)`、`(page 4)`、`(sheet 2 "...")`），查询作用域覆盖告警（`SEARCH_UNREAD_SHEET_MATCH`、`SEARCH_SCANNED_SHEETS`、`SEARCH_WORKBOOK_PROJECTION`）按当前查询独立披露。
 - 图片查看先经 `assertImageRoute` 核对当前模型 `inputModalities` 含 `image`（不支持图像输入时返回 `MODEL_DOES_NOT_SUPPORT_IMAGES`），单消息图片数量与总字节遵循宿主附件服务 `imageLimits`，单张图片同时受 `maxImageBytes` 与 `maxImagePixels` 约束，超限整体拒绝，再通过 `attachments.saveImages` 批量提交持久化附件（无裁剪的受支持源图尽量保留原始字节）。
 - 成批交付的页图共用来源、页数与 DPI，尺寸相同时在标题显示一次，尺寸不同时逐图标注。每张图片前保留位置及地址。隐藏幻灯片按编号合并，工作表隐藏信息随表名显示。
 - 工具与配置说明、窗口提示、图片注记、导出提示与宿主错误文案省略末尾句号，多个句子之间保留分隔。PDF 诊断消息也省略末尾句号。诊断文本的展示处理限于生成的说明，正文行、路径、参数值和结构化证据按各自的数据规则交付。

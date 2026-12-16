@@ -5,7 +5,7 @@ export const ARGUMENT_PREFIX = 'invalid arguments: ';
 
 // Keep a correction executable even with long paths or selectors. Never
 // present a truncated JSON object as a runnable call.
-export function suggestCall(tool: 'read' | 'export', reason: string, args: object, fallback: string): string {
+export function suggestCall(tool: 'read' | 'read_image' | 'export', reason: string, args: object, fallback: string): string {
   const call = 'Try ' + tool + ' ' + jsonLine(args);
   const prefix = diagnosticText(reason) + '. ';
   return prefix + (ARGUMENT_PREFIX.length + escapeLine(prefix).length + call.length <= ERROR_MESSAGE_CAP ? call : fallback);

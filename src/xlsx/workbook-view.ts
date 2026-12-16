@@ -20,12 +20,12 @@ export async function resolveWorkbookSelections(owner: WorkbookSelectionResource
   const index = match ? Number(match.selector) : undefined;
   let names: string[], selections: Selection[];
   if (references[0]?.allSheets) {
-    if (index !== undefined || references.length !== 1) invalidSelection('range-invalid', 'Search all worksheets from the workbook root.');
+    if (index !== undefined || references.length !== 1) invalidSelection('range-invalid', 'Use range="*" from the workbook root.');
     bound.state = await ensureWorkbookSheets(owner, bound, args.signal);
     const { sheetNames, chartSheets } = bound.state.workbook!;
     names = sheetNames;
     selections = names.flatMap((sheet, i) => chartSheets?.includes(i + 1) ? [] : [{ sheet }]);
-    if (!selections.length) invalidSelection('sheet-invalid', 'This workbook has no searchable worksheets.');
+    if (!selections.length) invalidSelection('sheet-invalid', 'This workbook has no readable worksheets.');
   } else if (index !== undefined || references.some(ref => !ref.sheet || ref.axis)) {
     const result = await owner.service.workbookInventory(bound.source, state.format, state.source.sourceHash,
       state.recipe.backend ?? undefined, args.signal, { references, index });

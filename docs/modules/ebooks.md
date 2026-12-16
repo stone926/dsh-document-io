@@ -19,7 +19,7 @@
 ## 惰性加载、分块证据与导出
 
 - 较长正文与 JSON 证据分别由 `ebook/ebook-body-storage.ts` 和 `ebook/ebook-evidence-store.ts` 分块压缩保存并附稀疏行检查点。JSON 证据按批次处理完整行，超长行按 Unicode 字符边界分段编码。每批最多并发压缩 8 个 128 KiB 块，按原序生成存储偏移和摘要。`ebook/ebook-evidence.ts` 将全部 `meta/figures/<K>/record.json` 合并写入单一共享 `figure-meta` 证据流，`ebook/ebook-projection.ts` 按图片内容摘要复合同源不可变 `ImageResource` 实例并按 `sourceSha256` 统计 `uniqueVisualObjectCount`（存在重复出现时在阅读首部同时披露唯一视觉资产数与内联出现次数）；原文档内有可校验字节范围的图片在阅读发布时由宿主从快照校验。注册表的电子书绑定索引指向每个图文资源所在的 payload 和键，使文字续读、图片查看和单章读取只需装载目标叶或相交块，无需装载整书状态。
-- 电子书无固定物理页（拒绝原书 `page` 与整书 PNG 导出）；图片叶支持 `view="image"` 与 PNG 导出，表格叶支持 CSV/TSV。
+- 电子书无固定物理页（拒绝原书 `page` 与整书 PNG 导出）；图片叶支持 `read_image` 与 PNG 导出，表格叶支持 CSV/TSV。
 - `ebook/ebook-export.ts` 输出独立离线 HTML 目录包：每章保留源 DOM、CSS、竖排与本地化字体/图片/媒体，禁用脚本与外部请求，并在 `export-manifest.json` 记录清理与缺失依赖。
 
 索引在 `[Units]` 下分别列出目录和章节，含阅读行区间及可用的图片和表格数量。章节正文由 `sections/<N>/reading.txt` 提供，章节源记录位于 `meta/sections/<N>/report.json` 的 `diagnostics` 字段。章节报告与正文共享章节范围，读取与导出按证据存储的行检查点定位源记录。表格使用 `tables/<K>/grid.txt`，结构与 HTML 分别保存在 `meta/tables/<K>/record.json` 和 `meta/tables/<K>/table.html`。全书结构与逐行映射位于 `meta/ir.json` 和 `meta/source-map.json`。

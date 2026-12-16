@@ -134,16 +134,16 @@ test('explicit line feeds and normalized layout joins keep source spans, roles a
   const rows = ['prior', 'Ａlpha', 'be\u00adta', 'next', 'ignored'];
   const values = result => result.map(({ text, role }) => [text, role]);
   for (const read of [file([rows.join('\r\n')]).read, document(rows)]) {
-    const full = await complete(read, { find: { regex: 'Ａlpha\\nbe\u00adta' }, context: { before: 1 }, limit: 1 });
-    assert.deepEqual(values(full), [['prior', 'context'], [rows[1], 'hit'], [rows[2], 'hit']]);
-    assert.deepEqual(full.slice(1).map(row => [row.matchStart, row.matchEnd]), [[2, 3], [2, 3]]);
-    const normalized = { find: { regex: '(?i)^alpha beta', normalize: true }, context: { after: 1 }, limit: 1 };
+    const full = await complete(read, { find: { regex: 'Ａlpha\\nbe\u00adta' }, context: 1, limit: 1 });
+    assert.deepEqual(values(full), [['prior', 'context'], [rows[1], 'hit'], [rows[2], 'hit'], ['next', 'context']]);
+    assert.deepEqual(full.slice(1, 3).map(row => [row.matchStart, row.matchEnd]), [[2, 3], [2, 3]]);
+    const normalized = { find: { regex: '(?i)^alpha beta', normalize: true }, context: 1, limit: 1 };
     const first = await read(normalized);
     assert.match(renderView(first), /regex .*\(normalized\)/u);
     assert.deepEqual(first.window.next.find, normalized.find);
     assert.deepEqual(first.window.next.context, normalized.context);
     await assert.rejects(read({ ...first.window.next, find: { ...normalized.find, normalize: false } }), { code: 'INVALID_ARGS' });
-    assert.deepEqual(values(await complete(read, normalized)), [[rows[1], 'hit'], [rows[2], 'hit'], ['next', 'context']]);
+    assert.deepEqual(values(await complete(read, normalized)), [['prior', 'context'], [rows[1], 'hit'], [rows[2], 'hit'], ['next', 'context']]);
     assert.deepEqual(await complete(read, { ...normalized, lines: '1-2,4-' }), []);
     assert.deepEqual(await complete(read, { find: { regex: '(?i)alpha beta' } }), []);
     assert.deepEqual(await complete(read, { find: { regex: 'Ａlpha', normalize: true } }), []);
@@ -228,9 +228,10 @@ test('a late plain-text match remains visible even beyond the maximum line previ
 
 test('context respects readLimit and exhausted pages never prefetch the next resource', async () => {
   const config = resolveConfig({ readLimit: 3 });
-  assert.throws(() => planView({ find: 'x', context: { before: 4 } }, config), { code: 'INVALID_ARGS' });
+  assert.throws(() => planView({ find: 'x', context: 4 }, config), { code: 'INVALID_ARGS' });
+  assert.throws(() => planView({ find: 'x', context: { before: 1 } }, config), { code: 'INVALID_ARGS' });
   const { read } = file(['a\nb\nc\nx\n'], config);
-  const all = await complete(read, { find: 'x', context: { before: 3 }, limit: 1 });
+  const all = await complete(read, { find: 'x', context: 3, limit: 1 });
   assert.deepEqual(all.map(row => row.number), [1, 2, 3, 4]);
   assert.equal(all[0].forHit, 4);
   const requests = [];
@@ -350,7 +351,7 @@ test('window byte caps include every header, UTF-8 body and the full replay argu
 
 test('one-row budgets replay overlapping context with exact roles on both resource kinds', async () => {
   const rows = ['yes','no','no','yes','no','yes','no','no','no','yes','no'];
-  const plan = { lines: '1-2,4-7,9-', find: { regex: '^yes$' }, context: { before: 1, after: 2 } };
+  const plan = { lines: '1-2,4-7,9-', find: { regex: '^yes$' }, context: 1 };
   const expected = [1,-2,4,-5,6,-7,-9,10,-11];
   for (const read of [file([rows.join('\n')]).read, document(rows)]) {
     for (const limit of [1,2,3,7]) {
@@ -365,13 +366,13 @@ test('synthetic selection agrees with an independent set-union oracle at arbitra
   const roll = n => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 8) % n;
   for (let trial = 0; trial < 120; trial++) {
     const lines = Array.from({ length: 25 }, () => roll(4) === 1 ? 'match' : 'miss');
-    const before = roll(6), after = roll(6);
-    const plan = planView({ lines: '1-8,10-16,18-', find: { regex: '^match$' }, context: { before, after } }, caps);
+    const context = roll(6);
+    const plan = planView({ lines: '1-8,10-16,18-', find: { regex: '^match$' }, context }, caps);
     const roles = new Map();
     for (const { start, end } of plan.lines) {
       const last = Math.min(lines.length, end);
       for (let n = start; n <= last; n++) if (lines[n-1] === 'match') {
-        for (let j = Math.max(start, n-before); j <= Math.min(last, n+after); j++) roles.set(j, lines[j-1] === 'match' ? 'hit' : 'context');
+        for (let j = Math.max(start, n-context); j <= Math.min(last, n+context); j++) roles.set(j, lines[j-1] === 'match' ? 'hit' : 'context');
       }
     }
     const from = 1 + roll(lines.length);

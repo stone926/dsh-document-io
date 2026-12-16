@@ -4,7 +4,7 @@ import { DocumentError } from '../errors.js';
 export type SearchField = 'value' | 'formula' | 'comment' | 'link';
 export type Find = string | { text: string; field?: SearchField }
   | { regex: string; field?: SearchField; normalize?: boolean };
-export type Context = number | { before?: number; after?: number };
+export type Context = number;
 
 export function describeFind(find: Find) {
   const spec = typeof find === 'string' ? { text: find } : find;
@@ -67,20 +67,15 @@ export function parseFilter(args: { find?: Find; context?: Context; view?: strin
   if (args.view === 'outline') invalid('find and view="outline" are mutually exclusive');
   const filter = matcher(find);
   if (context === undefined) return { ...filter, before: 0, after: 0 };
-  const spec = typeof context === 'number' ? { before: context, after: context } : context;
-  object(spec, ['before', 'after'], 'context');
-  if (spec.before === undefined && spec.after === undefined) invalid('context requires before or after');
-  const { before = 0, after = 0 } = spec;
-  for (const n of [before, after]) {
-    if (!Number.isSafeInteger(n) || n < 0 || n > max) invalid('context counts must be integers from 0 to ' + max);
+  if (typeof context !== 'number' || !Number.isSafeInteger(context) || context < 0 || context > max) {
+    invalid('context must be an integer from 0 to ' + max);
   }
-  return { ...filter, before, after };
+  return { ...filter, before: context, after: context };
 }
 
-export function formatFilter({ operation, before, after, field }: Filter): { find?: Find; context?: Context } {
+export function formatFilter({ operation, before, field }: Filter): { find?: Find; context?: Context } {
   const find = operation.kind === 'literal' ? field ? { text: operation.pattern, field } : operation.pattern
     : operation.kind === 'regex' ? { regex: operation.pattern, ...(field && { field }), ...(operation.normalize && { normalize: true }) }
     : undefined;
-  const context = before === after ? before : { ...(before && { before }), ...(after && { after }) };
-  return { ...(find && { find }), ...(context && { context }) };
+  return { ...(find && { find }), ...(before ? { context: before } : {}) };
 }

@@ -32,9 +32,6 @@
     "pages": {
       "type": "string"
     },
-    "sheet": {
-      "type": "string"
-    },
     "range": {
       "type": "string"
     },

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assertDocioRead } from '../dist/contracts.js';
-import { parseReadRequest } from '../dist/host/request.js';
+import { parseImageRequest, parseReadRequest } from '../dist/host/request.js';
 import { planWindow } from '../dist/presentation/window.js';
 import { embeddedResourceMount, isEmbeddedResourceMount, parseResourceUri, resourceUri, VERSION_HISTORY_ROUTE } from '../dist/resource-uri.js';
 
@@ -81,8 +81,10 @@ test('a bare embedded document uses its reading leaf even if the supplied name l
     assert.equal(parseReadRequest({ file_path: address, limit: 1 }, caps).kind, 'document-text');
     assert.equal(parseReadRequest({ file_path: address, find: 'title' }, caps).plan.operation.kind, 'literal');
   }
-  assert.equal(parseReadRequest({ file_path: resource + '/figures/1/image.png' }, caps).kind, 'document-image');
-  assert.equal(parseReadRequest({ file_path: 'source.png' }, caps).kind, 'ordinary-image');
+  assert.throws(() => parseReadRequest({ file_path: resource + '/figures/1/image.png' }, caps), { code: 'INVALID_ARGS', message: /Try read_image/ });
+  assert.throws(() => parseReadRequest({ file_path: 'source.png' }, caps), { code: 'INVALID_ARGS', message: /Try read_image/ });
+  assert.equal(parseImageRequest({ file_path: resource + '/figures/1/image.png' }, caps).kind, 'document-image');
+  assert.equal(parseImageRequest({ file_path: 'source.png' }, caps).kind, 'ordinary-image');
 });
 
 test('virtual image leaves normalize accepted aliases and keep their resource owner', () => {
@@ -96,7 +98,8 @@ test('virtual image leaves normalize accepted aliases and keep their resource ow
     assert.equal(parsed.mount, mount);
     assert.equal(parsed.route, canonical);
     assert.equal(resourceUri(mount, base + leaf), `${root}/${canonical}`);
-    assert.equal(parseReadRequest({ file_path: path }, { readLimit: 40 }).kind, 'document-image');
+    assert.throws(() => parseReadRequest({ file_path: path }, { readLimit: 40 }), { code: 'INVALID_ARGS', message: /Try read_image/ });
+    assert.equal(parseImageRequest({ file_path: path }, { readLimit: 40 }).kind, 'document-image');
   }
   for (const route of ['figures/1/imageXpng', 'figures/1/image.png.png', 'body/paragraphs/image.png']) {
     assert.throws(() => parseResourceUri(`${root}/${route}`), { code: 'DOCUMENT_INVALID_URI' });

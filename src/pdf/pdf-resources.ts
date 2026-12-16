@@ -176,7 +176,7 @@ function sidecarText(resource: TextResource, raw: unknown, window?: PdfReadingWi
 function pageIndexWithLinks(bound: BoundResource, index: PageIndex, version: number | undefined) {
   return { ...index, pages: index.pages.map(item => {
     const imageUri = resourceUri(bound.state.alias ?? bound.state.mount, `pages/${item.page}/${IMAGE_RESOURCE_LEAF}`, version);
-    return { ...item, imageUri, imageRead: { file_path: imageUri, view: 'image' } };
+    return { ...item, imageUri, imageRead: { file_path: imageUri } };
   }) };
 }
 
@@ -242,7 +242,7 @@ export class PdfResources {
         if (!signal.aborted && !(code && ['FS_ABORTED', 'DOCUMENT_BUSY', 'DOCUMENT_SOURCE_CHANGED'].includes(code))) {
           const failedPage = typeof error.details?.failedPage === 'number' ? error.details.failedPage : page;
           const noPageImage = !!code && NO_PAGE_IMAGE_CODES.includes(code);
-          const recovery = noPageImage ? null : failedPage ? { file_path: current.source.sourcePath, view: 'image', pages: String(failedPage) } : { file_path: current.source.sourcePath };
+          const recovery = noPageImage ? null : failedPage ? { tool: 'read_image', file_path: current.source.sourcePath, pages: String(failedPage) } : { file_path: current.source.sourcePath };
           if (error === caught) error.details = { ...error.details, recovery, committedUnits: 0, retryClass: 'changed-request' };
           if (!code || isSourceFailure(code, error.reason)) await this.registry.locked(current.mount, state => {
             state.failures[key] = { unit: key, code: code ?? 'DOCUMENT_PARSE_FAILED', message: code && typeof error.message === 'string' ? error.message : 'Document parsing failed unexpectedly.', stage: error.stage ?? 'pdf-text', committedUnits: 0, recovery,

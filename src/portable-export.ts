@@ -199,7 +199,7 @@ export async function portableResource(
       ? await readEbookRaw(owner.registry, state, evidence.ebookEvidence, signal) : undefined)) as TableIR | undefined;
     if (!tableRaw?.data?.table_cells) continue;
     const marker = resource.lines[block.startLine - 1]!;
-    const context = /structure unverified|view="image"|visual only|image cells?|overlay/u.test(marker)
+    const context = /structure unverified|view="image"|read_image|visual only|image cells?|overlay/u.test(marker)
       ? marker.replace(/^\[table [^;]+; /u, '[table ') : undefined;
     const html = targetFormat === 'html' || !canRenderTableAsMarkdown(tableRaw);
     const body = html ? tableHtml(tableRaw) : tableMarkdown(tableRaw);

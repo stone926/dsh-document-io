@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { forkSession } from './session-fixture.js';
-import { parseReadRequest } from '../dist/host/request.js';
+import { parseImageRequest, parseReadRequest } from '../dist/host/request.js';
 import { validateExportOptions } from '../dist/export/plan.js';
 import { renderExportText } from '../dist/presentation/export.js';
 import { renderNavigation } from '../dist/presentation/navigation.js';
@@ -20,35 +20,36 @@ const createLoggedHost = (t, configOverrides = {}, attachmentConfig = {}) => ses
 test('unit text leaf resolves to sibling image, non-main leaves preserve unit, and conflict hints preserve valid options', () => {
   const caps = resolveAdapterCaps({});
 
-  const slideImg = parseReadRequest({ file_path: 'docio://deck.pptx/versions/1/slides/15/reading.txt', view: 'image@150' }, caps);
+  const slideImg = parseImageRequest({ file_path: 'docio://deck.pptx/versions/1/slides/15/reading.txt', dpi: 150 }, caps);
   assert.equal(slideImg.kind, 'document-image');
   assert.equal(slideImg.args.file_path, 'docio://deck.pptx/versions/1/slides/15/image.png');
   assert.equal(slideImg.dpi, 150);
 
-  const pageImg = parseReadRequest({ file_path: 'docio://paper.pdf/versions/2/pages/4/reading.txt', view: 'image' }, caps);
+  const pageImg = parseImageRequest({ file_path: 'docio://paper.pdf/versions/2/pages/4/reading.txt' }, caps);
   assert.equal(pageImg.kind, 'document-image');
   assert.equal(pageImg.args.file_path, 'docio://paper.pdf/versions/2/pages/4/image.png');
 
-  const sheetRangeImg = parseReadRequest({ file_path: 'docio://book.xlsx/versions/1/sheets/2/ranges/A1:B5/reading.txt', view: 'image' }, caps);
+  const sheetRangeImg = parseImageRequest({ file_path: 'docio://book.xlsx/versions/1/sheets/2/ranges/A1:B5/reading.txt' }, caps);
   assert.equal(sheetRangeImg.kind, 'document-image');
   assert.equal(sheetRangeImg.args.file_path, 'docio://book.xlsx/versions/1/sheets/2/ranges/A1:B5/image.png');
 
   assert.throws(
-    () => parseReadRequest({ file_path: 'docio://deck.pptx/versions/1/slides/15/notes.txt', view: 'image@120' }, caps),
+    () => parseImageRequest({ file_path: 'docio://deck.pptx/versions/1/slides/15/notes.txt', dpi: 120 }, caps),
     error => {
       assert.equal(error.code, 'INVALID_ARGS');
+      assert.match(error.message, /Try read_image/);
       assert.match(error.message, /"file_path":"docio:\/\/deck\.pptx\/versions\/1"/);
       assert.match(error.message, /"pages":"15"/);
-      assert.match(error.message, /"view":"image@120"/);
+      assert.match(error.message, /"dpi":120/);
       return true;
     },
   );
 
   assert.throws(
-    () => parseReadRequest({ file_path: 'docio://deck.pptx/versions/1/index.txt', view: 'image' }, caps),
+    () => parseImageRequest({ file_path: 'docio://deck.pptx/versions/1/index.txt' }, caps),
     error => {
       assert.equal(error.code, 'INVALID_ARGS');
-      assert.doesNotMatch(error.message, /Try read \{"file_path":"docio:\/\/deck\.pptx\/versions\/1","view":"image"\}/);
+      assert.doesNotMatch(error.message, /Try read_image \{"file_path":"docio:\/\/deck\.pptx\/versions\/1"\}/);
       assert.match(error.message, /selector/u);
       return true;
     },
@@ -62,8 +63,7 @@ test('unit text leaf resolves to sibling image, non-main leaves preserve unit, a
     () => validateExportOptions({
       format: 'csv',
       output: 'chosen.csv',
-      sheet: 'Data',
-      range: 'AA36:AB39',
+      range: 'Data!AA36:AB39',
       recalculate: true,
       evidence: 'audit-dir',
       isResourceUri: true,
@@ -74,8 +74,7 @@ test('unit text leaf resolves to sibling image, non-main leaves preserve unit, a
       assert.equal(error.code, 'INVALID_ARGS');
       assert.match(error.message, /"file_path":"docio:\/\/book\.xlsx\/versions\/1"/);
       assert.match(error.message, /"format":"csv"/);
-      assert.match(error.message, /"sheet":"Data"/);
-      assert.match(error.message, /"range":"AA36:AB39"/);
+      assert.match(error.message, /"range":"Data!AA36:AB39"/);
       assert.match(error.message, /"recalculate":true/);
       assert.match(error.message, /"output":"chosen\.csv"/);
       assert.match(error.message, /"evidence":"audit-dir"/);
@@ -338,7 +337,7 @@ test('page searches summarize sparse empty runs and suggest only a runnable batc
   };
   const first = await read({ limit: 4 });
   assert.match(first.text, /No extractable text on pages 1,3,5,7,9,11,13,15,17,19/u);
-  assert.match(first.text, /view="image", pages="1,3"/u);
+  assert.match(first.text, /read_image\(pages="1,3"\)/u);
   assert.doesNotMatch(first.text, /image read required|scan\/no-text|pages without text layer/u);
   const pages = '1,3,5,7,9,11,13,15,17,19';
   const query = { pages, find: 'absent' };
@@ -353,17 +352,18 @@ test('page searches summarize sparse empty runs and suggest only a runnable batc
   assert.equal(miss.text.match(/no extractable text/giu).length, 1);
   assert.ok(miss.text.includes('(No matches on pages ' + pages + ' of 19)'));
   assert.doesNotMatch(miss.text, /0 matching lines|End of selection|Source file_path/u);
-  const suggested = /view="image", pages="([^"]+)"/u.exec(miss.text)[1];
+  const suggested = /read_image\(pages="([^"]+)"\)/u.exec(miss.text)[1];
   assert.equal(suggested, '1,3');
-  await read({ view: 'image', pages: suggested });
+  const rendered = await callTool(agent, 'read_image', { file_path: 'many.pdf', pages: suggested });
+  assert.equal(rendered.res.isError, false, rendered.text);
   const remaining = await read(query);
-  assert.match(remaining.text, /view="image", pages="5,7"/u);
+  assert.match(remaining.text, /read_image\(pages="5,7"\)/u);
   const seen = await read({ pages: suggested, find: 'absent' });
   assert.match(seen.text, /page images already in context/u);
-  assert.doesNotMatch(seen.text, /view="image"/u);
+  assert.doesNotMatch(seen.text, /read_image\(/u);
   const outside = await read({ ...query, lines: '9-' });
   assert.match(outside.text, /No selected lines on pages/u);
-  assert.doesNotMatch(outside.text, /No matches|view="image"|Known losses/u);
+  assert.doesNotMatch(outside.text, /No matches|read_image\(|Known losses/u);
   const mixed = await read({ pages: '1-5', find: 'body' });
   assert.match(mixed.text, /view, 19 pages; base/u);
   assert.match(mixed.text, /\(Source pages\/2\)/u);
@@ -393,13 +393,13 @@ test('image context deduplication suppresses redundant image suggestions only fo
   const agentB = makeAgent('img-ctx-b');
 
   // 1. Low-DPI thumbnail (36 DPI < default 144 DPI) must NOT satisfy default render conditions.
-  const lowDpi = await callTool(agentA, 'read', { file_path: 'scans.pdf', view: 'image@36', pages: '2' });
+  const lowDpi = await callTool(agentA, 'read_image', { file_path: 'scans.pdf', dpi: 36, pages: '2' });
   assert.equal(lowDpi.res.isError, false, lowDpi.text);
   assert.ok(lowDpi.res.content.some(b => b.type === 'image'));
 
   const afterLowDpi = await callTool(agentA, 'read', { file_path: 'scans.pdf', pages: '2' });
   assert.equal(afterLowDpi.res.isError, false, afterLowDpi.text);
-  assert.match(afterLowDpi.text, /view="image", pages="2"/u);
+  assert.match(afterLowDpi.text, /read_image\(pages="2"\)/u);
 
   // 2. Policy stripping the image block must NOT count the image as visible.
   const strippedId = 'strip-image-call';
@@ -407,35 +407,35 @@ test('image context deduplication suppresses redundant image suggestions only fo
     content: [{ type: 'text', text: '<path>scans.pdf</path>\n<type>image</type>\n<content>\n(pdf page 2 of 4, rendered page, 100x100 px at 144 DPI; docio://scans.pdf/pages/2/image.png)\n</content>' }],
     isError: false,
   });
-  await callTool(agentA, 'read', { file_path: 'scans.pdf', view: 'image@144', pages: '2' }, { callId: strippedId });
+  await callTool(agentA, 'read_image', { file_path: 'scans.pdf', dpi: 144, pages: '2' }, { callId: strippedId });
   const afterStripped = await callTool(agentA, 'read', { file_path: 'scans.pdf', pages: '2' });
-  assert.match(afterStripped.text, /view="image", pages="2"/u);
+  assert.match(afterStripped.text, /read_image\(pages="2"\)/u);
 
   // 3. Full-DPI render delivered into context suppresses redundant suggestion for page 2,
   //    and whole-document note suggests only the unseen blank page 4.
-  const fullDpi = await callTool(agentA, 'read', { file_path: 'scans.pdf', view: 'image', pages: '2' });
+  const fullDpi = await callTool(agentA, 'read_image', { file_path: 'scans.pdf', pages: '2' });
   assert.equal(fullDpi.res.isError, false, fullDpi.text);
   assert.ok(fullDpi.res.content.some(b => b.type === 'image'));
 
   const page2AfterFull = await callTool(agentA, 'read', { file_path: 'scans.pdf', pages: '2' });
   assert.equal(page2AfterFull.res.isError, false, page2AfterFull.text);
   assert.match(page2AfterFull.text, /page image already in context\)/u);
-  assert.doesNotMatch(page2AfterFull.text, /view="image", pages="2"/u);
+  assert.doesNotMatch(page2AfterFull.text, /read_image\(pages="2"\)/u);
 
   const wholeAfterPage2 = await callTool(agentA, 'read', { file_path: 'scans.pdf' });
   assert.equal(wholeAfterPage2.res.isError, false, wholeAfterPage2.text);
-  assert.match(wholeAfterPage2.text, /No extractable text on pages 2,4 \(2 of 4\) - view="image", pages="4"\)/u);
+  assert.match(wholeAfterPage2.text, /No extractable text on pages 2,4 \(2 of 4\) - read_image\(pages="4"\)\)/u);
   assert.doesNotMatch(wholeAfterPage2.text, /Physical page 2 image/u);
 
   // 4. Explicit image request for page 2 still delivers the image on demand.
-  const explicitRepeat = await callTool(agentA, 'read', { file_path: 'scans.pdf', view: 'image', pages: '2' });
+  const explicitRepeat = await callTool(agentA, 'read_image', { file_path: 'scans.pdf', pages: '2' });
   assert.equal(explicitRepeat.res.isError, false, explicitRepeat.text);
   assert.ok(explicitRepeat.res.content.some(b => b.type === 'image'));
 
   // 5. Independent session B (even though page 2 image is cached on disk) still gets the suggestion!
   const bPage2 = await callTool(agentB, 'read', { file_path: 'scans.pdf', pages: '2' });
   assert.equal(bPage2.res.isError, false, bPage2.text);
-  assert.match(bPage2.text, /view="image", pages="2"/u);
+  assert.match(bPage2.text, /read_image\(pages="2"\)/u);
   assert.doesNotMatch(bPage2.text, /already in context/u);
 
   // 6. Compaction replacing the image messages restores the image suggestion for session A.
@@ -447,10 +447,10 @@ test('image context deduplication suppresses redundant image suggestions only fo
   );
   const afterCompact = await callTool(agentA, 'read', { file_path: 'scans.pdf', pages: '2' });
   assert.equal(afterCompact.res.isError, false, afterCompact.text);
-  assert.match(afterCompact.text, /view="image", pages="2"/u);
+  assert.match(afterCompact.text, /read_image\(pages="2"\)/u);
 
   // 7. Re-render page 2 on v1, then mutate file to v2 -> v1 image must NOT suppress v2 suggestion.
-  await callTool(agentA, 'read', { file_path: 'scans.pdf', view: 'image', pages: '2' });
+  await callTool(agentA, 'read_image', { file_path: 'scans.pdf', pages: '2' });
   await writeFile(pdfPath, pdfDocumentBytes([
     ['V2 Page one'],
     [],
@@ -458,5 +458,5 @@ test('image context deduplication suppresses redundant image suggestions only fo
   ]));
   const v2Page2 = await callTool(agentA, 'read', { file_path: 'scans.pdf', pages: '2' });
   assert.equal(v2Page2.res.isError, false, v2Page2.text);
-  assert.match(v2Page2.text, /view="image", pages="2"/u);
+  assert.match(v2Page2.text, /read_image\(pages="2"\)/u);
 });

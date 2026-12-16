@@ -88,6 +88,7 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
     showFormulaLegend: disclosure?.formulaLegend !== false && !shown.has(FORMULA_LEGEND_NOTE_CODE),
     visibleImageUnits: page ? undefined : disclosure?.visibleImageUnits,
     imageLimit: page ? undefined : disclosure?.imageLimit,
+    allowImageGuidance: page ? undefined : disclosure?.allowImageGuidance,
     units: visible });
   const picked = selectNotes(notes, pool.diagnostics, evidence.diagnosticsRoute, undefined, true, explore);
   for (const note of picked.notes) {
@@ -135,7 +136,7 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
     signal.throwIfAborted();
     const from = leaf.index === resume.start.leaf ? resume.start.line : 1;
     const lines: ViewLine[] = [];
-    for await (const projected of project(leaf, plan, from, limit, signal)) {
+    for await (const projected of project(leaf, plan, from, limit, signal, options.disclosure?.allowImageGuidance)) {
       const row = outputLine(projected, caps, leaf.kind === 'file');
       const size = numberedLineBytes(row);
       if (count >= limit || (count && bytes + size > target)) {
@@ -185,7 +186,8 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
       take -= size;
     }
     const notes = renderViewHints(hints, { visibleImageUnits: options.disclosure?.visibleImageUnits,
-      imageLimit: options.disclosure?.imageLimit }, options.disclosure?.seenNotice);
+      imageLimit: options.disclosure?.imageLimit,
+      allowImageGuidance: options.disclosure?.allowImageGuidance }, options.disclosure?.seenNotice);
     if (shown.has('layout')) notes.unshift('(' + WORD_LAYOUT_FIELD[0]!.toUpperCase() + WORD_LAYOUT_FIELD.slice(1) + ')');
     return {
       kind: 'docio-view', schemaVersion: 6, path, ...(source && { source }), ...options.notice,

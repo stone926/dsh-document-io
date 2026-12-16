@@ -15,19 +15,14 @@ test('non-vision route fails with MODEL_DOES_NOT_SUPPORT_IMAGES and valid capabi
   const h = await createHost(t, { modalities: ['text'] });
   await writeFile(join(h.directory, 'sample.pdf'), await makePdf(['Hello']));
 
-  for (const [tool, args] of [
-    ['read', { file_path: 'sample.pdf', view: 'image', pages: '1' }],
-    ['read_image', { file_path: 'sample.pdf', pages: '1' }],
-  ]) {
-    const res = await h.call(tool, args);
-    assert.equal(res.isError, true);
-    assert.equal(res.error.info.code, 'MODEL_DOES_NOT_SUPPORT_IMAGES');
-    assert.match(res.error.message, /does not accept images/);
-  }
+  const res = await h.call('read_image', { file_path: 'sample.pdf', pages: '1' });
+  assert.equal(res.isError, true);
+  assert.equal(res.error.info.code, 'MODEL_DOES_NOT_SUPPORT_IMAGES');
+  assert.match(res.error.message, /does not accept images/);
 
-  const readTool = h.ctx.tools.get('read', h.agent);
+  const imageTool = h.ctx.tools.get('read_image', h.agent);
   await assert.rejects(
-    readTool.execute({ file_path: 'sample.pdf', view: 'image', pages: '1' }, { agent: h.agent, signal: new AbortController().signal }),
+    imageTool.execute({ file_path: 'sample.pdf', pages: '1' }, { agent: h.agent, signal: new AbortController().signal }),
     error => {
       assert.equal(error.code, 'MODEL_DOES_NOT_SUPPORT_IMAGES');
       assert.equal(error.diagnosticDTO.category, 'capability');
@@ -44,26 +39,28 @@ test('presentCall, isConcurrencySafe, cross-tool argument guidance, and unavaila
   const imageTool = h.ctx.tools.get('read_image', h.agent);
   const exportTool = h.ctx.tools.get('export', h.agent);
 
-  assert.equal(readTool.isConcurrencySafe({ file_path: 'a.pdf', view: 'image@96', pages: '1-3' }), true);
+  assert.equal(readTool.isConcurrencySafe({ file_path: 'a.pdf', view: 'outline', pages: '1-3' }), true);
+  assert.equal(readTool.isConcurrencySafe({ file_path: 'a.pdf', view: 'image@96', pages: '1-3' }), false);
   assert.equal(readTool.isConcurrencySafe({ file_path: 'a.xlsx', range: 'Q1!A1:D10' }), true);
   assert.equal(readTool.isConcurrencySafe({}), false);
-  assert.equal(imageTool.isConcurrencySafe({ file_path: 'a.xlsx', sheet: 'Q1', dpi: 144 }), true);
+  assert.equal(imageTool.isConcurrencySafe({ file_path: 'a.xlsx', range: 'Q1', dpi: 144 }), true);
+  assert.equal(imageTool.isConcurrencySafe({ file_path: 'a.xlsx', range: ['Q1!A1:C5', 'Q2'] }), true);
   assert.equal(imageTool.isConcurrencySafe({}), false);
   assert.equal(exportTool.isConcurrencySafe({ file_path: 'a.xlsx', format: 'pdf' }), false);
 
-  assert.equal(readTool.presentCall({ file_path: 'a.pdf', view: 'image@96', pages: '1-3' }).title, 'Render a.pdf (pages 1-3, 96 DPI)');
   assert.equal(readTool.presentCall({ file_path: 'a.pdf', view: 'outline' }).title, 'Outline a.pdf');
   assert.equal(readTool.presentCall({ file_path: 'a.pdf', find: 'revenue' }).title, 'Search a.pdf for "revenue"');
   assert.equal(readTool.presentCall({ file_path: 'a.xlsx', range: 'Q1!A1:D10' }).title, 'Read a.xlsx (Q1!A1:D10)');
-  assert.equal(imageTool.presentCall({ file_path: 'a.xlsx', sheet: 'Q1', dpi: 144 }).title, 'Render a.xlsx (sheet "Q1", 144 DPI)');
+  assert.equal(imageTool.presentCall({ file_path: 'a.xlsx', range: 'Q1', dpi: 144 }).title, 'Render a.xlsx (Q1, 144 DPI)');
   assert.equal(exportTool.presentCall({ file_path: 'a.xlsx', format: 'pdf', recalculate: true }).title, 'Export a.xlsx as pdf (recalculated)');
 
   await writeFile(join(h.directory, 'a.pdf'), await makePdf(['Alpha']));
   for (const [args, expected] of [
-    [{ file_path: 'a.pdf', view: 'image' }, /applies only to read/],
+    [{ file_path: 'a.pdf', view: 'outline' }, /applies only to read/],
     [{ file_path: 'a.pdf', lines: '1-' }, /applies only to read/],
     [{ file_path: 'a.pdf', format: 'pdf' }, /applies only to export/],
     [{ file_path: 'a.pdf', page: 1 }, /Use pages="1"/],
+    [{ file_path: 'a.xlsx', sheet: 'Q1' }, /Unknown sheet argument\. Use range="Q1"/],
   ]) {
     const res = await h.call('read_image', args);
     assert.equal(res.isError, true);

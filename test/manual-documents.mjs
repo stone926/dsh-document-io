@@ -172,7 +172,7 @@ async function run() {
         metric.images = []; item.imageRefs = [];
         for (const page of pages) {
           const before = performance.now();
-          const result = await call('read', { file_path: item.path, view: 'image', pages: String(page) });
+          const result = await call('read_image', { file_path: item.path, pages: String(page) });
           const imageMetric = { page, outcome: result.isError ? errorCode(result) : 'ok', milliseconds: Math.round(performance.now() - before) };
           metric.images.push(imageMetric);
           if (!result.isError) {
@@ -196,9 +196,9 @@ async function run() {
         if (phase === 'continuation' && !item.read.value.window?.next) { metric.continuation = 'not-needed'; continue; }
         const before = performance.now();
         const continuation = new ContinuationTracker();
-        const args = phase === 'image' ? { file_path: item.path, view: 'image', pages: '1' }
+        const args = phase === 'image' ? { file_path: item.path, pages: '1' }
           : phase === 'continuation' ? continuation.next(item.read) : { file_path: item.path, lines: '1-', limit: 40 };
-        let result = await call('read', args);
+        let result = await call(phase === 'image' ? 'read_image' : 'read', args);
         metric[`${phase}Ms`] = Math.round(performance.now() - before); metric[phase] = result.isError ? errorCode(result) : 'ok';
         if (!result.isError) {
           metric[`${phase}OutputBytes`] = result.content.filter(block => block.type === 'text').reduce((total, block) => total + Buffer.byteLength(block.text), 0);
@@ -244,7 +244,7 @@ async function run() {
         const sheet = workbook?.sheets?.find(sheet => sheet.visibility === 'visible' || sheet.state === 'visible') ?? workbook?.sheets?.[0];
         if (sheet) {
           const before = performance.now();
-          const region = await call('read', { file_path: item.path, view: 'image', range: auditRange(sheet.name, 'A1:D8') });
+          const region = await call('read_image', { file_path: item.path, range: auditRange(sheet.name, 'A1:D8') });
           metric.rangeImage = region.isError ? errorCode(region) : 'ok'; metric.rangeImageMs = Math.round(performance.now() - before);
           if (!region.isError) {
             const ref = region.content.find(block => block.type === 'image').attachment;
@@ -264,7 +264,7 @@ async function run() {
     ].filter(Boolean);
     for (const item of [...new Set(safetyCases)]) {
       const before = performance.now();
-      const result = await call('read', { file_path: item.path, view: 'image', pages: '1' });
+      const result = await call('read_image', { file_path: item.path, pages: '1' });
       item.metrics.safetyProbe = result.isError ? errorCode(result) : 'unexpected-success';
       item.metrics.safetyProbeMs = Math.round(performance.now() - before);
       item.metrics.safetyProbeAttachmentCount = result.content.filter(block => block.type === 'image').length;

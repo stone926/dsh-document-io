@@ -282,7 +282,7 @@ test('live DocIO configuration reaches mounted tools and only renews changed dec
   await writeFile(join(h.directory, file), customCffAlphaPdf());
   const tool = name => h.ctx.tools.get(name, h.main);
   const originals = ['read', 'read_image', 'export'].map(tool);
-  const select = () => h.call('read', { file_path: file, pages: '1', view: 'image' });
+  const select = () => h.call('read_image', { file_path: file, pages: '1' });
   const first = await select();
   assert.equal(first.isError, false, JSON.stringify(first.error));
   const current = h.owner.effectiveConfig;
@@ -314,8 +314,13 @@ test('the DSH setting upgrades recovery versions while old offsets, search and e
     assert.equal(result.isError, false, JSON.stringify(result.error));
     return result;
   };
-  const imageArgs = { file_path: file, view: 'image@72', pages: '1' };
-  const initialImage = await read(imageArgs);
+  const readImage = async args => {
+    const result = await h.call('read_image', args);
+    assert.equal(result.isError, false, JSON.stringify(result.error));
+    return result;
+  };
+  const imageArgs = { file_path: file, dpi: 72, pages: '1' };
+  const initialImage = await readImage(imageArgs);
   const first = await read({ file_path: file, limit: 1 });
   assert.equal(first.value.source.version, 1);
   const alias = first.value.root;
@@ -335,7 +340,7 @@ test('the DSH setting upgrades recovery versions while old offsets, search and e
   assert.match(next.file_path, /\/versions\/2\/pages\/1\/reading\.txt$/u);
   assert.equal(next.find, 'α');
   assert.deepEqual((await read(next)).value.lines, selection.value.lines.slice(1));
-  const heuristicImage = await read(imageArgs);
+  const heuristicImage = await readImage(imageArgs);
   assert.equal(heuristicImage.value.source.version, 2);
   const initialAttachment = await h.attachments.readImage(initialImage.content[1].attachment);
   const heuristicAttachment = await h.attachments.readImage(heuristicImage.content[1].attachment);
@@ -404,7 +409,7 @@ test('Host workbook read, navigation and text exports use source content', async
   assert.equal(search.isError, false, JSON.stringify(search.error));
   assert.equal(search.value.kind, 'docio-search');
   for (const format of ['text', 'markdown', 'html', 'json', 'csv', 'tsv']) {
-    const exported = await h.call('export', { file_path: file, sheet: 'Data', range: 'A1:B2', format, output: `xlsx-${format}`, evidence: true });
+    const exported = await h.call('export', { file_path: file, range: 'Data!A1:B2', format, output: `xlsx-${format}`, evidence: true });
     assert.equal(exported.isError, false, JSON.stringify(exported.error));
     assert.equal(exported.value.source.format, 'xlsx');
     const body = await readFile(exported.value.directory.mainFile, 'utf8');
@@ -428,7 +433,7 @@ test('Host workbook read, navigation and text exports use source content', async
   await writeFile(join(h.directory, pdf), '%PDF-synthetic');
   const malformed = await h.call('read', { file_path: pdf });
   assert.equal(malformed.error.info.code, 'DOCUMENT_CORRUPT');
-  const raster = await h.call('read', { file_path: pdf, view: 'image', pages: '1' });
+  const raster = await h.call('read_image', { file_path: pdf, pages: '1' });
   assert.equal(raster.error.info.code, 'DOCUMENT_CORRUPT');
   const withImages = await h.call('export', { file_path: pdf, format: 'json', assets: true, output: 'pdf-pages' });
   assert.equal(withImages.error.info.code, 'DOCUMENT_CORRUPT');
@@ -511,7 +516,10 @@ test('real registry exposes workbook selection and propagates canonical identity
   assert.deepEqual(schema.parameters.properties.range.oneOf.map(option => option.type), ['string', 'array']);
   assert.deepEqual(Object.keys(schema.parameters.properties).sort(),
     ['context', 'file_path', 'find', 'limit', 'lines', 'pages', 'range', 'recalculate', 'resume', 'view']);
-  assert.equal(h.ctx.tools.getAll(h.main).find(tool => tool.name === 'read_image').parameters.properties.range.type, 'string');
+  assert.deepEqual(h.ctx.tools.getAll(h.main).find(tool => tool.name === 'read_image').parameters.properties.range.oneOf.map(option => option.type), ['string', 'array']);
+  assert.equal(h.ctx.tools.getAll(h.main).find(tool => tool.name === 'read_image').parameters.properties.sheet, undefined);
+  assert.equal(h.ctx.tools.getAll(h.main).find(tool => tool.name === 'export').parameters.properties.sheet, undefined);
+  assert.equal(h.ctx.tools.getAll(h.main).find(tool => tool.name === 'export').parameters.properties.range.type, 'string');
   const result = await h.call('read', { file_path: 'book.xlsx', range: "' 预算 A '!$a$1:$D$20" });
   assert.equal(result.isError, false, JSON.stringify(result.error));
   assert.deepEqual(received.selection, { sheet: ' 预算 A ', range: 'A1:D20' });
@@ -605,16 +613,19 @@ test('the scoped DSH prompt and schema advertise only accepted read selectors', 
   const prompts = sections.filter(part => part.name === 'tool:read');
   assert.equal(prompts.length, 1);
   const prompt = prompts[0].text;
-  assert.match(prompt, /read first.*PDF.*read\(file_path="report\.pdf"\)/u);
-  assert.doesNotMatch(prompt, /offset|lines|find|resume|docio|Next|versions/u);
+  assert.match(prompt, /Use read for text, structure and search/u);
+  assert.match(prompt, /Use read_image to inspect/u);
+  assert.match(prompt, /Use export to convert/u);
+  assert.doesNotMatch(prompt, /offset|resume|docio|Next|versions/u);
   const definition = tools.find(tool => tool.name === 'read');
   assert.ok(definition);
-  assert.match(definition.description, /^Read or search PDF/u);
+  assert.match(definition.description, /^Read or search text in PDF/u);
   assert.doesNotMatch(definition.description, /line-numbered|numbered lines|parenthesized|Next|docio|versions/u);
   assert.ok(!definition.description.includes(h.original('read').description));
   assert.deepEqual(definition.parameters.required, ['file_path']);
   assert.match(definition.parameters.properties.resume.description, /Next/u);
-  assert.match(definition.parameters.properties.view.description, /image@200/u);
+  assert.deepEqual(definition.parameters.properties.view.enum, ['text', 'outline']);
+  assert.equal(definition.parameters.properties.context.type, 'integer');
   assert.equal(definition.parameters.properties.find.oneOf.length, 3);
   const args = { file_path: 'unused.pdf' };
   for (const key of ['sheet', 'offset', 'pattern', 'regex', 'before', 'after', 'field', 'dpi']) {
@@ -622,10 +633,10 @@ test('the scoped DSH prompt and schema advertise only accepted read selectors', 
     assert.ok(result.isError, key);
     assert.match(result.error.message, new RegExp(key, 'u'));
   }
-  for (const view of ['image200', 'image@0', 'image@23', 'image@601', 'image@1.5', 'image@050', null]) {
+  for (const view of ['auto', 'image', 'image@200', 'image200', 'image@0', null]) {
     const error = await h.call('read', { ...args, view });
     assert.ok(error.isError, String(view));
-    assert.match(error.error.message, /view/u);
+    assert.match(error.error.message, /view|read_image/u);
   }
   assert.equal(h.calls(), 0);
 });
@@ -637,7 +648,7 @@ test('ordinary text is read by the view engine and produces a guarded edit obser
   const old = original.execute;
   original.execute = () => assert.fail('plain files must not dispatch to the native read definition');
   t.after(() => { original.execute = old; });
-  const args = { file_path: 'example.ts', find: { regex: '^let b' }, context: { before: 1 }, limit: 2 };
+  const args = { file_path: 'example.ts', find: { regex: '^let b' }, context: 1, limit: 2 };
   const result = await h.call('read', args);
   assert.equal(result.isError, false, JSON.stringify(result.error));
   assert.equal(result.value.kind, 'docio-view');
@@ -674,7 +685,7 @@ test('ordinary file selectors and Markdown headings preserve authored markup and
   assert.deepEqual(await read({ view: 'outline' }), [1, 4]);
   assert.deepEqual(await read({ find: '[page 7]' }), [2]);
   assert.deepEqual(await read({ find: { regex: '^$' } }), [3]);
-  assert.deepEqual(await read({ find: 'C++', context: { after: 2 } }), [6]);
+  assert.deepEqual(await read({ find: 'C++', context: 1 }), [5, 6]);
   assert.deepEqual(await read({ lines: '5-,1-2,5', find: { regex: 'page|^<' }, context: 3 }), [1, 2, 5, 6]);
   assert.deepEqual(await read({ lines: '10-' }), []);
   const absent = await h.call('read', { file_path: 'absent.txt' });
@@ -1070,7 +1081,7 @@ test('an exact agent-owned read is left intact instead of conflicting with its o
   assert.ok(h.ctx.tools.get('read', other) === native);
 });
 
-test('ordinary image delegation requires the current image entry in the model step', async t => {
+test('ordinary images require read_image and hide read_image hints when read_image is absent from the step', async t => {
   const h = await harness(t);
   await writeFile(join(h.directory, 'native.png'), PNG);
   const agent = h.main;
@@ -1078,12 +1089,16 @@ test('ordinary image delegation requires the current image entry in the model st
   const partial = ToolStep.capture({ getAll: () => [read] }, agent);
   const args = { file_path: 'native.png' };
   const blocked = await h.call('read', args, agent, partial);
-  assert.equal(blocked.error?.info?.code, 'DOCUMENT_BACKEND_UNAVAILABLE');
+  assert.equal(blocked.error?.info?.code, 'INVALID_ARGS');
+  assert.doesNotMatch(blocked.error.message, /Try read_image/);
   const step = ToolStep.capture(h.ctx.tools, agent);
-  assert.equal((await h.call('read', args, agent, step)).isError, false);
+  const redirected = await h.call('read', args, agent, step);
+  assert.equal(redirected.error?.info?.code, 'INVALID_ARGS');
+  assert.match(redirected.error.message, /Try read_image/);
+  assert.equal((await h.call('read_image', args, agent, step)).isError, false);
 });
 
-test('an image provider replacement revokes dependent read but preserves export admission', async t => {
+test('an image provider replacement revokes read_image while preserving read and export admission', async t => {
   const h = await harness(t);
   const key = {}, provider = createScope(h.ctx, key, { parent: h.presetKey });
   t.after(() => provider.dispose());
@@ -1092,10 +1107,11 @@ test('an image provider replacement revokes dependent read but preserves export 
   const agent = h.agent(key);
   await h.ctx.serial('agent/created', { agent });
   const toolStep = ToolStep.capture(h.ctx.tools, agent);
+  const readEntry = admittedEntries(h.ctx.tools, toolStep).get('read');
   const exported = admittedEntries(h.ctx.tools, toolStep).get('export');
   remove();
   remove = provider.ctx.tools.register({ ...h.original('read_image') });
-  assert.equal(admittedEntries(h.ctx.tools, toolStep).has('read'), false);
+  assert.ok(admittedEntries(h.ctx.tools, toolStep).get('read') === readEntry);
   assert.equal(admittedEntries(h.ctx.tools, toolStep).has('read_image'), false);
   assert.ok(admittedEntries(h.ctx.tools, toolStep).get('export') === exported);
 });
@@ -1190,9 +1206,20 @@ test('agent disposal during its own registration cannot publish a binding or con
   for (const name of ['read', 'read_image', 'export']) assert.equal(lookup.own(name, victim), undefined, `retired agent owns a ${name} registration`);
 });
 
-test('a descendant image restriction cannot be bypassed through the inherited read fallback', async t => {
-  const h = await harness(t);
+test('a descendant image restriction blocks image reads and suppresses read_image hints', async t => {
+  const h = await harness(t, {
+    async read() {
+      return {
+        viewId: 'dv_scan', lines: ['[page 1]', '[visual-only page]'], totalLines: 2,
+        locationKind: 'pdf-page',
+        alerts: [{ code: 'PDF_NO_NATIVE_TEXT', severity: 'warning', unit: { kind: 'page', index: 1 }, message: 'No text' }],
+        units: { kind: 'page', total: 1, spans: [{ unit: 1, startLine: 1, endLine: 2 }] },
+        warnings: [],
+      };
+    },
+  });
   await writeFile(join(h.directory, 'native.png'), PNG);
+  await writeFile(join(h.directory, 'scan.pdf'), '%PDF-scan');
   const child = h.agent(h.main);
   const policy = createScope(h.ctx, child);
   t.after(() => policy.dispose());
@@ -1202,7 +1229,15 @@ test('a descendant image restriction cannot be bypassed through the inherited re
   assert.ok(admittedEntries(h.ctx.tools, toolStep).has('read'));
   assert.equal(admittedEntries(h.ctx.tools, toolStep).has('read_image'), false);
   const result = await h.call('read', { file_path: 'native.png' }, child, toolStep);
-  assert.equal(result.error?.info?.code, 'DOCUMENT_BACKEND_UNAVAILABLE');
+  assert.equal(result.error?.info?.code, 'INVALID_ARGS');
+  assert.doesNotMatch(result.error.message, /Try read_image/);
+  const parentRead = await h.call('read', { file_path: 'scan.pdf', limit: 10 });
+  assert.equal(parentRead.isError, false, JSON.stringify(parentRead.error));
+  assert.match(parentRead.content[0].text, /read_image\(pages="1"\)/);
+  const scanRead = await h.call('read', { file_path: 'scan.pdf', limit: 10 }, child, toolStep);
+  assert.equal(scanRead.isError, false, JSON.stringify(scanRead.error));
+  assert.match(scanRead.content[0].text, /No extractable text on page 1/);
+  assert.doesNotMatch(scanRead.content[0].text, /read_image/);
 });
 
 test('host guards can deny a read after tool step capture', async t => {
@@ -1272,7 +1307,7 @@ test('ancestor tool unload/rebind removes revoked closures in root and descendan
 });
 
 const realBackendEnabled = Boolean(process.env.DSH_DOCUMENT_TEST_FIXTURES);
-test('optional range selector has a distinct native result and rejects mixed or incomplete selectors before backend work', async t => {
+test('optional range selector has a distinct native result and rejects mixed or legacy sheet selectors before backend work', async t => {
   let renders = 0;
   let lastSelection;
   const h = await harness(t, { async render({ selection, page }) {
@@ -1283,15 +1318,16 @@ test('optional range selector has a distinct native result and rejects mixed or 
   } });
   await writeFile(join(h.directory, 'book.xlsx'), 'synthetic');
   const schema = h.ctx.tools.getAll(h.main).find(tool => tool.name === 'read_image');
-  assert.ok(schema.parameters.properties.sheet && schema.parameters.properties.range);
-  for (const args of [{ range: 'A1:D2' }, { sheet: ' 预算 ', range: 'A1:D2', pages: '1' }, { sheet: ' 预算 ', range: 'A:A' }]) {
+  assert.equal(schema.parameters.properties.sheet, undefined);
+  assert.deepEqual(schema.parameters.properties.range.oneOf.map(o => o.type), ['string', 'array']);
+  for (const args of [{ range: "' 预算 '!A1:D2", pages: '1' }, { sheet: ' 预算 ', range: 'A1:D2' }, { range: 'A2:A1' }]) {
     assert.equal((await h.call('read_image', { file_path: 'book.xlsx', ...args })).isError, true);
   }
   assert.equal(renders, 0);
-  const wholeSheet = await h.call('read_image', { file_path: 'book.xlsx', sheet: ' 预算 ' });
+  const wholeSheet = await h.call('read_image', { file_path: 'book.xlsx', range: "' 预算 '" });
   assert.equal(wholeSheet.isError, false, JSON.stringify(wholeSheet.error));
   assert.deepEqual(lastSelection, { sheet: ' 预算 ' });
-  const result = await h.call('read_image', { file_path: 'book.xlsx', sheet: ' 预算 ', range: '$a$1:D2' });
+  const result = await h.call('read_image', { file_path: 'book.xlsx', range: "' 预算 '!$a$1:D2" });
   assert.equal(result.isError, false, JSON.stringify(result.error));
   assert.deepEqual(lastSelection, { sheet: ' 预算 ', range: 'A1:D2' });
   assert.equal(result.value.images[0].label.range, 'A1:D2');
@@ -1894,11 +1930,11 @@ test('native tool errors retain the curated backend diagnostic without exposing 
   assert.doesNotMatch(unknown.error.message, /private native source fragment/);
 });
 
-test('document image aliases have identical wire values, text and attachment metadata', async t => {
+test('document images render via read_image across formats while read rejects view="image" with a read_image hint', async t => {
   const h = await harness(t);
   const selections = [
     ['a.pdf', { pages: '1' }], ['a.docx', { pages: '1' }], ['a.pptx', { pages: '1' }],
-    ['a.xlsx', { sheet: 'Sheet', range: 'A1:D2' }], ['a.epub', {}],
+    ['a.xlsx', { range: 'Sheet!A1:D2' }], ['a.epub', {}],
   ];
   for (const [name, selectors] of selections) {
     await writeFile(join(h.directory, name), 'synthetic document');
@@ -1909,14 +1945,13 @@ test('document image aliases have identical wire values, text and attachment met
       file = book.value.root + '/figures/1/image.png';
     }
     const args = { file_path: file, ...selectors };
-    const read = await h.call('read', { ...(args.sheet ? { file_path: file, range: 'Sheet!A1:D2' } : args), view: 'image' });
-    const alias = await h.call('read_image', args);
-    assert.equal(read.isError, false, JSON.stringify(read.error));
-    assert.equal(alias.isError, false, JSON.stringify(alias.error));
-    assert.deepEqual(read.value, alias.value);
-    assert.deepEqual(read.content, alias.content);
-    assert.deepEqual(read.meta, alias.meta);
-    assert.equal(read.content[1].type, 'image');
-    assert.equal(read.meta.docio.resourceUri, read.value.images[0].resourceUri);
+    const rejected = await h.call('read', { ...args, view: 'image' });
+    assert.equal(rejected.isError, true);
+    assert.equal(rejected.error.info.code, 'INVALID_ARGS');
+    assert.match(rejected.error.message, /Try read_image/);
+    const image = await h.call('read_image', args);
+    assert.equal(image.isError, false, JSON.stringify(image.error));
+    assert.equal(image.content[1].type, 'image');
+    assert.equal(image.meta.docio.resourceUri, image.value.images[0].resourceUri);
   }
 });

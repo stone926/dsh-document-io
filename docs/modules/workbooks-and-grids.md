@@ -13,7 +13,7 @@
 - 原生 XLSX 在独立 Node Worker 线程（`xlsx-worker.ts`）中流式解压并解析 XML（`xlsx/xlsx-zip.ts` 对未设置 UTF-8 标志位的 ZIP 成员名同时提供可逆 `utf-8` / `gb18030` 名称别名），保留稀疏单元格记录、公式表达式与保存缓存、数字/日期格式、富文本与符号字体、合并区域、旧式与线程批注、活跃 `autoFilter` 筛选条件、`dataValidations` 与 `conditionalFormatting` 规则、结构化表格（`tablePart`）与数据透视表元数据（`pivotTablePart` + `pivotCacheDefinition`，由 `xlsx/xlsx-structured-metadata.ts` 解析，正文仅输出单行摘要并辅助 `grid.ts` 精确锁定表头行，数据验证与条件格式沉淀至工作表 `meta/sheets/<N>/report.json`、`meta/sheets/<N>/ir.json` 与单格 `meta/sheets/<N>/cells/<A1>.json`）、DrawingML 形状/锚点图片/嵌入式图表与 SmartArt（`xlsx/xlsx-drawings.ts` 经共享 `office/ooxml-charts.ts` 与 `office/ooxml-diagrams.ts` 提取 `xl/charts/chart*.xml` 与现代 `chartEx` 的标题、图表类型、坐标轴单位、格式化缓存系列数据或无缓存时的工作簿单元格回退数据，以及 SmartArt `data*.xml` / `drawing*.xml` 回退大纲、节点图片统计与 Mermaid，并在标头附带快速看图路由），Excel 365 单元格内嵌图片（`xlsx/xlsx-rich-images.ts` 经 `xl/metadata.xml` 与 `xl/richData/` 映射）与工作表浮动原图（直接注册为 `sheets/<N>/figures/<k>/image.png` 无损直读），以及工作表 `<oleObject>` 嵌入的 Office/PDF 文档（经共享 `office/embedded-document-payload.ts` 提取并挂载至 `<workbook>/embedded/<name>`，同时在正文与 `embedded/index.txt` 和 `meta/report.json` 暴露入口）。非内置 `definedNames` 完整收录进工作簿 `index.txt`。旧式 `.xls` 经 `ctx.officeKit` 归一化为 XLSX 后共用同一解析器。
 - 核心容量预算取自宿主 `Config`（`maxInputBytes`、`maxArchiveEntries`、`maxUncompressedBytes`、`maxNestingDepth`、`maxRangeCells`、`maxArtifactBytes`、`readMaxLineLength`、`maxImageBytes`、`maxImagePixels`、`maxEmbeddedDepth`）。
 - 样式与共享字符串严格按工作簿 OPC 关系解析；默认展开可见工作表，显式表名可选中隐藏表，闭合 A1 `range` 受 Excel 边界（`XFD1048576`）与 `maxRangeCells` 约束。
-- `range="*"` 搜索在同一个解析任务内展开可见、`hidden` 和 `veryHidden` 工作表，归一化、ZIP 读取与共享字符串解析由整批共用。OOXML 图表页保留目录位置。`xlsx/xlsx-projections.ts` 按工作表划分单表证据，其他表仅以目录记录出现。`xlsx/workbook-resources.ts` 在同一次注册表写入中发布各表的正文、网格、JSON、源映射和诊断，`xlsx/workbook-evidence.ts` 在该批次复用相同的目录记录文件。图表的单表公式回退范围与显式选表一致。
+- `range="*"` 在同一个解析任务内展开可见、`hidden` 和 `veryHidden` 非图表工作表（`read` 的正文、搜索及 `read_image` 均支持），归一化、ZIP 读取与共享字符串解析由整批共用。OOXML 图表页保留目录位置。`xlsx/xlsx-projections.ts` 按工作表划分单表证据，其他表仅以目录记录出现。`xlsx/workbook-resources.ts` 在同一次注册表写入中发布各表的正文、网格、JSON、源映射和诊断，`xlsx/workbook-evidence.ts` 在该批次复用相同的目录记录文件。图表的单表公式回退范围与显式选表一致。隐藏表在单元标题中标明 `[hidden]` 或 `[veryHidden]`。
 
 ## 正文投影、文档表格与资源路由
 
@@ -23,7 +23,7 @@
 - [xlsx-drawings.ts](../../src/xlsx/xlsx-drawings.ts) 分别记录绘图锚点 `range` 和可选的 `previewRange`。两格锚点按实际矩形生成图片地址。单格锚点依据 DrawingML 尺寸和偏移量，按 96 DPI、64×20 像素的名义单元格及一格边距计算估算预览区。显示时标为 `estimated preview`，选区相交检查与位置记录仍使用原始锚点。预览地址受工作表范围读图开关、表格边界和单元格数量预算约束。图片已有 `figureRoute` 时在图片清单中直接显示资源路径。
 - 系列数据完整的图表在标题行给出 `sheets/<N>/charts/<K>/grid.txt`。闭合选区的图表地址包含 `ranges/<A1>:<B2>/`，序号对应该选区中的绘图顺序。[workbook-resource-detail.ts](../../src/xlsx/workbook-resource-detail.ts) 从冻结的单表证据读取系列。[office-chart-grid.ts](../../src/office/office-chart-grid.ts) 将列名与数据行投影为 `TableIR`，使用表格阅读与导出的同一套单元格处理函数。
 
-- `read.range` 支持表名、`Sales!$B$2:$F$18`、`'Q 1'!C:C`、`'O''Brien'!2:8` 及数组。可与单元格混淆的表名用单引号表示。省略表名的地址按工作表 URI 或唯一可见 worksheet 解析，多候选时返回表名提示。
+- `read.range` 与 `read_image.range` 支持表名、`Sales!$B$2:$F$18`、`'Q 1'!C:C`、`'O''Brien'!2:8`、数组及 `"*"`；`export.range` 支持单个表名或区域字符串。可与单元格混淆的表名用单引号表示。省略表名的地址按工作表 URI 或唯一可见 worksheet 解析，多候选时返回表名提示。
 - `workbook_inventory` 按需检查行列范围。`parseWorksheet` 的坐标扫描覆盖值、公式、内联文本、合并区域和链接。批注与绘图的位置也计入边界。`xlsx/xlsx-areas.ts` 按相交的记录确定开放维度的起止坐标，空选区以首个坐标生成空范围读数。确定的区域使用闭合 A1 资源路由。
 - 文本与图像选择按工作簿顺序取表，同表内按请求顺序取区。相同选区归并一次，独立矩形合计面积受 `maxRangeCells` 约束。`range` 在每张表内使用原始 A1 坐标，`lines` 在各个工作表或选区的阅读叶内解释。`view/search-projection.ts` 将单元格记录拆为值、公式、批注和链接片段，各片段带单元格位置。带筛选的分组窗口保留整行及首个命中字段，合并跨入提示按原选区显示。
 

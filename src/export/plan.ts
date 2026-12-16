@@ -22,7 +22,6 @@ export interface ExportRequestInput {
   format?: unknown;
   output?: unknown;
   pages?: unknown;
-  sheet?: unknown;
   range?: unknown;
   dpi?: unknown;
   recalculate?: unknown;
@@ -182,30 +181,34 @@ export function validateExportOptions(input: ExportRequestInput): { format: Expo
     invalid(`recalculate cannot be combined with ${format} exports`);
   }
 
+  if (input.range !== undefined) {
+    if (typeof input.range !== 'string' || !input.range.trim()) {
+      invalid('range must be a single worksheet or area string, e.g. Sales or Sales!A1:F20');
+    }
+    if (input.range.trim() === '*') {
+      invalid('range="*" is not supported by export; omit range to export the whole workbook or pass a single worksheet or area');
+    }
+  }
   if (input.pages !== undefined && TABLE_EXPORT_FORMATS.has(format)) {
     invalid('pages cannot be combined with csv or tsv exports');
   }
-  if (input.pages !== undefined && (input.sheet !== undefined || input.range !== undefined)) {
-    invalid('pages and sheet/range are mutually exclusive');
+  if (input.pages !== undefined && input.range !== undefined) {
+    invalid('pages and range are mutually exclusive');
   }
   const pdfSelection = format === 'pdf' && (input.sourceFormat ?? input.hintFormat) === 'pdf';
-  if (isOfficeConversionFormat(format) && ((!pdfSelection && input.pages !== undefined) || input.sheet !== undefined || input.range !== undefined)) {
-    invalid(`${format} conversion exports the entire document and cannot be combined with pages, sheet, or range`);
+  if (isOfficeConversionFormat(format) && ((!pdfSelection && input.pages !== undefined) || input.range !== undefined)) {
+    invalid(`${format} conversion exports the entire document and cannot be combined with pages or range`);
   }
-  if ((format === 'original' || format === 'xml') && (input.pages !== undefined || input.sheet !== undefined || input.range !== undefined)) {
-    invalid(`${format} export cannot be combined with pages, sheet, or range`);
+  if ((format === 'original' || format === 'xml') && (input.pages !== undefined || input.range !== undefined)) {
+    invalid(`${format} export cannot be combined with pages or range`);
   }
-  if (input.isResourceUri && input.nodeLevel !== 'A' && (input.pages !== undefined || input.sheet !== undefined || input.range !== undefined)) {
-    const selector = input.pages !== undefined ? 'pages' : input.sheet !== undefined ? 'sheet' : 'range';
+  if (input.isResourceUri && input.nodeLevel !== 'A' && (input.pages !== undefined || input.range !== undefined)) {
+    const selector = input.pages !== undefined ? 'pages' : 'range';
     const noun = input.nodeLevel === 'B' ? 'unit' : 'leaf';
     const reason = `${selector} cannot be combined with a ${noun} URI`;
-    if (input.range !== undefined && input.sheet === undefined) {
-      invalid(reason + '. Pass both sheet and range on the document root');
-    }
     if (input.rootUri) {
       const suggested: Record<string, unknown> = { file_path: input.rootUri, format };
       if (typeof input.pages === 'string' && input.pages.trim()) suggested.pages = input.pages;
-      if (typeof input.sheet === 'string' && input.sheet.length > 0) suggested.sheet = input.sheet;
       if (typeof input.range === 'string' && input.range.trim()) suggested.range = input.range;
       if (input.dpi !== undefined) suggested.dpi = input.dpi;
       if (typeof input.recalculate === 'boolean') suggested.recalculate = input.recalculate;
@@ -218,6 +221,9 @@ export function validateExportOptions(input: ExportRequestInput): { format: Expo
   }
 
   if (input.sourceFormat) {
+    if (input.range !== undefined && !isWorkbookFormat(input.sourceFormat)) {
+      invalid('range applies only to XLS and XLSX workbooks');
+    }
     if (input.recalculate !== undefined && !isWorkbookFormat(input.sourceFormat)) {
       invalid('recalculate applies only to XLS and XLSX workbooks');
     }

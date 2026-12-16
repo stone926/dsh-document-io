@@ -79,7 +79,7 @@ test('pages handles ordered text leaves, multi-page images, dpi validation and c
   assert.match(multiText.value.groups[1].file_path, /\/versions\/1\/pages\/2\/reading\.txt$/);
   assert.equal(multiText.value.window.next, null);
 
-  for (const [tool, extra] of [['read', {}], ['read', { view: 'image' }], ['read_image', {}], ['export', { format: 'png' }]]) {
+  for (const [tool, extra] of [['read', {}], ['read_image', {}], ['export', { format: 'png' }]]) {
     const bad = await h.call(tool, { file_path: 'multi.pdf', ...extra, pages: 'all' });
     assert.equal(bad.isError, true, tool);
     assert.match(bad.error.message, /pages.*1-/u);
@@ -97,9 +97,9 @@ test('pages handles ordered text leaves, multi-page images, dpi validation and c
   const missingPage = await h.call('read', { file_path: 'multi.pdf', pages: '1,9', limit: 1 });
   assert.equal(missingPage.isError, true);
   assert.match(missingPage.error.message, /page.*1.*3/i);
-  const crossPage = await h.call('read', { file_path: 'multi.pdf', pages: '3,1-2,3', find: { regex: 'beta' }, context: { after: 4 } });
+  const crossPage = await h.call('read', { file_path: 'multi.pdf', pages: '3,1-2,3', find: { regex: 'beta' }, context: 4 });
   assert.equal(crossPage.isError, false, JSON.stringify(crossPage.error));
-  assert.deepEqual(crossPage.value.groups.flatMap(group => group.lines.map(line => line.text)), ['Page two beta']);
+  assert.deepEqual(crossPage.value.groups.flatMap(group => group.lines.map(line => line.text)), ['[page 2]', 'Page two beta']);
   const outline = await h.call('read', { file_path: 'multi.pdf', pages: '2-', view: 'outline' });
   assert.deepEqual(outline.value.groups.map(group => group.lines[0].text), ['[page 2] Page two beta', '[page 3] Page three gamma']);
 
@@ -187,7 +187,12 @@ test('multi-sheet views respect workbook order, field boundaries, revisions and 
   assert.equal(all.value.groups.length, 2);
   assert.match(all.value.groups[1].file_path, /sheets\/2\/reading.txt$/);
   assert.match(all.value.groups[1].lines[0].text, /A1=99/);
-  assert.equal((await h.call('read', { file_path, range: '*' })).isError, true);
+  const allBody = await h.call('read', { file_path, range: '*' });
+  assert.equal(allBody.isError, false, JSON.stringify(allBody.error));
+  assert.equal(allBody.value.groups.length, 2);
+  assert.equal(allBody.value.groups[1].part.visibility, 'hidden');
+  assert.match(allBody.content[0].text, /sheet 2 of 2 "Hidden" \[hidden\]/u);
+  assert.match(allBody.content[0].text, /A1=99/u);
   const noCross = await h.call('read', { ...args, find: { regex: '5.*A1' } });
   assert.deepEqual(noCross.value.groups.flatMap(group => group.lines), []);
   assert.equal((await h.call('read', { ...args, range: ['Sheet1', 'Unknown'], limit: 1 })).isError, true);
@@ -206,7 +211,7 @@ test('multi-page and whole-document PDF rendering returns ordered images, honors
   const h = await hostHarness(t, { attachmentConfig: { maxImagesPerMessage: 4 } });
   await writeFile(join(h.directory, 'four.pdf'), await makePdf(['One', 'Two', 'Three', 'Four']));
 
-  const all = await h.call('read', { file_path: 'four.pdf', view: 'image' });
+  const all = await h.call('read_image', { file_path: 'four.pdf' });
   assert.equal(all.isError, false, JSON.stringify(all.error));
   assert.equal(all.value.kind, 'docio-image');
   assert.equal(all.value.images.length, 4);
@@ -222,7 +227,7 @@ test('multi-page and whole-document PDF rendering returns ordered images, honors
   assert.equal(readBaseSchema.oneOf.filter(branch => !validateJsonSchemaValue(branch, all.value).length).length, 1);
   assertDocioRead(all.value);
 
-  const sparse = await h.call('read', { file_path: 'four.pdf', pages: '-1,3-', view: 'image@73' });
+  const sparse = await h.call('read_image', { file_path: 'four.pdf', pages: '-1,3-', dpi: 73 });
   assert.equal(sparse.isError, false, JSON.stringify(sparse.error));
   assert.deepEqual(sparse.value.images.map(item => item.label.index), [1, 3, 4]);
   const subsetLowDpi = await h.call('read_image', { file_path: 'four.pdf', pages: '2,4', dpi: 72 });
@@ -367,7 +372,7 @@ test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with m
   assert.equal(memoLowDpi.value.images.length, 2);
   assert.ok(memoLowDpi.value.images[0].image.width < memoAll.value.images[0].image.width);
 
-  const sheetFragments = await h.call('read_image', { file_path: 'book.xlsx', sheet: 'Sheet1' });
+  const sheetFragments = await h.call('read_image', { file_path: 'book.xlsx', range: 'Sheet1' });
   assert.equal(sheetFragments.isError, false, JSON.stringify(sheetFragments.error));
   assert.equal(sheetFragments.value.images.length, 2);
   assert.match(sheetFragments.content[0].text, /across 1 sheet at/);
@@ -375,22 +380,27 @@ test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with m
   assert.match(sheetFragments.content[0].text, /Fonts not installed and substituted: Aptos\)/);
   assert.match(sheetFragments.content[1].text, /sheet "Sheet1" range A1:H20/);
 
-  const hiddenSheet = await h.call('read_image', { file_path: 'book.xlsx', sheet: 'Hidden' });
+  const hiddenSheet = await h.call('read_image', { file_path: 'book.xlsx', range: 'Hidden' });
   assert.equal(hiddenSheet.isError, false, JSON.stringify(hiddenSheet.error));
   assert.equal(hiddenSheet.value.images.length, 1);
   assert.ok(hiddenSheet.value.notes.some(note => note.code === 'WORKSHEET_HIDDEN_CONTENT'));
 
-  const regions = await h.call('read', { file_path: 'book.xlsx', view: 'image@122',
+  const allWithHidden = await h.call('read_image', { file_path: 'book.xlsx', range: '*', dpi: 122 });
+  assert.equal(allWithHidden.isError, false, JSON.stringify(allWithHidden.error));
+  assert.deepEqual(allWithHidden.value.images.map(item => item.label.sheet), ['Sheet1', 'Sheet1', 'Hidden']);
+  assert.ok(allWithHidden.value.notes.some(note => note.code === 'WORKSHEET_HIDDEN_CONTENT' && note.params.sheet === 'Hidden'));
+
+  const regions = await h.call('read_image', { file_path: 'book.xlsx', dpi: 122,
     range: ['Hidden', 'Sheet1!B:B', 'Sheet1!A1'] });
   assert.equal(regions.isError, false, JSON.stringify(regions.error));
   assert.deepEqual(regions.value.images.map(item => item.label.sheet), ['Sheet1', 'Sheet1', 'Hidden']);
   assert.match(regions.content[0].text, /3 images across 2 sheets at 122 DPI/);
   assert.ok(regions.value.notes.some(note => note.code === 'WORKSHEET_HIDDEN_CONTENT' && note.params.sheet === 'Hidden'));
   assert.match(regions.content[0].text, /Sheet "Hidden" is hidden in the source workbook/u);
-  const scoped = await h.call('read', { file_path: 'docio://book.xlsx/sheets/1', view: 'image@122', range: 'A:A' });
+  const scoped = await h.call('read_image', { file_path: 'docio://book.xlsx/sheets/1', dpi: 122, range: 'A:A' });
   assert.equal(scoped.isError, false, JSON.stringify(scoped.error));
   assert.equal(scoped.value.images[0].resourceUri, regions.value.images[1].resourceUri);
-  const named = await h.call('read', { file_path: 'docio://book.xlsx/sheets/Hidden', view: 'image@122', range: 'A:A' });
+  const named = await h.call('read_image', { file_path: 'docio://book.xlsx/sheets/Hidden', dpi: 122, range: 'A:A' });
   assert.equal(named.isError, false, JSON.stringify(named.error));
   assert.equal(named.value.images[0].label.sheet, 'Hidden');
 
@@ -500,11 +510,17 @@ test('export converts Office documents, recalculates workbooks, validates output
   assert.equal(recalcPdf.isError, false, JSON.stringify(recalcPdf.error));
   assert.deepEqual(await readFile(recalcPdf.value.file.path), recalculatedPdf);
 
-  const recalcCsv = await h.call('export', { file_path: 'budget.xlsx', format: 'csv', sheet: 'Sheet1', recalculate: true, output: 'budget.csv' });
+  const recalcCsv = await h.call('export', { file_path: 'budget.xlsx', format: 'csv', range: 'Sheet1', recalculate: true, output: 'budget.csv' });
   assert.equal(recalcCsv.isError, false, JSON.stringify(recalcCsv.error));
   const csvBody = await readFile(recalcCsv.value.file.path, 'utf8');
   assert.match(csvBody, /(?:^|,)20(?:\r?\n|$)/);
   assert.doesNotMatch(csvBody, /=A1\*4/);
+  const colCsv = await h.call('export', { file_path: 'budget.xlsx', format: 'csv', range: 'Sheet1!B:B', output: 'budget-col.csv' });
+  assert.equal(colCsv.isError, false, JSON.stringify(colCsv.error));
+  assert.match(await readFile(colCsv.value.file.path, 'utf8'), /=A1\*4/);
+  const wildExport = await h.call('export', { file_path: 'budget.xlsx', format: 'csv', range: '*', output: 'budget-all.csv' });
+  assert.equal(wildExport.isError, true);
+  assert.equal(wildExport.error.info.code, 'INVALID_ARGS');
 
   const pdfDpiPng = await h.call('export', { file_path: 'plain.pdf', format: 'png', pages: '1', dpi: 72, output: 'out-png-72' });
   assert.equal(pdfDpiPng.isError, false, JSON.stringify(pdfDpiPng.error));

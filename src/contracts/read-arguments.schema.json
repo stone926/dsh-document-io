@@ -6,7 +6,11 @@
       "type": "string"
     },
     "view": {
-      "type": "string"
+      "type": "string",
+      "enum": [
+        "text",
+        "outline"
+      ]
     },
     "pages": {
       "type": "string"
@@ -80,23 +84,7 @@
       ]
     },
     "context": {
-      "oneOf": [
-        {
-          "type": "integer"
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "before": {
-              "type": "integer"
-            },
-            "after": {
-              "type": "integer"
-            }
-          }
-        }
-      ]
+      "type": "integer"
     },
     "limit": {
       "type": "integer"

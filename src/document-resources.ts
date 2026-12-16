@@ -488,7 +488,7 @@ export class DocumentResources {
   ): Promise<Value> {
     const { args } = bound;
     if (isEbook(args.format) && args.page !== undefined) fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks use reading order and line windows, without fixed physical pages. Omit pages and continue with lines or limit.');
-    if (args.page !== undefined && args.format !== 'pdf' && !isPresentation(args.format) && !isWord(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no reliable physical page text mapping; use view="image" with pages.');
+    if (args.page !== undefined && args.format !== 'pdf' && !isPresentation(args.format) && !isWord(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no reliable physical page text mapping; use read_image with pages.');
     let state = bound.state;
     const workbook = isWorkbook(state.format);
     if (args.recalculate !== undefined && !workbook) {

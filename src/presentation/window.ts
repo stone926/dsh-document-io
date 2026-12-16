@@ -125,6 +125,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       first: offset, last, units, part, showDocument: showNotes, showFormulaLegend,
       visibleImageUnits: options.disclosure?.visibleImageUnits,
       imageLimit: options.disclosure?.imageLimit,
+      allowImageGuidance: options.disclosure?.allowImageGuidance,
     });
     const eligibleRelated = relatedInWindow(
       candidate.references, offset, last, options.disclosure?.visibleImageRoutes,

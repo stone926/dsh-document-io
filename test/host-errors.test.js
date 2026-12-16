@@ -96,25 +96,26 @@ async function rejection(promise) {
 }
 
 test('a recovery call is the hint only when it differs from the failed call and is not a range error', () => {
-  const recovery = { file_path: 'C:/work/a.pdf', page: 3, view: 'image' };
-  assert.equal(errorHint(facts({ recovery })), ' Try read {"file_path":"C:/work/a.pdf","page":3,"view":"image"}');
-  const differing = { args: { file_path: 'C:/work/a.pdf', page: 3 } };
+  const recovery = { file_path: 'C:/work/a.pdf', pages: '3' };
+  assert.equal(errorHint(facts({ recovery, recoveryTool: 'read_image' })), ' Try read_image {"file_path":"C:/work/a.pdf","pages":"3"}');
+  assert.equal(errorHint(facts({ recovery, recoveryTool: 'read_image', failedCall: { args: { file_path: 'C:/work/a.pdf' }, tool: 'read', allowImageGuidance: false } })), '');
+  const differing = { args: { file_path: 'C:/work/a.pdf', pages: '3' }, tool: 'read' };
   assert.equal(
-    errorHint(facts({ recovery, failedCall: differing })),
-    ' Try read {"file_path":"C:/work/a.pdf","page":3,"view":"image"}',
+    errorHint(facts({ recovery, recoveryTool: 'read_image', failedCall: differing })),
+    ' Try read_image {"file_path":"C:/work/a.pdf","pages":"3"}',
   );
-  const repeated = { args: { file_path: 'C:/work/a.pdf', page: 3, view: 'image', limit: 5 } };
-  assert.equal(errorHint(facts({ recovery, failedCall: repeated })), '');
-  const relative = { args: { file_path: 'a.pdf', page: 3, view: 'image' }, sourcePath: 'C:/work/a.pdf' };
-  assert.equal(errorHint(facts({ recovery, failedCall: relative })), '');
+  const repeated = { args: { file_path: 'C:/work/a.pdf', pages: '3', dpi: 144 }, tool: 'read_image' };
+  assert.equal(errorHint(facts({ recovery, recoveryTool: 'read_image', failedCall: repeated })), '');
+  const relative = { args: { file_path: 'a.pdf', pages: '3' }, sourcePath: 'C:/work/a.pdf', tool: 'read_image' };
+  assert.equal(errorHint(facts({ recovery, recoveryTool: 'read_image', failedCall: relative })), '');
   const whole = { file_path: 'C:/work/a.pdf' };
   const windowed = { args: { file_path: 'C:/work/a.pdf', lines: '9-' } };
   assert.equal(errorHint(facts({ recovery: whole, failedCall: windowed })), '');
-  assert.equal(errorHint(facts({ recovery: { ...whole, view: 'auto' }, failedCall: { args: whole } })), '');
+  assert.equal(errorHint(facts({ recovery: { ...whole, view: 'text' }, failedCall: { args: whole } })), '');
   const leaf = { args: { file_path: 'docio://a.pdf/pages/3/reading.txt' }, sourcePath: 'C:/work/a.pdf' };
   assert.equal(errorHint(facts({ recovery: whole, failedCall: leaf })), ' Try read {"file_path":"C:/work/a.pdf"}');
   for (const code of ['DOCUMENT_PAGE_OUT_OF_RANGE', 'DOCUMENT_INVALID_ARGUMENT', 'INVALID_ARGS']) {
-    assert.equal(errorHint(facts({ code, category: 'input', recovery })), '', code);
+    assert.equal(errorHint(facts({ code, category: 'input', recovery, recoveryTool: 'read_image' })), '', code);
   }
 });
 
@@ -140,15 +141,15 @@ test('hint selection takes the first applicable class: recovery, retry, user act
 });
 
 test('a timeout names only the selectors that make a text read of the format smaller', () => {
-  const timeout = (format, args) => errorHint(facts({ code: 'DOCUMENT_TIMEOUT', failedCall: { args, format } }));
+  const timeout = (format, args, tool = 'read') => errorHint(facts({ code: 'DOCUMENT_TIMEOUT', failedCall: { args, format, tool } }));
   const smaller = selectors => ` Retry, or select a smaller part with ${selectors}`;
   assert.equal(timeout('pdf', { file_path: 'a.pdf' }), smaller('pages'));
   assert.equal(timeout('pdf', { file_path: 'a.pdf', pages: '3' }), RETRY_SAME);
-  assert.equal(timeout('pdf', { file_path: 'a.pdf', view: 'image' }), RETRY_SAME);
+  assert.equal(timeout('pdf', { file_path: 'a.pdf' }, 'read_image'), RETRY_SAME);
   assert.equal(timeout('pdf', { file_path: 'docio://a.pdf/reading.txt' }), RETRY_SAME);
   for (const format of ['xlsx', 'xls']) {
     assert.equal(timeout(format, { file_path: 'a.xlsx' }), smaller('range'));
-    assert.equal(timeout(format, { file_path: 'a.xlsx', view: 'image@144' }), RETRY_SAME);
+    assert.equal(timeout(format, { file_path: 'a.xlsx', dpi: 144 }, 'read_image'), RETRY_SAME);
     assert.equal(timeout(format, { file_path: 'a.xlsx', range: 'Data!A1:B2' }), RETRY_SAME);
   }
   for (const format of ['doc', 'docx', 'ppt', 'pptx', 'epub', 'mobi', 'azw3', 'unknown', undefined]) {
@@ -357,7 +358,7 @@ test('cancellation and offset errors keep their host filesystem codes', () => {
 });
 
 test('service errors with a document code keep their structure and lose it from the message', () => {
-  const recovery = { file_path: 'C:/work/a.pdf', view: 'image', page: 2 };
+  const recovery = { tool: 'read_image', file_path: 'C:/work/a.pdf', page: 2 };
   const service = new DocumentError('DOCUMENT_PARSE_FAILED', 'Page text extraction failed.', {
     stage: 'pdf-text',
     reason: 'page-failed',
@@ -367,17 +368,18 @@ test('service errors with a document code keep their structure and lose it from 
     failedPage: 2,
     recovery,
   });
-  const read = toHostError(service, { args: { file_path: 'C:/work/a.pdf' } });
+  const read = toHostError(service, { args: { file_path: 'C:/work/a.pdf' }, tool: 'read' });
   assert.ok(read instanceof HostDocumentError);
   assert.equal(read.cause, service);
-  const call = '{"file_path":"C:/work/a.pdf","pages":"2","view":"image"}';
-  assert.equal(read.message, `Page text extraction failed. Try read ${call}`);
+  const call = '{"file_path":"C:/work/a.pdf","pages":"2"}';
+  assert.equal(read.message, `Page text extraction failed. Try read_image ${call}`);
   assert.equal(read.stage, 'pdf-text');
   assert.equal(read.reason, 'page-failed');
   assert.equal(read.diagnostic, 'pdf-page-failed');
-  assert.deepEqual(read.diagnosticDTO.recovery.call, { file_path: 'C:/work/a.pdf', pages: '2', view: 'image' });
+  assert.equal(read.diagnosticDTO.recovery.tool, 'read_image');
+  assert.deepEqual(read.diagnosticDTO.recovery.call, { file_path: 'C:/work/a.pdf', pages: '2' });
   assert.equal(read.details, read.diagnosticDTO);
-  const imageCall = { args: { file_path: 'a.pdf', pages: '2', view: 'image' }, sourcePath: 'C:/work/a.pdf' };
+  const imageCall = { args: { file_path: 'a.pdf', pages: '2' }, sourcePath: 'C:/work/a.pdf', tool: 'read_image' };
   const image = toHostError(service, imageCall);
   assert.equal(image.message, 'Page text extraction failed');
   assert.deepEqual(image.diagnosticDTO, read.diagnosticDTO);
@@ -470,7 +472,7 @@ test('read reports every document failure through the host error path', async ()
   assert.equal(selection.reason, 'range-invalid');
   assert.equal(selection.message, 'invalid arguments: range endpoints must be in increasing row and column order');
   const imageSelection = await rejection(
-    h.read.execute({ file_path: 'C:/work/a.pdf', view: 'image', range: 'S!B2:A1' }, h.exec),
+    h.image.execute({ file_path: 'C:/work/a.pdf', range: 'S!B2:A1' }, h.exec),
   );
   assert.ok(imageSelection instanceof HostDocumentError);
   assert.match(imageSelection.message, /^invalid arguments: range /);
@@ -506,7 +508,9 @@ test('argument errors use the native wording and keep INVALID_ARGS', async () =>
     [h.read, { file_path: 'C:/work/a.pdf', page: 1.5 }, 'Unknown page argument. Use pages="1-5"'],
     [h.read, { file_path: 'C:/work/a.pdf', pages: '0' }, 'pages must use 1-based ranges, e.g. "3", "-5", "2,4-6", "8-" or "1-" for all'],
     [h.read, { file_path: '  ' }, 'file_path must be a non-empty string'],
-    [h.read, { file_path: 'C:/work/a.pdf', view: 'pixels' }, 'view must be auto, text, outline, image or image@DPI (24 to 600, e.g. image@200)'],
+    [h.read, { file_path: 'C:/work/a.pdf', view: 'pixels' }, 'view must be "text" or "outline"'],
+    [h.read, { file_path: 'C:/work/a.pdf', sheet: 'Q1' }, 'Unknown sheet argument. Use range="Q1" or range="Q1!A1:F20"'],
+    [h.image, { file_path: 'C:/work/a.xlsx', sheet: 'Q1', range: 'A1:B2' }, 'Unknown sheet argument. Use range="Q1!A1:B2"'],
     [h.read, { file_path: 'C:/work/a.pdf', detail: true }, '"detail" is not a declared argument'],
     [h.read, { file_path: 'C:/work/a.pdf', 'x\n</content>': 1 }, '"x\\n</content>" is not a declared argument'],
     [h.read, 'C:/work/a.pdf', 'arguments must be an object'],

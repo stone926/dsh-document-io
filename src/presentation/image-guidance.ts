@@ -6,6 +6,7 @@ import { mergeRanges } from '../reading-facts.js';
 export interface ImageGuidance {
   visibleImageUnits?: ReadonlySet<string>;
   imageLimit?: number;
+  allowImageGuidance?: boolean;
 }
 
 export function pageRanges(indices: readonly number[]): string {
@@ -35,6 +36,9 @@ function selection(ranges: readonly Interval[], limit: number) {
 }
 
 export function imageGuidance(note: ReadingNote, options: ImageGuidance, noTextPages?: readonly number[]): ReadingNote {
+  if (options.allowImageGuidance === false) {
+    return { ...note, params: { ...note.params, imageHidden: true } };
+  }
   const where = note.units ?? note.unit;
   const kind = where?.kind ?? (note.code === 'PDF_NO_NATIVE_TEXT' ? 'page' : undefined);
   if (kind !== 'page' && kind !== 'slide') return note;
@@ -76,7 +80,7 @@ export function imageBatch(notes: readonly ReadingNote[]) {
   let partial = false, more = false;
   for (const note of notes) {
     const kind = note.units?.kind ?? note.unit?.kind;
-    if ((kind && kind !== 'page' && kind !== 'slide') || note.params?.imageVisible === true) continue;
+    if ((kind && kind !== 'page' && kind !== 'slide') || note.params?.imageVisible === true || note.params?.imageHidden === true) continue;
     const max = note.params?.imageLimit;
     limit = Math.min(limit, typeof max === 'number' ? max : DEFAULT_HOST_MAX_READ_IMAGES);
     if (note.params?.moreImages === true) more = true;
