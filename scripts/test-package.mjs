@@ -72,7 +72,7 @@ try {
   }
   assert.equal(manifest.peerDependenciesMeta?.['@deepseek-ai/dsh-office-kit']?.optional, true);
   assert.equal(manifest.main, 'dist/index.js');
-  assert.equal(manifest.bin?.docio, 'dist/cli.js');
+  assert.equal(manifest.bin, undefined);
   assert.deepEqual(Object.keys(manifest.exports).sort(), ['.', './client', './package.json']);
   for (const name of ['prepare', 'prepack', 'install', 'postinstall']) assert.equal(manifest.scripts?.[name], undefined, `${name} lifecycle is forbidden`);
   async function inventory(path, prefix = '') {
@@ -90,10 +90,10 @@ try {
   const jsFiles = files.filter(name => name.endsWith('.js'));
   const entryJs = jsFiles.filter(name => !name.startsWith('dist/chunks/'));
   const chunkJs = jsFiles.filter(name => name.startsWith('dist/chunks/'));
-  assert.deepEqual(entryJs, ['dist/cli.js', 'dist/client.js', 'dist/ebook-worker.js', 'dist/index.js', 'dist/office-worker.js', 'dist/pdf-worker.js', 'dist/word-worker.js', 'dist/xlsx-worker.js']);
+  assert.deepEqual(entryJs, ['dist/client.js', 'dist/ebook-worker.js', 'dist/index.js', 'dist/office-worker.js', 'dist/pdf-worker.js', 'dist/word-worker.js', 'dist/xlsx-worker.js']);
   assert.ok(chunkJs.length > 0 && chunkJs.every(name => /^dist\/chunks\/[A-Za-z0-9._-]+\.js$/.test(name)), 'Expected shared production ESM chunks under dist/chunks/');
   for (const needed of [
-    'dist/index.d.ts', 'dist/cli.d.ts', 'dist/assets/symbol-maps.json', 'dist/assets/adobe-glyph-list.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
+    'dist/index.d.ts', 'dist/assets/symbol-maps.json', 'dist/assets/adobe-glyph-list.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
   ]) assert.ok(files.includes(needed), `Missing package file: ${needed}`);
   assert.ok(!files.some(name => name.startsWith('worker/') || /(?:\.py[co]?$|(?:pyproject\.toml|uv\.lock)$)/.test(name)));
   assert.deepEqual(files.filter(name => name.startsWith('dist/contracts/')), [
@@ -182,20 +182,13 @@ void provider;
       textWithoutSharp.push(JSON.parse(output.trim().split(/\r?\n/).at(-1)));
     } finally { await rename(held, path); }
   }
-  const help = node([join(installed, manifest.bin.docio), '--help'], consumer, { ...process.env, DSH_HOME: join(consumer, 'empty-home') });
-  assert.match(help, /Usage: docio doctor/);
-  assert.match(help, /--help/);
-  const doctorHelp = node([join(installed, manifest.bin.docio), 'doctor', '--help'], consumer, { ...process.env, DSH_HOME: join(consumer, 'empty-home') });
-  assert.match(doctorHelp, /Usage: docio doctor/);
-  assert.match(doctorHelp, /target DSH Host's Office service/);
-  assert.equal(await readdir(join(consumer, 'empty-home')).then(() => true, error => error.code === 'ENOENT' ? false : Promise.reject(error)), false, 'CLI help created a data root');
   assert.equal(hash(await readFile(candidate)), sha256, 'The installed candidate changed during acceptance');
   assert.equal(hash(await readFile(tarball)), sha256, 'The supplied tarball changed during acceptance');
   const evidence = { schemaVersion: 1, mode: 'installed-package', tarball: { path: tarball, sha256, bytes: original.length }, package: { name: manifest.name, version: manifest.version },
-    completedAt: new Date().toISOString(), checks: { cleanPublicImport: true, publicDeclarations: true, officialProviderCoexistence: true, hostTools: hostResult, textWithoutSharp, cliHelp: true, doctorHelp: true, resourceFiles: true } };
+    completedAt: new Date().toISOString(), checks: { cleanPublicImport: true, publicDeclarations: true, officialProviderCoexistence: true, hostTools: hostResult, textWithoutSharp, resourceFiles: true } };
   await mkdir(dirname(evidencePath), { recursive: true });
   await writeFile(evidencePath, JSON.stringify(evidence, null, 2) + '\n');
-  console.log(`Package check: ${manifest.name}@${manifest.version}; SHA-256 ${sha256}; ${files.length} files; public entry, installed declarations, Host tools and CLI passed.`);
+  console.log(`Package check: ${manifest.name}@${manifest.version}; SHA-256 ${sha256}; ${files.length} files; public entry, installed declarations, and Host tools passed.`);
 } finally {
   const inside = relative(scratch, directory);
   if (!inside || inside.startsWith('..') || isAbsolute(inside) || !inside.startsWith('docio-package-test-')) throw new Error('Refusing unsafe package-test cleanup');

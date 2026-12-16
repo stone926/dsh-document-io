@@ -14,7 +14,7 @@
 - 源码位于 `src/**/*.ts`（`strict`、`noUncheckedIndexedAccess`、ES2022、NodeNext ESM，源码 import 使用 `.js` 后缀）。
 - `build:dev` 通过 `tsc` 输出模块化 ESM、声明与 JSON 合同到 `dist/`。
 - 开发与生产构建通过 esbuild 将 [client/index.ts](../../src/client/index.ts) 打包为 `dist/client.js`，通过 `exports["./client"]` 和 `dsh.client` 登记为 Web 模块。DSH 的浏览器模块加载器提供 React，开发监听模式同步重建浏览器模块。
-- `build` / `build:prod` 输出独立生产包到 `.local/production/package`（esbuild 以 ESM 代码分割打包 Host、CLI 及 5 个 Worker，公共模块提取到 `dist/chunks/`，第三方依赖保持 external，附 `build-manifest.json`）；source map 与 metafile 保存在 `maps/` 中，不打入发布 tarball。
+- `build` / `build:prod` 输出独立生产包到 `.local/production/package`（esbuild 以 ESM 代码分割打包 Host 及 5 个 Worker，公共模块提取到 `dist/chunks/`，第三方依赖保持 external，附 `build-manifest.json`）；source map 与 metafile 保存在 `maps/` 中，不打入发布 tarball。
 
 ## 跨平台验证
 
@@ -30,7 +30,7 @@
 | `npm run build` / `npm run build:dev` / `npm run dev` | 生产构建 / 开发构建 / 监听构建 |
 | `npm run test:build` | 从干净检出验证生产构建、external 与产物边界 |
 | `npm test` / `npm run test:unit` | 构建开发模块并运行 `test/*.test.js` |
-| `npm run test:package -- [tgz]` | 仓库外空白环境安装 tarball，验收入口、声明、Host 工具与 `docio doctor` |
+| `npm run test:package -- [tgz]` | 仓库外空白环境安装 tarball，验收入口、声明、Host 工具与内置 Worker |
 | `npm run test:install -- <tgz>` | 在隔离 DSH profile 中验证安装 |
 | `npm run check` | 依次执行类型检查、构建检查、单元测试与打包验收 |
 | `npm run release -- pack` | 从干净提交构建、验证并记录发布包清单与 SHA-256 |

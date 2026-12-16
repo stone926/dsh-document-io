@@ -24,7 +24,6 @@
   "scripts": {
     "test": "npm run build:dev && node scripts/test-runner.mjs --test test/*.test.js",
     "test:corpus": "node scripts/test-runner.mjs test/audit-documents.mjs",
-    "doctor": "node dist/cli.js doctor",
     "build": "node scripts/build.mjs --prod",
     "typecheck": "tsc --noEmit && tsc -p test/types/tsconfig.json",
     "dev": "node scripts/build.mjs --dev --watch",
@@ -123,9 +122,6 @@
     "string-width": "4.2.3"
   },
   "types": "dist/index.d.ts",
-  "bin": {
-    "docio": "dist/cli.js"
-  },
   "docioBuild": {
     "packageRoot": ".local/production/package",
     "manifest": ".local/production/build-manifest.json"

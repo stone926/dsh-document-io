@@ -11,7 +11,7 @@
 ## 2. 发布包隔离验收：证明空白消费者可安装运行
 
 - **问题**：仓库内测试容易隐式依赖开发目录 `dist/`、`devDependencies` 或未列入 `package.json` `files` 的资源文件。
-- **决策**：`test:build` 从独立干净检出执行生产构建并审计 metafile/external/source map 边界；`test:package` 固定候选 tarball 的 SHA-256，在仓库外新建空目录安装该 tarball，先校验无可选 Office 依赖时的最小公开类型，再验证公开入口、Host 工具、`docio doctor` 与内置 Worker。
+- **决策**：`test:build` 从独立干净检出执行生产构建并审计 metafile/external/source map 边界；`test:package` 固定候选 tarball 的 SHA-256，在仓库外新建空目录安装该 tarball，先校验无可选 Office 依赖时的最小公开类型，再验证公开入口、Host 工具与内置 Worker。
 - **取舍**：完整验证链路较慢，但确保打包产物自包含且绝不把源码 map 或开发文档泄漏进发布包。
 
 ## 3. 并发、取消与原生 Office 测试的确定性

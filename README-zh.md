@@ -127,13 +127,7 @@ export(file_path="budget.xlsx", format="csv", range="预算!A1:F30", output="out
 export(file_path="book.epub", format="html", output="outputs/book-html", evidence=true)
 ```
 
-## 诊断与开发
-
-在安装包环境中运行自检，验证各内置解析器与图像渲染后端：
-
-```powershell
-docio doctor
-```
+## 开发与验证
 
 运行完整本地验证（类型检查、生产构建检查、单元测试与打包安装验收）：
 

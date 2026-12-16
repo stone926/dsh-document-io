@@ -17,7 +17,7 @@ const development = args.includes('--dev');
 const compiler = join(dirname(require.resolve('typescript/package.json')), 'bin/tsc');
 const production = join(root, '.local/production');
 const output = development ? join(root, 'dist') : join(production, 'package/dist');
-const nodeEntries = ['index', 'cli', 'ebook-worker', 'xlsx-worker', 'word-worker', 'pdf-worker', 'office-worker'];
+const nodeEntries = ['index', 'ebook-worker', 'xlsx-worker', 'word-worker', 'pdf-worker', 'office-worker'];
 const bundleEntries = [...nodeEntries, 'client'];
 const slash = value => value.replaceAll('\\', '/');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');

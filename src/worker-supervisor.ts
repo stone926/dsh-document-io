@@ -161,7 +161,7 @@ export class WorkerSupervisor implements WorkerClient {
               await this.failCurrent(
                 error instanceof DocumentError
                   ? error
-                  : new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', this.launch.startupMessage ?? 'Document worker could not start. Run docio doctor.'),
+                  : new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', this.launch.startupMessage ?? 'Document worker could not start. Verify the plugin installation.'),
               );
             }
           }
@@ -211,7 +211,7 @@ export class WorkerSupervisor implements WorkerClient {
         }
       }
     });
-    child.on('error', () => { if (owned()) void this.failCurrent(new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', this.launch.startupMessage ?? 'Document worker could not start. Run docio doctor.', { stage: 'startup' })); });
+    child.on('error', () => { if (owned()) void this.failCurrent(new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', this.launch.startupMessage ?? 'Document worker could not start. Verify the plugin installation.', { stage: 'startup' })); });
     child.on('exit', () => {
       if (!owned()) return;
       if (this.current && !this.current.settling) void this.failCurrent(new DocumentError('DOCUMENT_WORKER_CRASH', 'Document worker exited before completing its job.', { retryable: true }));

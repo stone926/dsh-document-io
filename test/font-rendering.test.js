@@ -6,7 +6,7 @@ import test from 'node:test';
 import { zipSync } from 'fflate';
 import sharp from 'sharp';
 import { DEFAULTS } from '../dist/document-service.js';
-import { doctorBinaryDocument } from '../dist/doctor-binary-doc.js';
+import { minimalBinaryDoc as doctorBinaryDocument } from './binary-doc-fixture.js';
 import { cjkCharsetForFontName, decodeGdiFaceName, decodeGdiText, decodePdfFontNameBytes, fontFamiliesMatch } from '../dist/font/font-charset.js';
 import { sharedFontCatalog } from '../dist/font/font-catalog.js';
 import { extractTtcFace, inspectFontBuffer, parseCmap, sfntTableBuffers, validateFontContainer } from '../dist/font/font-sfnt.js';

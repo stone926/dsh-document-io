@@ -8,7 +8,7 @@ export function nodeWorkerLaunch(entryUrl: URL, name: string, limits: DocumentCo
   const entry = fileURLToPath(entryUrl), desktop = Boolean(process.versions.electron);
   const heapMb = resolveWorkerHeapMb(limits, 'default');
   const startupMessage = desktop ? `The bundled Node runtime could not start the ${name} worker. Repair the DSH Desktop installation.`
-    : `The Node ${name} worker could not start. Verify the plugin installation and run doctor.`;
+    : `The Node ${name} worker could not start. Verify the plugin installation.`;
   return {
     ...options,
     get executable() {

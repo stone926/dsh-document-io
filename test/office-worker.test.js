@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { DocumentService, DEFAULTS } from '../dist/document-service.js';
-import { writeDoctorPresentation } from '../dist/doctor-presentation.js';
+import { makePptx } from './host-document-fixture.js';
 import { OfficeWorker } from '../dist/office/office-worker-client.js';
 import { packOfficeResult, unpackOfficeResult } from '../dist/office/office-result.js';
 
@@ -43,7 +43,7 @@ test('single slides reuse the Office child and a completed deck releases it befo
   const root = await mkdtemp(join(tmpdir(), 'docio-office-idle-'));
   const source = join(root, 'source.pptx'), worker = new OfficeWorker(DEFAULTS, root);
   t.after(async () => { await worker.dispose(); await rm(root, { recursive: true, force: true }); });
-  await writeDoctorPresentation(source);
+  await writeFile(source, makePptx([{ text: 'docio presentation text' }]));
   const health = await worker.request('health', { format: 'pptx' });
   assert.equal(worker.child, null);
   const data = { source, format: 'pptx', parserFingerprint: health.parseFingerprint };

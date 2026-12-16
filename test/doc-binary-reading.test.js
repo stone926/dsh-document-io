@@ -7,7 +7,7 @@ import test from 'node:test';
 import { docBinaryOperation } from '../dist/doc/doc-binary-operations.js';
 import { openOriginalDoc } from '../dist/doc/doc-binary-source.js';
 import { publishDocFieldPicture } from '../dist/doc/doc-field-picture.js';
-import { doctorBinaryDocument } from '../dist/doctor-binary-doc.js';
+import { minimalBinaryDoc as doctorBinaryDocument } from './binary-doc-fixture.js';
 import { DEFAULTS } from '../dist/document-service.js';
 import { OfficeWorker } from '../dist/office/office-worker-client.js';
 import { projectWordReading } from '../dist/word/word-projector.js';

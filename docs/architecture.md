@@ -46,7 +46,7 @@ DSH 网页端通过 [client/index.ts](../src/client/index.ts) 注册 `read` 的�
 | 图片与 Office 渲染路径 | [images-and-office.md](modules/images-and-office.md) | PDFium 单页与批量页图渲染及字体回退、Sharp 按需图像编码、Windows GDI+ / 跨平台 SVG 图元渲染、`ctx.officeKit` 适配与格式转换 | `src/pdf/pdfium-*.ts`, `src/image/`, `src/office/office-gdi*.ts`, `src/office/office-metafile*.ts`, `src/office/office-host.ts`, `src/office/office-normalizer.ts`, `src/office/office-conversion.ts`, `src/office/office-pdf-adapter.ts`, `src/office/office-range-renderer.ts`, `src/office/office-slide-renderer.ts` |
 | 导出与文件提交 | [exports.md](modules/exports.md) | 声明式导出能力矩阵与四阶段管线（转换/渲染/原始/提取）、单一 `output` 单文件与目录交付、纯媒体 `assets` 与 `evidence`（含 `manifest.json`）三层物理分离、排他原子提交与远程纯文本支持 | `src/export/`, `src/portable-export.ts`, `src/portable-text.ts`, `src/export-options.ts`, `src/office/office-export.ts`, `src/host/export-tool.ts`, `src/host/export-publisher.ts`, `src/host/export-paths.ts` |
 | 输入校验与错误语义 | [validation-and-errors.md](modules/validation-and-errors.md) | 容器探测、产物协议校验、内存耗尽与预算区分、宿主单行错误归一化与恢复提示 | `src/cfb/cfb-directory.ts`, `src/validate-result.ts`, `src/pdf/validate-pdf-result.ts`, `src/errors.ts`, `src/office/office-errors.ts`, `src/host/errors.ts`, `src/presentation/error.ts` |
-| 启动与诊断 CLI | [initialization.md](modules/initialization.md) | 插件加载入口与 `docio doctor` 合成文档自检 | `src/index.ts`, `src/cli.ts`, `src/doctor*.ts` |
+| 启动与插件入口 | [initialization.md](modules/initialization.md) | 插件加载、配置派生与服务初始化入口 | `src/index.ts` |
 | 开发验证与发布边界 | [development-and-packaging.md](modules/development-and-packaging.md) | 构建模式、包内容清单、测试命令与语料审计 | `package.json`, `scripts/`, `test/` |
 
 ## 跨格式共享基础设施
@@ -67,4 +67,4 @@ Word 和 Excel 图表由 [office-chart-grid.ts](../src/office/office-chart-grid.
 ## 类型与构建边界
 
 - **领域类型**：`config.ts`（`DocumentConfig`）、`service-types.ts`（来源、快照与服务调用）、`worker-types.ts`（JSONL 请求/应答）、`office/office-types.ts`（Office 适配边界）、`grid-types.ts`（工作簿与表格 IR）、`resource-types.ts`（文本/图像叶、告警、引用、窗口与导出 bundle）、`view/plan.ts`（定位与筛选）、`view/reading.ts`（绑定视图）、`view/result.ts`（分组结果）、`read-window-types.ts`（单资源窗口与导航）。
-- **构建产物**：Node 源码采用严格 TypeScript（`strict`、`noUncheckedIndexedAccess`、ES2022、NodeNext ESM）。开发构建输出模块化 ESM 到 `dist/`；网页入口由 esbuild 输出为 DSH 浏览器模块。生产构建通过 esbuild 以 ESM 代码分割打包 Host、CLI 及 5 个 Worker（`ebook-worker.js`、`xlsx-worker.js`、`word-worker.js`、`pdf-worker.js`、`office-worker.js` 及 `dist/chunks/` 共享模块），第三方依赖保持 external，JSON 合同与符号表随包分发。
+- **构建产物**：Node 源码采用严格 TypeScript（`strict`、`noUncheckedIndexedAccess`、ES2022、NodeNext ESM）。开发构建输出模块化 ESM 到 `dist/`；网页入口由 esbuild 输出为 DSH 浏览器模块。生产构建通过 esbuild 以 ESM 代码分割打包 Host 及 5 个 Worker（`ebook-worker.js`、`xlsx-worker.js`、`word-worker.js`、`pdf-worker.js`、`office-worker.js` 及 `dist/chunks/` 共享模块），第三方依赖保持 external，JSON 合同与符号表随包分发。

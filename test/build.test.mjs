@@ -91,15 +91,14 @@ test('production build is independent of dist, emits a closed package, and prote
     const dist = join(packageRoot, 'dist');
     const shippedFiles = await treeHashes(packageRoot);
     const jsFiles = [...shippedFiles.keys()].filter(name => name.endsWith('.js'));
-    const entryNames = ['cli', 'client', 'ebook-worker', 'index', 'office-worker', 'pdf-worker', 'word-worker', 'xlsx-worker'];
+    const entryNames = ['client', 'ebook-worker', 'index', 'office-worker', 'pdf-worker', 'word-worker', 'xlsx-worker'];
     const entryJs = jsFiles.filter(name => !name.startsWith('dist/chunks/'));
     const chunkJs = jsFiles.filter(name => name.startsWith('dist/chunks/'));
     assert.deepEqual(entryJs.sort(), entryNames.map(name => `dist/${name}.js`));
     assert.ok(chunkJs.length > 0 && chunkJs.every(name => /^dist\/chunks\/[A-Za-z0-9._-]+\.js$/.test(name)));
     assert.ok(shippedFiles.has('dist/index.d.ts'));
-    assert.ok(shippedFiles.has('dist/cli.d.ts'));
     const shippedManifest = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
-    assert.equal(shippedManifest.bin.docio, 'dist/cli.js');
+    assert.equal(shippedManifest.bin, undefined);
     assert.deepEqual(Object.keys(shippedManifest.exports).sort(), ['.', './client', './package.json']);
     assert.ok([...shippedFiles.keys()].some(name => name.startsWith('dist/contracts/') && name.endsWith('.json')));
     assert.ok(shippedFiles.has('dist/assets/symbol-maps.json'));
@@ -138,18 +137,6 @@ test('production build is independent of dist, emits a closed package, and prote
       assert.ok(map.sources.every(source => source.startsWith('src/')), `${entry.path} sources`);
       assert.equal(map.sources.length, (map.sourcesContent ?? []).length);
     }
-
-    const arbitraryCwd = join(temporaryParent, 'unrelated-cwd');
-    await mkdir(arbitraryCwd);
-    const help = await run(process.execPath, [join(dist, 'cli.js'), '--help'], arbitraryCwd);
-    assert.equal(help.code, 0, `${help.stdout}\n${help.stderr}`);
-    assert.match(help.stdout, /Usage: docio doctor/);
-    const doctorHelp = await run(process.execPath, [join(dist, 'cli.js'), 'doctor', '--help'], arbitraryCwd);
-    assert.equal(doctorHelp.code, 0, `${doctorHelp.stdout}\n${doctorHelp.stderr}`);
-    assert.match(doctorHelp.stdout, /Usage: docio doctor/);
-    assert.match(doctorHelp.stdout, /target DSH Host's Office service/);
-    assert.doesNotMatch(doctorHelp.stdout, /--(?:office-mode|office-epoch|office-smoke|range-smoke)/);
-    assert.doesNotMatch(help.stdout, /Python worker|temporary directory/i);
 
     const devBuild = await run(process.execPath, ['scripts/build.mjs', '--dev'], checkout);
     assert.equal(devBuild.code, 0, `${devBuild.stdout}\n${devBuild.stderr}`);

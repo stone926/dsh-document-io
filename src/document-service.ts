@@ -525,7 +525,7 @@ export class DocumentService {
         Object.defineProperty(mapped, 'cause', { value: error, configurable: true, writable: true });
         throw mapped;
       }
-      throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Document processing could not access its source or private artifacts; verify access and run doctor.', { retryable: true });
+      throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Document processing could not access its source or private artifacts; verify filesystem access and retry.', { retryable: true });
     });
     this.operations.add(promise);
     promise.finally(() => this.operations.delete(promise)).catch(() => {});

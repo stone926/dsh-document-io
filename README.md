@@ -129,13 +129,7 @@ export(file_path="budget.xlsx", format="csv", range="Summary!A1:F30", output="ou
 export(file_path="book.epub", format="html", output="outputs/book-html", evidence=true)
 ```
 
-## Diagnostics & Development
-
-Verify built-in readers and platform rendering backends:
-
-```powershell
-docio doctor
-```
+## Development
 
 Run the full standalone check suite (typecheck, production build check, unit tests, and package acceptance test):
 
