@@ -732,10 +732,10 @@ test('every available reference resolves, including missing object previews and 
 });
 test('deleted source remains reviewable; field instructions never enter current reading', () => {
   const graph = fixture(); object(graph, 'p', 'paragraph'); text(graph, 'a', 'p', 'current');
-  text(graph, 'deleted', 'p', 'deleted', { excludedFromDefault: true, disposition: 'excluded', revision: 'delete' });
+  text(graph, 'deleted', 'p', 'deleted', { excludedFromDefault: true, disposition: 'excluded', revision: 'del' });
   assert.equal(projectWord(graph, options).lines.join('\n'), 'current');
-  assert.match(projectWordResource(graph, 'review/reading.txt', options).lines.join('\n'), /deleted/);
-  assert.equal(projectWordResource(graph, 'review/changes.txt', options).raw.length, 1);
+  assert.match(projectWordResource(graph, 'all/reading.txt', options).lines.join('\n'), /deleted/);
+  assert.equal(projectWordResource(graph, 'hidden/reading.txt', options).raw.length, 1);
 });
 test('controls are visible, normal source characters preserved, HTML escaped at output boundary', () => {
   const graph = fixture(); object(graph, 'p', 'paragraph'); text(graph, 't', 'p', '<script>&\u001b\u202e𝑥');
@@ -779,8 +779,10 @@ test('review uses explicitly stored excluded source without invented admitted re
   const graph = fixture(); object(graph, 'p', 'paragraph');
   object(graph, 'deleted', 'text', 'p', { text: 'deleted original source', disposition: 'excluded', excludedFromDefault: true, revision: { kind: 'del' } });
   assert.equal(projectWord(graph, options).lines.join('\n'), '');
-  const review = projectWordResource(graph, 'review/reading.txt', options);
+  const review = projectWordResource(graph, 'all/reading.txt', options);
   assert.match(review.lines.join('\n'), /Excluded source: deleted original source/);
+  const hiddenOnly = projectWordResource(graph, 'hidden/reading.txt', options);
+  assert.match(hiddenOnly.lines.join('\n'), /deleted original source/);
   assert.equal(graph.representations.length, 0);
 });
 test('explicit zero-based source grid contract maps into one-based rendered coordinates', () => {

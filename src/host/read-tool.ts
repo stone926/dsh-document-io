@@ -174,8 +174,9 @@ function presentDocumentReadCall(input: unknown, original: ToolDefinition) {
   const args = isRecord(input) ? input as Partial<TextQuery> : {};
   const file = typeof args.file_path === 'string' ? args.file_path : '';
   if (!args.lines && !args.find && !args.range && !args.pages && !args.resume && !args.recalculate
-    && (!args.view || args.view === 'text')) return original.presentCall?.(input);
+    && (!args.view || args.view === 'text') && (!args.content || args.content === 'visible')) return original.presentCall?.(input);
   const details: string[] = [];
+  if (args.content && args.content !== 'visible') details.push(args.content);
   if (typeof args.pages === 'string') details.push('pages ' + args.pages.trim());
   if (typeof args.range === 'string') details.push(args.range);
   if (Array.isArray(args.range)) details.push(args.range.join(', '));

@@ -10,7 +10,7 @@
 
 ## 支持格式与正交参数
 
-必填参数为 `file_path` 与 `format`，可选参数为 `output`、`pages`、`range`、`dpi`、`recalculate`、`assets`、`evidence`。原文件路径与 Level A 的 `docio://` 根 URI（文档根、版本根、嵌入文档根、基线根）均支持传入选择器与 `dpi`/`recalculate`；`range` 接受单个工作表名或 A1 选区字符串（支持整行、整列与隐式单可见表，由 `resolveWorkbookSelections` 解析为规范选区）。Level B 结构容器与 Level C 终端叶已固定选区，拒绝叠加选择器并在纠错建议中保留已校验的 `format`、选择器、`output`、`dpi`、`recalculate`、`assets`、`evidence` 参数（图像叶允许 `dpi`）。
+必填参数为 `file_path` 与 `format`，可选参数为 `output`、`pages`、`range`、`dpi`、`recalculate`、`content`、`assets`、`evidence`。原文件路径与 Level A 的 `docio://` 根 URI（文档根、版本根、嵌入文档根、基线根）均支持传入选择器与 `dpi`/`recalculate`/`content`；`content`（`visible` | `hidden` | `all`）适用于提取族格式（`text`/`markdown`/`html`/`json`/`csv`/`tsv`），工作簿 CSV/TSV 默认 `visible` 仅导出可见行列并在存在隐藏/筛选行列时通过 `WORKSHEET_HIDDEN_ROWS_EXCLUDED` 提示。`range` 接受单个工作表名或 A1 选区字符串（支持整行、整列与隐式单可见表，由 `resolveWorkbookSelections` 解析为规范选区）。Level B 结构容器与 Level C 终端叶已固定选区，拒绝叠加选择器并在纠错建议中保留已校验的 `format`、选择器、`output`、`dpi`、`recalculate`、`assets`、`evidence` 参数（图像叶允许 `dpi`）。
 
 | 类别 | `format` | 合法单文件扩展名 | 输出语义与适用范围 |
 | --- | --- | --- | --- |

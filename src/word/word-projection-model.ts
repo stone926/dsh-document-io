@@ -283,12 +283,6 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     const field = object.kind === 'field' ? object : object.kind === 'field-fragment' && typeof attr.fieldId === 'string' ? ctx.objects.get(attr.fieldId) : undefined;
     if (field && record(field.attributes.sourceSpan)) return object.childIds.flatMap(id => segments(ctx.objects.get(id)!, ctx, next))
       .filter(part => !fieldContainsSource(field, ctx.objects.get(part.ids.at(-1)!)!));
-    if (attr.hidden === true || record(attr.style) && attr.style.hidden === true) {
-      const route = wordEvidencePath(object.route);
-      const uri = markerRef(ctx, object, route, 'Hidden source content', 'data');
-      const text = ctx.portable ? `[Hidden content: ${escapeWordText(uri)}]` : '[hidden text; review/reading.txt]';
-      return [{ text, ids: [object.sourceId], generated: true, evidenceUris: [uri], evidenceRoutes: [route], hiddenRoute: route }];
-    }
     return [];
   }
   const admitted = reading(object, ctx);
@@ -468,7 +462,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
   const result: Segment[] = [];
   if (object.kind === 'paragraph' && ctx.structuralRevisionSourceIds.has(object.sourceId)) {
     const detailsRoute = wordEvidencePath(object.route);
-    const reviewRoute = 'review/reading.txt';
+    const reviewRoute = 'all/reading.txt';
     const details = markerRef(ctx, object, detailsRoute, 'Structural revision source', 'data');
     const review = ref(ctx, reviewRoute, 'Review source revisions', 'text');
     const text = ctx.portable ? `[结构修订未完整解释; Details: ${details}; Review: ${review}] `

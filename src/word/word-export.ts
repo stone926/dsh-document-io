@@ -1,4 +1,4 @@
-import { excluded, reviewObject } from './word-projection-core.js';
+import { excluded, wordHiddenSummary } from './word-projection-core.js';
 import type { WordGraph, WordPortableProjection, WordSourceMap } from './word-types.js';
 import type { ExportFile } from '../resource-types.js';
 import { hash, jsonBytes } from '../resource-registry.js';
@@ -129,6 +129,7 @@ export function wordAccounting(graph: WordGraph, coverage: WordCoverage = projec
   const dispositions = coverage.projectionDispositions;
   const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
   const scope = graph.source?.origin === 'normalized' ? 'normalized DOCX source' : graph.source?.origin === 'original-binary' ? 'original DOC binary source' : 'document source';
+  const hidden = wordHiddenSummary(graph.objects);
   return { scope, responsibilityCount: count(coverage.responsibilityCount), represented: count(dispositions?.represented ?? (dispositions ? 0 : null)),
     unresolved: count(dispositions?.unresolved ?? (dispositions ? 0 : null)), unexplainedPartCount: count(coverage.unexplainedPartCount),
     accountingBasis: coverage.accountingBasis, unexplainedPartCountBasis: coverage.unexplainedPartCountBasis,
@@ -137,7 +138,8 @@ export function wordAccounting(graph: WordGraph, coverage: WordCoverage = projec
     visualOnlyObjectCount: coverage.textReadingBoundary.visualOnlyObjectCount, savedPreviewAvailableCount: coverage.textReadingBoundary.savedPreviewAvailableCount,
     drawingsNotExtracted: coverage.textReadingBoundary.drawingsNotExtracted,
     externalStoryCount: coverage.textReadingBoundary.externalStoryCount, externalStoryCharacterCount: coverage.textReadingBoundary.externalStoryCharacterCount,
-    reviewCount: graph.objects.filter(reviewObject).length,
+    hiddenCount: hidden.count,
+    ...(hidden.summary ? { hiddenSummary: hidden.summary } : {}),
     formCount: graph.objects.filter(o => o.kind === 'content-control' && !excluded(o)).length,
     commentCount: graph.stories.filter(story => story.kind === 'comment').length,
     mediaCount: graph.media?.length,

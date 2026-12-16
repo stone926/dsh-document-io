@@ -134,7 +134,10 @@ test('worksheet drawing text uses package relationships, anchor ranges and saved
     { anchor: 'two-cell', range: 'B2:D7', name: 'Plan', hidden: true, paragraphs: ['工作\nplan', '', longText] },
     { anchor: 'absolute', range: undefined, paragraphs: ['Absolute note'] },
   ]);
-  const { lines } = projectWorkbook(book, { maxLineChars: 170 });
+  const { lines: visibleLines } = projectWorkbook(book, { maxLineChars: 170 });
+  assert.doesNotMatch(visibleLines.join('\n'), /工作\\nplan/);
+  assert.ok(visibleLines.includes('[Drawing text 1 (absolute anchor)] "Absolute note"'));
+  const { lines } = projectWorkbook(book, { maxLineChars: 170, content: 'all' });
   assert.match(lines[0], /objects with uninterpreted content: 1 drawing/);
   assert.equal(lines[1], '[Drawing text 1 B2:D7; hidden]');
   assert.equal(lines[2], '  "工作\\nplan"');

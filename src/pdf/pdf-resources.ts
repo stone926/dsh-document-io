@@ -4,7 +4,7 @@ import type { PdfStructure } from './pdf-structure.js';
 import { pdfStructureRoute, structureReading, structureRoutes } from './pdf-structure-reading.js';
 import { pdfJob } from './pdf-job.js';
 import { ensurePdfFigure, figureIndex, pdfFigurePage } from './pdf-figure-resources.js';
-import { linesByteLength, safeLines, split } from '../resource-projection-utils.js';
+import { escapeHtml, linesByteLength, safeLines, split } from '../resource-projection-utils.js';
 import { ensurePdfAttachments, pdfAttachmentRoute } from './pdf-attachment-resources.js';
 import type { DocumentResources } from '../document-resources.js';
 import type { BoundResource, ResourceState, TextResource, PdfTextSelection, PdfPageIndexEntry, ResourceAlert, ResourceReference, PreparedExport, ExportFile } from '../resource-types.js';
@@ -25,7 +25,8 @@ import { pdfPortableText } from './pdf-portable-text.js';
 import { jsonLines } from '../resource-payloads.js';
 import { loadPdfReading, pdfReadingChunks, pdfReadingDigest, splitPdfReading } from './pdf-reading-artifact.js';
 import type { PdfReadingWindow } from './pdf-reading-artifact.js';
-import { IMAGE_RESOURCE_LEAF, IMAGE_RESOURCE_LEAF_PATTERN, resourceUri, storedImageRoute } from '../resource-uri.js';
+import { IMAGE_RESOURCE_LEAF, IMAGE_RESOURCE_LEAF_PATTERN, resourceUri, splitRouteBases, storedImageRoute, type ContentMode } from '../resource-uri.js';
+import { buildPdfContentLines, buildPdfTextView, pdfHiddenLinesInRange, pdfHiddenSummary } from './pdf-content-views.js';
 import { buildPdfIndex, compactSourceMapLines, type CompactSourceMapEntry } from '../resource-index.js';
 import { PDF_VECTOR_NOTE_REASON } from './pdf-native-visual-coverage.js';
 
@@ -276,7 +277,11 @@ export class PdfResources {
       }
       const parsedMap = JSON.parse(artifact('source-map.json').toString('utf8')) as SourceMap;
       const lineMetadata = extractPdfLineMetadata(parsedMap);
-      const selection: PdfTextSelection = { ...index, artifacts: stored, semanticQuality: diagnostic.semanticQuality, readingChunks, ...lineMetadata };
+      const hiddenLines = parsedMap.lines.filter(item => item.contentLayer === 'hidden').map(item => item.line);
+      const selection: PdfTextSelection = {
+        ...index, artifacts: stored, semanticQuality: diagnostic.semanticQuality, readingChunks, ...lineMetadata,
+        ...(hiddenLines.length ? { hiddenLines } : {}),
+      };
       current = await this.registry.locked(current.mount, state => {
         if (published(state)) return state;
         state.pdf ??= { selections: {} };
@@ -318,13 +323,19 @@ export class PdfResources {
             reference(`meta/${prefix}source-map.json`, 'Page source map'),
             reference(`meta/${prefix}report.json`, 'Page text diagnostics'),
           ];
+          const pageHidden = pdfHiddenSummary(pdfHiddenLinesInRange(selection, item.startLine, item.endLine).length, structure, item.page);
+          const pageAccounting = extractionAccounting(pdfPageAlerts(detail.alerts, item.page), detail.alerts.some(item => item.code === 'PDF_NO_NATIVE_TEXT') ? 1 : 0,
+            `physical PDF page ${item.page}`, uri('issues.txt'), uri(`meta/${prefix}report.json`));
+          if (pageHidden.count > 0) {
+            pageAccounting.hiddenCount = pageHidden.count;
+            pageAccounting.hiddenSummary = pageHidden.summary;
+          }
           this.registry.publish(state, `${prefix}reading.txt`, {
             type: 'text', lines: [], pdfSlice: { artifact: stored['reading.txt']!, startLine: item.startLine, endLine: item.endLine },
             ...(landmarks.has(item.page) && { outlineLandmarks: landmarks.get(item.page)!.map(label => ({ line: 1, label })) }),
             pageSpans: [{ page: item.page, startLine: 1, endLine: length }], representation, selection: `physical PDF page ${item.page}`,
             references, alerts: pdfPageAlerts(detail.alerts, item.page), processedUnits: 1, totalUnits: 1, sealed: true, semanticQuality: detail.semanticQuality,
-            sourceAccounting: extractionAccounting(pdfPageAlerts(detail.alerts, item.page), detail.alerts.some(item => item.code === 'PDF_NO_NATIVE_TEXT') ? 1 : 0,
-              `physical PDF page ${item.page}`, uri('issues.txt'), uri(`meta/${prefix}report.json`)),
+            sourceAccounting: pageAccounting,
           });
           const imageRoute = `${prefix}${IMAGE_RESOURCE_LEAF}`;
           const image = state.resources[storedImageRoute(state.resources, imageRoute)];
@@ -356,10 +367,16 @@ export class PdfResources {
               (landmarks.get(item.page) ?? []).map(label => ({ line: item.startLine, label }))) }),
             pageSpans: index.pages.map(({ page, startLine, endLine }) => ({ page, startLine, endLine })),
             processedUnits: index.pageCount, totalUnits: index.pageCount, sealed: true, semanticQuality: diagnostic.semanticQuality };
-          state.journal.sourceAccounting = extractionAccounting(allAlerts, diagnostic.pages.filter(item => item.alerts.some(value => value.code === 'PDF_NO_NATIVE_TEXT')).length,
+          const docAccounting = extractionAccounting(allAlerts, diagnostic.pages.filter(item => item.alerts.some(value => value.code === 'PDF_NO_NATIVE_TEXT')).length,
             'all physical PDF pages', uri('issues.txt'), uri('meta/report.json'));
+          const docHidden = pdfHiddenSummary(hiddenLines.length, structure);
+          if (docHidden.count > 0) {
+            docAccounting.hiddenCount = docHidden.count;
+            docAccounting.hiddenSummary = docHidden.summary;
+          }
+          state.journal.sourceAccounting = docAccounting;
           for (const [route, file] of PDF_DOCUMENT_SIDECARS) sidecar(route, file, route);
-          this.registry.publish(state, 'index.txt', buildPdfIndex(index, allReadingLines, diagnostic, uri, structure));
+          this.registry.publish(state, 'index.txt', buildPdfIndex(index, allReadingLines, diagnostic, uri, structure, docHidden));
           const issues = buildIssuesLedger(allAlerts);
           this.registry.publish(state, 'issues.txt', {
             type: 'text', lines: issues.lines, selection: 'PDF issue ledger', representation: 'issues-v5',
@@ -383,6 +400,26 @@ export class PdfResources {
   async json(state: ResourceState, selection: PdfTextSelection, name: string) { return JSON.parse((await this.registry.bytes(state, selection.artifacts[name]!)).toString('utf8')); }
   async resource(bound: BoundResource, route: string, window?: PdfReadingWindow): Promise<TextResource> {
     const { state, args: { signal } } = bound;
+    const { contentBasis, rest } = splitRouteBases(route);
+    if (contentBasis) {
+      const leaf = pdfPageTextLeaf(rest);
+      const baseRoute = leaf ? `pages/${leaf.page}/reading.txt` : 'reading.txt';
+      const baseResource = baseRoute === 'reading.txt' ? state.journal : state.resources[baseRoute];
+      if (!baseResource || baseResource.type === 'image') fail('RESOURCE_NOT_FOUND', 'PDF content view base reading is unavailable.');
+      const selected = this.selection(state, leaf?.page);
+      const fullLines = splitPdfReading(await this.registry.bytes(state, selected.artifacts['reading.txt']!));
+      const structure = state.pdf?.structure
+        ? JSON.parse((await this.registry.bytes(state, state.pdf.structure)).toString('utf8')) as PdfStructure
+        : undefined;
+      const hiddenSet = new Set(selected.hiddenLines ?? []);
+      const built = buildPdfContentLines(fullLines, selected.pages, hiddenSet, structure, contentBasis, leaf?.page);
+      const view = buildPdfTextView(baseResource as TextResource, built.lines, built.pageSpans, contentBasis);
+      if (window) {
+        const sliced = view.lines.slice(window.offset - 1, window.offset - 1 + window.limit);
+        return { ...view, lines: sliced, lineWindow: { start: window.offset, total: view.lines.length } };
+      }
+      return view;
+    }
     if (pdfStructureRoute(route)) {
       const structure = state.pdf?.structure
         ? JSON.parse((await this.registry.bytes(state, state.pdf.structure)).toString('utf8')) as PdfStructure : undefined;
@@ -396,6 +433,18 @@ export class PdfResources {
     if (value.pdfSlice) {
       const { artifact, startLine, endLine } = value.pdfSlice;
       const selected = this.selection(state, leaf?.page);
+      const sliceHidden = pdfHiddenLinesInRange(selected, startLine, endLine);
+      if (sliceHidden.length > 0) {
+        const fullLines = splitPdfReading(await this.registry.bytes(state, artifact));
+        const hiddenSet = new Set(sliceHidden);
+        const built = buildPdfContentLines(fullLines, selected.pages, hiddenSet, undefined, 'visible', leaf?.page);
+        const visibleView = { ...value, lines: built.lines, pdfSlice: undefined, ...(built.pageSpans.length ? { pageSpans: built.pageSpans } : {}) };
+        if (window) {
+          const sliced = visibleView.lines.slice(window.offset - 1, window.offset - 1 + window.limit);
+          return { ...visibleView, lines: sliced, lineWindow: { start: window.offset, total: visibleView.lines.length } };
+        }
+        return visibleView;
+      }
       const lines = await loadPdfReading(this.registry, state, artifact, startLine, endLine, selected.readingChunks, window, signal);
       const shift = 1 - startLine;
       const blocks = selected.blocks?.filter(block => block.startLine >= startLine && block.endLine <= endLine)
@@ -512,26 +561,28 @@ export class PdfResources {
     return value;
   }
   private async ensureLeaf(bound: BoundResource, route: string) {
-    const leaf = pdfPageTextLeaf(route);
-    const fields = pdfStructureRoute(route);
-    if (pdfFigurePage(route)) {
-      bound.state = await ensurePdfFigure(this, bound, route);
-    } else if (pdfAttachmentRoute(route)) {
+    const { contentBasis, rest } = splitRouteBases(route);
+    const targetRoute = contentBasis ? rest : route;
+    const leaf = pdfPageTextLeaf(targetRoute);
+    const fields = pdfStructureRoute(targetRoute);
+    if (pdfFigurePage(targetRoute)) {
+      bound.state = await ensurePdfFigure(this, bound, targetRoute);
+    } else if (pdfAttachmentRoute(targetRoute)) {
       if (!bound.state.pdf || !Object.keys(bound.state.pdf.selections).length) await this.ensure(bound, 1);
       bound.state = await ensurePdfAttachments(this.owner, bound);
-      if (!bound.state.resources[route]) fail('RESOURCE_NOT_FOUND', 'This attachment has no text view. Read embedded/index.txt.');
+      if (!bound.state.resources[targetRoute]) fail('RESOURCE_NOT_FOUND', 'This attachment has no text view. Read embedded/index.txt.');
     } else if (fields) {
       if (!bound.state.pdf || !Object.keys(bound.state.pdf.selections).length) await this.ensure(bound, Number(fields[1] ?? 1));
       if (fields[1] && Number(fields[1]) > (bound.state.sourcePageCount ?? 0)) fail('PAGE_OUT_OF_RANGE', 'Page exceeds the PDF page count.');
-    } else if (isPdfDocumentLeaf(route)) {
+    } else if (isPdfDocumentLeaf(targetRoute)) {
       await this.ensure(bound);
-      if (route === 'meta/report.json' && bound.state.pdf?.structure) {
+      if (targetRoute === 'meta/report.json' && bound.state.pdf?.structure) {
         const structure = JSON.parse((await this.registry.bytes(bound.state, bound.state.pdf.structure)).toString('utf8')) as PdfStructure;
         if (structure.attachments?.length) bound.state = await ensurePdfAttachments(this.owner, bound);
       }
     }
-    else if (leaf && !bound.state.resources[route]) await this.ensure(bound, leaf.page);
-    else if (!bound.state.resources[route]) fail('RESOURCE_NOT_FOUND', 'The resource has not been registered.');
+    else if (leaf && !bound.state.resources[targetRoute]) await this.ensure(bound, leaf.page);
+    else if (!bound.state.resources[targetRoute]) fail('RESOURCE_NOT_FOUND', 'The resource has not been registered.');
   }
   async read<Value extends FrozenReading | WindowCandidate>(
     bound: BoundResource, route: string, project: ReadingProjection<Value>, window?: PdfReadingWindow,
@@ -552,7 +603,35 @@ export class PdfResources {
       fail('INVALID_ARGUMENT', 'PDF native text exports support text, markdown, html, and json.');
     }
     const main = defaultMainFileName(format, bound.source.path, bound.state.format);
-    const pageRoute = /^pages\/(\d+)\/reading\.txt$/.exec(route);
+    const { contentBasis, rest: cleanRoute } = splitRouteBases(route);
+    const contentMode: ContentMode = args.content ?? contentBasis ?? 'visible';
+    if (contentMode !== 'visible' && (cleanRoute === 'reading.txt' || /^pages\/\d+\/reading\.txt$/.test(cleanRoute))) {
+      await this.ensureLeaf(bound, route);
+      const resource = await this.resource(bound, route);
+      const plain = resource.lines.join('\n');
+      const data = format === 'json'
+        ? jsonBytes({ format: 'pdf', content: contentMode, lines: resource.lines })
+        : format === 'html'
+          ? Buffer.from(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(bound.source.path)}</title></head><body><pre>${escapeHtml(plain)}</pre></body></html>\n`)
+          : Buffer.from(`${plain}\n`);
+      checkedExportBytes(data.length, this.owner.config.maxArtifactBytes);
+      return {
+        format,
+        category: 'extract',
+        source: this.owner.sourceDto(bound.state, bound.version),
+        representation: resource.representation ?? representation,
+        selection: resource.selection ?? `PDF (${contentMode})`,
+        defaultFileName: main,
+        main,
+        mainFiles: [{ name: main, data, encoding: 'utf8' }],
+        assetFiles: [],
+        assetRecords: [],
+        evidenceFiles: [],
+        alerts: resource.alerts,
+        coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: 'not-applicable', semanticQuality: resource.semanticQuality ?? 'not-verified' },
+      };
+    }
+    const pageRoute = /^pages\/(\d+)\/reading\.txt$/.exec(cleanRoute);
     let selected: number[] | undefined;
     if (pageRoute) selected = [Number(pageRoute[1])];
     else if (route !== 'reading.txt') {

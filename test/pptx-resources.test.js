@@ -106,15 +106,26 @@ test('progressive slides retain figure routes and exported images when the deck 
   assert.deepEqual(lines.filter(line => line.includes('[repeated')), pages.slice(1).map(n =>
     `[repeated figures 1–2; same as slide 1 figures 1–2; see slides/${n}/reading.txt]`));
   for (const n of pages) {
-    for (const id of [3, 4, 5, 6, 7]) assert.ok(lines.includes(`[figure slides/${n}/figures/${id}/image.png]`));
+    for (const id of n % 2 ? [3, 4, 5, 6, 7] : [3, 4, 5, 6]) {
+      assert.ok(lines.includes(`[figure slides/${n}/figures/${id}/image.png]`));
+    }
+    if (n % 2 === 0) assert.ok(!lines.includes(`[figure slides/${n}/figures/7/image.png]`));
     assert.ok(lines.includes(`Step ${n}: position ${n * 5}`));
+  }
+  const hiddenDeck = await app.readResource({ ...args, resourceUri: deck.root + '/hidden/reading.txt', limit: 100 });
+  for (const n of [2, 4, 6]) {
+    assert.ok(hiddenDeck.lines.some(line => line.text.includes(`slides/${n}/figures/7/image.png`)));
+  }
+  const allDeck = await app.readResource({ ...args, resourceUri: deck.root + '/all/reading.txt', limit: 100 });
+  for (const n of pages) {
+    assert.ok(allDeck.lines.some(line => line.text.includes(`slides/${n}/figures/7/image.png`)));
   }
   const leaf = await app.readResource({ ...args, resourceUri: deck.root + '/slides/5/reading.txt' });
   assert.ok(leaf.lines.some(line => line.text === '[figure slides/5/figures/1/image.png]'));
   assert.deepEqual((await app.renderResource({ ...args, resourceUri: deck.root + '/slides/5/figures/1/image.png' })).image, png);
   const exported = await app.exportResource({ ...args, exportFormat: 'html', pages: '1-', include_assets: true });
-  assert.equal(exported.assetRecords.filter(asset => asset.status === 'available').length, 42);
-  assert.equal(exported.mainFiles[0].data.toString().match(/<img /gu)?.length, 42);
+  assert.equal(exported.assetRecords.filter(asset => asset.status === 'available').length, 39);
+  assert.equal(exported.mainFiles[0].data.toString().match(/<img /gu)?.length, 39);
   const narrow = await service(t, deckBytes, { readMaxLineLength: 48 });
   const narrowView = await narrow.app.readResource({ ...narrow.args, limit: 100 });
   assert.ok(narrowView.lines.some(line => line.text === '[figure slides/5/figures/1/image.png]'));

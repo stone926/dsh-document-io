@@ -21,19 +21,20 @@ function kind(item: PdfAnnotation) {
 function format(item: PdfAnnotation) {
   const where = item.page ? 'page ' + item.page : 'document';
   const id = item.id ? ' ' + item.id : '';
+  const hiddenTag = item.hidden ? ' [hidden]' : '';
   if (item.type === 'Link') {
     const target = item.uri ?? 'pages/' + item.destination + '/reading.txt';
-    return { prefix: '[' + where + '] ', content: target + (item.contents ? ' · ' + item.contents : '') };
+    return { prefix: '[' + where + '] ', content: target + (item.contents ? ' · ' + item.contents : '') + hiddenTag };
   }
   if (item.type === 'Widget') {
     const label = '[' + where + '] ' + item.name + ' = ';
-    if (item.displayValue) return label + item.displayValue + ' [value ' + JSON.stringify(item.value) + ']';
+    if (item.displayValue) return label + item.displayValue + ' [value ' + JSON.stringify(item.value) + ']' + hiddenTag;
     const exported = item.exportValue ? ' [export ' + JSON.stringify(item.exportValue) + ']' : '';
-    return label + (item.value ?? '[unset]') + exported;
+    return label + (item.value ?? '[unset]') + exported + hiddenTag;
   }
   const reply = item.replyTo ? ' reply to ' + item.replyTo : '';
   const location = item.rect ? ' rect ' + item.rect.join(',') : '';
-  return { prefix: '[' + where + ' ' + item.type + id + reply + location + '] ',
+  return { prefix: '[' + where + ' ' + item.type + id + reply + location + hiddenTag + '] ',
     content: [item.author, item.modified, item.contents].filter(Boolean).join(' · ') };
 }
 

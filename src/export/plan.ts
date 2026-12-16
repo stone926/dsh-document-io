@@ -3,12 +3,13 @@ import { extname } from 'node:path';
 import { DocumentError } from '../errors.js';
 import { MAX_TOOL_RENDER_DPI, MIN_RENDER_DPI, validToolDpi } from '../config.js';
 import { isOfficeConversionFormat, isWord } from '../document-formats.js';
-import type { ResourceNodeLevel } from '../resource-uri.js';
+import type { ContentBasis, ContentMode, ResourceNodeLevel } from '../resource-uri.js';
 import {
   ALL_EXPORT_FORMATS,
   SOURCE_FORMAT_HINT,
   conversionTargets,
   defaultAssetsEnabled,
+  exportCategoryFor,
   isExportFormat,
   isWorkbookFormat,
   supportsAssets,
@@ -25,6 +26,8 @@ export interface ExportRequestInput {
   range?: unknown;
   dpi?: unknown;
   recalculate?: unknown;
+  content?: unknown;
+  contentBasis?: ContentBasis;
   assets?: unknown;
   evidence?: unknown;
   sourceFormat?: string;
@@ -154,7 +157,7 @@ function planExportOutput(
   };
 }
 
-export function validateExportOptions(input: ExportRequestInput): { format: ExportFormat; outputPlan: ExportOutputPlan } {
+export function validateExportOptions(input: ExportRequestInput): { format: ExportFormat; outputPlan: ExportOutputPlan; content?: ContentMode } {
   const choices = ALL_EXPORT_FORMATS.join(', ');
   if (input.format === undefined) {
     invalid(`format is required; use one of ${choices}`);
@@ -166,6 +169,21 @@ export function validateExportOptions(input: ExportRequestInput): { format: Expo
     invalid(`format must be one of ${choices}`);
   }
   const format = input.format;
+
+  let requestedContent: ContentMode | undefined;
+  if (input.content !== undefined) {
+    if (input.content !== 'visible' && input.content !== 'hidden' && input.content !== 'all') {
+      invalid('content must be "visible", "hidden", or "all"');
+    }
+    requestedContent = input.content;
+  }
+  if (requestedContent !== undefined && input.contentBasis !== undefined && requestedContent !== input.contentBasis) {
+    invalid(`content="${requestedContent}" conflicts with a ${input.contentBasis}/ resource URI`);
+  }
+  const effectiveContent = requestedContent ?? input.contentBasis;
+  if (effectiveContent !== undefined && effectiveContent !== 'visible' && exportCategoryFor(format) !== 'extract') {
+    invalid(`content="${effectiveContent}" applies only to text, markdown, html, json, csv, and tsv exports`);
+  }
 
   if (input.dpi !== undefined) {
     if (format !== 'png') invalid('dpi applies only to png exports');
@@ -250,5 +268,5 @@ export function validateExportOptions(input: ExportRequestInput): { format: Expo
     embeddedFilename: input.embeddedFilename,
   });
 
-  return { format, outputPlan };
+  return { format, outputPlan, ...(effectiveContent && effectiveContent !== 'visible' ? { content: effectiveContent } : {}) };
 }

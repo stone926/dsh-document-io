@@ -1,6 +1,7 @@
 import { headingStarts } from './reading-navigation.js';
 import { unitTitle } from './view/outline.js';
 import { sheetReference } from './view/worksheet-reference.js';
+import { workbookHiddenSummary } from './xlsx/workbook-hidden.js';
 import type { PdfStructure } from './pdf/pdf-structure.js';
 import { bookmarkLine, structureRoutes } from './pdf/pdf-structure-reading.js';
 
@@ -228,6 +229,11 @@ export function buildWorkbookIndex(
     }
   }
   lines.push('[Sub-resources]');
+  const hidden = workbookHiddenSummary(book);
+  if (hidden.count > 0) {
+    lines.push(`- Hidden content (${hidden.summary ?? hidden.count}): ${prefix}hidden/reading.txt | ${prefix}all/reading.txt (or pass content="hidden" / content="all")`);
+    addRef(`${prefix}hidden/reading.txt`, 'Hidden workbook content', 'text', lines.length);
+  }
   if (hasFormulas && !prefix) {
     lines.push('- Recalculate formulas: recalculated/reading.txt (recalculate=true)');
     addRef('recalculated/reading.txt', 'Recalculated workbook', 'text', lines.length);
@@ -348,6 +354,10 @@ export function buildPresentationIndex(
   }
   lines.push('[Sub-resources]', '- Issues: issues.txt');
   addRef('issues.txt', 'Presentation issues', 'text', lines.length);
+  if (view.sourceAccounting?.hiddenCount) {
+    lines.push(`- Hidden content (${view.sourceAccounting.hiddenSummary ?? view.sourceAccounting.hiddenCount}): hidden/reading.txt | all/reading.txt (or pass content="hidden" / content="all")`);
+    addRef('hidden/reading.txt', 'Hidden presentation content', 'text', lines.length);
+  }
   if (embedded.length) {
     lines.push('- Embedded documents (' + embedded.length + '): embedded/index.txt');
     addRef('embedded/index.txt', 'Embedded Office documents', 'text', lines.length);
@@ -370,6 +380,7 @@ export function buildPdfIndex(
   diagnostics: { pages: { page: number; semanticQuality: string; alerts: { code: string; message: string; params?: Record<string, string | number> }[] }[] },
   uri: (route: string) => string,
   structure?: PdfStructure,
+  hidden?: { count: number; summary?: string },
 ): TextResource {
   const byPage = new Map(diagnostics.pages.map(p => [p.page, p]));
   const noTextPages = diagnostics.pages.filter(p => p.alerts.some(a => a.code === 'PDF_NO_NATIVE_TEXT')).length;
@@ -415,6 +426,10 @@ export function buildPdfIndex(
   }
   lines.push('[Sub-resources]', '- Issues: issues.txt');
   addRef('issues.txt', 'PDF issue ledger', 'text', lines.length);
+  if (hidden && hidden.count > 0) {
+    lines.push(`- Hidden content (${hidden.summary ?? hidden.count}): hidden/reading.txt | all/reading.txt (or pass content="hidden" / content="all")`);
+    addRef('hidden/reading.txt', 'Hidden PDF content', 'text', lines.length);
+  }
   for (const item of structureRoutes(structure)()) {
     lines.push('- ' + item.label + ' — ' + item.route);
     addRef(item.route, item.label, 'text', lines.length);

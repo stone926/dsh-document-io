@@ -72,7 +72,12 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
     const depth = Math.max(0, Math.min(MAX_LIST_INDENT, (item.depth ?? 1) - 1));
     text = '  '.repeat(depth) + escapeMultiline(item.marker || '-') + ' ' + text;
   }
-  if (item.label === 'comment') text = '[comment] ' + (item.author ? escapeMultiline(item.author) + ': ' : '') + text;
+  if (item.content_layer === 'hidden') {
+    const tag = item.hiddenReason === 'occluded' ? 'occluded shape'
+      : item.hiddenReason === 'group-hidden' ? 'hidden group' : 'hidden shape';
+    const name = item.shapeName ? ` "${escapeMultiline(item.shapeName.slice(0, 60))}"` : '';
+    text = `[${tag}${name}] ${text}`;
+  } else if (item.label === 'comment') text = '[comment] ' + (item.author ? escapeMultiline(item.author) + ': ' : '') + text;
   else if (item.content_layer === 'notes') text = '[notes] ' + text;
   if (furniture) {
     text = furniturePrefix(furniture) + text;
@@ -106,7 +111,7 @@ export function* slideView(page: number, items: readonly PptxItem[], suppressed:
     if (item.self_ref && suppressed.has(item.self_ref)) continue;
     const entry = itemEntry(item);
     if (!entry) continue;
-    announced = true;
+    if (entry.block.contentLayer !== 'hidden') announced = true;
     if (entry.block.generated && entry.block.label === 'object_marker' && entry.text === drawingMarker) {
       pendingDrawings.push(entry);
       continue;

@@ -20,6 +20,7 @@ export interface PdfAnnotation {
   value?: string;
   exportValue?: string;
   displayValue?: string;
+  hidden?: true;
 }
 
 export interface PdfAttachment {
@@ -31,6 +32,7 @@ export interface PdfStructure {
   attachments?: PdfAttachment[];
   bookmarks: PdfBookmark[];
   annotations: PdfAnnotation[];
+  hiddenLayers?: string[];
   incomplete?: true;
 }
 
@@ -41,9 +43,10 @@ export function validPdfStructure(value: unknown, pageCount: number, maxBytes: n
   const page = (n?: number) => n === undefined || Number.isSafeInteger(n) && n > 0 && n <= pageCount;
   return data && Array.isArray(data.bookmarks) && Array.isArray(data.annotations)
     && (data.incomplete === undefined || data.incomplete === true)
+    && (data.hiddenLayers === undefined || Array.isArray(data.hiddenLayers) && data.hiddenLayers.every(name => typeof name === 'string' && name.length > 0))
     && (Buffer.byteLength(JSON.stringify(data)) <= maxBytes ||
-      data.incomplete && !data.bookmarks.length && !data.annotations.length && !data.attachments?.length
-      && Object.keys(data).every(key => ['bookmarks', 'annotations', 'incomplete', 'attachments'].includes(key)))
+      data.incomplete && !data.bookmarks.length && !data.annotations.length && !data.attachments?.length && !data.hiddenLayers?.length
+      && Object.keys(data).every(key => ['bookmarks', 'annotations', 'incomplete', 'attachments', 'hiddenLayers'].includes(key)))
     && (data.attachments === undefined || Array.isArray(data.attachments) && data.attachments.every(
       item => item && typeof item.name === 'string' && item.name && page(item.page)))
     && data.bookmarks.every(item => item && typeof item.title === 'string' && item.title
@@ -51,5 +54,7 @@ export function validPdfStructure(value: unknown, pageCount: number, maxBytes: n
     && data.annotations.every(item => item && typeof item.type === 'string' && page(item.page) && page(item.destination)
       && (item.type === 'Link' ? !!item.uri || !!item.destination : item.type === 'Widget' ? !!item.name : PDF_COMMENTS.includes(item.type))
       && (item.rect === undefined || Array.isArray(item.rect) && item.rect.length === 4 && item.rect.every(Number.isFinite))
-      && Object.entries(item).every(([key, field]) => ['page', 'destination', 'rect'].includes(key) || typeof field === 'string'));
+      && Object.entries(item).every(([key, field]) => ['page', 'destination', 'rect'].includes(key)
+        || (key === 'hidden' && field === true)
+        || typeof field === 'string'));
 }

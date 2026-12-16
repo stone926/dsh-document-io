@@ -198,11 +198,16 @@ export class WordDrawings implements DrawingReader {
   drawing(builder: WordGraphBuilder, element: XmlNode, story: StoryState, parent: BuildObject | null, ctx: WalkContext): void {
     const elements: XmlNode[] = [];
     this.selected(builder, element, elements);
+    const hiddenDrawing = elements.some(node =>
+      ((node.local === 'docPr' || node.local === 'cNvPr') && ['1', 'true'].includes(attr(node, 'hidden') ?? ''))
+      || (node.ns === VML_NAMESPACE && /(?:^|;)\s*(?:visibility\s*:\s*hidden|display\s*:\s*none)\b/iu.test(plainAttr(node, 'style') ?? '')),
+    );
+    const drawCtx = hiddenDrawing ? { ...ctx, excluded: true } : ctx;
     const boxes = elements.filter(node => isWord(node, 'txbxContent'));
     const images = elements.filter(node => (node.local === 'blip' || node.local === 'imagedata') && DRAWING_NAMESPACES.has(node.ns));
     const embedded = elements.filter(node => node.local === 'OLEObject' && DRAWING_NAMESPACES.has(node.ns));
     const crops = wordPictureCropContext(elements);
-    const disposition = ctx.excluded ? 'excluded' : 'unresolved';
+    const disposition = drawCtx.excluded ? 'excluded' : 'unresolved';
     if (embedded.length) {
       const hostTitle = elements
         .filter(node => node.local === 'docPr' || node.local === 'cNvPr')
@@ -215,11 +220,14 @@ export class WordDrawings implements DrawingReader {
         objectId: attr(node, 'ObjectID') ?? null, type: attr(node, 'Type') ?? null,
         ...(hostTitle ? { hostTitle } : {}) }));
       const object = builder.object(element, 'object', story, builder.fieldParent(story, parent),
-        { disposition, excludedFromDefault: ctx.excluded, style: ctx.style, objects: records }, true);
+        { disposition, excludedFromDefault: drawCtx.excluded, ...(hiddenDrawing ? { hidden: true } : {}), style: drawCtx.style, objects: records }, true);
       if (images.length) this.imageAsset(builder, object, images[0]!, 'preview', crops);
-      if (!ctx.excluded) this.embedded(builder, object, records);
-      for (const box of boxes) builder.textboxAnchor(box, story, parent, ctx);
-      this.remainder(builder, element, elements, [...boxes, ...images], story, parent, ctx);
+      if (!drawCtx.excluded) this.embedded(builder, object, records);
+      for (const box of boxes) {
+        const anchor = builder.textboxAnchor(box, story, parent, drawCtx);
+        if (hiddenDrawing) anchor.attributes.hidden = true;
+      }
+      this.remainder(builder, element, elements, [...boxes, ...images], story, parent, drawCtx);
       return;
     }
     if (images.length) {
@@ -233,7 +241,7 @@ export class WordDrawings implements DrawingReader {
         }
         const pictureLayout = floating ? floatingLayout(builder, parent) : undefined;
         const object = builder.object(image, 'picture', story, builder.fieldParent(story, parent),
-          { ...builder.targetInfo(image), disposition, excludedFromDefault: ctx.excluded, altText, drawingLocator: builder.locator(element),
+          { ...builder.targetInfo(image), disposition, excludedFromDefault: drawCtx.excluded, ...(hiddenDrawing ? { hidden: true } : {}), altText, drawingLocator: builder.locator(element),
             ...(pictureLayout ? { layout: pictureLayout } : {}) }, true);
         this.imageAsset(builder, object, image, 'image', crops);
         builder.issue(object, 'DRAWING_LAYOUT_NOT_RECONSTRUCTED',
@@ -249,8 +257,9 @@ export class WordDrawings implements DrawingReader {
         const txbxParent = box.parent?.local === 'txbx' && SHAPE_NAMESPACES.has(box.parent.ns) ? box.parent : undefined;
         const chainId = txbxParent ? plainAttr(txbxParent, 'id')?.trim() : undefined;
         const chain = chainId ? { id: chainId, seq: 0 } : undefined;
-        const anchor = builder.textboxAnchor(box, story, parent, ctx, chain);
+        const anchor = builder.textboxAnchor(box, story, parent, drawCtx, chain);
         anchor.attributes.drawingLocator = builder.locator(element);
+        if (hiddenDrawing) anchor.attributes.hidden = true;
         if (layout) anchor.attributes.layout = layout;
         builder.issue(anchor, 'DRAWING_LAYOUT_NOT_RECONSTRUCTED',
           'Textbox content is retained as a story; surrounding shape and absolute placement are not reconstructed.');
@@ -260,8 +269,9 @@ export class WordDrawings implements DrawingReader {
         const seqRaw = plainAttr(linked, 'seq')?.trim();
         const seq = seqRaw !== undefined && /^\d+$/u.test(seqRaw) ? Number(seqRaw) : 1;
         if (!chainId) continue;
-        const anchor = builder.linkedTextboxAnchor(linked, story, parent, ctx, chainId, seq);
+        const anchor = builder.linkedTextboxAnchor(linked, story, parent, drawCtx, chainId, seq);
         anchor.attributes.drawingLocator = builder.locator(element);
+        if (hiddenDrawing) anchor.attributes.hidden = true;
         if (layout) anchor.attributes.layout = layout;
       }
     }

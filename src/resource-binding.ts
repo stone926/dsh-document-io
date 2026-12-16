@@ -26,7 +26,7 @@ const usesSharedRoutes = (format: string) => format === 'pdf' || isWorkbook(form
 const locationKind = (format: string) => format === 'pdf' ? 'pdf-page' : isEbook(format) ? 'ebook-section' : isWorkbook(format) ? 'worksheet' : isPresentation(format) ? 'slide' : 'structural';
 
 export function slideReadingIndex(format: string, route: string): number | undefined {
-  const match = isPresentation(format) && /^(?:meta\/)?slides\/([1-9]\d*)\//.exec(route);
+  const match = isPresentation(format) && /^(?:(?:hidden|all)\/)?(?:meta\/)?slides\/([1-9]\d*)\//.exec(route);
   const index = match ? Number(match[1]) : undefined;
   return Number.isSafeInteger(index) ? index : undefined;
 }

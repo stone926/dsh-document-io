@@ -100,8 +100,8 @@ test('Word body keeps a cross-batch revision link in source order with canonical
   assert.deepEqual(actual.references, expected.references);
   assert.deepEqual(actual.alerts, expected.alerts);
   const review = actual.references[1];
-  assert.equal(review.uri, uri('review/reading.txt'));
-  assert.equal(review.label, 'Source revisions and hidden content');
+  assert.equal(review.uri, uri('all/reading.txt'));
+  assert.equal(review.label, 'All content including revisions and hidden items');
   assert.equal(review.lines, undefined);
   assert.equal(actual.references.filter(reference => reference.label === 'Structural revision source' && reference.lines?.length).length, 3);
 });

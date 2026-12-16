@@ -11,7 +11,7 @@ import { isEbook, isPresentation, isWord } from './document-formats.js';
 import { alert, fail, ref } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { parseWorksheetRoute } from './xlsx/workbook-routes.js';
-import { IMAGE_RESOURCE_LEAF, resourceUri, storedImageRoute, VERSION_HISTORY_ROUTE } from './resource-uri.js';
+import { contentModeFromRoute, IMAGE_RESOURCE_LEAF, resourceUri, splitRouteBases, storedImageRoute, VERSION_HISTORY_ROUTE } from './resource-uri.js';
 
 type ReadingWindow = Pick<DocumentResources, 'config' | 'registry' | 'sourceDto'>;
 type ModelAddress = { useStableAlias?: true };
@@ -144,14 +144,15 @@ function buildExploreResources(
   shownVersion: number | undefined,
   units: TextUnits | undefined,
 ): ExploreResource[] {
-  const unit = /^((?:pages|slides)\/[1-9]\d*\/)reading\.txt$/u.exec(route)?.[1];
-  if (!unit && !/^(?:(?:recalculated|binary|review)\/)?reading\.txt$/u.test(route)) return [];
+  const { sourceBasis, rest } = splitRouteBases(route);
+  const unit = /^((?:pages|slides)\/[1-9]\d*\/)reading\.txt$/u.exec(rest)?.[1];
+  if (!unit && rest !== 'reading.txt') return [];
   const explore: ExploreResource[] = [];
   const push = (rel: string, summary = '') => {
     if (explore.length >= 4 || explore.some(item => item.route === rel)) return;
     explore.push({ route: rel, summary, uri: resourceUri(mount, rel, shownVersion) });
   };
-  const prefix = /^(binary|recalculated)\//u.exec(route)?.[0] ?? '';
+  const prefix = sourceBasis ? `${sourceBasis}/` : '';
   const accounting = resource.sourceAccounting;
   if (!unit) {
     const tags: string[] = [];
@@ -163,9 +164,6 @@ function buildExploreResources(
     if (outside) tags.push(`${outside} external ${outside === 1 ? 'story' : 'stories'}`);
     if (isEbook(state.format) && units?.total) tags.push('TOC');
     push(prefix + 'index.txt', tags.join(', '));
-    if (!route.includes('review/') && accounting?.reviewCount) {
-      push(prefix + 'review/reading.txt', accounting.reviewCount + ' revisions/hidden items');
-    }
   }
   const add = (leaf: string, label: string, count?: number) => {
     const path = (unit ?? '') + leaf;
@@ -226,6 +224,9 @@ function readingHeaderFacts(
     ?? (state.format === 'pdf' || isPresentation(state.format) ? state.sourcePageCount : undefined);
   const quality = resource.semanticQuality ?? resource.sourceAccounting?.semanticQuality;
   const knownLoss = quality === 'known-loss' || resource.alerts.some(alert => alert.code === 'KNOWN_LOSS');
+  const hiddenSummary = contentModeFromRoute(route) === 'visible'
+    ? (accounting?.hiddenSummary ?? (accounting?.hiddenCount ? `${accounting.hiddenCount} hidden item${accounting.hiddenCount === 1 ? '' : 's'}` : undefined))
+    : undefined;
   return {
     quality: knownLoss ? 'known-loss' : 'not-verified',
     ...(unitTotal ? { unitTotal } : {}),
@@ -234,6 +235,7 @@ function readingHeaderFacts(
     ...(uniqueVisualObjects && visualObjects && uniqueVisualObjects < visualObjects ? { uniqueVisualObjectCount: uniqueVisualObjects } : {}),
     ...(pagesWithoutText ? { pagesWithoutText } : {}),
     ...(route.startsWith('recalculated/') ? { recalculated: true } : {}),
+    ...(hiddenSummary ? { hiddenSummary } : {}),
   };
 }
 
@@ -339,7 +341,8 @@ function readingPart(
 ): ReadingPart | undefined {
   const span = units?.spans[0];
   if (!units || !span) return undefined;
-  const unitLeaf = /^(?:layout\/pages|pages|slides|sections)\/\d+\/reading\.txt$/.test(route) || parseWorksheetRoute(route)?.kind === 'reading';
+  const { rest } = splitRouteBases(route);
+  const unitLeaf = /^(?:layout\/pages|pages|slides|sections)\/\d+\/reading\.txt$/.test(rest) || parseWorksheetRoute(route)?.kind === 'reading';
   if (!unitLeaf) return undefined;
   const range = units.kind === 'sheet'
     ? resource.workbookEvidence?.selection?.range ?? (resource.raw as WorkbookIR | undefined)?.selection?.range

@@ -11,6 +11,7 @@ import { formatOoxmlChartSummary } from './office/ooxml-charts.js';
 import { worksheetRangeSegment } from './selection.js';
 import { formulaLegend } from './formula-legend.js';
 import { RECALCULATED_WORKBOOK, worksheetAuditRoute, worksheetChartRoute, worksheetDataRoute } from './xlsx/workbook-routes.js';
+import { isColHidden, rowHiddenKind, sheetHiddenMeta, type SheetHiddenMeta } from './xlsx/workbook-hidden.js';
 
 interface GridRecord { row: number; col: number; cell: WorkbookCell | TableCell; text?: string }
 interface GridMerge extends Rectangle { anchor: string; range: string; raw: import('./grid-types.js').WorkbookMerge | TableCell }
@@ -435,10 +436,15 @@ function worksheetRecords(
   const auditPath = worksheetAuditRoute(index, selection.range, prefix);
   const attributes = markerAttributes(projected, selection, auditPath);
   const range = box ? rangeName(box) : undefined;
-  const drawings = sheet?.objects?.flatMap(item => item.drawing?.textShapes ?? []) ?? [];
-  const pictures = sheet?.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? [];
-  const charts = sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? [];
-  const diagrams = sheet?.objects?.flatMap(item => item.drawing?.diagrams ?? []) ?? [];
+  const contentMode = options.content ?? 'visible';
+  const hiddenMeta = sheetHiddenMeta(sheet);
+  const revealSelected = Boolean(selection.sheet && (selection.range || hiddenMeta.isHiddenSheet));
+  const keepObject = (hidden?: boolean) => contentMode === 'all'
+    || (contentMode === 'hidden' ? hiddenMeta.isHiddenSheet || Boolean(hidden) : revealSelected || !hidden);
+  const drawings = (sheet?.objects?.flatMap(item => item.drawing?.textShapes ?? []) ?? []).filter(item => keepObject(item.hidden));
+  const pictures = (sheet?.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? []).filter(item => keepObject(item.hidden));
+  const charts = (sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? []).filter(item => keepObject(item.hidden));
+  const diagrams = (sheet?.objects?.flatMap(item => item.drawing?.diagrams ?? []) ?? []).filter(item => keepObject(item.hidden));
   const imageHint = (item: WorksheetDrawingAnchor) => {
     if (sheet?.sourceChartSheet) return '';
     const estimated = item.anchor === 'one-cell';
@@ -713,11 +719,42 @@ function worksheetRecords(
   const explicitHeaderRow = tableHeaderRow ?? filterRow;
   const usedColumns = box.lastCol - box.firstCol + 1;
   let cuts = 0, followers = 0, storedRows = 0;
+  let pendingHiddenRun: { start: number; end: number; kind: 'hidden' | 'filtered' } | undefined;
+  const flushHiddenRun = () => {
+    if (!pendingHiddenRun) return;
+    const { start, end, kind } = pendingHiddenRun;
+    const count = end - start + 1;
+    const label = start === end
+      ? `[row ${start} ${kind}]`
+      : `[rows ${start}-${end} ${kind} (${count} rows)]`;
+    reading.endLine = trackAppend(label);
+    pendingHiddenRun = undefined;
+  };
+  const foldHiddenVisible = contentMode === 'visible' && !revealSelected;
   for (const [row, columns] of [...byRow].sort((a, b) => a[0] - b[0])) {
+    const rowKind = rowHiddenKind(hiddenMeta, row);
+    sweep.advance(row);
+    if (foldHiddenVisible && rowKind) {
+      if (pendingHiddenRun && pendingHiddenRun.kind === rowKind && pendingHiddenRun.end + 1 === row) {
+        pendingHiddenRun.end = row;
+      } else {
+        flushHiddenRun();
+        pendingHiddenRun = { start: row, end: row, kind: rowKind };
+      }
+      continue;
+    }
+    flushHiddenRun();
+    const sortedCols = [...columns].sort((a, b) => a - b);
+    const activeCols = sortedCols.filter(col => {
+      const colHidden = isColHidden(hiddenMeta, col);
+      if (foldHiddenVisible) return !colHidden;
+      if (contentMode === 'hidden' && !hiddenMeta.isHiddenSheet && !rowKind) return colHidden;
+      return true;
+    });
+    if (!activeCols.length) continue;
     const firstLine = reading.endLine + 1;
     let line = '', strings = 0, values = 0;
-    sweep.advance(row);
-    for (const col of [...columns].sort((a, b) => a - b)) {
+    for (const col of activeCols) {
       const key = `${row}:${col}`;
       const merge = anchors.get(key);
       let cell = projected.records.get(key)?.cell as WorkbookCell | undefined;
@@ -753,7 +790,15 @@ function worksheetRecords(
       }
       line += line ? ` ${token}` : token;
     }
-    if (line) reading.endLine = trackAppend(line);
+    const rowTag = rowKind && (contentMode !== 'visible' || revealSelected)
+      ? ` [${rowKind}]`
+      : contentMode === 'hidden' && !hiddenMeta.isHiddenSheet && !rowKind
+        ? ' [hidden col]'
+        : '';
+    if (line) {
+      if (rowTag && line.length + rowTag.length <= maxLine) line += rowTag;
+      reading.endLine = trackAppend(line);
+    }
     if (reading.endLine < firstLine) continue;
     if (values) storedRows++;
     const linesPerRow = reading.endLine - firstLine + 1;
@@ -768,6 +813,7 @@ function worksheetRecords(
       reading.header = { startLine: firstLine, endLine: reading.endLine };
     }
   }
+  flushHiddenRun();
   finalizeEmpty();
   reading.merges.sort((a, b) => a.firstRow - b.firstRow || a.lastRow - b.lastRow);
   return { reading, cuts, followers, drawingCuts, selectionDetails, embeddedLines };
@@ -821,10 +867,17 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
       + ` ${item.storedRange ?? 'unknown'} -> ${item.contentRange ?? 'unknown'}`);
     warnings.push(`Normalization stored style-only blank cell records outside the content extent; they are excluded from the grid extent: ${details.join('; ')}.`);
   }
+  const contentMode = options.content ?? 'visible';
   const selectionDetails: string[] = [];
   const embeddedLines: { sourceId: string; uri: string; format: string; line: number; inline: boolean }[] = [];
   for (const sheet of sheets) {
     if (!sheet.expanded) continue;
+    if (contentMode === 'hidden' && !explicitSheet) {
+      const meta: SheetHiddenMeta = sheetHiddenMeta(sheet.sheet);
+      if (!meta.isHiddenSheet && !meta.hiddenRows.size && !meta.hiddenColumns.length && !meta.defaultColumnsHidden && !meta.hiddenDrawingCount) {
+        continue;
+      }
+    }
     const { reading, cuts, followers, drawingCuts, selectionDetails: details, embeddedLines: sheetEmbedded } = worksheetRecords(
       sheet, selection, raw.sheets.length, config, prefix, append, explicitRange,
     );
@@ -839,6 +892,9 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
         endLine: run.startLine + run.rowCount * run.linesPerRow - 1, locations: [{ sheet: sheet.name, range: reading.range,
           rows: [run.firstRow, run.firstRow + run.rowCount - 1], coordinateSpace: 'worksheet-cell' }] });
     }
+  }
+  if (contentMode === 'hidden' && !lines.length) {
+    append(explicitSheet ? '(No hidden content on this worksheet)' : '(No hidden content in this document)');
   }
   if (cutCount) warnings.push('Long cells have explicitly marked previews. Full values and comments are available in the cell JSON resources.');
   if (drawingCutCount) warnings.push('Long drawing paragraphs have explicitly marked previews. Full text is available in the worksheet JSON resources.');
@@ -959,24 +1015,50 @@ export function exportDelimited(raw: WorkbookIR | TableIR, delimiter = ',', opti
   const resolved = workbook ? workbookSheets(raw as WorkbookIR, config) : { sheets: [tableSheet(raw as TableIR, config)], selection: {} };
   if (resolved.sheets.length !== 1 || !resolved.sheets[0]!.expanded) throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'CSV/TSV requires exactly one available worksheet or table.', { reason: 'table-selection-required' });
   const sheet = resolved.sheets[0]!, box = sheet.box, chunks = [];
-  let bytes = 0;
+  let bytes = 0, excludedHiddenRows = 0, excludedHiddenCols = 0;
   checkArea(box, config.maxRangeCells);
   const sweep = mergeSweep(sheet.merges, config.maxMergeChecks);
   const anchors = new Set(sheet.merges.map(merge => `${merge.firstRow}:${merge.firstCol}`));
   const useRecalculated = workbook && Boolean('recalculation' in raw && raw.recalculation);
-  if (box) for (let row = box.firstRow; row <= box.lastRow; row++) {
-    sweep.advance(row);
-    const values = [];
+  const contentMode = options.content ?? 'visible';
+  const hiddenMeta = workbook ? sheetHiddenMeta(sheet.sheet) : undefined;
+  const wbSelection = workbook ? (resolved.selection as import('./grid-types.js').Selection) : undefined;
+  const revealSelected = Boolean(workbook && wbSelection?.sheet && (wbSelection.range || hiddenMeta?.isHiddenSheet));
+  const includedCols: number[] = [];
+  if (box) {
     for (let col = box.firstCol; col <= box.lastCol; col++) {
-      const key = `${row}:${col}`;
-      const isFollower = !anchors.has(key) && sweep.covers(col);
-      if (!workbook && isFollower && sheet.records.has(key)) failure('Document table anchor overlaps another span.');
-      values.push(quote(isFollower ? '' : delimitedValue(sheet.records.get(key), workbook, useRecalculated), delimiter));
+      const colHidden = hiddenMeta ? isColHidden(hiddenMeta, col) : false;
+      if (contentMode === 'visible' && !revealSelected && colHidden) {
+        excludedHiddenCols++;
+        continue;
+      }
+      includedCols.push(col);
     }
-    const line = values.join(delimiter) + '\r\n';
-    bytes += Buffer.byteLength(line);
-    if (bytes > (options.maxExportBytes ?? config.maxAuditBytes)) failure('Delimited export exceeds its byte budget; choose a smaller selection.', true);
-    chunks.push(line);
+    const onlyHiddenCols = contentMode === 'hidden' && hiddenMeta && !hiddenMeta.isHiddenSheet && !hiddenMeta.hiddenRows.size;
+    for (let row = box.firstRow; row <= box.lastRow; row++) {
+      sweep.advance(row);
+      const rowKind = hiddenMeta ? rowHiddenKind(hiddenMeta, row) : undefined;
+      if (contentMode === 'visible' && !revealSelected && rowKind) {
+        excludedHiddenRows++;
+        continue;
+      }
+      if (contentMode === 'hidden' && hiddenMeta && !hiddenMeta.isHiddenSheet && !rowKind && !onlyHiddenCols) {
+        continue;
+      }
+      const cols = onlyHiddenCols ? includedCols.filter(col => isColHidden(hiddenMeta!, col)) : includedCols;
+      if (!cols.length) continue;
+      const values = [];
+      for (const col of cols) {
+        const key = `${row}:${col}`;
+        const isFollower = !anchors.has(key) && sweep.covers(col);
+        if (!workbook && isFollower && sheet.records.has(key)) failure('Document table anchor overlaps another span.');
+        values.push(quote(isFollower ? '' : delimitedValue(sheet.records.get(key), workbook, useRecalculated), delimiter));
+      }
+      const line = values.join(delimiter) + '\r\n';
+      bytes += Buffer.byteLength(line);
+      if (bytes > (options.maxExportBytes ?? config.maxAuditBytes)) failure('Delimited export exceeds its byte budget; choose a smaller selection.', true);
+      chunks.push(line);
+    }
   }
   const metadata = { schema: 'delimited-semantics-1', delimiter, encoding: 'utf-8', lineEnding: 'CRLF',
     sourceKind: workbook ? 'workbook' : 'document-table', selection: resolved.selection,
@@ -997,7 +1079,7 @@ export function exportDelimited(raw: WorkbookIR | TableIR, delimiter = ',', opti
   const semanticsBytes = Buffer.from(JSON.stringify(metadata));
   if (semanticsBytes.length > config.maxAuditBytes) failure('Delimited semantics sidecar exceeds its artifact byte budget.', true);
   return { bytes: Buffer.from(chunks.join('')), metadata, semanticsBytes, extension: delimiter === ',' ? 'csv' : 'tsv',
-    mime: delimiter === ',' ? 'text/csv' : 'text/tab-separated-values' };
+    mime: delimiter === ',' ? 'text/csv' : 'text/tab-separated-values', excludedHiddenRows, excludedHiddenCols };
 }
 
 const safeHref = (value: string) => /^(?:https?:|mailto:)/iu.test(value);

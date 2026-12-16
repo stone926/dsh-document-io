@@ -587,19 +587,35 @@ export class PptxSlideReader {
       else if (isXml(node.element, P, 'pic')) block = this.pictureBlock(slide, node);
       else block = this.textBlock(slide, node);
       const binding = this.compatibility.embeddedObject(node.element);
-      if (top && block && node.box && node.gridTrusted && isXml(node.element, P, 'sp') && !binding) {
+      if (node.hidden && block) {
+        const markHidden = (target: Block) => {
+          for (const item of target.items ?? []) {
+            (item as { content_layer: string }).content_layer = 'hidden';
+            if (item.label !== 'table') {
+              item.hiddenReason = node.inheritedHidden ? 'group-hidden' : 'shape-hidden';
+              if (node.shapeName && !item.shapeName) item.shapeName = node.shapeName;
+            }
+          }
+          for (const childBlock of target.children ?? []) markHidden(childBlock);
+        };
+        markHidden(block);
+      } else if (top && block && node.box && node.gridTrusted && isXml(node.element, P, 'sp') && !binding) {
         const box = node.box;
         const laterCovers: PptxBox[] = [];
         for (let next = index + 1; next < nodes.length && laterCovers.length < 64; next++) {
           const candidate = nodes[next]!;
-          if (candidate.box && intersectsBox(candidate.box, box) && !this.compatibility.mathObject(candidate.element)
+          if (!candidate.hidden && candidate.box && intersectsBox(candidate.box, box) && !this.compatibility.mathObject(candidate.element)
             && isOpaqueCover(candidate, element => this.pictures.opaque(element, slide.relationships))) laterCovers.push(candidate.box);
         }
         if (coveredByOpaqueRects(box, laterCovers)) {
           for (const item of block.items ?? []) {
-            if (item.label !== 'table' && item.label !== 'picture') item.occluded = true;
+            if (item.label !== 'table' && item.label !== 'picture') {
+              item.occluded = true;
+              item.content_layer = 'hidden';
+              item.hiddenReason = 'occluded';
+              if (node.shapeName && !item.shapeName) item.shapeName = node.shapeName;
+            }
           }
-          block = undefined;
         } else if (laterCovers.length) {
           const inset = (box[2] - box[0]) * 0.1;
           if (coveredByOpaqueRects([box[0] + inset, box[1], box[2] - inset, box[3]], laterCovers)) {

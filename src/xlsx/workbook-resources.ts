@@ -27,6 +27,8 @@ import { detailSelection, frozenDetail, normalizeWorkbookSelection, readFrozenSh
 import { parseWorkbookImagesManifest, WORKBOOK_IMAGES_MANIFEST, workbookImageArtifactKey } from './xlsx-rich-images.js';
 import { imageExtension } from '../image/image-delivery.js';
 import type { ImageResource } from '../resource-types.js';
+import { workbookHiddenSummary } from './workbook-hidden.js';
+import { splitRouteBases, type ContentMode } from '../resource-uri.js';
 
 export async function publishWorkbookMediaImages(
   owner: Pick<DocumentResources, 'registry'>,
@@ -106,9 +108,9 @@ export function takeWorkbookStructure(parsed: DerivedArtifact): WorkbookIR {
 }
 
 function workbookGrid(config: DocumentConfig, state: ResourceState, book: WorkbookIR, route: string,
-  alerts: ResourceAlert[], selection: Selection, embeddedById?: ReadonlyMap<string, EmbeddedOfficeReference>) {
+  alerts: ResourceAlert[], selection: Selection, embeddedById?: ReadonlyMap<string, EmbeddedOfficeReference>, content: ContentMode = 'visible') {
   const lineWidth = state.recipe.lineWidth ?? config.readMaxLineLength;
-  const grid = projectWorkbook(book, { selection,
+  const grid = projectWorkbook(book, { selection, content,
     maxCellCharacters: lineWidth,
     maxLineChars: lineWidth, maxViewBytes: config.maxArtifactBytes,
     maxRangeCells: config.maxRangeCells, maxAuditBytes: config.maxArtifactBytes,
@@ -185,7 +187,117 @@ export async function recordWorkbookInventory(owner: WorkbookSelectionResources,
   }, signal);
 }
 
+export async function workbookContentResource(
+  owner: WorkbookRecalculationResources,
+  bound: BoundResource,
+  route: string,
+  selection?: Selection,
+  signal?: AbortSignal,
+): Promise<{ state: ResourceState; resource: TextResource }> {
+  const { sourceBasis, contentBasis, rest } = splitRouteBases(route);
+  const content: ContentMode = contentBasis ?? 'visible';
+  const recalc = sourceBasis === 'recalculated';
+  const basePrefix = recalc ? RECALCULATED_WORKBOOK : '';
+  const sheetMatch = parseWorksheetRoute(route);
+  let state = bound.state;
+
+  if (selection?.sheet || sheetMatch?.kind === 'reading') {
+    const targetSelection = selection?.sheet
+      ? selection
+      : (await ensureWorkbookInventory(owner, bound, signal), undefined);
+    const baseRoute = targetSelection
+      ? (await ensureWorkbookSelection(owner, { ...bound, state }, targetSelection, signal)).route
+      : basePrefix + rest;
+    const ensured = targetSelection
+      ? await ensureWorkbookSelection(owner, { ...bound, state }, targetSelection, signal)
+      : await ensureWorkbookSelection(owner, { ...bound, state }, baseRoute, signal);
+    state = ensured.state;
+    const effectiveRoute = recalc ? `${RECALCULATED_WORKBOOK}${ensured.route.replace(/^recalculated\//u, '')}` : ensured.route;
+    if (recalc && !state.resources[effectiveRoute]) {
+      state = await recalculateResourceWorkbook(owner, { ...bound, state }, signal, effectiveRoute);
+    }
+    const baseLeaf = state.resources[effectiveRoute];
+    if (!baseLeaf || baseLeaf.type === 'image') fail('RESOURCE_NOT_FOUND', 'Workbook worksheet reading is unavailable.');
+    const leaf = asText(baseLeaf);
+    const book = leaf.workbookEvidence
+      ? await readWorkbookEvidence(owner.registry, state, leaf.workbookEvidence, signal)
+      : (leaf.raw as WorkbookIR | undefined);
+    if (!book) fail('RESOURCE_NOT_FOUND', 'Workbook worksheet evidence is unavailable.');
+    const effectiveSelection = book.selection ?? targetSelection ?? {};
+    const alerts: ResourceAlert[] = [];
+    const grid = workbookGrid(owner.config, state, book, route, alerts, effectiveSelection, undefined, content);
+    const sheetInfo = grid.sheets[0];
+    const spans = sheetInfo ? [{ unit: sheetInfo.index, startLine: sheetInfo.startLine, endLine: sheetInfo.endLine, label: sheetInfo.name }] : [];
+    const resource: TextResource = {
+      type: 'text',
+      lines: grid.lines,
+      blocks: grid.index.blocks,
+      workbookSheets: grid.sheets,
+      selection: `${leaf.selection ?? 'worksheet'} (${content})`,
+      representation: leaf.representation,
+      references: [],
+      alerts,
+      ...(spans.length ? { units: { kind: 'sheet', total: book.sheets.length, spans } } : {}),
+      processedUnits: 1,
+      totalUnits: book.sheets.length,
+      raw: book,
+    };
+    return { state, resource };
+  }
+
+  // Whole-workbook hidden/ or all/ reading: ensure all worksheets (including hidden) are parsed.
+  state = await ensureWorkbookSheets(owner, { ...bound, state }, signal);
+  if (recalc && !state.resources[RECALCULATED_WORKBOOK + 'reading.txt']) {
+    state = await recalculateResourceWorkbook(owner, { ...bound, state }, signal, RECALCULATED_WORKBOOK + 'reading.txt');
+  }
+  const names = state.workbook?.sheetNames ?? [];
+  const mergedSheets: WorkbookIR['sheets'] = [];
+  let templateBook: WorkbookIR | undefined;
+  for (let i = 0; i < names.length; i++) {
+    const idx = i + 1;
+    const sheetRoute = worksheetReadingRoute(idx, undefined, basePrefix);
+    if (recalc && !state.resources[sheetRoute] && !state.workbook?.chartSheets?.includes(idx)) {
+      state = await recalculateResourceWorkbook(owner, { ...bound, state }, signal, sheetRoute);
+    }
+    const leaf = state.resources[sheetRoute] ?? state.resources[worksheetReadingRoute(idx)];
+    if (leaf && leaf.type !== 'image' && asText(leaf).workbookEvidence) {
+      const one = await readWorkbookEvidence(owner.registry, state, asText(leaf).workbookEvidence!, signal);
+      templateBook ??= one;
+      const found = one.sheets[i] ?? one.sheets.find(s => s.name === names[i]);
+      if (found) {
+        mergedSheets.push({ ...found, expanded: true });
+        continue;
+      }
+    }
+    mergedSheets.push({ name: names[i]!, order: idx, expanded: false });
+  }
+  const fullBook: WorkbookIR = {
+    ...(templateBook ?? { sheets: mergedSheets }),
+    sheets: mergedSheets,
+    selection: undefined,
+  };
+  const alerts: ResourceAlert[] = [];
+  const grid = workbookGrid(owner.config, state, fullBook, route, alerts, {}, undefined, content);
+  const spans = grid.sheets.map(s => ({ unit: s.index, startLine: s.startLine, endLine: s.endLine, label: s.name }));
+  const resource: TextResource = {
+    type: 'text',
+    lines: grid.lines,
+    blocks: grid.index.blocks,
+    workbookSheets: grid.sheets,
+    selection: `${state.format.toUpperCase()} workbook (${content})`,
+    representation: recalc ? 'recalculated-worksheet-cell-records-v1' : 'worksheet-cell-records-v1',
+    references: [],
+    alerts,
+    ...(spans.length ? { units: { kind: 'sheet', total: mergedSheets.length, spans } } : {}),
+    processedUnits: grid.sheets.length || 1,
+    totalUnits: mergedSheets.length,
+    raw: fullBook,
+  };
+  return { state, resource };
+}
+
 export async function ensureWorkbookInventory(owner: WorkbookSelectionResources, bound: BoundResource,
+
   signal?: AbortSignal): Promise<ResourceState> {
   const { state } = bound;
   if (state.workbook) return state;

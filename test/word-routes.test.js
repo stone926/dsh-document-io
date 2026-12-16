@@ -61,7 +61,7 @@ test('长书签清单每条记录占一行，并保留最后一项的完整源�
 test('every document leaf and every object leaf of such a graph is projected with addresses of the grammar', async () => {
   const graph = await buildGraph(bytes);
   assert.ok(projectWordReading(graph, options).lines.length > 0);
-  for (const leaf of ['index.txt', 'meta/objects/index.txt', 'issues.txt', 'meta/report.json', 'meta/source-map.json', 'meta/ir.json', 'review/reading.txt', 'review/changes.txt']) {
+  for (const leaf of ['index.txt', 'meta/objects/index.txt', 'issues.txt', 'meta/report.json', 'meta/source-map.json', 'meta/ir.json', 'all/reading.txt', 'hidden/reading.txt']) {
     assert.ok(projectWordResource(graph, leaf, options), leaf);
   }
   const index = projectWordResource(graph, 'meta/objects/index.txt', options).lines.join('\n');

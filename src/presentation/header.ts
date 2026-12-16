@@ -2,7 +2,7 @@ import type { DocioTextValue, ReadingLine, ReadingNote } from '../read-window-ty
 import { needsWordLayoutNote } from '../word/word-image-routes.js';
 import { conversionField } from './disclosed.js';
 import type { SourceChangeNotice, SourceDto } from '../resource-types.js';
-import { isResourceRoute, resourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
+import { contentModeFromRoute, isResourceRoute, resourceUri, splitRouteBases, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { codePointLength, escapeLine, quote, truncate } from './escape.js';
 import { isDocumentFormat, isEbook, isPresentation, isWord, isWorkbook } from '../document-formats.js';
 
@@ -36,8 +36,6 @@ export function displayResourceRoot(value: Pick<HeaderValue, 'source' | 'root'>)
 }
 
 const ROOT_READING = 'reading.txt';
-const RECALCULATED_READING = 'recalculated/reading.txt';
-const WORD_DOCUMENT_READINGS = new Set(['review/reading.txt', 'binary/reading.txt']);
 
 type ReadingRoute = Pick<HeaderValue, 'source' | 'route' | 'part'>;
 
@@ -46,25 +44,42 @@ export function isRootReading(value: ReadingRoute): boolean {
 }
 
 export function isDocumentReading(value: ReadingRoute): boolean {
-  return isRootReading(value)
-    || (!value.part && isWorkbook(value.source.format) && value.route === RECALCULATED_READING)
-    || (!value.part && isWord(value.source.format) && WORD_DOCUMENT_READINGS.has(value.route));
+  if (value.part) return false;
+  const { sourceBasis, rest } = splitRouteBases(value.route);
+  if (rest !== ROOT_READING) return false;
+  if (!sourceBasis) return true;
+  return (sourceBasis === 'recalculated' && isWorkbook(value.source.format))
+    || (sourceBasis === 'binary' && isWord(value.source.format));
+}
+
+export function hiddenNotice(value: Pick<HeaderValue, 'route' | 'facts' | 'documentDisclosure'>): string | undefined {
+  if (!value.facts.hiddenSummary || value.documentDisclosure === 'compact') return undefined;
+  if (contentModeFromRoute(value.route) !== 'visible') return undefined;
+  return `(Hidden: ${escapeLine(truncate(value.facts.hiddenSummary, 200))} — pass content="hidden" or content="all")`;
 }
 
 export function resourcePart(value: ReadingRoute): string | undefined {
   if (value.route === VERSION_HISTORY_ROUTE) return 'version history';
+  const mode = contentModeFromRoute(value.route);
+  const modeTag = mode === 'hidden' ? 'hidden content' : mode === 'all' ? 'all content' : undefined;
   const part = value.part;
   if (!part) {
-    return isRootReading(value) ? undefined : resourceRoute(value.route);
+    if (isRootReading(value)) return undefined;
+    if (modeTag && splitRouteBases(value.route).rest === ROOT_READING) {
+      const { sourceBasis } = splitRouteBases(value.route);
+      return sourceBasis ? `${sourceBasis} ${modeTag}` : modeTag;
+    }
+    return resourceRoute(value.route);
   }
   const label = part.label === undefined ? '' : ` ${quote(part.label, 60)}`;
   const visibility = part.kind === 'sheet' && part.visibility ? ` [${part.visibility}]` : '';
   const total = part.total === undefined ? '' : ` of ${part.total}`;
+  const modeSuffix = modeTag ? `, ${modeTag}` : '';
   if (part.kind === 'sheet' && part.range) {
     const range = /^[A-Z]+[1-9]\d*(?::[A-Z]+[1-9]\d*)?$/u.test(part.range) ? part.range : quote(part.range, 60);
-    return `sheet ${part.index}${total}${label}${visibility} range ${range}`;
+    return `sheet ${part.index}${total}${label}${visibility} range ${range}${modeSuffix}`;
   }
-  return `${part.kind} ${part.index}${total}${part.kind === 'sheet' ? label + visibility : ''}`;
+  return `${part.kind} ${part.index}${total}${part.kind === 'sheet' ? label + visibility : ''}${modeSuffix}`;
 }
 
 export function resourceRoute(route: string): string {

@@ -37,7 +37,7 @@ import {
   pageImageIndex, slideReadingIndex, sourceDto, worksheetImageSelection,
 } from './resource-binding.js';
 import {
-  ensureWorkbookDetail, ensureWorkbookInventory, ensureWorkbookSelection, freezeWorkbook, publishWorkbookMediaImages, recalculateResourceWorkbook, workbookDetail,
+  ensureWorkbookDetail, ensureWorkbookInventory, ensureWorkbookSelection, freezeWorkbook, publishWorkbookMediaImages, recalculateResourceWorkbook, workbookContentResource, workbookDetail,
 } from './xlsx/workbook-resources.js';
 import { RECALCULATED_WORKBOOK, parseWorksheetRoute, workbookAuditRoute, workbookRoute } from './xlsx/workbook-routes.js';
 import {
@@ -55,7 +55,7 @@ import { WORKSHEET_REVEAL_SCHEMA } from './xlsx/worksheet-reveal.js';
 import { displayEmbeddedOfficeLinks, prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from './office/embedded-office-resources.js';
 import { publishPresentationEvidence } from './pptx/presentation-evidence.js';
 import { worksheetRangeSegment } from './selection.js';
-import { IMAGE_RESOURCE_LEAF, isImageResourceRoute, resourceUri, storedImageRoute, VERSION_HISTORY_ROUTE } from './resource-uri.js';
+import { IMAGE_RESOURCE_LEAF, isImageResourceRoute, resourceUri, splitRouteBases, storedImageRoute, VERSION_HISTORY_ROUTE, withContentBasis } from './resource-uri.js';
 import { readVersionHistory } from './version-list.js';
 import { ENTIRE_DOCUMENT, parsePageSelection, type PageSelection } from './view/pages.js';
 import { missingFontsAlert } from './office/office-export.js';
@@ -496,12 +496,15 @@ export class DocumentResources {
     }
     const parsedUri = args.resourceUri ? parseResourceUri(args.resourceUri, { maxEmbeddedDepth: this.config.maxEmbeddedDepth }) : undefined;
     const rootLevelUri = parsedUri?.nodeLevel === 'A';
-    const basePrefix = workbook && (args.recalculate === true || parsedUri?.basis === 'recalculated') ? RECALCULATED_WORKBOOK : '';
+    const basePrefix = workbook && (args.recalculate === true || parsedUri?.sourceBasis === 'recalculated') ? RECALCULATED_WORKBOOK
+      : isWord(args.format) && parsedUri?.sourceBasis === 'binary' ? 'binary/' : '';
+    const contentMode = args.content ?? parsedUri?.contentBasis ?? 'visible';
+    const contentPrefix = contentMode === 'visible' ? '' : `${contentMode}/`;
     let route = parsedUri && !rootLevelUri
-      ? parsedUri.route
+      ? (contentMode !== 'visible' && !parsedUri.contentBasis ? withContentBasis(parsedUri.route, contentMode) : parsedUri.route)
       : args.page !== undefined
-        ? `${args.format === 'pdf' ? 'pages' : isWord(args.format) ? 'layout/pages' : 'slides'}/${positive(args.page, 'page')}/reading.txt`
-        : `${basePrefix}${parsedUri ? parsedUri.route.replace(/^recalculated\//u, '') : 'reading.txt'}`;
+        ? `${isWord(args.format) ? '' : contentPrefix}${args.format === 'pdf' ? 'pages' : isWord(args.format) ? 'layout/pages' : 'slides'}/${positive(args.page, 'page')}/reading.txt`
+        : `${basePrefix}${contentPrefix}reading.txt`;
     if (isWord(args.format)) return this.word.read(bound, route, project, window);
     if (args.format === 'pdf') return this.pdf.read(bound, route, project, window);
     if (route === `original.${state.format}`) {
@@ -521,6 +524,13 @@ export class DocumentResources {
     const detail = sheetKind === 'detail' || (workbook && workbookAuditRoute.test(route));
     const worksheet = sheetKind === 'reading' || sheetKind === 'sidecar';
     const recalculate = workbook && (args.recalculate === true || route.startsWith(RECALCULATED_WORKBOOK)) && workbookRoute(route);
+    if (workbook && contentMode !== 'visible') {
+      const contentResult = await workbookContentResource(this, { ...bound, state }, route, args.selection, args.signal);
+      const displayed = bound.useStableAlias
+        ? await displayEmbeddedOfficeLinks(this.registry, bound, contentResult.resource)
+        : contentResult.resource;
+      return project(contentResult.state, route, displayed);
+    }
     if (workbook && args.selection?.sheet) {
       const selected = await ensureWorkbookSelection(this, { ...bound, state }, args.selection, args.signal);
       state = selected.state;
@@ -550,9 +560,26 @@ export class DocumentResources {
       state = slidePage === undefined ? await this.ensureUnit({ ...bound, state }, args.signal) : await this.ensureSlide(bound, slidePage, args.signal);
     }
     const presentation = isPresentation(state.format);
-    const resource = route === 'reading.txt' && !isEbook(state.format) && !isWorkbook(state.format) && !presentation
+    let resource = route === 'reading.txt' && !isEbook(state.format) && !isWorkbook(state.format) && !presentation
       ? { ...state.journal, selection: label(state.format, undefined, state.recipe.selection) }
       : state.resources[route] ?? (detail ? await workbookDetail(this, state, route, args.signal) : undefined);
+    if (!resource && contentMode !== 'visible') {
+      const { rest: baseRoute } = splitRouteBases(route);
+      const fallback = state.resources[baseRoute];
+      if (fallback && fallback.type !== 'image') {
+        if (contentMode === 'all') {
+          resource = fallback;
+        } else {
+          const unitMsg = baseRoute.startsWith('slides/') ? '(No hidden content on this slide)'
+            : baseRoute.startsWith('sections/') ? '(No hidden content in this section)'
+            : '(No hidden content in this document)';
+          resource = {
+            type: 'text', lines: [unitMsg], selection: `${asText(fallback).selection ?? 'document'} (hidden)`,
+            representation: asText(fallback).representation, references: [], alerts: [], processedUnits: 1, totalUnits: 1,
+          };
+        }
+      }
+    }
     if (!resource) {
       const field = documentField(route);
       if (presentation && field && !route.startsWith('pages/')) {

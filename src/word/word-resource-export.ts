@@ -392,7 +392,7 @@ export async function exportWordContent(
     ?? (graph && (object || graph.stories.some(s => s.route === objectKey))
       ? exportWordGraph(graph, route) : undefined);
   const evidenceScope = portableSession?.raw ?? scoped ?? whole
-    ?? (graph && ['issues.txt', 'meta/report.json', 'meta/source-map.json', 'review/changes.txt'].includes(projectionRoute)
+    ?? (graph && ['issues.txt', 'meta/report.json', 'meta/source-map.json', 'hidden/reading.txt'].includes(projectionRoute)
       ? graph : undefined);
   const plainText = resource.lines.join('\n');
   let mainData: Buffer = format === 'json'

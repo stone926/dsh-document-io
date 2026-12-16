@@ -12,6 +12,14 @@
         "outline"
       ]
     },
+    "content": {
+      "type": "string",
+      "enum": [
+        "visible",
+        "hidden",
+        "all"
+      ]
+    },
     "pages": {
       "type": "string"
     },

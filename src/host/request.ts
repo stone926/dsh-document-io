@@ -5,6 +5,7 @@ import {
   isImageResourceRoute,
   parseResourceUri,
   VERSION_HISTORY_ROUTE,
+  type ContentMode,
   type ParsedResourceUri,
 } from '../resource-uri.js';
 import { parseWorksheetRoute, worksheetDirectory } from '../xlsx/workbook-routes.js';
@@ -25,6 +26,7 @@ export interface ToolArgs {
   pages?: string;
   range?: string | string[];
   recalculate?: boolean;
+  content?: ContentMode;
   format?: string;
   dpi?: number;
   output?: string;
@@ -36,6 +38,15 @@ export interface ToolArgs {
 
 const EXPORT_ONLY_ARGS = new Set(['format', 'output', 'assets', 'evidence']);
 const READ_ONLY_ARGS = new Set(['view', 'limit', 'find', 'context', 'lines', 'resume']);
+const CONTENT_MODES = new Set<ContentMode>(['visible', 'hidden', 'all']);
+
+export function validateContentMode(value: unknown): ContentMode | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !CONTENT_MODES.has(value as ContentMode)) {
+    throw new HostDocumentError('INVALID_ARGS', 'content must be "visible", "hidden", or "all"');
+  }
+  return value as ContentMode;
+}
 
 export function requireArguments<T extends ToolArgs | TextQuery = ToolArgs>(input: unknown, declared?: object): T {
   if (!isRecord(input) || Array.isArray(input)) {
@@ -193,6 +204,7 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps, options?: { 
   const rawArgs = requireArguments<TextQuery>(input, readArguments.properties);
   validatePath(rawArgs.file_path);
   const view = parseReadView(rawArgs, allowImageGuidance);
+  const requestedContent = validateContentMode(rawArgs.content);
   if (rawArgs.recalculate !== undefined && typeof rawArgs.recalculate !== 'boolean') {
     throw new HostDocumentError('INVALID_ARGS', 'recalculate must be a boolean');
   }
@@ -211,7 +223,18 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps, options?: { 
       throw new HostDocumentError('INVALID_ARGS', detail);
     }
   }
-  const args: TextQuery = parsedResource ? { ...rawArgs, file_path: parsedResource.canonicalUri } : rawArgs;
+  const uriContent = parsedResource?.contentBasis;
+  if (requestedContent !== undefined && uriContent !== undefined && requestedContent !== uriContent) {
+    throw new HostDocumentError('INVALID_ARGS', `content="${requestedContent}" conflicts with a ${uriContent}/ resource URI`);
+  }
+  const effectiveContent: ContentMode | undefined = requestedContent ?? uriContent;
+  if (effectiveContent === 'hidden' && view === 'outline') {
+    throw new HostDocumentError('INVALID_ARGS', 'content="hidden" cannot be combined with view="outline"');
+  }
+  const args: TextQuery = {
+    ...(parsedResource ? { ...rawArgs, file_path: parsedResource.canonicalUri } : rawArgs),
+    ...(effectiveContent && effectiveContent !== 'visible' ? { content: effectiveContent } : {}),
+  };
   const route = parsedResource?.route;
   const imageRoute = route !== undefined && isImageResourceRoute(route);
   const format = isResource ? undefined : documentFormat(args.file_path);
@@ -224,7 +247,7 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps, options?: { 
     throw new HostDocumentError('INVALID_ARGS', 'pages and range are mutually exclusive');
   }
   const navigation = args.find !== undefined || args.context !== undefined || view === 'outline';
-  if (route === VERSION_HISTORY_ROUTE && (navigation || selectors || args.recalculate !== undefined)) {
+  if (route === VERSION_HISTORY_ROUTE && (navigation || selectors || args.recalculate !== undefined || effectiveContent !== undefined)) {
     throw new HostDocumentError('INVALID_ARGS', 'Version history requires a text read. Use lines or limit to select entries.');
   }
   const plan = planView(args, caps);
@@ -232,6 +255,9 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps, options?: { 
     if (plan.field) throw new HostDocumentError('INVALID_ARGS', 'find.field requires a workbook or a document with comment or link fields');
     if (args.recalculate !== undefined || args.range !== undefined) {
       throw new HostDocumentError('INVALID_ARGS', 'range and recalculate apply only to XLS and XLSX workbooks');
+    }
+    if (effectiveContent !== undefined && effectiveContent !== 'visible') {
+      throw new HostDocumentError('INVALID_ARGS', 'content applies only to documents');
     }
     if (selectors) throw new HostDocumentError('INVALID_ARGS', 'pages applies only to documents');
     return { kind: 'ordinary-text', args, plan };
@@ -241,8 +267,13 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps, options?: { 
   if (parsedResource && parsedResource.nodeLevel !== 'A' && selectors && !sheetScope) {
     throw new HostDocumentError('INVALID_ARGS', selectorConflictHint('read', parsedResource, args as unknown as Record<string, unknown>));
   }
-  if (args.recalculate === false && parsedResource?.basis === 'recalculated') {
+  if (args.recalculate === false && parsedResource?.sourceBasis === 'recalculated') {
     throw new HostDocumentError('INVALID_ARGS', 'recalculate=false conflicts with a recalculated/ resource URI');
+  }
+  if (requestedContent !== undefined && requestedContent !== 'visible' && parsedResource && parsedResource.nodeLevel !== 'A'
+    && !parsedResource.contentBasis && !/^(?:(?:recalculated|binary)\/)?(?:reading\.txt|(?:pages|slides|sections)\/[1-9]\d*\/reading\.txt)$/u.test(parsedResource.route)
+    && !(sheet && (sheet.kind === 'reading'))) {
+    throw new HostDocumentError('INVALID_ARGS', `content="${requestedContent}" applies only to document or unit readings`);
   }
   return { kind: 'document-text', args, format, isResource, parsedResource, plan };
 }
@@ -285,6 +316,13 @@ export function parseImageRequest(input: unknown, caps: AdapterCaps, declared?: 
   const route = parsedResource?.route;
   if (route === VERSION_HISTORY_ROUTE) {
     throw new HostDocumentError('INVALID_ARGS', 'Version history requires a text read.');
+  }
+  if (parsedResource?.contentBasis) {
+    const cleanRoot = parsedResource.rootUri.replace(new RegExp(`/${parsedResource.contentBasis}$`, 'u'), '');
+    throw new HostDocumentError('INVALID_ARGS', suggestCall('read_image',
+      `${parsedResource.contentBasis}/ is a text content view and cannot be rendered as an image`,
+      { file_path: cleanRoot, ...(args.pages && { pages: args.pages }), ...(args.range && { range: args.range }), ...(dpi !== undefined && { dpi }) },
+      'Use read_image on the document root'));
   }
   const imageRoute = route !== undefined && isImageResourceRoute(route);
   const selectors = args.pages !== undefined || args.range !== undefined;

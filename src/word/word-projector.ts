@@ -1,4 +1,4 @@
-import { reviewObject } from './word-projection-core.js';
+import { reviewObject, wordHiddenKind, wordHiddenSummary } from './word-projection-core.js';
 import { wordSourceOwner, wordEvidencePath, wordObjectPath, wordStoryPath } from '../word/word-routes.js';
 import { wordMediaResource } from '../office/office-media-resources.js';
 import { chartGrid } from '../office/office-chart-grid.js';
@@ -635,7 +635,8 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   const { blocking, degraded } = wordIssueCounts(summary);
   const knownLoss = textKnownLoss(ctx);
   const quality = knownLoss ? `known-loss (${blocking} blocking, ${degraded} degraded)` : 'not-verified';
-  const revisions = ctx.graph.objects.filter(reviewObject).length;
+  const hiddenInfo = wordHiddenSummary(ctx.graph.objects);
+  const revisions = hiddenInfo.count;
   const lines: string[] = [
     `[Summary] ${format} document${normalizedNote} | body reading: ${totalLines} lines | quality: ${quality}`,
     '[Units]',
@@ -687,7 +688,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   }
   lines.push('[Sub-resources]');
   if (revisions > 0) {
-    lines.push(`- Tracked changes & hidden text (${revisions} item${revisions === 1 ? '' : 's'}): ${prefix}review/reading.txt | ${prefix}review/changes.txt`);
+    lines.push(`- Hidden & revision content (${hiddenInfo.summary ?? `${revisions} item${revisions === 1 ? '' : 's'}`}): ${prefix}hidden/reading.txt | ${prefix}all/reading.txt (or pass content="hidden" / content="all")`);
   }
   lines.push('- Rendered pages: layout/index.txt');
   if (isDoc) {
@@ -846,20 +847,36 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
     lines.push(...issueLedgerFooter(counts, prefix, `, ${total} source issue${total === 1 ? '' : 's'}`));
     return textResource(boundedText(lines.join('\n'), ctx), ctx, { summary, issues: ctx.graph.issues });
   }
-  if (route === 'review/changes.txt') {
-    const changes = ctx.graph.objects.filter(reviewObject);
-    const lines = changes.map(object => {
-      const { revision, text } = object.attributes;
-      const details = record(revision) ? revision : {};
-      const label = details.kind ?? (typeof revision === 'string' ? revision : 'hidden');
-      const value = text ?? reps(object, ctx).map(content).filter(Boolean).join(' ');
-      return [object.sourceId, label, details.author, details.date, value].filter(Boolean).join(' | ');
+  if (route === 'hidden/reading.txt') {
+    const items = ctx.graph.objects.filter(object => {
+      const kind = wordHiddenKind(object);
+      if (kind) return true;
+      return object.kind === 'textbox' && object.attributes.hidden === true;
     });
-    return textResource(boundedText(lines.join('\n') || 'No changes recorded', ctx), ctx, changes);
+    const lines: string[] = [];
+    for (const object of items) {
+      const { revision, text, altText, storyRef } = object.attributes;
+      const details = record(revision) ? revision : {};
+      const label = wordHiddenKind(object) ?? 'hidden';
+      let value = typeof text === 'string' ? text : reps(object, ctx).map(content).filter(Boolean).join(' ');
+      if (!value && typeof storyRef === 'string') {
+        const story = ctx.stories.get(storyRef);
+        if (story) {
+          const { flow } = flowFor(story.rootIds, { ...ctx, options: { ...ctx.options, review: true } });
+          value = flow.lines.join(' ');
+        }
+      }
+      if (!value && typeof altText === 'string' && altText.trim()) value = altText.trim();
+      if (!value && object.kind === 'drawing') value = '[drawing]';
+      if (!value) continue;
+      const meta = [label, details.author, details.date].filter(Boolean).join(', ');
+      lines.push(`[${meta}] ${value} (${object.route})`);
+    }
+    return textResource(boundedText(lines.join('\n') || '(No hidden content in this document)', ctx), ctx, items);
   }
-  if (route === 'review/reading.txt') {
+  if (route === 'all/reading.txt') {
     const reviewCtx = { ...ctx, options: { ...ctx.options, review: true } }, { flow } = flowFor(rootIds(ctx), reviewCtx);
-    return textResource(flow.lines, reviewCtx, { graph: ctx.graph, projection: 'review' }, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
+    return textResource(flow.lines, reviewCtx, { graph: ctx.graph, projection: 'all' }, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
   }
   if (route === 'layout/index.txt') return textResource(boundedText('Document layout has not been materialized. Request this resource through the Office layout provider; object-to-page correspondence remains unknown', ctx), ctx, { state: 'not-requested', materialize: 'document-layout', mapping: 'unknown' });
   const story = ctx.graph.stories.find(item => route === `${wordStoryPath(item.route)}reading.txt`);
@@ -961,10 +978,10 @@ function readingContext(graph: WordGraph, options: WordProjectionOptions, plain?
   ];
   if (graph.media?.length) documentReferenceUris.push(ref(ctx, 'media/index.txt', 'Embedded audio and video', 'text'));
   if (graph.objects.some(reviewObject)) {
-    documentReferenceUris.push(ref(ctx, 'review/reading.txt', 'Source revisions and hidden content', 'review'));
+    documentReferenceUris.push(ref(ctx, 'all/reading.txt', 'All content including revisions and hidden items', 'text'));
     alert(ctx, 'WORD_CURRENT_CONTENT_VIEW', graph.source?.origin === 'original-binary'
       ? 'Field instructions are withheld. Outside admitted formula fields, original DOC text has not been filtered for hidden or deleted revisions.'
-      : 'Reading uses current content: stored insertions are included; deleted content and field instructions remain in source/review resources.', 'info');
+      : 'Reading uses visible content: stored insertions are included; hidden content, deleted revisions and field instructions are available via content="hidden" or content="all".', 'info');
   }
   const readingReferenceCount = ctx.refs.size;
   for (const story of graph.stories) if (!['body', 'textbox'].includes(story.kind)
@@ -1002,7 +1019,7 @@ export function projectWordReading(graph: WordGraph, options: WordProjectionOpti
 
 export function projectWord(graph: WordGraph, options: WordProjectionOptions): WordProjection {
   const { ctx, body } = readingContext(graph, options);
-  const map = sourceMap(ctx, body, options.review ? 'review/reading.txt' : 'reading.txt'), covered = coverage(ctx);
+  const map = sourceMap(ctx, body, options.review ? 'all/reading.txt' : 'reading.txt'), covered = coverage(ctx);
   const resources: [string, PublishedResource][] = [...ctx.assets.entries()];
   const readingRes = textResource(body.lines, ctx, graph, body.blocks, body.spans, undefined, undefined, body.tableContexts);
   const portableCtx: Context = {
@@ -1025,7 +1042,7 @@ export function exportWordGraph(graph: WordGraph, scope?: string): WordGraph {
   const paragraphShells = new Set<string>(), fieldScopeParents = new Map<string, string>();
   const prunedXml = new Set<string>();
   const sourceOrder = new Map<string, number>();
-  if (scope && !['', 'reading.txt', 'meta/ir.json', 'review/reading.txt'].includes(scope)) {
+  if (scope && !['', 'reading.txt', 'meta/ir.json', 'all/reading.txt'].includes(scope)) {
     const route = wordSourceOwner(scope);
     const owner = wordObjectForKey(graph, route);
     const story = graph.stories.find(item => item.route === route);
@@ -1074,7 +1091,7 @@ export function exportWordGraph(graph: WordGraph, scope?: string): WordGraph {
   const ids = new Set(selected.map(object => object.sourceId));
   const representations = graph.representations.filter(rep => ids.has(rep.ownerId ?? rep.sourceId ?? '') && isAdmittedWordRepresentation(rep) && rep.role !== 'candidate');
   const admitted = new Set(representations.map(rep => rep.id));
-  const scoped = !!scope && !['', 'reading.txt', 'meta/ir.json', 'review/reading.txt'].includes(scope);
+  const scoped = !!scope && !['', 'reading.txt', 'meta/ir.json', 'all/reading.txt'].includes(scope);
   const issues = graph.issues.filter(issue => scoped ? ids.has(issue.sourceId ?? issue.ownerId ?? '') : true);
   const issueIds = new Set(issues.map(issue => issue.id));
   if (!scoped) {
@@ -1144,7 +1161,7 @@ export interface WordPortableExportSession {
 
 export function prepareWordPortableExport(graph: WordGraph, route: string, options: WordProjectionOptions): WordPortableExportSession | null {
   const fullOptions = {
-    ...options, maxTableRowBytes: Number.MAX_SAFE_INTEGER, review: route === 'review/reading.txt' || options.review,
+    ...options, maxTableRowBytes: Number.MAX_SAFE_INTEGER, review: route === 'all/reading.txt' || options.review,
     grid: { ...options.grid, maxCellCharacters: Number.MAX_SAFE_INTEGER },
   };
   const ctx = buildContext(graph, fullOptions), ids = scopeIds(route, ctx);

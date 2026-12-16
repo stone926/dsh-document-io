@@ -18,12 +18,12 @@ import { parseResourceUri, jsonBytes } from '../../resource-registry.js';
 import { alert, asText, escapeHtml, fail, label, linesBytes } from '../../resource-projection-utils.js';
 import { exportEbookEvidence, readEbookRaw } from '../../ebook/ebook-evidence.js';
 import { slideReadingIndex } from '../../resource-binding.js';
-import { ensureWorkbookDetail, ensureWorkbookSelection, recalculateResourceWorkbook, workbookDetail } from '../../xlsx/workbook-resources.js';
+import { ensureWorkbookDetail, ensureWorkbookSelection, recalculateResourceWorkbook, workbookContentResource, workbookDetail } from '../../xlsx/workbook-resources.js';
 import { RECALCULATED_WORKBOOK, workbookAuditRoute, parseWorksheetRoute, isWorksheetSelection } from '../../xlsx/workbook-routes.js';
 import { exportWorkbookEvidence } from '../../xlsx/workbook-evidence.js';
 import { prepareSlideExport, slideExportImage, slideFigureExportReferences } from '../../pptx/pptx-export.js';
 import { readPresentationEvidence, readPresentationText } from '../../pptx/presentation-evidence.js';
-import { resourceUri } from '../../resource-uri.js';
+import { resourceUri, splitRouteBases, withContentBasis } from '../../resource-uri.js';
 import { ExportAssetCollector } from '../assets.js';
 import { defaultMainFileName, safeExportStem } from '../capabilities.js';
 import type { ExtractExportFormat, PreparedExport } from '../types.js';
@@ -119,6 +119,20 @@ async function resolveExtractResource(
   let recalculated: true | undefined;
 
   if (isWorkbook(state.format)) {
+    const contentMode = args.content ?? (route.includes('hidden/') ? 'hidden' : route.includes('all/') ? 'all' : 'visible');
+    if (contentMode !== 'visible') {
+      const targetRoute = withContentBasis(recalculate && !route.startsWith(RECALCULATED_WORKBOOK) ? `${RECALCULATED_WORKBOOK}${route}` : route, contentMode);
+      const contentResult = await workbookContentResource(owner, { ...activeBound, state }, targetRoute, args.selection, args.signal);
+      return {
+        state: contentResult.state,
+        route: targetRoute,
+        resource: contentResult.resource,
+        recalculated: recalculate ? true : undefined,
+        slideImages: undefined,
+        selection: contentResult.resource.selection ?? label(state.format, undefined, args.selection ?? state.recipe.selection),
+        representation: contentResult.resource.representation ?? 'worksheet-cell-records-v1',
+      };
+    }
     if (recalculate) {
       recalculated = true;
       if (args.selection?.sheet) {
@@ -143,6 +157,20 @@ async function resolveExtractResource(
 
   let resource: PublishedResource | undefined = state.resources[route];
   owner.registry.verify(resource);
+  const { contentBasis, rest: baseRoute } = splitRouteBases(route);
+  if (!resource && !isWorkbook(state.format) && contentBasis && state.resources[baseRoute]) {
+    const fallback = state.resources[baseRoute]!;
+    owner.registry.verify(fallback);
+    if (fallback.type !== 'image') {
+      resource = contentBasis === 'all'
+        ? fallback
+        : {
+          type: 'text', lines: ['(No hidden content in this document)'],
+          selection: `${asText(fallback).selection ?? 'document'} (hidden)`,
+          representation: asText(fallback).representation, references: [], alerts: [], processedUnits: 1, totalUnits: 1,
+        };
+    }
+  }
   if (!resource && isWorkbook(state.format) && (parseWorksheetRoute(route)?.kind === 'detail' || workbookAuditRoute.test(route))) {
     if (workbookAuditRoute.test(route) && !state.resources['reading.txt']) state = await owner.ensureUnit(activeBound, args.signal);
     if (!route.startsWith(RECALCULATED_WORKBOOK)) {
@@ -171,6 +199,18 @@ async function resolveExtractResource(
       ? await owner.ensureUnit({ ...activeBound, state }, args.signal)
       : await owner.ensureSlide(activeBound, slidePage, args.signal);
     resource = state.resources[route];
+    if (!resource && !isWorkbook(state.format) && contentBasis && state.resources[baseRoute]) {
+      const fallback = state.resources[baseRoute]!;
+      if (fallback.type !== 'image') {
+        resource = contentBasis === 'all'
+          ? fallback
+          : {
+            type: 'text', lines: ['(No hidden content in this document)'],
+            selection: `${asText(fallback).selection ?? 'document'} (hidden)`,
+            representation: asText(fallback).representation, references: [], alerts: [], processedUnits: 1, totalUnits: 1,
+          };
+      }
+    }
     owner.registry.verify(resource);
   }
   if (!resource || resource.type === 'image') {
@@ -436,7 +476,10 @@ export async function produceContentExtract(
     fail('PAGE_TEXT_UNAVAILABLE', 'This native format has no physical page text mapping; use PNG print pages or structural selection.');
   }
   if (isWord(args.format)) {
-    return owner.word.exportContent(activeBound, requestedRoute ?? 'reading.txt', {
+    const wordRoute = args.content && args.content !== 'visible'
+      ? withContentBasis(requestedRoute ?? 'reading.txt', args.content)
+      : requestedRoute ?? 'reading.txt';
+    return owner.word.exportContent(activeBound, wordRoute, {
       format,
       includeAssets,
       includeEvidence,
@@ -448,8 +491,11 @@ export async function produceContentExtract(
     fail('INVALID_ARGUMENT', DELIMITED_SOURCE);
   }
   if (args.format === 'pdf') {
+    const pdfRoute = args.content && args.content !== 'visible'
+      ? withContentBasis(requestedRoute ?? 'reading.txt', args.content)
+      : requestedRoute ?? 'reading.txt';
     return owner.service.withReadingInput(bound.source, args.format, bound.state.source.sourceHash, () =>
-      owner.pdf.exportContent(activeBound, requestedRoute ?? 'reading.txt', {
+      owner.pdf.exportContent(activeBound, pdfRoute, {
         format,
         includeAssets,
         includeEvidence,
@@ -457,7 +503,10 @@ export async function produceContentExtract(
       }));
   }
 
-  const resolved = await resolveExtractResource(owner, activeBound, requestedRoute, recalculate);
+  const effectiveRoute = args.content && args.content !== 'visible'
+    ? withContentBasis(requestedRoute ?? 'reading.txt', args.content)
+    : requestedRoute;
+  const resolved = await resolveExtractResource(owner, activeBound, effectiveRoute, recalculate);
   const { state, route, recalculated, slideImages } = resolved;
   const ebookSourceHtml = format === 'html' && isEbook(state.format)
     && (route === 'reading.txt' || /^sections\/[1-9]\d*\/reading\.txt$/.test(route));
@@ -509,9 +558,16 @@ export async function produceContentExtract(
     if (!isDelimitedSource(raw)) fail('INVALID_ARGUMENT', DELIMITED_SOURCE);
     const output = exportDelimited(raw, format === 'csv' ? ',' : '\t', {
       selection: (raw as WorkbookIR).selection ?? state.recipe.selection,
+      content: args.content ?? 'visible',
       maxExportBytes: owner.config.maxArtifactBytes,
     });
     mainFiles.push({ name: defaultName, data: output.bytes, encoding: 'utf8' });
+    if (output.excludedHiddenRows || output.excludedHiddenCols) {
+      alerts.push(alert('WORKSHEET_HIDDEN_ROWS_EXCLUDED',
+        'Excluded hidden or filtered worksheet rows/columns from visible export; pass content="all" to include them.',
+        'info',
+        { params: { rows: output.excludedHiddenRows, columns: output.excludedHiddenCols } }));
+    }
     if (includeEvidence) {
       evidenceFiles.push({ name: 'semantics.json', data: output.semanticsBytes ?? jsonBytes(output.metadata), encoding: 'utf8' });
     }

@@ -1,7 +1,8 @@
 import { worksheetRangeSegment } from '../selection.js';
+import type { ContentBasis } from '../resource-uri.js';
 
 export const RECALCULATED_WORKBOOK = 'recalculated/';
-const BASIS = '(?<prefix>recalculated/)?';
+const BASIS = '(?<sourcePrefix>recalculated/)?(?<contentPrefix>(?:hidden|all)/)?';
 const SHEET = 'sheets/(?<selector>[^/]+)/';
 const CELL = String.raw`[A-Z]+[1-9]\d*`;
 const RANGE = `(?:ranges/(?<start>${CELL}):(?<end>${CELL})/)?`;
@@ -15,13 +16,20 @@ type WorksheetKind = 'reading' | 'sidecar' | 'detail' | 'figure' | 'image';
 export function parseWorksheetRoute(route: string) {
   const match = (READING.exec(route) ?? META.exec(route))?.groups;
   if (!match) return;
-  const { prefix = '', selector, start, end, address, chart, figure, reading, sidecar } = match;
+  const { sourcePrefix = '', contentPrefix = '', selector, start, end, address, chart, figure, reading, sidecar } = match;
   const kind: WorksheetKind = figure ? 'figure' : reading ? 'reading' : sidecar ? 'sidecar'
     : chart || address || route.endsWith('/report.json') ? 'detail' : 'image';
+  const contentBasis = contentPrefix ? (contentPrefix.slice(0, -1) as ContentBasis) : undefined;
   return {
-    kind, prefix, selector: selector!, leaf: route.slice(route.lastIndexOf('/') + 1),
+    kind,
+    prefix: sourcePrefix + contentPrefix,
+    sourcePrefix,
+    ...(contentBasis ? { contentBasis } : {}),
+    selector: selector!,
+    leaf: route.slice(route.lastIndexOf('/') + 1),
     range: start && end ? (start === end ? start : `${start}:${end}`) : undefined,
-    address, chart: chart ? Number(chart) : undefined,
+    address,
+    chart: chart ? Number(chart) : undefined,
   };
 }
 
@@ -30,7 +38,7 @@ export function isWorksheetSelection(route: string) {
   return kind === 'reading' || kind === 'sidecar';
 }
 
-export const workbookAuditRoute = /^(recalculated\/)?meta\/report\.json$/u;
+export const workbookAuditRoute = /^(?:recalculated\/)?(?:(?:hidden|all)\/)?meta\/report\.json$/u;
 
 export function worksheetReadingRoute(index: number, range?: string, prefix = ''): string {
   return worksheetDirectory(index, range, prefix) + 'reading.txt';
@@ -53,12 +61,9 @@ export function worksheetDirectory(index: number | string, range?: string, prefi
 }
 
 export function workbookRoute(route: string): boolean {
-  return route === 'reading.txt'
-    || route === `${RECALCULATED_WORKBOOK}reading.txt`
+  return /^(?:recalculated\/)?(?:(?:hidden|all)\/)?(?:reading\.txt|meta\/(?:source-map|ir)\.json)$/u.test(route)
     || route === `${RECALCULATED_WORKBOOK}index.txt`
     || route === `${RECALCULATED_WORKBOOK}issues.txt`
-    || route === `${RECALCULATED_WORKBOOK}meta/source-map.json`
-    || route === `${RECALCULATED_WORKBOOK}meta/ir.json`
     || workbookAuditRoute.test(route)
     || isWorksheetSelection(route)
     || parseWorksheetRoute(route)?.kind === 'detail';

@@ -365,7 +365,11 @@ test('CSV/TSV exports quoted original values and formulas with semantics sidecar
     selectedRange: 'A1:D2', merges: [{ range: 'B2:C2', anchor: 'B2' }], hiddenRows: [2], hiddenColumns: [{ first: 3, last: 3 }],
     objects: [{ type: 'drawing', coverage: 'not-interpreted' }], autoFilter: { range: 'A1:D2', applied: 'not-reexecuted' },
   });
-  const csv = exportDelimited(raw, ',');
+  const csvVisible = exportDelimited(raw, ',');
+  assert.equal(csvVisible.bytes.toString(), '"a,""b""\r\n中文\t",0,\r\n');
+  assert.equal(csvVisible.excludedHiddenRows, 1);
+  assert.equal(csvVisible.excludedHiddenCols, 1);
+  const csv = exportDelimited(raw, ',', { content: 'all' });
   assert.equal(csv.bytes.toString(), '"a,""b""\r\n中文\t",0,false,\r\n=SUM(B1:C1),MERGE ANCHOR,,\r\n');
   assert.deepEqual(JSON.parse(csv.semanticsBytes), JSON.parse(JSON.stringify(csv.metadata)));
   assert.equal(csv.metadata.cells[4].cached.status, 'missing');
@@ -373,7 +377,7 @@ test('CSV/TSV exports quoted original values and formulas with semantics sidecar
   assert.deepEqual(csv.metadata.hiddenRows, [2]);
   assert.equal(csv.metadata.objects[0].type, 'drawing');
   assert.equal(csv.metadata.autoFilter.applied, 'not-reexecuted');
-  const tsv = exportDelimited(raw, '\t');
+  const tsv = exportDelimited(raw, '\t', { content: 'all' });
   assert.ok(tsv.bytes.toString().startsWith('"a,""b""\r\n中文\t"\t0\tfalse\t\r\n'));
   assert.equal(tsv.extension, 'tsv');
   assert.throws(() => exportDelimited({ ...raw, sheets: [...raw.sheets, { ...raw.sheets[0], name: 'Other' }] }), errorCode('DOCUMENT_INVALID_ARGUMENT'));

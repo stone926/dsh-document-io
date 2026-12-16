@@ -51,6 +51,7 @@ export interface ServiceArgs {
   assetLinkPrefix?: string;
   evidenceLinkPrefix?: string;
   recalculate?: boolean;
+  content?: import('./resource-uri.js').ContentMode;
   dpi?: number; maxImages?: number; maxTotalImageBytes?: number; imageLimits?: ImageLimits;
   crop?: Crop; expectedPageCount?: number; derivation?: Record<string, unknown>;
 }

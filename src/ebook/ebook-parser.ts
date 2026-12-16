@@ -32,7 +32,8 @@ export interface EbookTarget { kind: 'internal' | 'external' | 'unresolved'; sec
 export interface EbookRuby { source: string; base: string; readings: string[]; groups: { base: string; readings: string[] }[]; blockId?: string }
 export interface EbookStyledContent { sourceId: number; tag: string; attributes: Record<string, string>; styleId: number; blockId?: string; position?: EbookPosition }
 export interface EbookSectionIssues { issueCodes?: string[]; omittedElements?: Record<string, number> }
-export interface EbookSection extends EbookSectionIssues { sourceHtml?: string; xhtml?: true; characterRecovery?: EbookCharacterRecord[]; sourcePositions?: { offset: number; blockId?: string; position?: EbookPosition }[]; spineOrdinal?: number; supplemental?: true; linkedFrom?: { href: string; reference: string }; stylesheets?: EbookStylesheet[]; styles?: EbookStyle[]; styledContent?: EbookStyledContent[]; ruby?: EbookRuby[]; id: string; href: string; title: string; order: number; blocks: string[]; anchors: { id: string; tag: string; blockId?: string; position?: EbookPosition }[]; links: { href: string; text: string; note?: true; blockId?: string; position?: EbookPosition; target?: EbookTarget }[]; formulas: { source: string; text: string }[] }
+export interface EbookHiddenBlock { reason: 'html-hidden' | 'display-none' | 'visibility-hidden'; tag: string; text: string }
+export interface EbookSection extends EbookSectionIssues { sourceHtml?: string; xhtml?: true; characterRecovery?: EbookCharacterRecord[]; sourcePositions?: { offset: number; blockId?: string; position?: EbookPosition }[]; spineOrdinal?: number; supplemental?: true; nonlinear?: true; hiddenBlocks?: EbookHiddenBlock[]; linkedFrom?: { href: string; reference: string }; stylesheets?: EbookStylesheet[]; styles?: EbookStyle[]; styledContent?: EbookStyledContent[]; ruby?: EbookRuby[]; id: string; href: string; title: string; order: number; blocks: string[]; anchors: { id: string; tag: string; blockId?: string; position?: EbookPosition }[]; links: { href: string; text: string; note?: true; blockId?: string; position?: EbookPosition; target?: EbookTarget }[]; formulas: { source: string; text: string }[] }
 export type EbookTable = TableIR & { nestedTables?: { self_ref: string; row: number; column: number }[]; parentTable?: { self_ref: string; row: number; column: number } };
 export type EbookTableCell = TableCell & { contentParts?: ({ text: string } | { table: string })[] };
 export interface EbookDocument {
@@ -458,7 +459,7 @@ class Builder {
     section.blocks.push(blockId); this.document.texts.push({ blockId, label, text, locations });
     return blockId;
   }
-  section(id: string, href: string, html: string, options: { xhtml?: boolean; fontLookup?: EbookFontLookup; stylesheet?: (href: string) => string | undefined; sourceOffsets?: number[]; spineOrdinal?: number; supplemental?: true; linkedFrom?: { href: string; reference: string } } = {}) {
+  section(id: string, href: string, html: string, options: { xhtml?: boolean; fontLookup?: EbookFontLookup; stylesheet?: (href: string) => string | undefined; sourceOffsets?: number[]; spineOrdinal?: number; supplemental?: true; nonlinear?: true; linkedFrom?: { href: string; reference: string } } = {}) {
     if (Buffer.byteLength(html) > this.lim.xml) budget('Electronic book chapter exceeds its byte budget.');
     const hasUnsafeControls = unsafeControls.test(html);
     if (hasUnsafeControls) this.warnings.add('EBOOK_CONTROL_CHARACTERS_REMOVED: Unsafe control and bidirectional formatting characters were removed from the reading text.');
@@ -471,7 +472,7 @@ class Builder {
       const children = nodeChildren(node);
       for (let index = children.length - 1; index >= 0; index--) pending.push({ node: children[index]!, depth: depth + 1 });
     }
-    const section: EbookSection = { id, href, title: '', order: this.document.sections.length + 1, blocks: [], anchors: [], links: [], formulas: [], ...(options.spineOrdinal !== undefined ? { spineOrdinal: options.spineOrdinal } : {}), ...(options.supplemental ? { supplemental: true, linkedFrom: options.linkedFrom } : {}) };
+    const section: EbookSection = { id, href, title: '', order: this.document.sections.length + 1, blocks: [], anchors: [], links: [], formulas: [], ...(options.spineOrdinal !== undefined ? { spineOrdinal: options.spineOrdinal } : {}), ...(options.supplemental ? { supplemental: true, linkedFrom: options.linkedFrom } : {}), ...(options.nonlinear ? { nonlinear: true } : {}) };
     this.document.sections.push(section);
     if (hasUnsafeControls) sectionIssue(section, 'EBOOK_CONTROL_CHARACTERS_REMOVED');
     const visualNodes: Element[] = [];
@@ -654,6 +655,47 @@ class Builder {
       hasUnstyledChild.set(parent, unstyled);
       return unstyled;
     };
+    const referencedIds = new Set<string>();
+    for (const node of sourceOrder) {
+      if (!element(node) || node.tagName !== 'a') continue;
+      const rawHref = attr(node, 'href').trim();
+      const hashPos = rawHref.indexOf('#');
+      if (hashPos >= 0) {
+        const targetId = rawHref.slice(hashPos + 1).trim();
+        if (targetId) referencedIds.add(targetId);
+      }
+    }
+    const isPopupFootnote = (node: Element): boolean => {
+      if (!annotation(node) && node.tagName !== 'aside') return false;
+      const ownId = attr(node, 'id').trim();
+      if (ownId && referencedIds.has(ownId)) return true;
+      for (const child of nodeChildren(node)) {
+        if (element(child)) {
+          const childId = attr(child, 'id').trim();
+          if (childId && referencedIds.has(childId)) return true;
+        }
+      }
+      return false;
+    };
+    const staticHiddenReason = (node: Element): EbookHiddenBlock['reason'] | undefined => {
+      if (isPopupFootnote(node)) return undefined;
+      const hiddenAttr = node.attrs.find(item => item.name === 'hidden');
+      if (hiddenAttr && hiddenAttr.value.toLowerCase() !== 'until-found') return 'html-hidden';
+      const computed = styles.style(node);
+      const display = computed.values.display?.trim().toLowerCase();
+      if (display === 'none') return 'display-none';
+      const visibility = computed.values.visibility?.trim().toLowerCase();
+      if (visibility === 'hidden' || visibility === 'collapse') return 'visibility-hidden';
+      return undefined;
+    };
+    const recordHidden = (node: Element, reason: EbookHiddenBlock['reason']) => {
+      const hiddenText = normalized(nodeText(node, true));
+      if (!hiddenText) return;
+      const entry: EbookHiddenBlock = { reason, tag: node.tagName, text: hiddenText.slice(0, this.lim.width) };
+      this.textBytes += Buffer.byteLength(entry.text) + 32;
+      if (this.textBytes > this.lim.text) budget('Electronic book hidden content exceeds its byte budget.');
+      (section.hiddenBlocks ??= []).push(entry);
+    };
     const inline = (node: Node, inNote: boolean, inScript = false, collect = true): EbookReadingPiece[] => {
       if (!element(node)) {
         return 'value' in node && node.nodeName === '#text'
@@ -661,6 +703,11 @@ class Builder {
       }
       const tag = node.tagName;
       if (ignored.has(tag) || ['rt', 'rp', 'rtc'].includes(tag)) return [];
+      const hiddenReason = staticHiddenReason(node);
+      if (hiddenReason) {
+        if (collect) recordHidden(node, hiddenReason);
+        return [];
+      }
       const visual = imageMarkers.get(node);
       if (visual) {
         if (collect) contributors.add(node);
@@ -731,6 +778,11 @@ class Builder {
       const tag = node.tagName;
       if (ignored.has(tag)) { if (!['head', 'style'].includes(tag)) this.warnings.add('EBOOK_ACTIVE_CONTENT_OMITTED: Active and embedded content was omitted; scripts and external resources were not executed or fetched.'); return; }
       if (tag === 'rt' || tag === 'rp' || tag === 'rtc') return;
+      const hiddenReason = staticHiddenReason(node);
+      if (hiddenReason) {
+        recordHidden(node, hiddenReason);
+        return;
+      }
       const isNote = annotation(node);
       const visual = imageMarkers.get(node);
       if (visual) {
@@ -1086,7 +1138,7 @@ function parseEpub(archive: EbookArchive, builder: Builder) {
     try { htmlItems.set(archivePath(opfPath, item.attrs.href!), item); } catch {}
   }
   const fontLookup = epubFontLookup(archive, fonts, bookMetadata, builder.lim.text);
-  const addHtmlSection = (id: string, item: Xml, href: string, options: { spineOrdinal?: number; supplemental?: true; linkedFrom?: { href: string; reference: string } }) => builder.section(id, href, read(href), {
+  const addHtmlSection = (id: string, item: Xml, href: string, options: { spineOrdinal?: number; supplemental?: true; nonlinear?: true; linkedFrom?: { href: string; reference: string } }) => builder.section(id, href, read(href), {
     ...options, fontLookup, xhtml: item.attrs['media-type'] === 'application/xhtml+xml',
     stylesheet: reference => {
       if (!reference || /^[a-z][a-z\d+.-]*:|^\/|^\\/i.test(reference)) return undefined;
@@ -1103,8 +1155,9 @@ function parseEpub(archive: EbookArchive, builder: Builder) {
     }
     if (!item) fail('EPUB spine references a missing manifest item.');
     const href = archivePath(opfPath, item.attrs.href!);
-    addHtmlSection(`spine-${index + 1}:${item.attrs.id}`, item, href, { spineOrdinal: index + 1 });
-    if (ref.attrs.linear === 'no') builder.warnings.add('EBOOK_NONLINEAR_SPINE_INCLUDED: Nonlinear spine sections are included in package order.');
+    const nonlinear = ref.attrs.linear === 'no';
+    addHtmlSection(`spine-${index + 1}:${item.attrs.id}`, item, href, { spineOrdinal: index + 1, ...(nonlinear ? { nonlinear: true } : {}) });
+    if (nonlinear) builder.warnings.add('EBOOK_NONLINEAR_SPINE_INCLUDED: Nonlinear spine sections are included in package order.');
   }
   const loaded = new Set(builder.document.sections.map(section => section.href));
   const pending: { href: string; item: Xml; linkedFrom: { href: string; reference: string } }[] = [];

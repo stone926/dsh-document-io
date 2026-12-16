@@ -30,6 +30,7 @@ export interface ReadingFacts {
   pagesWithoutText?: number;
   recalculated?: true;
   unitTotal?: number;
+  hiddenSummary?: string;
 }
 
 export interface ReadingContext {

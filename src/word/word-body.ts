@@ -28,11 +28,31 @@ export interface WordBodySummary {
 const ACCOUNTING_COUNTS = [
   'responsibilityCount', 'represented', 'unresolved', 'knownLossCount', 'reportedKnownLossIssueCount',
   'visualOnlyObjectCount', 'savedPreviewAvailableCount', 'drawingsNotExtracted',
-  'externalStoryCharacterCount', 'issueCount', 'reviewCount', 'formCount',
+  'externalStoryCharacterCount', 'issueCount', 'hiddenCount', 'formCount',
 ] as const;
+
+function mergeWordHiddenSummaries(first: string | undefined, second: string | undefined): string | undefined {
+  if (!first) return second;
+  if (!second) return first;
+  const order = ['hidden text', 'hidden drawing', 'deleted revision', 'tracked insertion'] as const;
+  const counts = new Map<string, number>();
+  for (const summary of [first, second]) {
+    for (const part of summary.split(',')) {
+      const match = /^\s*(\d+)\s+(hidden text|hidden drawing|deleted revision|tracked insertion)s?\s*$/u.exec(part);
+      if (match) counts.set(match[2]!, (counts.get(match[2]!) ?? 0) + Number(match[1]));
+    }
+  }
+  const merged = order.flatMap(key => {
+    const n = counts.get(key) ?? 0;
+    return n ? [`${n} ${key}${n === 1 ? '' : 's'}`] : [];
+  });
+  return merged.length ? merged.join(', ') : first;
+}
 
 function addAccounting(total: ReturnType<typeof wordAccounting>, batch: ReturnType<typeof wordAccounting>): void {
   for (const key of ACCOUNTING_COUNTS) total[key] = (total[key] ?? 0) + (batch[key] ?? 0);
+  const summary = mergeWordHiddenSummaries(total.hiddenSummary, batch.hiddenSummary);
+  if (summary) total.hiddenSummary = summary;
   for (const key of Object.keys(batch.readingImpact) as (keyof typeof batch.readingImpact)[]) {
     total.readingImpact[key] += batch.readingImpact[key];
   }

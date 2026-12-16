@@ -19,6 +19,7 @@
 ## 惰性加载、分块证据与导出
 
 - 较长正文与 JSON 证据分别由 `ebook/ebook-body-storage.ts` 和 `ebook/ebook-evidence-store.ts` 分块压缩保存并附稀疏行检查点。JSON 证据按批次处理完整行，超长行按 Unicode 字符边界分段编码。每批最多并发压缩 8 个 128 KiB 块，按原序生成存储偏移和摘要。`ebook/ebook-evidence.ts` 将全部 `meta/figures/<K>/record.json` 合并写入单一共享 `figure-meta` 证据流，`ebook/ebook-projection.ts` 按图片内容摘要复合同源不可变 `ImageResource` 实例并按 `sourceSha256` 统计 `uniqueVisualObjectCount`（存在重复出现时在阅读首部同时披露唯一视觉资产数与内联出现次数）；原文档内有可校验字节范围的图片在阅读发布时由宿主从快照校验。注册表的电子书绑定索引指向每个图文资源所在的 payload 和键，使文字续读、图片查看和单章读取只需装载目标叶或相交块，无需装载整书状态。
+- **隐藏内容与非线性章节**：`ebook-parser.ts` 静态识别 HTML `hidden` 属性与静态无条件 CSS `display: none`、`visibility: hidden`/`collapse`（豁免被正文链接指向的 EPUB3 弹窗脚注容器），将静态隐藏文本记录于章节 `hiddenBlocks` 并将 `linear="no"` 标记为 `nonlinear`。`ebook-projection.ts` 在存在隐藏内容时发布 `hidden/reading.txt`、`all/reading.txt` 及章节级 `hidden/sections/<N>/reading.txt`、`all/sections/<N>/reading.txt`。
 - 电子书无固定物理页（拒绝原书 `page` 与整书 PNG 导出）；图片叶支持 `read_image` 与 PNG 导出，表格叶支持 CSV/TSV。
 - `ebook/ebook-export.ts` 输出独立离线 HTML 目录包：每章保留源 DOM、CSS、竖排与本地化字体/图片/媒体，禁用脚本与外部请求，并在 `export-manifest.json` 记录清理与缺失依赖。
 

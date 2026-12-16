@@ -67,9 +67,10 @@ export function documentResources(access: DocumentAccess, plan: ViewPlan, inputU
   const { mount, version } = source;
   const requested = inputUri ? parseResourceUri(inputUri) : undefined;
   const root = resourceUri(mount, '', version);
+  const basisPrefix = [requested?.sourceBasis, requested?.contentBasis].filter(Boolean).join('/');
   const replayPath = requested?.route === VERSION_HISTORY_ROUTE ? requested.canonicalUri
-    : requested?.nodeLevel === 'A' && requested.basis
-    ? root + '/' + requested.basis
+    : requested?.nodeLevel === 'A' && basisPrefix
+    ? root + '/' + basisPrefix
     : requested && requested.nodeLevel !== 'A' ? resourceUri(mount, requested.route, version) : root;
 
   const verify = <T extends WindowCandidate | FrozenReading>(reading: T) => {

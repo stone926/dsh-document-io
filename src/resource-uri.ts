@@ -5,13 +5,18 @@ import { DocumentError } from './errors.js';
 import { parseWorksheetRoute } from './xlsx/workbook-routes.js';
 
 export type ResourceNodeLevel = 'A' | 'B' | 'C';
-export type ResourceBasis = 'recalculated' | 'review' | 'binary';
+export type SourceBasis = 'recalculated' | 'binary';
+export type ContentBasis = 'hidden' | 'all';
+export type ContentMode = 'visible' | ContentBasis;
+export type ResourceBasis = SourceBasis | ContentBasis;
 
 export interface ParsedResourceUri {
   mount: string;
   route: string;
   version?: number;
   basis?: ResourceBasis;
+  sourceBasis?: SourceBasis;
+  contentBasis?: ContentBasis;
   nodeLevel: ResourceNodeLevel;
   containerRoute?: string;
   imageRoute?: string;
@@ -46,6 +51,42 @@ export function storedImageRoute(resources: Readonly<Record<string, unknown>>, r
     .find(candidate => Object.hasOwn(resources, candidate)) ?? route;
 }
 
+export function splitRouteBases(route: string): { sourceBasis?: SourceBasis; contentBasis?: ContentBasis; rest: string } {
+  let rest = route;
+  let sourceBasis: SourceBasis | undefined;
+  let contentBasis: ContentBasis | undefined;
+  if (rest.startsWith('recalculated/')) {
+    sourceBasis = 'recalculated';
+    rest = rest.slice('recalculated/'.length);
+  } else if (rest.startsWith('binary/')) {
+    sourceBasis = 'binary';
+    rest = rest.slice('binary/'.length);
+  }
+  if (rest.startsWith('hidden/')) {
+    contentBasis = 'hidden';
+    rest = rest.slice('hidden/'.length);
+  } else if (rest.startsWith('all/')) {
+    contentBasis = 'all';
+    rest = rest.slice('all/'.length);
+  }
+  return { ...(sourceBasis && { sourceBasis }), ...(contentBasis && { contentBasis }), rest };
+}
+
+export function contentModeFromRoute(route: string): ContentMode {
+  return splitRouteBases(route).contentBasis ?? 'visible';
+}
+
+export function stripContentBasis(route: string): string {
+  const { sourceBasis, rest } = splitRouteBases(route);
+  return (sourceBasis ? sourceBasis + '/' : '') + rest;
+}
+
+export function withContentBasis(route: string, content: ContentMode): string {
+  const { sourceBasis, rest } = splitRouteBases(route);
+  const prefix = (sourceBasis ? sourceBasis + '/' : '') + (content === 'visible' ? '' : content + '/');
+  return prefix + rest;
+}
+
 const INDEX = String.raw`[1-9]\d*`;
 
 function alternatives(...names: string[]): string {
@@ -69,9 +110,13 @@ const FIGURE = `(?:(?:pages|slides)/${INDEX}/|(?:${STORY}/)?)figures/${INDEX}`;
 const TABLE = `(?:slides/${INDEX}/|${WORD_OWNER})tables/${INDEX}`;
 const AUDIT = String.raw`(?:ir|source-map|report)\.json`;
 
+// Routes that support the cross-format hidden/ and all/ content bases.
+const CONTENT_READING_ROUTE = routePattern(String.raw`(?:reading\.txt|(?:pages|slides|sections)/${INDEX}/reading\.txt)`);
+const CONTENT_META_ROUTE = routePattern(String.raw`meta/(?:(?:(?:pages|slides)/${INDEX}/)?${AUDIT}|sections/${INDEX}/report\.json)`);
+
 const READING_ROUTES = [
   mediaIndexRoute, mediaOriginalRoute,
-  /^(?:versions|original\.(?:docx?|pptx?|xlsx?|pdf|epub|azw3|mobi)|(?:binary\/|recalculated\/)?(?:reading|index|issues)\.txt|(?:bookmarks|forms|comments|links)\.txt|(?:binary\/)?review\/(?:reading|changes)\.txt)$/,
+  /^(?:versions|original\.(?:docx?|pptx?|xlsx?|pdf|epub|azw3|mobi)|(?:binary\/|recalculated\/)?(?:reading|index|issues)\.txt|(?:bookmarks|forms|comments|links)\.txt)$/,
   routePattern(String.raw`(?:${PAGED}/(?:reading\.txt|image\.png)|pages/${INDEX}/(?:forms\.txt|figures/index\.txt)|(?:slides|pages)/${INDEX}/(?:comments|links)\.txt|slides/${INDEX}/notes\.txt)`),
   routePattern(String.raw`(?:${TABLE}/grid\.txt|(?:${FIGURE}|binary(?:/${STORY})?/figures/${INDEX})/image\.png|${WORD_OWNER}equations/${INDEX}/latex\.txt|${WORD_OWNER}drawings/${INDEX}/grid\.txt|(?:(?:binary/)?${STORY}|sections/${INDEX})/reading\.txt)`),
   routePattern(String.raw`(?:(?:slides/${INDEX}/)?embedded/index\.txt|embedded/${INDEX}/reading\.txt|layout/(?:index|recovery)\.txt|binary/fields/(?:index\.txt|reading\.txt|${INDEX}/(?:reading|latex)\.txt))`),
@@ -85,7 +130,7 @@ const META_ROUTES = [
 ];
 
 export function isMetaRoute(route: string) {
-  return /^(?:(?:binary|review|recalculated)\/)?meta\//u.test(route);
+  return /^(?:(?:binary|recalculated)\/)?(?:(?:hidden|all)\/)?meta\//u.test(route);
 }
 
 const FORBIDDEN_CONTROL = /[\\\x00-\x1f\x7f]/;
@@ -95,7 +140,8 @@ const EMBEDDED_DIRECTORY = 'embedded';
 const VERSION = /^[1-9]\d*$/u;
 const MAX_URI_LENGTH = 2048;
 const DEFAULT_ROUTE = 'reading.txt';
-const BASIS_SET = new Set<ResourceBasis>(['recalculated', 'review', 'binary']);
+const SOURCE_BASIS_SET = new Set<SourceBasis>(['recalculated', 'binary']);
+const CONTENT_BASIS_SET = new Set<ContentBasis>(['hidden', 'all']);
 
 function invalidUri(message: string): DocumentError {
   return new DocumentError('DOCUMENT_INVALID_URI', message);
@@ -141,16 +187,21 @@ export function isResourceRoute(route: string): boolean {
   if (route.split('/').some(part => !part || part === '.' || part === '..')) return false;
   const sheet = parseWorksheetRoute(route);
   if (sheet) {
+    if (sheet.contentBasis && sheet.kind !== 'reading' && sheet.kind !== 'sidecar') return false;
     try {
       return validWorksheetName(decodeURIComponent(sheet.selector));
     } catch {
       return false;
     }
   }
+  const { sourceBasis, contentBasis, rest } = splitRouteBases(route);
+  if (contentBasis) {
+    if (!isMetaRoute(route)) return CONTENT_READING_ROUTE.test(rest);
+    return CONTENT_META_ROUTE.test(rest);
+  }
   if (!isMetaRoute(route)) return READING_ROUTES.some(pattern => pattern.test(route));
-  if (route.startsWith('recalculated/')) return /^recalculated\/meta\/(?:report|ir|source-map)\.json$/u.test(route);
-  const relative = route.replace(/^binary\//u, '');
-  return META_ROUTES.some(pattern => pattern.test(relative));
+  if (sourceBasis === 'recalculated') return /^recalculated\/meta\/(?:report|ir|source-map)\.json$/u.test(route);
+  return META_ROUTES.some(pattern => pattern.test(rest));
 }
 
 const UNENCODED_SUB_DELIMITERS = /[!'()*]/g;
@@ -162,9 +213,15 @@ function encodeAlias(alias: string): string {
     .replace(UNENCODED_SUB_DELIMITERS, percentEncoded);
 }
 
-function mountRootUri(mountParts: string[], version?: number, basis?: ResourceBasis): string {
+function mountRootUri(
+  mountParts: string[],
+  version?: number,
+  sourceBasis?: SourceBasis,
+  contentBasis?: ContentBasis,
+): string {
   const base = `${SCHEME}${mountParts.map(encodeAlias).join('/')}${version === undefined ? '' : `/${VERSION_HISTORY_ROUTE}/${version}`}`;
-  return basis ? `${base}/${basis}` : base;
+  const suffixes = [sourceBasis, contentBasis].filter(Boolean);
+  return suffixes.length ? `${base}/${suffixes.join('/')}` : base;
 }
 
 function encodeSuggestedUri(raw: string): string {
@@ -212,9 +269,9 @@ export function figureImageRoute(route: string): string | undefined {
 function classifyInvalidRoute(
   mountParts: string[],
   version: number | undefined,
-  basis: ResourceBasis | undefined,
+  sourceBasis: SourceBasis | undefined,
 ): never {
-  const baseRoot = mountRootUri(mountParts, version, basis === 'review' ? undefined : basis);
+  const baseRoot = mountRootUri(mountParts, version, sourceBasis);
   throw invalidUri(suggestCall('read', 'Unsupported docio resource route',
     { file_path: `${baseRoot}/index.txt` }, 'See index.txt'));
 }
@@ -297,42 +354,70 @@ export function parseResourceUri(uri: unknown, options: ParseResourceUriOptions 
     throw invalidUri(suggestCall('read', 'Version history belongs to the document mount without /versions/N',
       { file_path: historyUri }, 'Read versions on the mount'));
   }
-  const firstSegment = routeParts[0]!;
-  const basis = BASIS_SET.has(firstSegment as ResourceBasis) ? firstSegment as ResourceBasis : undefined;
-  if (basis && routeParts.length === 1) {
+
+  // Parse optional sourceBasis (recalculated|binary) and contentBasis (hidden|all).
+  // Canonical order is <sourceBasis>/<contentBasis>; reversed order is normalized.
+  let sourceBasis: SourceBasis | undefined;
+  let contentBasis: ContentBasis | undefined;
+  let basisCount = 0;
+  while (basisCount < 2 && basisCount < routeParts.length) {
+    const seg = routeParts[basisCount]!;
+    if (SOURCE_BASIS_SET.has(seg as SourceBasis)) {
+      if (sourceBasis) throw invalidUri('Duplicate source basis in docio URI.');
+      sourceBasis = seg as SourceBasis;
+      basisCount++;
+    } else if (CONTENT_BASIS_SET.has(seg as ContentBasis)) {
+      if (contentBasis) throw invalidUri('Duplicate content basis in docio URI.');
+      contentBasis = seg as ContentBasis;
+      basisCount++;
+    } else {
+      break;
+    }
+  }
+  const canonicalPrefix: string[] = [];
+  if (sourceBasis) canonicalPrefix.push(sourceBasis);
+  if (contentBasis) canonicalPrefix.push(contentBasis);
+  const restParts = routeParts.slice(basisCount);
+  const basis: ResourceBasis | undefined = sourceBasis ?? contentBasis;
+  if (basisCount > 0 && restParts.length === 0) {
     const mountKey = mount.join('/');
-    const rootUri = mountRootUri(mount, version, basis);
+    const rootUri = mountRootUri(mount, version, sourceBasis, contentBasis);
     return {
       mount: mountKey,
-      route: `${basis}/${DEFAULT_ROUTE}`,
+      route: `${canonicalPrefix.join('/')}/${DEFAULT_ROUTE}`,
       ...(version !== undefined ? { version } : {}),
-      basis,
+      ...(basis ? { basis } : {}),
+      ...(sourceBasis ? { sourceBasis } : {}),
+      ...(contentBasis ? { contentBasis } : {}),
       nodeLevel: 'A',
       rootUri,
       canonicalUri: rootUri,
     };
   }
-  const start = basis ? 1 : 0;
-  const sheet = start + Number(routeParts[start] === 'meta');
-  if (routeParts[sheet] === 'sheets' && routeParts[sheet + 1]) {
-    const name = decodeSegment(routeParts[sheet + 1]!);
+
+  const normalizedParts = [...canonicalPrefix, ...restParts];
+  const sheet = canonicalPrefix.length + Number(restParts[0] === 'meta');
+  if (normalizedParts[sheet] === 'sheets' && normalizedParts[sheet + 1]) {
+    const name = decodeSegment(normalizedParts[sheet + 1]!);
     if (!validWorksheetName(name)) throw invalidUri('Invalid worksheet name.');
-    routeParts[sheet + 1] = encodeURIComponent(name).replace(UNENCODED_SUB_DELIMITERS, percentEncoded);
-    if (routeParts[sheet + 2] === 'ranges' && routeParts[sheet + 3]) {
-      routeParts[sheet + 3] = routeParts[sheet + 3]!.replace('-', ':');
+    normalizedParts[sheet + 1] = encodeURIComponent(name).replace(UNENCODED_SUB_DELIMITERS, percentEncoded);
+    if (normalizedParts[sheet + 2] === 'ranges' && normalizedParts[sheet + 3]) {
+      normalizedParts[sheet + 3] = normalizedParts[sheet + 3]!.replace('-', ':');
     }
   }
-  const joined = routeParts.join('/');
+  const joined = normalizedParts.join('/');
   const container = resolveContainerRoute(joined);
   if (container) {
     const selectedRoute = options.preferImage && container.imageRoute ? container.imageRoute : container.defaultRoute;
     const mountKey = mount.join('/');
-    const rootUri = mountRootUri(mount, version, basis);
+    const rootUri = mountRootUri(mount, version, sourceBasis, contentBasis);
     return {
       mount: mountKey,
       route: selectedRoute,
       ...(version !== undefined ? { version } : {}),
       ...(basis ? { basis } : {}),
+      ...(sourceBasis ? { sourceBasis } : {}),
+      ...(contentBasis ? { contentBasis } : {}),
       nodeLevel: 'B',
       containerRoute: joined,
       ...(container.imageRoute ? { imageRoute: container.imageRoute } : {}),
@@ -342,15 +427,17 @@ export function parseResourceUri(uri: unknown, options: ParseResourceUriOptions 
   }
   const route = canonicalImageRoute(joined);
   if (!isResourceRoute(route)) {
-    classifyInvalidRoute(mount, version, basis);
+    classifyInvalidRoute(mount, version, sourceBasis);
   }
   const mountKey = mount.join('/');
-  const rootUri = mountRootUri(mount, version, basis);
+  const rootUri = mountRootUri(mount, version, sourceBasis, contentBasis);
   return {
     mount: mountKey,
     route,
     ...(version !== undefined ? { version } : {}),
     ...(basis ? { basis } : {}),
+    ...(sourceBasis ? { sourceBasis } : {}),
+    ...(contentBasis ? { contentBasis } : {}),
     nodeLevel: 'C',
     rootUri,
     canonicalUri: `${mountRootUri(mount, version)}/${route}`,

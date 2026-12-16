@@ -53,6 +53,7 @@ export function createExportDefinition(
         range: { ...properties.range, description: EXPORT_PARAMETER_DESCRIPTIONS.range },
         dpi: { ...properties.dpi, description: EXPORT_PARAMETER_DESCRIPTIONS.dpi },
         recalculate: { ...properties.recalculate, description: EXPORT_PARAMETER_DESCRIPTIONS.recalculate },
+        content: { ...properties.content, description: EXPORT_PARAMETER_DESCRIPTIONS.content },
         assets: { ...properties.assets, description: EXPORT_PARAMETER_DESCRIPTIONS.assets },
         evidence: { ...properties.evidence, description: EXPORT_PARAMETER_DESCRIPTIONS.evidence },
       },
@@ -73,6 +74,7 @@ export function createExportDefinition(
       const format = typeof args?.format === 'string' ? args.format : 'file';
       const details: string[] = [];
       if (args?.recalculate === true) details.push('recalculated');
+      if (args?.content && args.content !== 'visible') details.push(args.content);
       if (typeof args?.pages === 'string' && args.pages.trim()) details.push(`pages ${args.pages.trim()}`);
       if (typeof args?.range === 'string' && args.range.trim()) details.push(args.range.trim());
       if (typeof args?.dpi === 'number' && Number.isSafeInteger(args.dpi)) details.push(`${args.dpi} DPI`);
@@ -109,13 +111,15 @@ export function createExportDefinition(
           ? parseResourceUri(args.file_path, { maxEmbeddedDepth: caps.maxEmbeddedDepth, preferImage: args.format === 'png' })
           : undefined;
         const route = parsedUri?.route;
-        const { format, outputPlan } = validateExportOptions({
+        const { format, outputPlan, content } = validateExportOptions({
           format: args.format,
           output: args.output,
           pages: args.pages,
           range: args.range,
           dpi: args.dpi,
           recalculate: args.recalculate,
+          content: args.content,
+          contentBasis: parsedUri?.contentBasis,
           assets: args.assets,
           evidence: args.evidence,
           sourceFormat: resource ? sourceFormat : undefined,
@@ -152,6 +156,7 @@ export function createExportDefinition(
           pages,
           dpi: args.dpi,
           recalculate: args.recalculate,
+          content,
           ...(supportsAssets(format) ? { include_assets: outputPlan.assets.enabled } : {}),
           includeEvidence: outputPlan.evidence.enabled,
           assetLinkPrefix,

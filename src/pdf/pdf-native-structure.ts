@@ -25,6 +25,12 @@ function refId(ref?: PDFObject) {
   return ref instanceof PDFRef ? ref.toString() : undefined;
 }
 
+function isHiddenAnnotation(item: PDFDict): boolean {
+  const flags = pdfInteger(resolveObject(item, 'F')) ?? 0;
+  // Bit 2 (value 2) = Hidden, Bit 6 (value 32) = NoView in PDF annotation flags.
+  return Boolean((flags & 2) || (flags & 32));
+}
+
 const stopped = Symbol('pdf-structure-limit');
 
 class CatalogReader {
@@ -194,13 +200,15 @@ class CatalogReader {
     const selection = this.values.read(field, node, type, bits, value);
     const owner = resolveObject(node, 'P');
     page ??= owner instanceof PDFDict ? this.numbers.get(owner) : undefined;
-    this.add(this.result.annotations, { type: 'Widget', name, ...selection, fieldId, id, page, rect: rect(node) });
+    const hidden = isHiddenAnnotation(node);
+    this.add(this.result.annotations, { type: 'Widget', name, ...selection, fieldId, id, page, rect: rect(node), ...(hidden ? { hidden: true as const } : {}) });
   }
 
   private annotation(item: PDFDict, id: string | undefined, page: number) {
     const type = pdfName(resolveObject(item, 'Subtype'));
     if (type === 'FileAttachment') return this.attachment(resolveObject(item, 'FS'), page);
     if (type === 'Widget') return this.field(item, id, page);
+    const hidden = isHiddenAnnotation(item);
     if (type === 'Link') {
       const action = resolveObject(item, 'A');
       const uri = action instanceof PDFDict && pdfName(resolveObject(action, 'S')) === 'URI'
@@ -208,13 +216,58 @@ class CatalogReader {
       const destination = this.destination(item);
       if (uri || destination) this.add(this.result.annotations, {
         type, id, page, uri, destination, rect: rect(item), contents: text(resolveObject(item, 'Contents')),
+        ...(hidden ? { hidden: true as const } : {}),
       });
     } else if (type && PDF_COMMENTS.includes(type)) {
       const data: PdfAnnotation = { type, id, page, rect: rect(item), author: text(resolveObject(item, 'T')),
         contents: text(resolveObject(item, 'Contents')), modified: text(resolveObject(item, 'M')),
-        replyTo: refId(readObject(item, 'IRT')) };
+        replyTo: refId(readObject(item, 'IRT')), ...(hidden ? { hidden: true as const } : {}) };
       this.add(this.result.annotations, data);
     }
+  }
+
+  private optionalContent() {
+    const ocProps = resolveObject(this.catalog, 'OCProperties');
+    if (!(ocProps instanceof PDFDict)) return;
+    const defaultConfig = resolveObject(ocProps, 'D');
+    if (!(defaultConfig instanceof PDFDict)) return;
+    const baseState = pdfName(resolveObject(defaultConfig, 'BaseState'));
+    const offDicts = new Set<PDFDict>();
+    const onDicts = new Set<PDFDict>();
+    const collect = (arrObj: PDFObject | undefined, target: Set<PDFDict>) => {
+      if (!(arrObj instanceof PDFArray)) return;
+      for (let i = 0; i < arrObj.size(); i++) {
+        this.visit();
+        const entry = arrObj.lookup(i);
+        if (entry instanceof PDFDict) target.add(entry);
+      }
+    };
+    collect(resolveObject(defaultConfig, 'OFF'), offDicts);
+    collect(resolveObject(defaultConfig, 'ON'), onDicts);
+    const hiddenNames: string[] = [];
+    const seen = new Set<string>();
+    const pushName = (ocg: PDFDict) => {
+      const label = text(resolveObject(ocg, 'Name')) || 'Unnamed layer';
+      if (seen.has(label)) return;
+      seen.add(label);
+      const bytes = Buffer.byteLength(JSON.stringify(label)) + 1;
+      this.checkBytes(bytes);
+      this.bytes += bytes;
+      hiddenNames.push(label);
+    };
+    if (baseState === 'OFF') {
+      const allOcgs = resolveObject(ocProps, 'OCGs');
+      if (allOcgs instanceof PDFArray) {
+        for (let i = 0; i < allOcgs.size(); i++) {
+          this.visit();
+          const entry = allOcgs.lookup(i);
+          if (entry instanceof PDFDict && !onDicts.has(entry)) pushName(entry);
+        }
+      }
+    } else {
+      for (const entry of offDicts) pushName(entry);
+    }
+    if (hiddenNames.length) this.result.hiddenLayers = hiddenNames;
   }
 
   private formFields() {
@@ -257,11 +310,12 @@ class CatalogReader {
         }
       }
       this.inspect(() => this.formFields());
+      this.inspect(() => this.optionalContent());
     } catch (error) {
       preservePdfSourceFailure(error);
       this.result.incomplete = true;
     }
-    return this.result.bookmarks.length || this.result.annotations.length || this.result.attachments?.length || this.result.incomplete ? this.result : undefined;
+    return this.result.bookmarks.length || this.result.annotations.length || this.result.attachments?.length || this.result.hiddenLayers?.length || this.result.incomplete ? this.result : undefined;
   }
 }
 

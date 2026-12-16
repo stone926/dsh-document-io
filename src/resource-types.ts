@@ -97,6 +97,7 @@ export interface PdfTextSelection {
   readingChunks?: import('./pdf/pdf-reading-artifact.js').PdfReadingChunk[];
   blocks?: LineBlock[];
   softHyphens?: Record<number, number[]>;
+  hiddenLines?: number[];
 }
 export interface Crop { coordOrigin: 'BOTTOMLEFT'; l: number; t: number; r: number; b: number }
 export type WorksheetVisibility = 'visible' | 'hidden' | 'veryHidden';
@@ -190,7 +191,7 @@ export type PreparedPicture = PictureEvidence & (
 );
 export interface SourceAccounting {
   scope: string; responsibilityCount: number | null; represented: number | null; unresolved: number | null;
-  formCount?: number; reviewCount?: number; commentCount?: number; mediaCount?: number;
+  formCount?: number; hiddenCount?: number; hiddenSummary?: string; commentCount?: number; mediaCount?: number;
   unexplainedPartCount: number | null; issueCount: number; issueKinds: number;
   accountingBasis?: string; unexplainedPartCountBasis?: string; knownLossCount?: number; knownLossCountBasis?: string; reportedKnownLossIssueCount?: number;
   readingImpact?: { blocking: number; degraded: number; 'deferred-visual': number; none: number }; semanticQuality?: string;

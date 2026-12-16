@@ -549,9 +549,51 @@ export function conversionReasons(object: WordObject, ctx: Context, includeStati
   return [...new Set(reasons)];
 }
 
+export function isWordStyleHidden(style: unknown): boolean {
+  return Boolean(record(style) && (style.hidden || style.webHidden || style.specVanish));
+}
+
+export function wordHiddenKind(object: WordObject): string | undefined {
+  const { revision, style, nodeKind, hidden } = object.attributes;
+  const rev = record(revision) ? revision.kind : typeof revision === 'string' ? revision : undefined;
+  if (rev === 'del' || rev === 'moveFrom' || nodeKind === 'delText') return String(rev ?? 'del');
+  if (record(style)) {
+    if (style.specVanish) return 'specVanish';
+    if (style.webHidden) return 'webHidden';
+    if (style.hidden) return 'vanish';
+  }
+  if (hidden === true) return object.kind === 'picture' || object.kind === 'drawing' ? 'hidden-drawing' : 'hidden';
+  return undefined;
+}
+
 export function reviewObject(object: WordObject) {
-  const { revision, style, nodeKind } = object.attributes;
-  return !!revision || nodeKind === 'delText' || !!(record(style) && (style.hidden || style.webHidden));
+  const { revision, style, nodeKind, hidden } = object.attributes;
+  return !!revision || nodeKind === 'delText' || hidden === true || isWordStyleHidden(style);
+}
+
+export function wordHiddenSummary(objects: readonly WordObject[]): { count: number; summary?: string } {
+  let hiddenText = 0, hiddenDrawings = 0, deletedRevisions = 0, insertions = 0;
+  for (const object of objects) {
+    const { revision, style, nodeKind, hidden } = object.attributes;
+    const rev = record(revision) ? revision.kind : typeof revision === 'string' ? revision : undefined;
+    if (rev === 'del' || rev === 'moveFrom' || nodeKind === 'delText') {
+      deletedRevisions++;
+    } else if (rev === 'ins' || rev === 'moveTo') {
+      insertions++;
+    } else if (hidden === true && ['picture', 'drawing', 'object', 'textbox'].includes(object.kind)) {
+      hiddenDrawings++;
+    } else if (hidden === true || isWordStyleHidden(style)) {
+      hiddenText++;
+    }
+  }
+  const count = hiddenText + hiddenDrawings + deletedRevisions + insertions;
+  if (!count) return { count: 0 };
+  const parts: string[] = [];
+  if (hiddenText) parts.push(`${hiddenText} hidden text${hiddenText === 1 ? '' : 's'}`);
+  if (hiddenDrawings) parts.push(`${hiddenDrawings} hidden drawing${hiddenDrawings === 1 ? '' : 's'}`);
+  if (deletedRevisions) parts.push(`${deletedRevisions} deleted revision${deletedRevisions === 1 ? '' : 's'}`);
+  if (insertions) parts.push(`${insertions} tracked insertion${insertions === 1 ? '' : 's'}`);
+  return { count, summary: parts.join(', ') };
 }
 
 export function excluded(object: WordObject) { return object.attributes.excludedFromDefault === true || object.attributes.disposition === 'excluded'; }
@@ -652,7 +694,7 @@ export function rootIds(ctx: Context) {
 }
 
 export function scopeIds(route: string, ctx: Context): string[] | null {
-  if (['', 'reading.txt', 'meta/ir.json', 'review/reading.txt'].includes(route)) return rootIds(ctx);
+  if (['', 'reading.txt', 'meta/ir.json', 'all/reading.txt'].includes(route)) return rootIds(ctx);
   if (!route.endsWith('/reading.txt') && !route.endsWith('/grid.txt') && !route.endsWith('/table.html')) return null;
   const base = wordSourceOwner(route);
   const story = ctx.graph.stories.find(item => item.route === base);

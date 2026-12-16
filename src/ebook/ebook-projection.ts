@@ -426,14 +426,33 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
   for (const section of raw.sections) {
     const extent = sectionExtents.get(section.order);
     const range = extent && extent.end >= extent.start ? ` (lines ${extent.start}-${extent.end})` : ' (empty)';
-    indexLine(section.order, `- ${section.supplemental ? `Linked resource ${section.order}` : `${section.spineOrdinal ?? section.order}.`} ${section.title} — sections/${section.order}/reading.txt${range}${sectionFeatures.get(section.order) ?? ''}`);
+    const tags = [
+      section.nonlinear ? '[nonlinear]' : '',
+      section.hiddenBlocks?.length ? `${section.hiddenBlocks.length} hidden block${section.hiddenBlocks.length === 1 ? '' : 's'}` : '',
+    ].filter(Boolean);
+    const extra = tags.length ? ` | ${tags.join(', ')}` : '';
+    indexLine(section.order, `- ${section.supplemental ? `Linked resource ${section.order}` : `${section.spineOrdinal ?? section.order}.`} ${section.title} — sections/${section.order}/reading.txt${range}${sectionFeatures.get(section.order) ?? ''}${extra}`);
   }
+  const hiddenBlockTotal = raw.sections.reduce((sum, s) => sum + (s.hiddenBlocks?.length ?? 0), 0);
+  const nonlinearSections = raw.sections.filter(s => s.nonlinear);
+  const hiddenCount = hiddenBlockTotal + nonlinearSections.length;
+  const hiddenParts: string[] = [];
+  if (hiddenBlockTotal) hiddenParts.push(`${hiddenBlockTotal} hidden block${hiddenBlockTotal === 1 ? '' : 's'}`);
+  if (nonlinearSections.length) hiddenParts.push(`${nonlinearSections.length} nonlinear section${nonlinearSections.length === 1 ? '' : 's'}`);
+  const hiddenSummary = hiddenParts.join(', ');
   indexLines.push('[Sub-resources]', '- Issues: issues.txt');
+  const indexRefs: ResourceReference[] = [
+    { label: 'Ebook issues', kind: 'text', uri: uri('issues.txt'), status: 'available', reason: null, inline: true, lines: [lineRange(indexLines.length)] },
+  ];
+  if (hiddenCount > 0) {
+    indexLines.push(`- Hidden content (${hiddenSummary}): hidden/reading.txt | all/reading.txt (or pass content="hidden" / content="all")`);
+    indexRefs.push({ label: 'Hidden ebook content', kind: 'text', uri: uri('hidden/reading.txt'), status: 'available', reason: null, inline: true, lines: [lineRange(indexLines.length)] });
+  }
   resources.push(['index.txt', {
     type: 'text',
     lines: indexLines,
     references: [
-      { label: 'Ebook issues', kind: 'text', uri: uri('issues.txt'), status: 'available', reason: null, inline: true, lines: [lineRange(indexLines.length)] },
+      ...indexRefs,
       ...raw.sections.map(section => ({ label: section.supplemental ? `Linked resource: ${section.title}` : section.title, kind: 'text', uri: uri(`sections/${section.order}/reading.txt`), status: 'available' as const, reason: null, inline: true, lines: indexLinesBySection.get(section.order) ?? [] })),
     ],
     alerts: [],
@@ -443,6 +462,73 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
     processedUnits: raw.sections.length,
     totalUnits: raw.sections.length,
   }]);
+  if (hiddenCount > 0) {
+    const allBookLines: string[] = [];
+    const hiddenBookLines: string[] = [];
+    for (const section of raw.sections) {
+      const selected = blocksBySection.get(section.order) ?? [];
+      const start = selected[0]?.startLine ?? 1, end = selected.at(-1)?.endLine ?? 0;
+      const sectionVisibleLines = selected.length ? view.lines.slice(start - 1, end) : [];
+      const sectionHiddenLines = (section.hiddenBlocks ?? []).map(item => `[hidden (${item.reason})] ${item.text}`);
+      const secAllLines = [
+        ...(section.nonlinear ? [`[section ${section.order} "${section.title}" (nonlinear)]`] : []),
+        ...sectionVisibleLines,
+        ...sectionHiddenLines,
+      ];
+      const secHiddenOnly = section.nonlinear
+        ? [`[section ${section.order} "${section.title}" (nonlinear)]`, ...sectionVisibleLines, ...sectionHiddenLines]
+        : sectionHiddenLines;
+      resources.push([`all/sections/${section.order}/reading.txt`, {
+        type: 'text',
+        lines: secAllLines.length ? secAllLines : ['[No static reading blocks. Source in section metadata]'],
+        references: [],
+        alerts: [],
+        selection: `${sectionLabel(section)}: ${section.title} (all)`,
+        representation: 'ebook-section-reading-v6',
+        processedUnits: 1,
+        totalUnits: 1,
+      }]);
+      resources.push([`hidden/sections/${section.order}/reading.txt`, {
+        type: 'text',
+        lines: secHiddenOnly.length ? secHiddenOnly : ['(No hidden content in this section)'],
+        references: [],
+        alerts: [],
+        selection: `${sectionLabel(section)}: ${section.title} (hidden)`,
+        representation: 'ebook-section-reading-v6',
+        processedUnits: 1,
+        totalUnits: 1,
+      }]);
+      allBookLines.push(...secAllLines);
+      if (secHiddenOnly.length) {
+        if (!section.nonlinear) hiddenBookLines.push(`[section ${section.order} "${section.title}"]`);
+        hiddenBookLines.push(...secHiddenOnly);
+      }
+    }
+    resources.push(['all/reading.txt', {
+      type: 'text',
+      lines: allBookLines.length ? allBookLines : view.lines,
+      references: [],
+      alerts: [],
+      selection: 'ebook reading (all)',
+      representation: view.representation,
+      processedUnits: raw.sections.length,
+      totalUnits: raw.sections.length,
+    }]);
+    resources.push(['hidden/reading.txt', {
+      type: 'text',
+      lines: hiddenBookLines.length ? hiddenBookLines : ['(No hidden content in this document)'],
+      references: [],
+      alerts: [],
+      selection: 'ebook hidden content',
+      representation: view.representation,
+      processedUnits: raw.sections.length,
+      totalUnits: raw.sections.length,
+    }]);
+    if (view.sourceAccounting) {
+      view.sourceAccounting.hiddenCount = hiddenCount;
+      view.sourceAccounting.hiddenSummary = hiddenSummary;
+    }
+  }
   view.references.push(...references.values());
   view.units = sectionUnits(raw, sectionExtents);
   if (landmarks.size) {
@@ -453,8 +539,10 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
     }
     view.outlineLandmarks = outline;
   }
-  for (const [route, resource] of resources) if (route.endsWith('/reading.txt') && resource.type === 'text') {
-    const number = Number(route.split('/')[1]), start = sectionStarts.get(number)!;
+  for (const [route, resource] of resources) {
+    const match = /^sections\/([1-9]\d*)\/reading\.txt$/u.exec(route);
+    if (!match || resource.type !== 'text') continue;
+    const number = Number(match[1]), start = sectionStarts.get(number)!;
     const sectionLandmarks = landmarks.get(number);
     if (sectionLandmarks) resource.outlineLandmarks = [...sectionLandmarks.values()];
     const selectedLines = nonemptySections.has(number) ? sectionLines.get(number) ?? new Map<ResourceReference, LineRange[]>() : new Map<ResourceReference, LineRange[]>();

@@ -2,11 +2,11 @@ import { setImmediate } from 'node:timers/promises';
 import { DocumentError } from '../errors.js';
 import type { DocioNavigationValue, NavigationUnit, ReadingLine, ReadingNavigation } from '../read-window-types.js';
 import type { FrozenReading, NavigationLine } from '../reading-navigation.js';
-import { readingContinuationUri } from '../resource-uri.js';
+import { contentModeFromRoute, readingContinuationUri } from '../resource-uri.js';
 import { codePointLength, quote } from './escape.js';
 import { fitReadingExcerpt } from './excerpt.js';
 import { footerLimit, nextHint, resumeArguments } from './footer.js';
-import { isDocumentReading, renderHeader } from './header.js';
+import { hiddenNotice, isDocumentReading, renderHeader } from './header.js';
 import { isQueryScopedNote, notesInWindow, readingNotes, renderNotes, selectNotes, type NotePool } from './notes.js';
 import { renderExplore, selectExplore } from './related.js';
 import {
@@ -121,6 +121,9 @@ function footer(value: DocioNavigationValue): string {
   if (value.facts.visualOnlyObjectCount) {
     hints.push(`${value.facts.visualOnlyObjectCount} visual-only object${value.facts.visualOnlyObjectCount === 1 ? '' : 's'} not searched`);
   }
+  if (value.facts.hiddenSummary && contentModeFromRoute(value.route) === 'visible') {
+    hints.push('hidden content exists — retry with content="hidden" or content="all"');
+  }
   const scopeLabel = value.part?.kind === 'page' ? `page ${value.part.index} text (${range})`
     : value.part?.kind === 'slide' ? `slide ${value.part.index} text (${range})`
     : value.part?.kind === 'sheet' && value.part.label ? `sheet ${quote(value.part.label, 40)} (${range})`
@@ -141,12 +144,14 @@ function navigationEnvelope(value: DocioNavigationValue): Envelope {
   const showDocument = isDocumentReading(value) && value.documentDisclosure !== 'compact';
   const part = navigationPart(value, renderHeader(value), limit - changeLength);
   const explore = renderExplore(value.explore);
+  const hidden = showDocument ? hiddenNotice(value) : undefined;
   return {
     path: value.source.displayPath,
     preamble: [
       ...changes,
       renderHeader(value, value.notes, part),
       ...(explore ? [explore] : []),
+      ...(hidden ? [hidden] : []),
       ...renderNotes(value.notes, value.omitted, showDocument),
     ],
     preambleLimit: limit,

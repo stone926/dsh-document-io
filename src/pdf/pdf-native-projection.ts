@@ -21,8 +21,9 @@ import { PDF_SCRIPT_JOIN_RULE, pdfSplitScriptJoiner, syntheticPdfSpace, unionPdf
 
 type GeneratedReason = 'page-marker' | 'visual-only-page' | 'declared-empty-page' | 'layout-region-marker' | 'masked-raster-regions' | 'sparse-text-over-image' | 'visual-graphics-note' | typeof PDF_VECTOR_NOTE_REASON;
 type FontEvidence = { puaMappings?: PuaMapping[]; unmappedPuaMarkers?: PuaMarker[]; glyphReadings?: PdfGlyphReading[] };
-type SourceMapping = Partial<PdfLineLocation> & PdfLineDeclarationEvidence & FontEvidence & {
+type SourceMapping = Omit<Partial<PdfLineLocation>, 'contentLayer'> & PdfLineDeclarationEvidence & FontEvidence & {
   page: number; origin: 'source'; mapping: 'physical-page-only'; sourceLine: number; rules: string[];
+  contentLayer?: PdfLineLocation['contentLayer'] | 'hidden';
   bbox: PdfLineLocation['bbox'];
   transformationScope?: 'source-line-before-wrap';
   sourceRangeUtf16?: PdfOffsetRange;
@@ -265,6 +266,15 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
     const input = joined?.text ?? line;
     const glyphs = symbolControlDecoded ? undefined : projectedPdfGlyphs(joined?.glyphs ?? lineCharacters?.get(sourceLine),
       sourceOffsets[sourceLine - 1]!, input, input, decoded, fragment?.sourceRangeUtf16, inlineSourceRangesUtf16);
+    const invisibleText = !visualCoverage?.scannedTextLayer && Boolean(glyphs?.length) && (() => {
+      let visibleCount = 0, invisibleCount = 0;
+      for (const glyph of glyphs!) {
+        if (glyph.generated || !glyph.text.trim()) continue;
+        if (glyph.textRenderMode === 3 || glyph.textRenderMode === 7) invisibleCount++;
+        else visibleCount++;
+      }
+      return invisibleCount > 0 && visibleCount === 0;
+    })();
     const inlineStyles = pdfInlineStyles(input, glyphs, horizontalStyleRules ?? [], pageWidth, pageTop, graphics);
     const styled = renderPdfInlineStyles(input, inlineStyles, lineHyphens(glyphs));
     if (inlineStyles.length) rules.push('inline-style-annotation');
@@ -285,6 +295,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
         ...(inlineStyles.length ? { inlineStyles, transformationScope: 'source-line-before-wrap' as const } : {}),
         ...(mergedJoiners.length ? { mergedSourceLines, mergedJoiners, transformationScope: 'source-line-before-wrap' as const } : {}) };
       yield [part.value, { page, origin: 'source', mapping: 'physical-page-only', sourceLine, rules: rules.concat(part.rules), bbox: null, ...position, ...evidence,
+        ...(invisibleText && !mergedJoiners.length ? { contentLayer: 'hidden' as const } : {}),
         ...(fragment && { sourceRangeUtf16: fragment.sourceRangeUtf16, panel: fragment.panel }),
         ...(partHyphens?.length ? { softHyphens: partHyphens } : {}),
         ...(declarationEvidence && { ...declarationEvidence, transformationScope: 'source-line-before-wrap' }) }];

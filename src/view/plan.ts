@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto';
 import { formatFilter, parseFilter, type Context, type Filter, type Find } from './find.js';
 import type { AdapterCaps } from '../config.js';
 import { DocumentError } from '../errors.js';
+import type { ContentMode } from '../resource-uri.js';
 import { parseReferences, formatReference, type WorksheetReference } from './worksheet-reference.js';
 import { formatIntervals, pageNumbers, parseIntervals, type Interval } from './intervals.js';
 
 export interface TextQuery {
   file_path: string;
   view?: string;
+  content?: ContentMode;
   pages?: string;
   range?: string | string[];
   lines?: string;
@@ -27,6 +29,7 @@ export interface ViewPlan extends Filter {
   selector: Selector;
   lines: Interval[];
   recalculate?: boolean;
+  content?: ContentMode;
 }
 
 export interface WindowRequest {
@@ -68,6 +71,7 @@ export function planView(args: TextQuery, caps: AdapterCaps): ViewPlan {
   }
   return {
     ...parseFilter(args, caps.readLimit), selector, recalculate: args.recalculate,
+    ...(args.content && args.content !== 'visible' ? { content: args.content } : {}),
     lines: args.lines === undefined ? [{ start: 1, end: Infinity }] : parseIntervals(args.lines, 'lines'),
   };
 }
@@ -84,6 +88,7 @@ export function continuation(view: ViewPlan, request: WindowRequest, path: strin
     query.range = refs.length === 1 ? refs[0]! : refs;
   }
   if (view.recalculate) query.recalculate = true;
+  if (view.content && view.content !== 'visible') query.content = view.content;
   if (lines.length !== 1 || lines[0]!.start !== 1 || lines[0]!.end !== Infinity) query.lines = formatIntervals(lines);
   if (operation.kind === 'outline') query.view = 'outline';
   Object.assign(query, formatFilter(view));

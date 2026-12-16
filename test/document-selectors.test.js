@@ -142,7 +142,7 @@ test('worksheet references resolve against the bound revision before any area is
   const second = await h.call('read', selected.value.window.next);
   assert.equal(second.isError, false, JSON.stringify(second.error));
   assert.match(second.value.groups[0].file_path, /sheets\/2\/ranges\/A1:A1\/reading.txt$/);
-  assert.equal(second.value.groups[0].lines[0].text, 'A1=99');
+  assert.equal(second.value.groups[0].lines[0].text, 'A1=99 [hidden]');
   assert.equal(second.value.window.next, null);
   const bound = 'docio://areas.xlsx/versions/1/sheets/1';
   const column = await h.call('read', { file_path: bound, range: 'B:B', find: { text: 'a1', field: 'formula' } });
@@ -150,7 +150,7 @@ test('worksheet references resolve against the bound revision before any area is
   assert.equal(column.value.groups[0].lines[0].cell, 'B1');
   const named = await h.call('read', { file_path: 'docio://areas.xlsx/versions/1/sheets/Sheet2', range: 'A:A' });
   assert.equal(named.isError, false, JSON.stringify(named.error));
-  assert.equal(named.value.groups[0].lines[0].text, 'A1=99');
+  assert.equal(named.value.groups[0].lines[0].text, 'A1=99 [hidden]');
   const conflict = await h.call('read', { file_path: bound, range: 'Sheet2!A1' });
   assert.equal(conflict.isError, true);
   assert.match(conflict.error.message, /different worksheet/u);

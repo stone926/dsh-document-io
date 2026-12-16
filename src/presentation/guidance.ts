@@ -17,6 +17,7 @@ export const READ_TOOL_DESCRIPTION =
 export const READ_PARAMETER_DESCRIPTIONS = Object.freeze({
   file_path: 'Path, file URI or docio:// URI (root or base + /relative/path)',
   view: 'text (default) or outline',
+  content: 'visible (default, clean text), hidden (hidden/deleted items only), or all (visible and hidden inline)',
   pages: PAGES + '. Word uses Office layout. Excludes range',
   range: RANGE_MULTI + '. Excludes pages',
   lines: '1-based per resource, e.g. "-5,8,12-". Bounds matches and context',
@@ -51,6 +52,7 @@ export const EXPORT_PARAMETER_DESCRIPTIONS = Object.freeze({
   range: RANGE_SINGLE + '. Excludes pages',
   dpi: 'PNG only, ' + DPI,
   recalculate: 'Recompute formulas for compatible Excel exports',
+  content: 'text/markdown/html/json/csv/tsv only: visible (default), hidden, or all',
   assets: 'text/markdown/html/json only. ' + SIDECAR + '. Default on for non-PDF markdown/html directories',
   evidence: 'Manifest and audit files. ' + SIDECAR + '. Default off',
 });

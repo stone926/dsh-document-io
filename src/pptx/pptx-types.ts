@@ -12,6 +12,9 @@ export interface PptxShapeNode {
   gridTrusted: boolean;
   isGroup: boolean;
   children: PptxShapeNode[];
+  hidden?: true;
+  inheritedHidden?: true;
+  shapeName?: string;
 }
 
 export interface PptxBounds {
@@ -36,10 +39,12 @@ export function pptxProvenance(page: number, box?: PptxBox | null): PptxProvenan
   return { page_no: page, ...(box && { bbox: { l: box[0], t: box[1], r: box[2], b: box[3], coord_origin: 'TOPLEFT' } }) };
 }
 
+export type PptxHiddenReason = 'shape-hidden' | 'group-hidden' | 'occluded';
+
 export interface PptxText {
   self_ref: string;
   label: 'title' | 'paragraph' | 'list_item' | 'text' | 'comment' | 'object_marker';
-  content_layer: 'body' | 'notes' | 'furniture';
+  content_layer: 'body' | 'notes' | 'furniture' | 'hidden';
   text: string;
   prov: PptxProvenance[];
   sourceObject?: string;
@@ -53,6 +58,8 @@ export interface PptxText {
   xmlFragment?: PptxXmlFragmentEvidence;
   occluded?: true;
   partlyOccluded?: true;
+  hiddenReason?: PptxHiddenReason;
+  shapeName?: string;
   readingText?: string;
   positionedOverText?: string;
   media?: {
@@ -67,7 +74,7 @@ export interface PptxText {
 export interface PptxPicture {
   self_ref: string;
   label: 'picture';
-  content_layer: 'body';
+  content_layer: 'body' | 'hidden';
   prov: PptxProvenance[];
   sourceObject: string;
   sourceOrdinal?: number;
@@ -76,6 +83,8 @@ export interface PptxPicture {
   plainPlacement?: true;
   sourceImage?: Record<string, unknown>;
   equationPreview?: 'complete' | 'partial';
+  hiddenReason?: PptxHiddenReason;
+  shapeName?: string;
 }
 
 export interface PptxTableCell extends TableCell {

@@ -176,6 +176,7 @@ export interface WorksheetIR {
   name: string; order?: number; expanded?: boolean; state?: string; selectedRange?: string;
   contentRange?: string; storedRange?: string; trimmedStyleOnlyBlankCells?: number; extentCoverage?: string;
   cells?: WorkbookCell[]; merges?: WorkbookMerge[]; hiddenRows?: unknown[]; hiddenColumns?: unknown[];
+  defaultRowsHidden?: boolean; defaultColumnsHidden?: boolean;
   formulaRanges?: unknown[]; objects?: WorksheetObject[]; autoFilter?: WorksheetAutoFilter | unknown; hyperlinks?: unknown[];
   tables?: WorksheetTableInfo[];
   pivotTables?: WorksheetPivotTableInfo[];
@@ -258,6 +259,7 @@ export interface GridLimits {
 }
 export interface GridOptions extends Partial<GridLimits> {
   selection?: Selection | null; tableId?: string; maxExportBytes?: number; maxLineChars?: number;
+  content?: import('./resource-uri.js').ContentMode;
   cellPath?: (row: number, column: number) => string;
   workbookFormat?: 'xls' | 'xlsx'; route?: string;
   mermaidMaxNodes?: number;

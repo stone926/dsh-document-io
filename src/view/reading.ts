@@ -36,14 +36,14 @@ export async function withDocumentView<T>(service: WorkspaceServices, input: Doc
   }
   const sheetScope = selector.kind === 'sheets' && input.resourceUri && parseResourceUri(input.resourceUri).nodeLevel !== 'A';
   const target = {
-    ...input, recalculate: plan.recalculate,
+    ...input, recalculate: plan.recalculate, content: plan.content,
     page: selector.kind === 'pages' ? selector.single : undefined,
     selection: selector.kind === 'sheets' && selector.selections.length === 1 && !sheetScope
       ? fixedSelection(selector.selections[0]!) : undefined,
     limit: request.limit, offset: plan.lines[0]!.start,
   };
   if (caps.pdfFirstPageThreshold && request.defaultReading && input.format === 'pdf' && !input.resourceUri
-    && operation.kind === 'text' && selector.kind === 'resource' && !request.resume) {
+    && operation.kind === 'text' && selector.kind === 'resource' && !request.resume && (!plan.content || plan.content === 'visible')) {
     return service.withReading(target, async access => {
       const total = await access.pdfPageCount?.();
       if (total && total >= caps.pdfFirstPageThreshold && total <= caps.maxDocumentPages) {

@@ -24,7 +24,7 @@ interface ShapeInfo {
 
 function* visibleShapes(nodes: readonly PptxShapeNode[]): Generator<PptxShapeNode> {
   for (const node of nodes) {
-    if (['1', 'true'].includes(get(child(shapeNonvisual(node.element), P, 'cNvPr'), 'hidden') ?? '')) continue;
+    if (node.hidden) continue;
     if (node.isGroup) yield* visibleShapes(node.children);
     else yield node;
   }

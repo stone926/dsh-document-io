@@ -201,6 +201,14 @@ const POLICY: Readonly<Record<string, Policy>> = {
     'Source slide order or hidden-slide metadata is unverified'),
   SOURCE_SLIDE_HIDDEN: reader('unit', () => 'hidden in the source presentation'),
   WORKSHEET_HIDDEN_CONTENT: reader('document', worksheetRevealed),
+  WORKSHEET_HIDDEN_ROWS_EXCLUDED: reader('document', note => {
+    const rows = numberParam(note, 'rows') ?? 0;
+    const cols = numberParam(note, 'columns') ?? 0;
+    const parts: string[] = [];
+    if (rows) parts.push(`${rows} hidden/filtered ${rows === 1 ? 'row' : 'rows'}`);
+    if (cols) parts.push(`${cols} hidden ${cols === 1 ? 'column' : 'columns'}`);
+    return `Excluded ${parts.join(' and ') || 'hidden content'}; pass content="all" to include them`;
+  }),
   WORKBOOK_FORMULA_LEGEND: reader('document', note =>
     formulaLegend({ recalculated: note.params?.recalculated === true, converted: note.params?.converted === true })),
   WORKSHEET_SELECTION_DETAILS: reader('unit', note => {
@@ -366,6 +374,7 @@ const NOTE_PARAMETERS: Readonly<Record<string, readonly string[]>> = {
   SYMBOL_PUA_CONFLICT: ['selected', 'alternatives'],
   WORKBOOK_FORMULA_LEGEND: ['recalculated', 'converted'],
   WORKSHEET_HIDDEN_CONTENT: ['sheet', 'visibility', 'rows', 'columns', 'defaultRowsHidden', 'defaultColumnsHidden', 'worksheetFilterRemoved'],
+  WORKSHEET_HIDDEN_ROWS_EXCLUDED: ['rows', 'columns'],
   WORKSHEET_SELECTION_DETAILS: ['details'],
   WORD_EXTERNAL_STORIES: ['characters'],
 };

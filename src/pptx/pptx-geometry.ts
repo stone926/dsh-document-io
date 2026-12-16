@@ -111,10 +111,14 @@ function slideBox(own: Frame, matrix: Matrix): PptxBox | null {
 }
 
 export function shapeTree(root: XmlNode, fallbacks: readonly (XmlNode | undefined)[] = []): PptxShapeNode[] {
-  function visit(parent: XmlNode, matrix: Matrix | null, top: boolean): PptxShapeNode[] {
+  function visit(parent: XmlNode, matrix: Matrix | null, top: boolean, parentHidden: boolean): PptxShapeNode[] {
     const result: PptxShapeNode[] = [];
     for (const element of parent.children) {
       if (!isNamespace(element.ns, P) || !SHAPE_TAGS.has(element.local)) continue;
+      const cNvPr = child(shapeNonvisual(element), P, 'cNvPr');
+      const ownHidden = ['1', 'true'].includes(get(cNvPr, 'hidden') ?? '');
+      const hidden = parentHidden || ownHidden;
+      const shapeName = get(cNvPr, 'name')?.trim() || undefined;
       const node = transform(element);
       const own = node ? frame(node) : top ? inheritedFrame(element, fallbacks[0], fallbacks[1]) : null;
       const box = own && matrix ? slideBox(own, matrix) : null;
@@ -122,14 +126,19 @@ export function shapeTree(root: XmlNode, fallbacks: readonly (XmlNode | undefine
         && matrix[0] > 0 && matrix[3] > 0 && matrix[1] === 0 && matrix[2] === 0 && own[4] === 0 && !own[5] && !own[6]);
       const isGroup = element.local === 'grpSp';
       const local = isGroup && matrix ? groupMatrix(child(child(element, P, 'grpSpPr'), A, 'xfrm')) : null;
-      const children = isGroup ? visit(element, matrix && local && compose(matrix, local), false) : [];
-      const shapeId = xmlInteger(get(child(shapeNonvisual(element), P, 'cNvPr'), 'id')) ?? 0;
-      result.push({ element, shapeId, box, gridTrusted, isGroup, children });
+      const children = isGroup ? visit(element, matrix && local && compose(matrix, local), false, hidden) : [];
+      const shapeId = xmlInteger(get(cNvPr, 'id')) ?? 0;
+      result.push({
+        element, shapeId, box, gridTrusted, isGroup, children,
+        ...(hidden ? { hidden: true as const } : {}),
+        ...(parentHidden && !ownHidden ? { inheritedHidden: true as const } : {}),
+        ...(shapeName ? { shapeName } : {}),
+      });
     }
     return result;
   }
   const tree = shapeTreeElement(root);
-  return tree ? visit(tree, IDENTITY, true) : [];
+  return tree ? visit(tree, IDENTITY, true, false) : [];
 }
 
 export function union(boxes: readonly (PptxBox | null)[]): PptxBox | null {
@@ -142,7 +151,7 @@ export function union(boxes: readonly (PptxBox | null)[]): PptxBox | null {
 }
 
 function isPlainRectangle(node: PptxShapeNode): boolean {
-  if (!node.gridTrusted || ['1', 'true'].includes(get(child(shapeNonvisual(node.element), P, 'cNvPr'), 'hidden') ?? '')) return false;
+  if (!node.gridTrusted || node.hidden) return false;
   const spPr = child(node.element, P, 'spPr');
   const prst = get(child(spPr, A, 'prstGeom'), 'prst');
   return !child(spPr, A, 'custGeom') && (prst === undefined || prst === 'rect')

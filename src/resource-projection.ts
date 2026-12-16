@@ -1,5 +1,6 @@
 import { resourceReport } from './resource-report.js';
 import { presentationMediaResources } from './office/office-media-resources.js';
+import { applyPresentationContentViews } from './pptx/pptx-content-views.js';
 import { jsonLines } from './resource-payloads.js';
 import type { DerivedArtifact } from './service-types.js';
 import { takeDecodedStructure } from './decoded-structure.js';
@@ -33,6 +34,7 @@ import {
 } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { projectWorkbookResources, takeWorkbookStructure } from './xlsx/workbook-resources.js';
+import { workbookHiddenSummary } from './xlsx/workbook-hidden.js';
 import { readWorkbookEvidence } from './xlsx/workbook-evidence.js';
 import { SlideObjects, sourceSlideRecord, standaloneSlidePictureCount } from './pptx/pptx-resource-identity.js';
 import { foldRepeatedFigures, PICTURE_REF, type FigureViewBlock } from './pptx/pptx-repeated-figures.js';
@@ -679,6 +681,21 @@ function finalizePresentationProjection(
       totalUnits: 1,
     }]);
   }
+  applyPresentationContentViews(raw, view, resources);
+  if (raw.sections?.length && view.units?.spans?.length) {
+    const spanBySlide = new Map(view.units.spans.map(span => [span.unit, span]));
+    const landmarks: { line: number; label: string }[] = [];
+    for (const section of raw.sections) {
+      const visibleSlides = section.slides.filter(n => spanBySlide.has(n));
+      if (!visibleSlides.length) continue;
+      const firstSpan = spanBySlide.get(visibleSlides[0]!)!;
+      const rangeLabel = section.slides[0] === section.slides.at(-1)
+        ? `slide ${section.slides[0]}`
+        : `slides ${section.slides[0]}-${section.slides.at(-1)}`;
+      landmarks.push({ line: firstSpan.startLine, label: `Section: ${section.name} (${rangeLabel})` });
+    }
+    view.outlineLandmarks = landmarks.length ? landmarks.sort((a, b) => a.line - b.line) : undefined;
+  }
 }
 
 export function projectReading(owner: Pick<DocumentResources, 'config' | 'registry'>, state: ResourceState, parsed: DerivedArtifact,
@@ -897,6 +914,16 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   if (!isWorkbook(state.format)) view.sourceAccounting = extractionAccounting(alerts,
     pictureCount + (raw.tables ?? []).reduce((count, table) => count + (table.imageCells?.length ?? 0), 0),
     selection, uri('issues.txt'), uri('meta/report.json'));
+  else {
+    const hidden = workbookHiddenSummary(raw as WorkbookIR);
+    if (hidden.count > 0) {
+      view.sourceAccounting = {
+        ...extractionAccounting(alerts, 0, selection, uri('issues.txt'), uri('meta/report.json')),
+        hiddenCount: hidden.count,
+        ...(hidden.summary ? { hiddenSummary: hidden.summary } : {}),
+      };
+    }
+  }
   if (book) {
     finalizeEbookProjection(book, raw, view, metadata, pictureResources, owner.config.readMaxLineLength, uri, resources, alerts);
   }
@@ -1007,6 +1034,7 @@ export function projectSlideReading(owner: Pick<DocumentResources, 'config' | 'r
     processedUnits: 1,
     totalUnits: 1,
   }]);
+  applyPresentationContentViews(raw, view, resources, page);
   resources.push([`${base}/reading.txt`, view]);
   return { view, resources, metadata };
 }

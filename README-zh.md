@@ -71,7 +71,7 @@ dsh plugin --profile <profile-name> add <tarball>
 
 ## 使用示例
 
-直接传入原文件路径即可读取，例如 `read(file_path="report.pdf")`。遇到含图形的页面时，响应会按需提示使用 `read_image` 和对应页码。
+直接传入原文件路径即可读取，例如 `read(file_path="report.pdf")`。默认读取（`content="visible"`）仅输出纯净可见正文；文档存在隐藏内容（如 PPT 隐藏幻灯片/形状、Excel 隐藏表/行列/筛选行、Word 隐藏文字/绘图/修订、PDF 非扫描页不可见文字/关闭 OCG 图层/隐藏表单、电子书静态隐藏块/非线性章节）时，首屏会输出紧凑摘要，可在 `read` 或 `export` 中传入 `content="hidden"`（或 `docio://<alias>/hidden`）及 `content="all"`（或 `docio://<alias>/all`）按需提取。遇到含图形的页面时，响应会按需提示使用 `read_image` 和对应页码。
 
 `pages` 和 `lines` 都从 1 开始计数，区间包含两端。`-8` 选中前 8 项，`40-` 从第 40 项到末尾，`1,4-6,10-` 合并多段并按原顺序读取。`read`、`read_image` 和按页导出均用 `pages="1-"` 选择全部页或幻灯片，受各自的数量和容量上限约束。默认读取达到 300 页的 PDF 时，每个窗口最多显示两页，使用页内行号和版本化续读。门槛与窗口大小均可配置。`lines="1-"` 使用整篇文档的连续行号。每个选中页、工作表或矩形拥有自己的行号，`limit` 对整个响应生效。Word 指定页使用 Office 布局文本层。分组结果中的相对 `Source` 路径拼接到开头的 `base`，单独的根正文可以直接用 `root` 回读。续读时，将 `Next:` 后的 JSON 对象直接作为 `read` 的参数。普通文本按保存的行号续读当前文件。若编辑导致行号变化，可重新查询。
 

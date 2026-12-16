@@ -608,7 +608,7 @@ export class WordGraphBuilder {
       const revision = part?.revision as Attributes | undefined;
       const style = part?.style as WordStyle | undefined;
       return part?.nodeKind === 'instrText' && revision?.kind !== 'del' && revision?.kind !== 'moveFrom'
-        && !style?.hidden && !style?.webHidden;
+        && !style?.hidden && !style?.webHidden && !style?.specVanish;
     });
   }
 
@@ -931,7 +931,7 @@ export class WordGraphBuilder {
       const [resolved, issues] = this.context.run(element, ctx.paragraphStyle);
       const style = this.styles.finalize(resolved);
       const before = this.objects.length;
-      this.walkChildren(element, story, parent, { ...ctx, style, excluded: Boolean(ctx.excluded || style.hidden || style.webHidden) });
+      this.walkChildren(element, story, parent, { ...ctx, style, excluded: Boolean(ctx.excluded || style.hidden || style.webHidden || style.specVanish) });
       if (issues.length) {
         for (let at = before, end = this.objects.length; at < end; at++) {
           const object = this.objects[at]!;

@@ -36,7 +36,7 @@ function attributeRecord(node: XmlNode, namespaces?: ReadonlySet<string>): Recor
   return result;
 }
 
-const TOGGLES = new Set(['b', 'bCs', 'i', 'iCs', 'strike', 'dstrike', 'vanish', 'webHidden', 'rtl', 'cs']);
+const TOGGLES = new Set(['b', 'bCs', 'i', 'iCs', 'strike', 'dstrike', 'vanish', 'webHidden', 'specVanish', 'rtl', 'cs']);
 const VALUES = new Set(['vertAlign', 'color', 'highlight', 'position', 'sz', 'lang', 'outlineLvl']);
 
 export function properties(element: XmlNode | undefined): WordStyle {
@@ -110,7 +110,7 @@ function styleLayers(base: WordStyle, layers: readonly WordStyle[]): WordStyle {
   let result = merge(base);
   for (const layer of layers) {
     const absolute = { ...layer };
-    for (const key of ['b', 'bCs', 'i', 'iCs', 'strike', 'hidden']) {
+    for (const key of ['b', 'bCs', 'i', 'iCs', 'strike', 'hidden', 'webHidden', 'specVanish']) {
       if (key in absolute) {
         const value = absolute[key];
         delete absolute[key];

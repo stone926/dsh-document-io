@@ -41,6 +41,14 @@
     "recalculate": {
       "type": "boolean"
     },
+    "content": {
+      "type": "string",
+      "enum": [
+        "visible",
+        "hidden",
+        "all"
+      ]
+    },
     "assets": {
       "oneOf": [
         {

@@ -185,6 +185,7 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
   let namespace = '', stored: Rectangle | undefined, content: Rectangle | undefined;
   let retainedUnits = 0, anchorUnits = 0;
   let row = 0, lastColumn = 0, hiddenRow = false, dataSeen = false, inData = false;
+  let defaultRowsHidden = false, defaultColumnsHidden = false;
   let current: OpenCell | undefined, autoFilter: WorksheetAutoFilter | undefined;
   let autoFilterStartCol = 1;
   let activeFilterCol: WorksheetAutoFilterColumn | undefined;
@@ -296,13 +297,26 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
         }
         return;
       }
+      if (depth === 2 && together(tag, 'sheetFormatPr')) {
+        const savedHeight = attr(tag, 'defaultRowHeight'), savedWidth = attr(tag, 'defaultColWidth');
+        defaultRowsHidden = ['1', 'true'].includes(attr(tag, 'zeroHeight') ?? '')
+          || (savedHeight !== undefined && Number(savedHeight) === 0);
+        defaultColumnsHidden = savedWidth !== undefined && Number(savedWidth) === 0;
+        return;
+      }
       if (inData && depth === 3 && together(tag, 'row')) {
         const declared = attr(tag, 'r');
         const nextRow = declared === undefined ? row + 1 : xmlInteger(declared);
         if (!(nextRow > row && nextRow <= MAX_ROW)) xlsxCorrupt('Worksheet row order or coordinate is invalid.');
         row = nextRow;
         lastColumn = 0;
-        hiddenRow = ['1', 'true'].includes(attr(tag, 'hidden') ?? '');
+        const explicitHidden = attr(tag, 'hidden');
+        const height = attr(tag, 'ht');
+        const zeroHeight = height !== undefined && Number(height) === 0;
+        const positiveHeight = height !== undefined && Number(height) > 0;
+        hiddenRow = ['1', 'true'].includes(explicitHidden ?? '')
+          || zeroHeight
+          || (defaultRowsHidden && explicitHidden !== '0' && explicitHidden !== 'false' && !positiveHeight);
         if (hiddenRow) { hiddenRows.push(row); charge(row); }
         return;
       }
@@ -432,7 +446,8 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
         if (!(first >= 1 && first <= last && last <= MAX_COLUMN)) {
           xlsxCorrupt('Column metadata exceeds worksheet bounds.');
         }
-        if (['1', 'true'].includes(attr(tag, 'hidden') ?? '')) {
+        const colWidth = attr(tag, 'width');
+        if (['1', 'true'].includes(attr(tag, 'hidden') ?? '') || (colWidth !== undefined && Number(colWidth) === 0)) {
           columnDeltas[first] = columnDeltas[first]! + 1;
           columnDeltas[last + 1] = columnDeltas[last + 1]! - 1;
           const span = { first, last };
@@ -592,5 +607,8 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
   }
   charge(metadata);
   return Object.assign(metadata, { cells: retained.map(entry => entry.cell), merges: merged.map(entry => entry.record),
-    hiddenRows, hiddenColumns, objects, formulaRanges, hyperlinks: links.map(({ area, record }) => ({ range: rangeName(area), ...record })) });
+    hiddenRows, hiddenColumns,
+    ...(defaultRowsHidden ? { defaultRowsHidden: true } : {}),
+    ...(defaultColumnsHidden ? { defaultColumnsHidden: true } : {}),
+    objects, formulaRanges, hyperlinks: links.map(({ area, record }) => ({ range: rangeName(area), ...record })) });
 }

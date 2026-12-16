@@ -50,7 +50,20 @@ export async function prepareDocumentExport(owner: ExtractOwner, args: ServiceAr
     fail('INVALID_ARGUMENT', `${format} export cannot be combined with pages or range.`);
   }
 
-  const bound = await owner.bind({ ...args, ...(parsedUri ? { resourceUri: parsedUri.canonicalUri } : {}), intent: format === 'png' ? 'image' : 'text' });
+  const uriContent = parsedUri?.contentBasis;
+  if (args.content !== undefined && uriContent !== undefined && args.content !== uriContent) {
+    fail('INVALID_ARGUMENT', `content="${args.content}" conflicts with a ${uriContent}/ resource URI.`);
+  }
+  const effectiveContent = args.content ?? uriContent;
+  if (effectiveContent !== undefined && effectiveContent !== 'visible' && category !== 'extract') {
+    fail('INVALID_ARGUMENT', `content="${effectiveContent}" applies only to text, markdown, html, json, csv, and tsv exports.`);
+  }
+  const bound = await owner.bind({
+    ...args,
+    ...(effectiveContent && effectiveContent !== 'visible' ? { content: effectiveContent } : {}),
+    ...(parsedUri ? { resourceUri: parsedUri.canonicalUri } : {}),
+    intent: format === 'png' ? 'image' : 'text',
+  });
   if (bound.args.worksheetReferences?.length && !bound.args.selection?.sheet) {
     const selections = await resolveWorkbookSelections(owner, bound, bound.args.worksheetReferences);
     if (selections.length !== 1) {

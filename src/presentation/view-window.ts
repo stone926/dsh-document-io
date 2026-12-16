@@ -189,6 +189,13 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
       imageLimit: options.disclosure?.imageLimit,
       allowImageGuidance: options.disclosure?.allowImageGuidance }, options.disclosure?.seenNotice);
     if (shown.has('layout')) notes.unshift('(' + WORD_LAYOUT_FIELD[0]!.toUpperCase() + WORD_LAYOUT_FIELD.slice(1) + ')');
+    const hiddenHint = (!plan.content || plan.content === 'visible')
+      ? drafts.find(draft => draft.evidence?.facts.hiddenSummary)?.evidence?.facts.hiddenSummary
+      : undefined;
+    const isSearch = operation.kind === 'literal' || operation.kind === 'regex';
+    if (hiddenHint && isSearch && !groups.some(group => group.lines.some(line => line.role === 'hit'))) {
+      notes.push(`(Note: Hidden content exists (${hiddenHint}) — retry with content="hidden" or content="all")`);
+    }
     return {
       kind: 'docio-view', schemaVersion: 6, path, ...(source && { source }), ...options.notice,
       mode: operation.kind, ...(resume.find && { find: resume.find }),

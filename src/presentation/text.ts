@@ -4,7 +4,7 @@ export { numberedLineBytes } from '../reading-facts.js';
 import type { DocioTextValue, ReadingContext, ReadingLine } from '../read-window-types.js';
 import { codePointLength, escapeLine, quote } from './escape.js';
 import { footerLimit, renderFooter } from './footer.js';
-import { displayResourceRoot, isDocumentReading, isRootReading, renderHeader, sourceChangeNotes } from './header.js';
+import { displayResourceRoot, hiddenNotice, isDocumentReading, isRootReading, renderHeader, sourceChangeNotes } from './header.js';
 import { renderNotes } from './notes.js';
 import { repetitionHeading, validRepetitions } from './repetitions.js';
 import { renderExplore, renderRelated } from './related.js';
@@ -118,7 +118,7 @@ export function readingPreamble(value: Pick<DocioTextValue, 'root' | 'source' | 
   return { changes, changeLength, limit };
 }
 
-const RELATIVE_RESOURCE_HINT = /(?:\[(?:figure|table|equation|embedded|object|chart|drawing)\b|(?:^|[\s([,;])(?:tables|figures|equations|stories|meta|slides|pages|sheets|sections|layout|binary|recalculated|review|embedded|objects)\/|\b(?:index|issues)\.txt\b|\b(?:diagnostics|provenance|source-map|data)\.json\b)/iu;
+const RELATIVE_RESOURCE_HINT = /(?:\[(?:figure|table|equation|embedded|object|chart|drawing)\b|(?:^|[\s([,;])(?:tables|figures|equations|stories|meta|slides|pages|sheets|sections|layout|binary|recalculated|hidden|all|embedded|objects)\/|\b(?:index|issues)\.txt\b|\b(?:diagnostics|provenance|source-map|data)\.json\b)/iu;
 
 function lineNeedsResourceRoot(text: string): boolean {
   return RELATIVE_RESOURCE_HINT.test(text);
@@ -151,6 +151,7 @@ export function textEnvelope(value: DocioTextValue): Envelope {
   const { changes, limit } = readingPreamble(value);
   const showDocument = isDocumentReading(value) && value.documentDisclosure !== 'compact';
   const explore = renderExplore(value.explore);
+  const hidden = showDocument ? hiddenNotice(value) : undefined;
   const notes = renderNotes(value.notes, value.omitted, showDocument);
   const related = renderRelated(value.root, value.related, value.omitted.related);
   const introduction = contextIntro(value.context);
@@ -162,6 +163,7 @@ export function textEnvelope(value: DocioTextValue): Envelope {
       ...changes,
       ...(header ? [header] : []),
       ...(explore ? [explore] : []),
+      ...(hidden ? [hidden] : []),
       ...notes,
       ...(related ? [related] : []),
       ...(introduction ? [introduction] : []),
