@@ -26,7 +26,7 @@ function catalog(files: MediaFile[], uri: Uri, limits: Limits): TextResource {
   }
   const { lines } = safeLines(rows, limits.lineWidth, [], { located: references });
   if (linesByteLength(lines) > limits.maxViewBytes) fail('TOO_LARGE', 'Media inventory exceeds the reading budget.');
-  return { ...common, alerts: [], lines, references, representation: 'office-media-inventory-v1', selection: 'Embedded media' };
+  return { ...common, alerts: [], lines, references, itemCount: files.length, representation: 'office-media-inventory-v1', selection: 'Embedded media' };
 }
 
 function handle(file: MediaFile, limits: Limits): TextResource {

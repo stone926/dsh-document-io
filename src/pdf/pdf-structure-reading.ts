@@ -58,29 +58,29 @@ export function structureReading(route: string, structure: PdfStructure | undefi
 }
 
 export function structureRoutes(structure: PdfStructure | undefined) {
-  const scopes = new Map<number, Set<string>>();
+  const scopes = new Map<number, Map<string, number>>();
   const labels: Record<string, string> = { bookmarks: 'PDF bookmarks', forms: 'Form values', links: 'PDF links', comments: 'PDF annotations' };
-  const root = new Set<string>();
+  const root = new Map<string, number>();
   scopes.set(0, root);
-  if (structure?.bookmarks.length) root.add('bookmarks');
+  if (structure?.bookmarks.length) root.set('bookmarks', structure.bookmarks.length);
   for (const item of structure?.annotations ?? []) {
     const leaf = kind(item);
-    root.add(leaf);
+    root.set(leaf, (root.get(leaf) ?? 0) + 1);
     if (!item.page) continue;
-    const group = scopes.get(item.page) ?? new Set<string>();
-    group.add(leaf);
+    const group = scopes.get(item.page) ?? new Map<string, number>();
+    group.set(leaf, (group.get(leaf) ?? 0) + 1);
     scopes.set(item.page, group);
   }
   const attachmentPages = new Set(structure?.attachments?.map(item => item.page));
   return (page = 0) => {
     const prefix = page ? 'pages/' + page + '/' : '';
     const group = scopes.get(page);
-    const references: { route: string; label: string }[] = [];
+    const references: { route: string; label: string; itemCount?: number }[] = [];
     if (attachmentPages.size && (!page || page === 1 || attachmentPages.has(page))) {
-      references.push({ route: 'embedded-documents/index.txt', label: 'PDF attachments' });
+      references.push({ route: 'embedded-documents/index.txt', label: 'PDF attachments', itemCount: structure?.attachments?.length });
     }
-    for (const key of group ?? []) {
-      references.push({ route: prefix + key + '.txt', label: labels[key]! });
+    for (const [key, itemCount] of group ?? []) {
+      references.push({ route: prefix + key + '.txt', label: labels[key]!, itemCount });
     }
     return references;
   };

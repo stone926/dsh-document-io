@@ -1,9 +1,9 @@
 import { worksheetRangeSegment } from '../selection.js';
 
 export const RECALCULATED_WORKBOOK = 'recalculated/';
-export const workbookReadingRoute = /^(recalculated\/)?sheets\/([1-9]\d*)\/(?:ranges\/([A-Z]+[1-9]\d*)-([A-Z]+[1-9]\d*)\/)?(reading|grid)\.txt$/u;
-export const workbookSelectionSidecarRoute = /^(recalculated\/)?sheets\/([1-9]\d*)\/(?:ranges\/([A-Z]+[1-9]\d*)-([A-Z]+[1-9]\d*)\/)?(diagnostics\.json|source-map\.json|data\.json)$/u;
-export const workbookDetailRoute = /^(recalculated\/)?sheets\/([1-9]\d*)\/(?:cells\/([A-Z]+[1-9]\d*)\.json|(?:ranges\/([A-Z]+[1-9]\d*)-([A-Z]+[1-9]\d*)\/)?(?:audit\.json|charts\/([1-9]\d*)\/grid\.txt))$/u;
+export const workbookReadingRoute = /^(recalculated\/)?sheets\/([1-9]\d*)\/(?:ranges\/([A-Z]+[1-9]\d*):([A-Z]+[1-9]\d*)\/)?(reading|grid)\.txt$/u;
+export const workbookSelectionSidecarRoute = /^(recalculated\/)?sheets\/([1-9]\d*)\/(?:ranges\/([A-Z]+[1-9]\d*):([A-Z]+[1-9]\d*)\/)?(diagnostics\.json|source-map\.json|data\.json)$/u;
+export const workbookDetailRoute = /^(recalculated\/)?sheets\/([1-9]\d*)\/(?:cells\/([A-Z]+[1-9]\d*)\.json|(?:ranges\/([A-Z]+[1-9]\d*):([A-Z]+[1-9]\d*)\/)?(?:audit\.json|charts\/([1-9]\d*)\/grid\.txt))$/u;
 export const workbookAuditRoute = /^(recalculated\/)?audit\.json$/u;
 
 export function worksheetReadingRoute(index: number, range?: string, prefix = ''): string {

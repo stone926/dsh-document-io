@@ -523,11 +523,6 @@ function objectsIndexResource(ctx: Context) {
   return textResource(boundedText(lines.join('\n'), ctx), ctx);
 }
 
-function paragraphOrdinal(route: string): number | undefined {
-  const match = /^body\/paragraphs\/([1-9]\d*)$/.exec(route);
-  return match ? Number(match[1]) : undefined;
-}
-
 interface IndexHeadingEntry {
   startLine: number;
   text: string;
@@ -536,15 +531,12 @@ interface IndexHeadingEntry {
 interface IndexRouteSpan {
   startLine: number;
   endLine: number;
-  kind: 'paragraph' | 'table' | 'figure' | 'equation';
-  para?: number;
+  kind: 'table' | 'figure' | 'equation';
   route: string;
 }
 
-function classifyIndexSpan(route: string): Pick<IndexRouteSpan, 'kind' | 'para'> | undefined {
+function classifyIndexSpan(route: string): Pick<IndexRouteSpan, 'kind'> | undefined {
   if (!route.startsWith('body/')) return undefined;
-  const para = paragraphOrdinal(route);
-  if (para !== undefined) return { kind: 'paragraph', para };
   if (/^body\/tables\/[1-9]\d*$/.test(route)) return { kind: 'table' };
   if (/^body\/figures\/[1-9]\d*$/.test(route)) return { kind: 'figure' };
   if (/^body\/equations\/[1-9]\d*$/.test(route)) return { kind: 'equation' };
@@ -635,28 +627,13 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   const revisions = ctx.graph.objects.filter(object => excluded(object) || object.attributes.revision).length;
   const lines: string[] = [
     `[Summary] ${format} document${normalizedNote} | body reading: ${totalLines} lines | quality: ${quality}`,
-    '[Explore & Provenance]',
+    '[Units]',
   ];
-  if (revisions > 0) {
-    lines.push(`- Tracked changes & hidden text (${revisions} item${revisions === 1 ? '' : 's'}): ${prefix}review/reading.txt | ${prefix}review/changes.json`);
-  }
-  lines.push('- Rendered pages: layout/index.txt');
-  if (isDoc) {
-    lines.push('- Original unconverted DOC binary & raw fields: binary/reading.txt | binary/fields/index.txt | provenance.json');
-  }
-  lines.push(`- Issue ledger: ${prefix}issues.txt (${blocking} blocking, ${degraded} degraded) | Diagnostics & coverage: ${prefix}diagnostics.json | Line-to-object map: ${prefix}source-map.json | All ${ctx.graph.objects.length} objects: ${prefix}objects/index.txt`);
-  if (ctx.options.embeddedDocuments?.size) {
-    lines.push(`- Embedded documents (${ctx.options.embeddedDocuments.size}): embedded-documents/index.txt`);
-  }
-
   if (headings.length) {
-    lines.push('[Outline & Line-to-Paragraph Bridge]');
     const buckets = headings.map((heading, i) => ({
       startLine: heading.startLine,
       endLine: i + 1 < headings.length ? headings[i + 1]!.startLine - 1 : totalLines,
       headingText: heading.text,
-      firstPara: Infinity,
-      lastPara: 0,
       tables: new Set<string>(),
       figures: new Set<string>(),
       equations: new Set<string>(),
@@ -674,10 +651,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
         const bucket = buckets[i]!;
         if (bucket.startLine > span.endLine) break;
         if (span.endLine < bucket.startLine || span.startLine > bucket.endLine) continue;
-        if (span.kind === 'paragraph') {
-          if (span.para! < bucket.firstPara) bucket.firstPara = span.para!;
-          if (span.para! > bucket.lastPara) bucket.lastPara = span.para!;
-        } else if (span.kind === 'table') {
+        if (span.kind === 'table') {
           bucket.tables.add(span.route);
         } else if (span.kind === 'figure') {
           bucket.figures.add(span.route);
@@ -687,25 +661,35 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
       }
     }
     for (const bucket of buckets) {
-      const paraBridge = bucket.firstPara <= bucket.lastPara
-        ? bucket.firstPara === bucket.lastPara
-          ? ` (${prefix}body/paragraphs/${bucket.firstPara})`
-          : ` (${prefix}body/paragraphs/${bucket.firstPara}..${bucket.lastPara})`
-        : '';
       const extras: string[] = [];
       if (bucket.tables.size) extras.push(`${bucket.tables.size} table${bucket.tables.size === 1 ? '' : 's'}`);
       if (bucket.figures.size) extras.push(`${bucket.figures.size} figure${bucket.figures.size === 1 ? '' : 's'}`);
       if (bucket.equations.size) extras.push(`${bucket.equations.size} equation${bucket.equations.size === 1 ? '' : 's'}`);
       const extraTag = extras.length ? ` [${extras.join(', ')}]` : '';
-      lines.push(`- ${bucket.headingText} — lines ${bucket.startLine}-${bucket.endLine}${paraBridge}${extraTag}`);
+      lines.push(`- ${bucket.headingText} — lines ${bucket.startLine}-${bucket.endLine}${extraTag}`);
     }
+  }
+
+  if (!headings.length) lines.push(`- Body | ${totalLines ? 'lines 1-' + totalLines : 'empty'} | ${prefix}reading.txt`);
+  lines.push('[Sub-resources]');
+  if (revisions > 0) {
+    lines.push(`- Tracked changes & hidden text (${revisions} item${revisions === 1 ? '' : 's'}): ${prefix}review/reading.txt`);
+  }
+  lines.push('- Rendered pages: layout/index.txt');
+  if (isDoc) {
+    lines.push('- Original unconverted DOC binary & raw fields: binary/reading.txt | binary/fields/index.txt');
+  }
+  lines.push(`- Issue ledger: ${prefix}issues.txt (${blocking} blocking, ${degraded} degraded)`);
+  if (ctx.graph.media?.length) lines.push('- Audio and video: media/index.txt');
+  if (ctx.options.embeddedDocuments?.size) {
+    lines.push(`- Embedded documents (${ctx.options.embeddedDocuments.size}): embedded-documents/index.txt`);
   }
 
   const commentStories = ctx.graph.stories.filter(story => story.kind === 'comment');
   if (commentStories.length) {
     const resolvedCount = commentStories.filter(s => s.attributes?.resolved === true).length;
     const openCount = commentStories.length - resolvedCount;
-    lines.push(`[Comments] (${commentStories.length} total: ${openCount} open, ${resolvedCount} resolved)`);
+    lines.push(`[Comments] (${commentStories.length} total: ${openCount} open, ${resolvedCount} resolved) comments.txt`);
     const byRoute = new Map(commentStories.map(s => [s.route, s]));
     const childrenByParent = new Map<string, typeof commentStories>();
     const roots: typeof commentStories = [];
@@ -820,17 +804,19 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
   }
   if (route === 'issues.txt') {
     const summary = issueSummary(ctx);
-    if (!ctx.graph.issues.length) {
-      return textResource(['No reading issues recorded'], ctx, { summary, issues: [] });
+    const lines = ['[Actionable Gaps]'];
+    const visible = new Set<string>();
+    for (const group of summary) {
+      if (group.impact === 'none') continue;
+      lines.push(`- ${group.impact} ${group.code}: ${group.count} occurrence${group.count === 1 ? '' : 's'}; ${group.sourceIds.length} source object${group.sourceIds.length === 1 ? '' : 's'} | layout/index.txt for visual inspection`);
+      for (const id of group.sourceIds) visible.add(group.code + ':' + id);
+      if (!group.sourceIds.length) visible.add(group.code + ':document');
     }
-    const lines = [
-      `Source issues: ${ctx.graph.issues.length}; grouped by reading impact and code`,
-      ...summary.map(group => `${group.impact} ${group.severity} ${group.code}: ${group.count} occurrence${group.count === 1 ? '' : 's'}; `
-        + `${group.sourceIds.length} source object${group.sourceIds.length === 1 ? '' : 's'}`), '', 'Details:',
-    ];
+    if (lines.length === 1) lines.push('No actionable gaps recorded');
     const add = diagnosticWriter(lines);
     for (const issue of ctx.graph.issues) {
       const id = issue.sourceId ?? issue.ownerId ?? 'document', object = ctx.objects.get(id);
+      if (!visible.has(issue.code + ':' + id)) continue;
       const conflict = symbolConflictDetails(issue);
       const selection = conflict && conflict.count > 1 ? 'For one occurrence, reading uses' : 'Reading uses';
       const message = conflict
@@ -840,6 +826,9 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
       const address = object ? ` [${object.route}${location}]` : '';
       add(`${issue.severity ?? 'warning'} ${issue.code} ${id}${address}`, issue.code, message);
     }
+    const prefix = ctx.graph.source?.origin === 'original-binary' ? 'binary/' : '';
+    lines.push('[Summary] ' + ctx.graph.issues.length + ' source issues, ' + summary.filter(g => g.impact === 'none').reduce((n, g) => n + g.count, 0) + ' info',
+      `[Machine Evidence] ${prefix}meta/report.json, ${prefix}meta/source-map.json`);
     return textResource(boundedText(lines.join('\n'), ctx), ctx, { summary, issues: ctx.graph.issues });
   }
   if (route === 'review/changes.json') return jsonResource(ctx.graph.objects.filter(object => excluded(object) || object.attributes.revision).map(object => ({ sourceId: object.sourceId, route: object.route, attributes: object.attributes })), ctx);

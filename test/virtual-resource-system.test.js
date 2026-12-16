@@ -111,7 +111,7 @@ test('touchpoint 5: LLM input normalization handles double slashes, unencoded sp
 
   assert.equal(parseResourceUri('docio://book.xlsx/sheets/2').route, 'sheets/2/reading.txt');
   assert.equal(parseResourceUri('docio://book.xlsx/sheets/2', { preferImage: true }).route, 'sheets/2/image.png');
-  assert.equal(parseResourceUri('docio://book.xlsx/sheets/2/ranges/A1-D10').route, 'sheets/2/ranges/A1-D10/reading.txt');
+  assert.equal(parseResourceUri('docio://book.xlsx/sheets/2/ranges/A1:D10').route, 'sheets/2/ranges/A1:D10/reading.txt');
   assert.equal(parseResourceUri('docio://spec.docx/body/tables/1').route, 'body/tables/1/grid.txt');
   assert.equal(parseResourceUri('docio://spec.docx/body/equations/2').route, 'body/equations/2/latex.txt');
   assert.equal(parseResourceUri('docio://spec.docx/body/figures/1').route, 'body/figures/1/image.png');
@@ -132,19 +132,14 @@ test('touchpoint 5: categorized error hints produce actionable Try read JSON cal
       && err.message.includes('Try read {"file_path":"docio://report.pdf/versions/1","pages":"5"}'),
   );
 
-  assert.throws(
-    () => parseReadRequest({ file_path: 'docio://deck.pptx/versions/2/embedded/Forecast.xlsx' }, caps),
-    err => err.code === 'INVALID_ARGS'
-      && err.message.includes('embedded documents belong to the mount before /versions/')
-      && err.message.endsWith('Try read {"file_path":"docio://deck.pptx/versions/2/embedded-documents/index.txt"}'),
-  );
-
-  assert.throws(
-    () => parseReadRequest({ file_path: 'docio://book.xlsx/sheets/Budget/reading.txt' }, caps),
-    err => err.code === 'INVALID_ARGS'
-      && err.message.includes('1-based integer index')
-      && err.message.includes('Try read {"file_path":"docio://book.xlsx","range":"Budget"}'),
-  );
+  const child = parseResourceUri('docio://deck.pptx/versions/2/embedded/Forecast.xlsx');
+  assert.equal(child.canonicalUri, 'docio://deck.pptx/embedded/Forecast.xlsx');
+  assert.equal(child.version, undefined);
+  assert.equal(parseResourceUri(child.rootUri + '/versions/3').version, 3);
+  assert.equal(parseResourceUri('docio://book.xlsx/sheets/Budget/ranges/A1-D10').route, 'sheets/Budget/ranges/A1:D10/reading.txt');
+  assert.equal(parseResourceUri('docio://book.xlsx/sheets/Q1%20Sales', { preferImage: true }).route, 'sheets/Q1%20Sales/image.png');
+  assert.throws(() => parseResourceUri('docio://book.xlsx/sheets/%2e%2e'), /worksheet name/);
+  assert.throws(() => parseResourceUri('docio://book.xlsx/sheets/A%2FB'), /worksheet name/);
 
   assert.throws(
     () => parseReadRequest({ file_path: 'docio://报告 #1.pptx/slides/1/reading.txt' }, caps),
@@ -229,13 +224,13 @@ test('PDF index.txt, issues.txt, diagnostics.json, single-line source-map.json, 
   const index = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/index.txt` });
   const indexText = index.lines.map(l => l.text).join('\n');
   assert.match(indexText, /^\[Summary\] PDF document \| 2 physical pages/u);
-  assert.match(indexText, /\[Explore & Provenance\]/u);
-  assert.match(indexText, /\[Pages\]/u);
+  assert.match(indexText, /\[Sub-resources\]/u);
+  assert.match(indexText, /\[Units\]/u);
   assert.match(indexText, /pages\/1\/reading\.txt/u);
   assert.match(indexText, /pages\/2\/reading\.txt/u);
 
   const issues = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/issues.txt` });
-  assert.equal(issues.lines[0].text, 'No reading issues recorded');
+  assert.equal(issues.lines[0].text, '[Actionable Gaps]');
 
   const diagnostics = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/diagnostics.json` });
   const parsedDiag = JSON.parse(diagnostics.lines.map(l => l.text).join('\n'));
@@ -264,10 +259,12 @@ test('workbook 4-section index.txt, sheets/<N> routes, audit.json/data.json nami
   const index = await service.readResource({ source, format: 'xlsx', resourceUri: 'docio://financials.xlsx/index.txt' });
   const indexText = index.lines.map(l => l.text).join('\n');
   assert.match(indexText, /\[Summary\] XLSX workbook \| 2 sheets \(1 visible, 1 hidden\)/u);
-  assert.match(indexText, /Sheet 1 "Summary" \| visible .* \| sheets\/1\/reading\.txt/u);
-  assert.match(indexText, /Sheet 2 "Q3 Revenue" \| hidden .* \| sheets\/2\/reading\.txt/u);
+  assert.match(indexText, /Sheet 1 "Summary" \| visible .* \| range="Summary"/u);
+  assert.match(indexText, /Sheet 2 "Q3 Revenue" \| hidden .* \| range="'Q3 Revenue'"/u);
 
   const sheet2 = await service.readResource({ source, format: 'xlsx', resourceUri: 'docio://financials.xlsx/sheets/2' });
+  const named = await service.readResource({ source, format: 'xlsx', resourceUri: 'docio://financials.xlsx/sheets/Q3%20Revenue' });
+  assert.equal(named.route, 'sheets/2/reading.txt');
   assert.equal(sheet2.part.index, 2);
   assert.equal(sheet2.part.label, 'Q3 Revenue');
 
@@ -329,10 +326,10 @@ test('Word 4-section index.txt bridges headings to paragraph ranges and moves fu
   const index = await service.readResource({ source, format: 'docx', resourceUri: 'docio://contract.docx/index.txt' });
   const indexText = index.lines.map(l => l.text).join('\n');
   assert.match(indexText, /^\[Summary\] DOCX document/u);
-  assert.match(indexText, /\[Outline & Line-to-Paragraph Bridge\]/u);
-  assert.match(indexText, /1\. Definitions — lines \d+-\d+ \(body\/paragraphs\/1\.\.2\)/u);
-  assert.match(indexText, /2\. Pricing — lines \d+-\d+ \(body\/paragraphs\/3\.\.4\)/u);
-  assert.match(indexText, /objects\/index\.txt/u);
+  assert.match(indexText, /\[Units\]/u);
+  assert.match(indexText, /1\. Definitions — lines \d+-\d+/u);
+  assert.match(indexText, /2\. Pricing — lines \d+-\d+/u);
+  assert.doesNotMatch(indexText, /objects\/index\.txt/u);
 
   const objectsIndex = await service.readResource({ source, format: 'docx', resourceUri: 'docio://contract.docx/objects/index.txt' });
   const objectsText = objectsIndex.lines.map(l => l.text).join('\n');

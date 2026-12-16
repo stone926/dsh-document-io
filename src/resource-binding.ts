@@ -32,7 +32,7 @@ export function slideReadingIndex(format: string, route: string): number | undef
 }
 
 const pageImageRoute = new RegExp(String.raw`^(pages|slides)/([1-9]\d*)/${IMAGE_RESOURCE_LEAF_PATTERN}$`);
-const worksheetImageRoute = new RegExp(String.raw`^(?:recalculated/)?sheets/([1-9]\d*)(?:/ranges/([A-Z]+[1-9]\d*)-([A-Z]+[1-9]\d*))?/${IMAGE_RESOURCE_LEAF_PATTERN}$`);
+const worksheetImageRoute = new RegExp(String.raw`^(?:recalculated/)?sheets/([1-9]\d*)(?:/ranges/([A-Z]+[1-9]\d*):([A-Z]+[1-9]\d*))?/${IMAGE_RESOURCE_LEAF_PATTERN}$`);
 
 export function pageImageIndex(format: string, route: string): number | undefined {
   const match = pageImageRoute.exec(route);

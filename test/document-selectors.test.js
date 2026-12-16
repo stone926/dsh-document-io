@@ -101,7 +101,7 @@ test('pages handles ordered text leaves, multi-page images, dpi validation and c
   assert.equal(crossPage.isError, false, JSON.stringify(crossPage.error));
   assert.deepEqual(crossPage.value.groups.flatMap(group => group.lines.map(line => line.text)), ['Page two beta']);
   const outline = await h.call('read', { file_path: 'multi.pdf', pages: '2-', view: 'outline' });
-  assert.deepEqual(outline.value.groups.map(group => group.lines[0].text), ['[page 2]', '[page 3]']);
+  assert.deepEqual(outline.value.groups.map(group => group.lines[0].text), ['[page 2] Page two beta', '[page 3] Page three gamma']);
 
   const textDpi = await h.call('read', { file_path: 'multi.pdf', dpi: 96 });
   assert.equal(textDpi.isError, true);
@@ -136,12 +136,12 @@ test('worksheet references resolve against the bound revision before any area is
   assert.match(oversized.error.message, /budget/u);
   const selected = await h.call('read', { file_path, range: ['Sheet2!$A:$A', 'Sheet1!1:1', 'Sheet1!A1:B1'], limit: 1 });
   assert.equal(selected.isError, false, JSON.stringify(selected.error));
-  assert.match(selected.value.groups[0].file_path, /sheets\/1\/ranges\/A1-B1\/reading.txt$/);
+  assert.match(selected.value.groups[0].file_path, /sheets\/1\/ranges\/A1:B1\/reading.txt$/);
   assert.equal(selected.value.groups[0].lines[0].text, 'A1=5 B1=10{=A1*4}');
   assert.deepEqual(selected.value.window.next.range, ['Sheet2!A:A', 'Sheet1!1:1', 'Sheet1!A1:B1']);
   const second = await h.call('read', selected.value.window.next);
   assert.equal(second.isError, false, JSON.stringify(second.error));
-  assert.match(second.value.groups[0].file_path, /sheets\/2\/ranges\/A1-A1\/reading.txt$/);
+  assert.match(second.value.groups[0].file_path, /sheets\/2\/ranges\/A1:A1\/reading.txt$/);
   assert.equal(second.value.groups[0].lines[0].text, 'A1=99');
   assert.equal(second.value.window.next, null);
   const bound = 'docio://areas.xlsx/versions/1/sheets/1';
@@ -169,7 +169,7 @@ test('multi-sheet views respect workbook order, field boundaries, revisions and 
   const first = await h.call('read', { ...args, limit: 1 });
   assert.equal(first.isError, false, JSON.stringify(first.error));
   const sheet = first.value.groups[0];
-  assert.match(sheet.file_path, /\/versions\/1\/sheets\/1\/ranges\/A1-B1\/reading\.txt$/u);
+  assert.match(sheet.file_path, /\/versions\/1\/sheets\/1\/ranges\/A1:B1\/reading\.txt$/u);
   assert.equal(sheet.lines[0].text, 'A1=5 B1=10{=A1*4}');
   const formula = await h.call('read', { ...args, find: { regex: '^=A1', field: 'formula' } });
   assert.equal(formula.isError, false, JSON.stringify(formula.error));

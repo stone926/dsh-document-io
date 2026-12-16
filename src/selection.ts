@@ -17,7 +17,7 @@ export function selectionCell(value: string) {
 
 export function worksheetRangeSegment(range: string): string {
   const [start, end = start] = range.split(':');
-  return `${start}-${end}`;
+  return `${start}:${end}`;
 }
 
 export function normalizeSelection(format: string, args: { sheet?: unknown; range?: unknown } = {}, caps: { maxRangeCells?: number } = {}): Selection | undefined {

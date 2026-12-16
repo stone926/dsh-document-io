@@ -537,7 +537,7 @@ export class WordResources {
     if (resource.type === 'image') fail('RESOURCE_TYPE_MISMATCH', 'Use image reading for this Word preview.');
     if (resource.type && resource.type !== 'text') fail('RESOURCE_TYPE_MISMATCH', 'This Word resource has no text representation.');
     if (embeddedDocuments?.size && isBodyReading(route)) {
-      resource.references.push(navigationReference('Embedded Office documents', 'data', uri('embedded-documents/index.txt')));
+      resource.references.push({ ...navigationReference('Embedded Office documents', 'text', uri('embedded-documents/index.txt')), itemCount: embeddedDocuments.size });
     }
     addWordSourceAlerts(resource, graph, state.format, route, options.uri);
     if (route === 'diagnostics.json' && resource.raw && typeof resource.raw === 'object') {

@@ -286,8 +286,8 @@ export class PdfResources {
           ? `${rootUri}/${route}`
           : this.registry.uri(state.mount, route);
         const fieldRoutes = structureRoutes(structure);
-        const fieldRefs = (page?: number) => fieldRoutes(page).map(({ route, label }) => ({
-          ...reference(route, label, 'text'), role: 'navigation' as const,
+        const fieldRefs = (page?: number) => fieldRoutes(page).map(({ route, label, itemCount }) => ({
+          ...reference(route, label, 'text'), itemCount, role: 'navigation' as const,
         }));
         const landmarks = new Map<number, string[]>();
         for (const { title, page: target, depth } of structure?.bookmarks ?? []) {

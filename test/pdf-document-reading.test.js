@@ -78,7 +78,7 @@ test('late diagnostics determine whole selection quality even outside first wind
   assert.equal(result.facts.quality, 'known-loss');
   assert.equal(result.facts.pagesWithoutText, 8);
   assert.equal(result.alerts.filter(alert => alert.code === 'PDF_NO_NATIVE_TEXT').length, 8);
-  const diagnostics = await service.readResource({ ...args, resourceUri: `${result.root}/${result.diagnosticsRoute}`, limit: 2000 });
+  const diagnostics = await service.readResource({ ...args, resourceUri: `${result.root}/diagnostics.json`, limit: 2000 });
   const raw = JSON.parse(diagnostics.lines.map(line => line.text).join('\n'));
   assert.equal(raw.pages.length, 9);
   const selected = await service.exportResource({ ...args, pages: [1], exportFormat: 'text' });

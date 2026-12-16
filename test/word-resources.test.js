@@ -179,7 +179,7 @@ test('original DOC body and field resources work independently of Office normali
  const originalLeaf=route=>service.readResource({source:input,format:'doc',resourceUri:uri('binary/'+route)});
  const index=await originalLeaf('index.txt');
  const indexText=index.lines.map(line=>line.text).join('\n');
- for(const path of ['binary/issues.txt','binary/diagnostics.json','binary/source-map.json','binary/objects/index.txt'])assert.ok(indexText.includes(path));
+ assert.ok(indexText.includes('binary/issues.txt')); assert.doesNotMatch(indexText,/\.json/);
  const ledger=await originalLeaf('objects/index.txt');
  assert.ok(ledger.lines.some(line=>line.text.includes('binary/body/reading.txt')));
  assert.ok(!ledger.alerts.some(alert=>alert.code==='WORD_ORIGINAL_BINARY_SOURCE'));
@@ -436,7 +436,7 @@ test('Word candidates retain all distinct alerts and their diagnostics namespace
  const {service}=await setup(t),input=source();
  const {state,version}=await service.resources.bind({source:input,format:'docx',intent:'text'});
  const resource={lines:['one'],references:[],alerts:Array.from({length:7},(_,i)=>({code:`TEST_${i}`,message:`Diagnostic ${i}`,severity:'warning'}))};
- for (const [route,diagnostics] of [['binary/body/reading.txt','binary/issues.txt'],['binary/fields/reading.txt','binary/fields/data.json'],['binary/storages/1/latex.txt','provenance.json'],['reading.txt','issues.txt']]) {
+ for (const [route,diagnostics] of [['binary/body/reading.txt','binary/issues.txt'],['binary/fields/reading.txt','binary/issues.txt'],['binary/storages/1/latex.txt','binary/issues.txt'],['reading.txt','issues.txt']]) {
   const result=windowCandidate(service.resources,state,route,resource,1,1,version);
   assert.deepEqual(result.alerts,resource.alerts);
   assert.equal(result.diagnosticsRoute,diagnostics);
@@ -721,7 +721,7 @@ test('Word window facts and the issue ledger preserve source responsibility loss
  assert.equal(result.facts.drawingsNotExtracted,undefined);
  const ledger=await service.readResource({source:input,format:'docx',resourceUri:`${result.root}/${result.diagnosticsRoute}`});
  assert.equal(ledger.lines.filter(line=>/^warning EMBEDDED_OBJECT_UNINTERPRETED /.test(line.text)).length,24);
- assert.match(ledger.lines[0].text,/Source issues: 24/);
+ assert.ok(ledger.lines.some(line=>line.text.includes('24 source issues')));
 });
 
 test('Word marker paths open text evidence relative to the root', async t => {
@@ -1105,12 +1105,12 @@ test('Word layout reading and original native text share PDF page extraction and
  assert.deepEqual(links.map(item=>item.kind),['image','text']);
  for(const item of links)assert.equal(item.lines[0].start,index.lines.find(line=>line.text.startsWith('Page 2 ')).number);
  assert.ok(blank.alerts.some(alert=>alert.code==='PDF_NO_NATIVE_TEXT'));
- assert.equal(blank.diagnosticsRoute,'layout/pages/3/diagnostics.json');
- const diagnostics=await service.readResource({source:input,format:'docx',resourceUri:uri(blank.diagnosticsRoute)});
+ assert.equal(blank.diagnosticsRoute,'issues.txt');
+ const diagnostics=await service.readResource({source:input,format:'docx',resourceUri:uri('layout/pages/3/diagnostics.json')});
  const report=JSON.parse(diagnostics.lines.map(line=>line.text).join('\n'));
  assert.equal(report.page,3);
  assert.ok(report.alerts.some(alert=>alert.code==='PDF_NO_NATIVE_TEXT'));
- assert.equal(diagnostics.diagnosticsRoute,undefined);
+ assert.equal(diagnostics.diagnosticsRoute,'issues.txt');
  const meta=await service.readResource({source:input,format:'docx',resourceUri:uri('layout/meta.json')});
  assert.ok(JSON.parse(meta.lines.map(line=>line.text).join('\n')).warnings.includes('Synthetic layout limitation'));
  assert.equal(blank.references.find(ref=>ref.kind==='image').uri,blank.root+'/layout/pages/3/image.png');

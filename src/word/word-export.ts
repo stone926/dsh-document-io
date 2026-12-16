@@ -1,3 +1,4 @@
+import { excluded } from './word-projection-core.js';
 import type { WordGraph, WordPortableProjection, WordSourceMap } from './word-types.js';
 import type { ExportFile } from '../resource-types.js';
 import { hash, jsonBytes } from '../resource-registry.js';
@@ -136,5 +137,8 @@ export function wordAccounting(graph: WordGraph, coverage: WordCoverage = projec
     visualOnlyObjectCount: coverage.textReadingBoundary.visualOnlyObjectCount, savedPreviewAvailableCount: coverage.textReadingBoundary.savedPreviewAvailableCount,
     drawingsNotExtracted: coverage.textReadingBoundary.drawingsNotExtracted,
     externalStoryCount: coverage.textReadingBoundary.externalStoryCount, externalStoryCharacterCount: coverage.textReadingBoundary.externalStoryCharacterCount,
+    reviewCount: graph.objects.filter(object => object.attributes.revision || excluded(object)).length,
+    commentCount: graph.stories.filter(story => story.kind === 'comment').length,
+    mediaCount: graph.media?.length,
     issueCount: graph.issues.length, issueKinds: new Set(graph.issues.map(issue => issue.code)).size };
 }

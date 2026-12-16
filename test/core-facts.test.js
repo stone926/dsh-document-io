@@ -512,10 +512,10 @@ test('a workbook freezes sheet records and reads detail leaves on demand', async
   assert.equal(leaf.raw, undefined);
   assert.equal(state.resources['formula-details.txt'], undefined);
   assert.equal(state.resources['sheets/1/cells/A1.json'], undefined);
-  assert.equal(state.resources['sheets/1/ranges/A1-A1/audit.json'], undefined);
+  assert.equal(state.resources['sheets/1/ranges/A1:A1/audit.json'], undefined);
   const cell = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'sheets/1/cells/A1.json') });
   assert.equal(JSON.parse(cell.lines.map(line => line.text).join('\n')).address, 'A1');
-  const data = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'sheets/1/ranges/A1-A1/audit.json') });
+  const data = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'sheets/1/ranges/A1:A1/audit.json') });
   assert.deepEqual(JSON.parse(data.lines.map(line => line.text).join('\n')).sheets[0].cells.map(item => item.address), ['A1']);
   const sheetUri = registry.uri(state.mount, 'sheets/2/grid.txt');
   const worksheet = await service.readResource({ ...args, resourceUri: sheetUri });
@@ -821,9 +821,8 @@ test('page diagnostics keep each affected location and link only identical expla
   const issue = (index, code = 'PDF_X') => ({ code, severity: 'warning', unit: { kind: 'page', index },
     message: 'Physical page ' + index + ': A long explanation for this page.' });
   const { lines } = buildIssuesLedger([issue(2), issue(4), issue(5, 'PDF_Y')]);
-  assert.equal(lines[2], '- PDF_X (page 2): A long explanation for this page');
-  assert.equal(lines[3], '- PDF_X (page 4): see line 3');
-  assert.equal(lines[4], '- PDF_Y (page 5): A long explanation for this page');
+  assert.equal(lines[1], '- degraded PDF_X ×2 (pages="2,4" view="image"): A long explanation for this page');
+  assert.equal(lines[2], '- degraded PDF_Y (pages="5" view="image"): A long explanation for this page');
 });
 
 test('Word issue alerts carry impact, count and the lines of their source objects', () => {

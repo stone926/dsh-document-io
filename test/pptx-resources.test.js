@@ -237,8 +237,8 @@ test('positioned decoded equation previews remain available as table cell eviden
   const overlayImage = await app.renderResource({ ...args, resourceUri: reading.root + '/slides/1/figures/4/image.png' });
   assert.deepEqual(overlayImage.image, png);
   const full = await app.readResource({ ...args, limit: 100 });
-  const ledger = await app.readResource({ ...args, resourceUri: reading.root + '/issues.txt', limit: 1 });
-  const count = ledger.lines[0].text.match(/(\d+ issues?)/u)?.[1];
+  const ledger = await app.readResource({ ...args, resourceUri: reading.root + '/issues.txt', limit: 200 });
+  const count = ledger.lines.find(line => line.text.startsWith('[Summary]')).text.match(/(\d+ actionable issues?(?:, \d+ info)?)/u)?.[1];
   assert.ok(count);
   assert.equal(full.explore.find(item => item.route === 'issues.txt').summary, count);
   const exported = await app.exportResource({ ...args, pages: '1', exportFormat: 'html' });

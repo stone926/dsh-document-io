@@ -439,7 +439,7 @@ test('image and export messages escape source boundaries and replay the committe
     kind: 'docio-image', schemaVersion: 5, root: 'docio://book.xlsx',
     source: { displayPath: malicious, format: 'xlsx', mount: 'book.xlsx', locationKind: 'worksheet' },
     images: [{
-      resourceUri: 'docio://book.xlsx/sheets/1/ranges/A1-D2/image.png',
+      resourceUri: 'docio://book.xlsx/sheets/1/ranges/A1:D2/image.png',
       label: { format: 'xlsx', unitKind: 'sheet', sheet: malicious, range: 'A1:D2', evidence: 'worksheet range' },
       image: { attachmentRef: 'a'.repeat(64), mimeType: 'image/png', bytes: 200, width: 12, height: 20,
         name: 'test.png', observation: 'attachment-normalized' },

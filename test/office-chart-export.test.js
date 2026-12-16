@@ -36,7 +36,7 @@ test('worksheet chart ordinals are scoped to the selected range and reject missi
   const h = await hostHarness(t);
   await writeFile(join(h.directory, 'range.xlsx'), chartFiles().xlsx);
   const parent = await h.call('read', { file_path: 'range.xlsx', range: 'Sheet1!D1:G6' });
-  const route = 'sheets/1/ranges/D1-G6/charts/1/grid.txt';
+  const route = 'sheets/1/ranges/D1:G6/charts/1/grid.txt';
   assert.ok(parent.content[0].text.includes(route), parent.content[0].text);
   const file_path = 'docio://range.xlsx/versions/1/' + route;
   const result = await h.call('export', { file_path, format: 'csv', output: 'range.csv' });

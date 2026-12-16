@@ -477,7 +477,7 @@ async function publishRecalculation(owner: WorkbookRecalculationResources, bound
     owner.registry.publish(current, `${RECALCULATED_WORKBOOK}index.txt`, buildWorkbookIndex(
       current.format, raw, view.workbookSheets, view.lines.length, uri, RECALCULATED_WORKBOOK, false, Number.MAX_SAFE_INTEGER,
     ));
-    const issues = buildIssuesLedger(view.alerts);
+    const issues = buildIssuesLedger(view.alerts, RECALCULATED_WORKBOOK);
     owner.registry.publish(current, `${RECALCULATED_WORKBOOK}issues.txt`, worksheetSidecar(view, 'issues-v5', issues.lines, {
       selection: 'recalculated workbook issues',
     }));

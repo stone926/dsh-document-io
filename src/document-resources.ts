@@ -1,3 +1,4 @@
+import { worksheetSegment } from './resource-uri.js';
 import { DEFAULT_HOST_MAX_READ_IMAGES } from './config.js';
 import { jsonLines, resourceDigest } from './resource-payloads.js';
 import type { DocumentService } from './document-service.js';
@@ -132,7 +133,22 @@ export class DocumentResources {
     return resolveResource(this, { uri, signal });
   }
   async bind(args: ServiceArgs, selectedText = false): Promise<BoundResource> {
-    return bindResource(this, args, selectedText);
+    const bound = await bindResource(this, args, selectedText);
+    if (!isWorkbook(bound.state.format) || !args.resourceUri) return bound;
+    const parsed = parseResourceUri(args.resourceUri, { preferImage: args.intent === 'image' });
+    const match = worksheetSegment.exec(parsed.route);
+    if (!match || (!bound.state.workbook && /^[1-9]\d*$/u.test(match[2]!) && bound.state.resources[parsed.route])) return bound;
+    const state = await ensureWorkbookInventory(this, bound, args.signal);
+    const names = state.workbook!.sheetNames;
+    const name = decodeURIComponent(match[2]!);
+    const ordinal = /^[1-9]\d*$/u.test(name) ? Number(name) : 0;
+    const named = names.indexOf(name) + 1;
+    const index = ordinal && ordinal <= names.length ? ordinal : named;
+    if (!index) fail('INVALID_ARGUMENT', 'Unknown worksheet. See index.txt for sheet names and 1-based indices.');
+    const route = parsed.route.replace(worksheetSegment, () => match[1] + String(index));
+    const uri = resourceUri(parsed.mount, route, parsed.version);
+    return { ...bound, state, args: { ...bound.args, resourceUri: uri },
+      ...(named && named !== index && { sheetNameConflict: `Sheet ${index} selected by index. For the worksheet named "${name}" use sheets/${named}.` }) };
   }
   async backendIdentity(format: string, signal?: AbortSignal) {
     return backendIdentity(this, format, signal);
@@ -468,6 +484,7 @@ export class DocumentResources {
         if (reorder) result.sheetReorderedNote = reorder;
       }
     }
+    if (bound.sheetNameConflict) result.sheetReorderedNote = bound.sheetNameConflict;
     if (result.references) {
       result.references = result.references.map(reference => {
         if (reference.status !== 'available' || !reference.uri.startsWith('docio://')) return reference;

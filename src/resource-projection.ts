@@ -293,7 +293,7 @@ function publishEmbeddedInventory(
       const unitLabel = isWorkbook(format) ? `Sheet ${item.page}` : `Slide ${item.page}`;
       return `${unitLabel} object ${item.ordinal} (${item.format.toUpperCase()}) ${item.uri}${suffix}`;
     }),
-    selection: 'embedded Office documents', representation: 'embedded-office-index-v1',
+    itemCount: embedded.length, selection: 'embedded Office documents', representation: 'embedded-office-index-v1',
     references: [...embedded.map((item, index) => ({ ...ref(item.uri, `${item.format.toUpperCase()} document`, 'text'), lines: [lineRange(index + 1)] })),
       { ...ref(uri(evidence), 'Embedded Office source evidence', 'data'), scope: 'document' }],
     alerts: [], processedUnits: 1, totalUnits: 1 }]);

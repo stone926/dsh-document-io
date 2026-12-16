@@ -539,7 +539,7 @@ test('long worksheet JSON remains complete on export and portable HTML/Markdown 
   const service = new DocumentService({}, { workspace, workbookWorker: structuredBackend(raw, 'xlsx', ['placeholder']) }); t.after(() => service.close());
   const input = { ...args, source: source('mock worksheet bytes'), format: 'xlsx', selection: { sheet: 'Data', range: 'A1' } };
   const read = await service.readResource(input);
-  assert.equal(read.route, 'sheets/1/ranges/A1-A1/reading.txt');
+  assert.equal(read.route, 'sheets/1/ranges/A1:A1/reading.txt');
   assert.equal(read.part.range, 'A1');
   assert.equal(read.lines.length, 1);
   assert.match(read.lines[0].text, /^A1=/u);

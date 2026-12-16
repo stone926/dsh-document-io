@@ -395,8 +395,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
   const formatName = String((raw.metadata as { format?: string } | undefined)?.format ?? 'EBOOK').toUpperCase();
   const indexLines = [
     `[Summary] ${formatName} book | ${spineCount} spine section${spineCount === 1 ? '' : 's'}${supplementalCount ? ` (${supplementalCount} supplemental)` : ''} | ${view.lines.length} reading lines | ${figureCount} figure${figureCount === 1 ? '' : 's'}, ${tableCount} table${tableCount === 1 ? '' : 's'}`,
-    '[Explore & Provenance]',
-    '- Issue summary: issues.txt | Diagnostics: diagnostics.json | Line-to-section map: source-map.json | Full IR: data.json',
+    '[Units]',
   ];
   const indexLinesBySection = new Map<number, LineRange[]>();
   const indexLine = (section: number, text: string) => {
@@ -423,13 +422,12 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
     const range = extent && extent.end >= extent.start ? ` (lines ${extent.start}-${extent.end})` : ' (empty)';
     indexLine(section.order, `- ${section.supplemental ? `Linked resource ${section.order}` : `${section.spineOrdinal ?? section.order}.`} ${section.title} — sections/${section.order}/reading.txt${range}`);
   }
+  indexLines.push('[Sub-resources]', '- Issues: issues.txt');
   resources.push(['index.txt', {
     type: 'text',
     lines: indexLines,
     references: [
-      { label: 'Ebook issues', kind: 'text', uri: uri('issues.txt'), status: 'available', reason: null, inline: true, lines: [lineRange(3)] },
-      { label: 'Ebook diagnostics', kind: 'data', uri: uri('diagnostics.json'), status: 'available', reason: null, inline: true, lines: [lineRange(3)] },
-      { label: 'Ebook source map', kind: 'data', uri: uri('source-map.json'), status: 'available', reason: null, inline: true, lines: [lineRange(3)] },
+      { label: 'Ebook issues', kind: 'text', uri: uri('issues.txt'), status: 'available', reason: null, inline: true, lines: [lineRange(indexLines.length)] },
       ...raw.sections.map(section => ({ label: section.supplemental ? `Linked resource: ${section.title}` : section.title, kind: 'text', uri: uri(`sections/${section.order}/reading.txt`), status: 'available' as const, reason: null, inline: true, lines: indexLinesBySection.get(section.order) ?? [] })),
     ],
     alerts: [],

@@ -48,7 +48,7 @@ export async function prepareDocumentExport(owner: ExtractOwner, args: ServiceAr
 
   const bound = await owner.bind({ ...args, ...(parsedUri ? { resourceUri: parsedUri.canonicalUri } : {}), intent: format === 'png' ? 'image' : 'text' });
   return withRecoveryMode(bound.args.recoveryMode ?? 'strict', () =>
-    produceBoundExport(owner, bound, format, parsedUri?.route, args.source));
+    produceBoundExport(owner, bound, format, bound.args.resourceUri ? parseResourceUri(bound.args.resourceUri).route : undefined, args.source));
 }
 
 async function produceBoundExport(owner: ExtractOwner, bound: BoundResource, format: ExportFormat,

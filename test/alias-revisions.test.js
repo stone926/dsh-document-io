@@ -35,7 +35,7 @@ test('Word inventory links use the requested address style regardless of cache o
     const checkIndex = async root => {
       const index = await service.readResource({ ...args, resourceUri: root + '/index.txt' });
       assert.equal(index.root, root);
-      assert.ok(index.lines.some(({ text }) => text.includes('issues.txt') && text.includes('diagnostics.json')));
+      assert.ok(index.lines.some(({ text }) => text.includes('issues.txt') && !text.includes('.json')));
     };
     await checkIndex(firstPinned ? pinned : stable);
     await checkIndex(firstPinned ? stable : pinned);

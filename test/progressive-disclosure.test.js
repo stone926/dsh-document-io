@@ -29,9 +29,9 @@ test('unit text leaf resolves to sibling image, non-main leaves preserve unit, a
   assert.equal(pageImg.kind, 'document-image');
   assert.equal(pageImg.args.file_path, 'docio://paper.pdf/versions/2/pages/4/image.png');
 
-  const sheetRangeImg = parseReadRequest({ file_path: 'docio://book.xlsx/versions/1/sheets/2/ranges/A1-B5/reading.txt', view: 'image' }, caps);
+  const sheetRangeImg = parseReadRequest({ file_path: 'docio://book.xlsx/versions/1/sheets/2/ranges/A1:B5/reading.txt', view: 'image' }, caps);
   assert.equal(sheetRangeImg.kind, 'document-image');
-  assert.equal(sheetRangeImg.args.file_path, 'docio://book.xlsx/versions/1/sheets/2/ranges/A1-B5/image.png');
+  assert.equal(sheetRangeImg.args.file_path, 'docio://book.xlsx/versions/1/sheets/2/ranges/A1:B5/image.png');
 
   assert.throws(
     () => parseReadRequest({ file_path: 'docio://deck.pptx/versions/1/slides/15/notes.txt', view: 'image@120' }, caps),

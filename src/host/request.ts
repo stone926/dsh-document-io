@@ -98,9 +98,9 @@ type DocumentRead = {
 
 export type ReadRequest = OrdinaryRead | DocumentRead;
 
-const RENDERABLE_UNIT_TEXT_ROUTE = /^(pages\/[1-9]\d*|slides\/[1-9]\d*|(?:recalculated\/)?sheets\/[1-9]\d*(?:\/ranges\/[A-Z]+[1-9]\d*-[A-Z]+[1-9]\d*)?|layout\/pages\/[1-9]\d*)\/reading\.txt$/;
+const RENDERABLE_UNIT_TEXT_ROUTE = /^(pages\/[1-9]\d*|slides\/[1-9]\d*|(?:recalculated\/)?sheets\/[^/]+(?:\/ranges\/[A-Z]+[1-9]\d*:[A-Z]+[1-9]\d*)?|layout\/pages\/[1-9]\d*)\/reading\.txt$/;
 const PAGED_UNIT_PREFIX = /^(?:(?:pages|slides)|layout\/pages)\/([1-9]\d*)\//;
-const SHEET_UNIT_PREFIX = /^((?:recalculated\/)?sheets\/[1-9]\d*(?:\/ranges\/[A-Z]+[1-9]\d*-[A-Z]+[1-9]\d*)?)\//;
+const SHEET_UNIT_PREFIX = /^((?:recalculated\/)?sheets\/[^/]+(?:\/ranges\/[A-Z]+[1-9]\d*:[A-Z]+[1-9]\d*)?)\//;
 
 function baseVersionRoot(parsed: ParsedResourceUri): string {
   const suffix = `/${parsed.route}`;
@@ -187,7 +187,7 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
     if (selectors || dpi !== undefined) throw new HostDocumentError('INVALID_ARGS', 'pages and image@DPI apply only to documents');
     return plan ? { kind: 'ordinary-text', args, plan } : { kind: 'ordinary-image', args };
   }
-  const sheetScope = args.range !== undefined && route && /^(?:recalculated\/)?sheets\/[1-9]\d*\/(?:reading\.txt|image\.png)$/u.test(route);
+  const sheetScope = args.range !== undefined && route && /^(?:recalculated\/)?sheets\/[^/]+\/(?:reading\.txt|image\.png)$/u.test(route);
   if (parsedResource && parsedResource.nodeLevel !== 'A' && selectors && !sheetScope) {
     throw new HostDocumentError('INVALID_ARGS', selectorConflictHint(parsedResource, args));
   }

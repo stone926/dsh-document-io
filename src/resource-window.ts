@@ -1,5 +1,4 @@
-import { impactBucket, issueCountLabel } from './resource-index.js';
-import { wordLayoutTextPage } from './word/word-image-routes.js';
+import { actionableLabel, issueCounts } from './resource-index.js';
 import type { ResourceState, TextResource, TextUnits } from './resource-types.js';
 import type {
   ExploreResource, ReadingContext, ReadingFacts, ReadingLine, ReadingPart, WindowCandidate,
@@ -8,7 +7,7 @@ import type { FrozenReadingSummary } from './reading-navigation.js';
 import type { WorkbookIR } from './grid-types.js';
 import { extname } from 'node:path';
 import { clipUnits, distinctLeafAlerts, lineRange, mergeRanges, numberedLineBytes, pdfUnits, referenceInWindow } from './reading-facts.js';
-import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.js';
+import { isEbook, isPresentation, isWord } from './document-formats.js';
 import { alert, fail, ref } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { workbookReadingRoute } from './xlsx/workbook-routes.js';
@@ -132,26 +131,8 @@ function readingContext(resource: TextResource, offset: number): ReadingContext 
   return { lines, ...(merges.length ? { merges } : {}) };
 }
 
-function diagnosticsRoute(format: string, route: string): string | undefined {
-  if (isWord(format)) {
-    if (route.startsWith('layout/')) {
-      const target = wordLayoutTextPage(route);
-      if (target && !target.diagnostics) return 'layout/pages/' + target.page + '/diagnostics.json';
-      return;
-    }
-    if (route.startsWith('binary/fields/')) return 'binary/fields/data.json';
-    if (route.startsWith('binary/storages/')) return 'provenance.json';
-    if (route.startsWith('binary/')) return 'binary/issues.txt';
-    return 'issues.txt';
-  }
-  if (isWorkbook(format) && workbookReadingRoute.test(route)) {
-    return route.slice(0, route.lastIndexOf('/') + 1) + 'diagnostics.json';
-  }
-  const page = format === 'pdf' && /^pages\/(\d+)\/.+/.exec(route);
-  if (page) return `pages/${page[1]}/diagnostics.json`;
-  const slide = isPresentation(format) && /^slides\/(\d+)\/.+/.exec(route);
-  if (slide) return `slides/${slide[1]}/diagnostics.json`;
-  return 'diagnostics.json';
+function issueRoute(route: string) {
+  return (/^(binary|recalculated)\//u.exec(route)?.[0] ?? '') + 'issues.txt';
 }
 
 function buildExploreResources(
@@ -162,98 +143,59 @@ function buildExploreResources(
   shownVersion: number | undefined,
   units: TextUnits | undefined,
 ): ExploreResource[] {
-  const isRoot = route === 'reading.txt'
-    || route === 'recalculated/reading.txt'
-    || (isWord(state.format) && (route === 'body/reading.txt' || route === 'review/reading.txt' || route === 'binary/reading.txt' || route === 'binary/body/reading.txt'));
-  const pdfPage = state.format === 'pdf' && /^pages\/\d+\/reading\.txt$/.test(route);
-  const mediaSlide = state.format === 'pptx' && /^(slides\/[1-9]\d*\/)reading\.txt$/u.exec(route);
-  if (!isRoot && !pdfPage && !mediaSlide) return [];
+  const unit = /^((?:pages|slides)\/[1-9]\d*\/)reading\.txt$/u.exec(route)?.[1];
+  if (!unit && !/^(?:(?:recalculated|binary|review|binary\/body)\/)?reading\.txt$/u.test(route)) return [];
   const explore: ExploreResource[] = [];
   const push = (rel: string, summary = '') => {
     if (explore.length >= 4 || explore.some(item => item.route === rel)) return;
     explore.push({ route: rel, summary, uri: resourceUri(mount, rel, shownVersion) });
   };
-  if (mediaSlide) {
-    const index = mediaSlide[1] + 'media/index.txt';
-    if (state.resources[index]) push(index, 'audio and video');
-    return explore;
+  const prefix = /^(binary|recalculated)\//u.exec(route)?.[0] ?? '';
+  const accounting = resource.sourceAccounting;
+  if (!unit) {
+    const tags: string[] = [];
+    const unread = resource.unreadSheets?.length;
+    if (unread) tags.push(`${unread} unread/hidden`);
+    if (isPresentation(state.format) && Object.keys(state.resources).some(k => k.endsWith('/notes.txt'))) tags.push('speaker notes');
+    if (isWord(state.format)) tags.push('outline');
+    const outside = accounting?.externalStoryCount;
+    if (outside) tags.push(`${outside} external ${outside === 1 ? 'story' : 'stories'}`);
+    if (isEbook(state.format) && units?.total) tags.push('TOC');
+    push(prefix + 'index.txt', tags.join(', '));
+    if (!route.includes('review/') && accounting?.reviewCount) {
+      push(prefix + 'review/reading.txt', accounting.reviewCount + ' revisions/hidden items');
+    }
   }
-  if (isRoot && (state.resources['media/index.txt'] ||
-    resource.references.some(r => r.status === 'available' && r.uri.endsWith('/media/index.txt')))) {
-    push('media/index.txt', 'audio and video');
+  const add = (leaf: string, label: string, count?: number) => {
+    const path = (unit ?? '') + leaf;
+    const entry = state.resources[path];
+    const reference = resource.references.find(r => r.status === 'available' && r.uri.endsWith('/' + path));
+    const total = count || (entry?.type === 'text' && entry.itemCount) || reference?.itemCount;
+    if (total || reference || entry) push(path, total ? total + ' ' + label : label);
+  };
+  if (!prefix) {
+    add('comments.txt', 'comments', accounting?.commentCount);
+    add('forms.txt', 'forms');
+    if (unit && state.format === 'pdf' && resource.references.some(r => r.uri?.endsWith('/embedded-documents/index.txt'))) {
+      push('embedded-documents/index.txt', 'attachments');
+    } else add('embedded-documents/index.txt', 'embedded documents');
+    add('media/index.txt', 'audio and video', accounting?.mediaCount);
   }
-  const hasIssue = resource.alerts.some(item => {
-    const impact = impactBucket(item);
-    return impact === 'blocking' || impact === 'degraded';
-  });
-  const issueSummary = issueCountLabel(resource.alerts.length);
-
-  if (isWorkbook(state.format)) {
-    const totalSheets = units?.total ?? state.workbook?.sheetNames.length ?? 0;
-    const unreadCount = resource.unreadSheets?.length ?? 0;
-    const prefix = route.startsWith('recalculated/') ? 'recalculated/' : '';
-    const hasFormulas = resource.workbookSheets?.some(s => s.hasFormulas)
-      || resource.alerts.some(a => a.code === 'SPREADSHEET_FORMULAS');
-    if (totalSheets > 1 || unreadCount > 0 || hasFormulas) {
-      push(`${prefix}index.txt`, unreadCount ? `${unreadCount} unread/hidden` : '');
+  if (state.format === 'pdf') {
+    for (const ref of resource.references) {
+      const path = ref.uri?.match(/(?:pages\/\d+\/figures\/index|bookmarks)\.txt$/u)?.[0];
+      if (path) push(path);
     }
-    const hasEmbedded = Boolean(state.resources['embedded-documents/index.txt'])
-      || resource.references.some(r => r.status === 'available' && r.uri.endsWith('/embedded-documents/index.txt'));
-    if (hasEmbedded) {
-      push('embedded-documents/index.txt', 'embedded documents');
-    }
-    if (hasIssue) {
-      push(`${prefix}issues.txt`, issueSummary);
-    }
-  } else if (isWord(state.format)) {
-    const prefix = route.startsWith('binary/') ? 'binary/' : '';
-    const externalStories = resource.sourceAccounting?.externalStoryCount ?? 0;
-    const hasReview = resource.references.some(r => r.status === 'available' && r.uri.endsWith('/review/reading.txt'));
-    const hasEmbedded = resource.references.some(r => r.status === 'available' && r.uri.endsWith('/embedded-documents/index.txt'));
-    const hasVisual = Boolean(resource.sourceAccounting?.visualOnlyObjectCount)
-      || resource.alerts.some(a => a.code === 'WORD_NO_SOURCE_TEXT');
-    const indexTags: string[] = ['outline'];
-    if (externalStories > 0) indexTags.push(`${externalStories} external ${externalStories === 1 ? 'story' : 'stories'}`);
-    if (externalStories > 0 || hasReview || hasEmbedded || state.format === 'doc' || resource.lines.length > 80) {
-      push(prefix + 'index.txt', indexTags.join(', '));
-    }
-    if (hasEmbedded) push('embedded-documents/index.txt', 'embedded documents');
-    if (hasReview && !route.startsWith(prefix + 'review/')) push(prefix + 'review/reading.txt', 'revisions & hidden text');
-    if (hasIssue) {
-      const count = resource.sourceAccounting?.issueCount;
-      if (count !== 0) push(prefix + 'issues.txt', count ? issueCountLabel(count) : '');
-    }
-    if (state.format === 'doc' && !prefix) push('binary/reading.txt', 'original DOC binary');
-    else if (hasVisual) push('layout/index.txt', 'page images');
-  } else if (isPresentation(state.format)) {
-    const totalSlides = units?.total ?? state.sourcePageCount ?? 0;
-    const hasEmbedded = Boolean(state.resources['embedded-documents/index.txt'])
-      || resource.references.some(r => r.status === 'available' && r.uri.endsWith('/embedded-documents/index.txt'));
-    const hasNotes = Object.keys(state.resources).some(k => /^slides\/\d+\/notes\.txt$/.test(k));
-    if (totalSlides > 1 || hasNotes) {
-      push('index.txt', hasNotes ? 'speaker notes' : '');
-    }
-    if (hasEmbedded) {
-      push('embedded-documents/index.txt', 'embedded documents');
-    }
-    if (hasIssue) push('issues.txt', issueSummary);
-  } else if (state.format === 'pdf') {
-    const totalPages = units?.total ?? state.sourcePageCount ?? 0;
-    if (isRoot && (totalPages > 1 || state.pdf?.structure || resource.alerts.some(a => a.code === 'PDF_NO_NATIVE_TEXT'))) push('index.txt');
-    for (const reference of resource.references) {
-      if (reference.uri?.endsWith('/embedded-documents/index.txt')) push('embedded-documents/index.txt');
-      const figures = reference.uri?.match(/pages\/[1-9]\d*\/figures\/index\.txt$/u);
-      if (figures) push(figures[0]);
-      const field = reference.uri?.match(/\/(?:pages\/\d+\/)?(?:comments|links|forms|bookmarks)\.txt$/u);
-      if (field) push(field[0].slice(1));
-    }
-    if (!isRoot) return explore;
-    if (hasIssue) push('issues.txt', issueSummary);
-  } else if (isEbook(state.format)) {
-    const totalSections = units?.total ?? 0;
-    if (totalSections > 1) push('index.txt', 'TOC');
-    if (hasIssue) push('issues.txt', issueSummary);
   }
+  const issues = actionableLabel(issueCounts(resource.alerts));
+  if (issues) push(issueRoute(route), issues);
+  if (unit) {
+    add('figures/index.txt', 'images');
+    add('links.txt', 'links');
+    add('notes.txt', 'speaker notes');
+  }
+  if (state.format === 'doc' && !prefix) push('binary/reading.txt', 'original DOC binary');
+  if (isWord(state.format) && accounting?.visualOnlyObjectCount) push('layout/index.txt', 'page images');
   return explore;
 }
 
@@ -383,7 +325,7 @@ export function readingSummary(
     ...(explore.length ? { explore } : {}),
     ...(part ? { part } : {}),
     ...(leafUnits ? { units: { ...leafUnits, exact: pdf !== undefined } } : {}),
-    ...(history ? {} : { diagnosticsRoute: diagnosticsRoute(state.format, route) }),
+    ...(history ? {} : { diagnosticsRoute: issueRoute(route) }),
   };
 }
 

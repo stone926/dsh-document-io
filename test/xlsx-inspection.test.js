@@ -66,13 +66,13 @@ test('current workbook ordinal routes refresh from package inventory before pars
   const source = memorySource('ordinals.xlsx', workbookMetadataFixture(storedNumber));
   const args = { source, format: 'xlsx' };
   const initial = await service.readResource({ ...args, selection: { sheet: 'Data', range: 'A1' } });
-  const rangeUri = 'docio://ordinals.xlsx/' + 'sheets/1/ranges/A1-A1/reading.txt';
+  const rangeUri = 'docio://ordinals.xlsx/' + 'sheets/1/ranges/A1:A1/reading.txt';
   const cellUri = 'docio://ordinals.xlsx/' + 'sheets/1/cells/A1.json';
   source.replace(reorderedWorkbook('Inserted', 170));
   const revisited = await service.readResource({ ...args, resourceUri: rangeUri });
   assert.equal(revisited.part.label, 'Inserted');
   assert.equal(revisited.lines[0].text, 'A1=170');
-  assert.equal(revisited.resourceUri, revisited.root + '/sheets/1/ranges/A1-A1/reading.txt');
+  assert.equal(revisited.resourceUri, revisited.root + '/sheets/1/ranges/A1:A1/reading.txt');
   assert.notEqual(revisited.source.version, initial.source.version);
   assert.deepEqual((await service.readResource({ ...args, resourceUri: initial.resourceUri })).lines, initial.lines);
 
@@ -189,7 +189,7 @@ test('worksheet drawing evidence preserves visual notices and accepts anchored r
   const args = { source: memorySource('drawing.xlsx', Buffer.from(zipSync(files))), format: 'xlsx' };
   const root = await service.readResource(args);
   assert.ok(root.lines.some(line => line.text === '[Drawing text 1 F6] "Map"'));
-  const audit = await service.readResource({ ...args, resourceUri: resourceUri(root.source.mount, 'sheets/1/ranges/F6-F6/data.json') });
+  const audit = await service.readResource({ ...args, resourceUri: resourceUri(root.source.mount, 'sheets/1/ranges/F6:F6/data.json') });
   assert.deepEqual(JSON.parse(audit.lines.map(line => line.text).join('\n')).sheets[0].objects[0].drawing.textShapes,
     [{ anchor: 'one-cell', range: 'F6', paragraphs: ['Map'] }]);
 });
@@ -555,7 +555,7 @@ test('XLSX embedded charts project cached OOXML series data and preserve no-cach
   assert.deepEqual(drawingObj.drawing.charts[0].rows, [['Q1', '100'], ['Q2', '150']]);
   assert.equal(drawingObj.drawing.charts[1].rows, undefined);
   const projected = projectWorkbook(parsed.book);
-  assert.ok(projected.lines.includes('[Chart 1 E2:K14 "Quarterly Revenue"; bar; sheets/1/charts/1/grid.txt — inspect sheets/1/ranges/E2-K14/image.png]'));
+  assert.ok(projected.lines.includes('[Chart 1 E2:K14 "Quarterly Revenue"; bar; sheets/1/charts/1/grid.txt — inspect sheets/1/ranges/E2:K14/image.png]'));
   assert.ok(projected.lines.includes('|  | North |'));
   assert.ok(projected.lines.includes('| Q1 | 100 |'));
   assert.ok(projected.lines.includes('[Chart 2 E17 "Empty Cache Chart"; no cached chart values; refs: Sheet1!B2:B3]'));
@@ -566,7 +566,7 @@ test('XLSX embedded charts project cached OOXML series data and preserve no-cach
   const second = sized.sheets[0].objects[0].drawing.charts[1];
   assert.equal(second.range, 'E17');
   assert.equal(second.previewRange, 'E17:N32');
-  assert.match(projectWorkbook(sized).text, /estimated preview sheets\/1\/ranges\/E17-N32\/image\.png/u);
+  assert.match(projectWorkbook(sized).text, /estimated preview sheets\/1\/ranges\/E17:N32\/image\.png/u);
   assert.doesNotMatch(projectWorkbook(sized, { maxRangeCells: 10 }).text, /image\.png/u);
   const md = exportWorkbookPortable(parsed.book, {}, 'markdown');
   const html = exportWorkbookPortable(parsed.book, {}, 'html');

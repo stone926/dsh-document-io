@@ -1,3 +1,6 @@
+import { headingStarts } from './reading-navigation.js';
+import { unitTitle } from './view/outline.js';
+import { sheetReference } from './view/worksheet-reference.js';
 import type { PdfStructure } from './pdf/pdf-structure.js';
 import { bookmarkLine, structureRoutes } from './pdf/pdf-structure-reading.js';
 
@@ -121,15 +124,6 @@ export function buildCompactSourceMap(
   return { raw, lines };
 }
 
-function impactRank(impact: AlertImpact | undefined): number {
-  switch (impact) {
-    case 'blocking': return 0;
-    case 'degraded': return 1;
-    case 'deferred-visual': return 2;
-    default: return 3;
-  }
-}
-
 export function impactBucket(alert: ResourceAlert): AlertImpact {
   if (alert.impact) return alert.impact;
   if (alert.severity === 'error') return 'blocking';
@@ -137,47 +131,46 @@ export function impactBucket(alert: ResourceAlert): AlertImpact {
   return 'none';
 }
 
-export function issueCountLabel(count: number) {
-  return count + (count === 1 ? ' issue' : ' issues');
+export function issueCounts(alerts: readonly ResourceAlert[]) {
+  const counts: Record<AlertImpact, number> = { blocking: 0, degraded: 0, 'deferred-visual': 0, none: 0 };
+  for (const item of alerts) counts[impactBucket(item)] += item.count ?? 1;
+  return counts;
 }
 
-export function buildIssuesLedger(alerts: readonly ResourceAlert[]): { lines: string[]; counts: Record<AlertImpact, number> } {
-  const counts: Record<AlertImpact, number> = { blocking: 0, degraded: 0, 'deferred-visual': 0, none: 0 };
-  if (!alerts.length) {
-    return { lines: ['No reading issues recorded'], counts };
-  }
-  const grouped = new Map<AlertImpact, ResourceAlert[]>();
-  for (const item of alerts) {
-    const bucket = impactBucket(item);
-    counts[bucket] += 1;
-    const list = grouped.get(bucket) ?? [];
-    list.push(item);
-    grouped.set(bucket, list);
-  }
-  const lines: string[] = [
-    `[Summary] ${issueCountLabel(alerts.length)} (blocking: ${counts.blocking}, degraded: ${counts.degraded}, deferred-visual: ${counts['deferred-visual']}, info: ${counts.none})`,
-  ];
+export function actionableLabel(counts: ReturnType<typeof issueCounts>) {
+  const n = counts.blocking + counts.degraded;
+  return n ? `${n} actionable issue${n === 1 ? '' : 's'}${counts.none ? ', ' + counts.none + ' info' : ''}` : '';
+}
+
+export function buildIssuesLedger(alerts: readonly ResourceAlert[], prefix = '') {
+  const counts = issueCounts(alerts);
+  const lines = ['[Actionable Gaps]'];
   const add = diagnosticWriter(lines);
-  const order: AlertImpact[] = ['blocking', 'degraded', 'deferred-visual', 'none'];
-  for (const impact of order) {
-    const bucket = grouped.get(impact);
-    if (!bucket?.length) continue;
-    lines.push(`[${impact === 'none' ? 'info' : impact}]`);
-    const sorted = [...bucket].sort((a, b) => impactRank(a.impact) - impactRank(b.impact) || a.code.localeCompare(b.code));
-    for (const item of sorted) {
-      const location: string[] = [];
-      if (item.unit) location.push(`${item.unit.kind} ${item.unit.index}`);
-      if (item.lines?.length) {
-        const first = item.lines[0]!;
-        location.push(first.start === first.end ? `line ${first.start}` : `lines ${first.start}-${first.end}`);
-      }
-      if (item.source) location.push(item.source);
-      const where = location.length ? ` (${location.join('; ')})` : '';
-      const prefix = item.unit?.kind === 'page' ? `Physical page ${item.unit.index}: ` : '';
-      const detail = prefix && item.message.startsWith(prefix) ? item.message.slice(prefix.length) : item.message;
-      add(`- ${item.code}${where}`, item.code, detail);
-    }
+  const groups = new Map<string, ResourceAlert[]>();
+  for (const alert of alerts) {
+    const impact = impactBucket(alert);
+    if (impact === 'none') continue;
+    const key = JSON.stringify([impact, alert.code, alert.message.replace(/^Physical page \d+: /u, '')]);
+    const list = groups.get(key) ?? [];
+    list.push(alert);
+    groups.set(key, list);
   }
+  for (const group of groups.values()) {
+    const first = group[0]!;
+    const pages = [...new Set(group.flatMap(a => a.unit && ['page', 'slide'].includes(a.unit.kind) ? [a.unit.index] : []))];
+    const line = first.lines?.[0];
+    const where = pages.length ? 'pages="' + pages.join(',') + '" view="image"'
+      : first.unit?.kind === 'sheet' ? prefix + 'sheets/' + first.unit.index + '/reading.txt'
+      : line ? 'lines="' + line.start + '-' + line.end + '"'
+      : prefix + 'index.txt';
+    const count = group.reduce((sum, a) => sum + (a.count ?? 1), 0);
+    add('- ' + impactBucket(first) + ' ' + first.code + (count > 1 ? ' ×' + count : '') + ' (' + where + ')', first.code, first.message.replace(/^Physical page \d+: /u, ''));
+  }
+  if (!groups.size) lines.push('No actionable gaps recorded');
+  lines.push(
+    '[Summary] ' + (actionableLabel(counts) || '0 actionable issues, ' + counts.none + ' info') + ', ' + counts['deferred-visual'] + ' deferred visual',
+    '[Machine Evidence] ' + prefix + 'meta/report.json, ' + prefix + 'meta/source-map.json',
+  );
   return { lines, counts };
 }
 
@@ -244,30 +237,17 @@ export function buildWorkbookIndex(
     });
   };
   lines.push(
-    `[Summary] ${format.toUpperCase()} workbook | ${sheets.length} sheet${sheets.length === 1 ? '' : 's'} (${visibleCount} visible, ${hiddenCount} hidden) | ${prefix ? 'recalculated' : 'root'} reading: lines 1-${rootLines} (covers ${coveredCount}; ${deferredCount} deferred/hidden)`,
+    `[Summary] ${format.toUpperCase()} workbook | ${sheets.length} sheet${sheets.length === 1 ? '' : 's'} (${visibleCount} visible, ${hiddenCount} hidden) | ${prefix ? 'recalculated' : 'root'} reading: lines 1-${rootLines} (covers ${coveredCount}; ${deferredCount} unread/hidden)`,
   );
-  lines.push('[Explore & Provenance]');
-  if (hasFormulas && !prefix) {
-    lines.push('- Recalculate formulas: recalculated/reading.txt');
-    addRef('recalculated/reading.txt', 'Recalculated workbook', 'text', lines.length);
-  }
-  lines.push(`- Coverage & truncation audit: ${prefix}audit.json | Full IR: ${prefix}data.json | Issues: ${prefix}issues.txt | Diagnostics: ${prefix}diagnostics.json`);
-  addRef(`${prefix}audit.json`, 'Workbook audit', 'data', lines.length);
-  addRef(`${prefix}data.json`, 'Workbook full IR', 'data', lines.length);
-  addRef(`${prefix}issues.txt`, 'Workbook issues', 'text', lines.length);
-  addRef(`${prefix}diagnostics.json`, 'Workbook diagnostics', 'data', lines.length);
-  if (hasProvenance && !prefix) {
-    lines.push('- Conversion/embedding provenance: provenance.json');
-    addRef('provenance.json', 'Workbook provenance', 'data', lines.length);
-  }
-  lines.push(`[Worksheets] (${prefix}sheets/<N>/reading.txt)`);
+  if (hasProvenance) lines[0] += ' | converted or embedded';
+  lines.push('[Units]');
   for (let i = 0; i < sheets.length; i++) {
     const sheet = sheets[i]!;
     const idx = i + 1;
     const visibility = sheet.state ?? 'visible';
     const rootInfo = byIndex.get(idx);
     const range = rootInfo?.range ?? sheet.selectedRange ?? sheet.contentRange ?? sheet.storedRange ?? 'empty';
-    const location = rootInfo ? `lines ${rootInfo.startLine}-${rootInfo.endLine}` : 'not in root reading';
+    const location = rootInfo ? `lines ${rootInfo.startLine}-${rootInfo.endLine}` : 'unread';
     const features: string[] = [];
     if (rootInfo?.hasFormulas || sheet.cells?.some(c => c.kind === 'formula')) features.push('formulas');
     if (sheet.pivotTables?.length) features.push(`${sheet.pivotTables.length} pivot table${sheet.pivotTables.length === 1 ? '' : 's'}`);
@@ -276,7 +256,7 @@ export function buildWorkbookIndex(
     if (drawings > 0) features.push(`${drawings} drawing/object${drawings === 1 ? '' : 's'} (inspect ${prefix}sheets/${idx}/image.png)`);
     const route = `${prefix}sheets/${idx}/reading.txt`;
     const featureText = features.length ? ` | ${features.join(', ')}` : '';
-    lines.push(`- Sheet ${idx} ${quote(sheet.name, 80)} | ${visibility} | ${range} | ${location}${featureText} | ${route}`);
+    lines.push(`- Sheet ${idx} ${quote(sheet.name, 80)} | ${visibility} | ${range} | ${location}${featureText} | range=${JSON.stringify(sheetReference(sheet.name))}`);
     addRef(route, `Sheet ${idx} ${sheet.name}`, 'text', lines.length);
   }
   const rawDefinedNames = Array.isArray(book.definedNames) ? book.definedNames as Record<string, unknown>[] : [];
@@ -297,10 +277,16 @@ export function buildWorkbookIndex(
       lines.push(`- ${name}${localSheet}${hidden}${expr ? ` = ${expr.slice(0, 120)}` : ''}`);
     }
     if (userDefinedNames.length > maxDefinedNamesInIndex) {
-      lines.push(`- ... +${userDefinedNames.length - maxDefinedNamesInIndex} more defined names in ${prefix}data.json`);
-      addRef(`${prefix}data.json`, 'Workbook full IR', 'data', lines.length);
+      lines.push(`- ... +${userDefinedNames.length - maxDefinedNamesInIndex} more defined names`);
     }
   }
+  lines.push('[Sub-resources]');
+  if (hasFormulas && !prefix) {
+    lines.push('- Recalculate formulas: recalculated/reading.txt (recalculate=true)');
+    addRef('recalculated/reading.txt', 'Recalculated workbook', 'text', lines.length);
+  }
+  lines.push(`- Issues: ${prefix}issues.txt`);
+  addRef(`${prefix}issues.txt`, 'Workbook issues', 'text', lines.length);
   return {
     type: 'text',
     lines,
@@ -342,17 +328,8 @@ export function buildPresentationIndex(
   lines.push(
     `[Summary] ${format.toUpperCase()} presentation | ${totalSlides} slide${totalSlides === 1 ? '' : 's'}${hiddenSlides.length ? ` (${hiddenSlides.length} hidden)` : ''} | ${view.lines.length} reading lines${embedded.length ? ` | ${embedded.length} embedded document${embedded.length === 1 ? '' : 's'}` : ''}`,
   );
-  lines.push('[Explore & Provenance]');
-  const exploreParts = ['Issue ledger: issues.txt', 'Diagnostics & compatibility audit: diagnostics.json', 'Line-to-slide map: source-map.json'];
-  if (embedded.length) exploreParts.unshift('Embedded documents: embedded-documents/index.txt');
-  if (hasProvenance) exploreParts.push('Provenance: provenance.json');
-  lines.push(`- ${exploreParts.join(' | ')}`);
-  if (embedded.length) addRef('embedded-documents/index.txt', 'Embedded Office documents', 'data', lines.length);
-  addRef('issues.txt', 'Presentation issues', 'text', lines.length);
-  addRef('diagnostics.json', 'Presentation diagnostics', 'data', lines.length);
-  addRef('source-map.json', 'Presentation source map', 'data', lines.length);
-  if (hasProvenance) addRef('provenance.json', 'Presentation provenance', 'data', lines.length);
-  lines.push('[Slides] (text: slides/<N>/reading.txt | visual: slides/<N>/image.png)');
+  if (hasProvenance) lines[0] += ' | converted or embedded';
+  lines.push('[Units]');
   const blocksBySlide = new Map<number, LineBlock[]>();
   for (const block of view.blocks ?? []) {
     const slideNo = block.locations?.[0]?.page;
@@ -367,23 +344,15 @@ export function buildPresentationIndex(
     list.push(item);
     embeddedBySlide.set(item.page, list);
   }
+  const headings = headingStarts(view);
   const emitSlideEntry = (slide: number) => {
     const span = spansBySlide.get(slide);
     const pageRecord = pages[String(slide)] as { hidden?: boolean } | undefined;
     const blocks = blocksBySlide.get(slide) ?? [];
-    const titleBlock = blocks.find(b => b.label === 'title' || b.label === 'section_header');
-    let rawTitle = titleBlock ? (view.lines[titleBlock.startLine - 1] ?? '').replace(/^#+\s*/, '').trim() : '';
-    if (!rawTitle && span) {
-      for (let lineNo = span.startLine; lineNo <= span.endLine; lineNo++) {
-        const text = (view.lines[lineNo - 1] ?? '').replace(/^#+\s*/, '').trim();
-        if (!text || /^\[(?:Slide\s+\d+|figure\b|table\b|notes\b|embedded\b)/i.test(text)) continue;
-        rawTitle = text;
-        break;
-      }
-    }
+    const rawTitle = span && unitTitle(view.lines, span.startLine, span.endLine, n => headings.has(n)).text;
     const title = rawTitle ? `: ${quote(rawTitle, 80)}` : '';
     const hidden = pageRecord?.hidden ? ' [HIDDEN]' : '';
-    const lineSpan = span ? `lines ${span.startLine}-${span.endLine}` : 'not in root reading';
+    const lineSpan = span ? `lines ${span.startLine}-${span.endLine}` : 'unread';
     const extras: string[] = [];
     const tableBlocks = blocks.filter(b => b.mapping?.startsWith('source-table-'));
     if (tableBlocks.length) extras.push(`${tableBlocks.length} table${tableBlocks.length === 1 ? '' : 's'} (slides/${slide}/tables/1/grid.txt)`);
@@ -424,12 +393,11 @@ export function buildPresentationIndex(
       emitSlideEntry(slide);
     }
   }
+  lines.push('[Sub-resources]', '- Issues: issues.txt');
+  addRef('issues.txt', 'Presentation issues', 'text', lines.length);
   if (embedded.length) {
-    lines.push('[Embedded Documents]');
-    for (const item of embedded) {
-      lines.push(`- Slide ${item.page} object ${item.ordinal} (${item.format.toUpperCase()}): ${item.uri}`);
-      addRef(item.uri, `Embedded ${item.format.toUpperCase()} document`, 'text', lines.length, true);
-    }
+    lines.push('- Embedded documents (' + embedded.length + '): embedded-documents/index.txt');
+    addRef('embedded-documents/index.txt', 'Embedded Office documents', 'text', lines.length);
   }
   return {
     type: 'text',
@@ -468,41 +436,15 @@ export function buildPdfIndex(
   lines.push(
     `[Summary] PDF document | ${pageIndex.pageCount} physical page${pageIndex.pageCount === 1 ? '' : 's'} | ${pageIndex.totalLines} reading lines${noTextPages ? ` | ${noTextPages} page${noTextPages === 1 ? '' : 's'} without extractable text` : ''}`,
   );
-  lines.push('[Explore & Provenance]');
-  lines.push('- Issue summary: issues.txt | Diagnostics: diagnostics.json | Line-to-bbox map: source-map.json | Native text IR: data.json');
-  addRef('issues.txt', 'PDF issue ledger', 'text', lines.length);
-  addRef('diagnostics.json', 'PDF diagnostics', 'data', lines.length);
-  addRef('source-map.json', 'PDF source map', 'data', lines.length);
-  addRef('data.json', 'PDF native text', 'data', lines.length);
-  if (structure) {
-    for (const item of structureRoutes(structure)()) {
-      const { route } = item;
-      lines.push('- ' + item.label + ' — ' + route);
-      addRef(route, item.label, 'text', lines.length);
-    }
-    lines.push('- PDF navigation and annotation records — structure.json');
-    addRef('structure.json', 'PDF navigation and annotations', 'data', lines.length);
-    if (structure.incomplete) lines.push('[Partial PDF structure. Records unavailable or inspection limit reached]');
-    if (structure.bookmarks.length) lines.push('[Bookmarks]');
-    for (const item of structure.bookmarks) {
-      lines.push(bookmarkLine(item));
-      if (item.page) addRef('pages/' + item.page + '/reading.txt', item.title, 'text', lines.length);
-    }
-  }
-  lines.push('[Pages] (images: pages/<N>/image.png)');
+  lines.push('[Units]');
   for (const entry of pageIndex.pages) {
     const diag = byPage.get(entry.page);
     const pageAlerts = diag?.alerts ?? [];
     const noText = pageAlerts.some(a => a.code === 'PDF_NO_NATIVE_TEXT');
     const visualGraphics = pageAlerts.find(a => a.code === 'PDF_VISUAL_GRAPHICS_PRESENT' || a.code === 'PDF_SPARSE_TEXT_OVER_IMAGE');
     const rebuiltTables = pageAlerts.filter(a => a.code === 'PDF_TABLE_REBUILT').length;
-    let snippet = '';
-    for (let i = entry.startLine; i <= Math.min(entry.endLine, readingLines.length); i++) {
-      const candidate = (readingLines[i - 1] ?? '').trim();
-      if (!candidate || candidate.startsWith('[page ') || candidate.startsWith('[')) continue;
-      snippet = quote(candidate, 80);
-      break;
-    }
+    const title = unitTitle(readingLines, entry.startLine, entry.endLine).text;
+    const snippet = title && quote(title, 80);
     const notes: string[] = [];
     if (snippet) notes.push(snippet);
     if (entry.images?.length) notes.push(entry.images.length + ' image(s) — pages/' + entry.page + '/figures/index.txt');
@@ -517,6 +459,17 @@ export function buildPdfIndex(
     lines.push(`- Page ${entry.page}: lines ${entry.startLine}-${entry.endLine}${detail} | pages/${entry.page}/reading.txt`);
     addRef(`pages/${entry.page}/reading.txt`, `Page ${entry.page} text`, 'text', lines.length);
     if (noText || visualGraphics) addRef(`pages/${entry.page}/image.png`, `Page ${entry.page} image`, 'image', lines.length);
+  }
+  lines.push('[Sub-resources]', '- Issues: issues.txt');
+  addRef('issues.txt', 'PDF issue ledger', 'text', lines.length);
+  for (const item of structureRoutes(structure)()) {
+    lines.push('- ' + item.label + ' — ' + item.route);
+    addRef(item.route, item.label, 'text', lines.length);
+  }
+  if (structure?.incomplete) lines.push('[Partial PDF structure. Records unavailable or inspection limit reached]');
+  for (const item of structure?.bookmarks ?? []) {
+    lines.push(bookmarkLine(item));
+    if (item.page) addRef('pages/' + item.page + '/reading.txt', item.title, 'text', lines.length);
   }
   return {
     type: 'text',

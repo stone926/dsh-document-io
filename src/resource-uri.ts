@@ -1,6 +1,5 @@
 import { suggestCall } from './diagnostic-text.js';
 import { mediaIndexRoute, mediaOriginalRoute } from './office/ooxml-media.js';
-import { sheetReference } from './view/worksheet-reference.js';
 import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
 import {
@@ -54,7 +53,7 @@ export function storedImageRoute(resources: Readonly<Record<string, unknown>>, r
 
 const INDEX = String.raw`[1-9]\d*`;
 const CELL = String.raw`[A-Z]+[1-9]\d*`;
-const RANGE = `${CELL}-${CELL}`;
+const RANGE = `${CELL}:${CELL}`;
 
 function alternatives(...names: string[]): string {
   return names.map(name => name.replaceAll('.', String.raw`\.`)).join('|');
@@ -178,11 +177,18 @@ export function embeddedResourceMount(parentMount: string, filename: string, max
   return parts.join('/');
 }
 
+export const worksheetSegment = /^((?:recalculated\/)?(?:meta\/)?sheets\/)([^/]+)(?=\/|$)/u;
+
+function routeShape(route: string) {
+  return route.replace(worksheetSegment, (_, prefix) => prefix + '1');
+}
+
 export function isResourceRoute(route: string): boolean {
   if (route.split('/').some(part => !part || part === '.' || part === '..')) {
     return false;
   }
-  return RESOURCE_ROUTES.some(pattern => pattern.test(route));
+  const shape = routeShape(route);
+  return RESOURCE_ROUTES.some(pattern => pattern.test(shape));
 }
 
 const UNENCODED_SUB_DELIMITERS = /[!'()*]/g;
@@ -232,7 +238,7 @@ function resolveContainerRoute(candidate: string): { defaultRoute: string; image
   if (FIGURE_CONTAINER.test(candidate)) {
     return { defaultRoute: `${candidate}/${IMAGE_RESOURCE_LEAF}`, imageRoute: `${candidate}/${IMAGE_RESOURCE_LEAF}` };
   }
-  if (TABLE_CONTAINER.test(candidate)) {
+  if (/^(?:recalculated\/)?sheets\/[1-9]\d*\/charts\/[1-9]\d*$/u.test(candidate) || TABLE_CONTAINER.test(candidate)) {
     return { defaultRoute: `${candidate}/grid.txt` };
   }
   if (EQUATION_CONTAINER.test(candidate)) {
@@ -245,7 +251,7 @@ function resolveContainerRoute(candidate: string): { defaultRoute: string; image
     || WORD_STORY_CONTAINER.test(candidate) || WORD_OBJECT_CONTAINER.test(candidate)) {
     return { defaultRoute: `${candidate}/reading.txt` };
   }
-  if (INDEX_CONTAINER.test(candidate)) {
+  if (/^(?:(?:slides\/[1-9]\d*\/)?media|pages\/[1-9]\d*\/figures)$/u.test(candidate) || INDEX_CONTAINER.test(candidate)) {
     return { defaultRoute: `${candidate}/index.txt` };
   }
   return undefined;
@@ -263,18 +269,6 @@ function classifyInvalidRoute(
   basis: ResourceBasis | undefined,
 ): never {
   const baseRoot = mountRootUri(mountParts, version, basis);
-  if (version !== undefined && routeParts[0] === EMBEDDED_DIRECTORY && routeParts[1]) {
-    const listUri = `${mountRootUri(mountParts, version)}/embedded-documents/index.txt`;
-    throw invalidUri(suggestCall('read', 'embedded documents belong to the mount before /versions/',
-      { file_path: listUri }, 'See embedded-documents/index.txt'));
-  }
-  const sheetBase = routeParts[0] === 'recalculated' ? routeParts.slice(1) : routeParts;
-  if (sheetBase[0] === 'sheets' && sheetBase[1] && !VERSION.test(sheetBase[1])) {
-    const rawName = decodeSegment(sheetBase[1]);
-    const sheetRoot = mountRootUri(mountParts, version, routeParts[0] === 'recalculated' ? 'recalculated' : undefined);
-    throw invalidUri(suggestCall('read', 'worksheet routes take a 1-based integer index',
-      { file_path: sheetRoot, range: sheetReference(rawName) }, 'Select sheets by name with range on the root URI'));
-  }
   throw invalidUri(suggestCall('read', 'Unsupported docio resource route',
     { file_path: `${baseRoot}/index.txt` }, 'See index.txt'));
 }
@@ -295,13 +289,17 @@ export function parseResourceUri(uri: unknown, options: ParseResourceUriOptions 
   const rawParts = uri.slice(SCHEME.length).split('/');
   const mount = [decodeSegment(rawParts[0]!)];
   let index = 1;
-  while (rawParts[index] === EMBEDDED_DIRECTORY) {
-    const child = rawParts[index + 1];
-    if (child === undefined || child === '') {
-      throw invalidUri('Invalid embedded document mount.');
+  while (true) {
+    // A version belongs to the mount immediately before it. A child starts a new version scope.
+    const next = rawParts[index] === VERSION_HISTORY_ROUTE ? index + 2 : index;
+    if (rawParts[next] !== EMBEDDED_DIRECTORY) break;
+    const child = rawParts[next + 1];
+    if (!child || child === 'index.txt') break;
+    if (next !== index && (!VERSION.test(rawParts[index + 1]!) || !Number.isSafeInteger(Number(rawParts[index + 1])))) {
+      throw invalidUri('Invalid document version.');
     }
     mount.push(EMBEDDED_DIRECTORY, decodeSegment(child));
-    index += 2;
+    index = next + 2;
   }
   if (!validMount(mount)) {
     throw invalidUri('Invalid document mount.');
@@ -368,8 +366,23 @@ export function parseResourceUri(uri: unknown, options: ParseResourceUriOptions 
       canonicalUri: rootUri,
     };
   }
+  const start = basis ? 1 : 0;
+  const sheet = start + Number(routeParts[start] === 'meta');
+  if (routeParts[sheet] === 'sheets' && routeParts[sheet + 1]) {
+    const name = decodeSegment(routeParts[sheet + 1]!);
+    if (!validSegment(name) || /[:*?\[\]]/u.test(name)) throw invalidUri('Invalid worksheet name.');
+    routeParts[sheet + 1] = encodeURIComponent(name).replace(UNENCODED_SUB_DELIMITERS, percentEncoded);
+    if (routeParts[sheet + 2] === 'ranges' && routeParts[sheet + 3]) {
+      routeParts[sheet + 3] = routeParts[sheet + 3]!.replace('-', ':');
+    }
+  }
   const joined = routeParts.join('/');
-  const container = resolveContainerRoute(joined);
+  const shape = routeShape(joined);
+  const container = resolveContainerRoute(shape);
+  if (container && shape !== joined) {
+    container.defaultRoute = joined + container.defaultRoute.slice(shape.length);
+    if (container.imageRoute) container.imageRoute = joined + container.imageRoute.slice(shape.length);
+  }
   if (container) {
     const selectedRoute = options.preferImage && container.imageRoute ? container.imageRoute : container.defaultRoute;
     const mountKey = mount.join('/');
@@ -416,7 +429,7 @@ export function resourceUri(mount: string, route: string, version?: number): str
   if (parsed.mount !== mount || parsed.version !== version) {
     throw invalidUri('The resource route must identify a leaf within its document.');
   }
-  return uri;
+  return parsed.canonicalUri;
 }
 
 export function readingContinuationUri({ resourceUri: uri, route, source }: {
