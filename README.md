@@ -6,7 +6,7 @@ A DeepSeek Harness (DSH) plugin that adds structured document reading, page/regi
 
 UTF-8 files and documents share the `read` text view and window pipeline. Text files use the DSH filesystem for decoding and record the version used by guarded edits. Ordinary images and rendered document images use `read_image`.
 
-- **Version**: `0.14.0` (for DSH `0.3.0-rc.2`, Node `>=22.19.0`, PDFium via `@embedpdf/engine-runtime` `3.4.0`). See [Host Registry Compatibility](docs/known-limitations.md).
+- **Version**: `0.14.0` (for DSH `0.3.0-rc.3`, Node `>=22.19.0`, PDFium via `@embedpdf/engine-runtime` `3.4.0`). See [Host Registry Compatibility](docs/known-limitations.md).
 - **Zero hidden runtime**: Host packages are declared as peer dependencies; no bundled credentials, model weights, or second DSH runtime.
 
 ## Supported Formats
